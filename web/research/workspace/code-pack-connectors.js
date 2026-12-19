@@ -1,259 +1,144 @@
-/**
- * Pure runtime-agnostic Code-Pack Repo/CI Slot Connectors and Code-Native UI Chrome copy.
- * Supports GitHub, GitLab, Linear, CI, and optional Google Workspace fallback for the
- * Code pack's 3 slots (architecture, code, ops) without exposing secrets to client code.
- * Zero Node/DOM globals.
- */
-export const SLOT_CONNECTOR_PROVIDERS = [
-    'github',
-    'gitlab',
-    'linear',
-    'ci',
-    'google_workspace',
-];
-export const CODE_PACK_SLOT_IDS = ['architecture', 'code', 'ops'];
-export const CODE_ONLY_SLASH_COMMANDS = new Set([
-    'code',
-    'diff',
-    'test',
-    'lsp',
-    'goal',
-    'loop',
-    'security',
-    'security-review',
-    'ship',
-    'hooks',
-    'skills',
-    'skill-doctor',
-    'plugin',
-    'team',
-    'permissions',
-    'sandbox',
-    'mode',
-    'teleport',
-    'handoff',
-    'resume',
-    'cli',
-    'ide',
-    'rewind',
-]);
-export function isCodeOnlySlashCommand(cmd = '') {
-    return CODE_ONLY_SLASH_COMMANDS.has(String(cmd || '').trim().toLowerCase().replace(/^\/+/, ''));
-}
-export function getPackFunctionScope(pack) {
-    if (isCodeDomainPack(pack)) {
-        return {
-            profile: 'code',
-            isCodePack: true,
-            isStudyPack: false,
-            showStudio: false,
-            showAudioCoach: false,
-            showCardsDueStat: false,
-            showCodeWorkbench: true,
-            showCodeSlashTools: true,
-            showRepoConnectors: true,
-            navPacksLabel: 'Docs',
-            navJourneyLabel: 'Risk Log',
-            mobileArtifactsLabel: 'Artifacts / Code',
-            moreMenuAriaLabel: 'Additional code tools',
-            packKindLabel: 'Code & Repo Pack',
-        };
-    }
-    const id = String(pack?.id || '').trim().toLowerCase();
-    const isResearch = id === 'general-research';
-    return {
-        profile: isResearch ? 'research' : 'study',
-        isCodePack: false,
-        isStudyPack: !isResearch,
-        showStudio: true,
-        showAudioCoach: true,
-        showCardsDueStat: true,
-        showCodeWorkbench: false,
-        showCodeSlashTools: false,
-        showRepoConnectors: false,
-        navPacksLabel: 'Packs',
-        navJourneyLabel: isResearch ? 'Gap Log' : 'Journey',
-        mobileArtifactsLabel: 'Artifacts',
-        moreMenuAriaLabel: isResearch ? 'Additional research tools' : 'Additional study tools',
-        packKindLabel: isResearch ? 'Research Pack' : 'Study & Exam Pack',
-    };
-}
+export const CODE_PACK_SLOT_IDS = ['repo', 'issues', 'ci', 'docs'];
+export const SLOT_CONNECTOR_PROVIDERS = ['github', 'gitlab', 'linear', 'jira', 'ci', 'google_workspace', 'custom'];
 export const PROVIDER_LABELS = {
     github: 'GitHub',
     gitlab: 'GitLab',
     linear: 'Linear',
+    jira: 'Jira',
     ci: 'CI / Actions',
     google_workspace: 'Google Workspace',
-};
-export const DEFAULT_API_BASE_URLS = {
-    github: 'https://api.github.com',
-    gitlab: 'https://gitlab.com/api/v4',
-    linear: 'https://api.linear.app/graphql',
-    ci: 'https://api.github.com',
-    google_workspace: 'https://www.googleapis.com',
+    custom: 'Custom Webhook',
 };
 export const DEFAULT_CODE_SLOT_BINDINGS = {
-    architecture: { provider: 'github', label: 'RFCs & Design Docs Repo', targetBranch: 'main' },
-    code: { provider: 'github', label: 'Primary Source Repo & PRs', targetBranch: 'main' },
-    ops: { provider: 'ci', label: 'CI/CD Pipeline & Incidents', targetBranch: 'main' },
+    repo: { provider: 'github', label: 'Primary Repository', targetBranch: 'main' },
+    issues: { provider: 'linear', label: 'Issue Tracker', targetBranch: 'main' },
+    ci: { provider: 'github', label: 'CI Checks', targetBranch: 'main' },
+    docs: { provider: 'google_workspace', label: 'Design Docs', targetBranch: 'main' },
 };
+const CODE_ONLY_SLASH_COMMANDS = new Set([
+    'code', 'diff', 'rewind', 'undo', 'lsp', 'goal', 'loop', 'security', 'sec', 'ship',
+    'hooks', 'skills', 'team', 'sandbox', 'teleport', 'ide', 'plan', 'test',
+]);
+export function isCodeOnlySlashCommand(cmd) {
+    const clean = String(cmd || '').trim().toLowerCase().replace(/^\/+/, '');
+    return CODE_ONLY_SLASH_COMMANDS.has(clean);
+}
 export function isCodeDomainPack(pack) {
     if (!pack || typeof pack !== 'object')
         return false;
-    const id = String(pack.id || '').trim().toLowerCase();
-    if (id === 'software-engineering' || id === 'code' || id.startsWith('code-'))
+    const profile = String(pack.profile || pack.kind || '').toLowerCase();
+    if (profile === 'code' || profile === 'engineering' || profile === 'software')
         return true;
-    if (pack.capabilities?.codeNativeChrome === true)
-        return true;
-    const slotIds = Array.isArray(pack.workspaceSlots)
-        ? pack.workspaceSlots.map((s) => String(s?.id || '').toLowerCase())
-        : [];
-    return slotIds.includes('architecture') && slotIds.includes('code') && slotIds.includes('ops');
+    const id = String(pack.id || '').toLowerCase();
+    return /software|engineering|code|dev|frontend|backend|fullstack/.test(id);
 }
-export function normalizeSlotConnectorProvider(raw, fallback = 'github') {
-    const s = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
-    if (s === 'github' || s === 'gh')
-        return 'github';
-    if (s === 'gitlab' || s === 'gl')
-        return 'gitlab';
-    if (s === 'linear')
-        return 'linear';
-    if (s === 'ci' || s === 'actions' || s === 'github_actions' || s === 'gitlab_ci' || s === 'buildkite' || s === 'circleci')
-        return 'ci';
-    if (s === 'google_workspace' || s === 'google' || s === 'workspace' || s === 'gws')
-        return 'google_workspace';
-    return fallback;
-}
-export function maskConnectorSecret(token = '') {
-    const t = String(token || '').trim();
-    if (!t)
-        return '';
-    if (t.length <= 6)
-        return '••••••';
-    const prefix = t.includes('_') ? `${t.split('_')[0]}_` : t.slice(0, 3);
-    const tail = t.slice(-4);
-    return `${prefix}••••${tail}`;
-}
-export function serializePublicConnectorBinding(record) {
-    const slotId = String(record.slotId || '').trim().toLowerCase();
-    const defaults = DEFAULT_CODE_SLOT_BINDINGS[slotId] || {
-        provider: 'github',
-        label: `${slotId} connector`,
-        targetBranch: 'main',
+export function getPackFunctionScope(pack) {
+    const isCode = isCodeDomainPack(pack);
+    return {
+        profile: isCode ? 'code' : 'study',
+        isCodePack: isCode,
+        showStudio: !isCode,
+        showAudioCoach: !isCode,
+        showCardsDueStat: !isCode,
+        showCodeWorkbench: isCode,
+        showCodeSlashTools: isCode,
+        showRepoConnectors: isCode,
+        navPacksLabel: isCode ? 'Stacks' : 'Packs',
+        navJourneyLabel: isCode ? 'Roadmap' : 'Journey',
+        mobileArtifactsLabel: isCode ? 'Code' : 'Artifacts',
+        moreMenuAriaLabel: isCode ? 'More engineering views' : 'More study views',
+        packKindLabel: isCode ? 'Code pack' : 'Study pack',
     };
-    const provider = normalizeSlotConnectorProvider(record.provider, defaults.provider);
-    const token = String(record.token || '').trim();
-    const repoSlug = String(record.repoSlug || '').trim();
-    const projectKey = String(record.projectKey || '').trim();
-    const ciWorkflow = String(record.ciWorkflow || '').trim();
-    const targetBranch = String(record.targetBranch || defaults.targetBranch || 'main').trim() || 'main';
-    const apiBaseUrl = String(record.apiBaseUrl || DEFAULT_API_BASE_URLS[provider] || '').trim();
-    const enabled = record.enabled !== undefined ? Boolean(record.enabled) : true;
-    const connected = enabled && Boolean(repoSlug || projectKey || ciWorkflow || token);
+}
+export function getDomainPackChromeCopy(pack) {
+    const isCode = isCodeDomainPack(pack);
+    if (isCode) {
+        return {
+            isCodePack: true,
+            quickActionLabel: 'Open Code',
+            contextSummaryLabel: 'Live context · Code workspace',
+            inputPlaceholder: 'Ask about this repo, or type /code, /diff, /test, /plan...',
+            inputAriaLabel: 'Code assistant prompt input',
+            statusKeysPrefix: 'Local code mode',
+            statusReadyLabel: 'Code workspace ready',
+            statusOfflineLabel: 'Offline code mode',
+            briefKicker: 'Engineering Brief',
+            briefIdleHeadline: 'Repository status ready',
+            briefIdleSubtitle: 'Connect GitHub, Linear, or CI slots to pull live updates.',
+            briefLocalHeadline: 'Local coding session active',
+            briefPrimaryBtn: 'Open Workbench',
+            briefSecondaryBtn: 'New Task',
+            briefTertiaryBtn: 'Check CI',
+            briefAccountsBtn: 'Connectors',
+            briefPrimaryPrompt: 'Summarize open engineering tasks, active branch diffs, and failing checks.',
+            workerFallbackTitle: 'Coding Worker',
+            emptySubtitle: 'Start a coding session or link a repository slot to inspect files and diffs.',
+            starterButtons: [
+                { label: 'Inspect diff', starter: '/diff' },
+                { label: 'Run checks', starter: '/test' },
+                { label: 'Draft plan', starter: '/plan ' },
+            ],
+        };
+    }
+    return {
+        isCodePack: false,
+        quickActionLabel: 'Quick Studio',
+        contextSummaryLabel: 'Live context · Study workspace',
+        inputPlaceholder: 'Ask a question, paste notes, or type /brief...',
+        inputAriaLabel: 'Tutor prompt input',
+        statusKeysPrefix: 'Local study mode',
+        statusReadyLabel: 'Study workspace ready',
+        statusOfflineLabel: 'Offline study mode',
+        briefKicker: 'Daily Study Brief',
+        briefIdleHeadline: 'Ready for today’s session',
+        briefIdleSubtitle: 'Review due items, plan tasks, or connect Google Workspace.',
+        briefLocalHeadline: 'Local study brief active',
+        briefPrimaryBtn: 'Practice Now',
+        briefSecondaryBtn: 'Add Task',
+        briefTertiaryBtn: 'Schedule',
+        briefAccountsBtn: 'Accounts',
+        briefPrimaryPrompt: 'Create a focused daily study brief based on my current priorities and pending items.',
+        workerFallbackTitle: 'Study Worker',
+        emptySubtitle: 'Ask a question or pick a source to begin.',
+        starterButtons: [
+            { label: 'Daily brief', starter: '/brief' },
+            { label: 'Quiz me', starter: 'Quiz me on my weakest recent topic.' },
+        ],
+    };
+}
+export function serializePublicConnectorBinding(input = {}) {
+    const slotId = String(input?.slotId || '').trim().toLowerCase();
+    const provider = String(input?.provider || DEFAULT_CODE_SLOT_BINDINGS[slotId]?.provider || 'github').trim().toLowerCase();
+    const hasToken = Boolean(input?.token && String(input.token).trim().length > 0);
     return {
         slotId,
         provider,
-        label: String(record.label || defaults.label).trim().slice(0, 80),
-        repoSlug: repoSlug.slice(0, 140),
-        targetBranch: targetBranch.slice(0, 120),
-        apiBaseUrl: apiBaseUrl.slice(0, 200),
-        ciWorkflow: ciWorkflow.slice(0, 120),
-        projectKey: projectKey.slice(0, 80),
-        enabled,
-        connected,
-        hasToken: Boolean(token),
-        maskedToken: maskConnectorSecret(token),
-        updatedAt: String(record.updatedAt || ''),
+        label: String(input?.label || DEFAULT_CODE_SLOT_BINDINGS[slotId]?.label || slotId),
+        repoSlug: String(input?.repoSlug || ''),
+        targetBranch: String(input?.targetBranch || 'main'),
+        apiBaseUrl: String(input?.apiBaseUrl || ''),
+        ciWorkflow: String(input?.ciWorkflow || ''),
+        projectKey: String(input?.projectKey || ''),
+        enabled: input?.enabled !== false,
+        hasToken,
+        updatedAt: String(input?.updatedAt || ''),
     };
 }
-function isBlockedInternalHost(hostname = '') {
-    const h = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
-    if (!h)
-        return true;
-    if (h === '169.254.169.254' || h === 'metadata.google.internal' || h === 'metadata.internal')
-        return true;
-    if (/^169\.254\./.test(h))
-        return true;
-    if (/^127\./.test(h) || h === 'localhost' || h === '::1' || h === '0.0.0.0')
-        return true;
-    if (/^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[0-1])\./.test(h))
-        return true;
-    return false;
-}
-export function validateApiBaseUrl(raw = '', provider = 'github') {
-    const trimmed = String(raw || '').trim() || DEFAULT_API_BASE_URLS[provider];
-    let parsed;
-    try {
-        parsed = new URL(trimmed);
-    }
-    catch {
-        return { ok: false, error: 'API Base URL must be a valid URL.' };
-    }
-    if (parsed.protocol !== 'https:') {
-        return { ok: false, error: 'API Base URL must use https://.' };
-    }
-    if (isBlockedInternalHost(parsed.hostname)) {
-        return { ok: false, error: 'API Base URL cannot target localhost or private/metadata network addresses.' };
-    }
-    return { ok: true, url: `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '') };
-}
-export function validateRepoConnectorInput(slotIdInput, raw = {}) {
+export function validateRepoConnectorInput(slotIdRaw, input = {}) {
     const errors = [];
-    const slotId = String(slotIdInput || '').trim().toLowerCase();
+    const slotId = String(slotIdRaw || input?.slotId || '').trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(slotId)) {
         errors.push('Invalid slot identifier.');
     }
-    const defaults = DEFAULT_CODE_SLOT_BINDINGS[slotId] || {
-        provider: 'github',
-        label: `${slotId || 'slot'} connector`,
-        targetBranch: 'main',
-    };
-    const provider = normalizeSlotConnectorProvider(raw?.provider, defaults.provider);
-    const label = String(raw?.label || defaults.label).trim().slice(0, 80) || defaults.label;
-    const repoSlug = String(raw?.repoSlug || '').trim().slice(0, 140);
-    const projectKey = String(raw?.projectKey || '').trim().slice(0, 80);
-    const ciWorkflow = String(raw?.ciWorkflow || '').trim().slice(0, 120);
-    const targetBranch = String(raw?.targetBranch || defaults.targetBranch || 'main').trim().slice(0, 120) || 'main';
-    const enabled = raw?.enabled !== undefined ? Boolean(raw.enabled) : true;
-    const clearToken = Boolean(raw?.clearToken);
-    const apiRes = validateApiBaseUrl(raw?.apiBaseUrl || '', provider);
-    if (apiRes.ok === false) {
-        errors.push(apiRes.error);
+    const provider = String(input?.provider || DEFAULT_CODE_SLOT_BINDINGS[slotId]?.provider || 'github').trim().toLowerCase();
+    if (!SLOT_CONNECTOR_PROVIDERS.includes(provider)) {
+        errors.push(`Unsupported provider "${provider}".`);
     }
-    if (repoSlug && !/^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)+$/.test(repoSlug)) {
-        errors.push('Repository must use owner/repo format (or group/subgroup/repo).');
+    const apiBaseUrl = String(input?.apiBaseUrl || '').trim();
+    if (apiBaseUrl && !/^https?:\/\//i.test(apiBaseUrl)) {
+        errors.push('API base URL must start with http:// or https://.');
     }
-    if (targetBranch && (targetBranch.includes('..') || /[\s~^:?*[\\\x00-\x1f]/.test(targetBranch))) {
-        errors.push('Target branch contains invalid git ref characters.');
-    }
-    if (projectKey && !/^[A-Za-z0-9._-]{1,80}$/.test(projectKey)) {
-        errors.push('Project / Team key may only contain letters, digits, dots, underscores, and hyphens.');
-    }
-    if (ciWorkflow && /[\r\n<>]/.test(ciWorkflow)) {
-        errors.push('CI workflow name contains invalid characters.');
-    }
-    if (provider !== 'google_workspace') {
-        if (provider === 'linear' && !projectKey && !repoSlug) {
-            errors.push('Linear slot requires a Team/Project key (e.g. ENG).');
-        }
-        else if ((provider === 'github' || provider === 'gitlab') && !repoSlug) {
-            errors.push(`${PROVIDER_LABELS[provider]} slot requires a repository (owner/repo).`);
-        }
-        else if (provider === 'ci' && !repoSlug && !ciWorkflow) {
-            errors.push('CI slot requires a repository (owner/repo) or workflow name.');
-        }
-    }
-    let token;
-    if (typeof raw?.token === 'string' && raw.token.trim()) {
-        const cleaned = raw.token.trim();
-        if (cleaned.length > 512) {
-            errors.push('Access token is unexpectedly long.');
-        }
-        else {
-            token = cleaned;
-        }
-    }
-    if (errors.length) {
+    if (errors.length > 0) {
         return { ok: false, errors, normalized: null };
     }
     return {
@@ -262,175 +147,43 @@ export function validateRepoConnectorInput(slotIdInput, raw = {}) {
         normalized: {
             slotId,
             provider,
-            label,
-            repoSlug,
-            targetBranch,
-            apiBaseUrl: apiRes.ok ? apiRes.url : DEFAULT_API_BASE_URLS[provider],
-            ciWorkflow,
-            projectKey,
-            enabled,
-            ...(token !== undefined ? { token } : {}),
-            clearToken,
+            label: String(input?.label || DEFAULT_CODE_SLOT_BINDINGS[slotId]?.label || slotId).trim(),
+            repoSlug: String(input?.repoSlug || '').trim(),
+            targetBranch: String(input?.targetBranch || 'main').trim() || 'main',
+            apiBaseUrl,
+            ciWorkflow: String(input?.ciWorkflow || '').trim(),
+            projectKey: String(input?.projectKey || '').trim(),
+            enabled: input?.enabled !== false,
+            clearToken: Boolean(input?.clearToken),
+            token: input?.token !== undefined ? String(input.token) : undefined,
         },
     };
 }
-export function buildCodePackBriefSummary(input) {
+export function buildCodePackBriefSummary(input = {}) {
     const sessions = Array.isArray(input.sessions) ? input.sessions : [];
     const connectors = Array.isArray(input.connectors) ? input.connectors : [];
-    const connected = connectors.filter(c => c.connected);
-    const modifiedFilesCount = sessions.reduce((acc, s) => acc + Math.max(0, Number(s.modifiedCount) || 0), 0);
-    const errorCount = sessions.reduce((acc, s) => acc + Math.max(0, Number(s.errorCount) || 0), 0);
-    const warningCount = sessions.reduce((acc, s) => acc + Math.max(0, Number(s.warningCount) || 0), 0);
-    const openPrCount = Math.max(0, Number(input.openPrCount) || sessions.reduce((acc, s) => acc + Math.max(0, Number(s.prCount) || 0), 0));
-    const failingChecksCount = Math.max(0, Number(input.failingChecksCount) || errorCount);
-    const primaryBranch = input.activeBranch || sessions[0]?.branch || '';
-    const totalSlotsCount = Math.max(3, connectors.length || 3);
-    const parts = [];
-    if (sessions.length > 0) {
-        parts.push(`${sessions.length} worktree${sessions.length === 1 ? '' : 's'}${primaryBranch ? ` (${primaryBranch})` : ''}`);
-    }
-    else {
-        parts.push('Repo ready');
-    }
-    parts.push(`${modifiedFilesCount} modified`);
-    if (failingChecksCount > 0) {
-        parts.push(`${failingChecksCount} failing check${failingChecksCount === 1 ? '' : 's'}`);
-    }
-    else {
-        parts.push('0 failing checks');
-    }
-    if (openPrCount > 0) {
-        parts.push(`${openPrCount} open PR${openPrCount === 1 ? '' : 's'}`);
-    }
-    if (connected.length > 0) {
-        parts.push(`${connected.length}/${totalSlotsCount} Repo/CI slots linked`);
-    }
-    const headline = connected.length > 0 || sessions.length > 0
-        ? parts.join(' · ')
-        : 'Local Repo Status ready · Connect GitHub/GitLab/Linear/CI slots in Sign In';
-    const subtitle = connected.length > 0
-        ? `Linked: ${connected.map(c => `${c.slotId}→${PROVIDER_LABELS[c.provider]}${c.repoSlug ? ` (${c.repoSlug}@${c.targetBranch})` : c.projectKey ? ` (${c.projectKey})` : ''}`).join(' · ')}`
-        : 'No remote GitHub, GitLab, Linear, or CI slots connected yet. Local git worktrees & diagnostics remain active.';
-    const rows = [];
-    if (sessions.length > 0) {
-        sessions.slice(0, 3).forEach(s => {
-            const errs = Math.max(0, Number(s.errorCount) || 0);
-            rows.push({
-                tag: errs > 0 ? 'Failing' : 'Worktree',
-                tone: errs > 0 ? 'err' : 'accent',
-                text: `${s.title || s.sessionId || 'Coding session'} · ${s.branch || 'main'} · ${Number(s.modifiedCount) || 0} changed${errs > 0 ? ` · ${errs} error${errs === 1 ? '' : 's'}` : ''}`,
-            });
-        });
-    }
-    connected.slice(0, 3).forEach(c => {
-        const target = c.repoSlug ? `${c.repoSlug}@${c.targetBranch}` : c.projectKey || c.ciWorkflow || 'Configured';
-        rows.push({
-            tag: PROVIDER_LABELS[c.provider],
-            tone: 'ok',
-            text: `${c.slotId}: ${target}${c.ciWorkflow && c.repoSlug ? ` · ${c.ciWorkflow}` : ''}`,
-        });
-    });
-    if (openPrCount > 0) {
-        rows.push({
-            tag: 'PR Stack',
-            tone: 'warn',
-            text: `${openPrCount} open PR / stacked branch${openPrCount === 1 ? '' : 'es'} awaiting review or CI green`,
-        });
-    }
+    const linkedCount = connectors.filter(c => c?.enabled && (c?.repoSlug || c?.projectKey || c?.hasToken)).length;
+    const totalModified = sessions.reduce((sum, s) => sum + Number(s?.modifiedCount || 0), 0);
+    const totalErrors = sessions.reduce((sum, s) => sum + Number(s?.errorCount || 0), 0);
+    const totalWarnings = sessions.reduce((sum, s) => sum + Number(s?.warningCount || 0), 0);
+    const openPrCount = Number(input.openPrCount || 0);
+    const activeBranch = String(input.activeBranch || sessions[0]?.branch || '');
     return {
-        headline,
-        subtitle,
-        connectedSlotsCount: connected.length,
-        totalSlotsCount,
+        headline: sessions.length
+            ? `${sessions.length} active session(s) · ${totalModified} modified file(s)`
+            : 'No active coding sessions',
+        subtitle: `${linkedCount}/${connectors.length || CODE_PACK_SLOT_IDS.length} connectors linked · ${totalErrors} error(s), ${totalWarnings} warning(s)`,
         sessionCount: sessions.length,
-        modifiedFilesCount,
-        errorCount,
-        warningCount,
-        failingChecksCount,
+        linkedConnectorCount: linkedCount,
+        totalModified,
+        modifiedFilesCount: totalModified,
+        totalErrors,
+        errorCount: totalErrors,
+        totalWarnings,
+        warningCount: totalWarnings,
         openPrCount,
-        rows,
-    };
-}
-export function getDomainPackChromeCopy(pack) {
-    if (isCodeDomainPack(pack)) {
-        return {
-            isCodePack: true,
-            quickActionLabel: 'Code Worktree',
-            briefKicker: 'Repo & CI Brief',
-            briefIdleHeadline: 'Repo Status ready · Connect GitHub/GitLab/Linear/CI slots in Sign In',
-            briefLocalHeadline: 'Local Repo Status ready · Connect GitHub/GitLab/Linear/CI slots for live PR & CI sync',
-            briefIdleSubtitle: 'Connect GitHub, GitLab, Linear, or CI targets per slot in Sign In to surface open PRs, failing checks, and branch targets.',
-            briefPrimaryBtn: 'Start Code Task',
-            briefPrimaryPrompt: '/code Inspect git status, failing checks/diagnostics, and open diff in the active worktree.',
-            briefSecondaryBtn: 'Create Follow-Up Task',
-            briefTertiaryBtn: 'Open Repo & CI Slots',
-            briefAccountsBtn: 'Repo & CI Connectors',
-            statusReadyLabel: 'Local code mode · Ready',
-            statusOfflineLabel: 'Local code mode · Offline-ready',
-            statusKeysPrefix: 'Local code mode',
-            contextSummaryLabel: 'Live context · Type to target relevant repo files, symbols & docs dynamically',
-            inputPlaceholder: 'Ask about this repo, /code, /lsp, /security, /ship, /plan (Shift+Tab), or /dispatch...',
-            inputAriaLabel: 'Ask your code coordinator',
-            emptySubtitle: 'Grounded in your isolated Git worktree, repo docs, LSP symbols & CI status. Pick a quick starter or type below:',
-            workerFallbackTitle: 'Focused Code Worker',
-            starterButtons: [
-                {
-                    label: 'Repo Status & Diff',
-                    starter: '/code Inspect git status, modified files, and summarize the current worktree diff.',
-                },
-                {
-                    label: 'Fix Failing Tests',
-                    starter: '/code Run diagnostics and tests, pinpoint any failures, and propose minimal fixes.',
-                },
-                {
-                    label: 'Review Open PRs',
-                    starter: '/code Review the active branch stack, open PR changes, and flag security risks.',
-                },
-                {
-                    label: 'Dispatch Parallel Audit',
-                    starter: '/dispatch Audit security risks || Check test coverage gaps || Review API contract edges',
-                },
-            ],
-        };
-    }
-    return {
-        isCodePack: false,
-        quickActionLabel: 'Daily Practice',
-        briefKicker: "Today's Brief",
-        briefIdleHeadline: 'Study Brief ready · Connect Google Workspace in Sign In for live triage',
-        briefLocalHeadline: 'Local Study Radar ready · Connect Google Workspace in Sign In for live Calendar/Gmail sync',
-        briefIdleSubtitle: 'Connect Google Workspace accounts in Sign In for live Calendar, Gmail & Tasks triage.',
-        briefPrimaryBtn: 'Start Practice Worker',
-        briefPrimaryPrompt: "Create a high-yield daily practice drill targeting today's weakest topics.",
-        briefSecondaryBtn: 'Add to Google Tasks',
-        briefTertiaryBtn: 'Schedule Study Block',
-        briefAccountsBtn: 'Workspace Accounts',
-        statusReadyLabel: 'Local study mode · Ready',
-        statusOfflineLabel: 'Local study mode · Offline-ready',
-        statusKeysPrefix: 'Local study mode',
-        contextSummaryLabel: 'Live context · Type to target relevant study slices dynamically',
-        inputPlaceholder: 'Ask a doubt, /compact focus, /context, /clear, /btw, or /dispatch...',
-        inputAriaLabel: 'Ask your project tutor',
-        emptySubtitle: 'Grounded in your 5-Layer MUVERA KB, Mastery Docs, Semantic Clusters & Active Recall. Pick a quick starter or type below:',
-        workerFallbackTitle: 'Focused Study Worker',
-        starterButtons: [
-            {
-                label: 'Weak Topics Drill',
-                starter: 'Build a fast trap checklist and 3 exam drills from my weakest Quant & Reasoning topics.',
-            },
-            {
-                label: 'Mistake Radar Summary',
-                starter: 'Review recent mistakes and create an interactive HTML summary card.',
-            },
-            {
-                label: 'Dispatch Parallel Workers',
-                starter: '/dispatch Create parallel Quant Ratio drills || Reasoning Syllogism traps || Banking GA digest',
-            },
-            {
-                label: 'Study Artifact Card',
-                starter: "Create an interactive HTML formula & shortcut reference card for today's study topics.",
-            },
-        ],
+        activeBranch,
+        generatedAt: new Date().toISOString(),
     };
 }
 //# sourceMappingURL=code-pack-connectors.js.map

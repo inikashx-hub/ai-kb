@@ -3,422 +3,115 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AI KB Code — Agentic Coding Workspace</title>
-    <meta name="description" content="Standalone zero-build agentic coding environment for Cloudflare static sites and full GitHub repositories." />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
-    <link rel="stylesheet" href="./styles.css?v=4" />
+    <title>Code Workbench</title>
+    <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div class="cc-app">
-      <!-- Top Bar (3-zone layout) -->
-      <header class="cc-topbar">
-        <div class="cc-brand">
-          <svg class="cc-brand-glyph" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M5 7L10 12L5 17" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="M13 17H19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
-          </svg>
-          <span class="cc-brand-name">AI KB Code</span>
-        </div>
-
-        <nav class="cc-nav" aria-label="Workspace actions">
-          <button type="button" class="cc-nav-btn" id="openImportRepoBtn">Import Repo</button>
-          <button type="button" class="cc-nav-btn hide-mobile" id="openPaletteBtn">Commands</button>
-          <button type="button" class="cc-nav-btn hide-mobile" id="openConnectorsBtn">Connectors</button>
-          <a href="../" class="cc-nav-btn">Home</a>
-        </nav>
-
-        <div class="cc-topbar-cta">
-          <button type="button" class="cc-btn cc-btn-accent" id="runActiveBtn">Run</button>
-        </div>
-      </header>
-
-      <!-- Compact Workspace Strip -->
-      <div class="cc-strip">
-        <div class="cc-strip-left">
-          <button type="button" class="cc-btn cc-btn-ghost cc-strip-icon-btn" id="toggleExplorerBtn" title="Toggle file explorer" aria-expanded="true">
-            Files
-          </button>
-          <select id="templateSelect" class="cc-select" aria-label="Workspace or template">
-            <option value="cloudflare-worker">Cloudflare Worker API</option>
-            <option value="web-app">Web App (Live Preview)</option>
-            <option value="js-algorithms">Algorithms &amp; Unit Tests</option>
-          </select>
-          <select id="nodeSessionSelect" class="cc-select hidden" aria-label="Node worktree session"></select>
-          <select id="runtimeModeSelect" class="cc-select hide-mobile" aria-label="Execution mode">
-            <option value="browser">Browser Workspace</option>
-            <option value="node">Node Worktree</option>
-          </select>
-          <span class="cc-repo-meta tabular" id="repoMetaText">5 files</span>
-        </div>
-
-        <div class="cc-strip-center hide-mobile" role="group" aria-label="Workspace layout">
-          <button type="button" class="cc-seg-btn" data-layout="agent" aria-pressed="false">Agent</button>
-          <button type="button" class="cc-seg-btn active" data-layout="split" aria-pressed="true">Split</button>
-          <button type="button" class="cc-seg-btn" data-layout="editor" aria-pressed="false">Editor</button>
-        </div>
-
-        <div class="cc-strip-right hide-mobile">
-          <button type="button" class="cc-btn cc-btn-ghost" id="runTestsBtn">Test</button>
-          <button type="button" class="cc-btn cc-btn-ghost" id="checkpointBtn">Checkpoint</button>
-          <button type="button" class="cc-btn cc-btn-ghost" id="exportBtn">Export</button>
-        </div>
+    <header class="cw-header">
+      <div class="cw-brand">
+        <a href="../" class="cw-back">← Workspace</a>
+        <h1>Code Workbench</h1>
       </div>
-
-      <!-- Mobile Pane Switcher -->
-      <div class="cc-mobile-switcher" role="tablist" aria-label="Mobile workspace view">
-        <button type="button" class="mobile-tab" data-mobile-pane="files" aria-pressed="false">Files</button>
-        <button type="button" class="mobile-tab active" data-mobile-pane="agent" aria-pressed="true">Agent</button>
-        <button type="button" class="mobile-tab" data-mobile-pane="editor" aria-pressed="false">Code</button>
-        <button type="button" class="mobile-tab" data-mobile-pane="output" aria-pressed="false">Output</button>
+      <div class="cw-actions">
+        <button id="cwRefreshBtn" type="button">Refresh Sessions</button>
       </div>
-
-      <!-- Main 3-Pane Shell -->
-      <main class="cc-shell" id="ideShell" data-layout="split" data-mobile-pane="agent">
-        <!-- Left Rail: Collapsible Explorer -->
-        <aside class="cc-explorer" id="explorerPane" aria-label="File explorer">
-          <div class="cc-rail-tabs" role="tablist">
-            <button type="button" class="cc-tab active" data-exp-tab="files" role="tab" aria-selected="true">Files</button>
-            <button type="button" class="cc-tab" data-exp-tab="search" role="tab" aria-selected="false">Search</button>
-          </div>
-
-          <div class="cc-exp-body" id="explorerFilesPane">
-            <div class="cc-exp-actions">
-              <button type="button" class="cc-mini-btn" id="newFileBtn" title="New file">+ File</button>
-              <button type="button" class="cc-mini-btn" id="openFolderBtn" title="Open local folder">Folder</button>
-              <button type="button" class="cc-mini-btn" id="importFilesBtn" title="Import local files">Files</button>
-              <button type="button" class="cc-mini-btn" id="resetTemplateBtn" title="Reset starter files">Reset</button>
-            </div>
-            <div class="cc-exp-filter">
-              <input type="search" id="fileFilterInput" class="cc-input cc-input-sm" placeholder="Filter files..." autocomplete="off" />
-            </div>
-            <div class="cc-file-tree" id="fileTree" role="tree" aria-label="Workspace files"></div>
-            <div class="cc-exp-foot">
-              <button type="button" class="cc-btn cc-btn-subtle cc-btn-block" id="sidebarImportRepoBtn">Import GitHub Repo</button>
-            </div>
-          </div>
-
-          <div class="cc-exp-body hidden" id="explorerSearchPane">
-            <form class="cc-grep-form" id="grepForm">
-              <input type="search" id="grepInput" class="cc-input cc-input-sm" placeholder="Search code..." autocomplete="off" />
-              <button type="submit" class="cc-mini-btn">Find</button>
-            </form>
-            <div class="cc-grep-results" id="grepResults">
-              <p class="cc-muted">Search across every imported file in this workspace.</p>
-            </div>
-          </div>
-        </aside>
-
-        <!-- Center Stage: Claude Code Agent Transcript & Composer -->
-        <section class="cc-agent-pane" id="agentPane" aria-label="Coding agent">
-          <div class="cc-agent-head">
-            <div class="cc-agent-head-title">
-              <span class="cc-prompt-sig">&gt;_</span>
-              <span id="agentRepoTitle">Cloudflare Worker API</span>
-            </div>
-            <div class="cc-agent-head-actions">
-              <span class="cc-meta tabular" id="agentTurnMeta">Ready</span>
-              <button type="button" class="cc-mini-btn" id="compactAgentBtn" title="Compact older turns">Compact</button>
-              <button type="button" class="cc-mini-btn" id="clearAgentBtn" title="Clear transcript">Clear</button>
-            </div>
-          </div>
-
-          <div class="cc-transcript" id="agentTranscript" aria-live="polite"></div>
-
-          <form class="cc-composer-wrap" id="agentForm" autocomplete="off">
-            <!-- Autocomplete popover for / commands and @ files -->
-            <div class="cc-suggest hidden" id="composerSuggestPopover" role="listbox" aria-label="Suggestions"></div>
-
-            <!-- Attached @file chips -->
-            <div class="cc-attach-row hidden" id="attachedFilesRow"></div>
-
-            <div class="cc-composer-box">
-              <span class="cc-caret" aria-hidden="true">❯</span>
-              <textarea
-                id="agentInput"
-                class="cc-composer-input"
-                rows="1"
-                placeholder="Ask to edit, explain, debug — try / for commands or @ for files..."
-                aria-label="Coding agent prompt"
-              ></textarea>
-            </div>
-
-            <div class="cc-composer-foot">
-              <div class="cc-composer-meta">
-                <button type="button" class="cc-mode-btn" id="permissionModeBtn" data-mode="ask" title="Cycle permission mode (Shift+Tab)">
-                  <span class="cc-mode-key">Shift+Tab</span>
-                  <span id="permissionModeLabel">Ask before edits</span>
-                </button>
-                <span class="cc-context-meter tabular" id="contextTokenMeter" title="Estimated prompt + attached context tokens">~0 / 128k tok</span>
-                <label class="cc-check-inline" title="Include active editor file automatically">
-                  <input type="checkbox" id="includeActiveFileChk" checked />
-                  <span>Active file</span>
-                </label>
-              </div>
-              <div class="cc-composer-btns">
-                <button type="button" class="cc-btn cc-btn-ghost hidden" id="agentStopBtn">Stop</button>
-                <button type="submit" class="cc-btn cc-btn-accent" id="agentSendBtn">Send</button>
-              </div>
-            </div>
-          </form>
+    </header>
+    <main class="cw-main">
+      <aside class="cw-sidebar">
+        <section class="cw-side-section" aria-label="Coding sessions">
+          <h2>Sessions</h2>
+          <ul id="cwSessionList" class="cw-list"></ul>
         </section>
+        <section class="cw-side-section" aria-label="Workbench files">
+          <h2>Files</h2>
+          <ul id="cwFileList" class="cw-list"></ul>
+        </section>
+      </aside>
+      <section class="cw-panel">
+        <div class="cw-panel-head">
+          <h2 id="cwSessionTitle">Tool Interface</h2>
+          <span id="cwMaxSteps" class="cw-meta">Step budget: 12</span>
+        </div>
 
-        <!-- Right Inspector Pane: Code / Diff / Preview / Terminal / Problems -->
-        <section class="cc-inspector" id="inspectorPane" aria-label="Code and output inspector">
-          <div class="cc-inspector-tabs" role="tablist">
-            <button type="button" class="cc-tab active" data-panel-tab="code" role="tab" aria-selected="true">Code</button>
-            <button type="button" class="cc-tab" data-panel-tab="diff" role="tab" aria-selected="false">
-              Diff <span class="cc-tab-count tabular" id="diffBadgeText">0</span>
-            </button>
-            <button type="button" class="cc-tab" data-panel-tab="preview" role="tab" aria-selected="false">Preview</button>
-            <button type="button" class="cc-tab" data-panel-tab="terminal" role="tab" aria-selected="false">Terminal</button>
-            <button type="button" class="cc-tab" data-panel-tab="diagnostics" role="tab" aria-selected="false">
-              Problems <span class="cc-tab-count tabular" id="diagBadgeText">0</span>
-            </button>
-          </div>
-
-          <!-- Code Tab -->
-          <div class="cc-panel" id="panelCode">
-            <div class="cc-editor-tabs" id="editorTabs" role="tablist" aria-label="Open files"></div>
-            <div class="cc-editor-bar">
-              <div class="cc-editor-path-wrap">
-                <span class="cc-editor-path" id="activeFilePath">No file open</span>
-                <span class="cc-meta tabular" id="activeFileMeta">—</span>
-              </div>
-              <div class="cc-editor-bar-actions">
-                <button type="button" class="cc-mini-btn" id="attachActiveBtn" title="Attach active file to agent">@ Attach</button>
-                <button type="button" class="cc-mini-btn embed-only" id="sendToThreadBtn" title="Send active file to active parallel thread">→ Thread</button>
-                <button type="button" class="cc-mini-btn" id="findToggleBtn" title="Find in file (Ctrl+F)">Find</button>
-                <button type="button" class="cc-mini-btn" id="saveFileBtn" title="Save (Ctrl+S)">Save</button>
-                <button type="button" class="cc-mini-btn" id="renameFileBtn">Rename</button>
-                <button type="button" class="cc-mini-btn cc-mini-danger" id="deleteFileBtn">Delete</button>
-              </div>
-            </div>
-
-            <div class="cc-find-bar hidden" id="findBar">
-              <input type="search" id="findInput" class="cc-input cc-input-sm" placeholder="Find in file..." />
-              <span class="cc-meta tabular" id="findCount">0/0</span>
-              <button type="button" class="cc-mini-btn" id="findPrevBtn">Prev</button>
-              <button type="button" class="cc-mini-btn" id="findNextBtn">Next</button>
-              <button type="button" class="cc-mini-btn" id="findCloseBtn">Close</button>
-            </div>
-
-            <div class="cc-editor-empty hidden" id="editorEmptyState">
-              <p class="cc-muted">Select a file from Explorer or ask the agent to create one.</p>
-              <button type="button" class="cc-btn cc-btn-subtle" id="emptyNewFileBtn">Create file</button>
-            </div>
-
-            <div class="cc-code-surface" id="codeSurface">
-              <pre class="cc-gutter tabular" id="lineGutter" aria-hidden="true">1</pre>
-              <div class="cc-code-stack">
-                <pre class="cc-code-highlight" id="codeHighlight" aria-hidden="true"><code id="codeHighlightInner"></code></pre>
-                <textarea
-                  id="codeTextarea"
-                  class="cc-code-input"
-                  spellcheck="false"
-                  autocapitalize="off"
-                  autocomplete="off"
-                  autocorrect="off"
-                  aria-label="Code editor"
-                ></textarea>
-              </div>
-            </div>
-
-            <div class="cc-editor-foot tabular">
-              <span id="workspaceStatusText">Saved locally</span>
-              <span><span id="langStatus">javascript</span> · <span id="cursorStatus">Ln 1, Col 1</span></span>
-            </div>
-          </div>
-
-          <!-- Diff Tab -->
-          <div class="cc-panel hidden" id="panelDiff">
-            <div class="cc-panel-bar">
-              <select id="checkpointSelect" class="cc-select cc-select-sm" aria-label="Compare snapshot">
-                <option value="">Baseline snapshot</option>
+        <form id="cwToolForm" class="cw-form" aria-label="Agent tool runner">
+          <div class="cw-row">
+            <div class="cw-field">
+              <label for="cwToolSelect">Tool</label>
+              <select id="cwToolSelect" name="tool">
+                <option value="read_file">read_file (windowed)</option>
+                <option value="search_files">search_files (paths first)</option>
+                <option value="edit_file">edit_file (syntax gated)</option>
+                <option value="write_file">write_file (syntax gated)</option>
+                <option value="run_command">run_command (run/test/check/diff)</option>
+                <option value="list_files">list_files</option>
               </select>
-              <span class="cc-meta tabular" id="diffSummaryText">Clean</span>
-              <div class="cc-panel-bar-right">
-                <button type="button" class="cc-mini-btn" id="copyPatchBtn">Copy Patch</button>
-                <button type="button" class="cc-mini-btn" id="restoreCheckpointBtn" disabled>Restore</button>
-              </div>
             </div>
-            <div class="cc-diff-scroll" id="diffOutput"></div>
-          </div>
-
-          <!-- Preview Tab -->
-          <div class="cc-panel hidden" id="panelPreview">
-            <div class="cc-panel-bar">
-              <span class="cc-meta" id="previewEntryLabel">index.html</span>
-              <div class="cc-panel-bar-right">
-                <button type="button" class="cc-mini-btn" id="refreshPreviewBtn">Reload</button>
-              </div>
+            <div class="cw-field cw-grow" data-tools="read_file write_file edit_file">
+              <label for="cwPathInput">File Path</label>
+              <input id="cwPathInput" type="text" value="src/app.js" placeholder="src/app.js" />
             </div>
-            <iframe
-              id="previewFrame"
-              class="cc-preview-frame"
-              sandbox="allow-scripts allow-forms allow-modals"
-              title="Live HTML preview"
-            ></iframe>
           </div>
 
-          <!-- Terminal Tab -->
-          <div class="cc-panel hidden" id="panelTerminal">
-            <div class="cc-terminal-out" id="terminalOutput" aria-live="polite"></div>
-            <form class="cc-terminal-form" id="terminalForm" autocomplete="off">
-              <span class="cc-caret">$</span>
-              <input
-                type="text"
-                id="terminalInput"
-                class="cc-terminal-input"
-                placeholder="Type ls, grep, diff, test, run, commit, help..."
-                aria-label="Terminal command"
-              />
-            </form>
+          <div class="cw-row" data-tools="read_file">
+            <div class="cw-field">
+              <label for="cwStartLine">Start Line</label>
+              <input id="cwStartLine" type="number" min="1" placeholder="1" />
+            </div>
+            <div class="cw-field">
+              <label for="cwEndLine">End Line</label>
+              <input id="cwEndLine" type="number" min="1" placeholder="120 (default page)" />
+            </div>
           </div>
 
-          <!-- Diagnostics / Problems Tab -->
-          <div class="cc-panel hidden" id="panelDiagnostics">
-            <div class="cc-diag-scroll" id="diagnosticsOutput"></div>
-          </div>
-        </section>
-      </main>
-    </div>
-
-    <!-- Hidden pickers & sandbox runner -->
-    <input type="file" id="hiddenFileInput" multiple class="hidden" />
-    <iframe id="runnerSandboxFrame" class="hidden" sandbox="allow-scripts" title="Sandbox JS runner"></iframe>
-
-    <!-- Import GitHub Repository Dialog (Full-repo, no 30-file cap) -->
-    <dialog class="cc-dialog cc-dialog-wide" id="importRepoDialog" aria-labelledby="importRepoTitle">
-      <form id="importRepoForm" class="cc-dialog-body">
-        <div class="cc-dialog-head">
-          <div>
-            <h2 id="importRepoTitle">Import GitHub Repository</h2>
-            <p class="cc-muted">Pull up to 5,000 text files directly into this browser workspace — zero server setup required.</p>
-          </div>
-          <button type="button" class="cc-mini-btn" id="closeImportRepoBtn">Close</button>
-        </div>
-
-        <div class="cc-form-grid">
-          <label class="cc-field cc-field-full">
-            Repository (owner/repo or GitHub URL)
-            <input type="text" id="impRepoSlug" class="cc-input" placeholder="e.g. cloudflare/workers-sdk or https://github.com/owner/repo" required />
-          </label>
-          <label class="cc-field">
-            Branch (blank = auto-detect default)
-            <input type="text" id="impBranch" class="cc-input" placeholder="auto" />
-          </label>
-          <label class="cc-field">
-            Path prefix filter (optional)
-            <input type="text" id="impPathPrefix" class="cc-input" placeholder="e.g. src or packages/core" />
-          </label>
-          <label class="cc-field">
-            Max text files to import
-            <select id="impMaxFiles" class="cc-select cc-select-full">
-              <option value="200">Up to 200 files</option>
-              <option value="500" selected>Up to 500 files (recommended)</option>
-              <option value="1000">Up to 1,000 files</option>
-              <option value="2000">Up to 2,000 files</option>
-              <option value="0">All text files (up to 5,000)</option>
-            </select>
-          </label>
-          <label class="cc-field">
-            GitHub Token (optional, private repos / 5k req/hr)
-            <input type="password" id="impToken" class="cc-input" placeholder="ghp_... (stored locally)" autocomplete="off" />
-          </label>
-        </div>
-
-        <label class="cc-check-inline">
-          <input type="checkbox" id="impIncludeLockfiles" />
-          <span>Include lockfiles (package-lock.json, yarn.lock, pnpm-lock.yaml, Cargo.lock)</span>
-        </label>
-
-        <div class="cc-progress-wrap hidden" id="impProgressWrap">
-          <div class="cc-progress-track">
-            <div class="cc-progress-bar" id="impProgressBar" style="width:0%"></div>
-          </div>
-          <div class="cc-meta tabular" id="impProgressText">Fetching repository tree...</div>
-        </div>
-
-        <div class="cc-import-status" id="impStatusText"></div>
-
-        <div class="cc-dialog-actions">
-          <button type="button" class="cc-btn cc-btn-ghost hidden" id="impCancelBtn">Cancel Import</button>
-          <button type="button" class="cc-btn cc-btn-ghost" id="impFolderFallbackBtn">Open Local Folder</button>
-          <button type="submit" class="cc-btn cc-btn-accent" id="impSubmitBtn">Import Repository</button>
-        </div>
-      </form>
-    </dialog>
-
-    <!-- Connectors & Settings Dialog -->
-    <dialog class="cc-dialog cc-dialog-wide" id="connectorsDialog" aria-labelledby="connectorsTitle">
-      <div class="cc-dialog-body">
-        <div class="cc-dialog-head">
-          <div>
-            <h2 id="connectorsTitle">Connectors &amp; Edge Settings</h2>
-            <p class="cc-muted">Reuse your existing Cloudflare Worker URL/token or link a local Node worktree backend.</p>
-          </div>
-          <button type="button" class="cc-mini-btn" id="closeConnectorsBtn">Close</button>
-        </div>
-
-        <form id="edgeConfigForm" class="cc-settings-block">
-          <div class="cc-form-grid">
-            <label class="cc-field">
-              Cloudflare Edge Worker URL
-              <input type="url" id="cfgEdgeUrlInput" class="cc-input" placeholder="https://your-worker.workers.dev" />
-            </label>
-            <label class="cc-field">
-              Workspace Bearer Token
-              <input type="password" id="cfgEdgeTokenInput" class="cc-input" placeholder="Optional token" autocomplete="off" />
-            </label>
-            <label class="cc-field">
-              Node Worktree Backend URL
-              <input type="url" id="cfgNodeUrlInput" class="cc-input" placeholder="http://localhost:3000 (optional)" />
-            </label>
-            <label class="cc-field">
-              Default GitHub Token (local only)
-              <input type="password" id="cfgGithubTokenInput" class="cc-input" placeholder="ghp_... (optional)" autocomplete="off" />
+          <div class="cw-row" data-tools="search_files">
+            <div class="cw-field cw-grow">
+              <label for="cwPatternInput">Search Pattern</label>
+              <input id="cwPatternInput" type="text" value="route" placeholder="regex or text" />
+            </div>
+            <label class="cw-checkbox" for="cwSnippetsToggle">
+              <input id="cwSnippetsToggle" type="checkbox" />
+              Expand snippets
             </label>
           </div>
-          <div class="cc-dialog-actions-left">
-            <button type="submit" class="cc-btn cc-btn-accent">Save Settings</button>
-            <button type="button" class="cc-btn cc-btn-ghost" id="openImportFromSettingsBtn">Import GitHub Repo</button>
-            <span class="cc-meta" id="cfgStatusMsg"></span>
+
+          <div class="cw-stack" data-tools="edit_file">
+            <div class="cw-field">
+              <label for="cwOldText">Old Text</label>
+              <textarea id="cwOldText" rows="3" placeholder="Exact text to replace"></textarea>
+            </div>
+            <div class="cw-field">
+              <label for="cwNewText">New Text</label>
+              <textarea id="cwNewText" rows="3" placeholder="Replacement text (checked before saving)"></textarea>
+            </div>
+          </div>
+
+          <div class="cw-stack" data-tools="write_file">
+            <div class="cw-field">
+              <label for="cwContentText">File Content</label>
+              <textarea id="cwContentText" rows="6" placeholder="Proposed file content (checked before saving)"></textarea>
+            </div>
+          </div>
+
+          <div class="cw-row" data-tools="run_command">
+            <div class="cw-field cw-grow">
+              <label for="cwCommandInput">Command (run, test, check, diff)</label>
+              <input id="cwCommandInput" type="text" value="check" placeholder="check | diff | test | run" />
+            </div>
+          </div>
+
+          <div class="cw-form-footer">
+            <code id="cwCallLabel" class="cw-call-label">read_file(src/app.js, 1-120)</code>
+            <button id="cwRunToolBtn" type="submit" class="cw-primary-btn">Run Tool</button>
           </div>
         </form>
 
-        <div class="cc-divider"></div>
-        <h3 class="cc-subheading">Repository &amp; CI Slots</h3>
-        <div id="connectorSlotsList" class="cc-connector-list"></div>
-      </div>
-    </dialog>
-
-    <!-- Command Palette Dialog -->
-    <dialog class="cc-dialog" id="paletteDialog" aria-label="Command palette">
-      <div class="cc-dialog-body cc-palette-body">
-        <input type="search" id="paletteInput" class="cc-input" placeholder="Jump to file or run a command..." autocomplete="off" />
-        <div class="cc-palette-list" id="paletteList"></div>
-      </div>
-    </dialog>
-
-    <!-- Generic Action / Input Dialog -->
-    <dialog class="cc-dialog" id="actionDialog" aria-labelledby="actionDialogTitle">
-      <form id="actionDialogForm" class="cc-dialog-body">
-        <h2 id="actionDialogTitle">Action</h2>
-        <p class="cc-muted" id="actionDialogHint"></p>
-        <input type="text" id="actionDialogInput" class="cc-input" autocomplete="off" />
-        <p class="cc-error hidden" id="actionDialogError"></p>
-        <div class="cc-dialog-actions">
-          <button type="button" class="cc-btn cc-btn-ghost" id="actionDialogCancelBtn">Cancel</button>
-          <button type="submit" class="cc-btn cc-btn-accent" id="actionDialogConfirmBtn">Confirm</button>
+        <div class="cw-status-bar">
+          <p id="cwStatus" class="cw-status">Ready.</p>
+          <span id="cwGateState" class="cw-gate" hidden></span>
         </div>
-      </form>
-    </dialog>
-
-    <script type="module" src="./app.mjs?v=4"></script>
+        <pre id="cwOutput" class="cw-output" aria-live="polite"></pre>
+      </section>
+    </main>
+    <script type="module" src="./app.mjs"></script>
   </body>
 </html>

@@ -1,964 +1,314 @@
-/**
- * Pure runtime-agnostic Extensibility, Lifecycle Hooks (.hooks.json),
- * Modular Skills & Plugins (SKILL.md, plugin.json, /skill-doctor, plugin eval),
- * and Peer-to-Peer Agent Teams (shared task board, direct messaging,
- * background permission forwarding). Zero Node/DOM globals.
- */
+export const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'SessionStart', 'Stop', 'PreCompact'] as const;
 
-// ============================================================================
-// Deterministic Lifecycle Hooks (.hooks.json)
-// ============================================================================
-
-export type HookEventName = 'PreToolUse' | 'PostToolUse' | 'WorktreeCreate' | 'Stop';
-
-export const HOOK_EVENT_NAMES: HookEventName[] = [
-  'PreToolUse',
-  'PostToolUse',
-  'WorktreeCreate',
-  'Stop',
-];
-
-export const BUILTIN_HOOK_IDS = [
-  'block-secrets',
-  'block-traversal',
-  'diagnostics',
-  'security-audit',
-  'format-check',
-] as const;
-
-export type BuiltinHookId = (typeof BUILTIN_HOOK_IDS)[number];
-
-const ALLOWED_HOOK_COMMANDS = new Set([
-  'npm',
-  'npx',
-  'node',
-  'tsx',
-  'git',
-  'pytest',
-  'python3',
-  'ruff',
-  'eslint',
-  'prettier',
-  'tsc',
-  'go',
-  'cargo',
-  'make',
-]);
-
-const DISALLOWED_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'cmd', 'powershell', 'pwsh']);
-const SAFE_BIN_RE = /^[a-zA-Z0-9._-]+$/;
-const SHELL_META_RE = /[;&|`$<>]/;
-
-export interface LifecycleHookDef {
-  id: string;
-  event: HookEventName;
-  matcher: string;
-  type: 'builtin' | 'command';
-  builtinId?: BuiltinHookId;
-  command?: string;
-  args?: string[];
-  timeoutMs: number;
-  blocking: boolean;
-  enabled: boolean;
-  description?: string;
+export function normalizeHookEventName(event: string): string {
+  const clean = String(event || '').trim().toLowerCase();
+  const hit = HOOK_EVENTS.find(e => e.toLowerCase() === clean);
+  return hit || '';
 }
 
-export interface ParsedHooksConfig {
-  ok: boolean;
-  sourcePath: string;
-  hooks: LifecycleHookDef[];
-  rejected: Array<{ id: string; event: string; reason: string }>;
-  error?: string;
-}
+const UNSAFE_HOOK_SHELL_CMDS = new Set(['bash', 'sh', 'zsh', 'fish', 'dash', 'cmd', 'cmd.exe', 'powershell', 'pwsh', 'eval']);
 
-export interface HookExecutionResult {
-  hookId: string;
-  event: HookEventName;
-  type: 'builtin' | 'command';
-  ok: boolean;
-  blocked: boolean;
-  exitCode: number;
-  durationMs: number;
-  summary: string;
-  output?: string;
-}
-
-function cleanRelPath(p = ''): string {
-  return String(p || '')
-    .trim()
-    .replace(/\\/g, '/')
-    .replace(/^\.\/+/, '')
-    .replace(/^\/+/, '');
-}
-
-function isUnsafeRelPath(p = ''): boolean {
-  const clean = cleanRelPath(p);
-  if (!clean || clean.includes('\0')) return true;
-  if (/^[a-zA-Z]:/.test(clean) || String(p || '').trim().startsWith('/')) return true;
-  return clean.split('/').some(seg => seg === '..' || seg === '.git');
-}
-
-export function normalizeHookEventName(raw = ''): HookEventName | null {
-  const low = String(raw || '').trim().toLowerCase();
-  if (low === 'pretooluse' || low === 'pre_tool_use' || low === 'pre-tool-use') return 'PreToolUse';
-  if (low === 'posttooluse' || low === 'post_tool_use' || low === 'post-tool-use') return 'PostToolUse';
-  if (low === 'worktreecreate' || low === 'worktree_create' || low === 'worktree-create') return 'WorktreeCreate';
-  if (low === 'stop' || low === 'turnstop' || low === 'turn_stop') return 'Stop';
-  return null;
-}
-
-export function parseHooksConfigJson(rawJson = '', sourcePath = '.hooks.json'): ParsedHooksConfig {
+export function parseHooksConfigJson(rawJson: string, sourcePath = '.hooks.json') {
   const raw = String(rawJson || '').trim();
-  if (!raw) {
-    return { ok: true, sourcePath, hooks: [], rejected: [] };
-  }
-  let parsed: any;
+  if (!raw) return { ok: true, sourcePath, hooks: [] as any[], rejected: [] as any[] };
   try {
-    parsed = JSON.parse(raw);
-  } catch (err: any) {
-    return {
-      ok: false,
-      sourcePath,
-      hooks: [],
-      rejected: [],
-      error: `Invalid JSON in ${sourcePath}: ${err?.message || 'parse error'}`,
-    };
-  }
-  const root =
-    parsed && typeof parsed === 'object' && parsed.hooks && typeof parsed.hooks === 'object' && !Array.isArray(parsed.hooks)
-      ? parsed.hooks
-      : parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? parsed
-        : null;
-
-  if (!root) {
-    return {
-      ok: false,
-      sourcePath,
-      hooks: [],
-      rejected: [],
-      error: `${sourcePath} must be a JSON object mapping lifecycle events to hook definitions.`,
-    };
-  }
-
-  const hooks: LifecycleHookDef[] = [];
-  const rejected: Array<{ id: string; event: string; reason: string }> = [];
-  let seq = 0;
-
-  for (const [eventRaw, entriesRaw] of Object.entries(root)) {
-    const event = normalizeHookEventName(eventRaw);
-    if (!event) {
-      rejected.push({ id: eventRaw, event: eventRaw, reason: `Unknown hook event "${eventRaw}"` });
-      continue;
+    const parsed = JSON.parse(raw);
+    let list: any[] = [];
+    if (Array.isArray(parsed?.hooks)) {
+      list = parsed.hooks;
+    } else if (Array.isArray(parsed)) {
+      list = parsed;
+    } else if (parsed?.hooks && typeof parsed.hooks === 'object') {
+      for (const [evKey, items] of Object.entries(parsed.hooks)) {
+        if (Array.isArray(items)) {
+          for (const item of items) {
+            list.push({ ...(item || {}), event: item?.event || evKey });
+          }
+        }
+      }
     }
-    const entries = Array.isArray(entriesRaw) ? entriesRaw : [];
-    for (const entry of entries.slice(0, 24)) {
-      if (!entry || typeof entry !== 'object') continue;
-      seq += 1;
-      const e: any = entry;
-      const id = String(e.id || `${event.toLowerCase()}-${seq}`).trim().slice(0, 64);
-      const matcher = String(e.matcher || '*').trim().slice(0, 120) || '*';
-      const timeoutMs = Math.max(1000, Math.min(30_000, Number(e.timeoutMs) || 12_000));
-      const blocking = e.blocking !== undefined ? Boolean(e.blocking) : event === 'PreToolUse';
-      const enabled = e.enabled !== false;
-      const description = e.description ? String(e.description).trim().slice(0, 160) : undefined;
-
-      if (e.builtin || e.type === 'builtin') {
-        const bId = String(e.builtin || e.builtinId || '').trim();
-        if (!(BUILTIN_HOOK_IDS as readonly string[]).includes(bId)) {
-          rejected.push({ id, event, reason: `Unknown built-in hook "${bId || '(empty)'}"` });
+    const hooks: any[] = [];
+    const rejected: any[] = [];
+    for (const h of list) {
+      const id = String(h?.id || `hook-${hooks.length + rejected.length + 1}`);
+      const event = normalizeHookEventName(h?.event || '');
+      if (!event) {
+        rejected.push({ id, reason: `Unknown event "${h?.event || ''}"`, hook: h });
+        continue;
+      }
+      const command = h?.command ? String(h.command).trim() : undefined;
+      if (command) {
+        const baseCmd = command.split(/[\\/]/).pop()?.toLowerCase() || '';
+        if (UNSAFE_HOOK_SHELL_CMDS.has(baseCmd)) {
+          rejected.push({ id, command, reason: `Unsafe shell hook command "${command}" is not permitted.` });
           continue;
         }
-        hooks.push({
-          id,
-          event,
-          matcher,
-          type: 'builtin',
-          builtinId: bId as BuiltinHookId,
-          timeoutMs,
-          blocking,
-          enabled,
-          ...(description ? { description } : {}),
-        });
-        continue;
-      }
-
-      const cmd = String(e.command || '').trim();
-      if (!cmd || !SAFE_BIN_RE.test(cmd) || DISALLOWED_SHELLS.has(cmd.toLowerCase())) {
-        rejected.push({ id, event, reason: `Disallowed or unsafe hook command "${cmd || '(empty)'}"` });
-        continue;
-      }
-      if (!ALLOWED_HOOK_COMMANDS.has(cmd)) {
-        rejected.push({ id, event, reason: `Hook command "${cmd}" is not in the safe allowlist` });
-        continue;
-      }
-      const argsRaw = Array.isArray(e.args) ? e.args : [];
-      const args: string[] = [];
-      let badArg = '';
-      for (const a of argsRaw.slice(0, 20)) {
-        const s = String(a ?? '').trim();
-        if (!s) continue;
-        if (s.length > 200 || s.includes('\0') || SHELL_META_RE.test(s)) {
-          badArg = s;
-          break;
-        }
-        args.push(s);
-      }
-      if (badArg) {
-        rejected.push({ id, event, reason: `Rejected unsafe shell token in hook args: "${badArg.slice(0, 40)}"` });
-        continue;
       }
       hooks.push({
         id,
         event,
-        matcher,
-        type: 'command',
-        command: cmd,
-        args,
-        timeoutMs,
-        blocking,
-        enabled,
-        ...(description ? { description } : {}),
+        type: h?.type === 'builtin' || (!command && h?.builtinId) ? 'builtin' : command ? 'command' : 'builtin',
+        builtinId: h?.builtinId ? String(h.builtinId) : undefined,
+        command,
+        args: Array.isArray(h?.args) ? h.args.map(String) : [],
+        matcher: h?.matcher ? String(h.matcher) : '*',
+        blocking: Boolean(h?.blocking),
+        timeoutMs: Math.max(500, Math.min(30_000, Number(h?.timeoutMs) || 10_000)),
       });
     }
+    return { ok: true, sourcePath, hooks, rejected };
+  } catch (err: any) {
+    return { ok: false, sourcePath, hooks: [] as any[], rejected: [{ id: 'parse-error', reason: String(err?.message || 'Invalid JSON') }] };
   }
-
-  return { ok: true, sourcePath, hooks, rejected };
 }
 
-export function matchHookToolPattern(matcher = '*', toolName = ''): boolean {
-  const m = String(matcher || '*').trim();
+export function getHooksForEvent(cfg: any, event: string, toolName = '') {
+  const norm = normalizeHookEventName(event);
+  const hooks = Array.isArray(cfg?.hooks) ? cfg.hooks : [];
   const tool = String(toolName || '').trim();
-  if (!m || m === '*') return true;
-  if (!tool) return true;
-  const parts = m.split('|').map(p => p.trim()).filter(Boolean);
-  for (const part of parts) {
-    if (part === '*') return true;
-    const escaped = part.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
-    if (new RegExp(`^${escaped}$`, 'i').test(tool)) return true;
-  }
-  return false;
+  return hooks.filter((h: any) => {
+    if (normalizeHookEventName(h?.event || '') !== norm) return false;
+    const matcher = String(h?.matcher || '*').trim();
+    if (!matcher || matcher === '*') return true;
+    return tool ? new RegExp(matcher.replace(/\*/g, '.*'), 'i').test(tool) : true;
+  });
 }
 
-export function getHooksForEvent(
-  config: ParsedHooksConfig | null | undefined,
-  event: HookEventName,
-  toolName = ''
-): LifecycleHookDef[] {
-  if (!config || !Array.isArray(config.hooks)) return [];
-  return config.hooks.filter(h => h.enabled && h.event === event && matchHookToolPattern(h.matcher, toolName));
+export function runBuiltinPreToolHook(builtinId: string, ctx: { toolName?: string; args?: any } = {}) {
+  const id = String(builtinId || 'block-secrets').toLowerCase();
+  if (id === 'block-secrets') {
+    const serialized = JSON.stringify(ctx.args || {});
+    const hasSecret = /(?:AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----)/.test(serialized);
+    return hasSecret
+      ? { ok: false, blocked: true, summary: 'Blocked potential secret in tool arguments.' }
+      : { ok: true, blocked: false, summary: 'No secrets detected in tool arguments.' };
+  }
+  return { ok: true, blocked: false, summary: `Hook ${id} passed.` };
 }
 
-const SECRET_HOOK_RE =
-  /(?:-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----|\b(?:AIza[0-9A-Za-z_-]{20,}|sk-(?:proj-)?[0-9A-Za-z_-]{20,}|gh[pousr]_[0-9A-Za-z]{20,}|AKIA[0-9A-Z]{16})\b)/;
-
-export function runBuiltinPreToolHook(
-  builtinId: BuiltinHookId,
-  input: { toolName?: string; args?: Record<string, any> } = {}
-): { ok: boolean; blocked: boolean; summary: string } {
-  const args = input.args && typeof input.args === 'object' ? input.args : {};
-  const tool = String(input.toolName || '').trim();
-  if (builtinId === 'block-secrets') {
-    const serialized = JSON.stringify(args);
-    if (SECRET_HOOK_RE.test(serialized)) {
-      return {
-        ok: false,
-        blocked: true,
-        summary: `Blocked ${tool || 'tool call'}: potential hardcoded secret detected in input.`,
-      };
-    }
-    return { ok: true, blocked: false, summary: 'No secret patterns found in tool arguments.' };
-  }
-  if (builtinId === 'block-traversal') {
-    const candidateKeys = ['path', 'filePath', 'targetPath', 'dirPath', 'cwd'];
-    for (const k of candidateKeys) {
-      const val = args[k];
-      if (typeof val === 'string' && val.trim()) {
-        if (isUnsafeRelPath(val)) {
-          return {
-            ok: false,
-            blocked: true,
-            summary: `Blocked ${tool || 'tool call'}: unsafe path "${val.slice(0, 80)}" in argument "${k}".`,
-          };
-        }
-      }
-    }
-    return { ok: true, blocked: false, summary: 'Path arguments passed confinement check.' };
-  }
-  return { ok: true, blocked: false, summary: `Built-in validator "${builtinId}" ready.` };
-}
-
-export function evaluateHookRunOutcome(
-  event: HookEventName,
-  results: HookExecutionResult[] = []
-): { blocked: boolean; blockerReason: string; warnings: string[]; passedCount: number; totalCount: number } {
+export function evaluateHookRunOutcome(event: string, results: any[] = []) {
   const list = Array.isArray(results) ? results : [];
-  const blockingFail = list.find(r => r.blocked || (event === 'PreToolUse' && !r.ok));
-  const warnings = list.filter(r => !r.ok && r !== blockingFail).map(r => `${r.hookId}: ${r.summary}`);
-  const passedCount = list.filter(r => r.ok).length;
+  const blocked = list.some(r => Boolean(r?.blocked));
+  const passedCount = list.filter(r => Boolean(r?.ok)).length;
   return {
-    blocked: Boolean(blockingFail),
-    blockerReason: blockingFail ? `${blockingFail.hookId}: ${blockingFail.summary}` : '',
-    warnings,
+    event,
+    blocked,
     passedCount,
     totalCount: list.length,
+    summary: blocked ? `${event} blocked by hook.` : `${passedCount}/${list.length} hook(s) passed.`,
   };
 }
 
-// ============================================================================
-// Modular Skills & Plugins (SKILL.md, plugin.json, /skill-doctor, plugin eval)
-// ============================================================================
-
-export interface ParsedSkillBundle {
-  id: string;
-  name: string;
-  description: string;
-  sourcePath: string;
-  scope: 'repo' | 'plugin';
-  tags: string[];
-  headings: string[];
-  lineCount: number;
-  charCount: number;
-  estimatedTokens: number;
-  bodyPreview: string;
-  hasFrontmatter: boolean;
-  warnings: string[];
-}
-
-export interface PluginEvalCase {
-  id: string;
-  query: string;
-  expectSkill: string;
-  minScore?: number;
-}
-
-export interface ParsedPluginManifest {
-  ok: boolean;
-  sourcePath: string;
-  name: string;
-  version: string;
-  description: string;
-  skills: string[];
-  hooksPath?: string;
-  mcpRefs: string[];
-  evals: PluginEvalCase[];
-  rejected: string[];
-  error?: string;
-}
-
-export interface SkillDoctorIssue {
-  skillId: string;
-  skillName: string;
-  severity: 'error' | 'warn';
-  code: string;
-  message: string;
-}
-
-export interface SkillDoctorReport {
-  ok: boolean;
-  total: number;
-  healthyCount: number;
-  score: number;
-  issues: SkillDoctorIssue[];
-  summary: string;
-}
-
-export interface PluginEvalResultItem {
-  id: string;
-  query: string;
-  expectSkill: string;
-  matchedSkill: string;
-  passed: boolean;
-  score: number;
-  reason: string;
-}
-
-export interface PluginEvalReport {
-  ok: boolean;
-  pluginName: string;
-  total: number;
-  passed: number;
-  score: number;
-  results: PluginEvalResultItem[];
-  summary: string;
-}
-
-export function parseSkillMarkdown(
-  rawMd = '',
-  sourcePath = 'SKILL.md',
-  scope: 'repo' | 'plugin' = 'repo'
-): ParsedSkillBundle {
-  const cleanPath = cleanRelPath(sourcePath) || 'SKILL.md';
-  const text = String(rawMd || '').replace(/\r\n/g, '\n');
-  const warnings: string[] = [];
-  let hasFrontmatter = false;
+export function parseSkillMarkdown(rawMd: string, relPath = '', scope = 'repo') {
+  const text = String(rawMd || '');
+  const fmMatch = text.match(/^---\s*\r?\n([\s\S]*?)\r?\n---\s*\r?\n?/);
+  const meta: Record<string, string> = {};
   let body = text;
-  const fm: Record<string, string> = {};
-
-  const fmMatch = text.match(/^---\n([\s\S]*?)\n---\n?/);
   if (fmMatch) {
-    hasFrontmatter = true;
     body = text.slice(fmMatch[0].length);
-    for (const line of fmMatch[1].split('\n')) {
-      const m = line.match(/^\s*([a-zA-Z0-9_-]+)\s*:\s*(.*)$/);
-      if (!m) continue;
-      fm[m[1].toLowerCase()] = m[2].trim().replace(/^["']|["']$/g, '');
+    for (const line of fmMatch[1].split(/\r?\n/)) {
+      const idx = line.indexOf(':');
+      if (idx > 0) meta[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
     }
   }
-
-  const folderGuess = (() => {
-    const segs = cleanPath.split('/');
-    return segs.length >= 2 ? segs[segs.length - 2] : cleanPath.replace(/\.md$/i, '');
-  })();
-
-  const name = (fm.name || folderGuess || 'unnamed-skill').trim().slice(0, 80);
-  const description = (fm.description || '').trim().slice(0, 320);
-  const tagsRaw = fm.tags || fm.triggers || '';
-  const tags = tagsRaw
-    ? tagsRaw
-        .replace(/^\[|\]$/g, '')
-        .split(',')
-        .map(t => t.trim().replace(/^["']|["']$/g, '').toLowerCase())
-        .filter(Boolean)
-        .slice(0, 12)
-    : [];
-
-  const headings: string[] = [];
-  for (const line of body.split('\n')) {
-    const hm = line.match(/^#{1,3}\s+(.+)$/);
-    if (hm && headings.length < 16) headings.push(hm[1].trim().slice(0, 80));
-  }
-
-  const lineCount = text ? text.split('\n').length : 0;
-  const charCount = text.length;
-  const estimatedTokens = Math.max(1, Math.ceil(charCount / 4));
-  const bodyPreview = body.trim().slice(0, 260);
-
-  if (!hasFrontmatter) warnings.push('Missing YAML frontmatter block (---).');
-  if (!description) warnings.push('Missing description in frontmatter.');
-  if (charCount > 24_000) warnings.push('Large skill bundle (>24k chars); consider splitting into references.');
-
+  const name = meta.name || relPath.split('/').pop()?.replace(/\.md$/i, '') || 'skill';
   return {
-    id: `${scope}:${name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-')}:${cleanPath.slice(0, 32)}`,
     name,
-    description,
-    sourcePath: cleanPath,
+    description: meta.description || '',
+    path: relPath,
     scope,
-    tags,
-    headings,
-    lineCount,
-    charCount,
-    estimatedTokens,
-    bodyPreview,
-    hasFrontmatter,
-    warnings,
+    body: body.trim(),
+    hasFrontmatter: Boolean(fmMatch),
   };
 }
 
-export function parsePluginManifestJson(rawJson = '', sourcePath = 'plugin.json'): ParsedPluginManifest {
-  const cleanSrc = cleanRelPath(sourcePath) || 'plugin.json';
-  const raw = String(rawJson || '').trim();
-  if (!raw) {
-    return {
-      ok: false,
-      sourcePath: cleanSrc,
-      name: '',
-      version: '',
-      description: '',
-      skills: [],
-      mcpRefs: [],
-      evals: [],
-      rejected: [],
-      error: `Empty manifest at ${cleanSrc}`,
-    };
-  }
-  let parsed: any;
+export function parsePluginManifestJson(rawJson: string, relPath = '') {
   try {
-    parsed = JSON.parse(raw);
+    const parsed = JSON.parse(String(rawJson || '{}'));
+    return {
+      ok: true,
+      path: relPath,
+      name: String(parsed?.name || 'plugin'),
+      version: String(parsed?.version || '0.0.0'),
+      description: String(parsed?.description || ''),
+      skills: Array.isArray(parsed?.skills) ? parsed.skills : [],
+      hooks: Array.isArray(parsed?.hooks) ? parsed.hooks : [],
+    };
   } catch (err: any) {
-    return {
-      ok: false,
-      sourcePath: cleanSrc,
-      name: '',
-      version: '',
-      description: '',
-      skills: [],
-      mcpRefs: [],
-      evals: [],
-      rejected: [],
-      error: `Invalid JSON in ${cleanSrc}: ${err?.message || 'parse error'}`,
-    };
+    return { ok: false, path: relPath, error: String(err?.message || 'Invalid plugin manifest') };
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return {
-      ok: false,
-      sourcePath: cleanSrc,
-      name: '',
-      version: '',
-      description: '',
-      skills: [],
-      mcpRefs: [],
-      evals: [],
-      rejected: [],
-      error: `${cleanSrc} must be a JSON object.`,
-    };
-  }
-
-  const name = String(parsed.name || '').trim().slice(0, 80);
-  if (!name) {
-    return {
-      ok: false,
-      sourcePath: cleanSrc,
-      name: '',
-      version: '',
-      description: '',
-      skills: [],
-      mcpRefs: [],
-      evals: [],
-      rejected: [],
-      error: `${cleanSrc} is missing required "name" field.`,
-    };
-  }
-
-  const rejected: string[] = [];
-  const skills: string[] = [];
-  for (const s of Array.isArray(parsed.skills) ? parsed.skills.slice(0, 40) : []) {
-    const sp = String(s || '').trim();
-    if (!sp || isUnsafeRelPath(sp)) {
-      if (sp) rejected.push(`Rejected unsafe skill path: ${sp}`);
-      continue;
-    }
-    skills.push(cleanRelPath(sp));
-  }
-
-  let hooksPath: string | undefined;
-  if (typeof parsed.hooks === 'string' && parsed.hooks.trim()) {
-    if (isUnsafeRelPath(parsed.hooks)) {
-      rejected.push(`Rejected unsafe hooks path: ${parsed.hooks}`);
-    } else {
-      hooksPath = cleanRelPath(parsed.hooks);
-    }
-  }
-
-  const mcpRefs = (Array.isArray(parsed.mcpServers) ? parsed.mcpServers : [])
-    .slice(0, 20)
-    .map((m: any) => String(typeof m === 'string' ? m : m?.name || '').trim())
-    .filter(Boolean);
-
-  const evals: PluginEvalCase[] = [];
-  for (const [idx, ev] of (Array.isArray(parsed.evals) ? parsed.evals.slice(0, 30) : []).entries()) {
-    if (!ev || typeof ev !== 'object') continue;
-    const query = String(ev.query || '').trim().slice(0, 240);
-    const expectSkill = String(ev.expectSkill || '').trim().slice(0, 80);
-    if (!query || !expectSkill) continue;
-    evals.push({
-      id: String(ev.id || `eval-${idx + 1}`).slice(0, 48),
-      query,
-      expectSkill,
-      minScore: Math.max(0.1, Math.min(1, Number(ev.minScore) || 0.25)),
-    });
-  }
-
-  return {
-    ok: true,
-    sourcePath: cleanSrc,
-    name,
-    version: String(parsed.version || '0.0.0').trim().slice(0, 32),
-    description: String(parsed.description || '').trim().slice(0, 320),
-    skills,
-    ...(hooksPath ? { hooksPath } : {}),
-    mcpRefs,
-    evals,
-    rejected,
-  };
 }
 
-export function diagnoseSkillsHealth(skills: ParsedSkillBundle[] = []): SkillDoctorReport {
+export function diagnoseSkillsHealth(skills: any[] = []) {
   const list = Array.isArray(skills) ? skills : [];
-  const issues: SkillDoctorIssue[] = [];
-  const seenNames = new Map<string, string>();
-  const unhealthyIds = new Set<string>();
-
-  for (const sk of list) {
-    const key = sk.name.toLowerCase();
-    if (!sk.hasFrontmatter) {
-      issues.push({
-        skillId: sk.id,
-        skillName: sk.name,
-        severity: 'error',
-        code: 'missing-frontmatter',
-        message: 'SKILL.md is missing YAML frontmatter (--- name / description ---).',
-      });
-      unhealthyIds.add(sk.id);
-    }
-    if (!sk.description || sk.description.length < 16) {
-      issues.push({
-        skillId: sk.id,
-        skillName: sk.name,
-        severity: sk.description ? 'warn' : 'error',
-        code: 'weak-description',
-        message: sk.description
-          ? 'Description is very short (<16 chars); skill triggering may be inaccurate.'
-          : 'Missing skill description in frontmatter.',
-      });
-      if (!sk.description) unhealthyIds.add(sk.id);
-    }
-    if (seenNames.has(key)) {
-      issues.push({
-        skillId: sk.id,
-        skillName: sk.name,
-        severity: 'warn',
-        code: 'duplicate-name',
-        message: `Duplicate skill name "${sk.name}" (also at ${seenNames.get(key)}).`,
-      });
+  const warnings: string[] = [];
+  const seen = new Set<string>();
+  let healthyCount = 0;
+  for (const s of list) {
+    let ok = true;
+    const name = String(s?.name || '').trim();
+    if (!name) {
+      warnings.push(`Skill at ${s?.path || 'unknown'} is missing a name.`);
+      ok = false;
+    } else if (seen.has(name)) {
+      warnings.push(`Duplicate skill name: ${name}`);
+      ok = false;
     } else {
-      seenNames.set(key, sk.sourcePath);
+      seen.add(name);
     }
-    if (sk.charCount > 24_000) {
-      issues.push({
-        skillId: sk.id,
-        skillName: sk.name,
-        severity: 'warn',
-        code: 'oversized-bundle',
-        message: `Skill is ${sk.charCount} chars (~${sk.estimatedTokens} tok); split reference docs for progressive loading.`,
-      });
+    if (!s?.description) {
+      warnings.push(`Skill "${name || s?.path}" is missing a description.`);
+      ok = false;
     }
-    if (sk.headings.length === 0) {
-      issues.push({
-        skillId: sk.id,
-        skillName: sk.name,
-        severity: 'warn',
-        code: 'no-headings',
-        message: 'No Markdown headings found; add clear sections for easier scanning.',
-      });
-    }
+    if (ok) healthyCount += 1;
   }
-
-  const errCount = issues.filter(i => i.severity === 'error').length;
-  const warnCount = issues.filter(i => i.severity === 'warn').length;
-  const score = list.length === 0 ? 100 : Math.max(0, 100 - errCount * 15 - warnCount * 5);
-  const healthyCount = Math.max(0, list.length - unhealthyIds.size);
-  const summary =
-    list.length === 0
-      ? 'No SKILL.md bundles discovered yet.'
-      : `${healthyCount}/${list.length} healthy skill(s) · ${errCount} error(s), ${warnCount} warning(s) (score ${score}/100).`;
-
-  return { ok: true, total: list.length, healthyCount, score, issues, summary };
-}
-
-function tokenizeWords(text = ''): string[] {
-  return String(text || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .split(' ')
-    .filter(w => w.length >= 3);
-}
-
-export function evaluatePluginBundle(
-  plugin: ParsedPluginManifest,
-  availableSkills: ParsedSkillBundle[] = [],
-  hooksValid = true
-): PluginEvalReport {
-  const skills = Array.isArray(availableSkills) ? availableSkills : [];
-  const results: PluginEvalResultItem[] = [];
-
-  if (!plugin.ok) {
-    return {
-      ok: false,
-      pluginName: plugin.name || 'invalid-plugin',
-      total: 1,
-      passed: 0,
-      score: 0,
-      results: [
-        {
-          id: 'manifest',
-          query: plugin.sourcePath,
-          expectSkill: '(valid manifest)',
-          matchedSkill: '',
-          passed: false,
-          score: 0,
-          reason: plugin.error || 'Invalid plugin.json manifest',
-        },
-      ],
-      summary: `Plugin eval failed: ${plugin.error || 'Invalid manifest'}`,
-    };
-  }
-
-  // Structural check for declared skills
-  for (const declaredPath of plugin.skills) {
-    const found = skills.find(s => cleanRelPath(s.sourcePath) === cleanRelPath(declaredPath) || s.sourcePath.endsWith(declaredPath));
-    results.push({
-      id: `skill:${declaredPath}`,
-      query: `Resolve declared skill ${declaredPath}`,
-      expectSkill: declaredPath,
-      matchedSkill: found ? found.name : '',
-      passed: Boolean(found),
-      score: found ? 1 : 0,
-      reason: found ? `Resolved "${found.name}"` : `Declared skill file not found: ${declaredPath}`,
-    });
-  }
-
-  if (plugin.hooksPath) {
-    results.push({
-      id: 'hooks-valid',
-      query: `Validate hooks manifest ${plugin.hooksPath}`,
-      expectSkill: plugin.hooksPath,
-      matchedSkill: hooksValid ? plugin.hooksPath : '',
-      passed: hooksValid,
-      score: hooksValid ? 1 : 0,
-      reason: hooksValid ? 'Hooks manifest validated safely.' : 'Hooks manifest failed validation.',
-    });
-  }
-
-  // Trigger-matching evaluation cases
-  const cases: PluginEvalCase[] =
-    plugin.evals.length > 0
-      ? plugin.evals
-      : skills.slice(0, 5).map((sk, idx) => ({
-          id: `auto-${idx + 1}`,
-          query: `${sk.name} ${sk.description.split(/\s+/).slice(0, 8).join(' ')}`.trim(),
-          expectSkill: sk.name,
-          minScore: 0.2,
-        }));
-
-  for (const c of cases) {
-    const qTokens = new Set(tokenizeWords(c.query));
-    let bestName = '';
-    let bestScore = 0;
-    for (const sk of skills) {
-      const sTokens = tokenizeWords(`${sk.name} ${sk.description} ${sk.tags.join(' ')}`);
-      if (sTokens.length === 0 || qTokens.size === 0) continue;
-      let hits = 0;
-      for (const tok of qTokens) {
-        if (sTokens.includes(tok)) hits += 1;
-      }
-      const sc = hits / Math.max(1, qTokens.size);
-      if (sc > bestScore) {
-        bestScore = sc;
-        bestName = sk.name;
-      }
-    }
-    const matched = bestName.toLowerCase() === c.expectSkill.toLowerCase();
-    const minSc = c.minScore ?? 0.2;
-    const passed = matched && bestScore >= minSc;
-    results.push({
-      id: c.id,
-      query: c.query,
-      expectSkill: c.expectSkill,
-      matchedSkill: bestName,
-      passed,
-      score: Number(bestScore.toFixed(2)),
-      reason: passed
-        ? `Matched "${bestName}" (${Math.round(bestScore * 100)}%)`
-        : bestName
-          ? `Matched "${bestName}" instead of "${c.expectSkill}" (${Math.round(bestScore * 100)}%)`
-          : `No skill matched "${c.query}"`,
-    });
-  }
-
-  const passed = results.filter(r => r.passed).length;
-  const total = results.length;
-  const score = total === 0 ? 100 : Math.round((passed / total) * 100);
   return {
-    ok: true,
-    pluginName: plugin.name,
-    total,
-    passed,
-    score,
-    results,
-    summary: `Plugin "${plugin.name}": ${passed}/${total} eval check(s) passed (score ${score}/100).`,
+    ok: warnings.length === 0,
+    total: list.length,
+    healthyCount,
+    warnings,
+    summary: warnings.length === 0 ? `${list.length} skill(s) healthy.` : `${warnings.length} warning(s) across ${list.length} skill(s).`,
   };
 }
 
-// ============================================================================
-// Peer-to-Peer Agent Teams (Shared Task Board, Direct Messaging, Permissions)
-// ============================================================================
-
-export type TeamTaskStatus = 'todo' | 'claimed' | 'in_progress' | 'blocked' | 'done';
-
-export interface TeamTask {
-  id: string;
-  title: string;
-  description: string;
-  status: TeamTaskStatus;
-  priority: 'high' | 'normal' | 'low';
-  assignee: string;
-  blockedBy: string[];
-  tags: string[];
-  createdBy: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface TeamMessage {
-  id: string;
-  from: string;
-  to: string; // '@agent' or 'broadcast'
-  body: string;
-  taskId?: string;
-  replyToId?: string;
-  readBy: string[];
-  createdAt: string;
-}
-
-export interface TeamPermissionRequest {
-  id: string;
-  agentName: string;
-  toolName: string;
-  summary: string;
-  risk: 'low' | 'medium' | 'high';
-  status: 'pending' | 'approved_once' | 'approved_always' | 'denied';
-  decidedBy?: string;
-  decidedAt?: string;
-  createdAt: string;
+export function evaluatePluginBundle(plugin: any, skills: any[] = [], hooksValid = true) {
+  const issues: string[] = [];
+  if (!plugin || !plugin.ok) issues.push(plugin?.error || 'Invalid plugin manifest.');
+  if (!hooksValid) issues.push('One or more hooks failed validation.');
+  const score = Math.max(0, 100 - issues.length * 25);
+  return {
+    ok: issues.length === 0,
+    score,
+    pluginName: plugin?.name || 'unknown',
+    skillCount: Array.isArray(skills) ? skills.length : 0,
+    issues,
+  };
 }
 
 export function createTeamTaskRecord(input: {
-  id?: string;
-  title: string;
+  title?: string;
   description?: string;
   priority?: string;
   blockedBy?: string[];
   tags?: string[];
   createdBy?: string;
-  nowIso?: string;
-}): { ok: true; task: TeamTask } | { ok: false; error: string } {
-  const title = String(input?.title || '').trim().slice(0, 140);
-  if (!title) return { ok: false, error: 'Task title is required.' };
-  const prioRaw = String(input?.priority || 'normal').trim().toLowerCase();
-  const priority: TeamTask['priority'] = prioRaw === 'high' || prioRaw === 'low' ? prioRaw : 'normal';
-  const nowIso = input?.nowIso || new Date().toISOString();
-  const blockedBy = Array.isArray(input?.blockedBy)
-    ? Array.from(new Set(input.blockedBy.map(b => String(b || '').trim()).filter(Boolean))).slice(0, 10)
-    : [];
-  const tags = Array.isArray(input?.tags)
-    ? Array.from(new Set(input.tags.map(t => String(t || '').trim().toLowerCase()).filter(Boolean))).slice(0, 8)
-    : [];
+}) {
+  const title = String(input.title || '').trim();
+  if (!title) {
+    return { ok: false, error: 'Task title is required.', task: null };
+  }
+  const blockedBy = Array.isArray(input.blockedBy) ? input.blockedBy.map(String).filter(Boolean) : [];
+  const nowIso = new Date().toISOString();
   return {
     ok: true,
+    error: '',
     task: {
-      id: String(input?.id || `tt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`).slice(0, 48),
+      id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       title,
-      description: String(input?.description || '').trim().slice(0, 600),
+      description: String(input.description || '').trim(),
+      priority: String(input.priority || 'normal'),
       status: blockedBy.length > 0 ? 'blocked' : 'todo',
-      priority,
       assignee: '',
       blockedBy,
-      tags,
-      createdBy: String(input?.createdBy || 'coordinator').trim().slice(0, 64),
+      tags: Array.isArray(input.tags) ? input.tags.map(String) : [],
+      createdBy: String(input.createdBy || 'coordinator'),
       createdAt: nowIso,
       updatedAt: nowIso,
     },
   };
 }
 
-export function canClaimTeamTask(
-  task: TeamTask,
-  allTasks: TeamTask[] = [],
-  agentName = ''
-): { ok: boolean; reason: string } {
+export function canClaimTeamTask(task: any, allTasks: any[] = [], actor = '') {
   if (!task) return { ok: false, reason: 'Task not found.' };
-  if (task.status === 'done') return { ok: false, reason: 'Task is already complete.' };
-  if (task.assignee && task.assignee !== agentName && (task.status === 'claimed' || task.status === 'in_progress')) {
-    return { ok: false, reason: `Already claimed by ${task.assignee}.` };
+  if (task.status === 'done') return { ok: false, reason: 'Task is already completed.' };
+  if (task.assignee && actor && task.assignee !== actor) {
+    return { ok: false, reason: `Already assigned to ${task.assignee}.` };
   }
-  const byId = new Map(allTasks.map(t => [t.id, t]));
-  const unfinishedDeps = (task.blockedBy || []).filter(depId => {
-    const dep = byId.get(depId);
+  const blockedBy = Array.isArray(task.blockedBy) ? task.blockedBy : [];
+  const unresolved = blockedBy.filter(id => {
+    const dep = (Array.isArray(allTasks) ? allTasks : []).find(t => String(t?.id) === String(id));
     return dep && dep.status !== 'done';
   });
-  if (unfinishedDeps.length > 0) {
-    return { ok: false, reason: `Blocked by unfinished task(s): ${unfinishedDeps.join(', ')}` };
+  if (unresolved.length > 0) {
+    return { ok: false, reason: `Blocked by: ${unresolved.join(', ')}` };
   }
-  return { ok: true, reason: 'Ready to claim.' };
+  return { ok: true, reason: '' };
 }
 
 export function createTeamMessageRecord(input: {
-  id?: string;
-  from: string;
+  from?: string;
   to?: string;
-  body: string;
+  body?: string;
   taskId?: string;
   replyToId?: string;
-  nowIso?: string;
-}): { ok: true; message: TeamMessage } | { ok: false; error: string } {
-  const from = String(input?.from || '').trim().slice(0, 64);
-  if (!from) return { ok: false, error: 'Sender name is required.' };
-  const toRaw = String(input?.to || 'broadcast').trim().slice(0, 64);
-  const to = toRaw || 'broadcast';
-  const body = String(input?.body || '').trim().slice(0, 1200);
-  if (!body) return { ok: false, error: 'Message text is required.' };
-  const nowIso = input?.nowIso || new Date().toISOString();
+}) {
+  const body = String(input.body || '').trim();
+  if (!body) {
+    return { ok: false, error: 'Message body is required.', message: null };
+  }
+  const from = String(input.from || 'coordinator').trim();
   return {
     ok: true,
+    error: '',
     message: {
-      id: String(input?.id || `tm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`).slice(0, 48),
+      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       from,
-      to,
+      to: String(input.to || 'broadcast').trim(),
       body,
-      ...(input?.taskId ? { taskId: String(input.taskId).slice(0, 48) } : {}),
-      ...(input?.replyToId ? { replyToId: String(input.replyToId).slice(0, 48) } : {}),
+      taskId: input.taskId ? String(input.taskId) : '',
+      replyToId: input.replyToId ? String(input.replyToId) : '',
       readBy: [from],
-      createdAt: nowIso,
+      createdAt: new Date().toISOString(),
     },
   };
 }
 
 export function createTeamPermissionRequest(input: {
-  id?: string;
-  agentName: string;
-  toolName: string;
-  summary: string;
+  agentName?: string;
+  toolName?: string;
+  summary?: string;
   risk?: string;
-  nowIso?: string;
-}): { ok: true; request: TeamPermissionRequest } | { ok: false; error: string } {
-  const agentName = String(input?.agentName || '').trim().slice(0, 64);
-  const toolName = String(input?.toolName || '').trim().slice(0, 80);
-  const summary = String(input?.summary || '').trim().slice(0, 320);
-  if (!agentName || !toolName || !summary) {
-    return { ok: false, error: 'agentName, toolName, and summary are required.' };
+}) {
+  const agentName = String(input.agentName || '').trim();
+  const toolName = String(input.toolName || '').trim();
+  if (!agentName || !toolName) {
+    return { ok: false, error: 'agentName and toolName are required.', request: null };
   }
-  const rRaw = String(input?.risk || 'medium').trim().toLowerCase();
-  const risk: TeamPermissionRequest['risk'] = rRaw === 'high' || rRaw === 'low' ? rRaw : 'medium';
   return {
     ok: true,
+    error: '',
     request: {
-      id: String(input?.id || `tp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`).slice(0, 48),
+      id: `perm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       agentName,
       toolName,
-      summary,
-      risk,
+      summary: String(input.summary || '').trim(),
+      risk: String(input.risk || 'medium'),
       status: 'pending',
-      createdAt: input?.nowIso || new Date().toISOString(),
+      createdAt: new Date().toISOString(),
     },
   };
 }
 
-export function summarizeTeamState(input: {
-  tasks?: TeamTask[];
-  messages?: TeamMessage[];
-  permissions?: TeamPermissionRequest[];
-  viewerName?: string;
-}): {
-  totalTasks: number;
-  openTasks: number;
-  claimedTasks: number;
-  doneTasks: number;
-  totalMessages: number;
-  unreadMessages: number;
-  pendingPermissions: number;
-} {
-  const tasks = Array.isArray(input?.tasks) ? input.tasks : [];
-  const messages = Array.isArray(input?.messages) ? input.messages : [];
-  const permissions = Array.isArray(input?.permissions) ? input.permissions : [];
-  const viewer = String(input?.viewerName || 'coordinator').trim();
+export function summarizeTeamState(board: any = {}) {
+  const tasks = Array.isArray(board?.tasks) ? board.tasks : [];
+  const messages = Array.isArray(board?.messages) ? board.messages : [];
+  const permissions = Array.isArray(board?.permissions) ? board.permissions : [];
+  const viewerName = String(board?.viewerName || '');
+  const unreadMessages = viewerName
+    ? messages.filter((m: any) => {
+        const addressed = m?.to === 'broadcast' || m?.to === viewerName;
+        const readBy = Array.isArray(m?.readBy) ? m.readBy : [];
+        return addressed && !readBy.includes(viewerName);
+      }).length
+    : 0;
   return {
+    viewerName,
     totalTasks: tasks.length,
-    openTasks: tasks.filter(t => t.status === 'todo' || t.status === 'blocked').length,
-    claimedTasks: tasks.filter(t => t.status === 'claimed' || t.status === 'in_progress').length,
-    doneTasks: tasks.filter(t => t.status === 'done').length,
-    totalMessages: messages.length,
-    unreadMessages: messages.filter(m => !m.readBy?.includes(viewer) && (m.to === 'broadcast' || m.to === viewer)).length,
-    pendingPermissions: permissions.filter(p => p.status === 'pending').length,
+    openTasks: tasks.filter((t: any) => t?.status === 'todo' || t?.status === 'open').length,
+    inProgressTasks: tasks.filter((t: any) => t?.status === 'in_progress' || t?.status === 'claimed').length,
+    doneTasks: tasks.filter((t: any) => t?.status === 'done').length,
+    messageCount: messages.length,
+    unreadMessages,
+    pendingPermissions: permissions.filter((p: any) => p?.status === 'pending').length,
   };
 }

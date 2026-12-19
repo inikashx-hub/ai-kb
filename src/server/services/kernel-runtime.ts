@@ -4,20 +4,19 @@
  * enforces explicit pack-level tool denials with hash-chained agent-libOS
  * evidence logs, and exposes manifest routing/bridge APIs to Express routes.
  */
-
 import { normalizePackManifest } from '../../../web/lib/kernel-core.mjs';
 import {
   createDefaultKernel,
   resolvePackManifestById,
 } from '../../../web/lib/packs-core.mjs';
-
-type Kernel = any;
-type PackManifest = any;
-type PackStorageBridgeGrant = any;
 import {
   getPackFunctionScope,
   isCodeDomainPack,
 } from '../../../web/lib/coding-session-core.mjs';
+
+type Kernel = any;
+type PackManifest = any;
+type PackStorageBridgeGrant = any;
 
 export interface WorkspaceKernelSummary {
   workspaceId: string;
@@ -61,7 +60,6 @@ export function buildManifestFromDomainPack(rawPack: any): PackManifest {
   const builtIn = resolvePackManifestById(id);
   const scope = getPackFunctionScope(rawPack);
   const isCode = isCodeDomainPack(rawPack);
-
   if (builtIn) {
     return normalizePackManifest({
       ...builtIn,
@@ -74,7 +72,6 @@ export function buildManifestFromDomainPack(rawPack: any): PackManifest {
       domainPack: rawPack || builtIn.domainPack,
     });
   }
-
   return normalizePackManifest({
     id,
     name: String(rawPack?.name || id),
@@ -137,7 +134,7 @@ export function buildManifestFromDomainPack(rawPack: any): PackManifest {
 }
 
 function summarizeKernel(workspaceId: string, kernel: Kernel): WorkspaceKernelSummary {
-  const packs = kernel.listPacks().map(p => ({
+  const packs = kernel.listPacks().map((p: any) => ({
     id: p.id,
     name: p.name,
     shortLabel: p.shortLabel,
@@ -162,8 +159,7 @@ function summarizeKernel(workspaceId: string, kernel: Kernel): WorkspaceKernelSu
 
 export function createKernelRuntime() {
   const kernelsByWorkspace = new Map<string, Kernel>();
-
-  const normalizeWsId = (workspaceId = 'default'): string => {
+  const normalizeWsId = (workspaceId = 'default') => {
     const clean = String(workspaceId || 'default').trim().toLowerCase();
     return clean || 'default';
   };
@@ -179,9 +175,8 @@ export function createKernelRuntime() {
 
   function syncWorkspacePacks(workspaceId = 'default', packsState: any = null): Kernel {
     const kernel = getKernelForWorkspace(workspaceId);
-    const list: any[] = Array.isArray(packsState?.packs) ? packsState.packs : [];
+    const list = Array.isArray(packsState?.packs) ? packsState.packs : [];
     const seenIds = new Set<string>();
-
     for (const rawPack of list) {
       const id = String(rawPack?.id || '').trim().toLowerCase();
       if (!id) continue;
@@ -193,14 +188,11 @@ export function createKernelRuntime() {
         // Ignore malformed custom pack candidates during passive sync
       }
     }
-
-    // Remove deleted custom packs (never remove built-in manifests)
     for (const existing of kernel.listPacks()) {
       if (!existing.isBuiltIn && list.length > 0 && !seenIds.has(existing.id)) {
         kernel.unregisterPack(existing.id);
       }
     }
-
     const activeId = String(packsState?.activePackId || packsState?.activePack?.id || '').trim().toLowerCase();
     if (activeId && kernel.getPack(activeId)) {
       kernel.setActivePack(activeId);
@@ -246,7 +238,6 @@ export function createKernelRuntime() {
         evidenceSeq: 0,
       };
     }
-
     const cleanTool = String(toolName || '').trim().toLowerCase();
     const evidenceCheck = kernel.verifyEvidence();
     if (!evidenceCheck.valid) {
@@ -259,8 +250,6 @@ export function createKernelRuntime() {
         evidenceSeq: evidenceCheck.entryCount,
       };
     }
-
-    // Always block tools explicitly denied by the active pack, or all unlisted tools when strict mode is enabled.
     const shouldEnforce = enforceStrictAllowlist || pack.tools.deniedTools.includes(cleanTool);
     if (shouldEnforce) {
       const dispatch = await kernel.dispatchTool({
@@ -268,19 +257,18 @@ export function createKernelRuntime() {
         runId,
         toolName: cleanTool,
         args,
-        authorRole: authorRole as any,
+        authorRole,
         meta,
       });
       return {
         allowed: dispatch.allowed,
-        decision: dispatch.allowed ? 'allow' : (dispatch.decision === 'deny' ? 'deny' : 'block'),
+        decision: dispatch.allowed ? 'allow' : dispatch.decision === 'deny' ? 'deny' : 'block',
         policy: dispatch.policy,
         reason: dispatch.reason,
         evidenceHash: dispatch.evidenceHash,
         evidenceSeq: dispatch.evidenceSeq,
       };
     }
-
     return {
       allowed: true,
       decision: 'allow',

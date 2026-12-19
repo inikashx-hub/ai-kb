@@ -274,23 +274,42 @@ function walkTrackableFiles(dir, rootDir, out = [], depth = 0, opts = {}) {
 }
 
 function formatLineNumbered(content = '', startLine = 1, endLine = Infinity) {
-  const allLines = String(content || '').replace(/\r\n/g, '\n').split('\n');
+  const normalized = String(content || '').replace(/\r\n/g, '\n');
+  if (normalized.length === 0) {
+    return {
+      totalLines: 0,
+      startLine: 0,
+      endLine: 0,
+      hasMoreBefore: false,
+      hasMoreAfter: false,
+      nextStartLine: null,
+      rawSlice: '',
+      numberedContent: '',
+      emptyNote: '(empty file — 0 lines)',
+    };
+  }
+  const allLines = normalized.split('\n');
   const totalLines = allLines.length;
-  const s = Math.max(1, Number(startLine) || 1);
+  const s = Math.max(1, Math.min(totalLines, Number(startLine) || 1));
   const e = Number.isFinite(Number(endLine)) && Number(endLine) > 0
     ? Math.min(totalLines, Number(endLine))
-    : Math.min(totalLines, s + 299);
+    : Math.min(totalLines, s + 119);
   const slice = allLines.slice(s - 1, e);
   const width = Math.max(3, String(e).length);
   const numberedContent = slice
     .map((ln, idx) => `${String(s + idx).padStart(width, ' ')}| ${ln}`)
     .join('\n');
+  const clampedEnd = Math.max(s - 1, Math.min(totalLines, e));
   return {
     totalLines,
     startLine: s,
-    endLine: Math.max(s - 1, Math.min(totalLines, e)),
+    endLine: clampedEnd,
+    hasMoreBefore: s > 1,
+    hasMoreAfter: clampedEnd < totalLines,
+    nextStartLine: clampedEnd < totalLines ? clampedEnd + 1 : null,
     rawSlice: slice.join('\n'),
     numberedContent,
+    emptyNote: '',
   };
 }
 
@@ -697,9 +716,12 @@ export function createCodingSessionManager({
         totalLines: sliced.totalLines,
         startLine: sliced.startLine,
         endLine: sliced.endLine,
+        hasMoreBefore: Boolean(sliced.hasMoreBefore),
+        hasMoreAfter: Boolean(sliced.hasMoreAfter),
+        nextStartLine: sliced.nextStartLine ?? null,
         content: sliced.rawSlice.slice(0, maxChars),
-        numberedContent: sliced.numberedContent.slice(0, maxChars),
-        truncated: sliced.rawSlice.length > maxChars,
+        numberedContent: (sliced.numberedContent || sliced.emptyNote || '').slice(0, maxChars),
+        truncated: sliced.rawSlice.length > maxChars || Boolean(sliced.hasMoreAfter),
         versions,
       };
     } catch (err) {
@@ -1031,6 +1053,7 @@ export function createCodingSessionManager({
     caseInsensitive = false,
     contextLines = 0,
     maxResults = 60,
+    includeSnippets = true,
   } = {}) => {
     const chk = requireSession(workspaceId, sessionId);
     if (!chk.ok) return chk;
@@ -1091,14 +1114,38 @@ export function createCodingSessionManager({
       if (truncated) break;
     }
 
+    const fileCounts = new Map();
+    for (const hit of matches) {
+      let bucket = fileCounts.get(hit.path);
+      if (!bucket) {
+        bucket = { path: hit.path, hitCount: 0, lines: [] };
+        fileCounts.set(hit.path, bucket);
+      }
+      bucket.hitCount += 1;
+      if (bucket.lines.length < 12) bucket.lines.push(hit.line);
+    }
+    const filesSummary = Array.from(fileCounts.values()).sort(
+      (a, b) => b.hitCount - a.hitCount || a.path.localeCompare(b.path)
+    );
+    const summaryText = matches.length === 0
+      ? `OK: search found 0 matches for "${cleanPattern}".`
+      : [
+          `${matches.length} match(es) across ${filesSummary.length} file(s) for "${cleanPattern}":`,
+          ...filesSummary.map(f => `- ${f.path}: ${f.hitCount} hit(s)`),
+        ].join('\n');
+
     return {
       ok: true,
       sessionId: s.sessionId,
       pattern: cleanPattern,
       glob: String(glob || '**/*'),
       totalMatches: matches.length,
+      fileCount: filesSummary.length,
       truncated,
-      matches,
+      files: filesSummary,
+      includeSnippets: Boolean(includeSnippets),
+      output: summaryText,
+      matches: includeSnippets ? matches : [],
     };
   };
 
