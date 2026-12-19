@@ -1,282 +1,467 @@
-const UNSAFE_SHELL_CMDS = new Set(['bash', 'sh', 'zsh', 'fish', 'dash', 'cmd', 'cmd.exe', 'powershell', 'pwsh', 'eval']);
+/**
+ * Pure runtime-agnostic LSP config validation, offset/line-col helpers,
+ * static security audit scanner, inline review comments, and ship checklist builder.
+ */
 
-export function parseLspConfigJson(rawJson: string, sourcePath = '.lsp.json') {
-  const raw = String(rawJson || '').trim();
-  if (!raw) {
-    return { ok: true, sourcePath, servers: [] as any[], rejected: [] as any[], errors: [] as string[] };
-  }
-  try {
-    const parsed = JSON.parse(raw);
-    const entries = Array.isArray(parsed?.servers)
-      ? parsed.servers
-      : parsed && typeof parsed === 'object'
-        ? Object.entries(parsed).map(([id, cfg]: [string, any]) => ({ id, ...(cfg || {}) }))
-        : [];
-    const servers: any[] = [];
-    const rejected: any[] = [];
-    for (const s of entries) {
-      if (!s || typeof s !== 'object' || (!s.command && !s.language)) continue;
-      const id = String(s.id || s.language || 'lsp');
-      const command = String(s.command || '').trim();
-      const baseCmd = command.split(/[\\/]/).pop()?.toLowerCase() || '';
-      if (UNSAFE_SHELL_CMDS.has(baseCmd)) {
-        rejected.push({ id, command, reason: `Unsafe shell command "${command}" is not permitted for LSP servers.` });
-        continue;
-      }
-      servers.push({
-        id,
-        language: String(s.language || s.id || ''),
-        command,
-        args: Array.isArray(s.args) ? s.args.map(String) : [],
-        extensions: Array.isArray(s.extensions) ? s.extensions.map((e: any) => String(e).toLowerCase()) : [],
-      });
-    }
-    return { ok: true, sourcePath, servers, rejected, errors: [] as string[] };
-  } catch (err: any) {
-    return { ok: false, sourcePath, servers: [] as any[], rejected: [] as any[], errors: [String(err?.message || 'Invalid JSON')] };
-  }
+export interface LspServerEntry {
+  id: string;
+  command: string;
+  args: string[];
+  extensions: string[];
+  builtin?: boolean;
 }
 
-export function getLspServerForPath(cfg: any, relPath: string) {
-  const servers = Array.isArray(cfg?.servers) ? cfg.servers : [];
-  const lower = String(relPath || '').toLowerCase();
-  const dot = lower.lastIndexOf('.');
-  const ext = dot >= 0 ? lower.slice(dot) : '';
-  return (
-    servers.find((s: any) => Array.isArray(s?.extensions) && s.extensions.includes(ext)) ||
-    null
-  );
+export interface ParsedLspConfig {
+  ok: boolean;
+  sourcePath: string;
+  servers: LspServerEntry[];
+  rejected: Array<{ id: string; reason: string }>;
+  error?: string;
 }
 
-const LSP_SYMBOL_KINDS: Record<number, string> = {
-  1: 'file', 2: 'module', 3: 'namespace', 4: 'package', 5: 'class', 6: 'method',
-  7: 'property', 8: 'field', 9: 'constructor', 10: 'enum', 11: 'interface',
-  12: 'function', 13: 'variable', 14: 'constant', 15: 'string', 16: 'number',
-  17: 'boolean', 18: 'array', 19: 'object', 20: 'key', 21: 'null', 22: 'enumMember',
-  23: 'struct', 24: 'event', 25: 'operator', 26: 'typeParameter',
+const SAFE_LSP_COMMANDS = new Set([
+  'typescript-language-server',
+  'tsserver',
+  'pyright-langserver',
+  'pylsp',
+  'basedpyright-langserver',
+  'gopls',
+  'rust-analyzer',
+  'clangd',
+  'jdtls',
+  'lua-language-server',
+  'vscode-eslint-language-server',
+  'vscode-json-language-server',
+  'vscode-css-language-server',
+  'vscode-html-language-server',
+  'yaml-language-server',
+  'bash-language-server',
+  'taplo',
+  'zls',
+]);
+
+const BUILTIN_TS_LSP: LspServerEntry = {
+  id: 'builtin-typescript',
+  command: 'builtin-typescript',
+  args: [],
+  extensions: ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts'],
+  builtin: true,
 };
 
-export function formatLspSymbolKind(kind: number | string): string {
-  if (typeof kind === 'string') return kind;
-  return LSP_SYMBOL_KINDS[Number(kind)] || 'symbol';
-}
-
-export function lineColFromOffset(text: string, offset: number): { line: number; col: number } {
-  const src = String(text || '');
-  const clamped = Math.max(0, Math.min(src.length, Number(offset) || 0));
-  const slice = src.slice(0, clamped);
-  const lines = slice.split('\n');
-  return { line: lines.length, col: lines[lines.length - 1].length + 1 };
-}
-
-export function offsetFromLineCol(text: string, line: number, col = 1): number {
-  const src = String(text || '');
-  const targetLine = Math.max(1, Number(line) || 1);
-  const targetCol = Math.max(1, Number(col) || 1);
-  const lines = src.split('\n');
-  let offset = 0;
-  for (let i = 0; i < Math.min(targetLine - 1, lines.length); i++) {
-    offset += lines[i].length + 1;
+export function parseLspConfigJson(rawJson = '', sourcePath = '.lsp.json'): ParsedLspConfig {
+  const servers: LspServerEntry[] = [BUILTIN_TS_LSP];
+  const rejected: Array<{ id: string; reason: string }> = [];
+  const raw = String(rawJson || '').trim();
+  if (!raw) {
+    return { ok: true, sourcePath, servers, rejected };
   }
-  const lineLen = lines[targetLine - 1]?.length || 0;
-  return Math.min(src.length, offset + Math.min(targetCol - 1, lineLen));
+
+  let parsed: any;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err: any) {
+    return {
+      ok: false,
+      sourcePath,
+      servers,
+      rejected,
+      error: `Invalid JSON in ${sourcePath}: ${String(err?.message || 'parse error')}`,
+    };
+  }
+
+  const map = parsed?.servers && typeof parsed.servers === 'object' ? parsed.servers : parsed;
+  if (!map || typeof map !== 'object' || Array.isArray(map)) {
+    return { ok: false, sourcePath, servers, rejected, error: `${sourcePath} must be an object mapping server IDs to definitions.` };
+  }
+
+  for (const [id, entry] of Object.entries<any>(map)) {
+    const cleanId = String(id || '').trim();
+    if (!cleanId || !entry || typeof entry !== 'object') continue;
+    const cmd = String(entry.command || '').trim();
+    const baseCmd = cmd.split(/[\\/]/).pop() || cmd;
+    if (!SAFE_LSP_COMMANDS.has(baseCmd)) {
+      rejected.push({ id: cleanId, reason: `Command "${cmd}" is not in the allowlisted LSP server binaries.` });
+      continue;
+    }
+    const args = Array.isArray(entry.args) ? entry.args.map(String) : [];
+    const extensions = Array.isArray(entry.extensions)
+      ? entry.extensions.map((e: any) => String(e || '').trim().toLowerCase()).filter(Boolean)
+      : [];
+    servers.push({ id: cleanId, command: cmd, args, extensions });
+  }
+
+  return { ok: true, sourcePath, servers, rejected };
+}
+
+export function getLspServerForPath(config: Partial<ParsedLspConfig> | null, relPath = ''): LspServerEntry | null {
+  const clean = String(relPath || '').trim().toLowerCase();
+  const dotIdx = clean.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? clean.slice(dotIdx) : '';
+  if (!ext) return null;
+  const list = Array.isArray(config?.servers) ? config.servers : [BUILTIN_TS_LSP];
+  for (const srv of list) {
+    if (Array.isArray(srv.extensions) && srv.extensions.includes(ext)) return srv;
+  }
+  return null;
+}
+
+export function lineColFromOffset(text = '', offset = 0): { line: number; column: number } {
+  const src = String(text ?? '');
+  const clamped = Math.max(0, Math.min(src.length, Math.round(Number(offset) || 0)));
+  let line = 1;
+  let col = 1;
+  for (let i = 0; i < clamped; i++) {
+    if (src[i] === '\n') {
+      line += 1;
+      col = 1;
+    } else {
+      col += 1;
+    }
+  }
+  return { line, column: col };
+}
+
+export function offsetFromLineCol(text = '', line = 1, column = 1): number {
+  const src = String(text ?? '');
+  const targetLine = Math.max(1, Math.round(Number(line) || 1));
+  const targetCol = Math.max(1, Math.round(Number(column) || 1));
+  let curLine = 1;
+  let idx = 0;
+  while (curLine < targetLine && idx < src.length) {
+    if (src[idx] === '\n') curLine += 1;
+    idx += 1;
+  }
+  return Math.min(src.length, idx + (targetCol - 1));
+}
+
+export function formatLspSymbolKind(rawKind: any = ''): string {
+  const s = String(rawKind || '').trim().toLowerCase();
+  if (!s) return 'symbol';
+  const numMap: Record<string, string> = {
+    '1': 'file',
+    '2': 'module',
+    '3': 'namespace',
+    '5': 'class',
+    '6': 'method',
+    '7': 'property',
+    '8': 'field',
+    '9': 'constructor',
+    '10': 'enum',
+    '11': 'interface',
+    '12': 'function',
+    '13': 'variable',
+    '14': 'constant',
+  };
+  if (numMap[s]) return numMap[s];
+  if (s.includes('function')) return 'function';
+  if (s.includes('method')) return 'method';
+  if (s.includes('class')) return 'class';
+  if (s.includes('interface')) return 'interface';
+  if (s.includes('type')) return 'type';
+  if (s.includes('enum')) return 'enum';
+  if (s.includes('const')) return 'constant';
+  if (s.includes('var') || s.includes('let')) return 'variable';
+  return s;
 }
 
 export function computeRenamePreviewSummary(locations: any[] = [], oldName = 'symbol', newName = 'newSymbol') {
   const list = Array.isArray(locations) ? locations : [];
-  const files = new Set(list.map(l => String(l?.path || l?.file || '')).filter(Boolean));
+  const fileSet = new Set<string>();
+  for (const l of list) {
+    if (l?.path) fileSet.add(String(l.path));
+  }
   return {
-    oldName,
-    newName,
-    totalEdits: list.length,
-    fileCount: files.size,
-    files: Array.from(files),
-    summary: `Rename "${oldName}" -> "${newName}": ${list.length} occurrence(s) across ${files.size} file(s).`,
+    oldName: String(oldName || 'symbol'),
+    newName: String(newName || 'newSymbol'),
+    locationCount: list.length,
+    fileCount: fileSet.size,
+    files: Array.from(fileSet),
+    summary: `Rename "${oldName}" -> "${newName}" across ${fileSet.size} file(s) (${list.length} reference(s)).`,
   };
 }
 
-export function parseLoopIntervalMs(raw: string): number {
-  const s = String(raw || '').trim().toLowerCase();
-  if (!s) return 0;
-  const m = s.match(/^(\d+(?:\.\d+)?)\s*(ms|s|sec|secs|m|min|mins|h|hr|hrs)?$/);
-  if (!m) return 0;
-  const n = Number(m[1]);
-  const unit = m[2] || 's';
-  if (!Number.isFinite(n) || n <= 0) return 0;
-  if (unit === 'ms') return Math.round(n);
-  if (unit.startsWith('h')) return Math.round(n * 3_600_000);
-  if (unit.startsWith('m')) return Math.round(n * 60_000);
-  return Math.round(n * 1000);
+export interface SecurityFinding {
+  id: string;
+  severity: 'critical' | 'high' | 'medium' | 'low';
+  category: string;
+  path: string;
+  line: number;
+  message: string;
+  snippet: string;
 }
 
-export function parseGoalCommandArg(rawArg: string) {
-  const raw = String(rawArg || '').trim() || 'diagnostics';
-  let mode: 'diagnostics' | 'command' | 'prompt' = 'diagnostics';
-  let condition = raw;
-  let maxIterations = 5;
-  let intervalMs = 0;
-
-  const maxMatch = condition.match(/--max(?:=|\s+)(\d+)/i);
-  if (maxMatch) {
-    maxIterations = Math.max(1, Math.min(20, Number(maxMatch[1])));
-    condition = condition.replace(maxMatch[0], '').trim();
-  }
-  const everyMatch = condition.match(/--every(?:=|\s+)(\S+)/i);
-  if (everyMatch) {
-    intervalMs = parseLoopIntervalMs(everyMatch[1]);
-    condition = condition.replace(everyMatch[0], '').trim();
-  }
-  if (/^(?:diag|diagnostics|tsc|types)$/i.test(condition)) {
-    mode = 'diagnostics';
-    condition = 'diagnostics';
-  } else if (/^(?:cmd:|npm |node |npx |pnpm |yarn |python |pytest |go |cargo )/.test(condition)) {
-    mode = 'command';
-    condition = condition.replace(/^cmd:\s*/i, '');
-  } else {
-    mode = 'prompt';
-  }
-  return { mode, condition, maxIterations, intervalMs };
-}
-
-export function evaluateGoalExitCondition(input: {
-  mode?: string;
-  errorCount?: number;
-  exitCode?: number;
-  iteration?: number;
-  maxIterations?: number;
-}) {
-  const iter = Number(input.iteration || 0);
-  const maxIter = Math.max(1, Number(input.maxIterations || 5));
-  if (input.mode === 'diagnostics' && Number(input.errorCount) === 0) {
-    return { done: true, green: true, reason: 'Zero diagnostics errors.' };
-  }
-  if (input.mode === 'command' && Number(input.exitCode) === 0) {
-    return { done: true, green: true, reason: 'Command exited with code 0.' };
-  }
-  if (iter >= maxIter) {
-    return { done: true, green: false, reason: `Reached max iterations (${maxIter}).` };
-  }
-  return { done: false, green: false, reason: '' };
-}
-
-const SECURITY_PATTERNS: Array<{ id: string; severity: 'critical' | 'high' | 'medium' | 'low'; regex: RegExp; message: string }> = [
-  { id: 'secret-key', severity: 'critical', regex: /(?:AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,})/, message: 'Possible hardcoded API key or token.' },
-  { id: 'eval-usage', severity: 'high', regex: /\beval\s*\(/, message: 'Dynamic eval() call detected.' },
-  { id: 'inner-html', severity: 'medium', regex: /\.innerHTML\s*=/, message: 'Direct innerHTML assignment; verify escaping.' },
+const SECURITY_RULES: Array<{
+  id: string;
+  severity: 'critical' | 'high' | 'medium' | 'low';
+  category: string;
+  pattern: RegExp;
+  message: string;
+}> = [
+  {
+    id: 'secret-openai-key',
+    severity: 'critical',
+    category: 'secret',
+    pattern: /\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{18,}\b/,
+    message: 'Possible hardcoded API secret key detected.',
+  },
+  {
+    id: 'secret-google-key',
+    severity: 'critical',
+    category: 'secret',
+    pattern: /\bAIza[0-9A-Za-z_-]{30,}\b/,
+    message: 'Possible hardcoded Google API key detected.',
+  },
+  {
+    id: 'secret-github-token',
+    severity: 'critical',
+    category: 'secret',
+    pattern: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
+    message: 'Possible hardcoded GitHub token detected.',
+  },
+  {
+    id: 'secret-private-key',
+    severity: 'critical',
+    category: 'secret',
+    pattern: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
+    message: 'Private key material detected in source file.',
+  },
+  {
+    id: 'danger-eval',
+    severity: 'high',
+    category: 'injection',
+    pattern: /\beval\s*\(/,
+    message: 'Dynamic eval() execution introduces code injection risk.',
+  },
+  {
+    id: 'danger-new-function',
+    severity: 'high',
+    category: 'injection',
+    pattern: /\bnew\s+Function\s*\(/,
+    message: 'new Function() dynamically compiles code from strings.',
+  },
+  {
+    id: 'danger-innerhtml',
+    severity: 'medium',
+    category: 'xss',
+    pattern: /\b(?:dangerouslySetInnerHTML|\.innerHTML\s*=)/,
+    message: 'Raw HTML injection sink detected; verify sanitization.',
+  },
+  {
+    id: 'danger-child-exec',
+    severity: 'high',
+    category: 'command_injection',
+    pattern: /\bexecSync?\s*\(\s*`[^`]*\$\{/,
+    message: 'Interpolated shell command string detected; use parameterized args.',
+  },
+  {
+    id: 'danger-tls-disable',
+    severity: 'medium',
+    category: 'transport',
+    pattern: /NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['"]?0|rejectUnauthorized\s*:\s*false/,
+    message: 'TLS certificate verification disabled.',
+  },
 ];
 
-export function runStaticSecurityAudit(files: Array<{ path: string; content: string }> = [], opts: { scope?: string } = {}) {
-  const findings: any[] = [];
-  for (const f of Array.isArray(files) ? files : []) {
-    const content = String(f?.content || '');
-    const lines = content.split(/\r?\n/);
+export function runStaticSecurityAudit(
+  filesToScan: Array<{ path: string; content: string }> = [],
+  { scope = 'worktree' }: { scope?: string } = {}
+) {
+  const findings: SecurityFinding[] = [];
+  const counts = { critical: 0, high: 0, medium: 0, low: 0 };
+
+  for (const file of Array.isArray(filesToScan) ? filesToScan : []) {
+    const filePath = String(file?.path || '').trim();
+    const lines = String(file?.content || '').split(/\r?\n/);
     for (let i = 0; i < lines.length; i++) {
-      for (const pat of SECURITY_PATTERNS) {
-        if (pat.regex.test(lines[i])) {
+      const line = lines[i];
+      for (const rule of SECURITY_RULES) {
+        if (rule.pattern.test(line)) {
+          counts[rule.severity] += 1;
           findings.push({
-            ruleId: pat.id,
-            severity: pat.severity,
-            path: String(f.path || ''),
+            id: `${rule.id}:${filePath}:${i + 1}`,
+            severity: rule.severity,
+            category: rule.category,
+            path: filePath,
             line: i + 1,
-            message: pat.message,
+            message: rule.message,
+            snippet: line.trim().slice(0, 120),
           });
         }
       }
     }
   }
-  const counts = {
-    critical: findings.filter(x => x.severity === 'critical').length,
-    high: findings.filter(x => x.severity === 'high').length,
-    medium: findings.filter(x => x.severity === 'medium').length,
-    low: findings.filter(x => x.severity === 'low').length,
-  };
+
   const passed = counts.critical === 0 && counts.high === 0;
   return {
     ok: true,
-    scope: String(opts.scope || 'repo'),
+    scope,
     passed,
-    findings,
     counts,
-    highCount: counts.high,
-    mediumCount: counts.medium,
-    lowCount: counts.low,
+    totalFindings: findings.length,
+    findings: findings.slice(0, 200),
     summary: passed
-      ? `Security audit passed (${findings.length} advisory item(s)).`
-      : `Security audit flagged ${counts.critical} critical, ${counts.high} high-severity issue(s).`,
+      ? `Security audit passed (${findings.length} minor finding(s)).`
+      : `Security audit flagged ${counts.critical} critical and ${counts.high} high finding(s).`,
   };
 }
 
-export function buildInlineReviewComment(input: {
+export function buildInlineReviewComment({
+  path = '',
+  line = 1,
+  severity = 'suggestion',
+  body = '',
+  layerSha = '',
+  author = 'reviewer',
+}: {
   path?: string;
   line?: number;
   severity?: string;
   body?: string;
   layerSha?: string;
   author?: string;
-}) {
-  const pathStr = String(input.path || '').trim();
-  const bodyStr = String(input.body || '').trim();
-  if (!pathStr || !bodyStr) {
-    return { ok: false, error: 'Review comment requires both path and body.', comment: null };
+} = {}) {
+  const cleanPath = String(path || '').trim();
+  const cleanBody = String(body || '').trim();
+  if (!cleanPath || !cleanBody) {
+    return { ok: false, error: 'Review comment requires both path and body.' };
   }
-  const comment = {
-    id: `rc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    path: pathStr,
-    line: Math.max(1, Number(input.line || 1)),
-    severity: String(input.severity || 'info'),
-    body: bodyStr,
-    layerSha: String(input.layerSha || ''),
-    author: String(input.author || 'reviewer'),
-    createdAt: new Date().toISOString(),
+  const allowedSev = new Set(['blocker', 'warning', 'suggestion', 'nit', 'info']);
+  const normSev = allowedSev.has(String(severity || '').toLowerCase())
+    ? String(severity).toLowerCase()
+    : 'suggestion';
+  return {
+    ok: true,
+    comment: {
+      id: `cmt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      path: cleanPath,
+      line: Math.max(1, Math.round(Number(line) || 1)),
+      severity: normSev,
+      body: cleanBody.slice(0, 2000),
+      layerSha: String(layerSha || '').trim(),
+      author: String(author || 'reviewer').slice(0, 64),
+      createdAt: new Date().toISOString(),
+    },
   };
-  return { ok: true, comment, error: '' };
 }
 
-export function buildShipChecklistSummary(input: any = {}) {
-  const errCount = Number(input.errorCount ?? input.diagnostics?.errorCount ?? 0);
-  const diagOk = errCount === 0 && input.diagnostics?.ok !== false;
-  const secOk = input.securityPassed !== false && input.security?.passed !== false && input.securityAudit?.passed !== false;
-  const checks: Array<{ id: string; label: string; ok: boolean; status: 'pass' | 'fail'; detail: string }> = [
+export function buildShipChecklistSummary(input: Record<string, any> = {}) {
+  const {
+    diagnostics,
+    security,
+    stackLayers,
+    dirtyFilesCount,
+    testRun,
+    policyReport,
+    commitMessage = '',
+    prTitle = '',
+    prBody = '',
+  } = input || {};
+
+  const diagnosticsOk =
+    input.diagnosticsOk !== undefined
+      ? Boolean(input.diagnosticsOk)
+      : diagnostics
+        ? Number(diagnostics.errorCount || 0) === 0
+        : true;
+  const diagnosticsSummary =
+    input.diagnosticsSummary ||
+    (diagnostics
+      ? `${Number(diagnostics.errorCount || 0)} error(s), ${Number(diagnostics.warningCount || 0)} warning(s)`
+      : '');
+
+  const securityPassed =
+    input.securityPassed !== undefined
+      ? Boolean(input.securityPassed)
+      : security
+        ? Boolean(security.passed !== false && Number(security?.counts?.critical || 0) === 0 && Number(security?.counts?.high || 0) === 0)
+        : true;
+  const securitySummary = input.securitySummary || String(security?.summary || '');
+
+  const testsRun = input.testsRun !== undefined ? Boolean(input.testsRun) : Boolean(testRun && !testRun.skipped);
+  const testsPassed =
+    input.testsPassed !== undefined
+      ? Boolean(input.testsPassed)
+      : testRun
+        ? Boolean(testRun.ok !== false && testRun.passed !== false)
+        : true;
+  const testsSummary = input.testsSummary || String(testRun?.summary || '');
+
+  const diffFiles =
+    input.diffFiles !== undefined
+      ? Number(input.diffFiles) || 0
+      : Number(dirtyFilesCount ?? (Array.isArray(stackLayers) ? stackLayers.length : 0)) || 0;
+  const diffSummary = input.diffSummary || '';
+
+  const policiesPassed =
+    input.policiesPassed !== undefined
+      ? Boolean(input.policiesPassed)
+      : policyReport
+        ? Boolean(policyReport.ok !== false && policyReport.passed !== false)
+        : true;
+  const policySummary = input.policySummary || String(policyReport?.summary || '');
+
+  const previewOk = input.previewOk !== undefined ? Boolean(input.previewOk) : true;
+  const previewSkipped = input.previewSkipped !== undefined ? Boolean(input.previewSkipped) : true;
+  const previewSummary = input.previewSummary || '';
+  const unresolvedBlockers = Number(input.unresolvedBlockers || 0);
+
+  const steps = [
+    {
+      id: 'diff',
+      label: 'Working tree diff',
+      status: diffFiles >= 0 ? 'pass' : 'fail',
+      summary: diffSummary || `${diffFiles} modified file(s)`,
+    },
     {
       id: 'diagnostics',
-      label: 'Diagnostics clean',
-      ok: diagOk,
-      status: diagOk ? 'pass' : 'fail',
-      detail: `${errCount} error(s)`,
+      label: 'Diagnostics & syntax',
+      status: diagnosticsOk ? 'pass' : 'fail',
+      summary: diagnosticsSummary || (diagnosticsOk ? 'No errors' : 'Diagnostics reported errors'),
     },
     {
       id: 'security',
-      label: 'Security audit passed',
-      ok: secOk,
-      status: secOk ? 'pass' : 'fail',
-      detail: input.security?.summary || input.securityAudit?.summary || (secOk ? 'No blocking issues' : 'Security issues found'),
+      label: 'Security audit',
+      status: securityPassed ? 'pass' : 'fail',
+      summary: securitySummary || (securityPassed ? 'No critical/high findings' : 'Security blocker found'),
     },
     {
-      id: 'diff',
-      label: 'Changes staged/present',
-      ok: Number(input.modifiedCount ?? 0) >= 0,
-      status: 'pass',
-      detail: `${Number(input.modifiedCount ?? 0)} modified file(s)`,
+      id: 'tests',
+      label: 'Automated tests',
+      status: !testsRun ? 'skipped' : testsPassed ? 'pass' : 'fail',
+      summary: testsSummary || (!testsRun ? 'Skipped' : testsPassed ? 'All tests passed' : 'Tests failed'),
+    },
+    {
+      id: 'policies',
+      label: 'Repo policies',
+      status: policiesPassed ? 'pass' : 'fail',
+      summary: policySummary || (policiesPassed ? 'Policies satisfied' : 'Policy violation'),
+    },
+    {
+      id: 'preview',
+      label: 'Dev-server preview probe',
+      status: previewSkipped ? 'skipped' : previewOk ? 'pass' : 'warn',
+      summary: previewSummary || (previewSkipped ? 'Skipped (no UI probe)' : previewOk ? 'Healthy' : 'Needs visual check'),
     },
   ];
-  if (input.policyReport && typeof input.policyReport === 'object') {
-    const pOk = Boolean(input.policyReport.ok);
-    checks.push({
-      id: 'repo_policy',
-      label: 'Repo policies compliant',
-      ok: pOk,
-      status: pOk ? 'pass' : 'fail',
-      detail: String(input.policyReport.summary || (pOk ? 'Policies passed' : 'Policy violations found')),
+
+  if (unresolvedBlockers > 0) {
+    steps.push({
+      id: 'review',
+      label: 'Inline review blockers',
+      status: 'fail',
+      summary: `${unresolvedBlockers} unresolved blocker comment(s)`,
     });
   }
-  const ready = checks.every(c => c.ok);
+
+  const readyToShip = steps.every(s => s.status !== 'fail');
   return {
-    ready,
-    readyToShip: ready,
-    checks,
-    steps: checks,
-    passedCount: checks.filter(c => c.ok).length,
-    totalCount: checks.length,
-    summary: ready ? 'Ready to ship.' : 'Resolve failing checks before shipping.',
+    readyToShip,
+    steps,
+    commitMessage: String(commitMessage || '').trim(),
+    prTitle: String(prTitle || '').trim(),
+    prBody: String(prBody || ''),
+    summary: readyToShip
+      ? 'Ship checklist passed.'
+      : `Ship checklist blocked by: ${steps.filter(s => s.status === 'fail').map(s => s.id).join(', ')}.`,
   };
 }

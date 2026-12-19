@@ -51,6 +51,7 @@ export const PTC_FORBIDDEN_NESTED_TOOLS = new Set([
   'vm_edit_file',
   'vm_exec',
   'code_session_start',
+  'code_plan',
   'code_write_file',
   'code_edit_file',
   'code_apply_patch',
@@ -76,6 +77,7 @@ export const PTC_BUILTIN_READ_TOOLS = new Set([
   'web_browse_extract',
   'vm_list_files',
   'vm_read_file',
+  'code_localize',
   'code_glob',
   'code_grep',
   'code_read_file',
@@ -87,17 +89,136 @@ export const PTC_BUILTIN_READ_TOOLS = new Set([
   'code_lsp_symbols',
 ]);
 
+export interface PtcCodeHarnessBindingSpec {
+  method: string;
+  toolName: string;
+  signature: string;
+  description: string;
+}
+
+export const PTC_CODE_TOOL_BINDINGS: readonly PtcCodeHarnessBindingSpec[] = Object.freeze([
+  {
+    method: 'localize',
+    toolName: 'code_localize',
+    signature: 'code.localize(query, { topK?, maxFiles?, sessionId? })',
+    description: 'Build/reuse the epoch-pinned repo graph and return ranked files + symbol neighborhood.',
+  },
+  {
+    method: 'glob',
+    toolName: 'code_glob',
+    signature: 'code.glob(pattern?, { dirPath?, maxResults?, sessionId? })',
+    description: 'List files matching a glob pattern inside the worktree.',
+  },
+  {
+    method: 'grep',
+    toolName: 'code_grep',
+    signature: 'code.grep(pattern, { glob?, caseInsensitive?, includeSnippets?, contextLines?, maxResults?, sessionId? })',
+    description: 'Search code inside the worktree.',
+  },
+  {
+    method: 'readFile',
+    toolName: 'code_read_file',
+    signature: 'code.readFile(path, { startLine?, endLine?, sessionId? })',
+    description: 'Read a line-numbered file slice.',
+  },
+  {
+    method: 'readFiles',
+    toolName: 'code_read_file',
+    signature: 'code.readFiles(paths, { startLine?, endLine?, sessionId? })',
+    description: 'Batch-read multiple worktree files in parallel chunks.',
+  },
+  {
+    method: 'diagnostics',
+    toolName: 'code_diagnostics',
+    signature: 'code.diagnostics(path?, { sessionId? })',
+    description: 'Run TypeScript, JS, Python, and JSON diagnostics.',
+  },
+  {
+    method: 'diff',
+    toolName: 'code_diff',
+    signature: 'code.diff({ sessionId? })',
+    description: 'Inspect git diff summary and patches.',
+  },
+  {
+    method: 'lspSymbols',
+    toolName: 'code_lsp_symbols',
+    signature: 'code.lspSymbols(path, { sessionId? })',
+    description: 'List document symbols via TypeScript LSP.',
+  },
+  {
+    method: 'lspHover',
+    toolName: 'code_lsp_hover',
+    signature: 'code.lspHover(path, line, column, { sessionId? })',
+    description: 'Inspect LSP hover signature and docs at 1-based line/column.',
+  },
+  {
+    method: 'lspDefinition',
+    toolName: 'code_lsp_definition',
+    signature: 'code.lspDefinition(path, line, column, { sessionId? })',
+    description: 'Jump to LSP definition location.',
+  },
+  {
+    method: 'lspReferences',
+    toolName: 'code_lsp_references',
+    signature: 'code.lspReferences(path, line, column, { sessionId? })',
+    description: 'Find all LSP symbol references.',
+  },
+  {
+    method: 'traceSymbol',
+    toolName: 'code_lsp_hover|code_lsp_definition|code_lsp_references',
+    signature: 'code.traceSymbol(path, line, column, { sessionId? })',
+    description: 'Run hover, definition, and references in one parallel batch.',
+  },
+]);
+
+export interface PtcCodeCallOptions {
+  sessionId?: string;
+}
+
+export interface PtcCodeHarnessApi {
+  readonly sessionId: string;
+  localize(query: string, opts?: PtcCodeCallOptions & { topK?: number; maxFiles?: number }): Promise<any>;
+  glob(pattern?: string, opts?: PtcCodeCallOptions & { dirPath?: string; maxResults?: number }): Promise<any>;
+  grep(
+    pattern: string,
+    opts?: PtcCodeCallOptions & {
+      glob?: string;
+      caseInsensitive?: boolean;
+      includeSnippets?: boolean;
+      contextLines?: number;
+      maxResults?: number;
+    }
+  ): Promise<any>;
+  readFile(path: string, opts?: PtcCodeCallOptions & { startLine?: number; endLine?: number }): Promise<any>;
+  readFiles(paths: string[], opts?: PtcCodeCallOptions & { startLine?: number; endLine?: number }): Promise<any[]>;
+  diagnostics(path?: string, opts?: PtcCodeCallOptions): Promise<any>;
+  diff(opts?: PtcCodeCallOptions): Promise<any>;
+  lspSymbols(path: string, opts?: PtcCodeCallOptions): Promise<any>;
+  lspHover(path: string, line: number, column: number, opts?: PtcCodeCallOptions): Promise<any>;
+  lspDefinition(path: string, line: number, column: number, opts?: PtcCodeCallOptions): Promise<any>;
+  lspReferences(path: string, line: number, column: number, opts?: PtcCodeCallOptions): Promise<any>;
+  traceSymbol(path: string, line: number, column: number, opts?: PtcCodeCallOptions): Promise<{
+    ok: boolean;
+    path: string;
+    line: number;
+    column: number;
+    hover: any;
+    definition: any;
+    references: any;
+  }>;
+}
+
 export const PTC_EXEC_DECLARATION = {
   name: PTC_TOOL_NAME,
   description:
-    'Interactive Stateful Programmatic Tool Calling (I-PTC). Execute compact async JavaScript inside an isolated sandbox with `await callTool(name, args)`, `await callBatch([{ name, args }])`, persistent JSON `state` across turns in this run, `vars` inputs, and `console.log`. Use this to batch, loop, filter, and aggregate read-only KB/Workspace/Web/MCP tool outputs and handle errors via try/catch before returning a concise result. Write/mutating tools are blocked inside `ptc_exec` and must be called directly so human approval gates can run.',
+    'Interactive Stateful Programmatic Tool Calling (I-PTC). Execute compact async JavaScript inside an isolated sandbox with `await callTool(name, args)`, `await callBatch([{ name, args }])`, typed read-only `code.*` worktree bindings (`code.localize`, `code.glob`, `code.grep`, `code.readFile`, `code.readFiles`, `code.diagnostics`, `code.diff`, `code.lspSymbols`, `code.lspHover`, `code.lspDefinition`, `code.lspReferences`, `code.traceSymbol` — auto-using the active `sessionId`), persistent JSON `state` across turns in this run, `vars` inputs, and `console.log`. Use this to batch multi-file searches, symbol traces, and read-only aggregations in one turn. Write/mutating tools (including `code_plan`, `code_edit_file`, `code_write_file`, `code_exec`) are blocked inside `ptc_exec` and must be called directly so policy/approval gates can run.',
   parameters: {
     type: 'OBJECT',
     properties: {
       code: {
         type: 'STRING',
         description:
-          'Async JavaScript body (supports top-level `await` and `return`). Available bindings: `callTool(name, args)`, `callToolStrict(name, args)`, `callBatch(calls)`, mutable persistent `state` object, `vars` object, and `console`.',
+          'Async JavaScript body (supports top-level `await` and `return`). Available bindings: `callTool(name, args)`, `callToolStrict(name, args)`, `callBatch(calls)`, frozen read-only `code` harness (`code.localize`, `code.glob`, `code.grep`, `code.readFile`, `code.readFiles`, `code.diagnostics`, `code.diff`, `code.lspSymbols`, `code.lspHover`, `code.lspDefinition`, `code.lspReferences`, `code.traceSymbol`), mutable persistent `state` object, `vars` object, and `console`.',
       },
       resetState: {
         type: 'BOOLEAN',
@@ -594,12 +715,127 @@ async function runUserScript(initMsg) {
     );
   };
 
+  const defaultCodingSessionId = typeof initMsg.defaultCodingSessionId === 'string'
+    ? initMsg.defaultCodingSessionId.trim()
+    : '';
+  const resolveSid = (opts) => {
+    const explicit = opts && typeof opts === 'object' && typeof opts.sessionId === 'string'
+      ? opts.sessionId.trim()
+      : '';
+    return explicit || defaultCodingSessionId;
+  };
+  const missingSidResult = (method) => Promise.resolve({
+    ok: false,
+    error: 'code.' + method + ' requires a sessionId (pass opts.sessionId or start a coding session).',
+  });
+  const code = Object.freeze({
+    sessionId: defaultCodingSessionId,
+    localize: (query, opts = {}) => {
+      const sessionId = resolveSid(opts);
+      if (!sessionId) return missingSidResult('localize');
+      const args = { sessionId, query: String(query ?? '') };
+      if (opts && opts.topK !== undefined) args.topK = opts.topK;
+      if (opts && opts.maxFiles !== undefined) args.maxFiles = opts.maxFiles;
+      return invokeSingle('code_localize', args, false);
+    },
+    glob: (pattern = '**/*', opts = {}) => {
+      const sessionId = resolveSid(opts);
+      if (!sessionId) return missingSidResult('glob');
+      const args = { sessionId, pattern: String(pattern ?? '**/*') };
+      if (opts && opts.dirPath !== undefined) args.dirPath = opts.dirPath;
+      if (opts && opts.maxResults !== undefined) args.maxResults = opts.maxResults;
+      return invokeSingle('code_glob', args, false);
+    },
+    grep: (pattern, opts = {}) => {
+      const sessionId = resolveSid(opts);
+      if (!sessionId) return missingSidResult('grep');
+      const args = { sessionId, pattern: String(pattern ?? '') };
+      if (opts && opts.glob !== undefined) args.glob = opts.glob;
+      if (opts && opts.caseInsensitive !== undefined) args.caseInsensitive = Boolean(opts.caseInsensitive);
+      if (opts && opts.includeSnippets !== undefined) args.includeSnippets = Boolean(opts.includeSnippets);
+      if (opts && opts.contextLines !== undefined) args.contextLines = opts.contextLines;
+      if (opts && opts.maxResults !== undefined) args.maxResults = opts.maxResults;
+      return invokeSingle('code_grep', args, false);
+    },
+    readFile: (filePath, opts = {}) => {
+      const sessionId = resolveSid(opts);
+      if (!sessionId) return missingSidResult('readFile');
+      const args = { sessionId, path: String(filePath ?? '') };
+      if (opts && opts.startLine !== undefined) args.startLine = opts.startLine;
+      if (opts && opts.endLine !== undefined) args.endLine = opts.endLine;
+      return invokeSingle('code_read_file', args, false);
+    },
+    readFiles: async (paths, opts = {}) => {
+      const sessionId = resolveSid(opts);
+      if (!sessionId) return [await missingSidResult('readFiles')];
+      if (!Array.isArray(paths)) throw new Error('code.readFiles expects an array of relative file paths.');
+      const out = [];
+      for (let i = 0; i < paths.length; i += maxBatchLimit) {
+        const chunk = paths.slice(i, i + maxBatchLimit).map((p) => {
+          const args = { sessionId, path: String(p ?? '') };
+          if (opts && opts.startLine !== undefined) args.startLine = opts.startLine;
+          if (opts && opts.endLine !== undefined) args.endLine = opts.endLine;
+          return { name: 'code_read_file', args };
+        });
+        const resChunk = await callBatch(chunk);
+        for (const r of resChunk) out.push(r);
+      }
+      return out;
+    },
+    diagnostics: (filePath, opts = {}) => {
+      const sessionId = resolveSid(opts);
+      if (!sessionId) return missingSidResult('diagnostics');
+      const args = { sessionId };
+      if (filePath) args.path = String(filePath);
+      return invokeSingle('code_diagnostics', args, false);
+    },
+    diff: (opts = {}) => {
+      const sessionId = resolveSid(opts);
+      if (!sessionId) return missingSidResult('diff');
+      return invokeSingle('code_diff', { sessionId }, false);
+    },
+    lspSymbols: (filePath, opts = {}) => {
+      const sessionId = resolveSid(opts);
+      if (!sessionId) return missingSidResult('lspSymbols');
+      return invokeSingle('code_lsp_symbols', { sessionId, path: String(filePath ?? '') }, false);
+    },
+    lspHover: (filePath, line, column, opts = {}) => {
+      const sessionId = resolveSid(opts);
+      if (!sessionId) return missingSidResult('lspHover');
+      return invokeSingle('code_lsp_hover', { sessionId, path: String(filePath ?? ''), line, column }, false);
+    },
+    lspDefinition: (filePath, line, column, opts = {}) => {
+      const sessionId = resolveSid(opts);
+      if (!sessionId) return missingSidResult('lspDefinition');
+      return invokeSingle('code_lsp_definition', { sessionId, path: String(filePath ?? ''), line, column }, false);
+    },
+    lspReferences: (filePath, line, column, opts = {}) => {
+      const sessionId = resolveSid(opts);
+      if (!sessionId) return missingSidResult('lspReferences');
+      return invokeSingle('code_lsp_references', { sessionId, path: String(filePath ?? ''), line, column }, false);
+    },
+    traceSymbol: async (filePath, line, column, opts = {}) => {
+      const sessionId = resolveSid(opts);
+      if (!sessionId) return missingSidResult('traceSymbol');
+      const cleanPath = String(filePath ?? '');
+      const baseArgs = { sessionId, path: cleanPath, line, column };
+      const [hover, definition, references] = await callBatch([
+        { name: 'code_lsp_hover', args: baseArgs },
+        { name: 'code_lsp_definition', args: baseArgs },
+        { name: 'code_lsp_references', args: baseArgs },
+      ]);
+      const ok = Boolean((hover && hover.ok !== false) || (definition && definition.ok !== false) || (references && references.ok !== false));
+      return { ok, path: cleanPath, line, column, hover, definition, references };
+    },
+  });
+
   try {
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
     const fn = new AsyncFunction(
       'callTool',
       'callToolStrict',
       'callBatch',
+      'code',
       'state',
       'vars',
       'console',
@@ -608,7 +844,7 @@ async function runUserScript(initMsg) {
       'globalThis',
       '"use strict";\\n' + String(initMsg.code || '')
     );
-    const rawRet = await fn(callTool, callToolStrict, callBatch, state, vars, sandboxConsole, undefined, undefined, undefined);
+    const rawRet = await fn(callTool, callToolStrict, callBatch, code, state, vars, sandboxConsole, undefined, undefined, undefined);
     sendFrame({
       type: 'done',
       ok: true,

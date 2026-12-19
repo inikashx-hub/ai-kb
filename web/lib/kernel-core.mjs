@@ -1,47 +1,36 @@
 /**
- * Pure microkernel pack manifest normalizer & isolated tool dispatcher
- * with a deterministic SHA-256-like hash-chained evidence log.
- * Browser & Node compatible (no node-only imports).
+ * Microkernel pack manifest normalization, tool admission, storage bridges,
+ * and hash-chained evidence log.
  */
-
-function fnv1aHex(str) {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
-  const s = String(str || '');
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    h1 ^= c;
-    h1 = Math.imul(h1, 0x01000193);
-    h2 ^= c + (i & 0xff);
-    h2 = Math.imul(h2, 0x85ebca6b);
-  }
-  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
-}
+import { LIBOS_GENESIS_EVIDENCE_HASH, sha256HexSync } from './agent-libos-core.mjs';
 
 export function normalizePackManifest(raw = {}) {
-  const id = String(raw?.id || 'default').trim().toLowerCase() || 'default';
-  const profile = String(raw?.profile || 'study').trim().toLowerCase() === 'code' ? 'code' : 'study';
-  const isCode = profile === 'code';
-  const caps = raw?.capabilities && typeof raw.capabilities === 'object' ? raw.capabilities : {};
-  const tools = raw?.tools && typeof raw.tools === 'object' ? raw.tools : {};
-  const memory = raw?.memory && typeof raw.memory === 'object' ? raw.memory : {};
-  const routing = raw?.routing && typeof raw.routing === 'object' ? raw.routing : {};
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const id = String(src.id || '').trim().toLowerCase();
+  if (!id) throw new Error('Pack manifest requires a non-empty id.');
+  const profile = String(src.profile || 'study').trim().toLowerCase();
+  const isCode = profile === 'code' || profile === 'engineering' || id === 'software-engineering' || id === 'code';
+
+  const tools = src.tools && typeof src.tools === 'object' ? src.tools : {};
+  const memory = src.memory && typeof src.memory === 'object' ? src.memory : {};
+  const caps = src.capabilities && typeof src.capabilities === 'object' ? src.capabilities : {};
+  const routing = src.routing && typeof src.routing === 'object' ? src.routing : {};
 
   return {
     id,
-    name: String(raw?.name || id),
-    shortLabel: String(raw?.shortLabel || raw?.name || id),
-    tagline: String(raw?.tagline || ''),
+    name: String(src.name || id).trim(),
+    shortLabel: String(src.shortLabel || src.name || id).trim(),
+    tagline: String(src.tagline || '').trim(),
     profile,
-    version: Math.max(1, Number(raw?.version || 1)),
-    isBuiltIn: Boolean(raw?.isBuiltIn),
-    uiEntry: String(raw?.uiEntry || (isCode ? 'code/index.html' : 'web/index.html')),
-    connectorProviders: Array.isArray(raw?.connectorProviders)
-      ? raw.connectorProviders.map(String)
+    version: Math.max(1, Number(src.version) || 1),
+    isBuiltIn: Boolean(src.isBuiltIn),
+    uiEntry: String(src.uiEntry || (isCode ? 'code/index.html' : 'web/index.html')).trim(),
+    connectorProviders: Array.isArray(src.connectorProviders)
+      ? src.connectorProviders.map(p => String(p || '').trim().toLowerCase()).filter(Boolean)
       : isCode
         ? ['github', 'gitlab', 'linear', 'ci', 'google_workspace']
         : ['google_workspace'],
-    slots: Array.isArray(raw?.slots) ? raw.slots : [],
+    slots: Array.isArray(src.slots) ? src.slots.map(s => ({ ...s })) : [],
     capabilities: {
       showStudio: caps.showStudio !== undefined ? Boolean(caps.showStudio) : !isCode,
       showAudioCoach: caps.showAudioCoach !== undefined ? Boolean(caps.showAudioCoach) : !isCode,
@@ -49,102 +38,112 @@ export function normalizePackManifest(raw = {}) {
       showCodeWorkbench: caps.showCodeWorkbench !== undefined ? Boolean(caps.showCodeWorkbench) : isCode,
       showCodeSlashTools: caps.showCodeSlashTools !== undefined ? Boolean(caps.showCodeSlashTools) : isCode,
       showRepoConnectors: caps.showRepoConnectors !== undefined ? Boolean(caps.showRepoConnectors) : isCode,
-      navPacksLabel: String(caps.navPacksLabel || (isCode ? 'Stacks' : 'Packs')),
-      navJourneyLabel: String(caps.navJourneyLabel || (isCode ? 'Roadmap' : 'Journey')),
-      mobileArtifactsLabel: String(caps.mobileArtifactsLabel || (isCode ? 'Code' : 'Artifacts')),
-      moreMenuAriaLabel: String(caps.moreMenuAriaLabel || (isCode ? 'More engineering views' : 'More study views')),
-      packKindLabel: String(caps.packKindLabel || (isCode ? 'Code pack' : 'Study pack')),
+      navPacksLabel: String(caps.navPacksLabel || (isCode ? 'Packs' : 'Packs')),
+      navJourneyLabel: String(caps.navJourneyLabel || (isCode ? 'Timeline' : 'Journey')),
+      mobileArtifactsLabel: String(caps.mobileArtifactsLabel || (isCode ? 'Files' : 'Artifacts')),
+      moreMenuAriaLabel: String(caps.moreMenuAriaLabel || 'More navigation'),
+      packKindLabel: String(caps.packKindLabel || (isCode ? 'Code' : 'Study')),
     },
-    commands: Array.isArray(raw?.commands)
-      ? raw.commands.map(c => ({
+    commands: Array.isArray(src.commands)
+      ? src.commands.map(c => ({
           name: String(c?.name || '').trim().toLowerCase(),
-          description: String(c?.description || ''),
-          scope: String(c?.scope || 'pack'),
-        })).filter(c => c.name)
+          description: String(c?.description || '').trim(),
+          scope: String(c?.scope || 'pack').trim(),
+        })).filter(c => Boolean(c.name))
       : [],
     tools: {
-      allowedTools: Array.isArray(tools.allowedTools) ? tools.allowedTools.map(t => String(t).trim().toLowerCase()).filter(Boolean) : ['kb_search', 'kb_read'],
-      deniedTools: Array.isArray(tools.deniedTools) ? tools.deniedTools.map(t => String(t).trim().toLowerCase()).filter(Boolean) : [],
+      allowedTools: Array.isArray(tools.allowedTools)
+        ? tools.allowedTools.map(t => String(t || '').trim().toLowerCase()).filter(Boolean)
+        : ['kb_search', 'kb_read', 'narrow_run_policy'],
+      deniedTools: Array.isArray(tools.deniedTools)
+        ? tools.deniedTools.map(t => String(t || '').trim().toLowerCase()).filter(Boolean)
+        : [],
       allowExternalNetwork: Boolean(tools.allowExternalNetwork ?? isCode),
       allowProcessExec: Boolean(tools.allowProcessExec ?? isCode),
       requireEndorsementForExec: tools.requireEndorsementForExec !== false,
-      onViolation: tools.onViolation === 'require_reauth' ? 'require_reauth' : 'deny',
+      onViolation: String(tools.onViolation || (isCode ? 'require_reauth' : 'deny')).trim(),
     },
     memory: {
-      namespace: String(memory.namespace || id),
-      untrustedShareRatio: Number.isFinite(Number(memory.untrustedShareRatio)) ? Number(memory.untrustedShareRatio) : 0.25,
-      maxContextTokens: Math.max(4096, Number(memory.maxContextTokens) || 48_000),
-      maxContextBytes: Math.max(16_384, Number(memory.maxContextBytes) || 192_000),
+      namespace: String(memory.namespace || id).trim().toLowerCase(),
+      untrustedShareRatio: Number.isFinite(Number(memory.untrustedShareRatio))
+        ? Math.max(0.05, Math.min(0.8, Number(memory.untrustedShareRatio)))
+        : 0.25,
+      maxContextTokens: Math.max(1024, Number(memory.maxContextTokens) || 48_000),
+      maxContextBytes: Math.max(4096, Number(memory.maxContextBytes) || 192_000),
       trustedPolicyTokens: Math.max(256, Number(memory.trustedPolicyTokens) || 2_000),
     },
     routing: {
-      thinkingLevel: String(routing.thinkingLevel || (isCode ? 'high' : 'medium')),
-      preferFreeTier: routing.preferFreeTier !== undefined ? Boolean(routing.preferFreeTier) : !isCode,
+      thinkingLevel: String(routing.thinkingLevel || (isCode ? 'high' : 'medium')).trim().toLowerCase(),
+      preferFreeTier: Boolean(routing.preferFreeTier ?? !isCode),
     },
-    domainPack: raw?.domainPack || null,
+    domainPack: src.domainPack || null,
   };
 }
 
-export function createKernel({ packs = [], activePackId = '' } = {}) {
-  const registry = new Map();
+export function createKernel({ initialPacks = [], activePackId = '' } = {}) {
+  const packs = new Map();
   const bridges = [];
   const evidenceLog = [];
-  let activeId = '';
+  let headEvidenceHash = LIBOS_GENESIS_EVIDENCE_HASH;
+  let currentActivePackId = null;
 
-  function appendEvidence(record) {
-    const prevHash = evidenceLog.length ? evidenceLog[evidenceLog.length - 1].evidenceHash : 'GENESIS';
+  const appendEvidence = entry => {
     const seq = evidenceLog.length + 1;
-    const payload = JSON.stringify({ seq, prevHash, ...record });
-    const evidenceHash = fnv1aHex(payload);
-    const entry = { seq, prevHash, evidenceHash, at: new Date().toISOString(), ...record };
-    evidenceLog.push(entry);
-    if (evidenceLog.length > 500) {
-      evidenceLog.splice(0, evidenceLog.length - 500);
-    }
-    return entry;
-  }
+    const prevHash = headEvidenceHash;
+    const payload = {
+      seq,
+      prevHash,
+      ts: new Date().toISOString(),
+      ...entry,
+    };
+    const hash = sha256HexSync(JSON.stringify(payload));
+    const record = { ...payload, hash };
+    evidenceLog.push(record);
+    headEvidenceHash = hash;
+    return record;
+  };
 
-  function registerPack(manifestInput, { replace = false } = {}) {
-    const manifest = normalizePackManifest(manifestInput);
-    if (registry.has(manifest.id) && !replace) {
-      return registry.get(manifest.id);
+  function registerPack(rawManifest, { replace = false } = {}) {
+    const manifest = normalizePackManifest(rawManifest);
+    if (packs.has(manifest.id) && !replace) {
+      return packs.get(manifest.id);
     }
-    registry.set(manifest.id, manifest);
-    if (!activeId) activeId = manifest.id;
+    packs.set(manifest.id, manifest);
+    if (!currentActivePackId) currentActivePackId = manifest.id;
     return manifest;
   }
 
-  function unregisterPack(id) {
-    const clean = String(id || '').trim().toLowerCase();
-    const deleted = registry.delete(clean);
-    if (deleted && activeId === clean) {
-      activeId = registry.keys().next().value || '';
+  function unregisterPack(packId) {
+    const clean = String(packId || '').trim().toLowerCase();
+    const deleted = packs.delete(clean);
+    if (currentActivePackId === clean) {
+      currentActivePackId = packs.keys().next().value ?? null;
     }
     return deleted;
   }
 
-  function getPack(id) {
-    const clean = String(id || '').trim().toLowerCase();
-    return registry.get(clean) || null;
+  function getPack(packId) {
+    const clean = String(packId || '').trim().toLowerCase();
+    return packs.get(clean) || null;
   }
 
   function listPacks() {
-    return Array.from(registry.values());
-  }
-
-  function setActivePack(id) {
-    const clean = String(id || '').trim().toLowerCase();
-    if (!registry.has(clean)) return false;
-    activeId = clean;
-    return true;
+    return Array.from(packs.values());
   }
 
   function getActivePack() {
-    return (activeId && registry.get(activeId)) || listPacks()[0] || null;
+    return currentActivePackId ? packs.get(currentActivePackId) || null : null;
   }
 
-  function listCommandsForPack(id) {
-    const pack = getPack(id);
+  function setActivePack(packId) {
+    const clean = String(packId || '').trim().toLowerCase();
+    if (!packs.has(clean)) return null;
+    currentActivePackId = clean;
+    return packs.get(clean);
+  }
+
+  function listCommandsForPack(packId) {
+    const pack = getPack(packId);
     return pack ? [...pack.commands] : [];
   }
 
@@ -152,79 +151,114 @@ export function createKernel({ packs = [], activePackId = '' } = {}) {
     return [...bridges];
   }
 
+  function grantBridge(grant) {
+    if (!grant || typeof grant !== 'object') return null;
+    const rec = { ...grant, grantedAt: new Date().toISOString() };
+    bridges.push(rec);
+    return rec;
+  }
+
   function verifyEvidence() {
-    let expectedPrev = 'GENESIS';
+    let expectedPrev = LIBOS_GENESIS_EVIDENCE_HASH;
     for (let i = 0; i < evidenceLog.length; i++) {
-      const e = evidenceLog[i];
-      if (i > 0 && e.prevHash !== expectedPrev) {
+      const entry = evidenceLog[i];
+      if (!entry || entry.prevHash !== expectedPrev) {
         return {
           ok: false,
           valid: false,
           entryCount: evidenceLog.length,
-          headEvidenceHash: evidenceLog[evidenceLog.length - 1]?.evidenceHash || 'GENESIS',
-          brokenAtSeq: e.seq,
-          reason: `Evidence chain mismatch at seq ${e.seq}.`,
+          headEvidenceHash,
+          brokenAtSeq: entry?.seq ?? i + 1,
+          reason: `Evidence chain broken at seq ${entry?.seq ?? i + 1}.`,
         };
       }
-      expectedPrev = e.evidenceHash;
+      const { hash, ...rest } = entry;
+      const recomputed = sha256HexSync(JSON.stringify(rest));
+      if (recomputed !== hash) {
+        return {
+          ok: false,
+          valid: false,
+          entryCount: evidenceLog.length,
+          headEvidenceHash,
+          brokenAtSeq: entry.seq,
+          reason: `Evidence hash mismatch at seq ${entry.seq}.`,
+        };
+      }
+      expectedPrev = hash;
     }
     return {
       ok: true,
       valid: true,
       entryCount: evidenceLog.length,
-      headEvidenceHash: evidenceLog[evidenceLog.length - 1]?.evidenceHash || 'GENESIS',
+      headEvidenceHash,
       brokenAtSeq: null,
-      reason: '',
+      reason: 'verified',
     };
   }
 
-  async function dispatchTool({ packId = '', runId = 'run', toolName = '', args = {}, authorRole = 'worker', meta = {} } = {}) {
+  async function dispatchTool({
+    packId = '',
+    runId = 'run',
+    toolName = '',
+    args = {},
+    authorRole = 'worker',
+    meta = {},
+  } = {}) {
     const pack = getPack(packId) || getActivePack();
     const cleanTool = String(toolName || '').trim().toLowerCase();
     if (!pack) {
-      const entry = appendEvidence({ packId, runId, toolName: cleanTool, decision: 'deny', policy: 'no_pack', authorRole });
-      return { allowed: false, decision: 'deny', policy: 'no_pack', reason: 'No active pack registered.', evidenceHash: entry.evidenceHash, evidenceSeq: entry.seq };
+      const ev = appendEvidence({ runId, packId, toolName: cleanTool, decision: 'deny', policy: 'pack_missing', authorRole });
+      return {
+        allowed: false,
+        decision: 'deny',
+        policy: 'pack_missing',
+        reason: `Pack "${packId}" is not registered.`,
+        evidenceHash: ev.hash,
+        evidenceSeq: ev.seq,
+      };
     }
+
     if (pack.tools.deniedTools.includes(cleanTool)) {
-      const decision = pack.tools.onViolation === 'require_reauth' ? 'block' : 'deny';
-      const entry = appendEvidence({ packId: pack.id, runId, toolName: cleanTool, decision, policy: 'pack_denied_tool', authorRole, meta });
+      const decision = pack.tools.onViolation === 'deny' ? 'deny' : 'block';
+      const ev = appendEvidence({ runId, packId: pack.id, toolName: cleanTool, decision, policy: 'pack_tool_denied', authorRole, meta });
       return {
         allowed: false,
         decision,
-        policy: 'pack_denied_tool',
+        policy: 'pack_tool_denied',
         reason: `Tool "${cleanTool}" is denied by pack "${pack.id}".`,
-        evidenceHash: entry.evidenceHash,
-        evidenceSeq: entry.seq,
+        evidenceHash: ev.hash,
+        evidenceSeq: ev.seq,
       };
     }
-    if (pack.tools.allowedTools.length > 0 && !pack.tools.allowedTools.includes(cleanTool)) {
-      const decision = 'deny';
-      const entry = appendEvidence({ packId: pack.id, runId, toolName: cleanTool, decision, policy: 'pack_not_allowlisted', authorRole });
+
+    if (!pack.tools.allowedTools.includes('*') && !pack.tools.allowedTools.includes(cleanTool)) {
+      const ev = appendEvidence({ runId, packId: pack.id, toolName: cleanTool, decision: 'deny', policy: 'pack_tool_not_allowlisted', authorRole, meta });
       return {
         allowed: false,
-        decision,
-        policy: 'pack_not_allowlisted',
-        reason: `Tool "${cleanTool}" is not allowlisted for pack "${pack.id}".`,
-        evidenceHash: entry.evidenceHash,
-        evidenceSeq: entry.seq,
+        decision: 'deny',
+        policy: 'pack_tool_not_allowlisted',
+        reason: `Tool "${cleanTool}" is not in pack "${pack.id}" allowlist.`,
+        evidenceHash: ev.hash,
+        evidenceSeq: ev.seq,
       };
     }
-    const entry = appendEvidence({ packId: pack.id, runId, toolName: cleanTool, decision: 'allow', policy: 'pack_allowlisted', authorRole, argsCount: Object.keys(args || {}).length });
+
+    const ev = appendEvidence({ runId, packId: pack.id, toolName: cleanTool, decision: 'allow', policy: 'pack_tool_allowed', authorRole, argKeys: Object.keys(args || {}) });
     return {
       allowed: true,
       decision: 'allow',
-      policy: 'pack_allowlisted',
+      policy: 'pack_tool_allowed',
       reason: '',
-      evidenceHash: entry.evidenceHash,
-      evidenceSeq: entry.seq,
+      evidenceHash: ev.hash,
+      evidenceSeq: ev.seq,
     };
   }
 
-  for (const p of Array.isArray(packs) ? packs : []) {
+  for (const p of initialPacks) {
     registerPack(p, { replace: true });
   }
-  if (activePackId && registry.has(String(activePackId).toLowerCase())) {
-    activeId = String(activePackId).toLowerCase();
+  if (activePackId && packs.has(String(activePackId).trim().toLowerCase())) {
+    currentActivePackId = String(activePackId).trim().toLowerCase();
   }
 
   return {
@@ -232,10 +266,11 @@ export function createKernel({ packs = [], activePackId = '' } = {}) {
     unregisterPack,
     getPack,
     listPacks,
-    setActivePack,
     getActivePack,
+    setActivePack,
     listCommandsForPack,
     listBridges,
+    grantBridge,
     verifyEvidence,
     dispatchTool,
   };

@@ -352,6 +352,8 @@ export interface WebAppState {
   sleepInferenceDismissedIds: string[];
   activeAmbientInsightCue: any;
   tutorPlanMode: boolean;
+  tutorAutonomousMode: boolean;
+  tutorAutonomousProfileOverride: any;
   tutorContextOpen: boolean;
   tutorContextData: any;
   tutorRepoRules: any;

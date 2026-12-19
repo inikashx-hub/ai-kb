@@ -1063,6 +1063,7 @@
                 Background
               </label>
               <button type="button" class="batch-btn tutor-plan-toggle-btn" id="tutorPlanModeBtn" aria-pressed="false" title="Toggle read-only Plan Mode (Shift+Tab)">Plan Mode</button>
+              <button type="button" class="batch-btn tutor-auto-toggle-btn" id="tutorAutonomousModeBtn" aria-pressed="false" title="Toggle Autonomous Coding Mode (auto permission, verification gates, starter workflows)">Autonomous Mode</button>
               <button type="button" class="batch-btn" id="tutorSlashBtwBtn" title="Open /btw side question drawer">/btw</button>
               <button type="button" class="batch-btn" id="tutorSlashDispatchBtn" title="Open parallel worker launcher">/dispatch</button>
               <button type="button" class="batch-btn" id="tutorSlashSynthBtn" title="Synthesize worker outputs into Coordinator brief">/synthesize</button>
@@ -1085,6 +1086,7 @@
               <span><strong>Plan Mode (Read-Only Gate)</strong> — Mutating edits, patches, shell exec &amp; external writes are locked. Press <kbd>Shift+Tab</kbd> or approve a plan to resume edits.</span>
               <button type="button" class="batch-btn" id="tutorPlanExitBtn">Exit Plan Mode</button>
             </div>
+            <div class="tutor-auto-banner hidden" id="tutorAutonomousModeBanner" role="region" aria-label="Autonomous coding profile" aria-live="polite"></div>
             <div class="tutor-undo-clear-banner hidden" id="tutorUndoClearBanner" role="status" aria-live="polite">
               <span id="tutorUndoClearText">Thread cleared.</span>
               <div class="btns">
@@ -1177,6 +1179,7 @@
             <div class="coding-session-bar">
               <select id="codingSessionSelect" aria-label="Select coding worktree session"></select>
               <button type="button" class="primary-btn" id="codingNewSessionBtn">+ New Worktree</button>
+              <button type="button" class="batch-btn tutor-auto-toggle-btn" id="codingAutoModeBtn" aria-pressed="false" title="Toggle Autonomous Coding Mode">Auto</button>
               <button type="button" class="batch-btn" id="codingOpenPrBtn">Review &amp; PR</button>
               <button type="button" class="rec-btn" id="codingCloseSessionBtn">Close</button>
             </div>

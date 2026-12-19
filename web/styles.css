@@ -10277,6 +10277,69 @@ button.tutor-context-budget[aria-expanded="true"] {
   background: rgba(0, 0, 0, 0.25);
 }
 
+.tutor-auto-toggle-btn[aria-pressed="true"] {
+  border-color: rgba(16, 185, 129, 0.72);
+  background: rgba(16, 185, 129, 0.16);
+  color: #a7f3d0;
+}
+
+.tutor-auto-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 12px;
+  margin-top: 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.08);
+  color: #d1fae5;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.tutor-auto-banner-head {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tutor-auto-banner-head > button {
+  flex-shrink: 0;
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 0.74rem;
+}
+
+.tutor-auto-banner-meta {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--text-muted, #94a3b8);
+}
+
+.tutor-auto-banner-meta code {
+  color: #a7f3d0;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+}
+
+.tutor-auto-workflows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tutor-auto-wf-btn {
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 0.74rem;
+}
+
 .tutor-undo-clear-banner {
   border: 1px solid rgba(56, 189, 248, 0.45);
   background: rgba(56, 189, 248, 0.09);

@@ -19,6 +19,102 @@ export interface WorkspaceSlotDef {
   gmailAlertKeywords: string[];
 }
 
+export type AutonomousPermissionMode = 'auto' | 'accept_edits' | 'manual' | 'plan';
+
+export interface AutonomousVerificationRequirements {
+  requireSyntaxCheck: boolean;
+  requireTypecheck: boolean;
+  requireTests: boolean;
+  requireDiagnostics: boolean;
+  requireSecurityAudit: boolean;
+  requireCleanDiffReview: boolean;
+  minPassingChecks: number;
+}
+
+export interface AutonomousStarterWorkflow {
+  id: string;
+  label: string;
+  description: string;
+  prompt: string;
+  maxRounds: number;
+  requireVerification: boolean;
+}
+
+export interface AutonomousCodingProfile {
+  enabledByDefault: boolean;
+  permissionMode: AutonomousPermissionMode;
+  maxRounds: number;
+  verificationRequirements: AutonomousVerificationRequirements;
+  defaultToolAllowlist: string[];
+  starterWorkflows: AutonomousStarterWorkflow[];
+}
+
+export const DEFAULT_CODE_AUTONOMOUS_TOOL_ALLOWLIST: string[] = [
+  'code_session_start',
+  'code_localize',
+  'code_plan',
+  'code_glob',
+  'code_grep',
+  'code_read_file',
+  'code_write_file',
+  'code_edit_file',
+  'code_apply_patch',
+  'code_exec',
+  'code_diagnostics',
+  'code_diff',
+  'code_rollback',
+  'code_lsp_hover',
+  'code_lsp_definition',
+  'code_lsp_references',
+  'code_lsp_symbols',
+  'code_lsp_rename',
+];
+
+export const DEFAULT_AUTONOMOUS_CODING_PROFILE: AutonomousCodingProfile = {
+  enabledByDefault: false,
+  permissionMode: 'auto',
+  maxRounds: 24,
+  verificationRequirements: {
+    requireSyntaxCheck: true,
+    requireTypecheck: true,
+    requireTests: true,
+    requireDiagnostics: true,
+    requireSecurityAudit: false,
+    requireCleanDiffReview: true,
+    minPassingChecks: 2,
+  },
+  defaultToolAllowlist: [...DEFAULT_CODE_AUTONOMOUS_TOOL_ALLOWLIST],
+  starterWorkflows: [
+    {
+      id: 'auto-fix-failing-tests',
+      label: 'Diagnose & Fix Failing Tests',
+      description: 'Inspect failing test output, trace root cause, patch minimally, and re-run affected tests.',
+      prompt:
+        'Run the failing test suite, localize the root cause in the repository, apply the minimal targeted fix, and verify with diagnostics and tests before summarizing.',
+      maxRounds: 24,
+      requireVerification: true,
+    },
+    {
+      id: 'auto-typecheck-cleanup',
+      label: 'Typecheck & Lint Remediation',
+      description: 'Run tsc --noEmit and syntax diagnostics, then resolve type or lint errors cleanly.',
+      prompt:
+        'Run typecheck and worktree diagnostics, fix all reported errors with minimal scoped edits, and confirm zero errors remain.',
+      maxRounds: 20,
+      requireVerification: true,
+    },
+    {
+      id: 'auto-scoped-refactor',
+      label: 'Scoped Bugfix with Regression Test',
+      description: 'Plan the edit, implement the bugfix, add a targeted unit test, and audit the final diff.',
+      prompt:
+        'First map the relevant files and declare a minimal edit plan with invariants. Implement the fix, add a targeted regression test, run checks, and review the diff for unintended changes.',
+      maxRounds: 28,
+      requireVerification: true,
+    },
+  ],
+};
+
 export interface DomainPack {
   id: string;
   name: string;
@@ -47,6 +143,7 @@ export interface DomainPack {
     launchersTitle: string;
     briefTitle: string;
   };
+  autonomousProfile?: AutonomousCodingProfile;
   updatedAt: string;
 }
 
@@ -740,6 +837,7 @@ const BUILTIN_PACK_RAW: any[] = [
       launchersTitle: 'Code Workflow Launchers',
       briefTitle: 'Morning Code Brief & Risk Radar',
     },
+    autonomousProfile: DEFAULT_AUTONOMOUS_CODING_PROFILE,
   },
 ];
 
@@ -831,6 +929,104 @@ function normalizeStarterPrompt(raw: any = {}, index = 0) {
   const value = String(src.value || src.prompt || src.batch || '').trim().slice(0, 800);
   if (!label || !value) return null;
   return { label, kind, value };
+}
+
+const VALID_AUTONOMOUS_PERMISSION_MODES = new Set<AutonomousPermissionMode>([
+  'auto',
+  'accept_edits',
+  'manual',
+  'plan',
+]);
+
+function clampInt(val: any, min: number, max: number, fallback: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+export function normalizeAutonomousCodingProfile(raw: any = {}): AutonomousCodingProfile {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const base = DEFAULT_AUTONOMOUS_CODING_PROFILE;
+  const rawMode = String(src.permissionMode || base.permissionMode).trim().toLowerCase() as AutonomousPermissionMode;
+  const permissionMode: AutonomousPermissionMode = VALID_AUTONOMOUS_PERMISSION_MODES.has(rawMode)
+    ? rawMode
+    : base.permissionMode;
+  const maxRounds = clampInt(src.maxRounds, 4, 64, base.maxRounds);
+
+  const verRaw =
+    src.verificationRequirements && typeof src.verificationRequirements === 'object'
+      ? src.verificationRequirements
+      : {};
+  const verificationRequirements: AutonomousVerificationRequirements = {
+    requireSyntaxCheck: verRaw.requireSyntaxCheck !== undefined ? Boolean(verRaw.requireSyntaxCheck) : base.verificationRequirements.requireSyntaxCheck,
+    requireTypecheck: verRaw.requireTypecheck !== undefined ? Boolean(verRaw.requireTypecheck) : base.verificationRequirements.requireTypecheck,
+    requireTests: verRaw.requireTests !== undefined ? Boolean(verRaw.requireTests) : base.verificationRequirements.requireTests,
+    requireDiagnostics: verRaw.requireDiagnostics !== undefined ? Boolean(verRaw.requireDiagnostics) : base.verificationRequirements.requireDiagnostics,
+    requireSecurityAudit: verRaw.requireSecurityAudit !== undefined ? Boolean(verRaw.requireSecurityAudit) : base.verificationRequirements.requireSecurityAudit,
+    requireCleanDiffReview: verRaw.requireCleanDiffReview !== undefined ? Boolean(verRaw.requireCleanDiffReview) : base.verificationRequirements.requireCleanDiffReview,
+    minPassingChecks: clampInt(verRaw.minPassingChecks, 0, 6, base.verificationRequirements.minPassingChecks),
+  };
+
+  const rawAllowlist = Array.isArray(src.defaultToolAllowlist)
+    ? sanitizeStringList(src.defaultToolAllowlist, 32, 64)
+    : [];
+  const defaultToolAllowlist = rawAllowlist.length
+    ? rawAllowlist.filter(name => /^[a-z0-9_:-]+$/i.test(name))
+    : [...base.defaultToolAllowlist];
+
+  const rawWorkflows = Array.isArray(src.starterWorkflows) ? src.starterWorkflows : base.starterWorkflows;
+  const seenWfIds = new Set<string>();
+  const starterWorkflows: AutonomousStarterWorkflow[] = [];
+  for (let i = 0; i < rawWorkflows.length && starterWorkflows.length < 6; i += 1) {
+    const wf = rawWorkflows[i];
+    if (!wf || typeof wf !== 'object') continue;
+    const label = String(wf.label || wf.title || '').trim().slice(0, 96);
+    const prompt = String(wf.prompt || wf.goalPrompt || '').trim().slice(0, 1200);
+    if (!label || !prompt) continue;
+    let wfId = sanitizeSlug(wf.id || label, `auto-wf-${i + 1}`).slice(0, 48);
+    if (seenWfIds.has(wfId)) wfId = `${wfId.slice(0, 44)}-${i + 1}`;
+    seenWfIds.add(wfId);
+    starterWorkflows.push({
+      id: wfId,
+      label,
+      description: String(wf.description || '').trim().slice(0, 220),
+      prompt,
+      maxRounds: clampInt(wf.maxRounds, 4, 64, maxRounds),
+      requireVerification: wf.requireVerification !== undefined ? Boolean(wf.requireVerification) : true,
+    });
+  }
+
+  return {
+    enabledByDefault: Boolean(src.enabledByDefault),
+    permissionMode,
+    maxRounds,
+    verificationRequirements,
+    defaultToolAllowlist: defaultToolAllowlist.length ? defaultToolAllowlist : [...base.defaultToolAllowlist],
+    starterWorkflows: starterWorkflows.length ? starterWorkflows : base.starterWorkflows.map(w => ({ ...w })),
+  };
+}
+
+export function resolveAutonomousCodingProfile(
+  pack: any = null,
+  overrides?: Partial<AutonomousCodingProfile> | null
+): AutonomousCodingProfile | null {
+  const baseRaw = pack?.autonomousProfile;
+  const isCodeLike = pack?.id === 'software-engineering' || Boolean(baseRaw && typeof baseRaw === 'object');
+  if (!isCodeLike) return null;
+  const base = normalizeAutonomousCodingProfile(baseRaw || DEFAULT_AUTONOMOUS_CODING_PROFILE);
+  if (!overrides || typeof overrides !== 'object') return base;
+  return normalizeAutonomousCodingProfile({
+    ...base,
+    ...overrides,
+    verificationRequirements: {
+      ...base.verificationRequirements,
+      ...(overrides.verificationRequirements && typeof overrides.verificationRequirements === 'object'
+        ? overrides.verificationRequirements
+        : {}),
+    },
+    defaultToolAllowlist: overrides.defaultToolAllowlist ?? base.defaultToolAllowlist,
+    starterWorkflows: overrides.starterWorkflows ?? base.starterWorkflows,
+  });
 }
 
 export function normalizeDomainPack(raw: any = {}, { preserveBuiltInFlag = false } = {}): DomainPack {
@@ -932,6 +1128,13 @@ export function normalizeDomainPack(raw: any = {}, { preserveBuiltInFlag = false
   const gmailAlertKeywords = sanitizeStringList(src.gmailAlertKeywords ?? [], 24, 48);
   const defaultGmailQuery = String(src.defaultGmailQuery || 'newer_than:7d').trim().slice(0, 200);
 
+  const autonomousProfile =
+    src.autonomousProfile && typeof src.autonomousProfile === 'object'
+      ? normalizeAutonomousCodingProfile(src.autonomousProfile)
+      : id === 'software-engineering'
+        ? normalizeAutonomousCodingProfile(DEFAULT_AUTONOMOUS_CODING_PROFILE)
+        : undefined;
+
   return {
     id,
     name,
@@ -951,6 +1154,7 @@ export function normalizeDomainPack(raw: any = {}, { preserveBuiltInFlag = false
       sandboxSnippets,
     },
     capabilities,
+    ...(autonomousProfile ? { autonomousProfile } : {}),
     updatedAt: String(src.updatedAt || new Date().toISOString()),
   };
 }
@@ -1172,6 +1376,10 @@ export function serializeDomainPackToMarkdown(pack: any): string {
     lines.push('## Routine Templates (JSON)', '', '```json', JSON.stringify(norm.workflows.routineTemplates, null, 2), '```', '');
   }
 
+  if (norm.autonomousProfile) {
+    lines.push('## Autonomous Profile (JSON)', '', '```json', JSON.stringify(norm.autonomousProfile, null, 2), '```', '');
+  }
+
   return lines.join('\n');
 }
 
@@ -1287,6 +1495,20 @@ export function parseDomainPackFromMarkdown(mdText = '') {
     }
   }
 
+  let autonomousProfile: AutonomousCodingProfile | undefined;
+  const autoSec = extractSection('Autonomous Profile \\(JSON\\)');
+  if (autoSec) {
+    const jsonMatch = autoSec.match(/```json\s*([\s\S]*?)```/i);
+    if (jsonMatch) {
+      try {
+        const parsedAuto = JSON.parse(jsonMatch[1]);
+        if (parsedAuto && typeof parsedAuto === 'object' && !Array.isArray(parsedAuto)) {
+          autonomousProfile = normalizeAutonomousCodingProfile(parsedAuto);
+        }
+      } catch {}
+    }
+  }
+
   const candidate = {
     id: meta.id || meta.name,
     name: meta.name || '',
@@ -1311,6 +1533,7 @@ export function parseDomainPackFromMarkdown(mdText = '') {
       audioCompanionLabel: meta.audioCompanionLabel || '',
       trackerLabel: meta.trackerLabel || '',
     },
+    ...(autonomousProfile ? { autonomousProfile } : {}),
   };
 
   const checked = validateDomainPackCandidate(candidate);

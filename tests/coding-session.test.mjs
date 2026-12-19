@@ -11,10 +11,13 @@ import {
   CODING_WRITE_TOOL_NAMES,
   VM_DEV_EXEC_ALLOWED_COMMANDS,
   applyHunksToText,
+  formatEditPlanPromptBlock,
   getCodingToolDeclarations,
   isCodingReadTool,
   isCodingTool,
+  isToolAllowedInPlanMode,
   matchCodingGlob,
+  normalizeEditPlan,
   parseCodexOrUnifiedPatch,
   parseUnifiedDiffFiles,
   splitCodingShellCommand,
@@ -32,9 +35,9 @@ test('VM_DEV_EXEC_ALLOWED_COMMANDS unlocks dev toolchain without weakening sandb
   assert.ok(VM_DEV_EXEC_ALLOWED_COMMANDS.has('python3'));
 });
 
-test('coding-session-core declarations cover full 17-tool lifecycle (incl. 5 LSP tools) and mark only code_git_pr as HITL write', () => {
+test('coding-session-core declarations cover full 19-tool lifecycle (incl. code_localize, code_plan & 5 LSP tools) and mark only code_git_pr as HITL write', () => {
   const decls = getCodingToolDeclarations();
-  assert.equal(decls.length, 17);
+  assert.equal(decls.length, 19);
   for (const d of decls) {
     assert.equal(isCodingTool(d.name), true);
     assert.ok(CODING_TOOL_NAMES.has(d.name));
@@ -44,7 +47,10 @@ test('coding-session-core declarations cover full 17-tool lifecycle (incl. 5 LSP
   assert.equal(CODING_WRITE_TOOL_NAMES.has('code_write_file'), false);
   assert.equal(CODING_WRITE_TOOL_NAMES.has('code_diagnostics'), false);
   assert.equal(CODING_WRITE_TOOL_NAMES.has('code_lsp_rename'), false);
+  assert.equal(CODING_WRITE_TOOL_NAMES.has('code_localize'), false);
+  assert.equal(CODING_WRITE_TOOL_NAMES.has('code_plan'), false);
   for (const readName of [
+    'code_localize',
     'code_glob',
     'code_grep',
     'code_read_file',
@@ -58,9 +64,65 @@ test('coding-session-core declarations cover full 17-tool lifecycle (incl. 5 LSP
     assert.equal(CODING_READ_TOOL_NAMES.has(readName), true);
     assert.equal(isCodingReadTool(readName), true);
   }
+  assert.equal(CODING_TOOL_NAMES.has('code_plan'), true);
+  assert.equal(isCodingReadTool('code_plan'), false);
+  assert.equal(isToolAllowedInPlanMode('code_localize'), true);
+  assert.equal(isToolAllowedInPlanMode('code_plan'), true);
+  assert.equal(isToolAllowedInPlanMode('code_edit_file'), false);
   assert.equal(CODING_TOOL_NAMES.has('code_lsp_rename'), true);
   assert.equal(isCodingReadTool('code_lsp_rename'), false);
   assert.equal(isCodingReadTool('code_edit_file'), false);
+});
+
+test('normalizeEditPlan and formatEditPlanPromptBlock sanitize paths, reject traversal, and flag stale epochs', () => {
+  const missingSummary = normalizeEditPlan({ targetFiles: ['src/a.ts'] });
+  assert.equal(missingSummary.ok, false);
+  assert.equal(missingSummary.status, 400);
+
+  const traversalOnly = normalizeEditPlan({
+    summary: 'Bad paths',
+    targetFiles: ['../etc/passwd', 'C:/Windows/win.ini'],
+  });
+  assert.equal(traversalOnly.ok, false);
+  assert.equal(traversalOnly.status, 400);
+
+  const res = normalizeEditPlan(
+    {
+      summary: 'Fix computeTotal overflow handling',
+      targetFiles: [
+        { path: './src\\math.ts', action: 'edit', reason: 'Guard NaN/Infinity inputs' },
+        'src/math.ts',
+        { path: '/tests/math.test.mjs', action: 'create', reason: 'Regression test' },
+        { path: '../secret.env', action: 'inspect', reason: 'Should be dropped' },
+      ],
+      invariants: ['Preserve return type number', 'Preserve return type number', 'No breaking exports'],
+      verificationCommands: ['node --test tests/math.test.mjs', 'npm run lint'],
+      risks: ['Check caller error handling'],
+    },
+    { worktreeEpoch: 3, declaredAt: '2026-12-19T10:00:00.000Z' }
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.plan.targetFiles.length, 2);
+  assert.deepEqual(res.plan.targetFiles[0], {
+    path: 'src/math.ts',
+    action: 'edit',
+    reason: 'Guard NaN/Infinity inputs',
+  });
+  assert.deepEqual(res.plan.targetFiles[1], {
+    path: 'tests/math.test.mjs',
+    action: 'create',
+    reason: 'Regression test',
+  });
+  assert.deepEqual(res.plan.invariants, ['Preserve return type number', 'No breaking exports']);
+  assert.equal(res.plan.worktreeEpoch, 3);
+
+  const freshPrompt = formatEditPlanPromptBlock(res.plan, 3);
+  assert.match(freshPrompt, /epoch=3\)/);
+  assert.doesNotMatch(freshPrompt, /STALE/);
+  assert.match(freshPrompt, /edit:src\/math\.ts/);
+
+  const stalePrompt = formatEditPlanPromptBlock(res.plan, 5);
+  assert.match(stalePrompt, /STALE vs current epoch=5/);
 });
 
 test('pure helpers: glob matcher, shell splitter, patch parsers, hunk applicator, diff parser, and multi-turn conversation builder', () => {
@@ -567,11 +629,55 @@ test('Category 2: slash commands, .lsp.json validation, TypeScript LSP navigatio
       workspaceId: 'ws_cat2',
       sessionId: session.sessionId,
       query: 'fix computeTotal arithmetic',
-      topK: 3,
+      topK: 12,
     });
     assert.equal(loc.ok, true);
     assert.ok(loc.results.some(r => r.path === 'src/math.ts'));
     assert.match(loc.promptContext, /src\/math\.ts/);
+
+    // CuraLoc planned edit plan: epoch conflict check, clean declare, and staleness detection after mutation
+    const initialPlan = manager.getEditPlan({ workspaceId: 'ws_cat2', sessionId: session.sessionId });
+    assert.equal(initialPlan.ok, true);
+    assert.equal(initialPlan.plan, null);
+    assert.equal(initialPlan.isStale, false);
+
+    const epochBeforePlan = loc.worktreeEpoch;
+    const conflictPlan = manager.declareEditPlan({
+      workspaceId: 'ws_cat2',
+      sessionId: session.sessionId,
+      summary: 'Stale plan attempt',
+      targetFiles: ['src/math.ts'],
+      expectedEpoch: epochBeforePlan + 99,
+    });
+    assert.equal(conflictPlan.ok, false);
+    assert.equal(conflictPlan.status, 409);
+
+    const declared = manager.declareEditPlan({
+      workspaceId: 'ws_cat2',
+      sessionId: session.sessionId,
+      summary: 'Update computeTotal validation',
+      targetFiles: [{ path: 'src/math.ts', action: 'edit', reason: 'Add finite guard' }],
+      invariants: ['Keep exported signature unchanged'],
+      verificationCommands: ['npx tsc --noEmit'],
+      expectedEpoch: epochBeforePlan,
+    });
+    assert.equal(declared.ok, true);
+    assert.equal(declared.plan.worktreeEpoch, epochBeforePlan);
+
+    const activePlan = manager.getEditPlan({ workspaceId: 'ws_cat2', sessionId: session.sessionId });
+    assert.equal(activePlan.ok, true);
+    assert.equal(activePlan.isStale, false);
+    assert.equal(activePlan.plan.summary, 'Update computeTotal validation');
+
+    manager.writeFile({
+      workspaceId: 'ws_cat2',
+      sessionId: session.sessionId,
+      path: 'src/helper.ts',
+      content: 'export const ok = true;\n',
+    });
+    const staleAfterWrite = manager.getEditPlan({ workspaceId: 'ws_cat2', sessionId: session.sessionId });
+    assert.equal(staleAfterWrite.ok, true);
+    assert.equal(staleAfterWrite.isStale, true);
 
     const syms = await manager.lspSymbols({
       workspaceId: 'ws_cat2',

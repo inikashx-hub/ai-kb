@@ -45,6 +45,7 @@ export interface ExecuteIptcOptions {
   runId?: string;
   workspaceId?: string;
   round?: number;
+  defaultCodingSessionId?: string;
   capabilityVars?: Record<string, any>;
   signal?: AbortSignal | null;
   invokeNestedTool: (req: {
@@ -437,6 +438,7 @@ export async function executeIptcProgram(opts: ExecuteIptcOptions) {
       code: validation.code,
       state: baseState,
       vars: validation.initialVars,
+      defaultCodingSessionId: String(opts.defaultCodingSessionId || '').trim().slice(0, 64),
       maxCalls,
       maxBatch: PTC_MAX_BATCH_SIZE,
     });

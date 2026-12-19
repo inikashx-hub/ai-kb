@@ -1,68 +1,85 @@
-export type PermissionMode = 'ask' | 'auto_edit' | 'allow' | 'plan' | 'deny';
+/**
+ * Pure runtime-agnostic execution security policy, sandboxed spawn helpers,
+ * portable teleport/resume bundles, and IDE bridge config builders.
+ */
 
-export const SANDBOX_DENIED_CREDENTIAL_SUBPATHS = [
+export type PermissionMode = 'ask' | 'auto' | 'plan' | 'read-only';
+export type PortableSurface = 'web' | 'cli' | 'ide' | 'desktop';
+
+export interface PermissionPolicy {
+  mode: PermissionMode;
+  sandboxEnabled: boolean;
+  networkIsolated: boolean;
+  allowCompoundShellInSandbox: boolean;
+  allowRules: string[];
+  askRules: string[];
+  denyRules: string[];
+}
+
+export const SANDBOX_DENIED_CREDENTIAL_SUBPATHS: string[] = [
   '.ssh',
   '.aws',
   '.gnupg',
   '.config/gcloud',
-  '.config/gh',
-  '.kube',
-  '.netrc',
   '.npmrc',
   '.pypirc',
+  '.netrc',
+  '.docker/config.json',
+  '.kube/config',
 ];
 
-export const DEFAULT_PERMISSION_POLICY = {
-  mode: 'ask' as PermissionMode,
+export const DEFAULT_PERMISSION_POLICY: PermissionPolicy = {
+  mode: 'auto',
   sandboxEnabled: true,
   networkIsolated: true,
   allowCompoundShellInSandbox: false,
-  allowLocalPorts: [] as number[],
-  allowRules: ['git status', 'git diff', 'git log', 'git rev-parse', 'git branch'],
-  denyRules: ['.env', '.env.local', '**/.ssh/**', '**/.aws/**'],
-  askRules: ['git push', 'rm -rf', 'sudo'],
+  allowRules: ['code_localize', 'code_plan', 'code_glob', 'code_grep', 'code_read_file', 'code_diagnostics', 'code_diff', 'code_lsp_*'],
+  askRules: ['code_git_pr'],
+  denyRules: ['rm -rf /', 'sudo *', 'curl * | sh', 'wget * | sh', '**/.env', '**/.env.*', '**/id_rsa'],
 };
 
-export function normalizePermissionMode(raw: any): PermissionMode {
-  const clean = String(raw || '').trim().toLowerCase();
-  if (clean === 'allow' || clean === 'auto' || clean === 'bypass') return 'allow';
-  if (clean === 'auto_edit' || clean === 'accept_edits' || clean === 'acceptedits') return 'auto_edit';
-  if (clean === 'plan' || clean === 'readonly') return 'plan';
-  if (clean === 'deny' || clean === 'block') return 'deny';
-  return 'ask';
+const HARD_BLOCK_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
+  { pattern: /\brm\s+-[a-z]*r[a-z]*f?\s+\/(?:\s|$)/i, reason: 'Blocked catastrophic root filesystem deletion.' },
+  { pattern: /\bmkfs(?:\.[a-z0-9]+)?\b/i, reason: 'Blocked filesystem formatting command.' },
+  { pattern: /\bdd\s+if=.*\bof=\/dev\//i, reason: 'Blocked raw block device overwrite.' },
+  { pattern: /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/, reason: 'Blocked fork bomb payload.' },
+  { pattern: /\b(?:curl|wget)\b[^|]*\|\s*(?:ba)?sh\b/i, reason: 'Blocked remote pipe-to-shell execution.' },
+  { pattern: /\bsudo\b/i, reason: 'Privilege escalation (sudo) is blocked inside sandbox.' },
+];
+
+const SECRET_ENV_RE = /(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH|PRIVATE|COOKIE|BEARER)/i;
+
+export function normalizePermissionMode(raw = 'auto'): PermissionMode {
+  const s = String(raw || 'auto').trim().toLowerCase();
+  if (s === 'ask' || s === 'auto' || s === 'plan' || s === 'read-only') return s;
+  if (s === 'readonly' || s === 'read_only') return 'read-only';
+  return 'auto';
 }
 
-export function normalizePermissionPolicy(raw: any = {}) {
-  const base = DEFAULT_PERMISSION_POLICY;
+export function normalizePermissionPolicy(raw: Partial<PermissionPolicy> = {}): PermissionPolicy {
+  const cleanList = (arr: any, fallback: string[]) =>
+    Array.isArray(arr) ? arr.map(x => String(x || '').trim()).filter(Boolean).slice(0, 64) : [...fallback];
+
   return {
-    mode: normalizePermissionMode(raw?.mode ?? base.mode),
-    sandboxEnabled: raw?.sandboxEnabled !== undefined ? Boolean(raw.sandboxEnabled) : base.sandboxEnabled,
-    networkIsolated: raw?.networkIsolated !== undefined ? Boolean(raw.networkIsolated) : base.networkIsolated,
-    allowCompoundShellInSandbox: Boolean(raw?.allowCompoundShellInSandbox ?? base.allowCompoundShellInSandbox),
-    allowLocalPorts: Array.isArray(raw?.allowLocalPorts)
-      ? raw.allowLocalPorts.map(Number).filter((p: number) => Number.isFinite(p) && p > 0 && p < 65536)
-      : [...base.allowLocalPorts],
-    allowRules: Array.isArray(raw?.allowRules) ? raw.allowRules.map(String).filter(Boolean) : [...base.allowRules],
-    denyRules: Array.isArray(raw?.denyRules) ? raw.denyRules.map(String).filter(Boolean) : [...base.denyRules],
-    askRules: Array.isArray(raw?.askRules) ? raw.askRules.map(String).filter(Boolean) : [...base.askRules],
+    mode: normalizePermissionMode(raw?.mode ?? DEFAULT_PERMISSION_POLICY.mode),
+    sandboxEnabled: raw?.sandboxEnabled !== false,
+    networkIsolated: raw?.networkIsolated !== false,
+    allowCompoundShellInSandbox: Boolean(raw?.allowCompoundShellInSandbox),
+    allowRules: cleanList(raw?.allowRules, DEFAULT_PERMISSION_POLICY.allowRules),
+    askRules: cleanList(raw?.askRules, DEFAULT_PERMISSION_POLICY.askRules),
+    denyRules: cleanList(raw?.denyRules, DEFAULT_PERMISSION_POLICY.denyRules),
   };
 }
 
-const HARD_BLOCK_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
-  { pattern: /\brm\s+-[a-z]*r[a-z]*f\s+\/(?:\s|$|\*)/i, reason: 'Destructive root filesystem delete is blocked.' },
-  { pattern: /\brm\s+-[a-z]*r[a-z]*f\s+(?:~|\$HOME|\$\{HOME\})(?:\/|\s|$|\*)/i, reason: 'Destructive home directory delete is blocked.' },
-  { pattern: /\bchmod\s+(?:-[a-z]+\s+)?777\s+\/(?:\s|$|\*)/i, reason: 'Recursive world-writable root chmod is blocked.' },
-  { pattern: /\bsudo\b/i, reason: 'Privilege escalation via sudo is blocked.' },
-  { pattern: /\bmkfs(?:\.[a-z0-9]+)?\b/i, reason: 'Filesystem formatting is blocked.' },
-  { pattern: /\bdd\s+if=.*of=\/dev\//i, reason: 'Raw block device write is blocked.' },
-  { pattern: /:\(\)\s*\{\s*:\|:&\s*\};:/, reason: 'Fork bomb pattern is blocked.' },
-  { pattern: /\b(?:curl|wget)\b[^|\n]*\|\s*(?:sh|bash|zsh|dash)\b/i, reason: 'Piping remote scripts directly into a shell is blocked.' },
-  { pattern: /\b(?:env|printenv)\b[^|\n]*\|\s*(?:curl|wget|nc|netcat|ncat|socat)\b/i, reason: 'Piping environment variables to a network command is blocked.' },
-  { pattern: /\b(?:cat|head|tail|less|more|cp|mv|scp|tar|curl|wget|base64|xxd)\b[^\n]*(?:~\/|\$HOME\/|\$\{HOME\}\/|\/home\/[^/\s]+\/|\/root\/)(?:\.ssh|\.aws|\.gnupg|\.config\/gcloud|\.config\/gh|\.kube|\.netrc|\.npmrc|\.pypirc)\b/i, reason: 'Direct access to user credential paths is blocked.' },
-];
+export function normalizePortableSurface(raw = 'web'): PortableSurface {
+  const s = String(raw || 'web').trim().toLowerCase();
+  if (s === 'web' || s === 'cli' || s === 'ide' || s === 'desktop') return s;
+  return 'web';
+}
 
-export function detectHardBlockedCommand(commandLine: string): { blocked: boolean; reason: string } {
-  const cmd = String(commandLine || '');
+export function detectHardBlockedCommand(commandLine = ''): { blocked: boolean; reason: string } {
+  const cmd = String(commandLine || '').trim();
+  if (!cmd) return { blocked: false, reason: '' };
   for (const rule of HARD_BLOCK_PATTERNS) {
     if (rule.pattern.test(cmd)) {
       return { blocked: true, reason: rule.reason };
@@ -71,218 +88,223 @@ export function detectHardBlockedCommand(commandLine: string): { blocked: boolea
   return { blocked: false, reason: '' };
 }
 
-function matchesPolicyRule(subject: string, rule: string): boolean {
-  const sub = String(subject || '').toLowerCase();
-  const pat = String(rule || '').trim().toLowerCase();
-  if (!pat) return false;
-  if (pat.includes('*')) {
-    const escaped = pat.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '.*').replace(/\*/g, '[^/]*');
-    return new RegExp(escaped).test(sub);
-  }
-  return sub.includes(pat);
+function matchRulePattern(value = '', pattern = ''): boolean {
+  const cleanVal = String(value || '').trim();
+  const cleanPat = String(pattern || '').trim();
+  if (!cleanPat) return false;
+  if (cleanPat === '*' || cleanPat === cleanVal) return true;
+  const rx = new RegExp(
+    `^${cleanPat
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*\*/g, '::GLOBSTAR::')
+      .replace(/\*/g, '[^\\s]*')
+      .replace(/::GLOBSTAR::/g, '.*')
+      .replace(/\?/g, '.')}$`,
+    'i'
+  );
+  return rx.test(cleanVal);
 }
 
 export function evaluateExecutionPermission(
-  policyInput: any,
-  req: { toolName?: string; subject?: string; commandLine?: string; isRead?: boolean; sandboxed?: boolean } = {}
-) {
-  const policy = normalizePermissionPolicy(policyInput);
-  const subject = String(req.subject || req.commandLine || '');
-  const toolName = String(req.toolName || '');
+  policy: Partial<PermissionPolicy> = DEFAULT_PERMISSION_POLICY,
+  {
+    toolName = '',
+    subject = '',
+    commandLine = '',
+    isEdit = false,
+  }: { toolName?: string; subject?: string; commandLine?: string; isEdit?: boolean } = {}
+): { decision: 'allow' | 'ask' | 'deny'; matchedRule: string; reason: string } {
+  const norm = normalizePermissionPolicy(policy);
+  const effectiveCmd = String(commandLine || subject || '').trim();
 
-  if (req.commandLine) {
-    const hb = detectHardBlockedCommand(req.commandLine);
-    if (hb.blocked) {
-      return {
-        decision: 'deny' as const,
-        matchedRule: 'HARD_BLOCK',
-        hardBlocked: true,
-        mode: policy.mode,
-        reason: hb.reason,
-      };
+  if (effectiveCmd) {
+    const hard = detectHardBlockedCommand(effectiveCmd);
+    if (hard.blocked) {
+      return { decision: 'deny', matchedRule: 'hard-block', reason: hard.reason };
     }
   }
 
-  for (const rule of policy.denyRules) {
-    if (matchesPolicyRule(subject, rule) || matchesPolicyRule(toolName, rule)) {
-      return {
-        decision: 'deny' as const,
-        matchedRule: rule,
-        hardBlocked: false,
-        mode: policy.mode,
-        reason: `Blocked by deny rule "${rule}".`,
-      };
+  for (const rule of norm.denyRules) {
+    if (matchRulePattern(subject, rule) || matchRulePattern(effectiveCmd, rule) || matchRulePattern(toolName, rule)) {
+      return { decision: 'deny', matchedRule: rule, reason: `Blocked by deny rule "${rule}".` };
     }
   }
 
-  if (policy.mode === 'deny') {
-    return {
-      decision: 'deny' as const,
-      matchedRule: 'MODE_DENY',
-      hardBlocked: false,
-      mode: policy.mode,
-      reason: 'Execution denied by active workspace policy.',
-    };
-  }
-
-  if (req.isRead) {
-    return {
-      decision: 'allow' as const,
-      matchedRule: 'READ_ALLOWED',
-      hardBlocked: false,
-      mode: policy.mode,
-      reason: '',
-    };
-  }
-
-  if (policy.mode === 'plan') {
-    return {
-      decision: 'deny' as const,
-      matchedRule: 'MODE_PLAN',
-      hardBlocked: false,
-      mode: policy.mode,
-      reason: 'Write/exec actions are disabled in Plan mode.',
-    };
-  }
-
-  for (const rule of policy.askRules) {
-    if (matchesPolicyRule(subject, rule)) {
-      return {
-        decision: 'ask' as const,
-        matchedRule: rule,
-        hardBlocked: false,
-        mode: policy.mode,
-        reason: `Requires approval due to rule "${rule}".`,
-      };
+  for (const rule of norm.askRules) {
+    if (matchRulePattern(toolName, rule) || matchRulePattern(effectiveCmd, rule) || matchRulePattern(subject, rule)) {
+      return { decision: 'ask', matchedRule: rule, reason: `Requires confirmation per ask rule "${rule}".` };
     }
   }
 
-  if (policy.mode === 'allow' || (policy.mode === 'auto_edit' && toolName !== 'code_exec')) {
+  if ((norm.mode === 'plan' || norm.mode === 'read-only') && isEdit) {
     return {
-      decision: 'allow' as const,
-      matchedRule: `MODE_${policy.mode.toUpperCase()}`,
-      hardBlocked: false,
-      mode: policy.mode,
-      reason: '',
+      decision: 'deny',
+      matchedRule: `mode:${norm.mode}`,
+      reason: `Edits are disabled in "${norm.mode}" mode.`,
     };
   }
 
-  for (const rule of policy.allowRules) {
-    if (matchesPolicyRule(subject, rule) || matchesPolicyRule(toolName, rule)) {
-      return {
-        decision: 'allow' as const,
-        matchedRule: rule,
-        hardBlocked: false,
-        mode: policy.mode,
-        reason: '',
-      };
+  for (const rule of norm.allowRules) {
+    if (matchRulePattern(toolName, rule) || matchRulePattern(effectiveCmd, rule) || matchRulePattern(subject, rule)) {
+      return { decision: 'allow', matchedRule: rule, reason: `Allowed by rule "${rule}".` };
     }
   }
 
-  return {
-    decision: 'ask' as const,
-    matchedRule: 'DEFAULT_ASK',
-    hardBlocked: false,
-    mode: policy.mode,
-    reason: `Approval required to run ${toolName || 'command'}.`,
-  };
+  if (norm.mode === 'ask' && (isEdit || toolName === 'code_exec')) {
+    return { decision: 'ask', matchedRule: 'mode:ask', reason: 'Interactive ask mode requires confirmation.' };
+  }
+
+  return { decision: 'allow', matchedRule: `mode:${norm.mode}`, reason: `Allowed in ${norm.mode} mode.` };
 }
 
-export function sanitizeSandboxEnv(env: Record<string, string | undefined> = {}): Record<string, string> {
-  const safeKeys = new Set([
-    'PATH', 'HOME', 'USER', 'SHELL', 'TERM', 'LANG', 'LC_ALL', 'TMPDIR', 'TZ',
-    'NODE_ENV', 'CI', 'COLOR', 'NO_COLOR',
-  ]);
+export function sanitizeSandboxEnv(env: Record<string, any> = {}): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env || {})) {
-    if (typeof v !== 'string') continue;
-    if (safeKeys.has(k) || k.startsWith('LC_')) {
-      out[k] = v;
-    }
+    if (v === undefined || v === null) continue;
+    if (SECRET_ENV_RE.test(k)) continue;
+    out[k] = String(v);
   }
+  out.CI = out.CI || '1';
+  out.NO_COLOR = out.NO_COLOR || '1';
   return out;
 }
 
-export function buildSandboxedSpawnSpec(input: {
+export function buildSandboxedSpawnSpec({
+  backend = 'constrained_exec',
+  worktreeDir = '',
+  execCwd = '',
+  command = '',
+  args = [],
+  cwd = '',
+  homeDir = '',
+  existingCredPaths = [],
+  sandboxEnabled = true,
+  networkIsolated = true,
+  allowLocalPorts = [],
+  allowCompoundShell = false,
+  compoundCommandLine = '',
+  deniedPaths = [],
+}: {
   backend?: string;
-  worktreeDir: string;
+  worktreeDir?: string;
   execCwd?: string;
-  command: string;
+  command?: string;
   args?: string[];
+  cwd?: string;
   homeDir?: string;
   existingCredPaths?: string[];
+  sandboxEnabled?: boolean;
   networkIsolated?: boolean;
   allowLocalPorts?: number[];
   allowCompoundShell?: boolean;
   compoundCommandLine?: string;
-}) {
-  const args = Array.isArray(input.args) ? input.args.map(String) : [];
-  if (input.backend === 'bwrap') {
-    const bwrapArgs: string[] = [
-      '--ro-bind', '/usr', '/usr',
-      '--ro-bind', '/bin', '/bin',
-      '--ro-bind', '/lib', '/lib',
-      '--proc', '/proc',
-      '--dev', '/dev',
-      '--tmpfs', '/tmp',
-      '--bind', input.worktreeDir, input.worktreeDir,
-      '--chdir', input.execCwd || input.worktreeDir,
-    ];
-    if (input.networkIsolated) bwrapArgs.push('--unshare-net');
-    bwrapArgs.push('--', input.command, ...args);
-    return { spawnCommand: 'bwrap', spawnArgs: bwrapArgs, isolated: true };
-  }
-  return { spawnCommand: input.command, spawnArgs: args, isolated: false };
-}
+  deniedPaths?: string[];
+} = {}) {
+  const cleanCmd = String(command || '').trim();
+  const cleanArgs = Array.isArray(args) ? args.map(String) : [];
+  const useCompound = Boolean(allowCompoundShell && String(compoundCommandLine || '').trim());
+  const spawnCommand = useCompound ? '/bin/sh' : cleanCmd;
+  const spawnArgs = useCompound ? ['-c', String(compoundCommandLine).trim()] : cleanArgs;
+  const effectiveCwd = String(execCwd || cwd || worktreeDir || '');
+  const mergedDenied = [
+    ...(Array.isArray(existingCredPaths) ? existingCredPaths.map(String) : []),
+    ...(Array.isArray(deniedPaths) ? deniedPaths.map(String) : []),
+  ];
 
-export function normalizePortableSurface(raw: any): string {
-  const clean = String(raw || '').trim().toLowerCase();
-  if (['web', 'desktop', 'cli', 'ide', 'mobile', 'sandbox'].includes(clean)) return clean;
-  return 'web';
-}
-
-export function buildTeleportSessionBundle(input: any = {}) {
   return {
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    sourceSurface: normalizePortableSurface(input.sourceSurface),
-    sessionId: String(input.sessionId || ''),
-    threadId: String(input.threadId || ''),
-    branch: String(input.branch || 'main'),
-    summary: String(input.summary || ''),
-    files: Array.isArray(input.files) ? input.files : [],
-    metadata: input.metadata && typeof input.metadata === 'object' ? input.metadata : {},
+    spawnCommand,
+    spawnArgs,
+    command: cleanCmd,
+    args: cleanArgs,
+    cwd: effectiveCwd,
+    worktreeDir: String(worktreeDir || ''),
+    homeDir: String(homeDir || ''),
+    sandboxEnabled: Boolean(sandboxEnabled),
+    networkIsolated: Boolean(networkIsolated),
+    allowLocalPorts: Array.isArray(allowLocalPorts) ? allowLocalPorts : [],
+    deniedPaths: mergedDenied,
+    wrapped: useCompound,
+    backend: String(backend || (sandboxEnabled ? 'constrained_exec' : 'unrestricted')),
   };
 }
 
-export function validateTeleportSessionBundle(bundle: any) {
-  if (!bundle || typeof bundle !== 'object') {
-    return { ok: false, error: 'Bundle must be a JSON object.' };
-  }
-  if (Number(bundle.version) !== 1) {
-    return { ok: false, error: 'Unsupported teleport bundle version.' };
-  }
-  return { ok: true, bundle, error: '' };
+export function buildTeleportSessionBundle({
+  sessionId = '',
+  workspaceId = 'default',
+  branch = '',
+  sourceSurface = 'web',
+  targetSurface = 'cli',
+  threadId = 'thread-coordinator',
+  threadTitle = 'Coordinator',
+  recentTurns = [],
+  modifiedFiles = [],
+}: Record<string, any> = {}) {
+  const id = `tp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const code = id.slice(3, 11).toUpperCase();
+  return {
+    version: 1,
+    bundleId: id,
+    code,
+    sessionId: String(sessionId || '').trim(),
+    workspaceId: String(workspaceId || 'default').trim(),
+    branch: String(branch || '').trim(),
+    sourceSurface: normalizePortableSurface(sourceSurface),
+    targetSurface: normalizePortableSurface(targetSurface),
+    threadId: String(threadId || 'thread-coordinator').trim(),
+    threadTitle: String(threadTitle || 'Coordinator').trim().slice(0, 120),
+    recentTurns: Array.isArray(recentTurns) ? recentTurns.slice(-20) : [],
+    modifiedFiles: Array.isArray(modifiedFiles) ? modifiedFiles.map(String).slice(0, 100) : [],
+    createdAt: new Date().toISOString(),
+  };
 }
 
-export function buildIdeIntegrationConfig(ide: string, origin = '') {
-  const cleanIde = String(ide || 'vscode').trim().toLowerCase();
-  const baseUrl = String(origin || '').replace(/\/+$/, '');
+export function validateTeleportSessionBundle(raw: any) {
+  let obj = raw;
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return { ok: false, error: 'Teleport bundle is not valid JSON.', bundle: null };
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    return { ok: false, error: 'Teleport bundle must be an object.', bundle: null };
+  }
+  if (!obj.sessionId && !obj.bundleId) {
+    return { ok: false, error: 'Teleport bundle is missing sessionId/bundleId.', bundle: null };
+  }
   return {
-    ide: cleanIde,
-    serverUrl: baseUrl,
-    mcpEndpoint: baseUrl ? `${baseUrl}/api/mcp` : '/api/mcp',
-    configFile: cleanIde === 'cursor' ? '.cursor/mcp.json' : '.vscode/mcp.json',
-    snippet: JSON.stringify(
-      {
-        mcpServers: {
-          'ai-kb': {
-            url: baseUrl ? `${baseUrl}/api/mcp` : '/api/mcp',
-          },
-        },
-      },
-      null,
-      2
-    ),
+    ok: true,
+    bundle: {
+      ...obj,
+      sourceSurface: normalizePortableSurface(obj.sourceSurface),
+      targetSurface: normalizePortableSurface(obj.targetSurface),
+    },
+  };
+}
+
+export function buildIdeIntegrationConfig(ide = 'vscode', origin = 'http://localhost:3000') {
+  const cleanIde = String(ide || 'vscode').trim().toLowerCase();
+  const cleanOrigin = String(origin || 'http://localhost:3000').replace(/\/+$/, '');
+  const mcpUrl = `${cleanOrigin}/api/mcp`;
+
+  if (cleanIde === 'cursor' || cleanIde === 'windsurf') {
+    return {
+      ide: cleanIde,
+      filename: `.${cleanIde}/mcp.json`,
+      config: { mcpServers: { aikb: { url: mcpUrl } } },
+    };
+  }
+  if (cleanIde === 'jetbrains') {
+    return {
+      ide: 'jetbrains',
+      filename: 'aikb-mcp.json',
+      config: { servers: [{ name: 'aikb', transport: 'http', url: mcpUrl }] },
+    };
+  }
+  return {
+    ide: 'vscode',
+    filename: '.vscode/mcp.json',
+    config: { servers: { aikb: { type: 'http', url: mcpUrl } } },
   };
 }

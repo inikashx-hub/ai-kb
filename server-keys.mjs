@@ -27,15 +27,9 @@ export {
   inspectLastTurnToolSignals,
 } from './web/lib/gemini-cascade-core.mjs';
 export {
-  DEFAULT_EXPLORATION_MODEL,
-  DEFAULT_MIN_EXPLORATION_TURNS,
-  collectProviderApiKeys,
   detectProviderForModel,
   getAvailableEscalationTargets,
-  extractPartialTrajectorySignals,
-  buildTaskSignature,
   createAcRouterFeedbackLog,
   evaluatePartialTrajectoryEscalation,
-  invokeExternalProvider,
   accumulateUsageMetadata,
 } from './web/lib/provider-escalation-core.mjs';

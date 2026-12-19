@@ -82,6 +82,7 @@ import {
 import type { NormalizedApprovalDescriptor } from "./tool-approval-ui.js";
 import {
   buildEmbeddedIdePromptContext,
+  getEffectiveAutonomousProfile,
   getTutorThreadsState,
   initCodingWorkbenchBindings,
   renderArtifactWorkspace,
@@ -93,6 +94,7 @@ import {
   renderTutorSharePopover,
   renderTutorSidebar,
   renderTutorSplitPane,
+  setAutonomousMode,
   setCodingSubTab,
   syncCodingWorkbench,
 } from "./tutor-coding.js";
@@ -682,6 +684,9 @@ export async function consumeChatSseStream(
 export function setPlanMode(enabled: boolean): void {
   const isCodePack = getPackFunctionScope(getActiveDomainPack()).isCodePack;
   appState.tutorPlanMode = isCodePack && Boolean(enabled);
+  if (appState.tutorPlanMode && appState.tutorAutonomousMode) {
+    setAutonomousMode(false);
+  }
   const btn = domEl("tutorPlanModeBtn");
   const banner = domEl("tutorPlanModeBanner");
   if (btn) btn.setAttribute("aria-pressed", String(appState.tutorPlanMode));
@@ -2724,6 +2729,10 @@ export async function executeThreadTurn(
       recentPracticedTopics: loadRecentPracticedTopicsMap(),
       domainPack: pack,
     });
+    const isCodePackReq = getPackFunctionScope(pack).isCodePack;
+    const autonomousProfile = isCodePackReq && appState.tutorAutonomousMode
+      ? getEffectiveAutonomousProfile(pack)
+      : null;
     const body = {
       threadId: thread.id,
       threadTitle: thread.title,
@@ -2732,7 +2741,9 @@ export async function executeThreadTurn(
       topicScope,
       preferArtifact,
       enableTools,
-      planMode: getPackFunctionScope(pack).isCodePack && Boolean(appState.tutorPlanMode),
+      planMode: isCodePackReq && Boolean(appState.tutorPlanMode),
+      autonomousMode: Boolean(autonomousProfile && !appState.tutorPlanMode),
+      ...(autonomousProfile && !appState.tutorPlanMode ? { maxRounds: autonomousProfile.maxRounds } : {}),
       compactionSummary: String(thread.compactionSummary || ""),
       clarificationResolved: Boolean(opts.clarificationResolved),
       background: Boolean(opts.backgroundOverride),
@@ -2740,7 +2751,7 @@ export async function executeThreadTurn(
       instructions: loadProjectInstructions(),
       projectMemory: loadProjectMemory(),
       pinnedIds: Array.from(loadPinnedSourceIds()),
-      codingSessionId: getPackFunctionScope(pack).isCodePack ? (appState.codingActiveSessionId || "") : "",
+      codingSessionId: isCodePackReq ? (appState.codingActiveSessionId || "") : "",
       primaryModel: routeCfg.model || "gemini-4-hydrogen",
       thinkingLevel: routeCfg.thinkingLevel || (domEl("tutorDepthSelect") as HTMLSelectElement | null)?.value || "HIGH",
       domainPackId: pack?.id || "",

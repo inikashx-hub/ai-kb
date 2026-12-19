@@ -1621,6 +1621,7 @@ export async function runManagedToolLoop({
         llmFallbackToRecap: Boolean(res.llmFallbackToRecap),
         preservedErrorChainIds: Array.isArray(res.preservedErrorChainIds) ? res.preservedErrorChainIds : [],
         comaStats: res.comaStats || null,
+        triageStats: res.triageStats || null,
       });
     }
     return res;

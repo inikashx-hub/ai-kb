@@ -1,575 +1,536 @@
-import { detectHardBlockedCommand, SANDBOX_DENIED_CREDENTIAL_SUBPATHS } from './execution-security.js';
+/**
+ * Pure runtime-agnostic lifecycle hooks (.hooks.json), SKILL.md / plugin.json
+ * discovery & health diagnostics, and provenance-quarantined Agent Teams state helpers.
+ */
 
-export const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'SessionStart', 'Stop', 'PreCompact'] as const;
-
-export function normalizeHookEventName(event: string): string {
-  const clean = String(event || '').trim().toLowerCase();
-  const hit = HOOK_EVENTS.find(e => e.toLowerCase() === clean);
-  return hit || '';
-}
-
-const UNSAFE_HOOK_SHELL_CMDS = new Set([
-  'bash', 'sh', 'zsh', 'fish', 'dash', 'cmd', 'cmd.exe', 'powershell', 'pwsh', 'eval',
-  'env', 'printenv', 'curl', 'wget', 'nc', 'netcat', 'ncat', 'socat', 'scp', 'ssh', 'sudo', 'rm', 'chmod', 'chown',
+export const VALID_HOOK_EVENTS = new Set([
+  'SessionStart',
+  'PreToolUse',
+  'PostToolUse',
+  'PreCompact',
+  'SubagentStart',
+  'SubagentStop',
+  'Stop',
+  'TaskCompleted',
 ]);
 
-export function parseHooksConfigJson(rawJson: string, sourcePath = '.hooks.json') {
-  const raw = String(rawJson || '').trim();
-  if (!raw) return { ok: true, sourcePath, hooks: [] as any[], rejected: [] as any[] };
+const SAFE_HOOK_COMMANDS = new Set([
+  'node',
+  'npm',
+  'npx',
+  'tsx',
+  'tsc',
+  'eslint',
+  'vitest',
+  'jest',
+  'pytest',
+  'python',
+  'python3',
+  'ruff',
+  'git',
+  'cargo',
+  'go',
+  'echo',
+]);
+
+const SECRET_PATTERNS = [
+  /\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{18,}\b/,
+  /\bAIza[0-9A-Za-z_-]{30,}\b/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
+  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/,
+];
+
+export function normalizeHookEventName(rawEvent = ''): string {
+  const s = String(rawEvent || '').trim();
+  if (VALID_HOOK_EVENTS.has(s)) return s;
+  const low = s.toLowerCase();
+  for (const ev of VALID_HOOK_EVENTS) {
+    if (ev.toLowerCase() === low) return ev;
+  }
+  return s || 'PreToolUse';
+}
+
+export function parseHooksConfigJson(rawJson = '', sourcePath = '.hooks.json') {
+  const hooks: any[] = [];
+  const rejected: Array<{ id: string; event: string; reason: string }> = [];
+  const text = String(rawJson || '').trim();
+  if (!text) {
+    return { ok: true, sourcePath, hooks, rejected };
+  }
+
+  let parsed: any;
   try {
-    const parsed = JSON.parse(raw);
-    let list: any[] = [];
-    if (Array.isArray(parsed?.hooks)) {
-      list = parsed.hooks;
-    } else if (Array.isArray(parsed)) {
-      list = parsed;
-    } else if (parsed?.hooks && typeof parsed.hooks === 'object') {
-      for (const [evKey, items] of Object.entries(parsed.hooks)) {
-        if (Array.isArray(items)) {
-          for (const item of items) {
-            list.push({ ...(item || {}), event: item?.event || evKey });
-          }
-        }
-      }
-    }
-    const hooks: any[] = [];
-    const rejected: any[] = [];
-    for (const h of list) {
-      const id = String(h?.id || `hook-${hooks.length + rejected.length + 1}`);
-      const event = normalizeHookEventName(h?.event || '');
-      if (!event) {
-        rejected.push({ id, reason: `Unknown event "${h?.event || ''}"`, hook: h });
+    parsed = JSON.parse(text);
+  } catch (err: any) {
+    return { ok: false, sourcePath, hooks, rejected, error: String(err?.message || 'Invalid hooks JSON') };
+  }
+
+  const root = parsed?.hooks && typeof parsed.hooks === 'object' ? parsed.hooks : parsed;
+  if (!root || typeof root !== 'object' || Array.isArray(root)) {
+    return { ok: false, sourcePath, hooks, rejected, error: `${sourcePath} must be an object.` };
+  }
+
+  for (const [rawEvent, list] of Object.entries<any>(root)) {
+    const ev = normalizeHookEventName(rawEvent);
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const id = String(item.id || `${ev}-hook`).trim();
+      const cmd = String(item.command || '').trim();
+      const baseCmd = cmd.split(/[\\/]/).pop() || cmd;
+      if (item.builtinId) {
+        hooks.push({
+          id,
+          event: ev,
+          matcher: String(item.matcher || '*'),
+          type: 'builtin',
+          builtinId: String(item.builtinId),
+          blocking: item.blocking !== false,
+          enabled: item.enabled !== false,
+          timeoutMs: Math.max(500, Math.min(30_000, Number(item.timeoutMs) || 1000)),
+        });
         continue;
       }
-      const command = h?.command ? String(h.command).trim() : undefined;
-      const hookArgs = Array.isArray(h?.args) ? h.args.map(String) : [];
-      if (command) {
-        const baseCmd = command.split(/[\\/]/).pop()?.toLowerCase() || '';
-        if (UNSAFE_HOOK_SHELL_CMDS.has(baseCmd)) {
-          rejected.push({ id, command, reason: `Unsafe shell hook command "${command}" is not permitted.` });
-          continue;
-        }
-        const hb = detectHardBlockedCommand([command, ...hookArgs].join(' '));
-        if (hb.blocked) {
-          rejected.push({ id, command, reason: `Hard-blocked hook command: ${hb.reason}` });
-          continue;
-        }
+      if (!SAFE_HOOK_COMMANDS.has(baseCmd)) {
+        rejected.push({ id, event: ev, reason: `Hook command "${cmd}" is not in the allowlisted safe binaries.` });
+        continue;
       }
       hooks.push({
         id,
-        event,
-        type: h?.type === 'builtin' || (!command && h?.builtinId) ? 'builtin' : command ? 'command' : 'builtin',
-        builtinId: h?.builtinId ? String(h.builtinId) : undefined,
-        command,
-        args: hookArgs,
-        matcher: h?.matcher ? String(h.matcher) : '*',
-        blocking: Boolean(h?.blocking),
-        timeoutMs: Math.max(500, Math.min(30_000, Number(h?.timeoutMs) || 10_000)),
+        event: ev,
+        matcher: String(item.matcher || '*'),
+        type: 'command',
+        command: cmd,
+        args: Array.isArray(item.args) ? item.args.map(String) : [],
+        blocking: Boolean(item.blocking),
+        enabled: item.enabled !== false,
+        timeoutMs: Math.max(500, Math.min(30_000, Number(item.timeoutMs) || 10_000)),
       });
     }
-    return { ok: true, sourcePath, hooks, rejected };
-  } catch (err: any) {
-    return { ok: false, sourcePath, hooks: [] as any[], rejected: [{ id: 'parse-error', reason: String(err?.message || 'Invalid JSON') }] };
   }
+
+  return { ok: true, sourcePath, hooks, rejected };
 }
 
-export function getHooksForEvent(cfg: any, event: string, toolName = '') {
-  const norm = normalizeHookEventName(event);
-  const hooks = Array.isArray(cfg?.hooks) ? cfg.hooks : [];
-  const tool = String(toolName || '').trim();
-  return hooks.filter((h: any) => {
-    if (normalizeHookEventName(h?.event || '') !== norm) return false;
-    const matcher = String(h?.matcher || '*').trim();
-    if (!matcher || matcher === '*') return true;
-    return tool ? new RegExp(matcher.replace(/\*/g, '.*'), 'i').test(tool) : true;
+function matchSimpleGlob(value = '', pattern = '*'): boolean {
+  const pat = String(pattern || '*').trim();
+  if (!pat || pat === '*') return true;
+  const parts = pat.split('|').map(p => p.trim()).filter(Boolean);
+  return parts.some(part => {
+    const rx = new RegExp(
+      `^${part.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`,
+      'i'
+    );
+    return rx.test(String(value || ''));
   });
 }
 
-const PATH_ARG_KEYS = new Set(['path', 'filepath', 'relpath', 'targetpath', 'oldpath', 'newpath', 'cwd', 'dir', 'file', 'paths']);
-
-function isUnsafeHookPath(rawPath: string): string {
-  const val = String(rawPath || '').trim();
-  if (!val) return '';
-  if (val.includes('\0')) return 'NUL byte in path is blocked.';
-  const posix = val.replace(/\\/g, '/');
-  if (posix.startsWith('/') || posix.startsWith('~') || /^[a-zA-Z]:\//.test(posix)) {
-    return `Absolute or home-relative path "${val}" is blocked.`;
+export function getHooksForEvent(config: any = {}, event = 'PreToolUse', toolName = '') {
+  const ev = normalizeHookEventName(event);
+  let list: any[] = [];
+  if (Array.isArray(config?.hooks)) {
+    list = config.hooks.filter((h: any) => h && h.enabled !== false && normalizeHookEventName(h.event) === ev);
+  } else if (Array.isArray(config?.hooks?.[ev])) {
+    list = config.hooks[ev].filter((h: any) => h && h.enabled !== false);
   }
-  const segments = posix.split('/').filter(Boolean);
-  if (segments.includes('..')) {
-    return `Path traversal segment ".." in "${val}" is blocked.`;
-  }
-  const lower = posix.toLowerCase();
-  if (lower === '.env' || lower.endsWith('/.env') || lower.includes('/.env.') || lower.startsWith('.env.')) {
-    if (!lower.endsWith('.env.example')) {
-      return `Protected environment file "${val}" is blocked.`;
-    }
-  }
-  for (const cred of SANDBOX_DENIED_CREDENTIAL_SUBPATHS) {
-    const c = cred.toLowerCase();
-    if (lower === c || lower.startsWith(`${c}/`) || lower.includes(`/${c}/`) || lower.endsWith(`/${c}`)) {
-      return `Protected credential path "${val}" is blocked.`;
-    }
-  }
-  return '';
+  return list.filter((h: any) => matchSimpleGlob(toolName, h?.matcher || '*'));
 }
 
-export function runBuiltinPreToolHook(builtinId: string, ctx: { toolName?: string; args?: any } = {}) {
-  const id = String(builtinId || 'block-secrets').toLowerCase();
-  if (id === 'block-secrets') {
-    const serialized = JSON.stringify(ctx.args || {});
-    const hasSecret = /(?:AIza[0-9A-Za-z_-]{30,}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN (?:RSA |EC )?PRIVATE KEY-----)/.test(serialized);
-    return hasSecret
-      ? { ok: false, blocked: true, summary: 'Blocked potential secret in tool arguments.' }
-      : { ok: true, blocked: false, summary: 'No secrets detected in tool arguments.' };
-  }
-  if (id === 'block-traversal') {
-    const args = ctx.args && typeof ctx.args === 'object' ? ctx.args : {};
-    for (const [k, v] of Object.entries(args)) {
-      if (!PATH_ARG_KEYS.has(k.toLowerCase())) continue;
-      const values = Array.isArray(v) ? v.map(String) : [String(v ?? '')];
-      for (const candidate of values) {
-        const reason = isUnsafeHookPath(candidate);
-        if (reason) {
-          return { ok: false, blocked: true, summary: `Blocked unsafe path: ${reason}` };
-        }
-      }
+export function runBuiltinPreToolHook(builtinId = 'block-secrets', { toolName = '', args = {} } = {}) {
+  if (builtinId === 'block-traversal') {
+    const candidate = String((args as any)?.path || (args as any)?.cwd || '').trim();
+    if (candidate && (candidate.startsWith('/') || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(candidate))) {
+      return {
+        ok: false,
+        blocked: true,
+        hookId: 'builtin:block-traversal',
+        summary: `Blocked non-relative path traversal argument "${candidate}" in ${toolName || 'tool'}.`,
+      };
     }
-    return { ok: true, blocked: false, summary: 'Path confinement check passed.' };
-  }
-  return { ok: true, blocked: false, summary: `Hook ${id} passed.` };
-}
-
-export function evaluateHookRunOutcome(event: string, results: any[] = []) {
-  const list = Array.isArray(results) ? results : [];
-  const blocked = list.some(r => Boolean(r?.blocked));
-  const passedCount = list.filter(r => Boolean(r?.ok)).length;
-  return {
-    event,
-    blocked,
-    passedCount,
-    totalCount: list.length,
-    summary: blocked ? `${event} blocked by hook.` : `${passedCount}/${list.length} hook(s) passed.`,
-  };
-}
-
-export function parseSkillMarkdown(rawMd: string, relPath = '', scope = 'repo') {
-  const text = String(rawMd || '');
-  const fmMatch = text.match(/^---\s*\r?\n([\s\S]*?)\r?\n---\s*\r?\n?/);
-  const meta: Record<string, string> = {};
-  let body = text;
-  if (fmMatch) {
-    body = text.slice(fmMatch[0].length);
-    for (const line of fmMatch[1].split(/\r?\n/)) {
-      const idx = line.indexOf(':');
-      if (idx > 0) meta[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
-    }
-  }
-  const name = meta.name || relPath.split('/').pop()?.replace(/\.md$/i, '') || 'skill';
-  return {
-    name,
-    description: meta.description || '',
-    path: relPath,
-    scope,
-    body: body.trim(),
-    hasFrontmatter: Boolean(fmMatch),
-  };
-}
-
-export function parsePluginManifestJson(rawJson: string, relPath = '') {
-  try {
-    const parsed = JSON.parse(String(rawJson || '{}'));
     return {
       ok: true,
-      path: relPath,
-      name: String(parsed?.name || 'plugin'),
-      version: String(parsed?.version || '0.0.0'),
-      description: String(parsed?.description || ''),
-      skills: Array.isArray(parsed?.skills) ? parsed.skills : [],
-      hooks: Array.isArray(parsed?.hooks) ? parsed.hooks : [],
+      blocked: false,
+      hookId: 'builtin:block-traversal',
+      summary: 'Path confinement check passed.',
     };
-  } catch (err: any) {
-    return { ok: false, path: relPath, error: String(err?.message || 'Invalid plugin manifest') };
   }
+  if (builtinId === 'block-secrets' || !builtinId) {
+    let serialized = '';
+    try {
+      serialized = JSON.stringify(args || {});
+    } catch {
+      serialized = String(args || '');
+    }
+    for (const pat of SECRET_PATTERNS) {
+      if (pat.test(serialized)) {
+        return {
+          ok: false,
+          blocked: true,
+          hookId: 'builtin:block-secrets',
+          summary: `Blocked potential secret material in ${toolName || 'tool'} arguments.`,
+        };
+      }
+    }
+    return {
+      ok: true,
+      blocked: false,
+      hookId: 'builtin:block-secrets',
+      summary: 'No secrets detected.',
+    };
+  }
+  return { ok: true, blocked: false, hookId: `builtin:${builtinId}`, summary: 'No-op builtin hook.' };
+}
+
+export function evaluateHookRunOutcome(event = 'PreToolUse', results: any[] = []) {
+  const list = Array.isArray(results) ? results : [];
+  const blocked = list.some(r => Boolean(r?.blocked || (r?.blocking && r?.ok === false)));
+  const failedCount = list.filter(r => r?.ok === false).length;
+  const passedCount = list.filter(r => r?.ok !== false).length;
+  return {
+    ok: true,
+    event: normalizeHookEventName(event),
+    blocked,
+    passedCount,
+    failedCount,
+    totalCount: list.length,
+    results: list,
+  };
+}
+
+export function parseSkillMarkdown(raw = '', relPath = 'SKILL.md', scope = 'repo') {
+  const text = String(raw || '').replace(/\r\n/g, '\n');
+  let name = relPath.split('/').slice(-2, -1)[0] || 'skill';
+  let description = '';
+  let tags: string[] = [];
+  let body = text;
+
+  const fm = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+  if (fm) {
+    const front = fm[1];
+    body = fm[2] || '';
+    for (const line of front.split('\n')) {
+      const m = line.match(/^([a-zA-Z0-9_-]+):\s*(.*)$/);
+      if (!m) continue;
+      const k = m[1].toLowerCase();
+      const v = m[2].trim();
+      if (k === 'name' && v) name = v;
+      if (k === 'description' && v) description = v;
+      if (k === 'tags' && v) tags = v.split(/[,\s]+/).map(t => t.trim().toLowerCase()).filter(Boolean);
+    }
+  }
+
+  return {
+    name,
+    description,
+    tags,
+    path: relPath,
+    scope,
+    content: text,
+    body: body.trim(),
+    hasFrontmatter: Boolean(fm),
+    valid: Boolean(name && description),
+  };
+}
+
+export function parsePluginManifestJson(raw = '', relPath = 'plugin.json') {
+  let parsed: any = null;
+  try {
+    parsed = JSON.parse(String(raw || ''));
+  } catch (err: any) {
+    return { ok: false, path: relPath, name: relPath, error: String(err?.message || 'Invalid plugin.json') };
+  }
+  return {
+    ok: true,
+    path: relPath,
+    name: String(parsed?.name || 'plugin').trim(),
+    version: String(parsed?.version || '0.0.0').trim(),
+    description: String(parsed?.description || '').trim(),
+    skills: Array.isArray(parsed?.skills) ? parsed.skills.map(String) : [],
+    hooksPath: typeof parsed?.hooks === 'string' ? parsed.hooks : '',
+    evals: Array.isArray(parsed?.evals) ? parsed.evals : [],
+  };
 }
 
 export function diagnoseSkillsHealth(skills: any[] = []) {
   const list = Array.isArray(skills) ? skills : [];
-  const warnings: string[] = [];
-  const seen = new Set<string>();
+  const issues: Array<{ path: string; name: string; issue: string }> = [];
   let healthyCount = 0;
   for (const s of list) {
-    let ok = true;
-    const name = String(s?.name || '').trim();
-    if (!name) {
-      warnings.push(`Skill at ${s?.path || 'unknown'} is missing a name.`);
-      ok = false;
-    } else if (seen.has(name)) {
-      warnings.push(`Duplicate skill name: ${name}`);
-      ok = false;
+    if (!s?.name) {
+      issues.push({ path: s?.path || '', name: '(unnamed)', issue: 'Missing skill name.' });
+    } else if (!s?.description) {
+      issues.push({ path: s?.path || '', name: s.name, issue: 'Missing skill description in frontmatter.' });
     } else {
-      seen.add(name);
+      healthyCount += 1;
     }
-    if (!s?.description) {
-      warnings.push(`Skill "${name || s?.path}" is missing a description.`);
-      ok = false;
-    }
-    if (ok) healthyCount += 1;
   }
   return {
-    ok: warnings.length === 0,
-    total: list.length,
+    ok: true,
+    totalCount: list.length,
     healthyCount,
-    warnings,
-    summary: warnings.length === 0 ? `${list.length} skill(s) healthy.` : `${warnings.length} warning(s) across ${list.length} skill(s).`,
-  };
-}
-
-export function evaluatePluginBundle(plugin: any, skills: any[] = [], hooksValid = true) {
-  const issues: string[] = [];
-  if (!plugin || !plugin.ok) issues.push(plugin?.error || 'Invalid plugin manifest.');
-  if (!hooksValid) issues.push('One or more hooks failed validation.');
-  const score = Math.max(0, 100 - issues.length * 25);
-  return {
-    ok: issues.length === 0,
-    score,
-    pluginName: plugin?.name || 'unknown',
-    skillCount: Array.isArray(skills) ? skills.length : 0,
+    issueCount: issues.length,
     issues,
   };
 }
 
-export function normalizeProvenanceIds(...sources: Array<string | string[] | undefined | null>): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const src of sources) {
-    const list = Array.isArray(src) ? src : src ? [src] : [];
-    for (const raw of list) {
-      const id = String(raw || '').trim().slice(0, 128);
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      out.push(id);
-      if (out.length >= 64) return out;
-    }
-  }
-  return out;
-}
-
-export function appendProvenanceEdge(record: any, parentIds: string | string[] = []): string[] {
-  const existing = Array.isArray(record?.provenanceId) ? record.provenanceId : [];
-  const merged = normalizeProvenanceIds(existing, parentIds);
-  if (record && typeof record === 'object') {
-    record.provenanceId = merged;
-  }
-  return merged;
-}
-
-export interface QuarantineSubgraphReport {
-  ok: boolean;
-  originId: string;
-  reason: string;
-  flaggedBy: string;
-  quarantinedAt: string;
-  quarantinedTaskIds: string[];
-  quarantinedMessageIds: string[];
-  untouchedTaskIds: string[];
-  untouchedMessageIds: string[];
-}
-
-/**
- * Airlock selective online containment (arXiv:2611.06727):
- * Given a flagged origin ID (task ID, message ID, or external hook artifact ID),
- * traverse append-only downstream provenance edges (provenanceId[], blockedBy[],
- * taskId, replyToId) and quarantine only tainted descendants without aborting
- * clean parallel tasks or messages.
- */
-export function quarantineProvenanceSubgraph(
-  board: { tasks?: any[]; messages?: any[] } = {},
-  originId = '',
-  opts: { reason?: string; flaggedBy?: string; nowIso?: string } = {}
-): QuarantineSubgraphReport {
-  const cleanOrigin = String(originId || '').trim();
-  const tasks = Array.isArray(board?.tasks) ? board.tasks : [];
-  const messages = Array.isArray(board?.messages) ? board.messages : [];
-  const reason = String(opts.reason || 'Flagged by security check').trim().slice(0, 280);
-  const flaggedBy = String(opts.flaggedBy || 'airlock').trim().slice(0, 64);
-  const nowIso = opts.nowIso || new Date().toISOString();
-
-  if (!cleanOrigin) {
-    return {
-      ok: false,
-      originId: '',
-      reason: 'originId is required.',
-      flaggedBy,
-      quarantinedAt: nowIso,
-      quarantinedTaskIds: [],
-      quarantinedMessageIds: [],
-      untouchedTaskIds: tasks.map(t => String(t?.id || '')).filter(Boolean),
-      untouchedMessageIds: messages.map(m => String(m?.id || '')).filter(Boolean),
-    };
+export function evaluatePluginBundle(plugin: any, skills: any[] = [], hooksValid = true) {
+  const evals = Array.isArray(plugin?.evals) ? plugin.evals : [];
+  const skillList = Array.isArray(skills) ? skills : [];
+  if (!plugin || plugin.ok === false) {
+    return { ok: false, score: 0, passed: 0, total: 0, hooksValid, results: [], error: plugin?.error || 'Invalid plugin manifest.' };
   }
 
-  // Build parent -> downstream node adjacency map
-  const children = new Map<string, Set<string>>();
-  const addEdge = (parent: string, child: string) => {
-    if (!parent || !child || parent === child) return;
-    let set = children.get(parent);
-    if (!set) {
-      set = new Set();
-      children.set(parent, set);
-    }
-    set.add(child);
-  };
-
-  const taskById = new Map<string, any>();
-  for (const t of tasks) {
-    const id = String(t?.id || '').trim();
-    if (!id) continue;
-    taskById.set(id, t);
-    const parents = normalizeProvenanceIds(t?.provenanceId, t?.blockedBy);
-    for (const p of parents) addEdge(p, id);
-  }
-
-  const msgById = new Map<string, any>();
-  for (const m of messages) {
-    const id = String(m?.id || '').trim();
-    if (!id) continue;
-    msgById.set(id, m);
-    const parents = normalizeProvenanceIds(m?.provenanceId, m?.taskId, m?.replyToId);
-    for (const p of parents) addEdge(p, id);
-  }
-
-  // BFS strictly downstream from cleanOrigin
-  const tainted = new Set<string>([cleanOrigin]);
-  const queue: string[] = [cleanOrigin];
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    const nexts = children.get(cur);
-    if (!nexts) continue;
-    for (const nxt of nexts) {
-      if (!tainted.has(nxt)) {
-        tainted.add(nxt);
-        queue.push(nxt);
+  let passed = 0;
+  const results = evals.map((ev: any) => {
+    const query = String(ev?.query || '').toLowerCase();
+    const qTokens = query.split(/\W+/).filter(t => t.length >= 2);
+    const expectSkill = String(ev?.expectSkill || '').trim().toLowerCase();
+    let best: any = null;
+    let bestScore = -1;
+    for (const sk of skillList) {
+      const hay = `${sk.name || ''} ${sk.description || ''} ${(sk.tags || []).join(' ')}`.toLowerCase();
+      let sc = 0;
+      for (const t of qTokens) {
+        if (hay.includes(t)) sc += 1;
+      }
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = sk;
       }
     }
-  }
+    const matched = Boolean(best && bestScore > 0 && (!expectSkill || String(best.name || '').toLowerCase() === expectSkill));
+    if (matched) passed += 1;
+    return { id: ev?.id || query, query, expected: expectSkill, got: best?.name || '', matched };
+  });
 
-  const quarantinedTaskIds: string[] = [];
-  const untouchedTaskIds: string[] = [];
-  for (const t of tasks) {
-    const id = String(t?.id || '').trim();
-    if (!id) continue;
-    if (tainted.has(id)) {
-      if (!t.quarantined) {
-        t.previousStatus = t.status || 'todo';
-      }
-      t.quarantined = true;
-      t.status = 'quarantined';
-      t.taintOriginId = t.taintOriginId || cleanOrigin;
-      t.quarantineReason = t.quarantineReason || reason;
-      t.quarantinedBy = t.quarantinedBy || flaggedBy;
-      t.quarantinedAt = t.quarantinedAt || nowIso;
-      t.updatedAt = nowIso;
-      quarantinedTaskIds.push(id);
-    } else if (!t.quarantined) {
-      untouchedTaskIds.push(id);
-    }
-  }
-
-  const quarantinedMessageIds: string[] = [];
-  const untouchedMessageIds: string[] = [];
-  for (const m of messages) {
-    const id = String(m?.id || '').trim();
-    if (!id) continue;
-    if (tainted.has(id)) {
-      m.quarantined = true;
-      m.taintOriginId = m.taintOriginId || cleanOrigin;
-      m.quarantineReason = m.quarantineReason || reason;
-      m.quarantinedBy = m.quarantinedBy || flaggedBy;
-      m.quarantinedAt = m.quarantinedAt || nowIso;
-      quarantinedMessageIds.push(id);
-    } else if (!m.quarantined) {
-      untouchedMessageIds.push(id);
-    }
-  }
-
+  const total = evals.length;
+  const baseScore = total === 0 ? (hooksValid ? 100 : 50) : Math.round((passed / total) * 100);
   return {
     ok: true,
-    originId: cleanOrigin,
-    reason,
-    flaggedBy,
-    quarantinedAt: nowIso,
-    quarantinedTaskIds,
-    quarantinedMessageIds,
-    untouchedTaskIds,
-    untouchedMessageIds,
+    plugin: plugin.name,
+    hooksValid,
+    passed,
+    total,
+    score: hooksValid ? baseScore : Math.min(baseScore, 50),
+    results,
   };
 }
 
-export function createTeamTaskRecord(input: {
-  title?: string;
-  description?: string;
-  priority?: string;
-  blockedBy?: string[];
-  provenanceId?: string[];
-  tags?: string[];
-  createdBy?: string;
-}) {
-  const title = String(input.title || '').trim();
-  if (!title) {
-    return { ok: false, error: 'Task title is required.', task: null };
+export function normalizeProvenanceIds(...inputs: any[]): string[] {
+  const out = new Set<string>();
+  for (const inp of inputs) {
+    if (!inp) continue;
+    if (Array.isArray(inp)) {
+      for (const item of inp) {
+        const clean = String(item || '').trim();
+        if (clean) out.add(clean);
+      }
+    } else if (typeof inp === 'string') {
+      const clean = inp.trim();
+      if (clean) out.add(clean);
+    }
   }
-  const blockedBy = Array.isArray(input.blockedBy) ? input.blockedBy.map(String).filter(Boolean) : [];
-  const provenanceId = normalizeProvenanceIds(input.provenanceId, blockedBy);
+  return Array.from(out).slice(0, 64);
+}
+
+export function appendProvenanceEdge(record: any, parents: string[] = []) {
+  if (!record || typeof record !== 'object') return record;
+  record.provenanceId = normalizeProvenanceIds(record.provenanceId || [], parents);
+  return record;
+}
+
+export function createTeamTaskRecord({
+  title = '',
+  description = '',
+  priority = 'normal',
+  blockedBy = [],
+  provenanceId = [],
+  tags = [],
+  createdBy = 'coordinator',
+}: Record<string, any> = {}) {
+  const cleanTitle = String(title || '').trim();
+  if (!cleanTitle) {
+    return { ok: false, error: 'Task title is required.' };
+  }
+  const blockers = normalizeProvenanceIds(blockedBy);
   const nowIso = new Date().toISOString();
+  const id = `task_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   return {
     ok: true,
-    error: '',
     task: {
-      id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      title,
-      description: String(input.description || '').trim(),
-      priority: String(input.priority || 'normal'),
-      status: blockedBy.length > 0 ? 'blocked' : 'todo',
+      id,
+      title: cleanTitle.slice(0, 140),
+      description: String(description || '').trim().slice(0, 2000),
+      priority: ['low', 'normal', 'high', 'critical'].includes(String(priority).toLowerCase())
+        ? String(priority).toLowerCase()
+        : 'normal',
+      status: blockers.length > 0 ? 'blocked' : 'todo',
       assignee: '',
-      blockedBy,
-      provenanceId,
+      blockedBy: blockers,
+      provenanceId: normalizeProvenanceIds(provenanceId),
+      tags: normalizeProvenanceIds(tags),
+      createdBy: String(createdBy || 'coordinator').slice(0, 64),
       quarantined: false,
-      taintOriginId: '',
-      quarantineReason: '',
-      quarantinedBy: '',
-      quarantinedAt: '',
-      tags: Array.isArray(input.tags) ? input.tags.map(String) : [],
-      createdBy: String(input.createdBy || 'coordinator'),
       createdAt: nowIso,
       updatedAt: nowIso,
     },
   };
 }
 
-export function canClaimTeamTask(task: any, allTasks: any[] = [], actor = '') {
+export function canClaimTeamTask(task: any, allTasks: any[] = [], _actor = '') {
   if (!task) return { ok: false, reason: 'Task not found.' };
   if (task.quarantined || task.status === 'quarantined') {
-    return {
-      ok: false,
-      quarantined: true,
-      reason: `Airlock quarantine: ${task.quarantineReason || 'task tainted by flagged upstream output'}.`,
-    };
+    return { ok: false, quarantined: true, reason: task.quarantineReason || 'Task is quarantined by airlock.' };
   }
-  if (task.status === 'done') return { ok: false, reason: 'Task is already completed.' };
-  if (task.assignee && actor && task.assignee !== actor) {
-    return { ok: false, reason: `Already assigned to ${task.assignee}.` };
-  }
-  const list = Array.isArray(allTasks) ? allTasks : [];
-  const blockedBy = Array.isArray(task.blockedBy) ? task.blockedBy : [];
-  const quarantinedDeps = blockedBy.filter(id => {
-    const dep = list.find(t => String(t?.id) === String(id));
-    return dep && (dep.quarantined || dep.status === 'quarantined');
-  });
-  if (quarantinedDeps.length > 0) {
-    return {
-      ok: false,
-      quarantined: true,
-      reason: `Airlock quarantine: upstream dependency quarantined (${quarantinedDeps.join(', ')}).`,
-    };
-  }
-  const unresolved = blockedBy.filter(id => {
-    const dep = list.find(t => String(t?.id) === String(id));
-    return dep && dep.status !== 'done';
+  const blockers = Array.isArray(task.blockedBy) ? task.blockedBy : [];
+  const unresolved = blockers.filter((id: string) => {
+    const parent = (Array.isArray(allTasks) ? allTasks : []).find((t: any) => t.id === id);
+    return parent && parent.status !== 'done';
   });
   if (unresolved.length > 0) {
-    return { ok: false, reason: `Blocked by: ${unresolved.join(', ')}` };
+    return { ok: false, reason: `Task is blocked by unfinished dependency: ${unresolved.join(', ')}` };
   }
-  return { ok: true, reason: '' };
+  return { ok: true };
 }
 
-export function createTeamMessageRecord(input: {
-  from?: string;
-  to?: string;
-  body?: string;
-  taskId?: string;
-  replyToId?: string;
-  provenanceId?: string[];
-}) {
-  const body = String(input.body || '').trim();
-  if (!body) {
-    return { ok: false, error: 'Message body is required.', message: null };
+export function createTeamMessageRecord({
+  from = 'coordinator',
+  to = 'broadcast',
+  body = '',
+  taskId = '',
+  replyToId = '',
+  provenanceId = [],
+}: Record<string, any> = {}) {
+  const cleanBody = String(body || '').trim();
+  if (!cleanBody) {
+    return { ok: false, error: 'Message body is required.' };
   }
-  const from = String(input.from || 'coordinator').trim();
-  const taskId = input.taskId ? String(input.taskId) : '';
-  const replyToId = input.replyToId ? String(input.replyToId) : '';
-  const provenanceId = normalizeProvenanceIds(input.provenanceId, taskId, replyToId);
   return {
     ok: true,
-    error: '',
     message: {
-      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      from,
-      to: String(input.to || 'broadcast').trim(),
-      body,
-      taskId,
-      replyToId,
-      provenanceId,
+      id: `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      from: String(from || 'coordinator').slice(0, 64),
+      to: String(to || 'broadcast').slice(0, 64),
+      body: cleanBody.slice(0, 4000),
+      taskId: String(taskId || '').trim(),
+      replyToId: String(replyToId || '').trim(),
+      provenanceId: normalizeProvenanceIds(provenanceId),
+      readBy: [String(from || 'coordinator').slice(0, 64)],
       quarantined: false,
-      taintOriginId: '',
-      quarantineReason: '',
-      quarantinedBy: '',
-      quarantinedAt: '',
-      readBy: [from],
       createdAt: new Date().toISOString(),
     },
   };
 }
 
-export function createTeamPermissionRequest(input: {
-  agentName?: string;
-  toolName?: string;
-  summary?: string;
-  risk?: string;
-}) {
-  const agentName = String(input.agentName || '').trim();
-  const toolName = String(input.toolName || '').trim();
-  if (!agentName || !toolName) {
-    return { ok: false, error: 'agentName and toolName are required.', request: null };
+export function createTeamPermissionRequest({
+  agentName = 'worker-1',
+  toolName = '',
+  summary = '',
+  risk = 'medium',
+}: Record<string, any> = {}) {
+  const cleanTool = String(toolName || '').trim();
+  if (!cleanTool) {
+    return { ok: false, error: 'toolName is required for permission request.' };
   }
   return {
     ok: true,
-    error: '',
     request: {
-      id: `perm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      agentName,
-      toolName,
-      summary: String(input.summary || '').trim(),
-      risk: String(input.risk || 'medium'),
+      id: `perm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      agentName: String(agentName || 'worker-1').slice(0, 64),
+      toolName: cleanTool.slice(0, 80),
+      summary: String(summary || cleanTool).slice(0, 400),
+      risk: ['low', 'medium', 'high', 'critical'].includes(String(risk).toLowerCase()) ? String(risk).toLowerCase() : 'medium',
       status: 'pending',
       createdAt: new Date().toISOString(),
     },
   };
 }
 
-export function summarizeTeamState(board: any = {}) {
+export function quarantineProvenanceSubgraph(
+  board: { tasks?: any[]; messages?: any[] },
+  originId = '',
+  { reason = 'Flagged output', flaggedBy = 'airlock', nowIso = '' }: { reason?: string; flaggedBy?: string; nowIso?: string } = {}
+) {
+  const rootId = String(originId || '').trim();
+  if (!rootId) return { ok: false, reason: 'originId is required.', affectedTasks: [], affectedMessages: [] };
+  const stamp = nowIso || new Date().toISOString();
   const tasks = Array.isArray(board?.tasks) ? board.tasks : [];
   const messages = Array.isArray(board?.messages) ? board.messages : [];
-  const permissions = Array.isArray(board?.permissions) ? board.permissions : [];
-  const viewerName = String(board?.viewerName || '');
-  const unreadMessages = viewerName
-    ? messages.filter((m: any) => {
-        if (m?.quarantined) return false;
-        const addressed = m?.to === 'broadcast' || m?.to === viewerName;
-        const readBy = Array.isArray(m?.readBy) ? m.readBy : [];
-        return addressed && !readBy.includes(viewerName);
-      }).length
-    : 0;
+
+  const tainted = new Set<string>([rootId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const t of tasks) {
+      if (tainted.has(t.id)) continue;
+      const refs = [...(t.provenanceId || []), ...(t.blockedBy || [])];
+      if (refs.some((id: string) => tainted.has(id))) {
+        tainted.add(t.id);
+        changed = true;
+      }
+    }
+    for (const m of messages) {
+      if (tainted.has(m.id)) continue;
+      const refs = [...(m.provenanceId || []), m.taskId, m.replyToId].filter(Boolean);
+      if (refs.some((id: string) => tainted.has(id))) {
+        tainted.add(m.id);
+        changed = true;
+      }
+    }
+  }
+
+  const affectedTasks: string[] = [];
+  const affectedMessages: string[] = [];
+  for (const t of tasks) {
+    if (tainted.has(t.id)) {
+      if (!t.quarantined) t.previousStatus = t.status;
+      t.quarantined = true;
+      t.status = 'quarantined';
+      t.taintOriginId = rootId;
+      t.quarantineReason = reason;
+      t.quarantinedBy = flaggedBy;
+      t.quarantinedAt = stamp;
+      affectedTasks.push(t.id);
+    }
+  }
+  for (const m of messages) {
+    if (tainted.has(m.id)) {
+      m.quarantined = true;
+      m.taintOriginId = rootId;
+      m.quarantineReason = reason;
+      m.quarantinedBy = flaggedBy;
+      m.quarantinedAt = stamp;
+      affectedMessages.push(m.id);
+    }
+  }
+
+  return { ok: true, originId: rootId, affectedTasks, affectedMessages, reason, flaggedBy };
+}
+
+export function summarizeTeamState({
+  tasks = [],
+  messages = [],
+  permissions = [],
+  viewerName = 'coordinator',
+}: { tasks?: any[]; messages?: any[]; permissions?: any[]; viewerName?: string } = {}) {
+  const viewer = String(viewerName || 'coordinator').trim();
+  const taskList = Array.isArray(tasks) ? tasks : [];
+  const msgList = Array.isArray(messages) ? messages : [];
+  const permList = Array.isArray(permissions) ? permissions : [];
+
+  const unreadMessages = msgList.filter(
+    m => (m.to === viewer || m.to === 'broadcast') && !(Array.isArray(m.readBy) && m.readBy.includes(viewer))
+  ).length;
+
   return {
-    viewerName,
-    totalTasks: tasks.length,
-    openTasks: tasks.filter((t: any) => t?.status === 'todo' || t?.status === 'open').length,
-    inProgressTasks: tasks.filter((t: any) => t?.status === 'in_progress' || t?.status === 'claimed').length,
-    doneTasks: tasks.filter((t: any) => t?.status === 'done').length,
-    quarantinedTasks: tasks.filter((t: any) => Boolean(t?.quarantined) || t?.status === 'quarantined').length,
-    messageCount: messages.length,
-    quarantinedMessages: messages.filter((m: any) => Boolean(m?.quarantined)).length,
+    totalTasks: taskList.length,
+    todoTasks: taskList.filter(t => t.status === 'todo').length,
+    inProgressTasks: taskList.filter(t => t.status === 'in_progress' || t.status === 'claimed').length,
+    blockedTasks: taskList.filter(t => t.status === 'blocked').length,
+    doneTasks: taskList.filter(t => t.status === 'done').length,
+    quarantinedTasks: taskList.filter(t => t.quarantined || t.status === 'quarantined').length,
+    totalMessages: msgList.length,
     unreadMessages,
-    pendingPermissions: permissions.filter((p: any) => p?.status === 'pending').length,
+    pendingPermissions: permList.filter(p => p.status === 'pending').length,
   };
 }

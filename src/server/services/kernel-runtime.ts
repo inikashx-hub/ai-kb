@@ -60,18 +60,21 @@ export function buildManifestFromDomainPack(rawPack: any): PackManifest {
   const builtIn = resolvePackManifestById(id);
   const scope = getPackFunctionScope(rawPack);
   const isCode = isCodeDomainPack(rawPack);
+
   if (builtIn) {
     return normalizePackManifest({
       ...builtIn,
       name: rawPack?.name || builtIn.name,
       shortLabel: rawPack?.shortLabel || builtIn.shortLabel,
       tagline: rawPack?.tagline || builtIn.tagline,
-      slots: Array.isArray(rawPack?.workspaceSlots) && rawPack.workspaceSlots.length > 0
-        ? rawPack.workspaceSlots
-        : builtIn.slots,
+      slots:
+        Array.isArray(rawPack?.workspaceSlots) && rawPack.workspaceSlots.length > 0
+          ? rawPack.workspaceSlots
+          : builtIn.slots,
       domainPack: rawPack || builtIn.domainPack,
     });
   }
+
   return normalizePackManifest({
     id,
     name: String(rawPack?.name || id),
@@ -159,7 +162,7 @@ function summarizeKernel(workspaceId: string, kernel: Kernel): WorkspaceKernelSu
 
 export function createKernelRuntime() {
   const kernelsByWorkspace = new Map<string, Kernel>();
-  const normalizeWsId = (workspaceId = 'default') => {
+  const normalizeWsId = (workspaceId = 'default'): string => {
     const clean = String(workspaceId || 'default').trim().toLowerCase();
     return clean || 'default';
   };
@@ -193,7 +196,9 @@ export function createKernelRuntime() {
         kernel.unregisterPack(existing.id);
       }
     }
-    const activeId = String(packsState?.activePackId || packsState?.activePack?.id || '').trim().toLowerCase();
+    const activeId = String(packsState?.activePackId || packsState?.activePack?.id || '')
+      .trim()
+      .toLowerCase();
     if (activeId && kernel.getPack(activeId)) {
       kernel.setActivePack(activeId);
     }
@@ -226,7 +231,9 @@ export function createKernelRuntime() {
     meta?: Record<string, unknown>;
   }): Promise<KernelToolEvaluationResult> {
     const kernel = getKernelForWorkspace(workspaceId);
-    const targetPackId = String(packId || kernel.getActivePack()?.id || '').trim().toLowerCase();
+    const targetPackId = String(packId || kernel.getActivePack()?.id || '')
+      .trim()
+      .toLowerCase();
     const pack = targetPackId ? kernel.getPack(targetPackId) : null;
     if (!pack) {
       return {

@@ -26,6 +26,7 @@ import {
   createTeamPermissionRequest,
   createTeamTaskRecord,
   diagnoseSkillsHealth,
+  evaluateExpectedWorktreeEpoch,
   evaluateHookRunOutcome,
   evaluatePluginBundle,
   evaluateRepoPolicies,
@@ -36,6 +37,7 @@ import {
   layerRepoRuleFiles,
   lineColFromOffset,
   matchCodingGlob,
+  normalizeEditPlan,
   normalizeHookEventName,
   normalizeProvenanceIds,
   offsetFromLineCol,
@@ -727,9 +729,17 @@ export function createCodingSessionManager({
   const teamBoards = new Map(); // workspaceId -> { tasks, messages, permissions }
   const permissionPolicies = new Map(); // workspaceId -> policy
   const subscribers = new Map(); // sessionId -> Set<fn>
-  const sessionCodeGraphs = new Map(); // sessionId -> { graph, files }
+  const sessionCodeGraphs = new Map(); // sessionId -> { graph, files, epoch }
   const invalidateSessionCodeGraph = sessionId => {
     if (sessionId) sessionCodeGraphs.delete(String(sessionId));
+  };
+  const bumpWorktreeEpoch = (s, reason = 'mutation') => {
+    if (!s || typeof s !== 'object') return 0;
+    const nextEpoch = Math.max(0, Number(s.worktreeEpoch) || 0) + 1;
+    s.worktreeEpoch = nextEpoch;
+    s.lastEpochReason = String(reason || 'mutation').slice(0, 48);
+    invalidateSessionCodeGraph(s.sessionId);
+    return nextEpoch;
   };
   const worktreesRoot = path.resolve(resolvedDataDir, 'coding-worktrees');
   fs.mkdirSync(worktreesRoot, { recursive: true });
@@ -749,6 +759,8 @@ export function createCodingSessionManager({
     hookRuns: Array.isArray(s.hookRuns) ? s.hookRuns.slice(-80) : [],
     recentFailures: Array.isArray(s.recentFailures) ? s.recentFailures.slice(-20) : [],
     modifiedFiles: Array.from(s.modifiedFiles || []),
+    worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
+    editPlan: s.editPlan || null,
     lastDiagnostics: s.lastDiagnostics || null,
     pullRequestUrl: s.pullRequestUrl || '',
     pullRequestNumber: Number(s.pullRequestNumber || 0),
@@ -801,6 +813,8 @@ export function createCodingSessionManager({
             hookRuns: Array.isArray(item.hookRuns) ? item.hookRuns : [],
             recentFailures: Array.isArray(item.recentFailures) ? item.recentFailures : [],
             modifiedFiles: new Set(Array.isArray(item.modifiedFiles) ? item.modifiedFiles : []),
+            worktreeEpoch: Math.max(0, Number(item.worktreeEpoch) || 0),
+            editPlan: item.editPlan && typeof item.editPlan === 'object' ? item.editPlan : null,
             lastDiagnostics: item.lastDiagnostics || null,
             pullRequestUrl: String(item.pullRequestUrl || ''),
             pullRequestNumber: Number(item.pullRequestNumber || 0),
@@ -861,6 +875,7 @@ export function createCodingSessionManager({
     worktreeDir: s.worktreeDir,
     isGitWorktree: Boolean(s.isGitWorktree),
     status: s.status,
+    worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
     recentFailures: Array.isArray(s.recentFailures) ? s.recentFailures.slice(-10) : [],
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
@@ -1029,6 +1044,7 @@ export function createCodingSessionManager({
       hookRuns: [],
       recentFailures: [],
       modifiedFiles: new Set(),
+      worktreeEpoch: 0,
       lastDiagnostics: null,
       pullRequestUrl: '',
       pullRequestNumber: 0,
@@ -1092,6 +1108,7 @@ export function createCodingSessionManager({
       return {
         ok: true,
         sessionId: s.sessionId,
+        worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
         pattern: String(pattern || '**/*'),
         totalMatched: matched.length,
         files: matched,
@@ -1142,6 +1159,7 @@ export function createCodingSessionManager({
       return {
         ok: true,
         sessionId: s.sessionId,
+        worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
         path: cleanRel,
         size: st.size,
         totalLines: sliced.totalLines,
@@ -1165,10 +1183,13 @@ export function createCodingSessionManager({
     sessionId = '',
     path: relPath = '',
     content = '',
+    expectedEpoch = undefined,
   } = {}) => {
     const chk = requireSession(workspaceId, sessionId);
     if (!chk.ok) return chk;
     const s = chk.session;
+    const epChk = evaluateExpectedWorktreeEpoch(s.worktreeEpoch, expectedEpoch);
+    if (!epChk.ok) return epChk;
     try {
       const { relPath: cleanRel, absPath } = resolveInsideDir(s.worktreeDir, relPath);
       const policy = getWorkspacePermissionPolicy(workspaceId);
@@ -1200,7 +1221,7 @@ export function createCodingSessionManager({
       s.modifiedFiles.add(cleanRel);
       const rev = s.history.commitVersion(cleanRel, text, { source: 'code_write_file' });
       s.updatedAt = new Date().toISOString();
-      invalidateSessionCodeGraph(s.sessionId);
+      const worktreeEpoch = bumpWorktreeEpoch(s, 'code_write_file');
       persistCodingState();
       const lines = text === '' ? 0 : text.split(/\r?\n/).length;
       emitSessionEvent(s.sessionId, {
@@ -1209,6 +1230,7 @@ export function createCodingSessionManager({
         path: cleanRel,
         op: existed ? 'write' : 'create',
         lines,
+        worktreeEpoch,
       });
       return {
         ok: true,
@@ -1218,6 +1240,7 @@ export function createCodingSessionManager({
         bytes: Buffer.byteLength(text, 'utf8'),
         lines,
         revision: rev,
+        worktreeEpoch,
       };
     } catch (err) {
       return { ok: false, status: 400, error: String(err?.message || 'Failed to write file') };
@@ -1235,10 +1258,13 @@ export function createCodingSessionManager({
     allowWhitespaceFallback = true,
     syntaxGate = true,
     enforceMinimalEdit = false,
+    expectedEpoch = undefined,
   } = {}) => {
     const chk = requireSession(workspaceId, sessionId);
     if (!chk.ok) return chk;
     const s = chk.session;
+    const epChk = evaluateExpectedWorktreeEpoch(s.worktreeEpoch, expectedEpoch);
+    if (!epChk.ok) return epChk;
     try {
       const { relPath: cleanRel, absPath } = resolveInsideDir(s.worktreeDir, relPath);
       const policy = getWorkspacePermissionPolicy(workspaceId);
@@ -1386,7 +1412,7 @@ export function createCodingSessionManager({
       s.modifiedFiles.add(cleanRel);
       const rev = s.history.commitVersion(cleanRel, nextContent, { source: 'code_edit_file' });
       s.updatedAt = new Date().toISOString();
-      invalidateSessionCodeGraph(s.sessionId);
+      const worktreeEpoch = bumpWorktreeEpoch(s, 'code_edit_file');
       persistCodingState();
 
       const diffRes = runGitSync(s.worktreeDir, ['diff', '--', cleanRel]);
@@ -1402,6 +1428,7 @@ export function createCodingSessionManager({
         op: 'edit',
         replacements: count,
         matchMode,
+        worktreeEpoch,
       });
       return {
         ok: true,
@@ -1409,6 +1436,7 @@ export function createCodingSessionManager({
         path: cleanRel,
         replacements: count,
         matchMode,
+        worktreeEpoch,
         ...(patched.symbol ? { symbol: patched.symbol } : {}),
         ...(diagnostics ? { diagnostics } : {}),
         minimalEdit,
@@ -1435,10 +1463,15 @@ export function createCodingSessionManager({
     dryRun = false,
     syntaxGate = true,
     enforceMinimalEdit = false,
+    expectedEpoch = undefined,
   } = {}) => {
     const chk = requireSession(workspaceId, sessionId);
     if (!chk.ok) return chk;
     const s = chk.session;
+    if (!dryRun) {
+      const epChk = evaluateExpectedWorktreeEpoch(s.worktreeEpoch, expectedEpoch);
+      if (!epChk.ok) return epChk;
+    }
     const parsed = parseCodexOrUnifiedPatch(patch);
     if (!parsed.ok) {
       return { ok: false, status: 400, error: parsed.error || 'Invalid patch payload.' };
@@ -1661,16 +1694,17 @@ export function createCodingSessionManager({
       s.modifiedFiles.add(cf.path);
     }
     s.updatedAt = new Date().toISOString();
-    invalidateSessionCodeGraph(s.sessionId);
+    const worktreeEpoch = bumpWorktreeEpoch(s, 'code_apply_patch');
     persistCodingState();
     for (const cf of changedFiles) {
-      emitSessionEvent(s.sessionId, { type: 'file_changed', sessionId: s.sessionId, ...cf });
+      emitSessionEvent(s.sessionId, { type: 'file_changed', sessionId: s.sessionId, worktreeEpoch, ...cf });
     }
     return {
       ok: true,
       sessionId: s.sessionId,
       format: parsed.format,
       appliedFiles: changedFiles,
+      worktreeEpoch,
       transaction: {
         snapshotted: preSnap.ok,
         backend: preSnap.mode,
@@ -1775,6 +1809,7 @@ export function createCodingSessionManager({
     return {
       ok: true,
       sessionId: s.sessionId,
+      worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
       pattern: cleanPattern,
       glob: String(glob || '**/*'),
       totalMatches: matches.length,
@@ -2041,8 +2076,13 @@ export function createCodingSessionManager({
         }
         if (!rolledBack) {
           snapshotWorkspaceFiles(s, `exec:${cleanCmd}`);
-          invalidateSessionCodeGraph(s.sessionId);
+          if (tx.changed || !isReadOnlyExecCommand(cleanCmd, cleanArgs)) {
+            bumpWorktreeEpoch(s, `code_exec:${cleanCmd}`);
+          } else {
+            invalidateSessionCodeGraph(s.sessionId);
+          }
         }
+        const worktreeEpoch = Math.max(0, Number(s.worktreeEpoch) || 0);
         persistCodingState();
         const ok = exitCode === 0 && !admissionRejected;
         if (!ok) {
@@ -2064,6 +2104,7 @@ export function createCodingSessionManager({
           durationMs,
           rolledBack,
           admissionRejected,
+          worktreeEpoch,
           sandboxBackend: spawnSpec.backend,
           osIsolated: spawnSpec.osIsolated,
         });
@@ -2075,6 +2116,7 @@ export function createCodingSessionManager({
           durationMs,
           rolledBack,
           admissionRejected,
+          worktreeEpoch,
           ...(admission ? { admission } : {}),
           transaction: tx,
           sandboxBackend: spawnSpec.backend,
@@ -2201,10 +2243,13 @@ export function createCodingSessionManager({
     sessionId = '',
     path: relPath = '',
     version = 'base',
+    expectedEpoch = undefined,
   } = {}) => {
     const chk = requireSession(workspaceId, sessionId);
     if (!chk.ok) return chk;
     const s = chk.session;
+    const epChk = evaluateExpectedWorktreeEpoch(s.worktreeEpoch, expectedEpoch);
+    if (!epChk.ok) return epChk;
     try {
       const { relPath: cleanRel, absPath } = resolveInsideDir(s.worktreeDir, relPath);
       let resolvedVersion = version;
@@ -2223,15 +2268,16 @@ export function createCodingSessionManager({
         reason: `Rolled back to version ${resolvedVersion}`,
       });
       s.updatedAt = new Date().toISOString();
-      invalidateSessionCodeGraph(s.sessionId);
+      const worktreeEpoch = bumpWorktreeEpoch(s, 'code_rollback');
       persistCodingState();
       emitSessionEvent(s.sessionId, {
         type: 'file_changed',
         sessionId: s.sessionId,
         path: cleanRel,
         op: 'rollback',
+        worktreeEpoch,
       });
-      return { ok: true, sessionId: s.sessionId, path: cleanRel, restoredVersion: resolvedVersion, revision: rev };
+      return { ok: true, sessionId: s.sessionId, path: cleanRel, restoredVersion: resolvedVersion, revision: rev, worktreeEpoch };
     } catch (err) {
       return { ok: false, status: 400, error: String(err?.message || 'Rollback failed') };
     }
@@ -2766,10 +2812,13 @@ export function createCodingSessionManager({
     workspaceId = 'default',
     sessionId = '',
     checkpointId = '',
+    expectedEpoch = undefined,
   } = {}) => {
     const chk = requireSession(workspaceId, sessionId);
     if (!chk.ok) return chk;
     const s = chk.session;
+    const epChk = evaluateExpectedWorktreeEpoch(s.worktreeEpoch, expectedEpoch);
+    if (!epChk.ok) return epChk;
     const cleanCpId = String(checkpointId || '').trim();
     const cps = Array.isArray(s.checkpoints) ? s.checkpoints : [];
     const target = cps.find(c => c.checkpointId === cleanCpId);
@@ -2805,7 +2854,7 @@ export function createCodingSessionManager({
 
     snapshotWorkspaceFiles(s, 'post_rewind');
     s.updatedAt = new Date().toISOString();
-    invalidateSessionCodeGraph(s.sessionId);
+    const worktreeEpoch = bumpWorktreeEpoch(s, 'checkpoint_rewind');
     persistCodingState();
     emitSessionEvent(s.sessionId, {
       type: 'session_rewound',
@@ -2813,10 +2862,12 @@ export function createCodingSessionManager({
       checkpointId: target.checkpointId,
       restoredCommit: target.gitCommit,
       changedFiles,
+      worktreeEpoch,
     });
     return {
       ok: true,
       sessionId: s.sessionId,
+      worktreeEpoch,
       checkpoint: target,
       restoredCommit: target.gitCommit,
       changedFiles,
@@ -3500,6 +3551,7 @@ export function createCodingSessionManager({
     column = 1,
     newName = '',
     dryRun = true,
+    expectedEpoch = undefined,
   } = {}) => {
     const cleanNew = String(newName || '').trim();
     if (!/^[A-Za-z_$][A-Za-z0-9_$]{0,79}$/.test(cleanNew)) {
@@ -3509,6 +3561,10 @@ export function createCodingSessionManager({
     if (!rootRes.ok) return rootRes;
     if (!dryRun && !rootRes.session) {
       return { ok: false, status: 400, error: 'Applying cross-file rename requires an active coding worktree session.' };
+    }
+    if (!dryRun && rootRes.session) {
+      const epChk = evaluateExpectedWorktreeEpoch(rootRes.session.worktreeEpoch, expectedEpoch);
+      if (!epChk.ok) return epChk;
     }
     try {
       return await runTsLspSession(rootRes.rootDir, relPath, async ({ realRoot, tgt, request, confinedAbsFromUri, relByAbs, contentByAbs, getPreviewLine }) => {
@@ -3603,13 +3659,15 @@ export function createCodingSessionManager({
           modifiedFiles.push(rel);
         }
         snapshotWorkspaceFiles(rootRes.session, 'post_rename');
-        invalidateSessionCodeGraph(rootRes.session.sessionId);
+        const worktreeEpoch = bumpWorktreeEpoch(rootRes.session, 'code_lsp_rename');
+        persistCodingState();
         emitSessionEvent(rootRes.session.sessionId, {
           type: 'lsp_rename',
           sessionId: rootRes.session.sessionId,
           oldName: oldName || 'symbol',
           newName: cleanNew,
           modifiedFiles,
+          worktreeEpoch,
         });
         return {
           ok: true,
@@ -3619,6 +3677,7 @@ export function createCodingSessionManager({
           newName: cleanNew,
           fileCount: modifiedFiles.length,
           modifiedFiles,
+          worktreeEpoch,
           preview,
         };
       });
@@ -5066,6 +5125,7 @@ export function createCodingSessionManager({
         title: s.title || s.sessionId,
         branch: s.branch || 'main',
         modifiedCount: modifiedFiles,
+        worktreeEpoch: Math.max(0, Number(full?.worktreeEpoch ?? s.worktreeEpoch) || 0),
         errorCount: errCount,
         warningCount: warnCount,
       };
@@ -5098,8 +5158,10 @@ export function createCodingSessionManager({
     if (!cleanQuery) {
       return { ok: true, sessionId: s.sessionId, query: '', topK: Number(topK) || 5, results: [], promptContext: '' };
     }
+    const currentEpoch = Math.max(0, Number(s.worktreeEpoch) || 0);
     let cached = sessionCodeGraphs.get(s.sessionId);
-    if (!cached) {
+    if (!cached || cached.epoch !== currentEpoch) {
+      const buildEpoch = currentEpoch;
       const paths = walkTrackableFiles(s.worktreeDir, s.worktreeDir, [], 0, {
         maxFiles: Math.max(10, Math.min(400, Number(maxFiles) || 250)),
         maxDepth: 8,
@@ -5113,18 +5175,75 @@ export function createCodingSessionManager({
           filesMap.set(rel, raw);
         } catch {}
       }
-      cached = { graph: buildCodeGraph(filesMap), files: filesMap };
-      sessionCodeGraphs.set(s.sessionId, cached);
+      cached = { graph: buildCodeGraph(filesMap), files: filesMap, epoch: buildEpoch };
+      if ((Math.max(0, Number(s.worktreeEpoch) || 0)) === buildEpoch) {
+        sessionCodeGraphs.set(s.sessionId, cached);
+      }
     }
     const localized = localizeRelevantFiles(cached.graph, cleanQuery, {
       files: cached.files,
-      topK: Math.max(1, Math.min(10, Number(topK) || 5)),
+      topK: Math.max(1, Math.min(20, Number(topK) || 6)),
     });
     return {
       ok: true,
       sessionId: s.sessionId,
+      worktreeEpoch: currentEpoch,
       graphStats: cached.graph.stats,
       ...localized,
+    };
+  };
+
+  const declareEditPlan = ({
+    workspaceId = 'default',
+    sessionId = '',
+    summary = '',
+    targetFiles = [],
+    invariants = [],
+    verificationCommands = [],
+    risks = [],
+    expectedEpoch = undefined,
+  } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    const epChk = evaluateExpectedWorktreeEpoch(s.worktreeEpoch, expectedEpoch);
+    if (!epChk.ok) return epChk;
+    const norm = normalizeEditPlan(
+      { summary, targetFiles, invariants, verificationCommands, risks },
+      { worktreeEpoch: epChk.currentEpoch }
+    );
+    if (!norm.ok) return norm;
+    s.editPlan = norm.plan;
+    s.updatedAt = new Date().toISOString();
+    persistCodingState();
+    emitSessionEvent(s.sessionId, {
+      type: 'plan_declared',
+      sessionId: s.sessionId,
+      worktreeEpoch: epChk.currentEpoch,
+      summary: norm.plan.summary,
+      targetFileCount: norm.plan.targetFiles.length,
+      timestamp: s.updatedAt,
+    });
+    return {
+      ok: true,
+      sessionId: s.sessionId,
+      worktreeEpoch: epChk.currentEpoch,
+      plan: norm.plan,
+    };
+  };
+
+  const getEditPlan = ({ workspaceId = 'default', sessionId = '' } = {}) => {
+    const chk = requireSession(workspaceId, sessionId);
+    if (!chk.ok) return chk;
+    const s = chk.session;
+    const currentEpoch = Math.max(0, Number(s.worktreeEpoch) || 0);
+    const plan = s.editPlan || null;
+    return {
+      ok: true,
+      sessionId: s.sessionId,
+      worktreeEpoch: currentEpoch,
+      plan,
+      isStale: Boolean(plan && Math.max(0, Number(plan.worktreeEpoch) || 0) !== currentEpoch),
     };
   };
 
@@ -5137,6 +5256,15 @@ export function createCodingSessionManager({
   return {
     listSessions,
     getSessionSummary,
+    getWorktreeEpoch: (workspaceId = 'default', sessionId = '') => {
+      const chk = requireSession(workspaceId, sessionId);
+      if (!chk.ok) return chk;
+      return {
+        ok: true,
+        sessionId: chk.session.sessionId,
+        worktreeEpoch: Math.max(0, Number(chk.session.worktreeEpoch) || 0),
+      };
+    },
     startSession,
     listFiles,
     readFile,
@@ -5145,6 +5273,8 @@ export function createCodingSessionManager({
     applyPatch,
     grepFiles,
     localizeSessionFiles,
+    declareEditPlan,
+    getEditPlan,
     prepareCodingToolHistory,
     compactCodingToolHistory,
     execInSession,
@@ -5227,11 +5357,12 @@ export function createCodingSessionManager({
       } else if (res?.ok && res.path) {
         if (!s.modifiedFiles) s.modifiedFiles = new Set();
         s.modifiedFiles.add(res.path);
-        invalidateSessionCodeGraph(s.sessionId);
+        bumpWorktreeEpoch(s, 'admitted_mutation');
         persistCodingState();
       }
       return {
         ...res,
+        worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
         transaction: {
           snapshotted: preSnap.ok,
           backend: preSnap.mode,

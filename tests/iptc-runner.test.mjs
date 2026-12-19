@@ -177,3 +177,114 @@ test('I-PTC blocks nested write/HITL tools, isolates filesystem & env via node -
   assert.equal(timeoutTest.plannerResult.ok, false);
   assert.match(timeoutTest.plannerResult.error, /timed out/i);
 });
+
+test('I-PTC code.* harness binds read-only code_* tools, auto-applies defaultCodingSessionId, batches reads & symbol traces, and blocks mutating/plan calls', async () => {
+  const { PTC_BUILTIN_READ_TOOLS, PTC_CODE_TOOL_BINDINGS, PTC_FORBIDDEN_NESTED_TOOLS } = await import('../web/lib/iptc-core.mjs');
+
+  assert.equal(PTC_CODE_TOOL_BINDINGS.length, 12);
+  for (const name of [
+    'code_localize',
+    'code_glob',
+    'code_grep',
+    'code_read_file',
+    'code_diagnostics',
+    'code_diff',
+    'code_lsp_hover',
+    'code_lsp_definition',
+    'code_lsp_references',
+    'code_lsp_symbols',
+  ]) {
+    assert.equal(PTC_BUILTIN_READ_TOOLS.has(name), true, `${name} should be in PTC_BUILTIN_READ_TOOLS`);
+  }
+  for (const name of ['code_plan', 'code_write_file', 'code_edit_file', 'code_apply_patch', 'code_exec', 'code_git_pr']) {
+    assert.equal(PTC_FORBIDDEN_NESTED_TOOLS.has(name), true, `${name} should be forbidden in ptc_exec`);
+  }
+
+  const seenCalls = [];
+  const out = await executeIptcProgram({
+    defaultCodingSessionId: 'sess_abc',
+    maxCalls: 20,
+    code: `
+      const loc = await code.localize('computeTotal', { topK: 4 });
+      const files = await code.glob('src/**/*.ts');
+      const hits = await code.grep('computeTotal', { includeSnippets: true });
+      const single = await code.readFile('src/math.ts', { startLine: 1, endLine: 20 });
+      const batch = await code.readFiles(['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts', 'f.ts', 'g.ts'], { sessionId: 'sess_override' });
+      const diag = await code.diagnostics('src/math.ts');
+      const diff = await code.diff();
+      const syms = await code.lspSymbols('src/math.ts');
+      const trace = await code.traceSymbol('src/math.ts', 1, 17);
+      const blockedPlan = await callTool('code_plan', { sessionId: 'sess_abc', summary: 'nope', targetFiles: ['src/math.ts'] });
+      const blockedEdit = await callTool('code_edit_file', { sessionId: 'sess_abc', path: 'src/math.ts', newText: 'x' });
+      return {
+        defaultSid: code.sessionId,
+        locOk: loc.ok,
+        filesCount: files.files.length,
+        hitsCount: hits.totalMatches,
+        singlePath: single.path,
+        batchCount: batch.length,
+        diagOk: diag.ok,
+        diffOk: diff.ok,
+        symsCount: syms.symbols.length,
+        traceOk: trace.ok,
+        hasTraceParts: Boolean(trace.hover && trace.definition && trace.references),
+        blockedPlan: Boolean(blockedPlan.policyBlocked),
+        blockedEdit: Boolean(blockedEdit.policyBlocked && blockedEdit.requiresApproval),
+      };
+    `,
+    invokeNestedTool: async ({ toolName, args }) => {
+      seenCalls.push({ toolName, args });
+      if (toolName === 'code_localize') return { ok: true, result: { ok: true, results: [{ path: 'src/math.ts' }] } };
+      if (toolName === 'code_glob') return { ok: true, result: { ok: true, files: [{ path: 'src/math.ts' }, { path: 'src/main.ts' }] } };
+      if (toolName === 'code_grep') return { ok: true, result: { ok: true, totalMatches: 2 } };
+      if (toolName === 'code_read_file') return { ok: true, result: { ok: true, path: args.path, sessionId: args.sessionId } };
+      if (toolName === 'code_diagnostics') return { ok: true, result: { ok: true, issues: [] } };
+      if (toolName === 'code_diff') return { ok: true, result: { ok: true, files: [] } };
+      if (toolName === 'code_lsp_symbols') return { ok: true, result: { ok: true, symbols: [{ name: 'computeTotal' }] } };
+      if (toolName === 'code_lsp_hover') return { ok: true, result: { ok: true, hover: 'function computeTotal' } };
+      if (toolName === 'code_lsp_definition') return { ok: true, result: { ok: true, locations: [{ path: 'src/math.ts', line: 1 }] } };
+      if (toolName === 'code_lsp_references') return { ok: true, result: { ok: true, locations: [{ path: 'src/main.ts', line: 2 }] } };
+      return { ok: false, error: `unexpected tool ${toolName}` };
+    },
+  });
+
+  assert.equal(out.plannerResult.ok, true, out.plannerResult.error || '');
+  assert.deepEqual(out.plannerResult.result, {
+    defaultSid: 'sess_abc',
+    locOk: true,
+    filesCount: 2,
+    hitsCount: 2,
+    singlePath: 'src/math.ts',
+    batchCount: 7,
+    diagOk: true,
+    diffOk: true,
+    symsCount: 1,
+    traceOk: true,
+    hasTraceParts: true,
+    blockedPlan: true,
+    blockedEdit: true,
+  });
+  const readBatchCalls = seenCalls.filter(c => c.toolName === 'code_read_file' && c.args.path !== 'src/math.ts');
+  assert.equal(readBatchCalls.length, 7);
+  assert.ok(readBatchCalls.every(c => c.args.sessionId === 'sess_override'));
+  assert.equal(seenCalls.find(c => c.toolName === 'code_localize')?.args.sessionId, 'sess_abc');
+  assert.equal(seenCalls.find(c => c.toolName === 'code_plan'), undefined);
+  assert.equal(seenCalls.find(c => c.toolName === 'code_edit_file'), undefined);
+
+  // Missing sessionId fails fast without consuming any upstream call budget
+  let missingCalls = 0;
+  const noSid = await executeIptcProgram({
+    code: `
+      const r = await code.readFile('src/math.ts');
+      return { ok: r.ok, err: r.error };
+    `,
+    invokeNestedTool: async () => {
+      missingCalls += 1;
+      return { ok: true, result: { ok: true } };
+    },
+  });
+  assert.equal(noSid.plannerResult.ok, true);
+  assert.equal(noSid.plannerResult.result.ok, false);
+  assert.match(noSid.plannerResult.result.err, /requires a sessionId/i);
+  assert.equal(missingCalls, 0);
+});

@@ -16,6 +16,34 @@ export interface WorkspaceSlotDef {
     keywords: string[];
     gmailAlertKeywords: string[];
 }
+export type AutonomousPermissionMode = 'auto' | 'accept_edits' | 'manual' | 'plan';
+export interface AutonomousVerificationRequirements {
+    requireSyntaxCheck: boolean;
+    requireTypecheck: boolean;
+    requireTests: boolean;
+    requireDiagnostics: boolean;
+    requireSecurityAudit: boolean;
+    requireCleanDiffReview: boolean;
+    minPassingChecks: number;
+}
+export interface AutonomousStarterWorkflow {
+    id: string;
+    label: string;
+    description: string;
+    prompt: string;
+    maxRounds: number;
+    requireVerification: boolean;
+}
+export interface AutonomousCodingProfile {
+    enabledByDefault: boolean;
+    permissionMode: AutonomousPermissionMode;
+    maxRounds: number;
+    verificationRequirements: AutonomousVerificationRequirements;
+    defaultToolAllowlist: string[];
+    starterWorkflows: AutonomousStarterWorkflow[];
+}
+export declare const DEFAULT_CODE_AUTONOMOUS_TOOL_ALLOWLIST: string[];
+export declare const DEFAULT_AUTONOMOUS_CODING_PROFILE: AutonomousCodingProfile;
 export interface DomainPack {
     id: string;
     name: string;
@@ -48,6 +76,7 @@ export interface DomainPack {
         launchersTitle: string;
         briefTitle: string;
     };
+    autonomousProfile?: AutonomousCodingProfile;
     updatedAt: string;
 }
 export declare const DEFAULT_SBI_PO_SLOTS: WorkspaceSlotDef[];
@@ -58,6 +87,8 @@ export declare function normalizeMilestone(raw?: any, index?: number): {
     targetDateIso: string;
 };
 export declare function computeMilestoneDays(targetDateIso?: string, nowMs?: number): number;
+export declare function normalizeAutonomousCodingProfile(raw?: any): AutonomousCodingProfile;
+export declare function resolveAutonomousCodingProfile(pack?: any, overrides?: Partial<AutonomousCodingProfile> | null): AutonomousCodingProfile | null;
 export declare function normalizeDomainPack(raw?: any, { preserveBuiltInFlag }?: {
     preserveBuiltInFlag?: boolean;
 }): DomainPack;

@@ -7,166 +7,17 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <header class="cw-header">
-      <div class="cw-brand">
-        <a href="../" class="cw-back">← Workspace</a>
-        <h1>Code Workbench</h1>
-      </div>
-      <div class="cw-actions">
-        <button id="cwRefreshBtn" type="button">Refresh Sessions</button>
-      </div>
+    <header>
+      <h1>Code Workbench</h1>
+      <span id="status">Loading…</span>
     </header>
-    <main class="cw-main">
-      <aside class="cw-sidebar">
-        <section class="cw-side-section" aria-label="Coding sessions">
-          <h2>Sessions</h2>
-          <ul id="cwSessionList" class="cw-list"></ul>
-        </section>
-        <section class="cw-side-section" aria-label="Workbench files">
-          <h2>Files</h2>
-          <ul id="cwFileList" class="cw-list"></ul>
-        </section>
-      </aside>
-      <section class="cw-panel">
-        <div class="cw-panel-head">
-          <h2 id="cwSessionTitle">Tool Interface</h2>
-          <span id="cwMaxSteps" class="cw-meta">Step budget: 12</span>
-        </div>
-
-        <form id="cwToolForm" class="cw-form" aria-label="Agent tool runner">
-          <div class="cw-row">
-            <div class="cw-field">
-              <label for="cwToolSelect">Tool</label>
-              <select id="cwToolSelect" name="tool">
-                <option value="read_file">read_file (windowed)</option>
-                <option value="search_files">search_files (paths first)</option>
-                <option value="edit_file">edit_file (syntax gated)</option>
-                <option value="write_file">write_file (syntax gated)</option>
-                <option value="run_command">run_command (run/test/check/diff)</option>
-                <option value="inspect_preview">inspect_preview (live DOM + a11y)</option>
-                <option value="list_files">list_files</option>
-              </select>
-            </div>
-            <div class="cw-field cw-grow" data-tools="read_file write_file edit_file inspect_preview">
-              <label for="cwPathInput">File Path</label>
-              <input id="cwPathInput" type="text" value="src/app.js" placeholder="src/app.js" />
-            </div>
-          </div>
-
-          <div class="cw-row" data-tools="read_file">
-            <div class="cw-field">
-              <label for="cwStartLine">Start Line</label>
-              <input id="cwStartLine" type="number" min="1" placeholder="1" />
-            </div>
-            <div class="cw-field">
-              <label for="cwEndLine">End Line</label>
-              <input id="cwEndLine" type="number" min="1" placeholder="120 (default page)" />
-            </div>
-          </div>
-
-          <div class="cw-row" data-tools="search_files">
-            <div class="cw-field cw-grow">
-              <label for="cwPatternInput">Search Pattern</label>
-              <input id="cwPatternInput" type="text" value="route" placeholder="regex or text" />
-            </div>
-            <label class="cw-checkbox" for="cwSnippetsToggle">
-              <input id="cwSnippetsToggle" type="checkbox" />
-              Expand snippets
-            </label>
-          </div>
-
-          <div class="cw-stack" data-tools="edit_file">
-            <div class="cw-field">
-              <label for="cwSymbolInput">Symbol Target (optional, e.g. replace function routeRequest)</label>
-              <input id="cwSymbolInput" type="text" placeholder="replace function routeRequest" />
-            </div>
-            <div class="cw-field">
-              <label for="cwOldText">Old Text (leave blank when using Symbol Target)</label>
-              <textarea id="cwOldText" rows="3" placeholder="Exact or whitespace-shifted text to replace"></textarea>
-            </div>
-            <div class="cw-field">
-              <label for="cwNewText">New Text</label>
-              <textarea id="cwNewText" rows="3" placeholder="Replacement text (checked before saving)"></textarea>
-            </div>
-            <p id="cwEditHint" class="cw-meta"></p>
-          </div>
-
-          <div class="cw-stack" data-tools="write_file">
-            <div class="cw-field">
-              <label for="cwContentText">File Content</label>
-              <textarea id="cwContentText" rows="6" placeholder="Proposed file content (checked before saving)"></textarea>
-            </div>
-          </div>
-
-          <div class="cw-row" data-tools="run_command">
-            <div class="cw-field cw-grow">
-              <label for="cwCommandInput">Command (run, test, check, diff)</label>
-              <input id="cwCommandInput" type="text" value="check" placeholder="check | diff | test | run" />
-            </div>
-          </div>
-
-          <div class="cw-form-footer">
-            <code id="cwCallLabel" class="cw-call-label">read_file(src/app.js, 1-120)</code>
-            <button id="cwRunToolBtn" type="submit" class="cw-primary-btn">Run Tool</button>
-          </div>
-        </form>
-
-        <div class="cw-status-bar">
-          <p id="cwStatus" class="cw-status">Ready.</p>
-          <span id="cwGateState" class="cw-gate" hidden></span>
-        </div>
-        <pre id="cwOutput" class="cw-output" aria-live="polite"></pre>
-
-        <div class="cw-bottom-grid">
-          <section class="cw-context-panel" aria-label="Observation masking and type-aware compaction">
-            <div class="cw-context-head">
-              <div class="cw-context-title">
-                <h2>Context Window</h2>
-                <span id="cwMaskStats" class="cw-meta">0 turn(s) · 0 masked · 0% saved</span>
-                <span id="cwBucketStats" class="cw-meta">0 rule · 0 state · 0 log · 0 span</span>
-              </div>
-              <div class="cw-context-controls">
-                <label class="cw-inline-check" for="cwMaskToggle">
-                  <input id="cwMaskToggle" type="checkbox" checked />
-                  Mask old outputs
-                </label>
-                <label class="cw-inline-num" for="cwMaskWindow">
-                  Keep K
-                  <input id="cwMaskWindow" type="number" min="0" max="12" value="3" />
-                </label>
-                <button id="cwCompactBtn" type="button" class="cw-secondary-btn" aria-label="Run type-aware compact">Compact</button>
-                <button id="cwClearHistoryBtn" type="button" class="cw-secondary-btn" aria-label="Clear agent history">Clear History</button>
-              </div>
-            </div>
-            <form id="cwContextCmdForm" class="cw-cmd-row" aria-label="Context command input">
-              <input id="cwContextCmdInput" type="text" placeholder="/fix routeRequest health   |   /rule ...   |   /compact" aria-label="Run /fix, add /rule, or run /compact" />
-              <select id="cwPermissionMode" aria-label="Permission mode">
-                <option value="standard" selected>standard</option>
-                <option value="review">review</option>
-                <option value="auto">auto (gated)</option>
-              </select>
-              <button id="cwContextCmdBtn" type="submit" class="cw-secondary-btn">Apply</button>
-            </form>
-            <pre id="cwContextPreview" class="cw-context-preview" data-testid="context-preview" aria-live="polite"></pre>
-          </section>
-
-          <section class="cw-preview-panel" aria-label="Sandboxed live preview and accessibility probe">
-            <div class="cw-preview-head">
-              <div class="cw-context-title">
-                <h2>Live Preview</h2>
-                <span id="cwPreviewMeta" class="cw-meta">Idle · probe on demand</span>
-              </div>
-              <button id="cwProbePreviewBtn" type="button" class="cw-secondary-btn" data-testid="probe-preview-btn">Probe Preview</button>
-            </div>
-            <iframe
-              id="cwPreviewFrame"
-              class="cw-preview-frame"
-              sandbox="allow-scripts"
-              title="Sandboxed live preview"
-            ></iframe>
-          </section>
-        </div>
-      </section>
+    <main>
+      <div class="controls">
+        <input id="localizeQuery" type="text" placeholder="Search symbols or describe a task to localize…" />
+        <button id="btnLocalize" type="button">Localize</button>
+        <button id="btnCheck" type="button">Run Syntax Check</button>
+      </div>
+      <pre id="output">Ready.</pre>
     </main>
     <script type="module" src="./app.mjs"></script>
   </body>

@@ -8,9 +8,12 @@ import {
   MIN_PACK_SLOTS,
   MAX_PACK_SLOTS,
   BUILTIN_DOMAIN_PACKS,
+  DEFAULT_CODE_AUTONOMOUS_TOOL_ALLOWLIST,
   isBuiltInDomainPackId,
   getBuiltInDomainPack,
+  normalizeAutonomousCodingProfile,
   normalizeDomainPack,
+  resolveAutonomousCodingProfile,
   validateDomainPackCandidate,
   mergeDomainPacksRegistry,
   duplicateDomainPack,
@@ -94,6 +97,8 @@ test("builtin domain packs preserve SBI PO 2027 default and ship General Researc
   );
   assert.equal(sbi.capabilities.rapidCalcEnabled, true);
   assert.equal(sbi.milestones.length, 2);
+  assert.equal(sbi.autonomousProfile, undefined);
+  assert.equal(resolveAutonomousCodingProfile(sbi), null);
 
   const research = getBuiltInDomainPack("general-research");
   assert.equal(research.id, "general-research");
@@ -101,6 +106,7 @@ test("builtin domain packs preserve SBI PO 2027 default and ship General Researc
   assert.deepEqual(research.workspaceSlots.map(s => s.id), ["primary", "reading"]);
   assert.equal(research.capabilities.rapidCalcEnabled, false);
   assert.equal(research.milestones.length, 0);
+  assert.equal(research.autonomousProfile, undefined);
 
   const swe = getBuiltInDomainPack("software-engineering");
   assert.equal(swe.id, "software-engineering");
@@ -110,6 +116,30 @@ test("builtin domain packs preserve SBI PO 2027 default and ship General Researc
   assert.deepEqual(swe.workspaceSlots.map(s => s.id), ["architecture", "code", "ops"]);
   assert.equal(swe.capabilities.rapidCalcEnabled, false);
   assert.equal(swe.milestones.length, 0);
+  assert.ok(swe.autonomousProfile);
+  assert.equal(swe.autonomousProfile.permissionMode, "auto");
+  assert.equal(swe.autonomousProfile.maxRounds, 24);
+  assert.equal(swe.autonomousProfile.verificationRequirements.requireTests, true);
+  assert.equal(swe.autonomousProfile.verificationRequirements.requireTypecheck, true);
+  assert.deepEqual(swe.autonomousProfile.defaultToolAllowlist, DEFAULT_CODE_AUTONOMOUS_TOOL_ALLOWLIST);
+  assert.equal(swe.autonomousProfile.defaultToolAllowlist.includes("code_git_pr"), false);
+  assert.ok(swe.autonomousProfile.starterWorkflows.length >= 3);
+
+  const customAuto = normalizeAutonomousCodingProfile({
+    permissionMode: "invalid_mode",
+    maxRounds: 999,
+    defaultToolAllowlist: ["code_read_file", "code_read_file", "bad tool name!"],
+    verificationRequirements: { minPassingChecks: 99, requireSecurityAudit: true },
+  });
+  assert.equal(customAuto.permissionMode, "auto");
+  assert.equal(customAuto.maxRounds, 64);
+  assert.deepEqual(customAuto.defaultToolAllowlist, ["code_read_file"]);
+  assert.equal(customAuto.verificationRequirements.minPassingChecks, 6);
+  assert.equal(customAuto.verificationRequirements.requireSecurityAudit, true);
+
+  const resolvedSwe = resolveAutonomousCodingProfile(swe, { maxRounds: 16 });
+  assert.equal(resolvedSwe.maxRounds, 16);
+  assert.equal(resolvedSwe.permissionMode, "auto");
 
   assert.equal(isBuiltInDomainPackId("software-engineering"), true);
   assert.equal(isBuiltInDomainPackId("custom-pack"), false);
@@ -182,6 +212,8 @@ test("JSON and Markdown domain pack export/import round-trips cleanly and reject
   assert.equal(parsedJson.pack.id, "software-engineering");
   assert.equal(parsedJson.pack.workspaceSlots.length, 3);
   assert.equal(parsedJson.pack.workflows.routineTemplates.length, swe.workflows.routineTemplates.length);
+  assert.equal(parsedJson.pack.autonomousProfile.permissionMode, "auto");
+  assert.equal(parsedJson.pack.autonomousProfile.starterWorkflows.length, swe.autonomousProfile.starterWorkflows.length);
 
   const mdText = serializeDomainPackToMarkdown(swe);
   assert.match(mdText, /^---\nschema: aikb-domain-pack\/v1/);
@@ -195,6 +227,8 @@ test("JSON and Markdown domain pack export/import round-trips cleanly and reject
   );
   assert.equal(parsedMd.pack.capabilities.rapidCalcEnabled, false);
   assert.ok(parsedMd.pack.persona.coordinatorPrompt.includes("Principal Software Engineer"));
+  assert.equal(parsedMd.pack.autonomousProfile.permissionMode, "auto");
+  assert.equal(parsedMd.pack.autonomousProfile.maxRounds, swe.autonomousProfile.maxRounds);
 
   const autoImportMd = parseDomainPackImport(mdText);
   assert.equal(autoImportMd.ok, true);

@@ -1,369 +1,355 @@
-import { normalizeWorkspacePath } from './workspace-core.mjs';
-
-export const DEFAULT_PPR_ITERATIONS = 10;
-export const DEFAULT_PPR_DAMPING = 0.65;
-export const DEFAULT_LOCALIZE_TOP_K = 5;
+/**
+ * code/repo-graph.mjs
+ *
+ * Lightweight deterministic repository symbol & dependency graph with
+ * CuraLoc-style planned fault localization and budgeted RepoMap context.
+ */
 
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'when', 'where',
-  'what', 'how', 'fix', 'bug', 'add', 'update', 'change', 'make', 'file', 'files',
-  'code', 'in', 'on', 'of', 'to', 'a', 'an', 'is', 'are', 'be', 'it', 'by', 'or',
+  'what', 'which', 'how', 'fix', 'bug', 'add', 'update', 'change', 'make', 'use',
+  'file', 'code', 'function', 'class', 'const', 'let', 'var', 'return', 'error',
+  'issue', 'check', 'run', 'test', 'tests', 'please', 'need', 'should', 'could',
 ]);
 
-function normalizeFilesMap(filesInput) {
-  if (filesInput instanceof Map) return filesInput;
-  const map = new Map();
-  if (filesInput && typeof filesInput === 'object') {
-    for (const [k, v] of Object.entries(filesInput)) {
-      const rel = normalizeWorkspacePath(k);
-      if (rel) map.set(rel, String(v ?? ''));
-    }
-  }
-  return map;
+const CODE_EXT_RE = /\.(?:js|mjs|cjs|ts|tsx|jsx|mts|cts|py|go|rs)$/i;
+
+function normalizePath(p = '') {
+  return String(p || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
 }
 
-function tokenize(text = '') {
-  const raw = String(text || '');
-  const exact = raw
-    .toLowerCase()
-    .split(/[^a-z0-9_]+/)
-    .filter(tok => tok.length >= 2 && !STOP_WORDS.has(tok));
-  const split = raw
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .toLowerCase()
-    .split(/[^a-z0-9_]+/)
-    .filter(tok => tok.length >= 2 && !STOP_WORDS.has(tok));
-  return [...exact, ...split];
+function dirnamePosix(p = '') {
+  const clean = normalizePath(p);
+  const idx = clean.lastIndexOf('/');
+  return idx === -1 ? '' : clean.slice(0, idx);
 }
 
-function dirnamePosix(relPath = '') {
-  const idx = relPath.lastIndexOf('/');
-  return idx >= 0 ? relPath.slice(0, idx) : '';
-}
-
-function joinPosix(baseDir = '', relative = '') {
-  const raw = `${baseDir ? `${baseDir}/` : ''}${relative}`;
-  const parts = raw.split('/');
+function joinPosix(dir = '', rel = '') {
+  const stack = (dir ? dir.split('/') : []).concat(String(rel || '').split('/'));
   const out = [];
-  for (const part of parts) {
-    if (!part || part === '.') continue;
-    if (part === '..') out.pop();
-    else out.push(part);
+  for (const seg of stack) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') out.pop();
+    else out.push(seg);
   }
   return out.join('/');
 }
 
-/**
- * Resolves a relative import specifier to a known workspace path when present.
- */
-export function resolveImportPath(fromPath, rawSpecifier, knownPaths) {
-  const spec = String(rawSpecifier || '').trim();
-  if (!spec || (!spec.startsWith('./') && !spec.startsWith('../'))) return null;
-  const base = joinPosix(dirnamePosix(normalizeWorkspacePath(fromPath)), spec);
-  const candidates = [
-    base,
-    `${base}.js`,
-    `${base}.mjs`,
-    `${base}.cjs`,
-    `${base}.ts`,
-    `${base}.tsx`,
-    `${base}.jsx`,
-    `${base}/index.js`,
-    `${base}/index.mjs`,
-    `${base}/index.ts`,
-    `${base}/index.tsx`,
-  ];
+function resolveImportTarget(fromPath, spec, knownPaths) {
+  if (!spec || (!spec.startsWith('.') && !spec.startsWith('/'))) return null;
+  const base = spec.startsWith('/') ? normalizePath(spec) : joinPosix(dirnamePosix(fromPath), spec);
+  const candidates = [base];
+
+  // Handle TypeScript ESM .js -> .ts mapping and extensionless imports
+  if (/\.js$/i.test(base)) {
+    const stem = base.slice(0, -3);
+    candidates.push(`${stem}.ts`, `${stem}.tsx`, `${stem}.mjs`, `${stem}.cjs`, `${stem}.jsx`);
+  }
+  for (const ext of ['.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx', '.py', '.go', '.rs']) {
+    candidates.push(`${base}${ext}`);
+  }
+  for (const idx of ['index.ts', 'index.tsx', 'index.js', 'index.mjs']) {
+    candidates.push(joinPosix(base, idx));
+  }
   for (const c of candidates) {
     if (knownPaths.has(c)) return c;
   }
   return null;
 }
 
-/**
- * Regex-extracts import/export edges and top-level function/class/const definitions.
- */
-export function extractFileGraphInfo(content = '', filePath = '') {
-  const rel = normalizeWorkspacePath(filePath);
-  const src = String(content ?? '').replace(/\r\n/g, '\n');
-  const imports = new Set();
-  const exports = new Set();
-  const symbols = new Set();
+function extractSymbolsAndImports(filePath, content = '') {
+  const text = String(content || '');
+  const lines = text.split(/\r?\n/);
+  const symbols = [];
+  const rawImports = [];
+  const isPy = /\.py$/i.test(filePath);
+  const seenSyms = new Set();
 
-  const importPatterns = [
-    /\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g,
-    /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
-    /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
-  ];
-  for (const rx of importPatterns) {
-    let m;
-    while ((m = rx.exec(src)) !== null) {
-      if (m[1]) imports.add(m[1].trim());
-    }
-  }
-
-  const declRe = /^[ \t]*(export\s+(?:default\s+)?)?(?:async\s+)?(?:function|class|const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/gm;
-  let dm;
-  while ((dm = declRe.exec(src)) !== null) {
-    const isExported = Boolean(dm[1]);
-    const name = dm[2];
-    if (!name) continue;
-    symbols.add(name);
-    if (isExported) exports.add(name);
-  }
-
-  const namedExportRe = /^[ \t]*export\s*\{([^}]+)\}/gm;
-  let em;
-  while ((em = namedExportRe.exec(src)) !== null) {
-    for (const part of em[1].split(',')) {
-      const clean = part.trim().split(/\s+as\s+/i).pop()?.trim();
-      if (clean && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(clean)) {
-        exports.add(clean);
-        symbols.add(clean);
-      }
-    }
-  }
-
-  return {
-    path: rel,
-    imports: Array.from(imports),
-    resolvedImports: [],
-    symbols: Array.from(symbols),
-    exports: Array.from(exports),
-    lineCount: src.length === 0 ? 0 : src.split('\n').length,
+  const pushSym = (name, kind, line, exported = false, signature = '') => {
+    const cleanName = String(name || '').trim();
+    if (!cleanName || cleanName.length < 2) return;
+    const key = `${kind}:${cleanName}:${line}`;
+    if (seenSyms.has(key)) return;
+    seenSyms.add(key);
+    symbols.push({
+      name: cleanName,
+      kind,
+      line,
+      exported: Boolean(exported),
+      signature: String(signature || '').trim().slice(0, 140),
+    });
   };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineNo = i + 1;
+
+    if (isPy) {
+      let m = line.match(/^\s*(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/);
+      if (m) pushSym(m[1], 'function', lineNo, !m[1].startsWith('_'), line);
+      m = line.match(/^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)\b/);
+      if (m) pushSym(m[1], 'class', lineNo, !m[1].startsWith('_'), line);
+      m = line.match(/^\s*from\s+(\.+[A-Za-z0-9_.]*)\s+import\b/);
+      if (m) rawImports.push(m[1].replace(/^\.+/, m[1].startsWith('..') ? '../' : './').replace(/\./g, '/'));
+      continue;
+    }
+
+    // Imports / requires / re-exports
+    let m = line.match(/\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/);
+    if (m) rawImports.push(m[1]);
+    m = line.match(/\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/);
+    if (m) rawImports.push(m[1]);
+
+    // JS/TS declarations
+    m = line.match(/^\s*(export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(/);
+    if (m) { pushSym(m[2], 'function', lineNo, Boolean(m[1]), line); continue; }
+    m = line.match(/^\s*(export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/);
+    if (m) { pushSym(m[2], 'class', lineNo, Boolean(m[1]), line); continue; }
+    m = line.match(/^\s*(export\s+)?(?:interface|type|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/);
+    if (m) { pushSym(m[2], 'type', lineNo, Boolean(m[1]), line); continue; }
+    m = line.match(/^\s*(export\s+)?(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>/);
+    if (m) { pushSym(m[2], 'function', lineNo, Boolean(m[1]), line); continue; }
+    m = line.match(/^\s*(export\s+)(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\b/);
+    if (m) { pushSym(m[2], 'const', lineNo, true, line); continue; }
+  }
+
+  return { symbols, rawImports, lineCount: lines.length };
+}
+
+function tokenizeQuery(query = '') {
+  const raw = String(query || '');
+  const parts = raw.match(/[A-Za-z0-9_$]{2,}/g) || [];
+  const out = new Set();
+  for (const p of parts) {
+    const low = p.toLowerCase();
+    if (!STOP_WORDS.has(low)) out.add(low);
+    // Split camelCase / PascalCase / snake_case identifiers into sub-tokens
+    const split = p
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .split(/[_\-\s]+/)
+      .map(s => s.toLowerCase())
+      .filter(s => s.length >= 2 && !STOP_WORDS.has(s));
+    for (const s of split) out.add(s);
+  }
+  return Array.from(out);
 }
 
 /**
- * Builds a lightweight in-memory code graph (RepoGraph / LocAgent style) with zero external deps.
+ * Build an in-memory symbol & dependency graph from a Map<relPath, content>
+ * (or plain object `{ [relPath]: content }`).
  */
-export function buildCodeGraph(filesInput) {
-  const filesMap = normalizeFilesMap(filesInput);
-  const knownPaths = new Set(filesMap.keys());
+export function buildCodeGraph(filesInput = new Map()) {
+  const entries = filesInput instanceof Map
+    ? Array.from(filesInput.entries())
+    : Object.entries(filesInput || {});
+
+  const knownPaths = new Set(entries.map(([p]) => normalizePath(p)));
   const nodes = new Map();
-  const symbolIndex = new Map();
-  let edgeCount = 0;
+  const edges = [];
+  let totalSymbols = 0;
 
-  for (const [rel, content] of filesMap.entries()) {
-    const info = extractFileGraphInfo(content, rel);
-    const resolved = [];
-    for (const spec of info.imports) {
-      const target = resolveImportPath(rel, spec, knownPaths);
-      if (target && target !== rel && !resolved.includes(target)) {
-        resolved.push(target);
-      }
-    }
-    edgeCount += resolved.length;
-    nodes.set(rel, {
-      ...info,
-      resolvedImports: resolved,
+  for (const [rawPath, rawContent] of entries) {
+    const relPath = normalizePath(rawPath);
+    const content = String(rawContent ?? '');
+    const isCode = CODE_EXT_RE.test(relPath);
+    const { symbols, rawImports, lineCount } = isCode
+      ? extractSymbolsAndImports(relPath, content)
+      : { symbols: [], rawImports: [], lineCount: content.split(/\r?\n/).length };
+
+    totalSymbols += symbols.length;
+    nodes.set(relPath, {
+      path: relPath,
+      symbols,
+      imports: [],
       importedBy: [],
+      lineCount,
+      rawImports,
+      bytes: content.length,
     });
-
-    for (const sym of info.symbols) {
-      const key = sym.toLowerCase();
-      let list = symbolIndex.get(key);
-      if (!list) {
-        list = [];
-        symbolIndex.set(key, list);
-      }
-      if (!list.includes(rel)) list.push(rel);
-    }
   }
 
   for (const node of nodes.values()) {
-    for (const dep of node.resolvedImports) {
-      const target = nodes.get(dep);
-      if (target && !target.importedBy.includes(node.path)) {
-        target.importedBy.push(node.path);
-      }
+    const seen = new Set();
+    for (const spec of node.rawImports) {
+      const target = resolveImportTarget(node.path, spec, knownPaths);
+      if (!target || target === node.path || seen.has(target)) continue;
+      seen.add(target);
+      node.imports.push(target);
+      const targetNode = nodes.get(target);
+      if (targetNode) targetNode.importedBy.push(node.path);
+      edges.push({ from: node.path, to: target, kind: 'import' });
+    }
+    delete node.rawImports;
+  }
+
+  // Build inverted symbol index for fast localization
+  const symbolIndex = new Map();
+  for (const node of nodes.values()) {
+    for (const sym of node.symbols) {
+      const key = sym.name.toLowerCase();
+      if (!symbolIndex.has(key)) symbolIndex.set(key, []);
+      symbolIndex.get(key).push({ path: node.path, symbol: sym });
     }
   }
 
   return {
     nodes,
+    edges,
     symbolIndex,
     stats: {
-      fileCount: nodes.size,
-      edgeCount,
-      symbolCount: symbolIndex.size,
+      files: nodes.size,
+      symbols: totalSymbols,
+      edges: edges.length,
     },
   };
 }
 
-/**
- * Lightweight BM25 keyword scorer over path, symbol definitions, and file contents.
- */
-export function rankFilesBM25(graph, filesInput, query = '') {
-  const filesMap = normalizeFilesMap(filesInput);
-  const qTokens = Array.from(new Set(tokenize(query)));
-  const paths = Array.from(graph.nodes.keys());
-  const N = paths.length;
-  const scores = new Map();
-  const matchedTermsMap = new Map();
-
-  if (N === 0 || qTokens.length === 0) {
-    for (const p of paths) {
-      scores.set(p, 0);
-      matchedTermsMap.set(p, []);
-    }
-    return { scores, matchedTerms: matchedTermsMap, queryTokens: qTokens };
-  }
-
-  const docs = new Map();
-  const df = new Map();
-  let totalLen = 0;
-
-  for (const p of paths) {
-    const node = graph.nodes.get(p);
-    // Boost path and symbol tokens naturally by repeating them in the indexed doc tokens.
-    const pathToks = tokenize(p);
-    const symToks = tokenize(node.symbols.join(' '));
-    const bodyToks = tokenize(filesMap.get(p) || '');
-    const allToks = [...pathToks, ...pathToks, ...symToks, ...symToks, ...symToks, ...bodyToks];
-    const tf = new Map();
-    for (const t of allToks) tf.set(t, (tf.get(t) || 0) + 1);
-    docs.set(p, { tf, len: allToks.length });
-    totalLen += allToks.length;
-
-    for (const qt of qTokens) {
-      if (tf.has(qt)) df.set(qt, (df.get(qt) || 0) + 1);
-    }
-  }
-
-  const avgdl = Math.max(1, totalLen / N);
-  const k1 = 1.5;
-  const b = 0.75;
-
-  for (const p of paths) {
-    const doc = docs.get(p);
-    let score = 0;
-    const matched = [];
-    for (const qt of qTokens) {
-      const freq = doc.tf.get(qt) || 0;
-      if (freq === 0) continue;
-      matched.push(qt);
-      const docFreq = df.get(qt) || 0;
-      const idf = Math.log(1 + (N - docFreq + 0.5) / (docFreq + 0.5));
-      const denom = freq + k1 * (1 - b + b * (doc.len / avgdl));
-      score += idf * ((freq * (k1 + 1)) / denom);
-    }
-    scores.set(p, score);
-    matchedTermsMap.set(p, matched);
-  }
-
-  return { scores, matchedTerms: matchedTermsMap, queryTokens: qTokens };
+function buildCompactRepoMapSnippet(node, content = '', matchedSymbols = []) {
+  const highlights = matchedSymbols.length > 0
+    ? matchedSymbols
+    : node.symbols.filter(s => s.exported).slice(0, 6);
+  const symText = highlights.length
+    ? highlights.slice(0, 6).map(s => `${s.kind} ${s.name}@L${s.line}`).join(', ')
+    : '';
+  if (symText) return symText;
+  const firstLines = String(content || '').split(/\r?\n/).filter(l => l.trim()).slice(0, 2);
+  return firstLines.join(' | ').slice(0, 140);
 }
 
 /**
- * Runs BM25 seeding + 10-iteration Personalized PageRank over the import/export graph
- * to deterministically localize the top 3-5 structurally relevant files/symbols.
+ * Localize the most relevant repository files for a natural-language task query
+ * using symbol exact matches, path matches, content term hits, and 1-hop graph propagation.
  */
-export function localizeRelevantFiles(graphOrFiles, query = '', options = {}) {
-  const isGraph = graphOrFiles && graphOrFiles.nodes instanceof Map;
-  const filesMap = normalizeFilesMap(options?.files || (isGraph ? {} : graphOrFiles));
-  const graph = isGraph ? graphOrFiles : buildCodeGraph(filesMap);
-
-  const topK = Math.max(1, Math.min(20, Number(options?.topK) || DEFAULT_LOCALIZE_TOP_K));
-  const iterations = Math.max(1, Math.min(30, Number(options?.iterations) || DEFAULT_PPR_ITERATIONS));
-  const damping = Number.isFinite(Number(options?.damping)) ? Number(options.damping) : DEFAULT_PPR_DAMPING;
-
-  const paths = Array.from(graph.nodes.keys());
-  if (paths.length === 0) {
-    return { query: String(query || ''), topK, iterations, results: [], promptContext: 'OK: workspace has 0 files to localize.' };
+export function localizeRelevantFiles(
+  graph,
+  query = '',
+  { files = new Map(), topK = 5, maxPromptChars = 2400 } = {}
+) {
+  if (!graph || !graph.nodes || graph.nodes.size === 0) {
+    return { query: String(query || ''), tokens: [], results: [], promptContext: '' };
   }
+  const filesMap = files instanceof Map ? files : new Map(Object.entries(files || {}));
+  const tokens = tokenizeQuery(query);
+  const rawQueryLower = String(query || '').toLowerCase();
 
-  const { scores: bm25Scores, matchedTerms } = rankFilesBM25(graph, filesMap, query);
-  const seedSum = Array.from(bm25Scores.values()).reduce((a, b) => a + b, 0);
+  const baseScores = new Map();
+  const matchedSymsByFile = new Map();
+  const reasonsByFile = new Map();
 
-  const teleport = new Map();
-  for (const p of paths) {
-    teleport.set(p, seedSum > 0 ? bm25Scores.get(p) / seedSum : 1 / paths.length);
-  }
+  for (const [relPath, node] of graph.nodes.entries()) {
+    let score = 0;
+    const reasons = [];
+    const matchedSyms = [];
+    const pathLower = relPath.toLowerCase();
+    const content = String(filesMap.get(relPath) ?? '');
+    const contentLower = content.toLowerCase();
 
-  // Bidirectional adjacency list so imports AND callers share graph relevance.
-  const neighbors = new Map();
-  for (const p of paths) {
-    const node = graph.nodes.get(p);
-    neighbors.set(p, Array.from(new Set([...node.resolvedImports, ...node.importedBy])));
-  }
-
-  let rank = new Map(paths.map(p => [p, teleport.get(p)]));
-  for (let iter = 0; iter < iterations; iter += 1) {
-    const next = new Map(paths.map(p => [p, (1 - damping) * teleport.get(p)]));
-    let danglingMass = 0;
-
-    for (const p of paths) {
-      const r = rank.get(p);
-      const adj = neighbors.get(p);
-      if (!adj.length) {
-        danglingMass += r;
-        continue;
-      }
-      const share = (damping * r) / adj.length;
-      for (const nb of adj) {
-        next.set(nb, (next.get(nb) || 0) + share);
+    for (const sym of node.symbols) {
+      const symLow = sym.name.toLowerCase();
+      if (rawQueryLower.includes(symLow) && symLow.length >= 3) {
+        score += sym.exported ? 18 : 12;
+        matchedSyms.push(sym);
+        reasons.push(`symbol:${sym.name}`);
+      } else if (tokens.some(t => symLow.includes(t) && t.length >= 3)) {
+        score += sym.exported ? 6 : 4;
+        matchedSyms.push(sym);
+        reasons.push(`symbol~${sym.name}`);
       }
     }
 
-    if (danglingMass > 0) {
-      for (const p of paths) {
-        next.set(p, next.get(p) + damping * danglingMass * teleport.get(p));
+    for (const tok of tokens) {
+      if (pathLower.includes(tok)) {
+        score += 5;
+        reasons.push(`path:${tok}`);
+      }
+      if (contentLower) {
+        let hits = 0;
+        let idx = contentLower.indexOf(tok);
+        while (idx !== -1 && hits < 5) {
+          hits += 1;
+          idx = contentLower.indexOf(tok, idx + tok.length);
+        }
+        if (hits > 0) {
+          score += Math.min(4, hits) * 1.25;
+        }
       }
     }
-    rank = next;
+
+    // Small boost for central well-imported files when query matches exist
+    if (score > 0 && node.importedBy.length > 0) {
+      score += Math.min(3, node.importedBy.length * 0.6);
+    }
+
+    baseScores.set(relPath, score);
+    matchedSymsByFile.set(relPath, matchedSyms);
+    reasonsByFile.set(relPath, Array.from(new Set(reasons)).slice(0, 5));
   }
 
-  const ranked = paths
-    .map(p => {
-      const node = graph.nodes.get(p);
-      const bm25 = bm25Scores.get(p) || 0;
-      const ppr = rank.get(p) || 0;
-      const matched = matchedTerms.get(p) || [];
-      const normBm25 = seedSum > 0 ? bm25 / seedSum : 0;
-      // Blend normalized BM25 (definition/filename precision) with 10-iter PPR (structural neighbor recall).
-      const score = Number((normBm25 * 0.65 + ppr * 0.35).toFixed(4));
-      const reason = matched.length
-        ? `keyword match (${matched.join(', ')}) + graph rank`
-        : (node.resolvedImports.length || node.importedBy.length)
-          ? 'linked via import graph'
-          : 'baseline graph score';
-      return {
-        path: p,
-        score,
-        bm25Score: Number(bm25.toFixed(4)),
-        pprScore: Number(ppr.toFixed(4)),
-        symbols: node.symbols.slice(0, 12),
-        imports: node.resolvedImports,
-        importedBy: node.importedBy,
-        matchedTerms: matched,
-        reason,
-      };
-    })
-    .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
-    .slice(0, topK);
+  // 1-hop dependency propagation (CuraLoc-style neighborhood expansion)
+  const finalScores = new Map(baseScores);
+  for (const [relPath, node] of graph.nodes.entries()) {
+    const seed = baseScores.get(relPath) || 0;
+    if (seed < 6) continue;
+    for (const dep of node.imports) {
+      finalScores.set(dep, (finalScores.get(dep) || 0) + seed * 0.28);
+      const r = reasonsByFile.get(dep) || [];
+      if (!r.includes(`dep-of:${relPath}`)) {
+        r.push(`dep-of:${relPath}`);
+        reasonsByFile.set(dep, r.slice(0, 6));
+      }
+    }
+    for (const caller of node.importedBy) {
+      finalScores.set(caller, (finalScores.get(caller) || 0) + seed * 0.22);
+      const r = reasonsByFile.get(caller) || [];
+      if (!r.includes(`imports:${relPath}`)) {
+        r.push(`imports:${relPath}`);
+        reasonsByFile.set(caller, r.slice(0, 6));
+      }
+    }
+  }
 
-  const lines = [
-    `Localized top ${ranked.length} file(s) for "${String(query || '').trim()}" (${iterations}-iter PPR):`,
-    ...ranked.map((r, i) => {
-      const syms = r.symbols.length ? ` [symbols: ${r.symbols.slice(0, 6).join(', ')}]` : '';
-      return `${i + 1}. ${r.path} (score ${r.score})${syms} — ${r.reason}`;
-    }),
-  ];
+  const ranked = Array.from(graph.nodes.values())
+    .map(node => ({
+      node,
+      score: Number((finalScores.get(node.path) || 0).toFixed(2)),
+    }))
+    .sort((a, b) => b.score - a.score || b.node.importedBy.length - a.node.importedBy.length || a.node.path.localeCompare(b.node.path))
+    .slice(0, Math.max(1, Math.min(20, Number(topK) || 5)));
+
+  const results = ranked.map(({ node, score }) => {
+    const matchedSymbols = (matchedSymsByFile.get(node.path) || []).slice(0, 6);
+    const content = filesMap.get(node.path) ?? '';
+    return {
+      path: node.path,
+      score,
+      lineCount: node.lineCount,
+      imports: node.imports,
+      importedBy: node.importedBy,
+      matchedSymbols: matchedSymbols.map(s => ({ name: s.name, kind: s.kind, line: s.line, exported: s.exported })),
+      reasons: reasonsByFile.get(node.path) || [],
+      snippet: buildCompactRepoMapSnippet(node, content, matchedSymbols),
+    };
+  });
+
+  const promptLines = ['Relevant repository map (planned localization):'];
+  let usedChars = promptLines[0].length;
+  for (const r of results) {
+    const symPart = r.matchedSymbols.length
+      ? ` | symbols: ${r.matchedSymbols.map(s => `${s.name}@L${s.line}`).join(', ')}`
+      : '';
+    const relPart = r.imports.length || r.importedBy.length
+      ? ` | deps: ${r.imports.length} out / ${r.importedBy.length} in`
+      : '';
+    const line = `- ${r.path} (score=${r.score}${symPart}${relPart})${r.snippet ? `\n  ${r.snippet}` : ''}`;
+    if (usedChars + line.length + 1 > maxPromptChars) break;
+    promptLines.push(line);
+    usedChars += line.length + 1;
+  }
 
   return {
-    query: String(query || '').trim(),
-    topK,
-    iterations,
-    results: ranked,
-    promptContext: lines.join('\n'),
+    query: String(query || ''),
+    tokens,
+    results,
+    promptContext: promptLines.join('\n'),
   };
-}
-
-/**
- * Parses `/fix <task>` command for the Agentless 3-phase pipeline.
- */
-export function parseFixCommand(raw = '') {
-  const trimmed = String(raw || '').trim();
-  if (!/^\/fix\b/i.test(trimmed)) return { matched: false, task: '' };
-  return { matched: true, task: trimmed.slice(4).trim() };
 }

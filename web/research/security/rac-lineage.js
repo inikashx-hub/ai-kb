@@ -198,6 +198,8 @@ const PURE_INTROSPECTION_TOOLS = new Set([
     'get_weak_radar_and_clusters',
     'list_study_notes',
     'read_study_note',
+    'code_localize',
+    'code_plan',
     'code_diagnostics',
     'code_diff',
     'code_glob',

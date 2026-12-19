@@ -2,12 +2,14 @@ import {
   DATA,
   appState,
   getActiveDomainPack,
+  safeGet,
   safeSet,
   PROJECT_CUSTOM_NOTES_KEY,
   todayIso,
 } from "../core/state.js";
 import { copyText, domEl, resolveSiteUrl } from "../core/helpers.js";
 import { escapeHtml } from "../../lib/studio-core.mjs";
+import { resolveAutonomousCodingProfile } from "../../lib/domain-packs-core.mjs";
 import {
   getDomainPackChromeCopy,
   getPackFunctionScope,
@@ -562,7 +564,8 @@ export function renderTutorConversation(): void {
     const starterTitle = isCoordActive
       ? `${pack?.shortLabel || pack?.name || "AI KB"} Coordinator`
       : active.title || chromeCopy.workerFallbackTitle;
-    const starterBtnsHtml = chromeCopy.starterButtons
+    const starterButtons = Array.isArray(chromeCopy?.starterButtons) ? chromeCopy.starterButtons : [];
+    const starterBtnsHtml = starterButtons
       .map(
         (b: { label: string; starter: string }) =>
           `<button type="button" class="tutor-starter-btn" data-starter="${escapeHtml(b.starter)}">${escapeHtml(b.label)}</button>`
@@ -1615,7 +1618,153 @@ export async function syncCodingWorkbench(opts: { ensureSession?: boolean; refre
   }
 }
 
+const AUTONOMOUS_MODE_STORAGE_KEY = "ai_kb_code_autonomous_mode_v1";
+
+function formatAutonomousVerificationGates(ver: any = {}): string {
+  const gates: string[] = [];
+  if (ver.requireSyntaxCheck) gates.push("syntax");
+  if (ver.requireTypecheck) gates.push("typecheck");
+  if (ver.requireTests) gates.push("tests");
+  if (ver.requireDiagnostics) gates.push("diagnostics");
+  if (ver.requireSecurityAudit) gates.push("security");
+  if (ver.requireCleanDiffReview) gates.push("diff review");
+  return gates.length ? gates.join(", ") : "none";
+}
+
+export function getEffectiveAutonomousProfile(pack: any = getActiveDomainPack()): any | null {
+  return resolveAutonomousCodingProfile(pack, appState.tutorAutonomousProfileOverride || null);
+}
+
+export function renderAutonomousModeUi(): void {
+  const pack = getActiveDomainPack();
+  const isCodePack = getPackFunctionScope(pack).isCodePack;
+  const profile = isCodePack ? getEffectiveAutonomousProfile(pack) : null;
+  const active = Boolean(isCodePack && profile && appState.tutorAutonomousMode);
+
+  ["tutorAutonomousModeBtn", "codingAutoModeBtn"].forEach(id => {
+    const btn = domEl(id);
+    if (!btn) return;
+    btn.classList.toggle("hidden", !isCodePack);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+
+  const banner = domEl("tutorAutonomousModeBanner");
+  if (!banner) return;
+  if (!active || !profile) {
+    banner.classList.add("hidden");
+    banner.innerHTML = "";
+    return;
+  }
+
+  const verSummary = formatAutonomousVerificationGates(profile.verificationRequirements);
+  const toolCount = Array.isArray(profile.defaultToolAllowlist) ? profile.defaultToolAllowlist.length : 0;
+  const workflows = Array.isArray(profile.starterWorkflows) ? profile.starterWorkflows : [];
+  const wfButtonsHtml = workflows
+    .map(
+      (wf: any) =>
+        `<button type="button" class="batch-btn tutor-auto-wf-btn" data-auto-wf-id="${escapeHtml(wf.id)}" title="${escapeHtml(wf.description || wf.label)}">${escapeHtml(wf.label)}</button>`
+    )
+    .join("");
+
+  banner.classList.remove("hidden");
+  banner.innerHTML = `
+    <div class="tutor-auto-banner-head">
+      <div class="tutor-auto-banner-meta">
+        <strong>Autonomous Mode</strong>
+        <span>mode: <code>${escapeHtml(profile.permissionMode)}</code></span>
+        <span class="tabular">max rounds: <code>${Number(profile.maxRounds || 24)}</code></span>
+        <span>verify: <code>${escapeHtml(verSummary)}</code></span>
+        <span class="tabular">tools: <code>${toolCount}</code></span>
+      </div>
+      <button type="button" class="batch-btn" id="tutorAutoExitBtn">Disable Auto</button>
+    </div>
+    ${wfButtonsHtml ? `<div class="tutor-auto-workflows" role="group" aria-label="Starter autonomous workflows">${wfButtonsHtml}</div>` : ""}
+  `;
+
+  banner.querySelector("#tutorAutoExitBtn")?.addEventListener("click", () => {
+    setAutonomousMode(false);
+  });
+  banner.querySelectorAll("button[data-auto-wf-id]").forEach((btn: any) => {
+    btn.addEventListener("click", () => {
+      const wfId = String(btn.dataset.autoWfId || "");
+      const wf = workflows.find((item: any) => item.id === wfId);
+      const inp = domEl("tutorInputBox") as HTMLTextAreaElement | null;
+      if (wf?.prompt && inp) {
+        inp.value = wf.prompt;
+        inp.focus();
+      }
+    });
+  });
+}
+
+export function setAutonomousMode(enabled: boolean, opts: { persist?: boolean } = {}): void {
+  const pack = getActiveDomainPack();
+  const isCodePack = getPackFunctionScope(pack).isCodePack;
+  const next = Boolean(isCodePack && enabled);
+  appState.tutorAutonomousMode = next;
+
+  // Autonomous Mode executes with auto permission & verification loops; exit read-only Plan Mode cleanly.
+  if (next && appState.tutorPlanMode) {
+    appState.tutorPlanMode = false;
+    domEl("tutorPlanModeBanner")?.classList.add("hidden");
+    domEl("tutorPlanModeBtn")?.setAttribute("aria-pressed", "false");
+  }
+
+  if (opts.persist !== false && isCodePack) {
+    safeSet(AUTONOMOUS_MODE_STORAGE_KEY, next ? "1" : "0");
+  }
+  renderAutonomousModeUi();
+}
+
+export function initAutonomousModeBindings(): void {
+  const pack = getActiveDomainPack();
+  const isCodePack = getPackFunctionScope(pack).isCodePack;
+  const profile = isCodePack ? getEffectiveAutonomousProfile(pack) : null;
+  const savedRaw = safeGet(AUTONOMOUS_MODE_STORAGE_KEY, "");
+  if (isCodePack && profile) {
+    const initial = savedRaw === "1" ? true : savedRaw === "0" ? false : Boolean(profile.enabledByDefault);
+    appState.tutorAutonomousMode = initial && !appState.tutorPlanMode;
+  } else {
+    appState.tutorAutonomousMode = false;
+  }
+
+  ["tutorAutonomousModeBtn", "codingAutoModeBtn"].forEach(id => {
+    const btn = domEl(id);
+    if (btn && !btn.dataset.bound) {
+      btn.dataset.bound = "1";
+      btn.addEventListener("click", () => {
+        setAutonomousMode(!appState.tutorAutonomousMode);
+      });
+    }
+  });
+
+  if (typeof window !== "undefined" && !(window as any).__aikbAutoPackBound) {
+    (window as any).__aikbAutoPackBound = true;
+    window.addEventListener("ai-kb-pack-changed", (ev: any) => {
+      const activeIsCode = Boolean(ev?.detail?.isCodePack);
+      if (activeIsCode) {
+        const nextPack = getActiveDomainPack();
+        const nextProf = getEffectiveAutonomousProfile(nextPack);
+        const pref = safeGet(AUTONOMOUS_MODE_STORAGE_KEY, "");
+        appState.tutorAutonomousMode =
+          pref === "1" ? true : pref === "0" ? false : Boolean(nextProf?.enabledByDefault);
+        if (appState.tutorAutonomousMode && appState.tutorPlanMode) {
+          appState.tutorPlanMode = false;
+          domEl("tutorPlanModeBanner")?.classList.add("hidden");
+          domEl("tutorPlanModeBtn")?.setAttribute("aria-pressed", "false");
+        }
+      } else {
+        appState.tutorAutonomousMode = false;
+      }
+      renderAutonomousModeUi();
+    });
+  }
+
+  renderAutonomousModeUi();
+}
+
 export function initCodingWorkbenchBindings(): void {
+  initAutonomousModeBindings();
   const mobileTabs = domEl("tutorMobileTabs");
   if (mobileTabs && !mobileTabs.dataset.bound) {
     mobileTabs.dataset.bound = "1";

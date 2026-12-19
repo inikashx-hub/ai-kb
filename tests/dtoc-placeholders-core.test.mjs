@@ -19,7 +19,9 @@ import {
   READ_ONLY_AGENT_TOOLS,
 } from '../web/lib/checkpoint-elision-core.mjs';
 import {
+  applyRollingCompaction,
   buildLoopCheckpoint,
+  classifyKnowledgeTriageTier,
   hydrateCheckpointLoopContents,
   prepareCompactedLoopContext,
 } from '../web/lib/agent-loop-core.mjs';
@@ -236,4 +238,104 @@ test('WorkspaceDO: persists dtoc_state_json, supports allowLargeSlice, and serve
     sqliteDb.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('agent-loop-core: Knowledge Triage pins INVARIANT code_plan verbatim, structures EVIDENCE, and offloads EPHEMERAL dumps to DTOC pointers', async () => {
+  const turns = [
+    { role: 'user', parts: [{ text: 'Fix bug in src/router.ts and keep API backward compatible.' }] },
+    // INVARIANT pair: code_plan
+    {
+      role: 'model',
+      parts: [{ functionCall: { id: 'call_plan_1', name: 'code_plan', args: { goal: 'Fix null route', targetFiles: ['src/router.ts'] } } }],
+    },
+    {
+      role: 'user',
+      parts: [{ functionResponse: { id: 'call_plan_1', name: 'code_plan', response: { result: { ok: true, planId: 'plan_router_1', invariants: ['never remove /health'] } } } }],
+    },
+    // EPHEMERAL pair: large code_grep dump
+    {
+      role: 'model',
+      parts: [{ functionCall: { id: 'call_grep_1', name: 'code_grep', args: { pattern: 'route' } } }],
+    },
+    {
+      role: 'user',
+      parts: [{
+        functionResponse: {
+          id: 'call_grep_1',
+          name: 'code_grep',
+          response: { result: { ok: true, matches: Array.from({ length: 24 }, (_, i) => `src/file_${i}.ts:${i + 1}: route()`) } },
+        },
+      }],
+    },
+    // EVIDENCE pair: failing code_exec test trace
+    {
+      role: 'model',
+      parts: [{ functionCall: { id: 'call_exec_1', name: 'code_exec', args: { command: 'node --test' } } }],
+    },
+    {
+      role: 'user',
+      parts: [{
+        functionResponse: {
+          id: 'call_exec_1',
+          name: 'code_exec',
+          response: {
+            result: {
+              ok: false,
+              exitCode: 1,
+              stderr: 'AssertionError: route mismatch\n  at handleRoute (src/router.ts:45:7)\nFAIL tests/router.test.mjs',
+            },
+          },
+        },
+      }],
+    },
+  ];
+  // Pad recent turns
+  for (let i = 0; i < 6; i += 1) {
+    turns.push({ role: i % 2 === 0 ? 'model' : 'user', parts: [{ text: `Recent step ${i}` }] });
+  }
+
+  assert.equal(classifyKnowledgeTriageTier(turns[2], 2).tier, 'INVARIANT');
+  assert.equal(classifyKnowledgeTriageTier(turns[4], 4).tier, 'EPHEMERAL');
+  assert.equal(classifyKnowledgeTriageTier(turns[6], 6).tier, 'EVIDENCE');
+
+  // 1. Direct applyRollingCompaction preserves INVARIANT code_plan pair verbatim & extracts <evidence-records>
+  const rolled = applyRollingCompaction({ contents: turns, keepRecentTurns: 4 });
+  assert.equal(rolled.compacted, true);
+  assert.ok(rolled.triageStats.pinnedInvariantCount >= 3);
+  assert.ok(rolled.triageStats.decomposedEvidenceCount >= 1);
+  assert.ok(JSON.stringify(rolled.contents).includes('plan_router_1'), 'code_plan INVARIANT must stay pinned verbatim');
+  assert.ok(rolled.compactionSummary.includes('<evidence-records'), 'EVIDENCE failure must decompose into <evidence-records>');
+  assert.ok(rolled.compactionSummary.includes('src/router.ts:45:7'));
+
+  // 2. Full prepareCompactedLoopContext offloads folded EPHEMERAL code_grep to DTOC & persists artifact
+  const storedArtifacts = new Map();
+  const prep = await prepareCompactedLoopContext({
+    contents: turns,
+    runId: 'run_kt_loop_1',
+    workspaceId: 'ws_kt_1',
+    compactionMode: 'rolling',
+    turnThreshold: 8,
+    keepRecentTurns: 4,
+    dtocCompactMinBytes: 180,
+    saveArtifactFn: async art => {
+      storedArtifacts.set(art.artifactId, art.content);
+    },
+  });
+  assert.equal(prep.compacted, true);
+  assert.ok(prep.dtocCompactedPlaceholdersCount >= 1);
+  assert.ok(prep.dtocManifest.includes('code_grep'));
+  assert.ok(prep.compactionSummary.includes('<evidence-records'));
+  assert.ok(JSON.stringify(prep.contents).includes('plan_router_1'));
+
+  const grepPid = Object.keys(prep.dtocState.entries).find(k => prep.dtocState.entries[k].toolName === 'code_grep');
+  assert.ok(grepPid, 'code_grep EPHEMERAL payload must have DTOC placeholder entry');
+  const restored = await resolveDtocRestoration({
+    dtocState: prep.dtocState,
+    args: { placeholderId: grepPid },
+    fetchArtifactFn: async artId => ({ ok: true, content: storedArtifacts.get(artId) || '' }),
+    runId: 'run_kt_loop_1',
+    currentRound: 2,
+  });
+  assert.equal(restored.ok, true);
+  assert.ok(restored.content.includes('src/file_23.ts:24'));
 });

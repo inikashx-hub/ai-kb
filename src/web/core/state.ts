@@ -540,6 +540,8 @@ export const appState: WebAppState = {
   sleepInferenceDismissedIds: [],
   activeAmbientInsightCue: null,
   tutorPlanMode: false,
+  tutorAutonomousMode: false,
+  tutorAutonomousProfileOverride: null,
   tutorContextOpen: false,
   tutorContextData: null,
   tutorRepoRules: null,

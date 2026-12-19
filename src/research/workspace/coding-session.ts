@@ -5,6 +5,8 @@
 
 export const CODING_TOOL_NAMES: Set<string> = new Set([
   'code_session_start',
+  'code_localize',
+  'code_plan',
   'code_glob',
   'code_grep',
   'code_read_file',
@@ -24,6 +26,7 @@ export const CODING_TOOL_NAMES: Set<string> = new Set([
 ]);
 
 export const CODING_READ_TOOL_NAMES: Set<string> = new Set([
+  'code_localize',
   'code_glob',
   'code_grep',
   'code_read_file',
@@ -56,6 +59,178 @@ export function isCodingTool(name = ''): boolean {
 
 export function isCodingReadTool(name = ''): boolean {
   return CODING_READ_TOOL_NAMES.has(String(name || '').trim());
+}
+
+/**
+ * Pure optimistic concurrency guard for monotonic worktreeEpoch values.
+ * When expectedEpoch is omitted/null/undefined, the guard is a no-op pass.
+ * Non-numeric or mismatched values fail closed with a structured conflict payload.
+ */
+export function evaluateExpectedWorktreeEpoch(
+  currentEpoch: number,
+  expectedEpoch: unknown
+): { ok: true; currentEpoch: number; checked: boolean } | { ok: false; status: number; conflict: boolean; expectedEpoch: unknown; currentEpoch: number; error: string } {
+  const cur = Math.max(0, Math.floor(Number(currentEpoch) || 0));
+  if (expectedEpoch === undefined || expectedEpoch === null || expectedEpoch === '') {
+    return { ok: true, currentEpoch: cur, checked: false };
+  }
+  const expNum = Number(expectedEpoch);
+  if (!Number.isFinite(expNum) || !Number.isInteger(expNum) || expNum < 0) {
+    return {
+      ok: false,
+      status: 400,
+      conflict: false,
+      expectedEpoch,
+      currentEpoch: cur,
+      error: `Invalid expectedEpoch "${String(expectedEpoch)}"; must be a non-negative integer.`,
+    };
+  }
+  if (expNum !== cur) {
+    return {
+      ok: false,
+      status: 409,
+      conflict: true,
+      expectedEpoch: expNum,
+      currentEpoch: cur,
+      error: `Worktree epoch conflict: expected epoch ${expNum}, but current epoch is ${cur}. Re-read the target file(s) before retrying.`,
+    };
+  }
+  return { ok: true, currentEpoch: cur, checked: true };
+}
+
+export type EditPlanFileAction = 'edit' | 'create' | 'delete' | 'inspect';
+
+export interface EditPlanTargetFile {
+  path: string;
+  action: EditPlanFileAction;
+  reason: string;
+}
+
+export interface CodingEditPlan {
+  summary: string;
+  targetFiles: EditPlanTargetFile[];
+  invariants: string[];
+  verificationCommands: string[];
+  risks: string[];
+  worktreeEpoch: number;
+  declaredAt: string;
+}
+
+const VALID_PLAN_FILE_ACTIONS = new Set<EditPlanFileAction>(['edit', 'create', 'delete', 'inspect']);
+
+function sanitizeRelativePlanPath(rawPath: unknown): string {
+  const cleaned = String(rawPath ?? '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/^\/+/, '');
+  if (!cleaned || cleaned.includes('\0')) return '';
+  if (/^[a-zA-Z]:\//.test(cleaned)) return '';
+  const segments = cleaned.split('/');
+  if (segments.some(seg => seg === '..' || seg === '')) return '';
+  return cleaned.slice(0, 260);
+}
+
+function sanitizePlanStringList(rawList: unknown, maxItems: number, maxLen: number): string[] {
+  const list = Array.isArray(rawList) ? rawList : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    const s = String(item ?? '').trim().slice(0, maxLen);
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+/**
+ * Pure normalizer/validator for CuraLoc-style declared edit plans before modifying code.
+ */
+export function normalizeEditPlan(
+  rawPlan: {
+    summary?: unknown;
+    targetFiles?: unknown;
+    invariants?: unknown;
+    verificationCommands?: unknown;
+    risks?: unknown;
+  } = {},
+  opts: { worktreeEpoch?: number; declaredAt?: string } = {}
+): { ok: true; plan: CodingEditPlan } | { ok: false; status: number; error: string } {
+  const summary = String(rawPlan?.summary ?? '').trim().slice(0, 500);
+  if (!summary) {
+    return { ok: false, status: 400, error: 'code_plan requires a non-empty summary.' };
+  }
+
+  const rawTargets = Array.isArray(rawPlan?.targetFiles) ? rawPlan.targetFiles : [];
+  const targetFiles: EditPlanTargetFile[] = [];
+  const seenPaths = new Set<string>();
+  for (const entry of rawTargets) {
+    const rawPath = typeof entry === 'string' ? entry : (entry as any)?.path;
+    const relPath = sanitizeRelativePlanPath(rawPath);
+    if (!relPath || seenPaths.has(relPath)) continue;
+    seenPaths.add(relPath);
+    const rawAction = typeof entry === 'object' && entry !== null ? String((entry as any).action || 'edit').trim().toLowerCase() : 'edit';
+    const action: EditPlanFileAction = VALID_PLAN_FILE_ACTIONS.has(rawAction as EditPlanFileAction)
+      ? (rawAction as EditPlanFileAction)
+      : 'edit';
+    const reason = typeof entry === 'object' && entry !== null ? String((entry as any).reason || '').trim().slice(0, 200) : '';
+    targetFiles.push({ path: relPath, action, reason });
+    if (targetFiles.length >= 40) break;
+  }
+  if (!targetFiles.length) {
+    return { ok: false, status: 400, error: 'code_plan requires at least one valid relative targetFiles entry.' };
+  }
+
+  const invariants = sanitizePlanStringList(rawPlan?.invariants, 25, 240);
+  const verificationCommands = sanitizePlanStringList(rawPlan?.verificationCommands, 15, 240);
+  const risks = sanitizePlanStringList(rawPlan?.risks, 15, 240);
+  const worktreeEpoch = Math.max(0, Math.floor(Number(opts.worktreeEpoch) || 0));
+  const declaredAt = String(opts.declaredAt || new Date().toISOString());
+
+  return {
+    ok: true,
+    plan: {
+      summary,
+      targetFiles,
+      invariants,
+      verificationCommands,
+      risks,
+      worktreeEpoch,
+      declaredAt,
+    },
+  };
+}
+
+/**
+ * Compact Markdown prompt summary for an active session edit plan.
+ */
+export function formatEditPlanPromptBlock(
+  plan: CodingEditPlan | null | undefined,
+  currentEpoch?: number
+): string {
+  if (!plan || !plan.summary) return '';
+  const stale =
+    typeof currentEpoch === 'number' && Math.max(0, Math.floor(currentEpoch)) !== Math.max(0, Math.floor(Number(plan.worktreeEpoch) || 0));
+  const lines = [
+    `Active Declared Edit Plan (epoch=${plan.worktreeEpoch}${stale ? `, STALE vs current epoch=${currentEpoch}` : ''}): ${plan.summary}`,
+  ];
+  if (Array.isArray(plan.targetFiles) && plan.targetFiles.length) {
+    lines.push(
+      `Target files: ${plan.targetFiles
+        .slice(0, 12)
+        .map(f => `${f.action}:${f.path}${f.reason ? ` (${f.reason})` : ''}`)
+        .join(', ')}${plan.targetFiles.length > 12 ? ` (+${plan.targetFiles.length - 12} more)` : ''}`
+    );
+  }
+  if (Array.isArray(plan.invariants) && plan.invariants.length) {
+    lines.push(`Invariants: ${plan.invariants.slice(0, 8).join('; ')}`);
+  }
+  if (Array.isArray(plan.verificationCommands) && plan.verificationCommands.length) {
+    lines.push(`Verification: ${plan.verificationCommands.slice(0, 6).join(' && ')}`);
+  }
+  return lines.join('\n');
 }
 
 /**
@@ -405,6 +580,61 @@ export function getCodingToolDeclarations(): CodingToolDeclaration[] {
       },
     },
     {
+      name: 'code_localize',
+      description: 'CuraLoc-style planned localization: build/reuse the epoch-pinned repo import/symbol graph and emit a compact repo map + ranked symbol neighborhood for a task query.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
+          query: { type: 'STRING', description: 'Bug description, feature goal, or symbol/file query to localize.' },
+          topK: { type: 'INTEGER', description: 'Maximum ranked files to return (1-20, default 6).' },
+          maxFiles: { type: 'INTEGER', description: 'Maximum trackable files indexed in the repo graph (default 250).' },
+        },
+        required: ['sessionId', 'query'],
+      },
+    },
+    {
+      name: 'code_plan',
+      description: 'Declare a structured edit plan (target files, invariants, verification commands, optional risks) attached to the coding session before modifying code.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
+          summary: { type: 'STRING', description: 'Concise summary of the intended change.' },
+          targetFiles: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                path: { type: 'STRING', description: 'Relative file path inside the worktree.' },
+                action: { type: 'STRING', description: 'Planned action: "edit", "create", "delete", or "inspect".' },
+                reason: { type: 'STRING', description: 'Short rationale for touching this file.' },
+              },
+              required: ['path'],
+            },
+            description: 'Ordered list of files to inspect or change.',
+          },
+          invariants: {
+            type: 'ARRAY',
+            items: { type: 'STRING' },
+            description: 'Contracts, edge cases, or behaviors that must remain preserved.',
+          },
+          verificationCommands: {
+            type: 'ARRAY',
+            items: { type: 'STRING' },
+            description: 'Commands or checks to run after editing (e.g. unit tests, typecheck).',
+          },
+          risks: {
+            type: 'ARRAY',
+            items: { type: 'STRING' },
+            description: 'Optional risks or rollback considerations.',
+          },
+          expectedEpoch: { type: 'INTEGER', description: 'Optional monotonic worktreeEpoch for optimistic concurrency control.' },
+        },
+        required: ['sessionId', 'summary', 'targetFiles'],
+      },
+    },
+    {
       name: 'code_glob',
       description: 'Find files matching a glob pattern (e.g. "**/*.ts", "src/**/*.mjs") inside the active coding worktree.',
       parameters: {
@@ -458,6 +688,7 @@ export function getCodingToolDeclarations(): CodingToolDeclaration[] {
           sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
           path: { type: 'STRING', description: 'Relative file path inside the worktree.' },
           content: { type: 'STRING', description: 'Full UTF-8 file content to write.' },
+          expectedEpoch: { type: 'INTEGER', description: 'Optional monotonic worktreeEpoch from last read for optimistic concurrency control.' },
         },
         required: ['sessionId', 'path', 'content'],
       },
@@ -477,6 +708,7 @@ export function getCodingToolDeclarations(): CodingToolDeclaration[] {
           allowWhitespaceFallback: { type: 'BOOLEAN', description: 'Allow unique whitespace-normalized line-block fallback if exact match misses (default true).' },
           syntaxGate: { type: 'BOOLEAN', description: 'Run fast static syntax check before writing to disk (default true).' },
           enforceMinimalEdit: { type: 'BOOLEAN', description: 'Reject edits exceeding minimal-edit churn threshold on files >=20 lines (default false).' },
+          expectedEpoch: { type: 'INTEGER', description: 'Optional monotonic worktreeEpoch from last read for optimistic concurrency control.' },
         },
         required: ['sessionId', 'path', 'newText'],
       },
@@ -493,6 +725,7 @@ export function getCodingToolDeclarations(): CodingToolDeclaration[] {
           dryRun: { type: 'BOOLEAN', description: 'Validate patch atomically without writing files (default false).' },
           syntaxGate: { type: 'BOOLEAN', description: 'Run fast static syntax check on all staged files before committing (default true).' },
           enforceMinimalEdit: { type: 'BOOLEAN', description: 'Reject updates exceeding minimal-edit churn threshold (default false).' },
+          expectedEpoch: { type: 'INTEGER', description: 'Optional monotonic worktreeEpoch from last read for optimistic concurrency control.' },
         },
         required: ['sessionId', 'patch'],
       },
@@ -544,6 +777,7 @@ export function getCodingToolDeclarations(): CodingToolDeclaration[] {
           sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
           path: { type: 'STRING', description: 'Relative file path to restore.' },
           version: { type: 'STRING', description: 'Revision identifier (e.g. "base" or numeric version). Defaults to "base".' },
+          expectedEpoch: { type: 'INTEGER', description: 'Optional monotonic worktreeEpoch from last read for optimistic concurrency control.' },
         },
         required: ['sessionId', 'path'],
       },
@@ -730,3 +964,76 @@ export function parseUnifiedDiffFiles(patchText = ''): UnifiedDiffFileBlock[] {
   if (cur) blocks.push(cur);
   return blocks;
 }
+
+const CODE_ONLY_SLASH_COMMANDS = new Set([
+  'code',
+  'diff',
+  'test',
+  'review',
+  'ship',
+  'security',
+  'stack',
+  'pr',
+  'branch',
+  'lsp',
+  'hooks',
+  'skill-doctor',
+  'team',
+  'plan',
+  'diagnostics',
+  'rollback',
+  'patch',
+]);
+
+export function isCodeOnlySlashCommand(cmd = ''): boolean {
+  return CODE_ONLY_SLASH_COMMANDS.has(String(cmd || '').trim().replace(/^\/+/, '').toLowerCase());
+}
+
+export function isToolAllowedInPlanMode(name = '', mcpAccessLevel?: string): boolean {
+  const clean = String(name || '').trim();
+  if (!clean) return false;
+  if (CODING_READ_TOOL_NAMES.has(clean) || clean === 'code_plan') return true;
+  if (isCodingTool(clean)) return false;
+  if (mcpAccessLevel) {
+    return String(mcpAccessLevel).toLowerCase() === 'read' || String(mcpAccessLevel).toLowerCase() === 'readonly';
+  }
+  return !/(?:_write_|_edit_|_delete_|_exec$|_apply_patch$|_rollback$|_rename$|_git_pr$)/i.test(clean);
+}
+
+export function filterToolsForPlanMode<T extends { name?: string }>(
+  declarations: T[] = [],
+  mcpLookup?: Map<string, any> | Record<string, any> | null
+): T[] {
+  const list = Array.isArray(declarations) ? declarations : [];
+  return list.filter(decl => {
+    const name = String(decl?.name || '').trim();
+    if (!name) return false;
+    const entry =
+      mcpLookup instanceof Map
+        ? mcpLookup.get(name)
+        : mcpLookup && typeof mcpLookup === 'object'
+          ? (mcpLookup as Record<string, any>)[name]
+          : null;
+    return isToolAllowedInPlanMode(name, entry?.accessLevel);
+  });
+}
+
+export function parsePlanDraftFromResponse(text = '') {
+  const raw = String(text || '');
+  if (!raw.trim()) return { cleanText: '', plans: [] as Array<{ id: string; title: string; body: string }> };
+  const plans: Array<{ id: string; title: string; body: string }> = [];
+  let idx = 0;
+  const cleanText = raw
+    .replace(/<plan(?:\s+title="([^"]*)")?>([\s\S]*?)<\/plan>/gi, (_full, title, body) => {
+      const id = `plan-${idx++}`;
+      plans.push({
+        id,
+        title: String(title || 'Proposed Implementation Plan').trim(),
+        body: String(body || '').trim(),
+      });
+      return '';
+    })
+    .trim();
+  return { cleanText, plans };
+}
+

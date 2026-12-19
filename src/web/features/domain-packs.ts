@@ -165,6 +165,8 @@ export function renderActiveDomainPackChrome(): void {
   // Separate composer slash tools (Code-only engineering buttons vs Study/Shared)
   const codeOnlyBtnIds = [
     "tutorPlanModeBtn",
+    "tutorAutonomousModeBtn",
+    "codingAutoModeBtn",
     "tutorSlashCodeBtn",
     "tutorSlashRewindBtn",
     "tutorSlashLspBtn",
@@ -219,8 +221,12 @@ export function renderActiveDomainPackChrome(): void {
   });
   if (!scope.isCodePack) {
     appState.tutorPlanMode = false;
+    appState.tutorAutonomousMode = false;
     domEl("tutorPlanModeBanner")?.classList.add("hidden");
     domEl("tutorPlanModeBtn")?.setAttribute("aria-pressed", "false");
+    domEl("tutorAutonomousModeBanner")?.classList.add("hidden");
+    domEl("tutorAutonomousModeBtn")?.setAttribute("aria-pressed", "false");
+    domEl("codingAutoModeBtn")?.setAttribute("aria-pressed", "false");
   }
 
   // Keep stats strip free of flashcard due count in Code mode
@@ -259,6 +265,12 @@ export async function switchActiveDomainPack(packId: string): Promise<void> {
       domEl("tutorPlanModeBanner")?.classList.add("hidden");
       domEl("tutorPlanModeBtn")?.setAttribute("aria-pressed", "false");
     }
+    if (appState.tutorAutonomousMode) {
+      appState.tutorAutonomousMode = false;
+      domEl("tutorAutonomousModeBanner")?.classList.add("hidden");
+      domEl("tutorAutonomousModeBtn")?.setAttribute("aria-pressed", "false");
+      domEl("codingAutoModeBtn")?.setAttribute("aria-pressed", "false");
+    }
   } else {
     if (appState.activeMode === "studio" || appState.activeMode === "audio") {
       appState.activeMode = "home";
@@ -269,6 +281,13 @@ export async function switchActiveDomainPack(packId: string): Promise<void> {
 
   saveLocalDomainPacksRegistry();
   renderActiveDomainPackChrome();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent("ai-kb-pack-changed", {
+        detail: { packId: next.id, isCodePack: scope.isCodePack },
+      })
+    );
+  }
   renderWorkspaceAccountsPanel();
   renderMorningBriefCard("home");
   refreshSeedArtifactsFromData();

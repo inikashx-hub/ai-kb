@@ -311,6 +311,7 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       sessionId: String(req.params.id || '').trim(),
       path: req.body?.path || '',
       content: req.body?.content ?? '',
+      expectedEpoch: req.body?.expectedEpoch,
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -322,9 +323,14 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       workspaceId: auth.workspaceId,
       sessionId: String(req.params.id || '').trim(),
       path: req.body?.path || '',
+      symbol: req.body?.symbol || '',
       oldText: req.body?.oldText ?? '',
       newText: req.body?.newText ?? '',
       replaceAll: Boolean(req.body?.replaceAll),
+      allowWhitespaceFallback: req.body?.allowWhitespaceFallback !== false,
+      syntaxGate: req.body?.syntaxGate !== false,
+      enforceMinimalEdit: Boolean(req.body?.enforceMinimalEdit),
+      expectedEpoch: req.body?.expectedEpoch,
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -336,6 +342,11 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       workspaceId: auth.workspaceId,
       sessionId: String(req.params.id || '').trim(),
       patch: req.body?.patch ?? '',
+      skipDeletes: Boolean(req.body?.skipDeletes),
+      dryRun: Boolean(req.body?.dryRun),
+      syntaxGate: req.body?.syntaxGate !== false,
+      enforceMinimalEdit: Boolean(req.body?.enforceMinimalEdit),
+      expectedEpoch: req.body?.expectedEpoch,
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -397,6 +408,7 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       sessionId: String(req.params.id || '').trim(),
       path: req.body?.path || '',
       version: req.body?.version ?? 'base',
+      expectedEpoch: req.body?.expectedEpoch,
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -491,6 +503,7 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       workspaceId: auth.workspaceId,
       sessionId: String(req.params.id || '').trim(),
       checkpointId: String(req.body?.checkpointId || '').trim(),
+      expectedEpoch: req.body?.expectedEpoch,
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -577,6 +590,7 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       column: Number(req.body?.column) || 1,
       newName: String(req.body?.newName || '').trim(),
       dryRun: req.body?.dryRun !== false,
+      expectedEpoch: req.body?.expectedEpoch,
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
