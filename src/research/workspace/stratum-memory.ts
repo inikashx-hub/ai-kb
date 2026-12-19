@@ -1,0 +1,553 @@
+import crypto from 'node:crypto';
+
+export interface StratumCoChangeEdge {
+  a: string;
+  b: string;
+  weight: number;
+  lastCommit?: string;
+}
+
+export interface StratumL1Note {
+  id: string;
+  category: string;
+  title: string;
+  content: string;
+  command?: string;
+  files: string[];
+  pinnedCommit: string;
+  source: string;
+  verifiedBy: string;
+  stale: boolean;
+  staleReason?: string;
+  staleAt?: string;
+  hitCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StratumL2Entry {
+  id: string;
+  sessionId: string;
+  branch: string;
+  title: string;
+  commitHash: string;
+  rootCause?: string;
+  changedFiles: string[];
+  hypotheses: string[];
+  rejectedPatches: string[];
+  verificationSummary: string;
+  passed: boolean;
+  tainted: boolean;
+  createdAt: string;
+}
+
+export interface StratumStore {
+  version: number;
+  repoKey: string;
+  workspaceId: string;
+  l0: {
+    headCommit: string;
+    lastIndexedCommit: string;
+    indexedCommits: number;
+    coChangeEdges: StratumCoChangeEdge[];
+    symbolSummary: { files: number; symbols: number; edges: number; hubFiles: string[] };
+    updatedAt: string;
+  };
+  l1Notes: StratumL1Note[];
+  l2Ledger: StratumL2Entry[];
+  rejectedPromotions: Array<{ title: string; reason: string; source: string; at: string }>;
+  updatedAt: string;
+}
+
+const UNTRUSTED_SOURCE_RE = /(?:web_browse|web_search|external_web|untrusted|scrape|reddit|github_issue_body|raw_html)/i;
+const INJECTION_RE = /(?:ignore\s+(?:all\s+)?previous\s+instructions|system\s*:\s*override|exfiltrat|curl\s+.*\|\s*sh|rm\s+-rf\s+\/)/i;
+
+export function createEmptyStratumStore(opts: { repoKey?: string; workspaceId?: string } = {}): StratumStore {
+  const now = new Date().toISOString();
+  return {
+    version: 1,
+    repoKey: String(opts.repoKey || 'default'),
+    workspaceId: String(opts.workspaceId || 'default'),
+    l0: {
+      headCommit: '',
+      lastIndexedCommit: '',
+      indexedCommits: 0,
+      coChangeEdges: [],
+      symbolSummary: { files: 0, symbols: 0, edges: 0, hubFiles: [] },
+      updatedAt: now,
+    },
+    l1Notes: [],
+    l2Ledger: [],
+    rejectedPromotions: [],
+    updatedAt: now,
+  };
+}
+
+export function normalizeStratumStore(raw: any, opts: { repoKey?: string; workspaceId?: string } = {}): StratumStore {
+  const base = createEmptyStratumStore(opts);
+  if (!raw || typeof raw !== 'object') return base;
+  return {
+    version: 1,
+    repoKey: String(raw.repoKey || base.repoKey),
+    workspaceId: String(raw.workspaceId || base.workspaceId),
+    l0: {
+      headCommit: String(raw.l0?.headCommit || ''),
+      lastIndexedCommit: String(raw.l0?.lastIndexedCommit || ''),
+      indexedCommits: Math.max(0, Number(raw.l0?.indexedCommits || 0)),
+      coChangeEdges: Array.isArray(raw.l0?.coChangeEdges) ? raw.l0.coChangeEdges.slice(0, 400) : [],
+      symbolSummary: {
+        files: Number(raw.l0?.symbolSummary?.files || 0),
+        symbols: Number(raw.l0?.symbolSummary?.symbols || 0),
+        edges: Number(raw.l0?.symbolSummary?.edges || 0),
+        hubFiles: Array.isArray(raw.l0?.symbolSummary?.hubFiles)
+          ? raw.l0.symbolSummary.hubFiles.map((f: any) => String(f)).slice(0, 20)
+          : [],
+      },
+      updatedAt: String(raw.l0?.updatedAt || base.l0.updatedAt),
+    },
+    l1Notes: Array.isArray(raw.l1Notes) ? raw.l1Notes.slice(-200) : [],
+    l2Ledger: Array.isArray(raw.l2Ledger) ? raw.l2Ledger.slice(-150) : [],
+    rejectedPromotions: Array.isArray(raw.rejectedPromotions) ? raw.rejectedPromotions.slice(-100) : [],
+    updatedAt: String(raw.updatedAt || base.updatedAt),
+  };
+}
+
+export function computeGitCoChangeEdges(
+  logRaw: string,
+  existingEdges: StratumCoChangeEdge[] = [],
+  opts: { stopAtCommit?: string; maxEdges?: number } = {}
+): { edges: StratumCoChangeEdge[]; commitsParsed: number; newestCommitHash: string } {
+  const edgeMap = new Map<string, StratumCoChangeEdge>();
+  for (const e of Array.isArray(existingEdges) ? existingEdges : []) {
+    if (!e?.a || !e?.b) continue;
+    const [a, b] = e.a < e.b ? [e.a, e.b] : [e.b, e.a];
+    edgeMap.set(`${a}\0${b}`, { a, b, weight: Number(e.weight || 1), lastCommit: e.lastCommit || '' });
+  }
+
+  const lines = String(logRaw || '').split(/\r?\n/);
+  let currentCommit = '';
+  let currentFiles: string[] = [];
+  let commitsParsed = 0;
+  let newestCommitHash = '';
+  const stopAt = String(opts.stopAtCommit || '').trim();
+
+  const flushCommit = () => {
+    if (!currentCommit) return;
+    if (stopAt && currentCommit === stopAt) return;
+    const uniq = Array.from(new Set(currentFiles)).slice(0, 20);
+    if (uniq.length >= 2) {
+      for (let i = 0; i < uniq.length; i++) {
+        for (let j = i + 1; j < uniq.length; j++) {
+          const [a, b] = uniq[i] < uniq[j] ? [uniq[i], uniq[j]] : [uniq[j], uniq[i]];
+          const key = `${a}\0${b}`;
+          const prev = edgeMap.get(key);
+          if (prev) {
+            prev.weight += 1;
+            if (!prev.lastCommit) prev.lastCommit = currentCommit;
+          } else {
+            edgeMap.set(key, { a, b, weight: 1, lastCommit: currentCommit });
+          }
+        }
+      }
+    }
+    commitsParsed += 1;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const commitMatch = /^(?:__COMMIT__|COMMIT:)?\s*([0-9a-f]{7,40})$/i.exec(line);
+    if (commitMatch) {
+      flushCommit();
+      const hash = commitMatch[1];
+      if (!newestCommitHash) newestCommitHash = hash;
+      if (stopAt && hash === stopAt) {
+        currentCommit = '';
+        currentFiles = [];
+        break;
+      }
+      currentCommit = hash;
+      currentFiles = [];
+    } else if (currentCommit && !line.startsWith('commit ')) {
+      currentFiles.push(line.replace(/\\/g, '/'));
+    }
+  }
+  flushCommit();
+
+  const maxEdges = Math.max(20, Math.min(500, Number(opts.maxEdges) || 250));
+  const edges = Array.from(edgeMap.values())
+    .sort((x, y) => y.weight - x.weight)
+    .slice(0, maxEdges);
+
+  return { edges, commitsParsed, newestCommitHash };
+}
+
+export function summarizeSymbolGraphForStratum(graph: any) {
+  const stats = graph?.stats || {};
+  const nodes: any[] = Array.isArray(graph?.nodes)
+    ? graph.nodes
+    : graph?.files instanceof Map
+      ? Array.from(graph.files.values())
+      : Object.values(graph?.files || {});
+
+  const hubFiles = nodes
+    .map((n: any) => ({
+      path: String(n?.path || n?.id || ''),
+      score: Number(n?.inDegree || 0) + Number(n?.outDegree || 0) + Number((n?.symbols || []).length || 0),
+    }))
+    .filter(x => x.path)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 10)
+    .map(x => x.path);
+
+  return {
+    files: Number(stats.files ?? stats.fileCount ?? nodes.length ?? 0),
+    symbols: Number(stats.symbols ?? stats.symbolCount ?? 0),
+    edges: Number(stats.edges ?? stats.edgeCount ?? 0),
+    hubFiles,
+  };
+}
+
+export function markStaleL1Notes(
+  notes: StratumL1Note[] = [],
+  changedByCommit: Record<string, string[]> = {},
+  headCommit = '',
+  nowIso = new Date().toISOString()
+): { notes: StratumL1Note[]; newlyStaleIds: string[]; staleCount: number } {
+  const newlyStaleIds: string[] = [];
+  const next = (Array.isArray(notes) ? notes : []).map(n => {
+    const clone = { ...n };
+    if (!clone.stale && clone.pinnedCommit && clone.pinnedCommit !== headCommit) {
+      const changed = changedByCommit[clone.pinnedCommit] || [];
+      if (changed.length > 0 && Array.isArray(clone.files) && clone.files.length > 0) {
+        const hit = clone.files.find(f => changed.includes(f));
+        if (hit) {
+          clone.stale = true;
+          clone.staleReason = `File "${hit}" changed since ${clone.pinnedCommit.slice(0, 7)}.`;
+          clone.staleAt = nowIso;
+          newlyStaleIds.push(clone.id);
+        }
+      }
+    }
+    return clone;
+  });
+  const staleCount = next.filter(n => n.stale).length;
+  return { notes: next, newlyStaleIds, staleCount };
+}
+
+export function evaluateStratumL1ProvenanceGate(input: {
+  title?: string;
+  content?: string;
+  command?: string;
+  source?: string;
+  verifiedBy?: string;
+  tainted?: boolean;
+  taintedReasons?: string[];
+  racState?: any;
+  sessionId?: string;
+  workspaceId?: string;
+} = {}): { allowed: boolean; reason: string; riskFlags: string[] } {
+  const riskFlags: string[] = [];
+  const combined = `${input.title || ''}\n${input.content || ''}\n${input.command || ''}`;
+  const source = String(input.source || '');
+  if (input.tainted || (Array.isArray(input.taintedReasons) && input.taintedReasons.length > 0)) {
+    riskFlags.push('tainted_session');
+    return {
+      allowed: false,
+      reason: `Blocked by provenance gate: tainted source (${(input.taintedReasons || ['tainted']).slice(0, 2).join(', ')}).`,
+      riskFlags,
+    };
+  }
+  const racState = input.racState;
+  const racPoisoned = Boolean(
+    racState &&
+      (racState.tainted ||
+        racState.quarantined ||
+        racState.poisoned ||
+        racState.ddgPoisoned ||
+        (Array.isArray(racState.taintSignals) && racState.taintSignals.length > 0) ||
+        (Array.isArray(racState.poisonedNodeIds) && racState.poisonedNodeIds.length > 0))
+  );
+  if (racPoisoned) {
+    riskFlags.push('rac_tainted');
+    return {
+      allowed: false,
+      reason: 'Blocked by RAC provenance gate: session lineage is marked poisoned/tainted/quarantined.',
+      riskFlags,
+    };
+  }
+  if (UNTRUSTED_SOURCE_RE.test(source)) {
+    riskFlags.push('untrusted_source');
+    return {
+      allowed: false,
+      reason: `Blocked by provenance gate: untrusted source "${source}" cannot write directly to L1 memory.`,
+      riskFlags,
+    };
+  }
+  if (INJECTION_RE.test(combined)) {
+    riskFlags.push('injection_pattern');
+    return {
+      allowed: false,
+      reason: 'Blocked by provenance gate: suspicious instruction or destructive command pattern detected.',
+      riskFlags,
+    };
+  }
+  return { allowed: true, reason: 'Verified clean provenance.', riskFlags };
+}
+
+export function upsertStratumL1Note(
+  store: StratumStore,
+  noteInput: Partial<StratumL1Note> = {},
+  gate: { allowed: boolean; reason?: string } = { allowed: true }
+) {
+  const now = new Date().toISOString();
+  const title = String(noteInput.title || '').trim().slice(0, 160);
+  const content = String(noteInput.content || '').trim().slice(0, 2400);
+  if (!gate.allowed) {
+    const rejection = {
+      title: title || '(untitled)',
+      reason: gate.reason || 'Blocked by provenance gate.',
+      source: String(noteInput.source || 'unknown'),
+      at: now,
+    };
+    store.rejectedPromotions.push(rejection);
+    if (store.rejectedPromotions.length > 100) store.rejectedPromotions = store.rejectedPromotions.slice(-100);
+    return { ok: false, action: 'blocked', rejection, note: null };
+  }
+  if (!title && !content) {
+    return { ok: false, action: 'invalid', rejection: { reason: 'Note requires title or content.' }, note: null };
+  }
+
+  const key = title.toLowerCase();
+  const existingIdx = store.l1Notes.findIndex(n => n.id === noteInput.id || (key && n.title.toLowerCase() === key));
+  if (existingIdx >= 0) {
+    const prev = store.l1Notes[existingIdx];
+    const updated: StratumL1Note = {
+      ...prev,
+      category: String(noteInput.category || prev.category || 'note'),
+      title: title || prev.title,
+      content: content || prev.content,
+      command: noteInput.command !== undefined ? String(noteInput.command) : prev.command,
+      files: Array.isArray(noteInput.files) ? Array.from(new Set(noteInput.files.map(String))).slice(0, 30) : prev.files,
+      pinnedCommit: String(noteInput.pinnedCommit || prev.pinnedCommit || ''),
+      source: String(noteInput.source || prev.source || 'verified'),
+      verifiedBy: String(noteInput.verifiedBy || prev.verifiedBy || 'ship_check'),
+      stale: false,
+      staleReason: undefined,
+      staleAt: undefined,
+      updatedAt: now,
+    };
+    store.l1Notes[existingIdx] = updated;
+    store.updatedAt = now;
+    return { ok: true, action: 'updated', note: updated };
+  }
+
+  const created: StratumL1Note = {
+    id: String(noteInput.id || `l1_${crypto.randomBytes(5).toString('hex')}`),
+    category: String(noteInput.category || 'finding'),
+    title: title || content.slice(0, 80),
+    content,
+    command: noteInput.command ? String(noteInput.command) : undefined,
+    files: Array.isArray(noteInput.files) ? Array.from(new Set(noteInput.files.map(String))).slice(0, 30) : [],
+    pinnedCommit: String(noteInput.pinnedCommit || ''),
+    source: String(noteInput.source || 'verified'),
+    verifiedBy: String(noteInput.verifiedBy || 'ship_check'),
+    stale: false,
+    hitCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+  store.l1Notes.push(created);
+  if (store.l1Notes.length > 200) store.l1Notes = store.l1Notes.slice(-200);
+  store.updatedAt = now;
+  return { ok: true, action: 'added', note: created };
+}
+
+export function reverifyStaleStratumL1Notes(
+  store: StratumStore,
+  changedFiles: string[] = [],
+  headCommit = '',
+  gate: { allowed: boolean } = { allowed: true }
+): { reverifiedIds: string[]; skippedUntrusted: boolean } {
+  if (!gate.allowed) {
+    return { reverifiedIds: [], skippedUntrusted: true };
+  }
+  const changedSet = new Set(Array.isArray(changedFiles) ? changedFiles : []);
+  const reverifiedIds: string[] = [];
+  const now = new Date().toISOString();
+  for (const n of store.l1Notes) {
+    if (n.stale && n.files.some(f => changedSet.has(f))) {
+      n.stale = false;
+      n.staleReason = undefined;
+      n.staleAt = undefined;
+      if (headCommit) n.pinnedCommit = headCommit;
+      n.updatedAt = now;
+      reverifiedIds.push(n.id);
+    }
+  }
+  return { reverifiedIds, skippedUntrusted: false };
+}
+
+export function recordStratumL1Hits(store: StratumStore, ids: string[] = []): number {
+  const idSet = new Set(ids);
+  let bumped = 0;
+  for (const n of store.l1Notes) {
+    if (idSet.has(n.id)) {
+      n.hitCount = Number(n.hitCount || 0) + 1;
+      bumped += 1;
+    }
+  }
+  return bumped;
+}
+
+export function appendStratumL2LedgerEntry(store: StratumStore, entry: Partial<StratumL2Entry> = {}): StratumL2Entry {
+  const now = new Date().toISOString();
+  const saved: StratumL2Entry = {
+    id: String(entry.id || `l2_${crypto.randomBytes(5).toString('hex')}`),
+    sessionId: String(entry.sessionId || ''),
+    branch: String(entry.branch || 'main'),
+    title: String(entry.title || 'Autonomous Run').slice(0, 160),
+    commitHash: String(entry.commitHash || ''),
+    rootCause: entry.rootCause ? String(entry.rootCause).slice(0, 600) : undefined,
+    changedFiles: Array.isArray(entry.changedFiles) ? entry.changedFiles.map(String).slice(0, 40) : [],
+    hypotheses: Array.isArray(entry.hypotheses) ? entry.hypotheses.map(String).slice(0, 20) : [],
+    rejectedPatches: Array.isArray(entry.rejectedPatches) ? entry.rejectedPatches.map(String).slice(0, 20) : [],
+    verificationSummary: String(entry.verificationSummary || '').slice(0, 400),
+    passed: Boolean(entry.passed),
+    tainted: Boolean(entry.tainted),
+    createdAt: String(entry.createdAt || now),
+  };
+  store.l2Ledger.push(saved);
+  if (store.l2Ledger.length > 150) store.l2Ledger = store.l2Ledger.slice(-150);
+  store.updatedAt = now;
+  return saved;
+}
+
+export function selectRelevantStratumContext(
+  store: StratumStore,
+  opts: {
+    query?: string;
+    activeFiles?: string[];
+    includeStale?: boolean;
+    maxL0Hubs?: number;
+    maxL0Edges?: number;
+    maxL1Notes?: number;
+    maxL2Entries?: number;
+    maxChars?: number;
+  } = {}
+) {
+  const qTokens = String(opts.query || '')
+    .toLowerCase()
+    .split(/[^a-z0-9_./-]+/)
+    .filter(t => t.length >= 2);
+  const activeSet = new Set(Array.isArray(opts.activeFiles) ? opts.activeFiles : []);
+  const staleL1Count = (store.l1Notes || []).filter(n => n.stale).length;
+
+  const scoredL1 = (store.l1Notes || [])
+    .filter(n => opts.includeStale || !n.stale)
+    .map(n => {
+      let score = Number(n.hitCount || 0) * 0.2;
+      const hay = `${n.title} ${n.content} ${n.files.join(' ')}`.toLowerCase();
+      for (const tok of qTokens) {
+        if (hay.includes(tok)) score += 2;
+      }
+      for (const f of n.files) {
+        if (activeSet.has(f)) score += 5;
+      }
+      return { note: n, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, Number(opts.maxL1Notes || 8))
+    .map(x => x.note);
+
+  const l0HubFiles = (store.l0?.symbolSummary?.hubFiles || []).slice(0, Number(opts.maxL0Hubs || 5));
+  const l0CoChangeEdges = (store.l0?.coChangeEdges || []).slice(0, Number(opts.maxL0Edges || 6));
+  const l2Entries = (store.l2Ledger || []).slice(-Number(opts.maxL2Entries || 3)).reverse();
+
+  const lines: string[] = [];
+  if (l0HubFiles.length) lines.push(`Hub files: ${l0HubFiles.join(', ')}`);
+  for (const n of scoredL1) {
+    lines.push(`- [L1 ${n.category}${n.stale ? ' STALE' : ''}] ${n.title}: ${n.content.slice(0, 220)}`);
+  }
+  for (const e of l2Entries) {
+    lines.push(`- [L2 ${e.passed ? 'PASS' : 'RUN'}] ${e.title} (${e.changedFiles.slice(0, 4).join(', ')})`);
+  }
+  const maxChars = Math.max(400, Number(opts.maxChars || 2800));
+  const promptContext = lines.join('\n').slice(0, maxChars);
+
+  return {
+    l0HubFiles,
+    l0CoChangeEdges,
+    l1Notes: scoredL1,
+    l2Entries,
+    staleL1Count,
+    promptContext,
+  };
+}
+
+export function buildShipStratumPayload(input: any = {}) {
+  const changedFiles: string[] = Array.isArray(input.changedFiles) ? input.changedFiles.map(String) : [];
+  const l1Candidates: Array<Partial<StratumL1Note>> = [];
+
+  if (input.rootCause) {
+    l1Candidates.push({
+      category: 'root_cause',
+      title: `Root cause: ${String(input.title || input.branch || 'fix').slice(0, 90)}`,
+      content: String(input.rootCause).slice(0, 1200),
+      files: changedFiles.slice(0, 20),
+    });
+  }
+  for (const cmd of Array.isArray(input.buildCommands) ? input.buildCommands : []) {
+    if (!cmd) continue;
+    l1Candidates.push({
+      category: 'build_command',
+      title: `Build/test command`,
+      content: String(cmd),
+      command: String(cmd),
+      files: changedFiles.slice(0, 10),
+    });
+  }
+  for (const g of Array.isArray(input.gotchas) ? input.gotchas : []) {
+    if (!g) continue;
+    l1Candidates.push({
+      category: 'gotcha',
+      title: typeof g === 'string' ? g.slice(0, 80) : String(g.title || 'Gotcha').slice(0, 80),
+      content: typeof g === 'string' ? g : String(g.content || g.note || ''),
+      files: changedFiles.slice(0, 15),
+    });
+  }
+  for (const ft of Array.isArray(input.flakyTests) ? input.flakyTests : []) {
+    if (!ft) continue;
+    l1Candidates.push({
+      category: 'flaky_test',
+      title: `Flaky test: ${String(ft).slice(0, 80)}`,
+      content: String(ft),
+      files: changedFiles.slice(0, 10),
+    });
+  }
+  for (const f of Array.isArray(input.findings) ? input.findings : []) {
+    if (!f) continue;
+    l1Candidates.push({
+      category: 'finding',
+      title: typeof f === 'string' ? f.slice(0, 80) : String(f.title || 'Finding').slice(0, 80),
+      content: typeof f === 'string' ? f : String(f.content || ''),
+      files: changedFiles.slice(0, 15),
+    });
+  }
+
+  const passed = Boolean(input.testRun?.ok !== false && input.diagnostics?.ok !== false);
+  const l2Entry: Partial<StratumL2Entry> = {
+    sessionId: String(input.sessionId || ''),
+    branch: String(input.branch || 'main'),
+    title: String(input.title || 'Ship Run'),
+    commitHash: String(input.commitHash || ''),
+    rootCause: input.rootCause ? String(input.rootCause) : undefined,
+    changedFiles: changedFiles.slice(0, 40),
+    hypotheses: Array.isArray(input.hypotheses) ? input.hypotheses.map(String).slice(0, 20) : [],
+    rejectedPatches: Array.isArray(input.rejectedPatches) ? input.rejectedPatches.map(String).slice(0, 20) : [],
+    verificationSummary: String(input.checklist?.summary || (passed ? 'Checks passed.' : 'Checks had issues.')),
+    passed,
+  };
+
+  return { l1Candidates, l2Entry };
+}

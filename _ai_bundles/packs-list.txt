@@ -1,0 +1,168 @@
+# Static Pack Manifest (inikashx-hub/ai-kb) · <=30 KB/URL · Oldest-First
+
+## distilled-all (All Distilled Knowledge (All Subjects) | 15 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p2.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p3.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p4.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p5.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p6.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p7.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p8.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p9.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p10.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p11.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p12.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p13.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p14.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-all/distilled-all-p15.md
+
+## distilled-kb-patterns (KB Examiner Pattern Analyses (Pre-Cached) | 14 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p2.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p3.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p4.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p5.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p6.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p7.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p8.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p9.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p10.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p11.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p12.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p13.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-kb-patterns/distilled-kb-patterns-p14.md
+
+## distilled-english (Distilled — English | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-english/distilled-english-p1.md
+
+## distilled-general-awareness (Distilled — General Awareness | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-general-awareness/distilled-general-awareness-p1.md
+
+## distilled-miscellaneous (Distilled — Miscellaneous | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/distilled/distilled-miscellaneous/distilled-miscellaneous-p1.md
+
+## mastery-sbi-po-english-adjectives (English -> Adjectives (L1 Cognitive Mastery) | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/mastery-sbi-po-english-adjectives-p1.md
+
+## topic-sbi-po-english-adjectives-digest (English -> Adjectives (L2 All Sessions Digest) | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/topic-sbi-po-english-adjectives-digest-p1.md
+
+## c-adjectives-1863 (Adjectives | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/c-adjectives-1863-p1.md
+
+## document-bf3f-ch01-rbi-monetary-policy-224-qs (General Awareness -> Banking & Insurance General Awareness Compendium -> 1. RBI & Monetary Policy 224 Qs | 3 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch01-rbi-monetary-policy-224-qs-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch01-rbi-monetary-policy-224-qs-p2.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch01-rbi-monetary-policy-224-qs-p3.md
+
+## document-bf3f-ch02-banking-financial-awareness (General Awareness -> Banking & Insurance General Awareness Compendium -> 2. Banking & Financial Awareness | 6 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch02-banking-financial-awareness-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch02-banking-financial-awareness-p2.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch02-banking-financial-awareness-p3.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch02-banking-financial-awareness-p4.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch02-banking-financial-awareness-p5.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch02-banking-financial-awareness-p6.md
+
+## document-bf3f-ch03-indian-economy-union-budget (General Awareness -> Banking & Insurance General Awareness Compendium -> 3. Indian Economy & Union Budget | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch03-indian-economy-union-budget-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch03-indian-economy-union-budget-p2.md
+
+## document-bf3f-ch04-government-schemes-initiatives (General Awareness -> Banking & Insurance General Awareness Compendium -> 4. Government Schemes & Initiatives | 3 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch04-government-schemes-initiatives-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch04-government-schemes-initiatives-p2.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch04-government-schemes-initiatives-p3.md
+
+## document-bf3f-ch05-appointments-resignations (General Awareness -> Banking & Insurance General Awareness Compendium -> 5. Appointments & Resignations | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch05-appointments-resignations-p1.md
+
+## document-bf3f-ch06-awards-honours (General Awareness -> Banking & Insurance General Awareness Compendium -> 6. Awards & Honours | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch06-awards-honours-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch06-awards-honours-p2.md
+
+## document-bf3f-ch07-summits-conferences-events (General Awareness -> Banking & Insurance General Awareness Compendium -> 7. Summits, Conferences & Events | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch07-summits-conferences-events-p1.md
+
+## document-bf3f-ch08-reports-indices-rankings (General Awareness -> Banking & Insurance General Awareness Compendium -> 8. Reports, Indices & Rankings | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch08-reports-indices-rankings-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch08-reports-indices-rankings-p2.md
+
+## document-bf3f-ch09-mous-partnerships-acquisitions (General Awareness -> Banking & Insurance General Awareness Compendium -> 9. MoUs, Partnerships & Acquisitions | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch09-mous-partnerships-acquisitions-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch09-mous-partnerships-acquisitions-p2.md
+
+## document-bf3f-ch10-science-technology-defence (General Awareness -> Banking & Insurance General Awareness Compendium -> 10. Science, Technology & Defence | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch10-science-technology-defence-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch10-science-technology-defence-p2.md
+
+## document-bf3f-ch11-sports-championships (General Awareness -> Banking & Insurance General Awareness Compendium -> 11. Sports & Championships | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch11-sports-championships-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch11-sports-championships-p2.md
+
+## document-bf3f-ch12-books-authors-obituaries (General Awareness -> Banking & Insurance General Awareness Compendium -> 12. Books, Authors & Obituaries | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch12-books-authors-obituaries-p1.md
+
+## document-bf3f-ch13-important-days-themes (General Awareness -> Banking & Insurance General Awareness Compendium -> 13. Important Days & Themes | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch13-important-days-themes-p1.md
+
+## document-bf3f-ch14-international-organisations-hq (General Awareness -> Banking & Insurance General Awareness Compendium -> 14. International Organisations & HQ | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch14-international-organisations-hq-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch14-international-organisations-hq-p2.md
+
+## document-bf3f-ch15-indian-polity-constitution (General Awareness -> Banking & Insurance General Awareness Compendium -> 15. Indian Polity & Constitution | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch15-indian-polity-constitution-p1.md
+
+## document-bf3f-ch16-geography-national-parks-ramsar (General Awareness -> Banking & Insurance General Awareness Compendium -> 16. Geography, National Parks & Ramsar | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch16-geography-national-parks-ramsar-p1.md
+
+## document-bf3f-ch17-art-culture-heritage (General Awareness -> Banking & Insurance General Awareness Compendium -> 17. Art, Culture & Heritage | 1 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch17-art-culture-heritage-p1.md
+
+## document-bf3f-ch18-countries-capitals-general-30ab (General Awareness -> Banking & Insurance General Awareness Compendium -> 18. Countries, Capitals & General Static GK | 2 part(s))
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch18-countries-capitals-general-30ab-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch18-countries-capitals-general-30ab-p2.md
+
+## c-ai-knowledg-f37c-bdb1 (AI Knowledge Bundle Index Retrieva l | 42 part(s))
+- Topic Index (>20 parts): https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-index.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p1.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p2.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p3.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p4.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p5.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p6.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p7.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p8.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p9.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p10.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p11.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p12.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p13.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p14.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p15.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p16.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p17.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p18.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p19.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p20.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p21.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p22.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p23.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p24.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p25.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p26.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p27.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p28.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p29.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p30.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p31.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p32.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p33.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p34.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p35.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p36.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p37.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p38.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p39.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p40.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p41.md
+- https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p42.md

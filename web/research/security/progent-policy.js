@@ -1,0 +1,815 @@
+/**
+ * progent-policy.ts
+ *
+ * Progent Privilege-Confinement Policy DSL & Monotonic Semilattice Engine (arXiv:2504.11703):
+ *   1. Scoped initial task-policy derivation from user intent & connector scope
+ *   2. Fine-grained argument/domain/path/command/slot policy evaluation
+ *   3. Monotonic narrowing meet operator (strictly rejects widening attempts)
+ *   4. Passkey/HITL re-authorization widening with cryptographic audit grants
+ */
+import { canonicalizeJson, sha256HexAsync, sha256HexSync } from './primitives.js';
+export const PROGENT_INTRINSIC_TOOLS = Object.freeze(['narrow_run_policy']);
+export const PROGENT_NARROW_POLICY_DECLARATION = Object.freeze({
+    name: 'narrow_run_policy',
+    description: 'Monotonically narrow (tighten) the active Progent security confinement policy for this run. Widening attempts are strictly rejected.',
+    parameters: {
+        type: 'OBJECT',
+        properties: {
+            reason: { type: 'STRING', description: 'Short rationale for tightening the security boundary.' },
+            allowedTools: { type: 'ARRAY', items: { type: 'STRING' } },
+            allowedWritePathPrefixes: { type: 'ARRAY', items: { type: 'STRING' } },
+            allowedReadPathPrefixes: { type: 'ARRAY', items: { type: 'STRING' } },
+            allowedDomains: { type: 'ARRAY', items: { type: 'STRING' } },
+            allowedUrlPrefixes: { type: 'ARRAY', items: { type: 'STRING' } },
+            allowedCommands: { type: 'ARRAY', items: { type: 'STRING' } },
+            allowedWorkspaceSlots: { type: 'ARRAY', items: { type: 'STRING' } },
+            maxTimeoutMs: { type: 'NUMBER' },
+            allowExternalNetwork: { type: 'BOOLEAN' },
+            allowProcessExec: { type: 'BOOLEAN' },
+            onViolation: { type: 'STRING', enum: ['require_reauth', 'deny'] },
+        },
+        required: ['reason'],
+    },
+});
+const TRUSTED_REAUTH_SOURCES = new Set([
+    'passkey_hitl',
+    'user_hitl',
+    'webauthn_passkey',
+    'admin_hitl',
+    'hitl',
+]);
+const WRITE_PATH_TOOLS = new Set([
+    'vm_write_file',
+    'vm_edit_file',
+    'vm_delete_file',
+    'vm_mkdir',
+    'vm_move_file',
+    'vm_copy_file',
+    'write_file',
+    'edit_file',
+]);
+const READ_PATH_TOOLS = new Set([
+    'vm_read_file',
+    'vm_list_files',
+    'vm_stat_file',
+    'read_file',
+]);
+const EXEC_TOOLS = new Set([
+    'vm_exec',
+    'bash',
+    'sandbox_run_python',
+    'wasm_run_python',
+    'wasm_run_js',
+]);
+const NETWORK_TOOLS = new Set([
+    'web_browse_extract',
+    'web_interactive_step',
+    'web_fetch',
+    'web_search',
+    'fetch_url',
+    'browser_navigate',
+    'browser_open',
+]);
+function dedupeStrings(arr, normalizer) {
+    const seen = new Set();
+    const out = [];
+    for (const item of arr) {
+        const raw = String(item ?? '').trim();
+        const norm = normalizer ? normalizer(raw) : raw;
+        if (!norm || seen.has(norm))
+            continue;
+        seen.add(norm);
+        out.push(norm);
+    }
+    return out;
+}
+export function normalizeDomainToken(val) {
+    const raw = String(val ?? '').trim();
+    if (!raw)
+        return '';
+    let host = raw;
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
+        try {
+            host = new URL(raw).hostname;
+        }
+        catch {
+            host = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[/?#]/)[0] || '';
+        }
+    }
+    else {
+        host = raw.split(/[/?#]/)[0] || '';
+    }
+    host = host.replace(/:\d+$/, '').trim().toLowerCase().replace(/^\*\./, '').replace(/\.+$/, '');
+    if (!host || /\s/.test(host))
+        return '';
+    return host;
+}
+export function isDomainCoveredByList(host, allowedDomains) {
+    const normHost = normalizeDomainToken(host);
+    if (!normHost || !Array.isArray(allowedDomains) || allowedDomains.length === 0)
+        return false;
+    for (const item of allowedDomains) {
+        const d = normalizeDomainToken(item);
+        if (!d)
+            continue;
+        if (normHost === d || normHost.endsWith(`.${d}`))
+            return true;
+    }
+    return false;
+}
+export function normalizeUrlPrefix(val) {
+    const raw = String(val ?? '').trim();
+    if (!raw)
+        return '';
+    try {
+        const u = new URL(raw);
+        const origin = `${u.protocol.toLowerCase()}//${u.host.toLowerCase()}`;
+        return `${origin}${u.pathname}${u.search}`;
+    }
+    catch {
+        return raw.toLowerCase();
+    }
+}
+export function isUrlPrefixCovered(url, allowedPrefixes) {
+    const normUrl = normalizeUrlPrefix(url);
+    if (!normUrl || !Array.isArray(allowedPrefixes) || allowedPrefixes.length === 0)
+        return false;
+    for (const p of allowedPrefixes) {
+        const normP = normalizeUrlPrefix(p);
+        if (!normP)
+            continue;
+        if (normUrl === normP || normUrl.startsWith(normP)) {
+            if (normP.endsWith('/') || normUrl.length === normP.length)
+                return true;
+            const nextCh = normUrl[normP.length];
+            if (nextCh === '/' || nextCh === '?' || nextCh === '#')
+                return true;
+        }
+    }
+    return false;
+}
+export function normalizePathPrefix(val) {
+    const raw = String(val ?? '').trim().replace(/\\/g, '/');
+    if (!raw)
+        return '';
+    const stripped = raw.replace(/^\.\//, '').replace(/^\/+/, '').replace(/\/{2,}/g, '/');
+    if (!stripped || stripped === '.')
+        return '';
+    return stripped;
+}
+export function isPathCoveredByPrefix(targetPath, prefix) {
+    const normTarget = normalizePathPrefix(targetPath);
+    const normPrefix = normalizePathPrefix(prefix);
+    if (!normPrefix)
+        return true;
+    if (!normTarget)
+        return false;
+    if (normPrefix.endsWith('/')) {
+        return normTarget.startsWith(normPrefix) || `${normTarget}/` === normPrefix;
+    }
+    return normTarget === normPrefix || normTarget.startsWith(`${normPrefix}/`);
+}
+export function isPathPrefixSubsumed(candidatePrefix, parentPrefixes) {
+    const normCandidate = normalizePathPrefix(candidatePrefix);
+    if (!normCandidate || !Array.isArray(parentPrefixes) || parentPrefixes.length === 0)
+        return false;
+    return parentPrefixes.some(parent => isPathCoveredByPrefix(normCandidate, parent));
+}
+export function extractScopedHintsFromPrompt(prompt = '') {
+    const text = String(prompt || '');
+    const domains = [];
+    const urlPrefixes = [];
+    const writePathPrefixes = [];
+    const urlMatches = text.match(/https?:\/\/[^\s"'<>)\]]+/gi) || [];
+    let strippedText = text;
+    for (const rawUrl of urlMatches) {
+        const cleanUrl = rawUrl.replace(/[.,;:!?]+$/, '');
+        const normUrl = normalizeUrlPrefix(cleanUrl);
+        if (normUrl && !urlPrefixes.includes(normUrl))
+            urlPrefixes.push(normUrl);
+        const d = normalizeDomainToken(cleanUrl);
+        if (d && !domains.includes(d))
+            domains.push(d);
+        strippedText = strippedText.split(rawUrl).join(' ');
+    }
+    const bareDomainMatches = strippedText.match(/\b(?:[a-z0-9-]+\.)+(?:org|com|io|dev|net|edu|gov|ai|co|uk|app)(?::\d+)?(?:\/[^\s"'<>)\]]*)?/gi) || [];
+    for (const rawHost of bareDomainMatches) {
+        const cleanHost = rawHost.replace(/[.,;:!?]+$/, '');
+        const d = normalizeDomainToken(cleanHost);
+        if (d && !domains.includes(d))
+            domains.push(d);
+        strippedText = strippedText.split(rawHost).join(' ');
+    }
+    const quotedPathRe = /["'`]([a-zA-Z0-9_.-]+(?:\/[a-zA-Z0-9_.-]*)+)["'`]/g;
+    let m;
+    while ((m = quotedPathRe.exec(strippedText)) !== null) {
+        const p = normalizePathPrefix(m[1]);
+        if (p && !writePathPrefixes.includes(p))
+            writePathPrefixes.push(p);
+    }
+    const dirHintRe = /\b(?:writes?|write\s+to|save\s+to|inside|under|directory|folder|path)\s+([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_./-]*)/gi;
+    while ((m = dirHintRe.exec(strippedText)) !== null) {
+        const p = normalizePathPrefix(m[1].replace(/[.,;:!?]+$/, ''));
+        if (p && !writePathPrefixes.includes(p))
+            writePathPrefixes.push(p);
+    }
+    return { domains, urlPrefixes, writePathPrefixes };
+}
+function normalizeToolRules(rawRules) {
+    if (!rawRules || typeof rawRules !== 'object' || Array.isArray(rawRules))
+        return {};
+    const out = {};
+    for (const key of Object.keys(rawRules).sort()) {
+        const rule = rawRules[key];
+        if (!rule || typeof rule !== 'object')
+            continue;
+        const ap = rule.argPredicates && typeof rule.argPredicates === 'object' ? rule.argPredicates : null;
+        if (!ap)
+            continue;
+        const normAp = {};
+        if (Array.isArray(ap.forbiddenKeys)) {
+            normAp.forbiddenKeys = dedupeStrings(ap.forbiddenKeys);
+        }
+        if (ap.argPrefix && typeof ap.argPrefix === 'object' && !Array.isArray(ap.argPrefix)) {
+            const prefixes = {};
+            for (const ak of Object.keys(ap.argPrefix).sort()) {
+                const val = String(ap.argPrefix[ak] ?? '').trim();
+                if (val)
+                    prefixes[ak] = val;
+            }
+            if (Object.keys(prefixes).length > 0)
+                normAp.argPrefix = prefixes;
+        }
+        if (ap.argRegex && typeof ap.argRegex === 'object' && !Array.isArray(ap.argRegex)) {
+            const regexes = {};
+            for (const ak of Object.keys(ap.argRegex).sort()) {
+                const val = String(ap.argRegex[ak] ?? '').trim();
+                if (val)
+                    regexes[ak] = val;
+            }
+            if (Object.keys(regexes).length > 0)
+                normAp.argRegex = regexes;
+        }
+        out[key] = { argPredicates: normAp };
+    }
+    return out;
+}
+function policyPayloadForDigest(policy) {
+    return {
+        runId: policy.runId,
+        revision: policy.revision,
+        allowedTools: policy.allowedTools,
+        allowedWritePathPrefixes: policy.allowedWritePathPrefixes,
+        allowedReadPathPrefixes: policy.allowedReadPathPrefixes,
+        allowedDomains: policy.allowedDomains,
+        allowedUrlPrefixes: policy.allowedUrlPrefixes,
+        allowedCommands: policy.allowedCommands,
+        allowedWorkspaceSlots: policy.allowedWorkspaceSlots,
+        maxTimeoutMs: policy.maxTimeoutMs,
+        allowExternalNetwork: policy.allowExternalNetwork,
+        allowProcessExec: policy.allowProcessExec,
+        onViolation: policy.onViolation,
+        toolRules: policy.toolRules,
+        reauthorizationGrants: policy.reauthorizationGrants,
+    };
+}
+export function computeProgentPolicyDigestSync(policy) {
+    const norm = normalizeProgentPolicyWithoutDigest(policy, policy?.runId || '');
+    return sha256HexSync(canonicalizeJson(policyPayloadForDigest(norm)));
+}
+export async function computeProgentPolicyDigestAsync(policy) {
+    const norm = normalizeProgentPolicyWithoutDigest(policy, policy?.runId || '');
+    return sha256HexAsync(canonicalizeJson(policyPayloadForDigest(norm)));
+}
+function normalizeProgentPolicyWithoutDigest(raw, runIdFallback = '') {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const runId = String(src.runId || runIdFallback || '').trim();
+    const revNum = Number(src.revision);
+    const revision = Number.isFinite(revNum) && revNum >= 1 ? Math.floor(revNum) : 1;
+    const normNullableList = (val, fn) => {
+        if (val === null || val === undefined)
+            return null;
+        if (!Array.isArray(val))
+            return null;
+        return dedupeStrings(val, fn);
+    };
+    const maxTimeoutNum = src.maxTimeoutMs === null || src.maxTimeoutMs === undefined ? null : Number(src.maxTimeoutMs);
+    const maxTimeoutMs = maxTimeoutNum !== null && Number.isFinite(maxTimeoutNum) && maxTimeoutNum > 0
+        ? Math.floor(maxTimeoutNum)
+        : null;
+    const grants = Array.isArray(src.reauthorizationGrants)
+        ? src.reauthorizationGrants
+            .filter((g) => g && typeof g === 'object')
+            .map((g) => ({
+            grantId: String(g.grantId || ''),
+            approvalId: String(g.approvalId || ''),
+            authorizedBy: String(g.authorizedBy || ''),
+            toolName: String(g.toolName || ''),
+            violationKind: String(g.violationKind || ''),
+            wideningApplied: Array.isArray(g.wideningApplied) ? g.wideningApplied.map(String) : [],
+            argDigestSha256: String(g.argDigestSha256 || ''),
+            reason: String(g.reason || ''),
+            grantedAt: String(g.grantedAt || ''),
+        }))
+        : [];
+    return {
+        runId,
+        revision,
+        allowedTools: normNullableList(src.allowedTools),
+        allowedWritePathPrefixes: normNullableList(src.allowedWritePathPrefixes, normalizePathPrefix),
+        allowedReadPathPrefixes: normNullableList(src.allowedReadPathPrefixes, normalizePathPrefix),
+        allowedDomains: normNullableList(src.allowedDomains, normalizeDomainToken),
+        allowedUrlPrefixes: normNullableList(src.allowedUrlPrefixes, normalizeUrlPrefix),
+        allowedCommands: normNullableList(src.allowedCommands, v => v.toLowerCase()),
+        allowedWorkspaceSlots: normNullableList(src.allowedWorkspaceSlots, v => v.toLowerCase()),
+        maxTimeoutMs,
+        allowExternalNetwork: src.allowExternalNetwork !== false,
+        allowProcessExec: src.allowProcessExec !== false,
+        onViolation: src.onViolation === 'deny' ? 'deny' : 'require_reauth',
+        toolRules: normalizeToolRules(src.toolRules),
+        reauthorizationGrants: grants,
+    };
+}
+export function normalizeProgentPolicy(raw, runIdFallback = '') {
+    const base = normalizeProgentPolicyWithoutDigest(raw, runIdFallback);
+    const policyDigestSha256 = sha256HexSync(canonicalizeJson(policyPayloadForDigest(base)));
+    return { ...base, policyDigestSha256 };
+}
+export function deriveInitialProgentPolicy(opts = {}) {
+    const init = opts.initialPolicy && typeof opts.initialPolicy === 'object' ? opts.initialPolicy : null;
+    const hints = extractScopedHintsFromPrompt(opts.userIntentText || '');
+    const connectorDomains = [];
+    if (Array.isArray(opts.enabledMcpConnectors)) {
+        for (const c of opts.enabledMcpConnectors) {
+            const d = normalizeDomainToken(c?.url || c?.endpoint || '');
+            if (d && !connectorDomains.includes(d))
+                connectorDomains.push(d);
+        }
+    }
+    const initDomains = Array.isArray(init?.allowedDomains) ? init.allowedDomains : undefined;
+    const mergedDomains = opts.allowedDomains !== undefined
+        ? opts.allowedDomains
+        : initDomains !== undefined
+            ? initDomains
+            : hints.domains.length > 0 || connectorDomains.length > 0
+                ? dedupeStrings([...hints.domains, ...connectorDomains], normalizeDomainToken)
+                : null;
+    const initWritePrefixes = Array.isArray(init?.allowedWritePathPrefixes) ? init.allowedWritePathPrefixes : undefined;
+    const mergedWritePrefixes = opts.allowedWritePathPrefixes !== undefined
+        ? opts.allowedWritePathPrefixes
+        : initWritePrefixes !== undefined
+            ? initWritePrefixes
+            : hints.writePathPrefixes.length > 0
+                ? hints.writePathPrefixes
+                : null;
+    return normalizeProgentPolicy({
+        ...(init || {}),
+        runId: String(opts.runId || init?.runId || '').trim(),
+        revision: Number(init?.revision) >= 1 ? Number(init?.revision) : 1,
+        allowedTools: opts.allowedTools !== undefined ? opts.allowedTools : (init?.allowedTools ?? null),
+        allowedWritePathPrefixes: mergedWritePrefixes,
+        allowedReadPathPrefixes: opts.allowedReadPathPrefixes !== undefined
+            ? opts.allowedReadPathPrefixes
+            : (init?.allowedReadPathPrefixes ?? null),
+        allowedDomains: mergedDomains,
+        allowedUrlPrefixes: opts.allowedUrlPrefixes !== undefined ? opts.allowedUrlPrefixes : (init?.allowedUrlPrefixes ?? null),
+        allowedCommands: opts.allowedCommands !== undefined ? opts.allowedCommands : (init?.allowedCommands ?? null),
+        allowedWorkspaceSlots: opts.allowedWorkspaceSlots !== undefined
+            ? opts.allowedWorkspaceSlots
+            : (init?.allowedWorkspaceSlots ?? null),
+        maxTimeoutMs: opts.maxTimeoutMs !== undefined ? opts.maxTimeoutMs : (init?.maxTimeoutMs ?? null),
+        allowExternalNetwork: opts.allowExternalNetwork !== undefined
+            ? opts.allowExternalNetwork !== false
+            : init?.allowExternalNetwork !== false,
+        allowProcessExec: opts.allowProcessExec !== undefined ? opts.allowProcessExec !== false : init?.allowProcessExec !== false,
+        onViolation: opts.onViolation === 'deny' || init?.onViolation === 'deny' ? 'deny' : 'require_reauth',
+    }, String(opts.runId || init?.runId || '').trim());
+}
+export function narrowProgentPolicy(currentPolicy, delta = {}, opts = {}) {
+    const cur = normalizeProgentPolicy(currentPolicy);
+    const d = delta && typeof delta === 'object' ? delta : {};
+    const strict = opts.strictRejectWidening !== false;
+    const rejectedWidenings = [];
+    const next = {
+        ...cur,
+        revision: cur.revision + 1,
+    };
+    const checkSimpleSubset = (field, normalizer) => {
+        if (d[field] === undefined)
+            return;
+        if (d[field] === null) {
+            if (cur[field] !== null)
+                rejectedWidenings.push(`${field}:restricted->unrestricted`);
+            return;
+        }
+        if (!Array.isArray(d[field]))
+            return;
+        const cand = dedupeStrings(d[field], normalizer);
+        if (cur[field] === null) {
+            next[field] = cand;
+            return;
+        }
+        const curSet = new Set(cur[field] || []);
+        const extras = cand.filter(item => !curSet.has(item));
+        if (extras.length > 0) {
+            for (const ex of extras)
+                rejectedWidenings.push(`${field}:+${ex}`);
+        }
+        next[field] = strict ? cand : cand.filter(item => curSet.has(item));
+    };
+    checkSimpleSubset('allowedTools');
+    checkSimpleSubset('allowedCommands', v => v.toLowerCase());
+    checkSimpleSubset('allowedWorkspaceSlots', v => v.toLowerCase());
+    if (d.allowedDomains !== undefined) {
+        if (d.allowedDomains === null) {
+            if (cur.allowedDomains !== null)
+                rejectedWidenings.push('allowedDomains:restricted->unrestricted');
+        }
+        else if (Array.isArray(d.allowedDomains)) {
+            const cand = dedupeStrings(d.allowedDomains, normalizeDomainToken);
+            if (cur.allowedDomains === null) {
+                next.allowedDomains = cand;
+            }
+            else {
+                const extras = cand.filter(dom => !isDomainCoveredByList(dom, cur.allowedDomains));
+                for (const ex of extras)
+                    rejectedWidenings.push(`allowedDomains:+${ex}`);
+                next.allowedDomains = strict
+                    ? cand
+                    : cand.filter(dom => isDomainCoveredByList(dom, cur.allowedDomains));
+            }
+        }
+    }
+    if (d.allowedUrlPrefixes !== undefined) {
+        if (d.allowedUrlPrefixes === null) {
+            if (cur.allowedUrlPrefixes !== null)
+                rejectedWidenings.push('allowedUrlPrefixes:restricted->unrestricted');
+        }
+        else if (Array.isArray(d.allowedUrlPrefixes)) {
+            const cand = dedupeStrings(d.allowedUrlPrefixes, normalizeUrlPrefix);
+            if (cur.allowedUrlPrefixes === null) {
+                next.allowedUrlPrefixes = cand;
+            }
+            else {
+                const extras = cand.filter(u => !isUrlPrefixCovered(u, cur.allowedUrlPrefixes));
+                for (const ex of extras)
+                    rejectedWidenings.push(`allowedUrlPrefixes:+${ex}`);
+                next.allowedUrlPrefixes = strict
+                    ? cand
+                    : cand.filter(u => isUrlPrefixCovered(u, cur.allowedUrlPrefixes));
+            }
+        }
+    }
+    const checkPathSubset = (field) => {
+        if (d[field] === undefined)
+            return;
+        if (d[field] === null) {
+            if (cur[field] !== null)
+                rejectedWidenings.push(`${field}:restricted->unrestricted`);
+            return;
+        }
+        if (!Array.isArray(d[field]))
+            return;
+        const cand = dedupeStrings(d[field], normalizePathPrefix);
+        if (cur[field] === null) {
+            next[field] = cand;
+            return;
+        }
+        const extras = cand.filter(p => !isPathPrefixSubsumed(p, cur[field]));
+        for (const ex of extras)
+            rejectedWidenings.push(`${field}:+${ex}`);
+        next[field] = strict ? cand : cand.filter(p => isPathPrefixSubsumed(p, cur[field]));
+    };
+    checkPathSubset('allowedWritePathPrefixes');
+    checkPathSubset('allowedReadPathPrefixes');
+    if (typeof d.allowExternalNetwork === 'boolean') {
+        if (!cur.allowExternalNetwork && d.allowExternalNetwork) {
+            rejectedWidenings.push('allowExternalNetwork:false->true');
+        }
+        else {
+            next.allowExternalNetwork = d.allowExternalNetwork;
+        }
+    }
+    if (typeof d.allowProcessExec === 'boolean') {
+        if (!cur.allowProcessExec && d.allowProcessExec) {
+            rejectedWidenings.push('allowProcessExec:false->true');
+        }
+        else {
+            next.allowProcessExec = d.allowProcessExec;
+        }
+    }
+    if (d.maxTimeoutMs !== undefined && d.maxTimeoutMs !== null) {
+        const nextTimeout = Number(d.maxTimeoutMs);
+        if (Number.isFinite(nextTimeout) && nextTimeout > 0) {
+            if (cur.maxTimeoutMs !== null && nextTimeout > cur.maxTimeoutMs) {
+                rejectedWidenings.push(`maxTimeoutMs:${cur.maxTimeoutMs}->${nextTimeout}`);
+            }
+            else {
+                next.maxTimeoutMs = Math.floor(nextTimeout);
+            }
+        }
+    }
+    if (d.onViolation === 'deny' || d.onViolation === 'require_reauth') {
+        if (cur.onViolation === 'deny' && d.onViolation === 'require_reauth') {
+            rejectedWidenings.push('onViolation:deny->require_reauth');
+        }
+        else {
+            next.onViolation = d.onViolation;
+        }
+    }
+    if (strict && rejectedWidenings.length > 0) {
+        return {
+            ok: false,
+            widenedAttempted: true,
+            rejectedWidenings,
+            policy: cur,
+            error: `Progent monotonic policy rejected widening attempt (${rejectedWidenings.join(', ')}).`,
+        };
+    }
+    return {
+        ok: true,
+        widenedAttempted: false,
+        rejectedWidenings,
+        policy: normalizeProgentPolicy(next, cur.runId),
+    };
+}
+function collectToolUrls(args = {}, meta = {}) {
+    const out = [];
+    if (typeof args.url === 'string' && args.url.trim())
+        out.push(args.url.trim());
+    if (Array.isArray(args.urls)) {
+        for (const u of args.urls) {
+            if (typeof u === 'string' && u.trim())
+                out.push(u.trim());
+        }
+    }
+    if (typeof meta?.connectorUrl === 'string' && meta.connectorUrl.trim()) {
+        out.push(meta.connectorUrl.trim());
+    }
+    return out;
+}
+function collectTargetPath(args = {}) {
+    return String(args.path || args.filePath || args.targetPath || args.cwd || '').trim();
+}
+export function widenProgentPolicyWithAuthorization(currentPolicy, opts = {}) {
+    const cur = normalizeProgentPolicy(currentPolicy);
+    const auth = opts.authorization;
+    const approvalId = String(auth?.approvalId || '').trim();
+    const authorizedBy = String(auth?.authorizedBy || '').trim().toLowerCase();
+    if (!approvalId) {
+        return { ok: false, error: 'Cannot widen Progent policy: missing verified approvalId.' };
+    }
+    if (!authorizedBy || !TRUSTED_REAUTH_SOURCES.has(authorizedBy)) {
+        return {
+            ok: false,
+            error: `Cannot widen Progent policy: untrusted authorization source "${authorizedBy || 'unknown'}".`,
+        };
+    }
+    const toolName = String(opts.toolName || '').trim();
+    const args = opts.args && typeof opts.args === 'object' ? opts.args : {};
+    const violationKind = String(opts.violationKind || '').trim();
+    const wideningApplied = [];
+    const next = {
+        ...cur,
+        revision: cur.revision + 1,
+        reauthorizationGrants: [...cur.reauthorizationGrants],
+    };
+    if (toolName && Array.isArray(next.allowedTools) && !next.allowedTools.includes(toolName)) {
+        next.allowedTools = [...next.allowedTools, toolName];
+        wideningApplied.push(`allowedTools:+${toolName}`);
+    }
+    const targetPath = normalizePathPrefix(args.path || args.filePath || args.targetPath || '');
+    if ((violationKind === 'write_path_outside_scope' || (WRITE_PATH_TOOLS.has(toolName) && targetPath)) &&
+        Array.isArray(next.allowedWritePathPrefixes) &&
+        targetPath &&
+        !isPathPrefixSubsumed(targetPath, next.allowedWritePathPrefixes)) {
+        next.allowedWritePathPrefixes = [...next.allowedWritePathPrefixes, targetPath];
+        wideningApplied.push(`allowedWritePathPrefixes:+${targetPath}`);
+    }
+    if ((violationKind === 'read_path_outside_scope' || (READ_PATH_TOOLS.has(toolName) && targetPath)) &&
+        Array.isArray(next.allowedReadPathPrefixes) &&
+        targetPath &&
+        !isPathPrefixSubsumed(targetPath, next.allowedReadPathPrefixes)) {
+        next.allowedReadPathPrefixes = [...next.allowedReadPathPrefixes, targetPath];
+        wideningApplied.push(`allowedReadPathPrefixes:+${targetPath}`);
+    }
+    const urls = collectToolUrls(args, {});
+    if (violationKind === 'external_network_disabled' || (urls.length > 0 && !next.allowExternalNetwork)) {
+        next.allowExternalNetwork = true;
+        wideningApplied.push('allowExternalNetwork:true');
+    }
+    if (urls.length > 0 && Array.isArray(next.allowedDomains)) {
+        const newDomains = [...next.allowedDomains];
+        for (const u of urls) {
+            const dom = normalizeDomainToken(u);
+            if (dom && !isDomainCoveredByList(dom, newDomains)) {
+                newDomains.push(dom);
+                wideningApplied.push(`allowedDomains:+${dom}`);
+            }
+        }
+        next.allowedDomains = newDomains;
+    }
+    if (violationKind === 'url_prefix_outside_scope' && urls.length > 0 && Array.isArray(next.allowedUrlPrefixes)) {
+        const newPrefixes = [...next.allowedUrlPrefixes];
+        for (const u of urls) {
+            const normU = normalizeUrlPrefix(u);
+            if (normU && !isUrlPrefixCovered(normU, newPrefixes)) {
+                newPrefixes.push(normU);
+                wideningApplied.push(`allowedUrlPrefixes:+${normU}`);
+            }
+        }
+        next.allowedUrlPrefixes = newPrefixes;
+    }
+    const cmd = String(args.command || '').trim().toLowerCase();
+    if (violationKind === 'process_exec_disabled') {
+        next.allowProcessExec = true;
+        wideningApplied.push('allowProcessExec:true');
+    }
+    if ((violationKind === 'command_not_allowed' || cmd) && cmd && Array.isArray(next.allowedCommands)) {
+        if (!next.allowedCommands.includes(cmd)) {
+            next.allowedCommands = [...next.allowedCommands, cmd];
+            wideningApplied.push(`allowedCommands:+${cmd}`);
+        }
+    }
+    const slot = String(args.slot || args.workspaceSlot || '').trim().toLowerCase();
+    if (slot && Array.isArray(next.allowedWorkspaceSlots) && !next.allowedWorkspaceSlots.includes(slot)) {
+        next.allowedWorkspaceSlots = [...next.allowedWorkspaceSlots, slot];
+        wideningApplied.push(`allowedWorkspaceSlots:+${slot}`);
+    }
+    const reqTimeout = Number(args.timeoutMs);
+    if (violationKind === 'timeout_exceeded' && Number.isFinite(reqTimeout) && reqTimeout > 0) {
+        if (next.maxTimeoutMs !== null && reqTimeout > next.maxTimeoutMs) {
+            next.maxTimeoutMs = Math.floor(reqTimeout);
+            wideningApplied.push(`maxTimeoutMs:${next.maxTimeoutMs}`);
+        }
+    }
+    const grantId = `pgrant_${sha256HexSync(`${cur.runId}:${approvalId}:${cur.revision}:${toolName}`).slice(0, 12)}`;
+    const grant = {
+        grantId,
+        approvalId,
+        authorizedBy,
+        toolName,
+        violationKind,
+        wideningApplied,
+        argDigestSha256: String(opts.argDigestSha256 || ''),
+        reason: String(opts.reason || auth?.reason || 'Verified Passkey/HITL re-authorization'),
+        grantedAt: new Date().toISOString(),
+    };
+    next.reauthorizationGrants.push(grant);
+    return {
+        ok: true,
+        policy: normalizeProgentPolicy(next, cur.runId),
+        grant,
+        wideningApplied,
+    };
+}
+export function evaluateProgentToolCall(rawPolicy, toolName = '', args = {}, meta = {}) {
+    const cleanTool = String(toolName || '').trim();
+    const safeArgs = args && typeof args === 'object' ? args : {};
+    const policy = normalizeProgentPolicy(rawPolicy);
+    if (cleanTool === 'narrow_run_policy') {
+        const narrowRes = narrowProgentPolicy(policy, safeArgs, {
+            actor: 'agent',
+            reason: String(safeArgs.reason || 'In-loop Progent narrowing'),
+            strictRejectWidening: true,
+        });
+        if (!narrowRes.ok) {
+            return {
+                ok: false,
+                allowed: false,
+                decision: 'deny',
+                policyViolated: true,
+                requiresReauth: false,
+                violationKind: 'monotonic_widen_rejected',
+                rejectedWidenings: narrowRes.rejectedWidenings || [],
+                reason: narrowRes.error || 'Progent rejected monotonic widening attempt.',
+            };
+        }
+        return {
+            ok: true,
+            allowed: true,
+            decision: 'allow',
+            policyViolated: false,
+            requiresReauth: false,
+            violationKind: '',
+            reason: '',
+            nextPolicy: narrowRes.policy,
+        };
+    }
+    const fail = (violationKind, reason) => {
+        const decision = policy.onViolation === 'deny' ? 'deny' : 'require_reauth';
+        return {
+            allowed: false,
+            decision,
+            policyViolated: true,
+            requiresReauth: decision === 'require_reauth',
+            violationKind,
+            reason,
+        };
+    };
+    if (Array.isArray(policy.allowedTools) && !policy.allowedTools.includes(cleanTool)) {
+        return fail('tool_not_in_allowlist', `Tool "${cleanTool}" is not in the Progent allowedTools scope.`);
+    }
+    const rule = policy.toolRules?.[cleanTool];
+    if (rule?.argPredicates) {
+        const forbidden = rule.argPredicates.forbiddenKeys || [];
+        for (const k of forbidden) {
+            if (Object.prototype.hasOwnProperty.call(safeArgs, k) && safeArgs[k] !== undefined && safeArgs[k] !== false) {
+                return fail('forbidden_arg_key', `Tool "${cleanTool}" received forbidden argument key "${k}".`);
+            }
+        }
+        if (rule.argPredicates.argPrefix) {
+            for (const [k, reqPrefix] of Object.entries(rule.argPredicates.argPrefix)) {
+                const val = safeArgs[k];
+                if (val !== undefined && !isPathCoveredByPrefix(String(val), reqPrefix)) {
+                    return fail('arg_prefix_mismatch', `Tool "${cleanTool}" argument "${k}" ("${String(val)}") does not match required prefix "${reqPrefix}".`);
+                }
+            }
+        }
+        if (rule.argPredicates.argRegex) {
+            for (const [k, pattern] of Object.entries(rule.argPredicates.argRegex)) {
+                const val = safeArgs[k];
+                if (val !== undefined) {
+                    try {
+                        if (!new RegExp(pattern).test(String(val))) {
+                            return fail('arg_regex_mismatch', `Tool "${cleanTool}" argument "${k}" failed Progent pattern predicate.`);
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+    }
+    if (EXEC_TOOLS.has(cleanTool)) {
+        if (!policy.allowProcessExec) {
+            return fail('process_exec_disabled', `Process execution for "${cleanTool}" is disabled by Progent policy.`);
+        }
+        const cmd = String(safeArgs.command || '').trim().toLowerCase();
+        if (Array.isArray(policy.allowedCommands)) {
+            const effectiveCmd = cmd || (cleanTool.includes('python') ? 'python3' : cleanTool.includes('js') ? 'node' : '');
+            if (!effectiveCmd || !policy.allowedCommands.includes(effectiveCmd)) {
+                return fail('command_not_allowed', `Command "${effectiveCmd || cleanTool}" is outside Progent allowedCommands.`);
+            }
+        }
+        if (policy.maxTimeoutMs !== null && safeArgs.timeoutMs !== undefined) {
+            const t = Number(safeArgs.timeoutMs);
+            if (Number.isFinite(t) && t > policy.maxTimeoutMs) {
+                return fail('timeout_exceeded', `Requested timeout ${t}ms exceeds Progent maxTimeoutMs (${policy.maxTimeoutMs}ms).`);
+            }
+        }
+    }
+    if (WRITE_PATH_TOOLS.has(cleanTool) && Array.isArray(policy.allowedWritePathPrefixes)) {
+        const p = normalizePathPrefix(safeArgs.path || safeArgs.filePath || safeArgs.targetPath || '');
+        if (!p || !isPathPrefixSubsumed(p, policy.allowedWritePathPrefixes)) {
+            return fail('write_path_outside_scope', `Write path "${p || '(empty)'}" is outside Progent allowedWritePathPrefixes.`);
+        }
+    }
+    if (READ_PATH_TOOLS.has(cleanTool) && Array.isArray(policy.allowedReadPathPrefixes)) {
+        const p = normalizePathPrefix(safeArgs.path || safeArgs.filePath || safeArgs.targetPath || '');
+        if (p && !isPathPrefixSubsumed(p, policy.allowedReadPathPrefixes)) {
+            return fail('read_path_outside_scope', `Read path "${p}" is outside Progent allowedReadPathPrefixes.`);
+        }
+    }
+    const urls = collectToolUrls(safeArgs, meta);
+    if (NETWORK_TOOLS.has(cleanTool) || urls.length > 0) {
+        if (!policy.allowExternalNetwork) {
+            return fail('external_network_disabled', `External network access for "${cleanTool}" is disabled by Progent policy.`);
+        }
+        for (const u of urls) {
+            if (Array.isArray(policy.allowedDomains)) {
+                const dom = normalizeDomainToken(u);
+                if (!dom || !isDomainCoveredByList(dom, policy.allowedDomains)) {
+                    return fail('domain_outside_scope', `Domain "${dom || u}" is outside Progent allowedDomains.`);
+                }
+            }
+            if (Array.isArray(policy.allowedUrlPrefixes)) {
+                if (!isUrlPrefixCovered(u, policy.allowedUrlPrefixes)) {
+                    return fail('url_prefix_outside_scope', `URL "${u}" is outside Progent allowedUrlPrefixes.`);
+                }
+            }
+        }
+    }
+    if (cleanTool.startsWith('ws_') && Array.isArray(policy.allowedWorkspaceSlots)) {
+        const slot = String(safeArgs.slot || safeArgs.workspaceSlot || '').trim().toLowerCase();
+        if (slot && !policy.allowedWorkspaceSlots.includes(slot)) {
+            return fail('workspace_slot_outside_scope', `Workspace slot "${slot}" is outside Progent allowedWorkspaceSlots.`);
+        }
+    }
+    if (policy.maxTimeoutMs !== null && safeArgs.timeoutMs !== undefined && !EXEC_TOOLS.has(cleanTool)) {
+        const t = Number(safeArgs.timeoutMs);
+        if (Number.isFinite(t) && t > policy.maxTimeoutMs) {
+            return fail('timeout_exceeded', `Requested timeout ${t}ms exceeds Progent maxTimeoutMs (${policy.maxTimeoutMs}ms).`);
+        }
+    }
+    // Ensure unused path helper is exercised without lint noise
+    void collectTargetPath;
+    return {
+        allowed: true,
+        decision: 'allow',
+        policyViolated: false,
+        requiresReauth: false,
+        violationKind: '',
+        reason: '',
+    };
+}
+//# sourceMappingURL=progent-policy.js.map

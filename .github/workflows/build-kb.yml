@@ -1,0 +1,293 @@
+name: Build AI Knowledge Bundles
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "_ai_bundles/**"
+      - "index.html"
+      - "llms.txt"
+      - ".nojekyll"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: build-and-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for oldest-first timestamps)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python 3.15
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+
+      - name: Detect pipeline scope (skip LLM/audio stages on frontend-only pushes)
+        id: scope
+        run: |
+          if [ "${{ github.event_name }}" != "push" ] || [ -z "${{ github.event.before }}" ] || [ "${{ github.event.before }}" = "0000000000000000000000000000000000000000" ]; then
+            echo "full=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" 2>/dev/null || true)"
+          if echo "$changed" | grep -qE '^(chats/|core/|distilled/|mentor-profile\.md|distill\.py|precache\.py|semantic\.py|audio\.py|kb_parse\.py|gemini_keys\.py|\.github/workflows/build-kb\.yml)'; then
+            echo "full=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "full=false" >> "$GITHUB_OUTPUT"
+            echo "Frontend/config-only push detected; running build-kb.py only."
+          fi
+
+      - name: Cache Python pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-py315-numpy
+
+      - name: Install NumPy (binary wheel) & ffmpeg
+        run: |
+          pip install --only-binary=:all: numpy
+          if [ "${{ steps.scope.outputs.full }}" = "true" ] && ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ffmpeg
+          fi
+
+      - name: Detect Backblaze B2 configuration
+        id: b2_cfg
+        env:
+          B2_ENDPOINT: ${{ secrets.B2_ENDPOINT }}
+          B2_BUCKET: ${{ secrets.B2_BUCKET }}
+          B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          B2_APP_KEY: ${{ secrets.B2_APP_KEY }}
+          KB_B2_VAR: ${{ vars.KB_B2_BASE_URL }}
+        run: |
+          if [ -n "$B2_ENDPOINT" ] && [ -n "$B2_BUCKET" ] && [ -n "$B2_KEY_ID" ] && [ -n "$B2_APP_KEY" ]; then
+            b2_url="${KB_B2_VAR:-https://ai-kb-b2.inikashx.workers.dev}"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "base_url=${b2_url%/}" >> "$GITHUB_OUTPUT"
+            echo "Backblaze B2 offload enabled (${b2_url%/})."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "base_url=" >> "$GITHUB_OUTPUT"
+            echo "Backblaze B2 secrets not set; keeping audio & packs on GitHub/Pages."
+          fi
+
+      - name: Run 5-layer synchronized KB pipeline
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          GEMINI_API_KEY_3: ${{ secrets.GEMINI_API_KEY_3 }}
+          GEMINI_API_KEY_4: ${{ secrets.GEMINI_API_KEY_4 }}
+          GEMINI_API_KEY_5: ${{ secrets.GEMINI_API_KEY_5 }}
+          GEMINI_API_KEY_6: ${{ secrets.GEMINI_API_KEY_6 }}
+          GEMINI_API_KEY_7: ${{ secrets.GEMINI_API_KEY_7 }}
+          GEMINI_API_KEY_8: ${{ secrets.GEMINI_API_KEY_8 }}
+          KB_BRANCH: ${{ github.ref_name }}
+          KB_B2_BASE_URL: ${{ steps.b2_cfg.outputs.base_url }}
+          GEMINI_MODEL_SPECS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:HIGH,gemini-3.6-flash:HIGH,gemini-3.5-flash-lite:HIGH"
+          GEMINI_PRECACHE_MODELS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:HIGH,gemini-3.6-flash:HIGH"
+          GEMINI_PATTERN_MODELS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:HIGH,gemini-3.6-flash:HIGH"
+          GEMINI_SYNTH_MODELS: "gemini-4-hydrogen:HIGH,gemini-3.8-flash:HIGH,gemini-3.6-flash:HIGH"
+          GEMINI_AUDIO_SCRIPT_MODELS: "gemini-3.6-flash:HIGH,gemini-3.5-flash-lite:HIGH,gemini-3.8-flash:HIGH"
+          ENABLE_CLUSTER_SYNTHESIS: "1"
+          KB_MAX_PART_BYTES: "30000"
+        run: |
+          if [ "${{ steps.scope.outputs.full }}" = "true" ]; then
+            python distill.py
+            python precache.py
+            python semantic.py
+            if [ -f audio.py ]; then
+              python audio.py
+            fi
+          fi
+          python build-kb.py
+
+      - name: Sync offloaded audio & cold files to Private Backblaze B2
+        if: steps.b2_cfg.outputs.enabled == 'true' && steps.scope.outputs.full == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.B2_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.B2_APP_KEY }}
+          B2_ENDPOINT: ${{ secrets.B2_ENDPOINT }}
+          B2_BUCKET: ${{ secrets.B2_BUCKET }}
+        run: |
+          endpoint="${B2_ENDPOINT#https://}"
+          endpoint="${endpoint#http://}"
+          endpoint="${endpoint%/}"
+          region="$(echo "$endpoint" | sed -nE 's/^s3\.([^.]+)\.backblazeb2\.com$/\1/p')"
+          export AWS_DEFAULT_REGION="${region:-us-west-004}"
+          B2_URL="https://${endpoint}"
+
+          if ls _ai_bundles/audio/*.mp3 >/dev/null 2>&1; then
+            aws s3 sync _ai_bundles/audio "s3://${B2_BUCKET}/_ai_bundles/audio" \
+              --exclude "*" --include "*.mp3" \
+              --content-type "audio/mpeg" \
+              --endpoint-url "$B2_URL" --no-progress
+          fi
+
+          if [ -d _ai_bundles/cold ] && [ -n "$(ls -A _ai_bundles/cold 2>/dev/null)" ]; then
+            aws s3 sync _ai_bundles/cold "s3://${B2_BUCKET}/_ai_bundles/cold" \
+              --delete --endpoint-url "$B2_URL" --no-progress
+          fi
+
+          if [ -f _ai_bundles/b2-offload.txt ]; then
+            while IFS= read -r rel_p; do
+              [ -n "$rel_p" ] && [ -f "$rel_p" ] && [[ "$rel_p" != _ai_bundles/cold/* ]] && \
+                aws s3 cp "$rel_p" "s3://${B2_BUCKET}/${rel_p}" --endpoint-url "$B2_URL" --no-progress
+            done < _ai_bundles/b2-offload.txt
+          fi
+
+          if [ -f _ai_bundles/audio/manifest.json ]; then
+            active_mp3s="$(python3 -c 'import json; from pathlib import Path; m=json.loads(Path("_ai_bundles/audio/manifest.json").read_text()); print("\n".join(Path(t["rel_path"]).name for t in m.get("tracks",[]) if t.get("rel_path")))')"
+            remote_mp3s="$(aws s3 ls "s3://${B2_BUCKET}/_ai_bundles/audio/" --endpoint-url "$B2_URL" | awk '{print $4}' | grep -E '\.mp3$' || true)"
+            for fname in $remote_mp3s; do
+              if ! echo "$active_mp3s" | grep -qxF "$fname"; then
+                echo "Pruning expired B2 audio: $fname"
+                aws s3 rm "s3://${B2_BUCKET}/_ai_bundles/audio/${fname}" --endpoint-url "$B2_URL" --no-progress
+              fi
+            done
+          fi
+
+      - name: Commit & push generated KB artifacts safely
+        env:
+          KB_B2_BASE_URL: ${{ steps.b2_cfg.outputs.base_url }}
+          B2_ENABLED: ${{ steps.b2_cfg.outputs.enabled }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A core/ distilled/ tracker/ _ai_bundles/ index.html llms.txt .nojekyll
+          if [ "$B2_ENABLED" = "true" ]; then
+            git rm -r --cached --ignore-unmatch _ai_bundles/audio/*.mp3 _ai_bundles/audio/*.wav _ai_bundles/cold || true
+          else
+            git add -f _ai_bundles/audio/*.mp3 2>/dev/null || true
+          fi
+          if git diff --cached --quiet; then
+            echo "No generated KB changes to commit."
+            exit 0
+          fi
+
+          git commit -m "chore(kb): 5-layer distill, precache, semantic, audio & MUVERA build [skip ci]"
+
+          mkdir -p /tmp/kb_bak/audio /tmp/kb_bak/tracker /tmp/kb_bak/distilled /tmp/kb_bak/core
+          [ -d _ai_bundles/audio ] && cp -r _ai_bundles/audio/. /tmp/kb_bak/audio/ || true
+          [ -d tracker ] && cp -r tracker/. /tmp/kb_bak/tracker/ || true
+          [ -d distilled ] && cp -r distilled/. /tmp/kb_bak/distilled/ || true
+          [ -d core ] && cp -r core/. /tmp/kb_bak/core/ || true
+
+          pushed=0
+          for attempt in 1 2 3; do
+            if git push origin HEAD:"${{ github.ref_name }}"; then
+              pushed=1
+              break
+            fi
+            echo "Push conflict on attempt $attempt — rebasing onto latest remote..."
+            if ! git pull --rebase -X theirs origin "${{ github.ref_name }}"; then
+              git rebase --abort || true
+              git reset --hard "origin/${{ github.ref_name }}"
+              break
+            fi
+
+            python build-kb.py
+            git add -A core/ distilled/ tracker/ _ai_bundles/ index.html llms.txt .nojekyll
+            if [ "$B2_ENABLED" = "true" ]; then
+              git rm -r --cached --ignore-unmatch _ai_bundles/audio/*.mp3 _ai_bundles/audio/*.wav _ai_bundles/cold || true
+            else
+              git add -f _ai_bundles/audio/*.mp3 2>/dev/null || true
+            fi
+            if ! git diff --cached --quiet; then
+              git commit --amend --no-edit || git commit -m "chore(kb): rebuild after concurrent sync [skip ci]"
+            fi
+          done
+
+          if [ "$pushed" -eq 0 ]; then
+            mkdir -p _ai_bundles/audio tracker distilled core
+            cp -r /tmp/kb_bak/audio/. _ai_bundles/audio/ || true
+            cp -r /tmp/kb_bak/tracker/. tracker/ || true
+            cp -r /tmp/kb_bak/distilled/. distilled/ || true
+            cp -r /tmp/kb_bak/core/. core/ || true
+            python distill.py
+            python precache.py
+            python semantic.py
+            if [ -f audio.py ]; then
+              python audio.py
+            fi
+            python build-kb.py
+            git add -A core/ distilled/ tracker/ _ai_bundles/ index.html llms.txt .nojekyll
+            if [ "$B2_ENABLED" = "true" ]; then
+              git rm -r --cached --ignore-unmatch _ai_bundles/audio/*.mp3 _ai_bundles/audio/*.wav _ai_bundles/cold || true
+            else
+              git add -f _ai_bundles/audio/*.mp3 2>/dev/null || true
+            fi
+            git diff --cached --quiet || git commit -m "chore(kb): rebuild after rebase recovery [skip ci]"
+            git push origin HEAD:"${{ github.ref_name }}"
+          fi
+
+      - name: Stage GitHub Pages site (includes web/ + compact packs; excludes cold/, B2 audio & oversized files)
+        env:
+          B2_ENABLED: ${{ steps.b2_cfg.outputs.enabled }}
+        run: |
+          rm -rf _site
+          mkdir -p _site/_ai_bundles _site/_ai_bundles/packs
+          cp index.html .nojekyll llms.txt _site/
+          [ -d web ] && cp -r web _site/web || true
+          for dir in core distilled; do
+            if [ -d "$dir" ]; then
+              find "$dir" -type f -size -500k -print0 | tar --null -T - -cf - | tar -C _site -xf -
+            fi
+          done
+          if [ -d _ai_bundles ]; then
+            if [ "$B2_ENABLED" = "true" ]; then
+              tar -C _ai_bundles --exclude='packs' --exclude='cold' --exclude='*.mp3' --exclude='*.wav' --exclude='b2-offload.txt' -cf - . | tar -C _site/_ai_bundles -xf -
+            else
+              tar -C _ai_bundles --exclude='packs' --exclude='cold' --exclude='b2-offload.txt' -cf - . | tar -C _site/_ai_bundles -xf -
+            fi
+            if [ -d _ai_bundles/packs ]; then
+              (cd _ai_bundles/packs && find . -type f -size -150k -print0 | tar --null -T - -cf -) | tar -C _site/_ai_bundles/packs -xf -
+            fi
+          fi
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact (1-day retention to stay under 500 MB pool)
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+          retention-days: 1
+          include-hidden-files: true
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
+    steps:
+      - name: Wait briefly for Pages artifact indexing
+        run: sleep 5
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+      - name: Wait before retrying Pages deploy
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 15
+
+      - name: Deploy to GitHub Pages (retry)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v5

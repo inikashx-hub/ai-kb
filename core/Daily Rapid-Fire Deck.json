@@ -1,0 +1,54 @@
+{
+  "date": "2026-12-16",
+  "model": "gemini-3.8-flash:high",
+  "items": [
+    {
+      "id": "sbi_oral_001",
+      "category": "Self-Awareness & Fit",
+      "title": "Why SBI PO over Specialized Corporate/Private Careers?",
+      "framework": "Past Foundation -> SBI's Unique Scale -> Public Impact & Scale of Responsibility",
+      "prompt": "With high academic aptitude and diverse options in the private corporate sector, why are you choosing the grueling operational environment of an SBI Probationary Officer?",
+      "sample_opener": "Sir, while the private corporate sector provides defined vertical exposure, State Bank of India operates at an unmatched macroeconomic scale—handling nearly a quarter of India's banking assets."
+    },
+    {
+      "id": "sbi_oral_002",
+      "category": "Banking & Macroeconomics",
+      "title": "CBDC (e-Rupee) vs UPI Cannibalization",
+      "framework": "Difference in Legal Character (Liability) -> Settlement Architecture -> Complementary Coexistence",
+      "prompt": "If UPI is already ultra-fast, free, and ubiquitous, why is the RBI piloting the Central Bank Digital Currency (Retail e-Rupee)? Isn't it redundant for an average Indian citizen?",
+      "sample_opener": "Sir, while UPI is a payment transmission railway that moves commercial bank money, CBDC is legal tender itself—a direct claim on the Reserve Bank's balance sheet without intermediary bank credit risk."
+    },
+    {
+      "id": "sbi_oral_003",
+      "category": "Situational Ethics & Operations",
+      "title": "Target Pressure vs Mis-selling Conflict",
+      "framework": "Rule of Law/Compliance -> Customer Needs Analysis -> Sustainable Cross-selling",
+      "prompt": "Your Branch Manager instructs you on March 28th to bundle a non-mandatory ULIP insurance policy with an urgent agricultural crop loan for an illiterate farmer to meet branch targets. How do you respond?",
+      "sample_opener": "Sir, customer protection and RBI fair practice codes are non-negotiable. I would respectfully decline to bundle the product without informed consent, while actively identifying compliant avenues to bridge the target."
+    },
+    {
+      "id": "sbi_oral_004",
+      "category": "Group Exercise / Prioritization",
+      "title": "Branch Resource Reallocation Crisis",
+      "framework": "Immediate Risk Containment -> Statutory/Customer Criticality -> Orderly Queue Mitigation",
+      "prompt": "You have three counters and only two staff members: a mob demanding old age pension cash, a local MLA demanding urgent overdraft sanction, and a CBS clearing server that must be reconciled in 30 minutes to avoid a regulatory fine. Prioritize.",
+      "sample_opener": "My prioritization order would be: First, secure regulatory clearing to avoid statutory penalty; simultaneously assign the counter to dispense elderly pensions; and personally attend to the MLA in the interim to review documentation."
+    },
+    {
+      "id": "sbi_oral_005",
+      "category": "Customer Management & Digital Divide",
+      "title": "Handling Senior Citizen Digital Reluctance",
+      "framework": "Empathy First -> Security Demonstration -> Assisted Self-Service Transition",
+      "prompt": "A long-time 75-year-old pensioner refuses to use the passbook printing kiosk or ATM, insisting on waiting in an hour-long teller queue and creating operational friction. How do you handle this permanently?",
+      "sample_opener": "Sir, senior citizens seek security and human validation over speed. I would not dismiss their preference; instead, I would walk them personally to the kiosk, execute the transaction beside them, and build their confidence step-by-step."
+    },
+    {
+      "id": "sbi_oral_006",
+      "category": "Financial Sector Dynamics",
+      "title": "Rising Credit-Deposit (C-D) Ratio Concerns",
+      "framework": "Structural Imbalance -> Funding Cost Implications -> Branch-Level Deposit Mobilization",
+      "prompt": "RBI has recently raised red flags regarding the widening gap between credit growth and deposit growth in commercial banks. As a future Branch Manager, what practical steps would you take to mobilize sticky retail deposits?",
+      "sample_opener": "Sir, bridging the C-D gap requires shifting focus from rate-sensitive bulk deposits to granular, low-cost CASA accounts by capturing community payrolls, local merchant cashflows, and targeted institutional accounts."
+    }
+  ]
+}
