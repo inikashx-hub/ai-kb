@@ -7,6 +7,7 @@ export declare const HOOK_BLOCKING_EXIT_CODE = 2;
 export declare const HOOK_EVENT_DESCRIPTIONS: Record<string, string>;
 export declare function normalizeHookEventName(rawEvent?: string): string;
 export declare function parseHooksConfigJson(rawJson?: string, sourcePath?: string): {
+    error?: undefined;
     ok: boolean;
     sourcePath: string;
     hooks: any[];
@@ -15,7 +16,6 @@ export declare function parseHooksConfigJson(rawJson?: string, sourcePath?: stri
         event: string;
         reason: string;
     }[];
-    error?: undefined;
 } | {
     ok: boolean;
     sourcePath: string;
@@ -66,12 +66,12 @@ export declare function parseSkillMarkdown(raw?: string, relPath?: string, scope
     valid: boolean;
 };
 export declare function parsePluginManifestJson(raw?: string, relPath?: string): {
+    description?: undefined;
     ok: boolean;
     path: string;
     name: string;
     error: string;
     version?: undefined;
-    description?: undefined;
     skills?: undefined;
     rejected?: undefined;
     hooksPath?: undefined;
@@ -157,14 +157,14 @@ export declare function canClaimTeamTask(task: any, allTasks?: any[], _actor?: s
     quarantined: boolean;
     reason: any;
 } | {
-    quarantined?: undefined;
     reason?: undefined;
+    quarantined?: undefined;
     ok: boolean;
 };
 export declare function createTeamMessageRecord({ from, to, body, taskId, replyToId, provenanceId, }?: Record<string, any>): {
+    message?: undefined;
     ok: boolean;
     error: string;
-    message?: undefined;
 } | {
     error?: undefined;
     ok: boolean;

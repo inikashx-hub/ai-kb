@@ -427,3 +427,12 @@ test("server-edge persists domain packs, active selection, imports, and rejects 
     await ctx.close();
   }
 });
+
+test("autonomous coding tool allowlist includes code_spawn_subagent and code_task_board", () => {
+  assert.ok(DEFAULT_CODE_AUTONOMOUS_TOOL_ALLOWLIST.includes("code_spawn_subagent"));
+  assert.ok(DEFAULT_CODE_AUTONOMOUS_TOOL_ALLOWLIST.includes("code_task_board"));
+  const swe = getBuiltInDomainPack("software-engineering");
+  assert.ok(swe.autonomousProfile.defaultToolAllowlist.includes("code_spawn_subagent"));
+  assert.ok(swe.autonomousProfile.defaultToolAllowlist.includes("code_task_board"));
+});
+

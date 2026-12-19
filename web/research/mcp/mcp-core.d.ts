@@ -35,9 +35,9 @@ export declare function classifyMcpToolAccess(tool?: any): "read" | "write";
 export declare function validateMcpEndpointUrl(rawUrl?: string, { allowLocalhost }?: {
     allowLocalhost?: boolean;
 }): {
+    url?: undefined;
     ok: boolean;
     error: string;
-    url?: undefined;
     origin?: undefined;
 } | {
     error?: undefined;
@@ -46,10 +46,10 @@ export declare function validateMcpEndpointUrl(rawUrl?: string, { allowLocalhost
     origin: string;
 };
 export declare function validateStdioCommand(command?: string, args?: any[]): {
+    args?: undefined;
     ok: boolean;
     error: string;
     command?: undefined;
-    args?: undefined;
 } | {
     error?: undefined;
     ok: boolean;

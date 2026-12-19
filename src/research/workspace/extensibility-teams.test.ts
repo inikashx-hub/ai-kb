@@ -11,9 +11,12 @@ import {
   evaluatePluginBundle,
   getHooksForEvent,
   matchHookToolPattern,
+  parseGitPluginSpec,
   parseHooksConfigJson,
   parsePluginManifestJson,
+  parseServerSkillCommand,
   parseSkillMarkdown,
+  resolveServerSkillMatch,
   runBuiltinPreToolHook,
   summarizeTeamState,
 } from './extensibility-teams.js';
@@ -154,3 +157,81 @@ test('Agent Teams pure records, dependency gating, messaging, and permission sum
   assert.equal(summary.unreadMessages, 1);
   assert.equal(summary.pendingPermissions, 1);
 });
+
+test('parseGitPluginSpec strictly validates owner/repo[@ref] and rejects flags, traversal, and arbitrary URLs', () => {
+  const simple = parseGitPluginSpec('acme/qa-toolkit');
+  assert.equal(simple.ok, true);
+  if (simple.ok) {
+    assert.equal(simple.owner, 'acme');
+    assert.equal(simple.repo, 'qa-toolkit');
+    assert.equal(simple.ref, '');
+    assert.equal(simple.cloneUrl, 'https://github.com/acme/qa-toolkit.git');
+    assert.equal(simple.pluginDirName, 'acme__qa-toolkit');
+  }
+
+  const withRef = parseGitPluginSpec('acme/qa-toolkit@v1.2.3');
+  assert.equal(withRef.ok, true);
+  if (withRef.ok) assert.equal(withRef.ref, 'v1.2.3');
+
+  const withOverride = parseGitPluginSpec('acme/qa-toolkit.git', 'release/2026');
+  assert.equal(withOverride.ok, true);
+  if (withOverride.ok) {
+    assert.equal(withOverride.repo, 'qa-toolkit');
+    assert.equal(withOverride.ref, 'release/2026');
+  }
+
+  assert.equal(parseGitPluginSpec('').ok, false);
+  assert.equal(parseGitPluginSpec('--upload-pack=evil/repo').ok, false);
+  assert.equal(parseGitPluginSpec('acme/../etc').ok, false);
+  assert.equal(parseGitPluginSpec('https://evil.com/a/b.git').ok, false);
+  assert.equal(parseGitPluginSpec('git@github.com:acme/repo.git').ok, false);
+  assert.equal(parseGitPluginSpec('acme/repo;whoami').ok, false);
+  assert.equal(parseGitPluginSpec('acme/repo@../bad').ok, false);
+  assert.equal(parseGitPluginSpec('acme/repo@--flag').ok, false);
+  assert.equal(parseGitPluginSpec('only-one-segment').ok, false);
+  assert.equal(parseGitPluginSpec('a/b/c').ok, false);
+});
+
+test('parseServerSkillCommand and resolveServerSkillMatch route bundled server:skill commands deterministically', () => {
+  const cmd = parseServerSkillCommand('/qa-kit:audit src/server');
+  assert.equal(cmd.ok, true);
+  if (cmd.ok) {
+    assert.equal(cmd.server, 'qa-kit');
+    assert.equal(cmd.skillName, 'audit');
+    assert.equal(cmd.args, 'src/server');
+    assert.equal(cmd.command, 'qa-kit:audit');
+  }
+  assert.equal(parseServerSkillCommand('no-colon').ok, false);
+  assert.equal(parseServerSkillCommand(':missing-server').ok, false);
+  assert.equal(parseServerSkillCommand('bad:cmd:extra').ok, false);
+
+  const skillA = parseSkillMarkdown(
+    '---\nname: audit\ndescription: Audit repository security and tests.\nserver: qa-kit\n---\n# Audit',
+    '.claude/plugins/acme__qa-kit/skills/audit/SKILL.md',
+    'plugin'
+  );
+  const skillB = parseSkillMarkdown(
+    '---\nname: deploy\ndescription: Deploy checks for ops plugin.\n---\n# Deploy',
+    '.claude/plugins/acme__ops-kit/skills/deploy/SKILL.md',
+    'plugin'
+  );
+  const plugins = [
+    { name: 'qa-kit', path: '.claude/plugins/acme__qa-kit/plugin.json', skills: ['skills/audit/SKILL.md'] },
+    { name: 'ops-kit', path: '.claude/plugins/acme__ops-kit/plugin.json', skills: ['skills/deploy/SKILL.md'] },
+  ];
+
+  const matchA = resolveServerSkillMatch('/qa-kit:audit --strict', [skillA, skillB], plugins, [{ id: 'qa-kit' }]);
+  assert.equal(matchA.ok, true);
+  assert.equal(matchA.skill.path, skillA.path);
+  assert.equal(matchA.args, '--strict');
+  assert.equal(matchA.plugin.name, 'qa-kit');
+
+  const matchShortRepo = resolveServerSkillMatch('ops-kit:deploy', [skillA, skillB], plugins, []);
+  assert.equal(matchShortRepo.ok, true);
+  assert.equal(matchShortRepo.skill.path, skillB.path);
+
+  const missSkill = resolveServerSkillMatch('qa-kit:missing', [skillA, skillB], plugins, []);
+  assert.equal(missSkill.ok, false);
+  assert.match(missSkill.error, /Available: qa-kit:audit/);
+});
+

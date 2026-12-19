@@ -732,11 +732,13 @@ export function buildSandboxedSpawnSpec(opts: {
     };
   }
 
+  // Note: landlock_seccomp profile is advisory metadata until a kernel launcher
+  // binary is wired; never claim osIsolated: true for raw unwrapped spawns.
   return {
     spawnCommand: command,
     spawnArgs: args,
-    backend: backend === 'landlock_seccomp' ? 'landlock_seccomp' : 'constrained_exec',
-    osIsolated: backend === 'landlock_seccomp',
+    backend: 'constrained_exec',
+    osIsolated: false,
     networkPolicy: sandlockProfile.networkPolicy,
     sandlockProfile,
   };

@@ -1015,10 +1015,10 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         else if (toolName === 'code_read_file') out = codingMgr.readFile({ workspaceId: wsId, ...(args || {}) });
         else if (toolName === 'code_diagnostics') out = await codingMgr.runDiagnostics({ workspaceId: wsId, sessionId: args?.sessionId || '', relPath: args?.path || '' });
         else if (toolName === 'code_diff') out = await codingMgr.getDiff({ workspaceId: wsId, sessionId: args?.sessionId || '' });
-        else if (toolName === 'code_lsp_hover') out = await codingMgr.lspHover({ workspaceId: wsId, sessionId: args?.sessionId || '', path: args?.path || '', line: args?.line, column: args?.column });
-        else if (toolName === 'code_lsp_definition') out = await codingMgr.lspDefinition({ workspaceId: wsId, sessionId: args?.sessionId || '', path: args?.path || '', line: args?.line, column: args?.column });
-        else if (toolName === 'code_lsp_references') out = await codingMgr.lspReferences({ workspaceId: wsId, sessionId: args?.sessionId || '', path: args?.path || '', line: args?.line, column: args?.column });
-        else if (toolName === 'code_lsp_symbols') out = await codingMgr.lspSymbols({ workspaceId: wsId, sessionId: args?.sessionId || '', path: args?.path || '' });
+        else if (toolName === 'code_lsp_hover') out = await codingMgr.lspHover({ workspaceId: wsId, sessionId: args?.sessionId || '', path: args?.path || '', line: args?.line, column: args?.column, expectedEpoch: args?.expectedEpoch });
+        else if (toolName === 'code_lsp_definition') out = await codingMgr.lspDefinition({ workspaceId: wsId, sessionId: args?.sessionId || '', path: args?.path || '', line: args?.line, column: args?.column, expectedEpoch: args?.expectedEpoch });
+        else if (toolName === 'code_lsp_references') out = await codingMgr.lspReferences({ workspaceId: wsId, sessionId: args?.sessionId || '', path: args?.path || '', line: args?.line, column: args?.column, expectedEpoch: args?.expectedEpoch });
+        else if (toolName === 'code_lsp_symbols') out = await codingMgr.lspSymbols({ workspaceId: wsId, sessionId: args?.sessionId || '', path: args?.path || '', expectedEpoch: args?.expectedEpoch });
         if (!out?.ok) return null;
         return {
           toolResult: out,
@@ -3812,6 +3812,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           path: codeArgs.path || '',
           line: codeArgs.line,
           column: codeArgs.column,
+          expectedEpoch: codeArgs.expectedEpoch,
         });
         exec = {
           toolResult: hoverRes,
@@ -3834,6 +3835,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           path: codeArgs.path || '',
           line: codeArgs.line,
           column: codeArgs.column,
+          expectedEpoch: codeArgs.expectedEpoch,
         });
         exec = {
           toolResult: defRes,
@@ -3854,6 +3856,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           path: codeArgs.path || '',
           line: codeArgs.line,
           column: codeArgs.column,
+          expectedEpoch: codeArgs.expectedEpoch,
         });
         exec = {
           toolResult: refRes,
@@ -3872,6 +3875,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
           path: codeArgs.path || '',
+          expectedEpoch: codeArgs.expectedEpoch,
         });
         exec = {
           toolResult: symRes,

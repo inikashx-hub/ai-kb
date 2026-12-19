@@ -45,9 +45,9 @@ export declare function createDynamicRetrievalController({ runRetrieve, onUpdate
         outcomeFilter?: string;
         immediate?: boolean;
     }) => Promise<{
+        error?: undefined;
         stale: boolean;
         result: any;
-        error?: undefined;
     } | {
         stale: boolean;
         error: any;

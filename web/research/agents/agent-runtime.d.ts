@@ -131,8 +131,11 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
     ok: boolean;
     status: number;
     body: {
-        error: string;
+        code?: undefined;
         reason?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
+        error: string;
         errors?: undefined;
         blockedByDlp?: undefined;
         dlpTier?: undefined;
@@ -144,16 +147,15 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
         passkeyRequired?: undefined;
         requiresEndorsement?: undefined;
         requiresDeclassification?: undefined;
-        argDigestSha256?: undefined;
         pendingExternalStateEpoch?: undefined;
         currentExternalStateEpoch?: undefined;
-        code?: undefined;
-        receiptId?: undefined;
     };
+    submittedArgDigestSha256?: undefined;
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
     approvalId?: undefined;
     approved?: undefined;
     verifiedByPushToken?: undefined;
-    submittedArgDigestSha256?: undefined;
     resolvedArgs?: undefined;
     selectedChoice?: undefined;
     choiceApplied?: undefined;
@@ -162,12 +164,13 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
     formContent?: undefined;
     committedPreviewReceipt?: undefined;
     committedDigestSha256?: undefined;
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
 } | {
     ok: boolean;
     status: number;
     body: {
+        code?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
         error: string;
         reason: any;
         errors?: undefined;
@@ -181,16 +184,15 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
         passkeyRequired?: undefined;
         requiresEndorsement?: undefined;
         requiresDeclassification?: undefined;
-        argDigestSha256?: undefined;
         pendingExternalStateEpoch?: undefined;
         currentExternalStateEpoch?: undefined;
-        code?: undefined;
-        receiptId?: undefined;
     };
+    submittedArgDigestSha256?: undefined;
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
     approvalId?: undefined;
     approved?: undefined;
     verifiedByPushToken?: undefined;
-    submittedArgDigestSha256?: undefined;
     resolvedArgs?: undefined;
     selectedChoice?: undefined;
     choiceApplied?: undefined;
@@ -199,13 +201,13 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
     formContent?: undefined;
     committedPreviewReceipt?: undefined;
     committedDigestSha256?: undefined;
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
 } | {
     ok: boolean;
     status: number;
     body: {
         reason?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
         error: string;
         errors: string[];
         code: string;
@@ -219,15 +221,15 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
         passkeyRequired?: undefined;
         requiresEndorsement?: undefined;
         requiresDeclassification?: undefined;
-        argDigestSha256?: undefined;
         pendingExternalStateEpoch?: undefined;
         currentExternalStateEpoch?: undefined;
-        receiptId?: undefined;
     };
+    submittedArgDigestSha256?: undefined;
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
     approvalId?: undefined;
     approved?: undefined;
     verifiedByPushToken?: undefined;
-    submittedArgDigestSha256?: undefined;
     resolvedArgs?: undefined;
     selectedChoice?: undefined;
     choiceApplied?: undefined;
@@ -236,13 +238,14 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
     formContent?: undefined;
     committedPreviewReceipt?: undefined;
     committedDigestSha256?: undefined;
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
 } | {
     ok: boolean;
     status: number;
     body: {
+        code?: undefined;
         reason?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
         errors?: undefined;
         error: string;
         blockedByDlp: boolean;
@@ -255,16 +258,15 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
         passkeyRequired?: undefined;
         requiresEndorsement?: undefined;
         requiresDeclassification?: undefined;
-        argDigestSha256?: undefined;
         pendingExternalStateEpoch?: undefined;
         currentExternalStateEpoch?: undefined;
-        code?: undefined;
-        receiptId?: undefined;
     };
+    submittedArgDigestSha256?: undefined;
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
     approvalId?: undefined;
     approved?: undefined;
     verifiedByPushToken?: undefined;
-    submittedArgDigestSha256?: undefined;
     resolvedArgs?: undefined;
     selectedChoice?: undefined;
     choiceApplied?: undefined;
@@ -273,13 +275,13 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
     formContent?: undefined;
     committedPreviewReceipt?: undefined;
     committedDigestSha256?: undefined;
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
 } | {
     ok: boolean;
     status: number;
     body: {
         reason?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
         errors?: undefined;
         blockedByDlp?: undefined;
         dlpTier?: undefined;
@@ -293,15 +295,15 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
         passkeyRequired?: undefined;
         requiresEndorsement?: undefined;
         requiresDeclassification?: undefined;
-        argDigestSha256?: undefined;
         pendingExternalStateEpoch?: undefined;
         currentExternalStateEpoch?: undefined;
-        receiptId?: undefined;
     };
+    submittedArgDigestSha256?: undefined;
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
     approvalId?: undefined;
     approved?: undefined;
     verifiedByPushToken?: undefined;
-    submittedArgDigestSha256?: undefined;
     resolvedArgs?: undefined;
     selectedChoice?: undefined;
     choiceApplied?: undefined;
@@ -310,13 +312,13 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
     formContent?: undefined;
     committedPreviewReceipt?: undefined;
     committedDigestSha256?: undefined;
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
 } | {
     ok: boolean;
     status: number;
     body: {
         reason?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
         errors?: undefined;
         blockedByDlp?: undefined;
         dlpTier?: undefined;
@@ -330,15 +332,15 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
         passkeyRequired?: undefined;
         requiresEndorsement?: undefined;
         requiresDeclassification?: undefined;
-        argDigestSha256?: undefined;
         pendingExternalStateEpoch?: undefined;
         currentExternalStateEpoch?: undefined;
-        receiptId?: undefined;
     };
+    submittedArgDigestSha256?: undefined;
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
     approvalId?: undefined;
     approved?: undefined;
     verifiedByPushToken?: undefined;
-    submittedArgDigestSha256?: undefined;
     resolvedArgs?: undefined;
     selectedChoice?: undefined;
     choiceApplied?: undefined;
@@ -347,13 +349,13 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
     formContent?: undefined;
     committedPreviewReceipt?: undefined;
     committedDigestSha256?: undefined;
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
 } | {
+    submittedArgDigestSha256?: undefined;
     ok: boolean;
     status: number;
     body: {
         reason?: undefined;
+        receiptId?: undefined;
         errors?: undefined;
         blockedByDlp?: undefined;
         dlpTier?: undefined;
@@ -370,12 +372,12 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
         argDigestSha256: string;
         pendingExternalStateEpoch?: undefined;
         currentExternalStateEpoch?: undefined;
-        receiptId?: undefined;
     };
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
     approvalId?: undefined;
     approved?: undefined;
     verifiedByPushToken?: undefined;
-    submittedArgDigestSha256?: undefined;
     resolvedArgs?: undefined;
     selectedChoice?: undefined;
     choiceApplied?: undefined;
@@ -384,13 +386,15 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
     formContent?: undefined;
     committedPreviewReceipt?: undefined;
     committedDigestSha256?: undefined;
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
 } | {
+    submittedArgDigestSha256?: undefined;
     ok: boolean;
     status: number;
     body: {
+        code?: undefined;
         reason?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
         errors?: undefined;
         blockedByDlp?: undefined;
         dlpTier?: undefined;
@@ -403,16 +407,14 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
         passkeyRequired: boolean;
         requiresEndorsement: boolean;
         requiresDeclassification: boolean;
-        argDigestSha256?: undefined;
         pendingExternalStateEpoch?: undefined;
         currentExternalStateEpoch?: undefined;
-        code?: undefined;
-        receiptId?: undefined;
     };
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
     approvalId?: undefined;
     approved?: undefined;
     verifiedByPushToken?: undefined;
-    submittedArgDigestSha256?: undefined;
     resolvedArgs?: undefined;
     selectedChoice?: undefined;
     choiceApplied?: undefined;
@@ -421,13 +423,13 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
     formContent?: undefined;
     committedPreviewReceipt?: undefined;
     committedDigestSha256?: undefined;
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
 } | {
+    submittedArgDigestSha256?: undefined;
     ok: boolean;
     status: any;
     body: {
         reason?: undefined;
+        receiptId?: undefined;
         errors?: undefined;
         blockedByDlp?: undefined;
         dlpTier?: undefined;
@@ -444,12 +446,12 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
         argDigestSha256: string;
         pendingExternalStateEpoch?: undefined;
         currentExternalStateEpoch?: undefined;
-        receiptId?: undefined;
     };
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
     approvalId?: undefined;
     approved?: undefined;
     verifiedByPushToken?: undefined;
-    submittedArgDigestSha256?: undefined;
     resolvedArgs?: undefined;
     selectedChoice?: undefined;
     choiceApplied?: undefined;
@@ -458,13 +460,16 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
     formContent?: undefined;
     committedPreviewReceipt?: undefined;
     committedDigestSha256?: undefined;
+} | {
+    submittedArgDigestSha256?: undefined;
     requiresEndorsement?: undefined;
     requiresDeclassification?: undefined;
-} | {
     ok: boolean;
     status: number;
     body: {
         reason?: undefined;
+        receiptId?: undefined;
+        argDigestSha256?: undefined;
         errors?: undefined;
         blockedByDlp?: undefined;
         dlpTier?: undefined;
@@ -476,17 +481,14 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
         passkeyRequired?: undefined;
         requiresEndorsement?: undefined;
         requiresDeclassification?: undefined;
-        argDigestSha256?: undefined;
         error: string;
         code: string;
         pendingExternalStateEpoch: string;
         currentExternalStateEpoch: string;
-        receiptId?: undefined;
     };
     approvalId?: undefined;
     approved?: undefined;
     verifiedByPushToken?: undefined;
-    submittedArgDigestSha256?: undefined;
     resolvedArgs?: undefined;
     selectedChoice?: undefined;
     choiceApplied?: undefined;
@@ -495,13 +497,15 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
     formContent?: undefined;
     committedPreviewReceipt?: undefined;
     committedDigestSha256?: undefined;
+} | {
+    submittedArgDigestSha256?: undefined;
     requiresEndorsement?: undefined;
     requiresDeclassification?: undefined;
-} | {
     ok: boolean;
     status: number;
     body: {
         reason?: undefined;
+        argDigestSha256?: undefined;
         errors?: undefined;
         blockedByDlp?: undefined;
         dlpTier?: undefined;
@@ -513,7 +517,6 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
         passkeyRequired?: undefined;
         requiresEndorsement?: undefined;
         requiresDeclassification?: undefined;
-        argDigestSha256?: undefined;
         pendingExternalStateEpoch?: undefined;
         currentExternalStateEpoch?: undefined;
         error: string;
@@ -523,7 +526,6 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
     approvalId?: undefined;
     approved?: undefined;
     verifiedByPushToken?: undefined;
-    submittedArgDigestSha256?: undefined;
     resolvedArgs?: undefined;
     selectedChoice?: undefined;
     choiceApplied?: undefined;
@@ -532,8 +534,6 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
     formContent?: undefined;
     committedPreviewReceipt?: undefined;
     committedDigestSha256?: undefined;
-    requiresEndorsement?: undefined;
-    requiresDeclassification?: undefined;
 } | {
     status?: undefined;
     body?: undefined;

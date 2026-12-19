@@ -20,6 +20,7 @@ import {
   isToolAllowedInPlanMode,
   parsePlanDraftFromResponse,
 } from './coding-session.js';
+import { evaluateStratumL1ProvenanceGate } from './stratum-memory.js';
 
 test('isRepoRuleFilename recognizes base and local override rule files case-insensitively', () => {
   assert.equal(isRepoRuleFilename('CLAUDE.md'), true);
@@ -245,4 +246,15 @@ test('rewind preview and clear/undo buffer restore thread state accurately', () 
   assert.equal(restoreClearedThread(thread, undo), true);
   assert.equal(thread.nodes.length, 4);
   assert.equal(thread.compactionSummary, '<session-summary>x</session-summary>');
+});
+
+test('evaluateStratumL1ProvenanceGate blocks canonical rac-lineage poisoning fields and allows clean state', () => {
+  const base = { title: 'Build command', content: 'Run npm test', source: 'internal_ship' };
+  assert.equal(evaluateStratumL1ProvenanceGate({ ...base, racState: { poisoned: false, ddgPoisoned: false, taintSignals: [] } }).allowed, true);
+  assert.equal(evaluateStratumL1ProvenanceGate({ ...base, racState: { poisoned: true } }).allowed, false);
+  assert.equal(evaluateStratumL1ProvenanceGate({ ...base, racState: { ddgPoisoned: true } }).allowed, false);
+  assert.equal(evaluateStratumL1ProvenanceGate({ ...base, racState: { taintSignals: ['indirect_injection'] } }).allowed, false);
+  assert.equal(evaluateStratumL1ProvenanceGate({ ...base, racState: { poisonedNodeIds: ['node_1'] } }).allowed, false);
+  assert.equal(evaluateStratumL1ProvenanceGate({ ...base, racState: { tainted: true } }).allowed, false);
+  assert.equal(evaluateStratumL1ProvenanceGate({ ...base, racState: { quarantined: true } }).allowed, false);
 });

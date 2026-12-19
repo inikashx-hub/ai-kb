@@ -1242,6 +1242,7 @@
             <div class="coding-subtab-row">
               <div class="segmented" role="tablist" aria-label="Coding workbench views">
                 <button type="button" class="seg-btn active" id="codingSubTabFiles" data-coding-tab="files" role="tab" aria-selected="true">Files</button>
+                <button type="button" class="seg-btn" id="codingSubTabConsole" data-coding-tab="console" role="tab" aria-selected="false">Console</button>
                 <button type="button" class="seg-btn" id="codingSubTabDiff" data-coding-tab="diff" role="tab" aria-selected="false">Diff</button>
                 <button type="button" class="seg-btn" id="codingSubTabDiag" data-coding-tab="diagnostics" role="tab" aria-selected="false">Diagnostics</button>
                 <button type="button" class="seg-btn" id="codingSubTabTerm" data-coding-tab="terminal" role="tab" aria-selected="false">Terminal</button>
@@ -1270,6 +1271,95 @@
                     </div>
                   </div>
                   <pre class="coding-file-pre tabular" id="codingFileContent">Click any file or grep match to inspect line-numbered source and FeAVL revision history.</pre>
+                </div>
+              </div>
+            </div>
+
+            <div class="coding-subpanel hidden" id="codingConsolePanel">
+              <div class="coding-console-actionbar" id="codingConsoleActionBar" role="toolbar" aria-label="Autonomous console actions">
+                <button type="button" class="primary-btn" id="codingActionApproveBtn" disabled>Approve <span id="codingActionApproveCount"></span></button>
+                <button type="button" class="batch-btn" id="codingActionRewindBtn" disabled>Rewind</button>
+                <button type="button" class="batch-btn" id="codingActionMergeBtn" disabled>Merge</button>
+                <button type="button" class="good-btn" id="codingActionDraftPrBtn" disabled>Open Draft PR</button>
+                <button type="button" class="batch-btn" id="codingConsoleRefreshBtn" style="margin-left:auto;">Sync</button>
+              </div>
+              <div class="coding-console-grid">
+                <div class="coding-console-card">
+                  <div class="coding-console-card-head">
+                    <strong>Task DAG</strong>
+                    <span class="meta tabular" id="codingConsoleDagMeta">0 tasks</span>
+                  </div>
+                  <form class="coding-console-inline-form" id="codingDagAddForm">
+                    <input type="text" id="codingDagTitleInput" placeholder="Add subtask to DAG..." aria-label="New DAG task title" />
+                    <button type="submit" class="batch-btn">Add</button>
+                  </form>
+                  <div class="coding-console-card-body" id="codingConsoleTaskDag">
+                    <div class="meta">No team tasks yet.</div>
+                  </div>
+                </div>
+
+                <div class="coding-console-card">
+                  <div class="coding-console-card-head">
+                    <strong>Subagents &amp; Leases</strong>
+                    <span class="meta tabular" id="codingConsoleSubagentsMeta">0 wt</span>
+                  </div>
+                  <div class="coding-console-card-body" id="codingConsoleSubagents">
+                    <div class="meta">No active worktrees yet.</div>
+                  </div>
+                </div>
+
+                <div class="coding-console-card">
+                  <div class="coding-console-card-head">
+                    <strong>Hooks &amp; Classifier</strong>
+                    <span class="meta tabular" id="codingConsoleDecisionsMeta">mode: auto</span>
+                  </div>
+                  <form class="coding-console-inline-form" id="codingPolicyPreviewForm">
+                    <input type="text" id="codingPolicyPreviewInput" placeholder="Preview command policy..." aria-label="Preview command against auto-mode classifier" />
+                    <button type="submit" class="batch-btn">Test</button>
+                  </form>
+                  <div class="coding-console-card-body" id="codingConsoleDecisions">
+                    <div class="meta">No recent hook or classifier decisions.</div>
+                  </div>
+                </div>
+
+                <div class="coding-console-card">
+                  <div class="coding-console-card-head">
+                    <strong>Diff &amp; DRA Residue</strong>
+                    <div class="btns">
+                      <button type="button" class="batch-btn" id="codingDraAnalyzeBtn">Analyze</button>
+                      <button type="button" class="batch-btn" id="codingDraPruneBtn">Prune</button>
+                    </div>
+                  </div>
+                  <div class="coding-console-card-body" id="codingConsoleDra">
+                    <div class="meta">No residue flags detected.</div>
+                  </div>
+                </div>
+
+                <div class="coding-console-card">
+                  <div class="coding-console-card-head">
+                    <strong>Stratum Memory</strong>
+                    <div class="btns">
+                      <span class="meta tabular" id="codingConsoleStratumMeta">L0/L1/L2</span>
+                      <button type="button" class="batch-btn" id="codingStratumRefreshBtn">Refresh</button>
+                    </div>
+                  </div>
+                  <form class="coding-console-inline-form" id="codingStratumNoteForm">
+                    <input type="text" id="codingStratumNoteInput" placeholder="Save verified gotcha/note..." aria-label="Add verified Stratum L1 note" />
+                    <button type="submit" class="batch-btn">Save</button>
+                  </form>
+                  <div class="coding-console-card-body" id="codingConsoleStratum">
+                    <div class="meta">Select a worktree and click Sync to inspect Stratum memory.</div>
+                  </div>
+                </div>
+
+                <div class="coding-console-card">
+                  <div class="coding-console-card-head">
+                    <strong>Checkpoints &amp; Rewind</strong>
+                    <span class="meta tabular" id="codingConsoleCheckpointsMeta">0 saved</span>
+                  </div>
+                  <div class="coding-console-card-body" id="codingConsoleCheckpoints">
+                    <div class="meta">No checkpoints captured yet for this worktree.</div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1316,6 +1406,10 @@
               <input type="text" id="codingPrTitleInput" maxlength="160" placeholder="Pull Request title" aria-label="Pull Request title" />
               <input type="text" id="codingPrBaseInput" maxlength="64" value="main" placeholder="Base branch (default: main)" aria-label="Base branch" />
               <textarea id="codingPrBodyInput" rows="3" placeholder="Summary of verified changes and checks..." aria-label="Pull Request description"></textarea>
+              <label class="coding-pr-draft-toggle">
+                <input type="checkbox" id="codingPrDraftCheckbox" checked />
+                <span>Open as Draft PR</span>
+              </label>
               <div class="coding-pr-actions">
                 <button type="submit" class="good-btn" id="codingPrSubmitBtn">Confirm Push &amp; Open PR</button>
                 <button type="button" class="batch-btn" id="codingPrCancelBtn">Cancel</button>

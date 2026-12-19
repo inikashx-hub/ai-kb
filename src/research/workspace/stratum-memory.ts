@@ -258,11 +258,21 @@ export function evaluateStratumL1ProvenanceGate(input: {
       riskFlags,
     };
   }
-  if (input.racState && (input.racState.tainted || input.racState.quarantined)) {
+  const racState = input.racState;
+  const racPoisoned = Boolean(
+    racState &&
+      (racState.tainted ||
+        racState.quarantined ||
+        racState.poisoned ||
+        racState.ddgPoisoned ||
+        (Array.isArray(racState.taintSignals) && racState.taintSignals.length > 0) ||
+        (Array.isArray(racState.poisonedNodeIds) && racState.poisonedNodeIds.length > 0))
+  );
+  if (racPoisoned) {
     riskFlags.push('rac_tainted');
     return {
       allowed: false,
-      reason: 'Blocked by RAC provenance gate: session lineage is marked tainted/quarantined.',
+      reason: 'Blocked by RAC provenance gate: session lineage is marked poisoned/tainted/quarantined.',
       riskFlags,
     };
   }

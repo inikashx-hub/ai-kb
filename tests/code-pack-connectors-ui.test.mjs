@@ -24,7 +24,7 @@ test('Category 5: Code-pack Repo/CI slot connectors persist safely (0o600, maske
     assert.ok(initial.connectors.every(c => !c.connected && !c.hasToken));
 
     // 2. Reject invalid HTTPS/SSRF URL & bad repo slug
-    const badUrl = manager.upsertCodeSlotConnector({
+    const badUrl = await manager.upsertCodeSlotConnector({
       workspaceId: 'default',
       slotId: 'code',
       input: {
@@ -37,7 +37,7 @@ test('Category 5: Code-pack Repo/CI slot connectors persist safely (0o600, maske
     assert.equal(badUrl.status, 400);
 
     // 3. Save GitHub code slot with token; ensure secret is NEVER echoed in response
-    const savedCode = manager.upsertCodeSlotConnector({
+    const savedCode = await manager.upsertCodeSlotConnector({
       workspaceId: 'default',
       slotId: 'code',
       input: {
@@ -56,7 +56,7 @@ test('Category 5: Code-pack Repo/CI slot connectors persist safely (0o600, maske
     assert.equal(JSON.stringify(savedCode).includes('SUPERSECRETTOKEN'), false);
 
     // 4. Save Linear ops slot and confirm 0o600 file permissions
-    const savedOps = manager.upsertCodeSlotConnector({
+    const savedOps = await manager.upsertCodeSlotConnector({
       workspaceId: 'default',
       slotId: 'ops',
       input: {
@@ -73,7 +73,7 @@ test('Category 5: Code-pack Repo/CI slot connectors persist safely (0o600, maske
     assert.match(rawStore, /enc:v1:/);
 
     // 5. Updating repo/branch without sending token preserves existing token
-    const updated = manager.upsertCodeSlotConnector({
+    const updated = await manager.upsertCodeSlotConnector({
       workspaceId: 'default',
       slotId: 'code',
       input: {
@@ -100,7 +100,7 @@ test('Category 5: Code-pack Repo/CI slot connectors persist safely (0o600, maske
     assert.ok(other.connectors.every(c => !c.connected && !c.hasToken));
 
     // 8. Delete / unlink slot
-    const deleted = manager.deleteCodeSlotConnector({ workspaceId: 'default', slotId: 'code' });
+    const deleted = await manager.deleteCodeSlotConnector({ workspaceId: 'default', slotId: 'code' });
     assert.equal(deleted.ok, true);
     const afterDelete = manager.getCodeSlotConnectors({ workspaceId: 'default' });
     const codeSlot = afterDelete.connectors.find(c => c.slotId === 'code');

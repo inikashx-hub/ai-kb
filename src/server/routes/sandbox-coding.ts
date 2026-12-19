@@ -840,10 +840,12 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
   app.get('/api/coding/lsp/symbols', async (req: Request, res: Response) => {
     const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const rawEpoch = req.query.expectedEpoch;
     const out = await ctx.codingManager.lspSymbols({
       workspaceId: auth.workspaceId,
       sessionId: String(req.query.sessionId || '').trim(),
       path: String(req.query.path || '').trim(),
+      expectedEpoch: rawEpoch !== undefined && rawEpoch !== '' ? rawEpoch : undefined,
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -857,6 +859,7 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       path: String(req.body?.path || '').trim(),
       line: Number(req.body?.line) || 1,
       column: Number(req.body?.column) || 1,
+      expectedEpoch: req.body?.expectedEpoch,
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -870,6 +873,7 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       path: String(req.body?.path || '').trim(),
       line: Number(req.body?.line) || 1,
       column: Number(req.body?.column) || 1,
+      expectedEpoch: req.body?.expectedEpoch,
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -883,6 +887,7 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       path: String(req.body?.path || '').trim(),
       line: Number(req.body?.line) || 1,
       column: Number(req.body?.column) || 1,
+      expectedEpoch: req.body?.expectedEpoch,
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -968,6 +973,11 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
   app.post('/api/coding/sessions/:id/ship-check', async (req: Request, res: Response) => {
     const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const serverTaint = ctx.serverSandbox.getWorkspaceTaintStatus?.(auth.workspaceId) || null;
+    const serverTainted = Boolean(serverTaint?.workspaceTainted);
+    const serverReasons = Array.isArray(serverTaint?.reasons) ? serverTaint.reasons.map(String) : [];
+    const clientReasons = Array.isArray(req.body?.taintedReasons) ? req.body.taintedReasons.map(String) : [];
+    const mergedTaintReasons = Array.from(new Set([...serverReasons, ...clientReasons]));
     const out = await ctx.codingManager.runShipChecks({
       workspaceId: auth.workspaceId,
       sessionId: String(req.params.id || '').trim(),
@@ -979,10 +989,11 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       commitMessage: String(req.body?.commitMessage || '').trim(),
       prTitle: String(req.body?.prTitle || '').trim(),
       prBody: String(req.body?.prBody || ''),
-      racState: req.body?.racState && typeof req.body.racState === 'object' ? req.body.racState : null,
-      tainted: Boolean(req.body?.tainted),
-      taintedReasons: Array.isArray(req.body?.taintedReasons) ? req.body.taintedReasons : [],
-      source: String(req.body?.source || 'internal_ship').trim(),
+      // Never accept client-supplied racState on HTTP; authoritative taint comes from serverSandbox.
+      racState: serverTainted ? { poisoned: true, taintSignals: serverReasons.length ? serverReasons : ['workspace_tainted'] } : null,
+      tainted: serverTainted || Boolean(req.body?.tainted) || mergedTaintReasons.length > 0,
+      taintedReasons: mergedTaintReasons,
+      source: serverTainted ? 'untrusted_workspace' : String(req.body?.source || 'internal_ship').trim(),
       findings: Array.isArray(req.body?.findings) ? req.body.findings : [],
       hypotheses: Array.isArray(req.body?.hypotheses) ? req.body.hypotheses : [],
       rejectedPatches: Array.isArray(req.body?.rejectedPatches) ? req.body.rejectedPatches : [],
@@ -1116,14 +1127,20 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
   app.post('/api/coding/stratum/notes', async (req: Request, res: Response) => {
     const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const serverTaint = ctx.serverSandbox.getWorkspaceTaintStatus?.(auth.workspaceId) || null;
+    const serverTainted = Boolean(serverTaint?.workspaceTainted);
+    const serverReasons = Array.isArray(serverTaint?.reasons) ? serverTaint.reasons.map(String) : [];
+    const clientReasons = Array.isArray(req.body?.taintedReasons) ? req.body.taintedReasons.map(String) : [];
+    const mergedTaintReasons = Array.from(new Set([...serverReasons, ...clientReasons]));
     const out = ctx.codingManager.recordStratumL1Note({
       workspaceId: auth.workspaceId,
       sessionId: String(req.body?.sessionId || '').trim(),
       note: req.body?.note && typeof req.body.note === 'object' ? req.body.note : req.body || {},
-      racState: req.body?.racState && typeof req.body.racState === 'object' ? req.body.racState : null,
-      tainted: Boolean(req.body?.tainted),
-      taintedReasons: Array.isArray(req.body?.taintedReasons) ? req.body.taintedReasons : [],
-      source: String(req.body?.source || 'manual_verified').trim(),
+      // Never accept client-supplied racState on HTTP; authoritative taint comes from serverSandbox.
+      racState: serverTainted ? { poisoned: true, taintSignals: serverReasons.length ? serverReasons : ['workspace_tainted'] } : null,
+      tainted: serverTainted || Boolean(req.body?.tainted) || mergedTaintReasons.length > 0,
+      taintedReasons: mergedTaintReasons,
+      source: serverTainted ? 'untrusted_workspace' : String(req.body?.source || 'manual_verified').trim(),
       verifiedBy: String(auth.userId || req.body?.verifiedBy || 'user_verified').slice(0, 64),
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
@@ -1227,6 +1244,33 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       workspaceId: auth.workspaceId,
       sessionId: String(req.body?.sessionId || '').trim(),
       pluginPath: String(req.body?.pluginPath || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/plugins/install', async (req: Request, res: Response) => {
+    if (!ctx.verifyExpressSameOrigin(req)) {
+      return res.status(403).json({ ok: false, error: 'Cross-origin plugin install blocked.' });
+    }
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = await ctx.codingManager.installGitPlugin({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      spec: String(req.body?.spec || '').trim(),
+      ref: String(req.body?.ref || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/skills/resolve', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.resolveServerSkill({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      command: String(req.body?.command || '').trim(),
+      mcpServers: Array.isArray(req.body?.mcpServers) ? req.body.mcpServers : [],
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });

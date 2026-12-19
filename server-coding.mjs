@@ -123,6 +123,9 @@ import {
   LEGO_RL_SCHEMA_VERSION,
   createLegoRlTrajectoryBuilder,
   serializeLegoRlTrajectoryJsonl,
+  parseGitPluginSpec,
+  parseServerSkillCommand,
+  resolveServerSkillMatch,
 } from './web/lib/coding-session-core.mjs';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
 import { buildCodeGraph, localizeRelevantFiles } from './code/repo-graph.mjs';
@@ -4982,7 +4985,9 @@ export function createCodingSessionManager({
     }
   };
 
-  const runTsLspSession = async (rootDir, ensureRelPath, actionFn) => {
+  const runTsLspSession = async (rootDir, ensureRelPath, actionFn, opts = {}) => {
+    const session = opts?.session || null;
+    const expectedEpoch = opts?.expectedEpoch;
     const tscBin = resolveLocalTscBin();
     if (!tscBin) {
       throw new Error('Local TypeScript compiler binary (node_modules/.bin/tsc) not found.');
@@ -5073,6 +5078,13 @@ export function createCodingSessionManager({
       }
       try {
         await daemon.initPromise;
+        // Re-validate worktreeEpoch after waiting in the daemon queue so mutations
+        // committed while queued cannot mix revisions with this query.
+        if (session) {
+          const epAfterWait = evaluateExpectedWorktreeEpoch(session.worktreeEpoch, expectedEpoch);
+          if (!epAfterWait.ok) return epAfterWait;
+          daemon.worktreeEpoch = Math.max(0, Number(session.worktreeEpoch) || 0);
+        }
         // Always sync the requested target file first, then workspace peers
         syncLspDocument(daemon, tgtCheck.absPath, tgtCheck.relPath, contentByAbs.get(tgtCheck.absPath) || '');
         let synced = 1;
@@ -5085,6 +5097,7 @@ export function createCodingSessionManager({
         }
         daemon.requestCount += 1;
         daemon.lastUsedAt = new Date().toISOString();
+        const worktreeEpoch = session ? Math.max(0, Number(session.worktreeEpoch) || 0) : undefined;
         return await actionFn({
           realRoot,
           tgt: tgtCheck,
@@ -5093,6 +5106,7 @@ export function createCodingSessionManager({
           relByAbs,
           contentByAbs,
           getPreviewLine,
+          worktreeEpoch,
         });
       } finally {
         touchLspDaemonIdleTimer(daemon);
@@ -5122,19 +5136,24 @@ export function createCodingSessionManager({
     return { signature: cleaned, documentation: '' };
   };
 
-  const lspHover = async ({ workspaceId = 'default', sessionId = '', path: relPath = '', line = 1, column = 1 } = {}) => {
+  const lspHover = async ({ workspaceId = 'default', sessionId = '', path: relPath = '', line = 1, column = 1, expectedEpoch = undefined } = {}) => {
     const rootRes = resolveIntelRoot(workspaceId, sessionId);
     if (!rootRes.ok) return rootRes;
+    if (rootRes.session) {
+      const epChk = evaluateExpectedWorktreeEpoch(rootRes.session.worktreeEpoch, expectedEpoch);
+      if (!epChk.ok) return epChk;
+    }
     try {
-      return await runTsLspSession(rootRes.rootDir, relPath, async ({ tgt, request, getPreviewLine }) => {
+      return await runTsLspSession(rootRes.rootDir, relPath, async ({ tgt, request, getPreviewLine, worktreeEpoch }) => {
         const l0 = Math.max(0, (Number(line) || 1) - 1);
         const c0 = Math.max(0, (Number(column) || 1) - 1);
         const res = await request('textDocument/hover', {
           textDocument: { uri: tgt.uri },
           position: { line: l0, character: c0 },
         });
+        const epochField = worktreeEpoch !== undefined ? { worktreeEpoch } : {};
         if (!res || !res.contents) {
-          return { ok: true, found: false, path: tgt.relPath, line: Number(line) || 1, column: Number(column) || 1 };
+          return { ok: true, found: false, path: tgt.relPath, line: Number(line) || 1, column: Number(column) || 1, ...epochField };
         }
         const { signature, documentation } = formatLspHoverContents(res.contents);
         const hoverLine = (res.range?.start?.line ?? l0) + 1;
@@ -5149,18 +5168,23 @@ export function createCodingSessionManager({
           signature,
           documentation,
           preview: getPreviewLine(tgt.absPath, hoverLine),
+          ...epochField,
         };
-      });
+      }, { session: rootRes.session, expectedEpoch });
     } catch (err) {
       return { ok: false, status: 400, error: String(err?.message || 'LSP hover failed') };
     }
   };
 
-  const lspDefinition = async ({ workspaceId = 'default', sessionId = '', path: relPath = '', line = 1, column = 1 } = {}) => {
+  const lspDefinition = async ({ workspaceId = 'default', sessionId = '', path: relPath = '', line = 1, column = 1, expectedEpoch = undefined } = {}) => {
     const rootRes = resolveIntelRoot(workspaceId, sessionId);
     if (!rootRes.ok) return rootRes;
+    if (rootRes.session) {
+      const epChk = evaluateExpectedWorktreeEpoch(rootRes.session.worktreeEpoch, expectedEpoch);
+      if (!epChk.ok) return epChk;
+    }
     try {
-      return await runTsLspSession(rootRes.rootDir, relPath, async ({ realRoot, tgt, request, confinedAbsFromUri, relByAbs, getPreviewLine }) => {
+      return await runTsLspSession(rootRes.rootDir, relPath, async ({ realRoot, tgt, request, confinedAbsFromUri, relByAbs, getPreviewLine, worktreeEpoch }) => {
         const l0 = Math.max(0, (Number(line) || 1) - 1);
         const c0 = Math.max(0, (Number(column) || 1) - 1);
         const res = await request('textDocument/definition', {
@@ -5186,18 +5210,22 @@ export function createCodingSessionManager({
             preview: getPreviewLine(abs, ln),
           });
         }
-        return { ok: true, path: tgt.relPath, locations };
-      });
+        return { ok: true, path: tgt.relPath, locations, ...(worktreeEpoch !== undefined ? { worktreeEpoch } : {}) };
+      }, { session: rootRes.session, expectedEpoch });
     } catch (err) {
       return { ok: false, status: 400, error: String(err?.message || 'LSP definition lookup failed') };
     }
   };
 
-  const lspReferences = async ({ workspaceId = 'default', sessionId = '', path: relPath = '', line = 1, column = 1 } = {}) => {
+  const lspReferences = async ({ workspaceId = 'default', sessionId = '', path: relPath = '', line = 1, column = 1, expectedEpoch = undefined } = {}) => {
     const rootRes = resolveIntelRoot(workspaceId, sessionId);
     if (!rootRes.ok) return rootRes;
+    if (rootRes.session) {
+      const epChk = evaluateExpectedWorktreeEpoch(rootRes.session.worktreeEpoch, expectedEpoch);
+      if (!epChk.ok) return epChk;
+    }
     try {
-      return await runTsLspSession(rootRes.rootDir, relPath, async ({ realRoot, tgt, request, confinedAbsFromUri, relByAbs, getPreviewLine }) => {
+      return await runTsLspSession(rootRes.rootDir, relPath, async ({ realRoot, tgt, request, confinedAbsFromUri, relByAbs, getPreviewLine, worktreeEpoch }) => {
         const l0 = Math.max(0, (Number(line) || 1) - 1);
         const c0 = Math.max(0, (Number(column) || 1) - 1);
         const res = await request('textDocument/references', {
@@ -5222,18 +5250,22 @@ export function createCodingSessionManager({
             preview: getPreviewLine(abs, ln),
           });
         }
-        return { ok: true, path: tgt.relPath, count: locations.length, locations };
-      });
+        return { ok: true, path: tgt.relPath, count: locations.length, locations, ...(worktreeEpoch !== undefined ? { worktreeEpoch } : {}) };
+      }, { session: rootRes.session, expectedEpoch });
     } catch (err) {
       return { ok: false, status: 400, error: String(err?.message || 'LSP references lookup failed') };
     }
   };
 
-  const lspSymbols = async ({ workspaceId = 'default', sessionId = '', path: relPath = '' } = {}) => {
+  const lspSymbols = async ({ workspaceId = 'default', sessionId = '', path: relPath = '', expectedEpoch = undefined } = {}) => {
     const rootRes = resolveIntelRoot(workspaceId, sessionId);
     if (!rootRes.ok) return rootRes;
+    if (rootRes.session) {
+      const epChk = evaluateExpectedWorktreeEpoch(rootRes.session.worktreeEpoch, expectedEpoch);
+      if (!epChk.ok) return epChk;
+    }
     try {
-      return await runTsLspSession(rootRes.rootDir, relPath, async ({ tgt, request }) => {
+      return await runTsLspSession(rootRes.rootDir, relPath, async ({ tgt, request, worktreeEpoch }) => {
         const res = await request('textDocument/documentSymbol', {
           textDocument: { uri: tgt.uri },
         });
@@ -5260,8 +5292,8 @@ export function createCodingSessionManager({
         if (Array.isArray(res)) {
           for (const item of res) visit(item, '');
         }
-        return { ok: true, path: tgt.relPath, count: symbols.length, symbols };
-      });
+        return { ok: true, path: tgt.relPath, count: symbols.length, symbols, ...(worktreeEpoch !== undefined ? { worktreeEpoch } : {}) };
+      }, { session: rootRes.session, expectedEpoch });
     } catch (err) {
       return { ok: false, status: 400, error: String(err?.message || 'LSP symbols lookup failed') };
     }
@@ -5286,7 +5318,7 @@ export function createCodingSessionManager({
     if (!dryRun && !rootRes.session) {
       return { ok: false, status: 400, error: 'Applying cross-file rename requires an active coding worktree session.' };
     }
-    if (!dryRun && rootRes.session) {
+    if (rootRes.session && (!dryRun || expectedEpoch !== undefined)) {
       const epChk = evaluateExpectedWorktreeEpoch(rootRes.session.worktreeEpoch, expectedEpoch);
       if (!epChk.ok) return epChk;
     }
@@ -7224,6 +7256,221 @@ export function createCodingSessionManager({
     return { ...report, pluginPath: target.sourcePath };
   };
 
+  const PLUGIN_INSTALL_MAX_FILES = 250;
+  const PLUGIN_INSTALL_MAX_BYTES = 5 * 1024 * 1024;
+
+  const installGitPlugin = async ({
+    workspaceId = 'default',
+    sessionId = '',
+    spec = '',
+    ref = '',
+    allowNetwork = true,
+    cloneFn = null,
+  } = {}) => {
+    const parsed = parseGitPluginSpec(spec, ref);
+    if (!parsed.ok) {
+      return { ok: false, status: 400, error: parsed.error };
+    }
+    const rootRes = resolveIntelRoot(workspaceId, sessionId);
+    if (!rootRes.ok) return rootRes;
+    const realRoot = fs.realpathSync(rootRes.rootDir);
+
+    let pluginsParent;
+    let targetDir;
+    try {
+      const safePlugins = resolveInsideDir(realRoot, '.claude/plugins');
+      pluginsParent = safePlugins.absPath;
+      const safeTarget = resolveInsideDir(realRoot, `.claude/plugins/${parsed.pluginDirName}`);
+      targetDir = safeTarget.absPath;
+    } catch (err) {
+      return { ok: false, status: 400, error: String(err?.message || 'Invalid plugin install destination.') };
+    }
+
+    // Refuse symlinked ancestor dirs (.claude or .claude/plugins)
+    const claudeDir = path.join(realRoot, '.claude');
+    if (fs.existsSync(claudeDir) && fs.lstatSync(claudeDir).isSymbolicLink()) {
+      return { ok: false, status: 400, error: 'Refusing to install plugin through symlinked .claude directory.' };
+    }
+    if (fs.existsSync(pluginsParent) && fs.lstatSync(pluginsParent).isSymbolicLink()) {
+      return { ok: false, status: 400, error: 'Refusing to install plugin through symlinked .claude/plugins directory.' };
+    }
+    fs.mkdirSync(pluginsParent, { recursive: true });
+    const realPluginsParent = fs.realpathSync(pluginsParent);
+    if (!realPluginsParent.startsWith(realRoot + path.sep)) {
+      return { ok: false, status: 400, error: 'Plugin directory escapes workspace root.' };
+    }
+
+    const stagingDir = path.join(realPluginsParent, `.staging-${crypto.randomBytes(6).toString('hex')}`);
+    try {
+      if (typeof cloneFn === 'function') {
+        fs.mkdirSync(stagingDir, { recursive: true });
+        await cloneFn({
+          cloneUrl: parsed.cloneUrl,
+          ref: parsed.ref,
+          targetDir: stagingDir,
+          spec: parsed,
+        });
+      } else {
+        if (!allowNetwork) {
+          return { ok: false, status: 403, error: 'Network access is disabled for git plugin install.' };
+        }
+        const args = ['clone', '--depth', '1'];
+        if (parsed.ref) args.push('--branch', parsed.ref);
+        args.push('--', parsed.cloneUrl, stagingDir);
+        const res = spawnSync('git', args, {
+          shell: false,
+          timeout: 45_000,
+          maxBuffer: 2 * 1024 * 1024,
+          encoding: 'utf8',
+          env: {
+            PATH: process.env.PATH || '/usr/bin:/bin',
+            HOME: os.tmpdir(),
+            GIT_TERMINAL_PROMPT: '0',
+            GIT_ASKPASS: 'echo',
+            LANG: 'C.UTF-8',
+          },
+        });
+        if (res.error) {
+          return { ok: false, status: 500, error: `Git clone failed: ${String(res.error.message || res.error)}` };
+        }
+        if (res.status !== 0) {
+          const detail = String(res.stderr || res.stdout || '').trim().slice(0, 240);
+          return { ok: false, status: 400, error: detail ? `Git clone failed: ${detail}` : `Git clone exited with status ${res.status}.` };
+        }
+      }
+
+      // Strip .git metadata before scanning/moving
+      fs.rmSync(path.join(stagingDir, '.git'), { recursive: true, force: true });
+      const realStaging = fs.realpathSync(stagingDir);
+      if (!realStaging.startsWith(realPluginsParent + path.sep)) {
+        return { ok: false, status: 400, error: 'Staged plugin directory escapes plugin root.' };
+      }
+
+      let fileCount = 0;
+      let totalBytes = 0;
+      let manifestRaw = null;
+      let manifestRel = 'plugin.json';
+      const skillEntries = [];
+
+      const validateTree = (dir) => {
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        for (const ent of entries) {
+          const abs = path.join(dir, ent.name);
+          const lst = fs.lstatSync(abs);
+          if (lst.isSymbolicLink()) {
+            throw new Error(`Rejected symlink inside plugin package: ${ent.name}`);
+          }
+          const resolved = fs.realpathSync(abs);
+          if (!resolved.startsWith(realStaging + path.sep)) {
+            throw new Error(`Rejected path escaping plugin directory: ${ent.name}`);
+          }
+          if (lst.isDirectory()) {
+            validateTree(abs);
+          } else if (lst.isFile()) {
+            fileCount += 1;
+            totalBytes += lst.size;
+            if (fileCount > PLUGIN_INSTALL_MAX_FILES) {
+              throw new Error(`Plugin exceeds maximum file count (${PLUGIN_INSTALL_MAX_FILES}).`);
+            }
+            if (totalBytes > PLUGIN_INSTALL_MAX_BYTES) {
+              throw new Error(`Plugin exceeds maximum size cap (${PLUGIN_INSTALL_MAX_BYTES} bytes).`);
+            }
+            const relInside = path.relative(realStaging, abs).replace(/\\/g, '/');
+            if (ent.name === 'plugin.json' && manifestRaw === null && relInside === 'plugin.json') {
+              if (lst.size > 64 * 1024) throw new Error('plugin.json exceeds 64 KB cap.');
+              manifestRaw = fs.readFileSync(abs, 'utf8');
+              manifestRel = `.claude/plugins/${parsed.pluginDirName}/${relInside}`;
+            } else if (ent.name === 'SKILL.md') {
+              if (lst.size > 64 * 1024) throw new Error(`SKILL.md exceeds 64 KB cap: ${relInside}`);
+              const raw = fs.readFileSync(abs, 'utf8');
+              const relSkill = `.claude/plugins/${parsed.pluginDirName}/${relInside}`;
+              skillEntries.push(parseSkillMarkdown(raw, relSkill, 'plugin'));
+            }
+          }
+        }
+      };
+
+      try {
+        validateTree(realStaging);
+      } catch (err) {
+        return { ok: false, status: 400, error: String(err?.message || 'Plugin safety validation failed.') };
+      }
+
+      if (manifestRaw === null && skillEntries.length === 0) {
+        return { ok: false, status: 400, error: 'Repository does not contain a plugin.json manifest or any SKILL.md file.' };
+      }
+
+      let manifest = null;
+      if (manifestRaw !== null) {
+        manifest = parsePluginManifestJson(manifestRaw, manifestRel);
+        if (!manifest.ok) {
+          return { ok: false, status: 400, error: `Invalid plugin.json: ${manifest.error}` };
+        }
+        if (Array.isArray(manifest.rejected) && manifest.rejected.length > 0) {
+          return { ok: false, status: 400, error: `plugin.json contains disallowed skill path: ${manifest.rejected[0].path}` };
+        }
+      }
+
+      if (fs.existsSync(targetDir) && fs.lstatSync(targetDir).isSymbolicLink()) {
+        return { ok: false, status: 400, error: 'Existing plugin path is a symlink; refusing to overwrite.' };
+      }
+      fs.rmSync(targetDir, { recursive: true, force: true });
+      fs.renameSync(stagingDir, targetDir);
+
+      let worktreeEpoch;
+      if (rootRes.session) {
+        worktreeEpoch = bumpWorktreeEpoch(rootRes.session, 'plugin_install');
+      }
+
+      return {
+        ok: true,
+        mode: rootRes.mode,
+        spec: parsed.spec,
+        owner: parsed.owner,
+        repo: parsed.repo,
+        ref: parsed.ref,
+        cloneUrl: parsed.cloneUrl,
+        pluginDir: `.claude/plugins/${parsed.pluginDirName}`,
+        manifest,
+        skills: skillEntries,
+        fileCount,
+        totalBytes,
+        ...(worktreeEpoch !== undefined ? { worktreeEpoch } : {}),
+      };
+    } catch (err) {
+      return { ok: false, status: 400, error: String(err?.message || 'Plugin install failed.') };
+    } finally {
+      try {
+        if (fs.existsSync(stagingDir)) fs.rmSync(stagingDir, { recursive: true, force: true });
+      } catch {}
+    }
+  };
+
+  const resolveServerSkill = ({ workspaceId = 'default', sessionId = '', command = '', mcpServers = [] } = {}) => {
+    const parsedCmd = parseServerSkillCommand(command);
+    if (!parsedCmd.ok) {
+      return { ok: false, status: 400, error: parsedCmd.error };
+    }
+    const disc = discoverSkillsAndPlugins({ workspaceId, sessionId });
+    if (!disc.ok) return disc;
+    const match = resolveServerSkillMatch(parsedCmd, disc.skills || [], disc.plugins || [], mcpServers);
+    if (!match.ok) return match;
+    const loaded = loadSkillContent({ workspaceId, sessionId, path: match.skill.path });
+    if (!loaded.ok) return loaded;
+    return {
+      ok: true,
+      mode: disc.mode,
+      command: match.command,
+      server: match.server,
+      skillName: match.skillName,
+      args: match.args,
+      skill: loaded.skill,
+      content: loaded.content,
+      plugin: match.plugin,
+      mcpServer: match.mcpServer,
+    };
+  };
+
   // ==========================================================================
   // Category 3: Peer-to-Peer Agent Teams (Task Board, Mailbox, Permissions)
   // ==========================================================================
@@ -8890,6 +9137,8 @@ export function createCodingSessionManager({
     loadSkillContent,
     runSkillDoctor,
     evalPlugin,
+    installGitPlugin,
+    resolveServerSkill,
     discoverSubagents,
     resolveSubagentDefinition,
     getTeamState,

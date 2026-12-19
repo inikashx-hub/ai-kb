@@ -50,6 +50,7 @@ export declare function extractWeakRadarFromHotCore(hotCoreMd?: string, vaultTra
 };
 export declare function executeKbToolCore(name: string, args?: Record<string, any>, ctx?: Record<string, any>, adapters?: Record<string, any>): Promise<{
     toolResult: {
+        error?: undefined;
         query: string;
         topicKey: string;
         intent: any;
@@ -111,7 +112,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
-        error?: undefined;
     };
     addedSources: any[];
     summary: string;
@@ -183,6 +183,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
     durationMs: number;
 } | {
     toolResult: {
+        error?: undefined;
         query?: undefined;
         intent?: undefined;
         dateFrom?: undefined;
@@ -251,7 +252,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
-        error?: undefined;
     };
     addedSources: any[];
     summary: string;
@@ -259,6 +259,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
     durationMs: number;
 } | {
     toolResult: {
+        error?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -315,7 +316,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
-        error?: undefined;
     };
     addedSources: any[];
     summary: string;
@@ -451,6 +451,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
     durationMs: number;
 } | {
     toolResult: {
+        error?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -507,7 +508,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
-        error?: undefined;
     };
     addedSources: any[];
     summary: string;
@@ -707,6 +707,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
     durationMs: number;
 } | {
     toolResult: {
+        error?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -763,7 +764,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
-        error?: undefined;
     };
     addedSources: any[];
     summary: string;
@@ -771,6 +771,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
     durationMs: number;
 } | {
     toolResult: {
+        error?: undefined;
         query?: undefined;
         intent?: undefined;
         outcomeFilter?: undefined;
@@ -827,7 +828,6 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics: any;
         recentMistakes: any;
         semanticClusters: any;
-        error?: undefined;
     };
     addedSources: any[];
     summary: string;

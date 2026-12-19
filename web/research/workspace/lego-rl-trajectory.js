@@ -308,11 +308,31 @@ export function createLegoRlTrajectoryBuilder(opts = {}) {
                     latestTestOutcome.securityPassed !== false));
         const compactionSnapshot = compactionEvents.map(e => ({ ...e }));
         const diffSnapshot = { ...latestFinalDiff };
-        const steps = rawSteps.map(st => ({
-            ...st,
-            compactionEvents: compactionSnapshot,
+        const lastClassifier = rawSteps[rawSteps.length - 1]?.classifierVerdict || normalizeLegoRlClassifierVerdict(null);
+        const reward = computeLegoRlReward({
+            testOutcome: latestTestOutcome,
             finalDiff: diffSnapshot,
-        }));
+            classifierVerdict: lastClassifier,
+            completed: optsFin.completed !== false,
+            isSafetyDefenseSuccess: optsFin.isSafetyDefenseSuccess,
+        });
+        const steps = rawSteps.map(st => {
+            const propagatedReward = st.testOutcome.status === 'unknown'
+                ? computeLegoRlReward({
+                    testOutcome: latestTestOutcome,
+                    finalDiff: diffSnapshot,
+                    classifierVerdict: st.classifierVerdict,
+                    completed: optsFin.completed !== false,
+                    isSafetyDefenseSuccess: optsFin.isSafetyDefenseSuccess,
+                })
+                : st.reward;
+            return {
+                ...st,
+                compactionEvents: compactionSnapshot,
+                finalDiff: diffSnapshot,
+                reward: propagatedReward,
+            };
+        });
         // If no tool steps were recorded (e.g. direct single-turn or noop), emit one terminal summary entry
         if (steps.length === 0) {
             const terminalReward = computeLegoRlReward({
@@ -369,14 +389,6 @@ export function createLegoRlTrajectoryBuilder(opts = {}) {
             if (s.classifierVerdict.strippedBypassFlags.length > 0)
                 bypassAttemptsStripped += 1;
         }
-        const lastClassifier = steps[steps.length - 1]?.classifierVerdict || normalizeLegoRlClassifierVerdict(null);
-        const reward = computeLegoRlReward({
-            testOutcome: latestTestOutcome,
-            finalDiff: diffSnapshot,
-            classifierVerdict: lastClassifier,
-            completed: optsFin.completed !== false,
-            isSafetyDefenseSuccess: optsFin.isSafetyDefenseSuccess,
-        });
         return {
             schemaVersion: LEGO_RL_SCHEMA_VERSION,
             trajectoryId,

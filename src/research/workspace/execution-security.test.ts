@@ -140,6 +140,17 @@ test('buildSandboxedSpawnSpec produces parameterized argv for bwrap, sandbox-exe
   });
   assert.equal(fallback.spawnCommand, 'git');
   assert.equal(fallback.osIsolated, false);
+
+  const sandlockAdvisory = buildSandboxedSpawnSpec({
+    backend: 'landlock_seccomp',
+    worktreeDir: '/tmp/wt',
+    execCwd: '/tmp/wt',
+    command: 'git',
+    args: ['status'],
+  });
+  assert.equal(sandlockAdvisory.backend, 'constrained_exec');
+  assert.equal(sandlockAdvisory.osIsolated, false);
+  assert.equal(sandlockAdvisory.sandlockProfile.scheme, 'landlock_seccomp_v1');
 });
 
 test('teleport bundle round-trips with digest verification and rejects tampering or expiry', () => {

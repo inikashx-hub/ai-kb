@@ -5,13 +5,13 @@ import {
   getDomainPackChromeCopy,
   getPackFunctionScope,
   isCodeDomainPack,
-  isCodeOnlySlashCommand,
   maskConnectorSecret,
   normalizeSlotConnectorProvider,
   serializePublicConnectorBinding,
   validateApiBaseUrl,
   validateRepoConnectorInput,
 } from './code-pack-connectors';
+import { isCodeOnlySlashCommand } from './coding-session';
 
 test('isCodeDomainPack detects software-engineering pack and excludes study/research packs', () => {
   assert.equal(isCodeDomainPack({ id: 'software-engineering', name: 'Code' }), true);
