@@ -187,6 +187,42 @@ export function renderActiveDomainPackChrome(): void {
   const mobileArtTab = domEl("tutorMobileArtTab");
   if (mobileArtTab) mobileArtTab.textContent = scope.mobileArtifactsLabel;
 
+  // Gate Context Inspector repo rules, coder routing row, Plan Mode banner, and tooltips
+  const ctxPopover = domEl("tutorContextPopover");
+  const ctxTitle = ctxPopover?.querySelector(".tutor-routing-head strong");
+  if (ctxTitle) {
+    ctxTitle.textContent = scope.isCodePack ? "Context Budget & Repo Rules" : "Context Budget";
+  }
+  const ctxSub = domEl("tutorContextPopoverSub");
+  if (ctxSub) {
+    ctxSub.textContent = scope.isCodePack
+      ? "Live token breakdown · Auto-discovered CLAUDE.md / AGENTS.md / REVIEW.md"
+      : "Live token breakdown for your active study thread";
+  }
+  ctxPopover?.querySelectorAll(".tutor-ctx-rules-wrap").forEach(el => {
+    el.classList.toggle("hidden", !scope.isCodePack);
+  });
+  const ctxBtn = domEl("tutorSlashContextBtn");
+  if (ctxBtn) {
+    ctxBtn.title = scope.isCodePack
+      ? "Inspect live token breakdown and discovered repo rules (/context)"
+      : "Inspect live token breakdown (/context)";
+  }
+  const budgetMeta = domEl("tutorContextBudgetMeta");
+  if (budgetMeta) {
+    budgetMeta.title = scope.isCodePack
+      ? "Click to open live /context token breakdown & repo rules"
+      : "Click to open live /context token breakdown";
+  }
+  document.querySelectorAll('#tutorRoutingPopover .tutor-routing-row[data-role="coder"]').forEach(el => {
+    el.classList.toggle("hidden", !scope.isCodePack);
+  });
+  if (!scope.isCodePack) {
+    appState.tutorPlanMode = false;
+    domEl("tutorPlanModeBanner")?.classList.add("hidden");
+    domEl("tutorPlanModeBtn")?.setAttribute("aria-pressed", "false");
+  }
+
   // Keep stats strip free of flashcard due count in Code mode
   renderSubInfo();
 }
@@ -200,12 +236,17 @@ export async function switchActiveDomainPack(packId: string): Promise<void> {
   domEl("domainPackPopover")?.classList.add("hidden");
   domEl("domainPackSwitcherBtn")?.setAttribute("aria-expanded", "false");
 
-  // Cleanly close/reset cross-pack UI surfaces when switching profiles
+  // Cleanly close/reset cross-pack UI surfaces and state when switching profiles
   if (!scope.isCodePack) {
     appState.tutorRewindOpen = false;
     appState.tutorCodeIntelOpen = false;
     appState.tutorExtOpen = false;
     appState.tutorSurfaceOpen = false;
+    appState.tutorRepoRules = null;
+    appState.codePackBrief = null;
+    appState.codeSlotConnectors = [];
+    appState.codeConnectorsLoaded = false;
+    appState.codingActiveSessionId = "";
     domEl("tutorRewindPopover")?.classList.add("hidden");
     domEl("tutorCodeIntelPopover")?.classList.add("hidden");
     domEl("tutorExtPopover")?.classList.add("hidden");
@@ -213,8 +254,8 @@ export async function switchActiveDomainPack(packId: string): Promise<void> {
     if (appState.tutorArtifactMode === "code") {
       appState.tutorArtifactMode = "preview";
     }
-    if (appState.planModeActive) {
-      appState.planModeActive = false;
+    if (appState.tutorPlanMode) {
+      appState.tutorPlanMode = false;
       domEl("tutorPlanModeBanner")?.classList.add("hidden");
       domEl("tutorPlanModeBtn")?.setAttribute("aria-pressed", "false");
     }

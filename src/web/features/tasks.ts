@@ -9,6 +9,7 @@ import {
   todayIso,
 } from "../core/state.js";
 import { domEl } from "../core/helpers.js";
+import { getPackFunctionScope } from "../../lib/coding-session-core.mjs";
 import { computeDeckStats, escapeHtml } from "../../lib/studio-core.mjs";
 import {
   HARD_BLOCK_CATEGORIES,
@@ -425,6 +426,7 @@ export async function refreshStandingRulesState(): Promise<void> {
 }
 
 function getActiveCodingSessionSnapshot(): any {
+  if (!getPackFunctionScope(getActiveDomainPack()).isCodePack) return null;
   const sessions = Array.isArray(appState.codingSessions) ? appState.codingSessions : [];
   if (!sessions.length) return null;
   const sid = String(appState.codingActiveSessionId || "").trim();

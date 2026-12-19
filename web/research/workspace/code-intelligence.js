@@ -240,6 +240,16 @@ export function buildShipChecklistSummary(input = {}) {
             detail: `${Number(input.modifiedCount ?? 0)} modified file(s)`,
         },
     ];
+    if (input.policyReport && typeof input.policyReport === 'object') {
+        const pOk = Boolean(input.policyReport.ok);
+        checks.push({
+            id: 'repo_policy',
+            label: 'Repo policies compliant',
+            ok: pOk,
+            status: pOk ? 'pass' : 'fail',
+            detail: String(input.policyReport.summary || (pOk ? 'Policies passed' : 'Policy violations found')),
+        });
+    }
     const ready = checks.every(c => c.ok);
     return {
         ready,

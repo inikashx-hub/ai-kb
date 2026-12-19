@@ -7,6 +7,7 @@
  */
 import { buildToolInstructionsSection, extractTrackTags, formatProjectSourcePromptHeader, parseMemoryNotesFromResponse, parseWaitRequestFromResponse, } from '../studio/project-helpers.js';
 import { DEFAULT_DOMAIN_PACK_ID, getBuiltInDomainPack } from '../studio/domain-packs.js';
+import { isCodeDomainPack } from '../workspace/code-pack-connectors.js';
 import { inspectOutboundPayloadDlp } from '../security/security-core.js';
 import { buildMutatingToolPreviewReceipt, canonicalizeJson, computeArgDigestSha256Async, verifyMutatingToolCommitReceipt, } from '../security/structural-policy.js';
 import { extractTransientWorkspaceTokens, mergeWorkspaceTokenMaps } from '../workspace/workspace-token-helpers.js';
@@ -96,6 +97,7 @@ export async function resolveMergedWorkspaceTokensCore({ request = null, activeP
  */
 export function buildTutorSystemPromptLayoutCore({ instructions = '', sources = [], conflicts = [], preferArtifact = false, projectMemory = '', knowledgeGraphContext = '', threadRole = 'worker', toolsEnabled = false, mcpConnectors = [], activePack = null, maxSources = 14, maxSourceChars = 12000, readDiskSource = null, priorSourceOrder = [], standingRulesPrompt = '', securityPolicyParts = [], trustedPolicyParts = [], untrustedDynamicSections = [], codingSessionContext = '', repoRulesContext = '', planMode = false, socraticFrictionContext = '', maxTotalChars = 60_000, untrustedDynamicMaxChars = 12_000, } = {}) {
     const pack = activePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
+    const isCodePack = isCodeDomainPack(pack);
     const packName = String(pack?.name || 'Workspace').trim() || 'Workspace';
     const roleLabel = String(pack?.persona?.roleLabel || 'Project Assistant & Knowledge Specialist').trim();
     const groundingGuidance = String(pack?.persona?.groundingGuidance || '').trim() ||
@@ -165,11 +167,11 @@ export function buildTutorSystemPromptLayoutCore({ instructions = '', sources = 
     if (cleanKg) {
         dynamicSections.push({ heading: 'Unified Cross-Session Knowledge Graph', body: cleanKg });
     }
-    const cleanCodingCtx = String(codingSessionContext || '').trim().slice(0, 1600);
+    const cleanCodingCtx = isCodePack ? String(codingSessionContext || '').trim().slice(0, 1600) : '';
     if (cleanCodingCtx) {
         dynamicSections.push({ heading: 'Active Isolated Coding Worktree Session', body: cleanCodingCtx });
     }
-    const cleanRepoRules = String(repoRulesContext || '').trim().slice(0, 14_000);
+    const cleanRepoRules = isCodePack ? String(repoRulesContext || '').trim().slice(0, 14_000) : '';
     if (cleanRepoRules) {
         dynamicSections.push({ heading: 'Repository Instructions & Review Rules (CLAUDE.md / AGENTS.md / REVIEW.md)', body: cleanRepoRules });
     }
@@ -187,7 +189,7 @@ export function buildTutorSystemPromptLayoutCore({ instructions = '', sources = 
         });
     }
     const resolvedTrustedPolicyParts = [];
-    if (planMode) {
+    if (planMode && isCodePack) {
         resolvedTrustedPolicyParts.push([
             '### PLAN MODE ACTIVE — STRICT READ-ONLY GATE',
             '- Mutating tools (code writes/edits/patches/exec/rollback/PR, VM writes, and external writes) are disabled for this turn.',

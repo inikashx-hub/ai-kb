@@ -32,9 +32,9 @@ test('VM_DEV_EXEC_ALLOWED_COMMANDS unlocks dev toolchain without weakening sandb
   assert.ok(VM_DEV_EXEC_ALLOWED_COMMANDS.has('python3'));
 });
 
-test('coding-session-core declarations cover full 12-tool lifecycle and mark only code_git_pr as HITL write', () => {
+test('coding-session-core declarations cover full 17-tool lifecycle (incl. 5 LSP tools) and mark only code_git_pr as HITL write', () => {
   const decls = getCodingToolDeclarations();
-  assert.equal(decls.length, 12);
+  assert.equal(decls.length, 17);
   for (const d of decls) {
     assert.equal(isCodingTool(d.name), true);
     assert.ok(CODING_TOOL_NAMES.has(d.name));
@@ -43,10 +43,23 @@ test('coding-session-core declarations cover full 12-tool lifecycle and mark onl
   assert.equal(CODING_WRITE_TOOL_NAMES.has('code_git_pr'), true);
   assert.equal(CODING_WRITE_TOOL_NAMES.has('code_write_file'), false);
   assert.equal(CODING_WRITE_TOOL_NAMES.has('code_diagnostics'), false);
-  for (const readName of ['code_glob', 'code_grep', 'code_read_file', 'code_diagnostics', 'code_diff']) {
+  assert.equal(CODING_WRITE_TOOL_NAMES.has('code_lsp_rename'), false);
+  for (const readName of [
+    'code_glob',
+    'code_grep',
+    'code_read_file',
+    'code_diagnostics',
+    'code_diff',
+    'code_lsp_hover',
+    'code_lsp_definition',
+    'code_lsp_references',
+    'code_lsp_symbols',
+  ]) {
     assert.equal(CODING_READ_TOOL_NAMES.has(readName), true);
     assert.equal(isCodingReadTool(readName), true);
   }
+  assert.equal(CODING_TOOL_NAMES.has('code_lsp_rename'), true);
+  assert.equal(isCodingReadTool('code_lsp_rename'), false);
   assert.equal(isCodingReadTool('code_edit_file'), false);
 });
 
@@ -264,7 +277,14 @@ test('createCodingSessionManager supports write/read/edit/patch/glob/grep, ts di
     assert.equal(globRes.ok, true);
     assert.ok(globRes.files.some(f => f.path === 'typed_bad.ts'));
 
-    const grepRes = manager.grepFiles({ workspaceId: 'ws_unit', sessionId: session.sessionId, pattern: 'not_a_number', contextLines: 0 });
+    const grepSummary = manager.grepFiles({ workspaceId: 'ws_unit', sessionId: session.sessionId, pattern: 'not_a_number', contextLines: 0 });
+    assert.equal(grepSummary.ok, true);
+    assert.equal(grepSummary.includeSnippets, false);
+    assert.equal(grepSummary.matches.length, 0);
+    assert.equal(grepSummary.files[0].path, 'typed_bad.ts');
+    assert.equal(grepSummary.files[0].hitCount, 1);
+
+    const grepRes = manager.grepFiles({ workspaceId: 'ws_unit', sessionId: session.sessionId, pattern: 'not_a_number', contextLines: 0, includeSnippets: true });
     assert.equal(grepRes.ok, true);
     assert.equal(grepRes.matches.length, 1);
     assert.equal(grepRes.matches[0].path, 'typed_bad.ts');
@@ -542,6 +562,16 @@ test('Category 2: slash commands, .lsp.json validation, TypeScript LSP navigatio
       path: 'src/main.ts',
       content: 'import { computeTotal } from "./math";\nexport const result = computeTotal(2, 3);\n',
     });
+
+    const loc = manager.localizeSessionFiles({
+      workspaceId: 'ws_cat2',
+      sessionId: session.sessionId,
+      query: 'fix computeTotal arithmetic',
+      topK: 3,
+    });
+    assert.equal(loc.ok, true);
+    assert.ok(loc.results.some(r => r.path === 'src/math.ts'));
+    assert.match(loc.promptContext, /src\/math\.ts/);
 
     const syms = await manager.lspSymbols({
       workspaceId: 'ws_cat2',

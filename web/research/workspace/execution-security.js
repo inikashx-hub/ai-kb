@@ -48,11 +48,15 @@ export function normalizePermissionPolicy(raw = {}) {
 }
 const HARD_BLOCK_PATTERNS = [
     { pattern: /\brm\s+-[a-z]*r[a-z]*f\s+\/(?:\s|$|\*)/i, reason: 'Destructive root filesystem delete is blocked.' },
+    { pattern: /\brm\s+-[a-z]*r[a-z]*f\s+(?:~|\$HOME|\$\{HOME\})(?:\/|\s|$|\*)/i, reason: 'Destructive home directory delete is blocked.' },
+    { pattern: /\bchmod\s+(?:-[a-z]+\s+)?777\s+\/(?:\s|$|\*)/i, reason: 'Recursive world-writable root chmod is blocked.' },
     { pattern: /\bsudo\b/i, reason: 'Privilege escalation via sudo is blocked.' },
     { pattern: /\bmkfs(?:\.[a-z0-9]+)?\b/i, reason: 'Filesystem formatting is blocked.' },
     { pattern: /\bdd\s+if=.*of=\/dev\//i, reason: 'Raw block device write is blocked.' },
     { pattern: /:\(\)\s*\{\s*:\|:&\s*\};:/, reason: 'Fork bomb pattern is blocked.' },
-    { pattern: /\bcurl\b[^|\n]*\|\s*(?:sh|bash|zsh)\b/i, reason: 'Piping remote scripts directly into a shell is blocked.' },
+    { pattern: /\b(?:curl|wget)\b[^|\n]*\|\s*(?:sh|bash|zsh|dash)\b/i, reason: 'Piping remote scripts directly into a shell is blocked.' },
+    { pattern: /\b(?:env|printenv)\b[^|\n]*\|\s*(?:curl|wget|nc|netcat|ncat|socat)\b/i, reason: 'Piping environment variables to a network command is blocked.' },
+    { pattern: /\b(?:cat|head|tail|less|more|cp|mv|scp|tar|curl|wget|base64|xxd)\b[^\n]*(?:~\/|\$HOME\/|\$\{HOME\}\/|\/home\/[^/\s]+\/|\/root\/)(?:\.ssh|\.aws|\.gnupg|\.config\/gcloud|\.config\/gh|\.kube|\.netrc|\.npmrc|\.pypirc)\b/i, reason: 'Direct access to user credential paths is blocked.' },
 ];
 export function detectHardBlockedCommand(commandLine) {
     const cmd = String(commandLine || '');

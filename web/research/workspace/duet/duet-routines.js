@@ -809,9 +809,12 @@ export function isToolAllowedByConnectors(toolName = '', allowedConnectors = [],
     }
     return scopeSet.has('kb') || scopeSet.has('kb:*');
 }
-export function filterToolDeclarationsByScope({ allowedConnectors = [], kbDeclarations = [], workspaceDeclarations = [], webDeclarations = [], sandboxDeclarations = [], codingDeclarations = [], mcpBundle = { declarations: [], toolLookup: new Map() }, } = {}) {
+export function filterToolDeclarationsByScope({ allowedConnectors = [], isCodePack = true, kbDeclarations = [], workspaceDeclarations = [], webDeclarations = [], sandboxDeclarations = [], codingDeclarations = [], mcpBundle = { declarations: [], toolLookup: new Map() }, } = {}) {
     const scope = normalizeAllowedConnectors(allowedConnectors);
     const unrestricted = !scope.length || scope.includes('*');
+    const effectiveCoding = isCodePack === false
+        ? []
+        : (Array.isArray(codingDeclarations) ? codingDeclarations : []);
     if (unrestricted) {
         return {
             scope,
@@ -820,14 +823,14 @@ export function filterToolDeclarationsByScope({ allowedConnectors = [], kbDeclar
             workspaceDeclarations: Array.isArray(workspaceDeclarations) ? workspaceDeclarations : [],
             webDeclarations: Array.isArray(webDeclarations) ? webDeclarations : [],
             sandboxDeclarations: Array.isArray(sandboxDeclarations) ? sandboxDeclarations : [],
-            codingDeclarations: Array.isArray(codingDeclarations) ? codingDeclarations : [],
+            codingDeclarations: effectiveCoding,
             mcpBundle: mcpBundle || { declarations: [], toolLookup: new Map() },
             allDeclarations: [
                 ...(Array.isArray(kbDeclarations) ? kbDeclarations : []),
                 ...(Array.isArray(workspaceDeclarations) ? workspaceDeclarations : []),
                 ...(Array.isArray(webDeclarations) ? webDeclarations : []),
                 ...(Array.isArray(sandboxDeclarations) ? sandboxDeclarations : []),
-                ...(Array.isArray(codingDeclarations) ? codingDeclarations : []),
+                ...effectiveCoding,
                 ...(Array.isArray(mcpBundle?.declarations) ? mcpBundle.declarations : []),
             ],
         };
@@ -836,7 +839,7 @@ export function filterToolDeclarationsByScope({ allowedConnectors = [], kbDeclar
     const nextWs = (Array.isArray(workspaceDeclarations) ? workspaceDeclarations : []).filter(d => isToolAllowedByConnectors(d?.name, scope, mcpBundle));
     const nextWeb = (Array.isArray(webDeclarations) ? webDeclarations : []).filter(d => isToolAllowedByConnectors(d?.name, scope, mcpBundle));
     const nextSandbox = (Array.isArray(sandboxDeclarations) ? sandboxDeclarations : []).filter(d => isToolAllowedByConnectors(d?.name, scope, mcpBundle));
-    const nextCoding = (Array.isArray(codingDeclarations) ? codingDeclarations : []).filter(d => isToolAllowedByConnectors(d?.name, scope, mcpBundle));
+    const nextCoding = effectiveCoding.filter(d => isToolAllowedByConnectors(d?.name, scope, mcpBundle));
     const nextMcpDecls = (Array.isArray(mcpBundle?.declarations) ? mcpBundle.declarations : []).filter(d => isToolAllowedByConnectors(d?.name, scope, mcpBundle));
     const nextLookup = new Map();
     if (mcpBundle?.toolLookup instanceof Map) {

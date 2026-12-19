@@ -587,16 +587,22 @@ export async function consumeChatSseStream(
             budgetEl.textContent = `${used.toLocaleString()} / ${cap.toLocaleString()} tok`;
           }
         }
+        const sseIsCodePack = getPackFunctionScope(getActiveDomainPack()).isCodePack;
         if (evt.contextBreakdown) {
           appState.tutorContextData = evt.contextBreakdown;
           updateContextBudgetBadge(evt.contextBreakdown);
-          if (appState.tutorContextOpen) renderContextInspector({ breakdown: evt.contextBreakdown, repoRules: appState.tutorRepoRules });
+          if (appState.tutorContextOpen) {
+            renderContextInspector({
+              breakdown: evt.contextBreakdown,
+              repoRules: sseIsCodePack ? appState.tutorRepoRules : null,
+            });
+          }
         }
-        if (evt.repoRules) {
+        if (sseIsCodePack && evt.repoRules) {
           appState.tutorRepoRules = evt.repoRules;
           if (appState.tutorContextOpen) renderContextInspector({ breakdown: appState.tutorContextData, repoRules: evt.repoRules });
         }
-        if (typeof evt.planMode === "boolean" && evt.planMode !== Boolean(appState.tutorPlanMode)) {
+        if (sseIsCodePack && typeof evt.planMode === "boolean" && evt.planMode !== Boolean(appState.tutorPlanMode)) {
           setPlanMode(evt.planMode);
         }
         if (Array.isArray(evt.sourcesAppend) && evt.sourcesAppend.length) {
@@ -625,10 +631,10 @@ export async function consumeChatSseStream(
           if (idx >= 0) list[idx] = { ...list[idx], ...te };
           else list.push(te);
           modelNode.toolEvents = list;
-          if (te.codingSessionId) {
+          if (sseIsCodePack && te.codingSessionId) {
             appState.codingActiveSessionId = String(te.codingSessionId);
           }
-          if (typeof window !== "undefined" && String(te.name || "").startsWith("code_")) {
+          if (sseIsCodePack && typeof window !== "undefined" && String(te.name || "").startsWith("code_")) {
             window.dispatchEvent(new CustomEvent("ai-kb-coding-event", { detail: te }));
             if (
               te.name === "code_diagnostics" &&
@@ -674,7 +680,8 @@ export async function consumeChatSseStream(
 }
 
 export function setPlanMode(enabled: boolean): void {
-  appState.tutorPlanMode = Boolean(enabled);
+  const isCodePack = getPackFunctionScope(getActiveDomainPack()).isCodePack;
+  appState.tutorPlanMode = isCodePack && Boolean(enabled);
   const btn = domEl("tutorPlanModeBtn");
   const banner = domEl("tutorPlanModeBanner");
   if (btn) btn.setAttribute("aria-pressed", String(appState.tutorPlanMode));
@@ -699,10 +706,15 @@ export function updateContextBudgetBadge(breakdown: any): void {
 
 export function renderContextInspector(payload?: { breakdown?: any; repoRules?: any }): void {
   const popover = domEl("tutorContextPopover");
+  const isCodePack = getPackFunctionScope(getActiveDomainPack()).isCodePack;
   const breakdown = payload?.breakdown || appState.tutorContextData;
-  const repoRules = payload?.repoRules || appState.tutorRepoRules;
+  const repoRules = isCodePack ? (payload?.repoRules || appState.tutorRepoRules) : null;
   if (breakdown) updateContextBudgetBadge(breakdown);
   if (!popover || !appState.tutorContextOpen) return;
+
+  popover.querySelectorAll(".tutor-ctx-rules-wrap").forEach(el => {
+    el.classList.toggle("hidden", !isCodePack);
+  });
 
   const barEl = domEl("tutorContextBar");
   const gridEl = domEl("tutorContextGrid");
@@ -735,6 +747,12 @@ export function renderContextInspector(payload?: { breakdown?: any; repoRules?: 
         `
       )
       .join("");
+  }
+
+  if (!isCodePack) {
+    if (rulesCountEl) rulesCountEl.textContent = "0 loaded";
+    if (rulesListEl) rulesListEl.innerHTML = "";
+    return;
   }
 
   const ruleFiles = Array.isArray(repoRules?.files) ? repoRules.files : [];
@@ -778,6 +796,9 @@ export async function refreshContextInspector(): Promise<void> {
   const thread = threads.find((t: any) => t.id === activeId) || threads[0];
   const nodes = thread ? getActiveThreadNodes(thread) : [];
   const messages = nodes.map((n: any) => ({ role: n.role === "user" ? "user" : "model", text: String(n.text || "") }));
+  const pack = getActiveDomainPack();
+  const isCodePack = getPackFunctionScope(pack).isCodePack;
+  const activeRepoRules = isCodePack ? appState.tutorRepoRules : null;
 
   const localBreakdown = computeContextBreakdown({
     instructions: loadProjectInstructions(),
@@ -785,13 +806,13 @@ export async function refreshContextInspector(): Promise<void> {
     messages,
     compactionSummary: String(thread?.compactionSummary || ""),
     sources: Array.isArray(appState.tutorActiveSources) ? appState.tutorActiveSources : [],
-    repoRulesText: Array.isArray(appState.tutorRepoRules?.files)
-      ? appState.tutorRepoRules.files.map((f: any) => f.preview || f.content || "").join("\n")
+    repoRulesText: isCodePack && Array.isArray(activeRepoRules?.files)
+      ? activeRepoRules.files.map((f: any) => f.preview || f.content || "").join("\n")
       : "",
-    repoRuleCount: Array.isArray(appState.tutorRepoRules?.files) ? appState.tutorRepoRules.files.length : 0,
+    repoRuleCount: isCodePack && Array.isArray(activeRepoRules?.files) ? activeRepoRules.files.length : 0,
   });
   appState.tutorContextData = localBreakdown;
-  renderContextInspector({ breakdown: localBreakdown, repoRules: appState.tutorRepoRules });
+  renderContextInspector({ breakdown: localBreakdown, repoRules: activeRepoRules });
 
   try {
     const resp = await fetch(resolveSiteUrl("api/project/context"), {
@@ -799,13 +820,14 @@ export async function refreshContextInspector(): Promise<void> {
       credentials: "same-origin",
       headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
+        domainPackId: pack?.id || "",
         messages,
         sources: Array.isArray(appState.tutorActiveSources) ? appState.tutorActiveSources : [],
         instructions: loadProjectInstructions(),
         projectMemory: loadProjectMemory(),
         compactionSummary: String(thread?.compactionSummary || ""),
-        codingSessionId: appState.codingActiveSessionId || "",
-        planMode: Boolean(appState.tutorPlanMode),
+        codingSessionId: isCodePack ? (appState.codingActiveSessionId || "") : "",
+        planMode: isCodePack && Boolean(appState.tutorPlanMode),
         enableTools: (domEl("tutorToolsCheck") as HTMLInputElement | null)?.checked !== false,
       }),
     });
@@ -813,12 +835,18 @@ export async function refreshContextInspector(): Promise<void> {
       const data = await resp.json().catch(() => null);
       if (data?.ok) {
         appState.tutorContextData = data.breakdown || localBreakdown;
-        if (data.repoRules) appState.tutorRepoRules = data.repoRules;
-        renderContextInspector({ breakdown: appState.tutorContextData, repoRules: appState.tutorRepoRules });
+        if (isCodePack && data.repoRules) appState.tutorRepoRules = data.repoRules;
+        else if (!isCodePack) appState.tutorRepoRules = null;
+        renderContextInspector({
+          breakdown: appState.tutorContextData,
+          repoRules: isCodePack ? appState.tutorRepoRules : null,
+        });
         return;
       }
     }
   } catch {}
+
+  if (!isCodePack) return;
 
   try {
     const qs = appState.codingActiveSessionId
@@ -2287,9 +2315,11 @@ export async function captureTurnCheckpoint(thread: any, label: string): Promise
   const checkpointId = makeThreadUid("cp");
   const cleanLabel = String(label || `Turn ${turnIndex}`).replace(/\s+/g, " ").trim().slice(0, 96);
 
+  const cpIsCodePack = getPackFunctionScope(getActiveDomainPack()).isCodePack;
+  const activeCodingSid = cpIsCodePack ? (appState.codingActiveSessionId || "") : "";
   let record = buildTurnCheckpointRecord({
     checkpointId,
-    sessionId: appState.codingActiveSessionId || undefined,
+    sessionId: activeCodingSid || undefined,
     threadId: thread.id,
     turnIndex,
     nodeCount: activeNodes.length,
@@ -2297,10 +2327,10 @@ export async function captureTurnCheckpoint(thread: any, label: string): Promise
     label: cleanLabel,
   });
 
-  if (appState.codingActiveSessionId) {
+  if (activeCodingSid) {
     try {
       const resp = await fetch(
-        resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(appState.codingActiveSessionId)}/checkpoints`),
+        resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(activeCodingSid)}/checkpoints`),
         {
           method: "POST",
           credentials: "same-origin",
@@ -2385,7 +2415,8 @@ export async function refreshRewindCheckpoints(): Promise<void> {
   const byId = new Map<string, any>();
   for (const c of localList) if (c?.checkpointId) byId.set(c.checkpointId, c);
 
-  if (appState.codingActiveSessionId) {
+  const cpIsCodePack = getPackFunctionScope(getActiveDomainPack()).isCodePack;
+  if (cpIsCodePack && appState.codingActiveSessionId) {
     try {
       const resp = await fetch(
         resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(appState.codingActiveSessionId)}/checkpoints`),
@@ -2432,7 +2463,8 @@ export async function executeRewindCheckpoint(checkpointId: string): Promise<voi
   }
 
   let gitNote = "";
-  if (preview.target.gitCommit && appState.codingActiveSessionId) {
+  const rwIsCodePack = getPackFunctionScope(getActiveDomainPack()).isCodePack;
+  if (rwIsCodePack && preview.target.gitCommit && appState.codingActiveSessionId) {
     try {
       const resp = await fetch(
         resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(appState.codingActiveSessionId)}/rewind`),
@@ -2613,7 +2645,7 @@ export async function executeThreadTurn(
       clarificationResolved: false,
       priorTurnsCount: priorNodes.length,
       lastAssistantAskedQuestion,
-      codingSessionActive: Boolean(appState.codingActiveSessionId),
+      codingSessionActive: getPackFunctionScope(pack).isCodePack && Boolean(appState.codingActiveSessionId),
     });
     if (evpiGate.shouldAsk && Array.isArray(evpiGate.choiceOptions) && evpiGate.choiceOptions.length >= 2) {
       const evpiApprovalId = makeThreadUid("evpi_local");
@@ -2700,7 +2732,7 @@ export async function executeThreadTurn(
       topicScope,
       preferArtifact,
       enableTools,
-      planMode: Boolean(appState.tutorPlanMode),
+      planMode: getPackFunctionScope(pack).isCodePack && Boolean(appState.tutorPlanMode),
       compactionSummary: String(thread.compactionSummary || ""),
       clarificationResolved: Boolean(opts.clarificationResolved),
       background: Boolean(opts.backgroundOverride),
@@ -2708,7 +2740,7 @@ export async function executeThreadTurn(
       instructions: loadProjectInstructions(),
       projectMemory: loadProjectMemory(),
       pinnedIds: Array.from(loadPinnedSourceIds()),
-      codingSessionId: appState.codingActiveSessionId || "",
+      codingSessionId: getPackFunctionScope(pack).isCodePack ? (appState.codingActiveSessionId || "") : "",
       primaryModel: routeCfg.model || "gemini-4-hydrogen",
       thinkingLevel: routeCfg.thinkingLevel || (domEl("tutorDepthSelect") as HTMLSelectElement | null)?.value || "HIGH",
       domainPackId: pack?.id || "",
@@ -3284,6 +3316,7 @@ export function initTutorBindings(): void {
     inputBox.dataset.bound = "1";
     inputBox.addEventListener("keydown", (e: KeyboardEvent) => {
       if (e.key === "Tab" && e.shiftKey) {
+        if (!getPackFunctionScope(getActiveDomainPack()).isCodePack) return;
         e.preventDefault();
         setPlanMode(!appState.tutorPlanMode);
         return;

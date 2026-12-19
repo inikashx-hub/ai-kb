@@ -43,6 +43,7 @@ import {
   estimateTextTokens,
   filterToolsForPlanMode,
   getCodingToolDeclarations,
+  isCodeDomainPack,
 } from '../../../web/lib/coding-session-core.mjs';
 import { ROOT_REAL } from '../config/env.js';
 import { THINKING_LEVEL_MAP, raceWithAbort, sleepWithAbort } from '../services/ai-runtime.js';
@@ -1044,36 +1045,39 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
     const body = req.body || {};
     const messages = Array.isArray(body.messages) ? body.messages : [];
     const sources = Array.isArray(body.sources) ? body.sources : [];
-    const codingSessionId = String(body.codingSessionId || '').trim().slice(0, 64);
-    const activePath = String(body.activePath || '').trim().slice(0, 240);
-    const planMode = Boolean(body.planMode);
+    const activePack = await ctx.resolveRequestDomainPackAsync(req, body, wsId);
+    const isCodePack = isCodeDomainPack(activePack);
+    const codingSessionId = isCodePack ? String(body.codingSessionId || '').trim().slice(0, 64) : '';
+    const activePath = isCodePack ? String(body.activePath || '').trim().slice(0, 240) : '';
+    const planMode = isCodePack && Boolean(body.planMode);
     const toolsEnabled = body.enableTools !== false;
 
     let repoRules: any = { ok: true, files: [], totalChars: 0, totalTokensEst: 0, promptBlock: '', byScope: { user: 0, root: 0, subdir: 0 } };
-    try {
-      if (ctx.codingManager?.discoverRepoRules) {
-        const discovered = ctx.codingManager.discoverRepoRules({
-          workspaceId: wsId,
-          sessionId: codingSessionId,
-          activePath,
-        });
-        if (discovered?.ok) repoRules = discovered;
-      }
-    } catch {}
+    if (isCodePack) {
+      try {
+        if (ctx.codingManager?.discoverRepoRules) {
+          const discovered = ctx.codingManager.discoverRepoRules({
+            workspaceId: wsId,
+            sessionId: codingSessionId,
+            activePath,
+          });
+          if (discovered?.ok) repoRules = discovered;
+        }
+      } catch {}
+    }
 
-    const activePack = await ctx.resolveRequestDomainPackAsync(req, body, wsId);
     const systemPrompt = ctx.buildTutorSystemPrompt({
       instructions: body.instructions || '',
       sources,
       preferArtifact: Boolean(body.preferArtifact),
       projectMemory: body.projectMemory || '',
-      repoRulesContext: repoRules.promptBlock || '',
+      repoRulesContext: isCodePack ? (repoRules.promptBlock || '') : '',
       planMode,
       threadRole: body.role || 'worker',
       toolsEnabled,
       activePack,
     });
-    const toolDecls = toolsEnabled
+    const toolDecls = toolsEnabled && isCodePack
       ? (planMode ? filterToolsForPlanMode(getCodingToolDeclarations()) : getCodingToolDeclarations())
       : [];
 

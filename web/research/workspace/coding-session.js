@@ -15,6 +15,11 @@ export const CODING_TOOL_NAMES = new Set([
     'code_diff',
     'code_rollback',
     'code_git_pr',
+    'code_lsp_hover',
+    'code_lsp_definition',
+    'code_lsp_references',
+    'code_lsp_symbols',
+    'code_lsp_rename',
 ]);
 export const CODING_READ_TOOL_NAMES = new Set([
     'code_glob',
@@ -22,6 +27,10 @@ export const CODING_READ_TOOL_NAMES = new Set([
     'code_read_file',
     'code_diagnostics',
     'code_diff',
+    'code_lsp_hover',
+    'code_lsp_definition',
+    'code_lsp_references',
+    'code_lsp_symbols',
 ]);
 // Creating & pushing a remote Pull Request requires explicit human HITL confirmation.
 export const CODING_WRITE_TOOL_NAMES = new Set([
@@ -381,7 +390,7 @@ export function getCodingToolDeclarations() {
         },
         {
             name: 'code_grep',
-            description: 'Search source code inside the coding worktree with regex or literal pattern, optional file glob, and context lines.',
+            description: 'Search source code inside the coding worktree. Defaults to compact file-path list + hit counts; set includeSnippets=true to expand matching lines.',
             parameters: {
                 type: 'OBJECT',
                 properties: {
@@ -389,6 +398,7 @@ export function getCodingToolDeclarations() {
                     pattern: { type: 'STRING', description: 'Regex or literal search pattern.' },
                     glob: { type: 'STRING', description: 'Optional file glob filter (e.g. "*.ts").' },
                     caseInsensitive: { type: 'BOOLEAN', description: 'Perform case-insensitive search (default false).' },
+                    includeSnippets: { type: 'BOOLEAN', description: 'Expand matching line snippets (default false).' },
                     contextLines: { type: 'INTEGER', description: 'Context lines before/after each match (0-3).' },
                     maxResults: { type: 'INTEGER', description: 'Maximum matches to return (default 60).' },
                 },
@@ -424,27 +434,35 @@ export function getCodingToolDeclarations() {
         },
         {
             name: 'code_edit_file',
-            description: 'Surgically replace an exact substring inside a file in the coding worktree (fails cleanly if oldText is missing or ambiguous unless replaceAll=true).',
+            description: 'Surgically replace an exact (or whitespace-drifted unique) substring or a JS/TS symbol block inside the coding worktree with pre-commit syntax gating and minimal-edit checks.',
             parameters: {
                 type: 'OBJECT',
                 properties: {
                     sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
                     path: { type: 'STRING', description: 'Relative file path inside the worktree.' },
-                    oldText: { type: 'STRING', description: 'Exact existing text to replace.' },
+                    symbol: { type: 'STRING', description: 'Optional JS/TS symbol target (e.g. "replace function routeRequest") instead of oldText.' },
+                    oldText: { type: 'STRING', description: 'Exact existing text to replace (omit when using symbol).' },
                     newText: { type: 'STRING', description: 'Replacement text.' },
                     replaceAll: { type: 'BOOLEAN', description: 'Replace all occurrences instead of requiring unique match (default false).' },
+                    allowWhitespaceFallback: { type: 'BOOLEAN', description: 'Allow unique whitespace-normalized line-block fallback if exact match misses (default true).' },
+                    syntaxGate: { type: 'BOOLEAN', description: 'Run fast static syntax check before writing to disk (default true).' },
+                    enforceMinimalEdit: { type: 'BOOLEAN', description: 'Reject edits exceeding minimal-edit churn threshold on files >=20 lines (default false).' },
                 },
-                required: ['sessionId', 'path', 'oldText', 'newText'],
+                required: ['sessionId', 'path', 'newText'],
             },
         },
         {
             name: 'code_apply_patch',
-            description: 'Atomically apply a multi-file Codex patch (`*** Begin Patch`) or unified diff (`--- a/... +++ b/...`) inside the coding worktree.',
+            description: 'Atomically apply a multi-file Codex patch (`*** Begin Patch`) or unified diff (`--- a/... +++ b/...`) inside the coding worktree with pre-commit syntax gating and minimal-edit telemetry.',
             parameters: {
                 type: 'OBJECT',
                 properties: {
                     sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
                     patch: { type: 'STRING', description: 'Patch text in Codex *** Begin Patch format or standard unified diff format.' },
+                    skipDeletes: { type: 'BOOLEAN', description: 'Skip file deletion ops (default false).' },
+                    dryRun: { type: 'BOOLEAN', description: 'Validate patch atomically without writing files (default false).' },
+                    syntaxGate: { type: 'BOOLEAN', description: 'Run fast static syntax check on all staged files before committing (default true).' },
+                    enforceMinimalEdit: { type: 'BOOLEAN', description: 'Reject updates exceeding minimal-edit churn threshold (default false).' },
                 },
                 required: ['sessionId', 'patch'],
             },
@@ -512,6 +530,76 @@ export function getCodingToolDeclarations() {
                     baseBranch: { type: 'STRING', description: 'Target base branch (defaults to main).' },
                 },
                 required: ['sessionId', 'title'],
+            },
+        },
+        {
+            name: 'code_lsp_hover',
+            description: 'Inspect TypeScript LSP type signature and documentation at a 1-based line/column inside the coding worktree.',
+            parameters: {
+                type: 'OBJECT',
+                properties: {
+                    sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
+                    path: { type: 'STRING', description: 'Relative JS/TS file path inside the worktree.' },
+                    line: { type: 'INTEGER', description: '1-based line number.' },
+                    column: { type: 'INTEGER', description: '1-based column number.' },
+                },
+                required: ['sessionId', 'path', 'line', 'column'],
+            },
+        },
+        {
+            name: 'code_lsp_definition',
+            description: 'Jump to the TypeScript LSP symbol definition location inside the coding worktree.',
+            parameters: {
+                type: 'OBJECT',
+                properties: {
+                    sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
+                    path: { type: 'STRING', description: 'Relative JS/TS file path inside the worktree.' },
+                    line: { type: 'INTEGER', description: '1-based line number.' },
+                    column: { type: 'INTEGER', description: '1-based column number.' },
+                },
+                required: ['sessionId', 'path', 'line', 'column'],
+            },
+        },
+        {
+            name: 'code_lsp_references',
+            description: 'Find all TypeScript LSP references to a symbol inside the coding worktree.',
+            parameters: {
+                type: 'OBJECT',
+                properties: {
+                    sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
+                    path: { type: 'STRING', description: 'Relative JS/TS file path inside the worktree.' },
+                    line: { type: 'INTEGER', description: '1-based line number.' },
+                    column: { type: 'INTEGER', description: '1-based column number.' },
+                },
+                required: ['sessionId', 'path', 'line', 'column'],
+            },
+        },
+        {
+            name: 'code_lsp_symbols',
+            description: 'List structured document symbols (functions, classes, variables, methods) via TypeScript LSP.',
+            parameters: {
+                type: 'OBJECT',
+                properties: {
+                    sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
+                    path: { type: 'STRING', description: 'Relative JS/TS file path inside the worktree.' },
+                },
+                required: ['sessionId', 'path'],
+            },
+        },
+        {
+            name: 'code_lsp_rename',
+            description: 'Preview or atomically rename a symbol across TypeScript/JavaScript files via LSP.',
+            parameters: {
+                type: 'OBJECT',
+                properties: {
+                    sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
+                    path: { type: 'STRING', description: 'Relative JS/TS file path inside the worktree.' },
+                    line: { type: 'INTEGER', description: '1-based line number.' },
+                    column: { type: 'INTEGER', description: '1-based column number.' },
+                    newName: { type: 'STRING', description: 'New valid identifier name.' },
+                    dryRun: { type: 'BOOLEAN', description: 'Preview affected files/locations without writing (default true).' },
+                },
+                required: ['sessionId', 'path', 'line', 'column', 'newName'],
             },
         },
     ];

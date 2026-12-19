@@ -1,5 +1,6 @@
-import { appState } from "./core/state.js";
+import { appState, getActiveDomainPack } from "./core/state.js";
 import { domEl } from "./core/helpers.js";
+import { getPackFunctionScope } from "../lib/coding-session-core.mjs";
 import { initAudioAndSpeakingUI } from "./features/audio-companion.js";
 import { initDomainPackUi } from "./features/domain-packs.js";
 import { bindMorningBriefPanelEvents, refreshWorkspaceMorningBrief, renderMorningBriefCard } from "./features/google-workspace.js";
@@ -116,7 +117,7 @@ export function bootstrapApp(): void {
   };
 
   domEl("quickStudioBtn")?.addEventListener("click", () => {
-    if (domEl("quickStudioBtn")?.textContent?.trim() === "Code Worktree") {
+    if (getPackFunctionScope(getActiveDomainPack()).isCodePack) {
       switchMode("home");
       domEl("tutorSlashCodeBtn")?.click();
     } else {

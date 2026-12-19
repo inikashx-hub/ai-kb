@@ -203,6 +203,10 @@ const PURE_INTROSPECTION_TOOLS = new Set([
     'code_glob',
     'code_grep',
     'code_read_file',
+    'code_lsp_hover',
+    'code_lsp_definition',
+    'code_lsp_references',
+    'code_lsp_symbols',
     'vm_list_files',
     'vm_read_file',
 ]);
@@ -225,6 +229,7 @@ const INTERNAL_MUTATE_TOOLS = new Set([
     'code_write_file',
     'code_edit_file',
     'code_apply_patch',
+    'code_lsp_rename',
     'code_rollback',
     'wasm_run_python',
     'wasm_run_js',

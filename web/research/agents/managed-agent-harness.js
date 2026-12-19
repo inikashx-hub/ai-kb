@@ -14,6 +14,8 @@ import { annotateCachedToolResult, classifyToolCachePolicy, createSpeculativeToo
 import { createOverlappedSyncScheduler, createTurnCheckpointElisionTracker, } from '../workspace/checkpoint-elision.js';
 import { bindPlanTemplateSlotsWithCascade, createAgenticPlanCache, instantiatePlanSteps, resolvePlanStepArgs, } from './agentic-plan-cache.js';
 import { SELF_HEALING_VERSION, buildSchemaFirstDiagnosticEnvelope, classifyToolFailureDiagnostic, createSelfHealingController, estimateDiagnosticTokens, isToolFailureResult, normalizeSelfHealingState, repairToolArgumentsFromSchema, } from './self-healing.js';
+import { DEFAULT_OBSERVATION_KEEP_LAST_TURNS, DEFAULT_OBSERVATION_MASK_MIN_CHARS, createObservationMaskAccumulator, maskOldToolResponsesForPrompt, recordObservationMaskStats, } from './observation-masking.js';
+import { accumulateUsageMetadata, detectProviderForModel, } from './provider-escalation.js';
 export { annotateCachedToolResult, classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces, createAgenticPlanCache, SELF_HEALING_VERSION, createSelfHealingController, classifyToolFailureDiagnostic, repairToolArgumentsFromSchema, buildSchemaFirstDiagnosticEnvelope, };
 function hasCapabilityVarHandleInArgs(args) {
     if (!args || typeof args !== 'object')
@@ -908,7 +910,7 @@ function normalizeInputTurns(contents = []) {
         parts: Array.isArray(c?.parts) ? c.parts : [],
     }));
 }
-export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS, requestedLevel = 'HIGH', workerOffset = 0, cooldownTracker = null, contents = [], systemInstruction = '', compactionSummary = '', toolDeclarations = [], resolveToolDeclarations = null, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = 0, alarmDelayMs = DEFAULT_WORKER_ALARM_DELAY_MS, recentCallSignatures = [], runId = '', workspaceId = 'default', thunkPool = null, onQuotaCharge = null, pendingCall = null, remainingCalls = [], completedResponseParts = [], forceDecision = null, traceSteps = [], offloadThresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES, compactionTurnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD, compactionByteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD, compactionRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS, compactionMode = 'recap_hybrid', compactionTimeoutMs = 8000, recapGraph = null, focusState = null, dtocState = null, dtocCompactMinBytes = DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, enableDtocTools = 'auto', fetchArtifact = null, capabilityVars = null, onDtocRestored = null, contextIndex = null, enableFocusTools = 'auto', enableContextPilot = true, runSteps = [], taskQuery = '', banditRouter = null, cscrRouter = null, enableStepRoleRouting = false, quotaSummary = null, quotaToday = null, qbatFeatures = null, resolveRoutingContext = null, threadRole = 'worker', saveArtifact = null, summarizeHistory = null, generateRound, streamFinalAnswer = null, executeCallBatch, executePrefetchRead = null, speculativeCache = null, enableSpeculativeCache = true, manageSpeculativeCacheInBatch = true, onSpeculativeCacheHit = null, onSpeculativePrefetch = null, isAborted = () => false, onMeta = null, onModelRouted = null, onChunk = null, onModelFallback = null, onContextCompacted = null, onFocusConsolidated = null, onRoundCheckpoint = null, onSlicePause = null, onLoopGuardStop = null, resolveWorkspaceStateEpoch = null, onWorkspaceDeltaSync = null, syncScheduler = null, enableCheckpointElision = true, estimatedSnapshotBytes = 64 * 1024, sleepFn = null, planCache = null, enablePlanCache = true, routineId = '', domainPackId = '', topicScope = '', allowedConnectors = [], memoryTainted = false, bindPlanSlots = null, onPlanCacheHit = null, onPlanTemplateExtracted = null, enableSelfHealing = true, selfHealingState = null, selfHealingController = null, maxHealAttemptsPerCall = undefined, maxHealAttemptsPerRun = undefined, maxRepairTokenBudget = undefined, repairBackoffMs = undefined, resolveToolAccessLevel = null, refreshDriftedToolSchema = null, repairToolArgsWithModel = null, onSelfHealingEvent = null, onSchemaDriftDetected = null, } = {}) {
+export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS, requestedLevel = 'HIGH', workerOffset = 0, cooldownTracker = null, contents = [], systemInstruction = '', compactionSummary = '', toolDeclarations = [], resolveToolDeclarations = null, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = 0, alarmDelayMs = DEFAULT_WORKER_ALARM_DELAY_MS, recentCallSignatures = [], runId = '', workspaceId = 'default', thunkPool = null, onQuotaCharge = null, pendingCall = null, remainingCalls = [], completedResponseParts = [], forceDecision = null, traceSteps = [], offloadThresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES, compactionTurnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD, compactionByteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD, compactionRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS, compactionMode = 'recap_hybrid', compactionTimeoutMs = 8000, recapGraph = null, focusState = null, dtocState = null, dtocCompactMinBytes = DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, enableDtocTools = 'auto', fetchArtifact = null, capabilityVars = null, onDtocRestored = null, contextIndex = null, enableFocusTools = 'auto', enableContextPilot = true, runSteps = [], taskQuery = '', banditRouter = null, cscrRouter = null, enableStepRoleRouting = false, quotaSummary = null, quotaToday = null, qbatFeatures = null, resolveRoutingContext = null, threadRole = 'worker', saveArtifact = null, summarizeHistory = null, generateRound, streamFinalAnswer = null, executeCallBatch, executePrefetchRead = null, speculativeCache = null, enableSpeculativeCache = true, manageSpeculativeCacheInBatch = true, onSpeculativeCacheHit = null, onSpeculativePrefetch = null, isAborted = () => false, onMeta = null, onModelRouted = null, onChunk = null, onModelFallback = null, onContextCompacted = null, onFocusConsolidated = null, onRoundCheckpoint = null, onSlicePause = null, onLoopGuardStop = null, resolveWorkspaceStateEpoch = null, onWorkspaceDeltaSync = null, syncScheduler = null, enableCheckpointElision = true, estimatedSnapshotBytes = 64 * 1024, sleepFn = null, planCache = null, enablePlanCache = true, routineId = '', domainPackId = '', topicScope = '', allowedConnectors = [], memoryTainted = false, bindPlanSlots = null, onPlanCacheHit = null, onPlanTemplateExtracted = null, enableSelfHealing = true, selfHealingState = null, selfHealingController = null, maxHealAttemptsPerCall = undefined, maxHealAttemptsPerRun = undefined, maxRepairTokenBudget = undefined, repairBackoffMs = undefined, resolveToolAccessLevel = null, refreshDriftedToolSchema = null, repairToolArgsWithModel = null, onSelfHealingEvent = null, onSchemaDriftDetected = null, enableObservationMasking = true, observationKeepLastTurns = DEFAULT_OBSERVATION_KEEP_LAST_TURNS, observationMaskMinChars = DEFAULT_OBSERVATION_MASK_MIN_CHARS, onObservationMasked = null, escalationAdapter = null, onModelEscalated = null, } = {}) {
     const tracker = cooldownTracker || createCooldownTracker();
     const keyList = Array.isArray(keys) ? keys.filter(Boolean) : [];
     if (!keyList.length) {
@@ -1041,6 +1043,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
     const loopStartedMs = Date.now();
     const executedToolCallsForApc = [];
     let apcRunResult = null;
+    const observationMaskAcc = createObservationMaskAccumulator();
     const extractAndRecordPlanTemplate = async ({ modelUsed = '', finalSuccess = true } = {}) => {
         if (!finalSuccess || apcRunResult?.hit)
             return null;
@@ -1638,6 +1641,39 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 : {}),
         };
     };
+    const escalationState = {
+        activeTarget: null,
+        failedTargetKeys: new Set(),
+        reasons: [],
+        taskSignature: '',
+        taskBucket: '',
+        usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+        feedbackRecorded: false,
+    };
+    const recordEscalationFeedbackOnce = (pass, finalRound, overrideTarget) => {
+        if (!escalationAdapter || typeof escalationAdapter.recordFeedback !== 'function')
+            return;
+        if (escalationState.feedbackRecorded && pass)
+            return;
+        const tgt = overrideTarget || escalationState.activeTarget;
+        const model = String(tgt?.model || lastMeta?.model || primaryModel);
+        const provider = String(tgt?.provider || detectProviderForModel(model));
+        escalationAdapter.recordFeedback({
+            signature: escalationState.taskSignature || `${domainPackId || 'coding'}|general|task`,
+            bucket: escalationState.taskBucket || `${domainPackId || 'coding'}|general`,
+            provider,
+            model,
+            pass,
+            inputTokens: escalationState.usage.inputTokens,
+            outputTokens: escalationState.usage.outputTokens,
+            totalTokens: escalationState.usage.totalTokens,
+            rounds: Math.max(0, Math.round(Number(finalRound || 0))),
+            escalated: Boolean(tgt || escalationState.activeTarget),
+            reasons: escalationState.reasons,
+        });
+        if (pass)
+            escalationState.feedbackRecorded = true;
+    };
     let pos = 0;
     let apcAttempted = false;
     while (pos >= 0 && pos < attempts.length) {
@@ -2044,18 +2080,101 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                     ? commonPrefixLength(ropeStore, prevRoundRopeRoot, ropeStore, roundRopeRoot)
                     : activeContentsArr.length;
                 const msgPrefixHash = computePrefixHash61(activeContentsArr.slice(0, Math.max(1, activeContentsArr.length - 1)));
+                const roundObsMask = enableObservationMasking !== false
+                    ? maskOldToolResponsesForPrompt(activeContentsArr, {
+                        enabled: true,
+                        keepLastTurns: observationKeepLastTurns,
+                        minChars: observationMaskMinChars,
+                    })
+                    : null;
+                if (roundObsMask) {
+                    recordObservationMaskStats(observationMaskAcc, roundObsMask.stats);
+                    if (roundObsMask.stats.maskedCount > 0 && typeof onObservationMasked === 'function') {
+                        await onObservationMasked({ round: r, stage: 'generate_round', stats: roundObsMask.stats });
+                    }
+                }
+                // Step 2: SWE-Router (arXiv:2607.00053) partial-trajectory escalation + ACRouter (arXiv:2606.22902)
+                let roundEscalationAttempt = null;
+                if (escalationAdapter && typeof escalationAdapter.evaluateTurn === 'function') {
+                    const escEval = escalationAdapter.evaluateTurn({
+                        round: r,
+                        currentModel: escalationState.activeTarget?.model || activeStep.model,
+                        alreadyEscalated: Boolean(escalationState.activeTarget),
+                        activeContents: activeContentsArr,
+                        traceSteps: traceSeq.toArray(),
+                        taskQuery,
+                        domainPackId,
+                        excludedTargetKeys: escalationState.failedTargetKeys,
+                    });
+                    if (escEval?.taskSignature)
+                        escalationState.taskSignature = escEval.taskSignature;
+                    if (escEval?.taskBucket)
+                        escalationState.taskBucket = escEval.taskBucket;
+                    if (escEval?.phase === 'explore' && !escalationState.activeTarget) {
+                        // Keep cheap exploratory turns (0..minExplorationTurns-1) on primaryModel (gemini-4-hydrogen)
+                        activeStep = { ...activeStep, model: escalationAdapter.explorationModel || primaryModel };
+                        effectiveLevel = resolveThinkingLevelForModel(requestedLevel, activeStep.model);
+                        const exploreMeta = { ...buildStepMeta(activeStep, roundDyn?.decision, roundDyn?.plan), explorationPhase: true };
+                        stepMeta = exploreMeta;
+                        lastMeta = exploreMeta;
+                        onMeta?.(exploreMeta);
+                    }
+                    else if (escEval?.shouldEscalate && escEval.target) {
+                        const fromModel = activeStep.model;
+                        escalationState.activeTarget = escEval.target;
+                        escalationState.reasons = Array.isArray(escEval.reasons) ? escEval.reasons : [];
+                        roundEscalationAttempt = escEval.target;
+                        const escStepMeta = {
+                            ...buildStepMeta(activeStep, roundDyn?.decision, roundDyn?.plan),
+                            model: escEval.target.model,
+                            provider: escEval.target.provider,
+                            escalatedFrom: fromModel,
+                            escalationProvider: escEval.target.provider,
+                            escalationReasons: escalationState.reasons,
+                            taskSignature: escalationState.taskSignature,
+                        };
+                        stepMeta = escStepMeta;
+                        lastMeta = escStepMeta;
+                        onMeta?.(escStepMeta);
+                        await onModelEscalated?.({
+                            round: r,
+                            fromModel,
+                            toModel: escEval.target.model,
+                            provider: escEval.target.provider,
+                            reasons: escalationState.reasons,
+                            signals: escEval.signals,
+                            taskSignature: escalationState.taskSignature,
+                            rankedTargets: escEval.rankedTargets,
+                        });
+                    }
+                    else if (escalationState.activeTarget) {
+                        roundEscalationAttempt = escalationState.activeTarget;
+                    }
+                }
+                const effectiveRoundStep = escalationState.activeTarget
+                    ? {
+                        ...activeStep,
+                        provider: escalationState.activeTarget.provider,
+                        model: escalationState.activeTarget.model,
+                        baseUrl: escalationState.activeTarget.baseUrl,
+                        isEscalation: true,
+                        isFallbackModel: false,
+                    }
+                    : activeStep;
+                void roundEscalationAttempt;
                 activeCallStartMs = Date.now();
                 const gen = await generateRound({
-                    step: activeStep,
+                    step: effectiveRoundStep,
                     attemptIdx: pos,
                     hasMoreModels,
                     primaryTimeoutCount,
                     effectiveLevel,
-                    contents: activeContentsArr,
+                    contents: roundObsMask ? roundObsMask.contents : activeContentsArr,
                     systemInstruction,
                     toolDeclarations: activeToolDecls,
                     round: r,
                 });
+                accumulateUsageMetadata(escalationState.usage, gen?.usageMetadata);
                 pinnedAttemptPos = -1;
                 const roundElapsedMs = Date.now() - activeCallStartMs;
                 if (hasBanditRouter) {
@@ -2386,6 +2505,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 }
                 if (answerText) {
                     tracker.markSuccess(activeStep.idx);
+                    recordEscalationFeedbackOnce(true, r + 1);
                     streamedAnswerStarted = true;
                     onChunk?.(answerText);
                     refreshRecapGraph();
@@ -2473,14 +2593,37 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         lastRoutedModel = activeStep.model;
                     }
                 }
+                const synthObsMask = enableObservationMasking !== false
+                    ? maskOldToolResponsesForPrompt(streamArr, {
+                        enabled: true,
+                        keepLastTurns: observationKeepLastTurns,
+                        minChars: observationMaskMinChars,
+                    })
+                    : null;
+                if (synthObsMask) {
+                    recordObservationMaskStats(observationMaskAcc, synthObsMask.stats);
+                    if (synthObsMask.stats.maskedCount > 0 && typeof onObservationMasked === 'function') {
+                        await onObservationMasked({ round: currentRound, stage: 'final_synthesis', stats: synthObsMask.stats });
+                    }
+                }
+                const effectiveSynthStep = escalationState.activeTarget
+                    ? {
+                        ...activeStep,
+                        provider: escalationState.activeTarget.provider,
+                        model: escalationState.activeTarget.model,
+                        baseUrl: escalationState.activeTarget.baseUrl,
+                        isEscalation: true,
+                        isFallbackModel: false,
+                    }
+                    : activeStep;
                 activeCallStartMs = Date.now();
                 streamedText = await streamFinalAnswer({
-                    step: activeStep,
+                    step: effectiveSynthStep,
                     attemptIdx: pos,
                     hasMoreModels,
                     primaryTimeoutCount,
                     effectiveLevel,
-                    contents: streamArr,
+                    contents: synthObsMask ? synthObsMask.contents : streamArr,
                     systemInstruction,
                     onChunk: (txt) => {
                         if (!txt)
@@ -2518,6 +2661,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 }
             }
             tracker.markSuccess(activeStep.idx);
+            recordEscalationFeedbackOnce(true, currentRound);
             refreshRecapGraph();
             const extractedApc = await extractAndRecordPlanTemplate({ modelUsed: stepMeta.model, finalSuccess: true });
             const checkpointElisionStats = await finalizeCheckpointElision();
@@ -2544,6 +2688,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 thunkStats: activeThunkPool.getStats(),
                 speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
                 checkpointElisionStats,
+                observationMaskStats: { ...observationMaskAcc },
                 ...getSelfHealingSnapshot(),
                 apcStats: planCache?.getStats?.() || null,
                 apcResult: apcRunResult || (extractedApc?.template ? { hit: false, extractedTemplateId: extractedApc.template.id } : null),
@@ -2555,6 +2700,22 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 roundRollbackSnap = null;
             }
             lastErr = err;
+            // If an escalated external provider failed, record feedback and fall back cleanly to the Gemini cascade.
+            if (escalationState.activeTarget && !streamedAnswerStarted && !isAborted()) {
+                const failedTarget = escalationState.activeTarget;
+                escalationState.failedTargetKeys.add(`${failedTarget.provider}:${failedTarget.model}`);
+                recordEscalationFeedbackOnce(false, currentRound, failedTarget);
+                escalationState.activeTarget = null;
+                await onModelFallback?.({
+                    round: currentRound,
+                    fromModel: failedTarget.model,
+                    toModel: activeStep.model,
+                    fromKeyIdx: activeStep.idx,
+                    toKeyIdx: activeStep.idx,
+                    reason: `escalation_fallback:${String(err?.message || 'provider_error').slice(0, 160)}`,
+                });
+                continue;
+            }
             const errElapsedMs = Date.now() - activeCallStartMs;
             if (hasBanditRouter && activeStep) {
                 banditRouter.recordOutcome({
@@ -2626,6 +2787,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
         contextPilotStats: activeContextIndex.stats,
         speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
         checkpointElisionStats,
+        observationMaskStats: { ...observationMaskAcc },
         ...getSelfHealingSnapshot(),
         apcStats: planCache?.getStats?.() || null,
     };

@@ -284,8 +284,21 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       pattern: String(req.query.pattern || ''),
       glob: String(req.query.glob || '**/*'),
       caseInsensitive: req.query.caseInsensitive === '1' || req.query.caseInsensitive === 'true',
+      includeSnippets: req.query.includeSnippets === '1' || req.query.includeSnippets === 'true',
       contextLines: Number(req.query.contextLines) || 0,
       maxResults: Number(req.query.maxResults) || 60,
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/sessions/:id/localize', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.localizeSessionFiles({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      query: String(req.query.query || req.query.q || ''),
+      topK: Number(req.query.topK) || 5,
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -639,8 +652,31 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       baseRef: String(req.body?.baseRef || '').trim(),
       runTests: Boolean(req.body?.runTests),
       testCommand: String(req.body?.testCommand || 'npm test').trim(),
+      devServerUrl: String(req.body?.devServerUrl || '').trim(),
+      needsVisualConfirmation: Boolean(req.body?.needsVisualConfirmation),
+      commitMessage: String(req.body?.commitMessage || '').trim(),
+      prTitle: String(req.body?.prTitle || '').trim(),
+      prBody: String(req.body?.prBody || ''),
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Boundary-only Dev-Server Probe (CommitJIT + Multimodal Playwright Escalation)
+  app.post('/api/coding/sessions/:id/preview-probe', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = await ctx.codingManager.probeDevServerBoundary({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      devServerUrl: String(req.body?.devServerUrl || '').trim(),
+      boundary: String(req.body?.boundary || 'ship').trim(),
+      changedFiles: Array.isArray(req.body?.changedFiles) ? req.body.changedFiles : null,
+      consoleErrors: Array.isArray(req.body?.consoleErrors) ? req.body.consoleErrors : [],
+      needsVisualConfirmation: Boolean(req.body?.needsVisualConfirmation),
+      force: Boolean(req.body?.force),
+      timeoutMs: req.body?.timeoutMs,
+    });
+    return res.status(out.status ? out.status : 200).json(out);
   });
 
   // Lifecycle Hooks (.hooks.json)
@@ -721,6 +757,7 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       description: String(req.body?.description || '').trim(),
       priority: String(req.body?.priority || 'normal').trim(),
       blockedBy: Array.isArray(req.body?.blockedBy) ? req.body.blockedBy : [],
+      provenanceId: Array.isArray(req.body?.provenanceId) ? req.body.provenanceId : [],
       tags: Array.isArray(req.body?.tags) ? req.body.tags : [],
       createdBy: String(auth.userId || req.body?.createdBy || 'coordinator').slice(0, 64),
     });
@@ -735,6 +772,8 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       taskId: String(req.params.taskId || '').trim(),
       action: String(req.body?.action || 'claim').trim(),
       agentName: String(req.body?.agentName || auth.userId || 'worker-1').trim(),
+      reason: String(req.body?.reason || '').trim(),
+      flaggedBy: String(req.body?.flaggedBy || auth.userId || 'airlock').trim(),
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -749,6 +788,21 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       body: String(req.body?.body || '').trim(),
       taskId: String(req.body?.taskId || '').trim(),
       replyToId: String(req.body?.replyToId || '').trim(),
+      provenanceId: Array.isArray(req.body?.provenanceId) ? req.body.provenanceId : [],
+      flagged: Boolean(req.body?.flagged),
+      flagReason: String(req.body?.flagReason || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/team/quarantine', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.quarantineTeamOutput({
+      workspaceId: auth.workspaceId,
+      originId: String(req.body?.originId || '').trim(),
+      reason: String(req.body?.reason || '').trim(),
+      flaggedBy: String(req.body?.flaggedBy || auth.userId || 'airlock').trim(),
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });

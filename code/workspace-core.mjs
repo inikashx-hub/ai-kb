@@ -1642,3 +1642,454 @@ export function formatPreviewSnapshot(snapshot = {}, diff = null) {
   return lines.join('\n');
 }
 
+// ---------------------------------------------------------------------------
+// Step 1 Unification: Minimal-Edit Guardrail (arXiv:2609.04061)
+// and Diff-XYZ Format Triplet Benchmark (arXiv:2510.12487)
+// ---------------------------------------------------------------------------
+
+export const MINIMAL_EDIT_CHURN_WARN_RATIO = 0.4;
+export const MINIMAL_EDIT_MIN_LINES = 20;
+
+function tokenizeForEditDistance(text = '') {
+  return String(text ?? '')
+    .replace(/\r\n/g, '\n')
+    .split(/(\s+|[(){}[\].,;:=+\-*/<>!&|?]+)/)
+    .filter(tok => tok.length > 0 && !/^\s+$/.test(tok));
+}
+
+function computeBoundedTokenChurnRatio(beforeText = '', afterText = '') {
+  const a = tokenizeForEditDistance(beforeText);
+  const b = tokenizeForEditDistance(afterText);
+  const maxLen = Math.max(a.length, b.length);
+  if (maxLen === 0) return 0;
+
+  // Strip common prefix and suffix first for speed and exactness on localized edits.
+  let prefix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) {
+    prefix += 1;
+  }
+  let suffix = 0;
+  while (
+    suffix < a.length - prefix &&
+    suffix < b.length - prefix &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const midA = a.length - prefix - suffix;
+  const midB = b.length - prefix - suffix;
+  if (midA === 0 && midB === 0) return 0;
+
+  // For compact changed regions, compute exact token Levenshtein distance; otherwise bound via symmetric diff.
+  if (midA * midB <= 40_000) {
+    const prev = new Uint32Array(midB + 1);
+    const curr = new Uint32Array(midB + 1);
+    for (let j = 0; j <= midB; j += 1) prev[j] = j;
+    for (let i = 1; i <= midA; i += 1) {
+      curr[0] = i;
+      const tokA = a[prefix + i - 1];
+      for (let j = 1; j <= midB; j += 1) {
+        const cost = tokA === b[prefix + j - 1] ? 0 : 1;
+        const del = prev[j] + 1;
+        const ins = curr[j - 1] + 1;
+        const sub = prev[j - 1] + cost;
+        curr[j] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+      }
+      prev.set(curr);
+    }
+    return Number((prev[midB] / maxLen).toFixed(4));
+  }
+
+  return Number((Math.max(midA, midB) / maxLen).toFixed(4));
+}
+
+/**
+ * Evaluates whether an edit is minimally scoped vs over-editing ("When Models Edit Too Much", arXiv:2609.04061).
+ * Warns (or rejects when `enforce: true`) when a file >= `minLines` experiences churn above `warnRatio`.
+ */
+export function evaluateMinimalEditGuardrail(beforeText = '', afterText = '', options = {}) {
+  const before = String(beforeText ?? '').replace(/\r\n/g, '\n');
+  const after = String(afterText ?? '').replace(/\r\n/g, '\n');
+  const filePath = normalizeWorkspacePath(options?.path || '');
+  const rawWarn = Number(options?.warnRatio);
+  const warnRatio = Number.isFinite(rawWarn) && rawWarn > 0 && rawWarn <= 1
+    ? rawWarn
+    : MINIMAL_EDIT_CHURN_WARN_RATIO;
+  const rawMin = Number(options?.minLines);
+  const minLines = Number.isFinite(rawMin) && rawMin >= 1
+    ? Math.floor(rawMin)
+    : MINIMAL_EDIT_MIN_LINES;
+  const enforce = Boolean(options?.enforce);
+
+  const beforeLines = before.length === 0 ? 0 : before.split('\n').length;
+  const diff = computeLineDiff(before, after, filePath);
+  const changedLines = Math.max(diff.additions, diff.deletions);
+  const lineChurnRatio = beforeLines > 0
+    ? Number((changedLines / beforeLines).toFixed(4))
+    : 0;
+  const tokenChurnRatio = diff.changed
+    ? computeBoundedTokenChurnRatio(before, after)
+    : 0;
+
+  const isEligible = beforeLines >= minLines && diff.changed;
+  const warn = isEligible && (lineChurnRatio > warnRatio || tokenChurnRatio > warnRatio);
+  const rejected = Boolean(warn && enforce);
+  const label = filePath || 'file';
+  const pct = Math.round(Math.max(lineChurnRatio, tokenChurnRatio) * 100);
+  const message = warn
+    ? `Minimal-edit guardrail: ${label} changed ~${pct}% (+${diff.additions}/-${diff.deletions} lines, token churn ${Math.round(tokenChurnRatio * 100)}%, threshold ${Math.round(warnRatio * 100)}%). Prefer a smaller surgical edit instead of rewriting untouched lines.`
+    : '';
+
+  return {
+    ok: !rejected,
+    warn,
+    rejected,
+    path: filePath,
+    beforeLines,
+    additions: diff.additions,
+    deletions: diff.deletions,
+    changedLines,
+    lineChurnRatio,
+    tokenChurnRatio,
+    thresholdRatio: warnRatio,
+    minLines,
+    message,
+  };
+}
+
+/**
+ * Compact Diff-XYZ style triplet evaluator (arXiv:2510.12487).
+ * Benchmarks search/replace (exact & whitespace-normalized fallback), symbol edits,
+ * and optional unified-diff patch application across real `<oldCode, newCode, ...>` triplets.
+ */
+export function evaluateDiffFormatTriplets(triplets = [], options = {}) {
+  const list = Array.isArray(triplets) ? triplets : [];
+  const applyUnified = typeof options?.applyUnified === 'function' ? options.applyUnified : null;
+
+  const stats = {
+    total: list.length,
+    searchReplaceExact: { attempted: 0, applied: 0, exactMatch: 0, passRate: 0 },
+    searchReplaceAdaptive: { attempted: 0, applied: 0, exactMatch: 0, whitespaceRecovered: 0, passRate: 0 },
+    symbolEdit: { attempted: 0, applied: 0, exactMatch: 0, passRate: 0 },
+    unifiedDiff: { attempted: 0, applied: 0, exactMatch: 0, passRate: 0 },
+  };
+  const failures = [];
+
+  for (let i = 0; i < list.length; i += 1) {
+    const t = list[i] || {};
+    const id = String(t.id || `triplet-${i + 1}`);
+    const oldCode = String(t.oldCode ?? '').replace(/\r\n/g, '\n');
+    const newCode = String(t.newCode ?? '').replace(/\r\n/g, '\n');
+
+    if (typeof t.oldText === 'string' && typeof t.newText === 'string') {
+      stats.searchReplaceExact.attempted += 1;
+      const strictRes = applyExactEdit(oldCode, t.oldText, t.newText, { allowWhitespaceFallback: false });
+      if (strictRes.ok) {
+        stats.searchReplaceExact.applied += 1;
+        if (strictRes.after === newCode) stats.searchReplaceExact.exactMatch += 1;
+      }
+
+      stats.searchReplaceAdaptive.attempted += 1;
+      const adaptiveRes = applyExactEdit(oldCode, t.oldText, t.newText, { allowWhitespaceFallback: true });
+      if (adaptiveRes.ok) {
+        stats.searchReplaceAdaptive.applied += 1;
+        if (adaptiveRes.matchMode === 'whitespace-normalized') {
+          stats.searchReplaceAdaptive.whitespaceRecovered += 1;
+        }
+        if (adaptiveRes.after === newCode) {
+          stats.searchReplaceAdaptive.exactMatch += 1;
+        } else {
+          failures.push({ id, format: 'searchReplaceAdaptive', reason: 'Output diverged from expected newCode.' });
+        }
+      } else {
+        failures.push({ id, format: 'searchReplaceAdaptive', reason: adaptiveRes.error });
+      }
+    }
+
+    if (t.symbol && typeof t.symbolReplacement === 'string') {
+      stats.symbolEdit.attempted += 1;
+      const symRes = applySymbolEdit(oldCode, t.symbol, t.symbolReplacement);
+      if (symRes.ok) {
+        stats.symbolEdit.applied += 1;
+        if (symRes.after === newCode) {
+          stats.symbolEdit.exactMatch += 1;
+        } else {
+          failures.push({ id, format: 'symbolEdit', reason: 'Output diverged from expected newCode.' });
+        }
+      } else {
+        failures.push({ id, format: 'symbolEdit', reason: symRes.error });
+      }
+    }
+
+    if (applyUnified && typeof t.unifiedDiff === 'string' && t.unifiedDiff.trim()) {
+      stats.unifiedDiff.attempted += 1;
+      const uRes = applyUnified(oldCode, t.unifiedDiff);
+      if (uRes && uRes.ok) {
+        stats.unifiedDiff.applied += 1;
+        if (String(uRes.text ?? '').replace(/\r\n/g, '\n') === newCode) {
+          stats.unifiedDiff.exactMatch += 1;
+        } else {
+          failures.push({ id, format: 'unifiedDiff', reason: 'Output diverged from expected newCode.' });
+        }
+      } else {
+        failures.push({ id, format: 'unifiedDiff', reason: uRes?.error || 'Unified diff apply failed.' });
+      }
+    }
+  }
+
+  for (const key of ['searchReplaceExact', 'searchReplaceAdaptive', 'symbolEdit', 'unifiedDiff']) {
+    const s = stats[key];
+    s.passRate = s.attempted > 0 ? Number((s.exactMatch / s.attempted).toFixed(4)) : 0;
+  }
+
+  return { ok: failures.length === 0, stats, failures };
+}
+
+// ============================================================================
+// Step 4: Boundary-Only Dev-Server Probes (CommitJIT arXiv:2611.39728)
+//       & Selective Visual Screenshot Escalation (SWE-bench Multimodal 2410.03859)
+// ============================================================================
+
+export const COMMIT_BOUNDARY_EVENTS = new Set([
+  'commit',
+  'ship',
+  'pr',
+  'checkpoint',
+  'verify',
+  'manual',
+]);
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+/**
+ * Strict loopback-only URL validator for dev-server probes so the probe can
+ * never be abused as an SSRF proxy to internal networks, metadata endpoints, or
+ * external hosts.
+ */
+export function validateLocalDevServerUrl(rawUrl = '') {
+  const input = String(rawUrl || '').trim();
+  if (!input) return { ok: false, url: '', error: 'devServerUrl is required.' };
+  let parsed;
+  try {
+    parsed = new URL(input);
+  } catch {
+    return { ok: false, url: '', error: `Invalid devServerUrl "${input}".` };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, url: '', error: `Disallowed protocol "${parsed.protocol}" for dev-server probe.` };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, url: '', error: 'Credentials are not allowed in devServerUrl.' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!LOOPBACK_HOSTS.has(host)) {
+    return {
+      ok: false,
+      url: '',
+      error: `Dev-server probe allows loopback hosts only (localhost, 127.0.0.1, ::1); got "${host}".`,
+    };
+  }
+  parsed.hash = '';
+  return { ok: true, url: parsed.toString(), host, port: parsed.port || (parsed.protocol === 'https:' ? '443' : '80') };
+}
+
+/**
+ * CommitJIT boundary gate: skip live preview probing on ordinary read/edit
+ * turns and trigger verification only at state-mutating/commit boundaries when
+ * UI files actually changed (unless explicitly forced).
+ */
+export function evaluatePreviewProbeBoundary({
+  boundary = 'turn',
+  changedFiles = [],
+  force = false,
+} = {}) {
+  const cleanBoundary = String(boundary || 'turn').trim().toLowerCase();
+  const isBoundary = COMMIT_BOUNDARY_EVENTS.has(cleanBoundary);
+  const normalized = Array.from(
+    new Set(
+      (Array.isArray(changedFiles) ? changedFiles : [])
+        .map(f => normalizeWorkspacePath(typeof f === 'string' ? f : f?.path || ''))
+        .filter(Boolean)
+    )
+  );
+  const uiFiles = normalized.filter(f => shouldAutoProbePreview(f));
+  const nonUiFiles = normalized.filter(f => !shouldAutoProbePreview(f));
+  const hasUiChanges = uiFiles.length > 0;
+
+  if (!force && !isBoundary) {
+    return {
+      shouldProbe: false,
+      boundary: cleanBoundary,
+      isBoundary: false,
+      hasUiChanges,
+      uiFiles,
+      nonUiFiles,
+      reason: 'non_boundary_turn',
+    };
+  }
+  if (!force && !hasUiChanges) {
+    return {
+      shouldProbe: false,
+      boundary: cleanBoundary,
+      isBoundary,
+      hasUiChanges: false,
+      uiFiles,
+      nonUiFiles,
+      reason: 'no_ui_files_changed',
+    };
+  }
+  return {
+    shouldProbe: true,
+    boundary: cleanBoundary,
+    isBoundary,
+    hasUiChanges,
+    uiFiles,
+    nonUiFiles,
+    reason: force ? 'forced_probe' : 'commit_boundary_ui_changed',
+  };
+}
+
+const DEV_ERROR_OVERLAY_PATTERNS = [
+  { label: 'vite-error-overlay', re: /vite-error-overlay|__vite_plugin_react_preamble/i },
+  { label: 'next-error-boundary', re: /__next_error__|NEXT_HTTP_ERROR_FALLBACK/i },
+  { label: 'webpack-error-overlay', re: /webpack-dev-server-client-overlay/i },
+  { label: 'http-cannot-get', re: /<pre>\s*Cannot\s+(?:GET|POST)\s+\/[^<]*<\/pre>/i },
+  { label: 'uncaught-runtime-error', re: /(?:Uncaught\s+(?:SyntaxError|TypeError|ReferenceError)|Internal Server Error)/i },
+];
+
+function stripHtmlTags(raw = '') {
+  return String(raw || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function readHtmlAttr(attrs = '', name = '') {
+  const re = new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
+  const m = re.exec(attrs);
+  return m ? String(m[1] ?? m[2] ?? m[3] ?? '').trim() : '';
+}
+
+/**
+ * Fast, deterministic zero-browser DOM/accessibility/error-overlay read-back
+ * from a live dev-server HTTP response (CommitJIT: state before screenshots).
+ */
+export function extractDeterministicDomProbeFromHtml(
+  html = '',
+  { httpStatus = 200, url = '', consoleErrors = [], maxNodes = 40 } = {}
+) {
+  const body = String(html || '');
+  const status = Number(httpStatus) || 0;
+  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(body);
+  const title = titleMatch ? stripHtmlTags(titleMatch[1]).slice(0, 140) : '';
+
+  const a11yTree = [];
+  const openTagRe = /<(h1|h2|h3|button|a|input|select|textarea|[a-z][a-z0-9-]*)\b([^>]*)>/gi;
+  let match;
+  while ((match = openTagRe.exec(body)) !== null && a11yTree.length < maxNodes) {
+    const tag = String(match[1] || '').toLowerCase();
+    const attrs = String(match[2] || '');
+    const explicitRole = readHtmlAttr(attrs, 'role');
+    const isTrackedTag = tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'button' || tag === 'a' || tag === 'input' || tag === 'select' || tag === 'textarea';
+    if (!isTrackedTag && !explicitRole) continue;
+    const role = explicitRole || (tag === 'h1' || tag === 'h2' || tag === 'h3' ? 'heading' : tag === 'a' ? 'link' : tag);
+    const ariaLabel = readHtmlAttr(attrs, 'aria-label');
+    const testId = readHtmlAttr(attrs, 'data-testid');
+    let text = '';
+    if (tag !== 'input') {
+      const rest = body.slice(match.index + match[0].length, match.index + match[0].length + 400);
+      const closeIdx = rest.search(new RegExp(`</${tag}\\s*>`, 'i'));
+      text = stripHtmlTags(closeIdx >= 0 ? rest.slice(0, closeIdx) : '').slice(0, 80);
+    }
+    a11yTree.push({ role, tag, ariaLabel, testId, text });
+  }
+
+  const bodyOnlyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(body);
+  const visibleText = stripHtmlTags(bodyOnlyMatch ? bodyOnlyMatch[1] : body);
+  const hasMountRoot = /id\s*=\s*["'](?:root|app|__next)["']/i.test(body);
+  const blankRender = visibleText.length === 0 && a11yTree.length === 0 && !hasMountRoot;
+
+  const detectedOverlays = [];
+  for (const pat of DEV_ERROR_OVERLAY_PATTERNS) {
+    if (pat.re.test(body)) detectedOverlays.push(pat.label);
+  }
+
+  const combinedConsoleErrors = [
+    ...(Array.isArray(consoleErrors) ? consoleErrors.map(e => String(e || '').trim()).filter(Boolean) : []),
+    ...detectedOverlays.map(label => `Detected dev-server error overlay: ${label}`),
+  ];
+
+  const issues = [];
+  if (status < 200 || status >= 400) {
+    issues.push(`HTTP status ${status}`);
+  }
+  if (blankRender) {
+    issues.push('Blank render (empty body text and 0 accessible nodes)');
+  }
+  if (detectedOverlays.length > 0) {
+    issues.push(`Error overlay: ${detectedOverlays.join(', ')}`);
+  }
+  if (Array.isArray(consoleErrors) && consoleErrors.some(e => String(e || '').trim())) {
+    issues.push(`${consoleErrors.filter(e => String(e || '').trim()).length} console/runtime error(s)`);
+  }
+
+  const ok = issues.length === 0;
+  return {
+    ok,
+    url: String(url || ''),
+    httpStatus: status,
+    title,
+    nodeCount: a11yTree.length,
+    a11yTree,
+    blankRender,
+    detectedOverlays,
+    consoleErrors: combinedConsoleErrors,
+    issues,
+    summary: ok
+      ? `[DEV-PROBE OK] HTTP ${status} · title="${title}" · ${a11yTree.length} a11y node(s) · 0 error(s)`
+      : `[DEV-PROBE ISSUES] HTTP ${status} · ${issues.join('; ')}`,
+  };
+}
+
+/**
+ * SWE-bench Multimodal escalation gate (arXiv:2410.03859):
+ * Invoke Playwright screenshot capture ONLY when UI files changed AND either
+ * the deterministic HTTP/DOM/console check failed or visual confirmation was
+ * explicitly requested.
+ */
+export function decideVisualScreenshotEscalation({
+  boundaryResult = null,
+  deterministicProbe = null,
+  needsVisualConfirmation = false,
+} = {}) {
+  if (!boundaryResult?.shouldProbe) {
+    return {
+      escalate: false,
+      reason: boundaryResult?.reason || 'not_at_boundary',
+    };
+  }
+  if (!boundaryResult.hasUiChanges) {
+    return {
+      escalate: false,
+      reason: 'no_ui_files_changed',
+    };
+  }
+  if (deterministicProbe && !deterministicProbe.ok) {
+    return {
+      escalate: true,
+      reason: 'deterministic_probe_failed',
+    };
+  }
+  if (needsVisualConfirmation === true) {
+    return {
+      escalate: true,
+      reason: 'visual_confirmation_requested',
+    };
+  }
+  return {
+    escalate: false,
+    reason: 'deterministic_check_passed',
+  };
+}

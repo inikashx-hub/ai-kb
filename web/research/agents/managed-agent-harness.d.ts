@@ -27,7 +27,7 @@ export declare function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBa
     onSpeculativeCacheHit?: any;
     onSpeculativePrefetch?: any;
 }): any;
-export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, recapGraph, focusState, dtocState, dtocCompactMinBytes, enableDtocTools, fetchArtifact, capabilityVars, onDtocRestored, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, resolveWorkspaceStateEpoch, onWorkspaceDeltaSync, syncScheduler, enableCheckpointElision, estimatedSnapshotBytes, sleepFn, planCache, enablePlanCache, routineId, domainPackId, topicScope, allowedConnectors, memoryTainted, bindPlanSlots, onPlanCacheHit, onPlanTemplateExtracted, enableSelfHealing, selfHealingState, selfHealingController, maxHealAttemptsPerCall, maxHealAttemptsPerRun, maxRepairTokenBudget, repairBackoffMs, resolveToolAccessLevel, refreshDriftedToolSchema, repairToolArgsWithModel, onSelfHealingEvent, onSchemaDriftDetected, }?: any): Promise<{
+export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, recapGraph, focusState, dtocState, dtocCompactMinBytes, enableDtocTools, fetchArtifact, capabilityVars, onDtocRestored, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, resolveWorkspaceStateEpoch, onWorkspaceDeltaSync, syncScheduler, enableCheckpointElision, estimatedSnapshotBytes, sleepFn, planCache, enablePlanCache, routineId, domainPackId, topicScope, allowedConnectors, memoryTainted, bindPlanSlots, onPlanCacheHit, onPlanTemplateExtracted, enableSelfHealing, selfHealingState, selfHealingController, maxHealAttemptsPerCall, maxHealAttemptsPerRun, maxRepairTokenBudget, repairBackoffMs, resolveToolAccessLevel, refreshDriftedToolSchema, repairToolArgsWithModel, onSelfHealingEvent, onSchemaDriftDetected, enableObservationMasking, observationKeepLastTurns, observationMaskMinChars, onObservationMasked, escalationAdapter, onModelEscalated, }?: any): Promise<{
     selfHealingState: any;
     selfHealingStats: any;
     completed: boolean;
@@ -557,6 +557,123 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     pausedForApproval: boolean;
     pausedForTakeover: boolean;
     round: number;
+    text: string;
+    meta: {
+        model: any;
+        fallbackFrom: any;
+        thinkingLevel: string;
+        requestedThinkingLevel: any;
+        proactiveRouted?: boolean;
+        routingReason?: any;
+        routingHardness?: any;
+        routingQuotaPressure?: any;
+        routingDualLambda?: any;
+        stepRole?: any;
+        stepRoleReason?: any;
+        cscrMargin?: any;
+        apcHit?: boolean;
+        planTemplateId?: any;
+        apcBinderModel?: any;
+    };
+    compactionSummary: string;
+    recapGraph: import("./recap-context-graph.js").RecapContextGraph;
+    focusState: {
+        version: number;
+        activePhase: {
+            phaseId: string;
+            phaseLabel: string;
+            objective: string;
+            targetScope: string[];
+            startTurnIdx: number;
+            startTurnHash: string;
+            startedRound: number;
+            startBytes: number;
+            startedAt: string;
+        };
+        knowledgeBlocks: any[];
+        stats: {
+            phasesStarted: number;
+            phasesCompleted: number;
+            totalPrunedTurns: number;
+            totalPrunedBytes: number;
+            knowledgeChars: number;
+        };
+    };
+    dtocState: import("./dtoc-placeholders.js").DtocState;
+    dtocStats: import("./dtoc-placeholders.js").DtocStats;
+    contextIndex: {
+        version: number;
+        nextCidSeq: number;
+        systemPrefixHash: string;
+        toolPrefixHash: string;
+        messagePrefixHash: string;
+        combinedPrefixHash: string;
+        toolOrder: string[];
+        sourceOrder: string[];
+        blocks: any[];
+        stats: {
+            totalLookups: number;
+            prefixHits: number;
+            prefixMisses: number;
+            deduplicatedBlocks: number;
+            savedBytes: number;
+            sharedPrefixTurns: number;
+            lastRound: number;
+            promptTokensTotal: number;
+            cachedTokensTotal: number;
+            lastCachedTokens: number;
+            lastPromptTokens: number;
+            kvCacheHitRatio: number;
+        };
+    };
+    contextPilotStats: {
+        totalLookups: number;
+        prefixHits: number;
+        prefixMisses: number;
+        deduplicatedBlocks: number;
+        savedBytes: number;
+        sharedPrefixTurns: number;
+        lastRound: number;
+        promptTokensTotal: number;
+        cachedTokensTotal: number;
+        lastCachedTokens: number;
+        lastPromptTokens: number;
+        kvCacheHitRatio: number;
+    };
+    contentsSnapshot: any;
+    transientStats: any;
+    thunkStats: any;
+    speculativeCacheStats: any;
+    checkpointElisionStats: {
+        totalTurns: number;
+        elidedWorkspaceCheckpoints: number;
+        committedWorkspaceCheckpoints: number;
+        readOnlyTurns: number;
+        noopTurnsElided: number;
+        elisionRate: number;
+        estimatedBytesSaved: number;
+        overlappedSyncsScheduled: number;
+        overlappedSyncsCompleted: number;
+        overlapWaitSavedMs: number;
+        scheduler: any;
+    };
+    observationMaskStats: {
+        roundsEvaluated: number;
+        roundsMasked: number;
+        totalObservationsMasked: number;
+        totalSavedChars: number;
+        peakSavedPct: number;
+        lastSavedPct: number;
+    };
+    apcStats: any;
+    apcResult: any;
+} | {
+    selfHealingState: any;
+    selfHealingStats: any;
+    completed: boolean;
+    pausedForApproval: boolean;
+    pausedForTakeover: boolean;
+    round: number;
     lastErr: any;
     meta: any;
     compactionSummary: string;
@@ -636,6 +753,14 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlappedSyncsCompleted: number;
         overlapWaitSavedMs: number;
         scheduler: any;
+    };
+    observationMaskStats: {
+        roundsEvaluated: number;
+        roundsMasked: number;
+        totalObservationsMasked: number;
+        totalSavedChars: number;
+        peakSavedPct: number;
+        lastSavedPct: number;
     };
     apcStats: any;
 }>;

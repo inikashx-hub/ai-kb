@@ -14,6 +14,7 @@ import {
   parseWaitRequestFromResponse,
 } from '../studio/project-helpers.js';
 import { DEFAULT_DOMAIN_PACK_ID, getBuiltInDomainPack } from '../studio/domain-packs.js';
+import { isCodeDomainPack } from '../workspace/code-pack-connectors.js';
 import { inspectOutboundPayloadDlp } from '../security/security-core.js';
 import {
   buildMutatingToolPreviewReceipt,
@@ -154,6 +155,7 @@ export function buildTutorSystemPromptLayoutCore({
   untrustedDynamicMaxChars = 12_000,
 }: any = {}) {
   const pack = activePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
+  const isCodePack = isCodeDomainPack(pack);
   const packName = String(pack?.name || 'Workspace').trim() || 'Workspace';
   const roleLabel = String(pack?.persona?.roleLabel || 'Project Assistant & Knowledge Specialist').trim();
   const groundingGuidance =
@@ -263,11 +265,11 @@ export function buildTutorSystemPromptLayoutCore({
   if (cleanKg) {
     dynamicSections.push({ heading: 'Unified Cross-Session Knowledge Graph', body: cleanKg });
   }
-  const cleanCodingCtx = String(codingSessionContext || '').trim().slice(0, 1600);
+  const cleanCodingCtx = isCodePack ? String(codingSessionContext || '').trim().slice(0, 1600) : '';
   if (cleanCodingCtx) {
     dynamicSections.push({ heading: 'Active Isolated Coding Worktree Session', body: cleanCodingCtx });
   }
-  const cleanRepoRules = String(repoRulesContext || '').trim().slice(0, 14_000);
+  const cleanRepoRules = isCodePack ? String(repoRulesContext || '').trim().slice(0, 14_000) : '';
   if (cleanRepoRules) {
     dynamicSections.push({ heading: 'Repository Instructions & Review Rules (CLAUDE.md / AGENTS.md / REVIEW.md)', body: cleanRepoRules });
   }
@@ -286,7 +288,7 @@ export function buildTutorSystemPromptLayoutCore({
   }
 
   const resolvedTrustedPolicyParts: string[] = [];
-  if (planMode) {
+  if (planMode && isCodePack) {
     resolvedTrustedPolicyParts.push(
       [
         '### PLAN MODE ACTIVE — STRICT READ-ONLY GATE',

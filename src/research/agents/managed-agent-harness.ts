@@ -92,6 +92,17 @@ import {
   normalizeSelfHealingState,
   repairToolArgumentsFromSchema,
 } from './self-healing.js';
+import {
+  DEFAULT_OBSERVATION_KEEP_LAST_TURNS,
+  DEFAULT_OBSERVATION_MASK_MIN_CHARS,
+  createObservationMaskAccumulator,
+  maskOldToolResponsesForPrompt,
+  recordObservationMaskStats,
+} from './observation-masking.js';
+import {
+  accumulateUsageMetadata,
+  detectProviderForModel,
+} from './provider-escalation.js';
 
 export {
   annotateCachedToolResult,
@@ -1161,6 +1172,12 @@ export async function runManagedToolLoop({
   repairToolArgsWithModel = null,
   onSelfHealingEvent = null,
   onSchemaDriftDetected = null,
+  enableObservationMasking = true,
+  observationKeepLastTurns = DEFAULT_OBSERVATION_KEEP_LAST_TURNS,
+  observationMaskMinChars = DEFAULT_OBSERVATION_MASK_MIN_CHARS,
+  onObservationMasked = null,
+  escalationAdapter = null,
+  onModelEscalated = null,
 }: any = {}) {
   const tracker = cooldownTracker || createCooldownTracker();
   const keyList = Array.isArray(keys) ? keys.filter(Boolean) : [];
@@ -1305,6 +1322,7 @@ export async function runManagedToolLoop({
   const loopStartedMs = Date.now();
   const executedToolCallsForApc: Array<{ toolName: string; args: Record<string, any>; result: any; ok: boolean }> = [];
   let apcRunResult: any = null;
+  const observationMaskAcc = createObservationMaskAccumulator();
 
   const extractAndRecordPlanTemplate = async ({ modelUsed = '', finalSuccess = true }: { modelUsed?: string; finalSuccess?: boolean } = {}) => {
     if (!finalSuccess || apcRunResult?.hit) return null;
@@ -1920,6 +1938,45 @@ export async function runManagedToolLoop({
     };
   };
 
+  const escalationState: {
+    activeTarget: { provider: string; model: string; tier?: string; baseUrl?: string } | null;
+    failedTargetKeys: Set<string>;
+    reasons: string[];
+    taskSignature: string;
+    taskBucket: string;
+    usage: { inputTokens: number; outputTokens: number; totalTokens: number };
+    feedbackRecorded: boolean;
+  } = {
+    activeTarget: null,
+    failedTargetKeys: new Set<string>(),
+    reasons: [],
+    taskSignature: '',
+    taskBucket: '',
+    usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+    feedbackRecorded: false,
+  };
+  const recordEscalationFeedbackOnce = (pass: boolean, finalRound: number, overrideTarget?: any) => {
+    if (!escalationAdapter || typeof escalationAdapter.recordFeedback !== 'function') return;
+    if (escalationState.feedbackRecorded && pass) return;
+    const tgt = overrideTarget || escalationState.activeTarget;
+    const model = String(tgt?.model || lastMeta?.model || primaryModel);
+    const provider = String(tgt?.provider || detectProviderForModel(model));
+    escalationAdapter.recordFeedback({
+      signature: escalationState.taskSignature || `${domainPackId || 'coding'}|general|task`,
+      bucket: escalationState.taskBucket || `${domainPackId || 'coding'}|general`,
+      provider,
+      model,
+      pass,
+      inputTokens: escalationState.usage.inputTokens,
+      outputTokens: escalationState.usage.outputTokens,
+      totalTokens: escalationState.usage.totalTokens,
+      rounds: Math.max(0, Math.round(Number(finalRound || 0))),
+      escalated: Boolean(tgt || escalationState.activeTarget),
+      reasons: escalationState.reasons,
+    });
+    if (pass) escalationState.feedbackRecorded = true;
+  };
+
   let pos = 0;
   let apcAttempted = false;
   while (pos >= 0 && pos < attempts.length) {
@@ -2330,18 +2387,99 @@ export async function runManagedToolLoop({
           : activeContentsArr.length;
         const msgPrefixHash = computePrefixHash61(activeContentsArr.slice(0, Math.max(1, activeContentsArr.length - 1)));
 
+        const roundObsMask = enableObservationMasking !== false
+          ? maskOldToolResponsesForPrompt(activeContentsArr, {
+              enabled: true,
+              keepLastTurns: observationKeepLastTurns,
+              minChars: observationMaskMinChars,
+            })
+          : null;
+        if (roundObsMask) {
+          recordObservationMaskStats(observationMaskAcc, roundObsMask.stats);
+          if (roundObsMask.stats.maskedCount > 0 && typeof onObservationMasked === 'function') {
+            await onObservationMasked({ round: r, stage: 'generate_round', stats: roundObsMask.stats });
+          }
+        }
+        // Step 2: SWE-Router (arXiv:2607.00053) partial-trajectory escalation + ACRouter (arXiv:2606.22902)
+        let roundEscalationAttempt: any = null;
+        if (escalationAdapter && typeof escalationAdapter.evaluateTurn === 'function') {
+          const escEval = escalationAdapter.evaluateTurn({
+            round: r,
+            currentModel: escalationState.activeTarget?.model || activeStep.model,
+            alreadyEscalated: Boolean(escalationState.activeTarget),
+            activeContents: activeContentsArr,
+            traceSteps: traceSeq.toArray(),
+            taskQuery,
+            domainPackId,
+            excludedTargetKeys: escalationState.failedTargetKeys,
+          });
+          if (escEval?.taskSignature) escalationState.taskSignature = escEval.taskSignature;
+          if (escEval?.taskBucket) escalationState.taskBucket = escEval.taskBucket;
+          if (escEval?.phase === 'explore' && !escalationState.activeTarget) {
+            // Keep cheap exploratory turns (0..minExplorationTurns-1) on primaryModel (gemini-4-hydrogen)
+            activeStep = { ...activeStep, model: escalationAdapter.explorationModel || primaryModel };
+            effectiveLevel = resolveThinkingLevelForModel(requestedLevel, activeStep.model);
+            const exploreMeta: any = { ...buildStepMeta(activeStep, roundDyn?.decision, roundDyn?.plan), explorationPhase: true };
+            stepMeta = exploreMeta;
+            lastMeta = exploreMeta;
+            onMeta?.(exploreMeta);
+          } else if (escEval?.shouldEscalate && escEval.target) {
+            const fromModel = activeStep.model;
+            escalationState.activeTarget = escEval.target;
+            escalationState.reasons = Array.isArray(escEval.reasons) ? escEval.reasons : [];
+            roundEscalationAttempt = escEval.target;
+            const escStepMeta = {
+              ...buildStepMeta(activeStep, roundDyn?.decision, roundDyn?.plan),
+              model: escEval.target.model,
+              provider: escEval.target.provider,
+              escalatedFrom: fromModel,
+              escalationProvider: escEval.target.provider,
+              escalationReasons: escalationState.reasons,
+              taskSignature: escalationState.taskSignature,
+            };
+            stepMeta = escStepMeta;
+            lastMeta = escStepMeta;
+            onMeta?.(escStepMeta);
+            await onModelEscalated?.({
+              round: r,
+              fromModel,
+              toModel: escEval.target.model,
+              provider: escEval.target.provider,
+              reasons: escalationState.reasons,
+              signals: escEval.signals,
+              taskSignature: escalationState.taskSignature,
+              rankedTargets: escEval.rankedTargets,
+            });
+          } else if (escalationState.activeTarget) {
+            roundEscalationAttempt = escalationState.activeTarget;
+          }
+        }
+
+        const effectiveRoundStep = escalationState.activeTarget
+          ? {
+              ...activeStep,
+              provider: escalationState.activeTarget.provider,
+              model: escalationState.activeTarget.model,
+              baseUrl: escalationState.activeTarget.baseUrl,
+              isEscalation: true,
+              isFallbackModel: false,
+            }
+          : activeStep;
+        void roundEscalationAttempt;
+
         activeCallStartMs = Date.now();
         const gen = await generateRound({
-          step: activeStep,
+          step: effectiveRoundStep,
           attemptIdx: pos,
           hasMoreModels,
           primaryTimeoutCount,
           effectiveLevel,
-          contents: activeContentsArr,
+          contents: roundObsMask ? roundObsMask.contents : activeContentsArr,
           systemInstruction,
           toolDeclarations: activeToolDecls,
           round: r,
         });
+        accumulateUsageMetadata(escalationState.usage, gen?.usageMetadata);
         pinnedAttemptPos = -1;
         const roundElapsedMs = Date.now() - activeCallStartMs;
         if (hasBanditRouter) {
@@ -2678,6 +2816,7 @@ export async function runManagedToolLoop({
 
         if (answerText) {
           tracker.markSuccess(activeStep.idx);
+          recordEscalationFeedbackOnce(true, r + 1);
           streamedAnswerStarted = true;
           onChunk?.(answerText);
           refreshRecapGraph();
@@ -2764,14 +2903,37 @@ export async function runManagedToolLoop({
             lastRoutedModel = activeStep.model;
           }
         }
+        const synthObsMask = enableObservationMasking !== false
+          ? maskOldToolResponsesForPrompt(streamArr, {
+              enabled: true,
+              keepLastTurns: observationKeepLastTurns,
+              minChars: observationMaskMinChars,
+            })
+          : null;
+        if (synthObsMask) {
+          recordObservationMaskStats(observationMaskAcc, synthObsMask.stats);
+          if (synthObsMask.stats.maskedCount > 0 && typeof onObservationMasked === 'function') {
+            await onObservationMasked({ round: currentRound, stage: 'final_synthesis', stats: synthObsMask.stats });
+          }
+        }
+        const effectiveSynthStep = escalationState.activeTarget
+          ? {
+              ...activeStep,
+              provider: escalationState.activeTarget.provider,
+              model: escalationState.activeTarget.model,
+              baseUrl: escalationState.activeTarget.baseUrl,
+              isEscalation: true,
+              isFallbackModel: false,
+            }
+          : activeStep;
         activeCallStartMs = Date.now();
         streamedText = await streamFinalAnswer({
-          step: activeStep,
+          step: effectiveSynthStep,
           attemptIdx: pos,
           hasMoreModels,
           primaryTimeoutCount,
           effectiveLevel,
-          contents: streamArr,
+          contents: synthObsMask ? synthObsMask.contents : streamArr,
           systemInstruction,
           onChunk: (txt: string) => {
             if (!txt) return;
@@ -2808,6 +2970,7 @@ export async function runManagedToolLoop({
         }
       }
       tracker.markSuccess(activeStep.idx);
+      recordEscalationFeedbackOnce(true, currentRound);
       refreshRecapGraph();
       const extractedApc = await extractAndRecordPlanTemplate({ modelUsed: stepMeta.model, finalSuccess: true });
       const checkpointElisionStats = await finalizeCheckpointElision();
@@ -2834,6 +2997,7 @@ export async function runManagedToolLoop({
         thunkStats: activeThunkPool.getStats(),
         speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
         checkpointElisionStats,
+        observationMaskStats: { ...observationMaskAcc },
         ...getSelfHealingSnapshot(),
         apcStats: planCache?.getStats?.() || null,
         apcResult: apcRunResult || (extractedApc?.template ? { hit: false, extractedTemplateId: extractedApc.template.id } : null),
@@ -2844,6 +3008,22 @@ export async function runManagedToolLoop({
         roundRollbackSnap = null;
       }
       lastErr = err;
+      // If an escalated external provider failed, record feedback and fall back cleanly to the Gemini cascade.
+      if (escalationState.activeTarget && !streamedAnswerStarted && !isAborted()) {
+        const failedTarget = escalationState.activeTarget;
+        escalationState.failedTargetKeys.add(`${failedTarget.provider}:${failedTarget.model}`);
+        recordEscalationFeedbackOnce(false, currentRound, failedTarget);
+        escalationState.activeTarget = null;
+        await onModelFallback?.({
+          round: currentRound,
+          fromModel: failedTarget.model,
+          toModel: activeStep.model,
+          fromKeyIdx: activeStep.idx,
+          toKeyIdx: activeStep.idx,
+          reason: `escalation_fallback:${String(err?.message || 'provider_error').slice(0, 160)}`,
+        });
+        continue;
+      }
       const errElapsedMs = Date.now() - activeCallStartMs;
       if (hasBanditRouter && activeStep) {
         banditRouter.recordOutcome({
@@ -2920,6 +3100,7 @@ export async function runManagedToolLoop({
     contextPilotStats: activeContextIndex.stats,
     speculativeCacheStats: activeSpeculativeCache?.getStats?.() || null,
     checkpointElisionStats,
+    observationMaskStats: { ...observationMaskAcc },
     ...getSelfHealingSnapshot(),
     apcStats: planCache?.getStats?.() || null,
   };

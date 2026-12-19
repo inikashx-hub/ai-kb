@@ -263,6 +263,10 @@ export function renderArtifactWorkspace(preferredId?: string): void {
   const all = getAllWorkspaceArtifacts();
 
   if (preferredId) appState.tutorActiveArtifactId = preferredId;
+  const isCodePack = getPackFunctionScope(getActiveDomainPack()).isCodePack;
+  if (!isCodePack && appState.tutorArtifactMode === "code") {
+    appState.tutorArtifactMode = "preview";
+  }
   const codingPaneEarly = domEl("codingWorkbenchPane");
   const artBarEarly = domEl("tutorArtifactBar");
   const modeEarly = appState.tutorArtifactMode || "preview";
@@ -665,9 +669,22 @@ export function renderTutorConversation(): void {
     .map((n: any) => {
       const isUser = n.role === "user";
       const toolTimelineHtml = isUser ? "" : renderToolEventsTimelineHtml(n.toolEvents || [], Boolean(n.isStreaming));
+      const rawParsedPlan = isUser ? null : parsePlanDraftFromResponse(n.text || "");
       const parsedPlan = isUser
         ? { cleanText: n.text || "", plans: [] as any[] }
-        : parsePlanDraftFromResponse(n.text || "");
+        : {
+            cleanText:
+              typeof rawParsedPlan?.cleanText === "string"
+                ? rawParsedPlan.cleanText
+                : rawParsedPlan?.raw
+                  ? ""
+                  : String(n.text || ""),
+            plans: Array.isArray(rawParsedPlan?.plans)
+              ? rawParsedPlan.plans
+              : rawParsedPlan?.raw
+                ? [{ id: "plan-0", title: rawParsedPlan.title || "Implementation Plan", body: rawParsedPlan.raw }]
+                : [],
+          };
       const bodySourceText = isUser
         ? n.text || ""
         : parsedPlan.cleanText ||

@@ -826,6 +826,7 @@ export function isToolAllowedByConnectors(
 
 export function filterToolDeclarationsByScope({
   allowedConnectors = [],
+  isCodePack = true,
   kbDeclarations = [],
   workspaceDeclarations = [],
   webDeclarations = [],
@@ -834,6 +835,7 @@ export function filterToolDeclarationsByScope({
   mcpBundle = { declarations: [], toolLookup: new Map() },
 }: {
   allowedConnectors?: any;
+  isCodePack?: boolean;
   kbDeclarations?: any[];
   workspaceDeclarations?: any[];
   webDeclarations?: any[];
@@ -843,6 +845,9 @@ export function filterToolDeclarationsByScope({
 } = {}) {
   const scope = normalizeAllowedConnectors(allowedConnectors);
   const unrestricted = !scope.length || scope.includes('*');
+  const effectiveCoding = isCodePack === false
+    ? []
+    : (Array.isArray(codingDeclarations) ? codingDeclarations : []);
   if (unrestricted) {
     return {
       scope,
@@ -851,14 +856,14 @@ export function filterToolDeclarationsByScope({
       workspaceDeclarations: Array.isArray(workspaceDeclarations) ? workspaceDeclarations : [],
       webDeclarations: Array.isArray(webDeclarations) ? webDeclarations : [],
       sandboxDeclarations: Array.isArray(sandboxDeclarations) ? sandboxDeclarations : [],
-      codingDeclarations: Array.isArray(codingDeclarations) ? codingDeclarations : [],
+      codingDeclarations: effectiveCoding,
       mcpBundle: mcpBundle || { declarations: [], toolLookup: new Map() },
       allDeclarations: [
         ...(Array.isArray(kbDeclarations) ? kbDeclarations : []),
         ...(Array.isArray(workspaceDeclarations) ? workspaceDeclarations : []),
         ...(Array.isArray(webDeclarations) ? webDeclarations : []),
         ...(Array.isArray(sandboxDeclarations) ? sandboxDeclarations : []),
-        ...(Array.isArray(codingDeclarations) ? codingDeclarations : []),
+        ...effectiveCoding,
         ...(Array.isArray(mcpBundle?.declarations) ? mcpBundle.declarations : []),
       ],
     };
@@ -876,7 +881,7 @@ export function filterToolDeclarationsByScope({
   const nextSandbox = (Array.isArray(sandboxDeclarations) ? sandboxDeclarations : []).filter(d =>
     isToolAllowedByConnectors(d?.name, scope, mcpBundle)
   );
-  const nextCoding = (Array.isArray(codingDeclarations) ? codingDeclarations : []).filter(d =>
+  const nextCoding = effectiveCoding.filter(d =>
     isToolAllowedByConnectors(d?.name, scope, mcpBundle)
   );
   const nextMcpDecls = (Array.isArray(mcpBundle?.declarations) ? mcpBundle.declarations : []).filter(d =>

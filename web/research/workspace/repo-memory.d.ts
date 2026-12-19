@@ -25,11 +25,17 @@ export declare function layerRepoRuleFiles(entries?: RepoRuleEntry[], opts?: {
 };
 export declare function isToolAllowedInPlanMode(toolName: string, mcpAccessLevel?: string): boolean;
 export declare function filterToolsForPlanMode(tools?: CodingToolDeclaration[]): CodingToolDeclaration[];
-export declare function parsePlanDraftFromResponse(text: string): {
+export interface ParsedPlanDraft {
+    id: string;
     title: string;
+    body: string;
     steps: string[];
-    raw: string;
-} | null;
+}
+export interface ParsedPlanDraftResponse {
+    cleanText: string;
+    plans: ParsedPlanDraft[];
+}
+export declare function parsePlanDraftFromResponse(text: string): ParsedPlanDraftResponse;
 export declare function computeContextBreakdown(input?: {
     maxTokens?: number;
     systemPrompt?: string;
@@ -99,4 +105,77 @@ export declare function createClearUndoBuffer(thread: any): {
     createdAt: number;
 };
 export declare function restoreClearedThread(thread: any, buf: any): boolean;
+export type FileNamingConvention = '' | 'kebab-case' | 'camelCase' | 'snake_case';
+export interface CompiledRepoPolicy {
+    sourceFiles: string[];
+    forbiddenPaths: string[];
+    requireTestsWhenChanging: string[];
+    requiredTestFiles: string[];
+    requireConventionalCommit: boolean;
+    requiredPrSections: string[];
+    requireAiDisclosure: boolean;
+    requireLintCheck: boolean;
+    requiredChecks: string[];
+    forbidConsoleLog: boolean;
+    forbidTodo: boolean;
+    fileNaming: FileNamingConvention;
+    ruleCount: number;
+}
+export interface PolicyCheckResult {
+    id: string;
+    label: string;
+    ok: boolean;
+    status: 'pass' | 'fail';
+    detail: string;
+}
+export interface PolicyViolation {
+    ruleId: string;
+    severity: 'error' | 'warning';
+    message: string;
+    targets: string[];
+    fixHint: string;
+    diffHint: string;
+}
+export interface RepoPolicyEvaluationReport {
+    ok: boolean;
+    passedCount: number;
+    failedCount: number;
+    totalCount: number;
+    checks: PolicyCheckResult[];
+    violations: PolicyViolation[];
+    actionableDiff: string;
+    summary: string;
+}
+/**
+ * Compiles structured directives, fenced ```aikb-policy JSON blocks, and common
+ * natural-language governance rules from AGENTS.md / CLAUDE.md / REVIEW.md into
+ * a deterministic machine-checkable policy object (SWE-CC, arXiv:2610.06193).
+ */
+export declare function compileRepoPolicies(ruleFiles?: Array<{
+    path?: string;
+    content?: string;
+}>, opts?: {
+    prTemplateContent?: string;
+}): CompiledRepoPolicy;
+/**
+ * Deterministic pre-PR policy evaluator returning pass/fail checks plus an
+ * actionable remediation diff so the agent can self-fix violations before
+ * opening a Pull Request.
+ */
+export declare function evaluateRepoPolicies(policy?: Partial<CompiledRepoPolicy>, context?: {
+    changedFiles?: string[];
+    diffText?: string;
+    commitMessage?: string;
+    prTitle?: string;
+    prBody?: string;
+    diagnostics?: {
+        ok?: boolean;
+        errorCount?: number;
+    };
+    testRun?: {
+        ok?: boolean;
+        skipped?: boolean;
+    };
+    lintPassed?: boolean;
+}): RepoPolicyEvaluationReport;
 //# sourceMappingURL=repo-memory.d.ts.map

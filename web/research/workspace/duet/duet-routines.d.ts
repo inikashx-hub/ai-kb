@@ -136,8 +136,9 @@ export declare const DEFAULT_CONNECTOR_SCOPES: {
 }[];
 export declare function normalizeAllowedConnectors(raw: any): string[];
 export declare function isToolAllowedByConnectors(toolName?: string, allowedConnectors?: any, mcpBundle?: any): boolean;
-export declare function filterToolDeclarationsByScope({ allowedConnectors, kbDeclarations, workspaceDeclarations, webDeclarations, sandboxDeclarations, codingDeclarations, mcpBundle, }?: {
+export declare function filterToolDeclarationsByScope({ allowedConnectors, isCodePack, kbDeclarations, workspaceDeclarations, webDeclarations, sandboxDeclarations, codingDeclarations, mcpBundle, }?: {
     allowedConnectors?: any;
+    isCodePack?: boolean;
     kbDeclarations?: any[];
     workspaceDeclarations?: any[];
     webDeclarations?: any[];

@@ -63,11 +63,40 @@ export declare function evaluatePluginBundle(plugin: any, skills?: any[], hooksV
     skillCount: number;
     issues: string[];
 };
+export declare function normalizeProvenanceIds(...sources: Array<string | string[] | undefined | null>): string[];
+export declare function appendProvenanceEdge(record: any, parentIds?: string | string[]): string[];
+export interface QuarantineSubgraphReport {
+    ok: boolean;
+    originId: string;
+    reason: string;
+    flaggedBy: string;
+    quarantinedAt: string;
+    quarantinedTaskIds: string[];
+    quarantinedMessageIds: string[];
+    untouchedTaskIds: string[];
+    untouchedMessageIds: string[];
+}
+/**
+ * Airlock selective online containment (arXiv:2611.06727):
+ * Given a flagged origin ID (task ID, message ID, or external hook artifact ID),
+ * traverse append-only downstream provenance edges (provenanceId[], blockedBy[],
+ * taskId, replyToId) and quarantine only tainted descendants without aborting
+ * clean parallel tasks or messages.
+ */
+export declare function quarantineProvenanceSubgraph(board?: {
+    tasks?: any[];
+    messages?: any[];
+}, originId?: string, opts?: {
+    reason?: string;
+    flaggedBy?: string;
+    nowIso?: string;
+}): QuarantineSubgraphReport;
 export declare function createTeamTaskRecord(input: {
     title?: string;
     description?: string;
     priority?: string;
     blockedBy?: string[];
+    provenanceId?: string[];
     tags?: string[];
     createdBy?: string;
 }): {
@@ -81,6 +110,12 @@ export declare function createTeamTaskRecord(input: {
         status: string;
         assignee: string;
         blockedBy: string[];
+        provenanceId: string[];
+        quarantined: boolean;
+        taintOriginId: string;
+        quarantineReason: string;
+        quarantinedBy: string;
+        quarantinedAt: string;
         tags: string[];
         createdBy: string;
         createdAt: string;
@@ -90,6 +125,11 @@ export declare function createTeamTaskRecord(input: {
 export declare function canClaimTeamTask(task: any, allTasks?: any[], actor?: string): {
     ok: boolean;
     reason: string;
+    quarantined?: undefined;
+} | {
+    ok: boolean;
+    quarantined: boolean;
+    reason: string;
 };
 export declare function createTeamMessageRecord(input: {
     from?: string;
@@ -97,6 +137,7 @@ export declare function createTeamMessageRecord(input: {
     body?: string;
     taskId?: string;
     replyToId?: string;
+    provenanceId?: string[];
 }): {
     ok: boolean;
     error: string;
@@ -107,6 +148,12 @@ export declare function createTeamMessageRecord(input: {
         body: string;
         taskId: string;
         replyToId: string;
+        provenanceId: string[];
+        quarantined: boolean;
+        taintOriginId: string;
+        quarantineReason: string;
+        quarantinedBy: string;
+        quarantinedAt: string;
         readBy: string[];
         createdAt: string;
     };
@@ -135,7 +182,9 @@ export declare function summarizeTeamState(board?: any): {
     openTasks: any;
     inProgressTasks: any;
     doneTasks: any;
+    quarantinedTasks: any;
     messageCount: any;
+    quarantinedMessages: any;
     unreadMessages: any;
     pendingPermissions: any;
 };

@@ -54,6 +54,7 @@ export const PTC_FORBIDDEN_NESTED_TOOLS = new Set([
   'code_write_file',
   'code_edit_file',
   'code_apply_patch',
+  'code_lsp_rename',
   'code_rollback',
   'code_exec',
   'code_git_pr',
@@ -80,6 +81,10 @@ export const PTC_BUILTIN_READ_TOOLS = new Set([
   'code_read_file',
   'code_diagnostics',
   'code_diff',
+  'code_lsp_hover',
+  'code_lsp_definition',
+  'code_lsp_references',
+  'code_lsp_symbols',
 ]);
 
 export const PTC_EXEC_DECLARATION = {
