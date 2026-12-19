@@ -19,7 +19,9 @@ export interface SpeculativePrefetchStep {
 }
 export declare function classifyToolCachePolicy(toolName?: string, args?: any): ToolCachePolicy;
 export declare function resolveMutationInvalidationNamespaces(toolName?: string): string[];
-export declare function canonicalizeToolCacheKey(workspaceId?: string, toolName?: string, args?: any): {
+export declare function canonicalizeToolCacheKey(workspaceId?: string, toolName?: string, args?: any, opts?: {
+    epoch?: number | string | null;
+}): {
     key: string;
     canonicalArgsJson: string;
 };
@@ -33,13 +35,17 @@ export interface SpeculativeToolCacheEntry {
     cachedAtMs: number;
     expiresAtMs: number;
     speculative: boolean;
+    sessionId?: string;
+    epoch?: number;
     value: any;
 }
 export declare function createSpeculativeToolCache({ maxEntries, nowFn, }?: {
     maxEntries?: number;
     nowFn?: () => number;
 }): {
-    get: (workspaceId?: string, toolName?: string, args?: any) => {
+    get: (workspaceId?: string, toolName?: string, args?: any, opts?: {
+        epoch?: number | null;
+    }) => {
         hit: boolean;
         entry: SpeculativeToolCacheEntry;
         ageMs: number;
@@ -49,7 +55,11 @@ export declare function createSpeculativeToolCache({ maxEntries, nowFn, }?: {
         speculative?: boolean;
         ttlMs?: number;
         tier?: AsteriaStaticityTier;
+        epoch?: number | null;
     }) => SpeculativeToolCacheEntry;
+    getSessionEpoch: (workspaceId?: string, sessionId?: string) => number | null;
+    setSessionEpoch: (workspaceId?: string, sessionId?: string, epoch?: number) => number;
+    invalidateStaleEpoch: (workspaceId?: string, sessionId?: string, currentEpoch?: number) => number;
     registerPrefetchPromise: (workspaceId: string, toolName: string, args: any, factory: () => Promise<any>) => Promise<any>;
     awaitOrGet: (workspaceId?: string, toolName?: string, args?: any) => Promise<{
         hit: boolean;

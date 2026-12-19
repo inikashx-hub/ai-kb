@@ -898,13 +898,14 @@ export function setRewindPopoverOpen(open: boolean): void {
   }
 }
 
-export function setCodeIntelTab(tab: "lsp" | "security" | "stack" | "ship"): void {
+export function setCodeIntelTab(tab: "lsp" | "security" | "stack" | "ship" | "stratum"): void {
   appState.tutorCodeIntelTab = tab;
-  const tabMap: Array<[string, string, "lsp" | "security" | "stack" | "ship"]> = [
+  const tabMap: Array<[string, string, "lsp" | "security" | "stack" | "ship" | "stratum"]> = [
     ["intelTabLsp", "intelPanelLsp", "lsp"],
     ["intelTabSecurity", "intelPanelSecurity", "security"],
     ["intelTabStack", "intelPanelStack", "stack"],
     ["intelTabShip", "intelPanelShip", "ship"],
+    ["intelTabStratum", "intelPanelStratum", "stratum"],
   ];
   for (const [btnId, panelId, key] of tabMap) {
     const active = key === tab;
@@ -922,10 +923,12 @@ export function setCodeIntelTab(tab: "lsp" | "security" | "stack" | "ship"): voi
     void refreshLspConfig();
   } else if (tab === "stack") {
     void refreshBranchStackView();
+  } else if (tab === "stratum") {
+    void refreshStratumMemoryView();
   }
 }
 
-export function setCodeIntelPopoverOpen(open: boolean, tab?: "lsp" | "security" | "stack" | "ship"): void {
+export function setCodeIntelPopoverOpen(open: boolean, tab?: "lsp" | "security" | "stack" | "ship" | "stratum"): void {
   appState.tutorCodeIntelOpen = Boolean(open);
   domEl("tutorCodeIntelPopover")?.classList.toggle("hidden", !appState.tutorCodeIntelOpen);
   ["tutorSlashLspBtn", "tutorSlashGoalBtn", "tutorSlashSecurityBtn", "tutorSlashShipBtn"].forEach(id => {
@@ -1188,13 +1191,44 @@ export async function runPluginEvalView(): Promise<void> {
   }
 }
 
-export async function refreshTeamStateView(): Promise<void> {
+function showTeamLeaseNotice(msg = "", isError = false): void {
+  const el = domEl("extTeamLeaseNotice");
+  if (!el) return;
+  if (!msg) {
+    el.textContent = "";
+    el.classList.add("hidden");
+    return;
+  }
+  el.textContent = msg;
+  el.style.borderColor = isError ? "rgba(239, 68, 68, 0.55)" : "rgba(245, 158, 11, 0.45)";
+  el.style.background = isError ? "rgba(239, 68, 68, 0.1)" : "rgba(245, 158, 11, 0.1)";
+  el.classList.remove("hidden");
+}
+
+function getActiveCodingSessionId(): string {
+  return String(appState.codingActiveSessionId || "").trim();
+}
+
+export async function refreshTeamStateView(keepNotice = false): Promise<void> {
   const metaEl = domEl("extTeamMeta");
   const tasksEl = domEl("extTeamTasksList");
   const msgsEl = domEl("extTeamMessagesList");
   const permsEl = domEl("extTeamPermsList");
+  const subMetaEl = domEl("extTeamSubagentsMeta");
+  const subListEl = domEl("extTeamSubagentsList");
+  const leasesEl = domEl("extTeamLeasesList");
+  const branchListEl = domEl("extTeamChildBranches");
+  if (!keepNotice) showTeamLeaseNotice("");
+  const activeSid = getActiveCodingSessionId();
   try {
-    const resp = await fetch(resolveSiteUrl("api/coding/team?viewer=coordinator"), { credentials: "same-origin", headers: edgeAuthHeaders() });
+    const subagentsUrl = activeSid
+      ? resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(activeSid)}/subagents`)
+      : resolveSiteUrl("api/coding/subagents");
+    const [resp, subResp, sessResp] = await Promise.all([
+      fetch(resolveSiteUrl("api/coding/team?viewer=coordinator"), { credentials: "same-origin", headers: edgeAuthHeaders() }),
+      fetch(subagentsUrl, { credentials: "same-origin", headers: edgeAuthHeaders() }).catch(() => null),
+      fetch(resolveSiteUrl("api/coding/sessions"), { credentials: "same-origin", headers: edgeAuthHeaders() }).catch(() => null),
+    ]);
     const data = await resp.json().catch(() => null);
     if (!resp.ok || !data?.ok) {
       if (metaEl) metaEl.textContent = data?.error || "Team state unavailable.";
@@ -1202,25 +1236,39 @@ export async function refreshTeamStateView(): Promise<void> {
     }
     appState.tutorTeamState = data;
     const sum = data.summary || {};
+    const readiness = data.readiness || {};
+    const leases = Array.isArray(data.leases) ? data.leases : [];
+    const readyCount = Array.isArray(readiness.readyIds) ? readiness.readyIds.length : 0;
+    const blockedCount = Array.isArray(readiness.blockedIds) ? readiness.blockedIds.length : 0;
+    const quarCount = Array.isArray(readiness.quarantinedIds) ? readiness.quarantinedIds.length : 0;
     if (metaEl) {
-      metaEl.textContent = `${Number(sum.openTasks || 0)} open · ${Number(sum.claimedTasks || 0)} claimed · ${Number(sum.doneTasks || 0)} done · ${Number(sum.unreadMessages || 0)} unread · ${Number(sum.pendingPermissions || 0)} pending perms`;
+      metaEl.textContent = `${readyCount} ready · ${blockedCount} blocked · ${quarCount} quarantined · ${Number(sum.doneTasks || 0)} done · ${leases.length} lease(s) · ${Number(sum.unreadMessages || 0)} unread`;
     }
     if (tasksEl) {
       const tasks = Array.isArray(data.tasks) ? data.tasks : [];
       tasksEl.innerHTML = tasks.length
         ? tasks
-            .map((t: any) => `
+            .map((t: any) => {
+              const badgeCls = t.status === "done"
+                ? "tutor-ext-badge-ok"
+                : t.status === "quarantined" || t.quarantined
+                  ? "tutor-ext-badge-err"
+                  : t.status === "blocked"
+                    ? "tutor-ext-badge-warn"
+                    : "";
+              return `
               <div class="tutor-intel-row">
                 <div class="tutor-intel-row-head">
                   <span><strong>${escapeHtml(t.title)}</strong>${t.assignee ? ` <span class="meta">@${escapeHtml(t.assignee)}</span>` : ""}</span>
                   <div class="btns">
-                    <span class="meta-tag ${t.status === "done" ? "tutor-ext-badge-ok" : t.status === "blocked" ? "tutor-ext-badge-warn" : ""}">${escapeHtml(t.status)}</span>
+                    <span class="meta-tag ${badgeCls}">${escapeHtml(t.status)}</span>
                     ${t.status === "todo" ? `<button type="button" class="batch-btn" data-team-task-id="${escapeHtml(t.id)}" data-team-task-act="claim">Claim</button>` : ""}
                     ${t.status === "claimed" || t.status === "in_progress" ? `<button type="button" class="batch-btn" data-team-task-id="${escapeHtml(t.id)}" data-team-task-act="complete">Done</button><button type="button" class="batch-btn" data-team-task-id="${escapeHtml(t.id)}" data-team-task-act="release">Release</button>` : ""}
                   </div>
                 </div>
               </div>
-            `)
+            `;
+            })
             .join("")
         : `<div class="meta">No shared tasks yet. Add one above so workers can claim it peer-to-peer.</div>`;
       tasksEl.querySelectorAll("button[data-team-task-id]").forEach((btn: any) => {
@@ -1232,9 +1280,61 @@ export async function refreshTeamStateView(): Promise<void> {
       msgsEl.innerHTML = msgs.length
         ? msgs
             .slice(-20)
-            .map((m: any) => `<div class="tutor-intel-row"><div class="tutor-ext-msg-meta"><strong>${escapeHtml(m.from)}</strong> → ${escapeHtml(m.to)}</div><div>${escapeHtml(m.body)}</div></div>`)
+            .map((m: any) => `<div class="tutor-intel-row"><div class="tutor-ext-msg-meta"><strong>${escapeHtml(m.from)}</strong> → ${escapeHtml(m.to)}${m.quarantined ? ` · <span class="meta-tag tutor-ext-badge-err">quarantined</span>` : ""}</div><div>${escapeHtml(m.body)}</div></div>`)
             .join("")
         : `<div class="meta">No teammate messages yet.</div>`;
+    }
+    if (subListEl) {
+      const subData = subResp && subResp.ok ? await subResp.json().catch(() => null) : null;
+      const subagents = Array.isArray(subData?.subagents) ? subData.subagents : [];
+      if (subMetaEl) subMetaEl.textContent = `${subagents.length} discovered`;
+      subListEl.innerHTML = subagents.length
+        ? subagents
+            .map((a: any) => `
+              <div class="tutor-intel-row">
+                <div class="tutor-intel-row-head">
+                  <span><strong>${escapeHtml(a.name)}</strong> <span class="meta">${escapeHtml(a.sourcePath || "")}</span></span>
+                  <div class="btns">
+                    <span class="meta-tag">${escapeHtml(a.modelTier || "balanced")}</span>
+                    <span class="meta-tag ${a.isolation === "worktree" ? "tutor-ext-badge-ok" : ""}">${escapeHtml(a.isolation || "shared")}</span>
+                    <span class="meta-tag">${Number(a.maxRounds || 12)}r</span>
+                  </div>
+                </div>
+                <div class="meta">${escapeHtml(a.description || "No description")}</div>
+                ${Array.isArray(a.issues) && a.issues.length ? `<div class="meta">Warning: ${escapeHtml(a.issues.join("; "))}</div>` : ""}
+              </div>
+            `)
+            .join("")
+        : `<div class="meta">No subagent definitions found in <code>.agents/*.md</code> or <code>.claude/agents/*.md</code>.</div>`;
+    }
+    if (leasesEl) {
+      leasesEl.innerHTML = leases.length
+        ? leases
+            .map((l: any) => {
+              const target = l.symbol ? `${l.path}#${l.symbol}` : l.path;
+              const exp = l.expiresAt ? new Date(l.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+              return `
+                <div class="tutor-intel-row">
+                  <div class="tutor-intel-row-head">
+                    <span><span class="tutor-intel-row-path">${escapeHtml(target)}</span> <span class="meta">@${escapeHtml(l.owner || "unknown")}${l.branch ? ` · ${escapeHtml(l.branch)}` : ""}${exp ? ` · until ${escapeHtml(exp)}` : ""}</span></span>
+                    <button type="button" class="batch-btn" data-lease-id="${escapeHtml(l.id)}" data-lease-owner="${escapeHtml(l.owner || "")}">Release</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")
+        : `<div class="meta">No active STORM write-time leases.</div>`;
+      leasesEl.querySelectorAll("button[data-lease-id]").forEach((btn: any) => {
+        btn.addEventListener("click", () => void releaseTeamLeaseFromUi(String(btn.dataset.leaseId || ""), String(btn.dataset.leaseOwner || "")));
+      });
+    }
+    if (branchListEl && sessResp && sessResp.ok) {
+      const sessData = await sessResp.json().catch(() => null);
+      const sessions = Array.isArray(sessData?.sessions) ? sessData.sessions : [];
+      branchListEl.innerHTML = sessions
+        .filter((s: any) => s?.branch && s?.sessionId !== activeSid)
+        .map((s: any) => `<option value="${escapeHtml(s.branch)}">${escapeHtml(s.title || s.branch)}</option>`)
+        .join("");
     }
     if (permsEl) {
       const perms = Array.isArray(data.permissions) ? data.permissions : [];
@@ -1263,6 +1363,119 @@ export async function refreshTeamStateView(): Promise<void> {
   }
 }
 
+async function acquireTeamLeaseFromForm(): Promise<void> {
+  const ownerInp = domEl("extTeamLeaseOwnerInput") as HTMLInputElement | null;
+  const pathInp = domEl("extTeamLeasePathInput") as HTMLInputElement | null;
+  const symInp = domEl("extTeamLeaseSymbolInput") as HTMLInputElement | null;
+  const pathVal = String(pathInp?.value || "").trim();
+  if (!pathVal) {
+    showTeamLeaseNotice("Enter a relative file path to lock.", true);
+    return;
+  }
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/team/leases/acquire"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        owner: String(ownerInp?.value || "coordinator").trim(),
+        sessionId: getActiveCodingSessionId(),
+        path: pathVal,
+        symbol: String(symInp?.value || "").trim(),
+        reason: "Acquired via Agent Teams console",
+      }),
+    });
+    const out = await resp.json().catch(() => null);
+    if (!resp.ok || !out?.ok) {
+      showTeamLeaseNotice(out?.error || `Lease request failed (HTTP ${resp.status}).`, true);
+      await refreshTeamStateView(true);
+      return;
+    }
+    if (pathInp) pathInp.value = "";
+    if (symInp) symInp.value = "";
+    showTeamLeaseNotice(`Locked ${out.lease?.path || pathVal}${out.lease?.symbol ? `#${out.lease.symbol}` : ""} for @${out.lease?.owner || "coordinator"}.`, false);
+    await refreshTeamStateView(true);
+  } catch {
+    showTeamLeaseNotice("Lease request failed.", true);
+  }
+}
+
+async function releaseTeamLeaseFromUi(leaseId: string, owner: string): Promise<void> {
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/team/leases/release"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ leaseId, owner }),
+    });
+    const out = await resp.json().catch(() => null);
+    if (!resp.ok || !out?.ok) {
+      showTeamLeaseNotice(out?.error || "Failed to release lease.", true);
+    } else {
+      showTeamLeaseNotice(`Released ${Number(out.released || 0)} lease(s).`, false);
+    }
+  } catch {
+    showTeamLeaseNotice("Release lease request failed.", true);
+  }
+  await refreshTeamStateView(true);
+}
+
+async function runTeamMergeGate(dryRun: boolean): Promise<void> {
+  const outEl = domEl("extTeamMergeOutput");
+  const branchInp = domEl("extTeamMergeBranchInput") as HTMLInputElement | null;
+  const verifyInp = domEl("extTeamMergeVerifyInput") as HTMLInputElement | null;
+  const childBranch = String(branchInp?.value || "").trim();
+  const activeSid = getActiveCodingSessionId();
+  if (!activeSid) {
+    if (outEl) outEl.innerHTML = `<div class="meta">Start or select a parent coding session before running the 3-layer merge gate.</div>`;
+    return;
+  }
+  if (!childBranch) {
+    if (outEl) outEl.innerHTML = `<div class="meta">Enter a child branch name (e.g. sub/worker-1) to check or merge.</div>`;
+    return;
+  }
+  if (outEl) outEl.innerHTML = `<div class="meta">Running 3-layer pre-merge gate (${dryRun ? "dry run" : "merge"})...</div>`;
+  try {
+    const resp = await fetch(resolveSiteUrl(`api/coding/sessions/${encodeURIComponent(activeSid)}/merge-subagent`), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        childBranch,
+        dryRun,
+        verifyCommand: String(verifyInp?.value || "").trim(),
+      }),
+    });
+    const res = await resp.json().catch(() => null);
+    if (!res || (!resp.ok && !res.layers)) {
+      if (outEl) outEl.innerHTML = `<div class="meta">${escapeHtml(res?.error || `Merge gate failed (HTTP ${resp.status}).`)}</div>`;
+      return;
+    }
+    const layers = res.layers || {};
+    const renderLayer = (label: string, layer: any) => {
+      const ok = Boolean(layer?.ok);
+      return `<div class="tutor-intel-row"><div class="tutor-intel-row-head"><strong>${escapeHtml(label)}</strong><span class="meta-tag ${ok ? "tutor-ext-badge-ok" : "tutor-ext-badge-err"}">${ok ? "PASS" : "FAIL"}</span></div><div class="meta">${escapeHtml(layer?.summary || "")}</div></div>`;
+    };
+    const sigIssues = Array.isArray(res.signatureIssues) ? res.signatureIssues : [];
+    const issueHtml = sigIssues.length
+      ? sigIssues.map((i: any) => `<div class="tutor-intel-row"><span class="meta-tag ${i.severity === "error" ? "tutor-ext-badge-err" : "tutor-ext-badge-warn"}">${escapeHtml(i.kind || "drift")}</span> <strong>${escapeHtml(i.path)}</strong> · <code>${escapeHtml(i.symbol)}</code> <span class="meta">${escapeHtml(i.detail || "")}</span></div>`).join("")
+      : "";
+    if (outEl) {
+      outEl.innerHTML = `
+        <div class="meta"><strong>${res.merged ? "Merged" : res.ok ? "Dry-Run Passed" : "Merge Blocked"}</strong>: ${escapeHtml(res.childBranch || childBranch)} → ${escapeHtml(res.parentBranch || "parent")}${res.error ? ` — ${escapeHtml(res.error)}` : ""}</div>
+        <div class="tutor-ext-merge-grid">
+          ${renderLayer("1. Textual Merge", layers.textualMerge)}
+          ${renderLayer("2. Verification", layers.verification)}
+          ${renderLayer("3. Symbol Signatures", layers.signatureCompatibility)}
+        </div>
+        ${issueHtml}
+      `;
+    }
+  } catch {
+    if (outEl) outEl.innerHTML = `<div class="meta">Merge gate request failed.</div>`;
+  }
+}
+
 async function actOnTeamTask(taskId: string, action: string): Promise<void> {
   await fetch(resolveSiteUrl(`api/coding/team/tasks/${encodeURIComponent(taskId)}`), {
     method: "POST",
@@ -1270,7 +1483,7 @@ async function actOnTeamTask(taskId: string, action: string): Promise<void> {
     headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ action, agentName: "worker-1" }),
   }).catch(() => {});
-  await refreshTeamStateView();
+  await refreshTeamStateView(true);
 }
 
 async function decideTeamPermission(requestId: string, decision: string): Promise<void> {
@@ -1280,7 +1493,7 @@ async function decideTeamPermission(requestId: string, decision: string): Promis
     headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ decision }),
   }).catch(() => {});
-  await refreshTeamStateView();
+  await refreshTeamStateView(true);
 }
 
 // ============================================================================
@@ -1986,22 +2199,155 @@ export async function runShipChecklistView(): Promise<void> {
     if (sumEl) sumEl.textContent = String(cl.summary || "");
     prBtn?.classList.toggle("hidden", !cl.readyToShip);
     if (outEl) {
-      outEl.innerHTML = (Array.isArray(cl.steps) ? cl.steps : [])
-        .map(
-          (st: any) => `
+      const su = data.stratumUpdate;
+      const stratumRow = su
+        ? `
             <div class="tutor-intel-row">
               <div class="tutor-intel-row-head">
-                <strong>${escapeHtml(st.label)}</strong>
-                <span class="meta-tag tutor-intel-step-${escapeHtml(st.status || "warn")}">${escapeHtml(String(st.status || "").toUpperCase())}</span>
+                <strong>Stratum Memory Sync</strong>
+                <span class="meta-tag tutor-intel-step-${su.taintedBlocked ? "warn" : "pass"}">${su.taintedBlocked ? "GATED" : "SYNCED"}</span>
               </div>
-              <div class="meta">${escapeHtml(st.detail || "")}</div>
+              <div class="meta">L1 notes: +${Number(su.l1Added || 0)} added, ${Number(su.l1Updated || 0)} updated, ${Number(su.l1Reverified || 0)} re-verified, ${Number(su.l1Blocked || 0)} blocked by provenance gate · L2 ledger ${su.l2Recorded ? "recorded" : "skipped"}.</div>
             </div>
           `
-        )
-        .join("");
+        : "";
+      outEl.innerHTML =
+        (Array.isArray(cl.steps) ? cl.steps : [])
+          .map(
+            (st: any) => `
+              <div class="tutor-intel-row">
+                <div class="tutor-intel-row-head">
+                  <strong>${escapeHtml(st.label)}</strong>
+                  <span class="meta-tag tutor-intel-step-${escapeHtml(st.status || "warn")}">${escapeHtml(String(st.status || "").toUpperCase())}</span>
+                </div>
+                <div class="meta">${escapeHtml(st.detail || "")}</div>
+              </div>
+            `
+          )
+          .join("") + stratumRow;
     }
   } catch {
     if (sumEl) sumEl.textContent = "Network error running /ship checks.";
+  }
+}
+
+export async function refreshStratumMemoryView(doRefreshIndex = false, keepNotice = false): Promise<void> {
+  const sumEl = domEl("intelStratumSummary");
+  const outEl = domEl("intelStratumOutput");
+  const noticeEl = domEl("intelStratumNotice");
+  const sid = String(appState.codingActiveSessionId || "").trim();
+  if (sumEl) sumEl.textContent = doRefreshIndex ? "Refreshing Stratum L0 index & staleness..." : "Loading Stratum memory...";
+  try {
+    if (doRefreshIndex) {
+      await fetch(resolveSiteUrl("api/coding/stratum/refresh"), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({ sessionId: sid }),
+      });
+    }
+    const qs = new URLSearchParams();
+    if (sid) qs.set("sessionId", sid);
+    qs.set("includeStale", "1");
+    const resp = await fetch(resolveSiteUrl(`api/coding/stratum?${qs.toString()}`), {
+      credentials: "same-origin",
+      headers: edgeAuthHeaders(),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      if (sumEl) sumEl.textContent = data?.error || "Unable to load Stratum memory.";
+      return;
+    }
+    const l0 = data.l0 || {};
+    const sym = l0.symbolSummary || {};
+    const coEdges = Array.isArray(l0.coChangeEdges) ? l0.coChangeEdges : [];
+    const l1Notes = Array.isArray(data.l1Notes) ? data.l1Notes : [];
+    const l2Ledger = Array.isArray(data.l2Ledger) ? data.l2Ledger : [];
+    const rejected = Array.isArray(data.rejectedPromotions) ? data.rejectedPromotions : [];
+    const staleCount = Number(data.staleCount || 0);
+    if (sumEl) {
+      sumEl.textContent = `L0: ${Number(sym.files || 0)} files · ${coEdges.length} co-change edges | L1: ${l1Notes.length} notes (${staleCount} stale) | L2: ${l2Ledger.length} runs | Blocked: ${rejected.length}`;
+    }
+    if (noticeEl && !keepNotice) {
+      noticeEl.textContent = "";
+      noticeEl.classList.add("hidden");
+    }
+    if (!outEl) return;
+
+    const l1Html = l1Notes.length
+      ? l1Notes
+          .slice(0, 12)
+          .map(
+            (n: any) => `
+              <div class="tutor-intel-row">
+                <div class="tutor-intel-row-head">
+                  <strong>[${escapeHtml(String(n.kind || "note"))}] ${escapeHtml(String(n.title || ""))}</strong>
+                  <div class="btns">
+                    <span class="meta-tag tutor-intel-step-${n.stale ? "warn" : "pass"}">${n.stale ? "STALE" : "VERIFIED"}</span>
+                    <button type="button" class="batch-btn" data-stratum-del="${escapeHtml(String(n.id || ""))}" aria-label="Delete Stratum note ${escapeHtml(String(n.title || ""))}">Delete</button>
+                  </div>
+                </div>
+                <div class="meta">${escapeHtml(String(n.content || ""))}${n.command ? ` · cmd: ${escapeHtml(String(n.command))}` : ""}${n.pinnedCommit ? ` · @${escapeHtml(String(n.pinnedCommit).slice(0, 7))}` : ""} · hits: ${Number(n.hitCount || 0)}</div>
+                ${n.stale && n.staleReason ? `<div class="meta">${escapeHtml(String(n.staleReason))}</div>` : ""}
+              </div>
+            `
+          )
+          .join("")
+      : `<div class="meta">No verified L1 notes yet. Save one above or pass /ship checks.</div>`;
+
+    const edgeHtml = coEdges.length
+      ? `<div class="tutor-intel-row"><div class="tutor-intel-row-head"><strong>L0 Top Co-Change Edges</strong><span class="meta tabular">${coEdges.length} edge(s)</span></div><div class="meta">${coEdges
+          .slice(0, 6)
+          .map((e: any) => `${escapeHtml(String(e.from))} ↔ ${escapeHtml(String(e.to))} (${Number(e.count || 1)}x)`)
+          .join(" · ")}</div></div>`
+      : "";
+
+    const l2Html = l2Ledger.length
+      ? l2Ledger
+          .slice(-4)
+          .reverse()
+          .map(
+            (r: any) => `
+              <div class="tutor-intel-row">
+                <div class="tutor-intel-row-head">
+                  <strong>L2 · ${escapeHtml(String(r.title || "Run"))}</strong>
+                  <span class="meta-tag tutor-intel-step-${r.outcome === "shipped" ? "pass" : "warn"}">${escapeHtml(String(r.outcome || "partial").toUpperCase())}</span>
+                </div>
+                <div class="meta">${escapeHtml(String(r.summary || ""))}</div>
+              </div>
+            `
+          )
+          .join("")
+      : "";
+
+    const rejHtml = rejected.length
+      ? `<div class="tutor-intel-row"><div class="tutor-intel-row-head"><strong>Provenance Gate Audit (Blocked)</strong><span class="meta-tag tutor-intel-step-warn">${rejected.length}</span></div><div class="meta">${rejected
+          .slice(-3)
+          .reverse()
+          .map((r: any) => `${escapeHtml(String(r.rule || "RAC"))}: ${escapeHtml(String(r.title || ""))}`)
+          .join(" · ")}</div></div>`
+      : "";
+
+    outEl.innerHTML = l1Html + edgeHtml + l2Html + rejHtml;
+    outEl.querySelectorAll("button[data-stratum-del]").forEach((btn: any) => {
+      btn.addEventListener("click", async () => {
+        const noteId = String(btn.dataset.stratumDel || "").trim();
+        if (!noteId) return;
+        const delResp = await fetch(
+          resolveSiteUrl(`api/coding/stratum/notes/${encodeURIComponent(noteId)}${sid ? `?sessionId=${encodeURIComponent(sid)}` : ""}`),
+          {
+            method: "DELETE",
+            credentials: "same-origin",
+            headers: edgeAuthHeaders(),
+          }
+        ).catch(() => null);
+        if (delResp?.ok) {
+          await refreshStratumMemoryView(false);
+        }
+      });
+    });
+  } catch {
+    if (sumEl) sumEl.textContent = "Network error loading Stratum memory.";
   }
 }
 
@@ -3765,9 +4111,46 @@ export function initTutorBindings(): void {
   });
   document.querySelectorAll("button[data-intel-tab]").forEach((btn: any) => {
     btn.addEventListener("click", () => {
-      const t = String(btn.dataset.intelTab || "lsp") as "lsp" | "security" | "stack" | "ship";
+      const t = String(btn.dataset.intelTab || "lsp") as "lsp" | "security" | "stack" | "ship" | "stratum";
       setCodeIntelTab(t);
     });
+  });
+  domEl("intelStratumRefreshBtn")?.addEventListener("click", () => void refreshStratumMemoryView(true));
+  domEl("intelStratumNoteForm")?.addEventListener("submit", async (e: Event) => {
+    e.preventDefault();
+    const kindSel = domEl("intelStratumKindSelect") as HTMLSelectElement | null;
+    const titleInp = domEl("intelStratumTitleInput") as HTMLInputElement | null;
+    const contentInp = domEl("intelStratumContentInput") as HTMLInputElement | null;
+    const noticeEl = domEl("intelStratumNotice");
+    const title = String(titleInp?.value || "").trim();
+    const content = String(contentInp?.value || "").trim();
+    if (!title || !content) return;
+    const sid = String(appState.codingActiveSessionId || "").trim();
+    const resp = await fetch(resolveSiteUrl("api/coding/stratum/notes"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        sessionId: sid,
+        note: {
+          kind: kindSel?.value || "root_cause",
+          title,
+          content,
+        },
+      }),
+    }).catch(() => null);
+    const data = await resp?.json().catch(() => null);
+    if (!resp || !resp.ok || !data?.ok) {
+      if (noticeEl) {
+        noticeEl.textContent = data?.error || "Note rejected by provenance gate.";
+        noticeEl.classList.remove("hidden");
+      }
+      await refreshStratumMemoryView(false, true);
+      return;
+    }
+    if (titleInp) titleInp.value = "";
+    if (contentInp) contentInp.value = "";
+    await refreshStratumMemoryView(false);
   });
   domEl("intelLspRefreshCfgBtn")?.addEventListener("click", () => void refreshLspConfig());
   domEl("intelLspSymbolsBtn")?.addEventListener("click", () => void runLspSymbols());
@@ -3903,7 +4286,18 @@ export function initTutorBindings(): void {
         risk: "low",
       }),
     }).catch(() => {});
-    await refreshTeamStateView();
+    await refreshTeamStateView(true);
+  });
+  domEl("extTeamLeaseForm")?.addEventListener("submit", ev => {
+    ev.preventDefault();
+    void acquireTeamLeaseFromForm();
+  });
+  domEl("extTeamMergeDryRunBtn")?.addEventListener("click", () => {
+    void runTeamMergeGate(true);
+  });
+  domEl("extTeamMergeForm")?.addEventListener("submit", ev => {
+    ev.preventDefault();
+    void runTeamMergeGate(false);
   });
 
   // Category 4: Execution Security, OS Sandbox, Teleport / Resume & CLI/IDE Bridge bindings

@@ -223,7 +223,7 @@ function buildCompactRepoMapSnippet(node, content = '', matchedSymbols = []) {
 export function localizeRelevantFiles(
   graph,
   query = '',
-  { files = new Map(), topK = 5, maxPromptChars = 2400 } = {}
+  { files = new Map(), topK = 5, maxPromptChars = 2400, coChangeEdges = [] } = {}
 ) {
   if (!graph || !graph.nodes || graph.nodes.size === 0) {
     return { query: String(query || ''), tokens: [], results: [], promptContext: '' };
@@ -304,6 +304,37 @@ export function localizeRelevantFiles(
       if (!r.includes(`imports:${relPath}`)) {
         r.push(`imports:${relPath}`);
         reasonsByFile.set(caller, r.slice(0, 6));
+      }
+    }
+  }
+
+  // Stratum L0 git co-change frequency propagation
+  if (Array.isArray(coChangeEdges) && coChangeEdges.length > 0) {
+    for (const edge of coChangeEdges) {
+      const a = normalizePath(edge?.from || '');
+      const b = normalizePath(edge?.to || '');
+      if (!a || !b || a === b || !graph.nodes.has(a) || !graph.nodes.has(b)) continue;
+      const count = Math.max(1, Number(edge?.count) || 1);
+      const weight = Math.max(0.15, Math.min(1, Number(edge?.weight) || 0.5));
+      const seedA = baseScores.get(a) || 0;
+      const seedB = baseScores.get(b) || 0;
+      if (seedA >= 4) {
+        finalScores.set(b, (finalScores.get(b) || 0) + seedA * 0.25 * weight);
+        const r = reasonsByFile.get(b) || [];
+        const tag = `co-change:${a}(${count}x)`;
+        if (!r.includes(tag)) {
+          r.push(tag);
+          reasonsByFile.set(b, r.slice(0, 6));
+        }
+      }
+      if (seedB >= 4) {
+        finalScores.set(a, (finalScores.get(a) || 0) + seedB * 0.25 * weight);
+        const r = reasonsByFile.get(a) || [];
+        const tag = `co-change:${b}(${count}x)`;
+        if (!r.includes(tag)) {
+          r.push(tag);
+          reasonsByFile.set(a, r.slice(0, 6));
+        }
       }
     }
   }

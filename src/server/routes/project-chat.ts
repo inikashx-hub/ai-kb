@@ -1066,11 +1066,37 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       } catch {}
     }
 
+    let stratumMeta: any = { l0Files: 0, coChangeEdges: 0, l1Count: 0, staleL1Count: 0, l2Count: 0, promptContext: '' };
+    if (isCodePack && ctx.codingManager?.getStratumMemory) {
+      try {
+        const sm = ctx.codingManager.getStratumMemory({
+          workspaceId: wsId,
+          sessionId: codingSessionId,
+          activeFiles: activePath ? [activePath] : [],
+          maxChars: 2400,
+        });
+        if (sm?.ok) {
+          stratumMeta = {
+            l0Files: Number(sm.l0?.symbolSummary?.files || 0),
+            coChangeEdges: Array.isArray(sm.l0?.coChangeEdges) ? sm.l0.coChangeEdges.length : 0,
+            l1Count: Array.isArray(sm.l1Notes) ? sm.l1Notes.length : 0,
+            staleL1Count: Number(sm.staleCount || 0),
+            l2Count: Array.isArray(sm.l2Ledger) ? sm.l2Ledger.length : 0,
+            promptContext: String(sm.promptContext || ''),
+          };
+        }
+      } catch {}
+    }
+
+    const combinedProjectMemory = [String(body.projectMemory || ''), stratumMeta.promptContext]
+      .filter(Boolean)
+      .join('\n\n');
+
     const systemPrompt = ctx.buildTutorSystemPrompt({
       instructions: body.instructions || '',
       sources,
       preferArtifact: Boolean(body.preferArtifact),
-      projectMemory: body.projectMemory || '',
+      projectMemory: combinedProjectMemory,
       repoRulesContext: isCodePack ? (repoRules.promptBlock || '') : '',
       planMode,
       threadRole: body.role || 'worker',
@@ -1087,7 +1113,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       instructions: String(body.instructions || ''),
       repoRulesText: repoRules.promptBlock || '',
       repoRuleCount: Array.isArray(repoRules.files) ? repoRules.files.length : 0,
-      projectMemory: String(body.projectMemory || ''),
+      projectMemory: combinedProjectMemory,
       messages,
       compactionSummary: String(body.compactionSummary || ''),
       sources,
@@ -1099,6 +1125,13 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       workspaceId: wsId,
       planMode,
       breakdown,
+      stratum: {
+        l0Files: stratumMeta.l0Files,
+        coChangeEdges: stratumMeta.coChangeEdges,
+        l1Count: stratumMeta.l1Count,
+        staleL1Count: stratumMeta.staleL1Count,
+        l2Count: stratumMeta.l2Count,
+      },
       repoRules: {
         files: (Array.isArray(repoRules.files) ? repoRules.files : []).map((f: any) => ({
           path: f.path,

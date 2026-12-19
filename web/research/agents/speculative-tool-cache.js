@@ -81,8 +81,10 @@ export function resolveMutationInvalidationNamespaces(toolName = '') {
     const clean = String(toolName || '').trim().toLowerCase();
     if (!clean)
         return [];
-    if ((clean.startsWith('vm_') && clean !== 'vm_read_file' && clean !== 'vm_list_files') ||
-        clean.startsWith('code_')) {
+    if (clean.startsWith('code_')) {
+        return ['code', 'vm'];
+    }
+    if (clean.startsWith('vm_') && clean !== 'vm_read_file' && clean !== 'vm_list_files') {
         return ['vm'];
     }
     if (clean.startsWith('ws_gmail_'))
@@ -121,12 +123,16 @@ function stableNormalize(value) {
     }
     return value;
 }
-export function canonicalizeToolCacheKey(workspaceId = 'default', toolName = '', args = {}) {
+export function canonicalizeToolCacheKey(workspaceId = 'default', toolName = '', args = {}, opts) {
     const cleanWs = String(workspaceId || 'default').trim() || 'default';
     const cleanTool = String(toolName || '').trim();
     const canonicalArgsJson = JSON.stringify(stableNormalize(args && typeof args === 'object' ? args : {}));
+    const rawEpoch = opts?.epoch;
+    const epochSuffix = rawEpoch !== undefined && rawEpoch !== null && String(rawEpoch).trim() !== ''
+        ? `::ep=${String(rawEpoch).trim()}`
+        : '';
     return {
-        key: `${cleanWs}::${cleanTool}::${canonicalArgsJson}`,
+        key: `${cleanWs}::${cleanTool}::${canonicalArgsJson}${epochSuffix}`,
         canonicalArgsJson,
     };
 }
@@ -134,12 +140,61 @@ export function createSpeculativeToolCache({ maxEntries = 200, nowFn = () => Dat
     const limit = Math.max(8, Math.min(2000, Math.round(Number(maxEntries) || 200)));
     const store = new Map();
     const inflight = new Map();
+    const sessionEpochs = new Map(); // `${workspaceId}::${sessionId}` -> latest monotonic epoch
     let hits = 0;
     let misses = 0;
     let expired = 0;
     let speculativeHits = 0;
     let prefetchesScheduled = 0;
     let invalidations = 0;
+    const normalizeSessionKey = (workspaceId = 'default', sessionId = '') => {
+        const cleanWs = String(workspaceId || 'default').trim() || 'default';
+        const cleanSid = String(sessionId || '').trim();
+        return cleanSid ? `${cleanWs}::${cleanSid}` : '';
+    };
+    const getSessionEpoch = (workspaceId = 'default', sessionId = '') => {
+        const sk = normalizeSessionKey(workspaceId, sessionId);
+        if (!sk || !sessionEpochs.has(sk))
+            return null;
+        return sessionEpochs.get(sk) ?? null;
+    };
+    const invalidateStaleEpoch = (workspaceId = 'default', sessionId = '', currentEpoch = 0) => {
+        const cleanWs = String(workspaceId || 'default').trim() || 'default';
+        const cleanSid = String(sessionId || '').trim();
+        const targetEpoch = Math.max(0, Number(currentEpoch) || 0);
+        if (!cleanSid)
+            return 0;
+        let removed = 0;
+        for (const [key, entry] of store.entries()) {
+            if (entry.workspaceId === cleanWs &&
+                entry.sessionId === cleanSid &&
+                (entry.epoch === undefined || entry.epoch !== targetEpoch)) {
+                store.delete(key);
+                removed += 1;
+            }
+        }
+        for (const k of Array.from(inflight.keys())) {
+            if (k.startsWith(`${cleanWs}::`) && k.includes(`"sessionId":"${cleanSid}"`) && !k.endsWith(`::ep=${targetEpoch}`)) {
+                inflight.delete(k);
+            }
+        }
+        if (removed > 0)
+            invalidations += removed;
+        return removed;
+    };
+    const setSessionEpoch = (workspaceId = 'default', sessionId = '', epoch = 0) => {
+        const sk = normalizeSessionKey(workspaceId, sessionId);
+        const nextEpoch = Math.max(0, Number(epoch) || 0);
+        if (!sk)
+            return 0;
+        const prev = sessionEpochs.get(sk);
+        const monotonic = prev === undefined ? nextEpoch : Math.max(prev, nextEpoch);
+        sessionEpochs.set(sk, monotonic);
+        if (prev !== undefined && monotonic !== prev) {
+            return invalidateStaleEpoch(workspaceId, sessionId, monotonic);
+        }
+        return 0;
+    };
     const isValidCacheableValue = (val) => {
         if (!val || typeof val !== 'object')
             return false;
@@ -154,13 +209,24 @@ export function createSpeculativeToolCache({ maxEntries = 200, nowFn = () => Dat
         }
         return true;
     };
-    const get = (workspaceId = 'default', toolName = '', args = {}) => {
+    const get = (workspaceId = 'default', toolName = '', args = {}, opts) => {
         const policy = classifyToolCachePolicy(toolName, args);
         if (!policy.cacheable)
             return null;
-        const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args);
+        const sid = String(args?.sessionId || '').trim();
+        const trackedEpoch = sid ? getSessionEpoch(workspaceId, sid) : null;
+        const effectiveEpoch = opts?.epoch !== undefined && opts?.epoch !== null
+            ? Math.max(0, Number(opts.epoch) || 0)
+            : trackedEpoch;
+        const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args, { epoch: effectiveEpoch });
         const entry = store.get(key);
         if (!entry) {
+            misses += 1;
+            return null;
+        }
+        if (trackedEpoch !== null && entry.epoch !== undefined && entry.epoch !== trackedEpoch) {
+            store.delete(key);
+            invalidations += 1;
             misses += 1;
             return null;
         }
@@ -212,7 +278,20 @@ export function createSpeculativeToolCache({ maxEntries = 200, nowFn = () => Dat
         if (!policy.cacheable || !isValidCacheableValue(value))
             return null;
         const effective = resolveEffectiveEntryPolicy(policy, value, opts);
-        const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args);
+        const sid = String(args?.sessionId || '').trim();
+        const trackedEpoch = sid ? getSessionEpoch(workspaceId, sid) : null;
+        const valEpoch = opts?.epoch !== undefined && opts?.epoch !== null
+            ? Math.max(0, Number(opts.epoch) || 0)
+            : typeof value?.toolResult?.worktreeEpoch === 'number'
+                ? Math.max(0, value.toolResult.worktreeEpoch)
+                : trackedEpoch;
+        if (sid && valEpoch !== null && trackedEpoch !== null && valEpoch < trackedEpoch) {
+            return null;
+        }
+        if (sid && valEpoch !== null && (trackedEpoch === null || valEpoch > trackedEpoch)) {
+            setSessionEpoch(workspaceId, sid, valEpoch);
+        }
+        const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args, { epoch: valEpoch });
         const nowMs = nowFn();
         if (store.has(key)) {
             store.delete(key);
@@ -232,6 +311,8 @@ export function createSpeculativeToolCache({ maxEntries = 200, nowFn = () => Dat
             cachedAtMs: nowMs,
             expiresAtMs: nowMs + effective.ttlMs,
             speculative: Boolean(opts?.speculative),
+            ...(sid ? { sessionId: sid } : {}),
+            ...(valEpoch !== null ? { epoch: valEpoch } : {}),
             value,
         };
         store.set(key, entry);
@@ -241,7 +322,9 @@ export function createSpeculativeToolCache({ maxEntries = 200, nowFn = () => Dat
         const policy = classifyToolCachePolicy(toolName, args);
         if (!policy.cacheable || typeof factory !== 'function')
             return null;
-        const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args);
+        const sid = String(args?.sessionId || '').trim();
+        const startEpoch = sid ? getSessionEpoch(workspaceId, sid) : null;
+        const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args, { epoch: startEpoch });
         const existing = store.get(key);
         if (existing && nowFn() < existing.expiresAtMs) {
             return Promise.resolve(existing.value);
@@ -254,7 +337,10 @@ export function createSpeculativeToolCache({ maxEntries = 200, nowFn = () => Dat
             .then(() => factory())
             .then(val => {
             if (isValidCacheableValue(val)) {
-                set(workspaceId, toolName, args, val, { speculative: true });
+                const curEpoch = sid ? getSessionEpoch(workspaceId, sid) : null;
+                if (startEpoch === null || curEpoch === null || curEpoch === startEpoch) {
+                    set(workspaceId, toolName, args, val, { speculative: true, epoch: startEpoch });
+                }
             }
             return val;
         })
@@ -274,7 +360,9 @@ export function createSpeculativeToolCache({ maxEntries = 200, nowFn = () => Dat
         const immediate = get(workspaceId, toolName, args);
         if (immediate)
             return immediate;
-        const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args);
+        const sid = String(args?.sessionId || '').trim();
+        const trackedEpoch = sid ? getSessionEpoch(workspaceId, sid) : null;
+        const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args, { epoch: trackedEpoch });
         const pending = inflight.get(key);
         if (!pending)
             return null;
@@ -340,6 +428,9 @@ export function createSpeculativeToolCache({ maxEntries = 200, nowFn = () => Dat
     return {
         get,
         set,
+        getSessionEpoch,
+        setSessionEpoch,
+        invalidateStaleEpoch,
         registerPrefetchPromise,
         awaitOrGet,
         invalidateWorkspaceNamespace,

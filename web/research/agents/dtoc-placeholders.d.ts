@@ -196,6 +196,51 @@ export declare function captureFoldedToolOutputsAsPlaceholders({ foldedTurns, al
     manifestMarkdown: string;
 };
 /**
+ * Offload an arbitrary text/JSON payload (such as an EPHEMERAL glob/grep/read dump)
+ * into a content-addressed run artifact + reversible DTOC placeholder record.
+ */
+export declare function createDtocPointerForPayload({ payload, toolName, argsDigest, callId, turnIdx, round, workspaceId, runId, dtocState, status, headChars, tailChars, nextIdFn, contentAddressed, }?: {
+    argsDigest?: string;
+    callId?: string;
+    contentAddressed?: boolean;
+    dtocState?: any;
+    headChars?: number;
+    nextIdFn?: any;
+    payload?: any;
+    round?: number;
+    runId?: string;
+    status?: DtocPlaceholderStatus;
+    tailChars?: number;
+    toolName?: string;
+    turnIdx?: number;
+    workspaceId?: string;
+}): {
+    dtocState: DtocState;
+    placeholderId: string;
+    artifactId: string;
+    contentHash: string;
+    marker: string;
+    record: DtocPlaceholderRecord;
+    artifact: {
+        artifactId: string;
+        placeholderId: string;
+        contentHash: string;
+        workspaceId: string;
+        runId: string;
+        toolName: string;
+        content: string;
+        bytes: number;
+        summaryPreview: string;
+        confidentiality: "external_connector" | "internal" | "private_workspace" | "public" | "secret";
+        integrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
+        ifcLabel: import("../security/fides-ifc.js").IfcLabel;
+    };
+    deduplicated: boolean;
+    bytes: number;
+    shapeSummary: string;
+    lineCount: number;
+};
+/**
  * Extract a targeted JSON dot/bracket path or slice (e.g., `result.items[0:5]`, `rows[2].name`)
  * from parsed JSON or raw JSON text.
  */

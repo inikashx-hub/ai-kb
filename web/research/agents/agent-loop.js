@@ -13,8 +13,8 @@ import { buildOrUpdateContextGraph, normalizeContextGraph, selectContextFromGrap
 import { normalizeFocusState } from './focus-compression.js';
 import { computePrefixHash61, deduplicateConversationContextTurns, normalizeContextPilotIndex, } from './contextpilot.js';
 import { normalizeSelfHealingState } from './self-healing.js';
-import { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TIMEOUT_MS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DEFAULT_MAX_CONTEXT_INPUT_TOKENS, DEFAULT_OFFLOAD_THRESHOLD_BYTES, DEFAULT_REPEAT_THRESHOLD, DEFAULT_REPEAT_WINDOW_ROUNDS, DEFAULT_WORKER_ALARM_DELAY_MS, DEFAULT_WORKER_SLICE_ROUNDS, DTOC_TOOL_NAME, FREE_COMPACTION_MODELS, READ_RUN_ARTIFACT_DECLARATION, RESTORE_TOOL_OUTPUT_DECLARATION, applyRollingCompaction, buildDeterministicFallbackSummary, buildRollingSummaryPrompt, buildToolCallSignature, captureFoldedToolOutputsAsPlaceholders, compactLoopContents, compressToolOutputsToPlaceholders, createRepeatCallDetector, estimateLoopContentsBytes, estimateTextTokens, estimateTurnTokens, evaluateRepeatToolCalls, isDtocTool, normalizeDtocState, normalizeRepeatHistory, offloadLargeToolOutputs, renderDtocCompactionManifest, resolveDtocRestoration, shouldCompactLoopHistory, stableJsonArgs, unwrapMessagesContainer, wrapMessagesContainer, } from './agent-loop-compaction.js';
-export { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TIMEOUT_MS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DEFAULT_MAX_CONTEXT_INPUT_TOKENS, DEFAULT_OFFLOAD_THRESHOLD_BYTES, DEFAULT_REPEAT_THRESHOLD, DEFAULT_REPEAT_WINDOW_ROUNDS, DEFAULT_WORKER_ALARM_DELAY_MS, DEFAULT_WORKER_SLICE_ROUNDS, DTOC_TOOL_NAME, FREE_COMPACTION_MODELS, READ_RUN_ARTIFACT_DECLARATION, RESTORE_TOOL_OUTPUT_DECLARATION, applyRollingCompaction, buildDeterministicFallbackSummary, buildRollingSummaryPrompt, buildToolCallSignature, captureFoldedToolOutputsAsPlaceholders, compactLoopContents, compressToolOutputsToPlaceholders, createRepeatCallDetector, estimateLoopContentsBytes, estimateTextTokens, estimateTurnTokens, evaluateRepeatToolCalls, isDtocTool, normalizeDtocState, normalizeRepeatHistory, offloadLargeToolOutputs, renderDtocCompactionManifest, resolveDtocRestoration, shouldCompactLoopHistory, stableJsonArgs, };
+import { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TIMEOUT_MS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DEFAULT_MAX_CONTEXT_INPUT_TOKENS, DEFAULT_OFFLOAD_THRESHOLD_BYTES, DEFAULT_REPEAT_THRESHOLD, DEFAULT_REPEAT_WINDOW_ROUNDS, DEFAULT_WORKER_ALARM_DELAY_MS, DEFAULT_WORKER_SLICE_ROUNDS, DTOC_TOOL_NAME, FREE_COMPACTION_MODELS, KNOWLEDGE_TRIAGE_TIERS, READ_RUN_ARTIFACT_DECLARATION, RESTORE_TOOL_OUTPUT_DECLARATION, applyKnowledgeTriageToTurns, applyRollingCompaction, buildDeterministicFallbackSummary, buildRollingSummaryPrompt, buildToolCallSignature, captureFoldedToolOutputsAsPlaceholders, classifyKnowledgeTriageTier, compactLoopContents, compressToolOutputsToPlaceholders, createDtocPointerForPayload, createRepeatCallDetector, decomposeEvidenceToRecord, estimateLoopContentsBytes, estimateTextTokens, estimateTurnTokens, evaluateRepeatToolCalls, formatStructuredFailureRecord, isDtocTool, normalizeDtocState, normalizeRepeatHistory, offloadLargeToolOutputs, renderDtocCompactionManifest, renderEvidenceRecordsSection, resolveDtocRestoration, shouldCompactLoopHistory, stableJsonArgs, unwrapMessagesContainer, wrapMessagesContainer, } from './agent-loop-compaction.js';
+export { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TIMEOUT_MS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DEFAULT_MAX_CONTEXT_INPUT_TOKENS, DEFAULT_OFFLOAD_THRESHOLD_BYTES, DEFAULT_REPEAT_THRESHOLD, DEFAULT_REPEAT_WINDOW_ROUNDS, DEFAULT_WORKER_ALARM_DELAY_MS, DEFAULT_WORKER_SLICE_ROUNDS, DTOC_TOOL_NAME, FREE_COMPACTION_MODELS, KNOWLEDGE_TRIAGE_TIERS, READ_RUN_ARTIFACT_DECLARATION, RESTORE_TOOL_OUTPUT_DECLARATION, applyKnowledgeTriageToTurns, applyRollingCompaction, buildDeterministicFallbackSummary, buildRollingSummaryPrompt, buildToolCallSignature, captureFoldedToolOutputsAsPlaceholders, classifyKnowledgeTriageTier, compactLoopContents, compressToolOutputsToPlaceholders, createDtocPointerForPayload, createRepeatCallDetector, decomposeEvidenceToRecord, estimateLoopContentsBytes, estimateTextTokens, estimateTurnTokens, evaluateRepeatToolCalls, formatStructuredFailureRecord, isDtocTool, normalizeDtocState, normalizeRepeatHistory, offloadLargeToolOutputs, renderDtocCompactionManifest, renderEvidenceRecordsSection, resolveDtocRestoration, shouldCompactLoopHistory, stableJsonArgs, };
 function normalizeRawChatMessage(m = {}, maxPartChars = 24000) {
     const role = m?.role === 'model' ? 'model' : 'user';
     if (Array.isArray(m?.parts) && m.parts.length > 0) {
@@ -415,6 +415,22 @@ function appendDtocManifestToSummary(summaryStr = '', manifestMarkdown = '') {
     }
     return `<session-summary>\n${base}\n\n${manifest}\n</session-summary>`;
 }
+function appendEvidenceRecordsToSummary(summaryStr = '', evidenceSection = '') {
+    const section = String(evidenceSection || '').trim();
+    const base = String(summaryStr || '').trim();
+    if (!section)
+        return base;
+    if (base.includes('<evidence-records')) {
+        return base.replace(/<evidence-records\b[\s\S]*?<\/evidence-records>/i, section);
+    }
+    if (/<\/session-summary>/i.test(base)) {
+        return base.replace(/<\/session-summary>/i, `\n\n${section}\n</session-summary>`);
+    }
+    if (!base) {
+        return `<session-summary>\n${section}\n</session-summary>`;
+    }
+    return `<session-summary>\n${base}\n\n${section}\n</session-summary>`;
+}
 function replaceSummaryAnchorInTurns(turns = [], summaryText = '') {
     if (!Array.isArray(turns) || !summaryText)
         return turns;
@@ -494,6 +510,7 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
     let preservedErrorChainIds = [];
     let recapStats = null;
     let rolledComaStats = null;
+    let triageStats = null;
     const dtocFoldedArtifacts = [];
     let dtocCompactedPlaceholdersCount = 0;
     let dtocManifest = '';
@@ -512,14 +529,49 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
             nextIdFn,
         });
         activeDtocState = normalizeDtocState(foldedCap.dtocState);
-        if (foldedCap.artifacts.length > 0) {
-            await persistArtifactBatch(foldedCap.artifacts);
-            dtocFoldedArtifacts.push(...foldedCap.artifacts);
+        const ephemeralMinBytes = Math.min(Math.max(120, Number(dtocCompactMinBytes) || DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES), 200);
+        const triage = applyKnowledgeTriageToTurns(foldedTurns, {
+            dtocState: activeDtocState,
+            workspaceId,
+            runId,
+            round,
+            ephemeralOffloadMinBytes: ephemeralMinBytes,
+            nextIdFn,
+            offloadEphemeral: true,
+        });
+        activeDtocState = normalizeDtocState(triage.dtocState);
+        triageStats = {
+            ...(triageStats || {}),
+            ...triage.stats,
+            evidenceRecords: triage.evidenceRecords,
+        };
+        const existingArtifactIds = new Set(foldedCap.artifacts.map((a) => a.artifactId));
+        const extraArtifacts = triage.dtocArtifacts.filter((a) => a && !existingArtifactIds.has(a.artifactId));
+        const combinedArtifacts = [...foldedCap.artifacts, ...extraArtifacts];
+        if (combinedArtifacts.length > 0) {
+            await persistArtifactBatch(combinedArtifacts);
+            dtocFoldedArtifacts.push(...combinedArtifacts);
         }
-        dtocCompactedPlaceholdersCount += foldedCap.placeholderIds.length;
-        if (foldedCap.manifestMarkdown) {
-            dtocManifest = foldedCap.manifestMarkdown;
-            const mergedSummary = appendDtocManifestToSummary(baseSummary, foldedCap.manifestMarkdown);
+        const allPlaceholderIds = Array.from(new Set([
+            ...foldedCap.placeholderIds,
+            ...triage.offloadedEphemeral.map((o) => o.placeholderId).filter(Boolean),
+        ]));
+        dtocCompactedPlaceholdersCount += allPlaceholderIds.length;
+        const combinedManifest = allPlaceholderIds.length
+            ? renderDtocCompactionManifest(activeDtocState, allPlaceholderIds)
+            : foldedCap.manifestMarkdown;
+        let mergedSummary = baseSummary;
+        if (triage.evidenceRecords.length > 0 && !mergedSummary.includes('<evidence-records')) {
+            const evidenceSection = renderEvidenceRecordsSection(triage.evidenceRecords, 1200);
+            if (evidenceSection) {
+                mergedSummary = appendEvidenceRecordsToSummary(mergedSummary, evidenceSection);
+            }
+        }
+        if (combinedManifest) {
+            dtocManifest = combinedManifest;
+            mergedSummary = appendDtocManifestToSummary(mergedSummary, combinedManifest);
+        }
+        if (mergedSummary !== baseSummary) {
             const mergedTurns = replaceSummaryAnchorInTurns(targetTurns, mergedSummary);
             return { summary: mergedSummary, turns: mergedTurns };
         }
@@ -715,6 +767,8 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
                     ropeRootHash: activeRopeRoot,
                 });
                 rolledComaStats = rolled.comaStats || null;
+                if (rolled.triageStats)
+                    triageStats = rolled.triageStats;
                 if (rolled.compacted) {
                     const { messages: rolledMsgs } = unwrapMessagesContainer(rolled.contents);
                     const dtocApplied = await applyDtocFoldCapture(middleTurns, rolled.compactionSummary, rolledMsgs);
@@ -778,6 +832,7 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
         llmFallbackToRecap,
         preservedErrorChainIds,
         comaStats: recapStats?.comaStats || rolledComaStats || { ...finalPartitionStats, isolated: true, policyFloorProtected: true },
+        triageStats,
     };
 }
 /**

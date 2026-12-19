@@ -35,9 +35,9 @@ test('VM_DEV_EXEC_ALLOWED_COMMANDS unlocks dev toolchain without weakening sandb
   assert.ok(VM_DEV_EXEC_ALLOWED_COMMANDS.has('python3'));
 });
 
-test('coding-session-core declarations cover full 19-tool lifecycle (incl. code_localize, code_plan & 5 LSP tools) and mark only code_git_pr as HITL write', () => {
+test('coding-session-core declarations cover full 21-tool lifecycle (incl. code_localize, code_plan, 5 LSP tools, code_spawn_subagent & code_task_board) and mark only code_git_pr as HITL write', () => {
   const decls = getCodingToolDeclarations();
-  assert.equal(decls.length, 19);
+  assert.equal(decls.length, 21);
   for (const d of decls) {
     assert.equal(isCodingTool(d.name), true);
     assert.ok(CODING_TOOL_NAMES.has(d.name));
@@ -49,6 +49,8 @@ test('coding-session-core declarations cover full 19-tool lifecycle (incl. code_
   assert.equal(CODING_WRITE_TOOL_NAMES.has('code_lsp_rename'), false);
   assert.equal(CODING_WRITE_TOOL_NAMES.has('code_localize'), false);
   assert.equal(CODING_WRITE_TOOL_NAMES.has('code_plan'), false);
+  assert.equal(CODING_WRITE_TOOL_NAMES.has('code_spawn_subagent'), false);
+  assert.equal(CODING_WRITE_TOOL_NAMES.has('code_task_board'), false);
   for (const readName of [
     'code_localize',
     'code_glob',

@@ -658,12 +658,9 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         scheduler: any;
     };
     observationMaskStats: {
-        roundsEvaluated: number;
-        roundsMasked: number;
-        totalObservationsMasked: number;
+        totalMasked: number;
         totalSavedChars: number;
-        peakSavedPct: number;
-        lastSavedPct: number;
+        roundsApplied: number;
     };
     apcStats: any;
     apcResult: any;
@@ -755,12 +752,9 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         scheduler: any;
     };
     observationMaskStats: {
-        roundsEvaluated: number;
-        roundsMasked: number;
-        totalObservationsMasked: number;
+        totalMasked: number;
         totalSavedChars: number;
-        peakSavedPct: number;
-        lastSavedPct: number;
+        roundsApplied: number;
     };
     apcStats: any;
 }>;

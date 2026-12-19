@@ -671,6 +671,102 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       commitMessage: String(req.body?.commitMessage || '').trim(),
       prTitle: String(req.body?.prTitle || '').trim(),
       prBody: String(req.body?.prBody || ''),
+      racState: req.body?.racState && typeof req.body.racState === 'object' ? req.body.racState : null,
+      tainted: Boolean(req.body?.tainted),
+      taintedReasons: Array.isArray(req.body?.taintedReasons) ? req.body.taintedReasons : [],
+      source: String(req.body?.source || 'internal_ship').trim(),
+      findings: Array.isArray(req.body?.findings) ? req.body.findings : [],
+      hypotheses: Array.isArray(req.body?.hypotheses) ? req.body.hypotheses : [],
+      rejectedPatches: Array.isArray(req.body?.rejectedPatches) ? req.body.rejectedPatches : [],
+      buildCommands: Array.isArray(req.body?.buildCommands) ? req.body.buildCommands : [],
+      flakyTests: Array.isArray(req.body?.flakyTests) ? req.body.flakyTests : [],
+      gotchas: Array.isArray(req.body?.gotchas) ? req.body.gotchas : [],
+      rootCause: String(req.body?.rootCause || '').trim(),
+      skipStratumWriteback: Boolean(req.body?.skipStratumWriteback),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Phase 2: Persistent Cross-Session Memory (Stratum + CodeMEM)
+  app.get('/api/coding/stratum', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.getStratumMemory({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.query.sessionId || '').trim(),
+      query: String(req.query.query || req.query.q || '').trim(),
+      includeStale: req.query.includeStale === '1' || req.query.includeStale === 'true',
+      maxChars: Number(req.query.maxChars) || 3200,
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/sessions/:id/stratum', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.getStratumMemory({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      query: String(req.query.query || req.query.q || '').trim(),
+      includeStale: req.query.includeStale === '1' || req.query.includeStale === 'true',
+      maxChars: Number(req.query.maxChars) || 3200,
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/stratum/refresh', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.refreshStratumMemory({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      maxCommits: Number(req.body?.maxCommits) || 60,
+      buildSymbols: req.body?.buildSymbols !== false,
+      force: Boolean(req.body?.force),
+    });
+    if (!out?.ok) return res.status(out?.status || 400).json(out);
+    const { store: _ignoredStore, ...pub } = out;
+    return res.status(200).json(pub);
+  });
+
+  app.post('/api/coding/stratum/notes', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.recordStratumL1Note({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      note: req.body?.note && typeof req.body.note === 'object' ? req.body.note : req.body || {},
+      racState: req.body?.racState && typeof req.body.racState === 'object' ? req.body.racState : null,
+      tainted: Boolean(req.body?.tainted),
+      taintedReasons: Array.isArray(req.body?.taintedReasons) ? req.body.taintedReasons : [],
+      source: String(req.body?.source || 'manual_verified').trim(),
+      verifiedBy: String(auth.userId || req.body?.verifiedBy || 'user_verified').slice(0, 64),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.delete('/api/coding/stratum/notes/:noteId', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(
+      req,
+      req.query.workspaceId || req.body?.workspaceId,
+      'member'
+    );
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.deleteStratumL1Note({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.query.sessionId || req.body?.sessionId || '').trim(),
+      noteId: String(req.params.noteId || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/stratum/ledger', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.recordStratumL2Entry({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      entry: req.body?.entry && typeof req.body.entry === 'object' ? req.body.entry : req.body || {},
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -852,6 +948,77 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       requestId: String(req.params.requestId || '').trim(),
       decision: String(req.body?.decision || 'approved_once').trim(),
       decidedBy: String(auth.userId || 'user').slice(0, 64),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Phase 3: File-Driven Subagents (.agents/*.md, .claude/agents/*.md), Advisory Leases & 3-Layer Merge Gate
+  app.get('/api/coding/subagents', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.discoverSubagents({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.query.sessionId || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/sessions/:id/subagents', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.discoverSubagents({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/team/leases', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.listTeamLeases({ workspaceId: auth.workspaceId });
+    return res.status(200).json(out);
+  });
+
+  app.post('/api/coding/team/leases/acquire', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.acquireTeamLease({
+      workspaceId: auth.workspaceId,
+      owner: String(req.body?.owner || auth.userId || '').trim(),
+      sessionId: String(req.body?.sessionId || '').trim(),
+      branch: String(req.body?.branch || '').trim(),
+      path: String(req.body?.path || '').trim(),
+      symbol: String(req.body?.symbol || '').trim(),
+      reason: String(req.body?.reason || '').trim(),
+      ttlMs: req.body?.ttlMs !== undefined ? Number(req.body.ttlMs) : undefined,
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/team/leases/release', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.releaseTeamLease({
+      workspaceId: auth.workspaceId,
+      leaseId: String(req.body?.leaseId || '').trim(),
+      owner: String(req.body?.owner || auth.userId || '').trim(),
+      path: String(req.body?.path || '').trim(),
+      symbol: String(req.body?.symbol || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/sessions/:id/merge-subagent', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = await ctx.codingManager.mergeSubagentWorktree({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      childSessionId: String(req.body?.childSessionId || '').trim(),
+      childBranch: String(req.body?.childBranch || '').trim(),
+      dryRun: req.body?.dryRun !== false,
+      verifyCommand: String(req.body?.verifyCommand || '').trim(),
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });

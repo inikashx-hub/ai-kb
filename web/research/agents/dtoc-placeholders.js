@@ -747,13 +747,24 @@ export function renderDtocCompactionManifest(dtocState, placeholderIds = null, {
     }
     if (!lines.length)
         return '';
-    const block = [
-        `<dtoc-placeholders count="${lines.length}" restoreTool="${DTOC_TOOL_NAME}">`,
-        'Reversible tool outputs preserved in artifact store (call restore_tool_output with placeholderId or artifactId for exact details):',
-        ...lines,
-        '</dtoc-placeholders>',
+    const header = `<dtoc-placeholders count="${lines.length}" restoreTool="${DTOC_TOOL_NAME}">`;
+    const intro = 'Reversible tool outputs preserved in artifact store (call restore_tool_output with placeholderId or artifactId for exact details):';
+    const footer = '</dtoc-placeholders>';
+    const charCap = Math.max(400, Number(maxChars) || 2200);
+    const keptLines = [];
+    let usedChars = header.length + intro.length + footer.length + 4;
+    for (const ln of lines) {
+        if (keptLines.length > 0 && usedChars + ln.length + 1 > charCap)
+            break;
+        keptLines.push(ln);
+        usedChars += ln.length + 1;
+    }
+    return [
+        `<dtoc-placeholders count="${keptLines.length}" restoreTool="${DTOC_TOOL_NAME}">`,
+        intro,
+        ...keptLines,
+        footer,
     ].join('\n');
-    return block.slice(0, Math.max(400, maxChars));
 }
 /**
  * Before rolling or ReCAP compaction folds/drops middle turns, capture every
@@ -896,6 +907,115 @@ export function captureFoldedToolOutputsAsPlaceholders({ foldedTurns = [], allTu
         artifacts,
         placeholderIds: Array.from(new Set(manifestIds)),
         manifestMarkdown,
+    };
+}
+/**
+ * Offload an arbitrary text/JSON payload (such as an EPHEMERAL glob/grep/read dump)
+ * into a content-addressed run artifact + reversible DTOC placeholder record.
+ */
+export function createDtocPointerForPayload({ payload = '', toolName = 'ephemeral_output', argsDigest = '', callId = '', turnIdx = 0, round = 0, workspaceId = 'default', runId = '', dtocState = null, status = 'compacted_placeholder', headChars = 160, tailChars = 80, nextIdFn = null, contentAddressed = true, } = {}) {
+    let activeDtoc = normalizeDtocState(dtocState);
+    let serialized = '';
+    let parsedObj = undefined;
+    if (typeof payload === 'string') {
+        serialized = payload;
+    }
+    else {
+        parsedObj = payload;
+        try {
+            serialized = JSON.stringify(payload ?? {});
+        }
+        catch {
+            serialized = String(payload ?? '');
+        }
+    }
+    const cleanTool = clampCleanStr(toolName || 'ephemeral_output', 80) || 'ephemeral_output';
+    const contentHash = computeContentHashKey(cleanTool, serialized);
+    const artifactId = typeof nextIdFn === 'function'
+        ? String(nextIdFn('art', turnIdx, 0, { contentHash, toolName: cleanTool, bytes: serialized.length }))
+        : contentAddressed !== false
+            ? computeContentAddressedArtifactId({ workspaceId, toolName: cleanTool, payloadText: serialized })
+            : `art-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const placeholderId = activeDtoc.artifactToPlaceholder[artifactId] ||
+        computeDtocPlaceholderId({
+            workspaceId,
+            toolName: cleanTool,
+            contentHash,
+            round: Math.max(0, Number(round) || 0),
+            turnIdx: Math.max(0, Number(turnIdx) || 0),
+        });
+    const existing = activeDtoc.entries[placeholderId];
+    const structure = analyzeToolOutputStructure(serialized, parsedObj);
+    const head = serialized.slice(0, Math.max(40, Number(headChars) || 160));
+    const tail = serialized.slice(-Math.max(20, Number(tailChars) || 80));
+    const ifcLbl = classifySourceIfcLabel(cleanTool);
+    const marker = formatDtocPlaceholderMarker({
+        placeholderId,
+        artifactId,
+        toolName: cleanTool,
+        bytes: serialized.length,
+        lineCount: structure.lineCount,
+        shapeSummary: structure.shapeSummary,
+        argsDigest: clampCleanStr(argsDigest || '', 140),
+    });
+    const rec = normalizeDtocRecord({
+        placeholderId,
+        artifactId,
+        contentHash,
+        runId,
+        workspaceId,
+        round: Math.max(0, Number(round) || 0),
+        turnIdx: Math.max(0, Number(turnIdx) || 0),
+        callId: clampCleanStr(callId || '', 80),
+        toolName: cleanTool,
+        argsDigest: clampCleanStr(argsDigest || '', 160),
+        format: structure.format,
+        bytes: serialized.length,
+        placeholderBytes: marker.length,
+        tokensEst: estimateTokensFromBytes(serialized.length),
+        lineCount: structure.lineCount,
+        shapeSummary: structure.shapeSummary,
+        headPreview: head,
+        tailPreview: tail,
+        status: existing?.status === 'restored' ? 'restored' : status,
+        restoredCount: existing?.restoredCount || 0,
+        lastRestoredRound: existing?.lastRestoredRound ?? null,
+        restoredAt: existing?.restoredAt || '',
+        quarantined: false,
+        varHandle: '',
+        confidentiality: ifcLbl.confidentiality,
+        integrity: ifcLbl.integrity,
+    });
+    const deduplicated = Boolean(existing);
+    const artifact = deduplicated
+        ? null
+        : {
+            artifactId,
+            placeholderId,
+            contentHash,
+            workspaceId: String(workspaceId || 'default'),
+            runId: String(runId || ''),
+            toolName: cleanTool,
+            content: serialized,
+            bytes: serialized.length,
+            summaryPreview: serialized.slice(0, 280).replace(/\s+/g, ' '),
+            confidentiality: ifcLbl.confidentiality,
+            integrity: ifcLbl.integrity,
+            ifcLabel: ifcLbl,
+        };
+    activeDtoc = upsertDtocRecord(activeDtoc, rec);
+    return {
+        dtocState: activeDtoc,
+        placeholderId,
+        artifactId,
+        contentHash,
+        marker,
+        record: rec,
+        artifact,
+        deduplicated,
+        bytes: serialized.length,
+        shapeSummary: structure.shapeSummary,
+        lineCount: structure.lineCount,
     };
 }
 /**

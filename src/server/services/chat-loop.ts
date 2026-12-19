@@ -87,6 +87,9 @@ import {
   isCodingTool,
   isCodeDomainPack,
   isToolAllowedInPlanMode,
+  normalizeSubagentSummary,
+  resolveSubagentModelTier,
+  resolveSubagentToolAllowlist,
 } from '../../../web/lib/coding-session-core.mjs';
 import { resolveAutonomousCodingProfile } from '../../../web/lib/domain-packs-core.mjs';
 import {
@@ -386,7 +389,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           const sum = codingMgr.getSessionSummary?.(workspaceId, requestedCodingSid);
           if (sum?.ok && sum.session) {
             activeCodingSessionObj = sum.session;
-            codingSessionContext = `Active Coding Worktree Session: sessionId="${sum.session.sessionId}", branch="${sum.session.branch}", worktreeEpoch=${Number(sum.session.worktreeEpoch || 0)}, title="${sum.session.title}". Pass sessionId="${sum.session.sessionId}" to code_localize, code_plan, code_glob, code_grep, code_read_file, code_write_file, code_edit_file (supports optional symbol & minimal-edit guardrails), code_apply_patch, code_lsp_symbols, code_lsp_hover, code_lsp_definition, code_lsp_references, code_lsp_rename, code_diagnostics, code_exec, code_diff, code_rollback, or code_git_pr.`;
+            codingSessionContext = `Active Coding Worktree Session: sessionId="${sum.session.sessionId}", branch="${sum.session.branch}", worktreeEpoch=${Number(sum.session.worktreeEpoch || 0)}, title="${sum.session.title}". Pass sessionId="${sum.session.sessionId}" to code_localize, code_plan, code_spawn_subagent, code_task_board, code_glob, code_grep, code_read_file, code_write_file, code_edit_file (supports optional symbol & minimal-edit guardrails), code_apply_patch, code_lsp_symbols, code_lsp_hover, code_lsp_definition, code_lsp_references, code_lsp_rename, code_diagnostics, code_exec, code_diff, code_rollback, or code_git_pr.`;
           }
         } else {
           const existing = codingMgr.listSessions?.(workspaceId) || [];
@@ -396,6 +399,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             codingSessionContext = `Existing Coding Worktree Session available: sessionId="${top.sessionId}", branch="${top.branch}", worktreeEpoch=${Number(top.worktreeEpoch || 0)}, title="${top.title}". Reuse this sessionId or call code_session_start for a fresh worktree.`;
           }
         }
+        let localizedActiveFiles: string[] = [];
         if (activeCodingSessionObj?.sessionId && latestUserText && typeof codingMgr.localizeSessionFiles === 'function') {
           const localized = codingMgr.localizeSessionFiles({
             workspaceId,
@@ -403,8 +407,13 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             query: latestUserText,
             topK: 5,
           });
-          if (localized?.ok && localized.promptContext) {
-            codingSessionContext = `${codingSessionContext}\n\n${localized.promptContext}`;
+          if (localized?.ok) {
+            if (Array.isArray(localized.results)) {
+              localizedActiveFiles = localized.results.map((r: any) => String(r?.path || '')).filter(Boolean);
+            }
+            if (localized.promptContext) {
+              codingSessionContext = `${codingSessionContext}\n\n${localized.promptContext}`;
+            }
           }
         }
         if (activeCodingSessionObj?.sessionId && typeof codingMgr.getEditPlan === 'function') {
@@ -417,6 +426,23 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             : '';
           if (planBlock) {
             codingSessionContext = `${codingSessionContext}\n\n${planBlock}`;
+          }
+        }
+        if (typeof codingMgr.getStratumMemory === 'function') {
+          const activePathArg = String(body.activePath || extra?.activePath || '').trim();
+          const activeFiles = Array.from(new Set([...(activePathArg ? [activePathArg] : []), ...localizedActiveFiles]));
+          const stratumRes = codingMgr.getStratumMemory({
+            workspaceId,
+            sessionId: activeCodingSessionObj?.sessionId || requestedCodingSid || '',
+            query: latestUserText || activeCodingSessionObj?.title || '',
+            activeFiles,
+            maxChars: 2400,
+            recordHits: true,
+          });
+          if (stratumRes?.ok && stratumRes.promptContext) {
+            codingSessionContext = codingSessionContext
+              ? `${codingSessionContext}\n\n${stratumRes.promptContext}`
+              : stratumRes.promptContext;
           }
         }
       }
@@ -1036,6 +1062,35 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       }
     } catch {}
     return null;
+  }
+
+  function pickSubagentModelForTier(tier: string, primaryModel: string, fallbackModels: string[] = []): string {
+    const candidates = [primaryModel, ...(Array.isArray(fallbackModels) ? fallbackModels : [])]
+      .map(m => String(m || '').trim())
+      .filter(Boolean);
+    if (!candidates.length) return primaryModel;
+    if (tier === 'fast') {
+      const fastHit = candidates.find(m => /(flash|lite|mini|haiku)/i.test(m));
+      if (fastHit) return fastHit;
+    } else if (tier === 'frontier') {
+      const frontierHit = candidates.find(m => /(pro|ultra|opus)/i.test(m));
+      if (frontierHit) return frontierHit;
+    }
+    return primaryModel || candidates[0];
+  }
+
+  function extractSubagentJsonSummary(rawText = ''): any {
+    const text = String(rawText || '').trim();
+    if (!text) return null;
+    const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const candidate = fenced ? fenced[1].trim() : text;
+    if (!candidate.startsWith('{') || !candidate.endsWith('}')) return null;
+    try {
+      const parsed = JSON.parse(candidate);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
+    }
   }
 
   async function runExpressSingleToolCall({
@@ -3264,12 +3319,22 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           branchName: codeArgs.branchName || '',
           baseRef: codeArgs.baseRef || 'HEAD',
         });
+        const stratumSummary = started?.stratumContext
+          ? ` (Stratum L0:${started.stratumContext.l0Stats?.coChangeEdges || 0} edges, L1:${started.stratumContext.l1Count || 0} notes, rules:${started.repoRules?.fileCount || 0})`
+          : '';
+        const previewParts = [
+          started?.repoRules?.promptBlock ? `Repo Rules:\n${String(started.repoRules.promptBlock).slice(0, 600)}` : '',
+          started?.stratumContext?.promptContext ? String(started.stratumContext.promptContext).slice(0, 800) : '',
+        ].filter(Boolean);
         exec = {
           toolResult: started,
           addedSources: [],
-          summary: started.ok ? `Worktree ${started.session.branch}` : started.error || 'Worktree start failed',
+          summary: started.ok
+            ? `Worktree ${started.session.branch}${stratumSummary}`
+            : started.error || 'Worktree start failed',
           layerLabel: 'Coding · Worktree',
           durationMs: Date.now() - t0,
+          ...(previewParts.length ? { outputPreview: previewParts.join('\n\n').slice(0, 1200) } : {}),
         };
       } else if (fc.name === 'code_localize') {
         const locRes = codingManager.localizeSessionFiles({
@@ -3378,6 +3443,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           path: codeArgs.path || '',
           content: codeArgs.content ?? '',
           expectedEpoch: codeArgs.expectedEpoch,
+          agentName: String(toolCtx.agentName || '').trim(),
         });
         if (writeRes.ok && specCache) {
           try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
@@ -3404,6 +3470,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           syntaxGate: codeArgs.syntaxGate !== false,
           enforceMinimalEdit: Boolean(codeArgs.enforceMinimalEdit),
           expectedEpoch: codeArgs.expectedEpoch,
+          agentName: String(toolCtx.agentName || '').trim(),
         });
         if (editRes.ok && specCache) {
           try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
@@ -3430,6 +3497,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           syntaxGate: codeArgs.syntaxGate !== false,
           enforceMinimalEdit: Boolean(codeArgs.enforceMinimalEdit),
           expectedEpoch: codeArgs.expectedEpoch,
+          agentName: String(toolCtx.agentName || '').trim(),
         });
         if (patchRes.ok && !patchRes.dryRunOnly && specCache) {
           try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
@@ -3456,6 +3524,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           path: codeArgs.path || '',
           version: codeArgs.version ?? 'base',
           expectedEpoch: codeArgs.expectedEpoch,
+          agentName: String(toolCtx.agentName || '').trim(),
         });
         if (rbRes.ok && specCache) {
           try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
@@ -3678,6 +3747,116 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             ? `${dryRun ? 'Previewed rename' : 'Renamed'} -> ${codeArgs.newName}`
             : (renRes.error || 'LSP rename failed').slice(0, 120),
           layerLabel: dryRun ? 'Coding · LSP Rename Preview' : 'Coding · LSP Rename',
+          durationMs: Date.now() - t0,
+        };
+      } else if (fc.name === 'code_spawn_subagent') {
+        if (typeof toolCtx.spawnSubagent !== 'function') {
+          exec = {
+            toolResult: { ok: false, error: 'Subagent runner is unavailable in this execution context.' },
+            addedSources: [],
+            summary: 'Subagent runner unavailable',
+            layerLabel: 'Coding · Subagent',
+            durationMs: Date.now() - t0,
+          };
+        } else {
+          const spawnRes = await toolCtx.spawnSubagent(codeArgs || {});
+          const st = spawnRes?.summary?.status || (spawnRes?.ok ? 'completed' : 'failed');
+          const changedCount = Array.isArray(spawnRes?.summary?.changedFiles) ? spawnRes.summary.changedFiles.length : 0;
+          exec = {
+            toolResult: spawnRes,
+            addedSources: [],
+            summary: spawnRes?.ok
+              ? `Subagent "${spawnRes.subagent || codeArgs.name || 'worker'}" ${st} (${spawnRes.isolation}, ${spawnRes.modelTier}, ${changedCount} file(s))`
+              : (spawnRes?.error || 'Subagent spawn failed').slice(0, 140),
+            layerLabel: `Coding · Subagent (${spawnRes?.isolation || codeArgs.isolation || 'shared'})`,
+            durationMs: Date.now() - t0,
+            outputPreview: spawnRes?.ok
+              ? JSON.stringify(spawnRes.summary || {}).slice(0, 700)
+              : '',
+          };
+        }
+      } else if (fc.name === 'code_task_board') {
+        const tbAction = String(codeArgs.action || 'list').trim().toLowerCase();
+        const actorName = String(codeArgs.agentName || toolCtx.agentName || 'coordinator').trim().slice(0, 64);
+        let tbRes: any;
+        if (tbAction === 'list') {
+          tbRes = codingManager.getTeamState({ workspaceId: wsId, viewerName: actorName });
+        } else if (tbAction === 'create') {
+          tbRes = codingManager.createTeamTask({
+            workspaceId: wsId,
+            title: String(codeArgs.title || '').trim(),
+            description: String(codeArgs.description || '').trim(),
+            priority: String(codeArgs.priority || 'normal').trim(),
+            blockedBy: Array.isArray(codeArgs.blockedBy) ? codeArgs.blockedBy : [],
+            provenanceId: Array.isArray(codeArgs.provenanceId) ? codeArgs.provenanceId : [],
+            tags: Array.isArray(codeArgs.tags) ? codeArgs.tags : [],
+            createdBy: actorName,
+          });
+        } else if (
+          tbAction === 'claim' ||
+          tbAction === 'start' ||
+          tbAction === 'release' ||
+          tbAction === 'complete' ||
+          tbAction === 'reopen' ||
+          tbAction === 'quarantine'
+        ) {
+          tbRes = codingManager.updateTeamTask({
+            workspaceId: wsId,
+            taskId: String(codeArgs.taskId || '').trim(),
+            action: tbAction,
+            agentName: actorName,
+            reason: String(codeArgs.reason || '').trim(),
+            flaggedBy: actorName,
+          });
+        } else if (tbAction === 'send_message') {
+          tbRes = codingManager.sendTeamMessage({
+            workspaceId: wsId,
+            from: actorName,
+            to: String(codeArgs.to || 'broadcast').trim(),
+            body: String(codeArgs.description || codeArgs.reason || '').trim(),
+            taskId: String(codeArgs.taskId || '').trim(),
+            provenanceId: Array.isArray(codeArgs.provenanceId) ? codeArgs.provenanceId : [],
+            flagged: Boolean(codeArgs.flagged),
+            flagReason: String(codeArgs.reason || '').trim(),
+          });
+        } else if (tbAction === 'list_leases') {
+          tbRes = codingManager.listTeamLeases({ workspaceId: wsId });
+        } else if (tbAction === 'acquire_lease') {
+          tbRes = codingManager.acquireTeamLease({
+            workspaceId: wsId,
+            owner: actorName,
+            sessionId: String(codeArgs.sessionId || toolCtx.codingSessionId || '').trim(),
+            path: String(codeArgs.path || '').trim(),
+            symbol: String(codeArgs.symbol || '').trim(),
+            reason: String(codeArgs.reason || '').trim(),
+            ttlMs: Number.isFinite(Number(codeArgs.ttlMs)) ? Number(codeArgs.ttlMs) : undefined,
+          });
+        } else if (tbAction === 'release_lease') {
+          tbRes = codingManager.releaseTeamLease({
+            workspaceId: wsId,
+            leaseId: String(codeArgs.leaseId || '').trim(),
+            owner: actorName,
+            path: String(codeArgs.path || '').trim(),
+            symbol: String(codeArgs.symbol || '').trim(),
+          });
+        } else {
+          tbRes = { ok: false, status: 400, error: `Unknown code_task_board action "${tbAction}".` };
+        }
+        exec = {
+          toolResult: tbRes,
+          addedSources: [],
+          summary: tbRes?.ok
+            ? tbAction === 'list'
+              ? `Task board: ${(tbRes.tasks || []).length} task(s), ${(tbRes.leases || []).length} lease(s)`
+              : tbAction === 'list_leases'
+                ? `Active write leases: ${(tbRes.leases || []).length}`
+                : tbAction === 'acquire_lease'
+                  ? `Acquired write lease on ${tbRes.lease?.path || codeArgs.path}`
+                  : tbAction === 'release_lease'
+                    ? `Released ${tbRes.released ?? 0} write lease(s)`
+                    : `Task board "${tbAction}" succeeded`
+            : String(tbRes?.error || `Task board "${tbAction}" failed`).slice(0, 140),
+          layerLabel: `Coding · Task Board (${tbAction})`,
           durationMs: Date.now() - t0,
         };
       }
@@ -4258,6 +4437,446 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         registerController(null);
       }
     };
+
+    const codingMgrForSubagents = isCodePackForRun ? deps.getCodingManager?.() : null;
+    if (isCodePackForRun && codingMgrForSubagents) {
+      toolCtx.subagentDepth = Number(src.subagentDepth || 0);
+      toolCtx.agentName = String(src.agentName || '').trim().slice(0, 64);
+      toolCtx.spawnSubagent = async (subArgs: any = {}) => {
+        const curDepth = Number(toolCtx.subagentDepth || 0);
+        if (curDepth >= 2) {
+          return {
+            ok: false,
+            status: 400,
+            error: 'Maximum subagent nesting depth (2) reached.',
+          };
+        }
+        const parentSessionId = String(subArgs.sessionId || toolCtx.codingSessionId || '').trim().slice(0, 64);
+        const taskPrompt = String(subArgs.task || '').trim().slice(0, 16_000);
+        if (!parentSessionId || !taskPrompt) {
+          return {
+            ok: false,
+            status: 400,
+            error: 'code_spawn_subagent requires both sessionId and task.',
+          };
+        }
+        const parentSum = codingMgrForSubagents.getSessionSummary?.(wsId, parentSessionId);
+        if (!parentSum?.ok || !parentSum.session) {
+          return {
+            ok: false,
+            status: 404,
+            error: `Parent coding session "${parentSessionId}" not found.`,
+          };
+        }
+
+        const parentAvailNames = toolDecls.map((d: any) => String(d?.name || '')).filter(Boolean);
+        const requestedName = String(subArgs.name || '').trim();
+        let def: any = null;
+        if (requestedName) {
+          const resolvedDef = codingMgrForSubagents.resolveSubagentDefinition?.({
+            workspaceId: wsId,
+            sessionId: parentSessionId,
+            name: requestedName,
+            availableTools: parentAvailNames,
+          });
+          if (!resolvedDef?.ok || !resolvedDef.subagent) {
+            return {
+              ok: false,
+              status: resolvedDef?.status || 404,
+              error: resolvedDef?.error || `Subagent definition "${requestedName}" not found.`,
+            };
+          }
+          def = resolvedDef.subagent;
+        } else {
+          def = {
+            name: 'ad-hoc',
+            description: 'Focused ad-hoc coding subagent',
+            tools: [
+              'code_localize',
+              'code_glob',
+              'code_grep',
+              'code_read_file',
+              'code_lsp_symbols',
+              'code_lsp_hover',
+              'code_lsp_definition',
+              'code_lsp_references',
+              'code_diagnostics',
+              'code_diff',
+            ],
+            disallowedTools: ['code_git_pr'],
+            model: '',
+            modelTier: 'balanced',
+            isolation: 'shared',
+            maxRounds: 8,
+            instructions: 'Inspect thoroughly and return concise verified findings without unrelated edits.',
+          };
+        }
+
+        const effectiveToolNames = resolveSubagentToolAllowlist(def, parentAvailNames, { allowHitlTools: false }).filter(
+          name => !(curDepth + 1 >= 2 && name === 'code_spawn_subagent')
+        );
+        const allowedToolSet = new Set(effectiveToolNames);
+        const childToolDecls = toolDecls.filter((d: any) => allowedToolSet.has(String(d?.name || '')));
+
+        const tier = resolveSubagentModelTier(subArgs.model || def.model || def.modelTier);
+        const childPrimaryModel = pickSubagentModelForTier(tier, primaryModel, roleFallbackModels);
+        const childMaxRounds = Math.max(1, Math.min(20, Math.floor(Number(subArgs.maxRounds) || Number(def.maxRounds) || 8)));
+        const isolation =
+          subArgs.isolation === 'worktree' || subArgs.isolation === 'shared'
+            ? subArgs.isolation
+            : def.isolation === 'worktree'
+              ? 'worktree'
+              : 'shared';
+
+        const safeSlug = String(def.name || 'worker').replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 32) || 'worker';
+        const actorOwner = `subagent:${safeSlug}:${makeThreadUid('sa').slice(-6)}`;
+        let childSessionId = parentSessionId;
+        let childBranch = String(parentSum.session.branch || '');
+        if (isolation === 'worktree') {
+          const branchSlug = `${safeSlug}-${Date.now().toString(36).slice(-5)}`;
+          const childStart = await codingMgrForSubagents.startSession?.({
+            workspaceId: wsId,
+            title: `Subagent [${safeSlug}]: ${taskPrompt.slice(0, 60)}`,
+            branchName: `sub/${branchSlug}`,
+            baseRef: parentSum.session.branch || 'HEAD',
+          });
+          if (!childStart?.ok || !childStart.session) {
+            return {
+              ok: false,
+              status: childStart?.status || 500,
+              error: childStart?.error || 'Failed to provision isolated child git worktree.',
+            };
+          }
+          childSessionId = childStart.session.sessionId;
+          childBranch = String(childStart.session.branch || '');
+        }
+
+        let acquiredLeaseId = '';
+        if (subArgs.acquireLeasePath) {
+          const acq = codingMgrForSubagents.acquireTeamLease?.({
+            workspaceId: wsId,
+            owner: actorOwner,
+            sessionId: childSessionId,
+            branch: childBranch,
+            path: String(subArgs.acquireLeasePath),
+            symbol: String(subArgs.acquireLeaseSymbol || ''),
+            reason: `Subagent ${safeSlug}: ${taskPrompt.slice(0, 80)}`,
+          });
+          if (!acq?.ok) {
+            return {
+              ok: false,
+              status: acq?.status || 409,
+              leaseConflict: Boolean(acq?.leaseConflict),
+              error: acq?.error || 'Failed to acquire STORM write lease.',
+            };
+          }
+          acquiredLeaseId = String(acq.lease?.id || '');
+        }
+
+        const childChangedSet = new Set<string>();
+        const childChecksRun: string[] = [];
+        let childVerificationPassed = true;
+        let childVerificationRan = false;
+        let childRoundsUsed = 0;
+        let childFinalText = '';
+
+        const childToolCtx: any = {
+          ...toolCtx,
+          codingSessionId: childSessionId,
+          agentName: actorOwner,
+          subagentDepth: curDepth + 1,
+          planMode: Boolean(toolCtx.planMode),
+          citedSources: [],
+          ephemeralArtifacts: new Map(),
+          spawnSubagent: curDepth + 1 < 2 ? toolCtx.spawnSubagent : undefined,
+        };
+
+        const childSystemInstruction = [
+          `You are isolated coding subagent "${def.name}" (actor="${actorOwner}", isolation="${isolation}", modelTier="${tier}").`,
+          `Active coding sessionId="${childSessionId}", branch="${childBranch}". Always pass this sessionId to code_* tools.`,
+          def.instructions ? `Role instructions:\n${def.instructions}` : '',
+          `Allowed tools: ${effectiveToolNames.join(', ') || '(none)'}.`,
+          'Work inside your isolated context window. When finished, respond ONLY with a JSON object matching:',
+          '{"status":"completed|failed|blocked","findings":["..."],"changedFiles":["..."],"verification":{"passed":true,"summary":"...","checksRun":["..."]},"confidence":0.85}',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
+        try {
+          const childLoopRes = await runManagedToolLoop({
+            keys,
+            primaryModel: childPrimaryModel,
+            fallbackModels: roleFallbackModels.filter((m: string) => m !== childPrimaryModel),
+            requestedLevel: tier === 'fast' ? 'LOW' : requestedLevel,
+            workerOffset,
+            cooldownTracker: wsCooldownTracker,
+            contents: [{ role: 'user', parts: [{ text: taskPrompt }] }],
+            systemInstruction: childSystemInstruction,
+            compactionSummary: '',
+            compactionMode,
+            recapGraph: null,
+            focusState: null,
+            dtocState: null,
+            contextIndex: null,
+            enableFocusTools: false,
+            taskQuery: taskPrompt,
+            banditRouter: wsPilotRouter,
+            cscrRouter: wsCscrRouter,
+            enableStepRoleRouting: false,
+            threadRole: 'side',
+            quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
+            quotaToday: deps.readQuotaTodaySnapshot(),
+            toolDeclarations: childToolDecls,
+            resolveToolDeclarations: () => [...childToolDecls],
+            round: 0,
+            maxRounds: childMaxRounds,
+            runId: toolCtx.runId,
+            workspaceId: wsId,
+            thunkPool: wsThunkPool,
+            onQuotaCharge: chargeCompactionQuotaOnce,
+            summarizeHistory: ({ prompt, models }: any) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
+            isAborted,
+            sleepFn: sleepWithAbort,
+            generateRound: async ({
+              step,
+              hasMoreModels,
+              primaryTimeoutCount,
+              effectiveLevel,
+              contents: activeContents,
+              systemInstruction: sysInst,
+              toolDeclarations: decls,
+            }: any) => {
+              childRoundsUsed += 1;
+              return invokeWithClientFallback({
+                step,
+                hasMoreModels,
+                primaryTimeoutCount,
+                effectiveLevel,
+                fn: async (client: any, thinkingLevelEnum: any, sig: AbortSignal, bumpTimer: () => void) => {
+                  const response = await client.models.generateContent({
+                    model: step.model,
+                    contents: activeContents,
+                    config: {
+                      systemInstruction: sysInst,
+                      thinkingConfig: { thinkingLevel: thinkingLevelEnum },
+                      ...(decls.length ? { tools: [{ functionDeclarations: decls }] } : {}),
+                      abortSignal: sig,
+                    },
+                  });
+                  bumpTimer();
+                  const extracted = extractGeminiFunctionCalls(response);
+                  const text =
+                    extracted.text || (!extracted.functionCalls.length && typeof response?.text === 'string' ? response.text : '');
+                  return {
+                    functionCalls: extracted.functionCalls,
+                    text,
+                    content: extracted.content,
+                    usageMetadata: response?.usageMetadata || null,
+                  };
+                },
+              });
+            },
+            streamFinalAnswer: async ({
+              step,
+              hasMoreModels,
+              primaryTimeoutCount,
+              effectiveLevel,
+              contents: activeContents,
+              systemInstruction: sysInst,
+            }: any) =>
+              invokeWithClientFallback({
+                step,
+                hasMoreModels,
+                primaryTimeoutCount,
+                effectiveLevel,
+                fn: async (client: any, thinkingLevelEnum: any, sig: AbortSignal, bumpTimer: () => void) => {
+                  const finalStream = await client.models.generateContentStream({
+                    model: step.model,
+                    contents: activeContents,
+                    config: {
+                      systemInstruction: sysInst,
+                      thinkingConfig: { thinkingLevel: thinkingLevelEnum },
+                      abortSignal: sig,
+                    },
+                  });
+                  let full = '';
+                  for await (const chunk of iterateStreamWithAbort(finalStream, sig)) {
+                    if (isAborted()) break;
+                    bumpTimer();
+                    const text = chunk?.text;
+                    if (text) full += text;
+                  }
+                  childFinalText = full;
+                  return full;
+                },
+              }),
+            executeCallBatch: async ({ calls, round: curRound }: any) => {
+              childToolCtx.currentRound = curRound;
+              const responseParts: any[] = [];
+              for (let i = 0; i < calls.length; i++) {
+                if (isAborted()) break;
+                const rawEntry = calls[i];
+                const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
+                if (!allowedToolSet.has(String(fc?.name || ''))) {
+                  responseParts.push({
+                    functionResponse: {
+                      ...(fc?.id ? { id: fc.id } : {}),
+                      name: fc?.name || 'unknown',
+                      response: { result: { ok: false, error: `Tool "${fc?.name}" is not in subagent "${def.name}" allowlist.` } },
+                    },
+                  });
+                  continue;
+                }
+                const singleOut: any = await runExpressSingleToolCall({
+                  fc,
+                  mcpLookup: mcpBundle.toolLookup,
+                  toolCtx: childToolCtx,
+                  callbacks: {
+                    onToolEvent: (ev: any) =>
+                      callbacks.onToolEvent?.({
+                        ...ev,
+                        layerLabel: `Subagent(${safeSlug}) · ${ev.layerLabel || ev.name}`,
+                      }),
+                  },
+                  stepSeq: Math.max(0, Number(curRound || 0) * 1000 + i),
+                });
+                const resObj = singleOut?.responsePart?.functionResponse?.response?.result;
+                if (
+                  resObj?.ok &&
+                  (fc.name === 'code_write_file' || fc.name === 'code_edit_file' || fc.name === 'code_rollback') &&
+                  resObj.path
+                ) {
+                  childChangedSet.add(String(resObj.path));
+                }
+                if (fc.name === 'code_apply_patch' && resObj?.ok && Array.isArray(resObj.appliedFiles)) {
+                  for (const af of resObj.appliedFiles) {
+                    if (af?.path) childChangedSet.add(String(af.path));
+                  }
+                }
+                if (fc.name === 'code_diagnostics') {
+                  childVerificationRan = true;
+                  childChecksRun.push('code_diagnostics');
+                  if (!resObj?.ok || Number(resObj?.errorCount || 0) > 0) childVerificationPassed = false;
+                } else if (fc.name === 'code_exec') {
+                  childVerificationRan = true;
+                  const cmdLabel = [fc.args?.command, ...(Array.isArray(fc.args?.args) ? fc.args.args.slice(0, 2) : [])]
+                    .filter(Boolean)
+                    .join(' ');
+                  if (cmdLabel) childChecksRun.push(cmdLabel);
+                  if (!resObj?.ok) childVerificationPassed = false;
+                }
+                if (singleOut?.responsePart) {
+                  responseParts.push(singleOut.responsePart);
+                } else {
+                  childVerificationPassed = false;
+                  responseParts.push({
+                    functionResponse: {
+                      ...(fc?.id ? { id: fc.id } : {}),
+                      name: fc?.name || 'unknown',
+                      response: {
+                        result: {
+                          ok: false,
+                          blocked: true,
+                          requiresApproval: Boolean(singleOut?.approval || singleOut?.takeover),
+                          error: `Tool "${fc?.name}" requires interactive human confirmation and cannot execute autonomously inside a subagent.`,
+                        },
+                      },
+                    },
+                  });
+                }
+              }
+              return { paused: false, responseParts };
+            },
+          });
+
+          if (isolation === 'worktree') {
+            try {
+              const diffOut = await codingMgrForSubagents.getDiff?.({ workspaceId: wsId, sessionId: childSessionId });
+              if (diffOut?.ok && Array.isArray(diffOut.files)) {
+                for (const df of diffOut.files) {
+                  if (df?.path) childChangedSet.add(String(df.path));
+                }
+              }
+            } catch {}
+          }
+
+          const parsedJson = extractSubagentJsonSummary(childFinalText);
+          const fallbackFindings = childFinalText
+            ? childFinalText
+                .split('\n')
+                .map(line => line.trim())
+                .filter(Boolean)
+                .slice(0, 8)
+            : [];
+          const normalizedSummary = normalizeSubagentSummary({
+            status: parsedJson?.status || (childLoopRes?.completed ? 'completed' : 'failed'),
+            findings: Array.isArray(parsedJson?.findings) && parsedJson.findings.length ? parsedJson.findings : fallbackFindings,
+            changedFiles: [
+              ...(Array.isArray(parsedJson?.changedFiles) ? parsedJson.changedFiles : []),
+              ...Array.from(childChangedSet),
+            ],
+            branch: childBranch,
+            verification: {
+              passed: parsedJson?.verification?.passed ?? (childVerificationRan ? childVerificationPassed : Boolean(childLoopRes?.completed)),
+              summary:
+                parsedJson?.verification?.summary ||
+                (childVerificationRan
+                  ? `${childChecksRun.length} check(s) ${childVerificationPassed ? 'passed' : 'failed'}`
+                  : 'No verification checks executed'),
+              checksRun: Array.isArray(parsedJson?.verification?.checksRun) && parsedJson.verification.checksRun.length
+                ? parsedJson.verification.checksRun
+                : childChecksRun,
+            },
+            confidence: parsedJson?.confidence,
+          });
+
+          return {
+            ok: true,
+            subagent: def.name,
+            agentName: actorOwner,
+            childSessionId,
+            branch: childBranch,
+            isolation,
+            modelTier: tier,
+            model: childPrimaryModel,
+            roundsUsed: childRoundsUsed,
+            allowedTools: effectiveToolNames,
+            summary: normalizedSummary,
+          };
+        } catch (err: any) {
+          return {
+            ok: false,
+            subagent: def.name,
+            agentName: actorOwner,
+            childSessionId,
+            branch: childBranch,
+            isolation,
+            modelTier: tier,
+            model: childPrimaryModel,
+            roundsUsed: childRoundsUsed,
+            error: String(err?.message || err || 'Subagent execution failed').slice(0, 300),
+            summary: normalizeSubagentSummary({
+              status: 'failed',
+              findings: [String(err?.message || err || 'Subagent execution failed').slice(0, 300)],
+              changedFiles: Array.from(childChangedSet),
+              branch: childBranch,
+              verification: { passed: false, summary: 'Subagent aborted on error', checksRun: childChecksRun },
+              confidence: 0.1,
+            }),
+          };
+        } finally {
+          if (acquiredLeaseId) {
+            try {
+              codingMgrForSubagents.releaseTeamLease?.({
+                workspaceId: wsId,
+                leaseId: acquiredLeaseId,
+                owner: actorOwner,
+              });
+            } catch {}
+          }
+        }
+      };
+    }
 
     if (
       !isResume &&

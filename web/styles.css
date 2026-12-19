@@ -10608,6 +10608,19 @@ button.tutor-context-budget[aria-expanded="true"] {
   width: auto !important;
 }
 
+.tutor-intel-comment-form > #intelStratumTitleInput {
+  flex: 0 0 220px !important;
+  width: 220px !important;
+}
+
+#intelStratumNotice {
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.1);
+  color: var(--text);
+}
+
 .tutor-intel-form-row .batch-btn,
 .tutor-intel-form-row .primary-btn,
 .tutor-intel-comment-form .batch-btn {
@@ -10771,6 +10784,44 @@ button.tutor-context-budget[aria-expanded="true"] {
 .tutor-ext-agent-inp {
   flex: 0 0 120px !important;
   width: 120px !important;
+}
+
+.tutor-ext-symbol-inp {
+  flex: 0 0 128px !important;
+  width: 128px !important;
+}
+
+.tutor-ext-verify-inp {
+  flex: 1 1 180px !important;
+  width: auto !important;
+}
+
+.tutor-intel-form-row > #extTeamLeaseOwnerInput,
+.tutor-intel-form-row > #extTeamLeaseSymbolInput,
+.tutor-intel-form-row > #extTeamMsgFromInput,
+.tutor-intel-form-row > #extTeamMsgToInput {
+  flex: 0 0 120px !important;
+  width: 120px !important;
+}
+
+#extTeamLeaseNotice {
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.1);
+  color: var(--text);
+}
+
+.tutor-ext-merge-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .tutor-ext-merge-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .tutor-surface-toggles {

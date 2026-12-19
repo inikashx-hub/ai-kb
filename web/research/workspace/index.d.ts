@@ -13,4 +13,6 @@ export * from './shadow-api.js';
 export * from './checkpoint-elision.js';
 export * from './execution-security.js';
 export * from './code-pack-connectors.js';
+export * from './stratum-memory.js';
+export * from './coding-subagents.js';
 //# sourceMappingURL=index.d.ts.map

@@ -21,6 +21,57 @@ export declare const PTC_MAX_RESULT_CHARS = 12000;
 export declare const PTC_MAX_VAR_VALUE_CHARS = 16000;
 export declare const PTC_FORBIDDEN_NESTED_TOOLS: Set<string>;
 export declare const PTC_BUILTIN_READ_TOOLS: Set<string>;
+export interface PtcCodeHarnessBindingSpec {
+    method: string;
+    toolName: string;
+    signature: string;
+    description: string;
+}
+export declare const PTC_CODE_TOOL_BINDINGS: readonly PtcCodeHarnessBindingSpec[];
+export interface PtcCodeCallOptions {
+    sessionId?: string;
+}
+export interface PtcCodeHarnessApi {
+    readonly sessionId: string;
+    localize(query: string, opts?: PtcCodeCallOptions & {
+        topK?: number;
+        maxFiles?: number;
+    }): Promise<any>;
+    glob(pattern?: string, opts?: PtcCodeCallOptions & {
+        dirPath?: string;
+        maxResults?: number;
+    }): Promise<any>;
+    grep(pattern: string, opts?: PtcCodeCallOptions & {
+        glob?: string;
+        caseInsensitive?: boolean;
+        includeSnippets?: boolean;
+        contextLines?: number;
+        maxResults?: number;
+    }): Promise<any>;
+    readFile(path: string, opts?: PtcCodeCallOptions & {
+        startLine?: number;
+        endLine?: number;
+    }): Promise<any>;
+    readFiles(paths: string[], opts?: PtcCodeCallOptions & {
+        startLine?: number;
+        endLine?: number;
+    }): Promise<any[]>;
+    diagnostics(path?: string, opts?: PtcCodeCallOptions): Promise<any>;
+    diff(opts?: PtcCodeCallOptions): Promise<any>;
+    lspSymbols(path: string, opts?: PtcCodeCallOptions): Promise<any>;
+    lspHover(path: string, line: number, column: number, opts?: PtcCodeCallOptions): Promise<any>;
+    lspDefinition(path: string, line: number, column: number, opts?: PtcCodeCallOptions): Promise<any>;
+    lspReferences(path: string, line: number, column: number, opts?: PtcCodeCallOptions): Promise<any>;
+    traceSymbol(path: string, line: number, column: number, opts?: PtcCodeCallOptions): Promise<{
+        ok: boolean;
+        path: string;
+        line: number;
+        column: number;
+        hover: any;
+        definition: any;
+        references: any;
+    }>;
+}
 export declare const PTC_EXEC_DECLARATION: {
     name: string;
     description: string;

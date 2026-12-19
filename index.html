@@ -240,6 +240,7 @@
           <button type="button" class="seg-btn" id="intelTabSecurity" data-intel-tab="security" role="tab" aria-selected="false">Security</button>
           <button type="button" class="seg-btn" id="intelTabStack" data-intel-tab="stack" role="tab" aria-selected="false">Stack &amp; Review</button>
           <button type="button" class="seg-btn" id="intelTabShip" data-intel-tab="ship" role="tab" aria-selected="false">Ship &amp; Goal</button>
+          <button type="button" class="seg-btn" id="intelTabStratum" data-intel-tab="stratum" role="tab" aria-selected="false">Stratum</button>
         </div>
 
         <div class="tutor-intel-panel" id="intelPanelLsp">
@@ -328,6 +329,29 @@
             <div class="tutor-intel-output" id="intelGoalLog"></div>
           </div>
         </div>
+
+        <div class="tutor-intel-panel hidden" id="intelPanelStratum">
+          <div class="tutor-intel-meta-row">
+            <span class="meta tabular" id="intelStratumSummary">Cross-session Stratum memory (L0 graph &amp; co-change, L1 verified notes, L2 run ledger).</span>
+            <button type="button" class="batch-btn" id="intelStratumRefreshBtn">Refresh Index</button>
+          </div>
+          <form class="tutor-intel-comment-form" id="intelStratumNoteForm">
+            <select id="intelStratumKindSelect" aria-label="Stratum note kind">
+              <option value="root_cause">Root Cause</option>
+              <option value="build_command">Build Cmd</option>
+              <option value="test_command">Test Cmd</option>
+              <option value="arch_gotcha">Gotcha</option>
+              <option value="flaky_test">Flaky Test</option>
+            </select>
+            <input type="text" id="intelStratumTitleInput" placeholder="Note title..." aria-label="Stratum note title" />
+            <input type="text" id="intelStratumContentInput" class="tutor-intel-comment-body" placeholder="Verified finding, command, or gotcha..." aria-label="Stratum note content" />
+            <button type="submit" class="batch-btn">Save Note</button>
+          </form>
+          <div class="meta hidden" id="intelStratumNotice" role="status" aria-live="polite" style="margin-top:6px;"></div>
+          <div class="tutor-intel-output" id="intelStratumOutput" style="margin-top:6px;">
+            <div class="meta">Open this tab to inspect L0 co-change edges, L1 verified/stale notes, L2 run ledger, and provenance-gated rejections.</div>
+          </div>
+        </div>
       </div>
 
       <div id="tutorExtPopover" class="tutor-routing-popover tutor-intel-popover hidden" role="region" aria-label="Lifecycle hooks, modular skills and plugins, and peer-to-peer agent teams">
@@ -408,6 +432,37 @@
             <button type="submit" class="batch-btn">Send</button>
           </form>
           <div class="tutor-intel-output" id="extTeamMessagesList"></div>
+
+          <div class="tutor-ext-section-head">
+            <strong>Discovered Subagents (.agents / .claude/agents)</strong>
+            <span class="meta tabular" id="extTeamSubagentsMeta">0 discovered</span>
+          </div>
+          <div class="tutor-intel-output" id="extTeamSubagentsList"></div>
+
+          <div class="tutor-ext-section-head">
+            <strong>STORM Advisory Write-Time Leases</strong>
+          </div>
+          <form class="tutor-intel-form-row" id="extTeamLeaseForm">
+            <input type="text" id="extTeamLeaseOwnerInput" class="tutor-ext-agent-inp" value="coordinator" placeholder="Owner" aria-label="Lease owner" />
+            <input type="text" id="extTeamLeasePathInput" placeholder="Relative file path (e.g. src/app.ts)" aria-label="Lease file path" />
+            <input type="text" id="extTeamLeaseSymbolInput" class="tutor-ext-symbol-inp" placeholder="Symbol (opt)" aria-label="Lease exported symbol" />
+            <button type="submit" class="batch-btn">Lock</button>
+          </form>
+          <div class="meta hidden" id="extTeamLeaseNotice" role="status"></div>
+          <div class="tutor-intel-output" id="extTeamLeasesList"></div>
+
+          <div class="tutor-ext-section-head">
+            <strong>3-Layer Pre-Merge Gate</strong>
+            <span class="meta" id="extTeamMergeMeta">Textual · Verification · Signatures</span>
+          </div>
+          <form class="tutor-intel-form-row" id="extTeamMergeForm">
+            <input type="text" id="extTeamMergeBranchInput" list="extTeamChildBranches" placeholder="Child branch (e.g. sub/worker-1)" aria-label="Child branch to merge" />
+            <datalist id="extTeamChildBranches"></datalist>
+            <input type="text" id="extTeamMergeVerifyInput" class="tutor-ext-verify-inp" placeholder="Verify cmd (opt, e.g. node --test)" aria-label="Verification command" />
+            <button type="button" class="batch-btn" id="extTeamMergeDryRunBtn">Dry Run</button>
+            <button type="submit" class="primary-btn" id="extTeamMergeApplyBtn">Merge</button>
+          </form>
+          <div class="tutor-intel-output" id="extTeamMergeOutput"></div>
 
           <div class="tutor-ext-section-head">
             <strong>Subagent Permission Forwarding Queue</strong>

@@ -23,6 +23,8 @@ export const CODING_TOOL_NAMES: Set<string> = new Set([
   'code_lsp_references',
   'code_lsp_symbols',
   'code_lsp_rename',
+  'code_spawn_subagent',
+  'code_task_board',
 ]);
 
 export const CODING_READ_TOOL_NAMES: Set<string> = new Set([
@@ -632,6 +634,53 @@ export function getCodingToolDeclarations(): CodingToolDeclaration[] {
           expectedEpoch: { type: 'INTEGER', description: 'Optional monotonic worktreeEpoch for optimistic concurrency control.' },
         },
         required: ['sessionId', 'summary', 'targetFiles'],
+      },
+    },
+    {
+      name: 'code_spawn_subagent',
+      description: 'Spawn an isolated file-configured subagent (.agents/*.md or .claude/agents/*.md) with its own clean context window, scoped tool allowlist, model tier (fast/balanced/frontier), and optional isolated git worktree. Returns only a compact structured summary (status, findings, changedFiles, branch, verification, confidence).',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          sessionId: { type: 'STRING', description: 'Active parent coding sessionId.' },
+          name: { type: 'STRING', description: 'Subagent definition name discovered in .agents/ or .claude/agents/ (optional for ad-hoc exploration).' },
+          task: { type: 'STRING', description: 'Focused task prompt for the isolated subagent.' },
+          isolation: { type: 'STRING', description: 'Optional override: "worktree" (isolated child branch/worktree) or "shared".' },
+          model: { type: 'STRING', description: 'Optional model tier override: "fast", "balanced", or "frontier".' },
+          maxRounds: { type: 'INTEGER', description: 'Optional round cap (1-20).' },
+          acquireLeasePath: { type: 'STRING', description: 'Optional relative path to lock with a STORM advisory write lease before running.' },
+          acquireLeaseSymbol: { type: 'STRING', description: 'Optional exported symbol name for the advisory write lease.' },
+        },
+        required: ['sessionId', 'task'],
+      },
+    },
+    {
+      name: 'code_task_board',
+      description: 'Coordinate parallel subagents via the persistent Team Task Board DAG, Airlock provenance quarantine, direct mailbox, and STORM advisory write-time leases.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          action: {
+            type: 'STRING',
+            description: 'One of: "list", "create", "claim", "start", "release", "complete", "reopen", "quarantine", "send_message", "list_leases", "acquire_lease", "release_lease".',
+          },
+          taskId: { type: 'STRING', description: 'Task ID for claim/start/release/complete/reopen/quarantine actions.' },
+          title: { type: 'STRING', description: 'Task title (required for create).' },
+          description: { type: 'STRING', description: 'Task details or message body.' },
+          priority: { type: 'STRING', description: 'Task priority: "low", "normal", or "high".' },
+          blockedBy: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Upstream task IDs that must complete first (cycle-checked).' },
+          provenanceId: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Optional upstream provenance IDs for Airlock taint tracking.' },
+          tags: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Optional task tags.' },
+          agentName: { type: 'STRING', description: 'Actor/worker identifier (default "coordinator").' },
+          to: { type: 'STRING', description: 'Recipient agent for send_message (default "broadcast").' },
+          reason: { type: 'STRING', description: 'Reason for quarantine or lease.' },
+          path: { type: 'STRING', description: 'Relative file path for acquire_lease/release_lease.' },
+          symbol: { type: 'STRING', description: 'Optional exported symbol for acquire_lease/release_lease.' },
+          leaseId: { type: 'STRING', description: 'Optional lease ID for release_lease.' },
+          ttlMs: { type: 'INTEGER', description: 'Optional lease TTL in milliseconds (default 600000).' },
+          flagged: { type: 'BOOLEAN', description: 'When true on send_message, quarantines output in Airlock.' },
+        },
+        required: ['action'],
       },
     },
     {
