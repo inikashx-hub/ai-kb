@@ -115,7 +115,14 @@ export function bootstrapApp(): void {
     switchMode(appState.activeMode || "home", "", false);
   };
 
-  domEl("quickStudioBtn")?.addEventListener("click", () => switchMode("studio"));
+  domEl("quickStudioBtn")?.addEventListener("click", () => {
+    if (domEl("quickStudioBtn")?.textContent?.trim() === "Code Worktree") {
+      switchMode("home");
+      domEl("tutorSlashCodeBtn")?.click();
+    } else {
+      switchMode("studio");
+    }
+  });
 
   window.addEventListener("hashchange", () => {
     const nextHash = window.location.hash.replace(/^#/, "") || "home";

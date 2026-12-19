@@ -26,6 +26,8 @@ import {
   computeRewindPreview,
   createClearUndoBuffer,
   evaluateGoalExitCondition,
+  getPackFunctionScope,
+  isCodeOnlySlashCommand,
   parseGoalCommandArg,
   parseLoopIntervalMs,
   restoreClearedThread,
@@ -843,6 +845,7 @@ export function setContextPopoverOpen(open: boolean): void {
     if (appState.tutorRewindOpen) setRewindPopoverOpen(false);
     if (appState.tutorCodeIntelOpen) setCodeIntelPopoverOpen(false);
     if (appState.tutorExtOpen) setExtPopoverOpen(false);
+    if (appState.tutorSurfaceOpen) setSurfacePopoverOpen(false);
     void refreshContextInspector();
   }
 }
@@ -855,6 +858,7 @@ export function setRewindPopoverOpen(open: boolean): void {
     if (appState.tutorContextOpen) setContextPopoverOpen(false);
     if (appState.tutorCodeIntelOpen) setCodeIntelPopoverOpen(false);
     if (appState.tutorExtOpen) setExtPopoverOpen(false);
+    if (appState.tutorSurfaceOpen) setSurfacePopoverOpen(false);
     void refreshRewindCheckpoints();
   }
 }
@@ -896,6 +900,7 @@ export function setCodeIntelPopoverOpen(open: boolean, tab?: "lsp" | "security" 
     if (appState.tutorContextOpen) setContextPopoverOpen(false);
     if (appState.tutorRewindOpen) setRewindPopoverOpen(false);
     if (appState.tutorExtOpen) setExtPopoverOpen(false);
+    if (appState.tutorSurfaceOpen) setSurfacePopoverOpen(false);
     setCodeIntelTab(tab || (appState.tutorCodeIntelTab as any) || "lsp");
   }
 }
@@ -932,6 +937,7 @@ export function setExtPopoverOpen(open: boolean, tab?: "hooks" | "skills" | "tea
     if (appState.tutorContextOpen) setContextPopoverOpen(false);
     if (appState.tutorRewindOpen) setRewindPopoverOpen(false);
     if (appState.tutorCodeIntelOpen) setCodeIntelPopoverOpen(false);
+    if (appState.tutorSurfaceOpen) setSurfacePopoverOpen(false);
     setExtTab(tab || (appState.tutorExtTab as any) || "hooks");
   }
 }
@@ -1240,6 +1246,344 @@ async function decideTeamPermission(requestId: string, decision: string): Promis
     body: JSON.stringify({ decision }),
   }).catch(() => {});
   await refreshTeamStateView();
+}
+
+// ============================================================================
+// Category 4: Execution Security, OS Sandbox, Teleport / Resume & IDE Bridge
+// ============================================================================
+
+function formatModeBadgeLabel(mode: string): string {
+  if (mode === "accept_edits") return "Accept Edits";
+  if (mode === "auto_bypass") return "Auto / Bypass";
+  return "Manual";
+}
+
+function syncPermissionModeBadges(mode: string): void {
+  const label = formatModeBadgeLabel(mode);
+  const b1 = domEl("surfaceActiveModeBadge");
+  const b2 = domEl("codingTermModeBadge");
+  if (b1) b1.textContent = label;
+  if (b2) b2.textContent = label;
+  [
+    ["surfaceModeManualBtn", "manual"],
+    ["surfaceModeAcceptBtn", "accept_edits"],
+    ["surfaceModeAutoBtn", "auto_bypass"],
+  ].forEach(([id, val]) => {
+    const el = domEl(id);
+    if (el) el.classList.toggle("active", mode === val);
+  });
+}
+
+export function setSurfaceTab(tab: "sandbox" | "teleport" | "ide"): void {
+  appState.tutorSurfaceTab = tab;
+  const tabMap: Array<[string, string, "sandbox" | "teleport" | "ide"]> = [
+    ["surfaceTabSandbox", "surfacePanelSandbox", "sandbox"],
+    ["surfaceTabTeleport", "surfacePanelTeleport", "teleport"],
+    ["surfaceTabIde", "surfacePanelIde", "ide"],
+  ];
+  for (const [btnId, panelId, key] of tabMap) {
+    const active = tab === key;
+    const btn = domEl(btnId);
+    if (btn) {
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    }
+    domEl(panelId)?.classList.toggle("hidden", !active);
+  }
+  if (tab === "sandbox") void refreshSecurityPolicyView();
+  else if (tab === "teleport") void refreshTeleportBundlesView();
+  else if (tab === "ide") void refreshIdeConfigView((appState.tutorIdeSelected as "vscode" | "jetbrains") || "vscode");
+}
+
+export function setSurfacePopoverOpen(open: boolean, tab?: "sandbox" | "teleport" | "ide"): void {
+  appState.tutorSurfaceOpen = Boolean(open);
+  domEl("tutorSurfacePopover")?.classList.toggle("hidden", !appState.tutorSurfaceOpen);
+  ["tutorSlashSandboxBtn", "tutorSlashTeleportBtn"].forEach(id => {
+    domEl(id)?.setAttribute("aria-expanded", String(appState.tutorSurfaceOpen));
+  });
+  if (appState.tutorSurfaceOpen) {
+    if (appState.tutorContextOpen) setContextPopoverOpen(false);
+    if (appState.tutorRewindOpen) setRewindPopoverOpen(false);
+    if (appState.tutorCodeIntelOpen) setCodeIntelPopoverOpen(false);
+    if (appState.tutorExtOpen) setExtPopoverOpen(false);
+    setSurfaceTab(tab || (appState.tutorSurfaceTab as any) || "sandbox");
+  }
+}
+
+export async function refreshSecurityPolicyView(): Promise<void> {
+  const metaEl = domEl("surfaceSandboxStatusMeta");
+  const rulesEl = domEl("surfaceRulesList");
+  const sbChk = domEl("surfaceSandboxEnabledChk") as HTMLInputElement | null;
+  const netChk = domEl("surfaceNetIsolatedChk") as HTMLInputElement | null;
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/security/policy"), {
+      credentials: "same-origin",
+      headers: edgeAuthHeaders(),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      if (metaEl) metaEl.textContent = data?.error || "Failed to load execution security policy.";
+      return;
+    }
+    const pol = data.policy || {};
+    const sb = data.sandbox || {};
+    appState.tutorPermissionPolicy = pol;
+    appState.tutorSandboxCaps = sb;
+    syncPermissionModeBadges(String(pol.mode || "manual"));
+    if (sbChk) sbChk.checked = Boolean(pol.sandboxEnabled !== false);
+    if (netChk) netChk.checked = Boolean(pol.networkIsolated !== false);
+    if (metaEl) {
+      metaEl.textContent = `Backend: ${sb.label || sb.backend || "constrained_exec"} · ${sb.osIsolated ? "OS-isolated" : "Allowlist + cwd confined"}`;
+    }
+    if (rulesEl) {
+      const renderGroup = (bucket: "allowRules" | "askRules" | "denyRules", badge: string, badgeCls: string) => {
+        const list = Array.isArray(pol[bucket]) ? pol[bucket] : [];
+        return list
+          .map(
+            (rule: string, idx: number) => `
+              <div class="tutor-intel-row">
+                <div class="tutor-intel-row-head">
+                  <span><span class="meta-tag ${badgeCls}">${escapeHtml(badge)}</span> <code class="tutor-intel-row-path">${escapeHtml(rule)}</code></span>
+                  <button type="button" class="batch-btn" data-del-rule-bucket="${escapeHtml(bucket)}" data-del-rule-idx="${idx}">Remove</button>
+                </div>
+              </div>
+            `
+          )
+          .join("");
+      };
+      const html = [
+        renderGroup("denyRules", "DENY", "tutor-ext-badge-err"),
+        renderGroup("askRules", "ASK", "tutor-ext-badge-warn"),
+        renderGroup("allowRules", "ALLOW", "tutor-ext-badge-ok"),
+      ].join("");
+      rulesEl.innerHTML = html || `<div class="meta">No custom pattern rules configured.</div>`;
+      rulesEl.querySelectorAll("button[data-del-rule-bucket]").forEach((btn: any) => {
+        btn.addEventListener("click", () => {
+          const bucket = String(btn.dataset.delRuleBucket || "") as "allowRules" | "askRules" | "denyRules";
+          const idx = Number(btn.dataset.delRuleIdx);
+          const cur = Array.isArray(pol[bucket]) ? [...pol[bucket]] : [];
+          if (idx >= 0 && idx < cur.length) {
+            cur.splice(idx, 1);
+            void updateSecurityPolicy({ [bucket]: cur });
+          }
+        });
+      });
+    }
+  } catch {
+    if (metaEl) metaEl.textContent = "Execution security policy endpoint unavailable.";
+  }
+}
+
+export async function updateSecurityPolicy(patch: Record<string, any>): Promise<void> {
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/security/policy"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(patch),
+    });
+    const data = await resp.json().catch(() => null);
+    if (resp.ok && data?.ok) {
+      appState.tutorPermissionPolicy = data.policy;
+      appState.tutorSandboxCaps = data.sandbox;
+      syncPermissionModeBadges(String(data.policy?.mode || "manual"));
+      await refreshSecurityPolicyView();
+    }
+  } catch {}
+}
+
+export async function previewCommandPermission(commandLine: string): Promise<void> {
+  const outEl = domEl("surfacePreviewOutput");
+  const cmd = String(commandLine || "").trim();
+  if (!cmd || !outEl) return;
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/security/preview"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ commandLine: cmd }),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      outEl.innerHTML = `<div class="meta">${escapeHtml(data?.error || "Preview failed.")}</div>`;
+      return;
+    }
+    const ev = data.evaluation || {};
+    const dec = String(ev.decision || "ask").toUpperCase();
+    const cls = dec === "DENY" ? "tutor-ext-badge-err" : dec === "ASK" ? "tutor-ext-badge-warn" : "tutor-ext-badge-ok";
+    outEl.innerHTML = `
+      <div class="tutor-intel-row">
+        <div class="tutor-intel-row-head">
+          <span><span class="meta-tag ${cls}">${escapeHtml(dec)}</span> <code>${escapeHtml(cmd)}</code></span>
+          <span class="meta tabular">${escapeHtml(ev.matchedRule || "")}</span>
+        </div>
+        <div class="meta">${escapeHtml(ev.reason || "")}</div>
+      </div>
+    `;
+  } catch {
+    outEl.innerHTML = `<div class="meta">Failed to evaluate command.</div>`;
+  }
+}
+
+export async function refreshTeleportBundlesView(): Promise<void> {
+  const metaEl = domEl("surfaceTeleportMeta");
+  const listEl = domEl("surfaceTeleportList");
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/teleport"), {
+      credentials: "same-origin",
+      headers: edgeAuthHeaders(),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      if (metaEl) metaEl.textContent = data?.error || "Failed to load teleport bundles.";
+      return;
+    }
+    const bundles = Array.isArray(data.bundles) ? data.bundles : [];
+    appState.tutorTeleportBundles = bundles;
+    if (metaEl) metaEl.textContent = `${bundles.length} saved handoff bundle(s) · SHA/digest integrity checked.`;
+    if (listEl) {
+      listEl.innerHTML = bundles.length
+        ? bundles
+            .map(
+              (b: any) => `
+                <div class="tutor-intel-row">
+                  <div class="tutor-intel-row-head">
+                    <span><strong class="tutor-intel-row-path">${escapeHtml(b.handoffCode || b.bundleId)}</strong> <span class="meta">${escapeHtml(b.sourceSurface || "web")} → ${escapeHtml(b.targetSurface || "cli")} · ${escapeHtml(b.branch || "main")} · ${escapeHtml(b.permissionMode || "manual")}</span></span>
+                    <button type="button" class="batch-btn" data-resume-code="${escapeHtml(b.handoffCode || b.bundleId)}">Resume</button>
+                  </div>
+                </div>
+              `
+            )
+            .join("")
+        : `<div class="meta">No handoff bundles yet. Create one above to teleport this session to CLI, VS Code, JetBrains, or Desktop.</div>`;
+      listEl.querySelectorAll("button[data-resume-code]").forEach((btn: any) => {
+        btn.addEventListener("click", () => void resumeTeleportView(String(btn.dataset.resumeCode || "")));
+      });
+    }
+  } catch {
+    if (metaEl) metaEl.textContent = "Teleport endpoint unavailable.";
+  }
+}
+
+export async function createTeleportBundleView(targetSurface = "cli"): Promise<void> {
+  const outEl = domEl("surfaceTeleportLatest");
+  const { threads, activeId } = getTutorThreadsState();
+  const active = threads.find((t: any) => t.id === activeId);
+  const recentTurns = (Array.isArray(active?.nodes) ? active.nodes : [])
+    .slice(-8)
+    .map((n: any) => ({
+      role: n?.role === "user" ? "user" : "assistant",
+      text: String(n?.text || n?.content || "").slice(0, 1200),
+      at: n?.createdAt || undefined,
+    }));
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/teleport"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        sessionId: String(appState.codingActiveSessionId || "").trim(),
+        sourceSurface: "web",
+        targetSurface,
+        threadId: activeId,
+        threadTitle: String(active?.title || "Coordinator"),
+        recentTurns,
+      }),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok || !data.bundle) {
+      if (outEl) outEl.innerHTML = `<div class="meta">${escapeHtml(data?.error || "Failed to create teleport bundle.")}</div>`;
+      return;
+    }
+    const b = data.bundle;
+    const jsonText = JSON.stringify(b, null, 2);
+    if (outEl) {
+      outEl.innerHTML = `
+        <div class="tutor-intel-row">
+          <div class="tutor-intel-row-head">
+            <span><span class="meta-tag tutor-ext-badge-ok">READY</span> <strong class="tutor-intel-row-path">${escapeHtml(b.handoffCode)}</strong></span>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="surfaceCopyBundleBtn">Copy JSON</button>
+              <button type="button" class="batch-btn" id="surfaceDlBundleBtn">Download</button>
+            </div>
+          </div>
+          <div class="meta">Digest: ${escapeHtml(String(b.digest || "").slice(0, 16))}… · Mode: ${escapeHtml(b.permissionMode || "manual")} · Target: ${escapeHtml(b.targetSurface || targetSurface)}</div>
+          <pre class="tutor-intel-code">${escapeHtml(data.cliResumeCommand || `node bin/aikb-cli.mjs resume ${b.handoffCode}`)}</pre>
+        </div>
+      `;
+      outEl.querySelector("#surfaceCopyBundleBtn")?.addEventListener("click", (ev: any) => {
+        void copyText(jsonText, ev.currentTarget);
+      });
+      outEl.querySelector("#surfaceDlBundleBtn")?.addEventListener("click", () => {
+        const blob = new Blob([jsonText], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `teleport-${b.handoffCode}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+    }
+    await refreshTeleportBundlesView();
+  } catch {
+    if (outEl) outEl.innerHTML = `<div class="meta">Failed to create teleport bundle.</div>`;
+  }
+}
+
+export async function resumeTeleportView(inputText: string): Promise<void> {
+  const statusEl = domEl("surfaceResumeStatus");
+  const raw = String(inputText || "").trim();
+  if (!raw) return;
+  const payload = raw.startsWith("{") ? { bundleJson: raw } : { code: raw };
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/resume"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok || !data.bundle) {
+      if (statusEl) statusEl.innerHTML = `<div class="tutor-intel-row"><span class="meta-tag tutor-ext-badge-err">ERROR</span> ${escapeHtml(data?.error || "Resume failed.")}</div>`;
+      return;
+    }
+    const b = data.bundle;
+    if (b.permissionMode) syncPermissionModeBadges(String(b.permissionMode));
+    if (b.sessionId && data.activeSessionExists) appState.codingActiveSessionId = String(b.sessionId);
+    if (statusEl) {
+      statusEl.innerHTML = `<div class="tutor-intel-row"><span class="meta-tag tutor-ext-badge-ok">RESUMED</span> <strong>${escapeHtml(b.handoffCode)}</strong> · branch <code>${escapeHtml(b.branch || "main")}</code> · mode <code>${escapeHtml(b.permissionMode || "manual")}</code> (${data.activeSessionExists ? "worktree attached" : "metadata restored"}).</div>`;
+    }
+  } catch {
+    if (statusEl) statusEl.innerHTML = `<div class="meta">Resume request failed.</div>`;
+  }
+}
+
+export async function refreshIdeConfigView(ide: "vscode" | "jetbrains"): Promise<void> {
+  appState.tutorIdeSelected = ide;
+  domEl("surfaceIdeVscodeBtn")?.classList.toggle("active", ide === "vscode");
+  domEl("surfaceIdeJetbrainsBtn")?.classList.toggle("active", ide === "jetbrains");
+  const titleEl = domEl("surfaceIdeTitle");
+  const outEl = domEl("surfaceIdeManifestOutput");
+  try {
+    const resp = await fetch(resolveSiteUrl(`api/coding/ide-config?ide=${encodeURIComponent(ide)}`), {
+      credentials: "same-origin",
+      headers: edgeAuthHeaders(),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data?.ok) {
+      if (outEl) outEl.innerHTML = `<div class="meta">${escapeHtml(data?.error || "Failed to load IDE config.")}</div>`;
+      return;
+    }
+    appState.tutorIdeConfig = data;
+    if (titleEl) titleEl.textContent = `${data.displayName || ide} Manifest`;
+    if (outEl) {
+      outEl.innerHTML = `<pre class="tutor-intel-code">${escapeHtml(data.manifestJson || "{}")}</pre>`;
+    }
+  } catch {
+    if (outEl) outEl.innerHTML = `<div class="meta">IDE config endpoint unavailable.</div>`;
+  }
 }
 
 export async function refreshLspConfig(): Promise<void> {
@@ -2716,6 +3060,14 @@ export function initTutorBindings(): void {
       if (inputBox) inputBox.value = "";
       return;
     }
+    if (slash?.cmd && isCodeOnlySlashCommand(slash.cmd) && !getPackFunctionScope(getActiveDomainPack()).showCodeSlashTools) {
+      if (inputBox) inputBox.value = "";
+      const dynSummary = domEl("tutorDynamicSummary");
+      if (dynSummary) {
+        dynSummary.textContent = `/${slash.cmd} is part of the Code pack — switch Domain Pack to Code to use it.`;
+      }
+      return;
+    }
     if (slash?.cmd === "code") {
       appState.tutorArtifactMode = "code";
       renderArtifactWorkspace();
@@ -2851,6 +3203,30 @@ export function initTutorBindings(): void {
     if (slash?.cmd === "team" || slash?.cmd === "permissions") {
       if (inputBox) inputBox.value = "";
       setExtPopoverOpen(true, "team");
+      return;
+    }
+    if (slash?.cmd === "sandbox" || slash?.cmd === "mode") {
+      if (inputBox) inputBox.value = "";
+      setSurfacePopoverOpen(true, "sandbox");
+      if (slash.arg) await updateSecurityPolicy({ mode: slash.arg });
+      return;
+    }
+    if (slash?.cmd === "teleport") {
+      if (inputBox) inputBox.value = "";
+      setSurfacePopoverOpen(true, "teleport");
+      await createTeleportBundleView(slash.arg || "cli");
+      return;
+    }
+    if (slash?.cmd === "resume") {
+      if (inputBox) inputBox.value = "";
+      setSurfacePopoverOpen(true, "teleport");
+      if (slash.arg) await resumeTeleportView(slash.arg);
+      return;
+    }
+    if (slash?.cmd === "cli" || slash?.cmd === "ide") {
+      if (inputBox) inputBox.value = "";
+      setSurfacePopoverOpen(true, "ide");
+      await refreshIdeConfigView(slash.arg.toLowerCase().includes("jet") ? "jetbrains" : "vscode");
       return;
     }
     if (inputBox) inputBox.value = "";
@@ -3450,6 +3826,88 @@ export function initTutorBindings(): void {
       }),
     }).catch(() => {});
     await refreshTeamStateView();
+  });
+
+  // Category 4: Execution Security, OS Sandbox, Teleport / Resume & CLI/IDE Bridge bindings
+  domEl("tutorSurfaceCloseBtn")?.addEventListener("click", () => setSurfacePopoverOpen(false));
+  domEl("tutorSlashSandboxBtn")?.addEventListener("click", () => {
+    setSurfacePopoverOpen(!(appState.tutorSurfaceOpen && appState.tutorSurfaceTab === "sandbox"), "sandbox");
+  });
+  domEl("tutorSlashTeleportBtn")?.addEventListener("click", () => {
+    setSurfacePopoverOpen(!(appState.tutorSurfaceOpen && appState.tutorSurfaceTab === "teleport"), "teleport");
+  });
+  document.querySelectorAll("button[data-surface-tab]").forEach((btn: any) => {
+    btn.addEventListener("click", () => {
+      const t = String(btn.dataset.surfaceTab || "sandbox") as "sandbox" | "teleport" | "ide";
+      setSurfaceTab(t);
+    });
+  });
+  domEl("surfacePolicyRefreshBtn")?.addEventListener("click", () => void refreshSecurityPolicyView());
+  document.querySelectorAll("button[data-perm-mode]").forEach((btn: any) => {
+    btn.addEventListener("click", () => {
+      void updateSecurityPolicy({ mode: String(btn.dataset.permMode || "manual") });
+    });
+  });
+  domEl("surfaceSandboxEnabledChk")?.addEventListener("change", (ev: any) => {
+    void updateSecurityPolicy({ sandboxEnabled: Boolean(ev.currentTarget?.checked) });
+  });
+  domEl("surfaceNetIsolatedChk")?.addEventListener("change", (ev: any) => {
+    void updateSecurityPolicy({ networkIsolated: Boolean(ev.currentTarget?.checked) });
+  });
+  domEl("surfacePreviewForm")?.addEventListener("submit", ev => {
+    ev.preventDefault();
+    const inp = domEl("surfacePreviewCmdInput") as HTMLInputElement | null;
+    if (inp?.value.trim()) void previewCommandPermission(inp.value.trim());
+  });
+  domEl("surfaceRuleAddForm")?.addEventListener("submit", ev => {
+    ev.preventDefault();
+    const bucketSel = domEl("surfaceRuleBucketSelect") as HTMLSelectElement | null;
+    const ruleInp = domEl("surfaceRuleInput") as HTMLInputElement | null;
+    const rule = String(ruleInp?.value || "").trim();
+    if (!rule) return;
+    const bucket = (bucketSel?.value || "allowRules") as "allowRules" | "askRules" | "denyRules";
+    const curPol = appState.tutorPermissionPolicy || {};
+    const nextList = Array.from(new Set([...(Array.isArray(curPol[bucket]) ? curPol[bucket] : []), rule]));
+    if (ruleInp) ruleInp.value = "";
+    void updateSecurityPolicy({ [bucket]: nextList });
+  });
+  domEl("surfaceTeleportRefreshBtn")?.addEventListener("click", () => void refreshTeleportBundlesView());
+  domEl("surfaceTeleportCreateBtn")?.addEventListener("click", () => {
+    const tgt = (domEl("surfaceTeleportTargetSelect") as HTMLSelectElement | null)?.value || "cli";
+    void createTeleportBundleView(tgt);
+  });
+  domEl("surfaceResumeForm")?.addEventListener("submit", ev => {
+    ev.preventDefault();
+    const inp = domEl("surfaceResumeInput") as HTMLInputElement | null;
+    if (inp?.value.trim()) void resumeTeleportView(inp.value.trim());
+  });
+  document.querySelectorAll("button[data-ide-pick]").forEach((btn: any) => {
+    btn.addEventListener("click", () => {
+      const ide = String(btn.dataset.idePick || "vscode") === "jetbrains" ? "jetbrains" : "vscode";
+      void refreshIdeConfigView(ide);
+    });
+  });
+  document.querySelectorAll("button[data-copy-cli]").forEach((btn: any) => {
+    btn.addEventListener("click", (ev: any) => {
+      void copyText(String(btn.dataset.copyCli || ""), ev.currentTarget);
+    });
+  });
+  domEl("surfaceIdeCopyBtn")?.addEventListener("click", (ev: any) => {
+    const json = String(appState.tutorIdeConfig?.manifestJson || "");
+    if (json) void copyText(json, ev.currentTarget);
+  });
+  domEl("surfaceIdeDownloadBtn")?.addEventListener("click", () => {
+    const cfg = appState.tutorIdeConfig;
+    if (!cfg?.manifestJson) return;
+    const blob = new Blob([cfg.manifestJson], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `aikb-${cfg.ide || "vscode"}-manifest.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
   domEl("tutorCopyPromptBtn")?.addEventListener("click", () => {

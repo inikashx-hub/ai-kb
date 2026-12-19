@@ -558,6 +558,18 @@ export const appState: WebAppState = {
   tutorHooksState: null,
   tutorSkillsState: null,
   tutorTeamState: null,
+  tutorSurfaceOpen: false,
+  tutorSurfaceTab: "sandbox",
+  tutorPermissionPolicy: null,
+  tutorSandboxCaps: null,
+  tutorTeleportBundles: [],
+  tutorIdeSelected: "vscode",
+  tutorIdeConfig: null,
+  codingPendingExec: null,
+  codeSlotConnectors: [],
+  codePackBrief: null,
+  codeConnectorsLoaded: false,
+  codeConnectorsError: "",
 };
 
 export const tutorThreadAbortMap = new Map<string, AbortController>();

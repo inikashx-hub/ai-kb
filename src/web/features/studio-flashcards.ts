@@ -4,12 +4,14 @@ import {
   SM2_STORE_KEY,
   appState,
   flashcardDeck,
+  getActiveDomainPack,
   loadSm2Progress,
   safeDel,
   safeGet,
   safeSet,
   todayIso,
 } from "../core/state.js";
+import { getPackFunctionScope } from "../../lib/coding-session-core.mjs";
 import { copyText, domEl, pluralize } from "../core/helpers.js";
 import {
   computeDeckStats,
@@ -68,6 +70,11 @@ export function renderSubInfo(): void {
   if (!el) return;
   const topics = Array.isArray(DATA.topics) ? DATA.topics.length : 0;
   const packs = Array.isArray(DATA.packs) ? DATA.packs.length : 0;
+  const scope = getPackFunctionScope(getActiveDomainPack());
+  if (!scope.showCardsDueStat) {
+    el.textContent = `${pluralize(topics, "topic")} · ${pluralize(packs, "doc")}`;
+    return;
+  }
   const stats = computeDeckStats(getCombinedFlashcardDeck(), loadSm2Progress(), todayIso());
   el.textContent = `${pluralize(topics, "topic")} · ${pluralize(packs, "pack")} · ${pluralize(stats.due, "card due", "cards due")}`;
 }

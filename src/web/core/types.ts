@@ -370,6 +370,18 @@ export interface WebAppState {
   tutorHooksState: any;
   tutorSkillsState: any;
   tutorTeamState: any;
+  tutorSurfaceOpen: boolean;
+  tutorSurfaceTab: string;
+  tutorPermissionPolicy: any;
+  tutorSandboxCaps: any;
+  tutorTeleportBundles: any[];
+  tutorIdeSelected: string;
+  tutorIdeConfig: any;
+  codingPendingExec: any;
+  codeSlotConnectors: any[];
+  codePackBrief: any;
+  codeConnectorsLoaded: boolean;
+  codeConnectorsError: string;
   [key: string]: any;
 }
 

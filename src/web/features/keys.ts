@@ -11,10 +11,12 @@ import {
   browserOverloadedFallbacks,
   browserPairCooldowns,
   browserUnavailableModels,
+  getActiveDomainPack,
   safeDel,
   safeGet,
   safeSet,
 } from "../core/state.js";
+import { getDomainPackChromeCopy } from "../../lib/coding-session-core.mjs";
 import { domEl, resolveSiteUrl } from "../core/helpers.js";
 import { backNavState, switchMode } from "./navigation.js";
 import { edgeAuthHeaders } from "./tutor-storage.js";
@@ -186,11 +188,12 @@ export async function checkServerProjectHealth(): Promise<any> {
         checked: true,
       };
       if (statusEl) {
+        const copy = getDomainPackChromeCopy(getActiveDomainPack());
         const modeParts: string[] = [];
         modeParts.push(
           data.serverAiAvailable
             ? `Server AI ready (${data.keyCount || 1} ${(data.keyCount || 1) === 1 ? "key" : "keys"})`
-            : "Local study mode · Ready"
+            : copy.statusReadyLabel
         );
         if (data.postgresEnabled) modeParts.push("Postgres synced");
         statusEl.textContent = modeParts.join(" · ");
@@ -204,10 +207,11 @@ export async function checkServerProjectHealth(): Promise<any> {
     serverAiAvailable: false,
   };
   if (statusEl) {
+    const copy = getDomainPackChromeCopy(getActiveDomainPack());
     const bCount = loadBrowserKeyPool().length;
     statusEl.textContent = bCount
-      ? `Local study mode · ${bCount} key${bCount === 1 ? "" : "s"} saved`
-      : "Local study mode · Offline-ready";
+      ? `${copy.statusKeysPrefix} · ${bCount} key${bCount === 1 ? "" : "s"} saved`
+      : copy.statusOfflineLabel;
   }
   return appState.serverProjectHealth;
 }

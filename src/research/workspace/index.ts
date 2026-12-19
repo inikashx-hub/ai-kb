@@ -11,3 +11,5 @@ export * from './coding-session.js';
 export * from './deploy.js';
 export * from './shadow-api.js';
 export * from './checkpoint-elision.js';
+export * from './execution-security.js';
+export * from './code-pack-connectors.js';

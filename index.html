@@ -417,6 +417,134 @@
         </div>
       </div>
 
+      <div id="tutorSurfacePopover" class="tutor-routing-popover tutor-intel-popover hidden" role="region" aria-label="Execution permissions, OS sandbox, cross-surface teleport, local CLI, and IDE bridge">
+        <div class="tutor-routing-head">
+          <div>
+            <strong>Security, Sandbox &amp; Surfaces</strong>
+            <div class="meta">Permission Modes · Pattern Rules · OS Sandbox · /teleport &amp; /resume · CLI &amp; IDE Bridge</div>
+          </div>
+          <button type="button" class="batch-btn" id="tutorSurfaceCloseBtn">Done</button>
+        </div>
+
+        <div class="segmented tutor-intel-tabs" role="tablist" aria-label="Execution security and surfaces panels">
+          <button type="button" class="seg-btn active" id="surfaceTabSandbox" role="tab" aria-selected="true" data-surface-tab="sandbox">Permissions &amp; Sandbox</button>
+          <button type="button" class="seg-btn" id="surfaceTabTeleport" role="tab" aria-selected="false" data-surface-tab="teleport">Teleport &amp; Resume</button>
+          <button type="button" class="seg-btn" id="surfaceTabIde" role="tab" aria-selected="false" data-surface-tab="ide">CLI &amp; IDE Bridge</button>
+        </div>
+
+        <div class="tutor-intel-panel" id="surfacePanelSandbox">
+          <div class="tutor-intel-meta-row">
+            <span class="meta tabular" id="surfaceSandboxStatusMeta">Probing OS sandbox backend...</span>
+            <button type="button" class="batch-btn" id="surfacePolicyRefreshBtn">Refresh</button>
+          </div>
+          <div class="tutor-ext-section-head">
+            <strong>Session Permission Mode</strong>
+            <span class="meta-tag accent" id="surfaceActiveModeBadge">Manual</span>
+          </div>
+          <div class="segmented" role="group" aria-label="Session permission mode">
+            <button type="button" class="seg-btn active" id="surfaceModeManualBtn" data-perm-mode="manual">Manual</button>
+            <button type="button" class="seg-btn" id="surfaceModeAcceptBtn" data-perm-mode="accept_edits">Accept Edits</button>
+            <button type="button" class="seg-btn" id="surfaceModeAutoBtn" data-perm-mode="auto_bypass">Auto / Bypass</button>
+          </div>
+          <div class="tutor-surface-toggles">
+            <label class="tutor-surface-check"><input type="checkbox" id="surfaceSandboxEnabledChk" checked /> OS Sandbox Wrapping</label>
+            <label class="tutor-surface-check"><input type="checkbox" id="surfaceNetIsolatedChk" checked /> Isolate Network</label>
+          </div>
+
+          <div class="tutor-ext-section-head">
+            <strong>Fine-Grained Pattern Rule Tester</strong>
+          </div>
+          <form class="tutor-intel-form-row" id="surfacePreviewForm">
+            <input type="text" id="surfacePreviewCmdInput" placeholder="Test command (e.g. npm test --watch or rm -rf /)" aria-label="Command to evaluate against permission rules" />
+            <button type="submit" class="batch-btn">Evaluate</button>
+          </form>
+          <div class="tutor-intel-output" id="surfacePreviewOutput"></div>
+
+          <div class="tutor-ext-section-head">
+            <strong>Add Permission Rule</strong>
+          </div>
+          <form class="tutor-intel-form-row" id="surfaceRuleAddForm">
+            <select id="surfaceRuleBucketSelect" class="tutor-ext-form-select" aria-label="Permission rule bucket">
+              <option value="allowRules">Allow</option>
+              <option value="askRules">Ask</option>
+              <option value="denyRules">Deny</option>
+            </select>
+            <input type="text" id="surfaceRuleInput" placeholder="e.g. Bash(npm test:*) or Edit(src/**)" aria-label="Permission pattern rule" />
+            <button type="submit" class="primary-btn">Add Rule</button>
+          </form>
+          <div class="tutor-intel-output" id="surfaceRulesList"></div>
+        </div>
+
+        <div class="tutor-intel-panel hidden" id="surfacePanelTeleport">
+          <div class="tutor-intel-meta-row">
+            <span class="meta tabular" id="surfaceTeleportMeta">Bundle chat, worktree branch &amp; permission mode across surfaces.</span>
+            <button type="button" class="batch-btn" id="surfaceTeleportRefreshBtn">Refresh</button>
+          </div>
+          <div class="tutor-intel-form-row">
+            <select id="surfaceTeleportTargetSelect" class="tutor-ext-form-select" aria-label="Target surface for teleport">
+              <option value="cli">Local CLI</option>
+              <option value="vscode">VS Code</option>
+              <option value="jetbrains">JetBrains</option>
+              <option value="desktop">Desktop</option>
+              <option value="web">Web</option>
+            </select>
+            <button type="button" class="primary-btn" id="surfaceTeleportCreateBtn">Create Handoff Bundle</button>
+          </div>
+          <div class="tutor-intel-output" id="surfaceTeleportLatest"></div>
+
+          <div class="tutor-ext-section-head">
+            <strong>Resume by Code or Bundle JSON (/resume)</strong>
+          </div>
+          <form class="tutor-intel-form-row" id="surfaceResumeForm">
+            <input type="text" id="surfaceResumeInput" placeholder="Paste handoff code (AIKB-XXXXXX) or bundle JSON..." aria-label="Teleport handoff code or JSON" />
+            <button type="submit" class="batch-btn">Resume</button>
+          </form>
+          <div class="tutor-intel-output" id="surfaceResumeStatus"></div>
+          <div class="tutor-ext-section-head">
+            <strong>Saved Handoff Bundles</strong>
+          </div>
+          <div class="tutor-intel-output" id="surfaceTeleportList"></div>
+        </div>
+
+        <div class="tutor-intel-panel hidden" id="surfacePanelIde">
+          <div class="tutor-intel-meta-row">
+            <span class="meta">Local Terminal CLI (<code>bin/aikb-cli.mjs</code>) &amp; IDE inline diff / diagnostics bridges.</span>
+            <div class="segmented" role="group" aria-label="IDE integration target">
+              <button type="button" class="seg-btn active" id="surfaceIdeVscodeBtn" data-ide-pick="vscode">VS Code</button>
+              <button type="button" class="seg-btn" id="surfaceIdeJetbrainsBtn" data-ide-pick="jetbrains">JetBrains</button>
+            </div>
+          </div>
+          <div class="tutor-ext-section-head">
+            <strong>Local CLI Quick Commands</strong>
+          </div>
+          <div class="tutor-intel-output" id="surfaceCliCommands">
+            <div class="tutor-intel-row">
+              <div class="tutor-intel-row-head">
+                <strong class="tutor-intel-row-path">Sandbox &amp; Policy Status</strong>
+                <button type="button" class="batch-btn" data-copy-cli="node bin/aikb-cli.mjs status">Copy</button>
+              </div>
+              <pre class="tutor-intel-code">node bin/aikb-cli.mjs status</pre>
+            </div>
+            <div class="tutor-intel-row">
+              <div class="tutor-intel-row-head">
+                <strong class="tutor-intel-row-path">List Worktrees &amp; Resume Handoff</strong>
+                <button type="button" class="batch-btn" data-copy-cli="node bin/aikb-cli.mjs sessions">Copy</button>
+              </div>
+              <pre class="tutor-intel-code">node bin/aikb-cli.mjs sessions
+node bin/aikb-cli.mjs resume AIKB-XXXXXX</pre>
+            </div>
+          </div>
+          <div class="tutor-ext-section-head">
+            <strong id="surfaceIdeTitle">Visual Studio Code Manifest</strong>
+            <div class="btns">
+              <button type="button" class="batch-btn" id="surfaceIdeCopyBtn">Copy Manifest</button>
+              <button type="button" class="batch-btn" id="surfaceIdeDownloadBtn">Download JSON</button>
+            </div>
+          </div>
+          <div class="tutor-intel-output" id="surfaceIdeManifestOutput"></div>
+        </div>
+      </div>
+
       <div id="tutorRoutingPopover" class="tutor-routing-popover hidden" role="region" aria-label="Per-role model and reasoning depth routing">
         <div class="tutor-routing-head">
           <div>
@@ -1078,6 +1206,8 @@
               <button type="button" class="batch-btn" id="tutorSlashHooksBtn" aria-expanded="false" aria-controls="tutorExtPopover" title="Inspect &amp; run lifecycle hooks (.hooks.json)">/hooks</button>
               <button type="button" class="batch-btn" id="tutorSlashSkillsBtn" aria-expanded="false" aria-controls="tutorExtPopover" title="Browse SKILL.md bundles, /skill-doctor &amp; plugin eval">/skills</button>
               <button type="button" class="batch-btn" id="tutorSlashTeamBtn" aria-expanded="false" aria-controls="tutorExtPopover" title="Open peer-to-peer Agent Teams task board, mailbox &amp; permissions">/team</button>
+              <button type="button" class="batch-btn" id="tutorSlashSandboxBtn" aria-expanded="false" aria-controls="tutorSurfacePopover" title="Configure permission modes, pattern rules &amp; OS sandbox (/sandbox)">/sandbox</button>
+              <button type="button" class="batch-btn" id="tutorSlashTeleportBtn" aria-expanded="false" aria-controls="tutorSurfacePopover" title="Teleport or resume session across CLI, IDE &amp; Web (/teleport)">/teleport</button>
               <button type="button" class="batch-btn" id="tutorVoiceBtn" aria-pressed="false" title="Start hands-free live voice conversation with this thread tutor">Voice</button>
               <button type="button" class="batch-btn" id="tutorCopyPromptBtn" title="Copy Instructions + Memory + Retrieved Sources + Question">Copy Grounded Prompt</button>
             </div>
@@ -1241,13 +1371,15 @@
                 <button type="button" class="batch-btn" data-coding-cmd="git status --short">git status</button>
                 <button type="button" class="batch-btn" data-coding-cmd="npm test">npm test</button>
                 <button type="button" class="batch-btn" data-coding-cmd="npx tsc --noEmit">tsc --noEmit</button>
+                <span class="meta-tag accent" id="codingTermModeBadge" title="Active session permission mode">Manual</span>
                 <button type="button" class="batch-btn" id="codingTermClearBtn" style="margin-left:auto;">Clear</button>
               </div>
+              <div class="coding-notice hidden" id="codingExecApprovalBar" role="region" aria-label="Command approval prompt"></div>
               <form class="coding-term-form" id="codingTermForm">
                 <input type="text" id="codingCmdInput" placeholder="Command in worktree (e.g. git status, npm test, tsx script.ts)" aria-label="Coding worktree command" />
                 <button type="submit" class="primary-btn" id="codingRunCmdBtn">Run</button>
               </form>
-              <pre class="coding-term-output tabular" id="codingTermOutput">Select or create a worktree session, then run allowlisted commands cleanly with shell: false.</pre>
+              <pre class="coding-term-output tabular" id="codingTermOutput">Select or create a worktree session, then run sandboxed commands governed by session permission rules.</pre>
             </div>
 
             <form class="coding-pr-modal hidden" id="codingPrModal" aria-label="Pull Request Review and Approval">

@@ -974,7 +974,13 @@ export function parseSlashCommand(inputText?: string): { cmd: string; arg: strin
     cmd === 'skill-doctor' ||
     cmd === 'plugin' ||
     cmd === 'team' ||
-    cmd === 'permissions'
+    cmd === 'permissions' ||
+    cmd === 'sandbox' ||
+    cmd === 'mode' ||
+    cmd === 'teleport' ||
+    cmd === 'resume' ||
+    cmd === 'cli' ||
+    cmd === 'ide'
   ) {
     return { cmd, arg };
   }
@@ -986,6 +992,9 @@ export function parseSlashCommand(inputText?: string): { cmd: string; arg: strin
   }
   if (cmd === 'plugins') {
     return { cmd: 'plugin', arg };
+  }
+  if (cmd === 'handoff') {
+    return { cmd: 'teleport', arg };
   }
   if (cmd === 'hook') {
     return { cmd: 'hooks', arg };

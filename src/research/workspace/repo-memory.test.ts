@@ -185,6 +185,12 @@ test('computeContextBreakdown calculates category tokens, thresholds, and top he
     messages: [{ role: 'user', text: 'x'.repeat(15_000) }],
   });
   assert.equal(dangerReport.status, 'danger');
+
+  const highCap = computeContextBreakdown({
+    maxTokens: 400_000,
+    systemPrompt: 'hello',
+  });
+  assert.equal(highCap.usedTokens + highCap.freeTokens, 400_000);
 });
 
 test('focused compaction prompt and deterministic summary preserve focus and file paths', () => {

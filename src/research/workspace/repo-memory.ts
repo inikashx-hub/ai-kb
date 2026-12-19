@@ -396,7 +396,7 @@ export function computeContextBreakdown(opts: {
   toolDeclarations?: any[];
   attachmentsText?: string;
 } = {}): ContextBreakdownReport {
-  const maxTokens = Math.max(4096, Math.min(240_000, Number(opts.maxTokens) || 48_000));
+  const maxTokens = Math.max(4096, Math.min(400_000, Number(opts.maxTokens) || 48_000));
   const systemText = [opts.systemPrompt || '', opts.instructions || ''].filter(Boolean).join('\n');
   const repoRulesText = String(opts.repoRulesText || '');
   const memText = [opts.projectMemory || '', opts.knowledgeGraphContext || ''].filter(Boolean).join('\n');

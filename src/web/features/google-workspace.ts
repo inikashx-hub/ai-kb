@@ -9,6 +9,13 @@ import { domEl, resolveSiteUrl, setBannerNotice } from "../core/helpers.js";
 import { escapeHtml } from "../../lib/studio-core.mjs";
 import { resolveWorkspaceSlots } from "../../lib/workspace-core.mjs";
 import {
+  DEFAULT_CODE_SLOT_BINDINGS,
+  PROVIDER_LABELS,
+  SLOT_CONNECTOR_PROVIDERS,
+  getDomainPackChromeCopy,
+  isCodeDomainPack,
+} from "../../lib/coding-session-core.mjs";
+import {
   edgeAuthHeaders,
   edgeRelayAwareFetch,
   getUnifiedEdgeEndpoints,
@@ -243,17 +250,230 @@ export async function refreshWorkspaceOauthStatus(): Promise<void> {
   } catch {}
 }
 
+export async function refreshCodeSlotConnectors(opts: { quiet?: boolean } = {}): Promise<any[]> {
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/connectors"), {
+      headers: edgeAuthHeaders(),
+      credentials: "same-origin",
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && Array.isArray(data?.connectors)) {
+      appState.codeSlotConnectors = data.connectors;
+      appState.codeConnectorsLoaded = true;
+      appState.codeConnectorsError = "";
+      renderWorkspaceAccountsPanel();
+      return data.connectors;
+    }
+    appState.codeConnectorsError = data?.error || "Unable to load Repo/CI connectors.";
+  } catch (err: any) {
+    appState.codeConnectorsError = err?.message || "Unable to reach Repo/CI connectors API.";
+  }
+  appState.codeConnectorsLoaded = true;
+  if (!opts.quiet) setWsNotice(appState.codeConnectorsError, "err");
+  return appState.codeSlotConnectors || [];
+}
+
+export async function refreshCodePackBrief(): Promise<any> {
+  try {
+    const resp = await fetch(resolveSiteUrl("api/coding/brief"), {
+      headers: edgeAuthHeaders(),
+      credentials: "same-origin",
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data?.brief) {
+      appState.codePackBrief = data.brief;
+      if (Array.isArray(data.connectors)) {
+        appState.codeSlotConnectors = data.connectors;
+        appState.codeConnectorsLoaded = true;
+      }
+      renderMorningBriefCard("home");
+      return data.brief;
+    }
+  } catch {}
+  return appState.codePackBrief;
+}
+
 export function renderWorkspaceAccountsPanel(): void {
   const heading = domEl("wsAccountsHeading");
   const sumEl = domEl("wsAccountsSummaryLine");
+  const descEl = domEl("wsAccountsDescLine");
   const listEl = domEl("wsAccountsList");
   if (!listEl) return;
   const pack = getActiveDomainPack();
   const slots = resolveWorkspaceSlots(pack?.workspaceSlots || null);
+
+  if (isCodeDomainPack(pack)) {
+    const connectors: any[] = Array.isArray(appState.codeSlotConnectors) ? appState.codeSlotConnectors : [];
+    const bySlot = new Map<string, any>(connectors.map(c => [String(c.slotId || "").toLowerCase(), c]));
+    const connectedCount = slots.filter((s: any) => Boolean(bySlot.get(s.id)?.connected)).length;
+    if (heading) heading.textContent = `Repo & CI Slot Connectors (${slots.length} Slots · ${pack?.shortLabel || pack?.name || "Code"})`;
+    if (sumEl) sumEl.textContent = `${connectedCount} / ${slots.length} linked · Native GitHub, GitLab, Linear & CI (tokens masked server-side)`;
+    if (descEl) {
+      descEl.textContent = "Bind each Code slot (architecture, code, ops) directly to a GitHub/GitLab repository, Linear team, CI workflow, or optional Google Workspace fallback. Access tokens are stored server-side only and never returned in responses.";
+    }
+    if (!appState.codeConnectorsLoaded) {
+      void refreshCodeSlotConnectors({ quiet: true });
+    }
+    listEl.innerHTML = slots
+      .map((s: any) => {
+        const defaults = DEFAULT_CODE_SLOT_BINDINGS[s.id] || { provider: "github", label: s.label, targetBranch: "main" };
+        const rec = bySlot.get(s.id) || {
+          slotId: s.id,
+          provider: defaults.provider,
+          repoSlug: "",
+          targetBranch: defaults.targetBranch,
+          ciWorkflow: "",
+          projectKey: "",
+          hasToken: false,
+          maskedToken: "",
+          connected: false,
+        };
+        const provider = String(rec.provider || defaults.provider);
+        const optionsHtml = SLOT_CONNECTOR_PROVIDERS.map(
+          (p: string) => `<option value="${escapeHtml(p)}"${p === provider ? " selected" : ""}>${escapeHtml(PROVIDER_LABELS[p as keyof typeof PROVIDER_LABELS] || p)}</option>`
+        ).join("");
+        const statusBadge = rec.connected
+          ? `<span class="meta-tag ok">Linked · ${escapeHtml(PROVIDER_LABELS[provider as keyof typeof PROVIDER_LABELS] || provider)}</span>`
+          : `<span class="meta-tag">Unlinked</span>`;
+        const tokenPlaceholder = rec.hasToken
+          ? `Saved (${rec.maskedToken || "masked"}) — leave blank to keep`
+          : "Optional token (stored server-side only)";
+        return `
+          <div class="code-slot-card" data-code-slot-card="${escapeHtml(s.id)}">
+            <div class="code-slot-card-head">
+              <div class="ws-account-title">
+                <strong>${escapeHtml(s.label || s.id)}</strong>
+                <span class="meta-tag">${escapeHtml(s.id)}</span>
+                ${statusBadge}
+              </div>
+              <span class="meta">${escapeHtml(s.description || "")}</span>
+            </div>
+            <div class="code-slot-grid">
+              <label>Provider
+                <select data-slot-field="provider">${optionsHtml}</select>
+              </label>
+              <label>Repo (owner/repo)
+                <input type="text" data-slot-field="repoSlug" value="${escapeHtml(rec.repoSlug || "")}" placeholder="acme/service-api" autocomplete="off" />
+              </label>
+              <label>Target Branch
+                <input type="text" data-slot-field="targetBranch" value="${escapeHtml(rec.targetBranch || "main")}" placeholder="main" autocomplete="off" />
+              </label>
+              <label>Linear Key / CI Workflow
+                <input type="text" data-slot-field="${provider === "linear" ? "projectKey" : "ciWorkflow"}" value="${escapeHtml(provider === "linear" ? rec.projectKey || "" : rec.ciWorkflow || "")}" placeholder="${provider === "linear" ? "ENG" : "ci.yml"}" autocomplete="off" />
+              </label>
+            </div>
+            <div class="code-slot-grid">
+              <label>API Token (masked, never shown)
+                <input type="password" data-slot-field="token" value="" placeholder="${escapeHtml(tokenPlaceholder)}" autocomplete="new-password" />
+              </label>
+              <label>API Base URL (optional, https://)
+                <input type="url" data-slot-field="apiBaseUrl" value="${escapeHtml(rec.apiBaseUrl || "")}" placeholder="https://api.github.com" autocomplete="off" />
+              </label>
+            </div>
+            <div class="code-slot-actions">
+              <div class="meta">${rec.hasToken ? `Token stored: <code>${escapeHtml(rec.maskedToken || "••••••")}</code>` : "No token saved yet."}</div>
+              <div class="btns">
+                <button type="button" class="batch-btn" data-code-slot-save="${escapeHtml(s.id)}">Save Slot</button>
+                ${rec.connected || rec.hasToken ? `<button type="button" class="rec-btn" data-code-slot-clear="${escapeHtml(s.id)}">Unlink</button>` : ""}
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    listEl.querySelectorAll("select[data-slot-field='provider']").forEach((sel: any) => {
+      sel.addEventListener("change", () => {
+        const card = sel.closest("[data-code-slot-card]") as HTMLElement | null;
+        if (!card) return;
+        const p = String(sel.value || "github");
+        const secondaryInp = card.querySelector("[data-slot-field='ciWorkflow'], [data-slot-field='projectKey']") as HTMLInputElement | null;
+        if (secondaryInp) {
+          secondaryInp.setAttribute("data-slot-field", p === "linear" ? "projectKey" : "ciWorkflow");
+          secondaryInp.placeholder = p === "linear" ? "ENG" : "ci.yml";
+        }
+        const urlInp = card.querySelector("[data-slot-field='apiBaseUrl']") as HTMLInputElement | null;
+        if (urlInp && !urlInp.value.trim()) {
+          urlInp.placeholder =
+            p === "gitlab"
+              ? "https://gitlab.com/api/v4"
+              : p === "linear"
+                ? "https://api.linear.app/graphql"
+                : "https://api.github.com";
+        }
+      });
+    });
+
+    listEl.querySelectorAll("button[data-code-slot-save]").forEach((btn: any) => {
+      btn.addEventListener("click", async () => {
+        const slotId = String(btn.dataset.codeSlotSave || "");
+        const card = listEl.querySelector(`[data-code-slot-card="${slotId}"]`) as HTMLElement | null;
+        if (!slotId || !card) return;
+        const val = (f: string) => String((card.querySelector(`[data-slot-field="${f}"]`) as HTMLInputElement | HTMLSelectElement | null)?.value || "").trim();
+        const provider = val("provider");
+        const payload: Record<string, any> = {
+          provider,
+          repoSlug: val("repoSlug"),
+          targetBranch: val("targetBranch") || "main",
+          apiBaseUrl: val("apiBaseUrl"),
+          ...(provider === "linear" ? { projectKey: val("projectKey") } : { ciWorkflow: val("ciWorkflow") }),
+        };
+        const tok = val("token");
+        if (tok) payload.token = tok;
+        try {
+          const resp = await fetch(resolveSiteUrl(`api/coding/connectors/${encodeURIComponent(slotId)}`), {
+            method: "PUT",
+            headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+            credentials: "same-origin",
+            body: JSON.stringify(payload),
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) {
+            setWsNotice(data?.error || `Failed to save ${slotId} slot.`, "err");
+            return;
+          }
+          appState.codeSlotConnectors = Array.isArray(data?.connectors) ? data.connectors : appState.codeSlotConnectors;
+          renderWorkspaceAccountsPanel();
+          void refreshCodePackBrief();
+          setWsNotice(`Saved ${slotId} slot (${PROVIDER_LABELS[provider as keyof typeof PROVIDER_LABELS] || provider}).`, "ok");
+        } catch (err: any) {
+          setWsNotice(err?.message || "Failed to save connector.", "err");
+        }
+      });
+    });
+
+    listEl.querySelectorAll("button[data-code-slot-clear]").forEach((btn: any) => {
+      btn.addEventListener("click", async () => {
+        const slotId = String(btn.dataset.codeSlotClear || "");
+        if (!slotId) return;
+        try {
+          const resp = await fetch(resolveSiteUrl(`api/coding/connectors/${encodeURIComponent(slotId)}`), {
+            method: "DELETE",
+            headers: edgeAuthHeaders(),
+            credentials: "same-origin",
+          });
+          const data = await resp.json().catch(() => ({}));
+          if (resp.ok) {
+            appState.codeSlotConnectors = Array.isArray(data?.connectors) ? data.connectors : [];
+            renderWorkspaceAccountsPanel();
+            void refreshCodePackBrief();
+            setWsNotice(`Unlinked ${slotId} slot.`, "ok");
+          }
+        } catch (err: any) {
+          setWsNotice(err?.message || "Failed to unlink connector.", "err");
+        }
+      });
+    });
+    return;
+  }
+
   const vaultMap = appState.workspaceVaultStatusByPack?.[pack?.id || ""] || {};
   const connectedCount = slots.filter((s: any) => Boolean(vaultMap[s.id]?.connected || vaultMap[s.id]?.email)).length;
 
   if (heading) heading.textContent = `Google Workspace Accounts (${slots.length} Slots · ${pack?.shortLabel || pack?.name || "Active"})`;
+  if (descEl) {
+    descEl.textContent = "Link separate Google accounts per domain slot. Uses persistent Offline OAuth auto-refresh when configured (or Firebase popup fallback) inside your encrypted Cloud Vault.";
+  }
   if (sumEl) {
     const oauthMode = appState.edgeWorkspaceOauthStatus?.googleOfflineConfigured
       ? "Offline OAuth auto-refresh configured"
@@ -361,6 +581,10 @@ export async function refreshWorkspaceMorningBrief(opts: { syncDigest?: boolean;
       payload: null,
     };
   }
+  const activePack = getActiveDomainPack();
+  if (isCodeDomainPack(activePack)) {
+    await refreshCodePackBrief();
+  }
   renderMorningBriefCard("home");
   return appState.workspaceMorningBriefState;
 }
@@ -382,6 +606,41 @@ export function renderMorningBriefCard(surface = "home"): void {
     toggleBtn.setAttribute("aria-expanded", String(expanded));
   }
 
+  const pack = getActiveDomainPack();
+  const chromeCopy = getDomainPackChromeCopy(pack);
+
+  if (chromeCopy.isCodePack) {
+    const cb = appState.codePackBrief;
+    if (headlineEl) {
+      if (st.loading && !cb) {
+        headlineEl.textContent = "Checking repo worktrees, diagnostics & CI slot bindings...";
+      } else if (cb?.headline) {
+        headlineEl.textContent = cb.headline;
+      } else {
+        headlineEl.textContent = chromeCopy.briefIdleHeadline;
+      }
+    }
+    if (subEl) {
+      subEl.textContent = st.error
+        ? st.error
+        : cb?.subtitle || chromeCopy.briefIdleSubtitle;
+    }
+    if (bodyEl) {
+      const rows = Array.isArray(cb?.rows) ? cb.rows : [];
+      if (!rows.length) {
+        bodyEl.innerHTML = `<div class="meta">Active Domain Pack: <strong>${escapeHtml(pack?.name || "Code")}</strong>. No remote GitHub, GitLab, Linear, or CI slots linked yet. Open <strong>Repo &amp; CI Connectors</strong> to link <code>architecture</code>, <code>code</code>, and <code>ops</code>.</div>`;
+      } else {
+        bodyEl.innerHTML = rows
+          .map(
+            (r: any) =>
+              `<div class="ws-account-row"><span class="meta-tag ${escapeHtml(r.tone || "accent")}">${escapeHtml(r.tag || "Repo")}</span><span>${escapeHtml(r.text || "")}</span></div>`
+          )
+          .join("");
+      }
+    }
+    return;
+  }
+
   const events = Array.isArray(brief?.events) ? brief.events : [];
   const tasks = Array.isArray(brief?.tasks) ? brief.tasks : [];
   const emails = Array.isArray(brief?.emails) ? brief.emails : [];
@@ -394,23 +653,22 @@ export function renderMorningBriefCard(surface = "home"): void {
       headlineEl.textContent =
         connectedCount > 0
           ? `${events.length} events · ${tasks.length} tasks · ${emails.length} priority alerts`
-          : "Local Study Radar ready · Connect Google Workspace in Sign In for live Calendar/Gmail sync";
+          : chromeCopy.briefLocalHeadline;
     } else {
-      headlineEl.textContent = "Study Brief ready · Connect Google Workspace in Sign In for live triage";
+      headlineEl.textContent = chromeCopy.briefIdleHeadline;
     }
   }
 
   if (subEl) {
     subEl.textContent = st.error
       ? st.error
-      : brief?.summary || "Connect Google Workspace accounts in Sign In for live Calendar, Gmail & Tasks triage.";
+      : brief?.summary || chromeCopy.briefIdleSubtitle;
   }
 
   if (bodyEl) {
     if (st.loading) {
       bodyEl.innerHTML = `<div class="meta">Loading brief items...</div>`;
     } else if (!events.length && !tasks.length && !emails.length) {
-      const pack = getActiveDomainPack();
       bodyEl.innerHTML = `<div class="meta">Active Domain Pack: <strong>${escapeHtml(pack?.name || "SBI PO 2027")}</strong>. No upcoming remote Workspace items synced yet.</div>`;
     } else {
       const itemsHtml = [
@@ -451,7 +709,7 @@ export function bindMorningBriefPanelEvents(_surface = "home"): void {
     practiceBtn.addEventListener("click", () => {
       const box = domEl("tutorInputBox") as HTMLTextAreaElement | null;
       if (box) {
-        box.value = "Create a high-yield daily practice drill targeting today's weakest topics.";
+        box.value = getDomainPackChromeCopy(getActiveDomainPack()).briefPrimaryPrompt;
         box.focus();
       }
     });

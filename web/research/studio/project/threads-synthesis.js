@@ -882,8 +882,41 @@ export function parseSlashCommand(inputText) {
         cmd === 'rewind' ||
         cmd === 'clear' ||
         cmd === 'undo' ||
-        cmd === 'rules') {
+        cmd === 'rules' ||
+        cmd === 'lsp' ||
+        cmd === 'goal' ||
+        cmd === 'loop' ||
+        cmd === 'code-review' ||
+        cmd === 'security-review' ||
+        cmd === 'ship' ||
+        cmd === 'hooks' ||
+        cmd === 'skills' ||
+        cmd === 'skill-doctor' ||
+        cmd === 'plugin' ||
+        cmd === 'team' ||
+        cmd === 'permissions' ||
+        cmd === 'sandbox' ||
+        cmd === 'mode' ||
+        cmd === 'teleport' ||
+        cmd === 'resume' ||
+        cmd === 'cli' ||
+        cmd === 'ide') {
         return { cmd, arg };
+    }
+    if (cmd === 'review' || cmd === 'stack') {
+        return { cmd: 'code-review', arg: cmd === 'stack' && !arg.includes('--stack') ? `--stack ${arg}`.trim() : arg };
+    }
+    if (cmd === 'security' || cmd === 'sec') {
+        return { cmd: 'security-review', arg };
+    }
+    if (cmd === 'plugins') {
+        return { cmd: 'plugin', arg };
+    }
+    if (cmd === 'handoff') {
+        return { cmd: 'teleport', arg };
+    }
+    if (cmd === 'hook') {
+        return { cmd: 'hooks', arg };
     }
     if (cmd === 'synthesize' || cmd === 'synth') {
         return { cmd: 'synthesize', arg };

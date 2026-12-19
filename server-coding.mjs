@@ -44,6 +44,22 @@ import {
   runStaticSecurityAudit,
   splitCodingShellCommand,
   summarizeTeamState,
+  DEFAULT_PERMISSION_POLICY,
+  SANDBOX_DENIED_CREDENTIAL_SUBPATHS,
+  buildIdeIntegrationConfig,
+  buildSandboxedSpawnSpec,
+  buildTeleportSessionBundle,
+  detectHardBlockedCommand,
+  evaluateExecutionPermission,
+  normalizePermissionMode,
+  normalizePermissionPolicy,
+  normalizePortableSurface,
+  sanitizeSandboxEnv,
+  validateTeleportSessionBundle,
+  CODE_PACK_SLOT_IDS,
+  buildCodePackBriefSummary,
+  serializePublicConnectorBinding,
+  validateRepoConnectorInput,
 } from './web/lib/coding-session-core.mjs';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
 
@@ -563,6 +579,10 @@ export function createCodingSessionManager({
       reviewComments: [],
       hookRuns: [],
       recentFailures: [],
+      modifiedFiles: new Set(),
+      lastDiagnostics: null,
+      pullRequestUrl: '',
+      pullRequestNumber: 0,
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -644,6 +664,21 @@ export function createCodingSessionManager({
     const s = chk.session;
     try {
       const { relPath: cleanRel, absPath } = resolveInsideDir(s.worktreeDir, relPath);
+      const policy = getWorkspacePermissionPolicy(workspaceId);
+      const perm = evaluateExecutionPermission(policy, {
+        toolName: 'code_read_file',
+        subject: cleanRel,
+        isRead: true,
+      });
+      if (perm.decision === 'deny') {
+        return {
+          ok: false,
+          status: 403,
+          permissionDecision: 'deny',
+          matchedRule: perm.matchedRule,
+          error: perm.reason,
+        };
+      }
       if (!fs.existsSync(absPath)) {
         return { ok: false, status: 404, error: `File "${cleanRel}" not found in worktree.` };
       }
@@ -683,6 +718,21 @@ export function createCodingSessionManager({
     const s = chk.session;
     try {
       const { relPath: cleanRel, absPath } = resolveInsideDir(s.worktreeDir, relPath);
+      const policy = getWorkspacePermissionPolicy(workspaceId);
+      const perm = evaluateExecutionPermission(policy, {
+        toolName: 'code_write_file',
+        subject: cleanRel,
+        isEdit: true,
+      });
+      if (perm.decision === 'deny') {
+        return {
+          ok: false,
+          status: 403,
+          permissionDecision: 'deny',
+          matchedRule: perm.matchedRule,
+          error: perm.reason,
+        };
+      }
       const text = String(content ?? '');
       if (text.length > 512 * 1024) {
         return { ok: false, status: 400, error: 'File content exceeds 512 KB worktree limit.' };
@@ -693,6 +743,8 @@ export function createCodingSessionManager({
       }
       fs.mkdirSync(path.dirname(absPath), { recursive: true });
       fs.writeFileSync(absPath, text, 'utf8');
+      if (!s.modifiedFiles) s.modifiedFiles = new Set();
+      s.modifiedFiles.add(cleanRel);
       const rev = s.history.commitVersion(cleanRel, text, { source: 'code_write_file' });
       s.updatedAt = new Date().toISOString();
       const lines = text === '' ? 0 : text.split(/\r?\n/).length;
@@ -730,6 +782,21 @@ export function createCodingSessionManager({
     const s = chk.session;
     try {
       const { relPath: cleanRel, absPath } = resolveInsideDir(s.worktreeDir, relPath);
+      const policy = getWorkspacePermissionPolicy(workspaceId);
+      const perm = evaluateExecutionPermission(policy, {
+        toolName: 'code_edit_file',
+        subject: cleanRel,
+        isEdit: true,
+      });
+      if (perm.decision === 'deny') {
+        return {
+          ok: false,
+          status: 403,
+          permissionDecision: 'deny',
+          matchedRule: perm.matchedRule,
+          error: perm.reason,
+        };
+      }
       if (!fs.existsSync(absPath)) {
         return { ok: false, status: 404, error: `File "${cleanRel}" not found in worktree.` };
       }
@@ -769,6 +836,8 @@ export function createCodingSessionManager({
         ? current.split(search).join(replace)
         : current.replace(search, () => replace);
       fs.writeFileSync(absPath, nextContent, 'utf8');
+      if (!s.modifiedFiles) s.modifiedFiles = new Set();
+      s.modifiedFiles.add(cleanRel);
       const rev = s.history.commitVersion(cleanRel, nextContent, { source: 'code_edit_file' });
       s.updatedAt = new Date().toISOString();
 
@@ -823,12 +892,27 @@ export function createCodingSessionManager({
     // Phase 1: Validate all paths & dry-run every update before writing any file (atomic apply)
     const stagedWrites = [];
     const skippedDeletes = [];
+    const policy = getWorkspacePermissionPolicy(workspaceId);
     for (const op of parsed.files) {
       let target;
       try {
         target = resolveInsideDir(s.worktreeDir, op.path);
       } catch (err) {
         return { ok: false, status: 400, error: String(err?.message || 'Invalid patch path') };
+      }
+      const perm = evaluateExecutionPermission(policy, {
+        toolName: 'code_apply_patch',
+        subject: target.relPath,
+        isEdit: true,
+      });
+      if (perm.decision === 'deny') {
+        return {
+          ok: false,
+          status: 403,
+          permissionDecision: 'deny',
+          matchedRule: perm.matchedRule,
+          error: perm.reason,
+        };
       }
 
       if (op.op === 'add') {
@@ -922,6 +1006,10 @@ export function createCodingSessionManager({
       }
     }
 
+    if (!s.modifiedFiles) s.modifiedFiles = new Set();
+    for (const cf of changedFiles) {
+      s.modifiedFiles.add(cf.path);
+    }
     s.updatedAt = new Date().toISOString();
     for (const cf of changedFiles) {
       emitSessionEvent(s.sessionId, { type: 'file_changed', sessionId: s.sessionId, ...cf });
@@ -1021,21 +1109,81 @@ export function createCodingSessionManager({
     args = [],
     cwd = '',
     timeoutMs = 20_000,
+    approved = false,
+    commandLine = '',
   } = {}) => {
     const chk = requireSession(workspaceId, sessionId);
     if (!chk.ok) return chk;
     const s = chk.session;
 
     const cleanCmd = path.basename(String(command || '').trim());
-    if (!cleanCmd || !ALLOWED_CODING_COMMANDS.has(cleanCmd)) {
+    const cleanArgs = (Array.isArray(args) ? args : []).map(a => String(a ?? '')).slice(0, 40);
+    const effectiveCmdLine = String(commandLine || [cleanCmd, ...cleanArgs].filter(Boolean).join(' ')).trim();
+
+    const policy = getWorkspacePermissionPolicy(workspaceId);
+    const sandboxCaps = getDetectedSandboxCaps();
+    const canUseOsShell =
+      Boolean(policy.sandboxEnabled) &&
+      Boolean(policy.allowCompoundShellInSandbox) &&
+      (sandboxCaps.backend === 'bwrap' || sandboxCaps.backend === 'sandbox-exec');
+    const isShellCmd = cleanCmd === 'bash' || cleanCmd === 'sh' || cleanCmd === 'zsh';
+
+    const hardBlock = detectHardBlockedCommand(effectiveCmdLine);
+    if (hardBlock.blocked) {
+      return {
+        ok: false,
+        status: 403,
+        permissionDecision: 'deny',
+        matchedRule: 'HARD_BLOCK',
+        hardBlocked: true,
+        sandboxBackend: sandboxCaps.backend,
+        error: hardBlock.reason,
+      };
+    }
+
+    if (!cleanCmd || (!ALLOWED_CODING_COMMANDS.has(cleanCmd) && !(isShellCmd && canUseOsShell))) {
       return {
         ok: false,
         status: 400,
+        sandboxBackend: sandboxCaps.backend,
         error: `Command "${cleanCmd || '(empty)'}" is not allowlisted for coding sessions. Allowed: ${Array.from(ALLOWED_CODING_COMMANDS).join(', ')}`,
       };
     }
 
-    const cleanArgs = (Array.isArray(args) ? args : []).map(a => String(a ?? '')).slice(0, 40);
+    const permEval = evaluateExecutionPermission(policy, {
+      toolName: 'code_exec',
+      subject: effectiveCmdLine,
+      commandLine: effectiveCmdLine,
+      sandboxed: Boolean(policy.sandboxEnabled && sandboxCaps.osIsolated),
+    });
+
+    if (permEval.decision === 'deny') {
+      return {
+        ok: false,
+        status: 403,
+        permissionDecision: 'deny',
+        matchedRule: permEval.matchedRule,
+        hardBlocked: permEval.hardBlocked,
+        mode: permEval.mode,
+        sandboxBackend: sandboxCaps.backend,
+        error: permEval.reason,
+      };
+    }
+
+    if (permEval.decision === 'ask' && !approved) {
+      return {
+        ok: false,
+        status: 409,
+        requiresApproval: true,
+        permissionDecision: 'ask',
+        matchedRule: permEval.matchedRule,
+        mode: permEval.mode,
+        sandboxBackend: sandboxCaps.backend,
+        commandLine: effectiveCmdLine,
+        error: permEval.reason,
+      };
+    }
+
     let execCwd = s.worktreeDir;
     if (cwd) {
       try {
@@ -1045,21 +1193,43 @@ export function createCodingSessionManager({
       }
     }
 
+    const homeDir = os.homedir();
+    const existingCredPaths = SANDBOX_DENIED_CREDENTIAL_SUBPATHS
+      .map(rel => path.join(homeDir, rel))
+      .filter(p => {
+        try {
+          return fs.existsSync(p);
+        } catch {
+          return false;
+        }
+      });
+
+    const spawnSpec = buildSandboxedSpawnSpec({
+      backend: policy.sandboxEnabled ? sandboxCaps.backend : 'constrained_exec',
+      worktreeDir: s.worktreeDir,
+      execCwd,
+      command: cleanCmd,
+      args: cleanArgs,
+      homeDir,
+      existingCredPaths,
+      networkIsolated: Boolean(policy.networkIsolated),
+      allowLocalPorts: Array.isArray(policy.allowLocalPorts) ? policy.allowLocalPorts : [],
+      allowCompoundShell: canUseOsShell,
+      compoundCommandLine: effectiveCmdLine,
+    });
+
     const clampedTimeout = Math.max(1000, Math.min(60_000, Number(timeoutMs) || 20_000));
     const startedAt = Date.now();
+    const safeEnv = sanitizeSandboxEnv(process.env);
 
     return await new Promise(resolve => {
       let stdout = '';
       let stderr = '';
       let settled = false;
-      const child = spawn(cleanCmd, cleanArgs, {
+      const child = spawn(spawnSpec.spawnCommand, spawnSpec.spawnArgs, {
         cwd: execCwd,
         shell: false,
-        env: {
-          ...process.env,
-          CI: '1',
-          GIT_TERMINAL_PROMPT: '0',
-        },
+        env: safeEnv,
       });
       const execTarget = `${cleanCmd}${cleanArgs[0] ? ` ${cleanArgs[0]}` : ''}`.slice(0, 96);
       const timer = setTimeout(() => {
@@ -1075,7 +1245,16 @@ export function createCodingSessionManager({
             atMs: Date.now(),
           });
           emitSessionEvent(s.sessionId, { type: 'terminal_error', error: `Timed out after ${clampedTimeout}ms` });
-          resolve({ ok: false, stdout, stderr, exitCode: 124, durationMs, error: `Command timed out after ${clampedTimeout}ms` });
+          resolve({
+            ok: false,
+            stdout,
+            stderr,
+            exitCode: 124,
+            durationMs,
+            sandboxBackend: spawnSpec.backend,
+            osIsolated: spawnSpec.osIsolated,
+            error: `Command timed out after ${clampedTimeout}ms`,
+          });
         }
       }, clampedTimeout);
 
@@ -1124,13 +1303,25 @@ export function createCodingSessionManager({
         } else {
           clearSessionFailures(s, 'exec_failure', execTarget);
         }
-        emitSessionEvent(s.sessionId, { type: 'terminal_done', exitCode, durationMs });
+        emitSessionEvent(s.sessionId, {
+          type: 'terminal_done',
+          exitCode,
+          durationMs,
+          sandboxBackend: spawnSpec.backend,
+          osIsolated: spawnSpec.osIsolated,
+        });
         resolve({
           ok: Number(code) === 0,
           stdout,
           stderr,
           exitCode,
           durationMs,
+          sandboxBackend: spawnSpec.backend,
+          osIsolated: spawnSpec.osIsolated,
+          usedCompoundShell: spawnSpec.usedCompoundShell,
+          permissionDecision: permEval.decision,
+          matchedRule: permEval.matchedRule,
+          mode: permEval.mode,
         });
       });
     });
@@ -1172,6 +1363,10 @@ export function createCodingSessionManager({
       }
     }
 
+    if (!s.modifiedFiles) s.modifiedFiles = new Set();
+    for (const f of parsed.files) {
+      if (f?.path) s.modifiedFiles.add(f.path);
+    }
     const fullPatch = [patchRes.stdout, ...untrackedPatches].filter(Boolean).join('\n').slice(0, 120_000);
     const out = {
       ok: true,
@@ -1377,6 +1572,12 @@ export function createCodingSessionManager({
       warningCount,
       diagnostics,
     };
+    s.lastDiagnostics = {
+      errorCount,
+      warningCount,
+      checkedFiles: targets.length,
+      checkedAt: new Date().toISOString(),
+    };
     emitSessionEvent(s.sessionId, { type: 'diagnostics', ...out });
     return out;
   };
@@ -1441,7 +1642,27 @@ export function createCodingSessionManager({
       };
     }
 
-    const pushRes = runGitSync(s.worktreeDir, ['push', '-u', cleanRemote, s.branch], 30_000);
+    // Pass GitHub token safely via ephemeral 0o700 GIT_ASKPASS script (never embedded in URLs or argv)
+    const tokenVal = String(githubToken || '').trim();
+    const askPassDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-askpass-'));
+    const askPassPath = path.join(askPassDir, 'askpass.sh');
+    let pushRes;
+    try {
+      fs.writeFileSync(
+        askPassPath,
+        '#!/bin/sh\ncase "$1" in\n  *Username*) printf "%s\\n" "x-access-token" ;;\n  *) printf "%s\\n" "$AIKB_GIT_TOKEN" ;;\nesac\n',
+        { encoding: 'utf8', mode: 0o700 }
+      );
+      pushRes = runGitSync(s.worktreeDir, ['push', '-u', cleanRemote, s.branch], 30_000, {
+        GIT_ASKPASS: askPassPath,
+        GIT_TERMINAL_PROMPT: '0',
+        AIKB_GIT_TOKEN: tokenVal,
+      });
+    } finally {
+      try {
+        fs.rmSync(askPassDir, { recursive: true, force: true });
+      } catch {}
+    }
     if (!pushRes.ok) {
       return { ok: false, status: 400, error: pushRes.stderr || 'git push failed' };
     }
@@ -1449,7 +1670,7 @@ export function createCodingSessionManager({
     const resp = await fetch(`https://api.github.com/repos/${slug.owner}/${slug.repo}/pulls`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${String(githubToken).trim()}`,
+        Authorization: `Bearer ${tokenVal}`,
         Accept: 'application/vnd.github+json',
         'Content-Type': 'application/json',
         'User-Agent': 'ai-kb-coding-agent',
@@ -1470,12 +1691,15 @@ export function createCodingSessionManager({
         error: prData?.message || `GitHub PR creation failed (${resp.status})`,
       };
     }
+    const prUrl = prData.html_url || prData.url || '';
+    s.pullRequestUrl = prUrl;
+    s.pullRequestNumber = Number(prData.number || 0);
     return {
       ok: true,
       draft: Boolean(draft || prData?.draft),
       sessionId: s.sessionId,
       prNumber: prData.number,
-      url: prData.html_url || prData.url || '',
+      url: prUrl,
       branch: s.branch,
       baseBranch: cleanBase,
     };
@@ -1913,7 +2137,7 @@ export function createCodingSessionManager({
       cwd: realRoot,
       shell: false,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env },
+      env: sanitizeSandboxEnv(process.env),
     });
 
     let nextId = 1;
@@ -2419,7 +2643,7 @@ export function createCodingSessionManager({
     return { ...report, mode, sessionId: session?.sessionId || '' };
   };
 
-  const getBranchStack = ({ workspaceId = 'default', sessionId = '', baseRef = '' } = {}) => {
+  const getBranchStack = async ({ workspaceId = 'default', sessionId = '', baseRef = '' } = {}) => {
     const chk = requireSession(workspaceId, sessionId);
     if (!chk.ok) return chk;
     const s = chk.session;
@@ -2463,7 +2687,7 @@ export function createCodingSessionManager({
         });
       }
     }
-    const diffRes = getDiff({ workspaceId, sessionId });
+    const diffRes = await getDiff({ workspaceId, sessionId });
     const dirtyFiles = Array.isArray(diffRes?.files) ? diffRes.files : [];
     if (dirtyFiles.length > 0) {
       layers.unshift({
@@ -2541,7 +2765,7 @@ export function createCodingSessionManager({
     if (!chk.ok) return chk;
     const diag = await runDiagnostics({ workspaceId, sessionId });
     const security = await runSecurityAudit({ workspaceId, sessionId, scope: 'diff' });
-    const stack = getBranchStack({ workspaceId, sessionId, baseRef });
+    const stack = await getBranchStack({ workspaceId, sessionId, baseRef });
     let testRun = { ok: false, exitCode: 0, command: '', skipped: true };
     if (runTests) {
       const parsed = splitCodingShellCommand(String(testCommand || 'npm test').trim());
@@ -3018,6 +3242,535 @@ export function createCodingSessionManager({
     return { ok: true, request: reqObj, summary: summarizeTeamState(board) };
   };
 
+  // ==========================================================================
+  // Category 4: Execution Security, OS Sandbox, Teleport / Resume & IDE Bridge
+  // ==========================================================================
+
+  let cachedSandboxCaps = null;
+  const getDetectedSandboxCaps = () => {
+    if (cachedSandboxCaps) return cachedSandboxCaps;
+    const hasBin = bin => {
+      try {
+        const res = spawnSync('which', [bin], { encoding: 'utf8', timeout: 2000 });
+        return res.status === 0 && Boolean(String(res.stdout || '').trim());
+      } catch {
+        return false;
+      }
+    };
+    const available = [];
+    const hasBwrap = hasBin('bwrap');
+    const hasSandboxExec = hasBin('sandbox-exec');
+    const hasUnshare = hasBin('unshare');
+    if (hasBwrap) available.push('bwrap');
+    if (hasSandboxExec) available.push('sandbox-exec');
+    if (hasUnshare) available.push('unshare');
+
+    let usableUnshare = false;
+    if (hasUnshare) {
+      try {
+        const probe = spawnSync('unshare', ['--user', '--map-root-user', '--uts', 'true'], {
+          encoding: 'utf8',
+          timeout: 2000,
+        });
+        usableUnshare = probe.status === 0;
+      } catch {
+        usableUnshare = false;
+      }
+    }
+
+    let caps;
+    if (hasBwrap) {
+      caps = {
+        backend: 'bwrap',
+        label: 'Bubblewrap (bwrap)',
+        osIsolated: true,
+        supportsCompoundShell: true,
+        networkIsolated: true,
+        filesystemConfined: true,
+        availableBinaries: available,
+        notes: 'Full Linux mount/PID/IPC/network namespace isolation with read-only host mounts.',
+      };
+    } else if (hasSandboxExec) {
+      caps = {
+        backend: 'sandbox-exec',
+        label: 'macOS Seatbelt (sandbox-exec)',
+        osIsolated: true,
+        supportsCompoundShell: true,
+        networkIsolated: true,
+        filesystemConfined: true,
+        availableBinaries: available,
+        notes: 'macOS Seatbelt profile confining writes to the active worktree and /tmp.',
+      };
+    } else if (usableUnshare) {
+      caps = {
+        backend: 'unshare',
+        label: 'Linux unshare namespaces',
+        osIsolated: true,
+        supportsCompoundShell: false,
+        networkIsolated: true,
+        filesystemConfined: false,
+        availableBinaries: available,
+        notes: 'Unprivileged UTS/IPC/network namespace isolation with strict shell: false argv execution.',
+      };
+    } else {
+      caps = {
+        backend: 'constrained_exec',
+        label: 'Constrained Allowlist Exec (shell: false)',
+        osIsolated: false,
+        supportsCompoundShell: false,
+        networkIsolated: false,
+        filesystemConfined: true,
+        availableBinaries: available,
+        notes: hasUnshare
+          ? 'unshare binary present but restricted by container kernel; enforcing strict allowlist, worktree cwd confinement, hard-block rules, and secret-stripped env.'
+          : 'No OS sandbox binary detected; enforcing strict allowlist, worktree cwd confinement, hard-block rules, and secret-stripped env.',
+      };
+    }
+    cachedSandboxCaps = caps;
+    return caps;
+  };
+
+  const permissionPolicies = new Map();
+  const getWorkspacePermissionPolicy = (workspaceId = 'default') => {
+    const ws = normalizeWorkspaceId(workspaceId || 'default');
+    let pol = permissionPolicies.get(ws);
+    if (!pol) {
+      pol = normalizePermissionPolicy(DEFAULT_PERMISSION_POLICY);
+      permissionPolicies.set(ws, pol);
+    }
+    return pol;
+  };
+
+  const getPermissionPolicy = ({ workspaceId = 'default' } = {}) => {
+    const ws = normalizeWorkspaceId(workspaceId || 'default');
+    return {
+      ok: true,
+      workspaceId: ws,
+      policy: getWorkspacePermissionPolicy(ws),
+      sandbox: getDetectedSandboxCaps(),
+    };
+  };
+
+  const updatePermissionPolicy = ({ workspaceId = 'default', patch = {} } = {}) => {
+    const ws = normalizeWorkspaceId(workspaceId || 'default');
+    const current = getWorkspacePermissionPolicy(ws);
+    const merged = normalizePermissionPolicy({
+      ...current,
+      ...(patch && typeof patch === 'object' ? patch : {}),
+      mode: patch?.mode !== undefined ? normalizePermissionMode(patch.mode) : current.mode,
+      updatedAt: new Date().toISOString(),
+    });
+    permissionPolicies.set(ws, merged);
+    return {
+      ok: true,
+      workspaceId: ws,
+      policy: merged,
+      sandbox: getDetectedSandboxCaps(),
+    };
+  };
+
+  const previewExecPermission = ({ workspaceId = 'default', commandLine = '', toolName = 'code_exec' } = {}) => {
+    const ws = normalizeWorkspaceId(workspaceId || 'default');
+    const policy = getWorkspacePermissionPolicy(ws);
+    const sandbox = getDetectedSandboxCaps();
+    const subject = String(commandLine || '').trim();
+    const evaluation = evaluateExecutionPermission(policy, {
+      toolName,
+      subject,
+      commandLine: subject,
+      sandboxed: Boolean(policy.sandboxEnabled && sandbox.osIsolated),
+    });
+    return {
+      ok: true,
+      workspaceId: ws,
+      evaluation,
+      sandbox,
+    };
+  };
+
+  const getSandboxStatus = ({ workspaceId = 'default' } = {}) => {
+    const ws = normalizeWorkspaceId(workspaceId || 'default');
+    return {
+      ok: true,
+      workspaceId: ws,
+      sandbox: getDetectedSandboxCaps(),
+      policy: getWorkspacePermissionPolicy(ws),
+      allowedBinariesCount: ALLOWED_CODING_COMMANDS.size,
+    };
+  };
+
+  const teleportSigningKey = String(process.env.AIKB_TELEPORT_SECRET || '').trim()
+    ? crypto.createHash('sha256').update(String(process.env.AIKB_TELEPORT_SECRET)).digest()
+    : crypto.randomBytes(32);
+
+  const signTeleportDigest = (bundle) => {
+    const payload = JSON.stringify({
+      digest: bundle.digest,
+      expiresAt: bundle.expiresAt,
+      workspaceId: bundle.workspaceId,
+      sessionId: bundle.sessionId,
+      permissionMode: bundle.permissionMode,
+      allowRules: bundle.allowRules || [],
+      askRules: bundle.askRules || [],
+      denyRules: bundle.denyRules || [],
+    });
+    return crypto.createHmac('sha256', teleportSigningKey).update(payload).digest('hex');
+  };
+
+  const verifyTeleportSignature = (bundle) => {
+    const provided = String(bundle?.serverSignature || '').trim();
+    if (!/^[0-9a-f]{64}$/i.test(provided)) return false;
+    const expected = signTeleportDigest(bundle);
+    try {
+      return crypto.timingSafeEqual(Buffer.from(provided, 'hex'), Buffer.from(expected, 'hex'));
+    } catch {
+      return false;
+    }
+  };
+
+  const teleportBundles = new Map();
+  const teleportFilePath = path.resolve(dataDir || path.join(process.cwd(), '.data'), 'teleport-bundles.json');
+  try {
+    if (fs.existsSync(teleportFilePath)) {
+      const saved = JSON.parse(fs.readFileSync(teleportFilePath, 'utf8'));
+      if (Array.isArray(saved)) {
+        for (const item of saved.slice(-40)) {
+          if (item?.bundleId && item?.handoffCode) teleportBundles.set(item.bundleId, item);
+        }
+      }
+    }
+  } catch {}
+  const persistTeleportBundles = () => {
+    try {
+      const list = Array.from(teleportBundles.values()).slice(-40);
+      fs.writeFileSync(teleportFilePath, JSON.stringify(list, null, 2), { encoding: 'utf8', mode: 0o600 });
+    } catch {}
+  };
+
+  const createTeleportBundle = async ({
+    workspaceId = 'default',
+    sessionId = '',
+    sourceSurface = 'web',
+    targetSurface = 'cli',
+    threadId = 'thread-coordinator',
+    threadTitle = 'Coordinator',
+    recentTurns = [],
+  } = {}) => {
+    const ws = normalizeWorkspaceId(workspaceId || 'default');
+    const policy = getWorkspacePermissionPolicy(ws);
+    let sessionMeta = {
+      sessionId: String(sessionId || '').trim(),
+      title: 'Workspace Session',
+      branch: 'main',
+      baseRef: 'HEAD',
+    };
+    let modifiedFiles = [];
+    let diffSummary = { totalFiles: 0, totalAdditions: 0, totalDeletions: 0 };
+    let diagnosticsSummary = { errorCount: 0, warningCount: 0 };
+
+    if (sessionId) {
+      const chk = requireSession(ws, sessionId);
+      if (chk.ok) {
+        sessionMeta = {
+          sessionId: chk.session.sessionId,
+          title: chk.session.title || 'Coding Session',
+          branch: chk.session.branch || 'main',
+          baseRef: chk.session.baseRef || 'HEAD',
+        };
+        const diffRes = await getDiff({ workspaceId: ws, sessionId: chk.session.sessionId }).catch(() => null);
+        if (diffRes?.ok) {
+          modifiedFiles = (Array.isArray(diffRes.files) ? diffRes.files : []).map(f => f.path).filter(Boolean);
+          diffSummary = {
+            totalFiles: Number(diffRes.totalFiles || modifiedFiles.length || 0),
+            totalAdditions: Number(diffRes.totalAdditions || 0),
+            totalDeletions: Number(diffRes.totalDeletions || 0),
+          };
+        }
+      }
+    }
+
+    const bundleId = `tp_${crypto.randomBytes(6).toString('hex')}`;
+    const handoffCode = `AIKB-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const bundle = buildTeleportSessionBundle({
+      bundleId,
+      handoffCode,
+      sourceSurface: normalizePortableSurface(sourceSurface),
+      targetSurface: normalizePortableSurface(targetSurface),
+      workspaceId: ws,
+      sessionId: sessionMeta.sessionId,
+      title: sessionMeta.title,
+      branch: sessionMeta.branch,
+      baseRef: sessionMeta.baseRef,
+      permissionMode: policy.mode,
+      allowRules: policy.allowRules,
+      askRules: policy.askRules,
+      denyRules: policy.denyRules,
+      threadId,
+      threadTitle,
+      recentTurns,
+      modifiedFiles,
+      diffSummary,
+      diagnosticsSummary,
+    });
+    bundle.serverSignature = signTeleportDigest(bundle);
+    teleportBundles.set(bundle.bundleId, bundle);
+    while (teleportBundles.size > 40) {
+      const oldest = teleportBundles.keys().next().value;
+      if (oldest) teleportBundles.delete(oldest);
+      else break;
+    }
+    persistTeleportBundles();
+    return {
+      ok: true,
+      bundle,
+      cliResumeCommand: `node bin/aikb-cli.mjs resume ${bundle.handoffCode}`,
+    };
+  };
+
+  const listTeleportBundles = ({ workspaceId = 'default' } = {}) => {
+    const ws = normalizeWorkspaceId(workspaceId || 'default');
+    const items = Array.from(teleportBundles.values())
+      .filter(b => b.workspaceId === ws)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .slice(0, 20);
+    return { ok: true, workspaceId: ws, bundles: items };
+  };
+
+  const resumeTeleportBundle = ({ workspaceId = 'default', codeOrId = '', bundleJson = '' } = {}) => {
+    const ws = normalizeWorkspaceId(workspaceId || 'default');
+    let candidate = null;
+    if (bundleJson) {
+      const checked = validateTeleportSessionBundle(bundleJson);
+      if (!checked.ok) return { ok: false, status: 400, error: checked.error };
+      candidate = checked.bundle;
+      if (candidate.workspaceId && candidate.workspaceId !== ws) {
+        return { ok: false, status: 403, error: 'Teleport bundle belongs to another workspace.' };
+      }
+      if (!verifyTeleportSignature(candidate)) {
+        return { ok: false, status: 400, error: 'Teleport bundle server signature verification failed.' };
+      }
+      teleportBundles.set(candidate.bundleId, candidate);
+      persistTeleportBundles();
+    } else {
+      const needle = String(codeOrId || '').trim().toUpperCase();
+      if (!needle) return { ok: false, status: 400, error: 'Provide a handoff code, bundleId, or bundle JSON.' };
+      for (const b of teleportBundles.values()) {
+        if (b.workspaceId !== ws) continue;
+        if (String(b.handoffCode || '').toUpperCase() === needle || String(b.bundleId || '').toUpperCase() === needle) {
+          candidate = b;
+          break;
+        }
+      }
+      if (!candidate) {
+        return { ok: false, status: 404, error: `No teleport bundle found matching "${codeOrId}".` };
+      }
+      const checked = validateTeleportSessionBundle(candidate);
+      if (!checked.ok) return { ok: false, status: 400, error: checked.error };
+      candidate = checked.bundle;
+      if (candidate.serverSignature && !verifyTeleportSignature(candidate)) {
+        return { ok: false, status: 400, error: 'Teleport bundle server signature verification failed.' };
+      }
+    }
+
+    // Apply carried-over permission mode and rules cleanly (verified by HMAC when present)
+    if (candidate.permissionMode || Array.isArray(candidate.allowRules) || Array.isArray(candidate.denyRules)) {
+      const sigOk = verifyTeleportSignature(candidate);
+      const currentPol = getWorkspacePermissionPolicy(ws);
+      const mergedDeny = Array.from(new Set([...(currentPol.denyRules || []), ...(candidate.denyRules || [])]));
+      updatePermissionPolicy({
+        workspaceId: ws,
+        patch: {
+          ...(candidate.permissionMode ? { mode: candidate.permissionMode } : {}),
+          ...(sigOk && Array.isArray(candidate.allowRules) ? { allowRules: candidate.allowRules } : {}),
+          ...(sigOk && Array.isArray(candidate.askRules) ? { askRules: candidate.askRules } : {}),
+          denyRules: mergedDeny,
+        },
+      });
+    }
+
+    const activeSessionExists = candidate.sessionId ? sessions.has(candidate.sessionId) : false;
+    return {
+      ok: true,
+      workspaceId: ws,
+      bundle: candidate,
+      activeSessionExists,
+      policy: getWorkspacePermissionPolicy(ws),
+    };
+  };
+
+  const getIdeConfig = ({ ide = 'vscode', origin = 'http://localhost:3000' } = {}) => {
+    const cleanIde = String(ide || 'vscode').trim().toLowerCase() === 'jetbrains' ? 'jetbrains' : 'vscode';
+    return {
+      ok: true,
+      ...buildIdeIntegrationConfig(cleanIde, origin),
+    };
+  };
+
+  // Category 5: Code-Pack Repo/CI Slot Connectors (GitHub / GitLab / Linear / CI)
+  const connectorSealSecret = String(
+    process.env.AIKB_CONNECTOR_KEY || process.env.AIKB_VAULT_SEAL_SECRET || ''
+  ).trim();
+  const connectorSealKey = connectorSealSecret
+    ? crypto.createHash('sha256').update(connectorSealSecret).digest()
+    : crypto.randomBytes(32);
+
+  const sealConnectorToken = (plain = '') => {
+    const val = String(plain || '');
+    if (!val) return '';
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', connectorSealKey, iv);
+    const enc = Buffer.concat([cipher.update(val, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `enc:v1:${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
+  };
+
+  const unsealConnectorToken = (stored = '') => {
+    const val = String(stored || '');
+    if (!val) return '';
+    if (!val.startsWith('enc:v1:')) return val;
+    const parts = val.split(':');
+    if (parts.length !== 5) return '';
+    try {
+      const iv = Buffer.from(parts[2], 'hex');
+      const tag = Buffer.from(parts[3], 'hex');
+      const enc = Buffer.from(parts[4], 'hex');
+      const decipher = crypto.createDecipheriv('aes-256-gcm', connectorSealKey, iv);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+    } catch {
+      return '';
+    }
+  };
+
+  const codeConnectorsFilePath = path.resolve(dataDir || path.join(process.cwd(), '.data'), 'code-connectors.json');
+  const readCodeConnectorsStore = () => {
+    try {
+      if (!fs.existsSync(codeConnectorsFilePath)) return {};
+      const parsed = JSON.parse(fs.readFileSync(codeConnectorsFilePath, 'utf8'));
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+  const writeCodeConnectorsStore = (store) => {
+    try {
+      fs.mkdirSync(path.dirname(codeConnectorsFilePath), { recursive: true });
+      fs.writeFileSync(codeConnectorsFilePath, JSON.stringify(store, null, 2), { encoding: 'utf8', mode: 0o600 });
+      try {
+        fs.chmodSync(codeConnectorsFilePath, 0o600);
+      } catch {}
+    } catch {}
+  };
+
+  const getCodeSlotConnectors = ({ workspaceId = 'default' } = {}) => {
+    const ws = normalizeWorkspaceId(workspaceId || 'default');
+    const store = readCodeConnectorsStore();
+    const wsMap = store[ws] && typeof store[ws] === 'object' ? store[ws] : {};
+    const slotIds = Array.from(new Set([...CODE_PACK_SLOT_IDS, ...Object.keys(wsMap)]));
+    const connectors = slotIds.map(slotId => {
+      const saved = wsMap[slotId] && typeof wsMap[slotId] === 'object' ? wsMap[slotId] : { slotId };
+      return serializePublicConnectorBinding({
+        ...saved,
+        slotId,
+        token: unsealConnectorToken(saved.token || ''),
+      });
+    });
+    return { ok: true, workspaceId: ws, connectors };
+  };
+
+  const upsertCodeSlotConnector = ({ workspaceId = 'default', slotId = '', input = {} } = {}) => {
+    const ws = normalizeWorkspaceId(workspaceId || 'default');
+    const check = validateRepoConnectorInput(slotId, input);
+    if (!check.ok || !check.normalized) {
+      return { ok: false, status: 400, error: check.errors.join(' ') || 'Invalid connector config.', errors: check.errors };
+    }
+    const store = readCodeConnectorsStore();
+    const wsMap = store[ws] && typeof store[ws] === 'object' ? { ...store[ws] } : {};
+    const prev = wsMap[check.normalized.slotId] || {};
+    const prevPlainToken = unsealConnectorToken(prev.token || '');
+    const nextPlainToken = check.normalized.clearToken
+      ? ''
+      : check.normalized.token !== undefined
+        ? check.normalized.token
+        : prevPlainToken;
+    const record = {
+      slotId: check.normalized.slotId,
+      provider: check.normalized.provider,
+      label: check.normalized.label,
+      repoSlug: check.normalized.repoSlug,
+      targetBranch: check.normalized.targetBranch,
+      apiBaseUrl: check.normalized.apiBaseUrl,
+      ciWorkflow: check.normalized.ciWorkflow,
+      projectKey: check.normalized.projectKey,
+      enabled: check.normalized.enabled,
+      token: sealConnectorToken(nextPlainToken),
+      updatedAt: new Date().toISOString(),
+    };
+    wsMap[record.slotId] = record;
+    store[ws] = wsMap;
+    writeCodeConnectorsStore(store);
+    return {
+      ok: true,
+      workspaceId: ws,
+      connector: serializePublicConnectorBinding({ ...record, token: nextPlainToken }),
+      connectors: getCodeSlotConnectors({ workspaceId: ws }).connectors,
+    };
+  };
+
+  const deleteCodeSlotConnector = ({ workspaceId = 'default', slotId = '' } = {}) => {
+    const ws = normalizeWorkspaceId(workspaceId || 'default');
+    const cleanSlot = String(slotId || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(cleanSlot)) {
+      return { ok: false, status: 400, error: 'Invalid slot identifier.' };
+    }
+    const store = readCodeConnectorsStore();
+    if (store[ws] && typeof store[ws] === 'object' && store[ws][cleanSlot]) {
+      delete store[ws][cleanSlot];
+      writeCodeConnectorsStore(store);
+    }
+    return {
+      ok: true,
+      workspaceId: ws,
+      deletedSlot: cleanSlot,
+      connectors: getCodeSlotConnectors({ workspaceId: ws }).connectors,
+    };
+  };
+
+  const getCodePackBrief = ({ workspaceId = 'default' } = {}) => {
+    const ws = normalizeWorkspaceId(workspaceId || 'default');
+    const wsSessions = listSessions(ws);
+    const { connectors } = getCodeSlotConnectors({ workspaceId: ws });
+    let openPrCount = 0;
+    const sessionSummaries = wsSessions.slice(0, 6).map(s => {
+      const full = sessions.get(s.sessionId);
+      const modifiedFiles = full?.modifiedFiles ? full.modifiedFiles.size : Number(s.modifiedCount || 0);
+      const lastDiag = full?.lastDiagnostics || null;
+      const errCount = Number(lastDiag?.errorCount || 0);
+      const warnCount = Number(lastDiag?.warningCount || 0);
+      if (full?.pullRequestUrl) openPrCount += 1;
+      return {
+        sessionId: s.sessionId,
+        title: s.title || s.sessionId,
+        branch: s.branch || 'main',
+        modifiedCount: modifiedFiles,
+        errorCount: errCount,
+        warningCount: warnCount,
+      };
+    });
+    const brief = buildCodePackBriefSummary({
+      sessions: sessionSummaries,
+      connectors,
+      openPrCount,
+      activeBranch: sessionSummaries[0]?.branch || '',
+    });
+    return {
+      ok: true,
+      workspaceId: ws,
+      brief,
+      connectors,
+    };
+  };
+
   return {
     listSessions,
     getSessionSummary,
@@ -3064,6 +3817,18 @@ export function createCodingSessionManager({
     markTeamMessagesRead,
     requestTeamPermission,
     resolveTeamPermission,
+    getPermissionPolicy,
+    updatePermissionPolicy,
+    previewExecPermission,
+    getSandboxStatus,
+    createTeleportBundle,
+    listTeleportBundles,
+    resumeTeleportBundle,
+    getIdeConfig,
+    getCodeSlotConnectors,
+    upsertCodeSlotConnector,
+    deleteCodeSlotConnector,
+    getCodePackBrief,
     closeSession,
     subscribeSession,
     dispose,

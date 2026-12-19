@@ -506,7 +506,7 @@ const BUILTIN_PACK_RAW = [
                 label: 'Architecture & RFCs',
                 shortLabel: 'Arch',
                 accent: '#8b5cf6',
-                description: 'Design docs, RFCs, ADRs, and technical specs in Google Drive & Docs',
+                description: 'Design docs, RFCs, ADRs, and technical specs (GitHub, GitLab, Linear, or Drive)',
                 defaultSubjects: ['architecture', 'rfc', 'adr', 'design', 'spec', 'backend', 'frontend'],
                 keywords: [
                     'architecture', 'rfc', 'adr', 'design doc', 'schema', 'api', 'contract',

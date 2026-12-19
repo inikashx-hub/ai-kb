@@ -19,9 +19,14 @@ import {
 } from "../core/state.js";
 import { domEl } from "../core/helpers.js";
 import {
+  refreshCodePackBrief,
+  refreshCodeSlotConnectors,
+  renderMorningBriefCard,
   renderWorkspaceAccountsPanel,
   refreshWorkspaceMorningBrief,
 } from "./google-workspace.js";
+import { renderSubInfo } from "./studio-flashcards.js";
+import { getDomainPackChromeCopy, getPackFunctionScope } from "../../lib/coding-session-core.mjs";
 import {
   edgeAuthHeaders,
   edgeRelayAwareFetch,
@@ -93,18 +98,126 @@ export function renderActiveDomainPackChrome(): void {
         .join(`<span class="meta-sep" aria-hidden="true">·</span>`);
     }
   }
+  const chromeCopy = getDomainPackChromeCopy(pack);
+  const quickBtn = domEl("quickStudioBtn");
+  if (quickBtn) quickBtn.textContent = chromeCopy.quickActionLabel;
+  const dynSummary = domEl("tutorDynamicSummary");
+  if (dynSummary && (/^Live context ·/i.test(dynSummary.textContent || "") || /is part of the Code pack/i.test(dynSummary.textContent || ""))) {
+    dynSummary.textContent = chromeCopy.contextSummaryLabel;
+  }
+  const inputBox = domEl("tutorInputBox") as HTMLTextAreaElement | null;
+  if (inputBox) {
+    inputBox.placeholder = chromeCopy.inputPlaceholder;
+    inputBox.setAttribute("aria-label", chromeCopy.inputAriaLabel);
+  }
+  const statusEl = domEl("tutorStatusSummary");
+  if (statusEl && /Local (?:study|code) mode/i.test(statusEl.textContent || "")) {
+    statusEl.textContent = statusEl.textContent!.replace(/Local (?:study|code) mode/i, chromeCopy.statusKeysPrefix);
+  }
+  const briefStrip = domEl("homeBriefStrip");
+  if (briefStrip) {
+    briefStrip.setAttribute("aria-label", chromeCopy.briefKicker);
+    const kicker = briefStrip.querySelector(".home-brief-kicker");
+    if (kicker) kicker.textContent = chromeCopy.briefKicker;
+  }
+  const bPri = domEl("homeBriefPracticeBtn");
+  if (bPri) bPri.textContent = chromeCopy.briefPrimaryBtn;
+  const bSec = domEl("homeBriefAddTaskBtn");
+  if (bSec) bSec.textContent = chromeCopy.briefSecondaryBtn;
+  const bTer = domEl("homeBriefScheduleBtn");
+  if (bTer) bTer.textContent = chromeCopy.briefTertiaryBtn;
+  const bAcc = domEl("homeBriefAccountsBtn");
+  if (bAcc) bAcc.textContent = chromeCopy.briefAccountsBtn;
+
+  const scope = getPackFunctionScope(pack);
+  if (typeof document !== "undefined" && document.body) {
+    document.body.dataset.packProfile = scope.profile;
+  }
+
+  // Separate topbar & mobile navigation functions
+  const navStudio = domEl("navStudioBtn");
+  if (navStudio) navStudio.classList.toggle("hidden", !scope.showStudio);
+  document.querySelectorAll('.mobile-nav-btn[data-mode="studio"]').forEach(el => {
+    el.classList.toggle("hidden", !scope.showStudio);
+  });
+  document.querySelectorAll('#navMoreMenu [data-mode="audio"]').forEach(el => {
+    el.classList.toggle("hidden", !scope.showAudioCoach);
+  });
+  document.querySelectorAll('.mode-btn[data-mode="packs"], .mobile-nav-btn[data-mode="packs"]').forEach(el => {
+    el.textContent = scope.navPacksLabel;
+  });
+  document.querySelectorAll('#navMoreMenu [data-mode="journey"]').forEach(el => {
+    el.textContent = scope.navJourneyLabel;
+  });
+  const moreMenu = domEl("navMoreMenu");
+  if (moreMenu) moreMenu.setAttribute("aria-label", scope.moreMenuAriaLabel);
+
+  // Separate composer slash tools (Code-only engineering buttons vs Study/Shared)
+  const codeOnlyBtnIds = [
+    "tutorPlanModeBtn",
+    "tutorSlashCodeBtn",
+    "tutorSlashRewindBtn",
+    "tutorSlashLspBtn",
+    "tutorSlashGoalBtn",
+    "tutorSlashSecurityBtn",
+    "tutorSlashShipBtn",
+    "tutorSlashHooksBtn",
+    "tutorSlashSkillsBtn",
+    "tutorSlashTeamBtn",
+    "tutorSlashSandboxBtn",
+    "tutorSlashTeleportBtn",
+  ];
+  for (const id of codeOnlyBtnIds) {
+    domEl(id)?.classList.toggle("hidden", !scope.showCodeSlashTools);
+  }
+
+  // Separate Artifacts Workspace Code tab
+  domEl("artModeCodeBtn")?.classList.toggle("hidden", !scope.showCodeWorkbench);
+  const mobileArtTab = domEl("tutorMobileArtTab");
+  if (mobileArtTab) mobileArtTab.textContent = scope.mobileArtifactsLabel;
+
+  // Keep stats strip free of flashcard due count in Code mode
+  renderSubInfo();
 }
 
 export async function switchActiveDomainPack(packId: string): Promise<void> {
   const next = appState.domainPacksList.find((p: any) => p.id === packId);
   if (!next) return;
+  const scope = getPackFunctionScope(next);
   appState.activeDomainPackId = next.id;
   appState.domainPackPopoverOpen = false;
   domEl("domainPackPopover")?.classList.add("hidden");
   domEl("domainPackSwitcherBtn")?.setAttribute("aria-expanded", "false");
+
+  // Cleanly close/reset cross-pack UI surfaces when switching profiles
+  if (!scope.isCodePack) {
+    appState.tutorRewindOpen = false;
+    appState.tutorCodeIntelOpen = false;
+    appState.tutorExtOpen = false;
+    appState.tutorSurfaceOpen = false;
+    domEl("tutorRewindPopover")?.classList.add("hidden");
+    domEl("tutorCodeIntelPopover")?.classList.add("hidden");
+    domEl("tutorExtPopover")?.classList.add("hidden");
+    domEl("tutorSurfacePopover")?.classList.add("hidden");
+    if (appState.tutorArtifactMode === "code") {
+      appState.tutorArtifactMode = "preview";
+    }
+    if (appState.planModeActive) {
+      appState.planModeActive = false;
+      domEl("tutorPlanModeBanner")?.classList.add("hidden");
+      domEl("tutorPlanModeBtn")?.setAttribute("aria-pressed", "false");
+    }
+  } else {
+    if (appState.activeMode === "studio" || appState.activeMode === "audio") {
+      appState.activeMode = "home";
+      appState.currentMode = "home";
+    }
+  }
+
   saveLocalDomainPacksRegistry();
   renderActiveDomainPackChrome();
   renderWorkspaceAccountsPanel();
+  renderMorningBriefCard("home");
   refreshSeedArtifactsFromData();
   window.renderAllModes?.();
 
@@ -115,8 +228,15 @@ export async function switchActiveDomainPack(packId: string): Promise<void> {
       headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ packId: next.id }),
     });
-    await refreshWorkspaceVaultStatuses({ quiet: true, packId: next.id });
-    void refreshWorkspaceMorningBrief({ syncDigest: false });
+    if (scope.isCodePack) {
+      await Promise.all([
+        refreshCodeSlotConnectors({ quiet: true }),
+        refreshCodePackBrief(),
+      ]);
+    } else {
+      await refreshWorkspaceVaultStatuses({ quiet: true, packId: next.id });
+      void refreshWorkspaceMorningBrief({ syncDigest: false });
+    }
   } catch {}
 }
 
@@ -132,9 +252,10 @@ function renderDomainPackPopover(): void {
     .map((p: any) => {
       const isAct = p.id === appState.activeDomainPackId;
       const slotCount = Array.isArray(p.workspaceSlots) ? p.workspaceSlots.length : 0;
+      const kind = getPackFunctionScope(p).packKindLabel;
       return `
         <button type="button" class="nav-more-item ${isAct ? "active" : ""}" data-dp-pick="${escapeHtml(p.id)}" role="menuitem">
-          <span>${escapeHtml(p.shortLabel || p.name)}</span>
+          <span>${escapeHtml(p.shortLabel || p.name)} <span class="meta">(${escapeHtml(kind)})</span></span>
           <span class="meta tabular">${slotCount} slots${isAct ? " · Active" : ""}</span>
         </button>
       `;

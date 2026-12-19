@@ -1,4 +1,5 @@
-import { appState } from "../core/state.js";
+import { appState, getActiveDomainPack } from "../core/state.js";
+import { getPackFunctionScope } from "../../lib/coding-session-core.mjs";
 import { domEl, qs, qsa } from "../core/helpers.js";
 import { refreshLiveCoachVisibility } from "./audio-companion.js";
 import { renderJourney, renderSemantic } from "./clusters.js";
@@ -71,7 +72,11 @@ export const backNavState: BackNavFunction = Object.assign(
 export function switchMode(mode: string, sub: any = "", pushHistory = true): void {
   const prevMode = appState.activeMode || "home";
   const prevFocus = getClientFocusState({ activeMode: prevMode });
-  const m = String(mode || "home").toLowerCase();
+  let m = String(mode || "home").toLowerCase();
+  const activeScope = getPackFunctionScope(getActiveDomainPack());
+  if ((m === "studio" && !activeScope.showStudio) || (m === "audio" && !activeScope.showAudioCoach)) {
+    m = "home";
+  }
   if (sub && typeof sub === "object" && sub.backFrom) {
     if (m === "keys") backNavState.keysBackTo = String(sub.backFrom);
     if (m === "studio") backNavState.studioBackTo = String(sub.backFrom);

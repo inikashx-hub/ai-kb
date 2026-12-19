@@ -337,6 +337,8 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       args: Array.isArray(req.body?.args) ? req.body.args : [],
       cwd: req.body?.cwd || '',
       timeoutMs: req.body?.timeoutMs,
+      approved: Boolean(req.body?.approved),
+      commandLine: String(req.body?.commandLine || '').trim(),
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -593,7 +595,7 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
   app.get('/api/coding/sessions/:id/stack', async (req: Request, res: Response) => {
     const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
-    const out = ctx.codingManager.getBranchStack({
+    const out = await ctx.codingManager.getBranchStack({
       workspaceId: auth.workspaceId,
       sessionId: String(req.params.id || '').trim(),
       baseRef: String(req.query.baseRef || '').trim(),
@@ -784,6 +786,133 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       decidedBy: String(auth.userId || 'user').slice(0, 64),
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  // Category 4: Execution Security, OS Sandbox, Teleport / Resume & IDE Bridge
+  app.get('/api/coding/sandbox/status', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.getSandboxStatus({ workspaceId: auth.workspaceId });
+    return res.status(200).json(out);
+  });
+
+  app.get('/api/coding/security/policy', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.getPermissionPolicy({ workspaceId: auth.workspaceId });
+    return res.status(200).json(out);
+  });
+
+  app.post('/api/coding/security/policy', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const patch: Record<string, any> = {};
+    if (req.body?.mode !== undefined) patch.mode = req.body.mode;
+    if (req.body?.sandboxEnabled !== undefined) patch.sandboxEnabled = Boolean(req.body.sandboxEnabled);
+    if (req.body?.networkIsolated !== undefined) patch.networkIsolated = Boolean(req.body.networkIsolated);
+    if (req.body?.allowCompoundShellInSandbox !== undefined) patch.allowCompoundShellInSandbox = Boolean(req.body.allowCompoundShellInSandbox);
+    if (Array.isArray(req.body?.allowRules)) patch.allowRules = req.body.allowRules;
+    if (Array.isArray(req.body?.askRules)) patch.askRules = req.body.askRules;
+    if (Array.isArray(req.body?.denyRules)) patch.denyRules = req.body.denyRules;
+    const out = ctx.codingManager.updatePermissionPolicy({ workspaceId: auth.workspaceId, patch });
+    return res.status(200).json(out);
+  });
+
+  app.post('/api/coding/security/preview', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.previewExecPermission({
+      workspaceId: auth.workspaceId,
+      commandLine: String(req.body?.commandLine || '').trim(),
+      toolName: String(req.body?.toolName || 'code_exec').trim(),
+    });
+    return res.status(200).json(out);
+  });
+
+  app.get('/api/coding/teleport', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.listTeleportBundles({ workspaceId: auth.workspaceId });
+    return res.status(200).json(out);
+  });
+
+  app.post('/api/coding/teleport', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = await ctx.codingManager.createTeleportBundle({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      sourceSurface: String(req.body?.sourceSurface || 'web').trim(),
+      targetSurface: String(req.body?.targetSurface || 'cli').trim(),
+      threadId: String(req.body?.threadId || 'thread-coordinator').trim(),
+      threadTitle: String(req.body?.threadTitle || 'Coordinator').trim(),
+      recentTurns: Array.isArray(req.body?.recentTurns) ? req.body.recentTurns : [],
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/resume', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.resumeTeleportBundle({
+      workspaceId: auth.workspaceId,
+      codeOrId: String(req.body?.code || req.body?.codeOrId || '').trim(),
+      bundleJson: String(req.body?.bundleJson || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/ide-config', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const proto = String(req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
+    const host = String(req.get('x-forwarded-host') || req.get('host') || 'localhost:3000').split(',')[0].trim();
+    const origin = `${proto}://${host}`;
+    const out = ctx.codingManager.getIdeConfig({
+      ide: String(req.query.ide || 'vscode').trim(),
+      origin,
+    });
+    return res.status(200).json(out);
+  });
+
+  // Category 5: Code-Pack Repo/CI Slot Connectors & Live Repo Brief
+  app.get('/api/coding/connectors', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.getCodeSlotConnectors({ workspaceId: auth.workspaceId });
+    return res.status(200).json(out);
+  });
+
+  app.put('/api/coding/connectors/:slotId', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.upsertCodeSlotConnector({
+      workspaceId: auth.workspaceId,
+      slotId: String(req.params.slotId || '').trim(),
+      input: req.body || {},
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.delete('/api/coding/connectors/:slotId', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(
+      req,
+      req.query.workspaceId || req.body?.workspaceId,
+      'member'
+    );
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.deleteCodeSlotConnector({
+      workspaceId: auth.workspaceId,
+      slotId: String(req.params.slotId || '').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/brief', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.getCodePackBrief({ workspaceId: auth.workspaceId });
+    return res.status(200).json(out);
   });
 
   app.delete('/api/coding/sessions/:id', async (req: Request, res: Response) => {

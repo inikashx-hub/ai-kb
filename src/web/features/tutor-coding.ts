@@ -9,6 +9,7 @@ import {
 import { copyText, domEl, resolveSiteUrl } from "../core/helpers.js";
 import { escapeHtml } from "../../lib/studio-core.mjs";
 import {
+  getDomainPackChromeCopy,
   parsePlanDraftFromResponse,
   parseUnifiedDiffFiles,
   splitCodingShellCommand,
@@ -425,8 +426,20 @@ export function renderTutorSidebar(): void {
   if (memBadge) memBadge.textContent = `${memLines.length} note${memLines.length === 1 ? "" : "s"}`;
   if (memPreview) memPreview.textContent = memLines.length ? memLines.slice(0, 2).join(" · ") : "No shared cross-thread notes yet.";
   if (instPreview) {
+    const activePack = getActiveDomainPack();
     const inst = String(localStorage.getItem("ai_kb_project_inst_v1") || "").trim();
-    instPreview.textContent = inst ? `${inst.slice(0, 120)}...` : "Default SBI PO Mentor Profile active";
+    const instBadge = domEl("tutorInstBadge");
+    if (instBadge) {
+      instBadge.textContent =
+        activePack?.id === "software-engineering"
+          ? "Code Profile"
+          : `${activePack?.shortLabel || "Mentor"} Profile`.slice(0, 20);
+    }
+    instPreview.textContent = inst
+      ? `${inst.slice(0, 120)}...`
+      : activePack?.id === "software-engineering"
+        ? "Default Code Coordinator Profile active"
+        : `Default ${activePack?.shortLabel || "SBI PO"} Mentor Profile active`;
   }
   const pins = loadPinnedSourceIds();
   if (budgetTag) budgetTag.textContent = `${pins.size} pinned`;
@@ -535,18 +548,22 @@ export function renderTutorConversation(): void {
   const nodes = getActiveThreadNodes(active);
   if (!msgBox) return;
   if (!nodes.length) {
+    const chromeCopy = getDomainPackChromeCopy(pack);
     const starterTitle = isCoordActive
       ? `${pack?.shortLabel || pack?.name || "AI KB"} Coordinator`
-      : active.title || "Focused Study Worker";
+      : active.title || chromeCopy.workerFallbackTitle;
+    const starterBtnsHtml = chromeCopy.starterButtons
+      .map(
+        (b: { label: string; starter: string }) =>
+          `<button type="button" class="tutor-starter-btn" data-starter="${escapeHtml(b.starter)}">${escapeHtml(b.label)}</button>`
+      )
+      .join("\n          ");
     msgBox.innerHTML = `
       <div class="tutor-empty">
         <div class="title">${escapeHtml(starterTitle)}</div>
-        <div class="meta" style="margin-top:6px;">Grounded in your 5-Layer MUVERA KB, Mastery Docs, Semantic Clusters &amp; Isolated Coding Worktree. Pick a quick starter or type below:</div>
+        <div class="meta" style="margin-top:6px;">${escapeHtml(chromeCopy.emptySubtitle)}</div>
         <div class="tutor-starters" style="margin-top:12px;">
-          <button type="button" class="tutor-starter-btn" data-starter="/code Inspect the codebase with code_glob and summarize the architecture.">Coding Agent Task</button>
-          <button type="button" class="tutor-starter-btn" data-starter="Build a fast trap checklist and 3 exam drills from my weakest Quant &amp; Reasoning topics.">Weak Topics Drill</button>
-          <button type="button" class="tutor-starter-btn" data-starter="/dispatch Create parallel Quant Ratio drills || Reasoning Syllogism traps || Banking GA digest">Dispatch Parallel Workers</button>
-          <button type="button" class="tutor-starter-btn" data-starter="Review recent mistakes and create an interactive HTML summary card.">Mistake Radar Summary</button>
+          ${starterBtnsHtml}
         </div>
       </div>
     `;
@@ -1361,7 +1378,55 @@ export async function runCodingDiagnostics(): Promise<void> {
   }
 }
 
-export async function execCodingCommand(commandLine: string): Promise<void> {
+function renderCodingExecApprovalBar(): void {
+  const bar = domEl("codingExecApprovalBar");
+  if (!bar) return;
+  const pending = appState.codingPendingExec;
+  if (!pending) {
+    bar.innerHTML = "";
+    bar.className = "coding-notice hidden";
+    return;
+  }
+  const cmdText = String(pending.commandLine || "");
+  const suggestedRule = `Bash(${String(pending.command || cmdText.split(/\s+/)[0] || "")}:*)`;
+  bar.className = "coding-notice info";
+  bar.innerHTML = `
+    <div class="coding-exec-approval-row">
+      <span><strong>Approval required (${escapeHtml(pending.matchedRule || pending.mode || "manual")}):</strong> <code>${escapeHtml(cmdText)}</code></span>
+      <div class="btns">
+        <button type="button" class="primary-btn" id="codingExecApproveOnceBtn">Approve &amp; Run</button>
+        <button type="button" class="batch-btn" id="codingExecAllowRuleBtn">Allow ${escapeHtml(suggestedRule)}</button>
+        <button type="button" class="batch-btn" id="codingExecDismissBtn">Cancel</button>
+      </div>
+    </div>
+  `;
+  bar.querySelector("#codingExecApproveOnceBtn")?.addEventListener("click", () => {
+    const cmd = String(pending.commandLine || "");
+    appState.codingPendingExec = null;
+    renderCodingExecApprovalBar();
+    if (cmd) void execCodingCommand(cmd, { approved: true });
+  });
+  bar.querySelector("#codingExecAllowRuleBtn")?.addEventListener("click", async () => {
+    const cmd = String(pending.commandLine || "");
+    const curPol = appState.tutorPermissionPolicy || { allowRules: [] };
+    const nextAllow = Array.from(new Set([...(Array.isArray(curPol.allowRules) ? curPol.allowRules : []), suggestedRule]));
+    await fetch(resolveSiteUrl("api/coding/security/policy"), {
+      method: "POST",
+      credentials: "same-origin",
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ allowRules: nextAllow }),
+    }).catch(() => {});
+    appState.codingPendingExec = null;
+    renderCodingExecApprovalBar();
+    if (cmd) void execCodingCommand(cmd, { approved: true });
+  });
+  bar.querySelector("#codingExecDismissBtn")?.addEventListener("click", () => {
+    appState.codingPendingExec = null;
+    renderCodingExecApprovalBar();
+  });
+}
+
+export async function execCodingCommand(commandLine: string, opts: { approved?: boolean } = {}): Promise<void> {
   const sid = appState.codingActiveSessionId;
   if (!sid) {
     setCodingNotice("Select or create a worktree session first.", "err");
@@ -1376,14 +1441,33 @@ export async function execCodingCommand(commandLine: string): Promise<void> {
       method: "POST",
       credentials: "same-origin",
       headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ command: parsed.command, args: parsed.args }),
+      body: JSON.stringify({
+        command: parsed.command,
+        args: parsed.args,
+        commandLine: commandLine.trim(),
+        approved: Boolean(opts.approved),
+      }),
     });
     const data = await resp.json().catch(() => ({}));
+    if (resp.status === 409 && data?.requiresApproval) {
+      appState.codingPendingExec = {
+        commandLine: commandLine.trim(),
+        command: parsed.command,
+        matchedRule: data.matchedRule || "",
+        mode: data.mode || "manual",
+      };
+      renderCodingExecApprovalBar();
+      appendCodingTerminalText(`[awaiting approval: ${data.error || "Permission required"}]\n`);
+      return;
+    }
+    appState.codingPendingExec = null;
+    renderCodingExecApprovalBar();
     if (!codingWsHadChunkInRun) {
       if (data.stdout) appendCodingTerminalText(data.stdout);
       if (data.stderr) appendCodingTerminalText(data.stderr);
       if (!data.ok && data.error) appendCodingTerminalText(`${data.error}\n`);
-      appendCodingTerminalText(`[exit ${data.exitCode ?? (data.ok ? 0 : 1)} in ${data.durationMs ?? 0}ms]\n`);
+      const sbTag = data.sandboxBackend ? ` · ${data.sandboxBackend}` : "";
+      appendCodingTerminalText(`[exit ${data.exitCode ?? (data.ok ? 0 : 1)} in ${data.durationMs ?? 0}ms${sbTag}]\n`);
     }
     if (!resp.ok && data?.error) {
       setCodingNotice(data.error, "err");

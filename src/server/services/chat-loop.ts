@@ -3144,12 +3144,52 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         forceMcpDecision?.args && typeof forceMcpDecision.args === 'object' && !Array.isArray(forceMcpDecision.args)
           ? forceMcpDecision.args
           : fc.args || {};
+      const hookSessionId = String(codeArgs.sessionId || toolCtx?.codingSessionId || '');
+      let preHookBlocked: any = null;
+      if (
+        !(forceMcpDecision && !forceMcpDecision.approved) &&
+        fc.name !== 'code_session_start' &&
+        typeof codingManager?.runLifecycleHooks === 'function'
+      ) {
+        try {
+          const preRes = await codingManager.runLifecycleHooks({
+            workspaceId: wsId,
+            sessionId: hookSessionId,
+            event: 'PreToolUse',
+            toolName: fc.name,
+            args: codeArgs,
+          });
+          if (preRes?.blocked) {
+            preHookBlocked = preRes;
+          }
+        } catch {}
+      }
       if (forceMcpDecision && !forceMcpDecision.approved) {
         exec = {
           toolResult: { denied: true, error: 'Denied by user in coding action approval gate.' },
           addedSources: [],
           summary: `Denied: ${fc.name}`,
           layerLabel: 'Coding · Denied',
+          durationMs: Date.now() - t0,
+        };
+      } else if (preHookBlocked) {
+        const hookReason =
+          (preHookBlocked.results || [])
+            .filter((r: any) => r?.blocked)
+            .map((r: any) => r?.summary || r?.hookId || 'blocked')
+            .join('; ') || 'Blocked by PreToolUse lifecycle hook.';
+        exec = {
+          toolResult: {
+            ok: false,
+            denied: true,
+            hookBlocked: true,
+            hookEvent: 'PreToolUse',
+            hookResults: preHookBlocked.results || [],
+            error: `PreToolUse hook blocked ${fc.name}: ${hookReason}`,
+          },
+          addedSources: [],
+          summary: `Hook blocked: ${fc.name}`,
+          layerLabel: 'Coding · Hook Blocked',
           durationMs: Date.now() - t0,
         };
       } else if (fc.name === 'code_session_start') {
@@ -3414,6 +3454,41 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           layerLabel: prRes.localCommitOnly ? 'Coding · Local Commit' : 'Coding · GitHub PR',
           durationMs: Date.now() - t0,
         };
+      }
+      if (
+        !preHookBlocked &&
+        !(forceMcpDecision && !forceMcpDecision.approved) &&
+        exec?.toolResult?.ok !== false &&
+        (fc.name === 'code_write_file' ||
+          fc.name === 'code_edit_file' ||
+          fc.name === 'code_apply_patch' ||
+          fc.name === 'code_rollback' ||
+          fc.name === 'code_exec') &&
+        typeof codingManager?.runLifecycleHooks === 'function'
+      ) {
+        try {
+          const postRes = await codingManager.runLifecycleHooks({
+            workspaceId: wsId,
+            sessionId: hookSessionId,
+            event: 'PostToolUse',
+            toolName: fc.name,
+            args: codeArgs,
+          });
+          if (postRes?.results?.length) {
+            exec.toolResult = {
+              ...(exec.toolResult && typeof exec.toolResult === 'object' ? exec.toolResult : {}),
+              postHookResults: postRes.results,
+              ...(postRes.blocked
+                ? {
+                    hookWarning: `PostToolUse hook reported failure (${postRes.results
+                      .filter((r: any) => !r?.ok)
+                      .map((r: any) => r?.summary || r?.hookId)
+                      .join('; ')})`,
+                  }
+                : {}),
+            };
+          }
+        } catch {}
       }
     } else if (fc.name === 'ptc_exec') {
       const ptcArgs = fc.args && typeof fc.args === 'object' ? fc.args : {};

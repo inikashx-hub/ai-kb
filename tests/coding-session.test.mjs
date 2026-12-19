@@ -644,6 +644,15 @@ test('Category 2: slash commands, .lsp.json validation, TypeScript LSP navigatio
     const stackRes = await manager.getBranchStack({ workspaceId: 'ws_cat2', sessionId: session.sessionId });
     assert.equal(stackRes.ok, true);
     assert.ok(Array.isArray(stackRes.layers));
+    assert.ok(stackRes.dirtyFilesCount >= 1);
+    assert.ok(stackRes.layers.some(l => l.isWorkingTree || /working/i.test(String(l.title || l.id || ''))));
+
+    await manager.runDiagnostics({ workspaceId: 'ws_cat2', sessionId: session.sessionId });
+    const briefRes = manager.getCodePackBrief({ workspaceId: 'ws_cat2' });
+    assert.equal(briefRes.ok, true);
+    assert.ok(briefRes.brief.modifiedFilesCount >= 1);
+    assert.equal(typeof briefRes.brief.errorCount, 'number');
+    assert.equal(typeof briefRes.brief.warningCount, 'number');
 
     const added = manager.addInlineReviewComment({
       workspaceId: 'ws_cat2',
