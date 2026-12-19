@@ -58,6 +58,7 @@
           <span class="offline-flag hidden" id="pwaOfflineFlag">Offline</span>
           <button type="button" class="batch-btn hidden" id="pwaInstallBtn" title="Install app for offline study &amp; push alerts">Install</button>
           <button type="button" class="batch-btn" id="openDomainPackBuilderBtn">Manage Packs</button>
+          <a href="./code/" class="batch-btn hidden" id="openCodeIdeLink" style="text-decoration:none;color:inherit;display:inline-flex;align-items:center;" title="Open Code IDE in full window">Full IDE ↗</a>
           <button type="button" class="batch-btn" id="topbarAuthBtn" aria-expanded="false" aria-controls="authWorkspaceModal">Sign In</button>
         </div>
       </div>
@@ -1062,22 +1063,22 @@
                 <input type="checkbox" id="tutorBgModeCheck" />
                 Background
               </label>
-              <button type="button" class="batch-btn tutor-plan-toggle-btn" id="tutorPlanModeBtn" aria-pressed="false" title="Toggle read-only Plan Mode (Shift+Tab)">Plan Mode</button>
+              <button type="button" class="batch-btn tutor-plan-toggle-btn hidden" id="tutorPlanModeBtn" aria-pressed="false" title="Toggle read-only Plan Mode (Shift+Tab)">Plan Mode</button>
               <button type="button" class="batch-btn" id="tutorSlashBtwBtn" title="Open /btw side question drawer">/btw</button>
               <button type="button" class="batch-btn" id="tutorSlashDispatchBtn" title="Open parallel worker launcher">/dispatch</button>
               <button type="button" class="batch-btn" id="tutorSlashSynthBtn" title="Synthesize worker outputs into Coordinator brief">/synthesize</button>
               <button type="button" class="batch-btn" id="tutorSlashWebBtn" title="Browse &amp; extract a public web page (/web url)">/web</button>
-              <button type="button" class="batch-btn" id="tutorSlashCodeBtn" title="Open Coding Worktree Workbench (/code task)">/code</button>
+              <button type="button" class="batch-btn hidden" id="tutorSlashCodeBtn" title="Open Coding Worktree Workbench (/code task)">/code</button>
               <button type="button" class="batch-btn" id="tutorSlashCompactBtn" title="Compact conversation history with optional focus (/compact focus)">/compact</button>
-              <button type="button" class="batch-btn" id="tutorSlashContextBtn" aria-expanded="false" aria-controls="tutorContextPopover" title="Inspect live token breakdown and discovered repo rules (/context)">/context</button>
-              <button type="button" class="batch-btn" id="tutorSlashRewindBtn" aria-expanded="false" aria-controls="tutorRewindPopover" title="Rewind chat and git worktree to a checkpoint (/rewind)">/rewind</button>
-              <button type="button" class="batch-btn" id="tutorSlashLspBtn" aria-expanded="false" aria-controls="tutorCodeIntelPopover" title="Open LSP &amp; Symbols inspector (/lsp)">/lsp</button>
-              <button type="button" class="batch-btn" id="tutorSlashGoalBtn" aria-expanded="false" aria-controls="tutorCodeIntelPopover" title="Run autonomous /goal or recurring /loop check">/goal</button>
-              <button type="button" class="batch-btn" id="tutorSlashSecurityBtn" aria-expanded="false" aria-controls="tutorCodeIntelPopover" title="Run static security review (/security-review)">/security</button>
-              <button type="button" class="batch-btn" id="tutorSlashShipBtn" aria-expanded="false" aria-controls="tutorCodeIntelPopover" title="Run /ship verification gates &amp; PR checklist">/ship</button>
-              <button type="button" class="batch-btn" id="tutorSlashHooksBtn" aria-expanded="false" aria-controls="tutorExtPopover" title="Inspect &amp; run lifecycle hooks (.hooks.json)">/hooks</button>
-              <button type="button" class="batch-btn" id="tutorSlashSkillsBtn" aria-expanded="false" aria-controls="tutorExtPopover" title="Browse SKILL.md bundles, /skill-doctor &amp; plugin eval">/skills</button>
-              <button type="button" class="batch-btn" id="tutorSlashTeamBtn" aria-expanded="false" aria-controls="tutorExtPopover" title="Open peer-to-peer Agent Teams task board, mailbox &amp; permissions">/team</button>
+              <button type="button" class="batch-btn" id="tutorSlashContextBtn" aria-expanded="false" aria-controls="tutorContextPopover" title="Inspect live token breakdown and context budget (/context)">/context</button>
+              <button type="button" class="batch-btn hidden" id="tutorSlashRewindBtn" aria-expanded="false" aria-controls="tutorRewindPopover" title="Rewind chat and git worktree to a checkpoint (/rewind)">/rewind</button>
+              <button type="button" class="batch-btn hidden" id="tutorSlashLspBtn" aria-expanded="false" aria-controls="tutorCodeIntelPopover" title="Open LSP &amp; Symbols inspector (/lsp)">/lsp</button>
+              <button type="button" class="batch-btn hidden" id="tutorSlashGoalBtn" aria-expanded="false" aria-controls="tutorCodeIntelPopover" title="Run autonomous /goal or recurring /loop check">/goal</button>
+              <button type="button" class="batch-btn hidden" id="tutorSlashSecurityBtn" aria-expanded="false" aria-controls="tutorCodeIntelPopover" title="Run static security review (/security-review)">/security</button>
+              <button type="button" class="batch-btn hidden" id="tutorSlashShipBtn" aria-expanded="false" aria-controls="tutorCodeIntelPopover" title="Run /ship verification gates &amp; PR checklist">/ship</button>
+              <button type="button" class="batch-btn hidden" id="tutorSlashHooksBtn" aria-expanded="false" aria-controls="tutorExtPopover" title="Inspect &amp; run lifecycle hooks (.hooks.json)">/hooks</button>
+              <button type="button" class="batch-btn hidden" id="tutorSlashSkillsBtn" aria-expanded="false" aria-controls="tutorExtPopover" title="Browse SKILL.md bundles, /skill-doctor &amp; plugin eval">/skills</button>
+              <button type="button" class="batch-btn hidden" id="tutorSlashTeamBtn" aria-expanded="false" aria-controls="tutorExtPopover" title="Open peer-to-peer Agent Teams task board, mailbox &amp; permissions">/team</button>
               <button type="button" class="batch-btn" id="tutorVoiceBtn" aria-pressed="false" title="Start hands-free live voice conversation with this thread tutor">Voice</button>
               <button type="button" class="batch-btn" id="tutorCopyPromptBtn" title="Copy Instructions + Memory + Retrieved Sources + Question">Copy Grounded Prompt</button>
             </div>
@@ -1120,7 +1121,7 @@
             </div>
             <div class="tutor-ambient-insight hidden" id="tutorAmbientInsightBar" role="region" aria-label="Prepared insight" data-inference-id=""></div>
             <div class="tutor-input-row">
-              <textarea id="tutorInputBox" rows="2" placeholder="Ask a doubt, /plan (Shift+Tab), /compact focus, /context, /rewind, /clear, /code, or /dispatch..." aria-label="Ask your project tutor"></textarea>
+              <textarea id="tutorInputBox" rows="2" placeholder="Ask a doubt, /compact focus, /context, /clear, /btw, or /dispatch..." aria-label="Ask your project tutor"></textarea>
               <div class="tutor-send-col">
                 <button type="button" class="primary-btn" id="tutorSendBtn">Send</button>
                 <button type="button" class="rec-btn hidden" id="tutorStopBtn">Stop</button>
@@ -1159,7 +1160,7 @@
               <button type="button" class="seg-btn active" id="artModePreviewBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Preview</button>
               <button type="button" class="seg-btn" id="artModeSourceBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Source</button>
               <button type="button" class="seg-btn" id="artModeRunnerBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Runner</button>
-              <button type="button" class="seg-btn" id="artModeCodeBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Code</button>
+              <button type="button" class="seg-btn hidden" id="artModeCodeBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">IDE</button>
             </div>
           </div>
 
@@ -1174,6 +1175,31 @@
           <div class="artifact-viewer" id="artifactViewerBody"></div>
 
           <div class="coding-workbench hidden" id="codingWorkbenchPane">
+            <div class="code-pack-ide-bar">
+              <div class="segmented" role="tablist" aria-label="Code IDE mode" style="padding:2px;">
+                <button type="button" class="seg-btn active" id="codingEngineIdeBtn" data-coding-engine="ide" role="tab" aria-selected="true">Browser IDE</button>
+                <button type="button" class="seg-btn" id="codingEngineWorktreeBtn" data-coding-engine="worktree" role="tab" aria-selected="false">Git Worktree</button>
+              </div>
+              <span class="meta tabular code-ide-bridge-status" id="codeIdeBridgeStatus">Connecting IDE...</span>
+              <div class="code-pack-ide-actions">
+                <button type="button" class="batch-btn" id="codeIdeImportBtn" title="Import full GitHub repository (up to 5,000 files)">Import Repo</button>
+                <button type="button" class="batch-btn" id="codeIdeShareFileBtn" title="Attach active IDE file into active parallel thread">File → Thread</button>
+                <button type="button" class="batch-btn" id="codeIdeSpawnDiffBtn" title="Spawn a parallel worker thread to review the current diff">Diff → Worker</button>
+                <button type="button" class="batch-btn" id="codeIdeRunTestsBtn" title="Run tests in IDE sandbox">Run Tests</button>
+                <a href="./code/" class="batch-btn" style="text-decoration:none;color:inherit;display:inline-flex;align-items:center;" title="Open Code IDE in full window">↗</a>
+              </div>
+            </div>
+
+            <div class="code-ide-embed-wrap" id="codeIdeEmbedWrap">
+              <iframe
+                id="embeddedCodeIdeFrame"
+                class="code-ide-embed-frame"
+                title="Integrated Code IDE"
+                loading="lazy"
+              ></iframe>
+            </div>
+
+            <div class="coding-worktree-body hidden" id="codingWorktreeBody">
             <div class="coding-session-bar">
               <select id="codingSessionSelect" aria-label="Select coding worktree session"></select>
               <button type="button" class="primary-btn" id="codingNewSessionBtn">+ New Worktree</button>
@@ -1264,6 +1290,7 @@
               </div>
               <div class="meta hidden" id="codingPrNotice" role="status" aria-live="polite"></div>
             </form>
+            </div>
           </div>
         </aside>
       </div>

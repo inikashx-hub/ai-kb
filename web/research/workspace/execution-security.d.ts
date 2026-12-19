@@ -21,6 +21,7 @@ export interface PermissionPolicy {
     sandboxEnabled: boolean;
     allowCompoundShellInSandbox: boolean;
     networkIsolated: boolean;
+    allowLocalPorts?: number[];
     allowRules: string[];
     askRules: string[];
     denyRules: string[];
@@ -63,6 +64,7 @@ export interface TeleportSessionBundle {
     baseRef: string;
     permissionMode: PermissionMode;
     allowRules: string[];
+    askRules?: string[];
     denyRules: string[];
     threadId: string;
     threadTitle: string;
@@ -82,6 +84,7 @@ export interface TeleportSessionBundle {
         warningCount: number;
     };
     digest: string;
+    serverSignature?: string;
 }
 export interface IdeIntegrationConfig {
     ide: 'vscode' | 'jetbrains';
@@ -133,6 +136,7 @@ export declare function evaluateExecutionPermission(policyInput: Partial<Permiss
     toolName: string;
     subject: string;
     commandLine?: string;
+    toolArgs?: Record<string, any>;
     isEdit?: boolean;
     isRead?: boolean;
     sandboxed?: boolean;
@@ -145,13 +149,17 @@ export declare function sanitizeSandboxEnv(envObj?: Record<string, string | unde
  * Build a strictly parameterized (shell: false) spawn specification for an OS sandbox backend.
  * Never constructs an interpolated host shell string.
  */
+export declare const SANDBOX_DENIED_CREDENTIAL_SUBPATHS: readonly ['.ssh', '.aws', '.config/gcloud', '.azure', '.gnupg', '.kube', '.docker', '.netrc', '.npmrc', '.pypirc'];
 export declare function buildSandboxedSpawnSpec(opts: {
     backend: OsSandboxBackendId;
     worktreeDir: string;
     execCwd: string;
     command: string;
     args: string[];
+    homeDir?: string;
+    existingCredPaths?: string[];
     networkIsolated?: boolean;
+    allowLocalPorts?: number[];
     allowCompoundShell?: boolean;
     compoundCommandLine?: string;
 }): {
@@ -178,6 +186,7 @@ export declare function buildTeleportSessionBundle(input: {
     baseRef?: string;
     permissionMode?: PermissionMode;
     allowRules?: string[];
+    askRules?: string[];
     denyRules?: string[];
     threadId?: string;
     threadTitle?: string;

@@ -49,7 +49,9 @@ const HARD_BLOCK_PATTERNS = [
     { re: /\b(?:shutdown|reboot|poweroff|halt)\b/i, reason: 'Host power/control command is hard-blocked.' },
     { re: /\/etc\/(?:shadow|sudoers)\b/i, reason: 'Protected system credential path is hard-blocked.' },
     { re: /~\/\.ssh\/|\/\.ssh\/id_(?:rsa|ed25519|ecdsa)\b/i, reason: 'Private SSH key access is hard-blocked.' },
-    { re: /\bprintenv\b|\benv\s*$/i, reason: 'Dumping raw environment secrets is hard-blocked.' },
+    { re: /\bprintenv\b|\benv\s*(?:\||;|&&|\|\||$)/i, reason: 'Dumping raw environment secrets is hard-blocked.' },
+    { re: /\bnode\b[^\n]*\bprocess\.env\b|\bpython3?\b[^\n]*\bos\.environ\b/i, reason: 'Inline script environment secret dump is hard-blocked.' },
+    { re: /\b(?:cat|head|tail|less|more|grep|rg|awk|sed)\s+(?:[^|;\n]*[\s/'"])?\.env(?:\.[a-z0-9_-]+)?(?=$|[\s'"|;])/i, reason: 'Direct shell read of .env secrets is hard-blocked.' },
 ];
 export function normalizePermissionMode(raw = '') {
     const s = String(raw || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -122,10 +124,22 @@ export function parsePermissionRule(rawRule = '', defaultAction = 'allow') {
         }
         return null;
     }
-    const tool = normalizeToolClass(fnMatch[1]);
+    const rawTool = fnMatch[1];
+    const tool = normalizeToolClass(rawTool);
     const pattern = fnMatch[2].trim();
     if (!pattern)
         return null;
+    // Support granular MCP tool parameter rules, e.g. mcp__github__create_pull_request(repo:acme/*)
+    if (/^mcp__/i.test(rawTool)) {
+        const qualifiedPattern = `${rawTool.toLowerCase()}(${pattern})`;
+        return {
+            id: `${action}:MCP:${qualifiedPattern.toLowerCase()}`,
+            action,
+            tool: 'MCP',
+            pattern: qualifiedPattern,
+            raw: `${rawTool}(${pattern})`,
+        };
+    }
     return {
         id: `${action}:${tool}:${pattern.toLowerCase()}`,
         action,
@@ -163,8 +177,14 @@ export function matchPermissionPattern(pattern = '', subject = '') {
         const ch = pat[i];
         if (ch === '*') {
             if (pat[i + 1] === '*') {
-                rx += '.*';
-                i += 1;
+                if (pat[i + 2] === '/') {
+                    rx += '(?:.*/)?';
+                    i += 2;
+                }
+                else {
+                    rx += '.*';
+                    i += 1;
+                }
             }
             else {
                 rx += '.*';
@@ -200,7 +220,9 @@ export function detectHardBlockedCommand(commandLine = '') {
  */
 export function evaluateExecutionPermission(policyInput, req) {
     const mode = normalizePermissionMode(policyInput?.mode || 'manual');
-    const toolClass = normalizeToolClass(req.toolName);
+    const rawToolLower = String(req.toolName || '').trim().toLowerCase();
+    const isMcpCall = rawToolLower.startsWith('mcp__');
+    const toolClass = isMcpCall ? 'MCP' : normalizeToolClass(req.toolName);
     const subject = String(req.subject || req.commandLine || '').trim();
     const effectiveCmd = String(req.commandLine || (toolClass === 'Bash' ? subject : '')).trim();
     if (toolClass === 'Bash' || effectiveCmd) {
@@ -226,6 +248,22 @@ export function evaluateExecutionPermission(policyInput, req) {
     const matchesRule = (rule) => {
         if (rule.tool !== 'Any' && rule.tool !== toolClass)
             return false;
+        // Granular MCP parameter match: mcp__server__tool(param:pattern)
+        if (rule.tool === 'MCP' && isMcpCall) {
+            const m = rule.pattern.match(/^(mcp__[a-z0-9_-]+)\(([^:]+):(.*)\)$/i);
+            if (m) {
+                const [, ruleTool, paramKey, paramPattern] = m;
+                if (ruleTool.toLowerCase() !== rawToolLower)
+                    return false;
+                const val = req.toolArgs && typeof req.toolArgs === 'object' ? req.toolArgs[paramKey.trim()] : undefined;
+                if (val === undefined || val === null)
+                    return false;
+                return matchPermissionPattern(paramPattern.trim(), String(val));
+            }
+            if (/^mcp__/i.test(rule.pattern)) {
+                return matchPermissionPattern(rule.pattern, rawToolLower);
+            }
+        }
         return matchPermissionPattern(rule.pattern, subject);
     };
     for (const r of denyRules) {
@@ -338,10 +376,26 @@ export function sanitizeSandboxEnv(envObj = {}) {
  * Build a strictly parameterized (shell: false) spawn specification for an OS sandbox backend.
  * Never constructs an interpolated host shell string.
  */
+export const SANDBOX_DENIED_CREDENTIAL_SUBPATHS = [
+    '.ssh',
+    '.aws',
+    '.config/gcloud',
+    '.azure',
+    '.gnupg',
+    '.kube',
+    '.docker',
+    '.netrc',
+    '.npmrc',
+    '.pypirc',
+];
 export function buildSandboxedSpawnSpec(opts) {
-    const { backend, worktreeDir, execCwd, command, args, networkIsolated = true, allowCompoundShell = false, compoundCommandLine = '', } = opts;
+    const { backend, worktreeDir, execCwd, command, args, homeDir = '', existingCredPaths = [], networkIsolated = true, allowLocalPorts = [], allowCompoundShell = false, compoundCommandLine = '', } = opts;
     const cleanArgs = Array.isArray(args) ? args.map(a => String(a ?? '')) : [];
     const wantsCompound = Boolean(allowCompoundShell && compoundCommandLine && /[|&;<>]/.test(compoundCommandLine));
+    const cleanPorts = Array.isArray(allowLocalPorts)
+        ? Array.from(new Set(allowLocalPorts.map(p => Math.floor(Number(p))).filter(p => Number.isInteger(p) && p >= 1 && p <= 65535))).slice(0, 16)
+        : [];
+    const cleanHome = String(homeDir || '').replace(/\/+$/, '');
     if (backend === 'bwrap') {
         const bwrapArgs = [
             '--die-with-parent',
@@ -360,8 +414,20 @@ export function buildSandboxedSpawnSpec(opts) {
             '--unshare-pid',
             '--unshare-ipc',
             '--unshare-uts',
-            '--',
         ];
+        // Deny access to local SSH keys, cloud logins, and credential stores inside sandboxed commands
+        if (Array.isArray(existingCredPaths) && existingCredPaths.length > 0) {
+            for (const credPath of existingCredPaths.slice(0, 16)) {
+                const cleanCred = String(credPath || '').trim();
+                if (cleanCred && cleanCred.startsWith('/') && !worktreeDir.startsWith(cleanCred)) {
+                    bwrapArgs.push('--tmpfs', cleanCred);
+                }
+            }
+        }
+        if (cleanHome) {
+            bwrapArgs.push('--setenv', 'HOME', '/tmp');
+        }
+        bwrapArgs.push('--');
         if (wantsCompound) {
             bwrapArgs.push('/bin/bash', '-lc', compoundCommandLine);
             return { spawnCommand: 'bwrap', spawnArgs: bwrapArgs, osIsolated: true, usedCompoundShell: true, backend };
@@ -370,9 +436,19 @@ export function buildSandboxedSpawnSpec(opts) {
         return { spawnCommand: 'bwrap', spawnArgs: bwrapArgs, osIsolated: true, usedCompoundShell: false, backend };
     }
     if (backend === 'sandbox-exec') {
-        const netClause = networkIsolated ? '(deny network*)' : '(allow network*)';
+        const localPortRules = networkIsolated && cleanPorts.length > 0
+            ? cleanPorts.map(p => `(allow network-outbound (remote ip "localhost:${p}"))`).join(' ')
+            : '';
+        const netClause = networkIsolated ? `(deny network*) ${localPortRules}`.trim() : '(allow network*)';
         const safeWorktree = worktreeDir.replace(/["\\]/g, '\\$&');
-        const profile = `(version 1) (allow default) (deny file-write*) (allow file-write* (subpath "${safeWorktree}") (subpath "/tmp") (subpath "/private/tmp")) ${netClause}`;
+        const credReadDenies = cleanHome
+            ? SANDBOX_DENIED_CREDENTIAL_SUBPATHS.map(rel => {
+                const full = `${cleanHome}/${rel}`.replace(/["\\]/g, '\\$&');
+                const kind = rel.startsWith('.') && (rel.endsWith('rc')) ? 'literal' : 'subpath';
+                return `(deny file-read* (${kind} "${full}"))`;
+            }).join(' ')
+            : '';
+        const profile = `(version 1) (allow default) (deny file-write*) (allow file-write* (subpath "${safeWorktree}") (subpath "/tmp") (subpath "/private/tmp")) ${credReadDenies} ${netClause}`.replace(/\s+/g, ' ').trim();
         const seArgs = ['-p', profile, '--'];
         if (wantsCompound) {
             seArgs.push('/bin/bash', '-lc', compoundCommandLine);
@@ -410,14 +486,20 @@ export function computePortableBundleDigest(payload) {
         schemaVersion: payload.schemaVersion,
         bundleId: payload.bundleId,
         handoffCode: payload.handoffCode,
+        expiresAt: payload.expiresAt,
         workspaceId: payload.workspaceId,
         sessionId: payload.sessionId,
         branch: payload.branch,
         baseRef: payload.baseRef,
         permissionMode: payload.permissionMode,
+        allowRules: Array.isArray(payload.allowRules) ? payload.allowRules : [],
+        askRules: Array.isArray(payload.askRules) ? payload.askRules : [],
+        denyRules: Array.isArray(payload.denyRules) ? payload.denyRules : [],
         threadId: payload.threadId,
         recentTurns: payload.recentTurns,
         modifiedFiles: payload.modifiedFiles,
+        diffSummary: payload.diffSummary || null,
+        diagnosticsSummary: payload.diagnosticsSummary || null,
     });
     let h1 = 0x811c9dc5;
     let h2 = 0x01000193;
@@ -448,6 +530,7 @@ export function buildTeleportSessionBundle(input) {
         baseRef: String(input.baseRef || 'HEAD').trim().slice(0, 80),
         permissionMode: normalizePermissionMode(input.permissionMode || 'manual'),
         allowRules: Array.isArray(input.allowRules) ? input.allowRules.slice(0, 40).map(String) : [],
+        askRules: Array.isArray(input.askRules) ? input.askRules.slice(0, 40).map(String) : [],
         denyRules: Array.isArray(input.denyRules) ? input.denyRules.slice(0, 40).map(String) : [],
         threadId: String(input.threadId || 'thread-coordinator').trim().slice(0, 80),
         threadTitle: String(input.threadTitle || 'Coordinator').trim().slice(0, 120),
@@ -594,6 +677,9 @@ export function normalizePermissionPolicy(raw) {
             .map(x => String(x || '').trim())
             .filter(x => x.length > 0 && x.length <= 200))).slice(0, 60);
     };
+    const sanitizePorts = (arr) => Array.isArray(arr)
+        ? Array.from(new Set(arr.map(x => Math.floor(Number(x))).filter(p => Number.isInteger(p) && p >= 1 && p <= 65535))).slice(0, 16)
+        : [];
     return {
         mode,
         sandboxEnabled: raw?.sandboxEnabled !== undefined ? Boolean(raw.sandboxEnabled) : DEFAULT_PERMISSION_POLICY.sandboxEnabled,
@@ -601,6 +687,7 @@ export function normalizePermissionPolicy(raw) {
             ? Boolean(raw.allowCompoundShellInSandbox)
             : DEFAULT_PERMISSION_POLICY.allowCompoundShellInSandbox,
         networkIsolated: raw?.networkIsolated !== undefined ? Boolean(raw.networkIsolated) : DEFAULT_PERMISSION_POLICY.networkIsolated,
+        allowLocalPorts: sanitizePorts(raw?.allowLocalPorts),
         allowRules: sanitizeList(raw?.allowRules, DEFAULT_PERMISSION_POLICY.allowRules),
         askRules: sanitizeList(raw?.askRules, DEFAULT_PERMISSION_POLICY.askRules),
         denyRules: sanitizeList(raw?.denyRules, DEFAULT_PERMISSION_POLICY.denyRules),

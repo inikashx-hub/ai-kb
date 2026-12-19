@@ -10,6 +10,7 @@ import { copyText, domEl, resolveSiteUrl } from "../core/helpers.js";
 import { escapeHtml } from "../../lib/studio-core.mjs";
 import {
   getDomainPackChromeCopy,
+  getPackFunctionScope,
   parsePlanDraftFromResponse,
   parseUnifiedDiffFiles,
   splitCodingShellCommand,
@@ -268,12 +269,17 @@ export function renderArtifactWorkspace(preferredId?: string): void {
   if (codingPaneEarly) codingPaneEarly.classList.toggle("hidden", modeEarly !== "code");
   if (artBarEarly) artBarEarly.classList.toggle("hidden", modeEarly === "code");
   if (bodyEl) bodyEl.classList.toggle("hidden", modeEarly === "code");
+  domEl("tutorGrid")?.classList.toggle("ide-expanded", modeEarly === "code");
   ["Preview", "Source", "Runner", "Code"].forEach(label => {
     const b = domEl(`artMode${label}Btn`);
     if (b) b.classList.toggle("active", modeEarly === label.toLowerCase());
   });
   if (modeEarly === "code") {
-    if (!codingSessionsBootstrapped) {
+    const activeEngine = String(appState.codingEngineMode || "ide");
+    applyCodingEngineVisibility(activeEngine);
+    if (activeEngine === "ide") {
+      ensureEmbeddedCodeIdeMounted();
+    } else if (!codingSessionsBootstrapped) {
       codingSessionsBootstrapped = true;
       void syncCodingWorkbench({ quiet: true });
     }
@@ -790,6 +796,36 @@ export function renderTutorConversation(): void {
       }
     });
   });
+  // In Code pack, add one-click "Apply to IDE" bar under assistant code blocks
+  if (getPackFunctionScope(pack).isCodePack) {
+    msgBox.querySelectorAll(".tutor-msg.model .tutor-msg-body pre").forEach((preEl: any) => {
+      if (preEl.nextElementSibling?.classList?.contains("tutor-code-apply-row")) return;
+      const codeText = String(preEl.querySelector("code")?.textContent ?? preEl.textContent ?? "");
+      if (!codeText.trim()) return;
+      const firstLine = codeText.split("\n")[0]?.trim() || "";
+      const pathMatch = /^(?:\/\/|#|<!--)\s*(?:file:\s*)?([A-Za-z0-9._/-]+\.[A-Za-z0-9]+)/.exec(firstLine);
+      const suggestedPath = pathMatch ? pathMatch[1] : "";
+      const bar = document.createElement("div");
+      bar.className = "tutor-code-apply-row";
+      bar.innerHTML = `<span class="meta">${escapeHtml(suggestedPath || "Code snippet")}</span><button type="button" class="batch-btn">Apply to IDE</button>`;
+      const btn = bar.querySelector("button") as HTMLButtonElement | null;
+      btn?.addEventListener("click", () => {
+        appState.tutorArtifactMode = "code";
+        appState.codingEngineMode = "ide";
+        renderArtifactWorkspace();
+        ensureEmbeddedCodeIdeMounted();
+        postToEmbeddedCodeIde("apply-code-block", {
+          path: suggestedPath,
+          content: codeText.replace(/\n$/, ""),
+        });
+        btn.textContent = "Sent to IDE";
+        setTimeout(() => {
+          btn.textContent = "Apply to IDE";
+        }, 1600);
+      });
+      preEl.insertAdjacentElement("afterend", bar);
+    });
+  }
   msgBox.scrollTop = msgBox.scrollHeight;
 }
 
@@ -1792,9 +1828,168 @@ export function initCodingWorkbenchBindings(): void {
   if (typeof window !== "undefined" && !(window as any).__aikbCodingEvtBound) {
     (window as any).__aikbCodingEvtBound = true;
     window.addEventListener("ai-kb-coding-event", () => {
-      if (appState.tutorArtifactMode === "code") {
+      if (appState.tutorArtifactMode === "code" && (appState.codingEngineMode || "ide") === "worktree") {
         void syncCodingWorkbench({ quiet: true });
       }
     });
   }
+
+  // Merged Code IDE <-> Parallel Threads bridge bindings
+  const ideEngBtn = domEl("codingEngineIdeBtn");
+  const wtEngBtn = domEl("codingEngineWorktreeBtn");
+  if (ideEngBtn && !ideEngBtn.dataset.bound) {
+    ideEngBtn.dataset.bound = "1";
+    ideEngBtn.addEventListener("click", () => setCodingEngineMode("ide"));
+  }
+  if (wtEngBtn && !wtEngBtn.dataset.bound) {
+    wtEngBtn.dataset.bound = "1";
+    wtEngBtn.addEventListener("click", () => setCodingEngineMode("worktree"));
+  }
+  const impBtn = domEl("codeIdeImportBtn");
+  if (impBtn && !impBtn.dataset.bound) {
+    impBtn.dataset.bound = "1";
+    impBtn.addEventListener("click", () => {
+      ensureEmbeddedCodeIdeMounted();
+      postToEmbeddedCodeIde("open-import-dialog", {});
+    });
+  }
+  const shareBtn = domEl("codeIdeShareFileBtn");
+  if (shareBtn && !shareBtn.dataset.bound) {
+    shareBtn.dataset.bound = "1";
+    shareBtn.addEventListener("click", () => {
+      ensureEmbeddedCodeIdeMounted();
+      postToEmbeddedCodeIde("share-active-to-thread", { spawnWorker: false });
+    });
+  }
+  const diffWorkerBtn = domEl("codeIdeSpawnDiffBtn");
+  if (diffWorkerBtn && !diffWorkerBtn.dataset.bound) {
+    diffWorkerBtn.dataset.bound = "1";
+    diffWorkerBtn.addEventListener("click", () => {
+      ensureEmbeddedCodeIdeMounted();
+      postToEmbeddedCodeIde("share-diff-to-thread", { spawnWorker: true });
+    });
+  }
+  const runTestsBtn = domEl("codeIdeRunTestsBtn");
+  if (runTestsBtn && !runTestsBtn.dataset.bound) {
+    runTestsBtn.dataset.bound = "1";
+    runTestsBtn.addEventListener("click", () => {
+      ensureEmbeddedCodeIdeMounted();
+      postToEmbeddedCodeIde("run-tests", {});
+    });
+  }
+
+  if (typeof window !== "undefined" && !(window as any).__aikbIdeBridgeBound) {
+    (window as any).__aikbIdeBridgeBound = true;
+    window.addEventListener("message", (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
+      const data = ev.data;
+      if (!data || data.source !== "aikb-code-ide") return;
+      const p = data.payload || {};
+
+      if (data.type === "ide-ready" || data.type === "workspace-status") {
+        appState.embeddedIdeStatus = p;
+        const stEl = domEl("codeIdeBridgeStatus");
+        if (stEl) {
+          const diffPart = p.diffChangedCount ? ` · Δ${p.diffChangedCount}` : "";
+          const errPart = p.errorsCount ? ` · ${p.errorsCount} err` : "";
+          stEl.textContent = `${p.repoName || "IDE"} · ${p.fileCount || 0}f${diffPart}${errPart}`;
+          stEl.title = p.activeFile ? `Active file: ${p.activeFile}` : String(p.repoName || "");
+        }
+        return;
+      }
+
+      if (data.type === "send-to-thread" && p.text) {
+        const inp = domEl("tutorInputBox") as HTMLTextAreaElement | null;
+        if (inp) {
+          inp.value = inp.value.trim() ? `${inp.value.trim()}\n\n${p.text}` : String(p.text);
+          inp.focus();
+        }
+        const stEl = domEl("codeIdeBridgeStatus");
+        if (stEl) stEl.textContent = "Attached to active thread";
+        return;
+      }
+
+      if (data.type === "spawn-worker" && p.text) {
+        window.dispatchEvent(
+          new CustomEvent("ai-kb-spawn-ide-worker", {
+            detail: { title: String(p.title || "IDE Worker"), prompt: String(p.text) },
+          })
+        );
+        return;
+      }
+
+      if (data.type === "applied-code") {
+        const stEl = domEl("codeIdeBridgeStatus");
+        if (stEl) {
+          stEl.textContent = p.ok ? `Applied to ${p.path}` : p.error || "Apply failed";
+        }
+        return;
+      }
+
+      if (data.type === "test-result") {
+        const stEl = domEl("codeIdeBridgeStatus");
+        if (stEl) {
+          stEl.textContent = p.ok
+            ? `Tests passed (${p.passed ?? 0})`
+            : `Tests failed (${p.failed ?? 1})`;
+        }
+      }
+    });
+  }
+}
+
+export function applyCodingEngineVisibility(engine: string): void {
+  const mode = engine === "worktree" ? "worktree" : "ide";
+  appState.codingEngineMode = mode;
+  domEl("codeIdeEmbedWrap")?.classList.toggle("hidden", mode !== "ide");
+  domEl("codingWorktreeBody")?.classList.toggle("hidden", mode !== "worktree");
+  domEl("codingEngineIdeBtn")?.classList.toggle("active", mode === "ide");
+  domEl("codingEngineIdeBtn")?.setAttribute("aria-selected", String(mode === "ide"));
+  domEl("codingEngineWorktreeBtn")?.classList.toggle("active", mode === "worktree");
+  domEl("codingEngineWorktreeBtn")?.setAttribute("aria-selected", String(mode === "worktree"));
+}
+
+export function setCodingEngineMode(mode: "ide" | "worktree"): void {
+  applyCodingEngineVisibility(mode);
+  if (mode === "ide") {
+    ensureEmbeddedCodeIdeMounted();
+  } else if (!codingSessionsBootstrapped) {
+    codingSessionsBootstrapped = true;
+    void syncCodingWorkbench({ quiet: true });
+  }
+}
+
+export function ensureEmbeddedCodeIdeMounted(): HTMLIFrameElement | null {
+  const frame = domEl("embeddedCodeIdeFrame") as HTMLIFrameElement | null;
+  if (!frame) return null;
+  if (!frame.getAttribute("src")) {
+    frame.setAttribute("src", "./code/?embed=1");
+  }
+  return frame;
+}
+
+export function postToEmbeddedCodeIde(type: string, payload: Record<string, any> = {}): void {
+  const frame = domEl("embeddedCodeIdeFrame") as HTMLIFrameElement | null;
+  if (!frame?.contentWindow) return;
+  try {
+    frame.contentWindow.postMessage(
+      { source: "aikb-parent-workspace", type, payload },
+      window.location.origin
+    );
+  } catch {}
+}
+
+export function buildEmbeddedIdePromptContext(): string {
+  const st = appState.embeddedIdeStatus;
+  if (!st || !st.repoName) return "";
+  const parts = [
+    `[Connected Browser IDE Workspace: ${st.repoName} · ${st.fileCount || 0} files · ${st.diffChangedCount || 0} changed · ${st.problemsCount || 0} problem(s)]`,
+  ];
+  if (st.activeFile) {
+    parts.push(`Active file (${st.activeFile}):\n\`\`\`${st.activeLang || "text"}\n${String(st.activeSnippet || "").slice(0, 6000)}\n\`\`\``);
+  }
+  if (st.diffPatch) {
+    parts.push(`Working diff:\n\`\`\`diff\n${String(st.diffPatch).slice(0, 3000)}\n\`\`\``);
+  }
+  return parts.join("\n\n");
 }

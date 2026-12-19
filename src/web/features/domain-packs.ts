@@ -171,8 +171,9 @@ export function renderActiveDomainPackChrome(): void {
     domEl(id)?.classList.toggle("hidden", !scope.showCodeSlashTools);
   }
 
-  // Separate Artifacts Workspace Code tab
+  // Separate Artifacts Workspace Code IDE tab and full-window launcher
   domEl("artModeCodeBtn")?.classList.toggle("hidden", !scope.showCodeWorkbench);
+  domEl("openCodeIdeLink")?.classList.toggle("hidden", !scope.isCodePack);
   const mobileArtTab = domEl("tutorMobileArtTab");
   if (mobileArtTab) mobileArtTab.textContent = scope.mobileArtifactsLabel;
 
@@ -212,6 +213,7 @@ export async function switchActiveDomainPack(packId: string): Promise<void> {
       appState.activeMode = "home";
       appState.currentMode = "home";
     }
+    appState.tutorArtifactMode = "code";
   }
 
   saveLocalDomainPacksRegistry();
@@ -260,7 +262,12 @@ function renderDomainPackPopover(): void {
         </button>
       `;
     })
-    .join("");
+    .join("") + `
+      <a href="./code/" class="nav-more-item" role="menuitem" style="text-decoration:none;border-top:1px solid var(--border);margin-top:4px;padding-top:8px;">
+        <span>Open standalone Code IDE</span>
+        <span class="meta">/code/</span>
+      </a>
+    `;
 
   pop.querySelectorAll("button[data-dp-pick]").forEach((el: any) => {
     el.addEventListener("click", () => {

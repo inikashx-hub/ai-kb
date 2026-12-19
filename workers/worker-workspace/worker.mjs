@@ -19254,6 +19254,11 @@ export default {
       });
     }
 
+    // Standalone Code IDE route (/code -> /code/)
+    if (pathname === "/code" && (request.method === "GET" || request.method === "HEAD")) {
+      return Response.redirect(`${url.origin}/code/${url.search}`, 308);
+    }
+
     // Static site passthrough (Workers Static Assets or GitHub Pages proxy)
     if (env.ASSETS && typeof env.ASSETS.fetch === "function") {
       return env.ASSETS.fetch(request);
@@ -19261,7 +19266,8 @@ export default {
 
     const pagesOrigin = String(env.PAGES_ORIGIN || DEFAULT_PAGES_ORIGIN).replace(/\/+$/, "");
     if (pagesOrigin && (request.method === "GET" || request.method === "HEAD")) {
-      const targetUrl = `${pagesOrigin}${pathname === "/" ? "/index.html" : pathname}${url.search}`;
+      const targetPath = pathname === "/" ? "/index.html" : pathname === "/code/" ? "/code/index.html" : pathname;
+      const targetUrl = `${pagesOrigin}${targetPath}${url.search}`;
       const fetcher = typeof env.__FETCH_PAGES === "function" ? env.__FETCH_PAGES : fetch;
       return fetcher(targetUrl, { method: request.method });
     }

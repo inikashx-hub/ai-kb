@@ -10745,8 +10745,100 @@ button.tutor-context-budget[aria-expanded="true"] {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.code-pack-ide-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+}
+
+.code-pack-ide-bar .seg-btn {
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 0.73rem;
+}
+
+.code-ide-bridge-status {
+  font-family: var(--mono, monospace);
+  font-size: 0.72rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
+
+.code-pack-ide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.code-pack-ide-actions .batch-btn {
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 0.72rem;
+}
+
+.code-ide-embed-wrap {
+  flex: 0 0 auto;
+  height: clamp(500px, calc(100vh - 290px), 740px);
+  min-height: 500px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #0c0e13;
+}
+
+.code-ide-embed-frame {
+  width: 100%;
+  flex: 1 1 0;
+  height: 100%;
+  min-height: 500px;
+  border: 0;
+  display: block;
+  background: #0c0e13;
+}
+
+.coding-worktree-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   gap: 10px;
-  margin-top: 10px;
+}
+
+.tutor-code-apply-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0 2px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-inset);
+  font-size: 0.74rem;
+}
+
+body[data-pack-profile="code"] .tutor-grid.ide-expanded {
+  grid-template-columns: 230px minmax(320px, 0.9fr) minmax(420px, 1.45fr);
+}
+body[data-pack-profile="code"] .tutor-grid.ide-expanded .tutor-artifacts-pane {
+  max-height: none;
+}
+@media (max-width: 1120px) {
+  body[data-pack-profile="code"] .tutor-grid.ide-expanded {
+    grid-template-columns: 1fr;
+  }
 }
 
 .coding-session-bar {

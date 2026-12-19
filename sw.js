@@ -1,4 +1,4 @@
-const CACHE_VERSION = "ai-kb-duet-v11";
+const CACHE_VERSION = "ai-kb-duet-v17";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -70,7 +70,8 @@ self.addEventListener("fetch", event => {
     url.pathname === "/" ||
     url.pathname.endsWith(".html") ||
     url.pathname === "/manifest.webmanifest" ||
-    (url.pathname.startsWith("/web/") && !url.pathname.startsWith("/web/icons/"));
+    (url.pathname.startsWith("/web/") && !url.pathname.startsWith("/web/icons/")) ||
+    url.pathname.startsWith("/code/");
   if (isAppShellAsset) {
     event.respondWith(
       fetch(req)

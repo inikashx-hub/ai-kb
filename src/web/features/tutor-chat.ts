@@ -80,6 +80,7 @@ import {
 } from "./tasks.js";
 import type { NormalizedApprovalDescriptor } from "./tool-approval-ui.js";
 import {
+  buildEmbeddedIdePromptContext,
   getTutorThreadsState,
   initCodingWorkbenchBindings,
   renderArtifactWorkspace,
@@ -2653,7 +2654,9 @@ export async function executeThreadTurn(
     }
   }
 
-  const conversationMessages = buildConversationMessagesFromNodes(priorNodes, userText);
+  const ideContextBlock = getPackFunctionScope(pack).isCodePack ? buildEmbeddedIdePromptContext() : "";
+  const effectivePromptText = ideContextBlock ? `${ideContextBlock}\n\n${userText}` : userText;
+  const conversationMessages = buildConversationMessagesFromNodes(priorNodes, effectivePromptText);
 
   await captureTurnCheckpoint(thread, userText);
 
@@ -2931,6 +2934,31 @@ export function initTutorBindings(): void {
       prompt: `Plan approved — exit Plan Mode and implement the following plan now:\n\n# ${title}\n${body}`,
       displayUserText: `Approved plan: ${title}`,
     });
+  });
+
+  window.addEventListener("ai-kb-spawn-ide-worker", (e: any) => {
+    const detail = e?.detail || {};
+    const title = String(detail.title || "IDE Worker").slice(0, 64);
+    const prompt = String(detail.prompt || "").trim();
+    if (!prompt) return;
+    const threads = loadProjectThreads();
+    const id = makeThreadUid("worker");
+    threads.push({
+      id,
+      title,
+      role: "worker",
+      isCoordinator: false,
+      nodes: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    saveProjectThreads(threads, id);
+    renderTutorAll();
+    const inp = domEl("tutorInputBox") as HTMLTextAreaElement | null;
+    if (inp) {
+      inp.value = prompt;
+      inp.focus();
+    }
   });
 
   window.addEventListener("ai-kb-select-sleep-followup", (e: any) => {
