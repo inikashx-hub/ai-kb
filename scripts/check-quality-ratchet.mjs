@@ -34,7 +34,12 @@ export function measureQualityMetrics() {
     if (rel.endsWith('.ts')) {
       anyCount += (txt.match(/(?::\s*any\b|\bas\s+any\b|<any>)/g) || []).length;
     }
-    emptyCatch += (txt.match(/catch\s*(?:\([^)]*\))?\s*\{\s*\}/g) || []).length;
+    emptyCatch += (
+      txt.match(
+        /catch\s*(?:\(\s*([A-Za-z0-9_$]+)?\s*(?::\s*[^)]*)?\))?\s*\{\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*)\s*)*\}/g
+      ) || []
+    ).length;
+    emptyCatch += (txt.match(/catch\s*\(\s*([A-Za-z0-9_$]+)\s*(?::\s*[^)]*)?\)\s*\{\s*void\s+\1\s*;?\s*\}/g) || []).length;
     innerHtml += (txt.match(/\.innerHTML\s*=/g) || []).length;
     topSingletons += (txt.match(/^(?:export\s+)?const\s+[A-Za-z0-9_]+\s*=\s*new\s+(?:Map|Set)\s*\(/gm) || []).length;
   }

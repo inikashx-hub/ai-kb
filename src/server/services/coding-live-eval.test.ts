@@ -507,3 +507,130 @@ test('commitHistory is parsed and replayed as multi-commit git history with Stra
   assert.equal(report.repo?.resolvedTasks, 1);
 });
 
+test('OpenAI-compatible provider maps thinkingLevel to reasoning_effort and fails closed on malformed tool arguments', async () => {
+  const originalFetch = globalThis.fetch;
+  let capturedBody: Record<string, unknown> | null = null;
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    capturedBody = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: '',
+              tool_calls: [
+                {
+                  id: 'tc_bad',
+                  type: 'function',
+                  function: { name: 'edit_file', arguments: '{not-valid-json' },
+                },
+              ],
+            },
+          },
+        ],
+        usage: { prompt_tokens: 12, completion_tokens: 8 },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  }) as typeof fetch;
+
+  try {
+    const provider = createOpenAiCompatibleEvalProvider({
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      model: 'o3-mini',
+      thinkingLevel: 'xhigh',
+    });
+    assert.equal(provider.thinkingLevel, 'xhigh');
+
+    const turn = await provider.generateTurn({
+      systemPrompt: 'sys',
+      userPrompt: 'usr',
+      tools: [],
+      history: [],
+    });
+    assert.equal(capturedBody?.['reasoning_effort'], 'high');
+    assert.equal(turn.toolCalls.length, 1);
+    assert.ok(turn.toolCalls[0].argsParseError, 'expected argsParseError on malformed JSON');
+
+    let executedTool = false;
+    const mockMgr = {
+      listFiles: async () => { executedTool = true; return { ok: true, files: [] }; },
+      grepFiles: async () => { executedTool = true; return { ok: true, matches: [] }; },
+      readFile: async () => { executedTool = true; return { ok: true, content: '' }; },
+      writeFile: async () => { executedTool = true; return { ok: true }; },
+      editFile: async () => { executedTool = true; return { ok: true }; },
+      applyPatch: async () => { executedTool = true; return { ok: true }; },
+      execInSession: async () => { executedTool = true; return { ok: true, exitCode: 0 }; },
+      getDiff: async () => ({ ok: true, patch: '' }),
+    };
+
+    let callCount = 0;
+    const singleShotProvider: LiveEvalModelProvider = {
+      name: 'openai',
+      model: 'o3-mini',
+      async generateTurn() {
+        callCount += 1;
+        if (callCount === 1) return turn;
+        return { text: 'Recovered.', toolCalls: [], usage: { inputTokens: 5, outputTokens: 3 } };
+      },
+    };
+    const trace = await runLiveCodingAgent({
+      taskId: 'malformed_args_1',
+      suite: 'repo',
+      userPrompt: 'edit file',
+      provider: singleShotProvider,
+      codingManager: mockMgr,
+      workspaceId: 'ws',
+      sessionId: 'sess',
+      options: { maxSteps: 3 },
+    });
+    assert.equal(executedTool, false, 'malformed tool call must not execute with {}');
+    assert.equal(trace.traceSteps[0].ok, false);
+    assert.match(trace.traceSteps[0].errorSnippet || '', /Malformed JSON arguments/);
+    assert.equal(trace.completedNaturally, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('custom live eval mode skips synthetic LEGO-RL steps and records real runner traceSteps', async () => {
+  const { trajectories } = await runAutomatedEvalSuite({
+    suites: ['repo'],
+    mode: 'custom',
+    label: 'real-trace-check',
+    repoCases: [
+      {
+        id: 'real_trace_1',
+        title: 'Fix add',
+        category: 'logic_bug',
+        difficulty: 'easy',
+        prompt: 'Fix add',
+        targetFiles: ['add.mjs'],
+        initialFiles: [
+          { path: 'add.mjs', content: 'export const add = (a, b) => a - b;\n' },
+          { path: 'add.test.mjs', content: 'import assert from "node:assert/strict"; import { add } from "./add.mjs"; assert.equal(add(2, 3), 5);\n' },
+        ],
+        testCommand: 'node add.test.mjs',
+        referenceFiles: [{ path: 'add.mjs', content: 'export const add = (a, b) => a + b;\n' }],
+        optimalPatchLines: 2,
+      },
+    ],
+    agentRunnerFn: async ctx => {
+      fs.writeFileSync(path.join(ctx.worktreeDir, 'add.mjs'), 'export const add = (a, b) => a + b;\n', 'utf8');
+      return {
+        cost: { inputTokens: 80, outputTokens: 20, modelTier: 'flash' },
+        traceSteps: [
+          { round: 0, toolName: 'code_read_file', ok: true, durationMs: 4 },
+          { round: 1, toolName: 'code_edit_file', ok: true, durationMs: 9 },
+        ],
+      };
+    },
+  });
+
+  assert.equal(trajectories.length, 1);
+  const stepNames = trajectories[0].steps.map(s => s.toolCall?.name);
+  assert.deepEqual(stepNames, ['code_read_file', 'code_edit_file', 'code_verify_patch']);
+  assert.equal(stepNames.includes('code_localize'), false);
+});
+
+

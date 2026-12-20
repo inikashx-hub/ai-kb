@@ -1102,6 +1102,8 @@ export async function runManagedToolLoop({
   compactionRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS,
   compactionMode = 'recap_hybrid',
   compactionTimeoutMs = 8000,
+  compactionState = null,
+  appendOnlyCompactFn = null,
   recapGraph = null,
   focusState = null,
   dtocState = null,
@@ -1340,6 +1342,20 @@ export async function runManagedToolLoop({
   let activeFocusState = normalizeFocusState(focusState);
   let activeDtocState = normalizeDtocState(dtocState);
   let activeContextIndex = normalizeContextPilotIndex(contextIndex);
+  let activeCompactionState: Record<string, unknown> | null =
+    compactionState && typeof compactionState === 'object' ? (compactionState as Record<string, unknown>) : null;
+  let lastAppendOnlyCacheMetrics: Record<string, unknown> | null = null;
+  const useAppendOnlyCompaction =
+    String(compactionMode || '').trim().toLowerCase() === 'append_only_watermark' &&
+    typeof appendOnlyCompactFn === 'function';
+  const rawAppendOnlyContents: unknown[] = useAppendOnlyCompaction ? contentsSeq.toArray().slice() : [];
+  let rawAppendOnlyRollbackLen: number | null = null;
+  const pushContentTurn = (turn: unknown) => {
+    contentsSeq.push(turn);
+    if (useAppendOnlyCompaction) {
+      rawAppendOnlyContents.push(turn);
+    }
+  };
   const systemPrefixHash = computePrefixHash61(String(systemInstruction || ''));
   if (systemPrefixHash && !activeContextIndex.systemPrefixHash) {
     activeContextIndex.systemPrefixHash = systemPrefixHash;
@@ -1617,14 +1633,23 @@ export async function runManagedToolLoop({
       taskQuery,
       compactionMode,
       compactionTimeoutMs,
+      compactionState: activeCompactionState,
+      appendOnlyCompactFn,
+      rawContents: useAppendOnlyCompaction ? rawAppendOnlyContents : null,
       dtocState: activeDtocState,
       dtocCompactMinBytes,
       round: currentRound,
     });
-    if (res.offloadedCount > 0 || res.compacted) {
+    if (res.offloadedCount > 0 || res.compacted || (useAppendOnlyCompaction && res.compactionState)) {
       contentsSeq = res.contentsSeq ? res.contentsSeq.thaw() : createTransientSequence(res.contents);
     }
     activeSummary = res.compactionSummary;
+    if (res.compactionState && typeof res.compactionState === 'object') {
+      activeCompactionState = res.compactionState;
+    }
+    if (res.cacheMetrics) {
+      lastAppendOnlyCacheMetrics = res.cacheMetrics;
+    }
     if (res.ropeRootHash) {
       activeRopeRoot = res.ropeRootHash;
     }
@@ -1645,6 +1670,9 @@ export async function runManagedToolLoop({
         foldedTurnCount: res.foldedTurnCount,
         compactorModel: res.compactorModel || DEFAULT_COMPACTION_MODEL,
         compactionSummary: activeSummary,
+        compactionState: activeCompactionState,
+        cacheMetrics: res.cacheMetrics || null,
+        historyResetReason: res.historyResetReason || null,
         summaryThunkKey: res.summaryThunkKey || '',
         summaryThunkHit: Boolean(res.summaryThunkHit),
         compactionCreditCharged: Number(res.compactionCreditCharged || 0),
@@ -1721,7 +1749,7 @@ export async function runManagedToolLoop({
       };
     }
     const resumedTurn = { role: 'user', parts: batchRes?.responseParts || [] };
-    contentsSeq.push(resumedTurn);
+    pushContentTurn(resumedTurn);
     if (Array.isArray(batchRes?.traceSteps) && batchRes.traceSteps.length > 0) {
       traceSeq.push(...batchRes.traceSteps);
     }
@@ -1769,6 +1797,7 @@ export async function runManagedToolLoop({
       dtocState: activeDtocState,
       contextIndex: activeContextIndex,
       compactionSummary: activeSummary,
+      compactionState: activeCompactionState,
       recentCallSignatures: repeatDetector.getHistory(),
       toolCount: batchCalls.length,
       thunkStats: activeThunkPool.getStats(),
@@ -2131,7 +2160,7 @@ export async function runManagedToolLoop({
               try {
                 if (!hasAnyStepRefs) {
                   const callsOnly = inst.calls.map(c => ({ id: c.id, name: c.name, args: c.args }));
-                  contentsSeq.push({
+                  pushContentTurn({
                     role: 'model',
                     parts: callsOnly.map(c => ({ functionCall: { id: c.id, name: c.name, args: c.args } })),
                   });
@@ -2182,7 +2211,7 @@ export async function runManagedToolLoop({
                       name: stepDef.toolName,
                       args: resolvedStep.args,
                     };
-                    contentsSeq.push({ role: 'model', parts: [{ functionCall: { id: fc.id, name: fc.name, args: fc.args } }] });
+                    pushContentTurn({ role: 'model', parts: [{ functionCall: { id: fc.id, name: fc.name, args: fc.args } }] });
                     const stepSnap = contentsSeq.snapshot();
                     const stepOut = await effectiveExecuteCallBatch({
                       calls: [fc],
@@ -2213,7 +2242,7 @@ export async function runManagedToolLoop({
                     allResponseParts.push(parts[0]);
                     priorStepResults.set(si, resVal);
                     if (si < tpl.steps.length - 1) {
-                      contentsSeq.push({ role: 'user', parts: [parts[0]] });
+                      pushContentTurn({ role: 'user', parts: [parts[0]] });
                     }
                   }
                 }
@@ -2263,7 +2292,7 @@ export async function runManagedToolLoop({
               } else {
                 const finalApcParts = hasAnyStepRefs ? [allResponseParts[allResponseParts.length - 1]] : allResponseParts;
                 const apcRespTurn = { role: 'user', parts: finalApcParts };
-                contentsSeq.push(apcRespTurn);
+                pushContentTurn(apcRespTurn);
                 for (const fc of concreteExecutedCalls) {
                   activeRopeRoot = appendRopeItem(ropeStore, activeRopeRoot, {
                     role: 'model',
@@ -2334,6 +2363,7 @@ export async function runManagedToolLoop({
                   focusState: activeFocusState,
                   contextIndex: activeContextIndex,
                   compactionSummary: activeSummary,
+                  compactionState: activeCompactionState,
                   recentCallSignatures: repeatDetector.getHistory(),
                   toolCount: concreteExecutedCalls.length,
                   thunkStats: activeThunkPool.getStats(),
@@ -2669,8 +2699,9 @@ export async function runManagedToolLoop({
 
           roundRollbackSnap = preRoundSnap;
           let localRopeRoot = activeRopeRoot;
+          if (useAppendOnlyCompaction) rawAppendOnlyRollbackLen = rawAppendOnlyContents.length;
           if (gen.content) {
-            contentsSeq.push(gen.content);
+            pushContentTurn(gen.content);
             localRopeRoot = appendRopeItem(ropeStore, localRopeRoot, gen.content);
           }
           const roundSnap = contentsSeq.snapshot();
@@ -2830,8 +2861,9 @@ export async function runManagedToolLoop({
           }
 
           const responseTurn = { role: 'user', parts: finalResponseParts };
-          contentsSeq.push(responseTurn);
+          pushContentTurn(responseTurn);
           roundRollbackSnap = null;
+          rawAppendOnlyRollbackLen = null;
           if (Array.isArray(batchRes?.traceSteps) && batchRes.traceSteps.length > 0) {
             traceSeq.push(...batchRes.traceSteps);
           }
@@ -2882,6 +2914,8 @@ export async function runManagedToolLoop({
             dtocState: activeDtocState,
             contextIndex: activeContextIndex,
             compactionSummary: activeSummary,
+            compactionState: activeCompactionState,
+            ...(lastAppendOnlyCacheMetrics ? { cacheMetrics: lastAppendOnlyCacheMetrics } : {}),
             recentCallSignatures: repeatDetector.getHistory(),
             toolCount: calls.length,
             thunkStats: activeThunkPool.getStats(),
@@ -2974,6 +3008,8 @@ export async function runManagedToolLoop({
               ...(apcRunResult?.hit ? { apcHit: true, planTemplateId: apcRunResult.templateId, apcBinderModel: apcRunResult.binderModel } : {}),
             },
             compactionSummary: activeSummary,
+            compactionState: activeCompactionState,
+            ...(lastAppendOnlyCacheMetrics ? { cacheMetrics: lastAppendOnlyCacheMetrics } : {}),
             recapGraph: activeRecapGraph,
             focusState: activeFocusState,
             dtocState: activeDtocState,
@@ -3130,6 +3166,8 @@ export async function runManagedToolLoop({
           ...(apcRunResult?.hit ? { apcHit: true, planTemplateId: apcRunResult.templateId, apcBinderModel: apcRunResult.binderModel } : {}),
         },
         compactionSummary: activeSummary,
+        compactionState: activeCompactionState,
+        ...(lastAppendOnlyCacheMetrics ? { cacheMetrics: lastAppendOnlyCacheMetrics } : {}),
         recapGraph: activeRecapGraph,
         focusState: activeFocusState,
         dtocState: activeDtocState,
@@ -3150,6 +3188,10 @@ export async function runManagedToolLoop({
       if (roundRollbackSnap) {
         contentsSeq = roundRollbackSnap.thaw();
         roundRollbackSnap = null;
+      }
+      if (useAppendOnlyCompaction && rawAppendOnlyRollbackLen !== null) {
+        rawAppendOnlyContents.length = rawAppendOnlyRollbackLen;
+        rawAppendOnlyRollbackLen = null;
       }
       lastErr = err;
       // If an escalated external provider failed, record feedback and fall back cleanly to the Gemini cascade.
@@ -3237,6 +3279,8 @@ export async function runManagedToolLoop({
     lastErr,
     meta: lastMeta,
     compactionSummary: activeSummary,
+    compactionState: activeCompactionState,
+    ...(lastAppendOnlyCacheMetrics ? { cacheMetrics: lastAppendOnlyCacheMetrics } : {}),
     focusState: activeFocusState,
     dtocState: activeDtocState,
     dtocStats: activeDtocState.stats,

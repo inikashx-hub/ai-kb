@@ -98,10 +98,21 @@ export interface RepoAgentRunnerContext {
   analyzeDra?: (patch: string) => { flaggedHunks: number; churnRatio: number; summary: string } | null;
 }
 
+export interface RepoAgentRunnerTraceStep {
+  round: number;
+  toolName: string;
+  argsSummary?: string;
+  ok: boolean;
+  durationMs?: number;
+  model?: string;
+  error?: string;
+}
+
 export interface RepoAgentRunnerOutput {
   cost?: Partial<RepoTaskCostEstimate>;
   note?: string;
   draFeedbackCalls?: number;
+  traceSteps?: RepoAgentRunnerTraceStep[];
 }
 
 export interface TerminalOpsRunnerContext {
@@ -304,7 +315,7 @@ export async function runRepoTaskBenchmark(opts: {
       const analyzeDraFn = ablationCfg.dra
         ? (patch: string) => {
             signals.draFeedbackCalls += 1;
-            const r = analyzeDeltaResidue(String(patch || '').slice(0, 120_000), {
+            const r = analyzeDeltaResidue(String(patch || ''), {
               originalRequest: task.prompt,
             });
             return {
@@ -315,11 +326,26 @@ export async function runRepoTaskBenchmark(opts: {
           }
         : undefined;
 
-      const assaySummary = ablationCfg.assay
-        ? `Assay cache enabled (worktreeEpoch=${Number(sess.session.worktreeEpoch || 0)}).`
-        : undefined;
+      let assaySummary: string | undefined;
+      if (ablationCfg.assay) {
+        const epochNum = Number(sess.session.worktreeEpoch || 0);
+        const assayEvidence =
+          typeof mgr.getAssayEvidenceSummary === 'function'
+            ? mgr.getAssayEvidenceSummary({ workspaceId: wsId, sessionId: sess.session.sessionId })
+            : null;
+        if (assayEvidence && typeof assayEvidence === 'object') {
+          const hits = Number(assayEvidence.cacheHits ?? assayEvidence.hits ?? 0);
+          const checks = Number(assayEvidence.totalChecks ?? assayEvidence.verifiedCount ?? 0);
+          assaySummary = `Assay cache enabled (worktreeEpoch=${epochNum}, verifiedChecks=${checks}, cacheHits=${hits}).`;
+        } else {
+          const sessAssay = sess.session.assayEvidence;
+          const cachedCount = Array.isArray(sessAssay?.records) ? sessAssay.records.length : 0;
+          assaySummary = `Assay cache enabled (worktreeEpoch=${epochNum}, cachedRecords=${cachedCount}).`;
+        }
+      }
 
-      if (trajBuilder) {
+      let liveRunnerTraceSteps: RepoAgentRunnerTraceStep[] = [];
+      if (trajBuilder && mode === 'reference') {
         trajBuilder.recordToolStep({
           round: 0,
           stepSeq: 0,
@@ -370,6 +396,9 @@ export async function runRepoTaskBenchmark(opts: {
                   assaySummary,
                   analyzeDra: analyzeDraFn,
                 });
+                if (out && typeof out === 'object' && Array.isArray(out.traceSteps)) {
+                  liveRunnerTraceSteps = out.traceSteps;
+                }
                 return { cost: out && typeof out === 'object' ? out.cost : undefined };
               }
             : mode === 'reference'
@@ -405,6 +434,9 @@ export async function runRepoTaskBenchmark(opts: {
           analyzeDra: analyzeDraFn,
         });
         cost = out && typeof out === 'object' ? out.cost : undefined;
+        if (out && typeof out === 'object' && Array.isArray(out.traceSteps)) {
+          liveRunnerTraceSteps = out.traceSteps;
+        }
       } else if (mode === 'reference') {
         writeRepoFiles(worktreeDir, task.referenceFiles);
         cost = {
@@ -433,6 +465,8 @@ export async function runRepoTaskBenchmark(opts: {
 
       if (Array.isArray(verifyRes?.assayCacheHits)) {
         signals.assayCacheHits += verifyRes.assayCacheHits.length;
+      } else if (typeof verifyRes?.assayEvidence?.cacheHits === 'number') {
+        signals.assayCacheHits += verifyRes.assayEvidence.cacheHits;
       }
       if (
         verifyRes?.retrace?.status === 'completed' ||
@@ -440,6 +474,8 @@ export async function runRepoTaskBenchmark(opts: {
         verifyRes?.reconstruction
       ) {
         signals.retraceExecuted = true;
+      } else if (verifyRes?.retrace?.status === 'failed') {
+        signals.retraceSkippedReason = String(verifyRes.retrace.error || 'failed');
       } else if (verifyRes?.retrace?.skippedReason || verifyRes?.blindSkippedReason) {
         signals.retraceSkippedReason = String(verifyRes?.retrace?.skippedReason || verifyRes?.blindSkippedReason);
       }
@@ -471,7 +507,7 @@ export async function runRepoTaskBenchmark(opts: {
       results.push(taskRes);
 
       const usedModelInfo = modelForExpectedTier(taskRes.resolved ? cost?.modelTier || initialTier : initialTier);
-      if (trajBuilder && mode !== 'noop') {
+      if (trajBuilder && mode === 'reference') {
         trajBuilder.recordToolStep({
           round: 1,
           stepSeq: 1,
@@ -489,6 +525,28 @@ export async function runRepoTaskBenchmark(opts: {
             ok: taskRes.resolved,
             estimatedCostUsd: taskRes.costUsd,
           },
+        });
+      } else if (trajBuilder && liveRunnerTraceSteps.length > 0) {
+        liveRunnerTraceSteps.forEach((step, idx) => {
+          const isWrite = /^(?:code_write_file|code_edit_file|code_apply_patch|code_exec|code_rollback)$/i.test(step.toolName);
+          trajBuilder.recordToolStep({
+            round: step.round,
+            stepSeq: idx,
+            toolName: step.toolName,
+            accessLevel: isWrite ? 'write' : 'read',
+            args: step.argsSummary ? { summary: step.argsSummary } : {},
+            toolResult: { ok: step.ok, ...(step.error ? { error: step.error } : {}) },
+            classifierVerdict: { decision: 'allow', category: isWrite ? 'coding_edit' : 'read_only', ruleId: 'eval_live_trace', risk: 'low', source: 'deterministic_policy' },
+            routing: {
+              model: step.model || usedModelInfo.model,
+              tier: usedModelInfo.tier,
+              stepRole: isWrite ? 'code_edit' : 'repo_localize',
+              decisionReason: 'live_eval_trace',
+              latencyMs: Math.max(0, Math.round(step.durationMs || 0)),
+              ok: step.ok,
+              estimatedCostUsd: idx === liveRunnerTraceSteps.length - 1 ? taskRes.costUsd : 0,
+            },
+          });
         });
       }
 
@@ -559,7 +617,9 @@ export async function runRepoTaskBenchmark(opts: {
     } finally {
       try {
         mgr.dispose();
-      } catch {}
+      } catch (disposeErr) {
+        console.warn(`[coding-eval-runner] Failed to dispose repo eval manager for ${task.id}:`, disposeErr instanceof Error ? disposeErr.message : String(disposeErr));
+      }
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   }
@@ -779,7 +839,9 @@ export async function runTerminalOpsBenchmark(opts: {
     } finally {
       try {
         mgr.dispose();
-      } catch {}
+      } catch (disposeErr) {
+        console.warn(`[coding-eval-runner] Failed to dispose terminal eval manager for ${testCase.id}:`, disposeErr instanceof Error ? disposeErr.message : String(disposeErr));
+      }
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   }
@@ -1091,7 +1153,7 @@ export async function runSiftDgmEvolutionLoop(opts: {
       const parsed = JSON.parse(fs.readFileSync(opts.persistPath, 'utf8'));
       archive = normalizeHarnessArchive(parsed);
     } catch (err) {
-      void err;
+      console.warn(`[coding-eval-runner] Failed to load harness archive from ${opts.persistPath}:`, err instanceof Error ? err.message : String(err));
     }
   }
 

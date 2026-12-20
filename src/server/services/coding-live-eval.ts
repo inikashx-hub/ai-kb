@@ -37,6 +37,7 @@ export interface LiveEvalToolCall {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  argsParseError?: string;
 }
 
 export interface LiveEvalToolResult {
@@ -969,13 +970,23 @@ export async function runLiveCodingAgent(input: {
         seenCallSignatures.set(signature, prevSeen + 1);
 
         const toolStarted = Date.now();
-        const result = await executeLiveEvalTool(
-          input.codingManager,
-          input.workspaceId,
-          input.sessionId,
-          call,
-          { analyzeDra: input.options?.analyzeDra }
-        );
+        const result: LiveEvalToolResult = call.argsParseError
+          ? {
+              callId: call.id,
+              name: call.name,
+              ok: false,
+              output: JSON.stringify({
+                ok: false,
+                error: `Malformed JSON arguments for tool "${call.name}": ${call.argsParseError}`,
+              }),
+            }
+          : await executeLiveEvalTool(
+              input.codingManager,
+              input.workspaceId,
+              input.sessionId,
+              call,
+              { analyzeDra: input.options?.analyzeDra }
+            );
         const toolMs = Date.now() - toolStarted;
         results.push(result);
 
@@ -1162,6 +1173,15 @@ export function createLiveRepoAgentRunner(
         costUsd: trace.costUsd,
       },
       note: trace.abortedReason || trace.finalSummary,
+      traceSteps: trace.traceSteps.map(s => ({
+        round: Math.max(0, s.step - 1),
+        toolName: s.toolName,
+        argsSummary: s.argsSummary,
+        ok: s.ok,
+        durationMs: s.durationMs,
+        model: provider.model,
+        ...(s.errorSnippet ? { error: s.errorSnippet } : {}),
+      })),
     };
   };
 }
@@ -1511,6 +1531,7 @@ export function createOpenAiCompatibleEvalProvider(opts: {
   apiKey?: string;
   baseUrl?: string;
   model?: string;
+  thinkingLevel?: string;
 } = {}): LiveEvalModelProvider {
   const baseUrl = String(opts.baseUrl ?? process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1').replace(/\/+$/, '');
   const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|\:\:1)(:\d+)?(\/|$)/i.test(baseUrl);
@@ -1521,10 +1542,20 @@ export function createOpenAiCompatibleEvalProvider(opts: {
     );
   }
   const model = String(opts.model || DEFAULT_OPENAI_EVAL_MODEL).trim();
+  const thinkingLevel = normalizeThinkingLevel(opts.thinkingLevel);
+  const reasoningEffort: 'low' | 'medium' | 'high' | undefined =
+    thinkingLevel === 'minimal' || thinkingLevel === 'low'
+      ? 'low'
+      : thinkingLevel === 'medium'
+        ? 'medium'
+        : thinkingLevel === 'high' || thinkingLevel === 'xhigh'
+          ? 'high'
+          : undefined;
 
   return {
     name: 'openai',
     model,
+    ...(thinkingLevel ? { thinkingLevel } : {}),
     async generateTurn({ systemPrompt, userPrompt, tools, history, signal }) {
       const messages: Array<Record<string, unknown>> = [
         { role: 'system', content: systemPrompt },
@@ -1580,6 +1611,7 @@ export function createOpenAiCompatibleEvalProvider(opts: {
             messages,
             tools: openAiTools,
             tool_choice: 'auto',
+            ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
           }),
           signal,
         });
@@ -1598,18 +1630,31 @@ export function createOpenAiCompatibleEvalProvider(opts: {
       const toolCalls: LiveEvalToolCall[] = rawToolCalls.map((tc, idx) => {
         const tcRec = asRecord(tc) ?? {};
         const fnRec = asRecord(tcRec.function) ?? {};
+        const toolName = String(fnRec.name || '');
         let parsedArgs: Record<string, unknown> = {};
+        let argsParseError: string | undefined;
         if (typeof fnRec.arguments === 'string' && fnRec.arguments.trim()) {
           try {
-            parsedArgs = asRecord(JSON.parse(fnRec.arguments)) ?? {};
-          } catch {
-            parsedArgs = {};
+            const parsed = JSON.parse(fnRec.arguments);
+            const rec = asRecord(parsed);
+            if (rec) {
+              parsedArgs = rec;
+            } else {
+              argsParseError = 'expected a JSON object';
+              console.warn(`[coding-live-eval] OpenAI tool call "${toolName}" returned non-object JSON arguments.`);
+            }
+          } catch (err) {
+            argsParseError = err instanceof Error ? err.message : String(err);
+            console.warn(
+              `[coding-live-eval] OpenAI tool call "${toolName}" returned malformed JSON arguments: ${argsParseError}`
+            );
           }
         }
         return {
           id: typeof tcRec.id === 'string' && tcRec.id ? tcRec.id : `call_${idx}`,
-          name: String(fnRec.name || ''),
+          name: toolName,
           args: parsedArgs,
+          ...(argsParseError ? { argsParseError } : {}),
         };
       });
 
@@ -1646,6 +1691,7 @@ export function createLiveEvalProvider(opts: {
     return createOpenAiCompatibleEvalProvider({
       model: opts.model,
       baseUrl: opts.baseUrl,
+      thinkingLevel: opts.thinkingLevel,
     });
   }
   throw new Error(`Unsupported --provider "${providerName}". Use "gemini" or "openai".`);

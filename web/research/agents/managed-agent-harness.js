@@ -910,7 +910,7 @@ function normalizeInputTurns(contents = []) {
         parts: Array.isArray(c?.parts) ? c.parts : [],
     }));
 }
-export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS, requestedLevel = 'HIGH', workerOffset = 0, cooldownTracker = null, contents = [], systemInstruction = '', compactionSummary = '', toolDeclarations = [], resolveToolDeclarations = null, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = 0, alarmDelayMs = DEFAULT_WORKER_ALARM_DELAY_MS, recentCallSignatures = [], runId = '', workspaceId = 'default', thunkPool = null, onQuotaCharge = null, pendingCall = null, remainingCalls = [], completedResponseParts = [], forceDecision = null, traceSteps = [], offloadThresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES, compactionTurnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD, compactionByteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD, compactionRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS, compactionMode = 'recap_hybrid', compactionTimeoutMs = 8000, recapGraph = null, focusState = null, dtocState = null, dtocCompactMinBytes = DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, enableDtocTools = 'auto', fetchArtifact = null, capabilityVars = null, onDtocRestored = null, contextIndex = null, enableFocusTools = 'auto', enableContextPilot = true, runSteps = [], taskQuery = '', banditRouter = null, cscrRouter = null, enableStepRoleRouting = false, quotaSummary = null, quotaToday = null, qbatFeatures = null, resolveRoutingContext = null, threadRole = 'worker', saveArtifact = null, beforeCompact = null, summarizeHistory = null, generateRound, streamFinalAnswer = null, executeCallBatch, executePrefetchRead = null, speculativeCache = null, enableSpeculativeCache = true, manageSpeculativeCacheInBatch = true, onSpeculativeCacheHit = null, onSpeculativePrefetch = null, isAborted = () => false, onMeta = null, onModelRouted = null, onChunk = null, onModelFallback = null, onContextCompacted = null, onFocusConsolidated = null, onRoundCheckpoint = null, onSlicePause = null, onLoopGuardStop = null, resolveWorkspaceStateEpoch = null, onWorkspaceDeltaSync = null, syncScheduler = null, enableCheckpointElision = true, estimatedSnapshotBytes = 64 * 1024, sleepFn = null, planCache = null, enablePlanCache = true, routineId = '', domainPackId = '', topicScope = '', allowedConnectors = [], memoryTainted = false, bindPlanSlots = null, onPlanCacheHit = null, onPlanTemplateExtracted = null, enableSelfHealing = true, selfHealingState = null, selfHealingController = null, maxHealAttemptsPerCall = undefined, maxHealAttemptsPerRun = undefined, maxRepairTokenBudget = undefined, repairBackoffMs = undefined, resolveToolAccessLevel = null, refreshDriftedToolSchema = null, repairToolArgsWithModel = null, onSelfHealingEvent = null, onSchemaDriftDetected = null, enableObservationMasking = true, observationKeepLastTurns = DEFAULT_OBSERVATION_KEEP_LAST_TURNS, observationMaskMinChars = DEFAULT_OBSERVATION_MASK_MIN_CHARS, currentWorktreeEpoch = null, fileEpochs = null, onObservationMasked = null, escalationAdapter = null, onModelEscalated = null, } = {}) {
+export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS, requestedLevel = 'HIGH', workerOffset = 0, cooldownTracker = null, contents = [], systemInstruction = '', compactionSummary = '', toolDeclarations = [], resolveToolDeclarations = null, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = 0, alarmDelayMs = DEFAULT_WORKER_ALARM_DELAY_MS, recentCallSignatures = [], runId = '', workspaceId = 'default', thunkPool = null, onQuotaCharge = null, pendingCall = null, remainingCalls = [], completedResponseParts = [], forceDecision = null, traceSteps = [], offloadThresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES, compactionTurnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD, compactionByteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD, compactionRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS, compactionMode = 'recap_hybrid', compactionTimeoutMs = 8000, compactionState = null, appendOnlyCompactFn = null, recapGraph = null, focusState = null, dtocState = null, dtocCompactMinBytes = DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, enableDtocTools = 'auto', fetchArtifact = null, capabilityVars = null, onDtocRestored = null, contextIndex = null, enableFocusTools = 'auto', enableContextPilot = true, runSteps = [], taskQuery = '', banditRouter = null, cscrRouter = null, enableStepRoleRouting = false, quotaSummary = null, quotaToday = null, qbatFeatures = null, resolveRoutingContext = null, threadRole = 'worker', saveArtifact = null, beforeCompact = null, summarizeHistory = null, generateRound, streamFinalAnswer = null, executeCallBatch, executePrefetchRead = null, speculativeCache = null, enableSpeculativeCache = true, manageSpeculativeCacheInBatch = true, onSpeculativeCacheHit = null, onSpeculativePrefetch = null, isAborted = () => false, onMeta = null, onModelRouted = null, onChunk = null, onModelFallback = null, onContextCompacted = null, onFocusConsolidated = null, onRoundCheckpoint = null, onSlicePause = null, onLoopGuardStop = null, resolveWorkspaceStateEpoch = null, onWorkspaceDeltaSync = null, syncScheduler = null, enableCheckpointElision = true, estimatedSnapshotBytes = 64 * 1024, sleepFn = null, planCache = null, enablePlanCache = true, routineId = '', domainPackId = '', topicScope = '', allowedConnectors = [], memoryTainted = false, bindPlanSlots = null, onPlanCacheHit = null, onPlanTemplateExtracted = null, enableSelfHealing = true, selfHealingState = null, selfHealingController = null, maxHealAttemptsPerCall = undefined, maxHealAttemptsPerRun = undefined, maxRepairTokenBudget = undefined, repairBackoffMs = undefined, resolveToolAccessLevel = null, refreshDriftedToolSchema = null, repairToolArgsWithModel = null, onSelfHealingEvent = null, onSchemaDriftDetected = null, enableObservationMasking = true, observationKeepLastTurns = DEFAULT_OBSERVATION_KEEP_LAST_TURNS, observationMaskMinChars = DEFAULT_OBSERVATION_MASK_MIN_CHARS, currentWorktreeEpoch = null, fileEpochs = null, onObservationMasked = null, escalationAdapter = null, onModelEscalated = null, codingTurnRouter = null, onCodingTurnRouted = null, } = {}) {
     const tracker = cooldownTracker || createCooldownTracker();
     const keyList = Array.isArray(keys) ? keys.filter(Boolean) : [];
     if (!keyList.length) {
@@ -1055,6 +1055,18 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
     let activeFocusState = normalizeFocusState(focusState);
     let activeDtocState = normalizeDtocState(dtocState);
     let activeContextIndex = normalizeContextPilotIndex(contextIndex);
+    let activeCompactionState = compactionState && typeof compactionState === 'object' ? compactionState : null;
+    let lastAppendOnlyCacheMetrics = null;
+    const useAppendOnlyCompaction = String(compactionMode || '').trim().toLowerCase() === 'append_only_watermark' &&
+        typeof appendOnlyCompactFn === 'function';
+    const rawAppendOnlyContents = useAppendOnlyCompaction ? contentsSeq.toArray().slice() : [];
+    let rawAppendOnlyRollbackLen = null;
+    const pushContentTurn = (turn) => {
+        contentsSeq.push(turn);
+        if (useAppendOnlyCompaction) {
+            rawAppendOnlyContents.push(turn);
+        }
+    };
     const systemPrefixHash = computePrefixHash61(String(systemInstruction || ''));
     if (systemPrefixHash && !activeContextIndex.systemPrefixHash) {
         activeContextIndex.systemPrefixHash = systemPrefixHash;
@@ -1329,14 +1341,23 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
             taskQuery,
             compactionMode,
             compactionTimeoutMs,
+            compactionState: activeCompactionState,
+            appendOnlyCompactFn,
+            rawContents: useAppendOnlyCompaction ? rawAppendOnlyContents : null,
             dtocState: activeDtocState,
             dtocCompactMinBytes,
             round: currentRound,
         });
-        if (res.offloadedCount > 0 || res.compacted) {
+        if (res.offloadedCount > 0 || res.compacted || (useAppendOnlyCompaction && res.compactionState)) {
             contentsSeq = res.contentsSeq ? res.contentsSeq.thaw() : createTransientSequence(res.contents);
         }
         activeSummary = res.compactionSummary;
+        if (res.compactionState && typeof res.compactionState === 'object') {
+            activeCompactionState = res.compactionState;
+        }
+        if (res.cacheMetrics) {
+            lastAppendOnlyCacheMetrics = res.cacheMetrics;
+        }
         if (res.ropeRootHash) {
             activeRopeRoot = res.ropeRootHash;
         }
@@ -1357,6 +1378,9 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 foldedTurnCount: res.foldedTurnCount,
                 compactorModel: res.compactorModel || DEFAULT_COMPACTION_MODEL,
                 compactionSummary: activeSummary,
+                compactionState: activeCompactionState,
+                cacheMetrics: res.cacheMetrics || null,
+                historyResetReason: res.historyResetReason || null,
                 summaryThunkKey: res.summaryThunkKey || '',
                 summaryThunkHit: Boolean(res.summaryThunkHit),
                 compactionCreditCharged: Number(res.compactionCreditCharged || 0),
@@ -1431,7 +1455,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
             };
         }
         const resumedTurn = { role: 'user', parts: batchRes?.responseParts || [] };
-        contentsSeq.push(resumedTurn);
+        pushContentTurn(resumedTurn);
         if (Array.isArray(batchRes?.traceSteps) && batchRes.traceSteps.length > 0) {
             traceSeq.push(...batchRes.traceSteps);
         }
@@ -1479,6 +1503,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
             dtocState: activeDtocState,
             contextIndex: activeContextIndex,
             compactionSummary: activeSummary,
+            compactionState: activeCompactionState,
             recentCallSignatures: repeatDetector.getHistory(),
             toolCount: batchCalls.length,
             thunkStats: activeThunkPool.getStats(),
@@ -1819,7 +1844,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                             try {
                                 if (!hasAnyStepRefs) {
                                     const callsOnly = inst.calls.map(c => ({ id: c.id, name: c.name, args: c.args }));
-                                    contentsSeq.push({
+                                    pushContentTurn({
                                         role: 'model',
                                         parts: callsOnly.map(c => ({ functionCall: { id: c.id, name: c.name, args: c.args } })),
                                     });
@@ -1873,7 +1898,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                                             name: stepDef.toolName,
                                             args: resolvedStep.args,
                                         };
-                                        contentsSeq.push({ role: 'model', parts: [{ functionCall: { id: fc.id, name: fc.name, args: fc.args } }] });
+                                        pushContentTurn({ role: 'model', parts: [{ functionCall: { id: fc.id, name: fc.name, args: fc.args } }] });
                                         const stepSnap = contentsSeq.snapshot();
                                         const stepOut = await effectiveExecuteCallBatch({
                                             calls: [fc],
@@ -1905,7 +1930,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                                         allResponseParts.push(parts[0]);
                                         priorStepResults.set(si, resVal);
                                         if (si < tpl.steps.length - 1) {
-                                            contentsSeq.push({ role: 'user', parts: [parts[0]] });
+                                            pushContentTurn({ role: 'user', parts: [parts[0]] });
                                         }
                                     }
                                 }
@@ -1955,7 +1980,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                             else {
                                 const finalApcParts = hasAnyStepRefs ? [allResponseParts[allResponseParts.length - 1]] : allResponseParts;
                                 const apcRespTurn = { role: 'user', parts: finalApcParts };
-                                contentsSeq.push(apcRespTurn);
+                                pushContentTurn(apcRespTurn);
                                 for (const fc of concreteExecutedCalls) {
                                     activeRopeRoot = appendRopeItem(ropeStore, activeRopeRoot, {
                                         role: 'model',
@@ -2027,6 +2052,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                                     focusState: activeFocusState,
                                     contextIndex: activeContextIndex,
                                     compactionSummary: activeSummary,
+                                    compactionState: activeCompactionState,
                                     recentCallSignatures: repeatDetector.getHistory(),
                                     toolCount: concreteExecutedCalls.length,
                                     thunkStats: activeThunkPool.getStats(),
@@ -2195,6 +2221,44 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         roundEscalationAttempt = escalationState.activeTarget;
                     }
                 }
+                // P3(1): Deterministic turn-by-turn coding model router (fast <-> frontier)
+                let turnRoutedOverride = null;
+                if (!escalationState.activeTarget &&
+                    codingTurnRouter &&
+                    typeof codingTurnRouter.routeTurn === 'function') {
+                    const decision = codingTurnRouter.routeTurn({
+                        round: r + 1,
+                        activeContents: activeContentsArr,
+                    });
+                    if (decision && decision.model) {
+                        const prevModel = activeStep.model;
+                        turnRoutedOverride = decision;
+                        effectiveLevel = resolveThinkingLevelForModel(requestedLevel, decision.model);
+                        if (decision.model !== prevModel || decision.escalated || decision.deescalated) {
+                            const routedMeta = {
+                                ...buildStepMeta(activeStep, roundDyn?.decision, roundDyn?.plan),
+                                model: decision.model,
+                                provider: decision.provider || 'gemini',
+                                turnRoutingTier: decision.tier,
+                                turnRoutingReason: decision.reason,
+                            };
+                            stepMeta = routedMeta;
+                            lastMeta = routedMeta;
+                            onMeta?.(routedMeta);
+                            await onCodingTurnRouted?.({
+                                round: r + 1,
+                                fromModel: prevModel,
+                                toModel: decision.model,
+                                tier: decision.tier,
+                                provider: decision.provider || 'gemini',
+                                reason: decision.reason,
+                                signals: decision.signals || [],
+                                escalated: Boolean(decision.escalated),
+                                deescalated: Boolean(decision.deescalated),
+                            });
+                        }
+                    }
+                }
                 const effectiveRoundStep = escalationState.activeTarget
                     ? {
                         ...activeStep,
@@ -2204,7 +2268,16 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         isEscalation: true,
                         isFallbackModel: false,
                     }
-                    : activeStep;
+                    : turnRoutedOverride
+                        ? {
+                            ...activeStep,
+                            provider: turnRoutedOverride.provider || 'gemini',
+                            model: turnRoutedOverride.model,
+                            isFallbackModel: turnRoutedOverride.tier === 'fast',
+                            turnRoutingTier: turnRoutedOverride.tier,
+                            turnRoutingReason: turnRoutedOverride.reason,
+                        }
+                        : activeStep;
                 void roundEscalationAttempt;
                 activeCallStartMs = Date.now();
                 const gen = await generateRound({
@@ -2298,8 +2371,10 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                     }
                     roundRollbackSnap = preRoundSnap;
                     let localRopeRoot = activeRopeRoot;
+                    if (useAppendOnlyCompaction)
+                        rawAppendOnlyRollbackLen = rawAppendOnlyContents.length;
                     if (gen.content) {
-                        contentsSeq.push(gen.content);
+                        pushContentTurn(gen.content);
                         localRopeRoot = appendRopeItem(ropeStore, localRopeRoot, gen.content);
                     }
                     const roundSnap = contentsSeq.snapshot();
@@ -2464,8 +2539,9 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         }
                     }
                     const responseTurn = { role: 'user', parts: finalResponseParts };
-                    contentsSeq.push(responseTurn);
+                    pushContentTurn(responseTurn);
                     roundRollbackSnap = null;
+                    rawAppendOnlyRollbackLen = null;
                     if (Array.isArray(batchRes?.traceSteps) && batchRes.traceSteps.length > 0) {
                         traceSeq.push(...batchRes.traceSteps);
                     }
@@ -2514,6 +2590,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         dtocState: activeDtocState,
                         contextIndex: activeContextIndex,
                         compactionSummary: activeSummary,
+                        compactionState: activeCompactionState,
+                        ...(lastAppendOnlyCacheMetrics ? { cacheMetrics: lastAppendOnlyCacheMetrics } : {}),
                         recentCallSignatures: repeatDetector.getHistory(),
                         toolCount: calls.length,
                         thunkStats: activeThunkPool.getStats(),
@@ -2604,6 +2682,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                             ...(apcRunResult?.hit ? { apcHit: true, planTemplateId: apcRunResult.templateId, apcBinderModel: apcRunResult.binderModel } : {}),
                         },
                         compactionSummary: activeSummary,
+                        compactionState: activeCompactionState,
+                        ...(lastAppendOnlyCacheMetrics ? { cacheMetrics: lastAppendOnlyCacheMetrics } : {}),
                         recapGraph: activeRecapGraph,
                         focusState: activeFocusState,
                         dtocState: activeDtocState,
@@ -2762,6 +2842,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                     ...(apcRunResult?.hit ? { apcHit: true, planTemplateId: apcRunResult.templateId, apcBinderModel: apcRunResult.binderModel } : {}),
                 },
                 compactionSummary: activeSummary,
+                compactionState: activeCompactionState,
+                ...(lastAppendOnlyCacheMetrics ? { cacheMetrics: lastAppendOnlyCacheMetrics } : {}),
                 recapGraph: activeRecapGraph,
                 focusState: activeFocusState,
                 dtocState: activeDtocState,
@@ -2783,6 +2865,10 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
             if (roundRollbackSnap) {
                 contentsSeq = roundRollbackSnap.thaw();
                 roundRollbackSnap = null;
+            }
+            if (useAppendOnlyCompaction && rawAppendOnlyRollbackLen !== null) {
+                rawAppendOnlyContents.length = rawAppendOnlyRollbackLen;
+                rawAppendOnlyRollbackLen = null;
             }
             lastErr = err;
             // If an escalated external provider failed, record feedback and fall back cleanly to the Gemini cascade.
@@ -2865,6 +2951,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
         lastErr,
         meta: lastMeta,
         compactionSummary: activeSummary,
+        compactionState: activeCompactionState,
+        ...(lastAppendOnlyCacheMetrics ? { cacheMetrics: lastAppendOnlyCacheMetrics } : {}),
         focusState: activeFocusState,
         dtocState: activeDtocState,
         dtocStats: activeDtocState.stats,

@@ -156,3 +156,149 @@ test('P2(1): non-git startSession fallback copies more than 150 files', async ()
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('Fix-5: DRA inspects hunks past 120 KB without silent slicing', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-fix5-dra-'));
+  const repoDir = path.join(tmpRoot, 'ws_dra');
+  const dataDir = path.join(tmpRoot, 'data');
+  fs.mkdirSync(repoDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.email', 'test@aikb.local'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.name', 'AI KB Test'], { cwd: repoDir });
+
+  // Create a large leading file whose diff exceeds 120 KB, plus a trailing file z_late.js with debug residue.
+  const padLines = Array.from({ length: 3000 }, (_, i) => `export const p${i} = "${'a'.repeat(40)}";`).join('\n') + '\n';
+  fs.writeFileSync(path.join(repoDir, 'a_padding.js'), padLines, 'utf8');
+  fs.writeFileSync(path.join(repoDir, 'z_late.js'), 'export const add = (a, b) => a + b;\n', 'utf8');
+  execFileSync('git', ['add', '.'], { cwd: repoDir });
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir });
+
+  const manager = createCodingSessionManager({ defaultBaseDir: tmpRoot, dataDir });
+  try {
+    const started = await manager.startSession({ workspaceId: 'ws_dra', title: 'DRA >120KB' });
+    assert.equal(started.ok, true);
+    const sid = started.session.sessionId;
+    const wt = started.session.worktreeDir;
+
+    const updatedPad = Array.from({ length: 3000 }, (_, i) => `export const p${i} = "${'b'.repeat(40)}";`).join('\n') + '\n';
+    fs.writeFileSync(path.join(wt, 'a_padding.js'), updatedPad, 'utf8');
+    fs.writeFileSync(
+      path.join(wt, 'z_late.js'),
+      'export const add = (a, b) => {\n  console.log("DEBUG_TRACE_LATE", a, b);\n  return a + b;\n};\n',
+      'utf8'
+    );
+
+    const diffRes = await manager.getDiff({ workspaceId: 'ws_dra', sessionId: sid });
+    assert.ok(diffRes.patch.length > 150_000, `Expected diff > 150 KB, got ${diffRes.patch.length}`);
+
+    const draRes = await manager.pruneDeltaResidue({
+      workspaceId: 'ws_dra',
+      sessionId: sid,
+      originalRequest: 'update padding values',
+      autoRevert: false,
+      runTests: false,
+    });
+    assert.equal(draRes.ok, true);
+    const lateHunks = (draRes.before?.hunks || []).filter(h => h.filePath === 'z_late.js');
+    assert.ok(lateHunks.length > 0, 'Expected DRA to inspect z_late.js hunk located past 120 KB');
+    assert.ok(lateHunks.some(h => h.flagged), 'Expected debug console.log hunk past 120 KB to be flagged');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('Fix-5: extracted lib/coding-sandbox-policy.mjs manages policy CRUD and lifted limits', async () => {
+  const { createCodingSandboxPolicyManager } = await import('../lib/coding-sandbox-policy.mjs');
+  const policies = new Map();
+  let persisted = 0;
+  const mgr = createCodingSandboxPolicyManager({
+    normalizeWorkspaceId: id => String(id || 'default').trim().toLowerCase(),
+    permissionPolicies: policies,
+    persistCodingState: () => { persisted += 1; },
+    microVmWorker: null,
+    egressProxy: null,
+    credentialBroker: null,
+    ensureCredentialBroker: null,
+  });
+
+  const status = mgr.getSandboxStatus({ workspaceId: 'Test_WS' });
+  assert.equal(status.ok, true);
+  assert.equal(status.workspaceId, 'test_ws');
+  assert.equal(status.limits.listFilesWalkCap, 10_000);
+  assert.equal(status.limits.nonGitCopyMaxFiles, 2_000);
+  assert.equal(status.limits.maxWriteBytes, 4 * 1024 * 1024);
+  assert.equal(status.limits.maxPatchBytes, 2 * 1024 * 1024);
+
+  const updated = mgr.updatePermissionPolicy({ workspaceId: 'Test_WS', patch: { mode: 'plan' } });
+  assert.equal(updated.ok, true);
+  assert.equal(updated.policy.mode, 'plan');
+  assert.equal(persisted, 1);
+});
+
+test('Fix-5: Assay hashes >60 files and files >512 KB without silent omission', async () => {
+  const { createCodingTelemetryAndAssayStore } = await import('../lib/coding-telemetry-assay.mjs');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-fix5-assay-'));
+  try {
+    const relPaths = [];
+    for (let i = 0; i < 75; i += 1) {
+      const rel = `f_${String(i).padStart(3, '0')}.txt`;
+      fs.writeFileSync(path.join(tmpDir, rel), `content-${i}\n`, 'utf8');
+      relPaths.push(rel);
+    }
+    const bigRel = 'big_700kb.txt';
+    fs.writeFileSync(path.join(tmpDir, bigRel), 'z'.repeat(700 * 1024), 'utf8');
+    relPaths.push(bigRel);
+
+    const store = createCodingTelemetryAndAssayStore({
+      resolvedDataDir: tmpDir,
+      normalizeWorkspaceId: id => String(id || 'default'),
+      writeJsonAtomicSync: () => {},
+      resolveInsideDir: (root, rel) => ({ relPath: rel, absPath: path.join(root, rel) }),
+      persistCodingState: () => {},
+      emitSessionEvent: () => {},
+    });
+
+    const hashes = store.computeWorktreeFileHashes(tmpDir, relPaths);
+    assert.equal(Object.keys(hashes).length, 76);
+    assert.ok(typeof hashes[bigRel] === 'string' && hashes[bigRel].length === 64);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Fix-5: runAdmittedFileMutation preserves rollback for files past old 250-file walk cap', async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-fix5-admit-'));
+  const repoDir = path.join(tmpRoot, 'ws_admit');
+  const dataDir = path.join(tmpRoot, 'data');
+  fs.mkdirSync(repoDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.email', 'test@aikb.local'], { cwd: repoDir });
+  execFileSync('git', ['config', 'user.name', 'AI KB Test'], { cwd: repoDir });
+
+  for (let i = 0; i < 270; i += 1) {
+    fs.writeFileSync(path.join(repoDir, `m_${String(i).padStart(3, '0')}.js`), `export const n = ${i};\n`);
+  }
+  const lateTarget = 'z_target_after_250.js';
+  fs.writeFileSync(path.join(repoDir, lateTarget), 'export const orig = 1;\n');
+  execFileSync('git', ['add', '.'], { cwd: repoDir });
+  execFileSync('git', ['commit', '-m', 'init 271 files'], { cwd: repoDir });
+
+  const manager = createCodingSessionManager({ defaultBaseDir: tmpRoot, dataDir });
+  try {
+    const started = await manager.startSession({ workspaceId: 'ws_admit', title: 'Admit >250' });
+    assert.equal(started.ok, true);
+    const res = await manager.runAdmittedFileMutation({
+      workspaceId: 'ws_admit',
+      sessionId: started.session.sessionId,
+      toolCall: { path: lateTarget, content: 'export const orig = 2;\n' },
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.op, 'write', 'Expected existing file past 250 to be detected as write, not create');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

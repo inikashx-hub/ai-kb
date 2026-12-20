@@ -91,6 +91,32 @@ test('computeAblationVerdict emits KEEP, PRUNE_CANDIDATE, and NEUTRAL accurately
     meanWallClockMs: 990,
   });
   assert.equal(neutral.verdict, 'NEUTRAL');
+
+  // Sub-2% quality noise should stay NEUTRAL under default 0.02 threshold
+  const tinyNoise = computeAblationVerdict(base, {
+    ...base,
+    ablatedSubsystem: 'assay',
+    passAt1: 0.79,
+  });
+  assert.equal(tinyNoise.verdict, 'NEUTRAL');
+
+  // Larger than 2% drop should trigger KEEP
+  const realDrop = computeAblationVerdict(base, {
+    ...base,
+    ablatedSubsystem: 'assay',
+    passAt1: 0.75,
+  });
+  assert.equal(realDrop.verdict, 'KEEP');
+
+  // Must fail closed instead of silently remapping 'all'/'none' to 'stratum'
+  assert.throws(
+    () => computeAblationVerdict(base, { ...base, ablatedSubsystem: 'all' }),
+    /single ablated subsystem/
+  );
+  assert.throws(
+    () => computeAblationVerdict(base, { ...base, ablatedSubsystem: 'none' }),
+    /single ablated subsystem/
+  );
 });
 
 test('createCodingSessionManager genuinely skips ablated subsystems at runtime', async () => {

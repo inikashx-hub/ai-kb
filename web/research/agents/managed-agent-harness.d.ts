@@ -27,7 +27,7 @@ export declare function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBa
     onSpeculativeCacheHit?: any;
     onSpeculativePrefetch?: any;
 }): any;
-export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, recapGraph, focusState, dtocState, dtocCompactMinBytes, enableDtocTools, fetchArtifact, capabilityVars, onDtocRestored, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, beforeCompact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, resolveWorkspaceStateEpoch, onWorkspaceDeltaSync, syncScheduler, enableCheckpointElision, estimatedSnapshotBytes, sleepFn, planCache, enablePlanCache, routineId, domainPackId, topicScope, allowedConnectors, memoryTainted, bindPlanSlots, onPlanCacheHit, onPlanTemplateExtracted, enableSelfHealing, selfHealingState, selfHealingController, maxHealAttemptsPerCall, maxHealAttemptsPerRun, maxRepairTokenBudget, repairBackoffMs, resolveToolAccessLevel, refreshDriftedToolSchema, repairToolArgsWithModel, onSelfHealingEvent, onSchemaDriftDetected, enableObservationMasking, observationKeepLastTurns, observationMaskMinChars, currentWorktreeEpoch, fileEpochs, onObservationMasked, escalationAdapter, onModelEscalated, }?: any): Promise<{
+export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, compactionState, appendOnlyCompactFn, recapGraph, focusState, dtocState, dtocCompactMinBytes, enableDtocTools, fetchArtifact, capabilityVars, onDtocRestored, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, beforeCompact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, resolveWorkspaceStateEpoch, onWorkspaceDeltaSync, syncScheduler, enableCheckpointElision, estimatedSnapshotBytes, sleepFn, planCache, enablePlanCache, routineId, domainPackId, topicScope, allowedConnectors, memoryTainted, bindPlanSlots, onPlanCacheHit, onPlanTemplateExtracted, enableSelfHealing, selfHealingState, selfHealingController, maxHealAttemptsPerCall, maxHealAttemptsPerRun, maxRepairTokenBudget, repairBackoffMs, resolveToolAccessLevel, refreshDriftedToolSchema, repairToolArgsWithModel, onSelfHealingEvent, onSchemaDriftDetected, enableObservationMasking, observationKeepLastTurns, observationMaskMinChars, currentWorktreeEpoch, fileEpochs, onObservationMasked, escalationAdapter, onModelEscalated, codingTurnRouter, onCodingTurnRouted, }?: any): Promise<{
     selfHealingState: any;
     selfHealingStats: any;
     completed: boolean;
@@ -467,6 +467,8 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         apcBinderModel?: any;
     };
     compactionSummary: string;
+    compactionState: Record<string, unknown> | null;
+    cacheMetrics?: undefined;
     recapGraph: import("./recap-context-graph.js").RecapContextGraph;
     focusState: {
         version: number;
@@ -576,6 +578,8 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         apcBinderModel?: any;
     };
     compactionSummary: string;
+    compactionState: Record<string, unknown> | null;
+    cacheMetrics?: undefined;
     recapGraph: import("./recap-context-graph.js").RecapContextGraph;
     focusState: {
         version: number;
@@ -678,6 +682,8 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     lastErr: any;
     meta: any;
     compactionSummary: string;
+    compactionState: Record<string, unknown> | null;
+    cacheMetrics?: undefined;
     focusState: {
         version: number;
         activePhase: {

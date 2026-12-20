@@ -448,7 +448,7 @@ function replaceSummaryAnchorInTurns(turns = [], summaryText = '') {
  * Stage 1: Replace >8KB tool outputs with reversible DTOC placeholders (`[[DTOC:...]]` + `[[OFFLOAD:...]]`).
  * Stage 2: ReCAP persistent context graph selection + optional bounded rolling LLM summary + DTOC capture of folded turns.
  */
-export async function prepareCompactedLoopContext({ contents = [], contentsSeq = null, compactionSummary = '', runId = '', workspaceId = 'default', thresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES, turnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD, byteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD, keepRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS, nextIdFn = null, saveArtifactFn = null, summarizeFn = null, ropeStore = null, ropeRootHash = '', thunkPool = null, onQuotaCharge = null, recapGraph = null, runSteps = [], taskQuery = '', compactionMode = 'auto', compactionTimeoutMs = 8000, maxTokens = DEFAULT_MAX_CONTEXT_INPUT_TOKENS, dtocState = null, dtocCompactMinBytes = DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, round = 0, } = {}) {
+export async function prepareCompactedLoopContext({ contents = [], contentsSeq = null, compactionSummary = '', runId = '', workspaceId = 'default', thresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES, turnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD, byteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD, keepRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS, nextIdFn = null, saveArtifactFn = null, summarizeFn = null, ropeStore = null, ropeRootHash = '', thunkPool = null, onQuotaCharge = null, recapGraph = null, runSteps = [], taskQuery = '', compactionMode = 'auto', compactionTimeoutMs = 8000, maxTokens = DEFAULT_MAX_CONTEXT_INPUT_TOKENS, dtocState = null, dtocCompactMinBytes = DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, round = 0, compactionState = null, appendOnlyCompactFn = null, rawContents = null, } = {}) {
     const store = ropeStore || createRopeStore();
     const pool = thunkPool && typeof thunkPool.resolveSummary === 'function'
         ? thunkPool
@@ -514,6 +514,9 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
     const dtocFoldedArtifacts = [];
     let dtocCompactedPlaceholdersCount = 0;
     let dtocManifest = '';
+    let activeCompactionState = compactionState && typeof compactionState === 'object' ? compactionState : null;
+    let appendOnlyCacheMetrics = null;
+    let appendOnlyHistoryResetReason = null;
     const applyDtocFoldCapture = async (foldedTurns = [], baseSummary = '', targetTurns = []) => {
         if (!Array.isArray(foldedTurns) || !foldedTurns.length) {
             return { summary: baseSummary, turns: targetTurns };
@@ -578,8 +581,39 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
         return { summary: baseSummary, turns: targetTurns };
     };
     const mode = String(compactionMode || 'auto').trim().toLowerCase();
+    const useAppendOnlyWatermark = mode === 'append_only_watermark' && typeof appendOnlyCompactFn === 'function';
     const check = shouldCompactLoopHistory(activeContents, { turnThreshold, byteThreshold });
-    if (check.shouldCompact) {
+    if (useAppendOnlyWatermark) {
+        const rawSource = Array.isArray(rawContents) && rawContents.length > 0 ? rawContents : offloadedMsgs;
+        const keepCount = Math.max(4, Math.min(24, Number(keepRecentTurns) || DEFAULT_COMPACTION_RECENT_TURNS));
+        const maxEntries = Math.max(keepCount + 4, Number(turnThreshold) || DEFAULT_COMPACTION_TURN_THRESHOLD);
+        const watermarkStride = Math.max(2, Math.floor(maxEntries / 4));
+        const aoRes = await appendOnlyCompactFn(rawSource, {
+            state: activeCompactionState,
+            maxEntries,
+            keepTailEntries: keepCount,
+            watermarkStride,
+            maxChars: Math.max(48_000, Number(byteThreshold) || DEFAULT_COMPACTION_BYTE_THRESHOLD),
+        });
+        if (aoRes && Array.isArray(aoRes.contents)) {
+            activeCompactionState = aoRes.compactionState || activeCompactionState;
+            appendOnlyCacheMetrics = aoRes.cacheMetrics || null;
+            appendOnlyHistoryResetReason = aoRes.historyResetReason || null;
+            if (aoRes.compacted || aoRes.contents.length !== offloadedMsgs.length || offloadRes.offloadedCount > 0) {
+                activeContents = wrapMessagesContainer(aoRes.contents, { isWrapped, container });
+                activeSeq = createPersistentSequence(aoRes.contents);
+                activeRopeRoot = fromArrayToRope(store, aoRes.contents);
+            }
+            if (aoRes.compactionSummary) {
+                activeSummary = String(aoRes.compactionSummary);
+            }
+            compacted = Boolean(aoRes.compacted);
+            foldedTurnCount = Number(aoRes.foldedTurnCount || 0);
+            compactorModel = 'append-only-watermark';
+            llmCompactionSkipped = true;
+        }
+    }
+    else if (check.shouldCompact) {
         const keepCount = Math.max(4, Math.min(24, Number(keepRecentTurns) || DEFAULT_COMPACTION_RECENT_TURNS));
         const usePureRecap = mode === 'recap_graph' || mode === 'recap' || (mode === 'auto' && typeof summarizeFn !== 'function');
         if (usePureRecap || mode === 'recap_hybrid') {
@@ -833,6 +867,9 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
         preservedErrorChainIds,
         comaStats: recapStats?.comaStats || rolledComaStats || { ...finalPartitionStats, isolated: true, policyFloorProtected: true },
         triageStats,
+        compactionState: activeCompactionState,
+        cacheMetrics: appendOnlyCacheMetrics,
+        historyResetReason: appendOnlyHistoryResetReason,
     };
 }
 /**
@@ -881,12 +918,13 @@ export function hydrateCheckpointLoopContents(checkpoint = {}, store = null) {
             })
             : null,
         selfHealingState: cp.selfHealingState ? normalizeSelfHealingState(cp.selfHealingState) : null,
+        compactionState: cp.compactionState && typeof cp.compactionState === 'object' ? cp.compactionState : null,
     };
 }
 /**
  * Build a portable per-round checkpoint object stored on `jobs` & `agent_runs`.
  */
-export function buildLoopCheckpoint({ jobId = '', runId = '', kind = 'chat', threadId = '', targetNodeId = '', model = '', requestedPrimaryModel = '', thinkingLevel = 'HIGH', requestedLevel = 'HIGH', workerOffset = 0, threadRole = 'worker', topicScope = '', filterEnabled = true, enableTools = true, allowedConnectors = [], systemInstruction = '', loopContents = [], compactionSummary = '', citedSources = [], taintedReasons = [], capabilityVars = null, ptcState = null, ifcState = null, progentPolicy = null, racState = null, toolCalls = [], traceSteps = [], addedSources = [], recentCallSignatures = [], workspaceId = 'default', sandboxMode = 'cloud_vm', isAutonomous = false, isBackground = false, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = DEFAULT_WORKER_SLICE_ROUNDS, fallbackModels = [], partialText = '', updatedAt = '', ropeStore = null, ropeRootHash = '', knownRopeHashes = null, hashropeStats = null, transientStats = null, recapGraph = null, focusState = null, dtocState = null, contextIndex = null, checkpointElision = null, selfHealingState = null, } = {}) {
+export function buildLoopCheckpoint({ jobId = '', runId = '', kind = 'chat', threadId = '', targetNodeId = '', model = '', requestedPrimaryModel = '', thinkingLevel = 'HIGH', requestedLevel = 'HIGH', workerOffset = 0, threadRole = 'worker', topicScope = '', filterEnabled = true, enableTools = true, allowedConnectors = [], systemInstruction = '', loopContents = [], compactionSummary = '', citedSources = [], taintedReasons = [], capabilityVars = null, ptcState = null, ifcState = null, progentPolicy = null, racState = null, toolCalls = [], traceSteps = [], addedSources = [], recentCallSignatures = [], workspaceId = 'default', sandboxMode = 'cloud_vm', isAutonomous = false, isBackground = false, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = DEFAULT_WORKER_SLICE_ROUNDS, fallbackModels = [], partialText = '', updatedAt = '', ropeStore = null, ropeRootHash = '', knownRopeHashes = null, hashropeStats = null, transientStats = null, recapGraph = null, focusState = null, dtocState = null, contextIndex = null, checkpointElision = null, selfHealingState = null, compactionState = null, } = {}) {
     const rawTraceSteps = (isPersistentSequence(traceSteps) || isTransientSequence(traceSteps))
         ? traceSteps.toArray()
         : traceSteps;
@@ -959,6 +997,7 @@ export function buildLoopCheckpoint({ jobId = '', runId = '', kind = 'chat', thr
         ...(progentPolicy ? { progentPolicy: normalizeProgentPolicy(progentPolicy) } : {}),
         ...(racState ? { racState: normalizeRacState(racState, { runId, sessionId: threadId, workspaceId, isAutonomous }) } : {}),
         ...(selfHealingState ? { selfHealingState: normalizeSelfHealingState(selfHealingState) } : {}),
+        ...(compactionState && typeof compactionState === 'object' ? { compactionState } : {}),
         toolCalls: Array.isArray(rawToolCalls) ? rawToolCalls.slice(0, 48).map((t) => ({ ...t })) : [],
         traceSteps: Array.isArray(rawTraceSteps) ? rawTraceSteps.slice(0, 60).map((s) => ({ ...s })) : [],
         addedSources: Array.isArray(addedSources) ? addedSources.slice(0, 32).map((s) => ({ ...s })) : [],

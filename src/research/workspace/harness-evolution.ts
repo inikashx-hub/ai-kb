@@ -852,7 +852,7 @@ export function parseSiftPairwiseJudgeResponse(
         parsed = obj as Record<string, unknown>;
       }
     } catch (err) {
-      void err;
+      console.warn('[harness-evolution] Failed to parse candidate proposal JSON:', err instanceof Error ? err.message : String(err));
     }
   }
 

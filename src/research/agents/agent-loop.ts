@@ -626,6 +626,9 @@ export async function prepareCompactedLoopContext({
   dtocState = null,
   dtocCompactMinBytes = DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES,
   round = 0,
+  compactionState = null,
+  appendOnlyCompactFn = null,
+  rawContents = null,
 }: any = {}) {
   const store = ropeStore || createRopeStore();
   const pool =
@@ -694,6 +697,10 @@ export async function prepareCompactedLoopContext({
   const dtocFoldedArtifacts: any[] = [];
   let dtocCompactedPlaceholdersCount = 0;
   let dtocManifest = '';
+  let activeCompactionState: Record<string, unknown> | null =
+    compactionState && typeof compactionState === 'object' ? (compactionState as Record<string, unknown>) : null;
+  let appendOnlyCacheMetrics: Record<string, unknown> | null = null;
+  let appendOnlyHistoryResetReason: string | null = null;
 
   const applyDtocFoldCapture = async (foldedTurns: any[] = [], baseSummary = '', targetTurns: any[] = []) => {
     if (!Array.isArray(foldedTurns) || !foldedTurns.length) {
@@ -767,8 +774,38 @@ export async function prepareCompactedLoopContext({
   };
 
   const mode = String(compactionMode || 'auto').trim().toLowerCase();
+  const useAppendOnlyWatermark = mode === 'append_only_watermark' && typeof appendOnlyCompactFn === 'function';
   const check = shouldCompactLoopHistory(activeContents, { turnThreshold, byteThreshold });
-  if (check.shouldCompact) {
+  if (useAppendOnlyWatermark) {
+    const rawSource = Array.isArray(rawContents) && rawContents.length > 0 ? rawContents : offloadedMsgs;
+    const keepCount = Math.max(4, Math.min(24, Number(keepRecentTurns) || DEFAULT_COMPACTION_RECENT_TURNS));
+    const maxEntries = Math.max(keepCount + 4, Number(turnThreshold) || DEFAULT_COMPACTION_TURN_THRESHOLD);
+    const watermarkStride = Math.max(2, Math.floor(maxEntries / 4));
+    const aoRes = await appendOnlyCompactFn(rawSource, {
+      state: activeCompactionState,
+      maxEntries,
+      keepTailEntries: keepCount,
+      watermarkStride,
+      maxChars: Math.max(48_000, Number(byteThreshold) || DEFAULT_COMPACTION_BYTE_THRESHOLD),
+    });
+    if (aoRes && Array.isArray(aoRes.contents)) {
+      activeCompactionState = aoRes.compactionState || activeCompactionState;
+      appendOnlyCacheMetrics = aoRes.cacheMetrics || null;
+      appendOnlyHistoryResetReason = aoRes.historyResetReason || null;
+      if (aoRes.compacted || aoRes.contents.length !== offloadedMsgs.length || offloadRes.offloadedCount > 0) {
+        activeContents = wrapMessagesContainer(aoRes.contents, { isWrapped, container });
+        activeSeq = createPersistentSequence(aoRes.contents);
+        activeRopeRoot = fromArrayToRope(store, aoRes.contents);
+      }
+      if (aoRes.compactionSummary) {
+        activeSummary = String(aoRes.compactionSummary);
+      }
+      compacted = Boolean(aoRes.compacted);
+      foldedTurnCount = Number(aoRes.foldedTurnCount || 0);
+      compactorModel = 'append-only-watermark';
+      llmCompactionSkipped = true;
+    }
+  } else if (check.shouldCompact) {
     const keepCount = Math.max(4, Math.min(24, Number(keepRecentTurns) || DEFAULT_COMPACTION_RECENT_TURNS));
     const usePureRecap = mode === 'recap_graph' || mode === 'recap' || (mode === 'auto' && typeof summarizeFn !== 'function');
 
@@ -1018,6 +1055,9 @@ export async function prepareCompactedLoopContext({
     preservedErrorChainIds,
     comaStats: recapStats?.comaStats || rolledComaStats || { ...finalPartitionStats, isolated: true, policyFloorProtected: true },
     triageStats,
+    compactionState: activeCompactionState,
+    cacheMetrics: appendOnlyCacheMetrics,
+    historyResetReason: appendOnlyHistoryResetReason,
   };
 }
 
@@ -1069,6 +1109,7 @@ export function hydrateCheckpointLoopContents(checkpoint: any = {}, store: any =
         })
       : null,
     selfHealingState: cp.selfHealingState ? normalizeSelfHealingState(cp.selfHealingState) : null,
+    compactionState: cp.compactionState && typeof cp.compactionState === 'object' ? cp.compactionState : null,
   };
 }
 
@@ -1126,6 +1167,7 @@ export function buildLoopCheckpoint({
   contextIndex = null,
   checkpointElision = null,
   selfHealingState = null,
+  compactionState = null,
 }: any = {}) {
   const rawTraceSteps = (isPersistentSequence(traceSteps) || isTransientSequence(traceSteps))
     ? traceSteps.toArray()
@@ -1202,6 +1244,7 @@ export function buildLoopCheckpoint({
     ...(progentPolicy ? { progentPolicy: normalizeProgentPolicy(progentPolicy) } : {}),
     ...(racState ? { racState: normalizeRacState(racState, { runId, sessionId: threadId, workspaceId, isAutonomous }) } : {}),
     ...(selfHealingState ? { selfHealingState: normalizeSelfHealingState(selfHealingState) } : {}),
+    ...(compactionState && typeof compactionState === 'object' ? { compactionState } : {}),
     toolCalls: Array.isArray(rawToolCalls) ? rawToolCalls.slice(0, 48).map((t: any) => ({ ...t })) : [],
     traceSteps: Array.isArray(rawTraceSteps) ? rawTraceSteps.slice(0, 60).map((s: any) => ({ ...s })) : [],
     addedSources: Array.isArray(addedSources) ? addedSources.slice(0, 32).map((s: any) => ({ ...s })) : [],

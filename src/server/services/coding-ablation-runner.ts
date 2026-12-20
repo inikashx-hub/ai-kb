@@ -92,7 +92,7 @@ export interface AblationVerdict {
 }
 
 export interface AblationVerdictThresholds {
-  /** Minimum pass@1 / completion drop when disabled to flag KEEP (default 0.001 = any drop). */
+  /** Minimum pass@1 / completion drop when disabled to flag KEEP (default 0.02 = 2 percentage points). */
   qualityDropKeepThreshold: number;
   /** Cost reduction fraction (e.g. 0.05 = 5% cheaper without subsystem) to flag PRUNE_CANDIDATE. */
   costSavingsPruneThreshold: number;
@@ -119,7 +119,7 @@ export interface CodingAblationReport {
 }
 
 const DEFAULT_THRESHOLDS: AblationVerdictThresholds = {
-  qualityDropKeepThreshold: 0.001,
+  qualityDropKeepThreshold: 0.02,
   costSavingsPruneThreshold: 0.05,
   latencySavingsPruneThreshold: 0.08,
   costIncreaseKeepThreshold: 0.1,
@@ -259,9 +259,12 @@ export function computeAblationVerdict(
   thresholds?: Partial<AblationVerdictThresholds>
 ): AblationVerdict {
   const t: AblationVerdictThresholds = { ...DEFAULT_THRESHOLDS, ...(thresholds ?? {}) };
-  const subsystem = variant.ablatedSubsystem === 'all' || variant.ablatedSubsystem === 'none'
-    ? 'stratum'
-    : variant.ablatedSubsystem;
+  if (variant.ablatedSubsystem === 'all' || variant.ablatedSubsystem === 'none') {
+    throw new Error(
+      `computeAblationVerdict requires a single ablated subsystem, got "${variant.ablatedSubsystem}".`
+    );
+  }
+  const subsystem = variant.ablatedSubsystem;
 
   const passAt1Delta = round4(variant.passAt1 - baseline.passAt1);
   const completionDelta = round4(variant.completionRate - baseline.completionRate);

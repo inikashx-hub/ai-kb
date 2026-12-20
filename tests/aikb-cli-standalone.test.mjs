@@ -12,7 +12,12 @@ import {
   formatUnifiedDiff,
   renderToolCallBanner,
 } from '../lib/aikb-cli-ui.mjs';
-import { buildCliInteractionTools } from '../lib/aikb-cli-agent.mjs';
+import {
+  buildCliInteractionTools,
+  compactHistoryForPrefixCache,
+  createStandaloneCodingRuntime,
+  runStandaloneAgentTurn,
+} from '../lib/aikb-cli-agent.mjs';
 
 function makeCaptureStream() {
   let buf = '';
@@ -257,6 +262,190 @@ test('standalone CLI runs headless exec CI mode, blocks unapproved writes, appli
     assert.equal(parsed.flags.remote, true);
     assert.equal(parsed.flags.origin, 'http://127.0.0.1:3000');
   } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('compactHistoryForPrefixCache uses keepTailEntries, preserves append-only prefix, and maps watermark summaries to user_input system_summary', () => {
+  const steps = [];
+  for (let i = 0; i < 40; i += 1) {
+    steps.push(
+      i % 2 === 0
+        ? { type: 'user_input', content: [{ type: 'text', text: `request ${i}` }] }
+        : { type: 'model_output', content: [{ type: 'text', text: `response ${i}` }] }
+    );
+  }
+
+  const first = compactHistoryForPrefixCache(steps, {
+    maxEntries: 30,
+    keepTailEntries: 10,
+    watermarkStride: 8,
+  });
+
+  assert.ok(first.state && typeof first.state === 'object');
+  assert.equal(first.historyResetReason, null);
+  assert.ok(first.compactionPasses >= 1);
+
+  const summarySteps = first.steps.filter(s => s?.role === 'system_summary');
+  assert.ok(summarySteps.length >= 1, 'expected at least one watermark summary step');
+  for (const s of summarySteps) {
+    assert.equal(s.type, 'user_input');
+    assert.notEqual(s.type, 'model_output');
+    assert.match(s.content[0].text, /WATERMARK_SUMMARY/);
+  }
+  assert.equal(first.steps.length - summarySteps.length, 10);
+
+  // Append 2 more steps monotonically and reuse previous state
+  const extended = [
+    ...steps,
+    { type: 'user_input', content: [{ type: 'text', text: 'request 40' }] },
+    { type: 'model_output', content: [{ type: 'text', text: 'response 41' }] },
+  ];
+  const second = compactHistoryForPrefixCache(extended, {
+    state: first.state,
+    maxEntries: 30,
+    keepTailEntries: 10,
+    watermarkStride: 8,
+  });
+
+  assert.equal(second.historyResetReason, null);
+  assert.equal(second.cacheMetrics?.rootPrefixExactMatch, true);
+  assert.equal(second.steps.length, first.steps.length + 2);
+});
+
+test('createCliSessionStore persists compactionState, clones on full fork, and resets on partial fork', () => {
+  const { root, repoDir, stateDir } = makeTempGitRepo();
+  try {
+    const store = createCliSessionStore({ repoDir, stateDir });
+    const session = store.createSession({ title: 'Compaction test' });
+    assert.equal(session.compactionState, null);
+
+    const mockCompactionState = {
+      version: 1,
+      strategy: 'append_only_watermark',
+      rootPrefix: [{ role: 'system', tier: 'WATERMARK_SUMMARY', text: '[WATERMARK_SUMMARY id=wm_1_1]' }],
+      tail: [],
+      watermarks: [{ watermarkId: 'wm_1_1', startIndex: 0, endIndex: 10, entryCount: 10 }],
+      processedCount: 10,
+      watermarkIndex: 10,
+      epoch: 1,
+    };
+    session.compactionState = mockCompactionState;
+    store.appendTurn(session, {
+      prompt: 'turn 1',
+      response: 'done 1',
+      toolCalls: [],
+      filesChanged: [],
+      tokens: 20,
+    });
+    store.appendTurn(session, {
+      prompt: 'turn 2',
+      response: 'done 2',
+      toolCalls: [],
+      filesChanged: [],
+      tokens: 25,
+    });
+
+    const reloaded = store.loadSession(session.sessionId);
+    assert.deepEqual(reloaded.compactionState, mockCompactionState);
+
+    const fullFork = store.forkSession(session.sessionId, { title: 'Full fork' });
+    assert.deepEqual(fullFork.compactionState, mockCompactionState);
+    assert.notEqual(fullFork.compactionState, mockCompactionState);
+
+    const partialFork = store.forkSession(session.sessionId, { title: 'Partial fork', atTurn: 1 });
+    assert.equal(partialFork.turns.length, 1);
+    assert.equal(partialFork.compactionState, null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('runStandaloneAgentTurn routes turns via createCodingTurnRouter, escalates to frontier on failure, and persists compactionState monotonically', async () => {
+  const { root, repoDir, stateDir } = makeTempGitRepo();
+  const runtime = createStandaloneCodingRuntime({ repoDir, stateDir });
+  try {
+    const store = createCliSessionStore({ repoDir, stateDir });
+    const session = store.createSession({
+      title: 'Routing test',
+      model: 'gemini-3.8-pro',
+    });
+
+    const observedRounds = [];
+    let callIdx = 0;
+    const result = await runStandaloneAgentTurn({
+      prompt: 'read greet.js',
+      session,
+      store,
+      runtime,
+      fastModel: 'gemini-3.8-flash',
+      frontierModel: 'gemini-3.8-pro',
+      enableTurnRouting: true,
+      json: true,
+      output: makeCaptureStream().stream,
+      stderr: makeCaptureStream().stream,
+      generateTurn: async ({ model, routing, round, inputSteps }) => {
+        observedRounds.push({
+          round,
+          model,
+          tier: routing?.tier,
+          escalated: routing?.escalated,
+          inputLen: inputSteps.length,
+        });
+        callIdx += 1;
+        if (callIdx === 1) {
+          return {
+            steps: [
+              {
+                type: 'function_call',
+                id: 'call_missing',
+                name: 'code_read_file',
+                arguments: { path: 'does-not-exist.js' },
+              },
+            ],
+            functionCalls: [
+              {
+                type: 'function_call',
+                id: 'call_missing',
+                name: 'code_read_file',
+                arguments: { path: 'does-not-exist.js' },
+              },
+            ],
+            outputText: '',
+            totalTokens: 50,
+          };
+        }
+        return {
+          steps: [{ type: 'model_output', content: [{ type: 'text', text: 'File missing.' }] }],
+          functionCalls: [],
+          outputText: 'File missing.',
+          totalTokens: 40,
+        };
+      },
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(observedRounds.length, 2);
+    assert.equal(observedRounds[0].tier, 'fast');
+    assert.equal(observedRounds[0].model, 'gemini-3.8-flash');
+    assert.equal(observedRounds[1].tier, 'frontier');
+    assert.equal(observedRounds[1].model, 'gemini-3.8-pro');
+    assert.equal(observedRounds[1].escalated, true);
+    assert.ok(observedRounds[1].inputLen > observedRounds[0].inputLen);
+
+    assert.ok(result.routingSummary);
+    assert.equal(result.routingSummary.totalTurns, 2);
+    assert.equal(result.routingSummary.fastTurns, 1);
+    assert.equal(result.routingSummary.frontierTurns, 1);
+    assert.equal(result.routingSummary.escalations, 1);
+
+    const saved = store.loadSession(session.sessionId);
+    assert.equal(saved.model, 'gemini-3.8-pro');
+    assert.ok(saved.compactionState && typeof saved.compactionState === 'object');
+    assert.equal(saved.compactionState.processedCount, saved.historySteps.length);
+    assert.equal(saved.historySteps.length, 4);
+  } finally {
+    runtime.dispose();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

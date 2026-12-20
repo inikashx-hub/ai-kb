@@ -262,6 +262,9 @@ if (opts.json) {
     )
   );
 } else {
+  if (opts.mode === 'reference') {
+    console.error('[NOTE] Running deterministic reference fixtures (not live model scoring). Pass --mode live --provider gemini|openai for real benchmarks.');
+  }
   console.log(`=== Code-Pack Eval Suite v${report.suiteVersion} (${report.label}) ===`);
   if (report.repo) {
     console.log(

@@ -183,7 +183,9 @@ function resolveMcpSealKeyBytes({ encryptionSecret = "", persistDir = "" } = {})
       const rawHex = crypto.randomBytes(32).toString("hex");
       fs.writeFileSync(keyFile, rawHex, { encoding: "utf8", mode: 0o600 });
       return Buffer.from(rawHex, "hex");
-    } catch {}
+    } catch (err) {
+      console.warn("[server-mcp] Failed persisting MCP encryption key file:", String(err?.message || err));
+    }
   }
   return crypto.randomBytes(32);
 }
@@ -359,9 +361,17 @@ function safeReadTrackerDir(realRoot) {
         if (!st.isFile() || st.size > 500_000) continue;
         if (!/\.(md|txt|json)$/i.test(name)) continue;
         entries.push({ name, path: realFull, size: st.size, mtime: st.mtime.toISOString() });
-      } catch {}
+      } catch (err) {
+        if (err?.code !== "ENOENT") {
+          console.warn(`[server-mcp] Failed inspecting tracker file ${name}:`, String(err?.message || err));
+        }
+      }
     }
-  } catch {}
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      console.warn("[server-mcp] Failed listing tracker directory:", String(err?.message || err));
+    }
+  }
   return { trackerDir: realTracker, files: entries };
 }
 
@@ -456,7 +466,11 @@ function executeBuiltinStudyTool(realRoot, toolName, args = {}, duetHooks = null
           }
           if (lines.length >= limit * 2) break;
         }
-      } catch {}
+      } catch (err) {
+        if (err?.code !== "ENOENT") {
+          console.warn("[server-mcp] Failed scanning tracker file:", String(err?.message || err));
+        }
+      }
     }
     return {
       content: [
@@ -620,7 +634,11 @@ function readBuiltinStudyResource(realRoot, uri) {
       try {
         const raw = fs.readFileSync(f.path, "utf8").trim();
         if (raw) blocks.push(`## ${f.name}\n${raw.slice(0, 6000)}`);
-      } catch {}
+      } catch (err) {
+        if (err?.code !== "ENOENT") {
+          console.warn(`[server-mcp] Failed reading tracker file ${f.name}:`, String(err?.message || err));
+        }
+      }
     }
     if (blocks.length === 1) {
       blocks.push("No weak-area notes saved yet. Use [TRACK] tags or `log_study_action` to build your radar.");
@@ -826,7 +844,9 @@ export function createMcpRegistry({
     for (const fn of reverseSseListeners) {
       try {
         fn(payload);
-      } catch {}
+      } catch (err) {
+        console.warn("[server-mcp] reverse SSE listener threw:", String(err?.message || err));
+      }
     }
     return payload;
   };
@@ -1008,7 +1028,9 @@ export function createMcpRegistry({
           const arr = JSON.parse(String(r.entries_json || "[]"));
           if (id && Array.isArray(arr)) telemetryByConnector.set(id, arr.slice(-200));
         }
-      } catch {}
+      } catch (err) {
+        console.warn("[server-mcp] Failed loading connector telemetry from SQLite:", String(err?.message || err));
+      }
       try {
         const vecRows = approvalDb
           .prepare("SELECT tool_key, server_id, manifest_digest, model_id, dims, vector_json, updated_at_ms FROM mcp_tool_vectors")
@@ -1026,7 +1048,9 @@ export function createMcpRegistry({
             });
           }
         }
-      } catch {}
+      } catch (err) {
+        console.warn("[server-mcp] Failed loading connector vectors from SQLite:", String(err?.message || err));
+      }
       try {
         const edgeRows = approvalDb
           .prepare("SELECT role, prev_tool, next_tool, transition_count, success_count, last_used_at_ms FROM mcp_tool_transitions")
@@ -1046,7 +1070,9 @@ export function createMcpRegistry({
             });
           }
         }
-      } catch {}
+      } catch (err) {
+        console.warn("[server-mcp] Failed loading connector eval history from SQLite:", String(err?.message || err));
+      }
     } catch {
       approvalDb = null;
     }
@@ -1171,7 +1197,9 @@ export function createMcpRegistry({
         delete conn.oauthClientSecret;
         delete conn.headers;
       }
-    } catch {}
+    } catch (err) {
+      console.warn(`[server-mcp] Failed decrypting connector credentials for ${conn?.id || "unknown"}:`, String(err?.message || err));
+    }
     return conn;
   };
 
@@ -1345,7 +1373,9 @@ export function createMcpRegistry({
         ),
         "utf8"
       );
-    } catch {}
+    } catch (err) {
+      console.warn("[server-mcp] Failed persisting ecosystem routing config:", String(err?.message || err));
+    }
   };
 
   const persistToDisk = () => {
@@ -1375,7 +1405,9 @@ export function createMcpRegistry({
         ),
         "utf8"
       );
-    } catch {}
+    } catch (err) {
+      console.warn("[server-mcp] Failed persisting connector telemetry file:", String(err?.message || err));
+    }
   };
 
   const persistEvalHistoryAsync = async () => {
@@ -1404,7 +1436,9 @@ export function createMcpRegistry({
       const dir = path.dirname(evalHistoryFile);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(evalHistoryFile, JSON.stringify({ updatedAt: snap.updatedAt, runs: snap.evalHistory }, null, 2), "utf8");
-    } catch {}
+    } catch (err) {
+      console.warn("[server-mcp] Failed persisting eval history snapshot:", String(err?.message || err));
+    }
   };
 
   const persistEvalHistory = () => {
@@ -1416,7 +1450,9 @@ export function createMcpRegistry({
       const dir = path.dirname(evalHistoryFile);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(evalHistoryFile, JSON.stringify({ updatedAt: new Date().toISOString(), runs: evalHistory.slice(0, 25) }, null, 2), "utf8");
-    } catch {}
+    } catch (err) {
+      console.warn("[server-mcp] Failed persisting eval history:", String(err?.message || err));
+    }
   };
 
   const loadEvalHistory = () => {
@@ -1426,7 +1462,11 @@ export function createMcpRegistry({
       if (Array.isArray(saved?.runs)) {
         evalHistory.push(...saved.runs.slice(0, 25));
       }
-    } catch {}
+    } catch (err) {
+      if (err?.code !== "ENOENT") {
+        console.warn("[server-mcp] Failed loading eval history file:", String(err?.message || err));
+      }
+    }
   };
 
   const recordToolTelemetry = (serverId, entry) => {
@@ -1461,7 +1501,9 @@ export function createMcpRegistry({
                updated_at_ms = excluded.updated_at_ms`
           )
           .run(id, json, nowMs);
-      } catch {}
+      } catch (err) {
+        console.warn(`[server-mcp] Failed persisting connector telemetry in SQLite for ${id}:`, String(err?.message || err));
+      }
     }
   };
 
@@ -1595,7 +1637,11 @@ export function createMcpRegistry({
           lastSyncSummary: String(saved.scaleMcpSyncMeta.lastSyncSummary || ""),
         };
       }
-    } catch {}
+    } catch (err) {
+      if (err?.code !== "ENOENT") {
+        console.warn("[server-mcp] Failed loading MCP registry config:", String(err?.message || err));
+      }
+    }
     if (migratedPlaintext) {
       persistToDisk();
     }
@@ -1643,7 +1689,9 @@ export function createMcpRegistry({
           if (parsedRouting && typeof parsedRouting === "object" && Object.keys(parsedRouting).length > 0) {
             routingConfig = normalizeEcosystemRoutingConfig(parsedRouting);
           }
-        } catch {}
+        } catch (err) {
+          console.warn("[server-mcp] Failed hydrating ecosystem routing config from DB:", String(err?.message || err));
+        }
         try {
           const parsedBuiltin = JSON.parse(String(st.builtin_overrides_json || "{}"));
           if (parsedBuiltin && typeof parsedBuiltin === "object") {
@@ -1704,13 +1752,17 @@ export function createMcpRegistry({
               );
             }
           }
-        } catch {}
+        } catch (err) {
+          console.warn("[server-mcp] Failed hydrating MCP connectors from DB:", String(err?.message || err));
+        }
         try {
           const parsedEval = JSON.parse(String(st.eval_history_json || "[]"));
           if (Array.isArray(parsedEval)) {
             evalHistory.splice(0, evalHistory.length, ...parsedEval.slice(0, 25));
           }
-        } catch {}
+        } catch (err) {
+          console.warn("[server-mcp] Failed hydrating eval history from DB:", String(err?.message || err));
+        }
       }
 
       const nextCustom = [];
@@ -1723,7 +1775,9 @@ export function createMcpRegistry({
           if (!res) continue;
           await syncConnectorToBroker(res.hydrated);
           nextCustom.push(res.hydrated);
-        } catch {}
+        } catch (err) {
+          console.warn("[server-mcp] Failed hydrating custom connector row:", String(err?.message || err));
+        }
       }
 
       connectors.clear();
@@ -1739,7 +1793,9 @@ export function createMcpRegistry({
           const id = sanitizeMcpServerId(r.server_id);
           const arr = JSON.parse(String(r.entries_json || "[]"));
           if (id && Array.isArray(arr)) telemetryByConnector.set(id, arr.slice(-200));
-        } catch {}
+        } catch (err) {
+          console.warn("[server-mcp] Failed hydrating connector telemetry row from PG:", String(err?.message || err));
+        }
       }
 
       toolVectorsCache.clear();
@@ -1756,7 +1812,9 @@ export function createMcpRegistry({
               updatedAtMs: Number(r.updated_at_ms || 0),
             });
           }
-        } catch {}
+        } catch (err) {
+          console.warn("[server-mcp] Failed hydrating connector vector row from PG:", String(err?.message || err));
+        }
       }
 
       transitionGraphCache.clear();
@@ -1786,7 +1844,9 @@ export function createMcpRegistry({
               createdAtMs: Number(r.created_at_ms || parsed.createdAtMs || 0),
             });
           }
-        } catch {}
+        } catch (err) {
+          console.warn("[server-mcp] Failed hydrating pending approval row from PG:", String(err?.message || err));
+        }
       }
 
       return {
@@ -1822,8 +1882,14 @@ export function createMcpRegistry({
     }
     stdioPool.delete(cleanId);
     entry.mux?.rejectAll?.(`stdio MCP connection ${reason}`);
-    try { entry.child.stdin?.end?.(); } catch {}
-    try { entry.child.kill?.("SIGTERM"); } catch {}
+    try { entry.child.stdin?.end?.(); } catch (err) {
+      console.warn(`[server-mcp] Failed closing stdio stdin for ${cleanId}:`, String(err?.message || err));
+    }
+    try { entry.child.kill?.("SIGTERM"); } catch (err) {
+      if (err?.code !== "ESRCH") {
+        console.warn(`[server-mcp] Failed sending SIGTERM to stdio MCP ${cleanId}:`, String(err?.message || err));
+      }
+    }
     return true;
   };
 
@@ -2181,7 +2247,9 @@ export function createMcpRegistry({
           { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
           { sessionId, protocolVersion: activeVersion, timeoutMs, allowLocalhost, signal, credentialBroker: activeCredentialBroker }
         );
-      } catch {}
+      } catch (err) {
+        console.warn("[server-mcp] MCP notifications/initialized failed:", String(err?.message || err));
+      }
     }
 
     conn.protocolProfile = negotiatedProfile;
@@ -2344,7 +2412,9 @@ export function createMcpRegistry({
               );
               if (Array.isArray(resResp.result?.resources)) remoteResources = resResp.result.resources;
               resourcesTtlMs = resolveDiscoveryTtlMs(resResp.result, 300_000);
-            } catch {}
+            } catch (err) {
+              console.warn(`[server-mcp] Remote resources/list probe failed for ${conn?.id || "unknown"}:`, String(err?.message || err));
+            }
             conn.activeBackend = "remote_mcp";
             conn.tools = remoteTools;
             conn.resources = remoteResources.length ? remoteResources : spec.resources;
@@ -2386,14 +2456,18 @@ export function createMcpRegistry({
         const resResult = await callPooledStdioRpc(conn, "resources/list", {}, { timeoutMs: 8_000 });
         if (Array.isArray(resResult?.resources)) resources = resResult.resources;
         resourcesTtlMs = resolveDiscoveryTtlMs(resResult, 300_000);
-      } catch {}
+      } catch (err) {
+        console.warn(`[server-mcp] Stdio resources/list probe failed for ${conn?.id || "unknown"}:`, String(err?.message || err));
+      }
       conn.tools = Array.isArray(toolsResult?.tools) ? toolsResult.tools : [];
       conn.resources = resources;
       let stdioPrompts = [];
       try {
         const promptsResult = await callPooledStdioRpc(conn, "prompts/list", {}, { timeoutMs: 6_000 });
         if (Array.isArray(promptsResult?.prompts)) stdioPrompts = promptsResult.prompts;
-      } catch {}
+      } catch (err) {
+        console.warn(`[server-mcp] Stdio prompts/list probe failed for ${conn?.id || "unknown"}:`, String(err?.message || err));
+      }
       conn.prompts = deriveDefaultMcpPrompts({
         serverId: conn.id,
         serverName: conn.name,
@@ -2438,7 +2512,9 @@ export function createMcpRegistry({
       );
       if (Array.isArray(resResp.result?.resources)) resources = resResp.result.resources;
       resourcesTtlMs = resolveDiscoveryTtlMs(resResp.result, 300_000);
-    } catch {}
+    } catch (err) {
+      console.warn(`[server-mcp] Remote resources/list failed for ${conn?.id || "unknown"}:`, String(err?.message || err));
+    }
     let remotePrompts = [];
     try {
       const promptsResp = await callStreamableHttpRpc(
@@ -2447,7 +2523,9 @@ export function createMcpRegistry({
         { sessionId: sess.sessionId, protocolVersion: sess.protocolVersion, allowLocalhost, credentialBroker: activeCredentialBroker }
       );
       if (Array.isArray(promptsResp.result?.prompts)) remotePrompts = promptsResp.result.prompts;
-    } catch {}
+    } catch (err) {
+      console.warn(`[server-mcp] Remote prompts/list failed for ${conn?.id || "unknown"}:`, String(err?.message || err));
+    }
 
     conn.tools = Array.isArray(toolsResp.result?.tools) ? toolsResp.result.tools : [];
     conn.resources = resources;
@@ -4644,7 +4722,11 @@ export function createMcpRegistry({
         await pgExec("DELETE FROM mcp_connectors WHERE workspace_id = ? AND id = ?", [cleanWs, cleanId]);
       });
     } else if (approvalDb) {
-      try { approvalDb.prepare("DELETE FROM mcp_tool_vectors WHERE server_id = ?").run(cleanId); } catch {}
+      try {
+        approvalDb.prepare("DELETE FROM mcp_tool_vectors WHERE server_id = ?").run(cleanId);
+      } catch (err) {
+        console.warn(`[server-mcp] Failed deleting tool vectors for ${cleanId}:`, String(err?.message || err));
+      }
     }
     const deleted = connectors.delete(cleanId);
     if (deleted) {
@@ -4704,7 +4786,9 @@ export function createMcpRegistry({
   const callHttpWithPooledSession = async (conn, rpcMethod, rpcParams, { signal = null } = {}) => {
     try {
       await refreshConnectorOAuthTokenIfNeeded(conn, { force: false });
-    } catch {}
+    } catch (err) {
+      console.warn(`[server-mcp] OAuth token refresh failed for ${conn?.id || "unknown"}:`, String(err?.message || err));
+    }
     const skipInitStateless = Boolean(conn?.protocolProfile?.stateless);
     let session = getValidHttpSession(conn);
 
@@ -5569,7 +5653,9 @@ export function createMcpRegistry({
     if (approvalDb) {
       try {
         approvalDb.prepare("DELETE FROM pending_tool_approvals WHERE created_at_ms < ?").run(now - approvalTtlMs);
-      } catch {}
+      } catch (err) {
+        console.warn("[server-mcp] Failed pruning expired pending_tool_approvals:", String(err?.message || err));
+      }
     }
   };
 
@@ -5604,7 +5690,9 @@ export function createMcpRegistry({
             "INSERT INTO pending_tool_approvals (approval_id, state_json, created_at_ms) VALUES (?, ?, ?) ON CONFLICT(approval_id) DO UPDATE SET state_json = excluded.state_json, created_at_ms = excluded.created_at_ms"
           )
           .run(String(approvalId), JSON.stringify(payload), nowMs);
-      } catch {}
+      } catch (err) {
+        console.warn(`[server-mcp] Failed persisting pending approval ${approvalId}:`, String(err?.message || err));
+      }
     }
   };
 
@@ -5627,7 +5715,9 @@ export function createMcpRegistry({
       } else if (approvalDb) {
         try {
           approvalDb.prepare("DELETE FROM pending_tool_approvals WHERE approval_id = ?").run(id);
-        } catch {}
+        } catch (err) {
+          console.warn(`[server-mcp] Failed deleting pending approval ${id}:`, String(err?.message || err));
+        }
       }
       return state;
     }
@@ -5638,7 +5728,9 @@ export function createMcpRegistry({
           approvalDb.prepare("DELETE FROM pending_tool_approvals WHERE approval_id = ?").run(id);
           return JSON.parse(String(row.state_json));
         }
-      } catch {}
+      } catch (err) {
+        console.warn(`[server-mcp] Failed consuming pending approval ${id}:`, String(err?.message || err));
+      }
     }
     return null;
   };
@@ -5978,22 +6070,36 @@ export function createMcpRegistry({
       activeCredentialBroker = broker || null;
       if (activeCredentialBroker?.isReady?.()) {
         for (const conn of connectors.values()) {
-          await syncConnectorToBroker(conn).catch(() => {});
+          await syncConnectorToBroker(conn).catch(err => {
+            console.warn(`[server-mcp] Failed syncing connector ${conn?.id || "unknown"} to broker:`, String(err?.message || err));
+          });
         }
       }
     },
     close: () => {
-      try { unsubscribeMcpSync?.(); } catch {}
+      try {
+        unsubscribeMcpSync?.();
+      } catch (err) {
+        console.warn("[server-mcp] Failed unsubscribing MCP sync listener:", String(err?.message || err));
+      }
       reverseSseListeners.clear();
       for (const sid of Array.from(stdioPool.keys())) {
         closeStdioEntry(sid, "registry closed");
       }
       httpSessionPool.clear();
       for (const h of asyncTaskControllers.values()) {
-        try { h.controller.abort(); } catch {}
+        try {
+          h.controller.abort();
+        } catch (err) {
+          console.warn("[server-mcp] Failed aborting async MCP task controller on close:", String(err?.message || err));
+        }
       }
       asyncTaskControllers.clear();
-      try { approvalDb?.close?.(); } catch {}
+      try {
+        approvalDb?.close?.();
+      } catch (err) {
+        console.warn("[server-mcp] Failed closing MCP approval SQLite DB:", String(err?.message || err));
+      }
     },
   };
 }

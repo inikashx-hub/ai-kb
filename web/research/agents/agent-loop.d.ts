@@ -362,7 +362,7 @@ export declare function assembleTokenBudgetedMessages(rawMessages?: any[], { max
  * Stage 1: Replace >8KB tool outputs with reversible DTOC placeholders (`[[DTOC:...]]` + `[[OFFLOAD:...]]`).
  * Stage 2: ReCAP persistent context graph selection + optional bounded rolling LLM summary + DTOC capture of folded turns.
  */
-export declare function prepareCompactedLoopContext({ contents, contentsSeq, compactionSummary, runId, workspaceId, thresholdBytes, turnThreshold, byteThreshold, keepRecentTurns, nextIdFn, saveArtifactFn, summarizeFn, ropeStore, ropeRootHash, thunkPool, onQuotaCharge, recapGraph, runSteps, taskQuery, compactionMode, compactionTimeoutMs, maxTokens, dtocState, dtocCompactMinBytes, round, }?: any): Promise<{
+export declare function prepareCompactedLoopContext({ contents, contentsSeq, compactionSummary, runId, workspaceId, thresholdBytes, turnThreshold, byteThreshold, keepRecentTurns, nextIdFn, saveArtifactFn, summarizeFn, ropeStore, ropeRootHash, thunkPool, onQuotaCharge, recapGraph, runSteps, taskQuery, compactionMode, compactionTimeoutMs, maxTokens, dtocState, dtocCompactMinBytes, round, compactionState, appendOnlyCompactFn, rawContents, }?: any): Promise<{
     contents: any;
     contentsSeq: any;
     transientStats: any;
@@ -409,6 +409,9 @@ export declare function prepareCompactedLoopContext({ contents, contentsSeq, com
     preservedErrorChainIds: string[];
     comaStats: any;
     triageStats: any;
+    compactionState: Record<string, unknown> | null;
+    cacheMetrics: Record<string, unknown> | null;
+    historyResetReason: string | null;
 }>;
 /**
  * Hydrate loop contents from a checkpoint envelope.
@@ -482,11 +485,12 @@ export declare function hydrateCheckpointLoopContents(checkpoint?: any, store?: 
     progentPolicy: import("../security/progent-policy.js").ProgentPolicy | null;
     racState: import("../security/rac-lineage.js").RacLineageState | null;
     selfHealingState: import("./self-healing.js").SelfHealingPersistedState | null;
+    compactionState: any;
 };
 /**
  * Build a portable per-round checkpoint object stored on `jobs` & `agent_runs`.
  */
-export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targetNodeId, model, requestedPrimaryModel, thinkingLevel, requestedLevel, workerOffset, threadRole, topicScope, filterEnabled, enableTools, allowedConnectors, systemInstruction, loopContents, compactionSummary, citedSources, taintedReasons, capabilityVars, ptcState, ifcState, progentPolicy, racState, toolCalls, traceSteps, addedSources, recentCallSignatures, workspaceId, sandboxMode, isAutonomous, isBackground, round, maxRounds, sliceRounds, fallbackModels, partialText, updatedAt, ropeStore, ropeRootHash, knownRopeHashes, hashropeStats, transientStats, recapGraph, focusState, dtocState, contextIndex, checkpointElision, selfHealingState, }?: any): {
+export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targetNodeId, model, requestedPrimaryModel, thinkingLevel, requestedLevel, workerOffset, threadRole, topicScope, filterEnabled, enableTools, allowedConnectors, systemInstruction, loopContents, compactionSummary, citedSources, taintedReasons, capabilityVars, ptcState, ifcState, progentPolicy, racState, toolCalls, traceSteps, addedSources, recentCallSignatures, workspaceId, sandboxMode, isAutonomous, isBackground, round, maxRounds, sliceRounds, fallbackModels, partialText, updatedAt, ropeStore, ropeRootHash, knownRopeHashes, hashropeStats, transientStats, recapGraph, focusState, dtocState, contextIndex, checkpointElision, selfHealingState, compactionState, }?: any): {
     version: number;
     jobId: string;
     runId: string;
@@ -578,6 +582,7 @@ export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targ
     progentPolicy?: import("../security/progent-policy.js").ProgentPolicy | undefined;
     racState?: import("../security/rac-lineage.js").RacLineageState | undefined;
     selfHealingState?: import("./self-healing.js").SelfHealingPersistedState | undefined;
+    compactionState?: any;
     toolCalls: any[];
     traceSteps: any[];
     addedSources: any[];
