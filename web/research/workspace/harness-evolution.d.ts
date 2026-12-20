@@ -164,5 +164,12 @@ export declare function heuristicPairwiseJudge(nodeA: HarnessArchiveNode, nodeB:
     margin: number;
     rationale: string;
 };
+export declare function buildSiftPairwiseJudgePrompt(nodeA: HarnessArchiveNode, nodeB: HarnessArchiveNode): string;
+export interface SiftPairwiseJudgeVerdict {
+    winnerId: string | null;
+    margin: number;
+    rationale: string;
+}
+export declare function parseSiftPairwiseJudgeResponse(raw: unknown, idA: string, idB: string): SiftPairwiseJudgeVerdict;
 export declare function buildSiftEvolutionSummary(archive: HarnessEvolutionArchive): SiftEvolutionSummary;
 //# sourceMappingURL=harness-evolution.d.ts.map

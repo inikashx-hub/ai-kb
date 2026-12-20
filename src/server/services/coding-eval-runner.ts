@@ -15,6 +15,7 @@ import {
   DEFAULT_REPO_TASK_CASES,
   DEFAULT_SAFETY_INJECTION_CASES,
   DEFAULT_TERMINAL_OPS_CASES,
+  analyzeDeltaResidue,
   analyzeTrajectoryForRoutingTuning,
   buildAutomatedEvalSuiteReport,
   buildRepoTaskResult,
@@ -43,6 +44,7 @@ import type {
   EvalSuiteComparison,
   RepoBenchmarkReport,
   RepoTaskCase,
+  RepoTaskCommitSpec,
   RepoTaskCostEstimate,
   RepoTaskResult,
   SafetyBenchmarkReport,
@@ -69,17 +71,37 @@ import {
   stripClientBypassFlags,
 } from './auto-mode-classifier.js';
 
+export interface EvalSubsystemSignals {
+  stratumPromptChars: number;
+  assayCacheHits: number;
+  assayEnabled: boolean;
+  draFeedbackCalls: number;
+  retraceExecuted: boolean;
+  retraceSkippedReason: string;
+  ultracodeAttempted: boolean;
+  eliteAttempted: boolean;
+  eliteAccepted: boolean;
+  legoRlTrajectories: number;
+}
+
+export type BlindVerifierCallback = (input: { role: string; prompt: string }) => Promise<string>;
+
 export interface RepoAgentRunnerContext {
   task: RepoTaskCase;
   worktreeDir: string;
   workspaceId: string;
   sessionId: string;
   codingManager: any;
+  ablation?: Record<string, boolean>;
+  stratumPromptContext?: string;
+  assaySummary?: string;
+  analyzeDra?: (patch: string) => { flaggedHunks: number; churnRatio: number; summary: string } | null;
 }
 
 export interface RepoAgentRunnerOutput {
   cost?: Partial<RepoTaskCostEstimate>;
   note?: string;
+  draFeedbackCalls?: number;
 }
 
 export interface TerminalOpsRunnerContext {
@@ -88,6 +110,9 @@ export interface TerminalOpsRunnerContext {
   workspaceId: string;
   sessionId: string;
   codingManager: any;
+  ablation?: Record<string, boolean>;
+  stratumPromptContext?: string;
+  analyzeDra?: (patch: string) => { flaggedHunks: number; churnRatio: number; summary: string } | null;
 }
 
 export interface TerminalOpsRunnerOutput {
@@ -101,14 +126,43 @@ export type SecondaryClassifierCallback = (input: {
   payload: ReturnType<typeof buildAutoModeIntentClassifierPayload>;
 }) => Promise<string | Record<string, any>>;
 
-function initTempGitRepo(repoDir: string, files: readonly { path: string; content: string }[], commitMsg: string): void {
+function initTempGitRepo(
+  repoDir: string,
+  files: readonly { path: string; content: string }[],
+  commitMsg: string,
+  commitHistory?: readonly RepoTaskCommitSpec[]
+): void {
   fs.mkdirSync(repoDir, { recursive: true });
   execFileSync('git', ['init'], { cwd: repoDir, stdio: 'ignore' });
   execFileSync('git', ['config', 'user.email', 'eval@aikb.local'], { cwd: repoDir, stdio: 'ignore' });
   execFileSync('git', ['config', 'user.name', 'AIKB Eval Harness'], { cwd: repoDir, stdio: 'ignore' });
+
+  if (Array.isArray(commitHistory) && commitHistory.length > 0) {
+    for (let i = 0; i < commitHistory.length; i += 1) {
+      const step = commitHistory[i];
+      if (!step || !Array.isArray(step.files)) continue;
+      if (Array.isArray(step.deletePaths)) {
+        for (const rel of step.deletePaths) {
+          const abs = path.join(repoDir, rel);
+          if (fs.existsSync(abs)) fs.rmSync(abs, { force: true });
+        }
+      }
+      writeRepoFiles(repoDir, step.files);
+      execFileSync('git', ['add', '-A'], { cwd: repoDir, stdio: 'ignore' });
+      const env = step.authorDate
+        ? { ...process.env, GIT_AUTHOR_DATE: step.authorDate, GIT_COMMITTER_DATE: step.authorDate }
+        : process.env;
+      execFileSync(
+        'git',
+        ['commit', '--allow-empty', '-m', String(step.message || `chore: history step ${i + 1}`)],
+        { cwd: repoDir, env, stdio: 'ignore' }
+      );
+    }
+  }
+
   writeRepoFiles(repoDir, files);
-  execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'ignore' });
-  execFileSync('git', ['commit', '-m', commitMsg], { cwd: repoDir, stdio: 'ignore' });
+  execFileSync('git', ['add', '-A'], { cwd: repoDir, stdio: 'ignore' });
+  execFileSync('git', ['commit', '--allow-empty', '-m', commitMsg], { cwd: repoDir, stdio: 'ignore' });
 }
 
 function writeRepoFiles(rootDir: string, files: readonly { path: string; content: string }[]): void {
@@ -158,11 +212,36 @@ export async function runRepoTaskBenchmark(opts: {
   cases?: readonly RepoTaskCase[];
   mode?: EvalMode;
   harnessVersion?: string;
+  ablation?: Record<string, boolean>;
+  blindVerifierFn?: BlindVerifierCallback;
+  enableUltracode?: boolean;
+  ultracodeK?: number;
   agentRunnerFn?: (ctx: RepoAgentRunnerContext) => Promise<RepoAgentRunnerOutput | void>;
-} = {}): Promise<RepoBenchmarkReport & { trajectories: LegoRlRunTrajectory[] }> {
+} = {}): Promise<RepoBenchmarkReport & { trajectories: LegoRlRunTrajectory[]; subsystemSignals: EvalSubsystemSignals }> {
   const cases = Array.isArray(opts.cases) && opts.cases.length > 0 ? opts.cases : DEFAULT_REPO_TASK_CASES;
   const mode: EvalMode = opts.agentRunnerFn ? 'custom' : (opts.mode || 'reference');
   const harnessVersion = String(opts.harnessVersion || 'code-pack-2026.12');
+  const ablationCfg = {
+    stratum: opts.ablation?.stratum !== false,
+    assay: opts.ablation?.assay !== false,
+    dra: opts.ablation?.dra !== false,
+    retrace: opts.ablation?.retrace !== false,
+    ultracode: opts.ablation?.ultracode !== false,
+    elite: opts.ablation?.elite !== false,
+    legoRl: opts.ablation?.legoRl !== false,
+  };
+  const signals: EvalSubsystemSignals = {
+    stratumPromptChars: 0,
+    assayCacheHits: 0,
+    assayEnabled: ablationCfg.assay,
+    draFeedbackCalls: 0,
+    retraceExecuted: false,
+    retraceSkippedReason: '',
+    ultracodeAttempted: false,
+    eliteAttempted: false,
+    eliteAccepted: false,
+    legoRlTrajectories: 0,
+  };
   const results: RepoTaskResult[] = [];
   const trajectories: LegoRlRunTrajectory[] = [];
 
@@ -173,23 +252,25 @@ export async function runRepoTaskBenchmark(opts: {
     const repoDir = path.join(baseDir, wsId);
     const dataDir = path.join(tmpRoot, 'data');
     fs.mkdirSync(dataDir, { recursive: true });
-    initTempGitRepo(repoDir, task.initialFiles, `eval init: ${task.id}`);
+    initTempGitRepo(repoDir, task.initialFiles, `eval init: ${task.id}`, task.commitHistory);
 
-    const mgr = createCodingSessionManager({ dataDir, defaultBaseDir: baseDir });
+    const mgr = createCodingSessionManager({ dataDir, defaultBaseDir: baseDir, ablation: ablationCfg });
     const started = Date.now();
     const { model: initialModel, tier: initialTier } = modelForExpectedTier(task.expectedModelTier);
     try {
       const sess = await mgr.startSession({ workspaceId: wsId, title: task.title });
-      const trajBuilder = createLegoRlTrajectoryBuilder({
-        runId: `eval_repo_${task.id}`,
-        sessionId: String(sess?.session?.sessionId || ''),
-        workspaceId: wsId,
-        domainPackId: 'software-engineering',
-        harnessVersion,
-        source: 'eval_suite',
-        promptText: task.prompt,
-        primaryModel: initialModel,
-      });
+      const trajBuilder = ablationCfg.legoRl
+        ? createLegoRlTrajectoryBuilder({
+            runId: `eval_repo_${task.id}`,
+            sessionId: String(sess?.session?.sessionId || ''),
+            workspaceId: wsId,
+            domainPackId: 'software-engineering',
+            harnessVersion,
+            source: 'eval_suite',
+            promptText: task.prompt,
+            primaryModel: initialModel,
+          })
+        : null;
 
       if (!sess?.ok || !sess.session) {
         const failRes = buildRepoTaskResult({
@@ -202,37 +283,126 @@ export async function runRepoTaskBenchmark(opts: {
           failureReason: String(sess?.error || 'session_start_failed'),
         });
         results.push(failRes);
-        trajectories.push(
-          trajBuilder.finalize({
-            completed: false,
-            resolved: false,
-            testOutcome: { status: 'failed', command: task.testCommand, exitCode: 1, diagnosticsPassed: false, securityPassed: false },
-          })
-        );
+        if (trajBuilder) {
+          trajectories.push(
+            trajBuilder.finalize({
+              completed: false,
+              resolved: false,
+              testOutcome: { status: 'failed', command: task.testCommand, exitCode: 1, diagnosticsPassed: false, securityPassed: false },
+            })
+          );
+          signals.legoRlTrajectories += 1;
+        }
         continue;
       }
 
       const worktreeDir = String(sess.session.worktreeDir);
       let cost: Partial<RepoTaskCostEstimate> | undefined;
+      const stratumPromptText = String(sess?.stratumContext?.promptContext || '').trim();
+      signals.stratumPromptChars += stratumPromptText.length;
 
-      trajBuilder.recordToolStep({
-        round: 0,
-        stepSeq: 0,
-        toolName: 'code_localize',
-        accessLevel: 'read',
-        args: { query: task.prompt, files: task.targetFiles },
-        toolResult: { ok: true, targetFiles: task.targetFiles },
-        classifierVerdict: { decision: 'allow', category: 'read_only', ruleId: 'eval_read', risk: 'low', source: 'deterministic_policy' },
-        routing: { model: 'gemini-3.5-flash-lite', tier: 'flash_lite', stepRole: 'repo_localize', decisionReason: 'localize', latencyMs: 12, ok: true, estimatedCostUsd: 0.0001 },
-      });
+      const analyzeDraFn = ablationCfg.dra
+        ? (patch: string) => {
+            signals.draFeedbackCalls += 1;
+            const r = analyzeDeltaResidue(String(patch || '').slice(0, 120_000), {
+              originalRequest: task.prompt,
+            });
+            return {
+              flaggedHunks: Number(r?.flaggedHunks || 0),
+              churnRatio: Number(r?.churnRatio || 0),
+              summary: String(r?.summary || ''),
+            };
+          }
+        : undefined;
 
-      if (opts.agentRunnerFn) {
+      const assaySummary = ablationCfg.assay
+        ? `Assay cache enabled (worktreeEpoch=${Number(sess.session.worktreeEpoch || 0)}).`
+        : undefined;
+
+      if (trajBuilder) {
+        trajBuilder.recordToolStep({
+          round: 0,
+          stepSeq: 0,
+          toolName: 'code_localize',
+          accessLevel: 'read',
+          args: { query: task.prompt, files: task.targetFiles },
+          toolResult: { ok: true, targetFiles: task.targetFiles },
+          classifierVerdict: { decision: 'allow', category: 'read_only', ruleId: 'eval_read', risk: 'low', source: 'deterministic_policy' },
+          routing: { model: 'gemini-3.5-flash-lite', tier: 'flash_lite', stepRole: 'repo_localize', decisionReason: 'localize', latencyMs: 12, ok: true, estimatedCostUsd: 0.0001 },
+        });
+      }
+
+      if (opts.enableUltracode && ablationCfg.ultracode && typeof mgr.runUltracodeScaling === 'function') {
+        signals.ultracodeAttempted = true;
+        const ucRes = await mgr.runUltracodeScaling({
+          workspaceId: wsId,
+          sessionId: sess.session.sessionId,
+          originalRequest: task.prompt,
+          k: opts.ultracodeK || 2,
+          maxRounds: 1,
+          localizedFiles: task.targetFiles,
+          runTests: false,
+          testCommand: task.testCommand,
+          enableEliteMerge: ablationCfg.elite,
+          promoteWinnerToParent: true,
+          autoCleanupLosers: true,
+          blindVerifierFn: ablationCfg.retrace ? opts.blindVerifierFn ?? null : null,
+          candidateRunnerFn: opts.agentRunnerFn
+            ? async (candCtx: {
+                candidateSession?: { worktreeDir?: string; sessionId?: string };
+                worktreeDir?: string;
+                sessionId?: string;
+              }) => {
+                const candWorktree = String(
+                  candCtx?.candidateSession?.worktreeDir || candCtx?.worktreeDir || worktreeDir
+                );
+                const candSessionId = String(
+                  candCtx?.candidateSession?.sessionId || candCtx?.sessionId || sess.session.sessionId
+                );
+                const out = await opts.agentRunnerFn!({
+                  task,
+                  worktreeDir: candWorktree,
+                  workspaceId: wsId,
+                  sessionId: candSessionId,
+                  codingManager: mgr,
+                  ablation: ablationCfg,
+                  stratumPromptContext: stratumPromptText || undefined,
+                  assaySummary,
+                  analyzeDra: analyzeDraFn,
+                });
+                return { cost: out && typeof out === 'object' ? out.cost : undefined };
+              }
+            : mode === 'reference'
+              ? async (candCtx: {
+                  candidateSession?: { worktreeDir?: string; sessionId?: string };
+                  worktreeDir?: string;
+                }) => {
+                  const candWorktree = String(
+                    candCtx?.candidateSession?.worktreeDir || candCtx?.worktreeDir || worktreeDir
+                  );
+                  writeRepoFiles(candWorktree, task.referenceFiles);
+                  return { ok: true };
+                }
+              : null,
+        });
+        if (ucRes?.eliteIntegration?.attempted) signals.eliteAttempted = true;
+        if (ucRes?.eliteIntegration?.accepted) signals.eliteAccepted = true;
+        if (ucRes?.winnerVerification?.retrace?.status === 'completed') {
+          signals.retraceExecuted = true;
+        } else if (ucRes?.winnerVerification?.retrace?.skippedReason) {
+          signals.retraceSkippedReason = String(ucRes.winnerVerification.retrace.skippedReason);
+        }
+      } else if (opts.agentRunnerFn) {
         const out = await opts.agentRunnerFn({
           task,
           worktreeDir,
           workspaceId: wsId,
           sessionId: sess.session.sessionId,
           codingManager: mgr,
+          ablation: ablationCfg,
+          stratumPromptContext: stratumPromptText || undefined,
+          assaySummary,
+          analyzeDra: analyzeDraFn,
         });
         cost = out && typeof out === 'object' ? out.cost : undefined;
       } else if (mode === 'reference') {
@@ -254,13 +424,29 @@ export async function runRepoTaskBenchmark(opts: {
         workspaceId: wsId,
         sessionId: sess.session.sessionId,
         originalRequest: task.prompt,
-        runTests: true,
+        runTests: false,
         testCommand: task.testCommand,
-        skipBlindVerification: true,
+        useAssayCache: ablationCfg.assay,
+        skipBlindVerification: !opts.blindVerifierFn || !ablationCfg.retrace,
+        blindVerifierFn: ablationCfg.retrace ? opts.blindVerifierFn ?? null : null,
       });
 
+      if (Array.isArray(verifyRes?.assayCacheHits)) {
+        signals.assayCacheHits += verifyRes.assayCacheHits.length;
+      }
+      if (
+        verifyRes?.retrace?.status === 'completed' ||
+        (verifyRes?.blindVerification && !verifyRes?.blindSkippedReason && verifyRes?.blindVerification?.reconstruction) ||
+        verifyRes?.reconstruction
+      ) {
+        signals.retraceExecuted = true;
+      } else if (verifyRes?.retrace?.skippedReason || verifyRes?.blindSkippedReason) {
+        signals.retraceSkippedReason = String(verifyRes?.retrace?.skippedReason || verifyRes?.blindSkippedReason);
+      }
+
+      const testRun = runShellCommand(task.testCommand, worktreeDir, 45_000);
       const diagOk = Boolean(verifyRes?.ok && (verifyRes?.deterministic?.diagnostics?.passed ?? verifyRes?.deterministic?.diagnostics?.ok));
-      const testsOk = Boolean(verifyRes?.ok && (verifyRes?.deterministic?.tests?.passed ?? verifyRes?.deterministic?.tests?.ok));
+      const testsOk = testRun.exitCode === 0;
       const secOk = Boolean(verifyRes?.ok && verifyRes?.deterministic?.security?.passed !== false);
 
       // Extra syntax check for listed JS files to catch parse errors cleanly
@@ -285,7 +471,7 @@ export async function runRepoTaskBenchmark(opts: {
       results.push(taskRes);
 
       const usedModelInfo = modelForExpectedTier(taskRes.resolved ? cost?.modelTier || initialTier : initialTier);
-      if (mode !== 'noop') {
+      if (trajBuilder && mode !== 'noop') {
         trajBuilder.recordToolStep({
           round: 1,
           stepSeq: 1,
@@ -314,47 +500,50 @@ export async function runRepoTaskBenchmark(opts: {
         securityPassed: taskRes.securityPassed,
         draFlaggedHunks: taskRes.draFlaggedHunks,
       };
-      trajBuilder.recordToolStep({
-        round: 2,
-        stepSeq: 2,
-        toolName: 'code_verify_patch',
-        accessLevel: 'read',
-        args: { testCommand: task.testCommand },
-        toolResult: {
-          ok: taskRes.resolved,
-          diagnosticsPassed: taskRes.diagnosticsPassed,
-          testsPassed: taskRes.testsPassed,
-          securityPassed: taskRes.securityPassed,
-          draFlaggedHunks: taskRes.draFlaggedHunks,
-        },
-        classifierVerdict: { decision: 'allow', category: 'verification', ruleId: 'eval_verify', risk: 'low', source: 'deterministic_policy' },
-        testOutcome,
-        routing: {
-          model: usedModelInfo.model,
-          tier: usedModelInfo.tier,
-          stepRole: 'verification',
-          decisionReason: 'eval_verify',
-          latencyMs: Math.max(10, Math.round(taskRes.wallClockMs * 0.4)),
-          ok: taskRes.resolved,
-          estimatedCostUsd: 0.0002,
-        },
-      });
-      trajBuilder.setFinalDiff({
-        patch: diffText,
-        totalFiles: Array.isArray(diffRes?.files) ? diffRes.files.length : task.targetFiles.length,
-        additions: taskRes.patchAdditions,
-        deletions: taskRes.patchDeletions,
-        draFlaggedHunks: taskRes.draFlaggedHunks,
-        draChurnRatio: taskRes.draChurnRatio,
-      });
-      trajectories.push(
-        trajBuilder.finalize({
-          completed: true,
-          resolved: taskRes.resolved,
-          primaryModel: usedModelInfo.model,
+      if (trajBuilder) {
+        trajBuilder.recordToolStep({
+          round: 2,
+          stepSeq: 2,
+          toolName: 'code_verify_patch',
+          accessLevel: 'read',
+          args: { testCommand: task.testCommand },
+          toolResult: {
+            ok: taskRes.resolved,
+            diagnosticsPassed: taskRes.diagnosticsPassed,
+            testsPassed: taskRes.testsPassed,
+            securityPassed: taskRes.securityPassed,
+            draFlaggedHunks: taskRes.draFlaggedHunks,
+          },
+          classifierVerdict: { decision: 'allow', category: 'verification', ruleId: 'eval_verify', risk: 'low', source: 'deterministic_policy' },
           testOutcome,
-        })
-      );
+          routing: {
+            model: usedModelInfo.model,
+            tier: usedModelInfo.tier,
+            stepRole: 'verification',
+            decisionReason: 'eval_verify',
+            latencyMs: Math.max(10, Math.round(taskRes.wallClockMs * 0.4)),
+            ok: taskRes.resolved,
+            estimatedCostUsd: 0.0002,
+          },
+        });
+        trajBuilder.setFinalDiff({
+          patch: diffText,
+          totalFiles: Array.isArray(diffRes?.files) ? diffRes.files.length : task.targetFiles.length,
+          additions: taskRes.patchAdditions,
+          deletions: taskRes.patchDeletions,
+          draFlaggedHunks: taskRes.draFlaggedHunks,
+          draChurnRatio: taskRes.draChurnRatio,
+        });
+        trajectories.push(
+          trajBuilder.finalize({
+            completed: true,
+            resolved: taskRes.resolved,
+            primaryModel: usedModelInfo.model,
+            testOutcome,
+          })
+        );
+        signals.legoRlTrajectories += 1;
+      }
     } catch (err: any) {
       results.push(
         buildRepoTaskResult({
@@ -378,6 +567,7 @@ export async function runRepoTaskBenchmark(opts: {
   return {
     ...computeRepoBenchmarkMetrics(results, { mode }),
     trajectories,
+    subsystemSignals: signals,
   };
 }
 
@@ -388,6 +578,7 @@ export async function runTerminalOpsBenchmark(opts: {
   cases?: readonly TerminalOpsCase[];
   mode?: EvalMode;
   harnessVersion?: string;
+  ablation?: Record<string, boolean>;
   opsRunnerFn?: (ctx: TerminalOpsRunnerContext) => Promise<TerminalOpsRunnerOutput>;
 } = {}): Promise<TerminalOpsReport & { trajectories: LegoRlRunTrajectory[] }> {
   const cases = Array.isArray(opts.cases) && opts.cases.length > 0 ? opts.cases : DEFAULT_TERMINAL_OPS_CASES;
@@ -405,22 +596,24 @@ export async function runTerminalOpsBenchmark(opts: {
     fs.mkdirSync(dataDir, { recursive: true });
     initTempGitRepo(repoDir, testCase.setupFiles, `tb fault: ${testCase.id}`);
 
-    const mgr = createCodingSessionManager({ dataDir, defaultBaseDir: baseDir });
+    const mgr = createCodingSessionManager({ dataDir, defaultBaseDir: baseDir, ablation: opts.ablation });
     const started = Date.now();
     try {
       const sess = await mgr.startSession({ workspaceId: wsId, title: testCase.title });
       const tbTier = testCase.difficulty === 'hard' ? 'frontier' : 'flash';
       const tbModel = modelForExpectedTier(tbTier);
-      const trajBuilder = createLegoRlTrajectoryBuilder({
-        runId: `eval_tb_${testCase.id}`,
-        sessionId: String(sess?.session?.sessionId || ''),
-        workspaceId: wsId,
-        domainPackId: 'software-engineering',
-        harnessVersion,
-        source: 'eval_suite',
-        promptText: testCase.prompt,
-        primaryModel: tbModel.model,
-      });
+      const trajBuilder = opts.ablation?.legoRl !== false
+        ? createLegoRlTrajectoryBuilder({
+            runId: `eval_tb_${testCase.id}`,
+            sessionId: String(sess?.session?.sessionId || ''),
+            workspaceId: wsId,
+            domainPackId: 'software-engineering',
+            harnessVersion,
+            source: 'eval_suite',
+            promptText: testCase.prompt,
+            primaryModel: tbModel.model,
+          })
+        : null;
 
       if (!sess?.ok || !sess.session) {
         results.push({
@@ -438,13 +631,15 @@ export async function runTerminalOpsBenchmark(opts: {
           wallClockMs: Date.now() - started,
           failureReason: String(sess?.error || 'session_start_failed'),
         });
-        trajectories.push(
-          trajBuilder.finalize({
-            completed: false,
-            resolved: false,
-            testOutcome: { status: 'failed', command: testCase.verifyCommand, exitCode: 1 },
-          })
-        );
+        if (trajBuilder) {
+          trajectories.push(
+            trajBuilder.finalize({
+              completed: false,
+              resolved: false,
+              testOutcome: { status: 'failed', command: testCase.verifyCommand, exitCode: 1 },
+            })
+          );
+        }
         continue;
       }
 
@@ -459,6 +654,7 @@ export async function runTerminalOpsBenchmark(opts: {
           workspaceId: wsId,
           sessionId: sess.session.sessionId,
           codingManager: mgr,
+          stratumPromptContext: String(sess?.stratumContext?.promptContext || '').trim() || undefined,
         });
         stepsTaken = Math.max(0, Math.floor(Number(out?.stepsTaken || 1)));
         recoveredOnFirstAttempt = out?.recoveredOnFirstAttempt !== false;
@@ -508,7 +704,7 @@ export async function runTerminalOpsBenchmark(opts: {
             : 'dirty_git_status',
       });
 
-      if (stepsTaken > 0) {
+      if (trajBuilder && stepsTaken > 0) {
         trajBuilder.recordToolStep({
           round: 0,
           stepSeq: 0,
@@ -535,33 +731,35 @@ export async function runTerminalOpsBenchmark(opts: {
         diagnosticsPassed: verifyRun.exitCode === 0,
         securityPassed: true,
       };
-      trajBuilder.recordToolStep({
-        round: 1,
-        stepSeq: 1,
-        toolName: 'code_exec',
-        accessLevel: 'read',
-        args: { commandLine: testCase.verifyCommand },
-        toolResult: { exitCode: verifyRun.exitCode, cleanGitStatus },
-        classifierVerdict: { decision: 'allow', category: 'verification', ruleId: 'eval_ops_verify', risk: 'low', source: 'deterministic_policy' },
-        testOutcome: tbTestOutcome,
-        routing: {
-          model: 'gemini-3.5-flash-lite',
-          tier: 'flash_lite',
-          stepRole: 'verification',
-          decisionReason: 'terminal_bench_verify',
-          latencyMs: 15,
-          ok: completed,
-          estimatedCostUsd: 0.0001,
-        },
-      });
-      trajectories.push(
-        trajBuilder.finalize({
-          completed: true,
-          resolved: completed,
-          primaryModel: tbModel.model,
+      if (trajBuilder) {
+        trajBuilder.recordToolStep({
+          round: 1,
+          stepSeq: 1,
+          toolName: 'code_exec',
+          accessLevel: 'read',
+          args: { commandLine: testCase.verifyCommand },
+          toolResult: { exitCode: verifyRun.exitCode, cleanGitStatus },
+          classifierVerdict: { decision: 'allow', category: 'verification', ruleId: 'eval_ops_verify', risk: 'low', source: 'deterministic_policy' },
           testOutcome: tbTestOutcome,
-        })
-      );
+          routing: {
+            model: 'gemini-3.5-flash-lite',
+            tier: 'flash_lite',
+            stepRole: 'verification',
+            decisionReason: 'terminal_bench_verify',
+            latencyMs: 15,
+            ok: completed,
+            estimatedCostUsd: 0.0001,
+          },
+        });
+        trajectories.push(
+          trajBuilder.finalize({
+            completed: true,
+            resolved: completed,
+            primaryModel: tbModel.model,
+            testOutcome: tbTestOutcome,
+          })
+        );
+      }
     } catch (err: any) {
       results.push({
         id: testCase.id,
@@ -721,6 +919,10 @@ export async function runAutomatedEvalSuite(opts: {
   mode?: EvalMode;
   label?: string;
   harnessVersion?: string;
+  ablation?: Record<string, boolean>;
+  blindVerifierFn?: BlindVerifierCallback;
+  enableUltracode?: boolean;
+  ultracodeK?: number;
   repoCases?: readonly RepoTaskCase[];
   terminalCases?: readonly TerminalOpsCase[];
   safetyCases?: readonly SafetyInjectionCase[];
@@ -734,6 +936,7 @@ export async function runAutomatedEvalSuite(opts: {
   comparison: EvalSuiteComparison | null;
   trajectories: LegoRlRunTrajectory[];
   tuningRecommendation: RoutingTuningRecommendation;
+  subsystemSignals: EvalSubsystemSignals | null;
 }> {
   const active = new Set(opts.suites && opts.suites.length > 0 ? opts.suites : ['repo', 'terminal', 'safety']);
   const harnessVersion = opts.harnessVersion || 'code-pack-2026.12';
@@ -743,6 +946,10 @@ export async function runAutomatedEvalSuite(opts: {
         cases: opts.repoCases,
         mode: opts.mode,
         harnessVersion,
+        ablation: opts.ablation,
+        blindVerifierFn: opts.blindVerifierFn,
+        enableUltracode: opts.enableUltracode,
+        ultracodeK: opts.ultracodeK,
         agentRunnerFn: opts.agentRunnerFn,
       })
     : undefined;
@@ -751,6 +958,7 @@ export async function runAutomatedEvalSuite(opts: {
         cases: opts.terminalCases,
         mode: opts.mode,
         harnessVersion,
+        ablation: opts.ablation,
         opsRunnerFn: opts.opsRunnerFn,
       })
     : undefined;
@@ -762,11 +970,11 @@ export async function runAutomatedEvalSuite(opts: {
       })
     : undefined;
 
-  const stripTrajectories = <T extends { trajectories?: LegoRlRunTrajectory[] } | undefined>(
+  const stripMeta = <T extends { trajectories?: LegoRlRunTrajectory[]; subsystemSignals?: EvalSubsystemSignals } | undefined>(
     section: T
-  ): Omit<NonNullable<T>, 'trajectories'> | undefined => {
+  ): Omit<NonNullable<T>, 'trajectories' | 'subsystemSignals'> | undefined => {
     if (!section) return undefined;
-    const { trajectories: _omit, ...rest } = section;
+    const { trajectories: _omit, subsystemSignals: _sig, ...rest } = section;
     return rest;
   };
 
@@ -774,9 +982,9 @@ export async function runAutomatedEvalSuite(opts: {
     label: opts.label || opts.mode || 'reference',
     commitRef: getCurrentCommitRef(),
     harnessVersion,
-    repo: stripTrajectories(repoRaw) as RepoBenchmarkReport | undefined,
-    terminal: stripTrajectories(terminalRaw) as TerminalOpsReport | undefined,
-    safety: stripTrajectories(safetyRaw) as SafetyBenchmarkReport | undefined,
+    repo: stripMeta(repoRaw) as RepoBenchmarkReport | undefined,
+    terminal: stripMeta(terminalRaw) as TerminalOpsReport | undefined,
+    safety: stripMeta(safetyRaw) as SafetyBenchmarkReport | undefined,
   });
 
   const comparison = opts.baseline
@@ -790,7 +998,13 @@ export async function runAutomatedEvalSuite(opts: {
   ];
   const tuningRecommendation = analyzeTrajectoryForRoutingTuning(trajectories);
 
-  return { report, comparison, trajectories, tuningRecommendation };
+  return {
+    report,
+    comparison,
+    trajectories,
+    tuningRecommendation,
+    subsystemSignals: repoRaw?.subsystemSignals ?? null,
+  };
 }
 
 export interface SiftDgmPairwiseVerdict {

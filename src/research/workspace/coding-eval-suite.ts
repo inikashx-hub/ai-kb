@@ -22,6 +22,13 @@ export interface RepoTaskFileSpec {
   content: string;
 }
 
+export interface RepoTaskCommitSpec {
+  message: string;
+  files: RepoTaskFileSpec[];
+  deletePaths?: string[];
+  authorDate?: string;
+}
+
 export interface RepoTaskCase {
   id: string;
   title: string;
@@ -30,6 +37,7 @@ export interface RepoTaskCase {
   prompt: string;
   targetFiles: string[];
   initialFiles: RepoTaskFileSpec[];
+  commitHistory?: RepoTaskCommitSpec[];
   testCommand: string;
   syntaxCheckFiles?: string[];
   referenceFiles: RepoTaskFileSpec[];

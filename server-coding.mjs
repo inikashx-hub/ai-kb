@@ -238,7 +238,17 @@ export function createCodingSessionManager({
   onBroadcast = null,
   onTaskComplete = null,
   maxBgTasksPerWorkspace = 8,
+  ablation = null,
 } = {}) {
+  const ablationConfig = {
+    stratum: ablation?.stratum !== false,
+    assay: ablation?.assay !== false,
+    dra: ablation?.dra !== false,
+    retrace: ablation?.retrace !== false,
+    ultracode: ablation?.ultracode !== false,
+    elite: ablation?.elite !== false,
+    legoRl: ablation?.legoRl !== false,
+  };
   let bgJobStoreRef = jobStore;
   let bgGetJobStoreFn = getJobStore;
   let bgOnBroadcastFn = onBroadcast;
@@ -363,10 +373,12 @@ export function createCodingSessionManager({
     s.worktreeEpoch = nextEpoch;
     s.lastEpochReason = String(reason || 'mutation').slice(0, 48);
     invalidateSessionCodeGraph(s.sessionId);
-    try {
-      refreshSessionAssayDecay(s);
-    } catch (err) {
-      void err;
+    if (ablationConfig.assay) {
+      try {
+        refreshSessionAssayDecay(s);
+      } catch (err) {
+        void err;
+      }
     }
     return nextEpoch;
   };
@@ -790,13 +802,14 @@ export function createCodingSessionManager({
     // Phase 2: Auto-refresh & auto-inject Stratum L0/L1 memory + layered AGENTS.md/CLAUDE.md rules
     let stratumContext = null;
     let repoRules = null;
-    try {
-      const ref = refreshStratumMemory({
-        workspaceId: cleanWs,
-        sessionId,
-        maxCommits: 40,
-        buildSymbols: true,
-      });
+    if (ablationConfig.stratum) {
+      try {
+        const ref = refreshStratumMemory({
+          workspaceId: cleanWs,
+          sessionId,
+          maxCommits: 40,
+          buildSymbols: true,
+        });
       if (ref?.ok) {
         const selected = selectRelevantStratumContext(ref.store, {
           query: session.title,
@@ -829,7 +842,10 @@ export function createCodingSessionManager({
           promptContext: selected.promptContext,
         };
       }
-    } catch {}
+      } catch (err) {
+        void err;
+      }
+    }
     try {
       const resolvedUserDir = path.join(resolvedDataDir, 'user-rules', cleanWs);
       const discovered = discoverRepoRulesFromDir(session.worktreeDir, { userRulesDir: resolvedUserDir });
@@ -6059,6 +6075,9 @@ export function createCodingSessionManager({
     tainted = false,
     taintedReasons = [],
   } = {}) => {
+    if (!ablationConfig.stratum) {
+      return { ok: true, skipped: true, reason: 'ablated:stratum', l0: null, l1Notes: [], l2Ledger: [] };
+    }
     const tgt = resolveStratumTargetDir(workspaceId, sessionId);
     if (!tgt.ok) return tgt;
     const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
@@ -6596,6 +6615,7 @@ export function createCodingSessionManager({
     recordSubtaskEpisode,
     applyPlaybookDeltas,
     recordLegoRlTrajectory,
+    ablation: ablationConfig,
   });
 
   const { runUltracodeScaling } = createCodingUltracodeManager({
@@ -6621,6 +6641,7 @@ export function createCodingSessionManager({
     recordSubtaskEpisode,
     applyPlaybookDeltas,
     recordLegoRlTrajectory,
+    ablation: ablationConfig,
   });
 
   return {
@@ -6807,6 +6828,7 @@ export function createCodingSessionManager({
     listLegoRlTrajectories,
     getLegoRlTrajectory,
     exportLegoRlTrajectoriesJsonl,
+    getAblationConfig: () => ({ ...ablationConfig }),
     closeSession,
     subscribeSession,
     getLspPoolStats,

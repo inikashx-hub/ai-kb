@@ -64,14 +64,34 @@ function readObservedEpoch(resp) {
     }
     return null;
 }
+function normalizeEpochPath(raw) {
+    if (typeof raw !== 'string')
+        return '';
+    return raw.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
+}
 function readObservedPath(resp) {
     const obj = getResponseObject(resp);
     if (!obj)
         return '';
-    const raw = obj.path ?? obj.filePath ?? obj.targetPath ?? '';
-    if (typeof raw !== 'string')
-        return '';
-    return raw.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    return normalizeEpochPath(obj.path ?? obj.filePath ?? obj.targetPath ?? '');
+}
+function readObservedMutationPaths(resp) {
+    const single = readObservedPath(resp);
+    const obj = getResponseObject(resp);
+    const out = [];
+    if (single)
+        out.push(single);
+    const multi = obj?.changedFiles ?? obj?.files ?? obj?.revertedFiles;
+    if (Array.isArray(multi)) {
+        for (const item of multi) {
+            const p = typeof item === 'string'
+                ? normalizeEpochPath(item)
+                : normalizeEpochPath(item?.path);
+            if (p && !out.includes(p))
+                out.push(p);
+        }
+    }
+    return out;
 }
 /**
  * Scan tool response turns to find the highest observed worktreeEpoch.
@@ -94,10 +114,42 @@ export function extractLatestWorktreeEpoch(contents = []) {
     return maxEpoch;
 }
 /**
+ * Scan write/mutation tool responses to extract the latest mutated worktreeEpoch per relative file path.
+ */
+export function extractFileEpochs(contents = []) {
+    const out = {};
+    if (!Array.isArray(contents))
+        return out;
+    for (const turn of contents) {
+        const t = turn;
+        if (!t || !Array.isArray(t.parts))
+            continue;
+        for (const part of t.parts) {
+            const fnResp = part?.functionResponse;
+            if (!fnResp?.response)
+                continue;
+            const toolName = String(fnResp.name || '');
+            if (!WRITE_MUTATION_TOOLS.includes(toolName))
+                continue;
+            const respObj = getResponseObject(fnResp.response);
+            if (respObj?.ok === false)
+                continue;
+            const ep = readObservedEpoch(fnResp.response);
+            if (ep === null)
+                continue;
+            for (const relPath of readObservedMutationPaths(fnResp.response)) {
+                out[relPath] = out[relPath] === undefined ? ep : Math.max(out[relPath], ep);
+            }
+        }
+    }
+    return out;
+}
+/**
  * Mask older OR epoch-superseded tool observations before sending context to the model.
  * - Preserves `code_plan` and recent non-stale observations.
- * - Immediately masks stale-epoch inspection/read outputs (`observedEpoch < latestEpoch`)
- *   and earlier reads of files that were subsequently re-read or mutated.
+ * - Immediately masks stale-epoch inspection/read outputs (`observedEpoch < targetEpoch`)
+ *   using per-file `fileEpochs` when supplied (leaving untouched files intact) or global `latestEpoch`.
+ * - Also masks earlier reads of files that were subsequently re-read or mutated.
  * - Avoids double-masking already-masked payloads.
  */
 export function maskOldToolResponsesForPrompt(contents = [], opts = {}) {
@@ -118,6 +170,23 @@ export function maskOldToolResponsesForPrompt(contents = [], opts = {}) {
     const latestEpoch = explicitEpoch !== null
         ? (detectedEpoch !== null ? Math.max(explicitEpoch, detectedEpoch) : explicitEpoch)
         : detectedEpoch;
+    const hasExplicitFileEpochs = Boolean(opts.fileEpochs && typeof opts.fileEpochs === 'object' && !Array.isArray(opts.fileEpochs));
+    const effectiveFileEpochs = new Map();
+    const detectedFileEpochs = extractFileEpochs(arr);
+    for (const [k, v] of Object.entries(detectedFileEpochs)) {
+        effectiveFileEpochs.set(k, v);
+    }
+    if (hasExplicitFileEpochs && opts.fileEpochs) {
+        for (const [rawPath, rawEpoch] of Object.entries(opts.fileEpochs)) {
+            const cleanPath = normalizeEpochPath(rawPath);
+            const epNum = Number(rawEpoch);
+            if (!cleanPath || !Number.isFinite(epNum) || epNum < 0)
+                continue;
+            const floored = Math.floor(epNum);
+            const prev = effectiveFileEpochs.get(cleanPath);
+            effectiveFileEpochs.set(cleanPath, prev === undefined ? floored : Math.max(prev, floored));
+        }
+    }
     // Build map of the last turn index where each path was read or mutated
     const latestPathActivityIdx = new Map();
     for (let i = 0; i < arr.length; i += 1) {
@@ -157,12 +226,14 @@ export function maskOldToolResponsesForPrompt(contents = [], opts = {}) {
             const relPath = readObservedPath(resp);
             const isReadTool = READ_INSPECTION_TOOLS.includes(toolName);
             const isFailed = respObj?.ok === false;
+            const fileTargetEpoch = relPath ? (effectiveFileEpochs.get(relPath) ?? null) : null;
+            const targetEpoch = relPath && hasExplicitFileEpochs ? fileTargetEpoch : latestEpoch;
             const isStaleEpoch = maskStaleEpoch &&
                 isReadTool &&
                 !isFailed &&
-                latestEpoch !== null &&
+                targetEpoch !== null &&
                 observedEpoch !== null &&
-                observedEpoch < latestEpoch;
+                observedEpoch < targetEpoch;
             const lastIdxForPath = relPath ? latestPathActivityIdx.get(relPath) : undefined;
             const isSupersededPath = maskSupersededPaths &&
                 toolName === 'code_read_file' &&
@@ -188,10 +259,10 @@ export function maskOldToolResponsesForPrompt(contents = [], opts = {}) {
             if (isStaleEpoch) {
                 maskedPayload._staleEpoch = true;
                 maskedPayload.observedEpoch = observedEpoch;
-                maskedPayload.currentEpoch = latestEpoch;
+                maskedPayload.currentEpoch = targetEpoch;
                 if (relPath)
                     maskedPayload.path = relPath;
-                maskedPayload.preview = `${preview}... [stale observation masked: worktree epoch ${observedEpoch} < ${latestEpoch}; re-read before editing]`;
+                maskedPayload.preview = `${preview}... [stale observation masked: worktree epoch ${observedEpoch} < ${targetEpoch}; re-read before editing]`;
                 stats.staleEpochMaskedCount += 1;
             }
             else if (isSupersededPath) {

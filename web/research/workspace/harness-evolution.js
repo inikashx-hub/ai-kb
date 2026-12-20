@@ -594,6 +594,107 @@ export function heuristicPairwiseJudge(nodeA, nodeB) {
         rationale: `${winner.spec.id} favored on verification/context rigor (${roundNum(aScore, 2)} vs ${roundNum(bScore, 2)}).`,
     };
 }
+export function buildSiftPairwiseJudgePrompt(nodeA, nodeB) {
+    const describe = (node) => {
+        const c = node.spec.config;
+        return [
+            `Candidate ID: ${node.spec.id}`,
+            `Label: ${node.spec.label}`,
+            `Generation: ${node.spec.generation} | Mutation Kind: ${node.spec.mutationKind}`,
+            `Rationale: ${node.spec.mutationRationale || 'n/a'}`,
+            `Bradley-Terry Score: ${roundNum(node.bradleyTerryScore, 4)} | Eval Score: ${node.evalScore === null ? 'unevaluated' : roundNum(node.evalScore, 4)}`,
+            `Config: localization=${c.localizationMode} (maxFiles=${c.maxLocalizationFiles}), mutationGate=${c.enableMutationGate}, reproJvr=${c.enableReproJvr}, replayBranching=${c.enableReplayBranching}, eliteMerge=${c.enableEliteMerge}, maskStaleEpoch=${c.maskStaleEpoch}, keepLastTurns=${c.keepLastTurns}, maxPlaybookBullets=${c.maxPlaybookBullets}, preferLowCostTier=${c.preferLowCostTier}`,
+            `Prompt Directive: ${c.promptDirective || '(none)'}`,
+        ].join('\n');
+    };
+    return [
+        'You are an impartial verifier judging two coding-agent harness configurations in a SIFT tournament.',
+        'Compare them on verification rigor, localization precision, regression/safety robustness, and token efficiency.',
+        'Respond strictly with a single JSON object matching this schema:',
+        '{"winnerId": "<idA|idB|null>", "margin": <number 0..1>, "rationale": "<concise 1-sentence reason>"}',
+        '',
+        '=== Candidate A ===',
+        describe(nodeA),
+        '',
+        '=== Candidate B ===',
+        describe(nodeB),
+    ].join('\n');
+}
+export function parseSiftPairwiseJudgeResponse(raw, idA, idB) {
+    const cleanA = String(idA || '').trim();
+    const cleanB = String(idB || '').trim();
+    const rawText = typeof raw === 'string'
+        ? raw
+        : raw && typeof raw === 'object' && typeof raw.text === 'string'
+            ? String(raw.text)
+            : '';
+    const text = rawText.trim();
+    if (!text) {
+        return {
+            winnerId: null,
+            margin: 0,
+            rationale: 'Empty pairwise judge response; recorded as tie.',
+        };
+    }
+    let parsed = null;
+    const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const candidate = fenced ? fenced[1].trim() : text;
+    const firstBrace = candidate.indexOf('{');
+    const lastBrace = candidate.lastIndexOf('}');
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+        try {
+            const obj = JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+            if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+                parsed = obj;
+            }
+        }
+        catch (err) {
+            void err;
+        }
+    }
+    if (parsed) {
+        const rawWinner = parsed.winnerId === null || parsed.winnerId === undefined
+            ? ''
+            : String(parsed.winnerId).trim();
+        const lowered = rawWinner.toLowerCase();
+        let winnerId = null;
+        if (rawWinner === cleanA || lowered === 'a' || lowered === 'candidate a') {
+            winnerId = cleanA || null;
+        }
+        else if (rawWinner === cleanB || lowered === 'b' || lowered === 'candidate b') {
+            winnerId = cleanB || null;
+        }
+        else if (lowered === 'tie' || lowered === 'draw' || lowered === 'null' || rawWinner === '') {
+            winnerId = null;
+        }
+        const rawMargin = Number(parsed.margin);
+        const margin = Number.isFinite(rawMargin)
+            ? roundNum(Math.max(0, Math.min(1, rawMargin)), 3)
+            : (winnerId ? 0.5 : 0);
+        const rationale = String(parsed.rationale || parsed.reason || '').replace(/\s+/g, ' ').trim().slice(0, 240)
+            || (winnerId ? `${winnerId} preferred by LLM judge.` : 'Tie verdict from LLM judge.');
+        return {
+            winnerId,
+            margin: winnerId ? Math.max(0.05, margin) : 0,
+            rationale,
+        };
+    }
+    const hasA = Boolean(cleanA && text.includes(cleanA));
+    const hasB = Boolean(cleanB && text.includes(cleanB));
+    if (hasA !== hasB) {
+        const winnerId = hasA ? cleanA : cleanB;
+        return {
+            winnerId,
+            margin: 0.4,
+            rationale: text.replace(/\s+/g, ' ').slice(0, 200),
+        };
+    }
+    return {
+        winnerId: null,
+        margin: 0,
+        rationale: 'Unable to parse structured verdict; recorded as tie.',
+    };
+}
 export function buildSiftEvolutionSummary(archive) {
     const cur = normalizeHarnessArchive(archive);
     const evaluatedCount = cur.nodes.filter(n => n.evaluated).length;

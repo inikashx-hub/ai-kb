@@ -16,10 +16,15 @@ export declare function recordObservationMaskStats(acc: ObservationMaskStats, st
  */
 export declare function extractLatestWorktreeEpoch(contents?: readonly unknown[]): number | null;
 /**
+ * Scan write/mutation tool responses to extract the latest mutated worktreeEpoch per relative file path.
+ */
+export declare function extractFileEpochs(contents?: readonly unknown[]): Record<string, number>;
+/**
  * Mask older OR epoch-superseded tool observations before sending context to the model.
  * - Preserves `code_plan` and recent non-stale observations.
- * - Immediately masks stale-epoch inspection/read outputs (`observedEpoch < latestEpoch`)
- *   and earlier reads of files that were subsequently re-read or mutated.
+ * - Immediately masks stale-epoch inspection/read outputs (`observedEpoch < targetEpoch`)
+ *   using per-file `fileEpochs` when supplied (leaving untouched files intact) or global `latestEpoch`.
+ * - Also masks earlier reads of files that were subsequently re-read or mutated.
  * - Avoids double-masking already-masked payloads.
  */
 export declare function maskOldToolResponsesForPrompt(contents?: any[], opts?: {
@@ -27,6 +32,7 @@ export declare function maskOldToolResponsesForPrompt(contents?: any[], opts?: {
     keepLastTurns?: number;
     minChars?: number;
     currentWorktreeEpoch?: number | null;
+    fileEpochs?: Readonly<Record<string, number>> | null;
     maskStaleEpoch?: boolean;
     maskSupersededPaths?: boolean;
 }): {
