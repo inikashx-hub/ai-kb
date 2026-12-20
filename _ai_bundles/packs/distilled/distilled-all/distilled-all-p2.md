@@ -2,6 +2,34 @@
 
 
 ---
+## FILE: `distilled/english/Adjectives.md`
+<!-- Q-MAP: #1: Problems Solved -->
+
+# Adjectives (Distilled)
+
+- **Exam/Subj/Topic:** `sbi-po` / `english` / `Adjectives`
+- **Updated:** 2026-12-19 | **Engine:** `gemini-4-hydrogen:medium` | **Segments:** 1
+- **Source:** `chats/english/Adjectives.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/english/Adjectives.md))
+- **Concepts:** degrees of comparison & illogical comparisons, latinate comparatives & absolute adjectives, adjective vs. adverb (copular verbs & -ly adjectives), quantifiers & determiners (few/little, fewer/less, each/every), osascomp order & syntactic placement, compound & nominalized adjectives, participial adjectives (-ing vs. -ed), confused adjective pairs (elder/older, farther/further, later/latter)
+
+## Summary
+Comprehensive grammar reference covering six major categories of adjective errors for competitive exams: degrees of comparison, adjective vs. adverb confusion, determiners/quantifiers, syntactic positioning, participial adjectives (-ing vs. -ed), and commonly confused pairs. Key exam traps include illogical comparisons, Latinate -ior adjectives taking 'to', countability rules (few/little, fewer/less), OSASCOMP ordering, and hyphenated singular compound adjectives.
+
+## Key Takeaways & Formulas
+- Double comparatives/superlatives (more taller, most smartest) are invalid; use 'the + comparative' for exactly two entities (the taller of the two).
+- Exclusive comparisons require 'other' or 'else' (more precious than any other metal); superlatives take 'all' without 'other'.
+- Latinate -ior adjectives (senior, junior, superior, inferior, prior, anterior, posterior) and 'preferable' take 'to' instead of 'than' and never take more/most.
+- Non-gradable absolute adjectives (unique, perfect, complete, dead, universal) and 'comparatively/relatively + positive degree' cannot take comparative/superlative forms.
+- Linking/sensation verbs (look, feel, smell, taste, sound, seem) take predicate adjectives (smells delicious, feel bad), not adverbs; -ly adjectives (friendly, cowardly) require 'in a ... manner' to modify verbs.
+- Countability: few/fewer/many for plural countables vs. little/less/much for uncountables; 'less' is used with plural nouns denoting lump-sum time, money, distance, or weight.
+- Many a + singular noun + singular verb; a great many + plural noun + plural verb; neither/either for two vs. none/any for three or more.
+- Cumulative adjectives follow OSASCOMP (Opinion-Size-Age-Shape-Color-Origin-Material-Purpose) without commas; predicative-only (asleep, afraid, alone) cannot precede nouns.
+
+## Problems Solved
+- Climate of A better than B | Compare like with like ('that of B' / B's) | More precious than any metal | Exclusive comparative needs 'other' or 'else' | Senior / preferable than me | Latinate -ior and preferable take 'to', no more/most | Soup smells deliciously / smiled friendly | Sensation verbs take adjectives; -ly adjectives need 'in a ... way' | Less students / less than ten dollars | Fewer for countables; less for uncountables and lump-sum time/money | Many a soldiers were / neither of four | Many a + singular verb; none/any for >2 items | Five-years-old boy / a so good teacher | Hyphenated compound adj stays singular; so + adj + a/an + noun | Boring in lecture / elder than me | -ed for experiencer vs -ing for cause; elder for family without 'than'
+
+
+---
 ## FILE: `distilled/kb/document-bf3fcd-ch01-rbi-monetary-policy-224-qs-pattern.md`
 <!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Numerical Thresholds, Limits, Ratios & Tenures — 72… | Q2: RBI Initiatives, Portals, CBDC & Strategy Documents… | Q3: Static RBI Structure, Acts, Instruments & Policy… | Q4: Regulatory Actions, Penalties, Licensing &… | Q5: Reports, Surveys, Macro Forecasts & Acronyms — 21 Qs… | Q6: RBI Committees, Panels & Frameworks — 13 Qs (5.8%) | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "NOT / Exclusion" Trap in Frameworks & Lists: | Q2: Old vs. Revised Threshold & Date Traps: | Q3: Entity-Type Cross-Contamination: | Q4: Single-Letter Acronym Isolation: | Q5: Regulator & Ownership Misattribution: | Q5: High-Yield Revision Checklist -->
 

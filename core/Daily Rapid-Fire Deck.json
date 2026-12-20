@@ -1,54 +1,54 @@
 {
-  "date": "2026-12-16",
+  "date": "2026-12-20",
   "model": "gemini-3.8-flash:high",
   "items": [
     {
-      "id": "sbi_oral_001",
-      "category": "Self-Awareness & Fit",
-      "title": "Why SBI PO over Specialized Corporate/Private Careers?",
-      "framework": "Past Foundation -> SBI's Unique Scale -> Public Impact & Scale of Responsibility",
-      "prompt": "With high academic aptitude and diverse options in the private corporate sector, why are you choosing the grueling operational environment of an SBI Probationary Officer?",
-      "sample_opener": "Sir, while the private corporate sector provides defined vertical exposure, State Bank of India operates at an unmatched macroeconomic scale—handling nearly a quarter of India's banking assets."
+      "id": "INT-20261220-01",
+      "category": "Banking Operations & Ethics",
+      "title": "Handling Discretionary Branch Sanctions",
+      "framework": "STAR-E (Situation, Task, Action, Result, Ethics)",
+      "prompt": "Imagine you are a Probationary Officer at a semi-urban branch. A high-net-worth customer with extensive local political ties requests an immediate bridging overdraft without submitting complete audited financial statements, threatening to shift their entire business deposit portfolio to a private bank if you delay. How will you respond?",
+      "sample_opener": "Sir, while customer retention and relationship banking are vital to branch profitability, statutory compliance and credit risk appraisal guidelines under the bank's loan policy cannot be compromised under commercial duress."
     },
     {
-      "id": "sbi_oral_002",
-      "category": "Banking & Macroeconomics",
-      "title": "CBDC (e-Rupee) vs UPI Cannibalization",
-      "framework": "Difference in Legal Character (Liability) -> Settlement Architecture -> Complementary Coexistence",
-      "prompt": "If UPI is already ultra-fast, free, and ubiquitous, why is the RBI piloting the Central Bank Digital Currency (Retail e-Rupee)? Isn't it redundant for an average Indian citizen?",
-      "sample_opener": "Sir, while UPI is a payment transmission railway that moves commercial bank money, CBDC is legal tender itself—a direct claim on the Reserve Bank's balance sheet without intermediary bank credit risk."
+      "id": "INT-20261220-02",
+      "category": "Macroeconomics & Monetary Policy",
+      "title": "SDF Implementation & Balance Sheet Constraints",
+      "framework": "PREP (Point, Reason, Example, Point)",
+      "prompt": "Why did the Reserve Bank of India operationalize the Standing Deposit Facility (SDF) when the Reverse Repo rate was already functional as an absorption tool? What structural limitation did this resolve for the central bank?",
+      "sample_opener": "The introduction of the Standing Deposit Facility solved a critical balance sheet constraint for the RBI: conventional reverse repo operations require the central bank to provide government securities as collateral, which limits absorption capacity during liquidity surges."
     },
     {
-      "id": "sbi_oral_003",
-      "category": "Situational Ethics & Operations",
-      "title": "Target Pressure vs Mis-selling Conflict",
-      "framework": "Rule of Law/Compliance -> Customer Needs Analysis -> Sustainable Cross-selling",
-      "prompt": "Your Branch Manager instructs you on March 28th to bundle a non-mandatory ULIP insurance policy with an urgent agricultural crop loan for an illiterate farmer to meet branch targets. How do you respond?",
-      "sample_opener": "Sir, customer protection and RBI fair practice codes are non-negotiable. I would respectfully decline to bundle the product without informed consent, while actively identifying compliant avenues to bridge the target."
+      "id": "INT-20261220-03",
+      "category": "Situational Leadership",
+      "title": "Agricultural NPA Recovery vs Farmer Distress",
+      "framework": "Empathy-Prudence Balance Matrix",
+      "prompt": "During a localized crop failure that has not yet been declared an official drought by the state government, your branch faces mounting overdue Kisan Credit Card (KCC) loans. Head Office is demanding a recovery drive. How do you balance institutional recovery targets with agrarian distress?",
+      "sample_opener": "In instances of unnotified agrarian distress, my immediate step would be conducting on-field verifications to segregate wilful defaults from genuine distress, utilizing regulatory provisions for debt restructuring rather than coercive recovery."
     },
     {
-      "id": "sbi_oral_004",
-      "category": "Group Exercise / Prioritization",
-      "title": "Branch Resource Reallocation Crisis",
-      "framework": "Immediate Risk Containment -> Statutory/Customer Criticality -> Orderly Queue Mitigation",
-      "prompt": "You have three counters and only two staff members: a mob demanding old age pension cash, a local MLA demanding urgent overdraft sanction, and a CBS clearing server that must be reconciled in 30 minutes to avoid a regulatory fine. Prioritize.",
-      "sample_opener": "My prioritization order would be: First, secure regulatory clearing to avoid statutory penalty; simultaneously assign the counter to dispense elderly pensions; and personally attend to the MLA in the interim to review documentation."
+      "id": "INT-20261220-04",
+      "category": "Fintech & Digital Disruption",
+      "title": "CBDC (e₹) vs UPI Interoperability",
+      "framework": "Comparative Value Proposition",
+      "prompt": "With UPI already operating with near-zero friction and massive public adoption, what is the strategic justification for State Bank of India and RBI to invest heavily in Retail Central Bank Digital Currency (e₹-R)?",
+      "sample_opener": "UPI is a payment settlement rail running between commercial bank intermediaries, whereas the Central Bank Digital Currency represents sovereign legal tender in digital form—eliminating intermediation risk and lowering the high physical logistics cost of currency management."
     },
     {
-      "id": "sbi_oral_005",
-      "category": "Customer Management & Digital Divide",
-      "title": "Handling Senior Citizen Digital Reluctance",
-      "framework": "Empathy First -> Security Demonstration -> Assisted Self-Service Transition",
-      "prompt": "A long-time 75-year-old pensioner refuses to use the passbook printing kiosk or ATM, insisting on waiting in an hour-long teller queue and creating operational friction. How do you handle this permanently?",
-      "sample_opener": "Sir, senior citizens seek security and human validation over speed. I would not dismiss their preference; instead, I would walk them personally to the kiosk, execute the transaction beside them, and build their confidence step-by-step."
+      "id": "INT-20261220-05",
+      "category": "Group Exercise / Decision Making",
+      "title": "Resource Allocation Under Financial Inclusion Targets",
+      "framework": "Eisenhower Decision Matrix in Banking",
+      "prompt": "Your branch has received an ultimatum: you must increase your PMJDY active accounts by 30% and simultaneously grow retail CASA by 15% within the quarter, while managing a 20% staff shortage. How will you structure branch workflow to achieve both objectives?",
+      "sample_opener": "I would approach this trade-off by bifurcating operations: automating PMJDY onboarding via Business Correspondents and digital kiosks, while deploying branch staff strictly toward high-touch CASA acquisitions and relationship banking."
     },
     {
-      "id": "sbi_oral_006",
-      "category": "Financial Sector Dynamics",
-      "title": "Rising Credit-Deposit (C-D) Ratio Concerns",
-      "framework": "Structural Imbalance -> Funding Cost Implications -> Branch-Level Deposit Mobilization",
-      "prompt": "RBI has recently raised red flags regarding the widening gap between credit growth and deposit growth in commercial banks. As a future Branch Manager, what practical steps would you take to mobilize sticky retail deposits?",
-      "sample_opener": "Sir, bridging the C-D gap requires shifting focus from rate-sensitive bulk deposits to granular, low-cost CASA accounts by capturing community payrolls, local merchant cashflows, and targeted institutional accounts."
+      "id": "INT-20261220-06",
+      "category": "HR & Professional Motivation",
+      "title": "Career Pivot & Institutional Loyalty",
+      "framework": "Authentic Alignment & Value Projection",
+      "prompt": "The banking sector is facing high attrition at the junior officer level due to work-life pressures and rural postings. Given your profile, why should this board invest in your selection as an SBI PO over candidates with direct agricultural or rural management backgrounds?",
+      "sample_opener": "My candidature brings an analytical mindset trained to execute under high ambiguity, combined with an understanding that public sector banking is primarily an instrument of socio-economic mobilization rather than a conventional desk job."
     }
   ]
 }

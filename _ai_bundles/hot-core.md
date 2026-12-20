@@ -28,7 +28,7 @@
 
 # Weak Areas & Mistake Radar
 
-> Auto-generated on `2026-12-16` | Tracked Mistakes: **0**
+> Auto-generated on `2026-12-20` | Tracked Mistakes: **0**
 
 ## 🔥 Due Today for Spaced Revision
 - No interval drills due today; focus on top recurring weak topics below.
@@ -47,7 +47,7 @@
 
 # Mock Scoreboard (SBI PO)
 
-> Updated `2026-12-16` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
+> Updated `2026-12-20` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
 
 | Date | Platform | Exam | Score | Percentile | Weakest Area |
 |---|---|---|---|---|---|
@@ -67,10 +67,10 @@
 
 # SBI PO Preparation Timeline
 
-- **Current Date (Asia/Kolkata):** 2026-12-16
+- **Current Date (Asia/Kolkata):** 2026-12-20
 - **Active Exams:** sbi-po
-- **Days to Prelims (2027-08-15):** **242 days**
-- **Days to Mains (2027-09-20):** **278 days**
+- **Days to Prelims (2027-08-15):** **238 days**
+- **Days to Mains (2027-09-20):** **274 days**
 - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI
 - **Total Study Distilled Chats:** 1
 
@@ -82,103 +82,86 @@
 ---
 ## FILE: `core/Daily Practice Brief.md`
 
-# Daily Think-First Practice Brief (2026-12-16)
+# Daily Think-First Practice Brief (2026-12-20)
 
 ---
 
 ## 1. 5 Targeted Trap Drills (Attempt & write your thought process first)
 
-Attempt each drill on scratch paper. Commit to an answer and identify the exact structural trap before scrolling down to Section 3.
+Attempt each drill on paper before checking Section 3. Write down your **initial gut instinct**, the **mathematical/logical friction point**, and your **final locked answer**.
 
 ---
 
-### Drill 1: Quant — Data Sufficiency (Algebraic Inequalities)
-**Question:** Is $a > b$?
+### Drill 1: Quant — Data Sufficiency (Inequalities & Sign Trap)
+**Question:** Is $x > y$?
 
-* **Statement I:** $a^2 b > a b^2$
-* **Statement II:** $\frac{a}{b} > 1$
+- **Statement I:** $x^2 > y^2$
+- **Statement II:** $\frac{x}{y} < 1$
 
-**Options:**
-- (A) Statement I alone is sufficient, but Statement II alone is not sufficient.
-- (B) Statement II alone is sufficient, but Statement I alone is not sufficient.
-- (C) Both statements together are sufficient, but neither statement alone is sufficient.
-- (D) Statements I and II together are NOT sufficient.
-- (E) Either Statement I alone or Statement II alone is sufficient.
-
-> **Write your hypothesis:** *What is the hidden constraint governing negative numbers and variable cancellation?*
+*Targeted Thought Process Check:* What happens when $y$ is negative? Did you cross-multiply Statement II without establishing the sign of $y$?
 
 ---
 
-### Drill 2: Reasoning — Syllogism (Structural Negation)
+### Drill 2: Reasoning — Reverse Syllogistic Deduction ("Only a few" vs Possibility)
 **Statements:**
-1. Only a few FinTechs are Unicorns.
-2. All Unicorns are Listed.
-3. No Listed entity is Non-Compliant.
+1. Only a few Credits are Debits.
+2. All Debits are Ledgers.
+3. No Ledger is Cash.
 
 **Conclusions:**
-* **I.** Some FinTechs can never be Non-Compliant.
-* **II.** All FinTechs being Unicorns is a possibility.
-* **III.** Some Non-Compliant entities are definitely not FinTechs.
+- **I.** All Credits can never be Cash.
+- **II.** Some Ledgers being Credits is a possibility.
 
-**Options:**
-- (A) Only Conclusion I follows
-- (B) Only Conclusions I and II follow
-- (C) Only Conclusions I and III follow
-- (D) None follows
-- (E) All follow
-
-> **Write your hypothesis:** *Which conclusion exploits the dual nature of "Only a few" vs the scope of negative distribution?*
+*Targeted Thought Process Check:* Differentiate between a condition that is *already definitely true* versus a condition that is *a possibility*. How does standard Indian banking syllogism treat certainty framed as a possibility?
 
 ---
 
-### Drill 3: Quant — Mixture & Replacement
-A vault contains 120 liters of pure chemical reagent. Exactly $x$ liters are drawn off and replaced with distilled water. From this resultant mixture, $x$ liters are again drawn off and replaced with distilled water. The final ratio of the chemical reagent to water in the container is $49 : 15$.
+### Drill 3: Quant — Arithmetic Efficiency Grouping (Time & Work)
+$A$ and $B$ together can complete a piece of work in $12\text{ days}$. $B$ and $C$ together can complete the same work in $16\text{ days}$.
+$A$ worked on it for $5\text{ days}$, then $B$ worked on it for $7\text{ days}$, and finally $C$ finished the remaining work in $13\text{ days}$.
 
-**Find the value of $x$ (in liters).**
+**Question:** In how many days can $C$ alone complete the entire work?
 
-> **Write your hypothesis:** *What is the ratio denominator trap that costs 45 seconds here?*
-
----
-
-### Drill 4: English — Mandative Subjunctive & Inversion Trap
-*Identify the part containing a grammatical error. If the sentence is completely correct, mark (E).*
-
-> "Not only did the branch auditor fail (A) / to reconcile the unposted clearing vouchers, (B) / but he also insisted that the probationary officer (C) / signs the compliance ledger without physical verification. (D) / No error (E)"
-
-> **Write your hypothesis:** *What rule governs the verb following verbs of command, demand, or insistence in formal English?*
+*Targeted Thought Process Check:* You have three unknown individual efficiencies ($a, b, c$) but only two joint equations. How do you bundle the disjoint work days ($5A + 7B + 13C$) to eliminate the indeterminacy?
 
 ---
 
-### Drill 5: Critical Reasoning — Hidden Assumption
-**Context:** Several regional rural branches report that despite free smartphone distribution and zero-fee digital onboarding, over 65% of smallholder farmers still travel up to 15 km to withdraw physical currency at bank branches on subsidy-disbursal days. A policy analyst concluded: *"To curb branch overcrowding, the bank must conduct mandatory financial literacy campaigns on smartphone usage across these villages."*
+### Drill 4: English — Contextual Inversion & Structural Constraint
+**Directions:** Identify the specific grammatical error in the sentence below.
 
-**Which of the following is an unstated assumption required for the analyst’s recommendation to hold?**
-- (A) Smallholder farmers do not know how to operate basic smartphone interfaces.
-- (B) The preference for physical cash among farmers is driven by a lack of digital operational knowledge rather than local merchant cash-only constraints.
-- (C) Village merchants are unwilling to accept digital payments even if transaction fees are waived.
-- (D) Financial literacy campaigns are the most cost-effective method to drive digital adoption.
-- (E) Physical branch transactions carry higher operational costs for the bank than digital transactions.
+> *"Rarely the Monetary Policy Committee has faced such conflicting macroeconomic signals of stubborn food inflation alongside contracting rural consumption, prompting calls for an unscheduled liquidity adjustment."*
 
-> **Write your hypothesis:** *Does the author assume why the farmers travel, or are they conflating literacy with structural infrastructure?*
+*Targeted Thought Process Check:* What happens to standard Subject-Verb syntax when a negative or restrictive adverbial modifier opens a clause?
+
+---
+
+### Drill 5: Critical Reasoning — Mains Level (Assumption vs Counter-Evidence)
+**Context:** Bank ABC implemented an AI-driven credit evaluation engine for unsecured personal loans under ₹1,00,000 to curtail gross non-performing assets (NPAs). Six months post-rollout, the default rate in this segment plummeted by $35\%$. Concurrently, overall loan volume in the segment fell by $60\%$. The Chief Risk Officer declared the AI deployment an unqualified success in eliminating high-risk borrowers.
+
+**Question:** Which of the following statements, if true, most critically undermines the CRO’s conclusion?
+- **(A)** Competitor banks experienced a $5\%$ increase in default rates over the same six-month window.
+- **(B)** The AI engine rejected applicants whose risk profile matched borrowers who historically repaid their loans without a single default.
+- **(C)** The average operational cost of processing each loan application increased by $12\%$ following the system rollout.
+- **(D)** Macroeconomic conditions improved, leading to a general rise in household disposable income across the region.
+
+*Targeted Thought Process Check:* Is low default rate the only component of credit underwriting success? Distinguish between "filtering bad debt" and "destroying the performing asset base."
 
 ---
 
 ## 2. 3 PYQ-Pattern GA / Banking Questions
 
-### Question 1: Regulatory Frameworks (RBI Prompt Corrective Action)
-Under the revised RBI Prompt Corrective Action (PCA) Framework for Scheduled Commercial Banks:
-1. Which three parameters serve as the primary supervisory metric triggers?
-2. At which Risk Threshold does the mandatory restriction on capital expenditure (capex) kick in?
+*Write down your exact responses from memory without consulting reference notes.*
 
-### Question 2: Priority Sector Lending (PSL) & Shortfalls
-When a domestic Scheduled Commercial Bank fails to meet its sub-target for lending to Small and Marginal Farmers (SMFs) as of March 31st:
-1. Where is the shortfall allocated by the RBI?
-2. What is the tenure and return profile of that allocation?
+1. **Monetary Operations & Liquidity Management:**
+   Under the Reserve Bank of India’s Revised Liquidity Management Framework, the **Standing Deposit Facility (SDF)** serves as the floor of the LAF corridor. What is the key collateral requirement that distinguishes the SDF from the conventional fixed-rate Reverse Repo operation?
 
-### Question 3: Money Supply & Reserve Money Mechanics
-If the Reserve Bank of India conducts a simultaneous Open Market Operation (OMO) sale of government securities worth ₹50,000 crore alongside an equivalent cut in the Cash Reserve Ratio (CRR) by 50 basis points:
-1. What is the immediate impact on Reserve Money ($M_0$)?
-2. What is the directional impact on the Broad Money Multiplier ($m$)?
+2. **Priority Sector Lending (PSL) Mandates:**
+   For Domestic Scheduled Commercial Banks (excluding RRBs and Small Finance Banks), the overall PSL target is set at $40\%$ of Adjusted Net Bank Credit (ANBC) or Credit Equivalent Amount of Off-Balance Sheet Exposure (CEOBE), whichever is higher. Within this allocation:
+   - What is the prescribed sub-target percentage for **Small and Marginal Farmers (SMFs)**?
+   - What is the prescribed sub-target percentage for **Weaker Sections**?
+
+3. **Regulatory Capital & Basel III Framework:**
+   Under RBI's Basel III guidelines for Indian banks, what is the minimum prescribed **Common Equity Tier 1 (CET1)** ratio, and what additional percentage is mandated for the **Capital Conservation Buffer (CCB)**?
 
 ---
 
@@ -186,97 +169,93 @@ If the Reserve Bank of India conducts a simultaneous Open Market Operation (OMO)
 
 ---
 
-### Drill 1: Verification
-* **Statement I:** $a^2 b > a b^2 \implies a b(a - b) > 0$.
-  * If $ab > 0$, then $a - b > 0 \implies a > b$.
-  * If $ab < 0$, then $a - b < 0 \implies a < b$.
-  * Insufficient.
-* **Statement II:** $\frac{a}{b} > 1 \implies \frac{a - b}{b} > 0$.
-  * If $b > 0$, then $a - b > 0 \implies a > b$.
-  * If $b < 0$, then $a - b < 0 \implies a < b$.
-  * Insufficient.
-* **Together (I + II):**
-  * From Statement II, $\frac{a}{b} > 1$ proves that $a$ and $b$ must have the **same sign** (both positive or both negative). Therefore, $ab > 0$ always.
-  * Substitute $ab > 0$ into Statement I’s factored form: $ab(a - b) > 0$.
-  * Because $ab$ is strictly positive, divide across without flipping the inequality: $a - b > 0 \implies a > b$.
-  * **Both together are SUFFICIENT.**
+### Solutions to Targeted Trap Drills
 
-> **5-Second Trigger:** When you see quadratic inequalities in DS, factor them into $(a-b)$ products. Ratios greater than 1 establish identical signs ($ab > 0$), which neutralizes the sign ambiguity of the product.
-* **Answer: (C)**
-
----
-
-### Drill 2: Verification
-* **Statement Breakdown:**
-  * `Only a few FinTechs are Unicorns` = (1) Some FinTechs are Unicorns, AND (2) Some FinTechs are NOT Unicorns.
-  * `All Unicorns are Listed` = The set of Unicorns is fully enclosed inside Listed.
-  * `No Listed is Non-Compliant` = Listed and Non-Compliant are mutually disjoint sets.
-* **Evaluating Conclusions:**
-  * **Conclusion I:** "Some FinTechs can never be Non-Compliant." Those FinTechs that are Unicorns are inside Listed. Since no Listed can touch Non-Compliant, that intersecting portion of FinTechs can *never* enter Non-Compliant. **Valid.**
-  * **Conclusion II:** "All FinTechs being Unicorns is a possibility." "Only a few" inherently asserts that *some FinTechs are definitely not Unicorns*. Thus, "All" can never be possible. **Invalid.**
-  * **Conclusion III:** "Some Non-Compliant entities are definitely not FinTechs." Non-Compliant cannot overlap Listed, but it is free to overlap the non-Unicorn portion of FinTechs entirely or sit outside. A definite statement cannot be drawn. **Invalid.**
-
-> **5-Second Trigger:** "Only a few A are B" instantly kills any possibility starting with "All A are B".
-* **Answer: (A)**
+#### Drill 1: Quant — Data Sufficiency
+- **Correct Verdict:** **Statements I and II together are NOT sufficient (Option E / Neither is sufficient).**
+- **The Trap:** Candidates test positive integers (e.g., $x=3, y=2 \Rightarrow x^2 > y^2$ and $x/y = 1.5 > 1$, which fails Statement II; or $x=2, y=3 \Rightarrow 2/3 < 1$, but $x^2 < y^2$). However, consider negative numbers:
+  - Let $x = -3, y = -2$:
+    - Statement I: $(-3)^2 = 9 > (-2)^2 = 4$ (Holds true).
+    - Statement II: $\frac{-3}{-2} = 1.5$, not $< 1$ (Does not satisfy).
+  - Let $x = -4, y = 2$:
+    - Statement I: $(-4)^2 = 16 > 2^2 = 4$ (Holds true).
+    - Statement II: $\frac{-4}{2} = -2 < 1$ (Holds true).
+    - Here, is $x > y$? $-4 > 2$ is **FALSE**.
+  - Let $x = 1, y = 2$:
+    - Statement I fails ($1 < 4$).
+  - Let $x = -1, y = -0.5$:
+    - Statement I: $(-1)^2 = 1 > (-0.5)^2 = 0.25$ (Holds true).
+    - Statement II: $\frac{-1}{-0.5} = 2 \nless 1$ (Fails).
+  - Let $x = 0.5, y = -2$:
+    - Statement I: $(0.5)^2 = 0.25 < (-2)^2 = 4$ (Fails).
+  - Let $x = 3, y = -2$:
+    - Statement I: $3^2 = 9 > (-2)^2 = 4$ (Holds true).
+    - Statement II: $\frac{3}{-2} = -1.5 < 1$ (Holds true).
+    - Here, is $x > y$? $3 > -2$ is **TRUE**.
+  - Both cases satisfy both statements ($x=-4, y=2 \Rightarrow x < y$; and $x=3, y=-2 \Rightarrow x > y$).
+- **5-Second Trigger:** *Inequality + Exponent/Division without specified signs $\rightarrow$ Immediately test opposite signs ($+$ and $-$) and fractions.*
 
 ---
 
-### Drill 3: Verification
-* **Formula:** $\frac{\text{Final Volume of Pure Liquid}}{\text{Total Volume}} = \left(1 - \frac{x}{V}\right)^n$
-* **Trap Alert:** The ratio given is Chemical : Water = $49 : 15$.
-  * The total mixture volume is $49 + 15 = 64$ units.
-  * Therefore, $\frac{\text{Final Chemical}}{\text{Total Volume}} = \frac{49}{64}$.
-* **Calculation:**
-  $$\left(1 - \frac{x}{120}\right)^2 = \frac{49}{64}$$
-  $$1 - \frac{x}{120} = \sqrt{\frac{49}{64}} = \frac{7}{8}$$
-  $$\frac{x}{120} = 1 - \frac{7}{8} = \frac{1}{8} \implies x = \frac{120}{8} = 15\text{ liters.}$$
-
-> **5-Second Trigger:** In replacement ratios ($A:B$), always use $\frac{A}{A+B}$ as the fraction, never $\frac{A}{B}$.
-* **Answer: 15 liters**
+#### Drill 2: Reasoning — Syllogism
+- **Correct Verdict:** **Only Conclusion I follows.**
+- **The Trap:**
+  - *Conclusion I:* "All Credits can never be Cash" $\rightarrow$ This means "No Credit is Cash is not possible" or "At least some Credits are definitively restricted from being Cash." Since "Only a few Credits are Debits," there exists an intersection between Credit and Debit ($Credit \cap Debit \neq \emptyset$). All Debits are Ledgers, and No Ledger is Cash. Therefore, no Debit can ever touch Cash. Thus, the portion of Credits that are Debits can NEVER be Cash. Conclusion I is **definitely true (Follows)**.
+  - *Conclusion II:* "Some Ledgers being Credits is a possibility." Examine the definite state: Since "Only a few Credits are Debits" and "All Debits are Ledgers," it is already an established, definite fact that the Debits inside Ledger intersect with Credits. **Some Ledgers ARE Credits** is $100\%$ factual. In banking syllogisms (RBI/SBI standard), **if a relation is definitely true, its possibility is invalid (Does not follow)**.
+- **5-Second Trigger:** *If a conclusion states "is a possibility" for an already established certainty $\rightarrow$ Mark FALSE immediately.*
 
 ---
 
-### Drill 4: Verification
-* **Error:** Part (D) — change `signs` to `sign`.
-* **Structural Rule (Mandative Subjunctive):** Verbs expressing urgency, demand, mandate, or insistence (*insist, recommend, demand, decree, request*) followed by a `that`-clause require the subjunctive mood: **subject + bare infinitive (base form without 'to' and without third-person -s/-es)**.
-* Even though "probationary officer" is singular, the verb must be `sign`, not `signs`.
-
-> **5-Second Trigger:** Identify *insisted that [Noun]* $\rightarrow$ Scan immediately for the bare infinitive. Any verb ending in `-s`, `-ed`, or `-ing` is an instant error.
-* **Answer: (D)**
-
----
-
-### Drill 5: Verification
-* **Analysis:** The analyst observes high cash withdrawals at branches and recommends *literacy campaigns* to prevent visits.
-* For literacy to solve physical crowding, the primary cause of cash withdrawals *must* be inability to use phones. If the actual bottleneck is that village groceries/markets refuse digital payments and demand cash, financial literacy will not stop farmers from needing cash.
-* Therefore, the analyst must assume that physical cash withdrawal is driven by knowledge gaps rather than downstream acceptance infrastructure.
-
-> **5-Second Trigger:** Negation test. Negate (B): "The preference for physical cash is NOT driven by lack of operational knowledge, but by merchant cash-only constraints." The entire literacy recommendation collapses. Thus, (B) is the mandatory assumption.
-* **Answer: (B)**
+#### Drill 3: Quant — Arithmetic Efficiency Grouping
+- **Correct Verdict:** **$24\text{ days}$.**
+- **Step-by-step Execution:**
+  - Let total work = $\operatorname{LCM}(12, 16) = 48\text{ units}$.
+  - Efficiency $(A + B) = \frac{48}{12} = 4\text{ units/day}$.
+  - Efficiency $(B + C) = \frac{48}{16} = 3\text{ units/day}$.
+  - Work distribution:
+    $$5A + 7B + 13C = 48$$
+  - Bundle into known joint pairs:
+    $$5(A + B) + 2(B + C) + 11C = 48$$
+  - Substitute known efficiencies:
+    $$5(4) + 2(3) + 11C = 48 \implies 20 + 6 + 11C = 48 \implies 11C = 22 \implies C = 2\text{ units/day}$$
+  - Time taken by $C$ alone:
+    $$\text{Time} = \frac{48}{2} = 24\text{ days}$$
+- **5-Second Trigger:** *Unbalanced individual working days with paired rates $\rightarrow$ Decompose into $(A+B)$ chunks, pass remaining days to $(B+C)$, isolate $C$.*
 
 ---
 
-### GA / Banking Solutions
-
-#### Question 1:
-1. **Primary Metrics:**
-   - **Capital:** CRAR (Capital to Risk-weighted Assets Ratio) & Common Equity Tier 1 (CET-1) Ratio.
-   - **Asset Quality:** Net Non-Performing Advances (NNPA) Ratio.
-   - **Leverage:** Tier 1 Leverage Ratio.
-2. **Capex Restriction:** Mandatory restriction on capital expenditure (capex) is invoked at **Risk Threshold 2** (and continues into Threshold 3).
-
-#### Question 2:
-1. **Allocation:** Shortfalls in PSL/sub-targets are allocated by RBI to the **Rural Infrastructure Development Fund (RIDF)** administered by NABARD, or other dedicated funds with SIDBI, MUDRA, or NHB.
-2. **Tenure & Return Profile:**
-   - Tenure: Typically **5 to 7 years**.
-   - Return: Yield on bank deposits placed with RIDF is inversely related to the shortfall percentage; banks with larger shortfalls receive lower interest rates (often sub-repo rate).
-
-#### Question 3:
-1. **Reserve Money ($M_0$):**
-   - An OMO sale of ₹50,000 crore directly removes liquidity from bank reserves, decreasing $M_0$ by ₹50,000 crore. (A CRR cut changes statutory balance requirements but does not alter total currency in circulation or total reserve money injected/withdrawn directly at impact).
-2. **Broad Money Multiplier ($m = M_3 / M_0$):**
-   - A reduction in CRR lowers the reserve requirement ($r$). Since the money multiplier $m \approx \frac{1 + c}{c + r}$, a cut in $r$ **increases** the broad money multiplier, enabling banks to create more secondary credit per unit of reserve money.
+#### Drill 4: English — Contextual Inversion
+- **Correct Verdict:** **Inversion error.** Replace *"Rarely the Monetary Policy Committee has faced"* with *"Rarely **has** the Monetary Policy Committee faced"*.
+- **The Trap:** When restrictive or negative adverbs (*Rarely, Seldom, Scarcely, Barely, Little, Under no circumstances*) begin a sentence, subject-auxiliary inversion is mandatory:
+  $$\text{Negative Adverb} + \text{Auxiliary Verb} + \text{Subject} + \text{Main Verb}$$
+- **5-Second Trigger:** *Negative adverbial opener $\rightarrow$ Scan instantly for auxiliary before subject.*
 
 ---
 
-> Generated on `2026-12-16` via `gemini-3.8-flash:high`
+#### Drill 5: Critical Reasoning — Underwriting Paradox
+- **Correct Verdict:** **(B)**
+- **The Trap:** The CRO assumes the drop in defaults occurred because bad borrowers were selectively identified. However, if loan volume dropped by $60\%$ because the model's threshold was so conservative that it rejected prime, creditworthy borrowers (false positives on risk), the model did not optimize risk—it destroyed viable business. Option (B) demonstrates the engine suffered from extreme Type I error (rejecting creditworthy applicants), directly undermining the conclusion of underwriting success.
+  - Option (A) actually strengthens the CRO's premise by showing ABC outperformed market trends.
+  - Option (C) addresses operational cost, not underwriting quality.
+  - Option (D) provides an alternative explanation, but does not invalidate the model's accuracy as fatally as (B), which pinpoints algorithmic failure.
+- **5-Second Trigger:** *A massive fall in defaults paired with an even steeper crash in volume $\rightarrow$ Look for "Type I error / Over-rejection of prime borrowers" to weaken.*
+
+---
+
+### Solutions to PYQ-Pattern GA / Banking Questions
+
+1. **Standing Deposit Facility (SDF):**
+   - **Answer:** The SDF is an **uncollateralized** liquidity absorption facility. Unlike the fixed-rate Reverse Repo, where RBI must transfer Government Securities (G-Secs) as collateral to commercial banks park funds, the SDF allows RBI to absorb excess liquidity without pledging any securities from its asset portfolio.
+
+2. **Priority Sector Lending (PSL) Mandates:**
+   - **Small and Marginal Farmers (SMFs):** **$10\%$** of ANBC or CEOBE (phased up to $10\%$ as per RBI master directions).
+   - **Weaker Sections:** **$12\%$** of ANBC or CEOBE.
+
+3. **Regulatory Capital & Basel III Framework:**
+   - **Minimum CET1 Ratio:** **$5.50\%$** of Risk-Weighted Assets (RWAs).
+   - **Capital Conservation Buffer (CCB):** **$2.50\%$** of RWAs (comprising Common Equity Tier 1 capital).
+   - *(Total minimum CET1 including CCB = $8.00\%$; Total Capital Ratio including CCB = $11.50\%$).*
+
+---
+
+> Generated on `2026-12-20` via `gemini-3.8-flash:high`

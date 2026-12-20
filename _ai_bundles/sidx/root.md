@@ -84,7 +84,7 @@ U41: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 U42: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p42.md
 
 [CATALOG]
-- U1 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • Num: 242, 278 • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
+- U1 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • Num: 238, 274 • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
 - U2 | [core-semantic] Cluster: English · Unclustered (1 part(s), 2KB) | Sec: english • KW: english, unclustered, adjective, adverb, copular, verbs, adjectives, compound
 - U3 | [core-semantic] Cluster: General Awareness · Unclustered (1 part(s), 1KB) | Sec: general-awareness • Num: 224 • KW: general, awareness, unclustered, document, rbi, monetary, policy, 224
 - U4 | [distilled] Adjectives (Distilled) (1 part(s), 3KB) | Sec: Adjectives (Distilled); Key Takeaways & Formulas; Problems Solved • Q: Problems Solved

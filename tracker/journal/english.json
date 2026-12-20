@@ -1,7 +1,7 @@
 {
   "version": 5,
   "subject": "english",
-  "updated_at": "2026-12-16T17:43:16Z",
+  "updated_at": "2026-12-20T01:50:07Z",
   "chat_count": 1,
   "chats": {
     "chats/english/Adjectives.md": {
@@ -12,8 +12,8 @@
       "topic_label": "Adjectives",
       "canonical_topic_llm": "Adjectives",
       "title": "Adjectives",
-      "date": "2026-12-12",
-      "mtime": 1797114911.0,
+      "date": "2026-12-19",
+      "mtime": 1797724601.0,
       "clean_chars": 19560,
       "model": "gemini-4-hydrogen:medium",
       "summary": "Comprehensive grammar reference covering six major categories of adjective errors for competitive exams: degrees of comparison, adjective vs. adverb confusion, determiners/quantifiers, syntactic positioning, participial adjectives (-ing vs. -ed), and commonly confused pairs. Key exam traps include illogical comparisons, Latinate -ior adjectives taking 'to', countability rules (few/little, fewer/less), OSASCOMP ordering, and hyphenated singular compound adjectives.",
@@ -102,7 +102,7 @@
           "distilled_at": "2026-12-09T04:16:12Z"
         }
       ],
-      "distilled_at": "2026-12-14T10:13:40Z",
+      "distilled_at": "2026-12-20T01:50:07Z",
       "distilled_path": "distilled/english/Adjectives.md",
       "part_paths": []
     }

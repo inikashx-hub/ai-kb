@@ -8,7 +8,7 @@
 # Adjectives (Distilled)
 
 - **Exam/Subj/Topic:** `sbi-po` / `english` / `Adjectives`
-- **Updated:** 2026-12-12 | **Engine:** `gemini-4-hydrogen:medium` | **Segments:** 1
+- **Updated:** 2026-12-19 | **Engine:** `gemini-4-hydrogen:medium` | **Segments:** 1
 - **Source:** `chats/english/Adjectives.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/english/Adjectives.md))
 - **Concepts:** degrees of comparison & illogical comparisons, latinate comparatives & absolute adjectives, adjective vs. adverb (copular verbs & -ly adjectives), quantifiers & determiners (few/little, fewer/less, each/every), osascomp order & syntactic placement, compound & nominalized adjectives, participial adjectives (-ing vs. -ed), confused adjective pairs (elder/older, farther/further, later/latter)
 

@@ -1,6 +1,73 @@
 {
-  "last_generated_date": "2026-12-16",
+  "last_generated_date": "2026-12-20",
   "tracks": [
+    {
+      "id": "interview-drill-2026-12-20",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO Interview & Conversation Initiation Audio Drill",
+      "date": "2026-12-20",
+      "topics": [
+        "Group Exercise Openers",
+        "PREP Framework",
+        "OBQ Framework",
+        "Monetary Policy Liquidity",
+        "Digital Banking Cyber Security"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-20.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2026-12-20.mp3",
+      "transcript": [
+        "Panelist: Welcome to this SBI PO interview drill. Today we are practicing how to take the lead in Group Exercises and personal interview openings using structured frameworks.",
+        "Coach: Taking the initiative shows leadership, but you must sound structured. We will use the Point Reason Example Point framework and the Observation Bridge Question method today.",
+        "Panelist: Here is your first rapid fire prompt. Should the Reserve Bank of India prioritize controlling retail inflation over boosting gross domestic product growth? Pause the audio now and state your opening line.",
+        "Coach: Here is a sharp model two sentence PREP opener. I strongly believe price stability must precede growth because sustained high inflation erodes consumer purchasing power. For instance, managing food inflation protects rural demand, creating a durable foundation for long term credit expansion.",
+        "Panelist: That brings us to our first core banking talking point. How should a candidate weave the Monetary Policy Committee liquidity actions into this debate?",
+        "Coach: Highlight how fine tuning liquidity through variable rate reverse repo operations helps align overnight rates with policy goals. This demonstrates clear understanding of central bank transmission channels beyond simple interest rate changes.",
+        "Panelist: Now for our second rapid fire prompt. Is the rapid expansion of digital banking exposing rural credit branches to excessive cyber vulnerabilities? Pause the audio now and launch the discussion.",
+        "Coach: Here is a model two sentence OBQ opener. While digital onboarding has dramatically expanded rural financial inclusion, recent phishing surges highlight critical security gaps in tier three branches. How can public sector banks strengthen cyber hygiene without slowing down customer acquisition?",
+        "Panelist: That leads directly into our second banking talking point. How can an SBI aspirant connect cyber security with financial inclusion policy?",
+        "Coach: Connect it to customer trust and digital literacy campaigns. Explain that robust two factor authentication and localized fraud awareness are essential pillars for scaling digital loans in rural markets."
+      ],
+      "size_kb": 710.2,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2026-12-20.mp3"
+    },
+    {
+      "id": "daily-briefing-2026-12-20",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Daily Strategy Brief: Trap Drills & Thought Shifts",
+      "date": "2026-12-20",
+      "topics": [
+        "Data Sufficiency Sign Traps",
+        "Time & Work Efficiency Grouping",
+        "Syllogism Possibility Rules",
+        "English Contextual Inversion"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-20.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-20.mp3",
+      "transcript": [
+        "Host: Welcome back, SBI PO 2027 aspirants! We are exactly two hundred thirty-eight days out from Prelims. Today, we are breaking down our high-signal trap drills and daily cognitive shifts. Mentor, where should we kick off?",
+        "Mentor: Let us start with Data Sufficiency inequalities. When given terms like x squared or ratios, your five-second trigger must be sign checks. Never cross-multiply an inequality without establishing whether y is positive or negative!",
+        "Host: That sign trap gets everyone! What about that arithmetic efficiency problem where A worked for five days, B for seven, and C finished the rest in thirteen?",
+        "Mentor: Do not panic over three unknown individual efficiencies. Bundle your disjoint work days! Group five A and five B together, then two B and two C, leaving eleven days for C alone to solve it cleanly.",
+        "Host: That algebraic grouping technique is so clean! Moving to Reasoning, how should candidates handle conclusions that frame definite facts as mere possibilities?",
+        "Mentor: Keep this rule locked in: if a conclusion is already definitely true, stating it as a possibility makes it false in banking syllogism logic. Never confuse definite certainty with a possibility.",
+        "Host: That makes complete sense. Definite truth overrides possibility. What about today's English drill on sentence structure and adverbial placement?",
+        "Mentor: When a restrictive negative adverb like rarely starts a clause, standard subject-verb order breaks. You must invert it to: Rarely has the Monetary Policy Committee faced, placing the auxiliary verb before the subject.",
+        "Host: Right, contextual inversion! And how about our modifier refresher on comparing climates or metals?",
+        "Mentor: Always compare like with like using that of, and add other in exclusive comparative degrees. Lock in these five-second optimal triggers today, avoid habit traps, and keep sharpening your execution!"
+      ],
+      "size_kb": 680.0,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-20.mp3"
+    },
     {
       "id": "interview-drill-2026-12-16",
       "kind": "interview",
@@ -367,5 +434,5 @@
       "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-10.mp3"
     }
   ],
-  "updated_at": "2026-12-16T17:55:13Z"
+  "updated_at": "2026-12-20T02:09:04Z"
 }

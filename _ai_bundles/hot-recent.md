@@ -3,10 +3,10 @@ Covers 2 recently updated study file(s) with distilled takeaways and direct Pack
 
 ## Recent Activity Digest
 
-- **Adjectives** (`chats/english/Adjectives.md`, 19.4 KB, Updated: 2026-12-12)
+- **Adjectives** (`chats/english/Adjectives.md`, 19.4 KB, Updated: 2026-12-19)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/english/adjectives/c-adjectives-1863-p1.md
   - Prompts: Comprehensive analysis of the common errors in the usage of adjectives in detail
-- **Banking & Insurance General Awareness Compendium** (`chats/document.md`, 692.7 KB, Updated: 2026-12-12)
+- **Banking & Insurance General Awareness Compendium** (`chats/document.md`, 692.7 KB, Updated: 2026-12-19)
   - Pack: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/general-awareness/banking-insurance-general-aware-d4c1/document-bf3f-ch01-rbi-monetary-policy-224-qs-p1.md .. (35 parts)
   - Sections: Banking & Insurance General Awareness Compendium, AffairsCloud Self Evaluation Archive · Topic-Wise Previous Year Questions (2019 - 2026), Included Topic Chapters, 1. RBI & Monetary Policy (224)
 
@@ -19,7 +19,7 @@ Covers 2 recently updated study file(s) with distilled takeaways and direct Pack
 # Adjectives (Distilled)
 
 - **Exam/Subj/Topic:** `sbi-po` / `english` / `Adjectives`
-- **Updated:** 2026-12-12 | **Engine:** `gemini-4-hydrogen:medium` | **Segments:** 1
+- **Updated:** 2026-12-19 | **Engine:** `gemini-4-hydrogen:medium` | **Segments:** 1
 - **Source:** `chats/english/Adjectives.md` ([raw](https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/chats/english/Adjectives.md))
 - **Concepts:** degrees of comparison & illogical comparisons, latinate comparatives & absolute adjectives, adjective vs. adverb (copular verbs & -ly adjectives), quantifiers & determiners (few/little, fewer/less, each/every), osascomp order & syntactic placement, compound & nominalized adjectives, participial adjectives (-ing vs. -ed), confused adjective pairs (elder/older, farther/further, later/latter)
 
