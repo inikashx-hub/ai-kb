@@ -1181,6 +1181,8 @@ export async function runManagedToolLoop({
   onObservationMasked = null,
   escalationAdapter = null,
   onModelEscalated = null,
+  codingTurnRouter = null,
+  onCodingTurnRouted = null,
 }: any = {}) {
   const tracker = cooldownTracker || createCooldownTracker();
   const keyList = Array.isArray(keys) ? keys.filter(Boolean) : [];
@@ -2502,6 +2504,55 @@ export async function runManagedToolLoop({
           }
         }
 
+        // P3(1): Deterministic turn-by-turn coding model router (fast <-> frontier)
+        let turnRoutedOverride: {
+          tier?: string;
+          provider?: string;
+          model?: string;
+          reason?: string;
+          signals?: string[];
+          escalated?: boolean;
+          deescalated?: boolean;
+        } | null = null;
+        if (
+          !escalationState.activeTarget &&
+          codingTurnRouter &&
+          typeof codingTurnRouter.routeTurn === 'function'
+        ) {
+          const decision = codingTurnRouter.routeTurn({
+            round: r + 1,
+            activeContents: activeContentsArr,
+          });
+          if (decision && decision.model) {
+            const prevModel = activeStep.model;
+            turnRoutedOverride = decision;
+            effectiveLevel = resolveThinkingLevelForModel(requestedLevel, decision.model);
+            if (decision.model !== prevModel || decision.escalated || decision.deescalated) {
+              const routedMeta = {
+                ...buildStepMeta(activeStep, roundDyn?.decision, roundDyn?.plan),
+                model: decision.model,
+                provider: decision.provider || 'gemini',
+                turnRoutingTier: decision.tier,
+                turnRoutingReason: decision.reason,
+              };
+              stepMeta = routedMeta;
+              lastMeta = routedMeta;
+              onMeta?.(routedMeta);
+              await onCodingTurnRouted?.({
+                round: r + 1,
+                fromModel: prevModel,
+                toModel: decision.model,
+                tier: decision.tier,
+                provider: decision.provider || 'gemini',
+                reason: decision.reason,
+                signals: decision.signals || [],
+                escalated: Boolean(decision.escalated),
+                deescalated: Boolean(decision.deescalated),
+              });
+            }
+          }
+        }
+
         const effectiveRoundStep = escalationState.activeTarget
           ? {
               ...activeStep,
@@ -2511,7 +2562,16 @@ export async function runManagedToolLoop({
               isEscalation: true,
               isFallbackModel: false,
             }
-          : activeStep;
+          : turnRoutedOverride
+            ? {
+                ...activeStep,
+                provider: turnRoutedOverride.provider || 'gemini',
+                model: turnRoutedOverride.model,
+                isFallbackModel: turnRoutedOverride.tier === 'fast',
+                turnRoutingTier: turnRoutedOverride.tier,
+                turnRoutingReason: turnRoutedOverride.reason,
+              }
+            : activeStep;
         void roundEscalationAttempt;
 
         activeCallStartMs = Date.now();

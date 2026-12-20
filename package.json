@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "aikb": "./bin/aikb-cli.mjs"
+  },
   "scripts": {
     "dev": "tsc -p tsconfig.research.json && tsc -p tsconfig.server.json && tsc -p tsconfig.web.json && PORT=3000 node server.js",
     "start": "node server.js",

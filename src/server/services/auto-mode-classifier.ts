@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { resolveCodeInspectDispatch } from '../../research/workspace/coding-session.js';
 
 export const AUTO_MODE_CLASSIFIER_MODEL = 'gemini-3.5-flash-lite';
 
@@ -151,6 +152,11 @@ export function isMutatingToolForAutoMode(
   const level = String(accessLevel || '').trim().toLowerCase();
 
   if (!clean) return false;
+  if (clean === 'code_inspect') {
+    const resolved = resolveCodeInspectDispatch(safeArgs);
+    if (!resolved.ok) return false;
+    return isMutatingToolForAutoMode(resolved.targetToolName, resolved.targetArgs, accessLevel);
+  }
   if (clean === 'code_lsp_rename') {
     return safeArgs.dryRun === false;
   }
@@ -368,11 +374,15 @@ function isTrivialRoutineExec(cmdLine: string): boolean {
  * Evaluates every mutating code_*, code_exec, and write-level MCP call.
  */
 export function evaluateDeterministicAutoModePolicy(input: AutoModeEvalInput): AutoModePolicyVerdict {
-  const cleanTool = String(input.toolName || '').trim();
+  const inputTool = String(input.toolName || '').trim();
+  const rawArgs = input.args && typeof input.args === 'object' && !Array.isArray(input.args) ? input.args : {};
+  const { sanitized: initialCleanArgs, strippedKeys } = stripClientBypassFlags(rawArgs);
+  const unwrappedInspect =
+    inputTool === 'code_inspect' ? resolveCodeInspectDispatch(initialCleanArgs) : null;
+  const cleanTool = unwrappedInspect && unwrappedInspect.ok ? unwrappedInspect.targetToolName : inputTool;
+  const cleanArgs = unwrappedInspect && unwrappedInspect.ok ? unwrappedInspect.targetArgs : initialCleanArgs;
   const rawTool = String(input.rawToolName || cleanTool.split('__').pop() || cleanTool).trim();
   const description = String(input.description || '').trim();
-  const rawArgs = input.args && typeof input.args === 'object' && !Array.isArray(input.args) ? input.args : {};
-  const { sanitized: cleanArgs, strippedKeys } = stripClientBypassFlags(rawArgs);
 
   const isTainted = Boolean(
     input.tainted ||

@@ -2,20 +2,62 @@
  * Pure runtime-agnostic Git Worktree Coding Session declarations & helpers.
  * Zero Node/DOM globals.
  */
+/**
+ * Core 10 coding tool primitives exposed to the model by default (P1(1)).
+ * Follows the Claude Code / Codex pattern: minimal top-level schema surface
+ * while folding LSP, localization, planning, verification, diagnostics, DRA,
+ * ultracode, background tasks, subagents, rollback, and PR behind `code_inspect`.
+ */
+export declare const CORE_CODING_TOOL_NAMES: ReadonlySet<string>;
+/**
+ * Extended / specialized coding tools folded behind `code_inspect` on the default
+ * surface. Still recognized by `isCodingTool()` and dispatched directly for
+ * backward compatibility, internal subagents, PTC bindings, and explicit full-surface mode.
+ */
+export declare const EXTENDED_CODING_TOOL_NAMES: ReadonlySet<string>;
 export declare const CODING_TOOL_NAMES: Set<string>;
 export declare const CODING_READ_TOOL_NAMES: Set<string>;
 export declare const CODING_WRITE_TOOL_NAMES: Set<string>;
+export declare const CODE_INSPECT_ACTION_TO_TOOL: Readonly<Record<string, string>>;
+export declare const CODE_INSPECT_ACTIONS: readonly string[];
+export declare const CODE_INSPECT_READ_ACTIONS: ReadonlySet<string>;
+export declare const CODE_INSPECT_HITL_ACTIONS: ReadonlySet<string>;
+export type CodingToolSurface = 'core' | 'full';
 export interface CodingToolDeclaration {
     name: string;
     description: string;
     parameters: {
         type: string;
-        properties: Record<string, any>;
+        properties: Record<string, unknown>;
         required: string[];
     };
 }
 export declare function isCodingTool(name?: string): boolean;
+export declare function isCoreCodingTool(name?: string): boolean;
 export declare function isCodingReadTool(name?: string): boolean;
+export interface CodeInspectDispatchResolution {
+    ok: true;
+    action: string;
+    targetToolName: string;
+    targetArgs: Record<string, unknown>;
+    isReadOnly: boolean;
+    requiresHitl: boolean;
+}
+export interface CodeInspectDispatchError {
+    ok: false;
+    status: number;
+    error: string;
+}
+/**
+ * Resolve a `code_inspect` meta-tool call to its underlying canonical `code_*`
+ * tool name and merged arguments. Supports both nested `params: { ... }` and
+ * flat arguments alongside `action` and `sessionId`.
+ */
+export declare function resolveCodeInspectDispatch(rawArgs?: Record<string, unknown> | null | undefined): CodeInspectDispatchResolution | CodeInspectDispatchError;
+/**
+ * Resolve whether a tool call (including `code_inspect`) requires HITL write confirmation.
+ */
+export declare function isCodingHitlWriteCall(toolName?: string, args?: Record<string, unknown> | null | undefined): boolean;
 /**
  * Pure optimistic concurrency guard for monotonic worktreeEpoch values.
  * When expectedEpoch is omitted/null/undefined, the guard is a no-op pass.
@@ -109,7 +151,16 @@ export declare function applyHunksToText(originalText?: string, hunks?: ParsedPa
     ok: false;
     error: string;
 };
-export declare function getCodingToolDeclarations(): CodingToolDeclaration[];
+export declare function getFullCodingToolDeclarations(): CodingToolDeclaration[];
+/**
+ * Returns coding tool declarations for the LLM.
+ * Defaults to the lean 10-tool core surface (`core`) to maximize tool-selection
+ * accuracy and cut per-turn schema tokens; pass `{ surface: 'full' }` only when
+ * explicit legacy individual schemas are required.
+ */
+export declare function getCodingToolDeclarations(opts?: {
+    surface?: CodingToolSurface;
+}): CodingToolDeclaration[];
 export declare function splitCodingShellCommand(rawCommandLine?: string): {
     command: string;
     args: string[];
@@ -125,7 +176,7 @@ export interface UnifiedDiffFileBlock {
 }
 export declare function parseUnifiedDiffFiles(patchText?: string): UnifiedDiffFileBlock[];
 export declare function isCodeOnlySlashCommand(cmd?: string): boolean;
-export declare function isToolAllowedInPlanMode(name?: string, mcpAccessLevel?: string): boolean;
+export declare function isToolAllowedInPlanMode(name?: string, mcpAccessLevel?: string, args?: Record<string, unknown> | null): boolean;
 export declare function filterToolsForPlanMode<T extends {
     name?: string;
 }>(declarations?: T[], mcpLookup?: Map<string, any> | Record<string, any> | null): T[];

@@ -100,6 +100,7 @@ export declare function buildSandboxedSpawnSpec(opts: {
     egressProxyUrl?: string;
     egressCaCertPath?: string;
     allowlistedDomains?: string[];
+    dockerImage?: string;
 }): {
     spawnCommand: string;
     spawnArgs: string[];

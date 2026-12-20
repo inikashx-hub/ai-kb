@@ -131,6 +131,9 @@ import { createCodingLspManager } from './lib/coding-lsp-intel.mjs';
 import { createCodingLocalizationManager } from './lib/coding-localization.mjs';
 import { createCodingVerifyManager } from './lib/coding-verify.mjs';
 import { createCodingUltracodeManager } from './lib/coding-ultracode.mjs';
+import { createCodingTeamBoardManager } from './lib/coding-team-board.mjs';
+import { createCodingTeleportAndConnectorsManager } from './lib/coding-teleport-connectors.mjs';
+import { createCodingStratumMemoryManager } from './lib/coding-stratum-memory.mjs';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
 import { buildCodeGraph } from './code/repo-graph.mjs';
 import {
@@ -152,6 +155,41 @@ import {
 } from './code/agent-core.mjs';
 
 const VALID_SESSION_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
+const DEFAULT_LIST_FILES_WALK_CAP = 10_000;
+const DEFAULT_LIST_FILES_MAX_RESULTS = 500;
+const MAX_LIST_FILES_RESULTS = 2_000;
+const DEFAULT_NON_GIT_COPY_MAX_FILES = 2_000;
+const DEFAULT_MAX_WRITE_BYTES = 4 * 1024 * 1024;
+const DEFAULT_MAX_PATCH_BYTES = 2 * 1024 * 1024;
+const DEFAULT_SANDBOX_DOCKER_IMAGE = 'node:20-alpine';
+const SHELL_BINARY_RE = /^(?:sh|bash|zsh)$/;
+const COMPOUND_SHELL_SYNTAX_RE = /(?:[|&;<>`$()]|\|\||&&|\n)/;
+const resolveSandboxDockerImage = () => {
+  const raw = String(process.env.AIKB_SANDBOX_DOCKER_IMAGE || DEFAULT_SANDBOX_DOCKER_IMAGE).trim();
+  return /^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,127}$/.test(raw) ? raw : DEFAULT_SANDBOX_DOCKER_IMAGE;
+};
+const truncatePatchWithNotice = (rawPatch = '', maxBytes = DEFAULT_MAX_PATCH_BYTES) => {
+  const text = String(rawPatch || '');
+  const originalPatchBytes = Buffer.byteLength(text, 'utf8');
+  if (originalPatchBytes <= maxBytes) {
+    return {
+      patch: text,
+      patchTruncated: false,
+      originalPatchBytes,
+      maxPatchBytes: maxBytes,
+    };
+  }
+  const notice = `\n... [PATCH TRUNCATED: showing first ${maxBytes} of ${originalPatchBytes} bytes]`;
+  const sliceBudget = Math.max(0, maxBytes - Buffer.byteLength(notice, 'utf8'));
+  const sliced = Buffer.from(text, 'utf8').subarray(0, sliceBudget).toString('utf8');
+  return {
+    patch: `${sliced}${notice}`,
+    patchTruncated: true,
+    originalPatchBytes,
+    maxPatchBytes: maxBytes,
+  };
+};
+// Fallback allowlist enforced ONLY when no OS/container sandbox (bwrap, docker, sandbox-exec, or MicroVM) is active.
 const ALLOWED_CODING_COMMANDS = new Set([
   'git',
   'node',
@@ -262,7 +300,9 @@ export function createCodingSessionManager({
       try {
         const s = bgGetJobStoreFn();
         if (s) return s;
-      } catch {}
+      } catch (err) {
+        console.warn('[server-coding] bgGetJobStore lookup failed:', String(err?.message || err));
+      }
     }
     return bgJobStoreRef || null;
   };
@@ -284,7 +324,9 @@ export function createCodingSessionManager({
       try {
         const b = await ensureCredentialBroker();
         if (b && typeof b.rpc === 'function') return b;
-      } catch {}
+      } catch (err) {
+        console.warn('[server-coding] ensureCredentialBroker failed:', String(err?.message || err));
+      }
     }
     return null;
   };
@@ -297,7 +339,11 @@ export function createCodingSessionManager({
     const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), { encoding: 'utf8', mode });
     fs.renameSync(tmpPath, filePath);
-    try { fs.chmodSync(filePath, mode); } catch {}
+    try {
+      fs.chmodSync(filePath, mode);
+    } catch (err) {
+      console.warn(`[server-coding] chmod failed for ${filePath}:`, String(err?.message || err));
+    }
   };
 
   const localKeysFilePath = path.resolve(resolvedDataDir, '.local-keys.json');
@@ -324,7 +370,9 @@ export function createCodingSessionManager({
     store[keyName] = freshHex;
     try {
       writeJsonAtomicSync(localKeysFilePath, store, 0o600);
-    } catch {}
+    } catch (err) {
+      console.warn(`[server-coding] Failed to persist local key "${keyName}":`, String(err?.message || err));
+    }
     return Buffer.from(freshHex, 'hex');
   };
 
@@ -505,7 +553,9 @@ export function createCodingSessionManager({
         permissionPolicies: Object.fromEntries(permissionPolicies.entries()),
       };
       writeJsonAtomicSync(codingStateFilePath, payload, 0o600);
-    } catch {}
+    } catch (err) {
+      console.warn('[server-coding] persistCodingState failed:', String(err?.message || err));
+    }
   };
 
   try {
@@ -565,7 +615,11 @@ export function createCodingSessionManager({
         }
       }
     }
-  } catch {}
+  } catch (err) {
+    if (err?.code !== 'ENOENT') {
+      console.warn('[server-coding] Failed to load persisted coding state:', String(err?.message || err));
+    }
+  }
 
   const emitSessionEvent = (sessionId, evt) => {
     const subs = subscribers.get(sessionId);
@@ -573,7 +627,9 @@ export function createCodingSessionManager({
     for (const fn of subs) {
       try {
         fn(evt);
-      } catch {}
+      } catch (err) {
+        console.warn(`[server-coding] session event listener failed for ${sessionId}:`, String(err?.message || err));
+      }
     }
   };
 
@@ -658,7 +714,9 @@ export function createCodingSessionManager({
         const abs = path.join(session.worktreeDir, rel);
         const content = fs.readFileSync(abs, 'utf8');
         session.history.commitVersion(rel, content, { source: sourceLabel });
-      } catch {}
+      } catch (err) {
+        console.warn(`[server-coding] snapshot commitVersion failed for ${rel}:`, String(err?.message || err));
+      }
     }
     return files;
   };
@@ -686,6 +744,7 @@ export function createCodingSessionManager({
     title = 'Coding Session',
     branchName = '',
     baseRef = 'HEAD',
+    repoDir = '',
   } = {}) => {
     const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
     const sessionId = `cs_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -700,15 +759,16 @@ export function createCodingSessionManager({
     fs.mkdirSync(wsWorktreesDir, { recursive: true });
     const worktreeDir = path.join(wsWorktreesDir, sessionId);
 
+    const explicitRepoDir = repoDir ? path.resolve(String(repoDir)) : '';
     const repoCandidate = defaultBaseDir
       ? path.resolve(defaultBaseDir, cleanWs)
       : process.cwd();
-    const hasGitRepo =
-      fs.existsSync(path.join(repoCandidate, '.git')) ||
-      fs.existsSync(path.join(process.cwd(), '.git'));
-    const gitOriginDir = fs.existsSync(path.join(repoCandidate, '.git'))
-      ? repoCandidate
-      : (fs.existsSync(path.join(process.cwd(), '.git')) ? process.cwd() : '');
+    const gitOriginDir =
+      (explicitRepoDir && fs.existsSync(path.join(explicitRepoDir, '.git')) && explicitRepoDir) ||
+      (fs.existsSync(path.join(repoCandidate, '.git')) && repoCandidate) ||
+      (defaultBaseDir && fs.existsSync(path.join(path.resolve(defaultBaseDir), '.git')) && path.resolve(defaultBaseDir)) ||
+      (fs.existsSync(path.join(process.cwd(), '.git')) ? process.cwd() : '');
+    const hasGitRepo = Boolean(gitOriginDir);
 
     let isGitWorktree = false;
     if (hasGitRepo && gitOriginDir) {
@@ -727,15 +787,19 @@ export function createCodingSessionManager({
             ? listing.files
             : (Array.isArray(listing?.entries) ? listing.entries : []);
           let copied = 0;
+          let copyTruncated = false;
           for (const item of items) {
-            if (copied >= 150) break;
+            if (copied >= DEFAULT_NON_GIT_COPY_MAX_FILES) {
+              copyTruncated = true;
+              break;
+            }
             const rawRel = typeof item === 'string' ? item : String(item?.path || item?.name || '');
             const relPath = rawRel.replace(/^\/+/, '');
             if (!relPath) continue;
             if (typeof item === 'object' && item?.type && item.type !== 'file') continue;
             const segs = relPath.split('/');
             if (segs.some(seg => seg.startsWith('.') || seg === 'node_modules')) continue;
-            const rf = await sandboxRuntime.readFile(cleanWs, relPath, 200_000);
+            const rf = await sandboxRuntime.readFile(cleanWs, relPath, DEFAULT_MAX_WRITE_BYTES);
             if (rf?.ok && typeof rf.content === 'string') {
               const target = resolveInsideDir(worktreeDir, relPath);
               fs.mkdirSync(path.dirname(target.absPath), { recursive: true });
@@ -743,7 +807,12 @@ export function createCodingSessionManager({
               copied += 1;
             }
           }
-        } catch {}
+          if (copyTruncated) {
+            console.warn(`[server-coding] Non-git startSession copy reached ${DEFAULT_NON_GIT_COPY_MAX_FILES} files limit for workspace ${cleanWs}.`);
+          }
+        } catch (err) {
+          console.warn('[server-coding] Non-git startSession fallback copy failed:', String(err?.message || err));
+        }
       }
       runGitSync(worktreeDir, ['init', '-b', safeBranch]);
       runGitSync(worktreeDir, ['config', 'user.email', 'agent@ai-kb.local']);
@@ -857,7 +926,9 @@ export function createCodingSessionManager({
           promptBlock: discovered.combinedPrompt || '',
         };
       }
-    } catch {}
+    } catch (err) {
+      console.warn('[server-coding] startSession repo rules discovery failed:', String(err?.message || err));
+    }
 
     const pub = serializePublicSession(session);
     emitSessionEvent(sessionId, { type: 'coding_ready', session: pub, stratumContext: stratumContext ? { l1Count: stratumContext.l1Count, staleL1Count: stratumContext.staleL1Count, l0CoChangeEdges: stratumContext.l0Stats.coChangeEdges } : null });
@@ -874,7 +945,7 @@ export function createCodingSessionManager({
     sessionId = '',
     dirPath = '',
     pattern = '**/*',
-    maxResults = 150,
+    maxResults = DEFAULT_LIST_FILES_MAX_RESULTS,
   } = {}) => {
     const chk = requireSession(workspaceId, sessionId);
     if (!chk.ok) return chk;
@@ -887,32 +958,43 @@ export function createCodingSessionManager({
         return { ok: false, status: 404, error: `Directory "${dirPath}" not found.` };
       }
       const rawFiles = walkTrackableFiles(target.absPath, s.worktreeDir, [], 0, {
-        maxFiles: 800,
-        maxDepth: 10,
+        maxFiles: DEFAULT_LIST_FILES_WALK_CAP,
+        maxDepth: 16,
+        maxFileSizeBytes: DEFAULT_MAX_WRITE_BYTES,
         includeAllText: true,
       });
       const statusMap = parseGitStatusMap(s.worktreeDir);
-      const cap = Math.max(1, Math.min(400, Number(maxResults) || 150));
+      const cap = Math.max(1, Math.min(MAX_LIST_FILES_RESULTS, Number(maxResults) || DEFAULT_LIST_FILES_MAX_RESULTS));
       const matched = [];
+      let resultsTruncated = false;
       for (const rel of rawFiles) {
         if (pattern && pattern !== '**/*' && !matchCodingGlob(rel, pattern)) continue;
+        if (matched.length >= cap) {
+          resultsTruncated = true;
+          break;
+        }
         let size = 0;
         try {
           size = fs.statSync(path.join(s.worktreeDir, rel)).size;
-        } catch {}
+        } catch (err) {
+          console.warn(`[server-coding] listFiles stat failed for ${rel}:`, String(err?.message || err));
+        }
         matched.push({
           path: rel,
           size,
           gitStatus: statusMap.get(rel) || '',
         });
-        if (matched.length >= cap) break;
       }
+      const walkTruncated = rawFiles.length >= DEFAULT_LIST_FILES_WALK_CAP;
       return {
         ok: true,
         sessionId: s.sessionId,
         worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
         pattern: String(pattern || '**/*'),
+        totalWalked: rawFiles.length,
         totalMatched: matched.length,
+        truncated: walkTruncated || resultsTruncated,
+        maxWalkFiles: DEFAULT_LIST_FILES_WALK_CAP,
         files: matched,
       };
     } catch (err) {
@@ -985,6 +1067,7 @@ export function createCodingSessionManager({
     sessionId = '',
     path: relPath = '',
     content = '',
+    captureSnapshot = false,
     expectedEpoch = undefined,
     agentName = '',
     leaseOwner = '',
@@ -1027,17 +1110,31 @@ export function createCodingSessionManager({
         };
       }
       const text = String(content ?? '');
-      if (text.length > 512 * 1024) {
-        return { ok: false, status: 400, error: 'File content exceeds 512 KB worktree limit.' };
+      const textBytes = Buffer.byteLength(text, 'utf8');
+      if (textBytes > DEFAULT_MAX_WRITE_BYTES) {
+        return {
+          ok: false,
+          status: 400,
+          maxWriteBytes: DEFAULT_MAX_WRITE_BYTES,
+          error: `File content (${textBytes} bytes) exceeds ${Math.round(DEFAULT_MAX_WRITE_BYTES / (1024 * 1024))} MB worktree limit.`,
+        };
       }
-      const dbx = recordDeltaBoxCheckpoint(s, {
-        operation: 'code_write_file',
-        targetPath: cleanRel,
-        label: `pre:code_write_file`,
-      });
+      const dbx = captureSnapshot
+        ? recordDeltaBoxCheckpoint(s, {
+            operation: 'code_write_file',
+            targetPath: cleanRel,
+            label: `pre:code_write_file`,
+          })
+        : { ok: false, checkpoint: null, captureMs: 0 };
       const existed = fs.existsSync(absPath);
       if (!existed) {
         s.history.commitVersion(cleanRel, '', { source: 'base_missing' });
+      } else if (s.history.listVersions(cleanRel).length === 0) {
+        try {
+          s.history.commitVersion(cleanRel, fs.readFileSync(absPath, 'utf8'), { source: 'pre_write' });
+        } catch (err) {
+          console.warn(`[server-coding] writeFile pre-write backup read failed for ${cleanRel}:`, String(err?.message || err));
+        }
       }
       fs.mkdirSync(path.dirname(absPath), { recursive: true });
       fs.writeFileSync(absPath, text, 'utf8');
@@ -1061,10 +1158,17 @@ export function createCodingSessionManager({
         sessionId: s.sessionId,
         path: cleanRel,
         created: !existed,
-        bytes: Buffer.byteLength(text, 'utf8'),
+        bytes: textBytes,
         lines,
         revision: rev,
         worktreeEpoch,
+        transaction: {
+          snapshotted: Boolean(captureSnapshot && dbx.ok),
+          backend: captureSnapshot && dbx.ok ? (dbx.snapshot?.mode || 'git_temp_index') : 'in_memory_file_backup',
+          treeOid: captureSnapshot && dbx.ok ? (dbx.checkpoint?.treeOid || '') : '',
+          rolledBack: false,
+          snapshotMs: captureSnapshot && dbx.ok ? (dbx.captureMs || 0) : 0,
+        },
         ...(dbx.ok && dbx.checkpoint ? { checkpointId: dbx.checkpoint.id, checkpointMs: dbx.captureMs } : {}),
       };
     } catch (err) {
@@ -1083,6 +1187,7 @@ export function createCodingSessionManager({
     allowWhitespaceFallback = true,
     syntaxGate = true,
     enforceMinimalEdit = false,
+    captureSnapshot = false,
     expectedEpoch = undefined,
     agentName = '',
     leaseOwner = '',
@@ -1196,7 +1301,9 @@ export function createCodingSessionManager({
         };
       }
 
-      const preSnap = captureWorktreeSnapshot(s.worktreeDir);
+      const preSnap = captureSnapshot
+        ? captureWorktreeSnapshot(s.worktreeDir)
+        : { ok: false, mode: 'in_memory_file_backup', treeOid: '', durationMs: 0 };
       const dbx = preSnap.ok
         ? recordDeltaBoxCheckpoint(s, {
             operation: 'code_edit_file',
@@ -1207,42 +1314,19 @@ export function createCodingSessionManager({
         : { ok: false, checkpoint: null, captureMs: 0 };
       let rolledBack = false;
       try {
+        // Diagnostics already ran pre-write on this exact nextContent string; no duplicate post-write pass.
         fs.writeFileSync(absPath, nextContent, 'utf8');
-        if (syntaxGate !== false) {
-          const postDiag = runStaticDiagnostics(nextContent, cleanRel);
-          if (postDiag && !postDiag.ok) {
-            if (preSnap.ok) {
-              restoreWorktreeSnapshot(s.worktreeDir, preSnap);
-              rolledBack = true;
-            } else {
-              fs.writeFileSync(absPath, current, 'utf8');
-              rolledBack = true;
-            }
-            return {
-              ok: false,
-              status: 400,
-              gated: true,
-              rolledBack,
-              matchMode,
-              diagnostics: postDiag,
-              transaction: {
-                snapshotted: preSnap.ok,
-                backend: preSnap.mode,
-                treeOid: preSnap.treeOid,
-                rolledBack,
-                reason: 'post_edit_syntax_regression',
-                snapshotMs: preSnap.durationMs,
-              },
-              error: `Admission gate rolled back edit to "${cleanRel}": ${postDiag.summary}`,
-            };
-          }
-        }
       } catch (writeErr) {
         if (preSnap.ok) {
           restoreWorktreeSnapshot(s.worktreeDir, preSnap);
           rolledBack = true;
         } else {
-          try { fs.writeFileSync(absPath, current, 'utf8'); rolledBack = true; } catch {}
+          try {
+            fs.writeFileSync(absPath, current, 'utf8');
+            rolledBack = true;
+          } catch (rbErr) {
+            console.warn(`[server-coding] editFile rollback write failed for ${absPath}:`, String(rbErr?.message || rbErr));
+          }
         }
         return {
           ok: false,
@@ -1266,12 +1350,8 @@ export function createCodingSessionManager({
       const worktreeEpoch = bumpWorktreeEpoch(s, 'code_edit_file');
       persistCodingState();
 
-      const diffRes = runGitSync(s.worktreeDir, ['diff', '--', cleanRel]);
-      let diffText = String(diffRes.stdout || '').trim();
-      if (!diffText && current !== nextContent) {
-        const computed = computeLineDiff(current, nextContent, cleanRel);
-        diffText = computed.diff || '';
-      }
+      // Compute single-file diff in memory instead of spawning a git subprocess on every routine edit.
+      const diffText = current !== nextContent ? (computeLineDiff(current, nextContent, cleanRel).diff || '') : '';
       emitSessionEvent(s.sessionId, {
         type: 'file_changed',
         sessionId: s.sessionId,
@@ -1315,6 +1395,7 @@ export function createCodingSessionManager({
     dryRun = false,
     syntaxGate = true,
     enforceMinimalEdit = false,
+    captureSnapshot = false,
     expectedEpoch = undefined,
     agentName = '',
     leaseOwner = '',
@@ -1377,8 +1458,10 @@ export function createCodingSessionManager({
 
       if (op.op === 'add') {
         const nextContent = String(op.content ?? '');
+        let diagChecked = false;
         if (syntaxGate !== false) {
           const diag = runStaticDiagnostics(nextContent, target.relPath);
+          diagChecked = true;
           if (!diag.ok) {
             return {
               ok: false,
@@ -1389,12 +1472,23 @@ export function createCodingSessionManager({
             };
           }
         }
+        const existed = fs.existsSync(target.absPath);
+        let prevContent = null;
+        if (existed) {
+          try {
+            prevContent = fs.readFileSync(target.absPath, 'utf8');
+          } catch (err) {
+            console.warn(`[server-coding] applyPatch backup read failed for ${target.relPath}:`, String(err?.message || err));
+          }
+        }
         stagedWrites.push({
           op: 'add',
           relPath: target.relPath,
           absPath: target.absPath,
           nextContent,
-          existed: fs.existsSync(target.absPath),
+          existed,
+          prevContent,
+          diagChecked,
         });
       } else if (op.op === 'delete') {
         if (skipDeletes) {
@@ -1404,10 +1498,17 @@ export function createCodingSessionManager({
         if (!fs.existsSync(target.absPath)) {
           return { ok: false, status: 404, error: `Cannot delete missing file "${target.relPath}".` };
         }
+        let prevContent = null;
+        try {
+          prevContent = fs.readFileSync(target.absPath, 'utf8');
+        } catch (err) {
+          console.warn(`[server-coding] pre-delete snapshot read failed for ${target.relPath}:`, String(err?.message || err));
+        }
         stagedWrites.push({
           op: 'delete',
           relPath: target.relPath,
           absPath: target.absPath,
+          prevContent,
         });
       } else {
         if (!fs.existsSync(target.absPath)) {
@@ -1429,9 +1530,11 @@ export function createCodingSessionManager({
             return { ok: false, status: 400, error: String(err?.message || 'Invalid moveTo path') };
           }
         }
+        let diagChecked = false;
         if (syntaxGate !== false) {
           const diagPath = op.moveTo ? (moveTarget?.relPath || target.relPath) : target.relPath;
           const diag = runStaticDiagnostics(applied.text, diagPath);
+          diagChecked = true;
           if (!diag.ok) {
             return {
               ok: false,
@@ -1467,8 +1570,10 @@ export function createCodingSessionManager({
           op: 'update',
           relPath: target.relPath,
           absPath: target.absPath,
+          prevContent: curText,
           nextContent: applied.text,
           moveTarget,
+          diagChecked,
         });
       }
     }
@@ -1485,8 +1590,11 @@ export function createCodingSessionManager({
       };
     }
 
-    // Phase 2: Atomic temp-index pre-patch snapshot + commit staged writes + rollback on fault/regression
-    const preSnap = captureWorktreeSnapshot(s.worktreeDir);
+    // Phase 2: Lazy snapshot by default (in-memory per-file backups); full temp-index snapshot when requested or large (>10 files)
+    const needsFullSnapshot = Boolean(captureSnapshot) || stagedWrites.length > 10;
+    const preSnap = needsFullSnapshot
+      ? captureWorktreeSnapshot(s.worktreeDir)
+      : { ok: false, mode: 'in_memory_file_backup', treeOid: '', durationMs: 0 };
     const dbx = preSnap.ok
       ? recordDeltaBoxCheckpoint(s, {
           operation: 'code_apply_patch',
@@ -1496,38 +1604,83 @@ export function createCodingSessionManager({
         })
       : { ok: false, checkpoint: null, captureMs: 0 };
     const changedFiles = [];
-    const touchedPaths = [];
+    const uncheckedPaths = [];
+    const appliedBackups = [];
+    const rollbackInMemory = () => {
+      const startMs = Date.now();
+      let restored = true;
+      for (let i = appliedBackups.length - 1; i >= 0; i--) {
+        const b = appliedBackups[i];
+        try {
+          if (b.removeDest && fs.existsSync(b.removeDest)) {
+            fs.unlinkSync(b.removeDest);
+          }
+          if (b.restorePath && b.prevContent !== null) {
+            fs.mkdirSync(path.dirname(b.restorePath), { recursive: true });
+            fs.writeFileSync(b.restorePath, b.prevContent, 'utf8');
+          }
+        } catch (rbErr) {
+          restored = false;
+          console.warn(`[server-coding] applyPatch in-memory rollback failed for ${b.restorePath || b.removeDest}:`, String(rbErr?.message || rbErr));
+        }
+      }
+      return { restored, durationMs: Date.now() - startMs };
+    };
     try {
       for (const st of stagedWrites) {
         if (st.op === 'delete') {
-          try {
-            const prev = fs.readFileSync(st.absPath, 'utf8');
-            s.history.commitVersion(st.relPath, prev, { source: 'pre_delete' });
-          } catch {}
+          if (st.prevContent !== null) {
+            s.history.commitVersion(st.relPath, st.prevContent, { source: 'pre_delete' });
+          }
           fs.unlinkSync(st.absPath);
+          appliedBackups.push({ restorePath: st.absPath, prevContent: st.prevContent, removeDest: null });
           changedFiles.push({ path: st.relPath, op: 'delete' });
         } else if (st.op === 'add') {
           if (!st.existed) s.history.commitVersion(st.relPath, '', { source: 'base_missing' });
           fs.mkdirSync(path.dirname(st.absPath), { recursive: true });
           fs.writeFileSync(st.absPath, st.nextContent, 'utf8');
+          appliedBackups.push({
+            restorePath: st.existed ? st.absPath : null,
+            prevContent: st.existed ? st.prevContent : null,
+            removeDest: st.existed ? null : st.absPath,
+          });
           s.history.commitVersion(st.relPath, st.nextContent, { source: 'code_apply_patch' });
           changedFiles.push({ path: st.relPath, op: st.existed ? 'overwrite' : 'add' });
-          touchedPaths.push(st.relPath);
+          if (!st.diagChecked) uncheckedPaths.push(st.relPath);
         } else if (st.op === 'update') {
           const destAbs = st.moveTarget ? st.moveTarget.absPath : st.absPath;
           const destRel = st.moveTarget ? st.moveTarget.relPath : st.relPath;
+          const moved = Boolean(st.moveTarget && destAbs !== st.absPath);
+          let prevDestContent = null;
+          const destExisted = moved && fs.existsSync(destAbs);
+          if (destExisted) {
+            try {
+              prevDestContent = fs.readFileSync(destAbs, 'utf8');
+            } catch (err) {
+              console.warn(`[server-coding] applyPatch move dest backup read failed for ${destRel}:`, String(err?.message || err));
+            }
+          }
           fs.mkdirSync(path.dirname(destAbs), { recursive: true });
           fs.writeFileSync(destAbs, st.nextContent, 'utf8');
-          if (st.moveTarget && destAbs !== st.absPath && fs.existsSync(st.absPath)) {
+          if (moved && fs.existsSync(st.absPath)) {
             fs.unlinkSync(st.absPath);
+          }
+          appliedBackups.push({
+            restorePath: st.absPath,
+            prevContent: st.prevContent,
+            removeDest: moved && !destExisted ? destAbs : null,
+          });
+          if (destExisted && prevDestContent !== null) {
+            appliedBackups.push({ restorePath: destAbs, prevContent: prevDestContent, removeDest: null });
           }
           s.history.commitVersion(destRel, st.nextContent, { source: 'code_apply_patch' });
           changedFiles.push({ path: destRel, op: st.moveTarget ? 'rename' : 'update' });
-          touchedPaths.push(destRel);
+          if (!st.diagChecked) uncheckedPaths.push(destRel);
         }
       }
-      if (syntaxGate !== false && preSnap.ok && touchedPaths.length > 0) {
-        const deltaCheck = checkChangedFilesDiagnosticsDelta(s.worktreeDir, preSnap, touchedPaths);
+      // Only re-run delta diagnostics for files not already gated on the exact same text in Phase 1.
+      if (syntaxGate !== false && preSnap.ok && uncheckedPaths.length > 0) {
+        const deltaCheck = checkChangedFilesDiagnosticsDelta(s.worktreeDir, preSnap, uncheckedPaths);
         if (deltaCheck.regressed) {
           const rb = restoreWorktreeSnapshot(s.worktreeDir, preSnap);
           return {
@@ -1550,7 +1703,7 @@ export function createCodingSessionManager({
         }
       }
     } catch (patchErr) {
-      const rb = preSnap.ok ? restoreWorktreeSnapshot(s.worktreeDir, preSnap) : { restored: false, durationMs: 0 };
+      const rb = preSnap.ok ? restoreWorktreeSnapshot(s.worktreeDir, preSnap) : rollbackInMemory();
       return {
         ok: false,
         status: 500,
@@ -1624,10 +1777,11 @@ export function createCodingSessionManager({
     }
 
     const ctxN = Math.max(0, Math.min(3, Number(contextLines) || 0));
-    const cap = Math.max(1, Math.min(150, Number(maxResults) || 60));
+    const cap = Math.max(1, Math.min(500, Number(maxResults) || 60));
     const files = walkTrackableFiles(s.worktreeDir, s.worktreeDir, [], 0, {
-      maxFiles: 600,
-      maxDepth: 10,
+      maxFiles: DEFAULT_LIST_FILES_WALK_CAP,
+      maxDepth: 16,
+      maxFileSizeBytes: DEFAULT_MAX_WRITE_BYTES,
       includeAllText: true,
     });
 
@@ -1719,17 +1873,32 @@ export function createCodingSessionManager({
     if (!chk.ok) return chk;
     const s = chk.session;
 
+    const rawCommandLine = String(commandLine || '').trim();
     const cleanCmd = path.basename(String(command || '').trim());
-    const cleanArgs = (Array.isArray(args) ? args : []).map(a => String(a ?? '')).slice(0, 40);
-    const effectiveCmdLine = String(commandLine || [cleanCmd, ...cleanArgs].filter(Boolean).join(' ')).trim();
+    const cleanArgs = (Array.isArray(args) ? args : []).map(a => String(a ?? '')).slice(0, 80);
+    const effectiveCmdLine = String(rawCommandLine || [cleanCmd, ...cleanArgs].filter(Boolean).join(' ')).trim();
 
     const policy = getWorkspacePermissionPolicy(workspaceId);
     const sandboxCaps = getDetectedSandboxCaps();
-    const canUseOsShell =
-      Boolean(policy.sandboxEnabled) &&
-      Boolean(policy.allowCompoundShellInSandbox) &&
-      (sandboxCaps.backend === 'bwrap' || sandboxCaps.backend === 'sandbox-exec');
-    const isShellCmd = cleanCmd === 'bash' || cleanCmd === 'sh' || cleanCmd === 'zsh';
+    const microVmActive = Boolean(
+      policy.sandboxEnabled &&
+      policy.preferMicroVm !== false &&
+      microVmWorker?.isAvailable?.() &&
+      typeof microVmWorker.executeVmTool === 'function'
+    );
+    const isKernelOrContainerSandboxed = Boolean(
+      policy.sandboxEnabled &&
+      (sandboxCaps.backend === 'bwrap' || sandboxCaps.backend === 'docker' || sandboxCaps.backend === 'sandbox-exec')
+    );
+    const canUseCompoundShell =
+      Boolean(policy.allowCompoundShellInSandbox !== false) &&
+      (isKernelOrContainerSandboxed || microVmActive);
+    const isShellCmd = SHELL_BINARY_RE.test(cleanCmd);
+    const useCompoundShell = Boolean(
+      canUseCompoundShell &&
+      effectiveCmdLine &&
+      (isShellCmd || !cleanCmd || (rawCommandLine && COMPOUND_SHELL_SYNTAX_RE.test(rawCommandLine)))
+    );
 
     const hardBlock = detectHardBlockedCommand(effectiveCmdLine);
     if (hardBlock.blocked) {
@@ -1744,12 +1913,22 @@ export function createCodingSessionManager({
       };
     }
 
-    if (!cleanCmd || (!ALLOWED_CODING_COMMANDS.has(cleanCmd) && !(isShellCmd && canUseOsShell))) {
+    if (!effectiveCmdLine) {
       return {
         ok: false,
         status: 400,
         sandboxBackend: sandboxCaps.backend,
-        error: `Command "${cleanCmd || '(empty)'}" is not allowlisted for coding sessions. Allowed: ${Array.from(ALLOWED_CODING_COMMANDS).join(', ')}`,
+        error: 'Command is required for coding session execution.',
+      };
+    }
+
+    // Only enforce the static binary allowlist when no kernel/container/MicroVM sandbox is active.
+    if (!isKernelOrContainerSandboxed && !microVmActive && (!cleanCmd || !ALLOWED_CODING_COMMANDS.has(cleanCmd))) {
+      return {
+        ok: false,
+        status: 400,
+        sandboxBackend: sandboxCaps.backend,
+        error: `Command "${cleanCmd || '(empty)'}" requires an OS/container sandbox (bwrap, Docker, sandbox-exec, or SANDBOX_WORKER_URL) because no sandbox backend is active. Fallback allowlist: ${Array.from(ALLOWED_CODING_COMMANDS).join(', ')}`,
       };
     }
 
@@ -1757,7 +1936,7 @@ export function createCodingSessionManager({
       toolName: 'code_exec',
       subject: effectiveCmdLine,
       commandLine: effectiveCmdLine,
-      sandboxed: Boolean(policy.sandboxEnabled && sandboxCaps.osIsolated),
+      sandboxed: Boolean(policy.sandboxEnabled && (sandboxCaps.osIsolated || microVmActive)),
     });
 
     if (permEval.decision === 'deny') {
@@ -1820,17 +1999,18 @@ export function createCodingSessionManager({
       backend: policy.sandboxEnabled ? sandboxCaps.backend : 'constrained_exec',
       worktreeDir: s.worktreeDir,
       execCwd,
-      command: cleanCmd,
+      command: cleanCmd || 'sh',
       args: cleanArgs,
       homeDir,
       existingCredPaths,
       networkIsolated: Boolean(policy.networkIsolated),
       allowLocalPorts: Array.isArray(policy.allowLocalPorts) ? policy.allowLocalPorts : [],
-      allowCompoundShell: canUseOsShell,
+      allowCompoundShell: useCompoundShell,
       compoundCommandLine: effectiveCmdLine,
       egressProxyUrl: egressInfo.proxyActive ? (egressInfo.env.HTTPS_PROXY || '') : '',
       egressCaCertPath: egressInfo.proxyActive ? (egressInfo.env.SSL_CERT_FILE || '') : '',
       allowlistedDomains: egressInfo.allowlistedDomains,
+      dockerImage: resolveSandboxDockerImage(),
     });
 
     const clampedTimeout = Math.max(1000, Math.min(60_000, Number(timeoutMs) || 20_000));
@@ -1841,31 +2021,28 @@ export function createCodingSessionManager({
     });
     const redactionSecrets = collectKnownConnectorSecrets(workspaceId);
     const scrubOut = text => redactBrokeredSecretsFromOutput(text, redactionSecrets);
-    const shouldSnapshot = transactional !== false && !isReadOnlyExecCommand(cleanCmd, cleanArgs);
+    const execLabelCmd = cleanCmd || 'sh';
+    const shouldSnapshot = transactional !== false && (useCompoundShell || !isReadOnlyExecCommand(execLabelCmd, cleanArgs));
     const preSnap = shouldSnapshot ? captureWorktreeSnapshot(s.worktreeDir) : { ok: false, mode: 'skipped', treeOid: '', paths: new Set(), durationMs: 0 };
     const dbx = shouldSnapshot && preSnap.ok
       ? recordDeltaBoxCheckpoint(s, {
-          operation: `code_exec:${cleanCmd}`,
+          operation: `code_exec:${execLabelCmd}`,
           targetPath: String(cleanArgs[0] || '').slice(0, 120),
-          label: `pre:code_exec:${cleanCmd}`,
+          label: `pre:code_exec:${execLabelCmd}`,
           snapshot: preSnap,
         })
       : { ok: false, checkpoint: null, captureMs: 0 };
 
     // Prefer configured remote MicroVM worker when sandbox + preferMicroVm are enabled.
-    if (
-      policy.sandboxEnabled &&
-      policy.preferMicroVm !== false &&
-      microVmWorker?.isAvailable?.() &&
-      typeof microVmWorker.executeVmTool === 'function'
-    ) {
+    if (microVmActive) {
       try {
         const relCwd = path.relative(s.worktreeDir, execCwd) || '.';
         const mvmRes = await microVmWorker.executeVmTool(
           'vm_exec',
           {
-            command: cleanCmd,
-            args: cleanArgs,
+            command: useCompoundShell ? 'sh' : execLabelCmd,
+            args: useCompoundShell ? ['-lc', effectiveCmdLine] : cleanArgs,
+            commandLine: effectiveCmdLine,
             cwd: relCwd,
             timeoutMs: clampedTimeout,
             networkPolicy: egressInfo.networkPolicy,
@@ -1933,7 +2110,13 @@ export function createCodingSessionManager({
       });
       const execTarget = `${cleanCmd}${cleanArgs[0] ? ` ${cleanArgs[0]}` : ''}`.slice(0, 96);
       const timer = setTimeout(() => {
-        try { child.kill('SIGKILL'); } catch {}
+        try {
+          child.kill('SIGKILL');
+        } catch (err) {
+          if (err?.code !== 'ESRCH') {
+            console.warn('[server-coding] execInSession timeout SIGKILL failed:', String(err?.message || err));
+          }
+        }
         if (!settled) {
           settled = true;
           const durationMs = Date.now() - startedAt;
@@ -2136,7 +2319,9 @@ export function createCodingSessionManager({
     if (typeof bgOnBroadcastFn === 'function') {
       try {
         bgOnBroadcastFn(payload);
-      } catch {}
+      } catch (err) {
+        console.warn('[server-coding] bg event broadcast failed:', String(err?.message || err));
+      }
     }
   };
 
@@ -2147,10 +2332,18 @@ export function createCodingSessionManager({
         process.kill(-child.pid, signal);
         return;
       }
-    } catch {}
+    } catch (err) {
+      if (err?.code !== 'ESRCH') {
+        console.warn('[server-coding] process group kill failed:', String(err?.message || err));
+      }
+    }
     try {
       child.kill(signal);
-    } catch {}
+    } catch (err) {
+      if (err?.code !== 'ESRCH') {
+        console.warn('[server-coding] child kill failed:', String(err?.message || err));
+      }
+    }
   };
 
   const appendBgLog = (task, stream, scrubbedText) => {
@@ -2172,7 +2365,11 @@ export function createCodingSessionManager({
     task.updatedAt = new Date().toISOString();
     const store = resolveJobStore();
     if (store && typeof store.appendChunk === 'function') {
-      try { store.appendChunk(task.taskId, chunk); } catch {}
+      try {
+        store.appendChunk(task.taskId, chunk);
+      } catch (err) {
+        console.warn(`[server-coding] jobStore.appendChunk failed for ${task.taskId}:`, String(err?.message || err));
+      }
     }
     emitBgEvent(task, {
       type: 'bg_task_log',
@@ -2294,7 +2491,9 @@ export function createCodingSessionManager({
         } else if (typeof store.failJob === 'function') {
           store.failJob(task.taskId, task.error || `Task exited with status ${exitCode ?? 1}`);
         }
-      } catch {}
+      } catch (err) {
+        console.warn(`[server-coding] jobStore settle failed for ${task.taskId}:`, String(err?.message || err));
+      }
     }
 
     const evtType = status === 'done'
@@ -2336,7 +2535,9 @@ export function createCodingSessionManager({
           status: 'running',
         });
         if (created?.jobId) return String(created.jobId);
-      } catch {}
+      } catch (err) {
+        console.warn('[server-coding] createBgTaskId job store registration failed:', String(err?.message || err));
+      }
     }
     return `bg_${crypto.randomBytes(6).toString('hex')}`;
   };
@@ -2368,17 +2569,26 @@ export function createCodingSessionManager({
       };
     }
 
+    const rawCommandLine = String(commandLine || '').trim();
     const cleanCmd = path.basename(String(command || '').trim());
-    const cleanArgs = (Array.isArray(args) ? args : []).map(a => String(a ?? '')).slice(0, 40);
-    const effectiveCmdLine = String(commandLine || [cleanCmd, ...cleanArgs].filter(Boolean).join(' ')).trim();
+    const cleanArgs = (Array.isArray(args) ? args : []).map(a => String(a ?? '')).slice(0, 80);
+    const effectiveCmdLine = String(rawCommandLine || [cleanCmd, ...cleanArgs].filter(Boolean).join(' ')).trim();
 
     const policy = getWorkspacePermissionPolicy(cleanWs);
     const sandboxCaps = getDetectedSandboxCaps();
-    const canUseOsShell =
-      Boolean(policy.sandboxEnabled) &&
-      Boolean(policy.allowCompoundShellInSandbox) &&
-      (sandboxCaps.backend === 'bwrap' || sandboxCaps.backend === 'sandbox-exec');
-    const isShellCmd = cleanCmd === 'bash' || cleanCmd === 'sh' || cleanCmd === 'zsh';
+    const isKernelOrContainerSandboxed = Boolean(
+      policy.sandboxEnabled &&
+      (sandboxCaps.backend === 'bwrap' || sandboxCaps.backend === 'docker' || sandboxCaps.backend === 'sandbox-exec')
+    );
+    const canUseCompoundShell =
+      Boolean(policy.allowCompoundShellInSandbox !== false) &&
+      isKernelOrContainerSandboxed;
+    const isShellCmd = SHELL_BINARY_RE.test(cleanCmd);
+    const useCompoundShell = Boolean(
+      canUseCompoundShell &&
+      effectiveCmdLine &&
+      (isShellCmd || !cleanCmd || (rawCommandLine && COMPOUND_SHELL_SYNTAX_RE.test(rawCommandLine)))
+    );
 
     const hardBlock = detectHardBlockedCommand(effectiveCmdLine);
     if (hardBlock.blocked) {
@@ -2393,12 +2603,21 @@ export function createCodingSessionManager({
       };
     }
 
-    if (!cleanCmd || (!ALLOWED_CODING_COMMANDS.has(cleanCmd) && !(isShellCmd && canUseOsShell))) {
+    if (!effectiveCmdLine) {
       return {
         ok: false,
         status: 400,
         sandboxBackend: sandboxCaps.backend,
-        error: `Command "${cleanCmd || '(empty)'}" is not allowlisted for coding sessions. Allowed: ${Array.from(ALLOWED_CODING_COMMANDS).join(', ')}`,
+        error: 'Command is required for background coding session execution.',
+      };
+    }
+
+    if (!isKernelOrContainerSandboxed && (!cleanCmd || !ALLOWED_CODING_COMMANDS.has(cleanCmd))) {
+      return {
+        ok: false,
+        status: 400,
+        sandboxBackend: sandboxCaps.backend,
+        error: `Command "${cleanCmd || '(empty)'}" requires an OS/container sandbox (bwrap, Docker, or sandbox-exec) because no sandbox backend is active. Fallback allowlist: ${Array.from(ALLOWED_CODING_COMMANDS).join(', ')}`,
       };
     }
 
@@ -2465,17 +2684,18 @@ export function createCodingSessionManager({
       backend: policy.sandboxEnabled ? sandboxCaps.backend : 'constrained_exec',
       worktreeDir: s.worktreeDir,
       execCwd,
-      command: cleanCmd,
+      command: cleanCmd || 'sh',
       args: cleanArgs,
       homeDir,
       existingCredPaths,
       networkIsolated: Boolean(policy.networkIsolated),
       allowLocalPorts: Array.isArray(policy.allowLocalPorts) ? policy.allowLocalPorts : [],
-      allowCompoundShell: canUseOsShell,
+      allowCompoundShell: useCompoundShell,
       compoundCommandLine: effectiveCmdLine,
       egressProxyUrl: egressInfo.proxyActive ? (egressInfo.env.HTTPS_PROXY || '') : '',
       egressCaCertPath: egressInfo.proxyActive ? (egressInfo.env.SSL_CERT_FILE || '') : '',
       allowlistedDomains: egressInfo.allowlistedDomains,
+      dockerImage: resolveSandboxDockerImage(),
     });
 
     const clampedTimeout = Math.max(1000, Math.min(1_800_000, Number(timeoutMs) || 120_000));
@@ -2546,7 +2766,9 @@ export function createCodingSessionManager({
           status: 'running',
           summary: `Started "${effectiveCmdLine}"`,
         });
-      } catch {}
+      } catch (err) {
+        console.warn(`[server-coding] bg task start trace step failed for ${taskId}:`, String(err?.message || err));
+      }
     }
 
     emitBgEvent(task, {
@@ -2619,7 +2841,9 @@ export function createCodingSessionManager({
         } else {
           invalidateSessionCodeGraph(s.sessionId);
         }
-      } catch {}
+      } catch (err) {
+        console.warn('[server-coding] bg task post-exit worktree sync failed:', String(err?.message || err));
+      }
       settleBgTask(task, {
         status: exitCode === 0 ? 'done' : 'error',
         exitCode,
@@ -2722,7 +2946,11 @@ export function createCodingSessionManager({
     const clampedTimeout = Math.max(1000, Math.min(1_800_000, Number(timeoutMs) || 300_000));
     task.timer = setTimeout(() => {
       if (task.settled) return;
-      try { task.abortController?.abort(new Error('Async MCP task timed out')); } catch {}
+      try {
+        task.abortController?.abort(new Error('Async MCP task timed out'));
+      } catch (err) {
+        console.warn(`[server-coding] async MCP abort on timeout failed for ${task.taskId}:`, String(err?.message || err));
+      }
       settleBgTask(task, { status: 'error', exitCode: 124, error: `Async MCP task timed out after ${clampedTimeout}ms.` });
     }, clampedTimeout);
     task.timer.unref?.();
@@ -2856,7 +3084,9 @@ export function createCodingSessionManager({
             finishedAt: j.status === 'running' ? '' : j.updatedAt,
           });
         }
-      } catch {}
+      } catch (err) {
+        console.warn('[server-coding] jobStore list hydrate failed:', String(err?.message || err));
+      }
     }
     tasks.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
     return {
@@ -2975,7 +3205,11 @@ export function createCodingSessionManager({
       error: String(reason || 'Stopped by user.').slice(0, 240),
     });
     if (ac) {
-      try { ac.abort(new Error('Cancelled by user')); } catch {}
+      try {
+        ac.abort(new Error('Cancelled by user'));
+      } catch (err) {
+        console.warn('[server-coding] cancel bg task abort failed:', String(err?.message || err));
+      }
     }
     if (child) {
       killChildProcessTree(child, 'SIGTERM');
@@ -3014,9 +3248,14 @@ export function createCodingSessionManager({
         let content = '';
         let lines = 0;
         try {
-          content = fs.readFileSync(path.join(s.worktreeDir, uPath), 'utf8');
-          lines = content ? content.split(/\r?\n/).length : 0;
-        } catch {}
+          const absUntracked = path.join(s.worktreeDir, uPath);
+          if (fs.existsSync(absUntracked) && fs.statSync(absUntracked).isFile()) {
+            content = fs.readFileSync(absUntracked, 'utf8');
+            lines = content ? content.split(/\r?\n/).length : 0;
+          }
+        } catch (err) {
+          console.warn(`[server-coding] getDiff untracked read failed for ${uPath}:`, String(err?.message || err));
+        }
         parsed.files.push({ path: uPath, additions: lines, deletions: 0, untracked: true });
         parsed.totalFiles += 1;
         parsed.totalAdditions += lines;
@@ -3035,7 +3274,8 @@ export function createCodingSessionManager({
     if (s.modifiedFiles.size !== prevModSize) {
       persistCodingState();
     }
-    const fullPatch = [patchRes.stdout, ...untrackedPatches].filter(Boolean).join('\n').slice(0, 120_000);
+    const rawFullPatch = [patchRes.stdout, ...untrackedPatches].filter(Boolean).join('\n');
+    const patchInfo = truncatePatchWithNotice(rawFullPatch, DEFAULT_MAX_PATCH_BYTES);
     const out = {
       ok: true,
       sessionId: s.sessionId,
@@ -3044,7 +3284,10 @@ export function createCodingSessionManager({
       totalAdditions: parsed.totalAdditions,
       totalDeletions: parsed.totalDeletions,
       files: parsed.files,
-      patch: fullPatch,
+      patch: patchInfo.patch,
+      patchTruncated: patchInfo.patchTruncated,
+      originalPatchBytes: patchInfo.originalPatchBytes,
+      maxPatchBytes: patchInfo.maxPatchBytes,
     };
     emitSessionEvent(s.sessionId, { type: 'diff', ...out });
     return out;
@@ -3283,7 +3526,9 @@ export function createCodingSessionManager({
     try {
       const headRes = runGitSync(s.worktreeDir, ['rev-parse', '--verify', 'HEAD']);
       hasHead = Boolean(headRes.ok);
-    } catch {}
+    } catch (err) {
+      console.warn('[server-coding] git rev-parse HEAD failed:', String(err?.message || err));
+    }
     if (!hasHead) {
       for (const rel of s.modifiedFiles || []) {
         if (rel) changedSet.add(rel);
@@ -3315,7 +3560,9 @@ export function createCodingSessionManager({
     let realRoot = '';
     try {
       realRoot = fs.realpathSync(s.worktreeDir);
-    } catch {}
+    } catch (err) {
+      console.warn('[server-coding] worktree realpathSync failed:', String(err?.message || err));
+    }
     let extraBytes = 0;
     const maxExtraBytes = 64 * 1024;
     if (realRoot && untrackedFiles.length > 0) {
@@ -3334,7 +3581,9 @@ export function createCodingSessionManager({
           const chunk = `diff --git a/${rel} b/${rel}\n--- /dev/null\n+++ b/${rel}\n${added}`;
           extraBytes += chunk.length;
           parts.push(chunk.slice(0, maxExtraBytes));
-        } catch {}
+        } catch (err) {
+          console.warn(`[server-coding] untracked diff chunk read failed for ${rel}:`, String(err?.message || err));
+        }
       }
     }
     return {
@@ -3496,7 +3745,11 @@ export function createCodingSessionManager({
     } finally {
       try {
         fs.rmSync(askPassDir, { recursive: true, force: true });
-      } catch {}
+      } catch (err) {
+        if (err?.code !== 'ENOENT') {
+          console.warn('[server-coding] askPassDir cleanup failed:', String(err?.message || err));
+        }
+      }
     }
     if (!pushRes.ok) {
       const safeErr = redactBrokeredSecretsFromOutput(pushRes.stderr || 'git push failed', [tokenVal]);
@@ -3535,7 +3788,9 @@ export function createCodingSessionManager({
             ? { number: brokerRes.prNumber, html_url: brokerRes.url, draft: brokerRes.draft }
             : { message: brokerRes?.error || `GitHub PR creation failed (${prStatus})` };
         }
-      } catch {}
+      } catch (err) {
+        console.warn('[server-coding] brokered GitHub PR creation failed:', String(err?.message || err));
+      }
     }
     if (!prViaBroker) {
       const resp = await fetch(`https://api.github.com/repos/${slug.owner}/${slug.repo}/pulls`, {
@@ -3601,7 +3856,9 @@ export function createCodingSessionManager({
       if (fs.existsSync(s.worktreeDir)) {
         fs.rmSync(s.worktreeDir, { recursive: true, force: true });
       }
-    } catch {}
+    } catch (err) {
+      console.warn(`[server-coding] worktree cleanup failed for ${s.worktreeDir}:`, String(err?.message || err));
+    }
     sessions.delete(s.sessionId);
     invalidateSessionCodeGraph(s.sessionId);
     persistCodingState();
@@ -3697,7 +3954,11 @@ export function createCodingSessionManager({
     } finally {
       try {
         if (fs.existsSync(tmpIndexPath)) fs.unlinkSync(tmpIndexPath);
-      } catch {}
+      } catch (err) {
+        if (err?.code !== 'ENOENT') {
+          console.warn(`[server-coding] tmpIndex cleanup failed for ${tmpIndexPath}:`, String(err?.message || err));
+        }
+      }
     }
 
     const record = buildTurnCheckpointRecord({
@@ -3918,11 +4179,17 @@ export function createCodingSessionManager({
         daemon.request('shutdown', null, 1000).catch(() => {});
         daemon.notify('exit', null);
       }
-    } catch {}
+    } catch (err) {
+      console.warn('[server-coding] LSP daemon graceful shutdown failed:', String(err?.message || err));
+    }
     setTimeout(() => {
       try {
         if (daemon.proc && !daemon.proc.killed) daemon.proc.kill('SIGKILL');
-      } catch {}
+      } catch (err) {
+        if (err?.code !== 'ESRCH') {
+          console.warn('[server-coding] LSP daemon SIGKILL failed:', String(err?.message || err));
+        }
+      }
     }, 200).unref();
   };
 
@@ -3961,7 +4228,11 @@ export function createCodingSessionManager({
         killChildProcessTree(task.child, 'SIGKILL');
       }
       if (task.abortController && !task.settled) {
-        try { task.abortController.abort(new Error('Session manager disposed')); } catch {}
+        try {
+          task.abortController.abort(new Error('Session manager disposed'));
+        } catch (err) {
+          console.warn(`[server-coding] dispose task abort failed for ${task.taskId}:`, String(err?.message || err));
+        }
       }
     }
     bgTasks.clear();
@@ -3998,6 +4269,8 @@ export function createCodingSessionManager({
     lspReferences,
     lspSymbols,
     lspRename,
+    resolveLocalTscBin,
+    runTsLspSession,
   } = createCodingLspManager({
     resolveIntelRoot,
     resolveInsideDir,
@@ -4032,7 +4305,9 @@ export function createCodingSessionManager({
         if (!rel || rel.startsWith('..') || seenPaths.has(rel)) return;
         seenPaths.add(rel);
         filesToScan.push({ path: rel, content: fs.readFileSync(abs, 'utf8') });
-      } catch {}
+      } catch (err) {
+        console.warn(`[server-coding] security audit file read failed for ${abs}:`, String(err?.message || err));
+      }
     };
 
     const walk = (dir, depth = 0) => {
@@ -4071,7 +4346,9 @@ export function createCodingSessionManager({
           } else if (st.isFile()) {
             addFileSafe(safe.absPath);
           }
-        } catch {}
+        } catch (err) {
+          console.warn('[server-coding] security audit path scan failed:', String(err?.message || err));
+        }
       }
     } else {
       walk(realRoot, 0);
@@ -4420,11 +4697,14 @@ export function createCodingSessionManager({
     let dra = null;
     try {
       const shipDiff = await getDiff({ workspaceId, sessionId });
-      dra = analyzeDeltaResidue(String(shipDiff?.patch || '').slice(0, 120_000), {
+      const shipPatchInfo = truncatePatchWithNotice(String(shipDiff?.patch || ''), DEFAULT_MAX_PATCH_BYTES);
+      dra = analyzeDeltaResidue(shipPatchInfo.patch, {
         originalRequest: String(prTitle || prBody || s.title || '').trim(),
         targetFiles: Array.isArray(s.activePlan?.targetFiles) ? s.activePlan.targetFiles : [],
       });
-    } catch {}
+    } catch (err) {
+      console.warn('[server-coding] ship delta residue analysis failed:', String(err?.message || err));
+    }
     const checklist = buildShipChecklistSummary({
       diagnostics: diag,
       security,
@@ -4612,7 +4892,9 @@ export function createCodingSessionManager({
           sessionId: s.sessionId,
           ...stratumUpdate,
         });
-      } catch {}
+      } catch (err) {
+        console.warn('[server-coding] Stratum memory update failed:', String(err?.message || err));
+      }
     }
 
     let legoTrajectoryId = '';
@@ -4658,7 +4940,9 @@ export function createCodingSessionManager({
       });
       const rec = recordLegoRlTrajectory(finalized, { workspaceId });
       if (rec?.ok) legoTrajectoryId = rec.trajectoryId;
-    } catch {}
+    } catch (err) {
+      console.warn('[server-coding] LEGO-RL trajectory recording failed:', String(err?.message || err));
+    }
 
     return {
       ok: true,
@@ -4749,7 +5033,9 @@ export function createCodingSessionManager({
             seenPaths.add(rel);
             seenNames.add(parsed.name);
             subagents.push(parsed);
-          } catch {}
+          } catch (err) {
+            console.warn('[server-coding] subagent definition parse failed:', String(err?.message || err));
+          }
         }
       }
     };
@@ -4764,7 +5050,9 @@ export function createCodingSessionManager({
         if (fs.existsSync(safe.absPath) && !fs.lstatSync(safe.absPath).isSymbolicLink() && fs.statSync(safe.absPath).isDirectory()) {
           scanAgentsDir(safe.absPath, 0, c.scope);
         }
-      } catch {}
+      } catch (err) {
+        console.warn('[server-coding] subagents directory scan failed:', String(err?.message || err));
+      }
     }
 
     return { ok: true, mode, subagents };
@@ -4796,528 +5084,31 @@ export function createCodingSessionManager({
     return { ws, board };
   };
 
-  const getTeamState = ({ workspaceId = 'default', viewerName = 'coordinator' } = {}) => {
-    const { ws, board } = getOrCreateTeamBoard(workspaceId);
-    board.leases = pruneExpiredLeases(board.leases || []);
-    return {
-      ok: true,
-      workspaceId: ws,
-      tasks: board.tasks,
-      messages: board.messages.slice(-80),
-      permissions: board.permissions.slice(-40),
-      leases: board.leases,
-      readiness: computeTaskBoardReadiness(board.tasks),
-      summary: summarizeTeamState({ ...board, viewerName }),
-    };
-  };
-
-  const listTeamLeases = ({ workspaceId = 'default' } = {}) => {
-    const { ws, board } = getOrCreateTeamBoard(workspaceId);
-    board.leases = pruneExpiredLeases(board.leases || []);
-    return { ok: true, workspaceId: ws, leases: board.leases };
-  };
-
-  const acquireTeamLease = ({
-    workspaceId = 'default',
-    owner = '',
-    sessionId = '',
-    branch = '',
-    path: relPath = '',
-    symbol = '',
-    reason = '',
-    ttlMs = undefined,
-  } = {}) => {
-    const { ws, board } = getOrCreateTeamBoard(workspaceId);
-    board.leases = pruneExpiredLeases(board.leases || []);
-    const conflictChk = evaluateWriteLeaseConflict(board.leases, { owner, path: relPath, symbol });
-    if (!conflictChk.allowed) {
-      return {
-        ok: false,
-        status: 409,
-        leaseConflict: true,
-        conflict: conflictChk.conflict,
-        error: conflictChk.reason,
-      };
-    }
-    const created = createLeaseRecord({ owner, sessionId, branch, path: relPath, symbol, reason, ttlMs });
-    if (!created.ok) return { ok: false, status: 400, error: created.error };
-    // Renew existing identical lease for same owner instead of duplicating
-    const idx = board.leases.findIndex(
-      l => l.owner === created.lease.owner && l.path === created.lease.path && l.symbol === created.lease.symbol
-    );
-    if (idx >= 0) board.leases[idx] = created.lease;
-    else board.leases.push(created.lease);
-    if (board.leases.length > 120) board.leases = board.leases.slice(-120);
-    persistCodingState();
-    return { ok: true, workspaceId: ws, lease: created.lease, leases: board.leases };
-  };
-
-  const releaseTeamLease = ({ workspaceId = 'default', leaseId = '', owner = '', path: relPath = '', symbol = '' } = {}) => {
-    const { ws, board } = getOrCreateTeamBoard(workspaceId);
-    board.leases = pruneExpiredLeases(board.leases || []);
-    const before = board.leases.length;
-    if (leaseId) {
-      board.leases = board.leases.filter(l => !(l.id === String(leaseId) && (!owner || l.owner === String(owner))));
-    } else if (owner && relPath) {
-      const cleanOwner = String(owner).trim();
-      const cleanPath = sanitizeRelPath(relPath);
-      const cleanSym = String(symbol || '').trim();
-      board.leases = board.leases.filter(
-        l => !(l.owner === cleanOwner && l.path === cleanPath && (!cleanSym || l.symbol === cleanSym))
-      );
-    } else if (owner) {
-      const cleanOwner = String(owner).trim();
-      board.leases = board.leases.filter(l => l.owner !== cleanOwner);
-    }
-    const released = before - board.leases.length;
-    if (released > 0) persistCodingState();
-    return { ok: true, workspaceId: ws, released, leases: board.leases };
-  };
-
-  const createTeamTask = ({ workspaceId = 'default', title = '', description = '', priority = 'normal', blockedBy = [], provenanceId = [], tags = [], createdBy = 'coordinator' } = {}) => {
-    const { board } = getOrCreateTeamBoard(workspaceId);
-    const parentTasks = (Array.isArray(blockedBy) ? blockedBy : [])
-      .map(id => board.tasks.find(t => t.id === String(id)))
-      .filter(Boolean);
-    const inheritedProvenance = normalizeProvenanceIds(
-      provenanceId,
-      blockedBy,
-      ...parentTasks.map(t => t.provenanceId || [])
-    );
-    const built = createTeamTaskRecord({ title, description, priority, blockedBy, provenanceId: inheritedProvenance, tags, createdBy });
-    if (!built.ok) return { ok: false, status: 400, error: built.error };
-    if (detectTaskBoardDagCycle(board.tasks, built.task.id, built.task.blockedBy || [])) {
-      return { ok: false, status: 400, error: 'Task dependency cycle detected in Team Task Board DAG.' };
-    }
-    const taintedParent = parentTasks.find(t => t.quarantined || t.status === 'quarantined')
-      || board.tasks.find(t => t.quarantined && inheritedProvenance.includes(t.id))
-      || board.messages.find(m => m.quarantined && inheritedProvenance.includes(m.id));
-    if (taintedParent) {
-      built.task.previousStatus = built.task.status;
-      built.task.quarantined = true;
-      built.task.status = 'quarantined';
-      built.task.taintOriginId = taintedParent.taintOriginId || taintedParent.id;
-      built.task.quarantineReason = taintedParent.quarantineReason || `Inherited quarantine from ${taintedParent.id}`;
-      built.task.quarantinedBy = taintedParent.quarantinedBy || 'airlock';
-      built.task.quarantinedAt = new Date().toISOString();
-    }
-    board.tasks.push(built.task);
-    if (board.tasks.length > 120) board.tasks = board.tasks.slice(-120);
-    persistCodingState();
-    return { ok: true, task: built.task, quarantined: Boolean(built.task.quarantined), summary: summarizeTeamState(board) };
-  };
-
-  const quarantineTeamOutput = ({ workspaceId = 'default', originId = '', reason = '', flaggedBy = 'airlock' } = {}) => {
-    const { board } = getOrCreateTeamBoard(workspaceId);
-    const report = quarantineProvenanceSubgraph(board, originId, { reason, flaggedBy });
-    if (!report.ok) return { ok: false, status: 400, error: report.reason, report };
-    persistCodingState();
-    return { ok: true, report, summary: summarizeTeamState(board) };
-  };
-
-  const updateTeamTask = ({ workspaceId = 'default', taskId = '', action = 'claim', agentName = 'worker-1', reason = '', flaggedBy = 'airlock' } = {}) => {
-    const { board } = getOrCreateTeamBoard(workspaceId);
-    const task = board.tasks.find(t => t.id === String(taskId || '').trim());
-    if (!task) return { ok: false, status: 404, error: 'Team task not found.' };
-    const actor = String(agentName || 'worker-1').trim().slice(0, 64);
-    const act = String(action || 'claim').trim().toLowerCase();
-    const nowIso = new Date().toISOString();
-
-    if (act === 'quarantine') {
-      const report = quarantineProvenanceSubgraph(board, task.id, {
-        reason: reason || `Task ${task.id} flagged by ${flaggedBy}`,
-        flaggedBy: flaggedBy || actor,
-        nowIso,
-      });
-      persistCodingState();
-      return { ok: true, task, report, quarantined: true, summary: summarizeTeamState(board) };
-    } else if (act === 'claim' || act === 'start') {
-      const check = canClaimTeamTask(task, board.tasks, actor);
-      if (!check.ok) return { ok: false, status: 409, quarantined: Boolean(check.quarantined), error: check.reason };
-      task.assignee = actor;
-      task.status = act === 'start' ? 'in_progress' : 'claimed';
-      task.updatedAt = nowIso;
-    } else if (act === 'release') {
-      if (task.quarantined || task.status === 'quarantined') {
-        return { ok: false, status: 409, quarantined: true, error: `Airlock quarantine: ${task.quarantineReason || 'cannot release quarantined task'}.` };
-      }
-      task.assignee = '';
-      task.status = task.blockedBy.some(id => board.tasks.find(x => x.id === id && x.status !== 'done')) ? 'blocked' : 'todo';
-      task.updatedAt = nowIso;
-    } else if (act === 'complete' || act === 'done') {
-      if (task.quarantined || task.status === 'quarantined') {
-        return { ok: false, status: 409, quarantined: true, error: `Airlock quarantine: ${task.quarantineReason || 'cannot complete quarantined task'}.` };
-      }
-      task.status = 'done';
-      if (!task.assignee) task.assignee = actor;
-      task.updatedAt = nowIso;
-      // Unblock clean dependents automatically once all blockers are done (never unblock quarantined tasks)
-      for (const other of board.tasks) {
-        if (!other.quarantined && other.status === 'blocked' && other.blockedBy.includes(task.id)) {
-          const remaining = other.blockedBy.some(id => board.tasks.find(x => x.id === id && x.status !== 'done'));
-          if (!remaining) {
-            other.status = 'todo';
-            other.updatedAt = nowIso;
-          }
-        }
-      }
-    } else if (act === 'reopen') {
-      if (task.quarantined || task.status === 'quarantined') {
-        return { ok: false, status: 409, quarantined: true, error: `Airlock quarantine: ${task.quarantineReason || 'cannot reopen quarantined task'}.` };
-      }
-      task.status = 'todo';
-      task.updatedAt = nowIso;
-    } else {
-      return { ok: false, status: 400, error: `Unknown task action "${action}".` };
-    }
-    persistCodingState();
-    return { ok: true, task, summary: summarizeTeamState(board) };
-  };
-
-  const sendTeamMessage = ({ workspaceId = 'default', from = 'coordinator', to = 'broadcast', body = '', taskId = '', replyToId = '', provenanceId = [], flagged = false, flagReason = '' } = {}) => {
-    const { board } = getOrCreateTeamBoard(workspaceId);
-    const parentTask = taskId ? board.tasks.find(t => t.id === String(taskId).trim()) : null;
-    const parentMsg = replyToId ? board.messages.find(m => m.id === String(replyToId).trim()) : null;
-    const inheritedProvenance = normalizeProvenanceIds(
-      provenanceId,
-      taskId,
-      replyToId,
-      parentTask?.provenanceId || [],
-      parentMsg?.provenanceId || []
-    );
-    const built = createTeamMessageRecord({ from, to, body, taskId, replyToId, provenanceId: inheritedProvenance });
-    if (!built.ok) return { ok: false, status: 400, error: built.error };
-    if (parentTask || parentMsg) {
-      appendProvenanceEdge(built.message, [parentTask?.id || '', parentMsg?.id || '']);
-    }
-    board.messages.push(built.message);
-    if (board.messages.length > 200) board.messages = board.messages.slice(-200);
-
-    // Online Airlock check: flag secrets in body or inherit parent quarantine without aborting clean parallel work
-    const secretCheck = runBuiltinPreToolHook('block-secrets', { toolName: 'team_send_message', args: { body } });
-    let quarantine = null;
-    if (flagged || secretCheck.blocked) {
-      quarantine = quarantineProvenanceSubgraph(board, built.message.id, {
-        reason: flagReason || secretCheck.summary || 'Flagged team message output',
-        flaggedBy: secretCheck.blocked ? 'hook:block-secrets' : 'airlock',
-      });
-    } else if (parentTask?.quarantined || parentMsg?.quarantined) {
-      const origin = parentTask?.quarantined ? parentTask : parentMsg;
-      built.message.quarantined = true;
-      built.message.taintOriginId = origin.taintOriginId || origin.id;
-      built.message.quarantineReason = origin.quarantineReason || `Inherited quarantine from ${origin.id}`;
-      built.message.quarantinedBy = origin.quarantinedBy || 'airlock';
-      built.message.quarantinedAt = new Date().toISOString();
-    }
-
-    persistCodingState();
-    return {
-      ok: true,
-      message: built.message,
-      quarantined: Boolean(built.message.quarantined),
-      ...(quarantine ? { quarantine } : {}),
-      summary: summarizeTeamState(board),
-    };
-  };
-
-  const markTeamMessagesRead = ({ workspaceId = 'default', viewerName = 'coordinator' } = {}) => {
-    const { board } = getOrCreateTeamBoard(workspaceId);
-    const viewer = String(viewerName || 'coordinator').trim().slice(0, 64);
-    for (const m of board.messages) {
-      if ((m.to === 'broadcast' || m.to === viewer) && !m.readBy.includes(viewer)) {
-        m.readBy.push(viewer);
-      }
-    }
-    persistCodingState();
-    return { ok: true, summary: summarizeTeamState({ ...board, viewerName: viewer }) };
-  };
-
-  const requestTeamPermission = ({ workspaceId = 'default', agentName = '', toolName = '', summary = '', risk = 'medium' } = {}) => {
-    const { board } = getOrCreateTeamBoard(workspaceId);
-    const built = createTeamPermissionRequest({ agentName, toolName, summary, risk });
-    if (!built.ok) return { ok: false, status: 400, error: built.error };
-    board.permissions.push(built.request);
-    if (board.permissions.length > 80) board.permissions = board.permissions.slice(-80);
-    persistCodingState();
-    return { ok: true, request: built.request, summary: summarizeTeamState(board) };
-  };
-
-  /**
-   * 3-Layer STORM-style pre-merge gate for parallel child subagent worktrees:
-   *  1. Textual git merge (--no-commit --no-ff)
-   *  2. Static diagnostics (+ optional sandboxed verifyCommand) on the merged tree
-   *  3. Exported symbol signature-compatibility check on shared modified files
-   */
-  const mergeSubagentWorktree = async ({
-    workspaceId = 'default',
-    sessionId = '',
-    childSessionId = '',
-    childBranch = '',
-    dryRun = true,
-    verifyCommand = '',
-  } = {}) => {
-    const parentChk = requireSession(workspaceId, sessionId);
-    if (!parentChk.ok) return parentChk;
-    const parent = parentChk.session;
-    if (!parent.isGitWorktree) {
-      return { ok: false, status: 400, error: 'Parent session is not a git worktree.' };
-    }
-
-    let child = null;
-    if (childSessionId) {
-      const childChk = requireSession(workspaceId, childSessionId);
-      if (!childChk.ok) return childChk;
-      child = childChk.session;
-    }
-
-    const rawChildRef = String(childBranch || child?.branch || '').trim();
-    if (!rawChildRef || rawChildRef.startsWith('-') || !/^[A-Za-z0-9._/\-]+$/.test(rawChildRef)) {
-      return { ok: false, status: 400, error: 'Valid childBranch or childSessionId is required.' };
-    }
-    if (rawChildRef === parent.branch) {
-      return { ok: false, status: 400, error: 'Child branch must differ from parent branch.' };
-    }
-
-    const safeAbort = () => {
-      try {
-        runGitSync(parent.worktreeDir, ['merge', '--abort'], 10_000);
-      } catch {}
-    };
-
-    const mergeBaseRes = runGitSync(parent.worktreeDir, ['merge-base', 'HEAD', rawChildRef], 10_000);
-    if (!mergeBaseRes.ok || !String(mergeBaseRes.stdout || '').trim()) {
-      return { ok: false, status: 400, error: `Cannot find merge-base between HEAD and "${rawChildRef}".` };
-    }
-    const mergeBase = String(mergeBaseRes.stdout || '').trim();
-
-    const listDiffFiles = (a, b) => {
-      const r = runGitSync(parent.worktreeDir, ['diff', '--name-only', a, b], 10_000);
-      if (!r.ok) return [];
-      return String(r.stdout || '')
-        .split(/\r?\n/)
-        .map(s => s.trim())
-        .filter(Boolean);
-    };
-
-    const parentChanged = new Set(listDiffFiles(mergeBase, 'HEAD'));
-    const childChanged = new Set(listDiffFiles(mergeBase, rawChildRef));
-    const sharedFiles = Array.from(parentChanged).filter(f => childChanged.has(f));
-    const allChanged = Array.from(new Set([...parentChanged, ...childChanged]));
-
-    // Layer 3 prep: semantic exported signature compatibility check on shared JS/TS files
-    const signatureIssues = [];
-    const readGitShow = (ref, file) => {
-      const r = runGitSync(parent.worktreeDir, ['show', `${ref}:${file}`], 10_000);
-      return r.ok ? String(r.stdout || '') : '';
-    };
-    const sharedJsTs = sharedFiles.filter(rel => /\.(?:[cm]?js|[cm]?ts|jsx|tsx)$/i.test(rel));
-    for (const rel of sharedJsTs) {
-      const baseText = readGitShow(mergeBase, rel);
-      const parentText = readGitShow('HEAD', rel);
-      const childText = readGitShow(rawChildRef, rel);
-      const issues = checkSymbolSignatureCompatibility(rel, baseText, parentText, childText);
-      signatureIssues.push(...issues);
-    }
-    const sigErrors = signatureIssues.filter(i => i.severity === 'error');
-    const signatureLayer = {
-      ok: sigErrors.length === 0,
-      summary: sigErrors.length === 0
-        ? (signatureIssues.length
-          ? `${signatureIssues.length} warning(s) across ${sharedFiles.length} shared file(s).`
-          : `Compatible across ${sharedFiles.length} shared file(s).`)
-        : `${sigErrors.length} breaking signature conflict(s) across shared file(s).`,
-      details: { issues: signatureIssues, lspChecked: false, lspSymbolsCount: 0 },
-    };
-
-    // Layer 1: textual git merge (--no-commit --no-ff)
-    const mergeRes = runGitSync(parent.worktreeDir, ['merge', '--no-commit', '--no-ff', rawChildRef], 20_000);
-    const textualOk = mergeRes.ok;
-    const conflictFiles = textualOk
-      ? []
-      : String(runGitSync(parent.worktreeDir, ['diff', '--name-only', '--diff-filter=U'], 10_000).stdout || '')
-          .split(/\r?\n/)
-          .map(s => s.trim())
-          .filter(Boolean);
-    const textualLayer = {
-      ok: textualOk,
-      summary: textualOk
-        ? `Clean textual merge of "${rawChildRef}" (${childChanged.size} child file(s)).`
-        : `Textual merge conflict in ${conflictFiles.length || '1+'} file(s).`,
-      details: { conflictFiles, stderr: String(mergeRes.stderr || '').slice(0, 600) },
-    };
-
-    if (!textualOk) {
-      safeAbort();
-      return {
-        ok: false,
-        status: 409,
-        dryRun: Boolean(dryRun),
-        merged: false,
-        parentBranch: parent.branch,
-        childBranch: rawChildRef,
-        sharedFiles,
-        layers: {
-          textualMerge: textualLayer,
-          verification: { ok: false, summary: 'Skipped due to Layer 1 merge conflict.' },
-          signatureCompatibility: signatureLayer,
-        },
-        signatureIssues,
-        error: textualLayer.summary,
-      };
-    }
-
-    // Layer 2: static diagnostics (+ optional verifyCommand) on the merged tree
-    const diagErrors = [];
-    for (const rel of allChanged.slice(0, 60)) {
-      if (!/\.(?:[cm]?js|[cm]?ts|jsx|tsx|json)$/i.test(rel)) continue;
-      try {
-        const safe = resolveInsideDir(parent.worktreeDir, rel);
-        if (!fs.existsSync(safe.absPath) || !fs.statSync(safe.absPath).isFile()) continue;
-        const diag = runStaticDiagnostics(fs.readFileSync(safe.absPath, 'utf8'), safe.relPath);
-        if (!diag.ok) {
-          diagErrors.push({ path: safe.relPath, summary: diag.summary || 'syntax error' });
-        }
-      } catch {}
-    }
-
-    let verifyCmdRes = null;
-    if (diagErrors.length === 0 && verifyCommand && String(verifyCommand).trim()) {
-      const parsedCmd = splitCodingShellCommand(String(verifyCommand).trim());
-      if (!parsedCmd.command) {
-        verifyCmdRes = { ok: false, exitCode: 1, error: 'Verification command could not be parsed.' };
-      } else {
-        verifyCmdRes = await execInSession({
-          workspaceId,
-          sessionId: parent.sessionId,
-          command: parsedCmd.command,
-          args: parsedCmd.args || [],
-          timeoutMs: 45_000,
-        });
-      }
-    }
-    const verifyOk = diagErrors.length === 0 && (!verifyCmdRes || (verifyCmdRes.ok && Number(verifyCmdRes.exitCode ?? 0) === 0));
-    const verificationLayer = {
-      ok: verifyOk,
-      summary: verifyOk
-        ? (verifyCmdRes ? `Diagnostics + "${verifyCommand}" passed.` : `Static diagnostics passed (${allChanged.length} file(s)).`)
-        : (diagErrors.length
-          ? `${diagErrors.length} file(s) failed syntax diagnostics after merge.`
-          : `Verification command failed: ${verifyCmdRes?.error || verifyCmdRes?.stderr || `exit ${verifyCmdRes?.exitCode}`}`),
-      details: { diagErrors, ...(verifyCmdRes ? { exitCode: verifyCmdRes.exitCode, stdout: String(verifyCmdRes.stdout || '').slice(0, 800), stderr: String(verifyCmdRes.stderr || '').slice(0, 800) } : {}) },
-    };
-
-    // Layer 3 (LSP): When the warm TS LSP daemon is available, inspect merged shared symbols for signature issues.
-    if (sharedJsTs.length > 0 && resolveLocalTscBin()) {
-      try {
-        let lspSymbolsCount = 0;
-        const lspIssues = [];
-        for (const rel of sharedJsTs.slice(0, 12)) {
-          const safe = resolveInsideDir(parent.worktreeDir, rel);
-          if (!fs.existsSync(safe.absPath) || !fs.statSync(safe.absPath).isFile()) continue;
-          await runTsLspSession(parent.worktreeDir, rel, async ({ request, resolveTarget }) => {
-            const tgt = resolveTarget(rel);
-            if (!tgt?.ok) return;
-            const symRes = await request('textDocument/documentSymbol', {
-              textDocument: { uri: tgt.uri },
-            });
-            const countItems = items => {
-              if (!Array.isArray(items)) return 0;
-              return items.reduce((n, it) => n + 1 + countItems(it?.children), 0);
-            };
-            lspSymbolsCount += countItems(symRes);
-            const diagRes = await request('textDocument/diagnostic', {
-              textDocument: { uri: tgt.uri },
-            }).catch(() => null);
-            const items = Array.isArray(diagRes?.items) ? diagRes.items : [];
-            for (const d of items) {
-              if (Number(d?.severity) === 1) {
-                lspIssues.push({
-                  file: rel,
-                  symbol: '',
-                  severity: 'error',
-                  message: `LSP error on merged file: ${String(d?.message || '').slice(0, 200)}`,
-                });
-              }
-            }
-          });
-        }
-        signatureLayer.details.lspChecked = true;
-        signatureLayer.details.lspSymbolsCount = lspSymbolsCount;
-        if (lspIssues.length > 0) {
-          signatureIssues.push(...lspIssues);
-          signatureLayer.details.issues = signatureIssues;
-          signatureLayer.ok = false;
-          signatureLayer.summary = `${signatureIssues.filter(i => i.severity === 'error').length} signature/LSP conflict(s) across ${sharedJsTs.length} shared file(s).`;
-        } else if (signatureLayer.ok) {
-          signatureLayer.summary = `Compatible across ${sharedJsTs.length} shared file(s) (LSP verified ${lspSymbolsCount} symbol(s)).`;
-        }
-      } catch {
-        signatureLayer.details.lspChecked = false;
-      }
-    }
-
-    const allOk = textualLayer.ok && verificationLayer.ok && signatureLayer.ok;
-    let merged = false;
-    if (dryRun || !allOk) {
-      safeAbort();
-    } else {
-      const commitRes = runGitSync(parent.worktreeDir, ['commit', '--no-edit'], 15_000);
-      if (!commitRes.ok) {
-        safeAbort();
-        return {
-          ok: false,
-          status: 500,
-          dryRun: false,
-          merged: false,
-          parentBranch: parent.branch,
-          childBranch: rawChildRef,
-          sharedFiles,
-          layers: { textualMerge: textualLayer, verification: verificationLayer, signatureCompatibility: signatureLayer },
-          signatureIssues,
-          error: `Merge commit failed: ${String(commitRes.stderr || commitRes.stdout || '').slice(0, 300)}`,
-        };
-      }
-      merged = true;
-      for (const rel of childChanged) {
-        if (!parent.modifiedFiles) parent.modifiedFiles = new Set();
-        parent.modifiedFiles.add(rel);
-      }
-      bumpWorktreeEpoch(parent, 'merge_subagent');
-      persistCodingState();
-    }
-
-    return {
-      ok: allOk,
-      status: allOk ? 200 : 409,
-      dryRun: Boolean(dryRun),
-      merged,
-      parentBranch: parent.branch,
-      childBranch: rawChildRef,
-      sharedFiles,
-      layers: {
-        textualMerge: textualLayer,
-        verification: verificationLayer,
-        signatureCompatibility: signatureLayer,
-      },
-      signatureIssues,
-      ...(allOk ? {} : { error: !verificationLayer.ok ? verificationLayer.summary : signatureLayer.summary }),
-    };
-  };
-
-  const resolveTeamPermission = ({ workspaceId = 'default', requestId = '', decision = 'approved_once', decidedBy = 'user' } = {}) => {
-    const { board } = getOrCreateTeamBoard(workspaceId);
-    const reqObj = board.permissions.find(p => p.id === String(requestId || '').trim());
-    if (!reqObj) return { ok: false, status: 404, error: 'Permission request not found.' };
-    const dec = String(decision || '').trim().toLowerCase();
-    if (dec !== 'approved_once' && dec !== 'approved_always' && dec !== 'denied') {
-      return { ok: false, status: 400, error: `Invalid decision "${decision}".` };
-    }
-    reqObj.status = dec;
-    reqObj.decidedBy = String(decidedBy || 'user').trim().slice(0, 64);
-    reqObj.decidedAt = new Date().toISOString();
-    persistCodingState();
-    return { ok: true, request: reqObj, summary: summarizeTeamState(board) };
-  };
+  const {
+    getTeamState,
+    listTeamLeases,
+    acquireTeamLease,
+    releaseTeamLease,
+    createTeamTask,
+    quarantineTeamOutput,
+    updateTeamTask,
+    sendTeamMessage,
+    markTeamMessagesRead,
+    requestTeamPermission,
+    mergeSubagentWorktree,
+    resolveTeamPermission,
+  } = createCodingTeamBoardManager({
+    getOrCreateTeamBoard,
+    persistCodingState,
+    sanitizeRelPath,
+    requireSession,
+    runGitSync,
+    resolveInsideDir,
+    execInSession,
+    resolveLocalTscBin,
+    runTsLspSession,
+    bumpWorktreeEpoch,
+  });
 
   // ==========================================================================
   // Category 4: Execution Security, OS Sandbox, Teleport / Resume & IDE Bridge
@@ -5336,11 +5127,47 @@ export function createCodingSessionManager({
     };
     const available = [];
     const hasBwrap = hasBin('bwrap');
+    const hasDocker = hasBin('docker');
     const hasSandboxExec = hasBin('sandbox-exec');
     const hasUnshare = hasBin('unshare');
     if (hasBwrap) available.push('bwrap');
+    if (hasDocker) available.push('docker');
     if (hasSandboxExec) available.push('sandbox-exec');
     if (hasUnshare) available.push('unshare');
+
+    let usableBwrap = false;
+    if (hasBwrap) {
+      try {
+        const probe = spawnSync(
+          'bwrap',
+          ['--ro-bind', '/', '/', '--unshare-pid', '--unshare-net', '--', 'true'],
+          { encoding: 'utf8', timeout: 3000 }
+        );
+        usableBwrap = probe.status === 0;
+      } catch {
+        usableBwrap = false;
+      }
+    }
+
+    const dockerImage = resolveSandboxDockerImage();
+    let usableDocker = false;
+    if (hasDocker && process.env.AIKB_ENABLE_DOCKER_CODING_SANDBOX !== '0') {
+      try {
+        const infoProbe = spawnSync('docker', ['info', '--format', '{{.ServerVersion}}'], {
+          encoding: 'utf8',
+          timeout: 2500,
+        });
+        if (infoProbe.status === 0 && String(infoProbe.stdout || '').trim()) {
+          const imgProbe = spawnSync('docker', ['image', 'inspect', dockerImage], {
+            stdio: 'ignore',
+            timeout: 2000,
+          });
+          usableDocker = imgProbe.status === 0;
+        }
+      } catch {
+        usableDocker = false;
+      }
+    }
 
     let usableUnshare = false;
     if (hasUnshare) {
@@ -5385,7 +5212,7 @@ export function createCodingSessionManager({
     const brokerAvail = Boolean(credentialBroker || typeof ensureCredentialBroker === 'function');
 
     let caps;
-    if (hasBwrap) {
+    if (usableBwrap) {
       caps = {
         backend: 'bwrap',
         label: 'Bubblewrap (bwrap) + Sandlock profile',
@@ -5401,7 +5228,26 @@ export function createCodingSessionManager({
         egressProxyAvailable: egressAvail,
         credentialBrokerAvailable: brokerAvail,
         availableBinaries: available,
-        notes: 'Full Linux mount/PID/IPC/UTS/network namespace isolation with read-only host mounts and offline default egress.',
+        notes: 'Full Linux mount/PID/IPC/UTS/network namespace isolation with read-only host mounts, real compound shell inside sandbox, and offline default egress.',
+      };
+    } else if (usableDocker) {
+      caps = {
+        backend: 'docker',
+        label: `Docker Container Sandbox (${dockerImage})`,
+        isolationTier: microVmAvail ? 'microvm_worker' : 'docker_container',
+        osIsolated: true,
+        supportsCompoundShell: true,
+        networkIsolated: true,
+        filesystemConfined: true,
+        defaultNetworkPolicy: DEFAULT_EGRESS_NETWORK_POLICY,
+        dockerImage,
+        landlockSupported: hasLandlock,
+        seccompSupported: hasSeccomp,
+        microVmWorkerAvailable: microVmAvail,
+        egressProxyAvailable: egressAvail,
+        credentialBrokerAvailable: brokerAvail,
+        availableBinaries: available,
+        notes: 'Read-only hardened Docker container with --cap-drop=ALL, no-new-privileges, --network=none offline default, and real compound shell inside workspace mount.',
       };
     } else if (hasSandboxExec) {
       caps = {
@@ -5419,7 +5265,7 @@ export function createCodingSessionManager({
         egressProxyAvailable: egressAvail,
         credentialBrokerAvailable: brokerAvail,
         availableBinaries: available,
-        notes: 'macOS Seatbelt profile confining writes to the active worktree and /tmp with offline default egress.',
+        notes: 'macOS Seatbelt profile confining writes to the active worktree and /tmp with real shell inside sandbox and offline default egress.',
       };
     } else if (usableUnshare) {
       caps = {
@@ -5455,9 +5301,9 @@ export function createCodingSessionManager({
         egressProxyAvailable: egressAvail,
         credentialBrokerAvailable: brokerAvail,
         availableBinaries: available,
-        notes: hasUnshare
-          ? 'unshare binary present but restricted by container kernel; enforcing strict allowlist, worktree cwd confinement, Sandlock profile, offline default egress, and brokered secret redaction.'
-          : 'No OS sandbox binary detected; enforcing strict allowlist, worktree cwd confinement, Sandlock profile, offline default egress, and brokered secret redaction.',
+        notes: hasBwrap || hasDocker || hasUnshare
+          ? 'Sandbox binary present but unavailable in current kernel/daemon (or Docker image not cached); enforcing fallback allowlist, worktree cwd confinement, and brokered secret redaction.'
+          : 'No OS/container sandbox detected; enforcing fallback allowlist, worktree cwd confinement, and brokered secret redaction. Install bwrap, cache Docker sandbox image, or configure SANDBOX_WORKER_URL for full sandboxed shell grammar.',
       };
     }
     cachedSandboxCaps = caps;
@@ -5544,1042 +5390,72 @@ export function createCodingSessionManager({
         available: Boolean(microVmWorker?.isAvailable?.()),
       },
       allowedBinariesCount: ALLOWED_CODING_COMMANDS.size,
-    };
-  };
-
-  const teleportSigningKey = loadOrCreateLocalKey('teleportSigningKey', process.env.AIKB_TELEPORT_SECRET || '');
-
-  const signTeleportDigest = (bundle) => {
-    const payload = JSON.stringify({
-      digest: bundle.digest,
-      expiresAt: bundle.expiresAt,
-      workspaceId: bundle.workspaceId,
-      sessionId: bundle.sessionId,
-      permissionMode: bundle.permissionMode,
-      allowRules: bundle.allowRules || [],
-      askRules: bundle.askRules || [],
-      denyRules: bundle.denyRules || [],
-    });
-    return crypto.createHmac('sha256', teleportSigningKey).update(payload).digest('hex');
-  };
-
-  const verifyTeleportSignature = (bundle) => {
-    const provided = String(bundle?.serverSignature || '').trim();
-    if (!/^[0-9a-f]{64}$/i.test(provided)) return false;
-    const expected = signTeleportDigest(bundle);
-    try {
-      return crypto.timingSafeEqual(Buffer.from(provided, 'hex'), Buffer.from(expected, 'hex'));
-    } catch {
-      return false;
-    }
-  };
-
-  const teleportBundles = new Map();
-  const teleportFilePath = path.resolve(resolvedDataDir, 'teleport-bundles.json');
-  try {
-    if (fs.existsSync(teleportFilePath)) {
-      const saved = JSON.parse(fs.readFileSync(teleportFilePath, 'utf8'));
-      if (Array.isArray(saved)) {
-        for (const item of saved.slice(-40)) {
-          if (item?.bundleId && item?.handoffCode) teleportBundles.set(item.bundleId, item);
-        }
-      }
-    }
-  } catch {}
-  const persistTeleportBundles = () => {
-    try {
-      const list = Array.from(teleportBundles.values()).slice(-40);
-      writeJsonAtomicSync(teleportFilePath, list, 0o600);
-    } catch {}
-  };
-
-  const createTeleportBundle = async ({
-    workspaceId = 'default',
-    sessionId = '',
-    sourceSurface = 'web',
-    targetSurface = 'cli',
-    threadId = 'thread-coordinator',
-    threadTitle = 'Coordinator',
-    recentTurns = [],
-  } = {}) => {
-    const ws = normalizeWorkspaceId(workspaceId || 'default');
-    const policy = getWorkspacePermissionPolicy(ws);
-    let sessionMeta = {
-      sessionId: String(sessionId || '').trim(),
-      title: 'Workspace Session',
-      branch: 'main',
-      baseRef: 'HEAD',
-    };
-    let modifiedFiles = [];
-    let diffSummary = { totalFiles: 0, totalAdditions: 0, totalDeletions: 0 };
-    let diagnosticsSummary = { errorCount: 0, warningCount: 0 };
-
-    if (sessionId) {
-      const chk = requireSession(ws, sessionId);
-      if (chk.ok) {
-        sessionMeta = {
-          sessionId: chk.session.sessionId,
-          title: chk.session.title || 'Coding Session',
-          branch: chk.session.branch || 'main',
-          baseRef: chk.session.baseRef || 'HEAD',
-        };
-        const diffRes = await getDiff({ workspaceId: ws, sessionId: chk.session.sessionId }).catch(() => null);
-        if (diffRes?.ok) {
-          modifiedFiles = (Array.isArray(diffRes.files) ? diffRes.files : []).map(f => f.path).filter(Boolean);
-          diffSummary = {
-            totalFiles: Number(diffRes.totalFiles || modifiedFiles.length || 0),
-            totalAdditions: Number(diffRes.totalAdditions || 0),
-            totalDeletions: Number(diffRes.totalDeletions || 0),
-          };
-        }
-      }
-    }
-
-    const bundleId = `tp_${crypto.randomBytes(6).toString('hex')}`;
-    const handoffCode = `AIKB-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const bundle = buildTeleportSessionBundle({
-      bundleId,
-      handoffCode,
-      sourceSurface: normalizePortableSurface(sourceSurface),
-      targetSurface: normalizePortableSurface(targetSurface),
-      workspaceId: ws,
-      sessionId: sessionMeta.sessionId,
-      title: sessionMeta.title,
-      branch: sessionMeta.branch,
-      baseRef: sessionMeta.baseRef,
-      permissionMode: policy.mode,
-      allowRules: policy.allowRules,
-      askRules: policy.askRules,
-      denyRules: policy.denyRules,
-      threadId,
-      threadTitle,
-      recentTurns,
-      modifiedFiles,
-      diffSummary,
-      diagnosticsSummary,
-    });
-    bundle.serverSignature = signTeleportDigest(bundle);
-    teleportBundles.set(bundle.bundleId, bundle);
-    while (teleportBundles.size > 40) {
-      const oldest = teleportBundles.keys().next().value;
-      if (oldest) teleportBundles.delete(oldest);
-      else break;
-    }
-    persistTeleportBundles();
-    return {
-      ok: true,
-      bundle,
-      cliResumeCommand: `node bin/aikb-cli.mjs resume ${bundle.handoffCode}`,
-    };
-  };
-
-  const listTeleportBundles = ({ workspaceId = 'default' } = {}) => {
-    const ws = normalizeWorkspaceId(workspaceId || 'default');
-    const items = Array.from(teleportBundles.values())
-      .filter(b => b.workspaceId === ws)
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
-      .slice(0, 20);
-    return { ok: true, workspaceId: ws, bundles: items };
-  };
-
-  const resumeTeleportBundle = ({ workspaceId = 'default', codeOrId = '', bundleJson = '' } = {}) => {
-    const ws = normalizeWorkspaceId(workspaceId || 'default');
-    let candidate = null;
-    if (bundleJson) {
-      const checked = validateTeleportSessionBundle(bundleJson);
-      if (!checked.ok) return { ok: false, status: 400, error: checked.error };
-      candidate = checked.bundle;
-      if (candidate.workspaceId && candidate.workspaceId !== ws) {
-        return { ok: false, status: 403, error: 'Teleport bundle belongs to another workspace.' };
-      }
-      if (!verifyTeleportSignature(candidate)) {
-        return { ok: false, status: 400, error: 'Teleport bundle server signature verification failed.' };
-      }
-      teleportBundles.set(candidate.bundleId, candidate);
-      persistTeleportBundles();
-    } else {
-      const needle = String(codeOrId || '').trim().toUpperCase();
-      if (!needle) return { ok: false, status: 400, error: 'Provide a handoff code, bundleId, or bundle JSON.' };
-      for (const b of teleportBundles.values()) {
-        if (b.workspaceId !== ws) continue;
-        if (String(b.handoffCode || '').toUpperCase() === needle || String(b.bundleId || '').toUpperCase() === needle) {
-          candidate = b;
-          break;
-        }
-      }
-      if (!candidate) {
-        return { ok: false, status: 404, error: `No teleport bundle found matching "${codeOrId}".` };
-      }
-      const checked = validateTeleportSessionBundle(candidate);
-      if (!checked.ok) return { ok: false, status: 400, error: checked.error };
-      candidate = checked.bundle;
-      if (candidate.serverSignature && !verifyTeleportSignature(candidate)) {
-        return { ok: false, status: 400, error: 'Teleport bundle server signature verification failed.' };
-      }
-    }
-
-    // Apply carried-over permission mode and rules cleanly (verified by HMAC when present)
-    if (candidate.permissionMode || Array.isArray(candidate.allowRules) || Array.isArray(candidate.denyRules)) {
-      const sigOk = verifyTeleportSignature(candidate);
-      const currentPol = getWorkspacePermissionPolicy(ws);
-      const mergedDeny = Array.from(new Set([...(currentPol.denyRules || []), ...(candidate.denyRules || [])]));
-      updatePermissionPolicy({
-        workspaceId: ws,
-        patch: {
-          ...(candidate.permissionMode ? { mode: candidate.permissionMode } : {}),
-          ...(sigOk && Array.isArray(candidate.allowRules) ? { allowRules: candidate.allowRules } : {}),
-          ...(sigOk && Array.isArray(candidate.askRules) ? { askRules: candidate.askRules } : {}),
-          denyRules: mergedDeny,
-        },
-      });
-    }
-
-    const activeSessionExists = candidate.sessionId ? sessions.has(candidate.sessionId) : false;
-    return {
-      ok: true,
-      workspaceId: ws,
-      bundle: candidate,
-      activeSessionExists,
-      policy: getWorkspacePermissionPolicy(ws),
-    };
-  };
-
-  const getIdeConfig = ({ ide = 'vscode', origin = 'http://localhost:3000' } = {}) => {
-    const cleanIde = String(ide || 'vscode').trim().toLowerCase() === 'jetbrains' ? 'jetbrains' : 'vscode';
-    return {
-      ok: true,
-      ...buildIdeIntegrationConfig(cleanIde, origin),
-    };
-  };
-
-  // Category 5: Code-Pack Repo/CI Slot Connectors (GitHub / GitLab / Linear / CI)
-  const connectorSealKey = loadOrCreateLocalKey(
-    'connectorSealKey',
-    process.env.AIKB_CONNECTOR_KEY || process.env.AIKB_VAULT_SEAL_SECRET || ''
-  );
-
-  const sealConnectorToken = (plain = '') => {
-    const val = String(plain || '');
-    if (!val) return '';
-    const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', connectorSealKey, iv);
-    const enc = Buffer.concat([cipher.update(val, 'utf8'), cipher.final()]);
-    const tag = cipher.getAuthTag();
-    return `enc:v1:${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
-  };
-
-  const unsealConnectorToken = (stored = '') => {
-    const val = String(stored || '');
-    if (!val) return '';
-    if (!val.startsWith('enc:v1:')) return val;
-    const parts = val.split(':');
-    if (parts.length !== 5) return '';
-    try {
-      const iv = Buffer.from(parts[2], 'hex');
-      const tag = Buffer.from(parts[3], 'hex');
-      const enc = Buffer.from(parts[4], 'hex');
-      const decipher = crypto.createDecipheriv('aes-256-gcm', connectorSealKey, iv);
-      decipher.setAuthTag(tag);
-      return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
-    } catch {
-      return '';
-    }
-  };
-
-  const codeConnectorsFilePath = path.resolve(resolvedDataDir, 'code-connectors.json');
-  const readCodeConnectorsStore = () => {
-    try {
-      if (!fs.existsSync(codeConnectorsFilePath)) return {};
-      const parsed = JSON.parse(fs.readFileSync(codeConnectorsFilePath, 'utf8'));
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-    } catch {
-      return {};
-    }
-  };
-  const writeCodeConnectorsStore = (store) => {
-    try {
-      writeJsonAtomicSync(codeConnectorsFilePath, store, 0o600);
-    } catch {}
-  };
-
-  const collectKnownConnectorSecrets = (workspaceId = 'default') => {
-    const ws = normalizeWorkspaceId(workspaceId || 'default');
-    const secrets = [];
-    try {
-      const store = readCodeConnectorsStore();
-      const wsMap = store[ws] && typeof store[ws] === 'object' ? store[ws] : {};
-      for (const entry of Object.values(wsMap)) {
-        const plain = unsealConnectorToken(entry?.token || '');
-        if (plain && plain.length >= 6) secrets.push(plain);
-      }
-    } catch {}
-    for (const [k, v] of Object.entries(process.env)) {
-      if (v && /(?:TOKEN|API_KEY|SECRET|PASSWORD)/i.test(k) && String(v).length >= 10) {
-        secrets.push(String(v));
-      }
-    }
-    return secrets;
-  };
-
-  const getCodeSlotConnectors = ({ workspaceId = 'default' } = {}) => {
-    const ws = normalizeWorkspaceId(workspaceId || 'default');
-    const store = readCodeConnectorsStore();
-    const wsMap = store[ws] && typeof store[ws] === 'object' ? store[ws] : {};
-    const slotIds = Array.from(new Set([...CODE_PACK_SLOT_IDS, ...Object.keys(wsMap)]));
-    const connectors = slotIds.map(slotId => {
-      const saved = wsMap[slotId] && typeof wsMap[slotId] === 'object' ? wsMap[slotId] : { slotId };
-      return serializePublicConnectorBinding({
-        ...saved,
-        slotId,
-        token: unsealConnectorToken(saved.token || ''),
-      });
-    });
-    return { ok: true, workspaceId: ws, connectors };
-  };
-
-  const upsertCodeSlotConnector = async ({ workspaceId = 'default', slotId = '', input = {} } = {}) => {
-    const ws = normalizeWorkspaceId(workspaceId || 'default');
-    const check = validateRepoConnectorInput(slotId, input);
-    if (!check.ok || !check.normalized) {
-      return { ok: false, status: 400, error: check.errors.join(' ') || 'Invalid connector config.', errors: check.errors };
-    }
-    const store = readCodeConnectorsStore();
-    const wsMap = store[ws] && typeof store[ws] === 'object' ? { ...store[ws] } : {};
-    const prev = wsMap[check.normalized.slotId] || {};
-    const prevPlainToken = unsealConnectorToken(prev.token || '');
-    const nextPlainToken = check.normalized.clearToken
-      ? ''
-      : check.normalized.token !== undefined
-        ? check.normalized.token
-        : prevPlainToken;
-
-    let brokerHandle = '';
-    let brokered = false;
-    if (nextPlainToken) {
-      try {
-        const broker = await resolveCredentialBroker();
-        if (broker) {
-          const synced = await broker.rpc('coding.syncConnectorToken', {
-            workspaceId: ws,
-            slotId: check.normalized.slotId,
-            provider: check.normalized.provider,
-            token: nextPlainToken,
-          });
-          if (synced?.ok && synced.handle) {
-            brokerHandle = String(synced.handle);
-            brokered = true;
-          }
-        }
-      } catch {}
-    }
-
-    const record = {
-      slotId: check.normalized.slotId,
-      provider: check.normalized.provider,
-      label: check.normalized.label,
-      repoSlug: check.normalized.repoSlug,
-      targetBranch: check.normalized.targetBranch,
-      apiBaseUrl: check.normalized.apiBaseUrl,
-      ciWorkflow: check.normalized.ciWorkflow,
-      projectKey: check.normalized.projectKey,
-      enabled: check.normalized.enabled,
-      token: sealConnectorToken(nextPlainToken),
-      brokerHandle,
-      brokered,
-      updatedAt: new Date().toISOString(),
-    };
-    wsMap[record.slotId] = record;
-    store[ws] = wsMap;
-    writeCodeConnectorsStore(store);
-    return {
-      ok: true,
-      workspaceId: ws,
-      connector: serializePublicConnectorBinding({ ...record, token: nextPlainToken }),
-      connectors: getCodeSlotConnectors({ workspaceId: ws }).connectors,
-    };
-  };
-
-  const deleteCodeSlotConnector = ({ workspaceId = 'default', slotId = '' } = {}) => {
-    const ws = normalizeWorkspaceId(workspaceId || 'default');
-    const cleanSlot = String(slotId || '').trim().toLowerCase();
-    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(cleanSlot)) {
-      return { ok: false, status: 400, error: 'Invalid slot identifier.' };
-    }
-    const store = readCodeConnectorsStore();
-    if (store[ws] && typeof store[ws] === 'object' && store[ws][cleanSlot]) {
-      delete store[ws][cleanSlot];
-      writeCodeConnectorsStore(store);
-    }
-    return {
-      ok: true,
-      workspaceId: ws,
-      deletedSlot: cleanSlot,
-      connectors: getCodeSlotConnectors({ workspaceId: ws }).connectors,
-    };
-  };
-
-  const getCodePackBrief = ({ workspaceId = 'default' } = {}) => {
-    const ws = normalizeWorkspaceId(workspaceId || 'default');
-    const wsSessions = listSessions(ws);
-    const { connectors } = getCodeSlotConnectors({ workspaceId: ws });
-    let openPrCount = 0;
-    const sessionSummaries = wsSessions.slice(0, 6).map(s => {
-      const full = sessions.get(s.sessionId);
-      const modifiedFiles = full?.modifiedFiles ? full.modifiedFiles.size : Number(s.modifiedCount || 0);
-      const lastDiag = full?.lastDiagnostics || null;
-      const errCount = Number(lastDiag?.errorCount || 0);
-      const warnCount = Number(lastDiag?.warningCount || 0);
-      if (full?.pullRequestUrl) openPrCount += 1;
-      return {
-        sessionId: s.sessionId,
-        title: s.title || s.sessionId,
-        branch: s.branch || 'main',
-        modifiedCount: modifiedFiles,
-        worktreeEpoch: Math.max(0, Number(full?.worktreeEpoch ?? s.worktreeEpoch) || 0),
-        errorCount: errCount,
-        warningCount: warnCount,
-      };
-    });
-    const brief = buildCodePackBriefSummary({
-      sessions: sessionSummaries,
-      connectors,
-      openPrCount,
-      activeBranch: sessionSummaries[0]?.branch || '',
-    });
-    return {
-      ok: true,
-      workspaceId: ws,
-      brief,
-      connectors,
-    };
-  };
-
-  const declareEditPlan = ({
-    workspaceId = 'default',
-    sessionId = '',
-    summary = '',
-    targetFiles = [],
-    invariants = [],
-    verificationCommands = [],
-    risks = [],
-    expectedEpoch = undefined,
-    racState = null,
-    tainted = false,
-    taintedReasons = [],
-  } = {}) => {
-    const chk = requireSession(workspaceId, sessionId);
-    if (!chk.ok) return chk;
-    const s = chk.session;
-    const epChk = evaluateExpectedWorktreeEpoch(s.worktreeEpoch, expectedEpoch);
-    if (!epChk.ok) return epChk;
-    const norm = normalizeEditPlan(
-      { summary, targetFiles, invariants, verificationCommands, risks },
-      { worktreeEpoch: epChk.currentEpoch }
-    );
-    if (!norm.ok) return norm;
-    s.editPlan = norm.plan;
-    if (!Array.isArray(s.attemptedHypotheses)) s.attemptedHypotheses = [];
-    s.attemptedHypotheses.push(`Plan: ${norm.plan.summary}`.slice(0, 200));
-    if (s.attemptedHypotheses.length > 20) s.attemptedHypotheses = s.attemptedHypotheses.slice(-20);
-    s.updatedAt = new Date().toISOString();
-    persistCodingState();
-    emitSessionEvent(s.sessionId, {
-      type: 'plan_declared',
-      sessionId: s.sessionId,
-      worktreeEpoch: epChk.currentEpoch,
-      summary: norm.plan.summary,
-      targetFileCount: norm.plan.targetFiles.length,
-      timestamp: s.updatedAt,
-    });
-    try {
-      recordSubtaskEpisode({
-        workspaceId,
-        sessionId: s.sessionId,
-        racState,
-        tainted,
-        taintedReasons,
-        episode: {
-          subtaskType: 'plan',
-          goal: norm.plan.summary,
-          targetFiles: norm.plan.targetFiles,
-          outcome: 'success',
-          lesson: norm.plan.invariants.length > 0
-            ? `Plan invariants: ${norm.plan.invariants.slice(0, 3).join('; ')}`
-            : `Planned edits for ${norm.plan.targetFiles.slice(0, 4).join(', ') || 'worktree'}.`,
-          evidence: `epoch=${epChk.currentEpoch}`,
-          worktreeEpoch: epChk.currentEpoch,
-        },
-      });
-    } catch (err) {
-      void err;
-    }
-    return {
-      ok: true,
-      sessionId: s.sessionId,
-      worktreeEpoch: epChk.currentEpoch,
-      plan: norm.plan,
-    };
-  };
-
-  const getEditPlan = ({ workspaceId = 'default', sessionId = '' } = {}) => {
-    const chk = requireSession(workspaceId, sessionId);
-    if (!chk.ok) return chk;
-    const s = chk.session;
-    const currentEpoch = Math.max(0, Number(s.worktreeEpoch) || 0);
-    const plan = s.editPlan || null;
-    return {
-      ok: true,
-      sessionId: s.sessionId,
-      worktreeEpoch: currentEpoch,
-      plan,
-      isStale: Boolean(plan && Math.max(0, Number(plan.worktreeEpoch) || 0) !== currentEpoch),
-    };
-  };
-
-  const resolveMemoryProvenanceInputs = ({
-    workspaceId = 'default',
-    racState = null,
-    tainted = false,
-    taintedReasons = [],
-    source = 'internal_memory',
-  } = {}) => {
-    const wsTaint = sandboxRuntime?.getWorkspaceTaintStatus?.(workspaceId) || null;
-    const wsTainted = Boolean(wsTaint?.workspaceTainted);
-    const wsReasons = Array.isArray(wsTaint?.reasons) ? wsTaint.reasons.map(String).filter(Boolean) : [];
-    const extraReasons = Array.isArray(taintedReasons) ? taintedReasons.map(String).filter(Boolean) : [];
-    const mergedTaintReasons = Array.from(new Set([...wsReasons, ...extraReasons]));
-    const effectiveTainted = Boolean(tainted || wsTainted || mergedTaintReasons.length > 0);
-    const effectiveRacState = racState && typeof racState === 'object'
-      ? racState
-      : wsTainted
-        ? { poisoned: true, taintSignals: wsReasons.length > 0 ? wsReasons : ['workspace_tainted'] }
-        : null;
-    const effectiveSource = wsTainted && !String(source || '').startsWith('untrusted')
-      ? 'untrusted_workspace'
-      : String(source || 'internal_memory');
-    return {
-      tainted: effectiveTainted,
-      taintedReasons: mergedTaintReasons,
-      racState: effectiveRacState,
-      source: effectiveSource,
-    };
-  };
-
-  const refreshStratumMemory = ({
-    workspaceId = 'default',
-    sessionId = '',
-    maxCommits = 60,
-    buildSymbols = true,
-    force = false,
-    racState = null,
-    tainted = false,
-    taintedReasons = [],
-  } = {}) => {
-    if (!ablationConfig.stratum) {
-      return { ok: true, skipped: true, reason: 'ablated:stratum', l0: null, l1Notes: [], l2Ledger: [] };
-    }
-    const tgt = resolveStratumTargetDir(workspaceId, sessionId);
-    if (!tgt.ok) return tgt;
-    const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
-    const activeDir = tgt.worktreeDir || tgt.repoRoot;
-    const headCommit = getGitHeadCommit(activeDir) || getGitHeadCommit(tgt.repoRoot);
-    const nowIso = new Date().toISOString();
-    const prov = resolveMemoryProvenanceInputs({
-      workspaceId: tgt.workspaceId,
-      racState,
-      tainted,
-      taintedReasons,
-      source: 'memcoder_commit_history',
-    });
-    const distillGate = evaluateStratumL1ProvenanceGate({
-      title: 'Stratum refresh commit distillation',
-      content: 'git history distillation',
-      source: prov.source,
-      verifiedBy: 'memcoder_git_history',
-      tainted: prov.tainted,
-      taintedReasons: prov.taintedReasons,
-      racState: prov.racState,
-      sessionId: tgt.session?.sessionId || '',
-      workspaceId: tgt.workspaceId,
-    });
-
-    // Incremental L0 git co-change frequency edges + MemCoder commit distillation
-    const gitRoot = fs.existsSync(path.join(activeDir, '.git')) ? activeDir : tgt.repoRoot;
-    const needLogScan = force || !store.l0.lastIndexedCommit || (headCommit && headCommit !== store.l0.lastIndexedCommit);
-    let commitsParsed = 0;
-    let commitsDistilled = 0;
-    let commitsDistilledBlocked = false;
-    if (needLogScan && gitRoot && fs.existsSync(path.join(gitRoot, '.git'))) {
-      const logRaw = readGitLogCoChangeRaw(gitRoot, maxCommits);
-      const parsed = computeGitCoChangeEdges(logRaw, force ? [] : store.l0.coChangeEdges, {
-        stopAtCommit: force ? '' : store.l0.lastIndexedCommit,
-      });
-      store.l0.coChangeEdges = parsed.edges;
-      commitsParsed = parsed.commitsParsed;
-      store.l0.indexedCommits = force ? parsed.commitsParsed : store.l0.indexedCommits + parsed.commitsParsed;
-      if (parsed.newestCommitHash) {
-        store.l0.lastIndexedCommit = parsed.newestCommitHash;
-      }
-      if (!distillGate.allowed) {
-        commitsDistilledBlocked = true;
-      } else {
-        try {
-          const distillRaw = readGitLogDistillRaw(gitRoot, maxCommits);
-          const parsedCommits = parseGitCommitLogForDistillation(distillRaw);
-          const distilled = distillCommitEntriesToMemory(
-            parsedCommits,
-            force ? [] : (store.commitMemories || []),
-            { headCommit: headCommit || parsed.newestCommitHash || '' }
-          );
-          store.commitMemories = distilled.memories;
-          commitsDistilled = distilled.addedCount;
-        } catch (err) {
-          void err;
-        }
-      }
-    }
-    if (headCommit) store.l0.headCommit = headCommit;
-
-    // L0 symbol graph summary (reusing epoch-keyed sessionCodeGraphs cache when present)
-    if (buildSymbols && activeDir && fs.existsSync(activeDir)) {
-      let graph = null;
-      if (tgt.session) {
-        const curEpoch = Math.max(0, Number(tgt.session.worktreeEpoch) || 0);
-        const cached = sessionCodeGraphs.get(tgt.session.sessionId);
-        if (cached && cached.epoch === curEpoch) {
-          graph = cached.graph;
-        }
-      }
-      if (!graph) {
-        const paths = walkTrackableFiles(activeDir, activeDir, [], 0, {
-          maxFiles: 220,
-          maxDepth: 7,
-          includeAllText: false,
-        });
-        const filesMap = new Map();
-        for (const rel of paths) {
-          try {
-            const raw = fs.readFileSync(path.join(activeDir, rel), 'utf8');
-            if (raw.includes('\0')) continue;
-            filesMap.set(rel, raw);
-          } catch {}
-        }
-        graph = buildCodeGraph(filesMap);
-        if (tgt.session) {
-          sessionCodeGraphs.set(tgt.session.sessionId, {
-            graph,
-            files: filesMap,
-            epoch: Math.max(0, Number(tgt.session.worktreeEpoch) || 0),
-          });
-        }
-      }
-      store.l0.symbolSummary = summarizeSymbolGraphForStratum(graph);
-    }
-    store.l0.updatedAt = nowIso;
-
-    // Staleness check on commit-pinned L1 notes
-    const changedByCommit = {};
-    if (headCommit && gitRoot && fs.existsSync(path.join(gitRoot, '.git'))) {
-      const uniquePins = new Set(
-        (store.l1Notes || [])
-          .map(n => n.pinnedCommit)
-          .filter(pin => pin && pin !== headCommit)
-      );
-      for (const pin of uniquePins) {
-        changedByCommit[pin] = getGitChangedFilesBetween(gitRoot, pin, headCommit);
-      }
-    }
-    const staleRes = markStaleL1Notes(store.l1Notes, changedByCommit, headCommit, nowIso);
-    store.l1Notes = staleRes.notes;
-    store.updatedAt = nowIso;
-    persistStratumStore(store);
-
-    return {
-      ok: true,
-      workspaceId: tgt.workspaceId,
-      repoKey: store.repoKey,
-      headCommit,
-      commitsParsed,
-      commitsDistilled,
-      commitsDistilledBlocked,
-      newlyStaleIds: staleRes.newlyStaleIds,
-      staleCount: staleRes.staleCount,
-      l0: store.l0,
-      l1Notes: store.l1Notes,
-      l2Ledger: store.l2Ledger,
-      subtaskEpisodes: store.subtaskEpisodes || [],
-      commitMemories: store.commitMemories || [],
-      rejectedPromotions: store.rejectedPromotions,
-      store,
-    };
-  };
-
-  const getStratumMemory = ({
-    workspaceId = 'default',
-    sessionId = '',
-    query = '',
-    activeFiles = [],
-    includeStale = false,
-    includeEpisodic = true,
-    includeCommitDistilled = true,
-    includePlaybook = true,
-    maxChars = 3200,
-    recordHits = false,
-  } = {}) => {
-    const tgt = resolveStratumTargetDir(workspaceId, sessionId);
-    if (!tgt.ok) return tgt;
-    const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
-    const relevant = selectRelevantStratumContext(store, {
-      query,
-      activeFiles,
-      includeStale,
-      includeEpisodic,
-      includeCommitDistilled,
-      includePlaybook,
-      maxChars,
-    });
-    if (recordHits && relevant.l1Notes.length > 0) {
-      const bumped = recordStratumL1Hits(store, relevant.l1Notes.map(n => n.id));
-      if (bumped > 0) persistStratumStore(store);
-    }
-    return {
-      ok: true,
-      workspaceId: tgt.workspaceId,
-      sessionId: tgt.session?.sessionId || '',
-      repoKey: store.repoKey,
-      l0: store.l0,
-      l1Notes: store.l1Notes,
-      l2Ledger: store.l2Ledger,
-      subtaskEpisodes: store.subtaskEpisodes || [],
-      commitMemories: store.commitMemories || [],
-      acePlaybook: store.acePlaybook || createEmptyAcePlaybook(),
-      rejectedPromotions: store.rejectedPromotions,
-      staleCount: relevant.staleL1Count,
-      relevant,
-      promptContext: relevant.promptContext,
-    };
-  };
-
-  const recordStratumL1Note = ({
-    workspaceId = 'default',
-    sessionId = '',
-    note = {},
-    racState = null,
-    tainted = false,
-    taintedReasons = [],
-    source = 'manual_verified',
-    verifiedBy = 'user_verified',
-  } = {}) => {
-    const tgt = resolveStratumTargetDir(workspaceId, sessionId);
-    if (!tgt.ok) return tgt;
-    const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
-    const activeDir = tgt.worktreeDir || tgt.repoRoot;
-    const headCommit = note?.pinnedCommit || getGitHeadCommit(activeDir) || store.l0.headCommit || '';
-    const prov = resolveMemoryProvenanceInputs({
-      workspaceId: tgt.workspaceId,
-      racState,
-      tainted,
-      taintedReasons,
-      source,
-    });
-    const gate = evaluateStratumL1ProvenanceGate({
-      title: note?.title,
-      content: note?.content,
-      command: note?.command,
-      source: prov.source,
-      verifiedBy,
-      tainted: prov.tainted,
-      taintedReasons: prov.taintedReasons,
-      racState: prov.racState,
-      sessionId: tgt.session?.sessionId || '',
-      workspaceId: tgt.workspaceId,
-    });
-    const res = upsertStratumL1Note(
-      store,
-      {
-        ...note,
-        pinnedCommit: headCommit,
-        verifiedBy,
-        source: prov.source,
+      allowlistEnforcedWhenUnsandboxed: true,
+      compoundShellSupported: Boolean(sandbox.supportsCompoundShell),
+      dockerImage: resolveSandboxDockerImage(),
+      limits: {
+        listFilesWalkCap: DEFAULT_LIST_FILES_WALK_CAP,
+        listFilesMaxResults: MAX_LIST_FILES_RESULTS,
+        nonGitCopyMaxFiles: DEFAULT_NON_GIT_COPY_MAX_FILES,
+        maxWriteBytes: DEFAULT_MAX_WRITE_BYTES,
+        maxPatchBytes: DEFAULT_MAX_PATCH_BYTES,
       },
-      gate
-    );
-    persistStratumStore(store);
-    if (!res.ok) {
-      return {
-        ok: false,
-        status: 403,
-        blocked: true,
-        action: res.action,
-        gate,
-        rejection: res.rejection,
-        error: res.rejection?.reason || 'Blocked by RAC provenance gate.',
-      };
-    }
-    return {
-      ok: true,
-      action: res.action,
-      gate,
-      note: res.note,
-      repoKey: store.repoKey,
     };
   };
 
-  const deleteStratumL1Note = ({ workspaceId = 'default', sessionId = '', noteId = '' } = {}) => {
-    const tgt = resolveStratumTargetDir(workspaceId, sessionId);
-    if (!tgt.ok) return tgt;
-    const cleanId = String(noteId || '').trim();
-    if (!cleanId) return { ok: false, status: 400, error: 'noteId is required.' };
-    const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
-    const prev = store.l1Notes.length;
-    store.l1Notes = store.l1Notes.filter(n => n.id !== cleanId);
-    if (store.l1Notes.length === prev) {
-      return { ok: false, status: 404, error: `Stratum L1 note "${cleanId}" not found.` };
-    }
-    store.updatedAt = new Date().toISOString();
-    persistStratumStore(store);
-    return { ok: true, deletedId: cleanId, remaining: store.l1Notes.length };
-  };
+  const {
+    createTeleportBundle,
+    listTeleportBundles,
+    resumeTeleportBundle,
+    getIdeConfig,
+    collectKnownConnectorSecrets,
+    getCodeSlotConnectors,
+    upsertCodeSlotConnector,
+    deleteCodeSlotConnector,
+    getCodePackBrief,
+  } = createCodingTeleportAndConnectorsManager({
+    resolvedDataDir,
+    normalizeWorkspaceId,
+    writeJsonAtomicSync,
+    loadOrCreateLocalKey,
+    getWorkspacePermissionPolicy,
+    updatePermissionPolicy,
+    requireSession,
+    getDiff,
+    sessions,
+    listSessions,
+    resolveCredentialBroker,
+  });
 
-  const recordStratumL2Entry = ({ workspaceId = 'default', sessionId = '', entry = {} } = {}) => {
-    const tgt = resolveStratumTargetDir(workspaceId, sessionId);
-    if (!tgt.ok) return tgt;
-    const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
-    const activeDir = tgt.worktreeDir || tgt.repoRoot;
-    const saved = appendStratumL2LedgerEntry(store, {
-      sessionId: tgt.session?.sessionId || entry?.sessionId || '',
-      branch: tgt.session?.branch || entry?.branch || 'main',
-      title: entry?.title || tgt.session?.title || 'Autonomous Run',
-      commitHash: entry?.commitHash || getGitHeadCommit(activeDir) || store.l0.headCommit || '',
-      ...entry,
-    });
-    persistStratumStore(store);
-    return { ok: true, entry: saved, repoKey: store.repoKey };
-  };
-
-  function recordSubtaskEpisode({
-    workspaceId = 'default',
-    sessionId = '',
-    episode = {},
-    racState = null,
-    tainted = false,
-    taintedReasons = [],
-    source = 'coding_subtask',
-    verifiedBy = 'subtask_outcome',
-  } = {}) {
-    const tgt = resolveStratumTargetDir(workspaceId, sessionId);
-    if (!tgt.ok) return tgt;
-    const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
-    const activeDir = tgt.worktreeDir || tgt.repoRoot;
-    const prov = resolveMemoryProvenanceInputs({
-      workspaceId: tgt.workspaceId,
-      racState,
-      tainted,
-      taintedReasons,
-      source,
-    });
-    const gate = evaluateStratumL1ProvenanceGate({
-      title: episode?.goal,
-      content: `${episode?.lesson || ''}\n${episode?.evidence || ''}`,
-      source: prov.source,
-      verifiedBy,
-      tainted: prov.tainted,
-      taintedReasons: prov.taintedReasons,
-      racState: prov.racState,
-      sessionId: tgt.session?.sessionId || '',
-      workspaceId: tgt.workspaceId,
-    });
-    if (!gate.allowed) {
-      const rejection = {
-        title: String(episode?.goal || episode?.subtaskType || '(subtask_episode)').trim().slice(0, 160),
-        reason: gate.reason || 'Blocked by RAC provenance gate.',
-        source: prov.source,
-        at: new Date().toISOString(),
-      };
-      store.rejectedPromotions.push(rejection);
-      if (store.rejectedPromotions.length > 100) store.rejectedPromotions = store.rejectedPromotions.slice(-100);
-      store.updatedAt = rejection.at;
-      persistStratumStore(store);
-      return {
-        ok: false,
-        status: 403,
-        blocked: true,
-        gate,
-        rejection,
-        error: rejection.reason,
-      };
-    }
-    const created = createSubtaskEpisode({
-      ...episode,
-      sessionId: tgt.session?.sessionId || episode?.sessionId || '',
-      worktreeEpoch: episode?.worktreeEpoch ?? (tgt.session ? Math.max(0, Number(tgt.session.worktreeEpoch) || 0) : 0),
-      commitHash: episode?.commitHash || getGitHeadCommit(activeDir) || store.l0.headCommit || '',
-    });
-    if (!created) {
-      return { ok: false, status: 400, error: 'Episode rejected (empty or failed injection check).' };
-    }
-    const appended = appendSubtaskEpisode(store.subtaskEpisodes || [], created);
-    store.subtaskEpisodes = appended.episodes;
-    store.updatedAt = new Date().toISOString();
-    persistStratumStore(store);
-    return {
-      ok: true,
-      added: appended.added,
-      deduplicated: appended.deduplicated,
-      episode: created,
-      totalEpisodes: store.subtaskEpisodes.length,
-      repoKey: store.repoKey,
-      gate,
-    };
-  }
-
-  const distillCommitsToMemory = ({
-    workspaceId = 'default',
-    sessionId = '',
-    maxCommits = 60,
-    promoteToL1 = false,
-    minConfidence = 0.8,
-    force = false,
-    racState = null,
-    tainted = false,
-    taintedReasons = [],
-    source = 'memcoder_commit_history',
-  } = {}) => {
-    const tgt = resolveStratumTargetDir(workspaceId, sessionId);
-    if (!tgt.ok) return tgt;
-    const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
-    const activeDir = tgt.worktreeDir || tgt.repoRoot;
-    const prov = resolveMemoryProvenanceInputs({
-      workspaceId: tgt.workspaceId,
-      racState,
-      tainted,
-      taintedReasons,
-      source,
-    });
-    const sessionGate = evaluateStratumL1ProvenanceGate({
-      title: 'MemCoder commit distillation',
-      content: 'git history distillation',
-      source: prov.source,
-      verifiedBy: 'memcoder_git_history',
-      tainted: prov.tainted,
-      taintedReasons: prov.taintedReasons,
-      racState: prov.racState,
-      sessionId: tgt.session?.sessionId || '',
-      workspaceId: tgt.workspaceId,
-    });
-    if (!sessionGate.allowed) {
-      const rejection = {
-        title: 'MemCoder commit distillation',
-        reason: sessionGate.reason || 'Blocked by RAC provenance gate.',
-        source: prov.source,
-        at: new Date().toISOString(),
-      };
-      store.rejectedPromotions.push(rejection);
-      if (store.rejectedPromotions.length > 100) store.rejectedPromotions = store.rejectedPromotions.slice(-100);
-      store.updatedAt = rejection.at;
-      persistStratumStore(store);
-      return {
-        ok: false,
-        status: 403,
-        blocked: true,
-        gate: sessionGate,
-        rejection,
-        error: rejection.reason,
-      };
-    }
-
-    const gitRoot = fs.existsSync(path.join(activeDir, '.git')) ? activeDir : tgt.repoRoot;
-    const headCommit = getGitHeadCommit(activeDir) || getGitHeadCommit(tgt.repoRoot) || store.l0.headCommit || '';
-    const logRaw = readGitLogDistillRaw(gitRoot, maxCommits);
-    const parsedCommits = parseGitCommitLogForDistillation(logRaw);
-    const distilled = distillCommitEntriesToMemory(
-      parsedCommits,
-      force ? [] : (store.commitMemories || []),
-      { headCommit }
-    );
-    store.commitMemories = distilled.memories;
-    if (headCommit) store.l0.headCommit = headCommit;
-
-    const promotedNoteIds = [];
-    const blockedNoteTitles = [];
-    if (promoteToL1 && distilled.memories.length > 0) {
-      const candidates = buildMemCoderL1NoteCandidates(distilled.memories, { minConfidence, maxNotes: 8 });
-      for (const cand of candidates) {
-        const gate = evaluateStratumL1ProvenanceGate({
-          title: cand.title,
-          content: cand.content,
-          source: prov.source === 'untrusted_workspace' ? prov.source : cand.source,
-          verifiedBy: cand.verifiedBy,
-          tainted: prov.tainted,
-          taintedReasons: prov.taintedReasons,
-          racState: prov.racState,
-          sessionId: tgt.session?.sessionId || '',
-          workspaceId: tgt.workspaceId,
-        });
-        const up = upsertStratumL1Note(store, cand, gate);
-        if (up.ok && up.note?.id) promotedNoteIds.push(up.note.id);
-        else if (!up.ok) blockedNoteTitles.push(cand.title);
-      }
-    }
-
-    store.updatedAt = new Date().toISOString();
-    persistStratumStore(store);
-    return {
-      ok: true,
-      workspaceId: tgt.workspaceId,
-      repoKey: store.repoKey,
-      headCommit,
-      commitsScanned: parsedCommits.length,
-      addedCount: distilled.addedCount,
-      skippedNoise: distilled.skippedNoise,
-      blockedInjection: distilled.blockedInjection,
-      totalMemories: store.commitMemories.length,
-      commitMemories: store.commitMemories,
-      promotedNoteIds,
-      blockedNoteTitles,
-      gate: sessionGate,
-    };
-  };
-
-  function applyPlaybookDeltas({ workspaceId = 'default', sessionId = '', deltas = [] } = {}) {
-    const tgt = resolveStratumTargetDir(workspaceId, sessionId);
-    if (!tgt.ok) return tgt;
-    const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
-    const res = applyAcePlaybookDeltas(store.acePlaybook, deltas);
-    store.acePlaybook = res.state;
-    store.updatedAt = new Date().toISOString();
-    persistStratumStore(store);
-    return {
-      ok: true,
-      workspaceId: tgt.workspaceId,
-      repoKey: store.repoKey,
-      addedIds: res.addedIds,
-      deduplicatedIds: res.deduplicatedIds,
-      updatedIds: res.updatedIds,
-      deprecatedIds: res.deprecatedIds,
-      blockedCount: res.blockedCount,
-      totalBullets: res.state.bullets.length,
-      activeBullets: res.state.bullets.filter(b => b.active).length,
-      acePlaybook: res.state,
-    };
-  }
-
-  const getAcePlaybook = ({ workspaceId = 'default', sessionId = '', query = '', activeFiles = [], maxItems = 12 } = {}) => {
-    const tgt = resolveStratumTargetDir(workspaceId, sessionId);
-    if (!tgt.ok) return tgt;
-    const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
-    const state = normalizeAcePlaybook(store.acePlaybook);
-    const selected = selectRelevantPlaybookBullets(state, { query, activeFiles, maxItems });
-    return {
-      ok: true,
-      workspaceId: tgt.workspaceId,
-      repoKey: store.repoKey,
-      totalBullets: state.bullets.length,
-      activeBullets: state.bullets.filter(b => b.active).length,
-      selected,
-      acePlaybook: state,
-    };
-  };
+  const {
+    declareEditPlan,
+    getEditPlan,
+    resolveMemoryProvenanceInputs,
+    refreshStratumMemory,
+    getStratumMemory,
+    recordStratumL1Note,
+    deleteStratumL1Note,
+    recordStratumL2Entry,
+    recordSubtaskEpisode,
+    distillCommitsToMemory,
+    applyPlaybookDeltas,
+    getAcePlaybook,
+  } = createCodingStratumMemoryManager({
+    requireSession,
+    persistCodingState,
+    emitSessionEvent,
+    sandboxRuntime,
+    ablationConfig,
+    resolveStratumTargetDir,
+    loadStratumStore,
+    persistStratumStore,
+    getGitHeadCommit,
+    readGitLogCoChangeRaw,
+    readGitLogDistillRaw,
+    getGitChangedFilesBetween,
+    sessionCodeGraphs,
+    walkTrackableFiles,
+  });
 
   const prepareCodingToolHistory = (messages = [], options = {}) =>
     prepareAgentContext(messages, options);
@@ -6763,7 +5639,9 @@ export function createCodingSessionManager({
       for (const rel of walkTrackableFiles(s.worktreeDir, s.worktreeDir, [], 0, { maxFiles: 250 })) {
         try {
           filesMap.set(rel, fs.readFileSync(path.join(s.worktreeDir, rel), 'utf8'));
-        } catch {}
+        } catch (err) {
+          console.warn(`[server-coding] verify file read failed for ${rel}:`, String(err?.message || err));
+        }
       }
       const res = await runWithAdmissionGate(toolCall, {
         permissionMode: 'auto',

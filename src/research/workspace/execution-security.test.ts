@@ -153,6 +153,86 @@ test('buildSandboxedSpawnSpec produces parameterized argv for bwrap, sandbox-exe
   assert.equal(sandlockAdvisory.sandlockProfile.scheme, 'landlock_seccomp_v1');
 });
 
+test('buildSandboxedSpawnSpec enables compound shell inside bwrap/docker/sandbox-exec and rejects it on unisolated backends', () => {
+  const compoundLine = 'FOO=1 npm test | grep pass && echo ok';
+
+  const bwrap = buildSandboxedSpawnSpec({
+    backend: 'bwrap',
+    worktreeDir: '/tmp/wt',
+    execCwd: '/tmp/wt',
+    command: 'sh',
+    allowCompoundShell: true,
+    compoundCommandLine: compoundLine,
+    networkIsolated: true,
+  });
+  assert.equal(bwrap.spawnCommand, 'bwrap');
+  assert.equal(bwrap.osIsolated, true);
+  assert.ok(bwrap.spawnArgs.includes('--unshare-net'));
+  assert.deepEqual(bwrap.spawnArgs.slice(-4), ['--', 'sh', '-lc', compoundLine]);
+
+  const docker = buildSandboxedSpawnSpec({
+    backend: 'docker',
+    worktreeDir: '/tmp/wt',
+    execCwd: '/tmp/wt',
+    command: 'sh',
+    allowCompoundShell: true,
+    compoundCommandLine: compoundLine,
+    networkIsolated: true,
+    dockerImage: 'node:22-alpine',
+  });
+  assert.equal(docker.spawnCommand, 'docker');
+  assert.equal(docker.backend, 'docker');
+  assert.equal(docker.osIsolated, true);
+  assert.ok(docker.spawnArgs.includes('--read-only'));
+  assert.ok(docker.spawnArgs.includes('--cap-drop=ALL'));
+  assert.ok(docker.spawnArgs.includes('--security-opt=no-new-privileges'));
+  assert.ok(docker.spawnArgs.includes('--network=none'));
+  assert.deepEqual(docker.spawnArgs.slice(-5), ['--', 'node:22-alpine', 'sh', '-lc', compoundLine]);
+
+  const dockerBadImg = buildSandboxedSpawnSpec({
+    backend: 'docker',
+    worktreeDir: '/tmp/wt',
+    command: 'node',
+    args: ['-v'],
+    dockerImage: 'bad image; rm -rf /',
+  });
+  assert.ok(dockerBadImg.spawnArgs.includes('node:20-alpine'));
+
+  const mac = buildSandboxedSpawnSpec({
+    backend: 'sandbox-exec',
+    worktreeDir: '/tmp/wt',
+    execCwd: '/tmp/wt',
+    command: 'sh',
+    allowCompoundShell: true,
+    compoundCommandLine: compoundLine,
+    networkIsolated: true,
+  });
+  assert.equal(mac.spawnCommand, 'sandbox-exec');
+  assert.deepEqual(mac.spawnArgs.slice(-3), ['sh', '-lc', compoundLine]);
+
+  const unshare = buildSandboxedSpawnSpec({
+    backend: 'unshare',
+    worktreeDir: '/tmp/wt',
+    command: 'node',
+    args: ['-v'],
+    allowCompoundShell: true,
+    compoundCommandLine: compoundLine,
+  });
+  assert.deepEqual(unshare.spawnArgs.slice(-3), ['--', 'node', '-v']);
+
+  const host = buildSandboxedSpawnSpec({
+    backend: 'constrained_exec',
+    worktreeDir: '/tmp/wt',
+    command: 'node',
+    args: ['-v'],
+    allowCompoundShell: true,
+    compoundCommandLine: compoundLine,
+  });
+  assert.equal(host.osIsolated, false);
+  assert.equal(host.spawnCommand, 'node');
+  assert.deepEqual(host.spawnArgs, ['-v']);
+});
+
 test('teleport bundle round-trips with digest verification and rejects tampering or expiry', () => {
   const now = Date.UTC(2026, 11, 18, 12, 0, 0);
   const bundle = buildTeleportSessionBundle({

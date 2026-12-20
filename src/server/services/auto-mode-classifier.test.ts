@@ -27,8 +27,26 @@ test('isMutatingToolForAutoMode identifies mutating code_*, code_exec, and write
   assert.equal(isMutatingToolForAutoMode('code_task_board', { action: 'create' }), true);
   assert.equal(isMutatingToolForAutoMode('code_git_pr', { title: 'fix' }), true);
   assert.equal(isMutatingToolForAutoMode('code_read_file', { path: 'src/a.ts' }), false);
+  assert.equal(isMutatingToolForAutoMode('code_inspect', { action: 'diagnostics' }), false);
+  assert.equal(isMutatingToolForAutoMode('code_inspect', { action: 'git_pr', params: { title: 'fix' } }), true);
+  assert.equal(isMutatingToolForAutoMode('code_inspect', { action: 'lsp_rename', params: { dryRun: true } }), false);
+  assert.equal(isMutatingToolForAutoMode('code_inspect', { action: 'lsp_rename', params: { dryRun: false } }), true);
+  assert.equal(isMutatingToolForAutoMode('code_inspect', { action: 'task_board', params: { action: 'list' } }), false);
+  assert.equal(isMutatingToolForAutoMode('code_inspect', { action: 'task_board', params: { action: 'create' } }), true);
   assert.equal(isMutatingToolForAutoMode('mcp__github__create_issue', {}, 'write'), true);
   assert.equal(isMutatingToolForAutoMode('mcp__github__list_issues', {}, 'read'), false);
+  const prVerdict = evaluateDeterministicAutoModePolicy({
+    toolName: 'code_inspect',
+    args: { action: 'git_pr', params: { title: 'Ship fix', baseBranch: 'main' } },
+  });
+  assert.equal(prVerdict.decision, 'require_hitl');
+  assert.equal(prVerdict.ruleId, 'AUTO_HITL_CODE_GIT_PR');
+  const credRollbackVerdict = evaluateDeterministicAutoModePolicy({
+    toolName: 'code_inspect',
+    args: { action: 'rollback', params: { path: '.env.production' } },
+  });
+  assert.equal(credRollbackVerdict.decision, 'deny');
+  assert.equal(credRollbackVerdict.category, 'credential_path');
 });
 
 test('stripClientBypassFlags removes top-level and nested bypass flags', () => {

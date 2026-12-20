@@ -2,10 +2,14 @@
  * Pure runtime-agnostic Git Worktree Coding Session declarations & helpers.
  * Zero Node/DOM globals.
  */
-export const CODING_TOOL_NAMES = new Set([
+/**
+ * Core 10 coding tool primitives exposed to the model by default (P1(1)).
+ * Follows the Claude Code / Codex pattern: minimal top-level schema surface
+ * while folding LSP, localization, planning, verification, diagnostics, DRA,
+ * ultracode, background tasks, subagents, rollback, and PR behind `code_inspect`.
+ */
+export const CORE_CODING_TOOL_NAMES = new Set([
     'code_session_start',
-    'code_localize',
-    'code_plan',
     'code_glob',
     'code_grep',
     'code_read_file',
@@ -13,6 +17,17 @@ export const CODING_TOOL_NAMES = new Set([
     'code_edit_file',
     'code_apply_patch',
     'code_exec',
+    'code_diff',
+    'code_inspect',
+]);
+/**
+ * Extended / specialized coding tools folded behind `code_inspect` on the default
+ * surface. Still recognized by `isCodingTool()` and dispatched directly for
+ * backward compatibility, internal subagents, PTC bindings, and explicit full-surface mode.
+ */
+export const EXTENDED_CODING_TOOL_NAMES = new Set([
+    'code_localize',
+    'code_plan',
     'code_exec_bg',
     'code_task_status',
     'code_task_logs',
@@ -21,7 +36,6 @@ export const CODING_TOOL_NAMES = new Set([
     'code_verify_patch',
     'code_prune_residue',
     'code_ultracode_scale',
-    'code_diff',
     'code_rollback',
     'code_git_pr',
     'code_lsp_hover',
@@ -31,6 +45,10 @@ export const CODING_TOOL_NAMES = new Set([
     'code_lsp_rename',
     'code_spawn_subagent',
     'code_task_board',
+]);
+export const CODING_TOOL_NAMES = new Set([
+    ...CORE_CODING_TOOL_NAMES,
+    ...EXTENDED_CODING_TOOL_NAMES,
 ]);
 export const CODING_READ_TOOL_NAMES = new Set([
     'code_localize',
@@ -51,11 +69,110 @@ export const CODING_READ_TOOL_NAMES = new Set([
 export const CODING_WRITE_TOOL_NAMES = new Set([
     'code_git_pr',
 ]);
+export const CODE_INSPECT_ACTION_TO_TOOL = Object.freeze({
+    diagnostics: 'code_diagnostics',
+    localize: 'code_localize',
+    plan: 'code_plan',
+    verify_patch: 'code_verify_patch',
+    prune_residue: 'code_prune_residue',
+    ultracode_scale: 'code_ultracode_scale',
+    rollback: 'code_rollback',
+    git_pr: 'code_git_pr',
+    exec_bg: 'code_exec_bg',
+    task_status: 'code_task_status',
+    task_logs: 'code_task_logs',
+    task_stop: 'code_task_stop',
+    lsp_hover: 'code_lsp_hover',
+    lsp_definition: 'code_lsp_definition',
+    lsp_references: 'code_lsp_references',
+    lsp_symbols: 'code_lsp_symbols',
+    lsp_rename: 'code_lsp_rename',
+    spawn_subagent: 'code_spawn_subagent',
+    task_board: 'code_task_board',
+});
+export const CODE_INSPECT_ACTIONS = Object.freeze(Object.keys(CODE_INSPECT_ACTION_TO_TOOL));
+export const CODE_INSPECT_READ_ACTIONS = new Set([
+    'diagnostics',
+    'localize',
+    'verify_patch',
+    'task_status',
+    'task_logs',
+    'lsp_hover',
+    'lsp_definition',
+    'lsp_references',
+    'lsp_symbols',
+]);
+export const CODE_INSPECT_HITL_ACTIONS = new Set([
+    'git_pr',
+]);
 export function isCodingTool(name = '') {
     return CODING_TOOL_NAMES.has(String(name || '').trim());
 }
+export function isCoreCodingTool(name = '') {
+    return CORE_CODING_TOOL_NAMES.has(String(name || '').trim());
+}
 export function isCodingReadTool(name = '') {
     return CODING_READ_TOOL_NAMES.has(String(name || '').trim());
+}
+/**
+ * Resolve a `code_inspect` meta-tool call to its underlying canonical `code_*`
+ * tool name and merged arguments. Supports both nested `params: { ... }` and
+ * flat arguments alongside `action` and `sessionId`.
+ */
+export function resolveCodeInspectDispatch(rawArgs = {}) {
+    const safeArgs = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {};
+    const action = String(safeArgs.action || '').trim().toLowerCase();
+    if (!action) {
+        return {
+            ok: false,
+            status: 400,
+            error: `code_inspect requires an "action" field. Supported actions: ${CODE_INSPECT_ACTIONS.join(', ')}.`,
+        };
+    }
+    const targetToolName = CODE_INSPECT_ACTION_TO_TOOL[action];
+    if (!targetToolName) {
+        return {
+            ok: false,
+            status: 400,
+            error: `Unknown code_inspect action "${action}". Supported actions: ${CODE_INSPECT_ACTIONS.join(', ')}.`,
+        };
+    }
+    const { action: _action, params: rawParams, ...restArgs } = safeArgs;
+    const nestedParams = rawParams && typeof rawParams === 'object' && !Array.isArray(rawParams)
+        ? rawParams
+        : {};
+    const targetArgs = { ...restArgs, ...nestedParams };
+    if ((targetArgs.sessionId === undefined || targetArgs.sessionId === '') &&
+        typeof safeArgs.sessionId === 'string' &&
+        safeArgs.sessionId) {
+        targetArgs.sessionId = safeArgs.sessionId;
+    }
+    let isReadOnly = CODE_INSPECT_READ_ACTIONS.has(action);
+    if (action === 'lsp_rename') {
+        isReadOnly = targetArgs.dryRun !== false;
+    }
+    else if (action === 'task_board') {
+        const subAction = String(targetArgs.action || 'list').trim().toLowerCase();
+        isReadOnly = subAction === 'list' || subAction === 'list_leases';
+    }
+    else if (action === 'prune_residue') {
+        isReadOnly = targetArgs.autoRevert !== true;
+    }
+    const requiresHitl = CODE_INSPECT_HITL_ACTIONS.has(action);
+    return { ok: true, action, targetToolName, targetArgs, isReadOnly, requiresHitl };
+}
+/**
+ * Resolve whether a tool call (including `code_inspect`) requires HITL write confirmation.
+ */
+export function isCodingHitlWriteCall(toolName = '', args = {}) {
+    const clean = String(toolName || '').trim();
+    if (CODING_WRITE_TOOL_NAMES.has(clean))
+        return true;
+    if (clean === 'code_inspect') {
+        const resolved = resolveCodeInspectDispatch(args);
+        return resolved.ok && resolved.requiresHitl;
+    }
+    return false;
 }
 /**
  * Pure optimistic concurrency guard for monotonic worktreeEpoch values.
@@ -509,8 +626,30 @@ export function applyHunksToText(originalText = '', hunks = []) {
     const out = lines.join('\n') + (lines.length && (hadTrailingNewline || normalized === '') ? '\n' : '');
     return { ok: true, text: out };
 }
-export function getCodingToolDeclarations() {
+function getCodeInspectDeclaration() {
+    return {
+        name: 'code_inspect',
+        description: 'On-demand coding inspection & lifecycle multiplexer (keeps specialized schemas out of every turn). Actions: diagnostics (path?), localize (query, mode?, topK?), lsp_symbols (path), lsp_hover|lsp_definition|lsp_references (path, line, column), lsp_rename (path, line, column, newName, dryRun?), plan (summary, targetFiles, invariants?, verificationCommands?), verify_patch (originalRequest?, runTests?, testCommand?, reproTestCommand?, runMutationCheck?), prune_residue (autoRevert?, runTests?), ultracode_scale (k?, maxRounds?, runTests?), rollback (path, version?), exec_bg (command, args?, cwd?, label?), task_status (taskId?), task_logs (taskId, offset?, tailLines?), task_stop (taskId), spawn_subagent (task, name?, isolation?, model?), task_board (action, ...), git_pr (title, body?, baseBranch?, draft?, localCommitOnly? — requires human confirmation). Pass action-specific fields in params.',
+        parameters: {
+            type: 'OBJECT',
+            properties: {
+                sessionId: { type: 'STRING', description: 'Active coding sessionId (optional for task_status/task_logs/task_stop/task_board).' },
+                action: {
+                    type: 'STRING',
+                    description: `Specialized coding action: ${CODE_INSPECT_ACTIONS.join(', ')}.`,
+                },
+                params: {
+                    type: 'OBJECT',
+                    description: 'Action-specific arguments (e.g. { path, line, column } for LSP, { query, topK } for localize, { command, args } for exec_bg, { runTests, testCommand } for verify_patch, { title, body, draft } for git_pr).',
+                },
+            },
+            required: ['action'],
+        },
+    };
+}
+export function getFullCodingToolDeclarations() {
     return [
+        getCodeInspectDeclaration(),
         {
             name: 'code_session_start',
             description: 'Provision an isolated git worktree coding session on a feature branch before inspecting files, editing code, or running tests.',
@@ -993,6 +1132,18 @@ export function getCodingToolDeclarations() {
         },
     ];
 }
+/**
+ * Returns coding tool declarations for the LLM.
+ * Defaults to the lean 10-tool core surface (`core`) to maximize tool-selection
+ * accuracy and cut per-turn schema tokens; pass `{ surface: 'full' }` only when
+ * explicit legacy individual schemas are required.
+ */
+export function getCodingToolDeclarations(opts = {}) {
+    const all = getFullCodingToolDeclarations();
+    if (opts?.surface === 'full')
+        return all;
+    return all.filter(decl => CORE_CODING_TOOL_NAMES.has(decl.name));
+}
 export function splitCodingShellCommand(rawCommandLine = '') {
     const input = String(rawCommandLine || '').trim();
     if (!input)
@@ -1110,10 +1261,19 @@ const CODE_ONLY_SLASH_COMMANDS = new Set([
 export function isCodeOnlySlashCommand(cmd = '') {
     return CODE_ONLY_SLASH_COMMANDS.has(String(cmd || '').trim().replace(/^\/+/, '').toLowerCase());
 }
-export function isToolAllowedInPlanMode(name = '', mcpAccessLevel) {
+export function isToolAllowedInPlanMode(name = '', mcpAccessLevel, args) {
     const clean = String(name || '').trim();
     if (!clean)
         return false;
+    if (clean === 'code_inspect') {
+        if (!args || typeof args !== 'object' || !args.action) {
+            return true;
+        }
+        const resolved = resolveCodeInspectDispatch(args);
+        if (!resolved.ok)
+            return false;
+        return isToolAllowedInPlanMode(resolved.targetToolName, undefined, resolved.targetArgs);
+    }
     if (CODING_READ_TOOL_NAMES.has(clean) || clean === 'code_plan')
         return true;
     if (isCodingTool(clean))
@@ -1148,12 +1308,15 @@ export function filterToolsForAutonomousAllowlist(declarations = [], allowlist) 
             .filter(Boolean));
     if (normalized.size === 0)
         return list;
+    const hasAnyFoldedAllowlisted = Array.from(normalized).some(n => EXTENDED_CODING_TOOL_NAMES.has(n));
     return list.filter(decl => {
         const name = String(decl?.name || '').trim();
         if (!name)
             return false;
         // Enforce the coding allowlist strictly on code_* tools while keeping non-code tools (e.g. ptc_exec, KB, MCP).
         if (!isCodingTool(name))
+            return true;
+        if (name === 'code_inspect' && hasAnyFoldedAllowlisted)
             return true;
         return normalized.has(name);
     });

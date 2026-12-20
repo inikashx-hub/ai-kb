@@ -47,6 +47,10 @@ import {
 } from '../../../web/lib/coding-session-core.mjs';
 import { ROOT_REAL } from '../config/env.js';
 import { THINKING_LEVEL_MAP, raceWithAbort, sleepWithAbort } from '../services/ai-runtime.js';
+import {
+  buildCodingSystemPrompt,
+  loadCodingRepoInstructions,
+} from '../services/coding-agent-loop.js';
 import type { ServerRuntimeContext } from '../types.js';
 
 export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContext): void {
@@ -1055,21 +1059,24 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
     const planMode = isCodePack && Boolean(body.planMode);
     const toolsEnabled = body.enableTools !== false;
 
-    let repoRules: any = { ok: true, files: [], totalChars: 0, totalTokensEst: 0, promptBlock: '', byScope: { user: 0, root: 0, subdir: 0 } };
-    if (isCodePack) {
-      try {
-        if (ctx.codingManager?.discoverRepoRules) {
-          const discovered = ctx.codingManager.discoverRepoRules({
-            workspaceId: wsId,
-            sessionId: codingSessionId,
-            activePath,
-          });
-          if (discovered?.ok) repoRules = discovered;
-        }
-      } catch {}
-    }
+    const repoRules = isCodePack
+      ? loadCodingRepoInstructions({
+          workspaceId: wsId,
+          sessionId: codingSessionId,
+          activePath,
+          codingManager: ctx.codingManager,
+          includeRepoRules: body.includeRepoRules !== false,
+        })
+      : { ok: true, files: [], totalChars: 0, totalTokensEst: 0, promptBlock: '', byScope: { user: 0, root: 0, subdir: 0 } };
 
-    let stratumMeta: any = { l0Files: 0, coChangeEdges: 0, l1Count: 0, staleL1Count: 0, l2Count: 0, promptContext: '' };
+    let stratumMeta: { l0Files: number; coChangeEdges: number; l1Count: number; staleL1Count: number; l2Count: number; promptContext: string } = {
+      l0Files: 0,
+      coChangeEdges: 0,
+      l1Count: 0,
+      staleL1Count: 0,
+      l2Count: 0,
+      promptContext: '',
+    };
     if (isCodePack && ctx.codingManager?.getStratumMemory) {
       try {
         const sm = ctx.codingManager.getStratumMemory({
@@ -1088,24 +1095,37 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
             promptContext: String(sm.promptContext || ''),
           };
         }
-      } catch {}
+      } catch (err) {
+        console.warn('[project-chat] stratum memory lookup failed:', err instanceof Error ? err.message : String(err));
+      }
     }
 
     const combinedProjectMemory = [String(body.projectMemory || ''), stratumMeta.promptContext]
       .filter(Boolean)
       .join('\n\n');
 
-    const systemPrompt = ctx.buildTutorSystemPrompt({
-      instructions: body.instructions || '',
-      sources,
-      preferArtifact: Boolean(body.preferArtifact),
-      projectMemory: combinedProjectMemory,
-      repoRulesContext: isCodePack ? (repoRules.promptBlock || '') : '',
-      planMode,
-      threadRole: body.role || 'worker',
-      toolsEnabled,
-      activePack,
-    });
+    const systemPrompt = isCodePack
+      ? buildCodingSystemPrompt({
+          instructions: String(body.instructions || ''),
+          projectMemory: combinedProjectMemory,
+          repoRulesContext: repoRules.promptBlock || '',
+          repoRuleFiles: repoRules.files,
+          planMode,
+          toolsEnabled,
+          sources,
+          packPersonaPrompt: String(activePack?.persona?.coordinatorPrompt || ''),
+        })
+      : ctx.buildTutorSystemPrompt({
+          instructions: body.instructions || '',
+          sources,
+          preferArtifact: Boolean(body.preferArtifact),
+          projectMemory: combinedProjectMemory,
+          repoRulesContext: '',
+          planMode: false,
+          threadRole: body.role || 'worker',
+          toolsEnabled,
+          activePack,
+        });
     const toolDecls = toolsEnabled && isCodePack
       ? (planMode ? filterToolsForPlanMode(getCodingToolDeclarations()) : getCodingToolDeclarations())
       : [];

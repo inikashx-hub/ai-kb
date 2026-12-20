@@ -7,20 +7,28 @@ import { execFileSync } from 'node:child_process';
 
 import { VM_EXEC_ALLOWED_COMMANDS } from '../web/lib/sandbox-core.mjs';
 import {
+  CODE_INSPECT_ACTIONS,
   CODING_READ_TOOL_NAMES,
   CODING_TOOL_NAMES,
   CODING_WRITE_TOOL_NAMES,
+  CORE_CODING_TOOL_NAMES,
+  EXTENDED_CODING_TOOL_NAMES,
   VM_DEV_EXEC_ALLOWED_COMMANDS,
   applyHunksToText,
+  filterToolsForAutonomousAllowlist,
   formatEditPlanPromptBlock,
   getCodingToolDeclarations,
+  getFullCodingToolDeclarations,
+  isCodingHitlWriteCall,
   isCodingReadTool,
   isCodingTool,
+  isCoreCodingTool,
   isToolAllowedInPlanMode,
   matchCodingGlob,
   normalizeEditPlan,
   parseCodexOrUnifiedPatch,
   parseUnifiedDiffFiles,
+  resolveCodeInspectDispatch,
   splitCodingShellCommand,
 } from '../web/lib/coding-session-core.mjs';
 import { buildConversationMessagesFromNodes, parseSlashCommand } from '../web/lib/project-core.mjs';
@@ -43,14 +51,48 @@ test('VM_DEV_EXEC_ALLOWED_COMMANDS unlocks dev toolchain without weakening sandb
   assert.ok(VM_DEV_EXEC_ALLOWED_COMMANDS.has('python3'));
 });
 
-test('coding-session-core declarations cover full 24-tool lifecycle (incl. code_localize, code_plan, code_verify_patch, code_prune_residue, code_ultracode_scale, 5 LSP tools, code_spawn_subagent & code_task_board) and mark only code_git_pr as HITL write', () => {
-  const decls = getCodingToolDeclarations();
-  assert.equal(decls.length, 28);
-  for (const d of decls) {
+test('coding-session-core exposes lean 10-tool core surface by default while preserving full 29-tool registry and HITL write gates', () => {
+  const coreDecls = getCodingToolDeclarations();
+  assert.equal(coreDecls.length, 10);
+  assert.deepEqual(
+    coreDecls.map(d => d.name).sort(),
+    [
+      'code_apply_patch',
+      'code_diff',
+      'code_edit_file',
+      'code_exec',
+      'code_glob',
+      'code_grep',
+      'code_inspect',
+      'code_read_file',
+      'code_session_start',
+      'code_write_file',
+    ]
+  );
+  for (const d of coreDecls) {
+    assert.equal(isCodingTool(d.name), true);
+    assert.equal(isCoreCodingTool(d.name), true);
+    assert.ok(CORE_CODING_TOOL_NAMES.has(d.name));
+  }
+
+  const fullDecls = getFullCodingToolDeclarations();
+  assert.equal(fullDecls.length, 29);
+  assert.equal(getCodingToolDeclarations({ surface: 'full' }).length, 29);
+  assert.equal(EXTENDED_CODING_TOOL_NAMES.size, 19);
+  for (const d of fullDecls) {
     assert.equal(isCodingTool(d.name), true);
     assert.ok(CODING_TOOL_NAMES.has(d.name));
   }
+
+  const coreBytes = JSON.stringify(coreDecls).length;
+  const fullBytes = JSON.stringify(fullDecls).length;
+  assert.ok(
+    coreBytes < fullBytes * 0.45,
+    `Expected >55% schema byte reduction on core surface (core=${coreBytes}, full=${fullBytes})`
+  );
+
   assert.equal(isCodingTool('search_kb_hybrid'), false);
+  assert.equal(isCoreCodingTool('code_localize'), false);
   assert.equal(CODING_WRITE_TOOL_NAMES.has('code_git_pr'), true);
   assert.equal(CODING_WRITE_TOOL_NAMES.has('code_write_file'), false);
   assert.equal(CODING_WRITE_TOOL_NAMES.has('code_diagnostics'), false);
@@ -82,9 +124,56 @@ test('coding-session-core declarations cover full 24-tool lifecycle (incl. code_
   assert.equal(isToolAllowedInPlanMode('code_localize'), true);
   assert.equal(isToolAllowedInPlanMode('code_plan'), true);
   assert.equal(isToolAllowedInPlanMode('code_edit_file'), false);
+  assert.equal(isToolAllowedInPlanMode('code_inspect'), true);
+  assert.equal(isToolAllowedInPlanMode('code_inspect', undefined, { action: 'diagnostics' }), true);
+  assert.equal(isToolAllowedInPlanMode('code_inspect', undefined, { action: 'plan' }), true);
+  assert.equal(isToolAllowedInPlanMode('code_inspect', undefined, { action: 'rollback', params: { path: 'a.ts' } }), false);
+  assert.equal(isToolAllowedInPlanMode('code_inspect', undefined, { action: 'git_pr', params: { title: 'x' } }), false);
+  assert.equal(isToolAllowedInPlanMode('code_inspect', undefined, { action: 'unknown_action' }), false);
+  assert.equal(isCodingHitlWriteCall('code_git_pr', { title: 'x' }), true);
+  assert.equal(isCodingHitlWriteCall('code_inspect', { action: 'git_pr', params: { title: 'x' } }), true);
+  assert.equal(isCodingHitlWriteCall('code_inspect', { action: 'diagnostics' }), false);
   assert.equal(CODING_TOOL_NAMES.has('code_lsp_rename'), true);
   assert.equal(isCodingReadTool('code_lsp_rename'), false);
   assert.equal(isCodingReadTool('code_edit_file'), false);
+});
+
+test('resolveCodeInspectDispatch routes all folded actions, merges params cleanly, and fails closed on unknown actions', () => {
+  assert.equal(CODE_INSPECT_ACTIONS.length, 19);
+  for (const action of CODE_INSPECT_ACTIONS) {
+    const resolved = resolveCodeInspectDispatch({ action, sessionId: 'cs_1', params: { path: 'src/a.ts' } });
+    assert.equal(resolved.ok, true);
+    assert.equal(resolved.targetArgs.sessionId, 'cs_1');
+    assert.equal(resolved.targetArgs.path, 'src/a.ts');
+  }
+  const missing = resolveCodeInspectDispatch({});
+  assert.equal(missing.ok, false);
+  assert.equal(missing.status, 400);
+
+  const bad = resolveCodeInspectDispatch({ action: 'delete_repo' });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.status, 400);
+
+  const renamePreview = resolveCodeInspectDispatch({ action: 'lsp_rename', sessionId: 's1', params: { path: 'a.ts', dryRun: true } });
+  assert.equal(renamePreview.ok, true);
+  assert.equal(renamePreview.isReadOnly, true);
+
+  const renameApply = resolveCodeInspectDispatch({ action: 'lsp_rename', sessionId: 's1', params: { path: 'a.ts', dryRun: false } });
+  assert.equal(renameApply.ok, true);
+  assert.equal(renameApply.isReadOnly, false);
+
+  const prDispatch = resolveCodeInspectDispatch({ action: 'git_pr', sessionId: 's1', params: { title: 'Fix' } });
+  assert.equal(prDispatch.ok, true);
+  assert.equal(prDispatch.requiresHitl, true);
+  assert.equal(prDispatch.targetToolName, 'code_git_pr');
+
+  const tbList = resolveCodeInspectDispatch({ action: 'task_board', params: { action: 'list' } });
+  assert.equal(tbList.ok, true);
+  assert.equal(tbList.isReadOnly, true);
+  assert.equal(tbList.targetArgs.action, 'list');
+
+  const filtered = filterToolsForAutonomousAllowlist(getCodingToolDeclarations(), ['code_read_file', 'code_diagnostics']);
+  assert.deepEqual(filtered.map(d => d.name).sort(), ['code_inspect', 'code_read_file']);
 });
 
 test('normalizeEditPlan and formatEditPlanPromptBlock sanitize paths, reject traversal, and flag stale epochs', () => {
@@ -1958,7 +2047,7 @@ test('Step 4 taint provenance gate: recordSubtaskEpisode, distillCommitsToMemory
 });
 
 test('code_localize schema allows seedEntities without query and localizeSessionFiles enforces expectedEpoch', async () => {
-  const decl = getCodingToolDeclarations().find(d => d.name === 'code_localize');
+  const decl = getFullCodingToolDeclarations().find(d => d.name === 'code_localize');
   assert.ok(decl);
   assert.deepEqual(decl.parameters.required, ['sessionId']);
   assert.equal(decl.parameters.properties.expectedEpoch?.type, 'INTEGER');

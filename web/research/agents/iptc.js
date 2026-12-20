@@ -55,6 +55,7 @@ export const PTC_FORBIDDEN_NESTED_TOOLS = new Set([
     'code_rollback',
     'code_exec',
     'code_git_pr',
+    'code_inspect',
 ]);
 export const PTC_BUILTIN_READ_TOOLS = new Set([
     'search_kb_hybrid',

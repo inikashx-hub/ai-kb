@@ -15,6 +15,7 @@ import {
 } from '../studio/project-helpers.js';
 import { DEFAULT_DOMAIN_PACK_ID, getBuiltInDomainPack } from '../studio/domain-packs.js';
 import { isCodeDomainPack } from '../workspace/code-pack-connectors.js';
+import { resolveCodeInspectDispatch } from '../workspace/coding-session.js';
 import { inspectOutboundPayloadDlp } from '../security/security-core.js';
 import {
   buildMutatingToolPreviewReceipt,
@@ -620,9 +621,21 @@ export function detectPreferenceAmbiguityFork({
   }
 
   // 5. High-leverage Coding Worktree Forks (irreversible or branching actions only; skip routine reads/small edits)
-  if (cleanTool === 'code_git_pr') {
-    const prTitle = String(safeArgs.title || 'Agent Pull Request').trim().slice(0, 80);
-    const baseBranch = String(safeArgs.baseBranch || 'main').trim().slice(0, 48);
+  const unwrappedInspect = cleanTool === 'code_inspect' ? resolveCodeInspectDispatch(safeArgs) : null;
+  const effCodeTool = unwrappedInspect && unwrappedInspect.ok ? unwrappedInspect.targetToolName : cleanTool;
+  const effCodeArgs = unwrappedInspect && unwrappedInspect.ok ? unwrappedInspect.targetArgs : safeArgs;
+  const wrapArgsPatch = (patch: Record<string, unknown>): Record<string, unknown> => {
+    if (cleanTool !== 'code_inspect') return patch;
+    const prevParams =
+      safeArgs.params && typeof safeArgs.params === 'object' && !Array.isArray(safeArgs.params)
+        ? (safeArgs.params as Record<string, unknown>)
+        : {};
+    return { ...patch, params: { ...prevParams, ...patch } };
+  };
+
+  if (effCodeTool === 'code_git_pr') {
+    const prTitle = String(effCodeArgs.title || 'Agent Pull Request').trim().slice(0, 80);
+    const baseBranch = String(effCodeArgs.baseBranch || 'main').trim().slice(0, 48);
     return {
       ambiguous: true,
       kind: 'coding_pr_fork',
@@ -633,28 +646,28 @@ export function detectPreferenceAmbiguityFork({
           id: 'pr_draft',
           label: 'Open Draft PR',
           description: `Commit, push branch, and open Draft PR -> ${baseBranch} for review first.`,
-          argsPatch: { draft: true, localCommitOnly: false, baseBranch, preferenceResolved: true },
+          argsPatch: wrapArgsPatch({ draft: true, localCommitOnly: false, baseBranch, preferenceResolved: true }),
           isDefault: true,
         },
         {
           id: 'pr_ready',
           label: 'Create Ready PR',
           description: `Commit, push branch, and mark PR ready for merge into ${baseBranch}.`,
-          argsPatch: { draft: false, localCommitOnly: false, baseBranch, preferenceResolved: true },
+          argsPatch: wrapArgsPatch({ draft: false, localCommitOnly: false, baseBranch, preferenceResolved: true }),
         },
         {
           id: 'commit_only',
           label: 'Local Commit Only',
           description: 'Save a local commit in the worktree without pushing or opening a PR yet.',
-          argsPatch: { localCommitOnly: true, preferenceResolved: true },
+          argsPatch: wrapArgsPatch({ localCommitOnly: true, preferenceResolved: true }),
         },
       ],
     };
   }
 
-  if (cleanTool === 'code_rollback') {
-    const targetPath = String(safeArgs.path || 'file').trim().slice(0, 80);
-    const requestedVersion = String(safeArgs.version || 'base').trim();
+  if (effCodeTool === 'code_rollback') {
+    const targetPath = String(effCodeArgs.path || 'file').trim().slice(0, 80);
+    const requestedVersion = String(effCodeArgs.version || 'base').trim();
     return {
       ambiguous: true,
       kind: 'coding_rollback_fork',
@@ -665,14 +678,14 @@ export function detectPreferenceAmbiguityFork({
           id: 'rollback_previous',
           label: 'Step Back 1 Revision',
           description: 'Undo only the latest edit revision while preserving earlier worktree changes.',
-          argsPatch: { version: 'previous', preferenceResolved: true },
+          argsPatch: wrapArgsPatch({ version: 'previous', preferenceResolved: true }),
           isDefault: requestedVersion !== 'base',
         },
         {
           id: 'rollback_base',
           label: 'Restore Base Snapshot',
           description: 'Reset the file all the way back to the session starting snapshot.',
-          argsPatch: { version: 'base', preferenceResolved: true },
+          argsPatch: wrapArgsPatch({ version: 'base', preferenceResolved: true }),
           isDefault: requestedVersion === 'base',
         },
       ],

@@ -68,7 +68,7 @@ export const DEFAULT_PERMISSION_POLICY: PermissionPolicy = Object.freeze({
   mode: 'auto',
   sandboxEnabled: true,
   networkIsolated: true,
-  allowCompoundShellInSandbox: false,
+  allowCompoundShellInSandbox: true,
   allowLocalPorts: [3000, 5173, 8080],
   egressAllowlist: [],
   preferMicroVm: true,
@@ -634,6 +634,7 @@ export function buildSandboxedSpawnSpec(opts: {
   egressProxyUrl?: string;
   egressCaCertPath?: string;
   allowlistedDomains?: string[];
+  dockerImage?: string;
 }): {
   spawnCommand: string;
   spawnArgs: string[];
@@ -648,6 +649,10 @@ export function buildSandboxedSpawnSpec(opts: {
   const worktreeDir = String(opts.worktreeDir || '');
   const execCwd = String(opts.execCwd || worktreeDir);
   const existingCredPaths = Array.isArray(opts.existingCredPaths) ? opts.existingCredPaths : [];
+  const compoundCmd = String(opts.compoundCommandLine || '').trim();
+  const useCompoundShell = Boolean(opts.allowCompoundShell && compoundCmd);
+  const targetCommand = useCompoundShell ? 'sh' : command;
+  const targetArgs = useCompoundShell ? ['-lc', compoundCmd] : args;
   const sandlockProfile = buildSandlockProfile({
     worktreeDir,
     execCwd,
@@ -681,11 +686,46 @@ export function buildSandboxedSpawnSpec(opts: {
     for (const p of existingCredPaths) {
       bwrapArgs.push('--tmpfs', p);
     }
-    bwrapArgs.push('--', command, ...args);
+    bwrapArgs.push('--', targetCommand, ...targetArgs);
     return {
       spawnCommand: 'bwrap',
       spawnArgs: bwrapArgs,
       backend: 'bwrap',
+      osIsolated: true,
+      networkPolicy: sandlockProfile.networkPolicy,
+      sandlockProfile,
+    };
+  }
+
+  if (backend === 'docker' && worktreeDir) {
+    const rawImage = String(opts.dockerImage || 'node:20-alpine').trim();
+    const safeImage = /^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,127}$/.test(rawImage)
+      ? rawImage
+      : 'node:20-alpine';
+    const dockerArgs: string[] = [
+      'run',
+      '--rm',
+      '--init',
+      '--read-only',
+      '--cap-drop=ALL',
+      '--security-opt=no-new-privileges',
+      '--pids-limit=256',
+      '--memory=1g',
+      '-v', `${worktreeDir}:${worktreeDir}:rw`,
+      '--tmpfs', '/tmp:rw,noexec,nosuid,size=256m',
+      '-w', execCwd,
+    ];
+    if (opts.networkIsolated !== false || sandlockProfile.networkPolicy === 'offline') {
+      dockerArgs.push('--network=none');
+    }
+    if (opts.egressCaCertPath && sandlockProfile.networkPolicy === 'allowlisted_egress') {
+      dockerArgs.push('-v', `${opts.egressCaCertPath}:${opts.egressCaCertPath}:ro`);
+    }
+    dockerArgs.push('--', safeImage, targetCommand, ...targetArgs);
+    return {
+      spawnCommand: 'docker',
+      spawnArgs: dockerArgs,
+      backend: 'docker',
       osIsolated: true,
       networkPolicy: sandlockProfile.networkPolicy,
       sandlockProfile,
@@ -697,6 +737,7 @@ export function buildSandboxedSpawnSpec(opts: {
     if (opts.networkIsolated !== false || sandlockProfile.networkPolicy === 'offline') {
       unshareArgs.push('--net');
     }
+    // unshare lacks filesystem confinement, so never route compound shell strings here.
     unshareArgs.push('--', command, ...args);
     return {
       spawnCommand: 'unshare',
@@ -725,7 +766,7 @@ export function buildSandboxedSpawnSpec(opts: {
       .join('\n');
     return {
       spawnCommand: 'sandbox-exec',
-      spawnArgs: ['-p', profile, command, ...args],
+      spawnArgs: ['-p', profile, targetCommand, ...targetArgs],
       backend: 'sandbox-exec',
       osIsolated: true,
       networkPolicy: sandlockProfile.networkPolicy,
@@ -734,7 +775,7 @@ export function buildSandboxedSpawnSpec(opts: {
   }
 
   // Note: landlock_seccomp profile is advisory metadata until a kernel launcher
-  // binary is wired; never claim osIsolated: true for raw unwrapped spawns.
+  // binary is wired; never claim osIsolated: true or run compound shells on raw host.
   return {
     spawnCommand: command,
     spawnArgs: args,

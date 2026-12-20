@@ -8,10 +8,6 @@ export const MIN_PACK_SLOTS = 1;
 export const MAX_PACK_SLOTS = 5;
 export const DEFAULT_CODE_AUTONOMOUS_TOOL_ALLOWLIST = [
     'code_session_start',
-    'code_localize',
-    'code_plan',
-    'code_spawn_subagent',
-    'code_task_board',
     'code_glob',
     'code_grep',
     'code_read_file',
@@ -19,6 +15,12 @@ export const DEFAULT_CODE_AUTONOMOUS_TOOL_ALLOWLIST = [
     'code_edit_file',
     'code_apply_patch',
     'code_exec',
+    'code_diff',
+    'code_inspect',
+    'code_localize',
+    'code_plan',
+    'code_spawn_subagent',
+    'code_task_board',
     'code_exec_bg',
     'code_task_status',
     'code_task_logs',
@@ -27,7 +29,6 @@ export const DEFAULT_CODE_AUTONOMOUS_TOOL_ALLOWLIST = [
     'code_verify_patch',
     'code_prune_residue',
     'code_ultracode_scale',
-    'code_diff',
     'code_rollback',
     'code_lsp_hover',
     'code_lsp_definition',
@@ -38,7 +39,7 @@ export const DEFAULT_CODE_AUTONOMOUS_TOOL_ALLOWLIST = [
 export const DEFAULT_AUTONOMOUS_CODING_PROFILE = {
     enabledByDefault: false,
     permissionMode: 'auto',
-    maxRounds: 24,
+    maxRounds: 80,
     verificationRequirements: {
         requireSyntaxCheck: true,
         requireTypecheck: true,
@@ -55,7 +56,7 @@ export const DEFAULT_AUTONOMOUS_CODING_PROFILE = {
             label: 'Diagnose & Fix Failing Tests',
             description: 'Inspect failing test output, trace root cause, patch minimally, and re-run affected tests.',
             prompt: 'Run the failing test suite, localize the root cause in the repository, apply the minimal targeted fix, and verify with diagnostics and tests before summarizing.',
-            maxRounds: 24,
+            maxRounds: 80,
             requireVerification: true,
         },
         {
@@ -63,7 +64,7 @@ export const DEFAULT_AUTONOMOUS_CODING_PROFILE = {
             label: 'Typecheck & Lint Remediation',
             description: 'Run tsc --noEmit and syntax diagnostics, then resolve type or lint errors cleanly.',
             prompt: 'Run typecheck and worktree diagnostics, fix all reported errors with minimal scoped edits, and confirm zero errors remain.',
-            maxRounds: 20,
+            maxRounds: 60,
             requireVerification: true,
         },
         {
@@ -71,7 +72,7 @@ export const DEFAULT_AUTONOMOUS_CODING_PROFILE = {
             label: 'Scoped Bugfix with Regression Test',
             description: 'Plan the edit, implement the bugfix, add a targeted unit test, and audit the final diff.',
             prompt: 'First map the relevant files and declare a minimal edit plan with invariants. Implement the fix, add a targeted regression test, run checks, and review the diff for unintended changes.',
-            maxRounds: 28,
+            maxRounds: 80,
             requireVerification: true,
         },
     ],
@@ -854,7 +855,7 @@ export function normalizeAutonomousCodingProfile(raw = {}) {
     const permissionMode = VALID_AUTONOMOUS_PERMISSION_MODES.has(rawMode)
         ? rawMode
         : base.permissionMode;
-    const maxRounds = clampInt(src.maxRounds, 4, 64, base.maxRounds);
+    const maxRounds = clampInt(src.maxRounds, 4, 120, base.maxRounds);
     const verRaw = src.verificationRequirements && typeof src.verificationRequirements === 'object'
         ? src.verificationRequirements
         : {};
@@ -893,7 +894,7 @@ export function normalizeAutonomousCodingProfile(raw = {}) {
             label,
             description: String(wf.description || '').trim().slice(0, 220),
             prompt,
-            maxRounds: clampInt(wf.maxRounds, 4, 64, maxRounds),
+            maxRounds: clampInt(wf.maxRounds, 4, 120, maxRounds),
             requireVerification: wf.requireVerification !== undefined ? Boolean(wf.requireVerification) : true,
         });
     }

@@ -118,7 +118,7 @@ test("builtin domain packs preserve SBI PO 2027 default and ship General Researc
   assert.equal(swe.milestones.length, 0);
   assert.ok(swe.autonomousProfile);
   assert.equal(swe.autonomousProfile.permissionMode, "auto");
-  assert.equal(swe.autonomousProfile.maxRounds, 24);
+  assert.equal(swe.autonomousProfile.maxRounds, 80);
   assert.equal(swe.autonomousProfile.verificationRequirements.requireTests, true);
   assert.equal(swe.autonomousProfile.verificationRequirements.requireTypecheck, true);
   assert.deepEqual(swe.autonomousProfile.defaultToolAllowlist, DEFAULT_CODE_AUTONOMOUS_TOOL_ALLOWLIST);
@@ -132,7 +132,7 @@ test("builtin domain packs preserve SBI PO 2027 default and ship General Researc
     verificationRequirements: { minPassingChecks: 99, requireSecurityAudit: true },
   });
   assert.equal(customAuto.permissionMode, "auto");
-  assert.equal(customAuto.maxRounds, 64);
+  assert.equal(customAuto.maxRounds, 120);
   assert.deepEqual(customAuto.defaultToolAllowlist, ["code_read_file"]);
   assert.equal(customAuto.verificationRequirements.minPassingChecks, 6);
   assert.equal(customAuto.verificationRequirements.requireSecurityAudit, true);

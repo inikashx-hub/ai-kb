@@ -85,11 +85,13 @@ import {
   filterToolsForPlanMode,
   formatEditPlanPromptBlock,
   getCodingToolDeclarations,
+  isCodingHitlWriteCall,
   isCodingReadTool,
   isCodingTool,
   isCodeDomainPack,
   isToolAllowedInPlanMode,
   normalizeSubagentSummary,
+  resolveCodeInspectDispatch,
   resolveSubagentModelTier,
   resolveSubagentToolAllowlist,
 } from '../../../web/lib/coding-session-core.mjs';
@@ -198,6 +200,19 @@ import {
   filterAllowedMcpConnectors,
   pickSubagentModelForTier,
 } from './chat-loop-helpers.js';
+import {
+  prepareCodingAgentRun,
+  resolveCodingMaxRounds,
+} from './coding-agent-loop.js';
+import {
+  buildCriticPrompt,
+  createCodingTurnRouter,
+  evaluateFinalDiffCriticGate,
+  extractLastRoundToolActivity,
+  parseCriticVerdict,
+  type CriticReviewResult,
+  type GeminiContentLike,
+} from './coding-model-router.js';
 
 export interface ChatLoopDeps {
   getLocalEdge: () => any;
@@ -316,16 +331,26 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       isCodePackInitial && Boolean(body.autonomousMode || extra?.autonomousMode) && !Boolean(body.planMode || extra?.planMode)
         ? resolveAutonomousCodingProfile(activePack)
         : null;
-    const maxRounds = clampMaxRunSteps(
-      body.maxRounds ?? extra?.maxRounds ?? (autonomousProfile ? autonomousProfile.maxRounds : isAutonomous || isBackground ? DEFAULT_MAX_RUN_STEPS : toolsEnabled ? 24 : 12)
-    );
+    const maxRounds = isCodePackInitial
+      ? resolveCodingMaxRounds({
+          explicitMaxRounds: body.maxRounds ?? extra?.maxRounds ?? null,
+          autonomousProfile,
+          isAutonomous,
+          isBackground,
+          toolsEnabled,
+        })
+      : clampMaxRunSteps(
+          body.maxRounds ?? extra?.maxRounds ?? (isAutonomous || isBackground ? DEFAULT_MAX_RUN_STEPS : toolsEnabled ? 24 : 12)
+        );
     const sliceRounds = clampSliceRounds(body.sliceRounds ?? extra?.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS);
     const latestUserText = [...contents].reverse().find((m: any) => m.role === 'user')?.parts?.[0]?.text || '';
     const prewarmTarget = wsCtx || localEdge;
     if (!isAutonomous && !isBackground) {
       try {
         prewarmTarget?.recordUserActivity?.(Date.now(), threadRole || 'chat');
-      } catch {}
+      } catch (err) {
+        console.warn('[chat-loop] recordUserActivity failed:', err instanceof Error ? err.message : String(err));
+      }
     }
     let kgResult: any = null;
     let knowledgeGraphContext = '';
@@ -337,7 +362,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         limitEpisodes: 6,
       }) || null;
       knowledgeGraphContext = kgResult?.contextText || '';
-    } catch {}
+    } catch (err) {
+      console.warn('[chat-loop] queryRelevantGraphContext failed:', err instanceof Error ? err.message : String(err));
+    }
     try {
       const prewarmSel = prewarmTarget?.selectPrewarmedEvidence?.({
         queryText: latestUserText,
@@ -353,12 +380,16 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           .join('\n\n');
         prewarmTarget?.recordPrewarmCacheHit?.(prewarmSel.matchedKeys || [], 'chat_query');
       }
-    } catch {}
+    } catch (err) {
+      console.warn('[chat-loop] selectPrewarmedEvidence failed:', err instanceof Error ? err.message : String(err));
+    }
     const sleepMgr = deps.getSleepComputeForWorkspace?.(workspaceId);
     if (!isAutonomous && !isBackground && sleepMgr?.cancelScheduled) {
       try {
         sleepMgr.cancelScheduled();
-      } catch {}
+      } catch (err) {
+        console.warn('[chat-loop] sleepMgr.cancelScheduled failed:', err instanceof Error ? err.message : String(err));
+      }
     }
     let sleepComputeMatch: any = null;
     try {
@@ -377,170 +408,109 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             .join('\n\n');
         }
       }
-    } catch {}
+    } catch (err) {
+      console.warn('[chat-loop] sleepMgr.lookupForLiveQuery failed:', err instanceof Error ? err.message : String(err));
+    }
 
     const isCodePack = isCodeDomainPack(activePack);
     const codingMgr = isCodePack ? deps.getCodingManager?.() : null;
     const requestedCodingSid = isCodePack ? String(body.codingSessionId || extra?.codingSessionId || '').trim().slice(0, 64) : '';
     let codingSessionContext = '';
     let activeCodingSessionObj: any = null;
-    try {
-      if (isCodePack && codingMgr) {
-        if (requestedCodingSid) {
-          const sum = codingMgr.getSessionSummary?.(workspaceId, requestedCodingSid);
-          if (sum?.ok && sum.session) {
-            activeCodingSessionObj = sum.session;
-            codingSessionContext = `Active Coding Worktree Session: sessionId="${sum.session.sessionId}", branch="${sum.session.branch}", worktreeEpoch=${Number(sum.session.worktreeEpoch || 0)}, title="${sum.session.title}". Pass sessionId="${sum.session.sessionId}" to code_localize, code_plan, code_spawn_subagent, code_task_board, code_glob, code_grep, code_read_file, code_write_file, code_edit_file (supports optional symbol & minimal-edit guardrails), code_apply_patch, code_lsp_symbols, code_lsp_hover, code_lsp_definition, code_lsp_references, code_lsp_rename, code_diagnostics, code_verify_patch, code_prune_residue, code_ultracode_scale, code_exec, code_exec_bg, code_task_status, code_task_logs, code_task_stop, code_diff, code_rollback, or code_git_pr.`;
-          }
-        } else {
-          const existing = codingMgr.listSessions?.(workspaceId) || [];
-          if (existing.length > 0) {
-            const top = existing[0];
-            activeCodingSessionObj = top;
-            codingSessionContext = `Existing Coding Worktree Session available: sessionId="${top.sessionId}", branch="${top.branch}", worktreeEpoch=${Number(top.worktreeEpoch || 0)}, title="${top.title}". Reuse this sessionId or call code_session_start for a fresh worktree.`;
-          }
-        }
-        let localizedActiveFiles: string[] = [];
-        if (activeCodingSessionObj?.sessionId && latestUserText && typeof codingMgr.localizeSessionFiles === 'function') {
-          const localized = codingMgr.localizeSessionFiles({
-            workspaceId,
-            sessionId: activeCodingSessionObj.sessionId,
-            query: latestUserText,
-            topK: 5,
-            ...(activeCodingSessionObj.worktreeEpoch !== undefined
-              ? { expectedEpoch: Number(activeCodingSessionObj.worktreeEpoch) }
-              : {}),
-          });
-          if (localized?.ok) {
-            if (Array.isArray(localized.results)) {
-              localizedActiveFiles = localized.results.map((r: any) => String(r?.path || '')).filter(Boolean);
-            }
-            if (localized.promptContext) {
-              codingSessionContext = `${codingSessionContext}\n\n${localized.promptContext}`;
-            }
-          }
-        }
-        if (activeCodingSessionObj?.sessionId && typeof codingMgr.getEditPlan === 'function') {
-          const planRes = codingMgr.getEditPlan({
-            workspaceId,
-            sessionId: activeCodingSessionObj.sessionId,
-          });
-          const planBlock = planRes?.ok && planRes.plan
-            ? formatEditPlanPromptBlock(planRes.plan, planRes.worktreeEpoch)
-            : '';
-          if (planBlock) {
-            codingSessionContext = `${codingSessionContext}\n\n${planBlock}`;
-          }
-        }
-        if (typeof codingMgr.getStratumMemory === 'function') {
-          const activePathArg = String(body.activePath || extra?.activePath || '').trim();
-          const activeFiles = Array.from(new Set([...(activePathArg ? [activePathArg] : []), ...localizedActiveFiles]));
-          const stratumRes = codingMgr.getStratumMemory({
-            workspaceId,
-            sessionId: activeCodingSessionObj?.sessionId || requestedCodingSid || '',
-            query: latestUserText || activeCodingSessionObj?.title || '',
-            activeFiles,
-            includeEpisodic: true,
-            includeCommitDistilled: true,
-            includePlaybook: true,
-            maxChars: 3400,
-            recordHits: true,
-          });
-          if (stratumRes?.ok && stratumRes.promptContext) {
-            codingSessionContext = codingSessionContext
-              ? `${codingSessionContext}\n\n${stratumRes.promptContext}`
-              : stratumRes.promptContext;
-          }
-        }
-      }
-    } catch {}
+    const planMode = isCodePack && Boolean(body.planMode || extra?.planMode);
+    const preparedCodingRun = isCodePack
+      ? prepareCodingAgentRun({
+          workspaceId,
+          codingSessionId: requestedCodingSid,
+          activePath: String(body.activePath || extra?.activePath || '').slice(0, 240),
+          latestUserText,
+          codingManager: codingMgr,
+          includeRepoRules: body.includeRepoRules !== false,
+          planMode,
+          autonomousProfile,
+          isAutonomous,
+          isBackground,
+          toolsEnabled,
+          explicitMaxRounds: body.maxRounds ?? extra?.maxRounds ?? null,
+          instructions: String(body.instructions || ''),
+          projectMemory: String(body.projectMemory || ''),
+          knowledgeGraphContext,
+          sources: Array.isArray(initialSources) ? initialSources : [],
+          packPersonaPrompt: String(activePack?.persona?.coordinatorPrompt || ''),
+        })
+      : null;
+
+    if (preparedCodingRun) {
+      codingSessionContext = preparedCodingRun.codingSessionContext;
+      activeCodingSessionObj = preparedCodingRun.activeCodingSession;
+    }
 
     let socraticFriction: any = { shouldInject: false, promptDirective: '' };
-    try {
-      const wsTel = wsCtx?.getStudyTelemetrySnapshot?.() || {};
-      const mergedStudy = mergeServerStudyState({
-        telemetry: body.studyState && typeof body.studyState === 'object' ? body.studyState : wsTel,
-        trackerRadar: {
-          mistakes: Array.isArray(wsTel?.mistakes) ? wsTel.mistakes : [],
-          topTopics: Array.isArray(wsTel?.topTopics) ? wsTel.topTopics : [],
-        },
-      });
-      const lastModelMsg = [...contents]
-        .slice(0, Math.max(0, contents.length - 1))
-        .reverse()
-        .find((m: any) => m.role === 'model');
-      const lastAssistantText = Array.isArray(lastModelMsg?.parts)
-        ? lastModelMsg.parts.map((p: any) => p?.text || '').join(' ').trim()
-        : '';
-      socraticFriction = evaluateSocraticProductiveFriction({
-        queryText: latestUserText,
-        topicScope,
-        intentions: wsCtx?.getProspectiveIntentions?.() || getPackProspectiveIntentions(activePack),
-        studyState: mergedStudy,
-        codingSession: isCodePack ? activeCodingSessionObj : null,
-        codingFailureSignals: isCodePack ? (activeCodingSessionObj?.recentFailures || []) : [],
-        domainPack: activePack,
-        calibration: wsCtx?.getProactiveCalibration?.() || {},
-        threadRole,
-        isAutonomous,
-        isBackground,
-        priorTurnsCount: contents.length,
-        lastAssistantText,
-        clarificationResolved: Boolean(body.clarificationResolved || extra?.clarificationResolved),
-        kgEpisodes: Array.isArray(kgResult?.episodes) ? kgResult.episodes : [],
-        kgEntities: Array.isArray(kgResult?.entities) ? kgResult.entities : [],
-        recentMessages: contents.map((m: any) => ({
-          role: m.role,
-          text: Array.isArray(m.parts) ? m.parts.map((p: any) => p?.text || '').join(' ') : '',
-        })),
-      });
-    } catch {}
-
-    const planMode = isCodePack && Boolean(body.planMode || extra?.planMode);
-    if (autonomousProfile && !planMode) {
-      const verReq = autonomousProfile.verificationRequirements || ({} as any);
-      const gates = [
-        verReq.requireSyntaxCheck ? 'syntax' : '',
-        verReq.requireTypecheck ? 'typecheck' : '',
-        verReq.requireTests ? 'tests' : '',
-        verReq.requireDiagnostics ? 'diagnostics' : '',
-        verReq.requireSecurityAudit ? 'security_audit' : '',
-        verReq.requireCleanDiffReview ? 'diff_review' : '',
-      ].filter(Boolean);
-      const autoDirective = `Autonomous Coding Profile active (permissionMode="${autonomousProfile.permissionMode}", maxRounds=${autonomousProfile.maxRounds}, requiredVerification=[${gates.join(', ')}], allowlistedTools=${autonomousProfile.defaultToolAllowlist.length}). Start with CuraLoc planned inspection (code_localize -> code_plan with targetFiles, invariants, verificationCommands) before editing, apply minimal scoped diffs, prune unneeded residue with code_prune_residue, and run independent verification (code_verify_patch) before reporting completion. For hard multi-hypothesis bugs, use code_ultracode_scale. External irreversible actions (code_git_pr push/merge) still require explicit user confirmation.`;
-      codingSessionContext = codingSessionContext ? `${codingSessionContext}\n\n${autoDirective}` : autoDirective;
-    }
-    let repoRulesMeta: any = { files: [], totalChars: 0, totalTokensEst: 0, promptBlock: '' };
-    if (isCodePack && body.includeRepoRules !== false) {
+    if (!isCodePack) {
       try {
-        if (codingMgr?.discoverRepoRules) {
-          const discovered = codingMgr.discoverRepoRules({
-            workspaceId,
-            sessionId: activeCodingSessionObj?.sessionId || requestedCodingSid || '',
-            activePath: String(body.activePath || extra?.activePath || '').slice(0, 240),
-          });
-          if (discovered?.ok) {
-            repoRulesMeta = discovered;
-          }
-        }
-      } catch {}
+        const wsTel = wsCtx?.getStudyTelemetrySnapshot?.() || {};
+        const mergedStudy = mergeServerStudyState({
+          telemetry: body.studyState && typeof body.studyState === 'object' ? body.studyState : wsTel,
+          trackerRadar: {
+            mistakes: Array.isArray(wsTel?.mistakes) ? wsTel.mistakes : [],
+            topTopics: Array.isArray(wsTel?.topTopics) ? wsTel.topTopics : [],
+          },
+        });
+        const lastModelMsg = [...contents]
+          .slice(0, Math.max(0, contents.length - 1))
+          .reverse()
+          .find((m: any) => m.role === 'model');
+        const lastAssistantText = Array.isArray(lastModelMsg?.parts)
+          ? lastModelMsg.parts.map((p: any) => p?.text || '').join(' ').trim()
+          : '';
+        socraticFriction = evaluateSocraticProductiveFriction({
+          queryText: latestUserText,
+          topicScope,
+          intentions: wsCtx?.getProspectiveIntentions?.() || getPackProspectiveIntentions(activePack),
+          studyState: mergedStudy,
+          codingSession: null,
+          codingFailureSignals: [],
+          domainPack: activePack,
+          calibration: wsCtx?.getProactiveCalibration?.() || {},
+          threadRole,
+          isAutonomous,
+          isBackground,
+          priorTurnsCount: contents.length,
+          lastAssistantText,
+          clarificationResolved: Boolean(body.clarificationResolved || extra?.clarificationResolved),
+          kgEpisodes: Array.isArray(kgResult?.episodes) ? kgResult.episodes : [],
+          kgEntities: Array.isArray(kgResult?.entities) ? kgResult.entities : [],
+          recentMessages: contents.map((m: any) => ({
+            role: m.role,
+            text: Array.isArray(m.parts) ? m.parts.map((p: any) => p?.text || '').join(' ') : '',
+          })),
+        });
+      } catch (err) {
+        console.warn('[chat-loop] Socratic friction evaluation failed:', err instanceof Error ? err.message : String(err));
+      }
     }
 
-    const systemInstruction = deps.buildTutorSystemPrompt({
-      instructions: body.instructions,
-      sources: initialSources,
-      preferArtifact: Boolean(body.preferArtifact),
-      projectMemory: body.projectMemory,
-      knowledgeGraphContext,
-      codingSessionContext: isCodePack ? codingSessionContext : '',
-      repoRulesContext: isCodePack ? (repoRulesMeta.promptBlock || '') : '',
-      planMode,
-      socraticFrictionContext: socraticFriction.shouldInject ? socraticFriction.promptDirective : '',
-      threadRole,
-      toolsEnabled,
-      mcpConnectors: enabledMcpConnectors,
-      activePack,
-    });
+    const repoRulesMeta = preparedCodingRun
+      ? preparedCodingRun.repoRulesMeta
+      : { files: [], totalChars: 0, totalTokensEst: 0, promptBlock: '', byScope: { user: 0, root: 0, subdir: 0 } };
+
+    const systemInstruction = preparedCodingRun
+      ? preparedCodingRun.systemInstruction
+      : deps.buildTutorSystemPrompt({
+          instructions: body.instructions,
+          sources: initialSources,
+          preferArtifact: Boolean(body.preferArtifact),
+          projectMemory: body.projectMemory,
+          knowledgeGraphContext,
+          codingSessionContext: '',
+          repoRulesContext: '',
+          planMode: false,
+          socraticFrictionContext: socraticFriction.shouldInject ? socraticFriction.promptDirective : '',
+          threadRole,
+          toolsEnabled,
+          mcpConnectors: enabledMcpConnectors,
+          activePack,
+        });
 
     const contextBreakdown = computeContextBreakdown({
       maxTokens: Number(contextBudget?.maxTokens) || Number(body.maxContextTokens) || 48_000,
@@ -553,14 +523,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       messages: contents,
       compactionSummary: String(body.compactionSummary || extra?.compactionSummary || ''),
       sources: initialSources,
-      toolDeclarations: toolsEnabled && isCodePack
-        ? (planMode
-            ? filterToolsForPlanMode(getCodingToolDeclarations())
-            : filterToolsForAutonomousAllowlist(
-                getCodingToolDeclarations(),
-                autonomousProfile?.defaultToolAllowlist || null
-              ))
-        : [],
+      toolDeclarations: preparedCodingRun ? preparedCodingRun.toolDeclarations : [],
     });
 
     const checkpoint =
@@ -910,7 +873,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           };
         }
       }
-    } catch {}
+    } catch (err) {
+      console.warn('[chat-loop] speculative prefetch cache lookup failed:', err instanceof Error ? err.message : String(err));
+    }
 
     return {
       cited,
@@ -1008,26 +973,34 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           durationMs: Number(vmRes.durationMs || 0),
         };
       }
-      if (isCodingReadTool(toolName)) {
+      let effectiveReadTool = toolName;
+      let effectiveReadArgs: Record<string, unknown> = args || {};
+      if (toolName === 'code_inspect') {
+        const resolvedInspect = resolveCodeInspectDispatch(args || {});
+        if (!resolvedInspect.ok || !resolvedInspect.isReadOnly) return null;
+        effectiveReadTool = resolvedInspect.targetToolName;
+        effectiveReadArgs = resolvedInspect.targetArgs;
+      }
+      if (isCodingReadTool(effectiveReadTool)) {
         const codingMgr = deps.getCodingManager?.();
         if (!codingMgr) return null;
         let out: any = null;
-        if (toolName === 'code_localize') out = codingMgr.localizeSessionFiles({ workspaceId: wsId, ...(args || {}) });
-        else if (toolName === 'code_glob') out = codingMgr.listFiles({ workspaceId: wsId, ...(args || {}) });
-        else if (toolName === 'code_grep') out = codingMgr.grepFiles({ workspaceId: wsId, ...(args || {}) });
-        else if (toolName === 'code_read_file') out = codingMgr.readFile({ workspaceId: wsId, ...(args || {}) });
-        else if (toolName === 'code_diagnostics') out = await codingMgr.runDiagnostics({ workspaceId: wsId, sessionId: args?.sessionId || '', relPath: args?.path || '' });
-        else if (toolName === 'code_diff') out = await codingMgr.getDiff({ workspaceId: wsId, sessionId: args?.sessionId || '' });
-        else if (toolName === 'code_lsp_hover') out = await codingMgr.lspHover({ workspaceId: wsId, sessionId: args?.sessionId || '', path: args?.path || '', line: args?.line, column: args?.column, expectedEpoch: args?.expectedEpoch });
-        else if (toolName === 'code_lsp_definition') out = await codingMgr.lspDefinition({ workspaceId: wsId, sessionId: args?.sessionId || '', path: args?.path || '', line: args?.line, column: args?.column, expectedEpoch: args?.expectedEpoch });
-        else if (toolName === 'code_lsp_references') out = await codingMgr.lspReferences({ workspaceId: wsId, sessionId: args?.sessionId || '', path: args?.path || '', line: args?.line, column: args?.column, expectedEpoch: args?.expectedEpoch });
-        else if (toolName === 'code_lsp_symbols') out = await codingMgr.lspSymbols({ workspaceId: wsId, sessionId: args?.sessionId || '', path: args?.path || '', expectedEpoch: args?.expectedEpoch });
+        if (effectiveReadTool === 'code_localize') out = codingMgr.localizeSessionFiles({ workspaceId: wsId, ...effectiveReadArgs });
+        else if (effectiveReadTool === 'code_glob') out = codingMgr.listFiles({ workspaceId: wsId, ...effectiveReadArgs });
+        else if (effectiveReadTool === 'code_grep') out = codingMgr.grepFiles({ workspaceId: wsId, ...effectiveReadArgs });
+        else if (effectiveReadTool === 'code_read_file') out = codingMgr.readFile({ workspaceId: wsId, ...effectiveReadArgs });
+        else if (effectiveReadTool === 'code_diagnostics') out = await codingMgr.runDiagnostics({ workspaceId: wsId, sessionId: String(effectiveReadArgs.sessionId || ''), relPath: String(effectiveReadArgs.path || '') });
+        else if (effectiveReadTool === 'code_diff') out = await codingMgr.getDiff({ workspaceId: wsId, sessionId: String(effectiveReadArgs.sessionId || '') });
+        else if (effectiveReadTool === 'code_lsp_hover') out = await codingMgr.lspHover({ workspaceId: wsId, sessionId: String(effectiveReadArgs.sessionId || ''), path: String(effectiveReadArgs.path || ''), line: effectiveReadArgs.line, column: effectiveReadArgs.column, expectedEpoch: effectiveReadArgs.expectedEpoch });
+        else if (effectiveReadTool === 'code_lsp_definition') out = await codingMgr.lspDefinition({ workspaceId: wsId, sessionId: String(effectiveReadArgs.sessionId || ''), path: String(effectiveReadArgs.path || ''), line: effectiveReadArgs.line, column: effectiveReadArgs.column, expectedEpoch: effectiveReadArgs.expectedEpoch });
+        else if (effectiveReadTool === 'code_lsp_references') out = await codingMgr.lspReferences({ workspaceId: wsId, sessionId: String(effectiveReadArgs.sessionId || ''), path: String(effectiveReadArgs.path || ''), line: effectiveReadArgs.line, column: effectiveReadArgs.column, expectedEpoch: effectiveReadArgs.expectedEpoch });
+        else if (effectiveReadTool === 'code_lsp_symbols') out = await codingMgr.lspSymbols({ workspaceId: wsId, sessionId: String(effectiveReadArgs.sessionId || ''), path: String(effectiveReadArgs.path || ''), expectedEpoch: effectiveReadArgs.expectedEpoch });
         if (!out?.ok) return null;
         return {
           toolResult: out,
           addedSources: [],
-          summary: `${toolName}${args?.path ? `: ${args.path}` : ''}`,
-          layerLabel: `Coding · ${toolName}`,
+          summary: `${effectiveReadTool}${effectiveReadArgs.path ? `: ${String(effectiveReadArgs.path)}` : ''}`,
+          layerLabel: `Coding · ${effectiveReadTool}`,
           durationMs: 0,
         };
       }
@@ -1076,7 +1049,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           durationMs: 0,
         };
       }
-    } catch {}
+    } catch (err) {
+      console.warn('[chat-loop] speculative MCP prefetch failed:', err instanceof Error ? err.message : String(err));
+    }
     return null;
   }
 
@@ -1114,7 +1089,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
 
     const wsId = normalizeWorkspaceId(toolCtx.workspaceId || 'default');
     const isMutatingVmTool = fc.name === 'vm_write_file' || fc.name === 'vm_edit_file' || fc.name === 'vm_exec';
-    const isMutatingCodingTool = CODING_WRITE_TOOL_NAMES.has(fc.name);
+    const isMutatingCodingTool = isCodingHitlWriteCall(fc.name, fc.args);
     const isMutatingTool = Boolean(
       isMutatingVmTool ||
         isWsWrite ||
@@ -1124,7 +1099,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         (mcpEntry && mcpEntry.accessLevel === 'write')
     );
 
-    if (toolCtx.planMode && !isToolAllowedInPlanMode(fc.name, mcpEntry?.accessLevel)) {
+    if (toolCtx.planMode && !isToolAllowedInPlanMode(fc.name, mcpEntry?.accessLevel, fc.args)) {
       const blockedMsg = `Plan Mode is active (read-only gate): tool "${fc.name}" is blocked until you approve the plan and exit Plan Mode (Shift+Tab).`;
       callbacks.onToolEvent?.({
         id: callId,
@@ -1393,7 +1368,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       if (specCache) {
         try {
           specCache.invalidateWorkspaceNamespace(wsId, fc.name);
-        } catch {}
+        } catch (err) {
+          console.warn('[chat-loop] speculative cache invalidation failed:', err instanceof Error ? err.message : String(err));
+        }
       }
       if (canUseSideEffectLedger && mutatingArgDigestSha256 && serverRunStore?.recordCommittedSideEffectAsync) {
         await serverRunStore
@@ -1943,7 +1920,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
               )
               .catch(() => {});
           }
-        } catch {}
+        } catch (err) {
+          console.warn('[chat-loop] denial audit log failed:', err instanceof Error ? err.message : String(err));
+        }
         const deniedRes = {
           denied: true,
           action: actionTaken,
@@ -2070,7 +2049,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   hostResp = { ok: true, text: txt, model: DEFAULT_PRIMARY_TEXT_MODEL };
                   break;
                 }
-              } catch {}
+              } catch (err) {
+                console.warn('[chat-loop] fallback host generation failed:', err instanceof Error ? err.message : String(err));
+              }
             }
           }
 
@@ -3251,12 +3232,17 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         forceMcpDecision?.args && typeof forceMcpDecision.args === 'object' && !Array.isArray(forceMcpDecision.args)
           ? forceMcpDecision.args
           : fc.args || {};
-      const { sanitized: codeArgs } = stripClientBypassFlags(rawCodeArgs);
+      const { sanitized: initialCodeArgs } = stripClientBypassFlags(rawCodeArgs);
+      const resolvedInspect = fc.name === 'code_inspect' ? resolveCodeInspectDispatch(initialCodeArgs) : null;
+      const invalidInspectError = resolvedInspect && !resolvedInspect.ok ? resolvedInspect.error : '';
+      const effectiveCodeTool = resolvedInspect && resolvedInspect.ok ? resolvedInspect.targetToolName : fc.name;
+      const codeArgs = resolvedInspect && resolvedInspect.ok ? resolvedInspect.targetArgs : initialCodeArgs;
       const hookSessionId = String(codeArgs.sessionId || toolCtx?.codingSessionId || '');
       let preHookBlocked: any = null;
       if (
+        !invalidInspectError &&
         !(forceMcpDecision && !forceMcpDecision.approved) &&
-        fc.name !== 'code_session_start' &&
+        effectiveCodeTool !== 'code_session_start' &&
         typeof codingManager?.runLifecycleHooks === 'function'
       ) {
         try {
@@ -3264,19 +3250,29 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             workspaceId: wsId,
             sessionId: hookSessionId,
             event: 'PreToolUse',
-            toolName: fc.name,
+            toolName: effectiveCodeTool,
             args: codeArgs,
           });
           if (preRes?.blocked) {
             preHookBlocked = preRes;
           }
-        } catch {}
+        } catch (hookErr: unknown) {
+          console.warn('[coding] PreToolUse hook failed:', hookErr instanceof Error ? hookErr.message : String(hookErr));
+        }
       }
-      if (forceMcpDecision && !forceMcpDecision.approved) {
+      if (invalidInspectError) {
+        exec = {
+          toolResult: { ok: false, status: 400, error: invalidInspectError },
+          addedSources: [],
+          summary: invalidInspectError.slice(0, 120),
+          layerLabel: 'Coding · Invalid Action',
+          durationMs: Date.now() - t0,
+        };
+      } else if (forceMcpDecision && !forceMcpDecision.approved) {
         exec = {
           toolResult: { denied: true, error: 'Denied by user in coding action approval gate.' },
           addedSources: [],
-          summary: `Denied: ${fc.name}`,
+          summary: `Denied: ${effectiveCodeTool}`,
           layerLabel: 'Coding · Denied',
           durationMs: Date.now() - t0,
         };
@@ -3295,14 +3291,14 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             hookEvent: 'PreToolUse',
             blockingExitCodeCount: Number(preHookBlocked.blockingExitCodeCount || 0),
             hookResults: preHookBlocked.results || [],
-            error: `PreToolUse hook blocked ${fc.name}: ${hookReason}`,
+            error: `PreToolUse hook blocked ${effectiveCodeTool}: ${hookReason}`,
           },
           addedSources: [],
-          summary: `Hook blocked: ${fc.name}`,
+          summary: `Hook blocked: ${effectiveCodeTool}`,
           layerLabel: 'Coding · Hook Blocked',
           durationMs: Date.now() - t0,
         };
-      } else if (fc.name === 'code_session_start') {
+      } else if (effectiveCodeTool === 'code_session_start') {
         const started = await codingManager.startSession({
           workspaceId: wsId,
           title: codeArgs.title || 'Agent Coding Task',
@@ -3326,7 +3322,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           durationMs: Date.now() - t0,
           ...(previewParts.length ? { outputPreview: previewParts.join('\n\n').slice(0, 1200) } : {}),
         };
-      } else if (fc.name === 'code_localize') {
+      } else if (effectiveCodeTool === 'code_localize') {
         const locRes = codingManager.localizeSessionFiles({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3360,7 +3356,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           durationMs: Date.now() - t0,
           outputPreview: locRes.ok ? String(locRes.promptContext || '').slice(0, 600) : '',
         };
-      } else if (fc.name === 'code_plan') {
+      } else if (effectiveCodeTool === 'code_plan') {
         const planRes = codingManager.declareEditPlan({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3382,7 +3378,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           durationMs: Date.now() - t0,
           outputPreview: planRes.ok ? formatEditPlanPromptBlock(planRes.plan, planRes.worktreeEpoch).slice(0, 600) : '',
         };
-      } else if (fc.name === 'code_glob') {
+      } else if (effectiveCodeTool === 'code_glob') {
         const globRes = codingManager.listFiles({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3400,7 +3396,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           durationMs: Date.now() - t0,
           outputPreview: globRes.ok ? (globRes.files || []).slice(0, 12).map((f: any) => f.path).join('\n') : '',
         };
-      } else if (fc.name === 'code_grep') {
+      } else if (effectiveCodeTool === 'code_grep') {
         const grepRes = codingManager.grepFiles({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3425,7 +3421,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 : String(grepRes.output || ''))
             : '',
         };
-      } else if (fc.name === 'code_read_file') {
+      } else if (effectiveCodeTool === 'code_read_file') {
         const readRes = codingManager.readFile({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3443,7 +3439,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           durationMs: Date.now() - t0,
           outputPreview: readRes.ok ? String(readRes.numberedContent || '').slice(0, 600) : '',
         };
-      } else if (fc.name === 'code_write_file') {
+      } else if (effectiveCodeTool === 'code_write_file') {
         const writeRes = codingManager.writeFile({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3453,7 +3449,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           agentName: String(toolCtx.agentName || '').trim(),
         });
         if (writeRes.ok && specCache) {
-          try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
+          try { specCache.invalidateWorkspaceNamespace(wsId, effectiveCodeTool); } catch (cacheErr: unknown) {
+            console.warn('[coding] specCache invalidate failed:', cacheErr instanceof Error ? cacheErr.message : String(cacheErr));
+          }
         }
         exec = {
           toolResult: writeRes,
@@ -3464,7 +3462,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           layerLabel: 'Coding · Write File',
           durationMs: Date.now() - t0,
         };
-      } else if (fc.name === 'code_edit_file') {
+      } else if (effectiveCodeTool === 'code_edit_file') {
         const editRes = codingManager.editFile({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3480,7 +3478,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           agentName: String(toolCtx.agentName || '').trim(),
         });
         if (editRes.ok && specCache) {
-          try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
+          try { specCache.invalidateWorkspaceNamespace(wsId, effectiveCodeTool); } catch (cacheErr: unknown) {
+            console.warn('[coding] specCache invalidate failed:', cacheErr instanceof Error ? cacheErr.message : String(cacheErr));
+          }
         }
         const editModeNote = editRes.ok && editRes.matchMode && editRes.matchMode !== 'exact' ? ` via ${editRes.matchMode}` : '';
         const editWarnNote = editRes.ok && editRes.minimalEdit?.warn ? ' [minimal-edit warning]' : '';
@@ -3494,7 +3494,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           durationMs: Date.now() - t0,
           diffPreview: editRes.ok ? String(editRes.diff || '').slice(0, 1200) : '',
         };
-      } else if (fc.name === 'code_apply_patch') {
+      } else if (effectiveCodeTool === 'code_apply_patch') {
         const patchRes = codingManager.applyPatch({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3507,7 +3507,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           agentName: String(toolCtx.agentName || '').trim(),
         });
         if (patchRes.ok && !patchRes.dryRunOnly && specCache) {
-          try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
+          try { specCache.invalidateWorkspaceNamespace(wsId, effectiveCodeTool); } catch (cacheErr: unknown) {
+            console.warn('[coding] specCache invalidate failed:', cacheErr instanceof Error ? cacheErr.message : String(cacheErr));
+          }
         }
         const patchWarnNote = patchRes.ok && Array.isArray(patchRes.minimalEditWarnings) && patchRes.minimalEditWarnings.length
           ? ` [${patchRes.minimalEditWarnings.length} minimal-edit warning(s)]`
@@ -3524,7 +3526,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             ? (patchRes.appliedFiles || []).map((f: any) => `${f.op}: ${f.path}`).join('\n')
             : '',
         };
-      } else if (fc.name === 'code_rollback') {
+      } else if (effectiveCodeTool === 'code_rollback') {
         const rbRes = codingManager.rollbackSessionFile({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3534,7 +3536,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           agentName: String(toolCtx.agentName || '').trim(),
         });
         if (rbRes.ok && specCache) {
-          try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
+          try { specCache.invalidateWorkspaceNamespace(wsId, effectiveCodeTool); } catch (cacheErr: unknown) {
+            console.warn('[coding] specCache invalidate failed:', cacheErr instanceof Error ? cacheErr.message : String(cacheErr));
+          }
         }
         exec = {
           toolResult: rbRes,
@@ -3545,7 +3549,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           layerLabel: 'Coding · FeAVL Rollback',
           durationMs: Date.now() - t0,
         };
-      } else if (fc.name === 'code_exec') {
+      } else if (effectiveCodeTool === 'code_exec') {
         if (codeArgs.dryRunStatus === true) {
           const statusOut = await codingManager.execInSession({
             workspaceId: wsId,
@@ -3579,7 +3583,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             timeoutMs: codeArgs.timeoutMs,
           });
           if (specCache) {
-            try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
+            try { specCache.invalidateWorkspaceNamespace(wsId, effectiveCodeTool); } catch (cacheErr: unknown) {
+              console.warn('[coding] specCache invalidate failed:', cacheErr instanceof Error ? cacheErr.message : String(cacheErr));
+            }
           }
           exec = {
             toolResult: runOut,
@@ -3592,7 +3598,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             outputPreview: String(runOut.stdout || runOut.stderr || '').slice(0, 1000),
           };
         }
-      } else if (fc.name === 'code_exec_bg') {
+      } else if (effectiveCodeTool === 'code_exec_bg') {
         const bgOut = await codingManager.execBgInSession({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || toolCtx.codingSessionId || '',
@@ -3615,7 +3621,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           durationMs: Date.now() - t0,
           outputPreview: bgOut.ok ? `taskId=${bgOut.taskId} status=running (streaming via WebSocket)` : String(bgOut.error || ''),
         };
-      } else if (fc.name === 'code_task_status') {
+      } else if (effectiveCodeTool === 'code_task_status') {
         const stOut = codingManager.getBackgroundTaskStatus({
           workspaceId: wsId,
           taskId: String(codeArgs.taskId || '').trim(),
@@ -3633,7 +3639,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           layerLabel: 'Coding · Task Status',
           durationMs: Date.now() - t0,
         };
-      } else if (fc.name === 'code_task_logs') {
+      } else if (effectiveCodeTool === 'code_task_logs') {
         const logOut = codingManager.getBackgroundTaskLogs({
           workspaceId: wsId,
           taskId: String(codeArgs.taskId || '').trim(),
@@ -3652,7 +3658,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           durationMs: Date.now() - t0,
           outputPreview: String(logOut.logs || '').slice(0, 1000),
         };
-      } else if (fc.name === 'code_task_stop') {
+      } else if (effectiveCodeTool === 'code_task_stop') {
         const stopOut = codingManager.stopBackgroundTask({
           workspaceId: wsId,
           taskId: String(codeArgs.taskId || '').trim(),
@@ -3667,7 +3673,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           layerLabel: 'Coding · Task Stop',
           durationMs: Date.now() - t0,
         };
-      } else if (fc.name === 'code_diagnostics') {
+      } else if (effectiveCodeTool === 'code_diagnostics') {
         const diagRes = await codingManager.runDiagnostics({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3685,7 +3691,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             ? diagRes.diagnostics.slice(0, 6).map((d: any) => `${d.path}${d.line ? `:${d.line}` : ''}: ${d.message}`).join('\n')
             : '',
         };
-      } else if (fc.name === 'code_verify_patch') {
+      } else if (effectiveCodeTool === 'code_verify_patch') {
         const vpRes = await codingManager.verifyPatch({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || toolCtx.codingSessionId || '',
@@ -3720,7 +3726,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           durationMs: Date.now() - t0,
           ...(vpRes?.revealFeedback ? { outputPreview: String(vpRes.revealFeedback).slice(0, 800) } : {}),
         };
-      } else if (fc.name === 'code_prune_residue') {
+      } else if (effectiveCodeTool === 'code_prune_residue') {
         const draRes = await codingManager.pruneDeltaResidue({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || toolCtx.codingSessionId || '',
@@ -3739,7 +3745,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           layerLabel: 'Coding · DRA Prune',
           durationMs: Date.now() - t0,
         };
-      } else if (fc.name === 'code_ultracode_scale') {
+      } else if (effectiveCodeTool === 'code_ultracode_scale') {
         const ucRes = await codingManager.runUltracodeScaling({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || toolCtx.codingSessionId || '',
@@ -3773,7 +3779,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           layerLabel: 'Coding · Ultracode RTV/PDR',
           durationMs: Date.now() - t0,
         };
-      } else if (fc.name === 'code_diff') {
+      } else if (effectiveCodeTool === 'code_diff') {
         const diffRes = await codingManager.getDiff({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3788,7 +3794,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           durationMs: Date.now() - t0,
           diffPreview: diffRes.ok ? String(diffRes.patch || '').slice(0, 1200) : '',
         };
-      } else if (fc.name === 'code_git_pr') {
+      } else if (effectiveCodeTool === 'code_git_pr') {
         const wsMcp = await deps.getMcpRegistryForWorkspaceAsync(wsId).catch(() => null);
         const ghConn = wsMcp?.getConnector?.('github') || wsMcp?.getConnector?.('curated-github') || null;
         const ghToken = String(ghConn?.authToken || '').trim();
@@ -3815,7 +3821,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           layerLabel: prRes.localCommitOnly ? 'Coding · Local Commit' : 'Coding · GitHub PR',
           durationMs: Date.now() - t0,
         };
-      } else if (fc.name === 'code_lsp_hover') {
+      } else if (effectiveCodeTool === 'code_lsp_hover') {
         const hoverRes = await codingManager.lspHover({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3838,7 +3844,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             ? [hoverRes.signature, hoverRes.documentation].filter(Boolean).join('\n').slice(0, 600)
             : '',
         };
-      } else if (fc.name === 'code_lsp_definition') {
+      } else if (effectiveCodeTool === 'code_lsp_definition') {
         const defRes = await codingManager.lspDefinition({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3859,7 +3865,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             ? (defRes.locations || []).slice(0, 8).map((l: any) => `${l.path}:${l.line}:${l.column}`).join('\n')
             : '',
         };
-      } else if (fc.name === 'code_lsp_references') {
+      } else if (effectiveCodeTool === 'code_lsp_references') {
         const refRes = await codingManager.lspReferences({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3880,7 +3886,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             ? (refRes.locations || []).slice(0, 10).map((l: any) => `${l.path}:${l.line}:${l.column}`).join('\n')
             : '',
         };
-      } else if (fc.name === 'code_lsp_symbols') {
+      } else if (effectiveCodeTool === 'code_lsp_symbols') {
         const symRes = await codingManager.lspSymbols({
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
@@ -3899,7 +3905,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             ? (symRes.symbols || []).slice(0, 20).map((sy: any) => `${sy.kind} ${sy.name} @ L${sy.line}`).join('\n')
             : '',
         };
-      } else if (fc.name === 'code_lsp_rename') {
+      } else if (effectiveCodeTool === 'code_lsp_rename') {
         const dryRun = codeArgs.dryRun !== false;
         const renRes = await codingManager.lspRename({
           workspaceId: wsId,
@@ -3912,7 +3918,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           expectedEpoch: codeArgs.expectedEpoch,
         });
         if (renRes.ok && !dryRun && specCache) {
-          try { specCache.invalidateWorkspaceNamespace(wsId, fc.name); } catch {}
+          try { specCache.invalidateWorkspaceNamespace(wsId, effectiveCodeTool); } catch (cacheErr: unknown) {
+            console.warn('[coding] specCache invalidate failed:', cacheErr instanceof Error ? cacheErr.message : String(cacheErr));
+          }
         }
         exec = {
           toolResult: renRes,
@@ -3923,7 +3931,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           layerLabel: dryRun ? 'Coding · LSP Rename Preview' : 'Coding · LSP Rename',
           durationMs: Date.now() - t0,
         };
-      } else if (fc.name === 'code_spawn_subagent') {
+      } else if (effectiveCodeTool === 'code_spawn_subagent') {
         if (typeof toolCtx.spawnSubagent !== 'function') {
           exec = {
             toolResult: { ok: false, error: 'Subagent runner is unavailable in this execution context.' },
@@ -3949,7 +3957,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
               : '',
           };
         }
-      } else if (fc.name === 'code_task_board') {
+      } else if (effectiveCodeTool === 'code_task_board') {
         const tbAction = String(codeArgs.action || 'list').trim().toLowerCase();
         const actorName = String(codeArgs.agentName || toolCtx.agentName || 'coordinator').trim().slice(0, 64);
         let tbRes: any;
@@ -4004,7 +4012,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                     : {}),
                 };
               }
-            } catch {}
+            } catch (tcErr: unknown) {
+              console.warn('[coding] TaskCompleted hook failed:', tcErr instanceof Error ? tcErr.message : String(tcErr));
+            }
           }
         } else if (tbAction === 'send_message') {
           tbRes = codingManager.sendTeamMessage({
@@ -4059,24 +4069,27 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         };
       }
       const didMutateWorktree =
+        !invalidInspectError &&
         !preHookBlocked &&
         !(forceMcpDecision && !forceMcpDecision.approved) &&
         exec?.toolResult?.ok !== false &&
         !exec?.toolResult?.rolledBack &&
         !exec?.toolResult?.dryRunOnly &&
-        (fc.name === 'code_write_file' ||
-          fc.name === 'code_edit_file' ||
-          fc.name === 'code_apply_patch' ||
-          (fc.name === 'code_lsp_rename' && codeArgs.dryRun === false) ||
-          fc.name === 'code_rollback' ||
-          fc.name === 'code_exec');
+        (effectiveCodeTool === 'code_write_file' ||
+          effectiveCodeTool === 'code_edit_file' ||
+          effectiveCodeTool === 'code_apply_patch' ||
+          (effectiveCodeTool === 'code_lsp_rename' && codeArgs.dryRun === false) ||
+          effectiveCodeTool === 'code_rollback' ||
+          effectiveCodeTool === 'code_exec');
       if (didMutateWorktree && specCache) {
         try {
           if (typeof exec?.toolResult?.worktreeEpoch === 'number' && typeof specCache.setSessionEpoch === 'function') {
             specCache.setSessionEpoch(wsId, hookSessionId, exec.toolResult.worktreeEpoch);
           }
-          specCache.invalidateWorkspaceNamespace(wsId, fc.name);
-        } catch {}
+          specCache.invalidateWorkspaceNamespace(wsId, effectiveCodeTool);
+        } catch (cacheErr: unknown) {
+          console.warn('[coding] specCache epoch update failed:', cacheErr instanceof Error ? cacheErr.message : String(cacheErr));
+        }
       }
       if (didMutateWorktree && typeof codingManager?.runLifecycleHooks === 'function') {
         try {
@@ -4084,7 +4097,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             workspaceId: wsId,
             sessionId: hookSessionId,
             event: 'PostToolUse',
-            toolName: fc.name,
+            toolName: effectiveCodeTool,
             args: codeArgs,
             context: { targetPath: String(codeArgs?.path || '').trim() },
           });
@@ -4106,7 +4119,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 : {}),
             };
           }
-        } catch {}
+        } catch (err) {
+          console.warn('[chat-loop] coding tool post-processing failed:', err instanceof Error ? err.message : String(err));
+        }
       }
       }
     } else if (fc.name === 'ptc_exec') {
@@ -4369,7 +4384,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           role: threadRole,
           creditKey,
         });
-      } catch {}
+      } catch (err) {
+        console.warn('[chat-loop] model credit telemetry failed:', err instanceof Error ? err.message : String(err));
+      }
     };
 
     try {
@@ -4379,7 +4396,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         routineId: src.routineId || '',
         role: threadRole,
       });
-    } catch {}
+    } catch (err) {
+      console.warn('[chat-loop] run telemetry record failed:', err instanceof Error ? err.message : String(err));
+    }
 
     const lastUserMsg = Array.isArray(initialContents)
       ? [...initialContents].reverse().find((c: any) => c?.role === 'user')
@@ -4768,17 +4787,18 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         const candSid = String(candidateSession?.sessionId || '').trim();
         if (!candSid) return { ok: false, error: 'Missing candidate sessionId.' };
         const candAllowedSet = new Set([
-          'code_localize',
-          'code_plan',
           'code_glob',
           'code_grep',
           'code_read_file',
           'code_write_file',
           'code_edit_file',
           'code_apply_patch',
-          'code_diagnostics',
           'code_exec',
           'code_diff',
+          'code_inspect',
+          'code_localize',
+          'code_plan',
+          'code_diagnostics',
           'code_rollback',
           'code_lsp_hover',
           'code_lsp_definition',
@@ -5026,16 +5046,17 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             name: 'ad-hoc',
             description: 'Focused ad-hoc coding subagent',
             tools: [
-              'code_localize',
               'code_glob',
               'code_grep',
               'code_read_file',
+              'code_diff',
+              'code_inspect',
+              'code_localize',
               'code_lsp_symbols',
               'code_lsp_hover',
               'code_lsp_definition',
               'code_lsp_references',
               'code_diagnostics',
-              'code_diff',
             ],
             disallowedTools: ['code_git_pr'],
             model: '',
@@ -5157,7 +5178,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 error: `SubagentStart hook blocked "${def.name}": ${subStartRes.blockingFeedback || 'Blocked by lifecycle hook.'}`,
               };
             }
-          } catch {}
+          } catch (err) {
+            console.warn('[chat-loop] SubagentStart hook execution failed:', err instanceof Error ? err.message : String(err));
+          }
         }
 
         try {
@@ -5206,7 +5229,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                     if (pcRes?.blocked) {
                       return { blocked: true, reason: pcRes.blockingFeedback || 'Blocked by PreCompact hook.' };
                     }
-                  } catch {}
+                  } catch (err) {
+                    console.warn('[chat-loop] subagent PreCompact hook failed:', err instanceof Error ? err.message : String(err));
+                  }
                   return { blocked: false };
                 }
               : null,
@@ -5317,25 +5342,30 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   stepSeq: Math.max(0, Number(curRound || 0) * 1000 + i),
                 });
                 const resObj = singleOut?.responsePart?.functionResponse?.response?.result;
+                const resolvedSubInspect =
+                  fc.name === 'code_inspect' ? resolveCodeInspectDispatch(fc.args || {}) : null;
+                const effSubTool = resolvedSubInspect && resolvedSubInspect.ok ? resolvedSubInspect.targetToolName : fc.name;
+                const effSubArgs: Record<string, unknown> =
+                  resolvedSubInspect && resolvedSubInspect.ok ? resolvedSubInspect.targetArgs : (fc.args || {});
                 if (
                   resObj?.ok &&
-                  (fc.name === 'code_write_file' || fc.name === 'code_edit_file' || fc.name === 'code_rollback') &&
+                  (effSubTool === 'code_write_file' || effSubTool === 'code_edit_file' || effSubTool === 'code_rollback') &&
                   resObj.path
                 ) {
                   childChangedSet.add(String(resObj.path));
                 }
-                if (fc.name === 'code_apply_patch' && resObj?.ok && Array.isArray(resObj.appliedFiles)) {
+                if (effSubTool === 'code_apply_patch' && resObj?.ok && Array.isArray(resObj.appliedFiles)) {
                   for (const af of resObj.appliedFiles) {
                     if (af?.path) childChangedSet.add(String(af.path));
                   }
                 }
-                if (fc.name === 'code_diagnostics') {
+                if (effSubTool === 'code_diagnostics') {
                   childVerificationRan = true;
                   childChecksRun.push('code_diagnostics');
                   if (!resObj?.ok || Number(resObj?.errorCount || 0) > 0) childVerificationPassed = false;
-                } else if (fc.name === 'code_exec') {
+                } else if (effSubTool === 'code_exec') {
                   childVerificationRan = true;
-                  const cmdLabel = [fc.args?.command, ...(Array.isArray(fc.args?.args) ? fc.args.args.slice(0, 2) : [])]
+                  const cmdLabel = [effSubArgs.command, ...(Array.isArray(effSubArgs.args) ? effSubArgs.args.slice(0, 2) : [])]
                     .filter(Boolean)
                     .join(' ');
                   if (cmdLabel) childChecksRun.push(cmdLabel);
@@ -5373,7 +5403,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   if (df?.path) childChangedSet.add(String(df.path));
                 }
               }
-            } catch {}
+            } catch (err) {
+              console.warn('[chat-loop] subagent diff collection failed:', err instanceof Error ? err.message : String(err));
+            }
           }
 
           const parsedJson = extractSubagentJsonSummary(childFinalText);
@@ -5417,7 +5449,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 args: { name: def.name, status: normalizedSummary.status, changedFiles: normalizedSummary.changedFiles },
                 context: { subagentName: def.name, stage: 'stop' },
               });
-            } catch {}
+            } catch (err) {
+              console.warn('[chat-loop] SubagentStop hook failed:', err instanceof Error ? err.message : String(err));
+            }
           }
 
           return {
@@ -5470,7 +5504,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 leaseId: acquiredLeaseId,
                 owner: actorOwner,
               });
-            } catch {}
+            } catch (err) {
+              console.warn('[chat-loop] workspace lease release failed:', err instanceof Error ? err.message : String(err));
+            }
           }
         }
       };
@@ -5906,6 +5942,49 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             taskQuery: userIntentText,
           })
         : null,
+      codingTurnRouter:
+        isCodeDomainPack(activePack) && src.enableTurnRouting !== false
+          ? (() => {
+              const router = createCodingTurnRouter({
+                primaryModel,
+                fastModel: typeof src.fastModel === 'string' ? src.fastModel : undefined,
+                frontierModel: typeof src.frontierModel === 'string' ? src.frontierModel : undefined,
+                taskText: userIntentText,
+                planMode: Boolean(planModeActive),
+                allowCrossProviderToolTurns: false,
+              });
+              toolCtx.codingTurnRouter = router;
+              return {
+                routeTurn: ({ round, activeContents }: { round: number; activeContents?: GeminiContentLike[] }) => {
+                  const activity = extractLastRoundToolActivity(Array.isArray(activeContents) ? activeContents : []);
+                  return router.routeTurn({
+                    round,
+                    lastToolCalls: activity.lastToolCalls,
+                    lastToolResults: activity.lastToolResults,
+                  });
+                },
+                getSummary: () => router.getSummary(),
+              };
+            })()
+          : null,
+      onCodingTurnRouted: (info: {
+        round?: number;
+        fromModel?: string;
+        toModel?: string;
+        tier?: string;
+        reason?: string;
+      }) => {
+        if (isValidAgentRunId(toolCtx.runId)) {
+          serverRunStore.appendStep(toolCtx.runId, {
+            round: Number(info?.round || 0),
+            kind: 'model_route',
+            toolName: `${info?.tier || 'fast'}:${info?.toModel || ''}`,
+            status: 'done',
+            summary: `Routed ${info?.fromModel} -> ${info?.toModel} [${info?.tier}] (${info?.reason || 'turn_signal'})`,
+            eventType: RUN_EVENT_TYPES.MODEL_FALLBACK,
+          });
+        }
+      },
       onModelEscalated: (info: any) => {
         if (isValidAgentRunId(toolCtx.runId)) {
           serverRunStore.appendStep(toolCtx.runId, {
@@ -5955,7 +6034,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
               return { schema: refreshedDecl.parameters || refreshedDecl, refreshed: true };
             }
           }
-        } catch {}
+        } catch (err) {
+          console.warn('[chat-loop] tool schema refresh failed:', err instanceof Error ? err.message : String(err));
+        }
         return null;
       },
       onSelfHealingEvent: (evt: any) => {
@@ -6074,7 +6155,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 if (pcRes?.blocked) {
                   return { blocked: true, reason: pcRes.blockingFeedback || 'Blocked by PreCompact hook.' };
                 }
-              } catch {}
+              } catch (err) {
+                console.warn('[chat-loop] PreCompact hook failed:', err instanceof Error ? err.message : String(err));
+              }
               return { blocked: false };
             }
           : null,
@@ -6691,7 +6774,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                       redactedCategories: localDecl.redactedCategories || [],
                     },
                   });
-                } catch {}
+                } catch (err) {
+                  console.warn('[chat-loop] local declassification trace write failed:', err instanceof Error ? err.message : String(err));
+                }
               }
               toolCtx.ifcState = addIfcDeclassificationToState(toolCtx.ifcState, declRec);
               if (isValidAgentRunId(toolCtx.runId)) {
@@ -7041,7 +7126,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 stepSeq: callStepSeq,
                 toolName: fc.name,
                 callId,
-                accessLevel: mcpBundle.toolLookup.get(fc.name)?.accessLevel || (CODING_WRITE_TOOL_NAMES.has(fc.name) ? 'write' : 'read'),
+                accessLevel: mcpBundle.toolLookup.get(fc.name)?.accessLevel || (isCodingHitlWriteCall(fc.name, fc.args) ? 'write' : 'read'),
                 args: fc.args,
                 toolResult: blockedResPayload,
                 classifierVerdict: approvalGate.autoModeVerdict
@@ -7099,7 +7184,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                   stepSeq: callStepSeq,
                   toolName: fc.name,
                   callId,
-                  accessLevel: mcpBundle.toolLookup.get(fc.name)?.accessLevel || (CODING_WRITE_TOOL_NAMES.has(fc.name) ? 'write' : 'read'),
+                  accessLevel: mcpBundle.toolLookup.get(fc.name)?.accessLevel || (isCodingHitlWriteCall(fc.name, fc.args) ? 'write' : 'read'),
                   args: fc.args,
                   worktreeEpoch: typeof inlineResObj?.worktreeEpoch === 'number' ? inlineResObj.worktreeEpoch : null,
                   toolResult: inlineResObj,
@@ -7211,7 +7296,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
               stepSeq: callStepSeq,
               toolName: fc.name,
               callId,
-              accessLevel: mcpBundle.toolLookup.get(fc.name)?.accessLevel || (CODING_WRITE_TOOL_NAMES.has(fc.name) ? 'write' : 'read'),
+              accessLevel: mcpBundle.toolLookup.get(fc.name)?.accessLevel || (isCodingHitlWriteCall(fc.name, fc.args) ? 'write' : 'read'),
               args: fc.args,
               worktreeEpoch: typeof stepResObj?.worktreeEpoch === 'number' ? stepResObj.worktreeEpoch : null,
               toolResult: stepResObj,
@@ -7560,7 +7645,15 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     }
 
     const resolvedMeta = activeLoopRes.meta || lastMeta;
-    let legoTrajectorySummary: any = null;
+    let legoTrajectorySummary: Record<string, unknown> | null = null;
+    let finalDiffOut: {
+      ok?: boolean;
+      patch?: string;
+      files?: Array<string | { path?: string }>;
+      stats?: { additions?: number; deletions?: number };
+    } | null = null;
+    let criticReview: CriticReviewResult | null = null;
+    const codingRoutingSummary = toolCtx.codingTurnRouter?.getSummary?.() || null;
     if (
       (isCodePackForRun || toolCtx.codingSessionId) &&
       !activeLoopRes.pausedForApproval &&
@@ -7570,17 +7663,94 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       try {
         const trajCodingMgr = codingMgrForSubagents || deps.getCodingManager?.();
         if (toolCtx.codingSessionId && typeof trajCodingMgr?.getDiff === 'function') {
-          const diffOut = await trajCodingMgr.getDiff({
+          finalDiffOut = await trajCodingMgr.getDiff({
             workspaceId: wsId,
             sessionId: String(toolCtx.codingSessionId),
           });
-          if (diffOut?.ok) {
+          if (finalDiffOut?.ok) {
             legoTrajectory.setFinalDiff({
-              patch: diffOut.patch || '',
-              totalFiles: Array.isArray(diffOut.files) ? diffOut.files.length : 0,
-              additions: Number(diffOut.stats?.additions || 0),
-              deletions: Number(diffOut.stats?.deletions || 0),
+              patch: finalDiffOut.patch || '',
+              totalFiles: Array.isArray(finalDiffOut.files) ? finalDiffOut.files.length : 0,
+              additions: Number(finalDiffOut.stats?.additions || 0),
+              deletions: Number(finalDiffOut.stats?.deletions || 0),
             });
+          }
+        }
+        if (
+          src.enableDiffCritic !== false &&
+          toolCtx.codingTurnRouter?.config &&
+          finalDiffOut?.ok &&
+          activeLoopRes.completed
+        ) {
+          const filesChanged = Array.isArray(finalDiffOut.files)
+            ? finalDiffOut.files.map(f => String(typeof f === 'string' ? f : f?.path || '')).filter(Boolean)
+            : [];
+          const gate = evaluateFinalDiffCriticGate(
+            {
+              patch: String(finalDiffOut.patch || ''),
+              filesChanged,
+              additions: Number(finalDiffOut.stats?.additions || 0),
+              deletions: Number(finalDiffOut.stats?.deletions || 0),
+              hadFailures: Boolean(stopHookRetries > 0 || (codingRoutingSummary?.escalations || 0) > 0),
+            },
+            toolCtx.codingTurnRouter.config,
+            resolvedMeta?.model || primaryModel
+          );
+          if (gate.shouldRun && gate.criticTarget && (gate.criticTarget.provider === 'anthropic' || gate.criticTarget.provider === 'openai')) {
+            try {
+              const criticPrompt = buildCriticPrompt({
+                taskText: userIntentText,
+                filesChanged,
+                patch: String(finalDiffOut.patch || ''),
+                riskReasons: gate.riskReasons,
+                hadFailures: Boolean(stopHookRetries > 0 || (codingRoutingSummary?.escalations || 0) > 0),
+              });
+              const escRuntime = getSharedProviderEscalationRuntime();
+              const out = await escRuntime.invokeProvider({
+                provider: gate.criticTarget.provider,
+                model: gate.criticTarget.model,
+                baseUrl: gate.criticTarget.baseUrl,
+                contents: [{ role: 'user', parts: [{ text: criticPrompt }] }],
+                toolDeclarations: [],
+              });
+              const parsed = parseCriticVerdict(out?.text || '');
+              criticReview = {
+                ran: true,
+                provider: gate.criticTarget.provider,
+                model: gate.criticTarget.model,
+                verdict: parsed.verdict,
+                summary: parsed.summary,
+                findings: parsed.findings,
+                riskScore: gate.riskScore,
+                riskReasons: gate.riskReasons,
+              };
+              if (parsed.verdict !== 'APPROVE' && parsed.findings.length > 0) {
+                callbacks.onChunk?.(
+                  `\n\n> **Independent diff critic (${gate.criticTarget.provider}:${gate.criticTarget.model} — ${parsed.verdict}):** ${parsed.summary}\n${parsed.findings.map(f => `> - ${f}`).join('\n')}\n`
+                );
+              }
+            } catch (criticErr) {
+              console.warn('[chat-loop] independent diff critic failed:', criticErr instanceof Error ? criticErr.message : String(criticErr));
+              criticReview = {
+                ran: false,
+                skippedReason: `critic_error:${criticErr instanceof Error ? criticErr.message : String(criticErr)}`,
+                verdict: 'APPROVE',
+                summary: 'Independent critic pass unavailable.',
+                findings: [],
+                riskScore: gate.riskScore,
+                riskReasons: gate.riskReasons,
+              };
+            }
+          } else {
+            criticReview = {
+              ran: false,
+              skippedReason: gate.reason,
+              verdict: 'APPROVE',
+              summary: `Critic skipped (${gate.reason}).`,
+              findings: [],
+              riskScore: gate.riskScore,
+              riskReasons: gate.riskReasons,
+            };
           }
         }
         const finalizedTraj = legoTrajectory.finalize({
@@ -7600,7 +7770,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           stepCount: finalizedTraj.steps.length,
           promptHash: finalizedTraj.promptHash,
         };
-      } catch {}
+      } catch (err) {
+        console.warn('[chat-loop] trajectory finalization failed:', err instanceof Error ? err.message : String(err));
+      }
     }
 
     return {
@@ -7625,6 +7797,8 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       scsStats: wsMcpRegistry?.getSharedContextSummary?.()?.stats || null,
       meta: {
         ...resolvedMeta,
+        ...(codingRoutingSummary ? { codingRoutingSummary } : {}),
+        ...(criticReview ? { criticReview } : {}),
         ...(legoTrajectorySummary
           ? {
               legoTrajectoryId: legoTrajectorySummary.trajectoryId,
@@ -7787,7 +7961,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         model: requestedPrimaryModel,
         role: 'coordinator',
       });
-    } catch {}
+    } catch (err) {
+      console.warn('[chat-loop] interactive run telemetry failed:', err instanceof Error ? err.message : String(err));
+    }
 
     const synthPlan = planProactiveModelCascade({
       keys,

@@ -23,7 +23,11 @@ import {
   resolveCapabilityHandlesInArgs,
   validateAndSanitizeExtractedPayload,
 } from '../../../web/lib/capability-isolation-core.mjs';
-import { CODING_WRITE_TOOL_NAMES, isCodingTool } from '../../../web/lib/coding-session-core.mjs';
+import {
+  isCodingHitlWriteCall,
+  isCodingTool,
+  resolveCodeInspectDispatch,
+} from '../../../web/lib/coding-session-core.mjs';
 import { classifySourceIfcLabel, recordRunIfcEvent } from '../../../web/lib/fides-ifc-core.mjs';
 import { evaluateDeterministicFinancialGuardrail } from '../../../web/lib/financial-policy-core.mjs';
 import { buildMcpWriteApprovalRequest } from '../../../web/lib/mcp-core.mjs';
@@ -1278,8 +1282,9 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
       (mcpEntry && mcpEntry.accessLevel === 'write') ||
       isWorkspaceWriteTool(fc?.name) ||
       isWebInteractiveTool(fc?.name) ||
-      CODING_WRITE_TOOL_NAMES.has(fc?.name) ||
-      fc?.name === 'code_rollback'
+      isCodingHitlWriteCall(fc?.name, fc?.args) ||
+      fc?.name === 'code_rollback' ||
+      (fc?.name === 'code_inspect' && resolveCodeInspectDispatch(fc?.args).ok && (resolveCodeInspectDispatch(fc?.args) as { ok: true; targetToolName: string }).targetToolName === 'code_rollback')
     );
     const prefFork = detectPreferenceAmbiguityFork({
       toolName: fc?.name || '',
@@ -1382,7 +1387,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
       const baseServerName =
         mcpEntry?.connector?.name ||
         wsPreview?.pendingToolAction?.serverName ||
-        (fc?.name === 'code_git_pr'
+        (isCodingHitlWriteCall(fc?.name, fc?.args)
           ? 'Coding Worktree · Git PR'
           : isCodingTool(fc?.name)
           ? 'Coding Worktree'
@@ -1443,7 +1448,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         ? 'workspace'
         : isWebInteractiveTool(fc?.name)
         ? 'browser'
-        : fc?.name === 'code_git_pr'
+        : isCodingHitlWriteCall(fc?.name, fc?.args)
         ? 'coding_pr'
         : isCodingTool(fc?.name)
         ? 'coding_worktree'
@@ -1927,8 +1932,14 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
       );
       return { requiresApproval: false, allowSafeWorkspaceDataSink, mcpEntry, dlp };
     }
-    if (CODING_WRITE_TOOL_NAMES.has(fc?.name)) {
-      const cleanArgs = fc.args && typeof fc.args === 'object' ? fc.args : {};
+    if (isCodingHitlWriteCall(fc?.name, fc?.args)) {
+      const resolvedPr = fc?.name === 'code_inspect' ? resolveCodeInspectDispatch(fc?.args) : null;
+      const cleanArgs =
+        resolvedPr && resolvedPr.ok
+          ? resolvedPr.targetArgs
+          : fc.args && typeof fc.args === 'object'
+            ? fc.args
+            : {};
       const prTitle = String(cleanArgs.title || 'Agent Pull Request').slice(0, 120);
       const prBase = String(cleanArgs.baseBranch || 'main').slice(0, 64);
       const rawApproval: any = buildMcpWriteApprovalRequest({
@@ -1936,7 +1947,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         serverId: 'coding-worktree',
         serverName: 'Coding Worktree · Git PR',
         toolName: fc.name,
-        rawToolName: fc.name,
+        rawToolName: resolvedPr && resolvedPr.ok ? resolvedPr.targetToolName : fc.name,
         args: cleanArgs,
         runtime: 'express',
       });
