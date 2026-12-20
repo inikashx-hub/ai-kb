@@ -10,7 +10,7 @@ export declare function normalizeTemporalInterval({ validFromMs, validToMs, fall
     fallbackMs?: number;
 }): {
     validFromMs: number;
-    validToMs: number;
+    validToMs: number | null;
 };
 export declare function intervalOverlapsWindow(validFromMs: number | string, validToMs: number | string | null | undefined, startMs?: number, endMs?: number | null): boolean;
 export declare function resolveTemporalQuerySpec(opts?: Record<string, any>, nowMs?: number): {
@@ -18,7 +18,7 @@ export declare function resolveTemporalQuerySpec(opts?: Record<string, any>, now
     mode: string;
     asOfMs: number;
     startMs: number;
-    endMs: number;
+    endMs: number | null;
     label: string;
     nowMs?: undefined;
 } | {
@@ -31,6 +31,10 @@ export declare function resolveTemporalQuerySpec(opts?: Record<string, any>, now
     nowMs: number;
 };
 export declare function detectTemporalComparisonCue(query?: string, nowMs?: number): {
+    isComparison: boolean;
+    baselineWindow: null;
+    targetWindow: null;
+} | {
     isComparison: boolean;
     baselineWindow: {
         startMs: number;
@@ -53,7 +57,7 @@ export declare class TigerTemporalGraphIndex {
         temporalWindowMs?: number;
     });
     clear(): void;
-    _getDecodedVec(node: any): Float32Array<ArrayBufferLike>;
+    _getDecodedVec(node: any): Float32Array<ArrayBufferLike> | null;
     _nodeSimilarity(a: any, b: any): number;
     hydrate({ nodes, edges }?: {
         nodes?: any[];

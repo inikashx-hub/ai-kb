@@ -719,7 +719,7 @@ function resolveOpenApiRef(rootDoc: any, node: any, depth = 0, seenRefs = new Se
     if (!ref.startsWith("#/") || seenRefs.has(ref)) return node;
     const nextSeen = new Set(seenRefs);
     nextSeen.add(ref);
-    const parts = ref.slice(2).split("/").map(p => p.replace(/~1/g, "/").replace(/~0/g, "~"));
+    const parts = ref.slice(2).split("/").map((p: string) => p.replace(/~1/g, "/").replace(/~0/g, "~"));
     let cur: any = rootDoc;
     for (const part of parts) {
       if (!cur || typeof cur !== "object") {

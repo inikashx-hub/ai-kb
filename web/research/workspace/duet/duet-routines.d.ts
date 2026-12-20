@@ -101,7 +101,7 @@ export declare function parseCronExpression(expr?: string): {
         set: Set<number>;
     };
     normalized: string;
-};
+} | null;
 export declare function parseNaturalLanguageSchedule(inputText?: string): {
     ok: boolean;
     error: string;
@@ -347,7 +347,7 @@ export declare function scorePrewarmCandidate(candidate: PrewarmCandidate, { now
     requiresRemoteFetch: boolean;
     source: string;
     alreadyFresh: boolean;
-    ageMs: number;
+    ageMs: number | null;
     stalenessBonus: number;
     valueScore: number;
     netValue: number;
@@ -377,7 +377,7 @@ export declare function planIdlePrewarmBatch({ candidates, budget, existingEvide
         requiresRemoteFetch: boolean;
         source: string;
         alreadyFresh: boolean;
-        ageMs: number;
+        ageMs: number | null;
         stalenessBonus: number;
         valueScore: number;
         netValue: number;
@@ -396,7 +396,7 @@ export declare function planIdlePrewarmBatch({ candidates, budget, existingEvide
         requiresRemoteFetch: boolean;
         source: string;
         alreadyFresh: boolean;
-        ageMs: number;
+        ageMs: number | null;
         stalenessBonus: number;
         valueScore: number;
         netValue: number;
@@ -415,7 +415,7 @@ export declare function planIdlePrewarmBatch({ candidates, budget, existingEvide
         requiresRemoteFetch: boolean;
         source: string;
         alreadyFresh: boolean;
-        ageMs: number;
+        ageMs: number | null;
         stalenessBonus: number;
         valueScore: number;
         netValue: number;
@@ -438,7 +438,7 @@ export declare function selectPrewarmedEvidenceForQuery({ queryText, topicScope,
     matched: PrewarmEvidenceEntry[];
     matchedKeys: string[];
     briefMatch: boolean;
-    briefAgeMs: number;
+    briefAgeMs: number | null;
     summaryText: string;
 };
 export interface CodeRoutineWebhookEvent {

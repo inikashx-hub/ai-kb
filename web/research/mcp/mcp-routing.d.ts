@@ -43,7 +43,7 @@ export declare function retrieveMcpToolsForIntent({ connectors, query, role, rou
         transport: string;
         origin: string;
         score: number;
-        matchedTerms: any[];
+        matchedTerms: string[];
         toolCount: any;
         resourceCount: any;
         skipped: boolean;
@@ -196,7 +196,7 @@ export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, 
             transport: string;
             origin: string;
             score: number;
-            matchedTerms: any[];
+            matchedTerms: string[];
             toolCount: any;
             resourceCount: any;
             skipped: boolean;

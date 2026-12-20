@@ -372,7 +372,7 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
     const args = Array.isArray(safeBody?.args) ? safeBody.args : [];
     const cwd = String(safeBody?.cwd || '').trim();
     const commandLine = String(safeBody?.commandLine || '').trim();
-    const effectiveCmdLine = (commandLine || [command, ...args.map(a => String(a ?? ''))].filter(Boolean).join(' ')).trim();
+    const effectiveCmdLine = (commandLine || [command, ...args.map((a: unknown) => String(a ?? ''))].filter(Boolean).join(' ')).trim();
 
     const ticketPayload = {
       workspaceId: auth.workspaceId,
@@ -461,7 +461,7 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
     const args = Array.isArray(safeBody?.args) ? safeBody.args : [];
     const cwd = String(safeBody?.cwd || '').trim();
     const commandLine = String(safeBody?.commandLine || '').trim();
-    const effectiveCmdLine = (commandLine || [command, ...args.map(a => String(a ?? ''))].filter(Boolean).join(' ')).trim();
+    const effectiveCmdLine = (commandLine || [command, ...args.map((a: unknown) => String(a ?? ''))].filter(Boolean).join(' ')).trim();
 
     const ticketPayload = {
       workspaceId: auth.workspaceId,

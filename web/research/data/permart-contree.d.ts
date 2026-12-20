@@ -53,7 +53,7 @@ export declare class PermArtTree {
         value: any;
     }[];
     consolidate({ pruneOldEpochs }?: {
-        pruneOldEpochs?: boolean;
+        pruneOldEpochs?: boolean | undefined;
     }): {
         consolidated: number;
         epoch: number;

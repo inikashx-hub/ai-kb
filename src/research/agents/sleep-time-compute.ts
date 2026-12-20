@@ -536,9 +536,9 @@ export function buildSleepComputePromptPayload(
     sections.push(
       [
         'Schedule & Task State:',
-        ...context.upcomingEvents.map((e) => `- Calendar: ${e}`),
-        ...context.dueTasks.map((t) => `- Due Task: ${t}`),
-        ...context.alerts.map((a) => `- Alert: ${a}`),
+        ...context.upcomingEvents.map((e: unknown) => `- Calendar: ${e}`),
+        ...context.dueTasks.map((t: unknown) => `- Due Task: ${t}`),
+        ...context.alerts.map((a: unknown) => `- Alert: ${a}`),
       ].join('\n')
     );
   }

@@ -252,7 +252,7 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
     const sessions = (rawSessions || []).filter(
       (s: any) => sanitizeTenantId(s.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) === tenant.workspaceId
     );
-    res.json({ ok: true, runtime: 'express', workspaceId: tenant.workspaceId, sessions });
+    return res.json({ ok: true, runtime: 'express', workspaceId: tenant.workspaceId, sessions });
   });
 
   app.get('/api/browser/takeover/:sessionId', async (req: Request, res: Response) => {

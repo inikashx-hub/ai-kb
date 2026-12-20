@@ -108,12 +108,9 @@ export interface ValidatedAudioPayload {
   initiationFocus: boolean;
 }
 
-export interface ValidationResult<T> {
-  ok: boolean;
-  value?: T;
-  status?: number;
-  error?: string;
-}
+export type ValidationResult<T> =
+  | { ok: true; value: T; status?: number; error?: string }
+  | { ok: false; value?: T; status: number; error: string };
 
 export interface ValidatedBlitzPayload {
   clips: ValidatedAudioPayload[];

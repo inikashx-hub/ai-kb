@@ -8,7 +8,7 @@ export declare function buildMuveraProjectionTables(cfg?: any): {
     hMats: Float32Array<ArrayBufferLike>[][];
     sVecs: Float32Array<ArrayBufferLike>[];
     pMaps: Uint8Array<ArrayBufferLike>[];
-    meanVec: Float32Array<ArrayBufferLike>;
+    meanVec: Float32Array<ArrayBufferLike> | null;
 };
 export declare const MUVERA_SPARSE_K = 192;
 export declare const FDE_SPARSE_ENCODING = "sparse_topk_i8_v1";
@@ -27,19 +27,19 @@ export declare function encodeSparseFde(fdeVec: ArrayLike<number>, topK?: number
     s: number;
     k: number;
     dim: number;
-};
+} | null;
 export declare function packSparseFdeBinary(input: any, topK?: number): Uint8Array | null;
 export declare function unpackSparseFdeBinary(rawBytes: any, offset?: number, byteLength?: number): {
     idx: Uint16Array<ArrayBufferLike>;
     vals: Int8Array<ArrayBuffer>;
     scale: number;
     dim: number;
-};
+} | null;
 export declare function encodeSuccinctSparseFde(fdeVec: ArrayLike<number>, topK?: number): {
     sf: string;
     k: number;
     dim: number;
-};
+} | null;
 export declare function hydrateFdeRouterBinarySlab(fdeRouter: any, slabRawBytes: any): {
     vectorsLoaded: number;
     entriesHydrated: number;
@@ -122,9 +122,9 @@ declare class FlixRuntimeIndex {
     collectPrefixWords(prefix: string, outWords: Uint32Array, maxTermLen?: number, minTermLen?: number): boolean;
     ensureAllVocab(): any[];
     collectSubstringOrFuzzyWords(tok: string, outWords: Uint32Array, { allowSubstring, maxEditDist, minTermLen }?: {
-        allowSubstring?: boolean;
-        maxEditDist?: number;
-        minTermLen?: number;
+        allowSubstring?: boolean | undefined;
+        maxEditDist?: number | undefined;
+        minTermLen?: number | undefined;
     }): void;
 }
 export declare function buildFlixShardIndex(shardData: any): {
@@ -145,7 +145,7 @@ export declare function queryFlixShard(shardData: any, { qTokObj, rawQ, predicat
     docLens: number[];
     avgDocLen: number;
     dfWordsByTok: Map<string, Uint32Array<ArrayBufferLike>>;
-    termMaskForToken: (t: string) => QuadRankBitVec;
+    termMaskForToken: (t: string) => QuadRankBitVec | null;
     stats: {
         flixUsed: boolean;
         vocabTerms: number;
@@ -161,7 +161,7 @@ export declare function queryFlixShard(shardData: any, { qTokObj, rawQ, predicat
     docLens: number[];
     avgDocLen: number;
     dfWordsByTok: Map<string, Uint32Array<ArrayBufferLike>>;
-    termMaskForToken: (t: string) => QuadRankBitVec;
+    termMaskForToken: (t: string) => QuadRankBitVec | null;
     stats: {
         flixUsed: boolean;
         vocabTerms: number;
@@ -169,7 +169,7 @@ export declare function queryFlixShard(shardData: any, { qTokObj, rawQ, predicat
         predMatched: number;
         lexMatched: number;
     };
-};
+} | null;
 export declare function decodeSparseFde(entry: any, dim?: number, slabVectors?: any[] | null): Float32Array | null;
 export declare function dotSparseFde(fq: ArrayLike<number>, entry: any, slabVectors?: any[] | null): number;
 export declare function sparsifyQueryFde(fq: ArrayLike<number>, topK?: number): any;

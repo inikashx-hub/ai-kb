@@ -789,7 +789,7 @@ export function buildSearchTutorSeedPrompt(
   return [
     `Help me master "${title}"${metaParts.length ? ` (${metaParts.join(' · ')})` : ''}.`,
     cleanQuery ? `Focus query: "${cleanQuery}"` : '',
-    qs.length ? `Matched question focus:\n${qs.map((q, idx) => `${idx + 1}. ${q.slice(0, 200)}`).join('\n')}` : '',
+    qs.length ? `Matched question focus:\n${qs.map((q: string, idx: number) => `${idx + 1}. ${q.slice(0, 200)}`).join('\n')}` : '',
     cleanPreview ? `Key KB section excerpt:\n${cleanPreview}` : '',
     'Explain the core exam rules, exception boundaries, and 5-second recognition triggers with [S#] citations, then give 2 quick verification checks.',
   ]

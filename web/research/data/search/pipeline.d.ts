@@ -18,7 +18,7 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
     activeSearchTopicKey: string;
     intent: string;
     intentProfile: import("./hierarchy.js").RetrievalIntentProfile;
-    outcomeFilter: string[];
+    outcomeFilter: string[] | null;
     policyStats: {
         enforced: boolean;
         maxSensitivity: string;
@@ -31,9 +31,9 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
     };
     predicatePushdown: {
         activeFilters: string[];
-        outcomeFilter: string[];
+        outcomeFilter: string[] | null;
         subjectMode: string;
-        subjects: string[];
+        subjects: string[] | null;
         minDateMs: number;
         maxDateMs: number;
         recencyDays: number;
@@ -65,7 +65,7 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
             policyPruned: any;
             filterSelectivity: any;
             pcaPredicatePrunedLeaves: any;
-        };
+        } | null;
     };
     hasVecs: boolean;
     allTopics: any;
@@ -153,7 +153,7 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
         slabBytesFetched: any;
         slabBytesTotal: any;
         slabVecsHydrated: any;
-    };
+    } | null;
     candidates: any[];
     filterInfo: Record<string, any>;
     coherentUnits: any[];
@@ -173,7 +173,7 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
     mvcc: {
         version: any;
         shardsWithDeltas: number;
-    };
+    } | null;
     qbat: {
         active: boolean;
         role: any;
@@ -190,8 +190,8 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
             probeWaves: number;
             skipped: number;
             filterSelectivity: number;
-        };
+        } | null;
         contextBudget: any;
-    };
+    } | null;
 }>;
 //# sourceMappingURL=pipeline.d.ts.map

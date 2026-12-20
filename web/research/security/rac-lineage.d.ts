@@ -346,7 +346,7 @@ export declare function renderRacLineageSummary(rawState: RacLineageState | null
 export declare function buildRacInspectionReport(rawState: RacLineageState | null | undefined): {
     ok: boolean;
     integrityValid: boolean;
-    integrityError?: string;
+    integrityError?: string | undefined;
     runId: string;
     sessionId: string;
     workspaceId: string;

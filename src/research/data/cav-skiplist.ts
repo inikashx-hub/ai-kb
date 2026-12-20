@@ -471,10 +471,10 @@ export function createSqlCavSkipListStore({ sql }: { sql: any }) {
     }
     const nextState = getMerkleState();
     return {
+      ...nextState,
       ok: rejected.length === 0,
       appliedCount,
       rejected,
-      ...nextState,
     };
   };
 

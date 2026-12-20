@@ -226,7 +226,7 @@ export declare function createCscrRouter({ initialState, persistFn, nowFn, confi
         stepRole: any;
         reward: number;
         experienceCount: number;
-    };
+    } | null;
     getTelemetry: () => {
         version: number;
         dim: number;

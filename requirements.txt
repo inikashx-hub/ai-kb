@@ -1,0 +1,4 @@
+# External Python dependencies used by the offline KB pipeline (*.py).
+# NumPy is optional at runtime (semantic.py/build-kb.py fall back to pure Python),
+# but recommended for vectorized similarity and projection steps.
+numpy>=1.26,<3

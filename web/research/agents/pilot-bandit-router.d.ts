@@ -64,8 +64,8 @@ export declare function computeQuotaPressureSnapshot({ quotaSummary, quotaToday,
  * have not been extracted yet.
  */
 export declare function estimateLexicalQueryHardness(taskQuery?: string, { promptChars, toolCount }?: {
-    promptChars?: number;
-    toolCount?: number;
+    promptChars?: number | undefined;
+    toolCount?: number | undefined;
 }): {
     hardnessScore: number;
     ambiguityRatio: number;
@@ -134,7 +134,7 @@ export declare function createPilotBanditRouter({ initialState, persistFn, nowFn
         ewmaErrorRate: number;
         ewmaLatencyMs: number;
         pulls: number;
-    };
+    } | null;
     getTelemetry: () => {
         version: number;
         dualLambda: number;

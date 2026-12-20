@@ -1,23 +1,7 @@
 import { appState, getActiveDomainPack } from "../core/state.js";
 import { getPackFunctionScope } from "../../lib/coding-session-core.mjs";
 import { domEl, qs, qsa } from "../core/helpers.js";
-import { refreshLiveCoachVisibility } from "./audio-companion.js";
-import { renderJourney, renderSemantic } from "./clusters.js";
-import { renderKeysTab } from "./keys.js";
-import { initAndRenderMake } from "./make-studio.js";
-import { initPacksUI, renderPacksList } from "./packs.js";
-import { renderDocSearch } from "./search.js";
-import { renderFlashcardsPane, renderStudioStats } from "./studio-flashcards.js";
-import { renderQuizPane, switchStudioSubMode } from "./studio-quiz.js";
-import { renderCalcPane } from "./studio-calc.js";
-import {
-  getClientFocusState,
-  refreshTasksData,
-  renderBoundaryProactiveNudge,
-  scheduleBoundaryProactiveCheck,
-} from "./tasks.js";
-import { renderTutorAll } from "./tutor-chat.js";
-import { enterMcpTab } from "./tutor-mcp.js";
+import { getFeatureHooks } from "../core/feature-hooks.js";
 
 export interface BackNavFunction {
   (): void;
@@ -70,8 +54,9 @@ export const backNavState: BackNavFunction = Object.assign(
 );
 
 export function switchMode(mode: string, sub: any = "", pushHistory = true): void {
+  const hooks = getFeatureHooks();
   const prevMode = appState.activeMode || "home";
-  const prevFocus = getClientFocusState({ activeMode: prevMode });
+  const prevFocus = hooks.getClientFocusState({ activeMode: prevMode });
   let m = String(mode || "home").toLowerCase();
   const activeScope = getPackFunctionScope(getActiveDomainPack());
   if ((m === "studio" && !activeScope.showStudio) || (m === "audio" && !activeScope.showAudioCoach)) {
@@ -126,41 +111,41 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
   syncContextBackButtons();
 
   if (m === "home") {
-    renderTutorAll();
+    hooks.renderTutorAll();
   } else if (m === "packs") {
-    initPacksUI();
-    renderPacksList();
+    hooks.initPacksUI();
+    hooks.renderPacksList();
   } else if (m === "studio") {
-    renderStudioStats();
+    hooks.renderStudioStats();
     if (sub === "quiz" || sub === "calc" || sub === "flashcards") {
-      switchStudioSubMode(sub);
+      hooks.switchStudioSubMode(sub);
     } else if (appState.studioSubMode === "quiz") {
-      renderQuizPane();
+      hooks.renderQuizPane();
     } else if (appState.studioSubMode === "calc") {
-      renderCalcPane();
+      hooks.renderCalcPane();
     } else {
-      renderFlashcardsPane();
+      hooks.renderFlashcardsPane();
     }
   } else if (m === "make") {
-    initAndRenderMake();
+    hooks.initAndRenderMake();
   } else if (m === "tasks") {
-    void refreshTasksData();
+    void hooks.refreshTasksData();
   } else if (m === "mcp") {
-    enterMcpTab(typeof sub === "string" ? sub : "");
+    hooks.enterMcpTab(typeof sub === "string" ? sub : "");
   } else if (m === "search") {
-    renderDocSearch();
+    hooks.renderDocSearch();
   } else if (m === "semantic") {
-    renderSemantic();
+    hooks.renderSemantic();
   } else if (m === "journey") {
-    renderJourney();
+    hooks.renderJourney();
   } else if (m === "audio") {
-    refreshLiveCoachVisibility();
+    hooks.refreshLiveCoachVisibility();
   } else if (m === "keys") {
-    renderKeysTab();
+    hooks.renderKeysTab();
   }
 
-  renderBoundaryProactiveNudge();
-  scheduleBoundaryProactiveCheck({
+  hooks.renderBoundaryProactiveNudge();
+  hooks.scheduleBoundaryProactiveCheck({
     kind: m === "home" && ["studio", "audio", "search"].includes(prevMode) ? "mode_return_home" : "",
     prevFocusState: prevFocus,
   });
@@ -252,9 +237,9 @@ export function initNavigationBindings(): void {
       mobMoreBtn.setAttribute("aria-expanded", String(willOpen));
     });
   }
-  domEl("tabFlashcardsBtn")?.addEventListener("click", () => switchStudioSubMode("flashcards"));
-  domEl("tabQuizBtn")?.addEventListener("click", () => switchStudioSubMode("quiz"));
-  domEl("tabCalcBtn")?.addEventListener("click", () => switchStudioSubMode("calc"));
+  domEl("tabFlashcardsBtn")?.addEventListener("click", () => getFeatureHooks().switchStudioSubMode("flashcards"));
+  domEl("tabQuizBtn")?.addEventListener("click", () => getFeatureHooks().switchStudioSubMode("quiz"));
+  domEl("tabCalcBtn")?.addEventListener("click", () => getFeatureHooks().switchStudioSubMode("calc"));
   domEl("studioBackNavBtn")?.addEventListener("click", () => {
     const target = backNavState.studioBackTo || "journey";
     backNavState.studioBackTo = "";

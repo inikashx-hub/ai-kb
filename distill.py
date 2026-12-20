@@ -659,7 +659,14 @@ def is_git_shallow() -> bool:
             text=True,
             stderr=subprocess.DEVNULL,
         ).strip()
-        return out == "true"
+        if out == "true":
+            return True
+        count_out = subprocess.check_output(
+            ["git", "-C", str(ROOT_DIR), "rev-list", "--count", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        return int(count_out) <= 1
     except Exception:
         return False
 

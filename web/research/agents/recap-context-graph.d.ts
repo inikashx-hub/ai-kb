@@ -135,10 +135,10 @@ export declare function buildRecapGraphSummary({ graph, contents, droppedIndices
  */
 export declare function selectContextFromGraph({ graph, contents, maxTokens, byteThreshold, keepRecentTurns, taskQuery, preserveErrorChains, preserveArtifacts, includeSummaryAnchor, previousSummary, untrustedShareRatio, }?: any): {
     graph: RecapContextGraph;
-    contents: any[];
-    selectedIndices: any[];
-    droppedIndices: any[];
-    preservedErrorChainIds: any[];
+    contents: never[];
+    selectedIndices: never[];
+    droppedIndices: never[];
+    preservedErrorChainIds: never[];
     anchorSummary: string;
     compactionSummary: string;
     compacted: boolean;
@@ -164,7 +164,7 @@ export declare function selectContextFromGraph({ graph, contents, maxTokens, byt
     graph: RecapContextGraph;
     contents: any[];
     selectedIndices: number[];
-    droppedIndices: any[];
+    droppedIndices: never[];
     preservedErrorChainIds: string[];
     anchorSummary: string;
     compactionSummary: string;

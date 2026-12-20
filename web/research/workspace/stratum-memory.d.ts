@@ -118,14 +118,14 @@ export declare function upsertStratumL1Note(store: StratumStore, noteInput?: Par
         source: string;
         at: string;
     };
-    note: any;
+    note: null;
 } | {
     ok: boolean;
     action: string;
     rejection: {
         reason: string;
     };
-    note: any;
+    note: null;
 } | {
     rejection?: undefined;
     ok: boolean;

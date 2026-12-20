@@ -28,7 +28,7 @@ export declare function isWebRunnerTool(name?: string): boolean;
 export declare function isWebInteractiveTool(name?: string): boolean;
 export declare function isWebCredentialTool(name?: string): boolean;
 export declare function validatePublicWebUrl(rawUrl?: string, { allowLoopbackForTest }?: {
-    allowLoopbackForTest?: boolean;
+    allowLoopbackForTest?: boolean | undefined;
 }): PublicWebUrlValidation;
 export declare function extractReadableHtmlDocument(rawHtml?: string, baseUrl?: string, maxChars?: number): {
     title: string;
@@ -66,7 +66,7 @@ export declare function resolveKeyDescriptor(rawKey?: string): {
     code: string;
     windowsVirtualKeyCode: number;
     text?: string;
-};
+} | null;
 export declare function resolveInteractiveTargetSpec(args?: Record<string, any>, elements?: any[]): {
     somId: number;
     backendNodeId: number;
@@ -302,7 +302,7 @@ export declare function buildWebInteractiveApprovalRequest({ approvalId, callId,
             required: string[];
         };
         summary: string;
-        previewImage?: string;
+        previewImage?: string | undefined;
         jobId: string;
         runtime: string;
     };
@@ -355,7 +355,7 @@ export declare function buildWebCredentialApprovalRequest({ approvalId, callId, 
             required: string[];
         };
         summary: string;
-        previewImage?: string;
+        previewImage?: string | undefined;
         jobId: string;
         runtime: string;
     };

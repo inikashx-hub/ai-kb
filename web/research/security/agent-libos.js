@@ -28,7 +28,7 @@ const SKILL_PATH_RE = /(?:^|\/)(?:skills|\.aikb\/skills|agent_skills)\/|(?:^|\/)
 const EXECUTABLE_SCRIPT_PATH_RE = /\.(?:py|js|mjs|cjs|ts|mts|jsx|tsx|sh|bash|zsh|rb|pl|php|ps1|bat|cmd)$/i;
 export async function sha256Hex(input = '') {
     if (typeof input === 'string') {
-        if (globalThis?.crypto?.subtle?.digest) {
+        if (typeof globalThis?.crypto?.subtle?.digest === 'function') {
             try {
                 return await sha256HexAsync(input);
             }
@@ -36,7 +36,7 @@ export async function sha256Hex(input = '') {
         }
         return sha256HexSync(input);
     }
-    if (globalThis?.crypto?.subtle?.digest) {
+    if (typeof globalThis?.crypto?.subtle?.digest === 'function') {
         try {
             const digest = await globalThis.crypto.subtle.digest('SHA-256', input);
             return Array.from(new Uint8Array(digest))

@@ -86,7 +86,7 @@ export declare function normalizeIfcEndorsementRecord(rec?: any): {
     issuedAt: string;
     expiresAtMs: number;
     brokerSignature: string;
-};
+} | null;
 export declare function normalizeIfcDeclassificationRecord(rec?: any): {
     kind: 'declassification';
     declassificationId: string;
@@ -109,7 +109,7 @@ export declare function normalizeIfcDeclassificationRecord(rec?: any): {
     issuedAt: string;
     expiresAtMs: number;
     brokerSignature: string;
-};
+} | null;
 export declare function buildIfcEndorsementRecord(opts?: Record<string, any>): {
     kind: 'endorsement';
     endorsementId: string;
@@ -129,7 +129,7 @@ export declare function buildIfcEndorsementRecord(opts?: Record<string, any>): {
     issuedAt: string;
     expiresAtMs: number;
     brokerSignature: string;
-};
+} | null;
 export declare function buildIfcDeclassificationRecord(opts?: Record<string, any>): {
     kind: 'declassification';
     declassificationId: string;
@@ -152,7 +152,7 @@ export declare function buildIfcDeclassificationRecord(opts?: Record<string, any
     issuedAt: string;
     expiresAtMs: number;
     brokerSignature: string;
-};
+} | null;
 export declare function computeIfcAttestationHmacAsync(secret?: string, payload?: Record<string, any>): Promise<string>;
 export declare function verifyIfcAttestationHmacAsync(secret?: string, payload?: Record<string, any>, signatureHex?: string): Promise<boolean>;
 export declare function doesEndorsementMatchFlow(endorsement: any, target?: Record<string, any>): boolean;

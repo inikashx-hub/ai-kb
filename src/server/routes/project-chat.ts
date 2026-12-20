@@ -254,6 +254,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       }
       res.end();
     }
+    return undefined;
   });
 
   app.post('/api/project/chat/resume-tool', async (req: Request, res: Response) => {
@@ -590,6 +591,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       }
       res.end();
     }
+    return undefined;
   });
 
   app.post('/api/project/dispatch', async (req: Request, res: Response) => {
@@ -1036,6 +1038,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       }
       res.end();
     }
+    return undefined;
   });
 
   app.post('/api/project/context', async (req: Request, res: Response) => {

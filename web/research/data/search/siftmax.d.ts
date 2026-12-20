@@ -123,6 +123,52 @@ export declare class TopKScoreTracker {
 export declare function hydrateSplitVecSlabsForBatch(entries?: any[], siftOpts?: any, adapters?: any, { signal }?: {
     signal?: any;
 }): Promise<{
+    stageAInfo: null;
+    preExactByEntryIdx: null;
+    slabStats: {
+        slabSplitShardsUsed: number;
+        slabRangeRequests: number;
+        slabBytesFetched: number;
+        slabBytesTotal: number;
+        slabVecsHydrated: number;
+    };
+} | {
+    stageAInfo: {
+        stageA: {
+            idx: number;
+            entry: any;
+            docVecs: any;
+            force: boolean;
+            binEst: number;
+            binUpper: number;
+            pcaPruned: boolean;
+            predicatePruned: boolean;
+        }[];
+        refineOrder: any[];
+        headBudget: number;
+        tailBudget: number;
+        pcaShardCache: Map<any, any>;
+        pcaPrunedCount: number;
+        pcaVecsPruned: number;
+        pcaVecsTotal: number;
+        pcaLeavesVisited: number;
+        pcaLeavesTotal: number;
+        pcaPredicatePrunedLeaves: number;
+        predicatePrunedCount: number;
+        policyPrunedCount: number;
+        filterSelectivity: number;
+        hasFilter: boolean;
+        effPcaThreshold: any;
+    };
+    preExactByEntryIdx: null;
+    slabStats: {
+        slabSplitShardsUsed: number;
+        slabRangeRequests: number;
+        slabBytesFetched: number;
+        slabBytesTotal: number;
+        slabVecsHydrated: number;
+    };
+} | {
     stageAInfo: {
         stageA: {
             idx: number;

@@ -16,9 +16,9 @@ import {
   updateTopbarAuthBadge,
   refreshWorkspaceVaultStatuses,
 } from "./tutor-storage.js";
+import { getFeatureHooks } from "../core/feature-hooks.js";
 import { handleApprovalResolvedEvent } from "./navigation.js";
 import { refreshWorkspaceOauthStatus } from "./google-workspace.js";
-import { loadMcpConnectors } from "./tutor-mcp.js";
 
 const WORKSPACE_TOKEN_CACHE_KEY = "ai_kb_edge_workspace_token_v1";
 
@@ -204,7 +204,7 @@ export async function lockEdgeWorkspaceSession(): Promise<void> {
   delete memStore[WORKSPACE_TOKEN_CACHE_KEY];
   updateTopbarAuthBadge();
   await refreshEdgeAuthStatus();
-  void loadMcpConnectors({ quiet: true });
+  void getFeatureHooks().loadMcpConnectors({ quiet: true });
 }
 
 export async function refreshEdgeAuthStatus(): Promise<any> {
@@ -232,7 +232,7 @@ export async function refreshEdgeAuthStatus(): Promise<any> {
         if (!appState.edgeWs) connectEdgeWs();
         void refreshWorkspaceVaultStatuses({ quiet: true });
         void refreshWorkspaceOauthStatus();
-        void loadMcpConnectors({ quiet: true });
+        void getFeatureHooks().loadMcpConnectors({ quiet: true });
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("ai-kb-sleep-compute-updated", { detail: { type: "auth_unlocked" } }));
         }

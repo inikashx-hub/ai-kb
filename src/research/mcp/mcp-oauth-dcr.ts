@@ -371,7 +371,7 @@ export function parseMcpRegistryServerEntry(rawEntry: any = {}, { allowLocalhost
     const candidateUrl = String(r.url || '').trim();
     if (!candidateUrl || (rType && !/http|sse/.test(rType))) continue;
     const urlCheck = validateRemoteOAuthUrl(candidateUrl, { allowLocalhost });
-    if (!urlCheck.ok) continue;
+    if (!urlCheck.ok || !urlCheck.url) continue;
     chosenEndpoint = urlCheck.url;
     transport = 'streamable_http';
     const headers = Array.isArray(r.headers) ? r.headers : [];

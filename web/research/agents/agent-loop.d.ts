@@ -7,8 +7,8 @@ export { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT
  * Dynamically assemble conversation history by token budget instead of a fixed `.slice(-16)` clip.
  */
 export declare function assembleTokenBudgetedMessages(rawMessages?: any[], { maxTokens, maxPartChars, summaryText, ropeStore, ropeRootHash, recapGraph, runSteps, taskQuery, useRecapGraph, contextIndex, useContextPilot, }?: any): {
-    contents: any[];
-    droppedMessages: any[];
+    contents: never[];
+    droppedMessages: never[];
     ropeStore: any;
     ropeRootHash: string;
     hashropeStats: {
@@ -73,7 +73,7 @@ export declare function assembleTokenBudgetedMessages(rawMessages?: any[], { max
     recapStats?: undefined;
 } | {
     contents: any[];
-    droppedMessages: any[];
+    droppedMessages: never[];
     ropeStore: any;
     ropeRootHash: string;
     hashropeStats: {
@@ -92,7 +92,7 @@ export declare function assembleTokenBudgetedMessages(rawMessages?: any[], { max
         dedupedBytes: number;
         mode: string;
     };
-    recapGraph: import("./recap-context-graph.js").RecapContextGraph;
+    recapGraph: import("./recap-context-graph.js").RecapContextGraph | null;
     contextIndex: {
         version: number;
         nextCidSeq: number;
@@ -272,14 +272,14 @@ export declare function assembleTokenBudgetedMessages(rawMessages?: any[], { max
             untrustedTokensBudget: number;
             untrustedTokensUsed: number;
         } | {
-            isolated: true;
+            isolated: boolean;
             trustedPolicyCount: number;
             trustedPolicyTokens: number;
             untrustedExternalCount: number;
             untrustedTokensBudget: number;
-            spoofAttemptsNeutralized: number;
-            preservedMidPolicyCount?: undefined;
-            untrustedTokensUsed?: undefined;
+            untrustedTokensUsed: number;
+            untrustedBytesBudget: number;
+            untrustedBytesUsed: number;
         };
     };
 } | {
@@ -420,7 +420,7 @@ export declare function hydrateCheckpointLoopContents(checkpoint?: any, store?: 
     ropeStore: any;
     source: any;
     hashropeStats: any;
-    recapGraph: import("./recap-context-graph.js").RecapContextGraph;
+    recapGraph: import("./recap-context-graph.js").RecapContextGraph | null;
     focusState: {
         version: number;
         activePhase: {
@@ -433,7 +433,7 @@ export declare function hydrateCheckpointLoopContents(checkpoint?: any, store?: 
             startedRound: number;
             startBytes: number;
             startedAt: string;
-        };
+        } | null;
         knowledgeBlocks: any[];
         stats: {
             phasesStarted: number;
@@ -442,8 +442,8 @@ export declare function hydrateCheckpointLoopContents(checkpoint?: any, store?: 
             totalPrunedBytes: number;
             knowledgeChars: number;
         };
-    };
-    dtocState: import("./dtoc-placeholders.js").DtocState;
+    } | null;
+    dtocState: import("./dtoc-placeholders.js").DtocState | null;
     contextIndex: {
         version: number;
         nextCidSeq: number;
@@ -468,7 +468,7 @@ export declare function hydrateCheckpointLoopContents(checkpoint?: any, store?: 
             lastPromptTokens: number;
             kvCacheHitRatio: number;
         };
-    };
+    } | null;
     capabilityVars: any;
     ptcState: any;
     ifcState: {
@@ -479,9 +479,9 @@ export declare function hydrateCheckpointLoopContents(checkpoint?: any, store?: 
         endorsements: any;
         declassifications: any;
     };
-    progentPolicy: import("../security/progent-policy.js").ProgentPolicy;
-    racState: import("../security/rac-lineage.js").RacLineageState;
-    selfHealingState: import("./self-healing.js").SelfHealingPersistedState;
+    progentPolicy: import("../security/progent-policy.js").ProgentPolicy | null;
+    racState: import("../security/rac-lineage.js").RacLineageState | null;
+    selfHealingState: import("./self-healing.js").SelfHealingPersistedState | null;
 };
 /**
  * Build a portable per-round checkpoint object stored on `jobs` & `agent_runs`.
@@ -508,7 +508,7 @@ export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targ
     ropeRootHash: string;
     ropeNodesDelta: any[] | {};
     hashropeStats: any;
-    recapGraph?: import("./recap-context-graph.js").RecapContextGraph;
+    recapGraph?: import("./recap-context-graph.js").RecapContextGraph | undefined;
     focusState?: {
         version: number;
         activePhase: {
@@ -521,7 +521,7 @@ export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targ
             startedRound: number;
             startBytes: number;
             startedAt: string;
-        };
+        } | null;
         knowledgeBlocks: any[];
         stats: {
             phasesStarted: number;
@@ -530,8 +530,8 @@ export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targ
             totalPrunedBytes: number;
             knowledgeChars: number;
         };
-    };
-    dtocState?: import("./dtoc-placeholders.js").DtocState;
+    } | undefined;
+    dtocState?: import("./dtoc-placeholders.js").DtocState | undefined;
     contextIndex?: {
         version: number;
         nextCidSeq: number;
@@ -556,7 +556,7 @@ export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targ
             lastPromptTokens: number;
             kvCacheHitRatio: number;
         };
-    };
+    } | undefined;
     transientStats?: any;
     compactionSummary: string;
     citedSources: any[];
@@ -565,7 +565,7 @@ export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targ
         [k: string]: {
             [x: string]: any;
         };
-    };
+    } | undefined;
     ptcState?: any;
     ifcState?: {
         version: number;
@@ -574,10 +574,10 @@ export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targ
         artifactLabels: Record<string, import("../security/fides-ifc.js").IfcLabel>;
         endorsements: any;
         declassifications: any;
-    };
-    progentPolicy?: import("../security/progent-policy.js").ProgentPolicy;
-    racState?: import("../security/rac-lineage.js").RacLineageState;
-    selfHealingState?: import("./self-healing.js").SelfHealingPersistedState;
+    } | undefined;
+    progentPolicy?: import("../security/progent-policy.js").ProgentPolicy | undefined;
+    racState?: import("../security/rac-lineage.js").RacLineageState | undefined;
+    selfHealingState?: import("./self-healing.js").SelfHealingPersistedState | undefined;
     toolCalls: any[];
     traceSteps: any[];
     addedSources: any[];

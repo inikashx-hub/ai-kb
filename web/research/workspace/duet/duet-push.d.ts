@@ -34,7 +34,7 @@ export declare function normalizeOutboxItem(raw?: any, nowIso?: string): {
     status: string;
     priority: string;
     createdAt: string;
-    readAt: string;
+    readAt: string | null;
 };
 export declare function filterActiveOutboxItems(items?: any[], statusFilter?: string): {
     id: string;
@@ -52,7 +52,7 @@ export declare function filterActiveOutboxItems(items?: any[], statusFilter?: st
     status: string;
     priority: string;
     createdAt: string;
-    readAt: string;
+    readAt: string | null;
 }[];
 export declare function buildOutboxDigestSummary(items?: any[]): {
     count: number;
@@ -117,7 +117,7 @@ export declare function validateLocalNodeCommand(commandInput?: string, _opts?: 
     reason: string;
 };
 export declare const DEFAULT_PUSH_ACTION_TTL_MS: number;
-export declare function createPushActionToken(payload: any, secretInput: string | Uint8Array, ttlMs?: number, nowMs?: number): Promise<string>;
+export declare function createPushActionToken(payload: any | undefined, secretInput: string | Uint8Array, ttlMs?: number, nowMs?: number): Promise<string>;
 export declare function verifyPushActionToken(token: string, secretInput: string | Uint8Array, { expectedJobId, expectedApprovalId, nowMs }?: {
     expectedJobId?: string;
     expectedApprovalId?: string;
@@ -143,10 +143,10 @@ export declare function buildApprovalPushPayload({ title, body, jobId, approvalI
     url: any;
     resolveUrl: any;
     choiceOptions?: any;
-    previewDiffSummary?: string;
-    argDigestSha256?: string;
-    commitDigestSha256?: string;
-    actionToken?: string;
+    previewDiffSummary?: string | undefined;
+    argDigestSha256?: string | undefined;
+    commitDigestSha256?: string | undefined;
+    actionToken?: string | undefined;
     actions: any[];
 };
 //# sourceMappingURL=duet-push.d.ts.map

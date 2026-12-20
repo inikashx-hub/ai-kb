@@ -178,7 +178,7 @@ export function registerHealthDeployRoutes(app: Express, ctx: ServerRuntimeConte
     const activeRuns = ctx.serverRunStore?.countActiveRunningRunsAsync
       ? await ctx.serverRunStore.countActiveRunningRunsAsync({ workspaceId: tenant.workspaceId })
       : ctx.serverRunStore.countActiveRunningRuns({ workspaceId: tenant.workspaceId });
-    res.json({
+    return res.json({
       ok: true,
       workspaceId: tenant.workspaceId,
       role: tenant.role,

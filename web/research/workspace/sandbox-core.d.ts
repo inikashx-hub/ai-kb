@@ -74,7 +74,7 @@ export declare function clampSandboxTimeout(rawMs: unknown): number;
 export declare function sanitizeScratchThreadId(rawId?: string): string;
 export declare function sanitizeScratchFilename(rawName?: string): string;
 export declare function normalizeWorkspaceRelPath(rawPath?: string, { allowEmpty }?: {
-    allowEmpty?: boolean;
+    allowEmpty?: boolean | undefined;
 }): string | null;
 export declare function getSandboxToolDeclarations({ includeVmTools }?: {
     includeVmTools?: boolean;
@@ -231,9 +231,9 @@ export declare function getSandboxToolDeclarations({ includeVmTools }?: {
     };
 }[];
 export declare function getSandboxToolSchema(toolName?: string): {
-    required?: undefined;
     type: string;
     properties: {};
+    required?: undefined;
 } | {
     type: string;
     properties: Record<string, any>;
@@ -271,9 +271,9 @@ export declare function buildSandboxClientToolRequest({ approvalId, callId, tool
             [x: string]: any;
         };
         inputSchema: {
-            required?: undefined;
             type: string;
             properties: {};
+            required?: undefined;
         } | {
             type: string;
             properties: Record<string, any>;

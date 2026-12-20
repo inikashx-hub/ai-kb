@@ -39,7 +39,7 @@ export interface RopeStore {
 export declare function createRopeStore(initialNodes?: any): RopeStore;
 export declare function fromArrayToRope(store: RopeStore, items?: Iterable<any>): string;
 export declare function concatRopes(store: RopeStore, leftHash?: string, rightHash?: string): string;
-export declare function appendRopeItem(store: RopeStore, rootHash: string, item: any): string;
+export declare function appendRopeItem(store: RopeStore, rootHash: string | undefined, item: any): string;
 export declare function ropeToArray(store: RopeStore, rootHash?: string): any[];
 type SplitPair = [string, string] & {
     leftHash: string;

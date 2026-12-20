@@ -10,6 +10,8 @@ export const DEFAULT_CODE_AUTONOMOUS_TOOL_ALLOWLIST = [
     'code_session_start',
     'code_localize',
     'code_plan',
+    'code_spawn_subagent',
+    'code_task_board',
     'code_glob',
     'code_grep',
     'code_read_file',

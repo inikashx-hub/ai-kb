@@ -133,15 +133,15 @@ export declare function computePatchVerificationReport(input: PatchVerificationR
             required: boolean;
             passed: boolean;
             skipped: boolean;
-            url?: string;
-            summary?: string;
+            url?: string | undefined;
+            summary?: string | undefined;
         };
     };
     retrace: {
         status: string;
-        skippedReason?: string;
-        reconstruction: RetraceReconstructionResult;
-        reconciliation: RetraceReconciliationResult;
+        skippedReason?: string | undefined;
+        reconstruction: RetraceReconstructionResult | null;
+        reconciliation: RetraceReconciliationResult | null;
     };
     aspects: any[];
     dra: {
@@ -149,7 +149,7 @@ export declare function computePatchVerificationReport(input: PatchVerificationR
         autoRevertCandidateIds: any[];
         churnRatio: number;
         summary: string;
-    };
+    } | null;
     verifiedAt: string;
 };
 //# sourceMappingURL=patch-verification.d.ts.map

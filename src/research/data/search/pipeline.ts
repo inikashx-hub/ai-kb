@@ -1319,7 +1319,7 @@ async function _runHybridSearchPipelineInner(
                 resolvedClauseWeights ? { clauseWeights: resolvedClauseWeights } : {}
               )
             : null;
-          const fullClauseSims = multiExact?.clauseSims?.length === queryVecs.length
+          const fullClauseSims = multiExact && multiExact.clauseSims?.length === queryVecs.length
             ? multiExact.clauseSims.map((v: number, qi: number) => (qi === worstQi ? Math.max(v, resSim) : v))
             : queryVecs.map((_: any, qi: number) => (qi === worstQi ? resSim : 0));
 

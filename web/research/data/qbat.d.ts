@@ -280,7 +280,7 @@ export declare function evaluateQbatDrift(recentSnapshots?: any[], driftBaseline
     currentMean: number;
     selectivityShift: number;
     selectivityDriftDetected: boolean;
-    currentSelectivity: number;
+    currentSelectivity: number | null;
     sampleSize: number;
 };
 export declare function buildQbatAeroObservation({ allocation, features, latencyMs, mistakeRate, quotaPressure, topic, source, tsMs, }?: {

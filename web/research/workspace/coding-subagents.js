@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+import { randomHex } from './crypto-utils.js';
 const HITL_TOOLS = new Set([
     'code_git_pr',
     'code_merge_worktree',
@@ -111,7 +111,7 @@ export function createLeaseRecord(input) {
     return {
         ok: true,
         lease: {
-            id: `lease_${crypto.randomBytes(5).toString('hex')}`,
+            id: `lease_${randomHex(5)}`,
             owner,
             sessionId: String(input.sessionId || ''),
             branch: String(input.branch || ''),

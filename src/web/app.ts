@@ -1,22 +1,26 @@
 import { appState, getActiveDomainPack } from "./core/state.js";
 import { domEl } from "./core/helpers.js";
+import { registerFeatureHooks } from "./core/feature-hooks.js";
 import { getPackFunctionScope } from "../lib/coding-session-core.mjs";
-import { initAudioAndSpeakingUI } from "./features/audio-companion.js";
+import { initAudioAndSpeakingUI, refreshLiveCoachVisibility } from "./features/audio-companion.js";
+import { renderJourney, renderSemantic } from "./features/clusters.js";
 import { initDomainPackUi } from "./features/domain-packs.js";
 import { bindMorningBriefPanelEvents, refreshWorkspaceMorningBrief, renderMorningBriefCard } from "./features/google-workspace.js";
-import { checkServerProjectHealth, initKeysUI } from "./features/keys.js";
-import { initRoutineControls } from "./features/make-studio.js";
+import { checkServerProjectHealth, initKeysUI, renderKeysTab } from "./features/keys.js";
+import { initAndRenderMake, initRoutineControls, renderTasksRoutinesList } from "./features/make-studio.js";
 import { initNavigationBindings, switchMode } from "./features/navigation.js";
-import { initPacksUI } from "./features/packs.js";
-import { initSearchUI } from "./features/search.js";
-import { initStudioSideEffects, renderSubInfo } from "./features/studio-flashcards.js";
+import { initPacksUI, renderPacksList } from "./features/packs.js";
+import { initSearchUI, openProjectTutorWithSeed, renderDocSearch } from "./features/search.js";
+import { renderCalcPane } from "./features/studio-calc.js";
+import { initStudioSideEffects, renderFlashcardsPane, renderStudioStats, renderSubInfo } from "./features/studio-flashcards.js";
+import { renderQuizPane, switchStudioSubMode } from "./features/studio-quiz.js";
 import {
   initAuthWorkspaceModalListeners,
   initBrowserTakeoverModalListeners,
 } from "./features/takeover-nodes.js";
-import { initTutorBindings, renderTutorAll } from "./features/tutor-chat.js";
+import { executeThreadTurn, initTutorBindings, renderTutorAll } from "./features/tutor-chat.js";
 import { refreshEdgeAuthStatus } from "./features/tutor-edge.js";
-import { loadMcpConnectors } from "./features/tutor-mcp.js";
+import { enterMcpTab, loadMcpConnectors } from "./features/tutor-mcp.js";
 import {
   loadProjectThreads,
   refreshSeedArtifactsFromData,
@@ -24,7 +28,13 @@ import {
   saveProjectThreads,
   updateTopbarAuthBadge,
 } from "./features/tutor-storage.js";
-import { renderHomePriorityDeck } from "./features/tasks.js";
+import {
+  getClientFocusState,
+  refreshTasksData,
+  renderBoundaryProactiveNudge,
+  renderHomePriorityDeck,
+  scheduleBoundaryProactiveCheck,
+} from "./features/tasks.js";
 
 function focusThreadAndApproval(threadId = "", approvalId = ""): void {
   const threads = loadProjectThreads();
@@ -93,6 +103,32 @@ export function bootstrapApp(): void {
   if (typeof document === "undefined") return;
   if (window.__aiKbBooted) return;
   window.__aiKbBooted = true;
+
+  registerFeatureHooks({
+    refreshLiveCoachVisibility,
+    renderJourney,
+    renderSemantic,
+    renderKeysTab,
+    initAndRenderMake,
+    initPacksUI,
+    renderPacksList,
+    renderDocSearch,
+    renderFlashcardsPane,
+    renderStudioStats,
+    renderQuizPane,
+    switchStudioSubMode,
+    renderCalcPane,
+    getClientFocusState,
+    refreshTasksData,
+    renderBoundaryProactiveNudge,
+    scheduleBoundaryProactiveCheck,
+    renderTutorAll,
+    enterMcpTab,
+    renderTasksRoutinesList,
+    openProjectTutorWithSeed,
+    executeThreadTurn,
+    loadMcpConnectors,
+  });
 
   refreshSeedArtifactsFromData();
   initNavigationBindings();

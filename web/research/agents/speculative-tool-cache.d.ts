@@ -50,24 +50,24 @@ export declare function createSpeculativeToolCache({ maxEntries, nowFn, }?: {
         entry: SpeculativeToolCacheEntry;
         ageMs: number;
         ttlRemainingMs: number;
-    };
-    set: (workspaceId: string, toolName: string, args: any, value: any, opts?: {
+    } | null;
+    set: (workspaceId: string | undefined, toolName: string | undefined, args: any | undefined, value: any, opts?: {
         speculative?: boolean;
         ttlMs?: number;
         tier?: AsteriaStaticityTier;
         epoch?: number | null;
-    }) => SpeculativeToolCacheEntry;
+    }) => SpeculativeToolCacheEntry | null;
     getSessionEpoch: (workspaceId?: string, sessionId?: string) => number | null;
     setSessionEpoch: (workspaceId?: string, sessionId?: string, epoch?: number) => number;
     invalidateStaleEpoch: (workspaceId?: string, sessionId?: string, currentEpoch?: number) => number;
-    registerPrefetchPromise: (workspaceId: string, toolName: string, args: any, factory: () => Promise<any>) => Promise<any>;
+    registerPrefetchPromise: (workspaceId: string | undefined, toolName: string | undefined, args: any | undefined, factory: () => Promise<any>) => Promise<any> | null;
     awaitOrGet: (workspaceId?: string, toolName?: string, args?: any) => Promise<{
         hit: boolean;
         entry: SpeculativeToolCacheEntry;
         ageMs: number;
         ttlRemainingMs: number;
-    }>;
-    invalidateWorkspaceNamespace: (workspaceId: string, toolNameOrNamespaces: string | string[]) => number;
+    } | null>;
+    invalidateWorkspaceNamespace: (workspaceId: string | undefined, toolNameOrNamespaces: string | string[]) => number;
     invalidateWorkspace: (workspaceId?: string) => number;
     getStats: () => {
         size: number;

@@ -82,7 +82,7 @@ export declare function createStudyChatSqlStore({ sql, supportsFts5 }?: {
         };
         updatedAt: string;
         thread: any;
-    };
+    } | null;
     listChats: ({ subject, folder, archivedFilter, pinnedOnly, limit, offset, }?: any) => {
         chats: any[];
         totalMatched: number;
@@ -115,7 +115,7 @@ export declare function createStudyChatSqlStore({ sql, supportsFts5 }?: {
         turnCount: number;
         updatedAt: any;
         thread: any;
-    };
+    } | null;
     deleteChat: (threadId: string) => boolean;
     getCandidateChunksForSearch: ({ query, subject, folder, archivedFilter, pinnedOnly, ftsLimit, fallbackLimit, snapshot, snapshotVersion, }?: any) => {
         chunks: any[];

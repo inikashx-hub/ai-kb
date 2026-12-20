@@ -45,13 +45,13 @@ export declare function createDynamicRetrievalController({ runRetrieve, onUpdate
         outcomeFilter?: string;
         immediate?: boolean;
     }) => Promise<{
-        error?: undefined;
         stale: boolean;
         result: any;
+        error?: undefined;
     } | {
         stale: boolean;
         error: any;
-        result: any;
+        result: null;
     }> | {
         reused: boolean;
         key: string;
@@ -62,7 +62,7 @@ export declare function createDynamicRetrievalController({ runRetrieve, onUpdate
         scheduled: boolean;
         key: string;
         seq: number;
-    };
+    } | null;
     ensureReadyForSubmit: (rawText?: string, { topicScope, pinSig, intent, outcomeFilter, forceFresh, }?: {
         topicScope?: string;
         pinSig?: string;

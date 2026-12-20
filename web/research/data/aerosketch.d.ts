@@ -20,8 +20,8 @@ export declare function createSqlAeroSketchStore({ sql }: {
     ensureSchema: () => void;
     resetMemoryCache: () => void;
     record: (rawObs?: {}, { streamKey, tsMs }?: {
-        streamKey?: string;
-        tsMs?: number;
+        streamKey?: string | undefined;
+        tsMs?: number | undefined;
     }) => {
         ok: boolean;
         recorded: number;
@@ -37,7 +37,7 @@ export declare function createSqlAeroSketchStore({ sql }: {
         };
     };
     recordBatch: (observations?: any[], { streamKey }?: {
-        streamKey?: string;
+        streamKey?: string | undefined;
     }) => {
         ok: boolean;
         recorded: number;
@@ -53,7 +53,7 @@ export declare function createSqlAeroSketchStore({ sql }: {
         };
     };
     mergeSnapshot: (snapshot?: any, { streamKey }?: {
-        streamKey?: string;
+        streamKey?: string | undefined;
     }) => {
         ok: boolean;
         mergedTailCount: any;

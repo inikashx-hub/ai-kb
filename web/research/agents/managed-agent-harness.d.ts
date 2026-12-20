@@ -49,7 +49,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
             startedRound: number;
             startBytes: number;
             startedAt: string;
-        };
+        } | null;
         knowledgeBlocks: any[];
         stats: {
             phasesStarted: number;
@@ -76,7 +76,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlappedSyncsCompleted: number;
         overlapWaitSavedMs: number;
         scheduler: any;
-    };
+    } | null;
 } | {
     selfHealingState: any;
     selfHealingStats: any;
@@ -117,7 +117,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
             startedRound: number;
             startBytes: number;
             startedAt: string;
-        };
+        } | null;
         knowledgeBlocks: any[];
         stats: {
             phasesStarted: number;
@@ -184,7 +184,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlappedSyncsCompleted: number;
         overlapWaitSavedMs: number;
         scheduler: any;
-    };
+    } | null;
 } | {
     selfHealingState: any;
     selfHealingStats: any;
@@ -198,7 +198,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         fallbackFrom: any;
         thinkingLevel: string;
         requestedThinkingLevel: any;
-        proactiveRouted?: boolean;
+        proactiveRouted?: boolean | undefined;
         routingReason?: any;
         routingHardness?: any;
         routingQuotaPressure?: any;
@@ -223,7 +223,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
             startedRound: number;
             startBytes: number;
             startedAt: string;
-        };
+        } | null;
         knowledgeBlocks: any[];
         stats: {
             phasesStarted: number;
@@ -273,7 +273,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlappedSyncsCompleted: number;
         overlapWaitSavedMs: number;
         scheduler: any;
-    };
+    } | null;
     apcStats: any;
     apcResult: {
         hit: boolean;
@@ -296,7 +296,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         fallbackFrom: any;
         thinkingLevel: string;
         requestedThinkingLevel: any;
-        proactiveRouted?: boolean;
+        proactiveRouted?: boolean | undefined;
         routingReason?: any;
         routingHardness?: any;
         routingQuotaPressure?: any;
@@ -320,7 +320,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlappedSyncsCompleted: number;
         overlapWaitSavedMs: number;
         scheduler: any;
-    };
+    } | null;
 } | {
     selfHealingState: any;
     selfHealingStats: any;
@@ -334,7 +334,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         fallbackFrom: any;
         thinkingLevel: string;
         requestedThinkingLevel: any;
-        proactiveRouted?: boolean;
+        proactiveRouted?: boolean | undefined;
         routingReason?: any;
         routingHardness?: any;
         routingQuotaPressure?: any;
@@ -374,7 +374,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
             startedRound: number;
             startBytes: number;
             startedAt: string;
-        };
+        } | null;
         knowledgeBlocks: any[];
         stats: {
             phasesStarted: number;
@@ -440,7 +440,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlappedSyncsCompleted: number;
         overlapWaitSavedMs: number;
         scheduler: any;
-    };
+    } | null;
 } | {
     selfHealingState: any;
     selfHealingStats: any;
@@ -454,7 +454,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         fallbackFrom: any;
         thinkingLevel: string;
         requestedThinkingLevel: any;
-        proactiveRouted?: boolean;
+        proactiveRouted?: boolean | undefined;
         routingReason?: any;
         routingHardness?: any;
         routingQuotaPressure?: any;
@@ -462,7 +462,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         stepRole?: any;
         stepRoleReason?: any;
         cscrMargin?: any;
-        apcHit?: boolean;
+        apcHit?: boolean | undefined;
         planTemplateId?: any;
         apcBinderModel?: any;
     };
@@ -480,7 +480,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
             startedRound: number;
             startBytes: number;
             startedAt: string;
-        };
+        } | null;
         knowledgeBlocks: any[];
         stats: {
             phasesStarted: number;
@@ -547,7 +547,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlappedSyncsCompleted: number;
         overlapWaitSavedMs: number;
         scheduler: any;
-    };
+    } | null;
     apcStats: any;
     apcResult: any;
 } | {
@@ -563,7 +563,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         fallbackFrom: any;
         thinkingLevel: string;
         requestedThinkingLevel: any;
-        proactiveRouted?: boolean;
+        proactiveRouted?: boolean | undefined;
         routingReason?: any;
         routingHardness?: any;
         routingQuotaPressure?: any;
@@ -571,7 +571,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         stepRole?: any;
         stepRoleReason?: any;
         cscrMargin?: any;
-        apcHit?: boolean;
+        apcHit?: boolean | undefined;
         planTemplateId?: any;
         apcBinderModel?: any;
     };
@@ -589,7 +589,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
             startedRound: number;
             startBytes: number;
             startedAt: string;
-        };
+        } | null;
         knowledgeBlocks: any[];
         stats: {
             phasesStarted: number;
@@ -656,7 +656,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlappedSyncsCompleted: number;
         overlapWaitSavedMs: number;
         scheduler: any;
-    };
+    } | null;
     observationMaskStats: {
         maskedCount: number;
         totalToolResponses: number;
@@ -688,7 +688,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
             startedRound: number;
             startBytes: number;
             startedAt: string;
-        };
+        } | null;
         knowledgeBlocks: any[];
         stats: {
             phasesStarted: number;
@@ -752,7 +752,7 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         overlappedSyncsCompleted: number;
         overlapWaitSavedMs: number;
         scheduler: any;
-    };
+    } | null;
     observationMaskStats: {
         maskedCount: number;
         totalToolResponses: number;

@@ -124,32 +124,32 @@ export declare function formatUnifiedProxyResponse({ id, isRestMode, result, err
     executionMeta?: Record<string, any> | null;
 }): {
     jsonrpc: string;
-    id: string | number;
+    id: string | number | null;
     error: {
         code: number;
         message: string;
         data?: any;
     };
-    _meta?: Record<string, any>;
+    _meta?: Record<string, any> | undefined;
 } | {
     jsonrpc: string;
-    id: string | number;
+    id: string | number | null;
     error: {
         code: number;
         message: string;
         data?: any;
     };
-    _meta?: Record<string, any>;
+    _meta?: Record<string, any> | undefined;
     ok: boolean;
 } | {
     jsonrpc: string;
-    id: string | number;
+    id: string | number | null;
     result: any;
 } | {
     jsonrpc: string;
-    id: string | number;
+    id: string | number | null;
     result: any;
     ok: boolean;
-    _meta?: Record<string, any>;
+    _meta?: Record<string, any> | undefined;
 };
 //# sourceMappingURL=mcp-streamable-proxy.d.ts.map

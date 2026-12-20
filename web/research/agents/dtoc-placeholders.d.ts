@@ -200,20 +200,20 @@ export declare function captureFoldedToolOutputsAsPlaceholders({ foldedTurns, al
  * into a content-addressed run artifact + reversible DTOC placeholder record.
  */
 export declare function createDtocPointerForPayload({ payload, toolName, argsDigest, callId, turnIdx, round, workspaceId, runId, dtocState, status, headChars, tailChars, nextIdFn, contentAddressed, }?: {
-    argsDigest?: string;
-    callId?: string;
-    contentAddressed?: boolean;
+    argsDigest?: string | undefined;
+    callId?: string | undefined;
+    contentAddressed?: boolean | undefined;
     dtocState?: any;
-    headChars?: number;
+    headChars?: number | undefined;
     nextIdFn?: any;
     payload?: any;
-    round?: number;
-    runId?: string;
-    status?: DtocPlaceholderStatus;
-    tailChars?: number;
-    toolName?: string;
-    turnIdx?: number;
-    workspaceId?: string;
+    round?: number | undefined;
+    runId?: string | undefined;
+    status?: DtocPlaceholderStatus | undefined;
+    tailChars?: number | undefined;
+    toolName?: string | undefined;
+    turnIdx?: number | undefined;
+    workspaceId?: string | undefined;
 }): {
     dtocState: DtocState;
     placeholderId: string;
@@ -234,7 +234,7 @@ export declare function createDtocPointerForPayload({ payload, toolName, argsDig
         confidentiality: "external_connector" | "internal" | "private_workspace" | "public" | "secret";
         integrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
         ifcLabel: import("../security/fides-ifc.js").IfcLabel;
-    };
+    } | null;
     deduplicated: boolean;
     bytes: number;
     shapeSummary: string;
@@ -288,12 +288,12 @@ export declare function resolveDtocRestoration({ dtocState, args, fetchArtifactF
     dtocState: DtocState;
     error: string;
 } | {
-    varHandle?: string;
-    integrity?: string;
-    sourceKind?: string;
-    sourceOrigin?: string;
+    varHandle?: string | undefined;
+    integrity?: string | undefined;
+    sourceKind?: string | undefined;
+    sourceOrigin?: string | undefined;
     typedPayload?: any;
-    error?: string;
+    error?: string | undefined;
     ok: boolean;
     blocked: boolean;
     quarantined: boolean;
@@ -315,7 +315,7 @@ export declare function resolveDtocRestoration({ dtocState, args, fetchArtifactF
     offsetChars: number;
     returnedChars: number;
     hasMore: boolean;
-    nextOffsetChars: number;
+    nextOffsetChars: number | null;
     content: string;
     confidentiality: any;
     integrity: any;

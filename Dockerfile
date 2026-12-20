@@ -31,13 +31,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
 
 COPY . .
 
 RUN mkdir -p /data /data/workspaces /data/workspace-snapshots /data/browser-profiles \
     && chmod 700 /data/browser-profiles \
-    && npm run build
+    && npm run build \
+    && npm prune --omit=dev \
+    && npm cache clean --force
 
 EXPOSE 3000
 

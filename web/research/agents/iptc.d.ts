@@ -179,21 +179,21 @@ export declare function sanitizePtcExecutionResult({ ok, result, stdout, error, 
     plannerResult: {
         ok: boolean;
         result: any;
-        resultTruncated?: boolean;
+        resultTruncated?: boolean | undefined;
         stdout: string;
-        error?: string;
+        error?: string | undefined;
         resetState: boolean;
         stateKeys: string[];
         stateBytes: number;
-        stateTruncated?: boolean;
+        stateTruncated?: boolean | undefined;
         toolCallsExecuted: number;
         toolCallTrace: {
             seq: number;
             toolName: string;
             ok: boolean;
-            policyBlocked?: boolean;
+            policyBlocked?: boolean | undefined;
             durationMs: number;
-            error?: string;
+            error?: string | undefined;
         }[];
         durationMs: number;
     };

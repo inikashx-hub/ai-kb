@@ -1599,7 +1599,7 @@ export function applyBackgroundJobToThread(rawThread: any, targetNodeId: string,
       if (waitParsed.waitRequest) {
         thread.status = 'waiting';
         thread.clarification = {
-          ...waitParsed.waitRequest,
+          ...(waitParsed.waitRequest as Record<string, unknown>),
           modelNodeId: modelNode.id,
           resolvedAnswer: '',
         };

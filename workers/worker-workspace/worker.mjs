@@ -1,3 +1,21 @@
+import { ARTIFACT_SANDBOX_CSP, escapeHtml, renderShareHtml } from "./lib/share-html.mjs";
+import {
+  EDGE_BUILTIN_RESOURCES,
+  EDGE_BUILTIN_TOOLS,
+  classifyWorkerMcpTool,
+  convertWorkerJsonSchemaToGemini,
+  isPrivateWorkerHost,
+  parseWorkerMcpBody,
+  sanitizeMcpId,
+  validateWorkerMcpUrl,
+} from "./lib/mcp-helpers.mjs";
+import {
+  extractTrackTags,
+  mergeMemoryLines,
+  parseArtifacts,
+  parseMemoryNotes,
+  parseWaitTag,
+} from "./lib/content-parsers.mjs";
 import {
   FINAL_FILTER_LEVEL,
   FINAL_FILTER_MODEL,
@@ -471,233 +489,11 @@ const DEFAULT_ALLOWED_ORIGINS = [
 ];
 const MAX_JOB_TEXT_CHARS = 240_000;
 const ARTIFACT_OFFLOAD_THRESHOLD_BYTES = 10 * 1024;
-const ARTIFACT_SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
 const EDGE_BUILTIN_MCP_ID = "edge-study-vault";
 const WORKSPACE_TOKEN_VAULT_META_KEY = "workspaceTokenVaultEnc";
 const WORKSPACE_TOKEN_VAULT_B2_KEY = "workspace/token_vault.enc.json";
 const AUTO_DIGEST_STALE_MS = 15 * 60_000;
-const MCP_WRITE_VERB_RE = /^(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|log|mark|complete|archive|set|put|patch|save|modify|edit|assign|clear|revoke)(?:_|$)/i;
-const MCP_WRITE_SUFFIX_RE = /_(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|log|save|modify|edit|set|put|patch)$/i;
-
 const enc = new TextEncoder();
-
-function sanitizeMcpId(rawId = "", fallback = "") {
-  const s = String(rawId || fallback || "mcp").trim().toLowerCase();
-  const clean = s.replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28);
-  return clean || makeUid("mcp").slice(0, 24);
-}
-
-function classifyWorkerMcpTool(tool = {}) {
-  const ann = tool?.annotations && typeof tool.annotations === "object" ? tool.annotations : {};
-  if (ann.destructiveHint === true || ann.readOnlyHint === false) return "write";
-  const name = String(tool?.name || "").trim();
-  if (ann.readOnlyHint === true && !MCP_WRITE_VERB_RE.test(name) && !MCP_WRITE_SUFFIX_RE.test(name)) return "read";
-  if (MCP_WRITE_VERB_RE.test(name) || MCP_WRITE_SUFFIX_RE.test(name)) return "write";
-  return "read";
-}
-
-function isPrivateWorkerHost(rawHost = "") {
-  const host = String(rawHost || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
-  if (!host) return true;
-  if (host === "localhost" || host === "0.0.0.0" || host === "::" || host === "::1" || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")) {
-    return true;
-  }
-  const m4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (m4) {
-    const [a, b] = [Number(m4[1]), Number(m4[2])];
-    if (a === 10 || a === 127 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-  }
-  if (/^(?:fc|fd|fe[89ab])[0-9a-f]{2}:/i.test(host) || host.startsWith("::ffff:127.") || host.startsWith("::ffff:10.") || host.startsWith("::ffff:192.168.")) {
-    return true;
-  }
-  return false;
-}
-
-function validateWorkerMcpUrl(rawUrl = "", { allowLocalhost = false } = {}) {
-  const s = String(rawUrl || "").trim();
-  if (!s) return { ok: false, error: "MCP endpoint URL is required." };
-  let parsed;
-  try { parsed = new URL(s); } catch { return { ok: false, error: "Invalid MCP endpoint URL." }; }
-  if (parsed.username || parsed.password) return { ok: false, error: "Credentials in MCP URL are not allowed." };
-  const proto = parsed.protocol.toLowerCase();
-  const isPriv = isPrivateWorkerHost(parsed.hostname);
-  if (proto === "https:") {
-    if (isPriv && !allowLocalhost) return { ok: false, error: "Private or internal MCP hosts are blocked." };
-    return { ok: true, url: parsed.toString() };
-  }
-  if (proto === "http:" && allowLocalhost && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")) {
-    return { ok: true, url: parsed.toString() };
-  }
-  return { ok: false, error: "Worker remote MCP endpoint must use https:// on a public host." };
-}
-
-function convertWorkerJsonSchemaToGemini(schema = {}, depth = 0) {
-  if (!schema || typeof schema !== "object" || depth > 5) return { type: "OBJECT", properties: {} };
-  let src = schema;
-  if (Array.isArray(src.anyOf) && src.anyOf.length) src = src.anyOf.find((x) => x && x.type !== "null") || src.anyOf[0];
-  else if (Array.isArray(src.oneOf) && src.oneOf.length) src = src.oneOf.find((x) => x && x.type !== "null") || src.oneOf[0];
-  const rawT = Array.isArray(src.type) ? (src.type.find((x) => x !== "null") || "string") : String(src.type || (src.properties ? "object" : src.items ? "array" : "string")).toLowerCase();
-  const typeMap = { object: "OBJECT", array: "ARRAY", integer: "INTEGER", number: "NUMBER", boolean: "BOOLEAN" };
-  const gType = typeMap[rawT] || "STRING";
-  const out = { type: gType };
-  if (src.description) out.description = String(src.description).slice(0, 280);
-  if (gType === "OBJECT") {
-    const props = {};
-    const srcProps = src.properties && typeof src.properties === "object" ? src.properties : {};
-    for (const [k, v] of Object.entries(srcProps).slice(0, 20)) {
-      if (v && typeof v === "object") props[String(k).slice(0, 48)] = convertWorkerJsonSchemaToGemini(v, depth + 1);
-    }
-    out.properties = props;
-    if (Array.isArray(src.required)) {
-      const req = src.required.map((r) => String(r)).filter((r) => r in props);
-      if (req.length) out.required = req;
-    }
-  } else if (gType === "ARRAY") {
-    out.items = convertWorkerJsonSchemaToGemini(src.items || { type: "string" }, depth + 1);
-  } else if (Array.isArray(src.enum) && src.enum.length && gType === "STRING") {
-    out.enum = src.enum.map((e) => String(e)).slice(0, 24);
-  }
-  return out;
-}
-
-function parseWorkerMcpBody(contentType = "", rawText = "", targetId = null) {
-  const ct = String(contentType || "").toLowerCase();
-  const txt = String(rawText || "").trim();
-  if (!txt) return { ok: false, error: "Empty response from MCP server" };
-  const matchMsg = (obj) => {
-    if (!obj || typeof obj !== "object") return false;
-    if (targetId !== null && targetId !== undefined && obj.id !== undefined) return String(obj.id) === String(targetId);
-    return "result" in obj || "error" in obj;
-  };
-  if (ct.includes("text/event-stream") || (!txt.startsWith("{") && !txt.startsWith("[") && txt.includes("data:"))) {
-    const msgs = [];
-    for (const ln of txt.split(/\r?\n/)) {
-      const t = ln.trim();
-      if (!t.startsWith("data:")) continue;
-      const p = t.slice(5).trim();
-      if (!p || p === "[DONE]") continue;
-      try { msgs.push(JSON.parse(p)); } catch {}
-    }
-    const matched = msgs.find(matchMsg) || msgs[msgs.length - 1];
-    if (!matched) return { ok: false, error: "No valid JSON-RPC message in MCP stream" };
-    if (matched.error) return { ok: false, error: matched.error.message || JSON.stringify(matched.error) };
-    return { ok: true, result: matched.result };
-  }
-  try {
-    const parsed = JSON.parse(txt);
-    const msg = Array.isArray(parsed) ? (parsed.find(matchMsg) || parsed[0]) : parsed;
-    if (!msg || typeof msg !== "object") return { ok: false, error: "Malformed JSON-RPC response" };
-    if (msg.error) return { ok: false, error: msg.error.message || JSON.stringify(msg.error) };
-    return { ok: true, result: msg.result };
-  } catch {
-    return { ok: false, error: "Invalid JSON from MCP server" };
-  }
-}
-
-const EDGE_BUILTIN_TOOLS = [
-  {
-    name: "search_workspace_threads",
-    description: "Search organized Study Chats (active & archived via FTS5 + BM25F + vector similarity) and Shared Project Memory on Cloudflare Worker 1.",
-    annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: "object",
-      properties: {
-        query: { type: "string", description: "Keyword, formula, question, or topic to search across all study chats & memory" },
-        subject: { type: "string", description: "Optional subject filter (Quant, Reasoning, English, GA, General)" },
-        folder: { type: "string", description: "Optional folder/topic filter" },
-        includeArchived: { type: "boolean", description: "Whether to include archived study chats (default true)" },
-      },
-    },
-  },
-  {
-    name: "read_vault_tracks",
-    description: "Read synced [TRACK] mistake logs from Cloudflare Worker 2 Vault.",
-    annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: "object",
-      properties: { limit: { type: "integer", description: "Max entries to return (default 12)" } },
-    },
-  },
-  {
-    name: "save_vault_study_note",
-    description: "Save a structured study note into synced Custom Notes and Worker 2 Vault.",
-    annotations: { readOnlyHint: false },
-    inputSchema: {
-      type: "object",
-      properties: {
-        title: { type: "string", description: "Concise note title" },
-        subject: { type: "string", description: "Subject (Quant, Reasoning, English, GA)" },
-        content: { type: "string", description: "Markdown study note body" },
-      },
-      required: ["title", "content"],
-    },
-  },
-  {
-    name: "schedule_duet_checkin",
-    description: "Schedule a proactive Duet study reminder check-in notification (after delayMinutes).",
-    annotations: { readOnlyHint: false },
-    inputSchema: {
-      type: "object",
-      properties: {
-        message: { type: "string", description: "Reminder message shown in Tasks & Push" },
-        threadId: { type: "string", description: "Optional thread ID to focus" },
-        delayMinutes: { type: "integer", description: "Minutes from now to fire (default 60)" },
-      },
-      required: ["message"],
-    },
-  },
-  {
-    name: "upsert_study_routine",
-    description: "Create or update an autonomous recurring study routine on Worker 1.",
-    annotations: { readOnlyHint: false },
-    inputSchema: {
-      type: "object",
-      properties: {
-        title: { type: "string", description: "Routine name" },
-        scheduleKind: { type: "string", enum: ["daily", "interval", "webhook"], description: "Trigger kind" },
-        scheduleValue: { type: "string", description: "HH:MM for daily or minutes for interval" },
-        goalPrompt: { type: "string", description: "Prompt executed when routine fires" },
-        topicScope: { type: "string", description: "Optional SBI PO subject/topic" },
-      },
-      required: ["title", "goalPrompt"],
-    },
-  },
-  {
-    name: "schedule_duet_followup",
-    description: "Schedule a proactive agent follow-up run after delayMinutes. Dispatches background agent check-in and queues a finished deliverable into Outbox.",
-    annotations: { readOnlyHint: false, destructiveHint: false },
-    inputSchema: {
-      type: "object",
-      properties: {
-        prompt: { type: "string", description: "Agent prompt or instruction to execute during the follow-up" },
-        reason: { type: "string", description: "Reason for follow-up (e.g., 'Review Quant Sectional errors', 'Post-drill mock review')" },
-        delayMinutes: { type: "integer", description: "Minutes from now to trigger follow-up run (default 60, max 10080)" },
-        threadId: { type: "string", description: "Optional thread ID to run in (default 'thread-coordinator')" },
-        targetRole: { type: "string", description: "Agent role ('coordinator' or 'worker', default 'coordinator')" },
-      },
-      required: ["prompt"],
-    },
-  },
-];
-
-const EDGE_BUILTIN_RESOURCES = [
-  {
-    uri: "edge://study-memory",
-    name: "Synced Project Memory",
-    description: "Cross-thread study memory and pinned document IDs synced in Worker 1.",
-    mimeType: "text/markdown",
-  },
-  {
-    uri: "edge://track-radar",
-    name: "Vault [TRACK] Radar",
-    description: "Synced mistake tracker entries persisted in Worker 2 B2 Vault.",
-    mimeType: "text/markdown",
-  },
-];
 
 function makeUid(prefix = "id") {
   const rand = crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "").slice(0, 10) : Math.random().toString(36).slice(2, 10);
@@ -719,15 +515,6 @@ async function constantTimeEqual(a, b) {
     diff |= ua[i] ^ ub[i];
   }
   return diff === 0;
-}
-
-function escapeHtml(str) {
-  return String(str ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 }
 
 function splitKeyValues(raw) {
@@ -764,87 +551,6 @@ function buildGeminiUrl(model, action, apiKey, { useVertex = false, altSse = fal
   if (altSse) qs.set("alt", "sse");
   qs.set("key", apiKey);
   return `${base}?${qs.toString()}`;
-}
-
-function parseMemoryNotes(rawText) {
-  const raw = String(rawText || "").replace(/\r\n/g, "\n");
-  const notes = [];
-  const cleanText = raw.replace(/<kb-memory\b[^>]*>([\s\S]*?)<\/kb-memory>/gi, (_m, body) => {
-    for (const line of String(body || "").split("\n")) {
-      const clean = line.replace(/^[-*•]\s*/, "").trim();
-      if (clean) notes.push(clean);
-    }
-    return "";
-  }).trim();
-  return { cleanText, notes };
-}
-
-function mergeMemoryLines(existing, additions, maxChars = 6000) {
-  const lines = String(existing || "")
-    .replace(/\r\n/g, "\n")
-    .split("\n")
-    .map((l) => l.trimEnd())
-    .filter((l) => l.trim().length > 0);
-  const seen = new Set(lines.map((l) => l.replace(/^[-*•]\s*/, "").trim().toLowerCase()));
-  for (const note of additions || []) {
-    const clean = String(note || "").replace(/^[-*•]\s*/, "").replace(/\s+/g, " ").trim();
-    if (clean.length < 4) continue;
-    const norm = clean.toLowerCase();
-    if (seen.has(norm)) continue;
-    seen.add(norm);
-    lines.push(`- ${clean}`);
-  }
-  while (lines.join("\n").length > maxChars && lines.length > 1) {
-    lines.shift();
-  }
-  return lines.join("\n").slice(0, maxChars);
-}
-
-function parseWaitTag(rawText) {
-  const m = String(rawText || "").match(/<kb-wait\b([^>]*)>([\s\S]*?)<\/kb-wait>/i)
-    || String(rawText || "").match(/<kb-wait\b([^>]*)\/>/i);
-  if (!m) return null;
-  const attrs = {};
-  const attrRe = /([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-  let am;
-  while ((am = attrRe.exec(m[1] || "")) !== null) {
-    attrs[am[1].toLowerCase()] = (am[2] ?? am[3] ?? "").trim();
-  }
-  const options = attrs.options
-    ? attrs.options.split(/\s*[|;]\s*/).map((s) => s.trim()).filter(Boolean).slice(0, 4)
-    : [];
-  const question = String(attrs.question || (m[2] || "").trim() || "How should this worker proceed?").slice(0, 240);
-  const detail = String(attrs.detail || attrs.context || "").slice(0, 320);
-  return { question, options, detail };
-}
-
-function extractTrackTags(text) {
-  const matches = String(text || "").match(/\[TRACK\s*\|[^\]\n]+\]/gi) || [];
-  return Array.from(new Set(matches.map((t) => t.replace(/\s+/g, " ").trim())));
-}
-
-function parseArtifacts(rawText, idPrefix = "art") {
-  const artifacts = [];
-  let seq = 0;
-  const closedRe = /<(kb-artifact|artifact)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
-  const cleanText = String(rawText || "").replace(closedRe, (_m, _tag, attrStr, body) => {
-    const attrs = {};
-    const attrRe = /([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-    let am;
-    while ((am = attrRe.exec(attrStr || "")) !== null) {
-      attrs[am[1].toLowerCase()] = (am[2] ?? am[3] ?? "").trim();
-    }
-    const content = String(body || "").trim();
-    if (!content) return "";
-    seq += 1;
-    const id = `${idPrefix}-${seq}`;
-    const type = ["html", "svg", "quiz", "table", "markdown"].includes((attrs.type || "").toLowerCase())
-      ? attrs.type.toLowerCase()
-      : (/^(?:<!doctype html|<html|<svg)/i.test(content) ? "html" : "markdown");
-    artifacts.push({ id, title: attrs.title || `Study Artifact ${seq}`, type, content });
-    return `\n\n[[ARTIFACT:${id}|${attrs.title || `Study Artifact ${seq}`}|${type}]]\n\n`;
-  });
-  return { cleanText, artifacts };
 }
 
 function buildCorsHeaders(request, env) {
@@ -1181,92 +887,6 @@ async function streamGeminiJob({
     }
   }
   throw lastErr || new Error("All Gemini cascade attempts failed");
-}
-
-function renderShareHtml(snapshot) {
-  const title = escapeHtml(snapshot?.title || "Shared Study Thread");
-  const role = escapeHtml(snapshot?.role === "coordinator" ? "Coordinator Brief" : "Worker Thread");
-  const updated = escapeHtml(snapshot?.updatedAt || "");
-  const nodes = Array.isArray(snapshot?.nodes) ? snapshot.nodes : [];
-  const artifacts = Array.isArray(snapshot?.artifacts) ? snapshot.artifacts : [];
-
-  const turnsHtml = nodes
-    .map((n) => {
-      const who = n.role === "user" ? "STUDENT" : "AI TUTOR";
-      const cls = n.role === "user" ? "turn user" : "turn model";
-      const safeBody = escapeHtml(n.text || "").replace(/\n/g, "<br>");
-      return `<div class="${cls}"><div class="who">${who}</div><div class="body">${safeBody}</div></div>`;
-    })
-    .join("\n");
-
-  const artifactsHtml = artifacts
-    .map((a) => {
-      const aTitle = escapeHtml(a.title || "Artifact");
-      const aType = escapeHtml(String(a.type || "markdown").toUpperCase());
-      if (a.type === "html") {
-        const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(ARTIFACT_SANDBOX_CSP)}" />`;
-        const rawHtml = String(a.content || "");
-        const srcdocHtml = /<head[\s>]/i.test(rawHtml)
-          ? rawHtml.replace(/<head([^>]*)>/i, `<head$1>${cspMeta}`)
-          : `<!DOCTYPE html><html><head>${cspMeta}</head><body>${rawHtml}</body></html>`;
-        return `<section class="artifact"><h3>${aType}: ${aTitle}</h3><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" srcdoc="${escapeHtml(srcdocHtml)}" title="${aTitle}"></iframe></section>`;
-      }
-      if (a.type === "quiz") {
-        let quiz = null;
-        try { quiz = JSON.parse(String(a.content || "")); } catch {}
-        const qs = Array.isArray(quiz?.questions) ? quiz.questions : [];
-        if (qs.length) {
-          const cards = qs.map((q, qi) => {
-            const opts = (Array.isArray(q.options) ? q.options : []).map((o, oi) =>
-              `<li>${String.fromCharCode(65 + oi)}. ${escapeHtml(String(o || ""))}</li>`
-            ).join("");
-            const ansIdx = Number.isInteger(q.correctIndex) ? q.correctIndex : 0;
-            const ansLetter = String.fromCharCode(65 + ansIdx);
-            return `<div class="quiz-q"><div><strong>Q${qi + 1}.</strong> ${escapeHtml(String(q.question || ""))}</div><ul>${opts}</ul><details><summary>Answer (${ansLetter})</summary><p>${escapeHtml(String(q.explanation || ""))}</p></details></div>`;
-          }).join("");
-          return `<section class="artifact"><h3>${aType}: ${aTitle}</h3>${cards}</section>`;
-        }
-      }
-      return `<section class="artifact"><h3>${aType}: ${aTitle}</h3><pre>${escapeHtml(a.content || "")}</pre></section>`;
-    })
-    .join("\n");
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${title} — AI KB Shared Snapshot</title>
-  <style>
-    body{margin:0;background:#0b1020;color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif;line-height:1.55;}
-    main{max-width:880px;margin:0 auto;padding:28px 18px 64px;}
-    header{border-bottom:1px solid #283454;padding-bottom:14px;margin-bottom:22px;}
-    .badge{display:inline-block;padding:2px 8px;border-radius:4px;background:#1e293b;color:#38bdf8;font-size:12px;font-weight:600;}
-    h1{margin:8px 0 4px;font-size:1.35rem;}
-    .meta{color:#94a3b8;font-size:0.85rem;}
-    .turn{background:#141b2d;border:1px solid #283454;border-radius:8px;padding:14px 16px;margin-bottom:14px;}
-    .turn.user{background:#17223b;border-color:#334155;}
-    .who{font-size:11px;font-weight:700;letter-spacing:.06em;color:#38bdf8;margin-bottom:6px;}
-    .artifact{margin-top:20px;background:#141b2d;border:1px solid #283454;border-radius:8px;padding:14px;}
-    .artifact iframe{width:100%;height:400px;border:1px solid #334155;border-radius:6px;background:#0f172a;}
-    .quiz-q{border-top:1px solid #283454;padding:10px 0;margin-top:8px;}
-    .quiz-q ul{list-style:none;padding-left:12px;margin:6px 0;}
-    .quiz-q details{color:#94a3b8;font-size:0.85rem;margin-top:6px;}
-    pre{white-space:pre-wrap;word-break:break-word;margin:0;font-family:ui-monospace,monospace;font-size:0.85rem;color:#cbd5e1;}
-  </style>
-</head>
-<body>
-  <main>
-    <header>
-      <span class="badge">${role} · Read-Only Snapshot</span>
-      <h1>${title}</h1>
-      <div class="meta">${updated ? `Updated ${updated}` : "AI KB Study Workspace"}</div>
-    </header>
-    ${turnsHtml || '<div class="meta">No messages in this snapshot.</div>'}
-    ${artifactsHtml}
-  </main>
-</body>
-</html>`;
 }
 
 export class WorkspaceDO {

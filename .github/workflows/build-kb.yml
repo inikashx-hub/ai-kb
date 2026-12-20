@@ -23,7 +23,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository (full history for oldest-first timestamps)
+      - name: Checkout repository (full history when available for timestamp fallback)
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -52,11 +52,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: ${{ runner.os }}-pip-py315-numpy
+          key: ${{ runner.os }}-pip-py315-${{ hashFiles('requirements.txt') }}
 
       - name: Install NumPy (binary wheel) & ffmpeg
         run: |
-          pip install --only-binary=:all: numpy
+          pip install --only-binary=:all: -r requirements.txt
           if [ "${{ steps.scope.outputs.full }}" = "true" ] && ! command -v ffmpeg >/dev/null 2>&1; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq ffmpeg

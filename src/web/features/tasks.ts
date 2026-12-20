@@ -31,8 +31,8 @@ import {
   recordInterventionFeedback,
   resolveCurrentFocusState,
 } from "../../lib/proactivity-core.mjs";
+import { getFeatureHooks } from "../core/feature-hooks.js";
 import { switchMode } from "./navigation.js";
-import { renderTasksRoutinesList } from "./make-studio.js";
 import { renderMorningBriefCard } from "./google-workspace.js";
 import {
   edgeAuthHeaders,
@@ -1030,7 +1030,7 @@ export function renderTasksView(opts: { skipReconcile?: boolean } = {}): void {
       : `<div class="card"><div class="meta">No alerts.</div></div>`;
   }
 
-  renderTasksRoutinesList();
+  getFeatureHooks().renderTasksRoutinesList();
   renderMorningBriefCard("tasks");
   renderStandingRulesSection();
   renderProactivePolicySection();

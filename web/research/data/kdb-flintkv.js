@@ -2,27 +2,7 @@
  * Pure runtime-agnostic SQLite transaction & snapshot read helpers for Durable Objects & node:sqlite.
  * Handles nested calls safely and gracefully falls back when driver doesn't support explicit transactions.
  */
-export function createSnapshotIterator(items = []) {
-    const frozen = Object.freeze(Array.isArray(items) ? items.slice() : Array.from(items || []));
-    return {
-        get length() {
-            return frozen.length;
-        },
-        toArray() {
-            return frozen.slice();
-        },
-        [Symbol.iterator]() {
-            let i = 0;
-            return {
-                next() {
-                    if (i < frozen.length)
-                        return { value: frozen[i++], done: false };
-                    return { value: undefined, done: true };
-                },
-            };
-        },
-    };
-}
+export { createSnapshotIterator } from './transient-seq.js';
 const activeTxDepth = new WeakMap();
 export function executeSqlBatchTx(sql, fn) {
     if (typeof fn !== 'function')

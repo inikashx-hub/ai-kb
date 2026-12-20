@@ -271,7 +271,7 @@ export declare function parseSleepComputeResult(raw: any): {
     openActionItems: any;
     inferences: any;
     followupDrafts: any;
-};
+} | null;
 export declare function buildDeterministicSleepSynthesis(context: ReturnType<typeof collectSleepComputeContext>, opts?: {
     maxInferences?: number;
     maxDrafts?: number;
@@ -345,7 +345,7 @@ export declare function selectSleepPrecomputationForQuery({ state, workspaceId, 
         createdAtMs: number;
         expiresAtMs: number;
         matchScore: number;
-    };
+    } | null;
     matchedDrafts: {
         id: string;
         workspaceId: string;
@@ -506,7 +506,7 @@ export declare function createSleepTimeComputeManager({ workspaceId, policy, per
             createdAtMs: number;
             expiresAtMs: number;
             matchScore: number;
-        };
+        } | null;
         matchedDrafts: {
             id: string;
             workspaceId: string;

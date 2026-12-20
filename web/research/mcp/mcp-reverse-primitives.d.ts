@@ -217,8 +217,8 @@ export declare function buildUnifiedBlockingCheckpointApproval({ callId, envelop
         checkpointKind: ServerInitiatedRequestKind;
         category: string;
         runtime: string;
-        jobId?: string;
-        runId?: string;
+        jobId?: string | undefined;
+        runId?: string | undefined;
         serverId: string;
         serverName: string;
         toolName: string;

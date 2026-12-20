@@ -910,6 +910,7 @@ export function getCodingToolDeclarations() {
                     path: { type: 'STRING', description: 'Relative JS/TS file path inside the worktree.' },
                     line: { type: 'INTEGER', description: '1-based line number.' },
                     column: { type: 'INTEGER', description: '1-based column number.' },
+                    expectedEpoch: { type: 'INTEGER', description: 'Optional worktreeEpoch guard to fail closed on stale reads.' },
                 },
                 required: ['sessionId', 'path', 'line', 'column'],
             },
@@ -924,6 +925,7 @@ export function getCodingToolDeclarations() {
                     path: { type: 'STRING', description: 'Relative JS/TS file path inside the worktree.' },
                     line: { type: 'INTEGER', description: '1-based line number.' },
                     column: { type: 'INTEGER', description: '1-based column number.' },
+                    expectedEpoch: { type: 'INTEGER', description: 'Optional worktreeEpoch guard to fail closed on stale reads.' },
                 },
                 required: ['sessionId', 'path', 'line', 'column'],
             },
@@ -938,6 +940,7 @@ export function getCodingToolDeclarations() {
                     path: { type: 'STRING', description: 'Relative JS/TS file path inside the worktree.' },
                     line: { type: 'INTEGER', description: '1-based line number.' },
                     column: { type: 'INTEGER', description: '1-based column number.' },
+                    expectedEpoch: { type: 'INTEGER', description: 'Optional worktreeEpoch guard to fail closed on stale reads.' },
                 },
                 required: ['sessionId', 'path', 'line', 'column'],
             },
@@ -950,6 +953,7 @@ export function getCodingToolDeclarations() {
                 properties: {
                     sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
                     path: { type: 'STRING', description: 'Relative JS/TS file path inside the worktree.' },
+                    expectedEpoch: { type: 'INTEGER', description: 'Optional worktreeEpoch guard to fail closed on stale reads.' },
                 },
                 required: ['sessionId', 'path'],
             },
@@ -1084,6 +1088,7 @@ const CODE_ONLY_SLASH_COMMANDS = new Set([
     'verify',
     'dra',
     'ultracode',
+    'sandbox',
 ]);
 export function isCodeOnlySlashCommand(cmd = '') {
     return CODE_ONLY_SLASH_COMMANDS.has(String(cmd || '').trim().replace(/^\/+/, '').toLowerCase());

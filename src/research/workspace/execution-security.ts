@@ -1,4 +1,5 @@
-import crypto from 'node:crypto';
+import { sha256HexSync } from '../security/primitives.js';
+import { randomHex, timingSafeEqualStrings } from './crypto-utils.js';
 
 export type PermissionMode = 'auto' | 'manual' | 'plan' | 'acceptEdits' | 'read_only';
 export type PortableSurface = 'web' | 'cli' | 'ide' | 'mobile';
@@ -810,10 +811,7 @@ function canonicalTeleportDigestPayload(input: Partial<TeleportSessionBundle> = 
 }
 
 export function computePortableBundleDigest(bundle: Partial<TeleportSessionBundle> = {}): string {
-  return crypto
-    .createHash('sha256')
-    .update(JSON.stringify(canonicalTeleportDigestPayload(bundle)))
-    .digest('hex');
+  return sha256HexSync(JSON.stringify(canonicalTeleportDigestPayload(bundle)));
 }
 
 export function buildTeleportSessionBundle(
@@ -828,8 +826,8 @@ export function buildTeleportSessionBundle(
   const base: Omit<TeleportSessionBundle, 'digest'> = canonicalTeleportDigestPayload({
     ...input,
     version: 1,
-    bundleId: String(input.bundleId || `tp_${crypto.randomBytes(6).toString('hex')}`),
-    handoffCode: String(input.handoffCode || `AIKB-${crypto.randomBytes(3).toString('hex').toUpperCase()}`),
+    bundleId: String(input.bundleId || `tp_${randomHex(6)}`),
+    handoffCode: String(input.handoffCode || `AIKB-${randomHex(3).toUpperCase()}`),
     createdAt,
     expiresAt,
   });
@@ -866,13 +864,7 @@ export function validateTeleportSessionBundle(
   if (!suppliedDigest || suppliedDigest.length !== expectedDigest.length) {
     return { ok: false, error: 'Teleport bundle digest is missing or invalid.' };
   }
-  try {
-    const a = Buffer.from(suppliedDigest, 'utf8');
-    const b = Buffer.from(expectedDigest, 'utf8');
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-      return { ok: false, error: 'Teleport bundle digest verification failed.' };
-    }
-  } catch {
+  if (!timingSafeEqualStrings(suppliedDigest, expectedDigest)) {
     return { ok: false, error: 'Teleport bundle digest verification failed.' };
   }
   const bundle: TeleportSessionBundle = {
@@ -977,7 +969,7 @@ export function buildCredentialPromptDescriptor({
   );
   const finalFields = cleanFields.length ? cleanFields : ['username', 'password'];
   return {
-    promptId: `cred_${crypto.randomBytes(6).toString('hex')}`,
+    promptId: `cred_${randomHex(6)}`,
     sessionId: safeSessionId,
     origin: derivedOrigin,
     url: safeUrl,

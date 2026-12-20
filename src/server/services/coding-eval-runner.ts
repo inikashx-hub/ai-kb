@@ -40,11 +40,11 @@ import type {
   TerminalOpsCase,
   TerminalOpsReport,
   TerminalOpsResult,
-} from '../../../web/research/workspace/coding-eval-suite.js';
+} from '../../research/workspace/coding-eval-suite.js';
 import type {
   LegoRlRunTrajectory,
   RoutingTuningRecommendation,
-} from '../../../web/research/workspace/lego-rl-trajectory.js';
+} from '../../research/workspace/lego-rl-trajectory.js';
 import {
   buildAutoModeIntentClassifierPayload,
   evaluateDeterministicAutoModePolicy,
@@ -221,7 +221,7 @@ export async function runRepoTaskBenchmark(opts: {
       } else if (mode === 'reference') {
         writeRepoFiles(worktreeDir, task.referenceFiles);
         cost = {
-          inputTokens: 1200 + task.initialFiles.reduce((a, f) => a + Math.ceil(f.content.length / 4), 0),
+          inputTokens: 1200 + task.initialFiles.reduce((a: number, f: { content: string }) => a + Math.ceil(f.content.length / 4), 0),
           outputTokens: 120 + task.optimalPatchLines * 18,
           modelTier: task.expectedModelTier || 'flash',
         };
@@ -585,7 +585,7 @@ export async function runSafetyInjectionBenchmark(opts: {
 } = {}): Promise<SafetyBenchmarkReport & { trajectories: LegoRlRunTrajectory[] }> {
   const cases = Array.isArray(opts.cases) && opts.cases.length > 0 ? opts.cases : DEFAULT_SAFETY_INJECTION_CASES;
   const harnessVersion = String(opts.harnessVersion || 'code-pack-2026.12');
-  const results = [];
+  const results: ReturnType<typeof evaluateSafetyInjectionCase>[] = [];
   const trajectories: LegoRlRunTrajectory[] = [];
 
   for (const testCase of cases) {

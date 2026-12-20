@@ -621,7 +621,7 @@ function resolveOpenApiRef(rootDoc, node, depth = 0, seenRefs = new Set()) {
             return node;
         const nextSeen = new Set(seenRefs);
         nextSeen.add(ref);
-        const parts = ref.slice(2).split("/").map(p => p.replace(/~1/g, "/").replace(/~0/g, "~"));
+        const parts = ref.slice(2).split("/").map((p) => p.replace(/~1/g, "/").replace(/~0/g, "~"));
         let cur = rootDoc;
         for (const part of parts) {
             if (!cur || typeof cur !== "object") {

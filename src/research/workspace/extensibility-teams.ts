@@ -134,7 +134,7 @@ export function parseHooksConfigJson(rawJson = '', sourcePath = '.hooks.json') {
         continue;
       }
       const args = Array.isArray(item.args) ? item.args.map(String) : [];
-      if (args.some(a => UNSAFE_HOOK_ARG_RE.test(a))) {
+      if (args.some((a: string) => UNSAFE_HOOK_ARG_RE.test(a))) {
         rejected.push({ id, event: ev, reason: `Hook "${id}" contains disallowed shell metacharacters in args.` });
         continue;
       }

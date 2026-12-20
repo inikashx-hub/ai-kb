@@ -113,7 +113,7 @@ export declare function summarizeCalcSession(results?: any[], meta?: any): {
         correct: number;
         pct?: number;
     }>;
-    weakestOp: string;
+    weakestOp: string | null;
     results: any[];
 };
 export declare function normalizeCalcStore(raw: any): {

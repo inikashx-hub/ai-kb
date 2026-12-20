@@ -108,13 +108,13 @@ export declare function extractGmailAddedMessageIds(historyJson?: any): {
     nextPageToken: string;
 };
 export declare function decodePubSubPushMessage(body?: any): {
-    error?: undefined;
     ok: boolean;
     emailAddress: string;
     historyId: string;
     messageId: string;
     publishTime: string;
     subscription: string;
+    error?: undefined;
 } | {
     emailAddress?: undefined;
     historyId?: undefined;
@@ -167,7 +167,7 @@ export declare function buildCalendarWatchRequest({ channelId, address, token, t
         id: string;
         type: string;
         address: string;
-        token?: string;
+        token?: string | undefined;
         params: {
             ttl: string;
         };

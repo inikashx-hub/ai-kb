@@ -117,9 +117,9 @@ export declare function canonicalizeSystemPromptSections({ trustedPolicyParts, s
  * Index and canonically order candidate retrieval/grounding blocks.
  */
 export declare function indexAndDeduplicateContextBlocks(blocks?: any[], priorContextIndex?: any, { round, turnIdx, preserveAdmissionOrder }?: {
-    preserveAdmissionOrder?: boolean;
-    round?: number;
-    turnIdx?: number;
+    preserveAdmissionOrder?: boolean | undefined;
+    round?: number | undefined;
+    turnIdx?: number | undefined;
 }): {
     index: {
         version: number;
@@ -158,7 +158,7 @@ export declare function indexAndDeduplicateContextBlocks(blocks?: any[], priorCo
  * tool-output / KB retrieval payloads across earlier prefix turns.
  */
 export declare function deduplicateConversationContextTurns(turns?: any[], priorContextIndex?: any, { minBytes }?: {
-    minBytes?: number;
+    minBytes?: number | undefined;
 }): {
     contents: any[];
     contextIndex: {

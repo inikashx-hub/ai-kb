@@ -48,8 +48,8 @@ export declare function appendTurnPairToThread(rawThread: any, { userText, model
         isStreaming: boolean;
         isError: boolean;
         fallbackPrompt: string;
-        sources: any[];
-        toolCalls: import("./routing-tools.js").NormalizedToolCallRecord[];
+        sources: any[] | undefined;
+        toolCalls: import("./routing-tools.js").NormalizedToolCallRecord[] | undefined;
         activeChildId: string;
     };
 };
@@ -71,8 +71,8 @@ export declare function branchFromUserNode(rawThread: any, targetUserNodeId: str
         text: string;
         isStreaming: boolean;
         isError: boolean;
-        sources: any[];
-        toolCalls: import("./routing-tools.js").NormalizedToolCallRecord[];
+        sources: any[] | undefined;
+        toolCalls: import("./routing-tools.js").NormalizedToolCallRecord[] | undefined;
         activeChildId: string;
     };
 };
@@ -87,10 +87,10 @@ export declare function retryFromModelNode(rawThread: any, targetModelNodeId: st
         isStreaming: boolean;
         isError: boolean;
         sources: any;
-        toolCalls: import("./routing-tools.js").NormalizedToolCallRecord[];
+        toolCalls: import("./routing-tools.js").NormalizedToolCallRecord[] | undefined;
         activeChildId: string;
     };
-};
+} | null;
 export declare function switchNodeBranch(rawThread: any, nodeId: string, delta: number): any;
 export declare function forkThreadFromNode(rawThread: any, upToNodeId?: string, newTitle?: string, todayStr?: string): any;
 export declare function organizeThreadOverview(threads: any[], runtimeRunningIds?: Set<string>): {

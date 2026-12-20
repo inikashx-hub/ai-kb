@@ -80,13 +80,13 @@ export declare function buildGatewayAssertionClaims({ subject, email, issuer, au
 }): {
     iss: string;
     sub: string;
-    email?: string;
+    email?: string | undefined;
     aud: string;
     scope: string;
     act: {
         sub: string;
         persona: "autonomous_agent" | "interactive_user";
-        connectorId?: string;
+        connectorId?: string | undefined;
     };
     iat: number;
     exp: number;

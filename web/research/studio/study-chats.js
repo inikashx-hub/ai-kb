@@ -239,7 +239,8 @@ export function computeStudyChatHash(thread = {}, org = null) {
         toolCalls: Array.isArray(n.toolCalls) ? n.toolCalls : undefined,
     }));
     const rootHash = fromArrayToRope(store, semanticItems);
-    const nodesHash61 = rootHash ? BigInt(`0x${store.get(rootHash).subtreeHash}`) : 0n;
+    const rootNode = rootHash ? store.get(rootHash) : null;
+    const nodesHash61 = rootNode ? BigInt(`0x${rootNode.subtreeHash}`) : 0n;
     const metaSig = canonicalStringify({
         title: String(thread?.title || ''),
         status: String(thread?.status || ''),

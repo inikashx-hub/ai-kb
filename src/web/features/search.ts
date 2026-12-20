@@ -5,8 +5,8 @@ import { escapeHtml, subjectLabel } from "../../lib/studio-core.mjs";
 import { loadBrowserKeyPool } from "./keys.js";
 import { switchMode } from "./navigation.js";
 import { getTutorThreadsState, renderTutorConversation, renderTutorSidebar } from "./tutor-coding.js";
+import { getFeatureHooks } from "../core/feature-hooks.js";
 import { loadProjectThreads, saveProjectThreads } from "./tutor-storage.js";
-import { executeThreadTurn } from "./tutor-chat.js";
 
 function renderSearchSubjectTabs(): void {
   const root = domEl("docSearchSubjTabs");
@@ -248,7 +248,7 @@ export async function openProjectTutorWithSeed(seed: any, _opts: any = {}): Prom
         renderTutorConversation();
       }
     }
-    await executeThreadTurn(targetId, { prompt, topicScope });
+    await getFeatureHooks().executeThreadTurn(targetId, { prompt, topicScope });
   }
 }
 

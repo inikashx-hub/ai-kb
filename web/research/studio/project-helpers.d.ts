@@ -13,11 +13,7 @@ export declare function parseMemoryNotesFromResponse(rawMarkdown: string): {
 };
 export declare function parseWaitRequestFromResponse(rawMarkdown: string): {
     cleanText: string;
-    waitRequest: {
-        question: string;
-        options: string[];
-        detail: string;
-    };
+    waitRequest: null;
     pendingWait: boolean;
 };
 export declare function extractTrackTags(text: string): string[];

@@ -717,7 +717,7 @@ export function renderContextInspector(payload?: { breakdown?: any; repoRules?: 
   if (breakdown) updateContextBudgetBadge(breakdown);
   if (!popover || !appState.tutorContextOpen) return;
 
-  popover.querySelectorAll(".tutor-ctx-rules-wrap").forEach(el => {
+  popover.querySelectorAll(".tutor-ctx-rules-wrap").forEach((el: Element) => {
     el.classList.toggle("hidden", !isCodePack);
   });
 
@@ -3189,7 +3189,7 @@ export async function executeThreadTurn(
       if (browserKeys.length > 0) {
         const gen = await callBrowserGeminiGenerate({
           keys: browserKeys,
-          contents: conversationMessages.map(m => ({ role: m.role, parts: [{ text: m.text }] })),
+          contents: conversationMessages.map((m: { role: string; text: string }) => ({ role: m.role, parts: [{ text: m.text }] })),
           systemInstruction: loadProjectInstructions(),
           primaryModel: "gemini-3.5-flash-lite",
         });
@@ -4308,7 +4308,7 @@ export function initTutorBindings(): void {
   domEl("extSkillDoctorBtn")?.addEventListener("click", () => void runSkillDoctorView());
   domEl("extPluginEvalBtn")?.addEventListener("click", () => void runPluginEvalView());
   domEl("extTeamRefreshBtn")?.addEventListener("click", () => void refreshTeamStateView());
-  domEl("extTeamTaskForm")?.addEventListener("submit", async ev => {
+  domEl("extTeamTaskForm")?.addEventListener("submit", async (ev: Event) => {
     ev.preventDefault();
     const tInp = domEl("extTeamTaskTitleInput") as HTMLInputElement | null;
     const pSel = domEl("extTeamTaskPrioSelect") as HTMLSelectElement | null;
@@ -4323,7 +4323,7 @@ export function initTutorBindings(): void {
     if (tInp) tInp.value = "";
     await refreshTeamStateView();
   });
-  domEl("extTeamMsgForm")?.addEventListener("submit", async ev => {
+  domEl("extTeamMsgForm")?.addEventListener("submit", async (ev: Event) => {
     ev.preventDefault();
     const fromInp = domEl("extTeamMsgFromInput") as HTMLInputElement | null;
     const toInp = domEl("extTeamMsgToInput") as HTMLInputElement | null;
@@ -4366,14 +4366,14 @@ export function initTutorBindings(): void {
     }).catch(() => {});
     await refreshTeamStateView(true);
   });
-  domEl("extTeamLeaseForm")?.addEventListener("submit", ev => {
+  domEl("extTeamLeaseForm")?.addEventListener("submit", (ev: Event) => {
     ev.preventDefault();
     void acquireTeamLeaseFromForm();
   });
   domEl("extTeamMergeDryRunBtn")?.addEventListener("click", () => {
     void runTeamMergeGate(true);
   });
-  domEl("extTeamMergeForm")?.addEventListener("submit", ev => {
+  domEl("extTeamMergeForm")?.addEventListener("submit", (ev: Event) => {
     ev.preventDefault();
     void runTeamMergeGate(false);
   });
@@ -4404,12 +4404,12 @@ export function initTutorBindings(): void {
   domEl("surfaceNetIsolatedChk")?.addEventListener("change", (ev: any) => {
     void updateSecurityPolicy({ networkIsolated: Boolean(ev.currentTarget?.checked) });
   });
-  domEl("surfacePreviewForm")?.addEventListener("submit", ev => {
+  domEl("surfacePreviewForm")?.addEventListener("submit", (ev: Event) => {
     ev.preventDefault();
     const inp = domEl("surfacePreviewCmdInput") as HTMLInputElement | null;
     if (inp?.value.trim()) void previewCommandPermission(inp.value.trim());
   });
-  domEl("surfaceRuleAddForm")?.addEventListener("submit", ev => {
+  domEl("surfaceRuleAddForm")?.addEventListener("submit", (ev: Event) => {
     ev.preventDefault();
     const bucketSel = domEl("surfaceRuleBucketSelect") as HTMLSelectElement | null;
     const ruleInp = domEl("surfaceRuleInput") as HTMLInputElement | null;
@@ -4426,7 +4426,7 @@ export function initTutorBindings(): void {
     const tgt = (domEl("surfaceTeleportTargetSelect") as HTMLSelectElement | null)?.value || "cli";
     void createTeleportBundleView(tgt);
   });
-  domEl("surfaceResumeForm")?.addEventListener("submit", ev => {
+  domEl("surfaceResumeForm")?.addEventListener("submit", (ev: Event) => {
     ev.preventDefault();
     const inp = domEl("surfaceResumeInput") as HTMLInputElement | null;
     if (inp?.value.trim()) void resumeTeleportView(inp.value.trim());

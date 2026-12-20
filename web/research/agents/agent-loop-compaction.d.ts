@@ -6,7 +6,7 @@ import { DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DTOC_TOOL_NAME, RESTORE_TOOL_OUTP
 export declare const DEFAULT_REPEAT_WINDOW_ROUNDS = 3;
 export declare const DEFAULT_REPEAT_THRESHOLD = 3;
 export declare const DEFAULT_WORKER_SLICE_ROUNDS = 2;
-export declare const DEFAULT_WORKER_ALARM_DELAY_MS = 50;
+export { DEFAULT_WORKER_ALARM_DELAY_MS } from './run-state.js';
 export declare const DEFAULT_OFFLOAD_THRESHOLD_BYTES = 8192;
 export declare const DEFAULT_COMPACTION_TURN_THRESHOLD = 28;
 export declare const DEFAULT_COMPACTION_BYTE_THRESHOLD = 96000;
@@ -96,8 +96,8 @@ export { DEFAULT_MAX_RUN_STEPS, DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DTOC_TOOL_
  * identical tool arguments always hash to the exact same signature string.
  */
 export declare function stableJsonArgs(value: any, { maxStringLen, maxDepth }?: {
-    maxDepth?: number;
-    maxStringLen?: number;
+    maxDepth?: number | undefined;
+    maxStringLen?: number | undefined;
 }, depth?: number): string;
 export declare function buildToolCallSignature(toolName?: string, args?: any): string;
 export declare function normalizeRepeatHistory(rawHistory?: any[], windowRounds?: number): string[][];
@@ -161,8 +161,8 @@ export declare function offloadLargeToolOutputs(loopContents?: any, { thresholdB
     savedBytes: number;
 };
 export declare function shouldCompactLoopHistory(loopContents?: any, { turnThreshold, byteThreshold, }?: {
-    byteThreshold?: number;
-    turnThreshold?: number;
+    byteThreshold?: number | undefined;
+    turnThreshold?: number | undefined;
 }): {
     shouldCompact: boolean;
     turnCount: number;
@@ -203,14 +203,14 @@ export declare function renderEvidenceRecordsSection(records?: StructuredFailure
  */
 export declare function applyKnowledgeTriageToTurns(turns?: any[], { dtocState, workspaceId, runId, round, turnOffset, ephemeralOffloadMinBytes, maxEvidenceChars, nextIdFn, offloadEphemeral, }?: {
     dtocState?: any;
-    ephemeralOffloadMinBytes?: number;
-    maxEvidenceChars?: number;
+    ephemeralOffloadMinBytes?: number | undefined;
+    maxEvidenceChars?: number | undefined;
     nextIdFn?: any;
-    offloadEphemeral?: boolean;
-    round?: number;
-    runId?: string;
-    turnOffset?: number;
-    workspaceId?: string;
+    offloadEphemeral?: boolean | undefined;
+    round?: number | undefined;
+    runId?: string | undefined;
+    turnOffset?: number | undefined;
+    workspaceId?: string | undefined;
 }): {
     classifications: {
         tier: KnowledgeTriageTier;

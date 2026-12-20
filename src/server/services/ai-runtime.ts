@@ -176,7 +176,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
     if (serverCredentialBroker?.isReady?.()) return Promise.resolve(serverCredentialBroker);
     if (serverCredentialBrokerInitPromise) return serverCredentialBrokerInitPromise;
     const runtimeDir = path.join(DEPLOY_PATHS.dataDir || ROOT_REAL, 'credential-broker');
-    serverCredentialBrokerInitPromise = startCredentialBroker({
+    const initPromise = startCredentialBroker({
       runtimeDir,
       env: process.env,
     })
@@ -199,7 +199,8 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
         console.warn(`[credential-broker] startup skipped: ${err?.message || err}`);
         return null;
       });
-    return serverCredentialBrokerInitPromise;
+    serverCredentialBrokerInitPromise = initPromise;
+    return initPromise;
   };
 
   const getServerAiClient = async ({

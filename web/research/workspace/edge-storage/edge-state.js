@@ -1252,8 +1252,8 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
         const vault = await loadCredentialVaultAsync();
         const cleanId = String(entryId || '').trim();
         const candidates = cleanId
-            ? vault.entries.filter(e => e.id === cleanId)
-            : vault.entries.filter(e => !targetUrl || isOriginAllowedForCredential(targetUrl, e.allowedOrigins));
+            ? vault.entries.filter((e) => e.id === cleanId)
+            : vault.entries.filter((e) => !targetUrl || isOriginAllowedForCredential(targetUrl, e.allowedOrigins));
         const entry = candidates[0] || null;
         if (!entry) {
             return { ok: false, error: cleanId ? 'Credential entry not found.' : 'No credential entry matches the target origin.' };

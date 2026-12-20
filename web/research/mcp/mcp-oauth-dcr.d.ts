@@ -14,8 +14,6 @@ export declare const MCP_MARKETPLACE_CATEGORIES: {
     label: string;
 }[];
 export declare const MCP_MARKETPLACE_CATALOG: ({
-    command?: undefined;
-    args?: undefined;
     providerId: string;
     connectorId: string;
     name: string;
@@ -27,6 +25,8 @@ export declare const MCP_MARKETPLACE_CATALOG: ({
     oauth21Ready: boolean;
     supportsDcr: boolean;
     transport?: undefined;
+    command?: undefined;
+    args?: undefined;
 } | {
     providerId: string;
     connectorId: string;
@@ -45,8 +45,6 @@ export declare const MCP_MARKETPLACE_CATALOG: ({
 export declare function normalizeMarketplaceCategory(rawCategory?: string): string;
 export declare function inferMcpacificCategory(text?: string): string;
 export declare function filterMcpMarketplace(catalog?: ({
-    command?: undefined;
-    args?: undefined;
     providerId: string;
     connectorId: string;
     name: string;
@@ -58,6 +56,8 @@ export declare function filterMcpMarketplace(catalog?: ({
     oauth21Ready: boolean;
     supportsDcr: boolean;
     transport?: undefined;
+    command?: undefined;
+    args?: undefined;
 } | {
     providerId: string;
     connectorId: string;
@@ -76,8 +76,6 @@ export declare function filterMcpMarketplace(catalog?: ({
     query?: string;
     category?: string;
 }): ({
-    command?: undefined;
-    args?: undefined;
     providerId: string;
     connectorId: string;
     name: string;
@@ -89,6 +87,8 @@ export declare function filterMcpMarketplace(catalog?: ({
     oauth21Ready: boolean;
     supportsDcr: boolean;
     transport?: undefined;
+    command?: undefined;
+    args?: undefined;
 } | {
     providerId: string;
     connectorId: string;
@@ -145,15 +145,13 @@ export declare function parseMcpRegistryServerEntry(rawEntry?: any, { allowLocal
     oauth21Ready: boolean;
     supportsDcr: boolean;
     websiteUrl: string;
-};
+} | null;
 export declare function normalizeMcpRegistrySearchResponse(payload?: any, { query, category, allowLocalhost }?: {
     query?: string;
     category?: string;
     allowLocalhost?: boolean;
 }): {
     items: ({
-        command?: undefined;
-        args?: undefined;
         providerId: string;
         connectorId: string;
         name: string;
@@ -165,6 +163,8 @@ export declare function normalizeMcpRegistrySearchResponse(payload?: any, { quer
         oauth21Ready: boolean;
         supportsDcr: boolean;
         transport?: undefined;
+        command?: undefined;
+        args?: undefined;
     } | {
         providerId: string;
         connectorId: string;
@@ -260,7 +260,7 @@ export declare function buildClientMetadataDocument({ appUrl, redirectUri, clien
 }): {
     client_id: string;
     client_name: string;
-    client_uri: string;
+    client_uri: string | undefined;
     redirect_uris: string[];
     grant_types: string[];
     response_types: string[];

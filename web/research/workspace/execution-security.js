@@ -1,4 +1,5 @@
-import crypto from 'node:crypto';
+import { sha256HexSync } from '../security/primitives.js';
+import { randomHex, timingSafeEqualStrings } from './crypto-utils.js';
 export const DEFAULT_EGRESS_NETWORK_POLICY = 'offline';
 export const DEFAULT_LINUX_SECCOMP_DENIED_SYSCALLS = Object.freeze([
     'ptrace',
@@ -603,11 +604,13 @@ export function buildSandboxedSpawnSpec(opts) {
             sandlockProfile,
         };
     }
+    // Note: landlock_seccomp profile is advisory metadata until a kernel launcher
+    // binary is wired; never claim osIsolated: true for raw unwrapped spawns.
     return {
         spawnCommand: command,
         spawnArgs: args,
-        backend: backend === 'landlock_seccomp' ? 'landlock_seccomp' : 'constrained_exec',
-        osIsolated: backend === 'landlock_seccomp',
+        backend: 'constrained_exec',
+        osIsolated: false,
         networkPolicy: sandlockProfile.networkPolicy,
         sandlockProfile,
     };
@@ -650,10 +653,7 @@ function canonicalTeleportDigestPayload(input = {}) {
     };
 }
 export function computePortableBundleDigest(bundle = {}) {
-    return crypto
-        .createHash('sha256')
-        .update(JSON.stringify(canonicalTeleportDigestPayload(bundle)))
-        .digest('hex');
+    return sha256HexSync(JSON.stringify(canonicalTeleportDigestPayload(bundle)));
 }
 export function buildTeleportSessionBundle(input = {}) {
     const now = Number.isFinite(input.nowMs) ? Number(input.nowMs) : Date.now();
@@ -665,8 +665,8 @@ export function buildTeleportSessionBundle(input = {}) {
     const base = canonicalTeleportDigestPayload({
         ...input,
         version: 1,
-        bundleId: String(input.bundleId || `tp_${crypto.randomBytes(6).toString('hex')}`),
-        handoffCode: String(input.handoffCode || `AIKB-${crypto.randomBytes(3).toString('hex').toUpperCase()}`),
+        bundleId: String(input.bundleId || `tp_${randomHex(6)}`),
+        handoffCode: String(input.handoffCode || `AIKB-${randomHex(3).toUpperCase()}`),
         createdAt,
         expiresAt,
     });
@@ -700,14 +700,7 @@ export function validateTeleportSessionBundle(raw, opts = {}) {
     if (!suppliedDigest || suppliedDigest.length !== expectedDigest.length) {
         return { ok: false, error: 'Teleport bundle digest is missing or invalid.' };
     }
-    try {
-        const a = Buffer.from(suppliedDigest, 'utf8');
-        const b = Buffer.from(expectedDigest, 'utf8');
-        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-            return { ok: false, error: 'Teleport bundle digest verification failed.' };
-        }
-    }
-    catch {
+    if (!timingSafeEqualStrings(suppliedDigest, expectedDigest)) {
         return { ok: false, error: 'Teleport bundle digest verification failed.' };
     }
     const bundle = {
@@ -777,7 +770,7 @@ export function buildCredentialPromptDescriptor({ sessionId = '', url = '', reas
         .filter(f => allowedFieldSet.has(f))));
     const finalFields = cleanFields.length ? cleanFields : ['username', 'password'];
     return {
-        promptId: `cred_${crypto.randomBytes(6).toString('hex')}`,
+        promptId: `cred_${randomHex(6)}`,
         sessionId: safeSessionId,
         origin: derivedOrigin,
         url: safeUrl,

@@ -16,3 +16,4 @@ _ai_bundles/b2-offload.txt
 *.sqlite-wal
 *.sqlite-shm
 .dev.pid
+*.tsbuildinfo

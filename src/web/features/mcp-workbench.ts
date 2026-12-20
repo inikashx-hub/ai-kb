@@ -4139,7 +4139,7 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
   const autoPromptsListEl = domEl("mcpAutoMcpPromptsList");
   if (autoPromptsListEl && !autoPromptsListEl.dataset.bound) {
     autoPromptsListEl.dataset.bound = "1";
-    autoPromptsListEl.addEventListener("click", async e => {
+    autoPromptsListEl.addEventListener("click", async (e: Event) => {
       const btn = (e.target as HTMLElement | null)?.closest?.("button[data-automcp-prompt-get]") as HTMLButtonElement | null;
       if (!btn) return;
       const promptName = String(btn.dataset.automcpPromptGet || "").trim();

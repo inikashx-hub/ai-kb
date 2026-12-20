@@ -40,8 +40,8 @@ import {
   validateArtifactBridgeMessage,
 } from "../../lib/project-core.mjs";
 import { selectFollowupChipsForTurn } from "../../lib/sleep-time-compute-core.mjs";
+import { getFeatureHooks } from "../core/feature-hooks.js";
 import { switchMode } from "./navigation.js";
-import { openProjectTutorWithSeed } from "./search.js";
 import {
   edgeAuthHeaders,
   edgeRelayAwareFetch,
@@ -924,7 +924,7 @@ export function renderTutorLibraryHub(): void {
       btn.addEventListener("click", () => {
         appState.tutorLibraryOpen = false;
         hub.classList.add("hidden");
-        void openProjectTutorWithSeed(`Explain and quiz me on: ${btn.dataset.libAsk}`);
+        void getFeatureHooks().openProjectTutorWithSeed(`Explain and quiz me on: ${btn.dataset.libAsk}`);
       });
     });
   }
@@ -1112,7 +1112,7 @@ function renderCodingDiffData(diffData: any): void {
   }
   const draOverlay = buildConsoleDraOverlay({ diffData, draReport: appState.codingConsoleDra });
   bodyEl.innerHTML = blocks
-    .map(b => {
+    .map((b: { filePath: string; lines: Array<{ kind?: string; text?: string }> }) => {
       const stat = files.find((f: any) => f.path === b.filePath);
       const statTxt = stat ? `+${Number(stat.additions || 0)} / -${Number(stat.deletions || 0)}` : "";
       const flaggedForFile = draOverlay.byFile[b.filePath] || [];
@@ -1123,7 +1123,7 @@ function renderCodingDiffData(diffData: any): void {
           </div>`
         : "";
       const linesHtml = b.lines
-        .map(ln => {
+        .map((ln: { kind?: string; text?: string }) => {
           const cls =
             ln.kind === "add"
               ? "coding-diff-line coding-diff-add"
@@ -1638,7 +1638,7 @@ export function renderCodingConsole(): void {
       dagEl.innerHTML = `<div class="meta">No team tasks yet. Add a task above or let the coordinator split work into a DAG.</div>`;
     } else {
       dagEl.innerHTML = dag.layers
-        .map((layer) => {
+        .map((layer: { layer?: number; nodes: unknown[] }) => {
           const rows = layer.nodes
             .map((n: any) => {
               const rowCls = n.isQuarantined ? "is-danger" : n.status === "completed" ? "is-ok" : n.status === "blocked" ? "is-warn" : "";

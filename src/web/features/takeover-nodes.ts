@@ -14,7 +14,7 @@ import {
   refreshEdgeAuthStatus,
   syncEdgeWorkspaceState,
 } from "./tutor-edge.js";
-import { loadMcpConnectors } from "./tutor-mcp.js";
+import { getFeatureHooks } from "../core/feature-hooks.js";
 import {
   bindOnePasswordEntry,
   browseOnePasswordItems,
@@ -191,7 +191,7 @@ export function initAuthWorkspaceModalListeners(): void {
     appState.mcpLoadError = "";
     setAuthModalNotice("Passcode created & signed in.", "ok");
     await refreshEdgeAuthStatus();
-    await loadMcpConnectors({ quiet: true });
+    await getFeatureHooks().loadMcpConnectors({ quiet: true });
     renderAuthModalSections();
     connectEdgeWs();
   });
@@ -214,7 +214,7 @@ export function initAuthWorkspaceModalListeners(): void {
     appState.mcpLoadError = "";
     setAuthModalNotice("Signed in.", "ok");
     await refreshEdgeAuthStatus();
-    await loadMcpConnectors({ quiet: true });
+    await getFeatureHooks().loadMcpConnectors({ quiet: true });
     renderAuthModalSections();
     void syncEdgeWorkspaceState({ pullOnly: true, quiet: true });
   });

@@ -85,7 +85,7 @@ export declare function upsertCredentialEntryInVault(rawVault?: any, input?: Rec
     nowMs?: number;
 }): {
     ok: boolean;
-    error: string;
+    error: string | undefined;
     vault: CredentialVaultStore;
     entry?: undefined;
     redacted?: undefined;
@@ -93,7 +93,7 @@ export declare function upsertCredentialEntryInVault(rawVault?: any, input?: Rec
     error?: undefined;
     ok: boolean;
     entry: CredentialEntry;
-    redacted: RedactedCredentialEntry;
+    redacted: RedactedCredentialEntry | null;
     vault: CredentialVaultStore;
 };
 export declare function deleteCredentialEntryFromVault(rawVault?: any, entryId?: string, { nowMs }?: {

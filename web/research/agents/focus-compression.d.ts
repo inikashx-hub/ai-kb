@@ -139,8 +139,8 @@ export declare const CHECKPOINT_FOCUS_DECLARATION: {
     };
 };
 export declare function getFocusToolDeclarations({ includeStartComplete, includeCheckpoint, }?: {
-    includeCheckpoint?: boolean;
-    includeStartComplete?: boolean;
+    includeCheckpoint?: boolean | undefined;
+    includeStartComplete?: boolean | undefined;
 }): any[];
 export declare function isFocusKnowledgeTurn(turn?: any): boolean;
 export declare function normalizeFocusState(raw?: any): {
@@ -155,7 +155,7 @@ export declare function normalizeFocusState(raw?: any): {
         startedRound: number;
         startBytes: number;
         startedAt: string;
-    };
+    } | null;
     knowledgeBlocks: any[];
     stats: {
         phasesStarted: number;
@@ -166,7 +166,7 @@ export declare function normalizeFocusState(raw?: any): {
     };
 };
 export declare function renderFocusKnowledgeBlockMarkdown(knowledgeBlocks?: any[], activePhase?: any, { maxChars }?: {
-    maxChars?: number;
+    maxChars?: number | undefined;
 }): string;
 /**
  * Start a bracketed Focus exploration phase.
@@ -184,7 +184,7 @@ export declare function startFocusPhase({ focusState, args, contents, round, pro
             startedRound: number;
             startBytes: number;
             startedAt: string;
-        };
+        } | null;
         knowledgeBlocks: any[];
         stats: {
             phasesStarted: number;
@@ -232,7 +232,7 @@ export declare function consolidateFocusPhase({ focusState, toolName, args, cont
             startedRound: number;
             startBytes: number;
             startedAt: string;
-        };
+        } | null;
         knowledgeBlocks: any[];
         stats: {
             phasesStarted: number;

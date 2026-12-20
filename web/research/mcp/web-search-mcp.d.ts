@@ -435,7 +435,7 @@ export declare function buildRealtimeWebSearchToolsListResult({ tools, enabled, 
         ttlMs: number;
         cacheScope: string;
         schemaAuditVersion: string;
-        manifestDigest?: string;
+        manifestDigest?: string | undefined;
     };
 };
 export declare function buildRealtimeWebSearchResourcesListResult({ resources, ttlMs, manifestDigest, }?: {
@@ -448,7 +448,7 @@ export declare function buildRealtimeWebSearchResourcesListResult({ resources, t
     _meta: {
         ttlMs: number;
         cacheScope: string;
-        manifestDigest?: string;
+        manifestDigest?: string | undefined;
     };
 };
 export declare function auditToolSchemaQuality2602(tool?: any, allTools?: any[]): {
@@ -476,15 +476,15 @@ export declare function normalizeSearchArgs(rawArgs?: any): {
         recencyDays: number;
         mode: WebSearchMode;
         domains: string[];
-        scope?: WebSearchScope;
+        scope?: WebSearchScope | undefined;
     };
 };
 export declare function normalizePassageArgs(rawArgs?: any, { allowLoopbackForTest }?: {
     allowLoopbackForTest?: boolean;
 }): {
-    args?: undefined;
     ok: false;
     error: string;
+    args?: undefined;
 } | {
     error?: undefined;
     ok: true;
@@ -497,9 +497,9 @@ export declare function normalizePassageArgs(rawArgs?: any, { allowLoopbackForTe
 export declare function normalizeVerifyArgs(rawArgs?: any, { allowLoopbackForTest }?: {
     allowLoopbackForTest?: boolean;
 }): {
-    args?: undefined;
     ok: false;
     error: string;
+    args?: undefined;
 } | {
     error?: undefined;
     ok: true;
@@ -517,9 +517,9 @@ export declare function normalizeWatchDeltaArgs(rawArgs?: any, { allowLoopbackFo
     allowLoopbackForTest?: boolean;
     nowMs?: number;
 }): {
-    args?: undefined;
     ok: false;
     error: string;
+    args?: undefined;
 } | {
     error?: undefined;
     ok: true;
@@ -1087,29 +1087,29 @@ export declare function formatRealtimeSearchMcpResult({ query, mode, scope, scop
         query: string;
         mode: WebSearchMode;
         scope: WebSearchScope;
-        scopeReason?: string;
+        scopeReason?: string | undefined;
         recencyDays: number;
         domains: string[];
         backend: WebSearchProvider;
         answerSummary: string;
         hits: SearchHit[];
-        localHits?: LocalKbSearchHit[];
-        unifiedHits?: UnifiedSearchHit[];
+        localHits?: LocalKbSearchHit[] | undefined;
+        unifiedHits?: UnifiedSearchHit[] | undefined;
         evidenceChains: WebLiragEvidenceTuple[];
         warnings: string[];
         injectionGuard: WebInjectionGuardSummary;
         typedPayload: WebFidesTypedPayload;
-        kbPrfContext?: KbCatalogPrfAnchorResult;
-        promptPrfContext?: WebPromptPrfContextSummary;
-        subQueries?: string[];
-        prefetchedUrls?: string[];
-        conflicts?: any[];
-        saturationStatus?: "refine_needed" | "sufficient";
-        saturationReason?: string;
-        ambiguityFilter?: WebAmbiguityFilterSummary;
-        residualSearch?: WebResidualSearchSummary;
-        temporalPolicy?: TemporalWebSearchPolicy;
-        evidencePruning?: EvidencePruningStats;
+        kbPrfContext?: KbCatalogPrfAnchorResult | undefined;
+        promptPrfContext?: WebPromptPrfContextSummary | undefined;
+        subQueries?: string[] | undefined;
+        prefetchedUrls?: string[] | undefined;
+        conflicts?: any[] | undefined;
+        saturationStatus?: "refine_needed" | "sufficient" | undefined;
+        saturationReason?: string | undefined;
+        ambiguityFilter?: WebAmbiguityFilterSummary | undefined;
+        residualSearch?: WebResidualSearchSummary | undefined;
+        temporalPolicy?: TemporalWebSearchPolicy | undefined;
+        evidencePruning?: EvidencePruningStats | undefined;
     };
 };
 export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuery, maxChars, passageText, fullLength, mode, viaShadowApi, shadowRouteId, learnedShadowRoutes, staticityTier, ttlMs, chunksEvaluated, tokenReductionPct, sentencesKept, dedupedSpans, rawInjectionScan, usedLateInteraction, publishedDate, prfFeatures, allowLoopbackForTest, }: {
@@ -1155,7 +1155,7 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
         url: string;
         finalUrl: string;
         canonicalUrl: string;
-        publishedDate?: string;
+        publishedDate?: string | undefined;
         title: string;
         focusQuery: string;
         maxChars: number;
@@ -1163,19 +1163,19 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
         viaShadowApi: boolean;
         staticityTier: WebStaticityTier;
         ttlMs: number;
-        chunksEvaluated?: number;
-        tokenReductionPct?: number;
-        sentencesKept?: number;
-        dedupedSpans?: number;
-        usedLateInteraction?: true;
-        shadowRouteId?: string;
+        chunksEvaluated?: number | undefined;
+        tokenReductionPct?: number | undefined;
+        sentencesKept?: number | undefined;
+        dedupedSpans?: number | undefined;
+        usedLateInteraction?: true | undefined;
+        shadowRouteId?: string | undefined;
         learnedShadowRoutes?: {
             routeId?: string;
             endpointUrl?: string;
             method?: string;
             schemaKeys?: string[];
-        }[];
-        learnedShadowRoutesCount?: number;
+        }[] | undefined;
+        learnedShadowRoutesCount?: number | undefined;
         fullLength: number;
         excerptLength: number;
         fingerprint: string;
@@ -1184,7 +1184,7 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
         quoteOffset: number;
         quoteLength: number;
         quoteFingerprint: string;
-        prfFeatures?: WebPromptPrfFeatures;
+        prfFeatures?: WebPromptPrfFeatures | undefined;
         passageText: string;
         injectionGuard: WebInjectionGuardSummary;
         typedPayload: WebFidesTypedPayload;
@@ -1228,8 +1228,8 @@ export declare function formatVerifyClaimsMcpResult({ verdicts, hits, backend, r
         }[];
         injectionGuard: WebInjectionGuardSummary;
         typedPayload: WebFidesTypedPayload;
-        conflicts?: any[];
-        usedCachedChunksCount?: number;
+        conflicts?: any[] | undefined;
+        usedCachedChunksCount?: number | undefined;
     };
 };
 export declare function formatWatchDeltaMcpResult({ target, sinceIso, recencyDays, isUrl, backend, summary, fingerprint, hits, warnings, allowLoopbackForTest, }: {

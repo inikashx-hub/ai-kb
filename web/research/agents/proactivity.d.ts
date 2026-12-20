@@ -65,13 +65,13 @@ export declare function normalizeAuditDecisionEntry(raw?: any): {
     staleReason: string;
     rationale: string;
     contentHash: string;
-    triageTier?: string;
-    triageModel?: string;
-    triageVerdict?: string;
-    targetRole?: string;
-    diffStatus?: string;
-    gateReason?: string;
-    wakeDecision?: string;
+    triageTier?: string | undefined;
+    triageModel?: string | undefined;
+    triageVerdict?: string | undefined;
+    targetRole?: string | undefined;
+    diffStatus?: string | undefined;
+    gateReason?: string | undefined;
+    wakeDecision?: string | undefined;
     createdAt: string;
     createdAtMs: number;
 };
@@ -188,7 +188,7 @@ export declare function parseTier1EventTriageResult(raw?: any): {
     confidence: number;
     reason: string;
     entities: any;
-};
+} | null;
 export declare function runTier1TriageWithCascade({ event, intentions, keys, cooldownTracker, callGeminiFn, fetchImpl, nowMs, }?: any): Promise<{
     verdict: string;
     urgency: string;
@@ -278,7 +278,7 @@ export declare function evaluateIngestedEventCandidate({ event, intentions, focu
         targetRoutineId: string;
         enabled: boolean;
         createdAt: string;
-    };
+    } | null;
     tier1Verdict: any;
     candidate: {
         id: string;

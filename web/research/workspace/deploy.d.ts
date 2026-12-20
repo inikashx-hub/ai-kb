@@ -56,7 +56,7 @@ export declare function buildRuntimeReadinessSummary({ browserCap, browserPool, 
         totalReuses: number;
         totalLaunches: number;
         idleTtlMs: number;
-    };
+    } | null;
     browserRunner: string;
     browserIsolationMode: string;
     sharedBrowserPoolDisabled: boolean;

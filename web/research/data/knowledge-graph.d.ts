@@ -18,6 +18,12 @@ export declare function encodeInt8B64(vec: any): {
 };
 export declare function computeLocalEpisodeEmbedding256(text?: string): Float32Array;
 export declare function quantizeEpisodeVec256(vec: any): {
+    unit: null;
+    vecB1: string;
+    vecI8: string;
+    vecScale: number;
+    vecDim: number;
+} | {
     unit: Float32Array<ArrayBufferLike>;
     vecB1: string;
     vecI8: string;
@@ -35,7 +41,7 @@ export declare function normalizeKgEntity(raw?: Record<string, any>, nowMs?: num
     mentionCount: number;
     lastSeenMs: number;
     validFromMs: number;
-    validToMs: number;
+    validToMs: number | null;
     meta: any;
 };
 export declare function normalizeKgEdge(raw?: Record<string, any>, nowMs?: number): {
@@ -47,8 +53,8 @@ export declare function normalizeKgEdge(raw?: Record<string, any>, nowMs?: numbe
     sourceKind: string;
     lastSeenMs: number;
     validFromMs: number;
-    validToMs: number;
-};
+    validToMs: number | null;
+} | null;
 export declare function normalizeKgEpisode(raw?: Record<string, any>, nowMs?: number): {
     id: string;
     contentHash: string;
@@ -64,7 +70,7 @@ export declare function normalizeKgEpisode(raw?: Record<string, any>, nowMs?: nu
     eventDateIso: string;
     durationMs: number;
     outcomeTag: string;
-    metricValue: number;
+    metricValue: number | null;
     metricUnit: string;
     gistText: string;
     authoredByRunId: any;
@@ -85,7 +91,7 @@ export declare function normalizeKgEpisode(raw?: Record<string, any>, nowMs?: nu
     vecScale: number;
     vecKind: string;
     vecDim: number;
-};
+} | null;
 export declare function extractGraphUpdatesFromChatTurn({ thread, userText, assistantText, memoryNotes, trackTags, tainted, taintedReason, runId, stepSeq, authorRole, claimedTrustRole, stepEvidenceHash, selfAuthored, nowMs, }?: Record<string, any>): {
     entities: any[];
     edges: any[];
@@ -196,8 +202,8 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         outgoingLinks?: undefined;
         incomingLinks?: undefined;
     } | {
-        error?: undefined;
         quarantined?: undefined;
+        error?: undefined;
         ok: boolean;
         episode: {
             id: any;
@@ -207,7 +213,7 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
             eventDateIso: any;
             durationMs: number;
             outcomeTag: any;
-            metricValue: number;
+            metricValue: number | null;
             gistText: any;
             taintStatus: string;
         };
@@ -227,7 +233,7 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
             mode: string;
             asOfMs: number;
             startMs: number;
-            endMs: number;
+            endMs: number | null;
             label: string;
             nowMs?: undefined;
         } | {
@@ -252,7 +258,7 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
                 mode: string;
                 asOfMs: number;
                 startMs: number;
-                endMs: number;
+                endMs: number | null;
                 label: string;
                 nowMs?: undefined;
             } | {
@@ -274,7 +280,7 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
                 mode: string;
                 asOfMs: number;
                 startMs: number;
-                endMs: number;
+                endMs: number | null;
                 label: string;
                 nowMs?: undefined;
             } | {
@@ -305,7 +311,7 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
             mode: string;
             asOfMs: number;
             startMs: number;
-            endMs: number;
+            endMs: number | null;
             label: string;
             nowMs?: undefined;
         } | {
@@ -338,7 +344,7 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         next(): IteratorResult<any, any>;
         reset(): void;
         kind: string;
-        [Symbol.iterator](): any;
+        [Symbol.iterator](): /*elided*/ any;
     };
     resolveQuarantinedEpisode: ({ episodeId, action, endorsedBy, endorsementId, }?: {
         episodeId?: string;
@@ -346,13 +352,11 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         endorsedBy?: string;
         endorsementId?: string;
     }) => {
-        tampered?: undefined;
-        episodeId?: undefined;
-        snapshotSeq?: undefined;
-        episode?: undefined;
         ok: boolean;
         error: string;
+        tampered?: undefined;
         action?: undefined;
+        episodeId?: undefined;
         taintStatus?: undefined;
         summary?: undefined;
         sourceKind?: undefined;
@@ -361,14 +365,15 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         endorsed?: undefined;
         endorsedBy?: undefined;
         endorsedAt?: undefined;
-    } | {
-        error?: undefined;
-        tampered?: undefined;
+        snapshotSeq?: undefined;
         episode?: undefined;
+    } | {
         ok: boolean;
         action: string;
         episodeId: string;
         snapshotSeq: number;
+        tampered?: undefined;
+        error?: undefined;
         taintStatus?: undefined;
         summary?: undefined;
         sourceKind?: undefined;
@@ -377,14 +382,13 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         endorsed?: undefined;
         endorsedBy?: undefined;
         endorsedAt?: undefined;
-    } | {
-        episodeId?: undefined;
-        snapshotSeq?: undefined;
         episode?: undefined;
+    } | {
         ok: boolean;
         tampered: boolean;
         error: string;
         action?: undefined;
+        episodeId?: undefined;
         taintStatus?: undefined;
         summary?: undefined;
         sourceKind?: undefined;
@@ -393,9 +397,11 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         endorsed?: undefined;
         endorsedBy?: undefined;
         endorsedAt?: undefined;
+        snapshotSeq?: undefined;
+        episode?: undefined;
     } | {
-        error?: undefined;
         tampered?: undefined;
+        error?: undefined;
         ok: boolean;
         action: string;
         episodeId: string;

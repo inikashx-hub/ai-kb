@@ -175,9 +175,9 @@ export interface TurnCheckpointElisionStats {
     overlapWaitSavedMs: number;
 }
 export declare function createTurnCheckpointElisionTracker({ estimatedSnapshotBytes, initialWorkspaceEpoch, initialWorkspaceHash, }?: {
-    estimatedSnapshotBytes?: number;
-    initialWorkspaceEpoch?: number;
-    initialWorkspaceHash?: string;
+    estimatedSnapshotBytes?: number | undefined;
+    initialWorkspaceEpoch?: number | undefined;
+    initialWorkspaceHash?: string | undefined;
 }): {
     evaluateRound(input: TurnCheckpointEvaluationInput & {
         estimatedBytesPerSnapshot?: number;
@@ -191,11 +191,11 @@ export declare function createTurnCheckpointElisionTracker({ estimatedSnapshotBy
         preWorkspaceEpoch: number;
         postWorkspaceEpoch: number;
         stateDigestChanged: boolean;
-        stats: any;
+        stats: TurnCheckpointElisionStats;
     };
     recordOverlappedSyncScheduled(): void;
     recordOverlappedSyncCompleted(durationMs?: number, { waitedMs }?: {
-        waitedMs?: number;
+        waitedMs?: number | undefined;
     }): void;
     getStats(): TurnCheckpointElisionStats;
 };
@@ -220,7 +220,7 @@ export interface OverlappedSyncTaskResult {
 export declare function createOverlappedSyncScheduler({ nowFn, }?: {
     nowFn?: () => number;
 }): {
-    schedule: (key: string, taskFn: () => Promise<any>) => Promise<OverlappedSyncTaskResult>;
+    schedule: (key: string | undefined, taskFn: () => Promise<any>) => Promise<OverlappedSyncTaskResult>;
     flush: (key?: string) => Promise<{
         waitedMs: number;
         flushedKeys: number;

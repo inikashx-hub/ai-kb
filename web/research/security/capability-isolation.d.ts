@@ -63,7 +63,7 @@ export interface CapabilityVarRecord {
 }
 export declare function normalizeCapabilityVarRecord(rec?: any): CapabilityVarRecord | null;
 export declare function normalizeCapabilityVarMap(raw?: any): Record<string, CapabilityVarRecord>;
-export declare function findCachedCapabilityVarByDigest(registry?: any, sourceTool?: string, contentDigestSha256?: string): CapabilityVarRecord;
+export declare function findCachedCapabilityVarByDigest(registry?: any, sourceTool?: string, contentDigestSha256?: string): CapabilityVarRecord | null;
 export declare function registerCapabilityVar(registry?: any, record?: any): Record<string, CapabilityVarRecord>;
 export declare function summarizeCapabilityVarsForCheckpoint(registry?: any): Record<string, CapabilityVarRecord>;
 /**
@@ -313,7 +313,7 @@ export declare function validateAndSanitizeExtractedPayload(rawInput: any, sourc
 }): {
     ok: boolean;
     reason: string;
-    typedPayload: any;
+    typedPayload: null;
     suspiciousDirectivesDetected: boolean;
     suspiciousReason: string;
 } | {
@@ -385,7 +385,7 @@ extractorReason, blockedByAudit, auditReason, suspiciousDirectivesDetected, susp
     capabilityVar: CapabilityVarRecord;
     plannerResult: {
         ok: boolean;
-        citeKey?: string;
+        citeKey?: string | undefined;
         varHandle: string;
         integrity: string;
         confidentiality: string;
@@ -438,10 +438,10 @@ export declare function evaluateCapabilityDataFlow({ toolName, args, capabilityV
     reason: string;
     handles: string[];
     unknownHandles: string[];
-    resolvedVarTags: any[];
-    varDigests: any[];
-    provenanceList: any[];
-    sinkClassifications: any[];
+    resolvedVarTags: never[];
+    varDigests: never[];
+    provenanceList: never[];
+    sinkClassifications: never[];
     ifcLabel?: undefined;
     ifcDecision?: undefined;
     requiresEndorsement?: undefined;
@@ -458,7 +458,7 @@ export declare function evaluateCapabilityDataFlow({ toolName, args, capabilityV
     policy: string;
     reason: string;
     handles: string[];
-    unknownHandles: any[];
+    unknownHandles: never[];
     resolvedVarTags: {
         varId: string;
         sourceKind: string;
@@ -494,7 +494,7 @@ export declare function evaluateCapabilityDataFlow({ toolName, args, capabilityV
     policy: string;
     reason: string;
     handles: string[];
-    unknownHandles: any[];
+    unknownHandles: never[];
     resolvedVarTags: {
         varId: string;
         sourceKind: string;
@@ -536,7 +536,7 @@ export declare function resolveCapabilityHandlesInArgs({ toolName, args, capabil
     resolvedArgs: any;
     previewArgs: any;
     resolvedHandles: string[];
-    varDigests: any[];
+    varDigests: never[];
     missingHandles: string[];
     error: string;
     dlpBlocked?: undefined;
@@ -579,7 +579,7 @@ export declare function guardQuarantinedArtifactRead({ artifactId, capabilityVar
 } | {
     blocked: boolean;
     varId: string;
-    record: CapabilityVarRecord;
+    record: CapabilityVarRecord | null;
     result: {
         ok: boolean;
         quarantined: boolean;

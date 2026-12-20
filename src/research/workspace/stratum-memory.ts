@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+import { randomHex } from './crypto-utils.js';
 
 export interface StratumCoChangeEdge {
   a: string;
@@ -343,7 +343,7 @@ export function upsertStratumL1Note(
   }
 
   const created: StratumL1Note = {
-    id: String(noteInput.id || `l1_${crypto.randomBytes(5).toString('hex')}`),
+    id: String(noteInput.id || `l1_${randomHex(5)}`),
     category: String(noteInput.category || 'finding'),
     title: title || content.slice(0, 80),
     content,
@@ -403,7 +403,7 @@ export function recordStratumL1Hits(store: StratumStore, ids: string[] = []): nu
 export function appendStratumL2LedgerEntry(store: StratumStore, entry: Partial<StratumL2Entry> = {}): StratumL2Entry {
   const now = new Date().toISOString();
   const saved: StratumL2Entry = {
-    id: String(entry.id || `l2_${crypto.randomBytes(5).toString('hex')}`),
+    id: String(entry.id || `l2_${randomHex(5)}`),
     sessionId: String(entry.sessionId || ''),
     branch: String(entry.branch || 'main'),
     title: String(entry.title || 'Autonomous Run').slice(0, 160),

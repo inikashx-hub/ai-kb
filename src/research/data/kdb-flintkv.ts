@@ -3,26 +3,7 @@
  * Handles nested calls safely and gracefully falls back when driver doesn't support explicit transactions.
  */
 
-export function createSnapshotIterator<T = any>(items: Iterable<T> = []) {
-  const frozen = Object.freeze(Array.isArray(items) ? items.slice() : Array.from(items || []));
-  return {
-    get length() {
-      return frozen.length;
-    },
-    toArray() {
-      return frozen.slice();
-    },
-    [Symbol.iterator](): Iterator<T> {
-      let i = 0;
-      return {
-        next(): IteratorResult<T> {
-          if (i < frozen.length) return { value: frozen[i++], done: false };
-          return { value: undefined as any, done: true };
-        },
-      };
-    },
-  };
-}
+export { createSnapshotIterator } from './transient-seq.js';
 
 const activeTxDepth = new WeakMap<object, number>();
 

@@ -2670,6 +2670,9 @@ export function createKnowledgeGraphStore({ sql, makeUid = makeThreadUid, getExi
                 endorsementId: endorsementId || `kg_endorse_${id}_${Date.now().toString(36)}`,
                 endorsedBy: endorsedBy || 'workspace_member',
             });
+            if (!endorsedRec) {
+                throw new Error(`Failed to endorse provenance for KG episode "${id}".`);
+            }
             sql.run(`UPDATE kg_episodes
          SET taint_status = 'approved',
              tainted_reason = '',

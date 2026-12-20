@@ -91,7 +91,7 @@ export declare function parseArtifactsFromResponse(rawMarkdown: string, idPrefix
         title: string;
         type: string;
         chars: number;
-    };
+    } | null;
 };
 export declare function mergeProjectMemory(existingMemory: string, newNotes: string | string[], maxChars?: number): string;
 export declare function recordMemoryNotesWithProvenance({ existingMemory, existingEntries, notes, sourceThreadId, sourceTitle, sourceRole, tainted, taintedReason, runId, stepSeq, round, claimedTrustRole, parentEvidenceHash, stepEvidenceHash, endorsedBy, bypassPredictCalibrate, minNoveltyThreshold, nowIso, }?: {
@@ -134,10 +134,10 @@ export declare function resolveQuarantinedMemoryEntry({ existingMemory, existing
     error: string;
     projectMemory: string;
     memoryEntries: any[];
-    resolvedEntry: any;
+    resolvedEntry: null;
 } | {
-    error?: undefined;
     tampered?: undefined;
+    error?: undefined;
     ok: boolean;
     projectMemory: string;
     memoryEntries: any[];
@@ -180,9 +180,9 @@ export declare function buildSandboxedArtifactSrcdoc(rawHtml: string, { title, b
     initialState?: any;
 }): string;
 export declare function validateArtifactBridgeMessage(data: any, expectedNonce?: string): {
-    action?: undefined;
     ok: boolean;
     error: string;
+    action?: undefined;
     payload?: undefined;
 } | {
     error?: undefined;

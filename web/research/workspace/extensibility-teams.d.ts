@@ -7,7 +7,6 @@ export declare const HOOK_BLOCKING_EXIT_CODE = 2;
 export declare const HOOK_EVENT_DESCRIPTIONS: Record<string, string>;
 export declare function normalizeHookEventName(rawEvent?: string): string;
 export declare function parseHooksConfigJson(rawJson?: string, sourcePath?: string): {
-    error?: undefined;
     ok: boolean;
     sourcePath: string;
     hooks: any[];
@@ -16,6 +15,7 @@ export declare function parseHooksConfigJson(rawJson?: string, sourcePath?: stri
         event: string;
         reason: string;
     }[];
+    error?: undefined;
 } | {
     ok: boolean;
     sourcePath: string;
@@ -30,8 +30,8 @@ export declare function parseHooksConfigJson(rawJson?: string, sourcePath?: stri
 export declare function matchHookToolPattern(pattern?: string, toolName?: string): boolean;
 export declare function getHooksForEvent(config?: any, event?: string, toolName?: string): any[];
 export declare function runBuiltinPreToolHook(builtinId?: string, { toolName, args }?: {
-    args?: {};
-    toolName?: string;
+    args?: {} | undefined;
+    toolName?: string | undefined;
 }): {
     ok: boolean;
     blocked: boolean;
@@ -57,6 +57,7 @@ export declare function parseSkillMarkdown(raw?: string, relPath?: string, scope
     name: string;
     description: string;
     tags: string[];
+    server?: string | undefined;
     headings: string[];
     path: string;
     scope: string;
@@ -66,12 +67,12 @@ export declare function parseSkillMarkdown(raw?: string, relPath?: string, scope
     valid: boolean;
 };
 export declare function parsePluginManifestJson(raw?: string, relPath?: string): {
-    description?: undefined;
     ok: boolean;
     path: string;
     name: string;
     error: string;
     version?: undefined;
+    description?: undefined;
     skills?: undefined;
     rejected?: undefined;
     hooksPath?: undefined;
@@ -110,7 +111,7 @@ export declare function evaluatePluginBundle(plugin: any, skills?: any[], hooksV
     passed: number;
     total: number;
     hooksValid: boolean;
-    results: any[];
+    results: never[];
     error: any;
     plugin?: undefined;
 } | {
@@ -157,14 +158,14 @@ export declare function canClaimTeamTask(task: any, allTasks?: any[], _actor?: s
     quarantined: boolean;
     reason: any;
 } | {
-    reason?: undefined;
     quarantined?: undefined;
+    reason?: undefined;
     ok: boolean;
 };
 export declare function createTeamMessageRecord({ from, to, body, taskId, replyToId, provenanceId, }?: Record<string, any>): {
-    message?: undefined;
     ok: boolean;
     error: string;
+    message?: undefined;
 } | {
     error?: undefined;
     ok: boolean;
@@ -208,8 +209,8 @@ export declare function quarantineProvenanceSubgraph(board: {
 }): {
     ok: boolean;
     reason: string;
-    affectedTasks: any[];
-    affectedMessages: any[];
+    affectedTasks: never[];
+    affectedMessages: never[];
     originId?: undefined;
     flaggedBy?: undefined;
 } | {
@@ -236,5 +237,66 @@ export declare function summarizeTeamState({ tasks, messages, permissions, viewe
     totalMessages: number;
     unreadMessages: number;
     pendingPermissions: number;
+};
+export interface ParsedGitPluginSpec {
+    ok: true;
+    owner: string;
+    repo: string;
+    ref: string;
+    cloneUrl: string;
+    pluginDirName: string;
+    spec: string;
+}
+export interface InvalidGitPluginSpec {
+    ok: false;
+    error: string;
+}
+/**
+ * Strictly validates a GitHub plugin shorthand (`owner/repo` or `owner/repo@ref`).
+ * Rejects option flags (`-...`), traversal segments (`..`), shell metacharacters,
+ * non-GitHub URLs, and private/loopback hosts.
+ */
+export declare function parseGitPluginSpec(rawSpec?: string, rawRefOverride?: string): ParsedGitPluginSpec | InvalidGitPluginSpec;
+export interface ParsedServerSkillCommand {
+    ok: true;
+    server: string;
+    skillName: string;
+    args: string;
+    command: string;
+}
+export interface InvalidServerSkillCommand {
+    ok: false;
+    error: string;
+}
+/**
+ * Parses a bundled MCP/plugin command in the form `server:skill [args]` or `/server:skill [args]`.
+ */
+export declare function parseServerSkillCommand(rawCmd?: string): ParsedServerSkillCommand | InvalidServerSkillCommand;
+/**
+ * Deterministically resolves a parsed `server:skill` command to a discovered SKILL.md
+ * belonging to the matching plugin or MCP server namespace.
+ */
+export declare function resolveServerSkillMatch(parsedCmd: ParsedServerSkillCommand | string, skills?: any[], plugins?: any[], mcpServers?: any[]): {
+    ok: boolean;
+    status: number;
+    error: string;
+    server?: undefined;
+    skillName?: undefined;
+    command?: undefined;
+    args?: undefined;
+    skill?: undefined;
+    plugin?: undefined;
+    mcpServer?: undefined;
+} | {
+    status?: undefined;
+    error?: undefined;
+    ok: boolean;
+    server: string;
+    skillName: string;
+    command: string;
+    args: string;
+    skill: any;
+    plugin: any;
+    mcpServer: any;
 };
 //# sourceMappingURL=extensibility-teams.d.ts.map

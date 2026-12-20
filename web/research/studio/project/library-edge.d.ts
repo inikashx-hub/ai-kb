@@ -24,7 +24,7 @@ export declare function normalizeCustomLibraryNote(rawNote: any, fallbackIso?: s
     content: string;
     createdAt: string;
     updatedAt: string;
-};
+} | null;
 export declare function buildWorkspaceBackupSnapshot({ threads, activeThreadId, instructions, projectMemory, pinnedIds, customArtifacts, artifactStates, btwEphemeral, roleRouting, edgeRelayUrl, customLibraryNotes, memoryEntries, outboxItems, followups, companionNode, exportedAt, }?: any): {
     schema: string;
     version: number;
@@ -42,7 +42,7 @@ export declare function buildWorkspaceBackupSnapshot({ threads, activeThreadId, 
         id: string;
         title: string;
         type: string;
-        artifactKey?: string;
+        artifactKey?: string | undefined;
         version: number;
         sourceLabel: string;
         createdAt: string;
@@ -50,15 +50,15 @@ export declare function buildWorkspaceBackupSnapshot({ threads, activeThreadId, 
     }[];
     artifactStates?: {
         [k: string]: unknown;
-    };
-    customLibraryNotes: {
+    } | undefined;
+    customLibraryNotes: ({
         id: string;
         title: string;
         subject: string;
         content: string;
         createdAt: string;
         updatedAt: string;
-    }[];
+    } | null)[];
     outboxItems: any[];
     followups: any[];
     companionNode: any;
@@ -75,7 +75,7 @@ export declare function parseWorkspaceBackupSnapshot(rawInput: any): {
         version: number;
         exportedAt: string;
         btwEphemeral: boolean;
-        roleRouting: Record<string, any>;
+        roleRouting: Record<string, any> | null;
         edgeRelayUrl: string;
         instructions: any;
         projectMemory: any;
@@ -83,7 +83,7 @@ export declare function parseWorkspaceBackupSnapshot(rawInput: any): {
         outboxItems: any;
         followups: any;
         companionNode: any;
-        pinnedIds: unknown[];
+        pinnedIds: unknown[] | null;
         activeThreadId: any;
         threads: any[];
         customArtifacts: any;
@@ -173,7 +173,7 @@ export declare function resolveEdgeApiEndpoints(rawRelayUrl?: string, locationOr
     indexMvccUrl: string;
     indexMvccConsolidateUrl: string;
     indexMvccDeltaUrl: string;
-};
+} | null;
 export declare function mergeCloudAndLocalWorkspaceState(localState?: any, cloudState?: any): {
     threads: any[];
     activeThreadId: any;
@@ -185,7 +185,7 @@ export declare function mergeCloudAndLocalWorkspaceState(localState?: any, cloud
     followups: any[];
     companionNode: any;
     instructions: string;
-    roleRouting: Record<string, any>;
+    roleRouting: Record<string, any> | null;
     btwEphemeral: any;
 };
 export declare function parseReminderPresetMs(presetKey?: string, nowMs?: number): {
@@ -196,10 +196,10 @@ export declare function parseReminderPresetMs(presetKey?: string, nowMs?: number
 export declare function sortNotificationsNewestFirst(list?: any[]): any[];
 export declare function formatNotificationTimeLabel(isoStr?: string, nowMs?: number): string;
 export declare function validateEdgeRelayTargetUrl(rawUrl?: string): {
-    url?: undefined;
-    origin?: undefined;
     ok: boolean;
     error: string;
+    url?: undefined;
+    origin?: undefined;
     pathname?: undefined;
 } | {
     error?: undefined;

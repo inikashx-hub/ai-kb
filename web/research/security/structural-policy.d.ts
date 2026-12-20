@@ -316,7 +316,7 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
             matchedDeclassificationId: any;
             referencedArtifactIds: string[];
             canonicalFlowDigestSeed: string;
-        };
+        } | undefined;
     };
     taintedFileExecution?: undefined;
     astViolations?: undefined;
@@ -446,7 +446,7 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
             matchedDeclassificationId: any;
             referencedArtifactIds: string[];
             canonicalFlowDigestSeed: string;
-        };
+        } | undefined;
     };
     taintedFileExecution?: undefined;
     astViolations?: undefined;
@@ -514,7 +514,7 @@ export declare function evaluateStructuralApprovalPolicy({ toolName, args, meta,
     referencedArtifactIds: string[];
     requiresEndorsement: boolean;
     requiresPasskey: boolean;
-    progentVerdict: import("./progent-policy.js").ProgentEvalResult;
+    progentVerdict: import("./progent-policy.js").ProgentEvalResult | null;
     progentPolicyDigest: string;
     progentViolation: string;
     progentReauth: boolean;
@@ -593,7 +593,7 @@ export declare function evaluateStructuralApprovalPolicy({ toolName, args, meta,
             expectedProvenanceHash: string;
             hasStoredProvenanceHash: boolean;
         };
-    };
+    } | null;
     argDigestSha256: string;
     workspaceTaintDigest: string;
     approvalBindingDigestSha256: string;

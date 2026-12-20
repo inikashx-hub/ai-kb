@@ -85,12 +85,12 @@ export declare function normalizeMilestone(raw?: any, index?: number): {
     id: string;
     label: string;
     targetDateIso: string;
-};
+} | null;
 export declare function computeMilestoneDays(targetDateIso?: string, nowMs?: number): number;
 export declare function normalizeAutonomousCodingProfile(raw?: any): AutonomousCodingProfile;
 export declare function resolveAutonomousCodingProfile(pack?: any, overrides?: Partial<AutonomousCodingProfile> | null): AutonomousCodingProfile | null;
 export declare function normalizeDomainPack(raw?: any, { preserveBuiltInFlag }?: {
-    preserveBuiltInFlag?: boolean;
+    preserveBuiltInFlag?: boolean | undefined;
 }): DomainPack;
 export declare const BUILTIN_DOMAIN_PACKS: DomainPack[];
 export declare function isBuiltInDomainPackId(packId?: string): boolean;
@@ -98,10 +98,10 @@ export declare function getBuiltInDomainPack(packId?: string): DomainPack;
 export declare function validateDomainPackCandidate(raw?: any, { requireUniqueId, existingPacks }?: any): {
     ok: boolean;
     errors: string[];
-    pack: any;
+    pack: null;
 } | {
     ok: boolean;
-    errors: any[];
+    errors: never[];
     pack: DomainPack;
 };
 export declare function mergeDomainPacksRegistry(customOrOverridePacks?: any[], activePackId?: string): {
@@ -114,30 +114,35 @@ export declare function serializeDomainPackToJson(pack: any): string;
 export declare function parseDomainPackFromJson(jsonText?: string): {
     ok: boolean;
     format: string;
-    errors: any[] | string[];
-    pack: any;
+    errors: string[] | never[];
+    pack: null;
 } | {
     ok: boolean;
     format: string;
-    errors: any[];
-    pack: any;
+    errors: never[];
+    pack: DomainPack | null;
 };
 export declare function serializeDomainPackToMarkdown(pack: any): string;
 export declare function parseDomainPackFromMarkdown(mdText?: string): {
     ok: boolean;
     format: string;
-    errors: any[] | string[];
-    pack: any;
+    errors: string[];
+    pack: null;
 } | {
     ok: boolean;
     format: string;
-    errors: any[];
-    pack: any;
+    errors: never[];
+    pack: DomainPack | null;
 };
 export declare function parseDomainPackImport(rawText?: string): {
     ok: boolean;
     format: string;
-    errors: any[] | string[];
-    pack: any;
+    errors: string[] | never[];
+    pack: null;
+} | {
+    ok: boolean;
+    format: string;
+    errors: never[];
+    pack: DomainPack | null;
 };
 //# sourceMappingURL=domain-packs.d.ts.map

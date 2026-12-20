@@ -68,7 +68,7 @@ export declare function normalizeMcpTaskRecord(raw?: any): {
     requestedFields?: any;
     elicitation?: any;
     samplingRequest?: any;
-    pollCount?: number;
+    pollCount?: number | undefined;
     _scs?: any;
     createdAt: string;
     updatedAt: string;
@@ -91,6 +91,9 @@ export declare function executeWithAsyncTaskPolling({ connectorId, connectorName
     scsThresholdBytes?: number;
 }): Promise<{
     result: any;
+    task: null;
+} | {
+    result: any;
     task: {
         taskId: string;
         connectorId: string;
@@ -103,7 +106,7 @@ export declare function executeWithAsyncTaskPolling({ connectorId, connectorName
         requestedFields?: any;
         elicitation?: any;
         samplingRequest?: any;
-        pollCount?: number;
+        pollCount?: number | undefined;
         _scs?: any;
         createdAt: string;
         updatedAt: string;
@@ -120,7 +123,7 @@ export declare function executeWithAsyncTaskPolling({ connectorId, connectorName
         requestedFields?: any;
         elicitation?: any;
         samplingRequest?: any;
-        pollCount?: number;
+        pollCount?: number | undefined;
         _scs?: any;
         createdAt: string;
         updatedAt: string;
@@ -141,7 +144,7 @@ export declare function executeWithAsyncTaskPolling({ connectorId, connectorName
         requestedFields?: any;
         elicitation?: any;
         samplingRequest?: any;
-        pollCount?: number;
+        pollCount?: number | undefined;
         _scs?: any;
         createdAt: string;
         updatedAt: string;

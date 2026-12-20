@@ -1228,7 +1228,7 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                     const multiExact = rh.docVecs?.length
                         ? scoreChamferMultiVec(queryVecs, rh.docVecs, resolvedClauseWeights ? { clauseWeights: resolvedClauseWeights } : {})
                         : null;
-                    const fullClauseSims = multiExact?.clauseSims?.length === queryVecs.length
+                    const fullClauseSims = multiExact && multiExact.clauseSims?.length === queryVecs.length
                         ? multiExact.clauseSims.map((v, qi) => (qi === worstQi ? Math.max(v, resSim) : v))
                         : queryVecs.map((_, qi) => (qi === worstQi ? resSim : 0));
                     const mergedHits = Array.from(new Set([...(rh.hits || []), ...(rh.resHits || []), "Residual Clause Hop"]));

@@ -546,8 +546,8 @@ export function renderWorkspaceAccountsPanel(): void {
 
 export async function refreshWorkspaceMorningBrief(opts: { syncDigest?: boolean; focusSlot?: string } = {}): Promise<any> {
   appState.workspaceMorningBriefState = {
-    payload: appState.workspaceMorningBriefState?.payload || null,
     ...(appState.workspaceMorningBriefState || {}),
+    payload: appState.workspaceMorningBriefState?.payload || null,
     loading: true,
     error: "",
   };

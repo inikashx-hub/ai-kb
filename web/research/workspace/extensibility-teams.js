@@ -127,7 +127,7 @@ export function parseHooksConfigJson(rawJson = '', sourcePath = '.hooks.json') {
                 continue;
             }
             const args = Array.isArray(item.args) ? item.args.map(String) : [];
-            if (args.some(a => UNSAFE_HOOK_ARG_RE.test(a))) {
+            if (args.some((a) => UNSAFE_HOOK_ARG_RE.test(a))) {
                 rejected.push({ id, event: ev, reason: `Hook "${id}" contains disallowed shell metacharacters in args.` });
                 continue;
             }
@@ -283,6 +283,7 @@ export function parseSkillMarkdown(raw = '', relPath = 'SKILL.md', scope = 'repo
     let name = relPath.split('/').slice(-2, -1)[0] || 'skill';
     let description = '';
     let tags = [];
+    let server = '';
     let body = text;
     const fm = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
     if (fm) {
@@ -298,6 +299,8 @@ export function parseSkillMarkdown(raw = '', relPath = 'SKILL.md', scope = 'repo
                 name = v;
             if (k === 'description' && v)
                 description = v;
+            if ((k === 'server' || k === 'namespace') && v)
+                server = v;
             if (k === 'tags' && v)
                 tags = v.split(/[,\s]+/).map(t => t.trim().toLowerCase()).filter(Boolean);
         }
@@ -310,6 +313,7 @@ export function parseSkillMarkdown(raw = '', relPath = 'SKILL.md', scope = 'repo
         name,
         description,
         tags,
+        ...(server ? { server } : {}),
         headings,
         path: relPath,
         scope,
@@ -611,6 +615,190 @@ export function summarizeTeamState({ tasks = [], messages = [], permissions = []
         totalMessages: msgList.length,
         unreadMessages,
         pendingPermissions: permList.filter(p => p.status === 'pending').length,
+    };
+}
+// ============================================================================
+// Direct Git Plugin Install (`owner/repo[@ref]`) & `server:skill` Routing
+// ============================================================================
+const GIT_OWNER_REPO_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const GIT_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
+const SERVER_SKILL_ID_RE = /^[a-z0-9][a-z0-9_.-]{0,63}$/i;
+/**
+ * Strictly validates a GitHub plugin shorthand (`owner/repo` or `owner/repo@ref`).
+ * Rejects option flags (`-...`), traversal segments (`..`), shell metacharacters,
+ * non-GitHub URLs, and private/loopback hosts.
+ */
+export function parseGitPluginSpec(rawSpec = '', rawRefOverride = '') {
+    const trimmed = String(rawSpec || '').trim();
+    if (!trimmed) {
+        return { ok: false, error: 'Plugin spec is required (expected owner/repo or owner/repo@ref).' };
+    }
+    if (trimmed.startsWith('-')) {
+        return { ok: false, error: 'Plugin spec must not start with a flag prefix.' };
+    }
+    if (/[\s\x00-\x1f;&|`$<>\\]/.test(trimmed)) {
+        return { ok: false, error: 'Plugin spec contains disallowed characters.' };
+    }
+    if (/^(?:[a-z]+:\/\/|git@)/i.test(trimmed)) {
+        return { ok: false, error: 'Only direct GitHub owner/repo[@ref] specs are allowed (no arbitrary URLs).' };
+    }
+    let repoPart = trimmed;
+    let ref = String(rawRefOverride || '').trim();
+    const atIdx = trimmed.indexOf('@');
+    if (atIdx !== -1) {
+        if (trimmed.indexOf('@', atIdx + 1) !== -1) {
+            return { ok: false, error: 'Plugin spec may contain at most one @ref suffix.' };
+        }
+        repoPart = trimmed.slice(0, atIdx).trim();
+        const inlineRef = trimmed.slice(atIdx + 1).trim();
+        if (!inlineRef) {
+            return { ok: false, error: 'Missing git ref after @ in plugin spec.' };
+        }
+        ref = inlineRef;
+    }
+    const slashParts = repoPart.split('/');
+    if (slashParts.length !== 2) {
+        return { ok: false, error: 'Plugin spec must be in owner/repo or owner/repo@ref format.' };
+    }
+    const owner = slashParts[0].trim();
+    const repo = slashParts[1].trim().replace(/\.git$/i, '');
+    if (!owner || !repo || owner.includes('..') || repo.includes('..')) {
+        return { ok: false, error: 'Invalid owner or repository name in plugin spec.' };
+    }
+    if (!GIT_OWNER_REPO_SEGMENT_RE.test(owner) || !GIT_OWNER_REPO_SEGMENT_RE.test(repo)) {
+        return { ok: false, error: 'Owner and repo names may only contain letters, numbers, dots, underscores, and hyphens.' };
+    }
+    if (ref) {
+        if (ref.startsWith('-') || ref.startsWith('/') || ref.endsWith('/') || ref.includes('..') || ref.includes('//') || /[\s\x00-\x1f;&|`$<>\\]/.test(ref) || !GIT_REF_RE.test(ref)) {
+            return { ok: false, error: 'Invalid git ref in plugin spec.' };
+        }
+    }
+    const cloneUrl = `https://github.com/${owner}/${repo}.git`;
+    const pluginDirName = `${owner}__${repo}`.toLowerCase();
+    const spec = ref ? `${owner}/${repo}@${ref}` : `${owner}/${repo}`;
+    return { ok: true, owner, repo, ref, cloneUrl, pluginDirName, spec };
+}
+/**
+ * Parses a bundled MCP/plugin command in the form `server:skill [args]` or `/server:skill [args]`.
+ */
+export function parseServerSkillCommand(rawCmd = '') {
+    let trimmed = String(rawCmd || '').trim();
+    if (!trimmed) {
+        return { ok: false, error: 'Command is required (expected server:skill [args]).' };
+    }
+    if (trimmed.startsWith('/'))
+        trimmed = trimmed.slice(1).trim();
+    const firstSpace = trimmed.search(/\s/);
+    const token = firstSpace === -1 ? trimmed : trimmed.slice(0, firstSpace);
+    const args = firstSpace === -1 ? '' : trimmed.slice(firstSpace + 1).trim();
+    const colonIdx = token.indexOf(':');
+    if (colonIdx <= 0 || colonIdx === token.length - 1 || token.indexOf(':', colonIdx + 1) !== -1) {
+        return { ok: false, error: `Invalid server:skill command "${token}". Expected server:skill format.` };
+    }
+    const server = token.slice(0, colonIdx).trim().toLowerCase();
+    const skillName = token.slice(colonIdx + 1).trim().toLowerCase();
+    if (!SERVER_SKILL_ID_RE.test(server) || !SERVER_SKILL_ID_RE.test(skillName)) {
+        return { ok: false, error: `Invalid identifier in command "${token}".` };
+    }
+    return {
+        ok: true,
+        server,
+        skillName,
+        args,
+        command: `${server}:${skillName}`,
+    };
+}
+function normalizeNsToken(value = '') {
+    return String(value || '').trim().toLowerCase().replace(/\.git$/i, '');
+}
+/**
+ * Deterministically resolves a parsed `server:skill` command to a discovered SKILL.md
+ * belonging to the matching plugin or MCP server namespace.
+ */
+export function resolveServerSkillMatch(parsedCmd, skills = [], plugins = [], mcpServers = []) {
+    const parsed = typeof parsedCmd === 'string' ? parseServerSkillCommand(parsedCmd) : parsedCmd;
+    if (!parsed || parsed.ok === false) {
+        return { ok: false, status: 400, error: parsed?.error || 'Invalid server:skill command.' };
+    }
+    const targetServer = normalizeNsToken(parsed.server);
+    const targetSkill = normalizeNsToken(parsed.skillName);
+    const skillList = Array.isArray(skills) ? skills : [];
+    const pluginList = Array.isArray(plugins) ? plugins : [];
+    const mcpList = Array.isArray(mcpServers) ? mcpServers : [];
+    const pluginMatchesServer = (plugin) => {
+        const pName = normalizeNsToken(plugin?.name);
+        const pPath = String(plugin?.sourcePath || plugin?.path || '').replace(/\\/g, '/').toLowerCase();
+        const pDir = pPath ? pPath.split('/').slice(0, -1).pop() || '' : '';
+        const shortRepo = pDir.includes('__') ? pDir.split('__').slice(1).join('__') : pDir;
+        return pName === targetServer || pDir === targetServer || shortRepo === targetServer;
+    };
+    const matchedPlugin = pluginList.find(pluginMatchesServer) || null;
+    const matchedPluginDir = matchedPlugin
+        ? String(matchedPlugin.sourcePath || matchedPlugin.path || '').replace(/\\/g, '/').split('/').slice(0, -1).join('/').toLowerCase()
+        : '';
+    const matchedMcpServer = mcpList.find(s => {
+        const id = normalizeNsToken(s?.id || s?.name || s?.serverName || s?.slug);
+        return id && id === targetServer;
+    }) || null;
+    const skillBelongsToServer = (sk) => {
+        const skServer = normalizeNsToken(sk?.server || sk?.namespace || '');
+        if (skServer && skServer === targetServer)
+            return true;
+        const skPath = String(sk?.path || '').replace(/\\/g, '/').toLowerCase();
+        if (matchedPluginDir && skPath.startsWith(`${matchedPluginDir}/`))
+            return true;
+        const parts = skPath.split('/');
+        // Match .claude/plugins/<owner__repo>/... or plugins/<server>/...
+        for (let i = 0; i < parts.length - 1; i++) {
+            if (parts[i] === 'plugins' || parts[i] === '.plugins') {
+                const dir = normalizeNsToken(parts[i + 1]);
+                const shortRepo = dir.includes('__') ? dir.split('__').slice(1).join('__') : dir;
+                if (dir === targetServer || shortRepo === targetServer)
+                    return true;
+            }
+        }
+        if (matchedPlugin && Array.isArray(matchedPlugin.skills)) {
+            const normalizedSkills = matchedPlugin.skills.map((s) => String(s || '').replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase());
+            if (normalizedSkills.some((s) => skPath === s || skPath.endsWith(`/${s}`)))
+                return true;
+        }
+        return false;
+    };
+    const skillNameMatches = (sk) => {
+        const skName = normalizeNsToken(sk?.name);
+        if (skName === targetSkill)
+            return true;
+        const skPath = String(sk?.path || '').replace(/\\/g, '/').toLowerCase();
+        const parentDir = skPath.split('/').slice(-2, -1)[0] || '';
+        return parentDir === targetSkill;
+    };
+    const serverScopedSkills = skillList.filter(skillBelongsToServer);
+    const exactMatch = serverScopedSkills.find(skillNameMatches) || null;
+    if (exactMatch) {
+        return {
+            ok: true,
+            server: parsed.server,
+            skillName: parsed.skillName,
+            command: parsed.command,
+            args: parsed.args,
+            skill: exactMatch,
+            plugin: matchedPlugin,
+            mcpServer: matchedMcpServer,
+        };
+    }
+    // Helpful error message listing available skills under that server namespace if any exist
+    if (serverScopedSkills.length > 0) {
+        const available = serverScopedSkills.map(s => `${parsed.server}:${s?.name || 'skill'}`).slice(0, 8);
+        return {
+            ok: false,
+            status: 404,
+            error: `Skill "${parsed.skillName}" not found in "${parsed.server}". Available: ${available.join(', ')}`,
+        };
+    }
+    return {
+        ok: false,
+        status: 404,
+        error: `No bundled skill found matching "${parsed.command}".`,
     };
 }
 //# sourceMappingURL=extensibility-teams.js.map

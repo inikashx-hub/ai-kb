@@ -212,10 +212,10 @@ export declare function createSharedContextStore({ workspaceId, maxEntries, maxR
         maxChars?: number;
         allowQuarantined?: boolean;
     }) => {
-        quarantined?: undefined;
         ok: boolean;
         error: string;
         blocked?: undefined;
+        quarantined?: undefined;
         varHandle?: undefined;
         uri?: undefined;
     } | {
@@ -226,17 +226,17 @@ export declare function createSharedContextStore({ workspaceId, maxEntries, maxR
         varHandle: string;
         error: string;
     } | {
-        quarantined?: undefined;
         blocked?: undefined;
+        quarantined?: undefined;
         varHandle?: undefined;
         ok: boolean;
         uri: string;
-        error: string;
+        error: string | undefined;
     } | {
-        error?: undefined;
-        quarantined?: undefined;
         blocked?: undefined;
+        quarantined?: undefined;
         varHandle?: undefined;
+        error?: undefined;
         ok: boolean;
         uri: string;
         versionedUri: string;
@@ -250,7 +250,7 @@ export declare function createSharedContextStore({ workspaceId, maxEntries, maxR
         truncated: boolean;
         content: string;
         value?: any;
-        delta?: ScsDeltaSummary;
+        delta?: ScsDeltaSummary | undefined;
     };
     offloadPollUpdate: ({ taskId, connectorId, connectorName, toolName, status, pollNumber, statusMessage, payload, thresholdBytes, }: {
         taskId: string;

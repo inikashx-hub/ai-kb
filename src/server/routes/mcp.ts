@@ -1114,6 +1114,7 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
       clearInterval(heartbeat);
       unsub();
     });
+    return undefined;
   });
 
   app.post('/api/mcp/reverse/subscriptions', async (req: Request, res: Response) => {
@@ -2200,7 +2201,7 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
         });
       }
       const toolName = String(params.name || '').trim();
-      const toolMeta = REALTIME_WEB_SEARCH_TOOLS.find(t => t.name === toolName);
+      const toolMeta = REALTIME_WEB_SEARCH_TOOLS.find((t: { name?: string }) => t.name === toolName);
       if (!toolMeta) {
         return res.status(404).json({
           jsonrpc: '2.0',
@@ -2451,7 +2452,7 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
         clearInterval(heartbeat);
         unsub();
       });
-      return;
+      return undefined;
     }
 
     const connectors = wsMcp.listPublic();

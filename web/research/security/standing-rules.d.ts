@@ -59,7 +59,7 @@ export declare const STANDING_RULE_PRESETS: ({
     };
 })[];
 export declare function getPackStandingRulePresets(pack?: any): any[];
-export declare function getHardBlockCategoryInfo(categoryId?: string): HardBlockCategoryInfo;
+export declare function getHardBlockCategoryInfo(categoryId?: string): HardBlockCategoryInfo | null;
 export interface HardBlockClassification {
     hardBlocked: boolean;
     category: HardBlockCategoryId | '';
@@ -121,8 +121,8 @@ export declare function validateStandingRuleCandidate(input?: any, meta?: any): 
     error: string;
     rule?: undefined;
 } | {
-    error?: undefined;
     category?: undefined;
+    error?: undefined;
     ok: boolean;
     hardBlocked: boolean;
     rule: StandingRule;
@@ -134,11 +134,11 @@ export declare function buildRuleDraftFromPendingAction(pendingAction?: any, { t
     ttlMode?: string;
     nowMs?: number;
 }): {
-    category?: undefined;
     eligible: boolean;
     hardBlocked: boolean;
     reason: string;
     categoryLabel?: undefined;
+    category?: undefined;
     ruleDraft?: undefined;
     scopeSummary?: undefined;
 } | {
@@ -154,12 +154,12 @@ export declare function buildRuleDraftFromPendingAction(pendingAction?: any, { t
     eligible: boolean;
     hardBlocked: boolean;
     category: string;
-    reason: string;
+    reason: string | undefined;
     ruleDraft?: undefined;
     scopeSummary?: undefined;
 } | {
-    category?: undefined;
     categoryLabel?: undefined;
+    category?: undefined;
     reason?: undefined;
     eligible: boolean;
     hardBlocked: boolean;
@@ -200,8 +200,8 @@ export declare function evaluateStandingRules({ toolName, args, connectorId, wor
     suspendedRule: {
         id: any;
         label: any;
-    };
-    matchedRule: any;
+    } | null;
+    matchedRule: null;
     promotionEligible: boolean;
     policy: string;
     reason: string;
@@ -212,7 +212,7 @@ export declare function evaluateStandingRules({ toolName, args, connectorId, wor
     hardBlockCategory: string;
     hardBlockCategoryLabel: string;
     taintedSuspended: boolean;
-    suspendedRule: any;
+    suspendedRule: null;
     matchedRule: any;
     promotionEligible: boolean;
     policy: string;

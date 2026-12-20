@@ -16,7 +16,7 @@ export function registerDomainPackRoutes(app: Express, ctx: ServerRuntimeContext
     if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
     const { state } = await getSyncedKernel(tenant.workspaceId);
     const kernelSummary = ctx.kernelRuntime?.getWorkspaceKernelSummary?.(tenant.workspaceId, state) || null;
-    res.json({ ok: true, workspaceId: tenant.workspaceId, ...state, ...(kernelSummary ? { kernel: kernelSummary } : {}) });
+    return res.json({ ok: true, workspaceId: tenant.workspaceId, ...state, ...(kernelSummary ? { kernel: kernelSummary } : {}) });
   });
 
   app.post('/api/domain-packs/active', async (req: Request, res: Response) => {

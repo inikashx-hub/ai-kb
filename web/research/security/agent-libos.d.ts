@@ -143,7 +143,7 @@ export declare function normalizeArtifactProvenanceRecord(raw?: any): {
     provenanceHash: string;
     expectedProvenanceHash: string;
     hasStoredProvenanceHash: boolean;
-};
+} | null;
 export declare function verifyArtifactProvenanceSync(rawRecord?: any, { actualContent, actualDigestSha256, expectedStepEvidenceHash, claimedTrustRole, }?: {
     actualContent?: unknown;
     actualDigestSha256?: string;
@@ -356,7 +356,6 @@ export declare function bindMemoryProvenanceSync({ memoryKind, memoryKey, summar
     rejectedClaimedTrustRole: string;
 };
 export declare function evaluateLibOsOperationAdmission({ toolName, args, currentRunId, authorRole, claimedTrustRole, workspaceProvenance, targetArtifactProvenance, targetContentsByPath, evidenceChainEntries, confirmed, ifcState, effectClasses, meta, }?: Record<string, any>): {
-    provenance?: undefined;
     decision: string;
     allowed: boolean;
     requireHitl: boolean;
@@ -378,8 +377,8 @@ export declare function evaluateLibOsOperationAdmission({ toolName, args, curren
             reason: string;
         }>;
     };
-} | {
     provenance?: undefined;
+} | {
     chainCheck?: undefined;
     decision: string;
     allowed: boolean;
@@ -390,6 +389,7 @@ export declare function evaluateLibOsOperationAdmission({ toolName, args, curren
     privilegeEscalationDetected: boolean;
     policy: string;
     reason: string;
+    provenance?: undefined;
 } | {
     chainCheck?: undefined;
     decision: string;
@@ -431,8 +431,8 @@ export declare function evaluateLibOsOperationAdmission({ toolName, args, curren
         hasStoredProvenanceHash: boolean;
     };
 } | {
-    provenance?: undefined;
     chainCheck?: undefined;
+    provenance?: undefined;
     decision: string;
     allowed: boolean;
     requireHitl: boolean;
@@ -469,6 +469,6 @@ export declare function evaluateLibOsOperationAdmission({ toolName, args, curren
         matchedDeclassificationId: any;
         referencedArtifactIds: string[];
         canonicalFlowDigestSeed: string;
-    };
+    } | undefined;
 };
 //# sourceMappingURL=agent-libos.d.ts.map

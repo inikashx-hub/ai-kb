@@ -1071,7 +1071,7 @@ export function filterToolDeclarationsByScope({
   const nextCoding = effectiveCoding.filter(d =>
     isToolAllowedByConnectors(d?.name, scope, mcpBundle)
   );
-  const nextMcpDecls = (Array.isArray(mcpBundle?.declarations) ? mcpBundle.declarations : []).filter(d =>
+  const nextMcpDecls = (Array.isArray(mcpBundle?.declarations) ? mcpBundle.declarations : []).filter((d: { name?: string }) =>
     isToolAllowedByConnectors(d?.name, scope, mcpBundle)
   );
   const nextLookup = new Map();

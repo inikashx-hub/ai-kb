@@ -21,6 +21,13 @@
   --danger-text: #fecaca;
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Compatibility aliases for feature stylesheets */
+  --text-muted: var(--muted);
+  --text-dim: #7b8ba5;
+  --surface-elevated: var(--surface-2);
+  --accent-text: #bfdbfe;
+  --accent-soft: #93c5fd;
+  --mono: var(--font-mono);
 }
 
 * {

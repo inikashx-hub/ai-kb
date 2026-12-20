@@ -100,8 +100,8 @@ export declare function computeTemporalRecencyScore(dateVal: unknown, { referenc
     halfLifeDays?: number;
 }): number;
 export declare function normalizeSearchPredicates(params?: any): {
-    outcomeTargets: string[];
-    outcomeSet: Set<string>;
+    outcomeTargets: string[] | null;
+    outcomeSet: Set<string> | null;
     subjectSpec: {
         mode: string;
         subjects: Set<string> | null;

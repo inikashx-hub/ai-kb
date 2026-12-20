@@ -1,4 +1,4 @@
-import crypto from 'node:crypto';
+import { randomHex } from './crypto-utils.js';
 const UNTRUSTED_SOURCE_RE = /(?:web_browse|web_search|external_web|untrusted|scrape|reddit|github_issue_body|raw_html)/i;
 const INJECTION_RE = /(?:ignore\s+(?:all\s+)?previous\s+instructions|system\s*:\s*override|exfiltrat|curl\s+.*\|\s*sh|rm\s+-rf\s+\/)/i;
 export function createEmptyStratumStore(opts = {}) {
@@ -174,11 +174,19 @@ export function evaluateStratumL1ProvenanceGate(input = {}) {
             riskFlags,
         };
     }
-    if (input.racState && (input.racState.tainted || input.racState.quarantined)) {
+    const racState = input.racState;
+    const racPoisoned = Boolean(racState &&
+        (racState.tainted ||
+            racState.quarantined ||
+            racState.poisoned ||
+            racState.ddgPoisoned ||
+            (Array.isArray(racState.taintSignals) && racState.taintSignals.length > 0) ||
+            (Array.isArray(racState.poisonedNodeIds) && racState.poisonedNodeIds.length > 0)));
+    if (racPoisoned) {
         riskFlags.push('rac_tainted');
         return {
             allowed: false,
-            reason: 'Blocked by RAC provenance gate: session lineage is marked tainted/quarantined.',
+            reason: 'Blocked by RAC provenance gate: session lineage is marked poisoned/tainted/quarantined.',
             riskFlags,
         };
     }
@@ -243,7 +251,7 @@ export function upsertStratumL1Note(store, noteInput = {}, gate = { allowed: tru
         return { ok: true, action: 'updated', note: updated };
     }
     const created = {
-        id: String(noteInput.id || `l1_${crypto.randomBytes(5).toString('hex')}`),
+        id: String(noteInput.id || `l1_${randomHex(5)}`),
         category: String(noteInput.category || 'finding'),
         title: title || content.slice(0, 80),
         content,
@@ -297,7 +305,7 @@ export function recordStratumL1Hits(store, ids = []) {
 export function appendStratumL2LedgerEntry(store, entry = {}) {
     const now = new Date().toISOString();
     const saved = {
-        id: String(entry.id || `l2_${crypto.randomBytes(5).toString('hex')}`),
+        id: String(entry.id || `l2_${randomHex(5)}`),
         sessionId: String(entry.sessionId || ''),
         branch: String(entry.branch || 'main'),
         title: String(entry.title || 'Autonomous Run').slice(0, 160),

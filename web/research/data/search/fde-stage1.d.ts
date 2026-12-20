@@ -12,13 +12,21 @@ export declare function expandStage1GraphHops({ targetTopics, targetGeneral, all
  * against catalog.entity_bridge to rescue shards missed by coarse FDE/title cutoffs.
  */
 export declare function lookupEntityBridge({ entityBridge, qTokObj, rawQ, allTopics, eligibleGen, existingTopicKeys, existingGeneralIds, activeExam, activeSearchSubj, activeSearchTopicKey, includeMisc, predicates, outcomeFilter, subjectFilter, dateFrom, dateTo, recencyDays, referenceDate, maxBridgeTopics, maxBridgeGeneral, }?: Record<string, any>): {
+    bridgeTopics: never[];
+    bridgeGeneral: never[];
+    bridgeExpandedTopicKeys: never[];
+    bridgeExpandedGeneralIds: never[];
+    bridgeReasons: {};
+    bridgeTokensByTarget: {};
+    matchedBridgeKeys: never[];
+} | {
     bridgeTopics: any[];
     bridgeGeneral: any[];
     bridgeExpandedTopicKeys: any[];
     bridgeExpandedGeneralIds: any[];
-    bridgeReasons: {};
-    bridgeTokensByTarget: {};
-    matchedBridgeKeys: any[];
+    bridgeReasons: Record<string, string>;
+    bridgeTokensByTarget: Record<string, string[]>;
+    matchedBridgeKeys: string[];
 };
 export declare function resolveStage1FacetWeights({ intent, rawQ, qTokObj, facetWeights, }?: Record<string, any>): {
     weights: Record<string, number>;
@@ -30,20 +38,20 @@ export declare function resolveStage1FacetWeights({ intent, rawQ, qTokObj, facet
  */
 export declare function selectStage1Shards({ allTopics, generalShards, fdeEntries, fdeFacetIndexes, fdeTables, queryVecs, qTokObj, rawQ, sessLexByTopic, topicGraph, entityBridge, intent, facetWeights, activeExam, activeSearchSubj, activeSearchTopicKey, minTopics, maxTopics, includeMisc, predicates, policy, outcomeFilter, subjectFilter, dateFrom, dateTo, recencyDays, recencyBoost, recencyHalfLifeDays, referenceDate, expandGraph, maxHopTopics, maxBridgeTopics, maxBridgeGeneral, decodeEntryFde, clauseWeights, qbatConfig, qbatRole, }?: Record<string, any>): {
     targetTopics: any;
-    targetGeneral: any[];
+    targetGeneral: never[];
     bestClusterByTopic: Record<string, any>;
     fdeTopicScores: Record<string, number>;
     bestFacetByTopic: Record<string, string>;
     facetProbeOrder: string[];
     stage1FacetWeights: Record<string, number>;
-    graphExpandedTopicKeys: any[];
-    graphExpandedGeneralIds: any[];
+    graphExpandedTopicKeys: never[];
+    graphExpandedGeneralIds: never[];
     graphEdgeReasons: {};
-    bridgeExpandedTopicKeys: any[];
-    bridgeExpandedGeneralIds: any[];
+    bridgeExpandedTopicKeys: never[];
+    bridgeExpandedGeneralIds: never[];
     bridgeReasons: {};
     bridgeTokensByTarget: {};
-    matchedBridgeKeys: any[];
+    matchedBridgeKeys: never[];
     predicateStats: {
         topicsBefore: number;
         topicsAfter: any;
@@ -59,7 +67,7 @@ export declare function selectStage1Shards({ allTopics, generalShards, fdeEntrie
         hasFilter: boolean;
         activeFilters: any;
     };
-    qbat: any;
+    qbat: null;
 } | {
     targetTopics: any[];
     targetGeneral: any[];
@@ -71,11 +79,11 @@ export declare function selectStage1Shards({ allTopics, generalShards, fdeEntrie
     graphExpandedTopicKeys: any[];
     graphExpandedGeneralIds: any[];
     graphEdgeReasons: Record<string, string>;
-    bridgeExpandedTopicKeys: any[];
-    bridgeExpandedGeneralIds: any[];
-    bridgeReasons: {};
-    bridgeTokensByTarget: {};
-    matchedBridgeKeys: any[];
+    bridgeExpandedTopicKeys: any[] | never[];
+    bridgeExpandedGeneralIds: any[] | never[];
+    bridgeReasons: Record<string, string> | {};
+    bridgeTokensByTarget: Record<string, string[]> | {};
+    matchedBridgeKeys: string[] | never[];
     predicateStats: {
         topicsBefore: number;
         topicsAfter: any;
@@ -100,14 +108,14 @@ export declare function selectStage1Shards({ allTopics, generalShards, fdeEntrie
     bestFacetByTopic: Record<string, string>;
     facetProbeOrder: string[];
     stage1FacetWeights: Record<string, number>;
-    graphExpandedTopicKeys: any[];
-    graphExpandedGeneralIds: any[];
+    graphExpandedTopicKeys: never[];
+    graphExpandedGeneralIds: never[];
     graphEdgeReasons: {};
-    bridgeExpandedTopicKeys: any[];
-    bridgeExpandedGeneralIds: any[];
-    bridgeReasons: {};
-    bridgeTokensByTarget: {};
-    matchedBridgeKeys: any[];
+    bridgeExpandedTopicKeys: any[] | never[];
+    bridgeExpandedGeneralIds: any[] | never[];
+    bridgeReasons: Record<string, string> | {};
+    bridgeTokensByTarget: Record<string, string[]> | {};
+    matchedBridgeKeys: string[] | never[];
     predicateStats: {
         topicsBefore: number;
         topicsAfter: any;

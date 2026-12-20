@@ -473,7 +473,7 @@ export class TigerTemporalGraphIndex {
 
       const ageDays = Math.max(0, (refEndMs - Number(node.occurredAtMs || refEndMs)) / DAY_MS);
       const recencyBoost = 0.08 * Math.exp(-ageDays / 30);
-      const entOverlap = entityKeys.reduce((acc, k) => acc + (entSet.has(k) ? 1 : 0), 0);
+      const entOverlap = entityKeys.reduce((acc: number, k: string) => acc + (entSet.has(k) ? 1 : 0), 0);
 
       const score =
         Number(node.salience || 0.6) +

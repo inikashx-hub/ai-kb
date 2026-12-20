@@ -97,7 +97,7 @@ export declare function planShadowApiExecution({ pageUrl, workspaceId, keepSessi
     routeGraph?: ReturnType<typeof createShadowApiRouteGraph> | null;
 }): {
     path: 'browser_discovery';
-    route: any;
+    route: null;
 } | {
     path: 'shadow_cache';
     route: ShadowApiRouteRecord;
@@ -136,7 +136,7 @@ export declare function createShadowApiRouteGraph({ maxRoutes, ttlMs, }?: {
         lastUsedAtMs: number;
         lastLatencyMs: number;
         expiresAtMs: number;
-    };
+    } | null;
     recordDrift: (routeId: string, { nowMs }?: {
         nowMs?: number;
     }) => {
@@ -161,7 +161,7 @@ export declare function createShadowApiRouteGraph({ maxRoutes, ttlMs, }?: {
         lastUsedAtMs: number;
         lastLatencyMs: number;
         expiresAtMs: number;
-    };
+    } | null;
     listRoutes: (workspaceId?: string) => ShadowApiRouteRecord[];
     clearWorkspaceRoutes: (workspaceId?: string) => number;
     exportSnapshot: () => ShadowApiRouteRecord[];

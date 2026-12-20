@@ -92,7 +92,7 @@ export declare function computeContextBreakdown({ maxTokens, systemPrompt, instr
     toolDeclarations?: any[];
 }): {
     maxTokens: number;
-    usedTokens: any;
+    usedTokens: number;
     remainingTokens: number;
     utilizationPct: number;
     status: string;
@@ -121,7 +121,7 @@ export declare function createClearUndoBuffer(thread: any): {
     activeRootId: string;
     compactionSummary: string;
     savedAt: string;
-};
+} | null;
 export declare function restoreClearedThread(target: any, buffer: any): boolean;
 export declare function parseLoopIntervalMs(raw?: string): number;
 export declare function parseGoalCommandArg(raw?: string): {

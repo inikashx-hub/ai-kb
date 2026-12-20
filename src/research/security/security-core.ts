@@ -718,7 +718,7 @@ export async function encryptSecretPayloadAsync(value: unknown, secret: string):
   const key = await deriveAesGcmKey(secret);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const plainBytes = TEXT_ENCODER.encode(JSON.stringify(value));
-  const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, plainBytes as BufferSource);
+  const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv as Uint8Array<ArrayBuffer> }, key, plainBytes as Uint8Array<ArrayBuffer>);
   return `enc:v1:${bytesToBase64(iv)}:${bytesToBase64(new Uint8Array(cipherBuf))}`;
 }
 
@@ -731,7 +731,7 @@ export async function decryptSecretPayloadAsync<T = any>(sealed: string, secret:
   const iv = base64ToBytes(parts[2]);
   const cipherBytes = base64ToBytes(parts[3]);
   const key = await deriveAesGcmKey(secret);
-  const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, cipherBytes as BufferSource);
+  const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv as Uint8Array<ArrayBuffer> }, key, cipherBytes as Uint8Array<ArrayBuffer>);
   return JSON.parse(TEXT_DECODER.decode(new Uint8Array(plainBuf)));
 }
 

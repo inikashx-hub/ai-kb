@@ -201,7 +201,7 @@ export function renderActiveDomainPackChrome(): void {
       ? "Live token breakdown · Auto-discovered CLAUDE.md / AGENTS.md / REVIEW.md"
       : "Live token breakdown for your active study thread";
   }
-  ctxPopover?.querySelectorAll(".tutor-ctx-rules-wrap").forEach(el => {
+  ctxPopover?.querySelectorAll(".tutor-ctx-rules-wrap").forEach((el: Element) => {
     el.classList.toggle("hidden", !scope.isCodePack);
   });
   const ctxBtn = domEl("tutorSlashContextBtn");

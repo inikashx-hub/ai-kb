@@ -136,8 +136,8 @@ export declare function normalizeInboundTwoWayEvent(connector?: any, rawPayload?
     event: TwoWayEventRecord;
     elicitation: TwoWayElicitationRecord | null;
 };
-export declare function appendBoundedTwoWayEvent(events: TwoWayEventRecord[], nextEvent: TwoWayEventRecord): TwoWayEventRecord[];
-export declare function upsertPendingElicitation(elicitations: TwoWayElicitationRecord[], nextItem: TwoWayElicitationRecord): TwoWayElicitationRecord[];
+export declare function appendBoundedTwoWayEvent(events: TwoWayEventRecord[] | undefined, nextEvent: TwoWayEventRecord): TwoWayEventRecord[];
+export declare function upsertPendingElicitation(elicitations: TwoWayElicitationRecord[] | undefined, nextItem: TwoWayElicitationRecord): TwoWayElicitationRecord[];
 export declare function summarizeTwoWayBridgeOverview(connectors?: any[], baseOrigin?: string): {
     twoWaySiteCount: number;
     totalConnectorCount: number;

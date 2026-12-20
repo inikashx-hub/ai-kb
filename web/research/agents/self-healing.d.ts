@@ -98,7 +98,7 @@ export declare function buildSchemaFirstDiagnosticEnvelope({ toolName, args, sch
         type: string;
         required: boolean;
         enum?: any;
-        description?: string;
+        description?: string | undefined;
     }[];
     nextActionHint: string;
 };

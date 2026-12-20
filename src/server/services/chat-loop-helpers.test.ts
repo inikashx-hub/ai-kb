@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildSynthesizeSystemInstruction,
+  extractSubagentJsonSummary,
+  filterAllowedMcpConnectors,
+  pickSubagentModelForTier,
+} from './chat-loop-helpers.js';
+
+test('filterAllowedMcpConnectors respects wildcards and explicit mcp:id allowlists', () => {
+  const connectors = [{ id: 'github' }, { id: 'linear' }, { id: 'slack' }];
+  assert.deepEqual(filterAllowedMcpConnectors(connectors, []), connectors);
+  assert.deepEqual(filterAllowedMcpConnectors(connectors, ['mcp:*']), connectors);
+  assert.deepEqual(
+    filterAllowedMcpConnectors(connectors, ['mcp:github', 'slack']).map((c) => c.id),
+    ['github', 'slack']
+  );
+});
+
+test('pickSubagentModelForTier selects matching tier from primary/fallbacks', () => {
+  assert.equal(pickSubagentModelForTier('fast', 'gemini-pro', ['gemini-2.5-flash']), 'gemini-2.5-flash');
+  assert.equal(pickSubagentModelForTier('fast', 'gemini-pro', ['gpt-4o-mini']), 'gpt-4o-mini');
+  assert.equal(pickSubagentModelForTier('frontier', 'gemini-2.5-flash', ['gemini-2.5-pro']), 'gemini-2.5-pro');
+  assert.equal(pickSubagentModelForTier('standard', 'custom-model', ['other']), 'custom-model');
+});
+
+test('extractSubagentJsonSummary parses fenced or raw JSON objects and rejects arrays/invalid JSON', () => {
+  assert.deepEqual(extractSubagentJsonSummary('```json\n{"status":"ok"}\n```'), { status: 'ok' });
+  assert.deepEqual(extractSubagentJsonSummary('{"count":2}'), { count: 2 });
+  assert.equal(extractSubagentJsonSummary('[1,2,3]'), null);
+  assert.equal(extractSubagentJsonSummary('{bad'), null);
+});
+
+test('buildSynthesizeSystemInstruction includes role, artifact guidance, instructions, and memory', () => {
+  const prompt = buildSynthesizeSystemInstruction({
+    activePack: { name: 'Engineering', persona: { coordinatorRoleLabel: 'Tech Lead' } },
+    preferArtifact: true,
+    enableTools: false,
+    instructions: 'Be brief.',
+    projectMemory: '- Ship weekly.',
+  });
+  assert.match(prompt, /Tech Lead/);
+  assert.match(prompt, /Engineering workspace/);
+  assert.match(prompt, /Consolidated Study Brief/);
+  assert.match(prompt, /Be brief\./);
+  assert.match(prompt, /Ship weekly\./);
+});

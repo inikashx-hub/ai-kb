@@ -67,7 +67,7 @@ export declare function formatIsoDateUtc(ms?: number): string;
 export declare function parseDurationMsFromText(text?: string, explicitDurationMs?: number): number;
 export declare function extractOutcomeAndMetric(text?: string, rawMeta?: Record<string, any>): {
     outcomeTag: string;
-    metricValue: number;
+    metricValue: number | null;
     metricUnit: string;
 };
 export declare function buildTimeAwareEpisodeGist(episode?: Record<string, any>): {
@@ -76,7 +76,7 @@ export declare function buildTimeAwareEpisodeGist(episode?: Record<string, any>)
     occurredAtMs: number;
     durationMs: number;
     outcomeTag: string;
-    metricValue: number;
+    metricValue: number | null;
     metricUnit: string;
     gistText: string;
 };

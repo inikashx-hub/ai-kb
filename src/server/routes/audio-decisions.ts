@@ -185,7 +185,7 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
       res,
     });
 
-    if (outcome.aborted) return;
+    if (outcome.aborted) return undefined;
     if (!outcome.ok) {
       const errMsg = formatGeminiError(outcome.error, 'Audio audit failed');
       const { code } = unwrapGeminiError(outcome.error);
@@ -245,7 +245,7 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
       res,
     });
 
-    if (outcome.aborted) return;
+    if (outcome.aborted) return undefined;
     if (!outcome.ok) {
       const errMsg = formatGeminiError(outcome.error, 'Blitz audit failed');
       const { code } = unwrapGeminiError(outcome.error);
@@ -485,5 +485,6 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
       }
       res.end();
     }
+    return undefined;
   });
 }

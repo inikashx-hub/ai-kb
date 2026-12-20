@@ -15,19 +15,19 @@ export interface SqlAdapter {
 export declare function wrapNodeSqlite(db: any): SqlAdapter;
 export declare function wrapDoSqlite(sqlStorage: any, storageCtx?: any): SqlAdapter;
 export declare function planSchedulerTick({ nowMs, lastDueCheckMs, lastIngestMs, lastConsolidateMs, lastPrewarmMs, lastUserActivityMs, activeRunsCount, dueCheckIntervalMs, ingestIntervalMs, consolidateIntervalMs, consolidateIdleGapMs, consolidateMaxDelayMs, prewarmIntervalMs, }?: {
-    activeRunsCount?: number;
-    consolidateIdleGapMs?: number;
-    consolidateIntervalMs?: number;
-    consolidateMaxDelayMs?: number;
-    dueCheckIntervalMs?: number;
-    ingestIntervalMs?: number;
-    lastConsolidateMs?: number;
-    lastDueCheckMs?: number;
-    lastIngestMs?: number;
-    lastPrewarmMs?: number;
-    lastUserActivityMs?: number;
-    nowMs?: number;
-    prewarmIntervalMs?: number;
+    activeRunsCount?: number | undefined;
+    consolidateIdleGapMs?: number | undefined;
+    consolidateIntervalMs?: number | undefined;
+    consolidateMaxDelayMs?: number | undefined;
+    dueCheckIntervalMs?: number | undefined;
+    ingestIntervalMs?: number | undefined;
+    lastConsolidateMs?: number | undefined;
+    lastDueCheckMs?: number | undefined;
+    lastIngestMs?: number | undefined;
+    lastPrewarmMs?: number | undefined;
+    lastUserActivityMs?: number | undefined;
+    nowMs?: number | undefined;
+    prewarmIntervalMs?: number | undefined;
 }): {
     runDueTimers: boolean;
     runEventIngestion: boolean;
@@ -37,16 +37,16 @@ export declare function planSchedulerTick({ nowMs, lastDueCheckMs, lastIngestMs,
     nextIntervalMs: number;
 };
 export declare function computeNextWorkflowDeadlineMs({ nowMs, minReminderMs, minRoutineMs, minFollowupMs, lastIngestMs, ingestIntervalMs, lastConsolidateMs, consolidateIntervalMs, maxSleepMs, minSleepMs, }?: {
-    consolidateIntervalMs?: number;
-    ingestIntervalMs?: number;
-    lastConsolidateMs?: number;
-    lastIngestMs?: number;
-    maxSleepMs?: number;
-    minFollowupMs?: number;
-    minReminderMs?: number;
-    minRoutineMs?: number;
-    minSleepMs?: number;
-    nowMs?: number;
+    consolidateIntervalMs?: number | undefined;
+    ingestIntervalMs?: number | undefined;
+    lastConsolidateMs?: number | undefined;
+    lastIngestMs?: number | undefined;
+    maxSleepMs?: number | undefined;
+    minFollowupMs?: number | undefined;
+    minReminderMs?: number | undefined;
+    minRoutineMs?: number | undefined;
+    minSleepMs?: number | undefined;
+    nowMs?: number | undefined;
 }): {
     reason: string;
     targetAtMs: number;

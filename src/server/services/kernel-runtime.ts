@@ -1,4 +1,4 @@
-import { createMicroKernel } from '../../../web/lib/kernel-core.mjs';
+import { createMicroKernel } from '../../../lib/kernel-core.mjs';
 
 export function createKernelRuntime() {
   const kernels = new Map<string, ReturnType<typeof createMicroKernel>>();

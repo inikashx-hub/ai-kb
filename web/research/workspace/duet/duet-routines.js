@@ -1029,7 +1029,7 @@ export function filterToolDeclarationsByScope({ allowedConnectors = [], isCodePa
     const nextWeb = (Array.isArray(webDeclarations) ? webDeclarations : []).filter(d => isToolAllowedByConnectors(d?.name, scope, mcpBundle));
     const nextSandbox = (Array.isArray(sandboxDeclarations) ? sandboxDeclarations : []).filter(d => isToolAllowedByConnectors(d?.name, scope, mcpBundle));
     const nextCoding = effectiveCoding.filter(d => isToolAllowedByConnectors(d?.name, scope, mcpBundle));
-    const nextMcpDecls = (Array.isArray(mcpBundle?.declarations) ? mcpBundle.declarations : []).filter(d => isToolAllowedByConnectors(d?.name, scope, mcpBundle));
+    const nextMcpDecls = (Array.isArray(mcpBundle?.declarations) ? mcpBundle.declarations : []).filter((d) => isToolAllowedByConnectors(d?.name, scope, mcpBundle));
     const nextLookup = new Map();
     if (mcpBundle?.toolLookup instanceof Map) {
         for (const [k, v] of mcpBundle.toolLookup.entries()) {

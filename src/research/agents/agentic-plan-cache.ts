@@ -1339,7 +1339,7 @@ export function createAgenticPlanCache({
     return { created: true, updated: false, template: safeCloneJson(extracted) };
   };
 
-  const lookup = (opts: Omit<Parameters<typeof matchCachedPlanTemplate>[0], 'templates'>) => {
+  const lookup = (opts: Omit<NonNullable<Parameters<typeof matchCachedPlanTemplate>[0]>, 'templates'>) => {
     stats.lookups += 1;
     const match = matchCachedPlanTemplate({
       ...opts,

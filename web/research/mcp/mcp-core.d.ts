@@ -35,9 +35,9 @@ export declare function classifyMcpToolAccess(tool?: any): "read" | "write";
 export declare function validateMcpEndpointUrl(rawUrl?: string, { allowLocalhost }?: {
     allowLocalhost?: boolean;
 }): {
-    url?: undefined;
     ok: boolean;
     error: string;
+    url?: undefined;
     origin?: undefined;
 } | {
     error?: undefined;
@@ -46,10 +46,10 @@ export declare function validateMcpEndpointUrl(rawUrl?: string, { allowLocalhost
     origin: string;
 };
 export declare function validateStdioCommand(command?: string, args?: any[]): {
-    args?: undefined;
     ok: boolean;
     error: string;
     command?: undefined;
+    args?: undefined;
 } | {
     error?: undefined;
     ok: boolean;
@@ -86,7 +86,7 @@ export declare function pinDiscoveredToolsInCache(discoveryCache?: any, tools?: 
 }): any;
 export declare function verifyToolAgainstEtdiPin(connector?: any, toolName?: string): {
     ok: boolean;
-    pinned: EtdiPinnedToolRecord;
+    pinned: EtdiPinnedToolRecord | null;
     version: number;
     currentDefinitionSha256: string;
     currentOAuthBindingSha256: string;
@@ -190,7 +190,7 @@ export declare function scoreBm25Documents(query?: string, docs?: any[], { k1, b
 }): {
     rawScore: number;
     normScore: number;
-    matchedTerms: any[];
+    matchedTerms: string[];
 }[];
 /**
  * MCP-Zero + RAG-MCP Stage 1 Coarse Connector Filter:
@@ -288,12 +288,32 @@ export declare function buildMcpGeminiToolDeclarations(connectors?: any[], role?
             transport: string;
             origin: string;
             score: number;
-            matchedTerms: any[];
+            matchedTerms: string[];
+            toolCount: any;
+            resourceCount: any;
+            skipped: boolean;
+        }[] | {
+            serverId: string;
+            serverName: string;
+            transport: string;
+            origin: string;
+            score: number;
+            matchedTerms: never[];
             toolCount: any;
             resourceCount: any;
             skipped: boolean;
         }[];
-        stage1SkippedSites: any[];
+        stage1SkippedSites: any[] | {
+            serverId: string;
+            serverName: string;
+            transport: string;
+            origin: string;
+            score: number;
+            matchedTerms: string[];
+            toolCount: any;
+            resourceCount: any;
+            skipped: boolean;
+        }[];
         selectedTools: any[];
     };
 };
@@ -355,13 +375,13 @@ export declare function normalizeMcpConnectorPublic(raw?: any, allConnectors?: a
         label: string;
         workspace: string;
         user: string;
-    };
+    } | null;
     endpoint: string;
     command: string;
     args: any;
     enabled: boolean;
     builtIn: boolean;
-    untrustedExternalReads?: boolean;
+    untrustedExternalReads?: boolean | undefined;
     enabledRoles: any;
     writePolicy: string;
     proxyExecutionTier: "confirm" | "direct" | "sandbox";
@@ -396,12 +416,12 @@ export declare function normalizeMcpConnectorPublic(raw?: any, allConnectors?: a
         cacheHits: number;
         pinnedTools?: any;
         etdiSummary?: any;
-    };
+    } | undefined;
     telemetry: any;
     designAudit: any;
     hasWebhookSecret: boolean;
     webhookSecretPreview: string;
-    twoWayChannel?: import("./mcp-bidirectional-bridge.js").TwoWayChannelConfig;
+    twoWayChannel?: import("./mcp-bidirectional-bridge.js").TwoWayChannelConfig | null | undefined;
     twoWayEvents?: any;
     pendingElicitations?: any;
     securityAudit: {
@@ -432,5 +452,5 @@ export declare function normalizeMcpConnectorPublic(raw?: any, allConnectors?: a
     tools: any;
     resources: any;
     prompts: import("./mcp-automcp.js").AutoMcpPromptDefinition[];
-};
+} | null;
 //# sourceMappingURL=mcp-core.d.ts.map

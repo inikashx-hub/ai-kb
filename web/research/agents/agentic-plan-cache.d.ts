@@ -184,7 +184,7 @@ export declare function createAgenticPlanCache({ maxTemplates, ttlMs, minMatchSc
         updated: boolean;
         template: any;
     };
-    lookup: (opts: Omit<Parameters<typeof matchCachedPlanTemplate>[0], 'templates'>) => {
+    lookup: (opts: Omit<NonNullable<Parameters<typeof matchCachedPlanTemplate>[0]>, 'templates'>) => {
         matched: boolean;
         score: number;
         matchReasons: string[];

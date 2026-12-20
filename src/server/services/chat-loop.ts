@@ -192,6 +192,12 @@ import {
 import { executeIptcProgram } from './iptc-runner.js';
 import { getSharedProviderEscalationRuntime } from './provider-escalation-runtime.js';
 import { stripClientBypassFlags } from './auto-mode-classifier.js';
+import {
+  buildSynthesizeSystemInstruction,
+  extractSubagentJsonSummary,
+  filterAllowedMcpConnectors,
+  pickSubagentModelForTier,
+} from './chat-loop-helpers.js';
 
 export interface ChatLoopDeps {
   getLocalEdge: () => any;
@@ -286,16 +292,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       : buildRoleFallbackModels(requestedPrimaryModel, threadRole);
     const allowedConnectors = normalizeAllowedConnectors(body.allowedConnectors ?? extra?.allowedConnectors);
     const rawEnabledMcp = threadRole !== 'side' ? wsMcpRegistry.listEnabledForRole(threadRole) : [];
-    const enabledMcpConnectors =
-      !allowedConnectors.length ||
-      allowedConnectors.includes('*') ||
-      allowedConnectors.includes('mcp') ||
-      allowedConnectors.includes('mcp:*')
-        ? rawEnabledMcp
-        : rawEnabledMcp.filter((c: any) => {
-            const idLow = String(c?.id || '').toLowerCase();
-            return allowedConnectors.includes(`mcp:${idLow}`) || allowedConnectors.includes(idLow);
-          });
+    const enabledMcpConnectors = filterAllowedMcpConnectors(rawEnabledMcp, allowedConnectors);
     const toolsEnabled = threadRole !== 'side' && body.enableTools !== false;
     const workerOffset = Number.isInteger(body.workerIndex) ? body.workerIndex : 0;
     const initialSources = Array.isArray(body.sources) ? body.sources : [];
@@ -1075,35 +1072,6 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       }
     } catch {}
     return null;
-  }
-
-  function pickSubagentModelForTier(tier: string, primaryModel: string, fallbackModels: string[] = []): string {
-    const candidates = [primaryModel, ...(Array.isArray(fallbackModels) ? fallbackModels : [])]
-      .map(m => String(m || '').trim())
-      .filter(Boolean);
-    if (!candidates.length) return primaryModel;
-    if (tier === 'fast') {
-      const fastHit = candidates.find(m => /(flash|lite|mini|haiku)/i.test(m));
-      if (fastHit) return fastHit;
-    } else if (tier === 'frontier') {
-      const frontierHit = candidates.find(m => /(pro|ultra|opus)/i.test(m));
-      if (frontierHit) return frontierHit;
-    }
-    return primaryModel || candidates[0];
-  }
-
-  function extractSubagentJsonSummary(rawText = ''): any {
-    const text = String(rawText || '').trim();
-    if (!text) return null;
-    const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    const candidate = fenced ? fenced[1].trim() : text;
-    if (!candidate.startsWith('{') || !candidate.endsWith('}')) return null;
-    try {
-      const parsed = JSON.parse(candidate);
-      return parsed && typeof parsed === 'object' ? parsed : null;
-    } catch {
-      return null;
-    }
   }
 
   async function runExpressSingleToolCall({
@@ -2988,9 +2956,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 pack: toolCtx.activePack || null,
                 confirmed: false,
                 signal: toolCtx.abortSignal,
-                getCachedMorningBrief: (slotArg, opts) =>
+                getCachedMorningBrief: (slotArg: unknown, opts?: { packId?: string }) =>
                   wsPrewarmTarget?.getPrewarmedMorningBrief?.(slotArg, { packId: opts?.packId || packId }),
-                onMorningBriefSynced: (brief, opts) => {
+                onMorningBriefSynced: (brief: unknown, opts?: { focusSlot?: string; packId?: string }) => {
                   wsPrewarmTarget?.savePrewarmedMorningBrief?.({
                     brief,
                     focusSlot: opts?.focusSlot || 'all',
@@ -5037,7 +5005,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
         }
 
         const effectiveToolNames = resolveSubagentToolAllowlist(def, parentAvailNames, { allowHitlTools: false }).filter(
-          name => !(curDepth + 1 >= 2 && name === 'code_spawn_subagent')
+          (name: string) => !(curDepth + 1 >= 2 && name === 'code_spawn_subagent')
         );
         const allowedToolSet = new Set(effectiveToolNames);
         const childToolDecls = toolDecls.filter((d: any) => allowedToolSet.has(String(d?.name || '')));
@@ -5605,7 +5573,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           category: 'evpi_clarification',
           question: evpiGate.question,
           detail: evpiGate.detail,
-          options: evpiGate.choiceOptions.map(o => o.label),
+          options: evpiGate.choiceOptions.map((o: { label: string }) => o.label),
           choiceOptions: evpiGate.choiceOptions,
           requiresInput: false,
           pendingToolAction: {
@@ -6755,7 +6723,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
                 usedTools: usedMcpTools,
                 limit: fc.args?.limit,
               });
-              const existingNames = new Set(toolDecls.map(d => d?.name).filter(Boolean));
+              const existingNames = new Set(toolDecls.map((d: { name?: string }) => d?.name).filter(Boolean));
               const newlyActivated: any[] = [];
               for (const decl of disc.declarations) {
                 if (!decl?.name || decl.name === MCP_DISCOVER_TOOL_NAME) continue;
@@ -7713,33 +7681,18 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     const roleFallbackModels = Array.isArray(body.fallbackModels)
       ? body.fallbackModels.map((m: any) => normalizeRoutableModelId(m, '')).filter(Boolean)
       : buildRoleFallbackModels(requestedPrimaryModel, 'coordinator');
-    const cleanInst = String(body.instructions || '').trim().slice(0, 8000);
-    const cleanMem = String(body.projectMemory || '').trim().slice(0, 6000);
     const preferArtifact = Boolean(body.preferArtifact);
     const enableTools = Boolean(body.enableTools);
     const filterEnabled = body.filterEnabled !== false;
     const initialSources = Array.isArray(body.sources) ? body.sources : [];
     const activePack = deps.resolveActiveDomainPack(body.domainPackId || extra?.domainPackId || '', workspaceId);
-
-    const systemInstruction = [
-      `You are the ${activePack.persona?.coordinatorRoleLabel || 'Chief-of-Staff Project Coordinator'} for a ${
-        activePack.name || 'curated knowledge'
-      } workspace.`,
-      'Multiple parallel worker threads have finished executing sub-tasks. Your job is Two-Way Coordinator Synthesis:',
-      '1. Synthesize the combined findings across all workers into one clear, structured executive brief (avoid repeating raw fluff).',
-      '2. Cross-reference worker outputs against any Weak Areas & Mistake Radar, Semantic Cluster Links, L1 Topic Mastery anchors, and Retrieved KB Evidence ([S#]) provided.',
-      '3. Call out any gaps, cross-source contradictions, or workers that failed/stalled so the user knows what still needs attention.',
-      '4. End with a prioritized 1-2-3 Next Action Plan.',
-      '5. Optionally emit <kb-memory>- 1-line cross-thread insight</kb-memory> for reusable takeaways, and preserve/summarize key [TRACK | ...] items if issues were flagged.',
-      preferArtifact
-        ? '6. When a combined comparison table or consolidated reference sheet adds clear value, wrap it in <kb-artifact title="Consolidated Study Brief" type="markdown|table">...</kb-artifact>.'
-        : '6. Keep the synthesis crisp in conversational markdown unless a consolidated <kb-artifact> table clearly improves clarity.',
-      enableTools ? `\n${buildToolInstructionsSection('coordinator', { activePack })}` : '',
-      cleanInst ? `\n### Project Instructions\n${cleanInst}` : '',
-      cleanMem ? `\n### Shared Project Memory\n${cleanMem}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
+    const systemInstruction = buildSynthesizeSystemInstruction({
+      activePack,
+      preferArtifact,
+      enableTools,
+      instructions: body.instructions,
+      projectMemory: body.projectMemory,
+    });
 
     return {
       workspaceId,

@@ -38,8 +38,8 @@ export declare function evaluatePartialTrajectoryEscalation(input?: {
 }): {
     phase: string;
     shouldEscalate: boolean;
-    target: any;
-    reasons: any[];
+    target: null;
+    reasons: never[];
     taskSignature: string;
     taskBucket: string;
     rankedTargets?: undefined;
@@ -60,8 +60,8 @@ export declare function evaluatePartialTrajectoryEscalation(input?: {
     rankedTargets?: undefined;
     phase: string;
     shouldEscalate: boolean;
-    target: any;
-    reasons: any[];
+    target: null;
+    reasons: never[];
     signals: {
         recentErrors: number;
         round: number;
