@@ -6,6 +6,8 @@
  *   2. Trajectory compression into compact structured summaries.
  *   3. Recursive Tournament Voting (RTV) pairwise bracket selection (with deterministic fallback).
  *   4. Parallel-Distill-Refine (PDR) failure distillation for follow-up refinement rounds.
+ *   5. SWE-Replay (arXiv:2601.22129) intermediate DeltaBox checkpoint selection & branching.
+ *   6. ELITE (arXiv:2611.21056) Explore-then-Integrate compatible patch-hunk merging.
  */
 export declare const DEFAULT_ULTRACODE_K = 3;
 export declare const MIN_ULTRACODE_K = 2;
@@ -16,6 +18,57 @@ export interface UltracodeStrategyProfile {
     approachHint: string;
 }
 export declare const ULTRACODE_STRATEGY_PROFILES: readonly UltracodeStrategyProfile[];
+export interface ReplayCheckpointSeed {
+    checkpointId: string;
+    treeOid: string;
+    sourceCandidateId: string;
+    sourceRound: number;
+    fitnessScore: number;
+    label: string;
+    changedFiles: string[];
+}
+export interface CandidatePatchHunk {
+    filePath: string;
+    candidateId: string;
+    strategy: string;
+    hunkIndex: number;
+    oldStart: number;
+    oldLines: number;
+    newStart: number;
+    newLines: number;
+    header: string;
+    lines: string[];
+    rawHunk: string;
+}
+export interface CandidatePatchSet {
+    candidateId: string;
+    strategy: string;
+    deterministicPassed: boolean;
+    fitnessScore: number;
+    patchText: string;
+    changedFiles: readonly string[];
+}
+export interface PatchHunkConflict {
+    filePath: string;
+    baseCandidateId: string;
+    otherCandidateId: string;
+    baseRange: string;
+    otherRange: string;
+    reason: string;
+}
+export interface EliteIntegrationPlan {
+    shouldAttemptMerge: boolean;
+    baseCandidateId: string;
+    mergedCandidateIds: string[];
+    integratedFiles: string[];
+    integratedHunksByFile: Record<string, CandidatePatchHunk[]>;
+    skippedCandidates: Array<{
+        candidateId: string;
+        reason: string;
+    }>;
+    conflicts: PatchHunkConflict[];
+    summary: string;
+}
 export interface UltracodeCandidateSpec {
     candidateId: string;
     index: number;
@@ -26,6 +79,9 @@ export interface UltracodeCandidateSpec {
     focusFiles: string[];
     branchSuffix: string;
     distilledFailures: string[];
+    parentCheckpointId?: string;
+    parentTreeOid?: string;
+    replaySourceCandidateId?: string;
 }
 export interface CompressedCandidateTrajectory {
     candidateId: string;
@@ -51,6 +107,8 @@ export interface CompressedCandidateTrajectory {
     failureModes: string[];
     fitnessScore: number;
     digest: string;
+    checkpointId?: string;
+    treeOid?: string;
 }
 export interface RtvMatchRecord {
     bracketRound: number;
@@ -87,6 +145,7 @@ export declare function buildUltracodeCandidateSpecs(input: {
     localizedFiles?: readonly string[];
     failureNotes?: readonly string[];
     round?: number;
+    replayCheckpoints?: readonly ReplayCheckpointSeed[];
 }): UltracodeCandidateSpec[];
 /**
  * Compress a candidate's deterministic verification and diff footprint into a compact structured summary.
@@ -125,6 +184,8 @@ export declare function compressCandidateTrajectory(input: {
         summary?: string;
     };
     runnerError?: string;
+    checkpointId?: string;
+    treeOid?: string;
 }): CompressedCandidateTrajectory;
 /**
  * Deterministic pairwise winner comparator used as tie-breaker and offline RTV judge fallback.
@@ -174,4 +235,60 @@ export declare function buildPdrRefinementPrompt(input: {
     winningStrategy?: string;
     round: number;
 }): string;
+export declare function isReplayTreeOid(rawOid: unknown): boolean;
+/**
+ * Select the strongest intermediate candidate DeltaBox checkpoints to seed Round 2+ branching.
+ * Prefers candidates with non-empty edits, valid git tree OIDs, fewer diagnostics/security blockers,
+ * and higher fitness score. Deduplicates identical tree OIDs.
+ */
+export declare function selectReplayCheckpoints(candidates: readonly CompressedCandidateTrajectory[], checkpointLookup?: Readonly<Record<string, {
+    id?: string;
+    checkpointId?: string;
+    treeOid?: string;
+    label?: string;
+}>> | null, opts?: {
+    maxSeeds?: number;
+    minDiffLines?: number;
+    minFitnessScore?: number;
+}): ReplayCheckpointSeed[];
+/**
+ * Parse a unified git diff string into per-file CandidatePatchHunk records.
+ */
+export declare function parseUnifiedDiffHunksByFile(patchText: string, meta?: {
+    candidateId?: string;
+    strategy?: string;
+}): Record<string, CandidatePatchHunk[]>;
+/**
+ * Determine whether two unified-diff hunks conflict or are exact duplicates.
+ */
+export declare function detectPatchHunkConflict(hunkA: CandidatePatchHunk, hunkB: CandidatePatchHunk, opts?: {
+    proximityBuffer?: number;
+}): {
+    conflict: boolean;
+    duplicate: boolean;
+    reason: string;
+};
+/**
+ * Plan an ELITE Explore-then-Integrate merge across multiple parallel candidate patches.
+ * Starts from the strongest base candidate (usually the RTV winner) and folds in non-overlapping,
+ * compatible file or line-range hunks from other candidates. Conflicting files are skipped cleanly
+ * with structured diagnostics.
+ */
+export declare function planElitePatchIntegration(candidates: readonly CandidatePatchSet[], opts?: {
+    baseCandidateId?: string;
+    allowPartialMerge?: boolean;
+    proximityBuffer?: number;
+    maxMergedCandidates?: number;
+    minFitnessScore?: number;
+}): EliteIntegrationPlan;
+/**
+ * Deterministically apply non-overlapping unified-diff hunks to base file text.
+ * Fails closed if any expected context/removed line does not match the base text.
+ */
+export declare function applyDisjointHunksToBaseText(baseText: string, hunks: readonly CandidatePatchHunk[]): {
+    ok: boolean;
+    content: string;
+    appliedCount: number;
+    error: string;
+};
 //# sourceMappingURL=ultracode-scaling.d.ts.map

@@ -82,6 +82,21 @@ import {
   selectRelevantStratumContext,
   summarizeSymbolGraphForStratum,
   upsertStratumL1Note,
+  appendSubtaskEpisode,
+  buildMemCoderL1NoteCandidates,
+  createSubtaskEpisode,
+  distillCommitEntriesToMemory,
+  parseGitCommitLogForDistillation,
+  applyAcePlaybookDeltas,
+  createEmptyAcePlaybook,
+  normalizeAcePlaybook,
+  selectRelevantPlaybookBullets,
+  createEmptyAssayLedger,
+  evaluateAssayEvidenceDecay,
+  formatAssayEvidencePromptBlock,
+  getAssayVerificationStatus,
+  normalizeAssayLedger,
+  recordAssayEvidence,
   checkSymbolSignatureCompatibility,
   computeTaskBoardReadiness,
   createLeaseRecord,
@@ -102,24 +117,7 @@ import {
   isAutoFormatOrLintHook,
   isBlockingHookExitCode,
   summarizeBlockingHookFeedback,
-  PATCH_VERIFICATION_ASPECTS,
-  buildAspectVerifierPrompt,
-  buildRetraceReconciliationPrompt,
-  buildRetraceReconstructionPrompt,
-  computePatchVerificationReport,
-  detectUiFilesChanged,
-  parseAspectVerifierResult,
-  parseRetraceReconciliation,
-  parseRetraceReconstruction,
   analyzeDeltaResidue,
-  revertHunksFromFileContent,
-  buildPdrRefinementPrompt,
-  buildUltracodeCandidateSpecs,
-  clampUltracodeK,
-  compressCandidateTrajectory,
-  distillFailureModesForPdr,
-  runRecursiveTournamentVoting,
-  shouldTriggerPdrRound,
   LEGO_RL_SCHEMA_VERSION,
   createLegoRlTrajectoryBuilder,
   serializeLegoRlTrajectoryJsonl,
@@ -127,8 +125,14 @@ import {
   parseServerSkillCommand,
   resolveServerSkillMatch,
 } from './web/lib/coding-session-core.mjs';
+import { createCodingTelemetryAndAssayStore } from './lib/coding-telemetry-assay.mjs';
+import { createCodingHooksAndPluginsManager } from './lib/coding-hooks-plugins.mjs';
+import { createCodingLspManager } from './lib/coding-lsp-intel.mjs';
+import { createCodingLocalizationManager } from './lib/coding-localization.mjs';
+import { createCodingVerifyManager } from './lib/coding-verify.mjs';
+import { createCodingUltracodeManager } from './lib/coding-ultracode.mjs';
 import { normalizeWorkspaceId } from './server-sandbox.mjs';
-import { buildCodeGraph, localizeRelevantFiles } from './code/repo-graph.mjs';
+import { buildCodeGraph } from './code/repo-graph.mjs';
 import {
   applyExactEdit,
   applySymbolEdit,
@@ -315,144 +319,35 @@ export function createCodingSessionManager({
   };
 
   const codingStateFilePath = path.resolve(resolvedDataDir, 'coding-state.json');
-  const legoTrajectoriesDir = path.resolve(resolvedDataDir, 'lego-rl-trajectories');
-  const legoTrajectoriesCache = new Map(); // workspaceId -> LegoRlRunTrajectory[]
-  const MAX_TRAJECTORIES_PER_WS = 250;
-
-  const getLegoTrajectoryRunsPath = (workspaceId = 'default') => {
-    const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
-    return path.resolve(legoTrajectoriesDir, `${cleanWs}.runs.jsonl`);
-  };
-  const getLegoTrajectoryStepsPath = (workspaceId = 'default') => {
-    const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
-    return path.resolve(legoTrajectoriesDir, `${cleanWs}.steps.jsonl`);
-  };
-
-  const loadWorkspaceLegoTrajectories = (workspaceId = 'default') => {
-    const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
-    if (legoTrajectoriesCache.has(cleanWs)) return legoTrajectoriesCache.get(cleanWs);
-    const items = [];
-    const runsPath = getLegoTrajectoryRunsPath(cleanWs);
-    try {
-      if (fs.existsSync(runsPath)) {
-        const raw = fs.readFileSync(runsPath, 'utf8');
-        for (const line of raw.split(/\r?\n/)) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-          try {
-            const obj = JSON.parse(trimmed);
-            if (obj && obj.schemaVersion === LEGO_RL_SCHEMA_VERSION && obj.trajectoryId) {
-              items.push(obj);
-            }
-          } catch {}
-        }
-      }
-    } catch {}
-    const capped = items.slice(-MAX_TRAJECTORIES_PER_WS);
-    legoTrajectoriesCache.set(cleanWs, capped);
-    return capped;
-  };
-
-  const recordLegoRlTrajectory = (trajectory, { workspaceId = '' } = {}) => {
-    if (!trajectory || typeof trajectory !== 'object' || !trajectory.trajectoryId) {
-      return { ok: false, error: 'Invalid LEGO-RL trajectory payload.' };
-    }
-    const cleanWs = normalizeWorkspaceId(workspaceId || trajectory.workspaceId || 'default');
-    const normalized = {
-      ...trajectory,
-      schemaVersion: LEGO_RL_SCHEMA_VERSION,
-      workspaceId: cleanWs,
-    };
-    const list = loadWorkspaceLegoTrajectories(cleanWs);
-    const existingIdx = list.findIndex(item => item.trajectoryId === normalized.trajectoryId);
-    if (existingIdx >= 0) list[existingIdx] = normalized;
-    else list.push(normalized);
-    if (list.length > MAX_TRAJECTORIES_PER_WS) {
-      list.splice(0, list.length - MAX_TRAJECTORIES_PER_WS);
-    }
-    legoTrajectoriesCache.set(cleanWs, list);
-
-    try {
-      fs.mkdirSync(legoTrajectoriesDir, { recursive: true });
-      const runsPath = getLegoTrajectoryRunsPath(cleanWs);
-      const stepsPath = getLegoTrajectoryStepsPath(cleanWs);
-      fs.appendFileSync(runsPath, `${JSON.stringify(normalized)}\n`, { encoding: 'utf8', mode: 0o600 });
-      const stepLines = serializeLegoRlTrajectoryJsonl(normalized);
-      if (stepLines) {
-        fs.appendFileSync(stepsPath, stepLines, { encoding: 'utf8', mode: 0o600 });
-      }
-    } catch {}
-
-    if (normalized.sessionId) {
-      emitSessionEvent(normalized.sessionId, {
-        type: 'lego_rl_trajectory_recorded',
-        sessionId: normalized.sessionId,
-        trajectoryId: normalized.trajectoryId,
-        source: normalized.source || 'live_loop',
-        resolved: Boolean(normalized.resolved),
-        reward: Number(normalized.reward || 0),
-        stepCount: Array.isArray(normalized.steps) ? normalized.steps.length : 0,
-      });
-    }
-    return {
-      ok: true,
-      trajectoryId: normalized.trajectoryId,
-      workspaceId: cleanWs,
-      stepCount: Array.isArray(normalized.steps) ? normalized.steps.length : 0,
-      reward: Number(normalized.reward || 0),
-      resolved: Boolean(normalized.resolved),
-    };
-  };
-
-  const listLegoRlTrajectories = ({
-    workspaceId = 'default',
-    sessionId = '',
-    harnessVersion = '',
-    source = '',
-    limit = 50,
-  } = {}) => {
-    const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
-    let list = [...loadWorkspaceLegoTrajectories(cleanWs)];
-    if (sessionId) list = list.filter(t => String(t.sessionId || '') === String(sessionId));
-    if (harnessVersion) list = list.filter(t => String(t.harnessVersion || '') === String(harnessVersion));
-    if (source) list = list.filter(t => String(t.source || '') === String(source));
-    const cap = Math.max(1, Math.min(250, Number(limit) || 50));
-    const sliced = list.slice(-cap).reverse();
-    return {
-      ok: true,
-      schemaVersion: LEGO_RL_SCHEMA_VERSION,
-      workspaceId: cleanWs,
-      total: list.length,
-      trajectories: sliced,
-    };
-  };
-
-  const getLegoRlTrajectory = ({ workspaceId = 'default', trajectoryId = '' } = {}) => {
-    const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
-    const cleanId = String(trajectoryId || '').trim();
-    const list = loadWorkspaceLegoTrajectories(cleanWs);
-    const found = list.find(t => t.trajectoryId === cleanId) || null;
-    if (!found) return { ok: false, status: 404, error: `Trajectory "${cleanId}" not found.` };
-    return { ok: true, trajectory: found };
-  };
-
-  const exportLegoRlTrajectoriesJsonl = ({
-    workspaceId = 'default',
-    sessionId = '',
-    harnessVersion = '',
-    source = '',
-    limit = 100,
-  } = {}) => {
-    const listed = listLegoRlTrajectories({ workspaceId, sessionId, harnessVersion, source, limit });
-    const ordered = [...listed.trajectories].reverse();
-    return {
-      ok: true,
-      schemaVersion: LEGO_RL_SCHEMA_VERSION,
-      workspaceId: listed.workspaceId,
-      trajectoryCount: ordered.length,
-      jsonl: serializeLegoRlTrajectoryJsonl(ordered),
-    };
-  };
+  const {
+    stratumDir,
+    stratumStores,
+    loadWorkspaceLegoTrajectories,
+    recordLegoRlTrajectory,
+    listLegoRlTrajectories,
+    getLegoRlTrajectory,
+    exportLegoRlTrajectoriesJsonl,
+    computeWorktreeFileHashes,
+    refreshSessionAssayDecay,
+    recordSessionAssayChecks,
+    findFreshAssayRecord,
+    resolveStratumRepoKey,
+    getStratumFilePath,
+    loadStratumStore,
+    persistStratumStore,
+    getGitHeadCommit,
+    getGitChangedFilesBetween,
+    readGitLogCoChangeRaw,
+    readGitLogDistillRaw,
+  } = createCodingTelemetryAndAssayStore({
+    resolvedDataDir,
+    normalizeWorkspaceId,
+    writeJsonAtomicSync,
+    emitSessionEvent: (...args) => emitSessionEvent(...args),
+    resolveInsideDir,
+    runGitSync,
+    maxTrajectoriesPerWs: 250,
+  });
 
   const sessions = new Map(); // sessionId -> session
   const teamBoards = new Map(); // workspaceId -> { tasks, messages, permissions }
@@ -468,6 +363,11 @@ export function createCodingSessionManager({
     s.worktreeEpoch = nextEpoch;
     s.lastEpochReason = String(reason || 'mutation').slice(0, 48);
     invalidateSessionCodeGraph(s.sessionId);
+    try {
+      refreshSessionAssayDecay(s);
+    } catch (err) {
+      void err;
+    }
     return nextEpoch;
   };
   const recordDeltaBoxCheckpoint = (
@@ -523,78 +423,6 @@ export function createCodingSessionManager({
   };
   const worktreesRoot = path.resolve(resolvedDataDir, 'coding-worktrees');
   fs.mkdirSync(worktreesRoot, { recursive: true });
-  const stratumDir = path.resolve(resolvedDataDir, 'stratum-memory');
-  fs.mkdirSync(stratumDir, { recursive: true });
-  const stratumStores = new Map(); // repoKey -> StratumStoreState
-
-  const resolveStratumRepoKey = (workspaceId = 'default', repoRoot = '') => {
-    const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
-    let realRoot = '';
-    if (repoRoot) {
-      try {
-        realRoot = fs.realpathSync(repoRoot);
-      } catch {
-        realRoot = path.resolve(repoRoot);
-      }
-    }
-    return `${cleanWs}::${realRoot || 'workspace'}`;
-  };
-
-  const getStratumFilePath = repoKey => {
-    const hash = crypto.createHash('sha256').update(String(repoKey || 'default')).digest('hex').slice(0, 20);
-    const abs = path.resolve(stratumDir, `${hash}.json`);
-    if (!abs.startsWith(stratumDir + path.sep)) {
-      throw new Error('Stratum store path escapes data directory.');
-    }
-    return abs;
-  };
-
-  const loadStratumStore = (workspaceId = 'default', repoRoot = '') => {
-    const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
-    const repoKey = resolveStratumRepoKey(cleanWs, repoRoot);
-    if (stratumStores.has(repoKey)) return stratumStores.get(repoKey);
-    let store = createEmptyStratumStore({ repoKey, workspaceId: cleanWs });
-    try {
-      const fp = getStratumFilePath(repoKey);
-      if (fs.existsSync(fp)) {
-        const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
-        store = normalizeStratumStore(parsed, { repoKey, workspaceId: cleanWs });
-      }
-    } catch {}
-    stratumStores.set(repoKey, store);
-    return store;
-  };
-
-  const persistStratumStore = store => {
-    if (!store || !store.repoKey) return;
-    try {
-      const fp = getStratumFilePath(store.repoKey);
-      writeJsonAtomicSync(fp, store, 0o600);
-    } catch {}
-  };
-
-  const getGitHeadCommit = dir => {
-    if (!dir || !fs.existsSync(path.join(dir, '.git'))) return '';
-    const r = runGitSync(dir, ['rev-parse', 'HEAD'], 8_000);
-    return r.ok ? String(r.stdout || '').trim().slice(0, 64) : '';
-  };
-
-  const getGitChangedFilesBetween = (dir, fromCommit, toCommit = 'HEAD') => {
-    if (!dir || !fromCommit || !fs.existsSync(path.join(dir, '.git'))) return [];
-    const r = runGitSync(dir, ['diff', '--name-only', `${fromCommit}..${toCommit}`], 10_000);
-    if (!r.ok) return [];
-    return String(r.stdout || '')
-      .split(/\r?\n/)
-      .map(s => s.trim().replace(/\\/g, '/'))
-      .filter(Boolean);
-  };
-
-  const readGitLogCoChangeRaw = (dir, maxCommits = 60) => {
-    if (!dir || !fs.existsSync(path.join(dir, '.git'))) return '';
-    const cap = Math.max(5, Math.min(200, Number(maxCommits) || 60));
-    const r = runGitSync(dir, ['log', `-n`, String(cap), '--format=__STRATUM_COMMIT__%H|%aI', '--name-only'], 12_000);
-    return r.ok ? String(r.stdout || '') : '';
-  };
 
   const resolveStratumTargetDir = (workspaceId = 'default', sessionId = '') => {
     const cleanWs = normalizeWorkspaceId(workspaceId || 'default');
@@ -638,6 +466,7 @@ export function createCodingSessionManager({
     worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
     editPlan: s.editPlan || null,
     lastDiagnostics: s.lastDiagnostics || null,
+    assayLedger: s.assayLedger ? normalizeAssayLedger(s.assayLedger) : createEmptyAssayLedger(),
     pullRequestUrl: s.pullRequestUrl || '',
     pullRequestNumber: Number(s.pullRequestNumber || 0),
     createdAt: s.createdAt,
@@ -698,6 +527,7 @@ export function createCodingSessionManager({
             worktreeEpoch: Math.max(0, Number(item.worktreeEpoch) || 0),
             editPlan: item.editPlan && typeof item.editPlan === 'object' ? item.editPlan : null,
             lastDiagnostics: item.lastDiagnostics || null,
+            assayLedger: item.assayLedger ? normalizeAssayLedger(item.assayLedger) : createEmptyAssayLedger(),
             pullRequestUrl: String(item.pullRequestUrl || ''),
             pullRequestNumber: Number(item.pullRequestNumber || 0),
             createdAt: item.createdAt || new Date().toISOString(),
@@ -4145,765 +3975,27 @@ export function createCodingSessionManager({
     return { ok: true, rootDir: base, session: null, mode: 'repo' };
   };
 
-  const loadLspConfig = ({ workspaceId = 'default', sessionId = '' } = {}) => {
-    const rootRes = resolveIntelRoot(workspaceId, sessionId);
-    if (!rootRes.ok) return rootRes;
-    const { rootDir, mode } = rootRes;
-    let parsed = parseLspConfigJson('', '.lsp.json');
-    let configExists = false;
-    try {
-      const cfg = resolveInsideDir(rootDir, '.lsp.json');
-      if (fs.existsSync(cfg.absPath) && fs.statSync(cfg.absPath).isFile()) {
-        const stat = fs.statSync(cfg.absPath);
-        if (stat.size <= 64 * 1024) {
-          configExists = true;
-          parsed = parseLspConfigJson(fs.readFileSync(cfg.absPath, 'utf8'), '.lsp.json');
-        }
-      }
-    } catch (err) {
-      return { ok: false, status: 400, error: String(err?.message || 'Invalid .lsp.json path') };
-    }
-    const builtinServer = {
-      id: 'builtin-typescript',
-      command: 'typescript-language-service',
-      args: ['in-process'],
-      extensions: ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'],
-      languages: ['typescript', 'javascript'],
-      builtin: true,
-    };
-    return {
-      ok: parsed.ok,
-      mode,
-      configExists,
-      sourcePath: '.lsp.json',
-      builtinAvailable: true,
-      servers: [builtinServer, ...(parsed.servers || [])],
-      customServers: parsed.servers || [],
-      rejected: parsed.rejected || [],
-      ...(parsed.error ? { error: parsed.error } : {}),
-    };
-  };
-
-  const collectCodeFilesForTs = (rootDir, ensureRelPath = '', maxFiles = 160) => {
-    const realRoot = fs.realpathSync(rootDir);
-    const out = new Set();
-    const walk = (dir, depth = 0) => {
-      if (depth > 6 || out.size >= maxFiles) return;
-      let entries = [];
-      try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return;
-      }
-      for (const ent of entries) {
-        if (out.size >= maxFiles) break;
-        if (ent.name.startsWith('.') && ent.name !== '.') continue;
-        if (ent.isSymbolicLink()) continue;
-        const abs = path.join(dir, ent.name);
-        if (ent.isDirectory()) {
-          if (SKIP_DIRS.has(ent.name)) continue;
-          walk(abs, depth + 1);
-        } else if (ent.isFile() && /\.(?:ts|tsx|js|jsx|mjs|cjs)$/i.test(ent.name)) {
-          try {
-            const rel = path.relative(realRoot, abs).replace(/\\/g, '/');
-            const st = fs.statSync(abs);
-            if (st.size <= 250_000) out.add(rel);
-          } catch {}
-        }
-      }
-    };
-    if (ensureRelPath) {
-      try {
-        const safe = resolveInsideDir(realRoot, ensureRelPath);
-        if (fs.existsSync(safe.absPath) && fs.statSync(safe.absPath).isFile()) {
-          out.add(safe.relPath);
-        }
-      } catch {}
-    }
-    walk(realRoot, 0);
-    return { realRoot, files: Array.from(out) };
-  };
-
-  const resolveLocalTscBin = () => {
-    const candidates = [
-      path.join(process.cwd(), 'node_modules', '.bin', 'tsc'),
-      path.join(process.cwd(), 'node_modules', 'typescript', 'bin', 'tsc'),
-    ];
-    return candidates.find(p => {
-      try {
-        return fs.existsSync(p) && fs.statSync(p).isFile();
-      } catch {
-        return false;
-      }
-    }) || '';
-  };
-
-  const langIdForTsPath = relPath => {
-    const low = String(relPath || '').toLowerCase();
-    if (low.endsWith('.tsx')) return 'typescriptreact';
-    if (low.endsWith('.jsx')) return 'javascriptreact';
-    if (low.endsWith('.js') || low.endsWith('.mjs') || low.endsWith('.cjs')) return 'javascript';
-    return 'typescript';
-  };
-
-  const lspSymbolKindName = num => {
-    const map = {
-      1: 'file', 2: 'module', 3: 'namespace', 4: 'package', 5: 'class',
-      6: 'method', 7: 'property', 8: 'field', 9: 'constructor', 10: 'enum',
-      11: 'interface', 12: 'function', 13: 'variable', 14: 'constant',
-      15: 'string', 16: 'number', 17: 'boolean', 18: 'array', 19: 'object',
-      20: 'key', 21: 'null', 22: 'enumMember', 23: 'struct', 24: 'event',
-      25: 'operator', 26: 'typeParameter',
-    };
-    return map[Number(num)] || 'symbol';
-  };
-
-  const readLspConfigSafe = realRoot => {
-    try {
-      const cfg = resolveInsideDir(realRoot, '.lsp.json');
-      if (fs.existsSync(cfg.absPath) && fs.statSync(cfg.absPath).isFile()) {
-        const stat = fs.statSync(cfg.absPath);
-        if (stat.size <= 64 * 1024) {
-          return parseLspConfigJson(fs.readFileSync(cfg.absPath, 'utf8'), '.lsp.json');
-        }
-      }
-    } catch {}
-    return parseLspConfigJson('', '.lsp.json');
-  };
-
-  const getOrCreateLspDaemon = (realRoot, tscBin) => {
-    const existing = lspDaemonPool.get(realRoot);
-    if (existing && !existing.closed && !existing.disposing) {
-      existing.reuseCount += 1;
-      return existing;
-    }
-    if (existing) {
-      closeLspDaemon(existing);
-    }
-
-    const proc = spawn(tscBin, ['--lsp', '--stdio'], {
-      cwd: realRoot,
-      shell: false,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: sanitizeSandboxEnv(process.env),
-    });
-
-    let nextId = 1;
-    let recvBuf = Buffer.alloc(0);
-    const pending = new Map();
-    const nowIso = new Date().toISOString();
-
-    const daemon = {
-      realRoot,
-      proc,
-      pid: proc.pid || null,
-      closed: false,
-      disposing: false,
-      idleTimer: null,
-      openDocs: new Map(), // absPath -> { uri, languageId, version, text }
-      queue: Promise.resolve(),
-      reuseCount: 0,
-      didOpenCount: 0,
-      didChangeCount: 0,
-      requestCount: 0,
-      createdAt: nowIso,
-      lastUsedAt: nowIso,
-      notify: () => {},
-      request: () => Promise.reject(new Error('LSP daemon not ready.')),
-      initPromise: null,
-    };
-
-    const rejectAll = err => {
-      for (const p of pending.values()) p.reject(err);
-      pending.clear();
-    };
-
-    const writeMsg = obj => {
-      if (daemon.closed || proc.stdin.destroyed) return;
-      const bodyBuf = Buffer.from(JSON.stringify(obj), 'utf8');
-      const hdrBuf = Buffer.from(`Content-Length: ${bodyBuf.length}\r\n\r\n`, 'ascii');
-      proc.stdin.write(Buffer.concat([hdrBuf, bodyBuf]));
-    };
-
-    const notify = (method, params) => writeMsg({ jsonrpc: '2.0', method, params });
-
-    const request = (method, params, timeoutMs = 10_000) =>
-      new Promise((resolve, reject) => {
-        if (daemon.closed) return reject(new Error('LSP process is not running.'));
-        const id = nextId++;
-        const timer = setTimeout(() => {
-          pending.delete(id);
-          reject(new Error(`LSP request "${method}" timed out.`));
-        }, timeoutMs);
-        pending.set(id, {
-          resolve: val => {
-            clearTimeout(timer);
-            resolve(val);
-          },
-          reject: err => {
-            clearTimeout(timer);
-            reject(err);
-          },
-        });
-        writeMsg({ jsonrpc: '2.0', id, method, params });
-      });
-
-    daemon.notify = notify;
-    daemon.request = request;
-
-    const handleExit = err => {
-      if (daemon.closed) return;
-      daemon.closed = true;
-      if (daemon.idleTimer) {
-        clearTimeout(daemon.idleTimer);
-        daemon.idleTimer = null;
-      }
-      if (lspDaemonPool.get(realRoot) === daemon) {
-        lspDaemonPool.delete(realRoot);
-      }
-      rejectAll(err || new Error('TypeScript LSP process closed unexpectedly.'));
-    };
-
-    proc.on('error', err => handleExit(err));
-    proc.on('close', () => handleExit(new Error('TypeScript LSP process closed unexpectedly.')));
-
-    proc.stdout.on('data', chunk => {
-      recvBuf = Buffer.concat([recvBuf, chunk]);
-      while (true) {
-        const headerEnd = recvBuf.indexOf('\r\n\r\n');
-        if (headerEnd < 0) break;
-        const headerStr = recvBuf.subarray(0, headerEnd).toString('ascii');
-        const m = headerStr.match(/Content-Length:\s*(\d+)/i);
-        if (!m) {
-          recvBuf = recvBuf.subarray(headerEnd + 4);
-          continue;
-        }
-        const len = Number(m[1]);
-        if (recvBuf.length < headerEnd + 4 + len) break;
-        const body = recvBuf.subarray(headerEnd + 4, headerEnd + 4 + len).toString('utf8');
-        recvBuf = recvBuf.subarray(headerEnd + 4 + len);
-        try {
-          const msg = JSON.parse(body);
-          if (msg && msg.id !== undefined && msg.method) {
-            writeMsg({
-              jsonrpc: '2.0',
-              id: msg.id,
-              result: msg.method === 'workspace/configuration' ? [] : null,
-            });
-          } else if (msg && msg.id !== undefined && pending.has(msg.id)) {
-            const p = pending.get(msg.id);
-            pending.delete(msg.id);
-            if (msg.error) p.reject(new Error(msg.error.message || 'LSP request failed'));
-            else p.resolve(msg.result);
-          }
-        } catch {}
-      }
-    });
-
-    daemon.initPromise = request('initialize', {
-      processId: process.pid,
-      rootUri: pathToFileURL(realRoot).href,
-      workspaceFolders: [{ uri: pathToFileURL(realRoot).href, name: path.basename(realRoot) || 'workspace' }],
-      capabilities: {
-        textDocument: {
-          hover: { contentFormat: ['markdown', 'plaintext'] },
-          documentSymbol: { hierarchicalDocumentSymbolSupport: true },
-          definition: {},
-          references: {},
-          rename: { prepareSupport: true },
-        },
-      },
-    }).then(() => {
-      notify('initialized', {});
-    }).catch(err => {
-      closeLspDaemon(daemon);
-      throw err;
-    });
-
-    lspDaemonPool.set(realRoot, daemon);
-    touchLspDaemonIdleTimer(daemon);
-    return daemon;
-  };
-
-  const syncLspDocument = (daemon, abs, rel, text) => {
-    const uri = pathToFileURL(abs).href;
-    const prev = daemon.openDocs.get(abs);
-    if (!prev) {
-      const languageId = langIdForTsPath(rel);
-      daemon.openDocs.set(abs, { uri, languageId, version: 1, text });
-      daemon.didOpenCount += 1;
-      daemon.notify('textDocument/didOpen', {
-        textDocument: { uri, languageId, version: 1, text },
-      });
-      return;
-    }
-    if (prev.text !== text) {
-      prev.version += 1;
-      prev.text = text;
-      daemon.didChangeCount += 1;
-      daemon.notify('textDocument/didChange', {
-        textDocument: { uri: prev.uri, version: prev.version },
-        contentChanges: [{ text }],
-      });
-    }
-  };
-
-  const runTsLspSession = async (rootDir, ensureRelPath, actionFn, opts = {}) => {
-    const session = opts?.session || null;
-    const expectedEpoch = opts?.expectedEpoch;
-    const tscBin = resolveLocalTscBin();
-    if (!tscBin) {
-      throw new Error('Local TypeScript compiler binary (node_modules/.bin/tsc) not found.');
-    }
-    const { realRoot, files } = collectCodeFilesForTs(rootDir, ensureRelPath, LSP_PRELOAD_MAX_FILES);
-    const absByRel = new Map();
-    const relByAbs = new Map();
-    const contentByAbs = new Map();
-    for (const rel of files) {
-      const abs = path.resolve(realRoot, rel);
-      try {
-        const txt = fs.readFileSync(abs, 'utf8');
-        absByRel.set(rel, abs);
-        relByAbs.set(abs, rel);
-        contentByAbs.set(abs, txt);
-      } catch {}
-    }
-
-    const resolveTarget = relPath => {
-      const clean = sanitizeRelPath(relPath);
-      if (!clean) return { ok: false, status: 400, error: 'File path is required.' };
-      const safe = resolveInsideDir(realRoot, clean);
-      if (!contentByAbs.has(safe.absPath)) {
-        if (!fs.existsSync(safe.absPath) || !fs.statSync(safe.absPath).isFile()) {
-          return { ok: false, status: 404, error: `File not found: ${clean}` };
-        }
-        if (!/\.(?:ts|tsx|js|jsx|mjs|cjs)$/i.test(safe.relPath)) {
-          const cfg = readLspConfigSafe(realRoot);
-          const matched = getLspServerForPath(cfg, safe.relPath);
-          return {
-            ok: false,
-            status: 400,
-            error: matched
-              ? `External LSP server "${matched.id}" configured for ${safe.relPath}.`
-              : `Built-in LSP supports TS/JS/JSX/TSX/MJS/CJS files. Configure .lsp.json for ${safe.relPath}.`,
-          };
-        }
-        const txt = fs.readFileSync(safe.absPath, 'utf8');
-        contentByAbs.set(safe.absPath, txt);
-        absByRel.set(safe.relPath, safe.absPath);
-        relByAbs.set(safe.absPath, safe.relPath);
-      }
-      return {
-        ok: true,
-        relPath: safe.relPath,
-        absPath: safe.absPath,
-        uri: pathToFileURL(safe.absPath).href,
-        text: contentByAbs.get(safe.absPath) || '',
-      };
-    };
-
-    const getPreviewLine = (abs, line) => {
-      let txt = contentByAbs.get(abs);
-      if (txt === undefined) {
-        try {
-          if (abs.startsWith(realRoot + path.sep) && !fs.lstatSync(abs).isSymbolicLink()) {
-            txt = fs.readFileSync(abs, 'utf8');
-            contentByAbs.set(abs, txt);
-          }
-        } catch {}
-      }
-      const lines = String(txt || '').split(/\r?\n/);
-      return String(lines[Math.max(0, line - 1)] || '').trim().slice(0, 180);
-    };
-
-    const confinedAbsFromUri = uri => {
-      if (!uri || !String(uri).startsWith('file://')) return null;
-      try {
-        const abs = path.resolve(fileURLToPath(uri));
-        if (!abs.startsWith(realRoot + path.sep)) return null;
-        return abs;
-      } catch {
-        return null;
-      }
-    };
-
-    const tgtCheck = resolveTarget(ensureRelPath);
-    if (!tgtCheck.ok) return tgtCheck;
-
-    const daemon = getOrCreateLspDaemon(realRoot, tscBin);
-    const runTask = async () => {
-      if (daemon.closed || daemon.disposing) {
-        throw new Error('TypeScript LSP daemon is shutting down.');
-      }
-      if (daemon.idleTimer) {
-        clearTimeout(daemon.idleTimer);
-        daemon.idleTimer = null;
-      }
-      try {
-        await daemon.initPromise;
-        // Re-validate worktreeEpoch after waiting in the daemon queue so mutations
-        // committed while queued cannot mix revisions with this query.
-        if (session) {
-          const epAfterWait = evaluateExpectedWorktreeEpoch(session.worktreeEpoch, expectedEpoch);
-          if (!epAfterWait.ok) return epAfterWait;
-          daemon.worktreeEpoch = Math.max(0, Number(session.worktreeEpoch) || 0);
-        }
-        // Always sync the requested target file first, then workspace peers
-        syncLspDocument(daemon, tgtCheck.absPath, tgtCheck.relPath, contentByAbs.get(tgtCheck.absPath) || '');
-        let synced = 1;
-        for (const [abs, txt] of contentByAbs.entries()) {
-          if (abs === tgtCheck.absPath) continue;
-          if (synced >= LSP_PRELOAD_MAX_FILES) break;
-          const rel = relByAbs.get(abs) || path.relative(realRoot, abs).replace(/\\/g, '/');
-          syncLspDocument(daemon, abs, rel, txt || '');
-          synced += 1;
-        }
-        daemon.requestCount += 1;
-        daemon.lastUsedAt = new Date().toISOString();
-        const worktreeEpoch = session ? Math.max(0, Number(session.worktreeEpoch) || 0) : undefined;
-        return await actionFn({
-          realRoot,
-          tgt: tgtCheck,
-          request: daemon.request,
-          confinedAbsFromUri,
-          relByAbs,
-          contentByAbs,
-          getPreviewLine,
-          worktreeEpoch,
-        });
-      } finally {
-        touchLspDaemonIdleTimer(daemon);
-      }
-    };
-
-    const nextPromise = daemon.queue.then(runTask, runTask);
-    daemon.queue = nextPromise.catch(() => {});
-    return nextPromise;
-  };
-
-  const formatLspHoverContents = contents => {
-    if (!contents) return { signature: '', documentation: '' };
-    const raw =
-      typeof contents === 'string'
-        ? contents
-        : Array.isArray(contents)
-          ? contents.map(c => (typeof c === 'string' ? c : c?.value || '')).join('\n\n')
-          : contents.value || '';
-    const cleaned = String(raw || '').trim();
-    const fence = cleaned.match(/```[a-zA-Z0-9_-]*\n([\s\S]*?)```/);
-    if (fence) {
-      const signature = fence[1].trim();
-      const rest = cleaned.replace(fence[0], '').trim();
-      return { signature, documentation: rest };
-    }
-    return { signature: cleaned, documentation: '' };
-  };
-
-  const lspHover = async ({ workspaceId = 'default', sessionId = '', path: relPath = '', line = 1, column = 1, expectedEpoch = undefined } = {}) => {
-    const rootRes = resolveIntelRoot(workspaceId, sessionId);
-    if (!rootRes.ok) return rootRes;
-    if (rootRes.session) {
-      const epChk = evaluateExpectedWorktreeEpoch(rootRes.session.worktreeEpoch, expectedEpoch);
-      if (!epChk.ok) return epChk;
-    }
-    try {
-      return await runTsLspSession(rootRes.rootDir, relPath, async ({ tgt, request, getPreviewLine, worktreeEpoch }) => {
-        const l0 = Math.max(0, (Number(line) || 1) - 1);
-        const c0 = Math.max(0, (Number(column) || 1) - 1);
-        const res = await request('textDocument/hover', {
-          textDocument: { uri: tgt.uri },
-          position: { line: l0, character: c0 },
-        });
-        const epochField = worktreeEpoch !== undefined ? { worktreeEpoch } : {};
-        if (!res || !res.contents) {
-          return { ok: true, found: false, path: tgt.relPath, line: Number(line) || 1, column: Number(column) || 1, ...epochField };
-        }
-        const { signature, documentation } = formatLspHoverContents(res.contents);
-        const hoverLine = (res.range?.start?.line ?? l0) + 1;
-        const hoverCol = (res.range?.start?.character ?? c0) + 1;
-        return {
-          ok: true,
-          found: true,
-          path: tgt.relPath,
-          line: hoverLine,
-          column: hoverCol,
-          kind: 'type',
-          signature,
-          documentation,
-          preview: getPreviewLine(tgt.absPath, hoverLine),
-          ...epochField,
-        };
-      }, { session: rootRes.session, expectedEpoch });
-    } catch (err) {
-      return { ok: false, status: 400, error: String(err?.message || 'LSP hover failed') };
-    }
-  };
-
-  const lspDefinition = async ({ workspaceId = 'default', sessionId = '', path: relPath = '', line = 1, column = 1, expectedEpoch = undefined } = {}) => {
-    const rootRes = resolveIntelRoot(workspaceId, sessionId);
-    if (!rootRes.ok) return rootRes;
-    if (rootRes.session) {
-      const epChk = evaluateExpectedWorktreeEpoch(rootRes.session.worktreeEpoch, expectedEpoch);
-      if (!epChk.ok) return epChk;
-    }
-    try {
-      return await runTsLspSession(rootRes.rootDir, relPath, async ({ realRoot, tgt, request, confinedAbsFromUri, relByAbs, getPreviewLine, worktreeEpoch }) => {
-        const l0 = Math.max(0, (Number(line) || 1) - 1);
-        const c0 = Math.max(0, (Number(column) || 1) - 1);
-        const res = await request('textDocument/definition', {
-          textDocument: { uri: tgt.uri },
-          position: { line: l0, character: c0 },
-        });
-        const rawList = Array.isArray(res) ? res : res ? [res] : [];
-        const locations = [];
-        for (const d of rawList.slice(0, 20)) {
-          const uri = d.targetUri || d.uri;
-          const range = d.targetSelectionRange || d.targetRange || d.range;
-          const abs = confinedAbsFromUri(uri);
-          if (!abs || !range) continue;
-          const rel = relByAbs.get(abs) || path.relative(realRoot, abs).replace(/\\/g, '/');
-          const ln = (range.start?.line ?? 0) + 1;
-          const col = (range.start?.character ?? 0) + 1;
-          locations.push({
-            path: rel,
-            line: ln,
-            column: col,
-            name: '',
-            kind: 'def',
-            preview: getPreviewLine(abs, ln),
-          });
-        }
-        return { ok: true, path: tgt.relPath, locations, ...(worktreeEpoch !== undefined ? { worktreeEpoch } : {}) };
-      }, { session: rootRes.session, expectedEpoch });
-    } catch (err) {
-      return { ok: false, status: 400, error: String(err?.message || 'LSP definition lookup failed') };
-    }
-  };
-
-  const lspReferences = async ({ workspaceId = 'default', sessionId = '', path: relPath = '', line = 1, column = 1, expectedEpoch = undefined } = {}) => {
-    const rootRes = resolveIntelRoot(workspaceId, sessionId);
-    if (!rootRes.ok) return rootRes;
-    if (rootRes.session) {
-      const epChk = evaluateExpectedWorktreeEpoch(rootRes.session.worktreeEpoch, expectedEpoch);
-      if (!epChk.ok) return epChk;
-    }
-    try {
-      return await runTsLspSession(rootRes.rootDir, relPath, async ({ realRoot, tgt, request, confinedAbsFromUri, relByAbs, getPreviewLine, worktreeEpoch }) => {
-        const l0 = Math.max(0, (Number(line) || 1) - 1);
-        const c0 = Math.max(0, (Number(column) || 1) - 1);
-        const res = await request('textDocument/references', {
-          textDocument: { uri: tgt.uri },
-          position: { line: l0, character: c0 },
-          context: { includeDeclaration: true },
-        });
-        const rawList = Array.isArray(res) ? res : [];
-        const locations = [];
-        for (const ref of rawList.slice(0, 100)) {
-          const abs = confinedAbsFromUri(ref.uri);
-          if (!abs || !ref.range) continue;
-          const rel = relByAbs.get(abs) || path.relative(realRoot, abs).replace(/\\/g, '/');
-          const ln = (ref.range.start?.line ?? 0) + 1;
-          const col = (ref.range.start?.character ?? 0) + 1;
-          locations.push({
-            path: rel,
-            line: ln,
-            column: col,
-            isDefinition: false,
-            isWriteAccess: false,
-            preview: getPreviewLine(abs, ln),
-          });
-        }
-        return { ok: true, path: tgt.relPath, count: locations.length, locations, ...(worktreeEpoch !== undefined ? { worktreeEpoch } : {}) };
-      }, { session: rootRes.session, expectedEpoch });
-    } catch (err) {
-      return { ok: false, status: 400, error: String(err?.message || 'LSP references lookup failed') };
-    }
-  };
-
-  const lspSymbols = async ({ workspaceId = 'default', sessionId = '', path: relPath = '', expectedEpoch = undefined } = {}) => {
-    const rootRes = resolveIntelRoot(workspaceId, sessionId);
-    if (!rootRes.ok) return rootRes;
-    if (rootRes.session) {
-      const epChk = evaluateExpectedWorktreeEpoch(rootRes.session.worktreeEpoch, expectedEpoch);
-      if (!epChk.ok) return epChk;
-    }
-    try {
-      return await runTsLspSession(rootRes.rootDir, relPath, async ({ tgt, request, worktreeEpoch }) => {
-        const res = await request('textDocument/documentSymbol', {
-          textDocument: { uri: tgt.uri },
-        });
-        const symbols = [];
-        const visit = (item, container = '') => {
-          if (!item || symbols.length >= 160) return;
-          const name = String(item.name || '').trim();
-          const range = item.selectionRange || item.range || item.location?.range;
-          const rawKind = lspSymbolKindName(item.kind);
-          if (name && range) {
-            symbols.push({
-              name,
-              kind: formatLspSymbolKind(rawKind),
-              rawKind,
-              line: (range.start?.line ?? 0) + 1,
-              column: (range.start?.character ?? 0) + 1,
-              containerName: item.containerName || container,
-            });
-          }
-          if (Array.isArray(item.children)) {
-            for (const ch of item.children) visit(ch, name || container);
-          }
-        };
-        if (Array.isArray(res)) {
-          for (const item of res) visit(item, '');
-        }
-        return { ok: true, path: tgt.relPath, count: symbols.length, symbols, ...(worktreeEpoch !== undefined ? { worktreeEpoch } : {}) };
-      }, { session: rootRes.session, expectedEpoch });
-    } catch (err) {
-      return { ok: false, status: 400, error: String(err?.message || 'LSP symbols lookup failed') };
-    }
-  };
-
-  const lspRename = async ({
-    workspaceId = 'default',
-    sessionId = '',
-    path: relPath = '',
-    line = 1,
-    column = 1,
-    newName = '',
-    dryRun = true,
-    expectedEpoch = undefined,
-  } = {}) => {
-    const cleanNew = String(newName || '').trim();
-    if (!/^[A-Za-z_$][A-Za-z0-9_$]{0,79}$/.test(cleanNew)) {
-      return { ok: false, status: 400, error: `Invalid identifier name "${cleanNew}".` };
-    }
-    const rootRes = resolveIntelRoot(workspaceId, sessionId);
-    if (!rootRes.ok) return rootRes;
-    if (!dryRun && !rootRes.session) {
-      return { ok: false, status: 400, error: 'Applying cross-file rename requires an active coding worktree session.' };
-    }
-    if (rootRes.session && (!dryRun || expectedEpoch !== undefined)) {
-      const epChk = evaluateExpectedWorktreeEpoch(rootRes.session.worktreeEpoch, expectedEpoch);
-      if (!epChk.ok) return epChk;
-    }
-    try {
-      return await runTsLspSession(rootRes.rootDir, relPath, async ({ realRoot, tgt, request, confinedAbsFromUri, relByAbs, contentByAbs, getPreviewLine }) => {
-        const l0 = Math.max(0, (Number(line) || 1) - 1);
-        const c0 = Math.max(0, (Number(column) || 1) - 1);
-        let oldName = '';
-        try {
-          const prep = await request('textDocument/prepareRename', {
-            textDocument: { uri: tgt.uri },
-            position: { line: l0, character: c0 },
-          });
-          if (prep && typeof prep.placeholder === 'string') oldName = prep.placeholder;
-        } catch {}
-
-        const edit = await request('textDocument/rename', {
-          textDocument: { uri: tgt.uri },
-          position: { line: l0, character: c0 },
-          newName: cleanNew,
-        });
-        if (!edit || (!edit.changes && !Array.isArray(edit.documentChanges))) {
-          return { ok: false, status: 400, error: 'Symbol cannot be renamed at this position.' };
-        }
-
-        const editsByAbs = new Map();
-        const addEditList = (uri, textEdits) => {
-          const abs = confinedAbsFromUri(uri);
-          if (!abs || !Array.isArray(textEdits)) return;
-          const rel = relByAbs.get(abs) || path.relative(realRoot, abs).replace(/\\/g, '/');
-          const arr = editsByAbs.get(abs) || [];
-          for (const te of textEdits) {
-            if (!te?.range) continue;
-            arr.push({
-              rel,
-              range: te.range,
-              newText: String(te.newText ?? cleanNew),
-            });
-          }
-          if (arr.length) editsByAbs.set(abs, arr);
-        };
-
-        if (edit.changes && typeof edit.changes === 'object') {
-          for (const [uri, list] of Object.entries(edit.changes)) addEditList(uri, list);
-        }
-        if (Array.isArray(edit.documentChanges)) {
-          for (const dc of edit.documentChanges) {
-            if (dc?.textDocument?.uri && Array.isArray(dc.edits)) {
-              addEditList(dc.textDocument.uri, dc.edits);
-            }
-          }
-        }
-
-        const previewLocs = [];
-        for (const [abs, list] of editsByAbs.entries()) {
-          for (const item of list) {
-            const ln = (item.range.start?.line ?? 0) + 1;
-            const col = (item.range.start?.character ?? 0) + 1;
-            previewLocs.push({ path: item.rel, line: ln, column: col, preview: getPreviewLine(abs, ln) });
-          }
-        }
-        const preview = computeRenamePreviewSummary(previewLocs, oldName || 'symbol', cleanNew);
-        if (dryRun) {
-          return {
-            ok: true,
-            dryRun: true,
-            applied: false,
-            oldName: oldName || 'symbol',
-            newName: cleanNew,
-            fileCount: preview.fileCount,
-            preview,
-            locations: previewLocs,
-          };
-        }
-
-        // Apply atomically with FeAVL snapshots
-        snapshotWorkspaceFiles(rootRes.session, 'pre_rename');
-        const modifiedFiles = [];
-        for (const [abs, list] of editsByAbs.entries()) {
-          const rel = list[0].rel;
-          const safe = resolveInsideDir(realRoot, rel);
-          let text = contentByAbs.get(abs) ?? fs.readFileSync(safe.absPath, 'utf8');
-          const spans = list
-            .map(item => ({
-              start: offsetFromLineCol(text, (item.range.start?.line ?? 0) + 1, (item.range.start?.character ?? 0) + 1),
-              end: offsetFromLineCol(text, (item.range.end?.line ?? 0) + 1, (item.range.end?.character ?? 0) + 1),
-              newText: item.newText,
-            }))
-            .sort((a, b) => b.start - a.start);
-          for (const sp of spans) {
-            text = text.slice(0, sp.start) + sp.newText + text.slice(sp.end);
-          }
-          fs.writeFileSync(safe.absPath, text, 'utf8');
-          modifiedFiles.push(rel);
-        }
-        snapshotWorkspaceFiles(rootRes.session, 'post_rename');
-        const worktreeEpoch = bumpWorktreeEpoch(rootRes.session, 'code_lsp_rename');
-        persistCodingState();
-        emitSessionEvent(rootRes.session.sessionId, {
-          type: 'lsp_rename',
-          sessionId: rootRes.session.sessionId,
-          oldName: oldName || 'symbol',
-          newName: cleanNew,
-          modifiedFiles,
-          worktreeEpoch,
-        });
-        return {
-          ok: true,
-          dryRun: false,
-          applied: true,
-          oldName: oldName || 'symbol',
-          newName: cleanNew,
-          fileCount: modifiedFiles.length,
-          modifiedFiles,
-          worktreeEpoch,
-          preview,
-        };
-      });
-    } catch (err) {
-      return { ok: false, status: 400, error: String(err?.message || 'LSP rename failed') };
-    }
-  };
+  const {
+    loadLspConfig,
+    lspHover,
+    lspDefinition,
+    lspReferences,
+    lspSymbols,
+    lspRename,
+  } = createCodingLspManager({
+    resolveIntelRoot,
+    resolveInsideDir,
+    sanitizeRelPath,
+    SKIP_DIRS,
+    lspDaemonPool,
+    closeLspDaemon,
+    touchLspDaemonIdleTimer,
+    lspPreloadMaxFiles: LSP_PRELOAD_MAX_FILES,
+    snapshotWorkspaceFiles,
+    bumpWorktreeEpoch,
+    persistCodingState,
+    emitSessionEvent,
+  });
 
   const runSecurityAudit = async ({ workspaceId = 'default', sessionId = '', scope = 'worktree' } = {}) => {
     const rootRes = resolveIntelRoot(workspaceId, sessionId);
@@ -5327,6 +4419,61 @@ export function createCodingSessionManager({
       ...(dra ? { draFlaggedHunks: dra.flaggedHunks, draSummary: dra.summary } : {}),
     });
 
+    let assayEvidence = getAssayVerificationStatus(s.assayLedger);
+    try {
+      refreshSessionAssayDecay(s);
+      const shipBoundFiles = [];
+      for (const p of Array.from(s.modifiedFiles || [])) {
+        if (p && !shipBoundFiles.includes(p)) shipBoundFiles.push(p);
+      }
+      const shipStatusMap = parseGitStatusMap(s.worktreeDir);
+      for (const p of shipStatusMap.keys()) {
+        if (p && !shipBoundFiles.includes(p)) shipBoundFiles.push(p);
+      }
+      const planTargets = Array.isArray(s.editPlan?.targetFiles)
+        ? s.editPlan.targetFiles
+        : Array.isArray(s.activePlan?.targetFiles)
+          ? s.activePlan.targetFiles
+          : [];
+      for (const p of planTargets) {
+        if (p && !shipBoundFiles.includes(p)) shipBoundFiles.push(p);
+      }
+      const shipAssayChecks = [
+        {
+          kind: 'diagnostics',
+          command: 'diagnostics',
+          passed: Boolean(diag?.ok && Number(diag?.errorCount || 0) === 0),
+          summary: `${Number(diag?.errorCount || 0)} error(s), ${Number(diag?.warningCount || 0)} warning(s)`,
+        },
+        {
+          kind: 'security',
+          command: 'security:diff',
+          passed: security?.passed !== false,
+          summary: String(security?.summary || (security?.passed !== false ? 'security passed' : 'security failed')),
+        },
+      ];
+      if (dra) {
+        shipAssayChecks.push({
+          kind: 'dra',
+          command: 'dra:diff',
+          passed: Number(dra.flaggedHunks || 0) === 0,
+          summary: String(dra.summary || `${Number(dra.flaggedHunks || 0)} flagged hunk(s)`),
+        });
+      }
+      if (!testRun.skipped) {
+        shipAssayChecks.push({
+          kind: 'tests',
+          command: String(testRun.command || 'npm test'),
+          passed: Boolean(testRun.ok),
+          summary: testRun.ok ? `passed (${testRun.command})` : `failed exit ${testRun.exitCode} (${testRun.command})`,
+        });
+      }
+      assayEvidence = recordSessionAssayChecks(s, shipAssayChecks, shipBoundFiles);
+      persistCodingState();
+    } catch (err) {
+      void err;
+    }
+
     // Phase 2: Write verified findings back to Stratum ONLY after passing /ship checks
     // and passing RAC-lineage provenance gating (never writing tainted web/MCP text to L1).
     let stratumUpdate = null;
@@ -5507,6 +4654,7 @@ export function createCodingSessionManager({
       stack,
       testRun,
       repoPolicies,
+      assayEvidence,
       ...(dra ? { dra } : {}),
       ...(s.lastVerification ? { lastVerification: s.lastVerification } : {}),
       ...(previewProbe ? { previewProbe } : {}),
@@ -5515,1424 +4663,32 @@ export function createCodingSessionManager({
     };
   };
 
-  const verifyPatch = async ({
-    workspaceId = 'default',
-    sessionId = '',
-    originalRequest = '',
-    runTests = false,
-    testCommand = 'npm test',
-    devServerUrl = '',
-    needsVisualConfirmation = false,
-    skipBlindVerification = false,
-    autoPruneResidue = false,
-    blindVerifierFn = null,
-  } = {}) => {
-    const chk = requireSession(workspaceId, sessionId);
-    if (!chk.ok) return chk;
-    const s = chk.session;
-
-    let draPruneResult = null;
-    if (autoPruneResidue) {
-      draPruneResult = await pruneDeltaResidue({
-        workspaceId,
-        sessionId,
-        originalRequest,
-        targetFiles: Array.isArray(s.activePlan?.targetFiles) ? s.activePlan.targetFiles : [],
-        autoRevert: true,
-        runTests: false,
-      });
-    }
-
-    const diffRes = await getDiff({ workspaceId, sessionId });
-    const changedFiles = diffRes?.ok && Array.isArray(diffRes.files)
-      ? diffRes.files.map(f => String(f?.path || '')).filter(Boolean)
-      : Array.from(s.modifiedFiles || []);
-    const diffText = String(diffRes?.patch || '').slice(0, 28_000);
-    const dra = analyzeDeltaResidue(String(diffRes?.patch || '').slice(0, 120_000), {
-      originalRequest: String(originalRequest || '').trim(),
-      targetFiles: Array.isArray(s.activePlan?.targetFiles) ? s.activePlan.targetFiles : [],
-    });
-    const uiFilesChanged = detectUiFilesChanged(changedFiles);
-
-    // 1. Deterministic gates first
-    const diag = await runDiagnostics({ workspaceId, sessionId });
-    const security = await runSecurityAudit({ workspaceId, sessionId, scope: 'diff' });
-
-    let testRun = { ok: true, exitCode: 0, command: '', skipped: true };
-    if (runTests) {
-      const parsed = splitCodingShellCommand(String(testCommand || 'npm test').trim());
-      if (parsed.command) {
-        const res = await execInSession({
-          workspaceId,
-          sessionId,
-          command: parsed.command,
-          args: parsed.args || [],
-          timeoutMs: 45_000,
-        });
-        testRun = {
-          ok: Boolean(res.ok && res.exitCode === 0),
-          exitCode: Number(res.exitCode ?? (res.ok ? 0 : 1)),
-          command: String(testCommand || 'npm test').trim(),
-          skipped: false,
-        };
-      }
-    }
-
-    let uiProbe = null;
-    if (uiFilesChanged.length > 0 && devServerUrl) {
-      const probe = await probeDevServerBoundary({
-        workspaceId,
-        sessionId,
-        devServerUrl,
-        boundary: 'ship',
-        needsVisualConfirmation,
-      });
-      uiProbe = {
-        ok: Boolean(probe?.ok),
-        skipped: false,
-        needed: true,
-        url: devServerUrl,
-        summary: String(probe?.summary || probe?.error || (probe?.ok ? 'UI boundary probe passed' : 'UI boundary probe failed')),
-      };
-    } else if (uiFilesChanged.length > 0) {
-      uiProbe = { ok: true, skipped: true, needed: true, summary: 'No devServerUrl provided for UI probe.' };
-    }
-
-    const deterministicSummary = [
-      `diagnostics: ${Number(diag?.errorCount || 0)} error(s), ${Number(diag?.warningCount || 0)} warning(s)`,
-      `tests: ${testRun.skipped ? 'skipped' : testRun.ok ? 'passed' : `failed (exit ${testRun.exitCode})`}`,
-      `security: ${security?.passed !== false ? 'passed' : 'failed'} (${security?.summary || ''})`,
-      uiFilesChanged.length
-        ? `uiProbe: ${uiProbe?.skipped ? 'skipped (no URL)' : uiProbe?.ok ? 'passed' : 'failed'} (${uiFilesChanged.length} UI file(s))`
-        : 'uiProbe: not required',
-    ].join('; ');
-
-    // 2. Independent blind RETRACE + parallel Aspect Verifiers
-    let reconstruction = null;
-    let reconciliation = null;
-    let aspects = [];
-    let blindSkippedReason = '';
-
-    if (skipBlindVerification) {
-      blindSkippedReason = 'Explicitly skipped via skipBlindVerification=true.';
-    } else if (typeof blindVerifierFn !== 'function') {
-      blindSkippedReason = 'No blind LLM verifier runner configured.';
-    } else if (!diffText.trim()) {
-      blindSkippedReason = 'Worktree diff is empty.';
-    } else {
-      try {
-        // (a) Blind backward reconstruction — NEVER passes originalRequest
-        const reconPrompt = buildRetraceReconstructionPrompt({ diff: diffText, changedFiles });
-        const rawRecon = await blindVerifierFn({ role: 'retrace_reconstruct', prompt: reconPrompt });
-        reconstruction = parseRetraceReconstruction(rawRecon);
-
-        // (b) Reconciliation + (c) Parallel Aspect Verifiers run concurrently
-        const reconcilePromise = (async () => {
-          const recPrompt = buildRetraceReconciliationPrompt({
-            originalRequest,
-            reconstructed: reconstruction,
-            changedFiles,
-          });
-          const rawRec = await blindVerifierFn({ role: 'retrace_reconcile', prompt: recPrompt });
-          return parseRetraceReconciliation(rawRec);
-        })();
-
-        const aspectPromises = PATCH_VERIFICATION_ASPECTS.map(async aspect => {
-          const aspPrompt = buildAspectVerifierPrompt({
-            aspect,
-            diff: diffText,
-            changedFiles,
-            originalRequest,
-            deterministicSummary,
-          });
-          const rawAsp = await blindVerifierFn({ role: `aspect_${aspect}`, prompt: aspPrompt });
-          return parseAspectVerifierResult(rawAsp, aspect);
-        });
-
-        const [recOut, ...aspOuts] = await Promise.all([reconcilePromise, ...aspectPromises]);
-        reconciliation = recOut;
-        aspects = aspOuts;
-      } catch (err) {
-        blindSkippedReason = `Blind verifier execution error: ${String(err?.message || err).slice(0, 180)}`;
-      }
-    }
-
-    const report = computePatchVerificationReport({
-      changedFiles,
-      uiFilesChanged,
-      deterministic: {
-        diagnostics: {
-          ok: Boolean(diag?.ok),
-          errorCount: Number(diag?.errorCount || 0),
-          warningCount: Number(diag?.warningCount || 0),
-        },
-        tests: testRun,
-        security: {
-          ok: Boolean(security?.ok),
-          passed: security?.passed !== false,
-          findingCount: Array.isArray(security?.findings) ? security.findings.length : Number(security?.findingCount || 0),
-          summary: String(security?.summary || ''),
-        },
-        uiProbe,
-      },
-      reconstruction,
-      reconciliation,
-      aspects,
-      dra,
-      blindSkippedReason,
-    });
-
-    s.lastVerification = report;
-    s.updatedAt = new Date().toISOString();
-    persistCodingState();
-    emitSessionEvent(s.sessionId, {
-      type: 'patch_verified',
-      sessionId: s.sessionId,
-      verified: report.verified,
-      verdict: report.verdict,
-      score: report.score,
-      draFlaggedHunks: dra.flaggedHunks,
-      worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
-    });
-
-    let legoTrajectoryId = '';
-    try {
-      const builder = createLegoRlTrajectoryBuilder({
-        sessionId: s.sessionId,
-        workspaceId,
-        domainPackId: 'software-engineering',
-        source: 'verify_patch',
-        promptText: String(originalRequest || s.title || ''),
-      });
-      builder.setFinalDiff({
-        patch: String(diffRes?.patch || ''),
-        totalFiles: Number(diffRes?.totalFiles || changedFiles.length || 0),
-        additions: Number(diffRes?.totalAdditions || 0),
-        deletions: Number(diffRes?.totalDeletions || 0),
-        draFlaggedHunks: Number(dra?.flaggedHunks || 0),
-        draChurnRatio: Number(dra?.churnRatio || 0),
-      });
-      const vpTestOutcome = {
-        status: testRun.skipped ? 'skipped' : testRun.ok ? 'passed' : 'failed',
-        command: String(testRun.command || ''),
-        exitCode: testRun.skipped ? null : Number(testRun.exitCode ?? (testRun.ok ? 0 : 1)),
-        diagnosticsPassed: Boolean(diag?.ok && Number(diag?.errorCount || 0) === 0),
-        securityPassed: security?.passed !== false,
-        draFlaggedHunks: Number(dra?.flaggedHunks || 0),
-      };
-      builder.recordToolStep({
-        round: 0,
-        stepSeq: 0,
-        toolName: 'code_verify_patch',
-        accessLevel: 'read',
-        args: { runTests, testCommand, skipBlindVerification, autoPruneResidue },
-        worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
-        toolResult: { verified: Boolean(report.verified), verdict: report.verdict, score: report.score },
-        testOutcome: vpTestOutcome,
-      });
-      const finalized = builder.finalize({
-        completed: true,
-        resolved: Boolean(report.verified),
-        testOutcome: vpTestOutcome,
-      });
-      const rec = recordLegoRlTrajectory(finalized, { workspaceId });
-      if (rec?.ok) legoTrajectoryId = rec.trajectoryId;
-    } catch {}
-
-    return {
-      ok: true,
-      sessionId: s.sessionId,
-      worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
-      ...(draPruneResult ? { draPrune: { revertedCount: draPruneResult.revertedCount, checkpointId: draPruneResult.checkpointId } } : {}),
-      ...(legoTrajectoryId ? { legoTrajectoryId } : {}),
-      ...report,
-    };
-  };
-
   // ==========================================================================
-  // Phase 5(2): Delta Residue Attribution (DRA) Pruning & Ultracode Scaling
+  // Category 3: Lifecycle Hooks (.hooks.json) & Modular Skills/Plugins
   // ==========================================================================
 
-  const pruneDeltaResidue = async ({
-    workspaceId = 'default',
-    sessionId = '',
-    originalRequest = '',
-    targetFiles = [],
-    allowedSymbols = [],
-    autoRevert = false,
-    revertHunkIds = [],
-    runTests = false,
-    testCommand = 'npm test',
-  } = {}) => {
-    const chk = requireSession(workspaceId, sessionId);
-    if (!chk.ok) return chk;
-    const s = chk.session;
-
-    const diffBefore = await getDiff({ workspaceId, sessionId });
-    const diffText = String(diffBefore?.patch || '').slice(0, 120_000);
-    const planTargetFiles = Array.isArray(targetFiles) && targetFiles.length > 0
-      ? targetFiles
-      : (Array.isArray(s.activePlan?.targetFiles) ? s.activePlan.targetFiles : []);
-
-    const draBefore = analyzeDeltaResidue(diffText, {
-      originalRequest: String(originalRequest || '').trim(),
-      targetFiles: planTargetFiles,
-      allowedSymbols: Array.isArray(allowedSymbols) ? allowedSymbols : [],
-    });
-
-    const explicitIds = Array.isArray(revertHunkIds)
-      ? revertHunkIds.map(id => String(id || '').trim()).filter(Boolean)
-      : [];
-    const targetHunkIds = explicitIds.length > 0
-      ? new Set(explicitIds)
-      : (autoRevert ? new Set(draBefore.autoRevertCandidateIds) : new Set());
-
-    let reverted = [];
-    let revertErrors = [];
-    let checkpoint = null;
-    let draAfter = draBefore;
-    let diagnosticsAfter = null;
-    let testRun = { ok: true, exitCode: 0, command: '', skipped: true };
-
-    if (targetHunkIds.size > 0) {
-      const selected = draBefore.hunks.filter(h => targetHunkIds.has(h.hunkId));
-      const missingIds = Array.from(targetHunkIds).filter(id => !selected.some(h => h.hunkId === id));
-      for (const mid of missingIds) {
-        revertErrors.push(`Hunk "${mid}" not found in current diff.`);
-      }
-
-      // Group selected hunks by file and prepare all-or-nothing in-memory patches first
-      const byFile = new Map();
-      for (const h of selected) {
-        if (h.isNewFile || h.isDeletedFile) {
-          revertErrors.push(`Hunk "${h.hunkId}" (${h.filePath}) belongs to a new/deleted file; skip auto-revert.`);
-          continue;
-        }
-        if (!byFile.has(h.filePath)) byFile.set(h.filePath, []);
-        byFile.get(h.filePath).push(h);
-      }
-
-      const pendingWrites = [];
-      for (const [relPath, fileHunks] of byFile.entries()) {
-        try {
-          const { absPath } = resolveInsideDir(s.worktreeDir, relPath);
-          if (!fs.existsSync(absPath)) {
-            revertErrors.push(`File "${relPath}" does not exist in worktree.`);
-            continue;
-          }
-          const currentContent = fs.readFileSync(absPath, 'utf8');
-          const revRes = revertHunksFromFileContent(currentContent, fileHunks);
-          if (!revRes.ok) {
-            revertErrors.push(revRes.error);
-            continue;
-          }
-          pendingWrites.push({ relPath, absPath, content: revRes.content, hunkIds: revRes.revertedHunkIds });
-        } catch (err) {
-          revertErrors.push(`Failed preparing revert for "${relPath}": ${String(err?.message || err)}`);
-        }
-      }
-
-      if (pendingWrites.length > 0 && revertErrors.length === 0) {
-        // Capture a DeltaBox checkpoint so any DRA revert can be undone immediately
-        try {
-          const dbx = recordDeltaBoxCheckpoint(s, {
-            operation: 'dra_prune_before_revert',
-            label: `Pre-DRA prune (${pendingWrites.reduce((n, w) => n + w.hunkIds.length, 0)} hunk(s))`,
-            pinned: true,
-          });
-          if (dbx?.ok && dbx.checkpoint) checkpoint = dbx.checkpoint;
-        } catch {}
-
-        for (const w of pendingWrites) {
-          fs.writeFileSync(w.absPath, w.content, 'utf8');
-          reverted.push(...w.hunkIds);
-          if (!s.modifiedFiles) s.modifiedFiles = new Set();
-          s.modifiedFiles.add(w.relPath);
-        }
-        bumpWorktreeEpoch(s, 'dra_prune_revert');
-        snapshotWorkspaceFiles(s, 'dra_prune');
-
-        const diffAfter = await getDiff({ workspaceId, sessionId });
-        draAfter = analyzeDeltaResidue(String(diffAfter?.patch || '').slice(0, 120_000), {
-          originalRequest: String(originalRequest || '').trim(),
-          targetFiles: planTargetFiles,
-          allowedSymbols: Array.isArray(allowedSymbols) ? allowedSymbols : [],
-        });
-
-        diagnosticsAfter = await runDiagnostics({ workspaceId, sessionId });
-        if (runTests) {
-          const parsed = splitCodingShellCommand(String(testCommand || 'npm test').trim());
-          if (parsed.command) {
-            const res = await execInSession({
-              workspaceId,
-              sessionId,
-              command: parsed.command,
-              args: parsed.args || [],
-              timeoutMs: 45_000,
-            });
-            testRun = {
-              ok: Boolean(res.ok && res.exitCode === 0),
-              exitCode: Number(res.exitCode ?? (res.ok ? 0 : 1)),
-              command: String(testCommand || 'npm test').trim(),
-              skipped: false,
-            };
-          }
-        }
-      }
-    }
-
-    const out = {
-      ok: revertErrors.length === 0,
-      ...(revertErrors.length > 0 ? { status: 409 } : {}),
-      sessionId: s.sessionId,
-      worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
-      autoRevertRequested: Boolean(autoRevert || explicitIds.length > 0),
-      revertedCount: reverted.length,
-      revertedHunkIds: reverted,
-      revertErrors,
-      checkpointId: checkpoint?.checkpointId || checkpoint?.id || '',
-      before: draBefore,
-      after: draAfter,
-      diagnostics: diagnosticsAfter,
-      tests: testRun,
-      summary: reverted.length > 0
-        ? `Reverted ${reverted.length} residue hunk(s). ${draAfter.summary}`
-        : revertErrors.length > 0
-          ? `DRA revert aborted (fail-closed): ${revertErrors[0]}`
-          : draBefore.summary,
-    };
-
-    s.lastDraReport = {
-      flaggedHunks: draAfter.flaggedHunks,
-      totalHunks: draAfter.totalHunks,
-      revertedCount: reverted.length,
-      churnRatio: draAfter.churnRatio,
-      summary: out.summary,
-      at: new Date().toISOString(),
-    };
-    s.updatedAt = new Date().toISOString();
-    persistCodingState();
-    emitSessionEvent(s.sessionId, {
-      type: 'dra_pruned',
-      sessionId: s.sessionId,
-      revertedCount: reverted.length,
-      flaggedHunks: draAfter.flaggedHunks,
-      worktreeEpoch: out.worktreeEpoch,
-    });
-    return out;
-  };
-
-  const runUltracodeScaling = async ({
-    workspaceId = 'default',
-    sessionId = '',
-    originalRequest = '',
-    k = 3,
-    maxRounds = 2,
-    localizedFiles = null,
-    runTests = false,
-    testCommand = 'npm test',
-    candidateRunnerFn = null,
-    judgeFn = null,
-    blindVerifierFn = null,
-    autoCleanupLosers = true,
-    promoteWinnerToParent = false,
-  } = {}) => {
-    const parentChk = requireSession(workspaceId, sessionId);
-    if (!parentChk.ok) return parentChk;
-    const parent = parentChk.session;
-
-    const clampedK = clampUltracodeK(k);
-    const clampedRounds = Math.max(1, Math.min(3, Math.floor(Number(maxRounds) || 2)));
-
-    // Pin all candidates to the exact same base commit SHA
-    const headRes = runGitSync(parent.worktreeDir, ['rev-parse', 'HEAD'], 10_000);
-    const baseCommit = headRes.ok && /^[a-f0-9]{7,40}$/i.test(String(headRes.stdout || '').trim())
-      ? String(headRes.stdout || '').trim()
-      : String(parent.baseRef || 'HEAD');
-
-    let rankedFiles = Array.isArray(localizedFiles)
-      ? localizedFiles.map(f => String(f || '').trim()).filter(Boolean)
-      : [];
-    if (rankedFiles.length === 0 && originalRequest && typeof localizeSessionFiles === 'function') {
-      try {
-        const loc = localizeSessionFiles({
-          workspaceId,
-          sessionId,
-          query: String(originalRequest),
-          topK: 8,
-        });
-        const locItems = Array.isArray(loc?.results) ? loc.results : (Array.isArray(loc?.files) ? loc.files : []);
-        if (loc?.ok && locItems.length > 0) {
-          rankedFiles = locItems.map(f => String(f?.path || f || '')).filter(Boolean);
-        }
-      } catch {}
-    }
-
-    const rounds = [];
-    const allCreatedSessionIds = [];
-    const allTrajectories = [];
-    let failureNotes = [];
-    let prevWinningStrategy = '';
-    let finalWinner = null;
-    let finalRtv = null;
-
-    for (let round = 1; round <= clampedRounds; round += 1) {
-      const specs = buildUltracodeCandidateSpecs({
-        k: clampedK,
-        originalRequest,
-        localizedFiles: rankedFiles,
-        failureNotes,
-        round,
-      });
-
-      const pdrPrompt = round > 1
-        ? buildPdrRefinementPrompt({
-            originalRequest,
-            distilledFailures: failureNotes,
-            winningStrategy: prevWinningStrategy,
-            round,
-          })
-        : '';
-
-      // Spawn K parallel candidate worktrees from the exact same baseCommit
-      const spawnResults = await Promise.all(
-        specs.map(async spec => {
-          const branchName = `${String(parent.branch || 'aikb/uc').slice(0, 32)}-${spec.branchSuffix}-${Date.now().toString(36).slice(-3)}`.slice(0, 62);
-          const created = await startSession({
-            workspaceId,
-            title: `[ultracode r${round}] ${spec.strategyLabel}`,
-            branchName,
-            baseRef: baseCommit,
-          });
-          return { spec, created };
-        })
-      );
-
-      // Run candidates in parallel and collect deterministic verification + DRA metrics
-      const evaluated = await Promise.all(
-        spawnResults.map(async ({ spec, created }) => {
-          if (!created?.ok || !created.session?.sessionId) {
-            return compressCandidateTrajectory({
-              candidateId: spec.candidateId,
-              round,
-              strategy: spec.strategy,
-              strategyLabel: spec.strategyLabel,
-              runnerError: String(created?.error || 'Failed to spawn candidate worktree.'),
-            });
-          }
-          const candSession = created.session;
-          allCreatedSessionIds.push(candSession.sessionId);
-
-          let runnerError = '';
-          if (typeof candidateRunnerFn === 'function') {
-            try {
-              await candidateRunnerFn({
-                spec,
-                candidateSession: candSession,
-                workspaceId,
-                parentSessionId: parent.sessionId,
-                baseCommit,
-                pdrPrompt,
-              });
-            } catch (err) {
-              runnerError = String(err?.message || err).slice(0, 200);
-            }
-          }
-
-          const diffRes = await getDiff({ workspaceId, sessionId: candSession.sessionId });
-          const changedFiles = diffRes?.ok && Array.isArray(diffRes.files)
-            ? diffRes.files.map(f => String(f?.path || '')).filter(Boolean)
-            : [];
-          const dra = analyzeDeltaResidue(String(diffRes?.patch || '').slice(0, 120_000), {
-            originalRequest,
-            targetFiles: spec.focusFiles.length ? spec.focusFiles : rankedFiles,
-          });
-          const diag = await runDiagnostics({ workspaceId, sessionId: candSession.sessionId });
-          const security = await runSecurityAudit({ workspaceId, sessionId: candSession.sessionId, scope: 'diff' });
-
-          let testRes = { ok: true, exitCode: 0, skipped: true };
-          if (runTests && !runnerError) {
-            const parsed = splitCodingShellCommand(String(testCommand || 'npm test').trim());
-            if (parsed.command) {
-              const ex = await execInSession({
-                workspaceId,
-                sessionId: candSession.sessionId,
-                command: parsed.command,
-                args: parsed.args || [],
-                timeoutMs: 45_000,
-              });
-              testRes = {
-                ok: Boolean(ex.ok && ex.exitCode === 0),
-                exitCode: Number(ex.exitCode ?? (ex.ok ? 0 : 1)),
-                skipped: false,
-              };
-            }
-          }
-
-          return compressCandidateTrajectory({
-            candidateId: spec.candidateId,
-            sessionId: candSession.sessionId,
-            branch: candSession.branch,
-            round,
-            strategy: spec.strategy,
-            strategyLabel: spec.strategyLabel,
-            changedFiles,
-            additions: Number(diffRes?.totalAdditions || 0),
-            deletions: Number(diffRes?.totalDeletions || 0),
-            diagnostics: {
-              ok: Boolean(diag?.ok),
-              errorCount: Number(diag?.errorCount || 0),
-              warningCount: Number(diag?.warningCount || 0),
-            },
-            tests: testRes,
-            security: {
-              ok: Boolean(security?.ok),
-              passed: security?.passed !== false,
-              findingCount: Array.isArray(security?.findings) ? security.findings.length : Number(security?.findingCount || 0),
-            },
-            dra: {
-              flaggedHunks: dra.flaggedHunks,
-              churnRatio: dra.churnRatio,
-              summary: dra.summary,
-            },
-            runnerError,
-          });
-        })
-      );
-
-      allTrajectories.push(...evaluated);
-      const rtv = await runRecursiveTournamentVoting({
-        candidates: evaluated,
-        task: originalRequest,
-        judgeFn,
-      });
-
-      const distilled = distillFailureModesForPdr(evaluated, 8);
-      const triggerPdr = shouldTriggerPdrRound(evaluated, clampedRounds, round);
-
-      rounds.push({
-        round,
-        pdrTriggered: round > 1,
-        pdrPromptUsed: Boolean(pdrPrompt),
-        candidates: evaluated,
-        rtv,
-        distilledFailures: distilled,
-      });
-
-      finalWinner = rtv.winner;
-      finalRtv = rtv;
-      prevWinningStrategy = rtv.winner?.strategy || '';
-
-      if (!triggerPdr) break;
-      failureNotes = distilled;
-    }
-
-    // If multiple rounds ran, run final RTV across round winners
-    if (rounds.length > 1) {
-      const roundWinners = rounds.map(r => r.rtv?.winner).filter(Boolean);
-      if (roundWinners.length > 1) {
-        finalRtv = await runRecursiveTournamentVoting({
-          candidates: roundWinners,
-          task: originalRequest,
-          judgeFn,
-        });
-        finalWinner = finalRtv.winner;
-      }
-    }
-
-    // Optional independent blind verification on the RTV winner
-    let winnerVerification = null;
-    if (typeof blindVerifierFn === 'function' && finalWinner?.sessionId && finalWinner.diffLines > 0) {
-      try {
-        winnerVerification = await verifyPatch({
-          workspaceId,
-          sessionId: finalWinner.sessionId,
-          originalRequest,
-          runTests: false,
-          skipBlindVerification: false,
-          blindVerifierFn,
-        });
-      } catch {}
-    }
-
-    // Optional promotion of the winning candidate branch back into parent session worktree
-    let promotion = null;
-    if (promoteWinnerToParent && finalWinner?.sessionId && finalWinner.diffLines > 0) {
-      try {
-        if (parent.isGitWorktree && finalWinner.branch) {
-          // Commit winner worktree changes cleanly on its branch before merging into parent
-          const winChk = requireSession(workspaceId, finalWinner.sessionId);
-          if (winChk.ok) {
-            runGitSync(winChk.session.worktreeDir, ['add', '-A'], 10_000);
-            runGitSync(
-              winChk.session.worktreeDir,
-              ['commit', '--allow-empty', '-m', `ultracode winner (${finalWinner.candidateId}: ${finalWinner.strategy})`],
-              10_000
-            );
-          }
-          const merged = await mergeSubagentWorktree({
-            workspaceId,
-            sessionId: parent.sessionId,
-            childSessionId: finalWinner.sessionId,
-            childBranch: finalWinner.branch,
-            dryRun: false,
-          });
-          promotion = {
-            promoted: Boolean(merged?.ok && merged?.merged),
-            method: 'git_merge',
-            conflict: Boolean(merged?.conflict),
-            error: merged?.ok ? '' : String(merged?.error || 'Merge failed'),
-            worktreeEpoch: Math.max(0, Number(parent.worktreeEpoch) || 0),
-          };
-        } else {
-          const winDiff = await getDiff({ workspaceId, sessionId: finalWinner.sessionId });
-          if (winDiff?.ok && Array.isArray(winDiff.files)) {
-            const winChk = requireSession(workspaceId, finalWinner.sessionId);
-            if (winChk.ok) {
-              for (const wf of winDiff.files) {
-                const rel = String(wf?.path || '').trim();
-                if (!rel) continue;
-                const srcAbs = resolveInsideDir(winChk.session.worktreeDir, rel).absPath;
-                const dstAbs = resolveInsideDir(parent.worktreeDir, rel).absPath;
-                if (fs.existsSync(srcAbs)) {
-                  fs.mkdirSync(path.dirname(dstAbs), { recursive: true });
-                  fs.copyFileSync(srcAbs, dstAbs);
-                  if (!parent.modifiedFiles) parent.modifiedFiles = new Set();
-                  parent.modifiedFiles.add(rel);
-                }
-              }
-              bumpWorktreeEpoch(parent, 'ultracode_promote');
-              snapshotWorkspaceFiles(parent, 'ultracode_promote');
-              promotion = {
-                promoted: true,
-                method: 'worktree_copy',
-                worktreeEpoch: Math.max(0, Number(parent.worktreeEpoch) || 0),
-              };
-            }
-          }
-        }
-      } catch (err) {
-        promotion = { promoted: false, error: String(err?.message || err).slice(0, 200) };
-      }
-    }
-
-    // Record candidate hypotheses & rejected outcomes onto parent session for Stratum L2 writeback
-    if (!Array.isArray(parent.attemptedHypotheses)) parent.attemptedHypotheses = [];
-    if (!Array.isArray(parent.rejectedPatches)) parent.rejectedPatches = [];
-    for (const traj of allTrajectories) {
-      parent.attemptedHypotheses.push(`[${traj.candidateId}/${traj.strategy}] ${traj.digest}`.slice(0, 240));
-      if (traj.candidateId !== finalWinner?.candidateId && !traj.deterministicPassed) {
-        parent.rejectedPatches.push(`${traj.candidateId} (${traj.strategy}): ${traj.errorSummary || 'lower RTV rank'}`.slice(0, 240));
-      }
-    }
-    if (parent.attemptedHypotheses.length > 20) parent.attemptedHypotheses = parent.attemptedHypotheses.slice(-20);
-    if (parent.rejectedPatches.length > 20) parent.rejectedPatches = parent.rejectedPatches.slice(-20);
-
-    const cleanedSessionIds = [];
-    if (autoCleanupLosers) {
-      const winnerSid = finalWinner?.sessionId || '';
-      for (const sid of allCreatedSessionIds) {
-        if (!sid || sid === winnerSid) continue;
-        try {
-          const rm = await closeSession({ workspaceId, sessionId: sid, removeBranch: true });
-          if (rm?.ok) cleanedSessionIds.push(sid);
-        } catch {}
-      }
-    }
-
-    const result = {
-      ok: true,
-      parentSessionId: parent.sessionId,
-      baseCommit,
-      k: clampedK,
-      maxRounds: clampedRounds,
-      roundsCompleted: rounds.length,
-      pdrUsed: rounds.length > 1,
-      runnerConfigured: typeof candidateRunnerFn === 'function',
-      winner: finalWinner,
-      winnerVerification,
-      promotion,
-      rtv: finalRtv,
-      rounds,
-      totalCandidatesEvaluated: allTrajectories.length,
-      cleanedLoserSessionIds: cleanedSessionIds,
-    };
-
-    parent.lastUltracode = {
-      baseCommit,
-      k: clampedK,
-      roundsCompleted: rounds.length,
-      winnerId: finalWinner?.candidateId || '',
-      winnerSessionId: finalWinner?.sessionId || '',
-      winnerBranch: finalWinner?.branch || '',
-      winnerScore: finalWinner?.fitnessScore || 0,
-      pdrUsed: rounds.length > 1,
-      promoted: Boolean(promotion?.promoted),
-      at: new Date().toISOString(),
-    };
-    parent.updatedAt = new Date().toISOString();
-    persistCodingState();
-    emitSessionEvent(parent.sessionId, {
-      type: 'ultracode_completed',
-      sessionId: parent.sessionId,
-      winnerId: finalWinner?.candidateId || '',
-      winnerBranch: finalWinner?.branch || '',
-      roundsCompleted: rounds.length,
-      pdrUsed: rounds.length > 1,
-      promoted: Boolean(promotion?.promoted),
-    });
-    try {
-      const ucBuilder = createLegoRlTrajectoryBuilder({
-        sessionId: parent.sessionId,
-        workspaceId,
-        domainPackId: 'software-engineering',
-        source: 'ultracode',
-        promptText: originalRequest || parent.title || '',
-      });
-      ucBuilder.setFinalDiff({
-        totalFiles: Array.isArray(finalWinner?.changedFiles) ? finalWinner.changedFiles.length : 0,
-        additions: Number(finalWinner?.additions || 0),
-        deletions: Number(finalWinner?.deletions || 0),
-        draFlaggedHunks: Number(finalWinner?.draFlaggedCount || 0),
-        draChurnRatio: Number(finalWinner?.draChurnRatio || 0),
-      });
-      const ucOutcome = {
-        status: finalWinner?.testsPassed ? 'passed' : runTests ? 'failed' : 'skipped',
-        command: String(testCommand || ''),
-        exitCode: finalWinner?.testsPassed ? 0 : runTests ? 1 : null,
-        diagnosticsPassed: finalWinner ? Boolean(finalWinner.diagnosticsPassed) : null,
-        securityPassed: finalWinner ? Boolean(finalWinner.securityPassed) : null,
-        draFlaggedHunks: finalWinner ? Number(finalWinner.draFlaggedCount || 0) : null,
-      };
-      ucBuilder.recordToolStep({
-        round: rounds.length,
-        stepSeq: 0,
-        toolName: 'code_ultracode_scale',
-        accessLevel: 'write',
-        args: { k: clampedK, maxRounds: clampedRounds, runTests, testCommand },
-        worktreeEpoch: Math.max(0, Number(parent.worktreeEpoch) || 0),
-        toolResult: {
-          winnerId: finalWinner?.candidateId || '',
-          fitnessScore: finalWinner?.fitnessScore || 0,
-          totalCandidatesEvaluated: allTrajectories.length,
-        },
-        testOutcome: ucOutcome,
-      });
-      const finalizedUc = ucBuilder.finalize({
-        completed: true,
-        resolved: Boolean(finalWinner?.deterministicPassed),
-        testOutcome: ucOutcome,
-      });
-      const rec = recordLegoRlTrajectory(finalizedUc, { workspaceId });
-      if (rec?.ok) result.legoTrajectoryId = rec.trajectoryId;
-    } catch {}
-    return result;
-  };
-
-  // ==========================================================================
-  // Category 3: Deterministic Lifecycle Hooks (.hooks.json)
-  // ==========================================================================
-
-  const loadHooksConfig = ({ workspaceId = 'default', sessionId = '' } = {}) => {
-    const rootRes = resolveIntelRoot(workspaceId, sessionId);
-    if (!rootRes.ok) return rootRes;
-    const { rootDir, session, mode } = rootRes;
-    let configExists = false;
-    let parsed = parseHooksConfigJson('', '.hooks.json');
-    try {
-      const cfg = resolveInsideDir(rootDir, '.hooks.json');
-      if (fs.existsSync(cfg.absPath) && !fs.lstatSync(cfg.absPath).isSymbolicLink() && fs.statSync(cfg.absPath).isFile()) {
-        const st = fs.statSync(cfg.absPath);
-        if (st.size <= 64 * 1024) {
-          configExists = true;
-          parsed = parseHooksConfigJson(fs.readFileSync(cfg.absPath, 'utf8'), '.hooks.json');
-        }
-      }
-    } catch (err) {
-      return { ok: false, status: 400, error: String(err?.message || 'Invalid .hooks.json path') };
-    }
-    const builtinDefaults = [
-      { id: 'builtin-block-secrets', event: 'PreToolUse', matcher: 'code_write_file|code_edit_file|code_apply_patch', type: 'builtin', builtinId: 'block-secrets', timeoutMs: 1000, blocking: true, enabled: true, description: 'Block hardcoded secrets or private keys in file edits' },
-      { id: 'builtin-block-traversal', event: 'PreToolUse', matcher: 'code_*', type: 'builtin', builtinId: 'block-traversal', timeoutMs: 1000, blocking: true, enabled: true, description: 'Enforce relative path confinement on tool arguments' },
-    ];
-    return {
-      ok: parsed.ok,
-      mode,
-      sessionId: session?.sessionId || '',
-      configExists,
-      sourcePath: '.hooks.json',
-      hooks: [...builtinDefaults, ...(parsed.hooks || [])],
-      customHooks: parsed.hooks || [],
-      builtinHooks: builtinDefaults,
-      supportedEvents: Object.keys(HOOK_EVENT_DESCRIPTIONS),
-      eventDescriptions: HOOK_EVENT_DESCRIPTIONS,
-      blockingExitCode: HOOK_BLOCKING_EXIT_CODE,
-      rejected: parsed.rejected || [],
-      recentRuns: session && Array.isArray(session.hookRuns) ? session.hookRuns.slice(-20) : [],
-      ...(parsed.error ? { error: parsed.error } : {}),
-    };
-  };
-
-  const runHookCommandSafe = (realRoot, command, args = [], timeoutMs = 12_000, envExtra = {}) =>
-    new Promise(resolve => {
-      const started = Date.now();
-      let stdout = '';
-      let stderr = '';
-      let finished = false;
-      const done = payload => {
-        if (finished) return;
-        finished = true;
-        resolve({ ...payload, durationMs: Date.now() - started });
-      };
-      try {
-        const child = spawn(command, args, {
-          cwd: realRoot,
-          shell: false,
-          stdio: ['ignore', 'pipe', 'pipe'],
-          env: {
-            PATH: process.env.PATH || '',
-            NODE_ENV: process.env.NODE_ENV || 'development',
-            ...envExtra,
-          },
-        });
-        const timer = setTimeout(() => {
-          try { child.kill('SIGKILL'); } catch {}
-          done({ ok: false, exitCode: 124, stdout, stderr: `${stderr}\nHook timed out after ${timeoutMs}ms`.trim() });
-        }, Math.max(1000, Math.min(30_000, Number(timeoutMs) || 12_000)));
-        child.stdout.on('data', d => { if (stdout.length < 4000) stdout += d.toString(); });
-        child.stderr.on('data', d => { if (stderr.length < 4000) stderr += d.toString(); });
-        child.on('error', err => {
-          clearTimeout(timer);
-          done({ ok: false, exitCode: 127, stdout, stderr: String(err?.message || 'spawn error') });
-        });
-        child.on('close', code => {
-          clearTimeout(timer);
-          const exitCode = Number(code ?? 1);
-          done({ ok: exitCode === 0, exitCode, stdout, stderr });
-        });
-      } catch (err) {
-        done({ ok: false, exitCode: 127, stdout: '', stderr: String(err?.message || 'hook error') });
-      }
-    });
-
-  const runLifecycleHooks = async ({
-    workspaceId = 'default',
-    sessionId = '',
-    event = 'PreToolUse',
-    toolName = '',
-    args = {},
-    context = {},
-  } = {}) => {
-    const normEvent = normalizeHookEventName(event);
-    if (!normEvent) return { ok: false, status: 400, error: `Unknown lifecycle hook event "${event}".` };
-    const cfgRes = loadHooksConfig({ workspaceId, sessionId });
-    if (!cfgRes.ok) return cfgRes;
-    const rootRes = resolveIntelRoot(workspaceId, sessionId);
-    if (!rootRes.ok) return rootRes;
-    const realRoot = fs.realpathSync(rootRes.rootDir);
-    const ctxObj = context && typeof context === 'object' ? context : {};
-
-    const matching = getHooksForEvent({ ok: true, sourcePath: '.hooks.json', hooks: cfgRes.hooks, rejected: [] }, normEvent, toolName);
-    const results = [];
-    let anyFormattedFiles = false;
-    for (const hook of matching) {
-      const t0 = Date.now();
-      if (hook.type === 'builtin') {
-        if (hook.builtinId === 'diagnostics' && rootRes.session) {
-          const d = await runDiagnostics({ workspaceId, sessionId: rootRes.session.sessionId });
-          const errCount = Number(d?.errorCount || 0);
-          results.push({
-            hookId: hook.id,
-            event: normEvent,
-            type: 'builtin',
-            ok: errCount === 0,
-            blocked: Boolean(hook.blocking && errCount > 0),
-            blockingExitCode: false,
-            exitCode: errCount === 0 ? 0 : 1,
-            durationMs: Date.now() - t0,
-            summary: `Diagnostics: ${errCount} error(s), ${Number(d?.warningCount || 0)} warning(s).`,
-          });
-        } else if (hook.builtinId === 'security-audit') {
-          const sec = await runSecurityAudit({ workspaceId, sessionId: rootRes.session?.sessionId || '', scope: rootRes.session ? 'diff' : 'repo' });
-          results.push({
-            hookId: hook.id,
-            event: normEvent,
-            type: 'builtin',
-            ok: Boolean(sec?.passed),
-            blocked: Boolean(hook.blocking && !sec?.passed),
-            blockingExitCode: false,
-            exitCode: sec?.passed ? 0 : 1,
-            durationMs: Date.now() - t0,
-            summary: sec?.summary || 'Security audit completed.',
-          });
-        } else {
-          const bRes = runBuiltinPreToolHook(hook.builtinId || 'block-secrets', { toolName, args });
-          results.push({
-            hookId: hook.id,
-            event: normEvent,
-            type: 'builtin',
-            ok: bRes.ok,
-            blocked: Boolean(hook.blocking && bRes.blocked),
-            blockingExitCode: false,
-            exitCode: bRes.ok ? 0 : 1,
-            durationMs: Date.now() - t0,
-            summary: bRes.summary,
-          });
-        }
-      } else if (hook.type === 'command' && hook.command) {
-        const trackFormatDelta = Boolean(
-          rootRes.session &&
-          normEvent === 'PostToolUse' &&
-          isAutoFormatOrLintHook(hook)
-        );
-        const preSnap = trackFormatDelta ? captureWorktreeSnapshot(rootRes.session.worktreeDir) : null;
-        const execRes = await runHookCommandSafe(realRoot, hook.command, hook.args || [], hook.timeoutMs, {
-          HOOK_EVENT: normEvent,
-          HOOK_TOOL_NAME: String(toolName || ''),
-          HOOK_SESSION_ID: String(rootRes.session?.sessionId || ''),
-          HOOK_BLOCKING_EXIT_CODE: String(HOOK_BLOCKING_EXIT_CODE),
-          ...(ctxObj.subagentName ? { HOOK_SUBAGENT_NAME: String(ctxObj.subagentName).slice(0, 80) } : {}),
-          ...(ctxObj.taskId ? { HOOK_TASK_ID: String(ctxObj.taskId).slice(0, 80) } : {}),
-          ...(ctxObj.targetPath ? { HOOK_TARGET_PATH: String(ctxObj.targetPath).slice(0, 240) } : {}),
-          ...(ctxObj.stage ? { HOOK_STAGE: String(ctxObj.stage).slice(0, 64) } : {}),
-        });
-        let formattedPaths = [];
-        if (trackFormatDelta && preSnap?.ok) {
-          const delta = listSnapshotChangedPaths(rootRes.session.worktreeDir, preSnap);
-          if (delta.ok && delta.changed && Array.isArray(delta.paths) && delta.paths.length > 0) {
-            formattedPaths = delta.paths.slice(0, 40);
-            anyFormattedFiles = true;
-            if (!rootRes.session.modifiedFiles) rootRes.session.modifiedFiles = new Set();
-            for (const fp of formattedPaths) rootRes.session.modifiedFiles.add(fp);
-          }
-        }
-        const exitCodeBlocked = isBlockingHookExitCode(execRes.exitCode);
-        const blocked = Boolean(exitCodeBlocked || (hook.blocking && !execRes.ok));
-        const snippet = String(execRes.stderr || execRes.stdout || '').trim().slice(0, 400);
-        const summary = execRes.ok
-          ? formattedPaths.length
-            ? `Auto-formatted ${formattedPaths.length} file(s) (${execRes.durationMs}ms)`
-            : `Exited 0 (${execRes.durationMs}ms)`
-          : exitCodeBlocked
-            ? `Blocked (exit ${HOOK_BLOCKING_EXIT_CODE}, ${execRes.durationMs}ms)${snippet ? `: ${snippet.slice(0, 140)}` : ''}`
-            : `Exited ${execRes.exitCode} (${execRes.durationMs}ms)`;
-        results.push({
-          hookId: hook.id,
-          event: normEvent,
-          type: 'command',
-          category: hook.category || (trackFormatDelta ? 'format' : 'lifecycle'),
-          ok: execRes.ok,
-          blocked,
-          blockingExitCode: exitCodeBlocked,
-          exitCode: execRes.exitCode,
-          durationMs: execRes.durationMs,
-          summary,
-          ...(formattedPaths.length ? { formattedPaths } : {}),
-          ...(snippet ? { output: snippet } : {}),
-        });
-      }
-    }
-
-    const outcome = evaluateHookRunOutcome(normEvent, results);
-    const blockingFeedback = summarizeBlockingHookFeedback(outcome);
-    let worktreeEpoch = rootRes.session ? Math.max(0, Number(rootRes.session.worktreeEpoch) || 0) : 0;
-    if (rootRes.session) {
-      if (anyFormattedFiles) {
-        worktreeEpoch = bumpWorktreeEpoch(rootRes.session, 'post_tool_format_hook');
-        for (const fp of outcome.formattedPaths) {
-          emitSessionEvent(rootRes.session.sessionId, {
-            type: 'file_changed',
-            sessionId: rootRes.session.sessionId,
-            path: fp,
-            op: 'format',
-            worktreeEpoch,
-          });
-        }
-      }
-      if (!Array.isArray(rootRes.session.hookRuns)) rootRes.session.hookRuns = [];
-      rootRes.session.hookRuns.push({
-        event: normEvent,
-        toolName: String(toolName || ''),
-        blocked: outcome.blocked,
-        blockingExitCodeCount: outcome.blockingExitCodeCount,
-        passedCount: outcome.passedCount,
-        totalCount: outcome.totalCount,
-        ...(outcome.formattedPaths.length ? { formattedPaths: outcome.formattedPaths } : {}),
-        at: new Date().toISOString(),
-        results,
-      });
-      if (rootRes.session.hookRuns.length > 40) {
-        rootRes.session.hookRuns = rootRes.session.hookRuns.slice(-40);
-      }
-      persistCodingState();
-      if (outcome.blocked || outcome.formattedPaths.length) {
-        emitSessionEvent(rootRes.session.sessionId, {
-          type: 'lifecycle_hook',
-          sessionId: rootRes.session.sessionId,
-          event: normEvent,
-          toolName: String(toolName || ''),
-          blocked: outcome.blocked,
-          blockingExitCodeCount: outcome.blockingExitCodeCount,
-          formattedPaths: outcome.formattedPaths,
-          worktreeEpoch,
-        });
-      }
-    }
-    return {
-      ok: true,
-      event: normEvent,
-      toolName: String(toolName || ''),
-      ...outcome,
-      blockingFeedback,
-      worktreeEpoch,
-      results,
-    };
-  };
-
-  // ==========================================================================
-  // Category 3: Modular Skills & Plugins (SKILL.md, plugin.json, Doctor, Eval)
-  // ==========================================================================
-
-  const discoverSkillsAndPlugins = ({ workspaceId = 'default', sessionId = '' } = {}) => {
-    const rootRes = resolveIntelRoot(workspaceId, sessionId);
-    if (!rootRes.ok) return rootRes;
-    const { rootDir, mode } = rootRes;
-    const realRoot = fs.realpathSync(rootDir);
-    const skills = [];
-    const plugins = [];
-    const seenPaths = new Set();
-
-    const scanDir = (dir, depth = 0, scope = 'repo') => {
-      if (depth > 4 || skills.length >= 80) return;
-      let entries = [];
-      try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return;
-      }
-      for (const ent of entries) {
-        if (ent.isSymbolicLink()) continue;
-        const abs = path.join(dir, ent.name);
-        if (ent.isDirectory()) {
-          if (SKIP_DIRS.has(ent.name)) continue;
-          scanDir(abs, depth + 1, scope);
-        } else if (ent.isFile()) {
-          const rel = path.relative(realRoot, abs).replace(/\\/g, '/');
-          if (!rel || rel.startsWith('..') || seenPaths.has(rel)) continue;
-          try {
-            const st = fs.statSync(abs);
-            if (st.size > 64 * 1024) continue;
-            if (ent.name === 'SKILL.md') {
-              seenPaths.add(rel);
-              skills.push(parseSkillMarkdown(fs.readFileSync(abs, 'utf8'), rel, scope));
-            } else if (ent.name === 'plugin.json') {
-              seenPaths.add(rel);
-              plugins.push(parsePluginManifestJson(fs.readFileSync(abs, 'utf8'), rel));
-            }
-          } catch {}
-        }
-      }
-    };
-
-    const candidateDirs = [
-      { dir: '.claude/skills', scope: 'repo' },
-      { dir: '.skills', scope: 'repo' },
-      { dir: 'skills', scope: 'repo' },
-      { dir: '.claude/plugins', scope: 'plugin' },
-      { dir: '.plugins', scope: 'plugin' },
-      { dir: 'plugins', scope: 'plugin' },
-    ];
-    for (const c of candidateDirs) {
-      try {
-        const safe = resolveInsideDir(realRoot, c.dir);
-        if (fs.existsSync(safe.absPath) && !fs.lstatSync(safe.absPath).isSymbolicLink() && fs.statSync(safe.absPath).isDirectory()) {
-          scanDir(safe.absPath, 0, c.scope);
-        }
-      } catch {}
-    }
-
-    return { ok: true, mode, skills, plugins };
-  };
-
-  const loadSkillContent = ({ workspaceId = 'default', sessionId = '', path: relPath = '' } = {}) => {
-    const rootRes = resolveIntelRoot(workspaceId, sessionId);
-    if (!rootRes.ok) return rootRes;
-    const clean = sanitizeRelPath(relPath);
-    if (!clean || !clean.endsWith('SKILL.md')) {
-      return { ok: false, status: 400, error: 'Only valid relative SKILL.md paths can be loaded.' };
-    }
-    try {
-      const realRoot = fs.realpathSync(rootRes.rootDir);
-      const safe = resolveInsideDir(realRoot, clean);
-      if (!fs.existsSync(safe.absPath) || fs.lstatSync(safe.absPath).isSymbolicLink() || !fs.statSync(safe.absPath).isFile()) {
-        return { ok: false, status: 404, error: `Skill file not found: ${clean}` };
-      }
-      const st = fs.statSync(safe.absPath);
-      if (st.size > 64 * 1024) {
-        return { ok: false, status: 400, error: 'Skill file exceeds 64 KB safety cap.' };
-      }
-      const content = fs.readFileSync(safe.absPath, 'utf8');
-      const parsed = parseSkillMarkdown(content, safe.relPath, 'repo');
-      return { ok: true, skill: parsed, content };
-    } catch (err) {
-      return { ok: false, status: 400, error: String(err?.message || 'Failed to read SKILL.md') };
-    }
-  };
-
-  const runSkillDoctor = ({ workspaceId = 'default', sessionId = '' } = {}) => {
-    const disc = discoverSkillsAndPlugins({ workspaceId, sessionId });
-    if (!disc.ok) return disc;
-    const report = diagnoseSkillsHealth(disc.skills || []);
-    return { ...report, mode: disc.mode, pluginsCount: (disc.plugins || []).length };
-  };
-
-  const evalPlugin = ({ workspaceId = 'default', sessionId = '', pluginPath = '' } = {}) => {
-    const disc = discoverSkillsAndPlugins({ workspaceId, sessionId });
-    if (!disc.ok) return disc;
-    const plugins = disc.plugins || [];
-    const target = pluginPath
-      ? plugins.find(p => p.sourcePath === sanitizeRelPath(pluginPath))
-      : plugins[0];
-    if (!target) {
-      return {
-        ok: false,
-        status: 404,
-        error: plugins.length === 0
-          ? 'No plugin.json manifests discovered in .claude/plugins/, .plugins/, or plugins/.'
-          : `Plugin manifest not found: ${pluginPath}`,
-      };
-    }
-    let hooksValid = true;
-    if (target.hooksPath) {
-      const rootRes = resolveIntelRoot(workspaceId, sessionId);
-      if (rootRes.ok) {
-        try {
-          const safe = resolveInsideDir(rootRes.rootDir, target.hooksPath);
-          if (!fs.existsSync(safe.absPath)) hooksValid = false;
-          else hooksValid = parseHooksConfigJson(fs.readFileSync(safe.absPath, 'utf8'), target.hooksPath).ok;
-        } catch {
-          hooksValid = false;
-        }
-      }
-    }
-    const report = evaluatePluginBundle(target, disc.skills || [], hooksValid);
-    return { ...report, pluginPath: target.sourcePath };
-  };
-
-  const PLUGIN_INSTALL_MAX_FILES = 250;
-  const PLUGIN_INSTALL_MAX_BYTES = 5 * 1024 * 1024;
-
-  const installGitPlugin = async ({
-    workspaceId = 'default',
-    sessionId = '',
-    spec = '',
-    ref = '',
-    allowNetwork = true,
-    cloneFn = null,
-  } = {}) => {
-    const parsed = parseGitPluginSpec(spec, ref);
-    if (!parsed.ok) {
-      return { ok: false, status: 400, error: parsed.error };
-    }
-    const rootRes = resolveIntelRoot(workspaceId, sessionId);
-    if (!rootRes.ok) return rootRes;
-    const realRoot = fs.realpathSync(rootRes.rootDir);
-
-    let pluginsParent;
-    let targetDir;
-    try {
-      const safePlugins = resolveInsideDir(realRoot, '.claude/plugins');
-      pluginsParent = safePlugins.absPath;
-      const safeTarget = resolveInsideDir(realRoot, `.claude/plugins/${parsed.pluginDirName}`);
-      targetDir = safeTarget.absPath;
-    } catch (err) {
-      return { ok: false, status: 400, error: String(err?.message || 'Invalid plugin install destination.') };
-    }
-
-    // Refuse symlinked ancestor dirs (.claude or .claude/plugins)
-    const claudeDir = path.join(realRoot, '.claude');
-    if (fs.existsSync(claudeDir) && fs.lstatSync(claudeDir).isSymbolicLink()) {
-      return { ok: false, status: 400, error: 'Refusing to install plugin through symlinked .claude directory.' };
-    }
-    if (fs.existsSync(pluginsParent) && fs.lstatSync(pluginsParent).isSymbolicLink()) {
-      return { ok: false, status: 400, error: 'Refusing to install plugin through symlinked .claude/plugins directory.' };
-    }
-    fs.mkdirSync(pluginsParent, { recursive: true });
-    const realPluginsParent = fs.realpathSync(pluginsParent);
-    if (!realPluginsParent.startsWith(realRoot + path.sep)) {
-      return { ok: false, status: 400, error: 'Plugin directory escapes workspace root.' };
-    }
-
-    const stagingDir = path.join(realPluginsParent, `.staging-${crypto.randomBytes(6).toString('hex')}`);
-    try {
-      if (typeof cloneFn === 'function') {
-        fs.mkdirSync(stagingDir, { recursive: true });
-        await cloneFn({
-          cloneUrl: parsed.cloneUrl,
-          ref: parsed.ref,
-          targetDir: stagingDir,
-          spec: parsed,
-        });
-      } else {
-        if (!allowNetwork) {
-          return { ok: false, status: 403, error: 'Network access is disabled for git plugin install.' };
-        }
-        const args = ['clone', '--depth', '1'];
-        if (parsed.ref) args.push('--branch', parsed.ref);
-        args.push('--', parsed.cloneUrl, stagingDir);
-        const res = spawnSync('git', args, {
-          shell: false,
-          timeout: 45_000,
-          maxBuffer: 2 * 1024 * 1024,
-          encoding: 'utf8',
-          env: {
-            PATH: process.env.PATH || '/usr/bin:/bin',
-            HOME: os.tmpdir(),
-            GIT_TERMINAL_PROMPT: '0',
-            GIT_ASKPASS: 'echo',
-            LANG: 'C.UTF-8',
-          },
-        });
-        if (res.error) {
-          return { ok: false, status: 500, error: `Git clone failed: ${String(res.error.message || res.error)}` };
-        }
-        if (res.status !== 0) {
-          const detail = String(res.stderr || res.stdout || '').trim().slice(0, 240);
-          return { ok: false, status: 400, error: detail ? `Git clone failed: ${detail}` : `Git clone exited with status ${res.status}.` };
-        }
-      }
-
-      // Strip .git metadata before scanning/moving
-      fs.rmSync(path.join(stagingDir, '.git'), { recursive: true, force: true });
-      const realStaging = fs.realpathSync(stagingDir);
-      if (!realStaging.startsWith(realPluginsParent + path.sep)) {
-        return { ok: false, status: 400, error: 'Staged plugin directory escapes plugin root.' };
-      }
-
-      let fileCount = 0;
-      let totalBytes = 0;
-      let manifestRaw = null;
-      let manifestRel = 'plugin.json';
-      const skillEntries = [];
-
-      const validateTree = (dir) => {
-        const entries = fs.readdirSync(dir, { withFileTypes: true });
-        for (const ent of entries) {
-          const abs = path.join(dir, ent.name);
-          const lst = fs.lstatSync(abs);
-          if (lst.isSymbolicLink()) {
-            throw new Error(`Rejected symlink inside plugin package: ${ent.name}`);
-          }
-          const resolved = fs.realpathSync(abs);
-          if (!resolved.startsWith(realStaging + path.sep)) {
-            throw new Error(`Rejected path escaping plugin directory: ${ent.name}`);
-          }
-          if (lst.isDirectory()) {
-            validateTree(abs);
-          } else if (lst.isFile()) {
-            fileCount += 1;
-            totalBytes += lst.size;
-            if (fileCount > PLUGIN_INSTALL_MAX_FILES) {
-              throw new Error(`Plugin exceeds maximum file count (${PLUGIN_INSTALL_MAX_FILES}).`);
-            }
-            if (totalBytes > PLUGIN_INSTALL_MAX_BYTES) {
-              throw new Error(`Plugin exceeds maximum size cap (${PLUGIN_INSTALL_MAX_BYTES} bytes).`);
-            }
-            const relInside = path.relative(realStaging, abs).replace(/\\/g, '/');
-            if (ent.name === 'plugin.json' && manifestRaw === null && relInside === 'plugin.json') {
-              if (lst.size > 64 * 1024) throw new Error('plugin.json exceeds 64 KB cap.');
-              manifestRaw = fs.readFileSync(abs, 'utf8');
-              manifestRel = `.claude/plugins/${parsed.pluginDirName}/${relInside}`;
-            } else if (ent.name === 'SKILL.md') {
-              if (lst.size > 64 * 1024) throw new Error(`SKILL.md exceeds 64 KB cap: ${relInside}`);
-              const raw = fs.readFileSync(abs, 'utf8');
-              const relSkill = `.claude/plugins/${parsed.pluginDirName}/${relInside}`;
-              skillEntries.push(parseSkillMarkdown(raw, relSkill, 'plugin'));
-            }
-          }
-        }
-      };
-
-      try {
-        validateTree(realStaging);
-      } catch (err) {
-        return { ok: false, status: 400, error: String(err?.message || 'Plugin safety validation failed.') };
-      }
-
-      if (manifestRaw === null && skillEntries.length === 0) {
-        return { ok: false, status: 400, error: 'Repository does not contain a plugin.json manifest or any SKILL.md file.' };
-      }
-
-      let manifest = null;
-      if (manifestRaw !== null) {
-        manifest = parsePluginManifestJson(manifestRaw, manifestRel);
-        if (!manifest.ok) {
-          return { ok: false, status: 400, error: `Invalid plugin.json: ${manifest.error}` };
-        }
-        if (Array.isArray(manifest.rejected) && manifest.rejected.length > 0) {
-          return { ok: false, status: 400, error: `plugin.json contains disallowed skill path: ${manifest.rejected[0].path}` };
-        }
-      }
-
-      if (fs.existsSync(targetDir) && fs.lstatSync(targetDir).isSymbolicLink()) {
-        return { ok: false, status: 400, error: 'Existing plugin path is a symlink; refusing to overwrite.' };
-      }
-      fs.rmSync(targetDir, { recursive: true, force: true });
-      fs.renameSync(stagingDir, targetDir);
-
-      let worktreeEpoch;
-      if (rootRes.session) {
-        worktreeEpoch = bumpWorktreeEpoch(rootRes.session, 'plugin_install');
-      }
-
-      return {
-        ok: true,
-        mode: rootRes.mode,
-        spec: parsed.spec,
-        owner: parsed.owner,
-        repo: parsed.repo,
-        ref: parsed.ref,
-        cloneUrl: parsed.cloneUrl,
-        pluginDir: `.claude/plugins/${parsed.pluginDirName}`,
-        manifest,
-        skills: skillEntries,
-        fileCount,
-        totalBytes,
-        ...(worktreeEpoch !== undefined ? { worktreeEpoch } : {}),
-      };
-    } catch (err) {
-      return { ok: false, status: 400, error: String(err?.message || 'Plugin install failed.') };
-    } finally {
-      try {
-        if (fs.existsSync(stagingDir)) fs.rmSync(stagingDir, { recursive: true, force: true });
-      } catch {}
-    }
-  };
-
-  const resolveServerSkill = ({ workspaceId = 'default', sessionId = '', command = '', mcpServers = [] } = {}) => {
-    const parsedCmd = parseServerSkillCommand(command);
-    if (!parsedCmd.ok) {
-      return { ok: false, status: 400, error: parsedCmd.error };
-    }
-    const disc = discoverSkillsAndPlugins({ workspaceId, sessionId });
-    if (!disc.ok) return disc;
-    const match = resolveServerSkillMatch(parsedCmd, disc.skills || [], disc.plugins || [], mcpServers);
-    if (!match.ok) return match;
-    const loaded = loadSkillContent({ workspaceId, sessionId, path: match.skill.path });
-    if (!loaded.ok) return loaded;
-    return {
-      ok: true,
-      mode: disc.mode,
-      command: match.command,
-      server: match.server,
-      skillName: match.skillName,
-      args: match.args,
-      skill: loaded.skill,
-      content: loaded.content,
-      plugin: match.plugin,
-      mcpServer: match.mcpServer,
-    };
-  };
+  const {
+    loadHooksConfig,
+    runLifecycleHooks,
+    discoverSkillsAndPlugins,
+    loadSkillContent,
+    runSkillDoctor,
+    evalPlugin,
+    installGitPlugin,
+    resolveServerSkill,
+  } = createCodingHooksAndPluginsManager({
+    resolveIntelRoot,
+    resolveInsideDir,
+    sanitizeRelPath,
+    SKIP_DIRS,
+    captureWorktreeSnapshot,
+    listSnapshotChangedPaths,
+    bumpWorktreeEpoch,
+    persistCodingState,
+    emitSessionEvent,
+    runDiagnostics: (...args) => runDiagnostics(...args),
+    runSecurityAudit: (...args) => runSecurityAudit(...args),
+  });
 
   // ==========================================================================
   // Category 3: Peer-to-Peer Agent Teams (Task Board, Mailbox, Permissions)
@@ -8182,62 +5938,6 @@ export function createCodingSessionManager({
     };
   };
 
-  const localizeSessionFiles = ({
-    workspaceId = 'default',
-    sessionId = '',
-    query = '',
-    topK = 5,
-    maxFiles = 250,
-  } = {}) => {
-    const chk = requireSession(workspaceId, sessionId);
-    if (!chk.ok) return chk;
-    const s = chk.session;
-    const cleanQuery = String(query || '').trim();
-    if (!cleanQuery) {
-      return { ok: true, sessionId: s.sessionId, query: '', topK: Number(topK) || 5, results: [], promptContext: '' };
-    }
-    const currentEpoch = Math.max(0, Number(s.worktreeEpoch) || 0);
-    let cached = sessionCodeGraphs.get(s.sessionId);
-    if (!cached || cached.epoch !== currentEpoch) {
-      const buildEpoch = currentEpoch;
-      const paths = walkTrackableFiles(s.worktreeDir, s.worktreeDir, [], 0, {
-        maxFiles: Math.max(10, Math.min(400, Number(maxFiles) || 250)),
-        maxDepth: 8,
-        includeAllText: false,
-      });
-      const filesMap = new Map();
-      for (const rel of paths) {
-        try {
-          const raw = fs.readFileSync(path.join(s.worktreeDir, rel), 'utf8');
-          if (raw.includes('\0')) continue;
-          filesMap.set(rel, raw);
-        } catch {}
-      }
-      cached = { graph: buildCodeGraph(filesMap), files: filesMap, epoch: buildEpoch };
-      if ((Math.max(0, Number(s.worktreeEpoch) || 0)) === buildEpoch) {
-        sessionCodeGraphs.set(s.sessionId, cached);
-      }
-    }
-    let coChangeEdges = [];
-    try {
-      const store = loadStratumStore(workspaceId, s.repoRoot || s.worktreeDir);
-      coChangeEdges = Array.isArray(store?.l0?.coChangeEdges) ? store.l0.coChangeEdges : [];
-    } catch {}
-    const localized = localizeRelevantFiles(cached.graph, cleanQuery, {
-      files: cached.files,
-      topK: Math.max(1, Math.min(20, Number(topK) || 6)),
-      coChangeEdges,
-    });
-    return {
-      ok: true,
-      sessionId: s.sessionId,
-      worktreeEpoch: currentEpoch,
-      graphStats: cached.graph.stats,
-      coChangeEdgeCount: coChangeEdges.length,
-      ...localized,
-    };
-  };
-
   const declareEditPlan = ({
     workspaceId = 'default',
     sessionId = '',
@@ -8247,6 +5947,9 @@ export function createCodingSessionManager({
     verificationCommands = [],
     risks = [],
     expectedEpoch = undefined,
+    racState = null,
+    tainted = false,
+    taintedReasons = [],
   } = {}) => {
     const chk = requireSession(workspaceId, sessionId);
     if (!chk.ok) return chk;
@@ -8272,6 +5975,28 @@ export function createCodingSessionManager({
       targetFileCount: norm.plan.targetFiles.length,
       timestamp: s.updatedAt,
     });
+    try {
+      recordSubtaskEpisode({
+        workspaceId,
+        sessionId: s.sessionId,
+        racState,
+        tainted,
+        taintedReasons,
+        episode: {
+          subtaskType: 'plan',
+          goal: norm.plan.summary,
+          targetFiles: norm.plan.targetFiles,
+          outcome: 'success',
+          lesson: norm.plan.invariants.length > 0
+            ? `Plan invariants: ${norm.plan.invariants.slice(0, 3).join('; ')}`
+            : `Planned edits for ${norm.plan.targetFiles.slice(0, 4).join(', ') || 'worktree'}.`,
+          evidence: `epoch=${epChk.currentEpoch}`,
+          worktreeEpoch: epChk.currentEpoch,
+        },
+      });
+    } catch (err) {
+      void err;
+    }
     return {
       ok: true,
       sessionId: s.sessionId,
@@ -8295,12 +6020,44 @@ export function createCodingSessionManager({
     };
   };
 
+  const resolveMemoryProvenanceInputs = ({
+    workspaceId = 'default',
+    racState = null,
+    tainted = false,
+    taintedReasons = [],
+    source = 'internal_memory',
+  } = {}) => {
+    const wsTaint = sandboxRuntime?.getWorkspaceTaintStatus?.(workspaceId) || null;
+    const wsTainted = Boolean(wsTaint?.workspaceTainted);
+    const wsReasons = Array.isArray(wsTaint?.reasons) ? wsTaint.reasons.map(String).filter(Boolean) : [];
+    const extraReasons = Array.isArray(taintedReasons) ? taintedReasons.map(String).filter(Boolean) : [];
+    const mergedTaintReasons = Array.from(new Set([...wsReasons, ...extraReasons]));
+    const effectiveTainted = Boolean(tainted || wsTainted || mergedTaintReasons.length > 0);
+    const effectiveRacState = racState && typeof racState === 'object'
+      ? racState
+      : wsTainted
+        ? { poisoned: true, taintSignals: wsReasons.length > 0 ? wsReasons : ['workspace_tainted'] }
+        : null;
+    const effectiveSource = wsTainted && !String(source || '').startsWith('untrusted')
+      ? 'untrusted_workspace'
+      : String(source || 'internal_memory');
+    return {
+      tainted: effectiveTainted,
+      taintedReasons: mergedTaintReasons,
+      racState: effectiveRacState,
+      source: effectiveSource,
+    };
+  };
+
   const refreshStratumMemory = ({
     workspaceId = 'default',
     sessionId = '',
     maxCommits = 60,
     buildSymbols = true,
     force = false,
+    racState = null,
+    tainted = false,
+    taintedReasons = [],
   } = {}) => {
     const tgt = resolveStratumTargetDir(workspaceId, sessionId);
     if (!tgt.ok) return tgt;
@@ -8308,11 +6065,31 @@ export function createCodingSessionManager({
     const activeDir = tgt.worktreeDir || tgt.repoRoot;
     const headCommit = getGitHeadCommit(activeDir) || getGitHeadCommit(tgt.repoRoot);
     const nowIso = new Date().toISOString();
+    const prov = resolveMemoryProvenanceInputs({
+      workspaceId: tgt.workspaceId,
+      racState,
+      tainted,
+      taintedReasons,
+      source: 'memcoder_commit_history',
+    });
+    const distillGate = evaluateStratumL1ProvenanceGate({
+      title: 'Stratum refresh commit distillation',
+      content: 'git history distillation',
+      source: prov.source,
+      verifiedBy: 'memcoder_git_history',
+      tainted: prov.tainted,
+      taintedReasons: prov.taintedReasons,
+      racState: prov.racState,
+      sessionId: tgt.session?.sessionId || '',
+      workspaceId: tgt.workspaceId,
+    });
 
-    // Incremental L0 git co-change frequency edges
+    // Incremental L0 git co-change frequency edges + MemCoder commit distillation
     const gitRoot = fs.existsSync(path.join(activeDir, '.git')) ? activeDir : tgt.repoRoot;
     const needLogScan = force || !store.l0.lastIndexedCommit || (headCommit && headCommit !== store.l0.lastIndexedCommit);
     let commitsParsed = 0;
+    let commitsDistilled = 0;
+    let commitsDistilledBlocked = false;
     if (needLogScan && gitRoot && fs.existsSync(path.join(gitRoot, '.git'))) {
       const logRaw = readGitLogCoChangeRaw(gitRoot, maxCommits);
       const parsed = computeGitCoChangeEdges(logRaw, force ? [] : store.l0.coChangeEdges, {
@@ -8323,6 +6100,23 @@ export function createCodingSessionManager({
       store.l0.indexedCommits = force ? parsed.commitsParsed : store.l0.indexedCommits + parsed.commitsParsed;
       if (parsed.newestCommitHash) {
         store.l0.lastIndexedCommit = parsed.newestCommitHash;
+      }
+      if (!distillGate.allowed) {
+        commitsDistilledBlocked = true;
+      } else {
+        try {
+          const distillRaw = readGitLogDistillRaw(gitRoot, maxCommits);
+          const parsedCommits = parseGitCommitLogForDistillation(distillRaw);
+          const distilled = distillCommitEntriesToMemory(
+            parsedCommits,
+            force ? [] : (store.commitMemories || []),
+            { headCommit: headCommit || parsed.newestCommitHash || '' }
+          );
+          store.commitMemories = distilled.memories;
+          commitsDistilled = distilled.addedCount;
+        } catch (err) {
+          void err;
+        }
       }
     }
     if (headCommit) store.l0.headCommit = headCommit;
@@ -8387,11 +6181,15 @@ export function createCodingSessionManager({
       repoKey: store.repoKey,
       headCommit,
       commitsParsed,
+      commitsDistilled,
+      commitsDistilledBlocked,
       newlyStaleIds: staleRes.newlyStaleIds,
       staleCount: staleRes.staleCount,
       l0: store.l0,
       l1Notes: store.l1Notes,
       l2Ledger: store.l2Ledger,
+      subtaskEpisodes: store.subtaskEpisodes || [],
+      commitMemories: store.commitMemories || [],
       rejectedPromotions: store.rejectedPromotions,
       store,
     };
@@ -8403,6 +6201,9 @@ export function createCodingSessionManager({
     query = '',
     activeFiles = [],
     includeStale = false,
+    includeEpisodic = true,
+    includeCommitDistilled = true,
+    includePlaybook = true,
     maxChars = 3200,
     recordHits = false,
   } = {}) => {
@@ -8413,6 +6214,9 @@ export function createCodingSessionManager({
       query,
       activeFiles,
       includeStale,
+      includeEpisodic,
+      includeCommitDistilled,
+      includePlaybook,
       maxChars,
     });
     if (recordHits && relevant.l1Notes.length > 0) {
@@ -8427,6 +6231,9 @@ export function createCodingSessionManager({
       l0: store.l0,
       l1Notes: store.l1Notes,
       l2Ledger: store.l2Ledger,
+      subtaskEpisodes: store.subtaskEpisodes || [],
+      commitMemories: store.commitMemories || [],
+      acePlaybook: store.acePlaybook || createEmptyAcePlaybook(),
       rejectedPromotions: store.rejectedPromotions,
       staleCount: relevant.staleL1Count,
       relevant,
@@ -8449,15 +6256,22 @@ export function createCodingSessionManager({
     const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
     const activeDir = tgt.worktreeDir || tgt.repoRoot;
     const headCommit = note?.pinnedCommit || getGitHeadCommit(activeDir) || store.l0.headCommit || '';
+    const prov = resolveMemoryProvenanceInputs({
+      workspaceId: tgt.workspaceId,
+      racState,
+      tainted,
+      taintedReasons,
+      source,
+    });
     const gate = evaluateStratumL1ProvenanceGate({
       title: note?.title,
       content: note?.content,
       command: note?.command,
-      source,
+      source: prov.source,
       verifiedBy,
-      tainted: Boolean(tainted),
-      taintedReasons,
-      racState,
+      tainted: prov.tainted,
+      taintedReasons: prov.taintedReasons,
+      racState: prov.racState,
       sessionId: tgt.session?.sessionId || '',
       workspaceId: tgt.workspaceId,
     });
@@ -8467,7 +6281,7 @@ export function createCodingSessionManager({
         ...note,
         pinnedCommit: headCommit,
         verifiedBy,
-        source,
+        source: prov.source,
       },
       gate
     );
@@ -8524,11 +6338,290 @@ export function createCodingSessionManager({
     return { ok: true, entry: saved, repoKey: store.repoKey };
   };
 
+  function recordSubtaskEpisode({
+    workspaceId = 'default',
+    sessionId = '',
+    episode = {},
+    racState = null,
+    tainted = false,
+    taintedReasons = [],
+    source = 'coding_subtask',
+    verifiedBy = 'subtask_outcome',
+  } = {}) {
+    const tgt = resolveStratumTargetDir(workspaceId, sessionId);
+    if (!tgt.ok) return tgt;
+    const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
+    const activeDir = tgt.worktreeDir || tgt.repoRoot;
+    const prov = resolveMemoryProvenanceInputs({
+      workspaceId: tgt.workspaceId,
+      racState,
+      tainted,
+      taintedReasons,
+      source,
+    });
+    const gate = evaluateStratumL1ProvenanceGate({
+      title: episode?.goal,
+      content: `${episode?.lesson || ''}\n${episode?.evidence || ''}`,
+      source: prov.source,
+      verifiedBy,
+      tainted: prov.tainted,
+      taintedReasons: prov.taintedReasons,
+      racState: prov.racState,
+      sessionId: tgt.session?.sessionId || '',
+      workspaceId: tgt.workspaceId,
+    });
+    if (!gate.allowed) {
+      const rejection = {
+        title: String(episode?.goal || episode?.subtaskType || '(subtask_episode)').trim().slice(0, 160),
+        reason: gate.reason || 'Blocked by RAC provenance gate.',
+        source: prov.source,
+        at: new Date().toISOString(),
+      };
+      store.rejectedPromotions.push(rejection);
+      if (store.rejectedPromotions.length > 100) store.rejectedPromotions = store.rejectedPromotions.slice(-100);
+      store.updatedAt = rejection.at;
+      persistStratumStore(store);
+      return {
+        ok: false,
+        status: 403,
+        blocked: true,
+        gate,
+        rejection,
+        error: rejection.reason,
+      };
+    }
+    const created = createSubtaskEpisode({
+      ...episode,
+      sessionId: tgt.session?.sessionId || episode?.sessionId || '',
+      worktreeEpoch: episode?.worktreeEpoch ?? (tgt.session ? Math.max(0, Number(tgt.session.worktreeEpoch) || 0) : 0),
+      commitHash: episode?.commitHash || getGitHeadCommit(activeDir) || store.l0.headCommit || '',
+    });
+    if (!created) {
+      return { ok: false, status: 400, error: 'Episode rejected (empty or failed injection check).' };
+    }
+    const appended = appendSubtaskEpisode(store.subtaskEpisodes || [], created);
+    store.subtaskEpisodes = appended.episodes;
+    store.updatedAt = new Date().toISOString();
+    persistStratumStore(store);
+    return {
+      ok: true,
+      added: appended.added,
+      deduplicated: appended.deduplicated,
+      episode: created,
+      totalEpisodes: store.subtaskEpisodes.length,
+      repoKey: store.repoKey,
+      gate,
+    };
+  }
+
+  const distillCommitsToMemory = ({
+    workspaceId = 'default',
+    sessionId = '',
+    maxCommits = 60,
+    promoteToL1 = false,
+    minConfidence = 0.8,
+    force = false,
+    racState = null,
+    tainted = false,
+    taintedReasons = [],
+    source = 'memcoder_commit_history',
+  } = {}) => {
+    const tgt = resolveStratumTargetDir(workspaceId, sessionId);
+    if (!tgt.ok) return tgt;
+    const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
+    const activeDir = tgt.worktreeDir || tgt.repoRoot;
+    const prov = resolveMemoryProvenanceInputs({
+      workspaceId: tgt.workspaceId,
+      racState,
+      tainted,
+      taintedReasons,
+      source,
+    });
+    const sessionGate = evaluateStratumL1ProvenanceGate({
+      title: 'MemCoder commit distillation',
+      content: 'git history distillation',
+      source: prov.source,
+      verifiedBy: 'memcoder_git_history',
+      tainted: prov.tainted,
+      taintedReasons: prov.taintedReasons,
+      racState: prov.racState,
+      sessionId: tgt.session?.sessionId || '',
+      workspaceId: tgt.workspaceId,
+    });
+    if (!sessionGate.allowed) {
+      const rejection = {
+        title: 'MemCoder commit distillation',
+        reason: sessionGate.reason || 'Blocked by RAC provenance gate.',
+        source: prov.source,
+        at: new Date().toISOString(),
+      };
+      store.rejectedPromotions.push(rejection);
+      if (store.rejectedPromotions.length > 100) store.rejectedPromotions = store.rejectedPromotions.slice(-100);
+      store.updatedAt = rejection.at;
+      persistStratumStore(store);
+      return {
+        ok: false,
+        status: 403,
+        blocked: true,
+        gate: sessionGate,
+        rejection,
+        error: rejection.reason,
+      };
+    }
+
+    const gitRoot = fs.existsSync(path.join(activeDir, '.git')) ? activeDir : tgt.repoRoot;
+    const headCommit = getGitHeadCommit(activeDir) || getGitHeadCommit(tgt.repoRoot) || store.l0.headCommit || '';
+    const logRaw = readGitLogDistillRaw(gitRoot, maxCommits);
+    const parsedCommits = parseGitCommitLogForDistillation(logRaw);
+    const distilled = distillCommitEntriesToMemory(
+      parsedCommits,
+      force ? [] : (store.commitMemories || []),
+      { headCommit }
+    );
+    store.commitMemories = distilled.memories;
+    if (headCommit) store.l0.headCommit = headCommit;
+
+    const promotedNoteIds = [];
+    const blockedNoteTitles = [];
+    if (promoteToL1 && distilled.memories.length > 0) {
+      const candidates = buildMemCoderL1NoteCandidates(distilled.memories, { minConfidence, maxNotes: 8 });
+      for (const cand of candidates) {
+        const gate = evaluateStratumL1ProvenanceGate({
+          title: cand.title,
+          content: cand.content,
+          source: prov.source === 'untrusted_workspace' ? prov.source : cand.source,
+          verifiedBy: cand.verifiedBy,
+          tainted: prov.tainted,
+          taintedReasons: prov.taintedReasons,
+          racState: prov.racState,
+          sessionId: tgt.session?.sessionId || '',
+          workspaceId: tgt.workspaceId,
+        });
+        const up = upsertStratumL1Note(store, cand, gate);
+        if (up.ok && up.note?.id) promotedNoteIds.push(up.note.id);
+        else if (!up.ok) blockedNoteTitles.push(cand.title);
+      }
+    }
+
+    store.updatedAt = new Date().toISOString();
+    persistStratumStore(store);
+    return {
+      ok: true,
+      workspaceId: tgt.workspaceId,
+      repoKey: store.repoKey,
+      headCommit,
+      commitsScanned: parsedCommits.length,
+      addedCount: distilled.addedCount,
+      skippedNoise: distilled.skippedNoise,
+      blockedInjection: distilled.blockedInjection,
+      totalMemories: store.commitMemories.length,
+      commitMemories: store.commitMemories,
+      promotedNoteIds,
+      blockedNoteTitles,
+      gate: sessionGate,
+    };
+  };
+
+  function applyPlaybookDeltas({ workspaceId = 'default', sessionId = '', deltas = [] } = {}) {
+    const tgt = resolveStratumTargetDir(workspaceId, sessionId);
+    if (!tgt.ok) return tgt;
+    const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
+    const res = applyAcePlaybookDeltas(store.acePlaybook, deltas);
+    store.acePlaybook = res.state;
+    store.updatedAt = new Date().toISOString();
+    persistStratumStore(store);
+    return {
+      ok: true,
+      workspaceId: tgt.workspaceId,
+      repoKey: store.repoKey,
+      addedIds: res.addedIds,
+      deduplicatedIds: res.deduplicatedIds,
+      updatedIds: res.updatedIds,
+      deprecatedIds: res.deprecatedIds,
+      blockedCount: res.blockedCount,
+      totalBullets: res.state.bullets.length,
+      activeBullets: res.state.bullets.filter(b => b.active).length,
+      acePlaybook: res.state,
+    };
+  }
+
+  const getAcePlaybook = ({ workspaceId = 'default', sessionId = '', query = '', activeFiles = [], maxItems = 12 } = {}) => {
+    const tgt = resolveStratumTargetDir(workspaceId, sessionId);
+    if (!tgt.ok) return tgt;
+    const store = loadStratumStore(tgt.workspaceId, tgt.repoRoot);
+    const state = normalizeAcePlaybook(store.acePlaybook);
+    const selected = selectRelevantPlaybookBullets(state, { query, activeFiles, maxItems });
+    return {
+      ok: true,
+      workspaceId: tgt.workspaceId,
+      repoKey: store.repoKey,
+      totalBullets: state.bullets.length,
+      activeBullets: state.bullets.filter(b => b.active).length,
+      selected,
+      acePlaybook: state,
+    };
+  };
+
   const prepareCodingToolHistory = (messages = [], options = {}) =>
     prepareAgentContext(messages, options);
 
   const compactCodingToolHistory = (entries = [], options = {}) =>
     compactContext(entries, options);
+
+  const { localizeSessionFiles } = createCodingLocalizationManager({
+    requireSession,
+    sessionCodeGraphs,
+    walkTrackableFiles,
+    loadStratumStore,
+  });
+
+  const { verifyPatch, pruneDeltaResidue } = createCodingVerifyManager({
+    requireSession,
+    getDiff,
+    runDiagnostics,
+    runSecurityAudit,
+    execInSession,
+    probeDevServerBoundary,
+    walkTrackableFiles,
+    resolveInsideDir,
+    recordDeltaBoxCheckpoint,
+    bumpWorktreeEpoch,
+    snapshotWorkspaceFiles,
+    refreshSessionAssayDecay,
+    findFreshAssayRecord,
+    recordSessionAssayChecks,
+    getAssayVerificationStatus,
+    persistCodingState,
+    emitSessionEvent,
+    recordSubtaskEpisode,
+    applyPlaybookDeltas,
+    recordLegoRlTrajectory,
+  });
+
+  const { runUltracodeScaling } = createCodingUltracodeManager({
+    requireSession,
+    runGitSync,
+    localizeSessionFiles,
+    startSession,
+    hydrateSnapshotFromTreeOid,
+    restoreWorktreeSnapshot,
+    bumpWorktreeEpoch,
+    getDiff,
+    runDiagnostics,
+    runSecurityAudit,
+    execInSession,
+    recordDeltaBoxCheckpoint,
+    resolveInsideDir,
+    verifyPatch: (...args) => verifyPatch(...args),
+    mergeSubagentWorktree,
+    snapshotWorkspaceFiles,
+    closeSession,
+    persistCodingState,
+    emitSessionEvent,
+    recordSubtaskEpisode,
+    applyPlaybookDeltas,
+    recordLegoRlTrajectory,
+  });
 
   return {
     listSessions,
@@ -8557,6 +6650,30 @@ export function createCodingSessionManager({
     recordStratumL1Note,
     deleteStratumL1Note,
     recordStratumL2Entry,
+    recordSubtaskEpisode,
+    distillCommitsToMemory,
+    applyPlaybookDeltas,
+    getAcePlaybook,
+    getAssayEvidence: ({ workspaceId = 'default', sessionId = '', requiredKinds = [] } = {}) => {
+      const chk = requireSession(workspaceId, sessionId);
+      if (!chk.ok) return chk;
+      const s = chk.session;
+      const decayReport = refreshSessionAssayDecay(s);
+      if (decayReport && decayReport.newlyDecayedIds.length > 0) {
+        persistCodingState();
+      }
+      const ledger = s.assayLedger ? normalizeAssayLedger(s.assayLedger) : createEmptyAssayLedger();
+      const status = getAssayVerificationStatus(ledger, Array.isArray(requiredKinds) ? requiredKinds : []);
+      return {
+        ok: true,
+        sessionId: s.sessionId,
+        worktreeEpoch: Math.max(0, Number(s.worktreeEpoch) || 0),
+        ...status,
+        records: ledger.records,
+        promptBlock: formatAssayEvidencePromptBlock(ledger),
+        newlyDecayedIds: decayReport ? decayReport.newlyDecayedIds : [],
+      };
+    },
     prepareCodingToolHistory,
     compactCodingToolHistory,
     execInSession,

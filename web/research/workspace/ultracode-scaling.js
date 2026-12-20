@@ -6,6 +6,8 @@
  *   2. Trajectory compression into compact structured summaries.
  *   3. Recursive Tournament Voting (RTV) pairwise bracket selection (with deterministic fallback).
  *   4. Parallel-Distill-Refine (PDR) failure distillation for follow-up refinement rounds.
+ *   5. SWE-Replay (arXiv:2601.22129) intermediate DeltaBox checkpoint selection & branching.
+ *   6. ELITE (arXiv:2611.21056) Explore-then-Integrate compatible patch-hunk merging.
  */
 export const DEFAULT_ULTRACODE_K = 3;
 export const MIN_ULTRACODE_K = 2;
@@ -91,6 +93,9 @@ export function buildUltracodeCandidateSpecs(input) {
     const failures = Array.isArray(input.failureNotes)
         ? input.failureNotes.map(f => String(f || '').replace(/\s+/g, ' ').trim().slice(0, 240)).filter(Boolean).slice(0, 8)
         : [];
+    const replaySeeds = round > 1 && Array.isArray(input.replayCheckpoints)
+        ? input.replayCheckpoints.filter(seed => seed && /^[a-f0-9]{7,40}$/i.test(String(seed.treeOid || '').trim()))
+        : [];
     const specs = [];
     for (let i = 0; i < count; i += 1) {
         const profile = ULTRACODE_STRATEGY_PROFILES[(i + (round - 1)) % ULTRACODE_STRATEGY_PROFILES.length];
@@ -98,20 +103,30 @@ export function buildUltracodeCandidateSpecs(input) {
             ? files.map((_, idx) => files[(idx + i) % files.length]).slice(0, Math.min(5, files.length))
             : [];
         const candidateId = `uc_r${round}_c${i + 1}`;
+        const replaySeed = replaySeeds.length > 0 ? replaySeeds[i % replaySeeds.length] : null;
+        const replaySuffix = replaySeed
+            ? ` Branch from intermediate checkpoint ${replaySeed.checkpointId} (${replaySeed.sourceCandidateId}, score=${replaySeed.fitnessScore}).`
+            : '';
         const hintSuffix = failures.length > 0
             ? ` Avoid prior failure modes: ${failures.slice(0, 3).join(' | ')}`
             : '';
-        specs.push({
+        const spec = {
             candidateId,
             index: i,
             round,
             strategy: profile.id,
             strategyLabel: profile.label,
-            approachHint: `${profile.approachHint}${hintSuffix}`.trim(),
+            approachHint: `${profile.approachHint}${replaySuffix}${hintSuffix}`.trim(),
             focusFiles: rotatedFiles,
             branchSuffix: `uc-r${round}-c${i + 1}-${profile.id.replace(/_/g, '-').slice(0, 16)}`,
             distilledFailures: failures,
-        });
+        };
+        if (replaySeed) {
+            spec.parentCheckpointId = replaySeed.checkpointId;
+            spec.parentTreeOid = replaySeed.treeOid;
+            spec.replaySourceCandidateId = replaySeed.sourceCandidateId;
+        }
+        specs.push(spec);
     }
     return specs;
 }
@@ -177,7 +192,7 @@ export function compressCandidateTrajectory(input) {
         `diff=+${additions}/-${deletions} (${changedFiles.length} file(s))`,
         `score=${fitnessScore}`,
     ].join(' | ');
-    return {
+    const out = {
         candidateId: String(input.candidateId),
         sessionId: String(input.sessionId || ''),
         branch: String(input.branch || ''),
@@ -202,6 +217,11 @@ export function compressCandidateTrajectory(input) {
         fitnessScore,
         digest,
     };
+    if (input.checkpointId)
+        out.checkpointId = String(input.checkpointId).trim();
+    if (input.treeOid)
+        out.treeOid = String(input.treeOid).trim();
+    return out;
 }
 /**
  * Deterministic pairwise winner comparator used as tie-breaker and offline RTV judge fallback.
@@ -455,5 +475,450 @@ export function buildPdrRefinementPrompt(input) {
         sanitizePromptData((input.distilledFailures || []).join('\n') || '(none)', 2_000),
         '</FAILURES>',
     ].filter(Boolean).join('\n');
+}
+// ============================================================================
+// SWE-Replay (arXiv:2601.22129): Intermediate DeltaBox Checkpoint Branching
+// ============================================================================
+export function isReplayTreeOid(rawOid) {
+    return /^[a-f0-9]{7,40}$/i.test(String(rawOid || '').trim());
+}
+/**
+ * Select the strongest intermediate candidate DeltaBox checkpoints to seed Round 2+ branching.
+ * Prefers candidates with non-empty edits, valid git tree OIDs, fewer diagnostics/security blockers,
+ * and higher fitness score. Deduplicates identical tree OIDs.
+ */
+export function selectReplayCheckpoints(candidates, checkpointLookup = null, opts = {}) {
+    const maxSeeds = Math.max(1, Math.min(MAX_ULTRACODE_K, Math.floor(Number(opts.maxSeeds) || 3)));
+    const minDiffLines = Math.max(0, Math.floor(Number(opts.minDiffLines ?? 1)));
+    const minFitnessScore = Number.isFinite(Number(opts.minFitnessScore)) ? Number(opts.minFitnessScore) : 1;
+    const list = Array.isArray(candidates) ? candidates.slice() : [];
+    const ranked = list
+        .map(c => {
+        const lookup = checkpointLookup?.[c.candidateId] ||
+            (c.sessionId ? checkpointLookup?.[c.sessionId] : undefined) ||
+            null;
+        const treeOid = String(lookup?.treeOid || c.treeOid || '').trim();
+        const checkpointId = String(lookup?.checkpointId || lookup?.id || c.checkpointId || `dbx_${c.candidateId}`).trim();
+        const label = String(lookup?.label || `ultracode:${c.candidateId}:${c.strategy}`).trim().slice(0, 120);
+        return { candidate: c, treeOid, checkpointId, label };
+    })
+        .filter(item => {
+        if (!isReplayTreeOid(item.treeOid))
+            return false;
+        if (item.candidate.diffLines < minDiffLines)
+            return false;
+        if (item.candidate.fitnessScore < minFitnessScore)
+            return false;
+        return true;
+    })
+        .sort((a, b) => {
+        const ca = a.candidate;
+        const cb = b.candidate;
+        const aNoRunnerErr = ca.failureModes.some((m) => m.startsWith('runner_error:')) ? 0 : 1;
+        const bNoRunnerErr = cb.failureModes.some((m) => m.startsWith('runner_error:')) ? 0 : 1;
+        if (bNoRunnerErr !== aNoRunnerErr)
+            return bNoRunnerErr - aNoRunnerErr;
+        if (ca.securityPassed !== cb.securityPassed)
+            return ca.securityPassed ? -1 : 1;
+        if (cb.fitnessScore !== ca.fitnessScore)
+            return cb.fitnessScore - ca.fitnessScore;
+        if (ca.diagnosticsErrorCount !== cb.diagnosticsErrorCount) {
+            return ca.diagnosticsErrorCount - cb.diagnosticsErrorCount;
+        }
+        if (ca.draFlaggedCount !== cb.draFlaggedCount)
+            return ca.draFlaggedCount - cb.draFlaggedCount;
+        return ca.diffLines - cb.diffLines;
+    });
+    const seenTrees = [];
+    const seeds = [];
+    for (const item of ranked) {
+        if (seenTrees.includes(item.treeOid))
+            continue;
+        seenTrees.push(item.treeOid);
+        seeds.push({
+            checkpointId: item.checkpointId,
+            treeOid: item.treeOid,
+            sourceCandidateId: item.candidate.candidateId,
+            sourceRound: item.candidate.round,
+            fitnessScore: item.candidate.fitnessScore,
+            label: item.label,
+            changedFiles: item.candidate.changedFiles.slice(0, 20),
+        });
+        if (seeds.length >= maxSeeds)
+            break;
+    }
+    return seeds;
+}
+// ============================================================================
+// ELITE (arXiv:2611.21056): Explore-then-Integrate Compatible Patch Merging
+// ============================================================================
+function normalizeDiffPath(rawPath) {
+    let clean = String(rawPath || '').trim().replace(/^"(.*)"$/, '$1');
+    if (clean === '/dev/null')
+        return '';
+    clean = clean.replace(/^[ab]\//, '').replace(/\\/g, '/');
+    return clean;
+}
+/**
+ * Parse a unified git diff string into per-file CandidatePatchHunk records.
+ */
+export function parseUnifiedDiffHunksByFile(patchText, meta = {}) {
+    const result = {};
+    const text = String(patchText || '');
+    if (!text.trim())
+        return result;
+    const candidateId = String(meta.candidateId || '').trim();
+    const strategy = String(meta.strategy || '').trim();
+    const lines = text.split(/\r?\n/);
+    let currentFile = '';
+    let currentOldPath = '';
+    let hunkIndex = 0;
+    let activeHunk = null;
+    const flushHunk = () => {
+        if (!activeHunk || !activeHunk.filePath) {
+            activeHunk = null;
+            return;
+        }
+        activeHunk.rawHunk = [activeHunk.header, ...activeHunk.lines].join('\n');
+        if (!result[activeHunk.filePath])
+            result[activeHunk.filePath] = [];
+        result[activeHunk.filePath].push(activeHunk);
+        activeHunk = null;
+    };
+    for (const line of lines) {
+        if (line.startsWith('diff --git ')) {
+            flushHunk();
+            hunkIndex = 0;
+            const m = line.match(/^diff --git\s+a\/(.+?)\s+b\/(.+)$/);
+            currentFile = m ? normalizeDiffPath(m[2]) : '';
+            currentOldPath = m ? normalizeDiffPath(m[1]) : '';
+            continue;
+        }
+        if (line.startsWith('--- ')) {
+            if (!activeHunk) {
+                currentOldPath = normalizeDiffPath(line.slice(4).split('\t')[0]);
+            }
+            continue;
+        }
+        if (line.startsWith('+++ ')) {
+            if (!activeHunk) {
+                const nextFile = normalizeDiffPath(line.slice(4).split('\t')[0]);
+                currentFile = nextFile || currentOldPath;
+            }
+            continue;
+        }
+        if (line.startsWith('Binary files ')) {
+            flushHunk();
+            currentFile = '';
+            continue;
+        }
+        if (line.startsWith('@@ ')) {
+            flushHunk();
+            const hm = line.match(/^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/);
+            if (hm && currentFile) {
+                activeHunk = {
+                    filePath: currentFile,
+                    candidateId,
+                    strategy,
+                    hunkIndex,
+                    oldStart: Math.max(0, Number(hm[1])),
+                    oldLines: hm[2] !== undefined ? Math.max(0, Number(hm[2])) : 1,
+                    newStart: Math.max(0, Number(hm[3])),
+                    newLines: hm[4] !== undefined ? Math.max(0, Number(hm[4])) : 1,
+                    header: line,
+                    lines: [],
+                    rawHunk: '',
+                };
+                hunkIndex += 1;
+            }
+            continue;
+        }
+        if (activeHunk) {
+            if (line.startsWith('+') || line.startsWith('-') || line.startsWith(' ')) {
+                activeHunk.lines.push(line);
+            }
+            else if (line.startsWith('\\ No newline at end of file')) {
+                // Ignore EOF newline annotation marker
+            }
+            else if (line.startsWith('index ') || line.startsWith('new file mode ') || line.startsWith('deleted file mode ')) {
+                flushHunk();
+            }
+        }
+    }
+    flushHunk();
+    return result;
+}
+function getHunkOldSpan(h) {
+    if (h.oldLines === 0) {
+        return { start: h.oldStart, end: h.oldStart };
+    }
+    return { start: h.oldStart, end: h.oldStart + h.oldLines - 1 };
+}
+function formatHunkRange(h) {
+    return `-${h.oldStart},${h.oldLines}`;
+}
+/**
+ * Determine whether two unified-diff hunks conflict or are exact duplicates.
+ */
+export function detectPatchHunkConflict(hunkA, hunkB, opts = {}) {
+    if (hunkA.filePath !== hunkB.filePath) {
+        return { conflict: false, duplicate: false, reason: '' };
+    }
+    const buffer = Math.max(0, Math.floor(Number(opts.proximityBuffer ?? 1)));
+    const sameHeaderSpan = hunkA.oldStart === hunkB.oldStart &&
+        hunkA.oldLines === hunkB.oldLines &&
+        hunkA.lines.length === hunkB.lines.length &&
+        hunkA.lines.every((l, idx) => l === hunkB.lines[idx]);
+    if (sameHeaderSpan) {
+        return { conflict: false, duplicate: true, reason: 'Identical hunk already included.' };
+    }
+    const aIsNewFile = hunkA.oldStart === 0 && hunkA.oldLines === 0;
+    const bIsNewFile = hunkB.oldStart === 0 && hunkB.oldLines === 0;
+    if (aIsNewFile && bIsNewFile) {
+        return {
+            conflict: true,
+            duplicate: false,
+            reason: `Both candidates create new file ${hunkA.filePath} with different content.`,
+        };
+    }
+    const spanA = getHunkOldSpan(hunkA);
+    const spanB = getHunkOldSpan(hunkB);
+    const overlaps = spanA.start <= spanB.end + buffer && spanB.start <= spanA.end + buffer;
+    if (overlaps) {
+        return {
+            conflict: true,
+            duplicate: false,
+            reason: `Overlapping or adjacent hunk ranges (${formatHunkRange(hunkA)} vs ${formatHunkRange(hunkB)}) in ${hunkA.filePath}.`,
+        };
+    }
+    return { conflict: false, duplicate: false, reason: '' };
+}
+/**
+ * Plan an ELITE Explore-then-Integrate merge across multiple parallel candidate patches.
+ * Starts from the strongest base candidate (usually the RTV winner) and folds in non-overlapping,
+ * compatible file or line-range hunks from other candidates. Conflicting files are skipped cleanly
+ * with structured diagnostics.
+ */
+export function planElitePatchIntegration(candidates, opts = {}) {
+    const allowPartialMerge = opts.allowPartialMerge !== false;
+    const proximityBuffer = Math.max(0, Math.floor(Number(opts.proximityBuffer ?? 1)));
+    const maxMergedCandidates = Math.max(2, Math.min(MAX_ULTRACODE_K, Math.floor(Number(opts.maxMergedCandidates) || MAX_ULTRACODE_K)));
+    const minFitnessScore = Number.isFinite(Number(opts.minFitnessScore)) ? Number(opts.minFitnessScore) : 1;
+    const withPatches = (Array.isArray(candidates) ? candidates : []).filter(c => c && typeof c.patchText === 'string' && c.patchText.trim().length > 0);
+    if (withPatches.length < 2) {
+        return {
+            shouldAttemptMerge: false,
+            baseCandidateId: withPatches[0]?.candidateId || '',
+            mergedCandidateIds: withPatches[0] ? [withPatches[0].candidateId] : [],
+            integratedFiles: [],
+            integratedHunksByFile: {},
+            skippedCandidates: [],
+            conflicts: [],
+            summary: 'Fewer than 2 candidates produced non-empty patches; skipping ELITE integration.',
+        };
+    }
+    const ordered = withPatches.slice().sort((a, b) => {
+        if (opts.baseCandidateId) {
+            if (a.candidateId === opts.baseCandidateId)
+                return -1;
+            if (b.candidateId === opts.baseCandidateId)
+                return 1;
+        }
+        if (a.deterministicPassed !== b.deterministicPassed)
+            return a.deterministicPassed ? -1 : 1;
+        return b.fitnessScore - a.fitnessScore;
+    });
+    const base = ordered[0];
+    const integratedHunksByFile = parseUnifiedDiffHunksByFile(base.patchText, {
+        candidateId: base.candidateId,
+        strategy: base.strategy,
+    });
+    const mergedCandidateIds = [base.candidateId];
+    const skippedCandidates = [];
+    const conflicts = [];
+    for (let i = 1; i < ordered.length; i += 1) {
+        const cand = ordered[i];
+        if (mergedCandidateIds.length >= maxMergedCandidates) {
+            skippedCandidates.push({ candidateId: cand.candidateId, reason: 'Reached maxMergedCandidates cap.' });
+            continue;
+        }
+        if (!allowPartialMerge && !cand.deterministicPassed) {
+            skippedCandidates.push({ candidateId: cand.candidateId, reason: 'Candidate failed deterministic gate and allowPartialMerge is false.' });
+            continue;
+        }
+        if (cand.fitnessScore < minFitnessScore) {
+            skippedCandidates.push({ candidateId: cand.candidateId, reason: `Fitness ${cand.fitnessScore} below minFitnessScore ${minFitnessScore}.` });
+            continue;
+        }
+        const candByFile = parseUnifiedDiffHunksByFile(cand.patchText, {
+            candidateId: cand.candidateId,
+            strategy: cand.strategy,
+        });
+        const candFiles = Object.keys(candByFile);
+        if (candFiles.length === 0) {
+            skippedCandidates.push({ candidateId: cand.candidateId, reason: 'No parseable unified diff hunks.' });
+            continue;
+        }
+        let contributedAny = false;
+        let conflictedFileCount = 0;
+        for (const filePath of candFiles) {
+            const incomingHunks = candByFile[filePath] || [];
+            if (incomingHunks.length === 0)
+                continue;
+            const existingHunks = integratedHunksByFile[filePath] || [];
+            if (existingHunks.length === 0) {
+                integratedHunksByFile[filePath] = incomingHunks.slice();
+                contributedAny = true;
+                continue;
+            }
+            // Check every incoming hunk for this file before accepting any (atomic per file)
+            let fileConflict = null;
+            const novelHunks = [];
+            for (const incoming of incomingHunks) {
+                let isDup = false;
+                for (const existing of existingHunks) {
+                    const check = detectPatchHunkConflict(existing, incoming, { proximityBuffer });
+                    if (check.conflict) {
+                        fileConflict = {
+                            filePath,
+                            baseCandidateId: existing.candidateId,
+                            otherCandidateId: incoming.candidateId,
+                            baseRange: formatHunkRange(existing),
+                            otherRange: formatHunkRange(incoming),
+                            reason: check.reason,
+                        };
+                        break;
+                    }
+                    if (check.duplicate) {
+                        isDup = true;
+                        break;
+                    }
+                }
+                if (fileConflict)
+                    break;
+                if (!isDup)
+                    novelHunks.push(incoming);
+            }
+            if (fileConflict) {
+                conflicts.push(fileConflict);
+                conflictedFileCount += 1;
+                continue;
+            }
+            if (novelHunks.length > 0) {
+                integratedHunksByFile[filePath] = [...existingHunks, ...novelHunks].sort((x, y) => x.oldStart - y.oldStart);
+                contributedAny = true;
+            }
+        }
+        if (contributedAny) {
+            mergedCandidateIds.push(cand.candidateId);
+        }
+        else if (conflictedFileCount > 0) {
+            skippedCandidates.push({
+                candidateId: cand.candidateId,
+                reason: `Conflicted on ${conflictedFileCount} file(s); no compatible hunks remaining.`,
+            });
+        }
+        else {
+            skippedCandidates.push({
+                candidateId: cand.candidateId,
+                reason: 'All hunks duplicated already-integrated edits.',
+            });
+        }
+    }
+    const integratedFiles = Object.keys(integratedHunksByFile).sort();
+    const shouldAttemptMerge = mergedCandidateIds.length >= 2 && integratedFiles.length > 0;
+    const summary = shouldAttemptMerge
+        ? `ELITE merge plan ready: ${mergedCandidateIds.join(' + ')} across ${integratedFiles.length} file(s) (${conflicts.length} conflict(s) skipped).`
+        : `ELITE merge skipped: no compatible complementary hunks beyond ${base.candidateId} (${conflicts.length} conflict(s)).`;
+    return {
+        shouldAttemptMerge,
+        baseCandidateId: base.candidateId,
+        mergedCandidateIds,
+        integratedFiles,
+        integratedHunksByFile,
+        skippedCandidates,
+        conflicts,
+        summary,
+    };
+}
+/**
+ * Deterministically apply non-overlapping unified-diff hunks to base file text.
+ * Fails closed if any expected context/removed line does not match the base text.
+ */
+export function applyDisjointHunksToBaseText(baseText, hunks) {
+    if (!Array.isArray(hunks) || hunks.length === 0) {
+        return { ok: true, content: String(baseText ?? ''), appliedCount: 0, error: '' };
+    }
+    const original = String(baseText ?? '');
+    const isNewFileCreation = hunks.length === 1 && hunks[0].oldStart === 0 && hunks[0].oldLines === 0 && original === '';
+    if (isNewFileCreation) {
+        const createdLines = [];
+        for (const line of hunks[0].lines) {
+            if (line.startsWith('+') || line.startsWith(' ')) {
+                createdLines.push(line.slice(1));
+            }
+        }
+        return {
+            ok: true,
+            content: createdLines.length > 0 ? `${createdLines.join('\n')}\n` : '',
+            appliedCount: 1,
+            error: '',
+        };
+    }
+    const hadTrailingNewline = original.endsWith('\n');
+    const working = original === ''
+        ? []
+        : (hadTrailingNewline ? original.slice(0, -1).split('\n') : original.split('\n'));
+    // Apply from bottom of file to top so earlier line numbers never shift
+    const sortedDesc = hunks.slice().sort((a, b) => b.oldStart - a.oldStart);
+    let appliedCount = 0;
+    for (const hunk of sortedDesc) {
+        const expectedOld = [];
+        const replacementNew = [];
+        for (const line of hunk.lines) {
+            if (line.startsWith(' ')) {
+                expectedOld.push(line.slice(1));
+                replacementNew.push(line.slice(1));
+            }
+            else if (line.startsWith('-')) {
+                expectedOld.push(line.slice(1));
+            }
+            else if (line.startsWith('+')) {
+                replacementNew.push(line.slice(1));
+            }
+        }
+        if (hunk.oldLines === 0) {
+            const insertIdx = Math.max(0, Math.min(working.length, hunk.oldStart));
+            working.splice(insertIdx, 0, ...replacementNew);
+            appliedCount += 1;
+            continue;
+        }
+        const startIdx = Math.max(0, hunk.oldStart - 1);
+        if (startIdx + expectedOld.length > working.length) {
+            return {
+                ok: false,
+                content: original,
+                appliedCount: 0,
+                error: `Hunk ${formatHunkRange(hunk)} in ${hunk.filePath} exceeds base line count (${working.length}).`,
+            };
+        }
+        for (let j = 0; j < expectedOld.length; j += 1) {
+            if (working[startIdx + j] !== expectedOld[j]) {
+                return {
+                    ok: false,
+                    content: original,
+                    appliedCount: 0,
+                    error: `Context mismatch at line ${startIdx + j + 1} in ${hunk.filePath} for hunk ${formatHunkRange(hunk)}.`,
+                };
+            }
+        }
+        working.splice(startIdx, expectedOld.length, ...replacementNew);
+        appliedCount += 1;
+    }
+    const joined = working.join('\n');
+    const content = working.length > 0 && (hadTrailingNewline || original === '')
+        ? `${joined}\n`
+        : joined;
+    return { ok: true, content, appliedCount, error: '' };
 }
 //# sourceMappingURL=ultracode-scaling.js.map

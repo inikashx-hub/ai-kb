@@ -407,6 +407,9 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             sessionId: activeCodingSessionObj.sessionId,
             query: latestUserText,
             topK: 5,
+            ...(activeCodingSessionObj.worktreeEpoch !== undefined
+              ? { expectedEpoch: Number(activeCodingSessionObj.worktreeEpoch) }
+              : {}),
           });
           if (localized?.ok) {
             if (Array.isArray(localized.results)) {
@@ -437,7 +440,10 @@ export function createChatLoopService(deps: ChatLoopDeps) {
             sessionId: activeCodingSessionObj?.sessionId || requestedCodingSid || '',
             query: latestUserText || activeCodingSessionObj?.title || '',
             activeFiles,
-            maxChars: 2400,
+            includeEpisodic: true,
+            includeCommitDistilled: true,
+            includePlaybook: true,
+            maxChars: 3400,
             recordHits: true,
           });
           if (stratumRes?.ok && stratumRes.promptContext) {
@@ -3325,14 +3331,30 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           workspaceId: wsId,
           sessionId: codeArgs.sessionId || '',
           query: codeArgs.query || '',
+          mode: codeArgs.mode,
+          seedEntities: codeArgs.seedEntities,
+          hops: codeArgs.hops,
+          direction: codeArgs.direction,
+          edgeKinds: codeArgs.edgeKinds,
+          kinds: codeArgs.kinds,
+          maxNodes: codeArgs.maxNodes,
+          pprAlpha: codeArgs.pprAlpha,
+          includeEntities: codeArgs.includeEntities,
           topK: codeArgs.topK,
           maxFiles: codeArgs.maxFiles,
+          expectedEpoch: codeArgs.expectedEpoch,
         });
+        const locMode = String(locRes?.mode || codeArgs.mode || 'localize');
+        const locCount =
+          locMode === 'expand_call_graph'
+            ? (locRes.nodes || []).length
+            : (locRes.results || []).length;
+        const locUnit = locMode === 'localize' ? 'file(s)' : locMode === 'search_entity' ? 'entity/entities' : 'node(s)';
         exec = {
           toolResult: locRes,
           addedSources: [],
           summary: locRes.ok
-            ? `Localized ${(locRes.results || []).length} file(s) for "${String(codeArgs.query || '').slice(0, 40)}" (epoch=${locRes.worktreeEpoch ?? 0})`
+            ? `[${locMode}] Localized ${locCount} ${locUnit} for "${String(codeArgs.query || (codeArgs.seedEntities || []).join(',')).slice(0, 40)}" (epoch=${locRes.worktreeEpoch ?? 0})`
             : (locRes.error || 'Localize failed').slice(0, 120),
           layerLabel: 'Coding · Localize',
           durationMs: Date.now() - t0,
@@ -3348,6 +3370,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           verificationCommands: codeArgs.verificationCommands,
           risks: codeArgs.risks,
           expectedEpoch: codeArgs.expectedEpoch,
+          racState: toolCtx.racState || null,
         });
         exec = {
           toolResult: planRes,
@@ -3669,23 +3692,33 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           originalRequest: String(codeArgs.originalRequest || toolCtx.userIntentText || '').trim(),
           runTests: Boolean(codeArgs.runTests),
           testCommand: String(codeArgs.testCommand || 'npm test').trim(),
+          reproTestCommand: String(codeArgs.reproTestCommand || '').trim(),
+          runMutationCheck: Boolean(codeArgs.runMutationCheck),
+          maxMutants: codeArgs.maxMutants,
+          minMutationKillScore: codeArgs.minMutationKillScore,
+          strictMutationGate: Boolean(codeArgs.strictMutationGate),
           devServerUrl: String(codeArgs.devServerUrl || '').trim(),
           needsVisualConfirmation: Boolean(codeArgs.needsVisualConfirmation),
           skipBlindVerification: Boolean(codeArgs.skipBlindVerification),
           autoPruneResidue: Boolean(codeArgs.autoPruneResidue),
+          racState: toolCtx.racState || null,
           blindVerifierFn:
             !codeArgs.skipBlindVerification && typeof toolCtx.runBlindVerifier === 'function'
               ? toolCtx.runBlindVerifier
               : null,
         });
+        const jvrPart = vpRes?.jointValidation?.summary && vpRes.jointValidation.status !== 'skipped'
+          ? ` · ${vpRes.jointValidation.summary}`
+          : '';
         exec = {
           toolResult: vpRes,
           addedSources: [],
           summary: vpRes?.ok
-            ? `${vpRes.verdict.toUpperCase()} (${vpRes.score}/100) · ${vpRes.blockers?.length || 0} blocker(s), ${vpRes.warnings?.length || 0} warning(s)`
+            ? `${vpRes.verdict.toUpperCase()} (${vpRes.score}/100) · ${vpRes.blockers?.length || 0} blocker(s), ${vpRes.warnings?.length || 0} warning(s)${jvrPart}`
             : String(vpRes?.error || 'Patch verification failed').slice(0, 120),
           layerLabel: 'Coding · Verify Patch',
           durationMs: Date.now() - t0,
+          ...(vpRes?.revealFeedback ? { outputPreview: String(vpRes.revealFeedback).slice(0, 800) } : {}),
         };
       } else if (fc.name === 'code_prune_residue') {
         const draRes = await codingManager.pruneDeltaResidue({
@@ -3718,15 +3751,24 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           testCommand: String(codeArgs.testCommand || 'npm test').trim(),
           autoCleanupLosers: codeArgs.autoCleanupLosers !== false,
           promoteWinnerToParent: codeArgs.promoteWinnerToParent !== false,
+          enableReplayBranching: codeArgs.enableReplayBranching !== false,
+          enableEliteMerge: codeArgs.enableEliteMerge !== false,
+          racState: toolCtx.racState || null,
           candidateRunnerFn: typeof toolCtx.runUltracodeCandidate === 'function' ? toolCtx.runUltracodeCandidate : null,
           judgeFn: typeof toolCtx.runUltracodeJudge === 'function' ? toolCtx.runUltracodeJudge : null,
           blindVerifierFn: typeof toolCtx.runBlindVerifier === 'function' ? toolCtx.runBlindVerifier : null,
         });
+        const replayTag = Number(ucRes?.replayBranching?.replayedCandidatesCount || 0) > 0
+          ? `, replay:${ucRes.replayBranching.replayedCandidatesCount}`
+          : '';
+        const eliteTag = ucRes?.eliteIntegration?.accepted
+          ? `, ELITE merged ${Array.isArray(ucRes.eliteIntegration.mergedCandidateIds) ? ucRes.eliteIntegration.mergedCandidateIds.length : 2}`
+          : '';
         exec = {
           toolResult: ucRes,
           addedSources: [],
           summary: ucRes?.ok
-            ? `Winner ${ucRes.winner?.candidateId || 'none'} (${ucRes.winner?.strategy || ''}, score ${ucRes.winner?.fitnessScore ?? 0}, ${ucRes.roundsCompleted} round(s))`
+            ? `Winner ${ucRes.winner?.candidateId || 'none'} (${ucRes.winner?.strategy || ''}, score ${ucRes.winner?.fitnessScore ?? 0}, ${ucRes.roundsCompleted} round(s)${replayTag}${eliteTag})`
             : String(ucRes?.error || 'Ultracode scaling failed').slice(0, 140),
           layerLabel: 'Coding · Ultracode RTV/PDR',
           durationMs: Date.now() - t0,
@@ -5855,6 +5897,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       enableObservationMasking: src.enableObservationMasking !== false,
       observationKeepLastTurns: src.observationKeepLastTurns ?? 3,
       observationMaskMinChars: src.observationMaskMinChars ?? 480,
+      currentWorktreeEpoch: Number.isFinite(Number(src.worktreeEpoch)) ? Number(src.worktreeEpoch) : null,
       escalationAdapter: isCodeDomainPack(activePack)
         ? getSharedProviderEscalationRuntime().createLoopAdapter({
             explorationModel: primaryModel,

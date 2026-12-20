@@ -300,14 +300,43 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
 
+  const parseQueryList = (val: unknown): string[] => {
+    if (Array.isArray(val)) {
+      return val.flatMap(v => String(v || '').split(',')).map(s => s.trim()).filter(Boolean);
+    }
+    if (typeof val === 'string' && val.trim()) {
+      return val.split(',').map(s => s.trim()).filter(Boolean);
+    }
+    return [];
+  };
+
   app.get('/api/coding/sessions/:id/localize', async (req: Request, res: Response) => {
     const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const rawAlpha = req.query.pprAlpha !== undefined ? Number(req.query.pprAlpha) : undefined;
+    const rawEpoch =
+      req.query.expectedEpoch !== undefined && req.query.expectedEpoch !== ''
+        ? Number(req.query.expectedEpoch)
+        : undefined;
     const out = ctx.codingManager.localizeSessionFiles({
       workspaceId: auth.workspaceId,
       sessionId: String(req.params.id || '').trim(),
       query: String(req.query.query || req.query.q || ''),
+      mode: req.query.mode ? String(req.query.mode).trim() : 'localize',
+      seedEntities: parseQueryList(req.query.seedEntities ?? req.query.seed),
+      hops: req.query.hops !== undefined ? Number(req.query.hops) : 2,
+      direction: req.query.direction ? String(req.query.direction).trim() : 'both',
+      edgeKinds: parseQueryList(req.query.edgeKinds),
+      kinds: parseQueryList(req.query.kinds),
+      maxNodes: req.query.maxNodes !== undefined ? Number(req.query.maxNodes) : 24,
+      pprAlpha: rawAlpha !== undefined && Number.isFinite(rawAlpha) ? rawAlpha : undefined,
+      includeEntities:
+        req.query.includeEntities === undefined
+          ? true
+          : !(req.query.includeEntities === '0' || req.query.includeEntities === 'false'),
       topK: Number(req.query.topK) || 5,
+      maxFiles: req.query.maxFiles !== undefined ? Number(req.query.maxFiles) : 250,
+      expectedEpoch: rawEpoch !== undefined && Number.isFinite(rawEpoch) ? rawEpoch : undefined,
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -1017,16 +1046,30 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
         error: originCheck.reason || 'Cross-origin patch verification request rejected.',
       });
     }
+    const serverTaint = ctx.serverSandbox.getWorkspaceTaintStatus?.(auth.workspaceId) || null;
+    const serverTainted = Boolean(serverTaint?.workspaceTainted);
+    const serverReasons = Array.isArray(serverTaint?.reasons) ? serverTaint.reasons.map(String) : [];
+    const clientReasons = Array.isArray(req.body?.taintedReasons) ? req.body.taintedReasons.map(String) : [];
+    const mergedTaintReasons = Array.from(new Set([...serverReasons, ...clientReasons]));
     const out = await ctx.codingManager.verifyPatch({
       workspaceId: auth.workspaceId,
       sessionId: String(req.params.id || '').trim(),
       originalRequest: String(req.body?.originalRequest || '').trim(),
       runTests: Boolean(req.body?.runTests),
       testCommand: String(req.body?.testCommand || 'npm test').trim(),
+      reproTestCommand: String(req.body?.reproTestCommand || '').trim(),
+      runMutationCheck: Boolean(req.body?.runMutationCheck),
+      maxMutants: req.body?.maxMutants,
+      minMutationKillScore: req.body?.minMutationKillScore,
+      strictMutationGate: Boolean(req.body?.strictMutationGate),
+      mutantTimeoutMs: req.body?.mutantTimeoutMs,
       devServerUrl: String(req.body?.devServerUrl || '').trim(),
       needsVisualConfirmation: Boolean(req.body?.needsVisualConfirmation),
       skipBlindVerification: req.body?.skipBlindVerification !== false,
       autoPruneResidue: Boolean(req.body?.autoPruneResidue),
+      racState: serverTainted ? { poisoned: true, taintSignals: serverReasons.length ? serverReasons : ['workspace_tainted'] } : null,
+      tainted: serverTainted || Boolean(req.body?.tainted) || mergedTaintReasons.length > 0,
+      taintedReasons: mergedTaintReasons,
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -1067,6 +1110,11 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
         error: originCheck.reason || 'Cross-origin ultracode request rejected.',
       });
     }
+    const serverTaint = ctx.serverSandbox.getWorkspaceTaintStatus?.(auth.workspaceId) || null;
+    const serverTainted = Boolean(serverTaint?.workspaceTainted);
+    const serverReasons = Array.isArray(serverTaint?.reasons) ? serverTaint.reasons.map(String) : [];
+    const clientReasons = Array.isArray(req.body?.taintedReasons) ? req.body.taintedReasons.map(String) : [];
+    const mergedTaintReasons = Array.from(new Set([...serverReasons, ...clientReasons]));
     const out = await ctx.codingManager.runUltracodeScaling({
       workspaceId: auth.workspaceId,
       sessionId: String(req.params.id || '').trim(),
@@ -1078,6 +1126,22 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       testCommand: String(req.body?.testCommand || 'npm test').trim(),
       autoCleanupLosers: req.body?.autoCleanupLosers !== false,
       promoteWinnerToParent: Boolean(req.body?.promoteWinnerToParent),
+      enableReplayBranching: req.body?.enableReplayBranching !== false,
+      enableEliteMerge: req.body?.enableEliteMerge !== false,
+      racState: serverTainted ? { poisoned: true, taintSignals: serverReasons.length ? serverReasons : ['workspace_tainted'] } : null,
+      tainted: serverTainted || Boolean(req.body?.tainted) || mergedTaintReasons.length > 0,
+      taintedReasons: mergedTaintReasons,
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/sessions/:id/assay', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.getAssayEvidence({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.params.id || '').trim(),
+      requiredKinds: parseQueryList(req.query.requiredKinds),
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });
@@ -1112,12 +1176,20 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
   app.post('/api/coding/stratum/refresh', async (req: Request, res: Response) => {
     const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
     if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const serverTaint = ctx.serverSandbox.getWorkspaceTaintStatus?.(auth.workspaceId) || null;
+    const serverTainted = Boolean(serverTaint?.workspaceTainted);
+    const serverReasons = Array.isArray(serverTaint?.reasons) ? serverTaint.reasons.map(String) : [];
+    const clientReasons = Array.isArray(req.body?.taintedReasons) ? req.body.taintedReasons.map(String) : [];
+    const mergedTaintReasons = Array.from(new Set([...serverReasons, ...clientReasons]));
     const out = ctx.codingManager.refreshStratumMemory({
       workspaceId: auth.workspaceId,
       sessionId: String(req.body?.sessionId || '').trim(),
       maxCommits: Number(req.body?.maxCommits) || 60,
       buildSymbols: req.body?.buildSymbols !== false,
       force: Boolean(req.body?.force),
+      racState: serverTainted ? { poisoned: true, taintSignals: serverReasons.length ? serverReasons : ['workspace_tainted'] } : null,
+      tainted: serverTainted || Boolean(req.body?.tainted) || mergedTaintReasons.length > 0,
+      taintedReasons: mergedTaintReasons,
     });
     if (!out?.ok) return res.status(out?.status || 400).json(out);
     const { store: _ignoredStore, ...pub } = out;
@@ -1168,6 +1240,78 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       workspaceId: auth.workspaceId,
       sessionId: String(req.body?.sessionId || '').trim(),
       entry: req.body?.entry && typeof req.body.entry === 'object' ? req.body.entry : req.body || {},
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/stratum/episodes', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const serverTaint = ctx.serverSandbox.getWorkspaceTaintStatus?.(auth.workspaceId) || null;
+    const serverTainted = Boolean(serverTaint?.workspaceTainted);
+    const serverReasons = Array.isArray(serverTaint?.reasons) ? serverTaint.reasons.map(String) : [];
+    const clientReasons = Array.isArray(req.body?.taintedReasons) ? req.body.taintedReasons.map(String) : [];
+    const mergedTaintReasons = Array.from(new Set([...serverReasons, ...clientReasons]));
+    const out = ctx.codingManager.recordSubtaskEpisode({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      episode: req.body?.episode && typeof req.body.episode === 'object' ? req.body.episode : req.body || {},
+      racState: serverTainted ? { poisoned: true, taintSignals: serverReasons.length ? serverReasons : ['workspace_tainted'] } : null,
+      tainted: serverTainted || Boolean(req.body?.tainted) || mergedTaintReasons.length > 0,
+      taintedReasons: mergedTaintReasons,
+      source: serverTainted ? 'untrusted_workspace' : String(req.body?.source || 'coding_subtask').trim(),
+      verifiedBy: String(auth.userId || req.body?.verifiedBy || 'subtask_outcome').slice(0, 64),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/stratum/distill', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const serverTaint = ctx.serverSandbox.getWorkspaceTaintStatus?.(auth.workspaceId) || null;
+    const serverTainted = Boolean(serverTaint?.workspaceTainted);
+    const serverReasons = Array.isArray(serverTaint?.reasons) ? serverTaint.reasons.map(String) : [];
+    const clientReasons = Array.isArray(req.body?.taintedReasons) ? req.body.taintedReasons.map(String) : [];
+    const mergedTaintReasons = Array.from(new Set([...serverReasons, ...clientReasons]));
+    const out = ctx.codingManager.distillCommitsToMemory({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      maxCommits: Number(req.body?.maxCommits) || 60,
+      promoteToL1: Boolean(req.body?.promoteToL1),
+      minConfidence: req.body?.minConfidence !== undefined ? Number(req.body.minConfidence) : 0.8,
+      force: Boolean(req.body?.force),
+      racState: serverTainted ? { poisoned: true, taintSignals: serverReasons.length ? serverReasons : ['workspace_tainted'] } : null,
+      tainted: serverTainted || Boolean(req.body?.tainted) || mergedTaintReasons.length > 0,
+      taintedReasons: mergedTaintReasons,
+      source: serverTainted ? 'untrusted_workspace' : String(req.body?.source || 'memcoder_commit_history').trim(),
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.get('/api/coding/stratum/playbook', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.query.workspaceId, 'viewer');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const out = ctx.codingManager.getAcePlaybook({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.query.sessionId || '').trim(),
+      query: String(req.query.query || req.query.q || '').trim(),
+      activeFiles: parseQueryList(req.query.activeFiles),
+      maxItems: Number(req.query.maxItems) || 12,
+    });
+    return res.status(out.ok ? 200 : (out.status || 400)).json(out);
+  });
+
+  app.post('/api/coding/stratum/playbook', async (req: Request, res: Response) => {
+    const auth = await ctx.authorizeExpressSandboxTenantRequest(req, req.body?.workspaceId, 'member');
+    if (!auth.ok) return res.status(auth.status || 403).json({ ok: false, error: auth.error });
+    const serverTaint = ctx.serverSandbox.getWorkspaceTaintStatus?.(auth.workspaceId) || null;
+    if (serverTaint?.workspaceTainted) {
+      return res.status(403).json({ ok: false, blocked: true, error: 'Blocked: cannot mutate ACE playbook while workspace is tainted.' });
+    }
+    const out = ctx.codingManager.applyPlaybookDeltas({
+      workspaceId: auth.workspaceId,
+      sessionId: String(req.body?.sessionId || '').trim(),
+      deltas: Array.isArray(req.body?.deltas) ? req.body.deltas : [],
     });
     return res.status(out.ok ? 200 : (out.status || 400)).json(out);
   });

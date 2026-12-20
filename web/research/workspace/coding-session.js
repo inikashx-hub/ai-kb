@@ -526,16 +526,26 @@ export function getCodingToolDeclarations() {
         },
         {
             name: 'code_localize',
-            description: 'CuraLoc-style planned localization: build/reuse the epoch-pinned repo import/symbol graph and emit a compact repo map + ranked symbol neighborhood for a task query.',
+            description: 'Heterogeneous repo localization (LocAgent/CoSIL/FeatLens): BM25 + Personalized PageRank (PPR) + RRF over file/class/function/method graphs with import, contains, calls, extends, implements, references, and co_change edges. Supports mode="localize" (default), "search_entity", and "expand_call_graph".',
             parameters: {
                 type: 'OBJECT',
                 properties: {
                     sessionId: { type: 'STRING', description: 'Active coding sessionId.' },
                     query: { type: 'STRING', description: 'Bug description, feature goal, or symbol/file query to localize.' },
-                    topK: { type: 'INTEGER', description: 'Maximum ranked files to return (1-20, default 6).' },
+                    mode: { type: 'STRING', description: 'Localization mode: "localize" (default BM25+PPR+RRF), "search_entity" (exact/lexical entity lookup), or "expand_call_graph" (k-hop neighborhood traversal).' },
+                    seedEntities: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Seed entity IDs, symbol names, or relative file paths for mode="expand_call_graph".' },
+                    hops: { type: 'INTEGER', description: 'Traversal depth for mode="expand_call_graph" (1-4, default 2).' },
+                    direction: { type: 'STRING', description: 'Edge direction for mode="expand_call_graph": "outgoing", "incoming", or "both" (default).' },
+                    edgeKinds: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Optional edge filter: calls, extends, implements, references, import, contains, co_change.' },
+                    kinds: { type: 'ARRAY', items: { type: 'STRING' }, description: 'Optional entity kind filter for mode="search_entity": file, class, interface, type, enum, function, method, variable.' },
+                    maxNodes: { type: 'INTEGER', description: 'Maximum expanded nodes for mode="expand_call_graph" (2-80, default 24).' },
+                    pprAlpha: { type: 'NUMBER', description: 'Optional Personalized PageRank restart factor (0.05-0.85, default 0.25).' },
+                    includeEntities: { type: 'BOOLEAN', description: 'Include top entity line spans in mode="localize" (default true).' },
+                    topK: { type: 'INTEGER', description: 'Maximum ranked files/entities to return (1-20 for localize, 1-40 for search_entity).' },
                     maxFiles: { type: 'INTEGER', description: 'Maximum trackable files indexed in the repo graph (default 250).' },
+                    expectedEpoch: { type: 'INTEGER', description: 'Optional monotonic worktreeEpoch for optimistic concurrency control.' },
                 },
-                required: ['sessionId', 'query'],
+                required: ['sessionId'],
             },
         },
         {
@@ -808,7 +818,7 @@ export function getCodingToolDeclarations() {
         },
         {
             name: 'code_verify_patch',
-            description: 'Run independent patch verification (RETRACE + Aspect Verifiers): deterministic syntax/tsc diagnostics, targeted tests, security audit, UI dev-server boundary probe when UI files changed, blind backward intent reconstruction without seeing the user prompt, reconciliation, and parallel Aspect Verifiers (correctness, edge_cases, security, backward_compatibility).',
+            description: 'Run independent patch verification (RETRACE + Aspect Verifiers + SWEPatchTest/SWE-ABS): deterministic syntax/tsc diagnostics, targeted tests, optional Red->Green reproduction check (reproTestCommand), coverage-sliced hunk mutation testing (runMutationCheck), security audit, UI boundary probe, blind backward intent reconstruction, and parallel Aspect Verifiers.',
             parameters: {
                 type: 'OBJECT',
                 properties: {
@@ -816,6 +826,11 @@ export function getCodingToolDeclarations() {
                     originalRequest: { type: 'STRING', description: 'The actual user request to reconcile against the blind reconstructed intent.' },
                     runTests: { type: 'BOOLEAN', description: 'Whether to run targeted unit/integration tests.' },
                     testCommand: { type: 'STRING', description: 'Optional allowlisted test command (defaults to "npm test").' },
+                    reproTestCommand: { type: 'STRING', description: 'Optional reproduction test command executed red on base commit and green on patched worktree (SWEPatchTest JVR).' },
+                    runMutationCheck: { type: 'BOOLEAN', description: 'Generate and run coverage-sliced mutants on changed hunks to expose weak/vacuous tests (SWE-ABS).' },
+                    maxMutants: { type: 'INTEGER', description: 'Maximum hunk mutants to execute (1-20, default 6).' },
+                    minMutationKillScore: { type: 'NUMBER', description: 'Minimum mutation kill ratio required to pass (0-1, default 0.7).' },
+                    strictMutationGate: { type: 'BOOLEAN', description: 'Treat low mutation kill score as a hard blocker instead of a warning.' },
                     devServerUrl: { type: 'STRING', description: 'Optional localhost dev server URL for UI boundary probing.' },
                     needsVisualConfirmation: { type: 'BOOLEAN', description: 'Request visual screenshot confirmation during UI boundary probe.' },
                     skipBlindVerification: { type: 'BOOLEAN', description: 'Run only deterministic gates without blind LLM RETRACE checks.' },
@@ -844,7 +859,7 @@ export function getCodingToolDeclarations() {
         },
         {
             name: 'code_ultracode_scale',
-            description: 'Run High-Effort Test-Time Scaling (ultracode mode): spawn K (2-5) parallel candidate git worktrees from the same commit with diverse localization/approach hints, run deterministic verification + DRA on each, compress trajectories, select the winner via Recursive Tournament Voting (RTV), and optionally run a Parallel-Distill-Refine (PDR) follow-up round.',
+            description: 'Run High-Effort Test-Time Scaling (ultracode mode): spawn K (2-5) parallel candidate git worktrees from the same commit with diverse localization/approach hints, run deterministic verification + DRA on each, compress trajectories, select the winner via Recursive Tournament Voting (RTV), optionally branch Round 2+ candidates from intermediate DeltaBox checkpoints (SWE-Replay), merge compatible non-overlapping hunks across candidates (ELITE Explore-then-Integrate), and optionally run a Parallel-Distill-Refine (PDR) follow-up round.',
             parameters: {
                 type: 'OBJECT',
                 properties: {
@@ -857,6 +872,8 @@ export function getCodingToolDeclarations() {
                     testCommand: { type: 'STRING', description: 'Optional allowlisted test command (defaults to "npm test").' },
                     autoCleanupLosers: { type: 'BOOLEAN', description: 'Clean up losing candidate worktrees after RTV selection (defaults to true).' },
                     promoteWinnerToParent: { type: 'BOOLEAN', description: 'Merge the RTV winning candidate branch into the parent session worktree when verified.' },
+                    enableReplayBranching: { type: 'BOOLEAN', description: 'Enable SWE-Replay intermediate DeltaBox checkpoint branching for Round 2+ candidates (defaults to true).' },
+                    enableEliteMerge: { type: 'BOOLEAN', description: 'Enable ELITE Explore-then-Integrate merging of compatible non-overlapping candidate hunks (defaults to true).' },
                 },
                 required: ['sessionId'],
             },

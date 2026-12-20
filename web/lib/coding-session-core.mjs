@@ -13,5 +13,11 @@ export * from '../research/workspace/ultracode-scaling.js';
 export * from '../research/workspace/coding-console.js';
 export * from '../research/workspace/coding-eval-suite.js';
 export * from '../research/workspace/lego-rl-trajectory.js';
+export * from '../research/workspace/repo-localization.js';
+export * from '../research/workspace/mutation-verify.js';
+export * from '../research/workspace/episodic-commit-memory.js';
+export * from '../research/workspace/ace-playbook.js';
+export * from '../research/workspace/assay-evidence.js';
+export * from '../research/workspace/harness-evolution.js';
 export { VM_DEV_EXEC_ALLOWED_COMMANDS } from '../research/workspace/sandbox-core.js';
 

@@ -5,13 +5,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
+  applyDisjointHunksToBaseText,
   buildPdrRefinementPrompt,
   buildUltracodeCandidateSpecs,
   clampUltracodeK,
   compressCandidateTrajectory,
+  detectPatchHunkConflict,
   distillFailureModesForPdr,
   parseRtvVote,
+  parseUnifiedDiffHunksByFile,
+  planElitePatchIntegration,
   runRecursiveTournamentVoting,
+  selectReplayCheckpoints,
   shouldTriggerPdrRound,
 } from './ultracode-scaling.js';
 import { createCodingSessionManager } from '../../../server-coding.mjs';
@@ -321,3 +326,181 @@ test('Phase 5(3): runUltracodeScaling verifies winner blindly, promotes winning 
   }
 });
 
+test('Step 3: SWE-Replay selectReplayCheckpoints ranks, deduplicates, and seeds Round 2+ specs', () => {
+  const emptyDiff = compressCandidateTrajectory({
+    candidateId: 'c_empty',
+    strategy: 'minimal_root_cause',
+    changedFiles: [],
+    additions: 0,
+    deletions: 0,
+    diagnostics: { ok: true, errorCount: 0 },
+    tests: { skipped: false, ok: false, exitCode: 1 },
+    security: { ok: true, passed: true, findingCount: 0 },
+    checkpointId: 'dbx_empty',
+    treeOid: '1111111111111111111111111111111111111111',
+  });
+  const lowDiagErr = compressCandidateTrajectory({
+    candidateId: 'c_low',
+    strategy: 'defensive_edge_guard',
+    changedFiles: ['a.js'],
+    additions: 4,
+    deletions: 2,
+    diagnostics: { ok: false, errorCount: 2 },
+    tests: { skipped: false, ok: false, exitCode: 1 },
+    security: { ok: true, passed: true, findingCount: 0 },
+    checkpointId: 'dbx_low',
+    treeOid: '2222222222222222222222222222222222222222',
+  });
+  const bestPartial = compressCandidateTrajectory({
+    candidateId: 'c_best',
+    strategy: 'symbol_graph_first',
+    changedFiles: ['a.js'],
+    additions: 3,
+    deletions: 1,
+    diagnostics: { ok: true, errorCount: 0 },
+    tests: { skipped: false, ok: false, exitCode: 1 },
+    security: { ok: true, passed: true, findingCount: 0 },
+    checkpointId: 'dbx_best',
+    treeOid: '3333333333333333333333333333333333333333',
+  });
+  const dupTree = compressCandidateTrajectory({
+    candidateId: 'c_dup',
+    strategy: 'test_driven_hypothesis',
+    changedFiles: ['a.js'],
+    additions: 3,
+    deletions: 1,
+    diagnostics: { ok: true, errorCount: 0 },
+    tests: { skipped: false, ok: false, exitCode: 1 },
+    security: { ok: true, passed: true, findingCount: 0 },
+    checkpointId: 'dbx_dup',
+    treeOid: '3333333333333333333333333333333333333333',
+  });
+  const badOid = compressCandidateTrajectory({
+    candidateId: 'c_bad_oid',
+    strategy: 'clean_boundary_refactor',
+    changedFiles: ['a.js'],
+    additions: 1,
+    deletions: 1,
+    diagnostics: { ok: true, errorCount: 0 },
+    tests: { skipped: false, ok: false, exitCode: 1 },
+    security: { ok: true, passed: true, findingCount: 0 },
+    checkpointId: 'dbx_bad',
+    treeOid: 'not-a-hex-oid',
+  });
+
+  const seeds = selectReplayCheckpoints([emptyDiff, lowDiagErr, bestPartial, dupTree, badOid], null, { maxSeeds: 3 });
+  assert.equal(seeds.length, 2);
+  assert.equal(seeds[0].sourceCandidateId, 'c_best');
+  assert.equal(seeds[1].sourceCandidateId, 'c_low');
+
+  const r1Specs = buildUltracodeCandidateSpecs({ k: 2, round: 1, replayCheckpoints: seeds });
+  assert.equal(r1Specs[0].parentCheckpointId, undefined);
+
+  const r2Specs = buildUltracodeCandidateSpecs({ k: 3, round: 2, replayCheckpoints: seeds });
+  assert.equal(r2Specs[0].parentCheckpointId, 'dbx_best');
+  assert.equal(r2Specs[0].parentTreeOid, '3333333333333333333333333333333333333333');
+  assert.equal(r2Specs[1].parentCheckpointId, 'dbx_low');
+  assert.equal(r2Specs[2].parentCheckpointId, 'dbx_best');
+  assert.ok(r2Specs[0].approachHint.includes('Branch from intermediate checkpoint dbx_best'));
+});
+
+test('Step 3: ELITE patch hunk parsing, conflict detection, integration planning, and fail-closed application', () => {
+  const baseFile = [
+    'export function alpha() {',
+    '  return 1;',
+    '}',
+    '',
+    'const spacerA = 0;',
+    'const spacerB = 0;',
+    'const spacerC = 0;',
+    '',
+    'export function beta() {',
+    '  return 2;',
+    '}',
+    '',
+  ].join('\n');
+
+  const patchA = [
+    'diff --git a/shared.mjs b/shared.mjs',
+    'index 1111111..2222222 100644',
+    '--- a/shared.mjs',
+    '+++ b/shared.mjs',
+    '@@ -1,3 +1,3 @@',
+    ' export function alpha() {',
+    '-  return 1;',
+    '+  return 10;',
+    ' }',
+  ].join('\n');
+
+  const patchB = [
+    'diff --git a/shared.mjs b/shared.mjs',
+    'index 1111111..3333333 100644',
+    '--- a/shared.mjs',
+    '+++ b/shared.mjs',
+    '@@ -9,3 +9,3 @@',
+    ' export function beta() {',
+    '-  return 2;',
+    '+  return 20;',
+    ' }',
+  ].join('\n');
+
+  const patchConflict = [
+    'diff --git a/shared.mjs b/shared.mjs',
+    'index 1111111..4444444 100644',
+    '--- a/shared.mjs',
+    '+++ b/shared.mjs',
+    '@@ -1,3 +1,3 @@',
+    ' export function alpha() {',
+    '-  return 1;',
+    '+  return 999;',
+    ' }',
+  ].join('\n');
+
+  const patchNewFile = [
+    'diff --git a/extra.mjs b/extra.mjs',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/extra.mjs',
+    '@@ -0,0 +1,2 @@',
+    '+export const extra = true;',
+    '+export const version = 1;',
+  ].join('\n');
+
+  const hA = parseUnifiedDiffHunksByFile(patchA, { candidateId: 'c1', strategy: 'minimal_root_cause' })['shared.mjs'][0];
+  const hB = parseUnifiedDiffHunksByFile(patchB, { candidateId: 'c2', strategy: 'defensive_edge_guard' })['shared.mjs'][0];
+  const hC = parseUnifiedDiffHunksByFile(patchConflict, { candidateId: 'c3', strategy: 'symbol_graph_first' })['shared.mjs'][0];
+
+  assert.equal(detectPatchHunkConflict(hA, hB).conflict, false);
+  assert.equal(detectPatchHunkConflict(hA, hC).conflict, true);
+  assert.equal(detectPatchHunkConflict(hA, hA).duplicate, true);
+
+  const plan = planElitePatchIntegration(
+    [
+      { candidateId: 'c1', strategy: 'minimal_root_cause', deterministicPassed: false, fitnessScore: 65, patchText: patchA, changedFiles: ['shared.mjs'] },
+      { candidateId: 'c2', strategy: 'defensive_edge_guard', deterministicPassed: false, fitnessScore: 65, patchText: patchB, changedFiles: ['shared.mjs'] },
+      { candidateId: 'c3', strategy: 'symbol_graph_first', deterministicPassed: false, fitnessScore: 40, patchText: patchConflict, changedFiles: ['shared.mjs'] },
+      { candidateId: 'c4', strategy: 'test_driven_hypothesis', deterministicPassed: false, fitnessScore: 55, patchText: patchNewFile, changedFiles: ['extra.mjs'] },
+    ],
+    { baseCandidateId: 'c1' }
+  );
+
+  assert.equal(plan.shouldAttemptMerge, true);
+  assert.deepEqual(plan.mergedCandidateIds, ['c1', 'c2', 'c4']);
+  assert.deepEqual(plan.integratedFiles, ['extra.mjs', 'shared.mjs']);
+  assert.equal(plan.conflicts.length, 1);
+  assert.equal(plan.conflicts[0].otherCandidateId, 'c3');
+
+  const appliedShared = applyDisjointHunksToBaseText(baseFile, plan.integratedHunksByFile['shared.mjs']);
+  assert.equal(appliedShared.ok, true);
+  assert.equal(appliedShared.appliedCount, 2);
+  assert.ok(appliedShared.content.includes('return 10;'));
+  assert.ok(appliedShared.content.includes('return 20;'));
+
+  const appliedExtra = applyDisjointHunksToBaseText('', plan.integratedHunksByFile['extra.mjs']);
+  assert.equal(appliedExtra.ok, true);
+  assert.equal(appliedExtra.content, 'export const extra = true;\nexport const version = 1;\n');
+
+  const mismatched = applyDisjointHunksToBaseText('wrong content\n', plan.integratedHunksByFile['shared.mjs']);
+  assert.equal(mismatched.ok, false);
+  assert.match(mismatched.error, /exceeds base line count|Context mismatch/);
+});

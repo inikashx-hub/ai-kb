@@ -22,4 +22,5 @@ export * from './dtoc-placeholders.js';
 export * from './self-healing.js';
 export * from './procut-pruning.js';
 export * from './provider-escalation.js';
+export * from './observation-masking.js';
 //# sourceMappingURL=index.d.ts.map

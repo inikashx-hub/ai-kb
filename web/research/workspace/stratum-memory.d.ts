@@ -1,3 +1,5 @@
+import { type CommitDistilledMemory, type SubtaskEpisode } from './episodic-commit-memory.js';
+import { type AcePlaybookState } from './ace-playbook.js';
 export interface StratumCoChangeEdge {
     a: string;
     b: string;
@@ -55,6 +57,9 @@ export interface StratumStore {
     };
     l1Notes: StratumL1Note[];
     l2Ledger: StratumL2Entry[];
+    subtaskEpisodes?: SubtaskEpisode[];
+    commitMemories?: CommitDistilledMemory[];
+    acePlaybook?: AcePlaybookState;
     rejectedPromotions: Array<{
         title: string;
         reason: string;
@@ -144,16 +149,25 @@ export declare function selectRelevantStratumContext(store: StratumStore, opts?:
     query?: string;
     activeFiles?: string[];
     includeStale?: boolean;
+    includeEpisodic?: boolean;
+    includeCommitDistilled?: boolean;
+    includePlaybook?: boolean;
     maxL0Hubs?: number;
     maxL0Edges?: number;
     maxL1Notes?: number;
     maxL2Entries?: number;
+    maxEpisodes?: number;
+    maxCommitMemories?: number;
+    maxPlaybookBullets?: number;
     maxChars?: number;
 }): {
     l0HubFiles: string[];
     l0CoChangeEdges: StratumCoChangeEdge[];
     l1Notes: StratumL1Note[];
     l2Entries: StratumL2Entry[];
+    subtaskEpisodes: SubtaskEpisode[];
+    commitMemories: CommitDistilledMemory[];
+    acePlaybookBullets: import("./ace-playbook.js").PlaybookBullet[];
     staleL1Count: number;
     promptContext: string;
 };

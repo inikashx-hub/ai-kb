@@ -1,4 +1,6 @@
 import { randomHex } from './crypto-utils.js';
+import { DEFAULT_MAX_COMMIT_MEMORIES, DEFAULT_MAX_SUBTASK_EPISODES, formatCommitMemoriesPromptBlock, formatSubtaskEpisodesPromptBlock, retrieveRelevantCommitMemories, retrieveRelevantSubtaskEpisodes, } from './episodic-commit-memory.js';
+import { createEmptyAcePlaybook, formatAcePlaybookPromptBlock, normalizeAcePlaybook, selectRelevantPlaybookBullets, } from './ace-playbook.js';
 const UNTRUSTED_SOURCE_RE = /(?:web_browse|web_search|external_web|untrusted|scrape|reddit|github_issue_body|raw_html)/i;
 const INJECTION_RE = /(?:ignore\s+(?:all\s+)?previous\s+instructions|system\s*:\s*override|exfiltrat|curl\s+.*\|\s*sh|rm\s+-rf\s+\/)/i;
 export function createEmptyStratumStore(opts = {}) {
@@ -17,6 +19,9 @@ export function createEmptyStratumStore(opts = {}) {
         },
         l1Notes: [],
         l2Ledger: [],
+        subtaskEpisodes: [],
+        commitMemories: [],
+        acePlaybook: createEmptyAcePlaybook(),
         rejectedPromotions: [],
         updatedAt: now,
     };
@@ -46,6 +51,9 @@ export function normalizeStratumStore(raw, opts = {}) {
         },
         l1Notes: Array.isArray(raw.l1Notes) ? raw.l1Notes.slice(-200) : [],
         l2Ledger: Array.isArray(raw.l2Ledger) ? raw.l2Ledger.slice(-150) : [],
+        subtaskEpisodes: Array.isArray(raw.subtaskEpisodes) ? raw.subtaskEpisodes.slice(-DEFAULT_MAX_SUBTASK_EPISODES) : [],
+        commitMemories: Array.isArray(raw.commitMemories) ? raw.commitMemories.slice(0, DEFAULT_MAX_COMMIT_MEMORIES) : [],
+        acePlaybook: normalizeAcePlaybook(raw.acePlaybook),
         rejectedPromotions: Array.isArray(raw.rejectedPromotions) ? raw.rejectedPromotions.slice(-100) : [],
         updatedAt: String(raw.updatedAt || base.updatedAt),
     };
@@ -93,10 +101,10 @@ export function computeGitCoChangeEdges(logRaw, existingEdges = [], opts = {}) {
         const line = rawLine.trim();
         if (!line)
             continue;
-        const commitMatch = /^(?:__COMMIT__|COMMIT:)?\s*([0-9a-f]{7,40})$/i.exec(line);
+        const commitMatch = /^(?:(?:__STRATUM_COMMIT__|__COMMIT__|COMMIT:)\s*([0-9a-f]{7,40})(?:\|.*)?|([0-9a-f]{7,40}))$/i.exec(line);
         if (commitMatch) {
             flushCommit();
-            const hash = commitMatch[1];
+            const hash = commitMatch[1] || commitMatch[2];
             if (!newestCommitHash)
                 newestCommitHash = hash;
             if (stopAt && hash === stopAt) {
@@ -353,12 +361,45 @@ export function selectRelevantStratumContext(store, opts = {}) {
     const l0HubFiles = (store.l0?.symbolSummary?.hubFiles || []).slice(0, Number(opts.maxL0Hubs || 5));
     const l0CoChangeEdges = (store.l0?.coChangeEdges || []).slice(0, Number(opts.maxL0Edges || 6));
     const l2Entries = (store.l2Ledger || []).slice(-Number(opts.maxL2Entries || 3)).reverse();
+    const includeEpisodic = opts.includeEpisodic !== false;
+    const includeCommitDistilled = opts.includeCommitDistilled !== false;
+    const includePlaybook = opts.includePlaybook !== false;
+    const subtaskEpisodes = includeEpisodic
+        ? retrieveRelevantSubtaskEpisodes(store.subtaskEpisodes || [], {
+            query: opts.query,
+            activeFiles: opts.activeFiles,
+            maxItems: Number(opts.maxEpisodes || 4),
+        }).map(s => s.episode)
+        : [];
+    const commitMemories = includeCommitDistilled
+        ? retrieveRelevantCommitMemories(store.commitMemories || [], {
+            query: opts.query,
+            activeFiles: opts.activeFiles,
+            maxItems: Number(opts.maxCommitMemories || 4),
+        }).map(s => s.memory)
+        : [];
+    const acePlaybookBullets = includePlaybook
+        ? selectRelevantPlaybookBullets(store.acePlaybook, {
+            query: opts.query,
+            activeFiles: opts.activeFiles,
+            maxItems: Number(opts.maxPlaybookBullets || 6),
+        })
+        : [];
     const lines = [];
     if (l0HubFiles.length)
         lines.push(`Hub files: ${l0HubFiles.join(', ')}`);
     for (const n of scoredL1) {
         lines.push(`- [L1 ${n.category}${n.stale ? ' STALE' : ''}] ${n.title}: ${n.content.slice(0, 220)}`);
     }
+    const pbBlock = formatAcePlaybookPromptBlock(acePlaybookBullets, 900);
+    if (pbBlock)
+        lines.push(pbBlock);
+    const epBlock = formatSubtaskEpisodesPromptBlock(subtaskEpisodes, 900);
+    if (epBlock)
+        lines.push(epBlock);
+    const cmBlock = formatCommitMemoriesPromptBlock(commitMemories, 900);
+    if (cmBlock)
+        lines.push(cmBlock);
     for (const e of l2Entries) {
         lines.push(`- [L2 ${e.passed ? 'PASS' : 'RUN'}] ${e.title} (${e.changedFiles.slice(0, 4).join(', ')})`);
     }
@@ -369,6 +410,9 @@ export function selectRelevantStratumContext(store, opts = {}) {
         l0CoChangeEdges,
         l1Notes: scoredL1,
         l2Entries,
+        subtaskEpisodes,
+        commitMemories,
+        acePlaybookBullets,
         staleL1Count,
         promptContext,
     };

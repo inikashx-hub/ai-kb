@@ -6,13 +6,29 @@ export interface ObservationMaskStats {
     charsBefore: number;
     charsAfter: number;
     charsSaved: number;
+    staleEpochMaskedCount: number;
+    supersededPathMaskedCount: number;
 }
 export declare function createObservationMaskAccumulator(): ObservationMaskStats;
 export declare function recordObservationMaskStats(acc: ObservationMaskStats, stats?: Partial<ObservationMaskStats>): ObservationMaskStats;
+/**
+ * Scan tool response turns to find the highest observed worktreeEpoch.
+ */
+export declare function extractLatestWorktreeEpoch(contents?: readonly unknown[]): number | null;
+/**
+ * Mask older OR epoch-superseded tool observations before sending context to the model.
+ * - Preserves `code_plan` and recent non-stale observations.
+ * - Immediately masks stale-epoch inspection/read outputs (`observedEpoch < latestEpoch`)
+ *   and earlier reads of files that were subsequently re-read or mutated.
+ * - Avoids double-masking already-masked payloads.
+ */
 export declare function maskOldToolResponsesForPrompt(contents?: any[], opts?: {
     enabled?: boolean;
     keepLastTurns?: number;
     minChars?: number;
+    currentWorktreeEpoch?: number | null;
+    maskStaleEpoch?: boolean;
+    maskSupersededPaths?: boolean;
 }): {
     contents: any[];
     stats: ObservationMaskStats;

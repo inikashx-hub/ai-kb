@@ -101,6 +101,39 @@ export interface PatchVerificationReportInput {
         churnRatio?: number;
         summary?: string;
     } | null;
+    jointValidation?: {
+        status: 'pass' | 'weak_tests' | 'not_reproduced' | 'patch_failed' | 'skipped';
+        passed: boolean;
+        jointValidationRate: number;
+        baseRed: boolean | null;
+        patchGreen: boolean | null;
+        mutantsKilled: boolean | null;
+        mutationKillScore: number | null;
+        vacuousTestWarning: boolean;
+        reproTestCommand: string;
+        feedback: string[];
+        summary: string;
+    } | null;
+    mutationCheck?: {
+        ok: boolean;
+        skipped: boolean;
+        skippedReason?: string;
+        totalGenerated: number;
+        totalExecuted: number;
+        killedCount: number;
+        survivedCount: number;
+        timeoutCount: number;
+        errorCount: number;
+        killScore: number;
+        minKillScore: number;
+        passed: boolean;
+        vacuousTestWarning: boolean;
+        summary: string;
+        survivingMutants?: readonly unknown[];
+        results?: readonly unknown[];
+    } | null;
+    strictMutationGate?: boolean;
+    revealFeedback?: string;
     blindSkippedReason?: string;
 }
 export declare function computePatchVerificationReport(input: PatchVerificationReportInput): {
@@ -150,6 +183,38 @@ export declare function computePatchVerificationReport(input: PatchVerificationR
         churnRatio: number;
         summary: string;
     } | null;
+    jointValidation?: {
+        status: 'pass' | 'weak_tests' | 'not_reproduced' | 'patch_failed' | 'skipped';
+        passed: boolean;
+        jointValidationRate: number;
+        baseRed: boolean | null;
+        patchGreen: boolean | null;
+        mutantsKilled: boolean | null;
+        mutationKillScore: number | null;
+        vacuousTestWarning: boolean;
+        reproTestCommand: string;
+        feedback: string[];
+        summary: string;
+    } | undefined;
+    mutationCheck?: {
+        ok: boolean;
+        skipped: boolean;
+        skippedReason?: string;
+        totalGenerated: number;
+        totalExecuted: number;
+        killedCount: number;
+        survivedCount: number;
+        timeoutCount: number;
+        errorCount: number;
+        killScore: number;
+        minKillScore: number;
+        passed: boolean;
+        vacuousTestWarning: boolean;
+        summary: string;
+        survivingMutants?: readonly unknown[];
+        results?: readonly unknown[];
+    } | undefined;
+    revealFeedback?: string | undefined;
     verifiedAt: string;
 };
 //# sourceMappingURL=patch-verification.d.ts.map

@@ -1176,6 +1176,8 @@ export async function runManagedToolLoop({
   enableObservationMasking = true,
   observationKeepLastTurns = DEFAULT_OBSERVATION_KEEP_LAST_TURNS,
   observationMaskMinChars = DEFAULT_OBSERVATION_MASK_MIN_CHARS,
+  currentWorktreeEpoch = null,
+  fileEpochs = null,
   onObservationMasked = null,
   escalationAdapter = null,
   onModelEscalated = null,
@@ -1212,6 +1214,28 @@ export async function runManagedToolLoop({
           selfHealingStats: activeSelfHealingController.getStats(),
         }
       : { selfHealingState: null, selfHealingStats: null };
+  const WRITE_FILE_EPOCH_TOOLS = new Set<string>([
+    'code_write_file',
+    'code_edit_file',
+    'code_apply_patch',
+    'code_rollback',
+    'code_prune_residue',
+    'code_ultracode_scale',
+  ]);
+  const hasExplicitFileEpochsInput = Boolean(fileEpochs && typeof fileEpochs === 'object' && !Array.isArray(fileEpochs));
+  const observedFileEpochs: Record<string, number> = {};
+  if (hasExplicitFileEpochsInput && fileEpochs) {
+    for (const [rawKey, rawVal] of Object.entries(fileEpochs as Record<string, unknown>)) {
+      const cleanPath = String(rawKey || '').trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
+      const epNum = Number(rawVal);
+      if (cleanPath && Number.isFinite(epNum) && epNum >= 0) {
+        observedFileEpochs[cleanPath] = Math.floor(epNum);
+      }
+    }
+  }
+  let hasObservedFileEpochUpdates = hasExplicitFileEpochsInput;
+  const resolveEffectiveFileEpochs = (): Record<string, number> | undefined =>
+    hasObservedFileEpochUpdates ? observedFileEpochs : undefined;
   const selfHealingWrappedExecuteCallBatch =
     typeof executeCallBatch === 'function' && activeSelfHealingController
       ? wrapExecuteCallBatchWithSelfHealing({
@@ -2411,6 +2435,10 @@ export async function runManagedToolLoop({
               enabled: true,
               keepLastTurns: observationKeepLastTurns,
               minChars: observationMaskMinChars,
+              currentWorktreeEpoch,
+              fileEpochs: resolveEffectiveFileEpochs(),
+              maskStaleEpoch: true,
+              maskSupersededPaths: true,
             })
           : null;
         if (roundObsMask) {
@@ -2654,17 +2682,50 @@ export async function runManagedToolLoop({
           for (let wi = 0; wi < workerCalls.length; wi++) {
             const rawW = workerCalls[wi];
             const wfc = rawW?.fc ? rawW.fc : rawW;
-            const wResult = workerResponseParts[wi]?.functionResponse?.response?.result;
+            const wRespObj = workerResponseParts[wi]?.functionResponse?.response;
+            const wResult = wRespObj?.result ?? wRespObj;
             const wOk =
               Boolean(workerResponseParts[wi]) &&
               !(wResult && typeof wResult === 'object' && (wResult.error || wResult.denied || wResult.dlpBlocked || wResult.progentBlocked || wResult.ok === false));
             if (wfc?.name) {
+              const tName = String(wfc.name);
+              const tArgs = wfc.args && typeof wfc.args === 'object' ? wfc.args : {};
               executedToolCallsForApc.push({
-                toolName: String(wfc.name),
-                args: wfc.args && typeof wfc.args === 'object' ? wfc.args : {},
+                toolName: tName,
+                args: tArgs,
                 result: wResult,
                 ok: wOk,
               });
+              if (wOk && WRITE_FILE_EPOCH_TOOLS.has(tName)) {
+                const rawEpoch = wResult?.worktreeEpoch ?? wRespObj?.worktreeEpoch;
+                const parsedEpoch = typeof rawEpoch === 'number' && Number.isFinite(rawEpoch) && rawEpoch >= 0
+                  ? Math.floor(rawEpoch)
+                  : (typeof rawEpoch === 'string' && /^\d+$/.test(rawEpoch.trim()) ? Math.floor(Number(rawEpoch.trim())) : null);
+                if (parsedEpoch !== null) {
+                  const candidatePaths: string[] = [];
+                  const pushPath = (rawP: unknown) => {
+                    if (typeof rawP !== 'string') return;
+                    const clean = rawP.trim().replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/^\/+/, '');
+                    if (clean && !candidatePaths.includes(clean)) candidatePaths.push(clean);
+                  };
+                  pushPath(wResult?.path ?? wResult?.filePath ?? wResult?.targetPath);
+                  pushPath(tArgs?.path ?? tArgs?.filePath ?? tArgs?.targetPath);
+                  if (Array.isArray(wResult?.changedFiles)) {
+                    for (const f of wResult.changedFiles) pushPath(typeof f === 'string' ? f : f?.path);
+                  }
+                  if (Array.isArray(wResult?.files)) {
+                    for (const f of wResult.files) pushPath(typeof f === 'string' ? f : f?.path);
+                  }
+                  if (candidatePaths.length > 0) {
+                    hasObservedFileEpochUpdates = true;
+                    for (const cp of candidatePaths) {
+                      observedFileEpochs[cp] = observedFileEpochs[cp] === undefined
+                        ? parsedEpoch
+                        : Math.max(observedFileEpochs[cp], parsedEpoch);
+                    }
+                  }
+                }
+              }
             }
           }
           let focusExecOut = { focusResponseParts: new Map<any, any>(), prunedThisBatch: false };
@@ -2927,6 +2988,10 @@ export async function runManagedToolLoop({
               enabled: true,
               keepLastTurns: observationKeepLastTurns,
               minChars: observationMaskMinChars,
+              currentWorktreeEpoch,
+              fileEpochs: resolveEffectiveFileEpochs(),
+              maskStaleEpoch: true,
+              maskSupersededPaths: true,
             })
           : null;
         if (synthObsMask) {

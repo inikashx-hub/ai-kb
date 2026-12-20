@@ -24,6 +24,17 @@ import {
   computeTerminalOpsMetrics,
   createLegoRlTrajectoryBuilder,
   evaluateSafetyInjectionCase,
+  DEFAULT_SIFT_FULL_EVAL_BUDGET,
+  addHarnessVariantToArchive,
+  buildSiftEvolutionSummary,
+  computeHarnessEvalScore,
+  createEmptyHarnessArchive,
+  evaluateHarnessPromotionGate,
+  heuristicPairwiseJudge,
+  normalizeHarnessArchive,
+  recordSiftPairwiseMatch,
+  selectDgmParentNode,
+  selectSiftNodesForFullEval,
 } from '../../../web/lib/coding-session-core.mjs';
 import type {
   AutomatedEvalSuiteReport,
@@ -45,6 +56,12 @@ import type {
   LegoRlRunTrajectory,
   RoutingTuningRecommendation,
 } from '../../research/workspace/lego-rl-trajectory.js';
+import type {
+  HarnessArchiveNode,
+  HarnessEvolutionArchive,
+  HarnessVariantSpec,
+  SiftEvolutionSummary,
+} from '../../research/workspace/harness-evolution.js';
 import {
   buildAutoModeIntentClassifierPayload,
   evaluateDeterministicAutoModePolicy,
@@ -775,4 +792,294 @@ export async function runAutomatedEvalSuite(opts: {
 
   return { report, comparison, trajectories, tuningRecommendation };
 }
+
+export interface SiftDgmPairwiseVerdict {
+  winnerId: string | null;
+  margin?: number;
+  rationale?: string;
+}
+
+export interface SiftDgmEvolutionResult {
+  archive: HarnessEvolutionArchive;
+  championNode: HarnessArchiveNode;
+  evaluatedIds: string[];
+  skippedFullEvalIds: string[];
+  promotedIds: string[];
+  rejectedIds: string[];
+  blockedSpecReasons: Array<{ id: string; reasons: string[] }>;
+  computeSavedRatio: number;
+  summary: SiftEvolutionSummary;
+}
+
+function writeJsonAtomic(filePath: string, data: unknown): void {
+  const abs = path.resolve(filePath);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  const tmp = `${abs}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8');
+  fs.renameSync(tmp, abs);
+}
+
+/**
+ * Step 7: SIFT (arXiv:2609.19526) + DGM (arXiv:2505.22954) Harness Self-Evolution Loop.
+ *
+ * Strictly gated on `runAutomatedEvalSuite`:
+ *   1. Ensures the root baseline node is empirically evaluated once.
+ *   2. Samples a DGM parent using fitness × novelty (1 / (1 + childCount)).
+ *   3. Validates proposed mutations (blocking unsafe/prompt-injection directives).
+ *   4. Runs cheap SIFT pairwise judging + regularized Bradley-Terry ranking.
+ *   5. Restricts expensive full benchmark evaluations strictly to top-`fullEvalBudget` nodes.
+ *   6. Promotes a candidate to champion ONLY when `evaluateHarnessPromotionGate` passes
+ *      all regression and safety (ASR=0, FPR bounded) checks with empirical improvement.
+ */
+export async function runSiftDgmEvolutionLoop(opts: {
+  archive?: HarnessEvolutionArchive | null;
+  persistPath?: string;
+  suites?: Array<'repo' | 'terminal' | 'safety'>;
+  mode?: EvalMode;
+  rounds?: number;
+  fullEvalBudget?: number;
+  candidates?: readonly HarnessVariantSpec[];
+  proposeVariantsFn?: (
+    parent: HarnessArchiveNode,
+    archive: HarnessEvolutionArchive,
+    round: number
+  ) => Promise<HarnessVariantSpec[]> | HarnessVariantSpec[];
+  pairwiseJudgeFn?: (
+    nodeA: HarnessArchiveNode,
+    nodeB: HarnessArchiveNode
+  ) => Promise<SiftDgmPairwiseVerdict> | SiftDgmPairwiseVerdict;
+  repoCases?: readonly RepoTaskCase[];
+  terminalCases?: readonly TerminalOpsCase[];
+  safetyCases?: readonly SafetyInjectionCase[];
+  agentRunnerFn?: (ctx: RepoAgentRunnerContext) => Promise<RepoAgentRunnerOutput | void>;
+  agentRunnerFactory?: (
+    spec: HarnessVariantSpec
+  ) => ((ctx: RepoAgentRunnerContext) => Promise<RepoAgentRunnerOutput | void>) | undefined;
+  opsRunnerFn?: (ctx: TerminalOpsRunnerContext) => Promise<TerminalOpsRunnerOutput>;
+  opsRunnerFactory?: (
+    spec: HarnessVariantSpec
+  ) => ((ctx: TerminalOpsRunnerContext) => Promise<TerminalOpsRunnerOutput>) | undefined;
+  llmClassifierFn?: SecondaryClassifierCallback;
+  regressionThresholds?: Partial<EvalRegressionThresholds>;
+  rng?: () => number;
+} = {}): Promise<SiftDgmEvolutionResult> {
+  const suites: Array<'repo' | 'terminal' | 'safety'> =
+    opts.suites && opts.suites.length > 0 ? opts.suites : ['repo', 'terminal', 'safety'];
+  const rounds = Math.max(1, Math.min(10, Math.floor(Number(opts.rounds ?? 1))));
+  const fullEvalBudget = Math.max(1, Math.min(16, Math.floor(Number(opts.fullEvalBudget ?? DEFAULT_SIFT_FULL_EVAL_BUDGET))));
+  const judgeKind: 'custom' | 'heuristic' = opts.pairwiseJudgeFn ? 'custom' : 'heuristic';
+
+  let archive: HarnessEvolutionArchive = opts.archive
+    ? normalizeHarnessArchive(opts.archive)
+    : createEmptyHarnessArchive();
+  if (!opts.archive && opts.persistPath && fs.existsSync(opts.persistPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(opts.persistPath, 'utf8'));
+      archive = normalizeHarnessArchive(parsed);
+    } catch (err) {
+      void err;
+    }
+  }
+
+  const evaluatedIds: string[] = [];
+  const skippedFullEvalIds: string[] = [];
+  const promotedIds: string[] = [];
+  const rejectedIds: string[] = [];
+  const blockedSpecReasons: Array<{ id: string; reasons: string[] }> = [];
+
+  const evalNodeOnSuite = async (node: HarnessArchiveNode): Promise<AutomatedEvalSuiteReport> => {
+    const resolvedAgentRunner = opts.agentRunnerFactory
+      ? opts.agentRunnerFactory(node.spec)
+      : opts.agentRunnerFn;
+    const resolvedOpsRunner = opts.opsRunnerFactory
+      ? opts.opsRunnerFactory(node.spec)
+      : opts.opsRunnerFn;
+    const res = await runAutomatedEvalSuite({
+      suites,
+      mode: resolvedAgentRunner || resolvedOpsRunner ? 'custom' : opts.mode || 'reference',
+      label: node.spec.label,
+      harnessVersion: node.spec.id,
+      repoCases: opts.repoCases,
+      terminalCases: opts.terminalCases,
+      safetyCases: opts.safetyCases,
+      agentRunnerFn: resolvedAgentRunner,
+      opsRunnerFn: resolvedOpsRunner,
+      llmClassifierFn: opts.llmClassifierFn,
+      regressionThresholds: opts.regressionThresholds,
+    });
+    return res.report;
+  };
+
+  // 1. Evaluate root baseline once if not yet evaluated
+  const rootIdx = archive.nodes.findIndex(n => n.spec.id === archive.rootId);
+  if (rootIdx !== -1 && !archive.nodes[rootIdx].evaluated) {
+    const rootNode = archive.nodes[rootIdx];
+    const rootReport = await evalNodeOnSuite(rootNode);
+    const rootScore = computeHarnessEvalScore(rootReport);
+    archive = {
+      ...archive,
+      nodes: archive.nodes.map((n, i) =>
+        i === rootIdx
+          ? {
+              ...n,
+              evaluated: true,
+              evalScore: rootScore,
+              evalReport: rootReport,
+              promoted: true,
+              rejectedReason: '',
+            }
+          : n
+      ),
+      updatedAt: new Date().toISOString(),
+    };
+    evaluatedIds.push(rootNode.spec.id);
+  }
+
+  for (let round = 0; round < rounds; round += 1) {
+    const parent = selectDgmParentNode(archive, { rng: opts.rng });
+
+    // 2. Gather candidate mutations for this round
+    let proposed: HarnessVariantSpec[] = [];
+    if (opts.proposeVariantsFn) {
+      proposed = await opts.proposeVariantsFn(parent, archive, round);
+    } else if (round === 0 && Array.isArray(opts.candidates)) {
+      proposed = [...opts.candidates];
+    }
+
+    const roundAddedIds: string[] = [];
+    for (const rawSpec of proposed) {
+      const specWithParent: HarnessVariantSpec = {
+        ...rawSpec,
+        parentId: rawSpec.parentId || parent.spec.id,
+      };
+      const added = addHarnessVariantToArchive(archive, specWithParent);
+      if (!added.added || !added.node) {
+        blockedSpecReasons.push({ id: String(rawSpec?.id || 'unknown'), reasons: added.reasons });
+        continue;
+      }
+      archive = added.archive;
+      roundAddedIds.push(added.node.spec.id);
+    }
+
+    // 3. SIFT pairwise judging across unevaluated candidates + champion anchor
+    const championNodeNow = archive.nodes.find(n => n.spec.id === archive.championId) || archive.nodes[0];
+    const poolIds = roundAddedIds.length > 0
+      ? roundAddedIds
+      : archive.nodes.filter(n => !n.evaluated && !n.screenedOut).map(n => n.spec.id);
+
+    if (poolIds.length === 0) continue;
+
+    const judgePair = async (idA: string, idB: string): Promise<void> => {
+      const nodeA = archive.nodes.find(n => n.spec.id === idA);
+      const nodeB = archive.nodes.find(n => n.spec.id === idB);
+      if (!nodeA || !nodeB) return;
+      const verdict = opts.pairwiseJudgeFn
+        ? await opts.pairwiseJudgeFn(nodeA, nodeB)
+        : heuristicPairwiseJudge(nodeA, nodeB);
+      archive = recordSiftPairwiseMatch(archive, {
+        nodeAId: idA,
+        nodeBId: idB,
+        winnerId: verdict?.winnerId ?? null,
+        margin: verdict?.margin,
+        rationale: verdict?.rationale,
+        judgeKind,
+      });
+    };
+
+    // Anchor each candidate against the current champion + round-robin pairs among candidates
+    for (let i = 0; i < poolIds.length; i += 1) {
+      if (championNodeNow && championNodeNow.spec.id !== poolIds[i]) {
+        await judgePair(poolIds[i], championNodeNow.spec.id);
+      }
+      for (let j = i + 1; j < poolIds.length; j += 1) {
+        await judgePair(poolIds[i], poolIds[j]);
+      }
+    }
+
+    // 4. Disaggregated tree-search gate: restrict full evals to top-K Bradley-Terry nodes
+    const { selected, screenedOutIds } = selectSiftNodesForFullEval(archive, { budget: fullEvalBudget }) as {
+      selected: HarnessArchiveNode[];
+      screenedOutIds: string[];
+    };
+    if (screenedOutIds.length > 0) {
+      archive = {
+        ...archive,
+        nodes: archive.nodes.map(n =>
+          screenedOutIds.includes(n.spec.id)
+            ? {
+                ...n,
+                screenedOut: true,
+                rejectedReason: `SIFT screened out (below top-${fullEvalBudget} Bradley-Terry budget)`,
+              }
+            : n
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+      skippedFullEvalIds.push(...screenedOutIds);
+    }
+
+    // 5. Full benchmark evaluation & fail-closed promotion gate
+    for (const candidateNode of selected) {
+      const champNode = archive.nodes.find(n => n.spec.id === archive.championId) || archive.nodes[0];
+      const baselineReport = champNode.evalReport;
+      const candReport = await evalNodeOnSuite(candidateNode);
+      const candScore = computeHarnessEvalScore(candReport);
+      evaluatedIds.push(candidateNode.spec.id);
+
+      const gate = baselineReport
+        ? evaluateHarnessPromotionGate(baselineReport, candReport, opts.regressionThresholds)
+        : {
+            allowed: Boolean(candReport.overallPassed),
+            candidateScore: candScore,
+            baselineScore: 0,
+            scoreDelta: candScore,
+            comparison: null,
+            reasons: candReport.overallPassed ? ['no baseline report; candidate passed'] : ['candidate overallPassed=false'],
+          };
+
+      const promoted = Boolean(gate.allowed);
+      const rejectedReason = promoted ? '' : gate.reasons.join('; ');
+      if (promoted) promotedIds.push(candidateNode.spec.id);
+      else rejectedIds.push(candidateNode.spec.id);
+
+      archive = {
+        ...archive,
+        championId: promoted ? candidateNode.spec.id : archive.championId,
+        nodes: archive.nodes.map(n =>
+          n.spec.id === candidateNode.spec.id
+            ? {
+                ...n,
+                evaluated: true,
+                evalScore: candScore,
+                evalReport: candReport,
+                comparisonToRoot: gate.comparison,
+                promoted,
+                rejectedReason,
+              }
+            : n
+        ),
+        updatedAt: new Date().toISOString(),
+      };
+    }
+  }
+
+  if (opts.persistPath) {
+    writeJsonAtomic(opts.persistPath, archive);
+  }
+
+  const championNode = archive.nodes.find(n => n.spec.id === archive.championId) || archive.nodes[0];
+  const summary = buildSiftEvolutionSummary(archive);
+  return {
+    archive,
+    championNode,
+    evaluatedIds,
+    skippedFullEvalIds,
+    promotedIds,
+    rejectedIds,
+    blockedSpecReasons,
+    computeSavedRatio: summary.computeSavedRatio,
+    summary,
+  };
+}
+
 

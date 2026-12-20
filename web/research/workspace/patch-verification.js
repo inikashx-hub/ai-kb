@@ -303,6 +303,28 @@ export function computePatchVerificationReport(input) {
     if (dra && Number(dra.flaggedHunks || 0) > 0) {
         warnings.push(`Delta Residue Attribution flagged ${Number(dra.flaggedHunks)} hunk(s): ${dra.summary || 'unneeded residue detected'}`);
     }
+    const jv = input.jointValidation || null;
+    const mut = input.mutationCheck || null;
+    const strictMutationGate = Boolean(input.strictMutationGate);
+    if (jv && jv.status !== 'skipped') {
+        if (jv.patchGreen === false) {
+            blockers.push(`Reproduction test failed on patched tree (${jv.reproTestCommand || 'reproTestCommand'}).`);
+        }
+        if (jv.baseRed === false) {
+            warnings.push(`Reproduction test passed on pre-patch base commit (${jv.reproTestCommand || 'reproTestCommand'}); bug was not reproduced red->green.`);
+        }
+    }
+    if (mut && !mut.skipped && mut.totalExecuted > 0 && !mut.passed) {
+        const mutMsg = mut.vacuousTestWarning
+            ? mut.summary
+            : `${mut.summary} (${mut.survivedCount} surviving mutant(s)).`;
+        if (strictMutationGate) {
+            blockers.push(mutMsg);
+        }
+        else {
+            warnings.push(mutMsg);
+        }
+    }
     // Score calculation: 60% deterministic + 40% blind (or 100% deterministic when blind skipped)
     let detScore = 1;
     if (!diagPassed)
@@ -313,6 +335,13 @@ export function computePatchVerificationReport(input) {
         detScore -= 0.4;
     if (!uiProbePassed)
         detScore -= 0.2;
+    if (jv && jv.patchGreen === false)
+        detScore -= 0.3;
+    else if (jv && jv.baseRed === false)
+        detScore -= 0.1;
+    if (mut && !mut.skipped && mut.totalExecuted > 0 && !mut.passed) {
+        detScore -= mut.vacuousTestWarning ? 0.15 : 0.08;
+    }
     detScore = Math.max(0, detScore);
     let score = Math.round(detScore * 100);
     if (blindRan) {
@@ -362,6 +391,9 @@ export function computePatchVerificationReport(input) {
                 summary: String(dra.summary || ''),
             }
             : null,
+        ...(jv ? { jointValidation: jv } : {}),
+        ...(mut ? { mutationCheck: mut } : {}),
+        ...(input.revealFeedback ? { revealFeedback: input.revealFeedback } : {}),
         verifiedAt: new Date().toISOString(),
     };
 }
