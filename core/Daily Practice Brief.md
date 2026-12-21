@@ -1,191 +1,227 @@
-# Daily Think-First Practice Brief (2026-12-20)
+# Daily Think-First Practice Brief (2026-12-21)
 
 ---
 
 ## 1. 5 Targeted Trap Drills (Attempt & write your thought process first)
 
-Attempt each drill on paper before checking Section 3. Write down your **initial gut instinct**, the **mathematical/logical friction point**, and your **final locked answer**.
+### Drill 1: Syllogism Boundary Constraints
+*LECTOR Pair:* `Only a few` vs. `Only`  
+*Scaffold:* `[50-80% | Mains Trap + Hint Cue]`  
+*Hint Cue:* "Only A are B" reverses subject-predicate ($B \subseteq A$) and strictly locks $B$ against overlapping with any other set.
 
----
-
-### Drill 1: Quant — Data Sufficiency (Inequalities & Sign Trap)
-*Scaffold:* [Mains Trap + Hint Cue]
-*LECTOR Pair:* Unknown-sign cross-multiply vs. Sign case-split
-**Question:** Is $x > y$?
-
-- **Statement I:** $x^2 > y^2$
-- **Statement II:** $\frac{x}{y} < 1$
-
-*Targeted Thought Process Check:* What happens when $y$ is negative? Did you cross-multiply Statement II without establishing the sign of $y$?
-
----
-
-### Drill 2: Reasoning — Reverse Syllogistic Deduction ("Only a few" vs Possibility)
-*Scaffold:* [Mains Trap + Hint Cue]
-*LECTOR Pair:* Only a few vs. Only
 **Statements:**
-1. Only a few Credits are Debits.
-2. All Debits are Ledgers.
-3. No Ledger is Cash.
+1. Only a few Glaciers are Icebergs.
+2. Only Icebergs are Permafrost.
+3. All Glaciers are Tundras.
 
 **Conclusions:**
-- **I.** All Credits can never be Cash.
-- **II.** Some Ledgers being Credits is a possibility.
+- I. Some Tundras are definitely not Icebergs.
+- II. Some Permafrost can be Glaciers.
 
-*Targeted Thought Process Check:* Differentiate between a condition that is *already definitely true* versus a condition that is *a possibility*. How does standard Indian banking syllogism treat certainty framed as a possibility?
-
----
-
-### Drill 3: Quant — Arithmetic Efficiency Grouping (Time & Work)
-*Scaffold:* [Worked + Faded Step]
-*LECTOR Pair:* Time & Work bundling vs. Pipes (+/- rate)
-$A$ and $B$ together can complete a piece of work in $12\text{ days}$. $B$ and $C$ together can complete the same work in $16\text{ days}$.  
-$A$ worked on it for $5\text{ days}$, then $B$ worked on it for $7\text{ days}$, and finally $C$ finished the remaining work in $13\text{ days}$.  
-
-**Question:** In how many days can $C$ alone complete the entire work?
-
-*Targeted Thought Process Check:* You have three unknown individual efficiencies ($a, b, c$) but only two joint equations. How do you bundle the disjoint work days ($5A + 7B + 13C$) to eliminate the indeterminacy?
+*Select which conclusion(s) logically follow:*  
+(A) Only I follows  
+(B) Only II follows  
+(C) Either I or II follows  
+(D) Neither I nor II follows  
+(E) Both I and II follow  
 
 ---
 
-### Drill 4: English — Contextual Inversion & Structural Constraint
-*Scaffold:* [Prelims Cold Sprint]
-*LECTOR Pair:* Negative-adverb inversion vs. Standard S-V order
-**Directions:** Identify the specific grammatical error in the sentence below.
+### Drill 2: Rational Inequalities with Unknown Sign Denominator
+*LECTOR Pair:* `Unknown-sign cross-multiply` vs. `Sign case-split`  
+*Scaffold:* `[<50% | Worked + Faded Step]`  
 
-> *"Rarely the Monetary Policy Committee has faced such conflicting macroeconomic signals of stubborn food inflation alongside contracting rural consumption, prompting calls for an unscheduled liquidity adjustment."*
+**Worked Example:**  
+*Problem:* Solve $\frac{x-2}{x+3} \le 0$.  
+*Method:* Never cross-multiply by $(x+3)$ because $(x+3)$ changes sign at $x = -3$.  
+*Step 1:* Identify critical boundary values where numerator/denominator equal zero: $x = 2$ and $x = -3$.  
+*Step 2:* Denominator cannot be zero: $x \ne -3$.  
+*Step 3:* Sign test on intervals $(-\infty, -3)$, $(-3, 2]$, $[2, \infty)$:  
+- For $x > 2$: $(+)/(+) = (+) > 0$  
+- For $-3 < x \le 2$: $(-) / (+) = (-) \le 0$  
+- For $x < -3$: $(-) / (-) = (+) > 0$  
+*Result:* $-3 < x \le 2$.
 
-*Targeted Thought Process Check:* What happens to standard Subject-Verb syntax when a negative or restrictive adverbial modifier opens a clause?
+**Faded Step (Your Turn):**  
+Find the integer solution set for $y$ satisfying:
+$$\frac{2y - 5}{y - 4} \ge 3 \quad (y \ne 4)$$
+*Your Task:* Set the right side to zero, combine into a single rational fraction, and deduce the valid range and count of integer values of $y$.
 
 ---
 
-### Drill 5: Critical Reasoning — Mains Level (Assumption vs Counter-Evidence)
-*Scaffold:* [Mains Trap + Hint Cue]
-*LECTOR Pair:* Underwriting Type I error vs. External confounder
-**Context:** Bank ABC implemented an AI-driven credit evaluation engine for unsecured personal loans under ₹1,00,000 to curtail gross non-performing assets (NPAs). Six months post-rollout, the default rate in this segment plummeted by $35\%$. Concurrently, overall loan volume in the segment fell by $60\%$. The Chief Risk Officer declared the AI deployment an unqualified success in eliminating high-risk borrowers.
+### Drill 3: Semi-Annual Compounding vs. Simple Interest
+*LECTOR Pair:* `Nominal Annual Rate` vs. `Compounded Semi-Annually Equivalent`  
+*Scaffold:* `[>80% | Prelims Cold Sprint]` *(Target Time: 45 seconds)*  
 
-**Question:** Which of the following statements, if true, most critically undermines the CRO’s conclusion?
-- **(A)** Competitor banks experienced a $5\%$ increase in default rates over the same six-month window.
-- **(B)** The AI engine rejected applicants whose risk profile matched borrowers who historically repaid their loans without a single default.
-- **(C)** The average operational cost of processing each loan application increased by $12\%$ following the system rollout.
-- **(D)** Macroeconomic conditions improved, leading to a general rise in household disposable income across the region.
+A principal sum of ₹16,000 is invested for 1.5 years at 20% per annum. What is the difference between the Compound Interest compounded semi-annually and the Simple Interest for the same duration at the same nominal rate?
 
-*Targeted Thought Process Check:* Is low default rate the only component of credit underwriting success? Distinguish between "filtering bad debt" and "destroying the performing asset base."
+(A) ₹480  
+(B) ₹496  
+(C) ₹512  
+(D) ₹331  
+(E) ₹640  
+
+---
+
+### Drill 4: Determiners of Countable vs. Uncountable Nouns
+*LECTOR Pair:* `Fewer` vs. `Less`  
+*Scaffold:* `[>80% | Prelims Cold Sprint]` *(Target Time: 30 seconds)*  
+
+Read the sentence to find which grammatical segment contains an error:
+
+> *"The microfinance branch disbursed (A) / substantially less agricultural loans (B) / this fiscal quarter despite (C) / having fewer capital reserves on hand. (D) / No error (E)"*
+
+(A) A  
+(B) B  
+(C) C  
+(D) D  
+(E) E  
+
+---
+
+### Drill 5: Critical Reasoning — Assumption vs. Alternate Possibility
+*LECTOR Pair:* `Definite conclusion` vs. `Possibility`  
+*Scaffold:* `[50-80% | Mains Trap + Hint Cue]`  
+*Hint Cue:* Weakening requires puncturing the necessary bridge between premise and conclusion, not just floating a benign alternative scenario.
+
+**Argument:**  
+*"The Reserve Bank of India’s rollout of the Central Bank Digital Currency (Retail e-Rupee) will inevitably deplete the low-cost CASA (Current Account Savings Account) deposit base of scheduled commercial banks. Because retail depositors can hold sovereign, risk-free digital currency directly in central bank ledgers without needing commercial credit risk exposure, they will systematically migrate funds away from commercial bank savings accounts."*
+
+**Which of the following, if true, most seriously weakens the argument's conclusion?**  
+(A) Several non-banking financial companies (NBFCs) plan to offer higher interest rates on corporate fixed deposits than commercial banks.  
+(B) Retail e-Rupee wallets are designed with non-interest-bearing caps on balances and offer zero interest yield to the holder.  
+(C) UPI transactions currently handle over 14 billion low-value transactions monthly with negligible system downtime.  
+(D) Commercial banks might choose to raise their deposit interest rates to retain high-net-worth customers.  
+(E) Many rural citizens still lack uninterrupted 4G/5G smartphone access to operate digital wallets smoothly.  
 
 ---
 
 ## 2. 3 PYQ-Pattern GA / Banking Questions
 
-*Write down your exact responses from memory without consulting reference notes.*
+### Question 1: Operational Framework of Standing Deposit Facility (SDF)
+*LECTOR Pair:* `Standing Deposit Facility (SDF)` vs. `Fixed Rate Reverse Repo (FRRR)`  
 
-1. **Monetary Operations & Liquidity Management:**  
-   *LECTOR Pair:* SDF (no collateral) vs. Reverse Repo (collateralized)  
-   Under the Reserve Bank of India’s Revised Liquidity Management Framework, the **Standing Deposit Facility (SDF)** serves as the floor of the LAF corridor. What is the key collateral requirement that distinguishes the SDF from the conventional fixed-rate Reverse Repo operation?
+Under the revised liquidity management framework of the Reserve Bank of India, which of the following statements regarding the Standing Deposit Facility (SDF) is **INCORRECT**?  
+(A) The SDF serves as the floor of the LAF corridor during standard operational regimes.  
+(B) Banks depositing funds under the SDF receive government securities as collateral from the RBI.  
+(C) The SDF rate is pegged 25 basis points below the policy Repo Rate.  
+(D) Eligible participants can place uncollateralized overnight deposits with the RBI at their discretion.  
+(E) SDF absorption does not expand the RBI’s collateral liability constraint.  
 
-2. **Priority Sector Lending (PSL) Mandates:**  
-   For Domestic Scheduled Commercial Banks (excluding RRBs and Small Finance Banks), the overall PSL target is set at $40\%$ of Adjusted Net Bank Credit (ANBC) or Credit Equivalent Amount of Off-Balance Sheet Exposure (CEOBE), whichever is higher. Within this allocation:
-   - What is the prescribed sub-target percentage for **Small and Marginal Farmers (SMFs)**?
-   - What is the prescribed sub-target percentage for **Weaker Sections**?
+---
 
-3. **Regulatory Capital & Basel III Framework:**  
-   Under RBI's Basel III guidelines for Indian banks, what is the minimum prescribed **Common Equity Tier 1 (CET1)** ratio, and what additional percentage is mandated for the **Capital Conservation Buffer (CCB)**?
+### Question 2: Basel III Loss-Absorbency in Additional Tier 1 (AT1) Capital
+Which regulatory feature distinguishes Basel III Additional Tier 1 (AT1) Perpetual Bonds from Tier 2 Capital Instruments in Indian Scheduled Commercial Banks?  
+(A) AT1 bonds have a fixed maturity of 10 years, whereas Tier 2 instruments are perpetual.  
+(B) AT1 coupon payments are mandatory and cumulative if the bank incurs a loss.  
+(C) AT1 bonds feature an explicit principal write-down or equity conversion clause triggered at the Point of Non-Viability (PONV) prior to public recapitalization.  
+(D) Tier 2 bonds can be written off without wiping out existing common equity shares.  
+(E) AT1 capital must constitute at least 8.0% of a bank’s Risk-Weighted Assets (RWAs).  
+
+---
+
+### Question 3: Priority Sector Lending (PSL) Mandates
+What is the mandated Priority Sector Lending (PSL) target as a percentage of Adjusted Net Bank Credit (ANBC) or Credit Equivalent Amount of Off-Balance Sheet Exposure (CEOBE), whichever is higher, for **Small Finance Banks (SFBs)** versus **Domestic Scheduled Commercial Banks (excluding RRBs & SFBs)**?  
+(A) 75% for SFBs; 40% for Domestic Commercial Banks  
+(B) 40% for SFBs; 40% for Domestic Commercial Banks  
+(C) 60% for SFBs; 40% for Domestic Commercial Banks  
+(D) 75% for SFBs; 60% for Domestic Commercial Banks  
+(E) 50% for SFBs; 32% for Domestic Commercial Banks  
 
 ---
 
 ## 3. Verification & Optimal 5-Second Triggers
 
----
-
-### Solutions to Targeted Trap Drills
-
-#### Drill 1: Quant — Data Sufficiency
-- **Correct Verdict:** **Statements I and II together are NOT sufficient (Option E / Neither is sufficient).**
-- **The Trap:** Candidates test positive integers (e.g., $x=3, y=2 \Rightarrow x^2 > y^2$ and $x/y = 1.5 > 1$, which fails Statement II; or $x=2, y=3 \Rightarrow 2/3 < 1$, but $x^2 < y^2$). However, consider negative numbers:
-  - Let $x = -3, y = -2$:
-    - Statement I: $(-3)^2 = 9 > (-2)^2 = 4$ (Holds true).
-    - Statement II: $\frac{-3}{-2} = 1.5$, not $< 1$ (Does not satisfy).
-  - Let $x = -4, y = 2$:
-    - Statement I: $(-4)^2 = 16 > 2^2 = 4$ (Holds true).
-    - Statement II: $\frac{-4}{2} = -2 < 1$ (Holds true).
-    - Here, is $x > y$? $-4 > 2$ is **FALSE**.
-  - Let $x = 1, y = 2$:
-    - Statement I fails ($1 < 4$).
-  - Let $x = -1, y = -0.5$:
-    - Statement I: $(-1)^2 = 1 > (-0.5)^2 = 0.25$ (Holds true).
-    - Statement II: $\frac{-1}{-0.5} = 2 \nless 1$ (Fails).
-  - Let $x = 0.5, y = -2$:
-    - Statement I: $(0.5)^2 = 0.25 < (-2)^2 = 4$ (Fails).
-  - Let $x = 3, y = -2$:
-    - Statement I: $3^2 = 9 > (-2)^2 = 4$ (Holds true).
-    - Statement II: $\frac{3}{-2} = -1.5 < 1$ (Holds true).
-    - Here, is $x > y$? $3 > -2$ is **TRUE**.
-  - Both cases satisfy both statements ($x=-4, y=2 \Rightarrow x < y$; and $x=3, y=-2 \Rightarrow x > y$).
-- **5-Second Trigger:** *Inequality + Exponent/Division without specified signs $\rightarrow$ Immediately test opposite signs ($+$ and $-$) and fractions.*
+### Drill 1 Verification:
+- **Correct Answer:** **(A) Only I follows**
+- **Derivation:**
+  - *Statement 1:* "Only a few Glaciers are Icebergs" $\implies$ (i) Some Glaciers are Icebergs, (ii) Some Glaciers are not Icebergs.
+  - *Statement 2:* "Only Icebergs are Permafrost" $\implies$ All Permafrost are Icebergs ($P \subseteq I$), and Permafrost **cannot** overlap with any set outside Icebergs.
+  - *Statement 3:* "All Glaciers are Tundras" ($G \subseteq T$).
+  - *Checking Conclusion I:* Since all Glaciers are Tundras, the specific part of Glaciers that cannot be Icebergs (from Statement 1) resides inside Tundras. Hence, those Tundras can never be Icebergs. Therefore, "Some Tundras are definitely not Icebergs" is mathematically certain. Follows.
+  - *Checking Conclusion II:* Permafrost is bound by "Only". It cannot share elements with Glaciers. Thus, "Some Permafrost can be Glaciers" is impossible. Does not follow.
+- **LookAlike Traps:**
+  - **Trap (B):** Neglecting the exclusivity rule of "Only", mistaking it for simple conversion.
+  - **Trap (E):** Believing "can be" (possibility) is valid without checking the negative boundary imposed by "Only".
+- **5-Second Trigger:** Encountering `Only A are B` $\implies$ immediately encircle $B$ inside $A$ and place a "no entry" cross on $B$ for all other entities.
 
 ---
 
-#### Drill 2: Reasoning — Syllogism
-- **Correct Verdict:** **Only Conclusion I follows.**
-- **The Trap:** 
-  - *Conclusion I:* "All Credits can never be Cash" $\rightarrow$ This means "No Credit is Cash is not possible" or "At least some Credits are definitively restricted from being Cash." Since "Only a few Credits are Debits," there exists an intersection between Credit and Debit ($Credit \cap Debit \neq \emptyset$). All Debits are Ledgers, and No Ledger is Cash. Therefore, no Debit can ever touch Cash. Thus, the portion of Credits that are Debits can NEVER be Cash. Conclusion I is **definitely true (Follows)**.
-  - *Conclusion II:* "Some Ledgers being Credits is a possibility." Examine the definite state: Since "Only a few Credits are Debits" and "All Debits are Ledgers," it is already an established, definite fact that the Debits inside Ledger intersect with Credits. **Some Ledgers ARE Credits** is $100\%$ factual. In banking syllogisms (RBI/SBI standard), **if a relation is definitely true, its possibility is invalid (Does not follow)**.
-- **5-Second Trigger:** *If a conclusion states "is a possibility" for an already established certainty $\rightarrow$ Mark FALSE immediately.*
+### Drill 2 Verification:
+- **Correct Answer:** $4 < y \le 7$; Valid integers: $\{5, 6, 7\}$ (Count = 3).
+- **Derivation:**
+  $$\frac{2y - 5}{y - 4} - 3 \ge 0 \implies \frac{(2y - 5) - 3(y - 4)}{y - 4} \ge 0 \implies \frac{-y + 7}{y - 4} \ge 0$$
+  Multiply numerator and denominator by $-1$ (flips inequality sign):
+  $$\frac{y - 7}{y - 4} \le 0$$
+  - Critical points: $y = 4$ and $y = 7$.
+  - Domain constraint: $y \ne 4$ (division by zero).
+  - Rational sign rule: The quotient is $\le 0$ strictly between the roots: $4 < y \le 7$.
+  - Integer solutions: $y \in \{5, 6, 7\}$.
+- **Fatal Error Trap:**
+  - Multiplying directly by $(y-4)$ as $2y - 5 \ge 3(y - 4) \implies y \le 7$. This falsely includes $y = 0, 1, 2, 3$ where $(y-4)$ is negative, flipping the sign in reality!
+- **5-Second Trigger:** Never cross-multiply algebraic denominators without established sign parity; always subtract constant to zero the RHS.
 
 ---
 
-#### Drill 3: Quant — Arithmetic Efficiency Grouping
-- **Correct Verdict:** **$24\text{ days}$.**
-- **Step-by-step Execution:**
-  - Let total work = $\operatorname{LCM}(12, 16) = 48\text{ units}$.
-  - Efficiency $(A + B) = \frac{48}{12} = 4\text{ units/day}$.
-  - Efficiency $(B + C) = \frac{48}{16} = 3\text{ units/day}$.
-  - Work distribution:
-    $$5A + 7B + 13C = 48$$
-  - Bundle into known joint pairs:
-    $$5(A + B) + 2(B + C) + 11C = 48$$
-  - Substitute known efficiencies:
-    $$5(4) + 2(3) + 11C = 48 \implies 20 + 6 + 11C = 48 \implies 11C = 22 \implies C = 2\text{ units/day}$$
-  - Time taken by $C$ alone:
-    $$\text{Time} = \frac{48}{2} = 24\text{ days}$$
-- **5-Second Trigger:** *Unbalanced individual working days with paired rates $\rightarrow$ Decompose into $(A+B)$ chunks, pass remaining days to $(B+C)$, isolate $C$.*
+### Drill 3 Verification:
+- **Correct Answer:** **(B) ₹496**
+- **Derivation:**
+  - $P = 16,000$, nominal rate $= 20\%$ p.a., time $= 1.5\text{ years}$.
+  - **SI:** $\text{SI} = \frac{16000 \times 20 \times 1.5}{100} = 16000 \times 0.30 = ₹4,800$.
+  - **CI (Semi-annual):** Rate $r = \frac{20\%}{2} = 10\%$, periods $n = 1.5 \times 2 = 3$ half-years.
+    $$\text{Effective CI multiplier} = (1.1)^3 - 1 = 1.331 - 1 = 0.331$$
+    $$\text{CI} = 16,000 \times 0.331 = ₹5,296$$
+  - $\text{Difference} = 5,296 - 4,800 = ₹496$.
+- **LookAlike Traps:**
+  - **Trap (A) - ₹480:** Calculating $3 \times P \times r^2 = 16000 \times 3 \times 0.01 = 480$, forgetting the 3rd-order term $+ P \cdot r^3$.
+  - **Trap (C) - ₹512:** Applying 20% annual compounding compounded quarterly by mistake.
+  - **Trap (D) - ₹331:** Calculating the per-thousand unit yield ($1000 \times 0.331$) and failing to scale by 16.
+  - **Trap (E) - ₹640:** Using 2-year difference formula $P(R/100)^2$ directly.
+- **5-Second Trigger:** Difference for 3 half-years at 10% is simply $P \times (3r^2 + r^3) = 16,000 \times (0.03 + 0.001) = 16,000 \times 0.031 = ₹496$.
 
 ---
 
-#### Drill 4: English — Contextual Inversion
-- **Correct Verdict:** **Inversion error.** Replace *"Rarely the Monetary Policy Committee has faced"* with *"Rarely **has** the Monetary Policy Committee faced"*.
-- **The Trap:** When restrictive or negative adverbs (*Rarely, Seldom, Scarcely, Barely, Little, Under no circumstances*) begin a sentence, subject-auxiliary inversion is mandatory:
-  $$\text{Negative Adverb} + \text{Auxiliary Verb} + \text{Subject} + \text{Main Verb}$$
-- **5-Second Trigger:** *Negative adverbial opener $\rightarrow$ Scan instantly for auxiliary before subject.*
+### Drill 4 Verification:
+- **Correct Answer:** **(B)**
+- **Derivation:**
+  - "Loans" is a plural countable noun. Modifying it requires the comparative quantifier **fewer**, not **less** (which modifies uncountable mass nouns like credit, liquidity, or capital).
+  - Correction: *"disbursed substantially fewer agricultural loans..."*
+  - Note: Segment (D) correctly uses "fewer capital reserves" ("reserves" is countable plural).
+- **LookAlike Traps:**
+  - **Trap (D):** Misidentifying "capital reserves" as uncountable and wrongly flagging (D).
+  - **Trap (E):** Blindness to "less vs. fewer" when separated by adverbs ("substantially").
+- **5-Second Trigger:** Pair check: Countable noun with plural suffix (-s) $\to$ **fewer**; Uncountable mass $\to$ **less**.
 
 ---
 
-#### Drill 5: Critical Reasoning — Underwriting Paradox
-- **Correct Verdict:** **(B)**
-- **The Trap:** The CRO assumes the drop in defaults occurred because bad borrowers were selectively identified. However, if loan volume dropped by $60\%$ because the model's threshold was so conservative that it rejected prime, creditworthy borrowers (false positives on risk), the model did not optimize risk—it destroyed viable business. Option (B) demonstrates the engine suffered from extreme Type I error (rejecting creditworthy applicants), directly undermining the conclusion of underwriting success.
-  - Option (A) actually strengthens the CRO's premise by showing ABC outperformed market trends.
-  - Option (C) addresses operational cost, not underwriting quality.
-  - Option (D) provides an alternative explanation, but does not invalidate the model's accuracy as fatally as (B), which pinpoints algorithmic failure.
-- **Trap (A):** Confuses a strengthener (peer benchmark showing ABC outperformed rivals) with a weakener.
-- **Trap (C):** Confuses operational cost overhead with credit underwriting accuracy.
-- **Trap (D):** Picks a milder alternative macroeconomic cause over direct evidence of Type I rejection failure.
-- **5-Second Trigger:** *A massive fall in defaults paired with an even steeper crash in volume $\rightarrow$ Look for "Type I error / Over-rejection of prime borrowers" to weaken.*
+### Drill 5 Verification:
+- **Correct Answer:** **(B)**
+- **Derivation:**
+  - *Core Premise:* Depositors migrate to retail e-Rupee because it is safe and digital.
+  - *Conclusion:* Bank CASA balances will be systematically depleted.
+  - *Vulnerability:* Why do people park large operational savings in commercial bank accounts despite credit risk? Because CASA accounts yield interest (typically 2.70%–4.00%) and support overdrafts, whereas an unremunerated, capped wallet incurs an opportunity loss. Option (B) destroys the financial incentive to substitute interest-bearing savings for digital cash.
+- **LookAlike Traps:**
+  - **Trap (A):** Out of scope; deals with NBFC term deposits, not the CASA vs. e-Rupee substitution axis.
+  - **Trap (C):** Merely introduces an alternative payment rail (UPI) without nullifying the argument's currency substitution mechanism.
+  - **Trap (D):** Speculative future reaction by banks, not an inherent property breaking the premise.
+  - **Trap (E):** Practical friction that merely slows adoption rather than disproving the systemic threat.
+- **5-Second Trigger:** In CR weakening questions, find the choice that removes the underlying economic incentive linking the premise to the behavior.
 
 ---
 
-### Solutions to PYQ-Pattern GA / Banking Questions
+### GA Verification:
+1. **Question 1:** **(B)**
+   - *Explanation:* The defining feature of the Standing Deposit Facility (introduced in April 2022 under Section 17 of the RBI Act) is that it is **uncollateralized**. Unlike Reverse Repo, the RBI does not provide government securities to banks when absorbing liquidity through SDF.
+   - *Trap Breakdown:* Option (B) describes the traditional Fixed Rate Reverse Repo, not SDF.
 
-1. **Standing Deposit Facility (SDF):**
-   - **Answer:** The SDF is an **uncollateralized** liquidity absorption facility. Unlike the fixed-rate Reverse Repo, where RBI must transfer Government Securities (G-Secs) as collateral to commercial banks park funds, the SDF allows RBI to absorb excess liquidity without pledging any securities from its asset portfolio.
+2. **Question 2:** **(C)**
+   - *Explanation:* Under RBI Basel III norms, AT1 instruments must incorporate loss-absorption mechanisms at the pre-specified Point of Non-Viability (PONV) or when CET1 falls below 6.125% (or 5.5% globally). This is executed via permanent/temporary write-down or conversion to common shares.
+   - *Trap Breakdown:* Option (A) is false because AT1 bonds are perpetual with call options; Option (B) is false because AT1 coupons are discretionary and strictly non-cumulative.
 
-2. **Priority Sector Lending (PSL) Mandates:**
-   - **Small and Marginal Farmers (SMFs):** **$10\%$** of ANBC or CEOBE (phased up to $10\%$ as per RBI master directions).
-   - **Weaker Sections:** **$12\%$** of ANBC or CEOBE.
-
-3. **Regulatory Capital & Basel III Framework:**
-   - **Minimum CET1 Ratio:** **$5.50\%$** of Risk-Weighted Assets (RWAs).
-   - **Capital Conservation Buffer (CCB):** **$2.50\%$** of RWAs (comprising Common Equity Tier 1 capital).
-   - *(Total minimum CET1 including CCB = $8.00\%$; Total Capital Ratio including CCB = $11.50\%$).*
+3. **Question 3:** **(A)**
+   - *Explanation:* Small Finance Banks (SFBs) have a stringent priority sector target of **75%** of their ANBC/CEOBE to preserve their grassroots lending mandate. For Domestic Scheduled Commercial Banks, the standard PSL target remains **40%**.
+   - *Trap Breakdown:* Option (B) assumes uniform targets across all bank categories.
 
 ---
 
-> Generated on `2026-12-20` via `gemini-3.8-flash:high`
+> Generated on `2026-12-21` via `gemini-3.8-flash:high`

@@ -1,204 +1,238 @@
-# Subject Pack: distilled-all (Part 8/12 · Oldest-First)
+# Subject Pack: distilled-all (Part 8/15 · Oldest-First)
 
 
 ---
-## FILE: `distilled/kb/document-bf3fcd-ch04-government-schemes-in-2cc6f0-pattern.md`
-<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share | Q1: Numerical Parameters: Outlays, Limits, Targets… | Q2: Digital Portals, Apps & Scheme Identification (~17%… | Q3: Beneficiary Scope, Eligibility, Components &… | Q4: Nodal Ministry, Implementing Agency & Institutional… | Q5: Geographic Location, State-First Milestones &… | Q6: Acronym Expansion & Letter-Specific Decoding (~5% |… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "Single-Letter Acronym" Trap: | Q2: The "Exception / Negative-Filter" Trap: | Q3: Revised vs. Original Figures Trap: | Q4: Ministry vs. Implementing Agency Confusion: | Q5: Outlay vs. State Share vs. Sub-Scheme Outlay: | Q5: High-Yield Revision Checklist -->
+## FILE: `distilled/kb/document-bf3fcd-ch07-summits-conferences-events-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: International Summit Venues & Future Hosts — 46 Qs… | Q2: National/Domestic Events, Conferences & Indian Host… | Q3: Personalities, Chief Guests, Chairs & Attendees — 7… | Q4: Diplomatic Visits, Presidency & Bilateral Dialogues… | Q5: Conceptual, Format-Based & Global Initiatives — 6 Qs… | Q6: Summit & Event Themes — 3 Qs (3.4%) | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The Sub-Summit vs. Main Summit Trap: | Q2: The City-Over-Country Precision Trap: | Q3: The Forward-Looking / Rotating Host Trap: | Q4: The "Inaugural / First-Ever" Magnet: | Q5: Geographic Clustering & Elimination: | Q5: High-Yield Revision Checklist -->
 
-# Pattern Analysis: 4. Government Schemes & Initiatives (document)
+# Pattern Analysis: 7. Summits, Conferences & Events (document)
 
 ## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
-With **342 questions** across 2019–2026, *Government Schemes & Initiatives* is one of the highest-yielding pillars of General Awareness in banking and insurance Mains exams.
+Across 2019–2026, this chapter accounts for **88 questions**, making it a staple of General Awareness sections across Banking, Insurance, and Regulatory Body Mains exams.
 
-| Year | Question Count | Q# Range | Share of Chapter | Key Thematic & Structural Shift |
-| :--- | :---: | :--- | :---: | :--- |
-| **2026** | 16 | Q1–Q16 | 4.7% | Clean transport/offshore energy (Q1, Q3, Q14), geriatric/transgender welfare (Q2, Q8), digital governance (Q9, Q10, Q16), and static flagship dates/limits (Q4, Q6, Q7, Q13). |
-| **2025** | 48 | Q17–Q64 | 14.0% | Sharp focus on Cabinet-approved outlays/extensions (Q23, Q35, Q43, Q45, Q46, Q53), digital health/crop/startup registries (Q37, Q38, Q42, Q56, Q57), and targeted welfare (Q36, Q55). |
-| **2024** | 48 | Q65–Q112 | 14.0% | Multi-scheme budget allocations (Q77, Q78), mission durations/targets (Q72, Q95, Q96, Q106, Q111), rural/artisan inclusion (Q89, Q91, Q102, Q104, Q105), and savings/pension rules (Q66, Q70, Q110). |
-| **2023** | 50 | Q113–Q162 | 14.6% | Heavy emphasis on Green Hydrogen/Ethanol/Net-Zero targets (Q120, Q132, Q137, Q157, Q158, Q161), MSME/logistics credit rules (Q143–Q146, Q149, Q150), and citizen portals (Q125, Q135, Q162). |
-| **2022** | 44 | Q163–Q206 | 12.9% | PLI sector outlays (Q172, Q182, Q202), post-pandemic extensions (Q167, Q173), infrastructure milestones (Q174, Q192, Q193, Q196), and statement-based scheme audits (Q176–Q178, Q189, Q203, Q204). |
-| **2021** | 53 | Q207–Q259 | 15.5% | Classic static-banking-plus-scheme blend: Jan Dhan/PMFBY/Mudra/APY/NULM limits (Q216, Q221, Q222, Q238, Q243, Q248, Q252) alongside Covid-era relief & Agri Infra Fund (Q213, Q218, Q233, Q247, Q258, Q259). |
-| **2020** | 13 | Q260–Q272 | 3.8% | Compressed exam cycle; focused on PM-KISAN, PM-KUSUM, Mudra, CLCSS, and 2022–2025 macro targets (Q260–Q264, Q266, Q268). |
-| **2019** | 70 | Q273–Q342 | 20.5% | Highest volume, driven by State-specific welfare schemes (Q273, Q275, Q279, Q293, Q294, Q317, Q319, Q322, Q334, Q336, Q339–Q341), LIC/banking-linked plans (Q288, Q306, Q314), and newly launched 2019 central schemes (Q286, Q313, Q327, Q331). |
+| Year | Q# Range | Question Count | Share of Chapter | Dominant Focus |
+| :--- | :--- | :---: | :---: | :--- |
+| **2026** | Q1–Q2 | 2 | 2.3% | Niche inaugural summits (Space) & BRICS city+theme |
+| **2025** | Q3–Q8 | 6 | 6.8% | WEF theme, G20, IEC, AIBD leadership, Green/Maritime events |
+| **2024** | Q9–Q14 | 6 | 6.8% | 1st Nuclear Summit, ICC, Raisina Dialogue, G20 Sherpa, WEF static |
+| **2023** | Q15–Q22 | 8 | 9.1% | COP28/COP29, BRICS Chair, 2+2 Dialogues, Biofuels Alliance, WCOA |
+| **2022** | Q23–Q27 | 5 | 5.7% | G7, ASEM, SCO Cultural Capital, World Spice Congress, River Comm. |
+| **2021** | Q28–Q30 | 3 | 3.4% | G20 future host/theme, IFFI Jury Head |
+| **2020** | Q31–Q34 | 4 | 4.5% | Indian Science Congress, Book Fair theme, 2+2 format, Inauguration |
+| **2019** | Q35–Q88 | 54 | 61.4% | Heavy volume of G20, BRICS, SCO, UN Climate, Republic Day, Trade Fairs |
 
-**Macro Trend (2019 → 2026):**
-- **State Schemes → Central Digital & Mission-Mode Governance:** In 2019, state-level schemes accounted for a large share (e.g., Sikkim's UBI and *One Family, One Job* in Q317, Q319; Karnataka's *Jalamrutha* and *Pink Sarathi* in Q336, Q340). From 2022–2026, examiners pivoted sharply toward **Central Sector/Sponsored Missions, digital platforms** (e.g., *BHAVISHYA* Q25, *BHASKAR* Q42, *Zoowin* Q56, *CDP-SURAKSHA* Q89, *Sanchar Saathi* Q125, *Jan Samarth* Q188), and **exact Cabinet-approved financial outlays**.
-- **Resurgence of Static Flagship Rules:** Between 2023 and 2026, 2015–2020 flagship schemes (PMMY, DAY-NRLM, AIF, PMKVY, PMJJBY, PMGSY, MGNREGA) continue to be tested via **granular operational rules** rather than launch headlines (Q4, Q6, Q7, Q13, Q19, Q54, Q98, Q100).
+**Key Longitudinal Shifts (2019 vs. 2022–2026):**
+* **From Broad Volume to Surgical Depth:** In 2019, exams asked repetitive, direct venue questions for the same flagship events (e.g., G20 Osaka/Riyadh appeared in Q47, Q48, Q49, Q53, Q60, Q72; BRICS Brazil in Q54, Q62, Q66, Q85). From 2022 onward, repetition dropped sharply, and examiners shifted to single, high-specificity questions.
+* **Rise of Sectoral & First-Edition Summits:** Recent papers target specialized summits over generic ones—e.g., *Inaugural International Space Summit 2026* (Q1), *1st Nuclear Energy Summit 2024* (Q10), *89th IEC General Meeting* (Q8), and *21st World Congress of Accountants* (Q22).
+* **Shift from "Which Country?" to "Which City / Theme / Role?":** While 2019–2020 frequently accepted country-level answers (Q53, Q54, Q63, Q64), 2022–2026 PO and Clerk Mains increasingly embed the country or theme in the stem and demand the exact city (Q2, Q23, Q27) or institutional role (Q7, Q13, Q15).
 
 ---
 
-## 2. Question-Setting Archetypes & Exact Share
+## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
 
-Classifying all 342 questions reveals six distinct examiner archetypes:
+Every question in the 88-question dataset maps cleanly to one of six examiner archetypes:
 
-1. **Numerical Parameters: Outlays, Limits, Targets, Digits & Dates (~39% | ~133 Qs)**
-   - *Budgetary Outlays & Corpus:* Q23 (Rs. 7,332 cr), Q35 (Rs. 8,314 cr), Q43 (Rs. 2,481 cr), Q45 (Rs. 67,000 cr), Q46 (Rs. 6,839 cr), Q53 (Rs. 1,600 cr), Q69 (Rs. 200 cr), Q78 (Rs. 1 lakh cr state share), Q87 (Rs. 10,000 cr), Q148 (Rs. 3.91 lakh cr), Q182 (Rs. 76,000 cr), Q213 (Rs. 22,810 cr), Q247 (Rs. 1 lakh cr).
-   - *Loan, Subsidy, Fine & Premium Limits:* Q33 (Rs. 2,250/quintal), Q47 (25%), Q54/Q191 (Rs. 436), Q66 (14% NPS), Q68 (75% guarantee), Q70 (8.2% SSY), Q88 (30% TREAD), Q107 (Rs. 25,000 fine), Q110 (40% MSSC), Q118 (Rs. 1 lakh PMSBY), Q142 (Rs. 200 PM-SYM), Q144 (75% CGSS), Q145 (Rs. 50 lakh PMEGP), Q159 (Rs. 30 lakh SCSS), Q216 (Rs. 20 lakh NULM), Q221/Q243 (Rs. 10,000 PMJDY OD), Q238 (Rs. 5–10 lakh Tarun), Q262 (Rs. 5 lakh Kishore).
-   - *Age, Tenure, Target Years & ID Digits:* Q5 (0–18 yrs), Q11 (March 2027), Q19 (50 yrs), Q22 (18 digits UDID), Q36 (18–70 yrs Bima Sakhi), Q38/Q65 (14 digits ABHA), Q72/Q120/Q137/Q150/Q175 (2030 targets), Q106 (8 yrs NQM), Q111 (2021–2026 PRITHVI), Q160 (10 yrs ATPL/CPL), Q220 (15–35 yrs DDU-GKY), Q248 (5 APY plans).
+1. **International Summit Venues & Future Hosts — 46 Qs (52.3%)**
+   * *Cite:* Q1, Q2, Q3, Q6, Q8, Q9, Q10, Q12, Q17, Q18, Q20, Q23, Q27, Q29, Q35, Q36, Q38, Q39, Q41, Q42, Q44, Q45, Q46, Q47, Q48, Q49, Q53, Q54, Q55, Q57, Q58, Q60, Q62, Q63, Q64, Q66, Q67, Q68, Q70, Q71, Q72, Q77, Q78, Q82, Q85, Q87.
+   * *Pattern:* Over half the chapter tests "Where was/will X be held?" Dominated by **G20** (10 Qs), **BRICS** (8 Qs), **UN/COP Climate Summits** (6 Qs), **SCO** (3 Qs), **WEF** (2 Qs), and **G7** (2 Qs).
 
-2. **Digital Portals, Apps & Scheme Identification (~17% | ~58 Qs)**
-   - Matching a specific function or initiative to its exact portal/app/scheme name: Q10 (*Mobile Seva*), Q12 (*SARAS/e-SARAS*), Q14 (*PM Surya Sarovar*), Q16 (*DigiLocker*), Q17 (*Jeevan Pramaan*), Q25 (*BHAVISHYA*), Q29 (*E-Upahaar*), Q32 (*Bharat Gaurav*), Q42 (*BHASKAR*), Q82 (*e-Jagriti*), Q89 (*CDP-SURAKSHA*), Q103/Q136 (*Mission Karmayogi*), Q113 (*SAKSHAM*), Q117 (*ULLAS*), Q125 (*Sanchar Saathi*), Q135 (*Digi Yatra*), Q162 (*PRANA*), Q185 (*AVSAR*), Q188 (*Jan Samarth*), Q201 (*MSME Sambandh*), Q235 (*CHAMPIONS*), Q251 (*SWAYAM*), Q253 (*Mera Ration*), Q270 (*Chunauti*), Q305 (*PMJDY*).
+2. **National/Domestic Events, Conferences & Indian Host Cities — 20 Qs (22.7%)**
+   * *Cite:* Q4, Q24, Q25, Q31, Q34, Q37, Q40, Q43, Q50, Q52, Q56, Q61, Q74, Q75, Q76, Q79, Q80, Q81, Q83, Q88.
+   * *Pattern:* Tests Indian host cities/states for national congresses, trade fairs, festivals, and global events hosted in India (e.g., *Maritime Week* in Mumbai Q4, *14th World Spice Congress* in Navi Mumbai Q25, *SCO Cultural Capital* Varanasi Q24, *10th National Science Film Festival* in Tripura Q88).
+   * *(Note: Combined Venue/Host questions across Archetypes 1 & 2 = **66 Qs / 75.0%**.)*
 
-3. **Beneficiary Scope, Eligibility, Components & Statement Audits (~15% | ~51 Qs)**
-   - Testing who is covered, what is excluded, or multi-statement accuracy: Q4 (PMMY borrowers), Q8/Q55 (Transgender persons under SMILE & Garima Greh), Q20 (Producer Organization members), Q26 (Soil Health Card), Q58 (Green Hydrogen SDGs), Q59 (PM VIKAS 5 schemes), Q77 (7 agri schemes allocation), Q83 (PM-KISAN), Q91 (Coir weavers as Artisans), Q98 (PMGSY), Q104 (Svamitva Record of Rights), Q116 (Banks NOT issuing MSSC), Q124 (DBT schemes), Q131 (PMFBY land tenancy), Q151 (PM CARES), Q154 (GeM), Q158 (Green Credit *NOT true*), Q176 (PMKSY *NOT a component*), Q177–Q178 (RuPay/BHIM-UPI), Q189 (NRLM SHGs), Q194 (Donate-a-Pension), Q203 (PM MITRA), Q204 (PMAY), Q227 (Poshan Abhiyan), Q236 (PRASAD not education), Q237 (MGNREGA 100 days).
+3. **Personalities, Chief Guests, Chairs & Attendees — 7 Qs (8.0%)**
+   * *Cite:* Q13, Q21, Q22, Q28, Q51, Q69, Q84.
+   * *Pattern:* Tests summit chairs (Xi Jinping at 14th BRICS Q21), Chief Guests (Om Birla at WCOA Q22; Cyril Ramaphosa at Republic Day Q51, Q69), jury heads (Pablo Cesar at 51st IFFI Q28), Union Minister representation (Piyush Goyal at G20 Trade Ministerial Q84), and negative Sherpa identification (Q13).
 
-4. **Nodal Ministry, Implementing Agency & Institutional Ownership (~12% | ~41 Qs)**
-   - Testing *who* runs or co-develops the scheme: Q1 (NITI Aayog), Q3 (MoPNG), Q44 (NeGD for DigiLocker), Q49 (IEPFA for Niveshak Didi), Q56 (UNDP for Zoowin), Q57 (Dept. of Agri & Farmers' Welfare), Q71 (MoRD for Lakhpati Didi), Q112 (MoIB & MoHUA), Q114 (MoHI for FAME), Q128 (Jal Shakti for GOBARDHAN), Q129 (DFS for APY), Q168/Q226 (REC for Saubhagya), Q171/Q184/Q244/Q329 (MSME), Q219 (MoRD for PM-FME), Q228 (SIDBI), Q229 (SFAC for eNAM), Q234 (NSIC for SC/ST Hub), Q277/Q306 (LIC), Q299 (MoHUA), Q314 (Allahabad Bank for PAiSA).
+4. **Diplomatic Visits, Presidency & Bilateral Dialogues — 6 Qs (6.8%)**
+   * *Cite:* Q7, Q19, Q59, Q65, Q73, Q86.
+   * *Pattern:* Tracks India's leadership elections (AIBD Executive Board Chair Q7; UNCCD Presidency Q73), 2+2 Dialogue partners (US & Australia Q19), and high-level bilateral visits (Q59, Q65, Q86).
 
-5. **Geographic Location, State-First Milestones & Infrastructure Mapping (~12% | ~41 Qs)**
-   - *State-first / Project-site questions:* Q9 (HP FaceAuth PDS), Q34 (Mizoram exception in NER PMMSY), Q37 (4 states 100% Digital Crop Survey), Q39 (Soreng, Sikkim organic fisheries), Q60/Q64 (Highway/Railway states), Q174 (Arunachal Pradesh Donyi Polo), Q183 (Kalol Nano Urea), Q187 (Rajasthan urban employment), Q192 (MP & UP Ken-Betwa), Q193 (Dholera), Q196 (Karnataka MMLP), Q198 (Gwalior Drone School), Q209 (Koppal Toy Cluster), Q210 (6 Lighthouse cities), Q246 (Puri 24x7 water), Q265 (HP Luhri Hydro), Q279 (Rajasthan biofuel), Q294 (Odisha ABADHA), Q317/Q319 (Sikkim), Q336/Q339/Q340 (Karnataka), Q341 (Telangana).
+5. **Conceptual, Format-Based & Global Initiatives — 6 Qs (6.8%)**
+   * *Cite:* Q11, Q14, Q15, Q16, Q26, Q33.
+   * *Pattern:* Tests *what* a forum does (Raisina Dialogue Q11), India-led alliances (Global Biofuels Alliance after ISA & CDRI Q15), static equivalence (Davos = WEF Q14), ministerial composition (MEA + Defence in 2+2 Q33), and bilateral commissions/COP26 (Q16, Q26).
 
-6. **Acronym Expansion & Letter-Specific Decoding (~5% | ~17 Qs)**
-   - Q2 (SHATAYU – **H**olistic), Q15 (BHAVYA – **V**ikas), Q27 (PM-ABHIM – **H**ealth), Q31 (PM-JUGA – **U**nnat), Q67 (Bio**E3** – Economy, Environment, Employment), Q94 (PRAYAS – **R**egular), Q147 (SHRESHTA – **T**argeted), Q156 (ACABC – **C**linic), Q202 (MMF – **M**ade), Q225 (ASHA – **A**ccredited), Q231 (RAFTAAR – **R**ejuvenation), Q242 (TOPS – **P**odium), Q302 (SHREYAS), Q315 (KUSUM – **S**uraksha), Q338 (EQuIP – **I**ndustrial).
+6. **Summit & Event Themes — 3 Qs (3.4%)**
+   * *Cite:* Q5, Q30, Q32.
+   * *Pattern:* Direct theme recall for flagship annual events: *55th WEF 2025* (Q5), *15th G20 2020* (Q30), and *Delhi Book Fair 2020* (Q32).
 
 ---
 
 ## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
 
-| Dimension | PO Mains (IBPS PO, SBI PO) | Clerk Mains (IBPS Clerk, SBI Clerk) | RRB (Scale 1 PO & Clerk/OA) |
-| :--- | :--- | :--- | :--- |
-| **Question Format** | Heavy use of **multi-statement, exception ("NOT true / NOT a component"), and multi-layered questions** (Q26, Q58, Q59, Q77, Q83, Q154, Q158, Q176, Q177–Q178, Q203, Q204, Q257). | Predominantly **single-line factual recall** targeting exact numbers, limits, digits, and dates (Q19, Q22, Q33, Q35–Q39, Q43, Q46, Q53, Q54, Q65–Q69, Q107, Q110, Q142–Q150). | Mix of **direct one-liners** and **rural/agri-focused statement questions** (Q98, Q99, Q131, Q189, Q237). |
-| **Core Subject Skew** | **Policy architecture & macro-finance:** SDG alignments (Q58, Q161), VGF/State-share splits (Q78, Q122), TReDS/Gati-Shakti pillars (Q80, Q81), SHAKTI power policy (Q153), and cabinet infra approvals (Q1, Q3, Q60, Q64). | **Retail banking, IDs & granular outlays:** Insurance premiums/ages (Q19, Q36, Q54, Q118), ABHA/UDID digits (Q22, Q38, Q65), MSSC issuing banks (Q116), and exact crore outlays (Q35, Q43, Q53, Q69, Q148). | **Agriculture, MSME, SHGs & Financial Inclusion:** DAY-NRLM (Q6, Q86, Q189), PMGSY (Q98), MGNREGA (Q96, Q100, Q237), PMFBY (Q131, Q222), PM-KUSUM/eNAM/RAFTAAR (Q229, Q231, Q315), SHG branding/loans (Q12, Q185, Q216), and MSME/Mudra (Q184, Q228, Q238). |
-| **Acronym & Static Depth** | Tests nuanced static rules (e.g., DAY-NRLM 5-member remote SHG rule in Q6; PMMY non-corporate non-farm borrowers in Q4) and newly coined acronyms (Q2, Q15). | Tests older/newer acronyms (Q147, Q242) and basic static launch years (Q45, Q248, Q252). | Frequently tests **acronym letters** (Q27, Q31, Q94, Q225, Q231) and **launch years** (Q7, Q28). |
+| Exam Tier | Representative Q#s | Difficulty & Question-Setting Signature |
+| :--- | :--- | :--- |
+| **PO Mains & Regulatory** *(IBPS PO, SBI PO, RBI Gr. B, LIC AAO, NIACL AO)* | Q1, Q2, Q15, Q22, Q24, Q25, Q27, Q28, Q57, Q69–Q79, Q87 | **Deep, Non-Obvious & Multi-Layered:** Avoids plain "G20 country" questions. Tests India-led initiatives (Biofuels Alliance Q15), niche summits (Space Summit Q1, ASEM Q27, WSC Q25, WHEF Q75), specific designations (SCO Cultural Capital Q24), Jury Heads (Q28), Chief Guests (Q22), and sub-summits (BRICS Culture Ministers Q77, SCO CHG Q71, G20 FinMin Q87). |
+| **Clerk Mains & Assistant** *(SBI Clerk, IBPS Clerk, LIC HFL/ADO, EPFO, ESIC, RBI Asst.)* | Q5–Q8, Q13–Q14, Q19–Q21, Q23, Q31–Q34, Q36–Q56, Q65–Q68, Q82–Q86 | **Flagship-Heavy, Theme & Static-Linked:** Focuses on high-visibility summits (G20, BRICS, WEF, G7, SCO), exact themes (Q5, Q32), static/format links (Davos=WEF Q14, 2+2 ministries Q33), and institutional appointments (AIBD Chair Q7). SBI Clerk Mains also uses negative elimination (*"does not head G20 Sherpa"* Q13). |
+| **RRB Mains** *(RRB PO / Scale 1 & RRB Clerk)* | Q3–Q4, Q9–Q12, Q16, Q26, Q29–Q30, Q58–Q61 | **Crisp One-Liner Venues & Regional/Climate Focus:** Prefers direct city/country recall for major and emerging summits (Dubai Q3, Mumbai Q4, Colombo Q9, Brussels Q10, Riyadh Q60), flagship geopolitical/climate forums (Raisina Dialogue Q11, COP26 Q16, G20 Q12/Q29/Q30), and India's neighborhood/regional meetings (Joint Rivers Commission Q26, Mekong-Ganga Q59). |
 
 ---
 
 ## 4. Recurring Examiner Traps & Elimination Rules
 
-1. **The "Single-Letter Acronym" Trap:**
-   Examiners rarely ask for the full expansion of a 6-word scheme; they isolate **one ambiguous letter** (e.g., *H* in SHATAYU [Q2], *V* in BHAVYA [Q15], *U* in PM-JUGA [Q31], *R* in PRAYAS [Q94], *T* in SHRESHTA [Q147], *C* in ACABC [Q156], *2nd M* in MMF [Q202]). *Rule:* When revising any new scheme acronym, specifically memorize the middle/ambiguous letters rather than just the first and last words.
+1. **The Sub-Summit vs. Main Summit Trap:**
+   * *Evidence:* BRICS 2019 was held in Brasília, Brazil (Q66), **but** the *BRICS Informal Summit 2019* was in Osaka, Japan (Q58, on the sidelines of G20), and the *BRICS Culture Ministers' Meeting* was in Curitiba, Brazil (Q77). Similarly, *19th SCO 2019* was in Bishkek (Q82), whereas *SCO Heads of Government* met in Tashkent (Q71).
+   * *Rule:* Always verify whether the stem asks for the **Leaders' Summit**, **Informal Summit**, or **Ministerial/CHG Meeting**.
 
-2. **The "Exception / Negative-Filter" Trap:**
-   Questions deliberately invert expectations by asking for **what is excluded**: *all NE states EXCEPT Arunachal Pradesh and \_\_\_\_* (Q34: Mizoram), *which banks do NOT issue MSSC* (Q116: private/IDBI banks), *which is NOT a component of PMKSY* (Q176), *which is NOT related to education* (Q236: PRASAD), *which is NOT true about Green Credit* (Q158). *Rule:* Flag "Except / Not / Incorrect" in the stem immediately and test each option for sectoral mismatch (e.g., PRASAD is Tourism, not Education).
+2. **The City-Over-Country Precision Trap:**
+   * *Evidence:* Recent PO and Clerk Mains embed the theme or host context and ask for the **city**—e.g., *Rio de Janeiro* (Q2), *Bavarian Alps* (Q23), *Phnom Penh* (Q27), *Vladivostok* (Q42), *Curitiba* (Q77).
+   * *Rule:* Never stop at memorizing the host country for G7, G20, BRICS, SCO, or ASEM; memorize the exact city/region.
 
-3. **Revised vs. Original Figures Trap:**
-   Examiners target **updated limits and extended deadlines** over original launch figures: PM SVANidhi revised outlay Rs. 7,332 cr & March 2030 (Q23) vs. Dec 2024 (Q167); PMJJBY revised premium Rs. 436 (Q54, Q191) vs. old Rs. 330; SCSS enhanced deposit limit Rs. 30 lakh (Q159) vs. old Rs. 15 lakh; PMEGP manufacturing cap Rs. 50 lakh (Q145); NPS private-sector employer share 14% (Q66); PM-SGMBY extension to March 2027 (Q11); JJM extension to 2028 (Q45). *Rule:* Always discard pre-amendment numbers when a scheme has been modified in the current or preceding fiscal year.
+3. **The Forward-Looking / Rotating Host Trap:**
+   * *Evidence:* Examiners routinely ask for hosts **1 to 3 years in the future**: 2019 exams asked about 2020 G20 (Q49, Q60, Q72), 2020 G7 (Q78), and 2022 G20 (Q63); 2021 asked 2023 G20 (Q29); 2023 asked COP29 (Q20); 2024 asked 2025 G20 (Q12).
+   * *Rule:* For rotating summits (G20, BRICS, COP, G7, SCO), always prepare the **Previous + Current + Next** host trio.
 
-4. **Ministry vs. Implementing Agency Confusion:**
-   A scheme's parent ministry often differs from its **channelizing/implementing body**: e.g., *Saubhagya* → REC (Q168, Q226); *eNAM* → SFAC (Q229); *National SC/ST Hub* → NSIC (Q234); *DigiLocker* → NeGD (Q44); *Niveshak Didi* → IEPFA (Q49); *Zoowin* → UNDP co-developed (Q56); *ACABC* → NABARD channelizing agency (Q156); *GOBARDHAN* → Ministry of Jal Shakti (Q128), not New & Renewable Energy. *Rule:* Separate "Nodal Ministry" from "Implementing/Nodal Agency" in your notes.
+4. **The "Inaugural / First-Ever" Magnet:**
+   * *Evidence:* First editions have an unusually high strike rate: *Inaugural International Space Summit 2026* (Q1), *1st Nuclear Energy Summit 2024* (Q10), and *1st India International Cooperatives Trade Fair* (Q50, Q79).
+   * *Rule:* Flag any summit carrying the tag "1st", "Inaugural", or "First-ever" as Tier-1 exam material.
 
-5. **Outlay vs. State Share vs. Sub-Scheme Outlay:**
-   In PO Mains, examiners split total outlay from **state share** (PMAY-G Rs. 3,06,137 cr total vs. Rs. 1 lakh cr state share in Q78) or **sub-component outlay** (M-CADWM Rs. 1,600 cr under PMKSY in Q53; WDC-PMKSY 2.0 Rs. 8,314 cr in Q35). *Rule:* Check whether the stem asks for the *umbrella* budget or a *sub-scheme/state-share* slice.
+5. **Geographic Clustering & Elimination:**
+   * **New Delhi** is the default hub for Indian trade fairs, cooperative conventions, and international technical bodies hosted by India (Q8, Q26, Q45, Q50, Q56, Q61, Q76, Q79, Q81, Q83).
+   * **New York** is the recurring venue for UN Climate Summits and PM side-events at UNHQ (Q36, Q41, Q44, Q46).
+   * **Odd-One-Out / Ministry Format:** In 2+2 Dialogue questions (Q33), eliminate Finance/Home—only **External Affairs + Defence** participate. In Sherpa/Appointment questions (Q13), separate constitutional/audit heads (e.g., CAG Girish Chandra Murmu) from diplomatic/administrative Sherpas.
 
 ---
 
 ## 5. High-Yield Revision Checklist
 
-- [ ] **Flagship Static Rules (Asked Repeatedly Across 2019–2026):**
-  - *PMMY (Mudra):* Non-corporate, non-farm micro/small enterprises (Q4); Kishore max Rs. 5 lakh (Q262), Tarun Rs. 5–10 lakh (Q238).
-  - *PMJJBY & PMSBY:* PMJJBY age 18–50 yrs (Q19), premium Rs. 436/yr (Q54, Q191); PMSBY partial disability Rs. 1 lakh (Q118).
-  - *PMJDY & APY:* PMJDY OD limit Rs. 10,000 (Q221, Q243); APY 5 pension slabs Rs. 1,000–5,000 (Q248), under DFS/MoF (Q129).
-  - *DAY-NRLM / NULM / SHGs:* 5-member minimum in remote/tribal areas (Q6); NULM SHG max loan Rs. 20 lakh (Q216); *SARAS/e-SARAS* (Q12) & *AVSAR* (Q185) for SHG marketing.
-  - *Small Savings & Pensions:* SCSS limit Rs. 30 lakh (Q159), 5-yr maturity (Q208); SSY 8.2% (Q70); MSSC 40% partial withdrawal (Q110); PM-SYM Rs. 200/month under 40 yrs, income < Rs. 15,000 (Q142, Q215); PMLVMDY age 18–40, GST turnover < Rs. 1.5 cr (Q276, Q313, Q331).
-  - *Agri & Rural Core:* AIF launched 2020, Rs. 1 lakh cr corpus, FY 2020–2029 (Q7, Q115, Q247, Q258, Q259); PMFBY 2% Kharif (Q222) & land tenancy eligibility (Q131); DDU-GKY age 15–35 yrs (Q152, Q214, Q220); RSETI age 18–45 yrs (Q223); MGNREGA 100 days (Q237).
+Prioritize your revision in this exact order to cover >90% of testable patterns:
 
-- [ ] **2024–2026 Cabinet Outlays, Extensions & Deadlines:**
-  - *PM SVANidhi:* Rs. 7,332 cr outlay, extended to 31 March 2030 (Q23).
-  - *PM-SGMBY:* Extended till March 2027 (Q11); *Jal Jeevan Mission:* Extended till 2028, Rs. 67,000 cr (Q45).
-  - *Vibrant Villages Programme (VVP-II):* 17 States/UTs (Q24), Rs. 6,839 cr outlay (Q46).
-  - *PMAY-G (2024–29):* Rs. 3,06,137 cr total, Rs. 1 lakh cr state share (Q78).
-  - *National Mission on Natural Farming (NMNF):* Rs. 2,481 cr (Q43); *M-CADWM (PMKSY):* Rs. 1,600 cr (Q53); *WDC-PMKSY 2.0:* Rs. 8,314 cr (Q35).
-  - *Bima Sakhi Yojana:* Women aged 18–70 yrs (Q36); *RBSK 2.0:* 0–18 yrs (Q5).
-
-- [ ] **High-Frequency Portals, Apps & ID Digit Counts:**
-  - *Digit Counts:* ABHA = 14 digits (Q38, Q65); UDID = 18 digits (Q22).
-  - *Portals/Apps:* *BHAVISHYA* (Pension tracking, Q25), *E-Upahaar* (President's gifts auction, Q29), *BHASKAR* (DPIIT startup registry, Q42), *Zoowin* (MoHFW + UNDP, Q56), *e-Jagriti* (Consumer Affairs, Q82), *CDP-SURAKSHA* (Horticulture subsidy, Q89), *Sanchar Saathi* (Lost phones, Q125), *Digi Yatra* (Airports, Q135), *Jan Samarth* (Govt loans/subsidies, Q188), *Mobile Seva* (Govt SMS, Q10).
-
-- [ ] **2030 & Long-Term Targets:**
-  - National Logistics Policy (Top 25 LPI, Q150, Q175), Indian Railways Net-Zero (Q120), National Green Hydrogen Mission 5 MMT (Q137) & NMH (Q72), India Carbon Emission cut 30–35% (Q290).
+- [ ] **1. Rotating Multilateral Trios (Past, Current & Next Host + City):**
+  - **G20:** Host country, exact city, theme (Q30), and Sherpa/Ministerial venues (Q12, Q13, Q35, Q87).
+  - **BRICS:** Host city, theme (Q2), Chair (Q21), and any Informal/Ministerial side-meetings (Q58, Q77).
+  - **UNFCCC COP:** COP28 (UAE Q17), COP29 (Azerbaijan Q20), and upcoming COP hosts.
+  - **G7, SCO & WEF:** Exact host city/region (Q23, Q70, Q82) + WEF Annual Meeting theme (Q5) + SCO Cultural Capital (Q24).
+- [ ] **2. "First-Ever / Inaugural" Global & National Summits:**
+  - Any 1st-edition summit in the last 12 months (patterned after Q1, Q10, Q50/Q79).
+- [ ] **3. India's Global Leadership, Elections & Alliances:**
+  - India-led initiatives (following ISA, CDRI, Global Biofuels Alliance Q15).
+  - India's election as Chair/President of international bodies (following AIBD Q7, UNCCD Q73).
+  - 2+2 Ministerial Dialogue partners (Q19) & bilateral commissions (Q26).
+- [ ] **4. Domestic Conferences, Festivals & Indian Host Cities (Non-Delhi):**
+  - Pay special attention to non-Delhi venues (Mumbai/Navi Mumbai Q4/Q25, Varanasi Q24/Q52, Bengaluru Q31, Kolkata Q37, Shillong Q43, Pune Q74, Goa Q80, Tripura Q88).
+- [ ] **5. PO-Mains Differentiators (People & Niche Events):**
+  - Chief Guests of Republic Day / major congresses (Q22, Q51, Q69), Film Festival Jury Heads (Q28), and niche professional/geopolitical forums (Raisina Dialogue Q11, IEC Q8, ICC Q9, ASEM Q27).
 
 ---
-- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-05 | **Engine:** `gemini-4-hydrogen:medium`
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
 
 
 ---
-## FILE: `distilled/Optimizing Two-Step LLM Routing.md`
+## FILE: `distilled/kb/document-bf3fcd-ch08-reports-indices-rankings-pattern.md`
+<!-- Q-MAP: Q1: Chapter Weightage & Year-by-Year Shift (2019–2026) | #2: Key Temporal Shifts (2019–2026) | Q1: From "Who is 1st?" to "Who is NOT in the Top 5 /… | Q2: Rise of Sub-Category Granularity: Cleanliness and… | Q3: Shift Toward Regulatory & Economic Depth… | Q2: Question-Setting Archetypes & Exact Share (cite… | Q1: Global Rankings — India's Rank & Country/City… | Q2: Domestic Rankings (States, Cities, Institutions &… | Q3: Publishing Organizations & Report–Agency Mapping —… | Q4: Corporate, Brand Valuation & Personality Lists — 21… | Q5: Quantitative Findings, Projections &… | Q6: Index Methodology, Pillars, Grades &… | Q3: Exam-Tier Differences (PO Mains vs. Clerk Mains vs… | Q4: Recurring Examiner Traps & Elimination Rules | Q1: The "NOT in Top 5" Trap (Most Frequent 2022–2026… | Q2: Population-Bracket & Category Confusion in Domestic… | Q3: Look-Alike Publishing Agencies: | Q4: Pillar / Parameter / Score-Band / Base-Year Traps: | Q5: Global vs. Indian Sub-Continent / BRICS Framing: | Q5: High-Yield Revision Checklist -->
 
-# Optimizing Two-Step LLM Routing (Distilled)
+# Pattern Analysis: 8. Reports, Indices & Rankings (document)
 
-> **Source:** `chats/Optimizing Two-Step LLM Routing.md` | **Updated:** 2026-11-27 | **Engine:** `gemini-4-hydrogen`
+## 1. Chapter Weightage & Year-by-Year Shift (2019–2026)
 
----
+Reports, Indices & Rankings is a consistently high-yield General Awareness chapter comprising **166 questions** across 2019–2026.
 
-## TL;DR
-Build a $0, unlimited-file RAG pipeline in Google AI Studio Playground by pairing a public GitHub repo (`inikashx-hub/ai-kb`) with **URL Context** in a **Tiered Hybrid** architecture (1-turn static Subject Packs or 2-turn `llms.txt` → content-hashed Cold bundles `<=35 KB`). Automate ingestion from Google Drive via a 3-phase Google Apps Script (GAS) pipeline that converts chats to Markdown, batches private GitHub Actions PDF builds, and debounces `[kb]`/`[core]` syncs every 4 hours.
+| Year | Question Count | Share of Chapter | Q# Range | Dominant Thematic Focus |
+| :--- | :---: | :---: | :--- | :--- |
+| **2019** | 38 | 22.9% | Q129–Q166 | Direct global toppers, publishing agencies, NITI Aayog Health/Innovation, NIRF/QS |
+| **2020** | 13 | 7.8% | Q116–Q128 | Cleanliness (Swachh Survekshan), Fortune/BrandZ/Hurun lists, EASE themes |
+| **2021** | 22 | 13.3% | Q94–Q115 | Global Hunger/Cybersecurity/CPI, Education (PGI, AISHE), PLFS & SDG score bands |
+| **2022** | 24 | 14.5% | Q70–Q93 | NFHS-5 metrics, UN/WEF/ILO reports, "NOT in Top 5" state/institute eliminations |
+| **2023** | 24 | 14.5% | Q46–Q69 | Swachh Survekshan sub-categories, Hurun/Forbes lists, LEADS/Export/MPI |
+| **2024** | 15 | 9.0% | Q31–Q45 | Startup Ranking categories, Brand Finance/TIME100, Silver/Loan/SDG state ranks |
+| **2025** | 24 | 14.5% | Q7–Q30 | Index pillars/parameters (LEADS, LPI), AI/B-Ready/S&P rating, Swachh Vayu/Survekshan |
+| **2026** | 6 | 3.6% | Q1–Q6 | Swachh Vayu 2026, IMF WEO, World Bank GEP, SDG Top-5 elimination, Maritime |
 
----
-
-## Key Concepts, Rules & Formulas
-
-* **AI Studio URL Context Ceilings:**
-  * **20 URLs max/request**; **34 MB/URL** hard cap, but Playground truncates files above **~35–45 KB**. Never auto-crawls URLs found inside another URL in the same turn.
-  * GitHub Raw CDN caches `/main/` URLs for **~5 minutes**; content-hashing Cold files (`cold-<group>.<8-char-md5>.md`) forces fresh fetches once `llms.txt` updates.
-* **Bundle & Indexing Thresholds (`build-kb.py`):**
-  * `MAX_COLD_BYTES = 35_000` (split target `MAX_PART_BYTES - 1500`), `MAX_RECENT_FILE_BYTES = 25_000`, `MAX_RECENT_TOTAL_BYTES = 40_000`, `RECENT_DAYS = 14`. Allowed: `.md`, `.txt`, `.json`, `.yaml`, `.yml`, `.csv`, `.py`, `.ts`, `.js`.
-  * **1-Turn Packs (`packs-list.txt`):** Hash-free `_ai_bundles/packs/<name>-p<idx>.md` (`<250 KB`, `~3–7` URLs, always `<20`). **2-Turn Routing:** Turn 1 pins `hot-core.md`, `hot-recent.md`, `llms.txt` → model outputs **1–8** Cold URLs in one fenced `text` block → paste in Turn 2.
-  * **Chapter-Aware Splitting:** Extracts `(num, title)` TOC from first `25,000` chars; `match_known_chapter()` updates active chapter only after `answer:` appears and only when `len(hits) == 1` (excluding `answer:`, `?`, ` exam `), carrying `## [Chapter Context: <title>]` onto continuation chunks.
-* **Scaling, Quotas & GAS 3-Phase Debouncing:**
-  * **Quotas:** Public `ai-kb` Actions = unlimited; private `AI-Studio-pdf-worker` = **2,000 min/mo** (jobs round up to full minutes; batching + `actions/cache` cuts 50 chats/day from `3,000` to `~180–360 min/mo`). GAS = **90 min/day**, **6 min/run**, **20,000 UrlFetch/day**, **500 KB** `ScriptProperties` (~230 B/chat ≈ 2,000 chats).
-  * **Phase 1 (MD, 120s guard):** Incremental scan (`modifiedDate > sinceIso` with **5-min overlap**); parses `chunkedPrompt.chunks` or `contents`, merges consecutive same-role/type items, wraps thoughts in `<details>`, formats timestamps `YYYY-MM-DD HH:MM UTC`.
-  * **Phase 2 (PDF, 190s guard):** **25 min** idle debounce, **4h** batch dispatch (max 6 runs/day), `MAX_SINGLE_PDF_BYTES = 15 MB`.
-  * **Phase 3 (KB Sync, 240s guard):** **15 min** idle debounce, **4h** batch commit (`KB_MAX_BATCH_FILES = 25`). `[kb]` → `chats/<path>/<name>.md`, `[core]` → `core/<name>.md`; any `KB`/`[KB]` folder syncs all nested items.
+### Key Temporal Shifts (2019–2026)
+1. **From "Who is 1st?" to "Who is NOT in the Top 5 / Which is NOT a Pillar?":** In 2019–2020, examiners mostly asked straightforward 1st-rank or publishing-agency questions (e.g., Q129, Q136, Q145, Q153). From 2022 onward, negative-filter and structural questions surged (Q5, Q15, Q19, Q27, Q31, Q41, Q57, Q58, Q65, Q68, Q82, Q83).
+2. **Rise of Sub-Category Granularity:** Cleanliness and startup rankings evolved from simple state/city toppers (Q117 Indore, Q153 Andhra Pradesh) to population-bracket and category-specific questions—such as >10 lakh vs. 3–10 lakh cities (Q1, Q16, Q21, Q64), >100 ULBs (Q65), and Category B States in Startup Rankings (Q32, Q63).
+3. **Shift Toward Regulatory & Economic Depth (2024–2026):** Recent papers increasingly test sovereign credit ratings (Q7 S&P BBB), IMF/World Bank flagship projections and new indices (Q2 WEO, Q4 GEP, Q9 IMF Digital Payments, Q23 World Bank B-Ready), and sector-specific rankings like maritime seafarers (Q6), battery energy storage readiness (Q26), and AI roadmaps (Q24).
 
 ---
 
-## Final Working Code / Config / Decisions ONLY
+## 2. Question-Setting Archetypes & Exact Share (cite exact Q#s)
 
-**Playground & Turn-1 Pin:** Set **URL context = ON**, **Grounding with Google Search = OFF**. Paste in User Turn 1:
-```text
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-core.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/hot-recent.md
-https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/llms.txt
-```
+All **166 questions** divide into six mutually exclusive archetypes:
 
-**Custom Packs (`packs.json`, strict JSON `fnmatch` wildcards) + Workflow (`.github/workflows/build-kb.yml`):**
-```json
-{
-  "economy-and-schemes": ["ch01-*", "ch03-*", "ch04-*"],
-  "math-and-core": ["core", "study-chats"]
-}
-```
-```yaml
-on:
-  push:
-    branches: ["main"]
-    paths: ["chats/**", "core/**", "build-kb.py", "packs.json"]
-  workflow_dispatch:
-permissions: { contents: write }
-jobs:
-  build-bundles:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - run: python3 build-kb.py
-      - run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add _ai_bundles/
-          git diff --staged --quiet || (git commit -m "chore: rebuild AI knowledge bundles [skip ci]" && git push)
-```
+1. **Global Rankings — India's Rank & Country/City Toppers — 52 Qs (31.3%)**
+   * *India's Global Rank:* Q6 (2nd in seafarers), Q10 (9th in GFRA 2025), Q22 (130th HDI), Q25 (38th GII 2025), Q29 (AI rank), Q48 (4th Crude Oil Refining), Q69 (1st Crypto Adoption), Q72 (43rd IIP Index), Q91 (2nd Steel), Q95 (3rd Energy Consumer), Q97 (10th Cybersecurity), Q103 (2nd in BRICS Competitiveness), Q108 (94th Hunger), Q119 (105th Economic Freedom), Q138 (2nd Heritage ASPAC), Q142 (141st Peace), Q152 (78th Corruption).
+   * *Global Country/City/Region Toppers & Eliminations:* Q5 (Austria not in SDG Top 5), Q12 (USA NRI), Q14 (Smart City Top 5), Q18 (Mumbai Power City), Q20/Q129/Q142 (Iceland Peace), Q30 (startup-friendly), Q31 (Competitiveness Top 5), Q33 (Nature Conservation), Q40 (QS), Q47 (Gender Gap), Q50/Q62/Q75/Q99 (Liveability—New Delhi, Osaka, Japan), Q54 (Japan Henley), Q55 (Japan auto market), Q57 (Sri Lanka not top 5 remittances), Q70 (Finland Happiness), Q80 (Sri Lanka HDI sub-continent), Q89 (China Hurun), Q92 (MENA Inequality), Q96 (India OECD migrants), Q101 (Delhi), Q104 (New Zealand & Denmark CPI), Q106 (Denmark Digital Quality), Q113 (Pakistan behind India), Q115 (South Korea fertility), Q134 (Hong Kong), Q145 (Norway HDI), Q146 (Sweden Internet), Q147 (India Nutrition), Q151 (Statue of Unity & Soho House), Q156 (India Migrant Stock), Q166 (India 9.8 GB/month).
 
-**PDF Worker Cache (`.github/workflows/build-pdfs.yml`):** Cache `/tmp/apt-cache`, `~/.cache/pip`, and `/tmp/mj/node_modules` (`mathjax-full@3`) via `actions/cache@v4`, installing WeasyPrint/Pango/Emoji fonts with `apt-get -o Dir::Cache::Archives=/tmp/apt-cache`.
+2. **Domestic Rankings (States, Cities, Institutions & Banks) — 37 Qs (22.3%)**
+   * *Swachh Survekshan / Vayu:* Q1 (Lucknow), Q8 (Swachh Vayu), Q16 (Navi Mumbai, Indore, Surat), Q21 (3–10 lakh category), Q56/Q124 (Surat), Q64 (MP), Q65 (MP not in Top 5 >100 ULBs), Q67 (Andaman & Nicobar), Q117 (Indore), Q154 (Jaipur railway station).
+   * *NITI Aayog & Central Ministry Indices:* Q13 (SDG 7 states), Q26 (Maharashtra battery storage), Q32 (Himachal Startup Cat B), Q38 (Uttarakhand & Kerala SDG), Q41 (Startup Ranking categories), Q46 (Tamil Nadu Export), Q51/Q88 (MPI—Bihar etc.), Q59 (Kerala LEADS), Q77 (Odisha, UP, AP—NFSA), Q82 (Karnataka not Top 5 Health), Q105 (Maharashtra Justice), Q109 (5 states PGI), Q133/Q140 (Kerala Health), Q153 (Andhra Pradesh EoDB), Q157 (Karnataka Innovation).
+   * *Educational & Banking Rankings:* Q27 (NIRF Top 10), Q34 (NLSU Bengaluru), Q83 (IIT Kharagpur not Top 5 ARIIA), Q84 (Union Bank 3rd EASE 4.0), Q130 (3 Indian univs QS), Q135/Q143 (IIT-Madras), Q141 (IIT Bombay), Q162 (HDFC Bank Forbes).
 
-**GAS Config, Secrets & Entrypoints:** Store `GITHUB_TOKEN`, `AI_KB_TOKEN` (`Contents: Read & write` on `ai-kb`), and `CALLBACK_SECRET` in `ScriptProperties`. Manual triggers: `flushPendingPdfsNow()`, `flushKbSyncNow()`, `requeueAllPastChats()`.
-```javascript
-const CONFIG = {
-  SOURCE_FOLDER_NAMES: ['Google AI Studio', 'AI Studio'],
-  MD_FOLDER_NAME: 'AI Studio Markdown', PDF_FOLDER_NAME: 'AI Studio PDF',
-  GITHUB_OWNER: 'inikashx-hub', GITHUB_REPO: 'AI-Studio-pdf-worker', GITHUB_BRANCH: 'main',
-  KB_GITHUB_OWNER: 'inikashx-hub', KB_GITHUB_REPO: 'ai-kb', KB_GITHUB_BRANCH: 'main',
-  KB_FOLDER_NAME: 'KB', KB_TAG_REGEX: /\[kb\]/i, KB_CORE_TAG_REGEX: /\[core\]/i,
-  KB_IDLE_MINUTES: 15, KB_BATCH_HOURS: 4, KB_MAX_BATCH_FILES: 25,
-  PDF_IDLE_MINUTES: 25, PDF_BATCH_HOURS: 4, MAX_SINGLE_PDF_BYTES: 15 * 1024 * 1024
-};
-```
+3. **Publishing Organizations & Report–Agency Mapping — 29 Qs (17.5%)**
+   * *International Bodies:* Q4 (World Bank—GEP), Q9 (IMF—Digital Payments), Q10 (FAO—GFRA), Q17 (WRI—Global Forest Watch), Q23 (World Bank—B-Ready), Q28/Q136/Q144 (IMF—GFSR & WEO), Q37/Q85/Q118/Q150 (WEF—Global Risks, Future of Jobs, Travel & Tourism), Q60 (GII—WIPO vs. WHO trap), Q71 (FAO + NITI Aayog), Q73/Q161 (ILO—WESO, Warmer Planet), Q81 (UNCTAD), Q127 (WMO), Q137 (UNDP—MPI), Q155/Q159 (UNICEF), Q160 (UNESCO).
+   * *Domestic Bodies:* Q3 (NWIC), Q24 (NITI Aayog—AI Roadmap), Q45 (NHAI & ISRO—Green Cover), Q49 (HDFC Pension—NPS), Q63 (Ministry of Commerce), Q100 (NABARD—NAFIS), Q123 (PCI + PwC), Q149 (Planning Commission 2001).
+
+4. **Corporate, Brand Valuation & Personality Lists — 21 Qs (12.7%)**
+   * *Corporate & Brand Lists:* Q35 (Amul AAA+), Q36 (Hindustan Zinc 3rd silver), Q39 (RIL & Tata TIME100), Q43 (TCS $43B), Q44 (HSBC offshore loans), Q93 (Kantar Brandz—Tata Tea & Asian Paints), Q94 (TCS 3rd IT), Q107 (Byju's TIME100), Q121 (HDFC Bank BrandZ), Q122 (Reliance Fortune 500), Q163 (Flipkart LinkedIn).
+   * *Rich, Power & Leadership Lists:* Q58 (Nita Ambani not in Forbes 100), Q61 (Falguni Nayar), Q68 (Gautam Adani), Q87 (TIME100 2022), Q90 (Francoise Meyers), Q98 (Nirmala Sitharaman 41st), Q102 (Jacinda Ardern), Q120/Q158 (Shiv Nadar), Q132 (Akshay Kumar).
+
+5. **Quantitative Findings, Projections & Demographic/Economic Data — 15 Qs (9.0%)**
+   * Q2 (IMF WEO 3.0%), Q7 (S&P BBB), Q11 (NAFIS Rs 12,698), Q42 (UNFPA 64–65% working age), Q66/Q74 (675M urban pop by 2035), Q78/Q86 (NFHS-5 TFR 2.2 to 2.0), Q110 (AISHE GER 27.1%), Q114 (ILO 22.6% wage fall), Q116 (forest cover 24.39%), Q128 (188M global unemployment), Q131 (245M skilled surplus by 2030), Q139 (NHP health GDP%), Q165 (USD 216.48B–490B unaccounted wealth).
+
+6. **Index Methodology, Pillars, Grades & Conceptual/Static — 12 Qs (7.2%)**
+   * Q15 (4 pillars of LEADS), Q19 (6 parameters of LPI), Q52 (NFHS indicator), Q53 (Match the following—India Innovation Index), Q76 (PGI-D highest grade "Daksh"), Q79 (NFHS base year 2015–16), Q111 (PLFS duration July–June), Q112 (SDG Performer score 50–64), Q125 (EASE 6 themes), Q126 (EASE 3.0), Q148 (HDI health = life expectancy), Q164 (Gender Gap not dependent on Environmental Degradation).
+
+*Cross-Cutting Trend:* **Negative-Filter / Elimination Framing** ("NOT in Top 5 / NOT a pillar / NOT listed") appears in **17+ questions** (Q5, Q8, Q15, Q19, Q27, Q30, Q31, Q41, Q47, Q57, Q58, Q59, Q65, Q68, Q82, Q83, Q164), making it the primary difficulty lever in recent Mains exams.
 
 ---
 
-## Gotchas & Pitfalls
-* **URL Context Constraints:** URLs placed only in System Instructions are never fetched—always include them in a **User** message. Use `raw.githubusercontent.com` (never `/blob/`), and never push private data to public `ai-kb`.
-* **Action Loops & Repo Bloat:** Enable *Read and write permissions* in Repo Settings → Actions; keep `paths:` + `[skip ci]`, batch commits (4h), and never commit `.pdf` files.
-* **Index & JSON Limits:** If `llms.txt` nears `~30–35 KB`, drop `Preview:` lines or use a 2-level index; `packs.json` disallows comments and trailing commas.
-* **GAS & Drive Quirks:** Drive treats `/` in a folder name literally (`.split('/')` required). `formatTurnsMd_` drops `image_b64`/`image_drive` items; PDFs/Google Docs inside `[KB]` folders do not sync. Never use `Deploy → New deployment` (breaks `GAS_WEBHOOK_URL`)—always edit the existing deployment.
+## 3. Exam-Tier Differences (PO Mains vs. Clerk Mains vs. RRB)
+
+* **PO Mains (IBPS PO, SBI PO, SIB PO):**
+  * **Focus:** Global macroeconomic/financial reports, sovereign & banking metrics, and conceptual parameters.
+  * **Examples:** World Bank GEP (Q4), IMF Digital Payments (Q9), S&P BBB upgrade (Q7), UNCTAD climate investment (Q81), Union Bank's 3rd rank in EASE 4.0 (Q84), MENA as most unequal region (Q92), Sri Lanka as best HDI performer in the Indian sub-continent (Q80), Gender Gap Index exclusion parameter (Q164), and Top-5 elimination traps (Q5, Q82, Q83).
+* **Clerk Mains (SBI Clerk, IBPS Clerk, RBI Assistant):**
+  * **Focus:** Highest volume of questions; deeply tests **domestic ranking sub-categories**, **index pillars/grades**, **exact numerical figures**, and **brand/rich lists**.
+  * **Examples:** SBI Clerk Mains tests structural depth—LEADS 4 pillars (Q15), LPI 6 parameters (Q19), Startup categories (Q41), Swachh Survekshan >100 ULBs & population brackets (Q16, Q21, Q64, Q65, Q124), SDG Performer score range 50–64 (Q112), EASE 6 themes (Q125), NAFIS Rs 12,698 (Q11), and TCS $43B (Q43). IBPS Clerk Mains also tests grades/base years like PGI-D "Daksh" (Q76) and NFHS base year 2015–16 (Q79).
+* **RRB Exams (RRB PO / Scale 1 & RRB Clerk / OA):**
+  * **Focus:** Direct, single-fact recall of flagship domestic and global reports without multi-layered traps.
+  * **Examples:** FAO's GFRA 2025 (Q10), WEF Global Risk Index (Q37), Uttarakhand & Kerala topping SDG Index (Q38), TIME100 RIL & Tata (Q39), Hindustan Zinc 3rd in silver (Q36), NAFIS by NABARD (Q100), MPI poorest states (Q51), NFHS-5 TFR 2.0 (Q86), Denmark & NZ topping CPI (Q104), and Maharashtra topping India Justice Report (Q105).
+
+---
+
+## 4. Recurring Examiner Traps & Elimination Rules
+
+1. **The "NOT in Top 5" Trap (Most Frequent 2022–2026 Trap):**
+   * *Pattern:* Instead of asking for Rank 1, examiners list 4 Top-5 performers and 1 outsider—e.g., Austria in SDG 2026 (Q5), MP in >100 ULBs Swachh Survekshan 2022 (Q65), Karnataka in Health Index (Q82), IIT Kharagpur in ARIIA CFTI (Q83), Sri Lanka in remittances (Q57), or Kerala in LEADS coastal achievers (Q59).
+   * *Elimination Rule:* Always memorize **Top 5** (not just Rank 1) for SDG, Swachh Survekshan, NIRF, Hurun/Forbes India, and Global Competitiveness/Innovation indices.
+
+2. **Population-Bracket & Category Confusion in Domestic Rankings:**
+   * *Pattern:* Mixing up Swachh Survekshan winners across >10 lakh (Q1, Q16, Q64, Q124), 3–10 lakh (Q21), >100 ULBs (Q65), and Grameen UT (Q67), or mixing Category A vs. Category B in States' Startup Rankings (Q32 Himachal Pradesh, Q63 Meghalaya).
+   * *Elimination Rule:* Tag every city/state winner with its **exact population bracket or category** (e.g., Cat B = smaller states).
+
+3. **Look-Alike Publishing Agencies:**
+   * *Pattern:* Swapping **WEF** vs. **World Bank** vs. **IMF** vs. **WIPO/UNDP**. For instance, Q60 explicitly planted a false statement claiming Global Innovation Index is released by *WHO* (actually **WIPO**). Similarly, World Bank publishes *GEP* (Q4) and *B-Ready* (Q23), while IMF publishes *WEO* (Q2, Q136, Q144) and *GFSR* (Q28).
+   * *Elimination Rule:* Anchor each flagship report to its parent body: **IMF** = WEO, GFSR; **World Bank** = GEP, LPI, B-Ready; **WEF** = Global Risks, Gender Gap, Travel & Tourism, Future of Jobs; **UNDP** = HDI, Global MPI.
+
+4. **Pillar / Parameter / Score-Band / Base-Year Traps:**
+   * *Pattern:* Testing structural components rather than ranks—e.g., LEADS 4 pillars (Q15), LPI 6 parameters (Q19), Startup Ranking categories (Q41), Gender Gap parameters excluding Environmental Degradation (Q164), NFHS base year 2015–16 (Q79), and SDG Performer band 50–64 (Q112).
+   * *Elimination Rule:* When studying any new index (especially NITI Aayog, DPIIT, or World Bank), note **number of pillars/themes**, **grade names/score bands**, and **reference/base year**.
+
+5. **Global vs. Indian Sub-Continent / BRICS Framing:**
+   * *Pattern:* Asking for India's rank within **BRICS** (Q103: 2nd in Competitiveness), **ASPAC** (Q138: 2nd in Heritage), or the **best performer in the Indian sub-continent** (Q80: Sri Lanka in HDI) rather than global Rank 1.
+   * *Elimination Rule:* Read the geographic qualifier in the question stem before locking in a global topper.
+
+---
+
+## 5. High-Yield Revision Checklist
+
+* [ ] **Flagship Global Indices (India's Rank + Rank 1 + Top 5 + Publisher):**
+  * Human Development Index (UNDP), Global Innovation Index (WIPO), Global Peace Index (IEP), Global Hunger Index, Global Gender Gap & Global Risks (WEF), Corruption Perception Index (TI), Henley Passport Index, Network Readiness Index, Global Competitiveness Index.
+* [ ] **IMF & World Bank Reports:**
+  * IMF: *World Economic Outlook* (global & India growth %), *Global Financial Stability Report*, *Digital Payments* (Q9).
+  * World Bank: *Global Economic Prospects* (Q4), *B-Ready* (Q23), *Logistics Performance Index* (6 parameters, Q19), *Remittances Top 5* (Q57).
+* [ ] **Domestic Cleanliness & Urban Indices:**
+  * *Swachh Survekshan* & *Swachh Vayu Sarvekshan*—separate winners by **>10 lakh**, **3–10 lakh**, **>100 ULBs vs. <100 ULBs**, and **Grameen**.
+* [ ] **NITI Aayog & Central Ministry Indices (Top 3–5 + Categories + Score Bands):**
+  * *SDG India Index* (Top states, Aspirant/Performer/Front-Runner/Achiever score bands), *National MPI*, *State Health Index*, *LEADS Report* (4 pillars + Coastal/Landlocked/NE Achievers), *States' Startup Ranking* (Cat A & B, Best Performers/Top Performers/Leaders), *Export Preparedness Index*, *NFSA State Ranking*.
+* [ ] **Education & Banking Rankings:**
+  * *NIRF* (Overall, Engineering, Law—NLSU Bengaluru, Top 10), *QS World University Rankings* (Top Indian institutes), *PGI / PGI-D* (highest grade "Daksh"), *AISHE* (GER), *EASE Reforms Index* (number of themes & top PSB).
+* [ ] **Demographic & Rural Surveys:**
+  * *NFHS-5* (TFR 2.0, base year 2015–16), *NABARD NAFIS* (average rural household income Rs 12,698), *PLFS* (survey duration), *UNFPA / UN-Habitat* projections (working-age %, 675M urban population by 2035).
+* [ ] **Corporate, Brand & Rich Lists:**
+  * *Hurun India Rich List* (Top 5), *Forbes 100 Most Powerful Women* (Indian names), *TIME100 Most Influential Companies/People*, *Brand Finance / Kantar BrandZ* (TCS, HDFC Bank, Amul).
+
+---
+- **Source Compendium:** `chats/document.md` | **Subject:** `general-awareness` | **Analyzed:** 2026-12-07 | **Engine:** `gemini-4-hydrogen:medium`
