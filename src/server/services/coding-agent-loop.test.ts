@@ -271,3 +271,50 @@ test('runCodingAgentLoop enforces max_rounds, stuck_loop guard, and AbortSignal'
   assert.equal(aborted.stopReason, 'aborted');
   assert.equal(aborted.rounds, 0);
 });
+
+test('runCodingAgentLoop applies one-shot termination-lag guard after passing verification', async () => {
+  let round2SawNudge = false;
+  let round3SawNudge = false;
+  const result = await runCodingAgentLoop({
+    systemInstruction: 'Test',
+    initialMessages: [{ role: 'user', content: 'Verify and finish' }],
+    explicitMaxRounds: 6,
+    provider: {
+      generate: async ({ round, messages }) => {
+        const lastContent = messages[messages.length - 1]?.content || '';
+        if (round === 1) {
+          return {
+            toolCalls: [{ id: 'v-1', name: 'code_inspect', args: { action: 'verify_patch' } }],
+          };
+        }
+        if (round === 2) {
+          round2SawNudge = /Verification passed \(code_verify_patch\)/i.test(lastContent);
+          return {
+            toolCalls: [{ id: 'r-1', name: 'code_read_file', args: { path: 'README.md' } }],
+          };
+        }
+        if (round === 3) {
+          round3SawNudge = /Verification passed \(code_verify_patch\)/i.test(lastContent);
+          return {
+            toolCalls: [{ id: 'e-1', name: 'code_edit_file', args: { path: 'src/a.ts', oldText: '1', newText: '2' } }],
+          };
+        }
+        return { text: 'Updated after check.' };
+      },
+    },
+    executeTool: async call => {
+      if (call.name === 'code_inspect') {
+        return { ok: true, output: JSON.stringify({ ok: true, passed: true }) };
+      }
+      return { ok: true, output: 'ok' };
+    },
+  });
+
+  assert.equal(round2SawNudge, true);
+  assert.equal(round3SawNudge, false);
+  assert.equal(result.messages.some(m => /Verification passed \(code_verify_patch\)/i.test(m.content || '')), false);
+  assert.equal(result.lastPassingVerification?.hasPassedVerification, true);
+  assert.equal(result.lastPassingVerification?.lastPassLabel, 'code_verify_patch');
+  assert.equal(result.lastPassingVerification?.dirtySincePass, true);
+});
+

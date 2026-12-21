@@ -94,8 +94,9 @@ export { DEFAULT_MAX_RUN_STEPS };
  * Recursively produce canonical JSON with sorted object keys so semantically
  * identical tool arguments always hash to the exact same signature string.
  */
-export declare function stableJsonArgs(value: any, { maxStringLen, maxDepth }?: {
+export declare function stableJsonArgs(value: any, { maxStringLen, maxDepth, maxItems }?: {
     maxDepth?: number | undefined;
+    maxItems?: number | undefined;
     maxStringLen?: number | undefined;
 }, depth?: number): string;
 export declare function buildToolCallSignature(toolName?: string, args?: any): string;
@@ -155,11 +156,36 @@ export declare function evaluateRepeatToolCalls({ history, calls, windowRounds, 
     nextHistory: string[][];
     promptMessage: string;
 };
-export declare function createRepeatCallDetector({ windowRounds, threshold, errorStagnationThreshold, initialHistory, }?: {
+export interface RepeatDetectorState {
+    history?: string[][];
+    cycleHistory?: string[][];
+    outcomeErrorHistory?: Array<{
+        toolName: string;
+        errorSig: string;
+    }>;
+}
+export interface LowGainTrackerState {
+    streak?: number;
+    seen?: string[];
+    seenCount?: number;
+    patienceRounds?: number;
+}
+export interface LoopGuardState {
+    repeatState?: RepeatDetectorState | null;
+    lowGainState?: LowGainTrackerState | null;
+    loopRecoveryAttempted?: boolean;
+}
+export declare function normalizeLoopGuardState(rawState?: any, { windowRounds, errorStagnationThreshold, patienceRounds, }?: {
+    windowRounds?: number;
+    errorStagnationThreshold?: number;
+    patienceRounds?: number;
+}): LoopGuardState | null;
+export declare function createRepeatCallDetector({ windowRounds, threshold, errorStagnationThreshold, initialHistory, initialState, }?: {
     windowRounds?: number;
     threshold?: number;
     errorStagnationThreshold?: number;
     initialHistory?: any[];
+    initialState?: RepeatDetectorState | null;
 }): {
     checkAndRecord(calls?: any[]): {
         repeated: boolean;
@@ -200,6 +226,8 @@ export declare function createRepeatCallDetector({ windowRounds, threshold, erro
     };
     recordOutcome(calls?: any[], responseParts?: any[]): void;
     getHistory(): string[][];
+    exportState(): RepeatDetectorState;
+    resetAfterRecovery(): void;
 };
 /**
  * Deterministic, judge-free evidence fingerprint for a single tool response
@@ -212,8 +240,9 @@ export declare function computeToolOutcomeEvidenceFingerprint(toolName?: string,
  * Tracks whether consecutive read/exploration rounds produced zero new observable evidence.
  * Resets immediately on any unseen tool output fingerprint or workspace state mutation.
  */
-export declare function createLowGainStopTracker({ patienceRounds, }?: {
+export declare function createLowGainStopTracker({ patienceRounds, initialState, }?: {
     patienceRounds?: number;
+    initialState?: LowGainTrackerState | null;
 }): {
     recordRound({ calls, responseParts, stateMutated, }?: {
         calls?: any[];
@@ -230,6 +259,7 @@ export declare function createLowGainStopTracker({ patienceRounds, }?: {
         seenCount: number;
         patienceRounds: number;
     };
+    exportState(): LowGainTrackerState;
 };
 /**
  * Non-mutating helper that attaches a concise synthesis handoff note to the trailing turn

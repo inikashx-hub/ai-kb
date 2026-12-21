@@ -7,7 +7,28 @@ import { SELF_HEALING_VERSION, buildSchemaFirstDiagnosticEnvelope, classifyToolF
 export { annotateCachedToolResult, classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces, createAgenticPlanCache, SELF_HEALING_VERSION, createSelfHealingController, classifyToolFailureDiagnostic, repairToolArgumentsFromSchema, buildSchemaFirstDiagnosticEnvelope, };
 import { wrapExecuteCallBatchWithSelfHealing, wrapExecuteCallBatchWithSpeculativeCache } from "./harness-wrappers.js";
 export { wrapExecuteCallBatchWithSelfHealing, wrapExecuteCallBatchWithSpeculativeCache, };
-export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, compactionState, appendOnlyCompactFn, recapGraph, focusState, dtocState, dtocCompactMinBytes, enableDtocTools, fetchArtifact, capabilityVars, onDtocRestored, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, beforeCompact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, resolveWorkspaceStateEpoch, onWorkspaceDeltaSync, syncScheduler, enableCheckpointElision, estimatedSnapshotBytes, sleepFn, planCache, enablePlanCache, routineId, domainPackId, topicScope, allowedConnectors, memoryTainted, bindPlanSlots, onPlanCacheHit, onPlanTemplateExtracted, enableSelfHealing, selfHealingState, selfHealingController, maxHealAttemptsPerCall, maxHealAttemptsPerRun, maxRepairTokenBudget, repairBackoffMs, resolveToolAccessLevel, refreshDriftedToolSchema, repairToolArgsWithModel, onSelfHealingEvent, onSchemaDriftDetected, enableObservationMasking, observationKeepLastTurns, observationMaskMinChars, currentWorktreeEpoch, fileEpochs, onObservationMasked, escalationAdapter, onModelEscalated, codingTurnRouter, onCodingTurnRouted, enableLowGainStopping, lowGainPatienceRounds, enableTerminationLagGuard, enableLoopGuardRecovery, sharedStepBudget, }?: any): Promise<{
+export interface WorkspaceStateEpochSnapshot {
+    ok?: boolean;
+    workspaceId?: string;
+    stateEpoch?: number;
+    manifestHash?: string;
+    fileCount?: number;
+    lastSnapshotEpoch?: number;
+    dirty?: boolean;
+    sandboxStateEpoch?: number | null;
+    sandboxManifestHash?: string;
+    worktreeSessionId?: string;
+    worktreeEpoch?: number;
+}
+export declare function mergeWorkspaceStateEpoch(sandboxState: WorkspaceStateEpochSnapshot | null | undefined, worktreeState: {
+    ok?: boolean;
+    sessionId?: string;
+    worktreeEpoch?: unknown;
+} | null | undefined): WorkspaceStateEpochSnapshot | null;
+export declare function evaluateManifestChanged(preWsState: WorkspaceStateEpochSnapshot | null | undefined, postWsState: WorkspaceStateEpochSnapshot | null | undefined, { worktreeEpochChanged }?: {
+    worktreeEpochChanged?: boolean;
+}): boolean | null;
+export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels, requestedLevel, workerOffset, cooldownTracker, contents, systemInstruction, compactionSummary, toolDeclarations, resolveToolDeclarations, round, maxRounds, sliceRounds, alarmDelayMs, recentCallSignatures, loopGuardState, runId, workspaceId, thunkPool, onQuotaCharge, pendingCall, remainingCalls, completedResponseParts, forceDecision, traceSteps, offloadThresholdBytes, compactionTurnThreshold, compactionByteThreshold, compactionRecentTurns, compactionMode, compactionTimeoutMs, compactionState, appendOnlyCompactFn, recapGraph, focusState, dtocState, dtocCompactMinBytes, enableDtocTools, fetchArtifact, capabilityVars, onDtocRestored, contextIndex, enableFocusTools, enableContextPilot, runSteps, taskQuery, banditRouter, cscrRouter, enableStepRoleRouting, quotaSummary, quotaToday, qbatFeatures, resolveRoutingContext, threadRole, saveArtifact, beforeCompact, summarizeHistory, generateRound, streamFinalAnswer, executeCallBatch, executePrefetchRead, speculativeCache, enableSpeculativeCache, manageSpeculativeCacheInBatch, onSpeculativeCacheHit, onSpeculativePrefetch, isAborted, onMeta, onModelRouted, onChunk, onModelFallback, onContextCompacted, onFocusConsolidated, onRoundCheckpoint, onSlicePause, onLoopGuardStop, resolveWorkspaceStateEpoch, onWorkspaceDeltaSync, syncScheduler, enableCheckpointElision, estimatedSnapshotBytes, sleepFn, planCache, enablePlanCache, routineId, domainPackId, topicScope, allowedConnectors, memoryTainted, bindPlanSlots, onPlanCacheHit, onPlanTemplateExtracted, enableSelfHealing, selfHealingState, selfHealingController, maxHealAttemptsPerCall, maxHealAttemptsPerRun, maxRepairTokenBudget, repairBackoffMs, resolveToolAccessLevel, refreshDriftedToolSchema, repairToolArgsWithModel, onSelfHealingEvent, onSchemaDriftDetected, enableObservationMasking, observationKeepLastTurns, observationMaskMinChars, currentWorktreeEpoch, fileEpochs, onObservationMasked, escalationAdapter, onModelEscalated, codingTurnRouter, onCodingTurnRouted, enableLowGainStopping, lowGainPatienceRounds, enableTerminationLagGuard, enableLoopGuardRecovery, sharedStepBudget, }?: any): Promise<{
     selfHealingState: any;
     selfHealingStats: any;
     completed: unknown;
@@ -117,6 +138,11 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     apcResult?: {} | null | undefined;
     earlyStopReason?: string | undefined;
     loopRecoveryAttempted?: boolean | undefined;
+    loopGuardState: {
+        repeatState: import("./loop-compaction.js").RepeatDetectorState;
+        lowGainState: import("./loop-compaction.js").LowGainTrackerState | null;
+        loopRecoveryAttempted: boolean;
+    };
     sharedBudgetStats?: any;
     lastPassingVerification?: {
         hasPassedVerification: boolean;
@@ -246,6 +272,11 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
     apcResult?: {} | null | undefined;
     earlyStopReason?: string | undefined;
     loopRecoveryAttempted?: boolean | undefined;
+    loopGuardState: {
+        repeatState: import("./loop-compaction.js").RepeatDetectorState;
+        lowGainState: import("./loop-compaction.js").LowGainTrackerState | null;
+        loopRecoveryAttempted: boolean;
+    };
     sharedBudgetStats?: any;
     lastPassingVerification?: {
         hasPassedVerification: boolean;

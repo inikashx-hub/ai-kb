@@ -51,6 +51,7 @@ import {
   RESTORE_TOOL_OUTPUT_DECLARATION,
   buildLoopCheckpoint,
   createRepeatCallDetector,
+  createSharedRunStepBudget,
   normalizeDtocState,
   resolveDtocRestoration,
 } from "../../../web/lib/agent-loop-core.mjs";
@@ -145,7 +146,7 @@ export function createContinueWorkerToolLoop({
   fetchWorkerPublicHtml,
   collectGeminiKeys,
 }) {
-  return async function continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, compactionSummary = "", compactionMode = "recap_hybrid", recapGraph = null, focusState = null, dtocState = null, contextIndex = null, racState = null, selfHealingState = null, partialText = "", toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", routineId = "", enablePlanCache = undefined, enableFocusTools = undefined, enableSpeculativeCache = undefined, enableCheckpointElision = undefined, filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], capabilityVars = {}, ifcState = null, progentPolicy = null, citedSources = null, recentCallSignatures = [], domainPackId = "", workspaceTokens = {} }) {
+  return async function continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, compactionSummary = "", compactionMode = "recap_hybrid", recapGraph = null, focusState = null, dtocState = null, contextIndex = null, racState = null, selfHealingState = null, partialText = "", toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", routineId = "", enablePlanCache = undefined, enableFocusTools = undefined, enableSpeculativeCache = undefined, enableCheckpointElision = undefined, filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], capabilityVars = {}, ifcState = null, progentPolicy = null, citedSources = null, recentCallSignatures = [], loopGuardState = null, sharedBudgetStats = null, domainPackId = "", workspaceTokens = {} }) {
     const activePack = this.getActiveDomainPack(domainPackId || "");
     const workerRuntimeDefaults = getStudyRuntimeFeatureDefaults(activePack);
     const effectiveEnablePlanCache = enablePlanCache !== undefined ? Boolean(enablePlanCache) : workerRuntimeDefaults.enablePlanCache;
@@ -161,7 +162,14 @@ export function createContinueWorkerToolLoop({
       windowRounds: 3,
       threshold: 3,
       initialHistory: Array.isArray(recentCallSignatures) ? recentCallSignatures : [],
+      initialState: loopGuardState?.repeatState || null,
     });
+    const workerBudgetLimit = Number(sharedBudgetStats?.limit ?? maxRounds) || maxRounds;
+    const sharedStepBudget = createSharedRunStepBudget(workerBudgetLimit);
+    const restoredBudgetUsed = Math.max(0, Math.floor(Number(sharedBudgetStats?.used) || 0));
+    if (restoredBudgetUsed > 0) {
+      sharedStepBudget.consume(Math.min(restoredBudgetUsed, sharedStepBudget.remaining()));
+    }
     const initialMessages = Array.isArray(loopContents.messages) ? [...loopContents.messages] : [...(loopContents || [])];
     const lastWorkerUserMsg = [...initialMessages].reverse().find((m) => m?.role === "user");
     const workerIntentText = Array.isArray(lastWorkerUserMsg?.parts)
@@ -2200,6 +2208,11 @@ export function createContinueWorkerToolLoop({
                 racState: toolCtx.racState,
                 citedSources: toolCtx.citedSources,
                 recentCallSignatures: (batchRepeatDetector || repeatDetector).getHistory(),
+                loopGuardState: {
+                  repeatState: (batchRepeatDetector || repeatDetector).exportState?.() || null,
+                  lowGainState: loopGuardState?.lowGainState || null,
+                  loopRecoveryAttempted: Boolean(loopGuardState?.loopRecoveryAttempted),
+                },
                 loopContents: batchContents,
                 compactionSummary: batchCompactionSummary || latestCompactionSummary,
                 recapGraph: latestRecapGraph,
@@ -3069,6 +3082,11 @@ export function createContinueWorkerToolLoop({
             progentPolicy: toolCtx.progentPolicy,
             racState: toolCtx.racState,
             recentCallSignatures: (batchRepeatDetector || repeatDetector).getHistory(),
+            loopGuardState: {
+              repeatState: (batchRepeatDetector || repeatDetector).exportState?.() || null,
+              lowGainState: loopGuardState?.lowGainState || null,
+              loopRecoveryAttempted: Boolean(loopGuardState?.loopRecoveryAttempted),
+            },
             sandboxMode: normalizedSandboxMode,
             sandboxAutoRun: Boolean(sandboxAutoRun),
             sandboxHasOpenTab: Boolean(sandboxHasOpenTab),
@@ -3133,9 +3151,11 @@ export function createContinueWorkerToolLoop({
       resolveToolDeclarations: () => [...allToolDeclarations],
       round,
       maxRounds,
+      sharedStepBudget,
       sliceRounds: effectiveSliceRounds,
       alarmDelayMs: DEFAULT_WORKER_ALARM_DELAY_MS,
       recentCallSignatures,
+      loopGuardState,
       runId: activeRunId,
       thunkPool: this.thunkPool,
       enableFocusTools: effectiveEnableFocusTools,
@@ -3573,6 +3593,7 @@ export function createContinueWorkerToolLoop({
           traceSteps: traceSeq.checkpoint().toArray(),
           addedSources: [...sources],
           recentCallSignatures: info.recentCallSignatures,
+          loopGuardState: info.loopGuardState || null,
           sandboxMode: normalizedSandboxMode,
           isAutonomous,
           round: info.round,
@@ -3654,6 +3675,7 @@ export function createContinueWorkerToolLoop({
           traceSteps: traceSeq.checkpoint().toArray(),
           addedSources: [...sources],
           recentCallSignatures: info.recentCallSignatures,
+          loopGuardState: info.loopGuardState || null,
           sandboxMode: normalizedSandboxMode,
           isAutonomous,
           round: info.round,
@@ -3707,6 +3729,8 @@ export function createContinueWorkerToolLoop({
           racState: toolCtx.racState,
           citedSources: toolCtx.citedSources,
           recentCallSignatures: info.recentCallSignatures,
+          loopGuardState: info.loopGuardState || null,
+          sharedBudgetStats: sharedStepBudget.snapshot(),
         };
         this.sqlTx.transaction(() => {
           this.checkpointWorkerJob(jobId, cp);

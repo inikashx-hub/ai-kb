@@ -99,6 +99,7 @@ import {
   DEFAULT_LOW_GAIN_PATIENCE_ROUNDS,
   buildOutcomeErrorSignature,
   computeToolOutcomeEvidenceFingerprint,
+  type LoopGuardState,
   type SharedRunStepBudget,
   createGroundedProgressTracker,
   createLowGainStopTracker,
@@ -106,6 +107,7 @@ import {
   createTerminationLagGuard,
   detectCallCycle,
   detectVerificationPass,
+  normalizeLoopGuardState,
   withSynthesisStopNote,
   unwrapMessagesContainer,
   wrapMessagesContainer,
@@ -162,6 +164,7 @@ export {
   DEFAULT_LOW_GAIN_PATIENCE_ROUNDS,
   buildOutcomeErrorSignature,
   computeToolOutcomeEvidenceFingerprint,
+  type LoopGuardState,
   type SharedRunStepBudget,
   createGroundedProgressTracker,
   createLowGainStopTracker,
@@ -169,6 +172,7 @@ export {
   createTerminationLagGuard,
   detectCallCycle,
   detectVerificationPass,
+  normalizeLoopGuardState,
   withSynthesisStopNote,
   shouldCompactLoopHistory,
   stableJsonArgs,
@@ -1172,6 +1176,7 @@ export function buildLoopCheckpoint({
   traceSteps = [],
   addedSources = [],
   recentCallSignatures = [],
+  loopGuardState = null,
   workspaceId = 'default',
   sandboxMode = 'cloud_vm',
   isAutonomous = false,
@@ -1219,6 +1224,7 @@ export function buildLoopCheckpoint({
   const normalizedFocus = focusState ? normalizeFocusState(focusState) : null;
   const normalizedDtoc = dtocState ? normalizeDtocState(dtocState) : null;
   const normalizedCtxIndex = contextIndex ? normalizeContextPilotIndex(contextIndex) : null;
+  const normalizedLoopGuard = loopGuardState ? normalizeLoopGuardState(loopGuardState) : null;
 
   return {
     version: 2,
@@ -1275,6 +1281,7 @@ export function buildLoopCheckpoint({
     traceSteps: Array.isArray(rawTraceSteps) ? rawTraceSteps.slice(0, 60).map((s: any) => ({ ...s })) : [],
     addedSources: Array.isArray(addedSources) ? addedSources.slice(0, 32).map((s: any) => ({ ...s })) : [],
     recentCallSignatures: normalizeRepeatHistory(recentCallSignatures),
+    ...(normalizedLoopGuard ? { loopGuardState: normalizedLoopGuard } : {}),
     workspaceId: String(workspaceId || 'default'),
     sandboxMode: String(sandboxMode || 'cloud_vm'),
     isAutonomous: Boolean(isAutonomous),

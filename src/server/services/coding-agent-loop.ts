@@ -5,6 +5,7 @@ import {
   filterToolsForPlanMode,
   formatEditPlanPromptBlock,
   getCodingToolDeclarations,
+  resolveCodeInspectDispatch,
   type CodingEditPlan,
   type CodingToolDeclaration,
 } from '../../research/workspace/coding-session.js';
@@ -26,6 +27,7 @@ import {
   type ResolveCodingModelTiersOptions,
 } from './coding-model-router.js';
 import type { EscalationTarget } from '../../research/agents/provider-escalation.js';
+import { createTerminationLagGuard } from '../../research/agents/agent-loop-compaction.js';
 
 export const MIN_CODING_RECOMMENDED_ROUNDS = 60;
 export const DEFAULT_CODING_MAX_ROUNDS = 80;
@@ -357,6 +359,7 @@ export interface CodingAgentLoopResult {
   usage: CodingLoopTokenUsage;
   routingSummary?: CodingTurnRoutingSummary;
   criticReview?: CriticReviewResult;
+  lastPassingVerification?: ReturnType<ReturnType<typeof createTerminationLagGuard>['getState']>;
 }
 
 function clampRoundCount(value: unknown, min: number, max: number, fallback: number): number {
@@ -1015,6 +1018,12 @@ export async function runCodingAgentLoop(opts: CodingAgentLoopOptions): Promise<
   let lastToolCalls: CodingLoopToolCall[] = [];
   let lastToolResults: CodingLoopToolResult[] = [];
   let lastRoundHadFailure = false;
+  const terminationLagGuard = createTerminationLagGuard();
+  let pendingTerminationNudge = '';
+  const buildVerificationMeta = () => {
+    const lagState = terminationLagGuard.getState();
+    return lagState.hasPassedVerification ? { lastPassingVerification: lagState } : {};
+  };
   const usage: CodingLoopTokenUsage = {
     promptTokens: 0,
     completionTokens: 0,
@@ -1047,9 +1056,14 @@ export async function runCodingAgentLoop(opts: CodingAgentLoopOptions): Promise<
         })
       : undefined;
 
+    const generateMessages = pendingTerminationNudge
+      ? [...messages, { role: 'user' as const, content: pendingTerminationNudge }]
+      : messages;
+    pendingTerminationNudge = '';
+
     const response = await opts.provider.generate({
       systemInstruction: opts.systemInstruction,
-      messages,
+      messages: generateMessages,
       tools,
       round: rounds,
       maxRounds,
@@ -1165,6 +1179,7 @@ export async function runCodingAgentLoop(opts: CodingAgentLoopOptions): Promise<
         usage,
         ...(turnRouter ? { routingSummary: turnRouter.getSummary() } : {}),
         ...(criticReview ? { criticReview } : {}),
+        ...buildVerificationMeta(),
       };
     }
 
@@ -1233,6 +1248,57 @@ export async function runCodingAgentLoop(opts: CodingAgentLoopOptions): Promise<
     lastToolResults = toolResults;
     lastRoundHadFailure = roundHadFailure;
 
+    const roundMutatedState = toolCalls.some((c, idx) => {
+      if (!toolResults[idx]?.ok) return false;
+      const n = String(c.name || '').trim();
+      if (
+        n === 'code_write_file' ||
+        n === 'code_edit_file' ||
+        n === 'code_apply_patch' ||
+        n === 'code_rollback' ||
+        n === 'code_ultracode_scale'
+      ) {
+        return true;
+      }
+      if (n === 'code_inspect') {
+        const resolved = resolveCodeInspectDispatch(c.args as Record<string, unknown>);
+        return (
+          resolved.ok &&
+          !resolved.isReadOnly &&
+          (resolved.targetToolName === 'code_rollback' ||
+            resolved.targetToolName === 'code_prune_residue' ||
+            resolved.targetToolName === 'code_lsp_rename' ||
+            resolved.targetToolName === 'code_ultracode_scale')
+        );
+      }
+      return false;
+    });
+    const lagVerdict = terminationLagGuard.recordRound({
+      round: rounds,
+      calls: toolCalls.map(c => ({ name: c.name, args: c.args })),
+      responseParts: toolResults.map(r => {
+        let parsedResult: Record<string, unknown> = { ok: r.ok, output: r.output };
+        if (r.output && r.output.trim().startsWith('{')) {
+          try {
+            const parsed = JSON.parse(r.output);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              parsedResult = parsed as Record<string, unknown>;
+            }
+          } catch {
+            // Keep raw ok/output fallback for non-JSON tool outputs
+          }
+        }
+        if (r.error && parsedResult.error === undefined) {
+          parsedResult.error = r.error;
+        }
+        return { functionResponse: { name: r.name, response: { result: parsedResult } } };
+      }),
+      stateMutated: roundMutatedState,
+    });
+    if (lagVerdict.shouldNudge) {
+      pendingTerminationNudge = lagVerdict.nudgeMessage;
+    }
+
     messages.push({
       role: 'tool',
       content: toolResults
@@ -1276,5 +1342,6 @@ export async function runCodingAgentLoop(opts: CodingAgentLoopOptions): Promise<
     messages,
     usage,
     ...(turnRouter ? { routingSummary: turnRouter.getSummary() } : {}),
+    ...buildVerificationMeta(),
   };
 }

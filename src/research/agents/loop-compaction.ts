@@ -27,6 +27,7 @@ import {
   createDtocPointerForPayload,
   normalizeDtocState,
 } from "./dtoc-placeholders.js";
+import { resolveCodeInspectDispatch } from "../workspace/coding-session.js";
 
 export const DEFAULT_REPEAT_WINDOW_ROUNDS = 3;
 export const DEFAULT_REPEAT_THRESHOLD = 3;
@@ -120,7 +121,7 @@ export { DEFAULT_MAX_RUN_STEPS };
  */
 export function stableJsonArgs(
   value: any,
-  { maxStringLen = 2000, maxDepth = 8 } = {},
+  { maxStringLen = 2000, maxDepth = 8, maxItems = 64 } = {},
   depth = 0
 ): string {
   if (value === null || value === undefined) return 'null';
@@ -136,7 +137,7 @@ export function stableJsonArgs(
     return JSON.stringify(String(value).slice(0, 200));
   }
   if (Array.isArray(value)) {
-    const parts = value.slice(0, 64).map(item => stableJsonArgs(item, { maxStringLen, maxDepth }, depth + 1));
+    const parts = value.slice(0, maxItems).map(item => stableJsonArgs(item, { maxStringLen, maxDepth, maxItems }, depth + 1));
     return `[${parts.join(',')}]`;
   }
   if (t === 'object') {
@@ -144,8 +145,8 @@ export function stableJsonArgs(
       .filter(k => value[k] !== undefined)
       .sort();
     const parts: string[] = [];
-    for (const k of keys.slice(0, 64)) {
-      parts.push(`${JSON.stringify(k)}:${stableJsonArgs(value[k], { maxStringLen, maxDepth }, depth + 1)}`);
+    for (const k of keys.slice(0, maxItems)) {
+      parts.push(`${JSON.stringify(k)}:${stableJsonArgs(value[k], { maxStringLen, maxDepth, maxItems }, depth + 1)}`);
     }
     return `{${parts.join(',')}}`;
   }
@@ -260,11 +261,13 @@ export function evaluateRepeatToolCalls({
   calls = [],
   windowRounds = DEFAULT_REPEAT_WINDOW_ROUNDS,
   threshold = DEFAULT_REPEAT_THRESHOLD,
+  enableCycleDetection = true,
 }: {
   history?: any[];
   calls?: any[];
   windowRounds?: number;
   threshold?: number;
+  enableCycleDetection?: boolean;
 } = {}) {
   const win = Math.max(2, Math.min(8, Number(windowRounds) || DEFAULT_REPEAT_WINDOW_ROUNDS));
   const reqCount = Math.max(2, Math.min(win, Number(threshold) || DEFAULT_REPEAT_THRESHOLD));
@@ -313,8 +316,8 @@ export function evaluateRepeatToolCalls({
     };
   }
 
-  const cycle = detectCallCycle(prevCycleHistory, currentSigs);
-  if (cycle.cycled) {
+  const cycle = enableCycleDetection !== false ? detectCallCycle(prevCycleHistory, currentSigs) : null;
+  if (cycle && cycle.cycled) {
     return {
       repeated: true,
       reason: 'cycle_detected' as const,
@@ -339,26 +342,130 @@ export function evaluateRepeatToolCalls({
   };
 }
 
+export interface RepeatDetectorState {
+  history?: string[][];
+  cycleHistory?: string[][];
+  outcomeErrorHistory?: Array<{ toolName: string; errorSig: string }>;
+}
+
+export interface LowGainTrackerState {
+  streak?: number;
+  seen?: string[];
+  seenCount?: number;
+  patienceRounds?: number;
+}
+
+export interface LoopGuardState {
+  repeatState?: RepeatDetectorState | null;
+  lowGainState?: LowGainTrackerState | null;
+  loopRecoveryAttempted?: boolean;
+}
+
+function normalizeOutcomeErrorHistory(
+  rawErrors: any,
+  stagnationCap = DEFAULT_ERROR_STAGNATION_THRESHOLD
+): Array<{ toolName: string; errorSig: string }> {
+  const cap = Math.max(2, Math.min(8, Number(stagnationCap) || DEFAULT_ERROR_STAGNATION_THRESHOLD));
+  if (!Array.isArray(rawErrors)) return [];
+  return rawErrors
+    .map(entry => {
+      const toolName = String(entry?.toolName || '').trim().toLowerCase().slice(0, 120);
+      const errorSig = String(entry?.errorSig || '').trim().slice(0, 320);
+      return toolName && errorSig ? { toolName, errorSig } : null;
+    })
+    .filter((e): e is { toolName: string; errorSig: string } => Boolean(e))
+    .slice(-cap);
+}
+
+export function normalizeLoopGuardState(
+  rawState: any = null,
+  {
+    windowRounds = DEFAULT_REPEAT_WINDOW_ROUNDS,
+    errorStagnationThreshold = DEFAULT_ERROR_STAGNATION_THRESHOLD,
+    patienceRounds = DEFAULT_LOW_GAIN_PATIENCE_ROUNDS,
+  }: {
+    windowRounds?: number;
+    errorStagnationThreshold?: number;
+    patienceRounds?: number;
+  } = {}
+): LoopGuardState | null {
+  if (!rawState || typeof rawState !== 'object' || Array.isArray(rawState)) return null;
+  const cycleCap = Math.max(windowRounds, DEFAULT_CYCLE_WINDOW_ROUNDS);
+  const rawRepeat = rawState.repeatState && typeof rawState.repeatState === 'object' ? rawState.repeatState : null;
+  const repeatState: RepeatDetectorState | null = rawRepeat
+    ? {
+        history: normalizeRepeatHistory(rawRepeat.history ?? rawRepeat.cycleHistory ?? [], windowRounds),
+        cycleHistory: normalizeRepeatHistory(rawRepeat.cycleHistory ?? rawRepeat.history ?? [], cycleCap),
+        outcomeErrorHistory: normalizeOutcomeErrorHistory(rawRepeat.outcomeErrorHistory, errorStagnationThreshold),
+      }
+    : null;
+  const rawLowGain = rawState.lowGainState && typeof rawState.lowGainState === 'object' ? rawState.lowGainState : null;
+  let lowGainState: LowGainTrackerState | null = null;
+  if (rawLowGain) {
+    const dedupedSeen: string[] = Array.isArray(rawLowGain.seen)
+      ? Array.from(
+          new Set<string>(
+            rawLowGain.seen
+              .map((s: any) => String(s || '').trim().slice(0, 256))
+              .filter(Boolean)
+          )
+        ).slice(-256)
+      : [];
+    const rawStreak = Number(rawLowGain.streak);
+    const streak = Number.isFinite(rawStreak) ? Math.max(0, Math.min(100, Math.floor(rawStreak))) : 0;
+    const rawPatience = Number(rawLowGain.patienceRounds ?? patienceRounds);
+    const clampedPatience = Math.max(2, Math.min(6, Math.round(Number.isFinite(rawPatience) ? rawPatience : DEFAULT_LOW_GAIN_PATIENCE_ROUNDS)));
+    lowGainState = {
+      streak,
+      seen: dedupedSeen,
+      seenCount: Math.max(dedupedSeen.length, Math.max(0, Math.floor(Number(rawLowGain.seenCount) || 0))),
+      patienceRounds: clampedPatience,
+    };
+  }
+  return {
+    ...(repeatState ? { repeatState } : {}),
+    ...(lowGainState ? { lowGainState } : {}),
+    loopRecoveryAttempted: Boolean(rawState.loopRecoveryAttempted),
+  };
+}
+
 export function createRepeatCallDetector({
   windowRounds = DEFAULT_REPEAT_WINDOW_ROUNDS,
   threshold = DEFAULT_REPEAT_THRESHOLD,
   errorStagnationThreshold = DEFAULT_ERROR_STAGNATION_THRESHOLD,
+  enableCycleDetection = true,
+  enableErrorStagnation = true,
   initialHistory = [],
+  initialState = null,
 }: {
   windowRounds?: number;
   threshold?: number;
   errorStagnationThreshold?: number;
+  enableCycleDetection?: boolean;
+  enableErrorStagnation?: boolean;
   initialHistory?: any[];
+  initialState?: RepeatDetectorState | null;
 } = {}) {
   const cycleCap = Math.max(windowRounds, DEFAULT_CYCLE_WINDOW_ROUNDS);
   const stagnationCap = Math.max(2, Math.min(8, Number(errorStagnationThreshold) || DEFAULT_ERROR_STAGNATION_THRESHOLD));
-  let history = normalizeRepeatHistory(initialHistory, windowRounds);
-  let cycleHistory = normalizeRepeatHistory(initialHistory, cycleCap);
-  let outcomeErrorHistory: Array<{ toolName: string; errorSig: string }> = [];
+  const seedCycle = Array.isArray(initialState?.cycleHistory) ? initialState!.cycleHistory! : initialHistory;
+  const seedHistory = Array.isArray(initialState?.history) ? initialState!.history! : seedCycle;
+  let history = normalizeRepeatHistory(seedHistory, windowRounds);
+  let cycleHistory = normalizeRepeatHistory(seedCycle, cycleCap);
+  let outcomeErrorHistory: Array<{ toolName: string; errorSig: string }> = normalizeOutcomeErrorHistory(
+    initialState?.outcomeErrorHistory,
+    stagnationCap
+  );
 
   return {
     checkAndRecord(calls: any[] = []) {
-      const verdict = evaluateRepeatToolCalls({ history: cycleHistory, calls, windowRounds, threshold });
+      const verdict = evaluateRepeatToolCalls({
+        history: cycleHistory,
+        calls,
+        windowRounds,
+        threshold,
+        enableCycleDetection,
+      });
       const curSigs = Array.from(
         new Set(
           (Array.isArray(calls) ? calls : [])
@@ -375,7 +482,7 @@ export function createRepeatCallDetector({
         return { ...verdict, nextHistory: history.map(r => [...r]) };
       }
 
-      if (outcomeErrorHistory.length >= stagnationCap) {
+      if (enableErrorStagnation !== false && outcomeErrorHistory.length >= stagnationCap) {
         const recentErrors = outcomeErrorHistory.slice(-stagnationCap);
         const targetSig = recentErrors[0].errorSig;
         const targetTool = recentErrors[0].toolName;
@@ -427,6 +534,18 @@ export function createRepeatCallDetector({
     getHistory() {
       return history.map(r => [...r]);
     },
+    exportState(): RepeatDetectorState {
+      return {
+        history: history.map(r => [...r]),
+        cycleHistory: cycleHistory.map(r => [...r]),
+        outcomeErrorHistory: outcomeErrorHistory.map(e => ({ ...e })),
+      };
+    },
+    resetAfterRecovery() {
+      history = [];
+      cycleHistory = [];
+      outcomeErrorHistory = [];
+    },
   };
 }
 
@@ -443,7 +562,7 @@ export function computeToolOutcomeEvidenceFingerprint(toolName = '', result: unk
     serialized = result;
   } else {
     try {
-      serialized = stableJsonArgs(result ?? null, { maxStringLen: 4000, maxDepth: 6 });
+      serialized = stableJsonArgs(result ?? null, { maxStringLen: Number.MAX_SAFE_INTEGER, maxDepth: 10, maxItems: 512 });
     } catch {
       serialized = String(result ?? '');
     }
@@ -471,12 +590,22 @@ export function computeToolOutcomeEvidenceFingerprint(toolName = '', result: unk
  */
 export function createLowGainStopTracker({
   patienceRounds = DEFAULT_LOW_GAIN_PATIENCE_ROUNDS,
+  initialState = null,
 }: {
   patienceRounds?: number;
+  initialState?: LowGainTrackerState | null;
 } = {}) {
   const patience = Math.max(2, Math.min(6, Math.round(Number(patienceRounds) || DEFAULT_LOW_GAIN_PATIENCE_ROUNDS)));
-  const seen = new Set<string>();
-  let streak = 0;
+  const seen = new Set<string>(
+    Array.isArray(initialState?.seen)
+      ? initialState!.seen!
+          .map(s => String(s || '').trim())
+          .filter(Boolean)
+          .slice(-256)
+      : []
+  );
+  const rawInitStreak = Number(initialState?.streak);
+  let streak = Number.isFinite(rawInitStreak) ? Math.max(0, Math.min(100, Math.floor(rawInitStreak))) : 0;
 
   return {
     recordRound({
@@ -535,6 +664,14 @@ export function createLowGainStopTracker({
     },
     getState() {
       return { streak, seenCount: seen.size, patienceRounds: patience };
+    },
+    exportState(): LowGainTrackerState {
+      return {
+        streak,
+        seen: Array.from(seen).slice(-256),
+        seenCount: seen.size,
+        patienceRounds: patience,
+      };
     },
   };
 }
@@ -603,6 +740,24 @@ export function createSharedRunStepBudget(maxSteps = DEFAULT_MAX_RUN_STEPS): Sha
 
 const VERIFY_EXEC_CMD_RE = /\b(?:test|vitest|jest|pytest|tsc|lint|eslint|cargo\s+test|go\s+test|node\s+--test)\b/i;
 
+function unwrapCanonicalToolCall(
+  toolName = '',
+  args: unknown = null
+): { name: string; args: unknown } {
+  const rawName = String(toolName || '').trim();
+  if (rawName.toLowerCase() === 'code_inspect') {
+    const resolved = resolveCodeInspectDispatch(
+      args && typeof args === 'object' && !Array.isArray(args)
+        ? (args as Record<string, unknown>)
+        : {}
+    );
+    if (resolved.ok) {
+      return { name: resolved.targetToolName, args: resolved.targetArgs };
+    }
+  }
+  return { name: rawName, args };
+}
+
 /**
  * Externally grounded verification-outcome check (arXiv:2611.14960 & arXiv:2607.25152).
  * Inspects actual tool results (never model self-evaluation text) to detect passing/failing checks.
@@ -612,7 +767,9 @@ export function detectVerificationPass(
   args: unknown = null,
   result: unknown = null
 ): { isVerification: boolean; passed: boolean; label: string } {
-  const name = String(toolName || '').trim().toLowerCase();
+  const unwrapped = unwrapCanonicalToolCall(toolName, args);
+  const name = unwrapped.name.trim().toLowerCase();
+  const effectiveArgs = unwrapped.args;
   if (!result || typeof result !== 'object') {
     return { isVerification: false, passed: false, label: '' };
   }
@@ -639,7 +796,7 @@ export function detectVerificationPass(
     return { isVerification: true, passed: Boolean(r?.ok), label: 'code_ultracode_solve' };
   }
   if (name === 'code_exec') {
-    const a = args && typeof args === 'object' ? (args as Record<string, unknown>) : {};
+    const a = effectiveArgs && typeof effectiveArgs === 'object' ? (effectiveArgs as Record<string, unknown>) : {};
     const cmdParts = [a.command, ...(Array.isArray(a.args) ? a.args : [])].filter(Boolean).map(String);
     const cmdJoined = cmdParts.join(' ');
     if (VERIFY_EXEC_CMD_RE.test(cmdJoined)) {
@@ -798,15 +955,16 @@ export function createGroundedProgressTracker() {
         const fc = raw?.fc ? raw.fc : raw;
         const name = String(fc?.name || fc?.toolName || '').trim();
         if (!name) continue;
+        const unwrapped = unwrapCanonicalToolCall(name, fc?.args ?? null);
         const respObj = responseParts?.[i]?.functionResponse?.response;
         const result = respObj && typeof respObj === 'object' && 'result' in respObj ? respObj.result : respObj;
         if (result && typeof result === 'object') {
           const r = result as Record<string, unknown>;
-          if (name.toLowerCase() === 'code_diagnostics' && typeof r.errorCount === 'number' && Number.isFinite(r.errorCount)) {
+          if (unwrapped.name.toLowerCase() === 'code_diagnostics' && typeof r.errorCount === 'number' && Number.isFinite(r.errorCount)) {
             roundErrorCount = Math.max(0, Math.floor(r.errorCount));
           }
         }
-        const check = detectVerificationPass(name, fc?.args ?? null, result);
+        const check = detectVerificationPass(unwrapped.name, unwrapped.args, result);
         if (check.isVerification) {
           if (check.passed) sawVerifyPass = true;
           else sawVerifyFail = true;

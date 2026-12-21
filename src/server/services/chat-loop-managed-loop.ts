@@ -78,6 +78,7 @@ import {
 } from '../../../web/lib/agent-loop-core.mjs';
 import {
   createSpeculativeToolCache,
+  mergeWorkspaceStateEpoch,
   runManagedToolLoop,
 } from '../../../web/lib/managed-agent-harness.mjs';
 import {
@@ -669,6 +670,29 @@ export function createRunExpressManagedLoop({
     };
 
     const codingMgrForSubagents = isCodePackForRun ? deps.getCodingManager?.() : null;
+    const createWorkspaceStateEpochResolver = (
+      getSessionId: () => string,
+      { includeSandbox = true }: { includeSandbox?: boolean } = {},
+    ) => {
+      const canReadSandbox = includeSandbox && typeof serverSandbox?.getWorkspaceStateEpoch === 'function';
+      const canReadWorktree = typeof codingMgrForSubagents?.getWorktreeEpoch === 'function';
+      if (!canReadSandbox && !canReadWorktree) return null;
+      return ({ refresh }: any = {}) => {
+        const baseState = canReadSandbox
+          ? serverSandbox.getWorkspaceStateEpoch(wsId, { refresh: refresh !== false })
+          : null;
+        const sid = String(getSessionId() || '').trim();
+        let wtState: any = null;
+        if (canReadWorktree && sid) {
+          try {
+            wtState = codingMgrForSubagents.getWorktreeEpoch(wsId, sid);
+          } catch {
+            wtState = null;
+          }
+        }
+        return mergeWorkspaceStateEpoch(baseState, wtState);
+      };
+    };
     if (isCodePackForRun && codingMgrForSubagents) {
       toolCtx.subagentDepth = Number(src.subagentDepth || 0);
       toolCtx.agentName = String(src.agentName || '').trim().slice(0, 64);
@@ -784,6 +808,9 @@ export function createRunExpressManagedLoop({
           runId: toolCtx.runId,
           workspaceId: wsId,
           thunkPool: wsThunkPool,
+          resolveWorkspaceStateEpoch: createWorkspaceStateEpochResolver(() => String(candSid || ''), {
+            includeSandbox: false,
+          }),
           onQuotaCharge: chargeCompactionQuotaOnce,
           summarizeHistory: ({ prompt, models }: any) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
           isAborted,
@@ -1141,6 +1168,7 @@ export function createRunExpressManagedLoop({
             runId: toolCtx.runId,
             workspaceId: wsId,
             thunkPool: wsThunkPool,
+            resolveWorkspaceStateEpoch: createWorkspaceStateEpochResolver(() => String(childSessionId || '')),
             onQuotaCharge: chargeCompactionQuotaOnce,
             beforeCompact: typeof codingMgrForSubagents?.runLifecycleHooks === 'function'
               ? async ({ stage, round, turnCount }: any) => {
@@ -1845,6 +1873,7 @@ export function createRunExpressManagedLoop({
       maxRounds,
       sharedStepBudget,
       recentCallSignatures: src.recentCallSignatures || [],
+      loopGuardState: src.loopGuardState || null,
       runId: toolCtx.runId,
       workspaceId: wsId,
       thunkPool: wsThunkPool,
@@ -2077,9 +2106,7 @@ export function createRunExpressManagedLoop({
           });
         }
       },
-      resolveWorkspaceStateEpoch: serverSandbox?.getWorkspaceStateEpoch
-        ? ({ refresh }: any = {}) => serverSandbox.getWorkspaceStateEpoch(wsId, { refresh: refresh !== false })
-        : null,
+      resolveWorkspaceStateEpoch: createWorkspaceStateEpochResolver(() => String(toolCtx.codingSessionId || '')),
       onWorkspaceDeltaSync: serverSandbox?.snapshot
         ? async ({ round }: any = {}) => serverSandbox.snapshot(wsId, { reason: 'crab_overlapped_turn_sync', round })
         : null,
@@ -2912,6 +2939,11 @@ export function createRunExpressManagedLoop({
                   progentPolicy: toolCtx.progentPolicy,
                   racState: toolCtx.racState,
                   recentCallSignatures: repeatDetector.getHistory(),
+                  loopGuardState: {
+                    repeatState: repeatDetector.exportState?.() || null,
+                    lowGainState: src.loopGuardState?.lowGainState || null,
+                    loopRecoveryAttempted: Boolean(src.loopGuardState?.loopRecoveryAttempted),
+                  },
                   round: curRound,
                   maxRounds,
                 },
@@ -2997,6 +3029,11 @@ export function createRunExpressManagedLoop({
                   progentPolicy: toolCtx.progentPolicy,
                   racState: toolCtx.racState,
                   recentCallSignatures: repeatDetector.getHistory(),
+                  loopGuardState: {
+                    repeatState: repeatDetector.exportState?.() || null,
+                    lowGainState: src.loopGuardState?.lowGainState || null,
+                    loopRecoveryAttempted: Boolean(src.loopGuardState?.loopRecoveryAttempted),
+                  },
                   workspaceId: toolCtx.workspaceId,
                   domainPackId: activePack.id,
                   sandboxMode: toolCtx.sandboxMode,
@@ -3205,6 +3242,11 @@ export function createRunExpressManagedLoop({
                   progentPolicy: toolCtx.progentPolicy,
                   racState: toolCtx.racState,
                   recentCallSignatures: repeatDetector.getHistory(),
+                  loopGuardState: {
+                    repeatState: repeatDetector.exportState?.() || null,
+                    lowGainState: src.loopGuardState?.lowGainState || null,
+                    loopRecoveryAttempted: Boolean(src.loopGuardState?.loopRecoveryAttempted),
+                  },
                   round: curRound,
                   maxRounds,
                 },
@@ -3303,6 +3345,11 @@ export function createRunExpressManagedLoop({
                 progentPolicy: toolCtx.progentPolicy,
                 racState: toolCtx.racState,
                 recentCallSignatures: repeatDetector.getHistory(),
+                loopGuardState: {
+                  repeatState: repeatDetector.exportState?.() || null,
+                  lowGainState: src.loopGuardState?.lowGainState || null,
+                  loopRecoveryAttempted: Boolean(src.loopGuardState?.loopRecoveryAttempted),
+                },
                 workspaceId: toolCtx.workspaceId,
                 domainPackId: activePack.id,
                 sandboxMode: toolCtx.sandboxMode,
@@ -3504,6 +3551,7 @@ export function createRunExpressManagedLoop({
           progentPolicy: toolCtx.progentPolicy,
           racState: toolCtx.racState,
           recentCallSignatures: info.recentCallSignatures,
+          loopGuardState: info.loopGuardState || null,
           workspaceId: toolCtx.workspaceId,
           domainPackId: activePack.id,
           sandboxMode: toolCtx.sandboxMode,
@@ -3556,6 +3604,7 @@ export function createRunExpressManagedLoop({
       }));
       const leanAbortCtrl = new AbortController();
       let leanModelUsed = primaryModel;
+      let leanSharedBudgetExhausted = false;
       let leanRoundCalls: Array<{ id?: string; name?: string; args?: Record<string, unknown> }> = [];
       let leanRoundResponseParts: Array<{
         functionResponse?: {
@@ -3595,9 +3644,15 @@ export function createRunExpressManagedLoop({
             round: number;
             routing?: CodingTurnRouteDecision;
           }) => {
-            if (isAborted() || !sharedStepBudget.consume(1).allowed) {
-              leanAbortCtrl.abort(new Error(isAborted() ? 'Aborted' : 'Shared run step ceiling reached'));
+            if (isAborted()) {
+              leanAbortCtrl.abort(new Error('Aborted'));
               return { text: '', toolCalls: [], model: leanModelUsed };
+            }
+            if (!sharedStepBudget.consume(1).allowed) {
+              leanSharedBudgetExhausted = true;
+              const note = `\n\nReached the shared run step ceiling (${sharedStepBudget.limit} steps). Stopping exploration with progress collected so far.`;
+              callbacks.onChunk?.(note);
+              return { text: note, toolCalls: [], model: leanModelUsed };
             }
             const compacted = compactGeminiContentsAppendOnly(rawGeminiHistory, {
               state: latestCompactionState,
@@ -3759,7 +3814,10 @@ export function createRunExpressManagedLoop({
         dtocState: latestDtocState,
         contextIndex: latestContextIndex,
         selfHealingState: latestSelfHealingState,
-        codingLoopStopReason: leanRes.stopReason,
+        sharedBudgetStats: sharedStepBudget.snapshot(),
+        ...(leanSharedBudgetExhausted ? { earlyStopReason: 'shared_budget_exhausted' } : {}),
+        ...(leanRes.lastPassingVerification ? { lastPassingVerification: leanRes.lastPassingVerification } : {}),
+        codingLoopStopReason: leanSharedBudgetExhausted ? 'shared_budget_exhausted' : leanRes.stopReason,
         codingRoutingSummary: leanRes.routingSummary || null,
       };
     };
@@ -3991,6 +4049,10 @@ export function createRunExpressManagedLoop({
       selfHealingStats: activeLoopRes.selfHealingStats || latestSelfHealingState?.stats || null,
       scsStats: wsMcpRegistry?.getSharedContextSummary?.()?.stats || null,
       sharedBudgetStats: activeLoopRes.sharedBudgetStats || sharedStepBudget.snapshot(),
+      ...(activeLoopRes.earlyStopReason ? { earlyStopReason: activeLoopRes.earlyStopReason } : {}),
+      ...(activeLoopRes.loopRecoveryAttempted ? { loopRecoveryAttempted: true } : {}),
+      ...(activeLoopRes.lastPassingVerification ? { lastPassingVerification: activeLoopRes.lastPassingVerification } : {}),
+      ...(activeLoopRes.groundedProgress ? { groundedProgress: activeLoopRes.groundedProgress } : {}),
       meta: {
         ...resolvedMeta,
         ...(codingRoutingSummary ? { codingRoutingSummary } : {}),
@@ -4015,6 +4077,10 @@ export function createRunExpressManagedLoop({
         ...(loopRes.checkpointElisionStats ? { checkpointElisionStats: loopRes.checkpointElisionStats } : {}),
         ...(loopRes.selfHealingStats ? { selfHealingStats: loopRes.selfHealingStats } : {}),
         ...(loopRes.apcResult ? { apcResult: loopRes.apcResult } : {}),
+        ...(activeLoopRes.earlyStopReason ? { earlyStopReason: activeLoopRes.earlyStopReason } : {}),
+        ...(activeLoopRes.loopRecoveryAttempted ? { loopRecoveryAttempted: true } : {}),
+        ...(activeLoopRes.lastPassingVerification ? { lastPassingVerification: activeLoopRes.lastPassingVerification } : {}),
+        ...(activeLoopRes.groundedProgress ? { groundedProgress: activeLoopRes.groundedProgress } : {}),
         ...(wsMcpRegistry?.getSharedContextSummary ? { scsStats: wsMcpRegistry.getSharedContextSummary().stats } : {}),
         ...(src.sleepComputeMatch?.hit
           ? {

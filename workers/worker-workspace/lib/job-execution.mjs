@@ -1728,6 +1728,8 @@ export function createWorkerJobExecution({
         selfHealingState: state.selfHealingState || existingRun?.selfHealingState || null,
         citedSources: state.citedSources || null,
         recentCallSignatures: Array.isArray(state.recentCallSignatures) ? state.recentCallSignatures : [],
+        loopGuardState: state.loopGuardState || null,
+        sharedBudgetStats: state.sharedBudgetStats || null,
         domainPackId: state.domainPackId || "",
         workspaceTokens: mergedWorkspaceTokens,
       }).catch((err) => {

@@ -20,6 +20,7 @@ import {
   decomposeEvidenceToRecord,
   extractJsonPathValue,
   filterLinesByPattern,
+  normalizeLoopGuardState,
   renderDtocCompactionManifest,
   resolveDtocRestoration,
   shouldCompactLoopHistory,
@@ -27,7 +28,12 @@ import {
   stableJsonArgs,
   withSynthesisStopNote,
 } from './agent-loop-compaction.js';
-import { runManagedToolLoop } from './managed-agent-harness.js';
+import { buildLoopCheckpoint } from './agent-loop.js';
+import {
+  evaluateManifestChanged,
+  mergeWorkspaceStateEpoch,
+  runManagedToolLoop,
+} from './managed-agent-harness.js';
 
 test('agent-loop-compaction: DTOC placeholder compression, jsonPath/line/pattern slicing, and restoration', async () => {
   const bigJson = JSON.stringify({
@@ -567,6 +573,62 @@ test('per-round harness deduplication skips redundant pre_round compaction, reus
   assert.equal(seenToolRefs[1], seenToolRefs[2]);
 });
 
+test('cachedToolLayout invalidates when a declaration schema updates in place with the same name', async () => {
+  const dynamicDecls: any[] = [
+    {
+      name: 'mcp_lookup',
+      description: 'Lookup v1',
+      parameters: { type: 'object', properties: { query: { type: 'string' } } },
+    },
+  ];
+  const seenToolRefs: any[] = [];
+  const seenProps: string[][] = [];
+
+  const res = await runManagedToolLoop({
+    keys: ['test-key'],
+    maxRounds: 5,
+    enableLowGainStopping: false,
+    enableSpeculativeCache: false,
+    toolDeclarations: dynamicDecls,
+    resolveToolDeclarations: () => dynamicDecls,
+    contents: [{ role: 'user', parts: [{ text: 'Call lookup tool' }] }],
+    generateRound: async ({ round, toolDeclarations }: any) => {
+      seenToolRefs.push(toolDeclarations);
+      const mcp = toolDeclarations.find((d: any) => d?.name === 'mcp_lookup');
+      seenProps.push(Object.keys(mcp?.parameters?.properties || {}).sort());
+      if (round === 0 || round === 1) {
+        const fc = { name: 'mcp_lookup', args: { query: `q-${round}` } };
+        return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      return { functionCalls: [], text: 'Done.' };
+    },
+    executeCallBatch: async ({ calls, round }: any) => {
+      if (round === 1) {
+        // Simulate refreshDriftedToolSchema replacing schema in place with the same tool name
+        dynamicDecls[0] = {
+          name: 'mcp_lookup',
+          description: 'Lookup v2',
+          parameters: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'number' } } },
+        };
+      }
+      return {
+        paused: false,
+        responseParts: calls.map((c: any) => ({
+          functionResponse: { name: c.name, response: { result: { ok: true, round } } },
+        })),
+      };
+    },
+  });
+
+  assert.equal(res.completed, true);
+  assert.equal(seenToolRefs.length, 3);
+  assert.equal(seenToolRefs[0], seenToolRefs[1]); // unchanged schema reuses cache
+  assert.notEqual(seenToolRefs[1], seenToolRefs[2]); // refreshed schema invalidates cache
+  assert.deepEqual(seenProps[0], ['query']);
+  assert.deepEqual(seenProps[1], ['query']);
+  assert.deepEqual(seenProps[2], ['limit', 'query']);
+});
+
 test('shared monotonic run step budget bounds parent and nested subagent loops under a single ceiling (arXiv:2607.01641)', async () => {
   const unitBudget = createSharedRunStepBudget(3);
   assert.equal(unitBudget.limit, 3);
@@ -657,3 +719,505 @@ test('shared monotonic run step budget bounds parent and nested subagent loops u
   assert.match(synthNoteSeen, /shared run step ceiling/i);
 });
 
+test('mergeWorkspaceStateEpoch & evaluateManifestChanged ground coding worktree edits without false no-op writes', async () => {
+  // Composite hash tracks both sandbox and coding worktree mutations
+  const base0 = { ok: true, workspaceId: 'ws1', stateEpoch: 2, manifestHash: 'sbx-v2', dirty: false };
+  const s0 = mergeWorkspaceStateEpoch(base0, { ok: true, sessionId: 'cs_1', worktreeEpoch: 0 });
+  const s1 = mergeWorkspaceStateEpoch(base0, { ok: true, sessionId: 'cs_1', worktreeEpoch: 1 });
+  assert.equal(s0?.manifestHash, 'sbx-v2|wt:cs_1:0');
+  assert.equal(s0?.stateEpoch, 2);
+  assert.equal(s0?.dirty, false);
+  assert.equal(s1?.manifestHash, 'sbx-v2|wt:cs_1:1');
+  assert.equal(s1?.stateEpoch, 3);
+  assert.equal(s1?.dirty, true);
+  assert.equal(evaluateManifestChanged(s0, s1), true);
+  assert.equal(evaluateManifestChanged(s1, s1), false);
+
+  // Mid-round code_start_session (epoch 0, unchanged sandbox) is NOT treated as a mutation
+  assert.equal(evaluateManifestChanged(base0, s0), false);
+  // Mid-round session creation + edit in the same round (epoch 1) IS treated as a mutation
+  assert.equal(evaluateManifestChanged(base0, s1), true);
+
+  // Worktree-only snapshot works without sandbox state
+  const wtOnly0 = mergeWorkspaceStateEpoch(null, { ok: true, sessionId: 'cs_2', worktreeEpoch: 3 });
+  const wtOnly1 = mergeWorkspaceStateEpoch(null, { ok: true, sessionId: 'cs_2', worktreeEpoch: 4 });
+  assert.equal(evaluateManifestChanged(wtOnly0, wtOnly1), true);
+  assert.equal(evaluateManifestChanged(wtOnly0, wtOnly0), false);
+
+  // End-to-end: coding edit in git worktree (sandbox hash unchanged, composite hash advances) counts as progress
+  let wtEpoch = 0;
+  let turnA = 0;
+  const loopRes = await runManagedToolLoop({
+    keys: ['test-key'],
+    maxRounds: 5,
+    enableLowGainStopping: false,
+    enableSpeculativeCache: false,
+    resolveWorkspaceStateEpoch: async () =>
+      mergeWorkspaceStateEpoch(
+        { ok: true, workspaceId: 'ws1', stateEpoch: 1, manifestHash: 'unchanged-sandbox' },
+        { ok: true, sessionId: 'cs_1', worktreeEpoch: wtEpoch },
+      ),
+    contents: [{ role: 'user', parts: [{ text: 'Edit file in worktree' }] }],
+    generateRound: async () => {
+      turnA += 1;
+      if (turnA === 1) {
+        const fc = { name: 'code_edit_file', args: { path: 'src/a.ts', oldText: '1', newText: '2' } };
+        return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      return { functionCalls: [], text: 'Updated.' };
+    },
+    executeCallBatch: async ({ calls }: any) => {
+      wtEpoch += 1;
+      return {
+        paused: false,
+        responseParts: calls.map((c: any) => ({
+          functionResponse: { name: c.name, response: { result: { ok: true, path: 'src/a.ts', worktreeEpoch: wtEpoch } } },
+        })),
+      };
+    },
+  });
+  assert.equal(loopRes.groundedProgress?.noOpWritesDetected, 0);
+  assert.equal(loopRes.groundedProgress?.progressRounds, 1);
+
+  // End-to-end fallback: sandbox-only resolver + explicit advancing worktreeEpoch in tool result
+  let turnB = 0;
+  const fallbackRes = await runManagedToolLoop({
+    keys: ['test-key'],
+    maxRounds: 5,
+    currentWorktreeEpoch: 2,
+    enableLowGainStopping: false,
+    enableSpeculativeCache: false,
+    resolveWorkspaceStateEpoch: async () => ({ stateEpoch: 1, manifestHash: 'unchanged-sandbox' }),
+    contents: [{ role: 'user', parts: [{ text: 'Edit file' }] }],
+    generateRound: async () => {
+      turnB += 1;
+      if (turnB === 1) {
+        const fc = { name: 'code_edit_file', args: { path: 'src/b.ts', oldText: 'a', newText: 'b' } };
+        return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      return { functionCalls: [], text: 'Updated.' };
+    },
+    executeCallBatch: async ({ calls }: any) => ({
+      paused: false,
+      responseParts: calls.map((c: any) => ({
+        functionResponse: { name: c.name, response: { result: { ok: true, path: 'src/b.ts', worktreeEpoch: 3 } } },
+      })),
+    }),
+  });
+  assert.equal(fallbackRes.groundedProgress?.noOpWritesDetected, 0);
+  assert.equal(fallbackRes.groundedProgress?.progressRounds, 1);
+});
+
+test('code_inspect unwrapping works across detectVerificationPass, groundedProgress, terminationLagGuard, and write epoch tracking', async () => {
+  // detectVerificationPass unwraps code_inspect actions
+  assert.deepEqual(
+    detectVerificationPass('code_inspect', { action: 'verify_patch' }, { ok: true, passed: true }),
+    { isVerification: true, passed: true, label: 'code_verify_patch' },
+  );
+  assert.deepEqual(
+    detectVerificationPass('code_inspect', { action: 'diagnostics' }, { ok: true, errorCount: 2 }),
+    { isVerification: true, passed: false, label: 'code_diagnostics' },
+  );
+  assert.deepEqual(
+    detectVerificationPass('code_inspect', { action: 'diagnostics' }, { ok: true, errorCount: 0 }),
+    { isVerification: true, passed: true, label: 'code_diagnostics' },
+  );
+
+  // createGroundedProgressTracker tracks errorCount deltas via code_inspect({ action: 'diagnostics' })
+  const gp = createGroundedProgressTracker();
+  const part = (result: any) => [{ functionResponse: { name: 'code_inspect', response: { result } } }];
+  gp.recordRound({
+    calls: [{ name: 'code_inspect', args: { action: 'diagnostics' } }],
+    responseParts: part({ ok: true, errorCount: 3 }),
+  });
+  const improved = gp.recordRound({
+    calls: [{ name: 'code_inspect', args: { action: 'diagnostics' } }],
+    responseParts: part({ ok: true, errorCount: 1 }),
+  });
+  assert.equal(improved.errorImproved, true);
+  assert.equal(improved.progressed, true);
+  const regressed = gp.recordRound({
+    calls: [{ name: 'code_inspect', args: { action: 'diagnostics' } }],
+    responseParts: part({ ok: true, errorCount: 4 }),
+  });
+  assert.equal(regressed.errorRegressed, true);
+  assert.equal(regressed.regressed, true);
+
+  // End-to-end: code_inspect verify_patch triggers termination-lag nudge,
+  // and read-only lsp_rename (dryRun omitted) does NOT dirty the clean pass while mutating rollback DOES
+  let roundNum = 0;
+  const loopRes = await runManagedToolLoop({
+    keys: ['test-key'],
+    maxRounds: 6,
+    enableLowGainStopping: false,
+    enableSpeculativeCache: false,
+    contents: [{ role: 'user', parts: [{ text: 'Verify and inspect' }] }],
+    generateRound: async () => {
+      roundNum += 1;
+      if (roundNum === 1) {
+        const fc = { name: 'code_inspect', args: { action: 'verify_patch' } };
+        return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      if (roundNum === 2) {
+        const fc = { name: 'code_inspect', args: { action: 'lsp_rename', params: { path: 'src/a.ts' } } };
+        return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      if (roundNum === 3) {
+        const fc = { name: 'code_inspect', args: { action: 'rollback', params: { path: 'src/a.ts' } } };
+        return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      return { functionCalls: [], text: 'Done.' };
+    },
+    executeCallBatch: async ({ calls }: any) => ({
+      paused: false,
+      responseParts: calls.map((c: any) => {
+        if (c.args?.action === 'verify_patch') {
+          return { functionResponse: { name: c.name, response: { result: { ok: true, passed: true } } } };
+        }
+        if (c.args?.action === 'lsp_rename') {
+          return { functionResponse: { name: c.name, response: { result: { ok: true, dryRun: true, worktreeEpoch: 1 } } } };
+        }
+        return { functionResponse: { name: c.name, response: { result: { ok: true, worktreeEpoch: 2 } } } };
+      }),
+    }),
+  });
+  assert.equal(loopRes.lastPassingVerification?.hasPassedVerification, true);
+  assert.equal(loopRes.lastPassingVerification?.lastPassLabel, 'code_verify_patch');
+  assert.equal(loopRes.lastPassingVerification?.dirtySincePass, true);
+
+  // Verify dry-run lsp_rename alone leaves dirtySincePass=false and vm_write_file counts as a write
+  let dryTurn = 0;
+  const dryRes = await runManagedToolLoop({
+    keys: ['test-key'],
+    maxRounds: 5,
+    enableLowGainStopping: false,
+    enableSpeculativeCache: false,
+    contents: [{ role: 'user', parts: [{ text: 'Verify then dry-run rename' }] }],
+    generateRound: async () => {
+      dryTurn += 1;
+      if (dryTurn === 1) {
+        const fc = { name: 'code_inspect', args: { action: 'verify_patch' } };
+        return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      if (dryTurn === 2) {
+        const fc = { name: 'code_inspect', args: { action: 'lsp_rename', params: { path: 'src/a.ts' } } };
+        return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      if (dryTurn === 3) {
+        const fc = { name: 'code_inspect', args: { action: 'prune_residue' } };
+        return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      return { functionCalls: [], text: 'Done.' };
+    },
+    executeCallBatch: async ({ calls }: any) => ({
+      paused: false,
+      responseParts: calls.map((c: any) => ({
+        functionResponse: {
+          name: c.name,
+          response: { result: c.args?.action === 'verify_patch' ? { ok: true, passed: true } : { ok: true } },
+        },
+      })),
+    }),
+  });
+  assert.equal(dryRes.lastPassingVerification?.dirtySincePass, false);
+
+  // vm_write_file is recognized as a write tool against unchanged manifestHash
+  let vmTurn = 0;
+  const vmRes = await runManagedToolLoop({
+    keys: ['test-key'],
+    maxRounds: 4,
+    enableLowGainStopping: false,
+    enableSpeculativeCache: false,
+    resolveWorkspaceStateEpoch: async () => ({ stateEpoch: 1, manifestHash: 'unchanged' }),
+    contents: [{ role: 'user', parts: [{ text: 'Write VM file' }] }],
+    generateRound: async () => {
+      vmTurn += 1;
+      if (vmTurn === 1) {
+        const fc = { name: 'vm_write_file', args: { path: 'a.txt', content: 'hi' } };
+        return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      return { functionCalls: [], text: 'Done.' };
+    },
+    executeCallBatch: async ({ calls }: any) => ({
+      paused: false,
+      responseParts: calls.map((c: any) => ({
+        functionResponse: { name: c.name, response: { result: { ok: true } } },
+      })),
+    }),
+  });
+  assert.equal(vmRes.groundedProgress?.noOpWritesDetected, 1);
+});
+
+test('loop_guard_recovery clears repeatDetector poison and restores compaction/focus/recap snapshots', async () => {
+  // 1) Unit test: resetAfterRecovery clears history, cycleHistory, and outcomeErrorHistory
+  const det = createRepeatCallDetector({ windowRounds: 3, threshold: 3, errorStagnationThreshold: 2 });
+  const errCall = [{ name: 'code_edit_file', args: { path: 'a.ts', oldText: 'x', newText: 'y' } }];
+  det.checkAndRecord(errCall);
+  det.recordOutcome(errCall, [{ functionResponse: { name: 'code_edit_file', response: { result: { error: 'ENOENT' } } } }]);
+  det.checkAndRecord([{ name: 'code_edit_file', args: { path: 'b.ts', oldText: 'x', newText: 'y' } }]);
+  det.recordOutcome(errCall, [{ functionResponse: { name: 'code_edit_file', response: { result: { error: 'ENOENT' } } } }]);
+  assert.equal(det.checkAndRecord(errCall).reason, 'error_stagnation');
+  det.resetAfterRecovery();
+  assert.deepEqual(det.getHistory(), []);
+  assert.equal(det.checkAndRecord(errCall).repeated, false);
+
+  // 2) End-to-end: after error_stagnation triggers rollback recovery, retrying the same tool
+  // with a fixed argument MUST execute instead of immediately hard-stopping,
+  // and stale summary/compactionState written during stagnant rounds MUST be rolled back.
+  let turn = 0;
+  let fixedExecCalled = false;
+  let compactCalls = 0;
+  const recovered = await runManagedToolLoop({
+    keys: ['test-key'],
+    maxRounds: 8,
+    compactionMode: 'append_only_watermark',
+    enableLowGainStopping: false,
+    enableSpeculativeCache: false,
+    contents: [{ role: 'user', parts: [{ text: 'Fix file' }] }],
+    appendOnlyCompactFn: async (rawSource: any[], { state }: any) => {
+      compactCalls += 1;
+      const prevCount = Number(state?.watermarkedCount || 0);
+      if (compactCalls >= 2) {
+        return {
+          contents: rawSource,
+          compactionState: { watermarkedCount: prevCount + 5 },
+          compacted: true,
+        };
+      }
+      return {
+        contents: rawSource,
+        compactionState: { watermarkedCount: 1 },
+        compacted: false,
+      };
+    },
+    generateRound: async () => {
+      turn += 1;
+      if (turn <= 3) {
+        const fc = { name: 'code_edit_file', args: { path: `missing-${turn}.ts`, oldText: 'a', newText: 'b' } };
+        return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      if (turn === 4) {
+        // Trigger error_stagnation on round 3 -> recovery pivot
+        const fc = { name: 'code_edit_file', args: { path: 'missing-4.ts', oldText: 'a', newText: 'b' } };
+        return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      if (turn === 5) {
+        // Retry same tool with fixed argument after recovery -> must NOT be blocked by stale outcomeErrorHistory
+        const fc = { name: 'code_edit_file', args: { path: 'real.ts', oldText: 'a', newText: 'b' } };
+        return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      return { functionCalls: [], text: 'Fixed cleanly.' };
+    },
+    executeCallBatch: async ({ calls }: any) => ({
+      paused: false,
+      responseParts: calls.map((c: any) => {
+        if (c.args?.path === 'real.ts') {
+          fixedExecCalled = true;
+          return { functionResponse: { name: c.name, response: { result: { ok: true, path: 'real.ts' } } } };
+        }
+        return { functionResponse: { name: c.name, response: { result: { ok: false, error: 'File not found' } } } };
+      }),
+    }),
+  });
+  assert.equal(recovered.completed, true);
+  assert.equal(recovered.loopStopped, undefined);
+  assert.equal(recovered.loopRecoveryAttempted, true);
+  assert.equal(fixedExecCalled, true);
+
+  // 3) Verify exact_repeat rollback restores last novel compactionState & rawAppendOnlyContents length
+  let exactTurn = 0;
+  const seenStatesAfterRecovery: Array<{ watermarkedCount: number; rawLen: number }> = [];
+  const exactRes = await runManagedToolLoop({
+    keys: ['test-key'],
+    maxRounds: 8,
+    compactionMode: 'append_only_watermark',
+    compactionSummary: 'initial-clean',
+    compactionState: { watermarkedCount: 2 },
+    enableLowGainStopping: false,
+    enableSpeculativeCache: false,
+    contents: [{ role: 'user', parts: [{ text: 'Check state' }] }],
+    appendOnlyCompactFn: async (rawSource: any[], { state }: any) => {
+      // Round 1 post_round (stagnant duplicate obs) poisons compactionState watermark to 99
+      if (exactTurn === 2 && Number(state?.watermarkedCount) !== 99) {
+        return {
+          contents: rawSource,
+          compactionState: { watermarkedCount: 99 },
+          compacted: true,
+        };
+      }
+      // Round 3 pre_round (after recovery pivot triggered during generateRound #3)
+      if (exactTurn === 3) {
+        seenStatesAfterRecovery.push({
+          watermarkedCount: Number(state?.watermarkedCount),
+          rawLen: rawSource.length,
+        });
+      }
+      return { contents: rawSource, compactionState: state, compacted: false };
+    },
+    generateRound: async () => {
+      exactTurn += 1;
+      if (exactTurn <= 3) {
+        const fc = { name: 'search_kb', args: { q: 'repeat' } };
+        return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+      }
+      return { functionCalls: [], text: 'Recovered.' };
+    },
+    executeCallBatch: async ({ calls }: any) => ({
+      paused: false,
+      responseParts: calls.map((c: any) => ({
+        functionResponse: { name: c.name, response: { result: { ok: true, data: 'same' } } },
+      })),
+    }),
+  });
+  assert.equal(exactRes.loopRecoveryAttempted, true);
+  assert.ok(seenStatesAfterRecovery.length >= 1);
+  // Last novel snapshot was after round 0 (initial user + round 0 model + round 0 tool = 3 turns, watermarkedCount = 2)
+  assert.equal(seenStatesAfterRecovery[0].watermarkedCount, 2);
+  assert.equal(seenStatesAfterRecovery[0].rawLen, 3);
+  assert.equal(exactRes.compactionSummary, 'initial-clean');
+});
+
+test('slice checkpointing preserves cycleHistory, outcomeErrorHistory, lowGainTracker, loopRecoveryAttempted, and distinguishes >4KB paginated fingerprints', async () => {
+  // 1) computeToolOutcomeEvidenceFingerprint distinguishes >4KB paginated JSON differing past char 4000
+  const prefix = 'x'.repeat(4500);
+  const page1 = { ok: true, ts: '2026-12-21T10:00:00Z', body: `${prefix}PAGE_ONE_TAIL_ALPHA` };
+  const page1SameDiffTs = { ok: true, ts: '2026-12-21T11:30:45Z', body: `${prefix}PAGE_ONE_TAIL_ALPHA` };
+  const page2 = { ok: true, ts: '2026-12-21T10:00:00Z', body: `${prefix}PAGE_TWO_TAIL_OMEGA_` };
+  const fp1 = computeToolOutcomeEvidenceFingerprint('read_run_artifact', page1);
+  const fp1Ts = computeToolOutcomeEvidenceFingerprint('read_run_artifact', page1SameDiffTs);
+  const fp2 = computeToolOutcomeEvidenceFingerprint('read_run_artifact', page2);
+  assert.equal(fp1, fp1Ts);
+  assert.notEqual(fp1, fp2);
+
+  // Arrays with >64 items differing past item 64 must not collide
+  const rowsBase = Array.from({ length: 80 }, (_, i) => ({ id: i, v: 'same' }));
+  const rowsAlt = rowsBase.map((r, i) => (i === 75 ? { id: i, v: 'changed' } : r));
+  assert.notEqual(
+    computeToolOutcomeEvidenceFingerprint('list_items', { rows: rowsBase }),
+    computeToolOutcomeEvidenceFingerprint('list_items', { rows: rowsAlt }),
+  );
+
+  // 2) createRepeatCallDetector preserves 6-round cycleHistory (period-3) and outcomeErrorHistory
+  const detA = createRepeatCallDetector({ windowRounds: 3, threshold: 3, errorStagnationThreshold: 2 });
+  const cA = [{ name: 'tool_a', args: { i: 1 } }];
+  const cB = [{ name: 'tool_b', args: { i: 2 } }];
+  const cC = [{ name: 'tool_c', args: { i: 3 } }];
+  detA.checkAndRecord(cA);
+  detA.checkAndRecord(cB);
+  detA.checkAndRecord(cC);
+  detA.checkAndRecord(cA);
+  detA.checkAndRecord(cB);
+  const savedCycleState = detA.exportState();
+  // Truncated 3-round getHistory() would miss period-3 cycle, full cycleHistory catches it
+  const detMissed = createRepeatCallDetector({ windowRounds: 3, threshold: 3, initialHistory: detA.getHistory() });
+  assert.equal(detMissed.checkAndRecord(cC).repeated, false);
+  const detRestored = createRepeatCallDetector({ windowRounds: 3, threshold: 3, initialState: savedCycleState });
+  const cycleVerdict = detRestored.checkAndRecord(cC);
+  assert.equal(cycleVerdict.repeated, true);
+  assert.equal(cycleVerdict.reason, 'cycle_detected');
+  assert.equal(cycleVerdict.cyclePeriod, 3);
+
+  // outcomeErrorHistory survives slice restore and triggers error_stagnation
+  const detErr1 = createRepeatCallDetector({ windowRounds: 3, threshold: 3, errorStagnationThreshold: 2 });
+  detErr1.checkAndRecord([{ name: 'code_edit_file', args: { path: 'a.ts' } }]);
+  detErr1.recordOutcome([{ name: 'code_edit_file', args: { path: 'a.ts' } }], [{ functionResponse: { name: 'code_edit_file', response: { result: { error: 'EACCES denied' } } } }]);
+  detErr1.checkAndRecord([{ name: 'code_edit_file', args: { path: 'b.ts' } }]);
+  detErr1.recordOutcome([{ name: 'code_edit_file', args: { path: 'b.ts' } }], [{ functionResponse: { name: 'code_edit_file', response: { result: { error: 'EACCES denied' } } } }]);
+  const detErr2 = createRepeatCallDetector({ windowRounds: 3, threshold: 3, errorStagnationThreshold: 2, initialState: detErr1.exportState() });
+  const stagVerdict = detErr2.checkAndRecord([{ name: 'code_edit_file', args: { path: 'c.ts' } }]);
+  assert.equal(stagVerdict.repeated, true);
+  assert.equal(stagVerdict.reason, 'error_stagnation');
+
+  // 3) createLowGainStopTracker preserves seen & streak across a simulated slice boundary
+  const lg1 = createLowGainStopTracker({ patienceRounds: 2 });
+  const readCall = [{ name: 'search_kb', args: { q: 'x' } }];
+  const readResp = [{ functionResponse: { name: 'search_kb', response: { result: { ok: true, hit: 'alpha' } } } }];
+  assert.equal(lg1.recordRound({ calls: readCall, responseParts: readResp }).shouldStop, false); // sees alpha
+  const r2 = lg1.recordRound({ calls: readCall, responseParts: readResp }); // streak = 1
+  assert.equal(r2.shouldStop, false);
+  assert.equal(r2.streak, 1);
+  const lg2 = createLowGainStopTracker({ patienceRounds: 2, initialState: lg1.exportState() });
+  const r3 = lg2.recordRound({ calls: readCall, responseParts: readResp }); // streak = 2 -> stop!
+  assert.equal(r3.shouldStop, true);
+  assert.equal(r3.reason, 'low_gain_plateau');
+
+  // 4) buildLoopCheckpoint normalizes and preserves loopGuardState
+  const cp = buildLoopCheckpoint({
+    jobId: 'j1',
+    runId: 'r1',
+    recentCallSignatures: detA.getHistory(),
+    loopGuardState: {
+      repeatState: savedCycleState,
+      lowGainState: lg1.exportState(),
+      loopRecoveryAttempted: true,
+    },
+  });
+  assert.equal(cp.loopGuardState?.loopRecoveryAttempted, true);
+  assert.equal(cp.loopGuardState?.lowGainState?.streak, 1);
+  assert.equal(cp.loopGuardState?.repeatState?.cycleHistory?.length, 5);
+  assert.deepEqual(normalizeLoopGuardState(null), null);
+
+  // 5) runManagedToolLoop restores loopGuardState across a slice pause and enforces loopRecoveryAttempted=true (hard-stop, no second pivot)
+  let pausedLoopGuardState: any = null;
+  let slice1Turns = 0;
+  const slice1 = await runManagedToolLoop({
+    keys: ['test-key'],
+    maxRounds: 8,
+    sliceRounds: 2,
+    enableLowGainStopping: true,
+    lowGainPatienceRounds: 3,
+    enableSpeculativeCache: false,
+    contents: [{ role: 'user', parts: [{ text: 'Inspect in slices' }] }],
+    generateRound: async () => {
+      slice1Turns += 1;
+      const fc = { name: 'search_kb', args: { q: `slice1-q-${slice1Turns}` } };
+      return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+    },
+    executeCallBatch: async ({ calls }: any) => ({
+      paused: false,
+      responseParts: calls.map((c: any) => ({
+        functionResponse: { name: c.name, response: { result: { ok: true, hit: 'shared-evidence' } } },
+      })),
+    }),
+    onSlicePause: async (info: any) => {
+      pausedLoopGuardState = info.loopGuardState;
+      return true;
+    },
+  });
+  assert.equal(slice1.sliced, true);
+  assert.ok(pausedLoopGuardState);
+  assert.equal(pausedLoopGuardState.lowGainState?.streak, 1);
+  assert.equal(pausedLoopGuardState.lowGainState?.seenCount, 1);
+
+  // Now simulate a resumed slice where loopRecoveryAttempted was already consumed
+  let hardStopped = false;
+  const resumedRes = await runManagedToolLoop({
+    keys: ['test-key'],
+    round: 3,
+    maxRounds: 8,
+    enableLowGainStopping: false,
+    enableLoopGuardRecovery: true,
+    enableSpeculativeCache: false,
+    loopGuardState: {
+      repeatState: {
+        history: [[buildToolCallSignature('search_kb', { q: 'dup' })], [buildToolCallSignature('search_kb', { q: 'dup' })]],
+        cycleHistory: [[buildToolCallSignature('search_kb', { q: 'dup' })], [buildToolCallSignature('search_kb', { q: 'dup' })]],
+        outcomeErrorHistory: [],
+      },
+      lowGainState: pausedLoopGuardState.lowGainState,
+      loopRecoveryAttempted: true,
+    },
+    contents: [{ role: 'user', parts: [{ text: 'Resume loop' }] }],
+    generateRound: async () => {
+      const fc = { name: 'search_kb', args: { q: 'dup' } };
+      return { functionCalls: [fc], text: '', content: { role: 'model', parts: [{ functionCall: fc }] } };
+    },
+    executeCallBatch: async () => ({ paused: false, responseParts: [] }),
+    onLoopGuardStop: async () => {
+      hardStopped = true;
+    },
+  });
+  assert.equal(hardStopped, true);
+  assert.equal(resumedRes.loopStopped, true);
+  assert.equal(resumedRes.loopRecoveryAttempted, true);
+});

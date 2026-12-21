@@ -1444,6 +1444,8 @@ export function createWorkspaceHttpRouter({
         progentPolicy: widenedWorkerProgent,
         citedSources: pausedState.citedSources || null,
         recentCallSignatures: Array.isArray(pausedState.recentCallSignatures) ? pausedState.recentCallSignatures : [],
+        loopGuardState: pausedState.loopGuardState || null,
+        sharedBudgetStats: pausedState.sharedBudgetStats || null,
         domainPackId: pausedState.domainPackId || "",
         workspaceTokens: await this.resolveMergedWorkspaceTokens(
           request,
