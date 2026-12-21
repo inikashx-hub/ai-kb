@@ -15,6 +15,35 @@ Modes:
 EOF
 }
 
+ensure_env_secrets() {
+  if [ ! -f .env ] && [ -f .env.example ]; then
+    cp .env.example .env
+    echo "Created .env from .env.example — fill in GEMINI_API_KEY before exposing publicly."
+  fi
+  if [ ! -f .env ]; then
+    return 0
+  fi
+  for KEY in SANDBOX_WORKER_SECRET WORKSPACE_AUTH_SECRET; do
+    CURRENT="$(grep -E "^${KEY}=" .env | tail -n1 | cut -d= -f2- | tr -d '[:space:]' || true)"
+    if [ -z "$CURRENT" ]; then
+      if command -v openssl >/dev/null 2>&1; then
+        GEN="$(openssl rand -hex 32)"
+      elif command -v node >/dev/null 2>&1; then
+        GEN="$(node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))")"
+      else
+        echo "Warning: ${KEY} is empty and neither openssl nor node is available to generate one." >&2
+        continue
+      fi
+      if grep -qE "^${KEY}=" .env; then
+        awk -v k="$KEY" -v v="$GEN" 'BEGIN{FS=OFS="="} $1==k{$0=k"="v} {print}' .env > .env.tmp && mv .env.tmp .env
+      else
+        printf '\n%s=%s\n' "$KEY" "$GEN" >> .env
+      fi
+      echo "Generated ${KEY} in .env"
+    fi
+  done
+}
+
 case "$MODE" in
   --help|-h)
     usage
@@ -26,8 +55,10 @@ case "$MODE" in
     npm test
     ;;
   --sandbox-image)
-    docker compose --profile sandbox build sandbox-image
+    ensure_env_secrets
+    docker compose build sandbox-worker
     docker compose up -d --build
+    docker compose ps
     ;;
   --cloudflare)
     command -v npx >/dev/null 2>&1 || { echo "npx is required for Wrangler deploy." >&2; exit 1; }
@@ -35,11 +66,9 @@ case "$MODE" in
     npx wrangler deploy
     ;;
   --docker)
-    if [ ! -f .env ] && [ -f .env.example ]; then
-      cp .env.example .env
-      echo "Created .env from .env.example — fill in GEMINI_API_KEY and WORKSPACE_AUTH_SECRET before exposing publicly."
-    fi
+    ensure_env_secrets
     docker compose up -d --build
+    docker compose ps
     ;;
   *)
     usage >&2

@@ -72,7 +72,9 @@ export function extractTransientWorkspaceTokens(rawHeaderOrReq, slotDefs = null)
             }
         }
     }
-    catch { }
+    catch {
+        return out;
+    }
     return out;
 }
 export function mergeWorkspaceTokenMaps(transientTokens = {}, vaultedTokens = {}, slotDefs = null) {
@@ -922,7 +924,9 @@ export async function googleFetchJsonOrText({ url, method = 'GET', token = '', b
             if (parsed?.error?.message)
                 errMsg = `${parsed.error.message} (HTTP ${resp.status})`;
         }
-        catch { }
+        catch {
+            errMsg = text ? `${text.slice(0, 180)} (HTTP ${resp.status})` : errMsg;
+        }
         const err = new Error(errMsg);
         err.httpStatus = resp.status;
         err.status = resp.status === 401 || resp.status === 403 ? resp.status : 502;
@@ -1202,7 +1206,9 @@ export async function executeWorkspaceTool({ toolName = '', args = {}, tokensMap
                 try {
                     await onMorningBriefSynced({ brief, focusSlot });
                 }
-                catch { }
+                catch (err) {
+                    console.warn('[workspace-core] onMorningBriefSynced failed:', err instanceof Error ? err.message : String(err));
+                }
             }
         }
         const calList = Array.isArray(brief?.calendarEvents) ? brief.calendarEvents : [];

@@ -156,7 +156,10 @@ test('sw.js & runtimes implement background Approve/Deny push action protocol', 
   assert.match(serverCode, /Approval ID mismatch or stale notification/);
   assert.match(serverCode, /type:\s*'approval_resolved'/);
 
-  const workerCode = fs.readFileSync(path.join(ROOT_DIR, 'workers/worker-workspace/worker.mjs'), 'utf8');
+  const workerCode = [
+    fs.readFileSync(path.join(ROOT_DIR, 'workers/worker-workspace/worker.mjs'), 'utf8'),
+    fs.readFileSync(path.join(ROOT_DIR, 'workers/worker-workspace/lib/http-router.mjs'), 'utf8'),
+  ].join('\n');
   assert.match(workerCode, /X-Push-Action-Token/);
   assert.match(workerCode, /verifyAndConsumePushActionToken/);
   assert.match(workerCode, /type:\s*"approval_resolved"/);

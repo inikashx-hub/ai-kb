@@ -29,8 +29,8 @@ export const MCP_ROUTING_MODES = [
   },
 ];
 
-const VALID_MODES = new Set(MCP_ROUTING_MODES.map(m => m.id));
-const VALID_SEMANTIC_MODES = new Set(["hybrid", "bm25_only", "embeddings_only"]);
+const VALID_MODES: readonly string[] = Object.freeze(MCP_ROUTING_MODES.map(m => m.id));
+const VALID_SEMANTIC_MODES: readonly string[] = Object.freeze(["hybrid", "bm25_only", "embeddings_only"]);
 
 export function normalizeEcosystemRoutingConfig(cfg: any = {}) {
   const src = cfg && typeof cfg === "object" ? cfg : {};
@@ -39,10 +39,10 @@ export function normalizeEcosystemRoutingConfig(cfg: any = {}) {
   const topKNum = Number.parseInt(String(src.topK ?? 6), 10);
   const coarseLimitRaw = Number.parseInt(String(src.coarseSiteLimit ?? 2), 10);
   return {
-    mode: VALID_MODES.has(rawMode) ? rawMode : "static_all",
+    mode: VALID_MODES.includes(rawMode) ? rawMode : "static_all",
     topK: Number.isFinite(topKNum) ? Math.max(1, Math.min(16, topKNum)) : 6,
     crossServerDedupe: Boolean(src.crossServerDedupe),
-    semanticMode: VALID_SEMANTIC_MODES.has(rawSemantic) ? rawSemantic : "hybrid",
+    semanticMode: VALID_SEMANTIC_MODES.includes(rawSemantic) ? rawSemantic : "hybrid",
     useTransitionPriors: src.useTransitionPriors !== false,
     discoverMetaTool: src.discoverMetaTool !== false,
     coarseToFineSites: Boolean(src.coarseToFineSites),

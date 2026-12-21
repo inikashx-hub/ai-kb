@@ -823,11 +823,13 @@ export function extractGraphUpdatesFromBrowserSession({ session = {}, nowMs = Da
   const urlStr = String(s.url || '').trim();
   if (!urlStr) return { entities, edges, episodes };
 
-  let hostLabel = urlStr.slice(0, 96);
+  let hostLabel: string;
   try {
     const u = new URL(urlStr);
     hostLabel = `${u.hostname}${u.pathname && u.pathname !== '/' ? u.pathname.slice(0, 48) : ''}`;
-  } catch {}
+  } catch {
+    hostLabel = urlStr.slice(0, 96);
+  }
 
   const title = cleanText(s.title || hostLabel, 110);
   const pageEnt = normalizeKgEntity({

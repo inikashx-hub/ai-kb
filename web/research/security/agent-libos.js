@@ -32,7 +32,9 @@ export async function sha256Hex(input = '') {
             try {
                 return await sha256HexAsync(input);
             }
-            catch { }
+            catch {
+                return sha256HexSync(input);
+            }
         }
         return sha256HexSync(input);
     }
@@ -43,7 +45,9 @@ export async function sha256Hex(input = '') {
                 .map(b => b.toString(16).padStart(2, '0'))
                 .join('');
         }
-        catch { }
+        catch {
+            return sha256HexSync(new TextDecoder().decode(input));
+        }
     }
     return sha256HexSync(new TextDecoder().decode(input));
 }

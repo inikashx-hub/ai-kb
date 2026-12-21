@@ -72,7 +72,7 @@ export declare function createEmptyStratumStore(opts?: {
     repoKey?: string;
     workspaceId?: string;
 }): StratumStore;
-export declare function normalizeStratumStore(raw: any, opts?: {
+export declare function normalizeStratumStore(raw: unknown, opts?: {
     repoKey?: string;
     workspaceId?: string;
 }): StratumStore;
@@ -84,7 +84,7 @@ export declare function computeGitCoChangeEdges(logRaw: string, existingEdges?: 
     commitsParsed: number;
     newestCommitHash: string;
 };
-export declare function summarizeSymbolGraphForStratum(graph: any): {
+export declare function summarizeSymbolGraphForStratum(graph: unknown): {
     files: number;
     symbols: number;
     edges: number;
@@ -103,13 +103,15 @@ export declare function evaluateStratumL1ProvenanceGate(input?: {
     verifiedBy?: string;
     tainted?: boolean;
     taintedReasons?: string[];
-    racState?: any;
+    racState?: unknown;
     sessionId?: string;
     workspaceId?: string;
 }): {
     allowed: boolean;
     reason: string;
     riskFlags: string[];
+    rule: string;
+    racDigest: string;
 };
 export declare function upsertStratumL1Note(store: StratumStore, noteInput?: Partial<StratumL1Note>, gate?: {
     allowed: boolean;
@@ -171,7 +173,7 @@ export declare function selectRelevantStratumContext(store: StratumStore, opts?:
     staleL1Count: number;
     promptContext: string;
 };
-export declare function buildShipStratumPayload(input?: any): {
+export declare function buildShipStratumPayload(input?: Record<string, unknown>): {
     l1Candidates: Partial<StratumL1Note>[];
     l2Entry: Partial<StratumL2Entry>;
 };

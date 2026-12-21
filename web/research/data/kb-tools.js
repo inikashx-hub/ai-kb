@@ -374,13 +374,74 @@ export function findAdjacentShardParts(shardItems = [], targetItem = null, maxAd
     picked.sort((a, b) => Number(a.part_idx || 1) - Number(b.part_idx || 1));
     return picked;
 }
+function normalizeRadarConfidence(raw) {
+    const low = String(raw || '').trim().toLowerCase();
+    if (low.startsWith('hi'))
+        return 'High';
+    if (low.startsWith('med') || low.startsWith('mid'))
+        return 'Med';
+    if (low.startsWith('lo'))
+        return 'Low';
+    return '';
+}
+function radarConfRank(conf) {
+    if (conf === 'High')
+        return 3;
+    if (conf === 'Med')
+        return 2;
+    if (conf === 'Low')
+        return 1;
+    return 0;
+}
+function normalizeRadarDate(raw) {
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+        return new Date(raw).toISOString().slice(0, 10);
+    }
+    const s = String(raw || '').trim();
+    if (!s)
+        return '';
+    const ts = Date.parse(s);
+    return Number.isFinite(ts) ? s : '';
+}
+export function canonicalizeRadarTopicKey(rawKey) {
+    const norm = String(rawKey || '').trim().replace(/\s+/g, ' ');
+    if (!norm)
+        return '';
+    const arrowParts = norm.split(/\s*(?:->|→)\s*/);
+    if (arrowParts.length >= 2) {
+        const subj = arrowParts[0].trim().toLowerCase();
+        const topic = arrowParts.slice(1).join(' ').trim().toLowerCase();
+        return `${subj}::${topic}`;
+    }
+    const colonIdx = norm.indexOf(':');
+    if (colonIdx !== -1) {
+        const subj = norm.slice(0, colonIdx).trim().toLowerCase();
+        const topic = norm.slice(colonIdx + 1).trim().toLowerCase();
+        if (subj && topic)
+            return `${subj}::${topic}`;
+    }
+    return norm.toLowerCase();
+}
 export function extractWeakRadarFromHotCore(hotCoreMd = '', vaultTracks = [], subjectFilter = '') {
     const subjNeedle = String(subjectFilter || '').trim().toLowerCase();
     const lines = String(hotCoreMd || '').replace(/\r\n/g, '\n').split('\n');
     const topicCounts = new Map();
     const mistakes = [];
-    const seenMistakes = new Set();
-    const ingestTrackText = (rawText) => {
+    const mistakeBySig = new Map();
+    const bumpTopic = (label, nextCount, isAbsolute = false) => {
+        const cleanLabel = String(label || '').trim();
+        const canonKey = canonicalizeRadarTopicKey(cleanLabel);
+        if (!canonKey)
+            return;
+        const prev = topicCounts.get(canonKey);
+        if (!prev) {
+            topicCounts.set(canonKey, { label: cleanLabel, count: nextCount });
+        }
+        else {
+            prev.count = isAbsolute ? Math.max(prev.count, nextCount) : prev.count + nextCount;
+        }
+    };
+    const ingestTrackText = (rawText, meta) => {
         const m = String(rawText || '').match(/\[TRACK\s*\|([^\]]+)\]/i);
         if (!m)
             return;
@@ -398,19 +459,45 @@ export function extractWeakRadarFromHotCore(hotCoreMd = '', vaultTracks = [], su
         const topic = fields.topic || 'General';
         const error = fields.error || 'Gap';
         const action = fields.action || '';
+        const conf = normalizeRadarConfidence(fields.conf || fields.confidence || meta?.conf || meta?.confidence || '');
+        const date = normalizeRadarDate(fields.date || meta?.date || meta?.createdAt || meta?.timestamp || '');
         const hay = `${subject} ${topic} ${error} ${action}`.toLowerCase();
         if (subjNeedle && !hay.includes(subjNeedle))
             return;
         const sig = `${subject}::${topic}::${error}`.toLowerCase();
-        if (!seenMistakes.has(sig)) {
-            seenMistakes.add(sig);
-            mistakes.push({ subject, topic, error, action });
+        const existing = mistakeBySig.get(sig);
+        if (!existing) {
+            const entry = { subject, topic, error, action };
+            if (conf)
+                entry.conf = conf;
+            if (date)
+                entry.date = date;
+            mistakeBySig.set(sig, entry);
+            mistakes.push(entry);
         }
-        const label = `${subject}: ${topic}`;
-        topicCounts.set(label, (topicCounts.get(label) || 0) + 1);
+        else {
+            if (radarConfRank(conf) > radarConfRank(existing.conf || '')) {
+                existing.conf = conf;
+            }
+            if (date) {
+                const prevTs = existing.date ? Date.parse(String(existing.date)) : NaN;
+                const nextTs = Date.parse(date);
+                if (!Number.isFinite(prevTs) || (Number.isFinite(nextTs) && nextTs > prevTs)) {
+                    existing.date = date;
+                }
+            }
+            if (!existing.action && action)
+                existing.action = action;
+        }
+        bumpTopic(`${subject}: ${topic}`, 1, false);
     };
     for (const vt of Array.isArray(vaultTracks) ? vaultTracks : []) {
-        ingestTrackText(typeof vt === 'string' ? vt : vt?.tag || '');
+        if (typeof vt === 'string') {
+            ingestTrackText(vt);
+        }
+        else {
+            ingestTrackText(vt?.tag || '', vt);
+        }
     }
     for (const ln of lines) {
         if (/\[TRACK\s*\|/i.test(ln)) {
@@ -422,13 +509,14 @@ export function extractWeakRadarFromHotCore(hotCoreMd = '', vaultTracks = [], su
             const label = bulletMatch[1].trim();
             const count = Number(bulletMatch[2] || 1);
             if (!subjNeedle || `${label} ${bulletMatch[3]}`.toLowerCase().includes(subjNeedle)) {
-                topicCounts.set(label, Math.max(topicCounts.get(label) || 0, count));
+                bumpTopic(label, count, true);
             }
         }
     }
-    const topTopics = [...topicCounts.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 8);
+    const topTopics = [...topicCounts.values()]
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 8)
+        .map(({ label, count }) => [label, count]);
     return {
         topTopics,
         mistakes: mistakes.slice(0, 10),
@@ -1305,15 +1393,18 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         const subjectFilter = String(args?.subject || '').trim().toLowerCase();
         const radarData = (await adapters.getRadarData?.({ subjectFilter, signal })) || {};
         const topTopics = Array.isArray(radarData.topTopics) ? radarData.topTopics.slice(0, 8) : [];
-        const mistakes = Array.isArray(radarData.mistakes) ? radarData.mistakes.slice(0, 10) : [];
+        const allMistakes = Array.isArray(radarData.mistakes) ? radarData.mistakes : [];
+        const mistakes = allMistakes.slice(0, 10);
         const filteredClusters = Array.isArray(radarData.semanticClusters)
             ? radarData.semanticClusters.slice(0, 6)
             : [];
         const nowMs = Date.now();
         const highConfByKey = new Map();
         const latestMsByKey = new Map();
-        for (const m of mistakes) {
-            const k = `${m.subject || 'General'} → ${m.topic || 'General'}`.toLowerCase();
+        const lastCorrectMsByKey = new Map();
+        const accuracyByKey = new Map();
+        for (const m of allMistakes) {
+            const k = canonicalizeRadarTopicKey(`${m.subject || 'General'} -> ${m.topic || 'General'}`);
             const rawConf = String(m.conf || m.confidence || '').toLowerCase();
             if (rawConf.startsWith('hi'))
                 highConfByKey.set(k, (highConfByKey.get(k) || 0) + 1);
@@ -1321,20 +1412,47 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
             if (Number.isFinite(ts) && ts > (latestMsByKey.get(k) || 0))
                 latestMsByKey.set(k, ts);
         }
+        const topicStatsMap = radarData?.topicStats && typeof radarData.topicStats === 'object' ? radarData.topicStats : null;
+        if (topicStatsMap) {
+            for (const [rawKey, rawStat] of Object.entries(topicStatsMap)) {
+                const k = canonicalizeRadarTopicKey(rawKey);
+                if (!k || !rawStat || typeof rawStat !== 'object')
+                    continue;
+                const explicitAcc = Number(rawStat.accuracyPct);
+                const correctN = Number(rawStat.correct || 0);
+                const totalN = Number(rawStat.total || (correctN + Number(rawStat.wrong || 0)));
+                if (Number.isFinite(explicitAcc) && explicitAcc >= 0 && explicitAcc <= 100) {
+                    accuracyByKey.set(k, explicitAcc);
+                }
+                else if (totalN > 0) {
+                    accuracyByKey.set(k, (Math.max(0, correctN) / totalN) * 100);
+                }
+                const lcTs = rawStat.lastCorrectDate ? Date.parse(String(rawStat.lastCorrectDate)) : NaN;
+                if (Number.isFinite(lcTs) && lcTs > (lastCorrectMsByKey.get(k) || 0))
+                    lastCorrectMsByKey.set(k, lcTs);
+            }
+        }
         const rankedFocus = topTopics
             .map(([k, v]) => {
             const cnt = Math.max(1, Number(v) || 1);
-            const lowK = String(k || '').toLowerCase();
+            const lowK = canonicalizeRadarTopicKey(String(k || ''));
             const hc = highConfByKey.get(lowK) || 0;
-            const lastMs = latestMsByKey.get(lowK);
+            const lastMs = lastCorrectMsByKey.get(lowK) ?? latestMsByKey.get(lowK);
             const ageDays = lastMs ? Math.max(0, Math.min(30, (nowMs - lastMs) / 86_400_000)) : 7;
             const priority = Number((cnt * (1 + ageDays / 14) * (hc > 0 ? 1.35 : 1)).toFixed(1));
-            const tier = cnt >= 3 || hc >= 2
-                ? 'Worked + Faded Step'
-                : cnt === 2 || hc === 1
-                    ? 'Mains Trap + Hint Cue'
-                    : 'Prelims Cold Sprint';
-            return { label: String(k), cnt, hc, priority, tier };
+            const acc = accuracyByKey.has(lowK) ? Number(accuracyByKey.get(lowK).toFixed(1)) : undefined;
+            const tier = acc !== undefined
+                ? acc < 50
+                    ? 'Worked + Faded Step'
+                    : acc <= 80
+                        ? 'Mains Trap + Hint Cue'
+                        : 'Prelims Cold Sprint'
+                : cnt >= 3 || hc >= 2
+                    ? 'Worked + Faded Step'
+                    : cnt === 2 || hc === 1
+                        ? 'Mains Trap + Hint Cue'
+                        : 'Prelims Cold Sprint';
+            return { label: String(k), cnt, hc, priority, tier, ...(acc !== undefined ? { accuracyPct: acc } : {}) };
         })
             .sort((a, b) => b.priority - a.priority)
             .slice(0, 2);
@@ -1353,7 +1471,7 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
             ...(mistakes.length
                 ? [
                     '## Recent Mistakes',
-                    ...mistakes.map((m) => `- [${m.subject || 'Study'} / ${m.topic || 'General'}${String(m.conf || '').toLowerCase().startsWith('hi') ? ' · High-Conf' : ''}] ${m.error || 'Gap'}: ${m.action || ''}`),
+                    ...mistakes.map((m) => `- [${m.subject || 'Study'} / ${m.topic || 'General'}${String(m.conf || m.confidence || '').toLowerCase().startsWith('hi') ? ' · High-Conf' : ''}] ${m.error || 'Gap'}: ${m.action || ''}`),
                 ]
                 : []),
             ...(filteredClusters.length
@@ -1379,6 +1497,7 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         return {
             toolResult: {
                 citeKey: assigned?.citeKey || '',
+                topFocus: rankedFocus,
                 recurringWeakTopics: topTopics,
                 recentMistakes: mistakes,
                 semanticClusters: filteredClusters,

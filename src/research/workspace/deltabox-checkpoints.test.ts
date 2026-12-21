@@ -173,6 +173,7 @@ test('server-coding DeltaBox fast checkpoints capture before mutations and rever
       sessionId: sid,
       path: 'scratch.js',
       content: 'export const scratch = true;\n',
+      captureSnapshot: true,
     });
     assert.equal(w1.ok, true);
     assert.ok(w1.checkpointId);
@@ -183,6 +184,7 @@ test('server-coding DeltaBox fast checkpoints capture before mutations and rever
       path: 'app.js',
       oldText: 'export const value = 1;',
       newText: 'export const value = 999;',
+      captureSnapshot: true,
     });
     assert.equal(e1.ok, true, `editFile failed: ${JSON.stringify(e1)}`);
     assert.ok(e1.checkpointId);

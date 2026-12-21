@@ -471,7 +471,7 @@ export function createWorkspaceRuntime(deps: {
   const browserSessionRuntime = createBrowserSessionRuntime({
     sandboxRuntime: serverSandbox,
     profilesRoot: DEPLOY_PATHS.browserProfilesDir || path.join(DEPLOY_PATHS.dataDir, 'browser-profiles'),
-    runtimeAdapter: microVmWorkerAdapter.isAvailable() ? microVmWorkerAdapter : null,
+    runtimeAdapter: microVmWorkerAdapter.isConfigured?.() ? microVmWorkerAdapter : null,
   });
   setDefaultBrowserSessionRuntime(browserSessionRuntime);
 
@@ -500,10 +500,12 @@ export function createWorkspaceRuntime(deps: {
   } as any);
 
   function getActiveServerSandboxAdapter() {
+    microVmWorkerAdapter?.maybeAutoRecover?.();
     return microVmWorkerAdapter?.isAvailable?.() ? microVmWorkerAdapter : dockerSandboxAdapter;
   }
 
   function resolveExpressRuntimeAdapter(toolCtx: any = {}) {
+    microVmWorkerAdapter?.maybeAutoRecover?.();
     const decision = selectSandboxRuntimeAdapter({
       preferred: toolCtx?.preferredRuntime || '',
       companionNodeStatus: localEdge?.getLocalNodeStatus?.() || null,
@@ -557,7 +559,7 @@ export function createWorkspaceRuntime(deps: {
       coordinator,
       workspaceId: cleanWs,
       remoteRpcFn,
-      sandboxAdapter: microVmWorkerAdapter?.isAvailable?.() ? microVmWorkerAdapter : null,
+      sandboxAdapter: microVmWorkerAdapter?.isConfigured?.() ? microVmWorkerAdapter : null,
       sandboxRuntime: serverSandbox,
       webSearchExecutor,
     });

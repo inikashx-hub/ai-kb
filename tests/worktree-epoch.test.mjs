@@ -141,6 +141,7 @@ test('worktreeEpoch increments monotonically on mutations, persists, and gates l
       sessionId: sid,
       command: 'node',
       args: ['-e', "require('fs').writeFileSync('extra.txt', 'hello\\n')"],
+      approved: true,
     });
     assert.equal(mutExec.ok, true);
     assert.equal(mutExec.worktreeEpoch, 6);

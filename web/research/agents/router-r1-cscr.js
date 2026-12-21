@@ -313,7 +313,9 @@ export function createCscrRouter({ initialState = null, persistFn = null, nowFn 
             try {
                 persistFn(serialize());
             }
-            catch { }
+            catch (err) {
+                console.warn('[router-r1-cscr] persist failed:', err instanceof Error ? err.message : String(err));
+            }
         }
     };
     const loadState = (raw) => {

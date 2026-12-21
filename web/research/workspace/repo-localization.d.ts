@@ -50,9 +50,12 @@ export interface RepoFileNode {
     lines: number;
 }
 export interface RepoCoChangeEdge {
-    a: string;
-    b: string;
+    a?: string;
+    b?: string;
+    from?: string;
+    to?: string;
     weight?: number;
+    count?: number;
 }
 export interface RepoLocalizationGraph {
     worktreeEpoch?: number;
@@ -105,7 +108,7 @@ export interface Bm25Options {
     pathBoost?: number;
     symbolBoost?: number;
     bodyBoost?: number;
-    files?: ReadonlyMap<string, string> | null;
+    files?: ReadonlyMap<string, string> | Record<string, string> | null;
 }
 /**
  * Computes field-weighted BM25 lexical scores across file paths, extracted symbols,
@@ -212,7 +215,7 @@ export declare function expandCallGraphNeighborhood(graph: RepoLocalizationGraph
 export interface LocalizePprOptions {
     topK?: number;
     expectedEpoch?: number;
-    files?: ReadonlyMap<string, string> | null;
+    files?: ReadonlyMap<string, string> | Record<string, string> | null;
     coChangeEdges?: readonly RepoCoChangeEdge[];
     pprAlpha?: number;
     pprIterations?: number;

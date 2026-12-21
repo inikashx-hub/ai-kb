@@ -1,4 +1,4 @@
-import { escapeHtml, formatStudyRichText, stripHtmlComments, } from "../studio-core.js";
+import { escapeHtml, formatStudyRichText, isTwinDrillSubject, normalizeConfidence, stripHtmlComments, } from "../studio-core.js";
 import { evaluateNemoriPredictionError, } from "../../data/remem-episodic.js";
 import { detectCrossSourceContradictions, sliceAnchorBlock, } from "../../data/search/index.js";
 import { assessMemoryPoisoningRisk, } from "../../security/security-core.js";
@@ -334,21 +334,28 @@ export function normalizeArtifactQuizData(rawInput, fallbackTitle = 'Study Drill
             continue;
         const prompt = String(q.prompt || q.question || q.q || '').trim().slice(0, 2000);
         const rawOpts = Array.isArray(q.options) ? q.options : Array.isArray(q.choices) ? q.choices : [];
-        const options = rawOpts
-            .map((o) => String(o ?? '').trim().slice(0, 500))
-            .filter(Boolean)
+        const optionEntries = rawOpts
+            .map((o, origIdx) => ({ text: String(o ?? '').trim().slice(0, 500), origIdx }))
+            .filter((e) => Boolean(e.text))
             .slice(0, 5);
+        const options = optionEntries.map((e) => e.text);
         if (!prompt || options.length < 2)
             continue;
-        let correctIndex = Number.isInteger(Number(q.correctIndex))
+        let rawCorrectIndex = Number.isInteger(Number(q.correctIndex))
             ? Number(q.correctIndex)
             : Number.isInteger(Number(q.answerIndex))
                 ? Number(q.answerIndex)
                 : -1;
+        let correctIndex = -1;
+        if (rawCorrectIndex >= 0) {
+            correctIndex = optionEntries.findIndex((e) => e.origIdx === rawCorrectIndex);
+        }
         if (correctIndex < 0 && typeof q.answer === 'string') {
             const ans = q.answer.trim().toUpperCase();
-            if (/^[A-E]$/.test(ans))
-                correctIndex = ans.charCodeAt(0) - 65;
+            if (/^[A-E]$/.test(ans)) {
+                const letterOrig = ans.charCodeAt(0) - 65;
+                correctIndex = optionEntries.findIndex((e) => e.origIdx === letterOrig);
+            }
             else {
                 const matchIdx = options.findIndex((o) => o.toLowerCase() === q.answer.trim().toLowerCase());
                 if (matchIdx >= 0)
@@ -360,14 +367,23 @@ export function normalizeArtifactQuizData(rawInput, fallbackTitle = 'Study Drill
         let distractorBugs = [];
         const rawBugs = q.distractorBugs || q.distractor_bugs || q.optionBugs;
         if (Array.isArray(rawBugs)) {
-            distractorBugs = options.map((_, i) => i === correctIndex ? '' : String(rawBugs[i] || '').replace(/[|\r\n]+/g, ' ').trim().slice(0, 140));
+            distractorBugs = optionEntries.map((entry, i) => i === correctIndex ? '' : String(rawBugs[entry.origIdx] || '').replace(/[|\r\n]+/g, ' ').trim().slice(0, 140));
         }
         else if (rawBugs && typeof rawBugs === 'object') {
-            distractorBugs = options.map((_, i) => {
+            distractorBugs = optionEntries.map((entry, i) => {
                 if (i === correctIndex)
                     return '';
-                const letter = String.fromCharCode(65 + i);
-                const rawVal = rawBugs[i] ?? rawBugs[String(i)] ?? rawBugs[letter] ?? rawBugs[letter.toLowerCase()] ?? '';
+                const origLetter = String.fromCharCode(65 + entry.origIdx);
+                const curLetter = String.fromCharCode(65 + i);
+                const rawVal = rawBugs[entry.origIdx] ??
+                    rawBugs[String(entry.origIdx)] ??
+                    rawBugs[origLetter] ??
+                    rawBugs[origLetter.toLowerCase()] ??
+                    rawBugs[i] ??
+                    rawBugs[String(i)] ??
+                    rawBugs[curLetter] ??
+                    rawBugs[curLetter.toLowerCase()] ??
+                    '';
                 return String(rawVal || '').replace(/[|\r\n]+/g, ' ').trim().slice(0, 140);
             });
         }
@@ -444,7 +460,7 @@ export function resolveArtifactQuizSources(artifact = null, threads = [], active
     }
     return normalizePool(activeSources);
 }
-export function evaluateArtifactQuiz(quiz, answersMap = {}, timingsMap = {}) {
+export function evaluateArtifactQuiz(quiz, answersMap = {}, timingsMap = {}, confidenceMap = {}) {
     if (!quiz || !Array.isArray(quiz.questions) || !quiz.questions.length) {
         return {
             total: 0,
@@ -485,6 +501,7 @@ export function evaluateArtifactQuiz(quiz, answersMap = {}, timingsMap = {}) {
         else
             wrong += 1;
         const isSlow = elapsedSec > 75;
+        const conf = normalizeConfidence(confidenceMap?.[q.id] || '');
         const misconception = hasAns && !isCorrect && Array.isArray(q.distractorBugs)
             ? String(q.distractorBugs[selectedIndex] || '').trim()
             : '';
@@ -497,7 +514,8 @@ export function evaluateArtifactQuiz(quiz, answersMap = {}, timingsMap = {}) {
                 : q.explanation
                     ? String(q.explanation).replace(/\s+/g, ' ').slice(0, 110)
                     : `Review ${q.topic || quiz.topic}: ${q.options[q.correctIndex] || ''}`.slice(0, 110);
-            trackTag = `[TRACK | Subject: ${q.subject || quiz.subject} | Topic: ${q.topic || quiz.topic} | Platform: Artifact Quiz | Error: ${errType} | Action: ${act}]`;
+            const confPart = conf ? ` | Conf: ${conf}` : '';
+            trackTag = `[TRACK | Subject: ${q.subject || quiz.subject} | Topic: ${q.topic || quiz.topic} | Platform: Artifact Quiz | Error: ${errType} | Action: ${act}${confPart}]`;
             if (!seenTracks.has(trackTag)) {
                 seenTracks.add(trackTag);
                 trackTags.push(trackTag);
@@ -507,9 +525,11 @@ export function evaluateArtifactQuiz(quiz, answersMap = {}, timingsMap = {}) {
                 subject: q.subject || quiz.subject || 'SBI PO',
                 topic: q.topic || quiz.topic || 'Artifact Drill',
                 type: 'Artifact Drill',
+                ...(conf ? { conf } : {}),
+                ...(misconception ? { misconception } : {}),
                 front: q.prompt,
                 back: `Answer: ${q.options[q.correctIndex] || ''}${misconception ? `\n\nTrap (${optLetter}): ${misconception}` : ''}${q.explanation ? `\n\n${q.explanation}` : ''}`,
-                hint: q.hint || '',
+                hint: [q.hint || '', conf ? `Conf: ${conf}` : ''].filter(Boolean).join(' · '),
             });
         }
         perQuestion.push({
@@ -520,6 +540,7 @@ export function evaluateArtifactQuiz(quiz, answersMap = {}, timingsMap = {}) {
             isCorrect,
             isSlow,
             elapsedSec,
+            ...(conf ? { conf } : {}),
             ...(misconception ? { misconception } : {}),
             trackTag,
         });
@@ -1002,7 +1023,11 @@ export function renderMarkdownSafe(mdText, citations = [], artifacts = []) {
             continue;
         }
         if (/^\[TRACK\s*\|/i.test(trimmed)) {
-            out.push(`<div class="md-track-line"><code>${escapeHtml(trimmed)}</code></div>`);
+            const fields = parseTrackTagFields(trimmed);
+            const twinBtn = isTwinDrillSubject(fields.subject)
+                ? ` <button type="button" class="meta-tag accent md-twin-btn" data-twin-track="${escapeHtml(trimmed)}" style="cursor:pointer;margin-left:6px;" title="Generate a verified unspoiled isomorphic Twin Drill for this mistake">Twin Drill</button>`
+                : '';
+            out.push(`<div class="md-track-line"><code>${escapeHtml(trimmed)}</code>${twinBtn}</div>`);
             i += 1;
             continue;
         }
@@ -1342,7 +1367,9 @@ export function validateArtifactBridgeMessage(data, expectedNonce = '') {
             const topic = String(p.topic || 'Practice').replace(/[|\[\]<>\r\n]+/g, ' ').trim().slice(0, 60) || 'Practice';
             const err = String(p.error || 'Conceptual').replace(/[|\[\]<>\r\n]+/g, ' ').trim().slice(0, 40) || 'Conceptual';
             const act = String(p.action || p.drill || 'Review interactive visualizer scenario').replace(/[|\[\]<>\r\n]+/g, ' ').trim().slice(0, 120);
-            tag = `[TRACK | Subject: ${subj} | Topic: ${topic} | Platform: Artifact Sandbox | Error: ${err} | Action: ${act}]`;
+            const normConf = normalizeConfidence(p.conf ?? p.confidence ?? '');
+            const confPart = normConf ? ` | Conf: ${normConf}` : '';
+            tag = `[TRACK | Subject: ${subj} | Topic: ${topic} | Platform: Artifact Sandbox | Error: ${err} | Action: ${act}${confPart}]`;
         }
         return { ok: true, action, payload: { tag } };
     }

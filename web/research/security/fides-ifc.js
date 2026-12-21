@@ -169,13 +169,13 @@ export function flowsTo(sourceLabel = {}, sinkPolicy = {}) {
         reason: reasons.join('; '),
     };
 }
-const GMAIL_READ_TOOLS = new Set([
+const GMAIL_READ_TOOLS = Object.freeze([
     'ws_gmail_search',
     'ws_gmail_search_messages',
     'ws_gmail_read_message',
     'ws_gmail_get_message',
 ]);
-const WORKSPACE_CONFIDENTIAL_READ_TOOLS = new Set([
+const WORKSPACE_CONFIDENTIAL_READ_TOOLS = Object.freeze([
     'ws_drive_search',
     'ws_drive_search_files',
     'ws_drive_read_file',
@@ -183,8 +183,8 @@ const WORKSPACE_CONFIDENTIAL_READ_TOOLS = new Set([
     'ws_calendar_list_events',
     'ws_tasks_list',
 ]);
-const SECRET_TOOLS = new Set(['browser_request_credential_fill']);
-const WEB_TOOLS = new Set([
+const SECRET_TOOLS = Object.freeze(['browser_request_credential_fill']);
+const WEB_TOOLS = Object.freeze([
     'web_browse_extract',
     'web_interactive_step',
     'browser_takeover',
@@ -197,19 +197,19 @@ export function classifySourceIfcLabel(toolName = '', meta = {}) {
     const clean = String(toolName || '').trim();
     const isStructured = meta?.integrity === 'quarantined_structured' || meta?.structured === true;
     const untrustedInteg = isStructured ? 'quarantined_structured' : 'untrusted_raw';
-    if (WEB_TOOLS.has(clean)) {
+    if (WEB_TOOLS.includes(clean)) {
         return { confidentiality: 'public', integrity: untrustedInteg };
     }
-    if (GMAIL_READ_TOOLS.has(clean)) {
+    if (GMAIL_READ_TOOLS.includes(clean)) {
         return { confidentiality: 'private_workspace', integrity: untrustedInteg };
     }
     if (clean === 'ws_drive_read_file') {
         return { confidentiality: 'private_workspace', integrity: untrustedInteg };
     }
-    if (WORKSPACE_CONFIDENTIAL_READ_TOOLS.has(clean) || clean.startsWith('ws_')) {
+    if (WORKSPACE_CONFIDENTIAL_READ_TOOLS.includes(clean) || clean.startsWith('ws_')) {
         return { confidentiality: 'private_workspace', integrity: meta?.untrusted ? untrustedInteg : 'trusted_internal' };
     }
-    if (SECRET_TOOLS.has(clean)) {
+    if (SECRET_TOOLS.includes(clean)) {
         return { confidentiality: 'secret', integrity: 'trusted_internal' };
     }
     if (clean.startsWith('mcp__')) {
@@ -232,7 +232,7 @@ export function classifySourceIfcLabel(toolName = '', meta = {}) {
     }
     return { confidentiality: 'internal', integrity: 'trusted_internal' };
 }
-const WORKSPACE_SCOPED_WRITE_TOOLS = new Set([
+const WORKSPACE_SCOPED_WRITE_TOOLS = Object.freeze([
     'ws_drive_save_note',
     'ws_calendar_create_event',
     'ws_tasks_upsert',
@@ -260,7 +260,7 @@ export function classifySinkIfcPolicy(toolName = '', effectClasses = [], meta = 
             !cleanTool.startsWith('mcp__realtime-web-search__');
         maxConfidentiality = trustedBuiltIn ? 'private_workspace' : 'external_connector';
     }
-    else if (WORKSPACE_SCOPED_WRITE_TOOLS.has(cleanTool)) {
+    else if (WORKSPACE_SCOPED_WRITE_TOOLS.includes(cleanTool)) {
         maxConfidentiality = 'private_workspace';
     }
     else if (isNetEgress) {

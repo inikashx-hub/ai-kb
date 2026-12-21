@@ -72,7 +72,7 @@ test('ESM bridge: COMA exports & structural partition invariants hold end-to-end
     maxTrustedWorkspaceChars: 1000,
     maxUntrustedChars: 600,
   });
-  assert.equal(rollInputs.preservedTrustedPolicyTurns.length, 1);
+  assert.equal(rollInputs.skippedTrustedPolicyCount, 1);
   assert.ok(rollInputs.trustedText.includes('Verified test suite output'));
   assert.ok(!rollInputs.untrustedText.includes('<standing-rules>'));
   assert.ok(!rollInputs.untrustedText.includes('</session-summary>'));

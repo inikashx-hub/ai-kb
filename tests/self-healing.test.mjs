@@ -215,11 +215,11 @@ test('Self-Healing JS bridge: preserves human-confirmed HITL resume actions and 
   });
   assert.ok(cp.selfHealingState);
   assert.equal(cp.selfHealingState.stats.detectedCount, 1);
-  assert.equal(cp.selfHealingState.driftByConnector['mcp:slack'], 1);
+  assert.equal(cp.selfHealingState.driftCountsByConnector['mcp:slack'], 1);
 
   const hydrated = hydrateCheckpointLoopContents(cp);
   assert.ok(hydrated.selfHealingState);
   assert.equal(hydrated.selfHealingState.stats.detectedCount, 1);
   const renormalized = normalizeSelfHealingState(hydrated.selfHealingState);
-  assert.equal(renormalized.driftByConnector['mcp:slack'], 1);
+  assert.equal(renormalized.driftCountsByConnector['mcp:slack'], 1);
 });

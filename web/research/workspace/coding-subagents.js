@@ -200,7 +200,7 @@ export function detectTaskBoardDagCycle(existingTasks = [], newTaskId = '', newB
     }
     return false;
 }
-function extractExportedSignatures(source = '') {
+export function extractExportedSignatures(source = '') {
     const map = new Map();
     const fnRe = /export\s+(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)]*)\)/g;
     let m;
@@ -263,7 +263,7 @@ export function resolveSubagentModelTier(raw) {
     if (s === 'fast' || s === 'lite' || s === 'cheap' || s === 'haiku' || s.includes('flash-lite') || s.includes('mini')) {
         return 'fast';
     }
-    if (s === 'frontier' || s === 'strong' || s === 'pro' || s === 'opus' || s.includes('sonnet') || s.includes('o3')) {
+    if (s === 'frontier' || s === 'strong' || s === 'pro' || s.includes('opus') || s.includes('sonnet') || s.includes('o3')) {
         return 'frontier';
     }
     return 'balanced';
@@ -277,7 +277,7 @@ export function normalizeSubagentSummary(input = {}) {
         : [];
     const changedFiles = Array.from(new Set((Array.isArray(src.changedFiles) ? src.changedFiles : [])
         .map((f) => String(f || '').replace(/\\/g, '/').trim())
-        .filter(Boolean))).slice(0, 80);
+        .filter((f) => Boolean(f) && !f.startsWith('/') && !f.split('/').includes('..')))).slice(0, 80);
     const v = src.verification && typeof src.verification === 'object' ? src.verification : {};
     const checksRun = Array.isArray(v.checksRun) ? v.checksRun.map((c) => String(c || '').trim()).filter(Boolean).slice(0, 20) : [];
     const confNum = Number(src.confidence);

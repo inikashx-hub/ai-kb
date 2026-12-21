@@ -43,7 +43,9 @@ export async function sha256Hex(input: string | Uint8Array = ''): Promise<string
     if (typeof globalThis?.crypto?.subtle?.digest === 'function') {
       try {
         return await sha256HexAsync(input);
-      } catch {}
+      } catch {
+        return sha256HexSync(input);
+      }
     }
     return sha256HexSync(input);
   }
@@ -53,7 +55,9 @@ export async function sha256Hex(input: string | Uint8Array = ''): Promise<string
       return Array.from(new Uint8Array(digest))
         .map(b => b.toString(16).padStart(2, '0'))
         .join('');
-    } catch {}
+    } catch {
+      return sha256HexSync(new TextDecoder().decode(input));
+    }
   }
   return sha256HexSync(new TextDecoder().decode(input));
 }

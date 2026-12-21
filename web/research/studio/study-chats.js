@@ -132,6 +132,9 @@ export function inferStudyChatOrganization(thread = {}) {
                 inferredFolder = String(tr.topic).slice(0, 64);
             if (tr.error)
                 inferredTags.push(tr.error);
+            const rawConf = String(tr.conf || tr.confidence || '').trim().toLowerCase();
+            if (rawConf.startsWith('hi'))
+                inferredTags.push('high-conf');
         }
     }
     const hay = `${title} ${topicScope}`.toLowerCase();
@@ -373,6 +376,9 @@ export function chunkStudyThreadForSearch(thread = {}, opts = {}) {
                     hooks.add(tr.topic);
                 if (tr.error)
                     hooks.add(tr.error);
+                const rawConf = String(tr.conf || tr.confidence || '').trim().toLowerCase();
+                if (rawConf.startsWith('hi'))
+                    hooks.add('High-Conf');
             }
             if (p._rawSlice) {
                 partsText.push(p._rawSlice);

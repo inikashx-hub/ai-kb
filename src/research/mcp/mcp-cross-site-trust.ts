@@ -347,7 +347,9 @@ export function verifyOriginAttestationEnvelope(
       if (u.protocol === 'https:' || u.protocol === 'http:') {
         normalizedClaimedOrigin = u.origin;
       }
-    } catch {}
+    } catch {
+      normalizedClaimedOrigin = envOriginRaw;
+    }
   }
 
   const originMismatch = Boolean(
@@ -520,7 +522,9 @@ export function detectMidSessionToolInjection({
       if (su.protocol === 'https:' || su.protocol === 'http:') {
         normalizedScriptOrigin = su.origin;
       }
-    } catch {}
+    } catch {
+      normalizedScriptOrigin = String(scriptOrigin || '').trim();
+    }
   }
 
   const effectivePageOrigin = sourceOrigin ? String(sourceOrigin).trim() : verifiedOrigin;

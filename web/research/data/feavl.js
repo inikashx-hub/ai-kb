@@ -321,7 +321,9 @@ export function createSqlFeavlDocRevisionStore({ sql, maxVersionsPerDoc = 40 }) 
                 try {
                     sql.run('INSERT INTO workspace_docs (key_path, content, updated_at) VALUES (?, ?, ?) ON CONFLICT(key_path) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at', key, text, String(updatedAt));
                 }
-                catch { }
+                catch (err) {
+                    console.warn('[feavl] workspace_docs mirror sync failed:', err instanceof Error ? err.message : String(err));
+                }
             }
             return {
                 ok: true,
@@ -351,7 +353,9 @@ export function createSqlFeavlDocRevisionStore({ sql, maxVersionsPerDoc = 40 }) 
             try {
                 sql.run('INSERT INTO workspace_docs (key_path, content, updated_at) VALUES (?, ?, ?) ON CONFLICT(key_path) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at', key, text, nowIso);
             }
-            catch { }
+            catch (err) {
+                console.warn('[feavl] workspace_docs mirror sync failed:', err instanceof Error ? err.message : String(err));
+            }
         }
         return {
             ok: true,

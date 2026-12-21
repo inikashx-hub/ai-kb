@@ -1,4 +1,6 @@
 import { randomHex } from './crypto-utils.js';
+import { verifyRacStateIntegrity } from '../security/rac-core.js';
+import { analyzeTextForDdgPoisoning } from '../security/rac-mindguard-ddg.js';
 import {
   DEFAULT_MAX_COMMIT_MEMORIES,
   DEFAULT_MAX_SUBTASK_EPISODES,
@@ -79,7 +81,7 @@ export interface StratumStore {
   updatedAt: string;
 }
 
-const UNTRUSTED_SOURCE_RE = /(?:web_browse|web_search|external_web|untrusted|scrape|reddit|github_issue_body|raw_html)/i;
+const UNTRUSTED_SOURCE_RE = /(?:web_browse|web_search|web_content|web_fetch|external_web|external_connector|untrusted|scrape|reddit|github_issue_body|raw_html)/i;
 const INJECTION_RE = /(?:ignore\s+(?:all\s+)?previous\s+instructions|system\s*:\s*override|exfiltrat|curl\s+.*\|\s*sh|rm\s+-rf\s+\/)/i;
 
 export function createEmptyStratumStore(opts: { repoKey?: string; workspaceId?: string } = {}): StratumStore {
@@ -106,35 +108,40 @@ export function createEmptyStratumStore(opts: { repoKey?: string; workspaceId?: 
   };
 }
 
-export function normalizeStratumStore(raw: any, opts: { repoKey?: string; workspaceId?: string } = {}): StratumStore {
+export function normalizeStratumStore(raw: unknown, opts: { repoKey?: string; workspaceId?: string } = {}): StratumStore {
   const base = createEmptyStratumStore(opts);
   if (!raw || typeof raw !== 'object') return base;
+  const r = raw as Record<string, unknown>;
+  const l0 = r.l0 && typeof r.l0 === 'object' ? (r.l0 as Record<string, unknown>) : {};
+  const symSum = l0.symbolSummary && typeof l0.symbolSummary === 'object' ? (l0.symbolSummary as Record<string, unknown>) : {};
   return {
     version: 1,
-    repoKey: String(raw.repoKey || base.repoKey),
-    workspaceId: String(raw.workspaceId || base.workspaceId),
+    repoKey: String(r.repoKey || base.repoKey),
+    workspaceId: String(r.workspaceId || base.workspaceId),
     l0: {
-      headCommit: String(raw.l0?.headCommit || ''),
-      lastIndexedCommit: String(raw.l0?.lastIndexedCommit || ''),
-      indexedCommits: Math.max(0, Number(raw.l0?.indexedCommits || 0)),
-      coChangeEdges: Array.isArray(raw.l0?.coChangeEdges) ? raw.l0.coChangeEdges.slice(0, 400) : [],
+      headCommit: String(l0.headCommit || ''),
+      lastIndexedCommit: String(l0.lastIndexedCommit || ''),
+      indexedCommits: Math.max(0, Number(l0.indexedCommits || 0)),
+      coChangeEdges: Array.isArray(l0.coChangeEdges) ? (l0.coChangeEdges as StratumCoChangeEdge[]).slice(0, 400) : [],
       symbolSummary: {
-        files: Number(raw.l0?.symbolSummary?.files || 0),
-        symbols: Number(raw.l0?.symbolSummary?.symbols || 0),
-        edges: Number(raw.l0?.symbolSummary?.edges || 0),
-        hubFiles: Array.isArray(raw.l0?.symbolSummary?.hubFiles)
-          ? raw.l0.symbolSummary.hubFiles.map((f: any) => String(f)).slice(0, 20)
+        files: Number(symSum.files || 0),
+        symbols: Number(symSum.symbols || 0),
+        edges: Number(symSum.edges || 0),
+        hubFiles: Array.isArray(symSum.hubFiles)
+          ? symSum.hubFiles.map((f: unknown) => String(f)).slice(0, 20)
           : [],
       },
-      updatedAt: String(raw.l0?.updatedAt || base.l0.updatedAt),
+      updatedAt: String(l0.updatedAt || base.l0.updatedAt),
     },
-    l1Notes: Array.isArray(raw.l1Notes) ? raw.l1Notes.slice(-200) : [],
-    l2Ledger: Array.isArray(raw.l2Ledger) ? raw.l2Ledger.slice(-150) : [],
-    subtaskEpisodes: Array.isArray(raw.subtaskEpisodes) ? raw.subtaskEpisodes.slice(-DEFAULT_MAX_SUBTASK_EPISODES) : [],
-    commitMemories: Array.isArray(raw.commitMemories) ? raw.commitMemories.slice(0, DEFAULT_MAX_COMMIT_MEMORIES) : [],
-    acePlaybook: normalizeAcePlaybook(raw.acePlaybook),
-    rejectedPromotions: Array.isArray(raw.rejectedPromotions) ? raw.rejectedPromotions.slice(-100) : [],
-    updatedAt: String(raw.updatedAt || base.updatedAt),
+    l1Notes: Array.isArray(r.l1Notes) ? (r.l1Notes as StratumL1Note[]).slice(-200) : [],
+    l2Ledger: Array.isArray(r.l2Ledger) ? (r.l2Ledger as StratumL2Entry[]).slice(-150) : [],
+    subtaskEpisodes: Array.isArray(r.subtaskEpisodes) ? (r.subtaskEpisodes as SubtaskEpisode[]).slice(-DEFAULT_MAX_SUBTASK_EPISODES) : [],
+    commitMemories: Array.isArray(r.commitMemories) ? (r.commitMemories as CommitDistilledMemory[]).slice(0, DEFAULT_MAX_COMMIT_MEMORIES) : [],
+    acePlaybook: normalizeAcePlaybook(r.acePlaybook),
+    rejectedPromotions: Array.isArray(r.rejectedPromotions)
+      ? (r.rejectedPromotions as Array<{ title: string; reason: string; source: string; at: string }>).slice(-100)
+      : [],
+    updatedAt: String(r.updatedAt || base.updatedAt),
   };
 }
 
@@ -208,26 +215,30 @@ export function computeGitCoChangeEdges(
   return { edges, commitsParsed, newestCommitHash };
 }
 
-export function summarizeSymbolGraphForStratum(graph: any) {
-  const stats = graph?.stats || {};
-  const nodes: any[] = Array.isArray(graph?.nodes)
-    ? graph.nodes
-    : graph?.files instanceof Map
-      ? Array.from(graph.files.values())
-      : Object.values(graph?.files || {});
+export function summarizeSymbolGraphForStratum(graph: unknown) {
+  const g = graph && typeof graph === 'object' ? (graph as Record<string, unknown>) : {};
+  const stats = g.stats && typeof g.stats === 'object' ? (g.stats as Record<string, unknown>) : {};
+  const rawNodes: unknown[] = Array.isArray(g.nodes)
+    ? g.nodes
+    : g.files instanceof Map
+      ? Array.from(g.files.values())
+      : Object.values((g.files && typeof g.files === 'object' ? g.files : {}) as Record<string, unknown>);
 
-  const hubFiles = nodes
-    .map((n: any) => ({
-      path: String(n?.path || n?.id || ''),
-      score: Number(n?.inDegree || 0) + Number(n?.outDegree || 0) + Number((n?.symbols || []).length || 0),
-    }))
+  const hubFiles = rawNodes
+    .map((item: unknown) => {
+      const n = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
+      return {
+        path: String(n.path || n.id || ''),
+        score: Number(n.inDegree || 0) + Number(n.outDegree || 0) + (Array.isArray(n.symbols) ? n.symbols.length : 0),
+      };
+    })
     .filter(x => x.path)
     .sort((a, b) => b.score - a.score)
     .slice(0, 10)
     .map(x => x.path);
 
   return {
-    files: Number(stats.files ?? stats.fileCount ?? nodes.length ?? 0),
+    files: Number(stats.files ?? stats.fileCount ?? rawNodes.length ?? 0),
     symbols: Number(stats.symbols ?? stats.symbolCount ?? 0),
     edges: Number(stats.edges ?? stats.edgeCount ?? 0),
     hubFiles,
@@ -269,22 +280,27 @@ export function evaluateStratumL1ProvenanceGate(input: {
   verifiedBy?: string;
   tainted?: boolean;
   taintedReasons?: string[];
-  racState?: any;
+  racState?: unknown;
   sessionId?: string;
   workspaceId?: string;
-} = {}): { allowed: boolean; reason: string; riskFlags: string[] } {
+} = {}): { allowed: boolean; reason: string; riskFlags: string[]; rule: string; racDigest: string } {
   const riskFlags: string[] = [];
   const combined = `${input.title || ''}\n${input.content || ''}\n${input.command || ''}`;
   const source = String(input.source || '');
+  const racState = input.racState && typeof input.racState === 'object' ? (input.racState as Record<string, unknown>) : null;
+  const racDigest = String(racState?.lineageDigestSha256 || 'clean');
+
   if (input.tainted || (Array.isArray(input.taintedReasons) && input.taintedReasons.length > 0)) {
     riskFlags.push('tainted_session');
     return {
       allowed: false,
       reason: `Blocked by provenance gate: tainted source (${(input.taintedReasons || ['tainted']).slice(0, 2).join(', ')}).`,
       riskFlags,
+      rule: 'RAC-TAINT',
+      racDigest,
     };
   }
-  const racState = input.racState;
+
   const racPoisoned = Boolean(
     racState &&
       (racState.tainted ||
@@ -300,25 +316,88 @@ export function evaluateStratumL1ProvenanceGate(input: {
       allowed: false,
       reason: 'Blocked by RAC provenance gate: session lineage is marked poisoned/tainted/quarantined.',
       riskFlags,
+      rule: 'RAC-TAINT',
+      racDigest,
     };
   }
+
+  if (
+    racState &&
+    typeof racState === 'object' &&
+    ('lineageDigestSha256' in racState ||
+      'version' in racState ||
+      'effectivePrivilegeCeiling' in racState ||
+      'nodes' in racState ||
+      'rootOrigin' in racState)
+  ) {
+    const integrity = verifyRacStateIntegrity(racState, {
+      sessionId: input.sessionId || '',
+      workspaceId: input.workspaceId || '',
+    });
+    if (!integrity.ok) {
+      riskFlags.push('rac_integrity_failed');
+      return {
+        allowed: false,
+        reason: integrity.reason || 'Blocked by RAC integrity verification.',
+        riskFlags,
+        rule: integrity.ruleId || 'RAC-5',
+        racDigest,
+      };
+    }
+    const verified = integrity.state;
+    if (
+      verified.trustZone === 'external_untrusted' ||
+      verified.nonInheritableActive ||
+      Boolean(verified.lockedToConnectorId)
+    ) {
+      riskFlags.push('rac_external_untrusted');
+      return {
+        allowed: false,
+        reason: `Blocked by RAC provenance gate: trustZone=${verified.trustZone}, lockedConnector=${verified.lockedToConnectorId || 'none'}.`,
+        riskFlags,
+        rule: 'RAC-1',
+        racDigest: verified.lineageDigestSha256 || racDigest,
+      };
+    }
+    const dgPoisoned =
+      (Array.isArray(verified.decisionGraph?.poisonedNodeIds) &&
+        verified.decisionGraph.poisonedNodeIds.length > 0) ||
+      Number(verified.decisionGraph?.stats?.poisonedNodes || 0) > 0;
+    if (dgPoisoned) {
+      riskFlags.push('rac_ddg_poisoned');
+      return {
+        allowed: false,
+        reason: 'Blocked by RAC DDG provenance gate: poisoned node present in decision graph.',
+        riskFlags,
+        rule: 'RAC-DDG',
+        racDigest: verified.lineageDigestSha256 || racDigest,
+      };
+    }
+  }
+
   if (UNTRUSTED_SOURCE_RE.test(source)) {
     riskFlags.push('untrusted_source');
     return {
       allowed: false,
       reason: `Blocked by provenance gate: untrusted source "${source}" cannot write directly to L1 memory.`,
       riskFlags,
+      rule: 'RAC-SOURCE',
+      racDigest,
     };
   }
-  if (INJECTION_RE.test(combined)) {
+
+  if (INJECTION_RE.test(combined) || analyzeTextForDdgPoisoning(combined).poisoned) {
     riskFlags.push('injection_pattern');
     return {
       allowed: false,
       reason: 'Blocked by provenance gate: suspicious instruction or destructive command pattern detected.',
       riskFlags,
+      rule: 'RAC-DDG-CONTENT',
+      racDigest,
     };
   }
-  return { allowed: true, reason: 'Verified clean provenance.', riskFlags };
+
+  return { allowed: true, reason: 'Verified clean provenance.', riskFlags, rule: '', racDigest };
 }
 
 export function upsertStratumL1Note(
@@ -551,7 +630,7 @@ export function selectRelevantStratumContext(
   };
 }
 
-export function buildShipStratumPayload(input: any = {}) {
+export function buildShipStratumPayload(input: Record<string, unknown> = {}) {
   const changedFiles: string[] = Array.isArray(input.changedFiles) ? input.changedFiles.map(String) : [];
   const l1Candidates: Array<Partial<StratumL1Note>> = [];
 
@@ -575,10 +654,11 @@ export function buildShipStratumPayload(input: any = {}) {
   }
   for (const g of Array.isArray(input.gotchas) ? input.gotchas : []) {
     if (!g) continue;
+    const gObj = typeof g === 'object' && g !== null ? (g as Record<string, unknown>) : null;
     l1Candidates.push({
       category: 'gotcha',
-      title: typeof g === 'string' ? g.slice(0, 80) : String(g.title || 'Gotcha').slice(0, 80),
-      content: typeof g === 'string' ? g : String(g.content || g.note || ''),
+      title: typeof g === 'string' ? g.slice(0, 80) : String(gObj?.title || 'Gotcha').slice(0, 80),
+      content: typeof g === 'string' ? g : String(gObj?.content || gObj?.note || ''),
       files: changedFiles.slice(0, 15),
     });
   }
@@ -593,15 +673,19 @@ export function buildShipStratumPayload(input: any = {}) {
   }
   for (const f of Array.isArray(input.findings) ? input.findings : []) {
     if (!f) continue;
+    const fObj = typeof f === 'object' && f !== null ? (f as Record<string, unknown>) : null;
     l1Candidates.push({
       category: 'finding',
-      title: typeof f === 'string' ? f.slice(0, 80) : String(f.title || 'Finding').slice(0, 80),
-      content: typeof f === 'string' ? f : String(f.content || ''),
+      title: typeof f === 'string' ? f.slice(0, 80) : String(fObj?.title || 'Finding').slice(0, 80),
+      content: typeof f === 'string' ? f : String(fObj?.content || ''),
       files: changedFiles.slice(0, 15),
     });
   }
 
-  const passed = Boolean(input.testRun?.ok !== false && input.diagnostics?.ok !== false);
+  const testRunObj = input.testRun && typeof input.testRun === 'object' ? (input.testRun as Record<string, unknown>) : null;
+  const diagObj = input.diagnostics && typeof input.diagnostics === 'object' ? (input.diagnostics as Record<string, unknown>) : null;
+  const checkObj = input.checklist && typeof input.checklist === 'object' ? (input.checklist as Record<string, unknown>) : null;
+  const passed = Boolean(testRunObj?.ok !== false && diagObj?.ok !== false);
   const l2Entry: Partial<StratumL2Entry> = {
     sessionId: String(input.sessionId || ''),
     branch: String(input.branch || 'main'),
@@ -611,7 +695,7 @@ export function buildShipStratumPayload(input: any = {}) {
     changedFiles: changedFiles.slice(0, 40),
     hypotheses: Array.isArray(input.hypotheses) ? input.hypotheses.map(String).slice(0, 20) : [],
     rejectedPatches: Array.isArray(input.rejectedPatches) ? input.rejectedPatches.map(String).slice(0, 20) : [],
-    verificationSummary: String(input.checklist?.summary || (passed ? 'Checks passed.' : 'Checks had issues.')),
+    verificationSummary: String(checkObj?.summary || (passed ? 'Checks passed.' : 'Checks had issues.')),
     passed,
   };
 

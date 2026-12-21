@@ -2,7 +2,7 @@
  * Targeted dynamic retrieval controller, QBAT adaptive context budget allocation,
  * ContextPilot coordinator grounding stabilization, study remediation & search prompts.
  */
-import { stripHtmlComments } from '../studio-core.js';
+import { buildTwinDrillPrompt, stripHtmlComments } from '../studio-core.js';
 import { selectDiverseCandidates } from '../../data/search/index.js';
 import { DEFAULT_QBAT_CONFIG, allocateSearchAndContextBudgets, extractQueryHardnessFeatures, normalizeQbatConfig, } from '../../data/qbat.js';
 import { stabilizeCoordinatorGrounding } from '../../agents/contextpilot.js';
@@ -469,6 +469,9 @@ export function buildStudyRemediationPrompt(input = {}) {
     const kind = String(input?.kind || 'quiz_item');
     const title = String(input?.title || 'Study Concept').trim();
     const subject = String(input?.subject || '').trim();
+    if (kind === 'twin_drill') {
+        return buildTwinDrillPrompt(input);
+    }
     if (kind === 'semantic_cluster') {
         const concepts = (Array.isArray(input?.concepts) ? input.concepts : []).filter(Boolean).slice(0, 6);
         return [
@@ -533,24 +536,26 @@ export function buildStudyRemediationPrompt(input = {}) {
         .filter(Boolean)
         .join('\n');
 }
-export function buildCoordinatorRetrievalGroundingWithIndex({ goal = '', searchResults = [], coherentUnits = [], weakTopics = [], semanticClusters = [], conflicts = [], contextIndex = null, priorContextIndex = null, maxChars = 2600, } = {}) {
+export function buildCoordinatorRetrievalGroundingWithIndex({ goal = '', searchResults = [], coherentUnits = [], weakTopics = [], topFocus = [], semanticClusters = [], conflicts = [], contextIndex = null, priorContextIndex = null, maxChars = 2600, } = {}) {
     return stabilizeCoordinatorGrounding({
         goal,
         searchResults,
         coherentUnits,
         weakTopics,
+        topFocus,
         semanticClusters,
         conflicts,
         priorContextIndex: contextIndex || priorContextIndex || null,
         maxChars,
     });
 }
-export function buildCoordinatorRetrievalGrounding({ goal = '', searchResults = [], coherentUnits = [], weakTopics = [], semanticClusters = [], conflicts = [], contextIndex = null, priorContextIndex = null, maxChars = 2600, } = {}) {
+export function buildCoordinatorRetrievalGrounding({ goal = '', searchResults = [], coherentUnits = [], weakTopics = [], topFocus = [], semanticClusters = [], conflicts = [], contextIndex = null, priorContextIndex = null, maxChars = 2600, } = {}) {
     return stabilizeCoordinatorGrounding({
         goal,
         searchResults,
         coherentUnits,
         weakTopics,
+        topFocus,
         semanticClusters,
         conflicts,
         priorContextIndex: contextIndex || priorContextIndex || null,

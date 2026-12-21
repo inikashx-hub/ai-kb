@@ -251,7 +251,7 @@ export function detectTaskBoardDagCycle(
   return false;
 }
 
-function extractExportedSignatures(source = ''): Map<string, string> {
+export function extractExportedSignatures(source = ''): Map<string, string> {
   const map = new Map<string, string>();
   const fnRe = /export\s+(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)]*)\)/g;
   let m: RegExpExecArray | null;
@@ -320,7 +320,7 @@ export function resolveSubagentModelTier(raw: unknown): SubagentModelTier {
   if (s === 'fast' || s === 'lite' || s === 'cheap' || s === 'haiku' || s.includes('flash-lite') || s.includes('mini')) {
     return 'fast';
   }
-  if (s === 'frontier' || s === 'strong' || s === 'pro' || s === 'opus' || s.includes('sonnet') || s.includes('o3')) {
+  if (s === 'frontier' || s === 'strong' || s === 'pro' || s.includes('opus') || s.includes('sonnet') || s.includes('o3')) {
     return 'frontier';
   }
   return 'balanced';
@@ -337,7 +337,7 @@ export function normalizeSubagentSummary(input: any = {}) {
     new Set(
       (Array.isArray(src.changedFiles) ? src.changedFiles : [])
         .map((f: any) => String(f || '').replace(/\\/g, '/').trim())
-        .filter(Boolean)
+        .filter((f: string) => Boolean(f) && !f.startsWith('/') && !f.split('/').includes('..'))
     )
   ).slice(0, 80);
   const v = src.verification && typeof src.verification === 'object' ? src.verification : {};

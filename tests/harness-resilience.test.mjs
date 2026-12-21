@@ -588,6 +588,7 @@ test('managed-agent-harness: resolveToolDeclarations surfaces newly discovered t
     contents: [{ role: 'user', parts: [{ text: 'Discover and call a hidden tool' }] }],
     toolDeclarations: activeDecls,
     resolveToolDeclarations: () => [...activeDecls],
+    enableFocusTools: false,
     maxRounds: 4,
     generateRound: async ({ round, toolDeclarations }) => {
       roundSeenToolNames.push({ round, names: toolDeclarations.map(d => d.name) });

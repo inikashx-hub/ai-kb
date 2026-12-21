@@ -594,7 +594,9 @@ export function createPilotBanditRouter({
     if (typeof persistFn === 'function') {
       try {
         persistFn(serialize());
-      } catch {}
+      } catch (err) {
+        console.warn('[pilot-bandit-router] persist failed:', err instanceof Error ? err.message : String(err));
+      }
     }
   };
 
@@ -1468,7 +1470,9 @@ export function createCscrRouter({
     if (typeof persistFn === 'function') {
       try {
         persistFn(serialize());
-      } catch {}
+      } catch (err) {
+        console.warn('[router-r1-cscr] persist failed:', err instanceof Error ? err.message : String(err));
+      }
     }
   };
 

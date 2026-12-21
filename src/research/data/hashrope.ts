@@ -862,7 +862,9 @@ export function createSqlFeavlDocRevisionStore({ sql, maxVersionsPerDoc = 40 }: 
             text,
             String(updatedAt)
           );
-        } catch {}
+        } catch (err) {
+          console.warn('[feavl] workspace_docs mirror sync failed:', err instanceof Error ? err.message : String(err));
+        }
       }
       return {
         ok: true,
@@ -914,7 +916,9 @@ export function createSqlFeavlDocRevisionStore({ sql, maxVersionsPerDoc = 40 }: 
           text,
           nowIso
         );
-      } catch {}
+      } catch (err) {
+        console.warn('[feavl] workspace_docs mirror sync failed:', err instanceof Error ? err.message : String(err));
+      }
     }
 
     return {

@@ -73,9 +73,12 @@ export interface RepoFileNode {
 }
 
 export interface RepoCoChangeEdge {
-  a: string;
-  b: string;
+  a?: string;
+  b?: string;
+  from?: string;
+  to?: string;
   weight?: number;
+  count?: number;
 }
 
 export interface RepoLocalizationGraph {
@@ -274,9 +277,12 @@ function buildNormalizedFileAdjacency(
   }
 
   for (const ce of coChangeEdges) {
-    if (!ce?.a || !ce?.b) continue;
-    const normWeight = Math.min(2.5, Math.max(0.4, Math.log2(1 + Math.max(1, Number(ce.weight) || 1))));
-    addUndirectedFileEdge(ce.a, ce.b, 'co_change', normWeight, undefined, 1.0);
+    const a = String(ce?.a || ce?.from || '').trim();
+    const b = String(ce?.b || ce?.to || '').trim();
+    if (!a || !b) continue;
+    const rawCount = Number(ce?.count ?? ce?.weight ?? 1);
+    const normWeight = Math.min(2.5, Math.max(0.4, Math.log2(1 + Math.max(1, rawCount))));
+    addUndirectedFileEdge(a, b, 'co_change', normWeight, undefined, 1.0);
   }
 
   return { fileIds, nodeMap, neighbors };
@@ -288,7 +294,7 @@ export interface Bm25Options {
   pathBoost?: number;
   symbolBoost?: number;
   bodyBoost?: number;
-  files?: ReadonlyMap<string, string> | null;
+  files?: ReadonlyMap<string, string> | Record<string, string> | null;
 }
 
 /**
@@ -309,7 +315,11 @@ export function computeBm25Scores(
   const pathBoost = Number(opts.pathBoost) || 3.2;
   const symbolBoost = Number(opts.symbolBoost) || 2.8;
   const bodyBoost = Number(opts.bodyBoost) || 1.0;
-  const filesMap = opts.files || null;
+  const filesMap: ReadonlyMap<string, string> | null = !opts.files
+    ? null
+    : opts.files instanceof Map
+      ? opts.files
+      : new Map(Object.entries(opts.files as Record<string, string>));
 
   interface DocEntry {
     path: string;
@@ -1024,7 +1034,7 @@ export function expandCallGraphNeighborhood(
 export interface LocalizePprOptions {
   topK?: number;
   expectedEpoch?: number;
-  files?: ReadonlyMap<string, string> | null;
+  files?: ReadonlyMap<string, string> | Record<string, string> | null;
   coChangeEdges?: readonly RepoCoChangeEdge[];
   pprAlpha?: number;
   pprIterations?: number;
@@ -1198,8 +1208,11 @@ export function localizeWithPpr(
 
   const coChanged: string[] = [];
   for (const e of coChangeEdges) {
-    if (topPaths.has(e.a) && !topPaths.has(e.b) && nodeMap.has(e.b)) coChanged.push(e.b);
-    else if (topPaths.has(e.b) && !topPaths.has(e.a) && nodeMap.has(e.a)) coChanged.push(e.a);
+    const a = String(e?.a || e?.from || '').trim();
+    const b = String(e?.b || e?.to || '').trim();
+    if (!a || !b) continue;
+    if (topPaths.has(a) && !topPaths.has(b) && nodeMap.has(b)) coChanged.push(b);
+    else if (topPaths.has(b) && !topPaths.has(a) && nodeMap.has(a)) coChanged.push(a);
   }
 
   const includeEntities = opts.includeEntities !== false;

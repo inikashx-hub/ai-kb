@@ -57,6 +57,7 @@ export declare function computeTaskBoardReadiness(tasks?: any[]): {
     totalCount: number;
 };
 export declare function detectTaskBoardDagCycle(existingTasks?: any[], newTaskId?: string, newBlockedBy?: string[]): boolean;
+export declare function extractExportedSignatures(source?: string): Map<string, string>;
 export declare function checkSymbolSignatureCompatibility(filePath?: string, baseText?: string, parentText?: string, childText?: string): Array<{
     file: string;
     symbol: string;

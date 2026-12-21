@@ -156,7 +156,9 @@ export function verifyOriginAttestationEnvelope(envelope, { connector = {}, clai
                 normalizedClaimedOrigin = u.origin;
             }
         }
-        catch { }
+        catch {
+            normalizedClaimedOrigin = envOriginRaw;
+        }
     }
     const originMismatch = Boolean(normalizedClaimedOrigin &&
         normalizedClaimedOrigin !== verifiedOrigin &&
@@ -291,7 +293,9 @@ export function detectMidSessionToolInjection({ connector = {}, baselineTools = 
                 normalizedScriptOrigin = su.origin;
             }
         }
-        catch { }
+        catch {
+            normalizedScriptOrigin = String(scriptOrigin || '').trim();
+        }
     }
     const effectivePageOrigin = sourceOrigin ? String(sourceOrigin).trim() : verifiedOrigin;
     if (normalizedScriptOrigin &&

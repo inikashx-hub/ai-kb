@@ -83,7 +83,7 @@ export declare function createDynamicRetrievalController({ runRetrieve, onUpdate
 };
 export declare function normalizeSearchBridgeQuery(raw?: string, maxWords?: number): string;
 export declare function buildStudyRemediationPrompt(input?: any): string;
-export declare function buildCoordinatorRetrievalGroundingWithIndex({ goal, searchResults, coherentUnits, weakTopics, semanticClusters, conflicts, contextIndex, priorContextIndex, maxChars, }?: any): {
+export declare function buildCoordinatorRetrievalGroundingWithIndex({ goal, searchResults, coherentUnits, weakTopics, topFocus, semanticClusters, conflicts, contextIndex, priorContextIndex, maxChars, }?: any): {
     text: string;
     contextIndex: {
         version: number;
@@ -118,7 +118,7 @@ export declare function buildCoordinatorRetrievalGroundingWithIndex({ goal, sear
         prefixHash: string;
     };
 };
-export declare function buildCoordinatorRetrievalGrounding({ goal, searchResults, coherentUnits, weakTopics, semanticClusters, conflicts, contextIndex, priorContextIndex, maxChars, }?: any): string;
+export declare function buildCoordinatorRetrievalGrounding({ goal, searchResults, coherentUnits, weakTopics, topFocus, semanticClusters, conflicts, contextIndex, priorContextIndex, maxChars, }?: any): string;
 export declare function normalizeKbPathKey(raw?: string): string;
 export declare function resolveLibraryPinTargetForKbResult(result?: any, catalogItems?: any[]): {
     id: any;

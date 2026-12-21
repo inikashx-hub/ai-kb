@@ -20,6 +20,7 @@ export interface DailyBriefItem {
     headingAnswer: string;
     thoughtProcess: string;
     trigger: string;
+    distractorBugs?: Record<string, string>;
 }
 export declare function parseDailyBriefMarkdown(mdText?: string): {
     date: string;
@@ -57,6 +58,8 @@ export declare function computeDeckStats(cards: any[], progressMap?: Record<stri
     mastered: number;
     reviewedToday: number;
 };
+export declare function normalizeConfidence(raw?: any): 'High' | 'Med' | 'Low' | '';
+export declare function confidenceRank(raw?: any): number;
 export declare function formatTrackLog({ subject, topic, platform, error, action, conf, }: {
     subject?: string;
     topic?: string;
@@ -66,8 +69,8 @@ export declare function formatTrackLog({ subject, topic, platform, error, action
     conf?: string;
 }): string;
 export declare function stableShortHash(str?: string): string;
-export declare function buildQuizMistakeFlashcards(items?: any[], answersMap?: Record<string, string>, timingsMap?: Record<string, number>, slowThresholdSec?: number): any[];
-export declare function evaluateQuizAttempt(items: any[], answersMap?: Record<string, string>, timingsMap?: Record<string, number>, slowThresholdSec?: number): {
+export declare function buildQuizMistakeFlashcards(items?: any[], answersMap?: Record<string, string>, timingsMap?: Record<string, number>, slowThresholdSec?: number, confidenceMap?: Record<string, string>): any[];
+export declare function evaluateQuizAttempt(items: any[], answersMap?: Record<string, string>, timingsMap?: Record<string, number>, slowThresholdSec?: number, confidenceMap?: Record<string, string>): {
     total: number;
     attempted: number;
     correct: number;
@@ -129,4 +132,51 @@ export declare function buildKbRemediationFlashcards({ results, sectionExcerpts,
     subject?: string;
     maxCards?: number;
 }): any[];
+export interface TwinDrillEntry {
+    key: string;
+    status: 'pending' | 'cleared';
+    subject: string;
+    topic: string;
+    updatedAt: string;
+    clearedAt?: string;
+    attempts?: number;
+    verifiedExpr?: string;
+    verifiedValue?: number;
+    trackTag?: string;
+}
+export declare function isTwinDrillSubject(rawSubject?: string): boolean;
+export declare function buildTwinDrillKey({ subject, topic, }: {
+    subject?: string;
+    topic?: string;
+}): string;
+export declare function safeEvalArithmeticExpression(rawExpr: string): {
+    ok: boolean;
+    value?: number;
+    error?: string;
+};
+export declare function verifyTwinDrillAnswer({ expression, claimedAnswer, tolerance, }: {
+    expression: string;
+    claimedAnswer: string | number;
+    tolerance?: number;
+}): {
+    verified: boolean;
+    computed?: number;
+    claimed?: number;
+    delta?: number;
+    reason?: string;
+};
+export declare function buildTwinDrillPrompt(input?: any): string;
+export declare function applyTwinDrillEvent(store: Record<string, TwinDrillEntry> | undefined, { subject, topic, status, trackTag, verifiedExpr, verifiedValue, nowIso, }: {
+    subject?: string;
+    topic?: string;
+    status: 'pending' | 'cleared';
+    trackTag?: string;
+    verifiedExpr?: string;
+    verifiedValue?: number;
+    nowIso?: string;
+}): {
+    store: Record<string, TwinDrillEntry>;
+    key: string;
+    entry: TwinDrillEntry;
+};
 //# sourceMappingURL=studio-core.d.ts.map

@@ -4031,6 +4031,7 @@ test("Worker 1 DO: speculative tool prefetch (vm_list_files -> vm_read_file) and
           threadId: "thread-spec-vm",
           messages: [{ role: "user", text: "List workspace files and read package.json" }],
           allowedConnectors: ["vm"],
+          enableSpeculativeCache: true,
           sliceRounds: 8,
         }),
       }),

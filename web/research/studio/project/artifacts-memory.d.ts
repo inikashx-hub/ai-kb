@@ -70,7 +70,7 @@ export declare function normalizeArtifactQuizData(rawInput: any, fallbackTitle?:
     };
 };
 export declare function resolveArtifactQuizSources(artifact?: any, threads?: any[], activeSources?: any[]): any[];
-export declare function evaluateArtifactQuiz(quiz: any, answersMap?: Record<string, any>, timingsMap?: Record<string, any>): {
+export declare function evaluateArtifactQuiz(quiz: any, answersMap?: Record<string, any>, timingsMap?: Record<string, any>, confidenceMap?: Record<string, any>): {
     total: any;
     attempted: number;
     correct: number;

@@ -192,7 +192,7 @@ export declare function deduplicateConversationContextTurns(turns?: any[], prior
 /**
  * Stabilize coordinator retrieval grounding.
  */
-export declare function stabilizeCoordinatorGrounding({ goal, searchResults, coherentUnits, weakTopics, semanticClusters, conflicts, priorContextIndex, maxChars, }?: any): {
+export declare function stabilizeCoordinatorGrounding({ goal, searchResults, coherentUnits, weakTopics, topFocus, semanticClusters, conflicts, priorContextIndex, maxChars, }?: any): {
     text: string;
     contextIndex: {
         version: number;

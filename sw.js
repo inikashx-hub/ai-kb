@@ -1,8 +1,15 @@
-const CACHE_VERSION = "ai-kb-duet-v17";
+const CACHE_VERSION = "ai-kb-duet-v18";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
   "/web/styles.css",
+  "/web/styles/01-base-and-studio.css",
+  "/web/styles/02-projects-workspace.css",
+  "/web/styles/03-artifacts-and-library.css",
+  "/web/styles/04-tasks-auth-and-connectors.css",
+  "/web/styles/05-security-deploy-and-vault.css",
+  "/web/styles/06-make-studio-and-decks.css",
+  "/web/styles/07-tenancy-and-mcp.css",
   "/web/app.js",
   "/web/lib/duet-core.mjs",
   "/web/lib/studio-core.mjs",

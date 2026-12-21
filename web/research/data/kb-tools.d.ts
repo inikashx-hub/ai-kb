@@ -44,6 +44,7 @@ export declare function probeMarkdownCorpusMatches(markdown: string | undefined,
 }): any[];
 export declare function getKbToolLayerHint(name?: string): string;
 export declare function findAdjacentShardParts(shardItems?: any[], targetItem?: any, maxAdjacent?: number): any[];
+export declare function canonicalizeRadarTopicKey(rawKey: string): string;
 export declare function extractWeakRadarFromHotCore(hotCoreMd?: string, vaultTracks?: any[], subjectFilter?: string): {
     topTopics: [string, number][];
     mistakes: any[];
@@ -108,6 +109,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         sanitizedFlagged?: undefined;
         excerpt?: undefined;
         citeKey?: undefined;
+        topFocus?: undefined;
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
@@ -173,6 +175,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         sanitizedFlagged?: undefined;
         excerpt?: undefined;
         citeKey?: undefined;
+        topFocus?: undefined;
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
@@ -248,6 +251,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         sanitizedFlagged?: undefined;
         excerpt?: undefined;
         citeKey?: undefined;
+        topFocus?: undefined;
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
@@ -312,6 +316,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         sanitizedFlagged?: undefined;
         excerpt?: undefined;
         citeKey?: undefined;
+        topFocus?: undefined;
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
@@ -377,6 +382,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         sanitizedFlagged?: undefined;
         excerpt?: undefined;
         citeKey?: undefined;
+        topFocus?: undefined;
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
@@ -441,6 +447,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         sanitizedFlagged?: undefined;
         excerpt?: undefined;
         citeKey?: undefined;
+        topFocus?: undefined;
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
@@ -504,6 +511,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         partCount?: undefined;
         cduId?: undefined;
         excerpt?: undefined;
+        topFocus?: undefined;
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
@@ -569,6 +577,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         sanitizedFlagged?: undefined;
         excerpt?: undefined;
         citeKey?: undefined;
+        topFocus?: undefined;
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
@@ -633,6 +642,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         sanitizedFlagged?: undefined;
         excerpt?: undefined;
         citeKey?: undefined;
+        topFocus?: undefined;
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
@@ -697,6 +707,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         sanitizedFlagged?: undefined;
         excerpt?: undefined;
         citeKey?: undefined;
+        topFocus?: undefined;
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
@@ -760,6 +771,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         qbatTier: any;
         sanitizedFlagged: boolean;
         excerpt: string;
+        topFocus?: undefined;
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
@@ -824,6 +836,14 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         sanitizedFlagged?: undefined;
         excerpt?: undefined;
         citeKey: any;
+        topFocus: {
+            label: string;
+            cnt: number;
+            hc: number;
+            priority: number;
+            tier: string;
+            accuracyPct?: number;
+        }[];
         recurringWeakTopics: any;
         recentMistakes: any;
         semanticClusters: any;
@@ -888,6 +908,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         sanitizedFlagged?: undefined;
         excerpt?: undefined;
         citeKey?: undefined;
+        topFocus?: undefined;
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
