@@ -1,7 +1,7 @@
 /**
  * Pure runtime-agnostic Google Workspace OAuth token vault helpers.
  */
-import { mergeWorkspaceTokenMaps, sanitizeAccessToken } from './workspace-token-helpers.js';
+import { mergeWorkspaceTokenMaps, sanitizeAccessToken } from './workspace-core.js';
 export { sanitizeAccessToken, mergeWorkspaceTokenMaps };
 export declare const WORKSPACE_TOKEN_DEFAULT_TTL_SEC = 3500;
 export declare const WORKSPACE_TOKEN_REFRESH_SKEW_MS = 60000;

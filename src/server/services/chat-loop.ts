@@ -95,7 +95,10 @@ import {
   resolveSubagentModelTier,
   resolveSubagentToolAllowlist,
 } from '../../../web/lib/coding-session-core.mjs';
-import { resolveAutonomousCodingProfile } from '../../../web/lib/domain-packs-core.mjs';
+import {
+  getStudyRuntimeFeatureDefaults,
+  resolveAutonomousCodingProfile,
+} from '../../../web/lib/domain-packs-core.mjs';
 import {
   DEFAULT_MAX_RUN_STEPS,
   DEFAULT_RUN_SLICE_ROUNDS,
@@ -336,6 +339,51 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       wsCtx?.getActiveDomainPackSync?.(body.domainPackId || extra?.domainPackId || '') ||
       deps.resolveActiveDomainPack(body.domainPackId || extra?.domainPackId || '', workspaceId);
     const isCodePackInitial = isCodeDomainPack(activePack);
+    const packRuntimeDefaults = getStudyRuntimeFeatureDefaults(activePack);
+    const enablePlanCache =
+      body.enablePlanCache === true || extra?.enablePlanCache === true
+        ? true
+        : body.enablePlanCache === false || extra?.enablePlanCache === false
+          ? false
+          : packRuntimeDefaults.enablePlanCache;
+    const enableFocusTools: boolean | 'auto' =
+      body.enableFocusTools === true || extra?.enableFocusTools === true
+        ? true
+        : body.enableFocusTools === 'auto' || extra?.enableFocusTools === 'auto'
+          ? 'auto'
+          : body.enableFocusTools === false || extra?.enableFocusTools === false
+            ? false
+            : packRuntimeDefaults.enableFocusTools;
+    const enableSleepTimeCompute =
+      body.enableSleepTimeCompute === true || extra?.enableSleepTimeCompute === true
+        ? true
+        : body.enableSleepTimeCompute === false || extra?.enableSleepTimeCompute === false
+          ? false
+          : packRuntimeDefaults.enableSleepTimeCompute;
+    const enableSpeculativeCache =
+      body.enableSpeculativeCache === true || extra?.enableSpeculativeCache === true
+        ? true
+        : body.enableSpeculativeCache === false || extra?.enableSpeculativeCache === false
+          ? false
+          : packRuntimeDefaults.enableSpeculativeToolCache;
+    const enableIptc =
+      body.enableIptc === true || extra?.enableIptc === true
+        ? true
+        : body.enableIptc === false || extra?.enableIptc === false
+          ? false
+          : packRuntimeDefaults.enableIptc;
+    const enableSharedContextStore =
+      body.enableSharedContextStore === true || extra?.enableSharedContextStore === true
+        ? true
+        : body.enableSharedContextStore === false || extra?.enableSharedContextStore === false
+          ? false
+          : packRuntimeDefaults.enableSharedContextStore;
+    const enableCheckpointElision =
+      body.enableCheckpointElision === true || extra?.enableCheckpointElision === true
+        ? true
+        : body.enableCheckpointElision === false || extra?.enableCheckpointElision === false
+          ? false
+          : packRuntimeDefaults.enableCheckpointElision;
     const autonomousProfile =
       isCodePackInitial && Boolean(body.autonomousMode || extra?.autonomousMode) && !Boolean(body.planMode || extra?.planMode)
         ? resolveAutonomousCodingProfile(activePack)
@@ -402,7 +450,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     }
     let sleepComputeMatch: any = null;
     try {
-      if (sleepMgr && body.bypassSleepCache !== true) {
+      if (sleepMgr && enableSleepTimeCompute && body.bypassSleepCache !== true) {
         sleepComputeMatch = sleepMgr.lookupForLiveQuery({
           threadId: String(body.threadId || extra?.threadId || '').slice(0, 80),
           topicScope,
@@ -599,7 +647,13 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           ? [...autonomousProfile.defaultToolAllowlist]
           : null,
       contextIndex: budgeted.contextIndex || null,
-      enablePlanCache: body.enablePlanCache !== false && extra?.enablePlanCache !== false,
+      enablePlanCache,
+      enableFocusTools,
+      enableSleepTimeCompute,
+      enableSpeculativeCache,
+      enableIptc,
+      enableSharedContextStore,
+      enableCheckpointElision,
       clarificationResolved: Boolean(body.clarificationResolved || extra?.clarificationResolved),
       preferArtifact: Boolean(body.preferArtifact),
       knowledgeGraphContext,
@@ -4455,16 +4509,21 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     let lastUsedMcpTool = '';
     const toolsEnabled = src.toolsEnabled !== false;
     const planModeActive = isCodePackForRun && Boolean(src.planMode);
+    const runtimeDefaultsForRun = getStudyRuntimeFeatureDefaults(activePack);
+    const enableIptcForRun = src.enableIptc ?? runtimeDefaultsForRun.enableIptc;
+    const enableScsForRun = src.enableSharedContextStore ?? runtimeDefaultsForRun.enableSharedContextStore;
+    const enableCheckpointElisionForRun =
+      src.enableCheckpointElision ?? runtimeDefaultsForRun.enableCheckpointElision;
     const rawToolDecls = toolsEnabled
       ? prependSchemaHintsToDeclarations([
           ...scopedTools.allDeclarations,
           READ_RUN_ARTIFACT_DECLARATION,
           RESTORE_TOOL_OUTPUT_DECLARATION,
-          SCS_READ_TOOL_DECLARATION,
+          ...(enableScsForRun ? [SCS_READ_TOOL_DECLARATION] : []),
           DECLASSIFY_RUN_ARTIFACT_DECLARATION,
           PROGENT_NARROW_POLICY_DECLARATION,
           REMEM_TIMELINE_TOOL_DECLARATION,
-          PTC_EXEC_DECLARATION,
+          ...(enableIptcForRun ? [PTC_EXEC_DECLARATION] : []),
         ])
       : [];
     const toolDecls = planModeActive
@@ -4564,7 +4623,10 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       progentPolicy: activeProgentPolicy,
       racState: hydratedRacState,
       ephemeralArtifacts: new Map(),
-      speculativeCache: deps.getSpeculativeCacheForWorkspace?.(wsId) || createSpeculativeToolCache({ maxEntries: 160 }),
+      speculativeCache:
+        src.enableSpeculativeCache === true
+          ? deps.getSpeculativeCacheForWorkspace?.(wsId) || createSpeculativeToolCache({ maxEntries: 160 })
+          : null,
       geminiKeys: keys,
       currentRound: startRound,
       get abortSignal() {
@@ -5889,7 +5951,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       };
     }
 
-    const scsManifest = wsMcpRegistry?.getSharedContextSummary?.()?.manifest || '';
+    const scsManifest = enableScsForRun ? wsMcpRegistry?.getSharedContextSummary?.()?.manifest || '' : '';
     const loopSystemInstruction = scsManifest ? `${systemInstruction}\n\n${scsManifest}` : systemInstruction;
 
     const baseLoopParams: any = {
@@ -5938,10 +6000,20 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       remainingCalls: src.remainingCalls || [],
       completedResponseParts: src.completedResponseParts || [],
       forceDecision: isResume ? decision : null,
-      speculativeCache: toolCtx.speculativeCache,
+      enableFocusTools: src.enableFocusTools ?? getStudyRuntimeFeatureDefaults(activePack).enableFocusTools,
+      enableSpeculativeCache:
+        src.enableSpeculativeCache ?? getStudyRuntimeFeatureDefaults(activePack).enableSpeculativeToolCache,
+      speculativeCache:
+        (src.enableSpeculativeCache ?? getStudyRuntimeFeatureDefaults(activePack).enableSpeculativeToolCache)
+          ? toolCtx.speculativeCache
+          : null,
       manageSpeculativeCacheInBatch: false,
-      planCache: wsPlanCache,
-      enablePlanCache: src.enablePlanCache !== false,
+      planCache:
+        (src.enablePlanCache ?? getStudyRuntimeFeatureDefaults(activePack).enablePlanCache)
+          ? wsPlanCache
+          : null,
+      enablePlanCache: src.enablePlanCache ?? getStudyRuntimeFeatureDefaults(activePack).enablePlanCache,
+      enableCheckpointElision: enableCheckpointElisionForRun,
       routineId: src.routineId || '',
       domainPackId: activePack?.id || '',
       topicScope: src.topicScope || '',

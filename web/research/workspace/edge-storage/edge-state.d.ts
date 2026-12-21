@@ -1,11 +1,7 @@
-/**
- * Shared pure-ESM persistence & workspace-state core used by both
- * server-edge (Express + node:sqlite) and Cloudflare Durable Object SQLite.
- */
 import { computeNextRoutineRunMs } from '../duet-core.js';
 import type { SqlAdapter } from './sql-adapters.js';
-export declare const WORKSPACE_TOKEN_VAULT_META_KEY = "workspaceTokenVaultEnc";
-export declare const DEFAULT_AUTO_DIGEST_STALE_MS: number;
+import { WORKSPACE_TOKEN_VAULT_META_KEY, DEFAULT_AUTO_DIGEST_STALE_MS } from "./edge-vaults.js";
+export { WORKSPACE_TOKEN_VAULT_META_KEY, DEFAULT_AUTO_DIGEST_STALE_MS };
 export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil, quotaPolicy, emitBroadcast, makeUid, getSigningSecret, getSealKey, fallbackSealKeys, loadExtraVaultEncAsync, saveExtraVaultEncAsync, readScheduleDigestTimestampMs, saveScheduleDigestDoc, getWeakRadar, onDomainPacksMerged, onFollowupChanged, onScheduleMutated, onNotificationCreated, reverseStandingRuleAuditInSnapshot, dispatchFollowupTurn, hasGeminiKeys, autoDigestStaleMs, }?: {
     sql: SqlAdapter;
     getEnv?: () => Record<string, any>;
@@ -287,7 +283,7 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             read: boolean;
         };
     }>;
-    loadWorkspaceVaultAsync: (force?: boolean) => Promise<any>;
+    loadWorkspaceVaultAsync: (force?: boolean) => Promise<import("../workspace-vault.js").WorkspaceVaultStore>;
     saveWorkspaceVaultAsync: (nextVault: any, nowIso?: string) => Promise<import("../workspace-vault.js").WorkspaceVaultStore>;
     getWorkspaceVaultStatusesSync: ({ packId, slotDefs, nowMs }?: any) => {
         slot: string;
@@ -373,7 +369,7 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
     upsertWorkspaceVaultTokensAsync: (entries?: any, { packId, slotDefs, nowMs }?: any) => Promise<{
         ok: boolean;
         updatedSlots: string[];
-        packId: any;
+        packId: string;
         statuses: {
             slot: string;
             packId: string;
@@ -437,7 +433,7 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
     deleteVaultedSlotTokenAsync: ({ packId, slot, nowMs }?: any) => Promise<{
         ok: boolean;
         removed: boolean;
-        packId: any;
+        packId: string;
         statuses: {
             slot: string;
             packId: string;
@@ -526,7 +522,11 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
     refreshScheduleDigestFromVaultAsync: ({ force, packId }?: {
         force?: boolean | undefined;
         packId?: string | undefined;
-    }) => Promise<any>;
+    }) => Promise<{
+        [key: string]: unknown;
+        ok?: boolean;
+        refreshed?: boolean;
+    } | null>;
     listOutboxItems: ({ status, limit }?: {
         limit?: number | undefined;
         status?: string | undefined;
@@ -733,14 +733,33 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         ensureSchema: () => void;
         ensureTigerIndex: () => import("../../data/tiger-graph.js").TigerTemporalGraphIndex;
         getSnapshotSeq: () => number;
-        computeAndRecordSourceDiff: ({ sourceKind, sourceKey, stateObj, nowMs }?: Record<string, any>) => {
+        computeAndRecordSourceDiff: ({ sourceKind, sourceKey, stateObj, nowMs, }?: {
+            sourceKind?: string;
+            sourceKey?: string;
+            stateObj?: Record<string, unknown>;
+            nowMs?: number;
+        }) => {
             changed: boolean;
             isNew: boolean;
             changedFields: string[];
             prevDigest: string;
             nextDigest: string;
         };
-        upsertGraphUpdates: ({ entities, edges, episodes, runId, stepSeq, authorRole, stepEvidenceHash, selfAuthored, predictCalibrate, bypassPredictCalibrate, minNoveltyThreshold, existingMemoryText, nowMs, }?: Record<string, any>) => {
+        upsertGraphUpdates: ({ entities, edges, episodes, runId, stepSeq, authorRole, stepEvidenceHash, selfAuthored, predictCalibrate, bypassPredictCalibrate, minNoveltyThreshold, existingMemoryText, nowMs, }?: {
+            entities?: Array<Record<string, unknown>>;
+            edges?: Array<Record<string, unknown>>;
+            episodes?: Array<Record<string, unknown>>;
+            runId?: string;
+            stepSeq?: number;
+            authorRole?: string;
+            stepEvidenceHash?: string;
+            selfAuthored?: boolean;
+            predictCalibrate?: boolean;
+            bypassPredictCalibrate?: boolean;
+            minNoveltyThreshold?: number;
+            existingMemoryText?: string;
+            nowMs?: number;
+        }) => {
             entityUpserts: number;
             edgeUpserts: number;
             episodeUpserts: number;
@@ -765,10 +784,36 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             edgeId?: string;
             limit?: number;
         }) => {
-            entityVersions: any;
-            edgeVersions: any;
+            entityVersions: {
+                versionId: string;
+                key: string;
+                type: string;
+                label: string;
+                summary: string;
+                sourceKind: string;
+                salience: number;
+                mentionCount: number;
+                validFromMs: number;
+                validToMs: number | null;
+            }[];
+            edgeVersions: {
+                versionId: string;
+                edgeId: string;
+                fromKey: string;
+                toKey: string;
+                relation: string;
+                weight: number;
+                sourceKind: string;
+                validFromMs: number;
+                validToMs: number | null;
+            }[];
         };
-        updateEpisodeEmbedding: ({ episodeId, vec, vecKind, nowMs, }?: Record<string, any>) => {
+        updateEpisodeEmbedding: ({ episodeId, vec, vecKind, nowMs, }?: {
+            episodeId?: string;
+            vec?: ArrayLike<number> | null;
+            vecKind?: string;
+            nowMs?: number;
+        }) => {
             ok: boolean;
             error: string;
             episodeId?: undefined;
@@ -787,13 +832,17 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             maxEpisodes?: number;
             nowMs?: number;
         }) => {
-            episodesIndexed: any;
+            episodesIndexed: number;
             factsIndexed: number;
             causalLinksIndexed: number;
             ok: boolean;
             snapshotSeq: number;
         };
-        getEpisodeFactsAndLinks: ({ episodeId, includeQuarantined, limit }?: Record<string, any>) => {
+        getEpisodeFactsAndLinks: ({ episodeId, includeQuarantined, limit, }?: {
+            episodeId?: string;
+            includeQuarantined?: boolean;
+            limit?: number;
+        }) => {
             ok: boolean;
             error: string;
             quarantined?: undefined;
@@ -814,106 +863,54 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             error?: undefined;
             ok: boolean;
             episode: {
-                id: any;
-                title: any;
-                summary: any;
+                id: unknown;
+                title: {};
+                summary: {};
                 occurredAtMs: number;
-                eventDateIso: any;
+                eventDateIso: {};
                 durationMs: number;
-                outcomeTag: any;
+                outcomeTag: {};
                 metricValue: number | null;
-                gistText: any;
+                gistText: {};
                 taintStatus: string;
             };
-            facts: any;
-            outgoingLinks: any;
-            incomingLinks: any;
+            facts: {
+                id: string;
+                episodeId: string;
+                subjectKey: string;
+                subjectLabel: string;
+                predicate: string;
+                objectKey: string;
+                objectLabel: string;
+                factText: string;
+                occurredAtMs: number;
+                durationMs: number;
+                outcomeTag: string;
+                metricValue: number | null;
+                confidence: number;
+                taintStatus: string;
+            }[];
+            outgoingLinks: import("../../data/kg-store-schema.js").KgSqlRow[];
+            incomingLinks: import("../../data/kg-store-schema.js").KgSqlRow[];
         };
-        queryEpisodicTimelineSync: (opts?: Record<string, any>) => any;
-        queryEpisodicTimeline: (opts?: Record<string, any>) => Promise<any>;
-        queryRelevantGraphContext: (opts?: Record<string, any>) => {
-            entities: any;
-            edges: any;
-            episodes: any[];
-            contextText: string;
-            temporalSpec: {
-                hasFilter: boolean;
-                mode: string;
-                asOfMs: number;
-                startMs: number;
-                endMs: number | null;
-                label: string;
-                nowMs?: undefined;
-            } | {
-                hasFilter: boolean;
-                mode: string;
-                asOfMs: number;
-                startMs: number;
-                endMs: number | null;
-                label: string;
-                nowMs: number;
-            };
+        queryEpisodicTimelineSync: (opts?: Record<string, unknown>) => any;
+        queryEpisodicTimeline: (opts?: Record<string, unknown>) => Promise<any>;
+        queryRelevantGraphContext: (opts?: Record<string, unknown>) => import("../../data/knowledge-graph.js").QueryGraphContextResult;
+        compareGraphTimeWindows: ({ baselineWindow, targetWindow, query, topicScope, sourceKind, entityTypes, limit, nowMs, }?: {
+            baselineWindow?: Record<string, unknown>;
+            targetWindow?: Record<string, unknown>;
+            query?: string;
+            topicScope?: string;
+            sourceKind?: string;
+            entityTypes?: string[] | null;
+            limit?: number;
+            nowMs?: number;
+        }) => import("../../data/knowledge-graph.js").TimeComparisonResult;
+        listGraphSnapshot: (opts?: Record<string, unknown>) => {
             snapshotSeq: number;
-            temporalComparison?: any;
-            episodicTimeline?: any;
-            vectorSearchStats: Record<string, any>;
-        };
-        compareGraphTimeWindows: ({ baselineWindow, targetWindow, query, topicScope, sourceKind, entityTypes, limit, nowMs, }?: Record<string, any>) => {
-            snapshotSeq: number;
-            baseline: {
-                temporalSpec: {
-                    hasFilter: boolean;
-                    mode: string;
-                    asOfMs: number;
-                    startMs: number;
-                    endMs: number | null;
-                    label: string;
-                    nowMs?: undefined;
-                } | {
-                    hasFilter: boolean;
-                    mode: string;
-                    asOfMs: number;
-                    startMs: number;
-                    endMs: number | null;
-                    label: string;
-                    nowMs: number;
-                };
-                episodeTotal: any;
-                topEpisodes: any[];
-                entities: any;
-            };
-            target: {
-                temporalSpec: {
-                    hasFilter: boolean;
-                    mode: string;
-                    asOfMs: number;
-                    startMs: number;
-                    endMs: number | null;
-                    label: string;
-                    nowMs?: undefined;
-                } | {
-                    hasFilter: boolean;
-                    mode: string;
-                    asOfMs: number;
-                    startMs: number;
-                    endMs: number | null;
-                    label: string;
-                    nowMs: number;
-                };
-                episodeTotal: any;
-                topEpisodes: any[];
-                entities: any;
-            };
-            spiked: any[];
-            resolved: any[];
-            persisted: any[];
-            comparisonSummary: string;
-        };
-        listGraphSnapshot: (opts?: Record<string, any>) => {
-            snapshotSeq: number;
-            entities: any;
-            edges: any;
-            episodes: any;
+            entities: import("../../data/knowledge-graph.js").KgVersionedEntity[];
+            edges: import("../../data/knowledge-graph.js").KgVersionedEdge[];
+            episodes: import("../../data/knowledge-graph.js").KgScoredEpisode[];
             temporalSpec: {
                 hasFilter: boolean;
                 mode: string;
@@ -932,9 +929,9 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
                 nowMs: number;
             };
             stats: {
-                entityCount: any;
-                edgeCount: any;
-                episodeCount: any;
+                entityCount: number;
+                edgeCount: number;
+                episodeCount: number;
                 quarantinedCount: number;
                 vectorizedCount: number;
                 entityVersionCount: number;
@@ -945,11 +942,11 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
                 bySource: Record<string, number>;
             };
         };
-        iterateGraphSnapshot: (opts?: Record<string, any>) => {
+        iterateGraphSnapshot: (opts?: Record<string, unknown>) => {
             snapshotSeq: number;
             length: number;
             toArray(): any[];
-            next(): IteratorResult<any, any>;
+            next(): IteratorResult<Record<string, unknown>, any>;
             reset(): void;
             kind: string;
             [Symbol.iterator](): /*elided*/ any;
@@ -1014,8 +1011,8 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             action: string;
             episodeId: string;
             taintStatus: string;
-            summary: any;
-            sourceKind: any;
+            summary: unknown;
+            sourceKind: unknown;
             trustRole: "autonomous_routine" | "coordinator" | "external_untrusted" | "self_authored" | "system" | "user_endorsed" | "worker";
             provenanceHash: string;
             endorsed: boolean;
@@ -1136,54 +1133,54 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
     aeroSketch: {
         ensureSchema: () => void;
         resetMemoryCache: () => void;
-        record: (rawObs?: {}, { streamKey, tsMs }?: {
+        record: (rawObs?: import("../../data/aerosketch.js").AeroObservationInput, { streamKey, tsMs }?: {
             streamKey?: string | undefined;
             tsMs?: number | undefined;
         }) => {
             ok: boolean;
             recorded: number;
             stats: {
-                streamKey: any;
-                engine: any;
+                streamKey: string;
+                engine: string;
                 dim: 6;
-                totalSamples: any;
-                tailSize: any;
-                blockCount: any;
-                minTsMs: any;
-                maxTsMs: any;
+                totalSamples: number;
+                tailSize: number;
+                blockCount: number;
+                minTsMs: number;
+                maxTsMs: number;
             };
         };
-        recordBatch: (observations?: any[], { streamKey }?: {
+        recordBatch: (observations?: import("../../data/aerosketch.js").AeroObservationInput[], { streamKey }?: {
             streamKey?: string | undefined;
         }) => {
             ok: boolean;
             recorded: number;
             stats: {
-                streamKey: any;
-                engine: any;
+                streamKey: string;
+                engine: string;
                 dim: 6;
-                totalSamples: any;
-                tailSize: any;
-                blockCount: any;
-                minTsMs: any;
-                maxTsMs: any;
+                totalSamples: number;
+                tailSize: number;
+                blockCount: number;
+                minTsMs: number;
+                maxTsMs: number;
             };
         };
-        mergeSnapshot: (snapshot?: any, { streamKey }?: {
+        mergeSnapshot: (snapshot?: import("../../data/aerosketch.js").AeroSnapshotInput, { streamKey }?: {
             streamKey?: string | undefined;
         }) => {
             ok: boolean;
-            mergedTailCount: any;
-            mergedBlockCount: any;
+            mergedTailCount: number;
+            mergedBlockCount: number;
             stats: {
-                streamKey: any;
-                engine: any;
+                streamKey: string;
+                engine: string;
                 dim: 6;
-                totalSamples: any;
-                tailSize: any;
-                blockCount: any;
-                minTsMs: any;
-                maxTsMs: any;
+                totalSamples: number;
+                tailSize: number;
+                blockCount: number;
+                minTsMs: number;
+                maxTsMs: number;
             };
         };
         query: ({ streamKey, fromMs, toMs, windowMs, comparePrevMs, }?: {
@@ -1193,102 +1190,49 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             windowMs?: number | null;
             comparePrevMs?: number | null;
         }) => {
-            streamKey: any;
+            streamKey: string;
             stats: {
-                streamKey: any;
-                engine: any;
+                streamKey: string;
+                engine: string;
                 dim: 6;
-                totalSamples: any;
-                tailSize: any;
-                blockCount: any;
-                minTsMs: any;
-                maxTsMs: any;
+                totalSamples: number;
+                tailSize: number;
+                blockCount: number;
+                minTsMs: number;
+                maxTsMs: number;
             };
-            summary: {
-                empty: boolean;
-                sampleCount: number;
-                means: {
-                    [k: string]: number;
-                };
-                mins: {
-                    [k: string]: number;
-                };
-                maxs: {
-                    [k: string]: number;
-                };
-                stddevs: {
-                    [k: string]: number;
-                };
-                pairs: {
-                    queryHardness__retrievalLatencyMs?: undefined;
-                    mistakeRate__queryHardness?: undefined;
-                    mistakeRate__quotaPressure?: undefined;
-                };
-            } | {
-                empty: boolean;
-                sampleCount: number;
-                means: {
-                    [k: string]: number;
-                };
-                mins: {
-                    [k: string]: number;
-                };
-                maxs: {
-                    [k: string]: number;
-                };
-                stddevs: {
-                    [k: string]: number;
-                };
-                pairs: {
-                    queryHardness__retrievalLatencyMs: {
-                        correlation: number;
-                        slopeBPerA: number;
-                        covariance: number;
-                    };
-                    mistakeRate__queryHardness: {
-                        correlation: number;
-                        slopeBPerA: number;
-                        covariance: number;
-                    };
-                    mistakeRate__quotaPressure: {
-                        correlation: number;
-                        slopeBPerA: number;
-                        covariance: number;
-                    };
-                };
-            };
-            previousSummary?: any;
-            recentSamples: any;
+            summary: import("../../data/aerosketch.js").AeroSummary;
+            previousSummary?: import("../../data/aerosketch.js").AeroSummary | undefined;
+            recentSamples: import("../../data/aerosketch.js").AeroSample[];
         };
-        listStreams: () => any;
+        listStreams: () => {
+            streamKey: string;
+            dim: number;
+            totalSamples: number;
+            minTsMs: number;
+            maxTsMs: number;
+            updatedAt: string;
+        }[];
     };
     cavIndex: {
         ensureSchema: () => void;
         resetMemoryCache: () => void;
-        recordStandingRulesAndAudit: ({ rules, auditLog, nowMs }?: {
-            rules?: any[] | null;
-            auditLog?: any[] | null;
+        recordStandingRulesAndAudit: ({ rules, auditLog, nowMs, }?: {
+            rules?: import("../../data/cav-skiplist.js").CavRuleInput[] | null;
+            auditLog?: import("../../data/cav-skiplist.js").CavAuditInput[] | null;
             nowMs?: number;
         }) => {
             changed: number;
         };
         recordTaintStatus: ({ workspaceId, taintState, episodes, nowMs, }?: {
             workspaceId?: string;
-            taintState?: any;
-            episodes?: any[] | null;
+            taintState?: import("../../data/cav-skiplist.js").CavWorkspaceTaintInput | null;
+            episodes?: import("../../data/cav-skiplist.js").CavEpisodeInput[] | null;
             nowMs?: number;
         }) => {
             changed: number;
         };
-        syncFromLiveState: ({ threads, kgEpisodes, standingRules, standingAudit, workspaceId, workspaceTaint, nowMs, }?: {
-            threads?: any[] | null;
-            kgEpisodes?: any[] | null;
-            standingRules?: any[] | null;
-            standingAudit?: any[] | null;
-            workspaceId?: string;
-            workspaceTaint?: any;
-            nowMs?: number;
-        }) => {
+        syncFromLiveState: ({ threads, kgEpisodes, standingRules, standingAudit, workspaceId, workspaceTaint, nowMs, }?: import("../../data/cav-skiplist.js").CavSyncInputs) => {
             ok: boolean;
             changed: number;
         };
@@ -1299,7 +1243,7 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             ok: boolean;
             rootHash: string;
             version: number;
-            entryCount: any;
+            entryCount: number;
             namespaceRoots: Record<string, string>;
             updatedAtMs: number;
         };
@@ -1320,13 +1264,10 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             ok: boolean;
             namespace: string;
             key: string;
-            version: any;
-            entryHash: any;
-            payload: any;
-            siblings: {
-                position: 'left' | 'right';
-                hash: string;
-            }[];
+            version: number;
+            entryHash: string;
+            payload: unknown;
+            siblings: import("../../data/cav-skiplist.js").CavMerkleSibling[];
             namespaceRoot: string;
             namespaceRoots: Record<string, string>;
             rootHash: string;
@@ -1341,22 +1282,26 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
             latestVersion: number;
             rootHash: string;
             namespaceRoots: Record<string, string>;
-            entries: any;
+            entries: import("../../data/cav-skiplist.js").CavDeltaEntry[];
         };
-        applyRemoteDelta: (entries?: any[], { verifyProofs, expectedRemoteRoot }?: {
+        applyRemoteDelta: (entries?: import("../../data/cav-skiplist.js").CavDeltaEntry[], { verifyProofs, expectedRemoteRoot }?: {
             verifyProofs?: boolean;
             expectedRemoteRoot?: string;
         }) => {
             rootHash: string;
             version: number;
-            entryCount: any;
+            entryCount: number;
             namespaceRoots: Record<string, string>;
             updatedAtMs: number;
             ok: boolean;
             appliedCount: number;
-            rejected: any[];
+            rejected: {
+                namespace?: string;
+                key: string;
+                reason: string;
+            }[];
         };
-        diffAgainstRemote: (remoteSummary?: any) => {
+        diffAgainstRemote: (remoteSummary?: import("../../data/cav-skiplist.js").CavMerkleSummary) => {
             inSync: boolean;
             localRoot: string;
             remoteRoot: string;
@@ -1365,16 +1310,16 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
                 ok: boolean;
                 rootHash: string;
                 version: number;
-                entryCount: any;
+                entryCount: number;
                 namespaceRoots: Record<string, string>;
                 updatedAtMs: number;
             };
         };
-        verifyIntegrityAgainstLive: (liveInputs?: any) => {
+        verifyIntegrityAgainstLive: (liveInputs?: import("../../data/cav-skiplist.js").CavSyncInputs) => {
             ok: boolean;
             valid: boolean;
-            checkedCount: any;
-            mismatches: any[];
+            checkedCount: number;
+            mismatches: import("../../data/cav-skiplist.js").CavIntegrityMismatch[];
             rootHash: string;
         };
     };
@@ -1434,7 +1379,11 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         id: string;
         status: string;
     };
-    triggerFollowupById: (followupId: string) => Promise<any>;
+    triggerFollowupById: (followupId: string) => Promise<{
+        ok: boolean;
+        followupId: any;
+        status: string;
+    } | null>;
     getLocalNodeStatus: (nowMs?: number) => {
         node: null;
         lease: {

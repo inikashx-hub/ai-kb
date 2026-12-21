@@ -1,1 +1,1 @@
-export * from '../research/security/financial-policy.js';
+export * from '../research/security/progent-policy.js';

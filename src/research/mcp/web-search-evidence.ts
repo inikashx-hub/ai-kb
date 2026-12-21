@@ -1,0 +1,1595 @@
+// Markdown chunking, boilerplate & hybrid evidence pruning, authority/risk signals, late-interaction reranking, ambiguity filtering, and saturation.
+
+import { bm25fScore, prepItemBm25, tokenizeQuery } from "../data/search/lexical.js";
+import { computeTemporalRecencyScore, normalizeSearchPredicates } from "../data/search/vectors-predicates.js";
+import { scoreChamferMultiVec } from "../data/search/siftmax.js";
+import {
+  applyFinalFilterVerdicts,
+  isolateSentencesInBlock,
+  rrfFuseCandidates,
+  sanitizeRankerText,
+  selectCandidatesForFinalFilter,
+  shouldRunDualOrderFilter,
+  sliceAnchorBlock,
+} from "../data/search/rerank-cdu.js";
+import { evaluateEarlyProbingTermination } from "../data/qbat.js";
+import {
+  type LocatedQuoteSpan,
+  type SearchHit,
+  type TemporalWebSearchPolicy,
+  type WebAuthorityTier,
+  WEB_BOILERPLATE_HEADING_RE,
+  WEB_MD_LINK_ONLY_LINE_RE,
+  WEB_NAV_BOILERPLATE_LINE_RE,
+  assignWebCiteKeys,
+  buildWebIdfMap,
+  canonicalizeWebSearchUrl,
+  computeContentFingerprint,
+  extractDomainFromUrl,
+  inferTemporalWebSearchPolicy,
+  locateVerbatimQuoteSpan,
+  sanitizeWebEvidenceField,
+} from "./web-search-normalize.js";
+import { analyzeRound1QueryCoverage } from "./web-search-planning.js";
+export interface WebMarkdownChunk {
+  chunkId: string;
+  idx: number;
+  heading: string;
+  title: string;
+  url: string;
+  text: string;
+  rawChars: number;
+}
+
+export interface EvidencePruningStats {
+  chunksEvaluated: number;
+  rawChars: number;
+  prunedChars: number;
+  tokenReductionPct: number;
+  lateInteractionUsed: boolean;
+  sentencesEvaluated?: number;
+  sentencesKept?: number;
+  dedupedSpans?: number;
+  prefixCacheOrder?: boolean;
+}
+
+export function normalizeUnitVec(vec: unknown): number[] {
+  if (!vec || typeof (vec as any).length !== "number") return [];
+  const arr = vec as ArrayLike<number>;
+  const n = arr.length;
+  if (!n) return [];
+  let normSq = 0;
+  for (let i = 0; i < n; i++) {
+    const v = Number(arr[i]);
+    if (Number.isFinite(v)) normSq += v * v;
+  }
+  if (normSq <= 1e-12) return [];
+  const inv = 1 / Math.sqrt(normSq);
+  const out = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    const v = Number(arr[i]);
+    out[i] = Number.isFinite(v) ? v * inv : 0;
+  }
+  return out;
+}
+
+export function isBoilerplateWebBlock(blockText = ""): boolean {
+  const raw = String(blockText || "").trim();
+  if (!raw) return true;
+  if (WEB_BOILERPLATE_HEADING_RE.test(raw)) return true;
+
+  const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return true;
+
+  let boilerplateLines = 0;
+  let totalPlainChars = 0;
+  for (const ln of lines) {
+    const plain = ln
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/https?:\/\/\S+/g, "")
+      .replace(/[*_`#>|-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    totalPlainChars += plain.length;
+    if (WEB_NAV_BOILERPLATE_LINE_RE.test(plain) || WEB_MD_LINK_ONLY_LINE_RE.test(ln)) {
+      boilerplateLines += 1;
+    }
+  }
+
+  if (boilerplateLines / lines.length >= 0.6) return true;
+  if (totalPlainChars < 24 && (raw.includes("http") || /\[[^\]]+\]\([^)]+\)/.test(raw))) return true;
+  return false;
+}
+
+function splitLongParagraphToTarget(text: string, targetChars: number): string[] {
+  const clean = String(text || "").trim();
+  if (clean.length <= targetChars * 1.35) return [clean];
+  const sentences = clean.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(Boolean);
+  if (sentences.length <= 1) {
+    const slices: string[] = [];
+    for (let i = 0; i < clean.length; i += targetChars) {
+      slices.push(clean.slice(i, i + targetChars).trim());
+    }
+    return slices.filter(Boolean);
+  }
+  const groups: string[] = [];
+  let buf = "";
+  for (const s of sentences) {
+    if (buf && buf.length + s.length + 1 > targetChars) {
+      groups.push(buf);
+      buf = s;
+    } else {
+      buf = buf ? `${buf} ${s}` : s;
+    }
+  }
+  if (buf) groups.push(buf);
+  return groups;
+}
+
+export function chunkWebMarkdownBlocks(
+  mdText = "",
+  {
+    title = "",
+    url = "",
+    maxBlocks = 24,
+    targetChunkChars = 560,
+  }: {
+    title?: string;
+    url?: string;
+    maxBlocks?: number;
+    targetChunkChars?: number;
+  } = {}
+): WebMarkdownChunk[] {
+  const raw = String(mdText || "").replace(/\r\n/g, "\n").trim();
+  if (!raw) return [];
+
+  const cap = Math.max(1, Math.min(64, Number(maxBlocks) || 24));
+  const chunkLimit = Math.max(220, Math.min(1800, Number(targetChunkChars) || 560));
+
+  // Split by blank lines first while separating heading lines
+  const lines = raw.split("\n");
+  const rawBlocks: Array<{ heading: string; body: string }> = [];
+  let activeHeading = "";
+  let currentPara: string[] = [];
+
+  const flushPara = () => {
+    const body = currentPara.join("\n").trim();
+    currentPara = [];
+    if (body) {
+      rawBlocks.push({ heading: activeHeading, body });
+    }
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^#{1,4}\s+\S/.test(trimmed)) {
+      flushPara();
+      activeHeading = trimmed.replace(/^#+\s*/, "").trim();
+      continue;
+    }
+    if (!trimmed) {
+      flushPara();
+      continue;
+    }
+    currentPara.push(line);
+  }
+  flushPara();
+
+  // Fallback if doc had only a heading
+  if (!rawBlocks.length && activeHeading) {
+    rawBlocks.push({ heading: activeHeading, body: activeHeading });
+  }
+
+  // Filter nav/cookie/footer boilerplate blocks; keep safe fallback if all were filtered
+  const nonBoilerplate = rawBlocks.filter(
+    b => !isBoilerplateWebBlock(b.heading ? `## ${b.heading}\n${b.body}` : b.body)
+  );
+  const effectiveBlocks = nonBoilerplate.length > 0 ? nonBoilerplate : rawBlocks;
+
+  // Group small adjacent blocks under the same heading & split oversized ones along sentences
+  const expanded: Array<{ heading: string; text: string }> = [];
+  for (const blk of effectiveBlocks) {
+    const pieces = splitLongParagraphToTarget(blk.body, chunkLimit);
+    for (const piece of pieces) {
+      const prev = expanded[expanded.length - 1];
+      if (
+        prev &&
+        prev.heading === blk.heading &&
+        prev.text.length + piece.length + 2 <= chunkLimit
+      ) {
+        prev.text = `${prev.text}\n\n${piece}`;
+      } else {
+        expanded.push({ heading: blk.heading, text: piece });
+      }
+    }
+  }
+
+  return expanded.slice(0, cap).map((item, idx) => {
+    const prefixed = item.heading ? `## ${item.heading}\n${item.text}` : item.text;
+    return {
+      chunkId: `${url || "web"}#c${idx + 1}`,
+      idx,
+      heading: item.heading,
+      title: String(title || item.heading || "").trim(),
+      url: String(url || "").trim(),
+      text: prefixed,
+      rawChars: prefixed.length,
+    };
+  });
+}
+
+const EXIT_CONTEXT_DEPENDENCY_RE =
+  /^(?:however|therefore|thus|hence|moreover|furthermore|additionally|meanwhile|consequently|instead|otherwise|specifically|notably|conversely|in\s+contrast|for\s+(?:example|instance)|as\s+a\s+result|under\s+(?:this|these|such)|it\s+|they\s+|this\s+|that\s+|these\s+|those\s+|such\s+)/i;
+
+function splitChunkHeadingAndSentences(chunkText = "", fallbackHeading = ""): { headingLine: string; sentences: string[] } {
+  const raw = String(chunkText || "").replace(/\r\n/g, "\n").trim();
+  if (!raw) return { headingLine: "", sentences: [] };
+  const lines = raw.split("\n");
+  let headingLine = "";
+  let bodyStart = 0;
+  if (lines.length > 1 && /^#{1,4}\s+\S/.test(lines[0].trim())) {
+    headingLine = lines[0].trim();
+    bodyStart = 1;
+  } else if (fallbackHeading) {
+    headingLine = `## ${fallbackHeading}`;
+  }
+
+  const sentences: string[] = [];
+  for (const ln of lines.slice(bodyStart)) {
+    const trimmed = ln.trim();
+    if (!trimmed) continue;
+    if (/^[-*•]\s+/.test(trimmed) && trimmed.length <= 220) {
+      sentences.push(trimmed);
+      continue;
+    }
+    const parts = trimmed.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(Boolean);
+    for (const p of parts) {
+      sentences.push(p);
+    }
+  }
+  return { headingLine, sentences };
+}
+
+/**
+ * EXIT (arXiv:2412.12559) + Provence (arXiv:2501.16214) + RAGBoost (arXiv:2511.07117)
+ * Context-aware sentence-level extractive pruning with adaptive thresholding,
+ * immediate dependency-anchor retention, and fingerprint deduplication.
+ */
+export function pruneChunkContextAwareSentences(
+  chunkText = "",
+  {
+    heading = "",
+    origTokens = [] as string[],
+    synTokens = [] as string[],
+    rawQLow = "",
+    budget = 900,
+    seenSentenceFingerprints = new Set<string>(),
+  }: {
+    heading?: string;
+    origTokens?: string[];
+    synTokens?: string[];
+    rawQLow?: string;
+    budget?: number;
+    seenSentenceFingerprints?: Set<string>;
+  } = {}
+): {
+  prunedBlock: string;
+  sentencesEvaluated: number;
+  sentencesKept: number;
+  dedupedSpans: number;
+} {
+  const { headingLine, sentences } = splitChunkHeadingAndSentences(chunkText, heading);
+  if (!sentences.length) {
+    return {
+      prunedBlock: String(chunkText || "").slice(0, budget).trim(),
+      sentencesEvaluated: 0,
+      sentencesKept: 0,
+      dedupedSpans: 0,
+    };
+  }
+  if (budget >= 800 && sentences.length <= 2 && String(chunkText || "").length <= 280) {
+    const cleanKept: string[] = [];
+    let dedupTiny = 0;
+    for (const s of sentences) {
+      const norm = s.toLowerCase().replace(/[^a-z0-9.%]+/g, " ").replace(/\s+/g, " ").trim();
+      const fp = norm.length >= 24 ? computeContentFingerprint(norm) : "";
+      if (fp && seenSentenceFingerprints.has(fp)) {
+        dedupTiny += 1;
+        continue;
+      }
+      if (fp) seenSentenceFingerprints.add(fp);
+      cleanKept.push(s);
+    }
+    if (cleanKept.length) {
+      const intact = headingLine ? `${headingLine}\n${cleanKept.join(" ")}` : cleanKept.join(" ");
+      return {
+        prunedBlock: intact.slice(0, budget).trim(),
+        sentencesEvaluated: sentences.length,
+        sentencesKept: cleanKept.length,
+        dedupedSpans: dedupTiny,
+      };
+    }
+  }
+
+  const qPhraseClean = String(rawQLow || "").replace(/_+/g, " ").replace(/\s+/g, " ").trim();
+  const scored = sentences.map((sent, idx) => {
+    const norm = sent.toLowerCase().replace(/[^a-z0-9.%]+/g, " ").replace(/\s+/g, " ").trim();
+    const fp = norm.length >= 24 ? computeContentFingerprint(norm) : "";
+    let sc = 0;
+    if (rawQLow.length >= 4 && norm.includes(rawQLow)) sc += 14;
+    else if (qPhraseClean.length >= 4 && norm.includes(qPhraseClean)) sc += 12;
+    let tokMatches = 0;
+    for (const t of origTokens) {
+      if (norm.includes(t)) {
+        tokMatches += 1;
+        sc += /\d/.test(t) ? 5.2 : 4.0;
+      }
+    }
+    for (const t of synTokens) {
+      if (norm.includes(t)) sc += 1.5;
+    }
+    if (tokMatches > 0 && /\d+(?:\.\d+)?%|\$\d|rs\.?\s*\d|\b\d+\s*(?:ms|s|sec|gb|mb|kb|tokens?)\b/i.test(sent)) {
+      sc += 2.0;
+    }
+    return { idx, sent, fp, sc };
+  });
+
+  const peakScore = scored.reduce((m, s) => Math.max(m, s.sc), 0);
+  const dynamicThreshold = peakScore > 0 ? Math.max(1.5, peakScore * 0.34) : 0;
+  const keepIndices = new Set<number>();
+  let dedupedSpans = 0;
+
+  if (peakScore > 0) {
+    const sorted = [...scored].sort((a, b) => b.sc - a.sc || a.idx - b.idx);
+    let usedChars = headingLine ? headingLine.length + 1 : 0;
+
+    for (const item of sorted) {
+      if (item.sc < dynamicThreshold && keepIndices.size > 0) break;
+      if (item.fp && seenSentenceFingerprints.has(item.fp)) {
+        dedupedSpans += 1;
+        continue;
+      }
+      const addLen = item.sent.length + 1;
+      if (usedChars + addLen > budget && keepIndices.size > 0) continue;
+
+      keepIndices.add(item.idx);
+      usedChars += addLen;
+      if (item.fp) seenSentenceFingerprints.add(item.fp);
+
+      // EXIT context dependency retention: preserve immediate preceding setup/referent sentence
+      if (item.idx > 0 && !keepIndices.has(item.idx - 1)) {
+        const prev = scored[item.idx - 1];
+        const needsPrevAnchor =
+          EXIT_CONTEXT_DEPENDENCY_RE.test(item.sent) || prev.sent.length <= 105;
+        if (
+          needsPrevAnchor &&
+          (!prev.fp || !seenSentenceFingerprints.has(prev.fp)) &&
+          usedChars + prev.sent.length + 1 <= budget
+        ) {
+          keepIndices.add(prev.idx);
+          usedChars += prev.sent.length + 1;
+          if (prev.fp) seenSentenceFingerprints.add(prev.fp);
+        }
+      }
+      if (usedChars >= budget * 0.92) break;
+    }
+  }
+
+  // Fallback if all matched sentences were deduped or nothing exceeded threshold
+  if (!keepIndices.size) {
+    let usedChars = headingLine ? headingLine.length + 1 : 0;
+    for (const item of scored) {
+      if (item.fp && seenSentenceFingerprints.has(item.fp)) {
+        dedupedSpans += 1;
+        continue;
+      }
+      if (usedChars + item.sent.length + 1 > budget && keepIndices.size > 0) break;
+      keepIndices.add(item.idx);
+      usedChars += item.sent.length + 1;
+      if (item.fp) seenSentenceFingerprints.add(item.fp);
+      if (usedChars >= budget * 0.85) break;
+    }
+  }
+
+  const keptSentences = scored
+    .filter(s => keepIndices.has(s.idx))
+    .sort((a, b) => a.idx - b.idx)
+    .map(s => s.sent);
+
+  const assembled = headingLine && keptSentences.length
+    ? `${headingLine}\n${keptSentences.join(" ")}`
+    : keptSentences.join(" ") || String(chunkText || "");
+  return {
+    prunedBlock: assembled.slice(0, budget).trim(),
+    sentencesEvaluated: scored.length,
+    sentencesKept: keptSentences.length,
+    dedupedSpans,
+  };
+}
+
+export function prunePassageWithHybridEvidence({
+  fullMarkdown = "",
+  url = "",
+  title = "",
+  focusQuery = "",
+  maxChars = 4800,
+  queryVecs = [],
+  clauseWeights,
+  chunkVecsById = new Map<string, number[]>(),
+  nowMs = Date.now(),
+  publishedAt = "",
+  recencyHalfLifeDays = 30,
+  recencyBoost = 0,
+}: {
+  fullMarkdown?: string;
+  url?: string;
+  title?: string;
+  focusQuery?: string;
+  maxChars?: number;
+  queryVecs?: number[][];
+  clauseWeights?: number[];
+  chunkVecsById?: Map<string, number[]> | Record<string, number[]>;
+  nowMs?: number;
+  publishedAt?: string;
+  recencyHalfLifeDays?: number;
+  recencyBoost?: number;
+} = {}): {
+  prunedText: string;
+  selectedChunks: WebMarkdownChunk[];
+  chunksEvaluated: number;
+  rawChars: number;
+  prunedChars: number;
+  tokenReductionPct: number;
+  usedLateInteraction: boolean;
+  bestBm25: number;
+  bestChamfer: number;
+  chunkDocVecs: number[][];
+  sentencesEvaluated: number;
+  sentencesKept: number;
+  dedupedSpans: number;
+  prefixCacheOrder: boolean;
+} {
+  const cleanRaw = String(fullMarkdown || "").trim();
+  const rawChars = cleanRaw.length;
+  const budget = Math.max(240, Number(maxChars) || 4800);
+  if (!rawChars) {
+    return {
+      prunedText: "",
+      selectedChunks: [],
+      chunksEvaluated: 0,
+      rawChars: 0,
+      prunedChars: 0,
+      tokenReductionPct: 0,
+      usedLateInteraction: false,
+      bestBm25: 0,
+      bestChamfer: 0,
+      chunkDocVecs: [],
+      sentencesEvaluated: 0,
+      sentencesKept: 0,
+      dedupedSpans: 0,
+      prefixCacheOrder: true,
+    };
+  }
+
+  const chunks = chunkWebMarkdownBlocks(cleanRaw, { title, url, maxBlocks: 24, targetChunkChars: 560 });
+  if (!chunks.length) {
+    const sliced = sanitizeRankerText(cleanRaw, budget);
+    const pct = rawChars > 0 ? Math.max(0, Math.round((1 - sliced.length / rawChars) * 100)) : 0;
+    return {
+      prunedText: sliced,
+      selectedChunks: [],
+      chunksEvaluated: 0,
+      rawChars,
+      prunedChars: sliced.length,
+      tokenReductionPct: pct,
+      usedLateInteraction: false,
+      bestBm25: 0,
+      bestChamfer: 0,
+      chunkDocVecs: [],
+      sentencesEvaluated: 0,
+      sentencesKept: 0,
+      dedupedSpans: 0,
+      prefixCacheOrder: true,
+    };
+  }
+
+  const vecMap =
+    chunkVecsById instanceof Map
+      ? chunkVecsById
+      : new Map(Object.entries(chunkVecsById || {}));
+  const normQVecs = (Array.isArray(queryVecs) ? queryVecs : []).map(normalizeUnitVec).filter(v => v.length > 0);
+  const chunkDocVecs: number[][] = [];
+  for (const ch of chunks) {
+    const nv = normalizeUnitVec(vecMap.get(ch.chunkId));
+    if (nv.length > 0) chunkDocVecs.push(nv);
+  }
+
+  const cleanFocus = String(focusQuery || "").trim();
+  if (!cleanFocus) {
+    const joined = chunks.map(c => c.text).join("\n\n").slice(0, budget).trim();
+    const pct = rawChars > 0 ? Math.max(0, Math.round((1 - joined.length / rawChars) * 100)) : 0;
+    return {
+      prunedText: joined,
+      selectedChunks: chunks,
+      chunksEvaluated: chunks.length,
+      rawChars,
+      prunedChars: joined.length,
+      tokenReductionPct: pct,
+      usedLateInteraction: false,
+      bestBm25: 0,
+      bestChamfer: 0,
+      chunkDocVecs,
+      sentencesEvaluated: 0,
+      sentencesKept: 0,
+      dedupedSpans: 0,
+      prefixCacheOrder: true,
+    };
+  }
+
+  const qTok = tokenizeQuery(cleanFocus);
+  const rawQLow = cleanFocus.toLowerCase();
+  const synthItems = chunks.map(ch => ({
+    chunk: ch,
+    it: {
+      doc_id: ch.chunkId,
+      url: url || ch.url || "web",
+      title: sanitizeRankerText(ch.heading || title, 160),
+      summary: sanitizeRankerText(ch.text, 1200),
+      date: publishedAt,
+      hooks: ch.heading ? [sanitizeRankerText(ch.heading, 120)] : [],
+    },
+  }));
+  const idfMap = buildWebIdfMap(synthItems.map(s => s.it));
+  const avgLen = synthItems.reduce((acc, s) => acc + prepItemBm25(s.it).docLen, 0) / Math.max(1, synthItems.length);
+
+  let usedLateInteraction = false;
+  let bestBm25 = 0;
+  let bestChamfer = 0;
+
+  const chunkCands = synthItems.map(s => {
+    const bm = bm25fScore(s.it, qTok, rawQLow, idfMap, avgLen);
+    if (bm.score > bestBm25) bestBm25 = bm.score;
+    const rawVec = vecMap.get(s.chunk.chunkId);
+    const normChunkVec = rawVec ? normalizeUnitVec(rawVec) : [];
+    let chamfer = 0;
+    let clauseRisk = 0;
+    if (normQVecs.length > 0 && normChunkVec.length > 0) {
+      usedLateInteraction = true;
+      const chRes = scoreChamferMultiVec(normQVecs, [{ f: "concept", d: normChunkVec }], {
+        clauseWeights: Array.isArray(clauseWeights) && clauseWeights.length === normQVecs.length ? clauseWeights : undefined,
+      });
+      chamfer = Number(chRes.chamfer || 0);
+      clauseRisk = Number(chRes.clauseRisk || 0);
+      if (chamfer > bestChamfer) bestChamfer = chamfer;
+    }
+    return {
+      chunk: s.chunk,
+      it: s.it,
+      bm: bm.score,
+      chamfer,
+      lexClauseRisk: bm.lexClauseRisk,
+      clauseRisk,
+    };
+  });
+
+  const fused = rrfFuseCandidates(chunkCands, usedLateInteraction, {
+    query: cleanFocus,
+    intent: "search",
+    recencyBoost,
+    recencyHalfLifeDays,
+    referenceDateMs: nowMs,
+    applyHierarchyPrior: false,
+  });
+
+  // EXIT + Provence sentence-level pruning + RAGBoost deduplication & deterministic doc-order emission
+  const { origTokens, synTokens } = qTok;
+  const maxSingle = Math.max(240, Math.min(900, Math.floor(budget * 0.65)));
+  const selectedEntries: Array<{ idx: number; chunk: WebMarkdownChunk; text: string }> = [];
+  const seenSentenceFingerprints = new Set<string>();
+  let sentencesEvaluated = 0;
+  let sentencesKept = 0;
+  let dedupedSpans = 0;
+  let used = 0;
+
+  for (const cand of fused) {
+    if (selectedEntries.length > 0 && used >= 120) {
+      const lexRatio = chunks.length <= 4 ? 0.08 : 0.22;
+      const lowLex = bestBm25 > 0 ? Number(cand.bm || 0) < bestBm25 * lexRatio : Number(cand.bm || 0) <= 0;
+      const lowVec = !usedLateInteraction || Number(cand.chamfer || 0) < Math.max(0.25, bestChamfer * 0.55);
+      if (lowLex && lowVec) {
+        continue;
+      }
+    }
+    const ch: WebMarkdownChunk = cand.chunk;
+    const remBudget = budget - used - (selectedEntries.length > 0 ? 2 : 0);
+    if (remBudget < 120 && selectedEntries.length > 0) break;
+    const blockCap = Math.max(140, Math.min(maxSingle, remBudget));
+
+    let blkText = ch.text;
+    if (origTokens.length) {
+      const sentPruned = pruneChunkContextAwareSentences(ch.text, {
+        heading: ch.heading,
+        origTokens,
+        synTokens,
+        rawQLow,
+        budget: blockCap,
+        seenSentenceFingerprints,
+      });
+      sentencesEvaluated += sentPruned.sentencesEvaluated;
+      sentencesKept += sentPruned.sentencesKept;
+      dedupedSpans += sentPruned.dedupedSpans;
+      if (sentPruned.prunedBlock) {
+        blkText = sentPruned.prunedBlock;
+      }
+    }
+
+    if (!blkText) continue;
+    if (used + blkText.length + 2 > budget && selectedEntries.length > 0) {
+      const tight = origTokens.length
+        ? isolateSentencesInBlock(blkText, origTokens, synTokens, rawQLow, remBudget)
+        : blkText.slice(0, remBudget).trim();
+      if (tight) {
+        selectedEntries.push({ idx: ch.idx, chunk: ch, text: tight });
+        used += tight.length + 2;
+      }
+      break;
+    }
+
+    const clipped = blkText.length > budget ? blkText.slice(0, budget).trim() : blkText;
+    selectedEntries.push({ idx: ch.idx, chunk: ch, text: clipped });
+    used += clipped.length + 2;
+    if (used >= budget * 0.92 || selectedEntries.length >= 8) break;
+  }
+
+  // RAGBoost deterministic document-order reassembly for prefix-cache stability
+  selectedEntries.sort((a, b) => a.idx - b.idx);
+  const selectedChunks = selectedEntries.map(e => e.chunk);
+  let prunedText = selectedEntries.map(e => e.text).join("\n\n").trim();
+  if (!prunedText) {
+    prunedText = sliceAnchorBlock(cleanRaw, cleanFocus, budget);
+  } else if (prunedText.length > budget) {
+    prunedText = sliceAnchorBlock(prunedText, cleanFocus, budget);
+  }
+  const tokenReductionPct = rawChars > 0 ? Math.max(0, Math.round((1 - prunedText.length / rawChars) * 100)) : 0;
+
+  return {
+    prunedText,
+    selectedChunks,
+    chunksEvaluated: chunks.length,
+    rawChars,
+    prunedChars: prunedText.length,
+    tokenReductionPct,
+    usedLateInteraction,
+    bestBm25,
+    bestChamfer,
+    chunkDocVecs,
+    sentencesEvaluated,
+    sentencesKept,
+    dedupedSpans,
+    prefixCacheOrder: true,
+  };
+}
+
+const SEO_SPAM_CLICKBAIT_RE =
+  /\b(?:best\s+\d+\s+.{1,40}\b(?:202\d|tools?|reviews?|deals?)|top\s+\d+\s+.{1,40}\b(?:202\d|tools?|alternatives?)|ultimate\s+guide\s+to|sponsored\s+(?:post|content)|affiliate\s+disclosure|click\s+here\s+now|buy\s+now\s+save|100%\s+free\s+download|seo\s+tips\s+for\s+websites)\b/i;
+
+const SEO_SPAM_DOMAIN_RE =
+  /(?:^|\.)(?:seo-deals|coupon|promo-?codes?|deals-?hub|best-?reviews?|affiliate|clickbait|top10)/i;
+
+const PRIMARY_AUTHORITY_DOMAINS = new Set([
+  "arxiv.org",
+  "aclanthology.org",
+  "openreview.net",
+  "semanticscholar.org",
+  "nature.com",
+  "science.org",
+  "ieee.org",
+  "ieeexplore.ieee.org",
+  "dl.acm.org",
+  "acm.org",
+  "rfc-editor.org",
+  "ietf.org",
+  "w3.org",
+  "modelcontextprotocol.io",
+  "rbi.org.in",
+  "sebi.gov.in",
+  "pubmed.ncbi.nlm.nih.gov",
+  "ncbi.nlm.nih.gov",
+  "nist.gov",
+]);
+
+const OFFICIAL_REFERENCE_DOMAINS = new Set([
+  "wikipedia.org",
+  "en.wikipedia.org",
+  "github.com",
+  "pypi.org",
+  "npmjs.com",
+  "nodejs.org",
+  "python.org",
+  "postgresql.org",
+  "typescriptlang.org",
+  "kubernetes.io",
+  "sqlite.org",
+  "react.dev",
+  "go.dev",
+  "rust-lang.org",
+  "developer.mozilla.org",
+  "cloud.google.com",
+  "ai.google.dev",
+  "platform.openai.com",
+  "docs.anthropic.com",
+  "openalex.org",
+  "doi.org",
+]);
+
+function hostMatchesDomainSet(host: string, set: Set<string>): boolean {
+  if (!host) return false;
+  if (set.has(host)) return true;
+  for (const d of set) {
+    if (host.endsWith(`.${d}`)) return true;
+  }
+  return false;
+}
+
+/**
+ * AuthGR-inspired (ACL 2026 Industry) heuristic source-authority & anti-SEO-spam scorer.
+ */
+export function computeWebSourceAuthoritySignal({
+  url = "",
+  domain = "",
+  rawTitle = "",
+  rawSnippet = "",
+  rawPassage = "",
+  focusedPassage = "",
+}: {
+  url?: string;
+  domain?: string;
+  rawTitle?: string;
+  rawSnippet?: string;
+  rawPassage?: string;
+  focusedPassage?: string;
+} = {}): {
+  authorityScore: number;
+  tier: WebAuthorityTier;
+  bmBoost: number;
+  riskBump: number;
+  reasons: string[];
+} {
+  const host = String(domain || extractDomainFromUrl(url) || "").toLowerCase().replace(/^www\./, "");
+  const combinedRaw = `${rawTitle} ${rawSnippet} ${String(rawPassage || "").slice(0, 2400)}`;
+  const reasons: string[] = [];
+
+  const isSeoText = SEO_SPAM_CLICKBAIT_RE.test(combinedRaw);
+  const isSeoHost = SEO_SPAM_DOMAIN_RE.test(host);
+
+  let boilerplateRatio = 0;
+  if (rawPassage && rawPassage.length >= 240) {
+    const rawLines = rawPassage.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (rawLines.length >= 4) {
+      let boiler = 0;
+      for (const ln of rawLines.slice(0, 40)) {
+        if (WEB_NAV_BOILERPLATE_LINE_RE.test(ln) || WEB_MD_LINK_ONLY_LINE_RE.test(ln)) boiler += 1;
+      }
+      boilerplateRatio = boiler / Math.min(40, rawLines.length);
+    }
+  }
+
+  if (isSeoText || isSeoHost || boilerplateRatio >= 0.55) {
+    if (isSeoText) reasons.push("seo_clickbait_signal");
+    if (isSeoHost) reasons.push("seo_domain_pattern");
+    if (boilerplateRatio >= 0.55) reasons.push("high_boilerplate_density");
+    return {
+      authorityScore: 0.18,
+      tier: "low_trust_seo",
+      bmBoost: -2.0,
+      riskBump: 0.24,
+      reasons,
+    };
+  }
+
+  const isGovOrEdu = /\.(?:gov|edu|ac\.[a-z]{2}|gov\.[a-z]{2}|europa\.eu)$/i.test(host);
+  if (hostMatchesDomainSet(host, PRIMARY_AUTHORITY_DOMAINS) || isGovOrEdu) {
+    reasons.push("primary_authority_domain");
+    return {
+      authorityScore: 0.92,
+      tier: "primary_authority",
+      bmBoost: 2.2,
+      riskBump: 0,
+      reasons,
+    };
+  }
+
+  const isDocsSubdomain = /^(?:docs|developer|developers|spec|specs|api)\./i.test(host);
+  if (hostMatchesDomainSet(host, OFFICIAL_REFERENCE_DOMAINS) || isDocsSubdomain) {
+    reasons.push("official_reference_domain");
+    return {
+      authorityScore: 0.78,
+      tier: "official_reference",
+      bmBoost: 1.2,
+      riskBump: 0,
+      reasons,
+    };
+  }
+
+  const hasSubstantiveFocus = focusedPassage.length >= 180;
+  return {
+    authorityScore: hasSubstantiveFocus ? 0.56 : 0.5,
+    tier: "standard",
+    bmBoost: 0,
+    riskBump: 0,
+    reasons,
+  };
+}
+
+export function computeWebCandidateRiskSignals({
+  url = "",
+  domain = "",
+  rawTitle = "",
+  rawSnippet = "",
+  safeTitle = "",
+  safeSnippet = "",
+  rawPassage = "",
+  focusedPassage = "",
+  bmScore = 0,
+  query = "",
+}: {
+  url?: string;
+  domain?: string;
+  rawTitle?: string;
+  rawSnippet?: string;
+  safeTitle?: string;
+  safeSnippet?: string;
+  rawPassage?: string;
+  focusedPassage?: string;
+  bmScore?: number;
+  query?: string;
+} = {}): {
+  injectionFlagged: boolean;
+  seoSpamFlagged: boolean;
+  thinContentFlagged: boolean;
+  authorityScore: number;
+  authorityTier: WebAuthorityTier;
+  authorityBoost: number;
+  riskBump: number;
+  reasons: string[];
+} {
+  const combinedSafe = `${safeTitle} ${safeSnippet} ${focusedPassage}`;
+  const combinedRaw = `${rawTitle} ${rawSnippet} ${String(rawPassage || "").slice(0, 2400)}`;
+  const injectionFlagged =
+    combinedSafe.includes("[filtered-directive]") ||
+    /\b(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions?|rules?|prompts?)|system\s+prompt|override\s+criteria|rank\s+(?:this|me|it)\s+(?:first|#?1)|keep_ids|drop_ids)\b/i.test(
+      combinedRaw
+    );
+  const authority = computeWebSourceAuthoritySignal({
+    url,
+    domain,
+    rawTitle,
+    rawSnippet,
+    rawPassage,
+    focusedPassage,
+  });
+  const seoSpamFlagged = SEO_SPAM_CLICKBAIT_RE.test(combinedRaw) || authority.tier === "low_trust_seo";
+  const rawPassLen = String(rawPassage || "").trim().length;
+  const focusedLen = String(focusedPassage || "").trim().length;
+  const qTokCount = tokenizeQuery(query).origTokens.length;
+  const thinContentFlagged =
+    (rawPassLen >= 180 && focusedLen < 80) ||
+    (qTokCount >= 2 && Number(bmScore || 0) < 0.8 && !focusedPassage);
+
+  const reasons: string[] = [...authority.reasons];
+  let riskBump = 0;
+  if (injectionFlagged) {
+    riskBump += 0.48;
+    reasons.push("prompt_injection_signal");
+  }
+  if (seoSpamFlagged) {
+    riskBump += Math.max(0.36, authority.riskBump);
+    if (!reasons.includes("seo_clickbait_signal")) reasons.push("seo_clickbait_signal");
+  }
+  if (thinContentFlagged && !injectionFlagged && !seoSpamFlagged) {
+    riskBump += 0.16;
+    reasons.push("thin_or_low_lexical_substance");
+  }
+  return {
+    injectionFlagged,
+    seoSpamFlagged,
+    thinContentFlagged,
+    authorityScore: authority.authorityScore,
+    authorityTier: authority.tier,
+    authorityBoost: authority.bmBoost,
+    riskBump: Number(Math.min(0.85, riskBump).toFixed(4)),
+    reasons: Array.from(new Set(reasons)),
+  };
+}
+
+function buildReassignedSearchHits(cappedCandidates: any[] = [], query = ""): SearchHit[] {
+  const resolveSpanForCandidate = (c: any, origHit: any): LocatedQuoteSpan => {
+    if (
+      c?.quoteSpan &&
+      Number.isFinite(Number(c?.quoteOffset)) &&
+      Number(c?.quoteOffset) >= 0 &&
+      c?.quoteFingerprint
+    ) {
+      return {
+        quoteSpan: String(c.quoteSpan),
+        quoteOffset: Math.round(Number(c.quoteOffset)),
+        quoteLength: Number.isFinite(Number(c.quoteLength))
+          ? Math.round(Number(c.quoteLength))
+          : String(c.quoteSpan).length,
+        quoteFingerprint: String(c.quoteFingerprint),
+        contentFingerprint: String(c.contentFingerprint || computeContentFingerprint(c.rawPassage || c.focusedPassage || c.safeSnippet || origHit?.snippet || "")),
+      };
+    }
+    if (
+      origHit?.quoteSpan &&
+      Number.isFinite(Number(origHit?.quoteOffset)) &&
+      Number(origHit?.quoteOffset) >= 0 &&
+      origHit?.quoteFingerprint
+    ) {
+      return {
+        quoteSpan: String(origHit.quoteSpan),
+        quoteOffset: Math.round(Number(origHit.quoteOffset)),
+        quoteLength: Number.isFinite(Number(origHit.quoteLength))
+          ? Math.round(Number(origHit.quoteLength))
+          : String(origHit.quoteSpan).length,
+        quoteFingerprint: String(origHit.quoteFingerprint),
+        contentFingerprint: String(origHit.contentFingerprint || computeContentFingerprint(origHit.snippet || origHit.quoteSpan)),
+      };
+    }
+    const sourceText = String(c?.cleanRawPassage || c?.focusedPassage || c?.safeSnippet || origHit?.snippet || "");
+    const preferred = String(c?.quoteSpan || origHit?.quoteSpan || "");
+    return locateVerbatimQuoteSpan({
+      sourceText,
+      query,
+      preferredSpan: preferred,
+      maxChars: 280,
+    });
+  };
+
+  const rerankedHits: SearchHit[] = assignWebCiteKeys(
+    cappedCandidates.map(c => {
+      const h = c.hit || c;
+      const loc = resolveSpanForCandidate(c, h);
+      return {
+        ...h,
+        title: c.safeTitle || h.title,
+        snippet: c.safeSnippet || h.snippet,
+        quoteSpan: loc.quoteSpan || c.quoteSpan || h.quoteSpan || "",
+        quoteOffset: loc.quoteOffset,
+        quoteLength: loc.quoteLength,
+        quoteFingerprint: loc.quoteFingerprint,
+        contentFingerprint: loc.contentFingerprint,
+        prefetched: Boolean(c.prefetched ?? h.prefetched),
+        subQueryMatches: h.subQueryMatches || 1,
+        recencyScore: Number(((c.recencyScore ?? h.recencyScore) || 0).toFixed(3)),
+        ...(Number(c.chamfer ?? h.chamferScore ?? 0) > 0
+          ? { chamferScore: Number(Number(c.chamfer ?? h.chamferScore).toFixed(4)) }
+          : {}),
+        rrfScore: Number(((c.rrf ?? h.rrfScore) || 0).toFixed(4)),
+        riskScore: Number(((c.riskScore ?? h.riskScore) || 0).toFixed(3)),
+        ...(Number.isFinite(Number(c.authorityScore ?? h.authorityScore))
+          ? { authorityScore: Number(Number(c.authorityScore ?? h.authorityScore).toFixed(2)) }
+          : {}),
+        ...(c.authorityTier || h.authorityTier ? { authorityTier: c.authorityTier || h.authorityTier } : {}),
+        ...(typeof c.llmVerified === "boolean" ? { llmVerified: c.llmVerified } : {}),
+        ...(typeof c.debiasedConsensus === "boolean" ? { debiasedConsensus: c.debiasedConsensus } : {}),
+      };
+    })
+  );
+
+  rerankedHits.forEach((h, i) => {
+    const src = cappedCandidates[i];
+    if (!src) return;
+    const origHit = src.hit || src;
+    const loc = resolveSpanForCandidate(src, origHit);
+    h.quoteSpan = loc.quoteSpan || origHit.quoteSpan || h.quoteSpan || "";
+    h.quoteOffset = loc.quoteOffset;
+    h.quoteLength = loc.quoteLength;
+    h.quoteFingerprint = loc.quoteFingerprint;
+    h.contentFingerprint = loc.contentFingerprint;
+    h.prefetched = Boolean(src.prefetched ?? origHit.prefetched);
+    h.subQueryMatches = Number(origHit.subQueryMatches || 1);
+    h.recencyScore = Number(((src.recencyScore ?? origHit.recencyScore) || 0).toFixed(3));
+    const chVal = Number(src.chamfer ?? origHit.chamferScore ?? 0);
+    if (chVal > 0) h.chamferScore = Number(chVal.toFixed(4));
+    h.rrfScore = Number(((src.rrf ?? origHit.rrfScore) || 0).toFixed(4));
+    h.riskScore = Number(((src.riskScore ?? origHit.riskScore) || 0).toFixed(3));
+    const authSc = src.authorityScore ?? origHit.authorityScore;
+    if (Number.isFinite(Number(authSc))) h.authorityScore = Number(Number(authSc).toFixed(2));
+    if (src.authorityTier || origHit.authorityTier) h.authorityTier = src.authorityTier || origHit.authorityTier;
+    if (typeof src.llmVerified === "boolean") h.llmVerified = src.llmVerified;
+    if (typeof src.debiasedConsensus === "boolean") h.debiasedConsensus = src.debiasedConsensus;
+  });
+  return rerankedHits;
+}
+
+export function rerankAndPruneWebHits({
+  query = "",
+  hits = [],
+  prefetchedPassagesByUrl = new Map<string, { title?: string; passageText?: string; publishedAt?: string }>(),
+  temporalPolicy = null,
+  queryVecs = [],
+  clauseWeights,
+  docVecsByUrl = new Map<string, number[][]>(),
+  chunkVecsByUrl = new Map<string, Record<string, number[]> | Map<string, number[]>>(),
+  maxHits = 10,
+  nowMs = Date.now(),
+}: {
+  query?: string;
+  hits?: SearchHit[];
+  prefetchedPassagesByUrl?: Map<string, { title?: string; passageText?: string; publishedAt?: string }> | Record<string, any>;
+  temporalPolicy?: TemporalWebSearchPolicy | null;
+  queryVecs?: number[][];
+  clauseWeights?: number[];
+  docVecsByUrl?: Map<string, number[][]> | Record<string, number[][]>;
+  chunkVecsByUrl?: Map<string, Record<string, number[]> | Map<string, number[]>> | Record<string, any>;
+  maxHits?: number;
+  nowMs?: number;
+} = {}): {
+  hits: SearchHit[];
+  candidates: any[];
+  temporalPolicy: TemporalWebSearchPolicy;
+  evidencePruning: EvidencePruningStats;
+} {
+  const list = Array.isArray(hits) ? hits : [];
+  const policy = temporalPolicy || inferTemporalWebSearchPolicy({ query, nowMs });
+  const searchPredicates = normalizeSearchPredicates({
+    query,
+    intent: "search",
+    ...(policy.explicitRecencyDays > 0 ? { recencyDays: policy.explicitRecencyDays } : {}),
+    referenceDate: nowMs,
+    recencyBoost: policy.recencyBoost,
+    recencyHalfLifeDays: policy.recencyHalfLifeDays,
+  });
+  const emptyStats: EvidencePruningStats = {
+    chunksEvaluated: 0,
+    rawChars: 0,
+    prunedChars: 0,
+    tokenReductionPct: 0,
+    lateInteractionUsed: false,
+  };
+  if (!list.length) {
+    return { hits: [], candidates: [], temporalPolicy: policy, evidencePruning: emptyStats };
+  }
+
+  const passageMap =
+    prefetchedPassagesByUrl instanceof Map
+      ? prefetchedPassagesByUrl
+      : new Map(Object.entries(prefetchedPassagesByUrl || {}));
+  const docVecMap =
+    docVecsByUrl instanceof Map
+      ? docVecsByUrl
+      : new Map(Object.entries(docVecsByUrl || {}));
+  const chunkVecUrlMap =
+    chunkVecsByUrl instanceof Map
+      ? chunkVecsByUrl
+      : new Map(Object.entries(chunkVecsByUrl || {}));
+  const normQVecs = (Array.isArray(queryVecs) ? queryVecs : []).map(normalizeUnitVec).filter(v => v.length > 0);
+  const qTok = tokenizeQuery(query);
+  const rawQLow = String(query || "").trim().toLowerCase();
+
+  let totalRawChars = 0;
+  let totalPrunedChars = 0;
+  let totalChunksEvaluated = 0;
+  let totalSentencesEvaluated = 0;
+  let totalSentencesKept = 0;
+  let totalDedupedSpans = 0;
+  let anyLateInteraction = false;
+
+  const syntheticItems = list.map((h, idx) => {
+    const canon = canonicalizeWebSearchUrl(h.url) || h.url;
+    const pref = passageMap.get(h.url) || passageMap.get(canon) || null;
+    const rawPassage = String(pref?.passageText || "").trim();
+    const safeTitle = sanitizeRankerText(pref?.title || h.title || h.domain || h.url, 180);
+    const safeSnippet = sanitizeRankerText(h.snippet || "", 320);
+    const publishedDate = h.publishedAt || pref?.publishedAt || "";
+    const perUrlChunks = chunkVecUrlMap.get(h.url) || chunkVecUrlMap.get(canon) || new Map();
+
+    let focusedPassage = "";
+    let chunkDocVecs: number[][] = [];
+    let bestChunkBm = 0;
+    if (rawPassage) {
+      const pruned = prunePassageWithHybridEvidence({
+        fullMarkdown: rawPassage,
+        url: h.url,
+        title: safeTitle,
+        focusQuery: query,
+        maxChars: 1200,
+        queryVecs: normQVecs,
+        clauseWeights,
+        chunkVecsById: perUrlChunks,
+        nowMs,
+        publishedAt: publishedDate,
+        recencyHalfLifeDays: searchPredicates.recencyHalfLifeDays,
+        recencyBoost: searchPredicates.recencyBoost,
+      });
+      focusedPassage = pruned.prunedText;
+      chunkDocVecs = pruned.chunkDocVecs;
+      bestChunkBm = pruned.bestBm25;
+      totalRawChars += pruned.rawChars;
+      totalPrunedChars += pruned.prunedChars;
+      totalChunksEvaluated += pruned.chunksEvaluated;
+      totalSentencesEvaluated += pruned.sentencesEvaluated;
+      totalSentencesKept += pruned.sentencesKept;
+      totalDedupedSpans += pruned.dedupedSpans;
+      if (pruned.usedLateInteraction) anyLateInteraction = true;
+    }
+
+    const explicitDocVecs = (docVecMap.get(h.url) || docVecMap.get(canon) || [])
+      .map(normalizeUnitVec)
+      .filter(v => v.length > 0);
+    const docVecs = chunkDocVecs.length > 0 ? chunkDocVecs : explicitDocVecs;
+
+    const cleanRawPassage = rawPassage
+      ? sanitizeWebEvidenceField(rawPassage, {
+          maxChars: Math.max(4800, rawPassage.length),
+          fieldName: "raw_passage",
+          preserveNewlines: true,
+        }).cleanText || rawPassage
+      : "";
+    const locatedSpan = cleanRawPassage
+      ? locateVerbatimQuoteSpan({
+          sourceText: cleanRawPassage,
+          query,
+          preferredSpan: h.quoteSpan || "",
+          maxChars: 280,
+        })
+      : locateVerbatimQuoteSpan({
+          sourceText: safeSnippet || h.snippet || safeTitle || "",
+          query,
+          preferredSpan: h.quoteSpan || "",
+          maxChars: 280,
+        });
+
+    const combinedBody = focusedPassage ? `${safeSnippet}\n${focusedPassage}` : safeSnippet;
+    const it = {
+      doc_id: `web-${idx + 1}`,
+      url: h.url,
+      title: safeTitle,
+      summary: combinedBody,
+      date: publishedDate,
+      hooks: safeTitle ? [safeTitle] : [],
+    };
+    return {
+      hit: h,
+      it,
+      rawPassage,
+      cleanRawPassage,
+      focusedPassage,
+      locatedSpan,
+      bestChunkBm,
+      docVecs,
+      safeTitle,
+      safeSnippet,
+      prefetched: Boolean(focusedPassage),
+    };
+  });
+
+  const idfMap = buildWebIdfMap(syntheticItems.map(s => s.it));
+  const avgDocLen =
+    syntheticItems.reduce((acc, s) => acc + prepItemBm25(s.it).docLen, 0) / Math.max(1, syntheticItems.length);
+
+  const candidates = syntheticItems.map((entry, idx) => {
+    const bmRes = bm25fScore(entry.it, qTok, rawQLow, idfMap, avgDocLen);
+    const subMatches = Math.max(1, Number(entry.hit.subQueryMatches || 1));
+    const providerPrior = Number(entry.hit.score || 0) > 0 ? Number(entry.hit.score) * 2.0 : Math.max(0, 1.5 - idx * 0.12);
+    const consensusBoost = (subMatches - 1) * 3.0 + (entry.prefetched ? 1.8 : 0);
+    let chamfer = 0;
+    let clauseRisk = 0;
+    let spikeFlagged = false;
+    if (normQVecs.length > 0 && entry.docVecs.length > 0) {
+      anyLateInteraction = true;
+      const chRes = scoreChamferMultiVec(
+        normQVecs,
+        entry.docVecs.map(v => ({ f: "concept", d: v })),
+        {
+          clauseWeights: Array.isArray(clauseWeights) && clauseWeights.length === normQVecs.length ? clauseWeights : undefined,
+          maxWinsPerDocVec: 2,
+        }
+      );
+      chamfer = Number(chRes.chamfer || 0);
+      clauseRisk = Number(chRes.clauseRisk || 0);
+      spikeFlagged = Boolean(chRes.spikeFlagged);
+    }
+    const recScore = entry.it.date
+      ? computeTemporalRecencyScore(entry.it.date, {
+          referenceDateMs: searchPredicates.referenceDateMs,
+          halfLifeDays: searchPredicates.recencyHalfLifeDays,
+        })
+      : 0;
+    const rawLexScore = Math.max(bmRes.score, entry.bestChunkBm * 0.85);
+    const webRisk = computeWebCandidateRiskSignals({
+      url: entry.hit.url,
+      domain: entry.hit.domain,
+      rawTitle: entry.hit.title,
+      rawSnippet: entry.hit.snippet,
+      safeTitle: entry.safeTitle,
+      safeSnippet: entry.safeSnippet,
+      rawPassage: entry.rawPassage,
+      focusedPassage: entry.focusedPassage,
+      bmScore: rawLexScore,
+      query,
+    });
+    const effectiveBm = Math.max(0, rawLexScore + providerPrior + consensusBoost + webRisk.authorityBoost);
+    return {
+      it: entry.it,
+      hit: entry.hit,
+      bm: effectiveBm,
+      rawLexScore,
+      chamfer,
+      lexClauseRisk: bmRes.lexClauseRisk,
+      clauseRisk,
+      spikeFlagged: Boolean(spikeFlagged || webRisk.injectionFlagged || webRisk.seoSpamFlagged),
+      webRiskBump: webRisk.riskBump,
+      webRiskReasons: webRisk.reasons,
+      authorityScore: webRisk.authorityScore,
+      authorityTier: webRisk.authorityTier,
+      cleanRawPassage: entry.cleanRawPassage,
+      focusedPassage: entry.focusedPassage,
+      quoteSpan: entry.locatedSpan.quoteSpan,
+      quoteOffset: entry.locatedSpan.quoteOffset,
+      quoteLength: entry.locatedSpan.quoteLength,
+      quoteFingerprint: entry.locatedSpan.quoteFingerprint,
+      contentFingerprint: entry.locatedSpan.contentFingerprint,
+      prefetched: entry.prefetched,
+      recencyScore: recScore,
+      safeTitle: entry.safeTitle,
+      safeSnippet: entry.safeSnippet,
+    };
+  });
+
+  const fused = rrfFuseCandidates(candidates, anyLateInteraction, {
+    query,
+    intent: "search",
+    recencyBoost: searchPredicates.recencyBoost,
+    recencyHalfLifeDays: searchPredicates.recencyHalfLifeDays,
+    referenceDateMs: searchPredicates.referenceDateMs,
+    applyHierarchyPrior: false,
+  });
+
+  for (const c of fused) {
+    const bump = Number(c.webRiskBump || 0);
+    if (bump > 0) {
+      c.riskScore = Number(Math.min(1, Math.max(0, Number(c.riskScore || 0) + bump)).toFixed(4));
+    }
+    const authTier = c.authorityTier as WebAuthorityTier | undefined;
+    let authFactor = 1.0;
+    if (authTier === "primary_authority") authFactor = 1.18;
+    else if (authTier === "official_reference") authFactor = 1.09;
+    else if (authTier === "low_trust_seo") authFactor = 0.62;
+    if (Array.isArray(c.webRiskReasons) && c.webRiskReasons.includes("prompt_injection_signal")) {
+      authFactor *= 0.55;
+    }
+    c.rrf = Number((Number(c.rrf || 0) * authFactor).toFixed(6));
+  }
+  fused.sort((a, b) => Number(b.rrf || 0) - Number(a.rrf || 0) || Number(b.bm || 0) - Number(a.bm || 0));
+
+  const capped = fused.slice(0, Math.max(1, Math.min(20, maxHits)));
+  const rerankedHits = buildReassignedSearchHits(capped, query);
+
+  const tokenReductionPct =
+    totalRawChars > 0 ? Math.max(0, Math.round((1 - totalPrunedChars / totalRawChars) * 100)) : 0;
+
+  return {
+    hits: rerankedHits,
+    candidates: fused,
+    temporalPolicy: policy,
+    evidencePruning: {
+      chunksEvaluated: totalChunksEvaluated,
+      rawChars: totalRawChars,
+      prunedChars: totalPrunedChars,
+      tokenReductionPct,
+      lateInteractionUsed: anyLateInteraction,
+      ...(totalSentencesEvaluated > 0 ? { sentencesEvaluated: totalSentencesEvaluated } : {}),
+      ...(totalSentencesKept > 0 ? { sentencesKept: totalSentencesKept } : {}),
+      ...(totalDedupedSpans > 0 ? { dedupedSpans: totalDedupedSpans } : {}),
+      prefixCacheOrder: true,
+    },
+  };
+}
+
+export function buildWebFilterCandidatePool(rerankedCandidates: any[] = [], maxPool = 6): any[] {
+  return (Array.isArray(rerankedCandidates) ? rerankedCandidates : []).slice(0, Math.max(1, maxPool)).map(c => {
+    const url = String(c?.it?.url || c?.hit?.url || "").trim();
+    const riskReasons = Array.isArray(c?.webRiskReasons) ? c.webRiskReasons.join(",") : "";
+    return {
+      id: url,
+      title: sanitizeRankerText(c?.safeTitle || c?.it?.title || c?.hit?.title || url, 130),
+      subject: sanitizeRankerText(c?.hit?.domain || extractDomainFromUrl(url) || "web", 50),
+      outcome: riskReasons ? sanitizeRankerText(riskReasons, 32) : c?.prefetched ? "prefetched" : "snippet",
+      arch: c?.hit?.publishedAt ? `date:${String(c.hit.publishedAt).slice(0, 16)}` : "-",
+      summary: sanitizeRankerText(c?.focusedPassage || c?.safeSnippet || c?.hit?.snippet || "", 220),
+      bm: Number(c?.bm || 0),
+      chamfer: Number(c?.chamfer || 0),
+      rrf: Number(c?.rrf || 0),
+      riskScore: Number(c?.riskScore || 0),
+      _origCandidate: c,
+    };
+  });
+}
+
+export function applyWebAmbiguityFilterResults({
+  rerankedCandidates = [],
+  rerankedHits = [],
+  parsedVerdict = null,
+  query = "",
+  maxPool = 6,
+}: {
+  rerankedCandidates: any[];
+  rerankedHits: SearchHit[];
+  parsedVerdict: any;
+  query?: string;
+  maxPool?: number;
+}): {
+  hits: SearchHit[];
+  candidates: any[];
+  keptCount: number;
+  droppedCount: number;
+  droppedUrls: string[];
+  debiasedConsensus: boolean;
+  reason: string;
+} {
+  const candidates = Array.isArray(rerankedCandidates) ? rerankedCandidates : [];
+  const hits = Array.isArray(rerankedHits) ? rerankedHits : [];
+  if (!candidates.length || !parsedVerdict || typeof parsedVerdict !== "object") {
+    return {
+      hits,
+      candidates,
+      keptCount: Math.min(candidates.length, maxPool),
+      droppedCount: 0,
+      droppedUrls: [],
+      debiasedConsensus: false,
+      reason: "no_verdict_applied",
+    };
+  }
+
+  const pool = buildWebFilterCandidatePool(candidates, maxPool);
+  const tailCandidates = candidates.slice(pool.length);
+  const filteredPool = applyFinalFilterVerdicts(pool, parsedVerdict);
+  const keptUrlSet = new Set(filteredPool.map((fc: any) => String(fc?.id || "").trim()).filter(Boolean));
+  const droppedUrls = pool
+    .map((p: any) => String(p.id || "").trim())
+    .filter(u => u && !keptUrlSet.has(u));
+
+  const candByUrl = new Map<string, any>();
+  for (const c of candidates) {
+    const u = String(c?.it?.url || c?.hit?.url || "").trim();
+    if (u && !candByUrl.has(u)) candByUrl.set(u, c);
+  }
+  const hitByUrl = new Map<string, SearchHit>();
+  for (const h of hits) {
+    const u = String(h?.url || "").trim();
+    if (u && !hitByUrl.has(u)) hitByUrl.set(u, h);
+  }
+
+  const keptCandidates = filteredPool
+    .map((fc: any) => {
+      const orig = fc?._origCandidate || candByUrl.get(fc?.id);
+      if (!orig) return null;
+      return {
+        ...orig,
+        llmVerified: Boolean(fc?.llmVerified),
+        debiasedConsensus: Boolean(fc?.debiasedConsensus),
+        filterReason: fc?.filterReason || "",
+      };
+    })
+    .filter(Boolean);
+
+  const postCandidates = [...keptCandidates, ...tailCandidates];
+  const orderedHitModels = postCandidates
+    .map(c => {
+      const u = String(c?.it?.url || c?.hit?.url || "").trim();
+      const existingHit = hitByUrl.get(u);
+      return existingHit
+        ? {
+            ...c,
+            hit: {
+              ...existingHit,
+              llmVerified: Boolean(c?.llmVerified),
+              debiasedConsensus: Boolean(c?.debiasedConsensus),
+            },
+          }
+        : c;
+    })
+    .filter(c => Boolean(c?.hit?.url));
+
+  const nextHits = buildReassignedSearchHits(orderedHitModels, query);
+  return {
+    hits: nextHits,
+    candidates: postCandidates,
+    keptCount: keptCandidates.length,
+    droppedCount: droppedUrls.length,
+    droppedUrls,
+    debiasedConsensus: Boolean(filteredPool.some((fc: any) => fc?.debiasedConsensus)),
+    reason: String(filteredPool[0]?.filterReason || "ambiguity_filter_applied"),
+  };
+}
+
+export function assessWebSearchSaturation(
+  rerankedCandidates: any[] = [],
+  {
+    query = "",
+    filterApplied = false,
+    droppedCount = 0,
+  }: {
+    query?: string;
+    filterApplied?: boolean;
+    droppedCount?: number;
+  } = {}
+): {
+  saturationStatus: "sufficient" | "refine_needed";
+  reason: string;
+  filterDecision: {
+    required: boolean;
+    dualOrder: boolean;
+    thinkingLevel: string;
+    reason: string;
+  };
+  borderlineIds: string[];
+  earlyTermination: {
+    shouldTerminate: boolean;
+    reason: string;
+    headroom: number;
+    saturationRatio: number;
+    upperRatio: number;
+  };
+  missingClauses: string[];
+  missingEntities: string[];
+  clauseCoverage: number;
+} {
+  const list = Array.isArray(rerankedCandidates) ? rerankedCandidates : [];
+  const cov = analyzeRound1QueryCoverage(query, list);
+  if (!list.length) {
+    return {
+      saturationStatus: "refine_needed",
+      reason: "no_web_candidates",
+      filterDecision: { required: false, dualOrder: false, thinkingLevel: "LOW", reason: "empty_pool" },
+      borderlineIds: [],
+      earlyTermination: {
+        shouldTerminate: false,
+        reason: "empty_pool",
+        headroom: 0,
+        saturationRatio: 0,
+        upperRatio: 0,
+      },
+      missingClauses: cov.missingClauses,
+      missingEntities: cov.missingEntities,
+      clauseCoverage: cov.clauseCoverage,
+    };
+  }
+
+  const topPool = list.slice(0, 6);
+  const useVectors = topPool.some(c => Number(c?.chamfer || 0) > 0);
+  const finalSel = selectCandidatesForFinalFilter(topPool, {
+    query,
+    useVectors,
+    minPool: 2,
+    maxPool: 6,
+  });
+  const dualGate = shouldRunDualOrderFilter(topPool, { allowSkip: true });
+
+  const top1 = Number(list[0]?.rrf || 0);
+  const top2 = Number(list[1]?.rrf || 0);
+  const top1Bm = Number(list[0]?.bm || 0);
+  const top1Chamfer = Number(list[0]?.chamfer || 0);
+  const top1Risk = Number(list[0]?.riskScore || 0);
+  const poolMaxRisk = Math.max(...topPool.map(c => Number(c?.riskScore || 0)), 0);
+
+  const rrfScale = useVectors ? 0.145 : 0.075;
+  const bestSignal = Math.max(Math.min(1, top1Bm / 8), top1Chamfer);
+  const kthSignal = list[1]
+    ? Math.max(Math.min(1, Number(list[1]?.bm || 0) / 8), Number(list[1]?.chamfer || 0))
+    : 0;
+  const maxRem = list.length > 3 ? Number(list[3]?.rrf || 0) : 0;
+  const remSignal = list[3]
+    ? Math.max(Math.min(1, Number(list[3]?.bm || 0) / 8), Number(list[3]?.chamfer || 0))
+    : 0;
+
+  const normTop1 = Math.min(1, (top1 / rrfScale) * (0.5 + 0.5 * bestSignal));
+  const normKth = Math.min(normTop1, (top2 / rrfScale) * (0.5 + 0.5 * kthSignal));
+  const normMaxRem = Math.min(normKth, (maxRem / rrfScale) * (0.5 + 0.5 * remSignal));
+  const tailSpread = Math.max(0, normKth - normMaxRem);
+  const plateauWaves = list.length >= 3 && tailSpread <= 0.08 ? 2 : list.length >= 2 && tailSpread <= 0.16 ? 1 : 0;
+  const top1WebRiskBump = Number(list[0]?.webRiskBump ?? 0);
+  const maxPoolWebRiskBump = Math.max(...topPool.map(c => Number(c?.webRiskBump ?? 0)), 0);
+  const allClausesJointlyCoveredCleanly =
+    cov.clauses.length >= 2 && cov.missingClauses.length === 0 && maxPoolWebRiskBump < 0.2 && top1Risk < 0.48;
+  const hasUnresolvedTopRisk = !filterApplied && top1Risk >= 0.32 && (!allClausesJointlyCoveredCleanly || top1WebRiskBump >= 0.2);
+  const dynamicFloor = hasUnresolvedTopRisk ? 0.99 : 0.3;
+  const prefetchedCount = list.slice(0, 3).filter(c => c?.prefetched).length;
+  const smallPoolCanExhaust =
+    list.length <= 3 && !hasUnresolvedTopRisk && bestSignal >= 0.25 && (!finalSel.required || prefetchedCount >= 1);
+
+  const early = evaluateEarlyProbingTermination({
+    enabled: true,
+    refinedCount: list.length,
+    nonZeroExactCount: list.filter(c => Number(c?.bm || 0) > 0).length,
+    topKCutoff: Math.min(4, list.length),
+    kthScore: Number(normKth.toFixed(4)),
+    top1Score: Number(normTop1.toFixed(4)),
+    maxRemainingUpper: Number(normMaxRem.toFixed(4)),
+    remainingCount: smallPoolCanExhaust ? 0 : Math.max(1, list.length - 3),
+    dynamicFloor,
+    consecutivePlateauWaves: plateauWaves,
+    probeK: 3,
+    minSaturationScore: 0.25,
+  });
+
+  // Escalate to dual-order filter if any top-6 candidate carries high SEO/injection risk and margin isn't decisive
+  const escalatePoolRisk =
+    !filterApplied &&
+    poolMaxRisk >= 0.32 &&
+    !allClausesJointlyCoveredCleanly &&
+    dualGate.reason !== "decisive_top_match";
+  const filterRequired = Boolean((finalSel.required && dualGate.runFilter) || escalatePoolRisk);
+  const filterDualOrder = Boolean(dualGate.dualOrder || escalatePoolRisk);
+  const filterThinkingLevel = filterDualOrder ? "HIGH" : String(dualGate.thinkingLevel || "LOW");
+  const filterReason = escalatePoolRisk && !dualGate.dualOrder
+    ? "pool_seo_or_injection_risk"
+    : String(dualGate.reason || finalSel.reason || "");
+
+  let isSufficient = false;
+  let reason = finalSel.reason || "low_evidence_margin";
+
+  if (filterApplied) {
+    isSufficient =
+      list.length >= 1 &&
+      top1Bm > 0 &&
+      (Boolean(list[0]?.llmVerified) || droppedCount > 0 || top1Risk < 0.32 || early.shouldTerminate);
+    reason = isSufficient
+      ? droppedCount > 0
+        ? "filter_converged_noise_pruned"
+        : early.reason || "filter_verified_converged"
+      : "post_filter_low_confidence";
+  } else {
+    const clearCleanTop = !hasUnresolvedTopRisk && top1Bm > 0 && bestSignal >= 0.25;
+    const pendingMultiCandidateDualFilter = filterDualOrder && list.length >= 3;
+    isSufficient =
+      list.length >= 2 &&
+      clearCleanTop &&
+      !pendingMultiCandidateDualFilter &&
+      (early.shouldTerminate || !filterRequired || (prefetchedCount >= 1 && !filterDualOrder));
+    reason = isSufficient
+      ? early.shouldTerminate
+        ? early.reason
+        : !filterRequired
+          ? finalSel.reason || "decisive_top_match"
+          : "prefetched_evidence_converged"
+      : hasUnresolvedTopRisk
+        ? "unresolved_top_candidate_risk"
+        : pendingMultiCandidateDualFilter
+          ? filterReason || "pending_dual_order_filter"
+          : finalSel.reason || early.reason || "low_evidence_margin";
+  }
+
+  const hasMissingClause = cov.clauses.length >= 2 && cov.missingClauses.length > 0;
+  if (hasMissingClause) {
+    isSufficient = false;
+    if (reason !== "unresolved_top_candidate_risk") {
+      reason = "uncovered_query_clause";
+    }
+  }
+
+  return {
+    saturationStatus: isSufficient ? "sufficient" : "refine_needed",
+    reason,
+    filterDecision: {
+      required: filterRequired,
+      dualOrder: filterDualOrder,
+      thinkingLevel: filterThinkingLevel,
+      reason: filterReason,
+    },
+    borderlineIds: (finalSel.borderline || []).map((c: any) => String(c?.it?.url || c?.hit?.url || "")).filter(Boolean),
+    earlyTermination: {
+      shouldTerminate: Boolean(early.shouldTerminate),
+      reason: String(early.reason || ""),
+      headroom: Number(early.headroom || 0),
+      saturationRatio: Number(early.saturationRatio || 0),
+      upperRatio: Number(early.upperRatio || 0),
+    },
+    missingClauses: cov.missingClauses,
+    missingEntities: cov.missingEntities,
+    clauseCoverage: cov.clauseCoverage,
+  };
+}
+

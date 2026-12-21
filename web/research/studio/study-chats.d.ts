@@ -125,18 +125,17 @@ export declare function createStudyChatSqlStore({ sql, supportsFts5 }?: {
     };
     getUnembeddedChunks: (limit?: number) => any;
     saveChunkVector: (chunkId: string, vec256: any, fdeTables?: any) => boolean;
-    beginSearchSnapshot: (requestedVersion?: number | null) => {
-        version: number;
-        epoch: number;
-        root: number;
-        get: (key: string) => any;
-        has: (key: string) => boolean;
-        entries: () => MapIterator<[string, any]>;
-        values: () => MapIterator<any>;
-        keys: () => MapIterator<string>;
-        readonly size: number;
-        release: () => void;
-    };
+    beginSearchSnapshot: (requestedVersion?: number | null) => import("../data/permart-contree.js").PermArtSnapshot<{
+        chunk?: {
+            chunkId: string;
+            archived?: boolean;
+            pinned?: boolean;
+            subject?: unknown;
+            folder?: unknown;
+            [key: string]: unknown;
+        };
+        vec?: Float32Array | null;
+    }>;
     getDeltaLogSince: (sinceEpoch?: number, limit?: number) => any;
     getMvccStats: () => {
         epoch: number;

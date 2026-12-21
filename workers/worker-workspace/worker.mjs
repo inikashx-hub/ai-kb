@@ -347,6 +347,7 @@ import {
 import {
   DEFAULT_DOMAIN_PACK_ID,
   getBuiltInDomainPack,
+  getStudyRuntimeFeatureDefaults,
   isBuiltInDomainPackId,
   mergeDomainPacksRegistry,
   parseDomainPackImport,
@@ -11005,8 +11006,13 @@ export class WorkspaceDO {
     return { ok: true, job: this.getJob(jobId) };
   }
 
-  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, compactionSummary = "", compactionMode = "recap_hybrid", recapGraph = null, focusState = null, dtocState = null, contextIndex = null, racState = null, selfHealingState = null, partialText = "", toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", routineId = "", enablePlanCache = true, filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], capabilityVars = {}, ifcState = null, progentPolicy = null, citedSources = null, recentCallSignatures = [], domainPackId = "", workspaceTokens = {} }) {
+  async continueWorkerToolLoop({ jobId, runId = "", kind, threadId, targetNodeId, primaryModel, fallbackModels, requestedLevel, workerOffset, systemInstruction, loopContents, compactionSummary = "", compactionMode = "recap_hybrid", recapGraph = null, focusState = null, dtocState = null, contextIndex = null, racState = null, selfHealingState = null, partialText = "", toolCalls, traceSteps = [], addedSources, round, maxRounds, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, sandboxMode = "cloud_vm", sandboxAutoRun = false, sandboxHasOpenTab = false, preferredRuntime = "", isAutonomous = false, signal, remainingCalls = [], pendingCall = null, completedResponseParts = [], forceDecision = null, topicScope = "", routineId = "", enablePlanCache = undefined, enableFocusTools = undefined, enableSpeculativeCache = undefined, enableCheckpointElision = undefined, filterEnabled = true, enableTools = true, allowedConnectors = [], taintedReasons = [], capabilityVars = {}, ifcState = null, progentPolicy = null, citedSources = null, recentCallSignatures = [], domainPackId = "", workspaceTokens = {} }) {
     const activePack = this.getActiveDomainPack(domainPackId || "");
+    const workerRuntimeDefaults = getStudyRuntimeFeatureDefaults(activePack);
+    const effectiveEnablePlanCache = enablePlanCache !== undefined ? Boolean(enablePlanCache) : workerRuntimeDefaults.enablePlanCache;
+    const effectiveEnableFocusTools = enableFocusTools !== undefined ? enableFocusTools : workerRuntimeDefaults.enableFocusTools;
+    const effectiveEnableSpeculativeCache = enableSpeculativeCache !== undefined ? Boolean(enableSpeculativeCache) : workerRuntimeDefaults.enableSpeculativeToolCache;
+    const effectiveEnableCheckpointElision = enableCheckpointElision !== undefined ? Boolean(enableCheckpointElision) : workerRuntimeDefaults.enableCheckpointElision;
     const activeRunId = runId || this.ensureDurableRunForJob({ jobId, threadId, kind, sandboxMode, primaryModel, maxSteps: maxRounds, progentPolicy });
     const existingWorkerRun = this.getDurableRun(activeRunId, { includeSteps: false });
     const effectiveSliceRounds = clampSliceRounds(sliceRounds);
@@ -13993,9 +13999,12 @@ export class WorkspaceDO {
       recentCallSignatures,
       runId: activeRunId,
       thunkPool: this.thunkPool,
-      speculativeCache: this.speculativeCache,
-      planCache: enablePlanCache !== false ? this.planCache : null,
-      enablePlanCache: enablePlanCache !== false,
+      enableFocusTools: effectiveEnableFocusTools,
+      enableSpeculativeCache: effectiveEnableSpeculativeCache,
+      speculativeCache: effectiveEnableSpeculativeCache ? this.speculativeCache : null,
+      planCache: effectiveEnablePlanCache ? this.planCache : null,
+      enablePlanCache: effectiveEnablePlanCache,
+      enableCheckpointElision: effectiveEnableCheckpointElision,
       routineId: String(routineId || ""),
       domainPackId: activePack?.id || "",
       topicScope: String(topicScope || ""),
@@ -14545,7 +14554,10 @@ export class WorkspaceDO {
           isAutonomous,
           topicScope: toolCtx.topicScope,
           routineId: String(routineId || ""),
-          enablePlanCache: enablePlanCache !== false,
+          enablePlanCache: effectiveEnablePlanCache,
+          enableFocusTools: effectiveEnableFocusTools,
+          enableSpeculativeCache: effectiveEnableSpeculativeCache,
+          enableCheckpointElision: effectiveEnableCheckpointElision,
           filterEnabled: toolCtx.filterEnabled,
           enableTools: enableTools !== false,
           allowedConnectors: scopedTools.scope,
@@ -14896,7 +14908,10 @@ export class WorkspaceDO {
           signal,
           topicScope,
           routineId: String(body.routineId || ""),
-          enablePlanCache: body.enablePlanCache !== false,
+          enablePlanCache: body.enablePlanCache === true ? true : body.enablePlanCache === false ? false : getStudyRuntimeFeatureDefaults(activePack).enablePlanCache,
+          enableFocusTools: body.enableFocusTools === true ? true : body.enableFocusTools === false ? false : body.enableFocusTools === "auto" ? "auto" : getStudyRuntimeFeatureDefaults(activePack).enableFocusTools,
+          enableSpeculativeCache: body.enableSpeculativeCache === true ? true : body.enableSpeculativeCache === false ? false : getStudyRuntimeFeatureDefaults(activePack).enableSpeculativeToolCache,
+          enableCheckpointElision: body.enableCheckpointElision === true ? true : body.enableCheckpointElision === false ? false : getStudyRuntimeFeatureDefaults(activePack).enableCheckpointElision,
           filterEnabled,
           enableTools,
           allowedConnectors: scopedInit.scope,

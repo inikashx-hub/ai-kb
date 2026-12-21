@@ -1,1 +1,1 @@
-export * from '../research/mcp/mcp-routing.js';
+export * from '../research/mcp/mcp-core.js';

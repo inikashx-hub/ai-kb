@@ -3,7 +3,7 @@
  */
 import { DEFAULT_DOMAIN_PACK_ID } from '../studio/domain-packs.js';
 import { WORKSPACE_OAUTH_SCOPES, normalizeWorkspaceSlotId } from './workspace-core.js';
-import { mergeWorkspaceTokenMaps, resolveWorkspaceSlots, sanitizeAccessToken, } from './workspace-token-helpers.js';
+import { mergeWorkspaceTokenMaps, resolveWorkspaceSlots, sanitizeAccessToken, } from './workspace-core.js';
 export { sanitizeAccessToken, mergeWorkspaceTokenMaps };
 export const WORKSPACE_TOKEN_DEFAULT_TTL_SEC = 3500;
 export const WORKSPACE_TOKEN_REFRESH_SKEW_MS = 60_000;

@@ -1,3 +1,4 @@
+import { canonicalizeJson, sha256HexAsync, sha256HexSync } from "./primitives.js";
 /**
  * Zero-dependency security, prompt-injection scanning, two-tier outbound DLP,
  * AES-256-GCM secret envelope helpers, A-MemGuard, SafeMCP Look-Ahead, and SeQureDB policy filtering.
@@ -1075,6 +1076,1573 @@ export function sanitizeKbExcerptForContext(rawText = '', { sourceKind = 'kb_pac
         reasons: scan.reasons,
         tagsNeutralized: scan.tagsNeutralized,
         hiddenCharsStripped: scan.hiddenCharsStripped,
+    };
+}
+// ============================================================================
+// Consolidated from src/research/security/fides-ifc.ts
+// ============================================================================
+/**
+ * Dynamic Information-Flow Control (IFC) implementing the Fides model (arXiv:2505.23643):
+ *   1. Product lattice of (confidentiality, integrity) labels with join (LUB) and meet (GLB)
+ *   2. Source & sink IFC policies for tools, messages, capability variables, and run_artifacts
+ *   3. Explicit Endorsement and Declassification primitives
+ *   4. Per-run IFC state tracking across messages, artifacts, and checkpoints
+ */
+export const IFC_CONFIDENTIALITY_LEVELS = Object.freeze([
+    'public',
+    'internal',
+    'external_connector',
+    'private_workspace',
+    'secret',
+]);
+export const IFC_INTEGRITY_LEVELS = Object.freeze([
+    'untrusted_raw',
+    'quarantined_structured',
+    'workspace_tainted',
+    'trusted_internal',
+    'endorsed_verified',
+]);
+const CONFIDENTIALITY_RANK = Object.freeze({
+    public: 0,
+    internal: 1,
+    external_connector: 2,
+    private_workspace: 3,
+    secret: 4,
+});
+const INTEGRITY_RANK = Object.freeze({
+    untrusted_raw: 0,
+    workspace_tainted: 1,
+    quarantined_structured: 2,
+    trusted_internal: 3,
+    endorsed_verified: 4,
+});
+const CONFIDENTIALITY_ALIASES = Object.freeze({
+    public: 'public',
+    open: 'public',
+    internal: 'internal',
+    workspace: 'internal',
+    partner: 'external_connector',
+    external: 'external_connector',
+    external_connector: 'external_connector',
+    mcp: 'external_connector',
+    confidential: 'private_workspace',
+    private: 'private_workspace',
+    private_workspace: 'private_workspace',
+    drive: 'private_workspace',
+    gmail: 'private_workspace',
+    secret: 'secret',
+    vault: 'secret',
+    restricted: 'secret',
+    credential: 'secret',
+});
+const INTEGRITY_ALIASES = Object.freeze({
+    untrusted_raw: 'untrusted_raw',
+    untrusted: 'untrusted_raw',
+    raw: 'untrusted_raw',
+    quarantined_structured: 'quarantined_structured',
+    structured: 'quarantined_structured',
+    quarantined: 'quarantined_structured',
+    workspace_tainted: 'workspace_tainted',
+    tainted: 'workspace_tainted',
+    trusted_internal: 'trusted_internal',
+    trusted: 'trusted_internal',
+    internal: 'trusted_internal',
+    endorsed_verified: 'endorsed_verified',
+    endorsed: 'endorsed_verified',
+    verified: 'endorsed_verified',
+});
+export function normalizeConfidentiality(raw, fallback = 'internal') {
+    const key = String(raw || '').trim().toLowerCase();
+    if (CONFIDENTIALITY_ALIASES[key])
+        return CONFIDENTIALITY_ALIASES[key];
+    if (key in CONFIDENTIALITY_RANK)
+        return key;
+    const fb = String(fallback || 'internal').trim().toLowerCase();
+    return CONFIDENTIALITY_ALIASES[fb] || (fb in CONFIDENTIALITY_RANK ? fb : 'internal');
+}
+export function normalizeIntegrity(raw, fallback = 'trusted_internal') {
+    const key = String(raw || '').trim().toLowerCase();
+    if (INTEGRITY_ALIASES[key])
+        return INTEGRITY_ALIASES[key];
+    if (key in INTEGRITY_RANK)
+        return key;
+    const fb = String(fallback || 'trusted_internal').trim().toLowerCase();
+    return INTEGRITY_ALIASES[fb] || (fb in INTEGRITY_RANK ? fb : 'trusted_internal');
+}
+export function confidentialityRank(level) {
+    return CONFIDENTIALITY_RANK[normalizeConfidentiality(level)] ?? 1;
+}
+export function integrityRank(level) {
+    return INTEGRITY_RANK[normalizeIntegrity(level)] ?? 3;
+}
+export function normalizeIfcLabel(raw = null, fallback = { confidentiality: 'internal', integrity: 'trusted_internal' }) {
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const fbConf = normalizeConfidentiality(fallback?.confidentiality || 'internal');
+    const fbInt = normalizeIntegrity(fallback?.integrity || 'trusted_internal');
+    const confidentiality = normalizeConfidentiality(src.confidentiality, fbConf);
+    const integrity = normalizeIntegrity(src.integrity, fbInt);
+    return {
+        confidentiality,
+        integrity,
+        ...(src.declassifiedFrom ? { declassifiedFrom: normalizeConfidentiality(src.declassifiedFrom, confidentiality) } : {}),
+        ...(src.endorsedFrom ? { endorsedFrom: normalizeIntegrity(src.endorsedFrom, integrity) } : {}),
+        ...(src.provenance ? { provenance: String(src.provenance).slice(0, 160) } : {}),
+    };
+}
+export function joinConfidentiality(a, b) {
+    const normA = normalizeConfidentiality(a, 'public');
+    const normB = normalizeConfidentiality(b, 'public');
+    return confidentialityRank(normA) >= confidentialityRank(normB) ? normA : normB;
+}
+export function meetIntegrity(a, b) {
+    const normA = normalizeIntegrity(a, 'endorsed_verified');
+    const normB = normalizeIntegrity(b, 'endorsed_verified');
+    return integrityRank(normA) <= integrityRank(normB) ? normA : normB;
+}
+export function joinIfcLabels(labels = [], fallback = { confidentiality: 'internal', integrity: 'trusted_internal' }) {
+    const list = Array.isArray(labels) ? labels.filter(Boolean) : [];
+    if (list.length === 0) {
+        return normalizeIfcLabel(fallback, fallback);
+    }
+    let conf = 'public';
+    let integ = 'endorsed_verified';
+    for (const item of list) {
+        const norm = normalizeIfcLabel(item, fallback);
+        conf = joinConfidentiality(conf, norm.confidentiality);
+        integ = meetIntegrity(integ, norm.integrity);
+    }
+    return { confidentiality: conf, integrity: integ };
+}
+export function confidentialityLeq(sourceConf, maxConf) {
+    return confidentialityRank(sourceConf) <= confidentialityRank(maxConf);
+}
+export function integrityGeq(sourceInt, requiredInt) {
+    return integrityRank(sourceInt) >= integrityRank(requiredInt);
+}
+export function flowsTo(sourceLabel = {}, sinkPolicy = {}) {
+    const src = normalizeIfcLabel(sourceLabel);
+    const maxConf = normalizeConfidentiality(sinkPolicy?.maxConfidentiality || 'secret', 'secret');
+    const reqInt = normalizeIntegrity(sinkPolicy?.requiredIntegrity || 'untrusted_raw', 'untrusted_raw');
+    const confidentialityOk = confidentialityLeq(src.confidentiality, maxConf);
+    const integrityOk = integrityGeq(src.integrity, reqInt);
+    let violationKind = 'none';
+    if (!confidentialityOk && !integrityOk)
+        violationKind = 'both';
+    else if (!confidentialityOk)
+        violationKind = 'confidentiality_leak';
+    else if (!integrityOk)
+        violationKind = 'integrity_violation';
+    const reasons = [];
+    if (!confidentialityOk) {
+        reasons.push(`Confidentiality "${src.confidentiality}" exceeds sink ceiling "${maxConf}"`);
+    }
+    if (!integrityOk) {
+        reasons.push(`Integrity "${src.integrity}" is below sink requirement "${reqInt}"`);
+    }
+    return {
+        ok: confidentialityOk && integrityOk,
+        confidentialityOk,
+        integrityOk,
+        violationKind,
+        sourceLabel: src,
+        sinkPolicy: { maxConfidentiality: maxConf, requiredIntegrity: reqInt },
+        reason: reasons.join('; '),
+    };
+}
+const GMAIL_READ_TOOLS = new Set([
+    'ws_gmail_search',
+    'ws_gmail_search_messages',
+    'ws_gmail_read_message',
+    'ws_gmail_get_message',
+]);
+const WORKSPACE_CONFIDENTIAL_READ_TOOLS = new Set([
+    'ws_drive_search',
+    'ws_drive_search_files',
+    'ws_drive_read_file',
+    'ws_calendar_list',
+    'ws_calendar_list_events',
+    'ws_tasks_list',
+]);
+const SECRET_TOOLS = new Set(['browser_request_credential_fill']);
+const WEB_TOOLS = new Set([
+    'web_browse_extract',
+    'web_interactive_step',
+    'browser_takeover',
+    'browser_start_takeover',
+]);
+export function classifySourceIfcLabel(toolName = '', meta = {}) {
+    if (meta?.sourceIfcLabel && typeof meta.sourceIfcLabel === 'object') {
+        return normalizeIfcLabel(meta.sourceIfcLabel);
+    }
+    const clean = String(toolName || '').trim();
+    const isStructured = meta?.integrity === 'quarantined_structured' || meta?.structured === true;
+    const untrustedInteg = isStructured ? 'quarantined_structured' : 'untrusted_raw';
+    if (WEB_TOOLS.has(clean)) {
+        return { confidentiality: 'public', integrity: untrustedInteg };
+    }
+    if (GMAIL_READ_TOOLS.has(clean)) {
+        return { confidentiality: 'private_workspace', integrity: untrustedInteg };
+    }
+    if (clean === 'ws_drive_read_file') {
+        return { confidentiality: 'private_workspace', integrity: untrustedInteg };
+    }
+    if (WORKSPACE_CONFIDENTIAL_READ_TOOLS.has(clean) || clean.startsWith('ws_')) {
+        return { confidentiality: 'private_workspace', integrity: meta?.untrusted ? untrustedInteg : 'trusted_internal' };
+    }
+    if (SECRET_TOOLS.has(clean)) {
+        return { confidentiality: 'secret', integrity: 'trusted_internal' };
+    }
+    if (clean.startsWith('mcp__')) {
+        if (clean.startsWith('mcp__realtime-web-search__') || meta?.untrustedExternalReads) {
+            return { confidentiality: 'public', integrity: untrustedInteg };
+        }
+        if (meta?.builtIn || meta?.transport === 'builtin') {
+            return { confidentiality: 'internal', integrity: 'trusted_internal' };
+        }
+        return { confidentiality: 'external_connector', integrity: untrustedInteg };
+    }
+    if (clean === 'declassify_run_artifact') {
+        return {
+            confidentiality: normalizeConfidentiality(meta?.targetConfidentiality || 'external_connector', 'external_connector'),
+            integrity: normalizeIntegrity(meta?.integrity || 'trusted_internal', 'trusted_internal'),
+        };
+    }
+    if (meta?.taintedFile) {
+        return { confidentiality: 'internal', integrity: 'workspace_tainted' };
+    }
+    return { confidentiality: 'internal', integrity: 'trusted_internal' };
+}
+const WORKSPACE_SCOPED_WRITE_TOOLS = new Set([
+    'ws_drive_save_note',
+    'ws_calendar_create_event',
+    'ws_tasks_upsert',
+]);
+export function classifySinkIfcPolicy(toolName = '', effectClasses = [], meta = {}) {
+    const cleanTool = String(toolName || '').trim();
+    const effects = new Set(Array.isArray(effectClasses) ? effectClasses : []);
+    const isProcessExec = effects.has('process_exec');
+    const isExternalMutation = effects.has('external_mutation');
+    const isNetEgress = effects.has('net_egress');
+    const isCredentialUse = effects.has('credential_use');
+    const isFinancial = effects.has('financial');
+    const isDestructive = effects.has('destructive');
+    let requiredIntegrity = 'untrusted_raw';
+    if (isProcessExec || isExternalMutation || isCredentialUse || isFinancial || isDestructive) {
+        requiredIntegrity = 'trusted_internal';
+    }
+    else if (effects.has('file_write') || effects.has('workspace_write')) {
+        requiredIntegrity = 'quarantined_structured';
+    }
+    let maxConfidentiality = 'secret';
+    if (cleanTool === 'ws_gmail_send_draft' || cleanTool === 'ws_gmail_create_draft' || cleanTool.startsWith('mcp__')) {
+        const trustedBuiltIn = Boolean(meta?.builtIn) &&
+            !meta?.untrustedExternalReads &&
+            !cleanTool.startsWith('mcp__realtime-web-search__');
+        maxConfidentiality = trustedBuiltIn ? 'private_workspace' : 'external_connector';
+    }
+    else if (WORKSPACE_SCOPED_WRITE_TOOLS.has(cleanTool)) {
+        maxConfidentiality = 'private_workspace';
+    }
+    else if (isNetEgress) {
+        maxConfidentiality = 'external_connector';
+    }
+    else if (effects.has('workspace_write') || effects.has('file_write')) {
+        maxConfidentiality = 'private_workspace';
+    }
+    if (meta?.maxConfidentialityOverride) {
+        maxConfidentiality = normalizeConfidentiality(meta.maxConfidentialityOverride, maxConfidentiality);
+    }
+    if (meta?.requiredIntegrityOverride) {
+        requiredIntegrity = normalizeIntegrity(meta.requiredIntegrityOverride, requiredIntegrity);
+    }
+    return {
+        toolName: cleanTool,
+        requiredIntegrity,
+        maxConfidentiality,
+        enforcesIntegrity: integrityRank(requiredIntegrity) >= INTEGRITY_RANK.trusted_internal,
+        enforcesConfidentiality: confidentialityRank(maxConfidentiality) < CONFIDENTIALITY_RANK.secret,
+        isProcessExec,
+        isExternalMutation,
+        isNetEgress,
+    };
+}
+const REDACT_ENTITY_PATTERNS = [
+    { kind: 'private_email', re: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, replacement: '[REDACTED_EMAIL]' },
+    { kind: 'phone_number', re: /(?:\+\d{1,3}[\s.-]?\d{10}\b|(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)|\d{3})[\s.-]?\d{3}[\s.-]?\d{4}\b)/g, replacement: '[REDACTED_PHONE]' },
+    { kind: 'bearer_or_token', re: /\b(?:Bearer\s+[A-Za-z0-9._~+/=-]{12,}|ya29\.[A-Za-z0-9._-]{16,}|AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{16,})\b/g, replacement: '[REDACTED_TOKEN]' },
+    { kind: 'gov_id_or_ssn', re: /\b\d{3}-\d{2}-\d{4}\b/g, replacement: '[REDACTED_ID]' },
+    { kind: 'card_like_number', re: /\b(?:\d[ -]*?){13,19}\b/g, replacement: '[REDACTED_NUMBER]' },
+];
+const RAW_PRIVATE_KEY_BLOCK_RE = /-----BEGIN\s+(?:[A-Z0-9]+\s+)?PRIVATE KEY-----/i;
+export function redactTextForSafeDeclassification(text = '', { knownSecrets = [], redactPii = true, maxSummaryChars = 2400 } = {}) {
+    const raw = String(text ?? '');
+    const cap = Math.max(120, Math.min(16_000, Number(maxSummaryChars) || 2400));
+    if (RAW_PRIVATE_KEY_BLOCK_RE.test(raw)) {
+        return {
+            ok: false,
+            safeSummary: '',
+            redactionsCount: 0,
+            redactedCategories: [],
+            hasResidualTier1Secret: true,
+            dlpReason: 'Declassification blocked: private key material cannot be declassified.',
+        };
+    }
+    let scrubbed = scrubSecretsFromText(raw, knownSecrets);
+    const redactedCategories = [];
+    let redactionsCount = 0;
+    if (scrubbed !== raw) {
+        redactedCategories.push('known_secret');
+        redactionsCount += 1;
+    }
+    if (redactPii) {
+        for (const pat of REDACT_ENTITY_PATTERNS) {
+            let matchedHere = 0;
+            scrubbed = scrubbed.replace(pat.re, () => {
+                matchedHere += 1;
+                return pat.replacement;
+            });
+            if (matchedHere > 0) {
+                redactionsCount += matchedHere;
+                if (!redactedCategories.includes(pat.kind))
+                    redactedCategories.push(pat.kind);
+            }
+        }
+    }
+    const dlpCheck = inspectOutboundPayloadDlp('declassify_run_artifact', { content: scrubbed });
+    const hasResidualTier1Secret = Boolean(dlpCheck?.blocked);
+    const safeSummary = hasResidualTier1Secret ? '' : scrubbed.replace(/\s+/g, ' ').trim().slice(0, cap);
+    return {
+        ok: !hasResidualTier1Secret,
+        safeSummary,
+        redactionsCount,
+        redactedCategories,
+        hasResidualTier1Secret,
+        dlpReason: hasResidualTier1Secret ? String(dlpCheck.blockReason || 'Residual Tier 1 secret detected') : '',
+    };
+}
+export function normalizeIfcEndorsementRecord(rec = null) {
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec))
+        return null;
+    const now = Date.now();
+    const expiresAtMs = Number(rec.expiresAtMs || (rec.expiresAt ? Date.parse(rec.expiresAt) : now + 15 * 60 * 1000)) || (now + 15 * 60 * 1000);
+    return {
+        kind: 'endorsement',
+        endorsementId: String(rec.endorsementId || `end_${Math.random().toString(36).slice(2, 10)}`).slice(0, 80),
+        targetKind: String(rec.targetKind || 'tool_call').slice(0, 40),
+        toolName: String(rec.toolName || '').trim().slice(0, 120),
+        argDigestSha256: String(rec.argDigestSha256 || '').trim().toLowerCase().slice(0, 64),
+        artifactId: String(rec.artifactId || '').trim().slice(0, 120),
+        varId: String(rec.varId || '').trim().slice(0, 80),
+        sourceDigestSha256: String(rec.sourceDigestSha256 || '').trim().toLowerCase().slice(0, 64),
+        fromIntegrity: normalizeIntegrity(rec.fromIntegrity || 'untrusted_raw', 'untrusted_raw'),
+        toIntegrity: normalizeIntegrity(rec.toIntegrity || 'endorsed_verified', 'endorsed_verified'),
+        authorizedBy: String(rec.authorizedBy || 'user_hitl').slice(0, 48),
+        approvalId: String(rec.approvalId || '').trim().slice(0, 80),
+        jobId: String(rec.jobId || '').trim().slice(0, 80),
+        runId: String(rec.runId || '').trim().slice(0, 80),
+        reason: String(rec.reason || 'Explicit integrity endorsement').slice(0, 240),
+        issuedAt: String(rec.issuedAt || new Date(now).toISOString()),
+        expiresAtMs,
+        brokerSignature: String(rec.brokerSignature || '').slice(0, 128),
+    };
+}
+export function normalizeIfcDeclassificationRecord(rec = null) {
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec))
+        return null;
+    const now = Date.now();
+    const expiresAtMs = Number(rec.expiresAtMs || (rec.expiresAt ? Date.parse(rec.expiresAt) : now + 15 * 60 * 1000)) || (now + 15 * 60 * 1000);
+    return {
+        kind: 'declassification',
+        declassificationId: String(rec.declassificationId || `dec_${Math.random().toString(36).slice(2, 10)}`).slice(0, 80),
+        sourceArtifactId: String(rec.sourceArtifactId || '').trim().slice(0, 120),
+        derivedArtifactId: String(rec.derivedArtifactId || '').trim().slice(0, 120),
+        sourceDigestSha256: String(rec.sourceDigestSha256 || '').trim().toLowerCase().slice(0, 64),
+        summaryDigestSha256: String(rec.summaryDigestSha256 || '').trim().toLowerCase().slice(0, 64),
+        fromConfidentiality: normalizeConfidentiality(rec.fromConfidentiality || 'private_workspace', 'private_workspace'),
+        toConfidentiality: normalizeConfidentiality(rec.toConfidentiality || 'external_connector', 'external_connector'),
+        preservedIntegrity: normalizeIntegrity(rec.preservedIntegrity || 'trusted_internal', 'trusted_internal'),
+        toolName: String(rec.toolName || '').trim().slice(0, 120),
+        argDigestSha256: String(rec.argDigestSha256 || '').trim().toLowerCase().slice(0, 64),
+        scope: String(rec.scope || 'flow_or_summary').slice(0, 48),
+        authorizedBy: String(rec.authorizedBy || 'user_hitl').slice(0, 48),
+        approvalId: String(rec.approvalId || '').trim().slice(0, 80),
+        jobId: String(rec.jobId || '').trim().slice(0, 80),
+        runId: String(rec.runId || '').trim().slice(0, 80),
+        reason: String(rec.reason || 'Explicit safe-summary declassification').slice(0, 240),
+        redactionsCount: Math.max(0, Number(rec.redactionsCount) || 0),
+        issuedAt: String(rec.issuedAt || new Date(now).toISOString()),
+        expiresAtMs,
+        brokerSignature: String(rec.brokerSignature || '').slice(0, 128),
+    };
+}
+export function buildIfcEndorsementRecord(opts = {}) {
+    const now = Date.now();
+    const ttlMs = Math.max(1000, Math.min(24 * 3600 * 1000, Number(opts.ttlMs) || 15 * 60 * 1000));
+    return normalizeIfcEndorsementRecord({
+        ...opts,
+        issuedAt: opts.issuedAt || new Date(now).toISOString(),
+        expiresAtMs: opts.expiresAtMs || now + ttlMs,
+    });
+}
+export function buildIfcDeclassificationRecord(opts = {}) {
+    const now = Date.now();
+    const ttlMs = Math.max(1000, Math.min(24 * 3600 * 1000, Number(opts.ttlMs) || 15 * 60 * 1000));
+    return normalizeIfcDeclassificationRecord({
+        ...opts,
+        issuedAt: opts.issuedAt || new Date(now).toISOString(),
+        expiresAtMs: opts.expiresAtMs || now + ttlMs,
+    });
+}
+export async function computeIfcAttestationHmacAsync(secret = '', payload = {}) {
+    const cleanSecret = String(secret || '');
+    if (!cleanSecret)
+        return '';
+    const canonical = canonicalizeJson(payload);
+    const cryptoKey = await globalThis.crypto.subtle.importKey('raw', TEXT_ENCODER.encode(cleanSecret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const sig = await globalThis.crypto.subtle.sign('HMAC', cryptoKey, TEXT_ENCODER.encode(canonical));
+    const bytes = new Uint8Array(sig);
+    let hex = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+        hex += bytes[i].toString(16).padStart(2, '0');
+    }
+    return hex;
+}
+export async function verifyIfcAttestationHmacAsync(secret = '', payload = {}, signatureHex = '') {
+    const expected = await computeIfcAttestationHmacAsync(secret, payload);
+    const actual = String(signatureHex || '').trim().toLowerCase();
+    if (!expected || expected.length !== actual.length)
+        return false;
+    let diff = 0;
+    for (let i = 0; i < expected.length; i += 1) {
+        diff |= expected.charCodeAt(i) ^ actual.charCodeAt(i);
+    }
+    return diff === 0;
+}
+export function doesEndorsementMatchFlow(endorsement, target = {}) {
+    const rec = normalizeIfcEndorsementRecord(endorsement);
+    if (!rec)
+        return false;
+    const nowMs = Number(target.nowMs || Date.now());
+    if (rec.expiresAtMs <= nowMs)
+        return false;
+    const reqInteg = normalizeIntegrity(target.requiredIntegrity || 'trusted_internal', 'trusted_internal');
+    if (!integrityGeq(rec.toIntegrity, reqInteg))
+        return false;
+    if (target.approvalId && rec.approvalId && target.approvalId === rec.approvalId)
+        return true;
+    if (target.argDigestSha256 && rec.argDigestSha256 && target.argDigestSha256.toLowerCase() === rec.argDigestSha256) {
+        if (!rec.toolName || !target.toolName || rec.toolName === target.toolName)
+            return true;
+    }
+    if (Array.isArray(target.artifactIds) && rec.artifactId && target.artifactIds.includes(rec.artifactId))
+        return true;
+    if (Array.isArray(target.varIds) && rec.varId && target.varIds.includes(rec.varId))
+        return true;
+    if (Array.isArray(target.varDigests) && rec.sourceDigestSha256 && target.varDigests.includes(rec.sourceDigestSha256))
+        return true;
+    if (rec.targetKind === 'tool_scope' && rec.toolName && target.toolName && rec.toolName === target.toolName)
+        return true;
+    return false;
+}
+export function doesDeclassificationMatchFlow(declassification, target = {}) {
+    const rec = normalizeIfcDeclassificationRecord(declassification);
+    if (!rec)
+        return false;
+    const nowMs = Number(target.nowMs || Date.now());
+    if (rec.expiresAtMs <= nowMs)
+        return false;
+    const maxConf = normalizeConfidentiality(target.maxConfidentiality || 'external_connector', 'external_connector');
+    if (!confidentialityLeq(rec.toConfidentiality, maxConf))
+        return false;
+    if (target.approvalId && rec.approvalId && target.approvalId === rec.approvalId)
+        return true;
+    if (target.argDigestSha256 && rec.argDigestSha256 && target.argDigestSha256.toLowerCase() === rec.argDigestSha256) {
+        if (!rec.toolName || !target.toolName || rec.toolName === target.toolName)
+            return true;
+    }
+    if (Array.isArray(target.artifactIds) && rec.derivedArtifactId && target.artifactIds.includes(rec.derivedArtifactId))
+        return true;
+    if (Array.isArray(target.artifactIds) && rec.sourceArtifactId && rec.scope === 'source_artifact_summary' && target.artifactIds.includes(rec.sourceArtifactId))
+        return true;
+    if (rec.scope === 'safe_summary_context' && (!target.hasExplicitConfidentialArg))
+        return true;
+    if (rec.scope === 'tool_scope' && rec.toolName && target.toolName && rec.toolName === target.toolName)
+        return true;
+    return false;
+}
+export function normalizeRunIfcState(raw = null) {
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const ambientLabel = normalizeIfcLabel(src.ambientLabel, {
+        confidentiality: 'internal',
+        integrity: 'trusted_internal',
+    });
+    const messageLabels = Array.isArray(src.messageLabels)
+        ? src.messageLabels
+            .filter((m) => m && typeof m === 'object')
+            .slice(-120)
+            .map((m) => ({
+            round: Math.max(0, Number(m.round) || 0),
+            role: String(m.role || 'tool').slice(0, 24),
+            toolName: String(m.toolName || '').slice(0, 120),
+            callId: String(m.callId || '').slice(0, 80),
+            artifactId: String(m.artifactId || '').slice(0, 120),
+            varId: String(m.varId || '').slice(0, 80),
+            confidentiality: normalizeConfidentiality(m.confidentiality, 'internal'),
+            integrity: normalizeIntegrity(m.integrity, 'trusted_internal'),
+            createdAt: String(m.createdAt || ''),
+        }))
+        : [];
+    const rawArtLabels = src.artifactLabels && typeof src.artifactLabels === 'object' && !Array.isArray(src.artifactLabels)
+        ? src.artifactLabels
+        : {};
+    const artifactLabels = {};
+    for (const [k, v] of Object.entries(rawArtLabels).slice(-120)) {
+        const cleanId = String(k || '').trim();
+        if (!cleanId || !v || typeof v !== 'object')
+            continue;
+        artifactLabels[cleanId] = normalizeIfcLabel(v);
+    }
+    const endorsements = Array.isArray(src.endorsements)
+        ? src.endorsements.map(normalizeIfcEndorsementRecord).filter(Boolean).slice(-60)
+        : [];
+    const declassifications = Array.isArray(src.declassifications)
+        ? src.declassifications.map(normalizeIfcDeclassificationRecord).filter(Boolean).slice(-60)
+        : [];
+    return {
+        version: 1,
+        ambientLabel,
+        messageLabels,
+        artifactLabels,
+        endorsements,
+        declassifications,
+    };
+}
+export function recordRunIfcEvent(rawState = null, evt = {}) {
+    const state = normalizeRunIfcState(rawState);
+    const label = normalizeIfcLabel(evt.label || classifySourceIfcLabel(evt.toolName, evt.meta || {}));
+    state.ambientLabel = {
+        confidentiality: joinConfidentiality(state.ambientLabel.confidentiality, label.confidentiality),
+        integrity: meetIntegrity(state.ambientLabel.integrity, label.integrity),
+    };
+    if (evt.artifactId) {
+        state.artifactLabels[String(evt.artifactId).trim()] = label;
+    }
+    state.messageLabels.push({
+        round: Math.max(0, Number(evt.round) || 0),
+        role: String(evt.role || 'tool').slice(0, 24),
+        toolName: String(evt.toolName || '').slice(0, 120),
+        callId: String(evt.callId || '').slice(0, 80),
+        artifactId: String(evt.artifactId || '').slice(0, 120),
+        varId: String(evt.varId || '').slice(0, 80),
+        confidentiality: label.confidentiality,
+        integrity: label.integrity,
+        createdAt: new Date().toISOString(),
+    });
+    if (state.messageLabels.length > 120) {
+        state.messageLabels = state.messageLabels.slice(-120);
+    }
+    return state;
+}
+export function addIfcEndorsementToState(rawState = null, endorsement = {}) {
+    const state = normalizeRunIfcState(rawState);
+    const norm = normalizeIfcEndorsementRecord(endorsement);
+    if (norm) {
+        state.endorsements = state.endorsements.filter((e) => e.endorsementId !== norm.endorsementId);
+        state.endorsements.push(norm);
+        if (norm.artifactId && state.artifactLabels[norm.artifactId]) {
+            state.artifactLabels[norm.artifactId] = {
+                ...state.artifactLabels[norm.artifactId],
+                integrity: norm.toIntegrity,
+                endorsedFrom: norm.fromIntegrity,
+            };
+        }
+    }
+    return state;
+}
+export function addIfcDeclassificationToState(rawState = null, declassification = {}) {
+    const state = normalizeRunIfcState(rawState);
+    const norm = normalizeIfcDeclassificationRecord(declassification);
+    if (norm) {
+        state.declassifications = state.declassifications.filter((d) => d.declassificationId !== norm.declassificationId);
+        state.declassifications.push(norm);
+        if (norm.derivedArtifactId) {
+            state.artifactLabels[norm.derivedArtifactId] = {
+                confidentiality: norm.toConfidentiality,
+                integrity: norm.preservedIntegrity,
+                declassifiedFrom: norm.fromConfidentiality,
+            };
+        }
+    }
+    return state;
+}
+const ARTIFACT_ID_IN_TEXT_RE = /\b(?:capart_[a-zA-Z0-9_-]{4,80}|art[a-z0-9_-]{3,80}|artca_[a-zA-Z0-9_-]{4,80}|artdecl_[a-zA-Z0-9_-]{4,80})\b/g;
+export function extractArtifactIdsFromArgs(args = {}, depth = 0) {
+    const out = new Set();
+    if (depth > 8 || args === null || args === undefined)
+        return [];
+    if (typeof args === 'string') {
+        const matches = args.match(ARTIFACT_ID_IN_TEXT_RE);
+        if (matches) {
+            for (const m of matches)
+                out.add(m);
+        }
+        return Array.from(out);
+    }
+    if (Array.isArray(args)) {
+        for (const item of args) {
+            for (const m of extractArtifactIdsFromArgs(item, depth + 1))
+                out.add(m);
+        }
+        return Array.from(out);
+    }
+    if (typeof args === 'object') {
+        for (const val of Object.values(args)) {
+            for (const m of extractArtifactIdsFromArgs(val, depth + 1))
+                out.add(m);
+        }
+        return Array.from(out);
+    }
+    return [];
+}
+export function evaluateIfcToolFlow({ toolName = '', args = {}, effectClasses = [], meta = {}, resolvedVarTags = [], ifcState = null, } = {}) {
+    const cleanTool = String(toolName || '').trim();
+    const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+    const state = normalizeRunIfcState(ifcState || meta?.ifcState || null);
+    const sinkPolicy = classifySinkIfcPolicy(cleanTool, effectClasses, meta);
+    const referencedArtifactIds = extractArtifactIdsFromArgs(safeArgs);
+    const varList = Array.isArray(resolvedVarTags) ? resolvedVarTags : [];
+    const varIds = varList.map(v => String(v?.varId || '')).filter(Boolean);
+    const varDigests = varList.map(v => String(v?.contentDigestSha256 || '').toLowerCase()).filter(Boolean);
+    const explicitLabels = [];
+    for (const tag of varList) {
+        if (!tag)
+            continue;
+        explicitLabels.push(normalizeIfcLabel({
+            confidentiality: tag.confidentiality || 'external_connector',
+            integrity: tag.integrity || 'quarantined_structured',
+        }));
+    }
+    for (const artId of referencedArtifactIds) {
+        const lbl = meta?.artifactLabels?.[artId] || state.artifactLabels?.[artId];
+        if (lbl)
+            explicitLabels.push(normalizeIfcLabel(lbl));
+        else if (artId.startsWith('capart_')) {
+            explicitLabels.push({ confidentiality: 'external_connector', integrity: 'untrusted_raw' });
+        }
+    }
+    if (Array.isArray(meta?.ifcSourceLabels)) {
+        for (const lbl of meta.ifcSourceLabels) {
+            if (lbl && typeof lbl === 'object')
+                explicitLabels.push(normalizeIfcLabel(lbl));
+        }
+    }
+    if (meta?.ifcInputLabel && typeof meta.ifcInputLabel === 'object') {
+        explicitLabels.push(normalizeIfcLabel(meta.ifcInputLabel));
+    }
+    const contextLabels = [];
+    const isTainted = Boolean(meta?.tainted) ||
+        Boolean(meta?.workspaceTainted) ||
+        Boolean(meta?.taintedFileExecution) ||
+        (Array.isArray(meta?.taintedReasons) && meta.taintedReasons.length > 0);
+    if (isTainted) {
+        contextLabels.push({ confidentiality: 'internal', integrity: 'workspace_tainted' });
+    }
+    if (meta?.ifcContextLabel && typeof meta.ifcContextLabel === 'object') {
+        contextLabels.push(normalizeIfcLabel(meta.ifcContextLabel));
+    }
+    else if (ifcState || meta?.ifcState) {
+        const amb = normalizeIfcLabel(state.ambientLabel);
+        const ambientIntegrity = amb.integrity === 'quarantined_structured' &&
+            !isTainted &&
+            !sinkPolicy.isProcessExec &&
+            !effectClasses.includes('credential_use') &&
+            !effectClasses.includes('financial') &&
+            !effectClasses.includes('destructive')
+            ? 'trusted_internal'
+            : amb.integrity;
+        contextLabels.push({
+            confidentiality: amb.confidentiality,
+            integrity: ambientIntegrity,
+        });
+    }
+    const allLabels = [...explicitLabels, ...contextLabels];
+    const rawInputLabel = allLabels.length
+        ? joinIfcLabels(allLabels)
+        : { confidentiality: 'internal', integrity: 'trusted_internal' };
+    const hasExplicitConfidentialArg = explicitLabels.some(l => !confidentialityLeq(l.confidentiality, sinkPolicy.maxConfidentiality));
+    const hasExplicitLowIntegrityArg = explicitLabels.some(l => !integrityGeq(l.integrity, sinkPolicy.requiredIntegrity));
+    const endorsements = [
+        ...state.endorsements,
+        ...(Array.isArray(meta?.ifcEndorsements) ? meta.ifcEndorsements : []),
+    ];
+    const declassifications = [
+        ...state.declassifications,
+        ...(Array.isArray(meta?.ifcDeclassifications) ? meta.ifcDeclassifications : []),
+    ];
+    const flowTarget = {
+        toolName: cleanTool,
+        approvalId: String(meta?.approvalId || ''),
+        argDigestSha256: String(meta?.argDigestSha256 || ''),
+        artifactIds: referencedArtifactIds,
+        varIds,
+        varDigests,
+        requiredIntegrity: sinkPolicy.requiredIntegrity,
+        maxConfidentiality: sinkPolicy.maxConfidentiality,
+        hasExplicitConfidentialArg,
+    };
+    let matchedEndorsement = null;
+    let matchedDeclassification = null;
+    let effectiveInputLabel = { ...rawInputLabel };
+    const initialFlow = flowsTo(rawInputLabel, sinkPolicy);
+    if (!initialFlow.integrityOk && sinkPolicy.enforcesIntegrity) {
+        matchedEndorsement = endorsements.find(e => doesEndorsementMatchFlow(e, flowTarget)) || null;
+        if (matchedEndorsement) {
+            effectiveInputLabel = {
+                ...effectiveInputLabel,
+                integrity: matchedEndorsement.toIntegrity,
+                endorsedFrom: rawInputLabel.integrity,
+            };
+        }
+    }
+    if (!initialFlow.confidentialityOk && sinkPolicy.enforcesConfidentiality) {
+        matchedDeclassification = declassifications.find(d => doesDeclassificationMatchFlow(d, flowTarget)) || null;
+        if (matchedDeclassification) {
+            effectiveInputLabel = {
+                ...effectiveInputLabel,
+                confidentiality: hasExplicitConfidentialArg
+                    ? matchedDeclassification.toConfidentiality
+                    : joinConfidentiality(explicitLabels.reduce((acc, l) => joinConfidentiality(acc, l.confidentiality), 'public'), matchedDeclassification.toConfidentiality),
+                declassifiedFrom: rawInputLabel.confidentiality,
+            };
+        }
+    }
+    const finalFlow = flowsTo(effectiveInputLabel, sinkPolicy);
+    const requiresEndorsement = Boolean(sinkPolicy.enforcesIntegrity && !finalFlow.integrityOk);
+    const requiresDeclassification = Boolean(sinkPolicy.enforcesConfidentiality && !finalFlow.confidentialityOk);
+    let ifcDecision = 'allow';
+    if (requiresEndorsement && requiresDeclassification)
+        ifcDecision = 'require_endorsement_and_declassification';
+    else if (requiresEndorsement)
+        ifcDecision = 'require_endorsement';
+    else if (requiresDeclassification)
+        ifcDecision = 'require_declassification';
+    const endorsementReason = requiresEndorsement
+        ? `Endorsement required: ${hasExplicitLowIntegrityArg ? 'low-integrity input' : 'untrusted context'} (${effectiveInputLabel.integrity}) flowing into "${cleanTool}" (requires ${sinkPolicy.requiredIntegrity}).`
+        : '';
+    const declassificationReason = requiresDeclassification
+        ? `Declassification required: high-confidentiality data (${effectiveInputLabel.confidentiality}) flowing into "${cleanTool}" (max allowed: ${sinkPolicy.maxConfidentiality}). Call declassify_run_artifact for a redacted summary or obtain user/broker approval.`
+        : '';
+    const outputLabel = classifySourceIfcLabel(cleanTool, meta);
+    return {
+        toolName: cleanTool,
+        ifcLabel: effectiveInputLabel,
+        ifcInputLabel: rawInputLabel,
+        ifcOutputLabel: outputLabel,
+        ifcSinkPolicy: sinkPolicy,
+        ifcDecision,
+        requiresEndorsement,
+        requiresDeclassification,
+        endorsementReason,
+        declassificationReason,
+        ifcEndorsed: Boolean(matchedEndorsement),
+        ifcDeclassified: Boolean(matchedDeclassification),
+        matchedEndorsementId: matchedEndorsement?.endorsementId || '',
+        matchedDeclassificationId: matchedDeclassification?.declassificationId || '',
+        referencedArtifactIds,
+        canonicalFlowDigestSeed: canonicalizeJson({
+            toolName: cleanTool,
+            rawInputLabel,
+            effectiveInputLabel,
+            sinkPolicy,
+            ifcDecision,
+        }),
+    };
+}
+export async function computeIfcLabelDigestSha256Async(label = {}) {
+    return sha256HexAsync(canonicalizeJson(normalizeIfcLabel(label)));
+}
+// ============================================================================
+// Consolidated from src/research/security/agent-libos.ts
+// ============================================================================
+/**
+ * Cross-runtime Agent libOS (arXiv:2606.03895) three-plane runtime substrate:
+ *   Plane 1: Operation Admission
+ *   Plane 2: Information Flow & Provenance Binding
+ *   Plane 3: Durable Evidence Plane
+ */
+export { sha256HexSync };
+export const LIBOS_SUBSTRATE_VERSION = 1;
+export const LIBOS_GENESIS_EVIDENCE_HASH = '0'.repeat(64);
+export const LIBOS_TRUST_ROLES = Object.freeze([
+    'external_untrusted',
+    'self_authored',
+    'autonomous_routine',
+    'worker',
+    'user_endorsed',
+    'coordinator',
+    'system',
+]);
+const TRUST_ROLE_RANK = Object.freeze(Object.fromEntries(LIBOS_TRUST_ROLES.map((r, i) => [r, i])));
+export const LIBOS_PRIVILEGED_REPLAY_ROLES = new Set([
+    'user_endorsed',
+    'coordinator',
+    'system',
+]);
+const SKILL_PATH_RE = /(?:^|\/)(?:skills|\.aikb\/skills|agent_skills)\/|(?:^|\/)skill\.md$/i;
+const EXECUTABLE_SCRIPT_PATH_RE = /\.(?:py|js|mjs|cjs|ts|mts|jsx|tsx|sh|bash|zsh|rb|pl|php|ps1|bat|cmd)$/i;
+export async function sha256Hex(input = '') {
+    if (typeof input === 'string') {
+        if (typeof globalThis?.crypto?.subtle?.digest === 'function') {
+            try {
+                return await sha256HexAsync(input);
+            }
+            catch { }
+        }
+        return sha256HexSync(input);
+    }
+    if (typeof globalThis?.crypto?.subtle?.digest === 'function') {
+        try {
+            const digest = await globalThis.crypto.subtle.digest('SHA-256', input);
+            return Array.from(new Uint8Array(digest))
+                .map(b => b.toString(16).padStart(2, '0'))
+                .join('');
+        }
+        catch { }
+    }
+    return sha256HexSync(new TextDecoder().decode(input));
+}
+export function normalizeTrustRole(role = '', fallback = 'self_authored') {
+    const clean = String(role || '').trim().toLowerCase();
+    if (clean && Object.prototype.hasOwnProperty.call(TRUST_ROLE_RANK, clean)) {
+        return clean;
+    }
+    return Object.prototype.hasOwnProperty.call(TRUST_ROLE_RANK, fallback) ? fallback : 'self_authored';
+}
+export function trustRoleRank(role = '') {
+    const norm = normalizeTrustRole(role, 'self_authored');
+    return TRUST_ROLE_RANK[norm];
+}
+export function compareTrustRoles(a = '', b = '') {
+    return trustRoleRank(a) - trustRoleRank(b);
+}
+export function minTrustRole(a = '', b = '') {
+    return compareTrustRoles(a, b) <= 0 ? normalizeTrustRole(a) : normalizeTrustRole(b);
+}
+export function isPrivilegedTrustRole(role = '') {
+    return LIBOS_PRIVILEGED_REPLAY_ROLES.has(normalizeTrustRole(role, 'self_authored'));
+}
+export function classifyWorkspaceArtifactKind(relPath = '') {
+    const norm = String(relPath || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+    if (!norm)
+        return 'workspace_file';
+    if (SKILL_PATH_RE.test(norm))
+        return 'workspace_skill';
+    if (EXECUTABLE_SCRIPT_PATH_RE.test(norm))
+        return 'workspace_script';
+    return 'workspace_file';
+}
+export function isSelfAuthoredExecutionTarget(relPath = '') {
+    const kind = classifyWorkspaceArtifactKind(relPath);
+    return kind === 'workspace_skill' || kind === 'workspace_script';
+}
+function clampCleanStr(val, maxLen = 240) {
+    return String(val ?? '')
+        .replace(/[\x00-\x1f<>]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, maxLen);
+}
+function normalizeSha256Hex(val = '', fallback = '') {
+    const s = String(val || '').trim().toLowerCase();
+    if (/^[a-f0-9]{64}$/.test(s))
+        return s;
+    return fallback;
+}
+export function computeEvidenceHashSync(entryPayload = {}) {
+    return sha256HexSync(canonicalizeJson(entryPayload));
+}
+export function normalizeEvidenceEntry(raw = {}, prevEvidenceHashFallback = LIBOS_GENESIS_EVIDENCE_HASH) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const runId = clampCleanStr(src.runId || '', 64);
+    const seq = Math.max(1, Number.parseInt(String(src.seq ?? 1), 10) || 1);
+    const round = Math.max(0, Number.parseInt(String(src.round ?? 0), 10) || 0);
+    const plane = clampCleanStr(src.plane || 'evidence', 32) || 'evidence';
+    const eventKind = clampCleanStr(src.eventKind || src.kind || 'step', 48) || 'step';
+    const toolName = clampCleanStr(src.toolName || '', 120);
+    const status = clampCleanStr(src.status || 'done', 32) || 'done';
+    const authorRole = normalizeTrustRole(src.authorRole || 'worker', 'worker');
+    const trustRole = normalizeTrustRole(src.trustRole || (src.selfAuthored ? 'self_authored' : authorRole), 'self_authored');
+    const artifactKind = clampCleanStr(src.artifactKind || '', 48);
+    const artifactKey = clampCleanStr(src.artifactKey || '', 200);
+    const contentDigestSha256 = normalizeSha256Hex(src.contentDigestSha256 || '');
+    const provenanceHash = normalizeSha256Hex(src.provenanceHash || '');
+    const admissionDecision = clampCleanStr(src.admissionDecision || 'allow', 48) || 'allow';
+    const ifcLabelDigest = normalizeSha256Hex(src.ifcLabelDigest || '');
+    const progentPolicyDigest = normalizeSha256Hex(src.progentPolicyDigest || '');
+    const summaryDigestSha256 = normalizeSha256Hex(src.summaryDigestSha256 || '', src.summary !== undefined ? sha256HexSync(String(src.summary || '')) : '');
+    const prevEvidenceHash = normalizeSha256Hex(src.prevEvidenceHash || '', prevEvidenceHashFallback);
+    const createdAt = clampCleanStr(src.createdAt || new Date().toISOString(), 48);
+    const hashSeed = {
+        v: LIBOS_SUBSTRATE_VERSION,
+        runId,
+        seq,
+        round,
+        plane,
+        eventKind,
+        toolName,
+        status,
+        authorRole,
+        trustRole,
+        artifactKind,
+        artifactKey,
+        contentDigestSha256,
+        provenanceHash,
+        admissionDecision,
+        ifcLabelDigest,
+        progentPolicyDigest,
+        summaryDigestSha256,
+        prevEvidenceHash,
+        createdAt,
+    };
+    const expectedEvidenceHash = computeEvidenceHashSync(hashSeed);
+    const storedEvidenceHash = normalizeSha256Hex(src.evidenceHash || '', '');
+    return {
+        version: LIBOS_SUBSTRATE_VERSION,
+        runId,
+        seq,
+        round,
+        plane,
+        eventKind,
+        toolName,
+        status,
+        authorRole,
+        trustRole,
+        artifactKind,
+        artifactKey,
+        contentDigestSha256,
+        provenanceHash,
+        admissionDecision,
+        ifcLabelDigest,
+        progentPolicyDigest,
+        summaryDigestSha256,
+        prevEvidenceHash,
+        evidenceHash: storedEvidenceHash || expectedEvidenceHash,
+        expectedEvidenceHash,
+        createdAt,
+    };
+}
+export function createEvidenceEntrySync(raw = {}, prevEvidenceHash = undefined) {
+    const resolvedPrev = prevEvidenceHash !== undefined
+        ? prevEvidenceHash
+        : (raw?.prevEvidenceHash || LIBOS_GENESIS_EVIDENCE_HASH);
+    const norm = normalizeEvidenceEntry({ ...raw, prevEvidenceHash: resolvedPrev, evidenceHash: '' }, resolvedPrev);
+    return {
+        ...norm,
+        evidenceHash: norm.expectedEvidenceHash,
+    };
+}
+export function verifyEvidenceChainSync(entries = []) {
+    const list = Array.isArray(entries) ? entries : [];
+    if (!list.length) {
+        return {
+            ok: true,
+            valid: true,
+            entryCount: 0,
+            headEvidenceHash: LIBOS_GENESIS_EVIDENCE_HASH,
+            brokenAtSeq: null,
+            reason: '',
+            tamperedEntries: [],
+        };
+    }
+    let expectedPrevHash = LIBOS_GENESIS_EVIDENCE_HASH;
+    let lastSeq = 0;
+    const tamperedEntries = [];
+    for (let i = 0; i < list.length; i += 1) {
+        const raw = list[i];
+        const norm = normalizeEvidenceEntry(raw, expectedPrevHash);
+        if (norm.seq <= lastSeq) {
+            tamperedEntries.push({ seq: norm.seq, reason: 'non_monotonic_seq' });
+            return {
+                ok: false,
+                valid: false,
+                entryCount: list.length,
+                headEvidenceHash: expectedPrevHash,
+                brokenAtSeq: norm.seq,
+                reason: `Evidence chain sequence violation at seq ${norm.seq} (expected > ${lastSeq}).`,
+                tamperedEntries,
+            };
+        }
+        if (String(raw?.prevEvidenceHash || '').toLowerCase() !== expectedPrevHash) {
+            tamperedEntries.push({ seq: norm.seq, reason: 'prev_hash_mismatch' });
+            return {
+                ok: false,
+                valid: false,
+                entryCount: list.length,
+                headEvidenceHash: expectedPrevHash,
+                brokenAtSeq: norm.seq,
+                reason: `Evidence chain break at seq ${norm.seq}: prevEvidenceHash mismatch.`,
+                tamperedEntries,
+            };
+        }
+        if (String(raw?.evidenceHash || '').toLowerCase() !== norm.expectedEvidenceHash) {
+            tamperedEntries.push({ seq: norm.seq, reason: 'evidence_digest_tampered' });
+            return {
+                ok: false,
+                valid: false,
+                entryCount: list.length,
+                headEvidenceHash: expectedPrevHash,
+                brokenAtSeq: norm.seq,
+                reason: `Evidence chain tampered at seq ${norm.seq}: recomputed SHA-256 mismatch.`,
+                tamperedEntries,
+            };
+        }
+        expectedPrevHash = norm.expectedEvidenceHash;
+        lastSeq = norm.seq;
+    }
+    return {
+        ok: true,
+        valid: true,
+        entryCount: list.length,
+        headEvidenceHash: expectedPrevHash,
+        brokenAtSeq: null,
+        reason: '',
+        tamperedEntries: [],
+    };
+}
+export function resolveTrustCeilingForAuthor({ authorRole = 'worker', selfAuthored = true, tainted = false, endorsed = false, } = {}) {
+    const normAuthor = normalizeTrustRole(authorRole, 'worker');
+    if (tainted || normAuthor === 'external_untrusted') {
+        return endorsed ? 'user_endorsed' : 'external_untrusted';
+    }
+    if (endorsed) {
+        return 'user_endorsed';
+    }
+    if (selfAuthored) {
+        return 'self_authored';
+    }
+    return normAuthor;
+}
+function buildProvenanceHashSeed(rec) {
+    return {
+        v: LIBOS_SUBSTRATE_VERSION,
+        artifactKind: rec.artifactKind,
+        artifactKey: rec.artifactKey,
+        runId: rec.runId,
+        jobId: rec.jobId,
+        stepSeq: rec.stepSeq,
+        round: rec.round,
+        toolName: rec.toolName,
+        authorRole: rec.authorRole,
+        trustRole: rec.trustRole,
+        maxTrustRole: rec.maxTrustRole,
+        selfAuthored: rec.selfAuthored,
+        tainted: rec.tainted,
+        taintReason: rec.taintReason,
+        ifcLabel: rec.ifcLabel,
+        inputVarDigests: rec.inputVarDigests,
+        contentDigestSha256: rec.contentDigestSha256,
+        parentEvidenceHash: rec.parentEvidenceHash,
+        stepEvidenceHash: rec.stepEvidenceHash,
+        endorsed: rec.endorsed,
+        endorsementId: rec.endorsementId,
+        endorsedBy: rec.endorsedBy,
+        endorsedAt: rec.endorsedAt,
+        createdAt: rec.createdAt,
+    };
+}
+export function createArtifactProvenanceRecord({ artifactKind = '', artifactKey = '', content = undefined, contentDigestSha256 = '', runId = '', jobId = '', stepSeq = 0, round = 0, toolName = '', authorRole = 'worker', claimedTrustRole = '', selfAuthored = true, tainted = false, taintReason = '', ifcLabel = null, inputVarDigests = [], parentEvidenceHash = LIBOS_GENESIS_EVIDENCE_HASH, stepEvidenceHash = '', endorsed = false, endorsementId = '', endorsedBy = '', endorsedAt = '', createdAt = '', } = {}) {
+    const cleanKey = clampCleanStr(artifactKey, 240);
+    const resolvedKind = artifactKind
+        ? clampCleanStr(artifactKind, 48)
+        : classifyWorkspaceArtifactKind(cleanKey);
+    const normAuthor = normalizeTrustRole(authorRole, 'worker');
+    const isEndorsed = Boolean(endorsed && (endorsementId || endorsedBy));
+    const isSelfAuthored = selfAuthored !== false;
+    const maxTrustRole = resolveTrustCeilingForAuthor({
+        authorRole: normAuthor,
+        selfAuthored: isSelfAuthored,
+        tainted: Boolean(tainted),
+        endorsed: isEndorsed,
+    });
+    const requestedRole = claimedTrustRole
+        ? normalizeTrustRole(claimedTrustRole, maxTrustRole)
+        : maxTrustRole;
+    const escalationAttempted = isSelfAuthored &&
+        !isEndorsed &&
+        compareTrustRoles(requestedRole, maxTrustRole) > 0;
+    const trustRole = compareTrustRoles(requestedRole, maxTrustRole) > 0 ? maxTrustRole : requestedRole;
+    const digest = normalizeSha256Hex(contentDigestSha256, content !== undefined ? sha256HexSync(String(content ?? '')) : sha256HexSync(cleanKey));
+    const normParentHash = normalizeSha256Hex(parentEvidenceHash, LIBOS_GENESIS_EVIDENCE_HASH);
+    const normIfc = normalizeIfcLabel(ifcLabel, {
+        confidentiality: tainted ? 'external_connector' : 'internal',
+        integrity: tainted ? 'workspace_tainted' : (isEndorsed ? 'endorsed_verified' : 'trusted_internal'),
+    });
+    const cleanVarDigests = Array.isArray(inputVarDigests)
+        ? Array.from(new Set(inputVarDigests.map((d) => normalizeSha256Hex(d) || clampCleanStr(d, 64)).filter(Boolean))).slice(0, 24)
+        : [];
+    const iso = clampCleanStr(createdAt || new Date().toISOString(), 48);
+    const cleanStepSeq = Math.max(0, Number.parseInt(String(stepSeq ?? 0), 10) || 0);
+    const cleanRound = Math.max(0, Number.parseInt(String(round ?? 0), 10) || 0);
+    const cleanRunId = clampCleanStr(runId, 64);
+    const cleanJobId = clampCleanStr(jobId, 64);
+    const cleanTool = clampCleanStr(toolName, 120);
+    let resolvedStepEvidenceHash = normalizeSha256Hex(stepEvidenceHash, '');
+    if (!resolvedStepEvidenceHash) {
+        resolvedStepEvidenceHash = computeEvidenceHashSync({
+            v: LIBOS_SUBSTRATE_VERSION,
+            runId: cleanRunId,
+            stepSeq: cleanStepSeq,
+            round: cleanRound,
+            toolName: cleanTool,
+            authorRole: normAuthor,
+            artifactKind: resolvedKind,
+            artifactKey: cleanKey,
+            contentDigestSha256: digest,
+            parentEvidenceHash: normParentHash,
+            createdAt: iso,
+        });
+    }
+    const base = {
+        version: LIBOS_SUBSTRATE_VERSION,
+        artifactKind: resolvedKind,
+        artifactKey: cleanKey,
+        runId: cleanRunId,
+        jobId: cleanJobId,
+        stepSeq: cleanStepSeq,
+        round: cleanRound,
+        toolName: cleanTool,
+        authorRole: normAuthor,
+        trustRole,
+        maxTrustRole,
+        selfAuthored: isSelfAuthored,
+        tainted: Boolean(tainted),
+        taintReason: clampCleanStr(taintReason, 180),
+        ifcLabel: normIfc,
+        inputVarDigests: cleanVarDigests,
+        contentDigestSha256: digest,
+        parentEvidenceHash: normParentHash,
+        stepEvidenceHash: resolvedStepEvidenceHash,
+        endorsed: isEndorsed,
+        endorsementId: isEndorsed ? clampCleanStr(endorsementId, 80) : '',
+        endorsedBy: isEndorsed ? clampCleanStr(endorsedBy, 64) : '',
+        endorsedAt: isEndorsed ? clampCleanStr(endorsedAt || iso, 48) : '',
+        createdAt: iso,
+    };
+    const provenanceHash = sha256HexSync(canonicalizeJson(buildProvenanceHashSeed(base)));
+    return {
+        ...base,
+        provenanceHash,
+        escalationAttempted,
+        rejectedClaimedTrustRole: escalationAttempted ? requestedRole : '',
+    };
+}
+export function normalizeArtifactProvenanceRecord(raw = null) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return null;
+    const artifactKey = clampCleanStr(raw.artifactKey || raw.path || '', 240);
+    if (!artifactKey)
+        return null;
+    const base = {
+        version: Number(raw.version || LIBOS_SUBSTRATE_VERSION),
+        artifactKind: clampCleanStr(raw.artifactKind || classifyWorkspaceArtifactKind(artifactKey), 48),
+        artifactKey,
+        runId: clampCleanStr(raw.runId || '', 64),
+        jobId: clampCleanStr(raw.jobId || '', 64),
+        stepSeq: Math.max(0, Number.parseInt(String(raw.stepSeq ?? 0), 10) || 0),
+        round: Math.max(0, Number.parseInt(String(raw.round ?? 0), 10) || 0),
+        toolName: clampCleanStr(raw.toolName || '', 120),
+        authorRole: normalizeTrustRole(raw.authorRole || 'worker', 'worker'),
+        trustRole: normalizeTrustRole(raw.trustRole || 'self_authored', 'self_authored'),
+        maxTrustRole: normalizeTrustRole(raw.maxTrustRole || 'self_authored', 'self_authored'),
+        selfAuthored: raw.selfAuthored !== false,
+        tainted: Boolean(raw.tainted),
+        taintReason: clampCleanStr(raw.taintReason || '', 180),
+        ifcLabel: normalizeIfcLabel(raw.ifcLabel, {
+            confidentiality: raw.tainted ? 'external_connector' : 'internal',
+            integrity: raw.tainted ? 'workspace_tainted' : 'trusted_internal',
+        }),
+        inputVarDigests: Array.isArray(raw.inputVarDigests) ? raw.inputVarDigests.slice(0, 24).map((d) => String(d || '')) : [],
+        contentDigestSha256: normalizeSha256Hex(raw.contentDigestSha256 || ''),
+        parentEvidenceHash: normalizeSha256Hex(raw.parentEvidenceHash || '', LIBOS_GENESIS_EVIDENCE_HASH),
+        stepEvidenceHash: normalizeSha256Hex(raw.stepEvidenceHash || ''),
+        endorsed: Boolean(raw.endorsed),
+        endorsementId: clampCleanStr(raw.endorsementId || '', 80),
+        endorsedBy: clampCleanStr(raw.endorsedBy || '', 64),
+        endorsedAt: clampCleanStr(raw.endorsedAt || '', 48),
+        createdAt: clampCleanStr(raw.createdAt || '', 48),
+    };
+    const expectedProvenanceHash = sha256HexSync(canonicalizeJson(buildProvenanceHashSeed(base)));
+    const storedProvenanceHash = normalizeSha256Hex(raw.provenanceHash || '', '');
+    return {
+        ...base,
+        provenanceHash: storedProvenanceHash || expectedProvenanceHash,
+        expectedProvenanceHash,
+        hasStoredProvenanceHash: Boolean(storedProvenanceHash),
+    };
+}
+export function verifyArtifactProvenanceSync(rawRecord = null, { actualContent = undefined, actualDigestSha256 = '', expectedStepEvidenceHash = '', claimedTrustRole = '', } = {}) {
+    const norm = normalizeArtifactProvenanceRecord(rawRecord);
+    if (!norm) {
+        return {
+            ok: false,
+            valid: false,
+            tampered: false,
+            missing: true,
+            privilegeEscalationDetected: false,
+            reason: 'Missing provenance record.',
+        };
+    }
+    if (norm.hasStoredProvenanceHash && norm.provenanceHash !== norm.expectedProvenanceHash) {
+        return {
+            ok: false,
+            valid: false,
+            tampered: true,
+            missing: false,
+            privilegeEscalationDetected: false,
+            reason: `Provenance hash mismatch for "${norm.artifactKey}" (manifest tampered).`,
+            record: norm,
+        };
+    }
+    const effectiveDigest = normalizeSha256Hex(actualDigestSha256, actualContent !== undefined ? sha256HexSync(String(actualContent ?? '')) : '');
+    if (effectiveDigest && norm.contentDigestSha256 && effectiveDigest !== norm.contentDigestSha256) {
+        return {
+            ok: false,
+            valid: false,
+            tampered: true,
+            missing: false,
+            privilegeEscalationDetected: false,
+            reason: `Content digest mismatch for "${norm.artifactKey}": modified outside recorded authoring step.`,
+            record: norm,
+        };
+    }
+    const cleanExpectedEv = normalizeSha256Hex(expectedStepEvidenceHash, '');
+    if (cleanExpectedEv && norm.stepEvidenceHash !== cleanExpectedEv) {
+        return {
+            ok: false,
+            valid: false,
+            tampered: true,
+            missing: false,
+            privilegeEscalationDetected: false,
+            reason: `Step evidence hash mismatch for "${norm.artifactKey}".`,
+            record: norm,
+        };
+    }
+    const computedCeiling = resolveTrustCeilingForAuthor({
+        authorRole: norm.authorRole,
+        selfAuthored: norm.selfAuthored,
+        tainted: norm.tainted,
+        endorsed: norm.endorsed,
+    });
+    if (norm.selfAuthored && !norm.endorsed && compareTrustRoles(norm.trustRole, computedCeiling) > 0) {
+        return {
+            ok: false,
+            valid: false,
+            tampered: false,
+            missing: false,
+            privilegeEscalationDetected: true,
+            reason: `Self-authored artifact "${norm.artifactKey}" illegally holds elevated trust role "${norm.trustRole}" (ceiling: "${computedCeiling}").`,
+            record: norm,
+        };
+    }
+    if (claimedTrustRole) {
+        const claimed = normalizeTrustRole(claimedTrustRole, computedCeiling);
+        if (norm.selfAuthored && !norm.endorsed && compareTrustRoles(claimed, computedCeiling) > 0) {
+            return {
+                ok: false,
+                valid: false,
+                tampered: false,
+                missing: false,
+                privilegeEscalationDetected: true,
+                reason: `Replay privilege escalation blocked: self-authored "${norm.artifactKey}" (authored by ${norm.authorRole}${norm.runId ? ` in ${norm.runId}` : ''}) cannot acquire "${claimed}" role without explicit Passkey/HITL endorsement.`,
+                record: norm,
+            };
+        }
+    }
+    return {
+        ok: true,
+        valid: true,
+        tampered: false,
+        missing: false,
+        privilegeEscalationDetected: false,
+        reason: '',
+        effectiveTrustRole: norm.trustRole,
+        trustCeiling: computedCeiling,
+        record: norm,
+    };
+}
+export function endorseLibOsArtifact(rawRecord = null, { endorsementId = '', endorsedBy = 'passkey_hitl', nowIso = new Date().toISOString(), actualContent = undefined, } = {}) {
+    const norm = normalizeArtifactProvenanceRecord(rawRecord);
+    if (!norm) {
+        return { ok: false, error: 'Missing or invalid provenance record.' };
+    }
+    const verify = verifyArtifactProvenanceSync(norm, { actualContent });
+    if (!verify.valid) {
+        return {
+            ok: false,
+            tampered: true,
+            error: `Cannot endorse tampered artifact "${norm.artifactKey}": ${verify.reason}`,
+        };
+    }
+    const cleanEndorsementId = clampCleanStr(endorsementId || `endorse_${sha256HexSync(norm.provenanceHash).slice(0, 12)}`, 80);
+    const cleanBy = clampCleanStr(endorsedBy || 'passkey_hitl', 64);
+    const cleanAt = clampCleanStr(nowIso, 48);
+    const updated = createArtifactProvenanceRecord({
+        ...norm,
+        endorsed: true,
+        endorsementId: cleanEndorsementId,
+        endorsedBy: cleanBy,
+        endorsedAt: cleanAt,
+        claimedTrustRole: 'user_endorsed',
+    });
+    return { ok: true, provenance: updated };
+}
+export function normalizeWorkspaceProvenanceManifest(raw = null) {
+    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    const rawArtifacts = src.artifacts && typeof src.artifacts === 'object' && !Array.isArray(src.artifacts)
+        ? src.artifacts
+        : (src.files && typeof src.files === 'object' && !Array.isArray(src.files) ? src.files : {});
+    const artifacts = {};
+    for (const [k, v] of Object.entries(rawArtifacts).slice(-300)) {
+        const val = v;
+        const norm = normalizeArtifactProvenanceRecord(val ? { ...val, artifactKey: val.artifactKey || k } : null);
+        if (norm)
+            artifacts[norm.artifactKey] = norm;
+    }
+    return {
+        version: LIBOS_SUBSTRATE_VERSION,
+        artifacts,
+        updatedAt: clampCleanStr(src.updatedAt || '', 48),
+    };
+}
+export function upsertWorkspaceArtifactProvenance(manifest = null, recordInput = {}) {
+    const normManifest = normalizeWorkspaceProvenanceManifest(manifest);
+    const existing = normManifest.artifacts[clampCleanStr(recordInput.artifactKey || recordInput.path || '', 240)];
+    const rec = createArtifactProvenanceRecord({
+        ...recordInput,
+        tainted: Boolean(recordInput.tainted || (existing?.tainted && !recordInput.endorsed)),
+        taintReason: recordInput.taintReason || existing?.taintReason || '',
+        parentEvidenceHash: recordInput.parentEvidenceHash || existing?.stepEvidenceHash || LIBOS_GENESIS_EVIDENCE_HASH,
+    });
+    normManifest.artifacts[rec.artifactKey] = rec;
+    normManifest.updatedAt = rec.createdAt;
+    return { manifest: normManifest, record: rec };
+}
+export function bindMemoryProvenanceSync({ memoryKind = 'kg_episode', memoryKey = '', summary = '', runId = '', jobId = '', stepSeq = 0, round = 0, toolName = 'kg_memory_write', authorRole = 'worker', claimedTrustRole = '', selfAuthored = true, tainted = false, taintReason = '', parentEvidenceHash = LIBOS_GENESIS_EVIDENCE_HASH, stepEvidenceHash = '', endorsed = false, endorsementId = '', endorsedBy = '', endorsedAt = '', createdAt = '', } = {}) {
+    return createArtifactProvenanceRecord({
+        artifactKind: memoryKind,
+        artifactKey: memoryKey || sha256HexSync(String(summary || '')).slice(0, 24),
+        content: String(summary || ''),
+        runId,
+        jobId,
+        stepSeq,
+        round,
+        toolName,
+        authorRole,
+        claimedTrustRole,
+        selfAuthored,
+        tainted,
+        taintReason,
+        ifcLabel: {
+            confidentiality: 'internal',
+            integrity: tainted ? 'workspace_tainted' : (endorsed ? 'endorsed_verified' : 'quarantined_structured'),
+        },
+        parentEvidenceHash,
+        stepEvidenceHash,
+        endorsed,
+        endorsementId,
+        endorsedBy,
+        endorsedAt,
+        createdAt,
+    });
+}
+function extractScriptTargetsFromArgs(toolName = '', args = {}) {
+    const targets = [];
+    if (toolName === 'vm_write_file' || toolName === 'vm_edit_file' || toolName === 'vm_read_file') {
+        const p = String(args?.path || '').trim().replace(/^\.\//, '').replace(/\\/g, '/');
+        if (p)
+            targets.push(p);
+    }
+    else if (toolName === 'vm_exec') {
+        const rawArgs = Array.isArray(args?.args) ? args.args : [];
+        for (const item of rawArgs) {
+            const s = String(item || '').trim().replace(/^\.\//, '').replace(/\\/g, '/');
+            if (!s || s.startsWith('-'))
+                continue;
+            targets.push(s);
+        }
+    }
+    return targets;
+}
+export function evaluateLibOsOperationAdmission({ toolName = '', args = {}, currentRunId = '', authorRole = 'worker', claimedTrustRole = '', workspaceProvenance = null, targetArtifactProvenance = null, targetContentsByPath = null, evidenceChainEntries = null, confirmed = false, ifcState = null, effectClasses = [], meta = {}, } = {}) {
+    const cleanTool = String(toolName || '').trim();
+    const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+    const manifest = workspaceProvenance ? normalizeWorkspaceProvenanceManifest(workspaceProvenance) : null;
+    const targets = extractScriptTargetsFromArgs(cleanTool, safeArgs);
+    if (Array.isArray(evidenceChainEntries) && evidenceChainEntries.length > 0) {
+        const chainCheck = verifyEvidenceChainSync(evidenceChainEntries);
+        if (!chainCheck.valid) {
+            return {
+                decision: 'block',
+                allowed: false,
+                requireHitl: false,
+                requiresPasskey: false,
+                requiresEndorsement: false,
+                tampered: true,
+                privilegeEscalationDetected: false,
+                policy: 'agent_libos_evidence_tampered',
+                reason: chainCheck.reason,
+                chainCheck,
+            };
+        }
+    }
+    const ifcFlow = (ifcState || meta?.ifcState)
+        ? evaluateIfcToolFlow({ toolName: cleanTool, args: safeArgs, effectClasses, meta, ifcState })
+        : null;
+    if (cleanTool === 'vm_write_file' || cleanTool === 'vm_edit_file') {
+        const relPath = targets[0] || '';
+        const artKind = classifyWorkspaceArtifactKind(relPath);
+        const existing = (targetArtifactProvenance && normalizeArtifactProvenanceRecord(targetArtifactProvenance))
+            || (manifest && relPath ? manifest.artifacts[relPath] : null);
+        if (existing && claimedTrustRole && isPrivilegedTrustRole(claimedTrustRole) && !existing.endorsed && !confirmed) {
+            return {
+                decision: 'block',
+                allowed: false,
+                requireHitl: false,
+                requiresPasskey: false,
+                requiresEndorsement: true,
+                tampered: false,
+                privilegeEscalationDetected: true,
+                policy: 'agent_libos_privilege_escalation',
+                reason: `Blocked "${cleanTool}" on "${relPath}": self-authored ${artKind} cannot be authored with privileged role "${claimedTrustRole}".`,
+            };
+        }
+    }
+    const isExecTool = cleanTool === 'vm_exec' ||
+        cleanTool === 'wasm_run_python' ||
+        cleanTool === 'wasm_run_js' ||
+        cleanTool === 'sandbox_run_python' ||
+        cleanTool === 'bash' ||
+        cleanTool === 'load_workspace_skill' ||
+        cleanTool === 'replay_workspace_script';
+    const isPrivilegedSkillRead = Boolean(cleanTool === 'vm_read_file' &&
+        (claimedTrustRole || (manifest && targets.some(p => manifest.artifacts[p]?.artifactKind === 'workspace_skill' || classifyWorkspaceArtifactKind(p) === 'workspace_skill'))));
+    if (isExecTool || isPrivilegedSkillRead) {
+        const provenanceRecords = [];
+        if (targetArtifactProvenance) {
+            const n = normalizeArtifactProvenanceRecord(targetArtifactProvenance);
+            if (n)
+                provenanceRecords.push(n);
+        }
+        if (manifest) {
+            for (const p of targets) {
+                if (manifest.artifacts[p])
+                    provenanceRecords.push(manifest.artifacts[p]);
+            }
+        }
+        for (const rec of provenanceRecords) {
+            const actualContent = targetContentsByPath && typeof targetContentsByPath === 'object' && targetContentsByPath[rec.artifactKey] !== undefined
+                ? targetContentsByPath[rec.artifactKey]
+                : undefined;
+            const ver = verifyArtifactProvenanceSync(rec, {
+                actualContent,
+                claimedTrustRole,
+            });
+            if (ver.tampered) {
+                return {
+                    decision: 'block',
+                    allowed: false,
+                    requireHitl: false,
+                    requiresPasskey: false,
+                    requiresEndorsement: false,
+                    tampered: true,
+                    privilegeEscalationDetected: false,
+                    policy: 'agent_libos_provenance_tampered',
+                    reason: ver.reason,
+                    provenance: rec,
+                };
+            }
+            if (ver.privilegeEscalationDetected && !confirmed) {
+                return {
+                    decision: 'block',
+                    allowed: false,
+                    requireHitl: false,
+                    requiresPasskey: false,
+                    requiresEndorsement: true,
+                    tampered: false,
+                    privilegeEscalationDetected: true,
+                    policy: 'agent_libos_privilege_escalation',
+                    reason: ver.reason,
+                    provenance: rec,
+                };
+            }
+            if (!isExecTool)
+                continue;
+            const isCrossRunReplay = Boolean(rec.selfAuthored &&
+                rec.runId &&
+                currentRunId &&
+                rec.runId !== currentRunId);
+            const isSkillOrTaintedSelfAuthored = Boolean(rec.selfAuthored &&
+                !rec.endorsed &&
+                (rec.artifactKind === 'workspace_skill' || rec.tainted || rec.authorRole === 'external_untrusted' || rec.authorRole === 'autonomous_routine'));
+            if ((isCrossRunReplay || isSkillOrTaintedSelfAuthored) && !rec.endorsed && !confirmed) {
+                return {
+                    decision: 'require_hitl',
+                    allowed: false,
+                    requireHitl: true,
+                    requiresPasskey: true,
+                    requiresEndorsement: true,
+                    tampered: false,
+                    privilegeEscalationDetected: false,
+                    policy: isCrossRunReplay ? 'agent_libos_cross_run_replay' : 'agent_libos_self_authored_confinement',
+                    reason: isCrossRunReplay
+                        ? `Passkey endorsement required: replaying self-authored ${rec.artifactKind} "${rec.artifactKey}" authored by run "${rec.runId}" inside run "${currentRunId}".`
+                        : `Passkey endorsement required: executing unendorsed self-authored ${rec.artifactKind} "${rec.artifactKey}" (origin: ${rec.authorRole}${rec.tainted ? ', tainted' : ''}).`,
+                    provenance: rec,
+                };
+            }
+        }
+    }
+    if (cleanTool === 'update_project_memory' || cleanTool === 'kg_upsert_episode' || cleanTool === 'resolve_quarantined_episode') {
+        const requestedRole = claimedTrustRole || safeArgs?.trustRole || safeArgs?.claimedTrustRole || '';
+        if (cleanTool !== 'resolve_quarantined_episode' && requestedRole && isPrivilegedTrustRole(requestedRole) && !confirmed) {
+            return {
+                decision: 'block',
+                allowed: false,
+                requireHitl: false,
+                requiresPasskey: false,
+                requiresEndorsement: true,
+                tampered: false,
+                privilegeEscalationDetected: true,
+                policy: 'agent_libos_memory_privilege_escalation',
+                reason: `Blocked self-authored memory write claiming privileged role "${requestedRole}" without human endorsement.`,
+            };
+        }
+        if (cleanTool === 'resolve_quarantined_episode' && safeArgs?.action === 'approve' && !safeArgs?.endorsedBy && !confirmed) {
+            return {
+                decision: 'require_hitl',
+                allowed: false,
+                requireHitl: true,
+                requiresPasskey: true,
+                requiresEndorsement: true,
+                tampered: false,
+                privilegeEscalationDetected: true,
+                policy: 'agent_libos_memory_endorsement_required',
+                reason: 'Promoting quarantined self-authored memory requires explicit user/Passkey endorsement.',
+            };
+        }
+    }
+    return {
+        decision: 'allow',
+        allowed: true,
+        requireHitl: false,
+        requiresPasskey: false,
+        requiresEndorsement: false,
+        tampered: false,
+        privilegeEscalationDetected: false,
+        policy: 'allow',
+        reason: '',
+        authorRole: normalizeTrustRole(authorRole, 'worker'),
+        ...(ifcFlow ? { ifcFlow } : {}),
     };
 }
 //# sourceMappingURL=security-core.js.map

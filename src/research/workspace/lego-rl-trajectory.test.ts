@@ -13,8 +13,8 @@ import {
   replayTrajectoryIntoRouters,
   serializeLegoRlTrajectoryJsonl,
 } from './lego-rl-trajectory.js';
-import { createPilotBanditRouter } from '../agents/pilot-bandit-router.js';
-import { createCscrRouter } from '../agents/router-r1-cscr.js';
+import { createPilotBanditRouter } from '../agents/gemini-cascade.js';
+import { createCscrRouter } from '../agents/gemini-cascade.js';
 
 test('hash helpers produce stable deterministic digests', () => {
   const h1 = hashPromptForLegoRl('  Fix bug\r\nin src/a.ts  ');

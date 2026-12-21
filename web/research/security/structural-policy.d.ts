@@ -55,9 +55,9 @@ export declare function classifyToolCapabilities(toolName?: string, args?: any, 
     networkPolicy: string;
     resolvedVarTags: any;
     varDigests: any;
-    ifcLabel: import("./fides-ifc.js").IfcLabel;
-    ifcInputLabel: import("./fides-ifc.js").IfcLabel;
-    ifcOutputLabel: import("./fides-ifc.js").IfcLabel;
+    ifcLabel: import("./security-core.js").IfcLabel;
+    ifcInputLabel: import("./security-core.js").IfcLabel;
+    ifcOutputLabel: import("./security-core.js").IfcLabel;
     ifcSinkPolicy: {
         toolName: string;
         requiredIntegrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
@@ -263,7 +263,7 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
             selfAuthored: boolean;
             tainted: boolean;
             taintReason: string;
-            ifcLabel: import("./fides-ifc.js").IfcLabel;
+            ifcLabel: import("./security-core.js").IfcLabel;
             inputVarDigests: any;
             contentDigestSha256: string;
             parentEvidenceHash: string;
@@ -292,9 +292,9 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
         authorRole: "autonomous_routine" | "coordinator" | "external_untrusted" | "self_authored" | "system" | "user_endorsed" | "worker";
         ifcFlow?: {
             toolName: string;
-            ifcLabel: import("./fides-ifc.js").IfcLabel;
-            ifcInputLabel: import("./fides-ifc.js").IfcLabel;
-            ifcOutputLabel: import("./fides-ifc.js").IfcLabel;
+            ifcLabel: import("./security-core.js").IfcLabel;
+            ifcInputLabel: import("./security-core.js").IfcLabel;
+            ifcOutputLabel: import("./security-core.js").IfcLabel;
             ifcSinkPolicy: {
                 toolName: string;
                 requiredIntegrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
@@ -393,7 +393,7 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
             selfAuthored: boolean;
             tainted: boolean;
             taintReason: string;
-            ifcLabel: import("./fides-ifc.js").IfcLabel;
+            ifcLabel: import("./security-core.js").IfcLabel;
             inputVarDigests: any;
             contentDigestSha256: string;
             parentEvidenceHash: string;
@@ -422,9 +422,9 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
         authorRole: "autonomous_routine" | "coordinator" | "external_untrusted" | "self_authored" | "system" | "user_endorsed" | "worker";
         ifcFlow?: {
             toolName: string;
-            ifcLabel: import("./fides-ifc.js").IfcLabel;
-            ifcInputLabel: import("./fides-ifc.js").IfcLabel;
-            ifcOutputLabel: import("./fides-ifc.js").IfcLabel;
+            ifcLabel: import("./security-core.js").IfcLabel;
+            ifcInputLabel: import("./security-core.js").IfcLabel;
+            ifcOutputLabel: import("./security-core.js").IfcLabel;
             ifcSinkPolicy: {
                 toolName: string;
                 requiredIntegrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
@@ -490,9 +490,9 @@ export declare function evaluateStructuralApprovalPolicy({ toolName, args, meta,
     networkPolicy: string;
     resolvedVarTags: any;
     varDigests: any;
-    ifcLabel: import("./fides-ifc.js").IfcLabel;
-    ifcInputLabel: import("./fides-ifc.js").IfcLabel;
-    ifcOutputLabel: import("./fides-ifc.js").IfcLabel;
+    ifcLabel: import("./security-core.js").IfcLabel;
+    ifcInputLabel: import("./security-core.js").IfcLabel;
+    ifcOutputLabel: import("./security-core.js").IfcLabel;
     ifcSinkPolicy: {
         toolName: string;
         requiredIntegrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
@@ -579,7 +579,7 @@ export declare function evaluateStructuralApprovalPolicy({ toolName, args, meta,
             selfAuthored: boolean;
             tainted: boolean;
             taintReason: string;
-            ifcLabel: import("./fides-ifc.js").IfcLabel;
+            ifcLabel: import("./security-core.js").IfcLabel;
             inputVarDigests: any;
             contentDigestSha256: string;
             parentEvidenceHash: string;

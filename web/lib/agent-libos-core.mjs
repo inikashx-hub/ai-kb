@@ -1,1 +1,1 @@
-export * from '../research/security/agent-libos.js';
+export * from '../research/security/security-core.js';

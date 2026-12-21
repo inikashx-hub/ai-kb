@@ -3,7 +3,21 @@ export * from '../research/workspace/repo-memory.js';
 export * from '../research/workspace/code-intelligence.js';
 export * from '../research/workspace/extensibility-teams.js';
 export * from '../research/workspace/execution-security.js';
-export * from '../research/workspace/code-pack-connectors.js';
+export {
+  CODE_PACK_SLOT_IDS,
+  isCodeDomainPack,
+  SLOT_CONNECTOR_PROVIDERS,
+  PROVIDER_LABELS,
+  DEFAULT_CODE_SLOT_BINDINGS,
+  normalizeSlotConnectorProvider,
+  maskConnectorSecret,
+  validateApiBaseUrl,
+  validateRepoConnectorInput,
+  serializePublicConnectorBinding,
+  buildCodePackBriefSummary,
+  getPackFunctionScope,
+  getDomainPackChromeCopy,
+} from '../research/studio/domain-packs.js';
 export * from '../research/workspace/stratum-memory.js';
 export * from '../research/workspace/coding-subagents.js';
 export * from '../research/workspace/deltabox-checkpoints.js';

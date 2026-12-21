@@ -7,11 +7,11 @@
  */
 import { buildToolInstructionsSection, extractTrackTags, formatProjectSourcePromptHeader, parseMemoryNotesFromResponse, parseWaitRequestFromResponse, } from '../studio/project-helpers.js';
 import { DEFAULT_DOMAIN_PACK_ID, getBuiltInDomainPack } from '../studio/domain-packs.js';
-import { isCodeDomainPack } from '../workspace/code-pack-connectors.js';
+import { isCodeDomainPack } from '../studio/domain-packs.js';
 import { resolveCodeInspectDispatch } from '../workspace/coding-session.js';
 import { inspectOutboundPayloadDlp } from '../security/security-core.js';
 import { buildMutatingToolPreviewReceipt, canonicalizeJson, computeArgDigestSha256Async, verifyMutatingToolCommitReceipt, } from '../security/structural-policy.js';
-import { extractTransientWorkspaceTokens, mergeWorkspaceTokenMaps } from '../workspace/workspace-token-helpers.js';
+import { extractTransientWorkspaceTokens, mergeWorkspaceTokenMaps } from '../workspace/workspace-core.js';
 import { canonicalizeSystemPromptSections } from './contextpilot.js';
 import { resolveServerInitiatedCheckpointSubmission } from '../mcp/mcp-reverse-primitives.js';
 export { extractTrackTags };

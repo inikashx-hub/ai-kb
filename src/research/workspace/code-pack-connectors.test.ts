@@ -4,13 +4,15 @@ import {
   buildCodePackBriefSummary,
   getDomainPackChromeCopy,
   getPackFunctionScope,
+  getStudyRuntimeFeatureDefaults,
   isCodeDomainPack,
   maskConnectorSecret,
   normalizeSlotConnectorProvider,
   serializePublicConnectorBinding,
   validateApiBaseUrl,
   validateRepoConnectorInput,
-} from './code-pack-connectors';
+} from '../studio/domain-packs';
+import { buildToolInstructionsSection } from '../studio/project-helpers';
 import { isCodeOnlySlashCommand } from './coding-session';
 
 test('isCodeDomainPack detects software-engineering pack and excludes study/research packs', () => {
@@ -166,4 +168,60 @@ test('getPackFunctionScope strictly separates Code pack and SBI PO study pack fu
   assert.equal(isCodeOnlySlashCommand('dispatch'), false);
   assert.equal(isCodeOnlySlashCommand('btw'), false);
   assert.equal(isCodeOnlySlashCommand('compact'), false);
+});
+
+test('getStudyRuntimeFeatureDefaults disables Bucket-1 & Bucket-3 overhead for study packs and keeps Code packs enabled', () => {
+  const sbi = getStudyRuntimeFeatureDefaults({ id: 'sbi-po-2027', name: 'SBI PO 2027' });
+  assert.equal(sbi.isCodePack, false);
+  assert.equal(sbi.enableFocusTools, false);
+  assert.equal(sbi.enablePlanCache, false);
+  assert.equal(sbi.enableSleepTimeCompute, false);
+  assert.equal(sbi.enableSpeculativeToolCache, false);
+  assert.equal(sbi.enableIptc, false);
+  assert.equal(sbi.enableSharedContextStore, false);
+  assert.equal(sbi.enableCheckpointElision, false);
+
+  const research = getStudyRuntimeFeatureDefaults({ id: 'general-research', name: 'Research' });
+  assert.equal(research.isCodePack, false);
+  assert.equal(research.enableFocusTools, false);
+  assert.equal(research.enablePlanCache, false);
+  assert.equal(research.enableSleepTimeCompute, false);
+  assert.equal(research.enableSpeculativeToolCache, false);
+  assert.equal(research.enableIptc, false);
+  assert.equal(research.enableSharedContextStore, false);
+  assert.equal(research.enableCheckpointElision, false);
+
+  const code = getStudyRuntimeFeatureDefaults({ id: 'software-engineering', name: 'Code' });
+  assert.equal(code.isCodePack, true);
+  assert.equal(code.enableFocusTools, 'auto');
+  assert.equal(code.enablePlanCache, true);
+  assert.equal(code.enableSleepTimeCompute, true);
+  assert.equal(code.enableSpeculativeToolCache, true);
+  assert.equal(code.enableIptc, true);
+  assert.equal(code.enableSharedContextStore, true);
+  assert.equal(code.enableCheckpointElision, true);
+
+  // Prompt boundary: SBI PO omits Focus, SCS, and I-PTC guidance unless opted in
+  const sbiPrompt = buildToolInstructionsSection('worker', {
+    activePack: { id: 'sbi-po-2027', name: 'SBI PO 2027' },
+  });
+  assert.doesNotMatch(sbiPrompt, /start_focus|scs_read|ptc_exec/);
+  assert.match(sbiPrompt, /search_kb_hybrid/);
+
+  const optInPrompt = buildToolInstructionsSection('worker', {
+    activePack: { id: 'sbi-po-2027', name: 'SBI PO 2027' },
+    enableFocusTools: true,
+    enableSharedContextStore: true,
+    enableIptc: true,
+  });
+  assert.match(optInPrompt, /start_focus/);
+  assert.match(optInPrompt, /scs_read/);
+  assert.match(optInPrompt, /ptc_exec/);
+
+  const codePrompt = buildToolInstructionsSection('worker', {
+    activePack: { id: 'software-engineering', name: 'Code' },
+  });
+  assert.match(codePrompt, /start_focus/);
+  assert.match(codePrompt, /scs_read/);
+  assert.match(codePrompt, /ptc_exec/);
 });

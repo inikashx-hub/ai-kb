@@ -17,7 +17,7 @@ import {
   IFC_CONFIDENTIALITY_LEVELS,
   IFC_INTEGRITY_LEVELS,
   normalizeConfidentiality,
-} from './fides-ifc.js';
+} from './security-core.js';
 import { enforceComaBudgetOnQuarantineRequest } from './coma-budget.js';
 
 export const QUARANTINED_EXTRACTOR_MODEL = 'gemini-3.5-flash-lite';

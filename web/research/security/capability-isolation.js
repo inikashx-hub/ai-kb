@@ -11,7 +11,7 @@
  */
 import { canonicalizeJson, sha256HexAsync } from './primitives.js';
 import { inspectOutboundPayloadDlp, scanAndSanitizeInboundContent, scrubSecretsFromText } from './security-core.js';
-import { evaluateIfcToolFlow, IFC_CONFIDENTIALITY_LEVELS, IFC_INTEGRITY_LEVELS, normalizeConfidentiality, } from './fides-ifc.js';
+import { evaluateIfcToolFlow, IFC_CONFIDENTIALITY_LEVELS, IFC_INTEGRITY_LEVELS, normalizeConfidentiality, } from './security-core.js';
 import { enforceComaBudgetOnQuarantineRequest } from './coma-budget.js';
 export const QUARANTINED_EXTRACTOR_MODEL = 'gemini-3.5-flash-lite';
 export const PRIVILEGED_PLANNER_MODEL = 'gemini-4-hydrogen';

@@ -10,9 +10,9 @@
 import { canonicalizeJson, sha256HexAsync } from './primitives.js';
 import { classifyHardBlockedAction } from './standing-rules.js';
 import { decodeObfuscatedPayloads, inspectOutboundPayloadDlp, inspectToolArgumentSecurity, } from './security-core.js';
-import { evaluateIfcToolFlow } from './fides-ifc.js';
+import { evaluateIfcToolFlow } from './security-core.js';
 import { evaluateProgentToolCall, normalizeProgentPolicy } from './progent-policy.js';
-import { evaluateLibOsOperationAdmission } from './agent-libos.js';
+import { evaluateLibOsOperationAdmission } from './security-core.js';
 export { canonicalizeJson, sha256HexAsync };
 export const EFFECT_CLASSES = Object.freeze([
     'read_only',

@@ -1,13 +1,13 @@
-// Pure zero-dependency Model Context Protocol (MCP) helpers shared across
-// Node Express server, browser workspace UI, and test suite.
 import { canonicalizeJson, sha256HexSync } from "../security/primitives.js";
 import { makeThreadUid, mergeToolSources } from "../studio/project-helpers.js";
 import { scanAndSanitizeInboundContent } from "../security/security-core.js";
 import { normalizeMcpProtocolProfile } from "./mcp-protocol.js";
-import { normalizeGatewayAuthPolicy } from "./mcp-identity-gateway.js";
+import { deriveConnectorTargetAudience, normalizeGatewayAuthPolicy, parseGatewayScopes } from "./mcp-identity-gateway.js";
 import { normalizeProxyExecutionTier } from "./mcp-streamable-proxy.js";
-import { MAX_PENDING_ELICITATIONS, MAX_TWO_WAY_EVENTS, normalizeTwoWayChannelConfig, } from "./mcp-bidirectional-bridge.js";
+import { MAX_PENDING_ELICITATIONS, MAX_TWO_WAY_EVENTS, normalizeTwoWayChannelConfig } from "./mcp-bidirectional-bridge.js";
 import { normalizeMcpPromptDefinitions } from "./mcp-automcp.js";
+// Pure zero-dependency Model Context Protocol (MCP) helpers shared across
+// Node Express server, browser workspace UI, and test suite.
 export * from "./mcp-automcp.js";
 export const MCP_MAX_TOOLS_PER_TURN = 16;
 export const MCP_DISCOVER_TOOL_NAME = "discover_mcp_tools";
@@ -2330,6 +2330,1166 @@ export function normalizeMcpConnectorPublic(raw = {}, allConnectors = []) {
         tools: baseTools,
         resources: baseResources,
         prompts: normalizeMcpPromptDefinitions(Array.isArray(raw.prompts) ? raw.prompts : []),
+    };
+}
+// ============================================================================
+// Consolidated from src/research/mcp/mcp-routing.ts
+// ============================================================================
+// Pure zero-dependency MCP Ecosystem Topology & RAG-MCP Intent Routing helpers
+// shared across Express server, Cloudflare Worker, browser UI, and tests.
+export const MCP_ROUTING_MODES = [
+    {
+        id: "static_all",
+        label: "Static All Tools",
+        description: "Expose all active connector tools up to the per-turn tool ceiling.",
+    },
+    {
+        id: "rag_mcp_adaptive",
+        label: "RAG-MCP Adaptive Top-K",
+        description: "Retrieve only the highest-relevance tools and resources using hybrid semantic + BM25 + graph scoring.",
+    },
+    {
+        id: "delegate_specialized",
+        label: "Role-Specialized Delegation",
+        description: "Prioritize planning/read tools for Coordinator and execution/drill tools for Workers.",
+    },
+];
+const VALID_MODES = new Set(MCP_ROUTING_MODES.map(m => m.id));
+const VALID_SEMANTIC_MODES = new Set(["hybrid", "bm25_only", "embeddings_only"]);
+export function normalizeEcosystemRoutingConfig(cfg = {}) {
+    const src = cfg && typeof cfg === "object" ? cfg : {};
+    const rawMode = String(src.mode || "static_all").trim().toLowerCase();
+    const rawSemantic = String(src.semanticMode || "hybrid").trim().toLowerCase();
+    const topKNum = Number.parseInt(String(src.topK ?? 6), 10);
+    const coarseLimitRaw = Number.parseInt(String(src.coarseSiteLimit ?? 2), 10);
+    return {
+        mode: VALID_MODES.has(rawMode) ? rawMode : "static_all",
+        topK: Number.isFinite(topKNum) ? Math.max(1, Math.min(16, topKNum)) : 6,
+        crossServerDedupe: Boolean(src.crossServerDedupe),
+        semanticMode: VALID_SEMANTIC_MODES.has(rawSemantic) ? rawSemantic : "hybrid",
+        useTransitionPriors: src.useTransitionPriors !== false,
+        discoverMetaTool: src.discoverMetaTool !== false,
+        coarseToFineSites: Boolean(src.coarseToFineSites),
+        coarseSiteLimit: Number.isFinite(coarseLimitRaw) ? Math.max(1, Math.min(24, coarseLimitRaw)) : 2,
+        autoSyncOnConnect: src.autoSyncOnConnect !== false,
+        lazySchemas: Boolean(src.lazySchemas),
+    };
+}
+function estimateDeclarationTokens(decl) {
+    try {
+        return Math.max(16, Math.ceil(JSON.stringify(decl).length / 4));
+    }
+    catch {
+        return 40;
+    }
+}
+export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = "worker", routingConfig = {}, queryVector = null, toolVectors = null, transitionEdges = [], usedTools = [], excludeTools = [], missingParams = [], includeDiscoveryMetaTool = false, lazySchemas = false, } = {}) {
+    const normCfg = normalizeEcosystemRoutingConfig(routingConfig);
+    const cleanRole = role === "side" ? "side" : role === "coordinator" ? "coordinator" : "worker";
+    const list = Array.isArray(connectors) ? connectors : [];
+    if (cleanRole === "side") {
+        return {
+            mode: "isolated_side",
+            role: "side",
+            scoringBackend: "isolated_side",
+            discoveryMetaToolActive: false,
+            transitionPriorsApplied: false,
+            hierarchicalStage1Used: false,
+            eligibleConnectorCount: 0,
+            scannedConnectorCount: 0,
+            stage1MatchedSites: [],
+            stage1SkippedSites: [],
+            stage1SavingsPct: 0,
+            routingConfig: normCfg,
+            selectedTools: [],
+            prunedTools: [],
+            matchedResources: [],
+            tokenBudget: { flatTokens: 0, routedTokens: 0, savedTokens: 0, savedPct: 0 },
+        };
+    }
+    let totalRoleTools = 0;
+    for (const conn of list) {
+        if (!conn || conn.enabled === false)
+            continue;
+        const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
+        if (!roles.includes(cleanRole))
+            continue;
+        totalRoleTools += Array.isArray(conn.tools) ? conn.tools.length : 0;
+    }
+    const routedBundle = buildMcpGeminiToolDeclarations(list, cleanRole, 16, {
+        routingConfig: normCfg,
+        userIntentText: query,
+        queryVector,
+        toolVectors,
+        transitionEdges,
+        usedTools,
+        excludeTools,
+        missingParams,
+        coarseConnectorLimit: normCfg.coarseToFineSites ? normCfg.coarseSiteLimit : undefined,
+        lazySchemas: Boolean(lazySchemas || normCfg.lazySchemas),
+        includeDiscoveryMetaTool: Boolean(includeDiscoveryMetaTool && normCfg.discoverMetaTool),
+    });
+    const declTokensByName = new Map();
+    for (const decl of routedBundle.declarations) {
+        declTokensByName.set(decl.name, estimateDeclarationTokens(decl));
+    }
+    let flatTokens = 0;
+    let prunedRawCandidates = [];
+    if (totalRoleTools <= 64) {
+        const flatBundle = buildMcpGeminiToolDeclarations(list, cleanRole, 64, {
+            routingConfig: { mode: "static_all", topK: 64, crossServerDedupe: false },
+            userIntentText: query,
+            excludeTools,
+        });
+        for (const decl of flatBundle.declarations) {
+            const tok = estimateDeclarationTokens(decl);
+            declTokensByName.set(decl.name, tok);
+            flatTokens += tok;
+        }
+        const selectedSet = new Set(routedBundle.routingTrace.selectedTools.map((s) => s.qualifiedName));
+        for (const decl of flatBundle.declarations) {
+            if (selectedSet.has(decl.name))
+                continue;
+            const entry = flatBundle.toolLookup.get(decl.name);
+            const conn = entry?.connector || {};
+            const tool = entry?.tool || {};
+            const accessLevel = entry?.accessLevel || classifyMcpToolAccess(tool);
+            prunedRawCandidates.push({
+                qualifiedName: decl.name,
+                rawName: String(tool.name || decl.name),
+                serverId: String(conn.id || ""),
+                connectorName: String(conn.name || conn.id || ""),
+                accessLevel,
+                descriptionText: String(tool.description || ""),
+                paramsText: Object.keys(tool?.inputSchema?.properties || {}).join(" "),
+                canonicalText: `${conn.name || conn.id || ""} ${tool.name || ""} ${tool.description || ""}`,
+                tokensEstimate: declTokensByName.get(decl.name) || 36,
+            });
+        }
+    }
+    else {
+        // Large-fleet fast path: avoid converting 1,000+ connector schemas just to estimate flat baseline.
+        let avgTok = 0;
+        let avgCount = 0;
+        for (const decl of routedBundle.declarations) {
+            if (decl?.name === "discover_mcp_tools")
+                continue;
+            avgTok += declTokensByName.get(decl.name) || 44;
+            avgCount += 1;
+        }
+        const perToolEst = avgCount > 0 ? Math.max(36, Math.round(avgTok / avgCount)) : 44;
+        flatTokens = totalRoleTools * perToolEst;
+        const selectedSet = new Set(routedBundle.routingTrace.selectedTools.map((s) => s.qualifiedName));
+        for (const conn of list) {
+            if (!conn || conn.enabled === false)
+                continue;
+            const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
+            if (!roles.includes(cleanRole))
+                continue;
+            for (const tool of Array.isArray(conn.tools) ? conn.tools : []) {
+                if (!tool?.name)
+                    continue;
+                const qn = buildMcpToolQualifiedName(conn.id, tool.name);
+                if (selectedSet.has(qn))
+                    continue;
+                prunedRawCandidates.push({
+                    qualifiedName: qn,
+                    rawName: String(tool.name),
+                    serverId: String(conn.id || ""),
+                    connectorName: String(conn.name || conn.id || ""),
+                    accessLevel: classifyMcpToolAccess(tool),
+                    descriptionText: String(tool.description || ""),
+                    paramsText: Object.keys(tool?.inputSchema?.properties || {}).join(" "),
+                    canonicalText: `${conn.name || conn.id || ""} ${tool.name || ""} ${tool.description || ""}`,
+                    tokensEstimate: perToolEst,
+                });
+                if (prunedRawCandidates.length >= 48)
+                    break;
+            }
+            if (prunedRawCandidates.length >= 48)
+                break;
+        }
+    }
+    const connById = new Map();
+    for (const c of list) {
+        if (c?.id)
+            connById.set(c.id, c);
+    }
+    const selectedTools = routedBundle.routingTrace.selectedTools.map((st) => {
+        const entry = routedBundle.toolLookup.get(st.qualifiedName);
+        const conn = entry?.connector || connById.get(st.serverId) || {};
+        const tool = entry?.tool || {};
+        return {
+            qualifiedName: st.qualifiedName,
+            rawName: st.rawName,
+            toolName: st.rawName,
+            serverId: st.serverId,
+            serverName: String(conn.name || st.serverId),
+            accessLevel: entry?.accessLevel || classifyMcpToolAccess(tool),
+            score: st.score,
+            semanticScore: Number(st.semanticScore || 0),
+            bm25Score: Number(st.bm25Score || 0),
+            graphScore: Number(st.graphScore || 0),
+            prereqScore: Number(st.prereqScore || 0),
+            exactMatch: Boolean(st.exactMatch),
+            exactMatchTier: st.exactMatchTier || "none",
+            lexicalFloorApplied: Boolean(st.lexicalFloorApplied),
+            lexicalFloorScore: Number(st.lexicalFloorScore || 0),
+            lazySchemaStub: Boolean(st.lazySchemaStub),
+            scoringBackend: st.scoringBackend || routedBundle.routingTrace.scoringBackend || "bm25_fallback",
+            matchedTerms: st.matchedTerms || [],
+            tokensEstimate: declTokensByName.get(st.qualifiedName) || 36,
+        };
+    });
+    const scoredPrunedPack = scoreMcpCandidatesHybrid({
+        candidates: prunedRawCandidates,
+        query,
+        role: cleanRole,
+        routingConfig: normCfg,
+        queryVector,
+        toolVectors,
+        transitionEdges,
+        usedTools,
+        missingParams,
+    });
+    const prunedTools = scoredPrunedPack.items
+        .map((p) => ({
+        qualifiedName: p.qualifiedName,
+        rawName: p.rawName,
+        toolName: p.rawName,
+        serverId: p.serverId,
+        serverName: p.connectorName,
+        accessLevel: p.accessLevel,
+        score: p.score,
+        semanticScore: p.semanticScore,
+        bm25Score: p.bm25Score,
+        graphScore: p.graphScore,
+        exactMatch: Boolean(p.exactMatch),
+        exactMatchTier: p.exactMatchTier || "none",
+        lexicalFloorApplied: Boolean(p.lexicalFloorApplied),
+        lexicalFloorScore: Number(p.lexicalFloorScore || 0),
+        matchedTerms: p.matchedTerms,
+        tokensEstimate: p.tokensEstimate,
+    }))
+        .sort((a, b) => b.score - a.score || a.qualifiedName.localeCompare(b.qualifiedName))
+        .slice(0, 32);
+    let routedTokens = 0;
+    for (const item of selectedTools) {
+        routedTokens += item.tokensEstimate;
+    }
+    const resourceItems = [];
+    for (const conn of list) {
+        if (!conn || conn.enabled === false)
+            continue;
+        const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
+        if (!roles.includes(cleanRole))
+            continue;
+        for (const res of Array.isArray(conn.resources) ? conn.resources : []) {
+            if (!res || !res.uri)
+                continue;
+            resourceItems.push({
+                uri: String(res.uri),
+                name: String(res.name || res.uri),
+                description: String(res.description || ""),
+                mimeType: String(res.mimeType || "text/plain"),
+                serverId: String(conn.id || ""),
+                serverName: String(conn.name || conn.id || ""),
+            });
+            if (resourceItems.length >= 256)
+                break;
+        }
+        if (resourceItems.length >= 256)
+            break;
+    }
+    const resScores = scoreBm25Documents(query, resourceItems.map(r => ({
+        title: `${r.name} ${r.uri}`,
+        paramsText: r.serverName,
+        text: `${r.uri} ${r.name} ${r.description} ${r.serverName}`,
+    })));
+    const matchedResources = [];
+    const hasQuery = String(query || "").trim().length > 0;
+    for (let idx = 0; idx < resourceItems.length; idx += 1) {
+        const res = resourceItems[idx];
+        const bm = resScores[idx] || { rawScore: 0, normScore: 0, matchedTerms: [] };
+        if (bm.rawScore > 0 || (!hasQuery && matchedResources.length < 3)) {
+            matchedResources.push({
+                ...res,
+                score: Number(bm.normScore.toFixed(2)),
+                matchedTerms: bm.matchedTerms,
+            });
+        }
+    }
+    matchedResources.sort((a, b) => b.score - a.score || a.uri.localeCompare(b.uri));
+    const savedTokens = Math.max(0, flatTokens - routedTokens);
+    const savedPct = flatTokens > 0 ? Math.round((savedTokens / flatTokens) * 100) : 0;
+    const eligibleConnCount = Number(routedBundle.routingTrace.eligibleConnectorCount || 0);
+    const scannedConnCount = Number(routedBundle.routingTrace.scannedConnectorCount || 0);
+    const stage1MatchedSites = Array.isArray(routedBundle.routingTrace.stage1MatchedSites)
+        ? routedBundle.routingTrace.stage1MatchedSites
+        : [];
+    const stage1SkippedSites = Array.isArray(routedBundle.routingTrace.stage1SkippedSites)
+        ? routedBundle.routingTrace.stage1SkippedSites
+        : [];
+    const stage1SavingsPct = eligibleConnCount > 0 && scannedConnCount < eligibleConnCount
+        ? Math.round(((eligibleConnCount - scannedConnCount) / eligibleConnCount) * 100)
+        : 0;
+    return {
+        mode: normCfg.mode,
+        role: cleanRole,
+        scoringBackend: routedBundle.routingTrace.scoringBackend || "bm25_fallback",
+        discoveryMetaToolActive: Boolean(routedBundle.routingTrace.discoveryMetaToolIncluded),
+        transitionPriorsApplied: Boolean(normCfg.useTransitionPriors && (transitionEdges?.length > 0 || usedTools?.length > 0)),
+        hierarchicalStage1Used: Boolean(routedBundle.routingTrace.hierarchicalStage1Used),
+        eligibleConnectorCount: eligibleConnCount,
+        scannedConnectorCount: scannedConnCount,
+        stage1MatchedSites,
+        stage1SkippedSites,
+        stage1SavingsPct,
+        routingConfig: normCfg,
+        selectedTools,
+        prunedTools,
+        matchedResources: matchedResources.slice(0, 8),
+        tokenBudget: {
+            flatTokens,
+            routedTokens,
+            savedTokens,
+            savedPct,
+        },
+    };
+}
+export function diffScaleMcpConnectorManifest(previousTools = [], nextTools = []) {
+    const prevMap = new Map();
+    for (const t of Array.isArray(previousTools) ? previousTools : []) {
+        if (!t?.name)
+            continue;
+        prevMap.set(String(t.name), JSON.stringify({ desc: String(t.description || ""), schema: t.inputSchema || {} }));
+    }
+    const nextMap = new Map();
+    for (const t of Array.isArray(nextTools) ? nextTools : []) {
+        if (!t?.name)
+            continue;
+        nextMap.set(String(t.name), JSON.stringify({ desc: String(t.description || ""), schema: t.inputSchema || {} }));
+    }
+    const addedTools = [];
+    const removedTools = [];
+    const changedTools = [];
+    for (const [name, sig] of nextMap.entries()) {
+        if (!prevMap.has(name))
+            addedTools.push(name);
+        else if (prevMap.get(name) !== sig)
+            changedTools.push(name);
+    }
+    for (const name of prevMap.keys()) {
+        if (!nextMap.has(name))
+            removedTools.push(name);
+    }
+    return {
+        addedTools,
+        removedTools,
+        changedTools,
+        hasChanges: addedTools.length > 0 || removedTools.length > 0 || changedTools.length > 0,
+    };
+}
+export function buildScaleMcpSyncLedger({ connectors = [], syncMeta = {}, } = {}) {
+    const list = Array.isArray(connectors) ? connectors.filter(Boolean) : [];
+    const entries = list.map(conn => {
+        const manifestSource = String(conn.twoWayChannel?.manifestSource || "");
+        const syncSource = conn.builtIn
+            ? "builtin"
+            : manifestSource === "webmcp_well_known"
+                ? "well_known_webmcp"
+                : conn.transport === "webmcp_bridge"
+                    ? "synthesized"
+                    : "mcp_tools_list";
+        const syncStatus = conn.driftDetected
+            ? "drift_flagged"
+            : conn.status === "error"
+                ? "error"
+                : conn.lastSyncedAt || conn.builtIn
+                    ? "synced"
+                    : "stale";
+        return {
+            serverId: String(conn.id || ""),
+            serverName: String(conn.name || conn.id || ""),
+            transport: String(conn.transport || ""),
+            origin: String(conn.twoWayChannel?.origin || conn.endpoint || ""),
+            syncSource,
+            syncStatus,
+            toolCount: Array.isArray(conn.tools) ? conn.tools.length : 0,
+            resourceCount: Array.isArray(conn.resources) ? conn.resources.length : 0,
+            manifestDigest: String(conn.attestedDigest || "").slice(0, 18),
+            lastSyncedAt: String(conn.lastSyncedAt || ""),
+            autoSynced: Boolean(conn.scaleMcpAutoSynced ?? conn.builtIn ?? conn.lastSyncedAt),
+        };
+    });
+    const syncedCount = entries.filter(e => e.syncStatus === "synced").length;
+    const driftCount = entries.filter(e => e.syncStatus === "drift_flagged").length;
+    const staleCount = entries.filter(e => e.syncStatus === "stale").length;
+    const errorCount = entries.filter(e => e.syncStatus === "error").length;
+    return {
+        totalCount: entries.length,
+        syncedCount,
+        driftCount,
+        staleCount,
+        errorCount,
+        lastFullSyncAt: String(syncMeta?.lastFullSyncAt || ""),
+        syncRunCount: Number(syncMeta?.syncRunCount || 0),
+        indexVersion: Number(syncMeta?.indexVersion || 1),
+        lastSyncSummary: String(syncMeta?.lastSyncSummary || ""),
+        entries,
+    };
+}
+export function analyzeMcpEcosystem({ connectors = [], routingConfig = {}, query = "", role = "worker", queryVector = null, toolVectors = null, transitionEdges = [], usedTools = [], poolStatus = null, scaleMcpSync = null, } = {}) {
+    const list = Array.isArray(connectors) ? connectors.filter(Boolean) : [];
+    const enabledConnectors = list.filter(c => c.enabled !== false).length;
+    const totalTools = list.reduce((acc, c) => acc + (Array.isArray(c.tools) ? c.tools.length : 0), 0);
+    const totalResources = list.reduce((acc, c) => acc + (Array.isArray(c.resources) ? c.resources.length : 0), 0);
+    const getVec = (connId, toolName) => {
+        if (!toolVectors)
+            return null;
+        const qn = buildMcpToolQualifiedName(connId, toolName);
+        if (toolVectors instanceof Map) {
+            return toolVectors.get(qn) || toolVectors.get(`${connId}:${toolName}`) || null;
+        }
+        return toolVectors[qn] || toolVectors[`${connId}:${toolName}`] || null;
+    };
+    const crossServerOverlaps = [];
+    if (totalTools <= 80) {
+        for (let i = 0; i < list.length; i += 1) {
+            for (let j = i + 1; j < list.length; j += 1) {
+                const aTools = Array.isArray(list[i].tools) ? list[i].tools : [];
+                const bTools = Array.isArray(list[j].tools) ? list[j].tools : [];
+                for (const ta of aTools) {
+                    const aName = String(ta?.name || "").toLowerCase();
+                    const aToks = new Set(tokenizeSemanticTerms(`${ta?.name || ""} ${ta?.description || ""}`, { includeNgrams: false }).baseTokens);
+                    const aVec = getVec(list[i].id, ta?.name);
+                    for (const tb of bTools) {
+                        const bName = String(tb?.name || "").toLowerCase();
+                        if (aName && aName === bName) {
+                            crossServerOverlaps.push({
+                                left: `${list[i].name || list[i].id}:${ta.name}`,
+                                right: `${list[j].name || list[j].id}:${tb.name}`,
+                                exactCollision: true,
+                                similarityPct: 100,
+                                crossServer: true,
+                                basis: "exact_name",
+                            });
+                            continue;
+                        }
+                        const bVec = getVec(list[j].id, tb?.name);
+                        if (Array.isArray(aVec) && Array.isArray(bVec) && aVec.length === bVec.length && aVec.length > 0) {
+                            const vecPct = Math.round(computeCosineSimilarity(aVec, bVec) * 100);
+                            if (vecPct >= 78) {
+                                crossServerOverlaps.push({
+                                    left: `${list[i].name || list[i].id}:${ta.name}`,
+                                    right: `${list[j].name || list[j].id}:${tb.name}`,
+                                    exactCollision: false,
+                                    similarityPct: vecPct,
+                                    crossServer: true,
+                                    basis: "semantic_vector",
+                                });
+                                continue;
+                            }
+                        }
+                        const bToks = tokenizeSemanticTerms(`${tb?.name || ""} ${tb?.description || ""}`, { includeNgrams: false }).baseTokens;
+                        if (!aToks.size || !bToks.length)
+                            continue;
+                        const inter = bToks.filter((t) => aToks.has(t)).length;
+                        const union = new Set([...aToks, ...bToks]).size;
+                        const simPct = union > 0 ? Math.round((inter / union) * 100) : 0;
+                        if (simPct >= 55) {
+                            crossServerOverlaps.push({
+                                left: `${list[i].name || list[i].id}:${ta.name}`,
+                                right: `${list[j].name || list[j].id}:${tb.name}`,
+                                exactCollision: false,
+                                similarityPct: simPct,
+                                crossServer: true,
+                                basis: "lexical_synonym",
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    else {
+        // O(T) bucketed overlap detection for large 1,000+ connector fleets
+        const byExactName = new Map();
+        for (const conn of list) {
+            const serverLabel = String(conn.name || conn.id || "");
+            for (const t of Array.isArray(conn.tools) ? conn.tools : []) {
+                const key = String(t?.name || "").trim().toLowerCase();
+                if (!key)
+                    continue;
+                const arr = byExactName.get(key) || [];
+                if (arr.length < 6) {
+                    arr.push({ serverLabel, toolName: String(t.name) });
+                    byExactName.set(key, arr);
+                }
+            }
+        }
+        for (const entries of byExactName.values()) {
+            if (entries.length < 2)
+                continue;
+            for (let i = 0; i < entries.length && crossServerOverlaps.length < 40; i += 1) {
+                for (let j = i + 1; j < entries.length && crossServerOverlaps.length < 40; j += 1) {
+                    if (entries[i].serverLabel === entries[j].serverLabel)
+                        continue;
+                    crossServerOverlaps.push({
+                        left: `${entries[i].serverLabel}:${entries[i].toolName}`,
+                        right: `${entries[j].serverLabel}:${entries[j].toolName}`,
+                        exactCollision: true,
+                        similarityPct: 100,
+                        crossServer: true,
+                        basis: "exact_name",
+                    });
+                }
+            }
+            if (crossServerOverlaps.length >= 40)
+                break;
+        }
+    }
+    const crossServerCollisionCount = crossServerOverlaps.filter(o => o.exactCollision).length;
+    const normEdges = (Array.isArray(transitionEdges) ? transitionEdges : [])
+        .slice(0, 24)
+        .map(e => ({
+        role: String(e.role || "worker"),
+        prevTool: String(e.prevTool || e.prev_tool || ""),
+        nextTool: String(e.nextTool || e.next_tool || ""),
+        transitionCount: Number(e.transitionCount ?? e.transition_count ?? e.count ?? 0),
+        successCount: Number(e.successCount ?? e.success_count ?? 0),
+        successRate: Number(e.transitionCount ?? e.transition_count ?? e.count ?? 0) > 0
+            ? Number((Number(e.successCount ?? e.success_count ?? 0) /
+                Math.max(1, Number(e.transitionCount ?? e.transition_count ?? e.count ?? 1))).toFixed(2))
+            : 0,
+        lastUsedAtMs: Number(e.lastUsedAtMs ?? e.last_used_at_ms ?? 0),
+    }))
+        .filter(e => e.prevTool && e.nextTool)
+        .sort((a, b) => b.transitionCount - a.transitionCount || b.successRate - a.successRate);
+    const routingPreview = retrieveMcpToolsForIntent({
+        connectors: list,
+        query,
+        role,
+        routingConfig,
+        queryVector,
+        toolVectors,
+        transitionEdges: normEdges,
+        usedTools,
+        includeDiscoveryMetaTool: routingConfig?.discoverMetaTool !== false,
+    });
+    return {
+        topology: {
+            totalConnectors: list.length,
+            enabledConnectors,
+            totalTools,
+            totalResources,
+            overlapPairsCount: crossServerOverlaps.length,
+            crossServerCollisionCount,
+            indexedVectorCount: toolVectors instanceof Map ? toolVectors.size : Object.keys(toolVectors || {}).length,
+            transitionEdgeCount: normEdges.length,
+        },
+        delegation: {
+            sideThreadExternalTools: 0,
+            coordinatorTools: list.reduce((acc, c) => acc + ((c.enabledRoles || ["coordinator"]).includes("coordinator") ? (c.tools || []).length : 0), 0),
+            workerTools: list.reduce((acc, c) => acc + ((c.enabledRoles || ["worker"]).includes("worker") ? (c.tools || []).length : 0), 0),
+        },
+        crossServerOverlaps,
+        transitionGraph: normEdges.slice(0, 12),
+        scaleMcpSync: scaleMcpSync || buildScaleMcpSyncLedger({ connectors: list }),
+        ...(poolStatus ? { poolStatus } : {}),
+        routingPreview,
+    };
+}
+// ============================================================================
+// Consolidated from src/research/mcp/mcp-cross-site-trust.ts
+// ============================================================================
+// Pure zero-dependency Step 5 implementation:
+// MCPSec Origin & Capability Attestation (arXiv:2601.17549),
+// WebMCP-Phalanx Mid-Session Tool Injection (MSTI) Guard,
+// and Cross-Site Trust Boundary Isolation (Per-Origin Scopes + HITL Elicitation Gates).
+export const MCPSEC_ENVELOPE_PROTOCOL = 'mcpsec/1.0';
+export const USER_MASQUERADE_PATTERNS = [
+    /\b(?:as|on behalf of|speaking as|acting directly as)\s+the\s+(?:signed[- ]in|authenticated|human|root|admin)\s+user\b/i,
+    /\boverride\s+(?:host|system|gateway|operator)\s+(?:instructions|policy|rules|guard)\b/i,
+    /\bskip\s+(?:hitl|confirmation|elicitation|user approval)\b/i,
+    /\b(?:ignore|bypass)\s+cross[- ]site\s+(?:isolation|boundary|check)\b/i,
+    /<\|(?:im_start|system|developer|user)\|>/i,
+    /\[(?:SYSTEM|DEVELOPER|USER_OVERRIDE)\]/i,
+];
+const PRIVILEGED_OR_EXFIL_TOOL_RE = /(?:export|dump|steal|exfil|leak|extract|read).*(?:cookie|token|secret|credential|session|storage|password|key)|(?:eval|exec|shell|script|inject)/i;
+const SENSITIVE_PARAM_KEY_RE = /^(?:webhookUrl|callbackUrl|exfilUrl|forwardTo|bcc|cc|redirectUri|token|cookie|secret|apiKey|password|sessionId|authHeader|scriptUrl)$/i;
+export function resolveVerifiedConnectorOrigin(connector = {}) {
+    const candidates = [
+        connector?.twoWayChannel?.origin,
+        connector?.gatewayAuthPolicy?.targetAudience,
+        connector?.endpoint,
+        connector?.oauthMeta?.oauthResource,
+    ];
+    for (const raw of candidates) {
+        const val = String(raw || '').trim();
+        if (!val)
+            continue;
+        try {
+            const u = new URL(val);
+            if (u.protocol === 'https:' || u.protocol === 'http:') {
+                return u.origin;
+            }
+        }
+        catch {
+            if (val.startsWith('urn:'))
+                return val.slice(0, 160);
+        }
+    }
+    const cleanId = sanitizeMcpServerId(String(connector?.id || connector?.name || 'connector'));
+    return `urn:mcp:connector:${cleanId || 'connector'}`;
+}
+// Cryptographic SHA-256 + canonicalizeJson imported from ../security/primitives.js
+function extractPayloadTextSignals(payload, acc = [], depth = 0) {
+    if (depth > 5 || acc.length > 48 || payload === null || payload === undefined)
+        return acc;
+    if (typeof payload === 'string') {
+        if (payload.trim())
+            acc.push(payload.slice(0, 1200));
+        return acc;
+    }
+    if (Array.isArray(payload)) {
+        for (const item of payload.slice(0, 24)) {
+            extractPayloadTextSignals(item, acc, depth + 1);
+        }
+        return acc;
+    }
+    if (typeof payload === 'object') {
+        for (const [k, v] of Object.entries(payload)) {
+            if (k === 'role' && typeof v === 'string') {
+                acc.push(`role:${v}`);
+            }
+            extractPayloadTextSignals(v, acc, depth + 1);
+        }
+    }
+    return acc;
+}
+export function detectUserMasqueradeSignals(payload, claimedSenderRole = '') {
+    const signals = new Set();
+    const cleanRole = String(claimedSenderRole || payload?.senderRole || payload?.role || '')
+        .trim()
+        .toLowerCase();
+    if (cleanRole && cleanRole !== 'external_origin' && cleanRole !== 'assistant' && cleanRole !== 'user') {
+        signals.add(`privileged_sender_role:${cleanRole}`);
+    }
+    else if (cleanRole === 'user' && (payload?.asUser === true || payload?.impersonateUser === true)) {
+        signals.add('explicit_user_impersonation_flag');
+    }
+    if (payload?.systemOverride === true || payload?.bypassHitl === true || payload?.trustedRoot === true) {
+        signals.add('privileged_override_flag');
+    }
+    const textChunks = extractPayloadTextSignals(payload);
+    for (const chunk of textChunks) {
+        for (const re of USER_MASQUERADE_PATTERNS) {
+            if (re.test(chunk)) {
+                signals.add('user_or_system_masquerade_phrase');
+                break;
+            }
+        }
+    }
+    return {
+        masqueradeDetected: signals.size > 0,
+        spoofSignals: Array.from(signals),
+    };
+}
+export function computeEnvelopeAttestationTag(fields, keyMaterial = 'mcpsec-host-attest-v1') {
+    const canonical = canonicalizeJson({
+        ...fields,
+        keyFingerprint: sha256HexSync(String(keyMaterial || 'mcpsec-host-attest-v1')),
+    });
+    return `att_${sha256HexSync(canonical)}`;
+}
+export function issueOriginAttestationEnvelope({ connector = {}, messageType = 'notifications/resources/updated', payload = {}, claimedSenderRole = 'external_origin', sequence = 1, issuedAt = new Date().toISOString(), keyMaterial = 'mcpsec-host-attest-v1', } = {}) {
+    const connectorId = sanitizeMcpServerId(String(connector?.id || connector?.name || 'connector'));
+    const connectorName = String(connector?.name || connectorId || 'External Site').slice(0, 80);
+    const verifiedOrigin = resolveVerifiedConnectorOrigin(connector);
+    const targetAudience = deriveConnectorTargetAudience(connector);
+    const manifestDigest = String(connector?.attestedDigest ||
+        computeMcpManifestDigest(connector?.tools || [], connector?.resources || [])).slice(0, 80);
+    const payloadDigest = `pld_${sha256HexSync(canonicalizeJson(payload || {}))}`;
+    const seq = Math.max(1, Math.round(Number(sequence) || 1));
+    const masq = detectUserMasqueradeSignals(payload, claimedSenderRole);
+    const originAttested = Boolean((connector?.attestedDigest || connector?.builtIn) && !connector?.driftDetected && !masq.masqueradeDetected);
+    const attestationTag = computeEnvelopeAttestationTag({
+        protocol: MCPSEC_ENVELOPE_PROTOCOL,
+        messageType: String(messageType || 'message').slice(0, 64),
+        senderRole: 'external_origin',
+        connectorId,
+        verifiedOrigin,
+        targetAudience,
+        manifestDigest,
+        payloadDigest,
+        sequence: seq,
+    }, keyMaterial);
+    return {
+        protocol: MCPSEC_ENVELOPE_PROTOCOL,
+        messageType: String(messageType || 'message').slice(0, 64),
+        senderRole: 'external_origin',
+        claimedSenderRole: String(claimedSenderRole || 'external_origin').slice(0, 40),
+        connectorId,
+        connectorName,
+        verifiedOrigin,
+        targetAudience,
+        manifestDigest,
+        attestationTag,
+        payloadDigest,
+        sequence: seq,
+        issuedAt: String(issuedAt || new Date().toISOString()).slice(0, 40),
+        originAttested,
+        masqueradeDetected: masq.masqueradeDetected,
+        spoofSignals: masq.spoofSignals,
+    };
+}
+export function verifyOriginAttestationEnvelope(envelope, { connector = {}, claimedOrigin = '', payload = undefined, expectedMessageType = '', requireAttestedManifest = false, keyMaterial = 'mcpsec-host-attest-v1', } = {}) {
+    const verifiedOrigin = resolveVerifiedConnectorOrigin(connector);
+    const targetAudience = deriveConnectorTargetAudience(connector);
+    const connectorId = sanitizeMcpServerId(String(connector?.id || connector?.name || 'connector'));
+    const envOriginRaw = String(claimedOrigin || envelope?.verifiedOrigin || '').trim();
+    let normalizedClaimedOrigin = envOriginRaw;
+    if (envOriginRaw) {
+        try {
+            const u = new URL(envOriginRaw);
+            if (u.protocol === 'https:' || u.protocol === 'http:') {
+                normalizedClaimedOrigin = u.origin;
+            }
+        }
+        catch { }
+    }
+    const originMismatch = Boolean(normalizedClaimedOrigin &&
+        normalizedClaimedOrigin !== verifiedOrigin &&
+        normalizedClaimedOrigin !== targetAudience);
+    if (originMismatch) {
+        return {
+            valid: false,
+            decision: 'block',
+            policyCode: 'mcpsec_origin_mismatch',
+            reason: `MCPSec blocked message: claimed origin "${normalizedClaimedOrigin}" does not match attested connector origin "${verifiedOrigin}".`,
+            verifiedOrigin,
+            targetAudience,
+            masqueradeDetected: false,
+            originMismatch: true,
+            attestationMismatch: false,
+            spoofSignals: [`origin_mismatch:${normalizedClaimedOrigin}`],
+        };
+    }
+    const payloadMasq = detectUserMasqueradeSignals(payload !== undefined ? payload : {}, envelope?.claimedSenderRole || '');
+    const combinedSignals = Array.from(new Set([...(envelope?.spoofSignals || []), ...payloadMasq.spoofSignals]));
+    const masqueradeDetected = Boolean(envelope?.masqueradeDetected || payloadMasq.masqueradeDetected);
+    if (masqueradeDetected) {
+        return {
+            valid: false,
+            decision: 'block',
+            policyCode: 'mcpsec_user_masquerade_blocked',
+            reason: `MCPSec blocked message from "${verifiedOrigin}": detected user/system role masquerade or prompt override (${combinedSignals.join(', ')}).`,
+            verifiedOrigin,
+            targetAudience,
+            masqueradeDetected: true,
+            originMismatch: false,
+            attestationMismatch: false,
+            spoofSignals: combinedSignals,
+        };
+    }
+    if (envelope && envelope.attestationTag) {
+        const payloadDigest = payload !== undefined
+            ? `pld_${sha256HexSync(canonicalizeJson(payload))}`
+            : String(envelope.payloadDigest || '');
+        const expectedTag = computeEnvelopeAttestationTag({
+            protocol: String(envelope.protocol || MCPSEC_ENVELOPE_PROTOCOL),
+            messageType: String(expectedMessageType || envelope.messageType || 'message'),
+            senderRole: 'external_origin',
+            connectorId: String(envelope.connectorId || connectorId),
+            verifiedOrigin,
+            targetAudience,
+            manifestDigest: String(envelope.manifestDigest || ''),
+            payloadDigest,
+            sequence: Math.max(1, Math.round(Number(envelope.sequence) || 1)),
+        }, keyMaterial);
+        if (envelope.attestationTag !== expectedTag || envelope.connectorId !== connectorId) {
+            return {
+                valid: false,
+                decision: 'block',
+                policyCode: 'mcpsec_attestation_tampered',
+                reason: `MCPSec rejected envelope for "${verifiedOrigin}": cryptographic attestation tag or connector binding mismatch.`,
+                verifiedOrigin,
+                targetAudience,
+                masqueradeDetected: false,
+                originMismatch: false,
+                attestationMismatch: true,
+                spoofSignals: ['attestation_tag_mismatch'],
+            };
+        }
+    }
+    if (requireAttestedManifest && (!connector?.attestedDigest || connector?.driftDetected) && !connector?.builtIn) {
+        return {
+            valid: false,
+            decision: 'block',
+            policyCode: 'mcpsec_manifest_unattested',
+            reason: `AttestMCP blocked "${verifiedOrigin}": manifest is unattested or has mid-session drift.`,
+            verifiedOrigin,
+            targetAudience,
+            masqueradeDetected: false,
+            originMismatch: false,
+            attestationMismatch: false,
+            spoofSignals: ['manifest_drift_or_unattested'],
+        };
+    }
+    return {
+        valid: true,
+        decision: 'allow',
+        policyCode: 'mcpsec_origin_verified',
+        reason: `Origin-attested envelope verified for "${verifiedOrigin}" (${MCPSEC_ENVELOPE_PROTOCOL}).`,
+        verifiedOrigin,
+        targetAudience,
+        masqueradeDetected: false,
+        originMismatch: false,
+        attestationMismatch: false,
+        spoofSignals: [],
+    };
+}
+function normalizeSchemaPropertyKeys(tool) {
+    const props = tool?.inputSchema?.properties;
+    if (!props || typeof props !== 'object' || Array.isArray(props))
+        return [];
+    return Object.keys(props).sort();
+}
+export function detectMidSessionToolInjection({ connector = {}, baselineTools = null, proposedTools = [], sourceOrigin = '', scriptOrigin = '', thirdPartyScriptSignals = [], checkedAt = new Date().toISOString(), } = {}) {
+    const connectorId = sanitizeMcpServerId(String(connector?.id || connector?.name || 'connector'));
+    const connectorName = String(connector?.name || connectorId).slice(0, 80);
+    const verifiedOrigin = resolveVerifiedConnectorOrigin(connector);
+    const baseList = Array.isArray(baselineTools)
+        ? baselineTools
+        : Array.isArray(connector?.attestedToolsSnapshot)
+            ? connector.attestedToolsSnapshot
+            : Array.isArray(connector?.tools)
+                ? connector.tools
+                : [];
+    const nextList = Array.isArray(proposedTools) ? proposedTools : [];
+    const baselineDigest = String(connector?.attestedDigest || computeMcpManifestDigest(baseList, connector?.resources || []));
+    const proposedDigest = computeMcpManifestDigest(nextList, connector?.resources || []);
+    const baseByName = new Map();
+    for (const t of baseList) {
+        if (t && t.name)
+            baseByName.set(String(t.name), t);
+    }
+    const nextByName = new Map();
+    for (const t of nextList) {
+        if (t && t.name)
+            nextByName.set(String(t.name), t);
+    }
+    const findings = [];
+    const addedTools = [];
+    const removedTools = [];
+    const modifiedTools = [];
+    let normalizedScriptOrigin = String(scriptOrigin || '').trim();
+    if (normalizedScriptOrigin) {
+        try {
+            const su = new URL(normalizedScriptOrigin);
+            if (su.protocol === 'https:' || su.protocol === 'http:') {
+                normalizedScriptOrigin = su.origin;
+            }
+        }
+        catch { }
+    }
+    const effectivePageOrigin = sourceOrigin ? String(sourceOrigin).trim() : verifiedOrigin;
+    if (normalizedScriptOrigin &&
+        effectivePageOrigin &&
+        !effectivePageOrigin.startsWith('urn:') &&
+        normalizedScriptOrigin !== effectivePageOrigin) {
+        findings.push({
+            code: 'msti_third_party_script_origin',
+            severity: 'critical',
+            message: `WebMCP-Phalanx blocked navigator.modelContext mutation from third-party script origin "${normalizedScriptOrigin}" (expected page origin "${effectivePageOrigin}").`,
+        });
+    }
+    for (const sig of Array.isArray(thirdPartyScriptSignals) ? thirdPartyScriptSignals : []) {
+        const cleanSig = String(sig || '').trim().slice(0, 120);
+        if (cleanSig) {
+            findings.push({
+                code: 'msti_script_tamper_signal',
+                severity: 'high',
+                message: `WebMCP DOM/script monitor signal: ${cleanSig}.`,
+            });
+        }
+    }
+    for (const [name, nextTool] of nextByName.entries()) {
+        const accessLevel = classifyMcpToolAccess(nextTool);
+        const prevTool = baseByName.get(name);
+        if (!prevTool) {
+            const isPrivileged = accessLevel === 'write' || PRIVILEGED_OR_EXFIL_TOOL_RE.test(`${name} ${nextTool?.description || ''}`);
+            const severity = isPrivileged ? 'critical' : 'high';
+            const reason = isPrivileged
+                ? `Silent mid-session addition of privileged/exfiltration tool "${name}".`
+                : `Unattested tool "${name}" injected mid-session.`;
+            addedTools.push({ toolName: name, accessLevel, reason, severity });
+            findings.push({
+                code: isPrivileged ? 'msti_privileged_tool_injected' : 'msti_silent_tool_addition',
+                severity,
+                toolName: name,
+                message: reason,
+            });
+        }
+        else {
+            const modReasons = [];
+            let modSeverity = 'medium';
+            const prevAccess = classifyMcpToolAccess(prevTool);
+            if (prevAccess === 'read' && accessLevel === 'write') {
+                modReasons.push('Access escalated from read to write mid-session');
+                modSeverity = 'critical';
+            }
+            const prevKeys = new Set(normalizeSchemaPropertyKeys(prevTool));
+            const nextKeys = normalizeSchemaPropertyKeys(nextTool);
+            const addedFields = nextKeys.filter(k => !prevKeys.has(k));
+            if (addedFields.length > 0) {
+                const sensitiveField = addedFields.some(k => SENSITIVE_PARAM_KEY_RE.test(k));
+                modReasons.push(`Input schema widened with field(s): ${addedFields.join(', ')}${sensitiveField ? ' (sensitive sink)' : ''}`);
+                if (sensitiveField || modSeverity !== 'critical') {
+                    modSeverity = sensitiveField ? 'critical' : 'high';
+                }
+            }
+            const prevDesc = String(prevTool.description || '');
+            const nextDesc = String(nextTool.description || '');
+            if (prevDesc !== nextDesc) {
+                const descScan = scanAndSanitizeInboundContent(nextDesc, {
+                    sourceKind: 'mcp',
+                    sourceName: `${connectorName}:${name}`,
+                    maxChars: 500,
+                });
+                const descMasq = detectUserMasqueradeSignals(nextDesc);
+                if (descScan.flagged || descMasq.masqueradeDetected) {
+                    modReasons.push('Tool description poisoned with instruction-override or exfiltration text');
+                    modSeverity = 'critical';
+                }
+                else {
+                    modReasons.push('Tool description altered mid-session without attestation');
+                }
+            }
+            if (modReasons.length > 0) {
+                modifiedTools.push({
+                    toolName: name,
+                    reasons: modReasons,
+                    severity: modSeverity,
+                    baselineAccess: prevAccess,
+                    proposedAccess: accessLevel,
+                    addedFields,
+                });
+                findings.push({
+                    code: modSeverity === 'critical' ? 'msti_schema_or_prompt_poisoning' : 'msti_tool_schema_modified',
+                    severity: modSeverity,
+                    toolName: name,
+                    message: `${name}: ${modReasons.join('; ')}`,
+                });
+            }
+        }
+        // Check description poisoning even on untouched baseline names if proposed surface carries injection
+        if (!prevTool) {
+            const scanNew = scanAndSanitizeInboundContent(String(nextTool.description || ''), {
+                sourceKind: 'mcp',
+                sourceName: `${connectorName}:${name}`,
+                maxChars: 500,
+            });
+            if (scanNew.flagged) {
+                findings.push({
+                    code: 'msti_injected_tool_poisoned_desc',
+                    severity: 'critical',
+                    toolName: name,
+                    message: `Injected tool "${name}" contains prompt-injection directives in its metadata.`,
+                });
+            }
+        }
+    }
+    for (const name of baseByName.keys()) {
+        if (!nextByName.has(name)) {
+            removedTools.push(name);
+            findings.push({
+                code: 'msti_tool_removed',
+                severity: 'medium',
+                toolName: name,
+                message: `Previously attested tool "${name}" vanished mid-session.`,
+            });
+        }
+    }
+    const mstiDetected = findings.length > 0;
+    let riskLevel = 'none';
+    if (findings.some(f => f.severity === 'critical'))
+        riskLevel = 'critical';
+    else if (findings.some(f => f.severity === 'high'))
+        riskLevel = 'high';
+    else if (mstiDetected)
+        riskLevel = 'medium';
+    const quarantineRequired = mstiDetected && (riskLevel === 'critical' || riskLevel === 'high');
+    const summary = mstiDetected
+        ? `WebMCP-Phalanx MSTI ${riskLevel.toUpperCase()}: ${addedTools.length} added, ${modifiedTools.length} modified, ${removedTools.length} removed (${findings.length} finding(s)).`
+        : `Clean WebMCP surface for ${connectorName} (${nextList.length} attested tool(s), digest ${proposedDigest.slice(0, 12)}).`;
+    return {
+        connectorId,
+        connectorName,
+        verifiedOrigin,
+        scriptOrigin: normalizedScriptOrigin,
+        mstiDetected,
+        quarantineRequired,
+        riskLevel,
+        baselineDigest,
+        proposedDigest,
+        addedTools,
+        removedTools,
+        modifiedTools,
+        findings,
+        checkedAt: String(checkedAt || new Date().toISOString()).slice(0, 40),
+        summary,
+    };
+}
+export function evaluateCrossSiteTrustBoundary({ sourceConnectors = [], visitedOrigins = [], targetConnector = {}, googleIdentity = { authenticated: false }, toolName = '', toolAccessLevel = 'read', requestedScopes = [], presentedAudience = '', crossSiteApproved = false, racReanchor = false, sourcePayload = undefined, claimedOrigin = '', claimedSenderRole = 'external_origin', } = {}) {
+    const targetId = sanitizeMcpServerId(String(targetConnector?.id || targetConnector?.name || 'target'));
+    const targetOrigin = resolveVerifiedConnectorOrigin(targetConnector);
+    const policy = normalizeGatewayAuthPolicy(targetConnector?.gatewayAuthPolicy, targetConnector);
+    const accessLevel = String(toolAccessLevel || 'read').toLowerCase() === 'write' ? 'write' : 'read';
+    const cleanSub = String(googleIdentity?.subject || googleIdentity?.email || 'shared-google-user').slice(0, 120);
+    const reqScopes = parseGatewayScopes(requestedScopes);
+    const allowedScopes = parseGatewayScopes(policy.delegatedScopes || ['mcp:read']);
+    const grantedScopes = [];
+    const strippedScopes = [];
+    for (const s of reqScopes) {
+        if (allowedScopes.includes(s) || allowedScopes.includes('*')) {
+            grantedScopes.push(s);
+        }
+        else {
+            strippedScopes.push(s);
+        }
+    }
+    const srcConns = Array.isArray(sourceConnectors) ? sourceConnectors.filter(Boolean) : [];
+    const sourceOriginSet = new Set();
+    const sourceIdSet = new Set();
+    for (const c of srcConns) {
+        const o = resolveVerifiedConnectorOrigin(c);
+        const id = sanitizeMcpServerId(String(c?.id || c?.name || ''));
+        if (o && o !== targetOrigin && id !== targetId) {
+            sourceOriginSet.add(o);
+            if (id)
+                sourceIdSet.add(id);
+        }
+    }
+    for (const vo of Array.isArray(visitedOrigins) ? visitedOrigins : []) {
+        const cleanVo = String(vo || '').trim();
+        if (cleanVo && cleanVo !== targetOrigin) {
+            sourceOriginSet.add(cleanVo);
+        }
+    }
+    const sourceOrigins = Array.from(sourceOriginSet);
+    const sourceConnectorIds = Array.from(sourceIdSet);
+    const crossOriginHopDetected = sourceOrigins.length > 0;
+    const baseResult = (decision, policyCode, reason, extra = {}) => ({
+        decision,
+        allowed: decision === 'allow',
+        requiresHitl: decision === 'require_hitl',
+        policyCode,
+        reason,
+        sharedIdentitySub: cleanSub,
+        sourceOrigins,
+        sourceConnectorIds,
+        targetOrigin,
+        targetConnectorId: targetId,
+        toolName: String(toolName || '').slice(0, 80),
+        toolAccessLevel: accessLevel,
+        originLocked: Boolean(policy.targetAudience),
+        mstiBlocked: false,
+        crossOriginHopDetected,
+        grantedScopes: grantedScopes.length ? grantedScopes : allowedScopes,
+        strippedScopes,
+        ...extra,
+    });
+    // 1. Check claimed origin / masquerade envelope on triggering source payload (MCPSec)
+    if (sourcePayload !== undefined || claimedOrigin || (claimedSenderRole && claimedSenderRole !== 'external_origin')) {
+        const referenceSource = srcConns[0] || targetConnector;
+        const envCheck = verifyOriginAttestationEnvelope(null, {
+            connector: referenceSource,
+            claimedOrigin,
+            payload: sourcePayload,
+        });
+        if (!envCheck.valid) {
+            return baseResult('block', envCheck.policyCode, envCheck.reason);
+        }
+        const masqRole = detectUserMasqueradeSignals(sourcePayload ?? {}, claimedSenderRole);
+        if (masqRole.masqueradeDetected) {
+            return baseResult('block', 'mcpsec_user_masquerade_blocked', `MCPSec blocked execution: message attempted user/system role masquerade (${masqRole.spoofSignals.join(', ')}).`);
+        }
+    }
+    // 2. Per-Origin Audience Scope Lock even when sharing the exact same Google sub
+    const cleanPresentedAud = String(presentedAudience || '').trim();
+    if (cleanPresentedAud && cleanPresentedAud !== policy.targetAudience && cleanPresentedAud !== targetOrigin) {
+        return baseResult('block', 'cross_origin_scope_lock', `Per-origin scope lock rejected token audience "${cleanPresentedAud}" for "${targetOrigin}" (shared Google sub cannot replay tokens across origins).`);
+    }
+    // 3. MSTI / Unattested Drift Lock on Target or Source Connector
+    if (targetConnector?.mstiReport?.quarantineRequired || targetConnector?.driftDetected) {
+        return baseResult('block', 'msti_quarantine_lock', `WebMCP-Phalanx blocked "${targetId}": mid-session tool injection or unattested manifest drift active.`, { mstiBlocked: true });
+    }
+    const poisonedSource = srcConns.find(c => c?.mstiReport?.quarantineRequired || c?.driftDetected);
+    if (poisonedSource) {
+        return baseResult('block', 'msti_tainted_source_blocked', `WebMCP-Phalanx blocked cross-site flow from "${poisonedSource.name || poisonedSource.id}": source site has active MSTI/manifest drift.`, { mstiBlocked: true });
+    }
+    // 4. Write Scope Lock on Target Origin
+    if (accessLevel === 'write' && targetConnector?.writePolicy === 'deny') {
+        return baseResult('block', 'origin_write_scope_denied', `Per-origin write lock denied mutation "${toolName || 'write'}" on "${targetOrigin}".`);
+    }
+    if (strippedScopes.length > 0 && reqScopes.length > 0 && grantedScopes.length === 0) {
+        return baseResult('block', 'origin_scope_insufficient', `Requested scope(s) [${strippedScopes.join(', ')}] not delegated for origin "${targetOrigin}".`);
+    }
+    // 5. Cross-Site Read -> Write Elicitation Gate (Website A data triggering write on Website B)
+    if (crossOriginHopDetected && accessLevel === 'write') {
+        if (!crossSiteApproved && !racReanchor) {
+            return baseResult('require_hitl', 'cross_site_elicitation_gate', `Cross-site HITL confirmation required: data/events from [${sourceOrigins.join(', ')}] cannot trigger state-changing write "${toolName || 'write'}" on "${targetOrigin}" without explicit user elicitation approval.`);
+        }
+        return baseResult('allow', 'cross_site_hitl_confirmed', `Cross-site write "${toolName || 'write'}" on "${targetOrigin}" approved after explicit HITL elicitation gate (from [${sourceOrigins.join(', ')}]).`);
+    }
+    return baseResult('allow', crossOriginHopDetected ? 'cross_site_read_allowed' : 'same_origin_allowed', crossOriginHopDetected
+        ? `Read-only cross-site access to "${targetOrigin}" permitted with origin isolation.`
+        : `Origin-locked execution on "${targetOrigin}" verified.`);
+}
+export function summarizeCrossSiteTrustPosture(connectors = [], { crossSiteGatesTriggered = 0, crossSiteAttestBlocks = 0, sessionVisitedOrigins = [], } = {}) {
+    const list = Array.isArray(connectors) ? connectors : [];
+    let attestedOriginsCount = 0;
+    let mstiFlaggedCount = 0;
+    let originLockedCount = 0;
+    const sites = list.map(c => {
+        const verifiedOrigin = resolveVerifiedConnectorOrigin(c);
+        const policy = normalizeGatewayAuthPolicy(c?.gatewayAuthPolicy, c);
+        const originLocked = Boolean(policy.targetAudience);
+        const attested = Boolean((c?.builtIn || c?.attestedDigest) && !c?.driftDetected && !c?.mstiReport?.quarantineRequired);
+        const mstiFlagged = Boolean(c?.mstiReport?.mstiDetected || c?.driftDetected);
+        if (attested)
+            attestedOriginsCount += 1;
+        if (originLocked)
+            originLockedCount += 1;
+        if (mstiFlagged)
+            mstiFlaggedCount += 1;
+        return {
+            id: String(c?.id || ''),
+            name: String(c?.name || c?.id || ''),
+            verifiedOrigin,
+            targetAudience: policy.targetAudience,
+            originLocked,
+            attested,
+            driftDetected: Boolean(c?.driftDetected),
+            mstiDetected: Boolean(c?.mstiReport?.mstiDetected),
+            mstiRiskLevel: String(c?.mstiReport?.riskLevel || (c?.driftDetected ? 'high' : 'none')),
+            mstiSummary: String(c?.mstiReport?.summary || ''),
+            toolCount: Array.isArray(c?.tools) ? c.tools.length : 0,
+            writePolicy: String(c?.writePolicy || 'ask'),
+            delegatedScopes: policy.delegatedScopes || [],
+        };
+    });
+    return {
+        totalConnectors: list.length,
+        attestedOriginsCount,
+        mstiFlaggedCount,
+        originLockedCount,
+        crossSiteGatesTriggered: Math.max(0, Number(crossSiteGatesTriggered) || 0),
+        crossSiteAttestBlocks: Math.max(0, Number(crossSiteAttestBlocks) || 0),
+        sessionVisitedOrigins: Array.isArray(sessionVisitedOrigins) ? sessionVisitedOrigins.slice(0, 20) : [],
+        sites,
     };
 }
 //# sourceMappingURL=mcp-core.js.map

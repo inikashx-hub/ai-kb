@@ -1,1 +1,1 @@
-export * from '../research/mcp/mcp-cross-site-trust.js';
+export * from '../research/mcp/mcp-core.js';

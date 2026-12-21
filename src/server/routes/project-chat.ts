@@ -198,7 +198,9 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
             });
           } catch {}
         }
-        if (!result.pausedForApproval && !result.pausedForTakeover && gatheredText.trim() && result.meta?.sleepComputeDirectServe !== true) {
+        const shouldScheduleSleep =
+          params.enableSleepTimeCompute === true || process.env.AIKB_ENABLE_SLEEP_TIME_COMPUTE === '1';
+        if (shouldScheduleSleep && !result.pausedForApproval && !result.pausedForTakeover && gatheredText.trim() && result.meta?.sleepComputeDirectServe !== true) {
           try {
             const sleepMgr = ctx.getSleepComputeForWorkspace?.(wsId);
             if (sleepMgr && ctx.triggerWorkspaceSleepComputeAsync) {

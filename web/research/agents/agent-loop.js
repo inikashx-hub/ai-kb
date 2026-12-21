@@ -5,7 +5,7 @@ import { DEFAULT_MAX_RUN_STEPS, clampMaxRunSteps, clampSliceRounds, planNextRunS
 import { commonPrefixLength, computeRopeStats, createRopeStore, exportRopeDelta, fromArrayToRope, hydrateRopeFromSnapshot, } from '../data/hashrope.js';
 import { createPersistentSequence, isPersistentSequence, isTransientSequence, } from '../data/transient-seq.js';
 import { computeSummaryThunkKey, createPersistentThunkPool, } from '../data/persistent-thunk.js';
-import { normalizeRunIfcState } from '../security/fides-ifc.js';
+import { normalizeRunIfcState } from '../security/security-core.js';
 import { normalizeProgentPolicy } from '../security/progent-policy.js';
 import { normalizeRacState } from '../security/rac-lineage.js';
 import { boundSystemInstructionPreservingTrustedPolicy, computeIsolatedCompressionBudgets, partitionTurnsForCompression, } from '../security/coma-budget.js';

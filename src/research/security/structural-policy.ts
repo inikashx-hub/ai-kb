@@ -15,9 +15,9 @@ import {
   inspectOutboundPayloadDlp,
   inspectToolArgumentSecurity,
 } from './security-core.js';
-import { evaluateIfcToolFlow } from './fides-ifc.js';
+import { evaluateIfcToolFlow } from './security-core.js';
 import { evaluateProgentToolCall, normalizeProgentPolicy } from './progent-policy.js';
-import { evaluateLibOsOperationAdmission } from './agent-libos.js';
+import { evaluateLibOsOperationAdmission } from './security-core.js';
 
 export { canonicalizeJson, sha256HexAsync };
 

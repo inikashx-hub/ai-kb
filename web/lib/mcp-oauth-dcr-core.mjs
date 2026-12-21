@@ -1,1 +1,1 @@
-export * from '../research/mcp/mcp-oauth-dcr.js';
+export * from '../research/mcp/mcp-directory.js';

@@ -8,7 +8,7 @@ import {
   mergeWorkspaceTokenMaps,
   resolveWorkspaceSlots,
   sanitizeAccessToken,
-} from './workspace-token-helpers.js';
+} from './workspace-core.js';
 
 export { sanitizeAccessToken, mergeWorkspaceTokenMaps };
 

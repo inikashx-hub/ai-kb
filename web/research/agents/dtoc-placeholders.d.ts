@@ -233,7 +233,7 @@ export declare function createDtocPointerForPayload({ payload, toolName, argsDig
         summaryPreview: string;
         confidentiality: "external_connector" | "internal" | "private_workspace" | "public" | "secret";
         integrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
-        ifcLabel: import("../security/fides-ifc.js").IfcLabel;
+        ifcLabel: import("../security/security-core.js").IfcLabel;
     } | null;
     deduplicated: boolean;
     bytes: number;
@@ -322,4 +322,7 @@ export declare function resolveDtocRestoration({ dtocState, args, fetchArtifactF
     ifcLabel: any;
     dtocState: DtocState;
 }>;
+/**
+ * Loop compaction primitives, repeat-call guard, artifact offloading, and rolling summary helpers.
+ */
 //# sourceMappingURL=dtoc-placeholders.d.ts.map

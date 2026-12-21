@@ -3,7 +3,7 @@
  * Cloudflare Edge API endpoint resolution, reminders, and notifications.
  */
 import { makeThreadUid, normalizeMemoryEntries } from '../project-helpers.js';
-import { mergeProjectMemory, normalizeArtifactKey, normalizeArtifactType, } from './context-artifacts.js';
+import { mergeProjectMemory, normalizeArtifactKey, normalizeArtifactType, } from './threads-synthesis.js';
 import { normalizeRoleRouting } from './routing-tools.js';
 import { ensureCoordinatorThread, ensureThreadSchema, normalizeEdgeRelayUrl, } from './threads-synthesis.js';
 export const WORKSPACE_BACKUP_SCHEMA = 'ai-kb-project-backup-v1';

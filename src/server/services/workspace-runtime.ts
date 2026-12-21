@@ -1147,6 +1147,7 @@ export function createWorkspaceRuntime(deps: {
       ingestPollIntervalMs: Number(process.env.AIKB_INGEST_POLL_INTERVAL_MS || 0) || undefined,
       onBroadcast: (evt: any) => deps.getWsGateway()?.broadcastEdgeEvent?.(evt),
       onWebhookBurst: ({ workspaceId, event }: any = {}) => {
+        if (process.env.AIKB_ENABLE_SLEEP_TIME_COMPUTE !== '1') return;
         const wsTarget = sanitizeTenantId(workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
         const mgr = getSleepComputeForWorkspace(wsTarget);
         mgr.recordWebhookBurstEvent();
@@ -1160,6 +1161,7 @@ export function createWorkspaceRuntime(deps: {
         });
       },
       onIdleSleepCompute: ({ workspaceId }: any = {}) => {
+        if (process.env.AIKB_ENABLE_SLEEP_TIME_COMPUTE !== '1') return null;
         const wsTarget = sanitizeTenantId(workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID, DEFAULT_PERSONAL_WORKSPACE_ID);
         return triggerWorkspaceSleepComputeAsync(wsTarget, { triggerKind: 'idle_gap' });
       },

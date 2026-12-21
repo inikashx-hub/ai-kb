@@ -1,17 +1,118 @@
 /**
- * CAV-SkipList Authenticated Versioned State Index.
- * Pure runtime-agnostic deterministic Merkle + SkipList state sync & tamper-evidence
+ * Authenticated Versioned Merkle State Index.
+ * Pure runtime-agnostic deterministic binary Merkle state sync & tamper-evidence
  * using shared synchronous SHA-256 primitives from security/primitives.
+ * Note: retains `createSqlCavSkipListStore` and `cav_merkle_entries` for backward
+ * compatibility with existing Worker/DO contracts.
  */
 import { canonicalCavJson, sha256HexSync } from '../security/primitives.js';
 export { canonicalCavJson, sha256HexSync };
-export declare function diffCavMerkleSummaries(localSummary?: any, remoteSummary?: any): {
+export interface CavSqlRow {
+    [key: string]: unknown;
+}
+export interface CavSqlAdapter {
+    exec?: (sql: string) => unknown;
+    all: (sql: string, ...params: unknown[]) => CavSqlRow[];
+    get: (sql: string, ...params: unknown[]) => CavSqlRow | undefined | null;
+    run: (sql: string, ...params: unknown[]) => unknown;
+}
+export interface CavEntry {
+    namespace: string;
+    key: string;
+    version: number;
+    entryHash: string;
+    payload: unknown;
+    updatedAtMs: number;
+    deleted: boolean;
+}
+export interface CavMerkleSibling {
+    position: 'left' | 'right';
+    hash: string;
+}
+export interface CavMerkleSummary {
+    rootHash?: string;
+    namespaceRoots?: Record<string, string>;
+}
+export interface CavMerkleProof {
+    namespace?: string;
+    key?: string;
+    entryHash?: string;
+    payload?: unknown;
+    siblings?: CavMerkleSibling[];
+    namespaceRoot?: string;
+    namespaceRoots?: Record<string, string>;
+    rootHash?: string;
+}
+export interface CavDeltaEntry {
+    namespace: string;
+    key: string;
+    version?: number;
+    entryHash?: string;
+    payload?: unknown;
+    updatedAtMs?: number;
+    deleted?: boolean;
+    proof?: CavMerkleProof;
+}
+export interface CavThreadInput {
+    id?: unknown;
+    role?: unknown;
+    status?: unknown;
+    pinned?: unknown;
+    title?: unknown;
+    nodes?: unknown[];
+    nodeCount?: unknown;
+    updatedAt?: unknown;
+}
+export interface CavEpisodeInput {
+    episode_id?: unknown;
+    episodeId?: unknown;
+    id?: unknown;
+    taint_status?: unknown;
+    taintStatus?: unknown;
+    tainted_reason?: unknown;
+    taintedReason?: unknown;
+    source_kind?: unknown;
+    sourceKind?: unknown;
+    occurred_at_ms?: unknown;
+    occurredAtMs?: unknown;
+}
+export interface CavWorkspaceTaintInput {
+    workspaceTainted?: unknown;
+    files?: Record<string, unknown>;
+    taintReasons?: unknown[];
+}
+export interface CavRuleInput {
+    id?: unknown;
+}
+export interface CavAuditInput {
+    id?: unknown;
+    ruleId?: unknown;
+    tsMs?: unknown;
+    createdAt?: unknown;
+}
+export interface CavSyncInputs {
+    threads?: CavThreadInput[] | null;
+    kgEpisodes?: CavEpisodeInput[] | null;
+    standingRules?: CavRuleInput[] | null;
+    standingAudit?: CavAuditInput[] | null;
+    workspaceId?: string;
+    workspaceTaint?: CavWorkspaceTaintInput | null;
+    nowMs?: number;
+}
+export interface CavIntegrityMismatch {
+    namespace: string;
+    key: string;
+    reason: 'missing_in_cav' | 'hash_mismatch';
+    expectedHash: string;
+    actualHash: string;
+}
+export declare function diffCavMerkleSummaries(localSummary?: CavMerkleSummary, remoteSummary?: CavMerkleSummary): {
     inSync: boolean;
     localRoot: string;
     remoteRoot: string;
     differingNamespaces: string[];
 };
-export declare function verifyCavMembershipProof(proof?: any, expectedRootHash?: string): {
+export declare function verifyCavMembershipProof(proof?: CavMerkleProof, expectedRootHash?: string): {
     valid: boolean;
     reason: string;
     computedNamespaceRoot?: undefined;
@@ -22,7 +123,7 @@ export declare function verifyCavMembershipProof(proof?: any, expectedRootHash?:
 } | {
     valid: boolean;
     reason: string;
-    computedNamespaceRoot: any;
+    computedNamespaceRoot: string;
     computedGlobal?: undefined;
     namespace?: undefined;
     key?: undefined;
@@ -40,39 +141,31 @@ export declare function verifyCavMembershipProof(proof?: any, expectedRootHash?:
     reason?: undefined;
     computedGlobal?: undefined;
     valid: boolean;
-    namespace: any;
-    key: any;
-    rootHash: any;
+    namespace: string;
+    key: string;
+    rootHash: string;
 };
 export declare function createSqlCavSkipListStore({ sql }: {
-    sql: any;
+    sql: CavSqlAdapter;
 }): {
     ensureSchema: () => void;
     resetMemoryCache: () => void;
-    recordStandingRulesAndAudit: ({ rules, auditLog, nowMs }?: {
-        rules?: any[] | null;
-        auditLog?: any[] | null;
+    recordStandingRulesAndAudit: ({ rules, auditLog, nowMs, }?: {
+        rules?: CavRuleInput[] | null;
+        auditLog?: CavAuditInput[] | null;
         nowMs?: number;
     }) => {
         changed: number;
     };
     recordTaintStatus: ({ workspaceId, taintState, episodes, nowMs, }?: {
         workspaceId?: string;
-        taintState?: any;
-        episodes?: any[] | null;
+        taintState?: CavWorkspaceTaintInput | null;
+        episodes?: CavEpisodeInput[] | null;
         nowMs?: number;
     }) => {
         changed: number;
     };
-    syncFromLiveState: ({ threads, kgEpisodes, standingRules, standingAudit, workspaceId, workspaceTaint, nowMs, }?: {
-        threads?: any[] | null;
-        kgEpisodes?: any[] | null;
-        standingRules?: any[] | null;
-        standingAudit?: any[] | null;
-        workspaceId?: string;
-        workspaceTaint?: any;
-        nowMs?: number;
-    }) => {
+    syncFromLiveState: ({ threads, kgEpisodes, standingRules, standingAudit, workspaceId, workspaceTaint, nowMs, }?: CavSyncInputs) => {
         ok: boolean;
         changed: number;
     };
@@ -83,7 +176,7 @@ export declare function createSqlCavSkipListStore({ sql }: {
         ok: boolean;
         rootHash: string;
         version: number;
-        entryCount: any;
+        entryCount: number;
         namespaceRoots: Record<string, string>;
         updatedAtMs: number;
     };
@@ -104,13 +197,10 @@ export declare function createSqlCavSkipListStore({ sql }: {
         ok: boolean;
         namespace: string;
         key: string;
-        version: any;
-        entryHash: any;
-        payload: any;
-        siblings: {
-            position: 'left' | 'right';
-            hash: string;
-        }[];
+        version: number;
+        entryHash: string;
+        payload: unknown;
+        siblings: CavMerkleSibling[];
         namespaceRoot: string;
         namespaceRoots: Record<string, string>;
         rootHash: string;
@@ -125,22 +215,26 @@ export declare function createSqlCavSkipListStore({ sql }: {
         latestVersion: number;
         rootHash: string;
         namespaceRoots: Record<string, string>;
-        entries: any;
+        entries: CavDeltaEntry[];
     };
-    applyRemoteDelta: (entries?: any[], { verifyProofs, expectedRemoteRoot }?: {
+    applyRemoteDelta: (entries?: CavDeltaEntry[], { verifyProofs, expectedRemoteRoot }?: {
         verifyProofs?: boolean;
         expectedRemoteRoot?: string;
     }) => {
         rootHash: string;
         version: number;
-        entryCount: any;
+        entryCount: number;
         namespaceRoots: Record<string, string>;
         updatedAtMs: number;
         ok: boolean;
         appliedCount: number;
-        rejected: any[];
+        rejected: {
+            namespace?: string;
+            key: string;
+            reason: string;
+        }[];
     };
-    diffAgainstRemote: (remoteSummary?: any) => {
+    diffAgainstRemote: (remoteSummary?: CavMerkleSummary) => {
         inSync: boolean;
         localRoot: string;
         remoteRoot: string;
@@ -149,16 +243,16 @@ export declare function createSqlCavSkipListStore({ sql }: {
             ok: boolean;
             rootHash: string;
             version: number;
-            entryCount: any;
+            entryCount: number;
             namespaceRoots: Record<string, string>;
             updatedAtMs: number;
         };
     };
-    verifyIntegrityAgainstLive: (liveInputs?: any) => {
+    verifyIntegrityAgainstLive: (liveInputs?: CavSyncInputs) => {
         ok: boolean;
         valid: boolean;
-        checkedCount: any;
-        mismatches: any[];
+        checkedCount: number;
+        mismatches: CavIntegrityMismatch[];
         rootHash: string;
     };
 };

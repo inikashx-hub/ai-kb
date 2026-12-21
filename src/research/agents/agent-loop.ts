@@ -25,7 +25,7 @@ import {
   computeSummaryThunkKey,
   createPersistentThunkPool,
 } from '../data/persistent-thunk.js';
-import { normalizeRunIfcState } from '../security/fides-ifc.js';
+import { normalizeRunIfcState } from '../security/security-core.js';
 import { normalizeProgentPolicy } from '../security/progent-policy.js';
 import { normalizeRacState } from '../security/rac-lineage.js';
 import {

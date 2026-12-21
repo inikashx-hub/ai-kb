@@ -476,9 +476,9 @@ export declare function hydrateCheckpointLoopContents(checkpoint?: any, store?: 
     ptcState: any;
     ifcState: {
         version: number;
-        ambientLabel: import("../security/fides-ifc.js").IfcLabel;
+        ambientLabel: import("../security/security-core.js").IfcLabel;
         messageLabels: any;
-        artifactLabels: Record<string, import("../security/fides-ifc.js").IfcLabel>;
+        artifactLabels: Record<string, import("../security/security-core.js").IfcLabel>;
         endorsements: any;
         declassifications: any;
     };
@@ -573,9 +573,9 @@ export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targ
     ptcState?: any;
     ifcState?: {
         version: number;
-        ambientLabel: import("../security/fides-ifc.js").IfcLabel;
+        ambientLabel: import("../security/security-core.js").IfcLabel;
         messageLabels: any;
-        artifactLabels: Record<string, import("../security/fides-ifc.js").IfcLabel>;
+        artifactLabels: Record<string, import("../security/security-core.js").IfcLabel>;
         endorsements: any;
         declassifications: any;
     } | undefined;

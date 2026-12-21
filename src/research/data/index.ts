@@ -2,7 +2,6 @@ export * from "./hashrope.js";
 export * from "./transient-seq.js";
 export * from "./persistent-thunk.js";
 export * from "./permart-contree.js";
-export * from "./feavl.js";
 export * from "./aerosketch.js";
 export * from "./cav-skiplist.js";
 export {

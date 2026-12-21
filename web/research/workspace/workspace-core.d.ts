@@ -1,9 +1,13 @@
+import type { WorkspaceSlotDef } from "../studio/domain-packs.js";
+export declare const WORKSPACE_SLOTS: WorkspaceSlotDef[];
+export declare function sanitizeAccessToken(rawToken?: string): string;
+export declare function resolveWorkspaceSlots(slotDefsOrPack?: any): WorkspaceSlotDef[];
+export declare function extractTransientWorkspaceTokens(rawHeaderOrReq: any, slotDefs?: any): Record<string, string>;
+export declare function mergeWorkspaceTokenMaps(transientTokens?: Record<string, any>, vaultedTokens?: Record<string, any>, slotDefs?: any): Record<string, string>;
 /**
  * Pure runtime-agnostic Google Workspace 5-slot router, REST request builders,
  * Morning Brief & Schedule Digest builders, and Gemini Function Declarations.
  */
-import { WORKSPACE_SLOTS, extractTransientWorkspaceTokens, resolveWorkspaceSlots } from './workspace-token-helpers.js';
-export { WORKSPACE_SLOTS, resolveWorkspaceSlots, extractTransientWorkspaceTokens };
 export declare const WORKSPACE_OAUTH_SCOPES: string[];
 export declare const WORKSPACE_READ_TOOLS: Set<string>;
 export declare const WORKSPACE_WRITE_TOOLS: Set<string>;
@@ -11,8 +15,8 @@ export declare const WORKSPACE_TOOL_NAMES: Set<string>;
 export declare function isWorkspaceTool(name?: string): boolean;
 export declare function isWorkspaceWriteTool(name?: string): boolean;
 export declare function normalizeWorkspaceSlotId(rawSlot?: string, slotDefsOrPack?: any): string;
-export declare function getDefaultFallbackSlot(slotDefsOrPack?: any): import("../studio/domain-packs.js").WorkspaceSlotDef;
-export declare function getSlotConfig(slotId?: string, slotDefsOrPack?: any): import("../studio/domain-packs.js").WorkspaceSlotDef;
+export declare function getDefaultFallbackSlot(slotDefsOrPack?: any): WorkspaceSlotDef;
+export declare function getSlotConfig(slotId?: string, slotDefsOrPack?: any): WorkspaceSlotDef;
 export declare function routeWorkspaceSlot({ slot, subject, topicScope, query, connectedSlots, slotDefs, }?: {
     slot?: string;
     subject?: string;

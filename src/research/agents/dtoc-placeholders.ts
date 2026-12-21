@@ -1,3 +1,22 @@
+import {
+  formatHash61Hex,
+  hashString61,
+} from "../data/hashrope.js";
+import {
+  computeContentAddressedArtifactId,
+  computeContentHashKey,
+} from "../data/persistent-thunk.js";
+import {
+  guardQuarantinedArtifactRead,
+} from "../security/capability-isolation.js";
+import {
+  classifySourceIfcLabel,
+} from "../security/security-core.js";
+
+// ============================================================================
+// Consolidated from src/research/agents/dtoc-placeholders.ts
+// ============================================================================
+
 /**
  * Reversible Tool-Output Placeholders (DTOC, arXiv:2609.26121)
  *
@@ -16,19 +35,6 @@
  * Pure, runtime-agnostic TypeScript (zero Node/DOM globals).
  */
 
-import {
-  canonicalStringify,
-  formatHash61Hex,
-  hashString61,
-} from '../data/hashrope.js';
-import {
-  computeContentAddressedArtifactId,
-  computeContentHashKey,
-} from '../data/persistent-thunk.js';
-import {
-  guardQuarantinedArtifactRead,
-} from '../security/capability-isolation.js';
-import { classifySourceIfcLabel } from '../security/fides-ifc.js';
 
 export const DTOC_VERSION = 1;
 export const DTOC_TOOL_NAME = 'restore_tool_output';
@@ -1621,3 +1627,9 @@ export async function resolveDtocRestoration({
     dtocState: nextState,
   };
 }
+
+/**
+ * Loop compaction primitives, repeat-call guard, artifact offloading, and rolling summary helpers.
+ */
+
+

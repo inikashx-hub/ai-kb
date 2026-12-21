@@ -33,7 +33,7 @@ export {
   resolveArtifactQuizSources,
   resolveQuarantinedMemoryEntry,
   validateArtifactBridgeMessage,
-} from './project/context-artifacts.js';
+} from './project/threads-synthesis.js';
 
 export {
   DEFAULT_ROLE_ROUTING,

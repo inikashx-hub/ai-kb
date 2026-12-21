@@ -7,8 +7,7 @@ export * from './run-state.js';
 export * from './focus-compression.js';
 export * from './contextpilot.js';
 export * from './recap-context-graph.js';
-export * from './pilot-bandit-router.js';
-export * from './router-r1-cscr.js';
+export * from './gemini-cascade.js';
 export {
   DEFAULT_PRIMARY_TEXT_MODEL,
   DEFAULT_FALLBACK_TEXT_MODELS,
@@ -39,7 +38,7 @@ export * from './managed-agent-harness.js';
 export * from './iptc.js';
 export * from './agentic-plan-cache.js';
 export * from './sleep-time-compute.js';
-export * from './dtoc-placeholders.js';
+export * from './agent-loop-compaction.js';
 export * from './self-healing.js';
 export * from './procut-pruning.js';
 export * from './provider-escalation.js';

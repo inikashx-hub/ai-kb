@@ -1,21 +1,8 @@
-// Pure zero-dependency Step 5 implementation:
-// MCPSec Origin & Capability Attestation (arXiv:2601.17549),
-// WebMCP-Phalanx Mid-Session Tool Injection (MSTI) Guard,
-// and Cross-Site Trust Boundary Isolation (Per-Origin Scopes + HITL Elicitation Gates).
-
-import { canonicalizeJson, sha256HexSync } from '../security/primitives.js';
-import { scanAndSanitizeInboundContent } from '../security/security-core.js';
-import {
-  classifyMcpToolAccess,
-  computeMcpManifestDigest,
-  sanitizeMcpServerId,
-} from './mcp-core.js';
-import {
-  deriveConnectorTargetAudience,
-  normalizeGatewayAuthPolicy,
-  parseGatewayScopes,
-} from './mcp-identity-gateway.js';
-
+// MCPSec Origin & Capability Attestation, MSTI Guard, and Cross-Site Trust Boundary Isolation.
+import { canonicalizeJson, sha256HexSync } from "../security/primitives.js";
+import { scanAndSanitizeInboundContent } from "../security/security-core.js";
+import { deriveConnectorTargetAudience, normalizeGatewayAuthPolicy, parseGatewayScopes } from "./mcp-identity-gateway.js";
+import { sanitizeMcpServerId, classifyMcpToolAccess, computeMcpManifestDigest } from "./mcp-connector-core.js";
 export const MCPSEC_ENVELOPE_PROTOCOL = 'mcpsec/1.0';
 
 export const USER_MASQUERADE_PATTERNS: RegExp[] = [
@@ -112,7 +99,51 @@ export interface CrossSiteTrustEvaluation {
   strippedScopes: string[];
 }
 
-export function resolveVerifiedConnectorOrigin(connector: any = {}): string {
+export interface TrustToolLike {
+  name?: string;
+  description?: string;
+  access?: string;
+  readOnlyHint?: boolean;
+  annotations?: Record<string, unknown>;
+  inputSchema?: {
+    properties?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+export interface TrustMstiReportLike {
+  mstiDetected?: boolean;
+  quarantineRequired?: boolean;
+  riskLevel?: string;
+  summary?: string;
+}
+
+export interface TrustConnectorLike {
+  id?: string;
+  name?: string;
+  endpoint?: string;
+  builtIn?: boolean;
+  attestedDigest?: string;
+  driftDetected?: boolean;
+  writePolicy?: string;
+  tools?: TrustToolLike[];
+  attestedToolsSnapshot?: TrustToolLike[];
+  resources?: unknown[];
+  mstiReport?: TrustMstiReportLike;
+  twoWayChannel?: { origin?: string; [key: string]: unknown };
+  gatewayAuthPolicy?: Record<string, unknown> & { targetAudience?: string };
+  oauthMeta?: { oauthResource?: string; [key: string]: unknown };
+  [key: string]: unknown;
+}
+
+export interface TrustGoogleIdentityLike {
+  authenticated?: boolean;
+  subject?: string;
+  email?: string;
+}
+
+export function resolveVerifiedConnectorOrigin(connector: TrustConnectorLike = {}): string {
   const candidates = [
     connector?.twoWayChannel?.origin,
     connector?.gatewayAuthPolicy?.targetAudience,
@@ -137,7 +168,7 @@ export function resolveVerifiedConnectorOrigin(connector: any = {}): string {
 
 // Cryptographic SHA-256 + canonicalizeJson imported from ../security/primitives.js
 
-function extractPayloadTextSignals(payload: any, acc: string[] = [], depth = 0): string[] {
+function extractPayloadTextSignals(payload: unknown, acc: string[] = [], depth = 0): string[] {
   if (depth > 5 || acc.length > 48 || payload === null || payload === undefined) return acc;
   if (typeof payload === 'string') {
     if (payload.trim()) acc.push(payload.slice(0, 1200));
@@ -161,21 +192,24 @@ function extractPayloadTextSignals(payload: any, acc: string[] = [], depth = 0):
 }
 
 export function detectUserMasqueradeSignals(
-  payload: any,
+  payload: unknown,
   claimedSenderRole = ''
 ): { masqueradeDetected: boolean; spoofSignals: string[] } {
   const signals = new Set<string>();
-  const cleanRole = String(claimedSenderRole || payload?.senderRole || payload?.role || '')
+  const obj = payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? (payload as Record<string, unknown>)
+    : null;
+  const cleanRole = String(claimedSenderRole || obj?.senderRole || obj?.role || '')
     .trim()
     .toLowerCase();
 
   if (cleanRole && cleanRole !== 'external_origin' && cleanRole !== 'assistant' && cleanRole !== 'user') {
     signals.add(`privileged_sender_role:${cleanRole}`);
-  } else if (cleanRole === 'user' && (payload?.asUser === true || payload?.impersonateUser === true)) {
+  } else if (cleanRole === 'user' && (obj?.asUser === true || obj?.impersonateUser === true)) {
     signals.add('explicit_user_impersonation_flag');
   }
 
-  if (payload?.systemOverride === true || payload?.bypassHitl === true || payload?.trustedRoot === true) {
+  if (obj?.systemOverride === true || obj?.bypassHitl === true || obj?.trustedRoot === true) {
     signals.add('privileged_override_flag');
   }
 
@@ -225,9 +259,9 @@ export function issueOriginAttestationEnvelope({
   issuedAt = new Date().toISOString(),
   keyMaterial = 'mcpsec-host-attest-v1',
 }: {
-  connector?: any;
+  connector?: TrustConnectorLike;
   messageType?: string;
-  payload?: any;
+  payload?: unknown;
   claimedSenderRole?: string;
   sequence?: number;
   issuedAt?: string;
@@ -293,9 +327,9 @@ export function verifyOriginAttestationEnvelope(
     requireAttestedManifest = false,
     keyMaterial = 'mcpsec-host-attest-v1',
   }: {
-    connector?: any;
+    connector?: TrustConnectorLike;
     claimedOrigin?: string;
-    payload?: any;
+    payload?: unknown;
     expectedMessageType?: string;
     requireAttestedManifest?: boolean;
     keyMaterial?: string;
@@ -425,7 +459,7 @@ export function verifyOriginAttestationEnvelope(
   };
 }
 
-function normalizeSchemaPropertyKeys(tool: any): string[] {
+function normalizeSchemaPropertyKeys(tool: TrustToolLike | null | undefined): string[] {
   const props = tool?.inputSchema?.properties;
   if (!props || typeof props !== 'object' || Array.isArray(props)) return [];
   return Object.keys(props).sort();
@@ -440,9 +474,9 @@ export function detectMidSessionToolInjection({
   thirdPartyScriptSignals = [],
   checkedAt = new Date().toISOString(),
 }: {
-  connector?: any;
-  baselineTools?: any[] | null;
-  proposedTools?: any[];
+  connector?: TrustConnectorLike;
+  baselineTools?: TrustToolLike[] | null;
+  proposedTools?: TrustToolLike[];
   sourceOrigin?: string;
   scriptOrigin?: string;
   thirdPartyScriptSignals?: string[];
@@ -451,25 +485,25 @@ export function detectMidSessionToolInjection({
   const connectorId = sanitizeMcpServerId(String(connector?.id || connector?.name || 'connector'));
   const connectorName = String(connector?.name || connectorId).slice(0, 80);
   const verifiedOrigin = resolveVerifiedConnectorOrigin(connector);
-  const baseList: any[] = Array.isArray(baselineTools)
+  const baseList: TrustToolLike[] = Array.isArray(baselineTools)
     ? baselineTools
     : Array.isArray(connector?.attestedToolsSnapshot)
       ? connector.attestedToolsSnapshot
       : Array.isArray(connector?.tools)
         ? connector.tools
         : [];
-  const nextList: any[] = Array.isArray(proposedTools) ? proposedTools : [];
+  const nextList: TrustToolLike[] = Array.isArray(proposedTools) ? proposedTools : [];
 
   const baselineDigest = String(
     connector?.attestedDigest || computeMcpManifestDigest(baseList, connector?.resources || [])
   );
   const proposedDigest = computeMcpManifestDigest(nextList, connector?.resources || []);
 
-  const baseByName = new Map<string, any>();
+  const baseByName = new Map<string, TrustToolLike>();
   for (const t of baseList) {
     if (t && t.name) baseByName.set(String(t.name), t);
   }
-  const nextByName = new Map<string, any>();
+  const nextByName = new Map<string, TrustToolLike>();
   for (const t of nextList) {
     if (t && t.name) nextByName.set(String(t.name), t);
   }
@@ -663,17 +697,17 @@ export function evaluateCrossSiteTrustBoundary({
   claimedOrigin = '',
   claimedSenderRole = 'external_origin',
 }: {
-  sourceConnectors?: any[];
+  sourceConnectors?: TrustConnectorLike[];
   visitedOrigins?: string[];
-  targetConnector?: any;
-  googleIdentity?: any;
+  targetConnector?: TrustConnectorLike;
+  googleIdentity?: TrustGoogleIdentityLike;
   toolName?: string;
   toolAccessLevel?: 'read' | 'write' | string;
   requestedScopes?: string[] | string;
   presentedAudience?: string;
   crossSiteApproved?: boolean;
   racReanchor?: boolean;
-  sourcePayload?: any;
+  sourcePayload?: unknown;
   claimedOrigin?: string;
   claimedSenderRole?: string;
 } = {}): CrossSiteTrustEvaluation {
@@ -835,7 +869,7 @@ export function evaluateCrossSiteTrustBoundary({
 }
 
 export function summarizeCrossSiteTrustPosture(
-  connectors: any[] = [],
+  connectors: TrustConnectorLike[] = [],
   {
     crossSiteGatesTriggered = 0,
     crossSiteAttestBlocks = 0,

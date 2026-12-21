@@ -1,1 +1,1 @@
-export * from '../research/security/fides-ifc.js';
+export * from '../research/security/security-core.js';

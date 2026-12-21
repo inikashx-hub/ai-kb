@@ -1,25 +1,12 @@
-/**
- * Pure-ESM Gemini Key Cascade, Error Classifier, Persisted Cooldown Tracker,
- * and PILOT/ParetoBandit Proactive Quota-Paced Cascade Planner.
- */
-
 import {
-  DEFAULT_PILOT_ARMS,
-  DEFAULT_PILOT_CONFIG,
-  computeQuotaPressureSnapshot,
-  createPilotBanditRouter,
-  extractRoutingContextVector,
-} from './pilot-bandit-router.js';
-import {
-  CSCR_DIM,
-  CSCR_ROUTER_VERSION,
-  DEFAULT_CSCR_CONFIG,
-  STEP_ROLES,
   classifyRoundStepRole,
+  computeQuotaPressureSnapshot,
   createCscrRouter,
-  encodeStepPromptContrastive,
-  inspectLastTurnToolSignals,
-} from './router-r1-cscr.js';
+} from "./cascade-routers.js";
+
+export * from "./cascade-routers.js";
+
+
 
 export const DEFAULT_PRIMARY_TEXT_MODEL = 'gemini-4-hydrogen';
 
@@ -42,7 +29,7 @@ export function isFreeTierGeminiModel(model: string): boolean {
   return FREE_TEXT_MODELS.includes(clean);
 }
 
-function splitKeyValues(raw: any): string[] {
+function splitKeyValues(raw: unknown): string[] {
   return String(raw || '')
     .split(/[\r\n,;]+/)
     .map(part => part.trim().replace(/^['"]+|['"]+$/g, '').trim())
@@ -68,7 +55,7 @@ export function resolveThinkingLevelForModel(requestedLevel: string, model: stri
   return normalized;
 }
 
-export function collectGeminiApiKeys(env: Record<string, any> = {}): string[] {
+export function collectGeminiApiKeys(env: Record<string, unknown> = {}): string[] {
   const src = env || {};
   const ordered: string[] = [];
 
@@ -78,7 +65,7 @@ export function collectGeminiApiKeys(env: Record<string, any> = {}): string[] {
     }
   }
 
-  const numbered: Array<[number, any]> = [];
+  const numbered: Array<[number, unknown]> = [];
   for (const [k, v] of Object.entries(src)) {
     const match = /^GEMINI_API_KEY_(\d+)$/.exec(k);
     if (match && v) {
@@ -101,16 +88,26 @@ export function collectGeminiApiKeys(env: Record<string, any> = {}): string[] {
   return deduped;
 }
 
-export function unwrapGeminiError(err: any): {
+interface GeminiErrorShape {
+  status?: unknown;
+  statusCode?: unknown;
+  code?: unknown;
+  statusText?: unknown;
+  message?: unknown;
+  name?: unknown;
+}
+
+export function unwrapGeminiError(err: unknown): {
   code: number;
   statusText: string;
   message: string;
   errName: string;
 } {
-  let code = Number(err?.status ?? err?.statusCode ?? err?.code ?? 0) || 0;
-  let statusText = String(err?.statusText || '').trim();
-  let message = String(err?.message || (typeof err === 'string' ? err : '') || '').trim();
-  const errName = String(err?.name || '').trim();
+  const e = err && typeof err === 'object' ? (err as GeminiErrorShape) : null;
+  let code = Number(e?.status ?? e?.statusCode ?? e?.code ?? 0) || 0;
+  let statusText = String(e?.statusText || '').trim();
+  let message = String(e?.message || (typeof err === 'string' ? err : '') || '').trim();
+  const errName = String(e?.name || '').trim();
 
   for (let depth = 0; depth < 4 && message; depth++) {
     const trimmed = message.trim();
@@ -146,7 +143,7 @@ export function unwrapGeminiError(err: any): {
   return { code, statusText, message, errName };
 }
 
-export function formatGeminiError(err: any, fallback = 'Gemini request failed'): string {
+export function formatGeminiError(err: unknown, fallback = 'Gemini request failed'): string {
   const { code, message } = unwrapGeminiError(err);
   if (!message) return fallback;
   if (code) {
@@ -155,7 +152,7 @@ export function formatGeminiError(err: any, fallback = 'Gemini request failed'):
   return message;
 }
 
-export function isModelUnavailableError(err: any): boolean {
+export function isModelUnavailableError(err: unknown): boolean {
   if (!err) return false;
   const { code, statusText, message } = unwrapGeminiError(err);
   if (code === 404 || statusText.toUpperCase() === 'NOT_FOUND') return true;
@@ -165,7 +162,7 @@ export function isModelUnavailableError(err: any): boolean {
   );
 }
 
-export function isTransientModelError(err: any): boolean {
+export function isTransientModelError(err: unknown): boolean {
   if (!err) return false;
   const { code, statusText, message, errName } = unwrapGeminiError(err);
   if ([429, 500, 502, 503, 504].includes(code)) return true;
@@ -176,7 +173,7 @@ export function isTransientModelError(err: any): boolean {
   );
 }
 
-export function isModelWideOverloadError(err: any): boolean {
+export function isModelWideOverloadError(err: unknown): boolean {
   if (!err) return false;
   const { code, statusText, message, errName } = unwrapGeminiError(err);
   if (code === 503 || code === 504 || errName === 'TimeoutError' || errName === 'AbortError') {
@@ -188,7 +185,7 @@ export function isModelWideOverloadError(err: any): boolean {
   );
 }
 
-export function isKeyAuthOrDisabledError(err: any): boolean {
+export function isKeyAuthOrDisabledError(err: unknown): boolean {
   if (!err) return false;
   const { code, statusText, message } = unwrapGeminiError(err);
   if (code === 401 || code === 403) return true;
@@ -204,7 +201,7 @@ export function isKeyAuthOrDisabledError(err: any): boolean {
   );
 }
 
-export function shouldRotateGeminiKey(err: any): boolean {
+export function shouldRotateGeminiKey(err: unknown): boolean {
   if (!err) return false;
   const { code, statusText, message } = unwrapGeminiError(err);
   if ([401, 403, 429, 500, 502, 503, 504].includes(code)) return true;
@@ -231,6 +228,18 @@ export interface CascadeAttemptStep {
   requestedPrimaryModel?: string;
 }
 
+export interface BuildTextModelAttemptSequenceOptions {
+  keys?: string[];
+  workerOffset?: number;
+  preferredKeyIndex?: number;
+  primaryModel?: string;
+  fallbackModels?: string[];
+  fallbackModel?: string;
+  skippedModels?: Set<string> | Iterable<string>;
+  cooldownPairs?: Set<string> | Iterable<string>;
+  disabledKeys?: Set<number> | Iterable<number>;
+}
+
 export function buildTextModelAttemptSequence({
   keys = [],
   workerOffset = 0,
@@ -241,7 +250,7 @@ export function buildTextModelAttemptSequence({
   skippedModels,
   cooldownPairs,
   disabledKeys,
-}: any = {}): CascadeAttemptStep[] {
+}: BuildTextModelAttemptSequenceOptions = {}): CascadeAttemptStep[] {
   const list = Array.isArray(keys) ? keys.filter(Boolean) : [];
   const n = list.length;
   if (!n) return [];
@@ -351,7 +360,7 @@ export function buildTextModelAttemptSequence({
 export function findNextCascadeIndex(
   attempts: CascadeAttemptStep[],
   currentPos: number,
-  err: any,
+  err: unknown,
   failedKeyIndices: Set<number> | number[] | null = null
 ): number {
   if (!Array.isArray(attempts) || currentPos < 0 || currentPos >= attempts.length) {
@@ -421,6 +430,16 @@ export function findNextCascadeIndex(
  * Stateful cooldown tracker designed to persist via SQLite `runtime_kv_state`
  * across Cloudflare Durable Object alarms/wake-ups and Express restarts.
  */
+export interface CooldownTrackerState {
+  preferredKeyIndex?: number;
+  poolSignature?: string;
+  unavailableModels?: Record<string, number>;
+  overloadedFallbackModels?: Record<string, number>;
+  pairCooldowns?: Record<string, number>;
+  disabledKeyCooldowns?: Record<string, number>;
+  updatedAtMs?: number;
+}
+
 export function createCooldownTracker({
   initialState = null,
   persistFn = null,
@@ -430,8 +449,8 @@ export function createCooldownTracker({
   keyQuotaCooldownTtlMs = 2 * 60 * 1000,
   disabledKeyCooldownTtlMs = 60 * 60 * 1000,
 }: {
-  initialState?: any;
-  persistFn?: ((state: any) => void) | null;
+  initialState?: CooldownTrackerState | null;
+  persistFn?: ((state: CooldownTrackerState) => void) | null;
   nowFn?: () => number;
   unavailableModelTtlMs?: number;
   overloadCooldownTtlMs?: number;
@@ -481,29 +500,30 @@ export function createCooldownTracker({
     }
   };
 
-  const loadState = (state: any) => {
+  const loadState = (state: unknown) => {
     if (!state || typeof state !== 'object') return;
+    const s = state as CooldownTrackerState;
     const now = nowFn();
-    if (Number.isInteger(state.preferredKeyIndex) && state.preferredKeyIndex >= 0) {
-      preferredKeyIndex = state.preferredKeyIndex;
+    if (Number.isInteger(s.preferredKeyIndex) && Number(s.preferredKeyIndex) >= 0) {
+      preferredKeyIndex = Number(s.preferredKeyIndex);
     }
-    if (typeof state.poolSignature === 'string') {
-      poolSignature = state.poolSignature;
+    if (typeof s.poolSignature === 'string') {
+      poolSignature = s.poolSignature;
     }
-    const hydrateMap = <K>(target: Map<K, number>, rawObj: any, keyNumeric: boolean) => {
+    const hydrateMap = <K>(target: Map<K, number>, rawObj: unknown, keyNumeric: boolean) => {
       target.clear();
       if (!rawObj || typeof rawObj !== 'object') return;
-      for (const [k, v] of Object.entries(rawObj)) {
+      for (const [k, v] of Object.entries(rawObj as Record<string, unknown>)) {
         const exp = Number(v || 0);
         if (exp > now) {
           target.set((keyNumeric ? Number(k) : k) as K, exp);
         }
       }
     };
-    hydrateMap(unavailableModels, state.unavailableModels, false);
-    hydrateMap(overloadedFallbackModels, state.overloadedFallbackModels, false);
-    hydrateMap(pairCooldowns, state.pairCooldowns, false);
-    hydrateMap(disabledKeyCooldowns, state.disabledKeyCooldowns, true);
+    hydrateMap(unavailableModels, s.unavailableModels, false);
+    hydrateMap(overloadedFallbackModels, s.overloadedFallbackModels, false);
+    hydrateMap(pairCooldowns, s.pairCooldowns, false);
+    hydrateMap(disabledKeyCooldowns, s.disabledKeyCooldowns, true);
   };
 
   if (initialState) loadState(initialState);
@@ -602,7 +622,7 @@ export function createCooldownTracker({
 
   const recordFailure = (
     step: CascadeAttemptStep,
-    err: any,
+    err: unknown,
     remainingAttempts: CascadeAttemptStep[] = [],
     requestDisabledKeys: Set<number> | null = null
   ) => {
@@ -646,6 +666,39 @@ export function createCooldownTracker({
   };
 }
 
+export interface PlanProactiveCascadeOptions extends BuildTextModelAttemptSequenceOptions {
+  banditRouter?: ReturnType<typeof import('./cascade-routers.js').createPilotBanditRouter> | null;
+  cscrRouter?: ReturnType<typeof createCscrRouter> | null;
+  enableStepRoleRouting?: boolean;
+  routingContext?: ReturnType<typeof import('./cascade-routers.js').extractRoutingContextVector> | null;
+  qbatFeatures?: Record<string, unknown> | null;
+  taskQuery?: string;
+  round?: number;
+  isFinalSynthesis?: boolean;
+  hasToolResults?: boolean;
+  promptChars?: number;
+  toolCount?: number;
+  threadRole?: string;
+  quotaSummary?: Record<string, unknown> | null;
+  quotaToday?: Record<string, unknown> | null;
+  activeContents?: unknown[];
+  traceSteps?: unknown[];
+  toolDeclarations?: unknown[];
+}
+
+interface CascadeRoutingDecisionShape {
+  selectedModel?: string;
+  orderedModels?: string[];
+  switchedFromPrimary?: boolean;
+  decisionReason?: string;
+  hardnessScore?: number;
+  quotaPressure?: number;
+  effectiveDual?: number;
+  stepRole?: string | null;
+  cscrMargin?: number;
+  [key: string]: unknown;
+}
+
 /**
  * Proactive PILOT + ParetoBandit Cascade Planner.
  */
@@ -676,7 +729,7 @@ export function planProactiveModelCascade({
   activeContents = [],
   traceSteps = [],
   toolDeclarations = [],
-}: any = {}) {
+}: PlanProactiveCascadeOptions = {}) {
   let resolvedFallbacks: string[];
   if (Array.isArray(fallbackModels)) {
     resolvedFallbacks = fallbackModels;
@@ -688,9 +741,9 @@ export function planProactiveModelCascade({
 
   let selectedPrimary = primaryModel;
   let orderedFallbacks = resolvedFallbacks;
-  let routingDecision: any = null;
-  let stepRoleInfo: any = null;
-  let cscrDecision: any = null;
+  let routingDecision: CascadeRoutingDecisionShape | null = null;
+  let stepRoleInfo: ReturnType<typeof classifyRoundStepRole> | null = null;
+  let cscrDecision: ReturnType<ReturnType<typeof createCscrRouter>['routeStep']> | null = null;
 
   const useStepRole = Boolean(
     enableStepRoleRouting ||
@@ -772,7 +825,7 @@ export function planProactiveModelCascade({
       orderedModels,
       switchedFromPrimary,
       decisionReason: preferFrontier
-        ? (stepRoleInfo?.forceEscalate ? 'router_r1_error_escalation' : `router_r1_${stepRoleInfo.stepRole}`)
+        ? (stepRoleInfo?.forceEscalate ? 'router_r1_error_escalation' : `router_r1_${stepRoleInfo?.stepRole || 'frontier'}`)
         : `router_r1_cscr_${stepRoleInfo?.stepRole || 'adaptive'}`,
       hardnessScore: routingContext?.hardnessScore ?? 0.4,
       quotaPressure: routingContext?.quotaPressure ?? 0,
@@ -811,19 +864,3 @@ export function planProactiveModelCascade({
     cscrDecision,
   };
 }
-
-export {
-  DEFAULT_PILOT_ARMS,
-  DEFAULT_PILOT_CONFIG,
-  computeQuotaPressureSnapshot,
-  createPilotBanditRouter,
-  extractRoutingContextVector,
-  CSCR_DIM,
-  CSCR_ROUTER_VERSION,
-  DEFAULT_CSCR_CONFIG,
-  STEP_ROLES,
-  classifyRoundStepRole,
-  createCscrRouter,
-  encodeStepPromptContrastive,
-  inspectLastTurnToolSignals,
-};

@@ -8,7 +8,7 @@ import {
   mergeProjectMemory,
   normalizeArtifactKey,
   normalizeArtifactType,
-} from './context-artifacts.js';
+} from './threads-synthesis.js';
 import { normalizeRoleRouting } from './routing-tools.js';
 import {
   ensureCoordinatorThread,

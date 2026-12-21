@@ -5,7 +5,7 @@
  */
 import { assessMemoryPoisoningRisk } from '../security/security-core.js';
 import { makeThreadUid } from '../studio/project-helpers.js';
-import { LIBOS_GENESIS_EVIDENCE_HASH, bindMemoryProvenanceSync, compareTrustRoles, endorseLibOsArtifact, isPrivilegedTrustRole, normalizeArtifactProvenanceRecord, normalizeTrustRole, verifyArtifactProvenanceSync, } from '../security/agent-libos.js';
+import { LIBOS_GENESIS_EVIDENCE_HASH, bindMemoryProvenanceSync, compareTrustRoles, endorseLibOsArtifact, isPrivilegedTrustRole, normalizeArtifactProvenanceRecord, normalizeTrustRole, verifyArtifactProvenanceSync, } from '../security/security-core.js';
 import { RABITQ_ROT_SEED, SEARCH_STOPWORDS, SYNONYMS, binarySignCosEstimate, decodeBinarySignWords, decodeInt8B64, dotFloat, encodeBinarySignB64, packBinarySignWords, simpleStem, splitLexWords, } from './search/index.js';
 import { TIGER_GRAPH_ACTIVATE_THRESHOLD, TigerTemporalGraphIndex, detectTemporalComparisonCue, intervalOverlapsWindow, normalizeTemporalInterval, resolveTemporalQuerySpec, } from './tiger-graph.js';
 import { executeSqlBatchTx, executeSqlReadSnapshot, } from './kdb-flintkv.js';

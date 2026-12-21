@@ -1,27 +1,94 @@
 /**
- * Pure runtime-agnostic PermArt / ConTree MVCC Epoch Tree & Delta Registry.
+ * Pure runtime-agnostic Versioned Epoch Map & Shard Delta Registry.
  * Zero Node/DOM globals — safe in browsers, Workers, and Node.js.
+ * Note: retains `PermArtTree` and `createPermArtShardRegistry` names for
+ * backward compatibility with study-chats and Worker callers.
  */
 
-export interface PermArtOp {
+export interface PermArtOp<T = unknown> {
   op: 'set' | 'delete';
   key: string;
-  value: any;
+  value: T | undefined;
 }
 
-export interface PermArtEpoch {
+export interface PermArtMutation<T = unknown> {
+  op?: string;
+  deleted?: boolean;
+  key?: string;
+  value?: T;
+}
+
+export interface PermArtEpoch<T = unknown> {
   epoch: number;
   atMs: number;
-  ops: Map<string, PermArtOp>;
+  ops: Map<string, PermArtOp<T>>;
   count: number;
 }
 
-export class PermArtTree {
+export interface PermArtSnapshot<T = unknown> {
+  version: number;
+  epoch: number;
+  root: number;
+  get: (key: string) => T | undefined;
+  has: (key: string) => boolean;
+  entries: () => IterableIterator<[string, T]>;
+  values: () => IterableIterator<T>;
+  keys: () => IterableIterator<string>;
+  readonly size: number;
+  release: () => void;
+}
+
+export interface PermArtShardDoc {
+  doc_id?: unknown;
+  url?: unknown;
+  id?: unknown;
+  vec?: unknown;
+  embedding?: unknown;
+  _mvccEpoch?: number;
+  [key: string]: unknown;
+}
+
+export interface PermArtShardState {
+  epoch: number;
+  deletedKeys: string[];
+  upserts: Record<string, { item: PermArtShardDoc; epoch: number }>;
+}
+
+export interface PermArtShardDelta {
+  idxPath?: unknown;
+  shardId?: unknown;
+  id?: unknown;
+  path?: unknown;
+  upserts?: PermArtShardDoc[];
+  deletes?: Array<string | PermArtShardDoc>;
+  updatedAtMs?: unknown;
+  reason?: unknown;
+}
+
+export interface PermArtBaseShard {
+  items?: PermArtShardDoc[];
+  _mvcc?: boolean;
+  _mvccEpoch?: number;
+  _liveVecsByDocKey?: Map<string, Float32Array>;
+  [key: string]: unknown;
+}
+
+function applyOpsToMap<T>(target: Map<string, T>, ops: Map<string, PermArtOp<T>>): void {
+  for (const [k, rec] of ops.entries()) {
+    if (rec.op === 'delete') target.delete(k);
+    else target.set(k, rec.value as T);
+  }
+}
+
+const cleanShardKey = (raw: unknown): string => String(raw || '').trim().replace(/^\/+/, '');
+const docKeyOf = (it: PermArtShardDoc | null | undefined): string => String(it?.doc_id || it?.url || it?.id || '').trim();
+
+export class PermArtTree<T = unknown> {
   deltaCap: number;
   maxHistoryEpochs: number;
   epoch: number;
-  baseMap: Map<string, any>;
-  epochs: PermArtEpoch[];
+  baseMap: Map<string, T>;
+  epochs: PermArtEpoch<T>[];
   activeReaders: Map<number, number>;
 
   constructor({ deltaCap = 8, maxHistoryEpochs = 64 }: { deltaCap?: number; maxHistoryEpochs?: number } = {}) {
@@ -33,52 +100,41 @@ export class PermArtTree {
     this.activeReaders = new Map();
   }
 
-  applyBatch(mutations: any[] = [], { nowMs = Date.now() }: { nowMs?: number } = {}) {
+  applyBatch(mutations: PermArtMutation<T>[] = [], { nowMs = Date.now() }: { nowMs?: number } = {}) {
     const list = Array.isArray(mutations) ? mutations : [];
     if (!list.length) return { epoch: this.epoch, applied: 0 };
     this.epoch += 1;
-    const entry: PermArtEpoch = {
-      epoch: this.epoch,
-      atMs: Number(nowMs) || Date.now(),
-      ops: new Map(),
-      count: list.length,
-    };
+    const ops = new Map<string, PermArtOp<T>>();
     for (const mut of list) {
       if (!mut || !mut.key) continue;
       const key = String(mut.key);
       if (mut.op === 'delete' || mut.deleted) {
-        entry.ops.set(key, { op: 'delete', key, value: undefined });
+        ops.set(key, { op: 'delete', key, value: undefined });
       } else {
-        entry.ops.set(key, { op: 'set', key, value: mut.value });
+        ops.set(key, { op: 'set', key, value: mut.value });
       }
     }
-    this.epochs.push(entry);
+    this.epochs.push({ epoch: this.epoch, atMs: Number(nowMs) || Date.now(), ops, count: list.length });
     if (this.epochs.length > this.deltaCap) {
       this.consolidate({ pruneOldEpochs: true });
     }
-    return { epoch: this.epoch, applied: entry.ops.size };
+    return { epoch: this.epoch, applied: ops.size };
   }
 
-  _materializeMapAtEpoch(targetEpoch = this.epoch): Map<string, any> {
+  _materializeMapAtEpoch(targetEpoch = this.epoch): Map<string, T> {
     const materialized = new Map(this.baseMap);
     for (const ep of this.epochs) {
-      if (ep.epoch <= targetEpoch) {
-        for (const [k, rec] of ep.ops.entries()) {
-          if (rec.op === 'delete') materialized.delete(k);
-          else materialized.set(k, rec.value);
-        }
-      }
+      if (ep.epoch <= targetEpoch) applyOpsToMap(materialized, ep.ops);
     }
     return materialized;
   }
 
-  beginSnapshot(requestedEpoch: number | null = null) {
+  beginSnapshot(requestedEpoch: number | null = null): PermArtSnapshot<T> {
     const snapEpoch =
       requestedEpoch !== null && requestedEpoch !== undefined && Number.isFinite(Number(requestedEpoch))
         ? Math.max(0, Math.min(this.epoch, Math.floor(Number(requestedEpoch))))
         : this.epoch;
     this.activeReaders.set(snapEpoch, (this.activeReaders.get(snapEpoch) || 0) + 1);
-
     const materialized = this._materializeMapAtEpoch(snapEpoch);
 
     let released = false;
@@ -110,19 +166,17 @@ export class PermArtTree {
     prefix = '',
     limit = 200,
   }: {
-    snapshot?: any;
+    snapshot?: PermArtSnapshot<T> | null;
     version?: number | null;
     prefix?: string;
     limit?: number;
   } = {}) {
     const cap = Math.max(1, Math.min(50_000, Number(limit) || 200));
     const pref = String(prefix || '');
-    const snap = snapshot && typeof snapshot.entries === 'function'
-      ? snapshot
-      : this.beginSnapshot(version);
-    const shouldRelease = !snapshot || typeof snapshot.entries !== 'function';
+    const ownedSnap = !snapshot || typeof snapshot.entries !== 'function';
+    const snap = ownedSnap ? this.beginSnapshot(version) : snapshot;
     try {
-      const entries: Array<{ key: string; value: any }> = [];
+      const entries: Array<{ key: string; value: T }> = [];
       for (const [key, value] of snap.entries()) {
         if (pref && !String(key).startsWith(pref)) continue;
         entries.push({ key, value });
@@ -130,7 +184,7 @@ export class PermArtTree {
       entries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
       return entries.slice(0, cap);
     } finally {
-      if (shouldRelease) snap.release?.();
+      if (ownedSnap) snap.release();
     }
   }
 
@@ -144,13 +198,10 @@ export class PermArtTree {
     }
 
     let consolidated = 0;
-    const remaining: PermArtEpoch[] = [];
+    const remaining: PermArtEpoch<T>[] = [];
     for (const ep of this.epochs) {
       if (pruneOldEpochs && (ep.epoch <= minPinnedEpoch || this.epochs.length - consolidated > this.maxHistoryEpochs)) {
-        for (const [k, rec] of ep.ops.entries()) {
-          if (rec.op === 'delete') this.baseMap.delete(k);
-          else this.baseMap.set(k, rec.value);
-        }
+        applyOpsToMap(this.baseMap, ep.ops);
         consolidated += 1;
       } else {
         remaining.push(ep);
@@ -176,32 +227,40 @@ export class PermArtTree {
   }
 }
 
+export interface PermArtDeltaLogEntry {
+  epoch: number;
+  idxPath: string;
+  shardId: string;
+  op: 'delete' | 'delta';
+  upserts: number;
+  deletes: number;
+  reason: string;
+  updatedAt: string;
+  updatedAtMs: number;
+}
+
 export function createPermArtShardRegistry({ maxRecentDeltas = 64 }: { maxRecentDeltas?: number } = {}) {
-  const shards = new PermArtTree({ deltaCap: 16, maxHistoryEpochs: 128 });
-  const recentDeltas: any[] = [];
+  const shards = new PermArtTree<PermArtShardState>({ deltaCap: 16, maxHistoryEpochs: 128 });
+  const recentDeltas: PermArtDeltaLogEntry[] = [];
   const cap = Math.max(8, Math.min(256, Number(maxRecentDeltas) || 64));
 
-  const docKeyOf = (it: any) => String(it?.doc_id || it?.url || it?.id || '').trim();
-
   return {
-    applyShardDelta(delta: any = {}) {
-      const shardKey = String(delta?.idxPath || delta?.shardId || delta?.id || delta?.path || 'default')
-        .trim()
-        .replace(/^\/+/, '');
+    applyShardDelta(delta: PermArtShardDelta = {}) {
+      const shardKey = cleanShardKey(delta?.idxPath || delta?.shardId || delta?.id || delta?.path || 'default') || 'default';
       const upserts = Array.isArray(delta?.upserts) ? delta.upserts : [];
       const deletes = Array.isArray(delta?.deletes) ? delta.deletes : [];
       const nowMs = Number(delta?.updatedAtMs || Date.now()) || Date.now();
 
       const curSnap = shards.beginSnapshot();
-      const prevState = curSnap.get(shardKey) || { deletedKeys: [], upserts: {} };
+      const prevState = curSnap.get(shardKey) || { epoch: 0, deletedKeys: [], upserts: {} };
       curSnap.release();
 
-      const deletedSet = new Set<string>(Array.isArray(prevState.deletedKeys) ? prevState.deletedKeys : []);
-      const upsertsMap: Record<string, any> = { ...(prevState.upserts || {}) };
-
+      const deletedSet = new Set<string>(prevState.deletedKeys);
+      const upsertsMap: PermArtShardState['upserts'] = { ...prevState.upserts };
       const nextEpoch = shards.epoch + 1;
+
       for (const rawDel of deletes) {
-        const dk = String(typeof rawDel === 'string' ? rawDel : docKeyOf(rawDel)).trim();
+        const dk = typeof rawDel === 'string' ? rawDel.trim() : docKeyOf(rawDel);
         if (!dk) continue;
         deletedSet.add(dk);
         delete upsertsMap[dk];
@@ -211,27 +270,14 @@ export function createPermArtShardRegistry({ maxRecentDeltas = 64 }: { maxRecent
         const uk = docKeyOf(rawUp);
         if (!uk) continue;
         deletedSet.delete(uk);
-        upsertsMap[uk] = {
-          item: { ...rawUp, _mvccEpoch: nextEpoch },
-          epoch: nextEpoch,
-        };
+        upsertsMap[uk] = { item: { ...rawUp, _mvccEpoch: nextEpoch }, epoch: nextEpoch };
       }
 
       const batchRes = shards.applyBatch(
-        [
-          {
-            op: 'set',
-            key: shardKey,
-            value: {
-              epoch: nextEpoch,
-              deletedKeys: Array.from(deletedSet),
-              upserts: upsertsMap,
-            },
-          },
-        ],
+        [{ op: 'set', key: shardKey, value: { epoch: nextEpoch, deletedKeys: Array.from(deletedSet), upserts: upsertsMap } }],
         { nowMs }
       );
-      const entry = {
+      const entry: PermArtDeltaLogEntry = {
         epoch: batchRes.epoch,
         idxPath: shardKey,
         shardId: shardKey,
@@ -251,9 +297,13 @@ export function createPermArtShardRegistry({ maxRecentDeltas = 64 }: { maxRecent
       return shards.beginSnapshot(requestedEpoch);
     },
 
-    materializeShardSnapshot(shardPath = '', baseShard: any = null, snapshot: any = null) {
-      const cleanPath = String(shardPath || '').trim().replace(/^\/+/, '');
-      let deltaState: any = null;
+    materializeShardSnapshot(
+      shardPath = '',
+      baseShard: PermArtBaseShard | null = null,
+      snapshot: Partial<PermArtSnapshot<PermArtShardState>> | null = null
+    ) {
+      const cleanPath = cleanShardKey(shardPath);
+      let deltaState: PermArtShardState | undefined;
       if (snapshot && typeof snapshot.get === 'function') {
         deltaState = snapshot.get(cleanPath);
       } else {
@@ -264,11 +314,9 @@ export function createPermArtShardRegistry({ maxRecentDeltas = 64 }: { maxRecent
       if (!deltaState) return baseShard;
 
       const baseItems = Array.isArray(baseShard?.items) ? baseShard.items : [];
-      const deletedSet = new Set<string>(Array.isArray(deltaState.deletedKeys) ? deltaState.deletedKeys : []);
-      const upsertsObj: Record<string, any> = deltaState.upserts || {};
-      const replacedKeys = new Set(Object.keys(upsertsObj));
-
-      const mergedItems: any[] = [];
+      const deletedSet = new Set<string>(deltaState.deletedKeys);
+      const replacedKeys = new Set(Object.keys(deltaState.upserts));
+      const mergedItems: PermArtShardDoc[] = [];
       const liveVecsByDocKey = new Map<string, Float32Array>();
 
       for (const it of baseItems) {
@@ -278,8 +326,8 @@ export function createPermArtShardRegistry({ maxRecentDeltas = 64 }: { maxRecent
         if (replacedKeys.has(dk) || (urlKey && replacedKeys.has(urlKey))) continue;
         mergedItems.push(it);
       }
-      for (const [k, rec] of Object.entries(upsertsObj)) {
-        if (!rec || !rec.item) continue;
+      for (const [k, rec] of Object.entries(deltaState.upserts)) {
+        if (!rec?.item) continue;
         mergedItems.push(rec.item);
         const vecRaw = rec.item.vec || rec.item.embedding || null;
         if (vecRaw && (Array.isArray(vecRaw) || ArrayBuffer.isView(vecRaw))) {
@@ -289,20 +337,17 @@ export function createPermArtShardRegistry({ maxRecentDeltas = 64 }: { maxRecent
         }
       }
 
-      const out: any = baseShard && typeof baseShard === 'object'
+      const out: PermArtBaseShard = baseShard && typeof baseShard === 'object'
         ? { ...baseShard, items: mergedItems }
         : { items: mergedItems };
       out._mvcc = true;
       out._mvccEpoch = snapshot?.version ?? deltaState.epoch ?? shards.epoch;
-      if (liveVecsByDocKey.size > 0) {
-        out._liveVecsByDocKey = liveVecsByDocKey;
-      }
+      if (liveVecsByDocKey.size > 0) out._liveVecsByDocKey = liveVecsByDocKey;
       return out;
     },
 
     consolidate(opts: { pruneOldEpochs?: boolean } = {}) {
-      const res = shards.consolidate({ pruneOldEpochs: opts?.pruneOldEpochs !== false });
-      return { ok: true, ...res };
+      return { ok: true, ...shards.consolidate({ pruneOldEpochs: opts?.pruneOldEpochs !== false }) };
     },
 
     getRecentDeltas(limit = 12) {
@@ -311,10 +356,7 @@ export function createPermArtShardRegistry({ maxRecentDeltas = 64 }: { maxRecent
     },
 
     getStats() {
-      return {
-        ...shards.getStats(),
-        recentDeltaCount: recentDeltas.length,
-      };
+      return { ...shards.getStats(), recentDeltaCount: recentDeltas.length };
     },
   };
 }

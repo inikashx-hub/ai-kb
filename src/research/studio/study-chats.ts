@@ -803,7 +803,10 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
   let ftsAvailable = Boolean(supportsFts5);
   let schemaEnsured = false;
   let mvccHydrated = false;
-  const mvccArt = new PermArtTree({ deltaCap: 8, maxHistoryEpochs: 64 });
+  const mvccArt = new PermArtTree<{
+    chunk?: { chunkId: string; archived?: boolean; pinned?: boolean; subject?: unknown; folder?: unknown; [key: string]: unknown };
+    vec?: Float32Array | null;
+  }>({ deltaCap: 8, maxHistoryEpochs: 64 });
 
   const makeArtChunkKey = (threadId: string, chunkId: string) => `${String(threadId || '')}\u0000${String(chunkId || '')}`;
 

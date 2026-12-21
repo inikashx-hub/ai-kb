@@ -3,1559 +3,263 @@
  * Zero Node/DOM globals — runs identically on Express (node:sqlite), Cloudflare Durable Objects,
  * browser previews, and unit test suites.
  */
-
-import { assessMemoryPoisoningRisk } from '../security/security-core.js';
-import { makeThreadUid } from '../studio/project-helpers.js';
+import { makeThreadUid } from "../studio/project-helpers.js";
 import {
-  LIBOS_GENESIS_EVIDENCE_HASH,
   bindMemoryProvenanceSync,
-  compareTrustRoles,
   endorseLibOsArtifact,
-  isPrivilegedTrustRole,
   normalizeArtifactProvenanceRecord,
   normalizeTrustRole,
-  verifyArtifactProvenanceSync,
-} from '../security/agent-libos.js';
+} from "../security/security-core.js";
 import {
   RABITQ_ROT_SEED,
-  SEARCH_STOPWORDS,
-  SYNONYMS,
   binarySignCosEstimate,
   decodeBinarySignWords,
   decodeInt8B64,
   dotFloat,
-  encodeBinarySignB64,
   packBinarySignWords,
-  simpleStem,
-  splitLexWords,
-} from './search/index.js';
+} from "./search/index.js";
 import {
   TIGER_GRAPH_ACTIVATE_THRESHOLD,
-  TigerTemporalGraphIndex,
   detectTemporalComparisonCue,
   intervalOverlapsWindow,
-  normalizeTemporalInterval,
   resolveTemporalQuerySpec,
-} from './tiger-graph.js';
+} from "./tiger-graph.js";
+import { executeSqlReadSnapshot } from "./kdb-flintkv.js";
+import { createSnapshotIterator } from "./transient-seq.js";
 import {
-  executeSqlBatchTx,
-  executeSqlReadSnapshot,
-} from './kdb-flintkv.js';
-import { createSnapshotIterator } from './transient-seq.js';
+  analyzeRememQuery,
+  buildTimeAwareEpisodeGist,
+  consolidateLightMemSleepCycle,
+  evaluateNemoriPredictionError,
+  planProactMemForgetting,
+  runRememAgenticRetriever,
+  traverseRememGraphSync,
+} from "./remem-episodic.js";
 import {
   REMEM_CAUSAL_RELATIONS,
   REMEM_TIMELINE_TOOL_DECLARATION,
   REMEM_TOOL_NAME,
-  analyzeRememQuery,
-  buildTemporalCausalLinksForEpisodes,
-  buildTimeAwareEpisodeGist,
-  consolidateLightMemSleepCycle,
-  evaluateNemoriPredictionError,
-  extractAtomicFactsFromEpisode,
-  planProactMemForgetting,
-  runRememAgenticRetriever,
-  traverseRememGraphSync,
-} from './remem-episodic.js';
+  KG_EPISODE_VEC_DIM,
+  KG_ENTITY_TYPES,
+  KG_SOURCE_KINDS,
+  createKgHash,
+  computeStableJsonDigest,
+  encodeInt8B64,
+  computeLocalEpisodeEmbedding256,
+  quantizeEpisodeVec256,
+  makeEntityKey,
+  normalizeKgEntity,
+  normalizeKgEdge,
+  normalizeKgEpisode,
+  extractGraphUpdatesFromChatTurn,
+  extractGraphUpdatesFromWorkspaceDoc,
+  extractGraphUpdatesFromIngestedEvent,
+  extractGraphUpdatesFromBrowserSession,
+  extractGraphUpdatesFromTrackerState,
+  cleanText,
+  normalizeUnit256,
+} from "./kg-extractors.js";
+import { type KgSqlAdapter, type KgSqlRow, createKgStoreInfra } from "./kg-store-schema.js";
 
-export { REMEM_CAUSAL_RELATIONS, REMEM_TIMELINE_TOOL_DECLARATION, REMEM_TOOL_NAME };
+export type KgTemporalSpec = ReturnType<typeof resolveTemporalQuerySpec>;
 
-export const KG_EPISODE_VEC_DIM = 256;
+export interface KgVersionedEntity {
+  key: string;
+  type: string;
+  label: string;
+  summary: string;
+  sourceKind: string;
+  salience: number;
+  mentionCount: number;
+  lastSeenMs: number;
+  validFromMs: number;
+  validToMs: number | null;
+  versionCount?: number;
+  score?: number;
+}
 
-const KG_SEMANTIC_SYNONYMS: Record<string, string[]> = {
-  ...SYNONYMS,
-  alligation: ['weighted', 'average', 'mixture', 'ratio', 'proportion'],
-  weighted: ['alligation', 'average', 'mixture', 'mean'],
-  mixture: ['alligation', 'ratio', 'solution', 'concentration'],
-  miscalculation: ['calculation', 'arithmetic', 'error', 'mistake'],
-  calculation: ['arithmetic', 'compute', 'miscalculation', 'numeric'],
-  inversion: ['reversal', 'flipped', 'swap', 'error', 'mistake'],
-  syllogism: ['venn', 'possibility', 'conclusion', 'statement'],
-  seating: ['arrangement', 'puzzle', 'direction', 'linear', 'circular'],
-  percentage: ['percent', 'pct', 'fraction', 'ratio'],
-  fraction: ['percentage', 'ratio', 'decimal', 'proportion'],
-  repo: ['rbi', 'monetary', 'mpc', 'policy', 'interest'],
-  inflation: ['cpi', 'wpi', 'rbi', 'monetary', 'price'],
-  adjective: ['comparative', 'superlative', 'grammar', 'error'],
-  preposition: ['grammar', 'usage', 'collocation', 'error'],
+export interface KgVersionedEdge {
+  id: string;
+  fromKey: string;
+  toKey: string;
+  relation: string;
+  weight: number;
+  sourceKind: string;
+  lastSeenMs: number;
+  validFromMs: number;
+  validToMs: number | null;
+}
+
+export interface KgScoredEpisode {
+  id: string;
+  sourceKind: string;
+  sourceRef: string;
+  title: string;
+  summary: string;
+  entityKeys: string[];
+  salience: number;
+  taintStatus: string;
+  taintedReason: string;
+  occurredAtMs: number;
+  authoredByRunId: string;
+  authoredByStepSeq: number;
+  authorRole: string;
+  trustRole: string;
+  maxTrustRole: string;
+  selfAuthored: boolean;
+  provenanceHash: string;
+  evidenceHash: string;
+  provenanceVerified: boolean;
+  vecKind: string;
+  b1Score?: number;
+  vecScore?: number;
+  score?: number;
+  endorsedBy?: string;
+  endorsedAt?: string;
+}
+
+export interface KgEntityRef {
+  key: string;
+  type: string;
+  label: string;
+  summary: string;
+}
+
+export interface KgEdgeRef {
+  fromKey: string;
+  toKey: string;
+  relation: string;
+}
+
+export interface KgSpikeEntry {
+  key: string;
+  type: string;
+  label: string;
+  summary: string;
+  baselineCount: number;
+  targetCount: number;
+  deltaCount: number;
+  spikeRatio: number;
+  baselineSalience: number;
+  targetSalience: number;
+}
+
+export interface KgWindowEntityStat {
+  key: string;
+  type: string;
+  label: string;
+  summary: string;
+  salience: number;
+  versionMentions: number;
+  episodeCount: number;
+  scoreSum: number;
+}
+
+export interface TimeComparisonResult {
+  snapshotSeq: number;
+  baseline: {
+    temporalSpec: KgTemporalSpec;
+    episodeTotal: number;
+    topEpisodes: KgScoredEpisode[];
+    entities: KgVersionedEntity[];
+  };
+  target: {
+    temporalSpec: KgTemporalSpec;
+    episodeTotal: number;
+    topEpisodes: KgScoredEpisode[];
+    entities: KgVersionedEntity[];
+  };
+  spiked: KgSpikeEntry[];
+  resolved: KgSpikeEntry[];
+  persisted: KgSpikeEntry[];
+  comparisonSummary: string;
+}
+
+export type KgEpisodicTimelineSyncResult = ReturnType<typeof traverseRememGraphSync> & {
+  snapshotSeq: number;
+  temporalSpec: KgTemporalSpec;
 };
 
-export const KG_ENTITY_TYPES = [
-  'topic',
-  'exam_event',
-  'document',
-  'web_page',
-  'person',
-  'mistake_pattern',
-  'routine',
-  'concept',
-];
-
-export const KG_SOURCE_KINDS = [
-  'chat',
-  'tracker',
-  'workspace_doc',
-  'gmail_alert',
-  'calendar_change',
-  'webhook_event',
-  'browser_session',
-];
-
-export function createKgHash(text = ''): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b1;
-  const s = String(text || '');
-  for (let i = 0; i < s.length; i += 1) {
-    const ch = s.charCodeAt(i);
-    h1 ^= ch;
-    h1 = Math.imul(h1, 0x01000193) >>> 0;
-    h2 ^= ch + i;
-    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
-  }
-  return `kg-${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+export interface QueryGraphContextResult {
+  entities: KgVersionedEntity[];
+  edges: KgVersionedEdge[];
+  episodes: KgScoredEpisode[];
+  contextText: string;
+  temporalSpec: KgTemporalSpec;
+  snapshotSeq: number;
+  temporalComparison?: TimeComparisonResult | null;
+  episodicTimeline?: KgEpisodicTimelineSyncResult | null;
+  vectorSearchStats: Record<string, unknown>;
 }
 
-function stableSortValue(val: any): any {
-  if (val === null || val === undefined) return null;
-  if (typeof val !== 'object') return val;
-  if (Array.isArray(val)) return val.map(stableSortValue);
-  const out: Record<string, any> = {};
-  for (const k of Object.keys(val).sort()) {
-    out[k] = stableSortValue(val[k]);
-  }
-  return out;
+function getSqlChanges(res: unknown): number {
+  return res && typeof res === 'object' && 'changes' in res ? Number((res as { changes?: number }).changes || 0) : 0;
 }
 
-export function computeStableJsonDigest(obj: any): string {
-  try {
-    return createKgHash(JSON.stringify(stableSortValue(obj)));
-  } catch {
-    return createKgHash(String(obj || ''));
-  }
-}
-
-function cleanText(raw: any = '', maxLen = 240): string {
-  return String(raw ?? '')
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f<>]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, maxLen);
-}
-
-function fnv1a32(str = '', seed = 0x811c9dc5): number {
-  let h = seed >>> 0;
-  for (let i = 0; i < str.length; i += 1) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h >>> 0;
-}
-
-function normalizeUnit256(vec: any): Float32Array | null {
-  if (!vec || !vec.length) return null;
-  const out = new Float32Array(KG_EPISODE_VEC_DIM);
-  const copyLen = Math.min(KG_EPISODE_VEC_DIM, vec.length);
-  let nSq = 0;
-  for (let i = 0; i < copyLen; i += 1) {
-    const val = Number(vec[i]);
-    const clean = Number.isFinite(val) ? val : 0;
-    out[i] = clean;
-    nSq += clean * clean;
-  }
-  if (nSq <= 1e-12) return null;
-  const invNrm = 1 / Math.sqrt(nSq);
-  for (let i = 0; i < KG_EPISODE_VEC_DIM; i += 1) {
-    out[i] *= invNrm;
-  }
-  return out;
-}
-
-export function encodeInt8B64(vec: any) {
-  const unit = normalizeUnit256(vec);
-  if (!unit) return { b64: '', scale: 0, dim: KG_EPISODE_VEC_DIM };
-  let maxAbs = 0;
-  for (let i = 0; i < KG_EPISODE_VEC_DIM; i += 1) {
-    const a = Math.abs(unit[i]);
-    if (a > maxAbs) maxAbs = a;
-  }
-  const scale = maxAbs > 1e-12 ? maxAbs / 127 : 1e-6;
-  let bin = '';
-  for (let i = 0; i < KG_EPISODE_VEC_DIM; i += 1) {
-    const q = Math.max(-127, Math.min(127, Math.round(unit[i] / scale)));
-    bin += String.fromCharCode(q < 0 ? q + 256 : q);
-  }
-  return {
-    b64: btoa(bin),
-    scale: Number(scale.toPrecision(7)),
-    dim: KG_EPISODE_VEC_DIM,
-  };
-}
-
-function stemEpisodeToken(tok = ''): string[] {
-  let s = simpleStem(tok);
-  if (s.length >= 7) {
-    if (s.endsWith('ation')) s = s.slice(0, -5);
-    else if (s.endsWith('ition')) s = s.slice(0, -5);
-    else if (s.endsWith('ment')) s = s.slice(0, -4);
-    else if (s.endsWith('ness')) s = s.slice(0, -4);
-    else if (s.endsWith('able')) s = s.slice(0, -4);
-    else if (s.endsWith('tion')) s = s.slice(0, -4);
-    else if (s.endsWith('sion')) s = s.slice(0, -4);
-  }
-  if (s.startsWith('mis') && s.length >= 7) {
-    return [s, s.slice(3)];
-  }
-  return [s];
-}
-
-export function computeLocalEpisodeEmbedding256(text = ''): Float32Array {
-  const clean = cleanText(text, 1200).toLowerCase();
-  if (!clean) return new Float32Array(KG_EPISODE_VEC_DIM);
-  const rawTokens = splitLexWords(clean).filter(
-    (w) => !SEARCH_STOPWORDS.has(w) && (w.length >= 2 || /\d/.test(w))
-  );
-  if (!rawTokens.length) return new Float32Array(KG_EPISODE_VEC_DIM);
-
-  const vec = new Float32Array(KG_EPISODE_VEC_DIM);
-  const addFeature = (feat: string, weight = 1.0) => {
-    if (!feat || !weight) return;
-    const h1 = fnv1a32(feat, 0x811c9dc5);
-    const h2 = fnv1a32(feat, 0x9e3779b1);
-    const idx1 = h1 & (KG_EPISODE_VEC_DIM - 1);
-    const idx2 = h2 & (KG_EPISODE_VEC_DIM - 1);
-    const s1 = (h1 & 0x100) ? 1 : -1;
-    const s2 = (h2 & 0x100) ? 1 : -1;
-    vec[idx1] += s1 * weight;
-    vec[idx2] += s2 * weight * 0.7;
-  };
-
-  const stems: string[] = [];
-  for (const tok of rawTokens) {
-    addFeature(`t:${tok}`, 1.0);
-    const roots = stemEpisodeToken(tok);
-    for (const r of roots) {
-      addFeature(`s:${r}`, 1.25);
-      stems.push(r);
-    }
-    const syns = KG_SEMANTIC_SYNONYMS[tok] || (roots[0] && KG_SEMANTIC_SYNONYMS[roots[0]]);
-    if (Array.isArray(syns)) {
-      for (const syn of syns) {
-        addFeature(`t:${syn}`, 0.72);
-        for (const sr of stemEpisodeToken(syn)) {
-          addFeature(`s:${sr}`, 0.85);
-        }
-      }
-    }
-    const padded = `#${tok}#`;
-    for (let i = 0; i <= padded.length - 4; i += 1) {
-      addFeature(`g4:${padded.slice(i, i + 4)}`, 0.35);
-    }
-  }
-
-  for (let i = 0; i + 1 < stems.length; i += 1) {
-    addFeature(`bg:${stems[i]}_${stems[i + 1]}`, 0.85);
-  }
-
-  return normalizeUnit256(vec) || new Float32Array(KG_EPISODE_VEC_DIM);
-}
-
-export function quantizeEpisodeVec256(vec: any) {
-  const unit = normalizeUnit256(vec);
-  if (!unit) {
-    return { unit: null, vecB1: '', vecI8: '', vecScale: 0, vecDim: KG_EPISODE_VEC_DIM };
-  }
-  const b1Words = packBinarySignWords(unit, { rotate: true, seed: RABITQ_ROT_SEED });
-  const vecB1 = encodeBinarySignB64(b1Words);
-  const { b64: vecI8, scale: vecScale, dim: vecDim } = encodeInt8B64(unit);
-  return { unit, vecB1, vecI8, vecScale, vecDim };
-}
-
-export function makeEntityKey(type = 'concept', name = ''): string {
-  const cleanType = KG_ENTITY_TYPES.includes(String(type || '').trim().toLowerCase())
-    ? String(type).trim().toLowerCase()
-    : 'concept';
-  const slug = cleanText(name, 96)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 64);
-  return `${cleanType}:${slug || 'unknown'}`;
-}
-
-export function normalizeKgEntity(raw: Record<string, any> = {}, nowMs = Date.now()) {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  const type = KG_ENTITY_TYPES.includes(String(src.type || '').trim().toLowerCase())
-    ? String(src.type).trim().toLowerCase()
-    : 'concept';
-  const label = cleanText(src.label || src.name || src.title || 'Entity', 120) || 'Entity';
-  const key = String(src.key || makeEntityKey(type, label)).slice(0, 96);
-  const sourceKind = KG_SOURCE_KINDS.includes(String(src.sourceKind || '').trim().toLowerCase())
-    ? String(src.sourceKind).trim().toLowerCase()
-    : 'chat';
-  const salienceRaw = Number(src.salience);
-  const salience = Number.isFinite(salienceRaw) ? Number(Math.max(0.1, Math.min(1.0, salienceRaw)).toFixed(3)) : 0.65;
-  const lastSeenMs = Math.max(0, Number(src.lastSeenMs) || nowMs);
-  const { validFromMs, validToMs } = normalizeTemporalInterval({
-    validFromMs: src.validFromMs,
-    validToMs: src.validToMs,
-    fallbackMs: lastSeenMs,
-  });
-  return {
-    key,
-    type,
-    label,
-    summary: cleanText(src.summary || '', 240),
-    sourceKind,
-    salience,
-    mentionCount: Math.max(1, Number.parseInt(String(src.mentionCount ?? 1), 10) || 1),
-    lastSeenMs,
-    validFromMs,
-    validToMs,
-    meta: src.meta && typeof src.meta === 'object' && !Array.isArray(src.meta) ? src.meta : {},
-  };
-}
-
-export function normalizeKgEdge(raw: Record<string, any> = {}, nowMs = Date.now()) {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  const fromKey = String(src.fromKey || '').trim().slice(0, 96);
-  const toKey = String(src.toKey || '').trim().slice(0, 96);
-  const relation = cleanText(src.relation || 'relates_to', 40)
-    .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, '_') || 'relates_to';
-  if (!fromKey || !toKey || fromKey === toKey) return null;
-  const weightRaw = Number(src.weight);
-  const weight = Number.isFinite(weightRaw) ? Number(Math.max(0.1, Math.min(10.0, weightRaw)).toFixed(3)) : 1.0;
-  const lastSeenMs = Math.max(0, Number(src.lastSeenMs) || nowMs);
-  const { validFromMs, validToMs } = normalizeTemporalInterval({
-    validFromMs: src.validFromMs,
-    validToMs: src.validToMs,
-    fallbackMs: lastSeenMs,
-  });
-  return {
-    id: String(src.id || createKgHash(`${fromKey}:${relation}:${toKey}`)).slice(0, 64),
-    fromKey,
-    toKey,
-    relation,
-    weight,
-    sourceKind: KG_SOURCE_KINDS.includes(String(src.sourceKind || '').trim().toLowerCase())
-      ? String(src.sourceKind).trim().toLowerCase()
-      : 'chat',
-    lastSeenMs,
-    validFromMs,
-    validToMs,
-  };
-}
-
-export function normalizeKgEpisode(raw: Record<string, any> = {}, nowMs = Date.now()) {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  const sourceKind = KG_SOURCE_KINDS.includes(String(src.sourceKind || '').trim().toLowerCase())
-    ? String(src.sourceKind).trim().toLowerCase()
-    : 'chat';
-  const title = cleanText(src.title || '', 120);
-  const summary = cleanText(src.summary || src.text || '', 360);
-  if (summary.length < 4) return null;
-  const occurredAtMs = Math.max(0, Number(src.occurredAtMs) || nowMs);
-  const entityKeys = Array.isArray(src.entityKeys)
-    ? Array.from(new Set(src.entityKeys.map((k: any) => String(k || '').trim().slice(0, 96)).filter(Boolean))).slice(0, 12)
-    : [];
-  const salienceRaw = Number(src.salience);
-  const salience = Number.isFinite(salienceRaw) ? Number(Math.max(0.1, Math.min(1.0, salienceRaw)).toFixed(3)) : 0.7;
-  const sourceRef = cleanText(src.sourceRef || '', 120);
-  const contentHash = String(src.contentHash || createKgHash(`${sourceKind}:${sourceRef}:${summary.toLowerCase()}`)).slice(0, 64);
-  const id = String(src.id || src.episodeId || `ep-${contentHash.slice(-10)}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
-
-  const isExternalUntrustedSource = sourceKind === 'gmail_alert' || sourceKind === 'webhook_event' || sourceKind === 'browser_session';
-  const authorRole = normalizeTrustRole(
-    src.authorRole || (isExternalUntrustedSource ? 'external_untrusted' : 'worker'),
-    isExternalUntrustedSource ? 'external_untrusted' : 'worker'
-  );
-  const selfAuthored = src.selfAuthored === false ? false : true;
-  const claimedTrustRole = src.claimedTrustRole || src.trustRole || '';
-  const initialQuarantined = src.taintStatus === 'quarantined';
-  const stepEvidenceHash = String(src.stepEvidenceHash || src.evidenceHash || '').trim();
-  const runId = String(src.runId || src.authoredByRunId || '').trim().slice(0, 120);
-  const stepSeq = Math.max(0, Number.parseInt(String(src.stepSeq ?? src.authoredByStepSeq ?? 0), 10) || 0);
-
-  const existingProv = src.provenanceRecord && typeof src.provenanceRecord === 'object'
-    ? normalizeArtifactProvenanceRecord(src.provenanceRecord)
-    : null;
-  const provenanceRecord: any = existingProv || bindMemoryProvenanceSync({
-    memoryKind: 'kg_episode',
-    memoryKey: id,
-    summary,
-    runId,
-    stepSeq,
-    toolName: src.toolName || `kg_ingest:${sourceKind}`,
-    authorRole,
-    claimedTrustRole,
-    selfAuthored,
-    tainted: initialQuarantined,
-    taintReason: cleanText(src.taintedReason || '', 180),
-    parentEvidenceHash: src.parentEvidenceHash || LIBOS_GENESIS_EVIDENCE_HASH,
-    stepEvidenceHash,
-    endorsed: Boolean(src.endorsed && src.endorsedBy),
-    endorsementId: String(src.endorsementId || '').trim(),
-    endorsedBy: String(src.endorsedBy || '').trim(),
-    endorsedAt: String(src.endorsedAt || '').trim(),
-    createdAt: String(src.createdAt || new Date(occurredAtMs).toISOString()),
-  });
-
-  const escalationAttempted = Boolean(
-    provenanceRecord.privilegeEscalationAttempted ||
-    (selfAuthored && !provenanceRecord.endorsed && claimedTrustRole && isPrivilegedTrustRole(claimedTrustRole))
-  );
-
-  const taintStatus = (initialQuarantined || escalationAttempted) ? 'quarantined' : 'approved';
-  const baseReason = cleanText(src.taintedReason || '', 180);
-  const escalationReason = escalationAttempted
-    ? `Agent libOS anti-escalation: self-authored episode cannot claim privileged role "${normalizeTrustRole(claimedTrustRole, 'standard_memory' as any)}" without endorsement.`
-    : '';
-  const taintedReason = [baseReason, escalationReason].filter(Boolean).join('; ').slice(0, 180);
-
-  const rawDenseVec = src.vec || src.embedding || null;
-  let vecB1 = typeof src.vecB1 === 'string' ? src.vecB1 : '';
-  let vecI8 = typeof src.vecI8 === 'string' ? src.vecI8 : '';
-  let vecScale = Number(src.vecScale || 0);
-  let vecKind = src.vecKind === 'dense' ? 'dense' : 'local';
-  let vecDim = Number(src.vecDim || KG_EPISODE_VEC_DIM) || KG_EPISODE_VEC_DIM;
-
-  if (rawDenseVec && rawDenseVec.length >= 16) {
-    const qv = quantizeEpisodeVec256(rawDenseVec);
-    if (qv.vecB1 && qv.vecI8) {
-      vecB1 = qv.vecB1;
-      vecI8 = qv.vecI8;
-      vecScale = qv.vecScale;
-      vecKind = src.vecKind === 'local' ? 'local' : 'dense';
-      vecDim = qv.vecDim;
-    }
-  } else if (!vecB1 || !vecI8 || !(vecScale > 0)) {
-    const localVec = computeLocalEpisodeEmbedding256(`${title} ${summary} ${entityKeys.join(' ')}`);
-    const qv = quantizeEpisodeVec256(localVec);
-    vecB1 = qv.vecB1;
-    vecI8 = qv.vecI8;
-    vecScale = qv.vecScale;
-    vecKind = 'local';
-    vecDim = qv.vecDim;
-  }
-
-  const gist = buildTimeAwareEpisodeGist({
-    id,
-    title,
-    summary,
-    occurredAtMs,
-    durationMs: src.durationMs,
-    outcomeTag: src.outcomeTag,
-    metricValue: src.metricValue,
-  });
-
-  return {
-    id,
-    contentHash,
-    sourceKind,
-    sourceRef,
-    title,
-    summary,
-    entityKeys,
-    salience,
-    taintStatus,
-    taintedReason,
-    occurredAtMs,
-    eventDateIso: gist.eventDateIso,
-    durationMs: gist.durationMs,
-    outcomeTag: gist.outcomeTag,
-    metricValue: gist.metricValue,
-    metricUnit: gist.metricUnit,
-    gistText: gist.gistText,
-    authoredByRunId: provenanceRecord.runId,
-    authoredByStepSeq: provenanceRecord.stepSeq,
-    authorRole: provenanceRecord.authorRole,
-    trustRole: provenanceRecord.trustRole,
-    maxTrustRole: provenanceRecord.maxTrustRole,
-    selfAuthored: provenanceRecord.selfAuthored,
-    provenanceHash: provenanceRecord.provenanceHash,
-    stepEvidenceHash: provenanceRecord.stepEvidenceHash,
-    evidenceHash: provenanceRecord.stepEvidenceHash,
-    endorsed: provenanceRecord.endorsed,
-    endorsedBy: provenanceRecord.endorsedBy,
-    endorsedAt: provenanceRecord.endorsedAt,
-    provenanceRecord,
-    vecB1,
-    vecI8,
-    vecScale,
-    vecKind,
-    vecDim,
-  };
-}
-
-export function extractGraphUpdatesFromChatTurn({
-  thread = {},
-  userText = '',
-  assistantText = '',
-  memoryNotes = [],
-  trackTags = [],
-  tainted = false,
-  taintedReason = '',
-  runId = '',
-  stepSeq = 0,
-  authorRole = 'worker',
-  claimedTrustRole = '',
-  stepEvidenceHash = '',
-  selfAuthored = true,
-  nowMs = Date.now(),
-}: Record<string, any> = {}) {
-  const entities: any[] = [];
-  const edges: any[] = [];
-  const episodes: any[] = [];
-
-  const threadId = String(thread?.id || '').slice(0, 80);
-  const threadTitle = cleanText(thread?.title || 'Study Thread', 96);
-  const topicScope = cleanText(thread?.topicScope || '', 80);
-  const provMeta = {
-    runId,
-    stepSeq,
-    authorRole,
-    claimedTrustRole,
-    stepEvidenceHash,
-    selfAuthored,
-  };
-
-  let scopeEntity: any = null;
-  if (topicScope && topicScope.toLowerCase() !== 'general') {
-    scopeEntity = normalizeKgEntity({
-      type: 'topic',
-      label: topicScope,
-      sourceKind: 'chat',
-      salience: 0.76,
-    }, nowMs);
-    entities.push(scopeEntity);
-  }
-
-  for (const tag of Array.isArray(trackTags) ? trackTags : []) {
-    const subj = cleanText(tag?.subject || '', 48);
-    const topic = cleanText(tag?.topic || '', 80);
-    const err = cleanText(tag?.error || '', 120);
-    const act = cleanText(tag?.action || '', 120);
-    const topicEnt = topic
-      ? normalizeKgEntity({ type: 'topic', label: subj ? `${subj}: ${topic}` : topic, sourceKind: 'tracker', salience: 0.84 }, nowMs)
-      : null;
-    if (topicEnt) entities.push(topicEnt);
-    const patEnt = err
-      ? normalizeKgEntity({ type: 'mistake_pattern', label: err, summary: act, sourceKind: 'tracker', salience: 0.82 }, nowMs)
-      : null;
-    if (patEnt) entities.push(patEnt);
-    if (topicEnt && patEnt) {
-      const edge = normalizeKgEdge({ fromKey: topicEnt.key, toKey: patEnt.key, relation: 'exhibits_error', sourceKind: 'tracker', weight: 1.4 }, nowMs);
-      if (edge) edges.push(edge);
-    }
-    const ep = normalizeKgEpisode({
-      ...provMeta,
-      sourceKind: 'tracker',
-      sourceRef: threadId,
-      title: `Track: ${subj || topic || 'Study Gap'}`,
-      summary: `${subj ? `${subj} · ` : ''}${topic}${err ? ` — Error: ${err}` : ''}${act ? ` (Action: ${act})` : ''}`,
-      entityKeys: [topicEnt?.key, patEnt?.key, scopeEntity?.key].filter(Boolean),
-      salience: 0.84,
-      taintStatus: 'approved',
-      occurredAtMs: nowMs,
-    }, nowMs);
-    if (ep) episodes.push(ep);
-  }
-
-  for (const rawNote of Array.isArray(memoryNotes) ? memoryNotes : []) {
-    const clean = cleanText(rawNote, 320);
-    if (clean.length < 4) continue;
-    const guard = assessMemoryPoisoningRisk(clean, { tainted });
-    const ep = normalizeKgEpisode({
-      ...provMeta,
-      sourceKind: 'chat',
-      sourceRef: threadId,
-      title: threadTitle,
-      summary: clean,
-      entityKeys: scopeEntity ? [scopeEntity.key] : [],
-      salience: guard.quarantine ? 0.55 : 0.85,
-      taintStatus: guard.quarantine ? 'quarantined' : 'approved',
-      taintedReason: guard.quarantine ? (guard.reasons.join('; ') || taintedReason || 'External tool taint') : '',
-      occurredAtMs: nowMs,
-    }, nowMs);
-    if (ep) episodes.push(ep);
-  }
-
-  if (!episodes.length && cleanText(userText, 120) && cleanText(assistantText, 120)) {
-    const summary = `Thread "${threadTitle}": ${cleanText(userText, 100)} -> ${cleanText(assistantText, 160)}`;
-    const guard = assessMemoryPoisoningRisk(summary, { tainted });
-    const ep = normalizeKgEpisode({
-      ...provMeta,
-      sourceKind: 'chat',
-      sourceRef: threadId,
-      title: threadTitle,
-      summary,
-      entityKeys: scopeEntity ? [scopeEntity.key] : [],
-      salience: 0.58,
-      taintStatus: guard.quarantine ? 'quarantined' : 'approved',
-      taintedReason: guard.quarantine ? (guard.reasons.join('; ') || taintedReason) : '',
-      occurredAtMs: nowMs,
-    }, nowMs);
-    if (ep) episodes.push(ep);
-  }
-
-  return { entities, edges, episodes };
-}
-
-export function extractGraphUpdatesFromWorkspaceDoc({
-  keyPath = '',
-  content = '',
-  digest = null,
-  nowMs = Date.now(),
-}: Record<string, any> = {}) {
-  const entities: any[] = [];
-  const edges: any[] = [];
-  const episodes: any[] = [];
-  const cleanKey = cleanText(keyPath, 140);
-  if (!cleanKey) return { entities, edges, episodes };
-
-  if (cleanKey === 'workspace/schedule_digest.json' || digest) {
-    let parsed = digest;
-    if (!parsed && typeof content === 'string' && content.trim()) {
-      try { parsed = JSON.parse(content); } catch { parsed = null; }
-    }
-    if (parsed && typeof parsed === 'object') {
-      const events = Array.isArray(parsed.upcomingEvents) ? parsed.upcomingEvents : [];
-      const tasks = Array.isArray(parsed.dueTasks) ? parsed.dueTasks : [];
-      const alerts = Array.isArray(parsed.examAlerts) ? parsed.examAlerts : [];
-
-      for (const ev of events.slice(0, 12)) {
-        const title = cleanText(ev?.summary || 'Calendar Event', 100);
-        const slot = cleanText(ev?.slot || 'misc', 32);
-        const evEnt = normalizeKgEntity({ type: 'exam_event', label: title, summary: cleanText(ev?.start || '', 64), sourceKind: 'calendar_change', salience: 0.78 }, nowMs);
-        const slotEnt = normalizeKgEntity({ type: 'topic', label: slot, sourceKind: 'calendar_change', salience: 0.65 }, nowMs);
-        entities.push(evEnt, slotEnt);
-        const edge = normalizeKgEdge({ fromKey: evEnt.key, toKey: slotEnt.key, relation: 'scheduled_for', sourceKind: 'calendar_change' }, nowMs);
-        if (edge) edges.push(edge);
-        const ep = normalizeKgEpisode({
-          sourceKind: 'calendar_change',
-          sourceRef: `digest:${slot}:${title}`,
-          title,
-          summary: `Upcoming event (${slot}): ${title}${ev?.start ? ` at ${ev.start}` : ''}`,
-          entityKeys: [evEnt.key, slotEnt.key],
-          salience: 0.74,
-          taintStatus: 'approved',
-          occurredAtMs: nowMs,
-        }, nowMs);
-        if (ep) episodes.push(ep);
-      }
-
-      for (const tk of tasks.slice(0, 10)) {
-        const title = cleanText(tk?.title || 'Task', 100);
-        const slot = cleanText(tk?.slot || 'misc', 32);
-        const ep = normalizeKgEpisode({
-          sourceKind: 'workspace_doc',
-          sourceRef: `digest:task:${slot}:${title}`,
-          title: `Task · ${slot}`,
-          summary: `Due Google Task (${slot}): ${title}`,
-          entityKeys: [makeEntityKey('topic', slot)],
-          salience: 0.7,
-          taintStatus: 'approved',
-          occurredAtMs: nowMs,
-        }, nowMs);
-        if (ep) episodes.push(ep);
-      }
-
-      for (const al of alerts.slice(0, 8)) {
-        const subj = cleanText(al?.subject || 'Exam Alert', 120);
-        const slot = cleanText(al?.slot || 'misc', 32);
-        const guard = assessMemoryPoisoningRisk(subj, { tainted: true });
-        const ep = normalizeKgEpisode({
-          sourceKind: 'gmail_alert',
-          sourceRef: `digest:alert:${slot}`,
-          title: subj,
-          summary: `Workspace exam alert (${slot}): ${subj}`,
-          entityKeys: [makeEntityKey('topic', slot)],
-          salience: 0.8,
-          taintStatus: guard.quarantine ? 'quarantined' : 'approved',
-          taintedReason: guard.quarantine ? guard.reasons.join('; ') : '',
-          occurredAtMs: nowMs,
-        }, nowMs);
-        if (ep) episodes.push(ep);
-      }
-      return { entities, edges, episodes };
-    }
-  }
-
-  const docEnt = normalizeKgEntity({
-    type: 'document',
-    label: cleanKey,
-    summary: cleanText(String(content || '').slice(0, 220), 220),
-    sourceKind: 'workspace_doc',
-    salience: 0.68,
-  }, nowMs);
-  entities.push(docEnt);
-  const firstLines = cleanText(String(content || '').slice(0, 280), 280);
-  if (firstLines.length >= 8) {
-    const ep = normalizeKgEpisode({
-      sourceKind: 'workspace_doc',
-      sourceRef: cleanKey,
-      title: cleanKey,
-      summary: `Workspace doc updated (${cleanKey}): ${firstLines}`,
-      entityKeys: [docEnt.key],
-      salience: 0.66,
-      taintStatus: 'approved',
-      occurredAtMs: nowMs,
-    }, nowMs);
-    if (ep) episodes.push(ep);
-  }
-  return { entities, edges, episodes };
-}
-
-export function extractGraphUpdatesFromIngestedEvent({
-  event = {},
-  tier1Entities = [],
-  tainted = false,
-  taintedReason = '',
-  runId = '',
-  stepSeq = 0,
-  authorRole = '',
-  claimedTrustRole = '',
-  stepEvidenceHash = '',
-  selfAuthored = true,
-  nowMs = Date.now(),
-}: Record<string, any> = {}) {
-  const entities: any[] = [];
-  const edges: any[] = [];
-  const episodes: any[] = [];
-  const ev = event && typeof event === 'object' ? event : {};
-  const sourceKind = KG_SOURCE_KINDS.includes(String(ev.sourceKind || ''))
-    ? String(ev.sourceKind)
-    : 'webhook_event';
-
-  const subjLabel = cleanText(ev.subject || ev.slotId || '', 64);
-  const subjEnt = subjLabel && subjLabel.toLowerCase() !== 'general'
-    ? normalizeKgEntity({ type: 'topic', label: subjLabel, sourceKind, salience: 0.74 }, nowMs)
-    : null;
-  if (subjEnt) entities.push(subjEnt);
-
-  const eventEnt = normalizeKgEntity({
-    type: sourceKind === 'calendar_change' ? 'exam_event' : 'concept',
-    label: cleanText(ev.title || 'Workspace Event', 110),
-    summary: cleanText(ev.summary || '', 200),
-    sourceKind,
-    salience: ev.urgency === 'urgent' ? 0.9 : ev.urgency === 'high' ? 0.82 : 0.68,
-  }, nowMs);
-  entities.push(eventEnt);
-
-  if (subjEnt) {
-    const edge = normalizeKgEdge({ fromKey: eventEnt.key, toKey: subjEnt.key, relation: 'tagged_with', sourceKind }, nowMs);
-    if (edge) edges.push(edge);
-  }
-
-  for (const rawEnt of Array.isArray(tier1Entities) ? tier1Entities.slice(0, 6) : []) {
-    if (!rawEnt || !rawEnt.name) continue;
-    const ent = normalizeKgEntity({
-      type: rawEnt.kind || 'concept',
-      label: rawEnt.name,
-      sourceKind,
-      salience: 0.76,
-    }, nowMs);
-    entities.push(ent);
-    const e = normalizeKgEdge({
-      fromKey: eventEnt.key,
-      toKey: ent.key,
-      relation: rawEnt.relation || 'mentions',
-      sourceKind,
-    }, nowMs);
-    if (e) edges.push(e);
-  }
-
-  const epSummary = `${cleanText(ev.title || 'Event', 120)}${ev.summary ? ` — ${cleanText(ev.summary, 200)}` : ''}`;
-  const isExternalUntrusted = sourceKind === 'gmail_alert' || sourceKind === 'webhook_event' || Boolean(tainted);
-  const guard = assessMemoryPoisoningRisk(epSummary, { tainted: isExternalUntrusted });
-  const ep = normalizeKgEpisode({
-    sourceKind,
-    sourceRef: String(ev.id || ev.externalId || ev.sourceId || ''),
-    title: cleanText(ev.title || 'Event', 120),
-    summary: epSummary,
-    entityKeys: entities.map((e) => e.key),
-    salience: ev.urgency === 'urgent' ? 0.92 : ev.urgency === 'high' ? 0.82 : 0.66,
-    taintStatus: guard.quarantine ? 'quarantined' : 'approved',
-    taintedReason: guard.quarantine ? (guard.reasons.join('; ') || taintedReason || `Inbound ${sourceKind} payload`) : '',
-    runId,
-    stepSeq,
-    authorRole: authorRole || (isExternalUntrusted ? 'external_untrusted' : 'autonomous_routine'),
-    claimedTrustRole,
-    stepEvidenceHash,
-    selfAuthored,
-    occurredAtMs: Number(ev.ingestedAtMs) || nowMs,
-  }, nowMs);
-  if (ep) episodes.push(ep);
-
-  return { entities, edges, episodes };
-}
-
-export function extractGraphUpdatesFromBrowserSession({ session = {}, nowMs = Date.now() }: Record<string, any> = {}) {
-  const entities: any[] = [];
-  const edges: any[] = [];
-  const episodes: any[] = [];
-  const s = session && typeof session === 'object' ? session : {};
-  const urlStr = String(s.url || '').trim();
-  if (!urlStr) return { entities, edges, episodes };
-
-  let hostLabel = urlStr.slice(0, 96);
-  try {
-    const u = new URL(urlStr);
-    hostLabel = `${u.hostname}${u.pathname && u.pathname !== '/' ? u.pathname.slice(0, 48) : ''}`;
-  } catch {}
-
-  const title = cleanText(s.title || hostLabel, 110);
-  const pageEnt = normalizeKgEntity({
-    type: 'web_page',
-    label: title || hostLabel,
-    summary: cleanText(urlStr, 200),
-    sourceKind: 'browser_session',
-    salience: 0.72,
-  }, nowMs);
-  entities.push(pageEnt);
-
-  const threadId = String(s.threadId || s.thread_id || '').trim();
-  if (threadId) {
-    const thEnt = normalizeKgEntity({
-      type: 'routine',
-      label: threadId,
-      sourceKind: 'chat',
-      salience: 0.6,
-    }, nowMs);
-    entities.push(thEnt);
-    const edge = normalizeKgEdge({ fromKey: thEnt.key, toKey: pageEnt.key, relation: 'browsed_page', sourceKind: 'browser_session' }, nowMs);
-    if (edge) edges.push(edge);
-  }
-
-  const reason = cleanText(s.reason || '', 120);
-  const summary = `Browser session (${s.controller || 'human'}): "${title}" at ${hostLabel}${reason ? ` [${reason}]` : ''}`;
-  const guard = assessMemoryPoisoningRisk(summary, { tainted: true });
-  const ep = normalizeKgEpisode({
-    sourceKind: 'browser_session',
-    sourceRef: String(s.sessionId || s.session_id || hostLabel),
-    title,
-    summary,
-    entityKeys: entities.map((e) => e.key),
-    salience: 0.68,
-    taintStatus: guard.quarantine ? 'quarantined' : 'approved',
-    taintedReason: guard.quarantine ? guard.reasons.join('; ') : '',
-    occurredAtMs: nowMs,
-  }, nowMs);
-  if (ep) episodes.push(ep);
-
-  return { entities, edges, episodes };
-}
-
-export function extractGraphUpdatesFromTrackerState({
-  mistakes = [],
-  mocks = [],
-  topTopics = [],
-  nowMs = Date.now(),
-}: Record<string, any> = {}) {
-  const entities: any[] = [];
-  const edges: any[] = [];
-  const episodes: any[] = [];
-
-  for (const m of (Array.isArray(mistakes) ? mistakes : []).slice(0, 20)) {
-    const subj = cleanText(typeof m === 'string' ? '' : (m?.subject || ''), 48);
-    const topic = cleanText(typeof m === 'string' ? m : (m?.topic || m?.title || ''), 80);
-    const tag = cleanText(typeof m === 'string' ? '' : (m?.tag || m?.error || ''), 80);
-    if (!topic && !tag) continue;
-    const tEnt = normalizeKgEntity({ type: 'topic', label: subj ? `${subj}: ${topic || tag}` : (topic || tag), sourceKind: 'tracker', salience: 0.78 }, nowMs);
-    entities.push(tEnt);
-    if (tag) {
-      const pEnt = normalizeKgEntity({ type: 'mistake_pattern', label: tag, sourceKind: 'tracker', salience: 0.76 }, nowMs);
-      entities.push(pEnt);
-      const e = normalizeKgEdge({ fromKey: tEnt.key, toKey: pEnt.key, relation: 'exhibits_error', sourceKind: 'tracker' }, nowMs);
-      if (e) edges.push(e);
-    }
-  }
-
-  for (const mk of (Array.isArray(mocks) ? mocks : []).slice(0, 10)) {
-    if (!mk || typeof mk !== 'object') continue;
-    const title = cleanText(mk.title || mk.exam || 'Mock', 96);
-    const pct = Number(mk.accuracyPct ?? mk.accuracy ?? mk.scorePct ?? mk.score);
-    const mEnt = normalizeKgEntity({ type: 'exam_event', label: title, summary: Number.isFinite(pct) ? `Score ${pct}%` : '', sourceKind: 'tracker', salience: 0.74 }, nowMs);
-    entities.push(mEnt);
-    if (Number.isFinite(pct) && pct < 70) {
-      const ep = normalizeKgEpisode({
-        sourceKind: 'tracker',
-        sourceRef: title,
-        title,
-        summary: `Mock accuracy dip: ${title} scored ${pct}%${mk.weakest_area ? ` (weakest: ${cleanText(mk.weakest_area, 64)})` : ''}`,
-        entityKeys: [mEnt.key],
-        salience: 0.8,
-        taintStatus: 'approved',
-        occurredAtMs: nowMs,
-      }, nowMs);
-      if (ep) episodes.push(ep);
-    }
-  }
-
-  for (const tp of (Array.isArray(topTopics) ? topTopics : []).slice(0, 10)) {
-    const label = cleanText(typeof tp === 'string' ? tp : Array.isArray(tp) ? tp[0] : (tp?.topic || ''), 80);
-    if (!label) continue;
-    entities.push(normalizeKgEntity({ type: 'topic', label, sourceKind: 'tracker', salience: 0.75 }, nowMs));
-  }
-
-  return { entities, edges, episodes };
-}
+export {
+  REMEM_CAUSAL_RELATIONS,
+  REMEM_TIMELINE_TOOL_DECLARATION,
+  REMEM_TOOL_NAME,
+  KG_EPISODE_VEC_DIM,
+  KG_ENTITY_TYPES,
+  KG_SOURCE_KINDS,
+  createKgHash,
+  computeStableJsonDigest,
+  encodeInt8B64,
+  computeLocalEpisodeEmbedding256,
+  quantizeEpisodeVec256,
+  makeEntityKey,
+  normalizeKgEntity,
+  normalizeKgEdge,
+  normalizeKgEpisode,
+  extractGraphUpdatesFromChatTurn,
+  extractGraphUpdatesFromWorkspaceDoc,
+  extractGraphUpdatesFromIngestedEvent,
+  extractGraphUpdatesFromBrowserSession,
+  extractGraphUpdatesFromTrackerState,
+};
 
 export function createKnowledgeGraphStore({
   sql,
   makeUid = makeThreadUid,
   getExistingMemoryText = null,
 }: {
-  sql: any;
+  sql: KgSqlAdapter;
   makeUid?: (p?: string) => string;
   getExistingMemoryText?: (() => string) | null;
 }) {
-  if (!sql || typeof sql.all !== 'function' || typeof sql.get !== 'function' || typeof sql.run !== 'function') {
-    throw new Error('createKnowledgeGraphStore requires a valid sql adapter');
+  if (!sql || typeof sql.all !== "function" || typeof sql.get !== "function" || typeof sql.run !== "function") {
+    throw new Error("createKnowledgeGraphStore requires a valid sql adapter");
   }
 
-  let schemaReady = false;
-  let tigerReady = false;
-  const tigerIndex = new TigerTemporalGraphIndex();
-
-  const verifyKgEpisodeRowProvenance = (row: Record<string, any> = {}) => {
-    const rawJson = String(row?.provenance_json || '').trim();
-    const rawHash = String(row?.provenance_hash || '').trim();
-    const selfAuthored = Number(row?.self_authored ?? 1) !== 0;
-    const endorsed = Boolean(row?.endorsed_by);
-    const trustRole = normalizeTrustRole(row?.trust_role || 'standard_memory', 'standard_memory' as any);
-
-    if (!rawHash && (!rawJson || rawJson === '{}')) {
-      if (selfAuthored && !endorsed && isPrivilegedTrustRole(trustRole)) {
-        return {
-          ok: false,
-          tampered: false,
-          privilegeEscalationDetected: true,
-          legacy: true,
-          reason: `Legacy self-authored episode "${row.episode_id}" illegally holds privileged role "${trustRole}".`,
-        };
-      }
-      return { ok: true, tampered: false, privilegeEscalationDetected: false, legacy: true, reason: '' };
-    }
-
-    let parsed: any = null;
-    try { parsed = rawJson ? JSON.parse(rawJson) : null; } catch { parsed = null; }
-    const norm = normalizeArtifactProvenanceRecord(parsed);
-    if (!norm) {
-      return {
-        ok: false,
-        tampered: true,
-        privilegeEscalationDetected: false,
-        legacy: false,
-        reason: `Corrupt or missing provenance JSON for episode "${row.episode_id}".`,
-      };
-    }
-
-    const ver = verifyArtifactProvenanceSync(norm, {
-      actualContent: String(row.summary || ''),
-      claimedTrustRole: trustRole,
-    });
-    if (!ver.ok) return { ...ver, legacy: false };
-
-    if (rawHash && norm.provenanceHash !== rawHash) {
-      return {
-        ok: false,
-        tampered: true,
-        privilegeEscalationDetected: false,
-        legacy: false,
-        reason: `Episode "${row.episode_id}" provenance_hash mismatch against signed record.`,
-      };
-    }
-    const rowEvHash = String(row?.evidence_hash || '').trim();
-    if (rowEvHash && norm.stepEvidenceHash !== rowEvHash) {
-      return {
-        ok: false,
-        tampered: true,
-        privilegeEscalationDetected: false,
-        legacy: false,
-        reason: `Episode "${row.episode_id}" step evidence hash mismatch.`,
-      };
-    }
-    if (trustRole !== norm.trustRole || selfAuthored !== Boolean(norm.selfAuthored)) {
-      return {
-        ok: false,
-        tampered: true,
-        privilegeEscalationDetected: compareTrustRoles(trustRole, norm.trustRole) > 0,
-        legacy: false,
-        reason: `Episode "${row.episode_id}" trust_role column does not match signed provenance record.`,
-      };
-    }
-    return { ...ver, legacy: false };
-  };
-
-  const rowToTigerNode = (r: any) => {
-    let entityKeys: string[] = [];
-    try { entityKeys = JSON.parse(r.entity_keys_json || '[]'); } catch {}
-    const occurredAtMs = Math.max(0, Number(r.occurred_at_ms) || 0);
-    const ver = verifyKgEpisodeRowProvenance(r);
-    const effectiveTaint = (!ver.ok || r.taint_status === 'quarantined') ? 'quarantined' : 'approved';
-    const effectiveReason = !ver.ok
-      ? [r.tainted_reason, ver.reason].filter(Boolean).join('; ').slice(0, 180)
-      : (r.tainted_reason || '');
-    return {
-      id: r.episode_id,
-      sourceKind: r.source_kind,
-      sourceRef: r.source_ref || '',
-      title: r.title || '',
-      summary: r.summary || '',
-      entityKeys,
-      salience: Number(r.salience || 0.7),
-      taintStatus: effectiveTaint,
-      taintedReason: effectiveReason,
-      occurredAtMs,
-      validFromMs: occurredAtMs,
-      validToMs: null,
-      authoredByRunId: r.authored_by_run_id || '',
-      authoredByStepSeq: Number(r.authored_by_step_seq || 0),
-      authorRole: r.author_role || 'worker',
-      trustRole: r.trust_role || 'standard_memory',
-      maxTrustRole: r.max_trust_role || 'standard_memory',
-      selfAuthored: Number(r.self_authored ?? 1) !== 0,
-      provenanceHash: r.provenance_hash || '',
-      evidenceHash: r.evidence_hash || '',
-      provenanceVerified: Boolean(ver.ok),
-      vecKind: r.vec_kind === 'dense' ? 'dense' : 'local',
-      vecDim: Number(r.vec_dim || KG_EPISODE_VEC_DIM) || KG_EPISODE_VEC_DIM,
-      b1Words: r.vec_b1 ? decodeBinarySignWords(r.vec_b1) : null,
-      vecI8: r.vec_i8 || '',
-      vecScale: Number(r.vec_scale || 0),
-    };
-  };
-
-  const persistTigerEdgesForSources = (sourceIds: any = []) => {
-    const list = Array.isArray(sourceIds) ? sourceIds : Array.from(sourceIds || []);
-    if (!list.length) return;
-    executeSqlBatchTx(sql, () => {
-      for (const srcId of list) {
-        sql.run('DELETE FROM kg_tiger_edges WHERE source_id = ?', srcId);
-        const node = tigerIndex.nodes.get(srcId);
-        if (!node) continue;
-        for (const nb of node.neighbors) {
-          sql.run(
-            `INSERT OR REPLACE INTO kg_tiger_edges (
-              source_id, target_id, sim, target_time_ms, valid_from_ms, valid_to_ms, is_temporal_bridge
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-            srcId,
-            nb.targetId,
-            nb.sim,
-            nb.targetTimeMs,
-            nb.validFromMs,
-            nb.validToMs ?? null,
-            nb.isTemporalBridge ? 1 : 0
-          );
-        }
-      }
-    });
-  };
-
-  const getSnapshotSeq = (): number => {
-    try {
-      return Number(sql.get('SELECT commit_seq FROM kg_tx_meta WHERE id = 1')?.commit_seq || 0);
-    } catch {
-      return 0;
-    }
-  };
-
-  const bumpSnapshotSeq = (tsMs = Date.now()): number => {
-    try {
-      sql.run('INSERT OR IGNORE INTO kg_tx_meta (id, commit_seq, updated_at_ms) VALUES (1, 0, ?)', Number(tsMs) || Date.now());
-      sql.run('UPDATE kg_tx_meta SET commit_seq = commit_seq + 1, updated_at_ms = ? WHERE id = 1', Number(tsMs) || Date.now());
-      return Number(sql.get('SELECT commit_seq FROM kg_tx_meta WHERE id = 1')?.commit_seq || 0);
-    } catch {
-      return 0;
-    }
-  };
-
-  const runKgMutationTx = <T>(fn: () => T): T => {
-    try {
-      return executeSqlBatchTx(sql, fn);
-    } catch (err) {
-      tigerReady = false;
-      tigerIndex.clear();
-      throw err;
-    }
-  };
-
-  const ensureSchema = () => {
-    if (schemaReady) return;
-    sql.exec(`
-      CREATE TABLE IF NOT EXISTS source_state_snapshots (
-        source_key TEXT PRIMARY KEY,
-        source_kind TEXT NOT NULL,
-        content_digest TEXT NOT NULL,
-        state_json TEXT NOT NULL DEFAULT '{}',
-        last_seen_ms INTEGER NOT NULL,
-        last_diff_ms INTEGER NOT NULL DEFAULT 0
-      );
-      CREATE TABLE IF NOT EXISTS kg_entities (
-        entity_key TEXT PRIMARY KEY,
-        entity_type TEXT NOT NULL,
-        label TEXT NOT NULL,
-        summary TEXT NOT NULL DEFAULT '',
-        source_kind TEXT NOT NULL DEFAULT 'chat',
-        salience REAL NOT NULL DEFAULT 0.65,
-        mention_count INTEGER NOT NULL DEFAULT 1,
-        meta_json TEXT NOT NULL DEFAULT '{}',
-        last_seen_ms INTEGER NOT NULL,
-        valid_from_ms INTEGER NOT NULL DEFAULT 0,
-        valid_to_ms INTEGER DEFAULT NULL
-      );
-      CREATE TABLE IF NOT EXISTS kg_edges (
-        edge_id TEXT PRIMARY KEY,
-        from_key TEXT NOT NULL,
-        to_key TEXT NOT NULL,
-        relation TEXT NOT NULL,
-        weight REAL NOT NULL DEFAULT 1.0,
-        source_kind TEXT NOT NULL DEFAULT 'chat',
-        last_seen_ms INTEGER NOT NULL,
-        valid_from_ms INTEGER NOT NULL DEFAULT 0,
-        valid_to_ms INTEGER DEFAULT NULL
-      );
-      CREATE TABLE IF NOT EXISTS kg_entity_versions (
-        version_id TEXT PRIMARY KEY,
-        entity_key TEXT NOT NULL,
-        entity_type TEXT NOT NULL,
-        label TEXT NOT NULL,
-        summary TEXT NOT NULL DEFAULT '',
-        source_kind TEXT NOT NULL DEFAULT 'chat',
-        salience REAL NOT NULL DEFAULT 0.65,
-        mention_count INTEGER NOT NULL DEFAULT 1,
-        meta_json TEXT NOT NULL DEFAULT '{}',
-        valid_from_ms INTEGER NOT NULL,
-        valid_to_ms INTEGER DEFAULT NULL
-      );
-      CREATE TABLE IF NOT EXISTS kg_edge_versions (
-        version_id TEXT PRIMARY KEY,
-        edge_id TEXT NOT NULL,
-        from_key TEXT NOT NULL,
-        to_key TEXT NOT NULL,
-        relation TEXT NOT NULL,
-        weight REAL NOT NULL DEFAULT 1.0,
-        source_kind TEXT NOT NULL DEFAULT 'chat',
-        valid_from_ms INTEGER NOT NULL,
-        valid_to_ms INTEGER DEFAULT NULL
-      );
-      CREATE TABLE IF NOT EXISTS kg_episodes (
-        episode_id TEXT PRIMARY KEY,
-        content_hash TEXT NOT NULL UNIQUE,
-        source_kind TEXT NOT NULL,
-        source_ref TEXT NOT NULL DEFAULT '',
-        title TEXT NOT NULL DEFAULT '',
-        summary TEXT NOT NULL,
-        entity_keys_json TEXT NOT NULL DEFAULT '[]',
-        salience REAL NOT NULL DEFAULT 0.7,
-        taint_status TEXT NOT NULL DEFAULT 'approved',
-        tainted_reason TEXT NOT NULL DEFAULT '',
-        occurred_at_ms INTEGER NOT NULL,
-        event_date_iso TEXT NOT NULL DEFAULT '',
-        duration_ms INTEGER NOT NULL DEFAULT 0,
-        outcome_tag TEXT NOT NULL DEFAULT 'NEUTRAL',
-        metric_value REAL DEFAULT NULL,
-        gist_text TEXT NOT NULL DEFAULT '',
-        authored_by_run_id TEXT NOT NULL DEFAULT '',
-        authored_by_step_seq INTEGER NOT NULL DEFAULT 0,
-        author_role TEXT NOT NULL DEFAULT 'worker',
-        trust_role TEXT NOT NULL DEFAULT 'standard_memory',
-        max_trust_role TEXT NOT NULL DEFAULT 'standard_memory',
-        self_authored INTEGER NOT NULL DEFAULT 1,
-        provenance_hash TEXT NOT NULL DEFAULT '',
-        evidence_hash TEXT NOT NULL DEFAULT '',
-        endorsed_by TEXT NOT NULL DEFAULT '',
-        endorsed_at TEXT NOT NULL DEFAULT '',
-        provenance_json TEXT NOT NULL DEFAULT '{}',
-        vec_b1 TEXT NOT NULL DEFAULT '',
-        vec_i8 TEXT NOT NULL DEFAULT '',
-        vec_scale REAL NOT NULL DEFAULT 0,
-        vec_kind TEXT NOT NULL DEFAULT 'local',
-        vec_dim INTEGER NOT NULL DEFAULT 256
-      );
-      CREATE TABLE IF NOT EXISTS kg_facts (
-        fact_id TEXT PRIMARY KEY,
-        episode_id TEXT NOT NULL,
-        subject_key TEXT NOT NULL,
-        subject_label TEXT NOT NULL DEFAULT '',
-        predicate TEXT NOT NULL,
-        object_key TEXT NOT NULL,
-        object_label TEXT NOT NULL DEFAULT '',
-        fact_text TEXT NOT NULL,
-        occurred_at_ms INTEGER NOT NULL DEFAULT 0,
-        valid_from_ms INTEGER NOT NULL DEFAULT 0,
-        valid_to_ms INTEGER DEFAULT NULL,
-        duration_ms INTEGER NOT NULL DEFAULT 0,
-        outcome_tag TEXT NOT NULL DEFAULT 'NEUTRAL',
-        metric_value REAL DEFAULT NULL,
-        confidence REAL NOT NULL DEFAULT 0.85,
-        taint_status TEXT NOT NULL DEFAULT 'approved'
-      );
-      CREATE TABLE IF NOT EXISTS kg_causal_links (
-        link_id TEXT PRIMARY KEY,
-        from_episode_id TEXT NOT NULL,
-        to_episode_id TEXT NOT NULL,
-        relation TEXT NOT NULL,
-        weight REAL NOT NULL DEFAULT 1.0,
-        delta_ms INTEGER NOT NULL DEFAULT 0,
-        delta_days REAL NOT NULL DEFAULT 0,
-        shared_entities_json TEXT NOT NULL DEFAULT '[]',
-        rationale TEXT NOT NULL DEFAULT '',
-        updated_at_ms INTEGER NOT NULL DEFAULT 0
-      );
-      CREATE TABLE IF NOT EXISTS kg_tiger_edges (
-        source_id TEXT NOT NULL,
-        target_id TEXT NOT NULL,
-        sim REAL NOT NULL,
-        target_time_ms INTEGER NOT NULL,
-        valid_from_ms INTEGER NOT NULL,
-        valid_to_ms INTEGER DEFAULT NULL,
-        is_temporal_bridge INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (source_id, target_id)
-      );
-      CREATE TABLE IF NOT EXISTS kg_tx_meta (
-        id INTEGER PRIMARY KEY,
-        commit_seq INTEGER NOT NULL DEFAULT 0,
-        updated_at_ms INTEGER NOT NULL DEFAULT 0
-      );
-      CREATE INDEX IF NOT EXISTS idx_kg_ent_ver_key_time ON kg_entity_versions(entity_key, valid_from_ms, valid_to_ms);
-      CREATE INDEX IF NOT EXISTS idx_kg_edge_ver_id_time ON kg_edge_versions(edge_id, valid_from_ms, valid_to_ms);
-      CREATE INDEX IF NOT EXISTS idx_kg_episodes_time_taint ON kg_episodes(taint_status, occurred_at_ms DESC);
-      CREATE INDEX IF NOT EXISTS idx_kg_facts_ep ON kg_facts(episode_id);
-      CREATE INDEX IF NOT EXISTS idx_kg_facts_subj ON kg_facts(subject_key, occurred_at_ms DESC);
-      CREATE INDEX IF NOT EXISTS idx_kg_facts_obj ON kg_facts(object_key, occurred_at_ms DESC);
-      CREATE INDEX IF NOT EXISTS idx_kg_causal_from ON kg_causal_links(from_episode_id);
-      CREATE INDEX IF NOT EXISTS idx_kg_causal_to ON kg_causal_links(to_episode_id);
-      CREATE INDEX IF NOT EXISTS idx_kg_tiger_source ON kg_tiger_edges(source_id);
-    `);
-    sql.run('INSERT OR IGNORE INTO kg_tx_meta (id, commit_seq, updated_at_ms) VALUES (1, 0, 0)');
-
-    const migrateTable = (table: string, cols: Array<[string, string]>) => {
-      let existingCols: string[] = [];
-      try {
-        existingCols = sql.all(`PRAGMA table_info(${table})`).map((c: any) => String(c?.name || '').toLowerCase());
-      } catch {}
-      const colSet = new Set(existingCols);
-      for (const [col, ddl] of cols) {
-        if (!colSet.has(col)) {
-          try { sql.exec(ddl); } catch {}
-        }
-      }
-    };
-
-    migrateTable('kg_episodes', [
-      ['event_date_iso', "ALTER TABLE kg_episodes ADD COLUMN event_date_iso TEXT NOT NULL DEFAULT ''"],
-      ['duration_ms', 'ALTER TABLE kg_episodes ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0'],
-      ['outcome_tag', "ALTER TABLE kg_episodes ADD COLUMN outcome_tag TEXT NOT NULL DEFAULT 'NEUTRAL'"],
-      ['metric_value', 'ALTER TABLE kg_episodes ADD COLUMN metric_value REAL DEFAULT NULL'],
-      ['gist_text', "ALTER TABLE kg_episodes ADD COLUMN gist_text TEXT NOT NULL DEFAULT ''"],
-      ['authored_by_run_id', "ALTER TABLE kg_episodes ADD COLUMN authored_by_run_id TEXT NOT NULL DEFAULT ''"],
-      ['authored_by_step_seq', 'ALTER TABLE kg_episodes ADD COLUMN authored_by_step_seq INTEGER NOT NULL DEFAULT 0'],
-      ['author_role', "ALTER TABLE kg_episodes ADD COLUMN author_role TEXT NOT NULL DEFAULT 'worker'"],
-      ['trust_role', "ALTER TABLE kg_episodes ADD COLUMN trust_role TEXT NOT NULL DEFAULT 'standard_memory'"],
-      ['max_trust_role', "ALTER TABLE kg_episodes ADD COLUMN max_trust_role TEXT NOT NULL DEFAULT 'standard_memory'"],
-      ['self_authored', 'ALTER TABLE kg_episodes ADD COLUMN self_authored INTEGER NOT NULL DEFAULT 1'],
-      ['provenance_hash', "ALTER TABLE kg_episodes ADD COLUMN provenance_hash TEXT NOT NULL DEFAULT ''"],
-      ['evidence_hash', "ALTER TABLE kg_episodes ADD COLUMN evidence_hash TEXT NOT NULL DEFAULT ''"],
-      ['endorsed_by', "ALTER TABLE kg_episodes ADD COLUMN endorsed_by TEXT NOT NULL DEFAULT ''"],
-      ['endorsed_at', "ALTER TABLE kg_episodes ADD COLUMN endorsed_at TEXT NOT NULL DEFAULT ''"],
-      ['provenance_json', "ALTER TABLE kg_episodes ADD COLUMN provenance_json TEXT NOT NULL DEFAULT '{}'"],
-      ['vec_b1', "ALTER TABLE kg_episodes ADD COLUMN vec_b1 TEXT NOT NULL DEFAULT ''"],
-      ['vec_i8', "ALTER TABLE kg_episodes ADD COLUMN vec_i8 TEXT NOT NULL DEFAULT ''"],
-      ['vec_scale', 'ALTER TABLE kg_episodes ADD COLUMN vec_scale REAL NOT NULL DEFAULT 0'],
-      ['vec_kind', "ALTER TABLE kg_episodes ADD COLUMN vec_kind TEXT NOT NULL DEFAULT 'local'"],
-      ['vec_dim', 'ALTER TABLE kg_episodes ADD COLUMN vec_dim INTEGER NOT NULL DEFAULT 256'],
-    ]);
-    migrateTable('kg_entities', [
-      ['valid_from_ms', 'ALTER TABLE kg_entities ADD COLUMN valid_from_ms INTEGER NOT NULL DEFAULT 0'],
-      ['valid_to_ms', 'ALTER TABLE kg_entities ADD COLUMN valid_to_ms INTEGER DEFAULT NULL'],
-    ]);
-    migrateTable('kg_edges', [
-      ['valid_from_ms', 'ALTER TABLE kg_edges ADD COLUMN valid_from_ms INTEGER NOT NULL DEFAULT 0'],
-      ['valid_to_ms', 'ALTER TABLE kg_edges ADD COLUMN valid_to_ms INTEGER DEFAULT NULL'],
-    ]);
-
-    try {
-      executeSqlBatchTx(sql, () => {
-        sql.run('UPDATE kg_entities SET valid_from_ms = last_seen_ms WHERE valid_from_ms = 0 AND last_seen_ms > 0');
-        sql.run('UPDATE kg_edges SET valid_from_ms = last_seen_ms WHERE valid_from_ms = 0 AND last_seen_ms > 0');
-
-        const entVerCount = Number(sql.get('SELECT COUNT(*) AS c FROM kg_entity_versions')?.c || 0);
-        if (entVerCount === 0) {
-          const legacyEnts = sql.all('SELECT * FROM kg_entities');
-          for (const e of legacyEnts) {
-            const vf = Number(e.valid_from_ms || e.last_seen_ms || 0);
-            const vid = `ev-${createKgHash(`${e.entity_key}:${vf}`).slice(3)}`;
-            sql.run(
-              `INSERT OR IGNORE INTO kg_entity_versions (
-                version_id, entity_key, entity_type, label, summary, source_kind,
-                salience, mention_count, meta_json, valid_from_ms, valid_to_ms
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              vid,
-              e.entity_key,
-              e.entity_type,
-              e.label,
-              e.summary || '',
-              e.source_kind || 'chat',
-              Number(e.salience || 0.65),
-              Number(e.mention_count || 1),
-              e.meta_json || '{}',
-              vf,
-              e.valid_to_ms ?? null
-            );
-          }
-        }
-
-        const edgeVerCount = Number(sql.get('SELECT COUNT(*) AS c FROM kg_edge_versions')?.c || 0);
-        if (edgeVerCount === 0) {
-          const legacyEdges = sql.all('SELECT * FROM kg_edges');
-          for (const ed of legacyEdges) {
-            const vf = Number(ed.valid_from_ms || ed.last_seen_ms || 0);
-            const vid = `edv-${createKgHash(`${ed.edge_id}:${vf}`).slice(3)}`;
-            sql.run(
-              `INSERT OR IGNORE INTO kg_edge_versions (
-                version_id, edge_id, from_key, to_key, relation, weight,
-                source_kind, valid_from_ms, valid_to_ms
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-              vid,
-              ed.edge_id,
-              ed.from_key,
-              ed.to_key,
-              ed.relation,
-              Number(ed.weight || 1.0),
-              ed.source_kind || 'chat',
-              vf,
-              ed.valid_to_ms ?? null
-            );
-          }
-        }
-
-        const legacyRows = sql.all(
-          "SELECT episode_id, title, summary, entity_keys_json FROM kg_episodes WHERE vec_b1 = '' OR vec_i8 = '' LIMIT 200"
-        );
-        for (const r of legacyRows) {
-          let eKeys: string[] = [];
-          try { eKeys = JSON.parse(r.entity_keys_json || '[]'); } catch {}
-          const qv = quantizeEpisodeVec256(
-            computeLocalEpisodeEmbedding256(`${r.title || ''} ${r.summary || ''} ${eKeys.join(' ')}`)
-          );
-          if (qv.vecB1 && qv.vecI8) {
-            sql.run(
-              "UPDATE kg_episodes SET vec_b1 = ?, vec_i8 = ?, vec_scale = ?, vec_kind = 'local', vec_dim = ? WHERE episode_id = ?",
-              qv.vecB1,
-              qv.vecI8,
-              qv.vecScale,
-              qv.vecDim,
-              r.episode_id
-            );
-          }
-        }
-
-        const gistRows = sql.all(
-          "SELECT episode_id, title, summary, occurred_at_ms, duration_ms, outcome_tag, metric_value FROM kg_episodes WHERE gist_text = '' LIMIT 250"
-        );
-        for (const r of gistRows) {
-          const g = buildTimeAwareEpisodeGist(r);
-          sql.run(
-            'UPDATE kg_episodes SET event_date_iso = ?, duration_ms = ?, outcome_tag = ?, metric_value = ?, gist_text = ? WHERE episode_id = ?',
-            g.eventDateIso,
-            g.durationMs,
-            g.outcomeTag,
-            g.metricValue,
-            g.gistText,
-            r.episode_id
-          );
-        }
-
-        const factCount = Number(sql.get('SELECT COUNT(*) AS c FROM kg_facts')?.c || 0);
-        const epCountForFacts = Number(sql.get('SELECT COUNT(*) AS c FROM kg_episodes')?.c || 0);
-        if (factCount === 0 && epCountForFacts > 0) {
-          syncRememIndexingForStoreTx({ maxEpisodes: 250 });
-        }
-      });
-    } catch {}
-
-    schemaReady = true;
-  };
-
-  function syncEpisodeRememArtifactsTx(row: any, { entityMap = null, edges = [] }: { entityMap?: Map<string, any> | null; edges?: any[] } = {}) {
-    if (!row || !row.episode_id) return 0;
-    let entityKeys: string[] = [];
-    try { entityKeys = JSON.parse(row.entity_keys_json || '[]'); } catch {}
-    const provCheck = verifyKgEpisodeRowProvenance(row);
-    const effectiveTaint = (!provCheck.ok || row.taint_status === 'quarantined') ? 'quarantined' : 'approved';
-    const gist = buildTimeAwareEpisodeGist(row);
-    if (!row.gist_text || row.event_date_iso !== gist.eventDateIso || row.outcome_tag !== gist.outcomeTag) {
-      sql.run(
-        'UPDATE kg_episodes SET event_date_iso = ?, duration_ms = ?, outcome_tag = ?, metric_value = ?, gist_text = ? WHERE episode_id = ?',
-        gist.eventDateIso,
-        gist.durationMs,
-        gist.outcomeTag,
-        gist.metricValue,
-        gist.gistText,
-        row.episode_id
-      );
-    }
-
-    const epObj = {
-      id: row.episode_id,
-      sourceKind: row.source_kind,
-      title: row.title || '',
-      summary: row.summary || '',
-      entityKeys,
-      occurredAtMs: Number(row.occurred_at_ms || 0),
-      eventDateIso: gist.eventDateIso,
-      durationMs: gist.durationMs,
-      outcomeTag: gist.outcomeTag,
-      metricValue: gist.metricValue,
-      taintStatus: effectiveTaint,
-    };
-    const entList = entityMap ? entityKeys.map((k) => entityMap.get(k)).filter(Boolean) : [];
-    const facts = extractAtomicFactsFromEpisode(epObj, { entities: entList, edges });
-    sql.run('DELETE FROM kg_facts WHERE episode_id = ?', row.episode_id);
-    for (const f of facts) {
-      sql.run(
-        `INSERT OR REPLACE INTO kg_facts (
-          fact_id, episode_id, subject_key, subject_label, predicate,
-          object_key, object_label, fact_text, occurred_at_ms, valid_from_ms,
-          valid_to_ms, duration_ms, outcome_tag, metric_value, confidence, taint_status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        f.id,
-        f.episodeId,
-        f.subjectKey,
-        f.subjectLabel,
-        f.predicate,
-        f.objectKey,
-        f.objectLabel,
-        f.factText,
-        f.occurredAtMs,
-        f.validFromMs,
-        f.validToMs ?? null,
-        f.durationMs,
-        f.outcomeTag,
-        f.metricValue,
-        f.confidence,
-        effectiveTaint
-      );
-    }
-    return facts.length;
-  }
-
-  function rebuildCausalLinksTx({ maxEpisodes = 500, nowMs = Date.now() }: { maxEpisodes?: number; nowMs?: number } = {}) {
-    const epRows = sql.all(
-      `SELECT episode_id, source_kind, title, summary, entity_keys_json, occurred_at_ms,
-              event_date_iso, duration_ms, outcome_tag, metric_value, gist_text,
-              taint_status, provenance_hash, provenance_json, trust_role, self_authored, endorsed_by, evidence_hash
-       FROM kg_episodes
-       ORDER BY occurred_at_ms DESC
-       LIMIT ?`,
-      maxEpisodes
-    );
-    const eligible: any[] = [];
-    for (const r of epRows) {
-      if (r.taint_status === 'quarantined') continue;
-      if (!verifyKgEpisodeRowProvenance(r).ok) continue;
-      let entityKeys: string[] = [];
-      try { entityKeys = JSON.parse(r.entity_keys_json || '[]'); } catch {}
-      eligible.push({
-        id: r.episode_id,
-        sourceKind: r.source_kind,
-        title: r.title || '',
-        summary: r.summary || '',
-        entityKeys,
-        occurredAtMs: Number(r.occurred_at_ms || 0),
-        eventDateIso: r.event_date_iso || '',
-        durationMs: Number(r.duration_ms || 0),
-        outcomeTag: r.outcome_tag || '',
-        metricValue: r.metric_value === null || r.metric_value === undefined ? null : Number(r.metric_value),
-        taintStatus: 'approved',
-      });
-    }
-    const links = buildTemporalCausalLinksForEpisodes(eligible);
-    sql.run('DELETE FROM kg_causal_links');
-    const ts = Number(nowMs) || Date.now();
-    for (const lnk of links) {
-      sql.run(
-        `INSERT OR REPLACE INTO kg_causal_links (
-          link_id, from_episode_id, to_episode_id, relation, weight,
-          delta_ms, delta_days, shared_entities_json, rationale, updated_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        lnk.linkId,
-        lnk.fromEpisodeId,
-        lnk.toEpisodeId,
-        lnk.relation,
-        lnk.weight,
-        lnk.deltaMs,
-        lnk.deltaDays,
-        JSON.stringify(lnk.sharedEntities || []),
-        lnk.rationale || '',
-        ts
-      );
-    }
-    return links.length;
-  }
-
-  function syncRememIndexingForStoreTx({ maxEpisodes = 500, nowMs = Date.now() }: { maxEpisodes?: number; nowMs?: number } = {}) {
-    const entRows = sql.all('SELECT entity_key, entity_type, label, summary FROM kg_entities');
-    const entityMap = new Map<string, any>(entRows.map((e: any) => [e.entity_key, { key: e.entity_key, type: e.entity_type, label: e.label, summary: e.summary }]));
-    const edgeRows = sql.all('SELECT from_key, to_key, relation FROM kg_edges LIMIT 400');
-    const edges = edgeRows.map((ed: any) => ({ fromKey: ed.from_key, toKey: ed.to_key, relation: ed.relation }));
-    const epRows = sql.all('SELECT * FROM kg_episodes ORDER BY occurred_at_ms DESC LIMIT ?', maxEpisodes);
-    let factsIndexed = 0;
-    for (const r of epRows) {
-      factsIndexed += syncEpisodeRememArtifactsTx(r, { entityMap, edges });
-    }
-    const causalLinksIndexed = rebuildCausalLinksTx({ maxEpisodes, nowMs });
-    return { episodesIndexed: epRows.length, factsIndexed, causalLinksIndexed };
-  }
-
-  const indexEpisodicGistsAndFacts = ({ maxEpisodes = 500, nowMs = Date.now() }: { maxEpisodes?: number; nowMs?: number } = {}) => {
-    ensureSchema();
-    return runKgMutationTx(() => {
-      const counts = syncRememIndexingForStoreTx({ maxEpisodes, nowMs });
-      const snapshotSeq = bumpSnapshotSeq(nowMs);
-      return { ok: true, ...counts, snapshotSeq };
-    });
-  };
-
-  const ensureTigerIndex = () => {
-    ensureSchema();
-    if (tigerReady) return tigerIndex;
-    const epRows = sql.all('SELECT * FROM kg_episodes ORDER BY occurred_at_ms ASC');
-    const edgeRows = sql.all('SELECT * FROM kg_tiger_edges');
-    const nodes = epRows.map(rowToTigerNode);
-    const edges = edgeRows.map((e: any) => ({
-      sourceId: e.source_id,
-      targetId: e.target_id,
-      sim: Number(e.sim || 0),
-      targetTimeMs: Number(e.target_time_ms || 0),
-      validFromMs: Number(e.valid_from_ms || 0),
-      validToMs: e.valid_to_ms === null || e.valid_to_ms === undefined ? null : Number(e.valid_to_ms),
-      isTemporalBridge: Boolean(e.is_temporal_bridge),
-    }));
-    tigerIndex.hydrate({ nodes, edges });
-
-    if (nodes.length > 1) {
-      const wiredSources = new Set(edges.map((e: any) => e.sourceId));
-      const missingNodes = nodes.filter((n: any) => !wiredSources.has(n.id));
-      if (missingNodes.length > 0 && missingNodes.length === nodes.length) {
-        tigerIndex.rebuildAllEdges();
-        persistTigerEdgesForSources(nodes.map((n: any) => n.id));
-      } else if (missingNodes.length > 0) {
-        const dirty = new Set<string>();
-        for (const n of missingNodes) {
-          const { dirtySourceIds } = tigerIndex.upsertNode(n, { reconnect: true });
-          for (const sid of dirtySourceIds) dirty.add(sid);
-        }
-        persistTigerEdgesForSources(Array.from(dirty));
-      }
-    }
-
-    tigerReady = true;
-    return tigerIndex;
-  };
-
-  const computeAndRecordSourceDiff = ({ sourceKind = 'workspace_doc', sourceKey = '', stateObj = {}, nowMs = Date.now() }: Record<string, any> = {}) => {
+  const {
+    tigerIndex,
+    isTigerReady,
+    resetTigerIndex,
+    verifyKgEpisodeRowProvenance,
+    rowToTigerNode,
+    persistTigerEdgesForSources,
+    getSnapshotSeq,
+    bumpSnapshotSeq,
+    runKgMutationTx,
+    ensureSchema,
+    syncEpisodeRememArtifactsTx,
+    rebuildCausalLinksTx,
+    syncRememIndexingForStoreTx,
+    indexEpisodicGistsAndFacts,
+    ensureTigerIndex,
+  } = createKgStoreInfra(sql);
+  const computeAndRecordSourceDiff = ({
+    sourceKind = 'workspace_doc',
+    sourceKey = '',
+    stateObj = {},
+    nowMs = Date.now(),
+  }: {
+    sourceKind?: string;
+    sourceKey?: string;
+    stateObj?: Record<string, unknown>;
+    nowMs?: number;
+  } = {}) => {
     ensureSchema();
     const cleanKey = String(sourceKey || '').trim().slice(0, 160);
     if (!cleanKey) return { changed: false, isNew: false, changedFields: [], prevDigest: '', nextDigest: '' };
@@ -1567,8 +271,8 @@ export function createKnowledgeGraphStore({
 
     const changedFields: string[] = [];
     if (changed) {
-      let prevState: Record<string, any> = {};
-      try { prevState = prev?.state_json ? JSON.parse(prev.state_json) : {}; } catch {}
+      let prevState: Record<string, unknown> = {};
+      try { prevState = prev?.state_json ? (JSON.parse(String(prev.state_json)) as Record<string, unknown>) : {}; } catch {}
       if (stateObj && typeof stateObj === 'object' && !Array.isArray(stateObj)) {
         const allKeys = new Set([...Object.keys(prevState || {}), ...Object.keys(stateObj)]);
         for (const k of allKeys) {
@@ -1614,7 +318,21 @@ export function createKnowledgeGraphStore({
     minNoveltyThreshold = 0.28,
     existingMemoryText = '',
     nowMs = Date.now(),
-  }: Record<string, any> = {}) => {
+  }: {
+    entities?: Array<Record<string, unknown>>;
+    edges?: Array<Record<string, unknown>>;
+    episodes?: Array<Record<string, unknown>>;
+    runId?: string;
+    stepSeq?: number;
+    authorRole?: string;
+    stepEvidenceHash?: string;
+    selfAuthored?: boolean;
+    predictCalibrate?: boolean;
+    bypassPredictCalibrate?: boolean;
+    minNoveltyThreshold?: number;
+    existingMemoryText?: string;
+    nowMs?: number;
+  } = {}) => {
     ensureSchema();
     return runKgMutationTx(() => {
       let entityUpserts = 0;
@@ -1639,7 +357,7 @@ export function createKnowledgeGraphStore({
         const nextSummary = ent.summary || String(existing?.summary || '');
         const nextMetaJson = JSON.stringify(
           existing && (!ent.meta || Object.keys(ent.meta).length === 0)
-            ? (() => { try { return JSON.parse(existing.meta_json || '{}'); } catch { return {}; } })()
+            ? (() => { try { return JSON.parse(String(existing.meta_json || '{}')); } catch { return {}; } })()
             : (ent.meta || {})
         );
         const headValidFrom = existing && Number(existing.valid_from_ms) > 0
@@ -1903,7 +621,7 @@ export function createKnowledgeGraphStore({
           : rawEp;
         const ep = normalizeKgEpisode(mergedEpInput, nowMs);
         if (!ep) continue;
-        if ((ep.provenanceRecord as any)?.privilegeEscalationAttempted) escalationBlockedCount += 1;
+        if (ep.provenanceRecord && 'privilegeEscalationAttempted' in ep.provenanceRecord && (ep.provenanceRecord as { privilegeEscalationAttempted?: boolean }).privilegeEscalationAttempted) escalationBlockedCount += 1;
         const existing = sql.get(
           'SELECT episode_id, taint_status, tainted_reason, max_trust_role, vec_kind, vec_b1 FROM kg_episodes WHERE content_hash = ?',
           ep.contentHash
@@ -1962,7 +680,7 @@ export function createKnowledgeGraphStore({
               existing.episode_id
             );
           }
-          touchedEpisodeIds.push(existing.episode_id);
+          touchedEpisodeIds.push(String(existing.episode_id || ''));
           continue;
         }
         if (
@@ -2045,21 +763,35 @@ export function createKnowledgeGraphStore({
 
       if (touchedEpisodeIds.length) {
         const entRows = sql.all('SELECT entity_key, entity_type, label, summary FROM kg_entities');
-        const entityMap = new Map<string, any>(entRows.map((e: any) => [e.entity_key, { key: e.entity_key, type: e.entity_type, label: e.label, summary: e.summary }]));
+        const entityMap = new Map<string, KgEntityRef>(
+          entRows.map(e => [
+            String(e.entity_key || ''),
+            {
+              key: String(e.entity_key || ''),
+              type: String(e.entity_type || ''),
+              label: String(e.label || ''),
+              summary: String(e.summary || ''),
+            },
+          ])
+        );
         const edgeRows = sql.all('SELECT from_key, to_key, relation FROM kg_edges LIMIT 400');
-        const rememEdges = edgeRows.map((ed: any) => ({ fromKey: ed.from_key, toKey: ed.to_key, relation: ed.relation }));
+        const rememEdges: KgEdgeRef[] = edgeRows.map(ed => ({
+          fromKey: String(ed.from_key || ''),
+          toKey: String(ed.to_key || ''),
+          relation: String(ed.relation || ''),
+        }));
         const dirtySources = new Set<string>();
 
         for (const epId of touchedEpisodeIds) {
           const row = sql.get('SELECT * FROM kg_episodes WHERE episode_id = ?', epId);
           if (!row) continue;
           syncEpisodeRememArtifactsTx(row, { entityMap, edges: rememEdges });
-          if (tigerReady) {
+          if (isTigerReady()) {
             const { dirtySourceIds } = tigerIndex.upsertNode(rowToTigerNode(row), { reconnect: true });
             for (const sid of dirtySourceIds) dirtySources.add(sid);
           }
         }
-        if (tigerReady && dirtySources.size) {
+        if (isTigerReady() && dirtySources.size) {
           persistTigerEdgesForSources(Array.from(dirtySources));
         }
         rebuildCausalLinksTx({ nowMs });
@@ -2097,7 +829,7 @@ export function createKnowledgeGraphStore({
           cleanKey,
           vt
         );
-        retiredEntities += Number(res?.changes || 0);
+        retiredEntities += getSqlChanges(res);
       }
 
       if (edgeId) {
@@ -2109,7 +841,7 @@ export function createKnowledgeGraphStore({
           cleanId,
           vt
         );
-        retiredEdges += Number(res?.changes || 0);
+        retiredEdges += getSqlChanges(res);
       }
 
       const snapshotSeq = (retiredEntities > 0 || retiredEdges > 0)
@@ -2128,13 +860,13 @@ export function createKnowledgeGraphStore({
           'SELECT * FROM kg_entity_versions WHERE entity_key = ? ORDER BY valid_from_ms ASC LIMIT ?',
           String(entityKey).trim(),
           maxRows
-        ).map((v: any) => ({
-          versionId: v.version_id,
-          key: v.entity_key,
-          type: v.entity_type,
-          label: v.label,
-          summary: v.summary,
-          sourceKind: v.source_kind,
+        ).map(v => ({
+          versionId: String(v.version_id || ''),
+          key: String(v.entity_key || ''),
+          type: String(v.entity_type || ''),
+          label: String(v.label || ''),
+          summary: String(v.summary || ''),
+          sourceKind: String(v.source_kind || ''),
           salience: Number(v.salience),
           mentionCount: Number(v.mention_count),
           validFromMs: Number(v.valid_from_ms),
@@ -2147,14 +879,14 @@ export function createKnowledgeGraphStore({
           'SELECT * FROM kg_edge_versions WHERE edge_id = ? ORDER BY valid_from_ms ASC LIMIT ?',
           String(edgeId).trim(),
           maxRows
-        ).map((v: any) => ({
-          versionId: v.version_id,
-          edgeId: v.edge_id,
-          fromKey: v.from_key,
-          toKey: v.to_key,
-          relation: v.relation,
+        ).map(v => ({
+          versionId: String(v.version_id || ''),
+          edgeId: String(v.edge_id || ''),
+          fromKey: String(v.from_key || ''),
+          toKey: String(v.to_key || ''),
+          relation: String(v.relation || ''),
           weight: Number(v.weight),
-          sourceKind: v.source_kind,
+          sourceKind: String(v.source_kind || ''),
           validFromMs: Number(v.valid_from_ms),
           validToMs: v.valid_to_ms === null || v.valid_to_ms === undefined ? null : Number(v.valid_to_ms),
         }))
@@ -2168,7 +900,12 @@ export function createKnowledgeGraphStore({
     vec = null,
     vecKind = 'dense',
     nowMs = Date.now(),
-  }: Record<string, any> = {}) => {
+  }: {
+    episodeId?: string;
+    vec?: ArrayLike<number> | null;
+    vecKind?: string;
+    nowMs?: number;
+  } = {}) => {
     ensureSchema();
     const id = String(episodeId || '').trim();
     if (!id) return { ok: false, error: 'episodeId is required' };
@@ -2190,7 +927,7 @@ export function createKnowledgeGraphStore({
         ts,
         id
       );
-      if (tigerReady) {
+      if (isTigerReady()) {
         const updatedRow = sql.get('SELECT * FROM kg_episodes WHERE episode_id = ?', id);
         if (updatedRow) {
           const { dirtySourceIds } = tigerIndex.upsertNode(rowToTigerNode(updatedRow), { reconnect: true });
@@ -2202,14 +939,14 @@ export function createKnowledgeGraphStore({
     });
   };
 
-  const selectVersionedEntitiesForWindow = (temporalSpec: any) => {
+  const selectVersionedEntitiesForWindow = (temporalSpec: KgTemporalSpec): KgVersionedEntity[] => {
     if (!temporalSpec?.hasFilter) {
-      return sql.all('SELECT * FROM kg_entities ORDER BY salience DESC, last_seen_ms DESC LIMIT 120').map((r: any) => ({
-        key: r.entity_key,
-        type: r.entity_type,
-        label: r.label,
-        summary: r.summary,
-        sourceKind: r.source_kind,
+      return sql.all('SELECT * FROM kg_entities ORDER BY salience DESC, last_seen_ms DESC LIMIT 120').map(r => ({
+        key: String(r.entity_key || ''),
+        type: String(r.entity_type || ''),
+        label: String(r.label || ''),
+        summary: String(r.summary || ''),
+        sourceKind: String(r.source_kind || ''),
         salience: Number(r.salience),
         mentionCount: Number(r.mention_count),
         lastSeenMs: Number(r.last_seen_ms),
@@ -2238,40 +975,43 @@ export function createKnowledgeGraphStore({
           qs
         );
 
-    const byKey = new Map<string, any>();
+    const byKey = new Map<string, KgVersionedEntity>();
     for (const r of rows) {
-      if (!intervalOverlapsWindow(r.valid_from_ms, r.valid_to_ms, qs, qe)) continue;
-      const existing = byKey.get(r.entity_key);
+      const vf = Number(r.valid_from_ms || 0);
+      const vt = r.valid_to_ms === null || r.valid_to_ms === undefined ? null : Number(r.valid_to_ms);
+      if (!intervalOverlapsWindow(vf, vt, qs, qe)) continue;
+      const entityKey = String(r.entity_key || '');
+      const existing = byKey.get(entityKey);
       if (!existing) {
-        byKey.set(r.entity_key, {
-          key: r.entity_key,
-          type: r.entity_type,
-          label: r.label,
-          summary: r.summary,
-          sourceKind: r.source_kind,
+        byKey.set(entityKey, {
+          key: entityKey,
+          type: String(r.entity_type || ''),
+          label: String(r.label || ''),
+          summary: String(r.summary || ''),
+          sourceKind: String(r.source_kind || ''),
           salience: Number(r.salience),
           mentionCount: Number(r.mention_count),
-          lastSeenMs: Number(r.valid_from_ms),
-          validFromMs: Number(r.valid_from_ms),
-          validToMs: r.valid_to_ms === null || r.valid_to_ms === undefined ? null : Number(r.valid_to_ms),
+          lastSeenMs: vf,
+          validFromMs: vf,
+          validToMs: vt,
           versionCount: 1,
         });
       } else {
-        existing.versionCount += 1;
+        existing.versionCount = (existing.versionCount || 1) + 1;
       }
     }
     return Array.from(byKey.values());
   };
 
-  const selectVersionedEdgesForWindow = (temporalSpec: any) => {
+  const selectVersionedEdgesForWindow = (temporalSpec: KgTemporalSpec): KgVersionedEdge[] => {
     if (!temporalSpec?.hasFilter) {
-      return sql.all('SELECT * FROM kg_edges ORDER BY weight DESC, last_seen_ms DESC LIMIT 120').map((e: any) => ({
-        id: e.edge_id,
-        fromKey: e.from_key,
-        toKey: e.to_key,
-        relation: e.relation,
+      return sql.all('SELECT * FROM kg_edges ORDER BY weight DESC, last_seen_ms DESC LIMIT 120').map(e => ({
+        id: String(e.edge_id || ''),
+        fromKey: String(e.from_key || ''),
+        toKey: String(e.to_key || ''),
+        relation: String(e.relation || ''),
         weight: Number(e.weight),
-        sourceKind: e.source_kind,
+        sourceKind: String(e.source_kind || ''),
         lastSeenMs: Number(e.last_seen_ms),
         validFromMs: Number(e.valid_from_ms || e.last_seen_ms || 0),
         validToMs: e.valid_to_ms === null || e.valid_to_ms === undefined ? null : Number(e.valid_to_ms),
@@ -2298,41 +1038,42 @@ export function createKnowledgeGraphStore({
           qs
         );
 
-    const byId = new Map<string, any>();
+    const byId = new Map<string, KgVersionedEdge>();
     for (const e of rows) {
-      if (!intervalOverlapsWindow(e.valid_from_ms, e.valid_to_ms, qs, qe)) continue;
-      if (!byId.has(e.edge_id)) {
-        byId.set(e.edge_id, {
-          id: e.edge_id,
-          fromKey: e.from_key,
-          toKey: e.to_key,
-          relation: e.relation,
+      const vf = Number(e.valid_from_ms || 0);
+      const vt = e.valid_to_ms === null || e.valid_to_ms === undefined ? null : Number(e.valid_to_ms);
+      if (!intervalOverlapsWindow(vf, vt, qs, qe)) continue;
+      const edgeId = String(e.edge_id || '');
+      if (!byId.has(edgeId)) {
+        byId.set(edgeId, {
+          id: edgeId,
+          fromKey: String(e.from_key || ''),
+          toKey: String(e.to_key || ''),
+          relation: String(e.relation || ''),
           weight: Number(e.weight),
-          sourceKind: e.source_kind,
-          lastSeenMs: Number(e.valid_from_ms),
-          validFromMs: Number(e.valid_from_ms),
-          validToMs: e.valid_to_ms === null || e.valid_to_ms === undefined ? null : Number(e.valid_to_ms),
+          sourceKind: String(e.source_kind || ''),
+          lastSeenMs: vf,
+          validFromMs: vf,
+          validToMs: vt,
         });
       }
     }
     return Array.from(byId.values());
   };
 
-  const queryRelevantGraphContext = (opts: Record<string, any> = {}) => {
-    const {
-      query = '',
-      topicScope = '',
-      queryVec = null,
-      sourceKind = 'all',
-      limitEntities = 10,
-      limitEpisodes = 10,
-      includeQuarantined = false,
-      b1PruneThreshold = 0.08,
-      useGraphIndex = 'auto',
-      tigerThreshold = TIGER_GRAPH_ACTIVATE_THRESHOLD,
-      detectTemporalQuery = true,
-      nowMs = Date.now(),
-    } = opts || {};
+  const queryRelevantGraphContext = (opts: Record<string, unknown> = {}): QueryGraphContextResult => {
+    const query = String(opts?.query ?? '');
+    const topicScope = String(opts?.topicScope ?? '');
+    const queryVec = opts?.queryVec as ArrayLike<number> | null | undefined;
+    const sourceKind = String(opts?.sourceKind ?? 'all');
+    const limitEntities = Number(opts?.limitEntities ?? 10);
+    const limitEpisodes = Number(opts?.limitEpisodes ?? 10);
+    const includeQuarantined = opts?.includeQuarantined === true;
+    const b1PruneThreshold = Number(opts?.b1PruneThreshold ?? 0.08);
+    const useGraphIndex = (opts?.useGraphIndex ?? 'auto') as boolean | 'auto';
+    const tigerThreshold = Number(opts?.tigerThreshold ?? TIGER_GRAPH_ACTIVATE_THRESHOLD);
+    const detectTemporalQuery = opts?.detectTemporalQuery !== false;
+    const nowMs = Number(opts?.nowMs ?? Date.now());
 
     ensureSchema();
     return executeSqlReadSnapshot(sql, () => {
@@ -2346,9 +1087,9 @@ export function createKnowledgeGraphStore({
         .slice(0, 14);
 
       const rawEntities = selectVersionedEntitiesForWindow(temporalSpec);
-      const scoredEntities = rawEntities
-        .filter((e: any) => sourceKind === 'all' || e.sourceKind === sourceKind)
-        .map((r: any) => {
+      const scoredEntities: KgVersionedEntity[] = rawEntities
+        .filter(e => sourceKind === 'all' || e.sourceKind === sourceKind)
+        .map(r => {
           const hay = `${r.label} ${r.summary} ${r.type}`.toLowerCase();
           const hits = tokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0);
           const score = Number(r.salience || 0.5) + hits * 0.35 + Math.min(0.25, (Number(r.mentionCount || 1) - 1) * 0.04);
@@ -2357,14 +1098,14 @@ export function createKnowledgeGraphStore({
             score,
           };
         })
-        .sort((a: any, b: any) => b.score - a.score || b.lastSeenMs - a.lastSeenMs)
+        .sort((a, b) => (b.score || 0) - (a.score || 0) || b.lastSeenMs - a.lastSeenMs)
         .slice(0, limitEntities);
 
       const localQVec = queryText ? computeLocalEpisodeEmbedding256(queryText) : null;
       const localQB1 = localQVec ? packBinarySignWords(localQVec, { rotate: true, seed: RABITQ_ROT_SEED }) : null;
       const denseQVec = (queryVec && queryVec.length >= 16) ? normalizeUnit256(queryVec) : null;
       const denseQB1 = denseQVec ? packBinarySignWords(denseQVec, { rotate: true, seed: RABITQ_ROT_SEED }) : null;
-      const topEntKeys = new Set<string>(scoredEntities.slice(0, 6).map((e: any) => e.key));
+      const topEntKeys = new Set<string>(scoredEntities.slice(0, 6).map(e => e.key));
 
       const totalEpisodesCount = Number(
         sql.get(
@@ -2378,8 +1119,8 @@ export function createKnowledgeGraphStore({
         useGraphIndex === true ||
         (useGraphIndex !== false && totalEpisodesCount > tigerThreshold);
 
-      let scoredEpisodes: any[] = [];
-      let vectorSearchStats: Record<string, any> = {};
+      let scoredEpisodes: KgScoredEpisode[] = [];
+      let vectorSearchStats: Record<string, unknown> = {};
 
       if (shouldUseTiger && totalEpisodesCount > 0) {
         const idx = ensureTigerIndex();
@@ -2398,7 +1139,7 @@ export function createKnowledgeGraphStore({
           limit: limitEpisodes,
           nowMs,
         });
-        scoredEpisodes = tigerOut.results;
+        scoredEpisodes = tigerOut.results as unknown as KgScoredEpisode[];
         vectorSearchStats = {
           active: Boolean(localQVec || denseQVec),
           denseQuery: Boolean(denseQVec),
@@ -2407,7 +1148,7 @@ export function createKnowledgeGraphStore({
         };
       } else {
         const whereClauses: string[] = [];
-        const sqlParams: any[] = [];
+        const sqlParams: unknown[] = [];
         if (!includeQuarantined) {
           whereClauses.push("taint_status = 'approved'");
         }
@@ -2437,11 +1178,11 @@ export function createKnowledgeGraphStore({
         const refEndMs = (temporalSpec.hasFilter && temporalSpec.endMs) ? temporalSpec.endMs : nowMs;
 
         scoredEpisodes = rawEpisodes
-          .map((r: any) => {
+          .map((r: KgSqlRow): KgScoredEpisode | null => {
             const provCheck = verifyKgEpisodeRowProvenance(r);
             if (!provCheck.ok && !includeQuarantined) return null;
             let entityKeys: string[] = [];
-            try { entityKeys = JSON.parse(r.entity_keys_json || '[]'); } catch {}
+            try { entityKeys = JSON.parse(String(r.entity_keys_json || '[]')); } catch {}
             const hay = `${r.title} ${r.summary} ${entityKeys.join(' ')}`.toLowerCase();
             const hits = tokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0);
 
@@ -2453,13 +1194,13 @@ export function createKnowledgeGraphStore({
             let b1Score = 0;
             let vecScore = 0;
             if (activeQVec && activeQB1) {
-              const epB1 = r.vec_b1 ? decodeBinarySignWords(r.vec_b1) : null;
+              const epB1 = r.vec_b1 ? decodeBinarySignWords(String(r.vec_b1)) : null;
               if (epB1) {
                 b1Score = binarySignCosEstimate(activeQB1, epB1, epDim);
               }
               const passTierA = hits > 0 || !epB1 || b1Score >= b1PruneThreshold;
               if (passTierA && r.vec_i8 && Number(r.vec_scale) > 0) {
-                const epFloat = decodeInt8B64(r.vec_i8, Number(r.vec_scale));
+                const epFloat = decodeInt8B64(String(r.vec_i8), Number(r.vec_scale));
                 vecScore = Math.max(0, dotFloat(activeQVec, epFloat));
                 tierBRefined += 1;
               } else if (!passTierA) {
@@ -2479,26 +1220,26 @@ export function createKnowledgeGraphStore({
               recencyBoost;
 
             return {
-              id: r.episode_id,
-              sourceKind: r.source_kind,
-              sourceRef: r.source_ref,
-              title: r.title,
-              summary: r.summary,
+              id: String(r.episode_id || ''),
+              sourceKind: String(r.source_kind || ''),
+              sourceRef: String(r.source_ref || ''),
+              title: String(r.title || ''),
+              summary: String(r.summary || ''),
               entityKeys,
               salience: Number(r.salience),
-              taintStatus: !provCheck.ok ? 'quarantined' : r.taint_status,
+              taintStatus: !provCheck.ok ? 'quarantined' : String(r.taint_status || 'approved'),
               taintedReason: !provCheck.ok
                 ? [r.tainted_reason, provCheck.reason].filter(Boolean).join('; ')
-                : r.tainted_reason,
+                : String(r.tainted_reason || ''),
               occurredAtMs: Number(r.occurred_at_ms),
-              authoredByRunId: r.authored_by_run_id || '',
+              authoredByRunId: String(r.authored_by_run_id || ''),
               authoredByStepSeq: Number(r.authored_by_step_seq || 0),
-              authorRole: r.author_role || 'worker',
-              trustRole: r.trust_role || 'standard_memory',
-              maxTrustRole: r.max_trust_role || 'standard_memory',
+              authorRole: String(r.author_role || 'worker'),
+              trustRole: String(r.trust_role || 'standard_memory'),
+              maxTrustRole: String(r.max_trust_role || 'standard_memory'),
               selfAuthored: Number(r.self_authored ?? 1) !== 0,
-              provenanceHash: r.provenance_hash || '',
-              evidenceHash: r.evidence_hash || '',
+              provenanceHash: String(r.provenance_hash || ''),
+              evidenceHash: String(r.evidence_hash || ''),
               provenanceVerified: Boolean(provCheck.ok),
               vecKind: rowKind,
               b1Score: Number(b1Score.toFixed(4)),
@@ -2506,8 +1247,8 @@ export function createKnowledgeGraphStore({
               score,
             };
           })
-          .filter(Boolean)
-          .sort((a: any, b: any) => b.score - a.score || b.occurredAtMs - a.occurredAtMs)
+          .filter((ep): ep is KgScoredEpisode => Boolean(ep))
+          .sort((a, b) => (b.score || 0) - (a.score || 0) || b.occurredAtMs - a.occurredAtMs)
           .slice(0, limitEpisodes);
 
         vectorSearchStats = {
@@ -2521,11 +1262,11 @@ export function createKnowledgeGraphStore({
         };
       }
 
-      const entKeys = new Set(scoredEntities.map((e: any) => e.key));
+      const entKeys = new Set(scoredEntities.map(e => e.key));
       const rawEdges = selectVersionedEdgesForWindow(temporalSpec);
       const relatedEdges = rawEdges
-        .filter((e: any) => (entKeys.has(e.fromKey) || entKeys.has(e.toKey)) && (sourceKind === 'all' || e.sourceKind === sourceKind))
-        .sort((a: any, b: any) => b.weight - a.weight || b.lastSeenMs - a.lastSeenMs)
+        .filter(e => (entKeys.has(e.fromKey) || entKeys.has(e.toKey)) && (sourceKind === 'all' || e.sourceKind === sourceKind))
+        .sort((a, b) => b.weight - a.weight || b.lastSeenMs - a.lastSeenMs)
         .slice(0, 12);
 
       const lines: string[] = [];
@@ -2541,7 +1282,7 @@ export function createKnowledgeGraphStore({
           'Entities: ' +
             scoredEntities
               .slice(0, 8)
-              .map((e: any) => `[${e.type}] ${e.label}${e.summary ? ` (${e.summary.slice(0, 60)})` : ''}`)
+              .map(e => `[${e.type}] ${e.label}${e.summary ? ` (${e.summary.slice(0, 60)})` : ''}`)
               .join(' · ')
         );
       }
@@ -2551,13 +1292,13 @@ export function createKnowledgeGraphStore({
         }
       }
 
-      let temporalComparison: any = null;
+      let temporalComparison: ReturnType<typeof compareGraphTimeWindows> | null = null;
       if (!temporalSpec.hasFilter && detectTemporalQuery !== false && query) {
         const cue = detectTemporalComparisonCue(query, nowMs);
         if (cue.isComparison) {
           temporalComparison = compareGraphTimeWindows({
-            baselineWindow: cue.baselineWindow,
-            targetWindow: cue.targetWindow,
+            baselineWindow: cue.baselineWindow ?? undefined,
+            targetWindow: cue.targetWindow ?? undefined,
             query,
             topicScope,
             sourceKind,
@@ -2570,23 +1311,23 @@ export function createKnowledgeGraphStore({
         }
       }
 
-      let episodicTimeline: any = null;
+      let episodicTimeline: ReturnType<typeof queryEpisodicTimelineSync> | null = null;
       if (detectTemporalQuery !== false && query && totalEpisodesCount > 0) {
         const rememProfile = analyzeRememQuery(query, {
           topicScope,
-          direction: opts.direction,
+          direction: typeof opts.direction === 'string' ? opts.direction : undefined,
           multiHop: opts.multiHop === true,
         });
         if (rememProfile.shouldActivateMultiHop) {
           episodicTimeline = queryEpisodicTimelineSync({
             query,
             topicScope,
-            entityKey: opts.entityKey || '',
+            entityKey: String(opts.entityKey || ''),
             queryVec,
             sourceKind,
             startMs: temporalSpec.hasFilter ? temporalSpec.startMs : 0,
             endMs: temporalSpec.hasFilter ? temporalSpec.endMs : null,
-            maxHops: opts.maxHops || 4,
+            maxHops: Number(opts.maxHops || 4),
             limitEpisodes: Math.min(12, Math.max(4, Number(limitEpisodes) || 10)),
             direction: rememProfile.direction,
             includeQuarantined,
@@ -2612,25 +1353,23 @@ export function createKnowledgeGraphStore({
     });
   };
 
-  const prepareRememSnapshotInputs = (opts: Record<string, any> = {}) => {
-    const {
-      query = '',
-      topicScope = '',
-      entityKey = '',
-      queryVec = null,
-      sourceKind = 'all',
-      maxHops = 4,
-      limitEpisodes = 12,
-      direction = 'both',
-      includeQuarantined = false,
-      nowMs = Date.now(),
-    } = opts || {};
+  const prepareRememSnapshotInputs = (opts: Record<string, unknown> = {}) => {
+    const query = String(opts?.query ?? '');
+    const topicScope = String(opts?.topicScope ?? '');
+    const entityKey = String(opts?.entityKey ?? '');
+    const queryVec = opts?.queryVec as ArrayLike<number> | null | undefined;
+    const sourceKind = String(opts?.sourceKind ?? 'all');
+    const maxHops = Number(opts?.maxHops ?? 4);
+    const limitEpisodes = Number(opts?.limitEpisodes ?? 12);
+    const direction = String(opts?.direction ?? 'both');
+    const includeQuarantined = opts?.includeQuarantined === true;
+    const nowMs = Number(opts?.nowMs ?? Date.now());
     ensureSchema();
     return executeSqlReadSnapshot(sql, () => {
       const snapshotSeq = getSnapshotSeq();
       const temporalSpec = resolveTemporalQuerySpec(opts, nowMs);
       const epClauses: string[] = [];
-      const epParams: any[] = [];
+      const epParams: unknown[] = [];
       if (!includeQuarantined) {
         epClauses.push("taint_status = 'approved'");
       }
@@ -2657,42 +1396,42 @@ export function createKnowledgeGraphStore({
       const denseQVec = (queryVec && queryVec.length >= 16) ? normalizeUnit256(queryVec) : null;
       const localQVec = query ? computeLocalEpisodeEmbedding256(`${query} ${topicScope}`) : null;
 
-      const episodes = rawEpRows.map((r: any) => {
+      const episodes = rawEpRows.map(r => {
         const provCheck = verifyKgEpisodeRowProvenance(r);
         let entityKeys: string[] = [];
-        try { entityKeys = JSON.parse(r.entity_keys_json || '[]'); } catch {}
+        try { entityKeys = JSON.parse(String(r.entity_keys_json || '[]')); } catch {}
         let vecScore = 0;
         const rowKind = r.vec_kind === 'dense' ? 'dense' : 'local';
         const activeQVec = rowKind === 'dense' ? denseQVec : localQVec;
         if (activeQVec && r.vec_i8 && Number(r.vec_scale) > 0) {
-          const epFloat = decodeInt8B64(r.vec_i8, Number(r.vec_scale));
+          const epFloat = decodeInt8B64(String(r.vec_i8), Number(r.vec_scale));
           vecScore = Math.max(0, dotFloat(activeQVec, epFloat));
         }
         return {
-          id: r.episode_id,
-          sourceKind: r.source_kind,
-          sourceRef: r.source_ref || '',
-          title: r.title || '',
-          summary: r.summary || '',
+          id: String(r.episode_id || ''),
+          sourceKind: String(r.source_kind || ''),
+          sourceRef: String(r.source_ref || ''),
+          title: String(r.title || ''),
+          summary: String(r.summary || ''),
           entityKeys,
           salience: Number(r.salience || 0.7),
-          taintStatus: !provCheck.ok ? 'quarantined' : r.taint_status,
+          taintStatus: !provCheck.ok ? 'quarantined' : String(r.taint_status || 'approved'),
           provenanceVerified: Boolean(provCheck.ok),
           occurredAtMs: Number(r.occurred_at_ms || 0),
-          eventDateIso: r.event_date_iso || '',
+          eventDateIso: String(r.event_date_iso || ''),
           durationMs: Number(r.duration_ms || 0),
-          outcomeTag: r.outcome_tag || '',
+          outcomeTag: String(r.outcome_tag || ''),
           metricValue: r.metric_value === null || r.metric_value === undefined ? null : Number(r.metric_value),
-          gistText: r.gist_text || '',
+          gistText: String(r.gist_text || ''),
           vecScore,
         };
       });
 
-      const entities = sql.all('SELECT entity_key, entity_type, label, summary, salience FROM kg_entities ORDER BY salience DESC LIMIT 250').map((e: any) => ({
-        key: e.entity_key,
-        type: e.entity_type,
-        label: e.label,
-        summary: e.summary || '',
+      const entities = sql.all('SELECT entity_key, entity_type, label, summary, salience FROM kg_entities ORDER BY salience DESC LIMIT 250').map(e => ({
+        key: String(e.entity_key || ''),
+        type: String(e.entity_type || ''),
+        label: String(e.label || ''),
+        summary: String(e.summary || ''),
         salience: Number(e.salience || 0.65),
       }));
 
@@ -2701,37 +1440,37 @@ export function createKnowledgeGraphStore({
           ? 'SELECT * FROM kg_facts ORDER BY occurred_at_ms ASC LIMIT 1200'
           : "SELECT * FROM kg_facts WHERE taint_status = 'approved' ORDER BY occurred_at_ms ASC LIMIT 1200"
       );
-      const facts = factRows.map((f: any) => ({
-        id: f.fact_id,
-        episodeId: f.episode_id,
-        subjectKey: f.subject_key,
-        subjectLabel: f.subject_label,
-        predicate: f.predicate,
-        objectKey: f.object_key,
-        objectLabel: f.object_label,
-        factText: f.fact_text,
+      const facts = factRows.map(f => ({
+        id: String(f.fact_id || ''),
+        episodeId: String(f.episode_id || ''),
+        subjectKey: String(f.subject_key || ''),
+        subjectLabel: String(f.subject_label || ''),
+        predicate: String(f.predicate || ''),
+        objectKey: String(f.object_key || ''),
+        objectLabel: String(f.object_label || ''),
+        factText: String(f.fact_text || ''),
         occurredAtMs: Number(f.occurred_at_ms || 0),
         durationMs: Number(f.duration_ms || 0),
-        outcomeTag: f.outcome_tag || 'NEUTRAL',
+        outcomeTag: String(f.outcome_tag || 'NEUTRAL'),
         metricValue: f.metric_value === null || f.metric_value === undefined ? null : Number(f.metric_value),
         confidence: Number(f.confidence || 0.85),
-        taintStatus: f.taint_status || 'approved',
+        taintStatus: String(f.taint_status || 'approved'),
       }));
 
       const linkRows = sql.all('SELECT * FROM kg_causal_links ORDER BY delta_ms ASC LIMIT 1600');
-      const causalLinks = linkRows.map((l: any) => {
+      const causalLinks = linkRows.map(l => {
         let sharedEntities: string[] = [];
-        try { sharedEntities = JSON.parse(l.shared_entities_json || '[]'); } catch {}
+        try { sharedEntities = JSON.parse(String(l.shared_entities_json || '[]')); } catch {}
         return {
-          linkId: l.link_id,
-          fromEpisodeId: l.from_episode_id,
-          toEpisodeId: l.to_episode_id,
-          relation: l.relation,
+          linkId: String(l.link_id || ''),
+          fromEpisodeId: String(l.from_episode_id || ''),
+          toEpisodeId: String(l.to_episode_id || ''),
+          relation: String(l.relation || ''),
           weight: Number(l.weight || 1.0),
           deltaMs: Number(l.delta_ms || 0),
           deltaDays: Number(l.delta_days || 0),
           sharedEntities,
-          rationale: l.rationale || '',
+          rationale: String(l.rationale || ''),
         };
       });
 
@@ -2758,22 +1497,30 @@ export function createKnowledgeGraphStore({
     });
   };
 
-  const queryEpisodicTimelineSync = (opts: Record<string, any> = {}) => {
+  const queryEpisodicTimelineSync = (opts: Record<string, unknown> = {}) => {
     const { snapshotSeq, temporalSpec, retrievalOpts } = prepareRememSnapshotInputs(opts);
     const out = traverseRememGraphSync(retrievalOpts);
     return { ...out, snapshotSeq, temporalSpec };
   };
 
-  const queryEpisodicTimeline = async (opts: Record<string, any> = {}) => {
+  const queryEpisodicTimeline = async (opts: Record<string, unknown> = {}) => {
     const { snapshotSeq, temporalSpec, retrievalOpts } = prepareRememSnapshotInputs(opts);
     const out = await runRememAgenticRetriever({
       ...retrievalOpts,
-      agenticStepFn: typeof opts?.agenticStepFn === 'function' ? opts.agenticStepFn : null,
+      agenticStepFn: typeof opts?.agenticStepFn === 'function' ? (opts.agenticStepFn as (...args: unknown[]) => unknown) : null,
     });
     return { ...out, snapshotSeq, temporalSpec };
   };
 
-  const getEpisodeFactsAndLinks = ({ episodeId = '', includeQuarantined = false, limit = 50 }: Record<string, any> = {}) => {
+  const getEpisodeFactsAndLinks = ({
+    episodeId = '',
+    includeQuarantined = false,
+    limit = 50,
+  }: {
+    episodeId?: string;
+    includeQuarantined?: boolean;
+    limit?: number;
+  } = {}) => {
     ensureSchema();
     const id = String(episodeId || '').trim();
     if (!id) return { ok: false, error: 'episodeId is required' };
@@ -2790,21 +1537,21 @@ export function createKnowledgeGraphStore({
         'SELECT * FROM kg_facts WHERE episode_id = ? ORDER BY confidence DESC LIMIT ?',
         id,
         cap
-      ).map((f: any) => ({
-        id: f.fact_id,
-        episodeId: f.episode_id,
-        subjectKey: f.subject_key,
-        subjectLabel: f.subject_label,
-        predicate: f.predicate,
-        objectKey: f.object_key,
-        objectLabel: f.object_label,
-        factText: f.fact_text,
+      ).map(f => ({
+        id: String(f.fact_id || ''),
+        episodeId: String(f.episode_id || ''),
+        subjectKey: String(f.subject_key || ''),
+        subjectLabel: String(f.subject_label || ''),
+        predicate: String(f.predicate || ''),
+        objectKey: String(f.object_key || ''),
+        objectLabel: String(f.object_label || ''),
+        factText: String(f.fact_text || ''),
         occurredAtMs: Number(f.occurred_at_ms || 0),
         durationMs: Number(f.duration_ms || 0),
-        outcomeTag: f.outcome_tag || 'NEUTRAL',
+        outcomeTag: String(f.outcome_tag || 'NEUTRAL'),
         metricValue: f.metric_value === null || f.metric_value === undefined ? null : Number(f.metric_value),
         confidence: Number(f.confidence || 0.85),
-        taintStatus: f.taint_status || 'approved',
+        taintStatus: String(f.taint_status || 'approved'),
       }));
       const outgoingLinks = sql.all(
         'SELECT * FROM kg_causal_links WHERE from_episode_id = ? ORDER BY weight DESC LIMIT ?',
@@ -2846,17 +1593,26 @@ export function createKnowledgeGraphStore({
     entityTypes = null,
     limit = 10,
     nowMs = Date.now(),
-  }: Record<string, any> = {}) => {
+  }: {
+    baselineWindow?: Record<string, unknown>;
+    targetWindow?: Record<string, unknown>;
+    query?: string;
+    topicScope?: string;
+    sourceKind?: string;
+    entityTypes?: string[] | null;
+    limit?: number;
+    nowMs?: number;
+  } = {}): TimeComparisonResult => {
     ensureSchema();
     return executeSqlReadSnapshot(sql, () => {
       const snapshotSeq = getSnapshotSeq();
       const baseSpec = resolveTemporalQuerySpec(baselineWindow, nowMs);
       const targetSpec = resolveTemporalQuerySpec(targetWindow, nowMs);
       const allowedTypes = Array.isArray(entityTypes) && entityTypes.length
-        ? new Set(entityTypes.map((t: any) => String(t).toLowerCase()))
+        ? new Set(entityTypes.map(t => String(t).toLowerCase()))
         : null;
 
-      const collectWindowStats = (spec: any) => {
+      const collectWindowStats = (spec: KgTemporalSpec) => {
         const ctx = queryRelevantGraphContext({
           ...spec,
           query,
@@ -2869,7 +1625,7 @@ export function createKnowledgeGraphStore({
         });
 
         const epFilterClauses = ["taint_status = 'approved'"];
-        const epParams: any[] = [];
+        const epParams: unknown[] = [];
         if (sourceKind !== 'all') {
           epFilterClauses.push('source_kind = ?');
           epParams.push(sourceKind);
@@ -2887,7 +1643,7 @@ export function createKnowledgeGraphStore({
           ...epParams
         );
 
-        const map = new Map<string, any>();
+        const map = new Map<string, KgWindowEntityStat>();
         for (const ent of ctx.entities) {
           if (allowedTypes && !allowedTypes.has(String(ent.type).toLowerCase())) continue;
           map.set(ent.key, {
@@ -2904,7 +1660,7 @@ export function createKnowledgeGraphStore({
 
         for (const ep of allWindowEps) {
           let eKeys: string[] = [];
-          try { eKeys = JSON.parse(ep.entity_keys_json || '[]'); } catch {}
+          try { eKeys = JSON.parse(String(ep.entity_keys_json || '[]')); } catch {}
           for (const k of eKeys) {
             let rec = map.get(k);
             if (!rec) {
@@ -2912,10 +1668,10 @@ export function createKnowledgeGraphStore({
               if (!head) continue;
               if (allowedTypes && !allowedTypes.has(String(head.entity_type).toLowerCase())) continue;
               rec = {
-                key: head.entity_key,
-                type: head.entity_type,
-                label: head.label,
-                summary: head.summary || '',
+                key: String(head.entity_key || ''),
+                type: String(head.entity_type || ''),
+                label: String(head.label || ''),
+                summary: String(head.summary || ''),
                 salience: Number(head.salience || 0.6),
                 versionMentions: 0,
                 episodeCount: 0,
@@ -2935,9 +1691,9 @@ export function createKnowledgeGraphStore({
       const target = collectWindowStats(targetSpec);
 
       const allKeys = new Set([...base.statsMap.keys(), ...target.statsMap.keys()]);
-      const spiked: any[] = [];
-      const resolved: any[] = [];
-      const persisted: any[] = [];
+      const spiked: KgSpikeEntry[] = [];
+      const resolved: KgSpikeEntry[] = [];
+      const persisted: KgSpikeEntry[] = [];
 
       for (const key of allKeys) {
         const b = base.statsMap.get(key);
@@ -2948,9 +1704,9 @@ export function createKnowledgeGraphStore({
         const targetSalience = t ? t.salience : 0;
         const deltaActivity = targetActivity - baseActivity;
         const spikeRatio = Number(((targetActivity + 0.5) / (baseActivity + 0.5)).toFixed(2));
-        const meta = t || b;
+        const meta = (t || b)!;
 
-        const entry = {
+        const entry: KgSpikeEntry = {
           key,
           type: meta.type,
           label: meta.label,
@@ -3012,28 +1768,26 @@ export function createKnowledgeGraphStore({
     });
   };
 
-  const listGraphSnapshot = (opts: Record<string, any> = {}) => {
-    const {
-      sourceKind = 'all',
-      taintStatus = 'all',
-      query = '',
-      limit = 50,
-      nowMs = Date.now(),
-    } = opts || {};
+  const listGraphSnapshot = (opts: Record<string, unknown> = {}) => {
+    const sourceKind = String(opts?.sourceKind ?? 'all');
+    const taintStatus = String(opts?.taintStatus ?? 'all');
+    const query = String(opts?.query ?? '');
+    const limit = Number(opts?.limit ?? 50);
+    const nowMs = Number(opts?.nowMs ?? Date.now());
     ensureSchema();
     return executeSqlReadSnapshot(sql, () => {
       const snapshotSeq = getSnapshotSeq();
       const temporalSpec = resolveTemporalQuerySpec(opts, nowMs);
       const q = cleanText(query, 80).toLowerCase();
 
-      const allEntities = temporalSpec.hasFilter
-        ? selectVersionedEntitiesForWindow(temporalSpec).sort((a: any, b: any) => b.salience - a.salience || b.lastSeenMs - a.lastSeenMs).slice(0, 200)
-        : sql.all('SELECT * FROM kg_entities ORDER BY salience DESC, last_seen_ms DESC LIMIT 200').map((e: any) => ({
-            key: e.entity_key,
-            type: e.entity_type,
-            label: e.label,
-            summary: e.summary,
-            sourceKind: e.source_kind,
+      const allEntities: KgVersionedEntity[] = temporalSpec.hasFilter
+        ? selectVersionedEntitiesForWindow(temporalSpec).sort((a, b) => b.salience - a.salience || b.lastSeenMs - a.lastSeenMs).slice(0, 200)
+        : sql.all('SELECT * FROM kg_entities ORDER BY salience DESC, last_seen_ms DESC LIMIT 200').map(e => ({
+            key: String(e.entity_key || ''),
+            type: String(e.entity_type || ''),
+            label: String(e.label || ''),
+            summary: String(e.summary || ''),
+            sourceKind: String(e.source_kind || ''),
             salience: Number(e.salience),
             mentionCount: Number(e.mention_count),
             lastSeenMs: Number(e.last_seen_ms),
@@ -3041,22 +1795,22 @@ export function createKnowledgeGraphStore({
             validToMs: e.valid_to_ms === null || e.valid_to_ms === undefined ? null : Number(e.valid_to_ms),
           }));
 
-      const allEdges = temporalSpec.hasFilter
-        ? selectVersionedEdgesForWindow(temporalSpec).sort((a: any, b: any) => b.weight - a.weight || b.lastSeenMs - a.lastSeenMs).slice(0, 200)
-        : sql.all('SELECT * FROM kg_edges ORDER BY weight DESC, last_seen_ms DESC LIMIT 200').map((ed: any) => ({
-            id: ed.edge_id,
-            fromKey: ed.from_key,
-            toKey: ed.to_key,
-            relation: ed.relation,
+      const allEdges: KgVersionedEdge[] = temporalSpec.hasFilter
+        ? selectVersionedEdgesForWindow(temporalSpec).sort((a, b) => b.weight - a.weight || b.lastSeenMs - a.lastSeenMs).slice(0, 200)
+        : sql.all('SELECT * FROM kg_edges ORDER BY weight DESC, last_seen_ms DESC LIMIT 200').map(ed => ({
+            id: String(ed.edge_id || ''),
+            fromKey: String(ed.from_key || ''),
+            toKey: String(ed.to_key || ''),
+            relation: String(ed.relation || ''),
             weight: Number(ed.weight),
-            sourceKind: ed.source_kind,
+            sourceKind: String(ed.source_kind || ''),
             lastSeenMs: Number(ed.last_seen_ms),
             validFromMs: Number(ed.valid_from_ms || ed.last_seen_ms || 0),
             validToMs: ed.valid_to_ms === null || ed.valid_to_ms === undefined ? null : Number(ed.valid_to_ms),
           }));
 
       const epClauses: string[] = [];
-      const epParams: any[] = [];
+      const epParams: unknown[] = [];
       if (temporalSpec.hasFilter) {
         if (temporalSpec.startMs > 0) {
           epClauses.push('occurred_at_ms >= ?');
@@ -3074,57 +1828,58 @@ export function createKnowledgeGraphStore({
       let quarantinedCount = 0;
       let vectorizedCount = 0;
       for (const ep of allEpisodes) {
-        bySource[ep.source_kind] = (bySource[ep.source_kind] || 0) + 1;
+        const sk = String(ep.source_kind || 'chat');
+        bySource[sk] = (bySource[sk] || 0) + 1;
         if (ep.taint_status === 'quarantined') quarantinedCount += 1;
         if (ep.vec_b1 && ep.vec_i8) vectorizedCount += 1;
       }
 
       const filterText = (str = '') => !q || String(str).toLowerCase().includes(q);
       const entities = allEntities
-        .filter((e: any) => (sourceKind === 'all' || e.sourceKind === sourceKind) && filterText(`${e.label} ${e.summary} ${e.type}`))
+        .filter(e => (sourceKind === 'all' || e.sourceKind === sourceKind) && filterText(`${e.label} ${e.summary} ${e.type}`))
         .slice(0, limit);
 
-      const episodes = allEpisodes
-        .filter((ep: any) => {
+      const episodes: KgScoredEpisode[] = allEpisodes
+        .filter(ep => {
           if (sourceKind !== 'all' && ep.source_kind !== sourceKind) return false;
           if (taintStatus !== 'all' && ep.taint_status !== taintStatus) return false;
           return filterText(`${ep.title} ${ep.summary} ${ep.source_ref}`);
         })
         .slice(0, limit)
-        .map((ep: any) => {
+        .map(ep => {
           let entityKeys: string[] = [];
-          try { entityKeys = JSON.parse(ep.entity_keys_json || '[]'); } catch {}
+          try { entityKeys = JSON.parse(String(ep.entity_keys_json || '[]')); } catch {}
           const provCheck = verifyKgEpisodeRowProvenance(ep);
           return {
-            id: ep.episode_id,
-            sourceKind: ep.source_kind,
-            sourceRef: ep.source_ref,
-            title: ep.title,
-            summary: ep.summary,
+            id: String(ep.episode_id || ''),
+            sourceKind: String(ep.source_kind || ''),
+            sourceRef: String(ep.source_ref || ''),
+            title: String(ep.title || ''),
+            summary: String(ep.summary || ''),
             entityKeys,
             salience: Number(ep.salience),
-            taintStatus: !provCheck.ok ? 'quarantined' : ep.taint_status,
+            taintStatus: !provCheck.ok ? 'quarantined' : String(ep.taint_status || 'approved'),
             taintedReason: !provCheck.ok
               ? [ep.tainted_reason, provCheck.reason].filter(Boolean).join('; ')
-              : ep.tainted_reason,
+              : String(ep.tainted_reason || ''),
             occurredAtMs: Number(ep.occurred_at_ms),
-            authoredByRunId: ep.authored_by_run_id || '',
+            authoredByRunId: String(ep.authored_by_run_id || ''),
             authoredByStepSeq: Number(ep.authored_by_step_seq || 0),
-            authorRole: ep.author_role || 'worker',
-            trustRole: ep.trust_role || 'standard_memory',
-            maxTrustRole: ep.max_trust_role || 'standard_memory',
+            authorRole: String(ep.author_role || 'worker'),
+            trustRole: String(ep.trust_role || 'standard_memory'),
+            maxTrustRole: String(ep.max_trust_role || 'standard_memory'),
             selfAuthored: Number(ep.self_authored ?? 1) !== 0,
-            provenanceHash: ep.provenance_hash || '',
-            evidenceHash: ep.evidence_hash || '',
-            endorsedBy: ep.endorsed_by || '',
-            endorsedAt: ep.endorsed_at || '',
+            provenanceHash: String(ep.provenance_hash || ''),
+            evidenceHash: String(ep.evidence_hash || ''),
+            endorsedBy: String(ep.endorsed_by || ''),
+            endorsedAt: String(ep.endorsed_at || ''),
             provenanceVerified: Boolean(provCheck.ok),
-            vecKind: ep.vec_kind || 'local',
+            vecKind: String(ep.vec_kind || 'local'),
           };
         });
 
       const edges = allEdges
-        .filter((ed: any) => sourceKind === 'all' || ed.sourceKind === sourceKind)
+        .filter(ed => sourceKind === 'all' || ed.sourceKind === sourceKind)
         .slice(0, limit);
 
       const entityVersionCount = Number(sql.get('SELECT COUNT(*) AS c FROM kg_entity_versions')?.c || 0);
@@ -3156,39 +1911,37 @@ export function createKnowledgeGraphStore({
     });
   };
 
-  const iterateGraphSnapshot = (opts: Record<string, any> = {}) => {
-    const {
-      kind = 'episodes',
-      sourceKind = 'all',
-      taintStatus = 'all',
-      query = '',
-      limit = Infinity,
-      reverse = false,
-      nowMs = Date.now(),
-    } = opts || {};
+  const iterateGraphSnapshot = (opts: Record<string, unknown> = {}) => {
+    const kind = String(opts?.kind ?? 'episodes');
+    const sourceKind = String(opts?.sourceKind ?? 'all');
+    const taintStatus = String(opts?.taintStatus ?? 'all');
+    const query = String(opts?.query ?? '');
+    const limit = Number(opts?.limit ?? Infinity);
+    const reverse = opts?.reverse === true;
+    const nowMs = Number(opts?.nowMs ?? Date.now());
     ensureSchema();
     const snap = listGraphSnapshot({
       ...opts,
       sourceKind,
       taintStatus,
       query,
-      limit: Number.isFinite(Number(limit)) ? Math.max(1, Math.min(1000, Number(limit))) : 500,
+      limit: Number.isFinite(limit) ? Math.max(1, Math.min(1000, limit)) : 500,
       nowMs,
     });
-    const cleanKind = String(kind || 'episodes').toLowerCase();
-    let records: any[] = [];
+    const cleanKind = kind.toLowerCase();
+    let records: Array<Record<string, unknown>> = [];
     if (cleanKind === 'entities') {
-      records = snap.entities;
+      records = snap.entities as unknown as Array<Record<string, unknown>>;
     } else if (cleanKind === 'edges') {
-      records = snap.edges;
+      records = snap.edges as unknown as Array<Record<string, unknown>>;
     } else if (cleanKind === 'all') {
       records = [
-        ...snap.entities.map((item: any) => ({ recordKind: 'entity', ...item })),
-        ...snap.edges.map((item: any) => ({ recordKind: 'edge', ...item })),
-        ...snap.episodes.map((item: any) => ({ recordKind: 'episode', ...item })),
+        ...snap.entities.map(item => ({ recordKind: 'entity', ...item })),
+        ...snap.edges.map(item => ({ recordKind: 'edge', ...item })),
+        ...snap.episodes.map(item => ({ recordKind: 'episode', ...item })),
       ];
     } else {
-      records = snap.episodes;
+      records = snap.episodes as unknown as Array<Record<string, unknown>>;
     }
     const it = createSnapshotIterator(records, { snapshotSeq: snap.snapshotSeq, reverse });
     return {
@@ -3217,9 +1970,11 @@ export function createKnowledgeGraphStore({
         sql.run('DELETE FROM kg_facts WHERE episode_id = ?', id);
         sql.run('DELETE FROM kg_causal_links WHERE from_episode_id = ? OR to_episode_id = ?', id, id);
         sql.run('DELETE FROM kg_tiger_edges WHERE source_id = ? OR target_id = ?', id, id);
-        if (tigerReady) {
+        if (isTigerReady()) {
           const dirty = tigerIndex.removeNode(id);
-          persistTigerEdgesForSources(dirty);
+          if (dirty && typeof dirty !== 'boolean') {
+            persistTigerEdgesForSources(dirty);
+          }
         }
         rebuildCausalLinksTx();
         const snapshotSeq = bumpSnapshotSeq();
@@ -3235,26 +1990,26 @@ export function createKnowledgeGraphStore({
         };
       }
 
-      let baseRecord: any = null;
+      let baseRecord: ReturnType<typeof normalizeArtifactProvenanceRecord> = null;
       try {
         baseRecord = existing.provenance_json && existing.provenance_json !== '{}'
-          ? normalizeArtifactProvenanceRecord(JSON.parse(existing.provenance_json))
+          ? normalizeArtifactProvenanceRecord(JSON.parse(String(existing.provenance_json)))
           : null;
       } catch {
         baseRecord = null;
       }
       if (!baseRecord) {
-        baseRecord = bindMemoryProvenanceSync({
+        baseRecord = normalizeArtifactProvenanceRecord(bindMemoryProvenanceSync({
           memoryKind: 'kg_episode',
-          memoryKey: existing.episode_id,
-          summary: existing.summary || '',
-          runId: existing.authored_by_run_id || '',
+          memoryKey: String(existing.episode_id || id),
+          summary: String(existing.summary || ''),
+          runId: String(existing.authored_by_run_id || ''),
           stepSeq: Number(existing.authored_by_step_seq || 0),
-          authorRole: existing.author_role || 'worker',
+          authorRole: normalizeTrustRole(String(existing.author_role || 'worker'), 'worker'),
           selfAuthored: Number(existing.self_authored ?? 1) !== 0,
           tainted: existing.taint_status === 'quarantined',
-          stepEvidenceHash: existing.evidence_hash || '',
-        });
+          stepEvidenceHash: String(existing.evidence_hash || ''),
+        }));
       }
 
       const { provenance: endorsedRec } = endorseLibOsArtifact(baseRecord, {
@@ -3288,7 +2043,7 @@ export function createKnowledgeGraphStore({
       const updated = sql.get('SELECT * FROM kg_episodes WHERE episode_id = ?', id);
       if (updated) {
         syncEpisodeRememArtifactsTx(updated);
-        if (tigerReady) {
+        if (isTigerReady()) {
           const { dirtySourceIds } = tigerIndex.upsertNode(rowToTigerNode(updated), { reconnect: true });
           persistTigerEdgesForSources(dirtySourceIds);
         }
@@ -3375,9 +2130,8 @@ export function createKnowledgeGraphStore({
       sql.run(
         'DELETE FROM kg_tiger_edges WHERE source_id NOT IN (SELECT episode_id FROM kg_episodes) OR target_id NOT IN (SELECT episode_id FROM kg_episodes)'
       );
-      if (tigerReady) {
-        tigerReady = false;
-        tigerIndex.clear();
+      if (isTigerReady()) {
+        resetTigerIndex();
       }
       const snapshotSeq = bumpSnapshotSeq();
       return { ok: true, snapshotSeq };
@@ -3429,9 +2183,8 @@ export function createKnowledgeGraphStore({
         sql.run(
           'DELETE FROM kg_tiger_edges WHERE source_id NOT IN (SELECT episode_id FROM kg_episodes) OR target_id NOT IN (SELECT episode_id FROM kg_episodes)'
         );
-        if (tigerReady) {
-          tigerReady = false;
-          tigerIndex.clear();
+        if (isTigerReady()) {
+          resetTigerIndex();
         }
       }
 
@@ -3446,8 +2199,8 @@ export function createKnowledgeGraphStore({
       sql.run('DELETE FROM kg_entity_versions WHERE entity_key NOT IN (SELECT entity_key FROM kg_entities)');
       sql.run('DELETE FROM kg_edge_versions WHERE edge_id NOT IN (SELECT edge_id FROM kg_edges)');
 
-      const remainingForLightMem = allRows.filter((ep: any) => {
-        if (forgetSet.has(ep.episode_id)) return false;
+      const remainingForLightMem = allRows.filter(ep => {
+        if (forgetSet.has(String(ep.episode_id || ''))) return false;
         if (String(ep.taint_status || '').toLowerCase() === 'quarantined') return true; // passed into consolidateLightMemSleepCycle so excludedQuarantinedCount tracks it accurately, strictly omitted from text
         return verifyKgEpisodeRowProvenance(ep).ok;
       });

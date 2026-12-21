@@ -6,7 +6,7 @@ import {
   issueOriginAttestationEnvelope,
   summarizeCrossSiteTrustPosture,
   verifyOriginAttestationEnvelope,
-} from './mcp-cross-site-trust.js';
+} from './mcp-core.js';
 
 const siteA = {
   id: 'coursera-site',

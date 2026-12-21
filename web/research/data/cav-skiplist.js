@@ -1,35 +1,53 @@
 /**
- * CAV-SkipList Authenticated Versioned State Index.
- * Pure runtime-agnostic deterministic Merkle + SkipList state sync & tamper-evidence
+ * Authenticated Versioned Merkle State Index.
+ * Pure runtime-agnostic deterministic binary Merkle state sync & tamper-evidence
  * using shared synchronous SHA-256 primitives from security/primitives.
+ * Note: retains `createSqlCavSkipListStore` and `cav_merkle_entries` for backward
+ * compatibility with existing Worker/DO contracts.
  */
 import { canonicalCavJson, sha256HexSync } from '../security/primitives.js';
 export { canonicalCavJson, sha256HexSync };
 function hashLeaf(namespace, key, payloadObj) {
     return sha256HexSync(`cav-leaf-v1:${namespace}:${key}:${canonicalCavJson(payloadObj)}`);
 }
-function computeNamespaceRoot(entries = []) {
-    const active = entries
+function foldMerkleLevel(level) {
+    const next = [];
+    for (let i = 0; i < level.length; i += 2) {
+        const left = level[i];
+        const right = i + 1 < level.length ? level[i + 1] : left;
+        next.push(sha256HexSync(`cav-node:${left}:${right}`));
+    }
+    return next;
+}
+function sortActiveEntries(entries) {
+    return entries
         .filter(e => !e.deleted)
         .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+function groupActiveByNamespace(entries) {
+    const byNs = new Map();
+    for (const e of entries) {
+        if (e.deleted)
+            continue;
+        const list = byNs.get(e.namespace);
+        if (list)
+            list.push(e);
+        else
+            byNs.set(e.namespace, [e]);
+    }
+    return byNs;
+}
+function computeNamespaceRoot(entries = []) {
+    const active = sortActiveEntries(entries);
     if (!active.length)
         return sha256HexSync('cav-ns-empty');
     let level = active.map(e => e.entryHash);
-    while (level.length > 1) {
-        const next = [];
-        for (let i = 0; i < level.length; i += 2) {
-            const l = level[i];
-            const r = i + 1 < level.length ? level[i + 1] : level[i];
-            next.push(sha256HexSync(`cav-node:${l}:${r}`));
-        }
-        level = next;
-    }
+    while (level.length > 1)
+        level = foldMerkleLevel(level);
     return level[0];
 }
 function buildMerklePathForKey(entries = [], targetKey = '') {
-    const active = entries
-        .filter(e => !e.deleted)
-        .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    const active = sortActiveEntries(entries);
     let idx = active.findIndex(e => e.key === targetKey);
     if (idx < 0)
         return [];
@@ -39,13 +57,7 @@ function buildMerklePathForKey(entries = [], targetKey = '') {
         const isRight = idx % 2 === 1;
         const sibIdx = isRight ? idx - 1 : (idx + 1 < level.length ? idx + 1 : idx);
         siblings.push({ position: isRight ? 'left' : 'right', hash: level[sibIdx] });
-        const next = [];
-        for (let i = 0; i < level.length; i += 2) {
-            const l = level[i];
-            const r = i + 1 < level.length ? level[i + 1] : level[i];
-            next.push(sha256HexSync(`cav-node:${l}:${r}`));
-        }
-        level = next;
+        level = foldMerkleLevel(level);
         idx = Math.floor(idx / 2);
     }
     return siblings;
@@ -54,8 +66,7 @@ function computeGlobalRootFromNamespaces(nsRoots = {}) {
     const keys = Object.keys(nsRoots).sort();
     if (!keys.length)
         return sha256HexSync('cav-global-empty');
-    const pairs = keys.map(k => `${k}:${nsRoots[k]}`).join('|');
-    return sha256HexSync(`cav-global-v1:${pairs}`);
+    return sha256HexSync(`cav-global-v1:${keys.map(k => `${k}:${nsRoots[k]}`).join('|')}`);
 }
 export function diffCavMerkleSummaries(localSummary = {}, remoteSummary = {}) {
     const localNs = localSummary?.namespaceRoots || {};
@@ -77,22 +88,19 @@ export function verifyCavMembershipProof(proof = {}, expectedRootHash = '') {
         return { valid: false, reason: 'missing_proof_fields' };
     }
     if (proof.payload !== undefined) {
-        const recomputedLeaf = hashLeaf(proof.namespace, proof.key, proof.payload);
-        if (recomputedLeaf !== proof.entryHash) {
+        if (hashLeaf(proof.namespace, proof.key, proof.payload) !== proof.entryHash) {
             return { valid: false, reason: 'leaf_hash_mismatch' };
         }
     }
     let cur = proof.entryHash;
-    const siblings = Array.isArray(proof.siblings) ? proof.siblings : [];
-    for (const sib of siblings) {
+    for (const sib of Array.isArray(proof.siblings) ? proof.siblings : []) {
         if (!sib?.hash)
             continue;
         cur = sib.position === 'left'
             ? sha256HexSync(`cav-node:${sib.hash}:${cur}`)
             : sha256HexSync(`cav-node:${cur}:${sib.hash}`);
     }
-    const nsMatch = !proof.namespaceRoot || cur === proof.namespaceRoot;
-    if (!nsMatch) {
+    if (proof.namespaceRoot && cur !== proof.namespaceRoot) {
         return { valid: false, reason: 'namespace_root_mismatch', computedNamespaceRoot: cur };
     }
     if (proof.namespaceRoots && typeof proof.namespaceRoots === 'object') {
@@ -112,7 +120,7 @@ export function verifyCavMembershipProof(proof = {}, expectedRootHash = '') {
         rootHash: proof.rootHash || expectedRootHash || '',
     };
 }
-function normalizeLiveThreadForCav(t = {}) {
+function normalizeLiveThread(t = {}) {
     return {
         id: String(t.id || ''),
         role: String(t.role || 'worker'),
@@ -123,13 +131,48 @@ function normalizeLiveThreadForCav(t = {}) {
         updatedAt: String(t.updatedAt || ''),
     };
 }
-function normalizeLiveEpisodeTaintForCav(ep = {}) {
+function normalizeLiveEpisodeTaint(ep = {}) {
     return {
         episodeId: String(ep.episode_id || ep.episodeId || ep.id || ''),
         taintStatus: String(ep.taint_status || ep.taintStatus || 'approved'),
         taintedReason: String(ep.tainted_reason || ep.taintedReason || ''),
         sourceKind: String(ep.source_kind || ep.sourceKind || ''),
         occurredAtMs: Number(ep.occurred_at_ms || ep.occurredAtMs || 0),
+    };
+}
+function normalizeWorkspaceTaint(taintState = {}) {
+    return {
+        workspaceTainted: Boolean(taintState.workspaceTainted),
+        files: taintState.files || {},
+        taintReasons: Array.isArray(taintState.taintReasons) ? taintState.taintReasons : [],
+    };
+}
+function buildMerkleStateFromEntries(entries, versionFallback) {
+    const byNs = groupActiveByNamespace(entries);
+    const namespaceRoots = {};
+    for (const [ns, list] of byNs.entries()) {
+        namespaceRoots[ns] = computeNamespaceRoot(list);
+    }
+    let maxVer = 0;
+    let maxTs = 0;
+    let activeCount = 0;
+    for (const e of entries) {
+        if (e.deleted)
+            continue;
+        activeCount += 1;
+        if (e.version > maxVer)
+            maxVer = e.version;
+        if (e.updatedAtMs > maxTs)
+            maxTs = e.updatedAtMs;
+    }
+    return {
+        ok: true,
+        rootHash: computeGlobalRootFromNamespaces(namespaceRoots),
+        version: maxVer || versionFallback,
+        entryCount: activeCount,
+        namespaceRoots,
+        updatedAtMs: maxTs,
+        byNs,
     };
 }
 export function createSqlCavSkipListStore({ sql }) {
@@ -170,7 +213,7 @@ export function createSqlCavSkipListStore({ sql }) {
         ensureSchema();
         return sql
             .all('SELECT * FROM cav_merkle_entries ORDER BY namespace ASC, entry_key ASC')
-            .map((r) => {
+            .map(r => {
             let payload = null;
             try {
                 payload = JSON.parse(String(r.payload_json || 'null'));
@@ -195,9 +238,8 @@ export function createSqlCavSkipListStore({ sql }) {
             return false;
         const nextHash = hashLeaf(ns, k, payloadObj);
         const existing = sql.get('SELECT entry_hash, deleted FROM cav_merkle_entries WHERE namespace = ? AND entry_key = ?', ns, k);
-        if (existing && !existing.deleted && existing.entry_hash === nextHash) {
+        if (existing && !existing.deleted && existing.entry_hash === nextHash)
             return false;
-        }
         versionCounter += 1;
         sql.run(`INSERT INTO cav_merkle_entries (
         namespace, entry_key, version, entry_hash, payload_json, updated_at_ms, deleted
@@ -223,46 +265,20 @@ export function createSqlCavSkipListStore({ sql }) {
         return true;
     };
     const getMerkleState = () => {
-        const all = loadAllEntries().filter((e) => !e.deleted);
-        const byNs = new Map();
-        let maxVer = 0;
-        let maxTs = 0;
-        for (const e of all) {
-            if (e.version > maxVer)
-                maxVer = e.version;
-            if (e.updatedAtMs > maxTs)
-                maxTs = e.updatedAtMs;
-            if (!byNs.has(e.namespace))
-                byNs.set(e.namespace, []);
-            byNs.get(e.namespace).push(e);
-        }
-        const namespaceRoots = {};
-        for (const [ns, list] of byNs.entries()) {
-            namespaceRoots[ns] = computeNamespaceRoot(list);
-        }
-        const rootHash = computeGlobalRootFromNamespaces(namespaceRoots);
-        return {
-            ok: true,
-            rootHash,
-            version: maxVer || versionCounter,
-            entryCount: all.length,
-            namespaceRoots,
-            updatedAtMs: maxTs,
-        };
+        const { byNs: _byNs, ...state } = buildMerkleStateFromEntries(loadAllEntries(), versionCounter);
+        return state;
     };
-    const recordStandingRulesAndAudit = ({ rules = null, auditLog = null, nowMs = Date.now() } = {}) => {
+    const recordStandingRulesAndAudit = ({ rules = null, auditLog = null, nowMs = Date.now(), } = {}) => {
         let changed = 0;
         if (Array.isArray(rules)) {
             for (const r of rules) {
-                if (!r?.id)
-                    continue;
-                if (upsertEntry('standing_rules', String(r.id), r, nowMs))
+                if (r?.id && upsertEntry('standing_rules', String(r.id), r, nowMs))
                     changed += 1;
             }
         }
         if (Array.isArray(auditLog)) {
             for (const a of auditLog) {
-                const key = String(a?.id || `${a?.ruleId || 'rule'}:${a?.tsMs || a?.createdAt || '0'}`);
+                const key = String(a?.id || `${String(a?.ruleId || 'rule')}:${String(a?.tsMs || a?.createdAt || '0')}`);
                 if (upsertEntry('standing_audit', key, a, nowMs))
                     changed += 1;
             }
@@ -273,20 +289,13 @@ export function createSqlCavSkipListStore({ sql }) {
         let changed = 0;
         if (taintState && typeof taintState === 'object') {
             const wsKey = `workspace:${String(workspaceId || 'default').trim() || 'default'}`;
-            const normTaint = {
-                workspaceTainted: Boolean(taintState.workspaceTainted),
-                files: taintState.files || {},
-                taintReasons: Array.isArray(taintState.taintReasons) ? taintState.taintReasons : [],
-            };
-            if (upsertEntry('taint_status', wsKey, normTaint, nowMs))
+            if (upsertEntry('taint_status', wsKey, normalizeWorkspaceTaint(taintState), nowMs))
                 changed += 1;
         }
         if (Array.isArray(episodes)) {
             for (const ep of episodes) {
-                const norm = normalizeLiveEpisodeTaintForCav(ep);
-                if (!norm.episodeId)
-                    continue;
-                if (upsertEntry('taint_status', `episode:${norm.episodeId}`, norm, nowMs))
+                const norm = normalizeLiveEpisodeTaint(ep);
+                if (norm.episodeId && upsertEntry('taint_status', `episode:${norm.episodeId}`, norm, nowMs))
                     changed += 1;
             }
         }
@@ -296,28 +305,24 @@ export function createSqlCavSkipListStore({ sql }) {
         let changed = 0;
         if (Array.isArray(threads)) {
             for (const t of threads) {
-                if (!t?.id)
-                    continue;
-                if (upsertEntry('threads', String(t.id), normalizeLiveThreadForCav(t), nowMs))
+                if (t?.id && upsertEntry('threads', String(t.id), normalizeLiveThread(t), nowMs))
                     changed += 1;
             }
         }
         if (Array.isArray(kgEpisodes) || workspaceTaint) {
-            const r = recordTaintStatus({ workspaceId, taintState: workspaceTaint, episodes: kgEpisodes, nowMs });
-            changed += r.changed;
+            changed += recordTaintStatus({ workspaceId, taintState: workspaceTaint, episodes: kgEpisodes, nowMs }).changed;
         }
         if (Array.isArray(standingRules) || Array.isArray(standingAudit)) {
-            const r = recordStandingRulesAndAudit({ rules: standingRules, auditLog: standingAudit, nowMs });
-            changed += r.changed;
+            changed += recordStandingRulesAndAudit({ rules: standingRules, auditLog: standingAudit, nowMs }).changed;
         }
         return { ok: true, changed };
     };
     const getProof = (namespace, key) => {
-        const state = getMerkleState();
+        const state = buildMerkleStateFromEntries(loadAllEntries(), versionCounter);
         const ns = String(namespace || '').trim().toLowerCase();
         const k = String(key || '').trim();
-        const all = loadAllEntries().filter((e) => e.namespace === ns && !e.deleted);
-        const entry = all.find((e) => e.key === k);
+        const nsList = state.byNs.get(ns) || [];
+        const entry = nsList.find(e => e.key === k);
         if (!entry) {
             return { ok: false, error: `Entry ${ns}:${k} not found`, rootHash: state.rootHash };
         }
@@ -328,34 +333,23 @@ export function createSqlCavSkipListStore({ sql }) {
             version: entry.version,
             entryHash: entry.entryHash,
             payload: entry.payload,
-            siblings: buildMerklePathForKey(all, k),
+            siblings: buildMerklePathForKey(nsList, k),
             namespaceRoot: state.namespaceRoots[ns] || '',
             namespaceRoots: state.namespaceRoots,
             rootHash: state.rootHash,
         };
     };
     const getDeltaSince = (sinceVersion = 0, { namespaces = null, limit = 500, includeProofs = false } = {}) => {
-        ensureSchema();
+        const all = loadAllEntries();
+        const state = buildMerkleStateFromEntries(all, versionCounter);
         const minVer = Math.max(0, Number(sinceVersion) || 0);
         const maxRows = Math.max(1, Math.min(2000, Number(limit) || 500));
         const nsSet = Array.isArray(namespaces) && namespaces.length ? new Set(namespaces) : null;
-        const state = getMerkleState();
-        const all = loadAllEntries();
-        const byNsActive = new Map();
-        if (includeProofs) {
-            for (const e of all) {
-                if (e.deleted)
-                    continue;
-                if (!byNsActive.has(e.namespace))
-                    byNsActive.set(e.namespace, []);
-                byNsActive.get(e.namespace).push(e);
-            }
-        }
-        const filtered = all
-            .filter((e) => e.version > minVer && (!nsSet || nsSet.has(e.namespace)))
+        const entries = all
+            .filter(e => e.version > minVer && (!nsSet || nsSet.has(e.namespace)))
             .sort((a, b) => a.version - b.version)
             .slice(0, maxRows)
-            .map((e) => {
+            .map(e => {
             const item = {
                 namespace: e.namespace,
                 key: e.key,
@@ -366,13 +360,12 @@ export function createSqlCavSkipListStore({ sql }) {
                 deleted: e.deleted,
             };
             if (includeProofs && !e.deleted) {
-                const nsList = byNsActive.get(e.namespace) || [];
                 item.proof = {
                     namespace: e.namespace,
                     key: e.key,
                     entryHash: e.entryHash,
                     payload: e.payload,
-                    siblings: buildMerklePathForKey(nsList, e.key),
+                    siblings: buildMerklePathForKey(state.byNs.get(e.namespace) || [], e.key),
                     namespaceRoot: state.namespaceRoots[e.namespace] || '',
                     namespaceRoots: state.namespaceRoots,
                     rootHash: state.rootHash,
@@ -386,7 +379,7 @@ export function createSqlCavSkipListStore({ sql }) {
             latestVersion: state.version,
             rootHash: state.rootHash,
             namespaceRoots: state.namespaceRoots,
-            entries: filtered,
+            entries,
         };
     };
     const applyRemoteDelta = (entries = [], { verifyProofs = true, expectedRemoteRoot = '' } = {}) => {
@@ -405,14 +398,11 @@ export function createSqlCavSkipListStore({ sql }) {
                     continue;
                 }
             }
-            if (e.deleted) {
+            if (e.deleted)
                 removeEntry(e.namespace, e.key);
-                appliedCount += 1;
-            }
-            else {
+            else
                 upsertEntry(e.namespace, e.key, e.payload, e.updatedAtMs || Date.now());
-                appliedCount += 1;
-            }
+            appliedCount += 1;
         }
         const nextState = getMerkleState();
         return {
@@ -430,9 +420,10 @@ export function createSqlCavSkipListStore({ sql }) {
         };
     };
     const verifyIntegrityAgainstLive = (liveInputs = {}) => {
-        const state = getMerkleState();
-        const stored = loadAllEntries().filter((e) => !e.deleted);
-        const storedMap = new Map(stored.map((e) => [`${e.namespace}:${e.key}`, e]));
+        const all = loadAllEntries();
+        const state = buildMerkleStateFromEntries(all, versionCounter);
+        const stored = all.filter(e => !e.deleted);
+        const storedMap = new Map(stored.map(e => [`${e.namespace}:${e.key}`, e]));
         const mismatches = [];
         const checkEntry = (ns, key, payload) => {
             const expectedHash = hashLeaf(ns, key, payload);
@@ -444,35 +435,22 @@ export function createSqlCavSkipListStore({ sql }) {
                 mismatches.push({ namespace: ns, key, reason: 'hash_mismatch', expectedHash: rec.entryHash, actualHash: expectedHash });
             }
         };
-        if (Array.isArray(liveInputs.threads)) {
-            for (const t of liveInputs.threads) {
-                if (!t?.id)
-                    continue;
-                checkEntry('threads', String(t.id), normalizeLiveThreadForCav(t));
-            }
+        for (const t of liveInputs.threads || []) {
+            if (t?.id)
+                checkEntry('threads', String(t.id), normalizeLiveThread(t));
         }
-        if (Array.isArray(liveInputs.kgEpisodes)) {
-            for (const ep of liveInputs.kgEpisodes) {
-                const norm = normalizeLiveEpisodeTaintForCav(ep);
-                if (!norm.episodeId)
-                    continue;
+        for (const ep of liveInputs.kgEpisodes || []) {
+            const norm = normalizeLiveEpisodeTaint(ep);
+            if (norm.episodeId)
                 checkEntry('taint_status', `episode:${norm.episodeId}`, norm);
-            }
         }
         if (liveInputs.workspaceTaint) {
             const wsId = String(liveInputs.workspaceId || 'default').trim() || 'default';
-            checkEntry('taint_status', `workspace:${wsId}`, {
-                workspaceTainted: Boolean(liveInputs.workspaceTaint.workspaceTainted),
-                files: liveInputs.workspaceTaint.files || {},
-                taintReasons: Array.isArray(liveInputs.workspaceTaint.taintReasons) ? liveInputs.workspaceTaint.taintReasons : [],
-            });
+            checkEntry('taint_status', `workspace:${wsId}`, normalizeWorkspaceTaint(liveInputs.workspaceTaint));
         }
-        if (Array.isArray(liveInputs.standingRules)) {
-            for (const r of liveInputs.standingRules) {
-                if (!r?.id)
-                    continue;
+        for (const r of liveInputs.standingRules || []) {
+            if (r?.id)
                 checkEntry('standing_rules', String(r.id), r);
-            }
         }
         return {
             ok: true,

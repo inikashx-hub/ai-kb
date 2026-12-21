@@ -1,1 +1,1 @@
-export * from '../research/agents/dtoc-placeholders.js';
+export * from '../research/agents/agent-loop-compaction.js';
