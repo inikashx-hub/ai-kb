@@ -369,7 +369,7 @@ export function parseMcpRegistryServerEntry(rawEntry = {}, { allowLocalhost = fa
         if (!candidateUrl || (rType && !/http|sse/.test(rType)))
             continue;
         const urlCheck = validateRemoteOAuthUrl(candidateUrl, { allowLocalhost });
-        if (!urlCheck.ok)
+        if (!urlCheck.ok || !urlCheck.url)
             continue;
         chosenEndpoint = urlCheck.url;
         transport = 'streamable_http';

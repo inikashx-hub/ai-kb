@@ -1135,6 +1135,17 @@ export function createLiveRepoAgentRunner(
   opts: LiveEvalLoopOptions & { traces?: LiveEvalTaskTrace[] } = {}
 ): (ctx: RepoAgentRunnerContext) => Promise<RepoAgentRunnerOutput> {
   return async (ctx: RepoAgentRunnerContext): Promise<RepoAgentRunnerOutput> => {
+    const uc = ctx.ultracodeCandidate;
+    const ucBlock = uc
+      ? [
+          `\nUltracode Candidate Strategy (${uc.strategyLabel || uc.strategy || uc.candidateId}):`,
+          uc.approachHint ? `Approach: ${uc.approachHint}` : '',
+          uc.focusFiles.length > 0 ? `Prioritize inspecting: ${uc.focusFiles.join(', ')}` : '',
+          uc.pdrPrompt ? `\nRefinement Guidance:\n${uc.pdrPrompt}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : '';
     const prompt = [
       `Task: ${ctx.task.title}`,
       `ID: ${ctx.task.id}`,
@@ -1143,6 +1154,7 @@ export function createLiveRepoAgentRunner(
       '',
       `Verification command: ${ctx.task.testCommand}`,
       ctx.task.targetFiles.length > 0 ? `Hinted target files: ${ctx.task.targetFiles.join(', ')}` : '',
+      ucBlock,
       ctx.stratumPromptContext ? `\nRepository memory context (Stratum):\n${ctx.stratumPromptContext}` : '',
       ctx.assaySummary ? `\nVerification cache context (Assay):\n${ctx.assaySummary}` : '',
     ]

@@ -218,8 +218,8 @@ async function startRecordingDrill(): Promise<void> {
     startBtn?.classList.add("hidden");
     stopBtn?.classList.remove("hidden");
     if (line) line.textContent = "Recording... Start speaking immediately to minimize onset delay.";
-  } catch (err: any) {
-    if (line) line.textContent = err?.message || "Could not access microphone.";
+  } catch (err: unknown) {
+    if (line) line.textContent = err instanceof Error ? err.message : "Could not access microphone.";
   }
 }
 
@@ -258,8 +258,8 @@ async function auditOrScoreRecording(endpoint: string): Promise<void> {
     } else {
       fbBox.textContent = JSON.stringify(data);
     }
-  } catch (err: any) {
-    fbBox.textContent = err?.message || "Failed to evaluate audio clip.";
+  } catch (err: unknown) {
+    fbBox.textContent = err instanceof Error ? err.message : "Failed to evaluate audio clip.";
   }
 }
 
@@ -308,8 +308,8 @@ async function sendLite4gTextTurn(): Promise<void> {
       lite4gHistory.push({ role: "model", parts: [{ text: full }] });
       speakLocal(full);
     }
-  } catch (err: any) {
-    fbBox.textContent = err?.message || "4G Lite stream error.";
+  } catch (err: unknown) {
+    fbBox.textContent = err instanceof Error ? err.message : "4G Lite stream error.";
   }
 }
 

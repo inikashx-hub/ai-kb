@@ -107,13 +107,17 @@ export declare function filterMcpMarketplace(catalog?: ({
 export declare function validateRemoteOAuthUrl(rawUrl?: string, { allowLocalhost }?: {
     allowLocalhost?: boolean;
 }): {
-    ok: true;
+    ok: boolean;
+    error: string;
+    url?: undefined;
+    origin?: undefined;
+    hostname?: undefined;
+} | {
+    error?: undefined;
+    ok: boolean;
     url: string;
     origin: string;
     hostname: string;
-} | {
-    ok: false;
-    error: string;
 };
 /**
  * Normalize an Official MCP Registry `server.json` record (v0 / v0.1 format: `{ server, _meta }` or direct object)

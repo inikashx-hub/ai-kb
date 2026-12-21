@@ -494,17 +494,18 @@ async function runIsolatedPython({ runId, code, threadId, inputFiles = {} }) {
         py = await ensurePyodideLoaded(runId);
     }
     catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err || '');
         return {
             ok: false,
             language: 'python',
             stdout: '',
-            stderr: `Unable to load Python WASM runtime (${err?.message || 'offline or CDN unreachable'}). JavaScript sandbox runs offline immediately.`,
+            stderr: `Unable to load Python WASM runtime (${errMsg || 'offline or CDN unreachable'}). JavaScript sandbox runs offline immediately.`,
             returnValue: '',
             tableData: null,
             svgOutput: '',
             filesCreated: [],
             durationMs: 0,
-            error: `Python runtime unavailable: ${err?.message || 'network unreachable'}`,
+            error: `Python runtime unavailable: ${errMsg || 'network unreachable'}`,
         };
     }
     // Mount thread scratch files into MEMFS /scratch
@@ -600,9 +601,10 @@ json.dumps({
         payload = JSON.parse(rawJson);
     }
     catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err || 'Python execution error');
         payload = {
             stdout: '',
-            stderr: String(err?.message || err || 'Python execution error'),
+            stderr: errMsg,
             returnValue: '',
             tableRaw: null,
             svgRaw: '',
@@ -695,6 +697,7 @@ workerGlobal.onmessage = async (event) => {
         }
     }
     catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err || 'Sandbox worker error');
         workerGlobal.postMessage({
             type: 'result',
             runId,
@@ -702,10 +705,10 @@ workerGlobal.onmessage = async (event) => {
                 ok: false,
                 language: msg.language || 'python',
                 stdout: '',
-                stderr: String(err?.message || err || 'Sandbox worker error'),
+                stderr: errMsg,
                 returnValue: '',
                 durationMs: 0,
-                error: String(err?.message || 'Sandbox worker error'),
+                error: errMsg,
             },
         });
     }

@@ -18,12 +18,29 @@ export interface LayeredRepoRules {
 }
 export interface CompiledRepoPolicies {
     prRequiredSections: string[];
+    requiredPrSections: string[];
     deniedPaths: string[];
+    forbiddenPaths: string[];
+    requireTestsWhenChanging: string[];
+    requiredTestFiles: string[];
     requiredChecks: string[];
+    fileNaming: '' | 'kebab-case' | 'camelCase' | 'snake_case';
+    forbidConsoleLog: boolean;
+    forbidTodo: boolean;
+    requireLintCheck: boolean;
+    requireConventionalCommit: boolean;
+    requireAiDisclosure: boolean;
+    ruleCount: number;
     notes: string[];
 }
 export interface RepoPolicyEvaluationResult {
+    ok: boolean;
     passed: boolean;
+    passedCount: number;
+    failedCount: number;
+    totalCount: number;
+    summary: string;
+    actionableDiff: string;
     violations: Array<{
         rule: string;
         severity: 'error' | 'warning';
@@ -53,18 +70,6 @@ export declare function layerRepoRuleFiles(entries?: RepoRuleEntry[], { activePa
 export declare function compileRepoPolicies(files?: RepoRuleEntry[], { prTemplateContent }?: {
     prTemplateContent?: string;
 }): CompiledRepoPolicies;
-export interface RepoPolicyEvaluationResult {
-    ok: boolean;
-    passed: boolean;
-    summary: string;
-    actionableDiff: string;
-    violations: Array<{
-        rule: string;
-        severity: 'error' | 'warning';
-        message: string;
-    }>;
-    warnings: string[];
-}
 export declare function evaluateRepoPolicies(policies?: Partial<CompiledRepoPolicies>, { changedFiles, diffText, commitMessage, prTitle, prBody, checksPassed, diagnostics, testRun, lintPassed, }?: {
     changedFiles?: string[];
     diffText?: string;
@@ -72,8 +77,13 @@ export declare function evaluateRepoPolicies(policies?: Partial<CompiledRepoPoli
     prTitle?: string;
     prBody?: string;
     checksPassed?: string[];
-    diagnostics?: any;
-    testRun?: any;
+    diagnostics?: {
+        ok?: boolean;
+        errorCount?: number;
+    };
+    testRun?: {
+        ok?: boolean;
+    };
     lintPassed?: boolean;
 }): RepoPolicyEvaluationResult;
 export declare function buildTurnCheckpointRecord({ checkpointId, sessionId, threadId, turnIndex, nodeCount, lastNodeId, label, gitCommit, gitTree, modifiedFiles, createdAt, }?: Partial<TurnCheckpointRecord>): TurnCheckpointRecord;

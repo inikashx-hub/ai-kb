@@ -125,7 +125,7 @@ export declare function evaluatePluginBundle(plugin: any, skills?: any[], hooksV
     results: any;
 };
 export declare function normalizeProvenanceIds(...inputs: any[]): string[];
-export declare function appendProvenanceEdge(record: any, parents?: string[]): any;
+export declare function appendProvenanceEdge(record: unknown, parents?: string | string[]): unknown;
 export declare function createTeamTaskRecord({ id: explicitId, title, description, priority, blockedBy, provenanceId, tags, createdBy, }?: Record<string, any>): {
     ok: boolean;
     error: string;
@@ -211,6 +211,10 @@ export declare function quarantineProvenanceSubgraph(board: {
     reason: string;
     affectedTasks: never[];
     affectedMessages: never[];
+    quarantinedTaskIds: never[];
+    quarantinedMessageIds: never[];
+    untouchedTaskIds: never[];
+    untouchedMessageIds: never[];
     originId?: undefined;
     flaggedBy?: undefined;
 } | {
@@ -218,6 +222,10 @@ export declare function quarantineProvenanceSubgraph(board: {
     originId: string;
     affectedTasks: string[];
     affectedMessages: string[];
+    quarantinedTaskIds: string[];
+    quarantinedMessageIds: string[];
+    untouchedTaskIds: string[];
+    untouchedMessageIds: string[];
     reason: string;
     flaggedBy: string;
 };
@@ -234,6 +242,7 @@ export declare function summarizeTeamState({ tasks, messages, permissions, viewe
     blockedTasks: number;
     doneTasks: number;
     quarantinedTasks: number;
+    quarantinedMessages: number;
     totalMessages: number;
     unreadMessages: number;
     pendingPermissions: number;

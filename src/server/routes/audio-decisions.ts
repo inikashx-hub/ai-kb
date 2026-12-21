@@ -63,7 +63,7 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
           onsetDelaySec: checked.value.onsetDelaySec,
           durationSec: checked.value.durationSec,
         });
-      } catch (err: any) {
+      } catch (err: unknown) {
         lastErr = err;
         if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
           tracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
@@ -136,7 +136,7 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
           recommendedLogScore: Math.max(1, Math.min(5, Math.round(avgScore5))),
           clips: clipResults,
         });
-      } catch (err: any) {
+      } catch (err: unknown) {
         lastErr = err;
         if (pos + 1 < orderedKeys.length && shouldRotateGeminiKey(err)) {
           tracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
@@ -413,7 +413,7 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
         try {
           try {
             await runStreamWithClient(ai);
-          } catch (primaryErr: any) {
+          } catch (primaryErr: unknown) {
             const { code: primaryCode } = unwrapGeminiError(primaryErr);
             const canFallbackVertex =
               !aborted &&
@@ -426,7 +426,7 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
             if (!vertexAi) throw primaryErr;
             try {
               await runStreamWithClient(vertexAi);
-            } catch (vertexErr: any) {
+            } catch (vertexErr: unknown) {
               throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
             }
           }
@@ -439,7 +439,7 @@ export function registerAudioDecisionRoutes(app: Express, ctx: ServerRuntimeCont
           usedThinkingLevel = effectiveLevelKey;
           completed = true;
           break;
-        } catch (err: any) {
+        } catch (err: unknown) {
           clearTimeout(attemptTimer);
           const finalErr = timedOut
             ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })

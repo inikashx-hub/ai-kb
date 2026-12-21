@@ -7,8 +7,17 @@ export interface ObservationMaskStats {
   charsBefore: number;
   charsAfter: number;
   charsSaved: number;
+  savedChars: number;
+  savedPct: number;
+  skippedErrorCount: number;
+  skippedShortCount: number;
   staleEpochMaskedCount: number;
   supersededPathMaskedCount: number;
+  roundsEvaluated: number;
+  roundsMasked: number;
+  totalObservationsMasked: number;
+  totalSavedChars: number;
+  peakSavedPct: number;
 }
 
 const READ_INSPECTION_TOOLS: readonly string[] = [
@@ -45,8 +54,17 @@ export function createObservationMaskAccumulator(): ObservationMaskStats {
     charsBefore: 0,
     charsAfter: 0,
     charsSaved: 0,
+    savedChars: 0,
+    savedPct: 0,
+    skippedErrorCount: 0,
+    skippedShortCount: 0,
     staleEpochMaskedCount: 0,
     supersededPathMaskedCount: 0,
+    roundsEvaluated: 0,
+    roundsMasked: 0,
+    totalObservationsMasked: 0,
+    totalSavedChars: 0,
+    peakSavedPct: 0,
   };
 }
 
@@ -54,13 +72,26 @@ export function recordObservationMaskStats(
   acc: ObservationMaskStats,
   stats: Partial<ObservationMaskStats> = {}
 ): ObservationMaskStats {
-  acc.maskedCount += Number(stats.maskedCount || 0);
+  const masked = Number(stats.maskedCount || 0);
+  const saved = Number(stats.charsSaved ?? stats.savedChars ?? 0);
+  const pct = Number(stats.savedPct || 0);
+
+  acc.maskedCount += masked;
   acc.totalToolResponses += Number(stats.totalToolResponses || 0);
   acc.charsBefore += Number(stats.charsBefore || 0);
   acc.charsAfter += Number(stats.charsAfter || 0);
-  acc.charsSaved += Number(stats.charsSaved || 0);
+  acc.charsSaved += saved;
+  acc.savedChars += saved;
+  acc.skippedErrorCount += Number(stats.skippedErrorCount || 0);
+  acc.skippedShortCount += Number(stats.skippedShortCount || 0);
   acc.staleEpochMaskedCount += Number(stats.staleEpochMaskedCount || 0);
   acc.supersededPathMaskedCount += Number(stats.supersededPathMaskedCount || 0);
+  acc.roundsEvaluated += 1;
+  if (masked > 0) acc.roundsMasked += 1;
+  acc.totalObservationsMasked += masked;
+  acc.totalSavedChars += saved;
+  acc.peakSavedPct = Math.max(acc.peakSavedPct, pct);
+  acc.savedPct = acc.charsBefore > 0 ? Math.round((acc.charsSaved / acc.charsBefore) * 1000) / 10 : 0;
   return acc;
 }
 
@@ -71,10 +102,19 @@ function getResponseObject(raw: unknown): Record<string, unknown> | null {
   return null;
 }
 
+function unwrapPayloadObject(respObj: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!respObj) return null;
+  const nested = respObj.result;
+  if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+    return nested as Record<string, unknown>;
+  }
+  return respObj;
+}
+
 function readObservedEpoch(resp: unknown): number | null {
   const obj = getResponseObject(resp);
-  if (!obj) return null;
-  const raw = obj.worktreeEpoch;
+  const payload = unwrapPayloadObject(obj);
+  const raw = obj?.worktreeEpoch ?? payload?.worktreeEpoch;
   if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
     return Math.floor(raw);
   }
@@ -91,16 +131,21 @@ function normalizeEpochPath(raw: unknown): string {
 
 function readObservedPath(resp: unknown): string {
   const obj = getResponseObject(resp);
-  if (!obj) return '';
-  return normalizeEpochPath(obj.path ?? obj.filePath ?? obj.targetPath ?? '');
+  const payload = unwrapPayloadObject(obj);
+  const candidate =
+    obj?.path ?? obj?.filePath ?? obj?.targetPath ??
+    payload?.path ?? payload?.filePath ?? payload?.targetPath ?? '';
+  return normalizeEpochPath(candidate);
 }
 
 function readObservedMutationPaths(resp: unknown): string[] {
   const single = readObservedPath(resp);
   const obj = getResponseObject(resp);
+  const payload = unwrapPayloadObject(obj);
   const out: string[] = [];
   if (single) out.push(single);
-  const multi = obj?.changedFiles ?? obj?.files ?? obj?.revertedFiles;
+  const multi = obj?.changedFiles ?? obj?.files ?? obj?.revertedFiles ??
+    payload?.changedFiles ?? payload?.files ?? payload?.revertedFiles;
   if (Array.isArray(multi)) {
     for (const item of multi) {
       const p = typeof item === 'string'
@@ -112,9 +157,6 @@ function readObservedMutationPaths(resp: unknown): string[] {
   return out;
 }
 
-/**
- * Scan tool response turns to find the highest observed worktreeEpoch.
- */
 export function extractLatestWorktreeEpoch(contents: readonly unknown[] = []): number | null {
   if (!Array.isArray(contents)) return null;
   let maxEpoch: number | null = null;
@@ -131,9 +173,6 @@ export function extractLatestWorktreeEpoch(contents: readonly unknown[] = []): n
   return maxEpoch;
 }
 
-/**
- * Scan write/mutation tool responses to extract the latest mutated worktreeEpoch per relative file path.
- */
 export function extractFileEpochs(contents: readonly unknown[] = []): Record<string, number> {
   const out: Record<string, number> = {};
   if (!Array.isArray(contents)) return out;
@@ -146,7 +185,8 @@ export function extractFileEpochs(contents: readonly unknown[] = []): Record<str
       const toolName = String(fnResp.name || '');
       if (!WRITE_MUTATION_TOOLS.includes(toolName)) continue;
       const respObj = getResponseObject(fnResp.response);
-      if (respObj?.ok === false) continue;
+      const payload = unwrapPayloadObject(respObj);
+      if (respObj?.ok === false || payload?.ok === false) continue;
       const ep = readObservedEpoch(fnResp.response);
       if (ep === null) continue;
       for (const relPath of readObservedMutationPaths(fnResp.response)) {
@@ -157,16 +197,23 @@ export function extractFileEpochs(contents: readonly unknown[] = []): Record<str
   return out;
 }
 
-/**
- * Mask older OR epoch-superseded tool observations before sending context to the model.
- * - Preserves `code_plan` and recent non-stale observations.
- * - Immediately masks stale-epoch inspection/read outputs (`observedEpoch < targetEpoch`)
- *   using per-file `fileEpochs` when supplied (leaving untouched files intact) or global `latestEpoch`.
- * - Also masks earlier reads of files that were subsequently re-read or mutated.
- * - Avoids double-masking already-masked payloads.
- */
+interface ContentPartLike {
+  functionResponse?: {
+    id?: string;
+    name?: string;
+    response?: unknown;
+  };
+  [key: string]: unknown;
+}
+
+interface ContentTurnLike {
+  role?: string;
+  parts?: ContentPartLike[];
+  [key: string]: unknown;
+}
+
 export function maskOldToolResponsesForPrompt(
-  contents: any[] = [],
+  contents: ContentTurnLike[] = [],
   opts: {
     enabled?: boolean;
     keepLastTurns?: number;
@@ -176,7 +223,7 @@ export function maskOldToolResponsesForPrompt(
     maskStaleEpoch?: boolean;
     maskSupersededPaths?: boolean;
   } = {}
-): { contents: any[]; stats: ObservationMaskStats } {
+): { contents: ContentTurnLike[]; stats: ObservationMaskStats } {
   const arr = Array.isArray(contents) ? contents : [];
   const stats = createObservationMaskAccumulator();
   if (opts.enabled === false || arr.length === 0) {
@@ -185,9 +232,19 @@ export function maskOldToolResponsesForPrompt(
 
   const keepLast = Math.max(0, Number(opts.keepLastTurns ?? DEFAULT_OBSERVATION_KEEP_LAST_TURNS));
   const minChars = Math.max(120, Number(opts.minChars ?? DEFAULT_OBSERVATION_MASK_MIN_CHARS));
-  const cutoffIdx = Math.max(0, arr.length - keepLast * 2);
   const maskStaleEpoch = opts.maskStaleEpoch !== false;
   const maskSupersededPaths = opts.maskSupersededPaths !== false;
+
+  // Identify tool-response turn indices so keepLastTurns protects the last K tool turns
+  // regardless of whether model turns are interleaved.
+  const toolTurnIndices: number[] = [];
+  for (let i = 0; i < arr.length; i += 1) {
+    const turn = arr[i];
+    if (turn && Array.isArray(turn.parts) && turn.parts.some(p => Boolean(p?.functionResponse?.response))) {
+      toolTurnIndices.push(i);
+    }
+  }
+  const protectedTurnSet = new Set(keepLast > 0 ? toolTurnIndices.slice(-keepLast) : []);
 
   const detectedEpoch = extractLatestWorktreeEpoch(arr);
   const explicitEpoch =
@@ -217,7 +274,6 @@ export function maskOldToolResponsesForPrompt(
     }
   }
 
-  // Build map of the last turn index where each path was read or mutated
   const latestPathActivityIdx = new Map<string, number>();
   for (let i = 0; i < arr.length; i += 1) {
     const turn = arr[i];
@@ -235,19 +291,24 @@ export function maskOldToolResponsesForPrompt(
 
   const out = arr.map((turn, idx) => {
     if (!turn || !Array.isArray(turn.parts)) return turn;
+    const isProtectedRecent = protectedTurnSet.has(idx);
     let mutated = false;
-    const nextParts = turn.parts.map((part: any) => {
+    const nextParts = turn.parts.map((part: ContentPartLike) => {
       if (!part?.functionResponse?.response) return part;
       const toolName = String(part.functionResponse.name || 'tool');
       const resp = part.functionResponse.response;
       const respObj = getResponseObject(resp);
+      const payloadObj = unwrapPayloadObject(respObj);
+      const hasNestedResult = Boolean(
+        respObj && respObj.result && typeof respObj.result === 'object' && !Array.isArray(respObj.result)
+      );
 
       stats.totalToolResponses += 1;
       const serialized = typeof resp === 'string' ? resp : JSON.stringify(resp);
       stats.charsBefore += serialized.length;
 
       // Never double-mask or mask invariant planning state
-      if (respObj?._masked === true || NEVER_MASK_TOOLS.includes(toolName)) {
+      if (respObj?._masked === true || payloadObj?.masked === true || NEVER_MASK_TOOLS.includes(toolName)) {
         stats.charsAfter += serialized.length;
         return part;
       }
@@ -255,7 +316,7 @@ export function maskOldToolResponsesForPrompt(
       const observedEpoch = readObservedEpoch(resp);
       const relPath = readObservedPath(resp);
       const isReadTool = READ_INSPECTION_TOOLS.includes(toolName);
-      const isFailed = respObj?.ok === false;
+      const isFailed = respObj?.ok === false || payloadObj?.ok === false;
 
       const fileTargetEpoch = relPath ? (effectiveFileEpochs.get(relPath) ?? null) : null;
       const targetEpoch = relPath && hasExplicitFileEpochs ? fileTargetEpoch : latestEpoch;
@@ -277,13 +338,24 @@ export function maskOldToolResponsesForPrompt(
         lastIdxForPath !== undefined &&
         lastIdxForPath > idx;
 
-      const isOldTurn = idx < cutoffIdx && serialized.length >= minChars;
+      const isOldTurn = !isProtectedRecent;
 
-      // Only mask when stale-epoch, superseded-path (with non-trivial payload), or old turn
+      if (isOldTurn && isFailed && !isStaleEpoch && !isSupersededPath) {
+        stats.skippedErrorCount += 1;
+        stats.charsAfter += serialized.length;
+        return part;
+      }
+
+      if (isOldTurn && !isStaleEpoch && !isSupersededPath && serialized.length < minChars) {
+        stats.skippedShortCount += 1;
+        stats.charsAfter += serialized.length;
+        return part;
+      }
+
       const shouldMask =
         (isStaleEpoch && serialized.length >= 180) ||
         (isSupersededPath && serialized.length >= 180) ||
-        isOldTurn;
+        (isOldTurn && !isFailed && serialized.length >= minChars);
 
       if (!shouldMask) {
         stats.charsAfter += serialized.length;
@@ -296,26 +368,42 @@ export function maskOldToolResponsesForPrompt(
         toolName,
         originalChars: serialized.length,
       };
+      let hint = `Older ${toolName} observation masked${relPath ? ` for ${relPath}` : ''}; re-read if needed.`;
       if (isStaleEpoch) {
         maskedPayload._staleEpoch = true;
         maskedPayload.observedEpoch = observedEpoch;
         maskedPayload.currentEpoch = targetEpoch;
         if (relPath) maskedPayload.path = relPath;
+        hint = `Stale observation masked: worktree epoch ${observedEpoch} < ${targetEpoch}; re-read${relPath ? ` ${relPath}` : ''} before editing.`;
         maskedPayload.preview = `${preview}... [stale observation masked: worktree epoch ${observedEpoch} < ${targetEpoch}; re-read before editing]`;
         stats.staleEpochMaskedCount += 1;
       } else if (isSupersededPath) {
         maskedPayload._superseded = true;
         maskedPayload.path = relPath;
+        hint = `Superseded observation masked: "${relPath}" was re-read or mutated in a newer turn.`;
         maskedPayload.preview = `${preview}... [superseded observation masked: "${relPath}" was re-read or mutated in a newer turn]`;
         stats.supersededPathMaskedCount += 1;
       } else {
+        if (relPath) maskedPayload.path = relPath;
         maskedPayload.preview = `${preview}... [masked older observation]`;
+      }
+
+      if (hasNestedResult) {
+        maskedPayload.result = {
+          masked: true,
+          ...(relPath ? { path: relPath } : {}),
+          ...(payloadObj?.totalLines !== undefined ? { totalLines: payloadObj.totalLines } : {}),
+          originalChars: serialized.length,
+          hint,
+        };
       }
 
       const maskedLen = JSON.stringify(maskedPayload).length;
       stats.maskedCount += 1;
       stats.charsAfter += maskedLen;
-      stats.charsSaved += Math.max(0, serialized.length - maskedLen);
+      const saved = Math.max(0, serialized.length - maskedLen);
+      stats.charsSaved += saved;
+      stats.savedChars += saved;
       mutated = true;
       return {
         ...part,
@@ -328,5 +416,6 @@ export function maskOldToolResponsesForPrompt(
     return mutated ? { ...turn, parts: nextParts } : turn;
   });
 
+  stats.savedPct = stats.charsBefore > 0 ? Math.round((stats.charsSaved / stats.charsBefore) * 1000) / 10 : 0;
   return { contents: out, stats };
 }

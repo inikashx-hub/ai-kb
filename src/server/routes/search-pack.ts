@@ -114,7 +114,7 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
         let payload: any;
         try {
           payload = await runEmbedWithClient(ai);
-        } catch (primaryErr: any) {
+        } catch (primaryErr: unknown) {
           if (clientClosed) return undefined;
           const { code: primaryCode } = unwrapGeminiError(primaryErr);
           const canFallbackVertex =
@@ -124,7 +124,7 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
           if (!vertexAi) throw primaryErr;
           try {
             payload = await runEmbedWithClient(vertexAi);
-          } catch (vertexErr: any) {
+          } catch (vertexErr: unknown) {
             throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
           }
         }
@@ -134,7 +134,7 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
           wsCtx?.recordQuotaUsage?.({ kind: 'embed', model: 'gemini-embedding-2', tokensEst: 80 });
         } catch {}
         return res.json(payload);
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (clientClosed || res.writableEnded) return undefined;
         lastErr = err;
         if (isKeyAuthOrDisabledError(err)) {
@@ -142,7 +142,7 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
         }
         if (
           pos + 1 < orderedKeys.length &&
-          Number(err?.status) !== 504 &&
+          Number((err as { status?: unknown })?.status) !== 504 &&
           (shouldRotateGeminiKey(err) || (isVertexExpressKey(apiKey) && isModelUnavailableError(err)))
         ) {
           tracker.setPreferredKeyIndex(orderedKeys[pos + 1].idx);
@@ -280,9 +280,10 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
         ...searchOut.toolResult,
         ...(radarOut ? { radar: radarOut.toolResult } : {}),
       });
-    } catch (err: any) {
-      if (clientClosed || res.writableEnded || err?.name === 'AbortError') return undefined;
-      return res.status(500).json({ error: String(err?.message || 'KB search failed') });
+    } catch (err: unknown) {
+      const errObj = err as { name?: string; message?: unknown };
+      if (clientClosed || res.writableEnded || errObj?.name === 'AbortError') return undefined;
+      return res.status(500).json({ error: String(errObj?.message || 'KB search failed') });
     }
   });
 
@@ -338,9 +339,10 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
         durationMs: out.durationMs,
         ...out.toolResult,
       });
-    } catch (err: any) {
-      if (clientClosed || res.writableEnded || err?.name === 'AbortError') return undefined;
-      return res.status(500).json({ error: String(err?.message || 'Pack read failed') });
+    } catch (err: unknown) {
+      const errObj = err as { name?: string; message?: unknown };
+      if (clientClosed || res.writableEnded || errObj?.name === 'AbortError') return undefined;
+      return res.status(500).json({ error: String(errObj?.message || 'Pack read failed') });
     }
   });
 
@@ -402,9 +404,10 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
         ...out.toolResult,
         citedSources: toolCtx.citedSources || [],
       });
-    } catch (err: any) {
-      if (clientClosed || res.writableEnded || err?.name === 'AbortError') return undefined;
-      return res.status(500).json({ error: String(err?.message || 'Corpus grep failed') });
+    } catch (err: unknown) {
+      const errObj = err as { name?: string; message?: unknown };
+      if (clientClosed || res.writableEnded || errObj?.name === 'AbortError') return undefined;
+      return res.status(500).json({ error: String(errObj?.message || 'Corpus grep failed') });
     }
   });
 }

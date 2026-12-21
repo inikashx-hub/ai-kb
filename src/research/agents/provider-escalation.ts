@@ -1,10 +1,96 @@
 export type EscalationProvider = 'gemini' | 'anthropic' | 'openai';
 
+export const DEFAULT_EXPLORATION_MODEL = 'gemini-4-hydrogen';
+
 export interface EscalationTarget {
   provider: EscalationProvider;
   model: string;
   baseUrl?: string;
   tier?: 'standard' | 'frontier';
+  priority?: number;
+  passRate?: number;
+  attempts?: number;
+}
+
+export interface EscalationUsageAcc {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+}
+
+export interface AcRouterFeedbackEntry {
+  signature?: string;
+  bucket?: string;
+  provider?: string;
+  model?: string;
+  pass?: boolean;
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+  escalated?: boolean;
+  at?: string;
+}
+
+export interface PartialTrajectorySignals {
+  round: number;
+  recentErrors: number;
+  repeatedEditFailures: boolean;
+  editFailureCount: number;
+  failingTests: boolean;
+  growingStackTrace: boolean;
+  filesTouchedCount: number;
+  filesTouched: string[];
+}
+
+export interface GeminiContentPart {
+  text?: string;
+  functionCall?: { id?: string; name?: string; args?: Record<string, unknown> };
+  functionResponse?: { id?: string; name?: string; response?: Record<string, unknown> };
+}
+
+export interface GeminiTurn {
+  role?: string;
+  parts?: GeminiContentPart[];
+}
+
+export interface ToolDeclarationLike {
+  name?: string;
+  description?: string;
+  parameters?: Record<string, unknown>;
+}
+
+function isPrivateOrLocalHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h || h === 'localhost' || h === '::1' || h === '0.0.0.0' || h.endsWith('.local') || h.endsWith('.internal')) {
+    return true;
+  }
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a === 127 || a === 10 || a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  if (h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80:')) return true;
+  return false;
+}
+
+export function validateExternalBaseUrl(rawUrl = '', fallbackUrl = ''): string {
+  const fallback = String(fallbackUrl || '').replace(/\/+$/, '');
+  const candidate = String(rawUrl || '').trim();
+  if (!candidate) return fallback;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return fallback;
+    if (parsed.username || parsed.password) return fallback;
+    if (isPrivateOrLocalHost(parsed.hostname)) return fallback;
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return fallback;
+  }
 }
 
 export function detectProviderForModel(model = ''): EscalationProvider {
@@ -18,31 +104,399 @@ export function detectProviderForModel(model = ''): EscalationProvider {
   return 'gemini';
 }
 
-export function getAvailableEscalationTargets(env: Record<string, any> = {}): EscalationTarget[] {
+function stripProviderPrefix(model: string, provider: EscalationProvider): string {
+  const clean = String(model || '').trim();
+  const prefix = `${provider}/`;
+  return clean.toLowerCase().startsWith(prefix) ? clean.slice(prefix.length) : clean;
+}
+
+export function collectProviderApiKeys(env: Record<string, unknown> = {}) {
+  const geminiKey = String(env.GEMINI_API_KEY || '').trim();
+  const anthropicKey = String(env.ANTHROPIC_API_KEY || '').trim();
+  const openaiKey = String(env.OPENAI_API_KEY || '').trim();
+  const anthropicModel = stripProviderPrefix(
+    String(env.ANTHROPIC_ESCALATION_MODEL || 'claude-sonnet-4-5'),
+    'anthropic'
+  );
+  const openaiModel = stripProviderPrefix(
+    String(env.OPENAI_ESCALATION_MODEL || 'gpt-4.1'),
+    'openai'
+  );
+  const geminiEscalationModel = stripProviderPrefix(
+    String(env.GEMINI_ESCALATION_MODEL || ''),
+    'gemini'
+  );
+  return {
+    geminiKey,
+    anthropicKey,
+    openaiKey,
+    hasGemini: Boolean(geminiKey),
+    hasAnthropic: Boolean(anthropicKey),
+    hasOpenai: Boolean(openaiKey),
+    anthropicModel,
+    openaiModel,
+    geminiEscalationModel,
+    anthropicBaseUrl: validateExternalBaseUrl(String(env.ANTHROPIC_BASE_URL || ''), 'https://api.anthropic.com'),
+    openaiBaseUrl: validateExternalBaseUrl(String(env.OPENAI_BASE_URL || ''), 'https://api.openai.com/v1'),
+  };
+}
+
+interface GetTargetsOptions {
+  env?: Record<string, unknown>;
+  currentModel?: string;
+  allowPaidGeminiEscalation?: boolean;
+}
+
+export function getAvailableEscalationTargets(
+  envOrOpts: Record<string, unknown> | GetTargetsOptions = {}
+): EscalationTarget[] {
+  const isOptsObj =
+    Boolean(envOrOpts) &&
+    typeof envOrOpts === 'object' &&
+    'env' in envOrOpts &&
+    typeof (envOrOpts as GetTargetsOptions).env === 'object';
+  const env: Record<string, unknown> = (isOptsObj ? (envOrOpts as GetTargetsOptions).env : (envOrOpts as Record<string, unknown>)) || {};
+  const currentModel = isOptsObj ? String((envOrOpts as GetTargetsOptions).currentModel || '') : '';
+  const allowPaidGemini = isOptsObj ? Boolean((envOrOpts as GetTargetsOptions).allowPaidGeminiEscalation) : false;
+
+  const cfg = collectProviderApiKeys(env);
   const targets: EscalationTarget[] = [];
-  if (env.ANTHROPIC_API_KEY) {
+  if (cfg.hasAnthropic) {
     targets.push({
       provider: 'anthropic',
-      model: String(env.ANTHROPIC_ESCALATION_MODEL || 'claude-sonnet-4-5'),
-      baseUrl: String(env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com'),
+      model: cfg.anthropicModel,
+      baseUrl: cfg.anthropicBaseUrl,
       tier: 'frontier',
+      priority: 1,
     });
   }
-  if (env.OPENAI_API_KEY) {
+  if (cfg.hasOpenai) {
     targets.push({
       provider: 'openai',
-      model: String(env.OPENAI_ESCALATION_MODEL || 'gpt-4.1'),
-      baseUrl: String(env.OPENAI_BASE_URL || 'https://api.openai.com'),
+      model: cfg.openaiModel,
+      baseUrl: validateExternalBaseUrl(String(env.OPENAI_BASE_URL || ''), 'https://api.openai.com'),
       tier: 'frontier',
+      priority: 2,
+    });
+  }
+  if (allowPaidGemini && cfg.hasGemini && cfg.geminiEscalationModel && cfg.geminiEscalationModel !== currentModel) {
+    targets.push({
+      provider: 'gemini',
+      model: cfg.geminiEscalationModel,
+      tier: 'frontier',
+      priority: 3,
     });
   }
   return targets;
 }
 
+function lowercaseSchemaTypes(schema: unknown): unknown {
+  if (!schema || typeof schema !== 'object') return schema;
+  if (Array.isArray(schema)) return schema.map(lowercaseSchemaTypes);
+  const src = schema as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (k === 'type' && typeof v === 'string') {
+      out[k] = v.toLowerCase();
+    } else if (k === 'properties' && v && typeof v === 'object' && !Array.isArray(v)) {
+      const props: Record<string, unknown> = {};
+      for (const [pk, pv] of Object.entries(v as Record<string, unknown>)) {
+        props[pk] = lowercaseSchemaTypes(pv);
+      }
+      out[k] = props;
+    } else if (k === 'items') {
+      out[k] = lowercaseSchemaTypes(v);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export function toAnthropicMessagesPayload(opts: {
+  model: string;
+  contents?: GeminiTurn[];
+  systemInstruction?: string;
+  toolDeclarations?: ToolDeclarationLike[];
+  maxTokens?: number;
+}) {
+  const messages: Array<{ role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }> = [];
+  const callIdQueue: string[] = [];
+  let seq = 0;
+
+  const pushMsg = (role: 'user' | 'assistant', block: Record<string, unknown>) => {
+    const last = messages[messages.length - 1];
+    if (last && last.role === role) {
+      last.content.push(block);
+    } else {
+      messages.push({ role, content: [block] });
+    }
+  };
+
+  for (const turn of Array.isArray(opts.contents) ? opts.contents : []) {
+    const role: 'user' | 'assistant' = turn?.role === 'model' ? 'assistant' : 'user';
+    for (const part of Array.isArray(turn?.parts) ? turn.parts : []) {
+      if (typeof part?.text === 'string' && part.text.length > 0) {
+        pushMsg(role, { type: 'text', text: part.text });
+      } else if (part?.functionCall?.name) {
+        seq += 1;
+        const id = String(part.functionCall.id || `toolu_${seq}`);
+        callIdQueue.push(id);
+        pushMsg('assistant', {
+          type: 'tool_use',
+          id,
+          name: part.functionCall.name,
+          input: part.functionCall.args || {},
+        });
+      } else if (part?.functionResponse?.name) {
+        const id = String(part.functionResponse.id || callIdQueue.shift() || `toolu_resp_${++seq}`);
+        const rawResp = part.functionResponse.response;
+        pushMsg('user', {
+          type: 'tool_result',
+          tool_use_id: id,
+          content: typeof rawResp === 'string' ? rawResp : JSON.stringify(rawResp ?? {}),
+        });
+      }
+    }
+  }
+
+  const tools = (Array.isArray(opts.toolDeclarations) ? opts.toolDeclarations : [])
+    .filter(d => d && d.name)
+    .map(d => ({
+      name: String(d.name),
+      description: String(d.description || ''),
+      input_schema: (lowercaseSchemaTypes(d.parameters || { type: 'object', properties: {} }) as Record<string, unknown>),
+    }));
+
+  return {
+    model: opts.model,
+    max_tokens: Number(opts.maxTokens) || 4096,
+    ...(opts.systemInstruction ? { system: opts.systemInstruction } : {}),
+    messages,
+    ...(tools.length ? { tools } : {}),
+  };
+}
+
+export function fromAnthropicResponse(json: Record<string, unknown> = {}) {
+  const blocks = Array.isArray(json.content) ? json.content : [];
+  const texts: string[] = [];
+  const functionCalls: Array<{ id: string; name: string; args: Record<string, unknown> }> = [];
+  const parts: GeminiContentPart[] = [];
+
+  for (const raw of blocks) {
+    const b = raw as Record<string, unknown>;
+    if (b?.type === 'text' && typeof b.text === 'string') {
+      texts.push(b.text);
+      parts.push({ text: b.text });
+    } else if (b?.type === 'tool_use' && typeof b.name === 'string') {
+      const id = String(b.id || `tu_${functionCalls.length + 1}`);
+      const args = (b.input && typeof b.input === 'object' ? b.input : {}) as Record<string, unknown>;
+      functionCalls.push({ id, name: b.name, args });
+      parts.push({ functionCall: { id, name: b.name, args } });
+    }
+  }
+  const usage = (json.usage && typeof json.usage === 'object' ? json.usage : {}) as Record<string, unknown>;
+  const input = Number(usage.input_tokens || 0);
+  const output = Number(usage.output_tokens || 0);
+  const text = texts.join('');
+  return {
+    text,
+    functionCalls,
+    content: { role: 'model', parts: parts.length ? parts : [{ text }] },
+    usageMetadata: {
+      promptTokenCount: input,
+      candidatesTokenCount: output,
+      totalTokenCount: input + output,
+    },
+  };
+}
+
+export function toOpenAiChatPayload(opts: {
+  model: string;
+  contents?: GeminiTurn[];
+  systemInstruction?: string;
+  toolDeclarations?: ToolDeclarationLike[];
+}) {
+  const messages: Array<Record<string, unknown>> = [];
+  if (opts.systemInstruction) {
+    messages.push({ role: 'system', content: opts.systemInstruction });
+  }
+  const callIdQueue: string[] = [];
+  let seq = 0;
+
+  for (const turn of Array.isArray(opts.contents) ? opts.contents : []) {
+    const parts = Array.isArray(turn?.parts) ? turn.parts : [];
+    const role = turn?.role === 'model' ? 'assistant' : 'user';
+    const textBuf: string[] = [];
+    const toolCalls: Array<Record<string, unknown>> = [];
+
+    for (const part of parts) {
+      if (typeof part?.text === 'string' && part.text.length > 0) {
+        textBuf.push(part.text);
+      } else if (part?.functionCall?.name) {
+        seq += 1;
+        const id = String(part.functionCall.id || `call_${seq}`);
+        callIdQueue.push(id);
+        toolCalls.push({
+          id,
+          type: 'function',
+          function: {
+            name: part.functionCall.name,
+            arguments: JSON.stringify(part.functionCall.args || {}),
+          },
+        });
+      } else if (part?.functionResponse?.name) {
+        if (textBuf.length) {
+          messages.push({ role, content: textBuf.join('\n') });
+          textBuf.length = 0;
+        }
+        const id = String(part.functionResponse.id || callIdQueue.shift() || `call_resp_${++seq}`);
+        const rawResp = part.functionResponse.response;
+        messages.push({
+          role: 'tool',
+          tool_call_id: id,
+          content: typeof rawResp === 'string' ? rawResp : JSON.stringify(rawResp ?? {}),
+        });
+      }
+    }
+    if (toolCalls.length > 0) {
+      messages.push({
+        role: 'assistant',
+        ...(textBuf.length ? { content: textBuf.join('\n') } : { content: null }),
+        tool_calls: toolCalls,
+      });
+    } else if (textBuf.length > 0) {
+      messages.push({ role, content: textBuf.join('\n') });
+    }
+  }
+
+  const tools = (Array.isArray(opts.toolDeclarations) ? opts.toolDeclarations : [])
+    .filter(d => d && d.name)
+    .map(d => ({
+      type: 'function',
+      function: {
+        name: String(d.name),
+        description: String(d.description || ''),
+        parameters: (lowercaseSchemaTypes(d.parameters || { type: 'object', properties: {} }) as Record<string, unknown>),
+      },
+    }));
+
+  return {
+    model: opts.model,
+    messages,
+    ...(tools.length ? { tools } : {}),
+  };
+}
+
+export function fromOpenAiResponse(json: Record<string, unknown> = {}) {
+  const choices = Array.isArray(json.choices) ? json.choices : [];
+  const first = (choices[0] && typeof choices[0] === 'object' ? choices[0] : {}) as Record<string, unknown>;
+  const msg = (first.message && typeof first.message === 'object' ? first.message : {}) as Record<string, unknown>;
+  const text = typeof msg.content === 'string' ? msg.content : '';
+  const rawCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+  const functionCalls: Array<{ id: string; name: string; args: Record<string, unknown> }> = [];
+  const parts: GeminiContentPart[] = [];
+
+  if (text) parts.push({ text });
+  for (const rc of rawCalls) {
+    const call = rc as Record<string, unknown>;
+    const fn = (call.function && typeof call.function === 'object' ? call.function : {}) as Record<string, unknown>;
+    const name = String(fn.name || '');
+    if (!name) continue;
+    let args: Record<string, unknown> = {};
+    if (typeof fn.arguments === 'string' && fn.arguments.trim()) {
+      try {
+        const parsed = JSON.parse(fn.arguments);
+        if (parsed && typeof parsed === 'object') args = parsed as Record<string, unknown>;
+      } catch (err) {
+        console.warn(`[provider-escalation] Failed to parse OpenAI tool_call arguments for ${name}:`, String((err as Error)?.message || err));
+      }
+    }
+    const id = String(call.id || `call_${functionCalls.length + 1}`);
+    functionCalls.push({ id, name, args });
+    parts.push({ functionCall: { id, name, args } });
+  }
+  const usage = (json.usage && typeof json.usage === 'object' ? json.usage : {}) as Record<string, unknown>;
+  const input = Number(usage.prompt_tokens || 0);
+  const output = Number(usage.completion_tokens || 0);
+  const total = Number(usage.total_tokens || input + output);
+  return {
+    text,
+    functionCalls,
+    content: { role: 'model', parts: parts.length ? parts : [{ text }] },
+    usageMetadata: {
+      promptTokenCount: input,
+      candidatesTokenCount: output,
+      totalTokenCount: total,
+    },
+  };
+}
+
+export async function invokeExternalProvider(opts: {
+  provider: 'anthropic' | 'openai';
+  model: string;
+  apiKey: string;
+  baseUrl?: string;
+  contents?: GeminiTurn[];
+  systemInstruction?: string;
+  toolDeclarations?: ToolDeclarationLike[];
+  signal?: AbortSignal;
+  fetchFn?: typeof fetch;
+}) {
+  const fetcher = opts.fetchFn || globalThis.fetch;
+  if (!opts.apiKey) {
+    throw new Error(`${opts.provider} API key is not configured for escalation.`);
+  }
+  const defaultBase = opts.provider === 'anthropic' ? 'https://api.anthropic.com' : 'https://api.openai.com';
+  const base = validateExternalBaseUrl(opts.baseUrl || '', defaultBase);
+  const isAnthropic = opts.provider === 'anthropic';
+  const url = isAnthropic
+    ? `${base.replace(/\/v1$/i, '')}/v1/messages`
+    : `${base.replace(/\/v1$/i, '')}/v1/chat/completions`;
+  const headers: Record<string, string> = isAnthropic
+    ? {
+        'Content-Type': 'application/json',
+        'x-api-key': opts.apiKey,
+        'anthropic-version': '2023-06-01',
+      }
+    : {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${opts.apiKey}`,
+      };
+  const body = isAnthropic
+    ? toAnthropicMessagesPayload({
+        model: opts.model,
+        contents: opts.contents,
+        systemInstruction: opts.systemInstruction,
+        toolDeclarations: opts.toolDeclarations,
+      })
+    : toOpenAiChatPayload({
+        model: opts.model,
+        contents: opts.contents,
+        systemInstruction: opts.systemInstruction,
+        toolDeclarations: opts.toolDeclarations,
+      });
+
+  const resp = await fetcher(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+    signal: opts.signal,
+  });
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    const err = new Error(`${opts.provider} escalation failed (${resp.status})${errText ? `: ${errText.slice(0, 200)}` : ''}`) as Error & { status?: number };
+    err.status = resp.status;
+    throw err;
+  }
+  const json = (await resp.json()) as Record<string, unknown>;
+  return isAnthropic ? fromAnthropicResponse(json) : fromOpenAiResponse(json);
+}
+
 export function accumulateUsageMetadata(
-  acc: { inputTokens: number; outputTokens: number; totalTokens: number },
-  usage: any = null
-) {
+  acc: EscalationUsageAcc,
+  usage: Record<string, unknown> | null = null
+): EscalationUsageAcc {
   if (!acc || !usage || typeof usage !== 'object') return acc;
   const input = Number(usage.promptTokenCount ?? usage.inputTokens ?? usage.input_tokens ?? 0);
   const output = Number(usage.candidatesTokenCount ?? usage.outputTokens ?? usage.output_tokens ?? 0);
@@ -53,18 +507,134 @@ export function accumulateUsageMetadata(
   return acc;
 }
 
-export function createAcRouterFeedbackLog(maxEntries = 400) {
-  const entries: any[] = [];
-  const cap = Math.max(20, Number(maxEntries) || 400);
+export function buildTaskSignature(input: {
+  taskQuery?: string;
+  signals?: Partial<PartialTrajectorySignals>;
+  domainPackId?: string;
+} = {}) {
+  const pack = String(input.domainPackId || 'coding').trim().toLowerCase();
+  const s = input.signals || {};
+  const flags: string[] = [];
+  if (s.repeatedEditFailures) flags.push('edit_fail');
+  if (s.failingTests) flags.push('test_fail');
+  if (s.growingStackTrace) flags.push('stack_grow');
+  if ((s.filesTouchedCount || 0) > 3) flags.push('multi_file');
+  const bucket = `${pack}|${flags.length ? flags.join('+') : 'general'}`;
+  const qNorm = String(input.taskQuery || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48);
+  const signature = `${bucket}|${qNorm || 'task'}`;
+  return { signature, bucket, flags };
+}
+
+export function extractPartialTrajectorySignals(input: {
+  activeContents?: GeminiTurn[];
+  traceSteps?: Array<{ status?: string }>;
+  round?: number;
+} = {}): PartialTrajectorySignals {
+  const round = Number(input.round || 0);
+  const contents = Array.isArray(input.activeContents) ? input.activeContents : [];
+  const steps = Array.isArray(input.traceSteps) ? input.traceSteps : [];
+  const recentErrors = steps.slice(-4).filter(s => s?.status === 'error' || s?.status === 'blocked').length;
+
+  let editFailureCount = 0;
+  let failingTests = false;
+  const stackSizes: number[] = [];
+  const touched = new Set<string>();
+
+  for (const turn of contents) {
+    for (const part of Array.isArray(turn?.parts) ? turn.parts : []) {
+      const fc = part?.functionCall;
+      if (fc?.name) {
+        const args = (fc.args && typeof fc.args === 'object' ? fc.args : {}) as Record<string, unknown>;
+        if (typeof args.path === 'string' && args.path.trim()) {
+          touched.add(args.path.trim());
+        }
+        if (fc.name === 'code_apply_patch' && typeof args.patch === 'string') {
+          for (const m of args.patch.matchAll(/\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+([^\r\n]+)/g)) {
+            const p = m[1].trim();
+            if (p) touched.add(p);
+          }
+        }
+      }
+      const fr = part?.functionResponse;
+      if (fr?.name && fr.response && typeof fr.response === 'object') {
+        const raw = fr.response as Record<string, unknown>;
+        const payload = (raw.result && typeof raw.result === 'object' ? raw.result : raw) as Record<string, unknown>;
+        if ((fr.name === 'code_edit_file' || fr.name === 'code_apply_patch') && payload.ok === false) {
+          editFailureCount += 1;
+        }
+        if (fr.name === 'code_exec') {
+          if (typeof payload.exitCode === 'number' && payload.exitCode !== 0) {
+            failingTests = true;
+          }
+          const errOut = `${String(payload.stderr || '')}\n${String(payload.stdout || '')}`;
+          const frames = (errOut.match(/^\s+at\s+/gm) || []).length;
+          if (frames > 0) stackSizes.push(frames);
+        }
+      }
+    }
+  }
+
+  let growingStackTrace = false;
+  if (stackSizes.length >= 2) {
+    growingStackTrace = stackSizes[stackSizes.length - 1] > stackSizes[0];
+  }
+
+  const filesTouched = Array.from(touched);
   return {
-    record(entry: any) {
-      const rec = { ...entry, at: entry?.at || new Date().toISOString() };
+    round,
+    recentErrors,
+    repeatedEditFailures: editFailureCount >= 2,
+    editFailureCount,
+    failingTests,
+    growingStackTrace,
+    filesTouchedCount: filesTouched.length,
+    filesTouched,
+  };
+}
+
+export function createAcRouterFeedbackLog(maxEntries = 400, initialEntries: AcRouterFeedbackEntry[] = []) {
+  const entries: AcRouterFeedbackEntry[] = Array.isArray(initialEntries) ? initialEntries.slice(-maxEntries) : [];
+  const cap = Math.max(20, Number(maxEntries) || 400);
+
+  return {
+    record(entry: AcRouterFeedbackEntry) {
+      const totalTokens = Number(entry?.totalTokens ?? ((Number(entry?.inputTokens) || 0) + (Number(entry?.outputTokens) || 0)));
+      const rec: AcRouterFeedbackEntry = {
+        ...entry,
+        totalTokens,
+        at: entry?.at || new Date().toISOString(),
+      };
       entries.push(rec);
       if (entries.length > cap) entries.splice(0, entries.length - cap);
       return rec;
     },
-    list() {
+    list(): AcRouterFeedbackEntry[] {
       return entries.slice();
+    },
+    getEntries(): AcRouterFeedbackEntry[] {
+      return entries.slice();
+    },
+    rankTargets(opts: { signature?: string; bucket?: string; candidates?: EscalationTarget[] } = {}): EscalationTarget[] {
+      const candidates = Array.isArray(opts.candidates) ? opts.candidates : [];
+      const sig = String(opts.signature || '');
+      const bucket = String(opts.bucket || '');
+      const scored = candidates.map((cand, idx) => {
+        const keyMatches = entries.filter(e => e.provider === cand.provider && e.model === cand.model);
+        const scoped = keyMatches.filter(e => (sig && e.signature === sig) || (bucket && e.bucket === bucket));
+        const pool = scoped.length > 0 ? scoped : keyMatches;
+        const attempts = pool.length;
+        const wins = pool.filter(e => e.pass).length;
+        const passRate = attempts > 0 ? wins / attempts : 0.5;
+        return { cand, attempts, passRate, idx };
+      });
+      scored.sort((a, b) => {
+        if (b.passRate !== a.passRate) return b.passRate - a.passRate;
+        const pa = a.cand.priority ?? 99;
+        const pb = b.cand.priority ?? 99;
+        if (pa !== pb) return pa - pb;
+        return a.idx - b.idx;
+      });
+      return scored.map(s => ({ ...s.cand, passRate: s.passRate, attempts: s.attempts }));
     },
     getStats() {
       const total = entries.length;
@@ -79,7 +649,8 @@ export function evaluatePartialTrajectoryEscalation(input: {
   minExplorationTurns?: number;
   currentModel?: string;
   alreadyEscalated?: boolean;
-  traceSteps?: any[];
+  traceSteps?: Array<{ status?: string }>;
+  activeContents?: GeminiTurn[];
   taskQuery?: string;
   domainPackId?: string;
   availableTargets?: EscalationTarget[];
@@ -87,21 +658,46 @@ export function evaluatePartialTrajectoryEscalation(input: {
 } = {}) {
   const round = Number(input.round || 0);
   const minExplore = Number(input.minExplorationTurns ?? 2);
-  const taskSignature = `${input.domainPackId || 'coding'}|${String(input.taskQuery || '').slice(0, 48).replace(/\s+/g, '_')}`;
-  const taskBucket = `${input.domainPackId || 'coding'}|general`;
+  const signals = extractPartialTrajectorySignals({
+    activeContents: input.activeContents,
+    traceSteps: input.traceSteps,
+    round,
+  });
+  const sigInfo = buildTaskSignature({
+    taskQuery: input.taskQuery,
+    signals,
+    domainPackId: input.domainPackId,
+  });
 
   if (round < minExplore && !input.alreadyEscalated) {
-    return { phase: 'explore', shouldEscalate: false, target: null, reasons: [], taskSignature, taskBucket };
+    return {
+      phase: 'explore',
+      shouldEscalate: false,
+      target: null,
+      reasons: [] as string[],
+      signals,
+      taskSignature: sigInfo.signature,
+      taskBucket: sigInfo.bucket,
+    };
   }
   if (input.alreadyEscalated) {
-    return { phase: 'escalated', shouldEscalate: false, target: null, reasons: [], taskSignature, taskBucket };
+    return {
+      phase: 'escalated',
+      shouldEscalate: false,
+      target: null,
+      reasons: [] as string[],
+      signals,
+      taskSignature: sigInfo.signature,
+      taskBucket: sigInfo.bucket,
+    };
   }
 
-  const steps = Array.isArray(input.traceSteps) ? input.traceSteps : [];
-  const recentErrors = steps.slice(-4).filter(s => s?.status === 'error' || s?.status === 'blocked').length;
   const reasons: string[] = [];
-  if (recentErrors >= 2) reasons.push('repeated_tool_errors');
-  if (round >= 6 && steps.length >= 6) reasons.push('long_horizon_stall');
+  if (signals.repeatedEditFailures) reasons.push(`repeated_edit_failures:${signals.editFailureCount}`);
+  if (signals.growingStackTrace) reasons.push('growing_stack_trace');
+  if (signals.filesTouchedCount > 3) reasons.push(`files_touched:${signals.filesTouchedCount}>3`);
+  if (signals.recentErrors >= 2) reasons.push('repeated_tool_errors');
+  if (round >= 6 && (input.traceSteps?.length || 0) >= 6) reasons.push('long_horizon_stall');
 
   const excluded = input.excludedTargetKeys || new Set<string>();
   const targets = (Array.isArray(input.availableTargets) ? input.availableTargets : []).filter(
@@ -115,18 +711,18 @@ export function evaluatePartialTrajectoryEscalation(input: {
       target: targets[0],
       rankedTargets: targets,
       reasons,
-      signals: { recentErrors, round },
-      taskSignature,
-      taskBucket,
+      signals,
+      taskSignature: sigInfo.signature,
+      taskBucket: sigInfo.bucket,
     };
   }
   return {
     phase: 'continue',
     shouldEscalate: false,
     target: null,
-    reasons: [],
-    signals: { recentErrors, round },
-    taskSignature,
-    taskBucket,
+    reasons: [] as string[],
+    signals,
+    taskSignature: sigInfo.signature,
+    taskBucket: sigInfo.bucket,
   };
 }

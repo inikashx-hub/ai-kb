@@ -380,3 +380,91 @@ test('all 7 ablation toggles produce distinct measurable subsystem signals', asy
   assert.match(md, /Without legoRl/);
 });
 
+test('Ultracode eval forwards diverse strategies, runs tests, and aggregates candidate cost', async () => {
+  const seenStrategies: string[] = [];
+  const study = await runCodingAblationStudy({
+    mode: 'custom',
+    suites: ['repo'],
+    only: ['ultracode'],
+    includeMinimal: false,
+    enableUltracode: true,
+    ultracodeK: 2,
+    repoCases: [
+      {
+        id: 'uc_fix_check',
+        title: 'Ultracode strategy and test gating check',
+        category: 'logic_bug',
+        difficulty: 'easy',
+        prompt: 'Make add(a, b) return a + b',
+        targetFiles: ['add.mjs'],
+        initialFiles: [
+          { path: 'add.mjs', content: 'export const add = (a, b) => a - b;\n' },
+          {
+            path: 'add.test.mjs',
+            content: 'import assert from "node:assert/strict"; import { add } from "./add.mjs"; assert.equal(add(2, 3), 5);\n',
+          },
+        ],
+        testCommand: 'node add.test.mjs',
+        referenceFiles: [{ path: 'add.mjs', content: 'export const add = (a, b) => a + b;\n' }],
+        optimalPatchLines: 2,
+      },
+    ],
+    createAgentRunner: spec => async ctx => {
+      if (spec.id === 'baseline_all_on' && ctx.ultracodeCandidate) {
+        seenStrategies.push(ctx.ultracodeCandidate.strategy);
+        // Candidate 1 leaves an empty/broken patch; Candidate 2 writes the real fix.
+        // Only with runTests: true (and empty-patch penalty) is Candidate 2 guaranteed to win.
+        if (seenStrategies.length === 2) {
+          fs.writeFileSync(path.join(ctx.worktreeDir, 'add.mjs'), 'export const add = (a, b) => a + b;\n', 'utf8');
+        }
+      } else {
+        fs.writeFileSync(path.join(ctx.worktreeDir, 'add.mjs'), 'export const add = (a, b) => a + b;\n', 'utf8');
+      }
+      return { cost: { inputTokens: 100, outputTokens: 25, modelTier: 'flash_lite', costUsd: 0.002 } };
+    },
+  });
+
+  assert.equal(seenStrategies.length, 2);
+  assert.notEqual(seenStrategies[0], seenStrategies[1], 'Ultracode candidates should receive distinct strategies');
+
+  const base = study.variants.find(v => v.id === 'baseline_all_on')!;
+  const noUc = study.variants.find(v => v.id === 'no_ultracode')!;
+  assert.equal(base.passAt1, 1, 'working candidate should beat empty candidate under real test scoring');
+  assert.equal(base.totalCostUsd, 0.004, 'Ultracode should aggregate cost across both candidates');
+  assert.equal(noUc.totalCostUsd, 0.002, 'single-pass baseline should report single candidate cost');
+
+  // Reference mode must also aggregate non-zero cost across Ultracode candidates
+  const refStudy = await runCodingAblationStudy({
+    mode: 'reference',
+    suites: ['repo'],
+    only: ['ultracode'],
+    includeMinimal: false,
+    enableUltracode: true,
+    ultracodeK: 2,
+    repoCases: [
+      {
+        id: 'uc_ref_cost',
+        title: 'Ref cost aggregation',
+        category: 'logic_bug',
+        difficulty: 'easy',
+        prompt: 'Fix add',
+        targetFiles: ['add.mjs'],
+        initialFiles: [
+          { path: 'add.mjs', content: 'export const add = (a, b) => a - b;\n' },
+          {
+            path: 'add.test.mjs',
+            content: 'import assert from "node:assert/strict"; import { add } from "./add.mjs"; assert.equal(add(2, 3), 5);\n',
+          },
+        ],
+        testCommand: 'node add.test.mjs',
+        referenceFiles: [{ path: 'add.mjs', content: 'export const add = (a, b) => a + b;\n' }],
+        optimalPatchLines: 2,
+      },
+    ],
+  });
+  const refBase = refStudy.variants.find(v => v.id === 'baseline_all_on')!;
+  const refNoUc = refStudy.variants.find(v => v.id === 'no_ultracode')!;
+  assert.ok(refBase.totalCostUsd > 0, 'reference-mode Ultracode must report non-zero aggregated cost');
+  assert.ok(refBase.totalCostUsd > refNoUc.totalCostUsd, 'k=2 reference cost should exceed single-pass cost');
+});
+

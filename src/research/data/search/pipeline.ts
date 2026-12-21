@@ -1327,8 +1327,8 @@ async function _runHybridSearchPipelineInner(
         const chunk = Array.isArray(res) ? res[0] : res;
         const binBytes = chunk?.bytes || (chunk instanceof Uint8Array ? chunk : null);
         if (binBytes) hydrateFdeRouterBinarySlab(fdeRouter, binBytes);
-      } catch (err: any) {
-        if (err?.name === "AbortError" || signal?.aborted) throw err;
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name === "AbortError" || signal?.aborted) throw err;
       }
     }
   }
@@ -2514,8 +2514,8 @@ async function _runHybridSearchPipelineInner(
         } else {
           filterInfo = { used: false, reason: ff?.reason || "empty_filter_response", model: "", kept: 0, dropped: 0 };
         }
-      } catch (err: any) {
-        if (err?.name === "AbortError" || isAdapterAborted()) throw err;
+      } catch (err: unknown) {
+        if ((err as { name?: string })?.name === "AbortError" || isAdapterAborted()) throw err;
         filterInfo = { used: false, reason: "filter_error", model: "", kept: 0, dropped: 0 };
       }
     } else {

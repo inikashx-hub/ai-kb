@@ -216,6 +216,9 @@ export declare function getSandboxToolDeclarations({ includeVmTools }?: {
             };
             args: {
                 type: string;
+                items: {
+                    type: string;
+                };
                 description: string;
             };
             cwd: {

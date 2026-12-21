@@ -1170,9 +1170,9 @@ export async function executeWorkspaceProxyAction({
   const runSlotCall = async <T>(fn: () => Promise<T>): Promise<T> => {
     try {
       return await fn();
-    } catch (err: any) {
-      if (err && typeof err === 'object' && !err.slot) {
-        err.slot = routed.slot;
+    } catch (err: unknown) {
+      if (err && typeof err === 'object' && !(err as { slot?: unknown }).slot) {
+        (err as { slot?: unknown }).slot = routed.slot;
       }
       throw err;
     }
@@ -1508,22 +1508,23 @@ export async function executeWorkspaceTool({
       layerLabel: `Workspace · ${res.slotLabel}`,
       durationMs: Date.now() - t0,
     };
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const errObj = err as { status?: number; slot?: string; message?: unknown };
     const authExpired =
-      err?.status === 401 ||
+      errObj?.status === 401 ||
       /\b(?:invalid authentication credentials|invalid credentials|token has been expired or revoked|oauth token expired|invalid_token)\b/i.test(
-        String(err?.message || '')
+        String(errObj?.message || '')
       );
     return {
       toolResult: {
-        error: String(err?.message || 'Workspace action failed'),
-        ...(err?.status ? { status: err.status } : {}),
-        ...(err?.slot ? { slot: err.slot } : {}),
+        error: String(errObj?.message || 'Workspace action failed'),
+        ...(errObj?.status ? { status: errObj.status } : {}),
+        ...(errObj?.slot ? { slot: errObj.slot } : {}),
         ...(authExpired ? { authExpired: true } : {}),
       },
       addedSources: [],
       allSources: citedSources,
-      summary: `Workspace error: ${String(err?.message || '').slice(0, 72)}`,
+      summary: `Workspace error: ${String(errObj?.message || '').slice(0, 72)}`,
       layerLabel: 'Workspace',
       durationMs: Date.now() - t0,
     };

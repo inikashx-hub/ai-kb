@@ -31,7 +31,25 @@ export interface ConsoleTaskDagView {
         quarantined: number;
     };
 }
-export declare function buildConsoleTaskDagView(teamState?: any): ConsoleTaskDagView;
+export interface ConsoleRawTask {
+    id?: string | number;
+    taskId?: string | number;
+    title?: string;
+    status?: string;
+    priority?: string;
+    assignedTo?: string;
+    owner?: string;
+    claimedBy?: string;
+    blockedBy?: unknown[];
+    quarantined?: boolean;
+    quarantineReason?: string;
+    flagReason?: string;
+    tags?: unknown[];
+}
+export interface ConsoleTeamStateInput {
+    tasks?: ConsoleRawTask[];
+}
+export declare function buildConsoleTaskDagView(teamState?: ConsoleTeamStateInput | null): ConsoleTaskDagView;
 export interface ConsoleSubagentWorktree {
     sessionId: string;
     title: string;
@@ -61,11 +79,46 @@ export interface ConsoleSubagentView {
     }>;
     activeLeaseCount: number;
 }
+export interface ConsoleRawSession {
+    sessionId?: string;
+    id?: string;
+    parentSessionId?: string;
+    meta?: {
+        parentSessionId?: string;
+    };
+    branch?: string;
+    title?: string;
+    baseRef?: string;
+    worktreeEpoch?: number;
+}
+export interface ConsoleRawLease {
+    leaseId?: string;
+    id?: string;
+    sessionId?: string;
+    branch?: string;
+    owner?: string;
+    path?: string;
+    symbol?: string;
+}
+export interface ConsoleRawSubagentDef {
+    name?: string;
+    id?: string;
+    description?: string;
+    model?: string;
+    modelTier?: string;
+    isolation?: string;
+    sourcePath?: string;
+    source?: string;
+}
+export type ConsoleSubagentsInput = ConsoleRawSubagentDef[] | {
+    subagents?: ConsoleRawSubagentDef[];
+    definitions?: ConsoleRawSubagentDef[];
+} | null;
 export declare function buildConsoleSubagentView({ sessions, activeSessionId, subagents, leases, }?: {
-    sessions?: any[];
+    sessions?: ConsoleRawSession[];
     activeSessionId?: string;
-    subagents?: any;
-    leases?: any[];
+    subagents?: ConsoleSubagentsInput;
+    leases?: ConsoleRawLease[];
 }): ConsoleSubagentView;
 export interface ConsoleDecisionItem {
     id: string;
@@ -78,24 +131,100 @@ export interface ConsoleDecisionItem {
     at: string;
     requestId: string;
 }
+export interface ConsoleHookRun {
+    id?: string | number;
+    blocked?: boolean;
+    exitCode?: number | string;
+    ok?: boolean;
+    event?: string;
+    toolName?: string;
+    summary?: string;
+    message?: string;
+    stderr?: string;
+    at?: string;
+    finishedAt?: string;
+}
+export interface ConsoleHooksConfigInput {
+    hooks?: unknown[];
+    recentRuns?: ConsoleHookRun[];
+}
+export interface ConsoleSecurityPolicyInput {
+    mode?: string;
+    allowRules?: unknown[];
+    denyRules?: unknown[];
+    policy?: {
+        mode?: string;
+        allowRules?: unknown[];
+        denyRules?: unknown[];
+    };
+}
+export interface ConsolePendingExecInput {
+    commandLine?: string;
+    command?: string;
+    matchedRule?: string;
+    mode?: string;
+}
+export interface ConsoleTeamPermissionInput {
+    requestId?: string | number;
+    id?: string | number;
+    status?: string;
+    agentName?: string;
+    toolName?: string;
+    summary?: string;
+    risk?: string;
+    createdAt?: string;
+    decidedAt?: string;
+}
 export declare function buildConsoleDecisionsView({ hooksConfig, securityPolicy, pendingExec, teamPermissions, }?: {
-    hooksConfig?: any;
-    securityPolicy?: any;
-    pendingExec?: any;
-    teamPermissions?: any[];
+    hooksConfig?: ConsoleHooksConfigInput | null;
+    securityPolicy?: ConsoleSecurityPolicyInput | null;
+    pendingExec?: ConsolePendingExecInput | null;
+    teamPermissions?: ConsoleTeamPermissionInput[];
 }): {
     mode: string;
-    allowRuleCount: any;
-    denyRuleCount: any;
-    hookCount: any;
+    allowRuleCount: number;
+    denyRuleCount: number;
+    hookCount: number;
     pendingCount: number;
     blockedCount: number;
     allowedCount: number;
     items: ConsoleDecisionItem[];
 };
+export interface ConsoleDiffDataInput {
+    totalFiles?: number;
+    totalAdditions?: number;
+    totalDeletions?: number;
+}
+export interface ConsoleDraHunk {
+    hunkId?: string;
+    id?: string;
+    filePath?: string;
+    path?: string;
+    header?: string;
+    functionName?: string;
+    flag?: string;
+    classification?: string;
+    category?: string;
+    reason?: string;
+    summary?: string;
+    severity?: string;
+    flagged?: boolean;
+    autoRevertible?: boolean;
+}
+export interface ConsoleDraAnalysis {
+    hunks?: ConsoleDraHunk[];
+    totalHunks?: number;
+    flaggedHunks?: number;
+    churnRatio?: number;
+    summary?: string;
+}
+export interface ConsoleDraReportInput extends ConsoleDraAnalysis {
+    before?: ConsoleDraAnalysis;
+    after?: ConsoleDraAnalysis;
+}
 export declare function buildConsoleDraOverlay({ diffData, draReport, }?: {
-    diffData?: any;
-    draReport?: any;
+    diffData?: ConsoleDiffDataInput | null;
+    draReport?: ConsoleDraReportInput | null;
 }): {
     totalFiles: number;
     totalAdditions: number;
@@ -123,26 +252,46 @@ export declare function buildConsoleDraOverlay({ diffData, draReport, }?: {
         revertable: boolean;
     }[]>;
 };
-export declare function buildConsoleStratumView(stratumData?: any): {
+export interface ConsoleStratumNote {
+    stale?: boolean;
+    [key: string]: unknown;
+}
+export interface ConsoleStratumInput {
+    ok?: boolean;
+    repoKey?: string;
+    l0?: {
+        headCommit?: string;
+        fileCount?: number;
+        symbolCount?: number;
+        coChangeEdgeCount?: number;
+        files?: unknown[];
+        symbols?: unknown[];
+        coChangeEdges?: unknown[];
+    };
+    l1Notes?: ConsoleStratumNote[];
+    l2Ledger?: Array<Record<string, unknown>>;
+    rejectedPromotions?: Array<Record<string, unknown>>;
+}
+export declare function buildConsoleStratumView(stratumData?: ConsoleStratumInput | null): {
     ready: boolean;
     repoKey: string;
     headCommit: string;
     l0FileCount: number;
     l0SymbolCount: number;
     l0CoChangeEdges: number;
-    l1FreshNotes: any[];
-    l1StaleNotes: any[];
+    l1FreshNotes: ConsoleStratumNote[];
+    l1StaleNotes: ConsoleStratumNote[];
     l1Total: number;
-    l2Runs: any[];
-    rejectedPromotions: any[];
+    l2Runs: Array<Record<string, unknown>>;
+    rejectedPromotions: Array<Record<string, unknown>>;
 };
 export declare function computeConsoleActionState({ activeSession, pendingExec, teamPermissions, checkpoints, subagentWorktrees, diffData, }?: {
-    activeSession?: any;
-    pendingExec?: any;
-    teamPermissions?: any[];
-    checkpoints?: any[];
-    subagentWorktrees?: any[];
-    diffData?: any;
+    activeSession?: ConsoleRawSession | null;
+    pendingExec?: ConsolePendingExecInput | null;
+    teamPermissions?: ConsoleTeamPermissionInput[];
+    checkpoints?: unknown[];
+    subagentWorktrees?: unknown[];
+    diffData?: ConsoleDiffDataInput | null;
 }): {
     canApprove: boolean;
     pendingApprovals: number;

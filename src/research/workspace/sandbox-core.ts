@@ -470,6 +470,7 @@ const SANDBOX_TOOL_DEFS = [
         },
         args: {
           type: 'ARRAY',
+          items: { type: 'STRING' },
           description: 'Argument array passed directly without shell expansion.',
         },
         cwd: {
@@ -504,6 +505,9 @@ export function getSandboxToolSchema(toolName = '') {
     const val = v as Record<string, any>;
     props[k] = {
       type: String(val.type || 'STRING').toLowerCase(),
+      ...(val.items && typeof val.items === 'object'
+        ? { items: { ...val.items, type: String(val.items.type || 'STRING').toLowerCase() } }
+        : {}),
       ...(val.description ? { description: val.description } : {}),
     };
   }

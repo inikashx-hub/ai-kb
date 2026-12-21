@@ -17,6 +17,10 @@ try {
   tsMod = null;
 }
 
+export const DEFAULT_LOCALIZE_TOP_K = 5;
+export const DEFAULT_PPR_ITERATIONS = 10;
+export const DEFAULT_PPR_DAMPING = 0.85;
+
 const IMPORT_RE = /(?:import\s+(?:[\s\S]*?\s+from\s+)?|export\s+[\s\S]*?\s+from\s+|require\s*\(\s*)['"]([^'"]+)['"]/g;
 const SYMBOL_RE = /(?:export\s+)?(?:async\s+)?(?:function|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)|export\s+(?:const|let|var|type|interface|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)/g;
 const TS_JS_EXT_RE = /\.(?:[cm]?ts|tsx|[cm]?js|jsx)$/i;
@@ -717,8 +721,10 @@ export function buildCodeGraph(filesInput = new Map(), opts = {}) {
       path: filePath,
       symbols: extracted.symbols,
       symbolMeta: extracted.symbolMeta,
+      exports: extracted.symbolMeta.filter(m => m.exported).map(m => m.name),
       parser: extracted.parser,
       imports: [],
+      resolvedImports: [],
       importedBy: [],
       inDegree: 0,
       outDegree: 0,
@@ -777,6 +783,7 @@ export function buildCodeGraph(filesInput = new Map(), opts = {}) {
       if (seen.has(target)) continue;
       seen.add(target);
       fromNode.imports.push(target);
+      fromNode.resolvedImports.push(target);
       fromNode.outDegree += 1;
       const toNode = nodesMap.get(target);
       if (toNode) {
@@ -909,8 +916,10 @@ export function buildCodeGraph(filesInput = new Map(), opts = {}) {
     entityEdges,
     stats: {
       files: nodes.length,
+      fileCount: nodes.length,
       symbols: totalSymbols,
       edges: edges.length,
+      edgeCount: edges.length,
       astFiles,
       lexerFiles,
       regexFiles,
@@ -924,8 +933,64 @@ export function buildCodeGraph(filesInput = new Map(), opts = {}) {
   };
 }
 
-export function localizeRelevantFiles(graph, query = '', opts = {}) {
-  return localizeWithPpr(graph, query, opts);
+export function extractFileGraphInfo(source = '', filePath = 'file.js') {
+  const text = String(source ?? '');
+  const extracted =
+    extractWithTypeScriptAst(filePath, text) ||
+    extractWithLexerAst(filePath, text) ||
+    extractWithRegex(text);
+  return {
+    path: String(filePath || '').replace(/\\/g, '/'),
+    imports: extracted.importSpecs.slice(),
+    symbols: extracted.symbols.slice(),
+    exports: extracted.symbolMeta.filter(m => m.exported).map(m => m.name),
+    parser: extracted.parser,
+  };
+}
+
+export function parseFixCommand(input = '') {
+  const raw = String(input || '').trim();
+  const match = /^\/fix(?:\s+([\s\S]+))?$/i.exec(raw);
+  if (!match) return { matched: false, task: '' };
+  return { matched: true, task: String(match[1] || '').trim() };
+}
+
+export function localizeRelevantFiles(graphOrFiles, query = '', opts = {}) {
+  const isGraph = Boolean(
+    graphOrFiles &&
+    typeof graphOrFiles === 'object' &&
+    (graphOrFiles.files instanceof Map || Array.isArray(graphOrFiles.nodes))
+  );
+  const graph = isGraph ? graphOrFiles : buildCodeGraph(graphOrFiles || new Map());
+  const files = opts.files || (isGraph ? undefined : graphOrFiles);
+  const iterations = Math.max(1, Math.floor(Number(opts.iterations) || DEFAULT_PPR_ITERATIONS));
+  const damping = Number.isFinite(Number(opts.damping)) ? Number(opts.damping) : DEFAULT_PPR_DAMPING;
+  const topK = Math.max(1, Math.floor(Number(opts.topK) || DEFAULT_LOCALIZE_TOP_K));
+  const res = localizeWithPpr(graph, query, { ...opts, files, topK, iterations, damping });
+  const queryTokens = new Set(
+    String(query || '').toLowerCase().split(/[^a-z0-9_]+/).filter(t => t.length >= 3)
+  );
+  const scoredResults = Array.isArray(res?.results)
+    ? res.results
+        .map(item => {
+          const node = graph.files instanceof Map ? graph.files.get(item.path) : null;
+          const syms = Array.isArray(node?.symbols) ? node.symbols : [];
+          const defHits = syms.filter(s => queryTokens.has(String(s).toLowerCase())).length;
+          return defHits > 0 ? { ...item, score: Number((Number(item.score || 0) + defHits * 2.5).toFixed(3)) } : item;
+        })
+        .sort((a, b) => Number(b.score || 0) - Number(a.score || 0))
+    : [];
+  const basePrompt = String(res?.promptContext || '');
+  const promptContext = basePrompt.includes(`${iterations}-iter PPR`)
+    ? basePrompt
+    : `[${iterations}-iter PPR]\n${basePrompt}`.trim();
+  return {
+    ...res,
+    results: scoredResults,
+    iterations,
+    damping,
+    promptContext,
+  };
 }
 
 export function searchGraphEntities(graph, query = '', opts = {}) {

@@ -31,9 +31,29 @@ export interface ConsoleTaskDagView {
   };
 }
 
-export function buildConsoleTaskDagView(teamState: any = null): ConsoleTaskDagView {
-  const rawTasks: any[] = Array.isArray(teamState?.tasks) ? teamState.tasks : [];
-  const byId = new Map<string, any>();
+export interface ConsoleRawTask {
+  id?: string | number;
+  taskId?: string | number;
+  title?: string;
+  status?: string;
+  priority?: string;
+  assignedTo?: string;
+  owner?: string;
+  claimedBy?: string;
+  blockedBy?: unknown[];
+  quarantined?: boolean;
+  quarantineReason?: string;
+  flagReason?: string;
+  tags?: unknown[];
+}
+
+export interface ConsoleTeamStateInput {
+  tasks?: ConsoleRawTask[];
+}
+
+export function buildConsoleTaskDagView(teamState: ConsoleTeamStateInput | null = null): ConsoleTaskDagView {
+  const rawTasks: ConsoleRawTask[] = Array.isArray(teamState?.tasks) ? teamState.tasks : [];
+  const byId = new Map<string, ConsoleRawTask>();
   for (const t of rawTasks) {
     const id = String(t?.id || t?.taskId || '').trim();
     if (id) byId.set(id, t);
@@ -53,7 +73,9 @@ export function buildConsoleTaskDagView(teamState: any = null): ConsoleTaskDagVi
     if (visiting.has(id)) return 0;
     visiting.add(id);
     const t = byId.get(id);
-    const deps: string[] = Array.isArray(t?.blockedBy) ? t.blockedBy.map((d: any) => String(d || '').trim()).filter(Boolean) : [];
+    const deps: string[] = Array.isArray(t?.blockedBy)
+      ? t.blockedBy.map((d: unknown) => String(d || '').trim()).filter(Boolean)
+      : [];
     let maxParent = -1;
     for (const dep of deps) {
       if (byId.has(dep)) {
@@ -80,7 +102,7 @@ export function buildConsoleTaskDagView(teamState: any = null): ConsoleTaskDagVi
   for (const [id, t] of byId.entries()) {
     const rawStatus = String(t?.status || 'open').trim().toLowerCase();
     const blockedBy: string[] = Array.isArray(t?.blockedBy)
-      ? t.blockedBy.map((d: any) => String(d || '').trim()).filter(Boolean)
+      ? t.blockedBy.map((d: unknown) => String(d || '').trim()).filter(Boolean)
       : [];
     const unresolvedBlockers = blockedBy.filter((dep) => byId.has(dep) && !completedIds.has(dep));
     const isQuarantined = Boolean(t?.quarantined || rawStatus === 'quarantined');
@@ -117,7 +139,9 @@ export function buildConsoleTaskDagView(teamState: any = null): ConsoleTaskDagVi
       isReady,
       isQuarantined,
       quarantineReason: String(t?.quarantineReason || t?.flagReason || '').trim().slice(0, 160),
-      tags: Array.isArray(t?.tags) ? t.tags.map((x: any) => String(x || '').trim()).filter(Boolean).slice(0, 6) : [],
+      tags: Array.isArray(t?.tags)
+        ? t.tags.map((x: unknown) => String(x || '').trim()).filter(Boolean).slice(0, 6)
+        : [],
     });
   }
 
@@ -154,16 +178,53 @@ export interface ConsoleSubagentView {
   activeLeaseCount: number;
 }
 
+export interface ConsoleRawSession {
+  sessionId?: string;
+  id?: string;
+  parentSessionId?: string;
+  meta?: { parentSessionId?: string };
+  branch?: string;
+  title?: string;
+  baseRef?: string;
+  worktreeEpoch?: number;
+}
+
+export interface ConsoleRawLease {
+  leaseId?: string;
+  id?: string;
+  sessionId?: string;
+  branch?: string;
+  owner?: string;
+  path?: string;
+  symbol?: string;
+}
+
+export interface ConsoleRawSubagentDef {
+  name?: string;
+  id?: string;
+  description?: string;
+  model?: string;
+  modelTier?: string;
+  isolation?: string;
+  sourcePath?: string;
+  source?: string;
+}
+
+export type ConsoleSubagentsInput =
+  | ConsoleRawSubagentDef[]
+  | { subagents?: ConsoleRawSubagentDef[]; definitions?: ConsoleRawSubagentDef[] }
+  | null;
+
 export function buildConsoleSubagentView({
   sessions = [],
   activeSessionId = '',
   subagents = null,
   leases = [],
 }: {
-  sessions?: any[];
+  sessions?: ConsoleRawSession[];
   activeSessionId?: string;
-  subagents?: any;
-  leases?: any[];
+  subagents?: ConsoleSubagentsInput;
+  leases?: ConsoleRawLease[];
 } = {}): ConsoleSubagentView {
   const leaseList = Array.isArray(leases) ? leases : [];
   const sessionList = Array.isArray(sessions) ? sessions : [];
@@ -203,12 +264,12 @@ export function buildConsoleSubagentView({
     });
 
   const childWorktrees = worktrees.filter((w) => w.canMerge);
-  const rawDefs: any[] = Array.isArray(subagents?.subagents)
-    ? subagents.subagents
-    : Array.isArray(subagents?.definitions)
-      ? subagents.definitions
-      : Array.isArray(subagents)
-        ? subagents
+  const rawDefs: ConsoleRawSubagentDef[] = Array.isArray(subagents)
+    ? subagents
+    : Array.isArray(subagents?.subagents)
+      ? subagents.subagents
+      : Array.isArray(subagents?.definitions)
+        ? subagents.definitions
         : [];
   const definitions = rawDefs.slice(0, 24).map((d) => ({
     name: String(d?.name || d?.id || 'subagent').trim().slice(0, 64),
@@ -238,16 +299,65 @@ export interface ConsoleDecisionItem {
   requestId: string;
 }
 
+export interface ConsoleHookRun {
+  id?: string | number;
+  blocked?: boolean;
+  exitCode?: number | string;
+  ok?: boolean;
+  event?: string;
+  toolName?: string;
+  summary?: string;
+  message?: string;
+  stderr?: string;
+  at?: string;
+  finishedAt?: string;
+}
+
+export interface ConsoleHooksConfigInput {
+  hooks?: unknown[];
+  recentRuns?: ConsoleHookRun[];
+}
+
+export interface ConsoleSecurityPolicyInput {
+  mode?: string;
+  allowRules?: unknown[];
+  denyRules?: unknown[];
+  policy?: {
+    mode?: string;
+    allowRules?: unknown[];
+    denyRules?: unknown[];
+  };
+}
+
+export interface ConsolePendingExecInput {
+  commandLine?: string;
+  command?: string;
+  matchedRule?: string;
+  mode?: string;
+}
+
+export interface ConsoleTeamPermissionInput {
+  requestId?: string | number;
+  id?: string | number;
+  status?: string;
+  agentName?: string;
+  toolName?: string;
+  summary?: string;
+  risk?: string;
+  createdAt?: string;
+  decidedAt?: string;
+}
+
 export function buildConsoleDecisionsView({
   hooksConfig = null,
   securityPolicy = null,
   pendingExec = null,
   teamPermissions = [],
 }: {
-  hooksConfig?: any;
-  securityPolicy?: any;
-  pendingExec?: any;
-  teamPermissions?: any[];
+  hooksConfig?: ConsoleHooksConfigInput | null;
+  securityPolicy?: ConsoleSecurityPolicyInput | null;
+  pendingExec?: ConsolePendingExecInput | null;
+  teamPermissions?: ConsoleTeamPermissionInput[];
 } = {}) {
   const items: ConsoleDecisionItem[] = [];
   const permList = Array.isArray(teamPermissions) ? teamPermissions : [];
@@ -287,7 +397,7 @@ export function buildConsoleDecisionsView({
     });
   }
 
-  const recentRuns: any[] = Array.isArray(hooksConfig?.recentRuns) ? hooksConfig.recentRuns : [];
+  const recentRuns: ConsoleHookRun[] = Array.isArray(hooksConfig?.recentRuns) ? hooksConfig.recentRuns : [];
   for (let i = recentRuns.length - 1; i >= 0; i -= 1) {
     const run = recentRuns[i];
     if (!run) continue;
@@ -333,15 +443,51 @@ export function buildConsoleDecisionsView({
   };
 }
 
+export interface ConsoleDiffDataInput {
+  totalFiles?: number;
+  totalAdditions?: number;
+  totalDeletions?: number;
+}
+
+export interface ConsoleDraHunk {
+  hunkId?: string;
+  id?: string;
+  filePath?: string;
+  path?: string;
+  header?: string;
+  functionName?: string;
+  flag?: string;
+  classification?: string;
+  category?: string;
+  reason?: string;
+  summary?: string;
+  severity?: string;
+  flagged?: boolean;
+  autoRevertible?: boolean;
+}
+
+export interface ConsoleDraAnalysis {
+  hunks?: ConsoleDraHunk[];
+  totalHunks?: number;
+  flaggedHunks?: number;
+  churnRatio?: number;
+  summary?: string;
+}
+
+export interface ConsoleDraReportInput extends ConsoleDraAnalysis {
+  before?: ConsoleDraAnalysis;
+  after?: ConsoleDraAnalysis;
+}
+
 export function buildConsoleDraOverlay({
   diffData = null,
   draReport = null,
 }: {
-  diffData?: any;
-  draReport?: any;
+  diffData?: ConsoleDiffDataInput | null;
+  draReport?: ConsoleDraReportInput | null;
 } = {}) {
   const analysis = draReport?.after || draReport?.before || draReport || null;
-  const rawHunks: any[] = Array.isArray(analysis?.hunks)
+  const rawHunks: ConsoleDraHunk[] = Array.isArray(analysis?.hunks)
     ? analysis.hunks
     : Array.isArray(draReport?.before?.hunks)
       ? draReport.before.hunks
@@ -378,7 +524,29 @@ export function buildConsoleDraOverlay({
   };
 }
 
-export function buildConsoleStratumView(stratumData: any = null) {
+export interface ConsoleStratumNote {
+  stale?: boolean;
+  [key: string]: unknown;
+}
+
+export interface ConsoleStratumInput {
+  ok?: boolean;
+  repoKey?: string;
+  l0?: {
+    headCommit?: string;
+    fileCount?: number;
+    symbolCount?: number;
+    coChangeEdgeCount?: number;
+    files?: unknown[];
+    symbols?: unknown[];
+    coChangeEdges?: unknown[];
+  };
+  l1Notes?: ConsoleStratumNote[];
+  l2Ledger?: Array<Record<string, unknown>>;
+  rejectedPromotions?: Array<Record<string, unknown>>;
+}
+
+export function buildConsoleStratumView(stratumData: ConsoleStratumInput | null = null) {
   if (!stratumData || !stratumData.ok) {
     return {
       ready: false,
@@ -387,19 +555,21 @@ export function buildConsoleStratumView(stratumData: any = null) {
       l0FileCount: 0,
       l0SymbolCount: 0,
       l0CoChangeEdges: 0,
-      l1FreshNotes: [] as any[],
-      l1StaleNotes: [] as any[],
+      l1FreshNotes: [] as ConsoleStratumNote[],
+      l1StaleNotes: [] as ConsoleStratumNote[],
       l1Total: 0,
-      l2Runs: [] as any[],
-      rejectedPromotions: [] as any[],
+      l2Runs: [] as Array<Record<string, unknown>>,
+      rejectedPromotions: [] as Array<Record<string, unknown>>,
     };
   }
   const l0 = stratumData.l0 || {};
-  const l1All: any[] = Array.isArray(stratumData.l1Notes) ? stratumData.l1Notes : [];
+  const l1All: ConsoleStratumNote[] = Array.isArray(stratumData.l1Notes) ? stratumData.l1Notes : [];
   const l1FreshNotes = l1All.filter((n) => n && !n.stale);
   const l1StaleNotes = l1All.filter((n) => n && n.stale);
-  const l2Runs: any[] = Array.isArray(stratumData.l2Ledger) ? stratumData.l2Ledger.slice(-10).reverse() : [];
-  const rejectedPromotions: any[] = Array.isArray(stratumData.rejectedPromotions)
+  const l2Runs: Array<Record<string, unknown>> = Array.isArray(stratumData.l2Ledger)
+    ? stratumData.l2Ledger.slice(-10).reverse()
+    : [];
+  const rejectedPromotions: Array<Record<string, unknown>> = Array.isArray(stratumData.rejectedPromotions)
     ? stratumData.rejectedPromotions.slice(-8).reverse()
     : [];
   return {
@@ -427,12 +597,12 @@ export function computeConsoleActionState({
   subagentWorktrees = [],
   diffData = null,
 }: {
-  activeSession?: any;
-  pendingExec?: any;
-  teamPermissions?: any[];
-  checkpoints?: any[];
-  subagentWorktrees?: any[];
-  diffData?: any;
+  activeSession?: ConsoleRawSession | null;
+  pendingExec?: ConsolePendingExecInput | null;
+  teamPermissions?: ConsoleTeamPermissionInput[];
+  checkpoints?: unknown[];
+  subagentWorktrees?: unknown[];
+  diffData?: ConsoleDiffDataInput | null;
 } = {}) {
   const hasSession = Boolean(activeSession && (activeSession.sessionId || activeSession.id));
   const pendingTeam = (Array.isArray(teamPermissions) ? teamPermissions : []).filter(

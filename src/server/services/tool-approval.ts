@@ -12,7 +12,6 @@ import {
   QUARANTINED_EXTRACTOR_MODEL,
   buildQuarantinedExtractionRequest,
   buildQuarantinedVariableEnvelope,
-  classifyUntrustedReadSource,
   computePayloadDigestSha256,
   evaluateCapabilityDataFlow,
   findCachedCapabilityVarByDigest,
@@ -28,10 +27,11 @@ import {
   isCodingTool,
   resolveCodeInspectDispatch,
 } from '../../../web/lib/coding-session-core.mjs';
-import { classifySourceIfcLabel, recordRunIfcEvent } from '../../../web/lib/fides-ifc-core.mjs';
-import { evaluateDeterministicFinancialGuardrail } from '../../../web/lib/financial-policy-core.mjs';
 import { buildMcpWriteApprovalRequest } from '../../../web/lib/mcp-core.mjs';
-import { evaluateProgentToolCall } from '../../../web/lib/progent-policy-core.mjs';
+import {
+  evaluateDeterministicFinancialGuardrail,
+  evaluateProgentToolCall,
+} from '../../../web/lib/progent-policy-core.mjs';
 import {
   analyzeTextForDdgPoisoning,
   evaluateAndRecordDdgInvocation,
@@ -47,8 +47,10 @@ import {
   shouldEscalateSandboxTool,
 } from '../../../web/lib/sandbox-core.mjs';
 import {
+  classifySourceIfcLabel,
   evaluateSafeMcpLookahead,
   inspectOutboundPayloadDlp,
+  recordRunIfcEvent,
   scanAndSanitizeInboundContent,
 } from '../../../web/lib/security-core.mjs';
 import { evaluateStandingRules } from '../../../web/lib/standing-rules-core.mjs';
@@ -334,7 +336,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
           let resp: any;
           try {
             resp = await invokeExtractor(ai);
-          } catch (primaryErr: any) {
+          } catch (primaryErr: unknown) {
             if (signal?.aborted) throw primaryErr;
             const { code: primaryCode } = unwrapGeminiError(primaryErr);
             const canFallbackVertex = isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
@@ -350,7 +352,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
           extractorStatus = 'ok';
           extractorReason = '';
           break;
-        } catch (err: any) {
+        } catch (err: unknown) {
           clearTimeout(timer);
           if (signal) signal.removeEventListener('abort', onParent);
           if (signal?.aborted) {
@@ -358,8 +360,9 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
             extractorReason = 'Aborted';
             break;
           }
-          extractorStatus = /timeout|abort/i.test(String(err?.message || '')) ? 'timeout' : 'error';
-          extractorReason = String(err?.message || 'Quarantined extraction failed').slice(0, 140);
+          const errMsg = String((err as { message?: unknown })?.message || '');
+          extractorStatus = /timeout|abort/i.test(errMsg) ? 'timeout' : 'error';
+          extractorReason = (errMsg || 'Quarantined extraction failed').slice(0, 140);
           if (isKeyAuthOrDisabledError(err)) deps.markKeyDisabled(idx);
           if (
             pos + 1 < orderedKeys.length &&
@@ -917,7 +920,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         let resp: any;
         try {
           resp = await invoke(ai);
-        } catch (primaryErr: any) {
+        } catch (primaryErr: unknown) {
           if (signal?.aborted) throw primaryErr;
           const { code: primaryCode } = unwrapGeminiError(primaryErr);
           const canFallbackVertex = isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
@@ -931,7 +934,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         deps.serverCooldownTracker.markSuccess(idx);
         rawJsonText = String(resp?.text || '');
         break;
-      } catch (err: any) {
+      } catch (err: unknown) {
         clearTimeout(timer);
         if (signal) signal.removeEventListener('abort', onParent);
         if (isKeyAuthOrDisabledError(err)) deps.markKeyDisabled(idx);

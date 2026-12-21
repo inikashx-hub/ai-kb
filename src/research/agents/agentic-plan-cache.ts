@@ -1172,8 +1172,8 @@ export async function bindPlanTemplateSlotsWithCascade({
           };
           try {
             parsed = await invokeFetch(false);
-          } catch (primaryErr: any) {
-            if (isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(Number(primaryErr?.status))) {
+          } catch (primaryErr: unknown) {
+            if (isVertexExpressKey(step.apiKey) && [400, 401, 403, 404].includes(Number((primaryErr as { status?: unknown })?.status))) {
               parsed = await invokeFetch(true);
             } else {
               throw primaryErr;
@@ -1203,7 +1203,7 @@ export async function bindPlanTemplateSlotsWithCascade({
           };
         }
         break;
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (signal?.aborted) break;
         tracker.recordFailure(step, err, attempts.slice(pos + 1), requestDisabledKeys);
         const nextPos = findNextCascadeIndex(attempts, pos, err, requestDisabledKeys);

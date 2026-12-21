@@ -270,7 +270,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
         let vectors: number[][];
         try {
           vectors = await runEmbed(ai);
-        } catch (primaryErr: any) {
+        } catch (primaryErr: unknown) {
           const { code: primaryCode } = unwrapGeminiError(primaryErr);
           const canFallbackVertex =
             isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
@@ -281,7 +281,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
         }
         tracker.markSuccess(idx);
         return vectors;
-      } catch (err: any) {
+      } catch (err: unknown) {
         if (isKeyAuthOrDisabledError(err)) tracker.markKeyDisabled(idx);
         if (
           pos + 1 < orderedKeys.length &&
@@ -441,7 +441,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
         let result: any;
         try {
           result = await raceWithAbort(runFilter(ai), attemptCtrl.signal, 'Filter attempt aborted or timed out');
-        } catch (primaryErr: any) {
+        } catch (primaryErr: unknown) {
           if (isAborted && isAborted()) return null;
           const { code: primaryCode } = unwrapGeminiError(primaryErr);
           const canFallbackVertex = isVertexExpressKey(apiKey) && [400, 401, 403, 404].includes(primaryCode);
@@ -453,7 +453,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
         clearTimeout(timer);
         filterTracker.markSuccess(idx);
         return result;
-      } catch (err: any) {
+      } catch (err: unknown) {
         clearTimeout(timer);
         if (isAborted && isAborted()) return null;
         if (isKeyAuthOrDisabledError(err)) filterTracker.markKeyDisabled(idx);
@@ -565,7 +565,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
         let resp: any;
         try {
           resp = await runWithClient(ai);
-        } catch (primaryErr: any) {
+        } catch (primaryErr: unknown) {
           const { code: primaryCode } = unwrapGeminiError(primaryErr);
           const canFallbackVertex =
             !aborted &&
@@ -577,7 +577,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
           if (!vertexAi) throw primaryErr;
           try {
             resp = await runWithClient(vertexAi);
-          } catch (vertexErr: any) {
+          } catch (vertexErr: unknown) {
             throw isKeyAuthOrDisabledError(vertexErr) ? primaryErr : vertexErr;
           }
         }
@@ -593,7 +593,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
           model: step.model,
           thinkingLevel: effectiveLevelKey,
         };
-      } catch (err: any) {
+      } catch (err: unknown) {
         clearTimeout(attemptTimer);
         const finalErr = timedOut
           ? Object.assign(new Error(`Gemini (${step.model}) timed out under high demand`), { name: 'TimeoutError', status: 504 })

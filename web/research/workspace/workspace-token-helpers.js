@@ -67,9 +67,7 @@ export function extractTransientWorkspaceTokens(rawHeaderOrReq, slotDefs = null)
             }
         }
     }
-    catch {
-        return out;
-    }
+    catch { }
     return out;
 }
 export function mergeWorkspaceTokenMaps(transientTokens = {}, vaultedTokens = {}, slotDefs = null) {

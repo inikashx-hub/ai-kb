@@ -1283,8 +1283,8 @@ export async function runManagedToolLoop({
                     }
                   }
                 }
-              } catch (apcErr: any) {
-                apcStepFailedReason = String(apcErr?.message || 'apc_step_threw');
+              } catch (apcErr: unknown) {
+                apcStepFailedReason = String((apcErr as { message?: unknown })?.message || 'apc_step_threw');
               }
 
               if (apcPausedRes?.paused) {
@@ -2163,7 +2163,8 @@ export async function runManagedToolLoop({
         includeApcStats: true,
         apcResult: apcRunResult || (extractedApc?.template ? { hit: false, extractedTemplateId: extractedApc.template.id } : null),
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
+      const errObj = err as { name?: string; status?: number; statusCode?: number; message?: unknown };
       if (roundRollbackSnap) {
         contentsSeq = roundRollbackSnap.thaw();
         roundRollbackSnap = null;
@@ -2185,7 +2186,7 @@ export async function runManagedToolLoop({
           toModel: activeStep.model,
           fromKeyIdx: activeStep.idx,
           toKeyIdx: activeStep.idx,
-          reason: `escalation_fallback:${String(err?.message || 'provider_error').slice(0, 160)}`,
+          reason: `escalation_fallback:${String(errObj?.message || 'provider_error').slice(0, 160)}`,
         });
         continue;
       }
@@ -2196,7 +2197,7 @@ export async function runManagedToolLoop({
           keyIdx: activeStep.idx,
           ok: false,
           err,
-          status: err?.status || err?.statusCode,
+          status: errObj?.status || errObj?.statusCode,
           latencyMs: errElapsedMs,
           round: currentRound,
           isFinalSynthesis: inFinalSynthesisPhase,
@@ -2218,14 +2219,14 @@ export async function runManagedToolLoop({
       }
       if (isAborted() || streamedAnswerStarted) break;
 
-      if (!activeStep.isFallbackModel && (err?.name === 'TimeoutError' || Number(err?.status) === 504)) {
+      if (!activeStep.isFallbackModel && (errObj?.name === 'TimeoutError' || Number(errObj?.status) === 504)) {
         primaryTimeoutCount += 1;
       }
 
       tracker.recordFailure(activeStep, err, attempts.slice(pos + 1), requestDisabledKeys);
 
       let nextPos = -1;
-      if (!activeStep.isFallbackModel && (err?.name === 'TimeoutError' || Number(err?.status) === 504) && primaryTimeoutCount >= 2 && hasMoreModels) {
+      if (!activeStep.isFallbackModel && (errObj?.name === 'TimeoutError' || Number(errObj?.status) === 504) && primaryTimeoutCount >= 2 && hasMoreModels) {
         nextPos = attempts.findIndex(
           (a, idx) => idx > pos && a.model !== activeStep.model && !requestDisabledKeys.has(a.idx)
         );
@@ -2242,7 +2243,7 @@ export async function runManagedToolLoop({
         toModel: nextStep.model,
         fromKeyIdx: activeStep.idx,
         toKeyIdx: nextStep.idx,
-        reason: String(err?.message || 'transient_error').slice(0, 200),
+        reason: String(errObj?.message || 'transient_error').slice(0, 200),
       });
       pinnedAttemptPos = nextPos;
       pos = nextPos;

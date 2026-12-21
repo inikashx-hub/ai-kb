@@ -26,8 +26,10 @@ export declare function lineColFromOffset(text?: string, offset?: number): {
     column: number;
 };
 export declare function offsetFromLineCol(text?: string, line?: number, column?: number): number;
-export declare function formatLspSymbolKind(rawKind?: any): string;
-export declare function computeRenamePreviewSummary(locations?: any[], oldName?: string, newName?: string): {
+export declare function formatLspSymbolKind(rawKind?: unknown): string;
+export declare function computeRenamePreviewSummary(locations?: Array<{
+    path?: string;
+}>, oldName?: string, newName?: string): {
     oldName: string;
     newName: string;
     locationCount: number;
@@ -88,13 +90,69 @@ export declare function buildInlineReviewComment({ path, line, severity, body, l
         createdAt: string;
     };
 };
-export declare function buildShipChecklistSummary(input?: Record<string, any>): {
+export interface ShipChecklistInput {
+    diagnostics?: {
+        errorCount?: number;
+        warningCount?: number;
+    } | null;
+    diagnosticsOk?: boolean;
+    diagnosticsSummary?: string;
+    security?: {
+        passed?: boolean;
+        counts?: {
+            critical?: number;
+            high?: number;
+        };
+        summary?: string;
+    } | null;
+    securityPassed?: boolean;
+    securitySummary?: string;
+    stackLayers?: unknown[];
+    dirtyFilesCount?: number;
+    diffFiles?: number;
+    diffSummary?: string;
+    testRun?: {
+        skipped?: boolean;
+        ok?: boolean;
+        passed?: boolean;
+        summary?: string;
+    } | null;
+    testsRun?: boolean;
+    testsPassed?: boolean;
+    testsSummary?: string;
+    policyReport?: {
+        ok?: boolean;
+        passed?: boolean;
+        summary?: string;
+    } | null;
+    policiesPassed?: boolean;
+    policySummary?: string;
+    previewOk?: boolean;
+    previewSkipped?: boolean;
+    previewSummary?: string;
+    unresolvedBlockers?: number;
+    draFlaggedHunks?: number;
+    draSummary?: string;
+    blockOnDraResidue?: boolean;
+    commitMessage?: string;
+    prTitle?: string;
+    prBody?: string;
+}
+export declare function buildShipChecklistSummary(input?: ShipChecklistInput): {
+    ready: boolean;
     readyToShip: boolean;
     steps: {
         id: string;
         label: string;
         status: string;
-        summary: any;
+        summary: string;
+    }[];
+    checks: {
+        id: string;
+        label: string;
+        ok: boolean;
+        status: string;
+        summary: string;
     }[];
     commitMessage: string;
     prTitle: string;

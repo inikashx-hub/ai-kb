@@ -3646,7 +3646,7 @@ export function createCodingSessionManager({
       const s = chk.session;
       const preSnap = captureWorktreeSnapshot(s.worktreeDir);
       const filesMap = new Map();
-      const targetRel = String(toolCall?.path || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
+      const targetRel = String(toolCall?.path || toolCall?.args?.path || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
       if (targetRel && !targetRel.includes('..')) {
         try {
           const { absPath } = resolveInsideDir(s.worktreeDir, targetRel);

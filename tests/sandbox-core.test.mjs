@@ -81,6 +81,16 @@ test('sandbox-core: declarations, schemas, VM validators, and starter snippets a
     ['wasm_run_python', 'wasm_run_js', 'vm_list_files', 'vm_read_file', 'vm_write_file', 'vm_edit_file', 'vm_exec']
   );
   assert.deepEqual(allDecls[0].parameters.required, ['code']);
+  for (const decl of allDecls) {
+    for (const [propName, propDef] of Object.entries(decl.parameters?.properties || {})) {
+      if (String(propDef?.type || '').toUpperCase() === 'ARRAY') {
+        assert.ok(
+          propDef.items && typeof propDef.items === 'object' && propDef.items.type,
+          `${decl.name}.parameters.properties.${propName} must define items.type for Gemini schema validation`
+        );
+      }
+    }
+  }
 
   assert.equal(normalizeWorkspaceRelPath('../escape.txt'), null);
   assert.equal(normalizeWorkspaceRelPath('.env'), null);
@@ -93,6 +103,10 @@ test('sandbox-core: declarations, schemas, VM validators, and starter snippets a
   assert.equal(pySchema.properties.code.type, 'string');
   assert.equal(pySchema.properties.timeoutMs.type, 'integer');
   assert.deepEqual(pySchema.required, ['code']);
+
+  const vmExecSchema = getSandboxToolSchema('vm_exec');
+  assert.equal(vmExecSchema.properties.args.type, 'array');
+  assert.deepEqual(vmExecSchema.properties.args.items, { type: 'string' });
 
   assert.ok(SANDBOX_STARTER_SNIPPETS.length >= 3);
   assert.ok(SANDBOX_STARTER_SNIPPETS.some(s => s.language === 'python' && s.id === 'di-ratio-check'));

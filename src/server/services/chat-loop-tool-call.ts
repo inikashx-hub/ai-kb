@@ -66,7 +66,9 @@ import {
   buildHttpFallbackApprovalRequest,
 } from '../../../web/lib/browser-stream-core.mjs';
 import {
+  classifySourceIfcLabel,
   inspectOutboundPayloadDlp,
+  recordRunIfcEvent,
 } from '../../../web/lib/security-core.mjs';
 import {
   computeArgDigestSha256Async,
@@ -74,6 +76,7 @@ import {
   verifyMutatingToolCommitReceipt,
 } from '../../../web/lib/structural-policy-core.mjs';
 import {
+  evaluateDeterministicFinancialGuardrail,
   evaluateProgentToolCall,
 } from '../../../web/lib/progent-policy-core.mjs';
 import {
@@ -83,18 +86,11 @@ import {
   reanchorRacLineage,
 } from '../../../web/lib/rac-lineage-core.mjs';
 import {
-  classifySourceIfcLabel,
-  recordRunIfcEvent,
-} from '../../../web/lib/fides-ifc-core.mjs';
-import {
   classifyUntrustedReadSource,
   evaluateCapabilityDataFlow,
   registerCapabilityVar,
   resolveCapabilityHandlesInArgs,
 } from '../../../web/lib/capability-isolation-core.mjs';
-import {
-  evaluateDeterministicFinancialGuardrail,
-} from '../../../web/lib/financial-policy-core.mjs';
 import {
   getKbToolLayerHint,
 } from '../config/env.js';
@@ -1203,8 +1199,8 @@ export function createRunExpressSingleToolCall({
             },
           },
         };
-      } catch (cpErr: any) {
-        const msg = String(cpErr?.message || 'Checkpoint continuation failed');
+      } catch (cpErr: unknown) {
+        const msg = String((cpErr as { message?: unknown })?.message || 'Checkpoint continuation failed');
         callbacks.onToolEvent?.({
           id: callId,
           name: fc.name,
@@ -1629,16 +1625,17 @@ export function createRunExpressSingleToolCall({
                   layerLabel: 'Credential Vault · Enclave CDP',
                   durationMs: Date.now() - t0,
                 };
-              } catch (credErr: any) {
+              } catch (credErr: unknown) {
+                const credMsg = String((credErr as { message?: unknown })?.message || '');
                 exec = {
                   toolResult: buildCredentialFillToolResult({
                     ok: false,
                     entry: credEntry,
                     origin: finalArgs.url || '',
-                    error: String(credErr?.message || 'Credential injection failed'),
+                    error: credMsg || 'Credential injection failed',
                   }),
                   addedSources: [],
-                  summary: String(credErr?.message || 'Credential error').slice(0, 100),
+                  summary: (credMsg || 'Credential error').slice(0, 100),
                   layerLabel: 'Credential Vault · Error',
                   durationMs: Date.now() - t0,
                 };
@@ -1782,8 +1779,8 @@ export function createRunExpressSingleToolCall({
             },
           },
         };
-      } catch (err: any) {
-        const msg = String(err?.message || 'Approved action failed');
+      } catch (err: unknown) {
+        const msg = String((err as { message?: unknown })?.message || 'Approved action failed');
         callbacks.onToolEvent?.({
           id: callId,
           name: fc.name,
@@ -1954,11 +1951,12 @@ export function createRunExpressSingleToolCall({
           layerLabel: `MCP Read · ${mcpEntry.connector.name}`,
           durationMs: Date.now() - t0,
         };
-      } catch (mcpErr: any) {
+      } catch (mcpErr: unknown) {
+        const mcpMsg = String((mcpErr as { message?: unknown })?.message || '');
         exec = {
-          toolResult: { error: String(mcpErr?.message || 'MCP execution failed') },
+          toolResult: { error: mcpMsg || 'MCP execution failed' },
           addedSources: [],
-          summary: `Error: ${String(mcpErr?.message || 'MCP failed').slice(0, 80)}`,
+          summary: `Error: ${(mcpMsg || 'MCP failed').slice(0, 80)}`,
           layerLabel: `MCP · ${mcpEntry.connector.name}`,
           durationMs: Date.now() - t0,
         };
@@ -2247,14 +2245,15 @@ export function createRunExpressSingleToolCall({
                   : 'Web · Fetch',
           durationMs: Date.now() - t0,
         };
-      } catch (webErr: any) {
+      } catch (webErr: unknown) {
+        const webErrObj = webErr as { reason?: unknown; message?: unknown };
         if (webErr instanceof ChromiumUnavailableError && !allowHttpFallback) {
           const fbReq = await deps.toolApproval.enrichApprovalWithStructuralPolicy(
             buildHttpFallbackApprovalRequest({
               callId,
               args: fc.args || {},
-              reason: webErr.reason,
-              errorDetail: webErr.message,
+              reason: webErrObj.reason,
+              errorDetail: webErrObj.message,
               jobId: toolCtx?.jobId || '',
               runtime: 'express',
             }),
@@ -2276,9 +2275,9 @@ export function createRunExpressSingleToolCall({
           };
         }
         exec = {
-          toolResult: { error: String(webErr?.message || 'Web extraction failed') },
+          toolResult: { error: String(webErrObj?.message || 'Web extraction failed') },
           addedSources: [],
-          summary: `Web error: ${String(webErr?.message || '').slice(0, 72)}`,
+          summary: `Web error: ${String(webErrObj?.message || '').slice(0, 72)}`,
           layerLabel: 'Web Browser',
           durationMs: Date.now() - t0,
         };

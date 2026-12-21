@@ -41,22 +41,29 @@ export function parseLspConfigJson(rawJson = '', sourcePath = '.lsp.json') {
         parsed = JSON.parse(raw);
     }
     catch (err) {
+        const msg = err instanceof Error ? err.message : String(err || 'parse error');
         return {
             ok: false,
             sourcePath,
             servers,
             rejected,
-            error: `Invalid JSON in ${sourcePath}: ${String(err?.message || 'parse error')}`,
+            error: `Invalid JSON in ${sourcePath}: ${msg}`,
         };
     }
-    const map = parsed?.servers && typeof parsed.servers === 'object' ? parsed.servers : parsed;
+    const parsedObj = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? parsed
+        : null;
+    const map = parsedObj?.servers && typeof parsedObj.servers === 'object' && !Array.isArray(parsedObj.servers)
+        ? parsedObj.servers
+        : parsedObj;
     if (!map || typeof map !== 'object' || Array.isArray(map)) {
         return { ok: false, sourcePath, servers, rejected, error: `${sourcePath} must be an object mapping server IDs to definitions.` };
     }
-    for (const [id, entry] of Object.entries(map)) {
+    for (const [id, rawEntry] of Object.entries(map)) {
         const cleanId = String(id || '').trim();
-        if (!cleanId || !entry || typeof entry !== 'object')
+        if (!cleanId || !rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry))
             continue;
+        const entry = rawEntry;
         const cmd = String(entry.command || '').trim();
         const baseCmd = cmd.split(/[\\/]/).pop() || cmd;
         if (!SAFE_LSP_COMMANDS.has(baseCmd)) {
@@ -395,9 +402,20 @@ export function buildShipChecklistSummary(input = {}) {
         });
     }
     const readyToShip = steps.every(s => s.status !== 'fail');
+    const checks = steps
+        .filter(s => s.id !== 'policies' || Boolean(policyReport))
+        .map(s => ({
+        id: s.id === 'policies' ? 'repo_policy' : s.id,
+        label: s.label,
+        ok: s.status !== 'fail',
+        status: s.status,
+        summary: s.summary,
+    }));
     return {
+        ready: readyToShip,
         readyToShip,
         steps,
+        checks,
         commitMessage: String(commitMessage || '').trim(),
         prTitle: String(prTitle || '').trim(),
         prBody: String(prBody || ''),

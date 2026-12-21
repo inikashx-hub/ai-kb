@@ -111,8 +111,8 @@ export function renderCredentialVaultPanel(): void {
           renderCredentialVaultPanel();
           setCredNotice("Credential entry removed.", "ok");
         }
-      } catch (err: any) {
-        setCredNotice(err?.message || "Delete failed", "err");
+      } catch (err: unknown) {
+        setCredNotice(err instanceof Error ? err.message : "Delete failed", "err");
       }
     });
   });
@@ -136,8 +136,8 @@ export async function refreshCredentialVaultPanel(opts: { quiet?: boolean } = {}
       appState.edgeOnePasswordStatus = opData || appState.edgeOnePasswordStatus;
     }
     renderCredentialVaultPanel();
-  } catch (err: any) {
-    if (!opts.quiet) setCredNotice(err?.message || "Failed to load credentials", "err");
+  } catch (err: unknown) {
+    if (!opts.quiet) setCredNotice(err instanceof Error ? err.message : "Failed to load credentials", "err");
   }
 }
 
@@ -171,8 +171,8 @@ export async function saveLocalVaultCredential(): Promise<void> {
     toggleCredentialVaultForm(false);
     await refreshCredentialVaultPanel({ quiet: true });
     setCredNotice("Credential encrypted & stored in vault.", "ok");
-  } catch (err: any) {
-    setCredNotice(err?.message || "Save failed", "err");
+  } catch (err: unknown) {
+    setCredNotice(err instanceof Error ? err.message : "Save failed", "err");
   }
 }
 
@@ -197,8 +197,8 @@ export async function browseOnePasswordItems(): Promise<void> {
         : `<option value="">No items found</option>`;
     }
     if (picker) picker.classList.remove("hidden");
-  } catch (err: any) {
-    setCredNotice(err?.message || "1Password lookup failed", "err");
+  } catch (err: unknown) {
+    setCredNotice(err instanceof Error ? err.message : "1Password lookup failed", "err");
   }
 }
 
@@ -231,8 +231,8 @@ export async function bindOnePasswordEntry(): Promise<void> {
       await refreshCredentialVaultPanel({ quiet: true });
       setCredNotice("1Password item bound cleanly.", "ok");
     }
-  } catch (err: any) {
-    setCredNotice(err?.message || "1Password bind failed", "err");
+  } catch (err: unknown) {
+    setCredNotice(err instanceof Error ? err.message : "1Password bind failed", "err");
   }
 }
 
@@ -265,8 +265,8 @@ export async function refreshCodeSlotConnectors(opts: { quiet?: boolean } = {}):
       return data.connectors;
     }
     appState.codeConnectorsError = data?.error || "Unable to load Repo/CI connectors.";
-  } catch (err: any) {
-    appState.codeConnectorsError = err?.message || "Unable to reach Repo/CI connectors API.";
+  } catch (err: unknown) {
+    appState.codeConnectorsError = err instanceof Error ? err.message : "Unable to reach Repo/CI connectors API.";
   }
   appState.codeConnectorsLoaded = true;
   if (!opts.quiet) setWsNotice(appState.codeConnectorsError, "err");
@@ -436,8 +436,8 @@ export function renderWorkspaceAccountsPanel(): void {
           renderWorkspaceAccountsPanel();
           void refreshCodePackBrief();
           setWsNotice(`Saved ${slotId} slot (${PROVIDER_LABELS[provider as keyof typeof PROVIDER_LABELS] || provider}).`, "ok");
-        } catch (err: any) {
-          setWsNotice(err?.message || "Failed to save connector.", "err");
+        } catch (err: unknown) {
+          setWsNotice(err instanceof Error ? err.message : "Failed to save connector.", "err");
         }
       });
     });
@@ -459,8 +459,8 @@ export function renderWorkspaceAccountsPanel(): void {
             void refreshCodePackBrief();
             setWsNotice(`Unlinked ${slotId} slot.`, "ok");
           }
-        } catch (err: any) {
-          setWsNotice(err?.message || "Failed to unlink connector.", "err");
+        } catch (err: unknown) {
+          setWsNotice(err instanceof Error ? err.message : "Failed to unlink connector.", "err");
         }
       });
     });
@@ -520,8 +520,8 @@ export function renderWorkspaceAccountsPanel(): void {
           return;
         }
         window.location.href = data.url;
-      } catch (err: any) {
-        setWsNotice(err?.message || "Unable to start Google Workspace OAuth.", "err");
+      } catch (err: unknown) {
+        setWsNotice(err instanceof Error ? err.message : "Unable to start Google Workspace OAuth.", "err");
       }
     });
   });
@@ -574,10 +574,10 @@ export async function refreshWorkspaceMorningBrief(opts: { syncDigest?: boolean;
         payload: null,
       };
     }
-  } catch (err: any) {
+  } catch (err: unknown) {
     appState.workspaceMorningBriefState = {
       loading: false,
-      error: err?.message || "Unable to sync morning brief.",
+      error: err instanceof Error ? err.message : "Unable to sync morning brief.",
       payload: null,
     };
   }

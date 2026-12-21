@@ -1,3 +1,47 @@
+export const DEFAULT_EXPLORATION_MODEL = 'gemini-4-hydrogen';
+function isPrivateOrLocalHost(hostname) {
+    const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!h || h === 'localhost' || h === '::1' || h === '0.0.0.0' || h.endsWith('.local') || h.endsWith('.internal')) {
+        return true;
+    }
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+    if (m) {
+        const a = Number(m[1]);
+        const b = Number(m[2]);
+        if (a === 127 || a === 10 || a === 0)
+            return true;
+        if (a === 169 && b === 254)
+            return true;
+        if (a === 192 && b === 168)
+            return true;
+        if (a === 172 && b >= 16 && b <= 31)
+            return true;
+        if (a === 100 && b >= 64 && b <= 127)
+            return true;
+    }
+    if (h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80:'))
+        return true;
+    return false;
+}
+export function validateExternalBaseUrl(rawUrl = '', fallbackUrl = '') {
+    const fallback = String(fallbackUrl || '').replace(/\/+$/, '');
+    const candidate = String(rawUrl || '').trim();
+    if (!candidate)
+        return fallback;
+    try {
+        const parsed = new URL(candidate);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')
+            return fallback;
+        if (parsed.username || parsed.password)
+            return fallback;
+        if (isPrivateOrLocalHost(parsed.hostname))
+            return fallback;
+        return parsed.toString().replace(/\/+$/, '');
+    }
+    catch {
+        return fallback;
+    }
+}
 export function detectProviderForModel(model = '') {
     const m = String(model || '').trim().toLowerCase();
     if (m.includes('claude') || m.includes('sonnet') || m.includes('opus') || m.includes('haiku')) {
@@ -8,25 +52,350 @@ export function detectProviderForModel(model = '') {
     }
     return 'gemini';
 }
-export function getAvailableEscalationTargets(env = {}) {
+function stripProviderPrefix(model, provider) {
+    const clean = String(model || '').trim();
+    const prefix = `${provider}/`;
+    return clean.toLowerCase().startsWith(prefix) ? clean.slice(prefix.length) : clean;
+}
+export function collectProviderApiKeys(env = {}) {
+    const geminiKey = String(env.GEMINI_API_KEY || '').trim();
+    const anthropicKey = String(env.ANTHROPIC_API_KEY || '').trim();
+    const openaiKey = String(env.OPENAI_API_KEY || '').trim();
+    const anthropicModel = stripProviderPrefix(String(env.ANTHROPIC_ESCALATION_MODEL || 'claude-sonnet-4-5'), 'anthropic');
+    const openaiModel = stripProviderPrefix(String(env.OPENAI_ESCALATION_MODEL || 'gpt-4.1'), 'openai');
+    const geminiEscalationModel = stripProviderPrefix(String(env.GEMINI_ESCALATION_MODEL || ''), 'gemini');
+    return {
+        geminiKey,
+        anthropicKey,
+        openaiKey,
+        hasGemini: Boolean(geminiKey),
+        hasAnthropic: Boolean(anthropicKey),
+        hasOpenai: Boolean(openaiKey),
+        anthropicModel,
+        openaiModel,
+        geminiEscalationModel,
+        anthropicBaseUrl: validateExternalBaseUrl(String(env.ANTHROPIC_BASE_URL || ''), 'https://api.anthropic.com'),
+        openaiBaseUrl: validateExternalBaseUrl(String(env.OPENAI_BASE_URL || ''), 'https://api.openai.com/v1'),
+    };
+}
+export function getAvailableEscalationTargets(envOrOpts = {}) {
+    const isOptsObj = Boolean(envOrOpts) &&
+        typeof envOrOpts === 'object' &&
+        'env' in envOrOpts &&
+        typeof envOrOpts.env === 'object';
+    const env = (isOptsObj ? envOrOpts.env : envOrOpts) || {};
+    const currentModel = isOptsObj ? String(envOrOpts.currentModel || '') : '';
+    const allowPaidGemini = isOptsObj ? Boolean(envOrOpts.allowPaidGeminiEscalation) : false;
+    const cfg = collectProviderApiKeys(env);
     const targets = [];
-    if (env.ANTHROPIC_API_KEY) {
+    if (cfg.hasAnthropic) {
         targets.push({
             provider: 'anthropic',
-            model: String(env.ANTHROPIC_ESCALATION_MODEL || 'claude-sonnet-4-5'),
-            baseUrl: String(env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com'),
+            model: cfg.anthropicModel,
+            baseUrl: cfg.anthropicBaseUrl,
             tier: 'frontier',
+            priority: 1,
         });
     }
-    if (env.OPENAI_API_KEY) {
+    if (cfg.hasOpenai) {
         targets.push({
             provider: 'openai',
-            model: String(env.OPENAI_ESCALATION_MODEL || 'gpt-4.1'),
-            baseUrl: String(env.OPENAI_BASE_URL || 'https://api.openai.com'),
+            model: cfg.openaiModel,
+            baseUrl: validateExternalBaseUrl(String(env.OPENAI_BASE_URL || ''), 'https://api.openai.com'),
             tier: 'frontier',
+            priority: 2,
+        });
+    }
+    if (allowPaidGemini && cfg.hasGemini && cfg.geminiEscalationModel && cfg.geminiEscalationModel !== currentModel) {
+        targets.push({
+            provider: 'gemini',
+            model: cfg.geminiEscalationModel,
+            tier: 'frontier',
+            priority: 3,
         });
     }
     return targets;
+}
+function lowercaseSchemaTypes(schema) {
+    if (!schema || typeof schema !== 'object')
+        return schema;
+    if (Array.isArray(schema))
+        return schema.map(lowercaseSchemaTypes);
+    const src = schema;
+    const out = {};
+    for (const [k, v] of Object.entries(src)) {
+        if (k === 'type' && typeof v === 'string') {
+            out[k] = v.toLowerCase();
+        }
+        else if (k === 'properties' && v && typeof v === 'object' && !Array.isArray(v)) {
+            const props = {};
+            for (const [pk, pv] of Object.entries(v)) {
+                props[pk] = lowercaseSchemaTypes(pv);
+            }
+            out[k] = props;
+        }
+        else if (k === 'items') {
+            out[k] = lowercaseSchemaTypes(v);
+        }
+        else {
+            out[k] = v;
+        }
+    }
+    return out;
+}
+export function toAnthropicMessagesPayload(opts) {
+    const messages = [];
+    const callIdQueue = [];
+    let seq = 0;
+    const pushMsg = (role, block) => {
+        const last = messages[messages.length - 1];
+        if (last && last.role === role) {
+            last.content.push(block);
+        }
+        else {
+            messages.push({ role, content: [block] });
+        }
+    };
+    for (const turn of Array.isArray(opts.contents) ? opts.contents : []) {
+        const role = turn?.role === 'model' ? 'assistant' : 'user';
+        for (const part of Array.isArray(turn?.parts) ? turn.parts : []) {
+            if (typeof part?.text === 'string' && part.text.length > 0) {
+                pushMsg(role, { type: 'text', text: part.text });
+            }
+            else if (part?.functionCall?.name) {
+                seq += 1;
+                const id = String(part.functionCall.id || `toolu_${seq}`);
+                callIdQueue.push(id);
+                pushMsg('assistant', {
+                    type: 'tool_use',
+                    id,
+                    name: part.functionCall.name,
+                    input: part.functionCall.args || {},
+                });
+            }
+            else if (part?.functionResponse?.name) {
+                const id = String(part.functionResponse.id || callIdQueue.shift() || `toolu_resp_${++seq}`);
+                const rawResp = part.functionResponse.response;
+                pushMsg('user', {
+                    type: 'tool_result',
+                    tool_use_id: id,
+                    content: typeof rawResp === 'string' ? rawResp : JSON.stringify(rawResp ?? {}),
+                });
+            }
+        }
+    }
+    const tools = (Array.isArray(opts.toolDeclarations) ? opts.toolDeclarations : [])
+        .filter(d => d && d.name)
+        .map(d => ({
+        name: String(d.name),
+        description: String(d.description || ''),
+        input_schema: lowercaseSchemaTypes(d.parameters || { type: 'object', properties: {} }),
+    }));
+    return {
+        model: opts.model,
+        max_tokens: Number(opts.maxTokens) || 4096,
+        ...(opts.systemInstruction ? { system: opts.systemInstruction } : {}),
+        messages,
+        ...(tools.length ? { tools } : {}),
+    };
+}
+export function fromAnthropicResponse(json = {}) {
+    const blocks = Array.isArray(json.content) ? json.content : [];
+    const texts = [];
+    const functionCalls = [];
+    const parts = [];
+    for (const raw of blocks) {
+        const b = raw;
+        if (b?.type === 'text' && typeof b.text === 'string') {
+            texts.push(b.text);
+            parts.push({ text: b.text });
+        }
+        else if (b?.type === 'tool_use' && typeof b.name === 'string') {
+            const id = String(b.id || `tu_${functionCalls.length + 1}`);
+            const args = (b.input && typeof b.input === 'object' ? b.input : {});
+            functionCalls.push({ id, name: b.name, args });
+            parts.push({ functionCall: { id, name: b.name, args } });
+        }
+    }
+    const usage = (json.usage && typeof json.usage === 'object' ? json.usage : {});
+    const input = Number(usage.input_tokens || 0);
+    const output = Number(usage.output_tokens || 0);
+    const text = texts.join('');
+    return {
+        text,
+        functionCalls,
+        content: { role: 'model', parts: parts.length ? parts : [{ text }] },
+        usageMetadata: {
+            promptTokenCount: input,
+            candidatesTokenCount: output,
+            totalTokenCount: input + output,
+        },
+    };
+}
+export function toOpenAiChatPayload(opts) {
+    const messages = [];
+    if (opts.systemInstruction) {
+        messages.push({ role: 'system', content: opts.systemInstruction });
+    }
+    const callIdQueue = [];
+    let seq = 0;
+    for (const turn of Array.isArray(opts.contents) ? opts.contents : []) {
+        const parts = Array.isArray(turn?.parts) ? turn.parts : [];
+        const role = turn?.role === 'model' ? 'assistant' : 'user';
+        const textBuf = [];
+        const toolCalls = [];
+        for (const part of parts) {
+            if (typeof part?.text === 'string' && part.text.length > 0) {
+                textBuf.push(part.text);
+            }
+            else if (part?.functionCall?.name) {
+                seq += 1;
+                const id = String(part.functionCall.id || `call_${seq}`);
+                callIdQueue.push(id);
+                toolCalls.push({
+                    id,
+                    type: 'function',
+                    function: {
+                        name: part.functionCall.name,
+                        arguments: JSON.stringify(part.functionCall.args || {}),
+                    },
+                });
+            }
+            else if (part?.functionResponse?.name) {
+                if (textBuf.length) {
+                    messages.push({ role, content: textBuf.join('\n') });
+                    textBuf.length = 0;
+                }
+                const id = String(part.functionResponse.id || callIdQueue.shift() || `call_resp_${++seq}`);
+                const rawResp = part.functionResponse.response;
+                messages.push({
+                    role: 'tool',
+                    tool_call_id: id,
+                    content: typeof rawResp === 'string' ? rawResp : JSON.stringify(rawResp ?? {}),
+                });
+            }
+        }
+        if (toolCalls.length > 0) {
+            messages.push({
+                role: 'assistant',
+                ...(textBuf.length ? { content: textBuf.join('\n') } : { content: null }),
+                tool_calls: toolCalls,
+            });
+        }
+        else if (textBuf.length > 0) {
+            messages.push({ role, content: textBuf.join('\n') });
+        }
+    }
+    const tools = (Array.isArray(opts.toolDeclarations) ? opts.toolDeclarations : [])
+        .filter(d => d && d.name)
+        .map(d => ({
+        type: 'function',
+        function: {
+            name: String(d.name),
+            description: String(d.description || ''),
+            parameters: lowercaseSchemaTypes(d.parameters || { type: 'object', properties: {} }),
+        },
+    }));
+    return {
+        model: opts.model,
+        messages,
+        ...(tools.length ? { tools } : {}),
+    };
+}
+export function fromOpenAiResponse(json = {}) {
+    const choices = Array.isArray(json.choices) ? json.choices : [];
+    const first = (choices[0] && typeof choices[0] === 'object' ? choices[0] : {});
+    const msg = (first.message && typeof first.message === 'object' ? first.message : {});
+    const text = typeof msg.content === 'string' ? msg.content : '';
+    const rawCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
+    const functionCalls = [];
+    const parts = [];
+    if (text)
+        parts.push({ text });
+    for (const rc of rawCalls) {
+        const call = rc;
+        const fn = (call.function && typeof call.function === 'object' ? call.function : {});
+        const name = String(fn.name || '');
+        if (!name)
+            continue;
+        let args = {};
+        if (typeof fn.arguments === 'string' && fn.arguments.trim()) {
+            try {
+                const parsed = JSON.parse(fn.arguments);
+                if (parsed && typeof parsed === 'object')
+                    args = parsed;
+            }
+            catch (err) {
+                console.warn(`[provider-escalation] Failed to parse OpenAI tool_call arguments for ${name}:`, String(err?.message || err));
+            }
+        }
+        const id = String(call.id || `call_${functionCalls.length + 1}`);
+        functionCalls.push({ id, name, args });
+        parts.push({ functionCall: { id, name, args } });
+    }
+    const usage = (json.usage && typeof json.usage === 'object' ? json.usage : {});
+    const input = Number(usage.prompt_tokens || 0);
+    const output = Number(usage.completion_tokens || 0);
+    const total = Number(usage.total_tokens || input + output);
+    return {
+        text,
+        functionCalls,
+        content: { role: 'model', parts: parts.length ? parts : [{ text }] },
+        usageMetadata: {
+            promptTokenCount: input,
+            candidatesTokenCount: output,
+            totalTokenCount: total,
+        },
+    };
+}
+export async function invokeExternalProvider(opts) {
+    const fetcher = opts.fetchFn || globalThis.fetch;
+    if (!opts.apiKey) {
+        throw new Error(`${opts.provider} API key is not configured for escalation.`);
+    }
+    const defaultBase = opts.provider === 'anthropic' ? 'https://api.anthropic.com' : 'https://api.openai.com';
+    const base = validateExternalBaseUrl(opts.baseUrl || '', defaultBase);
+    const isAnthropic = opts.provider === 'anthropic';
+    const url = isAnthropic
+        ? `${base.replace(/\/v1$/i, '')}/v1/messages`
+        : `${base.replace(/\/v1$/i, '')}/v1/chat/completions`;
+    const headers = isAnthropic
+        ? {
+            'Content-Type': 'application/json',
+            'x-api-key': opts.apiKey,
+            'anthropic-version': '2023-06-01',
+        }
+        : {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${opts.apiKey}`,
+        };
+    const body = isAnthropic
+        ? toAnthropicMessagesPayload({
+            model: opts.model,
+            contents: opts.contents,
+            systemInstruction: opts.systemInstruction,
+            toolDeclarations: opts.toolDeclarations,
+        })
+        : toOpenAiChatPayload({
+            model: opts.model,
+            contents: opts.contents,
+            systemInstruction: opts.systemInstruction,
+            toolDeclarations: opts.toolDeclarations,
+        });
+    const resp = await fetcher(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: opts.signal,
+    });
+    if (!resp.ok) {
+        const errText = await resp.text().catch(() => '');
+        const err = new Error(`${opts.provider} escalation failed (${resp.status})${errText ? `: ${errText.slice(0, 200)}` : ''}`);
+        err.status = resp.status;
+        throw err;
+    }
+    const json = (await resp.json());
+    return isAnthropic ? fromAnthropicResponse(json) : fromOpenAiResponse(json);
 }
 export function accumulateUsageMetadata(acc, usage = null) {
     if (!acc || !usage || typeof usage !== 'object')
@@ -39,12 +408,94 @@ export function accumulateUsageMetadata(acc, usage = null) {
     acc.totalTokens += Number.isFinite(total) ? total : 0;
     return acc;
 }
-export function createAcRouterFeedbackLog(maxEntries = 400) {
-    const entries = [];
+export function buildTaskSignature(input = {}) {
+    const pack = String(input.domainPackId || 'coding').trim().toLowerCase();
+    const s = input.signals || {};
+    const flags = [];
+    if (s.repeatedEditFailures)
+        flags.push('edit_fail');
+    if (s.failingTests)
+        flags.push('test_fail');
+    if (s.growingStackTrace)
+        flags.push('stack_grow');
+    if ((s.filesTouchedCount || 0) > 3)
+        flags.push('multi_file');
+    const bucket = `${pack}|${flags.length ? flags.join('+') : 'general'}`;
+    const qNorm = String(input.taskQuery || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48);
+    const signature = `${bucket}|${qNorm || 'task'}`;
+    return { signature, bucket, flags };
+}
+export function extractPartialTrajectorySignals(input = {}) {
+    const round = Number(input.round || 0);
+    const contents = Array.isArray(input.activeContents) ? input.activeContents : [];
+    const steps = Array.isArray(input.traceSteps) ? input.traceSteps : [];
+    const recentErrors = steps.slice(-4).filter(s => s?.status === 'error' || s?.status === 'blocked').length;
+    let editFailureCount = 0;
+    let failingTests = false;
+    const stackSizes = [];
+    const touched = new Set();
+    for (const turn of contents) {
+        for (const part of Array.isArray(turn?.parts) ? turn.parts : []) {
+            const fc = part?.functionCall;
+            if (fc?.name) {
+                const args = (fc.args && typeof fc.args === 'object' ? fc.args : {});
+                if (typeof args.path === 'string' && args.path.trim()) {
+                    touched.add(args.path.trim());
+                }
+                if (fc.name === 'code_apply_patch' && typeof args.patch === 'string') {
+                    for (const m of args.patch.matchAll(/\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+([^\r\n]+)/g)) {
+                        const p = m[1].trim();
+                        if (p)
+                            touched.add(p);
+                    }
+                }
+            }
+            const fr = part?.functionResponse;
+            if (fr?.name && fr.response && typeof fr.response === 'object') {
+                const raw = fr.response;
+                const payload = (raw.result && typeof raw.result === 'object' ? raw.result : raw);
+                if ((fr.name === 'code_edit_file' || fr.name === 'code_apply_patch') && payload.ok === false) {
+                    editFailureCount += 1;
+                }
+                if (fr.name === 'code_exec') {
+                    if (typeof payload.exitCode === 'number' && payload.exitCode !== 0) {
+                        failingTests = true;
+                    }
+                    const errOut = `${String(payload.stderr || '')}\n${String(payload.stdout || '')}`;
+                    const frames = (errOut.match(/^\s+at\s+/gm) || []).length;
+                    if (frames > 0)
+                        stackSizes.push(frames);
+                }
+            }
+        }
+    }
+    let growingStackTrace = false;
+    if (stackSizes.length >= 2) {
+        growingStackTrace = stackSizes[stackSizes.length - 1] > stackSizes[0];
+    }
+    const filesTouched = Array.from(touched);
+    return {
+        round,
+        recentErrors,
+        repeatedEditFailures: editFailureCount >= 2,
+        editFailureCount,
+        failingTests,
+        growingStackTrace,
+        filesTouchedCount: filesTouched.length,
+        filesTouched,
+    };
+}
+export function createAcRouterFeedbackLog(maxEntries = 400, initialEntries = []) {
+    const entries = Array.isArray(initialEntries) ? initialEntries.slice(-maxEntries) : [];
     const cap = Math.max(20, Number(maxEntries) || 400);
     return {
         record(entry) {
-            const rec = { ...entry, at: entry?.at || new Date().toISOString() };
+            const totalTokens = Number(entry?.totalTokens ?? ((Number(entry?.inputTokens) || 0) + (Number(entry?.outputTokens) || 0)));
+            const rec = {
+                ...entry,
+                totalTokens,
+                at: entry?.at || new Date().toISOString(),
+            };
             entries.push(rec);
             if (entries.length > cap)
                 entries.splice(0, entries.length - cap);
@@ -52,6 +503,33 @@ export function createAcRouterFeedbackLog(maxEntries = 400) {
         },
         list() {
             return entries.slice();
+        },
+        getEntries() {
+            return entries.slice();
+        },
+        rankTargets(opts = {}) {
+            const candidates = Array.isArray(opts.candidates) ? opts.candidates : [];
+            const sig = String(opts.signature || '');
+            const bucket = String(opts.bucket || '');
+            const scored = candidates.map((cand, idx) => {
+                const keyMatches = entries.filter(e => e.provider === cand.provider && e.model === cand.model);
+                const scoped = keyMatches.filter(e => (sig && e.signature === sig) || (bucket && e.bucket === bucket));
+                const pool = scoped.length > 0 ? scoped : keyMatches;
+                const attempts = pool.length;
+                const wins = pool.filter(e => e.pass).length;
+                const passRate = attempts > 0 ? wins / attempts : 0.5;
+                return { cand, attempts, passRate, idx };
+            });
+            scored.sort((a, b) => {
+                if (b.passRate !== a.passRate)
+                    return b.passRate - a.passRate;
+                const pa = a.cand.priority ?? 99;
+                const pb = b.cand.priority ?? 99;
+                if (pa !== pb)
+                    return pa - pb;
+                return a.idx - b.idx;
+            });
+            return scored.map(s => ({ ...s.cand, passRate: s.passRate, attempts: s.attempts }));
         },
         getStats() {
             const total = entries.length;
@@ -63,20 +541,48 @@ export function createAcRouterFeedbackLog(maxEntries = 400) {
 export function evaluatePartialTrajectoryEscalation(input = {}) {
     const round = Number(input.round || 0);
     const minExplore = Number(input.minExplorationTurns ?? 2);
-    const taskSignature = `${input.domainPackId || 'coding'}|${String(input.taskQuery || '').slice(0, 48).replace(/\s+/g, '_')}`;
-    const taskBucket = `${input.domainPackId || 'coding'}|general`;
+    const signals = extractPartialTrajectorySignals({
+        activeContents: input.activeContents,
+        traceSteps: input.traceSteps,
+        round,
+    });
+    const sigInfo = buildTaskSignature({
+        taskQuery: input.taskQuery,
+        signals,
+        domainPackId: input.domainPackId,
+    });
     if (round < minExplore && !input.alreadyEscalated) {
-        return { phase: 'explore', shouldEscalate: false, target: null, reasons: [], taskSignature, taskBucket };
+        return {
+            phase: 'explore',
+            shouldEscalate: false,
+            target: null,
+            reasons: [],
+            signals,
+            taskSignature: sigInfo.signature,
+            taskBucket: sigInfo.bucket,
+        };
     }
     if (input.alreadyEscalated) {
-        return { phase: 'escalated', shouldEscalate: false, target: null, reasons: [], taskSignature, taskBucket };
+        return {
+            phase: 'escalated',
+            shouldEscalate: false,
+            target: null,
+            reasons: [],
+            signals,
+            taskSignature: sigInfo.signature,
+            taskBucket: sigInfo.bucket,
+        };
     }
-    const steps = Array.isArray(input.traceSteps) ? input.traceSteps : [];
-    const recentErrors = steps.slice(-4).filter(s => s?.status === 'error' || s?.status === 'blocked').length;
     const reasons = [];
-    if (recentErrors >= 2)
+    if (signals.repeatedEditFailures)
+        reasons.push(`repeated_edit_failures:${signals.editFailureCount}`);
+    if (signals.growingStackTrace)
+        reasons.push('growing_stack_trace');
+    if (signals.filesTouchedCount > 3)
+        reasons.push(`files_touched:${signals.filesTouchedCount}>3`);
+    if (signals.recentErrors >= 2)
         reasons.push('repeated_tool_errors');
-    if (round >= 6 && steps.length >= 6)
+    if (round >= 6 && (input.traceSteps?.length || 0) >= 6)
         reasons.push('long_horizon_stall');
     const excluded = input.excludedTargetKeys || new Set();
     const targets = (Array.isArray(input.availableTargets) ? input.availableTargets : []).filter(t => !excluded.has(`${t.provider}:${t.model}`));
@@ -87,9 +593,9 @@ export function evaluatePartialTrajectoryEscalation(input = {}) {
             target: targets[0],
             rankedTargets: targets,
             reasons,
-            signals: { recentErrors, round },
-            taskSignature,
-            taskBucket,
+            signals,
+            taskSignature: sigInfo.signature,
+            taskBucket: sigInfo.bucket,
         };
     }
     return {
@@ -97,9 +603,9 @@ export function evaluatePartialTrajectoryEscalation(input = {}) {
         shouldEscalate: false,
         target: null,
         reasons: [],
-        signals: { recentErrors, round },
-        taskSignature,
-        taskBucket,
+        signals,
+        taskSignature: sigInfo.signature,
+        taskBucket: sigInfo.bucket,
     };
 }
 //# sourceMappingURL=provider-escalation.js.map

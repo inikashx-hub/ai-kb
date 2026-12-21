@@ -56,27 +56,34 @@ export function parseLspConfigJson(rawJson = '', sourcePath = '.lsp.json'): Pars
     return { ok: true, sourcePath, servers, rejected };
   }
 
-  let parsed: any;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err || 'parse error');
     return {
       ok: false,
       sourcePath,
       servers,
       rejected,
-      error: `Invalid JSON in ${sourcePath}: ${String(err?.message || 'parse error')}`,
+      error: `Invalid JSON in ${sourcePath}: ${msg}`,
     };
   }
 
-  const map = parsed?.servers && typeof parsed.servers === 'object' ? parsed.servers : parsed;
+  const parsedObj = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : null;
+  const map = parsedObj?.servers && typeof parsedObj.servers === 'object' && !Array.isArray(parsedObj.servers)
+    ? (parsedObj.servers as Record<string, unknown>)
+    : parsedObj;
   if (!map || typeof map !== 'object' || Array.isArray(map)) {
     return { ok: false, sourcePath, servers, rejected, error: `${sourcePath} must be an object mapping server IDs to definitions.` };
   }
 
-  for (const [id, entry] of Object.entries<any>(map)) {
+  for (const [id, rawEntry] of Object.entries(map)) {
     const cleanId = String(id || '').trim();
-    if (!cleanId || !entry || typeof entry !== 'object') continue;
+    if (!cleanId || !rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue;
+    const entry = rawEntry as Record<string, unknown>;
     const cmd = String(entry.command || '').trim();
     const baseCmd = cmd.split(/[\\/]/).pop() || cmd;
     if (!SAFE_LSP_COMMANDS.has(baseCmd)) {
@@ -85,7 +92,7 @@ export function parseLspConfigJson(rawJson = '', sourcePath = '.lsp.json'): Pars
     }
     const args = Array.isArray(entry.args) ? entry.args.map(String) : [];
     const extensions = Array.isArray(entry.extensions)
-      ? entry.extensions.map((e: any) => String(e || '').trim().toLowerCase()).filter(Boolean)
+      ? entry.extensions.map((e: unknown) => String(e || '').trim().toLowerCase()).filter(Boolean)
       : [];
     servers.push({ id: cleanId, command: cmd, args, extensions });
   }
@@ -134,7 +141,7 @@ export function offsetFromLineCol(text = '', line = 1, column = 1): number {
   return Math.min(src.length, idx + (targetCol - 1));
 }
 
-export function formatLspSymbolKind(rawKind: any = ''): string {
+export function formatLspSymbolKind(rawKind: unknown = ''): string {
   const s = String(rawKind || '').trim().toLowerCase();
   if (!s) return 'symbol';
   const numMap: Record<string, string> = {
@@ -164,7 +171,7 @@ export function formatLspSymbolKind(rawKind: any = ''): string {
   return s;
 }
 
-export function computeRenamePreviewSummary(locations: any[] = [], oldName = 'symbol', newName = 'newSymbol') {
+export function computeRenamePreviewSummary(locations: Array<{ path?: string }> = [], oldName = 'symbol', newName = 'newSymbol') {
   const list = Array.isArray(locations) ? locations : [];
   const fileSet = new Set<string>();
   for (const l of list) {
@@ -352,7 +359,37 @@ export function buildInlineReviewComment({
   };
 }
 
-export function buildShipChecklistSummary(input: Record<string, any> = {}) {
+export interface ShipChecklistInput {
+  diagnostics?: { errorCount?: number; warningCount?: number } | null;
+  diagnosticsOk?: boolean;
+  diagnosticsSummary?: string;
+  security?: { passed?: boolean; counts?: { critical?: number; high?: number }; summary?: string } | null;
+  securityPassed?: boolean;
+  securitySummary?: string;
+  stackLayers?: unknown[];
+  dirtyFilesCount?: number;
+  diffFiles?: number;
+  diffSummary?: string;
+  testRun?: { skipped?: boolean; ok?: boolean; passed?: boolean; summary?: string } | null;
+  testsRun?: boolean;
+  testsPassed?: boolean;
+  testsSummary?: string;
+  policyReport?: { ok?: boolean; passed?: boolean; summary?: string } | null;
+  policiesPassed?: boolean;
+  policySummary?: string;
+  previewOk?: boolean;
+  previewSkipped?: boolean;
+  previewSummary?: string;
+  unresolvedBlockers?: number;
+  draFlaggedHunks?: number;
+  draSummary?: string;
+  blockOnDraResidue?: boolean;
+  commitMessage?: string;
+  prTitle?: string;
+  prBody?: string;
+}
+
+export function buildShipChecklistSummary(input: ShipChecklistInput = {}) {
   const {
     diagnostics,
     security,
@@ -473,9 +510,20 @@ export function buildShipChecklistSummary(input: Record<string, any> = {}) {
   }
 
   const readyToShip = steps.every(s => s.status !== 'fail');
+  const checks = steps
+    .filter(s => s.id !== 'policies' || Boolean(policyReport))
+    .map(s => ({
+      id: s.id === 'policies' ? 'repo_policy' : s.id,
+      label: s.label,
+      ok: s.status !== 'fail',
+      status: s.status,
+      summary: s.summary,
+    }));
   return {
+    ready: readyToShip,
     readyToShip,
     steps,
+    checks,
     commitMessage: String(commitMessage || '').trim(),
     prTitle: String(prTitle || '').trim(),
     prBody: String(prBody || ''),

@@ -51,8 +51,8 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
         ...warmed,
         browserPool: getBrowserPoolStatus(),
       });
-    } catch (err: any) {
-      return res.status(500).json({ ok: false, error: String(err?.message || 'Warm browser startup failed') });
+    } catch (err: unknown) {
+      return res.status(500).json({ ok: false, error: String((err as { message?: unknown })?.message || 'Warm browser startup failed') });
     }
   });
 
@@ -93,17 +93,19 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
         wrappedContent: scan.wrappedText,
         security: { flagged: scan.flagged, risk: scan.risk, reasons: scan.reasons },
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (err instanceof ChromiumUnavailableError) {
+        const chromErr = err as { canHttpFallback?: boolean; reason?: unknown; message?: unknown };
         return res.status(503).json({
           ok: false,
           chromiumUnavailable: true,
-          httpFallbackAvailable: err.canHttpFallback !== false,
-          reason: err.reason,
-          error: err.message,
+          httpFallbackAvailable: chromErr.canHttpFallback !== false,
+          reason: chromErr.reason,
+          error: chromErr.message,
         });
       }
-      return res.status(err?.status || 500).json({ error: String(err?.message || 'Browser extraction failed') });
+      const errObj = err as { status?: number; message?: unknown };
+      return res.status(errObj?.status || 500).json({ error: String(errObj?.message || 'Browser extraction failed') });
     }
   });
 
@@ -155,8 +157,9 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
         wrappedContent: scan.wrappedText,
         security: { flagged: scan.flagged, risk: scan.risk, reasons: scan.reasons },
       });
-    } catch (err: any) {
-      return res.status(err?.status || 500).json({ error: String(err?.message || 'Browser interactive step failed') });
+    } catch (err: unknown) {
+      const errObj = err as { status?: number; message?: unknown };
+      return res.status(errObj?.status || 500).json({ error: String(errObj?.message || 'Browser interactive step failed') });
     }
   });
 
@@ -184,8 +187,9 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
       }
       if (out.screenshotDataUrl) ctx.cacheBrowserPreview(out.url, out.screenshotDataUrl);
       return res.json(out);
-    } catch (err: any) {
-      return res.status(err?.status || 500).json({ error: String(err?.message || 'Browser preview failed') });
+    } catch (err: unknown) {
+      const errObj = err as { status?: number; message?: unknown };
+      return res.status(errObj?.status || 500).json({ error: String(errObj?.message || 'Browser preview failed') });
     }
   });
 
@@ -238,8 +242,9 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
         });
       }
       return res.status(out.chromiumUnavailable ? 503 : 200).json(out);
-    } catch (err: any) {
-      return res.status(err?.status || 500).json({ ok: false, error: String(err?.message || 'Visual regression check failed') });
+    } catch (err: unknown) {
+      const errObj = err as { status?: number; message?: unknown };
+      return res.status(errObj?.status || 500).json({ ok: false, error: String(errObj?.message || 'Visual regression check failed') });
     }
   });
 
@@ -290,8 +295,8 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
         reason: String(body.reason || 'manual_takeover'),
       });
       return res.json({ ok: true, session });
-    } catch (err: any) {
-      return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to open browser takeover session') });
+    } catch (err: unknown) {
+      return res.status(400).json({ ok: false, error: String((err as { message?: unknown })?.message || 'Failed to open browser takeover session') });
     }
   });
 
@@ -320,8 +325,8 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
       });
       if (!out.ok) return res.status(404).json(out);
       return res.json(out);
-    } catch (err: any) {
-      return res.status(400).json({ ok: false, error: String(err?.message || 'Browser takeover action failed') });
+    } catch (err: unknown) {
+      return res.status(400).json({ ok: false, error: String((err as { message?: unknown })?.message || 'Browser takeover action failed') });
     }
   });
 
@@ -414,12 +419,12 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
         resumedJob: resumedJob?.job || null,
         ...(inj?.error ? { error: String(inj.error) } : {}),
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       return res.status(500).json({
         ok: false,
         injected: false,
         echoedToChat: false,
-        error: String(err?.message || 'Credential injection failed'),
+        error: String((err as { message?: unknown })?.message || 'Credential injection failed'),
       });
     }
   });
@@ -463,8 +468,8 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
         }
       }
       return res.json({ ok: true, session: s, resumedJob: resumedJob?.job || null });
-    } catch (err: any) {
-      return res.status(400).json({ ok: false, error: String(err?.message || 'Browser handback failed') });
+    } catch (err: unknown) {
+      return res.status(400).json({ ok: false, error: String((err as { message?: unknown })?.message || 'Browser handback failed') });
     }
   });
 

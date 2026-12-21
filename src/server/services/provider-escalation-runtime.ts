@@ -1,156 +1,154 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {
+  DEFAULT_EXPLORATION_MODEL,
   createAcRouterFeedbackLog,
   evaluatePartialTrajectoryEscalation,
   getAvailableEscalationTargets,
+  invokeExternalProvider,
+  type AcRouterFeedbackEntry,
+  type EscalationTarget,
+  type GeminiTurn,
+  type ToolDeclarationLike,
 } from '../../research/agents/provider-escalation.js';
 
 export interface ProviderEscalationRuntime {
-  createLoopAdapter: (opts: {
+  createLoopAdapter: (opts?: {
     explorationModel?: string;
     minExplorationTurns?: number;
     domainPackId?: string;
     taskQuery?: string;
   }) => {
     explorationModel: string;
-    evaluateTurn: (input: any) => any;
-    recordFeedback: (entry: any) => any;
+    evaluateTurn: (input?: Record<string, unknown>) => ReturnType<typeof evaluatePartialTrajectoryEscalation>;
+    recordFeedback: (entry: AcRouterFeedbackEntry) => AcRouterFeedbackEntry;
   };
   invokeProvider: (opts: {
     provider: 'anthropic' | 'openai';
     model: string;
     baseUrl?: string;
-    contents: any[];
+    contents: GeminiTurn[];
     systemInstruction?: string;
-    toolDeclarations?: any[];
+    toolDeclarations?: ToolDeclarationLike[];
     signal?: AbortSignal;
-  }) => Promise<{ functionCalls: any[]; text: string; content: any; usageMetadata: any }>;
-  getFeedbackStats: () => any;
+  }) => ReturnType<typeof invokeExternalProvider>;
+  getAvailableTargets: (currentModel?: string) => EscalationTarget[];
+  getFeedbackLog: () => ReturnType<typeof createAcRouterFeedbackLog>;
+  recordOutcome: (entry: AcRouterFeedbackEntry) => AcRouterFeedbackEntry;
+  getFeedbackStats: () => { total: number; passed: number; passRate: number };
 }
 
-let sharedRuntime: ProviderEscalationRuntime | null = null;
-
-function convertGeminiContentsToMessages(contents: any[] = []) {
-  const messages: Array<{ role: string; content: string }> = [];
-  for (const turn of Array.isArray(contents) ? contents : []) {
-    const role = turn?.role === 'model' ? 'assistant' : 'user';
-    const parts = Array.isArray(turn?.parts) ? turn.parts : [];
-    const textParts: string[] = [];
-    for (const p of parts) {
-      if (typeof p?.text === 'string' && p.text.trim()) textParts.push(p.text);
-      else if (p?.functionResponse) {
-        textParts.push(`[Tool ${p.functionResponse.name}]: ${JSON.stringify(p.functionResponse.response).slice(0, 4000)}`);
-      }
-    }
-    if (textParts.length) {
-      messages.push({ role, content: textParts.join('\n') });
+export function createProviderEscalationRuntime(opts: {
+  env?: Record<string, unknown>;
+  dataDir?: string;
+  feedbackFileName?: string;
+  maxEntries?: number;
+} = {}): ProviderEscalationRuntime {
+  const env = opts.env || process.env;
+  const feedbackPath = opts.dataDir
+    ? path.join(opts.dataDir, opts.feedbackFileName || 'acrouter-feedback.json')
+    : '';
+  let initial: AcRouterFeedbackEntry[] = [];
+  if (feedbackPath && fs.existsSync(feedbackPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(feedbackPath, 'utf8'));
+      if (Array.isArray(parsed)) initial = parsed as AcRouterFeedbackEntry[];
+    } catch (err) {
+      console.warn('[provider-escalation-runtime] Failed to read feedback log:', String((err as Error)?.message || err));
     }
   }
-  return messages;
-}
+  const feedbackLog = createAcRouterFeedbackLog(opts.maxEntries || 400, initial);
 
-export function getSharedProviderEscalationRuntime(): ProviderEscalationRuntime {
-  if (sharedRuntime) return sharedRuntime;
-  const feedbackLog = createAcRouterFeedbackLog(400);
+  const persist = () => {
+    if (!feedbackPath) return;
+    try {
+      fs.mkdirSync(path.dirname(feedbackPath), { recursive: true });
+      fs.writeFileSync(feedbackPath, JSON.stringify(feedbackLog.getEntries(), null, 2), 'utf8');
+    } catch (err) {
+      console.warn('[provider-escalation-runtime] Failed to persist feedback log:', String((err as Error)?.message || err));
+    }
+  };
 
-  sharedRuntime = {
-    createLoopAdapter(opts = {}) {
-      const explorationModel = String(opts.explorationModel || 'gemini-4-hydrogen');
-      const minExplorationTurns = Number(opts.minExplorationTurns ?? 2);
+  const recordOutcome = (entry: AcRouterFeedbackEntry) => {
+    const rec = feedbackLog.record(entry);
+    persist();
+    return rec;
+  };
+
+  const getTargets = (currentModel = DEFAULT_EXPLORATION_MODEL) =>
+    getAvailableEscalationTargets({ env, currentModel });
+
+  return {
+    createLoopAdapter(adapterOpts = {}) {
+      const explorationModel = String(adapterOpts.explorationModel || DEFAULT_EXPLORATION_MODEL);
+      const minExplorationTurns = Number(adapterOpts.minExplorationTurns ?? 2);
       return {
         explorationModel,
-        evaluateTurn(input: any = {}) {
-          const availableTargets = getAvailableEscalationTargets(process.env);
-          return evaluatePartialTrajectoryEscalation({
-            round: input.round,
+        evaluateTurn(input: Record<string, unknown> = {}) {
+          const candidates = getTargets(String(input.currentModel || explorationModel));
+          const evalRes = evaluatePartialTrajectoryEscalation({
+            round: Number(input.round || 0),
             minExplorationTurns,
-            currentModel: input.currentModel || explorationModel,
+            currentModel: String(input.currentModel || explorationModel),
             alreadyEscalated: Boolean(input.alreadyEscalated),
-            traceSteps: input.traceSteps,
-            taskQuery: input.taskQuery || opts.taskQuery,
-            domainPackId: input.domainPackId || opts.domainPackId,
-            availableTargets,
-            excludedTargetKeys: input.excludedTargetKeys,
+            traceSteps: Array.isArray(input.traceSteps) ? (input.traceSteps as Array<{ status?: string }>) : [],
+            activeContents: Array.isArray(input.activeContents)
+              ? (input.activeContents as GeminiTurn[])
+              : Array.isArray(input.contents)
+                ? (input.contents as GeminiTurn[])
+                : [],
+            taskQuery: String(input.taskQuery || adapterOpts.taskQuery || ''),
+            domainPackId: String(input.domainPackId || adapterOpts.domainPackId || 'coding'),
+            availableTargets: candidates,
+            excludedTargetKeys: input.excludedTargetKeys instanceof Set ? (input.excludedTargetKeys as Set<string>) : undefined,
           });
+          if (evalRes.shouldEscalate && evalRes.rankedTargets && evalRes.rankedTargets.length > 0) {
+            const ranked = feedbackLog.rankTargets({
+              signature: evalRes.taskSignature,
+              bucket: evalRes.taskBucket,
+              candidates: evalRes.rankedTargets,
+            });
+            return { ...evalRes, target: ranked[0], rankedTargets: ranked };
+          }
+          return evalRes;
         },
-        recordFeedback(entry: any) {
-          return feedbackLog.record(entry);
+        recordFeedback(entry: AcRouterFeedbackEntry) {
+          return recordOutcome(entry);
         },
       };
     },
-    async invokeProvider(opts) {
-      const messages = convertGeminiContentsToMessages(opts.contents);
-      if (opts.provider === 'anthropic') {
-        const apiKey = process.env.ANTHROPIC_API_KEY || '';
-        if (!apiKey) throw new Error('ANTHROPIC_API_KEY is not configured for escalation.');
-        const base = String(opts.baseUrl || 'https://api.anthropic.com').replace(/\/+$/, '');
-        const resp = await fetch(`${base}/v1/messages`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': apiKey,
-            'anthropic-version': '2023-06-01',
-          },
-          body: JSON.stringify({
-            model: opts.model,
-            max_tokens: 4096,
-            ...(opts.systemInstruction ? { system: opts.systemInstruction } : {}),
-            messages,
-          }),
-          signal: opts.signal,
-        });
-        if (!resp.ok) throw new Error(`Anthropic escalation failed (${resp.status}).`);
-        const json: any = await resp.json();
-        const text = (Array.isArray(json?.content) ? json.content : [])
-          .filter((b: any) => b?.type === 'text')
-          .map((b: any) => b.text)
-          .join('');
-        return {
-          functionCalls: [],
-          text,
-          content: { role: 'model', parts: [{ text }] },
-          usageMetadata: {
-            promptTokenCount: Number(json?.usage?.input_tokens || 0),
-            candidatesTokenCount: Number(json?.usage?.output_tokens || 0),
-            totalTokenCount: Number(json?.usage?.input_tokens || 0) + Number(json?.usage?.output_tokens || 0),
-          },
-        };
-      }
-
-      const apiKey = process.env.OPENAI_API_KEY || '';
-      if (!apiKey) throw new Error('OPENAI_API_KEY is not configured for escalation.');
-      const base = String(opts.baseUrl || 'https://api.openai.com').replace(/\/+$/, '');
-      const resp = await fetch(`${base}/v1/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: opts.model,
-          messages: [
-            ...(opts.systemInstruction ? [{ role: 'system', content: opts.systemInstruction }] : []),
-            ...messages,
-          ],
-        }),
-        signal: opts.signal,
+    async invokeProvider(callOpts) {
+      const apiKey =
+        callOpts.provider === 'anthropic'
+          ? String(env.ANTHROPIC_API_KEY || '')
+          : String(env.OPENAI_API_KEY || '');
+      return invokeExternalProvider({
+        provider: callOpts.provider,
+        model: callOpts.model,
+        apiKey,
+        baseUrl: callOpts.baseUrl,
+        contents: callOpts.contents,
+        systemInstruction: callOpts.systemInstruction,
+        toolDeclarations: callOpts.toolDeclarations,
+        signal: callOpts.signal,
       });
-      if (!resp.ok) throw new Error(`OpenAI escalation failed (${resp.status}).`);
-      const json: any = await resp.json();
-      const text = String(json?.choices?.[0]?.message?.content || '');
-      return {
-        functionCalls: [],
-        text,
-        content: { role: 'model', parts: [{ text }] },
-        usageMetadata: {
-          promptTokenCount: Number(json?.usage?.prompt_tokens || 0),
-          candidatesTokenCount: Number(json?.usage?.completion_tokens || 0),
-          totalTokenCount: Number(json?.usage?.total_tokens || 0),
-        },
-      };
     },
+    getAvailableTargets: getTargets,
+    getFeedbackLog() {
+      return feedbackLog;
+    },
+    recordOutcome,
     getFeedbackStats() {
       return feedbackLog.getStats();
     },
   };
+}
+
+let sharedRuntime: ProviderEscalationRuntime | null = null;
+
+export function getSharedProviderEscalationRuntime(): ProviderEscalationRuntime {
+  if (!sharedRuntime) {
+    sharedRuntime = createProviderEscalationRuntime({ env: process.env });
+  }
   return sharedRuntime;
 }

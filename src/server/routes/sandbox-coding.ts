@@ -24,8 +24,8 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
         lease: ctx.serverSandbox.getLeaseStatus(workspaceId),
         isolation: ctx.getActiveServerSandboxAdapter().getIsolationStatus(),
       });
-    } catch (err: any) {
-      return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to list workspace files') });
+    } catch (err: unknown) {
+      return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'Failed to list workspace files' });
     }
   });
 
@@ -37,8 +37,8 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       const filePath = String(req.query.path || '');
       const out = await ctx.serverSandbox.readFile(workspaceId, filePath, Number(req.query.maxChars) || 32_000);
       return res.status(out.ok ? 200 : 404).json(out);
-    } catch (err: any) {
-      return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to read workspace file') });
+    } catch (err: unknown) {
+      return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'Failed to read workspace file' });
     }
   });
 
@@ -49,8 +49,8 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       const workspaceId = auth.workspaceId;
       const out = await ctx.serverSandbox.writeFile(workspaceId, req.body?.path || '', req.body?.content ?? '');
       return res.status(out.ok ? 200 : 400).json(out);
-    } catch (err: any) {
-      return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to write workspace file') });
+    } catch (err: unknown) {
+      return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'Failed to write workspace file' });
     }
   });
 
@@ -106,8 +106,8 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
         }
       }
       return res.json(out);
-    } catch (err: any) {
-      return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to run code in Cloud VM') });
+    } catch (err: unknown) {
+      return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'Failed to run code in Cloud VM' });
     }
   });
 
@@ -164,8 +164,8 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
         }
       }
       return res.status(out?.ok ? 200 : 400).json(out);
-    } catch (err: any) {
-      return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to run VM tool in Cloud VM') });
+    } catch (err: unknown) {
+      return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'Failed to run VM tool in Cloud VM' });
     }
   });
 
@@ -203,8 +203,8 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
         if (bytes) out.archiveB64 = bytes.toString('base64');
       }
       return res.json(out);
-    } catch (err: any) {
-      return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to snapshot workspace') });
+    } catch (err: unknown) {
+      return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'Failed to snapshot workspace' });
     }
   });
 
@@ -219,8 +219,8 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
           : null;
       const out = await ctx.serverSandbox.hydrate(workspaceId, { archiveBytes });
       return res.json(out);
-    } catch (err: any) {
-      return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to hydrate workspace') });
+    } catch (err: unknown) {
+      return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'Failed to hydrate workspace' });
     }
   });
 
@@ -231,8 +231,8 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       const workspaceId = auth.workspaceId;
       const out = await ctx.getActiveServerSandboxAdapter().hibernate(workspaceId);
       return res.json(out);
-    } catch (err: any) {
-      return res.status(400).json({ ok: false, error: String(err?.message || 'Failed to hibernate workspace') });
+    } catch (err: unknown) {
+      return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'Failed to hibernate workspace' });
     }
   });
 
@@ -594,7 +594,7 @@ export function registerSandboxCodingRoutes(app: Express, ctx: ServerRuntimeCont
       ? await ctx.browserSessionRuntime.listSessionsAsync()
       : (ctx.browserSessionRuntime?.listSessions?.() || []);
     const browserSessions = (Array.isArray(rawBrowser) ? rawBrowser : []).filter(
-      (s: any) => String(s?.workspaceId || 'default') === auth.workspaceId
+      (s: { workspaceId?: string } | null | undefined) => String(s?.workspaceId || 'default') === auth.workspaceId
     );
     const tpRes = ctx.codingManager.listTeleportBundles?.({ workspaceId: auth.workspaceId }) || { bundles: [] };
     const sessions = ctx.codingManager.listSessions?.(auth.workspaceId) || [];

@@ -26,7 +26,9 @@ export function buildConsoleTaskDagView(teamState = null) {
             return 0;
         visiting.add(id);
         const t = byId.get(id);
-        const deps = Array.isArray(t?.blockedBy) ? t.blockedBy.map((d) => String(d || '').trim()).filter(Boolean) : [];
+        const deps = Array.isArray(t?.blockedBy)
+            ? t.blockedBy.map((d) => String(d || '').trim()).filter(Boolean)
+            : [];
         let maxParent = -1;
         for (const dep of deps) {
             if (byId.has(dep)) {
@@ -92,7 +94,9 @@ export function buildConsoleTaskDagView(teamState = null) {
             isReady,
             isQuarantined,
             quarantineReason: String(t?.quarantineReason || t?.flagReason || '').trim().slice(0, 160),
-            tags: Array.isArray(t?.tags) ? t.tags.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 6) : [],
+            tags: Array.isArray(t?.tags)
+                ? t.tags.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 6)
+                : [],
         });
     }
     const layerMap = new Map();
@@ -141,12 +145,12 @@ export function buildConsoleSubagentView({ sessions = [], activeSessionId = '', 
         };
     });
     const childWorktrees = worktrees.filter((w) => w.canMerge);
-    const rawDefs = Array.isArray(subagents?.subagents)
-        ? subagents.subagents
-        : Array.isArray(subagents?.definitions)
-            ? subagents.definitions
-            : Array.isArray(subagents)
-                ? subagents
+    const rawDefs = Array.isArray(subagents)
+        ? subagents
+        : Array.isArray(subagents?.subagents)
+            ? subagents.subagents
+            : Array.isArray(subagents?.definitions)
+                ? subagents.definitions
                 : [];
     const definitions = rawDefs.slice(0, 24).map((d) => ({
         name: String(d?.name || d?.id || 'subagent').trim().slice(0, 64),
@@ -301,7 +305,9 @@ export function buildConsoleStratumView(stratumData = null) {
     const l1All = Array.isArray(stratumData.l1Notes) ? stratumData.l1Notes : [];
     const l1FreshNotes = l1All.filter((n) => n && !n.stale);
     const l1StaleNotes = l1All.filter((n) => n && n.stale);
-    const l2Runs = Array.isArray(stratumData.l2Ledger) ? stratumData.l2Ledger.slice(-10).reverse() : [];
+    const l2Runs = Array.isArray(stratumData.l2Ledger)
+        ? stratumData.l2Ledger.slice(-10).reverse()
+        : [];
     const rejectedPromotions = Array.isArray(stratumData.rejectedPromotions)
         ? stratumData.rejectedPromotions.slice(-8).reverse()
         : [];

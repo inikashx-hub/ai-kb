@@ -1,99 +1,38 @@
 import { ThinkingLevel } from '@google/genai';
 import {
+  DEFAULT_PRIMARY_TEXT_MODEL,
   findNextCascadeIndex,
   isKeyAuthOrDisabledError,
   isModelUnavailableError,
   isModelWideOverloadError,
   isVertexExpressKey,
   planProactiveModelCascade,
+  resolveThinkingLevelForModel,
   shouldRotateGeminiKey,
   unwrapGeminiError,
 } from '../../../server-keys.mjs';
 import { executeServerKbTool } from '../../../server-kb-tools.mjs';
-import { isValidAgentRunId } from '../../../server-runs.mjs';
-import { normalizeWorkspaceId } from '../../../server-sandbox.mjs';
-import {
-  ChromiumUnavailableError,
-  runWebBrowseExtract,
-  runWebInteractiveStep,
-} from '../../../server-browser.mjs';
-import {
-  DEFAULT_PRIMARY_TEXT_MODEL,
-  resolveThinkingLevelForModel,
-} from '../../../server-keys.mjs';
 import {
   buildRoleFallbackModels,
-  buildToolInstructionsSection,
   extractGeminiFunctionCalls,
   getKbToolDeclarations,
   makeThreadUid,
   normalizeRoleThinkingLevel,
   normalizeRoutableModelId,
 } from '../../../web/lib/project-core.mjs';
+import { formatMcpToolResultAsCitation } from '../../../web/lib/mcp-core.mjs';
+import { DEFAULT_SCS_TOOL_THRESHOLD_BYTES } from '../../../web/lib/mcp-shared-context-core.mjs';
 import {
-  buildMcpGeminiToolDeclarations,
-  formatMcpToolResultAsCitation,
-  MCP_DISCOVER_TOOL_NAME,
-  prependSchemaHintsToDeclarations,
-} from '../../../web/lib/mcp-core.mjs';
-import {
-  DEFAULT_SCS_TOOL_THRESHOLD_BYTES,
-  SCS_READ_TOOL_DECLARATION,
-} from '../../../web/lib/mcp-shared-context-core.mjs';
-import {
-  buildOriginIsolatedSamplingPrompt,
-  buildSamplingResultPayload,
-  buildUnifiedBlockingCheckpointApproval,
-  detectServerInitiatedCheckpointFromToolResult,
-  resolveServerInitiatedCheckpointSubmission,
-} from '../../../web/lib/mcp-reverse-primitives-core.mjs';
-import {
-  filterToolDeclarationsByScope,
-  isToolAllowedByConnectors,
   normalizeAllowedConnectors,
   resolveQuotaAdaptiveThinking,
   resolveRoutineTargetRole,
-  validateEditedToolArgs,
 } from '../../../web/lib/duet-core.mjs';
-import { REMEM_TIMELINE_TOOL_DECLARATION } from '../../../web/lib/knowledge-graph-core.mjs';
+import { executeWorkspaceTool } from '../../../web/lib/workspace-core.mjs';
 import {
-  executeWorkspaceTool,
-  getWorkspaceToolDeclarations,
-  isWorkspaceTool,
-  isWorkspaceWriteTool,
-} from '../../../web/lib/workspace-core.mjs';
-import {
-  detectLoginOr2faWall,
-  formatWebCitationSource,
-  getWebRunnerToolDeclarations,
-  isWebCredentialTool,
-  isWebInteractiveTool,
-} from '../../../web/lib/web-runner-core.mjs';
-import { buildCredentialFillToolResult } from '../../../web/lib/credential-vault-core.mjs';
-import {
-  getSandboxLanguageForTool,
-  getSandboxToolDeclarations,
-  isSandboxTool,
-  isVmWorkspaceTool,
-  sanitizeSandboxResult,
-} from '../../../web/lib/sandbox-core.mjs';
-import {
-  CODING_WRITE_TOOL_NAMES,
   computeContextBreakdown,
-  createLegoRlTrajectoryBuilder,
-  filterToolsForAutonomousAllowlist,
-  filterToolsForPlanMode,
-  formatEditPlanPromptBlock,
-  getCodingToolDeclarations,
-  isCodingHitlWriteCall,
   isCodingReadTool,
-  isCodingTool,
   isCodeDomainPack,
-  isToolAllowedInPlanMode,
-  normalizeSubagentSummary,
   resolveCodeInspectDispatch,
-  resolveSubagentModelTier,
-  resolveSubagentToolAllowlist,
 } from '../../../web/lib/coding-session-core.mjs';
 import {
   getStudyRuntimeFeatureDefaults,
@@ -102,129 +41,39 @@ import {
 import {
   DEFAULT_MAX_RUN_STEPS,
   DEFAULT_RUN_SLICE_ROUNDS,
-  RUN_EVENT_TYPES,
   clampMaxRunSteps,
   clampSliceRounds,
   normalizeSandboxMode,
 } from '../../../web/lib/run-state-core.mjs';
 import {
-  DECLASSIFY_RUN_ARTIFACT_DECLARATION,
   DEFAULT_COMPACTION_TIMEOUT_MS,
   FREE_COMPACTION_MODELS,
-  READ_RUN_ARTIFACT_DECLARATION,
-  RESTORE_TOOL_OUTPUT_DECLARATION,
   assembleTokenBudgetedMessages,
-  buildLoopCheckpoint,
-  createRepeatCallDetector,
-  hydrateCheckpointLoopContents,
-  normalizeDtocState,
-  resolveDtocRestoration,
 } from '../../../web/lib/agent-loop-core.mjs';
-import {
-  annotateCachedToolResult,
-  classifyToolCachePolicy,
-  createSpeculativeToolCache,
-  planSpeculativePrefetchFollowups,
-  runManagedToolLoop,
-} from '../../../web/lib/managed-agent-harness.mjs';
-import { normalizeSelfHealingState } from '../../../web/lib/self-healing-core.mjs';
-import { normalizeContextPilotIndex } from '../../../web/lib/contextpilot-core.mjs';
-import { sanitizeCheckpointTokens } from '../../../web/lib/agent-runtime-core.mjs';
 import {
   evaluateSocraticProductiveFriction,
   getPackProspectiveIntentions,
   mergeServerStudyState,
 } from '../../../web/lib/proactivity-core.mjs';
-import { buildHttpFallbackApprovalRequest } from '../../../web/lib/browser-stream-core.mjs';
-import { inspectOutboundPayloadDlp } from '../../../web/lib/security-core.mjs';
-import {
-  computeArgDigestSha256Async,
-  evaluateWorkspaceScriptAndExecGate,
-  verifyMutatingToolCommitReceipt,
-} from '../../../web/lib/structural-policy-core.mjs';
-import {
-  PROGENT_NARROW_POLICY_DECLARATION,
-  deriveInitialProgentPolicy,
-  evaluateProgentToolCall,
-  narrowProgentPolicy,
-  normalizeProgentPolicy,
-} from '../../../web/lib/progent-policy-core.mjs';
-import {
-  commitRacStepOutcome,
-  evaluateAndRecordDdgInvocation,
-  evaluateRacStepAuthorization,
-  normalizeRacState,
-  reanchorRacLineage,
-  recordDdgObservation,
-} from '../../../web/lib/rac-lineage-core.mjs';
-import {
-  addIfcDeclassificationToState,
-  addIfcEndorsementToState,
-  buildIfcDeclassificationRecord,
-  classifySourceIfcLabel,
-  normalizeRunIfcState,
-  recordRunIfcEvent,
-  redactTextForSafeDeclassification,
-} from '../../../web/lib/fides-ifc-core.mjs';
-import {
-  classifyUntrustedReadSource,
-  evaluateCapabilityDataFlow,
-  guardQuarantinedArtifactRead,
-  normalizeCapabilityVarMap,
-  registerCapabilityVar,
-  resolveCapabilityHandlesInArgs,
-} from '../../../web/lib/capability-isolation-core.mjs';
+import { recordDdgObservation } from '../../../web/lib/rac-lineage-core.mjs';
+import { classifyUntrustedReadSource } from '../../../web/lib/capability-isolation-core.mjs';
 import { sanitizeRankerText } from '../../../web/lib/search-core.mjs';
-import { evaluateDeterministicFinancialGuardrail } from '../../../web/lib/financial-policy-core.mjs';
 import { DEFAULT_PERSONAL_WORKSPACE_ID, sanitizeTenantId } from '../../../web/lib/tenancy-core.mjs';
 import { ROOT_REAL, getKbToolLayerHint } from '../config/env.js';
-import {
-  PTC_EXEC_DECLARATION,
-  normalizePtcState,
-} from '../../../web/lib/iptc-core.mjs';
-import {
-  bindPlanTemplateSlotsWithCascade,
-} from '../../../web/lib/agentic-plan-cache-core.mjs';
-import {
-  applyEvpiChoiceToTurnParams,
-  assessQueryClarificationEvpi,
-} from '../../../web/lib/proactivity-core.mjs';
 import {
   THINKING_LEVEL_MAP,
   iterateStreamWithAbort,
   raceWithAbort,
   sleepWithAbort,
 } from './ai-runtime.js';
-import { executeIptcProgram } from './iptc-runner.js';
-import { getSharedProviderEscalationRuntime } from './provider-escalation-runtime.js';
-import { stripClientBypassFlags } from './auto-mode-classifier.js';
 import {
   buildSynthesizeSystemInstruction,
-  extractSubagentJsonSummary,
   filterAllowedMcpConnectors,
-  pickSubagentModelForTier,
 } from './chat-loop-helpers.js';
 import {
   prepareCodingAgentRun,
   resolveCodingMaxRounds,
-  runCodingAgentLoop,
 } from './coding-agent-loop.js';
-import {
-  compactGeminiContentsAppendOnly,
-  type AppendOnlyCacheMetrics,
-  type AppendOnlyCompactionState,
-  type GeminiContentItem,
-} from './append-only-compaction.js';
-import {
-  buildCriticPrompt,
-  createCodingTurnRouter,
-  evaluateFinalDiffCriticGate,
-  extractLastRoundToolActivity,
-  parseCriticVerdict,
-  type CodingTurnRouteDecision,
-  type CriticReviewResult,
-  type GeminiContentLike,
-} from './coding-model-router.js';
 
 import type { ChatLoopDeps } from './chat-loop-types.js';
 import { createRunExpressSingleToolCall } from './chat-loop-tool-call.js';

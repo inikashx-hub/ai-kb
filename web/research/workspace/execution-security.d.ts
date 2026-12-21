@@ -1,4 +1,4 @@
-export type PermissionMode = 'auto' | 'manual' | 'plan' | 'acceptEdits' | 'read_only';
+export type PermissionMode = 'auto' | 'auto_edit' | 'manual' | 'plan' | 'acceptEdits' | 'read_only';
 export type PortableSurface = 'web' | 'cli' | 'ide' | 'mobile';
 export interface PermissionPolicy {
     mode: PermissionMode;

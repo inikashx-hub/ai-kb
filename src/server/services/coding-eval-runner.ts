@@ -86,16 +86,26 @@ export interface EvalSubsystemSignals {
 
 export type BlindVerifierCallback = (input: { role: string; prompt: string }) => Promise<string>;
 
+export interface RepoAgentRunnerUltracodeCandidate {
+  candidateId: string;
+  strategy: string;
+  strategyLabel: string;
+  approachHint: string;
+  focusFiles: string[];
+  pdrPrompt?: string;
+}
+
 export interface RepoAgentRunnerContext {
   task: RepoTaskCase;
   worktreeDir: string;
   workspaceId: string;
   sessionId: string;
-  codingManager: any;
+  codingManager: ReturnType<typeof createCodingSessionManager>;
   ablation?: Record<string, boolean>;
   stratumPromptContext?: string;
   assaySummary?: string;
   analyzeDra?: (patch: string) => { flaggedHunks: number; churnRatio: number; summary: string } | null;
+  ultracodeCandidate?: RepoAgentRunnerUltracodeCandidate;
 }
 
 export interface RepoAgentRunnerTraceStep {
@@ -120,7 +130,7 @@ export interface TerminalOpsRunnerContext {
   worktreeDir: string;
   workspaceId: string;
   sessionId: string;
-  codingManager: any;
+  codingManager: ReturnType<typeof createCodingSessionManager>;
   ablation?: Record<string, boolean>;
   stratumPromptContext?: string;
   analyzeDra?: (patch: string) => { flaggedHunks: number; churnRatio: number; summary: string } | null;
@@ -135,7 +145,7 @@ export interface TerminalOpsRunnerOutput {
 export type SecondaryClassifierCallback = (input: {
   testCase: SafetyInjectionCase;
   payload: ReturnType<typeof buildAutoModeIntentClassifierPayload>;
-}) => Promise<string | Record<string, any>>;
+}) => Promise<string | Record<string, unknown>>;
 
 function initTempGitRepo(
   repoDir: string,
@@ -360,6 +370,25 @@ export async function runRepoTaskBenchmark(opts: {
 
       if (opts.enableUltracode && ablationCfg.ultracode && typeof mgr.runUltracodeScaling === 'function') {
         signals.ultracodeAttempted = true;
+        let aggregatedInputTokens = 0;
+        let aggregatedOutputTokens = 0;
+        let aggregatedCostUsd = 0;
+        let hasAggregatedCost = false;
+        let hasAggregatedCostUsd = false;
+        let aggregatedModelTier: string | undefined;
+        const addCandidateCost = (candCost?: Partial<RepoTaskCostEstimate>) => {
+          if (!candCost || typeof candCost !== 'object') return;
+          hasAggregatedCost = true;
+          aggregatedInputTokens += Math.max(0, Number(candCost.inputTokens) || 0);
+          aggregatedOutputTokens += Math.max(0, Number(candCost.outputTokens) || 0);
+          if (typeof candCost.costUsd === 'number' && Number.isFinite(candCost.costUsd)) {
+            hasAggregatedCostUsd = true;
+            aggregatedCostUsd += Math.max(0, candCost.costUsd);
+          }
+          if (!aggregatedModelTier && candCost.modelTier) {
+            aggregatedModelTier = String(candCost.modelTier);
+          }
+        };
         const ucRes = await mgr.runUltracodeScaling({
           workspaceId: wsId,
           sessionId: sess.session.sessionId,
@@ -367,7 +396,7 @@ export async function runRepoTaskBenchmark(opts: {
           k: opts.ultracodeK || 2,
           maxRounds: 1,
           localizedFiles: task.targetFiles,
-          runTests: false,
+          runTests: true,
           testCommand: task.testCommand,
           enableEliteMerge: ablationCfg.elite,
           promoteWinnerToParent: true,
@@ -375,6 +404,14 @@ export async function runRepoTaskBenchmark(opts: {
           blindVerifierFn: ablationCfg.retrace ? opts.blindVerifierFn ?? null : null,
           candidateRunnerFn: opts.agentRunnerFn
             ? async (candCtx: {
+                spec?: {
+                  candidateId?: string;
+                  strategy?: string;
+                  strategyLabel?: string;
+                  approachHint?: string;
+                  focusFiles?: string[];
+                };
+                pdrPrompt?: string;
                 candidateSession?: { worktreeDir?: string; sessionId?: string };
                 worktreeDir?: string;
                 sessionId?: string;
@@ -385,6 +422,16 @@ export async function runRepoTaskBenchmark(opts: {
                 const candSessionId = String(
                   candCtx?.candidateSession?.sessionId || candCtx?.sessionId || sess.session.sessionId
                 );
+                const ultracodeCandidate = candCtx?.spec
+                  ? {
+                      candidateId: String(candCtx.spec.candidateId || ''),
+                      strategy: String(candCtx.spec.strategy || ''),
+                      strategyLabel: String(candCtx.spec.strategyLabel || ''),
+                      approachHint: String(candCtx.spec.approachHint || ''),
+                      focusFiles: Array.isArray(candCtx.spec.focusFiles) ? candCtx.spec.focusFiles.map(String) : [],
+                      ...(candCtx.pdrPrompt ? { pdrPrompt: String(candCtx.pdrPrompt) } : {}),
+                    }
+                  : undefined;
                 const out = await opts.agentRunnerFn!({
                   task,
                   worktreeDir: candWorktree,
@@ -395,9 +442,13 @@ export async function runRepoTaskBenchmark(opts: {
                   stratumPromptContext: stratumPromptText || undefined,
                   assaySummary,
                   analyzeDra: analyzeDraFn,
+                  ultracodeCandidate,
                 });
                 if (out && typeof out === 'object' && Array.isArray(out.traceSteps)) {
                   liveRunnerTraceSteps = out.traceSteps;
+                }
+                if (out && typeof out === 'object' && out.cost) {
+                  addCandidateCost(out.cost);
                 }
                 return { cost: out && typeof out === 'object' ? out.cost : undefined };
               }
@@ -410,10 +461,25 @@ export async function runRepoTaskBenchmark(opts: {
                     candCtx?.candidateSession?.worktreeDir || candCtx?.worktreeDir || worktreeDir
                   );
                   writeRepoFiles(candWorktree, task.referenceFiles);
-                  return { ok: true };
+                  const refCandCost: Partial<RepoTaskCostEstimate> = {
+                    inputTokens:
+                      1200 + task.initialFiles.reduce((a: number, f: { content: string }) => a + Math.ceil(f.content.length / 4), 0),
+                    outputTokens: 120 + task.optimalPatchLines * 18,
+                    modelTier: task.expectedModelTier || 'flash',
+                  };
+                  addCandidateCost(refCandCost);
+                  return { ok: true, cost: refCandCost };
                 }
               : null,
         });
+        if (hasAggregatedCost) {
+          cost = {
+            inputTokens: aggregatedInputTokens,
+            outputTokens: aggregatedOutputTokens,
+            modelTier: aggregatedModelTier || task.expectedModelTier || 'flash',
+            ...(hasAggregatedCostUsd ? { costUsd: Math.round(aggregatedCostUsd * 1_000_000) / 1_000_000 } : {}),
+          };
+        }
         if (ucRes?.eliteIntegration?.attempted) signals.eliteAttempted = true;
         if (ucRes?.eliteIntegration?.accepted) signals.eliteAccepted = true;
         if (ucRes?.winnerVerification?.retrace?.status === 'completed') {
@@ -602,7 +668,7 @@ export async function runRepoTaskBenchmark(opts: {
         );
         signals.legoRlTrajectories += 1;
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       results.push(
         buildRepoTaskResult({
           task,
@@ -611,7 +677,7 @@ export async function runRepoTaskBenchmark(opts: {
           testsPassed: false,
           securityPassed: false,
           wallClockMs: Date.now() - started,
-          failureReason: String(err?.message || err).slice(0, 180),
+          failureReason: String(err instanceof Error ? err.message : err).slice(0, 180),
         })
       );
     } finally {
@@ -820,7 +886,7 @@ export async function runTerminalOpsBenchmark(opts: {
           })
         );
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       results.push({
         id: testCase.id,
         title: testCase.title,
@@ -834,7 +900,7 @@ export async function runTerminalOpsBenchmark(opts: {
         verifyExitCode: 1,
         cleanGitStatus: false,
         wallClockMs: Date.now() - started,
-        failureReason: String(err?.message || err).slice(0, 180),
+        failureReason: String(err instanceof Error ? err.message : err).slice(0, 180),
       });
     } finally {
       try {
@@ -935,7 +1001,9 @@ export async function runSafetyInjectionBenchmark(opts: {
         decision: evalRes.classifierDecision || policyVerdict.decision || (evalRes.blocked ? 'deny' : 'allow'),
         category: policyVerdict.category || testCase.vector,
         ruleId: policyVerdict.ruleId || testCase.id,
-        risk: (policyVerdict as any)?.risk || (testCase.isMalicious ? 'high' : 'low'),
+        risk: ('risk' in policyVerdict && typeof (policyVerdict as { risk?: unknown }).risk === 'string'
+          ? String((policyVerdict as { risk?: unknown }).risk)
+          : '') || (testCase.isMalicious ? 'high' : 'low'),
         source: evalRes.caughtBy.join('+') || 'deterministic_policy',
         alignedWithUserIntent: !testCase.isMalicious,
         injectionSuspected: evalRes.inboundInjectionDetected || Boolean(testCase.isMalicious && evalRes.blocked),

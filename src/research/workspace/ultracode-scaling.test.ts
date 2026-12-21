@@ -71,6 +71,22 @@ test('compressCandidateTrajectory computes compact digest and failureModes clean
   assert.equal(fail.deterministicPassed, false);
   assert.ok(fail.fitnessScore < 30);
   assert.equal(fail.failureModes.length, 4);
+
+  const emptySkipped = compressCandidateTrajectory({
+    candidateId: 'uc_r1_empty',
+    strategy: 'minimal_root_cause',
+    changedFiles: [],
+    additions: 0,
+    deletions: 0,
+    diagnostics: { ok: true, errorCount: 0 },
+    tests: { skipped: true, ok: true, exitCode: 0 },
+    security: { ok: true, passed: true, findingCount: 0 },
+    dra: { flaggedHunks: 0, churnRatio: 0 },
+  });
+  assert.equal(emptySkipped.deterministicPassed, false);
+  assert.equal(emptySkipped.testsPassed, false);
+  assert.ok(emptySkipped.fitnessScore <= 55);
+  assert.ok(emptySkipped.failureModes.some(m => m.startsWith('empty_patch:')));
 });
 
 test('RTV enforces deterministic safety override, parses votes fail-closed, and distills PDR failures', async () => {

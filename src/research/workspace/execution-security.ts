@@ -1,7 +1,7 @@
 import { sha256HexSync } from '../security/primitives.js';
 import { randomHex, timingSafeEqualStrings } from './crypto-utils.js';
 
-export type PermissionMode = 'auto' | 'manual' | 'plan' | 'acceptEdits' | 'read_only';
+export type PermissionMode = 'auto' | 'auto_edit' | 'manual' | 'plan' | 'acceptEdits' | 'read_only';
 export type PortableSurface = 'web' | 'cli' | 'ide' | 'mobile';
 
 export interface PermissionPolicy {
@@ -43,6 +43,7 @@ export const DEFAULT_LINUX_SECCOMP_DENIED_SYSCALLS: readonly string[] = Object.f
 
 export const ALLOWED_PERMISSION_MODES: ReadonlySet<string> = new Set([
   'auto',
+  'auto_edit',
   'manual',
   'plan',
   'acceptEdits',
@@ -75,6 +76,7 @@ export const DEFAULT_PERMISSION_POLICY: PermissionPolicy = Object.freeze({
   allowRules: [],
   askRules: [],
   denyRules: [
+    '.env',
     'read:**/.env',
     'read:**/.env.local',
     'read:**/.env.production',
@@ -101,8 +103,8 @@ const HARD_BLOCK_PATTERNS: Array<{ re: RegExp; reason: string }> = [
   { re: /\bwget\b[^|;\n]*\|\s*(?:ba)?sh\b/i, reason: 'Piping remote content directly to a shell is blocked.' },
   { re: /\bgit\s+push\b[^;\n]*(?:--force(?!-with-lease)|-f\b)/i, reason: 'Force-pushing git history is blocked.' },
   { re: /\b(?:printenv|env)\b[^;\n]*(?:\||>)\s*(?:curl|wget|nc|netcat|socat)\b/i, reason: 'Potential environment secret exfiltration is blocked.' },
-  { re: /\b(?:sudo|su\s+-|chmod\s+777\s+\/|chown\s+-R\s+root)\b/i, reason: 'Privilege escalation command is blocked.' },
-  { re: /\b(?:cat|head|tail|less|more|grep|sed|awk)\b[^;\n]*(?:\/etc\/shadow|\.ssh\/id_|\.aws\/credentials|\.git-credentials)/i, reason: 'Reading sensitive credential files is blocked.' },
+  { re: /\b(?:sudo|su\s+-|chown\s+-R\s+root)\b|\bchmod\s+(?:-[a-z]+\s+)*777\s+\/(?:\s|$|;|&|\|)/i, reason: 'Privilege escalation command is blocked.' },
+  { re: /\b(?:cat|head|tail|less|more|grep|sed|awk|base64|xxd|od|strings|cp|tar|python3?|node)\b[^;\n]*(?:\/etc\/shadow|\.ssh\/id_|\.aws\/credentials|\.kube\/config|\.git-credentials)/i, reason: 'Reading sensitive credential files is blocked.' },
 ];
 
 const ASK_PATTERNS: Array<{ re: RegExp; reason: string }> = [
@@ -121,6 +123,7 @@ export function normalizePermissionMode(raw: unknown): PermissionMode {
   const s = String(raw ?? '').trim();
   const lower = s.toLowerCase();
   if (lower === 'auto') return 'auto';
+  if (lower === 'auto_edit' || lower === 'auto-edit' || lower === 'autoedit') return 'auto_edit';
   if (lower === 'manual' || lower === 'ask' || lower === 'default') return 'manual';
   if (lower === 'plan') return 'plan';
   if (lower === 'acceptedits' || lower === 'accept_edits' || lower === 'accept-edits' || lower === 'accept edits') return 'acceptEdits';

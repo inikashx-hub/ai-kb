@@ -329,15 +329,16 @@ export function normalizeEditPlan(
   const targetFiles: EditPlanTargetFile[] = [];
   const seenPaths = new Set<string>();
   for (const entry of rawTargets) {
-    const rawPath = typeof entry === 'string' ? entry : (entry as any)?.path;
+    const obj = typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : null;
+    const rawPath = typeof entry === 'string' ? entry : obj?.path;
     const relPath = sanitizeRelativePlanPath(rawPath);
     if (!relPath || seenPaths.has(relPath)) continue;
     seenPaths.add(relPath);
-    const rawAction = typeof entry === 'object' && entry !== null ? String((entry as any).action || 'edit').trim().toLowerCase() : 'edit';
+    const rawAction = obj ? String(obj.action || 'edit').trim().toLowerCase() : 'edit';
     const action: EditPlanFileAction = VALID_PLAN_FILE_ACTIONS.has(rawAction as EditPlanFileAction)
       ? (rawAction as EditPlanFileAction)
       : 'edit';
-    const reason = typeof entry === 'object' && entry !== null ? String((entry as any).reason || '').trim().slice(0, 200) : '';
+    const reason = obj ? String(obj.reason || '').trim().slice(0, 200) : '';
     targetFiles.push({ path: relPath, action, reason });
     if (targetFiles.length >= 40) break;
   }
@@ -1356,12 +1357,15 @@ const CODE_ONLY_SLASH_COMMANDS = new Set([
   'pr',
   'branch',
   'lsp',
+  'goal',
   'hooks',
+  'skills',
   'skill-doctor',
   'team',
   'plan',
   'diagnostics',
   'rollback',
+  'rewind',
   'patch',
   'verify',
   'dra',

@@ -18,13 +18,30 @@ export interface LayeredRepoRules {
 
 export interface CompiledRepoPolicies {
   prRequiredSections: string[];
+  requiredPrSections: string[];
   deniedPaths: string[];
+  forbiddenPaths: string[];
+  requireTestsWhenChanging: string[];
+  requiredTestFiles: string[];
   requiredChecks: string[];
+  fileNaming: '' | 'kebab-case' | 'camelCase' | 'snake_case';
+  forbidConsoleLog: boolean;
+  forbidTodo: boolean;
+  requireLintCheck: boolean;
+  requireConventionalCommit: boolean;
+  requireAiDisclosure: boolean;
+  ruleCount: number;
   notes: string[];
 }
 
 export interface RepoPolicyEvaluationResult {
+  ok: boolean;
   passed: boolean;
+  passedCount: number;
+  failedCount: number;
+  totalCount: number;
+  summary: string;
+  actionableDiff: string;
   violations: Array<{ rule: string; severity: 'error' | 'warning'; message: string }>;
   warnings: string[];
 }
@@ -138,14 +155,104 @@ export function layerRepoRuleFiles(
   };
 }
 
+function safeGlobMatch(filePath = '', rawPattern = ''): boolean {
+  const target = String(filePath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  const pat = String(rawPattern || '').replace(/\\/g, '/').replace(/^\/+/, '').replace(/(\/\*\*){2,}/g, '/**');
+  if (!pat) return false;
+  if (pat === target) return true;
+  if (pat.endsWith('/**')) {
+    const prefix = pat.slice(0, -3).replace(/\/+$/, '');
+    if (!prefix) return true;
+    if (target === prefix || target.startsWith(`${prefix}/`)) return true;
+  }
+  // Linear DP matcher supporting *, **, and ? without ReDoS backtracking.
+  const tSegs = target.split('/');
+  const pSegs = pat.split('/').filter((s, i, arr) => !(s === '**' && arr[i - 1] === '**'));
+  const matchSeg = (str: string, glob: string): boolean => {
+    let si = 0;
+    let gi = 0;
+    let starIdx = -1;
+    let matchIdx = 0;
+    while (si < str.length) {
+      if (gi < glob.length && (glob[gi] === '?' || glob[gi].toLowerCase() === str[si].toLowerCase())) {
+        si += 1;
+        gi += 1;
+      } else if (gi < glob.length && glob[gi] === '*') {
+        starIdx = gi;
+        matchIdx = si;
+        gi += 1;
+      } else if (starIdx !== -1) {
+        gi = starIdx + 1;
+        matchIdx += 1;
+        si = matchIdx;
+      } else {
+        return false;
+      }
+    }
+    while (gi < glob.length && glob[gi] === '*') gi += 1;
+    return gi === glob.length;
+  };
+  const m = pSegs.length;
+  const n = tSegs.length;
+  const dp: boolean[][] = Array.from({ length: m + 1 }, () => Array<boolean>(n + 1).fill(false));
+  dp[0][0] = true;
+  for (let i = 1; i <= m; i += 1) {
+    if (pSegs[i - 1] === '**') dp[i][0] = dp[i - 1][0];
+    for (let j = 1; j <= n; j += 1) {
+      if (pSegs[i - 1] === '**') {
+        dp[i][j] = dp[i - 1][j] || dp[i][j - 1];
+      } else if (matchSeg(tSegs[j - 1], pSegs[i - 1])) {
+        dp[i][j] = dp[i - 1][j - 1];
+      }
+    }
+  }
+  return dp[m][n];
+}
+
+function isTestFilePath(rel = ''): boolean {
+  return /(?:^|\/)(?:tests?|__tests__|specs?)\//i.test(rel) || /\.(?:test|spec)\.[A-Za-z0-9]+$/i.test(rel);
+}
+
+function matchesNamingStyle(rel = '', style = ''): boolean {
+  const base = String(rel || '').replace(/\\/g, '/').split('/').pop() || '';
+  if (!base || base.startsWith('.')) return true;
+  const stem = base.replace(/\.(?:test|spec)\.[A-Za-z0-9]+$/i, '').replace(/\.[A-Za-z0-9]+$/, '');
+  if (!stem) return true;
+  if (style === 'kebab-case') return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(stem);
+  if (style === 'camelCase') return /^[a-z][a-zA-Z0-9]*$/.test(stem);
+  if (style === 'snake_case') return /^[a-z0-9]+(?:_[a-z0-9]+)*$/.test(stem);
+  return true;
+}
+
+const CONVENTIONAL_COMMIT_RE = /^(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\([^)]+\))?!?:\s+.+/i;
+const AI_DISCLOSURE_RE = /\b(?:ai[- ]assisted|ai[- ]generated|generated (?:with|by) (?:an? )?ai|coding agent|co-authored-by:.*(?:ai|bot|claude|gemini|codex))\b/i;
+
+function extractAddedDiffLines(diffText = ''): string[] {
+  const lines = String(diffText || '').split(/\r?\n/);
+  const out: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith('+++')) continue;
+    if (line.startsWith('+')) out.push(line.slice(1));
+  }
+  return out;
+}
+
 export function compileRepoPolicies(
   files: RepoRuleEntry[] = [],
   { prTemplateContent = '' }: { prTemplateContent?: string } = {}
 ): CompiledRepoPolicies {
   const prRequiredSections: string[] = [];
-  const deniedPaths: string[] = [];
+  const forbiddenPaths: string[] = [];
+  const requireTestsWhenChanging: string[] = [];
+  const requiredTestFiles: string[] = [];
   const requiredChecks: string[] = [];
   const notes: string[] = [];
+  let fileNaming: CompiledRepoPolicies['fileNaming'] = '';
+  let forbidConsoleLog = false;
+  let forbidTodo = false;
+  let requireLintCheck = false;
+  let requireConventionalCommit = false;
+  let requireAiDisclosure = false;
 
   const template = String(prTemplateContent || '');
   for (const m of template.matchAll(/^#{1,3}\s+(.+)$/gm)) {
@@ -155,10 +262,51 @@ export function compileRepoPolicies(
 
   for (const f of Array.isArray(files) ? files : []) {
     const text = String(f?.content || '');
-    for (const m of text.matchAll(/(?:never edit|do not touch|deny path|forbid(?:den)?)\s+[`"']?([A-Za-z0-9_./*-]+)[`"']?/gi)) {
-      if (m[1]) deniedPaths.push(m[1]);
+    for (const block of text.matchAll(/```aikb-policy\s*\n([\s\S]*?)```/gi)) {
+      try {
+        const parsed = JSON.parse(block[1]);
+        if (Array.isArray(parsed.forbidden_paths)) forbiddenPaths.push(...parsed.forbidden_paths.map(String));
+        if (Array.isArray(parsed.forbiddenPaths)) forbiddenPaths.push(...parsed.forbiddenPaths.map(String));
+        if (Array.isArray(parsed.require_tests_when_changing)) requireTestsWhenChanging.push(...parsed.require_tests_when_changing.map(String));
+        if (Array.isArray(parsed.requireTestsWhenChanging)) requireTestsWhenChanging.push(...parsed.requireTestsWhenChanging.map(String));
+        if (Array.isArray(parsed.required_test_files)) requiredTestFiles.push(...parsed.required_test_files.map(String));
+        if (Array.isArray(parsed.requiredTestFiles)) requiredTestFiles.push(...parsed.requiredTestFiles.map(String));
+        if (Array.isArray(parsed.pr_sections)) prRequiredSections.push(...parsed.pr_sections.map(String));
+        if (Array.isArray(parsed.requiredPrSections)) prRequiredSections.push(...parsed.requiredPrSections.map(String));
+        const nm = String(parsed.file_naming || parsed.fileNaming || '').trim();
+        if (nm === 'kebab-case' || nm === 'camelCase' || nm === 'snake_case') fileNaming = nm;
+        if (parsed.forbid_console_log || parsed.forbidConsoleLog) forbidConsoleLog = true;
+        if (parsed.forbid_todo || parsed.forbidTodo) forbidTodo = true;
+        if (parsed.require_lint_check || parsed.requireLintCheck) requireLintCheck = true;
+        if (parsed.require_conventional_commit || parsed.requireConventionalCommit) requireConventionalCommit = true;
+        if (parsed.require_ai_disclosure || parsed.requireAiDisclosure) requireAiDisclosure = true;
+      } catch (err) {
+        notes.push(`Skipped invalid aikb-policy JSON block in ${f?.path || 'rules'}: ${String((err as Error)?.message || err)}`);
+      }
     }
-    for (const m of text.matchAll(/(?:must run|required check|run before (?:pr|merge)):\s*`?([^`\n]+)`?/gi)) {
+
+    for (const m of text.matchAll(/(?:never edit|do not (?:touch|modify)|deny path|forbid(?:den)?)\s+([^\n]+)/gi)) {
+      const clause = String(m[1] || '').trim();
+      for (const tok of clause.matchAll(/[`"']?([A-Za-z0-9_./*-]+(?:\/[A-Za-z0-9_.*-]+|\.[A-Za-z0-9]+|\/\*\*))[`"']?/g)) {
+        const p = tok[1].trim();
+        if (p && !/^or$|^and$/i.test(p)) forbiddenPaths.push(p);
+      }
+    }
+    for (const m of text.matchAll(/require\s+tests?\s+when\s+changing\s+[`"']?([A-Za-z0-9_./*-]+)[`"']?/gi)) {
+      if (m[1]) requireTestsWhenChanging.push(m[1].trim());
+    }
+    const namingMatch = text.match(/file_naming\s*:\s*(kebab-case|camelCase|snake_case)/i);
+    if (namingMatch) {
+      const low = namingMatch[1].toLowerCase();
+      fileNaming = low === 'kebab-case' ? 'kebab-case' : low === 'camelcase' ? 'camelCase' : 'snake_case';
+    }
+    if (/\bno\s+console\.log\b/i.test(text)) forbidConsoleLog = true;
+    if (/\bno\s+TODO\b/i.test(text)) forbidTodo = true;
+    if (/required_lint\s*:/i.test(text)) requireLintCheck = true;
+    if (/\bconventional commits?\b/i.test(text)) requireConventionalCommit = true;
+    if (/\bai\s+disclosure\b/i.test(text)) requireAiDisclosure = true;
+
+    for (const m of text.matchAll(/(?:must run|required check|required_lint|run before (?:pr|merge)):\s*`?([^`\n]+)`?/gi)) {
       if (m[1]?.trim()) requiredChecks.push(m[1].trim());
     }
     if (/review\.md$/i.test(String(f?.path || ''))) {
@@ -166,21 +314,40 @@ export function compileRepoPolicies(
     }
   }
 
+  const dedupForbidden = Array.from(new Set(forbiddenPaths.filter(Boolean)));
+  const dedupPr = Array.from(new Set(prRequiredSections.filter(Boolean)));
+  const dedupReqTests = Array.from(new Set(requireTestsWhenChanging.filter(Boolean)));
+  const dedupReqTestFiles = Array.from(new Set(requiredTestFiles.filter(Boolean)));
+  const dedupChecks = Array.from(new Set(requiredChecks.filter(Boolean)));
+
+  const ruleCount =
+    (dedupForbidden.length > 0 ? 1 : 0) +
+    (dedupReqTests.length > 0 || dedupReqTestFiles.length > 0 ? 1 : 0) +
+    (fileNaming ? 1 : 0) +
+    (forbidConsoleLog ? 1 : 0) +
+    (forbidTodo ? 1 : 0) +
+    (requireLintCheck ? 1 : 0) +
+    (requireConventionalCommit ? 1 : 0) +
+    (dedupPr.length > 0 ? 1 : 0) +
+    (requireAiDisclosure ? 1 : 0);
+
   return {
-    prRequiredSections: Array.from(new Set(prRequiredSections)),
-    deniedPaths: Array.from(new Set(deniedPaths)),
-    requiredChecks: Array.from(new Set(requiredChecks)),
+    prRequiredSections: dedupPr,
+    requiredPrSections: dedupPr,
+    deniedPaths: dedupForbidden,
+    forbiddenPaths: dedupForbidden,
+    requireTestsWhenChanging: dedupReqTests,
+    requiredTestFiles: dedupReqTestFiles,
+    requiredChecks: dedupChecks,
+    fileNaming,
+    forbidConsoleLog,
+    forbidTodo,
+    requireLintCheck,
+    requireConventionalCommit,
+    requireAiDisclosure,
+    ruleCount,
     notes,
   };
-}
-
-export interface RepoPolicyEvaluationResult {
-  ok: boolean;
-  passed: boolean;
-  summary: string;
-  actionableDiff: string;
-  violations: Array<{ rule: string; severity: 'error' | 'warning'; message: string }>;
-  warnings: string[];
 }
 
 export function evaluateRepoPolicies(
@@ -202,34 +369,96 @@ export function evaluateRepoPolicies(
     prTitle?: string;
     prBody?: string;
     checksPassed?: string[];
-    diagnostics?: any;
-    testRun?: any;
+    diagnostics?: { ok?: boolean; errorCount?: number };
+    testRun?: { ok?: boolean };
     lintPassed?: boolean;
   } = {}
 ): RepoPolicyEvaluationResult {
   const violations: Array<{ rule: string; severity: 'error' | 'warning'; message: string }> = [];
   const warnings: string[] = [];
+  const files = Array.isArray(changedFiles) ? changedFiles.map(String) : [];
+  const addedLines = extractAddedDiffLines(diffText);
+  let passedCount = 0;
+  let failedCount = 0;
 
-  const denied = Array.isArray(policies?.deniedPaths) ? policies.deniedPaths : [];
-  for (const rel of Array.isArray(changedFiles) ? changedFiles : []) {
-    for (const pat of denied) {
-      if (rel === pat || rel.startsWith(pat.replace(/\*.*$/, ''))) {
-        violations.push({
-          rule: `deny_path:${pat}`,
-          severity: 'error',
-          message: `Modified restricted path "${rel}" matching rule "${pat}".`,
-        });
-      }
+  const recordCheck = (passed: boolean, rule: string, message: string) => {
+    if (passed) {
+      passedCount += 1;
+    } else {
+      failedCount += 1;
+      violations.push({ rule, severity: 'error', message });
     }
+  };
+
+  const forbidden = Array.from(
+    new Set([...(Array.isArray(policies?.forbiddenPaths) ? policies.forbiddenPaths : []), ...(Array.isArray(policies?.deniedPaths) ? policies.deniedPaths : [])])
+  );
+  if (forbidden.length > 0) {
+    const hits = files.filter(rel => forbidden.some(pat => safeGlobMatch(rel, pat)));
+    recordCheck(
+      hits.length === 0,
+      'forbidden_paths',
+      hits.length ? `Modified forbidden path(s): ${hits.join(', ')}` : ''
+    );
   }
 
-  const body = String(prBody || '');
-  if (body) {
-    for (const sec of Array.isArray(policies?.prRequiredSections) ? policies.prRequiredSections : []) {
-      if (!body.toLowerCase().includes(sec.toLowerCase())) {
-        warnings.push(`PR body missing template section "${sec}".`);
-      }
-    }
+  const reqWhen = Array.isArray(policies?.requireTestsWhenChanging) ? policies.requireTestsWhenChanging : [];
+  const reqFiles = Array.isArray(policies?.requiredTestFiles) ? policies.requiredTestFiles : [];
+  if (reqWhen.length > 0 || reqFiles.length > 0) {
+    const needsTests = reqWhen.length > 0 && files.some(rel => !isTestFilePath(rel) && reqWhen.some(pat => safeGlobMatch(rel, pat)));
+    const hasChangedTest = files.some(rel => isTestFilePath(rel));
+    const missingReqFiles = reqFiles.filter(rf => !files.includes(rf));
+    const okTests = (!needsTests || hasChangedTest) && (reqFiles.length === 0 || !needsTests || missingReqFiles.length === 0);
+    recordCheck(
+      okTests,
+      'required_tests',
+      okTests ? '' : `Source changes require matching test updates (${missingReqFiles.length ? missingReqFiles.join(', ') : 'add/update test files'}).`
+    );
+  }
+
+  if (policies?.fileNaming) {
+    const badNames = files.filter(rel => !matchesNamingStyle(rel, policies.fileNaming));
+    recordCheck(
+      badNames.length === 0,
+      'file_naming',
+      badNames.length ? `File(s) violate ${policies.fileNaming} naming: ${badNames.join(', ')}` : ''
+    );
+  }
+
+  if (policies?.forbidConsoleLog) {
+    const hasConsole = addedLines.some(l => /\bconsole\.log\s*\(/.test(l));
+    recordCheck(!hasConsole, 'no_console_log', hasConsole ? 'Added diff lines contain console.log().' : '');
+  }
+
+  if (policies?.forbidTodo) {
+    const hasTodo = addedLines.some(l => /\bTODO\b/.test(l));
+    recordCheck(!hasTodo, 'no_todo', hasTodo ? 'Added diff lines contain TODO comment(s).' : '');
+  }
+
+  if (policies?.requireLintCheck || lintPassed === false) {
+    const lintOk = lintPassed !== false && (!diagnostics || (diagnostics.ok !== false && Number(diagnostics.errorCount || 0) === 0));
+    recordCheck(lintOk, 'required_lint', lintOk ? '' : `Lint/diagnostics reported errors (${Number(diagnostics?.errorCount || 0)} error(s)).`);
+  }
+
+  if (policies?.requireConventionalCommit) {
+    const msg = String(commitMessage || prTitle || '').trim();
+    const okCommit = CONVENTIONAL_COMMIT_RE.test(msg);
+    recordCheck(okCommit, 'commit_template', okCommit ? '' : `Commit message "${msg}" does not match conventional commits format.`);
+  }
+
+  const reqSections = Array.from(
+    new Set([...(Array.isArray(policies?.requiredPrSections) ? policies.requiredPrSections : []), ...(Array.isArray(policies?.prRequiredSections) ? policies.prRequiredSections : [])])
+  );
+  if (reqSections.length > 0) {
+    const body = String(prBody || '');
+    const missing = reqSections.filter(sec => !body.toLowerCase().includes(sec.toLowerCase()));
+    recordCheck(missing.length === 0, 'pr_template', missing.length ? `PR body missing required section(s): ${missing.join(', ')}.` : '');
+  }
+
+  if (policies?.requireAiDisclosure) {
+    const body = String(prBody || '');
+    const okAi = AI_DISCLOSURE_RE.test(body);
+    recordCheck(okAi, 'ai_disclosure', okAi ? '' : 'PR body is missing an AI disclosure statement.');
   }
 
   const passedSet = new Set((Array.isArray(checksPassed) ? checksPassed : []).map(c => String(c || '').toLowerCase()));
@@ -238,33 +467,29 @@ export function evaluateRepoPolicies(
       warnings.push(`Required check not recorded as passing: "${reqCheck}".`);
     }
   }
-
-  if (lintPassed === false) {
-    violations.push({ rule: 'lint', severity: 'error', message: 'Lint check reported failures.' });
-  }
-  if (diagnostics && Number(diagnostics.errorCount || 0) > 0 && (policies as any)?.requireLintCheck) {
-    violations.push({
-      rule: 'diagnostics',
-      severity: 'error',
-      message: `Diagnostics reported ${Number(diagnostics.errorCount)} error(s).`,
-    });
-  }
   if (testRun && testRun.ok === false) {
     warnings.push(`Test run exited with failure for "${commitMessage || prTitle || 'session'}".`);
   }
 
-  const passed = violations.every(v => v.severity !== 'error');
+  const passed = failedCount === 0;
+  const totalCount = passedCount + failedCount;
+  const actionableDiff = passed
+    ? ''
+    : violations.map(v => `- [${v.rule}] ${v.message}`).join('\n');
   const summary = passed
     ? warnings.length > 0
-      ? `Policies passed with ${warnings.length} warning(s).`
-      : 'All repo policies satisfied.'
-    : violations.map(v => v.message).join(' ');
+      ? `Policies passed (${passedCount}/${totalCount}) with ${warnings.length} warning(s).`
+      : `${passedCount}/${totalCount} repo policy check(s) passed.`
+    : `${failedCount} repo policy violation(s) found (${passedCount}/${totalCount} passed).`;
 
   return {
     ok: passed,
     passed,
+    passedCount,
+    failedCount,
+    totalCount,
     summary,
-    actionableDiff: String(diffText || '').slice(0, 4000),
+    actionableDiff,
     violations,
     warnings,
   };

@@ -66,18 +66,19 @@ export function registerWorkspaceProxyRoutes(app: Express, ctx: ServerRuntimeCon
               confirmed: body.confirmed === true,
             } as any);
       return res.json(out);
-    } catch (err: any) {
-      if (err?.slot && isWorkspaceAuthFailure(err?.status, err?.message) && wsCtx?.markVaultedSlotExpiredAsync) {
+    } catch (err: unknown) {
+      const errObj = err as { slot?: string; status?: number; message?: unknown };
+      if (errObj?.slot && isWorkspaceAuthFailure(errObj?.status, String(errObj?.message || '')) && wsCtx?.markVaultedSlotExpiredAsync) {
         void wsCtx
           .markVaultedSlotExpiredAsync({
             packId: activePack?.id,
-            slot: err.slot,
-            reason: err.message,
+            slot: errObj.slot,
+            reason: String(errObj?.message || ''),
           })
           .catch(() => {});
       }
-      const status = err?.status || 400;
-      return res.status(status).json({ error: String(err?.message || 'Workspace action failed'), slot: err?.slot || '' });
+      const status = errObj?.status || 400;
+      return res.status(status).json({ error: String(errObj?.message || 'Workspace action failed'), slot: errObj?.slot || '' });
     }
   });
 
@@ -184,8 +185,8 @@ export function registerWorkspaceProxyRoutes(app: Express, ctx: ServerRuntimeCon
         brief,
         prewarmed: false,
       });
-    } catch (err: any) {
-      return res.status(500).json({ error: String(err?.message || 'Morning brief failed') });
+    } catch (err: unknown) {
+      return res.status(500).json({ error: String((err as { message?: unknown })?.message || 'Morning brief failed') });
     }
   });
 
@@ -234,8 +235,8 @@ export function registerWorkspaceProxyRoutes(app: Express, ctx: ServerRuntimeCon
         url: started.url,
         redirectUri: started.redirectUri,
       });
-    } catch (err: any) {
-      const msg = String(err?.message || 'Google Workspace OAuth URL generation failed');
+    } catch (err: unknown) {
+      const msg = String((err as { message?: unknown })?.message || 'Google Workspace OAuth URL generation failed');
       const status = /not configured/i.test(msg) ? 503 : 400;
       return res.status(status).json({
         error: msg,
@@ -313,13 +314,13 @@ export function registerWorkspaceProxyRoutes(app: Express, ctx: ServerRuntimeCon
             hasRefreshToken: Boolean(tokenRes.refreshToken),
           })
         );
-      } catch (err: any) {
+      } catch (err: unknown) {
         return res.status(500).type('html').send(
           renderOAuthCallbackHtml(false, {
             kind: 'workspace_google',
             slot: consumed.slot,
             packId: consumed.packId,
-            error: String(err?.message || 'Google Workspace OAuth exchange failed'),
+            error: String((err as { message?: unknown })?.message || 'Google Workspace OAuth exchange failed'),
           })
         );
       }
@@ -361,13 +362,13 @@ export function registerWorkspaceProxyRoutes(app: Express, ctx: ServerRuntimeCon
             endpoint: consumed.resourceUrl,
           })
         );
-      } catch (err: any) {
+      } catch (err: unknown) {
         return res.status(500).type('html').send(
           renderOAuthCallbackHtml(false, {
             kind: 'remote_mcp_dcr',
             connectorName: consumed.serverName || 'Remote MCP',
             endpoint: consumed.resourceUrl,
-            error: String(err?.message || 'Remote MCP OAuth 2.1 exchange failed'),
+            error: String((err as { message?: unknown })?.message || 'Remote MCP OAuth 2.1 exchange failed'),
           })
         );
       }
@@ -404,11 +405,11 @@ export function registerWorkspaceProxyRoutes(app: Express, ctx: ServerRuntimeCon
           providerName: spec?.name || consumed.providerId,
         })
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       return res.status(500).type('html').send(
         renderOAuthCallbackHtml(false, {
           providerId: consumed.providerId,
-          error: String(err?.message || 'OAuth token exchange failed'),
+          error: String((err as { message?: unknown })?.message || 'OAuth token exchange failed'),
         })
       );
     }

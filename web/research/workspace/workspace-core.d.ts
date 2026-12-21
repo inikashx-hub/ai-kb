@@ -982,8 +982,8 @@ export declare function executeWorkspaceTool({ toolName, args, tokensMap, topicS
 } | {
     toolResult: {
         error: string;
-        status?: any;
-        slot?: any;
+        status?: number | undefined;
+        slot?: string | undefined;
         authExpired?: boolean | undefined;
     };
     addedSources: never[];

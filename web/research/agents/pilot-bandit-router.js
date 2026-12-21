@@ -484,9 +484,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
             try {
                 persistFn(serialize());
             }
-            catch (err) {
-                console.warn('[pilot-bandit-router] persist failed:', err instanceof Error ? err.message : String(err));
-            }
+            catch { }
         }
     };
     const loadState = (raw) => {

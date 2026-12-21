@@ -106,7 +106,7 @@ export interface ProgentWidenResult {
   error?: string;
 }
 
-const TRUSTED_REAUTH_SOURCES = new Set([
+const TRUSTED_REAUTH_SOURCES: readonly string[] = Object.freeze([
   'passkey_hitl',
   'user_hitl',
   'webauthn_passkey',
@@ -125,14 +125,14 @@ const WRITE_PATH_TOOLS = new Set([
   'edit_file',
 ]);
 
-const READ_PATH_TOOLS = new Set([
+const READ_PATH_TOOLS: readonly string[] = Object.freeze([
   'vm_read_file',
   'vm_list_files',
   'vm_stat_file',
   'read_file',
 ]);
 
-const EXEC_TOOLS = new Set([
+const EXEC_TOOLS: readonly string[] = Object.freeze([
   'vm_exec',
   'bash',
   'sandbox_run_python',
@@ -683,7 +683,7 @@ export function widenProgentPolicyWithAuthorization(
   if (!approvalId) {
     return { ok: false, error: 'Cannot widen Progent policy: missing verified approvalId.' };
   }
-  if (!authorizedBy || !TRUSTED_REAUTH_SOURCES.has(authorizedBy)) {
+  if (!authorizedBy || !TRUSTED_REAUTH_SOURCES.includes(authorizedBy)) {
     return {
       ok: false,
       error: `Cannot widen Progent policy: untrusted authorization source "${authorizedBy || 'unknown'}".`,
@@ -718,7 +718,7 @@ export function widenProgentPolicyWithAuthorization(
   }
 
   if (
-    (violationKind === 'read_path_outside_scope' || (READ_PATH_TOOLS.has(toolName) && targetPath)) &&
+    (violationKind === 'read_path_outside_scope' || (READ_PATH_TOOLS.includes(toolName) && targetPath)) &&
     Array.isArray(next.allowedReadPathPrefixes) &&
     targetPath &&
     !isPathPrefixSubsumed(targetPath, next.allowedReadPathPrefixes)
@@ -892,7 +892,7 @@ export function evaluateProgentToolCall(
     }
   }
 
-  if (EXEC_TOOLS.has(cleanTool)) {
+  if (EXEC_TOOLS.includes(cleanTool)) {
     if (!policy.allowProcessExec) {
       return fail('process_exec_disabled', `Process execution for "${cleanTool}" is disabled by Progent policy.`);
     }
@@ -918,7 +918,7 @@ export function evaluateProgentToolCall(
     }
   }
 
-  if (READ_PATH_TOOLS.has(cleanTool) && Array.isArray(policy.allowedReadPathPrefixes)) {
+  if (READ_PATH_TOOLS.includes(cleanTool) && Array.isArray(policy.allowedReadPathPrefixes)) {
     const p = normalizePathPrefix(safeArgs.path || safeArgs.filePath || safeArgs.targetPath || '');
     if (p && !isPathPrefixSubsumed(p, policy.allowedReadPathPrefixes)) {
       return fail('read_path_outside_scope', `Read path "${p}" is outside Progent allowedReadPathPrefixes.`);
@@ -952,7 +952,7 @@ export function evaluateProgentToolCall(
     }
   }
 
-  if (policy.maxTimeoutMs !== null && safeArgs.timeoutMs !== undefined && !EXEC_TOOLS.has(cleanTool)) {
+  if (policy.maxTimeoutMs !== null && safeArgs.timeoutMs !== undefined && !EXEC_TOOLS.includes(cleanTool)) {
     const t = Number(safeArgs.timeoutMs);
     if (Number.isFinite(t) && t > policy.maxTimeoutMs) {
       return fail('timeout_exceeded', `Requested timeout ${t}ms exceeds Progent maxTimeoutMs (${policy.maxTimeoutMs}ms).`);

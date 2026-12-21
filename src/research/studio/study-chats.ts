@@ -819,10 +819,14 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
     let hooks: any[] = [];
     try {
       questions = JSON.parse(r.questions_json || '[]');
-    } catch {}
+    } catch (err) {
+      console.warn('[study-chats] Failed to parse questions_json:', String((err as Error)?.message || err));
+    }
     try {
       hooks = JSON.parse(r.hooks_json || '[]');
-    } catch {}
+    } catch (err) {
+      console.warn('[study-chats] Failed to parse hooks_json:', String((err as Error)?.message || err));
+    }
     const tags = String(r.tags_text || '').split(/\s+/).filter(Boolean);
     const vec = decodeFloat32VecBlob(r.vec_f32);
     return {
@@ -872,7 +876,9 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
         });
       }
       if (batch.length) mvccArt.applyBatch(batch);
-    } catch {}
+    } catch (err) {
+      console.warn('[study-chats] Failed to apply MVCC batch:', String((err as Error)?.message || err));
+    }
   };
 
   const ensureSchema = () => {
@@ -902,7 +908,9 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
           String(r.op || 'upsert'),
           nowIso
         );
-      } catch {}
+      } catch (err) {
+        console.warn('[study-chats] Failed to enqueue vector index update:', String((err as Error)?.message || err));
+      }
     }
   };
 
@@ -920,7 +928,9 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
     if (ftsAvailable) {
       try {
         sql.run('DELETE FROM study_chat_fts WHERE thread_id = ?', threadId);
-      } catch {}
+      } catch (err) {
+        console.warn('[study-chats] Failed to clear FTS rows for thread:', String((err as Error)?.message || err));
+      }
     }
 
     const chunks = chunkStudyThreadForSearch(thread, { org, nowIso });
@@ -981,7 +991,9 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
             (ch.questions || []).join('\n'),
             ch.bodyText
           );
-        } catch {}
+        } catch (err) {
+          console.warn('[study-chats] Failed to update FTS row:', String((err as Error)?.message || err));
+        }
       }
 
       const decodedVec = keepVec ? decodeFloat32VecBlob(vecBlob) : null;
@@ -1044,7 +1056,9 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
       if (existing?.tags_json) {
         try {
           existingTags = JSON.parse(existing.tags_json);
-        } catch {}
+        } catch (err) {
+          console.warn('[study-chats] Failed to parse existing tags_json:', String((err as Error)?.message || err));
+        }
       }
 
       const incomingOrg = rawTh.org && typeof rawTh.org === 'object' ? rawTh.org : {};
@@ -1145,7 +1159,9 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
         try {
           upsertThreads([JSON.parse(tRow.data_json)], { nowIso });
           row = sql.get('SELECT * FROM study_chats WHERE thread_id = ?', id);
-        } catch {}
+        } catch (err) {
+          console.warn('[study-chats] Failed to backfill study_chats row from thread JSON:', String((err as Error)?.message || err));
+        }
       }
     }
     if (!row) return null;

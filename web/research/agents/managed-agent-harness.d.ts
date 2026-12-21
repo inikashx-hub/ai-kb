@@ -101,8 +101,17 @@ export declare function runManagedToolLoop({ keys, primaryModel, fallbackModels,
         charsBefore: number;
         charsAfter: number;
         charsSaved: number;
+        savedChars: number;
+        savedPct: number;
+        skippedErrorCount: number;
+        skippedShortCount: number;
         staleEpochMaskedCount: number;
         supersededPathMaskedCount: number;
+        roundsEvaluated: number;
+        roundsMasked: number;
+        totalObservationsMasked: number;
+        totalSavedChars: number;
+        peakSavedPct: number;
     } | undefined;
     apcStats?: any;
     apcResult?: {} | null | undefined;

@@ -184,8 +184,8 @@
       <div id="tutorContextPopover" class="tutor-routing-popover tutor-context-popover hidden" role="region" aria-label="Context breakdown and repository rules">
         <div class="tutor-routing-head">
           <div>
-            <strong>Context Budget &amp; Repo Rules</strong>
-            <div class="meta" id="tutorContextPopoverSub">Live token breakdown · Auto-discovered CLAUDE.md / AGENTS.md / REVIEW.md</div>
+            <strong>Context Budget</strong>
+            <div class="meta" id="tutorContextPopoverSub">Live token breakdown for your active study thread</div>
           </div>
           <div class="btns">
             <span class="meta tabular" id="tutorContextTotalsLabel">0 / 48,000 tok</span>
@@ -195,7 +195,7 @@
         </div>
         <div class="tutor-ctx-bar" id="tutorContextBar" role="img" aria-label="Proportional context usage bar"></div>
         <div class="tutor-ctx-grid" id="tutorContextGrid"></div>
-        <div class="tutor-ctx-rules-wrap">
+        <div class="tutor-ctx-rules-wrap hidden">
           <div class="tutor-ctx-section-head">
             <strong>Repo Rules Hierarchy</strong>
             <span class="meta tabular" id="tutorRepoRulesCount">0 loaded</span>
@@ -673,7 +673,7 @@
                 </select>
               </div>
             </div>
-            <div class="tutor-routing-row" data-role="coder">
+            <div class="tutor-routing-row hidden" data-role="coder">
               <div class="tutor-routing-role">
                 <strong>Coding Agent</strong>
                 <span class="meta">Git worktrees · Tests · Diagnostics</span>
@@ -1117,15 +1117,15 @@
                 <input type="checkbox" id="tutorBgModeCheck" />
                 Background
               </label>
-              <button type="button" class="batch-btn tutor-plan-toggle-btn" id="tutorPlanModeBtn" aria-pressed="false" title="Toggle read-only Plan Mode (Shift+Tab)">Plan Mode</button>
-              <button type="button" class="batch-btn tutor-auto-toggle-btn" id="tutorAutonomousModeBtn" aria-pressed="false" title="Toggle Autonomous Coding Mode (auto permission, verification gates, starter workflows)">Autonomous Mode</button>
+              <button type="button" class="batch-btn tutor-plan-toggle-btn hidden" hidden id="tutorPlanModeBtn" aria-pressed="false" title="Toggle read-only Plan Mode (Shift+Tab)">Plan Mode</button>
+              <button type="button" class="batch-btn tutor-auto-toggle-btn hidden" hidden id="tutorAutonomousModeBtn" aria-pressed="false" title="Toggle Autonomous Coding Mode (auto permission, verification gates, starter workflows)">Autonomous Mode</button>
               <button type="button" class="batch-btn" id="tutorSlashBtwBtn" title="Open /btw side question drawer">/btw</button>
               <button type="button" class="batch-btn" id="tutorSlashDispatchBtn" title="Open parallel worker launcher">/dispatch</button>
               <button type="button" class="batch-btn" id="tutorSlashSynthBtn" title="Synthesize worker outputs into Coordinator brief">/synthesize</button>
               <button type="button" class="batch-btn" id="tutorSlashWebBtn" title="Browse &amp; extract a public web page (/web url)">/web</button>
-              <button type="button" class="batch-btn" id="tutorSlashCodeBtn" title="Open Coding Worktree Workbench (/code task)">/code</button>
+              <button type="button" class="batch-btn hidden" hidden id="tutorSlashCodeBtn" title="Open Coding Worktree Workbench (/code task)">/code</button>
               <button type="button" class="batch-btn" id="tutorSlashCompactBtn" title="Compact conversation history with optional focus (/compact focus)">/compact</button>
-              <button type="button" class="batch-btn" id="tutorSlashContextBtn" aria-expanded="false" aria-controls="tutorContextPopover" title="Inspect live token breakdown and discovered repo rules (/context)">/context</button>
+              <button type="button" class="batch-btn" id="tutorSlashContextBtn" aria-expanded="false" aria-controls="tutorContextPopover" title="Inspect live token breakdown (/context)">/context</button>
               <button type="button" class="batch-btn" id="tutorSlashRewindBtn" aria-expanded="false" aria-controls="tutorRewindPopover" title="Rewind chat and git worktree to a checkpoint (/rewind)">/rewind</button>
               <button type="button" class="batch-btn" id="tutorSlashLspBtn" aria-expanded="false" aria-controls="tutorCodeIntelPopover" title="Open LSP &amp; Symbols inspector (/lsp)">/lsp</button>
               <button type="button" class="batch-btn" id="tutorSlashGoalBtn" aria-expanded="false" aria-controls="tutorCodeIntelPopover" title="Run autonomous /goal or recurring /loop check">/goal</button>
@@ -1216,7 +1216,7 @@
               <button type="button" class="seg-btn active" id="artModePreviewBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Preview</button>
               <button type="button" class="seg-btn" id="artModeSourceBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Source</button>
               <button type="button" class="seg-btn" id="artModeRunnerBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Runner</button>
-              <button type="button" class="seg-btn" id="artModeCodeBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Code</button>
+              <button type="button" class="seg-btn hidden" hidden id="artModeCodeBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Code</button>
             </div>
           </div>
 

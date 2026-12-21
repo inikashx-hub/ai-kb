@@ -1276,18 +1276,19 @@ export async function executeWorkspaceTool({ toolName = '', args = {}, tokensMap
         };
     }
     catch (err) {
-        const authExpired = err?.status === 401 ||
-            /\b(?:invalid authentication credentials|invalid credentials|token has been expired or revoked|oauth token expired|invalid_token)\b/i.test(String(err?.message || ''));
+        const errObj = err;
+        const authExpired = errObj?.status === 401 ||
+            /\b(?:invalid authentication credentials|invalid credentials|token has been expired or revoked|oauth token expired|invalid_token)\b/i.test(String(errObj?.message || ''));
         return {
             toolResult: {
-                error: String(err?.message || 'Workspace action failed'),
-                ...(err?.status ? { status: err.status } : {}),
-                ...(err?.slot ? { slot: err.slot } : {}),
+                error: String(errObj?.message || 'Workspace action failed'),
+                ...(errObj?.status ? { status: errObj.status } : {}),
+                ...(errObj?.slot ? { slot: errObj.slot } : {}),
                 ...(authExpired ? { authExpired: true } : {}),
             },
             addedSources: [],
             allSources: citedSources,
-            summary: `Workspace error: ${String(err?.message || '').slice(0, 72)}`,
+            summary: `Workspace error: ${String(errObj?.message || '').slice(0, 72)}`,
             layerLabel: 'Workspace',
             durationMs: Date.now() - t0,
         };

@@ -140,12 +140,14 @@ export function compressCandidateTrajectory(input) {
     const testsSkipped = input.tests?.skipped !== false && input.tests?.ok === undefined
         ? true
         : Boolean(input.tests?.skipped);
-    const testsPassed = testsSkipped ? true : Boolean(input.tests?.ok && Number(input.tests?.exitCode ?? 0) === 0);
     const securityFindingCount = Math.max(0, Math.floor(Number(input.security?.findingCount || 0)));
     const securityPassed = input.security?.passed !== false && input.security?.ok !== false && securityFindingCount === 0;
     const additions = Math.max(0, Math.floor(Number(input.additions || 0)));
     const deletions = Math.max(0, Math.floor(Number(input.deletions || 0)));
     const diffLines = additions + deletions;
+    const testsPassed = testsSkipped
+        ? diffLines > 0
+        : Boolean(input.tests?.ok && Number(input.tests?.exitCode ?? 0) === 0);
     const draFlaggedCount = Math.max(0, Math.floor(Number(input.dra?.flaggedHunks || 0)));
     const draChurnRatio = Math.round(clamp(Number(input.dra?.churnRatio || 0), 0, 1) * 1000) / 1000;
     const changedFiles = Array.isArray(input.changedFiles)
@@ -154,6 +156,8 @@ export function compressCandidateTrajectory(input) {
     const failureModes = [];
     if (input.runnerError)
         failureModes.push(`runner_error: ${String(input.runnerError).slice(0, 160)}`);
+    if (diffLines === 0)
+        failureModes.push('empty_patch: no code changes produced');
     if (!diagPassed)
         failureModes.push(`diagnostics_failed: ${diagnosticsErrorCount} error(s)`);
     if (!testsSkipped && !testsPassed)
@@ -162,7 +166,7 @@ export function compressCandidateTrajectory(input) {
         failureModes.push(`security_failed: ${securityFindingCount || 1} finding(s)`);
     if (draFlaggedCount > 0)
         failureModes.push(`dra_residue: ${draFlaggedCount} flagged hunk(s)`);
-    const deterministicPassed = !input.runnerError && diagPassed && testsPassed && securityPassed;
+    const deterministicPassed = !input.runnerError && diffLines > 0 && diagPassed && testsPassed && securityPassed;
     // Compact fitness score (0..100) rewarding pass, clean DRA, and minimal patch size
     let fitness = 100;
     if (input.runnerError)
@@ -175,7 +179,7 @@ export function compressCandidateTrajectory(input) {
         fitness -= Math.min(35, 20 + securityFindingCount * 5);
     fitness -= Math.min(18, draFlaggedCount * 6);
     if (diffLines === 0)
-        fitness -= 20;
+        fitness -= 45;
     else if (diffLines > 120)
         fitness -= Math.min(12, Math.floor((diffLines - 120) / 40) * 3);
     const fitnessScore = Math.round(clamp(fitness, 0, 100));
