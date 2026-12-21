@@ -110,6 +110,7 @@ function renderDeliverableComments(item: any): void {
   const refineBtn = domEl("makeCommentRefineBtn");
   if (!item) {
     btn?.classList.add("hidden");
+    btn?.setAttribute("aria-expanded", "false");
     panel?.classList.add("hidden");
     return;
   }
@@ -119,6 +120,7 @@ function renderDeliverableComments(item: any): void {
   if (btn) {
     btn.classList.remove("hidden");
     btn.textContent = `Comments (${openCount}/${comments.length})`;
+    btn.setAttribute("aria-expanded", String(Boolean(panel && !panel.classList.contains("hidden"))));
   }
   if (refineBtn) refineBtn.classList.toggle("hidden", openCount === 0);
 
@@ -366,6 +368,8 @@ async function runMakePrompt(promptObj: { prompt: string; title?: string; format
   try {
     let responseText = "";
     if (serverOk) {
+      const enableTools = (domEl("makeCreateToolsCheck") as HTMLInputElement | null)?.checked !== false;
+      const background = Boolean((domEl("makeCreateBgCheck") as HTMLInputElement | null)?.checked);
       const resp = await fetch(resolveSiteUrl("api/project/chat"), {
         method: "POST",
         headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
@@ -374,6 +378,8 @@ async function runMakePrompt(promptObj: { prompt: string; title?: string; format
           role: "coordinator",
           prompt: promptObj.prompt,
           topicScope: (domEl("makeCreateScopeSelect") as HTMLSelectElement | null)?.value || "",
+          enableTools,
+          background,
         }),
       });
       if (resp.ok && resp.body) {
@@ -491,6 +497,10 @@ export function renderTasksRoutinesList(): void {
       (domEl("makeRoutineValueInput") as HTMLInputElement).value = target.scheduleValue || "07:30";
       (domEl("makeRoutineRoleSelect") as HTMLSelectElement).value = target.targetRole || "coordinator";
       (domEl("makeRoutinePromptInput") as HTMLTextAreaElement).value = target.goalPrompt || "";
+      const allowed = new Set<string>(Array.isArray(target.allowedConnectors) ? target.allowedConnectors.map((c: any) => String(c || "").toLowerCase()) : []);
+      document.querySelectorAll<HTMLInputElement>('input[name="makeRoutineConnector"]').forEach(chk => {
+        chk.checked = allowed.has(String(chk.value || "").toLowerCase());
+      });
     });
   });
 
@@ -520,6 +530,9 @@ export function initRoutineControls(): void {
     newBtn.dataset.bound = "1";
     newBtn.addEventListener("click", () => {
       editingRoutineId = "";
+      document.querySelectorAll<HTMLInputElement>('input[name="makeRoutineConnector"]').forEach(chk => {
+        chk.checked = false;
+      });
       editor?.classList.toggle("hidden");
     });
   }
@@ -547,6 +560,9 @@ export function initRoutineControls(): void {
     }
   });
   domEl("makeRoutineSaveBtn")?.addEventListener("click", async () => {
+    const allowedConnectors = Array.from(
+      document.querySelectorAll<HTMLInputElement>('input[name="makeRoutineConnector"]:checked')
+    ).map(chk => String(chk.value || "").trim()).filter(Boolean);
     const rec = normalizeRoutineRecord({
       id: editingRoutineId || makeThreadUid("routine"),
       title: (domEl("makeRoutineTitleInput") as HTMLInputElement | null)?.value || "Scheduled Routine",
@@ -556,6 +572,7 @@ export function initRoutineControls(): void {
       notifyMode: (domEl("makeRoutineNotifySelect") as HTMLSelectElement | null)?.value || "always",
       topicScope: (domEl("makeRoutineScopeSelect") as HTMLSelectElement | null)?.value || "",
       goalPrompt: (domEl("makeRoutinePromptInput") as HTMLTextAreaElement | null)?.value || "",
+      allowedConnectors,
     });
     const list = Array.isArray(appState.edgeRoutines) ? [...appState.edgeRoutines] : [];
     const idx = list.findIndex((x: any) => x.id === rec.id);
@@ -645,8 +662,11 @@ export function initAndRenderMake(): void {
   const viewWrap = domEl("view-make");
   if (viewWrap && !viewWrap.dataset.makeBound) {
     viewWrap.dataset.makeBound = "1";
-    domEl("makeToggleComposerBtn")?.addEventListener("click", () => {
-      domEl("makeCreateCard")?.classList.toggle("hidden");
+    domEl("makeToggleComposerBtn")?.addEventListener("click", (e: any) => {
+      const card = domEl("makeCreateCard");
+      if (!card) return;
+      const isHidden = card.classList.toggle("hidden");
+      e.currentTarget?.setAttribute("aria-expanded", String(!isHidden));
     });
     domEl("makeGoTasksRoutinesBtn")?.addEventListener("click", () => switchMode("tasks"));
     domEl("makeRefreshBtn")?.addEventListener("click", () => renderMakeCatalogAndViewer());
@@ -698,8 +718,11 @@ export function initAndRenderMake(): void {
       renderMakeCatalogAndViewer();
     });
 
-    domEl("makeViewerCommentsBtn")?.addEventListener("click", () => {
-      domEl("makeCommentsPanel")?.classList.toggle("hidden");
+    domEl("makeViewerCommentsBtn")?.addEventListener("click", (e: any) => {
+      const panel = domEl("makeCommentsPanel");
+      if (!panel) return;
+      const isHidden = panel.classList.toggle("hidden");
+      e.currentTarget?.setAttribute("aria-expanded", String(!isHidden));
     });
     domEl("makeCommentAddBtn")?.addEventListener("click", () => {
       const item = getSelectedDeliverable(getAllDeliverablesCatalog());
@@ -820,6 +843,130 @@ export function initAndRenderMake(): void {
       renderMakeCatalogAndViewer();
     });
     domEl("makeVmTakeoverBtn")?.addEventListener("click", () => void openBrowserTakeoverModal());
+
+    // Make deliverable voice controls
+    let makeVoiceStream: MediaStream | null = null;
+    let makeVoiceMuted = false;
+    let makeVoiceActive = false;
+    let makeVoiceRecognition: any = null;
+    const voiceBtn = domEl("makeVoiceBtn");
+    const voiceBar = domEl("makeVoiceBar");
+    const voiceStateText = domEl("makeVoiceStateText");
+    const voiceMuteBtn = domEl("makeVoiceMuteBtn");
+    const voiceApplyBtn = domEl("makeVoiceApplyBtn");
+    const voiceStopBtn = domEl("makeVoiceStopBtn");
+    const voiceTranscriptEl = domEl("makeVoiceTranscript");
+
+    const syncMakeVoiceUi = (statusText?: string) => {
+      voiceBtn?.setAttribute("aria-pressed", String(makeVoiceActive));
+      voiceBtn?.setAttribute("aria-expanded", String(makeVoiceActive));
+      voiceBar?.classList.toggle("hidden", !makeVoiceActive);
+      if (voiceMuteBtn) {
+        voiceMuteBtn.setAttribute("aria-pressed", String(makeVoiceMuted));
+        voiceMuteBtn.textContent = makeVoiceMuted ? "Unmute" : "Mute";
+      }
+      if (statusText && voiceStateText) voiceStateText.textContent = statusText;
+      const hasTranscript = Boolean(String(appState.makeVoiceLastTranscript || "").trim());
+      voiceApplyBtn?.classList.toggle("hidden", !hasTranscript);
+    };
+
+    const stopMakeVoice = () => {
+      makeVoiceActive = false;
+      makeVoiceMuted = false;
+      try {
+        makeVoiceRecognition?.stop?.();
+      } catch (err) {
+        void err;
+      }
+      makeVoiceRecognition = null;
+      if (makeVoiceStream) {
+        makeVoiceStream.getTracks().forEach(t => {
+          try {
+            t.stop();
+          } catch (err) {
+            void err;
+          }
+        });
+        makeVoiceStream = null;
+      }
+      syncMakeVoiceUi("Voice studio idle");
+    };
+
+    voiceBtn?.addEventListener("click", async () => {
+      if (makeVoiceActive) {
+        stopMakeVoice();
+        return;
+      }
+      makeVoiceActive = true;
+      makeVoiceMuted = false;
+      appState.makeVoiceLastTranscript = "";
+      if (voiceTranscriptEl) {
+        voiceTranscriptEl.textContent = "Speak your edits or questions about this deliverable...";
+      }
+      syncMakeVoiceUi("Requesting microphone...");
+      try {
+        if (navigator.mediaDevices?.getUserMedia) {
+          makeVoiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          syncMakeVoiceUi("Listening for deliverable edits...");
+        } else {
+          syncMakeVoiceUi("Microphone unavailable in this browser.");
+        }
+      } catch {
+        syncMakeVoiceUi("Microphone blocked — grant access or type below.");
+      }
+      const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (SpeechRec && makeVoiceActive) {
+        try {
+          const rec = new SpeechRec();
+          rec.continuous = true;
+          rec.interimResults = true;
+          rec.onresult = (ev: any) => {
+            if (makeVoiceMuted) return;
+            let text = "";
+            for (let i = 0; i < ev.results.length; i++) {
+              text += ev.results[i][0]?.transcript || "";
+            }
+            const clean = text.trim();
+            if (clean) {
+              appState.makeVoiceLastTranscript = clean;
+              if (voiceTranscriptEl) voiceTranscriptEl.textContent = clean;
+              voiceApplyBtn?.classList.remove("hidden");
+            }
+          };
+          rec.onerror = (ev: any) => {
+            if (ev?.error && ev.error !== "aborted") {
+              syncMakeVoiceUi("Voice recognition paused — type edits below.");
+            }
+          };
+          rec.start();
+          makeVoiceRecognition = rec;
+        } catch (err) {
+          void err;
+        }
+      }
+    });
+
+    voiceMuteBtn?.addEventListener("click", () => {
+      makeVoiceMuted = !makeVoiceMuted;
+      if (makeVoiceStream) {
+        makeVoiceStream.getAudioTracks().forEach(t => {
+          t.enabled = !makeVoiceMuted;
+        });
+      }
+      syncMakeVoiceUi(makeVoiceMuted ? "Microphone muted" : "Listening for deliverable edits...");
+    });
+
+    voiceApplyBtn?.addEventListener("click", () => {
+      const inp = domEl("makeRefineInput") as HTMLInputElement | null;
+      const text = String(appState.makeVoiceLastTranscript || "").trim();
+      if (inp && text) {
+        inp.value = text;
+        inp.focus();
+      }
+      stopMakeVoice();
+    });
+
+    voiceStopBtn?.addEventListener("click", () => stopMakeVoice());
   }
 
   renderMakeCatalogAndViewer();

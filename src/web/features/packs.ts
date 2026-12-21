@@ -90,7 +90,7 @@ export function renderPacksList(): void {
                   <div class="meta">${escapeHtml(t.subject_label || subjectLabel(t.subject || ""))} · ${pluralize(t.sessions_count || 1, "session")} · ~${t.est_tokens_k || 5}k tok</div>
                 </div>
                 <div class="btns">
-                  <button type="button" class="batch-btn ${allSelected ? "copied" : ""}" data-topic-toggle="${escapeHtml(t.topic_key)}">${allSelected ? "Selected ✓" : "+ Add to Mix"}</button>
+                  <button type="button" class="batch-btn ${allSelected ? "copied" : ""}" data-topic-toggle="${escapeHtml(t.topic_key)}" aria-pressed="${String(allSelected)}">${allSelected ? "Selected ✓" : "+ Add to Mix"}</button>
                   <button type="button" class="copy-btn" data-topic-copy="${escapeHtml(t.topic_key)}">Copy Resume URLs</button>
                 </div>
               </div>
@@ -116,7 +116,7 @@ export function renderPacksList(): void {
                   <div class="meta">${escapeHtml(p.subject_label || subjectLabel(p.subject || ""))} · ${escapeHtml(p.kind || "pack")} · ${pluralize(count, "part URL", "part URLs")}</div>
                 </div>
                 <div class="btns">
-                  <button type="button" class="batch-btn ${isSel ? "copied" : ""}" data-pack-toggle="${escapeHtml(p.name)}">${isSel ? "In Mix ✓" : "+ Select Pack"}</button>
+                  <button type="button" class="batch-btn ${isSel ? "copied" : ""}" data-pack-toggle="${escapeHtml(p.name)}" aria-pressed="${String(isSel)}">${isSel ? "In Mix ✓" : "+ Select Pack"}</button>
                   <button type="button" class="copy-btn" data-pack-copy="${escapeHtml(p.name)}">Copy URLs</button>
                 </div>
               </div>

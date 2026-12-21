@@ -71,6 +71,7 @@ import {
   RESTORE_TOOL_OUTPUT_DECLARATION,
   buildLoopCheckpoint,
   createRepeatCallDetector,
+  createSharedRunStepBudget,
   hydrateCheckpointLoopContents,
   normalizeDtocState,
   resolveDtocRestoration,
@@ -317,6 +318,17 @@ export function createRunExpressManagedLoop({
     const activePack =
       src.activePack || wsCtx?.getActiveDomainPack?.(src.domainPackId || '') || deps.resolveActiveDomainPack(src.domainPackId || '');
     const isCodePackForRun = isCodeDomainPack(activePack);
+    const sharedStepBudget =
+      src.sharedStepBudget &&
+      typeof src.sharedStepBudget.consume === 'function' &&
+      typeof src.sharedStepBudget.snapshot === 'function'
+        ? src.sharedStepBudget
+        : createSharedRunStepBudget(
+            src.maxTotalRunSteps ??
+              (isCodePackForRun
+                ? Math.min(256, maxRounds + Math.max(12, Math.min(32, maxRounds)))
+                : Math.min(256, maxRounds + 4))
+          );
     const scopedTools = filterToolDeclarationsByScope({
       allowedConnectors: src.allowedConnectors || [],
       isCodePack: isCodePackForRun,
@@ -428,6 +440,7 @@ export function createRunExpressManagedLoop({
       preferredRuntime: src.preferredRuntime || '',
       isAutonomous: Boolean(src.isAutonomous),
       isBackground: Boolean(src.isBackground),
+      sharedStepBudget,
       jobId: String(src.jobId || ''),
       runId: resolvedRunId,
       threadId: String(src.threadId || ''),
@@ -685,6 +698,9 @@ export function createRunExpressManagedLoop({
       }) => {
         const candSid = String(candidateSession?.sessionId || '').trim();
         if (!candSid) return { ok: false, error: 'Missing candidate sessionId.' };
+        if (!sharedStepBudget.canConsume(1)) {
+          return { ok: false, error: 'Shared run step ceiling reached; cannot launch ultracode candidate.' };
+        }
         const candAllowedSet = new Set([
           'code_glob',
           'code_grep',
@@ -763,7 +779,8 @@ export function createRunExpressManagedLoop({
           toolDeclarations: candToolDecls,
           resolveToolDeclarations: () => [...candToolDecls],
           round: 0,
-          maxRounds: 10,
+          maxRounds: Math.min(10, Math.max(1, sharedStepBudget.remaining())),
+          sharedStepBudget,
           runId: toolCtx.runId,
           workspaceId: wsId,
           thunkPool: wsThunkPool,
@@ -904,6 +921,13 @@ export function createRunExpressManagedLoop({
             error: 'Maximum subagent nesting depth (2) reached.',
           };
         }
+        if (!sharedStepBudget.canConsume(1)) {
+          return {
+            ok: false,
+            status: 429,
+            error: 'Shared run step ceiling reached; cannot spawn subagent.',
+          };
+        }
         const parentSessionId = String(subArgs.sessionId || toolCtx.codingSessionId || '').trim().slice(0, 64);
         const taskPrompt = String(subArgs.task || '').trim().slice(0, 16_000);
         if (!parentSessionId || !taskPrompt) {
@@ -974,7 +998,10 @@ export function createRunExpressManagedLoop({
 
         const tier = resolveSubagentModelTier(subArgs.model || def.model || def.modelTier);
         const childPrimaryModel = pickSubagentModelForTier(tier, primaryModel, roleFallbackModels);
-        const childMaxRounds = Math.max(1, Math.min(20, Math.floor(Number(subArgs.maxRounds) || Number(def.maxRounds) || 8)));
+        const childMaxRounds = Math.max(
+          1,
+          Math.min(20, Math.min(sharedStepBudget.remaining(), Math.floor(Number(subArgs.maxRounds) || Number(def.maxRounds) || 8)))
+        );
         const isolation =
           subArgs.isolation === 'worktree' || subArgs.isolation === 'shared'
             ? subArgs.isolation
@@ -1110,6 +1137,7 @@ export function createRunExpressManagedLoop({
             resolveToolDeclarations: () => [...childToolDecls],
             round: 0,
             maxRounds: childMaxRounds,
+            sharedStepBudget,
             runId: toolCtx.runId,
             workspaceId: wsId,
             thunkPool: wsThunkPool,
@@ -1676,6 +1704,7 @@ export function createRunExpressManagedLoop({
         toolDeclarations: [],
         round: startRound,
         maxRounds: 1,
+        sharedStepBudget,
         runId: toolCtx.runId,
         workspaceId: wsId,
         thunkPool: wsThunkPool,
@@ -1814,6 +1843,7 @@ export function createRunExpressManagedLoop({
       resolveToolDeclarations: () => [...toolDecls],
       round: startRound,
       maxRounds,
+      sharedStepBudget,
       recentCallSignatures: src.recentCallSignatures || [],
       runId: toolCtx.runId,
       workspaceId: wsId,
@@ -3565,8 +3595,8 @@ export function createRunExpressManagedLoop({
             round: number;
             routing?: CodingTurnRouteDecision;
           }) => {
-            if (isAborted()) {
-              leanAbortCtrl.abort(new Error('Aborted'));
+            if (isAborted() || !sharedStepBudget.consume(1).allowed) {
+              leanAbortCtrl.abort(new Error(isAborted() ? 'Aborted' : 'Shared run step ceiling reached'));
               return { text: '', toolCalls: [], model: leanModelUsed };
             }
             const compacted = compactGeminiContentsAppendOnly(rawGeminiHistory, {
@@ -3762,14 +3792,16 @@ export function createRunExpressManagedLoop({
         break;
       }
       if (!stopHookOutcome?.blocked || !stopHookOutcome.blockingFeedback) break;
-      if (isAborted() || stopHookRetries >= MAX_STOP_HOOK_RETRIES) {
+      if (isAborted() || stopHookRetries >= MAX_STOP_HOOK_RETRIES || !sharedStepBudget.canConsume(1)) {
         callbacks.onChunk?.(`\n\n> **Stop hook blocked completion:** ${stopHookOutcome.blockingFeedback}\n`);
         break;
       }
       stopHookRetries += 1;
       callbacks.onChunk?.(`\n\n> **Stop hook blocked completion (retry ${stopHookRetries}/${MAX_STOP_HOOK_RETRIES}):** ${stopHookOutcome.blockingFeedback}\n\n`);
       const retryStartRound = Math.max(0, Number(activeLoopRes.round ?? startRound) + 1);
-      const retryMaxRounds = clampMaxRunSteps(Math.max(maxRounds, retryStartRound + 4));
+      const retryMaxRounds = clampMaxRunSteps(
+        Math.min(maxRounds + 4, retryStartRound + Math.min(4, Math.max(1, sharedStepBudget.remaining())))
+      );
       activeLoopRes = await runManagedToolLoop({
         ...baseLoopParams,
         contents: [
@@ -3958,6 +3990,7 @@ export function createRunExpressManagedLoop({
       selfHealingState: activeLoopRes.selfHealingState || latestSelfHealingState || null,
       selfHealingStats: activeLoopRes.selfHealingStats || latestSelfHealingState?.stats || null,
       scsStats: wsMcpRegistry?.getSharedContextSummary?.()?.stats || null,
+      sharedBudgetStats: activeLoopRes.sharedBudgetStats || sharedStepBudget.snapshot(),
       meta: {
         ...resolvedMeta,
         ...(codingRoutingSummary ? { codingRoutingSummary } : {}),

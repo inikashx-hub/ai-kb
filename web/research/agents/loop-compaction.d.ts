@@ -1,6 +1,9 @@
 import { DEFAULT_MAX_RUN_STEPS } from "./run-state.js";
 export declare const DEFAULT_REPEAT_WINDOW_ROUNDS = 3;
 export declare const DEFAULT_REPEAT_THRESHOLD = 3;
+export declare const DEFAULT_CYCLE_WINDOW_ROUNDS = 6;
+export declare const DEFAULT_ERROR_STAGNATION_THRESHOLD = 3;
+export declare const DEFAULT_LOW_GAIN_PATIENCE_ROUNDS = 2;
 export declare const DEFAULT_WORKER_SLICE_ROUNDS = 2;
 export { DEFAULT_WORKER_ALARM_DELAY_MS } from './run-state.js';
 export declare const DEFAULT_OFFLOAD_THRESHOLD_BYTES = 8192;
@@ -98,8 +101,26 @@ export declare function stableJsonArgs(value: any, { maxStringLen, maxDepth }?: 
 export declare function buildToolCallSignature(toolName?: string, args?: any): string;
 export declare function normalizeRepeatHistory(rawHistory?: any[], windowRounds?: number): string[][];
 /**
+ * Structural suffix cycle detector (CDCS, arXiv:2511.10650).
+ * Catches alternating period-2 (A,B,A,B) and period-3 (A,B,C,A,B,C) call-sequence cycles
+ * that single-call repetition counters miss.
+ */
+export declare function detectCallCycle(cycleHistory?: string[][], currentSigs?: string[]): {
+    cycled: boolean;
+    period: number;
+    roundKey: string;
+    toolName: string;
+};
+/**
+ * Lightweight normalized error signature (CDSA-style outcome fingerprinting, arXiv:2511.10650).
+ * Returns '' for non-error responses. Strips volatile tokens (timestamps, line/col numbers, hex IDs)
+ * so semantically identical repeated failures collapse to the same signature.
+ */
+export declare function buildOutcomeErrorSignature(toolName?: string, result?: unknown): string;
+/**
  * Inspect whether any `(toolName, stableJsonArgs)` in `calls` has repeated
- * consecutively across the sliding window of the last `windowRounds` rounds.
+ * consecutively across the sliding window of the last `windowRounds` rounds,
+ * or formed a period-2 / period-3 call-sequence cycle (arXiv:2511.10650).
  */
 export declare function evaluateRepeatToolCalls({ history, calls, windowRounds, threshold, }?: {
     history?: any[];
@@ -108,26 +129,204 @@ export declare function evaluateRepeatToolCalls({ history, calls, windowRounds, 
     threshold?: number;
 }): {
     repeated: boolean;
+    reason: 'exact_repeat';
+    cyclePeriod: number;
+    toolName: string;
+    signature: string;
+    count: number;
+    nextHistory: string[][];
+    promptMessage: string;
+} | {
+    repeated: boolean;
+    reason: 'cycle_detected';
+    cyclePeriod: number;
+    toolName: string;
+    signature: string;
+    count: number;
+    nextHistory: string[][];
+    promptMessage: string;
+} | {
+    repeated: boolean;
+    reason: '';
+    cyclePeriod: number;
     toolName: string;
     signature: string;
     count: number;
     nextHistory: string[][];
     promptMessage: string;
 };
-export declare function createRepeatCallDetector({ windowRounds, threshold, initialHistory, }?: {
+export declare function createRepeatCallDetector({ windowRounds, threshold, errorStagnationThreshold, initialHistory, }?: {
     windowRounds?: number;
     threshold?: number;
+    errorStagnationThreshold?: number;
     initialHistory?: any[];
 }): {
     checkAndRecord(calls?: any[]): {
         repeated: boolean;
+        reason: 'exact_repeat';
+        cyclePeriod: number;
+        toolName: string;
+        signature: string;
+        count: number;
+        promptMessage: string;
+        nextHistory: string[][];
+    } | {
+        repeated: boolean;
+        reason: 'cycle_detected';
+        cyclePeriod: number;
+        toolName: string;
+        signature: string;
+        count: number;
+        promptMessage: string;
+        nextHistory: string[][];
+    } | {
+        repeated: boolean;
+        reason: '';
+        cyclePeriod: number;
+        toolName: string;
+        signature: string;
+        count: number;
+        promptMessage: string;
+        nextHistory: string[][];
+    } | {
+        repeated: boolean;
+        reason: 'error_stagnation';
+        cyclePeriod: number;
         toolName: string;
         signature: string;
         count: number;
         nextHistory: string[][];
         promptMessage: string;
     };
+    recordOutcome(calls?: any[], responseParts?: any[]): void;
     getHistory(): string[][];
+};
+/**
+ * Deterministic, judge-free evidence fingerprint for a single tool response
+ * (arXiv:2609.33315 slot-closure low-gain signal & arXiv:2606.27009 geometric stopping).
+ * Normalizes volatile timestamps/whitespace so re-reading identical content collapses
+ * to the same fingerprint without embeddings or extra LLM calls.
+ */
+export declare function computeToolOutcomeEvidenceFingerprint(toolName?: string, result?: unknown): string;
+/**
+ * Tracks whether consecutive read/exploration rounds produced zero new observable evidence.
+ * Resets immediately on any unseen tool output fingerprint or workspace state mutation.
+ */
+export declare function createLowGainStopTracker({ patienceRounds, }?: {
+    patienceRounds?: number;
+}): {
+    recordRound({ calls, responseParts, stateMutated, }?: {
+        calls?: any[];
+        responseParts?: any[];
+        stateMutated?: boolean;
+    }): {
+        shouldStop: boolean;
+        streak: number;
+        newEvidenceCount: number;
+        reason: string;
+    };
+    getState(): {
+        streak: number;
+        seenCount: number;
+        patienceRounds: number;
+    };
+};
+/**
+ * Non-mutating helper that attaches a concise synthesis handoff note to the trailing turn
+ * while preserving Gemini role alternation and keeping the system/prefix KV cache untouched.
+ */
+export declare function withSynthesisStopNote(contents?: any[], note?: string): any[];
+export interface SharedRunStepBudget {
+    readonly limit: number;
+    readonly used: number;
+    remaining: () => number;
+    canConsume: (steps?: number) => boolean;
+    consume: (steps?: number) => {
+        allowed: boolean;
+        used: number;
+        remaining: number;
+        limit: number;
+    };
+    snapshot: () => {
+        limit: number;
+        used: number;
+        remaining: number;
+    };
+}
+/**
+ * Monotonic run-level step/cost ceiling shared across parent loops, static retry paths,
+ * nested subagents, and parallel candidates (arXiv:2607.01641).
+ */
+export declare function createSharedRunStepBudget(maxSteps?: number): SharedRunStepBudget;
+/**
+ * Externally grounded verification-outcome check (arXiv:2611.14960 & arXiv:2607.25152).
+ * Inspects actual tool results (never model self-evaluation text) to detect passing/failing checks.
+ */
+export declare function detectVerificationPass(toolName?: string, args?: unknown, result?: unknown): {
+    isVerification: boolean;
+    passed: boolean;
+    label: string;
+};
+/**
+ * Tracks the last clean passing verification state (HashRope root + label) and emits a single
+ * one-shot synthesis nudge so agents avoid post-pass termination lag / over-editing (arXiv:2611.14960).
+ */
+export declare function createTerminationLagGuard(): {
+    recordRound({ round, calls, responseParts, stateMutated, ropeRootHash, }?: {
+        round?: number;
+        calls?: any[];
+        responseParts?: any[];
+        stateMutated?: boolean;
+        ropeRootHash?: string;
+    }): {
+        shouldNudge: boolean;
+        nudgeMessage: string;
+        passedThisRound: boolean;
+        stateMutated: boolean;
+    };
+    getState(): {
+        hasPassedVerification: boolean;
+        dirtySincePass: boolean;
+        lastPassRound: number;
+        lastPassLabel: string;
+        lastPassRopeRoot: string;
+        postPassRounds: number;
+        nudgeSentForPass: boolean;
+    };
+};
+/**
+ * Out-of-band progress tracker (arXiv:2607.25152).
+ * Evaluates round progress strictly from externally grounded runtime deltas
+ * (workspace manifestHash changes, diagnostic errorCount deltas, verification transitions,
+ * and unseen tool-output fingerprints) rather than model self-assessment text.
+ */
+export declare function createGroundedProgressTracker(): {
+    recordRound({ manifestChanged, writeToolReportedOk, newEvidenceCount, calls, responseParts, }?: {
+        manifestChanged?: boolean | null;
+        writeToolReportedOk?: boolean;
+        newEvidenceCount?: number;
+        calls?: any[];
+        responseParts?: any[];
+    }): {
+        realMutation: boolean;
+        isNoOpWrite: boolean;
+        progressed: boolean;
+        regressed: boolean;
+        errorImproved: boolean;
+        errorRegressed: boolean;
+        verifyImproved: boolean;
+        verifyRegressed: boolean;
+        stagnationStreak: number;
+    };
+    getState(): {
+        progressRounds: number;
+        stagnationRounds: number;
+        regressionCount: number;
+        stagnationStreak: number;
+        noOpWritesDetected: number;
+        lastErrorCount: number | null;
+        lastVerifyPassed: boolean | null;
+    };
 };
 export declare function compactLoopContents(loopContents?: any, maxTurns?: number): any;
 export declare function estimateTextTokens(text?: string): number;

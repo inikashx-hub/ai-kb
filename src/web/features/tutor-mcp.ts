@@ -348,7 +348,7 @@ export function renderMcpSection(): void {
                     <option value="sandbox" ${execTier === "sandbox" ? "selected" : ""}>Tier: Sandbox</option>
                   </select>
                   <button type="button" class="batch-btn" data-mcp-inspect="${escapeHtml(c.id)}">Inspect</button>
-                  <button type="button" class="batch-btn" data-mcp-toggle="${escapeHtml(c.id)}">${isOn ? "Pause" : "Enable"}</button>
+                  <button type="button" class="batch-btn" data-mcp-toggle="${escapeHtml(c.id)}" aria-pressed="${String(isOn)}">${isOn ? "Pause" : "Enable"}</button>
                   <button type="button" class="batch-btn" data-mcp-reconnect="${escapeHtml(c.id)}">Reconnect</button>
                   <button type="button" class="batch-btn" data-mcp-refresh="${escapeHtml(c.id)}">Refresh</button>
                   ${isBuiltIn ? "" : `<button type="button" class="rec-btn" data-mcp-remove="${escapeHtml(c.id)}">Remove</button>`}
@@ -401,12 +401,17 @@ export function renderMcpSection(): void {
       listEl.querySelectorAll("button[data-mcp-toggle]").forEach((btn: any) => {
         btn.addEventListener("click", async () => {
           const id = btn.dataset.mcpToggle;
-          if (!id) return;
-          await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(id)}/toggle`, {
-            method: "POST",
-            headers: edgeAuthHeaders(),
-          }).catch(() => {});
-          await loadMcpConnectors({ quiet: true });
+          if (!id || btn.disabled) return;
+          btn.disabled = true;
+          try {
+            await edgeRelayAwareFetch(`${getMcpBaseUrl()}/connectors/${encodeURIComponent(id)}/toggle`, {
+              method: "POST",
+              headers: edgeAuthHeaders(),
+            }).catch(() => {});
+            await loadMcpConnectors({ quiet: true });
+          } finally {
+            btn.disabled = false;
+          }
         });
       });
 

@@ -1,9 +1,9 @@
-# Subject Pack: c-ai-knowledg-f37c-bdb1 (Part 1/42 · Oldest-First)
+# Subject Pack: c-ai-knowledg-f37c-bdb1 (Part 1/18 · Oldest-First)
 
 
 ---
-## FILE: `chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md` [Part 1/42]
-<!-- Q-MAP: #1: Read every URL above via URL context and answer my… | #3: Where Your Project Stands (Parts 21→37) | Q1: Stabilize & Patch Google Apps Script (`Untitled.gs`)… | Q1: Confirm the PDF flood stop was run: | Q3: Fix the `cleanTextArtifacts_()` code-fence bug… | Q2: Apply Pending Hardening Edits in… | Q1: Patch `render.py` (`FILE: chats/miscellaneous/Optimiz… | Q2: Patch `.github/workflows/build-pdfs.yml` (`FILE… | Q3: Deploy the `ai-kb` Upgrade (2-Level Index +… | Q2: Create `core/Mentor Profile.md` (SBI PO Aug/Sep 2027… | Q3: Create `distill.py` (5-chat packed batching + `13s`… | Q4: Edit `build-kb.py` and `.github/workflows…→`topics/llms-*.txt`… | Q6: Optional cleanup: Check whether you want to keep… | Q1: Large catch-all folders like `miscellaneous` (37… | Q2: Related discussions in different folders or dates… | Q3: `distill.py` summarizes chats independently without… | #25: Clean Pipeline Execution Order (`build-kb.yml`) | Q2: `semantic.py` *(new modular script)*→Incrementally embeds… | Q3: `build-kb.py`→Generates subject… | #29: Two Quick Confirmations Before I Generate the Clean… | Q2: Scope of synthesis: Do you want the 1-call/run… -->
+## FILE: `chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md` [Part 1/18]
+<!-- Q-MAP: #1: Read every URL above via URL context and answer my… | #3: Where Your Project Stands (Parts 21→37) | Q2: Verify deployment & clean up temporary helpers: | Q4: Remaining deferred Apps Script polish (`FILE… | Q2: Patch `.github/workflows/build-pdfs.yml` (`FILE… | Q3: Deploy the `ai-kb` Upgrade (2-Level Index +… | Q3: Create `distill.py` (5-chat packed batching + `13s`… | Q5: Run `Build AI Knowledge Bundles→Run workflow` once to… | Q1: Large catch-all folders like `miscellaneous` (37… | Q3: `distill.py` summarizes chats independently without… | Q1: `distill.py`→Distills new/updated… | Q3: `build-kb.py`→Generates subject… | Q2: Scope of synthesis: Do you want the 1-call/run… | Q1: Google Apps Script — `Untitled.gs | #36: Surgical Patches for `render.py` and… | Q2: `.github/workflows/build-pdfs.yml` — Add `has_jobs`… | #41: Complete File 2: `.github/scripts/distill.py | #43: Complete File 4: `.github/scripts/build-kb.py | Q1: Apps Script: Replace your script with `Untitled.gs`… | Q3: `ai-kb`: Add `GEMINI_API_KEY` in Settings→Secrets and variables… -->
 
 # AI Knowledge Bundle Index Retrieva l
 
@@ -129,5 +129,202 @@ Once you confirm (or say "go ahead with recommended defaults"), I will output th
 * Apps Script `cleanTextArtifacts_()` fence-fix patch (`Untitled.gs`)
 * `AI-Studio-pdf-worker` patches (`render.py`, `build-pdfs.yml`, `squash-history.yml`)
 * `ai-kb` (`core/Mentor Profile.md`, `distill.py`, `semantic.py`, `build-kb.py`, `.github/workflows/build-kb.yml`).
+
+---
+
+## User
+
+Go ahead with the recommended defaults. But, give me complete code files.
+
+---
+
+## Model
+
+Below are the **complete, ready-to-commit files** implementing the approved defaults across your stack:
+
+* **Google Apps Script (`Untitled.gs`):** Full schema-compatible script from `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 7/14–8/14], with the **`cleanTextArtifacts_()` CommonMark fence-parser fix** so code blocks containing backtick regexes never corrupt exports again.
+* **`inikashx-hub/AI-Studio-pdf-worker`:** Complete `.github/workflows/squash-history.yml` (pasted in full in [Part 9/14]) plus the exact surgical patches for `render.py` and `.github/workflows/build-pdfs.yml` *(the full originals of those two files reside in pre-`p21` packs not included in your URL list, so I am not guessing unseen Playwright lines; paste those two if you want full merged files)*.
+* **`inikashx-hub/ai-kb`:** Complete `core/Mentor Profile.md`, `.github/scripts/distill.py`, `.github/scripts/semantic.py` (**new inter-URL semantic engine** using `gemini-embedding-001` + TF-IDF fallback, cross-folder clustering, duplicate detection, and 1-call `core/Semantic Synthesis.md`), `.github/scripts/build-kb.py` (with `## 🔗 Semantically Related URLs` headers in packs/distilled files, `llms-semantic.txt`, `_ai_bundles/semantic/*.md`, 2-level `llms.txt`, `hot-recent.md`, `search-index.json`, and 4-tab `index.html`), and `.github/workflows/build-kb.yml`.
+
+---
+
+## 1. Google Apps Script — `Untitled.gs`
+
+*(Paste into your Apps Script project, save, run `syncCleanMarkdown` manually once to verify, and publish a **New version** under **Deploy → Manage deployments**.)*
+
+> _[Superseded revision of `Untitled.gs` (951 lines) omitted — see the latest revision later in this transcript, or the full original in `_archive/chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md`.]_
+
+---
+
+## 2. `inikashx-hub/AI-Studio-pdf-worker`
+
+### Complete File: `.github/workflows/squash-history.yml`
+
+```yaml
+name: Squash Git History
+
+on:
+  schedule:
+    - cron: '30 21 * * 6'
+  workflow_dispatch:
+
+concurrency:
+  group: ai-studio-pdf-renderer
+  cancel-in-progress: false
+
+jobs:
+  squash:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check for pending jobs before squashing
+        id: check
+        run: |
+          if ls jobs/*.json 1> /dev/null 2>&1; then
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "pending=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Squash git history safely
+        if: steps.check.outputs.pending == 'false'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan temp-clean-main
+          git add -A
+          git commit -m "Squash git history [skip ci]"
+          git branch -D main
+          git branch -m main
+          git push --force-with-lease=main:${{ github.sha }} origin main
+```
+
+### Surgical Patches for `render.py` and `.github/workflows/build-pdfs.yml`
+*(Because the complete original code for `render.py` and `build-pdfs.yml` sits in pre-`p21` packs not included in your URL list, apply these exact blocks from `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 8/14–9/14]—or paste your current `render.py` and `build-pdfs.yml` and I will merge them in full.)*
+
+1. **`render.py` — Replace `delete_github_job` & add `18 MB` rollover guard:**
+
+```python
+MAX_UPLOAD_PDF_BYTES = 18 * 1024 * 1024  # Safe ceiling below Apps Script doPost RAM cap
+
+def delete_github_job(job_path: str, sha: str, token: str, repo: str) -> None:
+    url = f"https://api.github.com/repos/{repo}/contents/{job_path}"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+    }
+    cur_sha = sha
+    for attempt in range(3):
+        resp = requests.delete(
+            url,
+            headers=headers,
+            json={"message": f"Clean processed job {job_path}", "sha": cur_sha},
+            timeout=30,
+        )
+        if resp.status_code in (200, 204, 404):
+            return
+        if resp.status_code in (409, 422, 500, 502, 503):
+            ref = requests.get(url, headers=headers, timeout=30)
+            if ref.status_code == 200:
+                cur_sha = ref.json().get("sha", cur_sha)
+            elif ref.status_code == 404:
+                return
+        print(f"[WARN] delete_github_job attempt {attempt+1} HTTP {resp.status_code}: {resp.text[:200]}")
+        time.sleep(1.5 * (attempt + 1))
+```
+
+In `main()`, right after merging `existing_pdf` + `new_pdf` when `mode == "append"`:
+
+```python
+if mode == "append" and merged_size_bytes > MAX_UPLOAD_PDF_BYTES:
+    print(f"[INFO] Merged PDF ({merged_size_bytes} bytes) exceeds 18MB limit; rolling over to new_part.")
+    mode = "new_part"
+    pdf_bytes_to_upload = new_part_bytes
+```
+
+2. **`.github/workflows/build-pdfs.yml` — Add `has_jobs` early-exit & `/tmp/apt-cache` permissions:**
+
+```yaml
+      - name: Check for pending jobs
+        id: jobs
+        run: |
+          if ls jobs/*.json 1> /dev/null 2>&1; then
+            echo "has_jobs=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_jobs=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Clean apt cache lock permissions
+        if: steps.jobs.outputs.has_jobs == 'true'
+        run: |
+          sudo rm -rf /tmp/apt-cache/partial /tmp/apt-cache/lock || true
+          sudo mkdir -p /tmp/apt-cache/partial
+          sudo chmod -R a+rX /tmp/apt-cache || true
+```
+
+*(Gate the subsequent `apt` / `pip` / `playwright` / `python render.py` steps with `if: steps.jobs.outputs.has_jobs == 'true'`.)*
+
+---
+
+## 3. `inikashx-hub/ai-kb` (Complete Files)
+
+### Complete File 1: `core/Mentor Profile.md`
+
+```markdown
+# Banking Exam Mentor Profile (SBI PO 2027)
+
+## Target Profile
+- **Primary Benchmark:** SBI PO (covers IBPS PO, IBPS Clerk, SBI Clerk, RRB PO/Clerk automatically)
+- **Target Prelims:** August 2027
+- **Target Mains:** September 2027
+- **Primary Mock Platforms:** Oliveboard, PracticeMock, Guidely, Smartkeeda
+- **Subjects:** Quantitative Aptitude & DI, Reasoning & Puzzles, English Language, General/Banking Awareness & Descriptive
+
+---
+
+## Coaching & Tracking Protocol (Paste into AI Studio System Instructions)
+1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
+2. Whenever the user gets a question wrong, struggles with speed, or shares a mock scorecard, append one structured tag at the end of your response so the automated tracker captures it cleanly:
+   `[TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill>]`
+3. For mock scorecards, summarize Section-wise Score / Attempts / Accuracy / Percentile and emit `[TRACK | ...]` tags for the bottom 2 accuracy/speed drags.
+4. Keep formulas, approximation tricks, and puzzle conditions crisp so weekly distillation preserves every numerical edge case.
+```
+
+---
+
+### Complete File 2: `.github/scripts/distill.py`
+
+> _[Superseded revision of `distill.py` (519 lines) omitted — see the latest revision later in this transcript, or the full original in `_archive/chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md`.]_
+
+---
+
+### Complete File 3: `.github/scripts/semantic.py`
+
+> _[Superseded revision of `semantic.py` (619 lines) omitted — see the latest revision later in this transcript, or the full original in `_archive/chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md`.]_
+
+---
+
+### Complete File 4: `.github/scripts/build-kb.py`
+
+> _[Superseded revision of `build-kb.py` (1036 lines) omitted — see the latest revision later in this transcript, or the full original in `_archive/chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md`.]_
+
+---
+
+### Complete File 5: `.github/workflows/build-kb.yml`
+
+> _[Superseded revision of `build-kb.yml` (79 lines) omitted — see the latest revision later in this transcript, or the full original in `_archive/chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md`.]_
+
+---
+
+### Execution Checklist
+1. **Apps Script:** Replace your script with **`Untitled.gs`** above, save, run `syncCleanMarkdown` once (and confirm `stopPdfFloodAndRestoreBaseline()` was already settled if needed), then **Deploy → Manage deployments → Edit → New version**.
+2. **`AI-Studio-pdf-worker`:** Commit `.github/workflows/squash-history.yml` and apply the two surgical blocks to `render.py` and `.github/workflows/build-pdfs.yml` (or paste your current `render.py` + `build-pdfs.yml` here for full merged versions).
+3. **`ai-kb`:** Add `GEMINI_API_KEY` in **Settings → Secrets and variables → Actions**, commit `core/Mentor Profile.md`, `.github/scripts/distill.py`, `.github/scripts/semantic.py`, `.github/scripts/build-kb.py`, and `.github/workflows/build-kb.yml`, then manually run **Build AI Knowledge Bundles → Run workflow** once to populate `distilled/`, `tracker/embeddings.json`, `tracker/semantic_graph.json`, `_ai_bundles/llms-semantic.txt`, and the upgraded **GitHub Pages UI**.
 
 ---

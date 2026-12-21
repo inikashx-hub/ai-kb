@@ -1,428 +1,11 @@
-# Subject Pack: c-ai-knowledg-f37c-bdb1 (Part 13/42 · Oldest-First)
+# Subject Pack: c-ai-knowledg-f37c-bdb1 (Part 13/18 · Oldest-First)
 
 
 ---
-## FILE: `chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md` [Part 13/42]
+## FILE: `chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md` [Part 13/18]
+<!-- Q-MAP: #1: File 3 of 3 (Updated): `.github/workflows/build-kb.yml | #3: [Image attached] | #4: Fix (10 seconds on GitHub Mobile) | Q1: Open `audio.py` in your `ai-kb` repo→tap Edit (pencil icon). | Q3: Scroll to the very bottom and delete the closing… | Q5: Commit changes—the workflow will automatically… | #10: Do you hit any compute/storage limitations in the… | #11: Timeline of Bottlenecks (Earliest→Latest) | Q1: Be selective with `[kb]` (sync valuable… | Q3: Add a monthly `Squash Git History` workflow to… | #16: Isn't our semantic.py fine-tuned per subject? | Q1: Same model for all subjects: It uses off-the-shelf… | Q3: Where subject awareness currently…→`maths`), prepending… | Q1: Subject-Calibrated Similarity Thresholds: | Q2: Subject-Weighted Concept Anchoring: | Q3: Speed Without Losing Cross-Subject Links (`numpy`): | #25: Why Quality Stays 100% Identical | Q2: Full hybrid scoring stays intact: As long as we keep… | #28: The Only Trade-Off | #29: [Image attached] How can I use my dashboard page… | Q2: How to Use Each of the 5 Tabs | Q1: Tag/folder chats in Drive: Move or save key study… | Q2: Keep `core/Mentor Profile.md` in System… -->
 
 ```python
-        b.className = "chip" + (activeSubject === s.slug ? " active" : "");
-        b.textContent = s.label;
-        b.onclick = () => { activeSubject = s.slug; renderTabs(); renderList(); };
-        tabs.appendChild(b);
-      });
-    }
-
-    function renderList() {
-      const q = document.getElementById("searchBox").value.trim().toLowerCase();
-      const root = document.getElementById("listRoot");
-      root.innerHTML = "";
-
-      const filtered = DATA.packs.filter(p => {
-        if (activeSubject !== "all" && p.subject_slug !== activeSubject) return false;
-        if (!q) return true;
-        return (p.title + " " + p.name + " " + p.subject_label + " " + p.summary).toLowerCase().includes(q);
-      });
-
-      const groups = new Map();
-      filtered.forEach(p => {
-        if (!groups.has(p.subject_label)) groups.set(p.subject_label, []);
-        groups.get(p.subject_label).push(p);
-      });
-
-      if (groups.size === 0) {
-        const empty = document.createElement("div");
-        empty.className = "card meta";
-        const subjObj = DATA.subjects.find(s => s.slug === activeSubject);
-        empty.textContent = (activeSubject !== "all" && subjObj && !q)
-          ? `No files synced for ${subjObj.label} yet. Create a "${subjObj.label}[KB]" folder in Google AI Studio (Drive) and run flushKbSyncNow.`
-          : "No matching packs found.";
-        root.appendChild(empty);
-        return;
-      }
-
-      groups.forEach((packs, subjLabel) => {
-        const h = document.createElement("div");
-        h.className = "section-title";
-        h.textContent = `${subjLabel} (${packs.length})`;
-        root.appendChild(h);
-
-        packs.forEach(p => {
-          const isLarge = p.index_urls && p.index_urls.length > 0;
-          const card = document.createElement("div");
-          card.className = "card" + (selected.has(p.name) ? " selected" : "");
-
-          const row = document.createElement("div");
-          row.className = "row";
-
-          const left = document.createElement("div");
-          const title = document.createElement("div");
-          title.className = "title";
-          title.textContent = p.title;
-          left.appendChild(title);
-
-          const meta = document.createElement("div");
-          meta.className = "meta";
-          const badge = document.createElement("span");
-          badge.className = "badge" + (isLarge ? " idx" : "");
-          badge.textContent = isLarge
-            ? `${p.urls.length} parts • Topic Index (${p.index_urls.length} URL)`
-            : `${p.urls.length} URL${p.urls.length > 1 ? "s" : ""}`;
-          meta.appendChild(badge);
-          const sumSpan = document.createElement("span");
-          sumSpan.textContent = p.summary;
-          meta.appendChild(sumSpan);
-          left.appendChild(meta);
-
-          const btns = document.createElement("div");
-          btns.className = "btns";
-
-          const selBtn = document.createElement("button");
-          selBtn.className = "sel-btn" + (selected.has(p.name) ? " on" : "");
-          selBtn.textContent = selected.has(p.name) ? "✓" : "+";
-          selBtn.onclick = () => {
-            if (selected.has(p.name)) selected.delete(p.name); else selected.add(p.name);
-            updateMixBar();
-            renderList();
-          };
-
-          const copyBtn = document.createElement("button");
-          copyBtn.className = "copy-btn" + (isLarge ? " idx-btn" : "");
-          copyBtn.textContent = isLarge ? "Copy Index" : "Copy";
-          copyBtn.onclick = () => {
-            const txt = isLarge
-              ? (p.index_urls.join("\n") + "\n" + TOPIC_INDEX_LINE)
-              : (p.urls.join("\n") + "\n" + PROMPT_LINE);
-            copyText(txt, copyBtn, "Copied!");
-          };
-
-          btns.appendChild(selBtn);
-          btns.appendChild(copyBtn);
-
-          const rels = p.related_urls || [];
-          if (!isLarge && rels.length > 0 && p.urls.length + rels.length <= 20) {
-            const relBtn = document.createElement("button");
-            relBtn.textContent = "+Links";
-            relBtn.title = "Copy Pack URLs + Top Inter-URL Semantic Neighbors";
-            relBtn.onclick = () => {
-              const allU = [...new Set([...p.urls, ...rels.map(r => r.url)])].slice(0, 20);
-              copyText(allU.join("\n") + "\n" + PROMPT_LINE, relBtn, "Copied!");
-            };
-            btns.appendChild(relBtn);
-          }
-
-          row.appendChild(left);
-          row.appendChild(btns);
-          card.appendChild(row);
-
-          if (p.urls.length > 1 || rels.length > 0) {
-            const det = document.createElement("details");
-            const sum = document.createElement("summary");
-            sum.textContent = isLarge
-              ? `20-URL batches, parts & ${rels.length} semantic link(s)`
-              : `Parts (${p.urls.length}) & ${rels.length} semantic link(s)`;
-            det.appendChild(sum);
-
-            if (isLarge) {
-              const batchDiv = document.createElement("div");
-              batchDiv.className = "parts";
-              for (let start = 0; start < p.urls.length; start += 20) {
-                const end = Math.min(start + 20, p.urls.length);
-                const slice = p.urls.slice(start, end);
-                const bb = document.createElement("button");
-                bb.className = "batch-btn";
-                bb.textContent = `Batch P${start + 1}–P${end}`;
-                bb.onclick = () => copyText(slice.join("\n") + "\n" + PROMPT_LINE, bb, "Copied!");
-                batchDiv.appendChild(bb);
-              }
-              det.appendChild(batchDiv);
-            }
-
-            if (p.urls.length > 1) {
-              const partsDiv = document.createElement("div");
-              partsDiv.className = "parts";
-              p.urls.forEach((u, idx) => {
-                const pb = document.createElement("button");
-                pb.className = "part-btn";
-                pb.textContent = `P${idx + 1}`;
-                pb.onclick = () => copyText(u + "\n" + PROMPT_LINE, pb, "✓");
-                partsDiv.appendChild(pb);
-              });
-              det.appendChild(partsDiv);
-            }
-
-            if (rels.length > 0) {
-              const ul = document.createElement("ul");
-              ul.className = "rel-list";
-              rels.forEach(r => {
-                const li = document.createElement("li");
-                li.innerHTML = `[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (sim=${Number(r.score).toFixed(2)})`;
-                ul.appendChild(li);
-              });
-              det.appendChild(ul);
-            }
-            card.appendChild(det);
-          }
-
-          root.appendChild(card);
-        });
-      });
-    }
-
-    function renderSemanticClusters() {
-      const q = document.getElementById("semanticSearchBox").value.trim().toLowerCase();
-      const root = document.getElementById("semanticRoot");
-      const list = DATA.semantic_clusters.filter(c => {
-        if (!q) return true;
-        return (c.label + " " + c.subjects.join(" ") + " " + c.concepts.join(" ")).toLowerCase().includes(q);
-      });
-      root.innerHTML = list.map(c => {
-        const bundle = [c.url, ...(c.source_pack_urls || []).slice(0, 5)];
-        const uniq = [...new Set(bundle)].slice(0, 20).join("\n") + "\n" + PROMPT_LINE;
-        return `
-          <div class="card">
-            <div class="row">
-              <div>
-                <div class="title">${esc(c.label)}</div>
-                <div class="meta">${c.size} linked docs • Folders: ${esc(c.subjects.join(", "))}</div>
-                <div class="meta">${c.concepts.slice(0, 6).map(x => `<span class="badge">${esc(x)}</span>`).join("")}</div>
-              </div>
-              <div class="btns">
-                <button class="copy-btn" onclick='copyText(${JSON.stringify(c.url + "\n" + PROMPT_LINE)}, this, "Copied!")'>Copy Cluster</button>
-                <button onclick='copyText(${JSON.stringify(uniq)}, this, "Copied!")'>+Source Packs</button>
-              </div>
-            </div>
-          </div>
-        `;
-      }).join("") || '<div class="card meta">No semantic clusters built yet. Run workflow once to generate.</div>';
-    }
-
-    function renderDocSearch() {
-      const q = document.getElementById("docSearchBox").value.trim().toLowerCase();
-      const root = document.getElementById("docSearchRoot");
-      const terms = q ? q.split(/\s+/) : [];
-      const scored = (DATA.search_items || []).map(it => {
-        const hay = (it.title + " " + it.subject + " " + (it.concepts || []).join(" ") + " " + (it.summary || "")).toLowerCase();
-        let score = 0;
-        if (!terms.length) score = 1;
-        else terms.forEach(t => { if (hay.includes(t)) score += (it.title.toLowerCase().includes(t) ? 3 : 1); });
-        return { it, score };
-      }).filter(x => x.score > 0).sort((a, b) => b.score - a.score).slice(0, 30);
-
-      root.innerHTML = scored.map(({ it }) => {
-        const primary = it.pack_url || it.distilled_url || it.raw_url;
-        const bundle = [...new Set([primary, ...(it.related || []).map(r => r.url)].filter(Boolean))].slice(0, 8).join("\n") + "\n" + PROMPT_LINE;
-        const rels = (it.related || []).slice(0, 3).map(r =>
-          `<li>[${esc(r.subject)}] <a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a> (${Number(r.score).toFixed(2)})</li>`
-        ).join("");
-        return `
-          <div class="card">
-            <div class="row">
-              <div>
-                <div class="title">[${esc(it.subject)}] ${esc(it.title)}</div>
-                <div class="meta">${esc(it.date)} • ${(it.concepts || []).slice(0, 5).map(c => `<span class="badge">${esc(c)}</span>`).join("")}</div>
-                <div class="meta">${esc((it.summary || "").slice(0, 190))}</div>
-                ${rels ? `<ul class="rel-list">${rels}</ul>` : ""}
-              </div>
-              <div class="btns">
-                <button class="copy-btn" onclick='copyText(${JSON.stringify(bundle)}, this, "Copied!")'>Copy + Related</button>
-              </div>
-            </div>
-          </div>
-        `;
-      }).join("") || '<div class="card meta">No matching notes found.</div>';
-    }
-
-    function renderJourney() {
-      const j = DATA.journey;
-      document.getElementById("journeyStats").innerHTML = `
-        <div class="card"><div class="meta">SBI PO Prelims (Aug 2027)</div><div class="stat-num" style="color:#60a5fa;">${j.prelims_days}d</div></div>
-        <div class="card"><div class="meta">SBI PO Mains (Sep 2027)</div><div class="stat-num" style="color:var(--warn);">${j.mains_days}d</div></div>
-        <div class="card"><div class="meta">Distilled Chats</div><div class="stat-num" style="color:var(--ok);">${j.total_distilled}</div></div>
-        <div class="card"><div class="meta">Tracked Mistakes</div><div class="stat-num">${j.mistakes.length}</div></div>
-      `;
-      document.getElementById("weakTopicsBox").innerHTML = j.top_topics.length
-        ? j.top_topics.map(([k, v]) => `<span class="badge">${esc(k)} (${v}x)</span>`).join("")
-        : '<span class="meta">No [TRACK] items logged yet.</span>';
-
-      document.getElementById("mistakesTable").innerHTML =
-        "<tr><th>Date</th><th>Subject / Topic</th><th>Platform</th><th>Error</th><th>Drill</th></tr>" +
-        (j.mistakes.slice(0, 40).map(m =>
-          `<tr><td>${esc(m.date)}</td><td><b>${esc(m.subject)}</b> / ${esc(m.topic)}</td><td>${esc(m.platform)}</td><td>${esc(m.error)}</td><td>${esc(m.action)}</td></tr>`
-        ).join("") || '<tr><td colspan="5" class="meta">None yet.</td></tr>');
-
-      document.getElementById("mocksTable").innerHTML =
-        "<tr><th>Date</th><th>Platform</th><th>Exam</th><th>Score</th><th>Percentile</th><th>Weakest</th></tr>" +
-        (j.mocks.slice(0, 30).map(m =>
-          `<tr><td>${esc(m.date)}</td><td>${esc(m.platform)}</td><td>${esc(m.exam)}</td><td>${esc(m.score)}</td><td>${esc(m.percentile)}</td><td>${esc(m.weakest_area)}</td></tr>`
-        ).join("") || '<tr><td colspan="6" class="meta">No mock scorecards logged yet.</td></tr>');
-    }
-
-    document.getElementById("searchBox").addEventListener("input", renderList);
-    document.getElementById("semanticSearchBox").addEventListener("input", renderSemanticClusters);
-    document.getElementById("docSearchBox").addEventListener("input", renderDocSearch);
-    document.getElementById("mixClearBtn").onclick = () => { selected.clear(); updateMixBar(); renderList(); };
-    document.getElementById("mixCopyBtn").onclick = () => {
-      const urls = [];
-      let hasIndex = false;
-      DATA.packs.forEach(p => {
-        if (selected.has(p.name)) {
-          if (p.index_urls && p.index_urls.length > 0) hasIndex = true;
-          urls.push(...effectiveUrls(p));
-        }
-      });
-      const suffix = hasIndex ? TOPIC_INDEX_LINE : PROMPT_LINE;
-      copyText([...new Set(urls)].join("\n") + "\n" + suffix, document.getElementById("mixCopyBtn"), "Copied!");
-    };
-
-    renderQuick();
-    renderTabs();
-    renderList();
-    renderSemanticClusters();
-    renderDocSearch();
-    renderJourney();
-  </script>
-</body>
-</html>
-"""
-
-def build_one_tap_html(data_payload: dict) -> str:
-    safe_json = json.dumps(data_payload, ensure_ascii=False).replace("</", "<\\/")
-    return HTML_TEMPLATE.replace("__DATA_JSON__", safe_json)
-
-def main():
-    scan_dirs = [d for d in (Path("core"), Path("chats"), Path("kb"), Path("distilled")) if d.exists()]
-    if not scan_dirs:
-        raise SystemExit("Missing 'chats/' or 'core/' directory.")
-
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(COLD_DIR, ignore_errors=True)
-    shutil.rmtree(TOPICS_DIR, ignore_errors=True)
-    shutil.rmtree(PACKS_DIR, ignore_errors=True)
-    shutil.rmtree(SEMANTIC_DIR, ignore_errors=True)
-    COLD_DIR.mkdir(parents=True, exist_ok=True)
-    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
-    PACKS_DIR.mkdir(parents=True, exist_ok=True)
-    SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
-
-    journal = load_json_safe(JOURNAL_PATH, {"chats": {}})
-    graph = load_json_safe(GRAPH_PATH, {"clusters": [], "duplicates": [], "neighbors": {}, "docs": {}})
-
-    git_recent_dates = get_git_recent_dates(RECENT_DAYS)
-    hot_core_items = []
-    recent_docs = []
-    distilled_by_source: dict[str, dict] = {}
-    cold_groups: dict[str, list[dict]] = {}
-    auto_packs: dict[str, list[dict]] = {}
-    pack_meta: dict[str, dict] = {}
-
-    def register_pack_meta(pname: str, subj_slug: str, subj_label: str, title: str, sort_key: str):
-        if pname not in pack_meta:
-            pack_meta[pname] = {
-                "subject_slug": subj_slug,
-                "subject_label": subj_label,
-                "title": title,
-                "sort_key": sort_key,
-                "files": [],
-            }
-
-    def add_pack_item(pname: str, subj_slug: str, subj_label: str, title: str, sort_key: str, item: dict, source_title: str):
-        register_pack_meta(pname, subj_slug, subj_label, title, sort_key)
-        if source_title and source_title not in pack_meta[pname]["files"]:
-            pack_meta[pname]["files"].append(source_title)
-        auto_packs.setdefault(pname, []).append(item)
-
-    root_kb_books = [
-        p for d in (Path("kb"),) if d.exists()
-        for p in d.iterdir()
-        if p.is_file() and p.suffix.lower() in ALLOWED_EXTS
-    ]
-    multi_root_kb_books = len(root_kb_books) > 1
-
-    # Reverse map from distilled_path -> source rel_path via journal.json
-    distilled_to_source = {
-        rec.get("distilled_path"): rel_p
-        for rel_p, rec in journal.get("chats", {}).items()
-        if rec.get("distilled_path")
-    }
-
-    for root_dir in scan_dirs:
-        for path in sorted(root_dir.rglob("*")):
-            if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTS:
-                continue
-
-            raw_text = path.read_text(encoding="utf-8", errors="ignore")
-            meta, body = parse_frontmatter(raw_text)
-            body = clean_chat_wrapper(body)
-            parts = path.parts
-
-            if root_dir.name == "distilled":
-                m_src = re.search(r"<!--\s*source-path:\s*([^\s>]+)\s*-->", raw_text)
-                m_src_line = re.search(r"-\s*\*\*Source:\*\*\s*`([^`]+)`", raw_text)
-                rel_dist = path.as_posix()
-                src_rel = (
-                    m_src.group(1).strip() if m_src
-                    else (m_src_line.group(1).strip() if m_src_line
-                          else distilled_to_source.get(rel_dist, f"chats/{path.relative_to(root_dir).as_posix()}"))
-                )
-                clean_body = re.sub(r"^(?:<!--.*?-->\s*\n)+", "", body, flags=re.MULTILINE).strip()
-                info = extract_doc_info(path, clean_body)
-                distilled_by_source[src_rel] = {
-                    "path": path,
-                    "body": clean_body,
-                    "body_bytes": utf8_len(clean_body),
-                    "title": info["title"],
-                }
-                item = {
-                    "path": path,
-                    "body": clean_body,
-                    "part_label": "",
-                    "title": info["title"],
-                    "updated_date": info["updated_date"],
-                    "prompts": info["prompts"],
-                    "sections": info["sections"],
-                    "preview": info["preview"],
-                }
-                add_pack_item("distilled-all", "distilled", "Distilled", "Distilled (All)", "00_distilled_00", item, info["title"])
-                if len(parts) > 2:
-                    sub_slug, sub_label = normalize_subject(parts[1], "miscellaneous")
-                    pname = f"distilled-{sub_slug}"
-                    add_pack_item(pname, "distilled", "Distilled", f"Distilled: {sub_label}", f"00_distilled_01_{sub_slug}", item, info["title"])
-                continue
-
-            is_chat_doc = bool(re.search(r"^##\s+(User|Model)\s*$", body, re.MULTILINE))
-            known_chapters = [] if is_chat_doc else extract_toc_chapters(body)
-            top_info = extract_doc_info(path, body, known_chapters=known_chapters)
-
-            is_hot = (
-                root_dir.name == "core"
-                or (root_dir.name == "kb" and len(parts) > 2 and parts[1] == "core")
-                or meta.get("tier") == "hot"
-            )
-
-            body_bytes = utf8_len(body)
-            if top_info["updated_date"] is not None:
-                is_recent = (TODAY - top_info["updated_date"]).days <= RECENT_DAYS
-                sort_d = top_info["updated_date"]
-            elif path in git_recent_dates:
-                is_recent = True
-                sort_d = git_recent_dates[path]
-            else:
-                is_recent = False
-                sort_d = date.min
-
-            if is_recent:
-                recent_docs.append({
-                    "path": path,
-                    "title": top_info["title"],
-                    "body": body,
-                    "body_bytes": body_bytes,
-                    "sort_d": sort_d,
-                    "prompts": top_info["prompts"],
-                    "sections": top_info["sections"],
-                })
-
-            if is_hot:
-                for idx, part_body in enumerate(split_plain_large_body(body, MAX_PART_BYTES - 1500), start=1):
                     hot_core_items.append(
                         {
                             "path": path,
@@ -596,4 +179,281 @@ def main():
             pack_lines.append("# ========================================")
             pack_lines.append(f"# SUBJECT: {s_label}")
             pack_lines.append("# ========================================")
+            pack_lines.append("")
+            current_subject = s_label
+
+        if idx_urls:
+            block = [
+                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} Parts — Topic Index)",
+                *idx_urls,
+                "Read the Topic Index above via URL context and output ONLY the 1 to 8 most relevant Part URLs for my question.",
+                "",
+            ]
+        else:
+            block = [
+                f"## PACK: {meta_p['title']} [{pname}] ({len(urls)} URLs)",
+                *urls,
+                "Read every URL above via URL context and answer my question with exact FILE citations.",
+                "",
+            ]
+
+        pack_lines.extend(block)
+        by_subject_lines.setdefault(
+            s_slug,
+            [f"# 1-Turn Packs — Subject: {s_label}", ""],
+        ).extend(block)
+
+    (OUT_DIR / "packs-list.txt").write_text("\n".join(pack_lines), encoding="utf-8")
+    for s_slug, s_lines in by_subject_lines.items():
+        (PACKS_DIR / f"list-{s_slug}.txt").write_text("\n".join(s_lines), encoding="utf-8")
+
+    seen_subj = {slug: label for slug, label in CORE_SUBJECTS}
+    for pname in ordered_pack_names:
+        m = pack_meta[pname]
+        if m["subject_slug"] not in seen_subj:
+            seen_subj[m["subject_slug"]] = m["subject_label"]
+
+    html_packs = []
+    for pname in ordered_pack_names:
+        m = pack_meta[pname]
+        files_preview = ", ".join(m["files"][:3]) + ("..." if len(m["files"]) > 3 else "")
+        html_packs.append(
+            {
+                "name": pname,
+                "title": m["title"],
+                "subject_slug": m["subject_slug"],
+                "subject_label": m["subject_label"],
+                "urls": pack_urls[pname],
+                "index_urls": pack_index_urls.get(pname, []),
+                "related_urls": pack_related_urls.get(pname, []),
+                "summary": files_preview,
+            }
+        )
+
+    html_payload = {
+        "repo": REPO,
+        "built": TODAY.isoformat(),
+        "quick": {
+            "llms": f"{RAW_BASE}/_ai_bundles/llms.txt",
+            "semantic": f"{RAW_BASE}/_ai_bundles/llms-semantic.txt",
+            "core": hot_core_urls[0],
+            "core_urls": hot_core_urls,
+            "recent": f"{RAW_BASE}/_ai_bundles/hot-recent.md",
+        },
+        "subjects": [{"slug": k, "label": v} for k, v in seen_subj.items()],
+        "packs": html_packs,
+        "semantic_clusters": semantic_clusters,
+        "search_items": search_items[:500],
+        "journey": build_journey_payload(journal),
+        "audio_manifest": audio_manifest,
+        "interview_scenarios": build_interview_scenarios(journal),
+    }
+    html_text = build_one_tap_html(html_payload)
+    (OUT_DIR / "packs.html").write_text(html_text, encoding="utf-8")
+    Path("index.html").write_text(html_text, encoding="utf-8")
+    if not Path(".nojekyll").exists():
+        Path(".nojekyll").write_text("", encoding="utf-8")
+
+    print(
+        f"Built {len(pack_urls)} pack(s) across {len(seen_subj)} subject(s), "
+        f"{len(distilled_by_source)} distilled chat(s), {len(cold_groups)} cold group(s), "
+        f"{len(semantic_clusters)} semantic cluster(s), and {len(audio_manifest.get('tracks', []))} audio track(s)."
+    )
+
+if __name__ == "__main__":
+    main()
 ```
+
+---
+
+### File 3 of 3 (Updated): `.github/workflows/build-kb.yml`
+
+> _[Superseded revision of `build-kb.yml` (120 lines) omitted — see the latest revision later in this transcript, or the full original in `_archive/chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md`.]_
+
+### Quick Setup Note
+Commit **`audio.py`**, updated **`build-kb.py`**, and updated **`.github/workflows/build-kb.yml`**, then tap **Actions → Build AI Knowledge Bundles → Run workflow** (with `force_audio` checked if you want immediate MP3 generation). Once deployed, open the **`🎙️ Audio & Interview`** tab in GitHub Pages—your **`🗣️ Conversation Initiation Mode`** toggle is ON by default, and **`🤖 Browser-Only Live AI Coach`** lets you paste a personal key purely into your browser's `localStorage` whenever you want scored `gemini-3.8-flash` feedback or `gemini-3.8-live` voice roleplay.
+
+---
+
+## User
+
+*[Image attached]*
+
+---
+
+## Model
+
+Easy fix—your `ffmpeg`, `distill.py` (`1s`), and `semantic.py` (`2m 14s`) steps all succeeded cleanly.
+
+In `audio.py`, the Markdown code fence lines got pasted into the file itself:
+* **Line 2** has ```` ```python ```` (and there is almost certainly a closing ```` ``` ```` on the very last line too).
+
+### Fix (10 seconds on GitHub Mobile)
+1. Open **`audio.py`** in your `ai-kb` repo → tap **Edit** (pencil icon).
+2. Delete the blank line and ```` ```python ```` at the very top so **line 1 starts directly with `import base64`**.
+3. Scroll to the very bottom and delete the closing ```` ``` ```` line so the file ends with `main()`.
+4. *(Quick sanity check)* Make sure `build-kb.py` doesn't have ```` ```python ```` / ```` ``` ```` at its top or bottom either, since it hasn't run yet in this screenshot.
+5. Commit changes—the workflow will automatically re-run from top to bottom.
+
+---
+
+## User
+
+Do you hit any compute/storage limitations in the future?
+
+---
+
+## Model
+
+Yes — at **70–80 chats/day** through SBI PO 2027 (~10 months ≈ **22,000 chats**), you will hit **five predictable compute/storage bottlenecks** in a specific chronological order. Here is the exact math against 2026 platform limits and how to prevent each one before it bites:
+
+---
+
+### Timeline of Bottlenecks (Earliest → Latest)
+
+#### 1. **Weeks 1–4: Gemini Free Tier `20 RPD` & Private PDF Worker Minutes**
+* **Gemini API (`20 RPD` on `4-hydrogen` / `3.8-flash` / `3.6-flash`):** Already handled for daily runs (`7–8 calls/day` at 10 chats/call), unless you fire multiple manual `workflow_dispatch` runs in one day.
+* **Private `AI-Studio-pdf-worker` (`2,000` Linux minutes / `$12` compute/month on GitHub Free):** Standard Actions runners are unlimited only on **public** repos; **private** repos cap at `2,000` Linux min/month (then block jobs until reset) `` `` ``.
+  * *Risk:* If all 70–80 chats/day queue PDFs across 4–6 batches/day (~150 runs/mo × ~3–5 min/run), you sit at ~450–750 min/mo normally—but a full `requeueAllPastChats()` or uncached `apt`/`WeasyPrint` rebuild can burn through `2,000` min fast.
+  * *Fix:* Ensure your `has_jobs` early-exit & `apt-cache` fix are live in `build-pdfs.yml`, and avoid `requeueAllPastChats()` unless truly needed.
+
+#### 2. **Months 1–2 (~2,500–4,000 chats): `semantic.py` `O(N²)` Pure-Python CPU Bottleneck**
+* **Why it hits fast:** Right now `semantic.py` computes all-pairs cosine similarity using pure-Python loops (`N × N × 768` iterations).
+  * At `500` docs: ~5–10 seconds.
+  * At `3,000` docs: `4.5 million × 768` Python ops = **15–30+ minutes** (exceeding comfortable workflow runtime and `10`-min Pages deployment timeouts ``).
+* **Easy Fix:** When you pass ~1,000 docs, switch `pair_similarity` in `semantic.py` to **`numpy`** (`M @ M.T`, ~0.4 seconds for `10,000` docs) instead of nested Python loops.
+
+#### 3. **Months 2–4: `.git` History Bloat in `ai-kb` & Directory Width (`> 3,000` files)**
+* **`.git` History Growth:** Because `ai-kb` commits regenerated `_ai_bundles/cold/cold-*.{hash}.md`, `_ai_bundles/packs/`, `tracker/`, and `index.html` on every sync, `.git` history grows steadily. GitHub recommends keeping repos under **`1 GB`** (strongly `< 5 GB`, on-disk `< 10 GB`) before throttling/clone slowdowns `` `` ``.
+  * *Fix:* Add a monthly **`Squash Git History` workflow** in `ai-kb` (just like `AI-Studio-pdf-worker` already uses) once `ai-kb` passes ~300–500 MB.
+* **Single-Directory File Cap (`3,000` files):** GitHub Docs flags **`3,000` entries in a single directory** as the threshold where Git trees and UI operations degrade ``.
+  * At `35 KB`/pack, ~`5,000–6,000` chats synced to `[KB]` puts **`> 3,000` files** inside `_ai_bundles/packs/` and `_ai_bundles/cold/` each.
+  * *Fix:* Shard pack output into subject subfolders (`_ai_bundles/packs/<subject>/<pack>-pN.md`) when a single folder grows past ~2,000 files.
+
+#### 4. **Months 4–8 (~10,000+ chats): Google Drive `15 GB` & GitHub Pages `1 GB` Site Cap**
+* **GitHub Pages Hard Limit (`1 GB` published site):** Published GitHub Pages sites (`_site/`) fail to deploy past **`1 GB`** (with a `100 GB/mo` soft bandwidth limit) `` ``.
+  * At `~15 KB`/chat, `22,000` chats in `packs/` (`330 MB`) + `cold/` (`330 MB`) + `distilled/` + `audio/` (`~15 MB`) approaches **`~700 MB – 1 GB`** inside `_site/_ai_bundles/`.
+  * *Fix:* Don't tag every disposable daily chat `[kb]`—only tag high-value study/reference chats (`~15–25/day`), **or** archive older >90-day raw chats out of `_ai_bundles/packs` & `cold/` while keeping their tiny `~1.5 KB` **`distilled/`** cards (`22,000` distilled cards = only **`~33 MB`**!).
+* **Google Drive (`15 GB` free consumer account):** Raw JSON + Markdown (`~440 MB` for 22K chats) is tiny, **but rendered PDFs in `AI Studio PDF`** (especially chats with screenshots/DI images at `0.4–3 MB` each) will eventually fill a `15 GB` shared Drive.
+
+#### 5. **Months 9–12 (~20,000+ chats): Apps Script `90 min/day` + `_sync_state.json` Size & `embeddings.json`**
+* **Apps Script Quotas:** Consumer `@gmail.com` accounts get **`6 min` max per run**, **`90 min/day` total trigger runtime**, and **`20,000` `UrlFetch` calls/day** `` ``. Your incremental `modifiedDate` scan handles this cleanly, *until* `_sync_state.json` grows beyond `~5–10 MB` (`20,000+` files), which slows down `JSON.parse`/`setContent` on every hourly trigger and `doPost`.
+* **`tracker/embeddings.json`:** Even compressed in `float16` base64 (`~2.1 KB`/doc), `22,000` docs = **`~46 MB`** (`GitHub` warns at **`50 MB`** and hard-blocks single files at **`100 MB`** `` ``). Switching to sharded files (`tracker/embeddings-YYYY.json` or binary `.npy` via Git LFS / pruning old cache) keeps every file well under `50 MB`.
+
+---
+
+### Bottom Line: What You Should Actually Do
+You have plenty of headroom for the next **1–2 months** right now as-is. Before you pass **~1,500–2,000 KB files**, only **three habits/tweaks** keep this stack running effortlessly through SBI PO 2027:
+1. **Be selective with `[kb]`** (sync valuable study/error/mock chats to `ai-kb`, leave throwaway chats in Drive) so `_site/` stays far below `1 GB`.
+2. **Swap `semantic.py`'s cosine loop to `numpy` (`M @ M.T`)** once you pass ~1,000 docs.
+3. **Add a monthly `Squash Git History` workflow to `ai-kb`** (keeping your `audio/` 7-day rolling window, which already prevents audio bloat).
+
+---
+
+## User
+
+Isn't our semantic.py fine-tuned per subject?
+
+---
+
+## Model
+
+**No — right now `semantic.py` is global across all subjects, not fine-tuned or partitioned per subject.**
+
+Specifically, in your current `semantic.py`:
+1. **Same model for all subjects:** It uses off-the-shelf `gemini-embedding-001` (`768` dims, `taskType: "SEMANTIC_SIMILARITY"`) + global corpus TF-IDF—there is no subject-specific model fine-tuning.
+2. **Global `N × N` comparison (by design):** Every document (`chats/`, `core/`, `kb/`) is compared against **every other document across all folders**, with a `+0.02` `cross_bonus` for cross-subject matches (`miscellaneous` ↔ `maths` ↔ `core` ↔ `kb`). That is why `semantic.py` hits `O(N²)` globally rather than `Σ(N_subject²)` as your repo grows.
+3. **Where subject awareness currently appears:** Only in `SUBJECT_ALIASES` normalization (`quant` → `maths`), prepending `"Subject: {subj}"` to the embedded text, and grouping leftover unclustered singletons by `subject` inside `cluster_documents()`.
+
+---
+
+### Should We Tune `semantic.py` Per Subject?
+You **shouldn't silo** subjects completely (or you lose cross-folder linking for `miscellaneous` chats and mock-to-topic bridges), **but three lightweight subject-tuning improvements work really well** once your repo grows:
+
+1. **Subject-Calibrated Similarity Thresholds:**
+   * Two unrelated `Quant` chats naturally share surface words (`SBI PO`, `ratio`, `mains`, `percentage`), inflating similarity, while `English` ↔ `GA` shares fewer raw tokens.
+   * Requiring a stricter threshold within dense subjects (e.g., `>= 0.68` for `maths ↔ maths` or `reasoning ↔ reasoning`) and `>= 0.60` for cross-subject bridges (`miscellaneous ↔ core`) makes links noticeably sharper.
+2. **Subject-Weighted Concept Anchoring:**
+   * Passing canonical `mistakes[].topic` tags from `distill.py` (`DI - Tabular & Bar/Line`, `Puzzles - Floor/Flat/Box`) explicitly into `concepts` with higher weight prevents a *Time & Work* chat from matching a *Profit & Loss* chat just because both say "Quant Mains."
+3. **Speed Without Losing Cross-Subject Links (`numpy`):**
+   * Rather than restricting comparisons strictly inside each subject to dodge `O(N²)`, switching `pair_similarity` to vectorized **`numpy` (`M @ M.T`)** keeps full cross-subject search under **0.5 seconds** even at `10,000` documents.
+
+---
+
+## User
+
+Does numpy compromise quality?
+
+---
+
+## Model
+
+**No — zero quality loss.** `numpy` computes the exact same mathematical dot products, just in compiled C/BLAS instead of slow Python `for` loops.
+
+### Why Quality Stays 100% Identical
+1. **Exact same math:** Pure Python's `sum(x * y for x, y in zip(a, b))` and `numpy`'s `M @ M.T` calculate the exact same cosine similarity over your `768`-dim `gemini-embedding-001` vectors. Since `tracker/embeddings.json` stores `float16`, running `M @ M.T` in `float32` or `float64` preserves 100% of the precision.
+2. **Full hybrid scoring stays intact:** As long as we keep your hybrid formula (`0.80 * gemini_cos + 0.12 * tfidf_cos + 0.08 * tag_jaccard`)—by vectorizing dense + TF-IDF matrices to pull the top ~25 candidates per doc and applying exact `tag_jaccard` on those—the rankings and scores are **mathematically identical** to your current `semantic.py`, just **~500x–1,000x faster** (`< 1s` vs `20+ min` at 3,000+ docs).
+
+### The Only Trade-Off
+* `numpy` is an external package (not Python stdlib), so `.github/workflows/build-kb.yml` just adds `pip install numpy` (~2 seconds on `ubuntu-latest`).
+* You don't need to rush switching today—your current pure-Python `semantic.py` works fine right now and only needs the `numpy` upgrade once your repo approaches **~1,000–1,500+ documents**.
+
+---
+
+## User
+
+*[Image attached]*
+
+How can I use my dashboard page effectively?
+
+---
+
+## Model
+
+Your dashboard is live and clean (`26 packs`, `4 semantic clusters`, `258d` to Prelims). Here is the fastest daily workflow for getting the most out of every button and tab on that screen:
+
+---
+
+### 1. The 4 Top Quick Buttons (Start Any AI Studio Chat in 1 Tap)
+* **Daily Study / Mock Review (`Copy Core + Recent`):** Your default opener. Loads `hot-core.md` (Mentor Profile, `Due Today` spaced-repetition queue, Mistake Radar, Mock Scoreboard, Semantic Synthesis) + `hot-recent.md` (last 14 days' summaries). Paste into Turn 1 when starting a Maths, Reasoning, English, or mock-analysis session.
+* **Quick Question (`Copy Core Only`):** Use when you only want your profile + mistake radar without the 14-day recent digest.
+* **Search Across Everything (`Copy llms.txt (2-Level)`):** Starts a 2-turn discovery loop—AI reads the master index first, picks the right Topic Index (`llms-*.txt`) or Semantic Cluster, and then loads only the `1–8` exact packs needed.
+* **Unsure Which Folder (`Copy llms-semantic.txt`):** Best when a topic spans multiple folders (or landed in `miscellaneous`)—routes by concept clusters and flags duplicate files.
+
+---
+
+### 2. How to Use Each of the 5 Tabs
+
+#### `📚 Subject Packs` (Deep Study & Exact Reference)
+* **Fastest overview (`Distilled` cards):** Copy **`Distilled (All)`** or **`Distilled: English`** (`1 URL`) whenever you want high-density summaries of multiple chats without burning context on raw transcripts.
+* **Cross-linked deep dive (`+Links` button):** On smaller packs (`<= 20` URLs), tapping **`+Links`** copies that pack **plus** its top semantically related cross-folder packs in one tap.
+* **Huge packs (`> 20` URLs):** The button automatically switches to **`Copy Index`** so you stay under AI Studio's 20-URL cap (or expand the card → **`Batch P1–P20`** to step through manually).
+* **Custom Mix (`+` button):** Tap **`+`** on 2–3 packs across different subjects; the bottom bar tracks **`X / 20 URLs`** so you never overshoot before tapping **`Copy Mix`**.
+
+#### `🧠 Semantic Clusters` (Cross-Folder Thinking)
+* Groups related notes across folders into `4` (and growing) unified concept packs (`<= 32 KB` each).
+* Tap **`Copy Cluster`** for a crisp combined digest, or **`+Source Packs`** to bundle the cluster digest alongside its full source packs.
+
+#### `🔎 Semantic Search` (Find Any Specific Concept or Error)
+* Search `"adjectives"`, `"Oliveboard"`, `"ratio"`, `"doPost"`, etc., across all indexed files.
+* Tap **`Copy + Related`** on any result to grab that document along with its top semantic neighbor URLs across folders.
+
+#### `🎯 Journey & Mistakes` (Your SBI PO 2027 Tracker)
+* Check your **`258d` Prelims / Mains countdown**, recurring weak topics, and Oliveboard / PracticeMock / Guidely / Smartkeeda scores.
+* **Routine:** Before a practice block, check your top weak topics here → tap **`Copy Core + Recent`** → paste into AI Studio and ask: *"Give me a 10-question timed Mains drill targeting my `Due Today` and top Mistake Radar topics."*
+
+#### `🎙️ Audio & Interview` (Daily 5-Minute Speaking + Commute Audio)
+* **Commute listening:** Play the daily **2-speaker MP3 briefings** (`Daily Study & Mistake Briefing` & `SBI PO Initiation & Interview Drill`) directly on your phone.
+* **Fix conversation initiation freeze (5 min/day):**
+  1. Leave **`🗣️ Conversation Initiation Mode`** ON.
+  2. Tap **`▶ 3-2-1 Start Speaking`** and try to start talking before **`2.0s`** (track your **Avg Start Delay** dropping over time).
+  3. Peek **`Show Framework`** (`O-B-Q` or `P-R-E-P`) only if stuck, then tap **`1–5`** confidence to keep your **Daily Streak** alive.
+  4. Toggle **`🤖 Browser-Only Live AI Coach`** ON whenever you want `gemini-3.8-flash` feedback on filler words/openers or `gemini-3.8-live` voice roleplay (your key stays only in browser `localStorage`), and tap **`Copy [TRACK] Log`** occasionally to save speaking stats into a KB chat.
+
+---
+
+### Two Quick Setup Habits to Light Up `Maths (0)` & `Reasoning (0)`
+1. **Tag/folder chats in Drive:** Move or save key study chats under **`Google AI Studio/KB/Maths`**, **`Reasoning`**, **`English`**, and **`General Awareness`** (or put `[kb]` on important files) so those `0` tabs populate automatically.
+2. **Keep `core/Mentor Profile.md` in System Instructions:** That `[TRACK | ...]` tag rule is what feeds **`🎯 Journey & Mistakes`**, **`Due Today`**, and your **Daily Audio Briefing** automatically.
+
+---

@@ -1,131 +1,369 @@
-# Subject Pack: c-ai-knowledg-f37c-bdb1 (Part 16/42 · Oldest-First)
+# Subject Pack: c-ai-knowledg-f37c-bdb1 (Part 16/18 · Oldest-First)
 
 
 ---
-## FILE: `chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md` [Part 16/42]
-<!-- Q-MAP: #1: name: Build AI Knowledge Bundles on: push: branches… | #2: Complete Updated `.github/workflows/build-kb.yml | #3: Final Verified File Map Across Your Stack | Q1: Google Apps Script (1 `.gs` file only; delete… | Q2: `inikashx-hub/AI-Studio-pdf-worker`: | Q3: `inikashx-hub/ai-kb` (repo root scripts): | #7: [Image attached] How can I remove .GitHub and… | #8: Step 1: Check Before Deleting (Important Catch from… | Q1: Check your repo root `build-kb.py` first—make sure… | Q2: *(Optional alternative)*: If root `build-kb.py`… | #11: Step 2: How to Remove `.github/scripts/` on GitHub… | Q1: In your screenshot on `.github/scripts/build-kb.py`… | Q2: Tap `Delete file`. | Q3: Tap `Commit changes...`→`Commit changes` (on… | Q4: Go back to `ai-kb / .github / scripts`—if any other… | Q5: As soon as the last file inside `.github/scripts/`… | #17: Don't you see these files and their existing paths… | Q1: Why I told you to use `.github/scripts/` (my mistake): | Q2: Why you ended up pasting `build-kb.py`… | Q3: The only file that genuinely wasn't in `p21`–`p37`… | #21: Give me the new completly updated files as name one… | #22: File 1 of 5: `distill.py -->
+## FILE: `chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md` [Part 16/18]
+<!-- Q-MAP: #1: Updated File 2: `.github/workflows/build-kb.yml | #2: Done | Q1: Confirm `semantic.py` migrated cleanly: Expand the… | Q2: Confirm `distill.py` segment-delta output: Check… | Q3: Confirm `audio.py` & Pages: Once `deploy-pages`… | #6: [Image attached] ? | #7: What's Happening in Your Screenshot | Q1: Why `#54` has the grey stop/cancel icon: Because… | Q2: Why `#55` is taking ~6+ minutes (normal): Because… | Q3: What `force_audio` is for: Since today is a new date… | #11: [Attached: Document] | Q1: Why the job failed at Step 10 (`exit code 128`): | Q2: Two fixes inside `distill.py` caught by Step 6: | #14: Fix 1 of 2: Complete `.github/workflows/build-kb.yml`… | #15: Fix 2 of 2: Complete `distill.py` (Full `429` Error… -->
 
-```javascript
-    lines.push(`> **Model:** ${chat.model} | **Updated:** ${chat.updatedIso.replace('T', ' ').slice(0, 16)} UTC`, '', '---', '');
-  }
-  if (chat.systemInstruction) lines.push('## System Instructions', '', chat.systemInstruction, '', '---', '');
-  lines.push(...formatTurnsMd_(chat.turns));
-  return lines.join('\n').trim() + '\n';
-}
+```python
+        subjects: Counter = Counter()
+        for m in members:
+            subjects[m["subject"]] += 1
+            for c in m["concepts"]:
+                concept_counts[c] += 1
 
-function renderContinuationMd_(chat, turns, startIdx, endIdx, partNum) {
-  const lines = [];
-  if (partNum) lines.push(`# ${chat.title} (Part ${partNum})`, '');
-  const rangeLabel = `Turns ${startIdx + 1}–${endIdx}`;
-  if (CONFIG.INCLUDE_METADATA) {
-    lines.push(`> **Continuation (${rangeLabel})** | **Model:** ${chat.model} | **Updated:** ${chat.updatedIso.replace('T', ' ').slice(0, 16)} UTC`, '', '---', '');
-  } else {
-    lines.push(`> **Continuation (${rangeLabel})**`, '', '---', '');
-  }
-  lines.push(...formatTurnsMd_(turns));
-  return lines.join('\n').trim() + '\n';
-}
+        top_terms = [w for w, _ in concept_counts.most_common(3)]
+        if not top_terms:
+            top_terms = tokenize(members[0]["title"])[:3] or [members[0]["subject"]]
+        label = " / ".join(t.replace("-", " ").title() for t in top_terms)
+        base_slug = re.sub(r"[^a-z0-9]+", "-", "-".join(top_terms).lower()).strip("-") or f"cluster-{idx}"
+        slug = base_slug
+        n = 2
+        while slug in used_slugs:
+            slug = f"{base_slug}-{n}"
+            n += 1
+        used_slugs.add(slug)
 
-function getSourceFolders_() {
-  const out = [];
-  const seenIds = new Set();
-  const addFolder = f => {
-    if (f && !f.isTrashed() && !seenIds.has(f.getId())) {
-      seenIds.add(f.getId());
-      out.push(f);
-    }
-  };
-  for (const n of [...CONFIG.SOURCE_FOLDER_NAMES, CONFIG.KB_FOLDER_NAME]) {
-    const it = DriveApp.getFoldersByName(n);
-    while (it.hasNext()) addFolder(it.next());
-  }
-  const queries = [
-    `title contains '${CONFIG.KB_FOLDER_NAME}' and trashed = false`,
-    `title contains 'core' and trashed = false`
-  ];
-  for (const qStr of queries) {
-    try {
-      const q = DriveApp.searchFolders(qStr);
-      while (q.hasNext()) {
-        const f = q.next();
-        const name = f.getName().trim();
-        if (/^kb$/i.test(name) || /\[(kb|core)\]/i.test(name) || /\/kb(\/|$)/i.test(name)) {
-          addFolder(f);
+        labeled.append({
+            "cluster_id": f"c{idx:03d}",
+            "slug": slug,
+            "label": label,
+            "subjects": sorted(subjects.keys()),
+            "concepts": [w for w, _ in concept_counts.most_common(8)],
+            "doc_ids": [m["doc_id"] for m in members],
+            "size": len(members),
+        })
+
+    labeled.sort(key=lambda c: c["size"], reverse=True)
+    return labeled
+
+def compute_synthesis_hash(clusters: list[dict], doc_map: dict) -> str:
+    active = [c for c in clusters if c["size"] >= 2][:4]
+    payload = [
+        {
+            "slug": c["slug"],
+            "docs": [(did, doc_map[did]["sha1"]) for did in sorted(c["doc_ids"]) if did in doc_map],
         }
-      }
-    } catch (e) {}
-  }
-  return out;
-}
+        for c in active
+    ]
+    return sha1_text(json.dumps(payload, sort_keys=True))
 
-function getOrCreateFolder_(name) {
-  const it = DriveApp.getFoldersByName(name);
-  while (it.hasNext()) { const f = it.next(); if (!f.isTrashed()) return f; }
-  return DriveApp.createFolder(name);
-}
+def synthesize_clusters(clusters: list[dict], doc_map: dict, api_key: str, prev_graph: dict) -> tuple[str | None, str]:
+    enabled = os.environ.get("ENABLE_CLUSTER_SYNTHESIS", "1").strip() == "1"
+    active = [c for c in clusters if c["size"] >= 2][:4]
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    synth_hash = compute_synthesis_hash(clusters, doc_map)
 
-function cleanName_(raw) {
-  return raw.replace(/\.(json|prompt|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'Untitled prompt';
-}
+    if (
+        SYNTHESIS_PATH.exists()
+        and prev_graph.get("synthesis_hash") == synth_hash
+        and os.environ.get("FORCE_SYNTHESIS", "0") != "1"
+    ):
+        print("[INFO] Cluster hash unchanged; reusing cached Semantic Synthesis.md (0 RPD spent).")
+        return None, synth_hash
+
+    if not active:
+        return (
+            "# Cross-URL Semantic Synthesis\n\n"
+            f"> Updated `{now_str}` — Waiting for 2+ semantically connected chats to form active clusters.\n",
+            synth_hash,
+        )
+
+    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
+    models = env_models or DEFAULT_SYNTH_MODELS
+
+    if enabled and api_key:
+        blocks = []
+        for cl in active:
+            member_notes = []
+            for did in cl["doc_ids"][:8]:
+                d = doc_map[did]
+                member_notes.append(f"- [{d['subject']}] {d['title']}: {d['summary'][:240]}")
+            blocks.append(
+                f"CLUSTER: {cl['label']} (slug: {cl['slug']}, subjects: {', '.join(cl['subjects'])})\n"
+                + "\n".join(member_notes)
+            )
+
+        prompt = (
+            "Synthesize cross-chat patterns for an SBI PO 2027 aspirant and builder.\n"
+            "For each cluster below, write concise cross-URL insights: "
+            "(1) common thread across folders/dates, "
+            "(2) recurring bottlenecks/mistakes or architectural decisions, and "
+            "(3) one concrete next action.\n"
+            "Format cleanly in Markdown with ## headings per cluster.\n\n"
+            + "\n\n".join(blocks)
+        )
+        body = json.dumps({
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        }).encode("utf-8")
+
+        for model in models:
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
+            )
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                cands = raw.get("candidates") or []
+                parts = (cands[0].get("content") or {}).get("parts") if cands else []
+                txt = (parts[0].get("text") or "").strip() if parts else ""
+                if txt:
+                    return (
+                        "# Cross-URL Semantic Synthesis\n\n"
+                        f"> Updated `{now_str}` | Engine: `{model}` | Clusters Synthesized: {len(active)}\n\n"
+                        + txt
+                        + "\n"
+                    ), synth_hash
+            except urllib.error.HTTPError as e:
+                print(f"[WARN] Synthesis model {model} HTTP {e.code}")
+                continue
+            except Exception as e:
+                print(f"[WARN] Synthesis model {model} failed: {e}")
+                continue
+
+    lines = [
+        "# Cross-URL Semantic Synthesis",
+        "",
+        f"> Updated `{now_str}` | Deterministic Semantic Summary | Active Clusters: {len(active)}",
+        "",
+    ]
+    for cl in active:
+        lines.append(f"## {cl['label']}")
+        lines.append(f"- **Cross-Folder Scope:** {', '.join(cl['subjects'])} ({cl['size']} linked docs)")
+        lines.append(f"- **Core Concepts:** {', '.join(cl['concepts'][:6])}")
+        for did in cl["doc_ids"][:5]:
+            d = doc_map[did]
+            lines.append(f"  - `{d['doc_id']}` — {d['summary'][:160]}")
+        lines.append("")
+    return "\n".join(lines), synth_hash
+
+def main() -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+
+    journal = {"chats": {}}
+    if JOURNAL_PATH.exists():
+        try:
+            journal = json.loads(read_text_safe(JOURNAL_PATH))
+        except Exception:
+            pass
+
+    prev_graph = {}
+    if GRAPH_PATH.exists():
+        try:
+            prev_graph = json.loads(read_text_safe(GRAPH_PATH))
+        except Exception:
+            pass
+
+    docs, embed_units = collect_documents(journal)
+    doc_map = {d["doc_id"]: d for d in docs}
+    unit_labels = {u["unit_id"]: u["label"] for u in embed_units}
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+
+    emb_cache = load_embeddings_cache()
+    dense_vecs, embed_batches = refresh_embeddings(embed_units, emb_cache, api_key)
+    EMBEDDINGS_PATH.write_text(json.dumps(emb_cache, ensure_ascii=False), encoding="utf-8")
+
+    if np is not None:
+        score_mat, has_both, best_u_idx, flat_labels = compute_similarity_numpy(docs, dense_vecs, unit_labels)
+    else:
+        print("[WARN] numpy not installed; using pure-Python similarity fallback.")
+        score_mat, has_both, best_u_idx, flat_labels = compute_similarity_pure(docs, dense_vecs, unit_labels)
+
+    dense_docs = sum(1 for d in docs if any(u in dense_vecs for u in d["unit_ids"]))
+    mostly_dense = bool(docs) and (dense_docs >= len(docs) * 0.7)
+    min_threshold = 0.60 if mostly_dense else 0.18
+
+    neighbors = {}
+    duplicates = []
+    seen_dup_pairs = set()
+    n_docs = len(docs)
+
+    for i in range(n_docs):
+        d1 = docs[i]
+        scored = []
+        same_stem_kept = 0
+        c1 = set(d1["concepts"])
+
+        for j in range(n_docs):
+            if i == j:
+                continue
+            d2 = docs[j]
+            raw_sim = round(float(score_mat[i][j]), 4)
+            shared = sorted(c1 & set(d2["concepts"]))
+
+            if (
+                raw_sim >= DUPLICATE_THRESHOLD
+                and d1["subject"] != d2["subject"]
+                and d1["doc_type"] == "chat"
+                and d2["doc_type"] == "chat"
+            ):
+                pair_key = tuple(sorted([d1["doc_id"], d2["doc_id"]]))
+                if pair_key not in seen_dup_pairs:
+                    seen_dup_pairs.add(pair_key)
+                    duplicates.append({
+                        "a": d1["doc_id"],
+                        "b": d2["doc_id"],
+                        "score": raw_sim,
+                        "shared_concepts": shared[:5],
+                    })
+
+            if raw_sim < min_threshold:
+                continue
+
+            is_same_stem = bool(
+                d1["stem_norm"] and d1["stem_norm"] == d2["stem_norm"] and d1["subject"] == d2["subject"]
+            )
+            if is_same_stem and same_stem_kept >= 1:
+                continue
+            if is_same_stem:
+                same_stem_kept += 1
+
+            cross_bonus = 0.02 if d1["subject"] != d2["subject"] else 0.0
+            u_pos = int(best_u_idx[i][j])
+            matched_lbl = flat_labels[u_pos] if 0 <= u_pos < len(flat_labels) else ""
+            mode = "gemini2+hybrid" if bool(has_both[i][j]) else "tfidf"
+            scored.append((raw_sim + cross_bonus, raw_sim, d2, shared, mode, matched_lbl))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        top_links = []
+        for _, raw_sim, d2, shared, mode, matched_lbl in scored[:5]:
+            disp_title = f"{d2['title']} · {matched_lbl}" if matched_lbl else d2["title"]
+            top_links.append({
+                "doc_id": d2["doc_id"],
+                "doc_type": d2["doc_type"],
+                "subject": d2["subject"],
+                "title": disp_title,
+                "score": raw_sim,
+                "shared_concepts": shared[:5],
+                "target_url": d2["distilled_url"] or d2["raw_url"],
+                "raw_url": d2["raw_url"],
+                "mode": mode,
+            })
+        neighbors[d1["doc_id"]] = top_links
+
+    clusters = cluster_documents(docs, score_mat, mostly_dense)
+    synth_md, synth_hash = synthesize_clusters(clusters, doc_map, api_key, prev_graph)
+    if synth_md is not None:
+        SYNTHESIS_PATH.write_text(synth_md, encoding="utf-8")
+
+    graph = {
+        "version": 3,
+        "embed_model": EMBED_MODEL,
+        "embed_dims": EMBED_DIMS,
+        "numpy_accelerated": np is not None,
+        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "synthesis_hash": synth_hash,
+        "doc_count": len(docs),
+        "embed_unit_count": len(embed_units),
+        "gemini_embedded_units": len(dense_vecs),
+        "embed_api_batches": embed_batches,
+        "clusters": clusters,
+        "duplicates": sorted(duplicates, key=lambda x: x["score"], reverse=True)[:30],
+        "neighbors": neighbors,
+        "docs": {
+            d["doc_id"]: {
+                "doc_type": d["doc_type"],
+                "subject": d["subject"],
+                "title": d["title"],
+                "date": d["date"],
+                "distilled_rel": d["distilled_rel"],
+                "raw_url": d["raw_url"],
+                "distilled_url": d["distilled_url"],
+                "concepts": d["concepts"],
+                "summary": d["summary"][:280],
+            }
+            for d in docs
+        },
+    }
+    GRAPH_PATH.write_text(json.dumps(graph, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    print(
+        f"semantic.py complete ({EMBED_MODEL}, numpy={np is not None}): docs={len(docs)}, "
+        f"units={len(embed_units)}, gemini_units={len(dense_vecs)}, embed_batches={embed_batches}, "
+        f"clusters={len(clusters)}, duplicates={len(duplicates)}"
+    )
+
+if __name__ == "__main__":
+    main()
 ```
+
+---
+
+### Updated File 2: `.github/workflows/build-kb.yml`
+
+> _[Superseded revision of `build-kb.yml` (123 lines) omitted — see the latest revision later in this transcript, or the full original in `_archive/chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md`.]_
+
+*(Make sure when copying on mobile that no leading ```` ```python ```` / ```` ```yaml ```` or trailing ```` ``` ```` lines sneak into the files!)*
 
 ---
 
 ## User
 
-name: Build AI Knowledge Bundles
-
-on: push: branches: ["main"] paths:
-      - "chats/**"
-      - "core/**"
-      - "kb/**"
-      - "distilled/**"
-      - "packs.json"
-      - "distill.py"
-      - "build-kb.py"
-      - ".github/workflows/build-kb.yml"
-  workflow_dispatch:
-
-permissions: contents: write pages: write id-token: write
-
-concurrency: group: "build-and-pages" cancel-in-progress: false
-
-jobs: build-bundles: runs-on: ubuntu-latest steps:
-      - name: Checkout repository with history
-        uses: actions/checkout@v4 with: fetch-depth: 0
-
-      - name: Distill new/updated chats into distilled/
-        env: GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }} GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite" MAX_DISTILL_PER_RUN: "15" run: python3 distill.py
-
-      - name: Build Hot/Cold bundles and llms.txt
-        run: | python3 build-kb.py if [ ! -f index.html ] && [ -f _ai_bundles/packs.html ]; then cp _ai_bundles/packs.html index.html fi touch .nojekyll
-
-      - name: Commit updated distilled notes and bundles
-        run: | git config user.name "github-actions[bot]" git config user.email "41898282+github-actions[bot]@users.noreply.github.com" git add distilled/ _ai_bundles/ index.html .nojekyll if git diff --staged --quiet; then echo "No bundle changes to commit." else git commit -m "chore: distill chats and rebuild AI knowledge bundles [skip ci]" git pull --rebase origin main || true git push fi
-
-      - name: Stage static site for GitHub Pages
-        run: | mkdir -p _site cp index.html .nojekyll _site/ cp -r _ai_bundles _site/_ai_bundles
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3 with: path: _site
-
-  deploy-pages: needs: build-bundles runs-on: ubuntu-latest environment: name: github-pages url: ${{ steps.deployment.outputs.page_url }} steps:
-      - name: Deploy to GitHub Pages
-        id: deployment uses: actions/deploy-pages@v4. old YAML file
+Done
 
 ---
 
 ## Model
 
-**Yes — replace this old `.github/workflows/build-kb.yml` with the upgraded version below.**
+Awesome! Here is a quick 30-second verification checklist in **GitHub → Actions → Build AI Knowledge Bundles** as this run finishes:
 
-One important layout catch from reading your file: your repo runs **`distill.py` and `build-kb.py` at the repo root** (not inside `.github/scripts/`). Keep **`distill.py`**, **`semantic.py`**, and **`build-kb.py`** at **repo root** to match your existing setup (and delete any leftover `.github/scripts/build-kb.py` if one still exists).
+1. **Confirm `semantic.py` migrated cleanly:** Expand the **`Build inter-URL semantic graph & synthesis`** step and verify the log ends with:
+   * `Embedding spec changed (gemini-embedding-001:768 -> gemini-embedding-2:768); resetting vector cache cleanly.`
+   * `semantic.py complete (gemini-embedding-2, numpy=True): ...`
+2. **Confirm `distill.py` segment-delta output:** Check **`Distill new/updated chats`** for `pending_segments=...`, `segments_processed=...` (existing small chats migrate with `0` wasted calls; any multi-segment threads start building cleanly).
+3. **Confirm `audio.py` & Pages:** Once **`deploy-pages`** turns green, reload your GitHub Pages tab and open **`🎙️ Audio & Interview`** to verify today's Dec 1 MP3 briefing plays cleanly.
+
+When you're ready to light up **`Maths (0)`** and **`Reasoning (0)`**, just append **`[KB]`** to your finished `.json` topic chats in Google Drive (`Option B`) at the end of your study block—everything else runs automatically from here. Paste any step log if anything flags yellow/red!
 
 ---
 
-### Complete Updated `.github/workflows/build-kb.yml`
+## User
 
-*(Preserves your exact `build-and-pages` concurrency group, root script paths, `_site/` staging, and two-job `build-bundles` → `deploy-pages` deployment while adding `semantic.py`, `tracker/`, `core/`, `llms.txt`, and `3.11` Python setup.)*
+*[Image attached]*
+
+?
+
+---
+
+## Model
+
+Tap **`Cancel`** on that popup and let **Run `#55`** finish first—you don't need to trigger another run right now.
+
+### What's Happening in Your Screenshot
+1. **Why `#54` has the grey stop/cancel icon:** Because `build-kb.yml` uses `concurrency: build-and-pages`, pushing `distill.py` → `semantic.py` (`#54`) → `build-kb.yml` (`#55`) back-to-back automatically superseded `#54` so **`#55` (commit `13367a0`, which has all 3 updated files)** runs once instead of wasting duplicate API quota.
+2. **Why `#55` is taking ~6+ minutes (normal):** Because it's running segment-delta `distill.py` (`15s` sleep/batch) + one-time `gemini-embedding-2` re-embedding (`12s` sleep/batch) + today's (`2026-12-01`) fresh TTS audio overviews (`23s` sleep).
+3. **What `force_audio` is for:** Since today is a new date (`2026-12-01`), **`#55` already generates today's MP3s automatically** with the box unchecked. Only check `force_audio` later if you add big new notes mid-day and explicitly want to overwrite today's already-generated MP3 briefings.
+
+---
+
+## User
+
+*[Attached: Document]*
+
+---
+
+## Model
+
+Your **`semantic.py` (`gemini-embedding-2` + `numpy`)**, **`audio.py`**, and **`build-kb.py`** steps all **succeeded** in this log (`docs=6, units=41, gemini_units=41, clusters=4`, `Built 24 pack(s)... and 4 audio track(s)`).
+
+Two specific issues showed up in the log:
+1. **Why the job failed at Step 10 (`exit code 128`):**
+   * Run `#55` checked out commit `13367a0`, while an earlier run (`aef6f86`) had already pushed regenerated `_ai_bundles/cold/*.{hash}.md` files to `origin/main`.
+   * When Step 10 ran `git pull --rebase origin main || true`, Git hit 50+ `CONFLICT (rename/rename)` and `CONFLICT (content)` errors on generated files, left HEAD detached, and caused `git push` to abort.
+2. **Two fixes inside `distill.py` caught by Step 6:**
+   * **Full `429` check:** `err_txt = e.read()...[:320]` chopped off the metric name (`genera...`) before `is_daily_quota_error()` could see `PerDay`, causing a redundant second `429` attempt on `4-hydrogen` / `3.6-flash`.
+   * **`3.8-flash` read timeout:** Packing `8` large segments (`110 KB`) hit the `120s` HTTP timeout. Dropping to `PACK_MAX_UNITS = 6`, `PACK_MAX_CHARS = 75_000` (`~18K` tokens), and `timeout=180` prevents timeouts while still keeping 70–80 chats/day inside `20 RPD`.
+
+*(Note: Your `20 RPD` Free-Tier quota resets at **1:30 PM IST** today—after that reset, the `38` pending segments will distill cleanly at full `gemini-4-hydrogen` quality.)*
+
+---
+
+### Fix 1 of 2: Complete `.github/workflows/build-kb.yml` (Zero-Conflict Git Sync)
+
+*(Resets to latest `origin/main` before building AND, if `origin/main` advances mid-run, resets cleanly without rebasing generated hashes and re-runs `build-kb.py` in `<1s`.)*
 
 ```yaml
 name: Build AI Knowledge Bundles
@@ -141,11 +379,17 @@ on:
       - "packs.json"
       - "distill.py"
       - "semantic.py"
+      - "audio.py"
       - "build-kb.py"
       - ".github/workflows/build-kb.yml"
   schedule:
     - cron: "0 22 * * *"
   workflow_dispatch:
+    inputs:
+      force_audio:
+        description: "Force regenerate today's Gemini TTS audio overviews"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -165,24 +409,47 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Sync to latest origin/main tip
+        run: |
+          git fetch origin main
+          git reset --hard origin/main
+
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Distill new/updated chats into distilled/ (packed 5-chat batches)
+      - name: Install Python dependencies (numpy)
+        run: python3 -m pip install --no-cache-dir numpy
+
+      - name: Ensure ffmpeg is available for MP3 compression
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+
+      - name: Distill new/updated chats into distilled/ (segment-delta batches)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite"
+          GEMINI_MODELS: "gemini-4-hydrogen,gemini-3.8-flash,gemini-3.6-flash"
           DISTILL_MAX_CALLS: "16"
-          DISTILL_SLEEP_SEC: "13.0"
+          DISTILL_SLEEP_SEC: "15.0"
         run: python3 distill.py
 
-      - name: Build inter-URL semantic graph & synthesis (semantic.py)
+      - name: Build inter-URL semantic graph & synthesis (gemini-embedding-2 + numpy)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           ENABLE_CLUSTER_SYNTHESIS: "1"
         run: python3 semantic.py
+
+      - name: Generate daily Gemini Audio Overviews (max 1x/day unless forced)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_AUDIO_SCRIPT_MODELS: "gemini-3.8-flash,gemini-4-hydrogen,gemini-3.6-flash,gemini-3.5-flash-lite"
+          GEMINI_TTS_MODELS: "gemini-3.8-flash-tts,gemini-3.8-flash-lite-tts"
+          ENABLE_AUDIO_OVERVIEWS: "1"
+          FORCE_AUDIO: ${{ inputs.force_audio == true && '1' || '0' }}
+        run: python3 audio.py
 
       - name: Build Hot/Cold bundles, semantic packs, llms.txt & UI
         run: |
@@ -192,17 +459,28 @@ jobs:
           fi
           touch .nojekyll
 
-      - name: Commit updated distilled notes, semantic links & bundles
+      - name: Commit updated distilled notes, audio, semantic links & bundles
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+            echo "origin/main advanced during run; re-applying outputs onto latest main without conflicts..."
+            rm -rf /tmp/kb_stage && mkdir -p /tmp/kb_stage
+            cp -r distilled tracker core /tmp/kb_stage/ 2>/dev/null || true
+            if [ -d _ai_bundles/audio ]; then cp -r _ai_bundles/audio /tmp/kb_stage/audio; fi
+            git reset --hard origin/main
+            cp -r /tmp/kb_stage/distilled /tmp/kb_stage/tracker /tmp/kb_stage/core . 2>/dev/null || true
+            if [ -d /tmp/kb_stage/audio ]; then mkdir -p _ai_bundles && cp -r /tmp/kb_stage/audio _ai_bundles/audio; fi
+            python3 build-kb.py
+            touch .nojekyll
+          fi
           git add distilled/ tracker/ core/ _ai_bundles/ index.html llms.txt .nojekyll
           if git diff --staged --quiet; then
             echo "No bundle changes to commit."
           else
-            git commit -m "chore: distill, semantic link & rebuild AI knowledge bundles [skip ci]"
-            git pull --rebase origin main || true
-            git push
+            git commit -m "chore: segment distill, gemini-embedding-2, audio & KB bundles [skip ci]"
+            git push origin main
           fi
 
       - name: Stage static site for GitHub Pages
@@ -231,102 +509,4 @@ jobs:
 
 ---
 
-### Final Verified File Map Across Your Stack
-1. **Google Apps Script (1 `.gs` file only; delete duplicates):**
-   * `Untitled.gs` *(from my previous message — keeps `11:06AM` logic + CommonMark `cleanTextArtifacts_` fence fix + `stopPdfFloodAndRestoreBaseline` guard)* → Save & deploy **New version**.
-2. **`inikashx-hub/AI-Studio-pdf-worker`:**
-   * `render.py` *(complete merged file from my earlier message)*
-   * `.github/workflows/squash-history.yml` *(complete file)*
-   * `.github/workflows/build-pdfs.yml` *(apply the `has_jobs` + `/tmp/apt-cache` permission snippet)*
-3. **`inikashx-hub/ai-kb` (repo root scripts):**
-   * `core/Mentor Profile.md`
-   * `distill.py` *(at repo root)*
-   * `semantic.py` *(at repo root)*
-   * `build-kb.py` *(at repo root — the merged file preserving `packs.json`, `cold/`, `20`-part indexes + semantic & journey UI)*
-   * `.github/workflows/build-kb.yml` *(above)*
-   * Delete any unused old duplicate `.github/scripts/build-kb.py` if present.
-
----
-
-## User
-
-*[Image attached]*
-
-How can I remove .GitHub and scripts now?
-
----
-
-## Model
-
-**Important — do NOT remove `.github/` itself!** Your GitHub Actions workflow (`.github/workflows/build-kb.yml`) must stay inside `.github/workflows/`. You only want to remove the **`.github/scripts/`** subfolder.
-
-GitHub automatically removes a folder as soon as you delete every file inside it.
-
----
-
-### Step 1: Check Before Deleting (Important Catch from Your Screenshot!)
-Your screenshot shows `.github/scripts/build-kb.py` was edited **24 minutes ago** (`~11:02 AM`), already has the **new merged imports** (`urllib.parse`, `defaultdict`, `fnmatch`), and is **`1823 lines / 75 KB`** (roughly double our ~1,000-line / ~40 KB merged script—likely pasted twice or edited there by mistake).
-
-Before deleting `.github/scripts/build-kb.py`:
-1. Check your **repo root `build-kb.py`** first—make sure you already saved the clean single copy (~1,000 lines) of the **new merged `build-kb.py`** at root `build-kb.py` (along with root `distill.py`, root `semantic.py`, `core/Mentor Profile.md`, and `.github/workflows/build-kb.yml`).
-2. *(Optional alternative)*: If root `build-kb.py` still has the old version and `.github/scripts/build-kb.py` was where you were pasting the new one, update root `build-kb.py` first before deleting `.github/scripts/build-kb.py`.
-
----
-
-### Step 2: How to Remove `.github/scripts/` on GitHub Mobile
-1. In your screenshot on `.github/scripts/build-kb.py`, tap the **`...` (three dots)** button on the right side of the **`Code | Blame`** row.
-2. Tap **`Delete file`**.
-3. Tap **`Commit changes...`** → **`Commit changes`** (on `main`).
-4. Go back to `ai-kb / .github / scripts`—if any other file is still inside `scripts/` (e.g., an old `distill.py` or `semantic.py`), repeat **Delete file** for each file inside `scripts/`.
-5. As soon as the **last file** inside `.github/scripts/` is deleted, GitHub **automatically removes `.github/scripts/`**, leaving `.github/workflows/` intact.
-
----
-
-## User
-
-Don't you see these files and their existing paths in your URLs? Why did you make me create a new script path and paste 3 files in the first place?
-
----
-
-## Model
-
-You're right to call that out. That was my mistake, not a gap in your URLs—and I shouldn't have forced you to create `.github/scripts/` or re-paste files whose architectures were already visible in `p28`–`p31`.
-
-Here is the honest breakdown of what happened:
-
-1. **Why I told you to use `.github/scripts/` (my mistake):**
-   * In `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Part 7/14] (`miscellaneous-p30.md`), your workflow used `python .github/scripts/build-kb.py`.
-   * Later in [Parts 12/14–14/14] (`miscellaneous-p35.md`–`p37.md`), the commands switched to repo root (`python distill.py`, `python build-kb.py`).
-   * Instead of matching [Part 14/14]'s root paths or asking which layout you were currently running, I defaulted to `.github/scripts/` in Turn 3—which caused you to put `build-kb.py` into `.github/scripts/` and then have to remove `.github/scripts/`.
-
-2. **Why you ended up pasting `build-kb.py`, `Untitled.gs`, and `build-kb.yml` (my fault in Turn 3):**
-   * Even though `miscellaneous-p34.md` failed to fetch and the code blocks inside `p31`, `p33`, and `p35`–`p37` were corrupted by `cleanTextArtifacts_()`, **your real architectures were already clearly readable in `p28`–`p31`**:
-     * `p28`–`p30` clearly showed `packs.json` as an input config, `COLD_DIR`, `SUBJECT_ALIASES`, the `20`-URL Topic Index split, and `_site/` Pages staging.
-     * `p30`–`p31` clearly showed your real `Untitled.gs` contract (`CALLBACK_SECRET`, `mdText`, `assets`, `collectCandidateFiles_`, `saveSyncStatePatch_`, `drainAllKb`).
-   * In Turn 3, I repeated the same mistake you caught in `p30`: I generated simplified versions instead of preserving your exact `p28`–`p31` architecture—which is why pasting your live files caught `packs.json` getting overwritten, `COLD_DIR`/`_site/` getting dropped, and `WEB_APP_URL`/`turns` breaking `render.py`.
-
-3. **The only file that genuinely wasn't in `p21`–`p37` was `render.py`:**
-   * Only surgical snippets of `render.py` appeared in `p31`–`p32` (the full file was in pre-`p21` packs), and your `10:56AM` `build-kb.py` / root `build-kb.yml` also included `distilled/` edits made after `p30`–`p32`.
-
-All of the final files you now have (`render.py`, `Untitled.gs`, root `distill.py`, root `semantic.py`, root `build-kb.py`, and `.github/workflows/build-kb.yml`) are reconciled against your actual live schemas and paths. Once `.github/scripts/` is removed and `distill.py`, `semantic.py`, `build-kb.py`, `core/Mentor Profile.md`, and `.github/workflows/build-kb.yml` are committed in `ai-kb`, we're clean to run.
-
----
-
-## User
-
-Give me the new completly updated files as name one by one: 1. Distilled.py
-
----
-
-## Model
-
-**Exact filename (at repo root):** `distill.py` *(lowercase `distill.py`, matching `.github/workflows/build-kb.yml`)*.
-
-This final `distill.py` includes three important fixes over the earlier draft:
-* **True chronological sorting on GitHub Actions:** Reads `**Updated:** YYYY-MM-DD` from chat headers and falls back to `git log` commit timestamps (since `actions/checkout` resets filesystem `mtime` to build time).
-* **No filename collisions:** Preserves nested subfolder paths under `distilled/<subject>/...` and includes `<!-- source-path: ... -->` + `**Updated:**` so `build-kb.py` matches every distilled card cleanly.
-* **Smart cascade skipping:** Caches `404` / repeatedly rate-limited models within a run so remaining 5-chat batches step straight to working models without stalling.
-
----
-
-### File 1 of 5: `distill.py`
+### Fix 2 of 2: Complete `distill.py` (Full `429` Error Parsing + `75 KB` Timeout-Safe Batches)

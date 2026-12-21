@@ -632,8 +632,8 @@ export function renderTutorConversation(): void {
   const pinBtn = domEl("tutorPinThreadBtn");
   if (pinBtn) {
     const pinned = Boolean(active.pinned);
-    pinBtn.setAttribute("aria-pressed", pinned ? "true" : "false");
-    pinBtn.textContent = pinned ? "Unpin Thread" : "Pin Thread";
+    pinBtn.setAttribute("aria-checked", pinned ? "true" : "false");
+    pinBtn.textContent = "Pin Thread";
   }
   const resolveBtn = domEl("tutorResolveBtn");
   if (resolveBtn) {
@@ -1030,6 +1030,7 @@ export function renderTutorSplitPane(): void {
   const body = domEl("tutorSplitMessages");
   if (!pane) return;
   pane.classList.toggle("hidden", !appState.tutorSplitOpen);
+  domEl("tutorSplitToggleBtn")?.setAttribute("aria-expanded", String(Boolean(appState.tutorSplitOpen)));
   if (!appState.tutorSplitOpen) return;
   const { threads, activeId } = getTutorThreadsState();
   const splitTarget = resolveSplitPaneThread(threads, activeId, appState.tutorSplitThreadId);
@@ -1049,6 +1050,7 @@ export function renderTutorLibraryHub(): void {
   const hub = domEl("tutorLibraryHub");
   if (!hub) return;
   hub.classList.toggle("hidden", !appState.tutorLibraryOpen);
+  domEl("tutorLibraryBtn")?.setAttribute("aria-expanded", String(Boolean(appState.tutorLibraryOpen)));
   if (!appState.tutorLibraryOpen) return;
   const items = filterUnifiedLibrary(getFullLibraryCatalog(), {
     filterGroup: appState.tutorLibFilter || "all",
@@ -1110,7 +1112,10 @@ export function renderTutorAlertsUi(): void {
   const notifs = sortNotificationsNewestFirst(appState.edgeNotifications || []);
   const unread = notifs.filter((n: any) => !n.read).length;
   const btn = domEl("tutorNotifBtn");
-  if (btn) btn.textContent = unread ? `Alerts (${unread})` : "Alerts";
+  if (btn) {
+    btn.textContent = unread ? `Alerts (${unread})` : "Alerts";
+    btn.setAttribute("aria-expanded", String(Boolean(appState.tutorNotifOpen)));
+  }
   if (pop) pop.classList.toggle("hidden", !appState.tutorNotifOpen);
   if (sum) sum.textContent = notifs.length ? `${notifs.length} alert(s), ${unread} unread` : "No notifications yet.";
   if (list) {
@@ -1124,6 +1129,7 @@ export function renderTutorRemindPopover(): void {
   const pop = domEl("tutorRemindPopover");
   const list = domEl("tutorRemindList");
   if (pop) pop.classList.toggle("hidden", !appState.tutorRemindOpen);
+  domEl("tutorRemindBtn")?.setAttribute("aria-expanded", String(Boolean(appState.tutorRemindOpen)));
   if (list) {
     const items = Array.isArray(appState.edgeReminders) ? appState.edgeReminders : [];
     list.innerHTML = items.length
@@ -1137,6 +1143,7 @@ export function renderTutorSharePopover(): void {
   const resEl = domEl("tutorShareResult");
   const anchor = domEl("tutorShareLinkAnchor") as HTMLAnchorElement | null;
   if (pop) pop.classList.toggle("hidden", !appState.tutorShareOpen);
+  domEl("tutorShareBtn")?.setAttribute("aria-expanded", String(Boolean(appState.tutorShareOpen)));
   if (appState.edgeLastShare?.url && resEl && anchor) {
     resEl.classList.remove("hidden");
     anchor.href = appState.edgeLastShare.url;
@@ -2336,6 +2343,7 @@ export function renderAutonomousModeUi(): void {
     const btn = domEl(id);
     if (!btn) return;
     btn.classList.toggle("hidden", !isCodePack);
+    btn.hidden = !isCodePack;
     btn.setAttribute("aria-pressed", String(active));
   });
 

@@ -971,6 +971,16 @@
   pointer-events: none;
 }
 
+.takeover-preview-frame.privacy-shield-on .takeover-stream-canvas,
+.takeover-preview-frame.privacy-shield-on .takeover-preview-img {
+  filter: none;
+}
+
+.takeover-preview-frame.privacy-shield-on.sensitive-blur .takeover-stream-canvas,
+.takeover-preview-frame.privacy-shield-on.sensitive-blur .takeover-preview-img {
+  filter: blur(8px);
+}
+
 .takeover-advanced-details {
   margin-top: 10px;
   border: 1px solid var(--border);

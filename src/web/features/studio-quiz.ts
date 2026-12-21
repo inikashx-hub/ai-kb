@@ -137,10 +137,14 @@ export function renderQuizPane(): void {
     });
   }
   const sumBtn = domEl("quizSummaryToggleBtn");
+  if (sumBtn) {
+    sumBtn.setAttribute("aria-pressed", String(Boolean(appState.quizShowSummary)));
+  }
   if (sumBtn && !sumBtn.dataset.bound) {
     sumBtn.dataset.bound = "1";
     sumBtn.addEventListener("click", () => {
       appState.quizShowSummary = !appState.quizShowSummary;
+      sumBtn.setAttribute("aria-pressed", String(Boolean(appState.quizShowSummary)));
       renderQuizPane();
       if (appState.quizShowSummary) {
         scheduleBoundaryProactiveCheck({

@@ -180,11 +180,18 @@ export function renderActiveDomainPackChrome(): void {
     "tutorSlashTeleportBtn",
   ];
   for (const id of codeOnlyBtnIds) {
-    domEl(id)?.classList.toggle("hidden", !scope.showCodeSlashTools);
+    const el = domEl(id);
+    if (!el) continue;
+    el.classList.toggle("hidden", !scope.showCodeSlashTools);
+    el.hidden = !scope.showCodeSlashTools;
   }
 
   // Separate Artifacts Workspace Code IDE tab and full-window launcher
-  domEl("artModeCodeBtn")?.classList.toggle("hidden", !scope.showCodeWorkbench);
+  const artCodeBtn = domEl("artModeCodeBtn");
+  if (artCodeBtn) {
+    artCodeBtn.classList.toggle("hidden", !scope.showCodeWorkbench);
+    artCodeBtn.hidden = !scope.showCodeWorkbench;
+  }
   domEl("openCodeIdeLink")?.classList.toggle("hidden", !scope.isCodePack);
   const mobileArtTab = domEl("tutorMobileArtTab");
   if (mobileArtTab) mobileArtTab.textContent = scope.mobileArtifactsLabel;
@@ -447,6 +454,7 @@ export function renderDomainPackModal(): void {
   }
 
   domEl("dpImportDrawer")?.classList.toggle("hidden", !appState.dpImportOpen);
+  domEl("dpToggleImportBtn")?.setAttribute("aria-expanded", String(Boolean(appState.dpImportOpen)));
   const kindTag = domEl("dpEditorKindTag");
   if (kindTag) kindTag.textContent = d.isBuiltIn ? (d.hasOverride ? "BUILT-IN (EDITED)" : "BUILT-IN") : "CUSTOM";
   const resetBtn = domEl("dpResetOrDeleteBtn");

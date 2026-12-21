@@ -6011,10 +6011,6 @@ def main() -> None:
                 if is_kb_pat and src_rel and ch_num_meta > 0:
                     kb_pattern_meta[path.as_posix()] = (src_rel, ch_num_meta)
                 add_to_pack(
-                    "distilled-kb-patterns", item, "distilled", "KB Examiner Pattern Analyses (Pre-Cached)",
-                    "distilled", "Distilled", "00-distilled-00a-kb", exam=exam, source_subject=subj_slug,
-                )
-                add_to_pack(
                     "distilled-all", item, "distilled", "All Distilled Knowledge (All Subjects)",
                     "distilled", "Distilled", "00-distilled-00", exam=exam, source_subject="distilled",
                 )
@@ -6067,10 +6063,6 @@ def main() -> None:
                 add_to_pack(
                     "distilled-all", item, "distilled", "All Distilled Digests (All Subjects)",
                     "distilled", "Distilled", "00-distilled-00", exam=exam, source_subject="distilled",
-                )
-                add_to_pack(
-                    f"distilled-{subj_slug}", item, "distilled", f"Distilled — {subj_label}",
-                    "distilled", "Distilled", f"00-distilled-01-{subj_slug}", exam=exam, source_subject=subj_slug,
                 )
 
     # 2. Discover root mentor-profile.md and raw core/, chats/, kb/
@@ -6395,7 +6387,7 @@ def main() -> None:
 
     kb_pattern_by_doc_ch: dict[tuple[str, int], str] = {}
     for pat_rel, (src_rel, ch_n) in kb_pattern_meta.items():
-        kb_recs = [r["url"] for r in part_records_by_doc.get(pat_rel, []) if r.get("pack_name") == "distilled-kb-patterns"]
+        kb_recs = [r["url"] for r in part_records_by_doc.get(pat_rel, []) if r.get("pack_name") == "distilled-all"]
         p_urls = kb_recs or doc_to_pack_urls.get(pat_rel, [])
         if p_urls:
             kb_pattern_by_doc_ch[(src_rel, ch_n)] = p_urls[0]
@@ -6405,7 +6397,7 @@ def main() -> None:
         d_path_str = d_item["path"].as_posix()
         d_recs = part_records_by_doc.get(d_path_str, [])
         pref = [r["url"] for r in d_recs if r.get("kind") == "topic_rollup"] or [
-            r["url"] for r in d_recs if r.get("pack_name", "").startswith("distilled-") and r["pack_name"] != "distilled-all"
+            r["url"] for r in d_recs if r.get("pack_name") == "distilled-all"
         ]
         if pref:
             distilled_pack_urls_by_doc[src_rel] = pref[0]

@@ -1,6 +1,6 @@
 {
-  "anyCount": 4218,
-  "emptyCatch": 772,
+  "anyCount": 4215,
+  "emptyCatch": 770,
   "innerHtml": 263,
-  "topSingletons": 104
+  "topSingletons": 103
 }

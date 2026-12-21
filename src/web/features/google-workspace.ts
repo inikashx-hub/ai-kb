@@ -46,7 +46,10 @@ export function toggleCredentialVaultForm(show?: boolean): void {
   const next = typeof show === "boolean" ? show : !appState.credVaultFormOpen;
   appState.credVaultFormOpen = next;
   form.classList.toggle("hidden", !next);
-  if (btn) btn.textContent = next ? "Cancel" : "+ Add Credential";
+  if (btn) {
+    btn.textContent = next ? "Cancel" : "+ Add Credential";
+    btn.setAttribute("aria-expanded", String(next));
+  }
   if (!next) clearCredentialFormInputs();
 }
 

@@ -30,6 +30,9 @@ import {
 
 export const DEFAULT_REPEAT_WINDOW_ROUNDS = 3;
 export const DEFAULT_REPEAT_THRESHOLD = 3;
+export const DEFAULT_CYCLE_WINDOW_ROUNDS = 6;
+export const DEFAULT_ERROR_STAGNATION_THRESHOLD = 3;
+export const DEFAULT_LOW_GAIN_PATIENCE_ROUNDS = 2;
 export const DEFAULT_WORKER_SLICE_ROUNDS = 2;
 export { DEFAULT_WORKER_ALARM_DELAY_MS } from './run-state.js';
 
@@ -171,9 +174,86 @@ export function normalizeRepeatHistory(
     .filter(arr => arr.length > 0);
 }
 
+function canonicalRoundKey(roundSigs: string[] = []): string {
+  return Array.from(new Set(roundSigs.filter(Boolean))).sort().join('||');
+}
+
+/**
+ * Structural suffix cycle detector (CDCS, arXiv:2511.10650).
+ * Catches alternating period-2 (A,B,A,B) and period-3 (A,B,C,A,B,C) call-sequence cycles
+ * that single-call repetition counters miss.
+ */
+export function detectCallCycle(
+  cycleHistory: string[][] = [],
+  currentSigs: string[] = []
+): { cycled: boolean; period: number; roundKey: string; toolName: string } {
+  const curKey = canonicalRoundKey(currentSigs);
+  if (!curKey) return { cycled: false, period: 0, roundKey: '', toolName: '' };
+  const keys = [...cycleHistory.map(canonicalRoundKey).filter(Boolean), curKey];
+  for (const period of [2, 3]) {
+    if (keys.length < period * 2) continue;
+    const recent = keys.slice(-period);
+    const prior = keys.slice(-period * 2, -period);
+    if (new Set(recent).size <= 1) continue; // Handled by exact_repeat check
+    let match = true;
+    for (let i = 0; i < period; i++) {
+      if (recent[i] !== prior[i]) {
+        match = false;
+        break;
+      }
+    }
+    if (match) {
+      const firstSig = curKey.split('||')[0] || '';
+      const toolName = firstSig.split(':')[0] || 'tool';
+      return { cycled: true, period, roundKey: curKey, toolName };
+    }
+  }
+  return { cycled: false, period: 0, roundKey: curKey, toolName: '' };
+}
+
+/**
+ * Lightweight normalized error signature (CDSA-style outcome fingerprinting, arXiv:2511.10650).
+ * Returns '' for non-error responses. Strips volatile tokens (timestamps, line/col numbers, hex IDs)
+ * so semantically identical repeated failures collapse to the same signature.
+ */
+export function buildOutcomeErrorSignature(toolName = '', result: unknown = null): string {
+  if (!result || typeof result !== 'object') return '';
+  const obj = result as Record<string, unknown>;
+  const isErr = Boolean(
+    obj.error ||
+      obj.denied ||
+      obj.progentBlocked ||
+      obj.racBlocked ||
+      obj.dlpBlocked ||
+      obj.ok === false ||
+      (typeof obj.exitCode === 'number' && obj.exitCode !== 0)
+  );
+  if (!isErr) return '';
+  const raw = [
+    typeof obj.error === 'string' ? obj.error : '',
+    typeof obj.message === 'string' ? obj.message : '',
+    typeof obj.stderr === 'string' ? obj.stderr : '',
+    typeof obj.exitCode === 'number' ? `exit=${obj.exitCode}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const normalized = raw
+    .toLowerCase()
+    .replace(/\b\d{4}-\d{2}-\d{2}t[\d:.+-]+z?\b/g, '<ts>')
+    .replace(/:\d+(?::\d+)?\b/g, ':<n>')
+    .replace(/\b0x[0-9a-f]+\b/g, '<hex>')
+    .replace(/\b\d+\b/g, '<n>')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
+  if (!normalized) return '';
+  return `${String(toolName || 'tool').trim().toLowerCase()}:${normalized}`;
+}
+
 /**
  * Inspect whether any `(toolName, stableJsonArgs)` in `calls` has repeated
- * consecutively across the sliding window of the last `windowRounds` rounds.
+ * consecutively across the sliding window of the last `windowRounds` rounds,
+ * or formed a period-2 / period-3 call-sequence cycle (arXiv:2511.10650).
  */
 export function evaluateRepeatToolCalls({
   history = [],
@@ -189,6 +269,7 @@ export function evaluateRepeatToolCalls({
   const win = Math.max(2, Math.min(8, Number(windowRounds) || DEFAULT_REPEAT_WINDOW_ROUNDS));
   const reqCount = Math.max(2, Math.min(win, Number(threshold) || DEFAULT_REPEAT_THRESHOLD));
   const prevHistory = normalizeRepeatHistory(history, win);
+  const prevCycleHistory = normalizeRepeatHistory(history, Math.max(win, DEFAULT_CYCLE_WINDOW_ROUNDS));
 
   const currentSigs: string[] = [];
   const toolNameBySig = new Map<string, string>();
@@ -218,46 +299,579 @@ export function evaluateRepeatToolCalls({
     }
   }
 
-  if (!matchedSig) {
+  if (matchedSig) {
+    const toolName = toolNameBySig.get(matchedSig) || matchedSig.split(':')[0] || 'tool';
     return {
-      repeated: false,
-      toolName: '',
-      signature: '',
-      count: 0,
+      repeated: true,
+      reason: 'exact_repeat' as const,
+      cyclePeriod: 0,
+      toolName,
+      signature: matchedSig,
+      count: matchedCount,
       nextHistory,
-      promptMessage: '',
+      promptMessage: `Stopped repeated loop: "${toolName}" was invoked with identical arguments across ${matchedCount} consecutive rounds. Review the last error/output or provide updated instructions before retrying.`,
     };
   }
 
-  const toolName = toolNameBySig.get(matchedSig) || matchedSig.split(':')[0] || 'tool';
+  const cycle = detectCallCycle(prevCycleHistory, currentSigs);
+  if (cycle.cycled) {
+    return {
+      repeated: true,
+      reason: 'cycle_detected' as const,
+      cyclePeriod: cycle.period,
+      toolName: cycle.toolName,
+      signature: cycle.roundKey,
+      count: 2,
+      nextHistory,
+      promptMessage: `Stopped oscillating loop: detected a repeating period-${cycle.period} tool-call cycle involving "${cycle.toolName}". Review the last error/output or provide updated instructions before retrying.`,
+    };
+  }
+
   return {
-    repeated: true,
-    toolName,
-    signature: matchedSig,
-    count: matchedCount,
+    repeated: false,
+    reason: '' as const,
+    cyclePeriod: 0,
+    toolName: '',
+    signature: '',
+    count: 0,
     nextHistory,
-    promptMessage: `Stopped repeated loop: "${toolName}" was invoked with identical arguments across ${matchedCount} consecutive rounds. Review the last error/output or provide updated instructions before retrying.`,
+    promptMessage: '',
   };
 }
 
 export function createRepeatCallDetector({
   windowRounds = DEFAULT_REPEAT_WINDOW_ROUNDS,
   threshold = DEFAULT_REPEAT_THRESHOLD,
+  errorStagnationThreshold = DEFAULT_ERROR_STAGNATION_THRESHOLD,
   initialHistory = [],
 }: {
   windowRounds?: number;
   threshold?: number;
+  errorStagnationThreshold?: number;
   initialHistory?: any[];
 } = {}) {
+  const cycleCap = Math.max(windowRounds, DEFAULT_CYCLE_WINDOW_ROUNDS);
+  const stagnationCap = Math.max(2, Math.min(8, Number(errorStagnationThreshold) || DEFAULT_ERROR_STAGNATION_THRESHOLD));
   let history = normalizeRepeatHistory(initialHistory, windowRounds);
+  let cycleHistory = normalizeRepeatHistory(initialHistory, cycleCap);
+  let outcomeErrorHistory: Array<{ toolName: string; errorSig: string }> = [];
+
   return {
     checkAndRecord(calls: any[] = []) {
-      const verdict = evaluateRepeatToolCalls({ history, calls, windowRounds, threshold });
-      history = verdict.nextHistory;
-      return verdict;
+      const verdict = evaluateRepeatToolCalls({ history: cycleHistory, calls, windowRounds, threshold });
+      const curSigs = Array.from(
+        new Set(
+          (Array.isArray(calls) ? calls : [])
+            .map(fc => {
+              const name = String(fc?.name || fc?.toolName || '').trim();
+              return name ? buildToolCallSignature(name, fc?.args || {}) : '';
+            })
+            .filter(Boolean)
+        )
+      );
+      history = [...history, curSigs].slice(-Math.max(1, Math.min(10, Number(windowRounds) || DEFAULT_REPEAT_WINDOW_ROUNDS)));
+      cycleHistory = [...cycleHistory, curSigs].slice(-cycleCap);
+      if (verdict.repeated) {
+        return { ...verdict, nextHistory: history.map(r => [...r]) };
+      }
+
+      if (outcomeErrorHistory.length >= stagnationCap) {
+        const recentErrors = outcomeErrorHistory.slice(-stagnationCap);
+        const targetSig = recentErrors[0].errorSig;
+        const targetTool = recentErrors[0].toolName;
+        const allSameError = targetSig !== '' && recentErrors.every(e => e.errorSig === targetSig && e.toolName === targetTool);
+        const callsSameTool = (Array.isArray(calls) ? calls : []).some(
+          fc => String(fc?.name || fc?.toolName || '').trim().toLowerCase() === targetTool
+        );
+        if (allSameError && callsSameTool) {
+          return {
+            repeated: true,
+            reason: 'error_stagnation' as const,
+            cyclePeriod: 0,
+            toolName: targetTool,
+            signature: targetSig,
+            count: stagnationCap,
+            nextHistory: history.map(r => [...r]),
+            promptMessage: `Stopped stagnant loop: "${targetTool}" failed with the same error across ${stagnationCap} consecutive rounds despite changing arguments. Review the last error or try a different tool/approach.`,
+          };
+        }
+      }
+
+      return { ...verdict, nextHistory: history.map(r => [...r]) };
+    },
+    recordOutcome(calls: any[] = [], responseParts: any[] = []) {
+      const entries: Array<{ toolName: string; errorSig: string }> = [];
+      const list = Array.isArray(calls) ? calls : [];
+      for (let i = 0; i < list.length; i++) {
+        const raw = list[i];
+        const fc = raw?.fc ? raw.fc : raw;
+        const name = String(fc?.name || fc?.toolName || '').trim().toLowerCase();
+        if (!name) continue;
+        const respObj = responseParts?.[i]?.functionResponse?.response;
+        const result = respObj && typeof respObj === 'object' && 'result' in respObj ? respObj.result : respObj;
+        const errorSig = buildOutcomeErrorSignature(name, result);
+        entries.push({ toolName: name, errorSig });
+      }
+      if (!entries.length) return;
+      const errEntries = entries.filter(e => e.errorSig !== '');
+      if (errEntries.length === 0) {
+        outcomeErrorHistory = [];
+        return;
+      }
+      if (new Set(errEntries.map(e => e.errorSig)).size === 1 && errEntries.length === entries.length) {
+        outcomeErrorHistory = [...outcomeErrorHistory, errEntries[0]].slice(-stagnationCap);
+      } else {
+        outcomeErrorHistory = [];
+      }
     },
     getHistory() {
       return history.map(r => [...r]);
+    },
+  };
+}
+
+/**
+ * Deterministic, judge-free evidence fingerprint for a single tool response
+ * (arXiv:2609.33315 slot-closure low-gain signal & arXiv:2606.27009 geometric stopping).
+ * Normalizes volatile timestamps/whitespace so re-reading identical content collapses
+ * to the same fingerprint without embeddings or extra LLM calls.
+ */
+export function computeToolOutcomeEvidenceFingerprint(toolName = '', result: unknown = null): string {
+  const name = String(toolName || 'tool').trim().toLowerCase();
+  let serialized = '';
+  if (typeof result === 'string') {
+    serialized = result;
+  } else {
+    try {
+      serialized = stableJsonArgs(result ?? null, { maxStringLen: 4000, maxDepth: 6 });
+    } catch {
+      serialized = String(result ?? '');
+    }
+  }
+  const normalized = serialized
+    .replace(/\b\d{4}-\d{2}-\d{2}T[\d:.+-]+Z?\b/g, '<ts>')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Lightweight FNV-1a 64-bit-style hex digest pair (no node:crypto dependency for browser/worker parity)
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= ch ^ (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `${name}:${normalized.length}:${h1.toString(16)}${h2.toString(16)}`;
+}
+
+/**
+ * Tracks whether consecutive read/exploration rounds produced zero new observable evidence.
+ * Resets immediately on any unseen tool output fingerprint or workspace state mutation.
+ */
+export function createLowGainStopTracker({
+  patienceRounds = DEFAULT_LOW_GAIN_PATIENCE_ROUNDS,
+}: {
+  patienceRounds?: number;
+} = {}) {
+  const patience = Math.max(2, Math.min(6, Math.round(Number(patienceRounds) || DEFAULT_LOW_GAIN_PATIENCE_ROUNDS)));
+  const seen = new Set<string>();
+  let streak = 0;
+
+  return {
+    recordRound({
+      calls = [],
+      responseParts = [],
+      stateMutated = false,
+    }: {
+      calls?: any[];
+      responseParts?: any[];
+      stateMutated?: boolean;
+    } = {}) {
+      const list = Array.isArray(calls) ? calls : [];
+      if (!list.length) {
+        return { shouldStop: false, streak, newEvidenceCount: 0, reason: '' };
+      }
+      if (stateMutated) {
+        streak = 0;
+        // Still record any returned fingerprints so subsequent re-reads of the same state are detected.
+        for (let i = 0; i < list.length; i++) {
+          const raw = list[i];
+          const fc = raw?.fc ? raw.fc : raw;
+          const name = String(fc?.name || fc?.toolName || '').trim();
+          if (!name) continue;
+          const respObj = responseParts?.[i]?.functionResponse?.response;
+          const result = respObj && typeof respObj === 'object' && 'result' in respObj ? respObj.result : respObj;
+          seen.add(computeToolOutcomeEvidenceFingerprint(name, result));
+        }
+        return { shouldStop: false, streak: 0, newEvidenceCount: 1, reason: 'state_mutated' };
+      }
+      let newEvidenceCount = 0;
+      for (let i = 0; i < list.length; i++) {
+        const raw = list[i];
+        const fc = raw?.fc ? raw.fc : raw;
+        const name = String(fc?.name || fc?.toolName || '').trim();
+        if (!name) continue;
+        const respObj = responseParts?.[i]?.functionResponse?.response;
+        const result = respObj && typeof respObj === 'object' && 'result' in respObj ? respObj.result : respObj;
+        const fp = computeToolOutcomeEvidenceFingerprint(name, result);
+        if (!seen.has(fp)) {
+          seen.add(fp);
+          newEvidenceCount += 1;
+        }
+      }
+      if (newEvidenceCount > 0) {
+        streak = 0;
+        return { shouldStop: false, streak: 0, newEvidenceCount, reason: 'new_evidence' };
+      }
+      streak += 1;
+      const shouldStop = streak >= patience;
+      return {
+        shouldStop,
+        streak,
+        newEvidenceCount: 0,
+        reason: shouldStop ? 'low_gain_plateau' : 'no_new_evidence',
+      };
+    },
+    getState() {
+      return { streak, seenCount: seen.size, patienceRounds: patience };
+    },
+  };
+}
+
+/**
+ * Non-mutating helper that attaches a concise synthesis handoff note to the trailing turn
+ * while preserving Gemini role alternation and keeping the system/prefix KV cache untouched.
+ */
+export function withSynthesisStopNote(contents: any[] = [], note = ''): any[] {
+  const cleanNote = String(note || '').trim();
+  const base = Array.isArray(contents) ? contents : [];
+  if (!cleanNote) return base;
+  const tag = `\n\n[Loop Control: ${cleanNote}]`;
+  if (base.length > 0 && base[base.length - 1]?.role === 'user' && Array.isArray(base[base.length - 1]?.parts)) {
+    const last = base[base.length - 1];
+    return [...base.slice(0, -1), { ...last, parts: [...last.parts, { text: tag.trim() }] }];
+  }
+  return [...base, { role: 'user', parts: [{ text: tag.trim() }] }];
+}
+
+export interface SharedRunStepBudget {
+  readonly limit: number;
+  readonly used: number;
+  remaining: () => number;
+  canConsume: (steps?: number) => boolean;
+  consume: (steps?: number) => { allowed: boolean; used: number; remaining: number; limit: number };
+  snapshot: () => { limit: number; used: number; remaining: number };
+}
+
+/**
+ * Monotonic run-level step/cost ceiling shared across parent loops, static retry paths,
+ * nested subagents, and parallel candidates (arXiv:2607.01641).
+ */
+export function createSharedRunStepBudget(maxSteps = DEFAULT_MAX_RUN_STEPS): SharedRunStepBudget {
+  const parsed = Number(maxSteps);
+  const limit = Number.isFinite(parsed) ? Math.max(1, Math.min(256, Math.floor(parsed))) : DEFAULT_MAX_RUN_STEPS;
+  let used = 0;
+
+  return {
+    get limit() {
+      return limit;
+    },
+    get used() {
+      return used;
+    },
+    remaining() {
+      return Math.max(0, limit - used);
+    },
+    canConsume(steps = 1) {
+      const n = Math.max(0, Math.floor(Number(steps) || 0));
+      return used + n <= limit;
+    },
+    consume(steps = 1) {
+      const n = Math.max(1, Math.floor(Number(steps) || 1));
+      if (used + n > limit) {
+        return { allowed: false, used, remaining: Math.max(0, limit - used), limit };
+      }
+      used += n;
+      return { allowed: true, used, remaining: Math.max(0, limit - used), limit };
+    },
+    snapshot() {
+      return { limit, used, remaining: Math.max(0, limit - used) };
+    },
+  };
+}
+
+const VERIFY_EXEC_CMD_RE = /\b(?:test|vitest|jest|pytest|tsc|lint|eslint|cargo\s+test|go\s+test|node\s+--test)\b/i;
+
+/**
+ * Externally grounded verification-outcome check (arXiv:2611.14960 & arXiv:2607.25152).
+ * Inspects actual tool results (never model self-evaluation text) to detect passing/failing checks.
+ */
+export function detectVerificationPass(
+  toolName = '',
+  args: unknown = null,
+  result: unknown = null
+): { isVerification: boolean; passed: boolean; label: string } {
+  const name = String(toolName || '').trim().toLowerCase();
+  if (!result || typeof result !== 'object') {
+    return { isVerification: false, passed: false, label: '' };
+  }
+  const r = result as Record<string, any>;
+  if (name === 'code_verify_patch') {
+    const diagPassed = r?.deterministic?.diagnostics?.passed ?? r?.deterministic?.diagnostics?.ok ?? null;
+    const secPassed = r?.deterministic?.security?.passed ?? null;
+    const testsPassed = r?.deterministic?.tests?.passed ?? r?.deterministic?.tests?.ok;
+    const passed =
+      typeof r?.passed === 'boolean'
+        ? r.passed
+        : Boolean(r?.ok && diagPassed !== false && secPassed !== false && testsPassed !== false);
+    return { isVerification: true, passed, label: 'code_verify_patch' };
+  }
+  if (name === 'code_ship_check') {
+    const passed = Boolean(r?.ok && r?.shipReady !== false);
+    return { isVerification: true, passed, label: 'code_ship_check' };
+  }
+  if (name === 'code_diagnostics') {
+    const passed = Boolean(r?.ok && Number(r?.errorCount || 0) === 0);
+    return { isVerification: true, passed, label: 'code_diagnostics' };
+  }
+  if (name === 'code_ultracode_solve') {
+    return { isVerification: true, passed: Boolean(r?.ok), label: 'code_ultracode_solve' };
+  }
+  if (name === 'code_exec') {
+    const a = args && typeof args === 'object' ? (args as Record<string, unknown>) : {};
+    const cmdParts = [a.command, ...(Array.isArray(a.args) ? a.args : [])].filter(Boolean).map(String);
+    const cmdJoined = cmdParts.join(' ');
+    if (VERIFY_EXEC_CMD_RE.test(cmdJoined)) {
+      const passed = Boolean(r?.ok && (r?.exitCode === undefined || r?.exitCode === 0));
+      return { isVerification: true, passed, label: cmdJoined.slice(0, 64) };
+    }
+  }
+  return { isVerification: false, passed: false, label: '' };
+}
+
+/**
+ * Tracks the last clean passing verification state (HashRope root + label) and emits a single
+ * one-shot synthesis nudge so agents avoid post-pass termination lag / over-editing (arXiv:2611.14960).
+ */
+export function createTerminationLagGuard() {
+  let hasPassedVerification = false;
+  let dirtySincePass = false;
+  let lastPassRound = -1;
+  let lastPassLabel = '';
+  let lastPassRopeRoot = '';
+  let nudgeSentForPass = false;
+  let postPassRounds = 0;
+
+  return {
+    recordRound({
+      round = 0,
+      calls = [],
+      responseParts = [],
+      stateMutated = false,
+      ropeRootHash = '',
+    }: {
+      round?: number;
+      calls?: any[];
+      responseParts?: any[];
+      stateMutated?: boolean;
+      ropeRootHash?: string;
+    } = {}) {
+      let sawVerifyPass = false;
+      let sawVerifyFail = false;
+      let passLabel = '';
+
+      const list = Array.isArray(calls) ? calls : [];
+      for (let i = 0; i < list.length; i++) {
+        const raw = list[i];
+        const fc = raw?.fc ? raw.fc : raw;
+        const name = String(fc?.name || fc?.toolName || '').trim();
+        if (!name) continue;
+        const args = fc?.args ?? null;
+        const respObj = responseParts?.[i]?.functionResponse?.response;
+        const result = respObj && typeof respObj === 'object' && 'result' in respObj ? respObj.result : respObj;
+        const check = detectVerificationPass(name, args, result);
+        if (!check.isVerification) continue;
+        if (check.passed) {
+          sawVerifyPass = true;
+          passLabel = check.label || name;
+        } else {
+          sawVerifyFail = true;
+        }
+      }
+
+      if (stateMutated) {
+        dirtySincePass = true;
+        nudgeSentForPass = false;
+        postPassRounds = 0;
+      }
+
+      if (sawVerifyFail) {
+        hasPassedVerification = false;
+        dirtySincePass = true;
+        nudgeSentForPass = false;
+        postPassRounds = 0;
+        return { shouldNudge: false, nudgeMessage: '', passedThisRound: false, stateMutated };
+      }
+
+      if (sawVerifyPass) {
+        hasPassedVerification = true;
+        dirtySincePass = false;
+        lastPassRound = Number(round) || 0;
+        lastPassLabel = passLabel;
+        lastPassRopeRoot = String(ropeRootHash || '');
+        postPassRounds = 0;
+        if (!nudgeSentForPass) {
+          nudgeSentForPass = true;
+          return {
+            shouldNudge: true,
+            passedThisRound: true,
+            stateMutated,
+            nudgeMessage: `Verification passed (${passLabel}) with clean state. If all user requirements are met, provide your final answer now instead of making further speculative edits or redundant checks.`,
+          };
+        }
+        return { shouldNudge: false, nudgeMessage: '', passedThisRound: true, stateMutated };
+      }
+
+      if (hasPassedVerification && !dirtySincePass) {
+        postPassRounds += 1;
+      }
+      return { shouldNudge: false, nudgeMessage: '', passedThisRound: false, stateMutated };
+    },
+    getState() {
+      return {
+        hasPassedVerification,
+        dirtySincePass,
+        lastPassRound,
+        lastPassLabel,
+        lastPassRopeRoot,
+        postPassRounds,
+        nudgeSentForPass,
+      };
+    },
+  };
+}
+
+/**
+ * Out-of-band progress tracker (arXiv:2607.25152).
+ * Evaluates round progress strictly from externally grounded runtime deltas
+ * (workspace manifestHash changes, diagnostic errorCount deltas, verification transitions,
+ * and unseen tool-output fingerprints) rather than model self-assessment text.
+ */
+export function createGroundedProgressTracker() {
+  let lastErrorCount: number | null = null;
+  let lastVerifyPassed: boolean | null = null;
+  let progressRounds = 0;
+  let stagnationRounds = 0;
+  let regressionCount = 0;
+  let stagnationStreak = 0;
+  let noOpWritesDetected = 0;
+
+  return {
+    recordRound({
+      manifestChanged = null,
+      writeToolReportedOk = false,
+      newEvidenceCount = 0,
+      calls = [],
+      responseParts = [],
+    }: {
+      manifestChanged?: boolean | null;
+      writeToolReportedOk?: boolean;
+      newEvidenceCount?: number;
+      calls?: any[];
+      responseParts?: any[];
+    } = {}) {
+      // Trust out-of-band manifestHash over a tool's self-reported ok:true when both snapshots exist
+      const realMutation = manifestChanged === null ? Boolean(writeToolReportedOk) : Boolean(manifestChanged);
+      const isNoOpWrite = manifestChanged === false && Boolean(writeToolReportedOk);
+      if (isNoOpWrite) {
+        noOpWritesDetected += 1;
+      }
+
+      let roundErrorCount: number | null = null;
+      let sawVerifyPass = false;
+      let sawVerifyFail = false;
+
+      const list = Array.isArray(calls) ? calls : [];
+      for (let i = 0; i < list.length; i++) {
+        const raw = list[i];
+        const fc = raw?.fc ? raw.fc : raw;
+        const name = String(fc?.name || fc?.toolName || '').trim();
+        if (!name) continue;
+        const respObj = responseParts?.[i]?.functionResponse?.response;
+        const result = respObj && typeof respObj === 'object' && 'result' in respObj ? respObj.result : respObj;
+        if (result && typeof result === 'object') {
+          const r = result as Record<string, unknown>;
+          if (name.toLowerCase() === 'code_diagnostics' && typeof r.errorCount === 'number' && Number.isFinite(r.errorCount)) {
+            roundErrorCount = Math.max(0, Math.floor(r.errorCount));
+          }
+        }
+        const check = detectVerificationPass(name, fc?.args ?? null, result);
+        if (check.isVerification) {
+          if (check.passed) sawVerifyPass = true;
+          else sawVerifyFail = true;
+        }
+      }
+
+      let errorImproved = false;
+      let errorRegressed = false;
+      if (roundErrorCount !== null) {
+        if (lastErrorCount !== null) {
+          if (roundErrorCount < lastErrorCount) errorImproved = true;
+          else if (roundErrorCount > lastErrorCount) errorRegressed = true;
+        }
+        lastErrorCount = roundErrorCount;
+      }
+
+      let verifyImproved = false;
+      let verifyRegressed = false;
+      if (sawVerifyFail) {
+        if (lastVerifyPassed === true) verifyRegressed = true;
+        lastVerifyPassed = false;
+      } else if (sawVerifyPass) {
+        if (lastVerifyPassed === false || lastVerifyPassed === null) verifyImproved = true;
+        lastVerifyPassed = true;
+      }
+
+      const regressed = errorRegressed || verifyRegressed;
+      const progressed =
+        !regressed &&
+        (realMutation || errorImproved || verifyImproved || (!isNoOpWrite && Number(newEvidenceCount || 0) > 0));
+
+      if (regressed) {
+        regressionCount += 1;
+        stagnationStreak += 1;
+        stagnationRounds += 1;
+      } else if (progressed) {
+        progressRounds += 1;
+        stagnationStreak = 0;
+      } else {
+        stagnationRounds += 1;
+        stagnationStreak += 1;
+      }
+
+      return {
+        realMutation,
+        isNoOpWrite,
+        progressed,
+        regressed,
+        errorImproved,
+        errorRegressed,
+        verifyImproved,
+        verifyRegressed,
+        stagnationStreak,
+      };
+    },
+    getState() {
+      return {
+        progressRounds,
+        stagnationRounds,
+        regressionCount,
+        stagnationStreak,
+        noOpWritesDetected,
+        lastErrorCount,
+        lastVerifyPassed,
+      };
     },
   };
 }

@@ -692,6 +692,7 @@ function renderPlaygroundPane(): void {
   if (resToggleRawBtn) {
     resToggleRawBtn.classList.toggle("hidden", !hasRenderedUi);
     resToggleRawBtn.textContent = appState.mcpResShowRaw ? "Hide Raw" : "Raw Payload";
+    resToggleRawBtn.setAttribute("aria-pressed", String(Boolean(appState.mcpResShowRaw)));
   }
   if (resHost) {
     if (hasRenderedUi) {
@@ -1745,6 +1746,7 @@ function renderMcpAppsPane(): void {
   }
   if (toggleRawBtn) {
     toggleRawBtn.textContent = appState.mcpAppsShowRaw ? "Hide Raw" : "Raw Payload";
+    toggleRawBtn.setAttribute("aria-pressed", String(Boolean(appState.mcpAppsShowRaw)));
   }
 
   if (kpisEl) {
@@ -3903,6 +3905,7 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
   }
 
   const routingDirtyIds = [
+    "tutorMcpRoutingModeSelect",
     "tutorMcpRoutingTopKSelect",
     "tutorMcpRoutingCoarseLimitSelect",
     "tutorMcpRoutingSemanticSelect",

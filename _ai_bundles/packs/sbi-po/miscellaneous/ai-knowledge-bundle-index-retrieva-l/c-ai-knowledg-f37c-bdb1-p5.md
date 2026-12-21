@@ -1,727 +1,617 @@
-# Subject Pack: c-ai-knowledg-f37c-bdb1 (Part 5/42 · Oldest-First)
+# Subject Pack: c-ai-knowledg-f37c-bdb1 (Part 5/18 · Oldest-First)
 
 
 ---
-## FILE: `chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md` [Part 5/42]
-<!-- Q-MAP: #1: [Continued: Complete File 4: `.github/scripts/build-k… -->
+## FILE: `chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md` [Part 5/18]
 
-## [Continued: Complete File 4: `.github/scripts/build-kb.py]
+```javascript
+function resolveKbTarget_(file, baseName, rootId) {
+  const rawName = file.getName();
+  let isCoreTag = CONFIG.KB_CORE_TAG_REGEX.test(rawName);
+  let isKbTag = CONFIG.KB_TAG_REGEX.test(rawName);
+  let folderHasKb = false;
 
-```python
-import json
-import os
-import re
-import shutil
-import subprocess
-import urllib.parse
-from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
-
-REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
-BRANCH = os.environ.get("KB_BRANCH", "main")
-RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
-PAGES_BASE = f"https://{REPO.split('/')[0]}.github.io/{REPO.split('/')[1]}"
-
-CHATS_DIR = Path("chats")
-KB_DIR = Path("kb")
-CORE_DIR = Path("core")
-DISTILLED_DIR = Path("distilled")
-TRACKER_DIR = Path("tracker")
-
-OUT_DIR = Path("_ai_bundles")
-PACKS_DIR = OUT_DIR / "packs"
-TOPICS_DIR = OUT_DIR / "topics"
-SEMANTIC_DIR = OUT_DIR / "semantic"
-
-JOURNAL_PATH = TRACKER_DIR / "journal.json"
-GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
-
-ALLOWED_EXTS = {".md", ".txt"}
-CORE_SUBJECTS = {"core", "syllabus", "strategy", "formulas", "vocabulary", "vocab"}
-
-MAX_CHARS_PER_PACK = 42000
-HOT_CORE_SPLIT_CHARS = 34000
-SEMANTIC_PACK_MAX_CHARS = 32000
-RECENT_DAYS = 14
-HOT_RECENT_MAX_CHATS = 40
-HOT_RECENT_MAX_CHARS = 38000
-MAX_PREVIEW_CHARS = 1800
-
-SEMANTIC_HEADER_START = "<!-- SEMANTIC_LINKS_START -->"
-SEMANTIC_HEADER_END = "<!-- SEMANTIC_LINKS_END -->"
-
-def slugify(s: str) -> str:
-    s = re.sub(r"[^a-zA-Z0-9]+", "-", s.strip().lower()).strip("-")
-    return s or "untitled"
-
-def human_title(stem: str) -> str:
-    return re.sub(r"[-_]+", " ", stem).strip()
-
-def read_text_safe(p: Path) -> str:
-    return p.read_text(encoding="utf-8", errors="ignore")
-
-def estimate_tokens(chars: int) -> int:
-    return max(1, chars // 4)
-
-def git_last_commit_date(p: Path) -> str:
-    try:
-        out = subprocess.check_output(
-            ["git", "log", "-1", "--format=%cs", "--", p.as_posix()],
-            stderr=subprocess.DEVNULL,
-            text=True,
-        ).strip()
-        if out:
-            return out
-    except Exception:
-        pass
-    return datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc).strftime("%Y-%m-%d")
-
-def load_json_safe(p: Path, default):
-    if p.exists():
-        try:
-            return json.loads(read_text_safe(p))
-        except Exception:
-            pass
-    return default
-
-# --- KB COMPENDIUM CHAPTER SPLITTER (Preserved from original build-kb.py) ---
-def extract_toc_chapters(text: str) -> list:
-    toc_match = re.search(r"(?:^|\n)#{1,3}\s*Contents\b([\s\S]{0,8000})", text, re.IGNORECASE)
-    if not toc_match:
-        return []
-    block = toc_match.group(1)
-    pattern = re.compile(
-        r"\b(0?[1-9]|1\d|2[0-5])\.\s+([A-Z][A-Za-z0-9 &,'/\-\(\):]+?)(?=\s+(?:0?[1-9]|1\d|2[0-5])\.\s+|$)"
-    )
-    seen = set()
-    chapters = []
-    for m in pattern.finditer(block):
-        num = m.group(1).zfill(2)
-        name = re.sub(r"\s+", " ", m.group(2)).strip()
-        if num not in seen and len(name) >= 3:
-            seen.add(num)
-            chapters.append((num, name))
-    return chapters
-
-def split_markdown_by_chapters(text: str, stem: str) -> list:
-    if len(text) <= MAX_CHARS_PER_PACK:
-        return [(stem, text)]
-
-    known_chapters = extract_toc_chapters(text)
-    heading_re = re.compile(r"(?m)^(#{1,3}\s+(?:Chapter\s+\d+.*|\d+\.\s+.*))$")
-    splits = list(heading_re.finditer(text))
-
-    if len(splits) >= 2:
-        parts = []
-        if splits[0].start() > 200:
-            parts.append((f"{stem} - Intro", text[: splits[0].start()].strip()))
-        for idx, m in enumerate(splits):
-            start = m.start()
-            end = splits[idx + 1].start() if idx + 1 < len(splits) else len(text)
-            title = m.group(1).lstrip("#").strip()[:70]
-            chunk = text[start:end].strip()
-            if chunk:
-                parts.append((f"{stem} - {title}", chunk))
-        return parts
-
-    if known_chapters:
-        parts = []
-        cur_num = known_chapters[0][0]
-        cur_name = known_chapters[0][1]
-        parts.append((f"{stem} ({cur_num}-{cur_name[:30]})", text))
-        # Fall through to clean chunking below if still huge
-
-    # Clean paragraph-boundary chunking
-    chunks = []
-    pos = 0
-    part_num = 1
-    while pos < len(text):
-        end = min(len(text), pos + MAX_CHARS_PER_PACK - 1500)
-        if end < len(text):
-            nl = text.rfind("\n\n", pos + 2000, end)
-            if nl > pos:
-                end = nl
-        chunks.append((f"{stem} (Part {part_num})", text[pos:end].strip()))
-        pos = end
-        part_num += 1
-    return chunks
-
-# --- SOURCE DISCOVERY ---
-def discover_sources():
-    chat_records = []
-    core_records = []
-    kb_records = []
-
-    if CHATS_DIR.exists():
-        for p in sorted(CHATS_DIR.rglob("*")):
-            if not p.is_file() or p.suffix.lower() not in ALLOWED_EXTS:
-                continue
-            if p.name.lower() == "readme.md" or p.name.startswith("."):
-                continue
-            rel = p.relative_to(Path(".")).as_posix()
-            parts = p.relative_to(CHATS_DIR).parts
-            subject = parts[0].lower() if len(parts) >= 2 else "miscellaneous"
-            txt = read_text_safe(p).strip()
-            if not txt:
-                continue
-            rec = {
-                "doc_id": rel,
-                "subject": subject,
-                "title": human_title(p.stem),
-                "rel_path": rel,
-                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
-                "date": git_last_commit_date(p),
-                "mtime": p.stat().st_mtime,
-                "content": txt,
-                "chars": len(txt),
-            }
-            if subject in CORE_SUBJECTS:
-                core_records.append(rec)
-            else:
-                chat_records.append(rec)
-
-    if CORE_DIR.exists():
-        for p in sorted(CORE_DIR.rglob("*")):
-            if not p.is_file() or p.suffix.lower() not in ALLOWED_EXTS:
-                continue
-            rel = p.relative_to(Path(".")).as_posix()
-            txt = read_text_safe(p).strip()
-            if not txt:
-                continue
-            core_records.append({
-                "doc_id": rel,
-                "subject": "core",
-                "title": human_title(p.stem),
-                "rel_path": rel,
-                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
-                "date": git_last_commit_date(p),
-                "mtime": p.stat().st_mtime,
-                "content": txt,
-                "chars": len(txt),
-            })
-
-    if KB_DIR.exists():
-        for p in sorted(KB_DIR.rglob("*")):
-            if not p.is_file() or p.suffix.lower() not in ALLOWED_EXTS:
-                continue
-            rel = p.relative_to(Path(".")).as_posix()
-            txt = read_text_safe(p).strip()
-            if not txt:
-                continue
-            for idx, (ch_title, ch_txt) in enumerate(split_markdown_by_chapters(txt, p.stem), 1):
-                kb_records.append({
-                    "doc_id": rel,
-                    "virtual_id": f"{rel}#part{idx}",
-                    "subject": "kb",
-                    "title": human_title(ch_title),
-                    "rel_path": rel,
-                    "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
-                    "date": git_last_commit_date(p),
-                    "mtime": p.stat().st_mtime,
-                    "content": ch_txt,
-                    "chars": len(ch_txt),
-                })
-
-    return chat_records, core_records, kb_records
-
-# --- INJECT INTER-URL LINKS INTO DISTILLED FILES ---
-def inject_links_into_distilled(graph: dict, doc_to_pack_url: dict) -> None:
-    neighbors = graph.get("neighbors", {})
-    if not DISTILLED_DIR.exists():
-        return
-
-    for doc_id, doc_meta in graph.get("docs", {}).items():
-        dist_rel = doc_meta.get("distilled_rel")
-        if not dist_rel or not dist_rel.startswith("distilled/"):
-            continue
-        p = Path(dist_rel)
-        if not p.exists():
-            continue
-
-        raw = read_text_safe(p)
-        # Strip prior semantic block so repeated runs remain idempotent
-        clean = re.sub(
-            rf"\n?{re.escape(SEMANTIC_HEADER_START)}[\s\S]*?{re.escape(SEMANTIC_HEADER_END)}\n?",
-            "\n",
-            raw,
-        ).rstrip()
-
-        links = neighbors.get(doc_id, [])
-        if not links:
-            p.write_text(clean + "\n", encoding="utf-8")
-            continue
-
-        sec = [
-            "",
-            SEMANTIC_HEADER_START,
-            "## 🔗 Semantically Related URLs (Inter-URL Links)",
-        ]
-        for ln in links[:5]:
-            nid = ln["doc_id"]
-            pack_url = doc_to_pack_url.get(nid, "")
-            target_url = ln.get("target_url") or ln.get("raw_url")
-            shared = ", ".join(ln.get("shared_concepts", [])[:4])
-            reason = f" · shared: `{shared}`" if shared else ""
-            pack_str = f" | [Full Pack]({pack_url})" if pack_url else ""
-            sec.append(
-                f"- **[{ln['subject']}] {ln['title']}** (`sim={ln['score']:.2f}`{reason}) → "
-                f"[Summary/Doc]({target_url}){pack_str}"
-            )
-        sec.append(SEMANTIC_HEADER_END)
-        p.write_text(clean + "\n" + "\n".join(sec) + "\n", encoding="utf-8")
-
-# --- PACK BUILDER (2-PASS SO PACKS LINK TO INTER-PACK URLS) ---
-def pack_subject_records(all_records: list) -> tuple:
-    by_subject = defaultdict(list)
-    for r in all_records:
-        by_subject[r["subject"]].append(r)
-
-    planned_packs = {}
-    doc_to_pack_url = {}
-
-    for subject, recs in sorted(by_subject.items()):
-        # Sort chronologically (oldest -> newest) so part numbers stay append-friendly
-        recs_sorted = sorted(recs, key=lambda x: (x["date"], x["rel_path"]))
-        chunks = []
-        cur = []
-        cur_len = 0
-
-        for r in recs_sorted:
-            block_len = len(r["content"]) + 120
-            if cur and cur_len + block_len > MAX_CHARS_PER_PACK:
-                chunks.append(cur)
-                cur = []
-                cur_len = 0
-            cur.append(r)
-            cur_len += block_len
-        if cur:
-            chunks.append(cur)
-
-        total = len(chunks)
-        subj_packs = []
-        for idx, items in enumerate(chunks, 1):
-            fname = f"{slugify(subject)}-p{idx}.md"
-            pack_rel = f"_ai_bundles/packs/{fname}"
-            pack_url = f"{RAW_BASE}/{pack_rel}"
-            for it in items:
-                doc_to_pack_url[it["doc_id"]] = pack_url
-            subj_packs.append({
-                "subject": subject,
-                "part": idx,
-                "total": total,
-                "filename": fname,
-                "rel_path": pack_rel,
-                "url": pack_url,
-                "items": items,
-            })
-        planned_packs[subject] = subj_packs
-
-    return planned_packs, doc_to_pack_url
-
-def write_packs_with_semantic_links(planned_packs: dict, doc_to_pack_url: dict, graph: dict) -> dict:
-    PACKS_DIR.mkdir(parents=True, exist_ok=True)
-    neighbors = graph.get("neighbors", {})
-    docs_meta = graph.get("docs", {})
-    pack_metadata = {}
-
-    for subject, subj_packs in planned_packs.items():
-        pack_metadata[subject] = []
-        for pk in subj_packs:
-            # Aggregate top cross-pack / cross-doc semantic neighbors for this pack
-            agg = {}
-            pack_doc_ids = {it["doc_id"] for it in pk["items"]}
-            for it in pk["items"]:
-                for nb in neighbors.get(it["doc_id"], []):
-                    nid = nb["doc_id"]
-                    if nid in pack_doc_ids:
-                        continue
-                    target_pack_url = doc_to_pack_url.get(nid, "")
-                    dest_url = target_pack_url or nb.get("target_url") or nb.get("raw_url")
-                    if dest_url == pk["url"]:
-                        continue
-                    prev = agg.get(dest_url)
-                    if not prev or nb["score"] > prev["score"]:
-                        agg[dest_url] = {
-                            "url": dest_url,
-                            "subject": nb["subject"],
-                            "title": nb["title"],
-                            "score": nb["score"],
-                            "shared": nb.get("shared_concepts", [])[:3],
-                            "is_pack": bool(target_pack_url),
-                        }
-
-            top_cross_links = sorted(agg.values(), key=lambda x: x["score"], reverse=True)[:5]
-
-            out_lines = [
-                f"# Subject Pack: {subject} (Part {pk['part']}/{pk['total']})",
-                f"> Pack URL: {pk['url']}",
-                f"> Files included: {len(pk['items'])}",
-                "",
-            ]
-            if top_cross_links:
-                out_lines.append("## 🔗 Semantically Related Inter-URLs")
-                for ln in top_cross_links:
-                    kind = "Pack" if ln["is_pack"] else "Doc"
-                    shared = f" | concepts: {', '.join(ln['shared'])}" if ln["shared"] else ""
-                    out_lines.append(
-                        f"- [{ln['subject']} · {kind}] **{ln['title']}** (`sim={ln['score']:.2f}`{shared}): {ln['url']}"
-                    )
-                out_lines.append("")
-
-            for it in pk["items"]:
-                out_lines.append(f"---\nFILE: {it['rel_path']}\nDATE: {it['date']}\n---\n")
-                out_lines.append(it["content"].strip())
-                out_lines.append("")
-
-            full_text = "\n".join(out_lines).strip() + "\n"
-            (PACKS_DIR / pk["filename"]).write_text(full_text, encoding="utf-8")
-
-            pack_metadata[subject].append({
-                "part": pk["part"],
-                "total": pk["total"],
-                "filename": pk["filename"],
-                "rel_path": pk["rel_path"],
-                "url": pk["url"],
-                "chars": len(full_text),
-                "tokens_est": estimate_tokens(len(full_text)),
-                "titles": [it["title"] for it in pk["items"]],
-                "doc_ids": [it["doc_id"] for it in pk["items"]],
-                "related_urls": top_cross_links,
-            })
-
-    return pack_metadata
-
-# --- HOT CORE, HOT RECENT & 2-LEVEL INDEX ---
-def build_hot_core(core_records: list) -> list:
-    priority_names = {
-        "mentor profile": 0,
-        "weak areas & mistake radar": 1,
-        "mock scoreboard": 2,
-        "semantic synthesis": 3,
-        "preparation timeline": 4,
+  const chain = [];
+  let cur = file;
+  for (let depth = 0; depth < 6; depth++) {
+    const parents = cur.getParents();
+    if (!parents.hasNext()) break;
+    const parent = parents.next();
+    if (rootId && parent.getId() === rootId) break;
+    const pName = parent.getName();
+    if (CONFIG.SOURCE_FOLDER_NAMES.some(n => n.toLowerCase() === pName.toLowerCase())) break;
+    const segs = pName.split('/').map(s => s.trim()).filter(Boolean);
+    for (let i = segs.length - 1; i >= 0; i--) {
+      if (!CONFIG.SOURCE_FOLDER_NAMES.some(n => n.toLowerCase() === segs[i].toLowerCase())) {
+        if (CONFIG.KB_CORE_TAG_REGEX.test(segs[i])) { isCoreTag = true; folderHasKb = true; }
+        if (CONFIG.KB_TAG_REGEX.test(segs[i])) { isKbTag = true; folderHasKb = true; }
+        if (segs[i].toLowerCase() === CONFIG.KB_FOLDER_NAME.toLowerCase()) folderHasKb = true;
+        chain.unshift(segs[i]);
+      }
     }
-    ordered = sorted(
-        core_records,
-        key=lambda r: (priority_names.get(r["title"].lower(), 99), r["title"]),
-    )
+    cur = parent;
+  }
 
-    chunks = []
-    cur = []
-    cur_len = 0
-    for r in ordered:
-        block = f"---\nFILE: {r['rel_path']}\n---\n{r['content'].strip()}\n"
-        if cur and cur_len + len(block) > HOT_CORE_SPLIT_CHARS:
-            chunks.append(cur)
-            cur = []
-            cur_len = 0
-        cur.append(block)
-        cur_len += len(block)
-    if cur:
-        chunks.append(cur)
+  const kbIdx = chain.findIndex(n => n.toLowerCase() === CONFIG.KB_FOLDER_NAME.toLowerCase());
+  const inKbFolder = kbIdx !== -1;
+  const byFolder = folderHasKb || inKbFolder;
+  if (!isCoreTag && !isKbTag && !inKbFolder) return { targetPath: null, byFolder: false };
 
-    written = []
-    for idx, blocks in enumerate(chunks or [[]], 1):
-        fname = "hot-core.md" if idx == 1 else f"hot-core-p{idx}.md"
-        rel = f"_ai_bundles/{fname}"
-        header = f"# Hot Core Context (Part {idx}/{max(1, len(chunks))})\n\n"
-        content = header + ("\n".join(blocks) if blocks else "_No core files yet._\n")
-        (OUT_DIR / fname).write_text(content, encoding="utf-8")
-        written.append({"filename": fname, "rel_path": rel, "url": f"{RAW_BASE}/{rel}", "chars": len(content)})
-    return written
+  const relFolders = inKbFolder ? chain.slice(kbIdx + 1) : chain;
+  const cleanFile = baseName
+    .replace(/\s*\[(kb|core)\]\s*/gi, ' ')
+    .replace(/[#?%\\/:*|"<>]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim() || 'Untitled';
 
-def build_hot_recent(chat_records: list, journal: dict, doc_to_pack_url: dict) -> dict:
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)).strftime("%Y-%m-%d")
-    recent = [r for r in chat_records if r["date"] >= cutoff]
-    if not recent:
-        recent = sorted(chat_records, key=lambda x: (x["date"], x["mtime"]), reverse=True)[:15]
-    else:
-        recent.sort(key=lambda x: (x["date"], x["mtime"]), reverse=True)
-    recent = recent[:HOT_RECENT_MAX_CHATS]
+  const cleanFolders = relFolders
+    .map(f => sanitizePathSlug_(f.replace(/\s*\[(kb|core)\]\s*/gi, ' ')))
+    .filter(Boolean);
 
-    chats_j = journal.get("chats", {})
-    lines = [
-        f"# Hot Recent Digest (Last {RECENT_DAYS} Days)",
-        f"> Generated `{date.today().isoformat()}` | Compact summaries + direct distilled & pack URLs.",
-        "",
-    ]
-    cur_len = sum(len(x) for x in lines)
+  if (isCoreTag || (cleanFolders.length > 0 && cleanFolders[0] === 'core')) {
+    return { targetPath: `core/${cleanFile}.md`, byFolder };
+  }
+  if (cleanFolders.length > 0) {
+    return { targetPath: `chats/${cleanFolders.join('/')}/${cleanFile}.md`, byFolder };
+  }
+  return { targetPath: `chats/${cleanFile}.md`, byFolder };
+}
 
-    for r in recent:
-        jrec = chats_j.get(r["rel_path"], {})
-        summary = (jrec.get("summary") or r["content"][:280].replace("\n", " ")).strip()
-        dist_rel = jrec.get("distilled_path", "")
-        dist_url = f"{RAW_BASE}/{urllib.parse.quote(dist_rel)}" if dist_rel else ""
-        pack_url = doc_to_pack_url.get(r["doc_id"], r["raw_url"])
-        concepts = ", ".join((jrec.get("concepts") or [])[:5])
+function pushBatchToGitHubRepo_(owner, repo, branch, ops, commitMessage, token) {
+  const baseApi = `https://api.github.com/repos/${owner}/${repo}`;
+  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' };
 
-        entry = [
-            f"### [{r['subject']}] {r['title']} ({r['date']})",
-            f"- **Summary:** {summary[:380]}",
-        ]
-        if concepts:
-            entry.append(f"- **Concepts:** {concepts}")
-        links_str = f"[Full Pack]({pack_url})"
-        if dist_url:
-            links_str += f" | [Distilled]({dist_url})"
-        links_str += f" | [Raw]({r['raw_url']})"
-        entry.append(f"- **URLs:** {links_str}\n")
+  const refResp = UrlFetchApp.fetch(`${baseApi}/git/ref/heads/${branch}`, { method: 'get', headers, muteHttpExceptions: true });
+  if (refResp.getResponseCode() !== 200) {
+    console.error(`KB ref fetch failed (${refResp.getResponseCode()}): ${refResp.getContentText()}`);
+    return false;
+  }
+  const headSha = JSON.parse(refResp.getContentText()).object.sha;
 
-        block = "\n".join(entry)
-        if cur_len + len(block) > HOT_RECENT_MAX_CHARS:
-            break
-        lines.append(block)
-        cur_len += len(block)
+  const commitResp = UrlFetchApp.fetch(`${baseApi}/git/commits/${headSha}`, { method: 'get', headers, muteHttpExceptions: true });
+  if (commitResp.getResponseCode() !== 200) {
+    console.error(`KB commit fetch failed (${commitResp.getResponseCode()}): ${commitResp.getContentText()}`);
+    return false;
+  }
+  const baseTreeSha = JSON.parse(commitResp.getContentText()).tree.sha;
 
-    out_path = OUT_DIR / "hot-recent.md"
-    txt = "\n".join(lines)
-    out_path.write_text(txt, encoding="utf-8")
-    return {"rel_path": "_ai_bundles/hot-recent.md", "url": f"{RAW_BASE}/_ai_bundles/hot-recent.md", "chars": len(txt)}
+  const treeEntries = [];
+  for (const op of ops) {
+    if (op.content === null) {
+      const chk = UrlFetchApp.fetch(`${baseApi}/contents/${encodeURI(op.path)}?ref=${branch}`, {
+        method: 'get', headers, muteHttpExceptions: true
+      });
+      if (chk.getResponseCode() === 200) {
+        treeEntries.push({ path: op.path, mode: '100644', type: 'blob', sha: null });
+      }
+      continue;
+    }
+    const blobResp = UrlFetchApp.fetch(`${baseApi}/git/blobs`, {
+      method: 'post', contentType: 'application/json', headers,
+      payload: JSON.stringify({ content: op.content, encoding: 'utf-8' }), muteHttpExceptions: true
+    });
+    if (blobResp.getResponseCode() !== 201) {
+      console.error(`KB blob failed (${blobResp.getResponseCode()}): ${blobResp.getContentText()}`);
+      return false;
+    }
+    const blobSha = JSON.parse(blobResp.getContentText()).sha;
+    treeEntries.push({ path: op.path, mode: '100644', type: 'blob', sha: blobSha });
+  }
 
-def build_topic_indexes(pack_metadata: dict, journal: dict) -> list:
-    TOPICS_DIR.mkdir(parents=True, exist_ok=True)
-    chats_j = journal.get("chats", {})
-    topic_entries = []
+  if (treeEntries.length === 0) return true;
 
-    for subject, packs in sorted(pack_metadata.items()):
-        fname = f"llms-{slugify(subject)}.txt"
-        rel = f"_ai_bundles/topics/{fname}"
-        lines = [
-            f"# Topic Index: {subject}",
-            f"> Total Packs: {len(packs)} | Total Tokens Est: {sum(p['tokens_est'] for p in packs):,}",
-            "",
-            "## Subject Packs (Full Transcripts)",
-        ]
-        for pk in packs:
-            titles_preview = "; ".join(pk["titles"][:5])
-            if len(pk["titles"]) > 5:
-                titles_preview += f" (+{len(pk['titles']) - 5} more)"
-            lines.append(f"- **Part {pk['part']}/{pk['total']}** (~{pk['tokens_est']:,} tok): {pk['url']}")
-            lines.append(f"  - Includes: {titles_preview}")
+  const treeResp = UrlFetchApp.fetch(`${baseApi}/git/trees`, {
+    method: 'post', contentType: 'application/json', headers,
+    payload: JSON.stringify({ base_tree: baseTreeSha, tree: treeEntries }), muteHttpExceptions: true
+  });
+  if (treeResp.getResponseCode() !== 201) {
+    console.error(`KB tree failed (${treeResp.getResponseCode()}): ${treeResp.getContentText()}`);
+    return false;
+  }
+  const newTreeSha = JSON.parse(treeResp.getContentText()).sha;
 
-        # Add compact distilled pointers for this subject
-        subj_distilled = [
-            (rel_p, rec)
-            for rel_p, rec in chats_j.items()
-            if rec.get("subject") == subject and rec.get("distilled_path")
-        ]
-        if subj_distilled:
-            subj_distilled.sort(key=lambda x: x[1].get("date", ""), reverse=True)
-            lines.extend(["", "## Distilled Notes (Compact)"])
-            for _, rec in subj_distilled[:40]:
-                durl = f"{RAW_BASE}/{urllib.parse.quote(rec['distilled_path'])}"
-                lines.append(f"- **{rec['title']}** ({rec.get('date', '')}): {durl}")
+  const newCommitResp = UrlFetchApp.fetch(`${baseApi}/git/commits`, {
+    method: 'post', contentType: 'application/json', headers,
+    payload: JSON.stringify({ message: commitMessage, tree: newTreeSha, parents: [headSha] }), muteHttpExceptions: true
+  });
+  if (newCommitResp.getResponseCode() !== 201) {
+    console.error(`KB commit create failed (${newCommitResp.getResponseCode()}): ${newCommitResp.getContentText()}`);
+    return false;
+  }
+  const newCommitSha = JSON.parse(newCommitResp.getContentText()).sha;
 
-        (TOPICS_DIR / fname).write_text("\n".join(lines) + "\n", encoding="utf-8")
-        topic_entries.append({
-            "subject": subject,
-            "packs_count": len(packs),
-            "url": f"{RAW_BASE}/{rel}",
-            "rel_path": rel,
-        })
-    return topic_entries
+  const patchResp = UrlFetchApp.fetch(`${baseApi}/git/refs/heads/${branch}`, {
+    method: 'patch', contentType: 'application/json', headers,
+    payload: JSON.stringify({ sha: newCommitSha }), muteHttpExceptions: true
+  });
+  if (patchResp.getResponseCode() !== 200) {
+    console.error(`KB ref update failed (${patchResp.getResponseCode()}): ${patchResp.getContentText()}`);
+    return false;
+  }
+  return true;
+}
 
-def build_semantic_bundles(graph: dict, doc_to_pack_url: dict, journal: dict) -> list:
-    SEMANTIC_DIR.mkdir(parents=True, exist_ok=True)
-    docs_meta = graph.get("docs", {})
-    clusters = graph.get("clusters", [])
-    duplicates = graph.get("duplicates", [])
-    chats_j = journal.get("chats", {})
+function collectAssets_(turns) {
+  const assets = [];
+  for (const turn of turns) {
+    for (const item of turn.items) {
+      if (item.type === 'image_b64' && item.data && item.data.length < 7000000) {
+        assets.push({ mimeType: item.mimeType || 'image/png', dataB64: item.data });
+      } else if (item.type === 'image_drive') {
+        try {
+          const blob = DriveApp.getFileById(item.fileId).getBlob();
+          const bytes = blob.getBytes();
+          if (bytes.length < 5 * 1024 * 1024) {
+            assets.push({ mimeType: blob.getContentType() || 'image/png', dataB64: Utilities.base64Encode(bytes) });
+          }
+        } catch (e) {}
+      }
+    }
+  }
+  return assets;
+}
 
-    cluster_outputs = []
-    llms_sem_lines = [
-        "# Inter-URL Semantic Concept Index",
-        f"> Updated `{graph.get('updated_at', '')}` | Clusters across ALL folders: {len(clusters)}",
-        "> Use these URLs when a question spans multiple subjects or dates.",
-        "",
-        "## Semantic Concept Clusters",
-    ]
+function stopPdfFloodAndRestoreBaseline() {
+  const props = PropertiesService.getScriptProperties();
+  const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const stateFile = getOrCreateStateFile_(props, mdFolder);
+    const state = JSON.parse(stateFile.getBlob().getDataAsString('UTF-8'));
+    let settled = 0;
+    for (const id of Object.keys(state.files || {})) {
+      const rec = state.files[id];
+      if (rec && rec.t && !rec.p) {
+        rec.pt = rec.t;
+        rec.baselineSettled = true;
+        delete rec.qa;
+        settled++;
+      }
+    }
+    stateFile.setContent(JSON.stringify(state));
+    console.log(`Settled ${settled} legacy un-PDF'd record(s) so Phase 2 stays incremental.`);
+  } finally {
+    lock.releaseLock();
+  }
+}
 
-    for cl in clusters:
-        slug = cl["slug"]
-        rel_pack = f"_ai_bundles/semantic/{slug}.md"
-        pack_url = f"{RAW_BASE}/{rel_pack}"
+function requeueAllPastChats() {
+  const props = PropertiesService.getScriptProperties();
+  props.deleteProperty(CONFIG.SCAN_STATE_KEY);
+  props.deleteProperty(CONFIG.DISPATCH_STATE_KEY);
+  props.deleteProperty(CONFIG.KB_DISPATCH_STATE_KEY);
 
-        pack_lines = [
-            f"# Semantic Cluster: {cl['label']}",
-            f"> Cross-Folder Subjects: {', '.join(cl['subjects'])} | Docs: {cl['size']}",
-            f"> Core Concepts: {', '.join(cl['concepts'])}",
-            f"> Cluster URL: {pack_url}",
-            "",
-        ]
-        pack_urls_seen = set()
-        for did in cl["doc_ids"]:
-            dm = docs_meta.get(did, {})
-            jrec = chats_j.get(did, {})
-            summary = jrec.get("summary") or dm.get("summary", "")
-            facts = jrec.get("key_facts", [])[:4]
-            source_pack = doc_to_pack_url.get(did, "")
-            dist_url = dm.get("distilled_url") or dm.get("raw_url")
+  const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  let resetCount = 0;
+  try {
+    const stateFile = getOrCreateStateFile_(props, mdFolder);
+    const state = JSON.parse(stateFile.getBlob().getDataAsString('UTF-8'));
+    for (const id of Object.keys(state.files || {})) {
+      const st = state.files[id];
+      delete st.t; delete st.pt; delete st.qt; delete st.qa;
+      delete st.tc; delete st.th; delete st.part; delete st.partStartTc;
+      delete st.kbT; delete st.kbP; delete st.kbTarget; delete st.kbByFolder;
+      delete st.isPlainText; delete st.oversize; delete st.baselineSettled;
+      resetCount++;
+    }
+    stateFile.setContent(JSON.stringify(state));
+  } finally {
+    lock.releaseLock();
+  }
+  console.log(`Reset ${resetCount} chat(s). Running full sync...`);
+  syncCleanMarkdown_({ forcePdfFlush: true, forceKbFlush: true, drainAllKb: true });
+}
 
-            block = [
-                f"## [{dm.get('subject', 'general')}] {dm.get('title', did)}",
-                f"- **Summary:** {summary}",
-            ]
-            for f in facts:
-                block.append(f"  - {f}")
-            u_parts = [f"[Primary]({dist_url})"]
-            if source_pack:
-                u_parts.append(f"[Full Pack]({source_pack})")
-                pack_urls_seen.add(source_pack)
-            block.append(f"- **Links:** {' | '.join(u_parts)}\n")
-            block_txt = "\n".join(block)
-
-            if sum(len(x) for x in pack_lines) + len(block_txt) <= SEMANTIC_PACK_MAX_CHARS:
-                pack_lines.append(block_txt)
-
-        (SEMANTIC_DIR / f"{slug}.md").write_text("\n".join(pack_lines), encoding="utf-8")
-
-        llms_sem_lines.append(
-            f"- **{cl['label']}** ({cl['size']} docs | subjects: {', '.join(cl['subjects'])}): {pack_url}"
-        )
-        if pack_urls_seen:
-            llms_sem_lines.append(f"  - Source Packs: {', '.join(sorted(pack_urls_seen)[:4])}")
-
-        cluster_outputs.append({
-            "cluster_id": cl["cluster_id"],
-            "slug": slug,
-            "label": cl["label"],
-            "subjects": cl["subjects"],
-            "concepts": cl["concepts"],
-            "size": cl["size"],
-            "url": pack_url,
-            "doc_ids": cl["doc_ids"],
-            "source_pack_urls": sorted(pack_urls_seen),
-        })
-
-    if duplicates:
-        llms_sem_lines.extend(["", "## Cross-Folder Near-Duplicate Alerts (Avoid Double-Loading)"])
-        for dup in duplicates[:15]:
-            llms_sem_lines.append(f"- `{dup['a']}` <-> `{dup['b']}` (sim={dup['score']:.2f})")
-
-    (OUT_DIR / "llms-semantic.txt").write_text("\n".join(llms_sem_lines) + "\n", encoding="utf-8")
-    return cluster_outputs
-
-def build_root_llms_txt(hot_core_list: list, hot_recent_info: dict, topic_entries: list, semantic_clusters: list) -> None:
-    lines = [
-        f"# AI Knowledge Base Index ({REPO})",
-        f"> Pages UI: {PAGES_BASE}/",
-        "> Two-step routing: Fetch one index below first, then load the exact pack/semantic URL.",
-        "",
-        "## 1. Inter-URL Semantic Routing (Cross-Folder Concepts)",
-        f"- Semantic Cluster Map ({len(semantic_clusters)} cross-folder clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
-        "",
-        "## 2. Always-Load Core & Recent Context",
-    ]
-    for hc in hot_core_list:
-        lines.append(f"- Core ({hc['filename']}): {hc['url']}")
-    lines.append(f"- Recent 14-Day Digest: {hot_recent_info['url']}")
-
-    lines.extend(["", "## 3. Subject Topic Indexes"])
-    for tp in topic_entries:
-        lines.append(f"- **{tp['subject']}** ({tp['packs_count']} packs): {tp['url']}")
-
-    Path("llms.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-# --- SEARCH INDEX & JOURNEY PAYLOAD ---
-def build_search_index(graph: dict, doc_to_pack_url: dict, journal: dict) -> None:
-    docs_meta = graph.get("docs", {})
-    neighbors = graph.get("neighbors", {})
-    chats_j = journal.get("chats", {})
-
-    items = []
-    for doc_id, dm in docs_meta.items():
-        jrec = chats_j.get(doc_id, {})
-        nbs = []
-        for nb in neighbors.get(doc_id, [])[:5]:
-            nbs.append({
-                "title": nb["title"],
-                "subject": nb["subject"],
-                "score": nb["score"],
-                "url": doc_to_pack_url.get(nb["doc_id"]) or nb.get("target_url") or nb.get("raw_url"),
-            })
-        items.append({
-            "doc_id": doc_id,
-            "type": dm.get("doc_type", "chat"),
-            "subject": dm.get("subject", "miscellaneous"),
-            "title": dm.get("title", doc_id),
-            "date": dm.get("date", ""),
-            "concepts": dm.get("concepts", []),
-            "summary": jrec.get("summary") or dm.get("summary", ""),
-            "pack_url": doc_to_pack_url.get(doc_id, ""),
-            "distilled_url": dm.get("distilled_url", ""),
-            "raw_url": dm.get("raw_url", ""),
-            "related": nbs,
-        })
-
-    (OUT_DIR / "search-index.json").write_text(
-        json.dumps({"updated_at": date.today().isoformat(), "items": items}, ensure_ascii=False),
-        encoding="utf-8",
-    )
-
-def build_journey_payload(journal: dict) -> dict:
-    chats = journal.get("chats", {})
-    mistakes = []
-    mocks = []
-    topic_counts = {}
-    error_counts = {}
-
-    for rel, rec in chats.items():
-        for m in rec.get("mistakes", []):
-            subj = (m.get("subject") or rec.get("subject") or "General").strip()
-            topic = (m.get("topic") or "General").strip()
-            err = (m.get("error") or "Review").strip()
-            mistakes.append({
-                "date": rec.get("date", ""),
-                "subject": subj,
-                "topic": topic,
-                "platform": m.get("platform", "Self"),
-                "error": err,
-                "action": m.get("action", ""),
-                "title": rec.get("title", rel),
-            })
-            key = f"{subj} -> {topic}"
-            topic_counts[key] = topic_counts.get(key, 0) + 1
-            error_counts[err] = error_counts.get(err, 0) + 1
-
-        for mk in rec.get("mocks", []):
-            mocks.append({
-                "date": rec.get("date", ""),
-                "platform": mk.get("platform", "Mock"),
-                "exam": mk.get("exam", "SBI PO"),
-                "score": mk.get("score", "-"),
-                "percentile": mk.get("percentile", "-"),
-                "weakest_area": mk.get("weakest_area", "-"),
-            })
-
-    today = date.today()
-    prelims_days = (date(2027, 8, 15) - today).days
-    mains_days = (date(2027, 9, 20) - today).days
-
-    return {
-        "prelims_days": prelims_days,
-        "mains_days": mains_days,
-        "total_distilled": len(chats),
-        "mistakes": sorted(mistakes, key=lambda x: x["date"], reverse=True),
-        "mocks": sorted(mocks, key=lambda x: x["date"], reverse=True),
-        "top_topics": sorted(topic_counts.items(), key=lambda x: x[1], reverse=True)[:12],
-        "error_breakdown": sorted(error_counts.items(), key=lambda x: x[1], reverse=True),
+function doPost(e) {
+  try {
+    const { secret } = getSecrets_();
+    const payload = JSON.parse(e.postData.contents);
+    if (!payload || payload.secret !== secret) {
+      return jsonResponse_({ ok: false, error: 'Unauthorized' });
     }
 
-# --- INTERACTIVE PAGES UI ---
-HTML_TEMPLATE = """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AI Knowledge Base — Semantic & SBI PO 2027</title>
-<style>
-  :root { --bg:#0b1020; --card:#131a2e; --border:#243052; --txt:#e8edf8; --muted:#95a3c4; --acc:#5aa9ff; --ok:#3dd68c; --warn:#f5b74f; }
-  * { box-sizing:border-box; }
-  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--txt); line-height:1.5; }
-  header { padding:18px 20px; border-bottom:1px solid var(--border); background:#0f162b; }
-  h1 { margin:0 0 6px; font-size:1.3rem; }
-  .sub { color:var(--muted); font-size:0.9rem; }
-  .wrap { max-width:1160px; margin:0 auto; padding:18px 16px 48px; }
-  .nav { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
+    if (payload.action === 'get_pdf') {
+      const existing = DriveApp.getFileById(payload.fileId);
+      if (existing.isTrashed()) {
+        return jsonResponse_({ ok: false, error: 'Existing PDF is trashed' });
+      }
+      const bytes = existing.getBlob().getBytes();
+      return jsonResponse_({ ok: true, pdfB64: Utilities.base64Encode(bytes) });
+    }
+
+    const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
+    const props = PropertiesService.getScriptProperties();
+    const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
+
+    const lock = LockService.getScriptLock();
+    lock.waitLock(30000);
+    try {
+      const stateFile = getOrCreateStateFile_(props, mdFolder);
+      let state;
+      try { state = JSON.parse(stateFile.getBlob().getDataAsString('UTF-8')); }
+      catch (err) { state = { version: 2, migratedFromProps: true, folderSignatures: {}, files: {} }; }
+      if (!state.files) state.files = {};
+
+      const prev = state.files[payload.sourceId] ? Object.assign({}, state.files[payload.sourceId]) : {};
+
+      if (payload.mode === 'append' && typeof payload.expectedTc === 'number' &&
+          typeof prev.tc === 'number' && prev.tc !== payload.expectedTc) {
+        return jsonResponse_({ ok: false, error: 'Stale delta: expectedTc mismatch' });
+      }
+
+      if (prev.p && payload.mode !== 'new_part') {
+        try {
+          const old = DriveApp.getFileById(prev.p);
+          if (!old.isTrashed()) old.setTrashed(true);
+        } catch (err) {}
+      }
+      const dupes = pdfFolder.getFilesByName(payload.pdfName);
+      while (dupes.hasNext()) {
+        const df = dupes.next();
+        if (!df.isTrashed()) df.setTrashed(true);
+      }
+
+      const bytes = Utilities.base64Decode(payload.pdfB64);
+      const blob = Utilities.newBlob(bytes, 'application/pdf', payload.pdfName);
+      const created = pdfFolder.createFile(blob);
+
+      prev.p = created.getId();
+      prev.pt = payload.updatedMs;
+      if (typeof payload.nextTc === 'number') prev.tc = payload.nextTc;
+      if (payload.nextTh) prev.th = payload.nextTh;
+      prev.part = payload.part || 1;
+      prev.partStartTc = payload.partStartTc || 0;
+      prev.doPostTs = Date.now();
+      delete prev.qa;
+      delete prev.baselineSettled;
+
+      state.files[payload.sourceId] = prev;
+      stateFile.setContent(JSON.stringify(state));
+
+      return jsonResponse_({ ok: true, pdfId: created.getId() });
+    } finally {
+      lock.releaseLock();
+    }
+  } catch (err) {
+    return jsonResponse_({ ok: false, error: err.message });
+  }
+}
+
+function jsonResponse_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function pushJobToGitHub_(path, obj, token) {
+  const url = `https://api.github.com/repos/${CONFIG.GITHUB_OWNER}/${CONFIG.GITHUB_REPO}/contents/${path}`;
+  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' };
+
+  let sha = null;
+  const getResp = UrlFetchApp.fetch(url, { method: 'get', headers, muteHttpExceptions: true });
+  if (getResp.getResponseCode() === 200) {
+    try { sha = JSON.parse(getResp.getContentText()).sha; } catch (e) {}
+  }
+
+  const body = {
+    message: `Queue ${path}`,
+    content: Utilities.base64Encode(JSON.stringify(obj), Utilities.Charset.UTF_8),
+    branch: CONFIG.GITHUB_BRANCH
+  };
+  if (sha) body.sha = sha;
+
+  const putResp = UrlFetchApp.fetch(url, {
+    method: 'put', contentType: 'application/json', headers,
+    payload: JSON.stringify(body), muteHttpExceptions: true
+  });
+  const code = putResp.getResponseCode();
+  if (code !== 200 && code !== 201) {
+    console.error(`GitHub PUT failed (${code}): ${putResp.getContentText()}`);
+    return false;
+  }
+  return true;
+}
+
+function triggerGitHubWorkflow_(token) {
+  const url = `https://api.github.com/repos/${CONFIG.GITHUB_OWNER}/${CONFIG.GITHUB_REPO}/actions/workflows/build-pdfs.yml/dispatches`;
+  const resp = UrlFetchApp.fetch(url, {
+    method: 'post', contentType: 'application/json',
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+    payload: JSON.stringify({ ref: CONFIG.GITHUB_BRANCH }), muteHttpExceptions: true
+  });
+  const code = resp.getResponseCode();
+  if (code !== 204 && code !== 200) {
+    console.error(`GitHub workflow trigger failed (${code}): ${resp.getContentText()}`);
+  }
+}
+
+/* ===== Text Cleaning & Extraction (CommonMark Fence-Safe) ===== */
+
+function joinStreamText_(a, b) {
+  if (!a) return b || '';
+  if (!b) return a;
+  if (/\s$/.test(a) || /^\s/.test(b)) return a + b;
+  if (/^[,.;:!?)}\]\'"*]/.test(b) || /[(\[{\"\'*-]$/.test(a)) return a + b;
+  return a + ' ' + b;
+}
+
+function cleanTextArtifacts_(raw) {
+  const rawLines = String(raw || '').replace(/\r\n?/g, '\n').replace(/\f/g, '\n').split('\n');
+  const code = [];
+  const rebuilt = [];
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let fenceBuf = [];
+
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i];
+    if (!inFence) {
+      const openM = line.match(/^[ \t]{0,3}(`{3,}|~{3,})(.*)$/);
+      if (openM) {
+        const marker = openM[1];
+        const info = openM[2] || '';
+        if (!(marker.charAt(0) === '`' && info.indexOf('`') !== -1)) {
+          inFence = true;
+          fenceChar = marker.charAt(0);
+          fenceLen = marker.length;
+          fenceBuf = [line];
+          continue;
+        }
+      }
+      rebuilt.push(line);
+    } else {
+      fenceBuf.push(line);
+      const closeRe = new RegExp('^[ \\t]{0,3}' + fenceChar + '{' + fenceLen + ',}[ \\t]*$');
+      if (closeRe.test(line)) {
+        const tok = `\u0000CD_${code.length}\u0000`;
+        code.push(fenceBuf.join('\n'));
+        rebuilt.push(tok);
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+        fenceBuf = [];
+      }
+    }
+  }
+  if (inFence && fenceBuf.length > 0) {
+    const tok = `\u0000CD_${code.length}\u0000`;
+    code.push(fenceBuf.join('\n') + '\n' + fenceChar.repeat(fenceLen));
+    rebuilt.push(tok);
+  }
+
+  let text = rebuilt.join('\n').replace(/`[^`\n]+`/g, m => {
+    const tok = `\u0000CD_${code.length}\u0000`;
+    code.push(m);
+    return tok;
+  });
+
+  const math = [];
+  const stashMath = m => {
+    const tok = `\u0000MT_${math.length}\u0000`;
+    math.push(m);
+    return tok;
+  };
+  text = text
+    .replace(/(?<!\\)\$\$[\s\S]+?(?<!\\)\$\$/g, stashMath)
+    .replace(/(?<!\\)\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s)(?<!\\)\$(?!\d)/g, stashMath);
+
+  text = text
+    .replace(/!?\[([^\]]*)\]\((?:https?:\/\/|mailto:)[^)\s]+\)/gi, '$1')
+    .replace(/<(?:https?:\/\/|mailto:)[^>\s]+>/gi, '')
+    .replace(/\b(?:https?:\/\/|mailto:)[^\s)\]>"]+/gi, '')
+    .replace(/【[^】]*】/g, '')
+    .replace(/\[(?:cite_start|cite_end|cite:[^\]]*|source|citation needed)\]/gi, '')
+    .replace(/\[(?:\d+(?:\s*[-–,]\s*\d+)*)\]/g, '')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\*\*([^\n*]+?)\*\*/g, (_, inner) => {
+      const lead = (/^\s+/.exec(inner) || [''])[0], trail = (/\s+$/.exec(inner) || [''])[0], core = inner.trim();
+      return core ? `${lead}**${core}**${trail}` : '';
+    })
+    .replace(/([.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')
+    .replace(/([A-Za-z0-9.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')
+    .replace(/^[ \t]*(?:[-=]{2,}[ \t]*)?Page[ \t]+\d+(?:[ \t]+of[ \t]+\d+)?(?:[ \t]*[-=]{2,})?[ \t]*$/gim, '')
+    .replace(/([A-Za-z]{2,})-\n([A-Za-z]{2,})/g, '$1$2');
+
+  const lines = text.split('\n'), out = [];
+  let tbl = [];
+  const isSep = l => l.includes('|') && /^\|?\s*:?[-–—]{1,}:?\s*(\|\s*:?[-–—]{1,}:?\s*)+\|?$/.test(l.trim());
+  const isStruct = l => {
+    const t = l.trim();
+    return !t || /^#{1,6}\s/.test(t) || /^[-*+]\s/.test(t) || /^\d+[.)]\s/.test(t) ||
+           /^>\s?/.test(t) || /^(-{3,}|\*{3,}|_{3,})$/.test(t) || /^\u0000(?:CD|MT)_\d+\u0000$/.test(t);
+  };
+  const flushTbl = () => {
+    if (!tbl.length) return;
+    if (out.length && out[out.length - 1].trim() !== '') out.push('');
+    const splitR = r => r.replace(/^\|/, '').replace(/(^|[^\\])\|$/, '$1').replace(/\\\|/g, '\u0000P\u0000')
+      .split('|').map(c => c.replace(/\u0000P\u0000/g, '|').trim());
+    const parsed = tbl.map(splitR);
+    const cols = Math.max(...parsed.map(r => r.length));
+    tbl.forEach((rawRow, idx) => {
+      const cells = parsed[idx].slice(0, cols);
+      while (cells.length < cols) cells.push('');
+      if (isSep(rawRow)) {
+        out.push('| ' + cells.map(c => (c.startsWith(':') && c.endsWith(':')) ? ':---:' : (c.startsWith(':') ? ':---' : (c.endsWith(':') ? '---:' : '---'))).join(' | ') + ' |');
+      } else {
+        out.push('| ' + cells.map(c => c.replace(/\|/g, '\\|')).join(' | ') + ' |');
+      }
+    });
+    out.push('');
+    tbl = [];
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i], t = line.trim();
+    const isTbl = /^\|.*\|$/.test(t) || (t.includes('|') && (tbl.length > 0 || (i + 1 < lines.length && isSep(lines[i + 1]))));
+    if (isTbl) { tbl.push(t); continue; }
+    flushTbl();
+    if (out.length && !isStruct(line) && !isStruct(out[out.length - 1]) && !/  $/.test(out[out.length - 1])) {
+      out[out.length - 1] = out[out.length - 1].replace(/\s+$/, '') + ' ' + t;
+    } else {
+      out.push(line);
+    }
+  }
+  flushTbl();
+
+  return out.join('\n')
+    .replace(/(\S) {2,}/g, '$1 ')
+    .replace(/\u0000MT_(\d+)\u0000/g, (_, i) => math[Number(i)])
+    .replace(/\u0000CD_(\d+)\u0000/g, (_, i) => code[Number(i)])
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function extractCleanChat_(data, file) {
+  const title = file.getName().replace(/\.(json|prompt|txt)$/i, '') || 'Untitled prompt';
+  const model = data.runSettings?.model ? String(data.runSettings.model).replace(/^models\//, '') : 'unknown';
+  const updatedIso = file.getLastUpdated().toISOString();
+  const rawSys = data.systemInstruction
+    ? (typeof data.systemInstruction === 'string'
+        ? data.systemInstruction
+        : (data.systemInstruction.text || (data.systemInstruction.parts || []).map(p => p.text || '').join('')))
+    : '';
+  const systemInstruction = rawSys ? cleanTextArtifacts_(rawSys) : '';
+
+  const fence = String.fromCharCode(96, 96, 96);
+  const rawTurns = [];
+  const appendItem = (role, item, joiner) => {
+    const lastTurn = rawTurns[rawTurns.length - 1];
+    if (lastTurn && lastTurn.role === role) {
+      const lastItem = lastTurn.items[lastTurn.items.length - 1];
+      if (lastItem && lastItem.type === item.type && (item.type === 'text' || item.type === 'thought')) {
+        lastItem.text = joiner(lastItem.text, item.text);
+        return;
+      }
+      lastTurn.items.push(item);
+    } else {
+      rawTurns.push({ role, items: [item] });
+    }
+  };
+
+  const extractRawParts = (role, parts) => {
+    for (const p of (parts || [])) {
+      if (!p) continue;
+      const th = Boolean(p.thought || p.isThought);
+      if (th && !CONFIG.INCLUDE_THOUGHTS) continue;
+      if (p.text) appendItem(role, { type: th ? 'thought' : 'text', text: String(p.text) }, (a, b) => a + b);
+      else if (p.inlineData?.data && String(p.inlineData.mimeType || '').startsWith('image/')) {
+        appendItem(role, { type: 'image_b64', mimeType: p.inlineData.mimeType, data: p.inlineData.data }, null);
+      } else if (p.executableCode?.code) {
+        appendItem(role, { type: 'text', text: `\n${fence}${(p.executableCode.language || 'python').toLowerCase()}\n${p.executableCode.code}\n${fence}\n` }, joinStreamText_);
+      } else if (p.codeExecutionResult?.output) {
+        appendItem(role, { type: 'text', text: `\n**Execution Output:**\n${fence}text\n${p.codeExecutionResult.output}\n${fence}\n` }, joinStreamText_);
+      }
+    }
+  };
+
+  if (Array.isArray(data.chunkedPrompt?.chunks)) {
+    for (const c of data.chunkedPrompt.chunks) {
+      const role = String(c.role || '').toLowerCase() === 'user' ? 'User' : (String(c.role || '').toLowerCase() === 'model' ? 'Model' : 'Other');
+      if (Array.isArray(c.parts)) extractRawParts(role, c.parts);
+      else {
+        const th = Boolean(c.isThought || c.thought);
+        if ((!th || CONFIG.INCLUDE_THOUGHTS) && c.text) appendItem(role, { type: th ? 'thought' : 'text', text: String(c.text) }, joinStreamText_);
+        if (c.inlineImage?.data) appendItem(role, { type: 'image_b64', mimeType: c.inlineImage.mimeType || 'image/png', data: c.inlineImage.data }, null);
+        if (c.driveImage?.id) appendItem(role, { type: 'image_drive', fileId: c.driveImage.id }, null);
+      }
+    }
+  } else if (Array.isArray(data.contents)) {
+    for (const c of data.contents) {
+      extractRawParts(String(c.role || '').toLowerCase() === 'user' ? 'User' : 'Model', c.parts);
+    }
+  }
+
+  const turns = [];
+  for (const turn of rawTurns) {
+    const cleanedItems = [];
+    for (const item of turn.items) {
+      if (item.type === 'text' || item.type === 'thought') {
+        const clean = cleanTextArtifacts_(item.text);
+        if (clean) cleanedItems.push({ type: item.type, text: clean });
+      } else cleanedItems.push(item);
+    }
+    if (cleanedItems.length) turns.push({ role: turn.role, items: cleanedItems });
+  }
+  return { title, model, updatedIso, systemInstruction, turns };
+}
+
+function formatTurnsMd_(turns) {
+  const lines = [];
+  for (const turn of turns) {
+    const body = turn.items.filter(i => i.type === 'text' || i.type === 'thought')
+      .map(i => i.type === 'thought' ? `<details>\n<summary>Thinking Process</summary>\n\n${i.text}\n\n</details>` : i.text)
+      .join('\n\n');
+    if (body.trim()) lines.push(`## ${turn.role}`, '', body, '', '---', '');
+  }
+  return lines;
+}
+
+function renderCleanMd_(chat) {
+  const lines = [`# ${chat.title}`, ''];
+  if (CONFIG.INCLUDE_METADATA) {
+    lines.push(`> **Model:** ${chat.model} | **Updated:** ${chat.updatedIso.replace('T', ' ').slice(0, 16)} UTC`, '', '---', '');
+  }
+  if (chat.systemInstruction) lines.push('## System Instructions', '', chat.systemInstruction, '', '---', '');
+  lines.push(...formatTurnsMd_(chat.turns));
+  return lines.join('\n').trim() + '\n';
+}
+
+function renderContinuationMd_(chat, turns, startIdx, endIdx, partNum) {
+  const lines = [];
+  if (partNum) lines.push(`# ${chat.title} (Part ${partNum})`, '');
+  const rangeLabel = `Turns ${startIdx + 1}–${endIdx}`;
+  if (CONFIG.INCLUDE_METADATA) {
+    lines.push(`> **Continuation (${rangeLabel})** | **Model:** ${chat.model} | **Updated:** ${chat.updatedIso.replace('T', ' ').slice(0, 16)} UTC`, '', '---', '');
+  } else {
+    lines.push(`> **Continuation (${rangeLabel})**`, '', '---', '');
+  }
+  lines.push(...formatTurnsMd_(turns));
+  return lines.join('\n').trim() + '\n';
+}
+
+function getSourceFolders_() {
+  const out = [];
+  const seenIds = new Set();
+  const addFolder = f => {
+    if (f && !f.isTrashed() && !seenIds.has(f.getId())) {
+      seenIds.add(f.getId());
+      out.push(f);
+    }
+  };
+  for (const n of [...CONFIG.SOURCE_FOLDER_NAMES, CONFIG.KB_FOLDER_NAME]) {
+    const it = DriveApp.getFoldersByName(n);
+    while (it.hasNext()) addFolder(it.next());
+  }
+  const queries = [
+    `title contains '${CONFIG.KB_FOLDER_NAME}' and trashed = false`,
+    `title contains 'core' and trashed = false`
+  ];
+  for (const qStr of queries) {
+    try {
+      const q = DriveApp.searchFolders(qStr);
+      while (q.hasNext()) {
+        const f = q.next();
+        const name = f.getName().trim();
+        if (/^kb$/i.test(name) || /\[(kb|core)\]/i.test(name) || /\/kb(\/|$)/i.test(name)) {
+          addFolder(f);
+        }
+      }
+    } catch (e) {}
+  }
+  return out;
+}
+
+function getOrCreateFolder_(name) {
+  const it = DriveApp.getFoldersByName(name);
+  while (it.hasNext()) { const f = it.next(); if (!f.isTrashed()) return f; }
+  return DriveApp.createFolder(name);
+}
+
+function cleanName_(raw) {
+  return raw.replace(/\.(json|prompt|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'Untitled prompt';
+}
 ```
+
+---

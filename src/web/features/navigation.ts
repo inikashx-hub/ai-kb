@@ -79,6 +79,9 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
     const dataMode = b.dataset.mode;
     b.classList.toggle("active", dataMode === m);
   }
+  const moreMenuModes = new Set(["search", "semantic", "journey", "audio", "keys", "packs"]);
+  domEl("navMoreBtn")?.classList.toggle("active", moreMenuModes.has(m));
+  domEl("mobileNavMoreBtn")?.classList.toggle("active", moreMenuModes.has(m));
 
   const sections: Record<string, string> = {
     home: "view-tutor",
@@ -108,6 +111,7 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
 
   domEl("navMoreMenu")?.classList.add("hidden");
   domEl("navMoreBtn")?.setAttribute("aria-expanded", "false");
+  domEl("mobileNavMoreBtn")?.setAttribute("aria-expanded", "false");
   syncContextBackButtons();
 
   if (m === "home") {
@@ -189,6 +193,8 @@ export function initNavigationBindings(): void {
       }
       if (e.target?.closest?.("#navOpenInspectorBtn")) {
         moreMenu.classList.add("hidden");
+        moreBtn?.setAttribute("aria-expanded", "false");
+        mobMoreBtn?.setAttribute("aria-expanded", "false");
         appState.advancedInspectorOpen = true;
         domEl("advancedInspectorDrawer")?.classList.remove("hidden");
       }
@@ -218,6 +224,7 @@ export function initNavigationBindings(): void {
       ) {
         moreMenu.classList.add("hidden");
         moreBtn.setAttribute("aria-expanded", "false");
+        mobMoreBtn?.setAttribute("aria-expanded", "false");
       }
     });
   }
@@ -252,6 +259,7 @@ export function initNavigationBindings(): void {
   domEl("tutorOpenMcpTabBtn")?.addEventListener("click", () => {
     appState.tutorRoutingOpen = false;
     domEl("tutorRoutingPopover")?.classList.add("hidden");
+    domEl("tutorRoutingBtn")?.setAttribute("aria-expanded", "false");
     switchMode("mcp");
   });
   domEl("inspectorOpenMcpTabBtn")?.addEventListener("click", () => {

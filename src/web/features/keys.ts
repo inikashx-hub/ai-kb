@@ -260,10 +260,12 @@ export function initKeysUI(): void {
   }
   if (maskBtn && input && !maskBtn.dataset.bound) {
     maskBtn.dataset.bound = "1";
+    maskBtn.setAttribute("aria-label", "Reveal API keys");
+    maskBtn.setAttribute("aria-pressed", String(!input.classList.contains("masked")));
     maskBtn.addEventListener("click", () => {
       const masked = input.classList.toggle("masked");
       maskBtn.textContent = masked ? "Show Keys" : "Hide Keys";
-      maskBtn.setAttribute("aria-pressed", String(masked));
+      maskBtn.setAttribute("aria-pressed", String(!masked));
     });
   }
   if (backBtn && !backBtn.dataset.bound) {

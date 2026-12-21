@@ -227,7 +227,7 @@ export function expandStage1GraphHops({ targetTopics = [], targetGeneral = [], a
                     truss: rel?.truss,
                     triangles: rel?.triangles,
                 };
-                if (relTitle.includes("Examiner Pattern") || relUrl.includes("distilled-kb-patterns")) {
+                if (relTitle.includes("Examiner Pattern")) {
                     addGeneralHop("patterns", Math.max(relSc, 0.76), it.title || srcTopic || "Pattern link", relMeta);
                 }
                 if (relTitle.includes("Compendium Chapter") || relUrl.includes("document-bf3f-ch")) {

@@ -1,437 +1,578 @@
-# Subject Pack: c-ai-knowledg-f37c-bdb1 (Part 10/42 · Oldest-First)
+# Subject Pack: c-ai-knowledg-f37c-bdb1 (Part 10/18 · Oldest-First)
 
 
 ---
-## FILE: `chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md` [Part 10/42]
+## FILE: `chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md` [Part 10/18]
 
-```javascript
-  console.log(`Reset ${resetCount} chat(s). Running full sync...`);
-  syncCleanMarkdown_(true, true);
-}
+```python
+            if cur and (header_bytes + cur_size + b_size > MAX_INDEX_BYTES):
+                shards.append(cur)
+                cur, cur_size = [], 0
+            cur.append(blk)
+            cur_size += b_size
+        if cur:
+            shards.append(cur)
 
-// --- WEB APP RECEIVER (Exact match for render.py) ---
-function doPost(e) {
-  try {
-    const { secret } = getSecrets_();
-    const payload = JSON.parse((e && e.postData && e.postData.contents) ? e.postData.contents : '{}');
-    if (!payload || payload.secret !== secret) {
-      return jsonResponse_({ ok: false, error: 'Unauthorized' });
+        topic_urls: list[str] = []
+        for s_idx, blks in enumerate(shards, start=1):
+            suffix = f"-p{s_idx}" if len(shards) > 1 else ""
+            fname = f"llms-{group_name}{suffix}.txt"
+            (TOPICS_DIR / fname).write_text("\n".join(header_base + blks), encoding="utf-8")
+            topic_urls.append(f"{RAW_BASE}/_ai_bundles/topics/{fname}")
+
+        sample_titles = []
+        for ent in entries:
+            for t in ent["titles"]:
+                base_t = re.sub(r"\s*\[Part \d+/\d+.*?\]", "", t)
+                if base_t not in sample_titles:
+                    sample_titles.append(base_t)
+                if len(sample_titles) >= 5:
+                    break
+            if len(sample_titles) >= 5:
+                break
+
+        g_lines = [
+            f"## Group: `{group_name}` ({len(entries)} cold bundle(s))",
+            f"- Topic Index: {' | '.join(topic_urls)}",
+        ]
+        if sample_titles:
+            g_lines.append(f"- Includes: {', '.join(sample_titles)}")
+        g_lines.append("")
+        master_group_blocks.append("\n".join(g_lines))
+
+    master_header = [
+        "# Knowledge Base Master Directory (2-Level + Semantic Index)",
+        f"# Inter-URL Semantic Map ({len(semantic_clusters)} clusters): {RAW_BASE}/_ai_bundles/llms-semantic.txt",
+        f"# Hot Core: {' | '.join(hot_core_urls)}",
+        f"# Hot Recent (14d Digest): {RAW_BASE}/_ai_bundles/hot-recent.md",
+        f"# 1-Turn Static Packs List: {RAW_BASE}/_ai_bundles/packs-list.txt",
+        "",
+        "## Routing Instructions",
+        "1. For cross-folder topics or concepts, pick Semantic Cluster URLs from `llms-semantic.txt`; otherwise pick matching Topic Index URL(s) (`llms-*.txt`) below.",
+        "2. In Turn 2, read that Topic Index or Semantic Cluster to load the exact 1 to 8 URLs.",
+        "",
+        f"## Tier 2 Topic Sub-Indexes ({len(cold_groups)} groups)",
+        "",
+    ]
+
+    master_text = "\n".join(master_header + master_group_blocks)
+    if utf8_len(master_text) > MAX_INDEX_BYTES:
+        compact_blocks = [re.sub(r"\n- Includes:.*", "", b) for b in master_group_blocks]
+        master_text = "\n".join(master_header + compact_blocks)
+
+    (OUT_DIR / "llms.txt").write_text(master_text, encoding="utf-8")
+    Path("llms.txt").write_text(master_text, encoding="utf-8")
+    return doc_to_cold_urls
+
+def write_pack_topic_index(pack_name: str, pack_title: str, part_entries: list[dict]) -> list[str]:
+    entry_blocks = []
+    total = len(part_entries)
+    for idx, ent in enumerate(part_entries, start=1):
+        el = [
+            f"- URL: {ent['url']}",
+            f"  Part: {idx}/{total}",
+            f"  Files/Parts: {' | '.join(ent['titles'])}",
+        ]
+        if ent["prompts"]:
+            el.append(f"  User Questions: {' | '.join(ent['prompts'])}")
+        if ent["sections"]:
+            el.append(f"  Topics/Chapters: {' | '.join(ent['sections'])}")
+        if ent["preview"]:
+            el.append(f"  Preview: {ent['preview']}")
+        el.append("")
+        entry_blocks.append("\n".join(el))
+
+    chunks, cur, cur_size = [], [], 0
+    for blk in entry_blocks:
+        b_size = utf8_len(blk)
+        if cur and (cur_size + b_size > MAX_INDEX_BYTES):
+            chunks.append(cur)
+            cur, cur_size = [], 0
+        cur.append(blk)
+        cur_size += b_size
+    if cur:
+        chunks.append(cur)
+
+    index_urls = []
+    for idx, blks in enumerate(chunks, start=1):
+        suffix = f"-p{idx}" if len(chunks) > 1 else ""
+        fname = f"{pack_name}-index{suffix}.md"
+        header = [
+            f"# Topic Index: {pack_title} ({total} Parts)",
+            f"# This pack has > {MAX_URLS_PER_PROMPT} parts. Output ONLY the 1 to 8 most relevant Part URLs below for the user's question.",
+            "",
+        ]
+        (PACKS_DIR / fname).write_text("\n".join(header + blks), encoding="utf-8")
+        index_urls.append(f"{RAW_BASE}/_ai_bundles/packs/{fname}")
+    return index_urls
+
+def write_static_packs(
+    pack_items: dict[str, list[dict]], pack_meta: dict[str, dict], graph: dict
+) -> tuple[dict[str, list[str]], dict[str, list[str]], dict[str, list[str]], dict[str, list[dict]]]:
+    pack_urls: dict[str, list[str]] = {}
+    pack_index_urls: dict[str, list[str]] = {}
+    doc_to_pack_urls: dict[str, list[str]] = {}
+    pack_related_urls: dict[str, list[dict]] = {}
+
+    planned_chunks: dict[str, list[tuple[list[str], list[dict], str, str]]] = {}
+    for pack_name, items in sorted(pack_items.items()):
+        chunks, current_blocks, current_meta, current_size = [], [], [], 0
+        for item in items:
+            block = format_file_block(item["path"], item["body"], item.get("part_label", ""))
+            block_size = utf8_len(block)
+            if current_blocks and (current_size + block_size > MAX_PART_BYTES - 1400):
+                chunks.append((current_blocks, current_meta))
+                current_blocks, current_meta, current_size = [], [], 0
+            current_blocks.append(block)
+            current_meta.append(item)
+            current_size += block_size
+        if current_blocks:
+            chunks.append((current_blocks, current_meta))
+
+        urls = []
+        pack_entries = []
+        for idx, (blocks, metas) in enumerate(chunks, start=1):
+            filename = f"{pack_name}-p{idx}.md"
+            url = f"{RAW_BASE}/_ai_bundles/packs/{filename}"
+            urls.append(url)
+            pack_entries.append((blocks, metas, filename, url))
+            for m in metas:
+                rel_str = m["path"].as_posix()
+                doc_to_pack_urls.setdefault(rel_str, [])
+                if url not in doc_to_pack_urls[rel_str]:
+                    doc_to_pack_urls[rel_str].append(url)
+
+        pack_urls[pack_name] = urls
+        planned_chunks[pack_name] = pack_entries
+
+    for pack_name, pack_entries in planned_chunks.items():
+        part_entries = []
+        total = len(pack_entries)
+        agg_pack_links: dict[str, dict] = {}
+
+        for idx, (blocks, metas, filename, url) in enumerate(pack_entries, start=1):
+            doc_ids = [m["path"].as_posix() for m in metas]
+            cross_links = aggregate_inter_urls(doc_ids, url, graph, doc_to_pack_urls)
+            for ln in cross_links:
+                prev = agg_pack_links.get(ln["url"])
+                if not prev or ln["score"] > prev["score"]:
+                    agg_pack_links[ln["url"]] = ln
+
+            link_lines = []
+            if cross_links:
+                link_lines.append("\n## 🔗 Semantically Related Inter-URLs")
+                for ln in cross_links:
+                    kind = "Pack" if ln["is_pack"] else "Doc"
+                    shared = f" | concepts: {', '.join(ln['shared'])}" if ln["shared"] else ""
+                    link_lines.append(
+                        f"- [{ln['subject']} · {kind}] **{ln['title']}** (`sim={ln['score']:.2f}`{shared}): {ln['url']}"
+                    )
+                link_lines.append("")
+
+            content = f"# Subject Pack: {pack_name} (Part {idx}/{total})\n" + "\n".join(link_lines) + "".join(blocks)
+            (PACKS_DIR / filename).write_text(content, encoding="utf-8")
+
+            titles, prompts, sections, previews = [], [], [], []
+            for m in metas:
+                d = m["updated_date"].isoformat() if m.get("updated_date") else ""
+                lbl = f"{m.get('title', m['path'].stem)} {m.get('part_label', '')}".strip()
+                full_t = f"{lbl} ({d})" if d else lbl
+                if full_t not in titles:
+                    titles.append(full_t)
+                prompts.extend(m.get("prompts", []))
+                sections.extend(m.get("sections", []))
+                if m.get("preview"):
+                    previews.append(m["preview"])
+
+            part_entries.append(
+                {
+                    "url": url,
+                    "titles": titles,
+                    "prompts": list(dict.fromkeys(prompts))[:6],
+                    "sections": list(dict.fromkeys(sections))[:8],
+                    "preview": previews[0] if previews else "",
+                }
+            )
+
+        pack_related_urls[pack_name] = sorted(agg_pack_links.values(), key=lambda x: x["score"], reverse=True)[:5]
+        if len(pack_urls[pack_name]) > MAX_URLS_PER_PROMPT:
+            pack_title = pack_meta.get(pack_name, {}).get("title", pack_name)
+            pack_index_urls[pack_name] = write_pack_topic_index(pack_name, pack_title, part_entries)
+        else:
+            pack_index_urls[pack_name] = []
+
+    return pack_urls, pack_index_urls, doc_to_pack_urls, pack_related_urls
+
+def build_hot_recent_text(
+    recent_docs: list[dict],
+    distilled_by_source: dict[str, dict],
+    doc_to_pack_urls: dict[str, list[str]],
+    doc_to_cold_urls: dict[str, list[str]],
+) -> str:
+    if not recent_docs:
+        return f"# Tier 1: Recent Changes\nNo files updated in the last {RECENT_DAYS} days.\n"
+
+    recent_docs.sort(key=lambda x: (x["sort_d"], -x["body_bytes"]), reverse=True)
+
+    header = (
+        f"# Tier 1: Recent Distilled Summaries + Activity Digest (Last {RECENT_DAYS} Days)\n"
+        f"Covers {len(recent_docs)} recently updated file(s) with distilled takeaways and direct Pack/Cold links.\n\n"
+        "## Recent Activity Digest\n\n"
+    )
+    digest_blocks: list[str] = []
+    cur_bytes = utf8_len(header)
+
+    for doc in recent_docs:
+        rel_str = doc["path"].as_posix()
+        kb_sz = doc["body_bytes"] / 1024.0
+        d_str = doc["sort_d"].isoformat() if doc["sort_d"] != date.min else "recent"
+        packs = doc_to_pack_urls.get(rel_str, [])
+        colds = doc_to_cold_urls.get(rel_str, [])
+
+        lines = [f"- **{doc['title']}** (`{rel_str}`, {kb_sz:.1f} KB, Updated: {d_str})"]
+        if packs:
+            p_ref = packs[0] if len(packs) == 1 else f"{packs[0]} .. ({len(packs)} parts)"
+            lines.append(f"  - Pack: {p_ref}")
+        if colds:
+            c_ref = colds[0] if len(colds) == 1 else f"{colds[0]} .. ({len(colds)} bundles)"
+            lines.append(f"  - Cold: {c_ref}")
+        if doc["prompts"]:
+            lines.append(f"  - Prompts: {' | '.join(doc['prompts'][:2])}")
+        elif doc["sections"]:
+            lines.append(f"  - Sections: {', '.join(doc['sections'][:4])}")
+
+        blk = "\n".join(lines) + "\n"
+        if cur_bytes + utf8_len(blk) > MAX_RECENT_DIGEST_BYTES and digest_blocks:
+            digest_blocks.append(f"\n_...and {len(recent_docs) - len(digest_blocks)} more recent files (see `llms.txt`)._\n")
+            break
+        digest_blocks.append(blk)
+        cur_bytes += utf8_len(blk)
+
+    inline_blocks: list[str] = []
+    inline_header = "\n## Recent Distilled & Compact Notes (Full Inline)\n"
+    inline_bytes = utf8_len(inline_header)
+    for doc in recent_docs:
+        rel_str = doc["path"].as_posix()
+        dist = distilled_by_source.get(rel_str)
+        if dist and dist["body_bytes"] <= 10_000:
+            blk = format_file_block(dist["path"], dist["body"])
+        elif doc["body_bytes"] <= MAX_RECENT_FILE_BYTES:
+            blk = format_file_block(doc["path"], doc["body"])
+        else:
+            continue
+
+        b_size = utf8_len(blk)
+        if cur_bytes + inline_bytes + b_size > MAX_RECENT_TOTAL_BYTES:
+            break
+        inline_blocks.append(blk)
+        inline_bytes += b_size
+
+    out = [header + "".join(digest_blocks)]
+    if inline_blocks:
+        out.append(inline_header + "".join(inline_blocks))
+    return "".join(out)
+
+def build_search_index(graph: dict, doc_to_pack_urls: dict[str, list[str]], journal: dict) -> list[dict]:
+    docs_meta = graph.get("docs", {})
+    neighbors = graph.get("neighbors", {})
+    chats_j = journal.get("chats", {})
+
+    items = []
+    for doc_id, dm in docs_meta.items():
+        jrec = chats_j.get(doc_id, {})
+        nbs = []
+        for nb in neighbors.get(doc_id, [])[:5]:
+            p_urls = doc_to_pack_urls.get(nb["doc_id"], [])
+            nbs.append({
+                "title": nb["title"],
+                "subject": nb["subject"],
+                "score": nb["score"],
+                "url": p_urls[0] if p_urls else (nb.get("target_url") or nb.get("raw_url")),
+            })
+        p_urls = doc_to_pack_urls.get(doc_id, [])
+        items.append({
+            "doc_id": doc_id,
+            "type": dm.get("doc_type", "chat"),
+            "subject": dm.get("subject", "miscellaneous"),
+            "title": dm.get("title", doc_id),
+            "date": dm.get("date", ""),
+            "concepts": dm.get("concepts", []),
+            "summary": jrec.get("summary") or dm.get("summary", ""),
+            "pack_url": p_urls[0] if p_urls else "",
+            "distilled_url": dm.get("distilled_url", ""),
+            "raw_url": dm.get("raw_url", ""),
+            "related": nbs,
+        })
+
+    (OUT_DIR / "search-index.json").write_text(
+        json.dumps({"updated_at": TODAY.isoformat(), "items": items}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return items
+
+def build_journey_payload(journal: dict) -> dict:
+    chats = journal.get("chats", {})
+    mistakes = []
+    mocks = []
+    topic_counts: dict[str, int] = {}
+    error_counts: dict[str, int] = {}
+
+    for rel, rec in chats.items():
+        for m in rec.get("mistakes", []):
+            subj = (m.get("subject") or rec.get("subject") or "General").strip()
+            topic = (m.get("topic") or "General").strip()
+            err = (m.get("error") or "Review").strip()
+            mistakes.append({
+                "date": rec.get("date", ""),
+                "subject": subj,
+                "topic": topic,
+                "platform": m.get("platform", "Self"),
+                "error": err,
+                "action": m.get("action", ""),
+                "title": rec.get("title", rel),
+            })
+            key = f"{subj} -> {topic}"
+            topic_counts[key] = topic_counts.get(key, 0) + 1
+            error_counts[err] = error_counts.get(err, 0) + 1
+
+        for mk in rec.get("mocks", []):
+            mocks.append({
+                "date": rec.get("date", ""),
+                "platform": mk.get("platform", "Mock"),
+                "exam": mk.get("exam", "SBI PO"),
+                "score": mk.get("score", "-"),
+                "percentile": mk.get("percentile", "-"),
+                "weakest_area": mk.get("weakest_area", "-"),
+            })
+
+    prelims_days = (date(2027, 8, 15) - TODAY).days
+    mains_days = (date(2027, 9, 20) - TODAY).days
+
+    return {
+        "prelims_days": prelims_days,
+        "mains_days": mains_days,
+        "total_distilled": len(chats),
+        "mistakes": sorted(mistakes, key=lambda x: x["date"], reverse=True),
+        "mocks": sorted(mocks, key=lambda x: x["date"], reverse=True),
+        "top_topics": sorted(topic_counts.items(), key=lambda x: x[1], reverse=True)[:12],
+        "error_breakdown": sorted(error_counts.items(), key=lambda x: x[1], reverse=True),
     }
 
-    if (payload.action === 'get_pdf') {
-      const existing = DriveApp.getFileById(payload.fileId);
-      if (existing.isTrashed()) {
-        return jsonResponse_({ ok: false, error: 'Existing PDF is trashed' });
-      }
-      const bytes = existing.getBlob().getBytes();
-      return jsonResponse_({ ok: true, pdfB64: Utilities.base64Encode(bytes) });
+def build_interview_scenarios(journal: dict) -> list[dict]:
+    base = [
+        {
+            "id": "ge-first-speaker",
+            "category": "SBI PO Group Exercise",
+            "title": "Be Speaker #1 in Group Exercise (GE)",
+            "framework": "P-R-E-P: Point (1 crisp stance) -> Reason (why) -> Example (banking/economy) -> Point (invite group)",
+            "prompt": "Topic: 'Should public sector banks prioritize rural financial inclusion over short-term profitability?' Open the table as Speaker #1 in 30 seconds.",
+            "sample_opener": "Good morning everyone. To kick things off, I believe profitability and financial inclusion are complementary rather than mutually exclusive—sustainable branch economics enables deeper rural credit over time. Let's evaluate both operational cost and digital onboarding models.",
+        },
+        {
+            "id": "panel-intro",
+            "category": "SBI PO Personal Interview",
+            "title": "Panel Entry & Bio Icebreaker",
+            "framework": "Past -> Present -> Future + Hook (give the panel 1 strong curiosity hook to ask next)",
+            "prompt": "Good morning, please have a seat. Tell us briefly about yourself and why you are shifting into banking as a Probationary Officer.",
+            "sample_opener": "Good morning Sir, good morning Ma'am. I'm from [City] with a background in [Field], and over the past year I've built systematic problem-solving habits around quantitative analysis and banking awareness—which drew me to SBI PO's blend of credit judgment and frontline leadership.",
+        },
+        {
+            "id": "casual-small-talk",
+            "category": "Conversation Initiation",
+            "title": "Break the Ice With a Peer or Senior",
+            "framework": "O-B-Q: Observation (shared setting) -> Bridge (brief personal note) -> Open Question (how/what)",
+            "prompt": "You are waiting outside a seminar or mock-test center next to someone reviewing notes. Start a natural 2-sentence conversation without feeling awkward.",
+            "sample_opener": "Hey, I noticed you're working through PracticeMock Mains puzzles—their floor-based sets have been brutal lately. How are you pacing yourself on the 2-variable ones?",
+        },
+        {
+            "id": "unfamiliar-rbi",
+            "category": "SBI PO Personal Interview",
+            "title": "Bridge an Unfamiliar Banking / RBI Question",
+            "framework": "Acknowledge Honestly -> Anchor Known Principle -> Ask/Frame Constructively",
+            "prompt": "Panelist asks: 'What is your view on the RBI's recent liquidity framework changes and NBFC co-lending norms?' Open smoothly even if you only recall the broad concept.",
+            "sample_opener": "Thank you for that question, Sir. While I don't want to guess exact circular numbers from memory, from a risk-management lens the RBI's priority is balancing credit flow through NBFC co-lending with stronger capital and liquidity buffers across banks.",
+        },
+    ]
+
+    # Inject 2 dynamic scenarios from latest GA/mistakes in journal
+    chats = sorted(
+        journal.get("chats", {}).values(),
+        key=lambda c: (c.get("date", ""), c.get("mtime", 0)),
+        reverse=True,
+    )
+    for idx, c in enumerate(chats[:25]):
+        subj = (c.get("subject") or "").lower()
+        if any(k in subj for k in ("ga", "general", "bank", "english")):
+            base.append({
+                "id": f"dyn-{idx}",
+                "category": f"From Your Notes ({c.get('subject', 'GA')})",
+                "title": f"Explain: {c.get('title', 'Current Topic')[:55]}",
+                "framework": "O-B-Q / Headline -> Impact on Banks -> Your Takeaway",
+                "prompt": f"Summarize '{c.get('title', 'this topic')}' aloud in 30 seconds for an interview panel, then end with one follow-up angle.",
+                "sample_opener": f"Sure—at its core, {c.get('summary', '')[:200]}",
+            })
+            if len(base) >= 6:
+                break
+    return base
+
+HTML_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>AI KB — Packs, Semantic, Audio & SBI PO Interview</title>
+  <style>
+    :root {
+      --bg: #0b1020; --card: #141b2d; --card2: #1b243b; --border: #283454;
+      --text: #eef2ff; --muted: #94a3b8; --accent: #3b82f6; --ok: #10b981; --warn: #f59e0b; --danger: #ef4444;
     }
-
-    const lock = LockService.getScriptLock();
-    lock.waitLock(30000);
-    try {
-      const props = PropertiesService.getScriptProperties();
-      const mdFolder = getOrCreateFolder_(CONFIG.MD_FOLDER_NAME);
-      const pdfFolder = getOrCreateFolder_(CONFIG.PDF_FOLDER_NAME);
-      const stateFile = getOrCreateStateFile_(props, mdFolder);
-      const state = readState_(stateFile);
-
-      const prev = Object.assign({}, state.files[payload.sourceId] || {});
-
-      if (payload.mode === 'append' && typeof payload.expectedTc === 'number' &&
-          typeof prev.tc === 'number' && prev.tc !== payload.expectedTc) {
-        return jsonResponse_({ ok: false, error: 'Stale delta: expectedTc mismatch' });
-      }
-
-      if (prev.p && payload.mode !== 'new_part') {
-        try {
-          const old = DriveApp.getFileById(prev.p);
-          if (!old.isTrashed()) old.setTrashed(true);
-        } catch (err) {}
-      }
-      const dupes = pdfFolder.getFilesByName(payload.pdfName);
-      while (dupes.hasNext()) {
-        const df = dupes.next();
-        if (!df.isTrashed()) df.setTrashed(true);
-      }
-
-      const bytes = Utilities.base64Decode(payload.pdfB64);
-      const blob = Utilities.newBlob(bytes, 'application/pdf', payload.pdfName);
-      const created = pdfFolder.createFile(blob);
-
-      prev.p = created.getId();
-      prev.pt = payload.updatedMs;
-      if (typeof payload.nextTc === 'number') prev.tc = payload.nextTc;
-      if (payload.nextTh) prev.th = payload.nextTh;
-      prev.part = payload.part || 1;
-      prev.partStartTc = payload.partStartTc || 0;
-      delete prev.qa;
-      delete prev.baselineSettled;
-
-      state.files[payload.sourceId] = prev;
-      stateFile.setContent(JSON.stringify(state));
-
-      return jsonResponse_({ ok: true, pdfId: created.getId() });
-    } finally {
-      lock.releaseLock();
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text); padding: 14px 12px 96px;
     }
-  } catch (err) {
-    return jsonResponse_({ ok: false, error: err.message });
-  }
-}
-
-function jsonResponse_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
-}
-
-function pushJobToGitHub_(path, obj, token) {
-  const url = `https://api.github.com/repos/${CONFIG.GITHUB_OWNER}/${CONFIG.GITHUB_REPO}/contents/${path}`;
-  const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' };
-
-  let sha = null;
-  const getResp = UrlFetchApp.fetch(url, { method: 'get', headers, muteHttpExceptions: true });
-  if (getResp.getResponseCode() === 200) {
-    try { sha = JSON.parse(getResp.getContentText()).sha; } catch (e) {}
-  }
-
-  const body = {
-    message: `Queue ${path}`,
-    content: Utilities.base64Encode(JSON.stringify(obj), Utilities.Charset.UTF_8),
-    branch: CONFIG.GITHUB_BRANCH
-  };
-  if (sha) body.sha = sha;
-
-  const putResp = UrlFetchApp.fetch(url, {
-    method: 'put', contentType: 'application/json', headers,
-    payload: JSON.stringify(body), muteHttpExceptions: true
-  });
-  const code = putResp.getResponseCode();
-  if (code !== 200 && code !== 201) {
-    console.error(`GitHub PUT failed (${code}): ${putResp.getContentText()}`);
-    return false;
-  }
-  return true;
-}
-
-function triggerGitHubWorkflow_(token) {
-  const url = `https://api.github.com/repos/${CONFIG.GITHUB_OWNER}/${CONFIG.GITHUB_REPO}/actions/workflows/build-pdfs.yml/dispatches`;
-  const resp = UrlFetchApp.fetch(url, {
-    method: 'post', contentType: 'application/json',
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
-    payload: JSON.stringify({ ref: CONFIG.GITHUB_BRANCH }), muteHttpExceptions: true
-  });
-  const code = resp.getResponseCode();
-  if (code !== 204 && code !== 200) {
-    console.error(`GitHub workflow trigger failed (${code}): ${resp.getContentText()}`);
-  }
-}
-
-/* ===== Text Cleaning & Extraction (CommonMark Fence-Safe) ===== */
-
-function joinStreamText_(a, b) {
-  if (!a) return b || '';
-  if (!b) return a;
-  if (/\s$/.test(a) || /^\s/.test(b)) return a + b;
-  if (/^[,.;:!?)}\]\'"*]/.test(b) || /[(\[{\"\'*-]$/.test(a)) return a + b;
-  return a + ' ' + b;
-}
-
-function cleanTextArtifacts_(raw) {
-  const rawLines = String(raw || '').replace(/\r\n?/g, '\n').replace(/\f/g, '\n').split('\n');
-  const code = [];
-  const rebuilt = [];
-  let inFence = false;
-  let fenceChar = '';
-  let fenceLen = 0;
-  let fenceBuf = [];
-
-  for (let i = 0; i < rawLines.length; i++) {
-    const line = rawLines[i];
-    if (!inFence) {
-      const openM = line.match(/^[ \t]{0,3}(`{3,}|~{3,})(.*)$/);
-      if (openM) {
-        const marker = openM[1];
-        const info = openM[2] || '';
-        if (!(marker.charAt(0) === '`' && info.indexOf('`') !== -1)) {
-          inFence = true;
-          fenceChar = marker.charAt(0);
-          fenceLen = marker.length;
-          fenceBuf = [line];
-          continue;
-        }
-      }
-      rebuilt.push(line);
-    } else {
-      fenceBuf.push(line);
-      const closeRe = new RegExp('^[ \\t]{0,3}' + fenceChar + '{' + fenceLen + ',}[ \\t]*$');
-      if (closeRe.test(line)) {
-        const tok = `\u0000CD_${code.length}\u0000`;
-        code.push(fenceBuf.join('\n'));
-        rebuilt.push(tok);
-        inFence = false;
-        fenceChar = '';
-        fenceLen = 0;
-        fenceBuf = [];
-      }
+    .wrap { max-width: 860px; margin: 0 auto; }
+    h1 { font-size: 1.25rem; margin: 0 0 4px; }
+    .sub { font-size: 0.84rem; color: var(--muted); margin-bottom: 12px; }
+    .mode-nav { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+    .mode-btn {
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      padding: 8px 12px; border-radius: 10px; font-size: 0.83rem; font-weight: 600; cursor: pointer;
     }
-  }
-  if (inFence && fenceBuf.length > 0) {
-    const tok = `\u0000CD_${code.length}\u0000`;
-    code.push(fenceBuf.join('\n') + '\n' + fenceChar.repeat(fenceLen));
-    rebuilt.push(tok);
-  }
-
-  let text = rebuilt.join('\n').replace(/`[^`\n]+`/g, m => {
-    const tok = `\u0000CD_${code.length}\u0000`;
-    code.push(m);
-    return tok;
-  });
-
-  const math = [];
-  const stashMath = m => {
-    const tok = `\u0000MT_${math.length}\u0000`;
-    math.push(m);
-    return tok;
-  };
-  text = text
-    .replace(/(?<!\\)\$\$[\s\S]+?(?<!\\)\$\$/g, stashMath)
-    .replace(/(?<!\\)\$(?!\s)(?:\\\$|[^$\n])+?(?<!\s)(?<!\\)\$(?!\d)/g, stashMath);
-
-  text = text
-    .replace(/!?\[([^\]]*)\]\((?:https?:\/\/|mailto:)[^)\s]+\)/gi, '$1')
-    .replace(/<(?:https?:\/\/|mailto:)[^>\\s]+>/gi, '')
-    .replace(/\b(?:https?:\/\/|mailto:)[^\s)\]>"]+/gi, '')
-    .replace(/【[^】]*】/g, '')
-    .replace(/\[(?:cite_start|cite_end|cite:[^\]]*|source|citation needed)\]/gi, '')
-    .replace(/\[(?:\d+(?:\s*[-–,]\s*\d+)*)\]/g, '')
-    .replace(/\(\s*\)/g, '')
-    .replace(/\*\*([^\n*]+?)\*\*/g, (_, inner) => {
-      const lead = (/^\s+/.exec(inner) || [''])[0], trail = (/\s+$/.exec(inner) || [''])[0], core = inner.trim();
-      return core ? `${lead}**${core}**${trail}` : '';
-    })
-    .replace(/([.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')
-    .replace(/([A-Za-z0-9.!?,:;])[ \t]+\*(?=[.,;:!?)]|$)/g, '$1*')
-    .replace(/^[ \t]*(?:[-=]{2,}[ \t]*)?Page[ \t]+\d+(?:[ \t]+of[ \t]+\d+)?(?:[ \t]*[-=]{2,})?[ \t]*$/gim, '')
-    .replace(/([A-Za-z]{2,})-\n([A-Za-z]{2,})/g, '$1$2');
-
-  const lines = text.split('\n'), out = [];
-  let tbl = [];
-  const isSep = l => l.includes('|') && /^\|?\s*:?[-–—]{1,}:?\s*(\|\s*:?[-–—]{1,}:?\s*)+\|?$/.test(l.trim());
-  const isStruct = l => {
-    const t = l.trim();
-    return !t || /^#{1,6}\s/.test(t) || /^[-*+]\s/.test(t) || /^\d+[.)]\s/.test(t) ||
-           /^>\s?/.test(t) || /^(-{3,}|\*{3,}|_{3,})$/.test(t) || /^\u0000(?:CD|MT)_\d+\u0000$/.test(t);
-  };
-  const flushTbl = () => {
-    if (!tbl.length) return;
-    if (out.length && out[out.length - 1].trim() !== '') out.push('');
-    const splitR = r => r.replace(/^\|/, '').replace(/(^|[^\\])\|$/, '$1').replace(/\\\|/g, '\u0000P\u0000')
-      .split('|').map(c => c.replace(/\u0000P\u0000/g, '|').trim());
-    const parsed = tbl.map(splitR);
-    const cols = Math.max(...parsed.map(r => r.length));
-    tbl.forEach((rawRow, idx) => {
-      const cells = parsed[idx].slice(0, cols);
-      while (cells.length < cols) cells.push('');
-      if (isSep(rawRow)) {
-        out.push('| ' + cells.map(c => (c.startsWith(':') && c.endsWith(':')) ? ':---:' : (c.startsWith(':') ? ':---' : (c.endsWith(':') ? '---:' : '---'))).join(' | ') + ' |');
-      } else {
-        out.push('| ' + cells.map(c => c.replace(/\|/g, '\\|')).join(' | ') + ' |');
-      }
-    });
-    out.push('');
-    tbl = [];
-  };
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i], t = line.trim();
-    const isTbl = /^\|.*\|$/.test(t) || (t.includes('|') && (tbl.length > 0 || (i + 1 < lines.length && isSep(lines[i + 1]))));
-    if (isTbl) { tbl.push(t); continue; }
-    flushTbl();
-    if (out.length && !isStruct(line) && !isStruct(out[out.length - 1]) && !/  $/.test(out[out.length - 1])) {
-      out[out.length - 1] = out[out.length - 1].replace(/\s+$/, '') + ' ' + t;
-    } else {
-      out.push(line);
+    .mode-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .chip {
+      border: 1px solid var(--border); background: var(--card); color: var(--text);
+      padding: 6px 10px; border-radius: 999px; font-size: 0.8rem; cursor: pointer; white-space: nowrap;
     }
-  }
-  flushTbl();
-
-  return out.join('\n')
-    .replace(/(\S) {2,}/g, '$1 ')
-    .replace(/\u0000MT_(\d+)\u0000/g, (_, i) => math[Number(i)])
-    .replace(/\u0000CD_(\d+)\u0000/g, (_, i) => code[Number(i)])
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-function extractCleanChat_(data, file) {
-  const title = file.getName().replace(/\.(json|prompt|txt)$/i, '') || 'Untitled prompt';
-  const model = data.runSettings?.model ? String(data.runSettings.model).replace(/^models\//, '') : 'unknown';
-  const updatedIso = file.getLastUpdated().toISOString();
-  const rawSys = data.systemInstruction
-    ? (typeof data.systemInstruction === 'string'
-        ? data.systemInstruction
-        : (data.systemInstruction.text || (data.systemInstruction.parts || []).map(p => p.text || '').join('')))
-    : '';
-  const systemInstruction = rawSys ? cleanTextArtifacts_(rawSys) : '';
-
-  const fence = String.fromCharCode(96, 96, 96);
-  const rawTurns = [];
-  const appendItem = (role, item, joiner) => {
-    const lastTurn = rawTurns[rawTurns.length - 1];
-    if (lastTurn && lastTurn.role === role) {
-      const lastItem = lastTurn.items[lastTurn.items.length - 1];
-      if (lastItem && lastItem.type === item.type && (item.type === 'text' || item.type === 'thought')) {
-        lastItem.text = joiner(lastItem.text, item.text);
-        return;
-      }
-      lastTurn.items.push(item);
-    } else {
-      rawTurns.push({ role, items: [item] });
+    .chip.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+    .chip.ok { background: var(--ok); border-color: var(--ok); color: #052e16; font-weight: 600; }
+    .search, input[type="password"], textarea, select {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); font-size: 0.92rem; margin-bottom: 10px;
     }
-  };
-
-  const extractRawParts = (role, parts) => {
-    for (const p of (parts || [])) {
-      if (!p) continue;
-      const th = Boolean(p.thought || p.isThought);
-      if (th && !CONFIG.INCLUDE_THOUGHTS) continue;
-      if (p.text) appendItem(role, { type: th ? 'thought' : 'text', text: String(p.text) }, (a, b) => a + b);
-      else if (p.inlineData?.data && String(p.inlineData.mimeType || '').startsWith('image/')) {
-        appendItem(role, { type: 'image_b64', mimeType: p.inlineData.mimeType, data: p.inlineData.data }, null);
-      } else if (p.executableCode?.code) {
-        const lang = (p.executableCode.language || 'python').toLowerCase();
-        appendItem(role, { type: 'text', text: `\n${fence}${lang}\n${p.executableCode.code}\n${fence}\n` }, joinStreamText_);
-      } else if (p.codeExecutionResult?.output) {
-        appendItem(role, { type: 'text', text: `\n**Execution Output:**\n${fence}text\n${p.codeExecutionResult.output}\n${fence}\n` }, joinStreamText_);
-      }
+    .tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 10px; }
+    .section-title {
+      font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.06em;
+      color: #93c5fd; margin: 16px 2px 8px; font-weight: 700;
     }
-  };
-
-  if (Array.isArray(data.chunkedPrompt?.chunks)) {
-    for (const c of data.chunkedPrompt.chunks) {
-      const role = String(c.role || '').toLowerCase() === 'user' ? 'User' : (String(c.role || '').toLowerCase() === 'model' ? 'Model' : 'Other');
-      if (Array.isArray(c.parts)) extractRawParts(role, c.parts);
-      else {
-        const th = Boolean(c.isThought || c.thought);
-        if ((!th || CONFIG.INCLUDE_THOUGHTS) && c.text) appendItem(role, { type: th ? 'thought' : 'text', text: String(c.text) }, joinStreamText_);
-        if (c.inlineImage?.data) appendItem(role, { type: 'image_b64', mimeType: c.inlineImage.mimeType || 'image/png', data: c.inlineImage.data }, null);
-        if (c.driveImage?.id) appendItem(role, { type: 'image_drive', fileId: c.driveImage.id }, null);
-      }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 12px; margin-bottom: 10px;
     }
-  } else if (Array.isArray(data.contents)) {
-    for (const c of data.contents) {
-      extractRawParts(String(c.role || '').toLowerCase() === 'user' ? 'User' : 'Model', c.parts);
+    .card.selected { border-color: var(--accent); background: var(--card2); }
+    .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .title { font-size: 0.96rem; font-weight: 600; line-height: 1.3; }
+    .meta { font-size: 0.78rem; color: var(--muted); margin-top: 4px; line-height: 1.4; }
+    .badge {
+      display: inline-block; font-size: 0.72rem; padding: 2px 7px; border-radius: 999px;
+      background: #1e293b; color: #cbd5e1; margin-right: 6px;
     }
-  }
-
-  const turns = [];
-  for (const turn of rawTurns) {
-    const cleanedItems = [];
-    for (const item of turn.items) {
-      if (item.type === 'text' || item.type === 'thought') {
-        const clean = cleanTextArtifacts_(item.text);
-        if (clean) cleanedItems.push({ type: item.type, text: clean });
-      } else cleanedItems.push(item);
+    .badge.idx { background: #312e81; color: #c7d2fe; border: 1px solid #4f46e5; }
+    .btns { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
+    button {
+      border: 1px solid var(--border); background: #223052; color: #fff;
+      padding: 7px 11px; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
     }
-    if (cleanedItems.length) turns.push({ role: turn.role, items: cleanedItems });
-  }
-  return { title, model, updatedIso, systemInstruction, turns };
-}
-
-function formatTurnsMd_(turns) {
-  const lines = [];
-  for (const turn of turns) {
-    const body = turn.items.filter(i => i.type === 'text' || i.type === 'thought')
-      .map(i => i.type === 'thought' ? `<details>\n<summary>Thinking Process</summary>\n\n${i.text}\n\n</details>` : i.text)
-      .join('\n\n');
-    if (body.trim()) lines.push(`## ${turn.role}`, '', body, '', '---', '');
-  }
-  return lines;
-}
-
-function renderCleanMd_(chat) {
-  const lines = [`# ${chat.title}`, ''];
-  if (CONFIG.INCLUDE_METADATA) {
-    lines.push(`> **Model:** ${chat.model} | **Updated:** ${chat.updatedIso.replace('T', ' ').slice(0, 16)} UTC`, '', '---', '');
-  }
-  if (chat.systemInstruction) lines.push('## System Instructions', '', chat.systemInstruction, '', '---', '');
-  lines.push(...formatTurnsMd_(chat.turns));
-  return lines.join('\n').trim() + '\n';
-}
-
-function renderContinuationMd_(chat, turns, startIdx, endIdx, partNum) {
-  const lines = [];
-  if (partNum) {
-    lines.push(`# ${chat.title} (Part ${partNum})`, '');
-  }
-  const rangeLabel = `Turns ${startIdx + 1}–${endIdx}`;
-  if (CONFIG.INCLUDE_METADATA) {
-    lines.push(`> **Continuation (${rangeLabel})** | **Model:** ${chat.model} | **Updated:** ${chat.updatedIso.replace('T', ' ').slice(0, 16)} UTC`, '', '---', '');
-  } else {
-    lines.push(`> **Continuation (${rangeLabel})**`, '', '---', '');
-  }
-  lines.push(...formatTurnsMd_(turns));
-  return lines.join('\n').trim() + '\n';
-}
-
-function getSourceFolders_() {
-  const out = [];
-  const seenIds = new Set();
-  const addFolder = f => {
-    if (f && !f.isTrashed() && !seenIds.has(f.getId())) {
-      seenIds.add(f.getId());
-      out.push(f);
+    button.copy-btn { background: var(--accent); border-color: var(--accent); }
+    button.copy-btn.idx-btn { background: #4f46e5; border-color: #6366f1; }
+    button.copy-btn.copied { background: var(--ok); border-color: var(--ok); color: #052e16; }
+    button.sel-btn.on { background: #1d4ed8; border-color: #60a5fa; }
+    button.rec-btn { background: #b91c1c; border-color: #ef4444; }
+    button.good-btn { background: #047857; border-color: #10b981; }
+    details { margin-top: 8px; }
+    summary { font-size: 0.78rem; color: var(--muted); cursor: pointer; }
+    .parts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+    .part-btn { background: #0f172a; font-size: 0.75rem; padding: 4px 8px; border-radius: 6px; }
+    .batch-btn { background: #1e293b; border-color: #475569; font-size: 0.75rem; padding: 5px 9px; border-radius: 6px; }
+    .rel-list { margin: 6px 0 0; padding-left: 16px; font-size: 0.78rem; color: var(--muted); }
+    .rel-list a { color: #93c5fd; text-decoration: none; }
+    .hidden { display: none; }
+    .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
+    .stat-num { font-size: 1.45rem; font-weight: 700; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { text-align: left; padding: 7px; border-bottom: 1px solid var(--border); }
+    audio { width: 100%; margin-top: 8px; }
+    .toggle-pill {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      background: #17213a; border: 1px solid #304473; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px;
     }
-  };
-  for (const n of [...CONFIG.SOURCE_FOLDER_NAMES, CONFIG.KB_FOLDER_NAME]) {
-    const it = DriveApp.getFoldersByName(n);
-    while (it.hasNext()) addFolder(it.next());
-  }
-  const queries = [
-    `title contains '${CONFIG.KB_FOLDER_NAME}' and trashed = false`,
-    `title contains 'core' and trashed = false`
-  ];
-  for (const qStr of queries) {
-    try {
-      const q = DriveApp.searchFolders(qStr);
-      while (q.hasNext()) {
-        const f = q.next();
-        const name = f.getName().trim();
-        if (/^kb$/i.test(name) || /\[(kb|core)\]/i.test(name) || /\/kb(\/|$)/i.test(name)) {
-          addFolder(f);
-        }
-      }
-    } catch (e) {}
-  }
-  return out;
-}
+    .switch { position: relative; display: inline-block; width: 46px; height: 26px; flex-shrink: 0; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute; cursor: pointer; inset: 0; background: #334155; border-radius: 26px; transition: .2s;
+    }
+    .slider:before {
+      position: absolute; content: ""; height: 20px; width: 20px; left: 3px; bottom: 3px;
+      background: white; border-radius: 50%; transition: .2s;
+    }
+    input:checked + .slider { background: var(--ok); }
+    input:checked + .slider:before { transform: translateX(20px); }
+    .meter-wrap { height: 8px; background: #0f172a; border-radius: 99px; overflow: hidden; margin: 8px 0; }
+    .meter-fill { height: 100%; width: 0%; background: var(--ok); transition: width 0.08s; }
+    .coach-box { background: #0f172a; border: 1px solid var(--border); border-radius: 10px; padding: 10px; margin-top: 10px; font-size: 0.86rem; }
+    .bar {
+      position: fixed; left: 0; right: 0; bottom: 0; background: #0f172a;
+      border-top: 1px solid var(--border); padding: 10px 12px; display: none;
+      align-items: center; justify-content: space-between; gap: 10px; z-index: 20;
+    }
+    .bar.show { display: flex; }
+    .bar-info { font-size: 0.84rem; }
+    .bar-info.over { color: #fca5a5; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>AI KB — Packs, Semantic, Audio & SBI PO Interview</h1>
+    <div class="sub" id="subInfo"></div>
+    <div class="quick" id="quickBar"></div>
 
-function getOrCreateFolder_(name) {
-  const it = DriveApp.getFoldersByName(name);
-  while (it.hasNext()) { const f = it.next(); if (!f.isTrashed()) return f; }
-  return DriveApp.createFolder(name);
-}
+    <div class="mode-nav">
+      <button class="mode-btn active" data-mode="packs">📚 Subject Packs</button>
+      <button class="mode-btn" data-mode="semantic">🧠 Semantic Clusters</button>
+      <button class="mode-btn" data-mode="search">🔎 Semantic Search</button>
+      <button class="mode-btn" data-mode="journey">🎯 Journey & Mistakes</button>
+      <button class="mode-btn" data-mode="audio">🎙️ Audio & Interview</button>
+    </div>
 
-function collectFiles_(folder, visited, out, sinceIso) {
-  const id = folder.getId();
-  if (visited.has(id)) return;
-  visited.add(id);
-  const fi = sinceIso
-    ? folder.searchFiles(`trashed = false and modifiedDate > "${sinceIso}"`)
-    : folder.getFiles();
-  while (fi.hasNext()) out.push(fi.next());
-  const si = folder.getFolders();
-  while (si.hasNext()) {
-    const s = si.next();
-    if (!s.isTrashed()) collectFiles_(s, visited, out, sinceIso);
-  }
-}
+    <section id="view-packs">
+      <input class="search" id="searchBox" type="search" placeholder="Search subject, chapter, or chat..." />
+      <div class="tabs" id="subjectTabs"></div>
+      <div id="listRoot"></div>
+    </section>
 
-function cleanName_(raw) {
-  return raw.replace(/\.(json|prompt|txt)$/i, '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'Untitled prompt';
-}
+    <section id="view-semantic" class="hidden">
+      <input class="search" id="semanticSearchBox" type="search" placeholder="Filter cross-folder semantic clusters..." />
+      <div id="semanticRoot"></div>
+    </section>
+
+    <section id="view-search" class="hidden">
+      <input class="search" id="docSearchBox" type="search" placeholder="Search concepts, formulas, Oliveboard, Apps Script across all folders..." />
+      <div id="docSearchRoot"></div>
+    </section>
+
+    <section id="view-journey" class="hidden">
+      <div class="stats-grid" id="journeyStats"></div>
+      <div class="section-title">Top Recurring Weak Topics</div>
+      <div class="card" id="weakTopicsBox"></div>
+      <div class="section-title">Recent Mistakes & Drills</div>
+      <div class="card" style="overflow-x:auto;"><table id="mistakesTable"></table></div>
+      <div class="section-title">Mock Scoreboard</div>
+      <div class="card" style="overflow-x:auto;"><table id="mocksTable"></table></div>
+    </section>
+
+    <section id="view-audio" class="hidden">
+      <!-- Dedicated Conversation Initiation Toggle -->
+      <div class="toggle-pill">
+        <div>
+          <div class="title">🗣️ Conversation Initiation Mode</div>
+          <div class="meta">Focus on the first 5–30s: 3-2-1 speak-first countdown, reaction-delay timer, and opener frameworks (O-B-Q / P-R-E-P).</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="initiationToggle" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <!-- Browser-Only Live AI Coach Toggle -->
 ```
-
-*(Note: After deploying this `Untitled.gs` as a **New version**, if any legacy `md_sync_*` records from earlier didn't get `stopPdfFloodAndRestoreBaseline()` run yet, tap `stopPdfFloodAndRestoreBaseline` once before letting the trigger run.)*
-
----

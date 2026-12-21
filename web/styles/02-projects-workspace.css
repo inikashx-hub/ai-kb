@@ -61,7 +61,7 @@
   color: #ffffff;
 }
 
-#tutorPinThreadBtn[aria-pressed="true"] {
+#tutorPinThreadBtn[aria-checked="true"] {
   background: rgba(16, 185, 129, 0.16);
   border-color: var(--ok);
   color: var(--ok-text);

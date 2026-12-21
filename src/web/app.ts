@@ -30,6 +30,7 @@ import {
 } from "./features/tutor-storage.js";
 import {
   getClientFocusState,
+  initInspectorToggleBindings,
   refreshTasksData,
   renderBoundaryProactiveNudge,
   renderHomePriorityDeck,
@@ -141,6 +142,7 @@ export function bootstrapApp(): void {
   initAuthWorkspaceModalListeners();
   initBrowserTakeoverModalListeners();
   initRoutineControls();
+  initInspectorToggleBindings();
   initTutorBindings();
 
   bindMorningBriefPanelEvents("home");

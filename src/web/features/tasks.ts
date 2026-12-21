@@ -1,4 +1,5 @@
 import {
+  PROJECT_QBAT_CONFIG_KEY,
   PROJECT_QUIZ_FLASHCARDS_KEY,
   appState,
   flashcardDeck,
@@ -52,6 +53,14 @@ const PROACTIVE_CAL_KEY = "ai_kb_proactive_calibration_v1";
 const PROACTIVE_INTENTIONS_KEY = "ai_kb_prospective_intentions_v1";
 const PROACTIVE_AUDIT_KEY = "ai_kb_proactive_audit_v1";
 const TOPIC_PRACTICED_KEY = "ai_kb_topic_practiced_v1";
+const WEBHOOK_AUTO_TRIAGE_KEY = "ai_kb_webhook_auto_triage_v1";
+
+let standingFilterMode = "all";
+let kgSourceFilter = "all";
+let kgWindowFilter = "all";
+let kgDateFrom = "";
+let kgDateTo = "";
+let kgSearchQuery = "";
 
 export const tutorRoutineRunsCache = new Map<string, any[]>();
 let telemetrySyncTimer: any = null;
@@ -233,7 +242,72 @@ export async function syncProactiveTelemetryToEdge(): Promise<void> {
   } catch {}
 }
 
+export function renderIngestSummaryAndLists(): void {
+  const sources = Array.isArray(appState.edgeIngestState?.webhookSources) ? appState.edgeIngestState.webhookSources : [];
+  const events = Array.isArray(appState.edgeIngestState?.recentEvents) ? appState.edgeIngestState.recentEvents : [];
+  const meta = domEl("tasksIngestSummaryMeta");
+  if (meta) {
+    meta.textContent = `Sources: ${sources.length} · Events: ${events.length}`;
+  }
+  const srcList = domEl("tasksIngestSourcesList");
+  if (srcList) {
+    srcList.replaceChildren();
+    if (!sources.length) {
+      const empty = document.createElement("div");
+      empty.className = "meta";
+      empty.textContent = "No webhook sources configured yet.";
+      srcList.appendChild(empty);
+    } else {
+      for (const s of sources) {
+        const card = document.createElement("div");
+        card.className = "card";
+        const row = document.createElement("div");
+        row.className = "row";
+        const left = document.createElement("div");
+        const title = document.createElement("strong");
+        title.textContent = String(s.label || s.id || "Webhook");
+        const sub = document.createElement("div");
+        sub.className = "meta";
+        sub.textContent = `${s.subject || "General"} · Priority: ${s.priority || "normal"} · Auto-triage: ${s.autoTriage ? "On" : "Off"}`;
+        left.append(title, sub);
+        const tag = document.createElement("span");
+        tag.className = `meta-tag ${s.enabled !== false ? "ok" : ""}`;
+        tag.textContent = s.enabled !== false ? "Active" : "Paused";
+        row.append(left, tag);
+        card.appendChild(row);
+        srcList.appendChild(card);
+      }
+    }
+  }
+  const evList = domEl("tasksIngestEventsList");
+  if (evList) {
+    evList.replaceChildren();
+    if (!events.length) {
+      const empty = document.createElement("div");
+      empty.className = "meta";
+      empty.textContent = "No ingested events yet.";
+      evList.appendChild(empty);
+    } else {
+      for (const e of events.slice(0, 10)) {
+        const card = document.createElement("div");
+        card.className = "card";
+        const title = document.createElement("strong");
+        title.textContent = String(e.title || e.eventType || "Event");
+        const sub = document.createElement("div");
+        sub.className = "meta";
+        sub.textContent = `${e.source || "webhook"} · ${e.status || "received"}`;
+        card.append(title, sub);
+        evList.appendChild(card);
+      }
+    }
+  }
+}
+
 export async function refreshIngestStatus(): Promise<void> {
+  if (!appState.edgeWorkspaceUnlocked) {
+    renderIngestSummaryAndLists();
+    return;
+  }
   try {
     const endpoints = getUnifiedEdgeEndpoints();
     const resp = await edgeRelayAwareFetch(endpoints.ingestStatusUrl, { headers: edgeAuthHeaders() });
@@ -246,21 +320,38 @@ export async function refreshIngestStatus(): Promise<void> {
         recentEvents: Array.isArray(data?.events) ? data.events : [],
         telemetrySummary: data?.telemetry || null,
       };
-      const meta = domEl("tasksIngestSummaryMeta");
-      if (meta) {
-        meta.textContent = `Sources: ${appState.edgeIngestState.webhookSources.length} · Events: ${appState.edgeIngestState.recentEvents.length}`;
-      }
     }
   } catch {}
+  renderIngestSummaryAndLists();
 }
 
 export async function refreshKnowledgeGraphState(_opts: { quiet?: boolean } = {}): Promise<void> {
+  const meta = domEl("tasksKgSummaryMeta");
+  const buildLocalSummary = (suffix = "") => {
+    const parts = [`Filter: ${kgSourceFilter}`, `Window: ${kgWindowFilter}`];
+    if (kgWindowFilter === "custom" && (kgDateFrom || kgDateTo)) {
+      parts.push(`${kgDateFrom || "…"} → ${kgDateTo || "…"}`);
+    }
+    if (kgSearchQuery.trim()) parts.push(`Query: "${kgSearchQuery.trim()}"`);
+    return `${parts.join(" · ")}${suffix}`;
+  };
+  if (!appState.edgeWorkspaceUnlocked) {
+    if (meta) meta.textContent = buildLocalSummary(" (Sign in to load graph)");
+    return;
+  }
   try {
     const endpoints = getUnifiedEdgeEndpoints();
-    const resp = await edgeRelayAwareFetch(endpoints.knowledgeGraphUrl, { headers: edgeAuthHeaders() });
+    const url = new URL(endpoints.knowledgeGraphUrl, window.location.origin);
+    if (kgSourceFilter !== "all") url.searchParams.set("source", kgSourceFilter);
+    if (kgWindowFilter !== "all") url.searchParams.set("window", kgWindowFilter);
+    if (kgWindowFilter === "custom") {
+      if (kgDateFrom) url.searchParams.set("from", kgDateFrom);
+      if (kgDateTo) url.searchParams.set("to", kgDateTo);
+    }
+    if (kgSearchQuery.trim()) url.searchParams.set("q", kgSearchQuery.trim());
+    const resp = await edgeRelayAwareFetch(url.toString(), { headers: edgeAuthHeaders() });
     if (resp.ok) {
       const data = await resp.json().catch(() => ({}));
-      const meta = domEl("tasksKgSummaryMeta");
       if (meta) {
         const entities = Array.isArray(data?.entities) ? data.entities.length : 0;
         const relations = Array.isArray(data?.edges) ? data.edges.length : 0;
@@ -279,7 +370,13 @@ export function renderProactivePolicySection(): void {
   const listEl = domEl("tasksProactiveIntentionsList");
   const auditEl = domEl("tasksProactiveAuditList");
   if (sumEl) {
-    sumEl.textContent = `Posture: ${cal.posture || "balanced"} · Trust: ${Math.round((cal.trustScore ?? 0.78) * 100)}% · Accepted: ${cal.acceptedCount || 0} · Dismissed: ${cal.dismissedCount || 0} · Intentions: ${intentions.length}`;
+    sumEl.textContent = `Focus: ${cal.dndEnabled ? "dnd" : "idle"} · Posture: ${cal.posture || "balanced"} · Trust: ${Math.round((cal.trustScore ?? 0.78) * 100)}% · Accepted: ${cal.acceptedCount || 0} · Dismissed: ${cal.dismissedCount || 0} · Intentions: ${intentions.length}`;
+  }
+  const dndBtn = domEl("tasksProactiveDndBtn");
+  if (dndBtn) {
+    const isDnd = Boolean(cal.dndEnabled);
+    dndBtn.setAttribute("aria-pressed", String(isDnd));
+    dndBtn.textContent = isDnd ? "Deep Focus: On" : "Deep Focus: Off";
   }
   if (listEl) {
     listEl.innerHTML = intentions.length
@@ -360,9 +457,16 @@ export function renderStandingRulesSection(): void {
       .join("");
   }
 
+  const filteredRules = rules.filter((r: any) => {
+    const isEnabled = r.enabled !== false;
+    if (standingFilterMode === "active") return isEnabled;
+    if (standingFilterMode === "paused") return !isEnabled;
+    return true;
+  });
+
   if (listEl) {
-    listEl.innerHTML = rules.length
-      ? rules
+    listEl.innerHTML = filteredRules.length
+      ? filteredRules
           .map(
             (r: any) => `
               <div class="standing-rule-card">
@@ -379,7 +483,7 @@ export function renderStandingRulesSection(): void {
             `
           )
           .join("")
-      : `<div class="card"><div class="meta">No standing auto-approval rules active. Tools with side effects ask for approval.</div></div>`;
+      : `<div class="card"><div class="meta">${rules.length ? `No ${escapeHtml(standingFilterMode)} standing rules.` : "No standing auto-approval rules active. Tools with side effects ask for approval."}</div></div>`;
 
     listEl.querySelectorAll("button[data-standing-del]").forEach((btn: any) => {
       btn.addEventListener("click", () => {
@@ -1036,6 +1140,408 @@ export function renderTasksView(opts: { skipReconcile?: boolean } = {}): void {
   renderProactivePolicySection();
 }
 
+export function initInspectorToggleBindings(): void {
+  const standingTabs = domEl("tasksStandingFilterTabs");
+  if (standingTabs && !standingTabs.dataset.bound) {
+    standingTabs.dataset.bound = "1";
+    standingTabs.querySelectorAll("button[data-standing-filter]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        standingFilterMode = btn.dataset.standingFilter || "all";
+        standingTabs.querySelectorAll("button[data-standing-filter]").forEach((x: any) => {
+          x.classList.toggle("active", x === btn);
+          x.setAttribute("aria-selected", String(x === btn));
+        });
+        renderStandingRulesSection();
+      });
+    });
+  }
+
+  const inspectorTabBar = domEl("inspectorTabBar");
+  if (inspectorTabBar && !inspectorTabBar.dataset.bound) {
+    inspectorTabBar.dataset.bound = "1";
+    const paneMap: Record<string, string> = {
+      proactivity: "inspectorPaneProactivity",
+      security: "inspectorPaneSecurity",
+      retrieval: "inspectorPaneRetrieval",
+      connectors: "inspectorPaneConnectors",
+    };
+    inspectorTabBar.querySelectorAll("button[data-inspector-tab]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        const nextTab = String(btn.dataset.inspectorTab || "proactivity");
+        inspectorTabBar.querySelectorAll("button[data-inspector-tab]").forEach((x: any) => {
+          const isActive = x === btn;
+          x.classList.toggle("active", isActive);
+          x.setAttribute("aria-selected", String(isActive));
+        });
+        for (const [key, paneId] of Object.entries(paneMap)) {
+          domEl(paneId)?.classList.toggle("hidden", key !== nextTab);
+        }
+        if (nextTab === "proactivity") void refreshProactiveState();
+      });
+    });
+  }
+
+  const dndBtn = domEl("tasksProactiveDndBtn");
+  if (dndBtn && !dndBtn.dataset.bound) {
+    dndBtn.dataset.bound = "1";
+    dndBtn.addEventListener("click", () => {
+      const cal = loadLocalProactiveCalibration();
+      cal.dndEnabled = !Boolean(cal.dndEnabled);
+      saveLocalProactiveCalibration(cal);
+      renderProactivePolicySection();
+      renderBoundaryProactiveNudge();
+    });
+  }
+
+  const autoTriageChk = domEl("tasksWebhookAutoTriageChk") as HTMLInputElement | null;
+  if (autoTriageChk && !autoTriageChk.dataset.bound) {
+    autoTriageChk.dataset.bound = "1";
+    autoTriageChk.checked = safeGet(WEBHOOK_AUTO_TRIAGE_KEY, "0") === "1";
+    autoTriageChk.addEventListener("change", () => {
+      safeSet(WEBHOOK_AUTO_TRIAGE_KEY, autoTriageChk.checked ? "1" : "0");
+    });
+  }
+
+  const kgSourceWrap = domEl("tasksKgSourceFilters");
+  if (kgSourceWrap && !kgSourceWrap.dataset.bound) {
+    kgSourceWrap.dataset.bound = "1";
+    kgSourceWrap.querySelectorAll("button[data-kg-source]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        kgSourceFilter = String(btn.dataset.kgSource || "all");
+        kgSourceWrap.querySelectorAll("button[data-kg-source]").forEach((x: any) => {
+          const isActive = x === btn;
+          x.classList.toggle("active", isActive);
+          x.setAttribute("aria-pressed", String(isActive));
+        });
+        const meta = domEl("tasksKgSummaryMeta");
+        if (meta && !meta.textContent?.includes("Entities:")) {
+          meta.textContent = `Filter: ${kgSourceFilter} · Window: ${kgWindowFilter}`;
+        }
+        void refreshKnowledgeGraphState({ quiet: true });
+      });
+    });
+  }
+
+  const kgTimeWrap = domEl("tasksKgTimeFilters");
+  if (kgTimeWrap && !kgTimeWrap.dataset.bound) {
+    kgTimeWrap.dataset.bound = "1";
+    kgTimeWrap.querySelectorAll("button[data-kg-window]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        kgWindowFilter = String(btn.dataset.kgWindow || "all");
+        kgTimeWrap.querySelectorAll("button[data-kg-window]").forEach((x: any) => {
+          const isActive = x === btn;
+          x.classList.toggle("active", isActive);
+          x.setAttribute("aria-pressed", String(isActive));
+        });
+        domEl("tasksKgDateRange")?.classList.toggle("hidden", kgWindowFilter !== "custom");
+        void refreshKnowledgeGraphState({ quiet: true });
+      });
+    });
+  }
+
+  const kgFromInp = domEl("tasksKgDateFrom") as HTMLInputElement | null;
+  if (kgFromInp && !kgFromInp.dataset.bound) {
+    kgFromInp.dataset.bound = "1";
+    kgFromInp.addEventListener("change", () => {
+      kgDateFrom = String(kgFromInp.value || "");
+      void refreshKnowledgeGraphState({ quiet: true });
+    });
+  }
+
+  const kgToInp = domEl("tasksKgDateTo") as HTMLInputElement | null;
+  if (kgToInp && !kgToInp.dataset.bound) {
+    kgToInp.dataset.bound = "1";
+    kgToInp.addEventListener("change", () => {
+      kgDateTo = String(kgToInp.value || "");
+      void refreshKnowledgeGraphState({ quiet: true });
+    });
+  }
+
+  const kgSearchInp = domEl("tasksKgSearchInput") as HTMLInputElement | null;
+  if (kgSearchInp && !kgSearchInp.dataset.bound) {
+    kgSearchInp.dataset.bound = "1";
+    kgSearchInp.addEventListener("input", () => {
+      kgSearchQuery = String(kgSearchInp.value || "");
+      void refreshKnowledgeGraphState({ quiet: true });
+    });
+  }
+
+  const kgRefreshBtn = domEl("tasksKgRefreshBtn");
+  if (kgRefreshBtn && !kgRefreshBtn.dataset.bound) {
+    kgRefreshBtn.dataset.bound = "1";
+    kgRefreshBtn.addEventListener("click", () => void refreshKnowledgeGraphState());
+  }
+
+  const kgConsolidateBtn = domEl("tasksKgConsolidateBtn");
+  if (kgConsolidateBtn && !kgConsolidateBtn.dataset.bound) {
+    kgConsolidateBtn.dataset.bound = "1";
+    kgConsolidateBtn.addEventListener("click", async () => {
+      const notice = domEl("tasksKgNotice");
+      if (!appState.edgeWorkspaceUnlocked) {
+        if (notice) {
+          notice.textContent = "Sign in to consolidate cross-session knowledge graph entries.";
+          notice.classList.remove("hidden");
+        }
+        return;
+      }
+      try {
+        const endpoints = getUnifiedEdgeEndpoints();
+        const resp = await edgeRelayAwareFetch(`${endpoints.knowledgeGraphUrl}/consolidate`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        });
+        if (notice) {
+          notice.textContent = resp.ok ? "Graph consolidation triggered." : "Graph consolidation unavailable.";
+          notice.classList.remove("hidden");
+        }
+        if (resp.ok) void refreshKnowledgeGraphState();
+      } catch (err) {
+        if (notice) {
+          notice.textContent = err instanceof Error ? err.message : "Graph consolidation unavailable.";
+          notice.classList.remove("hidden");
+        }
+      }
+    });
+  }
+
+  // Webhook source creation & ingest sync bindings
+  const whNewBtn = domEl("tasksWebhookNewBtn");
+  const whForm = domEl("tasksWebhookForm");
+  const whCancelBtn = domEl("tasksWebhookCancelBtn");
+  const whSaveBtn = domEl("tasksWebhookSaveBtn");
+  const whCopyBtn = domEl("tasksWebhookCopySecretBtn");
+  const whDismissBtn = domEl("tasksWebhookDismissSecretBtn");
+  const ingestSyncBtn = domEl("tasksIngestSyncBtn");
+  const setWhFormOpen = (open: boolean) => {
+    whForm?.classList.toggle("hidden", !open);
+    whNewBtn?.setAttribute("aria-expanded", String(open));
+  };
+  if (whNewBtn && !whNewBtn.dataset.bound) {
+    whNewBtn.dataset.bound = "1";
+    whNewBtn.addEventListener("click", () => {
+      const isCurrentlyOpen = Boolean(whForm && !whForm.classList.contains("hidden"));
+      setWhFormOpen(!isCurrentlyOpen);
+    });
+  }
+  if (whCancelBtn && !whCancelBtn.dataset.bound) {
+    whCancelBtn.dataset.bound = "1";
+    whCancelBtn.addEventListener("click", () => setWhFormOpen(false));
+  }
+  if (whSaveBtn && !whSaveBtn.dataset.bound) {
+    whSaveBtn.dataset.bound = "1";
+    whSaveBtn.addEventListener("click", async () => {
+      const label = String((domEl("tasksWebhookLabelInput") as HTMLInputElement | null)?.value || "").trim();
+      const subject = String((domEl("tasksWebhookSubjectInput") as HTMLInputElement | null)?.value || "General").trim();
+      const priority = String((domEl("tasksWebhookPrioritySelect") as HTMLSelectElement | null)?.value || "normal");
+      const routineId = String((domEl("tasksWebhookRoutineSelect") as HTMLSelectElement | null)?.value || "");
+      const autoTriage = Boolean(
+        (domEl("tasksWebhookAutoTriageChk") as HTMLInputElement | null)?.checked ??
+          (safeGet(WEBHOOK_AUTO_TRIAGE_KEY, "0") === "1")
+      );
+      const notice = domEl("tasksWebhookFormNotice");
+      if (!label) {
+        if (notice) {
+          notice.textContent = "Enter a source label first.";
+          notice.classList.remove("hidden");
+        }
+        return;
+      }
+      safeSet(WEBHOOK_AUTO_TRIAGE_KEY, autoTriage ? "1" : "0");
+      const localId = `wh_${Date.now().toString(36)}`;
+      const entry = {
+        id: localId,
+        label,
+        subject,
+        priority,
+        routineId,
+        autoTriage,
+        enabled: true,
+        createdAt: new Date().toISOString(),
+      };
+      let createdUrl = `${window.location.origin}/api/edge/webhooks/${encodeURIComponent(localId)}`;
+      let createdSecret = "";
+      if (appState.edgeWorkspaceUnlocked) {
+        try {
+          const endpoints = getUnifiedEdgeEndpoints();
+          const resp = await edgeRelayAwareFetch(`${endpoints.origin}/api/edge/webhooks`, {
+            method: "POST",
+            headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify(entry),
+          });
+          if (resp.ok) {
+            const data = await resp.json().catch(() => ({}));
+            if (data?.id) entry.id = String(data.id);
+            if (data?.url) createdUrl = String(data.url);
+            if (data?.secret) createdSecret = String(data.secret);
+          }
+        } catch (err) {
+          if (notice) {
+            notice.textContent = err instanceof Error ? err.message : "Saved locally.";
+            notice.classList.remove("hidden");
+          }
+        }
+      }
+      const prevSources = Array.isArray(appState.edgeIngestState?.webhookSources)
+        ? appState.edgeIngestState.webhookSources
+        : [];
+      appState.edgeIngestState = {
+        ...appState.edgeIngestState,
+        webhookSources: [entry, ...prevSources],
+      };
+      renderIngestSummaryAndLists();
+      if (notice) {
+        notice.textContent = appState.edgeWorkspaceUnlocked
+          ? "Webhook source created."
+          : "Saved locally (sign in to activate live endpoint).";
+        notice.classList.remove("hidden");
+      }
+      if (createdSecret) {
+        const banner = domEl("tasksWebhookSecretBanner");
+        const urlEl = domEl("tasksWebhookSecretUrl");
+        const valEl = domEl("tasksWebhookSecretValue");
+        if (urlEl) urlEl.textContent = createdUrl;
+        if (valEl) valEl.textContent = createdSecret;
+        banner?.classList.remove("hidden");
+      }
+      const lblInp = domEl("tasksWebhookLabelInput") as HTMLInputElement | null;
+      if (lblInp) lblInp.value = "";
+      setWhFormOpen(false);
+    });
+  }
+  if (whCopyBtn && !whCopyBtn.dataset.bound) {
+    whCopyBtn.dataset.bound = "1";
+    whCopyBtn.addEventListener("click", () => {
+      const url = domEl("tasksWebhookSecretUrl")?.textContent || "";
+      const sec = domEl("tasksWebhookSecretValue")?.textContent || "";
+      if (url && sec && navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(`curl -X POST "${url}" -H "X-Webhook-Secret: ${sec}" -H "Content-Type: application/json" -d '{}'`).catch(() => {});
+      }
+    });
+  }
+  if (whDismissBtn && !whDismissBtn.dataset.bound) {
+    whDismissBtn.dataset.bound = "1";
+    whDismissBtn.addEventListener("click", () => domEl("tasksWebhookSecretBanner")?.classList.add("hidden"));
+  }
+  if (ingestSyncBtn && !ingestSyncBtn.dataset.bound) {
+    ingestSyncBtn.dataset.bound = "1";
+    ingestSyncBtn.addEventListener("click", () => void refreshIngestStatus());
+  }
+
+  // Proactive follow-up form toggle bindings
+  const fuToggleBtn = domEl("tasksFollowupToggleBtn");
+  const fuForm = domEl("tasksFollowupForm");
+  const fuCancelBtn = domEl("tasksFollowupCancelBtn");
+  const fuSubmitBtn = domEl("tasksFollowupSubmitBtn");
+  const setFollowupFormOpen = (open: boolean) => {
+    appState.tasksFollowupFormOpen = open;
+    fuForm?.classList.toggle("hidden", !open);
+    fuToggleBtn?.setAttribute("aria-expanded", String(open));
+  };
+  if (fuToggleBtn && !fuToggleBtn.dataset.bound) {
+    fuToggleBtn.dataset.bound = "1";
+    fuToggleBtn.addEventListener("click", () => setFollowupFormOpen(!appState.tasksFollowupFormOpen));
+  }
+  if (fuCancelBtn && !fuCancelBtn.dataset.bound) {
+    fuCancelBtn.dataset.bound = "1";
+    fuCancelBtn.addEventListener("click", () => setFollowupFormOpen(false));
+  }
+  if (fuSubmitBtn && !fuSubmitBtn.dataset.bound) {
+    fuSubmitBtn.dataset.bound = "1";
+    fuSubmitBtn.addEventListener("click", async () => {
+      const reason = String((domEl("tasksFollowupReasonInput") as HTMLInputElement | null)?.value || "").trim();
+      const delayMinutes = Math.max(1, Number((domEl("tasksFollowupDelayInput") as HTMLInputElement | null)?.value || 60));
+      const role = String((domEl("tasksFollowupRoleSelect") as HTMLSelectElement | null)?.value || "coordinator");
+      const prompt = String((domEl("tasksFollowupPromptInput") as HTMLTextAreaElement | null)?.value || "").trim();
+      const notice = domEl("tasksFollowupNotice");
+      if (!reason) {
+        if (notice) {
+          notice.textContent = "Enter a reason or check-in title first.";
+          notice.classList.remove("hidden");
+        }
+        return;
+      }
+      const item = {
+        id: `fu_${Date.now().toString(36)}`,
+        reason,
+        delayMinutes,
+        role,
+        prompt,
+        dueAt: new Date(Date.now() + delayMinutes * 60_000).toISOString(),
+        status: appState.edgeWorkspaceUnlocked ? "scheduled" : "local_queued",
+      };
+      if (appState.edgeWorkspaceUnlocked) {
+        try {
+          const endpoints = getUnifiedEdgeEndpoints();
+          await edgeRelayAwareFetch(endpoints.followupsUrl, {
+            method: "POST",
+            headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+            body: JSON.stringify(item),
+          });
+        } catch (err) {
+          if (notice) {
+            notice.textContent = err instanceof Error ? err.message : "Follow-up queued locally.";
+            notice.classList.remove("hidden");
+          }
+        }
+      }
+      const prev = Array.isArray(appState.edgeFollowups) ? appState.edgeFollowups : [];
+      appState.edgeFollowups = [item, ...prev];
+      const reasonInp = domEl("tasksFollowupReasonInput") as HTMLInputElement | null;
+      const promptInp = domEl("tasksFollowupPromptInput") as HTMLTextAreaElement | null;
+      if (reasonInp) reasonInp.value = "";
+      if (promptInp) promptInp.value = "";
+      if (notice) {
+        notice.textContent = "Follow-up scheduled.";
+        notice.classList.remove("hidden");
+      }
+      setFollowupFormOpen(false);
+      renderTasksView();
+    });
+  }
+
+  const syncQbatModeUi = (mode: string) => {
+    const cleanMode = mode === "performance" || mode === "consistency" ? mode : "auto";
+    document.querySelectorAll("button[data-qbat-mode]").forEach((b: any) => {
+      const isActive = String(b.dataset.qbatMode || "") === cleanMode;
+      b.classList.toggle("active", isActive);
+      b.setAttribute("aria-pressed", String(isActive));
+    });
+    const meta = domEl("qbatSearchHardnessMeta");
+    if (meta) {
+      meta.textContent =
+        cleanMode === "performance"
+          ? "Performance mode · Minimizes probe budget for fast search"
+          : cleanMode === "consistency"
+            ? "Consistency mode · Holds target recall across hard queries"
+            : "Auto Consistency for search · D1/σ evaluated per query";
+    }
+  };
+
+  let savedQbatMode = "auto";
+  try {
+    const raw = JSON.parse(safeGet(PROJECT_QBAT_CONFIG_KEY, "{}"));
+    if (raw?.mode) savedQbatMode = String(raw.mode);
+  } catch {}
+  syncQbatModeUi(savedQbatMode);
+
+  document.querySelectorAll("button[data-qbat-mode]").forEach((btn: any) => {
+    if (btn.dataset.qbatBound) return;
+    btn.dataset.qbatBound = "1";
+    btn.addEventListener("click", () => {
+      const mode = String(btn.dataset.qbatMode || "auto");
+      let cfg: any = {};
+      try {
+        cfg = JSON.parse(safeGet(PROJECT_QBAT_CONFIG_KEY, "{}")) || {};
+      } catch {}
+      cfg.mode = mode;
+      safeSet(PROJECT_QBAT_CONFIG_KEY, JSON.stringify(cfg));
+      syncQbatModeUi(mode);
+    });
+  });
+
+  renderProactivePolicySection();
+}
+
 export async function refreshTasksData(): Promise<void> {
   const refreshBtn = domEl("tasksRefreshBtn");
   if (refreshBtn && !refreshBtn.dataset.bound) {
@@ -1056,6 +1562,7 @@ export async function refreshTasksData(): Promise<void> {
       });
     });
   }
+  initInspectorToggleBindings();
 
   const canQueryRemoteJobs =
     !appState.edgeAuthState?.checked ||

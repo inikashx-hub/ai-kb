@@ -113,7 +113,7 @@ class TestBuiltBundlesAndPipeline(unittest.TestCase):
         ch1 = next(it for it in comp["items"] if "RBI" in it["title"])
         pat_links = [r for r in ch1["related"] if "Examiner Pattern" in r["title"]]
         self.assertTrue(pat_links, "Compendium chapter should link to Examiner Pattern Analysis")
-        self.assertIn("distilled-kb-patterns", pat_links[0]["url"])
+        self.assertIn("distilled-all", pat_links[0]["url"])
 
         # Generic low-sim core docs (<0.72 without shared concepts) must be filtered out
         core_leaks = [r for r in ch1["related"] if "Preparation Timeline" in r["title"] or "Mock Scoreboard" in r["title"]]
@@ -147,7 +147,7 @@ class TestBuiltBundlesAndPipeline(unittest.TestCase):
         url_table_part = root_txt.split("\n[URL_TABLE]\n", 1)[1].split("\n[CATALOG]\n", 1)[0]
         self.assertNotIn("hot-core.md", url_table_part)
         self.assertNotIn("mastery-sbi-po-english-adjectives", url_table_part)
-        self.assertNotIn("distilled-kb-patterns-p1.md", url_table_part)
+        self.assertNotIn("distilled-all-p1.md", url_table_part)
 
     def test_write_topic_raw_indexes_muvera_semantic_clusters(self):
         import tempfile

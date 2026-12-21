@@ -4,6 +4,7 @@ import {
   DATA,
   DEFAULT_PROJECT_INST,
   HOME_BRIEF_EXPANDED_KEY,
+  PROJECT_BG_MODE_KEY,
   getActiveDomainPack,
   safeGet,
   safeSet,
@@ -3051,13 +3052,17 @@ export async function executeThreadTurn(
   const enableTools = Boolean(
     opts.enableToolsOverride ?? ((domEl("tutorToolsCheck") as HTMLInputElement | null)?.checked !== false)
   );
+  const bgChecked = Boolean(
+    opts.backgroundOverride ??
+      ((domEl("tutorBgModeCheck") as HTMLInputElement | null)?.checked ?? appState.tutorBgMode)
+  );
 
   const priorNodes = getActiveThreadNodes(thread);
   const lastModelNode = [...priorNodes].reverse().find((n: any) => n.role !== "user");
   const lastModelText = String(lastModelNode?.text || "").trim();
   const lastAssistantAskedQuestion = /\?\s*$/.test(lastModelText) || Boolean(thread.clarification);
 
-  if (!opts.clarificationResolved && !opts.backgroundOverride && enableTools && role !== "side") {
+  if (!opts.clarificationResolved && !bgChecked && enableTools && role !== "side") {
     const evpiGate = assessQueryClarificationEvpi({
       queryText: userText,
       topicScope,
@@ -3163,7 +3168,7 @@ export async function executeThreadTurn(
       ...(autonomousProfile && !appState.tutorPlanMode ? { maxRounds: autonomousProfile.maxRounds } : {}),
       compactionSummary: String(thread.compactionSummary || ""),
       clarificationResolved: Boolean(opts.clarificationResolved),
-      background: Boolean(opts.backgroundOverride),
+      background: bgChecked,
       ...(opts.allowSleepDirectServe ? { allowSleepDirectServe: true } : {}),
       instructions: loadProjectInstructions(),
       projectMemory: loadProjectMemory(),
@@ -3789,11 +3794,13 @@ export function initTutorBindings(): void {
   domEl("tutorRoutingBtn")?.addEventListener("click", () => {
     appState.tutorRoutingOpen = !appState.tutorRoutingOpen;
     domEl("tutorRoutingPopover")?.classList.toggle("hidden", !appState.tutorRoutingOpen);
+    domEl("tutorRoutingBtn")?.setAttribute("aria-expanded", String(appState.tutorRoutingOpen));
     renderTutorRoutingPopover();
   });
   domEl("tutorRoutingCloseBtn")?.addEventListener("click", () => {
     appState.tutorRoutingOpen = false;
     domEl("tutorRoutingPopover")?.classList.add("hidden");
+    domEl("tutorRoutingBtn")?.setAttribute("aria-expanded", "false");
   });
 
   domEl("tutorLibraryBtn")?.addEventListener("click", () => {
@@ -3808,11 +3815,13 @@ export function initTutorBindings(): void {
   domEl("tutorHashropeMetaBtn")?.addEventListener("click", () => {
     appState.tutorHashropeOpen = !appState.tutorHashropeOpen;
     domEl("tutorHashropePopover")?.classList.toggle("hidden", !appState.tutorHashropeOpen);
+    domEl("tutorHashropeMetaBtn")?.setAttribute("aria-expanded", String(appState.tutorHashropeOpen));
     renderTutorHashropeMeta();
   });
   domEl("tutorHashropeCloseBtn")?.addEventListener("click", () => {
     appState.tutorHashropeOpen = false;
     domEl("tutorHashropePopover")?.classList.add("hidden");
+    domEl("tutorHashropeMetaBtn")?.setAttribute("aria-expanded", "false");
   });
 
   domEl("tutorNotifBtn")?.addEventListener("click", () => {
@@ -3877,9 +3886,64 @@ export function initTutorBindings(): void {
     saveProjectThreads(threads, active.id);
     renderTutorAll();
   });
+  const populateOrgBox = (thread: any) => {
+    if (!thread) return;
+    const setVal = (id: string, val: string) => {
+      const el = domEl(id) as HTMLInputElement | null;
+      if (el) el.value = val;
+    };
+    setVal("tutorChatOrgThreadId", String(thread.id || ""));
+    setVal("tutorChatOrgTitleInput", String(thread.title || ""));
+    setVal("tutorChatOrgSubjectInput", String(thread.subject || ""));
+    setVal("tutorChatOrgFolderInput", String(thread.folder || ""));
+    setVal("tutorChatOrgTagsInput", Array.isArray(thread.tags) ? thread.tags.join(", ") : String(thread.tags || ""));
+    setVal("tutorChatOrgNotesInput", String(thread.notes || thread.quickNote || ""));
+    const pinChk = domEl("tutorChatOrgPinnedCheck") as HTMLInputElement | null;
+    if (pinChk) pinChk.checked = Boolean(thread.pinned);
+    const archChk = domEl("tutorChatOrgArchivedCheck") as HTMLInputElement | null;
+    if (archChk) archChk.checked = Boolean(thread.archived);
+  };
   domEl("tutorOrganizeThreadBtn")?.addEventListener("click", () => {
     closeActionsMenu();
-    domEl("tutorChatOrganizeBox")?.classList.toggle("hidden");
+    const box = domEl("tutorChatOrganizeBox");
+    if (!box) return;
+    const willOpen = !appState.tutorLibraryOpen || box.classList.contains("hidden");
+    appState.tutorChatOrgOpen = willOpen;
+    if (willOpen) {
+      appState.tutorLibraryOpen = true;
+      renderTutorLibraryHub();
+      const { threads, activeId } = getTutorThreadsState();
+      populateOrgBox(threads.find((t: any) => t.id === activeId));
+      box.classList.remove("hidden");
+      box.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    } else {
+      box.classList.add("hidden");
+    }
+    domEl("tutorOrganizeThreadBtn")?.setAttribute("aria-expanded", String(willOpen));
+  });
+  domEl("tutorChatOrgSaveBtn")?.addEventListener("click", () => {
+    const { threads, activeId } = getTutorThreadsState();
+    const targetId = String((domEl("tutorChatOrgThreadId") as HTMLInputElement | null)?.value || activeId || "");
+    const target = threads.find((t: any) => t.id === targetId);
+    if (!target) return;
+    const getVal = (id: string) => String((domEl(id) as HTMLInputElement | null)?.value || "").trim();
+    const titleVal = getVal("tutorChatOrgTitleInput");
+    if (titleVal) target.title = titleVal;
+    target.subject = getVal("tutorChatOrgSubjectInput");
+    target.folder = getVal("tutorChatOrgFolderInput");
+    const rawTags = getVal("tutorChatOrgTagsInput");
+    target.tags = rawTags ? rawTags.split(",").map(s => s.trim()).filter(Boolean) : [];
+    target.notes = getVal("tutorChatOrgNotesInput");
+    target.pinned = Boolean((domEl("tutorChatOrgPinnedCheck") as HTMLInputElement | null)?.checked);
+    target.archived = Boolean((domEl("tutorChatOrgArchivedCheck") as HTMLInputElement | null)?.checked);
+    target.updatedAt = new Date().toISOString();
+    saveProjectThreads(threads, target.id);
+    const status = domEl("tutorChatOrgStatus");
+    if (status) {
+      status.textContent = "Saved.";
+      status.classList.remove("hidden");
+    }
+    renderTutorAll();
   });
   domEl("tutorRemindBtn")?.addEventListener("click", () => {
     closeActionsMenu();
@@ -3895,6 +3959,7 @@ export function initTutorBindings(): void {
     closeActionsMenu();
     appState.tutorSideOpen = !appState.tutorSideOpen;
     domEl("tutorSideDrawer")?.classList.toggle("hidden", !appState.tutorSideOpen);
+    domEl("tutorToggleSideBtn")?.setAttribute("aria-expanded", String(appState.tutorSideOpen));
   });
   domEl("tutorForkThreadBtn")?.addEventListener("click", () => {
     closeActionsMenu();
@@ -4029,12 +4094,14 @@ export function initTutorBindings(): void {
     if (!wrap) return;
     const willOpen = wrap.classList.contains("hidden");
     wrap.classList.toggle("hidden", !willOpen);
+    domEl("tutorToggleInstBtn")?.setAttribute("aria-expanded", String(willOpen));
     if (willOpen && ta) ta.value = loadProjectInstructions();
   });
   domEl("tutorSaveInstBtn")?.addEventListener("click", () => {
     const ta = domEl("tutorInstTextarea") as HTMLTextAreaElement | null;
     saveProjectInstructions(ta?.value || "");
     domEl("tutorInstEditorWrap")?.classList.add("hidden");
+    domEl("tutorToggleInstBtn")?.setAttribute("aria-expanded", "false");
     renderTutorSidebar();
   });
   domEl("tutorResetInstBtn")?.addEventListener("click", () => {
@@ -4090,6 +4157,67 @@ export function initTutorBindings(): void {
   domEl("tutorCloseSideBtn")?.addEventListener("click", () => {
     appState.tutorSideOpen = false;
     domEl("tutorSideDrawer")?.classList.add("hidden");
+    domEl("tutorToggleSideBtn")?.setAttribute("aria-expanded", "false");
+  });
+  const bgCheck = domEl("tutorBgModeCheck") as HTMLInputElement | null;
+  if (bgCheck && !bgCheck.dataset.bound) {
+    bgCheck.dataset.bound = "1";
+    bgCheck.checked = Boolean(appState.tutorBgMode);
+    bgCheck.addEventListener("change", () => {
+      appState.tutorBgMode = Boolean(bgCheck.checked);
+      safeSet(PROJECT_BG_MODE_KEY, appState.tutorBgMode ? "1" : "0");
+    });
+  }
+  let voiceStream: MediaStream | null = null;
+  let voiceMuted = false;
+  const syncVoiceUi = (active: boolean, statusText?: string) => {
+    appState.tutorVoiceActive = active;
+    domEl("tutorVoiceBtn")?.setAttribute("aria-pressed", String(active));
+    domEl("tutorVoiceBar")?.classList.toggle("hidden", !active);
+    const muteBtn = domEl("tutorVoiceMuteBtn");
+    if (muteBtn) {
+      muteBtn.setAttribute("aria-pressed", String(voiceMuted));
+      muteBtn.textContent = voiceMuted ? "Unmute Mic" : "Mute Mic";
+    }
+    const stateEl = domEl("tutorVoiceStateText");
+    if (stateEl && statusText) stateEl.textContent = statusText;
+  };
+  const stopVoiceSession = () => {
+    voiceStream?.getTracks().forEach(t => t.stop());
+    voiceStream = null;
+    voiceMuted = false;
+    syncVoiceUi(false, "Voice idle");
+  };
+  domEl("tutorVoiceBtn")?.addEventListener("click", async () => {
+    if (appState.tutorVoiceActive) {
+      stopVoiceSession();
+      return;
+    }
+    voiceMuted = false;
+    syncVoiceUi(true, "Requesting microphone...");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      syncVoiceUi(true, "Voice ready (mic unavailable in this browser)");
+      return;
+    }
+    try {
+      voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      syncVoiceUi(true, "Listening · Mic live");
+    } catch {
+      syncVoiceUi(true, "Microphone access blocked — text input active");
+    }
+  });
+  domEl("tutorVoiceMuteBtn")?.addEventListener("click", () => {
+    voiceMuted = !voiceMuted;
+    voiceStream?.getAudioTracks().forEach(t => {
+      t.enabled = !voiceMuted;
+    });
+    syncVoiceUi(
+      Boolean(appState.tutorVoiceActive),
+      voiceMuted ? "Microphone muted" : voiceStream ? "Listening · Mic live" : "Voice ready (mic muted)"
+    );
+  });
+  domEl("tutorVoiceStopBtn")?.addEventListener("click", () => {
+    stopVoiceSession();
   });
   domEl("tutorSlashDispatchBtn")?.addEventListener("click", () => {
     appState.tutorBatchOpen = !appState.tutorBatchOpen;

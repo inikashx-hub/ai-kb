@@ -403,14 +403,42 @@ export function initBrowserTakeoverModalListeners(): void {
       if (totpInp) totpInp.value = "";
     }
   });
-  domEl("takeoverMaskToggleBtn")?.addEventListener("click", () => {
+  let takeoverPrivacyOn = true;
+  const privacyBtn = domEl("takeoverPrivacyToggleBtn");
+  const privacyBadge = domEl("takeoverPrivacyBadge");
+  const syncPrivacyUi = () => {
+    if (privacyBtn) {
+      privacyBtn.setAttribute("aria-pressed", String(takeoverPrivacyOn));
+      privacyBtn.textContent = takeoverPrivacyOn ? "Privacy Shield On" : "Privacy Shield Off";
+    }
+    if (privacyBadge) {
+      privacyBadge.textContent = takeoverPrivacyOn ? "PRIVACY MODE · ACTIVE" : "PRIVACY MODE · OFF";
+      privacyBadge.classList.toggle("ok", takeoverPrivacyOn);
+      privacyBadge.classList.toggle("warn", !takeoverPrivacyOn);
+    }
+    domEl("takeoverPreviewFrame")?.classList.toggle("privacy-shield-on", takeoverPrivacyOn);
+    if (!takeoverPrivacyOn) {
+      domEl("takeoverSensitiveBanner")?.classList.add("hidden");
+    }
+  };
+  syncPrivacyUi();
+  privacyBtn?.addEventListener("click", () => {
+    takeoverPrivacyOn = !takeoverPrivacyOn;
+    syncPrivacyUi();
+  });
+
+  const maskBtn = domEl("takeoverMaskToggleBtn");
+  if (maskBtn) {
+    maskBtn.setAttribute("aria-label", "Reveal masked input");
+    maskBtn.setAttribute("aria-pressed", "false");
+  }
+  maskBtn?.addEventListener("click", () => {
     const inp = domEl("takeoverTypeInput") as HTMLInputElement | null;
-    const btn = domEl("takeoverMaskToggleBtn");
-    if (!inp || !btn) return;
-    const isPass = inp.type === "password";
-    inp.type = isPass ? "text" : "password";
-    btn.textContent = isPass ? "Hide" : "Show";
-    btn.setAttribute("aria-pressed", String(!isPass));
+    if (!inp || !maskBtn) return;
+    const willReveal = inp.type === "password";
+    inp.type = willReveal ? "text" : "password";
+    maskBtn.textContent = willReveal ? "Hide" : "Show";
+    maskBtn.setAttribute("aria-pressed", String(willReveal));
   });
   void resolveSiteUrl;
 }

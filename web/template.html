@@ -111,7 +111,7 @@
             <button type="button" class="batch-btn" id="tutorActionsMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="tutorActionsMoreMenu">Actions &#9662;</button>
             <div class="tutor-actions-more-menu hidden" id="tutorActionsMoreMenu" role="menu" aria-label="Thread actions">
               <button type="button" class="nav-more-item" id="tutorBriefBtn" aria-expanded="false" aria-controls="homeBriefStrip" role="menuitem">Brief</button>
-              <button type="button" class="nav-more-item" id="tutorPinThreadBtn" aria-pressed="false" role="menuitem">Pin Thread</button>
+              <button type="button" class="nav-more-item" id="tutorPinThreadBtn" aria-checked="false" role="menuitemcheckbox">Pin Thread</button>
               <button type="button" class="nav-more-item" id="tutorOrganizeThreadBtn" aria-expanded="false" aria-controls="tutorChatOrganizeBox" role="menuitem">Organize Chat</button>
               <button type="button" class="nav-more-item" id="tutorRemindBtn" aria-expanded="false" aria-controls="tutorRemindPopover" role="menuitem">Remind</button>
               <button type="button" class="nav-more-item" id="tutorShareBtn" aria-expanded="false" aria-controls="tutorSharePopover" role="menuitem">Share Link</button>
@@ -1025,7 +1025,7 @@
             </div>
             <div class="meta" id="tutorInstPreview" style="margin-top:6px;"></div>
             <div class="btns" style="margin-top:8px;">
-              <button type="button" class="batch-btn" id="tutorToggleInstBtn">Edit Instructions</button>
+              <button type="button" class="batch-btn" id="tutorToggleInstBtn" aria-expanded="false" aria-controls="tutorInstEditorWrap">Edit Instructions</button>
             </div>
             <div id="tutorInstEditorWrap" class="hidden" style="margin-top:10px;">
               <textarea id="tutorInstTextarea" rows="7" aria-label="Custom project system instructions"></textarea>
@@ -1117,13 +1117,13 @@
                 <input type="checkbox" id="tutorBgModeCheck" />
                 Background
               </label>
-              <button type="button" class="batch-btn tutor-plan-toggle-btn hidden" hidden id="tutorPlanModeBtn" aria-pressed="false" title="Toggle read-only Plan Mode (Shift+Tab)">Plan Mode</button>
-              <button type="button" class="batch-btn tutor-auto-toggle-btn hidden" hidden id="tutorAutonomousModeBtn" aria-pressed="false" title="Toggle Autonomous Coding Mode (auto permission, verification gates, starter workflows)">Autonomous Mode</button>
+              <button type="button" class="batch-btn tutor-plan-toggle-btn hidden" id="tutorPlanModeBtn" aria-pressed="false" title="Toggle read-only Plan Mode (Shift+Tab)">Plan Mode</button>
+              <button type="button" class="batch-btn tutor-auto-toggle-btn hidden" id="tutorAutonomousModeBtn" aria-pressed="false" title="Toggle Autonomous Coding Mode (auto permission, verification gates, starter workflows)">Autonomous Mode</button>
               <button type="button" class="batch-btn" id="tutorSlashBtwBtn" title="Open /btw side question drawer">/btw</button>
               <button type="button" class="batch-btn" id="tutorSlashDispatchBtn" title="Open parallel worker launcher">/dispatch</button>
               <button type="button" class="batch-btn" id="tutorSlashSynthBtn" title="Synthesize worker outputs into Coordinator brief">/synthesize</button>
               <button type="button" class="batch-btn" id="tutorSlashWebBtn" title="Browse &amp; extract a public web page (/web url)">/web</button>
-              <button type="button" class="batch-btn hidden" hidden id="tutorSlashCodeBtn" title="Open Coding Worktree Workbench (/code task)">/code</button>
+              <button type="button" class="batch-btn hidden" id="tutorSlashCodeBtn" title="Open Coding Worktree Workbench (/code task)">/code</button>
               <button type="button" class="batch-btn" id="tutorSlashCompactBtn" title="Compact conversation history with optional focus (/compact focus)">/compact</button>
               <button type="button" class="batch-btn" id="tutorSlashContextBtn" aria-expanded="false" aria-controls="tutorContextPopover" title="Inspect live token breakdown (/context)">/context</button>
               <button type="button" class="batch-btn" id="tutorSlashRewindBtn" aria-expanded="false" aria-controls="tutorRewindPopover" title="Rewind chat and git worktree to a checkpoint (/rewind)">/rewind</button>
@@ -1216,7 +1216,7 @@
               <button type="button" class="seg-btn active" id="artModePreviewBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Preview</button>
               <button type="button" class="seg-btn" id="artModeSourceBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Source</button>
               <button type="button" class="seg-btn" id="artModeRunnerBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Runner</button>
-              <button type="button" class="seg-btn hidden" hidden id="artModeCodeBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Code</button>
+              <button type="button" class="seg-btn hidden" id="artModeCodeBtn" style="min-height:30px;padding:4px 10px;font-size:0.76rem;">Code</button>
             </div>
           </div>
 
@@ -1635,7 +1635,7 @@
         <div class="duet-section-head">
           <div class="section-title">Proactive Agent Follow-Ups</div>
           <div class="btns">
-            <button type="button" class="batch-btn" id="tasksFollowupToggleBtn" aria-expanded="false">+ Schedule Follow-Up</button>
+            <button type="button" class="batch-btn" id="tasksFollowupToggleBtn" aria-expanded="false" aria-controls="tasksFollowupForm">+ Schedule Follow-Up</button>
           </div>
         </div>
         <div id="tasksFollowupForm" class="card hidden">
@@ -1900,7 +1900,7 @@
             </div>
             <div class="btns" style="margin-left:auto;">
               <button type="button" class="batch-btn hidden" id="makeViewerOpenThreadBtn">Open Thread</button>
-              <button type="button" class="batch-btn hidden" id="makeViewerCommentsBtn" aria-expanded="false">Comments (0)</button>
+              <button type="button" class="batch-btn hidden" id="makeViewerCommentsBtn" aria-expanded="false" aria-controls="makeCommentsPanel">Comments (0)</button>
               <button type="button" class="batch-btn hidden" id="makeViewerDocxBtn">.docx</button>
               <button type="button" class="batch-btn hidden" id="makeViewerPptxBtn">.pptx</button>
               <button type="button" class="batch-btn hidden" id="makeViewerXlsxBtn">.xlsx</button>
@@ -1952,7 +1952,7 @@
                 <div class="tutor-voice-meter" id="makeVoiceMeter"><span></span><span></span><span></span></div>
                 <strong id="makeVoiceStateText">Voice studio idle</strong>
                 <div class="btns" style="margin-left:auto;">
-                  <button type="button" class="batch-btn" id="makeVoiceMuteBtn">Mute</button>
+                  <button type="button" class="batch-btn" id="makeVoiceMuteBtn" aria-pressed="false">Mute</button>
                   <button type="button" class="primary-btn hidden" id="makeVoiceApplyBtn">Use Transcript in Refine</button>
                   <button type="button" class="rec-btn" id="makeVoiceStopBtn">End Voice</button>
                 </div>
@@ -1961,7 +1961,7 @@
             </div>
             <div class="make-refine-presets" id="makeRefinePresets" role="group" aria-label="Quick refinement presets"></div>
             <div class="make-refine-row">
-              <button type="button" class="batch-btn" id="makeVoiceBtn" title="Speak changes directly to this deliverable">Voice</button>
+              <button type="button" class="batch-btn" id="makeVoiceBtn" aria-pressed="false" aria-expanded="false" aria-controls="makeVoiceBar" title="Speak changes directly to this deliverable">Voice</button>
               <input type="text" id="makeRefineInput" maxlength="400" placeholder="Iterate on this deliverable — e.g. 'Add 2 trickier examples' or 'Convert to a slide deck'..." aria-label="Deliverable refinement instruction" />
               <button type="button" class="primary-btn" id="makeRefineSubmitBtn">Iterate</button>
             </div>
@@ -2038,7 +2038,7 @@
             <option value="drill">Trap Drills Only</option>
             <option value="ga">GA PYQ Only</option>
           </select>
-          <button type="button" class="batch-btn" id="quizSummaryToggleBtn">Session Summary</button>
+          <button type="button" class="batch-btn" id="quizSummaryToggleBtn" aria-pressed="false">Session Summary</button>
           <button type="button" class="batch-btn" id="quizResetBtn">Restart Quiz</button>
         </div>
 
@@ -2102,22 +2102,22 @@
     <section id="view-audio" class="hidden">
       <div class="toggle-row">
         <div>
-          <div class="title">Conversation Initiation Mode (Rapid-Fire)</div>
+          <div class="title" id="initiationToggleLabel">Conversation Initiation Mode (Rapid-Fire)</div>
           <div class="meta">Focus on the first 5s: 0 ms hardware TTS prompts, voice-onset delay timer, and <code class="inline-code">thinkingLevel: MINIMAL</code> when live.</div>
         </div>
         <label class="switch">
-          <input type="checkbox" id="initiationToggle" checked />
+          <input type="checkbox" role="switch" id="initiationToggle" aria-labelledby="initiationToggleLabel" checked />
           <span class="slider"></span>
         </label>
       </div>
 
       <div class="toggle-row">
         <div>
-          <div class="title">Live AI Coach (Optional)</div>
+          <div class="title" id="liveCoachToggleLabel">Live AI Coach (Optional)</div>
           <div class="meta">Uses your saved keys from the Keys tab (with automatic 1..N rotation) or server AI fallback. Unlocks 4G SSE Coach, Gemini Live Voice, and Panel Audio Audits.</div>
         </div>
         <label class="switch">
-          <input type="checkbox" id="liveCoachToggle" />
+          <input type="checkbox" role="switch" id="liveCoachToggle" aria-labelledby="liveCoachToggleLabel" />
           <span class="slider"></span>
         </label>
       </div>
@@ -2253,7 +2253,7 @@
         <div style="margin-top:12px;">
           <div class="keys-head-row" style="align-items:center;margin-bottom:6px;">
             <label class="meta" for="browserKeysInput" style="flex:1;min-width:200px;"><strong>Gemini API Keys (one per line, comma, or semicolon — tried in order 1..N):</strong></label>
-            <button type="button" class="batch-btn" id="toggleKeysMaskBtn" aria-pressed="true">Show Keys</button>
+            <button type="button" class="batch-btn" id="toggleKeysMaskBtn" aria-label="Reveal API keys" aria-pressed="false">Show Keys</button>
           </div>
           <textarea
             id="browserKeysInput"
@@ -2659,7 +2659,7 @@
                   <div class="meta">Read exposed MCP resources by URI from built-in or remote servers.</div>
                 </div>
                 <div class="btns">
-                  <button type="button" class="batch-btn hidden" id="mcpResToggleRawBtn">Raw Payload</button>
+                  <button type="button" class="batch-btn hidden" id="mcpResToggleRawBtn" aria-pressed="false">Raw Payload</button>
                   <button type="button" class="primary-btn" id="mcpResReadBtn">Read Resource</button>
                 </div>
               </div>
@@ -3336,7 +3336,7 @@
             <div class="meta tabular" id="credVaultSummaryLine">0 entries · Passkey-gated CDP injection</div>
           </div>
           <div class="btns">
-            <button type="button" class="batch-btn" id="credVaultToggleFormBtn">+ Add Credential</button>
+            <button type="button" class="batch-btn" id="credVaultToggleFormBtn" aria-expanded="false" aria-controls="credVaultAddForm">+ Add Credential</button>
             <button type="button" class="batch-btn" id="credVaultRefreshBtn">Refresh</button>
           </div>
         </div>
@@ -3505,7 +3505,7 @@
           <div class="takeover-input-row">
             <select id="takeoverTargetSelect" aria-label="Target browser element for input"></select>
             <input type="password" id="takeoverTypeInput" autocomplete="off" spellcheck="false" placeholder="Enter OTP, password, or text..." style="margin-bottom:0;" />
-            <button type="button" class="batch-btn" id="takeoverMaskToggleBtn" aria-pressed="true">Show</button>
+            <button type="button" class="batch-btn" id="takeoverMaskToggleBtn" aria-label="Reveal masked input" aria-pressed="false">Show</button>
           </div>
           <div class="btns" style="margin-top:8px;">
             <button type="button" class="primary-btn" id="takeoverSendInputBtn">Send Masked Input</button>
@@ -3558,7 +3558,7 @@
         <aside class="domain-pack-list-col" aria-label="Domain Pack registry">
           <div class="domain-pack-list-actions">
             <button type="button" class="primary-btn" id="dpNewPackBtn">+ New Pack</button>
-            <button type="button" class="batch-btn" id="dpToggleImportBtn" aria-expanded="false">Import JSON / MD</button>
+            <button type="button" class="batch-btn" id="dpToggleImportBtn" aria-expanded="false" aria-controls="dpImportDrawer">Import JSON / MD</button>
           </div>
           <div id="dpRegistryList" class="domain-pack-registry-list"></div>
         </aside>
@@ -3779,7 +3779,7 @@
             </div>
             <div class="btns">
               <button type="button" class="batch-btn" id="tasksIngestSyncBtn">Sync Events Now</button>
-              <button type="button" class="batch-btn" id="tasksWebhookNewBtn" aria-expanded="false">+ Add Webhook Source</button>
+              <button type="button" class="batch-btn" id="tasksWebhookNewBtn" aria-expanded="false" aria-controls="tasksWebhookForm">+ Add Webhook Source</button>
             </div>
           </div>
           <div id="tasksWebhookForm" class="card hidden">

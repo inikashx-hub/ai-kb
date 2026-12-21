@@ -1,807 +1,497 @@
-# Subject Pack: c-ai-knowledg-f37c-bdb1 (Part 3/42 · Oldest-First)
+# Subject Pack: c-ai-knowledg-f37c-bdb1 (Part 3/18 · Oldest-First)
 
 
 ---
-## FILE: `chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md` [Part 3/42]
-<!-- Q-MAP: Q2: `inikashx-hub/AI-Studio-pdf-worker | #2: Complete File: `.github/workflows/squash-history.yml | #3: Surgical Patches for `render.py` and… | Q1: `render.py` — Replace `delete_github_job` & add `18… | Q2: `.github/workflows/build-pdfs.yml` — Add `has_jobs`… | Q3: `inikashx-hub/ai-kb` (Complete Files) | #7: Complete File 1: `core/Mentor Profile.md | #8: Complete File 2: `.github/scripts/distill.py -->
+## FILE: `chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md` [Part 3/18]
+<!-- Q-MAP: Q1: `inikashx-hub/AI-Studio-pdf-worker` — Complete… | Q2: Google Apps Script — Complete `Untitled.gs` (100%… | #3: [Attached: Document] Can I delete this old build-kb… | #4: Can you delete that `build-kb.py` file? | #5: Complete Merged `.github/scripts/build-kb.py | #6: Updated `.github/workflows/build-kb.yml` (Preserves… -->
 
-```javascript
-  const lines = String(raw).replace(/\r\n?/g, '\n').split('\n');
-  const codeBlocks = [];
-  const rebuilt = [];
-  let inFence = false;
-  let fenceChar = '';
-  let fenceLen = 0;
-  let fenceBuf = [];
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!inFence) {
-      const openMatch = line.match(/^[ \t]{0,3}(`{3,}|~{3,})(.*)$/);
-      if (openMatch) {
-        const marker = openMatch[1];
-        const info = openMatch[2] || '';
-        // CommonMark rule: backtick info string cannot contain backticks
-        if (!(marker.charAt(0) === '`' && info.indexOf('`') !== -1)) {
-          inFence = true;
-          fenceChar = marker.charAt(0);
-          fenceLen = marker.length;
-          fenceBuf = [line];
-          continue;
-        }
-      }
-      rebuilt.push(line);
-    } else {
-      fenceBuf.push(line);
-      const closeRe = new RegExp('^[ \\t]{0,3}' + fenceChar + '{' + fenceLen + ',}[ \\t]*$');
-      if (closeRe.test(line)) {
-        codeBlocks.push(fenceBuf.join('\n'));
-        rebuilt.push('\uE000FENCE' + (codeBlocks.length - 1) + '\uE000');
-        inFence = false;
-        fenceChar = '';
-        fenceLen = 0;
-        fenceBuf = [];
-      }
-    }
-  }
-  if (inFence && fenceBuf.length > 0) {
-    codeBlocks.push(fenceBuf.join('\n'));
-    rebuilt.push('\uE000FENCE' + (codeBlocks.length - 1) + '\uE000');
-  }
-
-  let t = rebuilt.join('\n');
-
-  // Step 2: Stash inline code spans
-  const inlineCode = [];
-  t = t.replace(/`[^`\n]+`/g, function(m) {
-    inlineCode.push(m);
-    return '\uE000INLINE' + (inlineCode.length - 1) + '\uE000';
-  });
-
-  // Step 3: Clean UI/grounding artifacts on prose only
-  t = t.replace(/\u200B|\uFEFF/g, '');
-  t = t.replace(/\[([^\]]+)\]\((?:https?:\/\/|mailto:)[^)]+\)/gi, '$1');
-  t = t.replace(/\[(?:\d+(?:\s*[-–,]\s*\d+)*)\]/g, '');
-  t = t.replace(/\(\s*\)/g, '');
-  t = t.replace(/[ \t]+\n/g, '\n');
-  t = t.replace(/\n{3,}/g, '\n\n');
-
-  // Step 4: Restore inline code and fenced code verbatim
-  t = t.replace(/\uE000INLINE(\d+)\uE000/g, function(_, idx) {
-    return inlineCode[Number(idx)] || '';
-  });
-  t = t.replace(/\uE000FENCE(\d+)\uE000/g, function(_, idx) {
-    return codeBlocks[Number(idx)] || '';
-  });
-
-  return t.trim();
-}
-
-function formatChatMarkdown_(fileName, parsed, mtimeMs) {
-  const title = fileName.replace(/\.(json|md|txt|markdown)$/i, '').trim();
-  const updated = formatDate_(new Date(mtimeMs || Date.now()));
-  const out = [
-    '# ' + title,
-    '',
-    '> **Model:** ' + (parsed.model || 'unknown') + ' | **Updated:** ' + updated,
-    ''
-  ];
-
-  for (let i = 0; i < parsed.turns.length; i++) {
-    const turn = parsed.turns[i];
-    out.push(turn.role === 'user' ? '## User' : '## Model');
-    out.push('');
-    out.push(turn.text);
-    out.push('');
-  }
-  return out.join('\n');
-}
-
-function stripTrailingPrompt_(text) {
-  if (!text) return '';
-  return text.replace(/\n{2,}---\s*$/g, '').trim();
-}
-
-function hashTurns_(turns) {
-  const parts = [];
-  for (let i = 0; i < turns.length; i++) {
-    const digest = Utilities.computeDigest(
-      Utilities.DigestAlgorithm.SHA_1,
-      turns[i].role + '|' + turns[i].text,
-      Utilities.Charset.UTF_8
-    );
-    parts.push(
-      digest.map(function(b) {
-        const v = (b < 0) ? b + 256 : b;
-        return ('0' + v.toString(16)).slice(-2);
-      }).join('').slice(0, 12)
-    );
-  }
-  return parts;
-}
-
-// --- DRIVE & HTTP UTILITIES ---
-function getOrCreateFolder_(name) {
-  const iter = DriveApp.getFoldersByName(name);
-  while (iter.hasNext()) {
-    const f = iter.next();
-    if (!f.isTrashed()) return f;
-  }
-  return DriveApp.createFolder(name);
-}
-
-function findFileInFolder_(folder, name) {
-  const iter = folder.getFilesByName(name);
-  while (iter.hasNext()) {
-    const f = iter.next();
-    if (!f.isTrashed()) return f;
-  }
-  return null;
-}
-
-function saveOrUpdateTextFile_(folder, name, content) {
-  const existing = findFileInFolder_(folder, name);
-  if (existing) {
-    existing.setContent(content);
-    return existing;
-  }
-  return folder.createFile(name, content, MimeType.PLAIN_TEXT);
-}
-
-function encodePath_(path) {
-  return path.split('/').map(encodeURIComponent).join('/');
-}
-
-function githubRequest_(method, repo, path, token, payload, ignoreErrors) {
-  const url = 'https://api.github.com/repos/' + repo + path;
-  const opts = {
-    method: method,
-    muteHttpExceptions: true,
-    headers: {
-      'Authorization': 'Bearer ' + token,
-      'Accept': 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28'
-    }
-  };
-  if (payload !== null && payload !== undefined) {
-    opts.contentType = 'application/json';
-    opts.payload = JSON.stringify(payload);
-  }
-  const resp = UrlFetchApp.fetch(url, opts);
-  const code = resp.getResponseCode();
-  const txt = resp.getContentText();
-  if (code >= 200 && code < 300) {
-    return txt ? JSON.parse(txt) : {};
-  }
-  if (ignoreErrors) return null;
-  throw new Error('GitHub ' + method + ' ' + path + ' -> HTTP ' + code + ': ' + txt.slice(0, 300));
-}
-
-function escapeHtml_(s) {
-  return String(s || '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function sleep_(ms) {
-  Utilities.sleep(ms);
-}
-
-function formatDate_(d) {
-  return Utilities.formatDate(d, 'UTC', 'yyyy-MM-dd HH:mm') + ' UTC';
-}
-```
-
----
-
-## 2. `inikashx-hub/AI-Studio-pdf-worker`
-
-### Complete File: `.github/workflows/squash-history.yml`
-
-```yaml
-name: Squash Git History
-
-on:
-  schedule:
-    - cron: '30 21 * * 6'
-  workflow_dispatch:
-
-concurrency:
-  group: ai-studio-pdf-renderer
-  cancel-in-progress: false
-
-jobs:
-  squash:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Check for pending jobs before squashing
-        id: check
-        run: |
-          if ls jobs/*.json 1> /dev/null 2>&1; then
-            echo "pending=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "pending=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Squash git history safely
-        if: steps.check.outputs.pending == 'false'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan temp-clean-main
-          git add -A
-          git commit -m "Squash git history [skip ci]"
-          git branch -D main
-          git branch -m main
-          git push --force-with-lease=main:${{ github.sha }} origin main
-```
-
-### Surgical Patches for `render.py` and `.github/workflows/build-pdfs.yml`
-*(Because the complete original code for `render.py` and `build-pdfs.yml` sits in pre-`p21` packs not included in your URL list, apply these exact blocks from `FILE: chats/miscellaneous/Optimizing Two-Step LLM Routing.md` [Parts 8/14–9/14]—or paste your current `render.py` and `build-pdfs.yml` and I will merge them in full.)*
-
-1. **`render.py` — Replace `delete_github_job` & add `18 MB` rollover guard:**
+## 1. `inikashx-hub/AI-Studio-pdf-worker` — Complete `render.py`
 
 ```python
+import os, io, re, json, base64, html, time, subprocess, requests
+from bs4 import BeautifulSoup, NavigableString
+from markdown_it import MarkdownIt
+from pygments import highlight
+from pygments.lexers import get_lexer_by_name, TextLexer
+from pygments.formatters import HtmlFormatter
+from pypdf import PdfWriter
+from weasyprint import HTML
+
+GAS_WEBHOOK_URL = os.environ['GAS_WEBHOOK_URL']
+GAS_SECRET = os.environ['GAS_SECRET']
+GITHUB_TOKEN = os.environ['GITHUB_TOKEN']
+GITHUB_REPO = os.environ['GITHUB_REPO']
+
 MAX_UPLOAD_PDF_BYTES = 18 * 1024 * 1024  # Safe ceiling below Apps Script doPost RAM cap
 
-def delete_github_job(job_path: str, sha: str, token: str, repo: str) -> None:
-    url = f"https://api.github.com/repos/{repo}/contents/{job_path}"
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
+formatter = HtmlFormatter(noclasses=True, style='friendly')
+
+MJ_SCRIPT = r"""
+const { mathjax } = require('/tmp/mj/node_modules/mathjax-full/js/mathjax.js');
+const { TeX } = require('/tmp/mj/node_modules/mathjax-full/js/input/tex.js');
+const { SVG } = require('/tmp/mj/node_modules/mathjax-full/js/output/svg.js');
+const { liteAdaptor } = require('/tmp/mj/node_modules/mathjax-full/js/adaptors/liteAdaptor.js');
+const { RegisterHTMLHandler } = require('/tmp/mj/node_modules/mathjax-full/js/handlers/html.js');
+const { AllPackages } = require('/tmp/mj/node_modules/mathjax-full/js/input/tex/AllPackages.js');
+
+const adaptor = liteAdaptor();
+RegisterHTMLHandler(adaptor);
+const tex = new TeX({ packages: AllPackages });
+const svg = new SVG({ fontCache: 'none' });
+const doc = mathjax.document('', { InputJax: tex, OutputJax: svg });
+
+let input = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', chunk => { input += chunk; });
+process.stdin.on('end', () => {
+  const items = JSON.parse(input || '[]');
+  const out = items.map(({ expr, display }) => {
+    try {
+      const node = doc.convert(expr, { display: !!display });
+      return adaptor.innerHTML(node);
+    } catch (e) {
+      return null;
     }
-    cur_sha = sha
-    for attempt in range(3):
+  });
+  process.stdout.write(JSON.stringify(out));
+});
+"""
+
+def render_code(code, lang, attrs):
+    lang_clean = (lang or '').strip().lower()
+    if lang_clean == 'mermaid':
+        try:
+            b64 = base64.urlsafe_b64encode(code.strip().encode('utf-8')).decode('ascii').rstrip('=')
+            r = requests.get(f'https://mermaid.ink/svg/{b64}?bgColor=white', timeout=15)
+            if r.status_code == 200 and '<svg' in r.text:
+                return f'<div class="diagram">{r.text}</div>'
+        except Exception:
+            pass
+    try:
+        lexer = get_lexer_by_name(lang_clean) if lang_clean else TextLexer()
+    except Exception:
+        lexer = TextLexer()
+    highlighted = highlight(code, lexer, formatter)
+    badge = f'<div class="code-lang">{lang_clean.upper()}</div>' if lang_clean else ''
+    return f'<div class="code-card">{badge}{highlighted}</div>'
+
+md = MarkdownIt('commonmark', {'html': False, 'linkify': False, 'highlight': render_code}).enable(['table', 'strikethrough'])
+
+BASE_CSS = """
+body {
+  font-family: "Liberation Sans", "DejaVu Sans", "Noto Color Emoji", Arial, sans-serif;
+  font-size: 10pt; line-height: 1.55; color: #1e293b;
+}
+h1 { font-size: 17pt; color: #0f172a; border-bottom: 2px solid #2563eb; padding-bottom: 6px; margin: 0 0 10px; break-after: avoid; }
+h2 { font-size: 12pt; color: #1e40af; background: #eff6ff; padding: 4px 10px; border-radius: 5px; margin: 16px 0 8px; break-after: avoid; }
+h3, h4 { color: #0f172a; margin: 12px 0 5px; break-after: avoid; }
+p { margin: 0 0 8px; orphans: 3; widows: 3; }
+blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid #94a3b8; background: #f8fafc; color: #475569; }
+hr { border: none; border-top: 1px solid #e2e8f0; margin: 12px 0; }
+ul, ol { margin: 4px 0 10px; padding-left: 20px; }
+li { margin-bottom: 3px; }
+code { font-family: "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace; font-size: 8.5pt; background: #f1f5f9; padding: 1px 4px; border-radius: 3px; }
+.code-card { border: 1px solid #cbd5e1; border-radius: 6px; margin: 8px 0 12px; overflow: hidden; break-inside: avoid-page; }
+.code-lang { font-size: 7.5pt; font-weight: bold; background: #e2e8f0; color: #475569; padding: 2px 8px; }
+.code-card pre { margin: 0 !important; padding: 8px 10px !important; white-space: pre-wrap; word-break: break-word; font-size: 8pt; line-height: 1.4; }
+.diagram { text-align: center; margin: 10px 0; break-inside: avoid; }
+.diagram svg, img { max-width: 100%; max-height: 520px; height: auto; }
+.math-inline { display: inline; }
+.math-inline svg { display: inline; max-width: 100%; overflow: visible; color: inherit; }
+.math-display { display: block; text-align: center; margin: 8px 0 10px; break-inside: avoid; }
+.math-display svg { display: inline-block; max-width: 100%; overflow: visible; color: inherit; }
+.math-fallback { font-family: "Liberation Mono", "DejaVu Sans Mono", monospace; font-size: 9pt; background: #f8fafc; padding: 1px 4px; border-radius: 3px; }
+.wide-page { page: wide; }
+table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 10px 0 14px; font-size: 8.8pt; line-height: 1.4; }
+table.compact-tbl { font-size: 7.8pt; line-height: 1.32; }
+thead { display: table-header-group; }
+tr { break-inside: avoid; }
+th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; vertical-align: top; overflow-wrap: break-word; word-wrap: break-word; }
+th { background: #e2e8f0; color: #0f172a; font-weight: bold; }
+tbody tr:nth-child(even) { background: #f8fafc; }
+"""
+
+def build_css(footer_prefix='Page '):
+    page_css = f"""
+@page {{
+  size: A4 portrait;
+  margin: 14mm 13mm;
+  @bottom-right {{ content: "{footer_prefix}" counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }}
+}}
+@page wide {{
+  size: A4 landscape;
+  margin: 11mm 12mm;
+  @bottom-right {{ content: "{footer_prefix}" counter(page) " of " counter(pages); font-size: 8pt; color: #64748b; }}
+}}
+"""
+    return page_css + BASE_CSS
+
+def fix_inline_bullets(text):
+    out_lines = []
+    for line in text.split('\n'):
+        if not line.strip():
+            out_lines.append(line)
+            continue
+        m_lead = re.match(r'^(\s*(?:[-*+]|\d+[.)])\s+)', line)
+        pos = len(m_lead.group(1)) if m_lead else 0
+        is_list_line = bool(m_lead)
+
+        in_italic = False
+        res = [line[:pos]]
+        i = pos
+        n = len(line)
+        split_count = 0
+
+        while i < n:
+            if line[i] == '*':
+                j = i
+                while j < n and line[j] == '*':
+                    j += 1
+                if (j - i) == 1:
+                    prev_ch = line[i - 1] if i > pos else ''
+                    next_ch = line[i + 1] if i + 1 < n else ''
+                    if not in_italic and prev_ch in (':', '.', ')') and next_ch == ' ':
+                        res.append('\n\n* ' if (split_count == 0 and not is_list_line) else '\n* ')
+                        split_count += 1
+                        i += 2
+                        continue
+                    else:
+                        in_italic = not in_italic
+                res.append(line[i:j])
+                i = j
+                continue
+            res.append(line[i])
+            i += 1
+        out_lines.append(''.join(res))
+    return '\n'.join(out_lines)
+
+def render_math_batch(math_items):
+    if not math_items:
+        return []
+    try:
+        proc = subprocess.run(
+            ['node', '-e', MJ_SCRIPT],
+            input=json.dumps(math_items),
+            text=True,
+            capture_output=True,
+            timeout=120
+        )
+        if proc.returncode == 0 and proc.stdout:
+            return json.loads(proc.stdout)
+        print(f"MathJax error (code={proc.returncode}): {proc.stderr[:400]}")
+    except Exception as e:
+        print(f"MathJax exception: {e}")
+    return [None] * len(math_items)
+
+def prepare_markdown_and_math(md_text):
+    code_store = []
+
+    def stash_fenced(m):
+        token = f'\uE000C{len(code_store)}\uE001'
+        code_store.append(m.group(2))
+        return m.group(1) + token
+
+    def stash_inline_code(m):
+        token = f'\uE000C{len(code_store)}\uE001'
+        code_store.append(m.group(0))
+        return token
+
+    text = re.sub(r'(^|\n)([ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?\n[ \t]*\3[ \t]*(?=\n|$))', stash_fenced, md_text)
+    text = re.sub(r'(`+)([^\n]*?)\1', stash_inline_code, text)
+
+    math_items = []
+
+    def stash_math(expr, display):
+        token = f'\uE000M{len(math_items)}\uE001'
+        math_items.append({'expr': expr.strip(), 'display': display})
+        return token
+
+    text = re.sub(r'(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$', lambda m: stash_math(m.group(1), True), text)
+    text = re.sub(r'(?<!\\)\\\[([\s\S]+?)(?<!\\)\\\]', lambda m: stash_math(m.group(1), True), text)
+    text = re.sub(r'(?<!\\)\\\((.+?)(?<!\\)\\\)', lambda m: stash_math(m.group(1), False), text)
+    text = re.sub(r'(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)(?<!\\)\$(?!\d)', lambda m: stash_math(m.group(1), False), text)
+
+    text = fix_inline_bullets(text)
+
+    for idx, original_code in enumerate(code_store):
+        text = text.replace(f'\uE000C{idx}\uE001', original_code)
+
+    return text, math_items
+
+def build_pdf_bytes(md_text, assets, footer_prefix='Page '):
+    clean_md, math_items = prepare_markdown_and_math(md_text)
+    soup = BeautifulSoup(md.render(clean_md), 'html.parser')
+    for a in soup.find_all('a'):
+        a.unwrap()
+
+    for tbl in soup.find_all('table'):
+        for cell in tbl.find_all(['th', 'td']):
+            for txt_node in list(cell.find_all(string=True)):
+                if txt_node.parent and txt_node.parent.name in ('code', 'pre'):
+                    continue
+                val = str(txt_node)
+                if re.search(r'<br\s*/?>', val, re.I):
+                    parts = re.split(r'<br\s*/?>', val, flags=re.I)
+                    new_nodes = []
+                    for idx, part in enumerate(parts):
+                        if part:
+                            new_nodes.append(NavigableString(part))
+                        if idx < len(parts) - 1:
+                            new_nodes.append(soup.new_tag('br'))
+                    if new_nodes:
+                        txt_node.replace_with(*new_nodes)
+
+        rows = tbl.find_all('tr')
+        if rows:
+            col_count = max(len(r.find_all(['th', 'td'])) for r in rows)
+            if col_count > 0:
+                max_lens = [4] * col_count
+                for r in rows:
+                    for idx, cell in enumerate(r.find_all(['th', 'td'])):
+                        if idx < col_count:
+                            for seg in cell.get_text('\n').split('\n'):
+                                max_lens[idx] = max(max_lens[idx], len(seg.strip()))
+                weights = [max(8, min(45, l + 2)) for l in max_lens]
+                total_w = sum(weights)
+                colgroup = soup.new_tag('colgroup')
+                for w in weights:
+                    colgroup.append(soup.new_tag('col', style=f'width: {(w / total_w) * 100:.1f}%;'))
+                tbl.insert(0, colgroup)
+                if col_count >= 5:
+                    tbl['class'] = tbl.get('class', []) + ['compact-tbl']
+                    wrapper = soup.new_tag('div', attrs={'class': 'wide-page'})
+                    tbl.wrap(wrapper)
+
+    rendered_svgs = render_math_batch(math_items)
+    body_html = str(soup)
+    for idx, item in enumerate(math_items):
+        svg_markup = rendered_svgs[idx] if idx < len(rendered_svgs) else None
+        cls = 'math-display' if item['display'] else 'math-inline'
+        if svg_markup:
+            replacement = f'<span class="{cls}">{svg_markup}</span>'
+        else:
+            replacement = f'<span class="{cls} math-fallback">{html.escape(item["expr"])}</span>'
+        body_html = body_html.replace(f'\uE000M{idx}\uE001', replacement)
+
+    assets_html = ''
+    for asset in assets:
+        mime = asset.get('mimeType', 'image/png')
+        b64 = asset.get('dataB64', '')
+        if b64:
+            assets_html += f'<div class="diagram"><img src="data:{mime};base64,{b64}" /></div>'
+
+    css = build_css(footer_prefix)
+    full_html = f'<!DOCTYPE html><html><head><meta charset="utf-8"><style>{css}</style></head><body>{body_html}{assets_html}</body></html>'
+    return HTML(string=full_html).write_pdf()
+
+def fetch_existing_pdf(file_id):
+    for attempt in range(1, 4):
+        try:
+            resp = requests.post(
+                GAS_WEBHOOK_URL,
+                json={'secret': GAS_SECRET, 'action': 'get_pdf', 'fileId': file_id},
+                timeout=120
+            )
+            try:
+                res_json = resp.json()
+            except Exception:
+                raise RuntimeError(
+                    f"Non-JSON get_pdf response (status={resp.status_code}): {resp.text[:400]}"
+                )
+            if not res_json.get('ok'):
+                raise RuntimeError(f"get_pdf failed for {file_id}: {res_json}")
+            return base64.b64decode(res_json['pdfB64'])
+        except Exception as e:
+            if attempt < 3 and 'timed out' in str(e).lower():
+                time.sleep(attempt * 10)
+                continue
+            raise
+
+def merge_pdfs(old_bytes, delta_bytes):
+    writer = PdfWriter()
+    writer.append(io.BytesIO(old_bytes))
+    writer.append(io.BytesIO(delta_bytes))
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+def delete_github_job(rel_path):
+    sha = None
+    try:
+        p = subprocess.run(['git', 'rev-parse', f'HEAD:{rel_path}'], text=True, capture_output=True, timeout=10)
+        if p.returncode == 0:
+            sha = p.stdout.strip()
+    except Exception:
+        pass
+
+    url = f'https://api.github.com/repos/{GITHUB_REPO}/contents/{rel_path}'
+    headers = {'Authorization': f'Bearer {GITHUB_TOKEN}', 'Accept': 'application/vnd.github+json'}
+    if not sha:
+        r = requests.get(url, headers=headers, timeout=20)
+        if r.status_code == 200:
+            sha = r.json().get('sha')
+        elif r.status_code == 404:
+            return
+
+    for attempt in range(1, 4):
+        if not sha:
+            r = requests.get(url, headers=headers, timeout=20)
+            if r.status_code == 200:
+                sha = r.json().get('sha')
+            elif r.status_code == 404:
+                return
+        if not sha:
+            return
+
         resp = requests.delete(
             url,
             headers=headers,
-            json={"message": f"Clean processed job {job_path}", "sha": cur_sha},
-            timeout=30,
+            json={'message': f'Done {rel_path}', 'sha': sha},
+            timeout=20
         )
         if resp.status_code in (200, 204, 404):
             return
         if resp.status_code in (409, 422, 500, 502, 503):
-            ref = requests.get(url, headers=headers, timeout=30)
-            if ref.status_code == 200:
-                cur_sha = ref.json().get("sha", cur_sha)
-            elif ref.status_code == 404:
-                return
-        print(f"[WARN] delete_github_job attempt {attempt+1} HTTP {resp.status_code}: {resp.text[:200]}")
-        time.sleep(1.5 * (attempt + 1))
+            sha = None
+            print(f"[WARN] delete_github_job attempt {attempt}/3 HTTP {resp.status_code}: {resp.text[:200]}")
+            time.sleep(1.5 * attempt)
+            continue
+        print(f"[WARN] delete_github_job failed HTTP {resp.status_code}: {resp.text[:200]}")
+        return
+
+def main():
+    if not os.path.isdir('jobs'):
+        print('No jobs directory found.')
+        return
+
+    job_files = sorted(f for f in os.listdir('jobs') if f.endswith('.json'))
+    print(f'Found {len(job_files)} queued jobs.')
+
+    for fname in job_files:
+        path = os.path.join('jobs', fname)
+        with open(path, 'r', encoding='utf-8') as f:
+            job = json.load(f)
+
+        mode = job.get('mode', 'full')
+        part = int(job.get('part', 1))
+        part_start_tc = int(job.get('partStartTc', 0))
+        base_name = job.get('baseName') or re.sub(r'(?:\s*\(Part\s+\d+\))?\.pdf$', '', job.get('pdfName', 'Chat.pdf'), flags=re.I)
+        pdf_name = job.get('pdfName') or f"{base_name}.pdf"
+
+        footer_prefix = 'Cont. · Page ' if mode in ('append', 'new_part') else 'Page '
+        delta_bytes = build_pdf_bytes(job['mdText'], job.get('assets', []), footer_prefix=footer_prefix)
+
+        if mode == 'append' and job.get('existingPdfId'):
+            old_bytes = fetch_existing_pdf(job['existingPdfId'])
+            merged_bytes = merge_pdfs(old_bytes, delta_bytes)
+            if len(merged_bytes) > MAX_UPLOAD_PDF_BYTES:
+                part += 1
+                part_start_tc = int(job.get('expectedTc', 0))
+                mode = 'new_part'
+                pdf_name = f"{base_name} (Part {part}).pdf"
+                final_pdf_bytes = delta_bytes
+                print(f"[INFO] Merged PDF ({len(merged_bytes)} bytes) exceeds 18MB cap; rolling over {fname} to {pdf_name}.")
+            else:
+                final_pdf_bytes = merged_bytes
+        else:
+            final_pdf_bytes = delta_bytes
+
+        pdf_b64 = base64.b64encode(final_pdf_bytes).decode('ascii')
+
+        for attempt in range(1, 5):
+            try:
+                resp = requests.post(
+                    GAS_WEBHOOK_URL,
+                    json={
+                        'secret': GAS_SECRET,
+                        'mode': mode,
+                        'sourceId': job['sourceId'],
+                        'updatedMs': job['updatedMs'],
+                        'pdfName': pdf_name,
+                        'pdfB64': pdf_b64,
+                        'expectedTc': job.get('expectedTc', 0),
+                        'nextTc': job.get('nextTc'),
+                        'nextTh': job.get('nextTh'),
+                        'part': part,
+                        'partStartTc': part_start_tc
+                    },
+                    timeout=180
+                )
+                try:
+                    res_json = resp.json()
+                except Exception:
+                    raise RuntimeError(
+                        f"Non-JSON response for {fname} "
+                        f"(status={resp.status_code}, url={resp.url}): {resp.text[:500]}"
+                    )
+
+                if res_json.get('ok'):
+                    break
+
+                err_msg = str(res_json.get('error', res_json))
+                if 'lock timeout' in err_msg.lower() and attempt < 4:
+                    wait_s = attempt * 15
+                    print(f"Lock busy for {fname}, retrying in {wait_s}s (attempt {attempt}/4)...")
+                    time.sleep(wait_s)
+                    continue
+                raise RuntimeError(f"Callback failed for {fname}: {res_json}")
+            except Exception as e:
+                if attempt < 4 and ('lock timeout' in str(e).lower() or 'timed out' in str(e).lower()):
+                    wait_s = attempt * 15
+                    print(f"Retrying {fname} in {wait_s}s (attempt {attempt}/4): {e}")
+                    time.sleep(wait_s)
+                    continue
+                raise
+
+        delete_github_job(f'jobs/{fname}')
+        print(f"Delivered ({mode}): {pdf_name}")
+
+if __name__ == '__main__':
+    main()
 ```
-
-In `main()`, right after merging `existing_pdf` + `new_pdf` when `mode == "append"`:
-
-```python
-if mode == "append" and merged_size_bytes > MAX_UPLOAD_PDF_BYTES:
-    print(f"[INFO] Merged PDF ({merged_size_bytes} bytes) exceeds 18MB limit; rolling over to new_part.")
-    mode = "new_part"
-    pdf_bytes_to_upload = new_part_bytes
-```
-
-2. **`.github/workflows/build-pdfs.yml` — Add `has_jobs` early-exit & `/tmp/apt-cache` permissions:**
-
-```yaml
-      - name: Check for pending jobs
-        id: jobs
-        run: |
-          if ls jobs/*.json 1> /dev/null 2>&1; then
-            echo "has_jobs=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_jobs=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Clean apt cache lock permissions
-        if: steps.jobs.outputs.has_jobs == 'true'
-        run: |
-          sudo rm -rf /tmp/apt-cache/partial /tmp/apt-cache/lock || true
-          sudo mkdir -p /tmp/apt-cache/partial
-          sudo chmod -R a+rX /tmp/apt-cache || true
-```
-
-*(Gate the subsequent `apt` / `pip` / `playwright` / `python render.py` steps with `if: steps.jobs.outputs.has_jobs == 'true'`.)*
 
 ---
 
-## 3. `inikashx-hub/ai-kb` (Complete Files)
+## 2. Google Apps Script — Complete `Untitled.gs` (100% Aligned with `render.py` + `_sync_state.json`)
 
-### Complete File 1: `core/Mentor Profile.md`
+> _[Superseded revision of `Untitled.gs` (1137 lines) omitted — see the latest revision later in this transcript, or the full original in `_archive/chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md`.]_
 
-```markdown
-# Banking Exam Mentor Profile (SBI PO 2027)
-
-## Target Profile
-- **Primary Benchmark:** SBI PO (covers IBPS PO, IBPS Clerk, SBI Clerk, RRB PO/Clerk automatically)
-- **Target Prelims:** August 2027
-- **Target Mains:** September 2027
-- **Primary Mock Platforms:** Oliveboard, PracticeMock, Guidely, Smartkeeda
-- **Subjects:** Quantitative Aptitude & DI, Reasoning & Puzzles, English Language, General/Banking Awareness & Descriptive
+*(Note: After deploying this `Untitled.gs` as a **New version**, if any legacy `md_sync_*` records from earlier didn't get `stopPdfFloodAndRestoreBaseline()` run yet, tap `stopPdfFloodAndRestoreBaseline` once before letting the trigger run.)*
 
 ---
 
-## Coaching & Tracking Protocol (Paste into AI Studio System Instructions)
-1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
-2. Whenever the user gets a question wrong, struggles with speed, or shares a mock scorecard, append one structured tag at the end of your response so the automated tracker captures it cleanly:
-   `[TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill>]`
-3. For mock scorecards, summarize Section-wise Score / Attempts / Accuracy / Percentile and emit `[TRACK | ...]` tags for the bottom 2 accuracy/speed drags.
-4. Keep formulas, approximation tricks, and puzzle conditions crisp so weekly distillation preserves every numerical edge case.
-```
+## User
+
+*[Attached: Document]*
+
+Can I delete this old build-kb file?
 
 ---
 
-### Complete File 2: `.github/scripts/distill.py`
+## Model
 
-```python
-import hashlib
-import json
-import os
-import re
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
-from collections import Counter, defaultdict
-from datetime import date, datetime, timezone
-from pathlib import Path
+### Can you delete that `build-kb.py` file?
+* **If it's a duplicate copy** (e.g., an old `./build-kb.py` at repo root while your workflow runs `.github/scripts/build-kb.py`), yes—keep only one at `.github/scripts/build-kb.py`.
+* **Do NOT delete its logic or overwrite it directly with my earlier `build-kb.py` draft!** The file you just pasted is **more advanced** than the earlier `p28` version and already has critical features you must keep:
+  1. **`packs.json` is an input config** for `custom-*` combo packs (my earlier draft would have overwritten `packs.json` as an output!).
+  2. **`_ai_bundles/cold/cold-*.{hash}.md`** cache-busted bundles + **2-level `_ai_bundles/llms.txt` → `_ai_bundles/topics/llms-*.txt`** routing.
+  3. **`{pack}-index.md` auto-indexing** for packs `> 20` URLs + **`Batch P1–P20`** buttons + the **`+` Multi-Pack Mix Bar (`X / 20 URLs`)** in `index.html`.
+  4. **`SUBJECT_ALIASES`** (`quant` → `maths`, `ga`/`books` → `general-awareness`, `study-chats` → `miscellaneous`), **`split_compendium_by_chapters`**, fence-safe **`split_plain_large_body`**, **`packs-list.txt`**, **`list-{subject}.txt`**, and **`_ai_bundles/packs.html`**.
 
-CHATS_DIR = Path("chats")
-DISTILLED_DIR = Path("distilled")
-TRACKER_DIR = Path("tracker")
-CORE_DIR = Path("core")
-JOURNAL_PATH = TRACKER_DIR / "journal.json"
+Below is the **complete merged `.github/scripts/build-kb.py`** (built 100% on top of the exact file you pasted + inter-URL semantic linking + Journey & Mistakes UI) and the matching update for **`.github/workflows/build-kb.yml`** (watching `packs.json` and keeping root clean).
 
-REPO = os.environ.get("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
-BRANCH = os.environ.get("KB_BRANCH", "main")
-RAW_BASE = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}"
+---
 
-# Pacing designed for 70-80 chats/day within Free Tier RPM/RPD limits
-PACK_MAX_CHATS = 5
-PACK_MAX_CHARS = 55000
-MAX_PER_CHAT_CHARS = 14000
-MAX_CALLS_PER_RUN = int(os.environ.get("DISTILL_MAX_CALLS", "16"))
-RPM_SLEEP_SEC = float(os.environ.get("DISTILL_SLEEP_SEC", "13.0"))
+### Complete Merged `.github/scripts/build-kb.py`
 
-DEFAULT_MODELS = [
-    "gemini-4-hydrogen",
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-]
+> _[Superseded revision of `build-kb.py` (1979 lines) omitted — see the latest revision later in this transcript, or the full original in `_archive/chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md`.]_
 
-PRELIMS_TARGET = date(2027, 8, 15)
-MAINS_TARGET = date(2027, 9, 20)
+---
 
-TRACK_RE = re.compile(
-    r"\[TRACK\s*\|\s*Subject:\s*([^|\]]+)\|\s*Topic:\s*([^|\]]+)\|\s*Platform:\s*([^|\]]+)\|\s*Error:\s*([^|\]]+)\|\s*Action:\s*([^\]]+)\]",
-    re.IGNORECASE,
-)
+### Updated `.github/workflows/build-kb.yml` (Preserves `packs.json` Input Config)
 
-def sha1_text(text: str) -> str:
-    return hashlib.sha1(text.encode("utf-8", errors="ignore")).hexdigest()
+*(Notice `packs.json` is watched under `on.push.paths` and **not** overwritten/staged by `git add`.)*
 
-def read_text_safe(p: Path) -> str:
-    return p.read_text(encoding="utf-8", errors="ignore")
+> _[Superseded revision of `build-kb.yml` (80 lines) omitted — see the latest revision later in this transcript, or the full original in `_archive/chats/miscellaneous/AI Knowledge Bundle Index Retrieva l.md`.]_
 
-def strip_fence(s: str) -> str:
-    s = s.strip()
-    s = re.sub(r"^```(?:json)?\s*\n?", "", s, flags=re.IGNORECASE)
-    s = re.sub(r"\n?```\s*$", "", s)
-    return s.strip()
-
-def trim_chat_text(text: str, limit: int = MAX_PER_CHAT_CHARS) -> str:
-    if len(text) <= limit:
-        return text
-    head = int(limit * 0.55)
-    tail = limit - head - 80
-    return (
-        text[:head].rstrip()
-        + "\n\n[... middle turns trimmed for distillation budget ...]\n\n"
-        + text[-tail:].lstrip()
-    )
-
-def infer_subject(rel_path: str) -> str:
-    parts = Path(rel_path).parts
-    if len(parts) >= 3 and parts[0] == "chats":
-        return parts[1].lower()
-    return "miscellaneous"
-
-def discover_chat_files():
-    if not CHATS_DIR.exists():
-        return []
-    out = []
-    for p in CHATS_DIR.rglob("*"):
-        if not p.is_file():
-            continue
-        if p.name.lower() == "readme.md" or p.name.startswith("."):
-            continue
-        if p.suffix.lower() not in {".md", ".txt"}:
-            continue
-        rel = p.relative_to(Path(".")).as_posix()
-        txt = read_text_safe(p).strip()
-        if len(txt) < 40:
-            continue
-        st = p.stat()
-        out.append({
-            "rel_path": rel,
-            "path": p,
-            "subject": infer_subject(rel),
-            "title": p.stem,
-            "mtime": st.st_mtime,
-            "date": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%d"),
-            "text": txt,
-            "sha1": sha1_text(txt),
-        })
-    return out
-
-def parse_explicit_tracks(text: str):
-    hits = []
-    for m in TRACK_RE.finditer(text):
-        hits.append({
-            "subject": m.group(1).strip(),
-            "topic": m.group(2).strip(),
-            "platform": m.group(3).strip(),
-            "error": m.group(4).strip(),
-            "action": m.group(5).strip(),
-        })
-    return hits
-
-def extractive_fallback(item: dict) -> dict:
-    text = item["text"]
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(">")]
-    # Pull headings & bullet takeaways
-    bullets = []
-    for ln in lines:
-        if ln.startswith(("#", "-", "*", "1.", "2.", "3.")) and len(ln) > 12:
-            bullets.append(ln.lstrip("#*-0123456789. ").strip()[:220])
-        if len(bullets) >= 6:
-            break
-    if not bullets:
-        bullets = [ln[:220] for ln in lines[:4]]
-
-    summary = " ".join(bullets[:2])[:420]
-    if not summary:
-        summary = text[:320].replace("\n", " ")
-
-    # Lightweight keyword extraction
-    words = re.findall(r"[A-Za-z][A-Za-z0-9_-]{3,}", item["title"] + " " + summary)
-    stop = {"this", "that", "with", "from", "have", "what", "when", "where", "which", "your", "model", "user", "into", "about", "there", "these"}
-    concepts = []
-    for w in words:
-        wl = w.lower()
-        if wl not in stop and wl not in concepts:
-            concepts.append(wl)
-        if len(concepts) >= 8:
-            break
-
-    return {
-        "rel_path": item["rel_path"],
-        "summary": summary,
-        "key_facts": bullets[:5],
-        "concepts": concepts,
-        "mistakes": parse_explicit_tracks(text),
-        "mocks": [],
-        "model": "extractive",
-    }
-
-def call_gemini_pack(pack_items: list, models: list, api_key: str) -> tuple:
-    payload_blocks = []
-    for idx, it in enumerate(pack_items, 1):
-        trimmed = trim_chat_text(it["text"])
-        payload_blocks.append(
-            f"=== CHAT {idx} ===\n"
-            f"rel_path: {it['rel_path']}\n"
-            f"subject: {it['subject']}\n"
-            f"title: {it['title']}\n"
-            f"date: {it['date']}\n"
-            f"content:\n{trimmed}\n"
-        )
-
-    prompt = (
-        "You are distilling study & engineering chats for an SBI PO 2027 aspirant and developer.\n"
-        "Return a valid JSON object with a top-level key 'items' containing one object per chat.\n"
-        "Schema per item:\n"
-        "{\n"
-        '  "rel_path": "exact rel_path provided",\n'
-        '  "summary": "2-4 dense sentences capturing core goal, method, formulas/architecture, and conclusion",\n'
-        '  "key_facts": ["3 to 6 crisp, actionable bullets or formulas or code decisions"],\n'
-        '  "concepts": ["5 to 10 normalized lowercase topic tags/keywords for semantic linking"],\n'
-        '  "mistakes": [{"subject": "", "topic": "", "platform": "", "error": "", "action": ""}],\n'
-        '  "mocks": [{"platform": "", "exam": "", "score": "", "percentile": "", "weakest_area": ""}]\n'
-        "}\n"
-        "Preserve any explicit [TRACK | ...] items accurately inside 'mistakes'. Do not omit any chat.\n\n"
-        + "\n".join(payload_blocks)
-    )
-
-    body = json.dumps({
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.2,
-            "responseMimeType": "application/json",
-        },
-    }).encode("utf-8")
-
-    for model in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
-        req = urllib.request.Request(
-            url,
-            data=body,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=90) as resp:
-                raw = json.loads(resp.read().decode("utf-8"))
-            cand = raw["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = json.loads(strip_fence(cand))
-            items = parsed.get("items", parsed if isinstance(parsed, list) else [])
-            if isinstance(items, list) and items:
-                return items, model
-        except urllib.error.HTTPError as e:
-            err_txt = e.read().decode("utf-8", errors="ignore")[:240]
-            print(f"[WARN] Model {model} HTTP {e.code}: {err_txt}")
-            if e.code in (400, 404, 429, 500, 503):
-                continue
-            break
-        except Exception as e:
-            print(f"[WARN] Model {model} failed: {e}")
-            continue
-
-    return None, "extractive"
-
-def load_journal() -> dict:
-    if JOURNAL_PATH.exists():
-        try:
-            data = json.loads(read_text_safe(JOURNAL_PATH))
-            if isinstance(data, dict):
-                data.setdefault("chats", {})
-                return data
-        except Exception:
-            pass
-    return {"version": 2, "updated_at": "", "chats": {}}
-
-def write_distilled_card(item: dict, rec: dict) -> str:
-    subj = item["subject"]
-    out_dir = DISTILLED_DIR / subj
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_file = out_dir / f"{item['path'].stem}.md"
-    rel_dist = out_file.relative_to(Path(".")).as_posix()
-    src_url = f"{RAW_BASE}/{urllib.parse.quote(item['rel_path'])}"
-
-    lines = [
-        f"# {item['title']} (Distilled)",
-        "",
-        f"- **Subject:** `{subj}` | **Date:** {item['date']} | **Engine:** `{rec.get('model', 'extractive')}`",
-        f"- **Source:** `{item['rel_path']}` ([raw]({src_url}))",
-        f"- **Concepts:** {', '.join(rec.get('concepts', [])) or 'general'}",
-        "",
-        "## Summary",
-        rec.get("summary", "").strip(),
-        "",
-        "## Key Takeaways & Formulas",
-    ]
-    for kf in rec.get("key_facts", []):
-        lines.append(f"- {kf}")
-
-    mistakes = rec.get("mistakes", [])
-    if mistakes:
-        lines.extend(["", "## Mistakes & Drills"])
-        for m in mistakes:
-            lines.append(
-                f"- **{m.get('subject', subj)} / {m.get('topic', 'General')}** "
-                f"({m.get('platform', 'Self')} — {m.get('error', 'Review')}): {m.get('action', '')}"
-            )
-
-    mocks = rec.get("mocks", [])
-    if mocks:
-        lines.extend(["", "## Mock Snapshot"])
-        for mk in mocks:
-            lines.append(
-                f"- **{mk.get('platform', 'Mock')}** ({mk.get('exam', 'SBI PO')}): "
-                f"Score `{mk.get('score', '-')}` | Percentile `{mk.get('percentile', '-')}` | "
-                f"Focus: {mk.get('weakest_area', '-')}"
-            )
-
-    lines.append("")
-    out_file.write_text("\n".join(lines), encoding="utf-8")
-    return rel_dist
-
-def rebuild_core_trackers(journal: dict) -> None:
-    CORE_DIR.mkdir(parents=True, exist_ok=True)
-    chats = journal.get("chats", {})
-
-    all_mistakes = []
-    all_mocks = []
-    topic_counts = Counter()
-    error_counts = Counter()
-    by_subject = defaultdict(list)
-
-    for rel, rec in chats.items():
-        for m in rec.get("mistakes", []):
-            subj = (m.get("subject") or rec.get("subject") or "General").strip()
-            topic = (m.get("topic") or "General").strip()
-            err = (m.get("error") or "Review").strip()
-            plat = (m.get("platform") or "Self").strip()
-            act = (m.get("action") or "").strip()
-            entry = {
-                "date": rec.get("date", ""),
-                "subject": subj,
-                "topic": topic,
-                "platform": plat,
-                "error": err,
-                "action": act,
-                "source": rel,
-            }
-            all_mistakes.append(entry)
-            topic_counts[(subj, topic)] += 1
-            error_counts[err] += 1
-            by_subject[subj].append(entry)
-
-        for mk in rec.get("mocks", []):
-            all_mocks.append({
-                "date": rec.get("date", ""),
-                "platform": mk.get("platform", "Mock"),
-                "exam": mk.get("exam", "SBI PO"),
-                "score": mk.get("score", "-"),
-                "percentile": mk.get("percentile", "-"),
-                "weakest_area": mk.get("weakest_area", "-"),
-                "source": rel,
-            })
-
-    # 1. Weak Areas & Mistake Radar.md
-    radar = [
-        "# Weak Areas & Mistake Radar",
-        "",
-        f"> Auto-generated on `{date.today().isoformat()}` | Tracked Mistakes: **{len(all_mistakes)}**",
-        "",
-        "## Top Recurring Weak Topics",
-    ]
-    if topic_counts:
-        for (subj, topic), cnt in topic_counts.most_common(15):
-            radar.append(f"- **{subj} → {topic}** ({cnt}x)")
-    else:
-        radar.append("- No `[TRACK | ...]` or mock errors logged yet.")
-
-    radar.extend(["", "## Error Type Breakdown"])
-    if error_counts:
-        for err, cnt in error_counts.most_common(10):
-            radar.append(f"- **{err}:** {cnt}")
-    else:
-        radar.append("- Pending first tracked session.")
-
-    radar.extend(["", "## Recent Mistake Log & Action Drills"])
-    for e in sorted(all_mistakes, key=lambda x: x["date"], reverse=True)[:30]:
-        radar.append(
-            f"- `{e['date']}` **{e['subject']} / {e['topic']}** "
-            f"[{e['platform']} · {e['error']}]: {e['action']}"
-        )
-    (CORE_DIR / "Weak Areas & Mistake Radar.md").write_text("\n".join(radar) + "\n", encoding="utf-8")
-
-    # 2. Mock Scoreboard.md
-    sb = [
-        "# Mock Scoreboard (SBI PO 2027)",
-        "",
-        f"> Updated `{date.today().isoformat()}` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda",
-        "",
-        "| Date | Platform | Exam | Score | Percentile | Weakest Area |",
-        "|---|---|---|---|---|---|",
-    ]
-    if all_mocks:
-        for mk in sorted(all_mocks, key=lambda x: x["date"], reverse=True)[:40]:
-            sb.append(
-                f"| {mk['date']} | {mk['platform']} | {mk['exam']} | "
-                f"{mk['score']} | {mk['percentile']} | {mk['weakest_area']} |"
-            )
-    else:
-        sb.append("| - | - | SBI PO | - | - | Log a scorecard in any chat to populate |")
-    (CORE_DIR / "Mock Scoreboard.md").write_text("\n".join(sb) + "\n", encoding="utf-8")
-
-    # 3. Preparation Timeline.md
-    today = date.today()
-    days_prelims = (PRELIMS_TARGET - today).days
-    days_mains = (MAINS_TARGET - today).days
-    phase = (
-        "Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI"
-        if days_prelims > 180
-        else ("Phase 2: Speed Drills & Sectional Mocks" if days_prelims > 60 else "Phase 3: Full-Length Prelims Sprint & Mistake Pruning")
-    )
-    tl = [
-        "# SBI PO 2027 Preparation Timeline",
-        "",
-        f"- **Current Date:** {today.isoformat()}",
-        f"- **Days to Prelims (~Aug 2027):** **{days_prelims} days**",
-        f"- **Days to Mains (~Sep 2027):** **{days_mains} days**",
-        f"- **Active Phase:** {phase}",
-        f"- **Total Distilled Chats:** {len(chats)}",
-        "",
-        "## Weekly Focus Priorities",
-        "- Maintain daily mixed Quant DI + Mains Puzzle practice alongside editorial/reading comprehension.",
-        "- Review top 3 recurring items in `core/Weak Areas & Mistake Radar.md` before every weekend mock.",
-    ]
-    (CORE_DIR / "Preparation Timeline.md").write_text("\n".join(tl) + "\n", encoding="utf-8")
-
-def main() -> None:
-    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
-    DISTILLED_DIR.mkdir(parents=True, exist_ok=True)
-    CORE_DIR.mkdir(parents=True, exist_ok=True)
-
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    env_models = [m.strip() for m in os.environ.get("GEMINI_MODELS", "").split(",") if m.strip()]
-    models = env_models or DEFAULT_MODELS
-
-    journal = load_journal()
-    chats_map = journal["chats"]
-    discovered = discover_chat_files()
-    discovered_paths = {d["rel_path"] for d in discovered}
-
-    # Prune deleted chats from journal & distilled/
-    for old_rel in list(chats_map.keys()):
-        if old_rel not in discovered_paths:
-            old_dist = chats_map[old_rel].get("distilled_path")
-            if old_dist and Path(old_dist).exists():
-                Path(old_dist).unlink()
-            del chats_map[old_rel]
-
-    # Clean empty dirs in distilled/
-    for d in sorted(DISTILLED_DIR.rglob("*"), reverse=True):
-        if d.is_dir() and not any(d.iterdir()):
-            d.rmdir()
-
-    to_process = []
-    for item in discovered:
-        prev = chats_map.get(item["rel_path"])
-        is_new_or_changed = (not prev) or (prev.get("sha1") != item["sha1"]) or (not prev.get("distilled_path")) or (not Path(prev["distilled_path"]).exists())
-        is_upgradeable = bool(api_key and prev and prev.get("model") == "extractive")
-        if is_new_or_changed or is_upgradeable:
-            # New/changed chats take strict priority over retrying extractive upgrades
-            priority = 1 if is_new_or_changed else 0
-            to_process.append((priority, item["mtime"], item))
-
-    to_process.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    pending_items = [x[2] for x in to_process]
-
-    # Build packed batches (<= 5 chats and <= 55KB per call)
-    packs = []
-    cur_pack = []
-    cur_chars = 0
-    for it in pending_items:
-        sz = min(len(it["text"]), MAX_PER_CHAT_CHARS)
-        if cur_pack and (len(cur_pack) >= PACK_MAX_CHATS or cur_chars + sz > PACK_MAX_CHARS):
-            packs.append(cur_pack)
-            cur_pack = []
-            cur_chars = 0
-        cur_pack.append(it)
-        cur_chars += sz
-    if cur_pack:
-        packs.append(cur_pack)
-
-    api_calls = 0
-    processed_count = 0
-    for idx, pack in enumerate(packs):
-        llm_results = None
-        used_model = "extractive"
-
-        if api_key and api_calls < MAX_CALLS_PER_RUN:
-            if api_calls > 0:
-                time.sleep(RPM_SLEEP_SEC)
-            llm_results, used_model = call_gemini_pack(pack, models, api_key)
-            api_calls += 1
-
-        by_path = {}
-        if llm_results:
-            for r in llm_results:
-                rp = r.get("rel_path")
-                if rp:
-                    by_path[rp] = r
-
-        for item in pack:
-            r = by_path.get(item["rel_path"])
-```
+---

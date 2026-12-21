@@ -6,7 +6,7 @@
 
 [URL_TABLE]
 U1: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-index.md
-U2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p42.md
+U2: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p18.md
 
 [CATALOG]
-- U1,U2[P42:item/sha1] | [miscellaneous] AI Knowledge Bundle Index Retrieva l (42 part(s), 1035KB · Distilled+Index+Tail) | Sec: AI Knowledge Bundle Index Retrieva l; URL Context Status; Where Your Project Stands (Parts 21 → 37) • Num: 21, 37, 1/14, 8/14, 9/14 • Q: Read every URL above via URL context and answer my question…
+- U1,U2[P18:item/sha1] | [miscellaneous] AI Knowledge Bundle Index Retrieva l (18 part(s), 452KB · Distilled+Index+Tail) | Sec: AI Knowledge Bundle Index Retrieva l; URL Context Status; Where Your Project Stands (Parts 21 → 37) • Num: 21, 37, 1/14, 8/14, 9/14 • Q: Read every URL above via URL context and answer my question…
