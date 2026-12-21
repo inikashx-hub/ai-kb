@@ -486,7 +486,7 @@ export function buildStudyRemediationPrompt(input = {}) {
             `Help me fix this recurring Mistake Radar gap in ${subject ? `${subject} — ` : ''}${title}.`,
             error ? `Observed mistake: ${error}` : '',
             action ? `Planned corrective drill: ${action}` : '',
-            'Pull the exact rule or shortcut from my KB sources with [S#] citations, explain why the trap happens, and give 2 targeted practice checks.',
+            'Pull the exact rule or shortcut from my KB sources with [S#] citations, explain why the trap happens, and give 1 unspoiled isomorphic Twin Drill (same structure, fresh numbers/names, answer verified via math/code before asking) plus 1 contrast check.',
         ]
             .filter(Boolean)
             .join('\n');
@@ -515,7 +515,7 @@ export function buildStudyRemediationPrompt(input = {}) {
         return [
             'Build a focused remediation plan for these missed/slow Daily Practice Brief items:',
             ...lines,
-            'For each item, pull supporting KB rules or patterns, pinpoint the fastest 5-second exam trigger, and give one similar speed check.',
+            'For each item, pull supporting KB rules or patterns, pinpoint the fastest 5-second exam trigger, and give one unspoiled isomorphic Twin Drill (same structure, fresh numbers/names, answer verified via math/code first).',
         ].join('\n');
     }
     const promptText = String(input?.promptMarkdown || '').trim().slice(0, 700);
@@ -528,7 +528,7 @@ export function buildStudyRemediationPrompt(input = {}) {
         promptText ? `\nQuestion:\n${promptText}` : '',
         thoughtProcess ? `\nBrief solution note: ${thoughtProcess}` : '',
         trigger ? `\n5-Second Trigger: ${trigger}` : '',
-        '\nCross-reference relevant KB patterns/notes using [S#] citations, clarify the decision boundary, and pose one slight variation to verify.',
+        '\nCross-reference relevant KB patterns/notes using [S#] citations, clarify the decision boundary, and pose one unspoiled isomorphic Twin Drill (same structure, fresh numbers/names, answer verified via math/code first) to clear this mistake cold.',
     ]
         .filter(Boolean)
         .join('\n');

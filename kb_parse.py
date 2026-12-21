@@ -330,3 +330,369 @@ def build_compact_qmap(questions: list[str], max_bytes: int = 1200) -> str:
     both = f"{first_only} | {fmt(total - 1)}"
     return both if utf8_len(both) <= max_bytes else first_only
 
+
+DEFAULT_SBI_CONFUSABLE_PAIRS: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    # Reasoning
+    (("only a few", "syllogism"), "Only a few", "Only"),
+    (("reverse syllogism", "possibility", "definite"), "Definite conclusion", "Possibility"),
+    (("inequality", "cross multiply", "unknown sign"), "Unknown-sign cross-multiply", "Sign case-split"),
+    (("either", "neither"), "Either-Or", "Neither-Nor"),
+    (("seating", "puzzle", "floor", "box"), "Uncertain seating/floor", "Fixed-slot seating"),
+    # GA / Banking
+    (("sdf", "standing deposit"), "SDF (no collateral)", "Reverse Repo (collateralized)"),
+    (("reverse repo", "laf"), "Reverse Repo (collateralized)", "SDF (no collateral)"),
+    (("repo", "msf", "bank rate", "monetary", "mpc", "rbi"), "Repo Rate", "MSF / Bank Rate"),
+    (("crr", "slr"), "CRR (cash w/ RBI)", "SLR (liquid assets w/ bank)"),
+    (("psl", "smf", "weaker"), "PSL SMF (10%)", "Weaker Sections (12%)"),
+    (("cet1", "ccb", "basel", "tier 1", "capital"), "CET1 (5.5%)", "CCB (2.5%)"),
+    (("nbfc", "scheduled commercial"), "NBFC", "Scheduled Commercial Bank"),
+    # Quant / DI
+    (("si", "ci", "simple interest", "compound interest", "interest"), "SI", "CI (2yr/3yr diff)"),
+    (("percent", "percentage", "successive", "base"), "% Change Base", "Successive %"),
+    (("profit", "loss", "markup", "discount"), "Markup / Discount %", "Effective Profit %"),
+    (("ratio", "mixture", "alligation"), "Ratio bundling", "Alligation cross-rule"),
+    (("time and work", "time & work", "pipes", "cistern", "efficiency"), "Time & Work bundling", "Pipes (+/- rate)"),
+    (("speed", "distance", "tsd", "boat", "train", "stream"), "Average Speed", "Relative Speed"),
+    (("data sufficiency", "sufficiency"), "Statement I/II alone", "Combined (I + II)"),
+    (("probability", "permutation", "combination", "at least"), "At least (complement)", "Exact case"),
+    # English
+    (("few", "little", "fewer", "less", "quantifier"), "Few / Little", "Fewer / Less"),
+    (("elder", "older", "farther", "further", "later", "latter"), "Elder / Farther", "Older / Further"),
+    (("inversion", "rarely", "hardly", "seldom", "never"), "Negative-adverb inversion", "Standard S-V order"),
+    (("latinate", "senior", "junior", "preferable", "comparative"), "Latinate (-ior + to)", "Standard (-er + than)"),
+    (("participial", "-ing", "-ed"), "Participial (-ing cause)", "Participial (-ed state)"),
+    (("phrasal", "preposition", "error spotting", "grammar"), "Confusable phrasal verbs", "Preposition collocations"),
+)
+
+_LECTOR_SKIP_SUBJECTS = {"core", "miscellaneous", "misc"}
+_LECTOR_STOP = {"the", "and", "for", "with", "from", "into", "vs", "of", "in", "to", "a", "an", "on", "or", "by", "at"}
+_LECTOR_GENERIC_TOKENS = {
+    "verb", "verbs", "noun", "nouns", "adverb", "adverbs", "grammar",
+    "rule", "rules", "question", "questions", "problem", "problems",
+    "concept", "concepts", "topic", "topics", "basics", "error", "errors",
+    "spotting", "trap", "traps", "drill", "drills", "type", "types",
+    "level", "prelims", "mains", "banking", "exam", "change", "number",
+    "numbers", "rate", "rates", "difference", "method", "practice",
+}
+_LECTOR_SUBJ_ALIASES = {
+    "ga": "general awareness",
+    "quant": "maths",
+    "quantitative aptitude": "maths",
+    "math": "maths",
+    "quants": "maths",
+    "lr": "reasoning",
+    "di": "maths",
+    "eng": "english",
+}
+
+
+def _lector_norm(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+
+
+def _lector_tokens(text: str) -> set[str]:
+    return {w for w in _lector_norm(text).split() if len(w) >= 3 and w not in _LECTOR_STOP}
+
+
+def _lector_is_valid_doc(doc_id: str, meta: dict) -> bool:
+    if not isinstance(meta, dict) or not doc_id or doc_id.startswith("core/"):
+        return False
+    if _lector_norm(meta.get("doc_type", "")) == "topic mastery":
+        return False
+    if _lector_norm(meta.get("subject", "")) in _LECTOR_SKIP_SUBJECTS:
+        return False
+    return True
+
+
+def _lector_is_valid_concept(raw: str) -> bool:
+    c = str(raw or "").strip()
+    if not c or len(c) < 5 or c.isdigit():
+        return False
+    if re.fullmatch(r"[\d\s/.,:-]+", c) or not any(ch.isalpha() for ch in c):
+        return False
+    c_norm = _lector_norm(c)
+    if "/" in c and re.fullmatch(r"[^a-z]*\d+\s*/\s*\d+[^a-z]*", c_norm):
+        return False
+    return True
+
+
+def _lector_truncate(text: str, max_len: int = 70) -> str:
+    clean = re.sub(r"[|\r\n]+", " ", str(text or "")).strip()
+    clean = re.sub(r"\s+", " ", clean)
+    return clean if len(clean) <= max_len else clean[: max(1, max_len - 1)].rstrip() + "…"
+
+
+def _lector_fallback_pair(subject: str, topic: str) -> str:
+    hay = _lector_norm(f"{subject} {topic}")
+    if not hay:
+        return ""
+    topic_low = _lector_norm(topic)
+    best: tuple[int, str, str] | None = None
+    for keywords, side_a, side_b in DEFAULT_SBI_CONFUSABLE_PAIRS:
+        score = 0
+        for kw in keywords:
+            kw_n = _lector_norm(kw)
+            if not kw_n:
+                continue
+            if re.search(rf"\b{re.escape(kw_n)}\b", hay):
+                score += 2 if len(kw_n.split()) > 1 else 1
+        if score > 0 and (best is None or score > best[0]):
+            best = (score, side_a, side_b)
+    if not best:
+        return ""
+    _, side_a, side_b = best
+    a_core = _lector_norm(re.sub(r"\([^)]*\)", "", side_a))
+    b_core = _lector_norm(re.sub(r"\([^)]*\)", "", side_b))
+    if len(b_core) > len(a_core):
+        b_hit = bool(b_core and re.search(rf"\b{re.escape(b_core)}\b", topic_low))
+        rem = re.sub(rf"\b{re.escape(b_core)}\b", " ", topic_low) if b_hit else topic_low
+        a_hit = bool(a_core and re.search(rf"\b{re.escape(a_core)}\b", rem))
+    else:
+        a_hit = bool(a_core and re.search(rf"\b{re.escape(a_core)}\b", topic_low))
+        rem = re.sub(rf"\b{re.escape(a_core)}\b", " ", topic_low) if a_hit else topic_low
+        b_hit = bool(b_core and re.search(rf"\b{re.escape(b_core)}\b", rem))
+    if a_hit and not b_hit:
+        return side_b
+    if b_hit and not a_hit:
+        return side_a
+    return f"{side_a} vs. {side_b}"
+
+
+def pick_confusable_neighbor(
+    subject: str,
+    topic: str,
+    graph: dict | None,
+    *,
+    max_len: int = 70,
+    use_fallback: bool = True,
+) -> str:
+    """LECTOR (arXiv:2508.03275): pick 1 confusable neighbor from semantic_graph.json (neighbors -> chapters -> clusters -> concepts -> SBI PO fallback)."""
+    g = graph if isinstance(graph, dict) else {}
+    topic_norm = _lector_norm(topic)
+    subj_norm = _lector_norm(subject)
+    subj_alias = _LECTOR_SUBJ_ALIASES.get(subj_norm, subj_norm)
+    topic_tokens = _lector_tokens(topic)
+    specific_topic_tokens = topic_tokens - _LECTOR_GENERIC_TOKENS
+
+    if g and topic_tokens:
+        docs = g.get("docs") or {}
+        neighbors = g.get("neighbors") or {}
+        best_doc_id = ""
+        best_score = 0
+        for doc_id, meta in docs.items():
+            if not _lector_is_valid_doc(doc_id, meta):
+                continue
+            d_subj = _lector_norm(meta.get("subject", ""))
+            title_tokens = _lector_tokens(f"{meta.get('title', '')} {meta.get('topic_slug', '')}")
+            d_tokens = _lector_tokens(
+                f"{meta.get('title', '')} {meta.get('topic_slug', '')} {' '.join(meta.get('concepts') or [])}"
+            )
+            specific_doc_tokens = d_tokens - _LECTOR_GENERIC_TOKENS
+            title_hits = len(topic_tokens & title_tokens)
+            specific_exact_hits = len(specific_topic_tokens & specific_doc_tokens)
+            exact_hits = len(topic_tokens & d_tokens)
+            specific_stem_hits = sum(
+                1
+                for t in specific_topic_tokens
+                if len(t) >= 5
+                and t not in specific_doc_tokens
+                and any(
+                    len(d) >= 5 and (d.startswith(t[:5]) or t.startswith(d[:5]))
+                    for d in specific_doc_tokens
+                )
+            )
+            if title_hits == 0 and specific_exact_hits == 0 and specific_stem_hits < 2:
+                continue
+            overlap = title_hits * 5 + specific_exact_hits * 3 + specific_stem_hits
+            if not overlap:
+                continue
+            same_subj = bool(subj_alias and subj_alias in d_subj)
+            if subj_alias and subj_alias not in {"general", "mixed", "all"} and d_subj and not same_subj and exact_hits < 2:
+                continue
+            subj_bonus = 2 if same_subj else 0
+            score = overlap + subj_bonus
+            if score > best_score:
+                best_score = score
+                best_doc_id = doc_id
+
+        # Tier 1: Direct semantic_graph doc neighbors (excluding self, core/, topic_mastery)
+        if best_doc_id:
+            best_doc_title_norm = _lector_norm((docs.get(best_doc_id) or {}).get("title", ""))
+            for nb in (neighbors.get(best_doc_id) or []):
+                if not isinstance(nb, dict):
+                    continue
+                nb_id = str(nb.get("doc_id") or "")
+                nb_title = str(nb.get("title") or "").strip()
+                nb_norm = _lector_norm(nb_title)
+                if not nb_title or nb_id == best_doc_id or not _lector_is_valid_doc(nb_id, nb):
+                    continue
+                if nb_norm == topic_norm or nb_norm == best_doc_title_norm:
+                    continue
+                return _lector_truncate(nb_title, max_len)
+
+        # Tier 2: Compendium chapter_neighbors (when populated)
+        chapter_neighbors = g.get("chapter_neighbors") or {}
+        if isinstance(chapter_neighbors, dict) and chapter_neighbors:
+            best_ch_hit = ""
+            best_ch_score = 0
+            for ch_key, ch_nbs in chapter_neighbors.items():
+                if not isinstance(ch_nbs, list) or not ch_nbs:
+                    continue
+                for nb in ch_nbs:
+                    if not isinstance(nb, dict):
+                        continue
+                    nb_id = str(nb.get("doc_id") or "")
+                    label = str(nb.get("matched_label") or nb.get("title") or "").strip()
+                    if not label or not _lector_is_valid_doc(nb_id, nb):
+                        continue
+                    if _lector_norm(label) == topic_norm:
+                        continue
+                    shared = " ".join(nb.get("shared_concepts") or [])
+                    c_tokens = _lector_tokens(f"{label} {shared} {ch_key}")
+                    sc = len(topic_tokens & c_tokens)
+                    if sc > best_ch_score:
+                        best_ch_score = sc
+                        best_ch_hit = label
+            if best_ch_hit:
+                return _lector_truncate(best_ch_hit, max_len)
+
+        # Tier 3: Same-cluster sibling doc (when cluster has 2+ valid study docs)
+        for cl in (g.get("clusters") or []):
+            if not isinstance(cl, dict):
+                continue
+            cl_docs = [d for d in (cl.get("doc_ids") or []) if d in docs and _lector_is_valid_doc(d, docs[d])]
+            if best_doc_id and best_doc_id in cl_docs and len(cl_docs) >= 2:
+                for sib_id in cl_docs:
+                    if sib_id == best_doc_id:
+                        continue
+                    sib_title = str((docs.get(sib_id) or {}).get("title") or "").strip()
+                    sib_norm = _lector_norm(sib_title)
+                    if sib_title and sib_norm != topic_norm and sib_norm != _lector_norm((docs.get(best_doc_id) or {}).get("title", "")):
+                        return _lector_truncate(sib_title, max_len)
+
+        # Tier 4: Best-matching contrast concept from matched doc (prefer topic-relevant contrast concepts)
+        if best_doc_id:
+            meta = docs.get(best_doc_id) or {}
+            scored_concepts: list[tuple[int, str]] = []
+            for concept in (meta.get("concepts") or []):
+                c_clean = str(concept or "").strip()
+                c_norm = _lector_norm(c_clean)
+                if not _lector_is_valid_concept(c_clean) or c_norm == topic_norm:
+                    continue
+                c_tokens = _lector_tokens(c_clean)
+                if c_tokens and c_tokens.issubset(topic_tokens):
+                    continue
+                is_contrast = bool(re.search(r"\bvs\.?\b", c_norm)) or "/" in c_clean
+                tok_overlap = len(topic_tokens & c_tokens)
+                if not is_contrast and (len(c_tokens) < 2 or tok_overlap == 0):
+                    continue
+                c_score = (10 if is_contrast else 0) + tok_overlap * 4 + (1 if len(c_tokens) >= 2 else 0)
+                scored_concepts.append((c_score, c_clean))
+            if scored_concepts:
+                scored_concepts.sort(key=lambda x: x[0], reverse=True)
+                return _lector_truncate(scored_concepts[0][1], max_len)
+
+    # Tier 5: Canonical SBI PO semantic-interference fallback when graph has no hit
+    if use_fallback:
+        fb = _lector_fallback_pair(subject, topic)
+        if fb:
+            return _lector_truncate(fb, max_len)
+    return ""
+
+
+def build_confusable_pairs_summary(
+    graph: dict | None,
+    *,
+    limit: int = 8,
+    include_fallback: bool = True,
+    focus_topics: list[tuple[str, str]] | None = None,
+) -> str:
+    """Summarize LECTOR confusable pairs from semantic_graph.json (+ optional focus topics and SBI PO fallback)."""
+    g = graph if isinstance(graph, dict) else {}
+    docs = g.get("docs") or {}
+    neighbors = g.get("neighbors") or {}
+    pairs: list[str] = []
+    seen: set[str] = set()
+
+    def _add(line: str, key: str = "") -> bool:
+        if len(pairs) >= limit:
+            return False
+        dedup = _lector_norm(key or line)
+        if not dedup or dedup in seen:
+            return False
+        seen.add(dedup)
+        pairs.append(line)
+        return True
+
+    # 1. Live graph neighbor pairs
+    for doc_id, nbs in neighbors.items():
+        meta = docs.get(doc_id) or {}
+        if not _lector_is_valid_doc(doc_id, meta):
+            continue
+        t1 = str(meta.get("title") or "").strip()
+        if not t1:
+            continue
+        for nb in (nbs or []):
+            if not isinstance(nb, dict):
+                continue
+            nb_id = str(nb.get("doc_id") or "")
+            t2 = str(nb.get("title") or "").strip()
+            if not t2 or nb_id == doc_id or not _lector_is_valid_doc(nb_id, nb):
+                continue
+            if t1.lower() == t2.lower():
+                continue
+            key = "|".join(sorted((t1.lower(), t2.lower())))
+            if _add(f"- {t1} <-> {t2}", key):
+                break
+        if len(pairs) >= limit:
+            return "\n".join(pairs)
+
+    # 2. Focus topics from Radar / recent mistakes
+    for subj, topic in (focus_topics or []):
+        if len(pairs) >= limit:
+            break
+        hit = pick_confusable_neighbor(subj, topic, g, use_fallback=include_fallback)
+        if hit:
+            _add(f"- {subj} · {topic} <-> {hit}", f"{topic}|{hit}")
+
+    # 3. Live graph contrast concepts (vs. / /)
+    if len(pairs) < limit:
+        for doc_id, meta in docs.items():
+            if not _lector_is_valid_doc(doc_id, meta):
+                continue
+            title = str(meta.get("title") or "").strip()
+            for concept in (meta.get("concepts") or []):
+                c = str(concept or "").strip()
+                if not _lector_is_valid_concept(c):
+                    continue
+                if re.search(r"\bvs\.?\b", _lector_norm(c)) or "/" in c:
+                    _add(f"- {title}: {c}" if title else f"- {c}", c)
+                    if len(pairs) >= limit:
+                        return "\n".join(pairs)
+
+    # 4. Live chapter_neighbors pairs
+    if len(pairs) < limit:
+        for ch_key, ch_nbs in (g.get("chapter_neighbors") or {}).items():
+            if not isinstance(ch_nbs, list):
+                continue
+            for nb in ch_nbs:
+                if not isinstance(nb, dict):
+                    continue
+                label = str(nb.get("matched_label") or nb.get("title") or "").strip()
+                nb_id = str(nb.get("doc_id") or "")
+                if label and _lector_is_valid_doc(nb_id, nb):
+                    _add(f"- {ch_key.split('#')[-1]} <-> {label}", f"{ch_key}|{label}")
+                    break
+            if len(pairs) >= limit:
+                return "\n".join(pairs)
+
+    # 5. Canonical SBI PO core fallback pairs (keeps Daily Brief contrast-paired even on sparse graphs)
+    if include_fallback and len(pairs) < limit:
+        for _kws, side_a, side_b in DEFAULT_SBI_CONFUSABLE_PAIRS:
+            _add(f"- {side_a} vs. {side_b} (SBI PO core pair)", f"{side_a}|{side_b}")
+            if len(pairs) >= limit:
+                break
+
+    return "\n".join(pairs[:limit]) or "- None indexed yet."
+
+

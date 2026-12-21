@@ -1,37 +1,9 @@
-/**
- * Pure runtime-agnostic Entity & Episodic Knowledge Graph + SQLite State-Diffing core.
- * Zero Node/DOM globals — runs identically on Express (node:sqlite), Cloudflare Durable Objects,
- * browser previews, and unit test suites.
- */
-import { TigerTemporalGraphIndex } from './tiger-graph.js';
-import { REMEM_CAUSAL_RELATIONS, REMEM_TIMELINE_TOOL_DECLARATION, REMEM_TOOL_NAME } from './remem-episodic.js';
-export { REMEM_CAUSAL_RELATIONS, REMEM_TIMELINE_TOOL_DECLARATION, REMEM_TOOL_NAME };
-export declare const KG_EPISODE_VEC_DIM = 256;
-export declare const KG_ENTITY_TYPES: string[];
-export declare const KG_SOURCE_KINDS: string[];
-export declare function createKgHash(text?: string): string;
-export declare function computeStableJsonDigest(obj: any): string;
-export declare function encodeInt8B64(vec: any): {
-    b64: string;
-    scale: number;
-    dim: number;
-};
-export declare function computeLocalEpisodeEmbedding256(text?: string): Float32Array;
-export declare function quantizeEpisodeVec256(vec: any): {
-    unit: null;
-    vecB1: string;
-    vecI8: string;
-    vecScale: number;
-    vecDim: number;
-} | {
-    unit: Float32Array<ArrayBufferLike>;
-    vecB1: string;
-    vecI8: string;
-    vecScale: number;
-    vecDim: number;
-};
-export declare function makeEntityKey(type?: string, name?: string): string;
-export declare function normalizeKgEntity(raw?: Record<string, any>, nowMs?: number): {
+import { resolveTemporalQuerySpec } from "./tiger-graph.js";
+import { traverseRememGraphSync } from "./remem-episodic.js";
+import { REMEM_CAUSAL_RELATIONS, REMEM_TIMELINE_TOOL_DECLARATION, REMEM_TOOL_NAME, KG_EPISODE_VEC_DIM, KG_ENTITY_TYPES, KG_SOURCE_KINDS, createKgHash, computeStableJsonDigest, encodeInt8B64, computeLocalEpisodeEmbedding256, quantizeEpisodeVec256, makeEntityKey, normalizeKgEntity, normalizeKgEdge, normalizeKgEpisode, extractGraphUpdatesFromChatTurn, extractGraphUpdatesFromWorkspaceDoc, extractGraphUpdatesFromIngestedEvent, extractGraphUpdatesFromBrowserSession, extractGraphUpdatesFromTrackerState } from "./kg-extractors.js";
+import { type KgSqlAdapter, type KgSqlRow } from "./kg-store-schema.js";
+export type KgTemporalSpec = ReturnType<typeof resolveTemporalQuerySpec>;
+export interface KgVersionedEntity {
     key: string;
     type: string;
     label: string;
@@ -42,9 +14,10 @@ export declare function normalizeKgEntity(raw?: Record<string, any>, nowMs?: num
     lastSeenMs: number;
     validFromMs: number;
     validToMs: number | null;
-    meta: any;
-};
-export declare function normalizeKgEdge(raw?: Record<string, any>, nowMs?: number): {
+    versionCount?: number;
+    score?: number;
+}
+export interface KgVersionedEdge {
     id: string;
     fromKey: string;
     toKey: string;
@@ -54,10 +27,9 @@ export declare function normalizeKgEdge(raw?: Record<string, any>, nowMs?: numbe
     lastSeenMs: number;
     validFromMs: number;
     validToMs: number | null;
-} | null;
-export declare function normalizeKgEpisode(raw?: Record<string, any>, nowMs?: number): {
+}
+export interface KgScoredEpisode {
     id: string;
-    contentHash: string;
     sourceKind: string;
     sourceRef: string;
     title: string;
@@ -67,72 +39,125 @@ export declare function normalizeKgEpisode(raw?: Record<string, any>, nowMs?: nu
     taintStatus: string;
     taintedReason: string;
     occurredAtMs: number;
-    eventDateIso: string;
-    durationMs: number;
-    outcomeTag: string;
-    metricValue: number | null;
-    metricUnit: string;
-    gistText: string;
-    authoredByRunId: any;
-    authoredByStepSeq: any;
-    authorRole: any;
-    trustRole: any;
-    maxTrustRole: any;
-    selfAuthored: any;
-    provenanceHash: any;
-    stepEvidenceHash: any;
-    evidenceHash: any;
-    endorsed: any;
-    endorsedBy: any;
-    endorsedAt: any;
-    provenanceRecord: any;
-    vecB1: string;
-    vecI8: string;
-    vecScale: number;
+    authoredByRunId: string;
+    authoredByStepSeq: number;
+    authorRole: string;
+    trustRole: string;
+    maxTrustRole: string;
+    selfAuthored: boolean;
+    provenanceHash: string;
+    evidenceHash: string;
+    provenanceVerified: boolean;
     vecKind: string;
-    vecDim: number;
-} | null;
-export declare function extractGraphUpdatesFromChatTurn({ thread, userText, assistantText, memoryNotes, trackTags, tainted, taintedReason, runId, stepSeq, authorRole, claimedTrustRole, stepEvidenceHash, selfAuthored, nowMs, }?: Record<string, any>): {
-    entities: any[];
-    edges: any[];
-    episodes: any[];
+    b1Score?: number;
+    vecScore?: number;
+    score?: number;
+    endorsedBy?: string;
+    endorsedAt?: string;
+}
+export interface KgEntityRef {
+    key: string;
+    type: string;
+    label: string;
+    summary: string;
+}
+export interface KgEdgeRef {
+    fromKey: string;
+    toKey: string;
+    relation: string;
+}
+export interface KgSpikeEntry {
+    key: string;
+    type: string;
+    label: string;
+    summary: string;
+    baselineCount: number;
+    targetCount: number;
+    deltaCount: number;
+    spikeRatio: number;
+    baselineSalience: number;
+    targetSalience: number;
+}
+export interface KgWindowEntityStat {
+    key: string;
+    type: string;
+    label: string;
+    summary: string;
+    salience: number;
+    versionMentions: number;
+    episodeCount: number;
+    scoreSum: number;
+}
+export interface TimeComparisonResult {
+    snapshotSeq: number;
+    baseline: {
+        temporalSpec: KgTemporalSpec;
+        episodeTotal: number;
+        topEpisodes: KgScoredEpisode[];
+        entities: KgVersionedEntity[];
+    };
+    target: {
+        temporalSpec: KgTemporalSpec;
+        episodeTotal: number;
+        topEpisodes: KgScoredEpisode[];
+        entities: KgVersionedEntity[];
+    };
+    spiked: KgSpikeEntry[];
+    resolved: KgSpikeEntry[];
+    persisted: KgSpikeEntry[];
+    comparisonSummary: string;
+}
+export type KgEpisodicTimelineSyncResult = ReturnType<typeof traverseRememGraphSync> & {
+    snapshotSeq: number;
+    temporalSpec: KgTemporalSpec;
 };
-export declare function extractGraphUpdatesFromWorkspaceDoc({ keyPath, content, digest, nowMs, }?: Record<string, any>): {
-    entities: any[];
-    edges: any[];
-    episodes: any[];
-};
-export declare function extractGraphUpdatesFromIngestedEvent({ event, tier1Entities, tainted, taintedReason, runId, stepSeq, authorRole, claimedTrustRole, stepEvidenceHash, selfAuthored, nowMs, }?: Record<string, any>): {
-    entities: any[];
-    edges: any[];
-    episodes: any[];
-};
-export declare function extractGraphUpdatesFromBrowserSession({ session, nowMs }?: Record<string, any>): {
-    entities: any[];
-    edges: any[];
-    episodes: any[];
-};
-export declare function extractGraphUpdatesFromTrackerState({ mistakes, mocks, topTopics, nowMs, }?: Record<string, any>): {
-    entities: any[];
-    edges: any[];
-    episodes: any[];
-};
+export interface QueryGraphContextResult {
+    entities: KgVersionedEntity[];
+    edges: KgVersionedEdge[];
+    episodes: KgScoredEpisode[];
+    contextText: string;
+    temporalSpec: KgTemporalSpec;
+    snapshotSeq: number;
+    temporalComparison?: TimeComparisonResult | null;
+    episodicTimeline?: KgEpisodicTimelineSyncResult | null;
+    vectorSearchStats: Record<string, unknown>;
+}
+export { REMEM_CAUSAL_RELATIONS, REMEM_TIMELINE_TOOL_DECLARATION, REMEM_TOOL_NAME, KG_EPISODE_VEC_DIM, KG_ENTITY_TYPES, KG_SOURCE_KINDS, createKgHash, computeStableJsonDigest, encodeInt8B64, computeLocalEpisodeEmbedding256, quantizeEpisodeVec256, makeEntityKey, normalizeKgEntity, normalizeKgEdge, normalizeKgEpisode, extractGraphUpdatesFromChatTurn, extractGraphUpdatesFromWorkspaceDoc, extractGraphUpdatesFromIngestedEvent, extractGraphUpdatesFromBrowserSession, extractGraphUpdatesFromTrackerState, };
 export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMemoryText, }: {
-    sql: any;
+    sql: KgSqlAdapter;
     makeUid?: (p?: string) => string;
     getExistingMemoryText?: (() => string) | null;
 }): {
     ensureSchema: () => void;
-    ensureTigerIndex: () => TigerTemporalGraphIndex;
+    ensureTigerIndex: () => import("./tiger-graph.js").TigerTemporalGraphIndex;
     getSnapshotSeq: () => number;
-    computeAndRecordSourceDiff: ({ sourceKind, sourceKey, stateObj, nowMs }?: Record<string, any>) => {
+    computeAndRecordSourceDiff: ({ sourceKind, sourceKey, stateObj, nowMs, }?: {
+        sourceKind?: string;
+        sourceKey?: string;
+        stateObj?: Record<string, unknown>;
+        nowMs?: number;
+    }) => {
         changed: boolean;
         isNew: boolean;
         changedFields: string[];
         prevDigest: string;
         nextDigest: string;
     };
-    upsertGraphUpdates: ({ entities, edges, episodes, runId, stepSeq, authorRole, stepEvidenceHash, selfAuthored, predictCalibrate, bypassPredictCalibrate, minNoveltyThreshold, existingMemoryText, nowMs, }?: Record<string, any>) => {
+    upsertGraphUpdates: ({ entities, edges, episodes, runId, stepSeq, authorRole, stepEvidenceHash, selfAuthored, predictCalibrate, bypassPredictCalibrate, minNoveltyThreshold, existingMemoryText, nowMs, }?: {
+        entities?: Array<Record<string, unknown>>;
+        edges?: Array<Record<string, unknown>>;
+        episodes?: Array<Record<string, unknown>>;
+        runId?: string;
+        stepSeq?: number;
+        authorRole?: string;
+        stepEvidenceHash?: string;
+        selfAuthored?: boolean;
+        predictCalibrate?: boolean;
+        bypassPredictCalibrate?: boolean;
+        minNoveltyThreshold?: number;
+        existingMemoryText?: string;
+        nowMs?: number;
+    }) => {
         entityUpserts: number;
         edgeUpserts: number;
         episodeUpserts: number;
@@ -157,10 +182,36 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         edgeId?: string;
         limit?: number;
     }) => {
-        entityVersions: any;
-        edgeVersions: any;
+        entityVersions: {
+            versionId: string;
+            key: string;
+            type: string;
+            label: string;
+            summary: string;
+            sourceKind: string;
+            salience: number;
+            mentionCount: number;
+            validFromMs: number;
+            validToMs: number | null;
+        }[];
+        edgeVersions: {
+            versionId: string;
+            edgeId: string;
+            fromKey: string;
+            toKey: string;
+            relation: string;
+            weight: number;
+            sourceKind: string;
+            validFromMs: number;
+            validToMs: number | null;
+        }[];
     };
-    updateEpisodeEmbedding: ({ episodeId, vec, vecKind, nowMs, }?: Record<string, any>) => {
+    updateEpisodeEmbedding: ({ episodeId, vec, vecKind, nowMs, }?: {
+        episodeId?: string;
+        vec?: ArrayLike<number> | null;
+        vecKind?: string;
+        nowMs?: number;
+    }) => {
         ok: boolean;
         error: string;
         episodeId?: undefined;
@@ -179,13 +230,17 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         maxEpisodes?: number;
         nowMs?: number;
     }) => {
-        episodesIndexed: any;
+        episodesIndexed: number;
         factsIndexed: number;
         causalLinksIndexed: number;
         ok: boolean;
         snapshotSeq: number;
     };
-    getEpisodeFactsAndLinks: ({ episodeId, includeQuarantined, limit }?: Record<string, any>) => {
+    getEpisodeFactsAndLinks: ({ episodeId, includeQuarantined, limit, }?: {
+        episodeId?: string;
+        includeQuarantined?: boolean;
+        limit?: number;
+    }) => {
         ok: boolean;
         error: string;
         quarantined?: undefined;
@@ -206,106 +261,54 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         error?: undefined;
         ok: boolean;
         episode: {
-            id: any;
-            title: any;
-            summary: any;
+            id: unknown;
+            title: {};
+            summary: {};
             occurredAtMs: number;
-            eventDateIso: any;
+            eventDateIso: {};
             durationMs: number;
-            outcomeTag: any;
+            outcomeTag: {};
             metricValue: number | null;
-            gistText: any;
+            gistText: {};
             taintStatus: string;
         };
-        facts: any;
-        outgoingLinks: any;
-        incomingLinks: any;
+        facts: {
+            id: string;
+            episodeId: string;
+            subjectKey: string;
+            subjectLabel: string;
+            predicate: string;
+            objectKey: string;
+            objectLabel: string;
+            factText: string;
+            occurredAtMs: number;
+            durationMs: number;
+            outcomeTag: string;
+            metricValue: number | null;
+            confidence: number;
+            taintStatus: string;
+        }[];
+        outgoingLinks: KgSqlRow[];
+        incomingLinks: KgSqlRow[];
     };
-    queryEpisodicTimelineSync: (opts?: Record<string, any>) => any;
-    queryEpisodicTimeline: (opts?: Record<string, any>) => Promise<any>;
-    queryRelevantGraphContext: (opts?: Record<string, any>) => {
-        entities: any;
-        edges: any;
-        episodes: any[];
-        contextText: string;
-        temporalSpec: {
-            hasFilter: boolean;
-            mode: string;
-            asOfMs: number;
-            startMs: number;
-            endMs: number | null;
-            label: string;
-            nowMs?: undefined;
-        } | {
-            hasFilter: boolean;
-            mode: string;
-            asOfMs: number;
-            startMs: number;
-            endMs: number | null;
-            label: string;
-            nowMs: number;
-        };
+    queryEpisodicTimelineSync: (opts?: Record<string, unknown>) => any;
+    queryEpisodicTimeline: (opts?: Record<string, unknown>) => Promise<any>;
+    queryRelevantGraphContext: (opts?: Record<string, unknown>) => QueryGraphContextResult;
+    compareGraphTimeWindows: ({ baselineWindow, targetWindow, query, topicScope, sourceKind, entityTypes, limit, nowMs, }?: {
+        baselineWindow?: Record<string, unknown>;
+        targetWindow?: Record<string, unknown>;
+        query?: string;
+        topicScope?: string;
+        sourceKind?: string;
+        entityTypes?: string[] | null;
+        limit?: number;
+        nowMs?: number;
+    }) => TimeComparisonResult;
+    listGraphSnapshot: (opts?: Record<string, unknown>) => {
         snapshotSeq: number;
-        temporalComparison?: any;
-        episodicTimeline?: any;
-        vectorSearchStats: Record<string, any>;
-    };
-    compareGraphTimeWindows: ({ baselineWindow, targetWindow, query, topicScope, sourceKind, entityTypes, limit, nowMs, }?: Record<string, any>) => {
-        snapshotSeq: number;
-        baseline: {
-            temporalSpec: {
-                hasFilter: boolean;
-                mode: string;
-                asOfMs: number;
-                startMs: number;
-                endMs: number | null;
-                label: string;
-                nowMs?: undefined;
-            } | {
-                hasFilter: boolean;
-                mode: string;
-                asOfMs: number;
-                startMs: number;
-                endMs: number | null;
-                label: string;
-                nowMs: number;
-            };
-            episodeTotal: any;
-            topEpisodes: any[];
-            entities: any;
-        };
-        target: {
-            temporalSpec: {
-                hasFilter: boolean;
-                mode: string;
-                asOfMs: number;
-                startMs: number;
-                endMs: number | null;
-                label: string;
-                nowMs?: undefined;
-            } | {
-                hasFilter: boolean;
-                mode: string;
-                asOfMs: number;
-                startMs: number;
-                endMs: number | null;
-                label: string;
-                nowMs: number;
-            };
-            episodeTotal: any;
-            topEpisodes: any[];
-            entities: any;
-        };
-        spiked: any[];
-        resolved: any[];
-        persisted: any[];
-        comparisonSummary: string;
-    };
-    listGraphSnapshot: (opts?: Record<string, any>) => {
-        snapshotSeq: number;
-        entities: any;
-        edges: any;
-        episodes: any;
+        entities: KgVersionedEntity[];
+        edges: KgVersionedEdge[];
+        episodes: KgScoredEpisode[];
         temporalSpec: {
             hasFilter: boolean;
             mode: string;
@@ -324,9 +327,9 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
             nowMs: number;
         };
         stats: {
-            entityCount: any;
-            edgeCount: any;
-            episodeCount: any;
+            entityCount: number;
+            edgeCount: number;
+            episodeCount: number;
             quarantinedCount: number;
             vectorizedCount: number;
             entityVersionCount: number;
@@ -337,11 +340,11 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
             bySource: Record<string, number>;
         };
     };
-    iterateGraphSnapshot: (opts?: Record<string, any>) => {
+    iterateGraphSnapshot: (opts?: Record<string, unknown>) => {
         snapshotSeq: number;
         length: number;
         toArray(): any[];
-        next(): IteratorResult<any, any>;
+        next(): IteratorResult<Record<string, unknown>, any>;
         reset(): void;
         kind: string;
         [Symbol.iterator](): /*elided*/ any;
@@ -406,8 +409,8 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
         action: string;
         episodeId: string;
         taintStatus: string;
-        summary: any;
-        sourceKind: any;
+        summary: unknown;
+        sourceKind: unknown;
         trustRole: "autonomous_routine" | "coordinator" | "external_untrusted" | "self_authored" | "system" | "user_endorsed" | "worker";
         provenanceHash: string;
         endorsed: boolean;

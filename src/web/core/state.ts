@@ -1,4 +1,6 @@
 import {
+  applyTwinDrillEvent,
+  buildTwinDrillKey,
   parseDailyBriefMarkdown,
   buildFlashcardDeck,
 } from "../../lib/studio-core.mjs";
@@ -125,6 +127,7 @@ export const LOCAL_NOTIFS_KEY = "ai_kb_local_notifications_v1";
 export const LOCAL_REMINDERS_KEY = "ai_kb_local_reminders_v1";
 export const SANDBOX_MODE_STORAGE_KEY = "aikb_sandbox_mode_v1";
 export const SLEEP_INF_DISMISSED_KEY = "ai_kb_sleep_inf_dismissed_v1";
+export const TWIN_DRILL_STORE_KEY = "ai_kb_twin_drills_v1";
 
 export const browserUnavailableModels = new Map<string, number>();
 export const browserOverloadedFallbacks = new Map<string, any>();
@@ -300,9 +303,10 @@ export const appState: WebAppState = {
         answers: raw?.answers || {},
         checked: raw?.checked || {},
         timings: raw?.timings || {},
+        confidence: raw?.confidence || {},
       };
     } catch {
-      return { answers: {}, checked: {}, timings: {} };
+      return { answers: {}, checked: {}, timings: {}, confidence: {} };
     }
   })(),
   calcFlashTimer: null,
@@ -674,4 +678,45 @@ export function saveLocalReminders(list: any[]): any[] {
 
 export function isEdgeAuthActive(): boolean {
   return Boolean(appState.edgeWorkspaceUnlocked);
+}
+
+export function loadTwinDrillStore(): Record<string, any> {
+  try {
+    const parsed = JSON.parse(safeGet(TWIN_DRILL_STORE_KEY, "{}"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveTwinDrillStore(store: Record<string, any>): void {
+  safeSet(TWIN_DRILL_STORE_KEY, JSON.stringify(store && typeof store === "object" ? store : {}));
+}
+
+export function getTwinDrillEntry(subject?: string, topic?: string): any | null {
+  const store = loadTwinDrillStore();
+  const key = buildTwinDrillKey({ subject, topic });
+  return store[key] || null;
+}
+
+export function isTwinDrillCleared(subject?: string, topic?: string): boolean {
+  return getTwinDrillEntry(subject, topic)?.status === "cleared";
+}
+
+export function recordTwinDrillPending(meta: { subject?: string; topic?: string; trackTag?: string }): any {
+  const res = applyTwinDrillEvent(loadTwinDrillStore(), { ...meta, status: "pending" });
+  saveTwinDrillStore(res.store);
+  return res.entry;
+}
+
+export function markTwinDrillCleared(meta: {
+  subject?: string;
+  topic?: string;
+  trackTag?: string;
+  verifiedExpr?: string;
+  verifiedValue?: number;
+}): any {
+  const res = applyTwinDrillEvent(loadTwinDrillStore(), { ...meta, status: "cleared" });
+  saveTwinDrillStore(res.store);
+  return res.entry;
 }

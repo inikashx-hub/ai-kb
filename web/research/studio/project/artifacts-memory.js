@@ -14,8 +14,12 @@ import { formatProjectSourcePromptHeader, makeThreadUid, normalizeMemoryEntries,
 export const DEFAULT_MENTOR_FALLBACK = `# Banking Exam Mentor Profile (SBI PO 2027)
 1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
 2. Whenever the user gets a question wrong, struggles with speed, or shares a mock scorecard, append one structured tag at the end:
-   [TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill>]
-3. Keep formulas, approximation tricks, and puzzle conditions crisp with explicit citations ([S1], [S2], ...) to loaded study sources.`;
+   [TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill> | Conf: <High/Med/Low>]
+3. Keep formulas, approximation tricks, and puzzle conditions crisp with explicit citations ([S1], [S2], ...) to loaded study sources.
+4. Answer-Withholding Help Ladder (active practice): never leak the final answer, option letter, or full derivation on the first turn. Escalate one rung per turn: (1) Nudge -> (2) Concept cue (no numbers) -> (3) Friction/trap check -> (4) Partial next step -> (5) Full Mains derivation + Prelims shortcut (only after 2 failed tries, mock review, or "show full").
+5. GuideEval Check (before grading a wrong answer): (1) Perceive state (confidently wrong / careless / time-pressure / blank), (2) Orchestrate one matching move and name the single error trap (Conceptual / Calculation / Time-Trap / Reading / Guessing), (3) Elicit one recall question: "What 5-second trigger catches this next time?".
+6. Alternative-Method & Counterexample Check: verify the student's final condition and test edge-case counterexamples (negatives, fractions, zero, "only a few") first. Never reject a valid shortcut unless a specific counterexample breaks it (name it); never validate a flawed step just because the final answer matches.
+7. Verified Isomorphic Twin Drill: after any Quant/DI or Reasoning [TRACK | ...] mistake, offer a 1-line unspoiled Twin Drill (same structure, fresh numbers/names) with its answer verified via calc/JS/math check first; clear the error only once solved cold.`;
 export function cleanMentorProfileInstructions(rawMd) {
     let txt = String(rawMd || '').replace(/\r\n/g, '\n').trim();
     txt = txt.replace(/^markdown\s*\n+/i, '');
@@ -353,12 +357,28 @@ export function normalizeArtifactQuizData(rawInput, fallbackTitle = 'Study Drill
         }
         if (correctIndex < 0 || correctIndex >= options.length)
             correctIndex = 0;
+        let distractorBugs = [];
+        const rawBugs = q.distractorBugs || q.distractor_bugs || q.optionBugs;
+        if (Array.isArray(rawBugs)) {
+            distractorBugs = options.map((_, i) => i === correctIndex ? '' : String(rawBugs[i] || '').replace(/[|\r\n]+/g, ' ').trim().slice(0, 140));
+        }
+        else if (rawBugs && typeof rawBugs === 'object') {
+            distractorBugs = options.map((_, i) => {
+                if (i === correctIndex)
+                    return '';
+                const letter = String.fromCharCode(65 + i);
+                const rawVal = rawBugs[i] ?? rawBugs[String(i)] ?? rawBugs[letter] ?? rawBugs[letter.toLowerCase()] ?? '';
+                return String(rawVal || '').replace(/[|\r\n]+/g, ' ').trim().slice(0, 140);
+            });
+        }
+        const hasDistractorBugs = distractorBugs.some(Boolean);
         questions.push({
             id: String(q.id || `q${questions.length + 1}`).slice(0, 40),
             prompt,
             passage: String(q.passage || q.context || '').trim().slice(0, 2500),
             options,
             correctIndex,
+            ...(hasDistractorBugs ? { distractorBugs } : {}),
             hint: String(q.hint || '').trim().slice(0, 500),
             explanation: String(q.explanation || q.solution || '').trim().slice(0, 1800),
             subject: String(q.subject || obj.subject || 'SBI PO').trim().slice(0, 48),
@@ -465,12 +485,18 @@ export function evaluateArtifactQuiz(quiz, answersMap = {}, timingsMap = {}) {
         else
             wrong += 1;
         const isSlow = elapsedSec > 75;
+        const misconception = hasAns && !isCorrect && Array.isArray(q.distractorBugs)
+            ? String(q.distractorBugs[selectedIndex] || '').trim()
+            : '';
         let trackTag = '';
         if ((hasAns && !isCorrect) || isSlow) {
             const errType = hasAns && !isCorrect ? (isSlow ? 'Time-Trap' : 'Conceptual') : 'Time-Trap';
-            const act = q.explanation
-                ? String(q.explanation).replace(/\s+/g, ' ').slice(0, 110)
-                : `Review ${q.topic || quiz.topic}: ${q.options[q.correctIndex] || ''}`.slice(0, 110);
+            const optLetter = selectedIndex >= 0 ? String.fromCharCode(65 + selectedIndex) : '';
+            const act = misconception
+                ? `Picked (${optLetter}) bug: ${misconception}`.slice(0, 120)
+                : q.explanation
+                    ? String(q.explanation).replace(/\s+/g, ' ').slice(0, 110)
+                    : `Review ${q.topic || quiz.topic}: ${q.options[q.correctIndex] || ''}`.slice(0, 110);
             trackTag = `[TRACK | Subject: ${q.subject || quiz.subject} | Topic: ${q.topic || quiz.topic} | Platform: Artifact Quiz | Error: ${errType} | Action: ${act}]`;
             if (!seenTracks.has(trackTag)) {
                 seenTracks.add(trackTag);
@@ -482,7 +508,7 @@ export function evaluateArtifactQuiz(quiz, answersMap = {}, timingsMap = {}) {
                 topic: q.topic || quiz.topic || 'Artifact Drill',
                 type: 'Artifact Drill',
                 front: q.prompt,
-                back: `Answer: ${q.options[q.correctIndex] || ''}${q.explanation ? `\n\n${q.explanation}` : ''}`,
+                back: `Answer: ${q.options[q.correctIndex] || ''}${misconception ? `\n\nTrap (${optLetter}): ${misconception}` : ''}${q.explanation ? `\n\n${q.explanation}` : ''}`,
                 hint: q.hint || '',
             });
         }
@@ -494,6 +520,7 @@ export function evaluateArtifactQuiz(quiz, answersMap = {}, timingsMap = {}) {
             isCorrect,
             isSlow,
             elapsedSec,
+            ...(misconception ? { misconception } : {}),
             trackTag,
         });
     }
@@ -842,15 +869,22 @@ export function resolveQuarantinedMemoryEntry({ existingMemory = '', existingEnt
 }
 export function parseTrackTagFields(tag) {
     const inner = String(tag || '').replace(/^\[TRACK\s*\|/i, '').replace(/\]$/, '');
-    const fields = { subject: 'General', topic: 'General', platform: 'Tutor', error: 'Review', action: '' };
+    const fields = { subject: 'General', topic: 'General', platform: 'Tutor', error: 'Review', action: '', conf: '' };
     for (const part of inner.split('|')) {
         const idx = part.indexOf(':');
         if (idx === -1)
             continue;
         const k = part.slice(0, idx).trim().toLowerCase();
         const v = part.slice(idx + 1).trim();
-        if (k in fields && v)
+        if (!v)
+            continue;
+        if (k === 'conf' || k === 'confidence') {
+            const lv = v.toLowerCase();
+            fields.conf = lv.startsWith('hi') ? 'High' : lv.startsWith('med') || lv.startsWith('mid') ? 'Med' : lv.startsWith('lo') ? 'Low' : v;
+        }
+        else if (k in fields) {
             fields[k] = v;
+        }
     }
     return fields;
 }

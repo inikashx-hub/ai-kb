@@ -23,6 +23,7 @@ from gemini_keys import (
     is_model_overload_error,
     is_vertex_express_key,
 )
+from kb_parse import pick_confusable_neighbor as _kb_pick_confusable_neighbor
 
 
 def env_str(name: str, default: str = "") -> str:
@@ -75,6 +76,7 @@ TRACKER_DIR = ROOT_DIR / "tracker"
 JOURNAL_SHARDS_DIR = TRACKER_DIR / "journal"
 LEGACY_JOURNAL_PATH = TRACKER_DIR / "journal.json"
 QUOTA_PATH = TRACKER_DIR / "quota_today.json"
+SEMANTIC_GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
 CORE_DIR = ROOT_DIR / "core"
 
 REPO = env_str("GITHUB_REPOSITORY", "inikashx-hub/ai-kb")
@@ -172,10 +174,7 @@ MODEL_DEFAULT_LEVEL = {
 PRELIMS_TARGET = parse_iso_date_env("PRELIMS_TARGET_DATE", date(2027, 8, 15))
 MAINS_TARGET = parse_iso_date_env("MAINS_TARGET_DATE", date(2027, 9, 20))
 
-TRACK_RE = re.compile(
-    r"\[TRACK\s*\|\s*Subject:\s*([^|\n\]]+)\|\s*Topic:\s*([^|\n\]]+)\|\s*Platform:\s*([^|\n\]]+)\|\s*Error:\s*([^|\n\]]+)\|\s*Action:\s*([^\n\]]+)\]",
-    re.IGNORECASE,
-)
+TRACK_RE = re.compile(r"\[TRACK\s*\|([^\n\]]+)\]", re.IGNORECASE)
 UPDATED_RE = re.compile(r"\*\*Updated:\*\*\s*(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}))?")
 
 CANONICAL_TOPICS = {
@@ -374,6 +373,7 @@ RESPONSE_SCHEMA = {
                                 "platform": {"type": "STRING"},
                                 "error": {"type": "STRING"},
                                 "action": {"type": "STRING"},
+                                "conf": {"type": "STRING"},
                             },
                             "required": ["subject", "topic", "platform", "error", "action"],
                         },
@@ -1049,23 +1049,70 @@ def _strip_fenced_blocks(text: str) -> str:
     return "".join(kept)
 
 
+def _normalize_confidence(raw: str) -> str:
+    low = str(raw or "").strip().lower()
+    if low.startswith("hi"):
+        return "High"
+    if low.startswith("med") or low.startswith("mid"):
+        return "Med"
+    if low.startswith("lo"):
+        return "Low"
+    return ""
+
+
+def _load_semantic_interference_graph() -> dict:
+    if not SEMANTIC_GRAPH_PATH.is_file():
+        return {}
+    try:
+        data = json.loads(SEMANTIC_GRAPH_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _pick_confusable_neighbor(subject: str, topic: str, graph: dict) -> str:
+    """LECTOR (arXiv:2508.03275): return 1 look-alike neighbor from semantic_graph.json (with SBI PO fallback)."""
+    return clean_md_cell(_kb_pick_confusable_neighbor(subject, topic, graph, max_len=70), 70)
+
+
 def parse_explicit_tracks(text: str) -> list[dict]:
     hits = []
     scan_text = _strip_fenced_blocks(text)
     for m in TRACK_RE.finditer(scan_text):
-        raw_fields = [m.group(i).strip() for i in range(1, 6)]
-        if any(f.startswith("<") and f.endswith(">") for f in raw_fields):
+        fields: dict[str, str] = {}
+        for seg in m.group(1).split("|"):
+            if ":" not in seg:
+                continue
+            k, v = seg.split(":", 1)
+            k_clean = k.strip().lower()
+            v_clean = v.strip()
+            if k_clean and v_clean:
+                fields[k_clean] = v_clean
+        raw_subj = fields.get("subject", "")
+        raw_topic = fields.get("topic", "")
+        raw_platform = fields.get("platform", "Self")
+        raw_error = fields.get("error", "")
+        raw_action = fields.get("action", "")
+        req_fields = [raw_subj, raw_topic, raw_error, raw_action]
+        if not all(req_fields):
             continue
-        if any(f in {"...", "topic", "subject", "error", "action"} for f in (x.lower() for x in raw_fields)):
+        check_fields = req_fields + ([raw_platform] if "platform" in fields else [])
+        if any(f.startswith("<") and f.endswith(">") for f in check_fields):
             continue
-        subj, topic = canonicalize_subject_and_topic(raw_fields[0], raw_fields[1])
-        hits.append({
+        if any(f.lower() in {"...", "topic", "subject", "error", "action"} for f in req_fields):
+            continue
+        subj, topic = canonicalize_subject_and_topic(raw_subj, raw_topic)
+        item = {
             "subject": subj,
             "topic": topic,
-            "platform": canonicalize_platform(raw_fields[2]),
-            "error": " ".join(raw_fields[3].split()),
-            "action": " ".join(raw_fields[4].split()),
-        })
+            "platform": canonicalize_platform(raw_platform),
+            "error": " ".join(raw_error.split()),
+            "action": " ".join(raw_action.split()),
+        }
+        conf = _normalize_confidence(fields.get("conf") or fields.get("confidence") or "")
+        if conf:
+            item["conf"] = conf
+        hits.append(item)
     return hits
 
 
@@ -1963,6 +2010,7 @@ def rebuild_core_trackers(chats_map: dict[str, dict]) -> None:
     seen_global_mocks: set[tuple[str, str, str, str]] = set()
     recent_shifts = []
     topic_counts: Counter = Counter()
+    high_conf_counts: Counter = Counter()
     error_counts: Counter = Counter()
     latest_topic_action: dict[tuple[str, str], dict] = {}
     exams_seen: set[str] = set()
@@ -1985,6 +2033,7 @@ def rebuild_core_trackers(chats_map: dict[str, dict]) -> None:
             err = clean_md_cell(m.get("error") or "Review", 80) or "Review"
             plat = canonicalize_platform(m.get("platform") or "Self")
             act = clean_md_cell(m.get("action") or "", 200)
+            conf = _normalize_confidence(m.get("conf") or m.get("confidence") or "")
             entry = {
                 "date": d_str,
                 "subject": subj,
@@ -1992,10 +2041,13 @@ def rebuild_core_trackers(chats_map: dict[str, dict]) -> None:
                 "platform": plat,
                 "error": err,
                 "action": act,
+                "conf": conf,
                 "source": rel,
             }
             all_mistakes.append(entry)
             topic_counts[(subj, topic)] += 1
+            if conf == "High":
+                high_conf_counts[(subj, topic)] += 1
             error_counts[err] += 1
             prev_t = latest_topic_action.get((subj, topic))
             if (
@@ -2027,37 +2079,117 @@ def rebuild_core_trackers(chats_map: dict[str, dict]) -> None:
                 "source": rel,
             })
 
+    sem_graph = _load_semantic_interference_graph()
+
+    def _tasa_priority(cnt: int, age_days: int, hc: int) -> float:
+        decay = 1.0 + min(max(age_days, 0), 30) / 14.0
+        return round(cnt * decay * (1.35 if hc > 0 else 1.0), 1)
+
+    def _scaffold_tier(cnt: int, hc: int, accuracy_pct: float | None = None) -> str:
+        if accuracy_pct is not None:
+            if accuracy_pct < 50.0:
+                return "Worked + Faded Step"
+            if accuracy_pct <= 80.0:
+                return "Mains Trap + Hint Cue"
+            return "Prelims Cold Sprint"
+        if cnt >= 3 or hc >= 2:
+            return "Worked + Faded Step"
+        if cnt == 2 or hc == 1:
+            return "Mains Trap + Hint Cue"
+        return "Prelims Cold Sprint"
+
+    topic_correct_counts: Counter = Counter()
+    topic_attempt_totals: Counter = Counter()
+    last_correct_dates: dict[tuple[str, str], str] = {}
+    for rec in chats_map.values():
+        d_str = str(rec.get("date", "") or "")
+        for att in (rec.get("attempts") or rec.get("topic_stats") or []):
+            if not isinstance(att, dict):
+                continue
+            a_subj, a_topic = canonicalize_subject_and_topic(
+                att.get("subject") or rec.get("subject") or "General",
+                att.get("topic") or "General",
+            )
+            correct_n = int(att.get("correct") or 0)
+            total_n = int(att.get("total") or (correct_n + int(att.get("wrong") or 0)))
+            if total_n > 0:
+                topic_correct_counts[(a_subj, a_topic)] += max(0, correct_n)
+                topic_attempt_totals[(a_subj, a_topic)] += total_n
+            lc = str(att.get("last_correct_date") or att.get("lastCorrectDate") or (d_str if correct_n > 0 else "")).strip()
+            if lc and lc > last_correct_dates.get((a_subj, a_topic), ""):
+                last_correct_dates[(a_subj, a_topic)] = lc
+
     due_today = []
+    ranked_topics = []
     for (subj, topic), info in latest_topic_action.items():
-        if not info["date"]:
+        ref_date = last_correct_dates.get((subj, topic)) or info["date"]
+        if not ref_date:
             continue
         try:
-            d_obj = datetime.strptime(info["date"], "%Y-%m-%d").date()
+            d_obj = datetime.strptime(ref_date, "%Y-%m-%d").date()
             age = (today - d_obj).days
         except ValueError:
             continue
-        if _spaced_revision_bucket(age, topic_counts[(subj, topic)]):
-            due_today.append((topic_counts[(subj, topic)], age, subj, topic, info["action"]))
-    due_today.sort(key=lambda x: (x[0], -x[1]), reverse=True)
+        cnt = topic_counts[(subj, topic)]
+        hc = high_conf_counts[(subj, topic)]
+        tot_att = topic_attempt_totals.get((subj, topic), 0)
+        acc_pct = (topic_correct_counts.get((subj, topic), 0) / tot_att * 100.0) if tot_att > 0 else None
+        prio = _tasa_priority(cnt, age, hc)
+        tier = _scaffold_tier(cnt, hc, acc_pct)
+        ranked_topics.append((prio, subj, topic, tier, cnt, hc))
+        if _spaced_revision_bucket(age, cnt):
+            pair = _pick_confusable_neighbor(subj, topic, sem_graph)
+            due_today.append((prio, cnt, age, subj, topic, info["action"], hc, tier, pair))
+    due_today.sort(key=lambda x: (x[0], 1 if x[6] > 0 else 0, x[1]), reverse=True)
+    ranked_topics.sort(key=lambda x: (x[0], x[4], x[5]), reverse=True)
 
     radar = [
         "# Weak Areas & Mistake Radar",
         "",
         f"> Auto-generated on `{today.isoformat()}` | Tracked Mistakes: **{len(all_mistakes)}**",
+    ]
+    if ranked_topics:
+        top2 = " | ".join(
+            f"{subj} → {topic} [Score: {prio} · {tier}]"
+            for prio, subj, topic, tier, _c, _h in ranked_topics[:2]
+        )
+        radar.append(f"> Top 2 Focus (TutorLLM Priority): {top2}")
+    radar.extend([
         "",
         "## 🔥 Due Today for Spaced Revision",
-    ]
+    ])
     if due_today:
-        for cnt, age, subj, topic, act in due_today[:8]:
+        for prio, cnt, age, subj, topic, act, hc, tier, pair in due_today[:8]:
             act_disp = act or "Review recent mistakes & solve 5 timed sets"
-            radar.append(f"- **{subj} → {topic}** ({cnt}x, {age}d ago) — Drill: {act_disp}")
+            hc_badge = f" · ⚡ {hc} High-Conf" if hc else ""
+            pair_badge = f" | Pair: {pair}" if pair else ""
+            radar.append(
+                f"- **{subj} → {topic}** ({cnt}x, {age}d ago{hc_badge}) "
+                f"[Score: {prio} · {tier}] — Drill: {act_disp}{pair_badge}"
+            )
     else:
         radar.append("- No interval drills due today; focus on top recurring weak topics below.")
 
     radar.extend(["", "## Top Recurring Weak Topics"])
-    if topic_counts:
-        for (subj, topic), cnt in topic_counts.most_common(15):
-            radar.append(f"- **{subj} → {topic}** ({cnt}x)")
+    if ranked_topics:
+        for prio, subj, topic, tier, cnt, hc in ranked_topics[:15]:
+            hc_badge = f", {hc} High-Conf" if hc else ""
+            pair = _pick_confusable_neighbor(subj, topic, sem_graph)
+            pair_badge = f" | Pair: {pair}" if pair else ""
+            radar.append(f"- **{subj} → {topic}** ({cnt}x{hc_badge}) [Score: {prio} · {tier}]{pair_badge}")
+    elif topic_counts:
+        sorted_topics = sorted(
+            topic_counts.items(),
+            key=lambda kv: (1 if high_conf_counts[kv[0]] > 0 else 0, high_conf_counts[kv[0]], kv[1]),
+            reverse=True,
+        )[:15]
+        for (subj, topic), cnt in sorted_topics:
+            hc = high_conf_counts[(subj, topic)]
+            hc_badge = f", {hc} High-Conf" if hc else ""
+            tier = _scaffold_tier(cnt, hc)
+            pair = _pick_confusable_neighbor(subj, topic, sem_graph)
+            pair_badge = f" | Pair: {pair}" if pair else ""
+            radar.append(f"- **{subj} → {topic}** ({cnt}x{hc_badge}) · {tier}{pair_badge}")
     else:
         radar.append("- No `[TRACK | ...]` or implicit cognitive traps logged yet.")
 
@@ -2075,11 +2207,15 @@ def rebuild_core_trackers(chats_map: dict[str, dict]) -> None:
             lbl = f" ({clean_md_cell(stype, 40)})" if stype else ""
             radar.append(f"- `{d_s}` **[{sub_s}]{lbl}** {md_code(hab, 90)} → **{clean_md_cell(trg, 120)}**")
 
+    def _conf_rank(c: str) -> int:
+        return 2 if c == "High" else (1 if c == "Med" else 0)
+
     radar.extend(["", "## Recent Mistake Log & Action Drills"])
-    for e in sorted(all_mistakes, key=lambda x: x["date"], reverse=True)[:30]:
+    for e in sorted(all_mistakes, key=lambda x: (_conf_rank(x.get("conf", "")), x["date"]), reverse=True)[:30]:
+        conf_suffix = f" · Conf: {e['conf']}" if e.get("conf") else ""
         radar.append(
             f"- `{e['date']}` **{e['subject']} / {e['topic']}** "
-            f"[{e['platform']} · {e['error']}]: {e['action']}"
+            f"[{e['platform']} · {e['error']}{conf_suffix}]: {e['action']}"
         )
     atomic_write_text(CORE_DIR / "Weak Areas & Mistake Radar.md", "\n".join(radar) + "\n")
 
@@ -2353,13 +2489,17 @@ def parse_llm_seg_record(u: dict, r: dict, used_model: str) -> dict:
         key = (subj.lower(), topic.lower(), err.lower(), act.lower()[:60])
         if key not in seen_k:
             seen_k.add(key)
-            norm_mistakes.append({
+            rec_m = {
                 "subject": subj,
                 "topic": topic,
                 "platform": canonicalize_platform(str(m.get("platform") or "Self")),
                 "error": err,
                 "action": act,
-            })
+            }
+            conf = _normalize_confidence(str(m.get("conf") or m.get("confidence") or ""))
+            if conf:
+                rec_m["conf"] = conf
+            norm_mistakes.append(rec_m)
 
     shifts = []
     for ts in (r.get("thought_shifts") or [])[:4]:

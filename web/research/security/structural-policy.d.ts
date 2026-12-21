@@ -55,9 +55,9 @@ export declare function classifyToolCapabilities(toolName?: string, args?: any, 
     networkPolicy: string;
     resolvedVarTags: any;
     varDigests: any;
-    ifcLabel: import("./security-core.js").IfcLabel;
-    ifcInputLabel: import("./security-core.js").IfcLabel;
-    ifcOutputLabel: import("./security-core.js").IfcLabel;
+    ifcLabel: import("./security-ifc.js").IfcLabel;
+    ifcInputLabel: import("./security-ifc.js").IfcLabel;
+    ifcOutputLabel: import("./security-ifc.js").IfcLabel;
     ifcSinkPolicy: {
         toolName: string;
         requiredIntegrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
@@ -75,8 +75,8 @@ export declare function classifyToolCapabilities(toolName?: string, args?: any, 
     declassificationReason: string;
     ifcEndorsed: boolean;
     ifcDeclassified: boolean;
-    matchedEndorsementId: any;
-    matchedDeclassificationId: any;
+    matchedEndorsementId: string;
+    matchedDeclassificationId: string;
     referencedArtifactIds: string[];
 };
 export interface WorkspaceTaintEntry {
@@ -147,7 +147,7 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
     forceOffline: boolean;
     policy: string;
     reason: string;
-    findings: import("./security-core.js").DlpFinding[];
+    findings: import("./security-guard.js").DlpFinding[];
     tampered?: undefined;
     privilegeEscalationDetected?: undefined;
     requiresEndorsement?: undefined;
@@ -263,8 +263,8 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
             selfAuthored: boolean;
             tainted: boolean;
             taintReason: string;
-            ifcLabel: import("./security-core.js").IfcLabel;
-            inputVarDigests: any;
+            ifcLabel: import("./security-ifc.js").IfcLabel;
+            inputVarDigests: string[];
             contentDigestSha256: string;
             parentEvidenceHash: string;
             stepEvidenceHash: string;
@@ -292,9 +292,9 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
         authorRole: "autonomous_routine" | "coordinator" | "external_untrusted" | "self_authored" | "system" | "user_endorsed" | "worker";
         ifcFlow?: {
             toolName: string;
-            ifcLabel: import("./security-core.js").IfcLabel;
-            ifcInputLabel: import("./security-core.js").IfcLabel;
-            ifcOutputLabel: import("./security-core.js").IfcLabel;
+            ifcLabel: import("./security-ifc.js").IfcLabel;
+            ifcInputLabel: import("./security-ifc.js").IfcLabel;
+            ifcOutputLabel: import("./security-ifc.js").IfcLabel;
             ifcSinkPolicy: {
                 toolName: string;
                 requiredIntegrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
@@ -312,8 +312,8 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
             declassificationReason: string;
             ifcEndorsed: boolean;
             ifcDeclassified: boolean;
-            matchedEndorsementId: any;
-            matchedDeclassificationId: any;
+            matchedEndorsementId: string;
+            matchedDeclassificationId: string;
             referencedArtifactIds: string[];
             canonicalFlowDigestSeed: string;
         } | undefined;
@@ -393,8 +393,8 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
             selfAuthored: boolean;
             tainted: boolean;
             taintReason: string;
-            ifcLabel: import("./security-core.js").IfcLabel;
-            inputVarDigests: any;
+            ifcLabel: import("./security-ifc.js").IfcLabel;
+            inputVarDigests: string[];
             contentDigestSha256: string;
             parentEvidenceHash: string;
             stepEvidenceHash: string;
@@ -422,9 +422,9 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
         authorRole: "autonomous_routine" | "coordinator" | "external_untrusted" | "self_authored" | "system" | "user_endorsed" | "worker";
         ifcFlow?: {
             toolName: string;
-            ifcLabel: import("./security-core.js").IfcLabel;
-            ifcInputLabel: import("./security-core.js").IfcLabel;
-            ifcOutputLabel: import("./security-core.js").IfcLabel;
+            ifcLabel: import("./security-ifc.js").IfcLabel;
+            ifcInputLabel: import("./security-ifc.js").IfcLabel;
+            ifcOutputLabel: import("./security-ifc.js").IfcLabel;
             ifcSinkPolicy: {
                 toolName: string;
                 requiredIntegrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
@@ -442,8 +442,8 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
             declassificationReason: string;
             ifcEndorsed: boolean;
             ifcDeclassified: boolean;
-            matchedEndorsementId: any;
-            matchedDeclassificationId: any;
+            matchedEndorsementId: string;
+            matchedDeclassificationId: string;
             referencedArtifactIds: string[];
             canonicalFlowDigestSeed: string;
         } | undefined;
@@ -490,9 +490,9 @@ export declare function evaluateStructuralApprovalPolicy({ toolName, args, meta,
     networkPolicy: string;
     resolvedVarTags: any;
     varDigests: any;
-    ifcLabel: import("./security-core.js").IfcLabel;
-    ifcInputLabel: import("./security-core.js").IfcLabel;
-    ifcOutputLabel: import("./security-core.js").IfcLabel;
+    ifcLabel: import("./security-ifc.js").IfcLabel;
+    ifcInputLabel: import("./security-ifc.js").IfcLabel;
+    ifcOutputLabel: import("./security-ifc.js").IfcLabel;
     ifcSinkPolicy: {
         toolName: string;
         requiredIntegrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
@@ -509,8 +509,8 @@ export declare function evaluateStructuralApprovalPolicy({ toolName, args, meta,
     declassificationReason: string;
     ifcEndorsed: boolean;
     ifcDeclassified: boolean;
-    matchedEndorsementId: any;
-    matchedDeclassificationId: any;
+    matchedEndorsementId: string;
+    matchedDeclassificationId: string;
     referencedArtifactIds: string[];
     requiresEndorsement: boolean;
     requiresPasskey: boolean;
@@ -579,8 +579,8 @@ export declare function evaluateStructuralApprovalPolicy({ toolName, args, meta,
             selfAuthored: boolean;
             tainted: boolean;
             taintReason: string;
-            ifcLabel: import("./security-core.js").IfcLabel;
-            inputVarDigests: any;
+            ifcLabel: import("./security-ifc.js").IfcLabel;
+            inputVarDigests: string[];
             contentDigestSha256: string;
             parentEvidenceHash: string;
             stepEvidenceHash: string;

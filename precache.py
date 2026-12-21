@@ -11,7 +11,12 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
-from kb_parse import extract_toc_chapters, match_known_chapter, strip_md_noise
+from kb_parse import (
+    build_confusable_pairs_summary,
+    extract_toc_chapters,
+    match_known_chapter,
+    strip_md_noise,
+)
 
 try:
     from zoneinfo import ZoneInfo
@@ -1719,6 +1724,28 @@ def _sample_diverse_items(chats: list[dict], field: str, limit: int = 10) -> lis
     return out
 
 
+def _load_confusable_pairs_summary(
+    limit: int = 8,
+    focus_topics: list[tuple[str, str]] | None = None,
+) -> str:
+    """LECTOR (arXiv:2508.03275): summarize neighbor/cluster/fallback concept pairs from semantic_graph.json."""
+    gpath = TRACKER_DIR / "semantic_graph.json"
+    graph: dict = {}
+    if gpath.is_file():
+        try:
+            loaded = json.loads(gpath.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                graph = loaded
+        except (OSError, ValueError):
+            graph = {}
+    return build_confusable_pairs_summary(
+        graph,
+        limit=limit,
+        include_fallback=True,
+        focus_topics=focus_topics,
+    )
+
+
 def run_daily_practice_brief(
     chats_map: dict[str, dict],
     state: dict,
@@ -1749,7 +1776,7 @@ def run_daily_practice_brief(
         return 0
 
     context_blocks = [
-        ("Mentor Profile", read_text_safe(CORE_DIR / "Mentor Profile.md", 1500)),
+        ("Mentor Profile", read_text_safe(Path("mentor-profile.md"), 4000)),
         ("Preparation Timeline", read_text_safe(CORE_DIR / "Preparation Timeline.md", 1200)),
         ("Weak Areas & Mistake Radar", read_text_safe(CORE_DIR / "Weak Areas & Mistake Radar.md", 4000)),
         ("Mock Scoreboard", read_text_safe(CORE_DIR / "Mock Scoreboard.md", 1800)),
@@ -1770,6 +1797,23 @@ def run_daily_practice_brief(
     ctx_str = "\n\n".join(non_empty_ctx) if non_empty_ctx else "(No core profile notes yet.)"
     recall_str = "\n".join(recall_pool) or "- None yet."
     shift_str = "\n".join(shift_pool) or "- None yet."
+    focus_topics: list[tuple[str, str]] = []
+    seen_focus: set[tuple[str, str]] = set()
+    for c in chats:
+        for m in (c.get("mistakes") or []):
+            if not isinstance(m, dict):
+                continue
+            s = str(m.get("subject") or c.get("subject") or "").strip()
+            t = str(m.get("topic") or "").strip()
+            key = (s.lower(), t.lower())
+            if t and key not in seen_focus:
+                seen_focus.add(key)
+                focus_topics.append((s, t))
+                if len(focus_topics) >= 6:
+                    break
+        if len(focus_topics) >= 6:
+            break
+    sem_pairs_str = _load_confusable_pairs_summary(limit=8, focus_topics=focus_topics)
 
     calls_used = 0
 
@@ -1803,11 +1847,15 @@ def run_daily_practice_brief(
         f"# Daily Think-First Practice Brief ({today_str})\n"
         "## 1. 5 Targeted Trap Drills (Attempt & write your thought process first)\n"
         "## 2. 3 PYQ-Pattern GA / Banking Questions\n"
-        "## 3. Verification & Optimal 5-Second Triggers\n\n"
+        "## 3. Verification & Optimal 5-Second Triggers\n"
+        "- LECTOR Contrast Pairing (REQUIRED): include an explicit `*LECTOR Pair:* <Concept A> vs. <Concept B>` line on every drill tied to a Radar 'Pair: ...' or a Semantic Pair below (and at least 2 paired look-alike drills overall even when the Radar is empty, e.g., 'Only a few' vs. 'Only', SDF vs. Reverse Repo, SI vs. CI).\n"
+        "- EDF Scaffold Fading (REQUIRED): put an explicit `*Scaffold:* [<tier>]` tag under every drill heading in Section 1 using accuracy when known or the Radar tier: `<50%` or `Worked + Faded Step` (3+ mistakes or 2+ High-Conf) -> worked example + 1 faded step; `50-80%` or `Mains Trap + Hint Cue` (2 mistakes or 1 High-Conf) -> unspoiled Mains trap drill + 1-line hint cue; `>80%` or `Prelims Cold Sprint` (no/1 ordinary mistake) -> timed Prelims shortcut sprint (no hints).\n"
+        "- LookAlike Distractors (REQUIRED for MCQs): anchor on the correct solution first, derive every wrong option from one realistic student bug, and list `- **Trap (X):** <1-line named misconception>` only inside Section 3 solutions so it stays hidden until grading.\n\n"
         "PART 2 — Append at the very end an exact ```json-deck``` code block containing a JSON array of "
         "6 rapid-fire oral SBI PO Interview / Group Exercise / Conversation Initiation questions tailored to the candidate's profile & recent notes. "
         "Each item MUST have keys: id, category, title, framework, prompt, sample_opener.\n\n"
         f"CONTEXT:\n{ctx_str}\n\n"
+        f"Confusable Concept Pairs (semantic_graph.json):\n{sem_pairs_str}\n\n"
         f"Recent Trap Checks:\n{recall_str}\n\n"
         f"Recent Thought-Process Shifts:\n{shift_str}"
     )

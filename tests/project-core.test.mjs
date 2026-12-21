@@ -1409,6 +1409,124 @@ test("Phase 9: normalizeArtifactQuizData & evaluateArtifactQuiz compute -0.25 SB
   assert.equal(normalizeArtifactQuizData({ questions: [{ prompt: "Empty opts", options: ["only one"] }] }).ok, false);
 });
 
+test("Step 7: distractorBugs normalizes array/object forms and logs exact misconception on wrong pick", () => {
+  const parsed = normalizeArtifactQuizData({
+    title: "Trap Distractor Check",
+    questions: [
+      {
+        id: "d1",
+        prompt: "A rises 20% then falls 20%. Net change?",
+        options: ["0%", "-4%", "+4%", "-2%"],
+        correctIndex: 1,
+        distractorBugs: ["Added +20% and -20% directly", "Ignored", "Flipped sign on -4%", "Halved the squared loss"],
+        subject: "Quant",
+        topic: "Percentage",
+      },
+      {
+        id: "d2",
+        prompt: "Pick the valid option.",
+        options: ["Wrong A", "Right B", "Wrong C"],
+        correctIndex: 1,
+        distractor_bugs: { A: "Sign flip on base", C: "Read at least as exact" },
+        subject: "Quant",
+        topic: "Inequality",
+      },
+    ],
+  });
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.quiz.questions[0].distractorBugs, [
+    "Added +20% and -20% directly",
+    "",
+    "Flipped sign on -4%",
+    "Halved the squared loss",
+  ]);
+  assert.deepEqual(parsed.quiz.questions[1].distractorBugs, [
+    "Sign flip on base",
+    "",
+    "Read at least as exact",
+  ]);
+
+  const evalRes = evaluateArtifactQuiz(parsed.quiz, { d1: 0, d2: 1 }, {}, { d1: "high" });
+  assert.equal(evalRes.perQuestion[0].misconception, "Added +20% and -20% directly");
+  assert.equal(evalRes.perQuestion[0].conf, "High");
+  assert.match(evalRes.perQuestion[0].trackTag, /Picked \(A\) bug: Added \+20% and -20% directly \| Conf: High\]$/);
+  assert.equal(evalRes.flashcards[0].misconception, "Added +20% and -20% directly");
+  assert.match(evalRes.flashcards[0].hint, /Conf: High/);
+  assert.equal(evalRes.perQuestion[1].misconception, undefined);
+  assert.equal(evalRes.rawScore, 0.75);
+});
+
+test("Step 7: empty options do not shift correctIndex or distractorBugs alignment", () => {
+  const parsed = normalizeArtifactQuizData({
+    title: "Blank Option Shift Check",
+    questions: [
+      {
+        id: "s1",
+        prompt: "Which value is correct?",
+        options: ["", "A-text", "", "C-text", "D-text"],
+        correctIndex: 3,
+        distractorBugs: ["", "Bug for A", "", "Ignored correct", "Bug for D"],
+        subject: "Quant",
+        topic: "Percentage",
+      },
+      {
+        id: "s2",
+        prompt: "Letter-mapped object bugs with empty slot",
+        options: ["", "Opt A", "Opt B", "Opt C"],
+        answer: "C",
+        distractorBugs: { B: "Bug for Opt A", C: "Ignored correct", D: "Bug for Opt C" },
+        subject: "Reasoning",
+        topic: "Syllogism",
+      },
+    ],
+  });
+
+  assert.equal(parsed.ok, true);
+  assert.deepEqual(parsed.quiz.questions[0].options, ["A-text", "C-text", "D-text"]);
+  assert.equal(parsed.quiz.questions[0].correctIndex, 1);
+  assert.deepEqual(parsed.quiz.questions[0].distractorBugs, ["Bug for A", "", "Bug for D"]);
+
+  assert.deepEqual(parsed.quiz.questions[1].options, ["Opt A", "Opt B", "Opt C"]);
+  assert.equal(parsed.quiz.questions[1].correctIndex, 1);
+  assert.deepEqual(parsed.quiz.questions[1].distractorBugs, ["Bug for Opt A", "", "Bug for Opt C"]);
+
+  const evalRes = evaluateArtifactQuiz(parsed.quiz, { s1: 0, s2: 2 });
+  assert.equal(evalRes.perQuestion[0].misconception, "Bug for A");
+  assert.equal(evalRes.flashcards[0].misconception, "Bug for A");
+  assert.equal(evalRes.perQuestion[1].misconception, "Bug for Opt C");
+  assert.equal(evalRes.flashcards[1].misconception, "Bug for Opt C");
+});
+
+test("Step 8: renderMarkdownSafe renders Twin Drill button on Quant/Reasoning [TRACK] tags and buildStudyRemediationPrompt handles twin_drill", () => {
+  const quantHtml = renderMarkdownSafe(
+    "[TRACK | Subject: Quant | Topic: Ratio | Platform: Self | Error: Conceptual | Action: Cross-multiply cleanly | Conf: High]"
+  );
+  assert.match(quantHtml, /class="meta-tag accent md-twin-btn"/);
+  assert.match(quantHtml, /data-twin-track=/);
+  assert.match(quantHtml, />Twin Drill<\/button>/);
+
+  const engHtml = renderMarkdownSafe(
+    "[TRACK | Subject: English | Topic: Adjectives | Platform: Self | Error: Reading | Action: Use 'to' after senior]"
+  );
+  assert.doesNotMatch(engHtml, /data-twin-track=/);
+
+  const reasoningHtml = renderMarkdownSafe(
+    "[TRACK | Subject: Reasoning | Topic: Syllogism | Platform: Oliveboard | Error: Conceptual | Action: Check Only a few]"
+  );
+  assert.match(reasoningHtml, /data-twin-track=/);
+
+  const twinPrompt = buildStudyRemediationPrompt({
+    kind: "twin_drill",
+    subject: "Quant",
+    topic: "Compound Interest",
+    picked: "C",
+    expected: "B",
+    misconception: "Used SI formula instead of CI compounding",
+  });
+  assert.match(twinPrompt, /isomorphic \*\*Twin Drill\*\*/i);
+  assert.match(twinPrompt, /Used SI formula instead of CI compounding/);
+});
+
 test("Phase 9: mergeVersionedArtifacts & groupArtifactsByVersion track v1/v2 versions by artifactKey", () => {
   assert.equal(normalizeArtifactKey("Ratio Trap Matrix!!", "Fallback"), "ratio-trap-matrix");
 
@@ -1455,13 +1573,19 @@ test("Phase 9: buildSandboxedArtifactSrcdoc & validateArtifactBridgeMessage enfo
   assert.equal(resizeOk.ok, true);
   assert.equal(resizeOk.payload.height, 1600);
 
-  // emit_track formats sanitized [TRACK] tag
+  // emit_track formats sanitized [TRACK] tag (including optional Conf)
   const trackOk = validateArtifactBridgeMessage(
-    { __aikbBridge: true, nonce: "nonce_abc_123", action: "emit_track", payload: { subject: "Quant", topic: "CI|SI", action: "Compare effective rate" } },
+    { __aikbBridge: true, nonce: "nonce_abc_123", action: "emit_track", payload: { subject: "Quant", topic: "CI|SI", action: "Compare effective rate", conf: "high" } },
     "nonce_abc_123"
   );
   assert.equal(trackOk.ok, true);
-  assert.match(trackOk.payload.tag, /^\[TRACK \| Subject: Quant \| Topic: CI SI \|/);
+  assert.match(trackOk.payload.tag, /^\[TRACK \| Subject: Quant \| Topic: CI SI \|.*\| Conf: High\]$/);
+  const trackPlaceholder = validateArtifactBridgeMessage(
+    { __aikbBridge: true, nonce: "nonce_abc_123", action: "emit_track", payload: { subject: "Quant", topic: "Ratio", conf: "<High/Med/Low>" } },
+    "nonce_abc_123"
+  );
+  assert.equal(trackPlaceholder.ok, true);
+  assert.doesNotMatch(trackPlaceholder.payload.tag, /Conf:/);
 
   // save_state blocks > 24KB state payloads
   const oversize = validateArtifactBridgeMessage(
@@ -1697,6 +1821,10 @@ test("Priority 3: buildCoordinatorRetrievalGrounding builds goal-filtered KB/CDU
       ["English -> Adjectives", 4],
       { label: "Quant -> SI/CI" },
     ],
+    topFocus: [
+      { label: "GA -> SDF", priority: 3.9, tier: "Mains Trap + Hint Cue" },
+      { label: "Quant -> SI/CI", priority: 2.4, tier: "Worked + Faded Step" },
+    ],
     semanticClusters: [
       { label: "Priority Sector Lending Rules", subjects: ["ga"], concepts: ["ANBC", "weaker sections"] },
       { label: "Puzzles Seating", subjects: ["reasoning"], concepts: ["circular table"] },
@@ -1709,6 +1837,7 @@ test("Priority 3: buildCoordinatorRetrievalGrounding builds goal-filtered KB/CDU
   assert.match(grounding, /### KB Evidence & Weak Radar Matching Goal/);
   assert.match(grounding, /\[Hit 1\] RBI PSL Circular .*topic_key=sbi-po\/ga\/rbi-psl \[CDU parts 1-2\]/);
   assert.match(grounding, /Q: "What is the domestic bank target/);
+  assert.match(grounding, /Top 2 Focus \(TutorLLM Priority\): GA -> SDF \[Score: 3\.9 · Mains Trap \+ Hint Cue\] \| Quant -> SI\/CI \[Score: 2\.4 · Worked \+ Faded Step\]/);
   assert.match(grounding, /English -> Adjectives \(4x\)/);
   assert.match(grounding, /Relevant Semantic Clusters:\n- Priority Sector Lending Rules: ANBC, weaker sections/);
   assert.doesNotMatch(grounding, /Puzzles Seating/);

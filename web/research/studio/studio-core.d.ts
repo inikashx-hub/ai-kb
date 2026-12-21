@@ -57,12 +57,13 @@ export declare function computeDeckStats(cards: any[], progressMap?: Record<stri
     mastered: number;
     reviewedToday: number;
 };
-export declare function formatTrackLog({ subject, topic, platform, error, action, }: {
+export declare function formatTrackLog({ subject, topic, platform, error, action, conf, }: {
     subject?: string;
     topic?: string;
     platform?: string;
     error?: string;
     action?: string;
+    conf?: string;
 }): string;
 export declare function stableShortHash(str?: string): string;
 export declare function buildQuizMistakeFlashcards(items?: any[], answersMap?: Record<string, string>, timingsMap?: Record<string, number>, slowThresholdSec?: number): any[];

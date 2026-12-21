@@ -105,6 +105,7 @@ export interface DailyBriefItem {
   headingAnswer: string;
   thoughtProcess: string;
   trigger: string;
+  distractorBugs?: Record<string, string>;
 }
 
 export function parseDailyBriefMarkdown(mdText?: string): { date: string; items: DailyBriefItem[] } {
@@ -184,6 +185,48 @@ export function parseDailyBriefMarkdown(mdText?: string): { date: string; items:
     });
   }
 
+  // Fallback for Daily Practice Briefs that format Section 2 GA items as a numbered list (1. **Title:** ...)
+  if (!items.some(it => it.kind === 'ga')) {
+    const sec2Match = questionsPart.match(/(?:^|\n)##\s+2\.\s+[^\n]*\n([\s\S]*?)$/);
+    const sec2Body = sec2Match ? sec2Match[1] : '';
+    const numGaRegex =
+      /(?:^|\n)(\d+)\.\s+\*\*([^*]+?)(?::\*\*|\*\*:?)\s*([\s\S]*?)(?=\n\d+\.\s+\*\*|\n##\s+\d+\.|\n---+\s*$|\s*$)/g;
+    let gm: RegExpExecArray | null;
+    while ((gm = numGaRegex.exec(sec2Body)) !== null) {
+      const num = Number(gm[1]);
+      const subtitle = gm[2].replace(/:\s*$/, '').trim();
+      const body = gm[3] || '';
+      const lines = body.split('\n');
+      const promptLines: string[] = [];
+      const options: Array<{ key: string; text: string }> = [];
+      for (const ln of lines) {
+        const trimmed = ln.trim();
+        if (trimmed === '---') continue;
+        const optM = trimmed.match(/^(?:[-*]\s*)?\*{0,2}\(([A-E])\)\*{0,2}\s+(.+)$/);
+        if (optM) {
+          options.push({ key: optM[1].toUpperCase(), text: optM[2].trim() });
+        } else {
+          promptLines.push(ln.replace(/\s+$/, ''));
+        }
+      }
+      items.push({
+        id: `ga-${num}`,
+        kind: 'ga',
+        num,
+        label: `GA Q${num}`,
+        title: subtitle || `GA Question ${num}`,
+        subject: 'general-awareness',
+        subjectLabel: subjectLabel('general-awareness'),
+        promptMarkdown: promptLines.join('\n').replace(/^\n+|\n+$/g, '').trim(),
+        options,
+        correctKey: '',
+        headingAnswer: '',
+        thoughtProcess: '',
+        trigger: '',
+      });
+    }
+  }
+
   const applySolution = (id: string, solHeader: string, solBody: string) => {
     const item = items.find(x => x.id === id);
     if (!item) return;
@@ -195,7 +238,7 @@ export function parseDailyBriefMarkdown(mdText?: string): { date: string; items:
     item.headingAnswer = cleanHeader || (bodyAnsM ? `(${bodyAnsM[1].toUpperCase()})` : '');
 
     const overrideM =
-      solBody.match(/\*\*Correct Answer:\*\*\s*\*{0,2}\(([A-E])\)/i) ||
+      solBody.match(/\*\*Correct (?:Answer|Verdict):\*\*\s*\*{0,2}\(([A-E])\)/i) ||
       solBody.match(/Option\s*\*{0,2}\(([A-E])\)\*{0,2}[^.\n]*|(?:\*{0,2}\(([A-E])\)\*{0,2}\s+is the true answer)/i);
     const overrideKey = overrideM ? (overrideM[1] || overrideM[2] || '').toUpperCase() : '';
     item.correctKey = overrideKey || headingKey;
@@ -207,16 +250,30 @@ export function parseDailyBriefMarkdown(mdText?: string): { date: string; items:
       item.trigger = trigM[1].trim().replace(/^\*|\*$/g, '').trim();
     }
 
+    const distractorBugs: Record<string, string> = {};
+    const trapRe = /^(?:[-*]|>)?\s*\*{0,2}(?:Trap|Distractor|Bug|Option)\s*\(([A-E])\)(?:\s*Trap)?\s*:\*{0,2}\s*(.+)$/i;
     const tpLines: string[] = [];
+    const answerProseLines: string[] = [];
     for (const ln of solBody.split('\n')) {
       const t = ln.trim();
       if (!t || t === '---') continue;
-      if (/^[-*]\s*\*\*Answer:/i.test(t)) continue;
+      if (/^[-*]\s*\*\*Answer:/i.test(t)) {
+        answerProseLines.push(ln.replace(/^\s*[-*]\s+/, '• '));
+        continue;
+      }
       if (/^(?:[-*]|>)\s*\*{1,2}(?:5-Second\s+)?Trigger:\*{1,2}/i.test(t)) continue;
       if (/^[-*]\s*\*\*Thought Process:\*\*\s*$/i.test(t)) continue;
+      const trapM = t.match(trapRe);
+      if (trapM) {
+        const key = trapM[1].toUpperCase();
+        const bug = trapM[2].replace(/[|\r\n]+/g, ' ').replace(/^\*+|\*+$/g, '').replace(/\s+/g, ' ').trim().slice(0, 140);
+        if (bug && key !== item.correctKey) distractorBugs[key] = bug;
+        continue;
+      }
       tpLines.push(ln.replace(/^\s*[-*]\s+/, '• '));
     }
-    item.thoughtProcess = tpLines.join('\n').trim();
+    if (Object.keys(distractorBugs).length) item.distractorBugs = distractorBugs;
+    item.thoughtProcess = (tpLines.length ? tpLines : answerProseLines).join('\n').trim();
   };
 
   if (solutionsPart.trim()) {
@@ -242,6 +299,22 @@ export function parseDailyBriefMarkdown(mdText?: string): { date: string; items:
     while ((bm = bulletSolRegex.exec(solutionsPart)) !== null) {
       const kind = bm[1].toLowerCase() === 'drill' ? 'drill' : 'ga';
       applySolution(`${kind}-${Number(bm[2])}`, bm[3].trim(), (bm[4] || '').trim());
+    }
+
+    const gaSolSecMatch = solutionsPart.match(
+      /(?:^|\n)###\s+[^\n]*(?:GA|Banking|General Awareness)[^\n]*\n([\s\S]*?)(?=\n###\s+|\n---+\s*\n>\s*Generated|\s*$)/i
+    );
+    if (gaSolSecMatch) {
+      const gaSolNumRegex =
+        /(?:^|\n)(\d+)\.\s+\*\*([^*]+?)(?::\*\*|\*\*:?)\s*\n?([\s\S]*?)(?=\n\d+\.\s+\*\*|\n###\s+|\n---+\s*(?:\n|$)|\s*$)/g;
+      let gsm: RegExpExecArray | null;
+      while ((gsm = gaSolNumRegex.exec(gaSolSecMatch[1])) !== null) {
+        const gaId = `ga-${Number(gsm[1])}`;
+        const existing = items.find(x => x.id === gaId);
+        if (existing && !existing.thoughtProcess && !existing.trigger) {
+          applySolution(gaId, gsm[2].replace(/:\s*$/, '').trim(), (gsm[3] || '').trim());
+        }
+      }
     }
   }
 
@@ -553,21 +626,39 @@ export function computeDeckStats(cards: any[], progressMap: Record<string, Sm2St
   return { total: cards.length, due, mastered, reviewedToday };
 }
 
+export function normalizeConfidence(raw: any = ''): 'High' | 'Med' | 'Low' | '' {
+  const low = String(raw || '').trim().toLowerCase();
+  if (!low || /^<.*>$/.test(low)) return '';
+  if (low.startsWith('hi')) return 'High';
+  if (low.startsWith('med') || low.startsWith('mid')) return 'Med';
+  if (low.startsWith('lo')) return 'Low';
+  return '';
+}
+
+export function confidenceRank(raw: any = ''): number {
+  const norm = normalizeConfidence(raw);
+  return norm === 'High' ? 2 : norm === 'Med' ? 1 : 0;
+}
+
 export function formatTrackLog({
   subject,
   topic,
   platform = 'Daily Brief',
   error,
   action,
+  conf,
 }: {
   subject?: string;
   topic?: string;
   platform?: string;
   error?: string;
   action?: string;
+  conf?: string;
 }): string {
   const clean = (v: any, fb: string) => String(v || fb).replace(/[|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return `[TRACK | Subject: ${clean(subject, 'General')} | Topic: ${clean(topic, 'Practice')} | Platform: ${clean(platform, 'Daily Brief')} | Error: ${clean(error, 'Needs review')} | Action: ${clean(action, 'Drill 5s trigger')}]`;
+  const normConf = normalizeConfidence(conf);
+  const confSuffix = normConf ? ` | Conf: ${normConf}` : '';
+  return `[TRACK | Subject: ${clean(subject, 'General')} | Topic: ${clean(topic, 'Practice')} | Platform: ${clean(platform, 'Daily Brief')} | Error: ${clean(error, 'Needs review')} | Action: ${clean(action, 'Drill 5s trigger')}${confSuffix}]`;
 }
 
 export function stableShortHash(str = ''): string {
@@ -584,7 +675,8 @@ export function buildQuizMistakeFlashcards(
   items: any[] = [],
   answersMap: Record<string, string> = {},
   timingsMap: Record<string, number> = {},
-  slowThresholdSec = 45
+  slowThresholdSec = 45,
+  confidenceMap: Record<string, string> = {}
 ): any[] {
   const cards: any[] = [];
   for (const item of items || []) {
@@ -595,6 +687,11 @@ export function buildQuizMistakeFlashcards(
     const isSlow = elapsedSec > slowThresholdSec;
     if (isCorrect && !isSlow) continue;
 
+    const conf = normalizeConfidence(confidenceMap?.[item.id] || '');
+    const misconception =
+      !isCorrect && item.distractorBugs && typeof item.distractorBugs === 'object'
+        ? String(item.distractorBugs[String(picked).toUpperCase()] || '').trim()
+        : '';
     const subj = item.subject || 'general';
     const subjLbl = item.subjectLabel || subjectLabel(subj);
     const dateStr = item.date || '';
@@ -610,14 +707,16 @@ export function buildQuizMistakeFlashcards(
     cards.push({
       id: cardId,
       type: isCorrect ? 'habit' : 'mistake',
-      typeLabel: isCorrect ? '5-Second Trigger' : 'Mistake Fix',
+      typeLabel: !isCorrect && conf === 'High' ? 'High-Conf Fix' : isCorrect ? '5-Second Trigger' : 'Mistake Fix',
       subject: subj,
       subjectLabel: subjLbl,
       topic: title,
       topicKey: item.topicKey || '',
+      ...(conf ? { conf } : {}),
+      ...(misconception ? { misconception } : {}),
       front: `Daily Brief ${label} · ${title}: ${promptText}`,
-      hint: `Expected: ${expected} · Solved in ${elapsedSec.toFixed(1)}s`,
-      back: `Answer: ${expected}${explanationText ? `\n\nExplanation:\n${explanationText}` : ''}${triggerText ? `\n\nOptimal Trigger:\n${triggerText}` : ''}`,
+      hint: `Expected: ${expected} · Solved in ${elapsedSec.toFixed(1)}s${conf ? ` · Conf: ${conf}` : ''}`,
+      back: `Answer: ${expected}${misconception ? `\n\nTrap (${String(picked).toUpperCase()}): ${misconception}` : ''}${explanationText ? `\n\nExplanation:\n${explanationText}` : ''}${triggerText ? `\n\nOptimal Trigger:\n${triggerText}` : ''}`,
       trigger: triggerText,
       provenance: dateStr ? `[Daily Brief ${dateStr}]` : '[Daily Brief Quiz]',
       url: item.url || '',
@@ -630,7 +729,8 @@ export function evaluateQuizAttempt(
   items: any[],
   answersMap: Record<string, string> = {},
   timingsMap: Record<string, number> = {},
-  slowThresholdSec = 45
+  slowThresholdSec = 45,
+  confidenceMap: Record<string, string> = {}
 ) {
   let attempted = 0;
   let correct = 0;
@@ -647,27 +747,45 @@ export function evaluateQuizAttempt(
       const isCorrect = item.correctKey ? picked === item.correctKey : picked === 'SELF_OK';
       if (isCorrect) correct++;
       const isSlow = elapsedSec > slowThresholdSec;
+      const conf = normalizeConfidence(confidenceMap?.[item.id] || '');
+      const misconception =
+        !isCorrect && item.distractorBugs && typeof item.distractorBugs === 'object'
+          ? String(item.distractorBugs[String(picked).toUpperCase()] || '').trim()
+          : '';
       if (!isCorrect || isSlow) {
         const pickedLbl = picked === 'SELF_OK' ? 'Got It' : picked === 'SELF_MISS' ? 'Missed' : `(${picked})`;
         const expLbl = item.correctKey ? `(${item.correctKey})` : item.headingAnswer || 'Self-Check';
         const errTxt = !isCorrect
           ? `Picked ${pickedLbl}, expected ${expLbl} in ${elapsedSec.toFixed(1)}s`
           : `Solved slowly (${elapsedSec.toFixed(1)}s > ${slowThresholdSec}s)`;
+        const actionTxt = misconception
+          ? `Picked (${String(picked).toUpperCase()}) bug: ${misconception}`.slice(0, 120)
+          : item.trigger || `Review ${item.label} thought process`;
         trackLogs.push(
           formatTrackLog({
             subject: item.subjectLabel || subjectLabel(item.subject),
             topic: item.title,
             platform: 'Daily Practice Brief',
             error: errTxt,
-            action: item.trigger || `Review ${item.label} thought process`,
+            action: actionTxt,
+            ...(conf ? { conf } : {}),
           })
         );
       }
-      details.push({ id: item.id, picked, expected: item.correctKey || item.headingAnswer || '', isCorrect, elapsedSec, isSlow });
+      details.push({
+        id: item.id,
+        picked,
+        expected: item.correctKey || item.headingAnswer || '',
+        isCorrect,
+        elapsedSec,
+        isSlow,
+        ...(conf ? { conf } : {}),
+        ...(misconception ? { misconception } : {}),
+      });
     }
   }
 
-  const flashcards = buildQuizMistakeFlashcards(items, answersMap, timingsMap, slowThresholdSec);
+  const flashcards = buildQuizMistakeFlashcards(items, answersMap, timingsMap, slowThresholdSec, confidenceMap);
 
   return {
     total: items.length,
@@ -1084,3 +1202,308 @@ export function buildKbRemediationFlashcards({
 
   return cards;
 }
+
+export interface TwinDrillEntry {
+  key: string;
+  status: 'pending' | 'cleared';
+  subject: string;
+  topic: string;
+  updatedAt: string;
+  clearedAt?: string;
+  attempts?: number;
+  verifiedExpr?: string;
+  verifiedValue?: number;
+  trackTag?: string;
+}
+
+export function isTwinDrillSubject(rawSubject?: string): boolean {
+  const s = String(rawSubject || '').trim().toLowerCase();
+  if (!s) return false;
+  if (/\b(english|verbal|reading|rc|grammar|vocabulary|cloze|parajumble|general\s*awareness|banking\s*awareness|current\s*affairs|descriptive|essay|letter|static\s*gk|\bga\b)\b/.test(s)) {
+    return false;
+  }
+  return /\b(quant|quantitative|math|maths|di|data\s*interpretation|arithmetic|algebra|number\s*series|quadratic|simplification|approximation|percentage|ratio|mixture|alligation|profit|loss|interest|si|ci|tsd|time|speed|distance|work|pipe|boat|stream|probability|permutation|combination|mensuration|reasoning|puzzle|syllogism|inequality|seating|coding|blood\s*relation|direction|order|ranking|data\s*sufficiency)\b/.test(s);
+}
+
+function normalizeTwinSubject(rawSubject?: string): string {
+  const s = String(rawSubject || '').trim().toLowerCase();
+  if (/\b(reasoning|puzzle|syllogism|inequality|seating|blood\s*relation|direction|order|ranking)\b/.test(s)) return 'reasoning';
+  if (/\b(quant|quantitative|math|maths|di|data\s*interpretation|arithmetic|algebra|simplification|approximation|percentage|ratio|interest|mensuration|probability)\b/.test(s)) return 'maths';
+  return s.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'general';
+}
+
+export function buildTwinDrillKey({
+  subject,
+  topic,
+}: {
+  subject?: string;
+  topic?: string;
+}): string {
+  const normSubj = normalizeTwinSubject(subject);
+  const normTopic = String(topic || 'practice')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 64) || 'practice';
+  return `twin::${normSubj}::${normTopic}`;
+}
+
+export function safeEvalArithmeticExpression(rawExpr: string): { ok: boolean; value?: number; error?: string } {
+  const normalized = String(rawExpr ?? '')
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/[−–—]/g, '-')
+    .replace(/\*\*/g, '^')
+    .replace(/(\d),(\d)/g, '$1$2')
+    .trim();
+
+  if (!normalized) return { ok: false, error: 'Expression is empty.' };
+  if (normalized.length > 200) return { ok: false, error: 'Expression is too long (max 200 chars).' };
+  if (/[^0-9.+\-*/%^()\s]/.test(normalized)) {
+    return { ok: false, error: 'Expression contains unsupported characters or identifiers.' };
+  }
+
+  type Tok = { type: 'num'; value: number } | { type: 'op'; value: string } | { type: 'lp' } | { type: 'rp' };
+  const tokens: Tok[] = [];
+  let i = 0;
+  while (i < normalized.length) {
+    const ch = normalized[i];
+    if (/\s/.test(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === '(') {
+      tokens.push({ type: 'lp' });
+      i += 1;
+      continue;
+    }
+    if (ch === ')') {
+      tokens.push({ type: 'rp' });
+      i += 1;
+      continue;
+    }
+    if ('+-*/%^'.includes(ch)) {
+      tokens.push({ type: 'op', value: ch });
+      i += 1;
+      continue;
+    }
+    if ((ch >= '0' && ch <= '9') || ch === '.') {
+      let j = i;
+      let dots = 0;
+      while (j < normalized.length && ((normalized[j] >= '0' && normalized[j] <= '9') || normalized[j] === '.')) {
+        if (normalized[j] === '.') dots += 1;
+        j += 1;
+      }
+      const numStr = normalized.slice(i, j);
+      if (dots > 1 || numStr === '.') {
+        return { ok: false, error: `Invalid number "${numStr}".` };
+      }
+      const val = Number(numStr);
+      if (!Number.isFinite(val)) return { ok: false, error: `Non-finite number "${numStr}".` };
+      tokens.push({ type: 'num', value: val });
+      i = j;
+      continue;
+    }
+    return { ok: false, error: `Unexpected character "${ch}".` };
+  }
+
+  if (!tokens.length) return { ok: false, error: 'Expression is empty.' };
+
+  let pos = 0;
+  let depth = 0;
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  const parseExpr = (): number => {
+    depth += 1;
+    if (depth > 24) throw new Error('Expression nesting too deep.');
+    try {
+      let left = parseTerm();
+      while (peek()?.type === 'op' && (peek() as any).value === '+' || (peek()?.type === 'op' && (peek() as any).value === '-')) {
+        const op = (consume() as { type: 'op'; value: string }).value;
+        const right = parseTerm();
+        left = op === '+' ? left + right : left - right;
+        if (!Number.isFinite(left)) throw new Error('Arithmetic overflow.');
+      }
+      return left;
+    } finally {
+      depth -= 1;
+    }
+  };
+
+  const parseTerm = (): number => {
+    let left = parseUnary();
+    while (peek()?.type === 'op' && '*/%'.includes((peek() as any).value)) {
+      const op = (consume() as { type: 'op'; value: string }).value;
+      const right = parseUnary();
+      if ((op === '/' || op === '%') && Math.abs(right) < 1e-12) {
+        throw new Error('Division by zero.');
+      }
+      left = op === '*' ? left * right : op === '/' ? left / right : left % right;
+      if (!Number.isFinite(left)) throw new Error('Arithmetic overflow.');
+    }
+    return left;
+  };
+
+  const parseUnary = (): number => {
+    if (peek()?.type === 'op' && ((peek() as any).value === '+' || (peek() as any).value === '-')) {
+      const op = (consume() as { type: 'op'; value: string }).value;
+      const val = parseUnary();
+      return op === '-' ? -val : val;
+    }
+    return parsePower();
+  };
+
+  const parsePower = (): number => {
+    const base = parsePrimary();
+    if (peek()?.type === 'op' && (peek() as any).value === '^') {
+      consume();
+      const exp = parseUnary();
+      if (Math.abs(exp) > 1000) throw new Error('Exponent out of safe bounds.');
+      const res = Math.pow(base, exp);
+      if (!Number.isFinite(res)) throw new Error('Result is not a finite number.');
+      return res;
+    }
+    return base;
+  };
+
+  const parsePrimary = (): number => {
+    const tok = peek();
+    if (!tok) throw new Error('Unexpected end of expression.');
+    if (tok.type === 'num') {
+      consume();
+      return tok.value;
+    }
+    if (tok.type === 'lp') {
+      consume();
+      const val = parseExpr();
+      if (peek()?.type !== 'rp') throw new Error('Unbalanced parentheses.');
+      consume();
+      return val;
+    }
+    throw new Error('Unexpected token in expression.');
+  };
+
+  try {
+    const value = parseExpr();
+    if (pos < tokens.length) return { ok: false, error: 'Unexpected trailing tokens.' };
+    if (!Number.isFinite(value)) return { ok: false, error: 'Result is not finite.' };
+    return { ok: true, value: Number(value.toFixed(10)) };
+  } catch (err: any) {
+    return { ok: false, error: String(err?.message || 'Failed to evaluate expression.') };
+  }
+}
+
+export function verifyTwinDrillAnswer({
+  expression,
+  claimedAnswer,
+  tolerance = 1e-3,
+}: {
+  expression: string;
+  claimedAnswer: string | number;
+  tolerance?: number;
+}): { verified: boolean; computed?: number; claimed?: number; delta?: number; reason?: string } {
+  const evalRes = safeEvalArithmeticExpression(expression);
+  if (!evalRes.ok || evalRes.value === undefined) {
+    return { verified: false, reason: evalRes.error || 'Could not evaluate expression.' };
+  }
+  const claimedStr = String(claimedAnswer ?? '')
+    .trim()
+    .replace(/,/g, '')
+    .replace(/%$/, '')
+    .trim();
+  if (!claimedStr || !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(claimedStr)) {
+    return { verified: false, computed: evalRes.value, reason: 'Claimed answer must be a finite number.' };
+  }
+  const claimed = Number(claimedStr);
+  if (!Number.isFinite(claimed)) {
+    return { verified: false, computed: evalRes.value, reason: 'Claimed answer must be a finite number.' };
+  }
+  const delta = Math.abs(evalRes.value - claimed);
+  const tol = Number.isFinite(tolerance) && tolerance >= 0 ? tolerance : 1e-3;
+  return {
+    verified: delta <= tol,
+    computed: evalRes.value,
+    claimed,
+    delta: Number(delta.toFixed(8)),
+    ...(delta > tol ? { reason: `Computed ${evalRes.value} != claimed ${claimed}` } : {}),
+  };
+}
+
+export function buildTwinDrillPrompt(input: any = {}): string {
+  const subject = String(input?.subject || 'Quant').trim();
+  const topic = String(input?.topic || input?.title || 'Problem Solving').trim();
+  const promptText = String(input?.promptMarkdown || input?.prompt || '').trim().slice(0, 700);
+  const picked = String(input?.picked || '').trim();
+  const expected = String(input?.expected || '').trim();
+  const misconception = String(input?.misconception || '').trim();
+  const trigger = String(input?.trigger || '').trim();
+  const error = String(input?.error || '').trim();
+  const action = String(input?.action || '').trim();
+  const trackTag = String(input?.trackTag || '').trim();
+
+  return [
+    `Generate 1 verified unspoiled isomorphic **Twin Drill** for my ${subject} — ${topic} mistake.`,
+    promptText ? `\nOriginal Question:\n${promptText}` : '',
+    picked && expected && picked !== expected ? `My miss: picked (${picked}), expected (${expected}).` : '',
+    misconception ? `Specific distractor bug: ${misconception}` : '',
+    error && !misconception ? `Error note: ${error}` : '',
+    trigger ? `Target 5-second trigger: ${trigger}` : '',
+    action && !trigger ? `Action focus: ${action}` : '',
+    trackTag ? `Source tag: ${trackTag}` : '',
+    '\nStrict Twin Drill protocol:',
+    '1. Keep the exact mathematical/logical structure and trap, but change ALL numbers, names, and entities (no reused values).',
+    '2. Verify the exact numeric/logical answer first using your calc/JS/Python tool (or explicit 1-line arithmetic expression) BEFORE asking — do NOT hallucinate answers.',
+    '3. Present ONLY the unspoiled Twin Drill (no answer, no option letter, no derivation yet). Ask me to solve it cold.',
+    '4. Only confirm "Twin Solved — Error Cleared" once I solve this twin correctly without hints.',
+    '5. Keep the response concise (question + 1-line setup only) for fast grading and zero timeout.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function applyTwinDrillEvent(
+  store: Record<string, TwinDrillEntry> = {},
+  {
+    subject,
+    topic,
+    status,
+    trackTag = '',
+    verifiedExpr = '',
+    verifiedValue,
+    nowIso,
+  }: {
+    subject?: string;
+    topic?: string;
+    status: 'pending' | 'cleared';
+    trackTag?: string;
+    verifiedExpr?: string;
+    verifiedValue?: number;
+    nowIso?: string;
+  }
+): { store: Record<string, TwinDrillEntry>; key: string; entry: TwinDrillEntry } {
+  const key = buildTwinDrillKey({ subject, topic });
+  const ts = nowIso || new Date().toISOString();
+  const prev = store?.[key];
+  const next: Record<string, TwinDrillEntry> = { ...(store || {}) };
+  const entry: TwinDrillEntry = {
+    key,
+    status,
+    subject: String(subject || prev?.subject || 'Quant').trim(),
+    topic: String(topic || prev?.topic || 'Practice').trim(),
+    updatedAt: ts,
+    attempts: (prev?.attempts || 0) + (status === 'pending' ? 1 : 0),
+    ...(trackTag || prev?.trackTag ? { trackTag: trackTag || prev?.trackTag } : {}),
+    ...(status === 'cleared'
+      ? {
+          clearedAt: ts,
+          ...(verifiedExpr ? { verifiedExpr } : {}),
+          ...(typeof verifiedValue === 'number' && Number.isFinite(verifiedValue) ? { verifiedValue } : {}),
+        }
+      : {}),
+  };
+  next[key] = entry;
+  return { store: next, key, entry };
+}
+

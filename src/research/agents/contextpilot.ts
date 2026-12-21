@@ -720,6 +720,7 @@ export function stabilizeCoordinatorGrounding({
   searchResults = [],
   coherentUnits = [],
   weakTopics = [],
+  topFocus = [],
   semanticClusters = [],
   conflicts = [],
   priorContextIndex = null,
@@ -808,6 +809,21 @@ export function stabilizeCoordinatorGrounding({
     seenWeak.add(label.toLowerCase());
     weakList.push(label);
     if (weakList.length >= 6) break;
+  }
+  const focusItems = (Array.isArray(topFocus) ? topFocus : [])
+    .slice(0, 2)
+    .map((f: any) => {
+      if (typeof f === 'string') return f.trim();
+      const lbl = String(f?.label || f?.topic || '').trim();
+      if (!lbl) return '';
+      const score = Number.isFinite(Number(f?.priority)) ? Number(f.priority) : null;
+      const tier = String(f?.tier || '').trim();
+      const meta = [score !== null ? `Score: ${score}` : '', tier].filter(Boolean).join(' · ');
+      return meta ? `${lbl} [${meta}]` : lbl;
+    })
+    .filter(Boolean);
+  if (focusItems.length > 0) {
+    sections.push(`Top 2 Focus (TutorLLM Priority): ${focusItems.join(' | ')}`);
   }
   if (weakList.length > 0) {
     sections.push(`Recurring Weak Topics / Mistake Radar:\n${weakList.map(l => `- ${l}`).join('\n')}`);

@@ -45,6 +45,7 @@ export interface QuizState {
   answers: Record<string, any>;
   checked: Record<string, boolean>;
   timings: Record<string, number>;
+  confidence?: Record<string, string>;
 }
 
 export interface CalcSession {

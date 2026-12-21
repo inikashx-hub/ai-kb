@@ -670,6 +670,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
         searchResults: sRes.results || [],
         coherentUnits: sRes.coherentUnits || [],
         weakTopics: rRes.recurringWeakTopics || [],
+        topFocus: rRes.topFocus || [],
         semanticClusters: rRes.semanticClusters || [],
         conflicts: sRes.conflicts || [],
       });

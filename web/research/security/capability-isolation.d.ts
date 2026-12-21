@@ -514,7 +514,7 @@ export declare function evaluateCapabilityDataFlow({ toolName, args, capabilityV
         sinkKind: string;
         isControl: boolean;
     }[];
-    ifcLabel: import("./security-core.js").IfcLabel;
+    ifcLabel: import("./security-ifc.js").IfcLabel;
     ifcDecision: string;
     requiresEndorsement: boolean;
     requiresDeclassification: boolean;

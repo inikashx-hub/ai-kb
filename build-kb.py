@@ -5685,29 +5685,52 @@ def build_journey_payload(chats_journal: dict[str, dict]) -> dict:
     mistakes = []
     mocks = []
     topic_counts: dict[str, int] = {}
+    topic_high_conf: dict[str, int] = {}
+    topic_labels: dict[str, str] = {}
     error_counts: dict[str, int] = {}
 
+    def _norm_conf(raw) -> str:
+        low = str(raw or "").strip().lower()
+        if low.startswith("hi"):
+            return "High"
+        if low.startswith("med") or low.startswith("mid"):
+            return "Med"
+        if low.startswith("lo"):
+            return "Low"
+        return ""
+
+    def _conf_rank(c: str) -> int:
+        return 2 if c == "High" else (1 if c == "Med" else 0)
+
     for rel, rec in chats_journal.items():
+        rec_date = str(rec.get("date", "") or "").strip()
         for m in rec.get("mistakes", []):
             subj = (m.get("subject") or rec.get("subject") or "General").strip()
             topic = (m.get("topic") or "General").strip()
             err = (m.get("error") or "Review").strip()
+            conf = _norm_conf(m.get("conf") or m.get("confidence") or "")
+            m_date = str(m.get("date") or rec_date or "").strip()
             mistakes.append({
-                "date": rec.get("date", ""),
+                "date": m_date,
                 "subject": subj,
                 "topic": topic,
                 "platform": m.get("platform", "Self"),
                 "error": err,
                 "action": m.get("action", ""),
+                "conf": conf,
                 "title": rec.get("title", rel),
             })
-            key = f"{subj} -> {topic}"
-            topic_counts[key] = topic_counts.get(key, 0) + 1
+            canon_key = f"{subj.lower()} -> {topic.lower()}"
+            if canon_key not in topic_labels:
+                topic_labels[canon_key] = f"{subj} -> {topic}"
+            topic_counts[canon_key] = topic_counts.get(canon_key, 0) + 1
+            if conf == "High":
+                topic_high_conf[canon_key] = topic_high_conf.get(canon_key, 0) + 1
             error_counts[err] = error_counts.get(err, 0) + 1
 
         for mk in rec.get("mocks", []):
             mocks.append({
-                "date": rec.get("date", ""),
+                "date": rec_date,
                 "platform": mk.get("platform", "Mock"),
                 "exam": mk.get("exam", "SBI PO"),
                 "score": mk.get("score", "-"),
@@ -5718,13 +5741,20 @@ def build_journey_payload(chats_journal: dict[str, dict]) -> dict:
     prelims_days = (date(2027, 8, 15) - TODAY).days
     mains_days = (date(2027, 9, 20) - TODAY).days
 
+    sorted_topic_keys = sorted(
+        topic_counts.keys(),
+        key=lambda k: (1 if topic_high_conf.get(k, 0) > 0 else 0, topic_high_conf.get(k, 0), topic_counts[k]),
+        reverse=True,
+    )[:12]
+
     return {
         "prelims_days": prelims_days,
         "mains_days": mains_days,
         "total_distilled": len(chats_journal),
-        "mistakes": sorted(mistakes, key=lambda x: x["date"], reverse=True),
+        "mistakes": sorted(mistakes, key=lambda x: (_conf_rank(x.get("conf", "")), x["date"]), reverse=True),
         "mocks": sorted(mocks, key=lambda x: x["date"], reverse=True),
-        "top_topics": sorted(topic_counts.items(), key=lambda x: x[1], reverse=True)[:12],
+        "top_topics": [(topic_labels[k], topic_counts[k]) for k in sorted_topic_keys],
+        "high_conf_counts": {topic_labels[k]: topic_high_conf[k] for k in sorted_topic_keys if topic_high_conf.get(k, 0) > 0},
         "error_breakdown": sorted(error_counts.items(), key=lambda x: x[1], reverse=True),
     }
 
@@ -8208,16 +8238,27 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <div class="card"><div class="meta">Distilled Chats</div><div class="stat-num">${j.total_distilled}</div></div>
         <div class="card"><div class="meta">Tracked Mistakes</div><div class="stat-num">${j.mistakes.length}</div></div>`;
 
+      const hcCounts = j.high_conf_counts || {};
       const wt = document.getElementById("weakTopicsBox");
       wt.innerHTML = j.top_topics.length
-        ? j.top_topics.map(([k, v]) => `<span class="badge">${esc(k)} (${v}x)</span>`).join(" ")
+        ? j.top_topics.map(([k, v]) => {
+            const hc = hcCounts[k] || 0;
+            return `<span class="badge">${esc(k)} (${v}x${hc ? ` · ⚡ ${hc} High-Conf` : ""})</span>`;
+          }).join(" ")
         : `<div class="meta">No [TRACK | ...] or implicit cognitive traps logged yet.</div>`;
 
+      const confRank = c => {
+        const l = String(c || "").toLowerCase();
+        return l.startsWith("hi") ? 2 : (l.startsWith("med") || l.startsWith("mid") ? 1 : 0);
+      };
+      const sortedMistakes = [...j.mistakes].sort((a, b) =>
+        (confRank(b.conf) - confRank(a.conf)) || String(b.date || "").localeCompare(String(a.date || ""))
+      );
       const mt = document.getElementById("mistakesTable");
-      mt.innerHTML = "<tr><th>Date</th><th>Subject / Topic</th><th>Error</th><th>Drill</th></tr>" +
-        (j.mistakes.length ? j.mistakes.slice(0, 40).map(m =>
-          `<tr><td>${esc(m.date)}</td><td><b>${esc(m.subject)}</b> · ${esc(m.topic)}</td><td>${esc(m.error)}</td><td>${esc(m.action)}</td></tr>`
-        ).join("") : "<tr><td colspan='4' class='meta'>Pending first tracked mistake.</td></tr>");
+      mt.innerHTML = "<tr><th>Date</th><th>Subject / Topic</th><th>Conf</th><th>Error</th><th>Drill</th></tr>" +
+        (sortedMistakes.length ? sortedMistakes.slice(0, 40).map(m =>
+          `<tr><td>${esc(m.date)}</td><td><b>${esc(m.subject)}</b> · ${esc(m.topic)}</td><td>${m.conf ? `<span class="badge">${m.conf === "High" ? "⚡ High" : esc(m.conf)}</span>` : "—"}</td><td>${esc(m.error)}</td><td>${esc(m.action)}</td></tr>`
+        ).join("") : "<tr><td colspan='5' class='meta'>Pending first tracked mistake.</td></tr>");
 
       const mkt = document.getElementById("mocksTable");
       mkt.innerHTML = "<tr><th>Date</th><th>Platform</th><th>Exam</th><th>Score</th><th>%ile</th><th>Weakest</th></tr>" +

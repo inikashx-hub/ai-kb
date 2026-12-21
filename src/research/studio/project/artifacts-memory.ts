@@ -1,6 +1,8 @@
 import {
   escapeHtml,
   formatStudyRichText,
+  isTwinDrillSubject,
+  normalizeConfidence,
   stripHtmlComments,
 } from "../studio-core.js";
 import {
@@ -40,8 +42,12 @@ import {
 export const DEFAULT_MENTOR_FALLBACK = `# Banking Exam Mentor Profile (SBI PO 2027)
 1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
 2. Whenever the user gets a question wrong, struggles with speed, or shares a mock scorecard, append one structured tag at the end:
-   [TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill>]
-3. Keep formulas, approximation tricks, and puzzle conditions crisp with explicit citations ([S1], [S2], ...) to loaded study sources.`;
+   [TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill> | Conf: <High/Med/Low>]
+3. Keep formulas, approximation tricks, and puzzle conditions crisp with explicit citations ([S1], [S2], ...) to loaded study sources.
+4. Answer-Withholding Help Ladder (active practice): never leak the final answer, option letter, or full derivation on the first turn. Escalate one rung per turn: (1) Nudge -> (2) Concept cue (no numbers) -> (3) Friction/trap check -> (4) Partial next step -> (5) Full Mains derivation + Prelims shortcut (only after 2 failed tries, mock review, or "show full").
+5. GuideEval Check (before grading a wrong answer): (1) Perceive state (confidently wrong / careless / time-pressure / blank), (2) Orchestrate one matching move and name the single error trap (Conceptual / Calculation / Time-Trap / Reading / Guessing), (3) Elicit one recall question: "What 5-second trigger catches this next time?".
+6. Alternative-Method & Counterexample Check: verify the student's final condition and test edge-case counterexamples (negatives, fractions, zero, "only a few") first. Never reject a valid shortcut unless a specific counterexample breaks it (name it); never validate a flawed step just because the final answer matches.
+7. Verified Isomorphic Twin Drill: after any Quant/DI or Reasoning [TRACK | ...] mistake, offer a 1-line unspoiled Twin Drill (same structure, fresh numbers/names) with its answer verified via calc/JS/math check first; clear the error only once solved cold.`;
 
 export function cleanMentorProfileInstructions(rawMd?: string): string {
   let txt = String(rawMd || '').replace(/\r\n/g, '\n').trim();
@@ -353,26 +359,59 @@ export function normalizeArtifactQuizData(rawInput: any, fallbackTitle = 'Study 
     if (!q || typeof q !== 'object') continue;
     const prompt = String(q.prompt || q.question || q.q || '').trim().slice(0, 2000);
     const rawOpts = Array.isArray(q.options) ? q.options : Array.isArray(q.choices) ? q.choices : [];
-    const options = rawOpts
-      .map((o: any) => String(o ?? '').trim().slice(0, 500))
-      .filter(Boolean)
+    const optionEntries = rawOpts
+      .map((o: any, origIdx: number) => ({ text: String(o ?? '').trim().slice(0, 500), origIdx }))
+      .filter((e: { text: string; origIdx: number }) => Boolean(e.text))
       .slice(0, 5);
+    const options = optionEntries.map((e: { text: string; origIdx: number }) => e.text);
     if (!prompt || options.length < 2) continue;
 
-    let correctIndex = Number.isInteger(Number(q.correctIndex))
+    let rawCorrectIndex = Number.isInteger(Number(q.correctIndex))
       ? Number(q.correctIndex)
       : Number.isInteger(Number(q.answerIndex))
         ? Number(q.answerIndex)
         : -1;
+    let correctIndex = -1;
+    if (rawCorrectIndex >= 0) {
+      correctIndex = optionEntries.findIndex((e: { text: string; origIdx: number }) => e.origIdx === rawCorrectIndex);
+    }
     if (correctIndex < 0 && typeof q.answer === 'string') {
       const ans = q.answer.trim().toUpperCase();
-      if (/^[A-E]$/.test(ans)) correctIndex = ans.charCodeAt(0) - 65;
-      else {
+      if (/^[A-E]$/.test(ans)) {
+        const letterOrig = ans.charCodeAt(0) - 65;
+        correctIndex = optionEntries.findIndex((e: { text: string; origIdx: number }) => e.origIdx === letterOrig);
+      } else {
         const matchIdx = options.findIndex((o: string) => o.toLowerCase() === q.answer.trim().toLowerCase());
         if (matchIdx >= 0) correctIndex = matchIdx;
       }
     }
     if (correctIndex < 0 || correctIndex >= options.length) correctIndex = 0;
+
+    let distractorBugs: string[] = [];
+    const rawBugs = q.distractorBugs || q.distractor_bugs || q.optionBugs;
+    if (Array.isArray(rawBugs)) {
+      distractorBugs = optionEntries.map((entry: { text: string; origIdx: number }, i: number) =>
+        i === correctIndex ? '' : String(rawBugs[entry.origIdx] || '').replace(/[|\r\n]+/g, ' ').trim().slice(0, 140)
+      );
+    } else if (rawBugs && typeof rawBugs === 'object') {
+      distractorBugs = optionEntries.map((entry: { text: string; origIdx: number }, i: number) => {
+        if (i === correctIndex) return '';
+        const origLetter = String.fromCharCode(65 + entry.origIdx);
+        const curLetter = String.fromCharCode(65 + i);
+        const rawVal =
+          rawBugs[entry.origIdx] ??
+          rawBugs[String(entry.origIdx)] ??
+          rawBugs[origLetter] ??
+          rawBugs[origLetter.toLowerCase()] ??
+          rawBugs[i] ??
+          rawBugs[String(i)] ??
+          rawBugs[curLetter] ??
+          rawBugs[curLetter.toLowerCase()] ??
+          '';
+        return String(rawVal || '').replace(/[|\r\n]+/g, ' ').trim().slice(0, 140);
+      });
+    }
+    const hasDistractorBugs = distractorBugs.some(Boolean);
 
     questions.push({
       id: String(q.id || `q${questions.length + 1}`).slice(0, 40),
@@ -380,6 +419,7 @@ export function normalizeArtifactQuizData(rawInput: any, fallbackTitle = 'Study 
       passage: String(q.passage || q.context || '').trim().slice(0, 2500),
       options,
       correctIndex,
+      ...(hasDistractorBugs ? { distractorBugs } : {}),
       hint: String(q.hint || '').trim().slice(0, 500),
       explanation: String(q.explanation || q.solution || '').trim().slice(0, 1800),
       subject: String(q.subject || obj.subject || 'SBI PO').trim().slice(0, 48),
@@ -456,7 +496,8 @@ export function resolveArtifactQuizSources(artifact: any = null, threads: any[] 
 export function evaluateArtifactQuiz(
   quiz: any,
   answersMap: Record<string, any> = {},
-  timingsMap: Record<string, any> = {}
+  timingsMap: Record<string, any> = {},
+  confidenceMap: Record<string, any> = {}
 ) {
   if (!quiz || !Array.isArray(quiz.questions) || !quiz.questions.length) {
     return {
@@ -499,13 +540,22 @@ export function evaluateArtifactQuiz(
     else wrong += 1;
 
     const isSlow = elapsedSec > 75;
+    const conf = normalizeConfidence(confidenceMap?.[q.id] || '');
+    const misconception =
+      hasAns && !isCorrect && Array.isArray(q.distractorBugs)
+        ? String(q.distractorBugs[selectedIndex] || '').trim()
+        : '';
     let trackTag = '';
     if ((hasAns && !isCorrect) || isSlow) {
       const errType = hasAns && !isCorrect ? (isSlow ? 'Time-Trap' : 'Conceptual') : 'Time-Trap';
-      const act = q.explanation
-        ? String(q.explanation).replace(/\s+/g, ' ').slice(0, 110)
-        : `Review ${q.topic || quiz.topic}: ${q.options[q.correctIndex] || ''}`.slice(0, 110);
-      trackTag = `[TRACK | Subject: ${q.subject || quiz.subject} | Topic: ${q.topic || quiz.topic} | Platform: Artifact Quiz | Error: ${errType} | Action: ${act}]`;
+      const optLetter = selectedIndex >= 0 ? String.fromCharCode(65 + selectedIndex) : '';
+      const act = misconception
+        ? `Picked (${optLetter}) bug: ${misconception}`.slice(0, 120)
+        : q.explanation
+          ? String(q.explanation).replace(/\s+/g, ' ').slice(0, 110)
+          : `Review ${q.topic || quiz.topic}: ${q.options[q.correctIndex] || ''}`.slice(0, 110);
+      const confPart = conf ? ` | Conf: ${conf}` : '';
+      trackTag = `[TRACK | Subject: ${q.subject || quiz.subject} | Topic: ${q.topic || quiz.topic} | Platform: Artifact Quiz | Error: ${errType} | Action: ${act}${confPart}]`;
       if (!seenTracks.has(trackTag)) {
         seenTracks.add(trackTag);
         trackTags.push(trackTag);
@@ -515,9 +565,11 @@ export function evaluateArtifactQuiz(
         subject: q.subject || quiz.subject || 'SBI PO',
         topic: q.topic || quiz.topic || 'Artifact Drill',
         type: 'Artifact Drill',
+        ...(conf ? { conf } : {}),
+        ...(misconception ? { misconception } : {}),
         front: q.prompt,
-        back: `Answer: ${q.options[q.correctIndex] || ''}${q.explanation ? `\n\n${q.explanation}` : ''}`,
-        hint: q.hint || '',
+        back: `Answer: ${q.options[q.correctIndex] || ''}${misconception ? `\n\nTrap (${optLetter}): ${misconception}` : ''}${q.explanation ? `\n\n${q.explanation}` : ''}`,
+        hint: [q.hint || '', conf ? `Conf: ${conf}` : ''].filter(Boolean).join(' · '),
       });
     }
 
@@ -529,6 +581,8 @@ export function evaluateArtifactQuiz(
       isCorrect,
       isSlow,
       elapsedSec,
+      ...(conf ? { conf } : {}),
+      ...(misconception ? { misconception } : {}),
       trackTag,
     });
   }
@@ -953,13 +1007,19 @@ export function resolveQuarantinedMemoryEntry({
 
 export function parseTrackTagFields(tag?: string) {
   const inner = String(tag || '').replace(/^\[TRACK\s*\|/i, '').replace(/\]$/, '');
-  const fields: Record<string, string> = { subject: 'General', topic: 'General', platform: 'Tutor', error: 'Review', action: '' };
+  const fields: Record<string, string> = { subject: 'General', topic: 'General', platform: 'Tutor', error: 'Review', action: '', conf: '' };
   for (const part of inner.split('|')) {
     const idx = part.indexOf(':');
     if (idx === -1) continue;
     const k = part.slice(0, idx).trim().toLowerCase();
     const v = part.slice(idx + 1).trim();
-    if (k in fields && v) fields[k] = v;
+    if (!v) continue;
+    if (k === 'conf' || k === 'confidence') {
+      const lv = v.toLowerCase();
+      fields.conf = lv.startsWith('hi') ? 'High' : lv.startsWith('med') || lv.startsWith('mid') ? 'Med' : lv.startsWith('lo') ? 'Low' : v;
+    } else if (k in fields) {
+      fields[k] = v;
+    }
   }
   return fields;
 }
@@ -1094,7 +1154,11 @@ export function renderMarkdownSafe(mdText: string, citations: any[] = [], artifa
     }
 
     if (/^\[TRACK\s*\|/i.test(trimmed)) {
-      out.push(`<div class="md-track-line"><code>${escapeHtml(trimmed)}</code></div>`);
+      const fields = parseTrackTagFields(trimmed);
+      const twinBtn = isTwinDrillSubject(fields.subject)
+        ? ` <button type="button" class="meta-tag accent md-twin-btn" data-twin-track="${escapeHtml(trimmed)}" style="cursor:pointer;margin-left:6px;" title="Generate a verified unspoiled isomorphic Twin Drill for this mistake">Twin Drill</button>`
+        : '';
+      out.push(`<div class="md-track-line"><code>${escapeHtml(trimmed)}</code>${twinBtn}</div>`);
       i += 1;
       continue;
     }
@@ -1479,7 +1543,9 @@ export function validateArtifactBridgeMessage(data: any, expectedNonce = '') {
       const topic = String(p.topic || 'Practice').replace(/[|\[\]<>\r\n]+/g, ' ').trim().slice(0, 60) || 'Practice';
       const err = String(p.error || 'Conceptual').replace(/[|\[\]<>\r\n]+/g, ' ').trim().slice(0, 40) || 'Conceptual';
       const act = String(p.action || p.drill || 'Review interactive visualizer scenario').replace(/[|\[\]<>\r\n]+/g, ' ').trim().slice(0, 120);
-      tag = `[TRACK | Subject: ${subj} | Topic: ${topic} | Platform: Artifact Sandbox | Error: ${err} | Action: ${act}]`;
+      const normConf = normalizeConfidence(p.conf ?? p.confidence ?? '');
+      const confPart = normConf ? ` | Conf: ${normConf}` : '';
+      tag = `[TRACK | Subject: ${subj} | Topic: ${topic} | Platform: Artifact Sandbox | Error: ${err} | Action: ${act}${confPart}]`;
     }
     return { ok: true, action, payload: { tag } };
   }

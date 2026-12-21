@@ -155,6 +155,8 @@ export function inferStudyChatOrganization(thread: any = {}) {
       if (!inferredSubject && tr.subject) inferredSubject = String(tr.subject).slice(0, 48);
       if (!inferredFolder && tr.topic) inferredFolder = String(tr.topic).slice(0, 64);
       if (tr.error) inferredTags.push(tr.error);
+      const rawConf = String(tr.conf || tr.confidence || '').trim().toLowerCase();
+      if (rawConf.startsWith('hi')) inferredTags.push('high-conf');
     }
   }
 
@@ -404,6 +406,8 @@ export function chunkStudyThreadForSearch(thread: any = {}, opts: any = {}): any
       for (const tr of tracks) {
         if (tr.topic) hooks.add(tr.topic);
         if (tr.error) hooks.add(tr.error);
+        const rawConf = String(tr.conf || tr.confidence || '').trim().toLowerCase();
+        if (rawConf.startsWith('hi')) hooks.add('High-Conf');
       }
       if (p._rawSlice) {
         partsText.push(p._rawSlice);

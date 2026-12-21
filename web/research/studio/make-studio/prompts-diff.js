@@ -103,7 +103,7 @@ export function buildMakeCreationPrompt({ prompt = '', format = 'auto', title = 
         const titleAttr = cleanTitle || 'Deliverable';
         lines.push(`Return the primary output wrapped inside <kb-artifact title="${titleAttr}" type="${typeAttr}">...</kb-artifact> so it opens immediately in the live preview canvas.`);
         if (resolvedFormat === 'quiz') {
-            lines.push('Ensure valid JSON with title, timeLimitSec, marksPerQ, negativeMarks, and questions array inside the quiz artifact.');
+            lines.push('Ensure valid JSON with title, timeLimitSec, marksPerQ, negativeMarks, and questions array inside the quiz artifact. Anchor each question on the correct solution first, then derive every wrong option from one realistic student mistake (sign flip, wrong % base, reading "at least" as "exact", skipping 100%) and include an optional "distractorBugs" array aligned to options ("" at correctIndex) kept hidden until grading.');
         }
         else if (resolvedFormat === 'html') {
             lines.push('Make the HTML artifact self-contained with responsive dark-mode styling and interactive controls.');
@@ -218,7 +218,7 @@ export function buildMakeRefinementPrompt({ deliverable = null, instruction = ''
         `Return the updated primary deliverable wrapped inside <kb-artifact title="${nextTitle}" type="${resolvedFormat}"${keyAttr}${verAttr}>...</kb-artifact> so it updates the Live Deliverable Canvas cleanly.`,
     ];
     if (resolvedFormat === 'quiz') {
-        lines.push('Ensure valid JSON with title, timeLimitSec, marksPerQ, negativeMarks, and questions array inside the quiz artifact.');
+        lines.push('Ensure valid JSON with title, timeLimitSec, marksPerQ, negativeMarks, and questions array inside the quiz artifact. Anchor each question on the correct solution first, then derive every wrong option from one realistic student mistake (sign flip, wrong % base, reading "at least" as "exact", skipping 100%) and include an optional "distractorBugs" array aligned to options ("" at correctIndex) kept hidden until grading.');
     }
     else if (resolvedFormat === 'html') {
         lines.push('Make the HTML artifact self-contained with responsive dark-slate styling and interactive controls.');

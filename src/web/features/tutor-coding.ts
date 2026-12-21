@@ -2,13 +2,16 @@ import {
   DATA,
   appState,
   getActiveDomainPack,
+  getTwinDrillEntry,
+  markTwinDrillCleared,
+  recordTwinDrillPending,
   safeGet,
   safeSet,
   PROJECT_CUSTOM_NOTES_KEY,
   todayIso,
 } from "../core/state.js";
 import { copyText, domEl, resolveSiteUrl } from "../core/helpers.js";
-import { escapeHtml } from "../../lib/studio-core.mjs";
+import { buildTwinDrillPrompt, escapeHtml, isTwinDrillSubject } from "../../lib/studio-core.mjs";
 import { resolveAutonomousCodingProfile } from "../../lib/domain-packs-core.mjs";
 import {
   buildConsoleDecisionsView,
@@ -27,12 +30,14 @@ import {
   buildSandboxedArtifactSrcdoc,
   buildUnifiedLibraryCatalog,
   ensureThreadSchema,
+  evaluateArtifactQuiz,
   filterUnifiedLibrary,
   getActiveThreadNodes,
   getArtifactDownloadInfo,
   normalizeArtifactQuizData,
   normalizeArtifactType,
   normalizeCustomLibraryNote,
+  parseTrackTagFields,
   renderMarkdownSafe,
   resolveSplitPaneThread,
   sortNotificationsNewestFirst,
@@ -205,57 +210,191 @@ export function renderSandboxArtifactRunner(container: HTMLElement | null, artif
 export function renderArtifactQuizRunner(container: HTMLElement | null, artifact: any, quizInput?: any): void {
   stopArtifactQuizTimer();
   if (!container) return;
-  const quiz = normalizeArtifactQuizData(quizInput || artifact?.content || {}, artifact?.title || "Study Drill Quiz");
+  const rawQuizInput = quizInput ?? artifact?.quizData ?? artifact?.content ?? {};
+  const normalized = normalizeArtifactQuizData(rawQuizInput, artifact?.title || "Study Drill Quiz");
+  const quiz = normalized?.ok ? normalized.quiz : null;
   const questions = Array.isArray(quiz?.questions) ? quiz.questions : [];
-  if (!questions.length) {
-    container.innerHTML = `<div class="meta">No quiz questions found inside this artifact.</div>`;
+  if (!quiz || !questions.length) {
+    const errMsg = !normalized?.ok && normalized?.error ? normalized.error : "No quiz questions found inside this artifact.";
+    container.innerHTML = `<div class="meta">${escapeHtml(errMsg)}</div>`;
     return;
   }
+
+  const answersMap: Record<string, number> = {};
+  const confidenceMap: Record<string, string> = {};
   container.innerHTML = `
     <div class="artifact-quiz-runner">
       <div class="aq-topbar">
         <strong>${escapeHtml(quiz.title || artifact?.title || "Drill Quiz")}</strong>
-        <span class="meta tabular">${questions.length} question(s)</span>
+        <span class="meta tabular" data-aq-score>${questions.length} question(s) · +${quiz.marksPerQuestion}/−${quiz.negativeMark}</span>
       </div>
       ${questions
         .map(
           (q: any, idx: number) => `
             <div class="aq-question-card card" data-aq-idx="${idx}">
-              <div class="title" style="font-size:0.9rem;">Q${idx + 1}. ${escapeHtml(q.prompt || q.question || "")}</div>
-              <div class="opts" style="margin-top:8px;">
-                ${(Array.isArray(q.options) ? q.options : [])
+              ${q.passage ? `<div class="aq-passage">${escapeHtml(String(q.passage))}</div>` : ""}
+              <div class="aq-q-prompt">Q${idx + 1}. ${escapeHtml(q.prompt || q.question || "")}</div>
+              <div class="btns" style="margin:6px 0;align-items:center;">
+                <span class="meta">Conf:</span>
+                ${(["High", "Med", "Low"] as const)
                   .map(
-                    (opt: any, oi: number) =>
-                      `<button type="button" class="aq-opt-btn opt-btn" data-aq-q="${idx}" data-aq-opt="${oi}">${escapeHtml(String(opt))}</button>`
+                    lvl =>
+                      `<button type="button" class="meta-tag" data-aq-conf-q="${idx}" data-aq-conf="${lvl}" aria-pressed="false">${lvl}</button>`
                   )
                   .join("")}
               </div>
-              <div class="meta hidden" data-aq-exp="${idx}" style="margin-top:8px;"></div>
+              <div class="aq-options">
+                ${(Array.isArray(q.options) ? q.options : [])
+                  .map(
+                    (opt: any, oi: number) =>
+                      `<button type="button" class="aq-opt-btn opt-btn" data-aq-q="${idx}" data-aq-opt="${oi}"><span class="aq-opt-key">(${String.fromCharCode(65 + oi)})</span><span>${escapeHtml(String(opt))}</span></button>`
+                  )
+                  .join("")}
+              </div>
+              <div class="aq-explanation hidden" data-aq-exp="${idx}"></div>
             </div>
           `
         )
         .join("")}
     </div>
   `;
+
+  const scoreEl = container.querySelector("[data-aq-score]");
+  const updateQuestionResult = (qi: number) => {
+    const q = questions[qi];
+    if (!q || !(q.id in answersMap)) return;
+    const oi = answersMap[q.id];
+    const evalRes = evaluateArtifactQuiz(quiz, answersMap, {}, confidenceMap);
+    const qRes = evalRes.perQuestion.find((r: any) => r.id === q.id);
+    const correctIdx = Number.isInteger(q.correctIndex) ? q.correctIndex : 0;
+
+    const card = container.querySelector(`[data-aq-idx="${qi}"]`);
+    const btns = card ? Array.from(card.querySelectorAll("button[data-aq-q]")) : [];
+    btns.forEach((b: any, i: number) => {
+      b.classList.remove("selected", "correct", "wrong");
+      if (i === oi) b.classList.add(i === correctIdx ? "correct" : "wrong");
+      else if (i === correctIdx) b.classList.add("correct");
+    });
+
+    if (scoreEl) {
+      scoreEl.textContent = `${evalRes.correct}/${evalRes.attempted} correct (${evalRes.accuracyPct}%) · Score ${evalRes.rawScore}/${evalRes.maxScore}`;
+    }
+
+    const expEl = container.querySelector(`[data-aq-exp="${qi}"]`);
+    if (expEl) {
+      const pickedLetter = String.fromCharCode(65 + oi);
+      const correctLetter = String.fromCharCode(65 + correctIdx);
+      const nodes: Node[] = [];
+      if (qRes && !qRes.isCorrect && qRes.conf === "High") {
+        const hcDiv = document.createElement("div");
+        const hcBadge = document.createElement("span");
+        hcBadge.className = "meta-tag err";
+        hcBadge.textContent = "⚡ High-Conf Miss";
+        hcDiv.appendChild(hcBadge);
+        nodes.push(hcDiv);
+      }
+      if (qRes && !qRes.isCorrect && qRes.misconception) {
+        const trapDiv = document.createElement("div");
+        const trapLabel = document.createElement("strong");
+        trapLabel.textContent = `Trap (${pickedLetter}):`;
+        trapDiv.append(trapLabel, ` ${qRes.misconception}`);
+        nodes.push(trapDiv);
+      }
+      const bodyText = q.explanation || (oi === correctIdx ? "Correct!" : `Correct option: (${correctLetter}) ${q.options?.[correctIdx] || ""}`);
+      const bodyDiv = document.createElement("div");
+      bodyDiv.textContent = bodyText;
+      nodes.push(bodyDiv);
+      if (qRes && !qRes.isCorrect && qRes.trackTag) {
+        const trackDiv = document.createElement("div");
+        trackDiv.className = "md-track-line";
+        trackDiv.style.marginTop = "6px";
+        const codeEl = document.createElement("code");
+        codeEl.textContent = qRes.trackTag;
+        trackDiv.appendChild(codeEl);
+        nodes.push(trackDiv);
+
+        const qSubj = String(q.subject || quiz.subject || "Quant");
+        const qTopic = String(q.topic || quiz.topic || "Practice");
+        if (isTwinDrillSubject(qSubj)) {
+          recordTwinDrillPending({ subject: qSubj, topic: qTopic, trackTag: qRes.trackTag });
+          const entry = getTwinDrillEntry(qSubj, qTopic);
+          const btnRow = document.createElement("div");
+          btnRow.className = "btns";
+          btnRow.style.marginTop = "8px";
+          btnRow.style.alignItems = "center";
+
+          const statusTag = document.createElement("span");
+          statusTag.className = `meta-tag ${entry?.status === "cleared" ? "accent" : "warn"}`;
+          statusTag.textContent = entry?.status === "cleared" ? "✓ Twin Cleared" : "Twin Needed";
+
+          const twinBtn = document.createElement("button");
+          twinBtn.type = "button";
+          twinBtn.className = "primary-btn";
+          twinBtn.textContent = "Twin Drill";
+          twinBtn.addEventListener("click", () => {
+            void getFeatureHooks().openProjectTutorWithSeed({
+              prompt: buildTwinDrillPrompt({
+                subject: qSubj,
+                topic: qTopic,
+                promptMarkdown: q.prompt,
+                picked: pickedLetter,
+                expected: correctLetter,
+                misconception: qRes.misconception || "",
+                trackTag: qRes.trackTag,
+              }),
+            });
+          });
+
+          btnRow.append(statusTag, twinBtn);
+          if (entry?.status !== "cleared") {
+            const clearBtn = document.createElement("button");
+            clearBtn.type = "button";
+            clearBtn.className = "batch-btn";
+            clearBtn.textContent = "Mark Twin Solved";
+            clearBtn.addEventListener("click", () => {
+              markTwinDrillCleared({ subject: qSubj, topic: qTopic, trackTag: qRes.trackTag });
+              statusTag.className = "meta-tag accent";
+              statusTag.textContent = "✓ Twin Cleared";
+              clearBtn.remove();
+            });
+            btnRow.appendChild(clearBtn);
+          }
+          nodes.push(btnRow);
+        }
+      }
+      expEl.replaceChildren(...nodes);
+      expEl.classList.remove("hidden");
+    }
+  };
+
+  container.querySelectorAll("button[data-aq-conf-q]").forEach((btn: any) => {
+    btn.addEventListener("click", () => {
+      const qi = Number(btn.dataset.aqConfQ);
+      const lvl = String(btn.dataset.aqConf || "");
+      const q = questions[qi];
+      if (!q) return;
+      if (confidenceMap[q.id] === lvl) delete confidenceMap[q.id];
+      else confidenceMap[q.id] = lvl;
+      const cur = confidenceMap[q.id] || "";
+      const card = container.querySelector(`[data-aq-idx="${qi}"]`);
+      card?.querySelectorAll("button[data-aq-conf-q]").forEach((b: any) => {
+        const active = b.dataset.aqConf === cur;
+        b.setAttribute("aria-pressed", String(active));
+        b.classList.remove("err", "warn", "accent");
+        if (active) b.classList.add(cur === "High" ? "err" : cur === "Med" ? "warn" : "accent");
+      });
+      if (q.id in answersMap) updateQuestionResult(qi);
+    });
+  });
+
   container.querySelectorAll("button[data-aq-q]").forEach((btn: any) => {
     btn.addEventListener("click", () => {
       const qi = Number(btn.dataset.aqQ);
       const oi = Number(btn.dataset.aqOpt);
       const q = questions[qi];
       if (!q) return;
-      const card = container.querySelector(`[data-aq-idx="${qi}"]`);
-      const btns = card ? Array.from(card.querySelectorAll("button[data-aq-q]")) : [];
-      const correctIdx = Number.isInteger(q.correctIndex) ? q.correctIndex : 0;
-      btns.forEach((b: any, i: number) => {
-        b.classList.remove("selected", "right", "wrong");
-        if (i === oi) b.classList.add(i === correctIdx ? "right" : "wrong");
-        else if (i === correctIdx) b.classList.add("right");
-      });
-      const expEl = container.querySelector(`[data-aq-exp="${qi}"]`);
-      if (expEl) {
-        expEl.textContent = q.explanation || (oi === correctIdx ? "Correct!" : `Correct option: ${q.options?.[correctIdx] || ""}`);
-        expEl.classList.remove("hidden");
-      }
+      answersMap[q.id] = oi;
+      updateQuestionResult(qi);
     });
   });
 }
@@ -789,6 +928,22 @@ export function renderTutorConversation(): void {
 
   msgBox.querySelectorAll("button[data-open-art]").forEach((btn: any) => {
     btn.addEventListener("click", () => renderArtifactWorkspace(btn.dataset.openArt || ""));
+  });
+  msgBox.querySelectorAll("button[data-twin-track]").forEach((btn: any) => {
+    btn.addEventListener("click", () => {
+      const rawTag = String(btn.dataset.twinTrack || "");
+      const fields = parseTrackTagFields(rawTag);
+      recordTwinDrillPending({ subject: fields.subject, topic: fields.topic, trackTag: rawTag });
+      void getFeatureHooks().openProjectTutorWithSeed({
+        prompt: buildTwinDrillPrompt({
+          subject: fields.subject,
+          topic: fields.topic,
+          error: fields.error,
+          action: fields.action,
+          trackTag: rawTag,
+        }),
+      });
+    });
   });
   msgBox.querySelectorAll("button[data-approve-plan]").forEach((btn: any) => {
     btn.addEventListener("click", () => {

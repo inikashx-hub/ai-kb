@@ -1223,13 +1223,84 @@ export function buildSynthesisContext({
 
   const radarLines: string[] = [];
   if (journey && typeof journey === 'object') {
-    const topTopics = Array.isArray(journey.top_topics) ? journey.top_topics.slice(0, 6) : [];
-    const mistakes = Array.isArray(journey.mistakes) ? journey.mistakes.slice(0, 6) : [];
+    const topTopics = Array.isArray(journey.top_topics) ? journey.top_topics.slice(0, 8) : [];
+    const normConf = (raw: any) => {
+      const low = String(raw || '').trim().toLowerCase();
+      if (!low || /^<.*>$/.test(low)) return '';
+      return low.startsWith('hi') ? 'High' : low.startsWith('med') || low.startsWith('mid') ? 'Med' : low.startsWith('lo') ? 'Low' : '';
+    };
+    const confRank = (c: string) => (c === 'High' ? 2 : c === 'Med' ? 1 : 0);
+    const canonKey = (raw: string) => String(raw || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const allMistakes = Array.isArray(journey.mistakes) ? journey.mistakes : [];
+    const nowMs = Date.now();
+    const hcByKey = new Map<string, number>();
+    const latestMsByKey = new Map<string, number>();
+    const lastCorrectMsByKey = new Map<string, number>();
+    const accuracyByKey = new Map<string, number>();
+    for (const m of allMistakes) {
+      const k = canonKey(`${m?.subject || 'General'} -> ${m?.topic || 'General'}`);
+      if (normConf(m?.conf || m?.confidence) === 'High') hcByKey.set(k, (hcByKey.get(k) || 0) + 1);
+      const ts = m?.date ? Date.parse(String(m.date)) : NaN;
+      if (Number.isFinite(ts) && ts > (latestMsByKey.get(k) || 0)) latestMsByKey.set(k, ts);
+    }
+    const topicStatsMap = journey?.topicStats && typeof journey.topicStats === 'object' ? journey.topicStats : null;
+    if (topicStatsMap) {
+      for (const [rawKey, rawStat] of Object.entries<any>(topicStatsMap)) {
+        const k = canonKey(rawKey);
+        if (!k || !rawStat || typeof rawStat !== 'object') continue;
+        const explicitAcc = Number(rawStat.accuracyPct);
+        const correctN = Number(rawStat.correct || 0);
+        const totalN = Number(rawStat.total || (correctN + Number(rawStat.wrong || 0)));
+        if (Number.isFinite(explicitAcc) && explicitAcc >= 0 && explicitAcc <= 100) {
+          accuracyByKey.set(k, explicitAcc);
+        } else if (totalN > 0) {
+          accuracyByKey.set(k, (Math.max(0, correctN) / totalN) * 100);
+        }
+        const lcTs = rawStat.lastCorrectDate ? Date.parse(String(rawStat.lastCorrectDate)) : NaN;
+        if (Number.isFinite(lcTs) && lcTs > (lastCorrectMsByKey.get(k) || 0)) lastCorrectMsByKey.set(k, lcTs);
+      }
+    }
+    const rankedFocus = topTopics
+      .map(([k, v]: any[]) => {
+        const cnt = Math.max(1, Number(v) || 1);
+        const ck = canonKey(String(k || ''));
+        const hc = hcByKey.get(ck) || 0;
+        const lastMs = lastCorrectMsByKey.get(ck) ?? latestMsByKey.get(ck);
+        const ageDays = lastMs ? Math.max(0, Math.min(30, (nowMs - lastMs) / 86_400_000)) : 7;
+        const priority = Number((cnt * (1 + ageDays / 14) * (hc > 0 ? 1.35 : 1)).toFixed(1));
+        const acc = accuracyByKey.get(ck);
+        const tier =
+          acc !== undefined
+            ? acc < 50
+              ? 'Worked + Faded Step'
+              : acc <= 80
+                ? 'Mains Trap + Hint Cue'
+                : 'Prelims Cold Sprint'
+            : cnt >= 3 || hc >= 2
+              ? 'Worked + Faded Step'
+              : cnt === 2 || hc === 1
+                ? 'Mains Trap + Hint Cue'
+                : 'Prelims Cold Sprint';
+        return { label: String(k), priority, tier };
+      })
+      .sort((a: any, b: any) => b.priority - a.priority)
+      .slice(0, 2);
+    if (rankedFocus.length) {
+      radarLines.push(
+        'Top 2 Focus (TutorLLM Priority): ' +
+          rankedFocus.map((f: any) => `${f.label} [Score: ${f.priority} · ${f.tier}]`).join(' | ')
+      );
+    }
+    const mistakes = [...allMistakes]
+      .sort((a: any, b: any) => (confRank(normConf(b?.conf || b?.confidence)) - confRank(normConf(a?.conf || a?.confidence))) || String(b?.date || '').localeCompare(String(a?.date || '')))
+      .slice(0, 6);
     if (topTopics.length) {
-      radarLines.push('Recurring weak topics: ' + topTopics.map(([k, v]: any[]) => `${k} (${v})`).join(', '));
+      radarLines.push('Recurring weak topics: ' + topTopics.slice(0, 6).map(([k, v]: any[]) => `${k} (${v})`).join(', '));
     }
     for (const m of mistakes) {
-      radarLines.push(`- [${m.subject || 'Study'} / ${m.topic || 'General'}] ${m.error || 'Gap'}: ${m.action || ''}`);
+      const conf = normConf(m?.conf || m?.confidence);
+      const confSuffix = conf ? ` · Conf: ${conf}` : '';
+      radarLines.push(`- [${m.subject || 'Study'} / ${m.topic || 'General'}${confSuffix}] ${m.error || 'Gap'}: ${m.action || ''}`);
     }
   }
   const radarContext = radarLines.join('\n').slice(0, 1800);

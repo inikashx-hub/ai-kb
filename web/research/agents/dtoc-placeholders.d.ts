@@ -233,7 +233,7 @@ export declare function createDtocPointerForPayload({ payload, toolName, argsDig
         summaryPreview: string;
         confidentiality: "external_connector" | "internal" | "private_workspace" | "public" | "secret";
         integrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
-        ifcLabel: import("../security/security-core.js").IfcLabel;
+        ifcLabel: import("../security/security-ifc.js").IfcLabel;
     } | null;
     deduplicated: boolean;
     bytes: number;

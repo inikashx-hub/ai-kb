@@ -1,5 +1,12 @@
-import { escapeHtml } from "../../lib/studio-core.mjs";
-import { DATA, SAVED_TRACKS_KEY, appState, safeGet } from "../core/state.js";
+import {
+  buildTwinDrillPrompt,
+  confidenceRank,
+  escapeHtml,
+  isTwinDrillSubject,
+  normalizeConfidence,
+  verifyTwinDrillAnswer,
+} from "../../lib/studio-core.mjs";
+import { DATA, SAVED_TRACKS_KEY, appState, isTwinDrillCleared, recordTwinDrillPending, safeGet } from "../core/state.js";
 import { domEl } from "../core/helpers.js";
 import { openKbSearchWithQuery, openProjectTutorWithSeed } from "./search.js";
 
@@ -81,20 +88,34 @@ export function renderJourney(): void {
 
   const journal = Array.isArray(DATA.journal_records) ? DATA.journal_records : [];
   const savedTracks = loadSavedTracks();
-  const allTracks = [...savedTracks, ...journal];
+  const allTracks = [...savedTracks, ...journal].sort((a: any, b: any) => {
+    const cr =
+      confidenceRank(b?.conf || b?.Conf || b?.confidence || b?.Confidence) -
+      confidenceRank(a?.conf || a?.Conf || a?.confidence || a?.Confidence);
+    if (cr !== 0) return cr;
+    return String(b?.date || b?.Date || "").localeCompare(String(a?.date || a?.Date || ""));
+  });
   const mocks = Array.isArray(DATA.mock_records) ? DATA.mock_records : Array.isArray(DATA.mocks) ? DATA.mocks : [];
 
-  const byTopic = new Map<string, { subject: string; topic: string; count: number; lastAction: string }>();
+  const byTopic = new Map<string, { subject: string; topic: string; count: number; highConfCount: number; lastAction: string }>();
   for (const r of allTracks) {
     const topic = String(r.topic || r.Topic || "General").trim();
     const subject = String(r.subject || r.Subject || "Mixed").trim();
+    const conf = normalizeConfidence(r.conf || r.Conf || r.confidence || r.Confidence);
     const key = `${subject}::${topic}`;
-    const cur = byTopic.get(key) || { subject, topic, count: 0, lastAction: "" };
+    const cur = byTopic.get(key) || { subject, topic, count: 0, highConfCount: 0, lastAction: "" };
     cur.count += 1;
+    if (conf === "High") cur.highConfCount += 1;
     if (r.action || r.Action) cur.lastAction = String(r.action || r.Action);
     byTopic.set(key, cur);
   }
-  const weakRanked = Array.from(byTopic.values()).sort((a, b) => b.count - a.count);
+  const weakRanked = Array.from(byTopic.values()).sort((a, b) => {
+    const aHasHc = a.highConfCount > 0 ? 1 : 0;
+    const bHasHc = b.highConfCount > 0 ? 1 : 0;
+    if (bHasHc !== aHasHc) return bHasHc - aHasHc;
+    if (b.highConfCount !== a.highConfCount) return b.highConfCount - a.highConfCount;
+    return b.count - a.count;
+  });
 
   if (statsEl) {
     statsEl.innerHTML = `
@@ -109,46 +130,121 @@ export function renderJourney(): void {
     if (!weakRanked.length) {
       weakEl.innerHTML = `<div class="meta">No recurring weak topics logged yet. Mistakes from Quiz, Tutor [TRACK] tags, and Weak Radar will appear here.</div>`;
     } else {
-      weakEl.innerHTML = weakRanked
-        .slice(0, 8)
-        .map(
-          w => `
-            <div class="row" style="padding:8px 0;border-bottom:1px solid var(--border);">
-              <div>
-                <strong>${escapeHtml(w.topic)}</strong> <span class="meta-tag warn">${w.count}x</span>
-                <div class="meta">${escapeHtml(w.subject)}${w.lastAction ? ` · ${escapeHtml(w.lastAction)}` : ""}</div>
+      weakEl.innerHTML =
+        weakRanked
+          .slice(0, 8)
+          .map(w => {
+            const canTwin = isTwinDrillSubject(w.subject) || isTwinDrillSubject(w.topic);
+            const cleared = canTwin && isTwinDrillCleared(w.subject, w.topic);
+            return `
+              <div class="row" style="padding:8px 0;border-bottom:1px solid var(--border);gap:8px;flex-wrap:wrap;">
+                <div>
+                  <strong>${escapeHtml(w.topic)}</strong> <span class="meta-tag warn">${w.count}x</span>${
+                    w.highConfCount > 0 ? ` <span class="meta-tag err">⚡ ${w.highConfCount} High-Conf</span>` : ""
+                  }${cleared ? ` <span class="meta-tag accent">✓ Twin Cleared</span>` : ""}
+                  <div class="meta">${escapeHtml(w.subject)}${w.lastAction ? ` · ${escapeHtml(w.lastAction)}` : ""}</div>
+                </div>
+                <div class="btns">
+                  ${
+                    canTwin
+                      ? `<button type="button" class="batch-btn" data-twin-subj="${escapeHtml(w.subject)}" data-twin-topic="${escapeHtml(w.topic)}" data-twin-action="${escapeHtml(w.lastAction || "")}">Twin Drill</button>`
+                      : ""
+                  }
+                  <button type="button" class="primary-btn" data-weak-drill="${escapeHtml(w.topic)}">Drill Topic</button>
+                </div>
               </div>
-              <button type="button" class="primary-btn" data-weak-drill="${escapeHtml(w.topic)}">Drill Topic</button>
-            </div>
-          `
-        )
-        .join("");
+            `;
+          })
+          .join("") +
+        `<div class="row" style="padding:10px 0 2px;gap:8px;flex-wrap:wrap;align-items:center;">
+          <span class="meta" style="font-weight:600;">Twin Math Check:</span>
+          <input type="text" id="twinVerifyExpr" placeholder="e.g. 100 * 1.2 * 0.8" style="flex:1;min-width:140px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--panel-2);color:var(--text);font-size:0.82rem;" />
+          <input type="text" id="twinVerifyClaim" placeholder="Answer (e.g. 96)" style="width:120px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--panel-2);color:var(--text);font-size:0.82rem;" />
+          <button type="button" class="batch-btn" id="twinVerifyBtn">Verify</button>
+          <span class="meta" id="twinVerifyOut"></span>
+        </div>`;
+      weakEl.querySelectorAll("button[data-twin-topic]").forEach((btn: any) => {
+        btn.addEventListener("click", () => {
+          const subject = String(btn.dataset.twinSubj || "Quant");
+          const topic = String(btn.dataset.twinTopic || "");
+          const action = String(btn.dataset.twinAction || "");
+          recordTwinDrillPending({ subject, topic });
+          void openProjectTutorWithSeed({
+            prompt: buildTwinDrillPrompt({ subject, topic, action }),
+          });
+        });
+      });
       weakEl.querySelectorAll("button[data-weak-drill]").forEach((btn: any) => {
         btn.addEventListener("click", () => {
           void openProjectTutorWithSeed(`Build a focused remediation drill for my weak topic: ${btn.dataset.weakDrill}`);
         });
+      });
+      domEl("twinVerifyBtn")?.addEventListener("click", () => {
+        const expr = (domEl("twinVerifyExpr") as HTMLInputElement | null)?.value || "";
+        const claim = (domEl("twinVerifyClaim") as HTMLInputElement | null)?.value || "";
+        const out = domEl("twinVerifyOut");
+        if (!out) return;
+        const res = verifyTwinDrillAnswer({ expression: expr, claimedAnswer: claim });
+        const badge = document.createElement("span");
+        if (res.verified) {
+          badge.className = "meta-tag accent";
+          badge.textContent = `✓ Verified (${res.computed})`;
+        } else {
+          badge.className = "meta-tag err";
+          badge.textContent = `✗ ${res.reason || "Mismatch"}`;
+        }
+        out.replaceChildren(badge);
       });
     }
   }
 
   if (mistakesTbl) {
     mistakesTbl.innerHTML = allTracks.length
-      ? `<thead><tr><th>Date</th><th>Subject</th><th>Topic</th><th>Error / Trap</th><th>Action</th></tr></thead>
+      ? `<thead><tr><th>Date</th><th>Subject</th><th>Topic</th><th>Conf</th><th>Error / Trap</th><th>Action</th><th>Twin</th></tr></thead>
          <tbody>${allTracks
            .slice(0, 25)
-           .map(
-             (r: any) => `
+           .map((r: any) => {
+             const subj = String(r.subject || r.Subject || "—");
+             const topic = String(r.topic || r.Topic || "—");
+             const err = String(r.error || r.Error || "—");
+             const act = String(r.action || r.Action || "—");
+             const conf = normalizeConfidence(r.conf || r.Conf || r.confidence || r.Confidence);
+             const confBadge = conf
+               ? `<span class="meta-tag ${conf === "High" ? "err" : conf === "Med" ? "warn" : ""}">${conf === "High" ? "⚡ High" : escapeHtml(conf)}</span>`
+               : "—";
+             const canTwin = isTwinDrillSubject(subj) || isTwinDrillSubject(topic);
+             const cleared = canTwin && isTwinDrillCleared(subj, topic);
+             const twinCell = canTwin
+               ? cleared
+                 ? `<span class="meta-tag accent">✓ Cleared</span>`
+                 : `<button type="button" class="meta-tag warn" style="cursor:pointer;" data-tbl-twin-subj="${escapeHtml(subj)}" data-tbl-twin-topic="${escapeHtml(topic)}" data-tbl-twin-err="${escapeHtml(err)}" data-tbl-twin-act="${escapeHtml(act)}">Twin</button>`
+               : "—";
+             return `
                <tr>
                  <td class="tabular">${escapeHtml(r.date || r.Date || "—")}</td>
-                 <td>${escapeHtml(r.subject || r.Subject || "—")}</td>
-                 <td>${escapeHtml(r.topic || r.Topic || "—")}</td>
-                 <td>${escapeHtml(r.error || r.Error || "—")}</td>
-                 <td>${escapeHtml(r.action || r.Action || "—")}</td>
+                 <td>${escapeHtml(subj)}</td>
+                 <td>${escapeHtml(topic)}</td>
+                 <td>${confBadge}</td>
+                 <td>${escapeHtml(err)}</td>
+                 <td>${escapeHtml(act)}</td>
+                 <td>${twinCell}</td>
                </tr>
-             `
-           )
+             `;
+           })
            .join("")}</tbody>`
       : `<tbody><tr><td class="meta" style="padding:10px;">No tracked mistakes yet.</td></tr></tbody>`;
+    mistakesTbl.querySelectorAll("button[data-tbl-twin-topic]").forEach((btn: any) => {
+      btn.addEventListener("click", () => {
+        const subject = String(btn.dataset.tblTwinSubj || "Quant");
+        const topic = String(btn.dataset.tblTwinTopic || "");
+        const error = String(btn.dataset.tblTwinErr || "");
+        const action = String(btn.dataset.tblTwinAct || "");
+        recordTwinDrillPending({ subject, topic });
+        void openProjectTutorWithSeed({
+          prompt: buildTwinDrillPrompt({ subject, topic, error, action }),
+        });
+      });
+    });
   }
 
   if (mocksTbl) {

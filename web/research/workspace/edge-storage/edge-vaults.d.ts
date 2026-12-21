@@ -14,7 +14,11 @@ export interface EdgeVaultSliceDeps {
     saveExtraVaultEncAsync?: ((sealed: string, nowIso: string) => Promise<void>) | null;
     readScheduleDigestTimestampMs?: (() => number | Promise<number>) | null;
     saveScheduleDigestDoc?: ((serialized: string, nowIso: string, digest: unknown) => Promise<void>) | null;
-    getWeakRadar?: (() => Promise<unknown>) | null;
+    getWeakRadar?: (() => Promise<{
+        topTopics?: unknown[];
+        mistakes?: unknown[];
+        [key: string]: unknown;
+    } | null>) | null;
     autoDigestStaleMs: number;
     readEnv: (key: string) => string;
     getMeta: (key: string, fallback?: string) => string;
@@ -37,7 +41,7 @@ export interface EdgeVaultSliceDeps {
     scheduleBg: (promise: Promise<unknown>) => void;
 }
 export declare function createEdgeVaultSlice(deps: EdgeVaultSliceDeps): {
-    loadWorkspaceVaultAsync: (force?: boolean) => Promise<unknown>;
+    loadWorkspaceVaultAsync: (force?: boolean) => Promise<import("../workspace-vault.js").WorkspaceVaultStore>;
     saveWorkspaceVaultAsync: (nextVault: any, nowIso?: string) => Promise<import("../workspace-vault.js").WorkspaceVaultStore>;
     getWorkspaceVaultStatusesSync: ({ packId, slotDefs, nowMs }?: any) => {
         slot: string;
@@ -276,6 +280,10 @@ export declare function createEdgeVaultSlice(deps: EdgeVaultSliceDeps): {
     refreshScheduleDigestFromVaultAsync: ({ force, packId }?: {
         force?: boolean | undefined;
         packId?: string | undefined;
-    }) => Promise<unknown>;
+    }) => Promise<{
+        [key: string]: unknown;
+        ok?: boolean;
+        refreshed?: boolean;
+    } | null>;
 };
 //# sourceMappingURL=edge-vaults.d.ts.map

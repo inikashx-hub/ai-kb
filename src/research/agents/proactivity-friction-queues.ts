@@ -65,6 +65,7 @@ function parseTrackTagLine(line = ''): {
   topic: string;
   tag: string;
   note: string;
+  conf?: string;
 } | null {
   const str = String(line || '').trim();
   const m = str.match(/\[TRACK\s*\|([^\]]+)\]/i);
@@ -82,8 +83,10 @@ function parseTrackTagLine(line = ''): {
   const subject = cleanFrictionStr(kv.subject || 'General', 48);
   const tag = cleanFrictionStr(kv.error || kv.issue || 'mistake', 80);
   const note = cleanFrictionStr(kv.action || '', 140);
+  const rawConf = String(kv.conf || kv.confidence || '').trim().toLowerCase();
+  const conf = rawConf.startsWith('hi') ? 'High' : rawConf.startsWith('med') || rawConf.startsWith('mid') ? 'Med' : rawConf.startsWith('lo') ? 'Low' : '';
   if (!topic && !tag) return null;
-  return { subject, topic: topic || subject, tag, note };
+  return conf ? { subject, topic: topic || subject, tag, note, conf } : { subject, topic: topic || subject, tag, note };
 }
 
 function inferViewpointMode(subject = '', topic = '', tag = '', explicitMode = ''): 'study' | 'coding' {

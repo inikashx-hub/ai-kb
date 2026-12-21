@@ -1,10 +1,19 @@
-import { appState, safeDel, safeSet } from "../core/state.js";
+import {
+  appState,
+  getTwinDrillEntry,
+  markTwinDrillCleared,
+  recordTwinDrillPending,
+  safeDel,
+  safeSet,
+} from "../core/state.js";
 import { copyText, domEl } from "../core/helpers.js";
 import {
   buildQuizMistakeFlashcards,
+  buildTwinDrillPrompt,
   escapeHtml,
   evaluateQuizAttempt,
   formatStudyRichText,
+  isTwinDrillSubject,
   subjectLabel,
 } from "../../lib/studio-core.mjs";
 import { openProjectTutorWithSeed } from "./search.js";
@@ -19,7 +28,7 @@ import { markTopicPracticedNow, scheduleBoundaryProactiveCheck } from "./tasks.j
 
 function saveQuizState(): void {
   const key = appState.QUIZ_STORE_KEY || "ai_kb_quiz_v1::latest";
-  safeSet(key, JSON.stringify(appState.quizState || { answers: {}, checked: {}, timings: {} }));
+  safeSet(key, JSON.stringify(appState.quizState || { answers: {}, checked: {}, timings: {}, confidence: {} }));
 }
 
 export function switchStudioSubMode(sub: string): void {
@@ -75,7 +84,9 @@ function renderQuizSummaryBox(items: any[]): void {
   const evalRes = evaluateQuizAttempt(
     items,
     appState.quizState?.answers || {},
-    appState.quizState?.timings || {}
+    appState.quizState?.timings || {},
+    45,
+    appState.quizState?.confidence || {}
   );
   if (evalRes.flashcards?.length) {
     saveQuizMistakeFlashcards(evalRes.flashcards);
@@ -147,7 +158,7 @@ export function renderQuizPane(): void {
     resetBtn.dataset.bound = "1";
     resetBtn.addEventListener("click", () => {
       safeDel(appState.QUIZ_STORE_KEY || "ai_kb_quiz_v1::latest");
-      appState.quizState = { answers: {}, checked: {}, timings: {} };
+      appState.quizState = { answers: {}, checked: {}, timings: {}, confidence: {} };
       appState.quizShowSummary = false;
       appState.quizActiveStartMs = Date.now();
       renderStudioStats();
@@ -171,8 +182,14 @@ export function renderQuizPane(): void {
   const answers = appState.quizState?.answers || {};
   const checked = appState.quizState?.checked || {};
   const timings = appState.quizState?.timings || {};
+  const confidences = appState.quizState?.confidence || {};
   const picked = answers[item.id] || "";
+  const curConf = confidences[item.id] || "";
   const isRevealed = Boolean(checked[item.id]);
+  const isItemMissed = isRevealed && Boolean(picked) && (item.correctKey ? picked !== item.correctKey : picked === "SELF_MISS");
+  const canTwinDrill = isItemMissed && isTwinDrillSubject(item.subject || item.subjectLabel);
+  const twinEntry = canTwinDrill ? getTwinDrillEntry(item.subject || item.subjectLabel, item.title || item.id) : null;
+  const isTwinCleared = twinEntry?.status === "cleared";
   const options = Array.isArray(item.options) ? item.options : [];
 
   stage.innerHTML = `
@@ -187,9 +204,18 @@ export function renderQuizPane(): void {
       }</span>
     </div>
     <div class="fc-front" style="font-size:0.98rem;">${formatStudyRichText(item.promptMarkdown || "").replace(/\n/g, "<br>")}</div>
+    <div class="btns" style="margin-top:10px;align-items:center;">
+      <span class="meta">Confidence (optional):</span>
+      ${(["High", "Med", "Low"] as const)
+        .map(
+          lvl =>
+            `<button type="button" class="meta-tag ${curConf === lvl ? (lvl === "High" ? "err" : lvl === "Med" ? "warn" : "accent") : ""}" data-quiz-conf="${lvl}" aria-pressed="${curConf === lvl}">${lvl}</button>`
+        )
+        .join("")}
+    </div>
     ${
       options.length
-        ? `<div class="opts" style="margin-top:12px;">
+        ? `<div class="opts" style="margin-top:10px;">
             ${options
               .map((opt: any) => {
                 let cls = "opt-btn";
@@ -202,7 +228,7 @@ export function renderQuizPane(): void {
               })
               .join("")}
           </div>`
-        : `<div class="btns" style="margin-top:12px;">
+        : `<div class="btns" style="margin-top:10px;">
             <button type="button" class="opt-btn ${picked === "SELF_OK" ? "correct" : ""}" data-quiz-self="SELF_OK">Solved Correctly</button>
             <button type="button" class="opt-btn ${picked === "SELF_MISS" ? "wrong" : ""}" data-quiz-self="SELF_MISS">Missed / Need Trap Review</button>
           </div>`
@@ -215,9 +241,34 @@ export function renderQuizPane(): void {
     ${
       isRevealed
         ? `<div class="fc-back" style="margin-top:12px;">
+            ${
+              curConf
+                ? `<div style="margin-bottom:6px;"><span class="meta-tag ${isItemMissed && curConf === "High" ? "err" : curConf === "High" ? "accent" : curConf === "Med" ? "warn" : ""}">${
+                    isItemMissed && curConf === "High" ? "⚡ High-Conf Miss" : `Conf: ${escapeHtml(curConf)}`
+                  }</span></div>`
+                : ""
+            }
+            ${
+              isItemMissed && item.distractorBugs?.[String(picked).toUpperCase()]
+                ? `<div style="margin-bottom:6px;"><strong>Trap (${escapeHtml(String(picked).toUpperCase())}):</strong> ${escapeHtml(item.distractorBugs[String(picked).toUpperCase()])}</div>`
+                : ""
+            }
             ${item.headingAnswer ? `<div><strong>Expected:</strong> ${escapeHtml(item.headingAnswer)}</div>` : ""}
             ${item.trigger ? `<div style="margin-top:6px;"><strong>5-Second Trigger:</strong> ${formatStudyRichText(item.trigger)}</div>` : ""}
             ${item.thoughtProcess ? `<div style="margin-top:6px;">${formatStudyRichText(item.thoughtProcess).replace(/\n/g, "<br>")}</div>` : ""}
+            ${
+              canTwinDrill
+                ? `<div class="btns" style="margin-top:10px;align-items:center;">
+                    <span class="meta-tag ${isTwinCleared ? "accent" : "warn"}">${isTwinCleared ? "✓ Twin Cleared" : "Twin Needed"}</span>
+                    <button type="button" class="primary-btn" id="quizTwinDrillBtn">Twin Drill</button>
+                    ${
+                      isTwinCleared
+                        ? ""
+                        : `<button type="button" class="batch-btn" id="quizTwinClearBtn">Mark Twin Solved</button>`
+                    }
+                  </div>`
+                : ""
+            }
           </div>`
         : ""
     }
@@ -231,6 +282,17 @@ export function renderQuizPane(): void {
     }, 500);
   }
 
+  stage.querySelectorAll("button[data-quiz-conf]").forEach((btn: any) => {
+    btn.addEventListener("click", () => {
+      const lvl = String(btn.dataset.quizConf || "");
+      if (!appState.quizState.confidence) appState.quizState.confidence = {};
+      if (appState.quizState.confidence[item.id] === lvl) delete appState.quizState.confidence[item.id];
+      else appState.quizState.confidence[item.id] = lvl;
+      saveQuizState();
+      renderQuizPane();
+    });
+  });
+
   stage.querySelectorAll("button[data-quiz-opt], button[data-quiz-self]").forEach((btn: any) => {
     btn.addEventListener("click", () => {
       const val = btn.dataset.quizOpt || btn.dataset.quizSelf;
@@ -243,7 +305,9 @@ export function renderQuizPane(): void {
       const mistakeCards = buildQuizMistakeFlashcards(
         items,
         appState.quizState.answers,
-        appState.quizState.timings
+        appState.quizState.timings,
+        45,
+        appState.quizState.confidence || {}
       );
       if (mistakeCards.length) saveQuizMistakeFlashcards(mistakeCards);
       const allAnswered = items.length > 0 && items.every((it: any) => Boolean(appState.quizState?.checked?.[it.id]));
@@ -251,6 +315,12 @@ export function renderQuizPane(): void {
         appState.quizShowSummary = true;
       }
       const isItemCorrect = item.correctKey ? val === item.correctKey : val !== "SELF_MISS";
+      if (!isItemCorrect && isTwinDrillSubject(item.subject || item.subjectLabel)) {
+        recordTwinDrillPending({
+          subject: item.subject || item.subjectLabel,
+          topic: item.title || item.id,
+        });
+      }
       if (isItemCorrect || allAnswered) {
         if (item.subject) markTopicPracticedNow(String(item.subject));
         if (item.topic) markTopicPracticedNow(String(item.topic));
@@ -288,6 +358,36 @@ export function renderQuizPane(): void {
       prompt: `Walk me through the 5-second exam trigger and common trap for this Daily Brief item (${item.title}):\n${item.promptMarkdown}`,
       topicScope: item.topicKey || "",
     });
+  });
+
+  domEl("quizTwinDrillBtn")?.addEventListener("click", () => {
+    const subj = item.subjectLabel || subjectLabel(item.subject);
+    const topic = item.title || item.id;
+    const misconception =
+      picked && item.distractorBugs && typeof item.distractorBugs === "object"
+        ? String(item.distractorBugs[String(picked).toUpperCase()] || "").trim()
+        : "";
+    recordTwinDrillPending({ subject: subj, topic });
+    void openProjectTutorWithSeed({
+      prompt: buildTwinDrillPrompt({
+        subject: subj,
+        topic,
+        promptMarkdown: item.promptMarkdown,
+        picked,
+        expected: item.correctKey || item.headingAnswer || "",
+        misconception,
+        trigger: item.trigger || "",
+      }),
+      topicScope: item.topicKey || "",
+    });
+  });
+
+  domEl("quizTwinClearBtn")?.addEventListener("click", () => {
+    markTwinDrillCleared({
+      subject: item.subject || item.subjectLabel,
+      topic: item.title || item.id,
+    });
+    renderQuizPane();
   });
 
   if (sidebar) {

@@ -1309,15 +1309,51 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
         const filteredClusters = Array.isArray(radarData.semanticClusters)
             ? radarData.semanticClusters.slice(0, 6)
             : [];
+        const nowMs = Date.now();
+        const highConfByKey = new Map();
+        const latestMsByKey = new Map();
+        for (const m of mistakes) {
+            const k = `${m.subject || 'General'} → ${m.topic || 'General'}`.toLowerCase();
+            const rawConf = String(m.conf || m.confidence || '').toLowerCase();
+            if (rawConf.startsWith('hi'))
+                highConfByKey.set(k, (highConfByKey.get(k) || 0) + 1);
+            const ts = m.date ? Date.parse(String(m.date)) : NaN;
+            if (Number.isFinite(ts) && ts > (latestMsByKey.get(k) || 0))
+                latestMsByKey.set(k, ts);
+        }
+        const rankedFocus = topTopics
+            .map(([k, v]) => {
+            const cnt = Math.max(1, Number(v) || 1);
+            const lowK = String(k || '').toLowerCase();
+            const hc = highConfByKey.get(lowK) || 0;
+            const lastMs = latestMsByKey.get(lowK);
+            const ageDays = lastMs ? Math.max(0, Math.min(30, (nowMs - lastMs) / 86_400_000)) : 7;
+            const priority = Number((cnt * (1 + ageDays / 14) * (hc > 0 ? 1.35 : 1)).toFixed(1));
+            const tier = cnt >= 3 || hc >= 2
+                ? 'Worked + Faded Step'
+                : cnt === 2 || hc === 1
+                    ? 'Mains Trap + Hint Cue'
+                    : 'Prelims Cold Sprint';
+            return { label: String(k), cnt, hc, priority, tier };
+        })
+            .sort((a, b) => b.priority - a.priority)
+            .slice(0, 2);
         const summaryLines = [
             '# Weak Areas & Semantic Cluster Radar',
+            ...(rankedFocus.length
+                ? [
+                    `Top 2 Focus (TutorLLM Priority): ${rankedFocus
+                        .map((f) => `${f.label} [Score: ${f.priority} · ${f.tier}]`)
+                        .join(' | ')}`,
+                ]
+                : []),
             topTopics.length
                 ? `Top Recurring Topics: ${topTopics.map(([k, v]) => `${k} (${v})`).join(', ')}`
                 : 'Top Recurring Topics: None logged yet',
             ...(mistakes.length
                 ? [
                     '## Recent Mistakes',
-                    ...mistakes.map((m) => `- [${m.subject || 'Study'} / ${m.topic || 'General'}] ${m.error || 'Gap'}: ${m.action || ''}`),
+                    ...mistakes.map((m) => `- [${m.subject || 'Study'} / ${m.topic || 'General'}${String(m.conf || '').toLowerCase().startsWith('hi') ? ' · High-Conf' : ''}] ${m.error || 'Gap'}: ${m.action || ''}`),
                 ]
                 : []),
             ...(filteredClusters.length

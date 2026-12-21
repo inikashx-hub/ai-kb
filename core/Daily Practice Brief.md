@@ -9,6 +9,8 @@ Attempt each drill on paper before checking Section 3. Write down your **initial
 ---
 
 ### Drill 1: Quant — Data Sufficiency (Inequalities & Sign Trap)
+*Scaffold:* [Mains Trap + Hint Cue]
+*LECTOR Pair:* Unknown-sign cross-multiply vs. Sign case-split
 **Question:** Is $x > y$?
 
 - **Statement I:** $x^2 > y^2$
@@ -19,6 +21,8 @@ Attempt each drill on paper before checking Section 3. Write down your **initial
 ---
 
 ### Drill 2: Reasoning — Reverse Syllogistic Deduction ("Only a few" vs Possibility)
+*Scaffold:* [Mains Trap + Hint Cue]
+*LECTOR Pair:* Only a few vs. Only
 **Statements:**
 1. Only a few Credits are Debits.
 2. All Debits are Ledgers.
@@ -33,6 +37,8 @@ Attempt each drill on paper before checking Section 3. Write down your **initial
 ---
 
 ### Drill 3: Quant — Arithmetic Efficiency Grouping (Time & Work)
+*Scaffold:* [Worked + Faded Step]
+*LECTOR Pair:* Time & Work bundling vs. Pipes (+/- rate)
 $A$ and $B$ together can complete a piece of work in $12\text{ days}$. $B$ and $C$ together can complete the same work in $16\text{ days}$.  
 $A$ worked on it for $5\text{ days}$, then $B$ worked on it for $7\text{ days}$, and finally $C$ finished the remaining work in $13\text{ days}$.  
 
@@ -43,6 +49,8 @@ $A$ worked on it for $5\text{ days}$, then $B$ worked on it for $7\text{ days}$,
 ---
 
 ### Drill 4: English — Contextual Inversion & Structural Constraint
+*Scaffold:* [Prelims Cold Sprint]
+*LECTOR Pair:* Negative-adverb inversion vs. Standard S-V order
 **Directions:** Identify the specific grammatical error in the sentence below.
 
 > *"Rarely the Monetary Policy Committee has faced such conflicting macroeconomic signals of stubborn food inflation alongside contracting rural consumption, prompting calls for an unscheduled liquidity adjustment."*
@@ -52,6 +60,8 @@ $A$ worked on it for $5\text{ days}$, then $B$ worked on it for $7\text{ days}$,
 ---
 
 ### Drill 5: Critical Reasoning — Mains Level (Assumption vs Counter-Evidence)
+*Scaffold:* [Mains Trap + Hint Cue]
+*LECTOR Pair:* Underwriting Type I error vs. External confounder
 **Context:** Bank ABC implemented an AI-driven credit evaluation engine for unsecured personal loans under ₹1,00,000 to curtail gross non-performing assets (NPAs). Six months post-rollout, the default rate in this segment plummeted by $35\%$. Concurrently, overall loan volume in the segment fell by $60\%$. The Chief Risk Officer declared the AI deployment an unqualified success in eliminating high-risk borrowers.
 
 **Question:** Which of the following statements, if true, most critically undermines the CRO’s conclusion?
@@ -69,6 +79,7 @@ $A$ worked on it for $5\text{ days}$, then $B$ worked on it for $7\text{ days}$,
 *Write down your exact responses from memory without consulting reference notes.*
 
 1. **Monetary Operations & Liquidity Management:**  
+   *LECTOR Pair:* SDF (no collateral) vs. Reverse Repo (collateralized)  
    Under the Reserve Bank of India’s Revised Liquidity Management Framework, the **Standing Deposit Facility (SDF)** serves as the floor of the LAF corridor. What is the key collateral requirement that distinguishes the SDF from the conventional fixed-rate Reverse Repo operation?
 
 2. **Priority Sector Lending (PSL) Mandates:**  
@@ -154,6 +165,9 @@ $A$ worked on it for $5\text{ days}$, then $B$ worked on it for $7\text{ days}$,
   - Option (A) actually strengthens the CRO's premise by showing ABC outperformed market trends.
   - Option (C) addresses operational cost, not underwriting quality.
   - Option (D) provides an alternative explanation, but does not invalidate the model's accuracy as fatally as (B), which pinpoints algorithmic failure.
+- **Trap (A):** Confuses a strengthener (peer benchmark showing ABC outperformed rivals) with a weakener.
+- **Trap (C):** Confuses operational cost overhead with credit underwriting accuracy.
+- **Trap (D):** Picks a milder alternative macroeconomic cause over direct evidence of Type I rejection failure.
 - **5-Second Trigger:** *A massive fall in defaults paired with an even steeper crash in volume $\rightarrow$ Look for "Type I error / Over-rejection of prime borrowers" to weaken.*
 
 ---

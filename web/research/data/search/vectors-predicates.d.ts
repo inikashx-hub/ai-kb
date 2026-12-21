@@ -117,7 +117,7 @@ export declare function normalizeSearchPredicates(params?: any): {
     hasTemporalFilter: boolean;
     recencyBoost: number;
     recencyHalfLifeDays: number;
-    policy: import("../../security/security-core.js").KbPolicyContext;
+    policy: import("../../security/security-guard.js").KbPolicyContext;
     activeFilters: string[];
     hasHardPredicates: boolean;
 };

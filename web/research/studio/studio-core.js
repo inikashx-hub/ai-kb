@@ -503,9 +503,12 @@ export function computeDeckStats(cards, progressMap = {}, todayStr) {
     }
     return { total: cards.length, due, mastered, reviewedToday };
 }
-export function formatTrackLog({ subject, topic, platform = 'Daily Brief', error, action, }) {
+export function formatTrackLog({ subject, topic, platform = 'Daily Brief', error, action, conf, }) {
     const clean = (v, fb) => String(v || fb).replace(/[|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
-    return `[TRACK | Subject: ${clean(subject, 'General')} | Topic: ${clean(topic, 'Practice')} | Platform: ${clean(platform, 'Daily Brief')} | Error: ${clean(error, 'Needs review')} | Action: ${clean(action, 'Drill 5s trigger')}]`;
+    const rawConf = String(conf || '').trim().toLowerCase();
+    const normConf = rawConf.startsWith('hi') ? 'High' : rawConf.startsWith('med') || rawConf.startsWith('mid') ? 'Med' : rawConf.startsWith('lo') ? 'Low' : '';
+    const confSuffix = normConf ? ` | Conf: ${normConf}` : '';
+    return `[TRACK | Subject: ${clean(subject, 'General')} | Topic: ${clean(topic, 'Practice')} | Platform: ${clean(platform, 'Daily Brief')} | Error: ${clean(error, 'Needs review')} | Action: ${clean(action, 'Drill 5s trigger')}${confSuffix}]`;
 }
 export function stableShortHash(str = '') {
     let h = 2166136261;

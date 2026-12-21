@@ -801,6 +801,157 @@ test('search_kb_hybrid exposes filter-aware QBAT earlyStopBudget & earlyTerminat
   assert.ok(out.toolResult.results.every(r => r.outcome === 'BOTTLENECK'));
 });
 
+test('Step 4/6: canonical radar topic keys unify ->, →, and : while preserving conf and date for TutorLLM priority', async () => {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const oldIso = new Date(Date.now() - 28 * 86_400_000).toISOString().slice(0, 10);
+  const md = `
+# Weak Radar
+- **Quant -> SI & CI** (2): Recurring slab trap
+- [TRACK | subject: Quant | topic: SI & CI | error: Slab sign | action: Check decimal | conf: Low | date: ${oldIso}]
+- [TRACK | subject: Quant | topic: SI & CI | error: Slab sign | action: Check decimal | conf: high | date: ${todayIso}]
+- [TRACK | subject: GA | topic: Monetary Policy | error: SDF vs Reverse Repo | action: Compare collateral]
+`;
+  const extracted = extractWeakRadarFromHotCore(md, [
+    {
+      tag: '[TRACK | subject: Quant | topic: SI & CI | error: Half-yearly compounding | action: Halve rate first]',
+      conf: 'High',
+      date: todayIso,
+    },
+    '[TRACK | subject: quant | topic: si & ci | error: Three-year cube | action: Use ratio method]',
+  ]);
+
+  assert.equal(extracted.topTopics.filter(([k]) => /si & ci/i.test(k)).length, 1);
+  const slab = extracted.mistakes.find(m => m.error === 'Slab sign');
+  assert.equal(slab?.conf, 'High');
+  assert.equal(slab?.date, todayIso);
+  const halfYear = extracted.mistakes.find(m => m.error === 'Half-yearly compounding');
+  assert.equal(halfYear?.conf, 'High');
+  assert.equal(halfYear?.date, todayIso);
+
+  const runWithSeparator = async (sep) => {
+    const out = await executeKbToolCore(
+      'get_weak_radar_and_clusters',
+      {},
+      { citedSources: [] },
+      {
+        getRadarData: async () => ({
+          topTopics: [
+            [`Quant${sep}SI & CI`, 1],
+            [`English${sep}Phrasal Verbs`, 1],
+          ],
+          mistakes: [
+            {
+              subject: 'Quant',
+              topic: 'SI & CI',
+              error: 'Slab sign',
+              action: 'Check decimal',
+              conf: 'High',
+              date: oldIso,
+            },
+            {
+              subject: 'Quant',
+              topic: 'SI & CI',
+              error: 'Half-yearly',
+              action: 'Halve rate',
+              conf: 'High',
+              date: todayIso,
+            },
+            {
+              subject: 'English',
+              topic: 'Phrasal Verbs',
+              error: 'Confused particle',
+              action: 'Drill pairs',
+              date: todayIso,
+            },
+          ],
+          semanticClusters: [],
+        }),
+      }
+    );
+    return out.addedSources[0].text;
+  };
+
+  for (const sep of [' -> ', ' → ', ': ']) {
+    const text = await runWithSeparator(sep);
+    // 2 High-Conf mistakes -> tier escalates to "Worked + Faded Step"; ageDays ≈ 0 gives English score 1 vs Quant ~1.4
+    assert.match(text, /Quant(?:\s*->\s*|\s*→\s*|:\s*)SI & CI \[Score: 1\.\d+ · Worked \+ Faded Step\]/);
+    assert.match(text, /English(?:\s*->\s*|\s*→\s*|:\s*)Phrasal Verbs \[Score: 1(\.0)? · Prelims Cold Sprint\]/);
+    assert.match(text, /High-Conf/);
+  }
+});
+
+test("Step 6: get_weak_radar_and_clusters computes TASA priority and High-Conf across >10 mistakes and exposes topFocus", async () => {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const fillerMistakes = Array.from({ length: 12 }, (_, i) => ({
+    subject: 'English',
+    topic: `Filler ${i + 1}`,
+    error: 'Reading',
+    action: 'Re-read',
+    date: todayIso,
+  }));
+  const olderHighConf = {
+    subject: 'GA',
+    topic: 'SDF',
+    error: 'Conceptual',
+    action: 'Compare Reverse Repo',
+    conf: 'High',
+    date: '2026-11-25',
+  };
+  const out = await executeKbToolCore(
+    'get_weak_radar_and_clusters',
+    {},
+    { citedSources: [] },
+    {
+      getRadarData: async () => ({
+        topTopics: [
+          ['GA -> SDF', 1],
+          ['English -> Filler 1', 1],
+        ],
+        mistakes: [...fillerMistakes, olderHighConf],
+        semanticClusters: [],
+      }),
+    }
+  );
+  assert.equal(out.toolResult.recentMistakes.length, 10);
+  assert.equal(out.toolResult.topFocus[0].label, 'GA -> SDF');
+  assert.equal(out.toolResult.topFocus[0].hc, 1);
+  assert.equal(out.toolResult.topFocus[0].tier, 'Mains Trap + Hint Cue');
+  assert.ok(out.toolResult.topFocus[0].priority > out.toolResult.topFocus[1].priority);
+});
+
+test("Step 6: get_weak_radar_and_clusters routes scaffold tiers by true accuracyPct and decays by lastCorrectDate", async () => {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const out = await executeKbToolCore(
+    'get_weak_radar_and_clusters',
+    {},
+    { citedSources: [] },
+    {
+      getRadarData: async () => ({
+        topTopics: [
+          ['Quant -> Inequalities', 1],
+          ['Quant -> Percentages', 2],
+        ],
+        mistakes: [
+          { subject: 'Quant', topic: 'Inequalities', error: 'Conceptual', action: 'Sign case-split', date: todayIso },
+          { subject: 'Quant', topic: 'Percentages', error: 'Calculation', action: 'Check base', date: todayIso },
+        ],
+        topicStats: {
+          'Quant -> Inequalities': { correct: 1, wrong: 3, lastCorrectDate: '2026-11-20' },
+          'Quant -> Percentages': { correct: 9, wrong: 1, lastCorrectDate: todayIso },
+        },
+        semanticClusters: [],
+      }),
+    }
+  );
+  const ineq = out.toolResult.topFocus.find((x) => x.label === 'Quant -> Inequalities');
+  const pct = out.toolResult.topFocus.find((x) => x.label === 'Quant -> Percentages');
+  assert.equal(ineq.accuracyPct, 25);
+  assert.equal(ineq.tier, 'Worked + Faded Step');
+  assert.equal(pct.accuracyPct, 90);
+  assert.equal(pct.tier, 'Prelims Cold Sprint');
+  assert.ok(ineq.priority > pct.priority);
+});
+
 
 
 

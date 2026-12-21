@@ -1569,6 +1569,100 @@ class Test2026VectorSearchUpgrades(unittest.TestCase):
             self.assertEqual(comp_data["_flix"]["v"], 1)
             self.assertEqual(comp_data["_flix"]["n"], len(comp_data["items"]))
 
+    def test_step4_journey_sorts_high_conf_first(self):
+        payload = build_kb.build_journey_payload({
+            "chats/a.md": {
+                "date": "2026-12-20",
+                "subject": "Quant",
+                "title": "Ratio",
+                "mistakes": [
+                    {"subject": "Quant", "topic": "Ratio", "error": "Calc", "action": "Check base", "date": "2026-12-20", "conf": "Low"},
+                    {"subject": "Quant", "topic": "Ratio", "error": "Calc", "action": "Check base", "date": "2026-12-19", "conf": ""},
+                ],
+            },
+            "chats/b.md": {
+                "date": "2026-12-10",
+                "subject": "GA",
+                "title": "SDF",
+                "mistakes": [
+                    {"subject": "GA", "topic": "SDF", "error": "Conceptual", "action": "Compare Reverse Repo", "date": "2026-12-10", "conf": "high"},
+                ],
+            },
+        })
+        self.assertEqual(payload["mistakes"][0]["topic"], "SDF")
+        self.assertEqual(payload["mistakes"][0]["conf"], "High")
+        self.assertEqual(payload["top_topics"][0], ("GA -> SDF", 1))
+        self.assertEqual(payload["high_conf_counts"], {"GA -> SDF": 1})
+
+    def test_step5_lector_confusable_neighbors_and_summary(self):
+        # 1. Filters out core/ and doc_type=topic_mastery self-links; prefers topic-relevant contrast concepts
+        graph = {
+            "docs": {
+                "chats/english/Adjectives.md": {
+                    "subject": "english",
+                    "doc_type": "chat",
+                    "title": "Adjectives",
+                    "topic_slug": "adjectives",
+                    "concepts": [
+                        "adjective vs. adverb (copular verbs)",
+                        "quantifiers & determiners (few/little, fewer/less)",
+                    ],
+                },
+                "core/topic-mastery/sbi-po/english/adjectives.md": {
+                    "subject": "english",
+                    "doc_type": "topic_mastery",
+                    "title": "Adjectives Mastery",
+                    "concepts": ["adjectives"],
+                },
+                "chats/ga/sdf.md": {
+                    "subject": "general-awareness",
+                    "doc_type": "chat",
+                    "title": "Standing Deposit Facility",
+                    "topic_slug": "sdf",
+                    "concepts": ["sdf", "liquidity"],
+                },
+                "chats/ga/reverse-repo.md": {
+                    "subject": "general-awareness",
+                    "doc_type": "chat",
+                    "title": "Reverse Repo",
+                    "topic_slug": "reverse-repo",
+                    "concepts": ["reverse repo", "collateral"],
+                },
+            },
+            "neighbors": {
+                "chats/english/Adjectives.md": [
+                    {"doc_id": "core/topic-mastery/sbi-po/english/adjectives.md", "doc_type": "topic_mastery", "subject": "english", "title": "Adjectives Mastery"}
+                ],
+                "chats/ga/sdf.md": [
+                    {"doc_id": "chats/ga/reverse-repo.md", "doc_type": "chat", "subject": "general-awareness", "title": "Reverse Repo"}
+                ],
+            },
+            "chapter_neighbors": {},
+            "clusters": [],
+        }
+        # Graph neighbor wins for SDF -> Reverse Repo
+        self.assertEqual(kb_parse.pick_confusable_neighbor("GA", "SDF", graph), "Reverse Repo")
+        # Topic-relevant contrast concept wins over first concept for Quantifiers
+        self.assertIn("few/little", kb_parse.pick_confusable_neighbor("English", "Quantifiers", graph).lower())
+        # Self/mastery sheet is never returned
+        self.assertNotIn("Mastery", kb_parse.pick_confusable_neighbor("English", "Adjectives", graph))
+        # Generic words like "verbs"/"adverb" must not hijack unrelated English topics onto Adjectives.md
+        self.assertIn("phrasal", kb_parse.pick_confusable_neighbor("English", "Phrasal Verbs", graph).lower())
+        self.assertIn("inversion", kb_parse.pick_confusable_neighbor("English", "Inversion Negative Adverb", graph).lower())
+        # Sparse graph falls back to canonical SBI PO interference pairs
+        self.assertEqual(kb_parse.pick_confusable_neighbor("Reasoning", "Syllogism - Only a few", {}), "Only")
+        self.assertIn("Reverse Repo", kb_parse.pick_confusable_neighbor("GA", "SDF", {}))
+
+        summary = kb_parse.build_confusable_pairs_summary(
+            graph,
+            limit=6,
+            include_fallback=True,
+            focus_topics=[("Reasoning", "Only a few Syllogism")],
+        )
+        self.assertIn("Standing Deposit Facility <-> Reverse Repo", summary)
+        self.assertIn("Only a few Syllogism <-> Only", summary)
+        self.assertIn("SBI PO core pair", summary)
+
 
 if __name__ == "__main__":
     unittest.main()

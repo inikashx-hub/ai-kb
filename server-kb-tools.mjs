@@ -396,8 +396,7 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
         }));
       const topTopics = (Array.isArray(journey.top_topics) ? journey.top_topics : []).slice(0, 8);
       const mistakes = (Array.isArray(journey.mistakes) ? journey.mistakes : [])
-        .filter(m => !subjectFilter || String(m.subject || '').toLowerCase().includes(subjectFilter))
-        .slice(0, 10);
+        .filter(m => !subjectFilter || String(m.subject || '').toLowerCase().includes(subjectFilter));
       return { topTopics, mistakes, semanticClusters };
     },
   };

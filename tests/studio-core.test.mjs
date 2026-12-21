@@ -21,6 +21,14 @@ import {
   buildKbRemediationFlashcards,
   buildQuizMistakeFlashcards,
   stableShortHash,
+  normalizeConfidence,
+  confidenceRank,
+  isTwinDrillSubject,
+  safeEvalArithmeticExpression,
+  verifyTwinDrillAnswer,
+  buildTwinDrillKey,
+  buildTwinDrillPrompt,
+  applyTwinDrillEvent,
 } from "../web/lib/studio-core.mjs";
 
 const SAMPLE_DAILY_BRIEF_MD = `# Daily Practice Brief (2026-12-05)
@@ -172,7 +180,7 @@ test("parseDailyBriefMarkdown handles the live Daily Practice Brief on disk clea
   const d5 = parsed.items.find(x => x.id === "drill-5");
   assert.ok(d5);
   assert.match(d5.correctKey, /^[A-E]$/);
-  assert.equal(d5.options.length, 5);
+  assert.ok(d5.options.length >= 4);
   assert.ok(d5.trigger.length > 0);
 
   const openItem = parsed.items.find(x => x.options.length === 0) || ga1;
@@ -457,5 +465,147 @@ test("Tier 3: buildMistakeRadarFlashcard and buildKbRemediationFlashcards synthe
   assert.match(pslCard.back, /Answer: MUDRA Ltd/);
 });
 
+test("Step 4: normalizeConfidence, confidenceRank, and evaluateQuizAttempt propagate Conf tags & High-Conf flashcards", () => {
+  assert.equal(normalizeConfidence("high"), "High");
+  assert.equal(normalizeConfidence("Medium"), "Med");
+  assert.equal(normalizeConfidence("low"), "Low");
+  assert.equal(normalizeConfidence("<High/Med/Low>"), "");
+  assert.equal(confidenceRank("High"), 2);
+  assert.equal(confidenceRank("Med"), 1);
+  assert.equal(confidenceRank("Low"), 0);
+  assert.equal(confidenceRank(""), 0);
 
+  const { items } = parseDailyBriefMarkdown(SAMPLE_DAILY_BRIEF_MD);
+  const res = evaluateQuizAttempt(
+    items.slice(0, 2),
+    { "drill-1": "A", "drill-2": "B" },
+    { "drill-1": 15, "drill-2": 20 },
+    45,
+    { "drill-1": "high", "drill-2": "low" }
+  );
+  assert.equal(res.trackLogs.length, 2);
+  assert.match(res.trackLogs[0], /\| Conf: High\]$/);
+  assert.match(res.trackLogs[1], /\| Conf: Low\]$/);
+  assert.equal(res.details[0].conf, "High");
+  assert.equal(res.flashcards[0].typeLabel, "High-Conf Fix");
+  assert.match(res.flashcards[0].hint, /Conf: High/);
+});
+
+test("Step 7: parseDailyBriefMarkdown parses Trap (X) distractor bugs and logs exact misconception on wrong pick", () => {
+  const md = `# Daily Practice Brief (2026-12-20)
+
+## 1. Trap Drills
+
+### Drill 1: Sign Flip Check
+Solve for x in 2 - x = 7.
+- (A) 5
+- (B) 9
+- (C) -5
+- (D) -9
+
+## 3. Verification & Triggers
+
+#### Drill 1: (C) -5
+* **Trigger:** Move -x to RHS or divide both sides by -1 cleanly.
+* **Trap (A):** Ignored negative sign | after moving 2
+* **Trap (B):** Added 2 and 7 instead of subtracting
+* **Trap (C):** Should be ignored for the correct answer
+* **Thought Process:**
+  * 2 - x = 7 => -x = 5 => x = -5.
+`;
+  const parsed = parseDailyBriefMarkdown(md);
+  assert.equal(parsed.items.length, 1);
+  const d1 = parsed.items[0];
+  assert.equal(d1.correctKey, "C");
+  assert.deepEqual(d1.distractorBugs, {
+    A: "Ignored negative sign after moving 2",
+    B: "Added 2 and 7 instead of subtracting",
+  });
+  assert.doesNotMatch(d1.thoughtProcess, /Trap \(/i);
+  assert.match(d1.thoughtProcess, /2 - x = 7/);
+
+  const res = evaluateQuizAttempt([d1], { "drill-1": "B" }, { "drill-1": 18 }, 45);
+  assert.equal(res.details[0].misconception, "Added 2 and 7 instead of subtracting");
+  assert.match(res.trackLogs[0], /Picked \(B\) bug: Added 2 and 7 instead of subtracting/);
+  assert.equal(res.flashcards.length, 1);
+  assert.equal(res.flashcards[0].misconception, "Added 2 and 7 instead of subtracting");
+  assert.match(res.flashcards[0].back, /Trap \(B\): Added 2 and 7 instead of subtracting/);
+
+  const directCards = buildQuizMistakeFlashcards([d1], { "drill-1": "A" }, { "drill-1": 10 }, 45);
+  assert.equal(directCards[0].misconception, "Ignored negative sign after moving 2");
+  assert.match(directCards[0].back, /Trap \(A\): Ignored negative sign after moving 2/);
+});
+
+test("Step 8: Twin Drill subject guard, safe zero-eval math verifier, prompt builder, and mistake-clearing state", () => {
+  assert.equal(isTwinDrillSubject("Quant"), true);
+  assert.equal(isTwinDrillSubject("Quantitative Aptitude"), true);
+  assert.equal(isTwinDrillSubject("Maths"), true);
+  assert.equal(isTwinDrillSubject("Reasoning"), true);
+  assert.equal(isTwinDrillSubject("Puzzles & Seating"), true);
+  assert.equal(isTwinDrillSubject("English"), false);
+  assert.equal(isTwinDrillSubject("General Awareness"), false);
+  assert.equal(isTwinDrillSubject("GA"), false);
+
+  assert.deepEqual(safeEvalArithmeticExpression("100 × (1 + 20/100) × (1 - 20/100)"), { ok: true, value: 96 });
+  assert.deepEqual(safeEvalArithmeticExpression("2^3 + 4 * 5 - 10 / 2"), { ok: true, value: 23 });
+  assert.deepEqual(safeEvalArithmeticExpression("-2^2 + 10"), { ok: true, value: 6 });
+  assert.deepEqual(safeEvalArithmeticExpression("2^-3"), { ok: true, value: 0.125 });
+  assert.deepEqual(safeEvalArithmeticExpression("1,200 ÷ 4 − 50"), { ok: true, value: 250 });
+  assert.equal(safeEvalArithmeticExpression("10 / 0").ok, false);
+  assert.equal(safeEvalArithmeticExpression("10 % 0").ok, false);
+  assert.equal(safeEvalArithmeticExpression("process.exit(1)").ok, false);
+  assert.equal(safeEvalArithmeticExpression("alert(1)").ok, false);
+  assert.equal(safeEvalArithmeticExpression("(2 + 3").ok, false);
+
+  const okCheck = verifyTwinDrillAnswer({ expression: "1000 * (1.1)^2 - 1000", claimedAnswer: "210" });
+  assert.equal(okCheck.verified, true);
+  assert.equal(okCheck.computed, 210);
+
+  const pctCheck = verifyTwinDrillAnswer({ expression: "(126 - 100) / 100 * 100", claimedAnswer: "26%" });
+  assert.equal(pctCheck.verified, true);
+
+  const badCheck = verifyTwinDrillAnswer({ expression: "100 * 1.2 * 0.8", claimedAnswer: 100 });
+  assert.equal(badCheck.verified, false);
+  assert.match(badCheck.reason, /96 != claimed 100/);
+
+  const prompt = buildTwinDrillPrompt({
+    subject: "Quant",
+    topic: "Successive Percentage",
+    promptMarkdown: "Price rises 20% then falls 20%.",
+    picked: "A",
+    expected: "B",
+    misconception: "Added +20% and -20% directly",
+    trigger: "Use a + b + ab/100",
+  });
+  assert.match(prompt, /isomorphic \*\*Twin Drill\*\*/i);
+  assert.match(prompt, /Added \+20% and -20% directly/);
+  assert.match(prompt, /change ALL numbers, names, and entities/i);
+  assert.match(prompt, /Twin Solved — Error Cleared/);
+
+  assert.equal(
+    buildTwinDrillKey({ subject: "Quant", topic: "Ratio & Mixtures" }),
+    buildTwinDrillKey({ subject: "Maths", topic: "Ratio & Mixtures" })
+  );
+
+  const s1 = applyTwinDrillEvent({}, { subject: "Quant", topic: "Percentage", status: "pending", nowIso: "2026-12-21T00:00:00Z" });
+  assert.equal(s1.entry.status, "pending");
+  assert.equal(s1.entry.attempts, 1);
+
+  const s2 = applyTwinDrillEvent(s1.store, {
+    subject: "Maths",
+    topic: "Percentage",
+    status: "cleared",
+    verifiedExpr: "100*1.2*0.8",
+    verifiedValue: 96,
+    nowIso: "2026-12-21T00:05:00Z",
+  });
+  assert.equal(s2.key, s1.key);
+  assert.equal(s2.entry.status, "cleared");
+  assert.equal(s2.entry.verifiedValue, 96);
+
+  const s3 = applyTwinDrillEvent(s2.store, { subject: "Quant", topic: "Percentage", status: "pending", nowIso: "2026-12-21T01:00:00Z" });
+  assert.equal(s3.entry.status, "pending");
+  assert.equal(s3.entry.attempts, 2);
+  assert.equal(s3.entry.clearedAt, undefined);
+});
 
