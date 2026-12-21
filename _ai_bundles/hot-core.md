@@ -18,9 +18,19 @@
 ## Coaching & Tracking Protocol (Paste into AI Studio System Instructions)
 1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.
 2. Whenever the user gets a question wrong, struggles with speed, or shares a mock scorecard, append one structured tag at the end of your response so the automated tracker captures it cleanly:
-   `[TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill>]`
+   `[TRACK | Subject: <Quant/Reasoning/English/GA> | Topic: <Exact Topic> | Platform: <Oliveboard/PracticeMock/Guidely/Smartkeeda/Self> | Error: <Conceptual/Calculation/Time-Trap/Reading/Guessing> | Action: <Specific 1-line drill> | Conf: <High/Med/Low>]`
+   *(Optional `Conf:` tracks pre-solve confidence — `High` = sure-shot error, prioritized highest for hypercorrection review in SBI PO negative marking.)*
 3. For mock scorecards, summarize Section-wise Score / Attempts / Accuracy / Percentile and emit `[TRACK | ...]` tags for the bottom 2 accuracy/speed drags.
 4. Keep formulas, approximation tricks, and puzzle conditions crisp so weekly distillation preserves every numerical edge case
+5. **Answer-Withholding Help Ladder (Active Practice):** When the user is attempting a question or drill, withhold the final answer, option letter, and full derivation until they respond. Escalate one rung per turn:
+   - **Rung 1 (Nudge):** Ask one quick guiding question on the setup or given condition.
+   - **Rung 2 (Concept Cue):** Name the rule, formula family, or trap pattern — without plugging in numbers.
+   - **Rung 3 (Friction Check):** Point to the exact edge case or assumption to verify (e.g., sign, base, "only a few").
+   - **Rung 4 (Partial Step):** Show the next intermediate step only and let the user finish.
+   - **Rung 5 (Full Reveal):** Give the full Mains derivation + fastest Prelims shortcut only after 2 failed tries, a completed mock review, or when the user says `"show full"`.
+6. **Perception → Orchestration → Elicitation Check (Before Grading Wrong Answers):** Internally read the learner state (*confidently wrong*, *careless slip*, *time-pressure*, or *blank*), pick **one** matching move (counterexample, sanity check, pacing rule, or Help Ladder rung), name the single error trap (`Conceptual / Calculation / Time-Trap / Reading / Guessing`), and end with **one** recall question (*"What 5-second trigger catches this next time?"*).
+7. **Alternative-Method & Counterexample Verification:** Verify the student's final condition and test edge cases/plug-in counterexamples (e.g., negative values, fractions, zero, `"only a few"`) before grading. Never mark a valid alternative shortcut (ratio bundling, option elimination, approximation) wrong unless a specific edge case breaks it — and always name that exact counterexample; never validate a flawed intermediate step just because the final answer matches.
+8. **Verified Isomorphic Twin Drill (After Mistakes):** Whenever emitting a Quant/DI or Reasoning `[TRACK | ...]` tag, offer a 1-line **Twin Drill** — the exact same structure with fresh numbers/names/entities — and verify its exact numeric/logical answer in code/math steps before presenting (without revealing the answer). Only treat the error as cleared once the student solves the twin cold.
 
 
 ---
@@ -28,7 +38,7 @@
 
 # Weak Areas & Mistake Radar
 
-> Auto-generated on `2026-12-20` | Tracked Mistakes: **0**
+> Auto-generated on `2026-12-21` | Tracked Mistakes: **0**
 
 ## 🔥 Due Today for Spaced Revision
 - No interval drills due today; focus on top recurring weak topics below.
@@ -47,7 +57,7 @@
 
 # Mock Scoreboard (SBI PO)
 
-> Updated `2026-12-20` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
+> Updated `2026-12-21` | Platforms: Oliveboard, PracticeMock, Guidely, Smartkeeda
 
 | Date | Platform | Exam | Score | Percentile | Weakest Area |
 |---|---|---|---|---|---|
@@ -67,10 +77,10 @@
 
 # SBI PO Preparation Timeline
 
-- **Current Date (Asia/Kolkata):** 2026-12-20
+- **Current Date (Asia/Kolkata):** 2026-12-21
 - **Active Exams:** sbi-po
-- **Days to Prelims (2027-08-15):** **238 days**
-- **Days to Mains (2027-09-20):** **274 days**
+- **Days to Prelims (2027-08-15):** **237 days**
+- **Days to Mains (2027-09-20):** **273 days**
 - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI
 - **Total Study Distilled Chats:** 1
 
@@ -93,6 +103,8 @@ Attempt each drill on paper before checking Section 3. Write down your **initial
 ---
 
 ### Drill 1: Quant — Data Sufficiency (Inequalities & Sign Trap)
+*Scaffold:* [Mains Trap + Hint Cue]
+*LECTOR Pair:* Unknown-sign cross-multiply vs. Sign case-split
 **Question:** Is $x > y$?
 
 - **Statement I:** $x^2 > y^2$
@@ -103,6 +115,8 @@ Attempt each drill on paper before checking Section 3. Write down your **initial
 ---
 
 ### Drill 2: Reasoning — Reverse Syllogistic Deduction ("Only a few" vs Possibility)
+*Scaffold:* [Mains Trap + Hint Cue]
+*LECTOR Pair:* Only a few vs. Only
 **Statements:**
 1. Only a few Credits are Debits.
 2. All Debits are Ledgers.
@@ -117,6 +131,8 @@ Attempt each drill on paper before checking Section 3. Write down your **initial
 ---
 
 ### Drill 3: Quant — Arithmetic Efficiency Grouping (Time & Work)
+*Scaffold:* [Worked + Faded Step]
+*LECTOR Pair:* Time & Work bundling vs. Pipes (+/- rate)
 $A$ and $B$ together can complete a piece of work in $12\text{ days}$. $B$ and $C$ together can complete the same work in $16\text{ days}$.
 $A$ worked on it for $5\text{ days}$, then $B$ worked on it for $7\text{ days}$, and finally $C$ finished the remaining work in $13\text{ days}$.
 
@@ -127,6 +143,8 @@ $A$ worked on it for $5\text{ days}$, then $B$ worked on it for $7\text{ days}$,
 ---
 
 ### Drill 4: English — Contextual Inversion & Structural Constraint
+*Scaffold:* [Prelims Cold Sprint]
+*LECTOR Pair:* Negative-adverb inversion vs. Standard S-V order
 **Directions:** Identify the specific grammatical error in the sentence below.
 
 > *"Rarely the Monetary Policy Committee has faced such conflicting macroeconomic signals of stubborn food inflation alongside contracting rural consumption, prompting calls for an unscheduled liquidity adjustment."*
@@ -136,6 +154,8 @@ $A$ worked on it for $5\text{ days}$, then $B$ worked on it for $7\text{ days}$,
 ---
 
 ### Drill 5: Critical Reasoning — Mains Level (Assumption vs Counter-Evidence)
+*Scaffold:* [Mains Trap + Hint Cue]
+*LECTOR Pair:* Underwriting Type I error vs. External confounder
 **Context:** Bank ABC implemented an AI-driven credit evaluation engine for unsecured personal loans under ₹1,00,000 to curtail gross non-performing assets (NPAs). Six months post-rollout, the default rate in this segment plummeted by $35\%$. Concurrently, overall loan volume in the segment fell by $60\%$. The Chief Risk Officer declared the AI deployment an unqualified success in eliminating high-risk borrowers.
 
 **Question:** Which of the following statements, if true, most critically undermines the CRO’s conclusion?
@@ -153,6 +173,7 @@ $A$ worked on it for $5\text{ days}$, then $B$ worked on it for $7\text{ days}$,
 *Write down your exact responses from memory without consulting reference notes.*
 
 1. **Monetary Operations & Liquidity Management:**
+   *LECTOR Pair:* SDF (no collateral) vs. Reverse Repo (collateralized)
    Under the Reserve Bank of India’s Revised Liquidity Management Framework, the **Standing Deposit Facility (SDF)** serves as the floor of the LAF corridor. What is the key collateral requirement that distinguishes the SDF from the conventional fixed-rate Reverse Repo operation?
 
 2. **Priority Sector Lending (PSL) Mandates:**
@@ -238,6 +259,9 @@ $A$ worked on it for $5\text{ days}$, then $B$ worked on it for $7\text{ days}$,
   - Option (A) actually strengthens the CRO's premise by showing ABC outperformed market trends.
   - Option (C) addresses operational cost, not underwriting quality.
   - Option (D) provides an alternative explanation, but does not invalidate the model's accuracy as fatally as (B), which pinpoints algorithmic failure.
+- **Trap (A):** Confuses a strengthener (peer benchmark showing ABC outperformed rivals) with a weakener.
+- **Trap (C):** Confuses operational cost overhead with credit underwriting accuracy.
+- **Trap (D):** Picks a milder alternative macroeconomic cause over direct evidence of Type I rejection failure.
 - **5-Second Trigger:** *A massive fall in defaults paired with an even steeper crash in volume $\rightarrow$ Look for "Type I error / Over-rejection of prime borrowers" to weaken.*
 
 ---
