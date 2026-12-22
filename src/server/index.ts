@@ -23,6 +23,7 @@ import { registerSearchPackRoutes } from './routes/search-pack.js';
 import { registerAudioDecisionRoutes } from './routes/audio-decisions.js';
 import { registerSandboxCodingRoutes } from './routes/sandbox-coding.js';
 import { registerShareRoutes } from './routes/shares.js';
+import { registerPlaygroundRoutes } from './routes/playground.js';
 import type { ServerRuntimeContext } from './types.js';
 
 export function startServer() {
@@ -255,6 +256,7 @@ export function startServer() {
   registerAudioDecisionRoutes(app, ctx);
   registerSandboxCodingRoutes(app, ctx);
   registerShareRoutes(app, ctx);
+  registerPlaygroundRoutes(app, ctx);
 
   app.use(
     express.static(ROOT_REAL, {

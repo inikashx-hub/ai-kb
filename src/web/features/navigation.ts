@@ -90,6 +90,7 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
     make: "view-make",
     tasks: "view-tasks",
     mcp: "view-mcp",
+    playground: "view-playground",
     search: "view-search",
     semantic: "view-semantic",
     journey: "view-journey",
@@ -136,6 +137,8 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
     void hooks.refreshTasksData();
   } else if (m === "mcp") {
     hooks.enterMcpTab(typeof sub === "string" ? sub : "");
+  } else if (m === "playground") {
+    hooks.renderPlaygroundView();
   } else if (m === "search") {
     hooks.renderDocSearch();
   } else if (m === "semantic") {

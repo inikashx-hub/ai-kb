@@ -187,7 +187,7 @@ export function buildOutcomeErrorSignature(toolName = '', result = null) {
  * consecutively across the sliding window of the last `windowRounds` rounds,
  * or formed a period-2 / period-3 call-sequence cycle (arXiv:2511.10650).
  */
-export function evaluateRepeatToolCalls({ history = [], calls = [], windowRounds = DEFAULT_REPEAT_WINDOW_ROUNDS, threshold = DEFAULT_REPEAT_THRESHOLD, } = {}) {
+export function evaluateRepeatToolCalls({ history = [], calls = [], windowRounds = DEFAULT_REPEAT_WINDOW_ROUNDS, threshold = DEFAULT_REPEAT_THRESHOLD, enableCycleDetection = true, } = {}) {
     const win = Math.max(2, Math.min(8, Number(windowRounds) || DEFAULT_REPEAT_WINDOW_ROUNDS));
     const reqCount = Math.max(2, Math.min(win, Number(threshold) || DEFAULT_REPEAT_THRESHOLD));
     const prevHistory = normalizeRepeatHistory(history, win);
@@ -231,8 +231,8 @@ export function evaluateRepeatToolCalls({ history = [], calls = [], windowRounds
             promptMessage: `Stopped repeated loop: "${toolName}" was invoked with identical arguments across ${matchedCount} consecutive rounds. Review the last error/output or provide updated instructions before retrying.`,
         };
     }
-    const cycle = detectCallCycle(prevCycleHistory, currentSigs);
-    if (cycle.cycled) {
+    const cycle = enableCycleDetection !== false ? detectCallCycle(prevCycleHistory, currentSigs) : null;
+    if (cycle && cycle.cycled) {
         return {
             repeated: true,
             reason: 'cycle_detected',
@@ -305,7 +305,7 @@ export function normalizeLoopGuardState(rawState = null, { windowRounds = DEFAUL
         loopRecoveryAttempted: Boolean(rawState.loopRecoveryAttempted),
     };
 }
-export function createRepeatCallDetector({ windowRounds = DEFAULT_REPEAT_WINDOW_ROUNDS, threshold = DEFAULT_REPEAT_THRESHOLD, errorStagnationThreshold = DEFAULT_ERROR_STAGNATION_THRESHOLD, initialHistory = [], initialState = null, } = {}) {
+export function createRepeatCallDetector({ windowRounds = DEFAULT_REPEAT_WINDOW_ROUNDS, threshold = DEFAULT_REPEAT_THRESHOLD, errorStagnationThreshold = DEFAULT_ERROR_STAGNATION_THRESHOLD, enableCycleDetection = true, enableErrorStagnation = true, initialHistory = [], initialState = null, } = {}) {
     const cycleCap = Math.max(windowRounds, DEFAULT_CYCLE_WINDOW_ROUNDS);
     const stagnationCap = Math.max(2, Math.min(8, Number(errorStagnationThreshold) || DEFAULT_ERROR_STAGNATION_THRESHOLD));
     const seedCycle = Array.isArray(initialState?.cycleHistory) ? initialState.cycleHistory : initialHistory;
@@ -315,7 +315,13 @@ export function createRepeatCallDetector({ windowRounds = DEFAULT_REPEAT_WINDOW_
     let outcomeErrorHistory = normalizeOutcomeErrorHistory(initialState?.outcomeErrorHistory, stagnationCap);
     return {
         checkAndRecord(calls = []) {
-            const verdict = evaluateRepeatToolCalls({ history: cycleHistory, calls, windowRounds, threshold });
+            const verdict = evaluateRepeatToolCalls({
+                history: cycleHistory,
+                calls,
+                windowRounds,
+                threshold,
+                enableCycleDetection,
+            });
             const curSigs = Array.from(new Set((Array.isArray(calls) ? calls : [])
                 .map(fc => {
                 const name = String(fc?.name || fc?.toolName || '').trim();
@@ -327,7 +333,7 @@ export function createRepeatCallDetector({ windowRounds = DEFAULT_REPEAT_WINDOW_
             if (verdict.repeated) {
                 return { ...verdict, nextHistory: history.map(r => [...r]) };
             }
-            if (outcomeErrorHistory.length >= stagnationCap) {
+            if (enableErrorStagnation !== false && outcomeErrorHistory.length >= stagnationCap) {
                 const recentErrors = outcomeErrorHistory.slice(-stagnationCap);
                 const targetSig = recentErrors[0].errorSig;
                 const targetTool = recentErrors[0].toolName;

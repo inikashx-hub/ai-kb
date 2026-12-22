@@ -24,6 +24,7 @@ export interface FeatureHooks {
   scheduleBoundaryProactiveCheck: (ctx?: BoundaryCheckContext) => void;
   renderTutorAll: () => void;
   enterMcpTab: (sub?: string) => void;
+  renderPlaygroundView: () => void;
 
   // Cross-feature callbacks breaking cycles inside src/web/features/
   renderTasksRoutinesList: () => void;
@@ -54,6 +55,7 @@ const defaultHooks: FeatureHooks = {
   scheduleBoundaryProactiveCheck: NOOP,
   renderTutorAll: NOOP,
   enterMcpTab: NOOP,
+  renderPlaygroundView: NOOP,
   renderTasksRoutinesList: NOOP,
   openProjectTutorWithSeed: NOOP,
   executeThreadTurn: NOOP,

@@ -116,6 +116,7 @@ export const WORKSPACE_READ_TOOLS = new Set([
   'ws_calendar_list_events',
   'ws_gmail_search_messages',
   'ws_drive_search_files',
+  'ws_drive_list_folders',
   'ws_drive_read_file',
   'ws_tasks_list',
   'ws_morning_brief_sync',
@@ -126,6 +127,7 @@ export const WORKSPACE_WRITE_TOOLS = new Set([
   'ws_gmail_create_draft',
   'ws_gmail_send_draft',
   'ws_drive_save_note',
+  'ws_drive_update_note',
   'ws_tasks_upsert',
 ]);
 
@@ -452,16 +454,59 @@ export function buildGmailSendOrDraftRequest({
   };
 }
 
-export function buildDriveListRequest({ q = '', pageSize = 12 }: { q?: string; pageSize?: number } = {}) {
+export function buildDriveListRequest({
+  q = '',
+  pageSize = 12,
+  folderId = '',
+  markdownOnly = false,
+}: { q?: string; pageSize?: number; folderId?: string; markdownOnly?: boolean } = {}) {
   const term = String(q || '').trim().replace(/'/g, "\\'");
-  const qClause = term
-    ? `trashed = false and (name contains '${term}' or fullText contains '${term}')`
-    : 'trashed = false';
+  const cleanFolderId = String(folderId || '').trim().replace(/'/g, "\\'");
+  const clauses: string[] = ['trashed = false', "mimeType != 'application/vnd.google-apps.folder'"];
+  if (cleanFolderId) {
+    clauses.push(`'${cleanFolderId}' in parents`);
+  }
+  if (markdownOnly) {
+    clauses.push(
+      "(mimeType = 'text/markdown' or mimeType = 'text/plain' or mimeType = 'application/vnd.google-apps.document' or name contains '.md')"
+    );
+  }
+  if (term) {
+    clauses.push(`(name contains '${term}' or fullText contains '${term}')`);
+  }
   const params = new URLSearchParams({
-    q: qClause,
-    pageSize: String(Math.max(1, Math.min(30, Number(pageSize) || 12))),
+    q: clauses.join(' and '),
+    pageSize: String(Math.max(1, Math.min(40, Number(pageSize) || 12))),
     orderBy: 'modifiedTime desc',
-    fields: 'files(id,name,mimeType,modifiedTime,size,webViewLink)',
+    fields: 'files(id,name,mimeType,modifiedTime,headRevisionId,size,webViewLink,parents,appProperties,capabilities(canEdit))',
+  });
+  return {
+    method: 'GET',
+    url: `https://www.googleapis.com/drive/v3/files?${params.toString()}`,
+  };
+}
+
+export function buildDriveGetMetaRequest(fileId = '') {
+  const id = encodeURIComponent(String(fileId || '').trim());
+  if (!id) throw new Error('Google Drive fileId is required.');
+  const fields = 'id,name,mimeType,modifiedTime,headRevisionId,size,webViewLink,parents,appProperties,capabilities(canEdit)';
+  return {
+    method: 'GET',
+    url: `https://www.googleapis.com/drive/v3/files/${id}?fields=${encodeURIComponent(fields)}`,
+  };
+}
+
+export function buildDriveListFoldersRequest({ q = '', pageSize = 20 }: { q?: string; pageSize?: number } = {}) {
+  const term = String(q || '').trim().replace(/'/g, "\\'");
+  const clauses: string[] = ['trashed = false', "mimeType = 'application/vnd.google-apps.folder'"];
+  if (term) {
+    clauses.push(`name contains '${term}'`);
+  }
+  const params = new URLSearchParams({
+    q: clauses.join(' and '),
+    pageSize: String(Math.max(1, Math.min(40, Number(pageSize) || 20))),
+    orderBy: 'modifiedTime desc',
+    fields: 'files(id,name,mimeType,modifiedTime,webViewLink,parents)',
   });
   return {
     method: 'GET',
@@ -486,18 +531,43 @@ export function buildDriveReadRequest(fileId = '', mimeType = '') {
   };
 }
 
+function sanitizeDriveAppProperties(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = String(k || '').replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 48);
+    if (!key) continue;
+    out[key] = String(v ?? '').slice(0, 120);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export function buildDriveCreateNoteRequest({
   name = '',
   content = '',
   mimeType = 'text/markdown',
-}: { name?: string; content?: string; mimeType?: string } = {}) {
+  folderId = '',
+  appProperties,
+}: {
+  name?: string;
+  content?: string;
+  mimeType?: string;
+  folderId?: string;
+  appProperties?: Record<string, string>;
+} = {}) {
   const cleanName = String(name || `Study-Note-${Date.now()}.md`).trim().slice(0, 140);
   const cleanContent = String(content || '').slice(0, 60000);
   if (!cleanContent.trim()) {
     throw new Error('Note content cannot be empty.');
   }
+  const meta: Record<string, unknown> = { name: cleanName, mimeType };
+  const cleanFolder = String(folderId || '').trim();
+  if (cleanFolder) meta.parents = [cleanFolder];
+  const safeProps = sanitizeDriveAppProperties(appProperties);
+  if (safeProps) meta.appProperties = safeProps;
+
   const boundary = `aikb_drive_${Date.now().toString(36)}`;
-  const metaJson = JSON.stringify({ name: cleanName, mimeType });
+  const metaJson = JSON.stringify(meta);
   const multipartBody = [
     `--${boundary}`,
     'Content-Type: application/json; charset=UTF-8',
@@ -512,21 +582,76 @@ export function buildDriveCreateNoteRequest({
 
   return {
     method: 'POST',
-    url: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,webViewLink,modifiedTime',
+    url: 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,webViewLink,modifiedTime,headRevisionId,parents,appProperties,capabilities(canEdit)',
+    contentType: `multipart/related; boundary=${boundary}`,
+    body: multipartBody,
+  };
+}
+
+export function buildDriveUpdateNoteRequest({
+  fileId = '',
+  name = '',
+  content = '',
+  mimeType = 'text/markdown',
+  appProperties,
+}: {
+  fileId?: string;
+  name?: string;
+  content?: string;
+  mimeType?: string;
+  appProperties?: Record<string, string>;
+} = {}) {
+  const id = encodeURIComponent(String(fileId || '').trim());
+  if (!id) throw new Error('Google Drive fileId is required to update a draft.');
+  const cleanContent = String(content || '').slice(0, 60000);
+  if (!cleanContent.trim()) {
+    throw new Error('Note content cannot be empty.');
+  }
+  const meta: Record<string, unknown> = { mimeType };
+  const cleanName = String(name || '').trim().slice(0, 140);
+  if (cleanName) meta.name = cleanName;
+  const safeProps = sanitizeDriveAppProperties(appProperties);
+  if (safeProps) meta.appProperties = safeProps;
+
+  const boundary = `aikb_drive_upd_${Date.now().toString(36)}`;
+  const metaJson = JSON.stringify(meta);
+  const multipartBody = [
+    `--${boundary}`,
+    'Content-Type: application/json; charset=UTF-8',
+    '',
+    metaJson,
+    `--${boundary}`,
+    `Content-Type: ${mimeType}; charset=UTF-8`,
+    '',
+    cleanContent,
+    `--${boundary}--`,
+  ].join('\r\n');
+
+  return {
+    method: 'PATCH',
+    url: `https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=multipart&fields=id,name,mimeType,webViewLink,modifiedTime,headRevisionId,parents,appProperties,capabilities(canEdit)`,
     contentType: `multipart/related; boundary=${boundary}`,
     body: multipartBody,
   };
 }
 
 export function normalizeDriveFileItem(file: any = {}, slot = 'misc', slotDefs: any = null) {
+  const rawProps = file?.appProperties && typeof file.appProperties === 'object' ? file.appProperties : undefined;
+  const appProperties = sanitizeDriveAppProperties(rawProps);
+  const canEdit = typeof file?.capabilities?.canEdit === 'boolean' ? file.capabilities.canEdit : undefined;
   return {
     id: String(file?.id || ''),
     slot: getSlotConfig(slot, slotDefs).id,
     name: String(file?.name || 'Untitled File').slice(0, 200),
     mimeType: String(file?.mimeType || ''),
     modifiedTime: String(file?.modifiedTime || ''),
+    headRevisionId: file?.headRevisionId ? String(file.headRevisionId) : undefined,
     size: file?.size ? Number(file.size) : 0,
     webViewLink: String(file?.webViewLink || ''),
+    parents: Array.isArray(file?.parents) ? file.parents.map((p: unknown) => String(p)) : undefined,
+    appProperties,
+    canEdit,
+    isAppCreated: appProperties?.aikbSource === 'playground',
   };
 }
 
@@ -1139,6 +1264,8 @@ export async function executeWorkspaceProxyAction({
     ws_gmail_send_draft: 'ws_gmail_send_draft',
     drive_save_note: 'ws_drive_save_note',
     ws_drive_save_note: 'ws_drive_save_note',
+    drive_update_note: 'ws_drive_update_note',
+    ws_drive_update_note: 'ws_drive_update_note',
     tasks_upsert: 'ws_tasks_upsert',
     ws_tasks_upsert: 'ws_tasks_upsert',
   };
@@ -1253,15 +1380,34 @@ export async function executeWorkspaceProxyAction({
     return { ok: true, slot: routed.slot, slotLabel: routed.label, files };
   }
 
+  if (normalizedAction === 'drive_list_folders' || normalizedAction === 'ws_drive_list_folders') {
+    const reqDef = buildDriveListFoldersRequest(args);
+    const json = await googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal });
+    const folders = (Array.isArray(json?.files) ? json.files : []).map((f: Record<string, unknown>) => normalizeDriveFileItem(f, routed.slot, slots));
+    return { ok: true, slot: routed.slot, slotLabel: routed.label, folders };
+  }
+
+  if (normalizedAction === 'drive_get_file_meta' || normalizedAction === 'ws_drive_get_file_meta') {
+    const reqDef = buildDriveGetMetaRequest(args?.fileId);
+    const json = await runSlotCall(() => googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal }));
+    return { ok: true, slot: routed.slot, slotLabel: routed.label, file: normalizeDriveFileItem(json, routed.slot, slots) };
+  }
+
   if (normalizedAction === 'drive_read_file' || normalizedAction === 'ws_drive_read_file') {
     const reqDef = buildDriveReadRequest(args?.fileId, args?.mimeType);
     const content = await googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal });
-    const textContent = typeof content === 'string' ? content.slice(0, 12000) : JSON.stringify(content, null, 2).slice(0, 12000);
+    const textContent = typeof content === 'string' ? content.slice(0, 60000) : JSON.stringify(content, null, 2).slice(0, 60000);
     return { ok: true, slot: routed.slot, slotLabel: routed.label, fileId: args?.fileId || '', content: textContent };
   }
 
   if (normalizedAction === 'drive_save_note' || normalizedAction === 'ws_drive_save_note') {
     const reqDef = buildDriveCreateNoteRequest(args);
+    const json = await googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal });
+    return { ok: true, slot: routed.slot, slotLabel: routed.label, file: normalizeDriveFileItem(json, routed.slot, slots) };
+  }
+
+  if (normalizedAction === 'drive_update_note' || normalizedAction === 'ws_drive_update_note') {
+    const reqDef = buildDriveUpdateNoteRequest(args);
     const json = await googleFetchJsonOrText({ ...reqDef, token, fetchFn, signal });
     return { ok: true, slot: routed.slot, slotLabel: routed.label, file: normalizeDriveFileItem(json, routed.slot, slots) };
   }

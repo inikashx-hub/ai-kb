@@ -129,7 +129,20 @@ export declare function buildGmailSendOrDraftRequest({ mode, to, subject, body, 
         };
     };
 };
-export declare function buildDriveListRequest({ q, pageSize }?: {
+export declare function buildDriveListRequest({ q, pageSize, folderId, markdownOnly, }?: {
+    q?: string;
+    pageSize?: number;
+    folderId?: string;
+    markdownOnly?: boolean;
+}): {
+    method: string;
+    url: string;
+};
+export declare function buildDriveGetMetaRequest(fileId?: string): {
+    method: string;
+    url: string;
+};
+export declare function buildDriveListFoldersRequest({ q, pageSize }?: {
     q?: string;
     pageSize?: number;
 }): {
@@ -140,10 +153,24 @@ export declare function buildDriveReadRequest(fileId?: string, mimeType?: string
     method: string;
     url: string;
 };
-export declare function buildDriveCreateNoteRequest({ name, content, mimeType, }?: {
+export declare function buildDriveCreateNoteRequest({ name, content, mimeType, folderId, appProperties, }?: {
     name?: string;
     content?: string;
     mimeType?: string;
+    folderId?: string;
+    appProperties?: Record<string, string>;
+}): {
+    method: string;
+    url: string;
+    contentType: string;
+    body: string;
+};
+export declare function buildDriveUpdateNoteRequest({ fileId, name, content, mimeType, appProperties, }?: {
+    fileId?: string;
+    name?: string;
+    content?: string;
+    mimeType?: string;
+    appProperties?: Record<string, string>;
 }): {
     method: string;
     url: string;
@@ -156,8 +183,13 @@ export declare function normalizeDriveFileItem(file?: any, slot?: string, slotDe
     name: string;
     mimeType: string;
     modifiedTime: string;
+    headRevisionId: string | undefined;
     size: number;
     webViewLink: string;
+    parents: any;
+    appProperties: Record<string, string> | undefined;
+    canEdit: any;
+    isAppCreated: boolean;
 };
 export declare function buildTasksListRequest({ tasklistId, showCompleted, maxResults, }?: {
     tasklistId?: string;
@@ -745,9 +777,10 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     messageId?: undefined;
     threadId?: undefined;
     files?: undefined;
+    folders?: undefined;
+    file?: undefined;
     fileId?: undefined;
     content?: undefined;
-    file?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
@@ -773,9 +806,10 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     messageId?: undefined;
     threadId?: undefined;
     files?: undefined;
+    folders?: undefined;
+    file?: undefined;
     fileId?: undefined;
     content?: undefined;
-    file?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
@@ -790,9 +824,10 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     messageId?: undefined;
     threadId?: undefined;
     files?: undefined;
+    folders?: undefined;
+    file?: undefined;
     fileId?: undefined;
     content?: undefined;
-    file?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
@@ -807,9 +842,10 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     draftOnly?: undefined;
     threadId?: undefined;
     files?: undefined;
+    folders?: undefined;
+    file?: undefined;
     fileId?: undefined;
     content?: undefined;
-    file?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
@@ -824,9 +860,10 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     messageId: any;
     threadId?: undefined;
     files?: undefined;
+    folders?: undefined;
+    file?: undefined;
     fileId?: undefined;
     content?: undefined;
-    file?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
@@ -841,9 +878,10 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     messageId: any;
     threadId: any;
     files?: undefined;
+    folders?: undefined;
+    file?: undefined;
     fileId?: undefined;
     content?: undefined;
-    file?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
@@ -858,9 +896,10 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     slot: string;
     slotLabel: string;
     files: any;
+    folders?: undefined;
+    file?: undefined;
     fileId?: undefined;
     content?: undefined;
-    file?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
@@ -875,9 +914,10 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     ok: boolean;
     slot: string;
     slotLabel: string;
-    fileId: any;
-    content: string;
+    folders: any;
     file?: undefined;
+    fileId?: undefined;
+    content?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
@@ -889,8 +929,7 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     messageId?: undefined;
     threadId?: undefined;
     files?: undefined;
-    fileId?: undefined;
-    content?: undefined;
+    folders?: undefined;
     ok: boolean;
     slot: string;
     slotLabel: string;
@@ -900,9 +939,16 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
         name: string;
         mimeType: string;
         modifiedTime: string;
+        headRevisionId: string | undefined;
         size: number;
         webViewLink: string;
+        parents: any;
+        appProperties: Record<string, string> | undefined;
+        canEdit: any;
+        isAppCreated: boolean;
     };
+    fileId?: undefined;
+    content?: undefined;
     tasks?: undefined;
     task?: undefined;
 } | {
@@ -914,9 +960,28 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     messageId?: undefined;
     threadId?: undefined;
     files?: undefined;
+    folders?: undefined;
+    file?: undefined;
+    ok: boolean;
+    slot: string;
+    slotLabel: string;
+    fileId: any;
+    content: string;
+    tasks?: undefined;
+    task?: undefined;
+} | {
+    events?: undefined;
+    event?: undefined;
+    messages?: undefined;
+    draftOnly?: undefined;
+    draftId?: undefined;
+    messageId?: undefined;
+    threadId?: undefined;
+    files?: undefined;
+    folders?: undefined;
+    file?: undefined;
     fileId?: undefined;
     content?: undefined;
-    file?: undefined;
     ok: boolean;
     slot: string;
     slotLabel: string;
@@ -931,9 +996,10 @@ export declare function executeWorkspaceProxyAction({ action, slot, subject, top
     messageId?: undefined;
     threadId?: undefined;
     files?: undefined;
+    folders?: undefined;
+    file?: undefined;
     fileId?: undefined;
     content?: undefined;
-    file?: undefined;
     tasks?: undefined;
     ok: boolean;
     slot: string;

@@ -123,11 +123,12 @@ export declare function buildOutcomeErrorSignature(toolName?: string, result?: u
  * consecutively across the sliding window of the last `windowRounds` rounds,
  * or formed a period-2 / period-3 call-sequence cycle (arXiv:2511.10650).
  */
-export declare function evaluateRepeatToolCalls({ history, calls, windowRounds, threshold, }?: {
+export declare function evaluateRepeatToolCalls({ history, calls, windowRounds, threshold, enableCycleDetection, }?: {
     history?: any[];
     calls?: any[];
     windowRounds?: number;
     threshold?: number;
+    enableCycleDetection?: boolean;
 }): {
     repeated: boolean;
     reason: 'exact_repeat';
@@ -180,10 +181,12 @@ export declare function normalizeLoopGuardState(rawState?: any, { windowRounds, 
     errorStagnationThreshold?: number;
     patienceRounds?: number;
 }): LoopGuardState | null;
-export declare function createRepeatCallDetector({ windowRounds, threshold, errorStagnationThreshold, initialHistory, initialState, }?: {
+export declare function createRepeatCallDetector({ windowRounds, threshold, errorStagnationThreshold, enableCycleDetection, enableErrorStagnation, initialHistory, initialState, }?: {
     windowRounds?: number;
     threshold?: number;
     errorStagnationThreshold?: number;
+    enableCycleDetection?: boolean;
+    enableErrorStagnation?: boolean;
     initialHistory?: any[];
     initialState?: RepeatDetectorState | null;
 }): {

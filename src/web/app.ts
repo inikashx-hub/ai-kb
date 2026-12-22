@@ -21,6 +21,7 @@ import {
 import { executeThreadTurn, initTutorBindings, renderTutorAll } from "./features/tutor-chat.js";
 import { refreshEdgeAuthStatus } from "./features/tutor-edge.js";
 import { enterMcpTab, loadMcpConnectors } from "./features/tutor-mcp.js";
+import { renderPlaygroundView } from "./features/playground.js";
 import {
   loadProjectThreads,
   refreshSeedArtifactsFromData,
@@ -125,6 +126,7 @@ export function bootstrapApp(): void {
     scheduleBoundaryProactiveCheck,
     renderTutorAll,
     enterMcpTab,
+    renderPlaygroundView,
     renderTasksRoutinesList,
     openProjectTutorWithSeed,
     executeThreadTurn,

@@ -7,6 +7,8 @@ import {
 } from "../core/state.js";
 import { copyText, domEl, pluralize } from "../core/helpers.js";
 import { escapeHtml, subjectLabel } from "../../lib/studio-core.mjs";
+import { switchMode } from "./navigation.js";
+import { loadMixIntoPlayground } from "./playground.js";
 
 export function getSelectedUrls(): string[] {
   const urls: string[] = [];
@@ -202,6 +204,14 @@ export function initPacksUI(): void {
     copyBtn.addEventListener("click", () => {
       const urls = getSelectedUrls();
       if (urls.length) void copyText(urls.join("\n"), copyBtn);
+    });
+  }
+  const pgBtn = domEl("openMixPlaygroundBtn");
+  if (pgBtn && !pgBtn.dataset.bound) {
+    pgBtn.dataset.bound = "1";
+    pgBtn.addEventListener("click", () => {
+      switchMode("playground");
+      loadMixIntoPlayground();
     });
   }
   renderSubjectTabs();

@@ -85,7 +85,7 @@ export function evaluateManifestChanged(preWsState, postWsState, { worktreeEpoch
     }
     return changed || Boolean(worktreeEpochChanged);
 }
-export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS, requestedLevel = 'HIGH', workerOffset = 0, cooldownTracker = null, contents = [], systemInstruction = '', compactionSummary = '', toolDeclarations = [], resolveToolDeclarations = null, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = 0, alarmDelayMs = DEFAULT_WORKER_ALARM_DELAY_MS, recentCallSignatures = [], loopGuardState = null, runId = '', workspaceId = 'default', thunkPool = null, onQuotaCharge = null, pendingCall = null, remainingCalls = [], completedResponseParts = [], forceDecision = null, traceSteps = [], offloadThresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES, compactionTurnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD, compactionByteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD, compactionRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS, compactionMode = 'recap_hybrid', compactionTimeoutMs = 8000, compactionState = null, appendOnlyCompactFn = null, recapGraph = null, focusState = null, dtocState = null, dtocCompactMinBytes = DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, enableDtocTools = 'auto', fetchArtifact = null, capabilityVars = null, onDtocRestored = null, contextIndex = null, enableFocusTools = 'auto', enableContextPilot = true, runSteps = [], taskQuery = '', banditRouter = null, cscrRouter = null, enableStepRoleRouting = false, quotaSummary = null, quotaToday = null, qbatFeatures = null, resolveRoutingContext = null, threadRole = 'worker', saveArtifact = null, beforeCompact = null, summarizeHistory = null, generateRound, streamFinalAnswer = null, executeCallBatch, executePrefetchRead = null, speculativeCache = null, enableSpeculativeCache = true, manageSpeculativeCacheInBatch = true, onSpeculativeCacheHit = null, onSpeculativePrefetch = null, isAborted = () => false, onMeta = null, onModelRouted = null, onChunk = null, onModelFallback = null, onContextCompacted = null, onFocusConsolidated = null, onRoundCheckpoint = null, onSlicePause = null, onLoopGuardStop = null, resolveWorkspaceStateEpoch = null, onWorkspaceDeltaSync = null, syncScheduler = null, enableCheckpointElision = true, estimatedSnapshotBytes = 64 * 1024, sleepFn = null, planCache = null, enablePlanCache = true, routineId = '', domainPackId = '', topicScope = '', allowedConnectors = [], memoryTainted = false, bindPlanSlots = null, onPlanCacheHit = null, onPlanTemplateExtracted = null, enableSelfHealing = true, selfHealingState = null, selfHealingController = null, maxHealAttemptsPerCall = undefined, maxHealAttemptsPerRun = undefined, maxRepairTokenBudget = undefined, repairBackoffMs = undefined, resolveToolAccessLevel = null, refreshDriftedToolSchema = null, repairToolArgsWithModel = null, onSelfHealingEvent = null, onSchemaDriftDetected = null, enableObservationMasking = true, observationKeepLastTurns = DEFAULT_OBSERVATION_KEEP_LAST_TURNS, observationMaskMinChars = DEFAULT_OBSERVATION_MASK_MIN_CHARS, currentWorktreeEpoch = null, fileEpochs = null, onObservationMasked = null, escalationAdapter = null, onModelEscalated = null, codingTurnRouter = null, onCodingTurnRouted = null, enableLowGainStopping = true, lowGainPatienceRounds = DEFAULT_LOW_GAIN_PATIENCE_ROUNDS, enableTerminationLagGuard = true, enableLoopGuardRecovery = true, sharedStepBudget = null, } = {}) {
+export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS, requestedLevel = 'HIGH', workerOffset = 0, cooldownTracker = null, contents = [], systemInstruction = '', compactionSummary = '', toolDeclarations = [], resolveToolDeclarations = null, round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, sliceRounds = 0, alarmDelayMs = DEFAULT_WORKER_ALARM_DELAY_MS, recentCallSignatures = [], loopGuardState = null, runId = '', workspaceId = 'default', thunkPool = null, onQuotaCharge = null, pendingCall = null, remainingCalls = [], completedResponseParts = [], forceDecision = null, traceSteps = [], offloadThresholdBytes = DEFAULT_OFFLOAD_THRESHOLD_BYTES, compactionTurnThreshold = DEFAULT_COMPACTION_TURN_THRESHOLD, compactionByteThreshold = DEFAULT_COMPACTION_BYTE_THRESHOLD, compactionRecentTurns = DEFAULT_COMPACTION_RECENT_TURNS, compactionMode = 'recap_hybrid', compactionTimeoutMs = 8000, compactionState = null, appendOnlyCompactFn = null, recapGraph = null, focusState = null, dtocState = null, dtocCompactMinBytes = DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, enableDtocTools = 'auto', fetchArtifact = null, capabilityVars = null, onDtocRestored = null, contextIndex = null, enableFocusTools = 'auto', enableContextPilot = true, runSteps = [], taskQuery = '', banditRouter = null, cscrRouter = null, enableStepRoleRouting = false, quotaSummary = null, quotaToday = null, qbatFeatures = null, resolveRoutingContext = null, threadRole = 'worker', saveArtifact = null, beforeCompact = null, summarizeHistory = null, generateRound, streamFinalAnswer = null, executeCallBatch, executePrefetchRead = null, speculativeCache = null, enableSpeculativeCache = true, manageSpeculativeCacheInBatch = true, onSpeculativeCacheHit = null, onSpeculativePrefetch = null, isAborted = () => false, onMeta = null, onModelRouted = null, onChunk = null, onModelFallback = null, onContextCompacted = null, onFocusConsolidated = null, onRoundCheckpoint = null, onSlicePause = null, onLoopGuardStop = null, resolveWorkspaceStateEpoch = null, onWorkspaceDeltaSync = null, syncScheduler = null, enableCheckpointElision = true, estimatedSnapshotBytes = 64 * 1024, sleepFn = null, planCache = null, enablePlanCache = true, routineId = '', domainPackId = '', topicScope = '', allowedConnectors = [], memoryTainted = false, bindPlanSlots = null, onPlanCacheHit = null, onPlanTemplateExtracted = null, enableSelfHealing = true, selfHealingState = null, selfHealingController = null, maxHealAttemptsPerCall = undefined, maxHealAttemptsPerRun = undefined, maxRepairTokenBudget = undefined, repairBackoffMs = undefined, resolveToolAccessLevel = null, refreshDriftedToolSchema = null, repairToolArgsWithModel = null, onSelfHealingEvent = null, onSchemaDriftDetected = null, enableObservationMasking = true, observationKeepLastTurns = DEFAULT_OBSERVATION_KEEP_LAST_TURNS, observationMaskMinChars = DEFAULT_OBSERVATION_MASK_MIN_CHARS, currentWorktreeEpoch = null, fileEpochs = null, onObservationMasked = null, escalationAdapter = null, onModelEscalated = null, codingTurnRouter = null, onCodingTurnRouted = null, enableLowGainStopping = true, lowGainPatienceRounds = DEFAULT_LOW_GAIN_PATIENCE_ROUNDS, enableTerminationLagGuard = true, enableLoopGuardRecovery = true, enableCycleAndStagnationDetection = true, enableGroundedProgressTracking = true, enableHarnessDedup = true, sharedStepBudget = null, } = {}) {
     const tracker = cooldownTracker || createCooldownTracker();
     const keyList = Array.isArray(keys) ? keys.filter(Boolean) : [];
     if (!keyList.length) {
@@ -98,6 +98,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
     const repeatDetector = createRepeatCallDetector({
         initialHistory: recentCallSignatures,
         initialState: initialLoopGuard?.repeatState || null,
+        enableCycleDetection: enableCycleAndStagnationDetection !== false,
+        enableErrorStagnation: enableCycleAndStagnationDetection !== false,
     });
     const lowGainTracker = enableLowGainStopping !== false || enableLoopGuardRecovery !== false
         ? createLowGainStopTracker({
@@ -106,7 +108,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
         })
         : null;
     const terminationLagGuard = enableTerminationLagGuard !== false ? createTerminationLagGuard() : null;
-    const groundedProgressTracker = createGroundedProgressTracker();
+    const groundedProgressTracker = enableGroundedProgressTracking !== false ? createGroundedProgressTracker() : null;
     const activeSharedBudget = sharedStepBudget && typeof sharedStepBudget.consume === 'function' && typeof sharedStepBudget.snapshot === 'function'
         ? sharedStepBudget
         : null;
@@ -184,6 +186,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
             ? { lastPassingVerification: terminationLagGuard.getState() }
             : {}),
         ...((() => {
+            if (!groundedProgressTracker)
+                return {};
             const gp = groundedProgressTracker.getState();
             return gp.progressRounds > 0 || gp.stagnationRounds > 0 || gp.regressionCount > 0 || gp.noOpWritesDetected > 0
                 ? { groundedProgress: gp }
@@ -1304,12 +1308,17 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 }
                 inFinalSynthesisPhase = false;
                 // System optimization (arXiv:2611.12122): avoid running pre_round compaction immediately after post_round already compacted the same RopeRoot
-                if (lastRoundNeedsCompaction || !lastCompactedRopeRoot || activeRopeRoot !== lastCompactedRopeRoot) {
+                if (enableHarnessDedup === false ||
+                    lastRoundNeedsCompaction ||
+                    !lastCompactedRopeRoot ||
+                    activeRopeRoot !== lastCompactedRopeRoot) {
                     await runCompaction('pre_round');
                 }
                 const preRoundSnap = contentsSeq.snapshot();
                 let activeContentsArr = preRoundSnap.toArray();
-                if (enableContextPilot !== false && activeContentsArr.length > 2 && activeRopeRoot !== lastDedupRopeRoot) {
+                if (enableContextPilot !== false &&
+                    activeContentsArr.length > 2 &&
+                    (enableHarnessDedup === false || activeRopeRoot !== lastDedupRopeRoot)) {
                     const dedupedRound = deduplicateConversationContextTurns(activeContentsArr, activeContextIndex);
                     activeContextIndex = dedupedRound.contextIndex;
                     if (dedupedRound.deduplicatedBlocks > 0) {
@@ -1333,7 +1342,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         p: d?.parameters ?? d?.parametersJsonSchema ?? null,
                     })));
                     const toolLayoutKey = `${declNames}#${activeContextIndex.toolOrder.join('|')}#${schemaHash}`;
-                    if (cachedToolLayout && cachedToolLayout.key === toolLayoutKey) {
+                    if (enableHarnessDedup !== false && cachedToolLayout && cachedToolLayout.key === toolLayoutKey) {
                         activeToolDecls = cachedToolLayout.declarations;
                         toolPrefixHash = cachedToolLayout.prefixHash;
                     }
@@ -1874,7 +1883,9 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         }
                     }
                     // Out-of-band grounding (arXiv:2607.25152): trust manifestHash over self-reported write ok:true when available
-                    const roundMutatedState = manifestChanged === null ? writeToolReportedOk : manifestChanged;
+                    const roundMutatedState = enableGroundedProgressTracking !== false && manifestChanged !== null
+                        ? manifestChanged
+                        : writeToolReportedOk;
                     const lowGainVerdict = lowGainTracker && workerCalls.length > 0
                         ? lowGainTracker.recordRound({
                             calls: workerCalls,
@@ -1882,7 +1893,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                             stateMutated: roundMutatedState,
                         })
                         : null;
-                    const groundedVerdict = workerCalls.length > 0
+                    const groundedVerdict = groundedProgressTracker && workerCalls.length > 0
                         ? groundedProgressTracker.recordRound({
                             manifestChanged,
                             writeToolReportedOk,

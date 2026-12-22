@@ -29,6 +29,7 @@
         <button type="button" class="mode-btn" data-mode="make" id="navMakeBtn">Make</button>
         <button type="button" class="mode-btn" data-mode="tasks" id="navTasksBtn">Tasks</button>
         <button type="button" class="mode-btn" data-mode="mcp" id="navMcpBtn">MCP</button>
+        <button type="button" class="mode-btn" data-mode="playground" id="navPlaygroundBtn">Playground</button>
         <div class="nav-more-wrap" id="navMoreWrap">
           <button type="button" class="mode-btn" id="navMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="navMoreMenu">More &#9662;</button>
         </div>
@@ -3247,6 +3248,214 @@
         </div>
       </div>
     </section>
+    <section id="view-playground" class="hidden" aria-label="Google AI Studio Playground">
+      <div class="pg-shell">
+        <div class="pg-header">
+          <div class="pg-header-left">
+            <div class="pg-title-row">
+              <h2 class="pg-title">AI Studio Playground</h2>
+              <span class="meta-tag accent">Interactions API</span>
+            </div>
+            <div class="pg-subtitle">Experiment with Gemini models, thinking levels, structured JSON, and 8 arXiv-backed context &amp; evaluation tools.</div>
+          </div>
+          <div class="pg-header-actions">
+            <label class="sr-only" for="pgTemplateSelect">Playground template</label>
+            <select id="pgTemplateSelect" class="pg-select pg-select-inline" aria-label="Playground template"></select>
+            <div class="pg-rev-controls" aria-label="State revision and history">
+              <span class="pg-rev-badge tabular" id="pgRevBadge">Rev 0</span>
+              <button type="button" class="pg-mini-btn" id="pgUndoBtn" disabled title="Undo last patch (Ctrl/Cmd+Z)">Undo</button>
+              <button type="button" class="pg-mini-btn" id="pgRedoBtn" disabled title="Redo undone patch">Redo</button>
+            </div>
+            <button type="button" class="batch-btn" id="pgForkBtn">Hide Branch B</button>
+            <button type="button" class="batch-btn" id="pgJumpExportBtn">SDK Export</button>
+            <button type="button" class="primary-btn" id="pgSendToTutorBtn">Send to Tutor</button>
+          </div>
+        </div>
+
+        <div class="pg-grid">
+          <aside class="pg-panel" aria-label="System prefix and KB context controls">
+            <div class="pg-section">
+              <div class="pg-section-head">
+                <span class="pg-section-title">System Instruction</span>
+                <span class="meta">Static Prefix</span>
+              </div>
+              <label class="pg-label" for="pgSystemInput">
+                <span>Role, grounding rules, and output constraints</span>
+                <textarea id="pgSystemInput" class="pg-textarea" rows="4" placeholder="Enter static system instructions..."></textarea>
+              </label>
+              <div class="pg-check-row">
+                <label class="pg-check-label" for="pgStructuredToggle">
+                  <input type="checkbox" id="pgStructuredToggle" />
+                  <span>Structured JSON Output</span>
+                </label>
+                <label class="pg-label" for="pgSeedInput" style="width:92px;">
+                  <span style="font-size:0.7rem;">Seed (opt)</span>
+                  <input id="pgSeedInput" class="pg-input" type="number" placeholder="42" />
+                </label>
+              </div>
+              <div id="pgSchemaWrap" class="hidden">
+                <label class="pg-label" for="pgSchemaInput">
+                  <span>JSON Schema (response_format)</span>
+                  <textarea id="pgSchemaInput" class="pg-textarea pg-textarea-mono" rows="6" placeholder='{"type":"object","properties":{}}'></textarea>
+                </label>
+              </div>
+            </div>
+
+            <div class="pg-section">
+              <div class="pg-section-head">
+                <span class="pg-section-title">KB Evidence Prefix</span>
+                <span class="meta tabular" id="pgContextSummaryMeta">0/0 kept</span>
+              </div>
+              <div class="pg-check-row">
+                <label class="pg-check-label" for="pgCacheWeaverToggle">
+                  <input type="checkbox" id="pgCacheWeaverToggle" checked />
+                  <span>CacheWeaver Prefix Order</span>
+                </label>
+              </div>
+              <label class="pg-label" for="pgRecallSlider">
+                <span>Conformal Recall Target: <strong id="pgRecallValue" class="tabular">90%</strong></span>
+                <input id="pgRecallSlider" class="pg-slider" type="range" min="50" max="99" step="1" value="90" />
+              </label>
+              <div class="pg-evidence-list" id="pgEvidenceList"></div>
+              <div class="pg-picker-row">
+                <select id="pgAddEvidenceSelect" class="pg-select" aria-label="Select KB evidence chunk to attach"></select>
+                <button type="button" class="pg-mini-btn" id="pgAddEvidenceBtn">+ Attach</button>
+              </div>
+              <button type="button" class="batch-btn" id="pgLoadMixBtn">Load Active Packs Mix</button>
+            </div>
+
+            <div class="pg-section">
+              <div class="pg-section-head">
+                <span class="pg-section-title">Saved Presets</span>
+              </div>
+              <div class="pg-picker-row">
+                <input id="pgPresetNameInput" class="pg-input" type="text" placeholder="Preset name..." aria-label="Preset name" />
+                <button type="button" class="pg-mini-btn" id="pgSavePresetBtn">Save</button>
+              </div>
+              <div class="pg-presets-list" id="pgPresetsList"></div>
+            </div>
+          </aside>
+
+          <section class="pg-panel" aria-label="Prompt editor and side-by-side branch runner">
+            <div class="pg-section">
+              <div class="pg-section-head">
+                <span class="pg-section-title">Prompt Task (Volatile Suffix)</span>
+                <button type="button" class="pg-mini-btn" id="pgRewriteBtn">PEEM Rewrite Prompt</button>
+              </div>
+              <label class="sr-only" for="pgPromptInput">Prompt task</label>
+              <textarea id="pgPromptInput" class="pg-textarea" rows="4" placeholder="Enter your task prompt to test across Gemini models and thinking levels..."></textarea>
+              <div class="pg-run-toolbar">
+                <div class="pg-btn-group">
+                  <button type="button" class="primary-btn" id="pgRunABtn">Run Branch A</button>
+                  <button type="button" class="batch-btn" id="pgRunBBtn">Run Branch B</button>
+                  <button type="button" class="batch-btn" id="pgCacheCheckBtn">Check Cache Gates</button>
+                </div>
+                <button type="button" class="batch-btn" id="pgClearOutputsBtn">Clear Outputs</button>
+              </div>
+              <div id="pgStatusBanner" class="pg-banner hidden" role="status" aria-live="polite"></div>
+            </div>
+
+            <div class="pg-section" id="pgDimSteerSection">
+              <div class="pg-section-head">
+                <div class="pg-dimsteer-title-wrap">
+                  <span class="pg-section-title">Axis Sliders (DimSteer)</span>
+                  <span class="meta tabular" id="pgDimSteerMeta">Balanced · 4 axes</span>
+                </div>
+                <div class="pg-btn-group">
+                  <div class="pg-segmented" role="group" aria-label="Diff preview mode">
+                    <button type="button" class="pg-seg-btn active" id="pgDiffModeOutputBtn" data-diff-mode="output">A vs B Diff</button>
+                    <button type="button" class="pg-seg-btn" id="pgDiffModePromptBtn" data-diff-mode="prompt">Prompt Diff</button>
+                  </div>
+                  <button type="button" class="pg-mini-btn" id="pgAxisResetBtn">Reset</button>
+                  <button type="button" class="pg-mini-btn active" id="pgCompilePeemSlidersBtn">Compile PEEM Prompt</button>
+                </div>
+              </div>
+              <div class="pg-axis-grid" id="pgAxisSlidersGrid"></div>
+              <div class="pg-diff-panel" id="pgDimSteerDiffPanel">
+                <div class="pg-diff-summary tabular" id="pgDimSteerDiffSummary"></div>
+                <div class="pg-diff-stream" id="pgDimSteerDiffStream"></div>
+              </div>
+            </div>
+
+            <div class="pg-branches" id="pgBranchesWrap">
+              <div class="pg-branch-card" id="pgBranchACard">
+                <div class="pg-branch-head">
+                  <div class="pg-branch-title-row">
+                    <span class="pg-branch-title">Branch A</span>
+                    <span class="pg-ver-pill tabular hidden" id="pgVerA"></span>
+                  </div>
+                  <div class="pg-branch-controls">
+                    <button type="button" class="pg-mini-btn pg-mini-btn-danger hidden" id="pgStopA" title="Revoke write authority and abort stream">Stop</button>
+                    <select id="pgModelA" class="pg-select" style="width:auto;max-width:142px;padding:4px 6px;font-size:0.74rem;" aria-label="Branch A model"></select>
+                    <select id="pgThinkA" class="pg-select" style="width:auto;min-width:76px;padding:4px 6px;font-size:0.74rem;" aria-label="Branch A thinking level"></select>
+                  </div>
+                </div>
+                <label class="sr-only" for="pgOutputA">Branch A output</label>
+                <textarea id="pgOutputA" class="pg-textarea pg-branch-output pg-textarea-mono" placeholder="Branch A output appears here (editable for instant PEEM, CiteGuard &amp; STED checks)..."></textarea>
+                <div id="pgThoughtsA" class="pg-thoughts-box hidden"></div>
+                <div class="pg-branch-footer">
+                  <div class="pg-branch-metrics tabular" id="pgMetricsA"></div>
+                  <button type="button" class="pg-mini-btn" id="pgQueueABtn" title="Queue Branch A clean markdown for ai-kb Drive inbox">Queue for ai-kb</button>
+                </div>
+              </div>
+
+              <div class="pg-branch-card" id="pgBranchBCard">
+                <div class="pg-branch-head">
+                  <div class="pg-branch-title-row">
+                    <span class="pg-branch-title">Branch B</span>
+                    <span class="pg-ver-pill tabular hidden" id="pgVerB"></span>
+                  </div>
+                  <div class="pg-branch-controls">
+                    <button type="button" class="pg-mini-btn pg-mini-btn-danger hidden" id="pgStopB" title="Revoke write authority and abort stream">Stop</button>
+                    <select id="pgModelB" class="pg-select" style="width:auto;max-width:142px;padding:4px 6px;font-size:0.74rem;" aria-label="Branch B model"></select>
+                    <select id="pgThinkB" class="pg-select" style="width:auto;min-width:76px;padding:4px 6px;font-size:0.74rem;" aria-label="Branch B thinking level"></select>
+                  </div>
+                </div>
+                <label class="sr-only" for="pgOutputB">Branch B output</label>
+                <textarea id="pgOutputB" class="pg-textarea pg-branch-output pg-textarea-mono" placeholder="Branch B output appears here for side-by-side comparison..."></textarea>
+                <div id="pgThoughtsB" class="pg-thoughts-box hidden"></div>
+                <div class="pg-branch-footer">
+                  <div class="pg-branch-metrics tabular" id="pgMetricsB"></div>
+                  <button type="button" class="pg-mini-btn" id="pgQueueBBtn" title="Queue Branch B clean markdown for ai-kb Drive inbox">Queue for ai-kb</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <aside class="pg-panel pg-inspector-panel" aria-label="Research evaluation and export inspector">
+            <div class="pg-inspector-tabs" role="tablist" aria-label="Playground evaluation tabs">
+              <button type="button" class="pg-tab-btn active" data-pg-tab="peem" role="tab" aria-selected="true">PEEM</button>
+              <button type="button" class="pg-tab-btn" data-pg-tab="state" role="tab" aria-selected="false">State</button>
+              <button type="button" class="pg-tab-btn" data-pg-tab="sted" role="tab" aria-selected="false">STED</button>
+              <button type="button" class="pg-tab-btn" data-pg-tab="cache" role="tab" aria-selected="false">Cache</button>
+              <button type="button" class="pg-tab-btn" data-pg-tab="export" role="tab" aria-selected="false">Export</button>
+              <button type="button" class="pg-tab-btn" data-pg-tab="drive" role="tab" aria-selected="false">Drive</button>
+              <button type="button" class="pg-tab-btn" data-pg-tab="papers" role="tab" aria-selected="false">Papers</button>
+            </div>
+            <div id="pgInspectorBody" class="pg-shell"></div>
+          </aside>
+        </div>
+      </div>
+
+      <div class="pg-modal-backdrop hidden" id="pgDriveConfirmModal" role="dialog" aria-modal="true" aria-labelledby="pgDriveConfirmTitle">
+        <div class="pg-modal-card">
+          <div class="pg-section-head">
+            <h3 class="pg-modal-title" id="pgDriveConfirmTitle">Confirm Write to Google Drive</h3>
+            <span class="pg-ver-pill" id="pgDriveConfirmActionBadge">Create New File</span>
+          </div>
+          <div id="pgDriveConfirmDetails" class="pg-modal-details"></div>
+          <div id="pgDriveConfirmDupBanner" class="pg-banner warn hidden" role="alert"></div>
+          <label class="pg-label">
+            <span>Clean Markdown Preview</span>
+            <pre id="pgDriveConfirmPreview" class="pg-code-pre pg-modal-preview"></pre>
+          </label>
+          <div class="pg-modal-actions">
+            <button type="button" class="batch-btn" id="pgDriveConfirmCancelBtn">Cancel</button>
+            <button type="button" class="primary-btn" id="pgDriveConfirmProceedBtn">Confirm &amp; Write to Drive</button>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <div class="auth-modal-backdrop hidden" id="authWorkspaceModal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
@@ -3994,6 +4203,7 @@
   <div class="nav-more-menu hidden" id="navMoreMenu" role="menu" aria-label="Additional study tools">
     <button type="button" class="nav-more-item nav-more-mobile-only" data-mode="tasks" id="mobileNavTasksBtn" role="menuitem">Tasks</button>
     <button type="button" class="nav-more-item nav-more-mobile-only" data-mode="mcp" id="mobileNavMcpBtn" role="menuitem">MCP</button>
+    <button type="button" class="nav-more-item nav-more-mobile-only" data-mode="playground" id="mobileNavPlaygroundBtn" role="menuitem">Playground</button>
     <button type="button" class="nav-more-item" data-mode="search" role="menuitem">Search</button>
     <button type="button" class="nav-more-item" data-mode="semantic" role="menuitem">Clusters</button>
     <button type="button" class="nav-more-item" data-mode="journey" role="menuitem">Journey</button>
@@ -4006,6 +4216,7 @@
     <div class="bar-info" id="mixInfo">0 URLs selected</div>
     <div class="btns">
       <button type="button" id="clearMixBtn">Clear</button>
+      <button type="button" class="batch-btn" id="openMixPlaygroundBtn">Open in Playground</button>
       <button type="button" class="copy-btn" id="copyMixBtn">Copy Mix</button>
     </div>
   </div>
