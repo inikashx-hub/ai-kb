@@ -15,6 +15,7 @@ from pathlib import Path
 
 from kb_parse import (
     extract_toc_chapters,
+    load_dual_hypergraph_from_disk,
     match_known_chapter as _kb_match_known_chapter,
     strip_md_noise,
 )
@@ -5193,6 +5194,8 @@ def main() -> None:
     u_mat = None
     clusters = cluster_documents(docs, cluster_mat, mostly_dense)
     bipartite_graph = build_bipartite_entity_passage_graph(docs)
+    dual_hypergraph = load_dual_hypergraph_from_disk(graph=prev_graph)
+    dh_stats = (dual_hypergraph or {}).get("stats", {}) if isinstance(dual_hypergraph, dict) else {}
     synth_md, synth_hash, synth_mode = synthesize_clusters(
         clusters, doc_map, chats_journal, api_key, prev_graph, quota_state, synth_specs
     )
@@ -5224,6 +5227,7 @@ def main() -> None:
         "chapter_neighbors": chapter_neighbors,
         "bipartite_graph": bipartite_graph,
         "entity_passage_stats": bipartite_graph.get("stats", {}),
+        **({"dual_hypergraph": dual_hypergraph, "dual_hypergraph_stats": dh_stats} if isinstance(dual_hypergraph, dict) else {}),
         "docs": {
             d["doc_id"]: {
                 "doc_type": d["doc_type"],
@@ -5256,6 +5260,7 @@ def main() -> None:
         f"point_cloud_units={len(embed_units)}, gemini_units={len(dense_vecs)}, embed_batches={embed_batches}, "
         f"clusters={len(clusters)}, duplicates={len(duplicates)}, "
         f"bipartite=(e={bp_stats.get('entity_count', 0)},p={bp_stats.get('passage_count', 0)},edges={bp_stats.get('edge_count', 0)},chains={bp_stats.get('chain_edge_count', 0)}), "
+        f"dual_hg=(err={dh_stats.get('error_instance_count', 0)},traps={dh_stats.get('web_trap_count', 0)},concepts={dh_stats.get('concept_hyperedge_count', 0)}), "
         f"final_filter={filter_stats['model']}@{filter_stats['thinking_level']}(checked={filter_stats['borderline_checked']},calls={filter_stats['api_calls']},drops={filter_stats['dropped']})"
     )
 

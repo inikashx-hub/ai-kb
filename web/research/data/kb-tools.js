@@ -759,6 +759,7 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
                 graphExpandedShards: out.graphTopicSet.size + out.graphGenSet.size,
                 graphEdgeReasons: out.graphEdgeReasons || {},
                 pprMeta: out.pprMeta || null,
+                ppr: out.pprMeta || null,
                 dualHypergraphMeta: rawDualHg
                     ? {
                         ...rawDualHg.stats,

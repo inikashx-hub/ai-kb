@@ -10,6 +10,7 @@ import {
   getServerMuveraProjectionTables,
   ingestServerBankingWebHits,
   promoteVerifiedServerWebPassages,
+  promoteVerifiedServerWebPassagesAsync,
   recordServerBiTemporalSupersessions,
   recordServerMisconceptionTraps,
 } from "./server-kb-tools.mjs";
@@ -784,6 +785,11 @@ export function createRealtimeWebSearchExecutor({
         let consolidated = false;
         let blockedByRegressionGate = false;
         let consolidationReason = "";
+        let regressionEval = null;
+        let gateFailures = null;
+        let directDefects = null;
+        let summaryLine = "";
+        let evalMode = null;
         if (enableAutoConsolidate && typeof consolidateKbDeltasImpl === "function" && mergedUpserts.length > 0) {
           const decision = shouldConsolidateWebDeltas({
             pendingDeltaCount: injectedDeltaState.pendingDeltaCount,
@@ -795,9 +801,16 @@ export function createRealtimeWebSearchExecutor({
             if (cRes?.blockedByRegressionGate) {
               blockedByRegressionGate = true;
               consolidationReason = "blocked_by_regression_gate";
+              regressionEval = cRes?.regressionEval || null;
+              gateFailures = cRes?.gateFailures || regressionEval?.gateFailures || null;
+              directDefects = cRes?.directDefects || regressionEval?.directDefects || null;
+              summaryLine = cRes?.summaryLine || regressionEval?.summaryLine || "";
+              evalMode = cRes?.evalMode || null;
             } else if (cRes?.ok !== false) {
               consolidated = true;
               consolidationReason = decision.reason;
+              regressionEval = cRes?.regressionEval || null;
+              evalMode = cRes?.evalMode || null;
               injectedDeltaState.pendingDeltaCount = 0;
               const nextVer = Number(cRes?.webSlab?.slabVersion || 0);
               injectedDeltaState.slabVersion = nextVer > 0 ? nextVer : injectedDeltaState.slabVersion + 1;
@@ -855,12 +868,17 @@ export function createRealtimeWebSearchExecutor({
           pendingDeltaCount: injectedDeltaState.pendingDeltaCount,
           consolidated,
           ...(blockedByRegressionGate ? { blockedByRegressionGate: true } : {}),
+          ...(Array.isArray(gateFailures) && gateFailures.length > 0 ? { gateFailures } : {}),
+          ...(Array.isArray(directDefects) && directDefects.length > 0 ? { directDefects } : {}),
+          ...(summaryLine ? { summaryLine } : {}),
+          ...(evalMode ? { evalMode } : {}),
+          ...(regressionEval ? { regressionEval } : {}),
           ...(consolidationReason ? { consolidationReason } : {}),
           ...(injectedDeltaState.slabVersion > 0 ? { slabVersion: injectedDeltaState.slabVersion } : {}),
           shardDescriptor: plan.shardDescriptor,
         };
       }
-      return promoteVerifiedServerWebPassages(
+      return await promoteVerifiedServerWebPassagesAsync(
         rootDir || process.cwd(),
         {
           verdicts,

@@ -213,3 +213,50 @@ test("rankProactiveWatchDeltaQueue prioritizes Conf: High volatile topics and ro
   const sdfItem = queue.find(q => q.topicKey === "general-awareness::laf-corridor-sdf");
   if (sdfItem) assert.equal(sdfItem.recencyDays, 7);
 });
+
+test("pre-compiled alias regexes and caches preserve parity across 500+ topics and repeated evaluations", () => {
+  const subjects = ["quant", "reasoning", "english", "general awareness"];
+  const records = Array.from({ length: 500 }, (_, i) => ({
+    subject: subjects[i % subjects.length],
+    topic:
+      i === 0
+        ? "% Change Base"
+        : i === 1
+          ? "SDF vs Reverse Repo"
+          : i === 2
+            ? "Repo Rate"
+            : `Synthetic Drill Topic ${i} Variant`,
+    errorCount: (i % 4) + 1,
+    highConfCount: i % 5 === 0 ? 1 : 0,
+    ageDays: (i % 14) + 1,
+    confusablePair: i === 1 ? "Reverse Repo (collateralized)" : "",
+  }));
+
+  const stateA = buildKnowledgeTracingState({ records, nowMs: FIXED_NOW_MS });
+  const stateB = buildKnowledgeTracingState({ records, nowMs: FIXED_NOW_MS });
+
+  assert.equal(stateA.summary.topicCount, stateB.summary.topicCount);
+  assert.ok(stateA.summary.topicCount >= 500);
+  assert.equal(canonicalizeKtTopicKey("QUANT", "percentage-change / base"), "quant::percent-change-base");
+  assert.equal(canonicalizeKtTopicKey("GA", "Standing Deposit Facility"), "general-awareness::laf-corridor-sdf");
+  assert.equal(canonicalizeKtTopicKey("quant", "Synthetic Drill Topic 42 Variant"), "quant::synthetic-drill-topic-42-variant");
+  assert.deepEqual(stateA.summary.topPriorityTopics, stateB.summary.topPriorityTopics);
+
+  const q1 = evaluateQueryKnowledgeTracing(stateA, "SBI PO Mains Data Interpretation growth");
+  const q2 = evaluateQueryKnowledgeTracing(stateA, "SBI PO Mains Data Interpretation growth");
+  assert.equal(q1.matched, true);
+  assert.deepEqual(q1, q2);
+  assert.ok(q1.triggeredByPrereqs.includes("quant::percent-change-base"));
+
+  const b1 = scoreHitKnowledgeTracingBoost("SDF vs Reverse Repo worked example", q1, { authorityTier: "primary_authority" });
+  const b2 = scoreHitKnowledgeTracingBoost("SBI PO Synthetic Drill Topic 42 Variant trap checklist", stateA, { authorityTier: "standard" });
+  assert.ok(b1.factor >= 1.0);
+  assert.ok(b2.factor > 1.0);
+
+  // Verify cache eviction beyond ALIAS_CACHE_LIMIT (1024) stays exact
+  for (let i = 0; i < 1200; i += 1) {
+    assert.equal(canonicalizeKtTopicKey("quant", `Cache Stress Topic ${i}`), `quant::cache-stress-topic-${i}`);
+  }
+  assert.equal(canonicalizeKtTopicKey("ga", "repo-rate"), "general-awareness::policy-rates");
+});
+

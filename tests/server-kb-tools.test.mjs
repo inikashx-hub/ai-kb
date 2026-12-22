@@ -10,6 +10,7 @@ import {
   queryServerBiTemporalFacts,
   readVecSlabRanges,
   recordServerBiTemporalSupersessions,
+  resetServerKbCacheForTest,
 } from '../server-kb-tools.mjs';
 
 test('readVecSlabRanges slices live .bin slabs accurately and rejects disallowed paths', () => {
@@ -487,6 +488,201 @@ test('server-kb-tools Step 5 regression: filterShardBiTemporal strips _flix when
   } finally {
     void applyServerKbShardDelta;
     fsMod.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('server-kb-tools Step 4+5 persistence: delta slab, MVCC items, factsById, and supersessionEdges survive restart', async () => {
+  const tempRoot = fs.mkdtempSync('/tmp/aikb-persist-live-');
+  const stateFile = `${tempRoot}/tracker/live_web_index_state.json`;
+  try {
+    fs.mkdirSync(`${tempRoot}/_ai_bundles/idx`, { recursive: true });
+    fs.writeFileSync(
+      `${tempRoot}/_ai_bundles/idx/catalog.json`,
+      JSON.stringify({
+        topics: [],
+        general_shards: [],
+        global_df: { repo: 2, rate: 2, mpc: 2, sdf: 1 },
+        total_units: 0,
+      })
+    );
+
+    const fdeTables = getServerMuveraProjectionTables(tempRoot);
+    const vec = Array.from({ length: fdeTables.dim }, (_, idx) => Math.cos((idx + 1) * 0.17));
+    const rbiHit = {
+      citeKey: 'W1',
+      title: 'RBI/2026-27/301: MPC retains Repo Rate at 5.25%',
+      url: 'https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=30101',
+      domain: 'rbi.org.in',
+      snippet: 'Policy repo rate stands at 5.25%; SDF 5.00% and MSF 5.50%.',
+      publishedAt: '2026-09-01',
+      provider: 'rbi_rss',
+      authorityTier: 'primary_authority',
+      authorityScore: 0.98,
+      syllabusMeta: {
+        exam: 'sbi-po',
+        stage: 'mains',
+        subject: 'general-awareness',
+        authorityKind: 'central_bank',
+        circularId: 'RBI/2026-27/301',
+        effectiveDate: '2026-09-01',
+        syllabusNodes: ['ga-monetary-policy'],
+      },
+    };
+    const promo = promoteVerifiedServerWebPassages(
+      tempRoot,
+      {
+        verdicts: [
+          {
+            claim: 'Policy repo rate is 5.25%',
+            verdict: 'supported',
+            semanticCiteClass: 'Supported',
+            confidence: 0.95,
+            citeKeys: ['W1'],
+            evidenceSpans: [{ citeKey: 'W1', url: rbiHit.url, quoteSpan: 'repo rate stands at 5.25%' }],
+          },
+        ],
+        hits: [rbiHit],
+        fullTextByUrl: { [rbiHit.url]: 'Reserve Bank of India MPC statement. Policy repo rate stands at 5.25%; SDF 5.00%.' },
+        vecsByUrl: { [rbiHit.url]: vec },
+        query: 'RBI repo rate 2026',
+        backend: 'rbi_rss',
+        reason: 'persist_roundtrip_test',
+      },
+      { autoConsolidate: false, nowMs: Date.parse('2026-09-01T10:00:00Z') }
+    );
+    assert.equal(promo.ok, true);
+    assert.equal(promo.persistedState, true);
+
+    const cons = consolidateServerKbDeltas(tempRoot, {
+      pruneOldEpochs: true,
+      rebuildWebSlab: true,
+      nowMs: Date.parse('2026-09-01T10:05:00Z'),
+    });
+    assert.equal(cons.ok, true);
+    assert.ok(fs.existsSync(stateFile), 'Expected tracker/live_web_index_state.json to be written atomically');
+
+    recordServerBiTemporalSupersessions(
+      tempRoot,
+      {
+        facts: [
+          {
+            factKey: 'repo_rate:pct',
+            label: 'Repo Rate',
+            valueText: '6.00%',
+            numericValue: 6.0,
+            unit: 'pct',
+            valid_from: '2025-06-01',
+            valid_to: null,
+            ingested_at: '2025-06-01T08:00:00.000Z',
+            is_current: true,
+            temporal_status: 'current',
+            url: 'https://www.rbi.org.in/Scripts/repo-fy25',
+            title: 'RBI Repo FY25',
+            snippet: 'Policy Repo Rate set at 6.00% w.e.f. 2025-06-01.',
+          },
+        ],
+        reason: 'persist_seed_fy25',
+      },
+      { nowMs: Date.parse('2025-06-01T08:00:00.000Z') }
+    );
+    const rec2 = recordServerBiTemporalSupersessions(
+      tempRoot,
+      {
+        facts: [
+          {
+            factKey: 'repo_rate:pct',
+            label: 'Repo Rate',
+            valueText: '5.25%',
+            numericValue: 5.25,
+            unit: 'pct',
+            valid_from: '2026-04-09',
+            valid_to: null,
+            ingested_at: '2026-04-09T08:00:00.000Z',
+            is_current: true,
+            temporal_status: 'current',
+            url: 'https://www.rbi.org.in/Scripts/repo-fy26',
+            title: 'RBI Repo FY26',
+            snippet: 'Policy Repo Rate revised to 5.25% w.e.f. 2026-04-09.',
+          },
+        ],
+        reason: 'persist_update_fy26',
+      },
+      { nowMs: Date.parse('2026-04-09T08:00:00.000Z') }
+    );
+    assert.equal(rec2.persistedState, true);
+    assert.equal(rec2.edges.length, 1);
+    const expectedEdgeId = rec2.edges[0].edgeId;
+
+    // Opt-out persist:false does not overwrite disk state
+    const beforeSnapshot = fs.readFileSync(stateFile, 'utf8');
+    const ephemeral = recordServerBiTemporalSupersessions(
+      tempRoot,
+      {
+        facts: [
+          {
+            factKey: 'crr:pct',
+            label: 'CRR',
+            valueText: '3.00%',
+            numericValue: 3.0,
+            unit: 'pct',
+            valid_from: '2026-04-09',
+            valid_to: null,
+            ingested_at: '2026-04-09T08:00:00.000Z',
+            is_current: true,
+            temporal_status: 'current',
+            url: 'https://www.rbi.org.in/Scripts/crr-ephemeral',
+            title: 'CRR Ephemeral',
+            snippet: 'CRR 3.00%',
+          },
+        ],
+      },
+      { persist: false }
+    );
+    assert.equal(ephemeral.persistedState, false);
+    assert.equal(fs.readFileSync(stateFile, 'utf8'), beforeSnapshot);
+
+    // Simulate full process restart by clearing in-memory cache
+    resetServerKbCacheForTest(tempRoot);
+
+    const metaAfter = getServerLiveBankingIndexMeta(tempRoot);
+    assert.equal(metaAfter.totalIndexed >= 1, true);
+    assert.equal(metaAfter.consolidationCount, 1);
+    assert.equal(metaAfter.consolidatedSlab?.slabVersion, 1);
+    assert.equal(metaAfter.factsTotal, 2);
+    assert.equal(metaAfter.factsCurrent, 1);
+    assert.equal(metaAfter.factsSuperseded, 1);
+    assert.equal(metaAfter.supersessionEdgesCount, 1);
+    assert.equal(metaAfter.recentSupersessions[0]?.edgeId, expectedEdgeId);
+
+    const curQ = queryServerBiTemporalFacts(tempRoot, { query: 'current repo rate' });
+    assert.equal(curQ.facts.find(f => f.factKey === 'repo_rate:pct')?.valueText, '5.25%');
+
+    const histQ = queryServerBiTemporalFacts(tempRoot, { query: 'what changed in repo rate from FY25 to FY26?' });
+    const pair = histQ.comparisonPairs.find(p => p.factKey === 'repo_rate:pct');
+    assert.ok(pair);
+    assert.equal(pair.from.valueText, '6.00%');
+    assert.equal(pair.to.valueText, '5.25%');
+    assert.equal(pair.numericDelta, -0.75);
+
+    const searchAfter = await executeServerKbTool(
+      'search_kb_hybrid',
+      { query: 'RBI/2026-27/301 MPC repo rate 5.25%', topK: 6 },
+      { rootDir: tempRoot, citedSources: [], filterEnabled: false }
+    );
+    assert.ok(
+      searchAfter.toolResult.results.some(r => String(r.url || '').includes('Id=30101')),
+      'Promoted verified circular must remain searchable immediately after simulated restart'
+    );
+
+    // Corrupt snapshot file recovers gracefully without crashing
+    resetServerKbCacheForTest(tempRoot);
+    fs.writeFileSync(stateFile, '{not valid json', 'utf8');
+    const metaCorrupt = getServerLiveBankingIndexMeta(tempRoot);
+    assert.equal(metaCorrupt.totalIndexed, 0);
+    assert.equal(metaCorrupt.factsTotal, 0);
+  } finally {
+    resetServerKbCacheForTest(tempRoot);
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   }
 });
 

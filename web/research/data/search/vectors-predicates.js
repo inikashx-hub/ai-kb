@@ -995,11 +995,42 @@ export function normalizeOutcomeFilter(outcomeFilter = "") {
     }
     return out.size ? Array.from(out) : null;
 }
+export function canonicalizeSubjectTokens(raw) {
+    const str = String(raw || "").trim().toLowerCase();
+    if (!str)
+        return [];
+    const hyphenated = str.replace(/\s+/g, "-");
+    const spaced = str.replace(/-/g, " ");
+    const out = new Set([str, hyphenated, spaced]);
+    if (str === "ga" || hyphenated === "general-awareness" || str === "general" || str === "awareness") {
+        out.add("ga");
+        out.add("general-awareness");
+        out.add("general awareness");
+        out.add("general");
+        out.add("awareness");
+    }
+    else if (str === "quant" || hyphenated === "quantitative-aptitude") {
+        out.add("quant");
+        out.add("quantitative-aptitude");
+        out.add("quantitative aptitude");
+    }
+    else if (str === "english" || hyphenated === "english-language") {
+        out.add("english");
+        out.add("english-language");
+        out.add("english language");
+    }
+    else if (str === "reasoning" || hyphenated === "reasoning-ability") {
+        out.add("reasoning");
+        out.add("reasoning-ability");
+        out.add("reasoning ability");
+    }
+    return Array.from(out);
+}
 export function normalizeSubjectFilter(subjectFilter = null, activeSearchSubj = "all-study") {
     const rawList = Array.isArray(subjectFilter)
         ? subjectFilter
         : subjectFilter
-            ? String(subjectFilter).split(/[\s,|/]+/).filter(Boolean)
+            ? String(subjectFilter).split(/[,|;/]+/).filter(Boolean)
             : [];
     const cleaned = rawList
         .map(s => String(s || "").trim().toLowerCase())
@@ -1010,14 +1041,24 @@ export function normalizeSubjectFilter(subjectFilter = null, activeSearchSubj = 
         if (cleaned.length === 1 && cleaned[0] === "all-study") {
             return { mode: "all-study", subjects: null };
         }
-        return { mode: "exact", subjects: new Set(cleaned.filter(s => s !== "all-study")) };
+        const subjSet = new Set();
+        for (const s of cleaned) {
+            if (s !== "all-study") {
+                for (const tok of canonicalizeSubjectTokens(s))
+                    subjSet.add(tok);
+            }
+        }
+        return { mode: "exact", subjects: subjSet };
     }
     const active = String(activeSearchSubj || "all-study").trim().toLowerCase() || "all-study";
     if (active === "all")
         return { mode: "all", subjects: null };
     if (active === "all-study")
         return { mode: "all-study", subjects: null };
-    return { mode: "exact", subjects: new Set([active]) };
+    const subjSet = new Set();
+    for (const tok of canonicalizeSubjectTokens(active))
+        subjSet.add(tok);
+    return { mode: "exact", subjects: subjSet };
 }
 const TEMPORAL_VOLATILE_CUE_RE = /\b(today|tonight|right\s+now|live|breaking|stock\s+price|share\s+price|exchange\s+rate|weather|score|standings|outage|incident|status\s+page|ticker)\b/i;
 const TEMPORAL_SHORT_FRESHNESS_RE = /\b(latest|recent|recently|newest|yesterday|this\s+week|release\s+notes?|changelog|price|pricing|v\d+(?:\.\d+)*|patch|announcement|announced)\b/i;
@@ -1191,9 +1232,14 @@ export function itemMatchesSubjectPredicate(target, subjectSpec, includeMisc = t
     }
     if (subjectSpec.subjects instanceof Set && subjectSpec.subjects.size > 0) {
         if (Array.isArray(target.subjects) && target.subjects.length > 0) {
-            return target.subjects.some((s) => subjectSpec.subjects.has(String(s || "").trim().toLowerCase()));
+            return target.subjects.some((s) => {
+                const variants = canonicalizeSubjectTokens(s);
+                return variants.some(v => subjectSpec.subjects.has(v));
+            });
         }
-        return subjectSpec.subjects.has(subj) || (Boolean(srcSubj) && subjectSpec.subjects.has(srcSubj));
+        const subjVars = canonicalizeSubjectTokens(subj);
+        const srcSubjVars = srcSubj ? canonicalizeSubjectTokens(srcSubj) : [];
+        return subjVars.some(v => subjectSpec.subjects.has(v)) || srcSubjVars.some(v => subjectSpec.subjects.has(v));
     }
     return true;
 }

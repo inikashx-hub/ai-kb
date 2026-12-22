@@ -8,7 +8,9 @@ import {
   evaluatePrismRagDistractorResilience,
   evaluateExitProvenceCompression,
   runSbiPoGoldenEvalSuite,
+  runSbiPoGoldenEvalSuiteAsync,
   evaluateConsolidationRegressionGate,
+  evaluateConsolidationRegressionGateAsync,
 } from './kb-eval.js';
 
 test('evaluateCurriculumLeakage catches cross-exam, forbidden stage, and exam-term leaks', () => {
@@ -208,8 +210,8 @@ test('evaluateExitProvenceCompression measures compression percentage and factua
   assert.equal(res.termRetentionScore, 1);
 });
 
-test('runSbiPoGoldenEvalSuite passes on default 10-case SBI PO suite and fails when retriever regresses', () => {
-  assert.equal(DEFAULT_SBI_PO_GOLDEN_CASES.length, 10);
+test('runSbiPoGoldenEvalSuite passes on default 20-case SBI PO suite and fails when retriever regresses', () => {
+  assert.equal(DEFAULT_SBI_PO_GOLDEN_CASES.length, 20);
   const passReport = runSbiPoGoldenEvalSuite();
   assert.equal(passReport.gatePassed, true, `Expected gatePassed=true, got failures: ${passReport.gateFailures.join('; ')}`);
   assert.equal(passReport.curriculumLeakageRate, 0);
@@ -308,4 +310,20 @@ test('evaluateConsolidationRegressionGate passes clean RBI circular and blocks S
   });
   assert.equal(staleRepoGate.gatePassed, false, 'Un-superseded active 6.50% repo rate must block consolidation');
   assert.ok(staleRepoGate.suiteReport.staleFactErrorRate > 0.02);
+});
+
+test('runSbiPoGoldenEvalSuiteAsync and evaluateConsolidationRegressionGateAsync support async retrievers', async () => {
+  const passSuite = await runSbiPoGoldenEvalSuiteAsync({
+    retrieve: async gCase => gCase.fixturePool.filter(h => gCase.expectedIds.includes(String(h.id))),
+  });
+  assert.equal(passSuite.gatePassed, true, passSuite.gateFailures.join('; '));
+  assert.equal(passSuite.totalCases, 20);
+
+  const failGate = await evaluateConsolidationRegressionGateAsync({
+    slabItems: [],
+    retrieve: async gCase => [...gCase.fixturePool].reverse(),
+  });
+  assert.equal(failGate.gatePassed, false);
+  assert.ok(failGate.gateFailures.length >= 1);
+  assert.match(failGate.summaryLine, /BLOCK/);
 });

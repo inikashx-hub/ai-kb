@@ -268,7 +268,14 @@ test("server-web-search-mcp SBI PO Step 4 regression: blockedByRegressionGate pr
       enableAutoConsolidate: true,
       promotionPolicy: { consolidateDeltaThreshold: 1, minAuthorityScore: 0.5 },
       applyKbShardDeltaImpl: async () => ({ ok: true, epoch: 1 }),
-      consolidateKbDeltasImpl: async () => ({ ok: false, blockedByRegressionGate: true }),
+      consolidateKbDeltasImpl: async () => ({
+        ok: false,
+        blockedByRegressionGate: true,
+        evalMode: "live_pipeline",
+        gateFailures: ["Direct slab defect: low_trust_seo_in_slab:bad-1"],
+        directDefects: ["low_trust_seo_in_slab:bad-1"],
+        summaryLine: "CERB+PrismRAG Gate BLOCK | pass=90%",
+      }),
     });
     const res = await exec.executeTool("web_verify_claims", {
       claims: ["The Reserve Bank of India revised the Cash Reserve Ratio (CRR) to 4.00 percent"],
@@ -279,6 +286,10 @@ test("server-web-search-mcp SBI PO Step 4 regression: blockedByRegressionGate pr
     assert.equal(res.structuredContent.kbPromotion?.consolidated, false);
     assert.equal(res.structuredContent.kbPromotion?.blockedByRegressionGate, true);
     assert.equal(res.structuredContent.kbPromotion?.consolidationReason, "blocked_by_regression_gate");
+    assert.equal(res.structuredContent.kbPromotion?.evalMode, "live_pipeline");
+    assert.deepEqual(res.structuredContent.kbPromotion?.gateFailures, ["Direct slab defect: low_trust_seo_in_slab:bad-1"]);
+    assert.deepEqual(res.structuredContent.kbPromotion?.directDefects, ["low_trust_seo_in_slab:bad-1"]);
+    assert.equal(res.structuredContent.kbPromotion?.summaryLine, "CERB+PrismRAG Gate BLOCK | pass=90%");
     assert.equal(res.structuredContent.kbPromotion?.pendingDeltaCount, 1);
     assert.equal(res.structuredContent.kbPromotion?.slabVersion, undefined);
   } finally {

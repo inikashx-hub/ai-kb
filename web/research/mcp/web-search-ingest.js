@@ -156,6 +156,11 @@ export function resolveHitSyllabusMeta(hit, query = "") {
     });
 }
 export function inferBankingAuthorityTier(hit, syllabusMeta) {
+    const rawTier = String(hit.authorityTier || "");
+    if (rawTier === "official_primary" || rawTier === "primary_authority")
+        return "primary_authority";
+    if (rawTier === "official_secondary" || rawTier === "official_reference")
+        return "official_reference";
     if (hit.authorityTier)
         return hit.authorityTier;
     if (hit.provider && OFFICIAL_RSS_PROVIDERS.has(hit.provider))
@@ -844,7 +849,15 @@ export function planVerifiedWebPassagePromotion(input = {}) {
             const canon = canonicalizeWebSearchUrl(h.canonicalUrl || h.url) || h.url;
             if (seenForVerdict.has(canon))
                 continue;
+            seenForVerdict.add(canon);
             recordVerdictForUrl(canon, v, String(h.quoteSpan || "").slice(0, 280), String(h.quoteFingerprint || ""));
+        }
+        if (v.url) {
+            const canon = canonicalizeWebSearchUrl(v.url) || String(v.url).trim();
+            if (!seenForVerdict.has(canon)) {
+                seenForVerdict.add(canon);
+                recordVerdictForUrl(v.url, v);
+            }
         }
     }
     const nextEntriesByDocId = {
@@ -963,8 +976,16 @@ export function planVerifiedWebPassagePromotion(input = {}) {
         const projected = rawVec && input.fdeTables
             ? projectVecToMuveraDelta(rawVec, input.fdeTables, policy.muveraSparseTopK)
             : null;
+        const prfEntities = Array.isArray(hit?.promptPrfEntities) && hit.promptPrfEntities.length
+            ? hit.promptPrfEntities
+            : Array.isArray(hit?.prfFeatures?.entities) && hit.prfFeatures.entities.length
+                ? hit.prfFeatures.entities
+                : Array.isArray(input.promptPrfEntities) && input.promptPrfEntities.length
+                    ? input.promptPrfEntities
+                    : [];
         const item = {
             ...baseItem,
+            ...(prfEntities.length ? { prfFeatures: { entities: prfEntities } } : {}),
             authority_score: authScore,
             delta_layer: aggVerdict ? "web_verified_delta" : "authority_prefetched",
             base_concept_key: baseConcept.baseConceptKey,

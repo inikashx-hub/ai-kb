@@ -1,5 +1,6 @@
 """Shared markdown parsing, TOC/chapter splitting, question extraction, and search tokenization."""
 
+import json
 import math
 import re
 from pathlib import Path
@@ -942,6 +943,79 @@ def extract_trap_patterns_from_text(
     return out
 
 
+WEB_TRAPS_REL_PATH = "tracker/dual_hypergraph_web_traps.json"
+
+
+def _normalize_web_trap_record(raw: dict, idx: int = 0) -> dict | None:
+    """Normalize a web trap record from either Node (camelCase) or Python (snake_case)."""
+    if not isinstance(raw, dict):
+        return None
+    trap_text = str(raw.get("trap_text") or raw.get("trapText") or "").strip()
+    if not trap_text:
+        return None
+    pair_source = str(raw.get("pair_source") or raw.get("pairSource") or "").strip()
+    pair_target = str(raw.get("pair_target") or raw.get("pairTarget") or "").strip()
+    topic = str(raw.get("topic") or "").strip()
+    subj = _dh_normalize_subject(raw.get("subject", "")) or "general awareness"
+    norm_topic = _lector_norm(raw.get("normalized_topic") or raw.get("normalizedTopic") or topic) or "general"
+    err_type = normalize_error_category(raw.get("error_type") or raw.get("errorType") or "")
+    source_url = str(raw.get("source_url") or raw.get("sourceUrl") or "").strip()
+    source_title = str(raw.get("source_title") or raw.get("sourceTitle") or "").strip()
+    date = str(raw.get("date") or "").strip()[:10]
+    raw_tokens = raw.get("tokens") or raw.get("linkedConcepts") or raw.get("linked_concepts")
+    base_tokens = set(_lector_tokens(f"{topic} {pair_source} {pair_target}"))
+    if isinstance(raw_tokens, list) and raw_tokens:
+        base_tokens.update(str(t).strip().lower() for t in raw_tokens if str(t).strip())
+        tokens = sorted(base_tokens)
+    else:
+        base_tokens.update(_lector_tokens(trap_text))
+        tokens = sorted(base_tokens)
+    tid = str(raw.get("id") or f"trap:{re.sub(r'[^a-z0-9]+', '-', _lector_norm(trap_text))[:40].strip('-') or idx}")
+    try:
+        occ = max(1, int(raw.get("occurrences") or 1))
+    except (TypeError, ValueError):
+        occ = 1
+    return {
+        "id": tid,
+        "subject": subj,
+        "topic": _lector_truncate(topic or "General", 80),
+        "normalized_topic": norm_topic,
+        "error_type": err_type,
+        "trap_text": _lector_truncate(trap_text, 200),
+        "pair_source": pair_source,
+        "pair_target": pair_target,
+        "source_url": source_url,
+        "source_title": _lector_truncate(source_title, 90),
+        "date": date,
+        "tokens": tokens,
+        "occurrences": occ,
+    }
+
+
+def load_persisted_web_traps(root_dir: str | Path | None = None) -> list[dict]:
+    """Load web-extracted distractor/trap records written by Node into tracker/dual_hypergraph_web_traps.json."""
+    base = Path(root_dir) if root_dir else Path.cwd()
+    fp = base / WEB_TRAPS_REL_PATH
+    if not fp.is_file():
+        return []
+    try:
+        raw = json.loads(fp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    items = raw.get("web_traps") if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+    if not isinstance(items, list):
+        return []
+    out: list[dict] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(items):
+        norm = _normalize_web_trap_record(item, idx=idx)
+        if not norm or norm["id"] in seen:
+            continue
+        seen.add(norm["id"])
+        out.append(norm)
+    return out
+
+
 def load_radar_and_mentor_tracks(root_dir: str | Path | None = None) -> list[dict]:
     """Load real [TRACK | ...] mistake entries from mentor-profile.md and core/Weak Areas & Mistake Radar.md."""
     base = Path(root_dir) if root_dir else Path.cwd()
@@ -959,6 +1033,44 @@ def load_radar_and_mentor_tracks(root_dir: str | Path | None = None) -> list[dic
             continue
         tracks.extend(parse_track_tags_from_text(raw, source=src))
     return tracks
+
+
+def load_dual_hypergraph_from_disk(
+    root_dir: str | Path | None = None,
+    *,
+    graph: dict | None = None,
+    include_canonical: bool = True,
+) -> dict | None:
+    """Load unified MisEdu-RAG dual hypergraph merging local [TRACK | ...] tags,
+    persisted tracker/dual_hypergraph_web_traps.json, and any graph['dual_hypergraph'] traps."""
+    tracks = load_radar_and_mentor_tracks(root_dir)
+    persisted_traps = load_persisted_web_traps(root_dir)
+    graph_dh = graph.get("dual_hypergraph") if isinstance(graph, dict) else None
+    graph_traps = graph_dh.get("web_traps") if isinstance(graph_dh, dict) else None
+    graph_tracks = graph_dh.get("error_instances") if isinstance(graph_dh, dict) else None
+
+    merged_traps: list[dict] = []
+    seen_trap_ids: set[str] = set()
+    for src_list in (persisted_traps, graph_traps or []):
+        for idx, raw in enumerate(src_list):
+            norm = _normalize_web_trap_record(raw, idx=idx)
+            if not norm or norm["id"] in seen_trap_ids:
+                continue
+            seen_trap_ids.add(norm["id"])
+            merged_traps.append(norm)
+
+    merged_tracks: list[dict] = list(tracks)
+    if isinstance(graph_tracks, list) and not tracks:
+        merged_tracks.extend(t for t in graph_tracks if isinstance(t, dict))
+
+    if not merged_tracks and not merged_traps:
+        return graph_dh if isinstance(graph_dh, dict) and graph_dh else None
+
+    return build_dual_hypergraph_index(
+        tracks=merged_tracks,
+        web_traps=merged_traps,
+        include_canonical=include_canonical,
+    )
 
 
 def build_dual_hypergraph_index(
@@ -1037,14 +1149,15 @@ def build_dual_hypergraph_index(
 
     traps_list: list[dict] = []
     seen_traps: set[str] = set()
-    for t in (web_traps or []):
-        if not isinstance(t, dict) or not t.get("trap_text"):
+    for idx, raw_t in enumerate(web_traps or []):
+        t = _normalize_web_trap_record(raw_t, idx=idx)
+        if not t:
             continue
-        tid = str(t.get("id") or f"trap:{len(traps_list)}")
+        tid = t["id"]
         if tid in seen_traps:
             continue
         seen_traps.add(tid)
-        traps_list.append(dict(t))
+        traps_list.append(t)
         if t.get("pair_source") and t.get("pair_target"):
             cid = f"concept:web:{tid}"
             if cid not in seen_cids:
@@ -1079,6 +1192,13 @@ def build_dual_hypergraph_index(
         "error_instances": errors_list,
         "web_traps": traps_list,
         "error_hyperedges": error_hyperedges,
+        "stats": {
+            "concept_hyperedge_count": len(concept_edges),
+            "error_instance_count": len(errors_list),
+            "high_conf_count": sum(e["count"] for e in errors_list if e.get("conf") == "High"),
+            "web_trap_count": len(traps_list),
+            "error_hyperedge_count": len(error_hyperedges),
+        },
     }
 
 

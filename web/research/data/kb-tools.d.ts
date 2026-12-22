@@ -68,6 +68,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         graphExpandedShards: any;
         graphEdgeReasons: any;
         pprMeta: any;
+        ppr: any;
         dualHypergraphMeta: {
             conceptHyperedgeCount: number;
             errorInstanceCount: number;
@@ -147,6 +148,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
         pprMeta?: undefined;
+        ppr?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -212,6 +214,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
         pprMeta?: undefined;
+        ppr?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -293,6 +296,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
         pprMeta?: undefined;
+        ppr?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -360,6 +364,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
         pprMeta?: undefined;
+        ppr?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -427,6 +432,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
         pprMeta?: undefined;
+        ppr?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -494,6 +500,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
         pprMeta?: undefined;
+        ppr?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -561,6 +568,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
         pprMeta?: undefined;
+        ppr?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -628,6 +636,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
         pprMeta?: undefined;
+        ppr?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -695,6 +704,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
         pprMeta?: undefined;
+        ppr?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -762,6 +772,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
         pprMeta?: undefined;
+        ppr?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -829,6 +840,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
         pprMeta?: undefined;
+        ppr?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -903,6 +915,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
         pprMeta?: undefined;
+        ppr?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;

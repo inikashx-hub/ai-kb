@@ -25,6 +25,7 @@ from gemini_keys import (
 )
 from kb_parse import (
     build_dual_hypergraph_index as _kb_build_dual_hypergraph_index,
+    load_dual_hypergraph_from_disk as _kb_load_dual_hypergraph_from_disk,
     load_radar_and_mentor_tracks as _kb_load_radar_and_mentor_tracks,
     pick_confusable_neighbor as _kb_pick_confusable_neighbor,
 )
@@ -1082,11 +1083,8 @@ def _pick_confusable_neighbor(
 ) -> str:
     """LECTOR (arXiv:2508.03275) + MisEdu-RAG dual-hypergraph: return 1 look-alike neighbor."""
     dh = dual_hypergraph
-    if dh is None and isinstance(graph, dict) and graph.get("dual_hypergraph"):
-        dh = graph.get("dual_hypergraph")
     if dh is None:
-        tracks = _kb_load_radar_and_mentor_tracks()
-        dh = _kb_build_dual_hypergraph_index(tracks=tracks) if tracks else None
+        dh = _kb_load_dual_hypergraph_from_disk(ROOT_DIR, graph=graph)
     return clean_md_cell(
         _kb_pick_confusable_neighbor(subject, topic, graph, max_len=70, dual_hypergraph=dh),
         70,

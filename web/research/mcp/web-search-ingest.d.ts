@@ -81,6 +81,9 @@ export interface BankingIndexShardItem {
     fact_unit?: string;
     is_current?: boolean;
     temporal_status?: "current" | "superseded" | "historical";
+    prfFeatures?: {
+        entities: string[];
+    };
 }
 export interface BankingIndexStateEntry {
     docId: string;
@@ -160,6 +163,10 @@ export type IngestibleWebHit = Partial<SearchHit> & Partial<Pick<UnifiedSearchHi
     url?: string;
     title?: string;
     snippet?: string;
+    promptPrfEntities?: string[];
+    prfFeatures?: {
+        entities?: string[];
+    };
 };
 export declare function extractBankingNumbers(text?: string, limit?: number): string[];
 export declare function computeCompactBodyTf(text?: string, maxTerms?: number): {
@@ -311,7 +318,9 @@ export interface ConsolidatedDeltaSlabSummary {
     shardDescriptor: BankingIndexGeneralShardDescriptor;
 }
 export interface PlanVerifiedPromotionInput {
-    verdicts?: Array<Partial<WebClaimVerdict>>;
+    verdicts?: Array<Partial<WebClaimVerdict> & {
+        url?: string;
+    }>;
     hits?: IngestibleWebHit[];
     fullTextByUrl?: Record<string, string>;
     vecsByUrl?: Record<string, ArrayLike<number> | null | undefined>;
@@ -324,6 +333,7 @@ export interface PlanVerifiedPromotionInput {
     reason?: string;
     nowIso?: string;
     nowMs?: number;
+    promptPrfEntities?: string[];
     policy?: Partial<WebPromotionPolicy>;
 }
 /**

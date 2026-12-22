@@ -15,6 +15,7 @@ from kb_parse import (
     build_confusable_pairs_summary,
     build_dual_hypergraph_index,
     extract_toc_chapters,
+    load_dual_hypergraph_from_disk,
     load_radar_and_mentor_tracks,
     match_known_chapter,
     strip_md_noise,
@@ -1740,8 +1741,8 @@ def _load_confusable_pairs_summary(
                 graph = loaded
         except (OSError, ValueError):
             graph = {}
-    tracks = load_radar_and_mentor_tracks(ROOT_DIR) if "ROOT_DIR" in globals() else load_radar_and_mentor_tracks()
-    dual_hg = build_dual_hypergraph_index(tracks=tracks) if tracks else None
+    root = ROOT_DIR if "ROOT_DIR" in globals() else None
+    dual_hg = load_dual_hypergraph_from_disk(root, graph=graph)
     return build_confusable_pairs_summary(
         graph,
         limit=limit,

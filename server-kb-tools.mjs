@@ -14,6 +14,7 @@ import {
   normalizeConfidenceLevel,
   normalizeErrorCategory,
   parseTrackTagEntries,
+  runHybridSearchPipeline,
 } from './web/lib/search-core.mjs';
 import {
   executeKbToolCore,
@@ -35,14 +36,202 @@ import {
   planVerifiedWebPassagePromotion,
   shouldConsolidateWebDeltas,
 } from './web/lib/web-search-mcp-core.mjs';
-import { evaluateConsolidationRegressionGate } from './web/lib/kb-eval-core.mjs';
+import {
+  evaluateConsolidationRegressionGate,
+  evaluateConsolidationRegressionGateAsync,
+} from './web/lib/kb-eval-core.mjs';
+
+const DUAL_HYPERGRAPH_WEB_TRAPS_REL = 'tracker/dual_hypergraph_web_traps.json';
+const LIVE_WEB_INDEX_STATE_REL = 'tracker/live_web_index_state.json';
+const LIVE_WEB_INDEX_MAX_BYTES = 16_000_000;
 
 const kbCacheByRoot = new Map();
+
+function createEmptyLiveWebIndex() {
+  return {
+    entriesByDocId: {},
+    shardDescriptor: null,
+    lastEpoch: 0,
+    totalUpserts: 0,
+    totalSkipped: 0,
+    totalRejected: 0,
+    lastIngestedAt: '',
+    pendingDeltaCount: 0,
+    consolidationCount: 0,
+    lastConsolidatedAt: '',
+    lastConsolidatedEpoch: 0,
+    verifiedPromotionsCount: 0,
+    rejectedPromotionsCount: 0,
+    consolidatedSlab: null,
+    residualTree: {},
+    lastPromotionSummary: null,
+    factsById: {},
+    supersessionEdges: [],
+    dualHypergraph: null,
+    mentorRadarLoaded: false,
+    mentorRadarTracks: [],
+    lastRegressionEval: null,
+    cachedEntityPassageGraphKey: '',
+    cachedEntityPassageGraph: null,
+  };
+}
+
+function readPersistedLiveWebIndexState(realRoot) {
+  const trackerDir = path.resolve(realRoot, 'tracker');
+  const targetPath = path.join(realRoot, LIVE_WEB_INDEX_STATE_REL);
+  if (!fs.existsSync(targetPath)) return null;
+  try {
+    const realTarget = fs.realpathSync(targetPath);
+    if (!realTarget.startsWith(trackerDir + path.sep)) return null;
+    const st = fs.statSync(realTarget);
+    if (!st.isFile() || st.size <= 0 || st.size > LIVE_WEB_INDEX_MAX_BYTES) return null;
+    const parsed = JSON.parse(fs.readFileSync(realTarget, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) return null;
+    return parsed;
+  } catch (err) {
+    console.warn('[server-kb-tools] Failed to load persisted live web index state:', String(err?.message || err));
+    return null;
+  }
+}
+
+function stripTransientRuntimeFields(item) {
+  if (!item || typeof item !== 'object') return item;
+  const out = {};
+  for (const [k, v] of Object.entries(item)) {
+    if (k === '_bm' || k === '_bmPrep') continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+function hydrateLiveWebIndexState(state) {
+  const saved = readPersistedLiveWebIndexState(state.realRoot);
+  if (!saved) return false;
+  const meta = state.liveWebIndex;
+  const savedItems = Array.isArray(saved.shard_items)
+    ? saved.shard_items.filter(it => it && typeof it === 'object').map(stripTransientRuntimeFields)
+    : [];
+  let hydratedEpoch = 0;
+  if (savedItems.length > 0) {
+    const res = state.mvccRegistry.applyShardDelta({
+      idxPath: LIVE_BANKING_WEB_SHARD_PATH,
+      shardId: LIVE_BANKING_WEB_SHARD_ID,
+      upserts: savedItems,
+      reason: 'hydrate_persisted_live_web_index',
+      updatedAtMs: Date.parse(String(saved.updated_at || '')) || Date.now(),
+    });
+    if (res?.ok) {
+      hydratedEpoch = Number(res.epoch || 0);
+    }
+  }
+  const counters = saved.counters && typeof saved.counters === 'object' ? saved.counters : {};
+  meta.entriesByDocId = saved.entries_by_doc_id && typeof saved.entries_by_doc_id === 'object' ? saved.entries_by_doc_id : {};
+  meta.shardDescriptor = saved.shard_descriptor && typeof saved.shard_descriptor === 'object' ? saved.shard_descriptor : null;
+  meta.consolidatedSlab = saved.consolidated_slab && typeof saved.consolidated_slab === 'object' ? saved.consolidated_slab : null;
+  meta.residualTree = saved.residual_tree && typeof saved.residual_tree === 'object' ? saved.residual_tree : {};
+  meta.lastPromotionSummary = saved.last_promotion_summary && typeof saved.last_promotion_summary === 'object' ? saved.last_promotion_summary : null;
+  meta.lastRegressionEval = saved.last_regression_eval && typeof saved.last_regression_eval === 'object' ? saved.last_regression_eval : null;
+  meta.factsById = saved.facts_by_id && typeof saved.facts_by_id === 'object' ? saved.facts_by_id : {};
+  meta.supersessionEdges = Array.isArray(saved.supersession_edges) ? saved.supersession_edges.slice(0, 500) : [];
+  meta.lastEpoch = Math.max(Number(counters.lastEpoch || 0), hydratedEpoch);
+  meta.totalUpserts = Math.max(0, Number(counters.totalUpserts || 0));
+  meta.totalSkipped = Math.max(0, Number(counters.totalSkipped || 0));
+  meta.totalRejected = Math.max(0, Number(counters.totalRejected || 0));
+  meta.verifiedPromotionsCount = Math.max(0, Number(counters.verifiedPromotionsCount || 0));
+  meta.rejectedPromotionsCount = Math.max(0, Number(counters.rejectedPromotionsCount || 0));
+  meta.pendingDeltaCount = Math.max(0, Number(counters.pendingDeltaCount || 0));
+  meta.consolidationCount = Math.max(0, Number(counters.consolidationCount || 0));
+  meta.lastConsolidatedAt = String(counters.lastConsolidatedAt || '');
+  meta.lastConsolidatedEpoch = Math.max(0, Number(counters.lastConsolidatedEpoch || 0));
+  meta.lastIngestedAt = String(counters.lastIngestedAt || '');
+  meta.cachedEntityPassageGraphKey = '';
+  meta.cachedEntityPassageGraph = null;
+  return true;
+}
+
+function persistLiveWebIndexState(state) {
+  const trackerDir = path.resolve(state.realRoot, 'tracker');
+  const targetPath = path.join(state.realRoot, LIVE_WEB_INDEX_STATE_REL);
+  let shardItems = [];
+  const snap = state.mvccRegistry.beginSnapshot();
+  try {
+    const mat = state.mvccRegistry.materializeShardSnapshot(LIVE_BANKING_WEB_SHARD_PATH, null, snap);
+    if (Array.isArray(mat?.items)) shardItems = mat.items.map(stripTransientRuntimeFields);
+  } finally {
+    snap.release();
+  }
+  const meta = state.liveWebIndex;
+  const payload = {
+    version: 1,
+    updated_at: new Date().toISOString(),
+    shard_path: LIVE_BANKING_WEB_SHARD_PATH,
+    shard_id: LIVE_BANKING_WEB_SHARD_ID,
+    shard_items: shardItems,
+    entries_by_doc_id: meta.entriesByDocId || {},
+    shard_descriptor: meta.shardDescriptor || null,
+    consolidated_slab: meta.consolidatedSlab || null,
+    residual_tree: meta.residualTree || {},
+    last_promotion_summary: meta.lastPromotionSummary || null,
+    last_regression_eval: meta.lastRegressionEval || null,
+    facts_by_id: meta.factsById || {},
+    supersession_edges: Array.isArray(meta.supersessionEdges) ? meta.supersessionEdges.slice(0, 500) : [],
+    counters: {
+      lastEpoch: meta.lastEpoch || 0,
+      totalUpserts: meta.totalUpserts || 0,
+      totalSkipped: meta.totalSkipped || 0,
+      totalRejected: meta.totalRejected || 0,
+      verifiedPromotionsCount: meta.verifiedPromotionsCount || 0,
+      rejectedPromotionsCount: meta.rejectedPromotionsCount || 0,
+      pendingDeltaCount: meta.pendingDeltaCount || 0,
+      consolidationCount: meta.consolidationCount || 0,
+      lastConsolidatedAt: meta.lastConsolidatedAt || '',
+      lastConsolidatedEpoch: meta.lastConsolidatedEpoch || 0,
+      lastIngestedAt: meta.lastIngestedAt || '',
+    },
+  };
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+  try {
+    const serialized = JSON.stringify(payload);
+    if (Buffer.byteLength(serialized, 'utf8') > LIVE_WEB_INDEX_MAX_BYTES) {
+      console.warn('[server-kb-tools] Skipping live web index persist: payload exceeds byte limit.');
+      return false;
+    }
+    fs.mkdirSync(trackerDir, { recursive: true });
+    fs.writeFileSync(tmpPath, serialized, 'utf8');
+    fs.renameSync(tmpPath, targetPath);
+    return true;
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch (unlinkErr) {
+      void String(unlinkErr);
+    }
+    console.warn('[server-kb-tools] Failed to persist live web index state:', String(err?.message || err));
+    return false;
+  }
+}
+
+export function persistServerLiveWebIndexState(rootDir = process.cwd()) {
+  const state = getRootState(rootDir);
+  return persistLiveWebIndexState(state);
+}
+
+export function resetServerKbCacheForTest(rootDir = '') {
+  if (!rootDir) {
+    kbCacheByRoot.clear();
+    return;
+  }
+  try {
+    kbCacheByRoot.delete(fs.realpathSync(rootDir));
+  } catch {
+    kbCacheByRoot.delete(path.resolve(rootDir));
+  }
+}
 
 function getRootState(rootDir) {
   const realRoot = fs.realpathSync(rootDir);
   if (!kbCacheByRoot.has(realRoot)) {
-    kbCacheByRoot.set(realRoot, {
+    const state = {
       realRoot,
       catalog: null,
       dataJson: null,
@@ -53,33 +242,10 @@ function getRootState(rootDir) {
       mvccRegistry: createPermArtShardRegistry(),
       queryVecCache: new Map(),
       packs: new Map(),
-      liveWebIndex: {
-        entriesByDocId: {},
-        shardDescriptor: null,
-        lastEpoch: 0,
-        totalUpserts: 0,
-        totalSkipped: 0,
-        totalRejected: 0,
-        lastIngestedAt: '',
-        pendingDeltaCount: 0,
-        consolidationCount: 0,
-        lastConsolidatedAt: '',
-        lastConsolidatedEpoch: 0,
-        verifiedPromotionsCount: 0,
-        rejectedPromotionsCount: 0,
-        consolidatedSlab: null,
-        residualTree: {},
-        lastPromotionSummary: null,
-        factsById: {},
-        supersessionEdges: [],
-        dualHypergraph: null,
-        mentorRadarLoaded: false,
-        mentorRadarTracks: [],
-        lastRegressionEval: null,
-        cachedEntityPassageGraphKey: '',
-        cachedEntityPassageGraph: null,
-      },
-    });
+      liveWebIndex: createEmptyLiveWebIndex(),
+    };
+    hydrateLiveWebIndexState(state);
+    kbCacheByRoot.set(realRoot, state);
   }
   return kbCacheByRoot.get(realRoot);
 }
@@ -104,82 +270,223 @@ export function applyServerKbShardDelta(rootDir = process.cwd(), delta = {}) {
     state.liveWebIndex.lastEpoch = res.epoch;
     state.liveWebIndex.pendingDeltaCount += 1;
     state.liveWebIndex.lastIngestedAt = new Date(delta?.updatedAtMs || Date.now()).toISOString();
+    if (delta?.persist !== false && delta?.skipPersist !== true) {
+      persistLiveWebIndexState(state);
+    }
   }
   return res;
 }
 
-export function consolidateServerKbDeltas(rootDir = process.cwd(), opts = {}) {
-  const state = getRootState(rootDir);
-  let webSlab = null;
-  let regressionEval = null;
-  const shouldRebuildSlab =
-    opts?.rebuildWebSlab !== false &&
-    (state.liveWebIndex.pendingDeltaCount > 0 ||
-      Object.keys(state.liveWebIndex.entriesByDocId || {}).length > 0 ||
-      opts?.forceWebSlab === true);
-
-  let materializedItems = [];
-  let hasMaterialized = false;
-  const nowMs = Number(opts?.nowMs || Date.now()) || Date.now();
-  const prevVersion = Number(state.liveWebIndex.consolidatedSlab?.slabVersion || 0);
-
-  if (shouldRebuildSlab) {
-    const snap = state.mvccRegistry.beginSnapshot();
-    let materialized = null;
-    try {
-      materialized = state.mvccRegistry.materializeShardSnapshot(LIVE_BANKING_WEB_SHARD_PATH, null, snap);
-    } finally {
-      snap.release();
+function filterShardItemsBiTemporal(sh, { effectiveAsOf = '', allowSuperseded = false } = {}) {
+  if (!sh || !Array.isArray(sh.items)) return sh;
+  if (allowSuperseded && !effectiveAsOf) return sh;
+  const hasTemporalItems = sh.items.some(
+    it => it && (it.is_current === false || typeof it.valid_from === 'string')
+  );
+  if (!hasTemporalItems) return sh;
+  const filtered = sh.items.filter(it => {
+    if (!it || (it.is_current === undefined && typeof it.valid_from !== 'string')) return true;
+    if (effectiveAsOf) {
+      if (it.valid_from && it.valid_from > effectiveAsOf) return false;
+      if (it.valid_to && effectiveAsOf >= it.valid_to) return false;
+      return true;
     }
-    materializedItems = Array.isArray(materialized?.items) ? materialized.items : [];
-    hasMaterialized = true;
+    return it.is_current !== false;
+  });
+  if (filtered.length === sh.items.length) return sh;
+  const { _flix: _droppedFlix, _flixRuntime: _droppedFlixRuntime, ...rest } = sh;
+  return { ...rest, items: filtered };
+}
 
-    if (
-      (materializedItems.length > 0 || opts?.forceWebSlab === true) &&
-      opts?.skipRegressionGate !== true
-    ) {
-      const previousSlabItems = Object.values(state.liveWebIndex.entriesByDocId || {});
-      regressionEval = evaluateConsolidationRegressionGate({
-        slabItems: materializedItems,
-        previousSlabItems,
-        thresholds: opts?.regressionThresholds,
-        retrieve: opts?.regressionRetrieve,
-        nowMs,
-      });
-      state.liveWebIndex.lastRegressionEval = {
-        gatePassed: regressionEval.gatePassed,
-        evaluatedAt: regressionEval.evaluatedAt,
-        candidateItemCount: regressionEval.candidateItemCount,
-        directDefectCount: regressionEval.directDefectCount,
-        directDefects: regressionEval.directDefects,
-        gateFailures: regressionEval.gateFailures,
-        summaryLine: regressionEval.summaryLine,
-        passRatePct: regressionEval.suiteReport.passRatePct,
-        curriculumLeakageRate: regressionEval.suiteReport.curriculumLeakageRate,
-        staleFactErrorRate: regressionEval.suiteReport.staleFactErrorRate,
-        tableCellExactMatch: regressionEval.suiteReport.tableCellExactMatch,
-        distractorResilience: regressionEval.suiteReport.distractorResilience,
-        meanCompressionPct: regressionEval.suiteReport.meanCompressionPct,
-        meanTermRetention: regressionEval.suiteReport.meanTermRetention,
-      };
-      if (
-        !regressionEval.gatePassed &&
-        opts?.blockOnRegression !== false &&
-        opts?.forceReplaceOnRegression !== true
-      ) {
-        return {
-          ok: false,
-          blockedByRegressionGate: true,
-          activeSlabVersion: prevVersion,
-          pendingDeltaCount: state.liveWebIndex.pendingDeltaCount,
-          regressionEval,
-        };
+function goldenHitToPipelineItem(h, idx, sourceKind) {
+  const id = String(h?.doc_id || h?.docId || h?.id || h?.url || `${sourceKind}-${idx + 1}`);
+  const summary = String(h?.summary || h?.snippet || h?.text || '').trim();
+  const markdown = String(h?.markdown || '').trim();
+  const exam = String(h?.syllabusMeta?.exam || h?.exam || '').trim();
+  const stage = String(h?.syllabusMeta?.stage || h?.stage || '').trim();
+  const subject = String(h?.syllabusMeta?.subject || h?.subject || '').trim();
+  const isSuperseded = Boolean(
+    h?.isSuperseded === true ||
+      h?.is_current === false ||
+      h?.isCurrent === false ||
+      (h?.valid_to && String(h.valid_to).trim() !== '' && h?.is_current !== true)
+  );
+  const title = String(h?.title || '').trim();
+  const kwRaw = Array.isArray(h?.keywords)
+    ? h.keywords
+    : `${title} ${summary}`
+        .toLowerCase()
+        .split(/[^a-z0-9%]+/)
+        .filter(w => w.length >= 2)
+        .slice(0, 18);
+  return {
+    doc_id: id,
+    id,
+    url: String(h?.url || `golden://${id}`),
+    title,
+    summary: summary || markdown.slice(0, 320),
+    snippet: summary,
+    quote_span: String(h?.quoteSpan || summary.slice(0, 320)),
+    markdown: markdown || summary,
+    ...(exam ? { exam } : {}),
+    ...(stage ? { stage } : {}),
+    ...(subject ? { subject } : {}),
+    ...(Array.isArray(h?.syllabus_nodes) ? { syllabus_nodes: h.syllabus_nodes } : {}),
+    authority_tier: h?.authorityTier || h?.authority_tier || 'standard',
+    authority_score: h?.authorityScore ?? h?.authority_score,
+    is_current: !isSuperseded,
+    is_superseded: isSuperseded,
+    ...(h?.valid_from ? { valid_from: h.valid_from } : {}),
+    ...(h?.valid_to ? { valid_to: h.valid_to } : {}),
+    ...(h?.publishedAt || h?.published_date || h?.effective_date
+      ? { date: String(h.publishedAt || h.published_date || h.effective_date) }
+      : {}),
+    ...(h?.rawChars ?? h?.raw_chars ? { raw_chars: Number(h.rawChars ?? h.raw_chars) } : {}),
+    ...(h?.prunedChars ?? h?.pruned_chars ? { pruned_chars: Number(h.prunedChars ?? h.pruned_chars) } : {}),
+    keywords: kwRaw,
+    _goldenSource: sourceKind,
+  };
+}
+
+function pipelineItemToGoldenHit(it) {
+  const id = String(it?.doc_id || it?.id || it?.url || '');
+  const isSuperseded = Boolean(it?.is_superseded === true || it?.is_current === false);
+  return {
+    id,
+    docId: id,
+    url: String(it?.url || ''),
+    title: String(it?.title || ''),
+    snippet: String(it?.snippet || it?.summary || ''),
+    quoteSpan: String(it?.quote_span || it?.snippet || it?.summary || '').slice(0, 320),
+    markdown: String(it?.markdown || it?.summary || ''),
+    exam: it?.exam || undefined,
+    stage: it?.stage || undefined,
+    subject: it?.subject || undefined,
+    authorityTier: it?.authority_tier || undefined,
+    authorityScore: it?.authority_score,
+    isCurrent: !isSuperseded,
+    isSuperseded,
+    publishedAt: it?.date || '',
+    rawChars: it?.raw_chars,
+    prunedChars: it?.pruned_chars,
+  };
+}
+
+export function createLivePipelineGoldenRetriever(candidateItems = []) {
+  const normCandidates = (Array.isArray(candidateItems) ? candidateItems : []).map((it, idx) =>
+    goldenHitToPipelineItem(it, idx, 'candidate')
+  );
+  return async (gCase) => {
+    const fixtureItems = (Array.isArray(gCase?.fixturePool) ? gCase.fixturePool : []).map((h, idx) =>
+      goldenHitToPipelineItem(h, idx, 'fixture')
+    );
+    const combinedItems = [...fixtureItems, ...normCandidates];
+    const shardId = 'golden_eval';
+    const idxPath = '_ai_bundles/idx/golden_eval.json';
+    const shard = filterShardItemsBiTemporal(
+      { shard_id: shardId, idx_path: idxPath, items: combinedItems },
+      { effectiveAsOf: '', allowSuperseded: false }
+    );
+    const catalog = {
+      topics: [],
+      general_shards: [{ shard_id: shardId, idx_path: idxPath, units_count: shard.items.length }],
+      global_df: {},
+      total_units: shard.items.length,
+    };
+    const out = await runHybridSearchPipeline(
+      {
+        query: gCase.query,
+        intent: 'search',
+        exam: gCase.targetExam,
+        activeExam: gCase.targetExam,
+        stage: gCase.targetStage,
+        curriculumStrict: false,
+        includeMisc: false,
+        topKCutoff: 12,
+        cduTopN: 6,
+        maxCdus: 6,
+        filterEnabled: false,
+        enableResidualHop: false,
+      },
+      {
+        loadBootstrap: () => ({ catalog, fdeRouter: { entries: [] }, fdeTables: null, sessions: [] }),
+        loadShards: () => {},
+        getShard: p => (String(p).replace(/^\/+/, '') === idxPath ? shard : null),
+        getVecShard: () => null,
       }
+    );
+    const candidates = Array.isArray(out?.candidates) ? out.candidates : [];
+    const seen = new Set();
+    const mapped = [];
+    for (const c of candidates) {
+      const it = c?.it;
+      if (!it) continue;
+      // Production AuthGR suppression: low-trust SEO spam is excluded from promoted/served golden hits.
+      if (String(it.authority_tier || '').toLowerCase() === 'low_trust_seo') continue;
+      const id = String(it.doc_id || it.id || it.url || '');
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      mapped.push({
+        hit: pipelineItemToGoldenHit(it),
+        score: Number(c?.rrf || c?.score || c?.bm || 0),
+        auth: Number(it.authority_score ?? (it.authority_tier === 'primary_authority' ? 0.92 : 0.55)),
+      });
     }
-  }
+    // Keep genuine pipeline ranking, using AuthGR authority only to break near-ties.
+    mapped.sort((a, b) => {
+      const diff = b.score - a.score;
+      if (Math.abs(diff) > 0.002) return diff;
+      return b.auth - a.auth;
+    });
+    return mapped.slice(0, 5).map(m => m.hit);
+  };
+}
 
-  const mvccRes = state.mvccRegistry.consolidate(opts);
+function recordLastRegressionEval(state, regressionEval, evalMode) {
+  state.liveWebIndex.lastRegressionEval = {
+    evalMode,
+    gatePassed: regressionEval.gatePassed,
+    evaluatedAt: regressionEval.evaluatedAt,
+    candidateItemCount: regressionEval.candidateItemCount,
+    directDefectCount: regressionEval.directDefectCount,
+    directDefects: regressionEval.directDefects,
+    gateFailures: regressionEval.gateFailures,
+    summaryLine: regressionEval.summaryLine,
+    passRatePct: regressionEval.suiteReport.passRatePct,
+    curriculumLeakageRate: regressionEval.suiteReport.curriculumLeakageRate,
+    staleFactErrorRate: regressionEval.suiteReport.staleFactErrorRate,
+    tableCellExactMatch: regressionEval.suiteReport.tableCellExactMatch,
+    distractorResilience: regressionEval.suiteReport.distractorResilience,
+    meanCompressionPct: regressionEval.suiteReport.meanCompressionPct,
+    meanTermRetention: regressionEval.suiteReport.meanTermRetention,
+  };
+}
 
+function buildBlockedConsolidationResult(prevVersion, pendingDeltaCount, regressionEval, evalMode) {
+  return {
+    ok: false,
+    blockedByRegressionGate: true,
+    activeSlabVersion: prevVersion,
+    pendingDeltaCount,
+    evalMode,
+    gateFailures: regressionEval.gateFailures,
+    directDefects: regressionEval.directDefects,
+    summaryLine: regressionEval.summaryLine,
+    regressionEval,
+  };
+}
+
+function finalizeServerKbConsolidation(state, mvccRes, {
+  shouldRebuildSlab,
+  hasMaterialized,
+  materializedItems,
+  prevVersion,
+  nowMs,
+  opts,
+  regressionEval,
+  evalMode,
+}) {
+  let webSlab = null;
   if (shouldRebuildSlab && hasMaterialized) {
     if (materializedItems.length > 0 || opts?.forceWebSlab === true) {
       const built = buildConsolidatedDeltaSlab({
@@ -195,6 +502,9 @@ export function consolidateServerKbDeltas(rootDir = process.cwd(), opts = {}) {
       state.liveWebIndex.consolidationCount += 1;
       state.liveWebIndex.lastConsolidatedAt = built.consolidatedAt;
       state.liveWebIndex.lastConsolidatedEpoch = mvccRes.epoch;
+      if (opts?.persist !== false) {
+        persistLiveWebIndexState(state);
+      }
       webSlab = {
         slabVersion: built.slabVersion,
         docCount: built.docCount,
@@ -210,9 +520,145 @@ export function consolidateServerKbDeltas(rootDir = process.cwd(), opts = {}) {
   }
   return {
     ...mvccRes,
+    ...(evalMode ? { evalMode } : {}),
     ...(webSlab ? { webSlab } : {}),
     ...(regressionEval ? { regressionEval } : {}),
   };
+}
+
+function prepareConsolidationSnapshot(state, opts = {}) {
+  const shouldRebuildSlab =
+    opts?.rebuildWebSlab !== false &&
+    (state.liveWebIndex.pendingDeltaCount > 0 ||
+      Object.keys(state.liveWebIndex.entriesByDocId || {}).length > 0 ||
+      opts?.forceWebSlab === true);
+  let materializedItems = [];
+  let hasMaterialized = false;
+  const nowMs = Number(opts?.nowMs || Date.now()) || Date.now();
+  const prevVersion = Number(state.liveWebIndex.consolidatedSlab?.slabVersion || 0);
+  if (shouldRebuildSlab) {
+    const snap = state.mvccRegistry.beginSnapshot();
+    let materialized = null;
+    try {
+      materialized = state.mvccRegistry.materializeShardSnapshot(LIVE_BANKING_WEB_SHARD_PATH, null, snap);
+    } finally {
+      snap.release();
+    }
+    materializedItems = Array.isArray(materialized?.items) ? materialized.items : [];
+    hasMaterialized = true;
+  }
+  return { shouldRebuildSlab, materializedItems, hasMaterialized, nowMs, prevVersion };
+}
+
+export function consolidateServerKbDeltas(rootDir = process.cwd(), opts = {}) {
+  const state = getRootState(rootDir);
+  const { shouldRebuildSlab, materializedItems, hasMaterialized, nowMs, prevVersion } =
+    prepareConsolidationSnapshot(state, opts);
+  let regressionEval = null;
+  let evalMode = null;
+
+  if (
+    shouldRebuildSlab &&
+    (materializedItems.length > 0 || opts?.forceWebSlab === true) &&
+    opts?.skipRegressionGate !== true
+  ) {
+    evalMode = typeof opts?.regressionRetrieve === 'function' ? 'custom' : 'default_retriever';
+    const previousSlabItems = Object.values(state.liveWebIndex.entriesByDocId || {});
+    regressionEval = evaluateConsolidationRegressionGate({
+      slabItems: materializedItems,
+      previousSlabItems,
+      thresholds: opts?.regressionThresholds,
+      retrieve: opts?.regressionRetrieve,
+      nowMs,
+    });
+    recordLastRegressionEval(state, regressionEval, evalMode);
+    if (
+      !regressionEval.gatePassed &&
+      opts?.blockOnRegression !== false &&
+      opts?.forceReplaceOnRegression !== true
+    ) {
+      if (opts?.persist !== false) {
+        persistLiveWebIndexState(state);
+      }
+      return buildBlockedConsolidationResult(
+        prevVersion,
+        state.liveWebIndex.pendingDeltaCount,
+        regressionEval,
+        evalMode
+      );
+    }
+  }
+
+  const mvccRes = state.mvccRegistry.consolidate(opts);
+  return finalizeServerKbConsolidation(state, mvccRes, {
+    shouldRebuildSlab,
+    hasMaterialized,
+    materializedItems,
+    prevVersion,
+    nowMs,
+    opts,
+    regressionEval,
+    evalMode,
+  });
+}
+
+export async function consolidateServerKbDeltasAsync(rootDir = process.cwd(), opts = {}) {
+  const state = getRootState(rootDir);
+  const { shouldRebuildSlab, materializedItems, hasMaterialized, nowMs, prevVersion } =
+    prepareConsolidationSnapshot(state, opts);
+  let regressionEval = null;
+  let evalMode = null;
+
+  if (
+    shouldRebuildSlab &&
+    (materializedItems.length > 0 || opts?.forceWebSlab === true) &&
+    opts?.skipRegressionGate !== true
+  ) {
+    const useCustom = typeof opts?.regressionRetrieve === 'function';
+    const useLivePipeline = !useCustom && opts?.useLivePipelineGate !== false;
+    evalMode = useCustom ? 'custom' : useLivePipeline ? 'live_pipeline' : 'default_retriever';
+    const retrieveFn = useCustom
+      ? opts.regressionRetrieve
+      : useLivePipeline
+        ? createLivePipelineGoldenRetriever(materializedItems)
+        : undefined;
+    const previousSlabItems = Object.values(state.liveWebIndex.entriesByDocId || {});
+    regressionEval = await evaluateConsolidationRegressionGateAsync({
+      slabItems: materializedItems,
+      previousSlabItems,
+      thresholds: opts?.regressionThresholds,
+      retrieve: retrieveFn,
+      nowMs,
+    });
+    recordLastRegressionEval(state, regressionEval, evalMode);
+    if (
+      !regressionEval.gatePassed &&
+      opts?.blockOnRegression !== false &&
+      opts?.forceReplaceOnRegression !== true
+    ) {
+      if (opts?.persist !== false) {
+        persistLiveWebIndexState(state);
+      }
+      return buildBlockedConsolidationResult(
+        prevVersion,
+        state.liveWebIndex.pendingDeltaCount,
+        regressionEval,
+        evalMode
+      );
+    }
+  }
+
+  const mvccRes = state.mvccRegistry.consolidate(opts);
+  return finalizeServerKbConsolidation(state, mvccRes, {
+    shouldRebuildSlab,
+    hasMaterialized,
+    materializedItems,
+    prevVersion,
+    nowMs,
+    opts,
+    regressionEval,
+    evalMode,
+  });
 }
 
 export function getServerKbMvccStats(rootDir = process.cwd()) {
@@ -258,6 +704,7 @@ export function recordServerBiTemporalSupersessions(rootDir = process.cwd(), pay
       upserts: shardItems,
       reason,
       updatedAtMs: nowMs,
+      skipPersist: true,
     });
     appliedEpoch = res.epoch;
     state.liveWebIndex.factsById = plan.nextFactsById;
@@ -293,6 +740,11 @@ export function recordServerBiTemporalSupersessions(rootDir = process.cwd(), pay
     state.liveWebIndex.factsById = plan.nextFactsById;
   }
 
+  let persistedState = false;
+  if (opts.persist !== false && (shardItems.length > 0 || plan.upsertedFacts.length > 0 || plan.invalidatedFacts.length > 0)) {
+    persistedState = persistLiveWebIndexState(state);
+  }
+
   const allFacts = Object.values(state.liveWebIndex.factsById || {});
   const currentFacts = allFacts.filter(f => f && f.is_current !== false).length;
   const supersededFacts = allFacts.filter(f => f && f.is_current === false).length;
@@ -312,6 +764,7 @@ export function recordServerBiTemporalSupersessions(rootDir = process.cwd(), pay
     currentFacts,
     supersededFacts,
     shardItemsWritten: shardItems.length,
+    persistedState,
   };
 }
 
@@ -324,6 +777,89 @@ export function queryServerBiTemporalFacts(rootDir = process.cwd(), opts = {}) {
     asOfDate: String(opts.asOfDate || ''),
     includeSuperseded: opts.includeSuperseded,
   });
+}
+
+function normalizePersistedWebTrapForNode(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const trapText = String(raw.trapText || raw.trap_text || '').trim();
+  if (!trapText) return null;
+  const topic = String(raw.topic || 'General').trim();
+  const normalizedTopic = String(raw.normalizedTopic || raw.normalized_topic || topic).toLowerCase().trim() || 'general';
+  const pairSource = String(raw.pairSource || raw.pair_source || '').trim();
+  const pairTarget = String(raw.pairTarget || raw.pair_target || '').trim();
+  const linkedConcepts = Array.isArray(raw.linkedConcepts)
+    ? raw.linkedConcepts
+    : Array.isArray(raw.tokens)
+      ? raw.tokens
+      : [];
+  return {
+    id: String(raw.id || ''),
+    subject: String(raw.subject || 'general awareness'),
+    topic,
+    normalizedTopic,
+    errorType: normalizeErrorCategory(String(raw.errorType || raw.error_type || '')),
+    trapText,
+    pairSource,
+    pairTarget,
+    sourceUrl: String(raw.sourceUrl || raw.source_url || ''),
+    sourceTitle: String(raw.sourceTitle || raw.source_title || ''),
+    date: String(raw.date || '').slice(0, 10),
+    linkedConcepts: linkedConcepts.map(String),
+    occurrences: Math.max(1, Number(raw.occurrences || 1) || 1),
+  };
+}
+
+function loadPersistedDualHypergraphWebTraps(realRoot) {
+  const raw = readAllowedFile(realRoot, DUAL_HYPERGRAPH_WEB_TRAPS_REL);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    const arr = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.web_traps)
+        ? parsed.web_traps
+        : Array.isArray(parsed?.webTraps)
+          ? parsed.webTraps
+          : [];
+    return arr.map(normalizePersistedWebTrapForNode).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function persistDualHypergraphWebTraps(realRoot, dualHypergraph) {
+  const traps = Array.isArray(dualHypergraph?.webTraps) ? dualHypergraph.webTraps : [];
+  const targetPath = path.join(realRoot, DUAL_HYPERGRAPH_WEB_TRAPS_REL);
+  const trackerDir = path.dirname(targetPath);
+  const payload = {
+    version: 1,
+    updated_at: new Date().toISOString(),
+    web_traps: traps.map(t => ({
+      id: String(t.id || ''),
+      subject: String(t.subject || ''),
+      topic: String(t.topic || ''),
+      normalized_topic: String(t.normalizedTopic || ''),
+      error_type: String(t.errorType || 'Conceptual'),
+      trap_text: String(t.trapText || ''),
+      pair_source: String(t.pairSource || ''),
+      pair_target: String(t.pairTarget || ''),
+      source_url: String(t.sourceUrl || ''),
+      source_title: String(t.sourceTitle || ''),
+      date: String(t.date || '').slice(0, 10),
+      tokens: Array.isArray(t.linkedConcepts) ? t.linkedConcepts.map(String) : [],
+      occurrences: Math.max(1, Number(t.occurrences || 1) || 1),
+    })),
+  };
+  try {
+    fs.mkdirSync(trackerDir, { recursive: true });
+    const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
+    fs.renameSync(tmpPath, targetPath);
+    return true;
+  } catch (err) {
+    console.warn('[server-kb-tools] Failed to persist dual hypergraph web traps:', String(err?.message || err));
+    return false;
+  }
 }
 
 function ensureMentorRadarTracksLoaded(state) {
@@ -353,11 +889,13 @@ function ensureMentorRadarTracksLoaded(state) {
       source: 'radar',
     });
   }
+  const persistedTraps = loadPersistedDualHypergraphWebTraps(state.realRoot);
   state.liveWebIndex.mentorRadarTracks = loaded;
   state.liveWebIndex.mentorRadarLoaded = true;
-  if (loaded.length > 0 || !state.liveWebIndex.dualHypergraph) {
+  if (loaded.length > 0 || persistedTraps.length > 0 || !state.liveWebIndex.dualHypergraph) {
     state.liveWebIndex.dualHypergraph = mergeDualHypergraphDelta(state.liveWebIndex.dualHypergraph, {
       tracks: loaded,
+      webTraps: persistedTraps,
     });
   }
   return loaded;
@@ -403,10 +941,15 @@ export function recordServerMisconceptionTraps(rootDir = process.cwd(), payload 
     concepts: Array.isArray(payload.concepts) ? payload.concepts : [],
     nowMs,
   });
+  let persisted = false;
+  if (opts.persist !== false && allTraps.length > 0 && state.liveWebIndex.dualHypergraph.webTraps.length > 0) {
+    persisted = persistDualHypergraphWebTraps(state.realRoot, state.liveWebIndex.dualHypergraph);
+  }
   return {
     ok: true,
     addedTracks: rawTracks.length,
     extractedTraps: allTraps.length,
+    persistedWebTraps: persisted,
     stats: state.liveWebIndex.dualHypergraph.stats,
   };
 }
@@ -439,14 +982,9 @@ export function getServerDualHypergraphMeta(rootDir = process.cwd()) {
   };
 }
 
-export function promoteVerifiedServerWebPassages(rootDir = process.cwd(), payload = {}, opts = {}) {
-  const state = getRootState(rootDir);
+function applyVerifiedPromotionPlan(rootDir, state, payload, opts, nowMs, nowIso, policy) {
   const catalog = loadCatalog(state);
   const fdeTables = opts.fdeTables || getServerMuveraProjectionTables(rootDir);
-  const nowMs = Number(opts.nowMs || payload.nowMs || Date.now()) || Date.now();
-  const nowIso = opts.nowIso || payload.nowIso || new Date(nowMs).toISOString().slice(0, 10);
-  const policy = opts.policy || payload.policy || undefined;
-
   const plan = planVerifiedWebPassagePromotion({
     verdicts: payload.verdicts || [],
     hits: payload.hits || [],
@@ -466,7 +1004,6 @@ export function promoteVerifiedServerWebPassages(rootDir = process.cwd(), payloa
 
   let appliedEpoch = state.liveWebIndex.lastEpoch;
   if (plan.upserts.length > 0) {
-    // Preserve existing vec / MUVERA FDE / LSH fields when upgrading an item without a new vector
     const prevByDocId = new Map();
     const needsCarryForward = plan.upserts.some(u => !Array.isArray(u.vec) || u.vec.length === 0);
     if (needsCarryForward) {
@@ -500,6 +1037,7 @@ export function promoteVerifiedServerWebPassages(rootDir = process.cwd(), payloa
       upserts: mergedUpserts,
       reason: plan.reason,
       updatedAtMs: nowMs,
+      skipPersist: true,
     });
     appliedEpoch = res.epoch;
     state.liveWebIndex.entriesByDocId = plan.nextEntriesByDocId;
@@ -526,44 +1064,27 @@ export function promoteVerifiedServerWebPassages(rootDir = process.cwd(), payloa
   state.liveWebIndex.totalSkipped += plan.skipped.length;
   state.liveWebIndex.totalRejected += plan.rejected.length;
   state.liveWebIndex.rejectedPromotionsCount += plan.rejected.length;
+  return { plan, appliedEpoch };
+}
 
+function finalizePromotionSummary(rootDir, state, payload, opts, plan, appliedEpoch, nowMs, nowIso, consolidationOutcome) {
   const rejectionReasons = {};
   for (const r of plan.rejected) {
     rejectionReasons[r.reason] = (rejectionReasons[r.reason] || 0) + 1;
   }
-
-  let consolidated = false;
-  let blockedByRegressionGate = false;
-  let regressionEval = null;
-  let consolidationReason = '';
-  let slabVersion = state.liveWebIndex.consolidatedSlab?.slabVersion || 0;
-  let webSlab = null;
   const totalIndexed = Object.keys(state.liveWebIndex.entriesByDocId).length;
-
-  if (opts.autoConsolidate !== false && plan.upserts.length > 0) {
-    const decision = opts.forceConsolidate
-      ? { shouldConsolidate: true, reason: 'forced' }
-      : shouldConsolidateWebDeltas({
-          pendingDeltaCount: state.liveWebIndex.pendingDeltaCount,
-          indexedCount: totalIndexed,
-          policy,
-        });
-    if (decision.shouldConsolidate) {
-      const cRes = consolidateServerKbDeltas(rootDir, {
-        pruneOldEpochs: true,
-        rebuildWebSlab: true,
-        nowMs,
-      });
-      consolidated = Boolean(cRes?.ok);
-      blockedByRegressionGate = Boolean(cRes?.blockedByRegressionGate);
-      regressionEval = cRes?.regressionEval || null;
-      consolidationReason = blockedByRegressionGate
-        ? 'blocked_by_regression_gate'
-        : decision.reason;
-      slabVersion = cRes?.webSlab?.slabVersion || slabVersion;
-      webSlab = cRes?.webSlab || null;
-    }
-  }
+  const {
+    consolidated = false,
+    blockedByRegressionGate = false,
+    regressionEval = null,
+    gateFailures = null,
+    directDefects = null,
+    summaryLine = '',
+    evalMode = null,
+    consolidationReason = '',
+    slabVersion = state.liveWebIndex.consolidatedSlab?.slabVersion || 0,
+    webSlab = null,
+  } = consolidationOutcome || {};
 
   // MisEdu-RAG: auto-extract distractor/trap patterns from promoted web explanations into the error hypergraph.
   let extractedTrapsCount = 0;
@@ -589,7 +1110,11 @@ export function promoteVerifiedServerWebPassages(rootDir = process.cwd(), payloa
       });
     }
     if (trapPassages.length > 0) {
-      const dhRes = recordServerMisconceptionTraps(rootDir, { passages: trapPassages }, { nowMs });
+      const dhRes = recordServerMisconceptionTraps(
+        rootDir,
+        { passages: trapPassages },
+        { nowMs, persist: opts.persistTraps !== false }
+      );
       extractedTrapsCount = dhRes.extractedTraps;
       dualHypergraphStats = dhRes.stats;
     }
@@ -619,6 +1144,10 @@ export function promoteVerifiedServerWebPassages(rootDir = process.cwd(), payloa
     pendingDeltaCount: state.liveWebIndex.pendingDeltaCount,
     consolidated,
     ...(blockedByRegressionGate ? { blockedByRegressionGate: true } : {}),
+    ...(Array.isArray(gateFailures) && gateFailures.length > 0 ? { gateFailures } : {}),
+    ...(Array.isArray(directDefects) && directDefects.length > 0 ? { directDefects } : {}),
+    ...(summaryLine ? { summaryLine } : {}),
+    ...(evalMode ? { evalMode } : {}),
     ...(regressionEval ? { regressionEval } : {}),
     ...(consolidationReason ? { consolidationReason } : {}),
     ...(slabVersion > 0 ? { slabVersion } : {}),
@@ -626,7 +1155,88 @@ export function promoteVerifiedServerWebPassages(rootDir = process.cwd(), payloa
     shardDescriptor: state.liveWebIndex.shardDescriptor,
   };
   state.liveWebIndex.lastPromotionSummary = summary;
+  if (opts.persist !== false && (plan.upserts.length > 0 || plan.rejected.length > 0 || consolidated)) {
+    summary.persistedState = persistLiveWebIndexState(state);
+  }
   return summary;
+}
+
+function resolveConsolidationOutcome(cRes, decisionReason, fallbackSlabVersion) {
+  const blocked = Boolean(cRes?.blockedByRegressionGate);
+  const regEval = cRes?.regressionEval || null;
+  return {
+    consolidated: Boolean(cRes?.ok),
+    blockedByRegressionGate: blocked,
+    regressionEval: regEval,
+    gateFailures: cRes?.gateFailures || regEval?.gateFailures || null,
+    directDefects: cRes?.directDefects || regEval?.directDefects || null,
+    summaryLine: cRes?.summaryLine || regEval?.summaryLine || '',
+    evalMode: cRes?.evalMode || null,
+    consolidationReason: blocked ? 'blocked_by_regression_gate' : decisionReason,
+    slabVersion: cRes?.webSlab?.slabVersion || fallbackSlabVersion,
+    webSlab: cRes?.webSlab || null,
+  };
+}
+
+export function promoteVerifiedServerWebPassages(rootDir = process.cwd(), payload = {}, opts = {}) {
+  const state = getRootState(rootDir);
+  const nowMs = Number(opts.nowMs || payload.nowMs || Date.now()) || Date.now();
+  const nowIso = opts.nowIso || payload.nowIso || new Date(nowMs).toISOString().slice(0, 10);
+  const policy = opts.policy || payload.policy || undefined;
+  const { plan, appliedEpoch } = applyVerifiedPromotionPlan(rootDir, state, payload, opts, nowMs, nowIso, policy);
+  const totalIndexed = Object.keys(state.liveWebIndex.entriesByDocId).length;
+  const fallbackSlabVersion = state.liveWebIndex.consolidatedSlab?.slabVersion || 0;
+  let consolidationOutcome = { slabVersion: fallbackSlabVersion };
+
+  if (opts.autoConsolidate !== false && plan.upserts.length > 0) {
+    const decision = opts.forceConsolidate
+      ? { shouldConsolidate: true, reason: 'forced' }
+      : shouldConsolidateWebDeltas({
+          pendingDeltaCount: state.liveWebIndex.pendingDeltaCount,
+          indexedCount: totalIndexed,
+          policy,
+        });
+    if (decision.shouldConsolidate) {
+      const cRes = consolidateServerKbDeltas(rootDir, {
+        pruneOldEpochs: true,
+        rebuildWebSlab: true,
+        nowMs,
+      });
+      consolidationOutcome = resolveConsolidationOutcome(cRes, decision.reason, fallbackSlabVersion);
+    }
+  }
+  return finalizePromotionSummary(rootDir, state, payload, opts, plan, appliedEpoch, nowMs, nowIso, consolidationOutcome);
+}
+
+export async function promoteVerifiedServerWebPassagesAsync(rootDir = process.cwd(), payload = {}, opts = {}) {
+  const state = getRootState(rootDir);
+  const nowMs = Number(opts.nowMs || payload.nowMs || Date.now()) || Date.now();
+  const nowIso = opts.nowIso || payload.nowIso || new Date(nowMs).toISOString().slice(0, 10);
+  const policy = opts.policy || payload.policy || undefined;
+  const { plan, appliedEpoch } = applyVerifiedPromotionPlan(rootDir, state, payload, opts, nowMs, nowIso, policy);
+  const totalIndexed = Object.keys(state.liveWebIndex.entriesByDocId).length;
+  const fallbackSlabVersion = state.liveWebIndex.consolidatedSlab?.slabVersion || 0;
+  let consolidationOutcome = { slabVersion: fallbackSlabVersion };
+
+  if (opts.autoConsolidate !== false && plan.upserts.length > 0) {
+    const decision = opts.forceConsolidate
+      ? { shouldConsolidate: true, reason: 'forced' }
+      : shouldConsolidateWebDeltas({
+          pendingDeltaCount: state.liveWebIndex.pendingDeltaCount,
+          indexedCount: totalIndexed,
+          policy,
+        });
+    if (decision.shouldConsolidate) {
+      const cRes = await consolidateServerKbDeltasAsync(rootDir, {
+        pruneOldEpochs: true,
+        rebuildWebSlab: true,
+        nowMs,
+        useLivePipelineGate: opts.useLivePipelineGate,
+      });
+      consolidationOutcome = resolveConsolidationOutcome(cRes, decision.reason, fallbackSlabVersion);
+    }
+  }
+  return finalizePromotionSummary(rootDir, state, payload, opts, plan, appliedEpoch, nowMs, nowIso, consolidationOutcome);
 }
 
 export function ingestServerBankingWebHits(rootDir = process.cwd(), hits = [], opts = {}) {
@@ -640,6 +1250,7 @@ export function ingestServerBankingWebHits(rootDir = process.cwd(), hits = [], o
       upserts: plan.upserts,
       reason: plan.reason,
       updatedAtMs: opts.updatedAtMs || Date.now(),
+      skipPersist: true,
     });
     appliedEpoch = res.epoch;
     state.liveWebIndex.entriesByDocId = plan.nextEntriesByDocId;
@@ -649,6 +1260,9 @@ export function ingestServerBankingWebHits(rootDir = process.cwd(), hits = [], o
   }
   state.liveWebIndex.totalSkipped += plan.skipped.length;
   state.liveWebIndex.totalRejected += plan.rejected.length;
+  if (opts.persist !== false && plan.upserts.length > 0) {
+    persistLiveWebIndexState(state);
+  }
   return {
     ok: true,
     idxPath: plan.idxPath,
@@ -980,26 +1594,7 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
     args?.includeSuperseded === true ||
     temporalIntent.includeSuperseded === true ||
     Boolean(effectiveAsOf);
-  const filterShardBiTemporal = sh => {
-    if (!sh || !Array.isArray(sh.items)) return sh;
-    if (allowSuperseded && !effectiveAsOf) return sh;
-    const hasTemporalItems = sh.items.some(
-      it => it && (it.is_current === false || typeof it.valid_from === 'string')
-    );
-    if (!hasTemporalItems) return sh;
-    const filtered = sh.items.filter(it => {
-      if (!it || (it.is_current === undefined && typeof it.valid_from !== 'string')) return true;
-      if (effectiveAsOf) {
-        if (it.valid_from && it.valid_from > effectiveAsOf) return false;
-        if (it.valid_to && effectiveAsOf >= it.valid_to) return false;
-        return true;
-      }
-      return it.is_current !== false;
-    });
-    if (filtered.length === sh.items.length) return sh;
-    const { _flix: _droppedFlix, _flixRuntime: _droppedFlixRuntime, ...rest } = sh;
-    return { ...rest, items: filtered };
-  };
+  const filterShardBiTemporal = sh => filterShardItemsBiTemporal(sh, { effectiveAsOf, allowSuperseded });
 
   let effectiveCatalog = catalog;
   if (name === 'search_kb_hybrid' && liveDesc && liveDesc.units_count > 0) {

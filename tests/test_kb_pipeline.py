@@ -1928,6 +1928,45 @@ class TestMisEduDualHypergraph(unittest.TestCase):
         summary = kb_parse.build_confusable_pairs_summary({}, limit=6, dual_hypergraph=dh)
         self.assertIn("Standing Deposit Facility [High-Conf]", summary)
 
+    def test_persisted_web_traps_sync_into_python_dual_hypergraph(self):
+        import json
+        import tempfile
+        import kb_parse
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tracker_dir = Path(tmp) / "tracker"
+            tracker_dir.mkdir(parents=True, exist_ok=True)
+            # Simulate Node camelCase/snake_case persisted payload with NO local [TRACK | ...] tags
+            (tracker_dir / "dual_hypergraph_web_traps.json").write_text(
+                json.dumps({
+                    "version": 1,
+                    "web_traps": [
+                        {
+                            "id": "trap:sdf-vs-vrrr",
+                            "subject": "general awareness",
+                            "topic": "Standing Deposit Facility",
+                            "errorType": "Conceptual",
+                            "trapText": "Common trap: Do not confuse SDF with VRRR Reverse Repo.",
+                            "pairSource": "SDF",
+                            "pairTarget": "VRRR Reverse Repo",
+                            "sourceUrl": "https://www.rbi.org.in/sdf-circular",
+                            "date": "2026-12-20",
+                            "linkedConcepts": ["sdf", "vrrr", "reverse", "repo"],
+                            "occurrences": 1,
+                        }
+                    ],
+                }),
+                encoding="utf-8",
+            )
+            dh = kb_parse.load_dual_hypergraph_from_disk(tmp)
+            self.assertIsNotNone(dh)
+            self.assertEqual(dh["stats"]["web_trap_count"], 1)
+            self.assertEqual(dh["web_traps"][0]["pair_target"], "VRRR Reverse Repo")
+            nb = kb_parse.pick_confusable_neighbor("GA", "Standing Deposit Facility", {}, dual_hypergraph=dh)
+            self.assertIn("VRRR Reverse Repo", nb)
+            summary = kb_parse.build_confusable_pairs_summary({}, limit=6, dual_hypergraph=dh)
+            self.assertIn("VRRR Reverse Repo", summary)
+
 
 if __name__ == "__main__":
     unittest.main()

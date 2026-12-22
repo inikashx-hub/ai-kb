@@ -323,6 +323,17 @@ export declare function runSbiPoGoldenEvalSuite({ cases, retrieve, resultsByCase
     k?: number;
 }): SbiGoldenSuiteReport;
 /**
+ * Async variant of `runSbiPoGoldenEvalSuite` supporting live async retrievers
+ * such as `runHybridSearchPipeline`.
+ */
+export declare function runSbiPoGoldenEvalSuiteAsync({ cases, retrieve, resultsByCaseId, thresholds, k, }?: {
+    cases?: readonly SbiGoldenCase[];
+    retrieve?: (gCase: SbiGoldenCase) => Promise<SbiGoldenHit[]> | SbiGoldenHit[];
+    resultsByCaseId?: Record<string, SbiGoldenHit[]>;
+    thresholds?: SbiGoldenGateThresholds;
+    k?: number;
+}): Promise<SbiGoldenSuiteReport>;
+/**
  * Regression gate executed before replacing active MVCC delta slabs during consolidation.
  * Validates both direct slab hygiene (no un-superseded low-trust SEO, no cross-exam leakage,
  * no active superseded facts) and the full SBI PO CERB + PrismRAG golden eval suite.
@@ -335,4 +346,16 @@ export declare function evaluateConsolidationRegressionGate({ slabItems, previou
     retrieve?: (gCase: SbiGoldenCase, candidatePool: SbiGoldenHit[]) => SbiGoldenHit[];
     nowMs?: number;
 }): ConsolidationRegressionGateResult;
+/**
+ * Async consolidation regression gate supporting live async retrievers
+ * such as `runHybridSearchPipeline`.
+ */
+export declare function evaluateConsolidationRegressionGateAsync({ slabItems, previousSlabItems, cases, thresholds, retrieve, nowMs, }?: {
+    slabItems?: ConsolidationSlabItemLike[];
+    previousSlabItems?: ConsolidationSlabItemLike[];
+    cases?: readonly SbiGoldenCase[];
+    thresholds?: SbiGoldenGateThresholds;
+    retrieve?: (gCase: SbiGoldenCase, candidatePool: SbiGoldenHit[]) => Promise<SbiGoldenHit[]> | SbiGoldenHit[];
+    nowMs?: number;
+}): Promise<ConsolidationRegressionGateResult>;
 //# sourceMappingURL=kb-eval.d.ts.map

@@ -1024,13 +1024,8 @@ function defaultGoldenRetriever(gCase, extraPool = []) {
     scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
     return scored.map(x => x.h);
 }
-/**
- * Run the SBI PO Golden Eval Suite (CERB + PrismRAG + Table-Cell + Stale-Fact + EXIT/Provence).
- */
-export function runSbiPoGoldenEvalSuite({ cases = DEFAULT_SBI_PO_GOLDEN_CASES, retrieve, resultsByCaseId, thresholds = DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS, k = 5, } = {}) {
-    const list = Array.isArray(cases) && cases.length ? cases : DEFAULT_SBI_PO_GOLDEN_CASES;
-    const effK = Math.max(1, Number(k) || 5);
-    const effThresh = {
+function resolveEffectiveThresholds(thresholds = DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS) {
+    return {
         maxCurriculumLeakageRate: thresholds.maxCurriculumLeakageRate ?? DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS.maxCurriculumLeakageRate,
         maxStaleFactErrorRate: thresholds.maxStaleFactErrorRate ?? DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS.maxStaleFactErrorRate,
         minTableCellExactMatch: thresholds.minTableCellExactMatch ?? DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS.minTableCellExactMatch,
@@ -1039,71 +1034,67 @@ export function runSbiPoGoldenEvalSuite({ cases = DEFAULT_SBI_PO_GOLDEN_CASES, r
         minTermRetention: thresholds.minTermRetention ?? DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS.minTermRetention,
         minPassRatePct: thresholds.minPassRatePct ?? DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS.minPassRatePct,
     };
-    const caseResults = [];
-    for (const gCase of list) {
-        const retrievedHits = resultsByCaseId?.[gCase.id]
-            ? resultsByCaseId[gCase.id]
-            : typeof retrieve === 'function'
-                ? retrieve(gCase)
-                : defaultGoldenRetriever(gCase);
-        const retrievedIds = retrievedHits.map((h, i) => hitStableId(h, i));
-        const hitRate = evaluateRetrievalHitRate(gCase.expectedIds, retrievedIds, effK);
-        const auth = evaluateSourceAuthorityRubric(retrievedHits, effK);
-        const leak = evaluateCurriculumLeakage(retrievedHits, {
-            targetExam: gCase.targetExam,
-            targetStage: gCase.targetStage,
-            forbiddenStages: gCase.forbiddenStages,
-            forbiddenExamTerms: gCase.forbiddenExamTerms,
-        }, effK);
-        const stale = evaluateStaleFactErrorRate(retrievedHits, {
-            staleFactPattern: gCase.staleFactPattern,
-            currentFactPattern: gCase.currentFactPattern,
-        }, effK);
-        const table = evaluateTableCellExactMatch(retrievedHits, gCase.expectedTableCells || [], effK);
-        const dist = evaluatePrismRagDistractorResilience(retrievedHits, {
-            expectedIds: gCase.expectedIds,
-            distractorIds: gCase.distractorIds,
-        }, effK);
-        const comp = evaluateExitProvenceCompression(retrievedHits, gCase.expectedTerms, effK);
-        const failures = [];
-        if (leak.curriculumLeakageRate > effThresh.maxCurriculumLeakageRate) {
-            failures.push(`curriculumLeakageRate ${leak.curriculumLeakageRate} > ${effThresh.maxCurriculumLeakageRate}`);
-        }
-        if (stale.staleFactErrorRate > effThresh.maxStaleFactErrorRate) {
-            failures.push(`staleFactErrorRate ${stale.staleFactErrorRate} > ${effThresh.maxStaleFactErrorRate}`);
-        }
-        if (table.totalTableCells > 0 && table.tableCellExactMatch < effThresh.minTableCellExactMatch) {
-            failures.push(`tableCellExactMatch ${table.tableCellExactMatch} < ${effThresh.minTableCellExactMatch}`);
-        }
-        if (dist.distractorResilience < effThresh.minDistractorResilience) {
-            failures.push(`distractorResilience ${dist.distractorResilience} < ${effThresh.minDistractorResilience}`);
-        }
-        if (hitRate.recallAtK < 0.5) {
-            failures.push(`recall@${effK} ${hitRate.recallAtK} < 0.5`);
-        }
-        caseResults.push({
-            caseId: gCase.id,
-            category: gCase.category,
-            query: gCase.query,
-            k: effK,
-            recallAtK: hitRate.recallAtK,
-            mrr: hitRate.mrr,
-            authorityScore: auth.authorityScore,
-            curriculumLeakageRate: leak.curriculumLeakageRate,
-            leakedHitIds: leak.leakedHitIds,
-            staleFactErrorRate: stale.staleFactErrorRate,
-            staleHitIds: stale.staleHitIds,
-            tableCellExactMatch: table.tableCellExactMatch,
-            matchedTableCells: table.matchedTableCells,
-            totalTableCells: table.totalTableCells,
-            distractorResilience: dist.distractorResilience,
-            distractorHitIds: dist.distractorHitIds,
-            compressionPct: comp.compressionPct,
-            termRetentionScore: comp.termRetentionScore,
-            passed: failures.length === 0,
-            failures,
-        });
+}
+function evaluateGoldenCaseMetrics(gCase, retrievedHits, effK, effThresh) {
+    const retrievedIds = retrievedHits.map((h, i) => hitStableId(h, i));
+    const hitRate = evaluateRetrievalHitRate(gCase.expectedIds, retrievedIds, effK);
+    const auth = evaluateSourceAuthorityRubric(retrievedHits, effK);
+    const leak = evaluateCurriculumLeakage(retrievedHits, {
+        targetExam: gCase.targetExam,
+        targetStage: gCase.targetStage,
+        forbiddenStages: gCase.forbiddenStages,
+        forbiddenExamTerms: gCase.forbiddenExamTerms,
+    }, effK);
+    const stale = evaluateStaleFactErrorRate(retrievedHits, {
+        staleFactPattern: gCase.staleFactPattern,
+        currentFactPattern: gCase.currentFactPattern,
+    }, effK);
+    const table = evaluateTableCellExactMatch(retrievedHits, gCase.expectedTableCells || [], effK);
+    const dist = evaluatePrismRagDistractorResilience(retrievedHits, {
+        expectedIds: gCase.expectedIds,
+        distractorIds: gCase.distractorIds,
+    }, effK);
+    const comp = evaluateExitProvenceCompression(retrievedHits, gCase.expectedTerms, effK);
+    const failures = [];
+    if (leak.curriculumLeakageRate > effThresh.maxCurriculumLeakageRate) {
+        failures.push(`curriculumLeakageRate ${leak.curriculumLeakageRate} > ${effThresh.maxCurriculumLeakageRate}`);
     }
+    if (stale.staleFactErrorRate > effThresh.maxStaleFactErrorRate) {
+        failures.push(`staleFactErrorRate ${stale.staleFactErrorRate} > ${effThresh.maxStaleFactErrorRate}`);
+    }
+    if (table.totalTableCells > 0 && table.tableCellExactMatch < effThresh.minTableCellExactMatch) {
+        failures.push(`tableCellExactMatch ${table.tableCellExactMatch} < ${effThresh.minTableCellExactMatch}`);
+    }
+    if (dist.distractorResilience < effThresh.minDistractorResilience) {
+        failures.push(`distractorResilience ${dist.distractorResilience} < ${effThresh.minDistractorResilience}`);
+    }
+    if (hitRate.recallAtK < 0.5) {
+        failures.push(`recall@${effK} ${hitRate.recallAtK} < 0.5`);
+    }
+    return {
+        caseId: gCase.id,
+        category: gCase.category,
+        query: gCase.query,
+        k: effK,
+        recallAtK: hitRate.recallAtK,
+        mrr: hitRate.mrr,
+        authorityScore: auth.authorityScore,
+        curriculumLeakageRate: leak.curriculumLeakageRate,
+        leakedHitIds: leak.leakedHitIds,
+        staleFactErrorRate: stale.staleFactErrorRate,
+        staleHitIds: stale.staleHitIds,
+        tableCellExactMatch: table.tableCellExactMatch,
+        matchedTableCells: table.matchedTableCells,
+        totalTableCells: table.totalTableCells,
+        distractorResilience: dist.distractorResilience,
+        distractorHitIds: dist.distractorHitIds,
+        compressionPct: comp.compressionPct,
+        termRetentionScore: comp.termRetentionScore,
+        passed: failures.length === 0,
+        failures,
+    };
+}
+function summarizeGoldenSuiteResults(caseResults, effThresh) {
     const avg = (nums) => Number((nums.reduce((a, b) => a + b, 0) / Math.max(1, nums.length)).toFixed(4));
     const tableCases = caseResults.filter(c => c.totalTableCells > 0);
     const totalCases = caseResults.length;
@@ -1184,6 +1175,43 @@ export function runSbiPoGoldenEvalSuite({ cases = DEFAULT_SBI_PO_GOLDEN_CASES, r
         cases: caseResults,
     };
 }
+/**
+ * Run the SBI PO Golden Eval Suite (CERB + PrismRAG + Table-Cell + Stale-Fact + EXIT/Provence).
+ */
+export function runSbiPoGoldenEvalSuite({ cases = DEFAULT_SBI_PO_GOLDEN_CASES, retrieve, resultsByCaseId, thresholds = DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS, k = 5, } = {}) {
+    const list = Array.isArray(cases) && cases.length ? cases : DEFAULT_SBI_PO_GOLDEN_CASES;
+    const effK = Math.max(1, Number(k) || 5);
+    const effThresh = resolveEffectiveThresholds(thresholds);
+    const caseResults = [];
+    for (const gCase of list) {
+        const retrievedHits = resultsByCaseId?.[gCase.id]
+            ? resultsByCaseId[gCase.id]
+            : typeof retrieve === 'function'
+                ? retrieve(gCase)
+                : defaultGoldenRetriever(gCase);
+        caseResults.push(evaluateGoldenCaseMetrics(gCase, retrievedHits, effK, effThresh));
+    }
+    return summarizeGoldenSuiteResults(caseResults, effThresh);
+}
+/**
+ * Async variant of `runSbiPoGoldenEvalSuite` supporting live async retrievers
+ * such as `runHybridSearchPipeline`.
+ */
+export async function runSbiPoGoldenEvalSuiteAsync({ cases = DEFAULT_SBI_PO_GOLDEN_CASES, retrieve, resultsByCaseId, thresholds = DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS, k = 5, } = {}) {
+    const list = Array.isArray(cases) && cases.length ? cases : DEFAULT_SBI_PO_GOLDEN_CASES;
+    const effK = Math.max(1, Number(k) || 5);
+    const effThresh = resolveEffectiveThresholds(thresholds);
+    const caseResults = [];
+    for (const gCase of list) {
+        const retrievedHits = resultsByCaseId?.[gCase.id]
+            ? resultsByCaseId[gCase.id]
+            : typeof retrieve === 'function'
+                ? await retrieve(gCase)
+                : defaultGoldenRetriever(gCase);
+        caseResults.push(evaluateGoldenCaseMetrics(gCase, retrievedHits, effK, effThresh));
+    }
+    return summarizeGoldenSuiteResults(caseResults, effThresh);
+}
 function slabItemToGoldenHit(item, idx) {
     const id = String(item.doc_id || item.id || item.url || `slab-${idx + 1}`);
     const summary = String(item.summary || item.snippet || item.text || '').trim();
@@ -1215,14 +1243,7 @@ function slabItemToGoldenHit(item, idx) {
         markdown: summary,
     };
 }
-/**
- * Regression gate executed before replacing active MVCC delta slabs during consolidation.
- * Validates both direct slab hygiene (no un-superseded low-trust SEO, no cross-exam leakage,
- * no active superseded facts) and the full SBI PO CERB + PrismRAG golden eval suite.
- */
-export function evaluateConsolidationRegressionGate({ slabItems = [], previousSlabItems = [], cases = DEFAULT_SBI_PO_GOLDEN_CASES, thresholds = DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS, retrieve, nowMs = Date.now(), } = {}) {
-    const candidates = Array.isArray(slabItems) ? slabItems : [];
-    const goldenHits = candidates.map((it, idx) => slabItemToGoldenHit(it, idx));
+function collectDirectSlabDefects(candidates, goldenHits) {
     const directDefects = [];
     for (let i = 0; i < candidates.length; i += 1) {
         const raw = candidates[i];
@@ -1251,13 +1272,9 @@ export function evaluateConsolidationRegressionGate({ slabItems = [], previousSl
             directDefects.push(`bitemporal_state_conflict:${h.id}`);
         }
     }
-    const suiteReport = runSbiPoGoldenEvalSuite({
-        cases,
-        thresholds,
-        retrieve: typeof retrieve === 'function'
-            ? gCase => retrieve(gCase, goldenHits)
-            : gCase => defaultGoldenRetriever(gCase, goldenHits),
-    });
+    return directDefects;
+}
+function finalizeConsolidationGateResult({ candidates, previousSlabItems, directDefects, suiteReport, nowMs, }) {
     const gateFailures = [
         ...directDefects.map(d => `Direct slab defect: ${d}`),
         ...suiteReport.gateFailures,
@@ -1275,5 +1292,52 @@ export function evaluateConsolidationRegressionGate({ slabItems = [], previousSl
         gateFailures,
         summaryLine,
     };
+}
+/**
+ * Regression gate executed before replacing active MVCC delta slabs during consolidation.
+ * Validates both direct slab hygiene (no un-superseded low-trust SEO, no cross-exam leakage,
+ * no active superseded facts) and the full SBI PO CERB + PrismRAG golden eval suite.
+ */
+export function evaluateConsolidationRegressionGate({ slabItems = [], previousSlabItems = [], cases = DEFAULT_SBI_PO_GOLDEN_CASES, thresholds = DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS, retrieve, nowMs = Date.now(), } = {}) {
+    const candidates = Array.isArray(slabItems) ? slabItems : [];
+    const goldenHits = candidates.map((it, idx) => slabItemToGoldenHit(it, idx));
+    const directDefects = collectDirectSlabDefects(candidates, goldenHits);
+    const suiteReport = runSbiPoGoldenEvalSuite({
+        cases,
+        thresholds,
+        retrieve: typeof retrieve === 'function'
+            ? gCase => retrieve(gCase, goldenHits)
+            : gCase => defaultGoldenRetriever(gCase, goldenHits),
+    });
+    return finalizeConsolidationGateResult({
+        candidates,
+        previousSlabItems,
+        directDefects,
+        suiteReport,
+        nowMs,
+    });
+}
+/**
+ * Async consolidation regression gate supporting live async retrievers
+ * such as `runHybridSearchPipeline`.
+ */
+export async function evaluateConsolidationRegressionGateAsync({ slabItems = [], previousSlabItems = [], cases = DEFAULT_SBI_PO_GOLDEN_CASES, thresholds = DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS, retrieve, nowMs = Date.now(), } = {}) {
+    const candidates = Array.isArray(slabItems) ? slabItems : [];
+    const goldenHits = candidates.map((it, idx) => slabItemToGoldenHit(it, idx));
+    const directDefects = collectDirectSlabDefects(candidates, goldenHits);
+    const suiteReport = await runSbiPoGoldenEvalSuiteAsync({
+        cases,
+        thresholds,
+        retrieve: typeof retrieve === 'function'
+            ? gCase => retrieve(gCase, goldenHits)
+            : gCase => defaultGoldenRetriever(gCase, goldenHits),
+    });
+    return finalizeConsolidationGateResult({
+        candidates,
+        previousSlabItems,
+        directDefects,
+        suiteReport,
+        nowMs,
+    });
 }
 //# sourceMappingURL=kb-eval.js.map

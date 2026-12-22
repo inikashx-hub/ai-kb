@@ -1232,6 +1232,109 @@ test('web-search-mcp Step 4: EXIT+Provence context-aware sentence pruning, finge
   assert.ok(idxArch !== -1 && idxExact !== -1 && idxArch < idxExact, 'Selected spans must stay in original document order');
 });
 
+test('web-search-mcp EXIT+Provence numeric/rate-density bonus preserves adjacent CRR/SLR policy figures with ~50% compression', () => {
+  // 1. Sentence pruning keeps adjacent CRR/SLR sentence even when query only names Repo Rate, SDF, MSF
+  const sentRes = pruneChunkContextAwareSentences(
+    [
+      '## Monetary Policy Statement',
+      'Welcome to our monthly banking newsletter archive featuring editorial roundups, regional conference photos, and upcoming event invitations for institutional subscribers.',
+      'The Monetary Policy Committee kept the policy Repo Rate unchanged at 6.25%, SDF at 6.00%, and MSF at 6.50%.',
+      'Reserve ratios also stayed steady: CRR remains at 4.00% and SLR at 18.00% of NDTL.',
+      'Read more opinion columns, podcast transcripts, and upcoming webinar schedules from our editorial desk.',
+    ].join('\n'),
+    {
+      heading: 'Monetary Policy Statement',
+      origTokens: ['repo', 'rate', 'sdf', 'msf'],
+      synTokens: [],
+      rawQLow: 'repo rate sdf msf',
+      budget: 360,
+    }
+  );
+  assert.match(sentRes.prunedBlock, /6\.25%/);
+  assert.match(sentRes.prunedBlock, /6\.00%/);
+  assert.match(sentRes.prunedBlock, /6\.50%/);
+  assert.match(sentRes.prunedBlock, /CRR.*4\.00%/i);
+  assert.match(sentRes.prunedBlock, /SLR.*18\.00%/i);
+  assert.doesNotMatch(sentRes.prunedBlock, /newsletter|podcast|webinar/i);
+
+  // 2. Full passage pruning retains all 5/5 policy rates while compressing noisy circular text by >= 45%
+  const noisyPolicyMd = [
+    '# RBI Bi-Monthly Monetary Policy Review',
+    'Editorial overview covering macroeconomic sentiment, global conference schedules, and reader feedback surveys for institutional subscribers seeking general commentary across quarterly bulletins.',
+    'Readers can download archived brochure templates, browse regional seminar schedules, and subscribe to weekly digest alerts covering office announcements and staff appointments.',
+    'Additional background commentary discusses historical media interviews, design updates to the publications portal, and general tips for navigating downloadable press folders.',
+    '',
+    '## Policy Rates',
+    'The MPC kept the policy Repo Rate unchanged at 6.25%, SDF at 6.00%, and MSF at 6.50%.',
+    'Reserve ratios remained unchanged during the meeting cycle. CRR stands at 4.00% and SLR stands at 18.00% of NDTL.',
+    'For archival navigation, consult previous press conference invitations and multimedia galleries.',
+  ].join('\n');
+
+  const hybridRes = prunePassageWithHybridEvidence({
+    fullMarkdown: noisyPolicyMd,
+    url: 'https://rbi.org.in/mpc-2026',
+    title: 'RBI MPC Policy Review',
+    focusQuery: 'RBI policy repo rate SDF MSF',
+    maxChars: 520,
+  });
+  for (const fig of ['6.25%', '6.00%', '6.50%', '4.00%', '18.00%']) {
+    assert.ok(hybridRes.prunedText.includes(fig), `Expected policy figure ${fig} to be preserved`);
+  }
+  assert.ok(hybridRes.tokenReductionPct >= 45, `Expected >=45% reduction, got ${hybridRes.tokenReductionPct}%`);
+  assert.doesNotMatch(hybridRes.prunedText, /brochure templates|multimedia galleries/i);
+
+  // 3. Table pruning ranks policy-rate CRR/SLR rows ahead of non-numeric note rows
+  const policyTable = [
+    '## Key Rates Table',
+    '| Instrument | Current Rate | Remarks |',
+    '| --- | --- | --- |',
+    '| Repo Rate | 6.25% | Policy benchmark rate |',
+    '| SDF | 6.00% | Uncollateralized floor |',
+    '| MSF | 6.50% | Penal ceiling facility |',
+    '| CRR | 4.00% | Cash reserve ratio on NDTL |',
+    '| SLR | 18.00% | Statutory liquidity ratio |',
+    '| Note | See archive | General brochure commentary without numerical thresholds for readers |',
+  ].join('\n');
+  const tblRes = pruneChunkContextAwareSentences(policyTable, {
+    heading: 'Key Rates Table',
+    origTokens: ['repo', 'rate', 'sdf', 'msf'],
+    synTokens: [],
+    rawQLow: 'repo rate',
+    budget: 360,
+  });
+  assert.match(tblRes.prunedBlock, /\| CRR \| 4\.00%/);
+  assert.match(tblRes.prunedBlock, /\| SLR \| 18\.00%/);
+  assert.doesNotMatch(tblRes.prunedBlock, /brochure commentary/i);
+
+  // 4. Separate-sentence policy release retains 5/5 rates (Repo, SDF, MSF, CRR, SLR) with >=50% compression
+  const separatedRelease = [
+    '# Reserve Bank of India — Bi-Monthly Monetary Policy Statement',
+    'The Monetary Policy Committee met in Mumbai over three days to review global commodity trends, domestic supply-chain conditions, and institutional feedback collected from commercial bankers across regional centres.',
+    'Subscribers wishing to download archived press conference brochures, video recordings, slide decks, and historical speeches from earlier review cycles may visit the publications portal menu.',
+    '',
+    '## Policy Decision & Reserve Ratios',
+    'Based on an assessment of the current macroeconomic situation, the MPC decided to keep the policy Repo Rate under the liquidity adjustment facility unchanged at 6.25%.',
+    'Consequently, the Standing Deposit Facility (SDF) rate stands at 6.00% and the Marginal Standing Facility (MSF) rate and the Bank Rate stand at 6.50%.',
+    'The Cash Reserve Ratio (CRR) remains unchanged at 4.00% of Net Demand and Time Liabilities (NDTL).',
+    'The Statutory Liquidity Ratio (SLR) also remains unchanged at 18.00% of NDTL.',
+    '',
+    '## Administrative Notices',
+    'The next bi-monthly meeting schedule, press room accreditation forms, media seating maps, and departmental contact directories are published separately in the administrative circular archive.',
+    'General reader feedback forms, website accessibility statements, archival PDF mirrors, and cookie preference notices appear in the footer of every official publication release.',
+  ].join('\n');
+  const sepRes = prunePassageWithHybridEvidence({
+    fullMarkdown: separatedRelease,
+    url: 'https://rbi.org.in/mpc-dec-2026',
+    title: 'RBI Bi-Monthly MPC Statement',
+    focusQuery: 'RBI policy repo rate SDF MSF',
+    maxChars: 700,
+  });
+  for (const fig of ['6.25%', '6.00%', '6.50%', '4.00%', '18.00%']) {
+    assert.ok(sepRes.prunedText.includes(fig), `Expected separated policy rate ${fig} to be preserved`);
+  }
+  assert.ok(sepRes.tokenReductionPct >= 50, `Expected >=50% reduction, got ${sepRes.tokenReductionPct}%`);
+});
+
 test('web-search-mcp Step 5: AuthGR authority scoring and SearXNG / arXiv / Wikipedia / OpenAlex zero-key normalizers', () => {
   // 1. AuthGR authority tiers boost primary/official sources over SEO clickbait & boilerplate
   const authPrimary = computeWebSourceAuthoritySignal({

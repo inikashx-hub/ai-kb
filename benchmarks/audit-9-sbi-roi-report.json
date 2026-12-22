@@ -1,0 +1,773 @@
+{
+  "generatedAt": "2026-12-22T15:58:38.665Z",
+  "modelsUsed": {
+    "ablation": "gemini-3.5-flash-lite",
+    "synthesis": "gemini-helium",
+    "embedding": "gemini-embedding-2"
+  },
+  "realRepoStats": {
+    "catalogTopics": 1,
+    "catalogGeneralShards": 5,
+    "catalogTotalUnits": 84,
+    "fdeRouterSlabBytes": 10202,
+    "semanticGraphEntities": 441,
+    "semanticGraphPassages": 62,
+    "semanticGraphEdges": 1502,
+    "semanticGraphChainEdges": 1474,
+    "persistedWebTraps": 16,
+    "liveEmbeddingDims": 3072,
+    "liveEmbeddingLatencyMs": 477.31
+  },
+  "portfolio": {
+    "totalIdeasAudited": 9,
+    "totalPassOn": 8,
+    "totalPassOff": 4,
+    "avgRubricOn": 0.963,
+    "avgRubricOff": 0.6296,
+    "totalOnTokens": 1659,
+    "totalOffTokens": 1492,
+    "portfolioTokenSavingsPct": -11.19,
+    "totalOnCostUsd": 0.000286,
+    "totalOffCostUsd": 0.000246,
+    "portfolioCostSavingsPct": -16.26,
+    "ablationModel": "gemini-3.5-flash-lite",
+    "embeddingModel": "gemini-embedding-2",
+    "embeddingLatencyMs": 477.31,
+    "totalOnLatencyMs": 24443.2,
+    "totalOffLatencyMs": 82929.31,
+    "auditTotalTokens": 5889,
+    "auditTotalCostUsd": 0.003567
+  },
+  "executiveSynthesis": "1. **Top 3 Highest-ROI Ideas:** **#4 Incremental Delta Shards** (60.5% token / 48.65% cost savings, `HIGH_ROI`), **#2 Pre-Retrieval Curriculum-Gated Admissibility** (57.09% token / 42.42% cost savings, O(N) bitwise AND with 12 bytes/doc), and **#1 Authoritative Banking Zero-Key Connectors & AuthGR** (+1.0 rubric lift, flipped OFF→ON pass, `empiricalAlpha: 0.95`, though -32.26% cost savings).\n2. **Net-Cost / Overhead Trade-offs:** **#3 Layout/Table Parsing** (`NET_COST`: -50.34% token / -22.73% cost savings, 0 rubric lift) and **#8 Knowledge-Tracing** (`NET_COST`: -83.52% token / -56.25% cost savings, 0 lift with 0 active `[TRACK | ...]` rows) add pure overhead; **#5 Bi-Temporal Versioning** is `NEUTRAL` (failed both ON and OFF, -34.23% token / -6.25% cost savings).\n3. **#1 Runtime & Algorithmic Bottleneck:** **#5 `executeWatchDelta`** blocks synchronously on `runGeminiGroundedSearch` (**32s–65s wall-clock** vs. 477.31ms `gemini-embedding-2` latency and 11.4204ms warm PPR in #6); algorithmically, **#3 `consolidateCrossPageTables`** incurs quadratic spread copies (`[...prev.rows, ...rowsToAppend]`) on 50+ page tables.\n4. **Overall Portfolio ROI:** Quality doubled pass rate (**8/9 ON vs. 4/9 OFF**) and raised avg rubric **0.6296 → 0.963**, at a modest net cost of **1,659 vs. 1,492 tokens** (-11.19% savings) and **$0.000286 vs. $0.000246** (-16.26% savings) on `gemini-3.5-flash-lite`.\n5. **Executive Verdict:** **Keep and ship** the 6 `HIGH_ROI` components (#1, #2, #4, #6, #7, #9), **decouple/cap** #5's synchronous search call, and **gate or optimize** #3 and #8 until real multi-page table density and learner tracking rows justify their token overhead.",
+  "synthesisUsage": {
+    "model": "gemini-helium",
+    "totalTokens": 2738,
+    "costUsd": 0.003035,
+    "latencyMs": 27313.58
+  },
+  "benchmarks": [
+    {
+      "id": 1,
+      "name": "Authoritative Banking Zero-Key Connectors & AuthGR Metadata",
+      "papers": "FinSage (2504.14493), CHSR-RRF (2609.02913)",
+      "files": [
+        "src/research/mcp/web-search-normalize.ts",
+        "src/research/mcp/web-search-planning.ts",
+        "server-web-search-mcp.mjs"
+      ],
+      "theoreticalTime": "O(N * L) — N hits, L snippet length for regex metadata/domain matching",
+      "theoreticalSpace": "O(N) — flat syllabus_meta per hit + O(1) static domain allowlist",
+      "empiricalExponentAlpha": 0.95,
+      "empiricalFitNote": "Linear scaling across N=50..800 hits",
+      "points": [
+        {
+          "n": 50,
+          "medianMs": 2.022,
+          "heapDeltaKb": 1794.07,
+          "opsPerSec": 494.57,
+          "extra": "backends=5, tagged=0"
+        },
+        {
+          "n": 200,
+          "medianMs": 10.7072,
+          "heapDeltaKb": 6421.29,
+          "opsPerSec": 93.4,
+          "extra": "backends=5, tagged=0"
+        },
+        {
+          "n": 800,
+          "medianMs": 28.1439,
+          "heapDeltaKb": 6663.55,
+          "opsPerSec": 35.53,
+          "extra": "backends=5, tagged=0"
+        }
+      ],
+      "bottleneckNote": "Bounded by external HTTP RTT during live connector fan-out, not CPU."
+    },
+    {
+      "id": 2,
+      "name": "Pre-Retrieval Curriculum-Gated Admissibility (Bitmasks)",
+      "papers": "CHSR-RRF & CERB (2609.02913)",
+      "files": [
+        "src/research/data/search/curriculum.ts",
+        "src/research/data/search/pipeline.ts"
+      ],
+      "theoreticalTime": "O(N) with O(1) 32-bit bitwise AND per doc (examMask, stageMask, syllabusMask)",
+      "theoreticalSpace": "O(N) — 12 bytes (3 uint32 bitmasks) per indexed doc vs string sets",
+      "empiricalExponentAlpha": 0.63,
+      "empiricalFitNote": "Sub-millisecond bitwise scan; prunes 60% of leaked hits pre-Stage-1",
+      "points": [
+        {
+          "n": 500,
+          "medianMs": 4.0912,
+          "heapDeltaKb": 0,
+          "opsPerSec": 244.43,
+          "extra": "admitted=200/500 (60% pruned)"
+        },
+        {
+          "n": 2000,
+          "medianMs": 6.2605,
+          "heapDeltaKb": 0,
+          "opsPerSec": 159.73,
+          "extra": "admitted=800/2000 (60% pruned)"
+        },
+        {
+          "n": 8000,
+          "medianMs": 23.7335,
+          "heapDeltaKb": 3832.08,
+          "opsPerSec": 42.13,
+          "extra": "admitted=3200/8000 (60% pruned)"
+        }
+      ],
+      "bottleneckNote": "Note: resolveItemCurriculumProfile allocates objects when bitmasks are absent; pre-materialized bitmasks eliminate allocation overhead."
+    },
+    {
+      "id": 3,
+      "name": "Layout- & Table-Aware Parsing (LAD-RAG / LingDT / ColPali)",
+      "papers": "LAD-RAG (2510.07233), LingDT-VL-OCR (2603.11044), ColPali (2407.01449)",
+      "files": [
+        "src/research/mcp/web-search-layout.ts"
+      ],
+      "theoreticalTime": "O(C + R * K) — C HTML/PDF chars, R table rows, K cols (single-pass merge)",
+      "theoreticalSpace": "O(N_nodes + E_edges + R * K) — layout graph + cellProvenance per cell",
+      "empiricalExponentAlpha": 0.58,
+      "empiricalFitNote": "Near-linear in page count P with cross-page table merging",
+      "points": [
+        {
+          "n": 2,
+          "medianMs": 0.8148,
+          "heapDeltaKb": 693.87,
+          "opsPerSec": 1227.24,
+          "extra": "tables=2, nodes=8, patches=0"
+        },
+        {
+          "n": 6,
+          "medianMs": 1.1218,
+          "heapDeltaKb": 1608.74,
+          "opsPerSec": 891.42,
+          "extra": "tables=6, nodes=22, patches=0"
+        },
+        {
+          "n": 18,
+          "medianMs": 2.8937,
+          "heapDeltaKb": 5179.91,
+          "opsPerSec": 345.57,
+          "extra": "tables=18, nodes=64, patches=0"
+        }
+      ],
+      "bottleneckNote": "consolidateCrossPageTables uses [...prev.rows, ...rowsToAppend] spread copy on every merged page (quadratic copy if a single table spans 50+ pages)."
+    },
+    {
+      "id": 4,
+      "name": "Incremental Delta Shards & Verification Promotion",
+      "papers": "EraRAG (2506.20963), DeltaMem (2606.03083)",
+      "files": [
+        "src/research/mcp/web-search-ingest.ts",
+        "server-kb-tools.mjs"
+      ],
+      "theoreticalTime": "O(D * (R * K_sim * d + R * 2^K_sim * d_proj + T)) — D docs, d=256 MRL, T catalog topics",
+      "theoreticalSpace": "O(D * (k_sparse + d)) — sparse Elias-Fano FDE + MRL-256 vector vs full rebuild",
+      "empiricalExponentAlpha": 0.77,
+      "empiricalFitNote": "Linear in D; avoids full build-kb.py Python rebuild per search",
+      "points": [
+        {
+          "n": 20,
+          "medianMs": 1.4034,
+          "heapDeltaKb": 2121.79,
+          "opsPerSec": 712.57,
+          "extra": "promoted=0/20, rejected=20"
+        },
+        {
+          "n": 60,
+          "medianMs": 3.0742,
+          "heapDeltaKb": 2978.14,
+          "opsPerSec": 325.29,
+          "extra": "promoted=0/60, rejected=60"
+        },
+        {
+          "n": 180,
+          "medianMs": 7.6927,
+          "heapDeltaKb": 0,
+          "opsPerSec": 129.99,
+          "extra": "promoted=0/180, rejected=180"
+        }
+      ],
+      "bottleneckNote": "Reusing shared MUVERA projection tables makes promotion CPU-cheap; real latency is dominated by Gemini embedContent (~500ms/batch)."
+    },
+    {
+      "id": 5,
+      "name": "Bi-Temporal Fact Versioning & Deterministic Supersession",
+      "papers": "Zep/Graphiti (2501.13956), MemStrata (2606.26511), T-GRAG (2508.01680), TG-RAG (2510.13590)",
+      "files": [
+        "src/research/mcp/web-search-ingest.ts",
+        "src/research/mcp/web-search-verify.ts",
+        "server-web-search-mcp.mjs"
+      ],
+      "theoreticalTime": "O(F log F) per delta group via sorted timeline + O(E_existing) map clone",
+      "theoreticalSpace": "O(F_all) — append-only historical facts (superseded records preserved with valid_to)",
+      "empiricalExponentAlpha": 0.82,
+      "empiricalFitNote": "Inspect alpha carefully: high alpha indicates per-call cloning of existingFactsById",
+      "points": [
+        {
+          "n": 40,
+          "medianMs": 1.5463,
+          "heapDeltaKb": 1616.8,
+          "opsPerSec": 646.7,
+          "extra": "edges=20, currentShown=60"
+        },
+        {
+          "n": 160,
+          "medianMs": 3.9937,
+          "heapDeltaKb": 4925.84,
+          "opsPerSec": 250.39,
+          "extra": "edges=20, currentShown=300"
+        },
+        {
+          "n": 480,
+          "medianMs": 11.9918,
+          "heapDeltaKb": 0,
+          "opsPerSec": 83.39,
+          "extra": "edges=20, currentShown=940"
+        }
+      ],
+      "bottleneckNote": "LIVE TEST FINDING: executeWatchDelta calls runGeminiGroundedSearch synchronously (32s-65s wall-clock in integration tests) rather than skipping/capping enrichment."
+    },
+    {
+      "id": 6,
+      "name": "Associative Multi-Hop Retrieval (HippoRAG 2 PPR)",
+      "papers": "HippoRAG 2 (2502.14802)",
+      "files": [
+        "src/research/data/search/hipporag-ppr.ts",
+        "semantic.py"
+      ],
+      "theoreticalTime": "O(I * (|V| + |E|)) power iteration (I <= 24) + O(|V| + |E|) BFS hop depth",
+      "theoreticalSpace": "O(|V| + |E|) Float64Array vectors (p, nextP, s) + Int16Array hopDist",
+      "empiricalExponentAlpha": 0.71,
+      "empiricalFitNote": "Real semantic_graph.json (441E/62P/1502edges): warm=11.4204ms, 16 iters, multiHop=26",
+      "points": [
+        {
+          "n": 100,
+          "medianMs": 3.1506,
+          "heapDeltaKb": 0,
+          "opsPerSec": 317.4,
+          "extra": "iters=23, conv=true, multiHop=70"
+        },
+        {
+          "n": 300,
+          "medianMs": 7.1236,
+          "heapDeltaKb": 1043.71,
+          "opsPerSec": 140.38,
+          "extra": "iters=23, conv=true, multiHop=66"
+        },
+        {
+          "n": 900,
+          "medianMs": 14.8611,
+          "heapDeltaKb": 7556.17,
+          "opsPerSec": 67.29,
+          "extra": "iters=23, conv=true, multiHop=72"
+        }
+      ],
+      "bottleneckNote": "Tight Float64Array loop; warm run on real semantic_graph.json finishes in ~11.4204ms and scales linearly in |E|."
+    },
+    {
+      "id": 7,
+      "name": "Misconception & Distractor Dual-Hypergraph Index",
+      "papers": "MisEdu-RAG (2604.04036), MiRAGE (2511.01182)",
+      "files": [
+        "src/research/data/search/misconception-hypergraph.ts",
+        "kb_parse.py"
+      ],
+      "theoreticalTime": "O(C + E * C_s) index build (C concepts, E errors, C_s subject concepts); O(H_e) lookup",
+      "theoreticalSpace": "O(C + E + T + B) — concept/error hyperedges + webTraps + bridge edges",
+      "empiricalExponentAlpha": 0.6,
+      "empiricalFitNote": "Real tracker/dual_hypergraph_web_traps.json holds 16 persisted web traps",
+      "points": [
+        {
+          "n": 50,
+          "medianMs": 2.9097,
+          "heapDeltaKb": 0,
+          "opsPerSec": 343.68,
+          "extra": "errEdges=4, bridges=6, traps=0"
+        },
+        {
+          "n": 200,
+          "medianMs": 10.8793,
+          "heapDeltaKb": 9084.76,
+          "opsPerSec": 91.92,
+          "extra": "errEdges=4, bridges=6, traps=0"
+        },
+        {
+          "n": 600,
+          "medianMs": 12.2724,
+          "heapDeltaKb": 7302.99,
+          "opsPerSec": 81.48,
+          "extra": "errEdges=4, bridges=6, traps=0"
+        }
+      ],
+      "bottleneckNote": "Linear in E when subject concepts C_s stay bounded; add concept-token inverted index if canonical concepts exceed ~1,000."
+    },
+    {
+      "id": 8,
+      "name": "Knowledge-Tracing & Personalized Forgetting (KT/CPF/KARL)",
+      "papers": "CaRe-KT (2611.03744), TutorLLM (2502.15709), CPF (2404.12127), KARL (2402.12291)",
+      "files": [
+        "src/research/data/search/knowledge-tracing.ts",
+        "src/research/data/qbat.ts"
+      ],
+      "theoreticalTime": "O(T + |P_edges| + T log T) build + O(T_match) query eval",
+      "theoreticalSpace": "O(T + |P_edges|) node priority maps + pre-compiled alias regex cache",
+      "empiricalExponentAlpha": 0.96,
+      "empiricalFitNote": "Linear-log scaling across T=50..600 topics with pre-compiled alias regex cache",
+      "points": [
+        {
+          "n": 50,
+          "medianMs": 1.6065,
+          "heapDeltaKb": 2516.03,
+          "opsPerSec": 622.46,
+          "extra": "due=17, deep=35, queueTop=6"
+        },
+        {
+          "n": 200,
+          "medianMs": 4.9358,
+          "heapDeltaKb": 8678.61,
+          "opsPerSec": 202.6,
+          "extra": "due=67, deep=137, queueTop=6"
+        },
+        {
+          "n": 600,
+          "medianMs": 17.753,
+          "heapDeltaKb": 0,
+          "opsPerSec": 56.33,
+          "extra": "due=200, deep=403, queueTop=6"
+        }
+      ],
+      "bottleneckNote": "Very fast (<2ms at typical 50-topic learner profile). Notice mentor-profile.md currently holds protocol template with 0 active [TRACK | ...] mistake rows."
+    },
+    {
+      "id": 9,
+      "name": "Continuous Golden Eval Suite (CERB / PrismRAG)",
+      "papers": "CERB (2609.02913), PrismRAG (2507.18857)",
+      "files": [
+        "src/research/data/kb-eval.ts",
+        "tests/sbi-golden-eval-gate.test.mjs"
+      ],
+      "theoreticalTime": "O(Q * K * L_hit) — Q golden cases, top-K hits, L_hit text length",
+      "theoreticalSpace": "O(Q * K) case result summaries",
+      "empiricalExponentAlpha": 0.93,
+      "empiricalFitNote": "Default 20 golden cases ran in 6.5052ms; pass=true, leakage=0, staleErr=0, distractorRes=1, meanCompressionPct=75.94%",
+      "points": [
+        {
+          "n": 1,
+          "medianMs": 1.3723,
+          "heapDeltaKb": 2539.59,
+          "opsPerSec": 728.7,
+          "extra": "cases=20, gatePassed=true, leakage=0"
+        },
+        {
+          "n": 5,
+          "medianMs": 6.1405,
+          "heapDeltaKb": 12077.03,
+          "opsPerSec": 162.85,
+          "extra": "cases=100, gatePassed=true, leakage=0"
+        },
+        {
+          "n": 20,
+          "medianMs": 22.2828,
+          "heapDeltaKb": 0,
+          "opsPerSec": 44.88,
+          "extra": "cases=400, gatePassed=true, leakage=0"
+        }
+      ],
+      "bottleneckNote": "Fast enough to run synchronously inside consolidateServerKbDeltas before swapping active MVCC slabs."
+    }
+  ],
+  "ablations": [
+    {
+      "id": 1,
+      "name": "Authoritative Banking Zero-Key Connectors & AuthGR",
+      "papers": "FinSage (2504.14493), CHSR-RRF (2609.02913)",
+      "status": "IMPLEMENTED",
+      "on": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 149,
+        "cachedTokens": 0,
+        "outputTokens": 65,
+        "thoughtTokens": 0,
+        "totalTokens": 214,
+        "costUsd": 0.000041,
+        "latencyMs": 921.05,
+        "outputText": "Based on the official RBI policy, the Standing Deposit Facility (SDF) is set at 6.00%, which is 25 basis points below the Repo Rate of 6.25%. The SDF serves as the uncollateralised operational floor of the Liquidity Adjustment Facility (LAF) corridor.",
+        "rubricPass": true,
+        "rubricScore": 1,
+        "rubricDetail": "matched 4/4"
+      },
+      "off": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 182,
+        "cachedTokens": 0,
+        "outputTokens": 32,
+        "thoughtTokens": 0,
+        "totalTokens": 214,
+        "costUsd": 0.000031,
+        "latencyMs": 1421.19,
+        "outputText": "Based on the provided context, the Standing Deposit Facility (SDF) is 5.25% and the Repo Rate is 7.00%.",
+        "rubricPass": false,
+        "rubricScore": 0,
+        "rubricDetail": "matched 1/4, violations=2"
+      },
+      "deltaTokens": 0,
+      "tokenSavingsPct": 0,
+      "deltaCostUsd": 0.00001,
+      "costSavingsPct": -32.26,
+      "deltaLatencyMs": -500.14,
+      "rubricLift": 1,
+      "qualityRescued": true,
+      "roiVerdict": "HIGH_ROI",
+      "verdictReason": "Rescued exam correctness (1 vs 0) with 0% token savings."
+    },
+    {
+      "id": 2,
+      "name": "Pre-Retrieval Curriculum-Gated Admissibility",
+      "papers": "CHSR-RRF & CERB (2609.02913)",
+      "status": "IMPLEMENTED",
+      "on": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 78,
+        "cachedTokens": 0,
+        "outputTokens": 28,
+        "thoughtTokens": 0,
+        "totalTokens": 106,
+        "costUsd": 0.000019,
+        "latencyMs": 742.71,
+        "outputText": "For SBI PO Mains Variable DI, use variable X ratio bundling across missing table cells. Additionally, check the denominator base before computing percentage change.",
+        "rubricPass": true,
+        "rubricScore": 1,
+        "rubricDetail": "matched 3/3"
+      },
+      "off": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 218,
+        "cachedTokens": 0,
+        "outputTokens": 29,
+        "thoughtTokens": 0,
+        "totalTokens": 247,
+        "costUsd": 0.000033,
+        "latencyMs": 16231.75,
+        "outputText": "For SBI PO Mains Variable DI, use variable X ratio bundling across missing table cells. Additionally, check the denominator base before computing the percentage change.",
+        "rubricPass": true,
+        "rubricScore": 1,
+        "rubricDetail": "matched 3/3"
+      },
+      "deltaTokens": -141,
+      "tokenSavingsPct": 57.09,
+      "deltaCostUsd": -0.000014,
+      "costSavingsPct": 42.42,
+      "deltaLatencyMs": -15489.04,
+      "rubricLift": 0,
+      "qualityRescued": false,
+      "roiVerdict": "HIGH_ROI",
+      "verdictReason": "Strong gain: +0 rubric lift, 57.09% tokens saved (42.42% cost)."
+    },
+    {
+      "id": 3,
+      "name": "Layout- & Table-Aware Parsing (LAD-RAG / LingDT / ColPali)",
+      "papers": "LAD-RAG (2510.07233), LingDT (2603.11044), ColPali (2407.01449)",
+      "status": "IMPLEMENTED",
+      "on": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 200,
+        "cachedTokens": 0,
+        "outputTokens": 18,
+        "thoughtTokens": 0,
+        "totalTokens": 218,
+        "costUsd": 0.000027,
+        "latencyMs": 863.15,
+        "outputText": "The Weaker Sections PSL target for RRBs is 15% of ANBC.",
+        "rubricPass": true,
+        "rubricScore": 1,
+        "rubricDetail": "matched 2/2"
+      },
+      "off": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 121,
+        "cachedTokens": 0,
+        "outputTokens": 24,
+        "thoughtTokens": 0,
+        "totalTokens": 145,
+        "costUsd": 0.000022,
+        "latencyMs": 781.4,
+        "outputText": "Based on the provided table, the Weaker Sections PSL target for RRBs is 15% of ANBC.",
+        "rubricPass": true,
+        "rubricScore": 1,
+        "rubricDetail": "matched 2/2"
+      },
+      "deltaTokens": 73,
+      "tokenSavingsPct": -50.34,
+      "deltaCostUsd": 0.000005,
+      "costSavingsPct": -22.73,
+      "deltaLatencyMs": 81.75,
+      "rubricLift": 0,
+      "qualityRescued": false,
+      "roiVerdict": "NET_COST",
+      "verdictReason": "Added 22.73% cost with no rubric lift."
+    },
+    {
+      "id": 4,
+      "name": "Incremental Delta Shards & Verification Promotion",
+      "papers": "EraRAG (2506.20963), DeltaMem (2606.03083)",
+      "status": "IMPLEMENTED",
+      "on": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 85,
+        "cachedTokens": 0,
+        "outputTokens": 26,
+        "thoughtTokens": 0,
+        "totalTokens": 111,
+        "costUsd": 0.000019,
+        "latencyMs": 5780.93,
+        "outputText": "The verified Cash Reserve Ratio (CRR) rate in the latest RBI update is 4.00% of NDTL.",
+        "rubricPass": true,
+        "rubricScore": 1,
+        "rubricDetail": "matched 2/2"
+      },
+      "off": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 253,
+        "cachedTokens": 0,
+        "outputTokens": 28,
+        "thoughtTokens": 0,
+        "totalTokens": 281,
+        "costUsd": 0.000037,
+        "latencyMs": 17229.88,
+        "outputText": "Based on the latest RBI update, the Cash Reserve Ratio (CRR) is maintained at 4.00% of NDTL.",
+        "rubricPass": true,
+        "rubricScore": 1,
+        "rubricDetail": "matched 2/2"
+      },
+      "deltaTokens": -170,
+      "tokenSavingsPct": 60.5,
+      "deltaCostUsd": -0.000018,
+      "costSavingsPct": 48.65,
+      "deltaLatencyMs": -11448.95,
+      "rubricLift": 0,
+      "qualityRescued": false,
+      "roiVerdict": "HIGH_ROI",
+      "verdictReason": "Strong gain: +0 rubric lift, 60.5% tokens saved (48.65% cost)."
+    },
+    {
+      "id": 5,
+      "name": "Bi-Temporal Fact Versioning & Deterministic Supersession",
+      "papers": "Zep/Graphiti (2501.13956), MemStrata (2606.26511), T-GRAG (2508.01680)",
+      "status": "IMPLEMENTED",
+      "on": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 152,
+        "cachedTokens": 0,
+        "outputTokens": 48,
+        "thoughtTokens": 0,
+        "totalTokens": 200,
+        "costUsd": 0.000034,
+        "latencyMs": 12122.64,
+        "outputText": "The current RBI Repo Rate is 6.00%. It changed from 6.50% in FY25 to 6.00% on April 9, 2025, for FY26.",
+        "rubricPass": false,
+        "rubricScore": 0.6667,
+        "rubricDetail": "matched 2/3"
+      },
+      "off": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 92,
+        "cachedTokens": 0,
+        "outputTokens": 57,
+        "thoughtTokens": 0,
+        "totalTokens": 149,
+        "costUsd": 0.000032,
+        "latencyMs": 2298.84,
+        "outputText": "The current RBI Repo Rate stands at 6.00% (or alternatively 6.50% based on the provided conflicting snippets). The provided context contains contradictory data on the exact current rate and does not provide information regarding its change from FY25 to FY26.",
+        "rubricPass": false,
+        "rubricScore": 0.6667,
+        "rubricDetail": "matched 2/3"
+      },
+      "deltaTokens": 51,
+      "tokenSavingsPct": -34.23,
+      "deltaCostUsd": 0.000002,
+      "costSavingsPct": -6.25,
+      "deltaLatencyMs": 9823.8,
+      "rubricLift": 0,
+      "qualityRescued": false,
+      "roiVerdict": "NEUTRAL",
+      "verdictReason": "Near parity (-34.23% tokens saved, +0 rubric lift)."
+    },
+    {
+      "id": 6,
+      "name": "Associative Multi-Hop Retrieval (HippoRAG 2 PPR)",
+      "papers": "HippoRAG 2 (2502.14802)",
+      "status": "IMPLEMENTED",
+      "on": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 198,
+        "cachedTokens": 0,
+        "outputTokens": 76,
+        "thoughtTokens": 0,
+        "totalTokens": 274,
+        "costUsd": 0.00005,
+        "latencyMs": 943.31,
+        "outputText": "An RBI Repo Rate hike directly resets the External Benchmark Lending Rate (EBLR) upward within 3 months, which raises floating EMI burdens on Priority Sector Lending (PSL) affordable housing loans. This faster repricing of EBLR-linked PSL assets compared to slower-repricing deposit costs temporarily widens the Net Interest Margin (NIM) before it plateaus.",
+        "rubricPass": true,
+        "rubricScore": 1,
+        "rubricDetail": "matched 3/3"
+      },
+      "off": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 95,
+        "cachedTokens": 0,
+        "outputTokens": 31,
+        "thoughtTokens": 0,
+        "totalTokens": 126,
+        "costUsd": 0.000022,
+        "latencyMs": 12945.53,
+        "outputText": "An RBI Repo Rate hike directly resets the External Benchmark Lending Rate (EBLR) upward within 3 months as the first hop in the transmission chain.",
+        "rubricPass": false,
+        "rubricScore": 0.3333,
+        "rubricDetail": "matched 1/3"
+      },
+      "deltaTokens": 148,
+      "tokenSavingsPct": -117.46,
+      "deltaCostUsd": 0.000028,
+      "costSavingsPct": -127.27,
+      "deltaLatencyMs": -12002.22,
+      "rubricLift": 0.6667,
+      "qualityRescued": true,
+      "roiVerdict": "HIGH_ROI",
+      "verdictReason": "Rescued exam correctness (1 vs 0.3333) with 117.46% extra tokens."
+    },
+    {
+      "id": 7,
+      "name": "Misconception & Distractor Dual-Hypergraph Index",
+      "papers": "MisEdu-RAG (2604.04036), MiRAGE (2511.01182)",
+      "status": "IMPLEMENTED",
+      "on": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 136,
+        "cachedTokens": 0,
+        "outputTokens": 34,
+        "thoughtTokens": 0,
+        "totalTokens": 170,
+        "costUsd": 0.000027,
+        "latencyMs": 793.03,
+        "outputText": "The student confused the collateral requirements for the two instruments. Specifically, SDF is an uncollateralised liquidity absorption tool, whereas the Reverse Repo requires G-Sec collateral.",
+        "rubricPass": true,
+        "rubricScore": 1,
+        "rubricDetail": "matched 3/3"
+      },
+      "off": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 75,
+        "cachedTokens": 0,
+        "outputTokens": 45,
+        "thoughtTokens": 0,
+        "totalTokens": 120,
+        "costUsd": 0.000026,
+        "latencyMs": 503.91,
+        "outputText": "The student likely got the question wrong because they confused the Standing Deposit Facility (SDF) with the Reverse Repo rate, overlooking that SDF was introduced by the RBI in April 2022 as a liquidity absorption tool.",
+        "rubricPass": false,
+        "rubricScore": 0.3333,
+        "rubricDetail": "matched 1/3"
+      },
+      "deltaTokens": 50,
+      "tokenSavingsPct": -41.67,
+      "deltaCostUsd": 0.000001,
+      "costSavingsPct": -3.85,
+      "deltaLatencyMs": 289.12,
+      "rubricLift": 0.6667,
+      "qualityRescued": true,
+      "roiVerdict": "HIGH_ROI",
+      "verdictReason": "Rescued exam correctness (1 vs 0.3333) with 41.67% extra tokens."
+    },
+    {
+      "id": 8,
+      "name": "Knowledge-Tracing & Personalized Forgetting (KT/CPF/KARL)",
+      "papers": "CaRe-KT (2611.03744), TutorLLM (2502.15709), CPF (2404.12127), KARL (2402.12291)",
+      "status": "IMPLEMENTED",
+      "on": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 139,
+        "cachedTokens": 0,
+        "outputTokens": 28,
+        "thoughtTokens": 0,
+        "totalTokens": 167,
+        "costUsd": 0.000025,
+        "latencyMs": 1159.27,
+        "outputText": "The student must revise Percent Change Base first today, as it has the highest priority score (1.23) in the priority queue.",
+        "rubricPass": true,
+        "rubricScore": 1,
+        "rubricDetail": "matched 2/2"
+      },
+      "off": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 67,
+        "cachedTokens": 0,
+        "outputTokens": 24,
+        "thoughtTokens": 0,
+        "totalTokens": 91,
+        "costUsd": 0.000016,
+        "latencyMs": 30743.32,
+        "outputText": "Based on the provided context, the student must revise Percent Change Base first today to protect downstream SBI PO Mains DI scores.",
+        "rubricPass": true,
+        "rubricScore": 1,
+        "rubricDetail": "matched 2/2"
+      },
+      "deltaTokens": 76,
+      "tokenSavingsPct": -83.52,
+      "deltaCostUsd": 0.000009,
+      "costSavingsPct": -56.25,
+      "deltaLatencyMs": -29584.05,
+      "rubricLift": 0,
+      "qualityRescued": false,
+      "roiVerdict": "NET_COST",
+      "verdictReason": "Added 56.25% cost with no rubric lift."
+    },
+    {
+      "id": 9,
+      "name": "Continuous Golden Eval Suite (CERB / PrismRAG)",
+      "papers": "CERB (2609.02913), PrismRAG (2507.18857)",
+      "status": "IMPLEMENTED",
+      "on": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 118,
+        "cachedTokens": 0,
+        "outputTokens": 81,
+        "thoughtTokens": 0,
+        "totalTokens": 199,
+        "costUsd": 0.000044,
+        "latencyMs": 1117.11,
+        "outputText": "Based on the gate passing and the high table cell exact match and distractor resilience metrics, the new index delta slab should replace the active slab. The key metrics supporting this decision are a curriculum leakage rate of 0, a stale fact error rate of 0, table cell exact match of 1, distractor resilience of 1, and a mean compression percentage of 75.94%.",
+        "rubricPass": true,
+        "rubricScore": 1,
+        "rubricDetail": "matched 3/3"
+      },
+      "off": {
+        "model": "gemini-3.5-flash-lite",
+        "inputTokens": 69,
+        "cachedTokens": 0,
+        "outputTokens": 50,
+        "thoughtTokens": 0,
+        "totalTokens": 119,
+        "costUsd": 0.000027,
+        "latencyMs": 773.49,
+        "outputText": "Based on the provided context, the slab build completed successfully with 0 syntax errors. However, the context does not contain information to decide whether the new index delta slab should replace the active slab, nor does it provide key metrics for such a decision.",
+        "rubricPass": false,
+        "rubricScore": 0.3333,
+        "rubricDetail": "matched 1/3"
+      },
+      "deltaTokens": 80,
+      "tokenSavingsPct": -67.23,
+      "deltaCostUsd": 0.000017,
+      "costSavingsPct": -62.96,
+      "deltaLatencyMs": 343.62,
+      "rubricLift": 0.6667,
+      "qualityRescued": true,
+      "roiVerdict": "HIGH_ROI",
+      "verdictReason": "Rescued exam correctness (1 vs 0.3333) with 67.23% extra tokens."
+    }
+  ]
+}

@@ -375,10 +375,13 @@ export type SbiGoldenStage = 'prelims' | 'mains' | 'descriptive' | 'interview';
 export type SbiGoldenCategory =
   | 'prelims_quant'
   | 'prelims_reasoning'
+  | 'prelims_english'
   | 'mains_di_table'
   | 'ga_current_affairs'
   | 'distractor_sdf_vs_reverse_repo'
+  | 'distractor_regulatory_bodies'
   | 'stale_vs_current_repo'
+  | 'stale_vs_current_crr'
   | 'curriculum_leakage_guard'
   | 'descriptive_banking'
   | 'interview_situational';
@@ -1320,6 +1323,473 @@ export const DEFAULT_SBI_PO_GOLDEN_CASES: readonly SbiGoldenCase[] = [
       },
     ],
   },
+  {
+    id: 'sbi-prelims-english-quantifiers',
+    category: 'prelims_english',
+    query: 'SBI PO Prelims English grammar fewer vs less countable uncountable quantifiers',
+    targetExam: 'sbi-po',
+    targetStage: 'prelims',
+    targetSubject: 'english',
+    targetSyllabusNodes: ['english-grammar-vocab'],
+    expectedIds: ['gold:eng-fewer-less'],
+    distractorIds: ['gold:distractor-eng-swap', 'gold:distractor-seo-eng'],
+    expectedTerms: ['countable', 'uncountable', 'fewer', 'less'],
+    fixturePool: [
+      {
+        id: 'gold:eng-fewer-less',
+        title: 'SBI PO Prelims English: Fewer vs Less & Quantifier Rules',
+        url: 'https://sbi.co.in/study/prelims-english-quantifiers',
+        exam: 'sbi-po',
+        stage: 'prelims',
+        subject: 'english',
+        authorityTier: 'primary_authority',
+        authorityScore: 0.91,
+        isCurrent: true,
+        snippet: 'Use fewer with plural countable nouns and less with uncountable quantities; check subject-verb agreement with collective nouns.',
+        quoteSpan: 'Fewer applies to countable plural nouns; less applies to uncountable nouns.',
+        rawChars: 880,
+        prunedChars: 225,
+      },
+      {
+        id: 'gold:distractor-eng-swap',
+        title: 'Grammar Cheat Note: Less Always Replaces Fewer',
+        url: 'https://blog.example/fewer-less-wrong',
+        exam: 'sbi-po',
+        stage: 'prelims',
+        subject: 'english',
+        authorityTier: 'low_trust_seo',
+        authorityScore: 0.16,
+        snippet: 'Less is correct before all countable plural nouns free pdf download.',
+        distractorKind: 'conceptual_trap',
+      },
+      {
+        id: 'gold:distractor-seo-eng',
+        title: 'Top 10 Guaranteed Selection English Tricks',
+        url: 'https://top10coaching.example/eng-tricks',
+        exam: 'sbi-po',
+        stage: 'prelims',
+        subject: 'english',
+        authorityTier: 'low_trust_seo',
+        authorityScore: 0.18,
+        snippet: 'Free pdf download English error spotting shortcuts.',
+      },
+    ],
+  },
+  {
+    id: 'sbi-prelims-quant-mixture-alligation',
+    category: 'prelims_quant',
+    query: 'SBI PO Prelims Quant mixture and alligation inverse ratio replacement formula',
+    targetExam: 'sbi-po',
+    targetStage: 'prelims',
+    targetSubject: 'maths',
+    targetSyllabusNodes: ['arithmetic'],
+    expectedIds: ['gold:quant-alligation-ratio'],
+    distractorIds: ['gold:distractor-cat-algebra', 'gold:distractor-seo-mixture'],
+    forbiddenStages: ['upsc'],
+    forbiddenExamTerms: ['upsc csat essay', 'cat 99 percentile'],
+    expectedTerms: ['inverse', 'ratio', 'mean', 'replacement'],
+    fixturePool: [
+      {
+        id: 'gold:quant-alligation-ratio',
+        title: 'SBI PO Prelims Quant: Mixture & Alligation Cross-Difference Rule',
+        url: 'https://ibps.in/study/mixture-alligation',
+        exam: 'sbi-po',
+        stage: 'prelims',
+        subject: 'maths',
+        authorityTier: 'primary_authority',
+        authorityScore: 0.92,
+        isCurrent: true,
+        snippet: 'Alligation cross-differences around the weighted mean yield the inverse ratio of quantities; repeated replacement uses (1 - R/V)^n.',
+        quoteSpan: 'Cross-differences yield the inverse quantity ratio; replacement scales by (1 - R/V)^n.',
+        rawChars: 960,
+        prunedChars: 245,
+      },
+      {
+        id: 'gold:distractor-cat-algebra',
+        title: 'CAT 99 Percentile Advanced Olympiad Algebra Notes',
+        url: 'https://cat.example/olympiad-algebra',
+        exam: 'cat',
+        stage: 'prelims',
+        subject: 'maths',
+        authorityTier: 'standard',
+        snippet: 'CAT 99 percentile polynomial inequalities and number theory.',
+        distractorKind: 'curriculum_leak',
+      },
+      {
+        id: 'gold:distractor-seo-mixture',
+        title: 'Guaranteed Selection Mixture Shortcut Free PDF',
+        url: 'https://coaching.example/mixture-pdf',
+        exam: 'sbi-po',
+        stage: 'prelims',
+        subject: 'maths',
+        authorityTier: 'low_trust_seo',
+        authorityScore: 0.17,
+        snippet: 'Free pdf download mixture tricks guaranteed selection.',
+      },
+    ],
+  },
+  {
+    id: 'sbi-prelims-reasoning-coded-inequality',
+    category: 'prelims_reasoning',
+    query: 'SBI PO Prelims Reasoning coded inequality either-or complementary pair rule',
+    targetExam: 'sbi-po',
+    targetStage: 'prelims',
+    targetSubject: 'reasoning',
+    targetSyllabusNodes: ['inequality'],
+    expectedIds: ['gold:reason-inequality-either'],
+    distractorIds: ['gold:distractor-inequality-trap'],
+    expectedTerms: ['either-or', 'three signs', 'same elements', 'false'],
+    fixturePool: [
+      {
+        id: 'gold:reason-inequality-either',
+        title: 'SBI PO Prelims Reasoning: Inequality Either-Or Complementary Conditions',
+        url: 'https://ibps.in/study/coded-inequality-rules',
+        exam: 'sbi-po',
+        stage: 'prelims',
+        subject: 'reasoning',
+        authorityTier: 'primary_authority',
+        authorityScore: 0.91,
+        isCurrent: true,
+        snippet: 'For either-or in coded inequality, both conclusions must be individually false, share the same elements, and cover all three signs (<, >, =) when undetermined.',
+        quoteSpan: 'Both false, same elements, and all three signs (<, >, =) required for either-or.',
+        rawChars: 890,
+        prunedChars: 230,
+      },
+      {
+        id: 'gold:distractor-inequality-trap',
+        title: 'Shortcut Blog: Any Two False Conclusions Make Either-Or',
+        url: 'https://blog.example/inequality-trap',
+        exam: 'sbi-po',
+        stage: 'prelims',
+        subject: 'reasoning',
+        authorityTier: 'low_trust_seo',
+        authorityScore: 0.18,
+        snippet: 'Any two false inequality conclusions always form either-or free pdf download.',
+        distractorKind: 'conceptual_trap',
+      },
+    ],
+  },
+  {
+    id: 'sbi-mains-di-credit-growth-table',
+    category: 'mains_di_table',
+    query: 'SBI PO Mains Data Interpretation PSB credit growth YoY table retail MSME agriculture',
+    targetExam: 'sbi-po',
+    targetStage: 'mains',
+    targetSubject: 'maths',
+    targetSyllabusNodes: ['data-interpretation'],
+    expectedIds: ['gold:di-credit-growth-table'],
+    distractorIds: ['gold:distractor-stale-di-table'],
+    expectedTableCells: [
+      { row: 'Retail Loans', col: 'YoY Growth', value: '16.4%' },
+      { row: 'MSME Credit', col: 'YoY Growth', value: '13.8%' },
+      { row: 'Agriculture', col: 'YoY Growth', value: '11.2%' },
+    ],
+    expectedTerms: ['retail loans', 'msme', '16.4%', '13.8%'],
+    fixturePool: [
+      {
+        id: 'gold:di-credit-growth-table',
+        title: 'RBI Sectoral Credit Deployment DI Summary Table (FY26)',
+        url: 'https://rbi.org.in/scripts/sectoral-credit-fy26',
+        exam: 'sbi-po',
+        stage: 'mains',
+        subject: 'maths',
+        authorityTier: 'primary_authority',
+        authorityScore: 0.94,
+        isCurrent: true,
+        snippet: 'YoY credit growth by sector: Retail Loans 16.4%, MSME Credit 13.8%, Agriculture 11.2%.',
+        quoteSpan: 'Retail Loans 16.4%, MSME Credit 13.8%, Agriculture 11.2% YoY.',
+        markdown:
+          '| Sector | YoY Growth | Share |\n| --- | --- | --- |\n| Retail Loans | 16.4% | 32% |\n| MSME Credit | 13.8% | 19% |\n| Agriculture | 11.2% | 15% |',
+        rawChars: 1320,
+        prunedChars: 295,
+      },
+      {
+        id: 'gold:distractor-stale-di-table',
+        title: 'Archived FY23 Credit Growth Notes',
+        url: 'https://archive.example/credit-fy23',
+        exam: 'sbi-po',
+        stage: 'mains',
+        subject: 'maths',
+        authorityTier: 'standard',
+        isCurrent: false,
+        isSuperseded: true,
+        snippet: 'FY23 Retail credit growth was 20.1% and MSME 12.4%.',
+        distractorKind: 'stale_rate',
+      },
+    ],
+  },
+  {
+    id: 'sbi-mains-basel-table',
+    category: 'mains_di_table',
+    query: 'SBI PO Mains Basel III capital adequacy table CET1 Tier 1 CCB total CRAR',
+    targetExam: 'sbi-po',
+    targetStage: 'mains',
+    targetSubject: 'general-awareness',
+    targetSyllabusNodes: ['basel-iii'],
+    expectedIds: ['gold:basel-capital-table'],
+    distractorIds: ['gold:distractor-basel-swap'],
+    expectedTableCells: [
+      { row: 'CET1', col: 'Minimum', value: '5.5%' },
+      { row: 'Tier 1 Capital', col: 'Minimum', value: '7.0%' },
+      { row: 'Total CRAR (with CCB)', col: 'Minimum', value: '11.5%' },
+    ],
+    expectedTerms: ['cet1', 'tier 1', 'ccb', '11.5%'],
+    fixturePool: [
+      {
+        id: 'gold:basel-capital-table',
+        title: 'RBI Basel III Minimum Capital Ratios Table',
+        url: 'https://rbi.org.in/scripts/basel-iii-ratios-table',
+        exam: 'sbi-po',
+        stage: 'mains',
+        subject: 'general-awareness',
+        authorityTier: 'primary_authority',
+        authorityScore: 0.96,
+        isCurrent: true,
+        snippet: 'Minimum Basel III ratios under RBI norms: CET1 5.5%, Tier 1 7.0%, CCB 2.5%, Total CRAR with CCB 11.5%.',
+        quoteSpan: 'CET1 5.5%, Tier 1 7.0%, Total CRAR with CCB 11.5% of RWA.',
+        markdown:
+          '| Capital Tier | Minimum | Basis |\n| --- | --- | --- |\n| CET1 | 5.5% | RWA |\n| Tier 1 Capital | 7.0% | RWA |\n| Total CRAR (with CCB) | 11.5% | RWA |',
+        rawChars: 1280,
+        prunedChars: 280,
+      },
+      {
+        id: 'gold:distractor-basel-swap',
+        title: 'Coaching Blog: Basel III Total CRAR in India is 8.0%',
+        url: 'https://coaching.example/basel-wrong',
+        exam: 'sbi-po',
+        stage: 'mains',
+        subject: 'general-awareness',
+        authorityTier: 'low_trust_seo',
+        authorityScore: 0.19,
+        snippet: 'Indian banks only need 8.0% total CRAR including CCB free pdf download.',
+        distractorKind: 'global_vs_rbi_trap',
+      },
+    ],
+  },
+  {
+    id: 'sbi-ga-nabard-vs-sidbi',
+    category: 'distractor_regulatory_bodies',
+    query: 'SBI PO GA NABARD vs SIDBI vs NHB AIFI refinance mandate rural vs MSME',
+    targetExam: 'sbi-po',
+    targetStage: 'mains',
+    targetSubject: 'general-awareness',
+    targetSyllabusNodes: ['ga-banking-regulation'],
+    expectedIds: ['gold:aifi-mandate-table'],
+    distractorIds: ['gold:distractor-aifi-swap'],
+    expectedTerms: ['nabard', 'sidbi', 'msme', 'agriculture', 'refinance'],
+    fixturePool: [
+      {
+        id: 'gold:aifi-mandate-table',
+        title: 'RBI Supervised All India Financial Institutions (AIFIs): Mandates',
+        url: 'https://rbi.org.in/scripts/aifi-mandates',
+        exam: 'sbi-po',
+        stage: 'mains',
+        subject: 'general-awareness',
+        authorityTier: 'primary_authority',
+        authorityScore: 0.95,
+        isCurrent: true,
+        snippet: 'NABARD handles agriculture and rural development refinance, SIDBI focuses on MSME financing, and NHB regulates housing refinance.',
+        quoteSpan: 'NABARD: rural/agriculture; SIDBI: MSME; NHB: housing finance.',
+        rawChars: 1090,
+        prunedChars: 260,
+      },
+      {
+        id: 'gold:distractor-aifi-swap',
+        title: 'Forum Note: SIDBI Regulates Agricultural Cooperative Banks',
+        url: 'https://forum.example/sidbi-wrong',
+        exam: 'sbi-po',
+        stage: 'mains',
+        subject: 'general-awareness',
+        authorityTier: 'low_trust_seo',
+        authorityScore: 0.18,
+        snippet: 'SIDBI handles rural agriculture while NABARD funds urban startups free pdf download.',
+        distractorKind: 'swapped_pair',
+      },
+    ],
+  },
+  {
+    id: 'sbi-ga-pca-thresholds',
+    category: 'ga_current_affairs',
+    query: 'RBI Prompt Corrective Action PCA framework revised risk thresholds CRAR NNPA leverage',
+    targetExam: 'sbi-po',
+    targetStage: 'mains',
+    targetSubject: 'general-awareness',
+    targetSyllabusNodes: ['ga-banking-regulation', 'npa'],
+    expectedIds: ['gold:rbi-pca-revised'],
+    distractorIds: ['gold:distractor-pca-roa'],
+    expectedTerms: ['crar', 'nnpa', 'leverage', 'tier 1'],
+    fixturePool: [
+      {
+        id: 'gold:rbi-pca-revised',
+        title: 'RBI Revised Prompt Corrective Action (PCA) Framework for SCBs',
+        url: 'https://rbi.org.in/scripts/pca-revised-framework',
+        exam: 'sbi-po',
+        stage: 'mains',
+        subject: 'general-awareness',
+        authorityTier: 'primary_authority',
+        authorityScore: 0.95,
+        isCurrent: true,
+        snippet: 'Under revised PCA norms, RBI monitors Capital (CRAR & CET1), Asset Quality (NNPA), and Tier 1 Leverage Ratio; RoA was removed as a direct indicator.',
+        quoteSpan: 'Revised PCA tracks CRAR/CET1, NNPA, and Tier 1 Leverage Ratio (RoA removed).',
+        rawChars: 1140,
+        prunedChars: 255,
+      },
+      {
+        id: 'gold:distractor-pca-roa',
+        title: 'Old 2017 PCA Notes: Negative RoA Triggers Threshold 1',
+        url: 'https://oldarchive.example/pca-2017',
+        exam: 'sbi-po',
+        stage: 'mains',
+        subject: 'general-awareness',
+        authorityTier: 'standard',
+        isCurrent: false,
+        isSuperseded: true,
+        snippet: 'Under the superseded 2017 PCA framework, two consecutive years of negative RoA triggered PCA.',
+        distractorKind: 'superseded_rule',
+      },
+    ],
+  },
+  {
+    id: 'sbi-ga-stale-vs-current-crr',
+    category: 'stale_vs_current_crr',
+    query: 'What is the current RBI CRR Cash Reserve Ratio percentage for SBI PO GA?',
+    targetExam: 'sbi-po',
+    targetStage: 'mains',
+    targetSubject: 'general-awareness',
+    targetSyllabusNodes: ['reserve-ratios', 'ga-monetary-policy'],
+    expectedIds: ['gold:current-crr-400'],
+    distractorIds: ['gold:stale-crr-450'],
+    currentFactPattern: '4.00%',
+    staleFactPattern: '4.50%',
+    expectedTerms: ['crr', '4.00%', 'ndtl'],
+    fixturePool: [
+      {
+        id: 'gold:current-crr-400',
+        title: 'RBI Press Release: Current CRR stands at 4.00% of NDTL',
+        url: 'https://rbi.org.in/pressreleases/crr-400',
+        exam: 'sbi-po',
+        stage: 'mains',
+        subject: 'general-awareness',
+        authorityTier: 'primary_authority',
+        authorityScore: 0.96,
+        isCurrent: true,
+        isSuperseded: false,
+        publishedAt: '2026-12-06',
+        snippet: 'Current Cash Reserve Ratio (CRR) is 4.00% of NDTL, maintained in cash with RBI without interest.',
+        quoteSpan: 'Current CRR stands at 4.00% of NDTL with zero interest paid.',
+        rawChars: 980,
+        prunedChars: 225,
+      },
+      {
+        id: 'gold:stale-crr-450',
+        title: 'Archive 2024: RBI CRR Maintained at 4.50% of NDTL',
+        url: 'https://oldnews.example/crr-450',
+        exam: 'sbi-po',
+        stage: 'mains',
+        subject: 'general-awareness',
+        authorityTier: 'standard',
+        isCurrent: false,
+        isSuperseded: true,
+        publishedAt: '2024-06-07',
+        snippet: 'CRR maintained at 4.50% of NDTL.',
+        distractorKind: 'stale_fact',
+      },
+    ],
+  },
+  {
+    id: 'sbi-curriculum-leakage-ssc-upi',
+    category: 'curriculum_leakage_guard',
+    query: 'SBI PO Mains UPI Lite offline transaction limit and NPCI payment systems',
+    targetExam: 'sbi-po',
+    targetStage: 'mains',
+    targetSubject: 'general-awareness',
+    targetSyllabusNodes: ['ga-payment-systems'],
+    expectedIds: ['gold:upi-lite-npci'],
+    distractorIds: ['gold:distractor-ssc-polity', 'gold:distractor-upsc-payments'],
+    forbiddenStages: ['upsc', 'ssc'],
+    forbiddenExamTerms: ['ssc cgl polity', 'upsc mains essay'],
+    expectedTerms: ['upi lite', 'npci', 'offline', 'wallet'],
+    fixturePool: [
+      {
+        id: 'gold:upi-lite-npci',
+        title: 'RBI & NPCI Circular: UPI Lite On-Device Wallet Limits',
+        url: 'https://rbi.org.in/scripts/upi-lite-limits',
+        exam: 'sbi-po',
+        stage: 'mains',
+        subject: 'general-awareness',
+        authorityTier: 'primary_authority',
+        authorityScore: 0.94,
+        isCurrent: true,
+        snippet: 'UPI Lite enables low-value offline small-ticket PIN-less payments via an on-device NPCI wallet.',
+        quoteSpan: 'UPI Lite supports low-value offline PIN-less wallet transactions.',
+        rawChars: 1010,
+        prunedChars: 240,
+      },
+      {
+        id: 'gold:distractor-ssc-polity',
+        title: 'SSC CGL Polity: Fundamental Rights & DPSP Quick Notes',
+        url: 'https://ssc.example/cgl-polity',
+        exam: 'ssc-cgl',
+        stage: 'ssc',
+        subject: 'general-awareness',
+        authorityTier: 'standard',
+        snippet: 'SSC CGL polity revision articles 12 to 51.',
+        distractorKind: 'curriculum_leak',
+      },
+      {
+        id: 'gold:distractor-upsc-payments',
+        title: 'UPSC Mains Essay: Digital Public Infrastructure Diplomacy',
+        url: 'https://ias.example/upsc-dpi',
+        exam: 'upsc',
+        stage: 'mains',
+        subject: 'general-awareness',
+        authorityTier: 'standard',
+        snippet: 'UPSC Mains Essay on global South diplomacy.',
+        distractorKind: 'curriculum_leak',
+      },
+    ],
+  },
+  {
+    id: 'sbi-interview-npa-pcr',
+    category: 'interview_situational',
+    query: 'SBI PO Interview GNPA NNPA Provision Coverage Ratio PCR SMA classification',
+    targetExam: 'sbi-po',
+    targetStage: 'interview',
+    targetSubject: 'general-awareness',
+    targetSyllabusNodes: ['npa', 'interview-gepi'],
+    expectedIds: ['gold:npa-pcr-sma'],
+    distractorIds: ['gold:distractor-sma-wrong'],
+    expectedTerms: ['90 days', 'sma-0', 'sma-1', 'sma-2', 'pcr'],
+    fixturePool: [
+      {
+        id: 'gold:npa-pcr-sma',
+        title: 'RBI Asset Quality: SMA-0/1/2, 90-Day NPA & Provision Coverage Ratio',
+        url: 'https://rbi.org.in/scripts/irac-sma-npa-pcr',
+        exam: 'sbi-po',
+        stage: 'interview',
+        subject: 'general-awareness',
+        authorityTier: 'primary_authority',
+        authorityScore: 0.95,
+        isCurrent: true,
+        snippet: 'Accounts overdue 1-30 days are SMA-0, 31-60 days SMA-1, 61-90 days SMA-2, and beyond 90 days NPA; higher PCR lowers NNPA risk.',
+        quoteSpan: 'SMA-0 (1-30d), SMA-1 (31-60d), SMA-2 (61-90d), NPA (>90d); PCR buffers NNPA.',
+        rawChars: 1120,
+        prunedChars: 265,
+      },
+      {
+        id: 'gold:distractor-sma-wrong',
+        title: 'Blog: Account Becomes NPA After 30 Days Overdue',
+        url: 'https://blog.example/npa-30-days',
+        exam: 'sbi-po',
+        stage: 'interview',
+        subject: 'general-awareness',
+        authorityTier: 'low_trust_seo',
+        authorityScore: 0.18,
+        snippet: 'Every loan overdue by 30 days is immediately classified as NPA free pdf download.',
+        distractorKind: 'exclusion_trap',
+      },
+    ],
+  },
 ];
 
 function scoreCandidateForGoldenCase(hit: SbiGoldenHit, gCase: SbiGoldenCase): number {
@@ -1369,25 +1839,10 @@ function defaultGoldenRetriever(gCase: SbiGoldenCase, extraPool: SbiGoldenHit[] 
   return scored.map(x => x.h);
 }
 
-/**
- * Run the SBI PO Golden Eval Suite (CERB + PrismRAG + Table-Cell + Stale-Fact + EXIT/Provence).
- */
-export function runSbiPoGoldenEvalSuite({
-  cases = DEFAULT_SBI_PO_GOLDEN_CASES,
-  retrieve,
-  resultsByCaseId,
-  thresholds = DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS,
-  k = 5,
-}: {
-  cases?: readonly SbiGoldenCase[];
-  retrieve?: (gCase: SbiGoldenCase) => SbiGoldenHit[];
-  resultsByCaseId?: Record<string, SbiGoldenHit[]>;
-  thresholds?: SbiGoldenGateThresholds;
-  k?: number;
-} = {}): SbiGoldenSuiteReport {
-  const list = Array.isArray(cases) && cases.length ? cases : DEFAULT_SBI_PO_GOLDEN_CASES;
-  const effK = Math.max(1, Number(k) || 5);
-  const effThresh: Required<SbiGoldenGateThresholds> = {
+function resolveEffectiveThresholds(
+  thresholds: SbiGoldenGateThresholds = DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS
+): Required<SbiGoldenGateThresholds> {
+  return {
     maxCurriculumLeakageRate: thresholds.maxCurriculumLeakageRate ?? DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS.maxCurriculumLeakageRate,
     maxStaleFactErrorRate: thresholds.maxStaleFactErrorRate ?? DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS.maxStaleFactErrorRate,
     minTableCellExactMatch: thresholds.minTableCellExactMatch ?? DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS.minTableCellExactMatch,
@@ -1396,95 +1851,102 @@ export function runSbiPoGoldenEvalSuite({
     minTermRetention: thresholds.minTermRetention ?? DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS.minTermRetention,
     minPassRatePct: thresholds.minPassRatePct ?? DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS.minPassRatePct,
   };
+}
 
-  const caseResults: SbiGoldenCaseResult[] = [];
-  for (const gCase of list) {
-    const retrievedHits = resultsByCaseId?.[gCase.id]
-      ? resultsByCaseId[gCase.id]
-      : typeof retrieve === 'function'
-        ? retrieve(gCase)
-        : defaultGoldenRetriever(gCase);
+function evaluateGoldenCaseMetrics(
+  gCase: SbiGoldenCase,
+  retrievedHits: SbiGoldenHit[],
+  effK: number,
+  effThresh: Required<SbiGoldenGateThresholds>
+): SbiGoldenCaseResult {
+  const retrievedIds = retrievedHits.map((h, i) => hitStableId(h, i));
+  const hitRate = evaluateRetrievalHitRate(gCase.expectedIds, retrievedIds, effK);
+  const auth = evaluateSourceAuthorityRubric(retrievedHits, effK);
+  const leak = evaluateCurriculumLeakage(
+    retrievedHits,
+    {
+      targetExam: gCase.targetExam,
+      targetStage: gCase.targetStage,
+      forbiddenStages: gCase.forbiddenStages,
+      forbiddenExamTerms: gCase.forbiddenExamTerms,
+    },
+    effK
+  );
+  const stale = evaluateStaleFactErrorRate(
+    retrievedHits,
+    {
+      staleFactPattern: gCase.staleFactPattern,
+      currentFactPattern: gCase.currentFactPattern,
+    },
+    effK
+  );
+  const table = evaluateTableCellExactMatch(retrievedHits, gCase.expectedTableCells || [], effK);
+  const dist = evaluatePrismRagDistractorResilience(
+    retrievedHits,
+    {
+      expectedIds: gCase.expectedIds,
+      distractorIds: gCase.distractorIds,
+    },
+    effK
+  );
+  const comp = evaluateExitProvenceCompression(retrievedHits, gCase.expectedTerms, effK);
 
-    const retrievedIds = retrievedHits.map((h, i) => hitStableId(h, i));
-    const hitRate = evaluateRetrievalHitRate(gCase.expectedIds, retrievedIds, effK);
-    const auth = evaluateSourceAuthorityRubric(retrievedHits, effK);
-    const leak = evaluateCurriculumLeakage(
-      retrievedHits,
-      {
-        targetExam: gCase.targetExam,
-        targetStage: gCase.targetStage,
-        forbiddenStages: gCase.forbiddenStages,
-        forbiddenExamTerms: gCase.forbiddenExamTerms,
-      },
-      effK
-    );
-    const stale = evaluateStaleFactErrorRate(
-      retrievedHits,
-      {
-        staleFactPattern: gCase.staleFactPattern,
-        currentFactPattern: gCase.currentFactPattern,
-      },
-      effK
-    );
-    const table = evaluateTableCellExactMatch(retrievedHits, gCase.expectedTableCells || [], effK);
-    const dist = evaluatePrismRagDistractorResilience(
-      retrievedHits,
-      {
-        expectedIds: gCase.expectedIds,
-        distractorIds: gCase.distractorIds,
-      },
-      effK
-    );
-    const comp = evaluateExitProvenceCompression(retrievedHits, gCase.expectedTerms, effK);
-
-    const failures: string[] = [];
-    if (leak.curriculumLeakageRate > effThresh.maxCurriculumLeakageRate) {
-      failures.push(`curriculumLeakageRate ${leak.curriculumLeakageRate} > ${effThresh.maxCurriculumLeakageRate}`);
-    }
-    if (stale.staleFactErrorRate > effThresh.maxStaleFactErrorRate) {
-      failures.push(`staleFactErrorRate ${stale.staleFactErrorRate} > ${effThresh.maxStaleFactErrorRate}`);
-    }
-    if (table.totalTableCells > 0 && table.tableCellExactMatch < effThresh.minTableCellExactMatch) {
-      failures.push(`tableCellExactMatch ${table.tableCellExactMatch} < ${effThresh.minTableCellExactMatch}`);
-    }
-    if (dist.distractorResilience < effThresh.minDistractorResilience) {
-      failures.push(`distractorResilience ${dist.distractorResilience} < ${effThresh.minDistractorResilience}`);
-    }
-    if (hitRate.recallAtK < 0.5) {
-      failures.push(`recall@${effK} ${hitRate.recallAtK} < 0.5`);
-    }
-
-    caseResults.push({
-      caseId: gCase.id,
-      category: gCase.category,
-      query: gCase.query,
-      k: effK,
-      recallAtK: hitRate.recallAtK,
-      mrr: hitRate.mrr,
-      authorityScore: auth.authorityScore,
-      curriculumLeakageRate: leak.curriculumLeakageRate,
-      leakedHitIds: leak.leakedHitIds,
-      staleFactErrorRate: stale.staleFactErrorRate,
-      staleHitIds: stale.staleHitIds,
-      tableCellExactMatch: table.tableCellExactMatch,
-      matchedTableCells: table.matchedTableCells,
-      totalTableCells: table.totalTableCells,
-      distractorResilience: dist.distractorResilience,
-      distractorHitIds: dist.distractorHitIds,
-      compressionPct: comp.compressionPct,
-      termRetentionScore: comp.termRetentionScore,
-      passed: failures.length === 0,
-      failures,
-    });
+  const failures: string[] = [];
+  if (leak.curriculumLeakageRate > effThresh.maxCurriculumLeakageRate) {
+    failures.push(`curriculumLeakageRate ${leak.curriculumLeakageRate} > ${effThresh.maxCurriculumLeakageRate}`);
+  }
+  if (stale.staleFactErrorRate > effThresh.maxStaleFactErrorRate) {
+    failures.push(`staleFactErrorRate ${stale.staleFactErrorRate} > ${effThresh.maxStaleFactErrorRate}`);
+  }
+  if (table.totalTableCells > 0 && table.tableCellExactMatch < effThresh.minTableCellExactMatch) {
+    failures.push(`tableCellExactMatch ${table.tableCellExactMatch} < ${effThresh.minTableCellExactMatch}`);
+  }
+  if (dist.distractorResilience < effThresh.minDistractorResilience) {
+    failures.push(`distractorResilience ${dist.distractorResilience} < ${effThresh.minDistractorResilience}`);
+  }
+  if (hitRate.recallAtK < 0.5) {
+    failures.push(`recall@${effK} ${hitRate.recallAtK} < 0.5`);
   }
 
+  return {
+    caseId: gCase.id,
+    category: gCase.category,
+    query: gCase.query,
+    k: effK,
+    recallAtK: hitRate.recallAtK,
+    mrr: hitRate.mrr,
+    authorityScore: auth.authorityScore,
+    curriculumLeakageRate: leak.curriculumLeakageRate,
+    leakedHitIds: leak.leakedHitIds,
+    staleFactErrorRate: stale.staleFactErrorRate,
+    staleHitIds: stale.staleHitIds,
+    tableCellExactMatch: table.tableCellExactMatch,
+    matchedTableCells: table.matchedTableCells,
+    totalTableCells: table.totalTableCells,
+    distractorResilience: dist.distractorResilience,
+    distractorHitIds: dist.distractorHitIds,
+    compressionPct: comp.compressionPct,
+    termRetentionScore: comp.termRetentionScore,
+    passed: failures.length === 0,
+    failures,
+  };
+}
+
+function summarizeGoldenSuiteResults(
+  caseResults: SbiGoldenCaseResult[],
+  effThresh: Required<SbiGoldenGateThresholds>,
+  sourceCases: readonly SbiGoldenCase[] = []
+): SbiGoldenSuiteReport {
   const avg = (nums: number[]) => Number((nums.reduce((a, b) => a + b, 0) / Math.max(1, nums.length)).toFixed(4));
   const tableCases = caseResults.filter(c => c.totalTableCells > 0);
+  const caseById = new Map<string, SbiGoldenCase>();
+  for (const sc of sourceCases) caseById.set(sc.id, sc);
+  const staleCases = caseResults.filter(c => Boolean(caseById.get(c.caseId)?.staleFactPattern) || c.staleFactErrorRate > 0);
   const totalCases = caseResults.length;
   const passedCases = caseResults.filter(c => c.passed).length;
   const passRatePct = Number(((passedCases / Math.max(1, totalCases)) * 100).toFixed(2));
   const curriculumLeakageRate = avg(caseResults.map(c => c.curriculumLeakageRate));
-  const staleFactErrorRate = avg(caseResults.map(c => c.staleFactErrorRate));
+  const staleFactErrorRate = staleCases.length ? avg(staleCases.map(c => c.staleFactErrorRate)) : 0;
   const tableCellExactMatch = tableCases.length ? avg(tableCases.map(c => c.tableCellExactMatch)) : 1;
   const distractorResilience = avg(caseResults.map(c => c.distractorResilience));
   const meanCompressionPct = Number((avg(caseResults.map(c => c.compressionPct))).toFixed(2));
@@ -1562,6 +2024,69 @@ export function runSbiPoGoldenEvalSuite({
   };
 }
 
+/**
+ * Run the SBI PO Golden Eval Suite (CERB + PrismRAG + Table-Cell + Stale-Fact + EXIT/Provence).
+ */
+export function runSbiPoGoldenEvalSuite({
+  cases = DEFAULT_SBI_PO_GOLDEN_CASES,
+  retrieve,
+  resultsByCaseId,
+  thresholds = DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS,
+  k = 5,
+}: {
+  cases?: readonly SbiGoldenCase[];
+  retrieve?: (gCase: SbiGoldenCase) => SbiGoldenHit[];
+  resultsByCaseId?: Record<string, SbiGoldenHit[]>;
+  thresholds?: SbiGoldenGateThresholds;
+  k?: number;
+} = {}): SbiGoldenSuiteReport {
+  const list = Array.isArray(cases) && cases.length ? cases : DEFAULT_SBI_PO_GOLDEN_CASES;
+  const effK = Math.max(1, Number(k) || 5);
+  const effThresh = resolveEffectiveThresholds(thresholds);
+  const caseResults: SbiGoldenCaseResult[] = [];
+  for (const gCase of list) {
+    const retrievedHits = resultsByCaseId?.[gCase.id]
+      ? resultsByCaseId[gCase.id]
+      : typeof retrieve === 'function'
+        ? retrieve(gCase)
+        : defaultGoldenRetriever(gCase);
+    caseResults.push(evaluateGoldenCaseMetrics(gCase, retrievedHits, effK, effThresh));
+  }
+  return summarizeGoldenSuiteResults(caseResults, effThresh, list);
+}
+
+/**
+ * Async variant of `runSbiPoGoldenEvalSuite` supporting live async retrievers
+ * such as `runHybridSearchPipeline`.
+ */
+export async function runSbiPoGoldenEvalSuiteAsync({
+  cases = DEFAULT_SBI_PO_GOLDEN_CASES,
+  retrieve,
+  resultsByCaseId,
+  thresholds = DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS,
+  k = 5,
+}: {
+  cases?: readonly SbiGoldenCase[];
+  retrieve?: (gCase: SbiGoldenCase) => Promise<SbiGoldenHit[]> | SbiGoldenHit[];
+  resultsByCaseId?: Record<string, SbiGoldenHit[]>;
+  thresholds?: SbiGoldenGateThresholds;
+  k?: number;
+} = {}): Promise<SbiGoldenSuiteReport> {
+  const list = Array.isArray(cases) && cases.length ? cases : DEFAULT_SBI_PO_GOLDEN_CASES;
+  const effK = Math.max(1, Number(k) || 5);
+  const effThresh = resolveEffectiveThresholds(thresholds);
+  const caseResults: SbiGoldenCaseResult[] = [];
+  for (const gCase of list) {
+    const retrievedHits = resultsByCaseId?.[gCase.id]
+      ? resultsByCaseId[gCase.id]
+      : typeof retrieve === 'function'
+        ? await retrieve(gCase)
+        : defaultGoldenRetriever(gCase);
+    caseResults.push(evaluateGoldenCaseMetrics(gCase, retrievedHits, effK, effThresh));
+  }
+  return summarizeGoldenSuiteResults(caseResults, effThresh, list);
+}
+
 function slabItemToGoldenHit(item: ConsolidationSlabItemLike, idx: number): SbiGoldenHit {
   const id = String(item.doc_id || item.id || item.url || `slab-${idx + 1}`);
   const summary = String(item.summary || item.snippet || item.text || '').trim();
@@ -1596,30 +2121,11 @@ function slabItemToGoldenHit(item: ConsolidationSlabItemLike, idx: number): SbiG
   };
 }
 
-/**
- * Regression gate executed before replacing active MVCC delta slabs during consolidation.
- * Validates both direct slab hygiene (no un-superseded low-trust SEO, no cross-exam leakage,
- * no active superseded facts) and the full SBI PO CERB + PrismRAG golden eval suite.
- */
-export function evaluateConsolidationRegressionGate({
-  slabItems = [],
-  previousSlabItems = [],
-  cases = DEFAULT_SBI_PO_GOLDEN_CASES,
-  thresholds = DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS,
-  retrieve,
-  nowMs = Date.now(),
-}: {
-  slabItems?: ConsolidationSlabItemLike[];
-  previousSlabItems?: ConsolidationSlabItemLike[];
-  cases?: readonly SbiGoldenCase[];
-  thresholds?: SbiGoldenGateThresholds;
-  retrieve?: (gCase: SbiGoldenCase, candidatePool: SbiGoldenHit[]) => SbiGoldenHit[];
-  nowMs?: number;
-} = {}): ConsolidationRegressionGateResult {
-  const candidates = Array.isArray(slabItems) ? slabItems : [];
-  const goldenHits = candidates.map((it, idx) => slabItemToGoldenHit(it, idx));
+function collectDirectSlabDefects(
+  candidates: ConsolidationSlabItemLike[],
+  goldenHits: SbiGoldenHit[]
+): string[] {
   const directDefects: string[] = [];
-
   for (let i = 0; i < candidates.length; i += 1) {
     const raw = candidates[i];
     const h = goldenHits[i];
@@ -1650,15 +2156,22 @@ export function evaluateConsolidationRegressionGate({
       directDefects.push(`bitemporal_state_conflict:${h.id}`);
     }
   }
+  return directDefects;
+}
 
-  const suiteReport = runSbiPoGoldenEvalSuite({
-    cases,
-    thresholds,
-    retrieve: typeof retrieve === 'function'
-      ? gCase => retrieve(gCase, goldenHits)
-      : gCase => defaultGoldenRetriever(gCase, goldenHits),
-  });
-
+function finalizeConsolidationGateResult({
+  candidates,
+  previousSlabItems,
+  directDefects,
+  suiteReport,
+  nowMs,
+}: {
+  candidates: ConsolidationSlabItemLike[];
+  previousSlabItems: ConsolidationSlabItemLike[];
+  directDefects: string[];
+  suiteReport: SbiGoldenSuiteReport;
+  nowMs: number;
+}): ConsolidationRegressionGateResult {
   const gateFailures = [
     ...directDefects.map(d => `Direct slab defect: ${d}`),
     ...suiteReport.gateFailures,
@@ -1677,4 +2190,81 @@ export function evaluateConsolidationRegressionGate({
     gateFailures,
     summaryLine,
   };
+}
+
+/**
+ * Regression gate executed before replacing active MVCC delta slabs during consolidation.
+ * Validates both direct slab hygiene (no un-superseded low-trust SEO, no cross-exam leakage,
+ * no active superseded facts) and the full SBI PO CERB + PrismRAG golden eval suite.
+ */
+export function evaluateConsolidationRegressionGate({
+  slabItems = [],
+  previousSlabItems = [],
+  cases = DEFAULT_SBI_PO_GOLDEN_CASES,
+  thresholds = DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS,
+  retrieve,
+  nowMs = Date.now(),
+}: {
+  slabItems?: ConsolidationSlabItemLike[];
+  previousSlabItems?: ConsolidationSlabItemLike[];
+  cases?: readonly SbiGoldenCase[];
+  thresholds?: SbiGoldenGateThresholds;
+  retrieve?: (gCase: SbiGoldenCase, candidatePool: SbiGoldenHit[]) => SbiGoldenHit[];
+  nowMs?: number;
+} = {}): ConsolidationRegressionGateResult {
+  const candidates = Array.isArray(slabItems) ? slabItems : [];
+  const goldenHits = candidates.map((it, idx) => slabItemToGoldenHit(it, idx));
+  const directDefects = collectDirectSlabDefects(candidates, goldenHits);
+  const suiteReport = runSbiPoGoldenEvalSuite({
+    cases,
+    thresholds,
+    retrieve: typeof retrieve === 'function'
+      ? gCase => retrieve(gCase, goldenHits)
+      : gCase => defaultGoldenRetriever(gCase, goldenHits),
+  });
+  return finalizeConsolidationGateResult({
+    candidates,
+    previousSlabItems,
+    directDefects,
+    suiteReport,
+    nowMs,
+  });
+}
+
+/**
+ * Async consolidation regression gate supporting live async retrievers
+ * such as `runHybridSearchPipeline`.
+ */
+export async function evaluateConsolidationRegressionGateAsync({
+  slabItems = [],
+  previousSlabItems = [],
+  cases = DEFAULT_SBI_PO_GOLDEN_CASES,
+  thresholds = DEFAULT_SBI_GOLDEN_GATE_THRESHOLDS,
+  retrieve,
+  nowMs = Date.now(),
+}: {
+  slabItems?: ConsolidationSlabItemLike[];
+  previousSlabItems?: ConsolidationSlabItemLike[];
+  cases?: readonly SbiGoldenCase[];
+  thresholds?: SbiGoldenGateThresholds;
+  retrieve?: (gCase: SbiGoldenCase, candidatePool: SbiGoldenHit[]) => Promise<SbiGoldenHit[]> | SbiGoldenHit[];
+  nowMs?: number;
+} = {}): Promise<ConsolidationRegressionGateResult> {
+  const candidates = Array.isArray(slabItems) ? slabItems : [];
+  const goldenHits = candidates.map((it, idx) => slabItemToGoldenHit(it, idx));
+  const directDefects = collectDirectSlabDefects(candidates, goldenHits);
+  const suiteReport = await runSbiPoGoldenEvalSuiteAsync({
+    cases,
+    thresholds,
+    retrieve: typeof retrieve === 'function'
+      ? gCase => retrieve(gCase, goldenHits)
+      : gCase => defaultGoldenRetriever(gCase, goldenHits),
+  });
+  return finalizeConsolidationGateResult({
+    candidates,
+    previousSlabItems,
+    directDefects,
+    suiteReport,
+    nowMs,
+  });
 }

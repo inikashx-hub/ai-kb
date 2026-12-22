@@ -84,6 +84,7 @@ export declare function halfspaceMaxCos(alpha: number, minP: number, maxP: numbe
 export declare function parseIsoDateMs(dateVal: unknown): number;
 export declare function parseMaxDateRangeEndMs(dateVal: unknown): number;
 export declare function normalizeOutcomeFilter(outcomeFilter?: unknown): string[] | null;
+export declare function canonicalizeSubjectTokens(raw: unknown): string[];
 export declare function normalizeSubjectFilter(subjectFilter?: unknown, activeSearchSubj?: string): {
     mode: string;
     subjects: Set<string> | null;
