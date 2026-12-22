@@ -198,17 +198,17 @@ export function canRenderMcpAppsUi(
     s => s.uiUri === cleanUri || s.surfaceId === cleanUri
   );
   if (!conn) {
-    if (isLocalSurface || cleanUri.startsWith('ui://ai-kb/')) {
+    if (isLocalSurface || cleanUri.startsWith('ui://ai-kb/') || cleanUri.startsWith('ui://study/')) {
       return {
         allowed: true,
         code: 'LOCAL_DECLARATIVE_UI',
-        reason: 'Local declarative MCP-Web surface ready for sandboxed srcdoc rendering.',
+        reason: 'Local MCP Apps ui:// resource ready for sandboxed srcdoc rendering.',
       };
     }
     return {
       allowed: false,
       code: 'NO_CONNECTOR',
-      reason: 'Select a valid MCP connector or local ui://ai-kb surface.',
+      reason: 'Select a valid MCP connector or local ui://ai-kb or ui://study surface.',
     };
   }
 
@@ -565,3 +565,6 @@ export function renderMcpUiResourceToSrcdoc(
     }),
   };
 }
+
+export * from './mcp-study-ui-bridge.js';
+

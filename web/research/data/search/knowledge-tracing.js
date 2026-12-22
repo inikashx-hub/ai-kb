@@ -1,3 +1,23 @@
+/**
+ * Parse `core/Weak Areas & Mistake Radar.md` (distill.py format) plus optional
+ * `mentor-profile.md` `[TRACK | ...]` tags into normalized KT topic records.
+ */
+/**
+ * Compute CPF (arXiv:2404.12127) + KARL (arXiv:2402.12291) personalized forgetting
+ * and prerequisite propagation across the topic graph.
+ */
+/**
+ * Evaluate how strongly a search query touches weak, decaying, high-confidence-error,
+ * or prerequisite-penalized topics in the learner's Knowledge Tracing graph.
+ */
+/**
+ * Compute bounded per-hit reranking boost factor for `rerankAndPruneWebHits`.
+ * Untrusted SEO or injection-flagged hits are NEVER boosted.
+ */
+/**
+ * Rank topics for proactive `web_watch_delta` refreshes using KARL retention decay,
+ * `Conf: High` hypercorrection urgency, and CPF downstream prerequisite blast radius.
+ */
 // CaRe-KT (arXiv:2611.03744) + TutorLLM (arXiv:2502.15709) + CPF (arXiv:2404.12127)
 // + KARL (arXiv:2402.12291): Knowledge-Tracing & Personalized Forgetting Engine.
 // Parses Weak Areas & Mistake Radar.md / [TRACK | ...] tags, computes per-topic
@@ -435,6 +455,65 @@ const KT_STOP_WORDS = [
     "mains", "question", "questions", "what", "how", "why", "latest", "current",
     "explain", "compare", "check", "verify", "update", "updates", "drill", "trap",
 ];
+const KT_STOP_WORD_SET = (() => new Set(KT_STOP_WORDS))();
+const KT_SHORT_ALLOW_SET = (() => new Set(["si", "ci", "di", "lr", "ga", "cp", "sp", "mp", "rbi"]))();
+const VOLATILITY_CUE_RE = /\b(repo|sdf|reverse repo|crr|slr|msf|mpc|psl|anbc|basel|crar|cet1|gdp|cpi|wpi|budget|survey|npa|pca|rbi|sebi|circular|rate|cap|limit|forecast)\b/;
+const ESCAPE_REGEX_RE = /[.*+?^${}()|[\]\\]/g;
+const CONFUSABLE_SPLIT_RE = /\bvs\.?\b|\||\//i;
+const PAREN_GROUP_RE = /\([^)]*\)/g;
+const DATE_PREFIX_RE = /^(\d{4})-(\d{2})-(\d{2})/;
+const PHRASE_CACHE_LIMIT = 512;
+const ALIAS_CACHE_LIMIT = 1024;
+const NORM_FAST_SKIP_RE = /^[a-z0-9%+.]+(?: [a-z0-9%+.]+)*$/;
+const phraseRegexCache = (() => new Map())();
+const canonicalAliasCache = (() => new Map())();
+const nodeTokensCache = new WeakMap();
+const nodeTopicPhraseCache = new WeakMap();
+const nodeAliasPhraseCache = new WeakMap();
+function getCachedPhraseRegex(pNorm) {
+    const existing = phraseRegexCache.get(pNorm);
+    if (existing)
+        return existing;
+    const compiled = new RegExp(`\\b${pNorm.replace(ESCAPE_REGEX_RE, "\\$&")}\\b`);
+    if (phraseRegexCache.size >= PHRASE_CACHE_LIMIT) {
+        const oldestKey = phraseRegexCache.keys().next().value;
+        if (oldestKey !== undefined)
+            phraseRegexCache.delete(oldestKey);
+    }
+    phraseRegexCache.set(pNorm, compiled);
+    return compiled;
+}
+function getCachedNodeTokens(node) {
+    const cached = nodeTokensCache.get(node);
+    if (cached)
+        return cached;
+    const toks = tokenizeSignificant(`${node.topic} ${node.confusablePair}`);
+    nodeTokensCache.set(node, toks);
+    return toks;
+}
+function getCachedNodeTopicPhrase(node) {
+    const cached = nodeTopicPhraseCache.get(node);
+    if (cached !== undefined)
+        return cached;
+    const phr = normalizePhrase(node.normalizedTopic);
+    nodeTopicPhraseCache.set(node, phr);
+    return phr;
+}
+function getCachedNodeAliasPhrases(node) {
+    const cached = nodeAliasPhraseCache.get(node);
+    if (cached)
+        return cached;
+    const list = [];
+    for (const alias of node.aliases) {
+        if (alias.length < 2)
+            continue;
+        const p = normalizePhrase(alias);
+        if (p.length >= 2)
+            list.push(p);
+    }
+    nodeAliasPhraseCache.set(node, list);
+    return list;
+}
 function clampNum(val, min, max) {
     if (!Number.isFinite(val))
         return min;
@@ -483,11 +562,66 @@ function normalizeSubject(raw) {
     }
     return slugify(clean) || "general-awareness";
 }
-function inferVolatility(subject, topic) {
-    const normSubj = normalizeSubject(subject);
+function normalizePhrase(raw) {
+    const s = String(raw || "");
+    if (!s)
+        return "";
+    if (NORM_FAST_SKIP_RE.test(s))
+        return s;
+    return normText(s).replace(/[-/]+/g, " ").replace(/\s+/g, " ").trim();
+}
+const COMPILED_CANONICAL_ALIASES = CANONICAL_TOPIC_ALIASES.map(def => {
+    const patterns = def.patterns.map(raw => {
+        const pNorm = normalizePhrase(raw);
+        const isMultiWord = pNorm.includes(" ");
+        const hasPercent = pNorm.includes("%");
+        const regex = pNorm && !isMultiWord && !hasPercent
+            ? new RegExp(`\\b${pNorm.replace(ESCAPE_REGEX_RE, "\\$&")}\\b`)
+            : null;
+        return { raw, pNorm, isMultiWord, hasPercent, regex };
+    });
+    const aliasSet = new Set();
+    for (const p of def.patterns) {
+        const norm = normText(p).replace(/[-/]+/g, " ").trim();
+        if (norm)
+            aliasSet.add(norm);
+    }
+    return {
+        canonicalKey: def.canonicalKey,
+        subject: def.subject,
+        label: def.label,
+        labelNorm: normText(def.label),
+        patterns,
+        normalizedAliases: Array.from(aliasSet),
+        volatility: def.volatility,
+    };
+});
+const CANONICAL_ALIAS_BY_KEY = (() => new Map(COMPILED_CANONICAL_ALIASES.map(def => [def.canonicalKey, def])))();
+function matchCompiledPattern(hayNorm, pat) {
+    if (!pat.pNorm || hayNorm.length < pat.pNorm.length)
+        return false;
+    if (!hayNorm.includes(pat.pNorm))
+        return false;
+    if (pat.isMultiWord || pat.hasPercent)
+        return true;
+    return pat.regex ? pat.regex.test(hayNorm) : false;
+}
+function hasNormalizedPhrase(hayNorm, pNorm) {
+    if (!pNorm || hayNorm.length < pNorm.length)
+        return false;
+    if (!hayNorm.includes(pNorm))
+        return false;
+    if (pNorm.includes(" ") || pNorm.includes("%"))
+        return true;
+    return getCachedPhraseRegex(pNorm).test(hayNorm);
+}
+function inferVolatility(subject, topic, preNormSubject) {
+    const normSubj = preNormSubject ?? normalizeSubject(subject);
+    if (normSubj === "general-awareness") {
+        return "volatile";
+    }
     const low = normText(`${subject} ${topic}`);
-    if (normSubj === "general-awareness" ||
-        /\b(repo|sdf|reverse repo|crr|slr|msf|mpc|psl|anbc|basel|crar|cet1|gdp|cpi|wpi|budget|survey|npa|pca|rbi|sebi|circular|rate|cap|limit|forecast)\b/.test(low)) {
+    if (VOLATILITY_CUE_RE.test(low)) {
         return "volatile";
     }
     if (normSubj === "english") {
@@ -495,26 +629,31 @@ function inferVolatility(subject, topic) {
     }
     return "procedural";
 }
-function findCanonicalAlias(subject, topic) {
-    const subj = normalizeSubject(subject);
-    const tNorm = normText(topic).replace(/[-/]+/g, " ").replace(/\s+/g, " ").trim();
+function findCanonicalAlias(subject, topic, preNormSubject) {
+    const subj = preNormSubject ?? normalizeSubject(subject);
+    const tNorm = normalizePhrase(topic);
     if (!tNorm)
         return null;
+    const cacheKey = `${subj}\0${tNorm}`;
+    const cached = canonicalAliasCache.get(cacheKey);
+    if (cached !== undefined)
+        return cached;
     let best = null;
-    for (const def of CANONICAL_TOPIC_ALIASES) {
+    const tLen = tNorm.length;
+    for (const def of COMPILED_CANONICAL_ALIASES) {
         const subjMatch = def.subject === subj;
         let score = 0;
         for (const pat of def.patterns) {
-            const pNorm = normText(pat).replace(/[-/]+/g, " ").replace(/\s+/g, " ").trim();
+            const pNorm = pat.pNorm;
             if (!pNorm)
                 continue;
             if (tNorm === pNorm) {
                 score = Math.max(score, subjMatch ? 12 : 9);
             }
-            else if (pNorm.length >= 3 && hasPhrase(tNorm, pNorm)) {
-                score = Math.max(score, (pNorm.includes(" ") ? 7 : 5) + (subjMatch ? 2 : 0));
+            else if (pNorm.length >= 3 && matchCompiledPattern(tNorm, pat)) {
+                score = Math.max(score, (pat.isMultiWord ? 7 : 5) + (subjMatch ? 2 : 0));
             }
-            else if (tNorm.length >= 4 && hasPhrase(pNorm, tNorm)) {
+            else if (tLen >= 4 && hasNormalizedPhrase(pNorm, tNorm)) {
                 score = Math.max(score, 4 + (subjMatch ? 1 : 0));
             }
         }
@@ -522,29 +661,28 @@ function findCanonicalAlias(subject, topic) {
             best = { def, score };
         }
     }
-    return best && best.score >= 5 ? best.def : null;
+    const resolved = best && best.score >= 5 ? best.def : null;
+    if (canonicalAliasCache.size >= ALIAS_CACHE_LIMIT) {
+        const oldestKey = canonicalAliasCache.keys().next().value;
+        if (oldestKey !== undefined)
+            canonicalAliasCache.delete(oldestKey);
+    }
+    canonicalAliasCache.set(cacheKey, resolved);
+    return resolved;
 }
 export function canonicalizeKtTopicKey(subject, topic) {
-    const alias = findCanonicalAlias(subject, topic);
+    const s = normalizeSubject(subject);
+    const alias = findCanonicalAlias(subject, topic, s);
     if (alias)
         return alias.canonicalKey;
-    const s = normalizeSubject(subject);
     const t = slugify(topic) || "general";
     return `${s}::${t}`;
 }
 function hasPhrase(hayNorm, phrase) {
-    const p = normText(phrase).replace(/[-/]+/g, " ").replace(/\s+/g, " ").trim();
+    const p = normalizePhrase(phrase);
     if (!p)
         return false;
-    if (p.includes(" ")) {
-        return hayNorm.includes(p);
-    }
-    const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    // Handle "%" tokens cleanly since % is non-word
-    if (p.includes("%")) {
-        return hayNorm.includes(p);
-    }
-    return new RegExp(`\\b${escaped}\\b`).test(hayNorm);
+    return hasNormalizedPhrase(hayNorm, p);
 }
 function tokenizeSignificant(text) {
     const raw = normText(text)
@@ -557,9 +695,9 @@ function tokenizeSignificant(text) {
             continue;
         if (tok.length < 2)
             continue;
-        if (tok.length === 2 && !["si", "ci", "di", "lr", "ga", "cp", "sp", "mp", "rbi"].includes(tok))
+        if (tok.length === 2 && !KT_SHORT_ALLOW_SET.has(tok))
             continue;
-        if (KT_STOP_WORDS.includes(tok) || seen.has(tok))
+        if (KT_STOP_WORD_SET.has(tok) || seen.has(tok))
             continue;
         seen.add(tok);
         out.push(tok);
@@ -570,7 +708,7 @@ function parseDateMs(raw) {
     const s = String(raw || "").trim();
     if (!s)
         return NaN;
-    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const m = s.match(DATE_PREFIX_RE);
     if (m)
         return Date.parse(`${m[1]}-${m[2]}-${m[3]}T00:00:00Z`);
     return Date.parse(s);
@@ -579,7 +717,7 @@ function normalizeDateIso(raw) {
     const s = String(raw || "").trim();
     if (!s)
         return "";
-    const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const m = s.match(DATE_PREFIX_RE);
     if (m)
         return `${m[1]}-${m[2]}-${m[3]}`;
     const ts = Date.parse(s);
@@ -597,19 +735,19 @@ function isTemplatePlaceholder(val) {
         return true;
     return /^<[^>]+>$/.test(s) || s.includes("<Exact Topic>") || s.includes("<Specific 1-line");
 }
-function buildTopicAliases(subject, topic, confusablePair) {
-    const aliasDef = findCanonicalAlias(subject, topic);
+function buildTopicAliases(subject, topic, confusablePair, resolvedAlias) {
+    const aliasDef = resolvedAlias === undefined ? findCanonicalAlias(subject, topic) : resolvedAlias;
     const set = new Set();
-    const tClean = normText(topic).replace(/[-/]+/g, " ").replace(/\s+/g, " ").trim();
+    const tClean = normalizePhrase(topic);
     if (tClean)
         set.add(tClean);
     if (aliasDef) {
-        for (const p of aliasDef.patterns)
-            set.add(normText(p).replace(/[-/]+/g, " ").trim());
+        for (const p of aliasDef.normalizedAliases)
+            set.add(p);
     }
     if (confusablePair) {
-        for (const part of confusablePair.split(/\bvs\.?\b|\||\//i)) {
-            const cleaned = normText(part.replace(/\([^)]*\)/g, "")).trim();
+        for (const part of confusablePair.split(CONFUSABLE_SPLIT_RE)) {
+            const cleaned = normText(part.replace(PAREN_GROUP_RE, "")).trim();
             if (cleaned.length >= 2)
                 set.add(cleaned);
         }
@@ -674,12 +812,13 @@ function parseTrackTagsForKt(markdown, nowMs, fallbackDate) {
         if (isTemplatePlaceholder(rawSubj) || isTemplatePlaceholder(rawTopic))
             continue;
         const subj = normalizeSubject(rawSubj);
-        const key = canonicalizeKtTopicKey(subj, rawTopic);
+        const aliasDef = findCanonicalAlias(subj, rawTopic, subj);
+        const key = aliasDef ? aliasDef.canonicalKey : `${subj}::${slugify(rawTopic) || "general"}`;
         const conf = String(fields.conf || fields.confidence || "").toLowerCase();
         const isHigh = conf.startsWith("hi") || conf.includes("sure");
         const dateIso = normalizeDateIso(fields.date || "") || fallbackDate;
         const action = isTemplatePlaceholder(fields.action || "") ? "" : String(fields.action || "").trim();
-        const cur = counts.get(key) || { subj, topic: rawTopic.trim(), errCnt: 0, hcCnt: 0, latestDate: "", action: "" };
+        const cur = counts.get(key) || { subj, topic: rawTopic.trim(), errCnt: 0, hcCnt: 0, latestDate: "", action: "", aliasDef };
         cur.errCnt += 1;
         if (isHigh)
             cur.hcCnt += 1;
@@ -706,8 +845,8 @@ function parseTrackTagsForKt(markdown, nowMs, fallbackDate) {
             confusablePair: "",
             actionDrill: item.action,
             dueForRevision: ageDays >= 3 || item.hcCnt > 0,
-            volatility: inferVolatility(item.subj, item.topic),
-            aliases: buildTopicAliases(item.subj, item.topic, ""),
+            volatility: inferVolatility(item.subj, item.topic, item.subj),
+            aliases: buildTopicAliases(item.subj, item.topic, "", item.aliasDef),
             source: "track_tag",
         });
     }
@@ -771,7 +910,8 @@ export function parseWeakAreasRadarMarkdown(markdown, options = {}) {
             const scaffoldTier = tierMatch ? tierMatch[1].trim() : (highConfCount > 0 ? "Scaffold" : "Drill");
             const actionDrill = drillMatch ? drillMatch[1].trim() : "";
             const confusablePair = pairMatch ? pairMatch[1].trim() : "";
-            const topicKey = canonicalizeKtTopicKey(subj, topic);
+            const aliasDef = findCanonicalAlias(subj, topic, subj);
+            const topicKey = aliasDef ? aliasDef.canonicalKey : `${subj}::${slugify(topic) || "general"}`;
             mergeKtRecord(map, {
                 topicKey,
                 subject: subj,
@@ -787,8 +927,8 @@ export function parseWeakAreasRadarMarkdown(markdown, options = {}) {
                 confusablePair,
                 actionDrill,
                 dueForRevision: section === "due",
-                volatility: inferVolatility(subj, topic),
-                aliases: buildTopicAliases(subj, topic, confusablePair),
+                volatility: inferVolatility(subj, topic, subj),
+                aliases: buildTopicAliases(subj, topic, confusablePair, aliasDef),
                 source: section === "due" ? "radar_due" : "radar_top",
             });
             continue;
@@ -805,8 +945,9 @@ export function parseWeakAreasRadarMarkdown(markdown, options = {}) {
             const badge = logMatch[4] || "";
             const action = logMatch[5].trim();
             const isHigh = /conf\s*:\s*high/i.test(badge);
-            const key = canonicalizeKtTopicKey(subj, topic);
-            const cur = logTallies.get(key) || { errCnt: 0, hcCnt: 0, latestDate: "", action: "", subj, topic };
+            const aliasDef = findCanonicalAlias(subj, topic, subj);
+            const key = aliasDef ? aliasDef.canonicalKey : `${subj}::${slugify(topic) || "general"}`;
+            const cur = logTallies.get(key) || { errCnt: 0, hcCnt: 0, latestDate: "", action: "", subj, topic, aliasDef };
             cur.errCnt += 1;
             if (isHigh)
                 cur.hcCnt += 1;
@@ -834,8 +975,8 @@ export function parseWeakAreasRadarMarkdown(markdown, options = {}) {
             confusablePair: "",
             actionDrill: item.action,
             dueForRevision: ageDays >= 3 || item.hcCnt > 0,
-            volatility: inferVolatility(item.subj, item.topic),
-            aliases: buildTopicAliases(item.subj, item.topic, ""),
+            volatility: inferVolatility(item.subj, item.topic, item.subj),
+            aliases: buildTopicAliases(item.subj, item.topic, "", item.aliasDef),
             source: "radar_log",
         });
     }
@@ -880,7 +1021,9 @@ export function buildKnowledgeTracingState(input = {}) {
             continue;
         const subject = normalizeSubject(raw.subject || "");
         const topic = String(raw.topic).trim();
-        const topicKey = raw.topicKey || canonicalizeKtTopicKey(subject, topic);
+        const needsAliasLookup = !raw.topicKey || !Array.isArray(raw.aliases) || raw.aliases.length === 0;
+        const aliasDef = needsAliasLookup ? findCanonicalAlias(subject, topic, subject) : null;
+        const topicKey = raw.topicKey || (aliasDef ? aliasDef.canonicalKey : `${subject}::${slugify(topic) || "general"}`);
         const errorCount = Math.max(0, Number(raw.errorCount ?? 1) || 0);
         const highConfCount = Math.max(0, Number(raw.highConfCount ?? 0) || 0);
         const lastSeenDate = normalizeDateIso(raw.lastSeenDate || "");
@@ -903,10 +1046,10 @@ export function buildKnowledgeTracingState(input = {}) {
             confusablePair,
             actionDrill: String(raw.actionDrill || "").trim(),
             dueForRevision: Boolean(raw.dueForRevision ?? (ageDays >= 3 || highConfCount > 0)),
-            volatility: raw.volatility || inferVolatility(subject, topic),
+            volatility: raw.volatility || inferVolatility(subject, topic, subject),
             aliases: Array.isArray(raw.aliases) && raw.aliases.length
                 ? raw.aliases
-                : buildTopicAliases(subject, topic, confusablePair),
+                : buildTopicAliases(subject, topic, confusablePair, aliasDef),
             source: raw.source || "manual",
         });
     }
@@ -984,14 +1127,14 @@ export function buildKnowledgeTracingState(input = {}) {
         for (const edge of outgoing.get(key) || []) {
             if (nodesByKey.has(edge.to))
                 continue;
-            const def = CANONICAL_TOPIC_ALIASES.find(d => d.canonicalKey === edge.to);
+            const def = CANONICAL_ALIAS_BY_KEY.get(edge.to);
             if (!def)
                 continue;
             nodesByKey.set(edge.to, {
                 topicKey: edge.to,
                 subject: def.subject,
                 topic: def.label,
-                normalizedTopic: normText(def.label),
+                normalizedTopic: def.labelNorm,
                 errorCount: 0,
                 highConfCount: 0,
                 ageDays: srcNode.ageDays,
@@ -1013,7 +1156,7 @@ export function buildKnowledgeTracingState(input = {}) {
                 dependentTopicsAffected: [],
                 confusablePair: "",
                 actionDrill: `Reinforce prerequisite ${srcNode.topic} before timed ${def.label} drills`,
-                aliases: def.patterns.map(p => normText(p).replace(/[-/]+/g, " ").trim()).filter(Boolean),
+                aliases: [...def.normalizedAliases],
                 lastSeenDate: srcNode.lastSeenDate,
             });
         }
@@ -1196,19 +1339,21 @@ export function evaluateQueryKnowledgeTracing(ktState, query) {
     if (!ktState || !ktState.topics.length || !cleanQ) {
         return emptyQueryProfile(cleanQ);
     }
-    const qNorm = normText(cleanQ).replace(/[-/]+/g, " ").replace(/\s+/g, " ").trim();
+    const qNorm = normalizePhrase(cleanQ);
     const qTokens = new Set(tokenizeSignificant(qNorm));
     const matchedMap = new Map();
     for (const node of ktState.topics) {
         let score = 0;
         let kind = "direct";
-        if (node.normalizedTopic && hasPhrase(qNorm, node.normalizedTopic)) {
+        const topicPhrase = getCachedNodeTopicPhrase(node);
+        if (topicPhrase && hasNormalizedPhrase(qNorm, topicPhrase)) {
             score = 4.0;
             kind = "direct";
         }
         else {
-            for (const alias of node.aliases) {
-                if (alias.length >= 2 && hasPhrase(qNorm, alias)) {
+            const aliasPhrases = getCachedNodeAliasPhrases(node);
+            for (const alias of aliasPhrases) {
+                if (hasNormalizedPhrase(qNorm, alias)) {
                     const pts = alias.includes(" ") ? 3.5 : 2.6;
                     if (pts > score) {
                         score = pts;
@@ -1217,7 +1362,7 @@ export function evaluateQueryKnowledgeTracing(ktState, query) {
                 }
             }
             if (score === 0) {
-                const nodeToks = tokenizeSignificant(`${node.topic} ${node.confusablePair}`);
+                const nodeToks = getCachedNodeTokens(node);
                 let hits = 0;
                 for (const t of nodeToks) {
                     if (qTokens.has(t))
@@ -1234,16 +1379,16 @@ export function evaluateQueryKnowledgeTracing(ktState, query) {
         }
     }
     // Also check if the query mentions a canonical successor topic whose prerequisite is weak in ktState
-    for (const def of CANONICAL_TOPIC_ALIASES) {
+    for (const def of COMPILED_CANONICAL_ALIASES) {
         if (matchedMap.has(def.canonicalKey))
             continue;
-        const hitAlias = def.patterns.some(p => p.length >= 2 && hasPhrase(qNorm, p));
+        const node = ktState.byTopicKey[def.canonicalKey];
+        if (!node || (node.prerequisitePenalty < 0.16 && node.effectiveUrgency < 0.30))
+            continue;
+        const hitAlias = def.patterns.some(pat => pat.pNorm.length >= 2 && matchCompiledPattern(qNorm, pat));
         if (!hitAlias)
             continue;
-        const node = ktState.byTopicKey[def.canonicalKey];
-        if (node && (node.prerequisitePenalty >= 0.16 || node.effectiveUrgency >= 0.30)) {
-            matchedMap.set(node.topicKey, toMatchedView(node, "prerequisite_downstream", 2.8));
-        }
+        matchedMap.set(node.topicKey, toMatchedView(node, "prerequisite_downstream", 2.8));
     }
     if (matchedMap.size === 0) {
         return emptyQueryProfile(cleanQ);
@@ -1388,10 +1533,10 @@ export function scoreHitKnowledgeTracingBoost(hitText, ktStateOrProfile, options
             t.aliases.some(a => a.length >= 2 && hasPhrase(hayNorm, a));
         const pairHit = t.confusablePair
             ? t.confusablePair
-                .split(/\bvs\.?\b|\||\//i)
+                .split(CONFUSABLE_SPLIT_RE)
                 .some(part => {
-                const p = normText(part.replace(/\([^)]*\)/g, "")).trim();
-                return p.length >= 2 && hasPhrase(hayNorm, p);
+                const p = normalizePhrase(part.replace(PAREN_GROUP_RE, ""));
+                return p.length >= 2 && hasNormalizedPhrase(hayNorm, p);
             })
             : false;
         if (!topicMatched && !pairHit)

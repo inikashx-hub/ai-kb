@@ -1,4 +1,8 @@
 /**
+ * Formats recent direct UI edits and DuetUI steering focus into a bounded,
+ * cache-safe volatile suffix block injected on the next Gemini API turn.
+ */
+/**
  * MCP-Web Single-Tool Bridge (arXiv:2612.19621 — Lekschas & Reif, Dec 2026)
  * + DuetUI Bidirectional Context Loop (arXiv:2509.13444 — Xu et al., Sep 2025).
  *
@@ -25,7 +29,7 @@ export const MCP_WEB_ACTIONS = [
 const MAX_DUET_SIGNALS = 24;
 const MAX_CUSTOM_MODULES = 6;
 const ALLOWED_TABS = ['peem', 'state', 'sted', 'cache', 'export', 'drive', 'papers'];
-const VALID_ACTIONS = new Set(MCP_WEB_ACTIONS);
+const VALID_ACTIONS = (() => new Set(MCP_WEB_ACTIONS))();
 const FOCUS_LABELS = {
     grounding: 'Grounding & Recall',
     cost_latency: 'Cost & Latency',

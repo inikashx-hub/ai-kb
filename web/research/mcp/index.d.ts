@@ -9,5 +9,7 @@ export * from './mcp-reverse-primitives.js';
 export * from './mcp-streamable-proxy.js';
 export * from './mcp-automcp.js';
 export * from './mcp-apps-ui.js';
+export * from './mcp-study-schema.js';
+export * from './mcp-study-ui-bridge.js';
 export * from './mcp-shared-context.js';
 //# sourceMappingURL=index.d.ts.map

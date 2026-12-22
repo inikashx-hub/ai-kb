@@ -1,4 +1,14 @@
 /**
+ * Deterministic axis measurement from text (no model activations required).
+ */
+/**
+ * Computes compact token-level LCS diff between two texts, coalescing adjacent same/del/add spans.
+ */
+/**
+ * Deterministically compiles the active prompt + DimSteer slider targets + PEEM 9-axis rubric
+ * into an updated structured prompt in one click, along with a word-level prompt diff.
+ */
+/**
  * DimSteer UX Adaptation — Diff-Backed Authoring Axis Sliders & PEEM Prompt Compiler.
  * Combines continuous authoring sliders (Conciseness, Citation Strictness, Trap Depth, Formality),
  * deterministic lexical Branch A vs. B diffing + per-axis output calibration, and one-click

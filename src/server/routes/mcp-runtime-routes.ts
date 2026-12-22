@@ -9,9 +9,12 @@ import {
 } from '../../../web/lib/mcp-core.mjs';
 import {
   DEFAULT_MCP_WEB_SURFACES,
+  MCP_APP_HTML_MIME,
   MCP_APP_JSON_MIME,
   MCP_PROTOCOL_LATEST,
+  isStudyArtifactUri,
   normalizeMcpProtocolVersion,
+  renderStudyArtifactHtml,
 } from '../../../web/lib/mcp-protocol-core.mjs';
 import {
   BUILTIN_WEB_SEARCH_CONNECTOR_ID,
@@ -701,6 +704,17 @@ export function registerMcpRuntimeRoutes(
     }
 
     if (method === 'resources/list') {
+      const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+      const studyReg = wsMcp as unknown as {
+        listStudyArtifacts?: () => Array<JsonRecord & { uri: string; title: string; description?: string; _meta?: JsonRecord }>;
+      };
+      const studyResources = (typeof studyReg.listStudyArtifacts === 'function' ? studyReg.listStudyArtifacts() : []).map(a => ({
+        uri: a.uri,
+        name: a.title,
+        description: String(a.description || ''),
+        mimeType: MCP_APP_HTML_MIME,
+        _meta: a._meta,
+      }));
       const uiResources = (DEFAULT_MCP_WEB_SURFACES as McpDeclarativeSurface[]).map(s => ({
         uri: s.uiUri,
         name: s.title,
@@ -725,6 +739,7 @@ export function registerMcpRuntimeRoutes(
               mimeType: 'application/json',
             },
             ...uiResources,
+            ...studyResources,
           ],
         },
       });
@@ -760,6 +775,30 @@ export function registerMcpRuntimeRoutes(
             ],
           },
         });
+      }
+      if (isStudyArtifactUri(uri)) {
+        const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
+        const studyReg = wsMcp as unknown as {
+          getStudyArtifact?: (idOrUri: string) => (JsonRecord & { uri: string; title: string; _meta?: JsonRecord }) | null;
+        };
+        const studyArt = typeof studyReg.getStudyArtifact === 'function' ? studyReg.getStudyArtifact(uri) : null;
+        if (studyArt) {
+          return res.json({
+            jsonrpc: '2.0',
+            id: rpcId,
+            result: {
+              contents: [
+                {
+                  uri: studyArt.uri,
+                  name: studyArt.title,
+                  mimeType: MCP_APP_HTML_MIME,
+                  text: renderStudyArtifactHtml(studyArt),
+                  _meta: studyArt._meta,
+                },
+              ],
+            },
+          });
+        }
       }
       const matchedUi = resolveDeclarativeSurface(uri);
       if (matchedUi) {

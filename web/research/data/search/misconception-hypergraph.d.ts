@@ -1,168 +1,85 @@
-export type ErrorCategory = "Conceptual" | "Calculation" | "Time-Trap" | "Reading" | "Guessing" | "Unknown";
-export type ConfidenceLevel = "High" | "Med" | "Low" | "";
-export type TrackSourceKind = "track_tag" | "mentor_profile" | "radar" | "web_trap" | "session_log";
+export type ErrorCategory = 'concept_gap' | 'silly_mistake' | 'formula_slip' | 'time_pressure' | 'misread_stem' | 'trap_option' | 'unknown';
+export type ConfidenceLevel = 'high' | 'medium' | 'low' | 'guess' | 'unknown';
 export interface ConceptHyperedge {
     id: string;
     label: string;
     subject: string;
-    concepts: string[];
-    normalizedTerms: string[];
-    contrastPair?: [string, string];
-    source: "canonical" | "kb" | "web";
-}
-export interface ErrorInstanceNode {
-    id: string;
-    subject: string;
-    topic: string;
-    normalizedTopic: string;
-    errorType: ErrorCategory;
-    conf: ConfidenceLevel;
-    action: string;
-    platform: string;
-    date: string;
-    source: TrackSourceKind;
-    count: number;
-    linkedConcepts: string[];
-    trapSummary: string;
-}
-export interface TrapPattern {
-    id: string;
-    subject: string;
-    topic: string;
-    normalizedTopic: string;
-    errorType: ErrorCategory;
-    trapText: string;
-    pairSource: string;
-    pairTarget: string;
-    sourceUrl: string;
-    sourceTitle: string;
-    date: string;
-    linkedConcepts: string[];
-    occurrences: number;
+    unitKey: string;
+    tokens: string[];
+    mistakeCount: number;
 }
 export interface ErrorHyperedge {
     id: string;
     label: string;
-    subject: string;
-    normalizedTopic: string;
     errorType: ErrorCategory;
-    errorInstanceIds: string[];
-    trapIds: string[];
-    conceptHyperedgeIds: string[];
+    count: number;
     highConfCount: number;
-    totalCount: number;
-    weight: number;
-    latestDate: string;
     topAction: string;
-    topTrap: string;
 }
-export interface DualHypergraphBridgeEdge {
-    id: string;
+export interface DualHypergraphBridge {
     conceptHyperedgeId: string;
     errorHyperedgeId: string;
     weight: number;
-    highConfBoost: boolean;
-    reason: string;
-}
-export interface DualHypergraphStats {
-    conceptHyperedgeCount: number;
-    errorInstanceCount: number;
-    highConfCount: number;
-    webTrapCount: number;
-    errorHyperedgeCount: number;
-    bridgeEdgeCount: number;
-    updatedAt: string;
 }
 export interface DualHypergraphIndex {
     version: number;
+    updatedAt: string;
     conceptHyperedges: ConceptHyperedge[];
-    errorInstances: ErrorInstanceNode[];
-    webTraps: TrapPattern[];
     errorHyperedges: ErrorHyperedge[];
-    bridgeEdges: DualHypergraphBridgeEdge[];
-    stats: DualHypergraphStats;
+    bridges: DualHypergraphBridge[];
+    bridgeEdges: DualHypergraphBridge[];
+    stats: {
+        conceptCount: number;
+        errorCount: number;
+        bridgeCount: number;
+        totalMistakes: number;
+    };
 }
-export interface ConceptInputGroup {
-    id?: string;
-    label?: string;
+export interface MisconceptionInputRow {
+    topic?: string;
     subject?: string;
-    concepts: string[];
-    contrastPair?: [string, string];
-    source?: "canonical" | "kb" | "web";
-}
-export interface BuildDualHypergraphInput {
-    tracks?: Array<Partial<ErrorInstanceNode> & {
-        topic?: string;
-        subject?: string;
-    }>;
-    webTraps?: TrapPattern[];
-    concepts?: ConceptInputGroup[];
-    existingIndex?: DualHypergraphIndex | null;
-    includeCanonicalConcepts?: boolean;
-    nowMs?: number;
-}
-export interface LookupUnitMisconceptionsInput {
-    title?: string;
-    topicKey?: string;
-    subject?: string;
-    keywords?: string[];
-    concepts?: string[];
-    limit?: number;
-    nowMs?: number;
-}
-export interface MatchedErrorView {
-    id: string;
-    topic: string;
-    subject: string;
-    errorType: ErrorCategory;
-    conf: ConfidenceLevel;
-    action: string;
-    date: string;
-    count: number;
-    score: number;
-}
-export interface MatchedTrapView {
-    id: string;
-    trapText: string;
-    errorType: ErrorCategory;
-    pairTarget: string;
-    sourceUrl: string;
-    sourceTitle: string;
-    score: number;
-}
-export interface UnitMisconceptionOverlay {
-    conceptHyperedgeIds: string[];
-    confusableNeighbor: string;
-    hasHighConfMistake: boolean;
-    dominantErrorType: ErrorCategory;
-    exactTrap: string;
-    actionDrill: string;
-    diagnosticPrompt: string;
-    matchedErrors: MatchedErrorView[];
-    matchedTraps: MatchedTrapView[];
-    score: number;
-}
-export declare const CANONICAL_ERROR_CATEGORIES: readonly ErrorCategory[];
-export declare const DEFAULT_BANKING_CONCEPT_HYPEREDGES: readonly ConceptHyperedge[];
-export declare function normalizeConceptId(raw: string): string;
-export declare function normalizeErrorCategory(raw: string): ErrorCategory;
-export declare function normalizeConfidenceLevel(raw: string): ConfidenceLevel;
-export declare function createEmptyDualHypergraphIndex(nowMs?: number): DualHypergraphIndex;
-export declare function parseTrackTagEntries(markdownText: string, meta?: {
-    source?: TrackSourceKind;
+    errorType?: string;
+    error?: string;
+    conf?: string;
+    confidence?: string;
+    action?: string;
+    note?: string;
+    trapSummary?: string;
     date?: string;
-    defaultSubject?: string;
-}): ErrorInstanceNode[];
-export declare function extractWebTrapPatterns(text: string, meta?: {
-    url?: string;
-    title?: string;
+    unitKey?: string;
+    count?: number;
+}
+export interface UnitMisconceptionLookupResult {
+    matches: Array<{
+        concept: ConceptHyperedge;
+        error: ErrorHyperedge;
+        weight: number;
+        score: number;
+    }>;
+    confusableNeighbor: string | null;
+    exactTrap: string | null;
+}
+export declare function normalizeErrorCategory(raw: unknown): ErrorCategory;
+export declare function normalizeConfidenceLevel(raw: unknown): ConfidenceLevel;
+export declare function buildDualHypergraphIndex(input?: {
+    mistakes?: MisconceptionInputRow[];
+    traps?: MisconceptionInputRow[];
+    tracks?: MisconceptionInputRow[];
+    entries?: MisconceptionInputRow[];
+}): DualHypergraphIndex;
+export declare function mergeDualHypergraphDelta(base: DualHypergraphIndex | null | undefined, deltaRows?: MisconceptionInputRow[]): DualHypergraphIndex;
+export declare function lookupUnitMisconceptions(index: DualHypergraphIndex | null | undefined, query?: {
     subject?: string;
     topic?: string;
-    syllabusNodes?: string[];
-    date?: string;
-    maxPatterns?: number;
-}): TrapPattern[];
-export declare function buildDualHypergraphIndex(input?: BuildDualHypergraphInput): DualHypergraphIndex;
-export declare function mergeDualHypergraphDelta(existingIndex: DualHypergraphIndex | null | undefined, delta?: Omit<BuildDualHypergraphInput, "existingIndex">): DualHypergraphIndex;
-export declare function lookupUnitMisconceptions(dualIndex: DualHypergraphIndex | null | undefined, input?: LookupUnitMisconceptionsInput): UnitMisconceptionOverlay | null;
+    title?: string;
+    topicKey?: string;
+    unitKey?: string;
+    keywords?: string[];
+    text?: string;
+    limit?: number;
+}): UnitMisconceptionLookupResult | null;
+export declare function extractWebTrapPatterns(text: string): MisconceptionInputRow[];
+export declare function parseTrackTagEntries(rawText: string, opts?: {
+    source?: string;
+}): MisconceptionInputRow[];
 //# sourceMappingURL=misconception-hypergraph.d.ts.map

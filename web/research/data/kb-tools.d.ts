@@ -70,13 +70,10 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         pprMeta: any;
         ppr: any;
         dualHypergraphMeta: {
-            conceptHyperedgeCount: number;
-            errorInstanceCount: number;
-            highConfCount: number;
-            webTrapCount: number;
-            errorHyperedgeCount: number;
-            bridgeEdgeCount: number;
-            updatedAt: string;
+            conceptCount: number;
+            errorCount: number;
+            bridgeCount: number;
+            totalMistakes: number;
             linkedResultsCount: number;
         } | null;
         bridgeExpandedShards: any;
@@ -891,7 +888,12 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics: any;
         recentMistakes: any;
         semanticClusters: any;
-        dualHypergraphMeta: import("./search/misconception-hypergraph.js").DualHypergraphStats | null;
+        dualHypergraphMeta: {
+            conceptCount: number;
+            errorCount: number;
+            bridgeCount: number;
+            totalMistakes: number;
+        } | null;
         error?: undefined;
     };
     addedSources: any[];

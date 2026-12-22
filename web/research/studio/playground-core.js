@@ -1,4 +1,43 @@
 /**
+ * Conformal Context Engineering for RAG (arXiv:2511.17908).
+ * Scores candidate KB chunks against the query and selects the smallest
+ * retained subset satisfying the user-chosen target recall (1 - alpha).
+ */
+/**
+ * CacheWeaver greedy prefix-tree ordering (arXiv:2606.19667).
+ * Orders attached evidence blocks so the longest prefix shared with recently
+ * served prompt sequences stays pinned at the front for KV/prefix cache reuse.
+ */
+/**
+ * GroundedCache 4-gate safe reuse router (arXiv:2605.27494).
+ */
+/**
+ * CiteGuard-RAG sentence-level grounding & abstention auditor (arXiv:2609.15830).
+ */
+/**
+ * PEEM 9-Axis Joint Prompt & Response Evaluator (arXiv:2603.10477).
+ * Instant deterministic heuristic preview; server route upgrades this with a
+ * live structured-JSON Gemini Interactions API judge.
+ */
+/**
+ * STED — Semantic Tree Edit Distance & Consistency Score (arXiv:2512.23712).
+ * Key-order invariant, type-aware hierarchical JSON similarity.
+ */
+/**
+ * Overthinking & Flip-Event Tracker (arXiv:2604.10739).
+ * Compares runs ordered by thinking level to spot negative flips and
+ * diminishing marginal returns.
+ */
+/**
+ * Don't Break the Cache block layout analyzer (arXiv:2601.06007).
+ * Ensures static prefixes stay ahead of volatile user suffixes.
+ */
+/**
+ * Generates clean, copy-ready Google AI Studio Interactions API code
+ * strictly following @google/genai v3 patterns (store: false, thinking_level,
+ * response_format, no deprecated sampling params).
+ */
+/**
  * Pure zero-dependency Google AI Studio Playground research engine.
  * Synthesizes 8 verified arXiv (2025-2026) mechanisms into deterministic,
  * browser- and server-shared algorithms with strict TypeScript types.

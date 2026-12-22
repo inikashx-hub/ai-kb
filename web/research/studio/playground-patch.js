@@ -1,4 +1,27 @@
 /**
+ * Checks whether proposed ops touch paths already modified after `baseRevision`.
+ */
+/**
+ * Atomically validates and applies an RFC 6902 patch batch with optional
+ * optimistic-concurrency baseRevision conflict detection and inverse-op capture.
+ */
+/**
+ * Generates minimal RFC 6902 diff operations between two snapshots so UI
+ * edits and model tool-call edits share one identical edit language.
+ */
+/**
+ * Replays a sequence of patch entries from a baseline snapshot up to `targetRevision`.
+ * Clones `baseline` once and mutates the working copy in place with atomic LIFO
+ * rollback on mid-entry failure, avoiding O(H · snapshotSize) full re-cloning.
+ */
+/**
+ * Applies the inverse operations of a patch entry to perform exact Undo.
+ */
+/**
+ * Declares the two-way MCP/Interactions API function-calling tools that let
+ * Gemini read STATE_SNAPSHOT and emit validated RFC 6902 STATE_DELTA patches.
+ */
+/**
  * Unified Two-Way State & RFC 6902 JSON Patch engine for the AI Studio Playground.
  * Combines shared program state (Nightjar, arXiv:2512.14805), Shared Context Store
  * (CA-MCP, arXiv:2601.11595), a shared edit language for UI + NL edits

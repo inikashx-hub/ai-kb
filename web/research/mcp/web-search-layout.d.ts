@@ -1,125 +1,78 @@
-export type LayoutGraphNodeType = "heading" | "paragraph" | "column_group" | "table" | "table_row" | "chart_region" | "page_break";
-export interface LayoutCellProvenance {
+export interface TableCellProvenance {
     row: number;
     col: number;
-    rowSpan?: number;
-    colSpan?: number;
-    headerPath: string[];
+    page: number;
     text: string;
+    headerPath: string[];
 }
 export interface ExtractedTable {
     tableId: string;
-    headers: string[];
-    rows: string[][];
     caption?: string;
     sectionHeading?: string;
-    pageStart: number;
-    pageEnd: number;
-    consolidatedFromPages?: number[];
+    pageStart?: number;
+    pageEnd?: number;
+    headers: string[];
+    rows: string[][];
     rowCount: number;
     colCount: number;
-    markdown: string;
-    cellProvenance: LayoutCellProvenance[];
+    consolidatedFromPages: number[];
+    cellProvenance: TableCellProvenance[];
 }
 export interface LayoutGraphNode {
-    nodeId: string;
-    type: LayoutGraphNodeType;
-    pageNumber: number;
-    columnIndex?: number;
-    readingOrder: number;
-    level?: number;
-    text: string;
+    id: string;
+    type: 'page' | 'heading' | 'paragraph' | 'table' | 'chart_region';
+    page: number;
+    label?: string;
     tableId?: string;
     chartId?: string;
-    parentId?: string;
 }
 export interface LayoutGraphEdge {
     from: string;
     to: string;
-    relation: "contains" | "next_in_order" | "describes_table" | "continues_table" | "describes_chart";
+    relation: 'contains' | 'describes_table' | 'continues_table' | 'describes_chart';
 }
-export interface SymbolicLayoutGraph {
-    docTitle: string;
-    pageCount: number;
-    multiColumnPages: number[];
+export interface LayoutGraph {
     nodes: LayoutGraphNode[];
     edges: LayoutGraphEdge[];
 }
 export interface LayoutGraphSummary {
     pageCount: number;
+    tableCount: number;
+    chartCount: number;
     nodeCount: number;
     edgeCount: number;
-    multiColumnPages: number[];
-    tableCount: number;
-    consolidatedTableCount: number;
-    chartCount: number;
 }
 export interface ColPaliPagePatch {
     patchId: string;
-    pageNumber: number;
-    gridCell: string;
-    regionKind: "chart" | "table" | "mixed";
+    page: number;
+    gridCell?: string;
+    regionKind: 'table' | 'chart' | 'prose' | 'header';
     title: string;
-    axisLabels: string[];
-    seriesSummary: string;
-    patchText: string;
+    excerpt: string;
     tableIds?: string[];
+    chartId?: string;
 }
-export interface LayoutDocumentExtraction {
+export interface LayoutExtractedDocument {
     title: string;
     textMarkdown: string;
-    headings: Array<{
-        level: number;
-        text: string;
-    }>;
+    headings: string[];
     links: Array<{
-        url: string;
         text: string;
+        href: string;
     }>;
     interactiveElements: Array<{
         tag: string;
-        type: string;
-        selector: string;
         label: string;
+        name?: string;
+        href?: string;
     }>;
     tables: ExtractedTable[];
-    layoutGraph: SymbolicLayoutGraph;
+    layoutGraph: LayoutGraph;
     layoutGraphSummary: LayoutGraphSummary;
     colpaliPatches: ColPaliPagePatch[];
     pageCount: number;
-    sourceFormat: "html" | "pdf" | "markdown";
     publishedDate?: string;
 }
-interface RawParsedTableCandidate {
-    caption: string;
-    sectionHeading: string;
-    hasExplicitHeader: boolean;
-    headers: string[];
-    rows: string[][];
-    colCount: number;
-    pageNumber: number;
-    separatedOnlyByPageNoise: boolean;
-    continuationHint: boolean;
-    cellProvenance: LayoutCellProvenance[];
-}
-/**
- * LingDT-VL-OCR (arXiv:2603.11044): Cross-page / split table cell consolidation.
- * Merges consecutive table fragments separated by page breaks / footers when column schema matches.
- */
-export declare function consolidateCrossPageTables(candidates: RawParsedTableCandidate[]): {
-    tables: ExtractedTable[];
-    mergedCandidateToTableIdx: number[];
-};
-export declare function extractLayoutAwareHtmlDocument(rawHtml?: string, baseUrl?: string, maxChars?: number): LayoutDocumentExtraction;
-/**
- * Pure-TS LAD-RAG + LingDT-VL-OCR + ColPali PDF circular / DI set extractor.
- * Accepts raw PDF bytes + optional inflateSync callback (for /FlateDecode streams).
- */
-export declare function extractLayoutAwarePdfDocument(pdfBytesInput: Uint8Array | ArrayBuffer, { url, title, maxChars, inflateFn, }?: {
-    url?: string;
-    title?: string;
-    maxChars?: number;
-    inflateFn?: (compressed: Uint8Array) => Uint8Array | null;
-}): LayoutDocumentExtraction;
-export {};
+export declare function extractLayoutAwareHtmlDocument(rawHtml?: string, baseUrl?: string, maxChars?: number): LayoutExtractedDocument;
+export declare function extractLayoutAwarePdfDocument(rawText?: string, sourceUrl?: string, maxChars?: number): LayoutExtractedDocument;
 //# sourceMappingURL=web-search-layout.d.ts.map

@@ -3012,10 +3012,48 @@
                 <option value="compact_index">Schema Mode: Compact Index (Large Specs)</option>
               </select>
             </div>
+            <div class="mcp-study-create-row" role="group" aria-label="Create interactive ui://study artifact">
+              <input type="text" id="mcpStudyTitleInput" placeholder="New study widget title (e.g. Eigenvalue Scaling Lab)" aria-label="Study widget title" />
+              <select id="mcpStudySubjectSelect" aria-label="Study widget subject">
+                <option value="Quant">Quant</option>
+                <option value="Reasoning">Reasoning</option>
+                <option value="Linear Algebra">Linear Algebra</option>
+                <option value="CS">CS</option>
+                <option value="Physics">Physics</option>
+              </select>
+              <button type="button" class="batch-btn" id="mcpStudyCreateBtn">Create ui://study/ Widget</button>
+            </div>
             <div class="tutor-mcp-telemetry-grid tabular" id="mcpAppsKpis"></div>
             <div class="meta tabular" id="mcpAppsStatusMeta" role="status" aria-live="polite">Select a declarative surface or external ui:// resource and render inside the sandboxed srcdoc host.</div>
             <div class="tutor-mcp-eval-cases tabular" id="mcpAppsToolsList"></div>
             <div class="mcp-apps-sandbox-host hidden" id="mcpAppsSandboxHost"></div>
+            <div class="mcp-study-schema-panel" id="mcpStudySchemaPanel" role="region" aria-label="Canonical StudyArtifactSpec schema and JSON Patch editor">
+              <div class="mcp-study-log-head">
+                <strong>Canonical Spec &amp; Incremental JSON Patch (<code>patch_artifact_schema</code>)</strong>
+                <span class="meta tabular" id="mcpStudySpecSummary">Select a ui://study/ widget to inspect or patch its spec.</span>
+              </div>
+              <div class="mcp-study-preset-row" role="group" aria-label="JSON Patch presets">
+                <button type="button" class="batch-btn" id="mcpStudyPresetStepBtn">+ Add Step</button>
+                <button type="button" class="batch-btn" id="mcpStudyPresetSourceBtn">+ Add Source Ref</button>
+                <button type="button" class="batch-btn" id="mcpStudyPresetQuestionBtn">+ Add Question</button>
+                <button type="button" class="batch-btn" id="mcpStudyToggleSpecBtn" aria-pressed="false">View Canonical Spec</button>
+              </div>
+              <textarea id="mcpStudyPatchInput" class="mcp-study-patch-input" rows="4" spellcheck="false" aria-label="RFC 6902 JSON Patch operations" placeholder='[{"op":"replace","path":"/title","value":"Updated Study Lab"}]'></textarea>
+              <div class="mcp-study-patch-actions">
+                <input type="text" id="mcpStudyPatchReasonInput" placeholder="Patch reason (e.g. Add boundary check step)" aria-label="Patch reason" />
+                <button type="button" class="primary-btn" id="mcpStudyPatchBtn">Apply JSON Patch</button>
+              </div>
+              <div class="meta tabular" id="mcpStudyPatchStatus" role="status" aria-live="polite"></div>
+              <pre class="coding-term-output mcp-output-pre hidden" id="mcpStudySpecPre"></pre>
+              <div class="mcp-study-log" id="mcpStudyPatchHistory" aria-label="Schema patch history"></div>
+            </div>
+            <div class="mcp-study-log-wrap">
+              <div class="mcp-study-log-head">
+                <strong>Bidirectional Bridge Event Log</strong>
+                <span class="meta">JSON-RPC 2.0 &middot; answer_submitted &middot; node_clicked &middot; request_hint &middot; parameter_changed</span>
+              </div>
+              <div class="mcp-study-log" id="mcpAppsBridgeLog" role="log" aria-live="polite" aria-label="Bidirectional MCP UI bridge events"></div>
+            </div>
             <pre class="coding-term-output mcp-output-pre hidden" id="mcpAppsRawPre"></pre>
           </div>
 

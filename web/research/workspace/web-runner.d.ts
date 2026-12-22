@@ -33,22 +33,19 @@ export declare function validatePublicWebUrl(rawUrl?: string, { allowLoopbackFor
 export declare function extractReadableHtmlDocument(rawHtml?: string, baseUrl?: string, maxChars?: number): {
     title: string;
     textMarkdown: string;
-    headings: {
-        level: number;
-        text: string;
-    }[];
+    headings: string[];
     links: {
-        url: string;
         text: string;
+        href: string;
     }[];
     interactiveElements: {
         tag: string;
-        type: string;
-        selector: string;
         label: string;
+        name?: string;
+        href?: string;
     }[];
     tables: import("../mcp/web-search-layout.js").ExtractedTable[];
-    layoutGraph: import("../mcp/web-search-layout.js").SymbolicLayoutGraph;
+    layoutGraph: import("../mcp/web-search-layout.js").LayoutGraph;
     layoutGraphSummary: import("../mcp/web-search-layout.js").LayoutGraphSummary;
     colpaliPatches: import("../mcp/web-search-layout.js").ColPaliPagePatch[];
     pageCount: number;

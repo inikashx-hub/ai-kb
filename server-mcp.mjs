@@ -63,9 +63,13 @@ import {
   buildMcpInitializeParams,
   buildMcpRequestHeaders,
   DEFAULT_MCP_WEB_SURFACES,
+  MCP_APP_HTML_MIME,
+  STUDY_UI_ARTIFACT_TOOLS,
+  createStudyArtifactStore,
   enforceAttestedExtensionPolicy,
   executeWithAsyncTaskPolling,
   isProtocolVersionMismatchError,
+  isStudyArtifactUri,
   isValidMcpTaskId,
   MCP_APP_JSON_MIME,
   MCP_PROTOCOL_LATEST,
@@ -74,6 +78,7 @@ import {
   normalizeMcpProtocolVersion,
   normalizeMcpTaskRecord,
   parseInitializeProtocolProfile,
+  renderStudyArtifactHtml,
   shouldSkipInitializePerCall,
 } from "./web/lib/mcp-protocol-core.mjs";
 import {
@@ -325,6 +330,7 @@ const BUILTIN_TOOLS = [
       required: ["prompt"],
     },
   },
+  ...STUDY_UI_ARTIFACT_TOOLS,
 ];
 
 const BUILTIN_RESOURCES = [
@@ -339,6 +345,12 @@ const BUILTIN_RESOURCES = [
     name: "Scorecards & Actions Log",
     description: "Verified evaluation scores and scheduled actions from tracker/mcp-study-log.json.",
     mimeType: "text/markdown",
+  },
+  {
+    uri: "ui://study/seed-di-ratios",
+    name: "Successive Percentage & Base-Shift Lab",
+    description: "Interactive MCP Apps ui:// study artifact (text/html;profile=mcp-app) with bidirectional JSON-RPC events.",
+    mimeType: MCP_APP_HTML_MIME,
   },
 ];
 
@@ -410,7 +422,7 @@ function writeStudyLogJson(realRoot, data) {
   return target;
 }
 
-function executeBuiltinStudyTool(realRoot, toolName, args = {}, duetHooks = null) {
+function executeBuiltinStudyTool(realRoot, toolName, args = {}, duetHooks = null, studyStore = null) {
   const { files } = safeReadTrackerDir(realRoot);
   const studyLog = readStudyLogJson(realRoot);
 
@@ -615,10 +627,145 @@ function executeBuiltinStudyTool(realRoot, toolName, args = {}, duetHooks = null
     return { content: [{ type: "text", text: `Queued agent follow-up "${reason}" in ${delayMinutes} min.` }] };
   }
 
+  if (toolName === "create_study_artifact") {
+    if (!studyStore) {
+      return { isError: true, content: [{ type: "text", text: "Study UI artifact store unavailable." }] };
+    }
+    const created = studyStore.createArtifact(args && typeof args === "object" ? args : {});
+    return {
+      _meta: created._meta,
+      resourceUri: created.resourceUri,
+      artifact: created.artifact,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              ok: true,
+              resourceUri: created.resourceUri,
+              mimeType: MCP_APP_HTML_MIME,
+              title: created.artifact.title,
+              subject: created.artifact.subject,
+              topic: created.artifact.topic,
+              _meta: created._meta,
+            },
+            null,
+            2
+          ),
+        },
+        {
+          type: "resource",
+          resource: {
+            uri: created.resourceUri,
+            mimeType: MCP_APP_HTML_MIME,
+            text: renderStudyArtifactHtml(created.artifact),
+          },
+        },
+      ],
+    };
+  }
+
+  if (toolName === "update_artifact_state") {
+    if (!studyStore) {
+      return { isError: true, content: [{ type: "text", text: "Study UI artifact store unavailable." }] };
+    }
+    const artifactId = String(args?.artifactId || args?.resourceUri || args?.uri || "").trim();
+    const updated = studyStore.updateArtifactState(artifactId, args && typeof args === "object" ? args : {});
+    if (!updated.ok) {
+      return { isError: true, content: [{ type: "text", text: updated.error || "Failed updating study artifact state." }] };
+    }
+    return {
+      _meta: updated.artifact?._meta,
+      resourceUri: updated.resourceUri,
+      artifact: updated.artifact,
+      changedKeys: updated.changedKeys,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              ok: true,
+              resourceUri: updated.resourceUri,
+              changedKeys: updated.changedKeys,
+              state: updated.artifact?.state,
+            },
+            null,
+            2
+          ),
+        },
+      ],
+    };
+  }
+
+  if (toolName === "grade_interaction") {
+    if (!studyStore) {
+      return { isError: true, content: [{ type: "text", text: "Study UI artifact store unavailable." }] };
+    }
+    const artifactId = String(args?.artifactId || args?.resourceUri || args?.uri || "").trim();
+    const graded = studyStore.gradeInteraction(artifactId, args && typeof args === "object" ? args : {});
+    if (!graded.ok) {
+      return { isError: true, content: [{ type: "text", text: graded.error || "Failed grading interaction." }] };
+    }
+    return {
+      _meta: { ui: { resourceUri: graded.resourceUri, mimeType: MCP_APP_HTML_MIME } },
+      resourceUri: graded.resourceUri,
+      grade: graded,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(graded, null, 2),
+        },
+      ],
+    };
+  }
+
+  if (toolName === "patch_artifact_schema") {
+    if (!studyStore || typeof studyStore.patchArtifactSchema !== "function") {
+      return { isError: true, content: [{ type: "text", text: "Study UI artifact patch store unavailable." }] };
+    }
+    const artifactId = String(args?.artifactId || args?.resourceUri || args?.uri || "").trim();
+    const ops = args?.patch ?? args?.ops;
+    const baseVersion = args?.baseVersion !== undefined ? Number(args.baseVersion) : undefined;
+    const reason = typeof args?.reason === "string" ? args.reason : undefined;
+    const patched = studyStore.patchArtifactSchema(artifactId, ops, { baseVersion, reason });
+    if (!patched.ok || !patched.artifact) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: patched.error || "Failed patching study artifact schema." }],
+      };
+    }
+    return {
+      _meta: patched.artifact._meta,
+      resourceUri: patched.resourceUri,
+      prevVersion: patched.prevVersion,
+      version: patched.version,
+      changedPaths: patched.changedPaths,
+      historyEntry: patched.historyEntry,
+      artifact: patched.artifact,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              ok: true,
+              resourceUri: patched.resourceUri,
+              prevVersion: patched.prevVersion,
+              version: patched.version,
+              changedPaths: patched.changedPaths,
+              historyEntry: patched.historyEntry,
+            },
+            null,
+            2
+          ),
+        },
+      ],
+    };
+  }
+
   return { isError: true, content: [{ type: "text", text: `Unknown built-in tool: ${toolName}` }] };
 }
 
-function readBuiltinStudyResource(realRoot, uri) {
+function readBuiltinStudyResource(realRoot, uri, studyStore = null) {
   const studyLog = readStudyLogJson(realRoot);
   const { files } = safeReadTrackerDir(realRoot);
 
@@ -683,6 +830,23 @@ function readBuiltinStudyResource(realRoot, uri) {
         },
       ],
     };
+  }
+
+  if (isStudyArtifactUri(uri) && studyStore) {
+    const artifact = studyStore.getArtifact(uri);
+    if (artifact) {
+      return {
+        contents: [
+          {
+            uri: artifact.uri,
+            name: artifact.title,
+            mimeType: MCP_APP_HTML_MIME,
+            text: renderStudyArtifactHtml(artifact),
+            _meta: artifact._meta,
+          },
+        ],
+      };
+    }
   }
 
   return { contents: [] };
@@ -867,6 +1031,7 @@ export function createMcpRegistry({
   const transitionGraphCache = new Map();
   const queryVectorLru = new Map();
   const scsStore = createSharedContextStore({ workspaceId: cleanWs });
+  const studyArtifactStore = createStudyArtifactStore();
   const sessionRacStates = new Map();
   const MAX_RAC_SESSION_STATES = 200;
   const resolveRacSessionKey = (execOpts = {}) => {
@@ -3449,7 +3614,17 @@ export function createMcpRegistry({
       if (conn.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID) {
         return await getWebSearchExecutor().executeTool(rawToolName, args, execOpts);
       }
-      return executeBuiltinStudyTool(realRoot, rawToolName, args, activeDuetHooks);
+      const res = executeBuiltinStudyTool(realRoot, rawToolName, args, activeDuetHooks, studyArtifactStore);
+      if ((rawToolName === "create_study_artifact" || rawToolName === "patch_artifact_schema") && !res?.isError) {
+        const builtinConn = connectors.get(BUILTIN_STUDY_CONNECTOR_ID);
+        if (builtinConn) {
+          builtinConn.resources = [
+            ...BUILTIN_RESOURCES.filter(r => !isStudyArtifactUri(r.uri)),
+            ...studyArtifactStore.listResources(),
+          ];
+        }
+      }
+      return res;
     }
 
     if (conn.transport === "curated_hybrid") {
@@ -4188,7 +4363,7 @@ export function createMcpRegistry({
       if (conn.id === BUILTIN_WEB_SEARCH_CONNECTOR_ID) {
         return getWebSearchExecutor().readResource(cleanUri);
       }
-      return readBuiltinStudyResource(realRoot, cleanUri);
+      return readBuiltinStudyResource(realRoot, cleanUri, studyArtifactStore);
     }
 
     if (conn.transport === "curated_hybrid") {
@@ -4656,6 +4831,35 @@ export function createMcpRegistry({
     clearSharedContext,
     runSharedContextPollDemo,
     getTelemetry,
+    listStudyArtifacts: () => studyArtifactStore.listArtifacts(),
+    getStudyArtifact: idOrUri => studyArtifactStore.getArtifact(idOrUri),
+    createStudyArtifact: input => {
+      const created = studyArtifactStore.createArtifact(input);
+      const builtinConn = connectors.get(BUILTIN_STUDY_CONNECTOR_ID);
+      if (builtinConn) {
+        builtinConn.resources = [
+          ...BUILTIN_RESOURCES.filter(r => !isStudyArtifactUri(r.uri)),
+          ...studyArtifactStore.listResources(),
+        ];
+      }
+      return created;
+    },
+    patchStudyArtifactSchema: (idOrUri, ops, opts = {}) => {
+      const patched = studyArtifactStore.patchArtifactSchema(idOrUri, ops, opts);
+      if (patched.ok) {
+        const builtinConn = connectors.get(BUILTIN_STUDY_CONNECTOR_ID);
+        if (builtinConn) {
+          builtinConn.resources = [
+            ...BUILTIN_RESOURCES.filter(r => !isStudyArtifactUri(r.uri)),
+            ...studyArtifactStore.listResources(),
+          ];
+        }
+      }
+      return patched;
+    },
+    handleStudyArtifactBridgeEvent: (idOrUri, eventType, payload) =>
+      studyArtifactStore.handleBridgeEvent(idOrUri, eventType, payload),
+    getStudyArtifactEvents: idOrUri => studyArtifactStore.getEventLog(idOrUri),
     getDesignReport: (serverId = "") => {
       const all = Array.from(connectors.values());
       if (serverId) {

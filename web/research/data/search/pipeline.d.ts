@@ -192,11 +192,11 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
         outcomeFilter: string[] | null;
         subjectMode: string;
         subjects: string[] | null;
-        exam: string[] | null;
+        exam: string[];
         examMask: number;
-        stage: import("./curriculum.js").CurriculumStage[] | null;
+        stage: import("./curriculum.js").CurriculumStage[];
         stageMask: number;
-        syllabusNodes: string[] | null;
+        syllabusNodes: string[];
         syllabusMask: number;
         curriculumStrict: boolean;
         minDateMs: number;

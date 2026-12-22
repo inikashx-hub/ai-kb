@@ -162,42 +162,88 @@ export interface BuildKnowledgeTracingInput {
     includeDefaultPrereqs?: boolean;
     nowMs?: number;
 }
-export declare const DEFAULT_SBI_PREREQUISITE_EDGES: readonly KtPrerequisiteEdge[];
-export declare function canonicalizeKtTopicKey(subject: string, topic: string): string;
 /**
  * Parse `core/Weak Areas & Mistake Radar.md` (distill.py format) plus optional
  * `mentor-profile.md` `[TRACK | ...]` tags into normalized KT topic records.
  */
-export declare function parseWeakAreasRadarMarkdown(markdown: string, options?: ParseWeakAreasRadarOptions): {
+/**
+ * Compute CPF (arXiv:2404.12127) + KARL (arXiv:2402.12291) personalized forgetting
+ * and prerequisite propagation across the topic graph.
+ */
+/**
+ * Evaluate how strongly a search query touches weak, decaying, high-confidence-error,
+ * or prerequisite-penalized topics in the learner's Knowledge Tracing graph.
+ */
+/**
+ * Compute bounded per-hit reranking boost factor for `rerankAndPruneWebHits`.
+ * Untrusted SEO or injection-flagged hits are NEVER boosted.
+ */
+/**
+ * Rank topics for proactive `web_watch_delta` refreshes using KARL retention decay,
+ * `Conf: High` hypercorrection urgency, and CPF downstream prerequisite blast radius.
+ */
+export declare const DEFAULT_SBI_PREREQUISITE_EDGES: {
+    from: string;
+    to: string;
+    weight: number;
+    reason: string;
+}[];
+export declare function canonicalizeKtTopicKey(subject: any, topic: any): any;
+/**
+ * Parse `core/Weak Areas & Mistake Radar.md` (distill.py format) plus optional
+ * `mentor-profile.md` `[TRACK | ...]` tags into normalized KT topic records.
+ */
+export declare function parseWeakAreasRadarMarkdown(markdown: any, options?: {}): {
     generatedDate: string;
     trackedMistakesCount: number;
-    records: KtTopicRecord[];
+    records: any[];
 };
 /**
  * Compute CPF (arXiv:2404.12127) + KARL (arXiv:2402.12291) personalized forgetting
  * and prerequisite propagation across the topic graph.
  */
-export declare function buildKnowledgeTracingState(input?: BuildKnowledgeTracingInput): KnowledgeTracingState;
+export declare function buildKnowledgeTracingState(input?: {}): {
+    version: number;
+    generatedDate: string;
+    trackedMistakesCount: number;
+    nowMs: number;
+    topics: any[];
+    byTopicKey: {};
+    edges: any[];
+    dueTodayKeys: any[];
+    highConfKeys: any[];
+    summary: {
+        topicCount: number;
+        dueTodayCount: number;
+        highConfTopicCount: number;
+        deepModeTopicCount: number;
+        prereqPenalizedCount: number;
+        avgRetention: number;
+        avgEffectiveMastery: number;
+        topPriorityTopics: any[];
+    };
+};
 /**
  * Evaluate how strongly a search query touches weak, decaying, high-confidence-error,
  * or prerequisite-penalized topics in the learner's Knowledge Tracing graph.
  */
-export declare function evaluateQueryKnowledgeTracing(ktState: KnowledgeTracingState | null | undefined, query: string): KtQueryProfile;
+export declare function evaluateQueryKnowledgeTracing(ktState: unknown, query: string): KtQueryProfile;
 /**
  * Compute bounded per-hit reranking boost factor for `rerankAndPruneWebHits`.
  * Untrusted SEO or injection-flagged hits are NEVER boosted.
  */
-export declare function scoreHitKnowledgeTracingBoost(hitText: string, ktStateOrProfile: KnowledgeTracingState | KtQueryProfile | null | undefined, options?: {
-    authorityTier?: string;
-    injectionFlagged?: boolean;
-    seoSpamFlagged?: boolean;
-}): KtHitBoostResult;
+export declare function scoreHitKnowledgeTracingBoost(hitText: any, ktStateOrProfile: any, options?: {}): {
+    factor: number;
+    matchedTopicKey: string;
+    matchedTopic: string;
+    highConfBoost: boolean;
+    prereqTriggered: boolean;
+    drillMatch: boolean;
+    reasons: any[];
+};
 /**
  * Rank topics for proactive `web_watch_delta` refreshes using KARL retention decay,
  * `Conf: High` hypercorrection urgency, and CPF downstream prerequisite blast radius.
  */
-export declare function rankProactiveWatchDeltaQueue(ktState: KnowledgeTracingState | null | undefined, options?: {
-    maxItems?: number;
-    volatileOnly?: boolean;
-}): KtRefreshQueueItem[];
+export declare function rankProactiveWatchDeltaQueue(ktState: any, options?: {}): any;
 //# sourceMappingURL=knowledge-tracing.d.ts.map

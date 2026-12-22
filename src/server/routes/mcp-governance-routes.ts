@@ -7,11 +7,15 @@ import {
   inspectMcpToolMetadata,
 } from '../../../web/lib/mcp-core.mjs';
 import {
+  MCP_APP_HTML_MIME,
   MCP_APP_JSON_MIME,
+  MCP_STUDY_APPS_CSP,
   canRenderMcpAppsUi,
   isMcpAppsUiContent,
   isMcpUiResourceUri,
+  isStudyArtifactUri,
   renderMcpUiResourceToSrcdoc,
+  renderStudyArtifactHtml,
 } from '../../../web/lib/mcp-protocol-core.mjs';
 import { BUILTIN_WEB_SEARCH_CONNECTOR_ID } from '../../../web/lib/web-search-mcp-core.mjs';
 import {
@@ -466,18 +470,41 @@ export function registerMcpGovernanceRoutes(
       let rendered: JsonRecord | null = null;
       if ((isUi || renderUi) && gate.allowed) {
         const bridgeNonce = crypto.randomBytes(12).toString('hex');
-        const liveState = matchedSurface
-          ? {
-              ...(matchedSurface.defaultState || {}),
-              ...(getWorkspaceSurfaceStateMap(tenant.workspaceId).get(matchedSurface.surfaceId) || {}),
-            }
-          : null;
-        const out = renderMcpUiResourceToSrcdoc(matchedSurface || data, {
-          uri: cleanUri,
-          bridgeNonce,
-          initialState: liveState,
-        });
-        rendered = { ...(out as JsonRecord), bridgeNonce };
+        const studyReg = wsMcp as unknown as {
+          getStudyArtifact?: (idOrUri: string) => (JsonRecord & { id: string; uri: string; title: string; state?: JsonRecord; _meta?: JsonRecord }) | null;
+        };
+        if (isStudyArtifactUri(cleanUri) && typeof studyReg.getStudyArtifact === 'function') {
+          const studyArt = studyReg.getStudyArtifact(cleanUri);
+          if (studyArt) {
+            rendered = {
+              uri: studyArt.uri,
+              artifactId: studyArt.id,
+              title: studyArt.title,
+              kind: 'study_artifact',
+              mimeType: MCP_APP_HTML_MIME,
+              csp: MCP_STUDY_APPS_CSP,
+              srcdoc: renderStudyArtifactHtml(studyArt, { bridgeNonce }),
+              bridgeNonce,
+              state: studyArt.state,
+              artifact: studyArt,
+              _meta: studyArt._meta,
+            };
+          }
+        }
+        if (!rendered) {
+          const liveState = matchedSurface
+            ? {
+                ...(matchedSurface.defaultState || {}),
+                ...(getWorkspaceSurfaceStateMap(tenant.workspaceId).get(matchedSurface.surfaceId) || {}),
+              }
+            : null;
+          const out = renderMcpUiResourceToSrcdoc(matchedSurface || data, {
+            uri: cleanUri,
+            bridgeNonce,
+            initialState: liveState,
+          });
+          rendered = { ...(out as JsonRecord), bridgeNonce };
+        }
       }
       return res.json({
         ok: true,

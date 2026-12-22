@@ -369,6 +369,46 @@ export function chunkWebMarkdownBlocks(mdText = "", { title = "", url = "", maxB
     });
 }
 const EXIT_CONTEXT_DEPENDENCY_RE = /^(?:however|therefore|thus|hence|moreover|furthermore|additionally|meanwhile|consequently|instead|otherwise|specifically|notably|conversely|in\s+contrast|for\s+(?:example|instance)|as\s+a\s+result|under\s+(?:this|these|such)|it\s+|they\s+|this\s+|that\s+|these\s+|those\s+|such\s+)/i;
+const NUMERIC_RATE_PCT_RE = /\d+(?:\.\d+)?\s*%/g;
+const NUMERIC_RATE_BPS_RE = /\b\d+(?:\.\d+)?\s*(?:bps|basis\s+points?)\b/gi;
+const NUMERIC_RATE_CURRENCY_RE = /(?:rs\.?|inr|₹|\$)\s*\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s*(?:crore|crores|cr\.?|lakh|lakhs|bn|billion|million|trillion)\b/gi;
+const NUMERIC_RATE_UNIT_RE = /\b\d+(?:\.\d+)?\s*(?:ms|s|sec|gb|mb|kb|tokens?)\b/gi;
+const POLICY_RATE_ACRONYM_RE = /\b(?:crr|slr|sdf|msf|repo(?:\s+rate)?|reverse\s+repo|bank\s+rate|mclr|eblr|ndtl|psl|anbc|crar|cet1|gnpa|nnpa|gdp|cpi|wpi|mpc|laf|fiscal\s+deficit|cash\s+reserve\s+ratio|statutory\s+liquidity\s+ratio|standing\s+deposit\s+facility|marginal\s+standing\s+facility)\b/gi;
+function countRegexMatches(re, text) {
+    const m = text.match(re);
+    return m ? m.length : 0;
+}
+function computeNumericRateDensitySignal(text) {
+    const s = String(text || "");
+    if (!s) {
+        return {
+            numericCount: 0,
+            policyHitCount: 0,
+            hasNumericRate: false,
+            hasPolicyRatePair: false,
+            bonus: 0,
+        };
+    }
+    const pctCount = countRegexMatches(NUMERIC_RATE_PCT_RE, s);
+    const bpsCount = countRegexMatches(NUMERIC_RATE_BPS_RE, s);
+    const currencyCount = countRegexMatches(NUMERIC_RATE_CURRENCY_RE, s);
+    const unitCount = countRegexMatches(NUMERIC_RATE_UNIT_RE, s);
+    const policyHitCount = countRegexMatches(POLICY_RATE_ACRONYM_RE, s);
+    const numericCount = pctCount + bpsCount + currencyCount + unitCount;
+    const hasNumericRate = numericCount > 0;
+    const hasPolicyRatePair = policyHitCount > 0 && hasNumericRate;
+    const rateDensityBonus = numericCount >= 2 ? 0.5 : 0;
+    const rawBonus = numericCount * 1.15 +
+        (hasPolicyRatePair ? 1.85 : 0) +
+        rateDensityBonus;
+    return {
+        numericCount,
+        policyHitCount,
+        hasNumericRate,
+        hasPolicyRatePair,
+        bonus: Number(Math.min(5.0, rawBonus).toFixed(2)),
+    };
+}
 function splitChunkHeadingAndSentences(chunkText = "", fallbackHeading = "") {
     const raw = String(chunkText || "").replace(/\r\n/g, "\n").trim();
     if (!raw)
@@ -431,22 +471,39 @@ export function pruneChunkContextAwareSentences(chunkText = "", { heading = "", 
             };
         }
         const qPhraseClean = String(rawQLow || "").replace(/_+/g, " ").replace(/\s+/g, " ").trim();
-        const scoredRows = tableMeta.dataLines.map((rowLn, idx) => {
+        const queryPolicyCue = countRegexMatches(POLICY_RATE_ACRONYM_RE, `${rawQLow} ${origTokens.join(" ")}`) > 0;
+        const rawScoredRows = tableMeta.dataLines.map((rowLn, idx) => {
             const norm = rowLn.toLowerCase().replace(/[^a-z0-9.%]+/g, " ").replace(/\s+/g, " ").trim();
-            let sc = 0;
+            let baseSc = 0;
             if (rawQLow.length >= 4 && norm.includes(rawQLow))
-                sc += 14;
+                baseSc += 14;
             else if (qPhraseClean.length >= 4 && norm.includes(qPhraseClean))
-                sc += 12;
+                baseSc += 12;
+            let tokMatches = 0;
             for (const t of origTokens) {
-                if (norm.includes(t))
-                    sc += /\d/.test(t) ? 5.2 : 4.0;
+                if (norm.includes(t)) {
+                    tokMatches += 1;
+                    baseSc += /\d/.test(t) ? 5.2 : 4.0;
+                }
             }
             for (const t of synTokens) {
                 if (norm.includes(t))
-                    sc += 1.5;
+                    baseSc += 1.5;
             }
-            return { idx, rowLn, sc };
+            const density = computeNumericRateDensitySignal(rowLn);
+            return { idx, rowLn, baseSc, tokMatches, density };
+        });
+        const tableHasPolicyMatch = queryPolicyCue ||
+            rawScoredRows.some(r => r.baseSc > 0 && (r.density.hasPolicyRatePair || r.density.policyHitCount > 0));
+        const scoredRows = rawScoredRows.map(r => {
+            let sc = r.baseSc;
+            if (r.tokMatches > 0 && r.density.bonus > 0) {
+                sc += r.density.bonus;
+            }
+            else if (tableHasPolicyMatch && r.density.hasPolicyRatePair) {
+                sc += Math.min(4.2, r.density.bonus);
+            }
+            return { idx: r.idx, rowLn: r.rowLn, sc, density: r.density };
         });
         const keepRowIdx = new Set();
         let usedChars = tablePrefix.length;
@@ -506,29 +563,40 @@ export function pruneChunkContextAwareSentences(chunkText = "", { heading = "", 
         }
     }
     const qPhraseClean = String(rawQLow || "").replace(/_+/g, " ").replace(/\s+/g, " ").trim();
-    const scored = sentences.map((sent, idx) => {
+    const queryPolicyCue = countRegexMatches(POLICY_RATE_ACRONYM_RE, `${rawQLow} ${origTokens.join(" ")}`) > 0;
+    const rawScored = sentences.map((sent, idx) => {
         const norm = sent.toLowerCase().replace(/[^a-z0-9.%]+/g, " ").replace(/\s+/g, " ").trim();
         const fp = norm.length >= 24 ? computeContentFingerprint(norm) : "";
-        let sc = 0;
+        let baseSc = 0;
         if (rawQLow.length >= 4 && norm.includes(rawQLow))
-            sc += 14;
+            baseSc += 14;
         else if (qPhraseClean.length >= 4 && norm.includes(qPhraseClean))
-            sc += 12;
+            baseSc += 12;
         let tokMatches = 0;
         for (const t of origTokens) {
             if (norm.includes(t)) {
                 tokMatches += 1;
-                sc += /\d/.test(t) ? 5.2 : 4.0;
+                baseSc += /\d/.test(t) ? 5.2 : 4.0;
             }
         }
         for (const t of synTokens) {
             if (norm.includes(t))
-                sc += 1.5;
+                baseSc += 1.5;
         }
-        if (tokMatches > 0 && /\d+(?:\.\d+)?%|\$\d|rs\.?\s*\d|\b\d+\s*(?:ms|s|sec|gb|mb|kb|tokens?)\b/i.test(sent)) {
-            sc += 2.0;
+        const density = computeNumericRateDensitySignal(sent);
+        return { idx, sent, fp, baseSc, tokMatches, density };
+    });
+    const chunkHasPolicyMatch = queryPolicyCue ||
+        rawScored.some(s => s.baseSc > 0 && (s.density.hasPolicyRatePair || s.density.policyHitCount > 0));
+    const scored = rawScored.map(s => {
+        let sc = s.baseSc;
+        if (s.tokMatches > 0 && s.density.bonus > 0) {
+            sc += s.density.bonus;
         }
-        return { idx, sent, fp, sc };
+        else if (chunkHasPolicyMatch && s.density.hasPolicyRatePair) {
+            sc += Math.min(4.2, s.density.bonus);
+        }
+        return { ...s, sc };
     });
     const peakScore = scored.reduce((m, s) => Math.max(m, s.sc), 0);
     const dynamicThreshold = peakScore > 0 ? Math.max(1.5, peakScore * 0.34) : 0;
@@ -538,7 +606,8 @@ export function pruneChunkContextAwareSentences(chunkText = "", { heading = "", 
         const sorted = [...scored].sort((a, b) => b.sc - a.sc || a.idx - b.idx);
         let usedChars = headingLine ? headingLine.length + 1 : 0;
         for (const item of sorted) {
-            if (item.sc < dynamicThreshold && keepIndices.size > 0)
+            const keepAsPolicyFigure = chunkHasPolicyMatch && item.density.hasPolicyRatePair && item.sc >= 2.5;
+            if (item.sc < dynamicThreshold && !keepAsPolicyFigure && keepIndices.size > 0)
                 break;
             if (item.fp && seenSentenceFingerprints.has(item.fp)) {
                 dedupedSpans += 1;
@@ -552,9 +621,13 @@ export function pruneChunkContextAwareSentences(chunkText = "", { heading = "", 
             if (item.fp)
                 seenSentenceFingerprints.add(item.fp);
             // EXIT context dependency retention: preserve immediate preceding setup/referent sentence
+            // or adjacent policy-figure sentence (e.g., CRR/SLR right next to Repo/SDF/MSF).
             if (item.idx > 0 && !keepIndices.has(item.idx - 1)) {
                 const prev = scored[item.idx - 1];
-                const needsPrevAnchor = EXIT_CONTEXT_DEPENDENCY_RE.test(item.sent) || prev.sent.length <= 105;
+                const prevIsPolicyFigure = chunkHasPolicyMatch &&
+                    (item.density.hasPolicyRatePair || item.density.policyHitCount > 0) &&
+                    prev.density.hasPolicyRatePair;
+                const needsPrevAnchor = EXIT_CONTEXT_DEPENDENCY_RE.test(item.sent) || prev.sent.length <= 105 || prevIsPolicyFigure;
                 if (needsPrevAnchor &&
                     (!prev.fp || !seenSentenceFingerprints.has(prev.fp)) &&
                     usedChars + prev.sent.length + 1 <= budget) {
@@ -562,6 +635,20 @@ export function pruneChunkContextAwareSentences(chunkText = "", { heading = "", 
                     usedChars += prev.sent.length + 1;
                     if (prev.fp)
                         seenSentenceFingerprints.add(prev.fp);
+                }
+            }
+            if (item.idx + 1 < scored.length && !keepIndices.has(item.idx + 1)) {
+                const next = scored[item.idx + 1];
+                const nextIsPolicyFigure = chunkHasPolicyMatch &&
+                    (item.density.hasPolicyRatePair || item.density.policyHitCount > 0) &&
+                    next.density.hasPolicyRatePair;
+                if (nextIsPolicyFigure &&
+                    (!next.fp || !seenSentenceFingerprints.has(next.fp)) &&
+                    usedChars + next.sent.length + 1 <= budget) {
+                    keepIndices.add(next.idx);
+                    usedChars += next.sent.length + 1;
+                    if (next.fp)
+                        seenSentenceFingerprints.add(next.fp);
                 }
             }
             if (usedChars >= budget * 0.92)
@@ -764,19 +851,25 @@ export function prunePassageWithHybridEvidence({ fullMarkdown = "", url = "", ti
     let dedupedSpans = 0;
     let used = 0;
     for (const cand of fused) {
+        const ch = cand.chunk;
+        const chDensity = computeNumericRateDensitySignal(ch.text);
         if (selectedEntries.length > 0 && used >= 120) {
             const lexRatio = chunks.length <= 4 ? 0.08 : 0.22;
             const lowLex = bestBm25 > 0 ? Number(cand.bm || 0) < bestBm25 * lexRatio : Number(cand.bm || 0) <= 0;
             const lowVec = !usedLateInteraction || Number(cand.chamfer || 0) < Math.max(0.25, bestChamfer * 0.55);
-            if (lowLex && lowVec) {
+            const isAdjacentPolicyRateChunk = chDensity.hasPolicyRatePair &&
+                selectedEntries.some(e => e.isPolicyNumeric && Math.abs(e.idx - ch.idx) === 1);
+            if (lowLex && lowVec && !isAdjacentPolicyRateChunk) {
                 continue;
             }
         }
-        const ch = cand.chunk;
         const remBudget = budget - used - (selectedEntries.length > 0 ? 2 : 0);
         if (remBudget < 120 && selectedEntries.length > 0)
             break;
-        const blockCap = Math.max(140, Math.min(maxSingle, remBudget));
+        const densePolicyCeiling = chDensity.hasPolicyRatePair && chDensity.numericCount >= 3
+            ? Math.max(maxSingle, Math.min(900, Math.floor(budget * 0.80)))
+            : maxSingle;
+        const blockCap = Math.max(140, Math.min(densePolicyCeiling, remBudget));
         let blkText = ch.text;
         if (origTokens.length) {
             const sentPruned = pruneChunkContextAwareSentences(ch.text, {
@@ -801,13 +894,23 @@ export function prunePassageWithHybridEvidence({ fullMarkdown = "", url = "", ti
                 ? isolateSentencesInBlock(blkText, origTokens, synTokens, rawQLow, remBudget)
                 : blkText.slice(0, remBudget).trim();
             if (tight) {
-                selectedEntries.push({ idx: ch.idx, chunk: ch, text: tight });
+                selectedEntries.push({
+                    idx: ch.idx,
+                    chunk: ch,
+                    text: tight,
+                    isPolicyNumeric: computeNumericRateDensitySignal(tight).hasPolicyRatePair,
+                });
                 used += tight.length + 2;
             }
             break;
         }
         const clipped = blkText.length > budget ? blkText.slice(0, budget).trim() : blkText;
-        selectedEntries.push({ idx: ch.idx, chunk: ch, text: clipped });
+        selectedEntries.push({
+            idx: ch.idx,
+            chunk: ch,
+            text: clipped,
+            isPolicyNumeric: chDensity.hasPolicyRatePair,
+        });
         used += clipped.length + 2;
         if (used >= budget * 0.92 || selectedEntries.length >= 8)
             break;

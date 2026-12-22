@@ -102,4 +102,5 @@ export declare function renderMcpUiResourceToSrcdoc(surfaceOrResource: any, { ur
     csp: string;
     srcdoc: string;
 };
+export * from './mcp-study-ui-bridge.js';
 //# sourceMappingURL=mcp-apps-ui.d.ts.map

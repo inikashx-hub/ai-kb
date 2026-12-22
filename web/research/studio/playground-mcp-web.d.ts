@@ -10,10 +10,6 @@
  *
  * Pure zero-dependency module: browser- and server-safe.
  */
-import { type PatchConflict, type PatchLogEntry, type PlaygroundSharedSnapshot } from './playground-patch.js';
-export declare const MCP_WEB_SINGLE_TOOL_NAME = "playground_mcp_web";
-export declare const MCP_WEB_PROTOCOL_VERSION = "2025-11-25";
-export declare const MCP_WEB_ACTIONS: readonly ['read_state', 'patch_state', 'queue_for_aikb', 'toggle_split', 'stop_stream', 'set_tab', 'emit_duet_module'];
 export type McpWebAction = (typeof MCP_WEB_ACTIONS)[number];
 export type DuetSignalKind = 'prompt_edit' | 'prefix_edit' | 'model_switch' | 'thinking_change' | 'recall_tune' | 'schema_toggle' | 'branch_run' | 'stream_revoke' | 'drive_queue' | 'patch_undo' | 'agent_accept' | 'agent_dismiss';
 export type DuetFocusArea = 'grounding' | 'cost_latency' | 'structure' | 'export_aikb' | 'prompt_craft';
@@ -166,36 +162,490 @@ export interface McpWebToolSchema {
         additionalProperties: boolean;
     };
 }
-export declare function buildMcpWebSingleToolSchema(): McpWebToolSchema;
-export declare function validateMcpWebRequest(raw: unknown): {
-    ok: boolean;
-    request?: McpWebToolCallRequest;
-    error?: string;
+export declare const MCP_WEB_SINGLE_TOOL_NAME = "playground_mcp_web";
+export declare const MCP_WEB_PROTOCOL_VERSION = "2025-11-25";
+export declare const MCP_WEB_ACTIONS: string[];
+export declare function buildMcpWebSingleToolSchema(): {
+    name: string;
+    description: string;
+    inputSchema: {
+        type: string;
+        properties: {
+            action: {
+                type: string;
+                enum: string[];
+                description: string;
+            };
+            baseRevision: {
+                type: string;
+                minimum: number;
+                description: string;
+            };
+            ops: {
+                type: string;
+                description: string;
+                items: {
+                    type: string;
+                };
+            };
+            branchId: {
+                type: string;
+                enum: string[];
+                description: string;
+            };
+            enabled: {
+                type: string;
+                description: string;
+            };
+            tab: {
+                type: string;
+                enum: string[];
+                description: string;
+            };
+            summary: {
+                type: string;
+                description: string;
+            };
+            includeOutputs: {
+                type: string;
+                description: string;
+            };
+            packQuery: {
+                type: string;
+                description: string;
+            };
+            module: {
+                type: string;
+                description: string;
+            };
+        };
+        required: string[];
+        additionalProperties: boolean;
+    };
 };
-export declare function executeMcpWebToolCall(args: unknown, context: McpWebExecutionContext): McpWebToolCallResult;
-export declare function handleMcpWebJsonRpc(payload: McpWebJsonRpcRequest, context: McpWebExecutionContext): McpWebJsonRpcResponse;
-export declare function createDuetContextLoop(): DuetContextLoopState;
-export declare function sanitizeDuetContextLoop(raw: unknown): DuetContextLoopState;
-export declare function recordDuetSignal(loop: DuetContextLoopState, signal: Omit<DuetContextSignal, 'id' | 'timestamp'> & {
-    id?: string;
-    timestamp?: string;
-}): DuetContextLoopState;
-export declare function dismissDuetModule(loop: DuetContextLoopState, moduleId: string): DuetContextLoopState;
-export declare function registerMcpDuetModule(loop: DuetContextLoopState, module: Partial<DuetTaskModule>): DuetContextLoopState;
-export declare function computeDuetSteeringSummary(loop: DuetContextLoopState): DuetSteeringSummary;
-export declare function synthesizeDuetModules(params: {
-    snapshot: McpWebSnapshotLike;
-    activeStreams?: number;
-    pendingDriveQueue?: number;
-    loop: DuetContextLoopState;
-}): DuetTaskModule[];
-export declare function sanitizeKnowledgePacks(raw: unknown): McpWebKnowledgePackItem[];
-export declare function sanitizeBidirectionalContext(raw: unknown): BidirectionalEditContext | null;
+export declare function validateMcpWebRequest(raw: any): {
+    ok: boolean;
+    error: string;
+    request?: undefined;
+} | {
+    error?: undefined;
+    ok: boolean;
+    request: {
+        action: string;
+    };
+};
+export declare function executeMcpWebToolCall(args: any, context: any): {
+    isError: boolean;
+    content: {
+        type: string;
+        text: string;
+    }[];
+    conflicts?: undefined;
+    action?: undefined;
+    normalizedRequest?: undefined;
+    nextSnapshot?: undefined;
+    nextRevision?: undefined;
+    appliedEntry?: undefined;
+} | {
+    isError: boolean;
+    action: string;
+    normalizedRequest: {
+        action: string;
+    };
+    content: {
+        type: string;
+        text: string;
+    }[];
+    conflicts?: undefined;
+    nextSnapshot?: undefined;
+    nextRevision?: undefined;
+    appliedEntry?: undefined;
+} | {
+    isError: boolean;
+    action: string;
+    conflicts: never[] | {
+        path: any;
+        reason: string;
+        expectedBaseRevision: any;
+        actualRevision: any;
+    }[];
+    content: {
+        type: string;
+        text: string;
+    }[];
+    normalizedRequest?: undefined;
+    nextSnapshot?: undefined;
+    nextRevision?: undefined;
+    appliedEntry?: undefined;
+} | {
+    conflicts?: undefined;
+    isError: boolean;
+    action: string;
+    normalizedRequest: {
+        action: string;
+        ops: ({
+            op: string;
+            path: string;
+            value?: undefined;
+        } | {
+            op: string;
+            path: string;
+            value: any;
+        } | undefined)[];
+    };
+    nextSnapshot: {
+        systemInstruction: string;
+        prompt: string;
+        structuredOutput: boolean;
+        jsonSchemaText: string;
+        targetRecall: number;
+        useCacheWeaver: boolean;
+        seedText: string;
+        splitEnabled: boolean;
+        evidenceIds: any;
+        rubricFocus: any;
+        dimSteerAxes: {
+            conciseness: number;
+            citationStrictness: number;
+            trapDepth: number;
+            formality: number;
+        };
+        branchA: {
+            model: any;
+            thinkingLevel: any;
+            outputText: string;
+        };
+        branchB: {
+            model: any;
+            thinkingLevel: any;
+            outputText: string;
+        };
+    };
+    nextRevision: any;
+    appliedEntry: {
+        id: any;
+        revision: any;
+        baseRevision: any;
+        actor: any;
+        summary: string;
+        ops: ({
+            op: string;
+            path: string;
+            value?: undefined;
+        } | {
+            op: string;
+            path: string;
+            value: any;
+        } | undefined)[];
+        reverseOps: ({
+            op: string;
+            path: any;
+            value: any;
+        } | {
+            value?: undefined;
+            op: string;
+            path: any;
+        } | undefined)[];
+        timestamp: any;
+    } | undefined;
+    content: {
+        type: string;
+        text: string;
+    }[];
+};
+export declare function handleMcpWebJsonRpc(payload: any, context: any): {
+    jsonrpc: string;
+    id: any;
+    result: {
+        protocolVersion?: undefined;
+        capabilities?: undefined;
+        serverInfo?: undefined;
+        instructions?: undefined;
+        tools?: undefined;
+    };
+    error?: undefined;
+} | {
+    jsonrpc: string;
+    id: any;
+    result: {
+        protocolVersion: string;
+        capabilities: {
+            tools: {
+                listChanged: boolean;
+            };
+        };
+        serverInfo: {
+            name: string;
+            version: string;
+        };
+        instructions: string;
+        tools?: undefined;
+    };
+    error?: undefined;
+} | {
+    jsonrpc: string;
+    id: any;
+    result: {
+        protocolVersion?: undefined;
+        capabilities?: undefined;
+        serverInfo?: undefined;
+        instructions?: undefined;
+        tools: {
+            name: string;
+            description: string;
+            inputSchema: {
+                type: string;
+                properties: {
+                    action: {
+                        type: string;
+                        enum: string[];
+                        description: string;
+                    };
+                    baseRevision: {
+                        type: string;
+                        minimum: number;
+                        description: string;
+                    };
+                    ops: {
+                        type: string;
+                        description: string;
+                        items: {
+                            type: string;
+                        };
+                    };
+                    branchId: {
+                        type: string;
+                        enum: string[];
+                        description: string;
+                    };
+                    enabled: {
+                        type: string;
+                        description: string;
+                    };
+                    tab: {
+                        type: string;
+                        enum: string[];
+                        description: string;
+                    };
+                    summary: {
+                        type: string;
+                        description: string;
+                    };
+                    includeOutputs: {
+                        type: string;
+                        description: string;
+                    };
+                    packQuery: {
+                        type: string;
+                        description: string;
+                    };
+                    module: {
+                        type: string;
+                        description: string;
+                    };
+                };
+                required: string[];
+                additionalProperties: boolean;
+            };
+        }[];
+    };
+    error?: undefined;
+} | {
+    jsonrpc: string;
+    id: any;
+    error: {
+        code: number;
+        message: string;
+    };
+    result?: undefined;
+} | {
+    error?: undefined;
+    jsonrpc: string;
+    id: any;
+    result: {
+        isError: boolean;
+        content: {
+            type: string;
+            text: string;
+        }[];
+        conflicts?: undefined;
+        action?: undefined;
+        normalizedRequest?: undefined;
+        nextSnapshot?: undefined;
+        nextRevision?: undefined;
+        appliedEntry?: undefined;
+    } | {
+        isError: boolean;
+        action: string;
+        normalizedRequest: {
+            action: string;
+        };
+        content: {
+            type: string;
+            text: string;
+        }[];
+        conflicts?: undefined;
+        nextSnapshot?: undefined;
+        nextRevision?: undefined;
+        appliedEntry?: undefined;
+    } | {
+        isError: boolean;
+        action: string;
+        conflicts: never[] | {
+            path: any;
+            reason: string;
+            expectedBaseRevision: any;
+            actualRevision: any;
+        }[];
+        content: {
+            type: string;
+            text: string;
+        }[];
+        normalizedRequest?: undefined;
+        nextSnapshot?: undefined;
+        nextRevision?: undefined;
+        appliedEntry?: undefined;
+    } | {
+        conflicts?: undefined;
+        isError: boolean;
+        action: string;
+        normalizedRequest: {
+            action: string;
+            ops: ({
+                op: string;
+                path: string;
+                value?: undefined;
+            } | {
+                op: string;
+                path: string;
+                value: any;
+            } | undefined)[];
+        };
+        nextSnapshot: {
+            systemInstruction: string;
+            prompt: string;
+            structuredOutput: boolean;
+            jsonSchemaText: string;
+            targetRecall: number;
+            useCacheWeaver: boolean;
+            seedText: string;
+            splitEnabled: boolean;
+            evidenceIds: any;
+            rubricFocus: any;
+            dimSteerAxes: {
+                conciseness: number;
+                citationStrictness: number;
+                trapDepth: number;
+                formality: number;
+            };
+            branchA: {
+                model: any;
+                thinkingLevel: any;
+                outputText: string;
+            };
+            branchB: {
+                model: any;
+                thinkingLevel: any;
+                outputText: string;
+            };
+        };
+        nextRevision: any;
+        appliedEntry: {
+            id: any;
+            revision: any;
+            baseRevision: any;
+            actor: any;
+            summary: string;
+            ops: ({
+                op: string;
+                path: string;
+                value?: undefined;
+            } | {
+                op: string;
+                path: string;
+                value: any;
+            } | undefined)[];
+            reverseOps: ({
+                op: string;
+                path: any;
+                value: any;
+            } | {
+                value?: undefined;
+                op: string;
+                path: any;
+            } | undefined)[];
+            timestamp: any;
+        } | undefined;
+        content: {
+            type: string;
+            text: string;
+        }[];
+    };
+};
+export declare function createDuetContextLoop(): {
+    signals: never[];
+    dismissedModuleIds: never[];
+    acceptedCount: number;
+    customModules: never[];
+};
+export declare function sanitizeDuetContextLoop(raw: any): {
+    signals: {
+        id: string;
+        kind: string;
+        actor: string;
+        detail: string;
+        timestamp: any;
+    }[];
+    dismissedModuleIds: any;
+    acceptedCount: number;
+    customModules: never[];
+};
+export declare function recordDuetSignal(loop: any, signal: any): any;
+export declare function dismissDuetModule(loop: any, moduleId: any): any;
+export declare function registerMcpDuetModule(loop: any, module: any): any;
+export declare function computeDuetSteeringSummary(loop: any): {
+    humanSignals: number;
+    agentSignals: number;
+    acceptedCount: any;
+    dominantFocus: string;
+    focusLabel: any;
+    lastSignalDetail: any;
+};
+export declare function synthesizeDuetModules(params: any): any[];
+export declare function sanitizeKnowledgePacks(raw: any): {
+    id: string;
+    title: string;
+    subject: any;
+    tokensEst: number | undefined;
+    attached: any;
+}[];
+export declare function sanitizeBidirectionalContext(raw: any): {
+    revision: number | undefined;
+    steering: {
+        humanSignals: number;
+        agentSignals: number;
+        acceptedCount: number;
+        dominantFocus: string;
+        focusLabel: string;
+        lastSignalDetail: string;
+    } | null;
+    recentEdits: {
+        revision: number;
+        actor: string;
+        summary: string;
+        paths: any;
+    }[];
+    recentSignals: {
+        kind: string;
+        actor: string;
+        detail: string;
+    }[];
+} | null;
 /**
  * Formats recent direct UI edits and DuetUI steering focus into a bounded,
  * cache-safe volatile suffix block injected on the next Gemini API turn.
  */
-export declare function buildBidirectionalContextBlock(ctx: BidirectionalEditContext | null | undefined): string;
-export declare function mapDimSteerAxisToDuetKind(axisId: string): DuetSignalKind;
-export declare function buildMcpWebBridgeSnippet(endpointUrl: string): string;
+export declare function buildBidirectionalContextBlock(ctx: any): string;
+export declare function mapDimSteerAxisToDuetKind(axisId: any): "prompt_edit" | "recall_tune";
+export declare function buildMcpWebBridgeSnippet(endpointUrl: any): string;
 //# sourceMappingURL=playground-mcp-web.d.ts.map

@@ -104,7 +104,7 @@ export declare function summarizeWebSearchRubricSuite(evaluations?: SearchRubric
     byCategory: Record<string, any>;
 };
 export type SbiGoldenStage = 'prelims' | 'mains' | 'descriptive' | 'interview';
-export type SbiGoldenCategory = 'prelims_quant' | 'prelims_reasoning' | 'mains_di_table' | 'ga_current_affairs' | 'distractor_sdf_vs_reverse_repo' | 'stale_vs_current_repo' | 'curriculum_leakage_guard' | 'descriptive_banking' | 'interview_situational';
+export type SbiGoldenCategory = 'prelims_quant' | 'prelims_reasoning' | 'prelims_english' | 'mains_di_table' | 'ga_current_affairs' | 'distractor_sdf_vs_reverse_repo' | 'distractor_regulatory_bodies' | 'stale_vs_current_repo' | 'stale_vs_current_crr' | 'curriculum_leakage_guard' | 'descriptive_banking' | 'interview_situational';
 export interface SbiTableCellExpectation {
     row: string;
     col: string;

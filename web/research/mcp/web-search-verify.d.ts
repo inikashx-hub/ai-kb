@@ -263,8 +263,8 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
             headers: string[];
             rowCount: number;
             colCount: number;
-            pageStart: number;
-            pageEnd: number;
+            pageStart: number | undefined;
+            pageEnd: number | undefined;
             caption?: string | undefined;
             sectionHeading?: string | undefined;
             consolidatedFromPages?: number[] | undefined;

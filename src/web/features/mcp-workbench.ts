@@ -15,11 +15,13 @@ import { summarizeReversePrimitivesOverview } from "../../lib/mcp-reverse-primit
 import { summarizeCrossSiteTrustPosture } from "../../lib/mcp-cross-site-trust-core.mjs";
 import {
   DEFAULT_MCP_WEB_SURFACES,
+  buildStudyPatchPresets,
   canRenderMcpAppsUi,
   compileMcpWebSurfaceTools,
   isMcpAppsUiContent,
   isMcpUiResourceUri,
 } from "../../lib/mcp-protocol-core.mjs";
+import { createStudyUiBridgeHost, type StudyBridgeEventRecord } from "./mcp-study-bridge.js";
 import {
   buildToolArgsTemplate,
   formatGuardPresetPayload,
@@ -69,6 +71,12 @@ let autoMcpLoading = false;
 let autoMcpStatusMsg = "";
 let mcpAppsLoading = false;
 let mcpAppsStatusMsg = "";
+let mcpStudyCreating = false;
+let mcpStudyPatching = false;
+let mcpStudyPatchStatusMsg = "";
+let mcpStudyShowSpec = false;
+let mcpStudyBridgeEvents: StudyBridgeEventRecord[] = [];
+const studyBridgeHost = createStudyUiBridgeHost();
 let mcpScsStatusMsg = "";
 
 export function getMcpBaseUrl(): string {
@@ -1695,17 +1703,29 @@ function renderMcpAppsPane(): void {
           };
         });
 
-  const surfaceOptions: Array<{ value: string; label: string; uri: string }> = surfaces.map((s: any) => ({
-    value: JSON.stringify({ serverId: "study-actions", uri: s.uiUri, kind: "declarative", surfaceId: s.surfaceId }),
-    label: `MCP-Web · ${s.title} (${s.uiUri})`,
-    uri: s.uiUri,
+  const studyArtifacts = Array.isArray(surfacesData?.studyArtifacts) ? surfacesData.studyArtifacts : [];
+  const studyOptions: Array<{ value: string; label: string; uri: string }> = studyArtifacts.map((a: any) => ({
+    value: JSON.stringify({ serverId: "study-actions", uri: a.uri, kind: "study_artifact", artifactId: a.id }),
+    label: `Study Widget · ${a.title} (${a.uri})`,
+    uri: a.uri,
   }));
 
+  const surfaceOptions: Array<{ value: string; label: string; uri: string }> = [
+    ...studyOptions,
+    ...surfaces.map((s: any) => ({
+      value: JSON.stringify({ serverId: "study-actions", uri: s.uiUri, kind: "declarative", surfaceId: s.surfaceId }),
+      label: `MCP-Web · ${s.title} (${s.uiUri})`,
+      uri: s.uiUri,
+    })),
+  ];
+
+  const seenStudyUris = new Set(studyOptions.map(o => o.uri));
   for (const cApp of connectorApps) {
     const uiRes = Array.isArray(cApp.uiResources) && cApp.uiResources.length
       ? cApp.uiResources
       : [{ uri: `ui://${cApp.id}/view`, name: "Connector App View" }];
     for (const r of uiRes) {
+      if (seenStudyUris.has(r.uri)) continue;
       surfaceOptions.push({
         value: JSON.stringify({ serverId: cApp.id, uri: r.uri, kind: "connector" }),
         label: `${cApp.name} · ${r.name || r.uri} [${cApp.renderGate?.allowed ? "Attested Opt-In" : cApp.renderGate?.code || "Locked"}]`,
@@ -1819,31 +1839,155 @@ function renderMcpAppsPane(): void {
   }
 
   const rendered = appState.mcpAppsRendered;
+  const bridgeLogEl = domEl("mcpAppsBridgeLog");
+  if (bridgeLogEl) {
+    studyBridgeHost.renderEventLog(bridgeLogEl, mcpStudyBridgeEvents);
+  }
+  const createStudyBtn = domEl("mcpStudyCreateBtn") as HTMLButtonElement | null;
+  if (createStudyBtn) {
+    createStudyBtn.disabled = mcpStudyCreating;
+    createStudyBtn.textContent = mcpStudyCreating ? "Creating..." : "Create ui://study/ Widget";
+  }
+
+  const activeStudyUri =
+    rendered?.kind === "study_artifact" && rendered?.uri
+      ? String(rendered.uri)
+      : studyOptions.some(o => o.uri === appState.mcpAppsSelectedUri)
+        ? String(appState.mcpAppsSelectedUri)
+        : studyOptions[0]?.uri || "";
+  const activeStudyArtifact =
+    studyArtifacts.find((a: any) => a?.uri === activeStudyUri) ||
+    (rendered?.kind === "study_artifact" ? rendered.artifact : null) ||
+    null;
+
+  const schemaPanelEl = domEl("mcpStudySchemaPanel");
+  const specSummaryEl = domEl("mcpStudySpecSummary");
+  const specPreEl = domEl("mcpStudySpecPre");
+  const toggleSpecBtn = domEl("mcpStudyToggleSpecBtn") as HTMLButtonElement | null;
+  const patchBtn = domEl("mcpStudyPatchBtn") as HTMLButtonElement | null;
+  const patchStatusEl = domEl("mcpStudyPatchStatus");
+  const patchHistoryEl = domEl("mcpStudyPatchHistory");
+
+  if (schemaPanelEl) {
+    schemaPanelEl.classList.toggle("hidden", !activeStudyArtifact);
+  }
+  if (activeStudyArtifact) {
+    const conceptsCount = Array.isArray(activeStudyArtifact.concepts)
+      ? activeStudyArtifact.concepts.length
+      : Array.isArray(activeStudyArtifact.nodes)
+        ? activeStudyArtifact.nodes.length
+        : 0;
+    const edgesCount = Array.isArray(activeStudyArtifact.edges) ? activeStudyArtifact.edges.length : 0;
+    const stepsCount = Array.isArray(activeStudyArtifact.steps) ? activeStudyArtifact.steps.length : 0;
+    const qsCount = Array.isArray(activeStudyArtifact.questions) ? activeStudyArtifact.questions.length : 1;
+    const paramsCount = Array.isArray(activeStudyArtifact.parameters) ? activeStudyArtifact.parameters.length : 0;
+    const refsCount = Array.isArray(activeStudyArtifact.sourceRefs) ? activeStudyArtifact.sourceRefs.length : 0;
+    if (specSummaryEl) {
+      specSummaryEl.textContent = `${activeStudyArtifact.uri} · v${Number(activeStudyArtifact.version || 1)} · ${conceptsCount} concepts · ${edgesCount} edges · ${stepsCount} steps · ${qsCount} Q · ${paramsCount} params · ${refsCount} refs`;
+    }
+    if (toggleSpecBtn) {
+      toggleSpecBtn.textContent = mcpStudyShowSpec ? "Hide Canonical Spec" : "View Canonical Spec";
+      toggleSpecBtn.setAttribute("aria-pressed", String(mcpStudyShowSpec));
+    }
+    if (specPreEl) {
+      specPreEl.classList.toggle("hidden", !mcpStudyShowSpec);
+      if (mcpStudyShowSpec) {
+        specPreEl.textContent = formatJsonPreview(activeStudyArtifact);
+      }
+    }
+    if (patchBtn) {
+      patchBtn.disabled = mcpStudyPatching;
+      patchBtn.textContent = mcpStudyPatching ? "Patching..." : "Apply JSON Patch";
+    }
+    if (patchStatusEl) {
+      patchStatusEl.textContent = mcpStudyPatchStatusMsg;
+    }
+    if (patchHistoryEl) {
+      patchHistoryEl.replaceChildren();
+      const hist = Array.isArray(activeStudyArtifact.patchHistory) ? activeStudyArtifact.patchHistory : [];
+      if (!hist.length) {
+        const empty = document.createElement("div");
+        empty.className = "mcp-study-log-empty meta";
+        empty.textContent = "No schema patches applied yet. Use a preset above or enter RFC 6902 JSON Patch ops.";
+        patchHistoryEl.appendChild(empty);
+      } else {
+        for (const h of hist.slice(0, 6)) {
+          const row = document.createElement("div");
+          row.className = "mcp-study-log-row";
+          const top = document.createElement("div");
+          top.className = "mcp-study-log-top";
+          const title = document.createElement("strong");
+          title.textContent = `v${h.prevVersion} -> v${h.version} · ${h.opsCount} op(s)`;
+          const meta = document.createElement("span");
+          meta.className = "meta tabular";
+          meta.textContent = `${Array.isArray(h.paths) ? h.paths.join(", ") : ""} · ${String(h.ts || "").slice(11, 19)}`;
+          top.appendChild(title);
+          top.appendChild(meta);
+          const desc = document.createElement("div");
+          desc.className = "meta";
+          desc.textContent = String(h.reason || "Incremental JSON-Patch update");
+          row.appendChild(top);
+          row.appendChild(desc);
+          patchHistoryEl.appendChild(row);
+        }
+      }
+    }
+  }
+
   if (hostEl) {
     if (rendered?.srcdoc) {
       hostEl.classList.remove("hidden");
       const sig = `${rendered.bridgeNonce || ""}:${rendered.uri || rendered.surfaceId || ""}`;
       if (hostEl.dataset.renderedSig !== sig) {
         hostEl.dataset.renderedSig = sig;
-        mountSandboxedSrcdocIframe(hostEl, String(rendered.srcdoc), {
-          isPrebuiltSrcdoc: true,
-          bridgeNonce: String(rendered.bridgeNonce || ""),
-          title: String(rendered.title || rendered.uri || "MCP App UI"),
-          onBridgeAction: (action, payload) => {
-            if (action === "mcp_ui_action" && payload?.surfaceId && payload?.actionName) {
-              void dispatchMcpAppsAction(
-                String(payload.surfaceId),
-                String(payload.actionName),
-                payload.args || {},
-                "pool"
-              );
-            }
-          },
-        });
+        if (rendered.kind === "study_artifact") {
+          unmountSandboxedSrcdocIframe(hostEl);
+          studyBridgeHost.mount(hostEl, {
+            title: String(rendered.title || rendered.uri || "Study Artifact"),
+            resourceUri: String(rendered.uri || "ui://study/artifact"),
+            bridgeNonce: String(rendered.bridgeNonce || ""),
+            srcdoc: String(rendered.srcdoc),
+            mcpBaseUrl: getMcpBaseUrl(),
+            getHeaders: (extra = {}) => edgeAuthHeaders(extra),
+            fetchFn: (url, init) => edgeRelayAwareFetch(url, init),
+            onStatus: msg => {
+              mcpAppsStatusMsg = msg;
+              const liveStatus = domEl("mcpAppsStatusMeta");
+              if (liveStatus) liveStatus.textContent = msg;
+            },
+            onEventsUpdated: events => {
+              mcpStudyBridgeEvents = events;
+              studyBridgeHost.renderEventLog(domEl("mcpAppsBridgeLog"), mcpStudyBridgeEvents);
+            },
+            onStateUpdated: (nextState) => {
+              if (appState.mcpAppsRendered) {
+                appState.mcpAppsRendered = { ...appState.mcpAppsRendered, state: nextState };
+              }
+            },
+          });
+        } else {
+          studyBridgeHost.unmount(hostEl);
+          mountSandboxedSrcdocIframe(hostEl, String(rendered.srcdoc), {
+            isPrebuiltSrcdoc: true,
+            bridgeNonce: String(rendered.bridgeNonce || ""),
+            title: String(rendered.title || rendered.uri || "MCP App UI"),
+            onBridgeAction: (action, payload) => {
+              if (action === "mcp_ui_action" && payload?.surfaceId && payload?.actionName) {
+                void dispatchMcpAppsAction(
+                  String(payload.surfaceId),
+                  String(payload.actionName),
+                  payload.args || {},
+                  "pool"
+                );
+              }
+            },
+          });
+        }
       }
     } else {
       hostEl.classList.add("hidden");
       delete hostEl.dataset.renderedSig;
+      studyBridgeHost.unmount(hostEl);
       unmountSandboxedSrcdocIframe(hostEl);
     }
   }
@@ -2512,6 +2656,9 @@ export async function loadMcpAppsSurfaces(): Promise<void> {
     const data = await resp.json().catch(() => ({}));
     if (data?.ok) {
       appState.mcpAppsSurfacesData = data;
+      if (Array.isArray(data.studyEvents)) {
+        mcpStudyBridgeEvents = data.studyEvents;
+      }
     }
   }
   renderMcpAppsPane();
@@ -3770,6 +3917,193 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
         }
       } finally {
         mcpAppsLoading = false;
+        renderMcpAppsPane();
+      }
+    });
+  }
+
+  const createStudyBtn = domEl("mcpStudyCreateBtn");
+  if (createStudyBtn && !createStudyBtn.dataset.bound) {
+    createStudyBtn.dataset.bound = "1";
+    createStudyBtn.addEventListener("click", async () => {
+      const titleInput = domEl("mcpStudyTitleInput") as HTMLInputElement | null;
+      const subjectSel = domEl("mcpStudySubjectSelect") as HTMLSelectElement | null;
+      const title = String(titleInput?.value || "").trim();
+      const subject = String(subjectSel?.value || "Quant").trim() || "Quant";
+      if (!title) {
+        mcpAppsStatusMsg = "Enter a study widget title before creating a ui://study/ resource.";
+        renderMcpAppsPane();
+        titleInput?.focus();
+        return;
+      }
+      mcpStudyCreating = true;
+      mcpAppsStatusMsg = `Calling create_study_artifact for "${title}"...`;
+      renderMcpAppsPane();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/apps/study/create`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({ title, subject, topic: title }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok && data?.rendered?.srcdoc) {
+          if (titleInput) titleInput.value = "";
+          const prevData = appState.mcpAppsSurfacesData || {};
+          const prevList = Array.isArray(prevData.studyArtifacts) ? prevData.studyArtifacts : [];
+          appState.mcpAppsSurfacesData = {
+            ...prevData,
+            studyArtifacts: [data.artifact, ...prevList.filter((a: any) => a?.uri !== data.resourceUri)],
+          };
+          if (Array.isArray(data.events)) {
+            mcpStudyBridgeEvents = data.events;
+          }
+          appState.mcpAppsSelectedUri = String(data.resourceUri || "");
+          appState.mcpAppsRendered = data.rendered;
+          mcpAppsStatusMsg = `Emitted ${data.resourceUri} (text/html;profile=mcp-app) and mounted bidirectional JSON-RPC bridge.`;
+        } else {
+          mcpAppsStatusMsg = data?.error || `Failed creating study artifact (HTTP ${resp?.status || 0}).`;
+        }
+      } finally {
+        mcpStudyCreating = false;
+        renderMcpAppsPane();
+      }
+    });
+  }
+
+  const resolveActiveStudyArtifact = (): any | null => {
+    const surfacesData = appState.mcpAppsSurfacesData;
+    const list = Array.isArray(surfacesData?.studyArtifacts) ? surfacesData.studyArtifacts : [];
+    const rendered = appState.mcpAppsRendered;
+    const targetUri =
+      rendered?.kind === "study_artifact" && rendered?.uri
+        ? String(rendered.uri)
+        : String(appState.mcpAppsSelectedUri || "");
+    return list.find((a: any) => a?.uri === targetUri) || list[0] || (rendered?.kind === "study_artifact" ? rendered.artifact : null) || null;
+  };
+
+  const applyPreset = (presetId: string): void => {
+    const art = resolveActiveStudyArtifact();
+    if (!art) return;
+    const presets = buildStudyPatchPresets(art);
+    const chosen = presets.find((p: any) => p.id === presetId) || presets[0];
+    if (!chosen) return;
+    const inp = domEl("mcpStudyPatchInput") as HTMLTextAreaElement | null;
+    const reasonInp = domEl("mcpStudyPatchReasonInput") as HTMLInputElement | null;
+    if (inp) inp.value = JSON.stringify(chosen.ops, null, 2);
+    if (reasonInp) reasonInp.value = chosen.reason;
+    mcpStudyPatchStatusMsg = `Loaded preset "${chosen.label}" for ${art.uri} (v${art.version}). Click Apply JSON Patch.`;
+    renderMcpAppsPane();
+  };
+
+  const presetStepBtn = domEl("mcpStudyPresetStepBtn");
+  if (presetStepBtn && !presetStepBtn.dataset.bound) {
+    presetStepBtn.dataset.bound = "1";
+    presetStepBtn.addEventListener("click", () => applyPreset("add-step"));
+  }
+  const presetSourceBtn = domEl("mcpStudyPresetSourceBtn");
+  if (presetSourceBtn && !presetSourceBtn.dataset.bound) {
+    presetSourceBtn.dataset.bound = "1";
+    presetSourceBtn.addEventListener("click", () => applyPreset("add-source"));
+  }
+  const presetQuestionBtn = domEl("mcpStudyPresetQuestionBtn");
+  if (presetQuestionBtn && !presetQuestionBtn.dataset.bound) {
+    presetQuestionBtn.dataset.bound = "1";
+    presetQuestionBtn.addEventListener("click", () => applyPreset("add-question"));
+  }
+
+  const toggleSpecBtn = domEl("mcpStudyToggleSpecBtn");
+  if (toggleSpecBtn && !toggleSpecBtn.dataset.bound) {
+    toggleSpecBtn.dataset.bound = "1";
+    toggleSpecBtn.addEventListener("click", () => {
+      mcpStudyShowSpec = !mcpStudyShowSpec;
+      renderMcpAppsPane();
+    });
+  }
+
+  const patchStudyBtn = domEl("mcpStudyPatchBtn");
+  if (patchStudyBtn && !patchStudyBtn.dataset.bound) {
+    patchStudyBtn.dataset.bound = "1";
+    patchStudyBtn.addEventListener("click", async () => {
+      const art = resolveActiveStudyArtifact();
+      if (!art) {
+        mcpStudyPatchStatusMsg = "Create or select a ui://study/ artifact before patching.";
+        renderMcpAppsPane();
+        return;
+      }
+      const patchInput = domEl("mcpStudyPatchInput") as HTMLTextAreaElement | null;
+      const reasonInput = domEl("mcpStudyPatchReasonInput") as HTMLInputElement | null;
+      const rawText = String(patchInput?.value || "").trim();
+      if (!rawText) {
+        mcpStudyPatchStatusMsg = "Enter a JSON Patch array or click a preset button first.";
+        renderMcpAppsPane();
+        patchInput?.focus();
+        return;
+      }
+      let ops: unknown;
+      try {
+        ops = JSON.parse(rawText);
+      } catch (err: unknown) {
+        mcpStudyPatchStatusMsg = `Invalid JSON: ${err instanceof Error ? err.message : "parse error"}`;
+        renderMcpAppsPane();
+        return;
+      }
+      const reason = String(reasonInput?.value || "").trim() || "Incremental schema edit";
+      const liveRendered = appState.mcpAppsRendered;
+      const liveNonce =
+        liveRendered?.kind === "study_artifact" && liveRendered?.uri === art.uri
+          ? String(liveRendered.bridgeNonce || "")
+          : "";
+
+      mcpStudyPatching = true;
+      mcpStudyPatchStatusMsg = `Applying patch_artifact_schema to ${art.uri} (base v${art.version})...`;
+      renderMcpAppsPane();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/apps/study/patch`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            artifactId: art.id,
+            resourceUri: art.uri,
+            baseVersion: art.version,
+            reason,
+            patch: ops,
+            ...(liveNonce ? { bridgeNonce: liveNonce } : {}),
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok && data?.ok && data?.artifact) {
+          const prevData = appState.mcpAppsSurfacesData || {};
+          const prevList = Array.isArray(prevData.studyArtifacts) ? prevData.studyArtifacts : [];
+          appState.mcpAppsSurfacesData = {
+            ...prevData,
+            studyArtifacts: [data.artifact, ...prevList.filter((a: any) => a?.uri !== data.resourceUri)],
+          };
+          if (Array.isArray(data.events)) {
+            mcpStudyBridgeEvents = data.events;
+          }
+          const hostEl = domEl("mcpAppsSandboxHost");
+          const pushedInPlace =
+            liveRendered?.kind === "study_artifact" &&
+            liveRendered?.uri === data.resourceUri &&
+            studyBridgeHost.sendSpecPatch(hostEl, data.artifact, String(data.rendered?.bridgeNonce || liveNonce));
+          if (pushedInPlace) {
+            appState.mcpAppsRendered = {
+              ...liveRendered,
+              title: data.artifact.title,
+              state: data.artifact.state,
+              artifact: data.artifact,
+            };
+          } else if (data.rendered?.srcdoc) {
+            appState.mcpAppsSelectedUri = String(data.resourceUri || "");
+            appState.mcpAppsRendered = data.rendered;
+          }
+          mcpStudyPatchStatusMsg = `Patched ${data.resourceUri} v${data.prevVersion} -> v${data.version} (${(data.changedPaths || []).join(", ")})${pushedInPlace ? " · live-synced in place" : ""}`;
+          mcpAppsStatusMsg = mcpStudyPatchStatusMsg;
+        } else {
+          mcpStudyPatchStatusMsg = data?.error || `Patch rejected (HTTP ${resp?.status || 0}).`;
+        }
+      } finally {
+        mcpStudyPatching = false;
         renderMcpAppsPane();
       }
     });

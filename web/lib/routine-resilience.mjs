@@ -1,133 +1,72 @@
-/**
- * Pure proactive routine resilience helpers shared by Express Edge (`server-edge.mjs`)
- * and Cloudflare Worker Durable Object (`workers/worker-workspace/worker.mjs`).
- *
- * Zero Node.js or DOM imports so it stays compatible with both runtimes.
- */
+// Routine execution resilience: overlap guards, missing-key deferral, and failure backoff schedules.
 
-export const ROUTINE_BACKOFF_BASE_MS = 120_000;
-export const ROUTINE_BACKOFF_MAX_MS = 3_600_000;
-export const ROUTINE_ERROR_PAUSE_THRESHOLD = 5;
-export const ROUTINE_OVERLAP_WINDOW_MS = 15 * 60_000;
-export const ROUTINE_OVERLAP_RETRY_MS = 60_000;
-export const ROUTINE_MISSING_KEY_RETRY_MS = 15 * 60_000;
+export const ROUTINE_MISSING_KEY_RETRY_MS = 15 * 60 * 1000;
+const DEFAULT_RUNNING_STALE_MS = 20 * 60 * 1000;
+const BASE_BACKOFF_MS = 5 * 60 * 1000;
+const MAX_BACKOFF_MS = 6 * 60 * 60 * 1000;
 
-/**
- * Count leading consecutive failed runs from newest-first `routine_runs` rows.
- */
-export function countConsecutiveFailedRoutineRuns(runs = []) {
-  if (!Array.isArray(runs) || runs.length === 0) return 0;
-  let count = 0;
-  for (const run of runs) {
-    const status = String(run?.status || '').trim().toLowerCase();
-    if (status === 'failed' || status === 'error') {
-      count += 1;
-      continue;
-    }
-    if (status === 'running' || status === 'queued') {
-      // Ignore in-flight rows ahead of prior settled runs.
-      continue;
-    }
-    break;
-  }
-  return count;
-}
-
-/**
- * Bounded exponential backoff delay for failing scheduled routines.
- */
-export function computeRoutineFailureBackoffMs(
-  consecutiveFailures = 1,
-  {
-    baseMs = ROUTINE_BACKOFF_BASE_MS,
-    maxMs = ROUTINE_BACKOFF_MAX_MS,
-  } = {}
-) {
-  const safeBase = Math.max(5_000, Number(baseMs) || ROUTINE_BACKOFF_BASE_MS);
-  const safeMax = Math.max(safeBase, Number(maxMs) || ROUTINE_BACKOFF_MAX_MS);
-  const n = Math.max(1, Math.trunc(Number(consecutiveFailures) || 1));
-  const exp = Math.min(8, n - 1);
-  return Math.min(safeMax, Math.round(safeBase * (2 ** exp)));
-}
-
-/**
- * Decide next run time and status after a routine execution fails.
- */
-export function computeRoutineFailureSchedule({
-  runs = [],
-  normalNextRunMs = 0,
-  nowMs = Date.now(),
-  baseMs = ROUTINE_BACKOFF_BASE_MS,
-  maxMs = ROUTINE_BACKOFF_MAX_MS,
-  pauseThreshold = ROUTINE_ERROR_PAUSE_THRESHOLD,
-} = {}) {
-  const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
-  const safeNormal = Number.isFinite(Number(normalNextRunMs)) ? Number(normalNextRunMs) : 0;
-  const consecutiveFailures = Math.max(1, countConsecutiveFailedRoutineRuns(runs));
-  const backoffMs = computeRoutineFailureBackoffMs(consecutiveFailures, { baseMs, maxMs });
-  const nextRunMs = Math.max(safeNormal, safeNow + backoffMs);
-  const paused = consecutiveFailures >= Math.max(1, Math.trunc(Number(pauseThreshold) || ROUTINE_ERROR_PAUSE_THRESHOLD));
-  return {
-    consecutiveFailures,
-    backoffMs,
-    nextRunMs,
-    lastStatus: paused ? 'error_paused' : 'error',
-    paused,
-  };
-}
-
-/**
- * Guard autonomous scheduler/alarm ticks from overlapping an already-running routine.
- * Manual and explicit event/webhook triggers are never suppressed by this guard.
- */
 export function shouldSkipOverlappingRoutineRun({
   routine = null,
   recentRuns = [],
-  triggerSource = 'manual',
+  triggerSource = 'schedule',
   nowMs = Date.now(),
-  overlapWindowMs = ROUTINE_OVERLAP_WINDOW_MS,
-  retryDelayMs = ROUTINE_OVERLAP_RETRY_MS,
+  staleMs = DEFAULT_RUNNING_STALE_MS,
 } = {}) {
-  const src = String(triggerSource || '').trim().toLowerCase();
-  if (src !== 'scheduler' && src !== 'alarm') {
-    return { skip: false, reason: '', nextRetryMs: 0 };
+  const manual = triggerSource === 'manual';
+  if (manual && routine?.allowConcurrentManual) {
+    return { skip: false, reason: '', activeRunId: '', nextRetryMs: nowMs };
   }
-  const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
-  const safeWindow = Math.max(30_000, Number(overlapWindowMs) || ROUTINE_OVERLAP_WINDOW_MS);
-  const safeRetry = Math.max(15_000, Number(retryDelayMs) || ROUTINE_OVERLAP_RETRY_MS);
+  const active = (Array.isArray(recentRuns) ? recentRuns : []).find(run => {
+    if (!run || typeof run !== 'object') return false;
+    const status = String(run.status || '').toLowerCase();
+    if (status !== 'running' && status !== 'queued' && status !== 'in_progress') return false;
+    const startedMs = Number(run.started_ms ?? run.startedMs ?? Date.parse(String(run.started_at || run.created_at || '')));
+    if (Number.isFinite(startedMs) && startedMs > 0 && nowMs - startedMs > staleMs) {
+      return false;
+    }
+    return true;
+  });
+  if (!active) {
+    return { skip: false, reason: '', activeRunId: '', nextRetryMs: nowMs };
+  }
+  return {
+    skip: true,
+    reason: 'active_run_in_flight',
+    activeRunId: String(active.id || ''),
+    nextRetryMs: nowMs + 60_000,
+  };
+}
 
-  const runningEntry = Array.isArray(recentRuns)
-    ? recentRuns.find(run => {
-        const st = String(run?.status || '').trim().toLowerCase();
-        if (st !== 'running' && st !== 'queued') return false;
-        const started = Number(run?.startedAtMs ?? run?.started_at_ms ?? 0);
-        return started > 0 && (safeNow - started) < safeWindow;
-      })
-    : null;
-
-  if (runningEntry) {
+export function computeRoutineFailureSchedule({
+  runs = [],
+  normalNextRunMs = Date.now() + 60 * 60 * 1000,
+  nowMs = Date.now(),
+} = {}) {
+  const list = Array.isArray(runs) ? runs : [];
+  let consecutiveFailures = 0;
+  for (const run of list) {
+    const status = String(run?.status || '').toLowerCase();
+    if (status === 'error' || status === 'failed' || status === 'timeout') {
+      consecutiveFailures++;
+    } else if (status === 'ok' || status === 'done' || status === 'succeeded' || status === 'completed') {
+      break;
+    }
+  }
+  if (consecutiveFailures <= 0) {
     return {
-      skip: true,
-      reason: 'overlap_running_entry',
-      activeRunId: String(runningEntry?.runId ?? runningEntry?.run_id ?? ''),
-      nextRetryMs: safeNow + safeRetry,
+      consecutiveFailures: 0,
+      lastStatus: 'ok',
+      backoffMs: 0,
+      nextRunMs: Math.max(normalNextRunMs, nowMs + 60_000),
     };
   }
-
-  const lastStatus = String(routine?.last_status ?? routine?.lastStatus ?? '').trim().toLowerCase();
-  const lastRunMs = Date.parse(String(routine?.last_run_at ?? routine?.lastRunAt ?? ''));
-  if (
-    (lastStatus === 'running' || lastStatus === 'queued') &&
-    Number.isFinite(lastRunMs) &&
-    (safeNow - lastRunMs) < safeWindow
-  ) {
-    return {
-      skip: true,
-      reason: 'overlap_routine_status',
-      activeRunId: '',
-      nextRetryMs: safeNow + safeRetry,
-    };
-  }
-
-  return { skip: false, reason: '', nextRetryMs: 0 };
+  const exp = Math.min(6, Math.max(0, consecutiveFailures - 1));
+  const backoffMs = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(2, exp));
+  const lastStatus = consecutiveFailures >= 3 ? 'backoff_error' : 'error';
+  return {
+    consecutiveFailures,
+    lastStatus,
+    backoffMs,
+    nextRunMs: Math.max(normalNextRunMs, nowMs + backoffMs),
+  };
 }
