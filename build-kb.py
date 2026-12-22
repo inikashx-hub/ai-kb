@@ -868,6 +868,10 @@ def _infer_curriculum_profile_py(target: dict | None) -> dict:
         ne = _norm_exam_py(raw_ex)
         if ne:
             exams.add(ne)
+    exam_mask = int(target.get("exam_mask") or sm.get("exam_mask") or sm.get("examMask") or 0)
+    for ex_name, bit in EXAM_BIT_BY_NAME_PY.items():
+        if exam_mask & bit:
+            exams.add(ex_name)
     if not exams:
         tkey = str(target.get("topic_key") or target.get("key") or "").strip().lower()
         prefix = tkey.split("/")[0] if "/" in tkey else ""
@@ -884,7 +888,6 @@ def _infer_curriculum_profile_py(target: dict | None) -> dict:
             elif re.search(r"\bsbi\s*po\b", hint_ex, re.I):
                 exams.add("sbi-po")
 
-    exam_mask = int(target.get("exam_mask") or 0)
     for ex in exams:
         exam_mask |= EXAM_BIT_BY_NAME_PY.get(ex, 0)
 
@@ -5141,13 +5144,14 @@ def build_hot_recent_text(
 
 
 def _general_shard_id(u: dict) -> str:
-    if u["kind"] in {"core", "semantic"}:
+    k = u.get("kind", "")
+    if k in {"core", "semantic"}:
         return "core"
     if u.get("is_kb_pattern"):
         return "patterns"
     if u.get("is_compendium"):
         return "compendiums"
-    if u["kind"] == "distilled":
+    if k == "distilled":
         return "distilled"
     return "misc"
 
@@ -5314,6 +5318,103 @@ def build_entity_bridge_index(
     }
 
 
+def build_catalog_entity_passage_graph(
+    index_units: list[dict],
+    topic_key_set: set[str],
+    base_bipartite_graph: dict | None = None,
+) -> dict | None:
+    """
+    Build a catalog-aligned HippoRAG 2 bipartite entity-passage graph over all Stage-1
+    shards (t:<topic_key> and g:<general_shard_id>), folding semantic.py's graph plus
+    every compendium, pattern, distilled, core, and topic unit.
+    """
+    try:
+        from semantic import (
+            build_bipartite_entity_passage_graph as _sem_build_bipartite,
+            normalize_entity_node_id as _sem_norm_entity,
+        )
+    except ImportError:
+        return base_bipartite_graph if isinstance(base_bipartite_graph, dict) else None
+
+    unit_docs: list[dict] = []
+    doc_to_pid: dict[str, str] = {}
+    for u in index_units or []:
+        tk = str(u.get("topic_key") or "").strip()
+        if tk in topic_key_set and not u.get("is_compendium") and not u.get("is_kb_pattern"):
+            pid = f"t:{tk}"
+        else:
+            pid = f"g:{_general_shard_id(u)}"
+        did = str(u.get("doc_id") or "").strip()
+        src_rel = str(u.get("source_chat_rel") or "").strip()
+        if did:
+            doc_to_pid.setdefault(did, pid)
+        if src_rel:
+            doc_to_pid.setdefault(src_rel, pid)
+        unit_docs.append({
+            "passage_id": pid,
+            "doc_id": did,
+            "title": u.get("title") or "",
+            "summary": u.get("preview") or "",
+            "concepts": u.get("concepts") or [],
+            "hooks": u.get("hooks") or [],
+            "archetypes": u.get("archetypes") or [],
+            "subtypes": u.get("subtypes") or [],
+            "sections": u.get("sections") or [],
+            "keywords": u.get("top_keywords") or [],
+        })
+
+    # Remap any semantic.py doc-level passage IDs onto real catalog shard IDs
+    extra_chains = (
+        base_bipartite_graph.get("entity_chains")
+        if isinstance(base_bipartite_graph, dict)
+        else None
+    )
+    if isinstance(base_bipartite_graph, dict):
+        e2p_base = base_bipartite_graph.get("entity_to_passages") or {}
+        remapped_docs: dict[str, dict] = {}
+        for ent, edges in e2p_base.items():
+            norm_ent = _sem_norm_entity(ent)
+            if not norm_ent or not isinstance(edges, list):
+                continue
+            for edge in edges:
+                if not isinstance(edge, dict):
+                    continue
+                raw_pid = str(edge.get("id") or "").strip()
+                ed_doc = str(edge.get("doc_id") or "").strip()
+                mapped_pid = ""
+                if raw_pid.startswith("g:"):
+                    mapped_pid = raw_pid
+                elif raw_pid.startswith("t:"):
+                    raw_tk = raw_pid[2:]
+                    if raw_tk in topic_key_set:
+                        mapped_pid = raw_pid
+                    elif ed_doc and ed_doc in doc_to_pid:
+                        mapped_pid = doc_to_pid[ed_doc]
+                    elif raw_tk.startswith("core/"):
+                        mapped_pid = "g:core"
+                    elif raw_tk.endswith("/document") or "compendium" in raw_tk:
+                        mapped_pid = "g:compendiums"
+                if not mapped_pid:
+                    continue
+                bucket = remapped_docs.setdefault(
+                    mapped_pid,
+                    {"passage_id": mapped_pid, "doc_id": ed_doc, "title": "", "concepts": []},
+                )
+                if norm_ent not in bucket["concepts"]:
+                    bucket["concepts"].append(norm_ent)
+        unit_docs.extend(remapped_docs.values())
+
+    if not unit_docs:
+        return base_bipartite_graph if isinstance(base_bipartite_graph, dict) else None
+
+    return _sem_build_bipartite(
+        unit_docs,
+        extra_entity_chains=extra_chains if isinstance(extra_chains, dict) else None,
+        include_default_chains=True,
+    )
+
+
+
 def _select_diverse_vecs(
     chosen_vecs: list[tuple[str, dict, list[float]]],
     cap: int = 32,
@@ -5437,6 +5538,7 @@ def build_sharded_search_and_muvera_vectors(
             **({ "syllabus_nodes": cprof["syllabus_nodes"], "syllabus_mask": cprof["syllabus_mask"] } if cprof["syllabus_mask"] else {}),
             "topic_key": u["topic_key"],
             "title": u["title"],
+            "is_compendium": bool(u.get("is_compendium", False)),
             "is_kb_pattern": bool(u.get("is_kb_pattern", False)),
             "part_idx": u["part_idx"],
             "total_parts": u["total_parts"],
@@ -6019,6 +6121,11 @@ def build_sharded_search_and_muvera_vectors(
     )
 
     entity_bridge = build_entity_bridge_index(index_units, topic_key_set)
+    catalog_bipartite_graph = build_catalog_entity_passage_graph(
+        index_units,
+        topic_key_set,
+        base_bipartite_graph=graph.get("bipartite_graph") if isinstance(graph, dict) else None,
+    )
 
     Path(IDX_DIR / "catalog.json").write_text(json.dumps({
         "version": 7,
@@ -6032,7 +6139,7 @@ def build_sharded_search_and_muvera_vectors(
         "topic_graph": topic_graph,
         "topic_graph_stats": topic_graph_stats,
         "entity_bridge": entity_bridge,
-        **({"entity_passage_graph": graph["bipartite_graph"]} if isinstance(graph.get("bipartite_graph"), dict) else {}),
+        **({"entity_passage_graph": catalog_bipartite_graph} if isinstance(catalog_bipartite_graph, dict) else {}),
         "topics": topic_catalog_entries,
         "sessions": session_catalog_entries,
     }, ensure_ascii=False), encoding="utf-8")

@@ -287,6 +287,30 @@ function splitToNormalizedList(raw) {
         .map(v => String(v || "").trim().toLowerCase())
         .filter(Boolean);
 }
+function splitExamList(raw) {
+    if (raw === null || raw === undefined)
+        return [];
+    const rawParts = Array.isArray(raw) ? raw : String(raw).split(/[,|;]+/);
+    const out = [];
+    for (const part of rawParts) {
+        const clean = String(part || "").trim().toLowerCase().replace(/\s+/g, " ");
+        if (!clean)
+            continue;
+        const hyphen = clean.replace(/[_\s]+/g, "-");
+        if (EXAM_ALIAS_MAP[clean] || EXAM_ALIAS_MAP[hyphen]) {
+            out.push(clean);
+            continue;
+        }
+        const wsParts = clean.split(/\s+/).filter(Boolean);
+        if (wsParts.length > 1 && wsParts.every(tok => Boolean(EXAM_ALIAS_MAP[tok] || EXAM_ALIAS_MAP[tok.replace(/_/g, "-")]))) {
+            out.push(...wsParts);
+        }
+        else {
+            out.push(clean);
+        }
+    }
+    return out;
+}
 export function normalizeCurriculumExam(raw) {
     const clean = String(raw || "").trim().toLowerCase().replace(/\s+/g, " ");
     if (!clean || clean === "all" || clean === "any" || clean === "*")
@@ -354,6 +378,14 @@ export function computeSyllabusMask(nodes) {
         mask |= SYLLABUS_BIT_BY_ID[norm] || 0;
     }
     return mask;
+}
+export function decodeExamMask(mask) {
+    const m = Number(mask) || 0;
+    if (m <= 0)
+        return [];
+    return Object.entries(EXAM_BIT_BY_NAME)
+        .filter(([, bit]) => (m & bit) !== 0)
+        .map(([name]) => name);
 }
 export function decodeStageMask(mask) {
     const m = Number(mask) || 0;
@@ -459,7 +491,10 @@ export function resolveItemCurriculumProfile(rawTarget) {
         if (ne)
             examList.add(ne);
     }
-    const hasExplicitExam = examList.size > 0 || (Number(target.exam_mask ?? target.examMask ?? 0) > 0);
+    let examMask = Number(target.exam_mask ?? target.examMask ?? sm?.exam_mask ?? sm?.examMask ?? cm?.exam_mask ?? cm?.examMask ?? 0) || 0;
+    for (const id of decodeExamMask(examMask))
+        examList.add(id);
+    const hasExplicitExam = examList.size > 0 || examMask > 0;
     if (!examList.size) {
         const tkey = String(target.topic_key || target.topicKey || target.key || "").trim().toLowerCase();
         const prefix = tkey.split("/")[0];
@@ -468,7 +503,7 @@ export function resolveItemCurriculumProfile(rawTarget) {
             examList.add(np);
         }
         else {
-            const hintText = `${target.title || ""} ${target.doc_id || ""} ${target.url || ""} ${target.session || ""}`;
+            const hintText = `${target.title || ""} ${target.doc_id || ""} ${target.url || ""} ${target.session || target.session_title || ""}`;
             const nonTarget = hintText.match(NON_TARGET_EXAM_RE);
             if (nonTarget) {
                 const ne = normalizeCurriculumExam(nonTarget[1]);
@@ -480,7 +515,6 @@ export function resolveItemCurriculumProfile(rawTarget) {
             }
         }
     }
-    let examMask = Number(target.exam_mask ?? target.examMask ?? 0) || 0;
     examMask |= computeExamMask(examList);
     // 2. Explicit syllabus_nodes & bitmask
     const syllabusList = new Set();
@@ -522,11 +556,22 @@ export function resolveItemCurriculumProfile(rawTarget) {
     const hasExplicitStage = stageList.size > 0 || stageMask > 0;
     // 4. Conservative derivation of syllabus & stage ONLY when syllabus/title/topic metadata carries clear domain cues
     if (!hasExplicitSyllabus) {
+        const rawKeywords = Array.isArray(target.top_keywords)
+            ? target.top_keywords
+            : Array.isArray(target.keywords)
+                ? target.keywords
+                : [];
+        const rawConcepts = Array.isArray(target.concepts) ? target.concepts : [];
+        const snippetParts = [
+            String(target.summary || target.preview || target.snippet || ""),
+            rawKeywords.slice(0, 12).map(x => String(x || "")).join(" "),
+            rawConcepts.slice(0, 8).map(x => String(x || "")).join(" "),
+        ].filter(Boolean);
         const inferredNodes = inferSyllabusNodesFromText({
             topicKey: String(target.topic_key || target.topicKey || target.key || ""),
             subject: String(target.subject || target.source_subject || ""),
             title: String(target.title || ""),
-            snippet: String(target.summary || target.snippet || ""),
+            snippet: snippetParts.join(" "),
             category: String(target.kind || target.category || ""),
             authorityKind: String(sm?.authorityKind || ""),
             stage: Array.from(stageList)[0] || "",
@@ -537,7 +582,7 @@ export function resolveItemCurriculumProfile(rawTarget) {
     }
     syllabusMask |= computeSyllabusMask(syllabusList);
     if (!hasExplicitStage) {
-        const hintText = `${target.title || ""} ${target.session || ""} ${target.topic_key || target.topicKey || ""}`;
+        const hintText = `${target.title || ""} ${target.session || target.session_title || ""} ${target.topic_key || target.topicKey || ""}`;
         for (const tok of ["prelims", "mains", "descriptive", "interview"]) {
             if (new RegExp(`\\b${tok}\\b`, "i").test(hintText)) {
                 stageList.add(tok);
@@ -572,10 +617,8 @@ export function resolveItemCurriculumProfile(rawTarget) {
 }
 export function normalizeCurriculumPredicates(params = {}) {
     const src = params && typeof params === "object" ? params : {};
-    // Exam normalization
-    const rawExamValues = [
-        ...splitToNormalizedList(src.examFilter ?? src.exams ?? src.exam ?? src.activeExam),
-    ];
+    // Exam normalization (preserve multi-word names like "SBI PO" and "RBI Grade B")
+    const rawExamValues = splitExamList(src.examFilter ?? src.exams ?? src.exam ?? src.activeExam);
     const examTargetsList = Array.from(new Set(rawExamValues.map(normalizeCurriculumExam).filter(Boolean)));
     const examSet = examTargetsList.length ? new Set(examTargetsList) : null;
     let examMask = Number(src.examMask ?? src.exam_mask ?? 0) || 0;

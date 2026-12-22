@@ -1285,7 +1285,7 @@ test('web-search-mcp Step 5: AuthGR authority scoring and SearXNG / arXiv / Wiki
 
   // 2. Public fallback backend planner picks targeted zero-key sources by query/domain hints
   assert.deepEqual(planPublicFallbackBackends({ query: 'arXiv paper Provence pruning' }), ['arxiv', 'openalex']);
-  assert.deepEqual(planPublicFallbackBackends({ query: 'Reserve Bank of India repo rate' }), ['rbi_rss', 'wikipedia', 'openalex']);
+  assert.deepEqual(planPublicFallbackBackends({ query: 'Reserve Bank of India repo rate' }), ['rbi_rss', 'pib_rss', 'wikipedia', 'openalex']);
   assert.deepEqual(planPublicFallbackBackends({ query: 'latest cloud pricing', hasSearxng: true }), ['searxng']);
 
   // 3. Normalizers parse SearXNG JSON, arXiv Atom XML, Wikipedia JSON, and OpenAlex inverted-index abstracts
@@ -1966,6 +1966,9 @@ test('web-search-mcp SBI PO Step 1: banking zero-key RSS feeds, AuthGR vs coachi
   assert.match(BANKING_AUTHORITY_FEEDS.rbi_notifications, /^https:\/\/m\.rbi\.org\.in\//);
   assert.match(BANKING_AUTHORITY_FEEDS.sebi_rss, /^https:\/\/www\.sebi\.gov\.in\//);
   assert.match(BANKING_AUTHORITY_FEEDS.pib_rss, /^https:\/\/www\.pib\.gov\.in\//);
+  assert.match(BANKING_AUTHORITY_FEEDS.sbi_careers, /^https:\/\/sbi\.co\.in\//);
+  assert.match(BANKING_AUTHORITY_FEEDS.ibps_notices, /^https:\/\/www\.ibps\.in\//);
+  assert.match(BANKING_AUTHORITY_FEEDS.budget_releases, /^https:\/\/www\.indiabudget\.gov\.in\//);
 
   assert.equal(isBankingStudyQuery('RBI MPC repo rate decision'), true);
   assert.equal(isBankingStudyQuery('Union Budget 2026 fiscal deficit'), true);
@@ -1982,7 +1985,21 @@ test('web-search-mcp SBI PO Step 1: banking zero-key RSS feeds, AuthGR vs coachi
   assert.deepEqual(planPublicFallbackBackends({ query: 'Union Budget 2026 fiscal deficit', domains: ['pib.gov.in'] }), [
     'pib_rss',
   ]);
-  assert.deepEqual(planPublicFallbackBackends({ query: 'SBI PO notification', domains: ['sbi.co.in'] }), []);
+  assert.deepEqual(planPublicFallbackBackends({ query: 'SBI PO notification', domains: ['sbi.co.in'] }), [
+    'sbi_careers',
+  ]);
+  assert.deepEqual(planPublicFallbackBackends({ query: 'IBPS PO CRP notification', domains: ['ibps.in'] }), [
+    'ibps_notices',
+  ]);
+  assert.deepEqual(planPublicFallbackBackends({ query: 'Union Budget 2026 Economic Survey', domains: ['indiabudget.gov.in'] }), [
+    'budget_releases',
+  ]);
+  assert.deepEqual(planPublicFallbackBackends({ query: 'banking awareness repo rate' }), [
+    'rbi_rss',
+    'pib_rss',
+    'wikipedia',
+    'openalex',
+  ]);
   assert.deepEqual(planPublicFallbackBackends({ query: 'repo rate circular', domains: ['rbi.org.in'] }), [
     'rbi_rss',
   ]);
@@ -2120,6 +2137,81 @@ test('web-search-mcp SBI PO Step 1: banking zero-key RSS feeds, AuthGR vs coachi
   assert.match(formatted.content[0].text, /sbi-po\/mains\/general-awareness/);
   assert.match(formatted.content[0].text, /circ=RBI\/2026-27\/114/);
   assert.equal(formatted.structuredContent.hits[0].syllabusMeta?.exam, 'sbi-po');
+
+  const sbiHtml = `<html><body>
+    <nav><a href="/home">Home</a><a href="/login">Login</a><a href="https://evil.example.com/fake-sbi-po.pdf">Fake SBI PO Notification 2026</a></nav>
+    <ul>
+      <li>Recruitment of Probationary Officers (Advt. No. CRPD/PO/2026-27/12) dated 14 Feb 2026 <a href="/documents/crpd-po-2026.pdf">Download SBI PO 2026 Notification PDF</a></li>
+    </ul>
+  </body></html>`;
+  const sbiNorm = normalizeSerpSearchHits('sbi_careers', sbiHtml, { query: 'SBI PO notification 2026' });
+  assert.equal(sbiNorm.hits.length, 1);
+  assert.equal(sbiNorm.hits[0].url, 'https://sbi.co.in/documents/crpd-po-2026.pdf');
+  assert.equal(sbiNorm.hits[0].publishedAt, '2026-02-14');
+  assert.equal(sbiNorm.hits[0].syllabusMeta?.authorityKind, 'psb_official');
+
+  const ibpsHtml = `<html><body>
+    <a href="/">Home</a>
+    <a href="https://www.ibps.in/wp-content/uploads/CRP-PO-XV-2026.pdf">IBPS CRP PO XV Official Notification 2026</a>
+    <span>Published 01 Jul 2026</span>
+    <a href="https://other.example.org/ibps-guide.pdf">External IBPS Guide PDF</a>
+  </body></html>`;
+  const ibpsNorm = normalizeSerpSearchHits('ibps_notices', ibpsHtml, { query: 'IBPS PO CRP notification' });
+  assert.equal(ibpsNorm.hits.length, 1);
+  assert.equal(ibpsNorm.hits[0].url, 'https://www.ibps.in/wp-content/uploads/CRP-PO-XV-2026.pdf');
+  assert.equal(ibpsNorm.hits[0].publishedAt, '2026-07-01');
+  assert.equal(ibpsNorm.hits[0].syllabusMeta?.authorityKind, 'exam_body');
+
+  const budgetHtml = `<html><body>
+    <a href="/about">About Us</a>
+    <a href="doc/Budget_Speech.pdf">Union Budget 2026-27 Speech Highlights F.No./2026-27/BUD01</a>
+    <span>01 Feb 2026</span>
+    <a href="https://tracker.example.com/budget.pdf">Off-site Budget Tracker</a>
+  </body></html>`;
+  const budgetNorm = normalizeSerpSearchHits('budget_releases', budgetHtml, { query: 'Union Budget 2026 speech' });
+  assert.equal(budgetNorm.hits.length, 1);
+  assert.equal(budgetNorm.hits[0].url, 'https://www.indiabudget.gov.in/doc/Budget_Speech.pdf');
+  assert.equal(budgetNorm.hits[0].publishedAt, '2026-02-01');
+  assert.equal(budgetNorm.hits[0].syllabusMeta?.authorityKind, 'budget_survey');
+  assert.equal(budgetNorm.hits[0].syllabusMeta?.circularId, 'F.No./2026-27/BUD01');
+
+  // Non-official hosts mentioning RBI / Union Budget must never be stamped central_bank or budget_survey
+  const nonOfficialRbiMeta = extractBankingSyllabusMetadata({
+    query: 'RBI repo rate 2026',
+    title: 'Latest RBI repo rate update and MPC summary',
+    snippet: 'Repo rate cut analysis by independent commentary.',
+    url: 'https://news-portal.example.com/rbi-repo-rate-2026',
+    publishedAt: '2026-02-10',
+  });
+  assert.equal(nonOfficialRbiMeta?.authorityKind, 'secondary');
+
+  const nonOfficialBudgetMeta = extractBankingSyllabusMetadata({
+    query: 'Union Budget 2026 fiscal deficit',
+    title: 'Union Budget 2026 & Economic Survey Highlights',
+    snippet: 'Fiscal deficit commentary and capex breakdown.',
+    url: 'https://analysis.example.com/union-budget-2026',
+    publishedAt: '2026-02-02',
+  });
+  assert.equal(nonOfficialBudgetMeta?.authorityKind, 'secondary');
+
+  const nonOfficialPlan = planBankingIndexDelta(
+    [
+      {
+        title: 'Union Budget 2026 & Economic Survey Highlights',
+        url: 'https://analysis.example.com/union-budget-2026',
+        domain: 'analysis.example.com',
+        snippet: 'Fiscal deficit commentary and capex breakdown.',
+        publishedAt: '2026-02-02',
+        provider: 'tavily' as const,
+        syllabusMeta: nonOfficialBudgetMeta,
+      },
+    ],
+    {},
+    { nowIso: '2026-02-10' }
+  );
+  assert.equal(nonOfficialPlan.upserts.length, 0);
+  assert.equal(nonOfficialPlan.rejected.length, 1);
+  assert.equal(nonOfficialPlan.rejected[0].reason, 'non_authoritative_source');
 });
 
 test('web-search-mcp SBI PO Step 2: PermArt MVCC delta planner, circular/URL dedup, KB body_tf, and eligibility gating', () => {
@@ -2468,6 +2560,62 @@ test('web-search-mcp CHSR-RRF Step 2: pre-retrieval curriculum gating, scope blo
   });
   assert.match(mcpFormatted.content[0].text, /Curriculum Gate:/);
   assert.equal(mcpFormatted.structuredContent.curriculumGate?.stageMask, 2);
+
+  // 5. Bitmask-only catalog topic (no exam/stage strings in title/key) survives resolveWebSearchScope under curriculumStrict: true,
+  // and general_shards identified only by shard_key "__general__::..." are properly blocked from entity_bridge.
+  const bitmaskCatalog = {
+    topics: [
+      {
+        topic_key: 'banking-notes/policy-sheet',
+        title: 'Policy Rates Digest',
+        subject: 'ga',
+        keywords: ['repo', 'sdf', 'laf'],
+        exam_mask: 1,      // sbi-po
+        stage_mask: 2,     // mains
+        syllabus_mask: 1024, // ga-monetary-policy
+      },
+    ],
+    general_shards: [
+      {
+        shard_key: '__general__::legacy-clerk',
+        title: 'Legacy Clerk Notes',
+        subjects: ['ga'],
+        keywords: ['repo', 'sdf'],
+        exam_mask: 2, // sbi-clerk
+        stage_mask: 1, // prelims
+      },
+    ],
+    entity_bridge: {
+      shards: ['t:banking-notes/policy-sheet', 'g:legacy-clerk'],
+      entries: {
+        repo: [0, 1],
+      },
+    },
+  };
+  const bmPrf = extractKbCatalogPrfAnchors({
+    query: 'repo sdf policy',
+    catalog: bitmaskCatalog,
+    examMask: 1,
+    stage: 'mains',
+    syllabusNodes: ['ga-monetary-policy'],
+    curriculumStrict: true,
+  });
+  assert.equal(bmPrf.matchedTopics.length, 1);
+  assert.equal(bmPrf.matchedTopics[0].key, 'banking-notes/policy-sheet');
+  assert.equal(bmPrf.matchedTopics[0].examMask, 1);
+  assert.equal(bmPrf.matchedTopics[0].stageMask, 2);
+  assert.equal(bmPrf.matchedTopics[0].syllabusMask, 1024);
+
+  const bmScope = resolveWebSearchScope({
+    catalogMatch: bmPrf,
+    enableKbHybrid: true,
+    examMask: 1,
+    stage: 'mains',
+    syllabusNodes: ['ga-monetary-policy'],
+    curriculumStrict: true,
+  });
+  assert.equal(bmScope.scope, 'hybrid');
+  assert.equal(bmScope.reason, 'relevant_local_kb_topics_matched');
 });
 
 test('web-search-mcp SBI PO Step 3: LAD-RAG layout graph, LingDT cross-page table consolidation, atomic table chunking, and ColPali DI patches', () => {
@@ -2668,6 +2816,123 @@ endstream endobj
   assert.equal(pdfDoc.tables[0].rowCount, 2);
   assert.match(pdfDoc.textMarkdown, /Repo Rate \| 6\.25%/);
   assert.match(pdfDoc.textMarkdown, /Reverse Repo \| 3\.35%/);
+
+  // 7. Regression: continues_table edges must link table node -> page_break node (no self-loop)
+  const continuesEdges = layout.layoutGraph.edges.filter(e => e.relation === 'continues_table');
+  assert.ok(continuesEdges.length >= 1);
+  for (const edge of continuesEdges) {
+    assert.notEqual(edge.from, edge.to, 'continues_table edge must not be a self-loop');
+    const fromNode = layout.layoutGraph.nodes.find(n => n.nodeId === edge.from);
+    const toNode = layout.layoutGraph.nodes.find(n => n.nodeId === edge.to);
+    assert.equal(fromNode?.type, 'table');
+    assert.equal(toNode?.type, 'page_break');
+    assert.equal(toNode?.pageNumber, 2);
+  }
+
+  // 8. Regression: captions/headers containing |, [, ] must not break atomic table metadata parsing
+  const trickyCaptionHtml = `
+    <html><body><main>
+      <table>
+        <caption>Rates | Corridor [FY26]</caption>
+        <thead><tr><th>Instrument [Code]</th><th>Rate | %</th></tr></thead>
+        <tbody>
+          <tr><td>Repo</td><td>6.25%</td></tr>
+          <tr><td>SDF</td><td>6.00%</td></tr>
+        </tbody>
+      </table>
+    </main></body></html>`;
+  const trickyLayout = extractLayoutAwareHtmlDocument(trickyCaptionHtml, 'https://rbi.org.in/tricky', 8000);
+  const trickyChunks = chunkWebMarkdownBlocks(trickyLayout.textMarkdown, {
+    url: 'https://rbi.org.in/tricky',
+    title: 'Tricky Table',
+    targetChunkChars: 600,
+  });
+  assert.equal(trickyChunks.length, 1);
+  assert.equal(trickyChunks[0].isTable, true);
+  assert.equal(trickyChunks[0].tableId, 'tbl-1');
+  assert.deepEqual(trickyChunks[0].tableHeaders, ['Instrument (Code)', 'Rate / %']);
+  assert.equal(trickyChunks[0].pageRange, '1');
+
+  // 9. Regression: rowspan/colspan provenance uses 0-based dataRows indices (not raw <tr> indices)
+  const spanHtml = `
+    <html><body><main>
+      <table>
+        <thead><tr><th>Group</th><th>Metric</th><th>Target</th></tr></thead>
+        <tbody>
+          <tr><td rowspan="2">PSL</td><td>Agri</td><td>18%</td></tr>
+          <tr><td>MSME</td><td>7.5%</td></tr>
+        </tbody>
+      </table>
+    </main></body></html>`;
+  const spanLayout = extractLayoutAwareHtmlDocument(spanHtml, 'https://rbi.org.in/psl-span', 8000);
+  assert.equal(spanLayout.tables.length, 1);
+  const row0Col0 = spanLayout.tables[0].cellProvenance.find(c => c.row === 0 && c.col === 0);
+  const row1Col0 = spanLayout.tables[0].cellProvenance.find(c => c.row === 1 && c.col === 0);
+  assert.equal(row0Col0?.rowSpan, 2);
+  assert.equal(row0Col0?.text, 'PSL');
+  assert.equal(row1Col0?.rowSpan, undefined);
+
+  // 10. Regression: headless tables under different non-empty section headings across pages must NOT false-merge
+  const separateSectionsHtml = `
+    <html><body><main>
+      <h2>Section A Monetary Aggregates</h2>
+      <table>
+        <thead><tr><th>Metric</th><th>Value</th></tr></thead>
+        <tbody><tr><td>M3 Growth</td><td>10.2%</td></tr></tbody>
+      </table>
+      <p>Additional analytical commentary explaining monetary aggregate trends across commercial banks in the domestic market.</p>
+      <!-- page_break -->
+      <h2>Section B External Reserves</h2>
+      <p>Detailed notes on balance of payments, foreign portfolio flows, and exchange rate movements during the fiscal year.</p>
+      <table>
+        <tbody>
+          <tr><td>Forex Reserves</td><td>640B</td></tr>
+          <tr><td>Gold Reserves</td><td>68B</td></tr>
+        </tbody>
+      </table>
+    </main></body></html>`;
+  const sepLayout = extractLayoutAwareHtmlDocument(separateSectionsHtml, 'https://rbi.org.in/sections', 8000);
+  assert.equal(sepLayout.tables.length, 2, 'Headless table under a distinct section heading must remain separate');
+
+  // 11. Regression: PDF standalone /Subtype /Image XObject + /X1 Do preserves dimensions in ColPali patches
+  const imgPageStream = [
+    'BT',
+    '/F1 12 Tf',
+    '1 0 0 1 72 740 Tm (RBI DI Figure Circular) Tj',
+    'ET',
+    'q 200 0 0 150 72 500 cm /X1 Do Q',
+  ].join('\n');
+  const fakeImgBytes = 'IMGDATA';
+  const imgPdf = `%PDF-1.4
+1 0 obj << /Length ${imgPageStream.length} >> stream
+${imgPageStream}
+endstream endobj
+2 0 obj << /Type /XObject /Subtype /Image /Width 640 /Height 480 /Length ${fakeImgBytes.length} >> stream
+${fakeImgBytes}
+endstream endobj
+%%EOF`;
+  const imgPdfDoc = extractLayoutAwarePdfDocument(new TextEncoder().encode(imgPdf), {
+    url: 'https://rbi.org.in/chart.pdf',
+  });
+  assert.ok(
+    imgPdfDoc.colpaliPatches.some(p => p.regionKind === 'chart' && /640x480px/.test(p.title) && p.axisLabels.includes('640x480px')),
+    'Expected ColPali chart patch to preserve 640x480px dimensions from standalone PDF Image XObject'
+  );
+
+  // 12. Regression: oversized /FlateDecode output (> 2 MiB) is safely skipped without throwing
+  const flatePlaceholder = 'COMPRESSED';
+  const bombPdf = `%PDF-1.4
+1 0 obj << /Filter /FlateDecode /Length ${flatePlaceholder.length} >> stream
+${flatePlaceholder}
+endstream endobj
+%%EOF`;
+  const bombDoc = extractLayoutAwarePdfDocument(new TextEncoder().encode(bombPdf), {
+    url: 'https://rbi.org.in/bomb.pdf',
+    inflateFn: () => new Uint8Array(3 * 1024 * 1024),
+  });
+  assert.equal(bombDoc.sourceFormat, 'pdf');
+  assert.equal(bombDoc.tables.length, 0);
+  assert.equal(bombDoc.textMarkdown, '');
 });
 
 test('web-search-mcp SBI PO Step 4: EraRAG hyperplane-LSH, MUVERA sparse FDE, DeltaMem base-concept linking, SemanticCite/AuthGR gating, and slab consolidation', () => {
@@ -2960,6 +3225,71 @@ test('web-search-mcp SBI PO Step 4: EraRAG hyperplane-LSH, MUVERA sparse FDE, De
   });
   assert.match(formatted.content[0].text, /MVCC promoted: 1 \(FDE:1\) \[consolidated v1\]/);
   assert.equal(formatted.structuredContent.kbPromotion?.promotedCount, 1);
+
+  // 6. Regression: cumulative shardDescriptor counts & preserving embedding/FDE/LSH flags on verification upgrade
+  const prefetchRbiHit = {
+    ...rbiHit,
+    citeKey: 'W9',
+    url: 'https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=99901',
+    title: 'RBI/2026-27/299: Liquidity Framework Circular',
+    syllabusMeta: {
+      ...rbiHit.syllabusMeta,
+      circularId: 'RBI/2026-27/299',
+    },
+  };
+  const prefetchPlan = planVerifiedWebPassagePromotion({
+    verdicts: [],
+    hits: [prefetchRbiHit],
+    vecsByUrl: { [prefetchRbiHit.url]: sampleVecA },
+    fdeTables,
+    catalogTopics: [
+      {
+        topic_key: 'sbi-po/general-awareness/liquidity-ops',
+        title: 'Liquidity Framework & LAF',
+        exam: 'SBI PO',
+        subject: 'general-awareness',
+        stages: ['mains'],
+        syllabus_nodes: ['ga-monetary-policy'],
+        keywords: ['liquidity', 'framework', 'rbi', 'circular'],
+      },
+    ],
+    existingEntriesByDocId: plan.nextEntriesByDocId,
+    nowIso: '2026-06-13',
+    policy: { requireSemanticCiteVerdict: false, allowOfficialAuthorityPrefetch: true },
+  });
+  assert.equal(prefetchPlan.upserts.length, 1);
+  assert.equal(prefetchPlan.upserts[0].base_topic_key, 'sbi-po/general-awareness/liquidity-ops');
+  assert.equal(prefetchPlan.shardDescriptor.verified_units_count, 2, 'Prefetch must preserve cumulative verified_units_count=2');
+  assert.equal(prefetchPlan.shardDescriptor.embedded_units_count, 3, 'Cumulative embedded_units_count must be 3');
+  assert.equal(prefetchPlan.shardDescriptor.muvera_fde_count, 3, 'Cumulative muvera_fde_count must be 3');
+  assert.equal(prefetchPlan.shardDescriptor.lsh_bucket_count, 3, 'Cumulative lsh_bucket_count must be 3');
+
+  // Upgrade prefetched doc to verified with NO new vector -> embedding/FDE/LSH flags remain true!
+  const upgradedPlan = planVerifiedWebPassagePromotion({
+    verdicts: [
+      {
+        claim: 'RBI liquidity framework circular issued',
+        verdict: 'supported',
+        semanticCiteClass: 'Supported',
+        confidence: 0.9,
+        citeKeys: ['W9'],
+        evidenceSpans: [{ citeKey: 'W9', url: prefetchRbiHit.url, quoteSpan: 'Liquidity Framework' }],
+      },
+    ],
+    hits: [prefetchRbiHit],
+    fdeTables,
+    catalogTopics,
+    existingEntriesByDocId: prefetchPlan.nextEntriesByDocId,
+    nowIso: '2026-06-13',
+  });
+  assert.equal(upgradedPlan.upserts.length, 1);
+  const upgradedEntry = upgradedPlan.nextEntriesByDocId[upgradedPlan.upserts[0].doc_id];
+  assert.equal(upgradedEntry.verified, true);
+  assert.equal(upgradedEntry.hasEmbedding, true);
+  assert.equal(upgradedEntry.hasMuveraFde, true);
+  assert.equal(upgradedEntry.hasLsh, true);
+  assert.equal(upgradedPlan.shardDescriptor.verified_units_count, 3);
+  assert.equal(upgradedPlan.shardDescriptor.embedded_units_count, 3);
 });
 
 test('web-search-mcp Step 5: bi-temporal fact versioning, non-destructive supersession, and historical comparison queries', () => {

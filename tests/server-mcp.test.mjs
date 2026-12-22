@@ -4262,4 +4262,105 @@ test("server-web-search-mcp Step 7 (MisEdu-RAG + MiRAGE): promotes web traps int
   }
 });
 
+test("server-kb-tools Step 6 (HippoRAG 2): folds promoted live_web passages into bipartite PPR graph for multi-hop search_kb_hybrid", async () => {
+  const { executeServerKbTool, promoteVerifiedServerWebPassages } = await import("../server-kb-tools.mjs");
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sbipo-hippo-live-"));
+  try {
+    fs.mkdirSync(path.join(tmpRoot, "_ai_bundles", "idx", "topics"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpRoot, "_ai_bundles", "idx", "topics", "sbi_po__ga__rbi_mpc.json"),
+      JSON.stringify({
+        items: [
+          {
+            doc_id: "topic-rbi-1",
+            url: "chats/sbi-po/ga/rbi-mpc.md",
+            title: "RBI MPC & Repo Rate Policy",
+            subject: "general awareness",
+            topic_key: "sbi-po/ga/rbi-mpc",
+            exam: "sbi-po",
+            stage: "mains",
+            summary: "Monetary Policy Committee decides policy repo rate corridor.",
+          },
+        ],
+      })
+    );
+    fs.writeFileSync(
+      path.join(tmpRoot, "_ai_bundles", "idx", "catalog.json"),
+      JSON.stringify({
+        total_units: 1,
+        topics: [
+          {
+            topic_key: "sbi-po/ga/rbi-mpc",
+            exam: "sbi-po",
+            subject: "general awareness",
+            stage: "mains",
+            title: "RBI MPC & Repo Rate Policy",
+            keywords: ["rbi", "mpc", "repo-rate"],
+            idx_path: "_ai_bundles/idx/topics/sbi_po__ga__rbi_mpc.json",
+          },
+        ],
+        general_shards: [],
+        topic_graph: {},
+        entity_passage_graph: {
+          version: 1,
+          entities: ["rbi", "mpc", "repo-rate"],
+          passages: ["t:sbi-po/ga/rbi-mpc"],
+          entity_to_passages: {
+            rbi: [{ id: "t:sbi-po/ga/rbi-mpc", w: 0.95 }],
+            mpc: [{ id: "t:sbi-po/ga/rbi-mpc", w: 0.9 }],
+            "repo-rate": [{ id: "t:sbi-po/ga/rbi-mpc", w: 0.95 }],
+          },
+          passage_to_entities: {
+            "t:sbi-po/ga/rbi-mpc": [
+              { entity: "rbi", w: 0.95 },
+              { entity: "repo-rate", w: 0.95 },
+              { entity: "mpc", w: 0.9 },
+            ],
+          },
+        },
+      })
+    );
+
+    const promo = promoteVerifiedServerWebPassages(tmpRoot, {
+      verdicts: [{ url: "https://www.rbi.org.in/eblr-msme-2026", verdict: "supported", confidence: 0.95 }],
+      hits: [
+        {
+          url: "https://www.rbi.org.in/eblr-msme-2026",
+          title: "External Benchmark Lending Linked Credit Norms",
+          snippet: "Banks link retail and micro enterprise floating credit lines under EBLR guidelines.",
+          authorityTier: "official_primary",
+          syllabusTags: { exam: "sbi-po", subject: "general awareness", stage: "mains" },
+        },
+      ],
+      promptPrfEntities: ["EBLR", "MSME-Credit"],
+      query: "EBLR MSME floating loans",
+      backend: "banking_authority",
+    });
+    assert.equal(promo.ok, true);
+
+    const out = await executeServerKbTool(
+      "search_kb_hybrid",
+      {
+        query: "How does RBI repo-rate policy affect bank NIM and credit transmission? Explain for Mains essay.",
+        promptPrfEntities: ["RBI", "repo-rate"],
+        subject: "general awareness",
+        exam: "sbi-po",
+        enableResidualHop: false,
+      },
+      { rootDir: tmpRoot, filterEnabled: false }
+    );
+
+    assert.equal(out.toolResult.ppr?.active, true);
+    assert.equal(out.toolResult.ppr?.mode, "multi_hop");
+    assert.ok(
+      out.toolResult.results.some(r => String(r.url || "").includes("rbi.org.in/eblr-msme-2026")),
+      `Expected live_web passage to be surfaced via multi-hop PPR, got ${JSON.stringify(out.toolResult.results.map(r => r.url))}`
+    );
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+
 

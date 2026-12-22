@@ -640,6 +640,9 @@ export const BANKING_AUTHORITY_FEEDS = Object.freeze({
     rbi_notifications: "https://m.rbi.org.in/notifications_rss.xml",
     sebi_rss: "https://www.sebi.gov.in/sebirss.xml",
     pib_rss: "https://www.pib.gov.in/RssMain.aspx?ModId=18&Lang=1&Regid=3&reg=3",
+    sbi_careers: "https://sbi.co.in/web/careers/current-openings",
+    ibps_notices: "https://www.ibps.in/",
+    budget_releases: "https://www.indiabudget.gov.in/",
 });
 export const BANKING_AUTHORITY_DOMAIN_ALLOWLIST = [
     "rbi.org.in",
@@ -658,6 +661,9 @@ export const BANKING_AUTHORITY_DOMAIN_ALLOWLIST = [
 const BANKING_QUERY_HINT_RE = /\b(?:sbi\s*po|sbi\s*clerk|ibps|rbi|reserve\s+bank|sebi|nabard|sidbi|npci|pib|repo\s+rate|reverse\s+repo|crr|slr|msf|sdf|mpc|monetary\s+policy|psl|priority\s+sector|nbfc|crar|cet1|basel|cbdc|digital\s+rupee|lrs|upi|neft|rtgs|imps|union\s+budget|economic\s+survey|fiscal\s+deficit|banking\s+awareness|financial\s+awareness|circular|master\s+direction|scheduled\s+commercial\s+bank|inflation|cpi|wpi|gdp)\b/i;
 const SEBI_QUERY_HINT_RE = /\b(?:sebi|mutual\s+fund|capital\s+market|stock\s+exchange|bse|nse|ipo|fpi|fii|reit|invit|aif|bond\s+market|debenture|insider\s+trading|securities)\b/i;
 const PIB_BUDGET_QUERY_HINT_RE = /\b(?:pib|union\s+budget|economic\s+survey|budget\s+202\d|finance\s+ministry|finmin|fiscal|cabinet|government\s+scheme|pmjdy|pmmy|mudra|pmjjby|pmsby|apy|pli|niti\s+aayog|cpi|wpi|gdp|gst|disinvestment|capex)\b/i;
+const BUDGET_SURVEY_HINT_RE = /\b(?:union\s+budget|economic\s+survey|budget\s+202\d|budget\s+speech|finance\s+bill|budget\s+highlights|fiscal\s+deficit)\b/i;
+const SBI_CAREERS_HINT_RE = /\b(?:sbi\s*po|sbi\s*clerk|sbi\s+cbo|sbi\s+so|state\s+bank\s+of\s+india\s+(?:notification|recruitment|careers?|vacancy|opening|probationary))\b/i;
+const IBPS_NOTICES_HINT_RE = /\b(?:ibps(?:\s*po|\s*clerk|\s*so|\s*rrb)?|crp[- ]?(?:po|clk|rrb|spl))\b/i;
 const CIRCULAR_ID_RE = /\b((?:RBI|SEBI|IBPS|DOR|DBR|FED|FIDD|DGBA|CO\.DPSS|FM|F\.No\.)\/[A-Z0-9.\-/_()]{3,40}|(?:DOR|DBR|FIDD|FED|CO\.DPSS)\.[A-Z0-9.\-/]{4,36}|PRID\s*[=:]\s*\d{5,9})\b/i;
 const EFFECTIVE_DATE_RE = /(?:w\.e\.f\.?|effective\s+(?:from|date)|with\s+effect\s+from|dated)\s*[:\-]?\s*(\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*,?\s+\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}[./\-]\d{1,2}[./\-]\d{4})/i;
 export function isBankingStudyQuery(query = "", domains = []) {
@@ -705,23 +711,36 @@ function decodeRssTagText(block = "", tagName = "") {
 }
 function resolveBankingAuthorityKind(host = "", combined = "", provider) {
     const h = String(host || "").toLowerCase().replace(/^www\./, "");
-    if (provider === "rbi_rss" || h === "rbi.org.in" || h.endsWith(".rbi.org.in"))
+    const isHost = (base) => h === base || h.endsWith(`.${base}`);
+    if (provider === "rbi_rss" || isHost("rbi.org.in"))
         return "central_bank";
-    if (provider === "sebi_rss" || h === "sebi.gov.in" || h.endsWith(".sebi.gov.in"))
+    if (provider === "sebi_rss" || isHost("sebi.gov.in"))
         return "regulator";
-    if (h === "indiabudget.gov.in" || h.endsWith(".indiabudget.gov.in") || /\b(?:union\s+budget|economic\s+survey)\b/i.test(combined)) {
+    if (provider === "budget_releases" || isHost("indiabudget.gov.in"))
         return "budget_survey";
+    const isGovtOfficial = provider === "pib_rss" ||
+        isHost("pib.gov.in") ||
+        isHost("finmin.gov.in") ||
+        isHost("dea.gov.in") ||
+        isHost("dfs.gov.in");
+    if (isGovtOfficial) {
+        return BUDGET_SURVEY_HINT_RE.test(combined) ? "budget_survey" : "govt_press";
     }
-    if (provider === "pib_rss" || h === "pib.gov.in" || h.endsWith(".pib.gov.in") || h === "finmin.gov.in" || h.endsWith(".finmin.gov.in") || h === "dea.gov.in" || h.endsWith(".dea.gov.in") || h === "dfs.gov.in" || h.endsWith(".dfs.gov.in")) {
-        return "govt_press";
-    }
-    if (h === "ibps.in" || h.endsWith(".ibps.in"))
+    if (provider === "ibps_notices" || isHost("ibps.in"))
         return "exam_body";
-    if (h === "sbi.co.in" || h.endsWith(".sbi.co.in") || h === "nabard.org" || h.endsWith(".nabard.org") || h === "sidbi.in" || h.endsWith(".sidbi.in") || h === "npci.org.in" || h.endsWith(".npci.org.in")) {
+    if (provider === "sbi_careers" || isHost("sbi.co.in") || isHost("nabard.org") || isHost("sidbi.in") || isHost("npci.org.in")) {
         return "psb_official";
     }
     return null;
 }
+const OFFICIAL_DISCOVERY_PROVIDERS = new Set([
+    "rbi_rss",
+    "sebi_rss",
+    "pib_rss",
+    "sbi_careers",
+    "ibps_notices",
+    "budget_releases",
+]);
 /**
  * FinSage (arXiv:2504.14493) + CHSR-RRF (arXiv:2609.02913) structured SBI PO syllabus & regulatory metadata extractor.
  */
@@ -729,7 +748,7 @@ export function extractBankingSyllabusMetadata({ query = "", title = "", snippet
     const host = String(domain || extractDomainFromUrl(url) || "").toLowerCase().replace(/^www\./, "");
     const docText = `${title} ${snippet}`.trim();
     const combined = `${query} ${docText} ${url}`.trim();
-    const isOfficialFeed = provider === "rbi_rss" || provider === "sebi_rss" || provider === "pib_rss";
+    const isOfficialFeed = Boolean(provider && OFFICIAL_DISCOVERY_PROVIDERS.has(provider));
     const authKind = resolveBankingAuthorityKind(host, docText, provider);
     if (!isOfficialFeed && !authKind && !BANKING_QUERY_HINT_RE.test(combined)) {
         return undefined;
@@ -761,7 +780,8 @@ export function extractBankingSyllabusMetadata({ query = "", title = "", snippet
     const circularId = circMatch ? circMatch[1].replace(/\s+/g, "").slice(0, 48) : undefined;
     const effMatch = `${title} ${snippet}`.match(EFFECTIVE_DATE_RE);
     const effectiveDate = (effMatch ? parseLooseDateToIso(effMatch[1]) : undefined) || parseLooseDateToIso(publishedAt);
-    const authorityKind = authKind || "central_bank";
+    // Never stamp unverified non-official hosts as central_bank — mark them explicitly as "secondary".
+    const authorityKind = authKind || "secondary";
     const stageMask = computeStageMask([stage]);
     const syllabusNodes = inferSyllabusNodesFromText({
         title,
@@ -838,6 +858,92 @@ function parseRssFeedEntries(xml = "", { provider, defaultDomain, query = "", li
         (b.sortDate > a.sortDate ? 1 : b.sortDate < a.sortDate ? -1 : 0));
     return selected.slice(0, limit).map(p => p.entry);
 }
+const HTML_BOILERPLATE_ANCHOR_RE = /^(?:home|login|log\s*in|sign\s*in|contact(?:\s+us)?|about(?:\s+us)?|privacy(?:\s+policy)?|terms|disclaimer|sitemap|faq|feedback|help|skip\s+to|menu|accessibility|english|hindi|हिंदी|search|back|next|previous|close|read\s+more|click\s+here|archive|careers?)$/i;
+const HTML_RELEVANT_NOTICE_PATH_RE = /\.(?:pdf|aspx|html?)(?:$|[?#])|\b(?:notification|circular|advertisement|recruitment|opening|crp|budget|survey|speech|highlight|press|release|notice|tender|corrigendum|guideline|pdf|po|clerk|so|rrb)\b/i;
+function parseAuthorityHtmlListingEntries(html = "", { provider, baseUrl, defaultDomain, query = "", limit = 8, }) {
+    const source = String(html || "");
+    if (!source)
+        return [];
+    const qTokens = tokenizeQuery(query)
+        .origTokens.filter(t => t.length >= 2 && !["sbi", "po", "exam", "latest", "india", "indian", "news", "rate", "rates"].includes(t));
+    const anchorRe = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    const seenUrls = new Set();
+    const parsed = [];
+    let match;
+    let order = 0;
+    while ((match = anchorRe.exec(source)) !== null) {
+        const rawHref = String(match[1] || "").trim().replace(/&amp;/gi, "&");
+        if (!rawHref || /^(?:#|javascript:|mailto:|tel:|data:)/i.test(rawHref))
+            continue;
+        let resolvedUrl = "";
+        try {
+            const u = new URL(rawHref, baseUrl);
+            if (u.protocol !== "https:" && u.protocol !== "http:")
+                continue;
+            if (u.protocol === "http:")
+                u.protocol = "https:";
+            u.hash = "";
+            resolvedUrl = u.toString();
+        }
+        catch {
+            continue;
+        }
+        const host = extractDomainFromUrl(resolvedUrl).toLowerCase().replace(/^www\./, "");
+        const expectedBase = defaultDomain.toLowerCase().replace(/^www\./, "");
+        if (host && host !== expectedBase && !host.endsWith(`.${expectedBase}`))
+            continue;
+        if (seenUrls.has(resolvedUrl))
+            continue;
+        const rawText = stripHtmlTags(match[2]).slice(0, 200);
+        if (rawText.length < 8 || HTML_BOILERPLATE_ANCHOR_RE.test(rawText))
+            continue;
+        if (!HTML_RELEVANT_NOTICE_PATH_RE.test(resolvedUrl) && !HTML_RELEVANT_NOTICE_PATH_RE.test(rawText)) {
+            continue;
+        }
+        // Grab surrounding text (e.g. parent <li> or <tr>) for date/circular metadata context
+        const ctxStart = Math.max(0, match.index - 120);
+        const ctxEnd = Math.min(source.length, match.index + match[0].length + 220);
+        const nearbyText = stripHtmlTags(source.slice(ctxStart, ctxEnd)).slice(0, 320);
+        const snippet = nearbyText.length >= rawText.length ? nearbyText : rawText;
+        const dateMatch = nearbyText.match(/\b(\d{4}-\d{2}-\d{2}|\d{1,2}[./\-]\d{1,2}[./\-]\d{4}|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*,?\s+\d{4})\b/i);
+        const publishedAt = dateMatch ? parseLooseDateToIso(dateMatch[1]) : undefined;
+        const domain = extractDomainFromUrl(resolvedUrl) || defaultDomain;
+        const syllabusMeta = extractBankingSyllabusMetadata({
+            query,
+            title: rawText,
+            snippet,
+            url: resolvedUrl,
+            domain,
+            publishedAt,
+            provider,
+        });
+        const hay = `${rawText} ${snippet} ${resolvedUrl}`.toLowerCase();
+        const matchCount = qTokens.length
+            ? qTokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0)
+            : 0;
+        seenUrls.add(resolvedUrl);
+        parsed.push({
+            entry: {
+                title: rawText.slice(0, 180),
+                url: resolvedUrl,
+                domain,
+                snippet: snippet.slice(0, 320),
+                ...(publishedAt ? { publishedAt } : {}),
+                provider: provider,
+                ...(syllabusMeta ? { syllabusMeta } : {}),
+            },
+            matchCount,
+            sortDate: publishedAt || "",
+            order: order++,
+        });
+    }
+    const hasKeywordMatches = qTokens.length > 0 && parsed.some(p => p.matchCount > 0);
+    const selected = hasKeywordMatches ? parsed.filter(p => p.matchCount > 0) : parsed;
+    selected.sort((a, b) => b.matchCount - a.matchCount ||
+        (b.sortDate > a.sortDate ? 1 : b.sortDate < a.sortDate ? -1 : 0) ||
+        a.order - b.order);
+    return selected.slice(0, limit).map(p => p.entry);
+}
 export function planPublicFallbackBackends({ query = "", domains = [], hasSearxng = false, } = {}) {
     const cleanDomains = normalizeDomainList(domains);
     if (hasSearxng && !cleanDomains.length) {
@@ -848,26 +954,34 @@ export function planPublicFallbackBackends({ query = "", domains = [], hasSearxn
         out.push("searxng");
     }
     const domainAllows = (host) => !cleanDomains.length || cleanDomains.some(d => host === d || host.endsWith(`.${d}`));
+    const hasExplicitDomain = (hosts) => cleanDomains.some(d => hosts.some(auth => d === auth || d.endsWith(`.${auth}`)));
     const isArxivExplicit = /\b(?:arxiv|preprint)\b/i.test(query);
     const isAcademicHint = /\b(?:paper|arxiv|study|benchmark|theorem|survey|algorithm|doi|journal|dataset|202\d)\b/i.test(query);
     const isBankingHint = isBankingStudyQuery(query, cleanDomains);
-    const isSebiExplicit = SEBI_QUERY_HINT_RE.test(query) || cleanDomains.some(d => d === "sebi.gov.in" || d.endsWith(".sebi.gov.in"));
+    const isSebiExplicit = SEBI_QUERY_HINT_RE.test(query) || hasExplicitDomain(["sebi.gov.in"]);
+    const isBudgetSurveyExplicit = BUDGET_SURVEY_HINT_RE.test(query) || hasExplicitDomain(["indiabudget.gov.in"]);
     const isPibOrBudgetHint = PIB_BUDGET_QUERY_HINT_RE.test(query) ||
-        cleanDomains.some(d => ["pib.gov.in", "indiabudget.gov.in", "finmin.gov.in", "dea.gov.in", "dfs.gov.in"].some(auth => d === auth || d.endsWith(`.${auth}`)));
+        hasExplicitDomain(["pib.gov.in", "indiabudget.gov.in", "finmin.gov.in", "dea.gov.in", "dfs.gov.in"]);
+    const isSbiCareerHint = SBI_CAREERS_HINT_RE.test(query) || hasExplicitDomain(["sbi.co.in"]);
+    const isIbpsNoticeHint = IBPS_NOTICES_HINT_RE.test(query) || hasExplicitDomain(["ibps.in"]);
     if (isBankingHint) {
         if (domainAllows("rbi.org.in") || domainAllows("m.rbi.org.in")) {
             out.push("rbi_rss");
         }
-        if (domainAllows("sebi.gov.in") && (isSebiExplicit || cleanDomains.some(d => d.includes("sebi.gov.in")))) {
+        if (domainAllows("sebi.gov.in") && isSebiExplicit) {
             out.push("sebi_rss");
         }
-        if (domainAllows("pib.gov.in") && (isPibOrBudgetHint || cleanDomains.some(d => d.includes("pib.gov.in")))) {
+        if (domainAllows("pib.gov.in") && (isPibOrBudgetHint || hasExplicitDomain(["pib.gov.in"]) || (!isSebiExplicit && !isSbiCareerHint && !isIbpsNoticeHint))) {
             out.push("pib_rss");
         }
-        else if (!out.includes("rbi_rss") &&
-            !out.includes("sebi_rss") &&
-            domainAllows("pib.gov.in")) {
-            out.push("pib_rss");
+        if (domainAllows("indiabudget.gov.in") && isBudgetSurveyExplicit) {
+            out.push("budget_releases");
+        }
+        if (domainAllows("sbi.co.in") && isSbiCareerHint) {
+            out.push("sbi_careers");
+        }
+        if (domainAllows("ibps.in") && isIbpsNoticeHint) {
+            out.push("ibps_notices");
         }
     }
     if (domainAllows("arxiv.org") && (cleanDomains.length > 0 || isAcademicHint)) {
@@ -1015,6 +1129,22 @@ export function normalizeSerpSearchHits(provider, rawJson = {}, { domains = [], 
         const defaultDomain = provider === "rbi_rss" ? "rbi.org.in" : provider === "sebi_rss" ? "sebi.gov.in" : "pib.gov.in";
         rawList.push(...parseRssFeedEntries(xml, {
             provider,
+            defaultDomain,
+            query,
+            limit: cleanLimit,
+        }));
+    }
+    else if (provider === "sbi_careers" || provider === "ibps_notices" || provider === "budget_releases") {
+        const body = typeof rawJson === "string" ? rawJson : String(rawJson?.html || rawJson?.xml || rawJson?.text || "");
+        const defaultDomain = provider === "sbi_careers" ? "sbi.co.in" : provider === "ibps_notices" ? "ibps.in" : "indiabudget.gov.in";
+        const baseUrl = provider === "sbi_careers"
+            ? BANKING_AUTHORITY_FEEDS.sbi_careers
+            : provider === "ibps_notices"
+                ? BANKING_AUTHORITY_FEEDS.ibps_notices
+                : BANKING_AUTHORITY_FEEDS.budget_releases;
+        rawList.push(...parseAuthorityHtmlListingEntries(body, {
+            provider,
+            baseUrl,
             defaultDomain,
             query,
             limit: cleanLimit,

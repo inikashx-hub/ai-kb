@@ -19,6 +19,7 @@ export declare function normalizeCurriculumSyllabusNode(raw: unknown): string;
 export declare function computeExamMask(exams: Iterable<string>): number;
 export declare function computeStageMask(stages: Iterable<string>): number;
 export declare function computeSyllabusMask(nodes: Iterable<string>): number;
+export declare function decodeExamMask(mask: number): string[];
 export declare function decodeStageMask(mask: number): CurriculumStage[];
 export declare function decodeSyllabusMask(mask: number): string[];
 export declare function inferSyllabusNodesFromText({ topicKey, subject, title, snippet, category, authorityKind, stage, allowSubjectFallback, }?: {

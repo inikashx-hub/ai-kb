@@ -149,6 +149,7 @@ export function extractReadableHtmlDocument(rawHtml = '', baseUrl = '', maxChars
     layoutGraphSummary: layout.layoutGraphSummary,
     colpaliPatches: layout.colpaliPatches,
     pageCount: layout.pageCount,
+    ...(layout.publishedDate ? { publishedDate: layout.publishedDate } : {}),
   };
 }
 

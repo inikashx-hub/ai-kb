@@ -17,6 +17,8 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
     const hierarchyPrior = opts.hierarchyPrior || (applyHierarchyPrior && (opts.query || opts.intent)
         ? classifyQueryGranularityIntent(opts.query || "", opts.intent || "search")
         : null);
+    const pprActive = Boolean(opts.pprActive);
+    const pprMode = String(opts.pprMode || "exact_lookup");
     candidates.forEach(c => {
         const k = `${c.it.url}::${c.it.doc_id}`;
         const clauseRisk = Math.max(0, Math.min(1, Number(c.clauseRisk || 0)));
@@ -69,10 +71,16 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
                 base *= 1 + recencyBoost * recencyScore;
             }
         }
+        const pprItemScore = Math.max(0, Math.min(1, Number(c.pprItemScore || 0)));
+        if (pprActive && pprItemScore > 0) {
+            const pprWeight = pprMode === "multi_hop" ? 0.032 : 0.004;
+            base += pprWeight * pprItemScore;
+        }
         const combinedClauseRisk = useVectors ? 0.65 * clauseRisk + 0.35 * lexRisk : lexRisk;
         const rawRisk = combinedClauseRisk + singleChannelRisk + (c.spikeFlagged ? 0.22 : 0);
         c.riskScore = Number(Math.min(1, Math.max(0, rawRisk)).toFixed(4));
         c.recencyScore = Number(recencyScore.toFixed(4));
+        c.pprItemScore = Number(pprItemScore.toFixed(4));
         c.docType = hier.docType;
         c.granularity = hier.granularity;
         c.diversityBucket = hier.colorKey;

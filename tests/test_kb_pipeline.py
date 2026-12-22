@@ -1818,6 +1818,66 @@ class TestHippoRag2BipartitePpr(unittest.TestCase):
         self.assertGreater(scores.get("t:sbi-po/general-awareness/psl-inclusion", 0.0), 0.0)
         self.assertEqual(scores.get("t:sbi-po/english/adjectives", 0.0), 0.0)
 
+    def test_build_catalog_entity_passage_graph_remaps_and_covers_general_shards(self):
+        units = [
+            {
+                "doc_id": "kb/ga-compendium#ch1",
+                "title": "RBI Monetary Policy & Repo Rate Corridor",
+                "subject": "general-awareness",
+                "is_compendium": True,
+                "keywords": ["rbi", "mpc", "repo-rate", "sdf"],
+                "sections": ["Monetary Policy Transmission"],
+            },
+            {
+                "doc_id": "kb/distilled-psl",
+                "title": "Priority Sector Lending & MSME Credit",
+                "kind": "distilled",
+                "subject": "distilled",
+                "keywords": ["psl", "anbc", "msme-credit", "basel-iii"],
+            },
+            {
+                "doc_id": "chats/english/adjectives.md",
+                "title": "English Adjectives",
+                "exam": "sbi-po",
+                "subject": "english",
+                "topic_key": "sbi-po/english/adjectives",
+                "keywords": ["adjective", "grammar"],
+            },
+        ]
+        legacy_bp = {
+            "entity_to_passages": {
+                "mistake-radar": [{"id": "t:core/Weak Areas & Mistake Radar.md", "w": 0.9}],
+                "ga-doc": [{"id": "t:sbi-po/general-awareness/document", "w": 0.9}],
+            },
+            "passage_to_entities": {
+                "t:core/Weak Areas & Mistake Radar.md": [{"entity": "mistake-radar", "w": 0.9}],
+                "t:sbi-po/general-awareness/document": [{"entity": "ga-doc", "w": 0.9}],
+            },
+        }
+        bp = build_kb.build_catalog_entity_passage_graph(
+            units,
+            topic_key_set={"sbi-po/english/adjectives"},
+            base_bipartite_graph=legacy_bp,
+        )
+        self.assertIn("g:compendiums", bp["passages"])
+        self.assertIn("g:distilled", bp["passages"])
+        self.assertIn("g:core", bp["passages"])
+        self.assertIn("t:sbi-po/english/adjectives", bp["passages"])
+        self.assertNotIn("t:core/Weak Areas & Mistake Radar.md", bp["passages"])
+        self.assertNotIn("t:sbi-po/general-awareness/document", bp["passages"])
+
+        ppr = semantic.compute_ppr_scores(
+            bp,
+            seed_entities=["rbi", "repo-rate"],
+            seed_passages=["g:compendiums"],
+            alpha=0.42,
+            max_iter=40,
+            tol=1e-6,
+            top_k=10,
+        )
+        self.assertTrue(ppr["active"])
+        self.assertGreater(ppr["scores"].get("g:distilled", 0.0), 0.0)
+
 
 class TestMisEduDualHypergraph(unittest.TestCase):
     def test_track_parsing_and_template_filtering(self):

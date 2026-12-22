@@ -5,6 +5,7 @@ import { computeTemporalRecencyScore, normalizeSearchPredicates } from "../data/
 import { scoreChamferMultiVec } from "../data/search/siftmax.js";
 import { applyFinalFilterVerdicts, isolateSentencesInBlock, rrfFuseCandidates, sanitizeRankerText, selectCandidatesForFinalFilter, shouldRunDualOrderFilter, sliceAnchorBlock, } from "../data/search/rerank-cdu.js";
 import { evaluateEarlyProbingTermination } from "../data/qbat.js";
+import { evaluateQueryKnowledgeTracing, scoreHitKnowledgeTracingBoost, } from "../data/search/knowledge-tracing.js";
 import { WEB_BOILERPLATE_HEADING_RE, WEB_MD_LINK_ONLY_LINE_RE, WEB_NAV_BOILERPLATE_LINE_RE, assignWebCiteKeys, buildWebIdfMap, canonicalizeWebSearchUrl, computeContentFingerprint, extractBankingSyllabusMetadata, extractDomainFromUrl, inferTemporalWebSearchPolicy, locateVerbatimQuoteSpan, sanitizeWebEvidenceField, } from "./web-search-normalize.js";
 import { analyzeRound1QueryCoverage } from "./web-search-planning.js";
 export function normalizeUnitVec(vec) {
@@ -1087,6 +1088,10 @@ function buildReassignedSearchHits(cappedCandidates = [], query = "") {
             ...(typeof c.llmVerified === "boolean" ? { llmVerified: c.llmVerified } : {}),
             ...(typeof c.debiasedConsensus === "boolean" ? { debiasedConsensus: c.debiasedConsensus } : {}),
             ...(c.syllabusMeta || h.syllabusMeta ? { syllabusMeta: c.syllabusMeta || h.syllabusMeta } : {}),
+            ...(Number(c.ktBoost || h.ktBoost || 0) > 1.01 ? { ktBoost: Number(c.ktBoost || h.ktBoost) } : {}),
+            ...(c.ktTopic || h.ktTopic ? { ktTopic: String(c.ktTopic || h.ktTopic) } : {}),
+            ...(c.ktHighConf || h.ktHighConf ? { ktHighConf: true } : {}),
+            ...(c.ktPrereqTriggered || h.ktPrereqTriggered ? { ktPrereqTriggered: true } : {}),
         };
     }));
     rerankedHits.forEach((h, i) => {
@@ -1119,10 +1124,19 @@ function buildReassignedSearchHits(cappedCandidates = [], query = "") {
             h.debiasedConsensus = src.debiasedConsensus;
         if (src.syllabusMeta || origHit.syllabusMeta)
             h.syllabusMeta = src.syllabusMeta || origHit.syllabusMeta;
+        const ktBoostVal = Number(src.ktBoost ?? origHit.ktBoost ?? 0);
+        if (ktBoostVal > 1.01)
+            h.ktBoost = Number(ktBoostVal.toFixed(3));
+        if (src.ktTopic || origHit.ktTopic)
+            h.ktTopic = String(src.ktTopic || origHit.ktTopic);
+        if (src.ktHighConf || origHit.ktHighConf)
+            h.ktHighConf = true;
+        if (src.ktPrereqTriggered || origHit.ktPrereqTriggered)
+            h.ktPrereqTriggered = true;
     });
     return rerankedHits;
 }
-export function rerankAndPruneWebHits({ query = "", hits = [], prefetchedPassagesByUrl = new Map(), temporalPolicy = null, queryVecs = [], clauseWeights, docVecsByUrl = new Map(), chunkVecsByUrl = new Map(), exam, exams, stage, stages, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict = false, maxHits = 10, nowMs = Date.now(), } = {}) {
+export function rerankAndPruneWebHits({ query = "", hits = [], prefetchedPassagesByUrl = new Map(), temporalPolicy = null, queryVecs = [], clauseWeights, docVecsByUrl = new Map(), chunkVecsByUrl = new Map(), exam, exams, stage, stages, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict = false, knowledgeTracing = null, maxHits = 10, nowMs = Date.now(), } = {}) {
     const rawList = Array.isArray(hits) ? hits : [];
     const policy = temporalPolicy || inferTemporalWebSearchPolicy({ query, nowMs });
     const searchPredicates = normalizeSearchPredicates({
@@ -1355,6 +1369,14 @@ export function rerankAndPruneWebHits({ query = "", hits = [], prefetchedPassage
         referenceDateMs: searchPredicates.referenceDateMs,
         applyHierarchyPrior: false,
     });
+    const ktProfile = knowledgeTracing
+        ? ("matchedTopics" in knowledgeTracing
+            ? knowledgeTracing
+            : evaluateQueryKnowledgeTracing(knowledgeTracing, query))
+        : null;
+    const ktBoostSource = knowledgeTracing || ktProfile;
+    let ktBoostedHitsCount = 0;
+    let ktMaxBoostFactor = 1.0;
     for (const c of fused) {
         const bump = Number(c.webRiskBump || 0);
         if (bump > 0) {
@@ -1368,20 +1390,61 @@ export function rerankAndPruneWebHits({ query = "", hits = [], prefetchedPassage
             authFactor = 1.09;
         else if (authTier === "low_trust_seo")
             authFactor = 0.62;
-        if (Array.isArray(c.webRiskReasons) && c.webRiskReasons.includes("prompt_injection_signal")) {
+        const injectionFlagged = Array.isArray(c.webRiskReasons) && c.webRiskReasons.includes("prompt_injection_signal");
+        const seoSpamFlagged = Array.isArray(c.webRiskReasons) &&
+            (c.webRiskReasons.includes("seo_clickbait_signal") || c.webRiskReasons.includes("seo_domain_pattern"));
+        if (injectionFlagged) {
             authFactor *= 0.55;
         }
-        c.rrf = Number((Number(c.rrf || 0) * authFactor).toFixed(6));
+        let ktFactor = 1.0;
+        if (ktBoostSource) {
+            const ktText = `${c.safeTitle || c.it?.title || ""} ${c.safeSnippet || ""} ${c.focusedPassage || ""}`;
+            const ktRes = scoreHitKnowledgeTracingBoost(ktText, ktBoostSource, {
+                authorityTier: authTier,
+                injectionFlagged,
+                seoSpamFlagged,
+            });
+            if (ktRes.factor > 1.001) {
+                ktFactor = ktRes.factor;
+                c.ktBoost = ktRes.factor;
+                c.ktTopic = ktRes.matchedTopic;
+                if (ktRes.highConfBoost)
+                    c.ktHighConf = true;
+                if (ktRes.prereqTriggered)
+                    c.ktPrereqTriggered = true;
+                ktBoostedHitsCount += 1;
+                if (ktRes.factor > ktMaxBoostFactor)
+                    ktMaxBoostFactor = ktRes.factor;
+            }
+        }
+        c.rrf = Number((Number(c.rrf || 0) * authFactor * ktFactor).toFixed(6));
     }
     fused.sort((a, b) => Number(b.rrf || 0) - Number(a.rrf || 0) || Number(b.bm || 0) - Number(a.bm || 0));
-    const capped = fused.slice(0, Math.max(1, Math.min(20, maxHits)));
+    const effectiveMaxHits = ktProfile?.matched && ktProfile.extraMaxHits > 0
+        ? Math.max(maxHits, Math.min(20, maxHits + ktProfile.extraMaxHits))
+        : maxHits;
+    const capped = fused.slice(0, Math.max(1, Math.min(20, effectiveMaxHits)));
     const rerankedHits = buildReassignedSearchHits(capped, query);
     const tokenReductionPct = totalRawChars > 0 ? Math.max(0, Math.round((1 - totalPrunedChars / totalRawChars) * 100)) : 0;
+    const ktSummary = ktProfile && (ktProfile.matched || ktBoostedHitsCount > 0)
+        ? {
+            matched: ktProfile.matched,
+            primaryTopic: ktProfile.primaryTopic?.topic || "",
+            recommendedMode: ktProfile.recommendedMode,
+            boostedHitsCount: ktBoostedHitsCount,
+            maxBoostFactor: Number(ktMaxBoostFactor.toFixed(3)),
+            hasHighConfMistake: ktProfile.hasHighConfMistake,
+            prerequisitePenalty: ktProfile.prerequisitePenalty,
+            triggeredByPrereqs: ktProfile.triggeredByPrereqs,
+            reason: ktProfile.reason,
+        }
+        : undefined;
     return {
         hits: rerankedHits,
         candidates: fused,
         temporalPolicy: policy,
         ...(curriculumPrunedCount > 0 ? { curriculumPrunedCount } : {}),
+        ...(ktSummary ? { knowledgeTracing: ktSummary } : {}),
         evidencePruning: {
             chunksEvaluated: totalChunksEvaluated,
             rawChars: totalRawChars,

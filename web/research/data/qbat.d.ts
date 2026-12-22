@@ -6,6 +6,27 @@
  */
 export declare const QBAT_MODES: readonly ['auto', 'performance', 'consistency'];
 export declare const QBAT_DEFAULT_TARGET_RECALL = 0.95;
+import type { KtQueryProfile } from './search/knowledge-tracing.js';
+export interface QbatResidualSearchBudget {
+    forceRound2: boolean;
+    maxRounds: number;
+    extraSubQueries: number;
+    extraMaxHits: number;
+    reason: string;
+}
+export interface QbatKtAllocationSummary {
+    matched: boolean;
+    primaryTopicKey: string;
+    primaryTopic: string;
+    recommendedMode: 'fast' | 'balanced' | 'deep';
+    hasHighConfMistake: boolean;
+    prerequisitePenalty: number;
+    maxUrgency: number;
+    minEffectiveMastery: number;
+    boostFactor: number;
+    triggeredByPrereqs: string[];
+    reason: string;
+}
 export interface QbatProfile {
     a: number;
     b: number;
@@ -97,12 +118,13 @@ export declare function predictQbatBudget(features?: any, policyOrProfile?: any)
     hardnessScore: number;
     clampedToMax: boolean;
 };
-export declare function allocateSearchAndContextBudgets({ features, config, role, baseSearchParams, baseContextParams, }?: {
+export declare function allocateSearchAndContextBudgets({ features, config, role, baseSearchParams, baseContextParams, knowledgeTracing, }?: {
     features?: any;
     config?: any;
     role?: string;
     baseSearchParams?: Record<string, any>;
     baseContextParams?: Record<string, any>;
+    knowledgeTracing?: KtQueryProfile | null;
 }): {
     policy: {
         enabled: boolean;
@@ -154,6 +176,9 @@ export declare function allocateSearchAndContextBudgets({ features, config, role
         maxChars: number;
         minRelativeScore: number;
     };
+    recommendedSearchMode?: "balanced" | "deep" | "fast" | undefined;
+    residualSearchBudget?: QbatResidualSearchBudget | undefined;
+    knowledgeTracing?: QbatKtAllocationSummary | undefined;
 };
 export declare function evaluateEarlyProbingTermination({ enabled, refinedCount, nonZeroExactCount, topKCutoff, kthScore, top1Score, maxRemainingUpper, remainingCount, dynamicFloor, filterSelectivity, hasFilter, probeK, maxHeadroomEpsilon, consecutivePlateauWaves, maxPlateauWaves, lowSelectivityFloor, minSaturationScore, modeUsed, }?: Record<string, any>): {
     shouldTerminate: boolean;

@@ -88,6 +88,7 @@ export interface LayoutDocumentExtraction {
     colpaliPatches: ColPaliPagePatch[];
     pageCount: number;
     sourceFormat: "html" | "pdf" | "markdown";
+    publishedDate?: string;
 }
 interface RawParsedTableCandidate {
     caption: string;
@@ -109,11 +110,6 @@ export declare function consolidateCrossPageTables(candidates: RawParsedTableCan
     tables: ExtractedTable[];
     mergedCandidateToTableIdx: number[];
 };
-/**
- * LAD-RAG + LingDT-VL-OCR + ColPali layout-aware HTML extractor.
- * Preserves atomic tables with headers/rowspan/colspan, multi-column layout separation,
- * cross-page table consolidation, and DI chart descriptors.
- */
 export declare function extractLayoutAwareHtmlDocument(rawHtml?: string, baseUrl?: string, maxChars?: number): LayoutDocumentExtraction;
 /**
  * Pure-TS LAD-RAG + LingDT-VL-OCR + ColPali PDF circular / DI set extractor.

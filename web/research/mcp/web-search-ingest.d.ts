@@ -96,6 +96,8 @@ export interface BankingIndexStateEntry {
     authorityTier: WebAuthorityTier;
     verified?: boolean;
     hasEmbedding?: boolean;
+    hasMuveraFde?: boolean;
+    hasLsh?: boolean;
 }
 export interface BankingIndexExistingState {
     entriesByDocId?: Record<string, BankingIndexStateEntry>;

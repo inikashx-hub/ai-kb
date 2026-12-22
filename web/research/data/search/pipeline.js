@@ -2,12 +2,12 @@ import { DEFAULT_QBAT_CONFIG, allocateSearchAndContextBudgets, extractQueryHardn
 import { evaluateKbItemPolicy } from "../../security/security-core.js";
 import { FINAL_FILTER_LEVEL, FINAL_FILTER_MODEL, SEARCH_STOPWORDS, bm25fScore, decomposeQueryClauses, decomposeQueryClausesDetailed, normalizeCommaNumsJs, prepItemBm25, simpleStem, splitLexWords, tokenizeQuery, } from "./lexical.js";
 import { FDE_FACET_BUCKETS, RABITQ_ROT_SEED, computeTemporalRecencyScore, decodeInt8B64, dotFloat, itemMatchesSubjectPredicate, matchesSearchPredicates, normalizeFdeFacetGroup, normalizeSearchPredicates, packBinarySignWords, parseIsoDateMs, prepareShardDocVecs, projectQueryVecRae, } from "./vectors-predicates.js";
-import { matchesCurriculumPredicates } from "./curriculum.js";
+import { matchesCurriculumPredicates, normalizeCurriculumExam } from "./curriculum.js";
 import { QuadRankBitVec, buildQueryMuveraFDE, dotSparseFde, hydrateFdeRouterBinarySlab, queryFlixShard, } from "./succinct-flix.js";
 import { classifyQueryGranularityIntent, resolveRetrievalIntentProfile } from "./hierarchy.js";
 import { hydrateSplitVecSlabsForBatch, scoreChamferMultiVec, siftMaxScoreBatch } from "./siftmax.js";
 import { applyFinalFilterVerdicts, detectCrossSourceContradictions, rrfFuseCandidates, selectCandidatesForFinalFilter, stitchCoherentDocumentUnits, summarizeDiversityMetrics, } from "./rerank-cdu.js";
-import { buildBipartiteEntityPassageGraph, classifyHippoQueryMode, extractSeedEntitiesFromInputs, runHippoRagPpr, } from "./hipporag-ppr.js";
+import { buildBipartiteEntityPassageGraph, classifyHippoQueryMode, extractSeedEntitiesFromInputs, runHippoRagPpr, scoreItemAgainstPprEntities, } from "./hipporag-ppr.js";
 // ============================================================================
 // Consolidated from src/research/data/search/fde-stage1.ts
 // ============================================================================
@@ -38,6 +38,7 @@ export function expandStage1GraphHops({ targetTopics = [], targetGeneral = [], a
             graphCorroborationByKey: {},
             pprScoresByKey: {},
             pprTraceByKey: {},
+            pprEntityScores: {},
             pprMeta: emptyPprMeta,
         };
     }
@@ -67,9 +68,10 @@ export function expandStage1GraphHops({ targetTopics = [], targetGeneral = [], a
         })
         : null);
     const effIncludeMisc = effPredicates ? effPredicates.includeMisc : includeMisc;
+    const normActiveExam = normalizeCurriculumExam(activeExam);
     const topicByKey = new Map();
     for (const t of allTopics) {
-        if (t?.exam && activeExam && t.exam !== activeExam)
+        if (t?.exam && normActiveExam && normalizeCurriculumExam(t.exam) !== normActiveExam)
             continue;
         if (effPredicates) {
             if (!matchesSearchPredicates(t, effPredicates, { isShardMeta: true }))
@@ -303,6 +305,7 @@ export function expandStage1GraphHops({ targetTopics = [], targetGeneral = [], a
     let pprMeta = emptyPprMeta;
     const pprScoresByKey = {};
     const pprTraceByKey = {};
+    let pprEntityScores = {};
     if (shouldRunPpr) {
         const pprMode = classifyHippoQueryMode({
             query: String(query || ""),
@@ -337,6 +340,7 @@ export function expandStage1GraphHops({ targetTopics = [], targetGeneral = [], a
         });
         pprMeta = pprOut.meta;
         if (pprOut.meta.active) {
+            pprEntityScores = pprOut.entityScores || {};
             let maxCandPpr = 0;
             for (const hit of pprOut.rankedPassages) {
                 if (hit.isTopic && !seenTopics.has(hit.rawId) && topicByKey.has(hit.rawId)) {
@@ -498,6 +502,7 @@ export function expandStage1GraphHops({ targetTopics = [], targetGeneral = [], a
         graphCorroborationByKey,
         pprScoresByKey,
         pprTraceByKey,
+        pprEntityScores,
         pprMeta,
     };
 }
@@ -564,9 +569,10 @@ export function lookupEntityBridge({ entityBridge = null, qTokObj = { origTokens
         })
         : null);
     const effIncludeMisc = effPredicates ? effPredicates.includeMisc : includeMisc;
+    const normActiveExam = normalizeCurriculumExam(activeExam);
     const topicByKey = new Map();
     for (const t of allTopics || []) {
-        if (t?.exam && activeExam && t.exam !== activeExam)
+        if (t?.exam && normActiveExam && normalizeCurriculumExam(t.exam) !== normActiveExam)
             continue;
         if (effPredicates) {
             if (!matchesSearchPredicates(t, effPredicates, { isShardMeta: true }))
@@ -757,7 +763,7 @@ export function resolveStage1FacetWeights({ intent = "search", rawQ = "", qTokOb
  * Wide, borderline-aware Stage-1 shard router (prevents truncated rerank-count misses) + multi-facet FDE decoupling + O(1) entity bridge + 1-hop graph expansion.
  * Keeps top `minTopics` and dynamically expands up to `maxTopics` whenever FDE / lexical tail stays competitive.
  */
-export function selectStage1Shards({ allTopics = [], generalShards = [], fdeEntries = [], fdeFacetIndexes = null, fdeTables = null, queryVecs = null, qTokObj = { origTokens: [], synTokens: [], allTokens: [] }, rawQ = "", sessLexByTopic = {}, topicGraph = null, entityBridge = null, intent = "search", facetWeights = null, activeExam = "", activeSearchSubj = "all-study", activeSearchTopicKey = "", minTopics = 5, maxTopics = 12, includeMisc = true, predicates = null, policy = undefined, outcomeFilter = "", subjectFilter = null, dateFrom = "", dateTo = "", recencyDays = 0, recencyBoost = undefined, recencyHalfLifeDays = undefined, referenceDate = null, exam = "", examFilter = null, stage = "", stages = null, stageFilter = null, stageMask = 0, syllabusNode = "", syllabusNodes = null, syllabusMask = 0, curriculumStrict = false, expandGraph = true, maxHopTopics = 3, maxBridgeTopics = 3, maxBridgeGeneral = 2, decodeEntryFde = null, clauseWeights = null, qbatConfig = null, qbatRole = "search", bipartiteGraph = null, seedEntities = null, promptPrfEntities = null, enablePpr = true, pprAlpha = undefined, } = {}) {
+export function selectStage1Shards({ allTopics = [], generalShards = [], fdeEntries = [], fdeFacetIndexes = null, fdeTables = null, queryVecs = null, qTokObj = { origTokens: [], synTokens: [], allTokens: [] }, rawQ = "", sessLexByTopic = {}, topicGraph = null, entityBridge = null, intent = "search", facetWeights = null, activeExam = "", activeSearchSubj = "all-study", activeSearchTopicKey = "", minTopics = 5, maxTopics = 12, includeMisc = true, predicates = null, policy = undefined, outcomeFilter = "", subjectFilter = null, dateFrom = "", dateTo = "", recencyDays = 0, recencyBoost = undefined, recencyHalfLifeDays = undefined, referenceDate = null, exam = "", examFilter = null, stage = "", stages = null, stageFilter = null, stageMask = 0, syllabusNode = "", syllabusNodes = null, syllabusMask = 0, curriculumStrict = false, expandGraph = true, maxHopTopics = 3, maxHopGeneral = 2, maxBridgeTopics = 3, maxBridgeGeneral = 2, decodeEntryFde = null, clauseWeights = null, qbatConfig = null, qbatRole = "search", query = "", bipartiteGraph = null, seedEntities = null, promptPrfEntities = null, enablePpr = true, pprAlpha = undefined, } = {}) {
     const origTokens = qTokObj?.origTokens || [];
     const synTokens = qTokObj?.synTokens || [];
     const hasQuery = origTokens.length > 0 || Boolean(queryVecs?.length);
@@ -798,10 +804,11 @@ export function selectStage1Shards({ allTopics = [], generalShards = [], fdeEntr
             return;
         policyBlockedByCode[verdict.code] = (policyBlockedByCode[verdict.code] || 0) + 1;
     };
+    const normActiveExam = normalizeCurriculumExam(activeExam);
     const preTopics = (allTopics || []).filter((t) => {
         if (!t)
             return false;
-        if (t.exam && activeExam && t.exam !== activeExam) {
+        if (t.exam && normActiveExam && normalizeCurriculumExam(t.exam) !== normActiveExam) {
             curriculumPrunedTopics++;
             return false;
         }
@@ -905,8 +912,10 @@ export function selectStage1Shards({ allTopics = [], generalShards = [], fdeEntr
             for (const e of list) {
                 if (!e)
                     continue;
-                if (e.exam && activeExam && e.exam !== activeExam)
+                if (e.exam && normActiveExam && normalizeCurriculumExam(e.exam) !== normActiveExam) {
+                    predicateStats.fdeEntriesSkipped++;
                     continue;
+                }
                 fdeTotalSeen++;
                 if (!matchesSearchPredicates(e, effPredicates, { isShardMeta: true })) {
                     predicateStats.fdeEntriesSkipped++;
@@ -1156,6 +1165,7 @@ export function selectStage1Shards({ allTopics = [], generalShards = [], fdeEntr
             bipartiteGraph,
             seedEntities,
             promptPrfEntities,
+            query: query || rawQ,
             rawQ,
             qTokObj,
             intent,
@@ -1167,6 +1177,7 @@ export function selectStage1Shards({ allTopics = [], generalShards = [], fdeEntr
             includeMisc: effIncludeMisc,
             predicates: effPredicates,
             maxHopTopics: effHopTopics,
+            maxHopGeneral,
         });
         return {
             targetTopics: expanded.targetTopics,
@@ -1180,6 +1191,7 @@ export function selectStage1Shards({ allTopics = [], generalShards = [], fdeEntr
             graphExpandedGeneralIds: expanded.graphExpandedGeneralIds,
             graphEdgeReasons: expanded.graphEdgeReasons,
             pprScoresByKey: expanded.pprScoresByKey,
+            pprEntityScores: expanded.pprEntityScores,
             pprMeta: expanded.pprMeta,
             bridgeExpandedTopicKeys: bridgeOut.bridgeExpandedTopicKeys,
             bridgeExpandedGeneralIds: bridgeOut.bridgeExpandedGeneralIds,
@@ -1351,8 +1363,9 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
     const fdeRouter = boot.fdeRouter || { entries: [] };
     const fdeTables = boot.fdeTables || null;
     const rawTopics = Array.isArray(boot.allTopics) ? boot.allTopics : (catalog.topics || []);
+    const normActiveExam = normalizeCurriculumExam(activeExam);
     const allTopics = rawTopics.filter((t) => {
-        if (t?.exam && activeExam && t.exam !== activeExam)
+        if (t?.exam && normActiveExam && normalizeCurriculumExam(t.exam) !== normActiveExam)
             return false;
         if (predicates.policy?.enforced) {
             const pv = evaluateKbItemPolicy(t, predicates.policy, { isShardMeta: true });
@@ -1480,7 +1493,7 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
     for (const s of stage1.targetGeneral || []) {
         if (s?.idx_path && !seenStage1Paths.has(s.idx_path)) {
             seenStage1Paths.add(s.idx_path);
-            stage1Descriptors.push({ idx_path: s.idx_path, vecs_path: s.vecs_path || null });
+            stage1Descriptors.push({ idx_path: s.idx_path, vecs_path: s.vecs_path || null, shard_id: s.shard_id });
         }
     }
     if (stage1Descriptors.length && typeof adapters.loadShards === "function") {
@@ -1493,7 +1506,14 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         : rawGetShard;
     const getVecShard = typeof adapters.getVecShard === "function" ? adapters.getVecShard : () => null;
     let mvccShardsWithDeltas = 0;
-    const loadedStage1Shards = stage1Descriptors.map(d => getShard(d.idx_path)).filter(Boolean);
+    const loadedStage1Shards = stage1Descriptors
+        .map(d => {
+        const sh = getShard(d.idx_path);
+        if (!sh)
+            return null;
+        return d.shard_id && !sh.shard_id && !sh.shardId ? { ...sh, shard_id: d.shard_id } : sh;
+    })
+        .filter(Boolean);
     const catalogBipartiteGraph = params.bipartiteGraph ?? catalog?.entity_passage_graph ?? catalog?.bipartite_graph ?? null;
     const pipelineSeedEntities = Array.isArray(params.seedEntities) ? params.seedEntities : [];
     const pipelinePrfEntities = Array.isArray(params.promptPrfEntities) ? params.promptPrfEntities : [];
@@ -1534,13 +1554,25 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
             graphEdgeReasons: {},
             pprScoresByKey: {},
             pprTraceByKey: {},
+            pprEntityScores: {},
             pprMeta: null,
         };
     const graphTopicSet = new Set(expanded.graphExpandedTopicKeys || []);
     const graphGenSet = new Set(expanded.graphExpandedGeneralIds || []);
     const graphEdgeReasons = { ...(expanded.graphEdgeReasons || {}) };
-    const pprMeta = expanded.pprMeta || null;
-    const pprScoresByKey = expanded.pprScoresByKey || {};
+    let pprMeta = expanded.pprMeta || null;
+    const pprScoresByKey = { ...(expanded.pprScoresByKey || {}) };
+    const pprEntityScores = { ...(expanded.pprEntityScores || {}) };
+    const computeMaxPprEntScore = (scores) => {
+        let best = 0;
+        for (const v of Object.values(scores)) {
+            const n = Number(v || 0);
+            if (n > best)
+                best = n;
+        }
+        return best;
+    };
+    let maxPprEntityScore = computeMaxPprEntScore(pprEntityScores);
     const extraDescriptors = [];
     for (const t of expanded.targetTopics || []) {
         if (t?.idx_path && !seenStage1Paths.has(t.idx_path)) {
@@ -1624,6 +1656,13 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                     continue;
                 }
             }
+            if (!itemMatchesSubjectPredicate(rec?.it, predicates.subjectSpec, includeMisc)) {
+                continue;
+            }
+            if (predicates.hasCurriculumPredicates && !matchesCurriculumPredicates(rec?.it, predicates)) {
+                stage2PrunedByCurriculum++;
+                continue;
+            }
             const vecInfo = resolveVecInfo(rec.vecsPath);
             const p2vSlot = rec.vecSlot;
             const rawSlotVecs = (hasVecs && vecInfo?.vecData?.p2v?.[p2vSlot] && vecInfo.decodedVecs)
@@ -1638,6 +1677,9 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                     vecIndices.push(vi);
                 }
             }
+            const pprItemMatch = (pprMeta?.active && maxPprEntityScore > 0)
+                ? scoreItemAgainstPprEntities(rec?.it, pprEntityScores, maxPprEntityScore)
+                : { score: 0, matchedEntities: [] };
             batchEntries.push({
                 it: rec.it,
                 bm: rec.bm,
@@ -1651,6 +1693,8 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                 graphReason: rec.graphReason,
                 viaBridge: rec.viaBridge,
                 bridgeReason: rec.bridgeReason,
+                pprItemScore: pprItemMatch.score,
+                pprMatchedEntities: pprItemMatch.matchedEntities,
                 forceExact: rec.bm > 0,
             });
         }
@@ -1690,6 +1734,12 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
             idxData.items.forEach((it, idx) => {
                 if (flixRes && !flixRes.predMask.test(idx)) {
                     flixPredPruned++;
+                    if (predicates.hasCurriculumPredicates &&
+                        ((flixRes.examMask && !flixRes.examMask.test(idx)) ||
+                            (flixRes.stageMask && !flixRes.stageMask.test(idx)) ||
+                            (flixRes.syllabusMask && !flixRes.syllabusMask.test(idx)))) {
+                        stage2PrunedByCurriculum++;
+                    }
                     return;
                 }
                 if (predicates.policy?.enforced) {
@@ -1856,6 +1906,9 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                     }
                 }
             }
+            const pprItemMatch = (pprMeta?.active && maxPprEntityScore > 0)
+                ? scoreItemAgainstPprEntities(it, pprEntityScores, maxPprEntityScore)
+                : { score: 0, matchedEntities: [] };
             const rec = {
                 it,
                 idx,
@@ -1884,6 +1937,8 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                 graphReason: rec.graphReason,
                 viaBridge: rec.viaBridge,
                 bridgeReason: rec.bridgeReason,
+                pprItemScore: pprItemMatch.score,
+                pprMatchedEntities: pprItemMatch.matchedEntities,
                 forceExact: rec.bm > 0,
             };
         });
@@ -1983,7 +2038,11 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
             return false;
         if (predicates.hasHardPredicates && !matchesSearchPredicates(e.it, predicates))
             return false;
-        const hasScore = (keepEmptyTokenCandidates && !tokens.length) || e.bm > 0 || e.chamfer >= minChamfer;
+        const pprAdmit = Boolean(pprMeta?.active &&
+            pprMeta.mode === "multi_hop" &&
+            e.viaGraph &&
+            Number(e.pprItemScore || 0) > 0);
+        const hasScore = (keepEmptyTokenCandidates && !tokens.length) || e.bm > 0 || e.chamfer >= minChamfer || pprAdmit;
         return hasScore;
     })
         .map((e) => ({
@@ -2008,6 +2067,8 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         graphReason: e.graphReason || "",
         viaBridge: Boolean(e.viaBridge),
         bridgeReason: e.bridgeReason || "",
+        pprItemScore: Number(e.pprItemScore || 0),
+        pprMatchedEntities: Array.isArray(e.pprMatchedEntities) ? e.pprMatchedEntities : [],
     }));
     let candidates = rrfFuseCandidates(rawCandidates, hasVecs, {
         intent,
@@ -2017,6 +2078,8 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         recencyBoost: predicates.recencyBoost,
         recencyHalfLifeDays: predicates.recencyHalfLifeDays,
         referenceDateMs: predicates.referenceDateMs,
+        pprActive: Boolean(pprMeta?.active),
+        pprMode: pprMeta?.mode || "exact_lookup",
     });
     // Q-RAG In-Pipeline Residual Clause Hop (Wu et al.):
     // When a multi-clause query leaves one decomposed clause below `residualClauseFloor` across topK results,
@@ -2174,7 +2237,7 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
             for (const s of resStage1.targetGeneral || []) {
                 if (s?.idx_path && !seenResPaths.has(s.idx_path)) {
                     seenResPaths.add(s.idx_path);
-                    resDescriptors.push({ idx_path: s.idx_path, vecs_path: s.vecs_path || null });
+                    resDescriptors.push({ idx_path: s.idx_path, vecs_path: s.vecs_path || null, shard_id: s.shard_id });
                 }
             }
             const toLoadInitialRes = resDescriptors.filter(d => !seenStage1Paths.has(d.idx_path));
@@ -2184,7 +2247,14 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                 await adapters.loadShards(toLoadInitialRes, { loadVecs: true, signal });
                 checkAborted();
             }
-            const resLoadedShards = resDescriptors.map(d => getShard(d.idx_path)).filter(Boolean);
+            const resLoadedShards = resDescriptors
+                .map(d => {
+                const sh = getShard(d.idx_path);
+                if (!sh)
+                    return null;
+                return d.shard_id && !sh.shard_id && !sh.shardId ? { ...sh, shard_id: d.shard_id } : sh;
+            })
+                .filter(Boolean);
             const resHopTopics = Math.max(1, effMaxHopTopics || 2);
             const resHopGeneral = Math.max(1, effMaxHopGeneral || 1);
             const resExpanded = expandStage1GraphHops({
@@ -2212,6 +2282,20 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                 maxHopTopics: resHopTopics,
                 maxHopGeneral: resHopGeneral,
             });
+            for (const [pk, pVal] of Object.entries(resExpanded.pprScoresByKey || {})) {
+                const num = Number(pVal || 0);
+                if (num > Number(pprScoresByKey[pk] || 0))
+                    pprScoresByKey[pk] = num;
+            }
+            for (const [ek, eVal] of Object.entries(resExpanded.pprEntityScores || {})) {
+                const num = Number(eVal || 0);
+                if (num > Number(pprEntityScores[ek] || 0))
+                    pprEntityScores[ek] = num;
+            }
+            maxPprEntityScore = computeMaxPprEntScore(pprEntityScores);
+            if ((!pprMeta || !pprMeta.active) && resExpanded.pprMeta?.active) {
+                pprMeta = resExpanded.pprMeta;
+            }
             const resExtraDescriptors = [];
             for (const t of resExpanded.targetTopics || []) {
                 if (t?.idx_path && !seenStage1Paths.has(t.idx_path)) {
@@ -2237,6 +2321,14 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
             const resBridgeGenSet = new Set(resStage1.bridgeExpandedGeneralIds || []);
             const resGraphReasons = resExpanded.graphEdgeReasons || {};
             const resBridgeReasons = resStage1.bridgeReasons || {};
+            for (const tk of resGraphTopicSet)
+                graphTopicSet.add(tk);
+            for (const gk of resGraphGenSet)
+                graphGenSet.add(gk);
+            for (const [rk, rv] of Object.entries(resGraphReasons)) {
+                if (rv && !graphEdgeReasons[rk])
+                    graphEdgeReasons[rk] = rv;
+            }
             const existingPoolPaths = new Set(activePools.map(p => p.idxPath));
             const newResPools = [];
             const resLoadedPoolPaths = new Set();
@@ -2372,6 +2464,9 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                         }
                     }
                 }
+                const pprItemMatch = (pprMeta?.active && maxPprEntityScore > 0)
+                    ? scoreItemAgainstPprEntities(r.it, pprEntityScores, maxPprEntityScore)
+                    : { score: 0, matchedEntities: [] };
                 resBatchEntries.push({
                     it: r.it,
                     bm: bm.score,
@@ -2386,6 +2481,8 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                     graphReason: r.graphReason || "",
                     viaBridge: Boolean(r.viaBridge),
                     bridgeReason: r.bridgeReason || "",
+                    pprItemScore: pprItemMatch.score,
+                    pprMatchedEntities: pprItemMatch.matchedEntities,
                     forceExact: bm.score > 0,
                 });
             }
@@ -2449,9 +2546,11 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                     return false;
                 const passesVec = Number(e.chamfer || 0) >= residualClauseFloor;
                 const passesLex = Number(e.resBm || 0) > 0 && (!e.docVecs?.length || Number(e.chamfer || 0) >= Math.min(0.22, residualClauseFloor * 0.65));
-                return passesVec || passesLex;
+                const passesPpr = Boolean(pprMeta?.active && pprMeta.mode === "multi_hop" && e.viaGraph && Number(e.pprItemScore || 0) > 0);
+                return passesVec || passesLex || passesPpr;
             })
                 .sort((a, b) => (Number(b.chamfer || 0) - Number(a.chamfer || 0)) ||
+                (Number(b.pprItemScore || 0) - Number(a.pprItemScore || 0)) ||
                 (Number(b.resBm || 0) - Number(a.resBm || 0)));
             if (resRawHits.length > 0) {
                 const candMap = new Map(candidates.map(c => [`${c.it?.url}::${c.it?.doc_id}`, c]));
@@ -2517,6 +2616,8 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                         graphReason: rh.graphReason || "",
                         viaBridge: Boolean(rh.viaBridge),
                         bridgeReason: rh.bridgeReason || "",
+                        pprItemScore: Number(rh.pprItemScore || 0),
+                        pprMatchedEntities: Array.isArray(rh.pprMatchedEntities) ? rh.pprMatchedEntities : [],
                         viaResidualHop: true,
                         residualClauseIdx: worstQi,
                         residualClauseSim: Number(resSim.toFixed(4)),

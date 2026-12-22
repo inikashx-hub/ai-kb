@@ -247,6 +247,64 @@ test('server-kb-tools Step 4: promoteVerifiedServerWebPassages writes MUVERA/LSH
     searchOut.toolResult.results.some(r => String(r.url || '').includes('Id=18888') || String(r.title || '').includes('RBI/2026-27/188')),
     'Promoted verified circular must appear in hybrid KB search immediately after MVCC delta promotion'
   );
+
+  // Regression: upgrading a prefetched circular (with vec/FDE/LSH) to verified WITHOUT a new vector preserves vec/FDE/LSH
+  const prefetchHit = {
+    citeKey: 'W3',
+    title: 'RBI/2026-27/212: Revised Liquidity Corridor Norms',
+    url: 'https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=21212',
+    domain: 'rbi.org.in',
+    snippet: 'Standing Deposit Facility (SDF) remains 25 bps below Repo Rate.',
+    publishedAt: '2026-08-12',
+    provider: 'rbi_rss',
+    authorityTier: 'primary_authority',
+    authorityScore: 0.96,
+    syllabusMeta: {
+      ...rbiHit.syllabusMeta,
+      circularId: 'RBI/2026-27/212',
+    },
+  };
+  const pf = promoteVerifiedServerWebPassages(
+    process.cwd(),
+    {
+      verdicts: [],
+      hits: [prefetchHit],
+      fullTextByUrl: { [prefetchHit.url]: prefetchHit.snippet },
+      vecsByUrl: { [prefetchHit.url]: mkVec(3) },
+      query: 'RBI liquidity corridor',
+      backend: 'rbi_rss',
+    },
+    { policy: { requireSemanticCiteVerdict: false, allowOfficialAuthorityPrefetch: true, consolidateDeltaThreshold: 10 }, autoConsolidate: false }
+  );
+  assert.equal(pf.promotedCount, 1);
+  assert.equal(pf.withMuveraFdeCount, 1);
+
+  const upg = promoteVerifiedServerWebPassages(
+    process.cwd(),
+    {
+      verdicts: [
+        {
+          claim: 'SDF remains 25 bps below Repo Rate',
+          verdict: 'supported',
+          semanticCiteClass: 'Supported',
+          confidence: 0.91,
+          citeKeys: ['W3'],
+          evidenceSpans: [{ citeKey: 'W3', url: prefetchHit.url, quoteSpan: '25 bps below Repo Rate' }],
+        },
+      ],
+      hits: [prefetchHit],
+      fullTextByUrl: { [prefetchHit.url]: prefetchHit.snippet },
+      query: 'RBI liquidity corridor',
+      backend: 'direct_fetch',
+    },
+    { autoConsolidate: false }
+  );
+  assert.equal(upg.promotedCount, 1);
+  assert.ok(upg.shardDescriptor.embedded_units_count >= 2);
+  const consAfter = consolidateServerKbDeltas(process.cwd(), { rebuildWebSlab: true });
+  assert.equal(consAfter.ok, true);
+  assert.ok(consAfter.webSlab.embeddedCount >= 2, 'Carried-forward vector must survive verification upgrade consolidation');
+  assert.ok(consAfter.webSlab.muveraFdeCount >= 2, 'Carried-forward MUVERA FDE must survive verification upgrade consolidation');
 });
 
 test('server-kb-tools Step 5: recordServerBiTemporalSupersessions invalidates stale claims non-destructively and gates search_kb_hybrid', async () => {
@@ -346,4 +404,90 @@ test('server-kb-tools Step 5: recordServerBiTemporalSupersessions invalidates st
     'Default hybrid search must not return superseded bi-temporal facts'
   );
 });
+
+test('server-kb-tools Step 5 regression: filterShardBiTemporal strips _flix when superseded items are removed', async () => {
+  const { buildFlixShardIndex } = await import('../web/lib/search-core.mjs');
+  const { applyServerKbShardDelta } = await import('../server-kb-tools.mjs');
+  const fsMod = await import('node:fs');
+
+  const catalog = JSON.parse(fsMod.readFileSync('_ai_bundles/idx/catalog.json', 'utf8'));
+  const firstGeneral = (catalog.general_shards || []).find(s => s?.idx_path && fsMod.existsSync(s.idx_path));
+  assert.ok(firstGeneral, 'Expected at least one general shard on disk');
+
+  // Seed a live shard delta containing both a superseded and current item, and confirm
+  // even when _flix is attached to a shard with superseded items, filtering does not shift indices.
+  const shardPath = firstGeneral.idx_path;
+  const origShard = JSON.parse(fsMod.readFileSync(shardPath, 'utf8'));
+  assert.ok(Array.isArray(origShard.items) && origShard.items.length > 0);
+
+  // Build an isolated in-memory _flix shard check via runHybridSearchPipeline + filterShardBiTemporal behavior
+  const tempRoot = fsMod.mkdtempSync('/tmp/aikb-flix-bitemp-');
+  try {
+    fsMod.mkdirSync(`${tempRoot}/_ai_bundles/idx`, { recursive: true });
+    const customShardRel = '_ai_bundles/idx/custom-bitemp.json';
+    const customShard = {
+      shard_id: 'custom-bitemp',
+      shard_key: 'sbi-po/custom-bitemp',
+      items: [
+        {
+          doc_id: 'fact:repo_old',
+          url: 'https://www.rbi.org.in/repo-old',
+          title: 'Old Superseded Repo Rate 6.50% Sentinel',
+          subject: 'general-awareness',
+          source_subject: 'general-awareness',
+          kind: 'subtopic',
+          summary: 'Sentinel old repo rate 6.50%',
+          body_vocab: 'sentinel old repo rate 6.50',
+          is_current: false,
+          valid_from: '2025-02-07',
+          valid_to: '2026-04-09',
+        },
+        {
+          doc_id: 'fact:repo_cur',
+          url: 'https://www.rbi.org.in/repo-cur',
+          title: 'Current Repo Rate 6.00% Sentinel',
+          subject: 'general-awareness',
+          source_subject: 'general-awareness',
+          kind: 'subtopic',
+          summary: 'Sentinel current repo rate 6.00%',
+          body_vocab: 'sentinel current repo rate 6.00',
+          is_current: true,
+          valid_from: '2026-04-09',
+          valid_to: null,
+        },
+      ],
+    };
+    customShard._flix = buildFlixShardIndex({ items: customShard.items.map(x => ({ ...x })) });
+    fsMod.writeFileSync(`${tempRoot}/${customShardRel}`, JSON.stringify(customShard));
+    fsMod.writeFileSync(
+      `${tempRoot}/_ai_bundles/idx/catalog.json`,
+      JSON.stringify({
+        topics: [],
+        general_shards: [
+          {
+            shard_id: 'custom-bitemp',
+            shard_key: 'sbi-po/custom-bitemp',
+            idx_path: customShardRel,
+            units_count: 2,
+          },
+        ],
+        global_df: { sentinel: 2, repo: 2, rate: 2 },
+        total_units: 2,
+      })
+    );
+
+    const out = await executeServerKbTool(
+      'search_kb_hybrid',
+      { query: 'Sentinel current repo rate', topK: 4 },
+      { rootDir: tempRoot, citedSources: [], filterEnabled: false }
+    );
+    const urls = out.toolResult.results.map(r => r.url);
+    assert.ok(urls.includes('https://www.rbi.org.in/repo-cur'));
+    assert.equal(urls.includes('https://www.rbi.org.in/repo-old'), false);
+  } finally {
+    void applyServerKbShardDelta;
+    fsMod.rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
 

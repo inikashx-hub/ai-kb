@@ -393,6 +393,32 @@ export function buildBipartiteEntityPassageGraph({ existingGraph = null, entityB
             tm.set(to, { to, w: Number(weight.toFixed(4)), rel });
         }
     };
+    const validTopicKeys = new Set();
+    for (const t of allTopics) {
+        const tk = String(t?.topic_key || "").trim();
+        if (tk)
+            validTopicKeys.add(tk);
+    }
+    const validGeneralIds = new Set();
+    for (const g of generalShards) {
+        const sid = String(g?.shard_id || "").trim();
+        if (sid)
+            validGeneralIds.add(sid);
+    }
+    const remapExistingPid = (rawPid) => {
+        const pid = canonicalizeTopicPassageId(rawPid);
+        if (!pid)
+            return "";
+        if (pid.startsWith("g:"))
+            return pid;
+        const tk = pid.slice(2);
+        if (tk.startsWith("core/") && validGeneralIds.has("core") && !validTopicKeys.has(tk))
+            return "g:core";
+        if ((tk.endsWith("/document") || tk.includes("compendium")) && validGeneralIds.has("compendiums") && !validTopicKeys.has(tk)) {
+            return "g:compendiums";
+        }
+        return pid;
+    };
     // 1. Seed from pre-built semantic.py / catalog.json bipartite graph if provided
     if (existingGraph && typeof existingGraph === "object") {
         const rawE2P = existingGraph.entity_to_passages || {};
@@ -400,13 +426,19 @@ export function buildBipartiteEntityPassageGraph({ existingGraph = null, entityB
             if (!Array.isArray(edges))
                 continue;
             for (const edge of edges) {
-                if (edge && edge.id)
-                    addEP(ent, edge.id, clampFinite(Number(edge.w || 0.7), 0.7), edge.kind || "graph", edge.doc_id);
+                if (edge && edge.id) {
+                    const pid = remapExistingPid(edge.id);
+                    if (pid)
+                        addEP(ent, pid, clampFinite(Number(edge.w || 0.7), 0.7), edge.kind || "graph", edge.doc_id);
+                }
             }
         }
         const rawP2E = existingGraph.passage_to_entities || {};
-        for (const [pid, edges] of Object.entries(rawP2E)) {
+        for (const [rawPid, edges] of Object.entries(rawP2E)) {
             if (!Array.isArray(edges))
+                continue;
+            const pid = remapExistingPid(rawPid);
+            if (!pid)
                 continue;
             for (const edge of edges) {
                 if (edge && edge.entity)
@@ -453,12 +485,10 @@ export function buildBipartiteEntityPassageGraph({ existingGraph = null, entityB
         }
     }
     // 3. Fold in topic & general shard catalog metadata (keywords & title tokens)
-    const validTopicKeys = new Set();
     for (const t of allTopics) {
         const tk = String(t?.topic_key || "").trim();
         if (!tk)
             continue;
-        validTopicKeys.add(tk);
         const pid = `t:${tk}`;
         for (const kw of t.keywords || [])
             addEP(kw, pid, 0.78, "keyword");
@@ -481,17 +511,39 @@ export function buildBipartiteEntityPassageGraph({ existingGraph = null, entityB
             }
         }
     }
-    // 4. Fold in live loaded shard items (concepts, archetypes, hooks, PromptPRF entities)
+    const resolveLoadedItemPassageId = (sh, it) => {
+        const explicitSid = String(sh?.shard_id || sh?.shardId || it?.shard_id || "").trim();
+        if (explicitSid) {
+            return explicitSid.startsWith("g:") || explicitSid.startsWith("t:") ? explicitSid : `g:${explicitSid}`;
+        }
+        if (it.is_kb_pattern)
+            return "g:patterns";
+        if (it.is_compendium ||
+            it.granularity === "chapter" ||
+            String(it.doc_id || "").startsWith("kb/")) {
+            return "g:compendiums";
+        }
+        if (it.is_web_evidence ||
+            it.delta_layer === "web_verified_delta" ||
+            it.delta_layer === "authority_prefetched") {
+            return "g:live_web";
+        }
+        const tk = String(it?.topic_key || "").trim();
+        if (tk && (!validTopicKeys.size || validTopicKeys.has(tk))) {
+            return `t:${tk}`;
+        }
+        if (it.kind === "distilled" || it.subject === "distilled")
+            return "g:distilled";
+        if (it.kind === "core" || it.subject === "core" || it.subject === "core-semantic")
+            return "g:core";
+        if (validGeneralIds.has("misc"))
+            return "g:misc";
+        return "";
+    };
+    // 4. Fold in live loaded shard items (concepts, archetypes, hooks, PromptPRF entities, banking chains)
     for (const sh of loadedShards) {
         for (const it of sh?.items || []) {
-            const tk = String(it?.topic_key || "").trim();
-            const pid = tk && (!validTopicKeys.size || validTopicKeys.has(tk)) && !it.is_compendium && !it.is_kb_pattern
-                ? `t:${tk}`
-                : it.is_kb_pattern
-                    ? "g:patterns"
-                    : it.is_compendium
-                        ? "g:compendiums"
-                        : "";
+            const pid = resolveLoadedItemPassageId(sh, it);
             if (!pid)
                 continue;
             for (const c of it.concepts || [])
@@ -504,8 +556,41 @@ export function buildBipartiteEntityPassageGraph({ existingGraph = null, entityB
                 addEP(e, pid, 0.95, "prompt_prf", it.doc_id);
             for (const s of it.subtypes || [])
                 addEP(s, pid, 0.72, "subtype", it.doc_id);
-            for (const k of it.keywords || [])
+            for (const sec of it.sections || [])
+                addEP(sec, pid, 0.70, "section", it.doc_id);
+            for (const k of (it.keywords || []).slice(0, 12))
                 addEP(k, pid, 0.65, "keyword", it.doc_id);
+            const hay = [
+                String(it.title || ""),
+                String(it.summary || "").slice(0, 600),
+                ...(it.concepts || []),
+                ...(it.sections || []).slice(0, 4),
+            ]
+                .join(" ")
+                .toLowerCase();
+            if (hay.trim()) {
+                for (const chainKey of Object.keys(DEFAULT_BANKING_ASSOCIATIVE_CHAINS)) {
+                    if (chainKey.includes("-")) {
+                        const phrase = chainKey.replace(/-/g, " ");
+                        if (hay.includes(chainKey) || hay.includes(phrase)) {
+                            addEP(chainKey, pid, 0.92, "domain_entity", it.doc_id);
+                        }
+                    }
+                    else if (new RegExp(`\\b${chainKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(hay)) {
+                        addEP(chainKey, pid, 0.86, "domain_entity", it.doc_id);
+                    }
+                }
+            }
+            // Bridge DeltaMem live_web items back to their base syllabus topic node when known
+            const baseTk = String(it.base_topic_key || "").trim();
+            if (baseTk && pid !== `t:${baseTk}` && (!validTopicKeys.size || validTopicKeys.has(baseTk))) {
+                const baseWeight = 0.78 * Math.max(0.5, Math.min(1, Number(it.base_match_score ?? 0.8)));
+                const basePid = `t:${baseTk}`;
+                for (const e of it.prfFeatures?.entities || [])
+                    addEP(e, basePid, baseWeight, "delta_bridge", it.doc_id);
+                for (const c of it.concepts || [])
+                    addEP(c, basePid, baseWeight * 0.92, "delta_bridge", it.doc_id);
+            }
         }
     }
     // 5. Connect topicGraph edges as latent co-mention bridges only when both endpoints have entities (optional)
@@ -968,6 +1053,83 @@ export function runHippoRagPpr({ graph, seedEntities = [], seedPassages = [], mo
             graphEdgeCount: graph?.stats?.edge_count ?? 0,
             topEntitiesByTarget,
         },
+    };
+}
+/**
+ * Score an individual shard item against HippoRAG 2 PPR entity mass so Stage-2
+ * admission and RRF fusion prioritize exact multi-hop target items inside large shards.
+ */
+export function scoreItemAgainstPprEntities(item, entityScores, maxEntityScore = 0) {
+    if (!item || !entityScores || typeof entityScores !== "object") {
+        return { score: 0, matchedEntities: [] };
+    }
+    const entWeights = new Map();
+    const register = (raw, mult) => {
+        const norm = normalizeHippoEntityTerm(raw);
+        if (!norm)
+            return;
+        const rawMass = Number(entityScores[norm] || 0);
+        if (rawMass <= 0)
+            return;
+        const prev = entWeights.get(norm) || 0;
+        const val = rawMass * mult;
+        if (val > prev)
+            entWeights.set(norm, val);
+    };
+    for (const e of item.prfFeatures?.entities || [])
+        register(e, 1.0);
+    for (const c of item.concepts || [])
+        register(c, 0.95);
+    for (const h of item.hooks || [])
+        register(h, 0.85);
+    for (const a of item.archetypes || [])
+        register(a, 0.8);
+    for (const s of item.subtypes || [])
+        register(s, 0.72);
+    for (const sec of item.sections || [])
+        register(sec, 0.72);
+    for (const k of (item.keywords || []).slice(0, 14))
+        register(k, 0.68);
+    if (item.title) {
+        for (const tok of String(item.title).split(/[\s,;:()/&|]+/))
+            register(tok, 0.75);
+    }
+    const hay = [
+        String(item.title || ""),
+        String(item.summary || "").slice(0, 500),
+        ...(item.sections || []).slice(0, 4),
+    ]
+        .join(" ")
+        .toLowerCase();
+    if (hay.trim()) {
+        for (const chainKey of Object.keys(DEFAULT_BANKING_ASSOCIATIVE_CHAINS)) {
+            if (!(chainKey in entityScores))
+                continue;
+            if (chainKey.includes("-")) {
+                const phrase = chainKey.replace(/-/g, " ");
+                if (hay.includes(chainKey) || hay.includes(phrase))
+                    register(chainKey, 0.92);
+            }
+            else if (new RegExp(`\\b${chainKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(hay)) {
+                register(chainKey, 0.86);
+            }
+        }
+    }
+    if (!entWeights.size)
+        return { score: 0, matchedEntities: [] };
+    const ordered = Array.from(entWeights.entries()).sort((a, b) => b[1] - a[1]);
+    const topSum = ordered.slice(0, 4).reduce((acc, [, v]) => acc + v, 0);
+    let denom = maxEntityScore > 0 ? maxEntityScore : 0;
+    if (denom <= 0) {
+        for (const val of Object.values(entityScores)) {
+            if (Number(val) > denom)
+                denom = Number(val);
+        }
+    }
+    const normScore = denom > 0 ? Math.min(1, topSum / (denom * 1.5)) : 0;
+    return {
+        score: Number(normScore.toFixed(4)),
+        matchedEntities: ordered.slice(0, 3).map(([ent]) => ent),
     };
 }
 //# sourceMappingURL=hipporag-ppr.js.map

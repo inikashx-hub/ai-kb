@@ -231,6 +231,56 @@ test("server-web-search-mcp SBI PO Step 4: executeVerifyClaims wires SemanticCit
     assert.equal(verifyRes.structuredContent.kbPromotion?.promotedCount, 1);
     assert.equal(verifyRes.structuredContent.kbPromotion?.consolidated, true);
     assert.match(verifyRes.content[0].text, /MVCC promoted: 1 \(FDE:1\) \[consolidated v1\]/);
+
+    // Regression: calling verify on a rejected coaching/contradicted hit must NOT invoke embedTextsImpl
+    const prevEmbedCalls = embedCalls;
+    const rejRes = await exec.executeTool("web_verify_claims", {
+      claims: ["The Reserve Bank of India kept the Policy Repo Rate at 9.99 percent"],
+      referenceUrls: [`${baseUrl}/rbi-205.html`],
+    });
+    assert.equal(rejRes.isError, undefined);
+    assert.equal(embedCalls, prevEmbedCalls, "Rejected/contradicted hits must not waste batchEmbedTexts calls");
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test("server-web-search-mcp SBI PO Step 4 regression: blockedByRegressionGate preserves pendingDeltaCount and slabVersion", async () => {
+  const circularHtml = `<!doctype html><html><head><title>RBI/2026-27/310 CRR Update</title></head><body><main><h1>RBI/2026-27/310 CRR Circular</h1><p>The Reserve Bank of India revised the Cash Reserve Ratio (CRR) to 4.00 percent effective 12 September 2026.</p></main></body></html>`;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/rbi-310.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(circularHtml);
+      return;
+    }
+    res.writeHead(404);
+    res.end("Not found");
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const exec = createRealtimeWebSearchExecutor({
+      allowLoopbackForTest: true,
+      enableBrowserFallback: false,
+      enableKbHybrid: false,
+      enableAutoIndexBanking: true,
+      enableAutoConsolidate: true,
+      promotionPolicy: { consolidateDeltaThreshold: 1, minAuthorityScore: 0.5 },
+      applyKbShardDeltaImpl: async () => ({ ok: true, epoch: 1 }),
+      consolidateKbDeltasImpl: async () => ({ ok: false, blockedByRegressionGate: true }),
+    });
+    const res = await exec.executeTool("web_verify_claims", {
+      claims: ["The Reserve Bank of India revised the Cash Reserve Ratio (CRR) to 4.00 percent"],
+      referenceUrls: [`${baseUrl}/rbi-310.html`],
+    });
+    assert.equal(res.isError, undefined);
+    assert.equal(res.structuredContent.kbPromotion?.promotedCount, 1);
+    assert.equal(res.structuredContent.kbPromotion?.consolidated, false);
+    assert.equal(res.structuredContent.kbPromotion?.blockedByRegressionGate, true);
+    assert.equal(res.structuredContent.kbPromotion?.consolidationReason, "blocked_by_regression_gate");
+    assert.equal(res.structuredContent.kbPromotion?.pendingDeltaCount, 1);
+    assert.equal(res.structuredContent.kbPromotion?.slabVersion, undefined);
   } finally {
     server.closeAllConnections?.();
     await new Promise(resolve => server.close(resolve));
@@ -328,3 +378,96 @@ test("web-search-mcp Step 5: executeWatchDelta writes bi-temporal supersession e
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test("web-search-mcp Step 5 regression: executeWatchDelta diffs directly against passageCache, invalidates by body text, and preserves fresh snapshot", async () => {
+  let version = 1;
+  let hitsToMain = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/rbi-direct-diff.html") {
+      hitsToMain += 1;
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      if (version === 1) {
+        res.end(`<!doctype html><html><head><title>RBI Policy Feb 2025</title>
+          <meta property="article:published_time" content="2025-02-07T00:00:00Z" /></head>
+          <body><main><h1>Monetary Policy</h1>
+          <p>Effective 2025-02-07, the RBI kept the Repo Rate at 6.50% and CRR at 4.50%.</p>
+          </main></body></html>`);
+      } else {
+        res.end(`<!doctype html><html><head><title>RBI Policy Apr 2026</title>
+          <meta property="article:published_time" content="2026-04-09T00:00:00Z" /></head>
+          <body><main><h1>Monetary Policy</h1>
+          <p>Effective 2026-04-09, the RBI revised the Repo Rate to 6.00% and CRR to 4.00%.</p>
+          </main></body></html>`);
+      }
+      return;
+    }
+    if (req.url === "/generic-bulletin.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html><head><title>Weekly Banking Digest</title></head>
+        <body><main><p>Summary notes: Policy Repo Rate stands at 6.50% and CRR stands at 4.50%.</p>
+        </main></body></html>`);
+      return;
+    }
+    res.writeHead(404);
+    res.end("Not found");
+  });
+
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  const mainUrl = `${baseUrl}/rbi-direct-diff.html`;
+  const digestUrl = `${baseUrl}/generic-bulletin.html`;
+
+  try {
+    const exec = createRealtimeWebSearchExecutor({
+      allowLoopbackForTest: true,
+      enableBrowserFallback: false,
+      enableKbHybrid: false,
+      enableAutoIndexBanking: true,
+      enableCache: true,
+      applyKbShardDeltaImpl: async () => ({ ok: true, epoch: 1 }),
+    });
+
+    // 1. Prime passageCache via web_read_passage ONLY (no prior web_watch_delta call)
+    const rMain1 = await exec.executeTool("web_read_passage", { url: mainUrl, maxChars: 2000 });
+    assert.equal(rMain1.isError, undefined);
+    assert.equal(rMain1.structuredContent.publishedDate, "2025-02-07");
+    assert.match(rMain1.structuredContent.passageText, /6\.50%/);
+
+    // Prime a second page with a generic title ("Weekly Banking Digest") whose body mentions Repo Rate
+    const rDigest = await exec.executeTool("web_read_passage", { url: digestUrl, maxChars: 2000 });
+    assert.equal(rDigest.isError, undefined);
+
+    // 2. Upstream updates directly to 2026 rates BEFORE any web_watch_delta was run
+    version = 2;
+    const w1 = await exec.executeTool("web_watch_delta", { target: mainUrl, recencyDays: 30 });
+    assert.equal(w1.isError, undefined);
+    const edges = w1.structuredContent.supersessions?.edges || [];
+    assert.ok(edges.length >= 2, `Expected >=2 supersession edges from passageCache diff alone, got ${edges.length}`);
+    const repoEdge = edges.find(e => e.factKey === "repo_rate:pct");
+    assert.ok(repoEdge);
+    assert.equal(repoEdge.old_value, "6.50%");
+    assert.equal(repoEdge.new_value, "6.00%");
+    assert.equal(repoEdge.older_date, "2025-02-07");
+    assert.equal(repoEdge.valid_from, "2026-04-09");
+
+    // 3. Both the stale mainUrl v1 AND the generic-title digestUrl (matched by fullMarkdown body text) are invalidated
+    assert.ok(
+      w1.structuredContent.cacheInvalidation.passageEntriesInvalidated >= 2,
+      `Expected both stale mainUrl and body-matched digestUrl invalidated, got ${w1.structuredContent.cacheInvalidation.passageEntriesInvalidated}`
+    );
+
+    // 4. Subsequent web_read_passage on mainUrl serves the FRESH v2 snapshot from passageCache (no extra HTTP hit)
+    const hitsBeforeCacheRead = hitsToMain;
+    const rMain2 = await exec.executeTool("web_read_passage", { url: mainUrl, maxChars: 2000 });
+    assert.equal(rMain2.isError, undefined);
+    assert.equal(hitsToMain, hitsBeforeCacheRead, "Fresh v2 snapshot must remain cached in passageCache after watch_delta");
+    assert.equal(rMain2.structuredContent.mode, "http_html_cache");
+    assert.equal(rMain2.structuredContent.publishedDate, "2026-04-09");
+    assert.match(rMain2.structuredContent.passageText, /6\.00%/);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+

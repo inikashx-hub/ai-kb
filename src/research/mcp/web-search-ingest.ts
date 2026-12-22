@@ -25,6 +25,7 @@ import {
   decodeStageMask,
   decodeSyllabusMask,
   inferSyllabusNodesFromText,
+  normalizeCurriculumExam,
 } from "../data/search/curriculum.js";
 import {
   buildQueryMuveraFDE,
@@ -111,6 +112,7 @@ export interface BankingIndexShardItem {
   fact_unit?: string;
   is_current?: boolean;
   temporal_status?: "current" | "superseded" | "historical";
+  prfFeatures?: { entities: string[] };
 }
 
 export interface BankingIndexStateEntry {
@@ -127,6 +129,8 @@ export interface BankingIndexStateEntry {
   authorityTier: WebAuthorityTier;
   verified?: boolean;
   hasEmbedding?: boolean;
+  hasMuveraFde?: boolean;
+  hasLsh?: boolean;
 }
 
 export interface BankingIndexExistingState {
@@ -197,9 +201,18 @@ export type IngestibleWebHit = Partial<SearchHit> &
     url?: string;
     title?: string;
     snippet?: string;
+    promptPrfEntities?: string[];
+    prfFeatures?: { entities?: string[] };
   };
 
-const OFFICIAL_RSS_PROVIDERS = new Set<WebSearchProvider>(["rbi_rss", "sebi_rss", "pib_rss"]);
+const OFFICIAL_RSS_PROVIDERS = new Set<WebSearchProvider>([
+  "rbi_rss",
+  "sebi_rss",
+  "pib_rss",
+  "sbi_careers",
+  "ibps_notices",
+  "budget_releases",
+]);
 
 const INDEX_STOP_WORDS = new Set<string>([
   "the",
@@ -357,6 +370,9 @@ export function inferBankingAuthorityTier(
   hit: IngestibleWebHit,
   syllabusMeta?: BankingSyllabusMeta
 ): WebAuthorityTier {
+  const rawTier = String(hit.authorityTier || "");
+  if (rawTier === "official_primary" || rawTier === "primary_authority") return "primary_authority";
+  if (rawTier === "official_secondary" || rawTier === "official_reference") return "official_reference";
   if (hit.authorityTier) return hit.authorityTier;
   if (hit.provider && OFFICIAL_RSS_PROVIDERS.has(hit.provider)) return "primary_authority";
   if (
@@ -471,12 +487,18 @@ export function buildBankingIndexShardItem(
     computeContentFingerprint(`${title}\n${snippet}\n${syllabusMeta.circularId || ""}\n${syllabusMeta.effectiveDate || date}`);
   const { bodyTf, tokLen, keywords, numbers } = computeCompactBodyTf(indexBody, options.maxTerms || 60);
   const topicSlug = normalizeCircularSlug(syllabusMeta.circularId || title || domain) || "update";
-  const isCircular = Boolean(syllabusMeta.circularId || provider === "rbi_rss" || provider === "sebi_rss");
+  const isCircular = Boolean(
+    syllabusMeta.circularId ||
+      provider === "rbi_rss" ||
+      provider === "sebi_rss" ||
+      provider === "ibps_notices" ||
+      provider === "budget_releases"
+  );
   const isDeepPassage = cleanFull.length >= 600;
   const concepts = Array.from(
     new Set(
       [
-        syllabusMeta.authorityKind,
+        syllabusMeta.authorityKind !== "secondary" ? syllabusMeta.authorityKind : "",
         syllabusMeta.stage,
         syllabusMeta.subject,
         ...(syllabusMeta.circularId ? [syllabusMeta.circularId] : []),
@@ -504,7 +526,7 @@ export function buildBankingIndexShardItem(
           subject: syllabusMeta.subject,
           title,
           snippet,
-          authorityKind: syllabusMeta.authorityKind,
+          authorityKind: syllabusMeta.authorityKind === "secondary" ? "" : syllabusMeta.authorityKind,
           stage: syllabusMeta.stage,
         });
   const syllabusMask = syllabusMeta.syllabusMask || computeSyllabusMask(syllabusNodes);
@@ -513,7 +535,10 @@ export function buildBankingIndexShardItem(
   return {
     url: canonicalUrl,
     doc_id: docId,
-    session: `${syllabusMeta.authorityKind.toUpperCase()} Live Feed (${syllabusMeta.stage})`,
+    session:
+      syllabusMeta.authorityKind === "secondary"
+        ? `Banking Web Feed (${syllabusMeta.stage})`
+        : `${syllabusMeta.authorityKind.toUpperCase()} Live Feed (${syllabusMeta.stage})`,
     kind: isCircular ? "web_circular" : "web_authority",
     doc_type: isDeepPassage ? "l2_digest" : "l1_circular",
     granularity: isDeepPassage ? "L2" : "L1",
@@ -882,7 +907,7 @@ export interface ConsolidatedDeltaSlabSummary {
 }
 
 export interface PlanVerifiedPromotionInput {
-  verdicts?: Array<Partial<WebClaimVerdict>>;
+  verdicts?: Array<Partial<WebClaimVerdict> & { url?: string }>;
   hits?: IngestibleWebHit[];
   fullTextByUrl?: Record<string, string>;
   vecsByUrl?: Record<string, ArrayLike<number> | null | undefined>;
@@ -895,6 +920,7 @@ export interface PlanVerifiedPromotionInput {
   reason?: string;
   nowIso?: string;
   nowMs?: number;
+  promptPrfEntities?: string[];
   policy?: Partial<WebPromotionPolicy>;
 }
 
@@ -1059,8 +1085,9 @@ export function findBaseSyllabusConceptForHit(
 ): BaseSyllabusConceptLink {
   const subject = syllabusMeta.subject || "general-awareness";
   const stage = syllabusMeta.stage || "mains";
-  const fallbackTopicKey = `sbi-po/${subject}/${syllabusMeta.authorityKind || "banking"}`;
-  const fallbackConceptKey = `concept:${subject}:${(syllabusMeta.syllabusNodes?.[0] || syllabusMeta.authorityKind || "general")}`;
+  const safeKind = syllabusMeta.authorityKind && syllabusMeta.authorityKind !== "secondary" ? syllabusMeta.authorityKind : "";
+  const fallbackTopicKey = `sbi-po/${subject}/${safeKind || "banking"}`;
+  const fallbackConceptKey = `concept:${subject}:${syllabusMeta.syllabusNodes?.[0] || safeKind || "general"}`;
   if (!Array.isArray(catalogTopics) || !catalogTopics.length) {
     return {
       baseConceptKey: fallbackConceptKey,
@@ -1081,7 +1108,7 @@ export function findBaseSyllabusConceptForHit(
   for (const topic of catalogTopics) {
     const tk = String(topic?.topic_key || "").trim();
     if (!tk) continue;
-    if (topic.exam && topic.exam !== "sbi-po" && !tk.startsWith("sbi-po/")) continue;
+    if (topic.exam && normalizeCurriculumExam(topic.exam) !== "sbi-po" && !tk.startsWith("sbi-po/")) continue;
 
     let score = 0;
     const matchedTerms: string[] = [];
@@ -1283,7 +1310,15 @@ export function planVerifiedWebPassagePromotion(
       if (!h?.url) continue;
       const canon = canonicalizeWebSearchUrl(h.canonicalUrl || h.url) || h.url;
       if (seenForVerdict.has(canon)) continue;
+      seenForVerdict.add(canon);
       recordVerdictForUrl(canon, v, String(h.quoteSpan || "").slice(0, 280), String(h.quoteFingerprint || ""));
+    }
+    if (v.url) {
+      const canon = canonicalizeWebSearchUrl(v.url) || String(v.url).trim();
+      if (!seenForVerdict.has(canon)) {
+        seenForVerdict.add(canon);
+        recordVerdictForUrl(v.url, v);
+      }
     }
   }
 
@@ -1413,8 +1448,17 @@ export function planVerifiedWebPassagePromotion(
       ? projectVecToMuveraDelta(rawVec, input.fdeTables, policy.muveraSparseTopK)
       : null;
 
+    const prfEntities = Array.isArray(hit?.promptPrfEntities) && hit.promptPrfEntities.length
+      ? hit.promptPrfEntities
+      : Array.isArray(hit?.prfFeatures?.entities) && hit.prfFeatures.entities.length
+        ? hit.prfFeatures.entities
+        : Array.isArray(input.promptPrfEntities) && input.promptPrfEntities.length
+          ? input.promptPrfEntities
+          : [];
+
     const item: BankingIndexShardItem = {
       ...baseItem,
+      ...(prfEntities.length ? { prfFeatures: { entities: prfEntities } } : {}),
       authority_score: authScore,
       delta_layer: aggVerdict ? "web_verified_delta" : "authority_prefetched",
       base_concept_key: baseConcept.baseConceptKey,
@@ -1490,13 +1534,20 @@ export function planVerifiedWebPassagePromotion(
       syllabusMask: item.syllabus_mask,
       keywords: item.keywords,
       authorityTier: item.authority_tier,
-      verified: Boolean(aggVerdict),
-      hasEmbedding: Boolean(projected),
+      verified: Boolean(aggVerdict || (existing && existing.fingerprint === item.fingerprint && existing.verified)),
+      hasEmbedding: Boolean(projected || (existing && existing.fingerprint === item.fingerprint && existing.hasEmbedding)),
+      hasMuveraFde: Boolean(projected?.muveraFde || (existing && existing.fingerprint === item.fingerprint && existing.hasMuveraFde)),
+      hasLsh: Boolean(projected?.lsh || (existing && existing.fingerprint === item.fingerprint && existing.hasLsh)),
     };
   }
 
   const upserts = Array.from(upsertsByDocId.values());
   const baseDescriptor = buildLiveBankingGeneralShardDescriptor(nextEntriesByDocId);
+  const allEntries = Object.values(nextEntriesByDocId);
+  const totalVerifiedCount = allEntries.filter(e => e.verified).length;
+  const totalEmbeddedCount = allEntries.filter(e => e.hasEmbedding).length;
+  const totalMuveraFdeCount = allEntries.filter(e => e.hasMuveraFde).length;
+  const totalLshCount = allEntries.filter(e => e.hasLsh).length;
   return {
     idxPath: LIVE_BANKING_WEB_SHARD_PATH,
     shardId: LIVE_BANKING_WEB_SHARD_ID,
@@ -1507,10 +1558,10 @@ export function planVerifiedWebPassagePromotion(
     shardDescriptor: {
       ...baseDescriptor,
       delta_layer: "web_verified_delta",
-      verified_units_count: upserts.filter(u => u.delta_layer === "web_verified_delta").length,
-      embedded_units_count: withEmbeddingsCount,
-      muvera_fde_count: withMuveraFdeCount,
-      lsh_bucket_count: withLshCount,
+      verified_units_count: totalVerifiedCount,
+      embedded_units_count: totalEmbeddedCount,
+      muvera_fde_count: totalMuveraFdeCount,
+      lsh_bucket_count: totalLshCount,
     },
     residualLinks,
     withEmbeddingsCount,

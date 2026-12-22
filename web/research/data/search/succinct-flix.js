@@ -1477,6 +1477,10 @@ export function buildFlixShardIndex(shardData) {
 export function getFlixRuntime(shardData) {
     if (!shardData || !shardData._flix)
         return null;
+    const expectedDocs = Array.isArray(shardData.items) ? shardData.items.length : null;
+    if (expectedDocs !== null && Number(shardData._flix.n ?? -1) !== expectedDocs) {
+        return null;
+    }
     if (!shardData._flixRuntime) {
         const rt = new FlixRuntimeIndex(shardData._flix);
         Object.defineProperty(shardData, "_flixRuntime", {
@@ -1485,6 +1489,9 @@ export function getFlixRuntime(shardData) {
             enumerable: false,
             configurable: true,
         });
+    }
+    if (expectedDocs !== null && shardData._flixRuntime.numDocs !== expectedDocs) {
+        return null;
     }
     return shardData._flixRuntime;
 }

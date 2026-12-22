@@ -1040,6 +1040,34 @@ export function normalizeOutcomeFilter(outcomeFilter: unknown = ""): string[] | 
   return out.size ? Array.from(out) : null;
 }
 
+export function canonicalizeSubjectTokens(raw: unknown): string[] {
+  const str = String(raw || "").trim().toLowerCase();
+  if (!str) return [];
+  const hyphenated = str.replace(/\s+/g, "-");
+  const spaced = str.replace(/-/g, " ");
+  const out = new Set<string>([str, hyphenated, spaced]);
+  if (str === "ga" || hyphenated === "general-awareness" || str === "general" || str === "awareness") {
+    out.add("ga");
+    out.add("general-awareness");
+    out.add("general awareness");
+    out.add("general");
+    out.add("awareness");
+  } else if (str === "quant" || hyphenated === "quantitative-aptitude") {
+    out.add("quant");
+    out.add("quantitative-aptitude");
+    out.add("quantitative aptitude");
+  } else if (str === "english" || hyphenated === "english-language") {
+    out.add("english");
+    out.add("english-language");
+    out.add("english language");
+  } else if (str === "reasoning" || hyphenated === "reasoning-ability") {
+    out.add("reasoning");
+    out.add("reasoning-ability");
+    out.add("reasoning ability");
+  }
+  return Array.from(out);
+}
+
 export function normalizeSubjectFilter(
   subjectFilter: unknown = null,
   activeSearchSubj: string = "all-study"
@@ -1047,7 +1075,7 @@ export function normalizeSubjectFilter(
   const rawList = Array.isArray(subjectFilter)
     ? subjectFilter
     : subjectFilter
-      ? String(subjectFilter).split(/[\s,|/]+/).filter(Boolean)
+      ? String(subjectFilter).split(/[,|;/]+/).filter(Boolean)
       : [];
   const cleaned = rawList
     .map(s => String(s || "").trim().toLowerCase())
@@ -1057,12 +1085,20 @@ export function normalizeSubjectFilter(
     if (cleaned.length === 1 && cleaned[0] === "all-study") {
       return { mode: "all-study", subjects: null };
     }
-    return { mode: "exact", subjects: new Set(cleaned.filter(s => s !== "all-study")) };
+    const subjSet = new Set<string>();
+    for (const s of cleaned) {
+      if (s !== "all-study") {
+        for (const tok of canonicalizeSubjectTokens(s)) subjSet.add(tok);
+      }
+    }
+    return { mode: "exact", subjects: subjSet };
   }
   const active = String(activeSearchSubj || "all-study").trim().toLowerCase() || "all-study";
   if (active === "all") return { mode: "all", subjects: null };
   if (active === "all-study") return { mode: "all-study", subjects: null };
-  return { mode: "exact", subjects: new Set([active]) };
+  const subjSet = new Set<string>();
+  for (const tok of canonicalizeSubjectTokens(active)) subjSet.add(tok);
+  return { mode: "exact", subjects: subjSet };
 }
 
 const TEMPORAL_VOLATILE_CUE_RE =
@@ -1269,9 +1305,14 @@ export function itemMatchesSubjectPredicate(
   }
   if (subjectSpec.subjects instanceof Set && subjectSpec.subjects.size > 0) {
     if (Array.isArray(target.subjects) && target.subjects.length > 0) {
-      return target.subjects.some((s: any) => subjectSpec.subjects!.has(String(s || "").trim().toLowerCase()));
+      return target.subjects.some((s: unknown) => {
+        const variants = canonicalizeSubjectTokens(s);
+        return variants.some(v => subjectSpec.subjects!.has(v));
+      });
     }
-    return subjectSpec.subjects.has(subj) || (Boolean(srcSubj) && subjectSpec.subjects.has(srcSubj));
+    const subjVars = canonicalizeSubjectTokens(subj);
+    const srcSubjVars = srcSubj ? canonicalizeSubjectTokens(srcSubj) : [];
+    return subjVars.some(v => subjectSpec.subjects!.has(v)) || srcSubjVars.some(v => subjectSpec.subjects!.has(v));
   }
   return true;
 }

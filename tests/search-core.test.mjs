@@ -98,6 +98,7 @@ import {
   RRRBitVec,
   sortedHasPrefixMatch,
   buildFlixShardIndex,
+  getFlixRuntime,
   queryFlixShard,
   STAGE_BIT_BY_NAME,
   EXAM_BIT_BY_NAME,
@@ -4515,6 +4516,25 @@ test("CHSR-RRF Step 2: pre-retrieval exam, stage & syllabus_node bitmask gating 
   assert.equal(matchesSearchPredicates(untaggedItem, preds), true);
   assert.equal(matchesSearchPredicates(untaggedItem, strictPreds), false);
 });
+
+test("getFlixRuntime and queryFlixShard return null if shard.items length mismatches _flix.n", () => {
+  const shard = {
+    shard_key: "sbi-po/temporal",
+    shard_id: "sbi-po-temporal",
+    items: [
+      { doc_id: "d0", subject: "general-awareness", title: "Repo Rate 6.50% (Old)", body_vocab: "repo rate 6.50" },
+      { doc_id: "d1", subject: "general-awareness", title: "Repo Rate 6.00% (Current)", body_vocab: "repo rate 6.00" },
+    ],
+  };
+  buildFlixShardIndex(shard);
+  assert.ok(getFlixRuntime(shard));
+
+  // Simulate post-filter slicing without stripping _flix
+  const sliced = { ...shard, items: [shard.items[1]] };
+  assert.equal(getFlixRuntime(sliced), null);
+  assert.equal(queryFlixShard(sliced, { qTokObj: tokenizeQuery("repo"), rawQ: "repo" }), null);
+});
+
 
 
 

@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import {
   ballCarving,
+  buildBipartiteEntityPassageGraph,
   buildDualHypergraphIndex,
   buildMuveraProjectionTables,
   centerQueryVecs,
@@ -34,6 +35,7 @@ import {
   planVerifiedWebPassagePromotion,
   shouldConsolidateWebDeltas,
 } from './web/lib/web-search-mcp-core.mjs';
+import { evaluateConsolidationRegressionGate } from './web/lib/kb-eval-core.mjs';
 
 const kbCacheByRoot = new Map();
 
@@ -73,6 +75,9 @@ function getRootState(rootDir) {
         dualHypergraph: null,
         mentorRadarLoaded: false,
         mentorRadarTracks: [],
+        lastRegressionEval: null,
+        cachedEntityPassageGraphKey: '',
+        cachedEntityPassageGraph: null,
       },
     });
   }
@@ -105,13 +110,18 @@ export function applyServerKbShardDelta(rootDir = process.cwd(), delta = {}) {
 
 export function consolidateServerKbDeltas(rootDir = process.cwd(), opts = {}) {
   const state = getRootState(rootDir);
-  const mvccRes = state.mvccRegistry.consolidate(opts);
   let webSlab = null;
+  let regressionEval = null;
   const shouldRebuildSlab =
     opts?.rebuildWebSlab !== false &&
     (state.liveWebIndex.pendingDeltaCount > 0 ||
       Object.keys(state.liveWebIndex.entriesByDocId || {}).length > 0 ||
       opts?.forceWebSlab === true);
+
+  let materializedItems = [];
+  let hasMaterialized = false;
+  const nowMs = Number(opts?.nowMs || Date.now()) || Date.now();
+  const prevVersion = Number(state.liveWebIndex.consolidatedSlab?.slabVersion || 0);
 
   if (shouldRebuildSlab) {
     const snap = state.mvccRegistry.beginSnapshot();
@@ -121,12 +131,59 @@ export function consolidateServerKbDeltas(rootDir = process.cwd(), opts = {}) {
     } finally {
       snap.release();
     }
-    const items = Array.isArray(materialized?.items) ? materialized.items : [];
-    if (items.length > 0 || opts?.forceWebSlab === true) {
-      const nowMs = Number(opts?.nowMs || Date.now()) || Date.now();
-      const prevVersion = Number(state.liveWebIndex.consolidatedSlab?.slabVersion || 0);
+    materializedItems = Array.isArray(materialized?.items) ? materialized.items : [];
+    hasMaterialized = true;
+
+    if (
+      (materializedItems.length > 0 || opts?.forceWebSlab === true) &&
+      opts?.skipRegressionGate !== true
+    ) {
+      const previousSlabItems = Object.values(state.liveWebIndex.entriesByDocId || {});
+      regressionEval = evaluateConsolidationRegressionGate({
+        slabItems: materializedItems,
+        previousSlabItems,
+        thresholds: opts?.regressionThresholds,
+        retrieve: opts?.regressionRetrieve,
+        nowMs,
+      });
+      state.liveWebIndex.lastRegressionEval = {
+        gatePassed: regressionEval.gatePassed,
+        evaluatedAt: regressionEval.evaluatedAt,
+        candidateItemCount: regressionEval.candidateItemCount,
+        directDefectCount: regressionEval.directDefectCount,
+        directDefects: regressionEval.directDefects,
+        gateFailures: regressionEval.gateFailures,
+        summaryLine: regressionEval.summaryLine,
+        passRatePct: regressionEval.suiteReport.passRatePct,
+        curriculumLeakageRate: regressionEval.suiteReport.curriculumLeakageRate,
+        staleFactErrorRate: regressionEval.suiteReport.staleFactErrorRate,
+        tableCellExactMatch: regressionEval.suiteReport.tableCellExactMatch,
+        distractorResilience: regressionEval.suiteReport.distractorResilience,
+        meanCompressionPct: regressionEval.suiteReport.meanCompressionPct,
+        meanTermRetention: regressionEval.suiteReport.meanTermRetention,
+      };
+      if (
+        !regressionEval.gatePassed &&
+        opts?.blockOnRegression !== false &&
+        opts?.forceReplaceOnRegression !== true
+      ) {
+        return {
+          ok: false,
+          blockedByRegressionGate: true,
+          activeSlabVersion: prevVersion,
+          pendingDeltaCount: state.liveWebIndex.pendingDeltaCount,
+          regressionEval,
+        };
+      }
+    }
+  }
+
+  const mvccRes = state.mvccRegistry.consolidate(opts);
+
+  if (shouldRebuildSlab && hasMaterialized) {
+    if (materializedItems.length > 0 || opts?.forceWebSlab === true) {
       const built = buildConsolidatedDeltaSlab({
-        items,
+        items: materializedItems,
         existingEntriesByDocId: state.liveWebIndex.entriesByDocId,
         prevSlabVersion: prevVersion,
         nowMs,
@@ -151,7 +208,11 @@ export function consolidateServerKbDeltas(rootDir = process.cwd(), opts = {}) {
       };
     }
   }
-  return { ...mvccRes, ...(webSlab ? { webSlab } : {}) };
+  return {
+    ...mvccRes,
+    ...(webSlab ? { webSlab } : {}),
+    ...(regressionEval ? { regressionEval } : {}),
+  };
 }
 
 export function getServerKbMvccStats(rootDir = process.cwd()) {
@@ -167,6 +228,7 @@ export function getServerKbMvccStats(rootDir = process.cwd()) {
     factsCurrent: allFacts.filter(f => f && f.is_current !== false).length,
     factsSuperseded: allFacts.filter(f => f && f.is_current === false).length,
     supersessionEdgesCount: (state.liveWebIndex.supersessionEdges || []).length,
+    lastRegressionEval: state.liveWebIndex.lastRegressionEval || null,
     recentDeltas: state.mvccRegistry.getRecentDeltas(12),
   };
 }
@@ -404,10 +466,38 @@ export function promoteVerifiedServerWebPassages(rootDir = process.cwd(), payloa
 
   let appliedEpoch = state.liveWebIndex.lastEpoch;
   if (plan.upserts.length > 0) {
+    // Preserve existing vec / MUVERA FDE / LSH fields when upgrading an item without a new vector
+    const prevByDocId = new Map();
+    const needsCarryForward = plan.upserts.some(u => !Array.isArray(u.vec) || u.vec.length === 0);
+    if (needsCarryForward) {
+      const snap = state.mvccRegistry.beginSnapshot();
+      try {
+        const mat = state.mvccRegistry.materializeShardSnapshot(plan.idxPath, null, snap);
+        for (const it of mat?.items || []) {
+          if (it?.doc_id) prevByDocId.set(it.doc_id, it);
+        }
+      } finally {
+        snap.release();
+      }
+    }
+    const mergedUpserts = plan.upserts.map(u => {
+      if (Array.isArray(u.vec) && u.vec.length > 0) return u;
+      const prev = prevByDocId.get(u.doc_id);
+      if (!prev || prev.fingerprint !== u.fingerprint) return u;
+      const carried = {};
+      if (Array.isArray(prev.vec) && prev.vec.length > 0) {
+        carried.vec = prev.vec;
+        carried.vec_dim = prev.vec_dim || prev.vec.length;
+      }
+      if (prev.muvera_fde?.sf) carried.muvera_fde = prev.muvera_fde;
+      if (prev.lsh_signature) carried.lsh_signature = prev.lsh_signature;
+      if (Array.isArray(prev.lsh_buckets)) carried.lsh_buckets = prev.lsh_buckets;
+      return Object.keys(carried).length > 0 ? { ...u, ...carried } : u;
+    });
     const res = applyServerKbShardDelta(rootDir, {
       idxPath: plan.idxPath,
       shardId: plan.shardId,
-      upserts: plan.upserts,
+      upserts: mergedUpserts,
       reason: plan.reason,
       updatedAtMs: nowMs,
     });
@@ -443,6 +533,8 @@ export function promoteVerifiedServerWebPassages(rootDir = process.cwd(), payloa
   }
 
   let consolidated = false;
+  let blockedByRegressionGate = false;
+  let regressionEval = null;
   let consolidationReason = '';
   let slabVersion = state.liveWebIndex.consolidatedSlab?.slabVersion || 0;
   let webSlab = null;
@@ -463,7 +555,11 @@ export function promoteVerifiedServerWebPassages(rootDir = process.cwd(), payloa
         nowMs,
       });
       consolidated = Boolean(cRes?.ok);
-      consolidationReason = decision.reason;
+      blockedByRegressionGate = Boolean(cRes?.blockedByRegressionGate);
+      regressionEval = cRes?.regressionEval || null;
+      consolidationReason = blockedByRegressionGate
+        ? 'blocked_by_regression_gate'
+        : decision.reason;
       slabVersion = cRes?.webSlab?.slabVersion || slabVersion;
       webSlab = cRes?.webSlab || null;
     }
@@ -522,6 +618,8 @@ export function promoteVerifiedServerWebPassages(rootDir = process.cwd(), payloa
     ),
     pendingDeltaCount: state.liveWebIndex.pendingDeltaCount,
     consolidated,
+    ...(blockedByRegressionGate ? { blockedByRegressionGate: true } : {}),
+    ...(regressionEval ? { regressionEval } : {}),
     ...(consolidationReason ? { consolidationReason } : {}),
     ...(slabVersion > 0 ? { slabVersion } : {}),
     ...(webSlab ? { webSlab } : {}),
@@ -898,8 +996,38 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
       }
       return it.is_current !== false;
     });
-    return filtered.length === sh.items.length ? sh : { ...sh, items: filtered };
+    if (filtered.length === sh.items.length) return sh;
+    const { _flix: _droppedFlix, _flixRuntime: _droppedFlixRuntime, ...rest } = sh;
+    return { ...rest, items: filtered };
   };
+
+  let effectiveCatalog = catalog;
+  if (name === 'search_kb_hybrid' && liveDesc && liveDesc.units_count > 0) {
+    const liveMat = filterShardBiTemporal(
+      state.mvccRegistry.materializeShardSnapshot(LIVE_BANKING_WEB_SHARD_PATH, null, mvccSnap)
+    );
+    if (liveMat && Array.isArray(liveMat.items) && liveMat.items.length > 0) {
+      const liveCacheKey = `${state.liveWebIndex.lastEpoch}:${mvccSnap?.version ?? ''}:${effectiveAsOf}:${allowSuperseded ? 1 : 0}:${liveMat.items.length}`;
+      if (state.liveWebIndex.cachedEntityPassageGraphKey !== liveCacheKey) {
+        state.liveWebIndex.cachedEntityPassageGraph = buildBipartiteEntityPassageGraph({
+          existingGraph: baseCatalog.entity_passage_graph || baseCatalog.bipartite_graph || null,
+          entityBridge: baseCatalog.entity_bridge || null,
+          topicGraph: baseCatalog.topic_graph || {},
+          loadedShards: [{ shard_id: liveDesc.shard_id, items: liveMat.items }],
+          allTopics: Array.isArray(baseCatalog.topics) ? baseCatalog.topics : [],
+          generalShards: catalog.general_shards || [],
+          includeDefaultChains: true,
+        });
+        state.liveWebIndex.cachedEntityPassageGraphKey = liveCacheKey;
+      }
+      if (state.liveWebIndex.cachedEntityPassageGraph) {
+        effectiveCatalog = {
+          ...catalog,
+          entity_passage_graph: state.liveWebIndex.cachedEntityPassageGraph,
+        };
+      }
+    }
+  }
 
   const adapters = {
     b2BaseUrl,
@@ -917,12 +1045,12 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
           state.mvccRegistry.materializeShardSnapshot(p, loadShard(state, p), snap || mvccSnap)
         ),
       loadBootstrap: () => {
-        const fdeRouter = loadFdeRouter(state, catalog);
+        const fdeRouter = loadFdeRouter(state, effectiveCatalog);
         return {
-          catalog,
+          catalog: effectiveCatalog,
           fdeRouter,
           fdeTables: state.fdeTables,
-          sessions: kbData.sessions || catalog.sessions || [],
+          sessions: kbData.sessions || effectiveCatalog.sessions || [],
         };
       },
       embedQuery: ({ query: q, signal }) => embedQueryClausesServer(state, q, ctx, signal),
@@ -952,8 +1080,8 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
     getTopics: () =>
       Array.isArray(kbData.topics) && kbData.topics.length
         ? kbData.topics
-        : Array.isArray(catalog.topics)
-        ? catalog.topics
+        : Array.isArray(effectiveCatalog.topics)
+        ? effectiveCatalog.topics
         : [],
     loadPackText: (targetUrl, opts = {}) =>
       loadPackContent(state, targetUrl, b2BaseUrl, opts?.signal || abortSignal),
@@ -965,8 +1093,8 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
       ),
     loadShardsForLookup: () => {
       const allShardMeta = [
-        ...(catalog.topics || []).map(t => ({ idx_path: t.idx_path })),
-        ...(catalog.general_shards || []).map(s => ({ idx_path: s.idx_path })),
+        ...(effectiveCatalog.topics || []).map(t => ({ idx_path: t.idx_path })),
+        ...(effectiveCatalog.general_shards || []).map(s => ({ idx_path: s.idx_path })),
       ];
       const loaded = [];
       for (const sm of allShardMeta) {

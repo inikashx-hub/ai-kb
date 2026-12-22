@@ -8,6 +8,30 @@
 export const QBAT_MODES = ['auto', 'performance', 'consistency'] as const;
 export const QBAT_DEFAULT_TARGET_RECALL = 0.95;
 
+import type { KtQueryProfile } from './search/knowledge-tracing.js';
+
+export interface QbatResidualSearchBudget {
+  forceRound2: boolean;
+  maxRounds: number;
+  extraSubQueries: number;
+  extraMaxHits: number;
+  reason: string;
+}
+
+export interface QbatKtAllocationSummary {
+  matched: boolean;
+  primaryTopicKey: string;
+  primaryTopic: string;
+  recommendedMode: 'fast' | 'balanced' | 'deep';
+  hasHighConfMistake: boolean;
+  prerequisitePenalty: number;
+  maxUrgency: number;
+  minEffectiveMastery: number;
+  boostFactor: number;
+  triggeredByPrereqs: string[];
+  reason: string;
+}
+
 export interface QbatProfile {
   a: number;
   b: number;
@@ -403,17 +427,35 @@ export function allocateSearchAndContextBudgets({
   role = 'search',
   baseSearchParams = {},
   baseContextParams = {},
+  knowledgeTracing = null,
 }: {
   features?: any;
   config?: any;
   role?: string;
   baseSearchParams?: Record<string, any>;
   baseContextParams?: Record<string, any>;
+  knowledgeTracing?: KtQueryProfile | null;
 } = {}) {
   const normConfig = normalizeQbatConfig(config);
-  const policy = resolveQbatPolicyForRole(normConfig, role);
+  const ktActive = Boolean(knowledgeTracing && knowledgeTracing.matched);
+  const ktDeep = Boolean(ktActive && knowledgeTracing?.recommendedMode === 'deep');
+  const ktHighConf = Boolean(ktActive && knowledgeTracing?.hasHighConfMistake);
+  const ktPrereqPen = ktActive ? Number(knowledgeTracing?.prerequisitePenalty || 0) : 0;
+  const ktUrgency = ktActive ? Number(knowledgeTracing?.maxUrgency || 0) : 0;
+
+  const basePolicy = resolveQbatPolicyForRole(normConfig, role);
+  // TutorLLM + CPF: weak/high-confidence-error/prerequisite-decayed topics escalate auto policy to consistency (higher recall).
+  const policy = ktDeep && basePolicy.modeUsed === 'performance' && basePolicy.modeConfigured === 'auto'
+    ? {
+        ...basePolicy,
+        modeUsed: 'consistency',
+        profile: normConfig.profiles.consistency,
+      }
+    : basePolicy;
   const pred = predictQbatBudget(features, policy);
-  const h = pred.hardnessScore;
+  const h = ktActive
+    ? clampNum(Math.max(pred.hardnessScore, 0.35 + ktUrgency * 0.55 + (ktHighConf ? 0.14 : 0) + ktPrereqPen * 0.2), 0, 1, pred.hardnessScore)
+    : pred.hardnessScore;
   const isPerf = policy.modeUsed === 'performance';
   const isSide = policy.role === 'side' || policy.role === 'btw';
   const hasFilter = Boolean(features?.hasFilter && Number(features?.filterSelectivity ?? 1) < 0.999);
@@ -535,28 +577,70 @@ export function allocateSearchAndContextBudgets({
         ? 'qbat_balanced'
         : 'qbat_expanded';
 
+  const ktTopicBonus = ktDeep ? 2 : ktActive && knowledgeTracing?.dueForRevision ? 1 : 0;
+  const ktHopBonus = ktDeep || ktPrereqPen >= 0.22 ? 1 : 0;
+  const ktRefBonus = ktDeep ? 1.35 : ktActive ? 1.15 : 1.0;
+  const ktPackBonus = ktDeep ? 1 : 0;
+
+  const finalSearchBudget = {
+    minTopics: Math.min(Math.max(baseMaxTopics, pred.maxBudget) + ktTopicBonus, effMinTopics + (ktDeep ? 1 : 0)),
+    maxTopics: Math.max(effMinTopics + (ktDeep ? 1 : 0), effMaxTopics + ktTopicBonus),
+    maxHopTopics: effHopTopics + ktHopBonus,
+    maxHopGeneral: effHopGeneral + (ktPrereqPen >= 0.25 ? 1 : 0),
+    maxRefinements: Math.round(effMaxRefinements * ktRefBonus),
+    topKCutoff: Math.round(effTopKCutoff * (ktDeep ? 1.25 : ktActive ? 1.1 : 1.0)),
+    minCutFactor: ktActive
+      ? Number(clampNum(minCutFactor - (ktDeep ? 0.08 : 0.03), 0.18, 0.68, minCutFactor).toFixed(3))
+      : minCutFactor,
+  };
+
+  const finalContextBudget = {
+    maxRetrievedPacks: Math.min(8, maxRetrievedPacks + ktPackBonus),
+    perDocChars: Math.min(6400, Math.round(perDocChars * (ktDeep ? 1.18 : 1.0))),
+    perTopicRollupChars: Math.min(9600, Math.round(perTopicRollupChars * (ktDeep ? 1.18 : 1.0))),
+    maxChars: Math.min(48000, Math.round(maxChars * (ktDeep ? 1.18 : 1.0))),
+    minRelativeScore: ktDeep
+      ? Number(clampNum(minRelativeScore - 0.06, 0.1, 0.48, minRelativeScore).toFixed(3))
+      : minRelativeScore,
+  };
+
+  const residualSearchBudget: QbatResidualSearchBudget | undefined = ktActive && knowledgeTracing
+    ? {
+        forceRound2: Boolean(knowledgeTracing.shouldForceResidualRound2),
+        maxRounds: knowledgeTracing.shouldForceResidualRound2 ? 2 : 1,
+        extraSubQueries: Math.max(0, Number(knowledgeTracing.extraSubQueries || 0)),
+        extraMaxHits: Math.max(0, Number(knowledgeTracing.extraMaxHits || 0)),
+        reason: knowledgeTracing.reason || 'kt_priority',
+      }
+    : undefined;
+
+  const ktSummary: QbatKtAllocationSummary | undefined = ktActive && knowledgeTracing
+    ? {
+        matched: true,
+        primaryTopicKey: knowledgeTracing.primaryTopic?.topicKey || '',
+        primaryTopic: knowledgeTracing.primaryTopic?.topic || '',
+        recommendedMode: knowledgeTracing.recommendedMode,
+        hasHighConfMistake: ktHighConf,
+        prerequisitePenalty: ktPrereqPen,
+        maxUrgency: ktUrgency,
+        minEffectiveMastery: knowledgeTracing.minEffectiveMastery,
+        boostFactor: knowledgeTracing.boostFactor,
+        triggeredByPrereqs: [...knowledgeTracing.triggeredByPrereqs],
+        reason: knowledgeTracing.reason,
+      }
+    : undefined;
+
   return {
     policy,
     features,
     prediction: pred,
-    tierLabel,
-    searchBudget: {
-      minTopics: effMinTopics,
-      maxTopics: effMaxTopics,
-      maxHopTopics: effHopTopics,
-      maxHopGeneral: effHopGeneral,
-      maxRefinements: effMaxRefinements,
-      topKCutoff: effTopKCutoff,
-      minCutFactor,
-    },
+    tierLabel: ktDeep ? 'qbat_kt_deep' : tierLabel,
+    searchBudget: finalSearchBudget,
     earlyStopBudget,
-    contextBudget: {
-      maxRetrievedPacks,
-      perDocChars,
-      perTopicRollupChars,
-      maxChars,
-      minRelativeScore,
-    },
+    contextBudget: finalContextBudget,
+    ...(ktSummary ? { recommendedSearchMode: ktSummary.recommendedMode } : {}),
+    ...(residualSearchBudget ? { residualSearchBudget } : {}),
+    ...(ktSummary ? { knowledgeTracing: ktSummary } : {}),
   };
 }
 

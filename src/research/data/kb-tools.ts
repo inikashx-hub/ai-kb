@@ -669,7 +669,7 @@ export async function executeKbToolCore(
         const filtered: any[] = [];
         for (let i = 0; i < pooledTop.length && filtered.length < effectiveTopK; i++) {
           const c = pooledTop[i];
-          if (i === 0 || c?.llmVerified || c?.viaResidualHop || c?.viaBridge || getSc(c) >= topSc * minRel) {
+          if (i === 0 || c?.llmVerified || c?.viaResidualHop || c?.viaBridge || (c?.viaGraph && Number(c?.pprItemScore || 0) > 0) || getSc(c) >= topSc * minRel) {
             filtered.push(c);
           }
         }
@@ -789,6 +789,7 @@ export async function executeKbToolCore(
         graphExpandedShards: out.graphTopicSet.size + out.graphGenSet.size,
         graphEdgeReasons: out.graphEdgeReasons || {},
         pprMeta: out.pprMeta || null,
+        ppr: out.pprMeta || null,
         dualHypergraphMeta: rawDualHg
           ? {
               ...rawDualHg.stats,

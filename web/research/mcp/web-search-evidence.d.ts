@@ -1,3 +1,4 @@
+import { type KnowledgeTracingState, type KtQueryProfile } from "../data/search/knowledge-tracing.js";
 import { type SearchHit, type TemporalWebSearchPolicy, type WebAuthorityTier } from "./web-search-normalize.js";
 import type { ColPaliPagePatch } from "./web-search-layout.js";
 export interface WebMarkdownChunk {
@@ -121,7 +122,7 @@ export declare function computeWebCandidateRiskSignals({ url, domain, rawTitle, 
     riskBump: number;
     reasons: string[];
 };
-export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesByUrl, temporalPolicy, queryVecs, clauseWeights, docVecsByUrl, chunkVecsByUrl, exam, exams, stage, stages, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, maxHits, nowMs, }?: {
+export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesByUrl, temporalPolicy, queryVecs, clauseWeights, docVecsByUrl, chunkVecsByUrl, exam, exams, stage, stages, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, knowledgeTracing, maxHits, nowMs, }?: {
     query?: string;
     hits?: SearchHit[];
     prefetchedPassagesByUrl?: Map<string, {
@@ -143,6 +144,7 @@ export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesB
     syllabusNodes?: string[];
     syllabusMask?: number;
     curriculumStrict?: boolean;
+    knowledgeTracing?: KnowledgeTracingState | KtQueryProfile | null;
     maxHits?: number;
     nowMs?: number;
 }): {
@@ -151,6 +153,17 @@ export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesB
     temporalPolicy: TemporalWebSearchPolicy;
     evidencePruning: EvidencePruningStats;
     curriculumPrunedCount?: number;
+    knowledgeTracing?: {
+        matched: boolean;
+        primaryTopic: string;
+        recommendedMode: "fast" | "balanced" | "deep";
+        boostedHitsCount: number;
+        maxBoostFactor: number;
+        hasHighConfMistake: boolean;
+        prerequisitePenalty: number;
+        triggeredByPrereqs: string[];
+        reason: string;
+    };
 };
 export declare function buildWebFilterCandidatePool(rerankedCandidates?: any[], maxPool?: number): any[];
 export declare function applyWebAmbiguityFilterResults({ rerankedCandidates, rerankedHits, parsedVerdict, query, maxPool, }: {

@@ -71,18 +71,32 @@ function buildProvenanceForGrid(headers, rows, spansByKey = {}) {
     }
     return out;
 }
+function sanitizeTableMarkerToken(raw = "") {
+    return String(raw || "")
+        .replace(/\r?\n+/g, " ")
+        .replace(/\|/g, "/")
+        .replace(/\[/g, "(")
+        .replace(/\]/g, ")")
+        .replace(/\s+/g, " ")
+        .trim();
+}
 function formatTableToAtomicMarkdown(tbl) {
     const colCount = Math.max(1, tbl.headers.length, ...tbl.rows.map(r => r.length));
     const safeHeaders = Array.from({ length: colCount }, (_, i) => {
         const h = escapeMdPipeCell(tbl.headers[i] || "");
         return h || `Col ${i + 1}`;
     });
-    const headerToken = safeHeaders.map(h => h.replace(/;/g, ",")).join("; ");
+    const safeTableId = sanitizeTableMarkerToken(tbl.tableId).replace(/[:\s]+/g, "-") || "tbl";
+    const headerToken = Array.from({ length: colCount }, (_, i) => {
+        const rawH = sanitizeTableMarkerToken(tbl.headers[i] || "").replace(/;/g, ",");
+        return rawH || `Col ${i + 1}`;
+    }).join("; ");
     const pageTag = tbl.consolidatedFromPages && tbl.consolidatedFromPages.length > 1
         ? `pages: ${tbl.consolidatedFromPages[0]}-${tbl.consolidatedFromPages[tbl.consolidatedFromPages.length - 1]}`
         : `page: ${tbl.pageStart}`;
-    const capPart = tbl.caption ? `: ${escapeMdPipeCell(tbl.caption)}` : "";
-    const marker = `**[Table ${tbl.tableId}${capPart} | headers: ${headerToken} | ${pageTag}]**`;
+    const cleanCaption = tbl.caption ? sanitizeTableMarkerToken(tbl.caption) : "";
+    const capPart = cleanCaption ? `: ${cleanCaption}` : "";
+    const marker = `**[Table ${safeTableId}${capPart} | headers: ${headerToken} | ${pageTag}]**`;
     const lines = [marker];
     lines.push(`| ${safeHeaders.join(" | ")} |`);
     lines.push(`| ${safeHeaders.map(() => "---").join(" | ")} |`);
@@ -151,8 +165,13 @@ export function consolidateCrossPageTables(candidates) {
                 const prevSig = normalizeHeaderSignature(prev.headers);
                 const curSig = normalizeHeaderSignature(cur.headers);
                 const headersMatch = prevSig.length > 0 && prevSig === curSig;
+                const prevSecNorm = normalizeHeaderSignature(prev.sectionHeading ? [prev.sectionHeading] : []);
+                const curSecNorm = normalizeHeaderSignature(cur.sectionHeading ? [cur.sectionHeading] : []);
+                const sameOrUnsetSection = !prevSecNorm || !curSecNorm || prevSecNorm === curSecNorm;
                 const headlessContinuation = !cur.hasExplicitHeader &&
-                    (cur.separatedOnlyByPageNoise || cur.continuationHint || cur.pageNumber > prevBucket.pages[prevBucket.pages.length - 1]);
+                    (cur.separatedOnlyByPageNoise ||
+                        cur.continuationHint ||
+                        (cur.pageNumber > prevBucket.pages[prevBucket.pages.length - 1] && sameOrUnsetSection));
                 if (headersMatch || headlessContinuation) {
                     const rowsToAppend = [];
                     if (!headersMatch && cur.headers.some(h => h.trim().length > 0)) {
@@ -285,7 +304,14 @@ function parseSingleHtmlDataTable(tableHtml, pageNumber, sectionHeading, separat
         }
         rowHasTh[rIdx] = foundTh;
     }
-    const nonEmptyGrid = grid.filter(r => r.some(c => String(c || "").trim().length > 0));
+    const nonEmptyEntries = [];
+    for (let i = 0; i < grid.length; i += 1) {
+        const row = grid[i];
+        if (Array.isArray(row) && row.some(c => String(c || "").trim().length > 0)) {
+            nonEmptyEntries.push({ rawIdx: i, row });
+        }
+    }
+    const nonEmptyGrid = nonEmptyEntries.map(e => e.row);
     if (!nonEmptyGrid.length)
         return null;
     const colCount = Math.max(...nonEmptyGrid.map(r => r.length));
@@ -320,7 +346,8 @@ function parseSingleHtmlDataTable(tableHtml, pageNumber, sectionHeading, separat
     if (headerRowCount === 0) {
         headerRowCount = 1;
     }
-    const rawHeaderRows = nonEmptyGrid.slice(0, Math.min(headerRowCount, nonEmptyGrid.length));
+    const clampedHeaderCount = Math.min(headerRowCount, nonEmptyGrid.length);
+    const rawHeaderRows = nonEmptyGrid.slice(0, clampedHeaderCount);
     const headers = Array.from({ length: colCount }, (_, c) => {
         const parts = [];
         for (const hr of rawHeaderRows) {
@@ -330,7 +357,21 @@ function parseSingleHtmlDataTable(tableHtml, pageNumber, sectionHeading, separat
         }
         return parts.join(" / ") || `Col ${c + 1}`;
     });
-    const dataRows = nonEmptyGrid.slice(rawHeaderRows.length).map(r => Array.from({ length: colCount }, (_, c) => String(r[c] ?? "").trim()));
+    const dataEntries = nonEmptyEntries.slice(clampedHeaderCount);
+    const dataRows = dataEntries.map(e => Array.from({ length: colCount }, (_, c) => String(e.row[c] ?? "").trim()));
+    // Remap raw <tr> row indices in spansByKey onto 0-based dataRows indices
+    const rawToDataRowIdx = new Map();
+    for (let di = 0; di < dataEntries.length; di += 1) {
+        rawToDataRowIdx.set(dataEntries[di].rawIdx, di);
+    }
+    const remappedSpans = {};
+    for (const [key, span] of Object.entries(spansByKey)) {
+        const [rawRowStr, colStr] = key.split(":");
+        const dataRowIdx = rawToDataRowIdx.get(Number(rawRowStr));
+        if (dataRowIdx !== undefined) {
+            remappedSpans[`${dataRowIdx}:${colStr}`] = span;
+        }
+    }
     const continuationHint = hasContinuationTextMarker(caption) ||
         hasContinuationTextMarker(headers.join(" "));
     return {
@@ -343,7 +384,7 @@ function parseSingleHtmlDataTable(tableHtml, pageNumber, sectionHeading, separat
         pageNumber,
         separatedOnlyByPageNoise,
         continuationHint,
-        cellProvenance: buildProvenanceForGrid(headers, dataRows, spansByKey),
+        cellProvenance: buildProvenanceForGrid(headers, dataRows, remappedSpans),
     };
 }
 function extractChartRegionsFromHtmlChunk(htmlChunk, pageNumber, sectionHeading, existingChartCount) {
@@ -487,6 +528,8 @@ function buildSymbolicLayoutGraph(docTitle, segments, tables, charts, pageCount)
     const edges = [];
     const multiColumnPageList = [];
     const headingStack = [];
+    const pageBreakNodeIdByPage = new Map();
+    const pendingTableContinuations = [];
     let prevOrderNodeId = "";
     for (let i = 0; i < segments.length; i += 1) {
         const seg = segments[i];
@@ -531,7 +574,10 @@ function buildSymbolicLayoutGraph(docTitle, segments, tables, charts, pageCount)
                 edges.push({ from: parentId, to: nodeId, relation: "describes_table" });
             }
             if (tbl?.consolidatedFromPages && tbl.consolidatedFromPages.length > 1) {
-                edges.push({ from: nodeId, to: nodeId, relation: "continues_table" });
+                pendingTableContinuations.push({
+                    tableNodeId: nodeId,
+                    pages: tbl.consolidatedFromPages.filter(p => p > tbl.pageStart),
+                });
             }
         }
         else if (seg.kind === "chart" && seg.chartIndex !== undefined) {
@@ -551,6 +597,7 @@ function buildSymbolicLayoutGraph(docTitle, segments, tables, charts, pageCount)
             }
         }
         else if (seg.kind === "page_break") {
+            pageBreakNodeIdByPage.set(seg.pageNumber, nodeId);
             nodes.push({
                 nodeId,
                 type: "page_break",
@@ -578,6 +625,14 @@ function buildSymbolicLayoutGraph(docTitle, segments, tables, charts, pageCount)
             edges.push({ from: prevOrderNodeId, to: nodeId, relation: "next_in_order" });
         }
         prevOrderNodeId = nodeId;
+    }
+    for (const cont of pendingTableContinuations) {
+        for (const pg of cont.pages) {
+            const targetBreakNodeId = pageBreakNodeIdByPage.get(pg);
+            if (targetBreakNodeId && targetBreakNodeId !== cont.tableNodeId) {
+                edges.push({ from: cont.tableNodeId, to: targetBreakNodeId, relation: "continues_table" });
+            }
+        }
     }
     multiColumnPageList.sort((a, b) => a - b);
     return {
@@ -655,10 +710,61 @@ function summarizeLayoutGraph(layoutGraph, tables, charts) {
  * Preserves atomic tables with headers/rowspan/colspan, multi-column layout separation,
  * cross-page table consolidation, and DI chart descriptors.
  */
+function extractHtmlPublishedDate(html) {
+    const headSlice = html.slice(0, 48_000);
+    const normalizeIso = (raw) => {
+        const s = String(raw || "").trim();
+        if (!s)
+            return "";
+        const isoPrefix = s.match(/^(\d{4}-\d{2}-\d{2})(?:[T\s]|$)/);
+        if (isoPrefix)
+            return isoPrefix[1];
+        const parsed = Date.parse(s);
+        if (Number.isFinite(parsed)) {
+            return new Date(parsed).toISOString().slice(0, 10);
+        }
+        return "";
+    };
+    const metaTags = headSlice.matchAll(/<meta\s+([^>]*?)>/gi);
+    const dateKeys = new Set([
+        "article:published_time",
+        "og:updated_time",
+        "article:modified_time",
+        "datepublished",
+        "publishdate",
+        "pubdate",
+        "dc.date",
+        "dc.date.issued",
+        "date",
+    ]);
+    for (const m of metaTags) {
+        const attrs = parseTagAttrs(m[1] || "");
+        const key = String(attrs.property || attrs.name || attrs.itemprop || "").trim().toLowerCase();
+        if (dateKeys.has(key) && attrs.content) {
+            const norm = normalizeIso(attrs.content);
+            if (norm)
+                return norm;
+        }
+    }
+    const ldMatch = headSlice.match(/"date(?:Published|Modified)"\s*:\s*"([^"]{8,40})"/i);
+    if (ldMatch?.[1]) {
+        const norm = normalizeIso(ldMatch[1]);
+        if (norm)
+            return norm;
+    }
+    const timeMatch = headSlice.match(/<time\b[^>]*datetime\s*=\s*["']([^"']{8,40})["']/i);
+    if (timeMatch?.[1]) {
+        const norm = normalizeIso(timeMatch[1]);
+        if (norm)
+            return norm;
+    }
+    return "";
+}
 export function extractLayoutAwareHtmlDocument(rawHtml = "", baseUrl = "", maxChars = 12000) {
     const html = String(rawHtml || "");
     const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
     const title = titleMatch ? stripTagsCompact(titleMatch[1]).slice(0, 220) : "";
+    const publishedDate = extractHtmlPublishedDate(html);
     // Strip scripts, styles, noscript, template — preserve <svg> temporarily for DI chart inspection
     const bodyHtml = html
         .replace(/<script[\s\S]*?<\/script>/gi, " ")
@@ -885,6 +991,7 @@ export function extractLayoutAwareHtmlDocument(rawHtml = "", baseUrl = "", maxCh
         colpaliPatches,
         pageCount: totalPages,
         sourceFormat: "html",
+        ...(publishedDate ? { publishedDate } : {}),
     };
 }
 function unescapePdfLiteral(raw = "") {
@@ -954,7 +1061,10 @@ function decodePdfHexString(hexRaw = "") {
         .map(b => (b >= 32 && b <= 126) || b === 9 || b === 10 || b === 13 ? String.fromCharCode(b) : " ")
         .join("");
 }
-function extractPdfContentStreams(pdfBytes, inflateFn) {
+const DEFAULT_MAX_PDF_STREAM_BYTES = 2 * 1024 * 1024;
+const DEFAULT_MAX_PDF_TOTAL_BYTES = 8 * 1024 * 1024;
+const PDF_IMAGE_DO_RE = /\/(?:Im|Img|Image|Fig|Chart|XObj?)\w*\s+Do\b/i;
+function extractPdfContentStreams(pdfBytes, inflateFn, { maxStreamDecompressedBytes = DEFAULT_MAX_PDF_STREAM_BYTES, maxTotalDecompressedBytes = DEFAULT_MAX_PDF_TOTAL_BYTES, } = {}) {
     // Decode PDF bytes cleanly as Latin-1 so stream byte offsets match character indices 1:1
     let raw = "";
     const chunkSize = 16384;
@@ -967,7 +1077,8 @@ function extractPdfContentStreams(pdfBytes, inflateFn) {
         raw += piece;
     }
     const out = [];
-    const streamRe = /(<<[\s\S]{0,1200}?>>)\s*stream\r?\n/gi;
+    const streamRe = /(<<[\s\S]{0,1200}?>>)\s*stream[ \t]*\r?\n/gi;
+    let totalDecompressed = 0;
     let match;
     while ((match = streamRe.exec(raw)) !== null) {
         const dict = match[1] || "";
@@ -982,28 +1093,48 @@ function extractPdfContentStreams(pdfBytes, inflateFn) {
         }
         const isImageObj = /\/Subtype\s*\/Image\b/i.test(dict);
         if (isImageObj) {
-            out.push({ content: "", hasImageXObj: true });
+            const wMatch = dict.match(/\/Width\s+(\d+)/i);
+            const hMatch = dict.match(/\/Height\s+(\d+)/i);
+            const imageWidth = wMatch ? Number.parseInt(wMatch[1], 10) : undefined;
+            const imageHeight = hMatch ? Number.parseInt(hMatch[1], 10) : undefined;
+            out.push({
+                content: "",
+                hasImageXObj: true,
+                isStandaloneImage: true,
+                ...(imageWidth ? { imageWidth } : {}),
+                ...(imageHeight ? { imageHeight } : {}),
+            });
             streamRe.lastIndex = endIdx + 9;
             continue;
         }
         const isFlate = /\/FlateDecode\b/i.test(dict);
         let streamText = "";
         if (isFlate && typeof inflateFn === "function") {
+            if (totalDecompressed >= maxTotalDecompressedBytes) {
+                streamRe.lastIndex = endIdx + 9;
+                continue;
+            }
             const sliceBytes = pdfBytes.subarray(streamStart, streamEnd);
-            const decompressed = inflateFn(sliceBytes);
-            if (decompressed && decompressed.length > 0) {
-                let decStr = "";
-                for (let k = 0; k < decompressed.length; k += 1) {
-                    decStr += String.fromCharCode(decompressed[k]);
+            if (sliceBytes.length <= maxStreamDecompressedBytes) {
+                const decompressed = inflateFn(sliceBytes);
+                if (decompressed &&
+                    decompressed.length > 0 &&
+                    decompressed.length <= maxStreamDecompressedBytes &&
+                    totalDecompressed + decompressed.length <= maxTotalDecompressedBytes) {
+                    totalDecompressed += decompressed.length;
+                    let decStr = "";
+                    for (let k = 0; k < decompressed.length; k += 1) {
+                        decStr += String.fromCharCode(decompressed[k]);
+                    }
+                    streamText = decStr;
                 }
-                streamText = decStr;
             }
         }
         else if (!isFlate) {
             streamText = raw.slice(streamStart, streamEnd);
         }
         if (streamText && (/\bBT\b/.test(streamText) || /\bDo\b/.test(streamText))) {
-            out.push({ content: streamText, hasImageXObj: /\/Im\d*\s+Do\b/.test(streamText) });
+            out.push({ content: streamText, hasImageXObj: PDF_IMAGE_DO_RE.test(streamText) });
         }
         streamRe.lastIndex = endIdx + 9;
     }
@@ -1272,7 +1403,7 @@ function clusterPdfRunsIntoPageLayout(runs, pageNumber, sectionHeading, hasImage
         const firstRow = gridRows[0];
         const dataRows = gridRows.slice(1);
         const firstRowHasNums = firstRow.filter(c => /^\d+(?:\.\d+)?%?$/.test(c.trim())).length >= 2;
-        const sepByNoise = lastTableEndedIdx >= 0 ? noiseFreeTextSinceLastTable <= 40 : noiseFreeTextSinceLastTable <= 40;
+        const sepByNoise = noiseFreeTextSinceLastTable <= 40;
         const cand = {
             caption: "",
             sectionHeading: prevSection,
@@ -1390,9 +1521,17 @@ export function extractLayoutAwarePdfDocument(pdfBytesInput, { url = "", title =
     const headings = [];
     let activePage = 0;
     let activeSection = title || "";
+    const standaloneImages = [];
     for (const st of contentStreams) {
+        if (!st.content && st.isStandaloneImage) {
+            standaloneImages.push({
+                pageNumber: Math.max(1, activePage || 1),
+                width: st.imageWidth,
+                height: st.imageHeight,
+            });
+            continue;
+        }
         if (!st.content && st.hasImageXObj) {
-            // Standalone image XObject referenced on the current/next page
             continue;
         }
         const runs = parsePdfStreamTextRuns(st.content);
@@ -1433,6 +1572,44 @@ export function extractLayoutAwarePdfDocument(pdfBytesInput, { url = "", title =
                 allRawSegments.push(seg);
             }
         }
+    }
+    // Surface standalone /Subtype /Image XObjects as ColPali figure descriptors (or enrich generic /Do placeholders with dimensions)
+    for (const img of standaloneImages) {
+        const dimText = img.width && img.height ? `${img.width}x${img.height}px` : "";
+        const dimLabel = dimText ? ` (${dimText})` : "";
+        const existingForPage = allCharts.filter(c => c.pageNumber === img.pageNumber);
+        if (existingForPage.length > 0) {
+            if (dimText) {
+                const target = existingForPage.find(c => c.seriesSummary.includes("embedded raster/vector chart region")) ||
+                    existingForPage.find(c => !/\d+x\d+px/.test(c.seriesSummary));
+                if (target) {
+                    target.title = `${target.title}${dimLabel}`.slice(0, 160);
+                    if (!target.axisLabels.includes(dimText)) {
+                        target.axisLabels = [...target.axisLabels, dimText];
+                    }
+                    target.seriesSummary = `${target.seriesSummary}${dimLabel}`.slice(0, 280);
+                }
+            }
+            continue;
+        }
+        const seq = allCharts.length + 1;
+        const ch = {
+            chartId: `chart-${seq}`,
+            pageNumber: img.pageNumber,
+            gridCell: `r${Math.floor((seq - 1) / 2) % 2}c${(seq - 1) % 2}`,
+            title: `Embedded Figure / Image XObject${dimLabel}`,
+            axisLabels: dimText ? [dimText] : [],
+            seriesSummary: `PDF Page ${img.pageNumber} embedded image XObject${dimLabel}`,
+            sectionHeading: activeSection,
+        };
+        const chIdx = allCharts.length;
+        allCharts.push(ch);
+        allRawSegments.push({
+            kind: "chart",
+            text: `### [DI Chart ${ch.chartId}] ${ch.title}`,
+            pageNumber: img.pageNumber,
+            chartIndex: chIdx,
+        });
     }
     const { tables, mergedCandidateToTableIdx } = consolidateCrossPageTables(allRawTables);
     const emittedTables = {};

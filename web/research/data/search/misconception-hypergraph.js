@@ -336,9 +336,9 @@ function inferErrorCategoryFromText(text) {
 function extractContrastFromText(sentence) {
     const clean = String(sentence || "").replace(/\s+/g, " ").trim();
     const patterns = [
-        /(?:do\s+not|don['’]?t|never)\s+confuse\s+([A-Za-z0-9 %()./&'-]{2,42}?)\s+with\s+([A-Za-z0-9 %()./&'-]{2,42}?)(?:[.,;:!?]|$|\s+(?:as|because|since|while|when|in|for|under)\b)/i,
-        /([A-Za-z0-9 %()./&'-]{2,42}?)\s+is\s+(?:often\s+)?confused\s+with\s+([A-Za-z0-9 %()./&'-]{2,42}?)(?:[.,;:!?]|$|\s+(?:as|because|since|while|when|in|for)\b)/i,
-        /([A-Za-z0-9 %()./&'-]{2,42}?)\s+not\s+to\s+be\s+confused\s+with\s+([A-Za-z0-9 %()./&'-]{2,42}?)(?:[.,;:!?]|$|\s+(?:as|because|since|while|when|in|for)\b)/i,
+        /(?:do\s+not|don['’]?t|never|often|frequently|students?\s+(?:often\s+)?)\s*confuse\s+([A-Za-z0-9 %()./&'-]{2,42}?)\s+with\s+([A-Za-z0-9 %()./&'-]{2,42}?)(?:[.,;:!?]|$|\s+(?:as|because|since|while|when|in|for|under|during)\b)/i,
+        /([A-Za-z0-9 %()./&'-]{2,42}?)\s+is\s+(?:often\s+)?confused\s+with\s+([A-Za-z0-9 %()./&'-]{2,42}?)(?:[.,;:!?]|$|\s+(?:as|because|since|while|when|in|for|during)\b)/i,
+        /([A-Za-z0-9 %()./&'-]{2,42}?)\s+not\s+to\s+be\s+confused\s+with\s+([A-Za-z0-9 %()./&'-]{2,42}?)(?:[.,;:!?]|$|\s+(?:as|because|since|while|when|in|for|during)\b)/i,
         /unlike\s+([A-Za-z0-9 %()./&'-]{2,38}?)\s*,\s*([A-Za-z0-9 %()./&'-]{2,38}?)(?:\s+(?:is|are|does|do|carries|requires|has|uses)\b|[.,;:!?]|$)/i,
         /\b([A-Za-z0-9 %()'-]{2,30})\s+vs\.?\s+([A-Za-z0-9 %()'-]{2,30})\b/i,
     ];
@@ -493,7 +493,7 @@ export function parseTrackTagEntries(markdownText, meta = {}) {
     }
     return out;
 }
-const TRAP_SIGNAL_RE = /\b(common\s+trap|common\s+mistake|frequent(?:ly)?\s+confus|students?\s+(?:often\s+)?confus|watch\s+out|be\s+careful|distractor|pitfall|trick\s+question|edge\s+case|misconception|do\s+not\s+confuse|don['’]?t\s+confuse|not\s+to\s+be\s+confused|negative\s+marking\s+trap|wrong\s+option|often\s+confused\s+with)\b/i;
+const TRAP_SIGNAL_RE = /\b(common\s+trap|common\s+mistake|frequent(?:ly)?\s+confus\w*|students?\s+(?:often\s+)?confus\w*|watch\s+out|be\s+careful|distractor|pitfall|trick\s+question|edge\s+case|misconception|do\s+not\s+confuse|don['’]?t\s+confuse|not\s+to\s+be\s+confused|negative\s+marking\s+trap|wrong\s+option|often\s+confused\s+with)\b/i;
 export function extractWebTrapPatterns(text, meta = {}) {
     const cleanText = String(text || "").replace(/\r\n/g, "\n");
     if (!cleanText.trim())

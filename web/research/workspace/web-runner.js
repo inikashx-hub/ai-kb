@@ -122,6 +122,7 @@ export function extractReadableHtmlDocument(rawHtml = '', baseUrl = '', maxChars
         layoutGraphSummary: layout.layoutGraphSummary,
         colpaliPatches: layout.colpaliPatches,
         pageCount: layout.pageCount,
+        ...(layout.publishedDate ? { publishedDate: layout.publishedDate } : {}),
     };
 }
 export const INTERACTIVE_AX_ROLES = new Set([

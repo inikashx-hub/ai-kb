@@ -65,12 +65,13 @@ export declare function buildLiragEvidenceTuple(hit: SearchHit, { passagePrf, pa
     passageText?: string;
     query?: string;
 }): WebLiragEvidenceTuple;
-export declare function extractKbCatalogPrfAnchors({ query, catalog, maxAnchorTerms, exam, exams, stage, stages, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, }?: {
+export declare function extractKbCatalogPrfAnchors({ query, catalog, maxAnchorTerms, exam, exams, examMask, stage, stages, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, }?: {
     query?: string;
     catalog?: any;
     maxAnchorTerms?: number;
     exam?: string;
     exams?: string[];
+    examMask?: number;
     stage?: string;
     stages?: string[];
     stageMask?: number;
@@ -79,12 +80,13 @@ export declare function extractKbCatalogPrfAnchors({ query, catalog, maxAnchorTe
     syllabusMask?: number;
     curriculumStrict?: boolean;
 }): KbCatalogPrfAnchorResult;
-export declare function resolveWebSearchScope({ requestedScope, catalogMatch, enableKbHybrid, exam, exams, stage, stages, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, }?: {
+export declare function resolveWebSearchScope({ requestedScope, catalogMatch, enableKbHybrid, exam, exams, examMask, stage, stages, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, }?: {
     requestedScope?: WebSearchScope;
     catalogMatch?: KbCatalogPrfAnchorResult | null;
     enableKbHybrid?: boolean;
     exam?: string;
     exams?: string[];
+    examMask?: number;
     stage?: string;
     stages?: string[];
     stageMask?: number;

@@ -1153,6 +1153,7 @@ export function formatRealtimeSearchMcpResult({
   temporalPolicy,
   evidencePruning,
   curriculumGate,
+  knowledgeTracing,
   allowLoopbackForTest = false,
   blockedUrlsCount = 0,
 }: {
@@ -1180,6 +1181,18 @@ export function formatRealtimeSearchMcpResult({
   temporalPolicy?: TemporalWebSearchPolicy;
   evidencePruning?: EvidencePruningStats;
   curriculumGate?: CurriculumGateSummary | null;
+  knowledgeTracing?: {
+    matched: boolean;
+    primaryTopic?: string;
+    recommendedMode?: WebSearchMode;
+    boostedHitsCount?: number;
+    maxBoostFactor?: number;
+    hasHighConfMistake?: boolean;
+    prerequisitePenalty?: number;
+    triggeredByPrereqs?: string[];
+    reason?: string;
+    qbatEscalated?: boolean;
+  } | null;
   allowLoopbackForTest?: boolean;
   blockedUrlsCount?: number;
 }) {
@@ -1402,6 +1415,20 @@ export function formatRealtimeSearchMcpResult({
     ].filter(Boolean);
     if (gateParts.length) lines.push(`Curriculum Gate: ${gateParts.join(" | ")}`);
   }
+  if (knowledgeTracing?.matched) {
+    const ktParts = [
+      knowledgeTracing.primaryTopic ? `topic=${knowledgeTracing.primaryTopic}` : "",
+      knowledgeTracing.recommendedMode ? `mode=${knowledgeTracing.recommendedMode}` : "",
+      knowledgeTracing.hasHighConfMistake ? "high-conf" : "",
+      Number(knowledgeTracing.prerequisitePenalty || 0) >= 0.16 && knowledgeTracing.triggeredByPrereqs?.length
+        ? `prereq=${knowledgeTracing.triggeredByPrereqs.join(",")}`
+        : "",
+      Number(knowledgeTracing.boostedHitsCount || 0) > 0
+        ? `boosted=${knowledgeTracing.boostedHitsCount}(x${Number(knowledgeTracing.maxBoostFactor || 1).toFixed(2)})`
+        : "",
+    ].filter(Boolean);
+    if (ktParts.length) lines.push(`KT Priority (TutorLLM+CPF): ${ktParts.join(" | ")}`);
+  }
   if (kbPrfContext?.anchorTerms?.length) {
     lines.push(
       `KB P-PRF Anchors (${kbPrfContext.matchedTopics.length || 1} topic): ${kbPrfContext.anchorTerms.join(", ")}`
@@ -1538,6 +1565,7 @@ export function formatRealtimeSearchMcpResult({
       ...(temporalPolicy ? { temporalPolicy } : {}),
       ...(evidencePruning ? { evidencePruning } : {}),
       ...(effectiveGate?.active ? { curriculumGate: effectiveGate } : {}),
+      ...(knowledgeTracing?.matched ? { knowledgeTracing } : {}),
     },
   };
 }
@@ -1993,6 +2021,7 @@ export function formatWatchDeltaMcpResult({
   conflicts = [],
   supersessions = null,
   cacheInvalidation = null,
+  refreshQueue = [],
   allowLoopbackForTest = false,
 }: {
   target: string;
@@ -2026,6 +2055,16 @@ export function formatWatchDeltaMcpResult({
     searchEntriesInvalidated?: number;
     passageEntriesInvalidated?: number;
   } | null;
+  refreshQueue?: Array<{
+    topicKey: string;
+    topic: string;
+    refreshPriority: number;
+    recommendedQuery: string;
+    recommendedMode: WebSearchMode;
+    recencyDays: number;
+    hasHighConfMistake: boolean;
+    reasons: string[];
+  }>;
   allowLoopbackForTest?: boolean;
 }) {
   const { hits: safeUrlHits, blockedUrls } = filterSafePublicWebHits(hits, { allowLoopbackForTest });
@@ -2096,6 +2135,19 @@ export function formatWatchDeltaMcpResult({
       lines.push(`- [${h.citeKey}] **${h.title}** — ${h.url}${h.publishedAt ? ` (${h.publishedAt})` : ""}`);
     }
   }
+  const safeRefreshQueue = Array.isArray(refreshQueue) ? refreshQueue : [];
+  if (safeRefreshQueue.length > 0) {
+    lines.push("", "## Proactive Refresh Queue (KT/CPF/KARL)");
+    for (const q of safeRefreshQueue.slice(0, 6)) {
+      const badge = [
+        `prio=${Number(q.refreshPriority || 0).toFixed(2)}`,
+        `mode=${q.recommendedMode}`,
+        `${q.recencyDays}d`,
+        q.hasHighConfMistake ? "High-Conf" : "",
+      ].filter(Boolean).join(", ");
+      lines.push(`- **${sanitizeRankerText(q.topic, 80)}** (${badge}) → ${sanitizeRankerText(q.recommendedQuery, 120)}`);
+    }
+  }
   if (cleanWarnings.length) {
     lines.push("", "## Warnings", ...cleanWarnings.map(w => `- ${w}`));
   }
@@ -2114,6 +2166,7 @@ export function formatWatchDeltaMcpResult({
       ...(safeConflicts.length ? { conflicts: safeConflicts } : {}),
       ...(supersessions ? { supersessions } : {}),
       ...(cacheInvalidation ? { cacheInvalidation } : {}),
+      ...(safeRefreshQueue.length ? { refreshQueue: safeRefreshQueue } : {}),
       injectionGuard,
       typedPayload,
     },

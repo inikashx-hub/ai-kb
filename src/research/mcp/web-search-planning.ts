@@ -2,7 +2,11 @@
 
 import { decomposeQueryClausesDetailed, tokenizeQuery } from "../data/search/lexical.js";
 import { sanitizeRankerText } from "../data/search/rerank-cdu.js";
-import { matchesCurriculumPredicates, normalizeCurriculumPredicates } from "../data/search/curriculum.js";
+import {
+  matchesCurriculumPredicates,
+  normalizeCurriculumPredicates,
+  resolveItemCurriculumProfile,
+} from "../data/search/curriculum.js";
 import { extractQueryHardnessFeatures } from "../data/qbat.js";
 import {
   type BankingSyllabusStage,
@@ -675,6 +679,7 @@ export function extractKbCatalogPrfAnchors({
   maxAnchorTerms = 4,
   exam,
   exams,
+  examMask,
   stage,
   stages,
   stageMask,
@@ -688,6 +693,7 @@ export function extractKbCatalogPrfAnchors({
   maxAnchorTerms?: number;
   exam?: string;
   exams?: string[];
+  examMask?: number;
   stage?: string;
   stages?: string[];
   stageMask?: number;
@@ -700,6 +706,7 @@ export function extractKbCatalogPrfAnchors({
   const curriculumPreds = normalizeCurriculumPredicates({
     exam,
     exams,
+    examMask,
     stage,
     stages,
     stageMask,
@@ -773,7 +780,7 @@ export function extractKbCatalogPrfAnchors({
   const generalShards: any[] = [];
   for (const s of rawGeneralShards) {
     if (!s || typeof s !== "object") continue;
-    const sId = String(s.shard_id || s.shard_key || "").trim();
+    const sId = String(s.shard_id || String(s.shard_key || "").replace(/^__general__::/, "")).trim();
     if (curriculumPreds.hasCurriculumPredicates && !matchesCurriculumPredicates(s, curriculumPreds, { isShardMeta: true })) {
       curriculumPrunedCount += 1;
       if (sId) blockedBridgeCodes.add(`g:${sId}`);
@@ -893,12 +900,16 @@ export function extractKbCatalogPrfAnchors({
     if (headerMatches >= 1 || kwMatches >= 2 || bridgeBoost >= 2.2) {
       const code = topicKey ? `t:${topicKey}` : "";
       if (code) shardKeySet.add(code);
+      const prof = resolveItemCurriculumProfile(t);
       matchedTopics.push({
         key: topicKey || title,
         title,
         subject,
         kind: "topic",
         score: Number(score.toFixed(3)),
+        ...(prof.exams.length ? { exams: prof.exams, examMask: prof.examMask } : prof.examMask > 0 ? { examMask: prof.examMask } : {}),
+        ...(prof.stages.length ? { stages: prof.stages as BankingSyllabusStage[], stageMask: prof.stageMask } : prof.stageMask > 0 ? { stageMask: prof.stageMask } : {}),
+        ...(prof.syllabusNodes.length ? { syllabusNodes: prof.syllabusNodes, syllabusMask: prof.syllabusMask } : prof.syllabusMask > 0 ? { syllabusMask: prof.syllabusMask } : {}),
       });
       if (subject) addCandidateAnchor(subject, 2.2);
       for (const ht of `${title} ${slug}`.split(/[^A-Za-z0-9-]+/)) {
@@ -951,12 +962,16 @@ export function extractKbCatalogPrfAnchors({
 
     const score = kwMatches * 2.0 + subjMatches * 1.8 + acronymMatch * 1.5 + bridgeScore;
     shardKeySet.add(`g:${shardId}`);
+    const prof = resolveItemCurriculumProfile(s);
     matchedTopics.push({
       key: String(s.shard_key || shardId),
       title,
       subject: subjects[0] || shardId,
       kind: "general_shard",
       score: Number(score.toFixed(3)),
+      ...(prof.exams.length ? { exams: prof.exams, examMask: prof.examMask } : prof.examMask > 0 ? { examMask: prof.examMask } : {}),
+      ...(prof.stages.length ? { stages: prof.stages as BankingSyllabusStage[], stageMask: prof.stageMask } : prof.stageMask > 0 ? { stageMask: prof.stageMask } : {}),
+      ...(prof.syllabusNodes.length ? { syllabusNodes: prof.syllabusNodes, syllabusMask: prof.syllabusMask } : prof.syllabusMask > 0 ? { syllabusMask: prof.syllabusMask } : {}),
     });
     for (const subj of subjects) {
       for (const st of subj.split(/[^A-Za-z0-9-]+/)) {
@@ -1031,6 +1046,7 @@ export function resolveWebSearchScope({
   enableKbHybrid = true,
   exam,
   exams,
+  examMask,
   stage,
   stages,
   stageMask,
@@ -1044,6 +1060,7 @@ export function resolveWebSearchScope({
   enableKbHybrid?: boolean;
   exam?: string;
   exams?: string[];
+  examMask?: number;
   stage?: string;
   stages?: string[];
   stageMask?: number;
@@ -1055,6 +1072,7 @@ export function resolveWebSearchScope({
   const curriculumPreds = normalizeCurriculumPredicates({
     exam,
     exams,
+    examMask,
     stage,
     stages,
     stageMask,
@@ -1083,9 +1101,22 @@ export function resolveWebSearchScope({
   let gatedOutByScopeFilter = false;
   if (hasRelevantLocal && curriculumPreds.hasCurriculumPredicates && Array.isArray(catalogMatch?.matchedTopics)) {
     const admissibleTopics = catalogMatch.matchedTopics.filter(m =>
-      matchesCurriculumPredicates({ topic_key: m.key, key: m.key, title: m.title, subject: m.subject }, curriculumPreds, {
-        isShardMeta: true,
-      })
+      matchesCurriculumPredicates(
+        {
+          topic_key: m.key,
+          key: m.key,
+          title: m.title,
+          subject: m.subject,
+          ...(m.exams ? { exams: m.exams } : {}),
+          ...(m.examMask ? { exam_mask: m.examMask } : {}),
+          ...(m.stages ? { stages: m.stages } : {}),
+          ...(m.stageMask ? { stage_mask: m.stageMask } : {}),
+          ...(m.syllabusNodes ? { syllabus_nodes: m.syllabusNodes } : {}),
+          ...(m.syllabusMask ? { syllabus_mask: m.syllabusMask } : {}),
+        },
+        curriculumPreds,
+        { isShardMeta: true }
+      )
     );
     const blockedHere = catalogMatch.matchedTopics.length - admissibleTopics.length;
     if (blockedHere > 0 && curriculumGate) {

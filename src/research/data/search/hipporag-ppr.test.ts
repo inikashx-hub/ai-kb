@@ -300,3 +300,168 @@ test("runHybridSearchPipeline exposes pprMeta and pulls multi-hop bipartite pass
   assert.equal(out.graphTopicSet.has("sbi-po/ga/basel-psl"), true);
   assert.ok(out.pprScoresByKey["sbi-po/ga/basel-psl"] > 0);
 });
+
+test("buildBipartiteEntityPassageGraph folds general shards, remaps legacy passages, and bridges live_web deltas", () => {
+  const graph = buildBipartiteEntityPassageGraph({
+    existingGraph: {
+      entity_to_passages: {
+        repo: [{ id: "t:core/Weak Areas & Mistake Radar.md", w: 0.7 }],
+        "monetary-policy": [{ id: "t:sbi-po/general-awareness/document", w: 0.8 }],
+      },
+      passage_to_entities: {
+        "t:core/Weak Areas & Mistake Radar.md": [{ entity: "repo", w: 0.7 }],
+        "t:sbi-po/general-awareness/document": [{ entity: "monetary-policy", w: 0.8 }],
+      },
+    },
+    allTopics: [
+      { topic_key: "sbi-po/ga/rbi-mpc", title: "RBI MPC Repo", keywords: ["rbi", "mpc", "repo-rate"] },
+    ],
+    generalShards: [
+      { shard_id: "core", title: "Core Strategy", idx_path: "idx/general/core.json" },
+      { shard_id: "compendiums", title: "Compendiums", idx_path: "idx/general/compendiums.json" },
+      { shard_id: "live_web", title: "Live Web", idx_path: "idx/general/live_web.json" },
+    ],
+    loadedShards: [
+      {
+        items: [
+          {
+            doc_id: "kb/ga-compendium-ch1",
+            title: "Basel III Capital Adequacy Chapter",
+            summary: "CRAR and CET1 requirements for Indian banks.",
+            concepts: ["basel-iii", "crar"],
+          },
+          {
+            doc_id: "web:rbi-eblr-2026",
+            title: "RBI External Benchmark Lending Rate Norms",
+            delta_layer: "web_verified_delta",
+            base_topic_key: "sbi-po/ga/rbi-mpc",
+            base_match_score: 0.9,
+            prfFeatures: { entities: ["eblr", "msme-credit"] },
+          },
+        ],
+      },
+    ],
+  });
+
+  assert.ok(graph.passages.includes("g:core"));
+  assert.ok(graph.passages.includes("g:compendiums"));
+  assert.ok(graph.passages.includes("g:live_web"));
+  assert.ok(!graph.passages.includes("t:core/Weak Areas & Mistake Radar.md"));
+  assert.ok(!graph.passages.includes("t:sbi-po/general-awareness/document"));
+  assert.ok((graph.entity_to_passages["eblr"] || []).some(e => e.id === "g:live_web"));
+  assert.ok((graph.entity_to_passages["eblr"] || []).some(e => e.id === "t:sbi-po/ga/rbi-mpc"));
+});
+
+test("runHybridSearchPipeline admits and top-ranks bm===0 multi-hop PPR target inside general shard", async () => {
+  const allTopics = [
+    {
+      topic_key: "sbi-po/ga/rbi-mpc",
+      exam: "sbi-po",
+      subject: "general-awareness",
+      title: "RBI MPC & Repo Rate",
+      keywords: ["rbi", "mpc", "repo-rate"],
+      idx_path: "idx/rbi.json",
+    },
+  ];
+  const generalShards = [
+    {
+      shard_id: "compendiums",
+      shard_key: "general/compendiums",
+      title: "GA Compendium Chapters",
+      subjects: ["general-awareness"],
+      idx_path: "idx/general/compendiums.json",
+    },
+  ];
+  const shardItems: Record<string, Array<Record<string, unknown>>> = {
+    "idx/rbi.json": [
+      {
+        doc_id: "d1",
+        url: "u1",
+        title: "RBI Repo Rate Overview",
+        subject: "general-awareness",
+        topic_key: "sbi-po/ga/rbi-mpc",
+        summary: "Repo corridor and MPC stance",
+      },
+    ],
+    "idx/general/compendiums.json": [
+      {
+        doc_id: "ch-noise-1",
+        url: "u-noise-1",
+        granularity: "chapter",
+        is_compendium: true,
+        subject: "general-awareness",
+        title: "International Summits and Sports Awards",
+        summary: "List of bilateral summits and trophies.",
+      },
+      {
+        doc_id: "ch-psl-target",
+        url: "u-psl-target",
+        granularity: "chapter",
+        is_compendium: true,
+        subject: "general-awareness",
+        title: "Basel III Capital and Priority Sector Lending Norms",
+        summary: "CRAR CET1 and ANBC subtargets for MSME credit inclusion.",
+        concepts: ["basel-iii", "crar", "psl", "anbc", "msme-credit"],
+      },
+    ],
+  };
+
+  const out = await runHybridSearchPipeline(
+    {
+      query: "How does RBI repo-rate affect banking liquidity and capital adequacy essay?",
+      promptPrfEntities: ["RBI", "repo-rate"],
+      activeExam: "sbi-po",
+      activeSearchSubj: "all-study",
+      qbatEnabled: false,
+      minTopics: 1,
+      maxTopics: 1,
+      maxHopTopics: 0,
+      maxHopGeneral: 1,
+      filterEnabled: false,
+    },
+    {
+      loadBootstrap: async () => ({
+        catalog: {
+          topics: allTopics,
+          general_shards: generalShards,
+          topic_graph: {},
+          entity_passage_graph: {
+            version: 1,
+            entities: ["rbi", "repo-rate", "basel-iii", "crar", "psl", "msme-credit"],
+            passages: ["t:sbi-po/ga/rbi-mpc", "g:compendiums"],
+            entity_to_passages: {
+              rbi: [{ id: "t:sbi-po/ga/rbi-mpc", w: 0.95 }],
+              "repo-rate": [{ id: "t:sbi-po/ga/rbi-mpc", w: 0.95 }],
+              "basel-iii": [{ id: "g:compendiums", w: 0.92 }],
+              crar: [{ id: "g:compendiums", w: 0.9 }],
+              psl: [{ id: "g:compendiums", w: 0.88 }],
+              "msme-credit": [{ id: "g:compendiums", w: 0.86 }],
+            },
+            passage_to_entities: {
+              "t:sbi-po/ga/rbi-mpc": [
+                { entity: "rbi", w: 0.95 },
+                { entity: "repo-rate", w: 0.95 },
+              ],
+              "g:compendiums": [
+                { entity: "basel-iii", w: 0.92 },
+                { entity: "crar", w: 0.9 },
+                { entity: "psl", w: 0.88 },
+                { entity: "msme-credit", w: 0.86 },
+              ],
+            },
+          },
+        },
+      }),
+      loadShards: async () => {},
+      getShard: (p: string) => ({ items: shardItems[p] || [] }),
+    }
+  );
+
+  // Target general shard has 0 direct lexical hits when queried with "repo-rate"; must still admit ch-psl-target
+  const pslCand = out.candidates.find((c: { it?: { doc_id?: string } }) => c.it?.doc_id === "ch-psl-target");
+  assert.ok(pslCand, "Expected 2-hop PPR chapter ch-psl-target to be admitted without vectors or literal bm match");
+  assert.ok((pslCand.pprItemScore || 0) > 0);
+  const noiseCand = out.candidates.find((c: { it?: { doc_id?: string } }) => c.it?.doc_id === "ch-noise-1");
+  assert.equal(noiseCand, undefined, "Expected unrelated chapter ch-noise-1 in same shard not to be falsely admitted by PPR");
+});
+

@@ -105,7 +105,7 @@ export declare function auditClaimsAgainstEvidence({ claims, hits, passageMap, c
     verdicts: WebClaimVerdict[];
     summaryStats: WebVerifySummaryStats;
 };
-export declare function formatRealtimeSearchMcpResult({ query, mode, scope, scopeReason, recencyDays, domains, backend, answerSummary, hits, localHits, warnings, subQueries, prefetchedUrls, conflicts, saturationStatus, saturationReason, ambiguityFilter, residualSearch, promptPrfContext, kbPrfContext, prfByUrl, temporalPolicy, evidencePruning, curriculumGate, allowLoopbackForTest, blockedUrlsCount, }: {
+export declare function formatRealtimeSearchMcpResult({ query, mode, scope, scopeReason, recencyDays, domains, backend, answerSummary, hits, localHits, warnings, subQueries, prefetchedUrls, conflicts, saturationStatus, saturationReason, ambiguityFilter, residualSearch, promptPrfContext, kbPrfContext, prfByUrl, temporalPolicy, evidencePruning, curriculumGate, knowledgeTracing, allowLoopbackForTest, blockedUrlsCount, }: {
     query: string;
     mode: WebSearchMode;
     scope?: WebSearchScope;
@@ -130,6 +130,18 @@ export declare function formatRealtimeSearchMcpResult({ query, mode, scope, scop
     temporalPolicy?: TemporalWebSearchPolicy;
     evidencePruning?: EvidencePruningStats;
     curriculumGate?: CurriculumGateSummary | null;
+    knowledgeTracing?: {
+        matched: boolean;
+        primaryTopic?: string;
+        recommendedMode?: WebSearchMode;
+        boostedHitsCount?: number;
+        maxBoostFactor?: number;
+        hasHighConfMistake?: boolean;
+        prerequisitePenalty?: number;
+        triggeredByPrereqs?: string[];
+        reason?: string;
+        qbatEscalated?: boolean;
+    } | null;
     allowLoopbackForTest?: boolean;
     blockedUrlsCount?: number;
 }): {
@@ -165,6 +177,18 @@ export declare function formatRealtimeSearchMcpResult({ query, mode, scope, scop
         temporalPolicy?: TemporalWebSearchPolicy | undefined;
         evidencePruning?: EvidencePruningStats | undefined;
         curriculumGate?: CurriculumGateSummary | undefined;
+        knowledgeTracing?: {
+            matched: boolean;
+            primaryTopic?: string;
+            recommendedMode?: WebSearchMode;
+            boostedHitsCount?: number;
+            maxBoostFactor?: number;
+            hasHighConfMistake?: boolean;
+            prerequisitePenalty?: number;
+            triggeredByPrereqs?: string[];
+            reason?: string;
+            qbatEscalated?: boolean;
+        } | undefined;
     };
 };
 export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuery, maxChars, passageText, fullLength, mode, viaShadowApi, shadowRouteId, learnedShadowRoutes, staticityTier, ttlMs, chunksEvaluated, tokenReductionPct, sentencesKept, dedupedSpans, rawInjectionScan, usedLateInteraction, publishedDate, prfFeatures, tables, layoutGraphSummary, colpaliPatches, allowLoopbackForTest, }: {
@@ -339,7 +363,7 @@ export declare function formatVerifyClaimsMcpResult({ verdicts, hits, backend, r
         } | undefined;
     };
 };
-export declare function formatWatchDeltaMcpResult({ target, sinceIso, recencyDays, isUrl, backend, summary, fingerprint, hits, warnings, conflicts, supersessions, cacheInvalidation, allowLoopbackForTest, }: {
+export declare function formatWatchDeltaMcpResult({ target, sinceIso, recencyDays, isUrl, backend, summary, fingerprint, hits, warnings, conflicts, supersessions, cacheInvalidation, refreshQueue, allowLoopbackForTest, }: {
     target: string;
     sinceIso?: string;
     recencyDays?: number;
@@ -371,6 +395,16 @@ export declare function formatWatchDeltaMcpResult({ target, sinceIso, recencyDay
         searchEntriesInvalidated?: number;
         passageEntriesInvalidated?: number;
     } | null;
+    refreshQueue?: Array<{
+        topicKey: string;
+        topic: string;
+        refreshPriority: number;
+        recommendedQuery: string;
+        recommendedMode: WebSearchMode;
+        recencyDays: number;
+        hasHighConfMistake: boolean;
+        reasons: string[];
+    }>;
     allowLoopbackForTest?: boolean;
 }): {
     content: {
@@ -409,6 +443,16 @@ export declare function formatWatchDeltaMcpResult({ target, sinceIso, recencyDay
             searchEntriesInvalidated?: number;
             passageEntriesInvalidated?: number;
         } | undefined;
+        refreshQueue?: {
+            topicKey: string;
+            topic: string;
+            refreshPriority: number;
+            recommendedQuery: string;
+            recommendedMode: WebSearchMode;
+            recencyDays: number;
+            hasHighConfMistake: boolean;
+            reasons: string[];
+        }[] | undefined;
         injectionGuard: WebInjectionGuardSummary;
         typedPayload: import("./web-search-normalize.js").WebFidesTypedPayload;
     };

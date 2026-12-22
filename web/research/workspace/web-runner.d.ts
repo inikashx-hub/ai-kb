@@ -52,6 +52,7 @@ export declare function extractReadableHtmlDocument(rawHtml?: string, baseUrl?: 
     layoutGraphSummary: import("../mcp/web-search-layout.js").LayoutGraphSummary;
     colpaliPatches: import("../mcp/web-search-layout.js").ColPaliPagePatch[];
     pageCount: number;
+    publishedDate?: string | undefined;
 };
 export declare const INTERACTIVE_AX_ROLES: Set<string>;
 export declare function extractAxTreeInteractiveElements(axNodes?: any[], { maxElements }?: {

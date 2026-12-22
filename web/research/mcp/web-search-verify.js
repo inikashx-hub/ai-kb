@@ -904,7 +904,7 @@ export function auditClaimsAgainstEvidence({ claims = [], hits = [], passageMap 
     };
     return { verdicts, summaryStats };
 }
-export function formatRealtimeSearchMcpResult({ query, mode, scope = "web", scopeReason = "", recencyDays = 0, domains = [], backend, answerSummary = "", hits = [], localHits = [], warnings = [], subQueries = [], prefetchedUrls = [], conflicts = [], saturationStatus, saturationReason = "", ambiguityFilter, residualSearch, promptPrfContext, kbPrfContext, prfByUrl, temporalPolicy, evidencePruning, curriculumGate, allowLoopbackForTest = false, blockedUrlsCount = 0, }) {
+export function formatRealtimeSearchMcpResult({ query, mode, scope = "web", scopeReason = "", recencyDays = 0, domains = [], backend, answerSummary = "", hits = [], localHits = [], warnings = [], subQueries = [], prefetchedUrls = [], conflicts = [], saturationStatus, saturationReason = "", ambiguityFilter, residualSearch, promptPrfContext, kbPrfContext, prfByUrl, temporalPolicy, evidencePruning, curriculumGate, knowledgeTracing, allowLoopbackForTest = false, blockedUrlsCount = 0, }) {
     const { hits: safeUrlHits, blockedUrls } = filterSafePublicWebHits(hits, { allowLoopbackForTest });
     const totalBlockedUrls = blockedUrls.length + Math.max(0, Number(blockedUrlsCount || 0));
     const guardReasons = [];
@@ -1117,6 +1117,21 @@ export function formatRealtimeSearchMcpResult({ query, mode, scope = "web", scop
         if (gateParts.length)
             lines.push(`Curriculum Gate: ${gateParts.join(" | ")}`);
     }
+    if (knowledgeTracing?.matched) {
+        const ktParts = [
+            knowledgeTracing.primaryTopic ? `topic=${knowledgeTracing.primaryTopic}` : "",
+            knowledgeTracing.recommendedMode ? `mode=${knowledgeTracing.recommendedMode}` : "",
+            knowledgeTracing.hasHighConfMistake ? "high-conf" : "",
+            Number(knowledgeTracing.prerequisitePenalty || 0) >= 0.16 && knowledgeTracing.triggeredByPrereqs?.length
+                ? `prereq=${knowledgeTracing.triggeredByPrereqs.join(",")}`
+                : "",
+            Number(knowledgeTracing.boostedHitsCount || 0) > 0
+                ? `boosted=${knowledgeTracing.boostedHitsCount}(x${Number(knowledgeTracing.maxBoostFactor || 1).toFixed(2)})`
+                : "",
+        ].filter(Boolean);
+        if (ktParts.length)
+            lines.push(`KT Priority (TutorLLM+CPF): ${ktParts.join(" | ")}`);
+    }
     if (kbPrfContext?.anchorTerms?.length) {
         lines.push(`KB P-PRF Anchors (${kbPrfContext.matchedTopics.length || 1} topic): ${kbPrfContext.anchorTerms.join(", ")}`);
     }
@@ -1246,6 +1261,7 @@ export function formatRealtimeSearchMcpResult({ query, mode, scope = "web", scop
             ...(temporalPolicy ? { temporalPolicy } : {}),
             ...(evidencePruning ? { evidencePruning } : {}),
             ...(effectiveGate?.active ? { curriculumGate: effectiveGate } : {}),
+            ...(knowledgeTracing?.matched ? { knowledgeTracing } : {}),
         },
     };
 }
@@ -1562,7 +1578,7 @@ export function formatVerifyClaimsMcpResult({ verdicts = [], hits = [], backend 
         },
     };
 }
-export function formatWatchDeltaMcpResult({ target, sinceIso = "", recencyDays = 7, isUrl = false, backend = "gemini_grounding", summary = "", fingerprint = "", hits = [], warnings = [], conflicts = [], supersessions = null, cacheInvalidation = null, allowLoopbackForTest = false, }) {
+export function formatWatchDeltaMcpResult({ target, sinceIso = "", recencyDays = 7, isUrl = false, backend = "gemini_grounding", summary = "", fingerprint = "", hits = [], warnings = [], conflicts = [], supersessions = null, cacheInvalidation = null, refreshQueue = [], allowLoopbackForTest = false, }) {
     const { hits: safeUrlHits, blockedUrls } = filterSafePublicWebHits(hits, { allowLoopbackForTest });
     const summaryGuard = sanitizeWebEvidenceField(summary, {
         maxChars: 4200,
@@ -1628,6 +1644,19 @@ export function formatWatchDeltaMcpResult({ target, sinceIso = "", recencyDays =
             lines.push(`- [${h.citeKey}] **${h.title}** — ${h.url}${h.publishedAt ? ` (${h.publishedAt})` : ""}`);
         }
     }
+    const safeRefreshQueue = Array.isArray(refreshQueue) ? refreshQueue : [];
+    if (safeRefreshQueue.length > 0) {
+        lines.push("", "## Proactive Refresh Queue (KT/CPF/KARL)");
+        for (const q of safeRefreshQueue.slice(0, 6)) {
+            const badge = [
+                `prio=${Number(q.refreshPriority || 0).toFixed(2)}`,
+                `mode=${q.recommendedMode}`,
+                `${q.recencyDays}d`,
+                q.hasHighConfMistake ? "High-Conf" : "",
+            ].filter(Boolean).join(", ");
+            lines.push(`- **${sanitizeRankerText(q.topic, 80)}** (${badge}) → ${sanitizeRankerText(q.recommendedQuery, 120)}`);
+        }
+    }
     if (cleanWarnings.length) {
         lines.push("", "## Warnings", ...cleanWarnings.map(w => `- ${w}`));
     }
@@ -1646,6 +1675,7 @@ export function formatWatchDeltaMcpResult({ target, sinceIso = "", recencyDays =
             ...(safeConflicts.length ? { conflicts: safeConflicts } : {}),
             ...(supersessions ? { supersessions } : {}),
             ...(cacheInvalidation ? { cacheInvalidation } : {}),
+            ...(safeRefreshQueue.length ? { refreshQueue: safeRefreshQueue } : {}),
             injectionGuard,
             typedPayload,
         },

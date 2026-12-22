@@ -8,6 +8,7 @@ export declare function expandStage1GraphHops({ targetTopics, targetGeneral, all
     graphCorroborationByKey: Record<string, any>;
     pprScoresByKey: Record<string, number>;
     pprTraceByKey: Record<string, HippoPprPassageScore>;
+    pprEntityScores: Record<string, number>;
     pprMeta: HippoPprMeta;
 };
 /**
@@ -40,7 +41,7 @@ export declare function resolveStage1FacetWeights({ intent, rawQ, qTokObj, facet
  * Wide, borderline-aware Stage-1 shard router (prevents truncated rerank-count misses) + multi-facet FDE decoupling + O(1) entity bridge + 1-hop graph expansion.
  * Keeps top `minTopics` and dynamically expands up to `maxTopics` whenever FDE / lexical tail stays competitive.
  */
-export declare function selectStage1Shards({ allTopics, generalShards, fdeEntries, fdeFacetIndexes, fdeTables, queryVecs, qTokObj, rawQ, sessLexByTopic, topicGraph, entityBridge, intent, facetWeights, activeExam, activeSearchSubj, activeSearchTopicKey, minTopics, maxTopics, includeMisc, predicates, policy, outcomeFilter, subjectFilter, dateFrom, dateTo, recencyDays, recencyBoost, recencyHalfLifeDays, referenceDate, exam, examFilter, stage, stages, stageFilter, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, expandGraph, maxHopTopics, maxBridgeTopics, maxBridgeGeneral, decodeEntryFde, clauseWeights, qbatConfig, qbatRole, bipartiteGraph, seedEntities, promptPrfEntities, enablePpr, pprAlpha, }?: Record<string, any>): {
+export declare function selectStage1Shards({ allTopics, generalShards, fdeEntries, fdeFacetIndexes, fdeTables, queryVecs, qTokObj, rawQ, sessLexByTopic, topicGraph, entityBridge, intent, facetWeights, activeExam, activeSearchSubj, activeSearchTopicKey, minTopics, maxTopics, includeMisc, predicates, policy, outcomeFilter, subjectFilter, dateFrom, dateTo, recencyDays, recencyBoost, recencyHalfLifeDays, referenceDate, exam, examFilter, stage, stages, stageFilter, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, expandGraph, maxHopTopics, maxHopGeneral, maxBridgeTopics, maxBridgeGeneral, decodeEntryFde, clauseWeights, qbatConfig, qbatRole, query, bipartiteGraph, seedEntities, promptPrfEntities, enablePpr, pprAlpha, }?: Record<string, any>): {
     targetTopics: any;
     targetGeneral: never[];
     bestClusterByTopic: Record<string, any>;
@@ -76,6 +77,7 @@ export declare function selectStage1Shards({ allTopics, generalShards, fdeEntrie
     };
     qbat: null;
     pprScoresByKey?: undefined;
+    pprEntityScores?: undefined;
     pprMeta?: undefined;
 } | {
     targetTopics: any[];
@@ -89,6 +91,7 @@ export declare function selectStage1Shards({ allTopics, generalShards, fdeEntrie
     graphExpandedGeneralIds: any[];
     graphEdgeReasons: Record<string, string>;
     pprScoresByKey: Record<string, number>;
+    pprEntityScores: Record<string, number>;
     pprMeta: HippoPprMeta;
     bridgeExpandedTopicKeys: any[] | never[];
     bridgeExpandedGeneralIds: any[] | never[];
@@ -116,6 +119,7 @@ export declare function selectStage1Shards({ allTopics, generalShards, fdeEntrie
     qbat: any;
 } | {
     pprScoresByKey?: undefined;
+    pprEntityScores?: undefined;
     pprMeta?: undefined;
     targetTopics: any[];
     targetGeneral: any;

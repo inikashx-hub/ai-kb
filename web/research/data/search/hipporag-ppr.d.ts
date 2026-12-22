@@ -85,7 +85,16 @@ interface LoadedItemLike {
     doc_id?: string;
     topic_key?: string;
     subject?: string;
+    kind?: string;
+    granularity?: string;
+    shard_id?: string;
+    delta_layer?: string;
+    is_web_evidence?: boolean;
+    base_topic_key?: string;
+    base_match_score?: number;
     title?: string;
+    summary?: string;
+    sections?: string[];
     is_compendium?: boolean;
     is_kb_pattern?: boolean;
     concepts?: string[];
@@ -104,6 +113,8 @@ interface LoadedItemLike {
     }>;
 }
 interface LoadedShardLike {
+    shard_id?: string;
+    shardId?: string;
     items?: LoadedItemLike[];
 }
 interface TopicGraphEdgeLike {
@@ -187,5 +198,13 @@ export declare function runHippoRagPpr({ graph, seedEntities, seedPassages, mode
     chainTransitionShare?: number;
     entityPassageWeight?: number;
 }): HippoPprResult;
+/**
+ * Score an individual shard item against HippoRAG 2 PPR entity mass so Stage-2
+ * admission and RRF fusion prioritize exact multi-hop target items inside large shards.
+ */
+export declare function scoreItemAgainstPprEntities(item: LoadedItemLike | null | undefined, entityScores: Record<string, number> | null | undefined, maxEntityScore?: number): {
+    score: number;
+    matchedEntities: string[];
+};
 export {};
 //# sourceMappingURL=hipporag-ppr.d.ts.map

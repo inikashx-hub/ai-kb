@@ -8,3 +8,4 @@ export * from "./pipeline.js";
 export * from "./rerank-cdu.js";
 export * from "./hipporag-ppr.js";
 export * from "./misconception-hypergraph.js";
+export * from "./knowledge-tracing.js";

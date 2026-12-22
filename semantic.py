@@ -4454,6 +4454,7 @@ DEFAULT_BANKING_ENTITY_CHAINS: dict[str, list[dict]] = {
         {"to": "msf", "w": 0.80, "rel": "corridor"},
         {"to": "inflation-targeting", "w": 0.86, "rel": "mandate"},
         {"to": "cpi", "w": 0.78, "rel": "target_index"},
+        {"to": "section-45zb", "w": 0.70, "rel": "statutory"},
     ],
     "monetary-policy": [
         {"to": "repo-rate", "w": 0.92, "rel": "instrument"},
@@ -4461,6 +4462,7 @@ DEFAULT_BANKING_ENTITY_CHAINS: dict[str, list[dict]] = {
         {"to": "slr", "w": 0.82, "rel": "instrument"},
         {"to": "omo", "w": 0.76, "rel": "instrument"},
         {"to": "monetary-transmission", "w": 0.86, "rel": "outcome"},
+        {"to": "inflation-targeting", "w": 0.80, "rel": "objective"},
     ],
     "repo-rate": [
         {"to": "eblr", "w": 0.90, "rel": "transmits_to"},
@@ -4469,6 +4471,12 @@ DEFAULT_BANKING_ENTITY_CHAINS: dict[str, list[dict]] = {
         {"to": "msf", "w": 0.84, "rel": "laf_corridor"},
         {"to": "nim", "w": 0.76, "rel": "impacts"},
         {"to": "monetary-transmission", "w": 0.84, "rel": "drives"},
+    ],
+    "repo": [
+        {"to": "repo-rate", "w": 0.95, "rel": "alias"},
+        {"to": "eblr", "w": 0.86, "rel": "transmits_to"},
+        {"to": "sdf", "w": 0.80, "rel": "laf_corridor"},
+        {"to": "msf", "w": 0.80, "rel": "laf_corridor"},
     ],
     "sdf": [
         {"to": "laf", "w": 0.88, "rel": "floor"},
@@ -4480,29 +4488,76 @@ DEFAULT_BANKING_ENTITY_CHAINS: dict[str, list[dict]] = {
         {"to": "laf", "w": 0.88, "rel": "ceiling"},
         {"to": "repo-rate", "w": 0.84, "rel": "corridor"},
         {"to": "slr", "w": 0.76, "rel": "carve_out"},
+        {"to": "bank-rate", "w": 0.82, "rel": "aligned_with"},
     ],
     "crr": [
         {"to": "ndtl", "w": 0.90, "rel": "base"},
         {"to": "liquidity", "w": 0.84, "rel": "drains"},
         {"to": "nim", "w": 0.72, "rel": "impacts"},
+        {"to": "monetary-transmission", "w": 0.74, "rel": "channel"},
     ],
     "slr": [
         {"to": "ndtl", "w": 0.90, "rel": "base"},
         {"to": "g-sec", "w": 0.86, "rel": "held_as"},
         {"to": "lcr", "w": 0.82, "rel": "overlaps_with"},
+        {"to": "t-bills", "w": 0.78, "rel": "held_as"},
+    ],
+    "ndtl": [
+        {"to": "crr", "w": 0.88, "rel": "determines"},
+        {"to": "slr", "w": 0.88, "rel": "determines"},
+        {"to": "lcr", "w": 0.70, "rel": "liquidity_link"},
+    ],
+    "eblr": [
+        {"to": "mclr", "w": 0.84, "rel": "successor"},
+        {"to": "nim", "w": 0.80, "rel": "impacts"},
+        {"to": "msme-credit", "w": 0.76, "rel": "prices"},
+        {"to": "monetary-transmission", "w": 0.88, "rel": "accelerates"},
+    ],
+    "mclr": [
+        {"to": "eblr", "w": 0.82, "rel": "benchmark_shift"},
+        {"to": "nim", "w": 0.78, "rel": "impacts"},
+        {"to": "deposit-rates", "w": 0.74, "rel": "funding_cost"},
+    ],
+    "nim": [
+        {"to": "casa", "w": 0.80, "rel": "funding_mix"},
+        {"to": "npa", "w": 0.76, "rel": "eroded_by"},
+        {"to": "credit-growth", "w": 0.74, "rel": "driver"},
+        {"to": "basel-iii", "w": 0.64, "rel": "capital_return"},
+    ],
+    "g-sec": [
+        {"to": "slr", "w": 0.84, "rel": "eligible"},
+        {"to": "omo", "w": 0.82, "rel": "traded_in"},
+        {"to": "lcr", "w": 0.78, "rel": "hqla"},
+        {"to": "yield-curve", "w": 0.76, "rel": "benchmark"},
+    ],
+    "omo": [
+        {"to": "g-sec", "w": 0.86, "rel": "uses"},
+        {"to": "liquidity", "w": 0.86, "rel": "manages"},
+        {"to": "yield-curve", "w": 0.72, "rel": "signals"},
     ],
     "basel-iii": [
         {"to": "crar", "w": 0.94, "rel": "mandates"},
         {"to": "cet1", "w": 0.88, "rel": "tier1"},
         {"to": "lcr", "w": 0.86, "rel": "liquidity"},
         {"to": "nsfr", "w": 0.82, "rel": "funding"},
+        {"to": "ccb", "w": 0.80, "rel": "buffer"},
         {"to": "pca", "w": 0.76, "rel": "trigger"},
+        {"to": "rwa", "w": 0.82, "rel": "denominator"},
         {"to": "msme-credit", "w": 0.68, "rel": "risk_weight_effect"},
     ],
     "crar": [
         {"to": "basel-iii", "w": 0.90, "rel": "framework"},
+        {"to": "cet1", "w": 0.86, "rel": "component"},
+        {"to": "rwa", "w": 0.84, "rel": "denominator"},
         {"to": "pca", "w": 0.80, "rel": "threshold"},
         {"to": "npa", "w": 0.76, "rel": "pressure"},
+        {"to": "provisioning", "w": 0.72, "rel": "absorbs"},
+    ],
+    "lcr": [
+        {"to": "slr", "w": 0.80, "rel": "carve_out"},
+        {"to": "hqla", "w": 0.86, "rel": "numerator"},
+        {"to": "nsfr", "w": 0.82, "rel": "pair_ratio"},
+        {"to": "basel-iii", "w": 0.84, "rel": "framework"},
     ],
     "psl": [
         {"to": "anbc", "w": 0.94, "rel": "base"},
@@ -4510,24 +4565,74 @@ DEFAULT_BANKING_ENTITY_CHAINS: dict[str, list[dict]] = {
         {"to": "financial-inclusion", "w": 0.88, "rel": "descriptive_angle"},
         {"to": "pslc", "w": 0.80, "rel": "trading_tool"},
         {"to": "ridf", "w": 0.80, "rel": "shortfall_penalty"},
+        {"to": "agriculture", "w": 0.78, "rel": "sub_sector"},
         {"to": "climate-finance", "w": 0.68, "rel": "renewable_energy"},
+        {"to": "npa", "w": 0.66, "rel": "asset_quality"},
+    ],
+    "anbc": [
+        {"to": "psl", "w": 0.92, "rel": "denominator"},
+        {"to": "ceobe", "w": 0.84, "rel": "alternative"},
     ],
     "npa": [
         {"to": "provisioning", "w": 0.88, "rel": "requires"},
+        {"to": "pcr", "w": 0.84, "rel": "coverage"},
         {"to": "pca", "w": 0.82, "rel": "trigger"},
         {"to": "ibc", "w": 0.82, "rel": "resolution"},
+        {"to": "narcl", "w": 0.76, "rel": "bad_bank"},
+        {"to": "sarfaesi", "w": 0.76, "rel": "recovery"},
         {"to": "crar", "w": 0.74, "rel": "erodes"},
         {"to": "asset-quality", "w": 0.84, "rel": "descriptive_angle"},
+    ],
+    "pca": [
+        {"to": "crar", "w": 0.88, "rel": "indicator"},
+        {"to": "npa", "w": 0.86, "rel": "indicator"},
+        {"to": "leverage-ratio", "w": 0.78, "rel": "indicator"},
+        {"to": "basel-iii", "w": 0.72, "rel": "framework"},
     ],
     "nbfc": [
         {"to": "scale-based-regulation", "w": 0.88, "rel": "framework"},
         {"to": "co-lending", "w": 0.82, "rel": "psl_link"},
+        {"to": "psl", "w": 0.72, "rel": "on_lending"},
         {"to": "financial-inclusion", "w": 0.76, "rel": "descriptive_angle"},
+        {"to": "crar", "w": 0.70, "rel": "capital_norm"},
+    ],
+    "monetary-transmission": [
+        {"to": "eblr", "w": 0.86, "rel": "channel"},
+        {"to": "mclr", "w": 0.80, "rel": "channel"},
+        {"to": "inflation-targeting", "w": 0.82, "rel": "goal"},
+        {"to": "credit-growth", "w": 0.78, "rel": "macro_effect"},
+    ],
+    "financial-inclusion": [
+        {"to": "psl", "w": 0.84, "rel": "policy_lever"},
+        {"to": "msme-credit", "w": 0.80, "rel": "pillar"},
+        {"to": "upi", "w": 0.80, "rel": "digital_rail"},
+        {"to": "cbdc", "w": 0.72, "rel": "innovation"},
+        {"to": "pmjdy", "w": 0.82, "rel": "flagship"},
+        {"to": "digital-lending", "w": 0.74, "rel": "extension"},
+    ],
+    "msme-credit": [
+        {"to": "psl", "w": 0.86, "rel": "eligible"},
+        {"to": "cgtmse", "w": 0.82, "rel": "guarantee"},
+        {"to": "treds", "w": 0.78, "rel": "receivables"},
+        {"to": "financial-inclusion", "w": 0.80, "rel": "descriptive_angle"},
     ],
     "cbdc": [
         {"to": "e-rupee", "w": 0.90, "rel": "alias"},
         {"to": "upi", "w": 0.78, "rel": "interoperability"},
+        {"to": "monetary-policy", "w": 0.70, "rel": "transmission_impact"},
         {"to": "financial-inclusion", "w": 0.76, "rel": "descriptive_angle"},
+    ],
+    "climate-finance": [
+        {"to": "green-deposits", "w": 0.84, "rel": "instrument"},
+        {"to": "psl", "w": 0.74, "rel": "renewable_quota"},
+        {"to": "rbi", "w": 0.70, "rel": "guidance"},
+        {"to": "esg", "w": 0.76, "rel": "framework"},
+    ],
+    "digital-lending": [
+        {"to": "fintech", "w": 0.82, "rel": "ecosystem"},
+        {"to": "kfs", "w": 0.80, "rel": "disclosure"},
+        {"to": "nbfc", "w": 0.74, "rel": "regulated_entity"},
+        {"to": "financial-inclusion", "w": 0.74, "rel": "descriptive_angle"},
     ],
 }
 
@@ -4553,6 +4658,9 @@ def normalize_entity_node_id(raw: str) -> str:
 
 
 def _passage_node_id_for_doc(doc: dict) -> str:
+    explicit_pid = str(doc.get("passage_id") or "").strip()
+    if explicit_pid:
+        return explicit_pid
     doc_id = str(doc.get("doc_id") or "").strip()
     exam = str(doc.get("exam") or DEFAULT_EXAM).strip()
     subj = str(doc.get("subject") or "").strip()
@@ -4580,16 +4688,22 @@ def extract_doc_entities_for_bipartite(doc: dict, max_entities: int = 24) -> lis
         _add(str(h), 0.85, "hook")
     for a in (doc.get("archetypes") or []):
         _add(str(a), 0.80, "archetype")
+    for st in (doc.get("subtypes") or []):
+        _add(str(st), 0.74, "subtype")
+    for kw in (doc.get("keywords") or doc.get("top_keywords") or [])[:12]:
+        _add(str(kw), 0.68, "keyword")
 
     title_txt = str(doc.get("title") or "")
     for tok in re.split(r"[\s,;:()/&|]+", title_txt):
         _add(tok, 0.70, "title")
 
-    # Detect multi-word banking chain phrases inside title + summary + concepts
+    # Detect multi-word banking chain phrases inside title + summary + concepts + sections + keywords
     hay = " ".join([
         title_txt,
-        str(doc.get("summary") or "")[:400],
+        str(doc.get("summary") or doc.get("preview") or "")[:800],
         " ".join(str(x) for x in (doc.get("concepts") or [])),
+        " ".join(str(x) for x in (doc.get("sections") or [])[:6]),
+        " ".join(str(x) for x in (doc.get("keywords") or doc.get("top_keywords") or [])[:12]),
     ]).lower()
     for chain_key in DEFAULT_BANKING_ENTITY_CHAINS:
         if "-" in chain_key:

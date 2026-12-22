@@ -24,6 +24,8 @@ export function rrfFuseCandidates(candidates: any[], useVectors = false, opts: R
   const hierarchyPrior = opts.hierarchyPrior || (applyHierarchyPrior && (opts.query || opts.intent)
     ? classifyQueryGranularityIntent(opts.query || "", opts.intent || "search")
     : null);
+  const pprActive = Boolean(opts.pprActive);
+  const pprMode = String(opts.pprMode || "exact_lookup");
 
   candidates.forEach(c => {
     const k = `${c.it.url}::${c.it.doc_id}`;
@@ -82,10 +84,17 @@ export function rrfFuseCandidates(candidates: any[], useVectors = false, opts: R
       }
     }
 
+    const pprItemScore = Math.max(0, Math.min(1, Number(c.pprItemScore || 0)));
+    if (pprActive && pprItemScore > 0) {
+      const pprWeight = pprMode === "multi_hop" ? 0.032 : 0.004;
+      base += pprWeight * pprItemScore;
+    }
+
     const combinedClauseRisk = useVectors ? 0.65 * clauseRisk + 0.35 * lexRisk : lexRisk;
     const rawRisk = combinedClauseRisk + singleChannelRisk + (c.spikeFlagged ? 0.22 : 0);
     c.riskScore = Number(Math.min(1, Math.max(0, rawRisk)).toFixed(4));
     c.recencyScore = Number(recencyScore.toFixed(4));
+    c.pprItemScore = Number(pprItemScore.toFixed(4));
     c.docType = hier.docType;
     c.granularity = hier.granularity;
     c.diversityBucket = hier.colorKey;
