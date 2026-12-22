@@ -7,6 +7,10 @@ export {
   type WebSearchMode,
   type WebSearchScope,
   type WebSearchProvider,
+  type BankingSyllabusStage,
+  type BankingSyllabusSubject,
+  type BankingAuthorityKind,
+  type BankingSyllabusMeta,
   type WebStaticityTier,
   type WebAuthorityTier,
   type WebClaimVerdictStatus,
@@ -46,6 +50,10 @@ export {
   normalizeWatchDeltaArgs,
   buildGroundedSearchPrompt,
   extractGeminiInteractionSearchResult,
+  BANKING_AUTHORITY_FEEDS,
+  BANKING_AUTHORITY_DOMAIN_ALLOWLIST,
+  isBankingStudyQuery,
+  extractBankingSyllabusMetadata,
   planPublicFallbackBackends,
   normalizeSerpSearchHits,
   filterHitsByDomains,
@@ -66,3 +74,5 @@ export {
 export * from "./web-search-planning.js";
 export * from "./web-search-evidence.js";
 export * from "./web-search-verify.js";
+export * from "./web-search-ingest.js";
+export * from "./web-search-layout.js";

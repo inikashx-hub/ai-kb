@@ -45,6 +45,21 @@ export declare function getKbToolDeclarations(): ({
                 type: string;
                 description: string;
             };
+            exam: {
+                type: string;
+                description: string;
+            };
+            stage: {
+                type: string;
+                description: string;
+            };
+            syllabusNodes: {
+                type: string;
+                items: {
+                    type: string;
+                };
+                description: string;
+            };
             topK: {
                 type: string;
                 description: string;
@@ -90,6 +105,21 @@ export declare function getKbToolDeclarations(): ({
                 type: string;
                 description: string;
             };
+            exam: {
+                type: string;
+                description: string;
+            };
+            stage: {
+                type: string;
+                description: string;
+            };
+            syllabusNodes: {
+                type: string;
+                items: {
+                    type: string;
+                };
+                description: string;
+            };
             maxPacks: {
                 type: string;
                 description: string;
@@ -119,6 +149,9 @@ export declare function getKbToolDeclarations(): ({
             pattern?: undefined;
             mode?: undefined;
             outcomeFilter?: undefined;
+            exam?: undefined;
+            stage?: undefined;
+            syllabusNodes?: undefined;
             maxPacks?: undefined;
             maxMatches?: undefined;
             topicKey: {
@@ -150,6 +183,9 @@ export declare function getKbToolDeclarations(): ({
             pattern?: undefined;
             mode?: undefined;
             outcomeFilter?: undefined;
+            exam?: undefined;
+            stage?: undefined;
+            syllabusNodes?: undefined;
             maxPacks?: undefined;
             maxMatches?: undefined;
             topicKey?: undefined;
@@ -185,6 +221,9 @@ export declare function getKbToolDeclarations(): ({
             pattern?: undefined;
             mode?: undefined;
             outcomeFilter?: undefined;
+            exam?: undefined;
+            stage?: undefined;
+            syllabusNodes?: undefined;
             maxPacks?: undefined;
             maxMatches?: undefined;
             topicKey?: undefined;

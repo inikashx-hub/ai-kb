@@ -1,7 +1,18 @@
 import fs from "fs";
 import path from "path";
+import zlib from "node:zlib";
 import { GoogleGenAI } from "@google/genai";
-import { executeServerKbTool } from "./server-kb-tools.mjs";
+import {
+  applyServerKbShardDelta,
+  consolidateServerKbDeltas,
+  executeServerKbTool,
+  getServerLiveBankingIndexMeta,
+  getServerMuveraProjectionTables,
+  ingestServerBankingWebHits,
+  promoteVerifiedServerWebPassages,
+  recordServerBiTemporalSupersessions,
+  recordServerMisconceptionTraps,
+} from "./server-kb-tools.mjs";
 import {
   collectGeminiApiKeys,
   isKeyAuthOrDisabledError,
@@ -18,7 +29,6 @@ import {
 } from "./server-browser.mjs";
 import { resolveAndValidatePublicHost } from "./server-egress-proxy.mjs";
 import {
-  extractReadableHtmlDocument,
   validatePublicWebUrl,
 } from "./web/lib/web-runner-core.mjs";
 import {
@@ -28,12 +38,17 @@ import {
 import {
   FINAL_FILTER_MODEL,
   buildDualOrderFilterPayloads,
+  buildMuveraProjectionTables,
   decomposeQueryClausesDetailed,
+  extractWebTrapPatterns,
 } from "./web/lib/search-core.mjs";
 import {
+  BANKING_AUTHORITY_FEEDS,
   BUILTIN_WEB_SEARCH_CONNECTOR_ID,
   BUILTIN_WEB_SEARCH_CONNECTOR_NAME,
   BUILTIN_WEB_SEARCH_ENDPOINT_PATH,
+  LIVE_BANKING_WEB_SHARD_ID,
+  LIVE_BANKING_WEB_SHARD_PATH,
   REALTIME_WEB_SEARCH_RESOURCES,
   REALTIME_WEB_SEARCH_TOOLS,
   WEB_CLAIM_VERIFICATION_RESPONSE_SCHEMA,
@@ -45,6 +60,8 @@ import {
   assignWebCiteKeys,
   auditClaimsAgainstEvidence,
   auditToolSchemaQuality2602,
+  buildBiTemporalSupersessionPlan,
+  buildBiTemporalSupersessionShardItems,
   buildGroundedSearchPrompt,
   buildRealtimeWebSearchResourcesListResult,
   buildRealtimeWebSearchToolsListResult,
@@ -56,9 +73,12 @@ import {
   collectPromptPrfFeatureContext,
   computeContentFingerprint,
   detectWebSourceContradictions,
+  extractBiTemporalFactsFromText,
   extractDomainFromUrl,
   extractGeminiInteractionSearchResult,
   extractKbCatalogPrfAnchors,
+  extractLayoutAwareHtmlDocument,
+  extractLayoutAwarePdfDocument,
   extractPromptPrfFeatures,
   filterSafePublicWebHits,
   formatPassageMcpResult,
@@ -78,16 +98,31 @@ import {
   planParallelWebSearchQueries,
   planPublicFallbackBackends,
   planResidualWebSearchQueries,
+  planVerifiedWebPassagePromotion,
   prunePassageWithHybridEvidence,
   rerankAndPruneWebHits,
   resolvePassageStaticityPolicy,
   resolveWebSearchScope,
   sanitizeWebEvidenceField,
   selectRelevantCachedPassagesForClaims,
+  shouldConsolidateWebDeltas,
   stripSearchOperatorsForPublicApis,
 } from "./web/lib/web-search-mcp-core.mjs";
 
 const SEARCH_MODEL = "gemini-4-hydrogen";
+
+function safePdfInflate(compressedBytes) {
+  if (!compressedBytes || !compressedBytes.length) return null;
+  try {
+    return zlib.inflateSync(compressedBytes);
+  } catch {
+    try {
+      return zlib.inflateRawSync(compressedBytes);
+    } catch {
+      return null;
+    }
+  }
+}
 
 function buildDefaultOrderedKeyEntries(keys = []) {
   return (Array.isArray(keys) ? keys : [])
@@ -127,6 +162,7 @@ function createTimedLruCache({ maxEntries = 120, nowFn = () => Date.now() } = {}
   const store = new Map();
   let hits = 0;
   let misses = 0;
+  let invalidations = 0;
 
   const get = key => {
     const entry = store.get(key);
@@ -161,6 +197,34 @@ function createTimedLruCache({ maxEntries = 120, nowFn = () => Date.now() } = {}
     });
   };
 
+  const del = key => {
+    if (store.delete(key)) {
+      invalidations += 1;
+      return true;
+    }
+    return false;
+  };
+
+  const invalidate = predicate => {
+    if (typeof predicate !== "function") return 0;
+    let removed = 0;
+    for (const [key, entry] of Array.from(store.entries())) {
+      if (predicate(key, entry.value)) {
+        store.delete(key);
+        removed += 1;
+      }
+    }
+    invalidations += removed;
+    return removed;
+  };
+
+  const clear = () => {
+    const removed = store.size;
+    store.clear();
+    invalidations += removed;
+    return removed;
+  };
+
   const listValues = () => {
     const nowMs = nowFn();
     const out = [];
@@ -174,9 +238,9 @@ function createTimedLruCache({ maxEntries = 120, nowFn = () => Date.now() } = {}
     return out;
   };
 
-  const getStats = () => ({ size: store.size, hits, misses });
+  const getStats = () => ({ size: store.size, hits, misses, invalidations });
 
-  return { get, set, listValues, getStats };
+  return { get, set, delete: del, invalidate, clear, listValues, getStats };
 }
 
 export function createRealtimeWebSearchExecutor({
@@ -198,7 +262,15 @@ export function createRealtimeWebSearchExecutor({
   rootDir = process.cwd(),
   loadKbCatalogImpl = null,
   searchKbHybridImpl = null,
+  ingestBankingHitsImpl = null,
+  applyKbShardDeltaImpl = null,
+  consolidateKbDeltasImpl = null,
+  promoteVerifiedPassagesImpl = null,
+  recordBiTemporalSupersessionsImpl = null,
+  promotionPolicy = null,
   enableKbHybrid = true,
+  enableAutoIndexBanking = true,
+  enableAutoConsolidate = true,
   enableCache = true,
   enableSpeculativePrefetch = true,
   enableBrowserFallback = true,
@@ -241,10 +313,505 @@ export function createRealtimeWebSearchExecutor({
     }
   }
 
-  async function runLocalKbSearch({ query, recencyDays = 0, mode = "balanced", signal = null }) {
+  function extractConflictedUrls(conflicts = []) {
+    const urls = [];
+    for (const conf of Array.isArray(conflicts) ? conflicts : []) {
+      for (const cl of Array.isArray(conf?.claims) ? conf.claims : []) {
+        const u = String(cl?.url || cl?.docId || "").trim();
+        if (u && /^https?:\/\//i.test(u) && !urls.includes(u)) urls.push(u);
+      }
+    }
+    return urls;
+  }
+
+  let injectedDeltaState = { entriesByDocId: {}, factsById: {}, pendingDeltaCount: 0, slabVersion: 0 };
+
+  function invalidateCachesForSupersession({
+    urls = [],
+    excludePassageUrls = [],
+    factKeys = [],
+    topicTerms = [],
+  } = {}) {
+    const normUrls = new Set();
+    for (const rawUrl of Array.isArray(urls) ? urls : []) {
+      const s = String(rawUrl || "").trim();
+      if (!s) continue;
+      normUrls.add(s);
+      const canon = canonicalizeWebSearchUrl(s);
+      if (canon) normUrls.add(canon);
+    }
+    const excludedNorm = new Set();
+    for (const rawUrl of Array.isArray(excludePassageUrls) ? excludePassageUrls : []) {
+      const s = String(rawUrl || "").trim();
+      if (!s) continue;
+      excludedNorm.add(s);
+      const canon = canonicalizeWebSearchUrl(s);
+      if (canon) excludedNorm.add(canon);
+    }
+    const cleanTerms = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(topicTerms) ? topicTerms : []),
+          ...(Array.isArray(factKeys)
+            ? factKeys.flatMap(fk => String(fk || "").split(":")[0].split("_"))
+            : []),
+        ]
+          .map(t => String(t || "").toLowerCase().trim())
+          .filter(t => t.length >= 2)
+      )
+    );
+
+    const passageEntriesInvalidated = passageCache.invalidate((key, val) => {
+      const keyCanon = canonicalizeWebSearchUrl(key) || key;
+      const valUrl = String(val?.url || val?.finalUrl || "");
+      const valCanon = canonicalizeWebSearchUrl(valUrl) || valUrl;
+      if (
+        excludedNorm.has(key) ||
+        excludedNorm.has(keyCanon) ||
+        (valUrl && excludedNorm.has(valUrl)) ||
+        (valCanon && excludedNorm.has(valCanon))
+      ) {
+        return false;
+      }
+      if (normUrls.has(key) || normUrls.has(keyCanon) || (valUrl && normUrls.has(valUrl)) || (valCanon && normUrls.has(valCanon))) {
+        return true;
+      }
+      if (cleanTerms.length >= 2) {
+        const hay = `${val?.title || ""} ${val?.passageText || ""}`.toLowerCase();
+        return cleanTerms.every(t => hay.includes(t));
+      }
+      return false;
+    });
+
+    const searchEntriesInvalidated = searchCache.invalidate((key, val) => {
+      const hits = Array.isArray(val?.structuredContent?.hits) ? val.structuredContent.hits : [];
+      for (const h of hits) {
+        const hu = String(h?.url || "");
+        const hc = canonicalizeWebSearchUrl(h?.canonicalUrl || hu) || hu;
+        if ((hu && normUrls.has(hu)) || (hc && normUrls.has(hc))) return true;
+      }
+      if (cleanTerms.length > 0) {
+        const keyLow = String(key || "").toLowerCase();
+        if (cleanTerms.length === 1) return keyLow.includes(cleanTerms[0]);
+        const matchedCount = cleanTerms.filter(t => keyLow.includes(t)).length;
+        if (matchedCount >= Math.min(2, cleanTerms.length)) return true;
+      }
+      return false;
+    });
+
+    return { searchEntriesInvalidated, passageEntriesInvalidated };
+  }
+
+  async function maybeRecordBiTemporalSupersessions({
+    facts = [],
+    conflictEdges = [],
+    reason = "bi_temporal_supersession",
+  } = {}) {
+    if ((!Array.isArray(facts) || !facts.length) && (!Array.isArray(conflictEdges) || !conflictEdges.length)) {
+      return null;
+    }
+    const nowMs = nowFn();
+    const nowIso = new Date(nowMs).toISOString();
+    const hasCustomHook =
+      typeof recordBiTemporalSupersessionsImpl === "function" ||
+      typeof applyKbShardDeltaImpl === "function";
+    const catPath = path.resolve(rootDir || process.cwd(), "_ai_bundles", "idx", "catalog.json");
+    const hasDiskCatalog = enableKbHybrid && fs.existsSync(catPath);
+    if (!hasCustomHook && !hasDiskCatalog) {
+      // Still track in-memory for cache invalidation and watch-delta diffing even without a disk catalog
+      const memPlan = buildBiTemporalSupersessionPlan({
+        facts,
+        existingFactsById: injectedDeltaState.factsById,
+        conflictEdges,
+        nowMs,
+        nowIso,
+        reason,
+      });
+      injectedDeltaState.factsById = memPlan.nextFactsById;
+      const allFacts = Object.values(injectedDeltaState.factsById);
+      return {
+        ok: true,
+        epoch: 0,
+        persistedToMvcc: false,
+        edges: memPlan.edges,
+        invalidatedCount: memPlan.invalidatedFacts.length,
+        invalidatedFactIds: memPlan.invalidatedFacts.map(f => f.factId),
+        upsertedCount: memPlan.upsertedFacts.length,
+        upsertedFactIds: memPlan.upsertedFacts.map(f => f.factId),
+        invalidatedUrls: memPlan.invalidatedUrls,
+        invalidatedFactKeys: memPlan.invalidatedFactKeys,
+        invalidatedTopicTerms: memPlan.invalidatedTopicTerms,
+        totalFacts: allFacts.length,
+        currentFacts: allFacts.filter(f => f && f.is_current !== false).length,
+        supersededFacts: allFacts.filter(f => f && f.is_current === false).length,
+      };
+    }
+
+    try {
+      if (typeof recordBiTemporalSupersessionsImpl === "function") {
+        const res = await recordBiTemporalSupersessionsImpl({
+          rootDir,
+          workspaceId,
+          facts,
+          conflictEdges,
+          reason,
+          nowMs,
+          nowIso,
+        });
+        if (res && typeof res === "object") {
+          return res;
+        }
+      }
+      if (typeof applyKbShardDeltaImpl === "function") {
+        const plan = buildBiTemporalSupersessionPlan({
+          facts,
+          existingFactsById: injectedDeltaState.factsById,
+          conflictEdges,
+          nowMs,
+          nowIso,
+          reason,
+        });
+        const shardItems = buildBiTemporalSupersessionShardItems({ plan, nowIso });
+        let appliedEpoch = 0;
+        if (shardItems.length > 0) {
+          const dRes = await applyKbShardDeltaImpl({
+            idxPath: LIVE_BANKING_WEB_SHARD_PATH,
+            shardId: LIVE_BANKING_WEB_SHARD_ID,
+            upserts: shardItems,
+            reason,
+            updatedAtMs: nowMs,
+          });
+          appliedEpoch = Number(dRes?.epoch || 0);
+          injectedDeltaState.pendingDeltaCount += 1;
+        }
+        injectedDeltaState.factsById = plan.nextFactsById;
+        const allFacts = Object.values(injectedDeltaState.factsById);
+        return {
+          ok: true,
+          epoch: appliedEpoch,
+          persistedToMvcc: shardItems.length > 0,
+          edges: plan.edges,
+          invalidatedCount: plan.invalidatedFacts.length,
+          invalidatedFactIds: plan.invalidatedFacts.map(f => f.factId),
+          upsertedCount: plan.upsertedFacts.length,
+          upsertedFactIds: plan.upsertedFacts.map(f => f.factId),
+          invalidatedUrls: plan.invalidatedUrls,
+          invalidatedFactKeys: plan.invalidatedFactKeys,
+          invalidatedTopicTerms: plan.invalidatedTopicTerms,
+          totalFacts: allFacts.length,
+          currentFacts: allFacts.filter(f => f && f.is_current !== false).length,
+          supersededFacts: allFacts.filter(f => f && f.is_current === false).length,
+          shardItemsWritten: shardItems.length,
+        };
+      }
+      return recordServerBiTemporalSupersessions(
+        rootDir || process.cwd(),
+        { facts, conflictEdges, reason, nowMs, nowIso },
+        { nowMs, nowIso, reason }
+      );
+    } catch (err) {
+      console.warn("[web-search-mcp] Bi-temporal supersession failed:", String(err?.message || err));
+      return null;
+    }
+  }
+
+  function resolveFallbackMuveraTables() {
+    try {
+      const catPath = path.resolve(rootDir || process.cwd(), "_ai_bundles", "idx", "catalog.json");
+      if (fs.existsSync(catPath)) {
+        return getServerMuveraProjectionTables(rootDir || process.cwd());
+      }
+    } catch (err) {
+      console.warn("[web-search-mcp] MUVERA table load failed, using default:", String(err?.message || err));
+    }
+    return buildMuveraProjectionTables({ mrl_dim: 256, reps: 8, ksim: 4, proj: 8 });
+  }
+
+  async function maybePromoteVerifiedPassages({
+    verdicts = [],
+    hits = [],
+    passageMap = null,
+    precomputedVecsByUrl = null,
+    conflicts = [],
+    query = "",
+    backend = "",
+    reason = "web_verify_claims",
+    allowOfficialAuthorityPrefetch = false,
+    signal = null,
+  } = {}) {
+    if (!enableAutoIndexBanking || !Array.isArray(hits) || !hits.length) return null;
+    const hasCustomHook =
+      typeof promoteVerifiedPassagesImpl === "function" ||
+      typeof applyKbShardDeltaImpl === "function";
+    const catPath = path.resolve(rootDir || process.cwd(), "_ai_bundles", "idx", "catalog.json");
+    const hasDiskCatalog = enableKbHybrid && fs.existsSync(catPath);
+    if (!hasCustomHook && !hasDiskCatalog) return null;
+
+    const fullTextByUrl = {};
+    if (passageMap instanceof Map) {
+      for (const [k, v] of passageMap.entries()) {
+        const txt = String(v?.passageText || v?.fullMarkdown || "").trim();
+        if (k && txt) fullTextByUrl[k] = txt;
+      }
+    }
+
+    const vecsByUrl = {};
+    if (precomputedVecsByUrl instanceof Map) {
+      for (const [k, v] of precomputedVecsByUrl.entries()) {
+        const vec = Array.isArray(v) && v.length > 0 && Array.isArray(v[0]) ? v[0] : v;
+        if (k && vec && vec.length > 0) vecsByUrl[k] = vec;
+      }
+    }
+
+    // Reuse existing batchEmbedTexts for any eligible hit lacking a precomputed vector
+    if (typeof embedTextsImpl === "function" && !signal?.aborted) {
+      const missingTargets = [];
+      for (const h of hits.slice(0, 8)) {
+        const rawUrl = String(h?.url || "").trim();
+        const canonUrl = canonicalizeWebSearchUrl(h?.canonicalUrl || rawUrl) || rawUrl;
+        if (!rawUrl || vecsByUrl[rawUrl] || vecsByUrl[canonUrl]) continue;
+        const body = fullTextByUrl[rawUrl] || fullTextByUrl[canonUrl] || `${h.title || ""}\n${h.snippet || ""}`.trim();
+        if (!body) continue;
+        missingTargets.push({ rawUrl, canonUrl, text: body.slice(0, 1200) });
+      }
+      if (missingTargets.length > 0) {
+        const vecs = await batchEmbedTexts(
+          missingTargets.map(t => t.text),
+          { maxPerBatch: 6, timeoutMs: 1500, signal }
+        );
+        missingTargets.forEach((t, idx) => {
+          const vec = vecs[idx];
+          if (vec && vec.length > 0) {
+            vecsByUrl[t.rawUrl] = vec;
+            vecsByUrl[t.canonUrl] = vec;
+          }
+        });
+      }
+    }
+
+    const nowMs = nowFn();
+    const nowIso = new Date(nowMs).toISOString().slice(0, 10);
+    const conflictedUrls = extractConflictedUrls(conflicts);
+    const effectivePolicy = {
+      ...(promotionPolicy && typeof promotionPolicy === "object" ? promotionPolicy : {}),
+      ...(allowOfficialAuthorityPrefetch
+        ? { requireSemanticCiteVerdict: false, allowOfficialAuthorityPrefetch: true }
+        : { requireSemanticCiteVerdict: true, allowOfficialAuthorityPrefetch: false }),
+    };
+
+    try {
+      if (typeof promoteVerifiedPassagesImpl === "function") {
+        return await promoteVerifiedPassagesImpl({
+          rootDir,
+          workspaceId,
+          verdicts,
+          hits,
+          fullTextByUrl,
+          vecsByUrl,
+          conflictedUrls,
+          query,
+          backend,
+          reason,
+          policy: effectivePolicy,
+          autoConsolidate: enableAutoConsolidate,
+          nowMs,
+          nowIso,
+        });
+      }
+      if (typeof applyKbShardDeltaImpl === "function") {
+        const kbCatalog = await resolveKbCatalog();
+        const fdeTables = resolveFallbackMuveraTables();
+        const plan = planVerifiedWebPassagePromotion({
+          verdicts,
+          hits,
+          fullTextByUrl,
+          vecsByUrl,
+          conflictedUrls,
+          fdeTables,
+          catalogTopics: Array.isArray(kbCatalog?.topics) ? kbCatalog.topics : [],
+          existingEntriesByDocId: injectedDeltaState.entriesByDocId,
+          query,
+          backend,
+          reason,
+          nowIso,
+          nowMs,
+          policy: effectivePolicy,
+        });
+        let appliedEpoch = 0;
+        if (plan.upserts.length > 0) {
+          const dRes = await applyKbShardDeltaImpl({
+            idxPath: plan.idxPath,
+            shardId: plan.shardId,
+            upserts: plan.upserts,
+            reason: plan.reason,
+            updatedAtMs: nowMs,
+          });
+          appliedEpoch = Number(dRes?.epoch || 0);
+          injectedDeltaState.entriesByDocId = plan.nextEntriesByDocId;
+          injectedDeltaState.pendingDeltaCount += 1;
+        }
+        const totalIndexed = Object.keys(injectedDeltaState.entriesByDocId).length;
+        let consolidated = false;
+        let consolidationReason = "";
+        if (enableAutoConsolidate && typeof consolidateKbDeltasImpl === "function" && plan.upserts.length > 0) {
+          const decision = shouldConsolidateWebDeltas({
+            pendingDeltaCount: injectedDeltaState.pendingDeltaCount,
+            indexedCount: totalIndexed,
+            policy: effectivePolicy,
+          });
+          if (decision.shouldConsolidate) {
+            const cRes = await consolidateKbDeltasImpl({ pruneOldEpochs: true, rebuildWebSlab: true, nowMs });
+            if (cRes?.ok !== false) {
+              consolidated = true;
+              consolidationReason = decision.reason;
+              injectedDeltaState.pendingDeltaCount = 0;
+              injectedDeltaState.slabVersion += 1;
+            }
+          }
+        }
+        const rejectionReasons = {};
+        for (const r of plan.rejected) {
+          rejectionReasons[r.reason] = (rejectionReasons[r.reason] || 0) + 1;
+        }
+        const extractedTrapCount = (() => {
+          const trapPassages = [];
+          for (const h of hits) {
+            const u = String(h?.url || "").trim();
+            const body = String((u && fullTextByUrl[u]) || h?.snippet || "").trim();
+            if (!body) continue;
+            trapPassages.push({
+              url: u,
+              title: String(h?.title || ""),
+              subject: String(h?.syllabusTags?.subject || h?.subject || ""),
+              topic: String(h?.title || query || ""),
+              syllabusNodes: Array.isArray(h?.syllabusTags?.syllabus_nodes) ? h.syllabusTags.syllabus_nodes : [],
+              date: String(h?.publishedDate || h?.effectiveDate || nowIso || ""),
+              text: body,
+            });
+          }
+          if (!trapPassages.length) return 0;
+          try {
+            const trRes = recordServerMisconceptionTraps(rootDir || process.cwd(), { passages: trapPassages }, { nowMs });
+            return Number(trRes?.extractedTraps || 0);
+          } catch (err) {
+            console.warn("[web-search-mcp] Trap extraction skipped:", String(err?.message || err));
+            return trapPassages.reduce(
+              (acc, p) => acc + extractWebTrapPatterns(p.text, { url: p.url, title: p.title, subject: p.subject, topic: p.topic }).length,
+              0
+            );
+          }
+        })();
+        return {
+          ok: true,
+          idxPath: plan.idxPath,
+          shardId: plan.shardId,
+          epoch: appliedEpoch,
+          promotedCount: plan.upserts.length,
+          upserts: plan.upserts.length,
+          skippedCount: plan.skipped.length,
+          rejectedCount: plan.rejected.length,
+          rejectionReasons,
+          totalIndexed,
+          withEmbeddingsCount: plan.withEmbeddingsCount,
+          withMuveraFdeCount: plan.withMuveraFdeCount,
+          withLshCount: plan.withLshCount,
+          extractedTrapsCount: extractedTrapCount,
+          baseConceptsLinked: Array.from(new Set(plan.residualLinks.map(l => l.baseTopicKey).filter(Boolean))),
+          pendingDeltaCount: injectedDeltaState.pendingDeltaCount,
+          consolidated,
+          ...(consolidationReason ? { consolidationReason } : {}),
+          ...(injectedDeltaState.slabVersion > 0 ? { slabVersion: injectedDeltaState.slabVersion } : {}),
+          shardDescriptor: plan.shardDescriptor,
+        };
+      }
+      return promoteVerifiedServerWebPassages(
+        rootDir || process.cwd(),
+        {
+          verdicts,
+          hits,
+          fullTextByUrl,
+          vecsByUrl,
+          conflictedUrls,
+          query,
+          backend,
+          reason,
+        },
+        {
+          policy: effectivePolicy,
+          autoConsolidate: enableAutoConsolidate,
+          nowMs,
+          nowIso,
+        }
+      );
+    } catch (err) {
+      console.warn("[web-search-mcp] Verified passage promotion failed:", String(err?.message || err));
+      return null;
+    }
+  }
+
+  function maybeIngestBankingHits({ hits = [], query = "", reason = "mcp_web_search" } = {}) {
+    if (!enableAutoIndexBanking || !Array.isArray(hits) || !hits.length) return null;
+    const nowMs = nowFn();
+    const opts = {
+      query,
+      reason,
+      updatedAtMs: nowMs,
+      nowIso: new Date(nowMs).toISOString().slice(0, 10),
+    };
+    try {
+      if (typeof ingestBankingHitsImpl === "function") {
+        return ingestBankingHitsImpl({ hits, rootDir, workspaceId, ...opts });
+      }
+      if (!enableKbHybrid) return null;
+      const catPath = path.resolve(rootDir || process.cwd(), "_ai_bundles", "idx", "catalog.json");
+      if (!fs.existsSync(catPath)) return null;
+      return ingestServerBankingWebHits(rootDir || process.cwd(), hits, opts);
+    } catch (err) {
+      console.warn("[web-search-mcp] Banking web hit ingest failed:", String(err?.message || err));
+      return null;
+    }
+  }
+
+  async function runLocalKbSearch({
+    query,
+    recencyDays = 0,
+    mode = "balanced",
+    exam = "",
+    stage = "",
+    stages = [],
+    syllabusNodes = [],
+    curriculumStrict = false,
+    seedEntities = [],
+    promptPrfEntities = [],
+    signal = null,
+  }) {
     const topK = mode === "deep" ? 8 : mode === "fast" ? 4 : 6;
+    const cleanSeedEntities = Array.isArray(seedEntities)
+      ? seedEntities.map(s => String(s || "").trim()).filter(Boolean).slice(0, 16)
+      : [];
+    const cleanPrfEntities = Array.isArray(promptPrfEntities)
+      ? promptPrfEntities.map(s => String(s || "").trim()).filter(Boolean).slice(0, 16)
+      : [];
+    const curriculumArgs = {
+      ...(exam ? { exam } : {}),
+      ...(stage ? { stage } : {}),
+      ...(Array.isArray(stages) && stages.length ? { stages } : {}),
+      ...(Array.isArray(syllabusNodes) && syllabusNodes.length ? { syllabusNodes } : {}),
+      ...(curriculumStrict ? { curriculumStrict: true } : {}),
+      ...(cleanSeedEntities.length ? { seedEntities: cleanSeedEntities } : {}),
+      ...(cleanPrfEntities.length ? { promptPrfEntities: cleanPrfEntities } : {}),
+    };
     if (typeof searchKbHybridImpl === "function") {
-      return await searchKbHybridImpl({ query, recencyDays, mode, topK, rootDir, workspaceId, signal });
+      return await searchKbHybridImpl({
+        query,
+        recencyDays,
+        mode,
+        topK,
+        rootDir,
+        workspaceId,
+        ...curriculumArgs,
+        signal,
+      });
     }
     const catPath = path.resolve(rootDir || process.cwd(), "_ai_bundles", "idx", "catalog.json");
     if (!fs.existsSync(catPath)) {
@@ -256,6 +823,7 @@ export function createRealtimeWebSearchExecutor({
         query,
         topK,
         ...(recencyDays > 0 ? { recencyDays } : {}),
+        ...curriculumArgs,
       },
       {
         rootDir: rootDir || process.cwd(),
@@ -608,6 +1176,39 @@ export function createRealtimeWebSearchExecutor({
       const cleanPublicQuery = stripSearchOperatorsForPublicApis(query) || query;
       const runZeroKeyBackend = async provider => {
         try {
+          if (provider === "rbi_rss" || provider === "sebi_rss" || provider === "pib_rss") {
+            const wantsNotifications = /\b(?:circular|notification|master\s+direction|guideline|directive|regulation)\b/i.test(cleanPublicQuery);
+            const feedUrl =
+              provider === "rbi_rss"
+                ? wantsNotifications
+                  ? BANKING_AUTHORITY_FEEDS.rbi_notifications
+                  : BANKING_AUTHORITY_FEEDS.rbi_press_releases
+                : provider === "sebi_rss"
+                  ? BANKING_AUTHORITY_FEEDS.sebi_rss
+                  : BANKING_AUTHORITY_FEEDS.pib_rss;
+            const urlCheck = validatePublicWebUrl(feedUrl, { allowLoopbackForTest });
+            if (!urlCheck.ok) {
+              warnings.push(`${provider} feed URL blocked by SSRF guard: ${urlCheck.reason}`);
+              return null;
+            }
+            const resp = await fetchImpl(urlCheck.url, {
+              method: "GET",
+              headers: { Accept: "application/rss+xml, application/xml, text/xml, */*" },
+              signal: signal || AbortSignal.timeout(4500),
+            });
+            if (!resp.ok) {
+              warnings.push(`${provider} fallback returned HTTP ${resp.status}`);
+              return null;
+            }
+            const xml = await resp.text();
+            const parsed = normalizeSerpSearchHits(provider, xml, {
+              domains,
+              limit: perSourceLimit,
+              query: cleanPublicQuery,
+            });
+            if (!parsed.hits.length) return null;
+            return { subQuery: query, backend: provider, answerSummary: parsed.answerSummary, hits: parsed.hits };
+          }
           if (provider === "arxiv") {
             const axUrl = new URL("https://export.arxiv.org/api/query");
             axUrl.searchParams.set("search_query", `all:${cleanPublicQuery}`);
@@ -623,7 +1224,7 @@ export function createRealtimeWebSearchExecutor({
               return null;
             }
             const xml = await resp.text();
-            const parsed = normalizeSerpSearchHits("arxiv", xml, { domains, limit: perSourceLimit });
+            const parsed = normalizeSerpSearchHits("arxiv", xml, { domains, limit: perSourceLimit, query: cleanPublicQuery });
             if (!parsed.hits.length) return null;
             return { subQuery: query, backend: "arxiv", answerSummary: parsed.answerSummary, hits: parsed.hits };
           }
@@ -645,7 +1246,7 @@ export function createRealtimeWebSearchExecutor({
               return null;
             }
             const json = await resp.json();
-            const parsed = normalizeSerpSearchHits("wikipedia", json, { domains, limit: perSourceLimit });
+            const parsed = normalizeSerpSearchHits("wikipedia", json, { domains, limit: perSourceLimit, query: cleanPublicQuery });
             if (!parsed.hits.length) return null;
             return { subQuery: query, backend: "wikipedia", answerSummary: parsed.answerSummary, hits: parsed.hits };
           }
@@ -663,7 +1264,7 @@ export function createRealtimeWebSearchExecutor({
               return null;
             }
             const json = await resp.json();
-            const parsed = normalizeSerpSearchHits("openalex", json, { domains, limit: perSourceLimit });
+            const parsed = normalizeSerpSearchHits("openalex", json, { domains, limit: perSourceLimit, query: cleanPublicQuery });
             if (!parsed.hits.length) return null;
             return { subQuery: query, backend: "openalex", answerSummary: parsed.answerSummary, hits: parsed.hits };
           }
@@ -769,6 +1370,9 @@ export function createRealtimeWebSearchExecutor({
     learnedShadowRoutes = [],
     staticity,
     prfFeatures = null,
+    tables = [],
+    layoutGraphSummary = undefined,
+    colpaliPatches = [],
     signal = null,
     skipLateInteraction = false,
     internalFullCapture = false,
@@ -791,6 +1395,8 @@ export function createRealtimeWebSearchExecutor({
     let queryVecs = [];
     let clauseWeights;
     const chunkVecsById = new Map();
+    const patchVecsById = new Map();
+    const patchSlice = Array.isArray(colpaliPatches) ? colpaliPatches.slice(0, 4) : [];
 
     if (
       !skipLateInteraction &&
@@ -805,19 +1411,30 @@ export function createRealtimeWebSearchExecutor({
         maxBlocks: 12,
         targetChunkChars: 560,
       });
-      if (blocks.length >= 2) {
+      if (blocks.length >= 2 || patchSlice.length > 0) {
         const decomp = decomposeQueryClausesDetailed(focusQuery, { maxClauses: 3 });
         const qClauses = decomp.clauses?.length ? decomp.clauses : [focusQuery];
         clauseWeights = decomp.weights;
-        const embedTargets = [...qClauses, ...blocks.slice(0, 6).map(b => b.text)];
+        const blockSlice = blocks.slice(0, 6);
+        const embedTargets = [
+          ...qClauses,
+          ...blockSlice.map(b => b.text),
+          ...patchSlice.map(p => p.patchText),
+        ];
         const vecs = await batchEmbedTexts(embedTargets, { maxPerBatch: 6, timeoutMs: 1200, signal });
         const qVecs = vecs.slice(0, qClauses.length);
         if (qVecs.every(v => Array.isArray(v) && v.length > 0)) {
           queryVecs = qVecs;
-          blocks.slice(0, 6).forEach((blk, idx) => {
+          blockSlice.forEach((blk, idx) => {
             const vec = vecs[qClauses.length + idx];
             if (Array.isArray(vec) && vec.length > 0) {
               chunkVecsById.set(blk.chunkId, vec);
+            }
+          });
+          patchSlice.forEach((patch, idx) => {
+            const vec = vecs[qClauses.length + blockSlice.length + idx];
+            if (Array.isArray(vec) && vec.length > 0) {
+              patchVecsById.set(patch.patchId, vec);
             }
           });
         }
@@ -833,6 +1450,8 @@ export function createRealtimeWebSearchExecutor({
       queryVecs,
       clauseWeights,
       chunkVecsById,
+      colpaliPatches,
+      patchVecsById,
       nowMs: nowFn(),
     });
 
@@ -857,6 +1476,9 @@ export function createRealtimeWebSearchExecutor({
       rawInjectionScan: rawScan,
       usedLateInteraction: pruned.usedLateInteraction,
       prfFeatures: effectivePrf,
+      tables,
+      layoutGraphSummary,
+      colpaliPatches,
       allowLoopbackForTest,
     });
     if (internalFullCapture) {
@@ -914,6 +1536,9 @@ export function createRealtimeWebSearchExecutor({
           learnedShadowRoutes: cached.learnedShadowRoutes || [],
           staticity: cachedStaticity,
           prfFeatures: cached.prfFeatures || null,
+          tables: cached.tables || [],
+          layoutGraphSummary: cached.layoutGraphSummary,
+          colpaliPatches: cached.colpaliPatches || [],
           signal,
           skipLateInteraction,
           internalFullCapture,
@@ -1004,8 +1629,33 @@ export function createRealtimeWebSearchExecutor({
     let mode = "http_html";
     let finalUrl = fetched.finalUrl;
     let learnedShadowRoutes = [];
+    let extractedTables = [];
+    let layoutGraphSummary = undefined;
+    let colpaliPatches = [];
 
-    if (ct.includes("application/json") || ct.includes("+json")) {
+    const isPdfResponse =
+      Boolean(fetched.isPdf) ||
+      ct.includes("application/pdf") ||
+      /\.pdf(?:$|\?)/i.test(fetched.finalUrl || url) ||
+      (typeof fetched.body === "string" && fetched.body.startsWith("%PDF-"));
+
+    if (isPdfResponse) {
+      mode = "http_pdf";
+      const pdfBytes =
+        fetched.bodyBuffer instanceof Uint8Array
+          ? fetched.bodyBuffer
+          : Buffer.from(String(fetched.body || ""), "latin1");
+      const pdfLayout = extractLayoutAwarePdfDocument(pdfBytes, {
+        url: fetched.finalUrl || url,
+        maxChars: 24_000,
+        inflateFn: safePdfInflate,
+      });
+      title = pdfLayout.title || extractDomainFromUrl(fetched.finalUrl);
+      fullMarkdown = pdfLayout.textMarkdown || "";
+      extractedTables = pdfLayout.tables || [];
+      layoutGraphSummary = pdfLayout.layoutGraphSummary;
+      colpaliPatches = pdfLayout.colpaliPatches || [];
+    } else if (ct.includes("application/json") || ct.includes("+json")) {
       mode = "http_json";
       try {
         const jsonPayload = JSON.parse(fetched.body);
@@ -1025,9 +1675,12 @@ export function createRealtimeWebSearchExecutor({
       fullMarkdown = fetched.body;
       title = extractDomainFromUrl(fetched.finalUrl);
     } else {
-      const extracted = extractReadableHtmlDocument(fetched.body, fetched.finalUrl, 24_000);
+      const extracted = extractLayoutAwareHtmlDocument(fetched.body, fetched.finalUrl, 24_000);
       title = extracted.title || extractDomainFromUrl(fetched.finalUrl);
       fullMarkdown = extracted.textMarkdown || "";
+      extractedTables = extracted.tables || [];
+      layoutGraphSummary = extracted.layoutGraphSummary;
+      colpaliPatches = extracted.colpaliPatches || [];
 
       // Path 3: Warm Chromium + passive Shadow API route learning on SPA / JS-gated empty shells
       if (
@@ -1057,8 +1710,14 @@ export function createRealtimeWebSearchExecutor({
             learnedShadowRoutes = Array.isArray(browserRes.learnedShadowRoutes)
               ? browserRes.learnedShadowRoutes
               : [];
+            if (Array.isArray(browserRes.tables)) extractedTables = browserRes.tables;
+            if (browserRes.layoutGraphSummary) layoutGraphSummary = browserRes.layoutGraphSummary;
+            if (Array.isArray(browserRes.colpaliPatches)) colpaliPatches = browserRes.colpaliPatches;
           }
-        } catch {}
+        } catch (err) {
+          learnedShadowRoutes = learnedShadowRoutes || [];
+          void err;
+        }
       }
     }
 
@@ -1082,6 +1741,9 @@ export function createRealtimeWebSearchExecutor({
           viaShadowApi: false,
           shadowRouteId: "",
           learnedShadowRoutes,
+          ...(extractedTables.length ? { tables: extractedTables } : {}),
+          ...(layoutGraphSummary ? { layoutGraphSummary } : {}),
+          ...(colpaliPatches.length ? { colpaliPatches } : {}),
           ...(pagePrf ? { prfFeatures: pagePrf } : {}),
         },
         staticity.ttlMs
@@ -1100,6 +1762,9 @@ export function createRealtimeWebSearchExecutor({
       learnedShadowRoutes,
       staticity,
       prfFeatures: pagePrf,
+      tables: extractedTables,
+      layoutGraphSummary,
+      colpaliPatches,
       signal,
       skipLateInteraction,
       internalFullCapture,
@@ -1111,22 +1776,46 @@ export function createRealtimeWebSearchExecutor({
     if (!parsed.ok) {
       return { isError: true, content: [{ type: "text", text: parsed.error }] };
     }
-    const { query, recencyDays, mode, domains, scope: requestedScope } = parsed.args;
+    const {
+      query,
+      recencyDays,
+      mode,
+      domains,
+      scope: requestedScope,
+      exam,
+      stage,
+      stages,
+      syllabusNodes,
+      curriculumStrict,
+    } = parsed.args;
     const temporalPolicy = inferTemporalWebSearchPolicy({ query, recencyDays, nowMs: nowFn() });
     const effectiveRecencyDays = recencyDays > 0 ? recencyDays : temporalPolicy.effectiveRecencyDays;
+    const curriculumFilterArgs = {
+      ...(exam ? { exam } : {}),
+      ...(stage ? { stage } : {}),
+      ...(Array.isArray(stages) && stages.length ? { stages } : {}),
+      ...(Array.isArray(syllabusNodes) && syllabusNodes.length ? { syllabusNodes } : {}),
+      ...(curriculumStrict ? { curriculumStrict: true } : {}),
+    };
 
     // Step 1: KB-Aware P-PRF catalog / entity_bridge expansion & scope routing ("web" | "hybrid" | "local")
     let kbPrfContext = null;
     if (requestedScope !== "web" && (enableKbHybrid || requestedScope === "local" || requestedScope === "hybrid")) {
       const kbCatalog = await resolveKbCatalog();
       if (kbCatalog) {
-        kbPrfContext = extractKbCatalogPrfAnchors({ query, catalog: kbCatalog, maxAnchorTerms: 4 });
+        kbPrfContext = extractKbCatalogPrfAnchors({
+          query,
+          catalog: kbCatalog,
+          maxAnchorTerms: 4,
+          ...curriculumFilterArgs,
+        });
       }
     }
     const scopeResolution = resolveWebSearchScope({
       requestedScope,
       catalogMatch: kbPrfContext,
       enableKbHybrid,
+      ...curriculumFilterArgs,
     });
     const effectiveScope = scopeResolution.scope;
 
@@ -1136,11 +1825,47 @@ export function createRealtimeWebSearchExecutor({
       scope: effectiveScope,
       recencyDays: effectiveRecencyDays,
       domains,
+      ...curriculumFilterArgs,
     });
     if (enableCache && !bypassCache && !rawArgs?.bypassCache) {
       const cached = searchCache.get(searchCacheKey);
       if (cached) return cached;
     }
+
+    // Step 3 + HippoRAG 2: Reuse cached PromptPRF features (zero extra LLM calls) to anchor
+    // follow-up queries AND seed bipartite entity–passage PPR graph hops.
+    const prfByUrl = new Map();
+    const cachedEntries = enableCache ? passageCache.listValues() : [];
+    const promptPrfContext =
+      cachedEntries.length > 0
+        ? collectPromptPrfFeatureContext(cachedEntries, query, { maxEntries: 3, maxAnchorTerms: 4 })
+        : null;
+    for (const cEntry of cachedEntries) {
+      if (!cEntry?.prfFeatures) continue;
+      const cUrls = [cEntry.url, cEntry.finalUrl, canonicalizeWebSearchUrl(cEntry.finalUrl || cEntry.url || "")].filter(Boolean);
+      for (const cu of cUrls) prfByUrl.set(cu, cEntry.prfFeatures);
+    }
+    const pprEntitySet = new Set();
+    const explicitSeedEntities = Array.isArray(rawArgs?.seedEntities)
+      ? rawArgs.seedEntities.map(s => String(s || "").trim()).filter(Boolean)
+      : [];
+    for (const e of explicitSeedEntities) pprEntitySet.add(e);
+    if (promptPrfContext?.matchedUrls?.length) {
+      for (const mUrl of promptPrfContext.matchedUrls) {
+        const prf = prfByUrl.get(mUrl) || prfByUrl.get(canonicalizeWebSearchUrl(mUrl));
+        for (const ent of prf?.entities || []) {
+          if (ent) pprEntitySet.add(String(ent).trim());
+        }
+      }
+    }
+    const queryPrf = extractPromptPrfFeatures(query, { title: query });
+    for (const ent of queryPrf?.entities || []) {
+      if (ent) pprEntitySet.add(String(ent).trim());
+    }
+    const promptPrfSeedEntities = Array.from(pprEntitySet).slice(0, 16);
+    const pprSearchArgs = promptPrfSeedEntities.length
+      ? { seedEntities: explicitSeedEntities, promptPrfEntities: promptPrfSeedEntities }
+      : {};
 
     // Scope "local": query local KB only without firing external web requests
     if (effectiveScope === "local") {
@@ -1151,6 +1876,8 @@ export function createRealtimeWebSearchExecutor({
           query,
           recencyDays: effectiveRecencyDays,
           mode,
+          ...curriculumFilterArgs,
+          ...pprSearchArgs,
           signal,
         });
         localHits = normalizeKbHybridSearchHits(rawKbRes, { limit: mode === "deep" ? 10 : 8 });
@@ -1173,26 +1900,15 @@ export function createRealtimeWebSearchExecutor({
         localHits,
         warnings: localWarnings,
         kbPrfContext,
+        promptPrfContext,
         temporalPolicy,
+        curriculumGate: scopeResolution.curriculumGate,
         allowLoopbackForTest,
       });
       if (enableCache) {
         searchCache.set(searchCacheKey, localOut, temporalPolicy.ttlMs);
       }
       return localOut;
-    }
-
-    // Step 3: Reuse cached PromptPRF features (zero extra LLM calls) to anchor follow-up queries
-    const prfByUrl = new Map();
-    const cachedEntries = enableCache ? passageCache.listValues() : [];
-    const promptPrfContext =
-      cachedEntries.length > 0
-        ? collectPromptPrfFeatureContext(cachedEntries, query, { maxEntries: 3, maxAnchorTerms: 4 })
-        : null;
-    for (const cEntry of cachedEntries) {
-      if (!cEntry?.prfFeatures) continue;
-      const cUrls = [cEntry.url, cEntry.finalUrl, canonicalizeWebSearchUrl(cEntry.finalUrl || cEntry.url || "")].filter(Boolean);
-      for (const cu of cUrls) prfByUrl.set(cu, cEntry.prfFeatures);
     }
 
     // Step 1 + Step 2: Disambiguate short/underspecified external queries via P-PRF anchors, then fan out clauses
@@ -1230,7 +1946,14 @@ export function createRealtimeWebSearchExecutor({
     );
     const localSearchPromise =
       effectiveScope === "hybrid"
-        ? runLocalKbSearch({ query, recencyDays: effectiveRecencyDays, mode, signal })
+        ? runLocalKbSearch({
+            query,
+            recencyDays: effectiveRecencyDays,
+            mode,
+            ...curriculumFilterArgs,
+            ...pprSearchArgs,
+            signal,
+          })
         : Promise.resolve(null);
 
     const [settledSub, localSettled] = await Promise.all([webSearchPromise, Promise.allSettled([localSearchPromise])]);
@@ -1293,6 +2016,7 @@ export function createRealtimeWebSearchExecutor({
           kbPrfContext,
           promptPrfContext,
           temporalPolicy,
+          curriculumGate: scopeResolution.curriculumGate,
           allowLoopbackForTest,
         });
         if (enableCache) {
@@ -1438,6 +2162,7 @@ export function createRealtimeWebSearchExecutor({
       clauseWeights,
       docVecsByUrl,
       chunkVecsByUrl,
+      ...curriculumFilterArgs,
       maxHits: mode === "deep" ? 12 : mode === "fast" ? 6 : 8,
       nowMs: nowFn(),
     });
@@ -1766,6 +2491,7 @@ export function createRealtimeWebSearchExecutor({
             clauseWeights,
             docVecsByUrl,
             chunkVecsByUrl,
+            ...curriculumFilterArgs,
             maxHits: mode === "deep" ? 12 : 8,
             nowMs: nowFn(),
           });
@@ -1805,8 +2531,68 @@ export function createRealtimeWebSearchExecutor({
       }
     }
 
-    // Step 7: Cross-Source Contradiction Detection
+    // Step 7: Cross-Source Contradiction Detection + Bi-Temporal Supersession + EraRAG/DeltaMem Delta Write-Back
     const conflicts = detectWebSourceContradictions(finalHits, prefetchedPassagesByUrl, query);
+    const temporalConflicts = conflicts.filter(c => c?.supersessionEdge?.isTemporalSupersession);
+    let supersessions = null;
+    let cacheInvalidation = null;
+    if (temporalConflicts.length > 0) {
+      supersessions = await maybeRecordBiTemporalSupersessions({
+        conflictEdges: temporalConflicts,
+        reason: `web_search_realtime:${merged.backend || "web"}`,
+      });
+      if (supersessions && Array.isArray(supersessions.edges) && supersessions.edges.length > 0) {
+        const olderOnlyUrls = Array.from(
+          new Set(
+            supersessions.edges.map(e => String(e?.older_url || "").trim()).filter(Boolean)
+          )
+        );
+        const newerUrls = Array.from(
+          new Set(
+            supersessions.edges.map(e => String(e?.newer_url || "").trim()).filter(Boolean)
+          )
+        );
+        cacheInvalidation = invalidateCachesForSupersession({
+          urls: olderOnlyUrls.length ? olderOnlyUrls : supersessions.invalidatedUrls || [],
+          excludePassageUrls: newerUrls,
+          factKeys: supersessions.invalidatedFactKeys || [],
+          topicTerms: supersessions.invalidatedTopicTerms || [],
+        });
+      }
+    }
+    const searchVecMap = new Map(docVecsByUrl);
+    for (const [u, chunkMap] of chunkVecsByUrl.entries()) {
+      if (searchVecMap.has(u) || !(chunkMap instanceof Map) || chunkMap.size === 0) continue;
+      const firstVec = chunkMap.values().next().value;
+      if (firstVec && firstVec.length > 0) searchVecMap.set(u, [firstVec]);
+    }
+    const kbIndexDelta =
+      typeof ingestBankingHitsImpl === "function"
+        ? maybeIngestBankingHits({
+            hits: finalHits,
+            query,
+            reason: `web_search_realtime:${merged.backend || "web"}`,
+          })
+        : await maybePromoteVerifiedPassages({
+            verdicts: [],
+            hits: finalHits,
+            passageMap: prefetchedPassagesByUrl,
+            precomputedVecsByUrl: searchVecMap,
+            conflicts,
+            query,
+            backend: merged.backend || "web",
+            reason: `web_search_realtime:${merged.backend || "web"}`,
+            allowOfficialAuthorityPrefetch: true,
+            signal,
+          });
+    const upsertedCount = Number(kbIndexDelta?.upserts ?? kbIndexDelta?.promotedCount ?? 0);
+    const finalWarnings =
+      kbIndexDelta && upsertedCount > 0
+        ? [
+            ...(merged.warnings || []),
+            `Indexed ${upsertedCount} authoritative banking hit(s) into MVCC live KB shard (epoch ${kbIndexDelta.epoch}, total ${kbIndexDelta.totalIndexed}${kbIndexDelta.withMuveraFdeCount ? `, FDE:${kbIndexDelta.withMuveraFdeCount}` : ""}${kbIndexDelta.consolidated ? `, consolidated v${kbIndexDelta.slabVersion || 1}` : ""}).`,
+          ]
+        : merged.warnings;
 
     const out = formatRealtimeSearchMcpResult({
       query,
@@ -1819,7 +2605,7 @@ export function createRealtimeWebSearchExecutor({
       answerSummary: merged.answerSummary,
       hits: finalHits,
       localHits,
-      warnings: merged.warnings,
+      warnings: finalWarnings,
       subQueries: allSubQueries,
       prefetchedUrls,
       conflicts,
@@ -1832,9 +2618,19 @@ export function createRealtimeWebSearchExecutor({
       prfByUrl,
       temporalPolicy,
       evidencePruning: currentEvidencePruning,
+      curriculumGate: scopeResolution.curriculumGate,
       allowLoopbackForTest,
       blockedUrlsCount: totalBlockedUrlsCount,
     });
+    if (kbIndexDelta && out?.structuredContent) {
+      out.structuredContent.kbIndexDelta = kbIndexDelta;
+    }
+    if (supersessions && out?.structuredContent) {
+      out.structuredContent.supersessions = supersessions;
+    }
+    if (cacheInvalidation && out?.structuredContent) {
+      out.structuredContent.cacheInvalidation = cacheInvalidation;
+    }
 
     if (enableCache) {
       searchCache.set(searchCacheKey, out, temporalPolicy.ttlMs);
@@ -1985,14 +2781,27 @@ export function createRealtimeWebSearchExecutor({
       });
       const allResolved = cachedAudit.verdicts.every(v => v.verdict !== "unverified");
       if (allResolved || referenceUrls.length > 0) {
+        const promoBackend = referenceUrls.length > 0 ? "direct_fetch" : "cached_chunks";
+        const kbPromotion = await maybePromoteVerifiedPassages({
+          verdicts: cachedAudit.verdicts,
+          hits: baselineHits,
+          passageMap,
+          conflicts: cachedConflicts,
+          query: claims.join(" "),
+          backend: promoBackend,
+          reason: `web_verify_claims:${promoBackend}`,
+          allowOfficialAuthorityPrefetch: false,
+          signal,
+        });
         return formatVerifyClaimsMcpResult({
           verdicts: cachedAudit.verdicts,
           hits: baselineHits,
-          backend: referenceUrls.length > 0 ? "direct_fetch" : "cached_chunks",
+          backend: promoBackend,
           referenceReadErrors,
           conflicts: cachedConflicts,
           summaryStats: cachedAudit.summaryStats,
           usedCachedChunksCount,
+          kbPromotion,
           allowLoopbackForTest,
         });
       }
@@ -2035,6 +2844,17 @@ export function createRealtimeWebSearchExecutor({
         conflicts,
         llmVerdicts: rawVerdicts,
       });
+      const kbPromotion = await maybePromoteVerifiedPassages({
+        verdicts: audited.verdicts,
+        hits: combinedHits,
+        passageMap,
+        conflicts,
+        query: claims.join(" "),
+        backend,
+        reason: `web_verify_claims:${backend}`,
+        allowOfficialAuthorityPrefetch: false,
+        signal,
+      });
       return formatVerifyClaimsMcpResult({
         verdicts: audited.verdicts,
         hits: combinedHits,
@@ -2043,6 +2863,7 @@ export function createRealtimeWebSearchExecutor({
         conflicts,
         summaryStats: audited.summaryStats,
         usedCachedChunksCount,
+        kbPromotion,
         allowLoopbackForTest,
       });
     }
@@ -2073,6 +2894,17 @@ export function createRealtimeWebSearchExecutor({
       passageMap,
       conflicts: postSerpConflicts,
     });
+    const kbPromotion = await maybePromoteVerifiedPassages({
+      verdicts: audited.verdicts,
+      hits: combinedHits,
+      passageMap,
+      conflicts: postSerpConflicts,
+      query: claims.join(" "),
+      backend,
+      reason: `web_verify_claims:${backend}`,
+      allowOfficialAuthorityPrefetch: false,
+      signal,
+    });
     return formatVerifyClaimsMcpResult({
       verdicts: audited.verdicts,
       hits: combinedHits,
@@ -2081,6 +2913,7 @@ export function createRealtimeWebSearchExecutor({
       conflicts: postSerpConflicts,
       summaryStats: audited.summaryStats,
       usedCachedChunksCount,
+      kbPromotion,
       allowLoopbackForTest,
     });
   }
@@ -2094,18 +2927,23 @@ export function createRealtimeWebSearchExecutor({
     const warnings = [];
 
     if (isUrl) {
+      const canonTarget = canonicalizeWebSearchUrl(target) || target;
+      const priorCachedPassage = passageCache.get(canonTarget);
       const passageRes = await executeReadPassage(
         { url: target, focusQuery: "changelog release update latest 2026", maxChars: 4800 },
         { signal, bypassCache: true }
       );
       if (passageRes.isError) return passageRes;
       const sc = passageRes.structuredContent || {};
-      const domain = extractDomainFromUrl(sc.finalUrl || target);
+      const freshUrl = sc.finalUrl || target;
+      const domain = extractDomainFromUrl(freshUrl);
+      const nowIso = new Date(nowFn()).toISOString();
       const urlHit = {
         title: sc.title || domain || target,
-        url: sc.finalUrl || target,
+        url: freshUrl,
         domain,
         snippet: String(sc.passageText || "").slice(0, 260),
+        ...(sc.publishedAt ? { publishedAt: String(sc.publishedAt), publishedDate: String(sc.publishedAt) } : {}),
         ...(sc.quoteSpan ? { quoteSpan: sc.quoteSpan } : {}),
         ...(typeof sc.quoteOffset === "number" ? { quoteOffset: sc.quoteOffset } : {}),
         ...(typeof sc.quoteLength === "number" ? { quoteLength: sc.quoteLength } : {}),
@@ -2124,7 +2962,7 @@ export function createRealtimeWebSearchExecutor({
         recencyDays,
         mode: "fast",
         domains: domain ? [domain] : [],
-        todayIso: new Date(nowFn()).toISOString().slice(0, 10),
+        todayIso: nowIso.slice(0, 10),
       });
       const geminiRes = await runGeminiGroundedSearch({ prompt: searchPrompt, domains: domain ? [domain] : [], signal });
       if (geminiRes.ok && (geminiRes.answerSummary || geminiRes.hits.length)) {
@@ -2137,7 +2975,106 @@ export function createRealtimeWebSearchExecutor({
         warnings.push(`Search delta enrichment skipped: ${geminiRes.error}`);
       }
 
-      return formatWatchDeltaMcpResult({
+      const watchHits = [urlHit, ...extraHits];
+      const comparePassageMap = new Map();
+      comparePassageMap.set(freshUrl, {
+        title: sc.title,
+        passageText: String(sc.passageText || ""),
+        publishedAt: String(sc.publishedAt || ""),
+      });
+      const compareHits = [...watchHits];
+      if (priorCachedPassage && priorCachedPassage.passageText && priorCachedPassage.fingerprint !== sc.fingerprint) {
+        const priorSyntheticUrl = `${canonTarget}${canonTarget.includes("?") ? "&" : "?"}__prior_snapshot=1`;
+        const priorPubDate = String(priorCachedPassage.publishedAt || "");
+        compareHits.push({
+          title: priorCachedPassage.title || `${domain || target} (Previous Snapshot)`,
+          url: priorSyntheticUrl,
+          domain,
+          snippet: String(priorCachedPassage.passageText || "").slice(0, 260),
+          ...(priorPubDate ? { publishedAt: priorPubDate, publishedDate: priorPubDate } : {}),
+          provider: "direct_fetch",
+        });
+        comparePassageMap.set(priorSyntheticUrl, {
+          title: priorCachedPassage.title,
+          passageText: String(priorCachedPassage.passageText || ""),
+          publishedAt: priorPubDate,
+        });
+      }
+
+      const watchConflicts = detectWebSourceContradictions(compareHits, comparePassageMap, "");
+      const freshFacts = extractBiTemporalFactsFromText({
+        text: String(sc.passageText || ""),
+        url: freshUrl,
+        title: sc.title || domain,
+        publishedDate: String(sc.publishedAt || ""),
+        ingestedAt: nowIso,
+      });
+      const priorFacts =
+        priorCachedPassage && priorCachedPassage.passageText
+          ? extractBiTemporalFactsFromText({
+              text: String(priorCachedPassage.passageText || ""),
+              url: freshUrl,
+              title: priorCachedPassage.title || domain,
+              publishedDate: String(priorCachedPassage.publishedAt || ""),
+              ingestedAt: priorCachedPassage.cachedAtMs
+                ? new Date(priorCachedPassage.cachedAtMs).toISOString()
+                : nowIso,
+            })
+          : [];
+      const extraFacts = extraHits.slice(0, 4).flatMap(h =>
+        extractBiTemporalFactsFromText({
+          text: `${h.title || ""}\n${h.snippet || ""}`,
+          url: h.url || "",
+          title: h.title || "",
+          publishedDate: String(h.publishedDate || h.publishedAt || ""),
+          ingestedAt: nowIso,
+        })
+      );
+      const temporalConflicts = watchConflicts.filter(c => c?.supersessionEdge?.isTemporalSupersession);
+      const allFacts = [...priorFacts, ...freshFacts, ...extraFacts];
+      const supersessions =
+        allFacts.length > 0 || temporalConflicts.length > 0
+          ? await maybeRecordBiTemporalSupersessions({
+              facts: allFacts,
+              conflictEdges: temporalConflicts,
+              reason: `web_watch_delta:${backend}`,
+            })
+          : null;
+
+      let cacheInvalidation = null;
+      if (
+        (supersessions && Array.isArray(supersessions.edges) && supersessions.edges.length > 0) ||
+        temporalConflicts.length > 0
+      ) {
+        const edgeUrls = [
+          freshUrl,
+          canonTarget,
+          ...(supersessions?.invalidatedUrls || []),
+          ...temporalConflicts.flatMap(c => [c.newerUrl, c.olderUrl].filter(Boolean)),
+        ];
+        cacheInvalidation = invalidateCachesForSupersession({
+          urls: edgeUrls,
+          factKeys: supersessions?.invalidatedFactKeys || [],
+          topicTerms: supersessions?.invalidatedTopicTerms || [],
+        });
+        const edgeCount = Array.isArray(supersessions?.edges) ? supersessions.edges.length : temporalConflicts.length;
+        warnings.push(
+          `Bi-temporal supersession: recorded ${edgeCount} edge(s) in MVCC delta layer; invalidated ${cacheInvalidation.searchEntriesInvalidated} search and ${cacheInvalidation.passageEntriesInvalidated} passage cache entry(ies).`
+        );
+      }
+
+      const kbIndexDelta = maybeIngestBankingHits({
+        hits: watchHits,
+        query: target,
+        reason: `web_watch_delta:${backend}`,
+      });
+      if (kbIndexDelta && kbIndexDelta.upserts > 0) {
+        warnings.push(
+          `Indexed ${kbIndexDelta.upserts} authoritative banking hit(s) into MVCC live KB shard (epoch ${kbIndexDelta.epoch}, total ${kbIndexDelta.totalIndexed}).`
+        );
+      }
+
+      const watchOut = formatWatchDeltaMcpResult({
         target,
         sinceIso,
         recencyDays,
@@ -2145,10 +3082,17 @@ export function createRealtimeWebSearchExecutor({
         backend,
         summary,
         fingerprint: sc.fingerprint || computeContentFingerprint(sc.passageText || ""),
-        hits: [urlHit, ...extraHits],
+        hits: watchHits,
         warnings,
+        conflicts: watchConflicts,
+        supersessions,
+        cacheInvalidation,
         allowLoopbackForTest,
       });
+      if (kbIndexDelta && watchOut?.structuredContent) {
+        watchOut.structuredContent.kbIndexDelta = kbIndexDelta;
+      }
+      return watchOut;
     }
 
     const searchRes = await executeRealtimeSearch(
@@ -2167,6 +3111,9 @@ export function createRealtimeWebSearchExecutor({
       fingerprint: computeContentFingerprint(sc.hits?.map(h => h.url).join("|") || sc.answerSummary || ""),
       hits: sc.hits || [],
       warnings: sc.warnings || [],
+      conflicts: sc.conflicts || [],
+      supersessions: sc.supersessions || null,
+      cacheInvalidation: sc.cacheInvalidation || null,
       allowLoopbackForTest,
     });
   }
@@ -2210,6 +3157,7 @@ export function createRealtimeWebSearchExecutor({
         braveFallback: braveConfigured,
         searxngFallback: searxngConfigured,
         publicZeroKeyFallback: Boolean(enablePublicFallback),
+        bankingAuthorityFeeds: Boolean(enablePublicFallback),
       },
       pipelineCapabilities: {
         kbAwarePrfExpansion: Boolean(enableKbHybrid),
@@ -2236,7 +3184,32 @@ export function createRealtimeWebSearchExecutor({
         semanticCiteClaimAudit: true,
         mcpshieldPromptInjectionGuard: true,
         fidesTypedPayloadIsolation: true,
+        incrementalBankingMvccIndex: Boolean(enableAutoIndexBanking),
+        verifiedWebPromotionDeltaMem: Boolean(enableAutoIndexBanking),
+        eraRagHyperplaneLshDelta: Boolean(enableAutoIndexBanking),
+        autoConsolidateDeltaShards: Boolean(enableAutoConsolidate),
+        muveraFdeDeltaProjection: true,
+        ladRagLayoutGraph: true,
+        lingDtCrossPageTables: true,
+        pdfCircularTableExtraction: true,
+        colPaliPagePatchIndex: true,
+        biTemporalFactVersioning: true,
+        deterministicStaleFactSupersession: true,
+        watchDeltaCacheInvalidation: true,
+        hippoRagPprExpansion: true,
+        promptPrfBipartitePpr: true,
+        misEduDualHypergraph: true,
+        mirageMisconceptionLinks: true,
       },
+      liveBankingIndex: (() => {
+        try {
+          const catPath = path.resolve(rootDir || process.cwd(), "_ai_bundles", "idx", "catalog.json");
+          if (!fs.existsSync(catPath)) return null;
+          return getServerLiveBankingIndexMeta(rootDir || process.cwd());
+        } catch {
+          return null;
+        }
+      })(),
       cacheStats: {
         search: searchCache.getStats(),
         passages: passageCache.getStats(),

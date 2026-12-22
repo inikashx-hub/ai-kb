@@ -692,10 +692,284 @@ def _extract_iso_date_py(val: object) -> str:
     return m.group(1) if m else ""
 
 
+STAGE_BIT_BY_NAME_PY: dict[str, int] = {
+    "prelims": 1 << 0,
+    "mains": 1 << 1,
+    "descriptive": 1 << 2,
+    "interview": 1 << 3,
+}
+
+EXAM_BIT_BY_NAME_PY: dict[str, int] = {
+    "sbi-po": 1 << 0,
+    "sbi-clerk": 1 << 1,
+    "ibps-po": 1 << 2,
+    "ibps-clerk": 1 << 3,
+    "rbi-grade-b": 1 << 4,
+    "rbi-assistant": 1 << 5,
+    "upsc": 1 << 6,
+    "ssc": 1 << 7,
+    "regulatory": 1 << 8,
+    "general": 1 << 9,
+}
+
+SYLLABUS_BIT_BY_ID_PY: dict[str, int] = {
+    "quant-speed-math": 1 << 0,
+    "quant-arithmetic": 1 << 1,
+    "quant-di-prelims": 1 << 2,
+    "quant-di-mains": 1 << 3,
+    "reasoning-prelims": 1 << 4,
+    "reasoning-mains-puzzles": 1 << 5,
+    "reasoning-critical": 1 << 6,
+    "english-grammar-vocab": 1 << 7,
+    "english-rc-inference": 1 << 8,
+    "descriptive-essay-letter": 1 << 9,
+    "ga-monetary-policy": 1 << 10,
+    "ga-banking-regulation": 1 << 11,
+    "ga-payment-systems": 1 << 12,
+    "ga-budget-economy": 1 << 13,
+    "ga-govt-schemes": 1 << 14,
+    "ga-current-affairs": 1 << 15,
+    "interview-gepi": 1 << 16,
+    "computer-aptitude": 1 << 17,
+}
+
+SYLLABUS_NODE_STAGES_PY: dict[str, tuple[str, ...]] = {
+    "quant-speed-math": ("prelims",),
+    "quant-arithmetic": ("prelims", "mains"),
+    "quant-di-prelims": ("prelims", "mains"),
+    "quant-di-mains": ("mains",),
+    "reasoning-prelims": ("prelims",),
+    "reasoning-mains-puzzles": ("mains",),
+    "reasoning-critical": ("mains",),
+    "english-grammar-vocab": ("prelims", "mains"),
+    "english-rc-inference": ("prelims", "mains"),
+    "descriptive-essay-letter": ("descriptive",),
+    "ga-monetary-policy": ("mains", "interview"),
+    "ga-banking-regulation": ("mains", "interview"),
+    "ga-payment-systems": ("mains", "interview"),
+    "ga-budget-economy": ("mains", "interview"),
+    "ga-govt-schemes": ("mains", "interview"),
+    "ga-current-affairs": ("mains",),
+    "interview-gepi": ("interview",),
+    "computer-aptitude": ("mains",),
+}
+
+_EXAM_ALIAS_PY: dict[str, str] = {
+    "sbipo": "sbi-po",
+    "sbi-po": "sbi-po",
+    "sbi_po": "sbi-po",
+    "sbiclerk": "sbi-clerk",
+    "sbi-clerk": "sbi-clerk",
+    "sbi-ja": "sbi-clerk",
+    "ibpspo": "ibps-po",
+    "ibps-po": "ibps-po",
+    "ibpsclerk": "ibps-clerk",
+    "ibps-clerk": "ibps-clerk",
+    "rbi-grade-b": "rbi-grade-b",
+    "rbi-assistant": "rbi-assistant",
+    "upsc": "upsc",
+    "upsc-cse": "upsc",
+    "ssc": "ssc",
+    "regulatory": "regulatory",
+    "general": "general",
+}
+
+_STAGE_ALIAS_PY: dict[str, str] = {
+    "prelims": "prelims",
+    "prelim": "prelims",
+    "preliminary": "prelims",
+    "phase-1": "prelims",
+    "phase-i": "prelims",
+    "mains": "mains",
+    "main": "mains",
+    "phase-2": "mains",
+    "phase-ii": "mains",
+    "descriptive": "descriptive",
+    "desc": "descriptive",
+    "essay": "descriptive",
+    "letter": "descriptive",
+    "interview": "interview",
+    "gepi": "interview",
+    "ge-pi": "interview",
+    "psychometric": "interview",
+}
+
+_NODE_TEXT_PATTERNS_PY: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\b(?:simplification|approximation|number\s+series|missing\s+series|wrong\s+series|quadratic\s+equation|speed\s+math|bodmas)\b", re.I), "quant-speed-math"),
+    (re.compile(r"\b(?:percentage|ratio\s+(?:and|&)?\s*proportion|profit\s+(?:and|&)?\s*loss|simple\s+interest|compound\s+interest|si[/-]?ci|time\s+(?:and|&)\s*work|pipes?\s+(?:and|&)\s*cisterns?|time\s+speed\s+distance|boats?\s+(?:and|&)\s*streams?|mixtures?\s+(?:and|&)?\s*alligations?|partnership|ages)\b", re.I), "quant-arithmetic"),
+    (re.compile(r"\b(?:variable[- ]based\s+di|fill[- ]in[- ]the[- ]blank\s+di|data\s+sufficiency|quantity\s+(?:1|i)\s*(?:vs|and|&)\s*quantity\s*(?:2|ii)|q1\s*[/-]?\s*q2|mains\s+di|arithmetic\s+di|radar\s+di|funnel\s+di|candle[- ]?stick\s+di)\b", re.I), "quant-di-mains"),
+    (re.compile(r"\b(?:data\s+interpretation|bar\s+graph|line\s+graph|pie\s+chart|tabular\s+di|caselet)\b", re.I), "quant-di-prelims"),
+    (re.compile(r"\b(?:syllogism|coded\s+inequality|inequalities|alphanumeric\s+series|order\s+(?:and|&)\s*ranking|direction\s+sense|blood\s+relation)\b", re.I), "reasoning-prelims"),
+    (re.compile(r"\b(?:machine\s+input|input[- ]output|floor\s+(?:and|&)\s*flat|scheduling\s+puzzle|multi[- ]variable\s+puzzle|mains\s+puzzle|coded\s+blood\s+relation|coded\s+direction)\b", re.I), "reasoning-mains-puzzles"),
+    (re.compile(r"\b(?:critical\s+reasoning|course\s+of\s+action|statement\s+(?:and|&)\s*assumption|statement\s+(?:and|&)\s*argument|cause\s+(?:and|&)\s*effect|strong\s+and\s+weak\s+arguments)\b", re.I), "reasoning-critical"),
+    (re.compile(r"\b(?:descriptive|essay\s+writing|letter\s+writing|formal\s+letter|precis\s+writing)\b", re.I), "descriptive-essay-letter"),
+    (re.compile(r"\b(?:reading\s+comprehension|editorial\s+rc|tone\s+of\s+passage|inference\s+question)\b", re.I), "english-rc-inference"),
+    (re.compile(r"\b(?:error\s+spotting|sentence\s+improvement|phrase\s+replacement|cloze\s+test|para\s*jumble|adjectives?|prepositions?|tenses?|subject[- ]verb\s+agreement)\b", re.I), "english-grammar-vocab"),
+    (re.compile(r"\b(?:monetary\s+policy|mpc|repo\s+rate|reverse\s+repo|sdf|standing\s+deposit\s+facility|msf|marginal\s+standing\s+facility|crr|slr|open\s+market\s+operations|omo|laff?|laf|inflation\s+targeting|cpi\s+inflation|rbi\s+policy)\b", re.I), "ga-monetary-policy"),
+    (re.compile(r"\b(?:basel|crar|cet1|priority\s+sector\s+lending|psl|npa|prompt\s+corrective\s+action|pca\s+framework|ibc|insolvency|nbfc|scale[- ]based\s+regulation|master\s+direction|rbi\s+circular|dicgc|sarfaesi|small\s+finance\s+bank|payment\s+bank)\b", re.I), "ga-banking-regulation"),
+    (re.compile(r"\b(?:upi|npci|neft|rtgs|imps|cbdc|digital\s+rupee|e-rupee|aeps|bbps|cheque\s+truncation|cts|rupay|nach|fastag)\b", re.I), "ga-payment-systems"),
+    (re.compile(r"\b(?:union\s+budget|economic\s+survey|fiscal\s+deficit|revenue\s+deficit|primary\s+deficit|gdp\s+forecast|gdp\s+growth|sebi|capital\s+market|disinvestment|capex|fpi|fii|reit|invit)\b", re.I), "ga-budget-economy"),
+    (re.compile(r"\b(?:pmjdy|jan\s+dhan|mudra|pmmy|pmjjby|pmsby|atal\s+pension|apy|stand[- ]up\s+india|pli\s+scheme|financial\s+inclusion|svanidhi|sukanya\s+samriddhi)\b", re.I), "ga-govt-schemes"),
+    (re.compile(r"\b(?:current\s+affairs|monthly\s+ga|banking\s+appointments?|summit|mou|committee\s+head|pib\s+release|awards\s+(?:and|&)\s*honours)\b", re.I), "ga-current-affairs"),
+    (re.compile(r"\b(?:interview|group\s+exercise|ge[- ]pi|psychometric\s+test|hr\s+question)\b", re.I), "interview-gepi"),
+    (re.compile(r"\b(?:computer\s+aptitude|dbms|osi\s+model|tcp[/-]ip|flowchart|logic\s+gate|binary\s+conversion)\b", re.I), "computer-aptitude"),
+]
+
+_NON_TARGET_EXAM_RE_PY = re.compile(
+    r"\b(upsc(?:\s+cse)?|civil\s+services|ias\b|ips\b|ssc(?:\s+cgl|\s+chsl|\s+mts)?|sbi\s+clerk|ibps\s+clerk|junior\s+associate|cat\s+20\d{2}|gate\s+20\d{2})\b",
+    re.I,
+)
+
+
+def _norm_exam_py(raw: object) -> str:
+    clean = re.sub(r"[_\s]+", "-", str(raw or "").strip().lower())
+    if not clean or clean in ("all", "any", "*"):
+        return ""
+    return _EXAM_ALIAS_PY.get(clean, clean)
+
+
+def _norm_stage_py(raw: object) -> str:
+    clean = re.sub(r"[_\s]+", "-", str(raw or "").strip().lower())
+    if not clean or clean in ("all", "any", "*"):
+        return ""
+    if clean in _STAGE_ALIAS_PY:
+        return _STAGE_ALIAS_PY[clean]
+    if "prelim" in clean:
+        return "prelims"
+    if "descript" in clean or "essay" in clean:
+        return "descriptive"
+    if "interview" in clean or "psychometric" in clean:
+        return "interview"
+    if "main" in clean:
+        return "mains"
+    return ""
+
+
+def _infer_curriculum_profile_py(target: dict | None) -> dict:
+    if not isinstance(target, dict):
+        return {
+            "exams": [],
+            "exam_mask": 0,
+            "stages": [],
+            "stage_mask": 0,
+            "syllabus_nodes": [],
+            "syllabus_mask": 0,
+        }
+    sm = target.get("syllabus_meta") or target.get("syllabusMeta") or {}
+    if not isinstance(sm, dict):
+        sm = {}
+
+    exams: set[str] = set()
+    for raw_ex in (
+        target.get("exam"),
+        *(target.get("exams") or ()),
+        sm.get("exam"),
+    ):
+        ne = _norm_exam_py(raw_ex)
+        if ne:
+            exams.add(ne)
+    if not exams:
+        tkey = str(target.get("topic_key") or target.get("key") or "").strip().lower()
+        prefix = tkey.split("/")[0] if "/" in tkey else ""
+        np = _norm_exam_py(prefix)
+        if np and np in EXAM_BIT_BY_NAME_PY:
+            exams.add(np)
+        else:
+            hint_ex = f"{target.get('title') or ''} {target.get('doc_id') or ''} {target.get('url') or ''} {target.get('session') or target.get('session_title') or ''}"
+            m_ex = _NON_TARGET_EXAM_RE_PY.search(hint_ex)
+            if m_ex:
+                ne = _norm_exam_py(m_ex.group(1))
+                if ne:
+                    exams.add(ne)
+            elif re.search(r"\bsbi\s*po\b", hint_ex, re.I):
+                exams.add("sbi-po")
+
+    exam_mask = int(target.get("exam_mask") or 0)
+    for ex in exams:
+        exam_mask |= EXAM_BIT_BY_NAME_PY.get(ex, 0)
+
+    syl_nodes: set[str] = set()
+    for raw_sn in (
+        target.get("syllabus_node"),
+        *(target.get("syllabus_nodes") or ()),
+        sm.get("syllabusNode"),
+        *(sm.get("syllabusNodes") or ()),
+    ):
+        ns = re.sub(r"[_\s]+", "-", str(raw_sn or "").strip().lower())
+        if ns in SYLLABUS_BIT_BY_ID_PY:
+            syl_nodes.add(ns)
+    syl_mask = int(target.get("syllabus_mask") or sm.get("syllabusMask") or 0)
+    for nid, bit in SYLLABUS_BIT_BY_ID_PY.items():
+        if syl_mask & bit:
+            syl_nodes.add(nid)
+
+    stages: set[str] = set()
+    for raw_st in (
+        target.get("stage"),
+        *(target.get("stages") or ()),
+        sm.get("stage"),
+        *(sm.get("stages") or ()),
+    ):
+        st = _norm_stage_py(raw_st)
+        if st:
+            stages.add(st)
+    stage_mask = int(target.get("stage_mask") or sm.get("stageMask") or 0)
+    for st, bit in STAGE_BIT_BY_NAME_PY.items():
+        if stage_mask & bit:
+            stages.add(st)
+
+    subj = str(target.get("subject") or target.get("source_subject") or "").strip().lower()
+    if not syl_nodes:
+        combined = " ".join([
+            str(target.get("topic_key") or target.get("key") or ""),
+            subj,
+            str(target.get("title") or ""),
+            str(target.get("summary") or target.get("preview") or ""),
+            str(target.get("kind") or ""),
+            " ".join(str(x) for x in (target.get("top_keywords") or target.get("keywords") or ())[:12]),
+            " ".join(str(x) for x in (target.get("concepts") or ())[:8]),
+        ]).strip()
+        for pat, nid in _NODE_TEXT_PATTERNS_PY:
+            if pat.search(combined):
+                syl_nodes.add(nid)
+        if subj == "descriptive":
+            syl_nodes.add("descriptive-essay-letter")
+
+    for nid in syl_nodes:
+        syl_mask |= SYLLABUS_BIT_BY_ID_PY.get(nid, 0)
+
+    if not stages:
+        hint_st = f"{target.get('title') or ''} {target.get('session') or target.get('session_title') or ''} {target.get('topic_key') or ''}"
+        for tok in ("prelims", "mains", "descriptive", "interview"):
+            if re.search(rf"\b{tok}\b", hint_st, re.I):
+                stages.add(tok)
+        if not stages and syl_nodes:
+            for nid in syl_nodes:
+                stages.update(SYLLABUS_NODE_STAGES_PY.get(nid, ()))
+
+    for st in stages:
+        stage_mask |= STAGE_BIT_BY_NAME_PY.get(st, 0)
+
+    return {
+        "exams": sorted(exams),
+        "exam_mask": exam_mask,
+        "stages": [st for st in ("prelims", "mains", "descriptive", "interview") if st in stages],
+        "stage_mask": stage_mask,
+        "syllabus_nodes": sorted(syl_nodes),
+        "syllabus_mask": syl_mask,
+    }
+
+
 def _collect_predicate_meta_py(units: list[dict] | tuple[dict, ...]) -> dict:
     outcomes: set[str] = set()
     dates: list[str] = []
     subjects: set[str] = set()
+    exams: set[str] = set()
+    exam_mask = 0
+    stages: set[str] = set()
+    stage_mask = 0
+    syl_nodes: set[str] = set()
+    syl_mask = 0
     for u in (units or ()):
         if not isinstance(u, dict):
             continue
@@ -711,6 +985,13 @@ def _collect_predicate_meta_py(units: list[dict] | tuple[dict, ...]) -> dict:
         src_subj = str(u.get("source_subject") or "").strip().lower()
         if src_subj:
             subjects.add(src_subj)
+        cprof = _infer_curriculum_profile_py(u)
+        exams.update(cprof["exams"])
+        exam_mask |= cprof["exam_mask"]
+        stages.update(cprof["stages"])
+        stage_mask |= cprof["stage_mask"]
+        syl_nodes.update(cprof["syllabus_nodes"])
+        syl_mask |= cprof["syllabus_mask"]
     meta: dict = {}
     if outcomes:
         meta["outcomes"] = sorted(outcomes)
@@ -719,6 +1000,18 @@ def _collect_predicate_meta_py(units: list[dict] | tuple[dict, ...]) -> dict:
         meta["max_date"] = max(dates)
     if subjects:
         meta["subjects_covered"] = sorted(subjects)
+    if exams:
+        meta["exams"] = sorted(exams)
+    if exam_mask:
+        meta["exam_mask"] = exam_mask
+    if stages:
+        meta["stages"] = [st for st in ("prelims", "mains", "descriptive", "interview") if st in stages]
+    if stage_mask:
+        meta["stage_mask"] = stage_mask
+    if syl_nodes:
+        meta["syllabus_nodes"] = sorted(syl_nodes)
+    if syl_mask:
+        meta["syllabus_mask"] = syl_mask
     return meta
 
 
@@ -794,6 +1087,12 @@ def build_shard_pca_tree(
     vec_outcomes: list[set[str]] = [set() for _ in range(n_vecs)]
     vec_subjects: list[set[str]] = [set() for _ in range(n_vecs)]
     vec_dates: list[set[str]] = [set() for _ in range(n_vecs)]
+    vec_exams: list[set[str]] = [set() for _ in range(n_vecs)]
+    vec_exam_masks: list[int] = [0 for _ in range(n_vecs)]
+    vec_stages: list[set[str]] = [set() for _ in range(n_vecs)]
+    vec_stage_masks: list[int] = [0 for _ in range(n_vecs)]
+    vec_syl_nodes: list[set[str]] = [set() for _ in range(n_vecs)]
+    vec_syl_masks: list[int] = [0 for _ in range(n_vecs)]
     all_shard_subjects: set[str] = set()
     for vi, rec in enumerate(vec_list):
         if isinstance(rec, dict) and rec.get("o"):
@@ -807,6 +1106,7 @@ def build_shard_pca_tree(
             dt = _extract_iso_date_py(it.get("date"))
             subj = str(it.get("subject") or "").strip().lower()
             src_subj = str(it.get("source_subject") or "").strip().lower()
+            cprof = _infer_curriculum_profile_py(it)
             for s in (subj, src_subj):
                 if s:
                     all_shard_subjects.add(s)
@@ -820,6 +1120,12 @@ def build_shard_pca_tree(
                         vec_subjects[vi].add(subj)
                     if src_subj:
                         vec_subjects[vi].add(src_subj)
+                    vec_exams[vi].update(cprof["exams"])
+                    vec_exam_masks[vi] |= cprof["exam_mask"]
+                    vec_stages[vi].update(cprof["stages"])
+                    vec_stage_masks[vi] |= cprof["stage_mask"]
+                    vec_syl_nodes[vi].update(cprof["syllabus_nodes"])
+                    vec_syl_masks[vi] |= cprof["syllabus_mask"]
     emit_leaf_subjects = len(all_shard_subjects) > 1
 
     leaf_counter = 0
@@ -846,9 +1152,21 @@ def build_shard_pca_tree(
             l_out = set()
             l_subj = set()
             l_dates = set()
+            l_exams = set()
+            l_exam_mask = 0
+            l_stages = set()
+            l_stage_mask = 0
+            l_syl = set()
+            l_syl_mask = 0
             for i in idxs:
                 l_out.update(vec_outcomes[i])
                 l_dates.update(vec_dates[i])
+                l_exams.update(vec_exams[i])
+                l_exam_mask |= vec_exam_masks[i]
+                l_stages.update(vec_stages[i])
+                l_stage_mask |= vec_stage_masks[i]
+                l_syl.update(vec_syl_nodes[i])
+                l_syl_mask |= vec_syl_masks[i]
                 if emit_leaf_subjects:
                     l_subj.update(vec_subjects[i])
             if l_out:
@@ -858,6 +1176,18 @@ def build_shard_pca_tree(
             if l_dates:
                 leaf_obj["minDate"] = min(l_dates)
                 leaf_obj["maxDate"] = max(l_dates)
+            if l_exams:
+                leaf_obj["exams"] = sorted(l_exams)
+            if l_exam_mask:
+                leaf_obj["exam_mask"] = l_exam_mask
+            if l_stages:
+                leaf_obj["stages"] = sorted(l_stages)
+            if l_stage_mask:
+                leaf_obj["stage_mask"] = l_stage_mask
+            if l_syl:
+                leaf_obj["syllabus_nodes"] = sorted(l_syl)
+            if l_syl_mask:
+                leaf_obj["syllabus_mask"] = l_syl_mask
             if k_eff > 0:
                 mins = [_round_down_5(min(zs[i][c] for i in idxs)) for c in range(k_eff)]
                 maxs = [_round_up_5(max(zs[i][c] for i in idxs)) for c in range(k_eff)]
@@ -919,6 +1249,24 @@ def build_shard_pca_tree(
             node_obj["minDate"] = min(sub_mins)
         if sub_maxs:
             node_obj["maxDate"] = max(sub_maxs)
+        sub_exams = sorted(set(left_node.get("exams") or ()) | set(right_node.get("exams") or ()))
+        sub_exam_mask = int(left_node.get("exam_mask") or 0) | int(right_node.get("exam_mask") or 0)
+        sub_stages = sorted(set(left_node.get("stages") or ()) | set(right_node.get("stages") or ()))
+        sub_stage_mask = int(left_node.get("stage_mask") or 0) | int(right_node.get("stage_mask") or 0)
+        sub_syl = sorted(set(left_node.get("syllabus_nodes") or ()) | set(right_node.get("syllabus_nodes") or ()))
+        sub_syl_mask = int(left_node.get("syllabus_mask") or 0) | int(right_node.get("syllabus_mask") or 0)
+        if sub_exams:
+            node_obj["exams"] = sub_exams
+        if sub_exam_mask:
+            node_obj["exam_mask"] = sub_exam_mask
+        if sub_stages:
+            node_obj["stages"] = sub_stages
+        if sub_stage_mask:
+            node_obj["stage_mask"] = sub_stage_mask
+        if sub_syl:
+            node_obj["syllabus_nodes"] = sub_syl
+        if sub_syl_mask:
+            node_obj["syllabus_mask"] = sub_syl_mask
         return node_obj
 
     root = _build_node(list(range(n_vecs)), 0)
@@ -1534,6 +1882,19 @@ def build_flix_shard_index_py(items: list[dict]) -> dict:
         gran = _flix_infer_granularity_py(it)
         if gran:
             pred_sets[f"g:{gran}"].append(i)
+        cprof = _infer_curriculum_profile_py(it)
+        if cprof["exams"]:
+            pred_sets["e_tagged"].append(i)
+            for ex in cprof["exams"]:
+                pred_sets[f"e:{ex}"].append(i)
+        if cprof["stages"]:
+            pred_sets["st_tagged"].append(i)
+            for st in cprof["stages"]:
+                pred_sets[f"st:{st}"].append(i)
+        if cprof["syllabus_nodes"]:
+            pred_sets["sn_tagged"].append(i)
+            for sn in cprof["syllabus_nodes"]:
+                pred_sets[f"sn:{sn}"].append(i)
 
     nw = (n + 31) >> 5
     sorted_terms = sorted(term_sets.keys())
@@ -5060,6 +5421,7 @@ def build_sharded_search_and_muvera_vectors(
 
     def compact_idx_item(u: dict) -> dict:
         doc_type, granularity = infer_unit_hierarchy_fields(u)
+        cprof = _infer_curriculum_profile_py(u)
         return {
             "url": u["url"],
             "doc_id": u["doc_id"],
@@ -5068,8 +5430,11 @@ def build_sharded_search_and_muvera_vectors(
             "doc_type": u.get("doc_type") or doc_type,
             "granularity": u.get("granularity") or granularity,
             "exam": u["exam"],
+            **({ "exam_mask": cprof["exam_mask"] } if cprof["exam_mask"] else {}),
             "subject": u["subject"],
             "source_subject": u.get("source_subject", u["subject"]),
+            **({ "stages": cprof["stages"], "stage_mask": cprof["stage_mask"] } if cprof["stage_mask"] else {}),
+            **({ "syllabus_nodes": cprof["syllabus_nodes"], "syllabus_mask": cprof["syllabus_mask"] } if cprof["syllabus_mask"] else {}),
             "topic_key": u["topic_key"],
             "title": u["title"],
             "is_kb_pattern": bool(u.get("is_kb_pattern", False)),
@@ -5269,12 +5634,9 @@ def build_sharded_search_and_muvera_vectors(
 
         t_pred_meta = _collect_predicate_meta_py(t_units)
         t_pred_fields = {}
-        if t_pred_meta.get("outcomes"):
-            t_pred_fields["outcomes"] = t_pred_meta["outcomes"]
-        if t_pred_meta.get("min_date"):
-            t_pred_fields["min_date"] = t_pred_meta["min_date"]
-        if t_pred_meta.get("max_date"):
-            t_pred_fields["max_date"] = t_pred_meta["max_date"]
+        for fld in ("outcomes", "min_date", "max_date", "exams", "exam_mask", "stages", "stage_mask", "syllabus_nodes", "syllabus_mask"):
+            if t_pred_meta.get(fld):
+                t_pred_fields[fld] = t_pred_meta[fld]
 
         if topic_raw_vecs_256:
             t_fde = compute_doc_muvera_fde(topic_raw_vecs_256, proj_tables)
@@ -5314,9 +5676,7 @@ def build_sharded_search_and_muvera_vectors(
                     "exam": exam,
                     "subject": subj,
                     "title": sm["title"],
-                    **({ "outcomes": s_pmeta["outcomes"] } if s_pmeta.get("outcomes") else {}),
-                    **({ "min_date": s_pmeta["min_date"] } if s_pmeta.get("min_date") else {}),
-                    **({ "max_date": s_pmeta["max_date"] } if s_pmeta.get("max_date") else {}),
+                    **{k: s_pmeta[k] for k in ("outcomes", "min_date", "max_date", "exams", "exam_mask", "stages", "stage_mask", "syllabus_nodes", "syllabus_mask") if s_pmeta.get(k)},
                 }
                 if s_fde:
                     s_rec = {**s_meta, "b": s_fde[0], "s": s_fde[1]}
@@ -5519,9 +5879,7 @@ def build_sharded_search_and_muvera_vectors(
                     "subject": u_rep["subject"],
                     "source_subject": u_rep.get("source_subject", u_rep["subject"]),
                     "title": u_rep["group_title"][:90],
-                    **({ "outcomes": g_pmeta["outcomes"] } if g_pmeta.get("outcomes") else {}),
-                    **({ "min_date": g_pmeta["min_date"] } if g_pmeta.get("min_date") else {}),
-                    **({ "max_date": g_pmeta["max_date"] } if g_pmeta.get("max_date") else {}),
+                    **{k: g_pmeta[k] for k in ("outcomes", "min_date", "max_date", "exams", "exam_mask", "stages", "stage_mask", "syllabus_nodes", "syllabus_mask") if g_pmeta.get(k)},
                 }
                 if g_fde:
                     g_rec = {**g_meta, "b": g_fde[0], "s": g_fde[1]}
@@ -5549,9 +5907,7 @@ def build_sharded_search_and_muvera_vectors(
             "shard_id": shard_id,
             "title": gen_shard_titles.get(shard_id, prettify_label(shard_id)),
             "subjects": sorted(sh_subjects),
-            **({ "outcomes": sh_pmeta["outcomes"] } if sh_pmeta.get("outcomes") else {}),
-            **({ "min_date": sh_pmeta["min_date"] } if sh_pmeta.get("min_date") else {}),
-            **({ "max_date": sh_pmeta["max_date"] } if sh_pmeta.get("max_date") else {}),
+            **{k: sh_pmeta[k] for k in ("outcomes", "min_date", "max_date", "exams", "exam_mask", "stages", "stage_mask", "syllabus_nodes", "syllabus_mask") if sh_pmeta.get(k)},
             "idx_path": sh_idx_rel,
             "vecs_path": sh_vecs_rel,
             "units_count": len(sh_items),
@@ -5676,6 +6032,7 @@ def build_sharded_search_and_muvera_vectors(
         "topic_graph": topic_graph,
         "topic_graph_stats": topic_graph_stats,
         "entity_bridge": entity_bridge,
+        **({"entity_passage_graph": graph["bipartite_graph"]} if isinstance(graph.get("bipartite_graph"), dict) else {}),
         "topics": topic_catalog_entries,
         "sessions": session_catalog_entries,
     }, ensure_ascii=False), encoding="utf-8")

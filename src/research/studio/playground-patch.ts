@@ -919,46 +919,114 @@ export function createSnapshotDiffOps(
   return ops;
 }
 
+function rollbackUndoOpsInPlace(working: PlaygroundSharedSnapshot, undoOps: readonly JsonPatchOp[]): void {
+  for (let i = 0; i < undoOps.length; i += 1) {
+    const undoOp = undoOps[i];
+    writeValueAtPath(working, undoOp, undoOp.value);
+  }
+}
+
 /**
  * Replays a sequence of patch entries from a baseline snapshot up to `targetRevision`.
+ * Clones `baseline` once and mutates the working copy in place with atomic LIFO
+ * rollback on mid-entry failure, avoiding O(H · snapshotSize) full re-cloning.
  */
 export function replayPatchLog(
   baseline: PlaygroundSharedSnapshot,
   entries: readonly PatchLogEntry[],
   targetRevision?: number
 ): { snapshot: PlaygroundSharedSnapshot; revision: number; appliedCount: number; error?: string } {
-  let current = cloneSnapshot(baseline);
+  const working = cloneSnapshot(baseline);
   let revision = 0;
   let appliedCount = 0;
   const maxRev = targetRevision ?? Number.POSITIVE_INFINITY;
 
-  const sorted = [...entries]
-    .filter((e) => !e.undone && e.revision <= maxRev)
-    .sort((a, b) => a.revision - b.revision);
+  const sorted: PatchLogEntry[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (!entry.undone && entry.revision <= maxRev) {
+      sorted.push(entry);
+    }
+  }
+  sorted.sort((a, b) => a.revision - b.revision);
 
-  for (const entry of sorted) {
-    const res = applyJsonPatchWithLog({
-      snapshot: current,
-      currentRevision: revision,
-      baseRevision: revision,
-      rawOps: entry.ops,
-      actor: entry.actor,
-      summary: entry.summary,
-    });
-    if (!res.ok) {
+  for (let eIdx = 0; eIdx < sorted.length; eIdx += 1) {
+    const entry = sorted[eIdx];
+    const sanitized = sanitizeJsonPatchOps(entry.ops);
+    if (!sanitized.ok) {
       return {
-        snapshot: current,
+        snapshot: working,
         revision,
         appliedCount,
-        error: `Replay halted at rev ${entry.revision}: ${res.error || 'unknown error'}`,
+        error: `Replay halted at rev ${entry.revision}: ${sanitized.error}`,
       };
     }
-    current = res.nextSnapshot;
+
+    const ops = sanitized.ops;
+    const trackUndo = ops.length > 1;
+    const undoOps: JsonPatchOp[] = [];
+
+    for (let oIdx = 0; oIdx < ops.length; oIdx += 1) {
+      const op = ops[oIdx];
+      if (op.op === 'test') {
+        const current = readValueAtPath(working, op.path);
+        if (!current.exists || !deepEqual(current.value, op.value)) {
+          if (undoOps.length > 0) rollbackUndoOpsInPlace(working, undoOps);
+          return {
+            snapshot: working,
+            revision,
+            appliedCount,
+            error: `Replay halted at rev ${entry.revision}: Test assertion failed at ${op.path}. Atomic rollback preserved rev ${revision}.`,
+          };
+        }
+        continue;
+      }
+
+      let coercedValue: unknown = undefined;
+      if (op.op !== 'remove') {
+        const check = validateAndCoerceFieldValue(working, op.path, op.value);
+        if (!check.ok) {
+          if (undoOps.length > 0) rollbackUndoOpsInPlace(working, undoOps);
+          return {
+            snapshot: working,
+            revision,
+            appliedCount,
+            error: `Replay halted at rev ${entry.revision}: ${check.error}`,
+          };
+        }
+        coercedValue = check.value;
+      }
+
+      const prevThinkingA = trackUndo ? working.branchA.thinkingLevel : '';
+      const prevThinkingB = trackUndo ? working.branchB.thinkingLevel : '';
+
+      const writeRes = writeValueAtPath(working, op, coercedValue);
+      if (!writeRes.ok) {
+        if (undoOps.length > 0) rollbackUndoOpsInPlace(working, undoOps);
+        return {
+          snapshot: working,
+          revision,
+          appliedCount,
+          error: `Replay halted at rev ${entry.revision}: ${writeRes.error}`,
+        };
+      }
+
+      if (trackUndo) {
+        if (op.path === '/branchA/model' && prevThinkingA !== working.branchA.thinkingLevel) {
+          undoOps.unshift({ op: 'replace', path: '/branchA/thinkingLevel', value: prevThinkingA });
+        }
+        if (op.path === '/branchB/model' && prevThinkingB !== working.branchB.thinkingLevel) {
+          undoOps.unshift({ op: 'replace', path: '/branchB/thinkingLevel', value: prevThinkingB });
+        }
+        undoOps.unshift(writeRes.reverseOp);
+      }
+    }
+
     revision = entry.revision;
     appliedCount += 1;
   }
 
-  return { snapshot: current, revision, appliedCount };
+  return { snapshot: working, revision, appliedCount };
 }
 
 /**

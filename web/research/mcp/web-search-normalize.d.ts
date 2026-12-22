@@ -4,7 +4,21 @@ export declare const BUILTIN_WEB_SEARCH_ENDPOINT_PATH = "/api/mcp/web-search";
 export declare const WEB_SEARCH_STATUS_RESOURCE_URI = "websearch://status";
 export type WebSearchMode = "fast" | "balanced" | "deep";
 export type WebSearchScope = "web" | "hybrid" | "local";
-export type WebSearchProvider = "gemini_grounding" | "tavily" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "public_federated" | "direct_fetch" | "kb_hybrid" | "none";
+export type WebSearchProvider = "gemini_grounding" | "tavily" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "rbi_rss" | "sebi_rss" | "pib_rss" | "public_federated" | "direct_fetch" | "kb_hybrid" | "none";
+export type BankingSyllabusStage = "prelims" | "mains" | "descriptive" | "interview";
+export type BankingSyllabusSubject = "general-awareness" | "maths" | "reasoning" | "english" | "descriptive";
+export type BankingAuthorityKind = "central_bank" | "regulator" | "govt_press" | "exam_body" | "psb_official" | "budget_survey";
+export interface BankingSyllabusMeta {
+    exam: "sbi-po";
+    stage: BankingSyllabusStage;
+    stageMask?: number;
+    subject: BankingSyllabusSubject;
+    syllabusNodes?: string[];
+    syllabusMask?: number;
+    authorityKind: BankingAuthorityKind;
+    circularId?: string;
+    effectiveDate?: string;
+}
 export type WebStaticityTier = "volatile" | "semi_static" | "static_immutable";
 export type WebAuthorityTier = "primary_authority" | "official_reference" | "standard" | "low_trust_seo";
 export type WebClaimVerdictStatus = "supported" | "partially_supported" | "contradicted" | "unverified";
@@ -102,6 +116,7 @@ export interface SearchHit {
     authorityTier?: WebAuthorityTier;
     llmVerified?: boolean;
     debiasedConsensus?: boolean;
+    syllabusMeta?: BankingSyllabusMeta;
 }
 export interface WebAmbiguityFilterSummary {
     executed: boolean;
@@ -220,6 +235,7 @@ export interface UnifiedSearchHit {
     authorityTier?: WebAuthorityTier;
     prefetched?: boolean;
     llmVerified?: boolean;
+    syllabusMeta?: BankingSyllabusMeta;
 }
 export interface KbCatalogTopicMatch {
     key: string;
@@ -228,6 +244,18 @@ export interface KbCatalogTopicMatch {
     kind: "topic" | "general_shard" | "entity_bridge";
     score: number;
 }
+export interface CurriculumGateSummary {
+    active: boolean;
+    exams?: string[];
+    examMask?: number;
+    stages?: BankingSyllabusStage[];
+    stageMask?: number;
+    syllabusNodes?: string[];
+    syllabusMask?: number;
+    prunedCount?: number;
+    admissibleCount?: number;
+    curriculumStrict?: boolean;
+}
 export interface KbCatalogPrfAnchorResult {
     matchedTopics: KbCatalogTopicMatch[];
     anchorTerms: string[];
@@ -235,12 +263,14 @@ export interface KbCatalogPrfAnchorResult {
     isShortOrUnderspecified: boolean;
     hasRelevantLocalTopics: boolean;
     relevanceScore: number;
+    curriculumGate?: CurriculumGateSummary;
 }
 export interface WebSearchScopeResolution {
     scope: WebSearchScope;
     requestedScope?: WebSearchScope;
     autoSelected: boolean;
     reason: string;
+    curriculumGate?: CurriculumGateSummary;
 }
 export declare const WEB_SEARCH_TOOLS_LIST_TTL_MS: number;
 export declare const WEB_SEARCH_RESOURCES_LIST_TTL_MS: number;
@@ -288,6 +318,28 @@ export declare const REALTIME_WEB_SEARCH_TOOLS: ({
                 };
                 description: string;
             };
+            exam: {
+                type: string;
+                minLength: number;
+                maxLength: number;
+                description: string;
+            };
+            stage: {
+                type: string;
+                enum: string[];
+                description: string;
+            };
+            syllabusNodes: {
+                type: string;
+                minItems: number;
+                maxItems: number;
+                items: {
+                    type: string;
+                    minLength: number;
+                    maxLength: number;
+                };
+                description: string;
+            };
             url?: undefined;
             focusQuery?: undefined;
             maxChars?: undefined;
@@ -312,6 +364,9 @@ export declare const REALTIME_WEB_SEARCH_TOOLS: ({
             recencyDays?: undefined;
             mode?: undefined;
             domains?: undefined;
+            exam?: undefined;
+            stage?: undefined;
+            syllabusNodes?: undefined;
             url: {
                 type: string;
                 minLength: number;
@@ -352,6 +407,9 @@ export declare const REALTIME_WEB_SEARCH_TOOLS: ({
             recencyDays?: undefined;
             mode?: undefined;
             domains?: undefined;
+            exam?: undefined;
+            stage?: undefined;
+            syllabusNodes?: undefined;
             url?: undefined;
             focusQuery?: undefined;
             maxChars?: undefined;
@@ -396,6 +454,9 @@ export declare const REALTIME_WEB_SEARCH_TOOLS: ({
             recencyDays?: undefined;
             mode?: undefined;
             domains?: undefined;
+            exam?: undefined;
+            stage?: undefined;
+            syllabusNodes?: undefined;
             url?: undefined;
             focusQuery?: undefined;
             maxChars?: undefined;
@@ -477,6 +538,11 @@ export declare function normalizeSearchArgs(rawArgs?: any): {
         mode: WebSearchMode;
         domains: string[];
         scope?: WebSearchScope | undefined;
+        exam?: string | undefined;
+        stage?: {} | undefined;
+        stages?: unknown[] | undefined;
+        syllabusNodes?: unknown[] | undefined;
+        curriculumStrict?: boolean | undefined;
     };
 };
 export declare function normalizePassageArgs(rawArgs?: any, { allowLoopbackForTest }?: {
@@ -544,14 +610,35 @@ export declare function extractGeminiInteractionSearchResult(interaction?: any, 
     hits: SearchHit[];
     searchQueries: string[];
 };
+export declare const BANKING_AUTHORITY_FEEDS: Readonly<{
+    rbi_press_releases: "https://rbi.org.in/pressreleases_rss.xml";
+    rbi_notifications: "https://m.rbi.org.in/notifications_rss.xml";
+    sebi_rss: "https://www.sebi.gov.in/sebirss.xml";
+    pib_rss: "https://www.pib.gov.in/RssMain.aspx?ModId=18&Lang=1&Regid=3&reg=3";
+}>;
+export declare const BANKING_AUTHORITY_DOMAIN_ALLOWLIST: string[];
+export declare function isBankingStudyQuery(query?: string, domains?: string[]): boolean;
+/**
+ * FinSage (arXiv:2504.14493) + CHSR-RRF (arXiv:2609.02913) structured SBI PO syllabus & regulatory metadata extractor.
+ */
+export declare function extractBankingSyllabusMetadata({ query, title, snippet, url, domain, publishedAt, provider, }?: {
+    query?: string;
+    title?: string;
+    snippet?: string;
+    url?: string;
+    domain?: string;
+    publishedAt?: string;
+    provider?: WebSearchProvider;
+}): BankingSyllabusMeta | undefined;
 export declare function planPublicFallbackBackends({ query, domains, hasSearxng, }?: {
     query?: string;
     domains?: string[];
     hasSearxng?: boolean;
-}): Array<"searxng" | "arxiv" | "wikipedia" | "openalex">;
-export declare function normalizeSerpSearchHits(provider: "tavily" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex", rawJson?: any, { domains, limit }?: {
+}): Array<"searxng" | "rbi_rss" | "sebi_rss" | "pib_rss" | "arxiv" | "wikipedia" | "openalex">;
+export declare function normalizeSerpSearchHits(provider: "tavily" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "rbi_rss" | "sebi_rss" | "pib_rss", rawJson?: any, { domains, limit, query }?: {
     domains?: string[];
     limit?: number;
+    query?: string;
 }): {
     answerSummary: string;
     hits: SearchHit[];

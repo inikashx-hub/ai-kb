@@ -653,7 +653,7 @@ function quickSelectTopK(arr, k, cmp) {
             break;
     }
 }
-export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWords = null, dim = 256, boundMargin = 0.24, conformalCurve = null, basePruneFloor = 0.24, topKCutoff = 20, maxRefinements = 220, tailReserveRatio = 0.12, usePcaTree = true, pcaThreshold = undefined, predicates = null, policy = undefined, outcomeFilter = "", subjectFilter = null, activeSearchSubj = "all", includeMisc = true, dateFrom = "", dateTo = "", recencyDays = 0, referenceDate = null, getDocVecs = (e) => e.docVecs, isForceExact = (e) => Boolean(e.forceExact || e.bm > 0), } = {}) {
+export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWords = null, dim = 256, boundMargin = 0.24, conformalCurve = null, basePruneFloor = 0.24, topKCutoff = 20, maxRefinements = 220, tailReserveRatio = 0.12, usePcaTree = true, pcaThreshold = undefined, predicates = null, policy = undefined, outcomeFilter = "", subjectFilter = null, activeSearchSubj = "all", includeMisc = true, dateFrom = "", dateTo = "", recencyDays = 0, referenceDate = null, exam = "", examFilter = null, activeExam = "", stage = "", stages = null, stageFilter = null, stageMask = 0, syllabusNode = "", syllabusNodes = null, syllabusMask = 0, curriculumStrict = false, getDocVecs = (e) => e.docVecs, isForceExact = (e) => Boolean(e.forceExact || e.bm > 0), } = {}) {
     const nQ = queryVecs.length;
     const hasExplicitPreds = Boolean(predicates ||
         outcomeFilter ||
@@ -662,7 +662,18 @@ export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWord
         dateTo ||
         Number(recencyDays || 0) > 0 ||
         (activeSearchSubj && activeSearchSubj !== "all") ||
-        includeMisc === false);
+        includeMisc === false ||
+        exam ||
+        examFilter ||
+        activeExam ||
+        stage ||
+        stages ||
+        stageFilter ||
+        Number(stageMask || 0) > 0 ||
+        syllabusNode ||
+        syllabusNodes ||
+        Number(syllabusMask || 0) > 0 ||
+        curriculumStrict);
     const effPredicates = predicates
         ? predicates
         : (hasExplicitPreds || policy !== false)
@@ -676,6 +687,17 @@ export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWord
                 recencyDays,
                 referenceDate,
                 policy,
+                exam,
+                examFilter,
+                activeExam,
+                stage,
+                stages,
+                stageFilter,
+                stageMask,
+                syllabusNode,
+                syllabusNodes,
+                syllabusMask,
+                curriculumStrict,
             })
             : null;
     const entryPredPass = new Uint8Array(entries.length);

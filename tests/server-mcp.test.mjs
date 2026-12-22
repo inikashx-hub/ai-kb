@@ -4095,3 +4095,171 @@ test("Step 5 ETDI & MindGuard: SHA-256 immutable tool pinning + OAuth binding ca
   assert.ok(lineageReport.decisionGraph.stats.lastCheckLatencyUs >= 1);
 });
 
+test("server-web-search-mcp Step 6 (HippoRAG 2): forwards cached PromptPRF entities to local & hybrid KB search and advertises PPR capabilities", async () => {
+  const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+  const seenKbCalls = [];
+  const exec = createRealtimeWebSearchExecutor({
+    enableAmbiguityFilter: false,
+    enableResidualSearch: false,
+    enableKbHybrid: true,
+    getGeminiApiKeys: () => ["AIzaFakeKeyStep6"],
+    fetchPublicHtmlImpl: async url => ({
+      finalUrl: url,
+      contentType: "text/html; charset=utf-8",
+      body: [
+        "<html><head><title>RBI MPC Policy & Basel III Liquidity</title></head><body><main>",
+        "<h2>Monetary Transmission</h2>",
+        "<p>RBI MPC held Repo-Rate steady while SDF absorbed surplus liquidity and Basel-III LCR norms remained at 100%.</p>",
+        "</main></body></html>",
+      ].join(""),
+    }),
+    searchKbHybridImpl: async args => {
+      seenKbCalls.push(args);
+      return {
+        toolResult: {
+          results: [
+            {
+              title: "PSL Targets & Financial Inclusion Essay",
+              url: "https://example.org/psl",
+              summary: "Priority sector lending descriptive angle linked via PPR.",
+              score: 0.041,
+              viaGraph: true,
+              graphReason: "PPR 2-hop (assoc) via rbi → psl",
+            },
+          ],
+        },
+      };
+    },
+    getServerAiClient: async () => ({
+      interactions: {
+        create: async () => ({
+          outputs: [
+            {
+              type: "google_search_result",
+              result: [
+                {
+                  title: "RBI MPC Circular",
+                  url: "https://www.rbi.org.in/mpc-2026",
+                  snippet: "RBI monetary policy review.",
+                },
+              ],
+            },
+            { type: "text", text: "RBI monetary policy review summary." },
+          ],
+        }),
+      },
+    }),
+  });
+
+  // 1. Prime passageCache with PromptPRF entities (0 LLM calls)
+  const readRes = await exec.executeTool("web_read_passage", {
+    url: "https://www.rbi.org.in/mpc-2026",
+    focusQuery: "RBI MPC Basel-III SDF",
+  });
+  assert.equal(readRes.isError, undefined);
+
+  // 2. Local-scope search still seeds search_kb_hybrid with cached PromptPRF entities
+  const localRes = await exec.executeTool("web_search_realtime", {
+    query: "How does RBI liquidity policy impact banks?",
+    scope: "local",
+  });
+  assert.equal(localRes.isError, undefined);
+  assert.equal(seenKbCalls.length, 1);
+  assert.ok(Array.isArray(seenKbCalls[0].promptPrfEntities));
+  assert.ok(
+    seenKbCalls[0].promptPrfEntities.some(e => /RBI|MPC|SDF|Basel-III|Repo-Rate/i.test(e)),
+    `Expected PromptPRF entities in local call, got ${JSON.stringify(seenKbCalls[0].promptPrfEntities)}`
+  );
+
+  // 3. Hybrid-scope search also forwards PromptPRF entities
+  const hybridRes = await exec.executeTool("web_search_realtime", {
+    query: "RBI liquidity policy impact on Basel-III LCR",
+    scope: "hybrid",
+    mode: "balanced",
+  });
+  assert.equal(hybridRes.isError, undefined);
+  assert.equal(seenKbCalls.length, 2);
+  assert.ok(
+    seenKbCalls[1].promptPrfEntities.some(e => /RBI|MPC|SDF|Basel-III/i.test(e)),
+    `Expected PromptPRF entities in hybrid call, got ${JSON.stringify(seenKbCalls[1].promptPrfEntities)}`
+  );
+
+  // 4. Status resource advertises HippoRAG 2 PPR capabilities
+  const statusJson = JSON.parse(exec.readResource("websearch://status").contents[0].text);
+  assert.equal(statusJson.pipelineCapabilities.hippoRagPprExpansion, true);
+  assert.equal(statusJson.pipelineCapabilities.promptPrfBipartitePpr, true);
+});
+
+test("server-web-search-mcp Step 7 (MisEdu-RAG + MiRAGE): promotes web traps into dual hypergraph & advertises capabilities", async () => {
+  const {
+    getServerDualHypergraphMeta,
+    promoteVerifiedServerWebPassages,
+    recordServerMisconceptionTraps,
+  } = await import("../server-kb-tools.mjs");
+
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "sbipo-misedu-"));
+  try {
+    fs.mkdirSync(path.join(tmpRoot, "_ai_bundles", "idx"), { recursive: true });
+    fs.mkdirSync(path.join(tmpRoot, "core"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpRoot, "_ai_bundles", "idx", "catalog.json"),
+      JSON.stringify({ topics: [], general_shards: [], total_units: 0 })
+    );
+    fs.writeFileSync(
+      path.join(tmpRoot, "core", "Weak Areas & Mistake Radar.md"),
+      "[TRACK | Subject: GA | Topic: SDF | Error: Conceptual | Action: Verify zero collateral | Conf: High | Date: 2026-12-20]\n"
+    );
+
+    const promo = promoteVerifiedServerWebPassages(
+      tmpRoot,
+      {
+        verdicts: [{ url: "https://www.rbi.org.in/sdf-circular", verdict: "supported", confidence: 0.96 }],
+        hits: [
+          {
+            url: "https://www.rbi.org.in/sdf-circular",
+            title: "RBI SDF Guidelines 2026",
+            snippet: "Standing Deposit Facility operates without collateral.",
+            authorityTier: "official_primary",
+            syllabusTags: { exam: "sbi-po", subject: "general awareness", stage: "mains", syllabus_nodes: ["rbi-monetary-policy"] },
+          },
+        ],
+        fullTextByUrl: {
+          "https://www.rbi.org.in/sdf-circular":
+            "Common trap: Do not confuse SDF with Fixed Reverse Repo, as Fixed Reverse Repo is collateralized while SDF is not.",
+        },
+        query: "RBI SDF vs Reverse Repo",
+        backend: "banking_authority",
+      },
+      { autoConsolidate: false }
+    );
+    assert.equal(promo.ok, true);
+    assert.ok(promo.extractedTrapsCount >= 1, `Expected extracted web trap, got ${promo.extractedTrapsCount}`);
+
+    // Additional manual track ingestion merges cleanly
+    const rec = recordServerMisconceptionTraps(tmpRoot, {
+      trackMarkdown: "[TRACK | Subject: Quant | Topic: Percentage Base | Error: Calculation | Action: Lock base denominator | Conf: High]",
+    });
+    assert.equal(rec.ok, true);
+    assert.equal(rec.addedTracks, 1);
+
+    const meta = getServerDualHypergraphMeta(tmpRoot);
+    assert.ok(meta.stats.highConfCount >= 2);
+    assert.ok(meta.stats.webTrapCount >= 1);
+    assert.ok(meta.topHighConfErrors.some(e => e.topic === "SDF"));
+    assert.ok(meta.topWebTraps.some(t => /Reverse Repo/i.test(t.pairTarget)));
+
+    const { createRealtimeWebSearchExecutor } = await import("../server-web-search-mcp.mjs");
+    const exec = createRealtimeWebSearchExecutor({
+      rootDir: tmpRoot,
+      getGeminiApiKeys: () => [],
+    });
+    const statusJson = JSON.parse(exec.readResource("websearch://status").contents[0].text);
+    assert.equal(statusJson.pipelineCapabilities.misEduDualHypergraph, true);
+    assert.equal(statusJson.pipelineCapabilities.mirageMisconceptionLinks, true);
+    assert.ok(statusJson.liveBankingIndex?.dualHypergraph?.stats?.webTrapCount >= 1);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+

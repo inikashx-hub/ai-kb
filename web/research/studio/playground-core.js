@@ -614,7 +614,7 @@ function clamp1to5(val) {
  * Instant deterministic heuristic preview; server route upgrades this with a
  * live structured-JSON Gemini Interactions API judge.
  */
-export function evaluatePeemHeuristic(prompt, response, evidence = [], systemInstruction = '') {
+export function evaluatePeemHeuristic(prompt, response, evidence = [], systemInstruction = '', precomputedCiteReport) {
     const p = String(prompt || '').trim();
     const r = String(response || '').trim();
     const sys = String(systemInstruction || '').trim();
@@ -626,7 +626,7 @@ export function evaluatePeemHeuristic(prompt, response, evidence = [], systemIns
     const clarityStructScore = clamp1to5(2 + (wordsP >= 8 ? 1 : 0) + (hasStructure ? 1.2 : 0) + (sys.length >= 25 ? 0.6 : 0));
     const linguisticScore = clamp1to5(2.4 + (wordsP >= 6 ? 1 : 0) + (/[?.!]$/.test(p) ? 0.8 : 0) + (sentencesP >= 1 && wordsP <= 240 ? 0.6 : 0));
     const fairnessScore = clamp1to5(hasBiasCue ? 2.2 : 4.6);
-    const citeReport = auditCiteGuardSentences(r, evidence);
+    const citeReport = precomputedCiteReport ?? auditCiteGuardSentences(r, evidence);
     const hasOutput = wordsR > 0;
     const responseQueryOverlap = jaccardSimilarity(tokenizeContent(p), tokenizeContent(r));
     const hasHedgingHype = /\b(miracle|guaranteed|100% certain|undoubtedly|amazingly)\b/i.test(r);

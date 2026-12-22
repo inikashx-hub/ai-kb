@@ -100,6 +100,18 @@ export declare function computeTemporalRecencyScore(dateVal: unknown, { referenc
     halfLifeDays?: number;
 }): number;
 export declare function normalizeSearchPredicates(params?: any): {
+    examTargets: string[] | null;
+    examSet: Set<string> | null;
+    examMask: number;
+    stageTargets: import("./curriculum.js").CurriculumStage[] | null;
+    stageSet: Set<import("./curriculum.js").CurriculumStage> | null;
+    stageMask: number;
+    syllabusNodes: string[] | null;
+    syllabusSet: Set<string> | null;
+    syllabusMask: number;
+    curriculumStrict: boolean;
+    hasCurriculumPredicates: boolean;
+    activeCurriculumFilters: string[];
     outcomeTargets: string[] | null;
     outcomeSet: Set<string> | null;
     subjectSpec: {

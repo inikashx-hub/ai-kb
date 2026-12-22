@@ -467,45 +467,131 @@ export function diffMarkdownLines(before, after) {
     }
     return out;
 }
-function extractHunksAgainstBase(base, target) {
-    const m = base.length;
-    const n = target.length;
+function findUniqueAnchors(base, target) {
+    const basePos = new Map();
+    for (let i = 0; i < base.length; i += 1) {
+        const line = base[i];
+        basePos.set(line, basePos.has(line) ? -1 : i);
+    }
+    const targetPos = new Map();
+    for (let j = 0; j < target.length; j += 1) {
+        const line = target[j];
+        targetPos.set(line, targetPos.has(line) ? -1 : j);
+    }
+    const pairs = [];
+    for (const [line, bi] of basePos.entries()) {
+        if (bi < 0)
+            continue;
+        const ti = targetPos.get(line);
+        if (ti !== undefined && ti >= 0) {
+            pairs.push({ bi, ti });
+        }
+    }
+    if (pairs.length === 0)
+        return [];
+    pairs.sort((a, b) => a.bi - b.bi);
+    // Patience LIS on target index `ti` in O(k log k)
+    const tailIdx = [];
+    const prevIdx = new Array(pairs.length).fill(-1);
+    for (let idx = 0; idx < pairs.length; idx += 1) {
+        const ti = pairs[idx].ti;
+        let lo = 0;
+        let hi = tailIdx.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (pairs[tailIdx[mid]].ti < ti)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        if (lo > 0)
+            prevIdx[idx] = tailIdx[lo - 1];
+        tailIdx[lo] = idx;
+    }
+    const lis = [];
+    let cur = tailIdx.length > 0 ? tailIdx[tailIdx.length - 1] : -1;
+    while (cur >= 0) {
+        lis.push(pairs[cur]);
+        cur = prevIdx[cur];
+    }
+    lis.reverse();
+    return lis;
+}
+function extractHunksRange(base, target, offsetBase) {
+    let start = 0;
+    while (start < base.length && start < target.length && base[start] === target[start]) {
+        start += 1;
+    }
+    let endBase = base.length - 1;
+    let endTarget = target.length - 1;
+    while (endBase >= start && endTarget >= start && base[endBase] === target[endTarget]) {
+        endBase -= 1;
+        endTarget -= 1;
+    }
+    const midBase = base.slice(start, endBase + 1);
+    const midTarget = target.slice(start, endTarget + 1);
+    const m = midBase.length;
+    const n = midTarget.length;
+    if (m === 0 && n === 0)
+        return [];
+    const absStart = offsetBase + start;
+    if (m === 0 || n === 0) {
+        return [{ baseStart: absStart, baseEnd: absStart + m, replacement: midTarget }];
+    }
     if (m * n > 20000) {
-        if (base.join('\n') === target.join('\n'))
-            return [];
-        return [{ baseStart: 0, baseEnd: m, replacement: [...target] }];
+        const anchors = findUniqueAnchors(midBase, midTarget);
+        if (anchors.length > 0) {
+            const out = [];
+            let bCur = 0;
+            let tCur = 0;
+            for (const anchor of anchors) {
+                if (anchor.bi > bCur || anchor.ti > tCur) {
+                    out.push(...extractHunksRange(midBase.slice(bCur, anchor.bi), midTarget.slice(tCur, anchor.ti), absStart + bCur));
+                }
+                bCur = anchor.bi + 1;
+                tCur = anchor.ti + 1;
+            }
+            if (bCur < m || tCur < n) {
+                out.push(...extractHunksRange(midBase.slice(bCur), midTarget.slice(tCur), absStart + bCur));
+            }
+            return out;
+        }
+        return [{ baseStart: absStart, baseEnd: absStart + m, replacement: midTarget }];
     }
     const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
     for (let i = m - 1; i >= 0; i -= 1) {
         for (let j = n - 1; j >= 0; j -= 1) {
-            dp[i][j] = base[i] === target[j] ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
+            dp[i][j] = midBase[i] === midTarget[j] ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
         }
     }
     const hunks = [];
     let i = 0;
     let j = 0;
     while (i < m || j < n) {
-        if (i < m && j < n && base[i] === target[j]) {
+        if (i < m && j < n && midBase[i] === midTarget[j]) {
             i += 1;
             j += 1;
             continue;
         }
-        const baseStart = i;
+        const baseStart = absStart + i;
         const replacement = [];
         while (i < m || j < n) {
-            if (i < m && j < n && base[i] === target[j])
+            if (i < m && j < n && midBase[i] === midTarget[j])
                 break;
             if (i < m && (j >= n || dp[i + 1][j] >= dp[i][j + 1])) {
                 i += 1;
             }
             else if (j < n) {
-                replacement.push(target[j]);
+                replacement.push(midTarget[j]);
                 j += 1;
             }
         }
-        hunks.push({ baseStart, baseEnd: i, replacement });
+        hunks.push({ baseStart, baseEnd: absStart + i, replacement });
     }
     return hunks;
+}
+function extractHunksAgainstBase(base, target) {
+    return extractHunksRange(base, target, 0);
 }
 function mergeLinesThreeWay(baseText, localText, remoteText) {
     const base = splitLinesForDiff(baseText);

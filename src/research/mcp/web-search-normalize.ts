@@ -5,6 +5,15 @@ import { scanAndSanitizeInboundContent } from "../security/security-core.js";
 import { prepItemBm25, tokenizeQuery } from "../data/search/lexical.js";
 import { detectTemporalRecencyQuery } from "../data/search/vectors-predicates.js";
 import { isolateSentencesInBlock, sanitizeRankerText } from "../data/search/rerank-cdu.js";
+import {
+  type CurriculumStage,
+  computeStageMask,
+  computeSyllabusMask,
+  inferSyllabusNodesFromText,
+  normalizeCurriculumExam,
+  normalizeCurriculumStage,
+  normalizeCurriculumSyllabusNode,
+} from "../data/search/curriculum.js";
 export const BUILTIN_WEB_SEARCH_CONNECTOR_ID = "realtime-web-search";
 export const BUILTIN_WEB_SEARCH_CONNECTOR_NAME = "Real-Time Web Search MCP";
 export const BUILTIN_WEB_SEARCH_ENDPOINT_PATH = "/api/mcp/web-search";
@@ -20,10 +29,35 @@ export type WebSearchProvider =
   | "arxiv"
   | "wikipedia"
   | "openalex"
+  | "rbi_rss"
+  | "sebi_rss"
+  | "pib_rss"
   | "public_federated"
   | "direct_fetch"
   | "kb_hybrid"
   | "none";
+export type BankingSyllabusStage = "prelims" | "mains" | "descriptive" | "interview";
+export type BankingSyllabusSubject = "general-awareness" | "maths" | "reasoning" | "english" | "descriptive";
+export type BankingAuthorityKind =
+  | "central_bank"
+  | "regulator"
+  | "govt_press"
+  | "exam_body"
+  | "psb_official"
+  | "budget_survey";
+
+export interface BankingSyllabusMeta {
+  exam: "sbi-po";
+  stage: BankingSyllabusStage;
+  stageMask?: number;
+  subject: BankingSyllabusSubject;
+  syllabusNodes?: string[];
+  syllabusMask?: number;
+  authorityKind: BankingAuthorityKind;
+  circularId?: string;
+  effectiveDate?: string;
+}
+
 export type WebStaticityTier = "volatile" | "semi_static" | "static_immutable";
 export type WebAuthorityTier = "primary_authority" | "official_reference" | "standard" | "low_trust_seo";
 
@@ -126,6 +160,7 @@ export interface SearchHit {
   authorityTier?: WebAuthorityTier;
   llmVerified?: boolean;
   debiasedConsensus?: boolean;
+  syllabusMeta?: BankingSyllabusMeta;
 }
 
 export interface WebAmbiguityFilterSummary {
@@ -252,6 +287,7 @@ export interface UnifiedSearchHit {
   authorityTier?: WebAuthorityTier;
   prefetched?: boolean;
   llmVerified?: boolean;
+  syllabusMeta?: BankingSyllabusMeta;
 }
 
 export interface KbCatalogTopicMatch {
@@ -262,6 +298,19 @@ export interface KbCatalogTopicMatch {
   score: number;
 }
 
+export interface CurriculumGateSummary {
+  active: boolean;
+  exams?: string[];
+  examMask?: number;
+  stages?: BankingSyllabusStage[];
+  stageMask?: number;
+  syllabusNodes?: string[];
+  syllabusMask?: number;
+  prunedCount?: number;
+  admissibleCount?: number;
+  curriculumStrict?: boolean;
+}
+
 export interface KbCatalogPrfAnchorResult {
   matchedTopics: KbCatalogTopicMatch[];
   anchorTerms: string[];
@@ -269,6 +318,7 @@ export interface KbCatalogPrfAnchorResult {
   isShortOrUnderspecified: boolean;
   hasRelevantLocalTopics: boolean;
   relevanceScore: number;
+  curriculumGate?: CurriculumGateSummary;
 }
 
 export interface WebSearchScopeResolution {
@@ -276,6 +326,7 @@ export interface WebSearchScopeResolution {
   requestedScope?: WebSearchScope;
   autoSelected: boolean;
   reason: string;
+  curriculumGate?: CurriculumGateSummary;
 }
 
 export const WEB_SEARCH_TOOLS_LIST_TTL_MS = 15 * 60 * 1000;
@@ -285,7 +336,7 @@ export const REALTIME_WEB_SEARCH_TOOLS = [
   {
     name: "web_search_realtime",
     description:
-      "Search live web sources and local KB with [W#]/[S#] citations. Read-only; required query (2-600 chars), optional scope (default hybrid if KB matches) and mode (default balanced). Example: {\"query\":\"arXiv MCP 2026\",\"scope\":\"hybrid\",\"recencyDays\":7}.",
+      "Search live web sources and local KB with [W#]/[S#] citations. Read-only; required query (2-600 chars), optional scope (default hybrid if KB matches), mode, and exam/stage/syllabusNodes filters. Example: {\"query\":\"arXiv MCP 2026\",\"scope\":\"hybrid\",\"recencyDays\":7}.",
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: "object",
@@ -321,6 +372,24 @@ export const REALTIME_WEB_SEARCH_TOOLS = [
           maxItems: 12,
           items: { type: "string", minLength: 3, maxLength: 120 },
           description: "Optional allowlist of domain hostnames (1 to 12 items, e.g., arxiv.org, docs.python.org).",
+        },
+        exam: {
+          type: "string",
+          minLength: 2,
+          maxLength: 32,
+          description: "Optional exam filter (2 to 32 chars, e.g., sbi-po, ibps-po) for curriculum-gated search.",
+        },
+        stage: {
+          type: "string",
+          enum: ["prelims", "mains", "descriptive", "interview"],
+          description: "Optional exam stage filter (prelims, mains, descriptive, or interview) to block leakage.",
+        },
+        syllabusNodes: {
+          type: "array",
+          minItems: 1,
+          maxItems: 6,
+          items: { type: "string", minLength: 3, maxLength: 64 },
+          description: "Optional canonical syllabus node IDs (1 to 6 items, e.g., ga-monetary-policy, quant-di-mains).",
         },
       },
       required: ["query"],
@@ -623,6 +692,28 @@ export function normalizeSearchArgs(rawArgs: any = {}) {
     }
   }
   const domains = normalizeDomainList(src.domains);
+  const exam = normalizeCurriculumExam(src.exam ?? src.examFilter ?? src.activeExam ?? "");
+  const rawStagesInput = Array.isArray(src.stages)
+    ? src.stages
+    : src.stage !== undefined
+      ? String(src.stage).split(/[\s,|]+/)
+      : src.stageFilter !== undefined
+        ? String(src.stageFilter).split(/[\s,|]+/)
+        : [];
+  const stages = Array.from(
+    new Set(rawStagesInput.map((s: any) => normalizeCurriculumStage(s)).filter((s: any): s is CurriculumStage => Boolean(s)))
+  );
+  const stage = stages.length === 1 ? stages[0] : undefined;
+  const rawSylInput = Array.isArray(src.syllabusNodes ?? src.syllabus_nodes)
+    ? (src.syllabusNodes ?? src.syllabus_nodes)
+    : src.syllabusNode ?? src.syllabus_node
+      ? String(src.syllabusNode ?? src.syllabus_node).split(/[\s,|]+/)
+      : [];
+  const syllabusNodes = Array.from(
+    new Set(rawSylInput.map((n: any) => normalizeCurriculumSyllabusNode(n)).filter(Boolean))
+  ).slice(0, 12);
+  const curriculumStrict = Boolean(src.curriculumStrict ?? src.strictCurriculumGate ?? false);
+
   return {
     ok: true as const,
     args: {
@@ -631,6 +722,11 @@ export function normalizeSearchArgs(rawArgs: any = {}) {
       mode,
       domains,
       ...(scope ? { scope } : {}),
+      ...(exam ? { exam } : {}),
+      ...(stage ? { stage } : {}),
+      ...(stages.length ? { stages } : {}),
+      ...(syllabusNodes.length ? { syllabusNodes } : {}),
+      ...(curriculumStrict ? { curriculumStrict: true } : {}),
     },
   };
 }
@@ -909,6 +1005,264 @@ function reconstructOpenAlexAbstract(invIdx: Record<string, number[]> | null | u
     .slice(0, 320);
 }
 
+export const BANKING_AUTHORITY_FEEDS = Object.freeze({
+  rbi_press_releases: "https://rbi.org.in/pressreleases_rss.xml",
+  rbi_notifications: "https://m.rbi.org.in/notifications_rss.xml",
+  sebi_rss: "https://www.sebi.gov.in/sebirss.xml",
+  pib_rss: "https://www.pib.gov.in/RssMain.aspx?ModId=18&Lang=1&Regid=3&reg=3",
+});
+
+export const BANKING_AUTHORITY_DOMAIN_ALLOWLIST = [
+  "rbi.org.in",
+  "sbi.co.in",
+  "ibps.in",
+  "sebi.gov.in",
+  "pib.gov.in",
+  "indiabudget.gov.in",
+  "finmin.gov.in",
+  "dea.gov.in",
+  "dfs.gov.in",
+  "nabard.org",
+  "sidbi.in",
+  "npci.org.in",
+];
+
+const BANKING_QUERY_HINT_RE =
+  /\b(?:sbi\s*po|sbi\s*clerk|ibps|rbi|reserve\s+bank|sebi|nabard|sidbi|npci|pib|repo\s+rate|reverse\s+repo|crr|slr|msf|sdf|mpc|monetary\s+policy|psl|priority\s+sector|nbfc|crar|cet1|basel|cbdc|digital\s+rupee|lrs|upi|neft|rtgs|imps|union\s+budget|economic\s+survey|fiscal\s+deficit|banking\s+awareness|financial\s+awareness|circular|master\s+direction|scheduled\s+commercial\s+bank|inflation|cpi|wpi|gdp)\b/i;
+
+const SEBI_QUERY_HINT_RE =
+  /\b(?:sebi|mutual\s+fund|capital\s+market|stock\s+exchange|bse|nse|ipo|fpi|fii|reit|invit|aif|bond\s+market|debenture|insider\s+trading|securities)\b/i;
+
+const PIB_BUDGET_QUERY_HINT_RE =
+  /\b(?:pib|union\s+budget|economic\s+survey|budget\s+202\d|finance\s+ministry|finmin|fiscal|cabinet|government\s+scheme|pmjdy|pmmy|mudra|pmjjby|pmsby|apy|pli|niti\s+aayog|cpi|wpi|gdp|gst|disinvestment|capex)\b/i;
+
+const CIRCULAR_ID_RE =
+  /\b((?:RBI|SEBI|IBPS|DOR|DBR|FED|FIDD|DGBA|CO\.DPSS|FM|F\.No\.)\/[A-Z0-9.\-/_()]{3,40}|(?:DOR|DBR|FIDD|FED|CO\.DPSS)\.[A-Z0-9.\-/]{4,36}|PRID\s*[=:]\s*\d{5,9})\b/i;
+
+const EFFECTIVE_DATE_RE =
+  /(?:w\.e\.f\.?|effective\s+(?:from|date)|with\s+effect\s+from|dated)\s*[:\-]?\s*(\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*,?\s+\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}[./\-]\d{1,2}[./\-]\d{4})/i;
+
+export function isBankingStudyQuery(query = "", domains: string[] = []): boolean {
+  const cleanDomains = normalizeDomainList(domains);
+  if (
+    cleanDomains.some(d =>
+      BANKING_AUTHORITY_DOMAIN_ALLOWLIST.some(auth => d === auth || d.endsWith(`.${auth}`))
+    )
+  ) {
+    return true;
+  }
+  return BANKING_QUERY_HINT_RE.test(String(query || ""));
+}
+
+function parseLooseDateToIso(raw = ""): string | undefined {
+  const s = String(raw || "").trim().replace(/,/g, "");
+  if (!s) return undefined;
+  const isoMatch = s.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  if (isoMatch) return isoMatch[1];
+  const dmyMatch = s.match(/^(\d{1,2})[./\-](\d{1,2})[./\-](\d{4})$/);
+  if (dmyMatch) {
+    const dd = Number(dmyMatch[1]);
+    const mm = Number(dmyMatch[2]);
+    const yyyy = Number(dmyMatch[3]);
+    if (yyyy >= 1990 && yyyy <= 2100 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return `${String(yyyy).padStart(4, "0")}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+    }
+  }
+  const parsed = Date.parse(s);
+  if (Number.isFinite(parsed)) {
+    const d = new Date(parsed);
+    const yyyy = d.getUTCFullYear();
+    if (yyyy >= 1990 && yyyy <= 2100) {
+      return d.toISOString().slice(0, 10);
+    }
+  }
+  return undefined;
+}
+
+function unwrapCdata(raw = ""): string {
+  return String(raw || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1");
+}
+
+function decodeRssTagText(block = "", tagName = ""): string {
+  const re = new RegExp(`<${tagName}\\b[^>]*>([\\s\\S]*?)<\\/${tagName}>`, "i");
+  const m = String(block || "").match(re);
+  if (!m) return "";
+  return stripHtmlTags(unwrapCdata(m[1]));
+}
+
+function resolveBankingAuthorityKind(host = "", combined = "", provider?: WebSearchProvider): BankingAuthorityKind | null {
+  const h = String(host || "").toLowerCase().replace(/^www\./, "");
+  if (provider === "rbi_rss" || h === "rbi.org.in" || h.endsWith(".rbi.org.in")) return "central_bank";
+  if (provider === "sebi_rss" || h === "sebi.gov.in" || h.endsWith(".sebi.gov.in")) return "regulator";
+  if (h === "indiabudget.gov.in" || h.endsWith(".indiabudget.gov.in") || /\b(?:union\s+budget|economic\s+survey)\b/i.test(combined)) {
+    return "budget_survey";
+  }
+  if (provider === "pib_rss" || h === "pib.gov.in" || h.endsWith(".pib.gov.in") || h === "finmin.gov.in" || h.endsWith(".finmin.gov.in") || h === "dea.gov.in" || h.endsWith(".dea.gov.in") || h === "dfs.gov.in" || h.endsWith(".dfs.gov.in")) {
+    return "govt_press";
+  }
+  if (h === "ibps.in" || h.endsWith(".ibps.in")) return "exam_body";
+  if (h === "sbi.co.in" || h.endsWith(".sbi.co.in") || h === "nabard.org" || h.endsWith(".nabard.org") || h === "sidbi.in" || h.endsWith(".sidbi.in") || h === "npci.org.in" || h.endsWith(".npci.org.in")) {
+    return "psb_official";
+  }
+  return null;
+}
+
+/**
+ * FinSage (arXiv:2504.14493) + CHSR-RRF (arXiv:2609.02913) structured SBI PO syllabus & regulatory metadata extractor.
+ */
+export function extractBankingSyllabusMetadata({
+  query = "",
+  title = "",
+  snippet = "",
+  url = "",
+  domain = "",
+  publishedAt = "",
+  provider,
+}: {
+  query?: string;
+  title?: string;
+  snippet?: string;
+  url?: string;
+  domain?: string;
+  publishedAt?: string;
+  provider?: WebSearchProvider;
+} = {}): BankingSyllabusMeta | undefined {
+  const host = String(domain || extractDomainFromUrl(url) || "").toLowerCase().replace(/^www\./, "");
+  const docText = `${title} ${snippet}`.trim();
+  const combined = `${query} ${docText} ${url}`.trim();
+  const isOfficialFeed = provider === "rbi_rss" || provider === "sebi_rss" || provider === "pib_rss";
+  const authKind = resolveBankingAuthorityKind(host, docText, provider);
+
+  if (!isOfficialFeed && !authKind && !BANKING_QUERY_HINT_RE.test(combined)) {
+    return undefined;
+  }
+
+  let stage: BankingSyllabusStage = "mains";
+  if (/\b(?:interview|group\s+exercise|ge\b|psychometric)\b/i.test(combined)) {
+    stage = "interview";
+  } else if (/\b(?:descriptive|essay|letter\s+writing|precis)\b/i.test(combined)) {
+    stage = "descriptive";
+  } else if (/\b(?:prelims|preliminary|phase[- ]?i|simplification|approximation|number\s+series|quadratic)\b/i.test(combined)) {
+    stage = "prelims";
+  }
+
+  let subject: BankingSyllabusSubject = "general-awareness";
+  if (stage === "descriptive") {
+    subject = "descriptive";
+  } else if (/\b(?:data\s+interpretation|quant|quantitative|arithmetic|probability|quadratic|simplification|percentage|interest|ratio|mixture)\b/i.test(docText || query)) {
+    subject = "maths";
+  } else if (/\b(?:puzzle|seating|syllogism|inequality|coding[- ]decoding|blood\s+relation|critical\s+reasoning)\b/i.test(docText || query)) {
+    subject = "reasoning";
+  } else if (/\b(?:reading\s+comprehension|cloze|para\s*jumble|error\s+spotting|grammar|vocabulary)\b/i.test(docText || query)) {
+    subject = "english";
+  }
+
+  const circMatch = `${title} ${snippet} ${url}`.match(CIRCULAR_ID_RE);
+  const circularId = circMatch ? circMatch[1].replace(/\s+/g, "").slice(0, 48) : undefined;
+
+  const effMatch = `${title} ${snippet}`.match(EFFECTIVE_DATE_RE);
+  const effectiveDate = (effMatch ? parseLooseDateToIso(effMatch[1]) : undefined) || parseLooseDateToIso(publishedAt);
+
+  const authorityKind = authKind || "central_bank";
+  const stageMask = computeStageMask([stage]);
+  const syllabusNodes = inferSyllabusNodesFromText({
+    title,
+    snippet,
+    category: url,
+    authorityKind,
+    stage,
+    subject,
+  });
+  const syllabusMask = computeSyllabusMask(syllabusNodes);
+
+  return {
+    exam: "sbi-po",
+    stage,
+    stageMask,
+    subject,
+    ...(syllabusNodes.length ? { syllabusNodes, syllabusMask } : {}),
+    authorityKind,
+    ...(circularId ? { circularId } : {}),
+    ...(effectiveDate ? { effectiveDate } : {}),
+  };
+}
+
+function parseRssFeedEntries(
+  xml = "",
+  {
+    provider,
+    defaultDomain,
+    query = "",
+    limit = 8,
+  }: {
+    provider: "rbi_rss" | "sebi_rss" | "pib_rss";
+    defaultDomain: string;
+    query?: string;
+    limit?: number;
+  }
+): Array<Record<string, unknown>> {
+  const items = String(xml || "").match(/<item\b[\s\S]*?<\/item>/gi) || [];
+  if (!items.length) return [];
+
+  const qTokens = tokenizeQuery(query)
+    .origTokens.filter(t => t.length >= 2 && !["sbi", "po", "exam", "latest", "india", "indian", "news", "rate", "rates"].includes(t));
+
+  const parsed: Array<{ entry: Record<string, unknown>; matchCount: number; sortDate: string }> = [];
+  for (const itemXml of items) {
+    const rawLink = decodeRssTagText(itemXml, "link").replace(/^http:\/\//i, "https://");
+    const rawGuid = decodeRssTagText(itemXml, "guid");
+    const url = /^https?:\/\//i.test(rawLink)
+      ? rawLink
+      : /^https?:\/\//i.test(rawGuid)
+        ? rawGuid.replace(/^http:\/\//i, "https://")
+        : "";
+    if (!url || !/^https?:\/\//i.test(url)) continue;
+
+    const title = decodeRssTagText(itemXml, "title").slice(0, 180) || defaultDomain;
+    const description = decodeRssTagText(itemXml, "description").slice(0, 320);
+    const pubRaw = decodeRssTagText(itemXml, "pubDate") || decodeRssTagText(itemXml, "dc:date");
+    const publishedAt = parseLooseDateToIso(pubRaw);
+    const domain = extractDomainFromUrl(url) || defaultDomain;
+    const syllabusMeta = extractBankingSyllabusMetadata({
+      query,
+      title,
+      snippet: description,
+      url,
+      domain,
+      publishedAt,
+      provider,
+    });
+
+    const hay = `${title} ${description}`.toLowerCase();
+    const matchCount = qTokens.length
+      ? qTokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0)
+      : 0;
+
+    parsed.push({
+      entry: {
+        title,
+        url,
+        domain,
+        snippet: description || title,
+        ...(publishedAt ? { publishedAt } : {}),
+        provider: provider as WebSearchProvider,
+        ...(syllabusMeta ? { syllabusMeta } : {}),
+      },
+      matchCount,
+      sortDate: publishedAt || "",
+    });
+  }
+
+  const hasKeywordMatches = qTokens.length > 0 && parsed.some(p => p.matchCount > 0);
+  const selected = hasKeywordMatches ? parsed.filter(p => p.matchCount > 0) : parsed;
+  selected.sort(
+    (a, b) =>
+      b.matchCount - a.matchCount ||
+      (b.sortDate > a.sortDate ? 1 : b.sortDate < a.sortDate ? -1 : 0)
+  );
+  return selected.slice(0, limit).map(p => p.entry);
+}
+
 export function planPublicFallbackBackends({
   query = "",
   domains = [],
@@ -917,12 +1271,12 @@ export function planPublicFallbackBackends({
   query?: string;
   domains?: string[];
   hasSearxng?: boolean;
-} = {}): Array<"searxng" | "arxiv" | "wikipedia" | "openalex"> {
+} = {}): Array<"searxng" | "rbi_rss" | "sebi_rss" | "pib_rss" | "arxiv" | "wikipedia" | "openalex"> {
   const cleanDomains = normalizeDomainList(domains);
   if (hasSearxng && !cleanDomains.length) {
     return ["searxng"];
   }
-  const out: Array<"searxng" | "arxiv" | "wikipedia" | "openalex"> = [];
+  const out: Array<"searxng" | "rbi_rss" | "sebi_rss" | "pib_rss" | "arxiv" | "wikipedia" | "openalex"> = [];
   if (hasSearxng) {
     out.push("searxng");
   }
@@ -932,6 +1286,34 @@ export function planPublicFallbackBackends({
   const isArxivExplicit = /\b(?:arxiv|preprint)\b/i.test(query);
   const isAcademicHint =
     /\b(?:paper|arxiv|study|benchmark|theorem|survey|algorithm|doi|journal|dataset|202\d)\b/i.test(query);
+  const isBankingHint = isBankingStudyQuery(query, cleanDomains);
+  const isSebiExplicit =
+    SEBI_QUERY_HINT_RE.test(query) || cleanDomains.some(d => d === "sebi.gov.in" || d.endsWith(".sebi.gov.in"));
+  const isPibOrBudgetHint =
+    PIB_BUDGET_QUERY_HINT_RE.test(query) ||
+    cleanDomains.some(d =>
+      ["pib.gov.in", "indiabudget.gov.in", "finmin.gov.in", "dea.gov.in", "dfs.gov.in"].some(
+        auth => d === auth || d.endsWith(`.${auth}`)
+      )
+    );
+
+  if (isBankingHint) {
+    if (domainAllows("rbi.org.in") || domainAllows("m.rbi.org.in")) {
+      out.push("rbi_rss");
+    }
+    if (domainAllows("sebi.gov.in") && (isSebiExplicit || cleanDomains.some(d => d.includes("sebi.gov.in")))) {
+      out.push("sebi_rss");
+    }
+    if (domainAllows("pib.gov.in") && (isPibOrBudgetHint || cleanDomains.some(d => d.includes("pib.gov.in")))) {
+      out.push("pib_rss");
+    } else if (
+      !out.includes("rbi_rss") &&
+      !out.includes("sebi_rss") &&
+      domainAllows("pib.gov.in")
+    ) {
+      out.push("pib_rss");
+    }
+  }
 
   if (domainAllows("arxiv.org") && (cleanDomains.length > 0 || isAcademicHint)) {
     out.push("arxiv");
@@ -953,9 +1335,9 @@ export function planPublicFallbackBackends({
 }
 
 export function normalizeSerpSearchHits(
-  provider: "tavily" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex",
+  provider: "tavily" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "rbi_rss" | "sebi_rss" | "pib_rss",
   rawJson: any = {},
-  { domains = [], limit = 10 }: { domains?: string[]; limit?: number } = {}
+  { domains = [], limit = 10, query = "" }: { domains?: string[]; limit?: number; query?: string } = {}
 ): { answerSummary: string; hits: SearchHit[] } {
   const cleanLimit = Math.max(1, Math.min(20, Number(limit) || 10));
   const rawList: any[] = [];
@@ -1073,9 +1455,41 @@ export function normalizeSerpSearchHits(
         score: cited > 0 ? Math.min(1, 0.55 + Math.log10(cited + 1) * 0.12) : 0.55,
       });
     }
+  } else if (provider === "rbi_rss" || provider === "sebi_rss" || provider === "pib_rss") {
+    const xml = typeof rawJson === "string" ? rawJson : String(rawJson?.xml || rawJson?.text || "");
+    const defaultDomain =
+      provider === "rbi_rss" ? "rbi.org.in" : provider === "sebi_rss" ? "sebi.gov.in" : "pib.gov.in";
+    rawList.push(
+      ...parseRssFeedEntries(xml, {
+        provider,
+        defaultDomain,
+        query,
+        limit: cleanLimit,
+      })
+    );
+  }
+
+  for (const item of rawList) {
+    if (!item.syllabusMeta) {
+      const meta = extractBankingSyllabusMetadata({
+        query,
+        title: String(item.title || ""),
+        snippet: String(item.snippet || ""),
+        url: String(item.url || ""),
+        domain: String(item.domain || ""),
+        publishedAt: String(item.publishedAt || ""),
+        provider: item.provider as WebSearchProvider,
+      });
+      if (meta) item.syllabusMeta = meta;
+    }
   }
 
   let hits = assignWebCiteKeys(rawList.slice(0, cleanLimit));
+  const rawMetaByUrl = new Map(rawList.map(r => [String(r.url || ""), r.syllabusMeta]));
+  for (const h of hits) {
+    const meta = rawMetaByUrl.get(h.url);
+    if (meta && !h.syllabusMeta) h.syllabusMeta = meta;
+  }
   if (domains.length > 0) {
     const filtered = filterHitsByDomains(hits, domains);
     if (filtered.length > 0) hits = filtered;
@@ -1287,8 +1701,11 @@ export function assignWebCiteKeys(rawHits: Array<Partial<SearchHit>> = []): Sear
       ...(item?.chamferScore !== undefined ? { chamferScore: Number(item.chamferScore) } : {}),
       ...(item?.rrfScore !== undefined ? { rrfScore: Number(item.rrfScore) } : {}),
       ...(item?.riskScore !== undefined ? { riskScore: Number(item.riskScore) } : {}),
+      ...(Number.isFinite(Number(item?.authorityScore)) ? { authorityScore: Number(item.authorityScore) } : {}),
+      ...(item?.authorityTier ? { authorityTier: item.authorityTier } : {}),
       ...(typeof item?.llmVerified === "boolean" ? { llmVerified: item.llmVerified } : {}),
       ...(typeof item?.debiasedConsensus === "boolean" ? { debiasedConsensus: item.debiasedConsensus } : {}),
+      ...(item?.syllabusMeta ? { syllabusMeta: item.syllabusMeta } : {}),
     });
   }
   return out;

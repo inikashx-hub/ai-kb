@@ -99,6 +99,11 @@ import {
   sortedHasPrefixMatch,
   buildFlixShardIndex,
   queryFlixShard,
+  STAGE_BIT_BY_NAME,
+  EXAM_BIT_BY_NAME,
+  SYLLABUS_BIT_BY_ID,
+  computeStageMask,
+  computeSyllabusMask,
 } from "../web/lib/search-core.mjs";
 
 test("tokenizeQuery expands banking synonyms and preserves domain terms & comma numbers", () => {
@@ -4267,6 +4272,250 @@ test("sortedHasPrefixMatch and FliX _flix shard index match un-indexed pipeline 
     assert.equal(freshFlix.items[5]._bm, undefined);
   }
 });
+
+test("CHSR-RRF Step 2: pre-retrieval exam, stage & syllabus_node bitmask gating across FliX, PCA tree, Stage-1 & pipeline", async () => {
+  // 1. Bitmask normalization helpers
+  const preds = normalizeSearchPredicates({
+    query: "RBI monetary policy repo rate",
+    exam: "sbi-po",
+    stage: "mains",
+    syllabusNodes: ["ga-monetary-policy"],
+    includeMisc: true,
+  });
+  assert.equal(preds.examMask, EXAM_BIT_BY_NAME["sbi-po"]);
+  assert.equal(preds.stageMask, STAGE_BIT_BY_NAME.mains);
+  assert.equal(preds.syllabusMask, SYLLABUS_BIT_BY_ID["ga-monetary-policy"]);
+  assert.ok(preds.hasCurriculumPredicates);
+  assert.ok(preds.hasHardPredicates);
+
+  // 2. Build two shards: a wrong-exam/wrong-stage UPSC/Prelims shard and an admissible SBI-PO Mains GA shard
+  const badItems = [
+    {
+      doc_id: "upsc/repo.md",
+      url: "https://example.com/upsc/repo.md",
+      exam: "upsc",
+      exam_mask: EXAM_BIT_BY_NAME.upsc,
+      subject: "general-awareness",
+      source_subject: "general-awareness",
+      stages: ["mains"],
+      stage_mask: STAGE_BIT_BY_NAME.mains,
+      syllabus_nodes: ["ga-monetary-policy"],
+      syllabus_mask: SYLLABUS_BIT_BY_ID["ga-monetary-policy"],
+      kind: "subtopic",
+      title: "UPSC GS3 Repo Rate & Monetary Policy Framework",
+      questions: ["Analyze repo rate transmission in Indian economy."],
+      keywords: ["repo", "monetary policy", "rbi"],
+      body_vocab: "repo monetary policy transmission upsc rbi",
+    },
+    {
+      doc_id: "sbipo/prelims-quant.md",
+      url: "https://example.com/sbipo/prelims-quant.md",
+      exam: "sbi-po",
+      exam_mask: EXAM_BIT_BY_NAME["sbi-po"],
+      subject: "quant",
+      source_subject: "quant",
+      stages: ["prelims"],
+      stage_mask: STAGE_BIT_BY_NAME.prelims,
+      syllabus_nodes: ["quant-speed-math"],
+      syllabus_mask: SYLLABUS_BIT_BY_ID["quant-speed-math"],
+      kind: "subtopic",
+      title: "Prelims Simplification Repo Speed Trick",
+      questions: ["Solve fast simplification percentage."],
+      keywords: ["repo", "simplification", "prelims"],
+      body_vocab: "repo simplification approximation prelims",
+    },
+  ];
+  const goodItems = [
+    {
+      doc_id: "sbipo/mains-mpc.md",
+      url: "https://example.com/sbipo/mains-mpc.md",
+      exam: "sbi-po",
+      exam_mask: EXAM_BIT_BY_NAME["sbi-po"],
+      subject: "general-awareness",
+      source_subject: "general-awareness",
+      stages: ["mains", "interview"],
+      stage_mask: computeStageMask(["mains", "interview"]),
+      syllabus_nodes: ["ga-monetary-policy"],
+      syllabus_mask: SYLLABUS_BIT_BY_ID["ga-monetary-policy"],
+      kind: "topic_rollup",
+      title: "SBI PO Mains: RBI MPC Repo Rate & SDF",
+      questions: ["What is the current RBI repo rate and SDF corridor under LAF?"],
+      keywords: ["repo", "mpc", "sdf", "laf", "rbi"],
+      body_vocab: "repo rate mpc sdf laf monetary policy rbi",
+    },
+    {
+      doc_id: "sbipo/prelims-sibling.md",
+      url: "https://example.com/sbipo/prelims-sibling.md",
+      exam: "sbi-po",
+      exam_mask: EXAM_BIT_BY_NAME["sbi-po"],
+      subject: "quant",
+      source_subject: "quant",
+      stages: ["prelims"],
+      stage_mask: STAGE_BIT_BY_NAME.prelims,
+      syllabus_nodes: ["quant-speed-math"],
+      syllabus_mask: SYLLABUS_BIT_BY_ID["quant-speed-math"],
+      kind: "subtopic",
+      title: "Repo Keyword Speed Math Prelims Drill",
+      questions: ["Speed math drill"],
+      keywords: ["repo", "speed"],
+      body_vocab: "repo speed math simplification prelims",
+    },
+  ];
+
+  const badShard = { shard_key: "upsc/monetary", shard_id: "upsc-monetary", items: badItems.map(x => ({ ...x })) };
+  const goodShard = { shard_key: "sbi-po/ga-monetary", shard_id: "sbi-po-ga-monetary", items: goodItems.map(x => ({ ...x })) };
+  buildFlixShardIndex(badShard);
+  buildFlixShardIndex(goodShard);
+
+  // FliX bitvector mask excludes item #1 (prelims-sibling) BEFORE BM25 prep!
+  assert.ok(goodShard._flix.pred["e:sbi-po"]);
+  assert.ok(goodShard._flix.pred["st:mains"]);
+  assert.ok(goodShard._flix.pred["st:prelims"]);
+  assert.ok(goodShard._flix.pred["sn:ga-monetary-policy"]);
+  const flixQ = queryFlixShard(goodShard, { qTokObj: tokenizeQuery("repo"), rawQ: "repo", predicates: preds });
+  assert.equal(flixQ.predMask.test(0), true);
+  assert.equal(flixQ.predMask.test(1), false);
+  assert.equal(flixQ.lexMatchMask.test(0), true);
+  assert.equal(flixQ.lexMatchMask.test(1), false);
+
+  // PCA tree prunes mismatched leaves/internal nodes ahead of vector dot products
+  const vec = new Float32Array(8).fill(0);
+  vec[0] = 1;
+  const pcaOut = queryPcaShardTree(
+    {
+      vecs: [
+        { u: "u1", v: Array.from(vec), stage_mask: STAGE_BIT_BY_NAME.prelims, syllabus_mask: SYLLABUS_BIT_BY_ID["quant-speed-math"], exam_mask: EXAM_BIT_BY_NAME["sbi-po"] },
+        { u: "u2", v: Array.from(vec), stage_mask: STAGE_BIT_BY_NAME.mains, syllabus_mask: SYLLABUS_BIT_BY_ID["ga-monetary-policy"], exam_mask: EXAM_BIT_BY_NAME["sbi-po"] },
+      ],
+      pca_tree: {
+        ortho_basis: [],
+        root: {
+          leaf: false,
+          exam_mask: EXAM_BIT_BY_NAME["sbi-po"],
+          stage_mask: computeStageMask(["prelims", "mains"]),
+          syllabus_mask: computeSyllabusMask(["quant-speed-math", "ga-monetary-policy"]),
+          left: {
+            leaf: true,
+            id: 0,
+            idx: [0],
+            exam_mask: EXAM_BIT_BY_NAME["sbi-po"],
+            stage_mask: STAGE_BIT_BY_NAME.prelims,
+            syllabus_mask: SYLLABUS_BIT_BY_ID["quant-speed-math"],
+            maxNorm: 1,
+          },
+          right: {
+            leaf: true,
+            id: 1,
+            idx: [1],
+            exam_mask: EXAM_BIT_BY_NAME["sbi-po"],
+            stage_mask: STAGE_BIT_BY_NAME.mains,
+            syllabus_mask: SYLLABUS_BIT_BY_ID["ga-monetary-policy"],
+            maxNorm: 1,
+          },
+        },
+      },
+    },
+    [Array.from(vec)],
+    0.1,
+    { predicates: preds }
+  );
+  assert.equal(pcaOut.predicatePrunedLeaves, 1);
+  assert.equal(pcaOut.activeMask[0], 0);
+  assert.equal(pcaOut.activeMask[1], 1);
+
+  // Stage-1 shard router & full pipeline prune upsc/monetary before loading or scoring its shard
+  const catalog = {
+    total_units: 4,
+    topics: [
+      {
+        topic_key: "upsc/monetary",
+        exam: "upsc",
+        exam_mask: EXAM_BIT_BY_NAME.upsc,
+        subject: "general-awareness",
+        title: "UPSC Repo Rate",
+        stages: ["mains"],
+        stage_mask: STAGE_BIT_BY_NAME.mains,
+        syllabus_nodes: ["ga-monetary-policy"],
+        syllabus_mask: SYLLABUS_BIT_BY_ID["ga-monetary-policy"],
+        idx_path: "idx/upsc.json",
+        units_count: 2,
+      },
+      {
+        topic_key: "sbi-po/ga-monetary",
+        exam: "sbi-po",
+        exam_mask: EXAM_BIT_BY_NAME["sbi-po"],
+        subject: "general-awareness",
+        title: "SBI PO Mains Repo Rate",
+        stages: ["mains"],
+        stage_mask: STAGE_BIT_BY_NAME.mains,
+        syllabus_nodes: ["ga-monetary-policy"],
+        syllabus_mask: SYLLABUS_BIT_BY_ID["ga-monetary-policy"],
+        idx_path: "idx/sbi-ga.json",
+        units_count: 2,
+      },
+    ],
+    general_shards: [],
+    topic_graph: {
+      "sbi-po/ga-monetary": [{ topic_key: "upsc/monetary", score: 0.99 }],
+    },
+    entity_bridge: {
+      repo: { topics: ["upsc/monetary", "sbi-po/ga-monetary"], general_shards: [] },
+    },
+    global_df: { repo: 4 },
+  };
+
+  const s1 = selectStage1Shards({
+    allTopics: catalog.topics,
+    generalShards: [],
+    fdeEntries: [
+      { topic_key: "upsc/monetary", subject: "general-awareness", exam: "upsc", exam_mask: EXAM_BIT_BY_NAME.upsc, stage_mask: 2, syllabus_mask: 1024, fde: [] },
+      { topic_key: "sbi-po/ga-monetary", subject: "general-awareness", exam: "sbi-po", exam_mask: 1, stage_mask: 2, syllabus_mask: 1024, fde: [] },
+    ],
+    qTokObj: tokenizeQuery("repo"),
+    rawQ: "repo",
+    entityBridge: catalog.entity_bridge,
+    predicates: preds,
+    activeExam: "sbi-po",
+    activeSearchSubj: "all",
+    includeMisc: true,
+  });
+  assert.equal(s1.targetTopics.length, 1);
+  assert.equal(s1.targetTopics[0].topic_key, "sbi-po/ga-monetary");
+  assert.equal(s1.predicateStats.curriculumPrunedTopics, 1);
+
+  const freshGoodShard = { shard_key: goodShard.shard_key, shard_id: goodShard.shard_id, items: goodItems.map(x => ({ ...x })), _flix: goodShard._flix };
+  const loadedPaths = [];
+  const pipeOut = await runHybridSearchPipeline(
+    {
+      query: "repo",
+      intent: "search",
+      activeExam: "sbi-po",
+      activeSearchSubj: "all",
+      includeMisc: true,
+      stage: "mains",
+      syllabusNodes: ["ga-monetary-policy"],
+      filterEnabled: false,
+    },
+    {
+      loadBootstrap: () => ({ catalog, fdeRouter: { entries: [] }, fdeTables: null, sessions: [] }),
+      loadShards: (descs) => { for (const d of descs) loadedPaths.push(d.idx_path); },
+      getShard: (p) => (p === "idx/sbi-ga.json" ? freshGoodShard : badShard),
+    }
+  );
+  assert.deepEqual(loadedPaths, ["idx/sbi-ga.json"]);
+  assert.equal(pipeOut.candidates.length, 1);
+  assert.equal(pipeOut.candidates[0].it.doc_id, "sbipo/mains-mpc.md");
+  assert.equal(freshGoodShard.items[1]._bm, undefined);
+  assert.equal(pipeOut.predicatePushdown.stageMask, STAGE_BIT_BY_NAME.mains);
+  assert.equal(pipeOut.predicatePushdown.syllabusMask, SYLLABUS_BIT_BY_ID["ga-monetary-policy"]);
+
+  // 3. curriculumStrict rejects untagged items even when text doesn't conflict
+  const untaggedItem = { doc_id: "legacy.md", title: "Legacy Notes", subject: "general-awareness", body_vocab: "repo" };
+  const strictPreds = normalizeSearchPredicates({ stage: "mains", curriculumStrict: true });
+  assert.equal(matchesSearchPredicates(untaggedItem, preds), true);
+  assert.equal(matchesSearchPredicates(untaggedItem, strictPreds), false);
+});
+
 
 
 

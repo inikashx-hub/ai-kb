@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BANKING_AUTHORITY_FEEDS,
   BUILTIN_WEB_SEARCH_CONNECTOR_ID,
   REALTIME_WEB_SEARCH_RESOURCES,
   REALTIME_WEB_SEARCH_TOOLS,
@@ -13,8 +14,13 @@ import {
   assignWebCiteKeys,
   auditClaimsAgainstEvidence,
   auditToolSchemaQuality2602,
+  buildBankingIndexDocKey,
+  buildBiTemporalSupersessionPlan,
+  buildBiTemporalSupersessionShardItems,
+  buildConsolidatedDeltaSlab,
   buildGroundedSearchPrompt,
   buildLiragEvidenceTuple,
+  buildLiveBankingGeneralShardDescriptor,
   buildRealtimeWebSearchResourcesListResult,
   buildRealtimeWebSearchToolsListResult,
   buildWebClaimVerificationPrompt,
@@ -23,25 +29,37 @@ import {
   chunkWebMarkdownBlocks,
   classifyWebUrlStaticityTier,
   collectPromptPrfFeatureContext,
+  computeCompactBodyTf,
   computeContentFingerprint,
+  computeHyperplaneLshSignature,
   computeWebCandidateRiskSignals,
   computeWebSourceAuthoritySignal,
+  detectHistoricalComparisonIntent,
   detectWebSourceContradictions,
   evaluateSpanEntailment,
+  extractBankingSyllabusMetadata,
+  extractBiTemporalFactsFromText,
   extractGeminiInteractionSearchResult,
   extractKbCatalogPrfAnchors,
+  extractLayoutAwareHtmlDocument,
+  extractLayoutAwarePdfDocument,
   extractPromptPrfFeatures,
+  extractBankingNumbers,
   extractSeekAnchorTerms,
+  filterBiTemporalFactsForQuery,
   filterHitsByDomains,
   filterSafePublicWebHits,
+  findBaseSyllabusConceptForHit,
   formatPassageMcpResult,
   formatRealtimeSearchMcpResult,
   formatVerifyClaimsMcpResult,
   formatWatchDeltaMcpResult,
   fuseLocalAndWebHitsRrf,
   inferTemporalWebSearchPolicy,
+  isBankingStudyQuery,
   isBoilerplateWebBlock,
   isLikelyEmptySpaHtml,
+  LIVE_BANKING_WEB_SHARD_PATH,
   locateVerbatimQuoteSpan,
   mergeParallelSearchResults,
   normalizePassageArgs,
@@ -51,9 +69,12 @@ import {
   normalizeSerpSearchHits,
   normalizeVerifyArgs,
   normalizeWatchDeltaArgs,
+  planBankingIndexDelta,
   planParallelWebSearchQueries,
   planPublicFallbackBackends,
   planResidualWebSearchQueries,
+  planVerifiedWebPassagePromotion,
+  projectVecToMuveraDelta,
   pruneChunkContextAwareSentences,
   prunePassageWithHybridEvidence,
   rerankAndPruneWebHits,
@@ -61,6 +82,7 @@ import {
   resolveWebSearchScope,
   sanitizeWebEvidenceField,
   selectRelevantCachedPassagesForClaims,
+  shouldConsolidateWebDeltas,
   stripSearchOperatorsForPublicApis,
   verifyQuoteSpanInSource,
 } from './web-search-mcp.js';
@@ -1263,7 +1285,7 @@ test('web-search-mcp Step 5: AuthGR authority scoring and SearXNG / arXiv / Wiki
 
   // 2. Public fallback backend planner picks targeted zero-key sources by query/domain hints
   assert.deepEqual(planPublicFallbackBackends({ query: 'arXiv paper Provence pruning' }), ['arxiv', 'openalex']);
-  assert.deepEqual(planPublicFallbackBackends({ query: 'Reserve Bank of India repo rate' }), ['wikipedia', 'openalex']);
+  assert.deepEqual(planPublicFallbackBackends({ query: 'Reserve Bank of India repo rate' }), ['rbi_rss', 'wikipedia', 'openalex']);
   assert.deepEqual(planPublicFallbackBackends({ query: 'latest cloud pricing', hasSearxng: true }), ['searxng']);
 
   // 3. Normalizers parse SearXNG JSON, arXiv Atom XML, Wikipedia JSON, and OpenAlex inverted-index abstracts
@@ -1938,6 +1960,1168 @@ test('web-search-mcp Step 7: arXiv:2602.14878 schema quality audit and MCP ttlMs
   assert.equal(resList._meta.ttlMs, WEB_SEARCH_RESOURCES_LIST_TTL_MS);
   assert.equal(resList._meta.cacheScope, 'connector_resources');
 });
+
+test('web-search-mcp SBI PO Step 1: banking zero-key RSS feeds, AuthGR vs coaching SEO, and FinSage/CHSR-RRF syllabusMeta', () => {
+  assert.match(BANKING_AUTHORITY_FEEDS.rbi_press_releases, /^https:\/\/rbi\.org\.in\//);
+  assert.match(BANKING_AUTHORITY_FEEDS.rbi_notifications, /^https:\/\/m\.rbi\.org\.in\//);
+  assert.match(BANKING_AUTHORITY_FEEDS.sebi_rss, /^https:\/\/www\.sebi\.gov\.in\//);
+  assert.match(BANKING_AUTHORITY_FEEDS.pib_rss, /^https:\/\/www\.pib\.gov\.in\//);
+
+  assert.equal(isBankingStudyQuery('RBI MPC repo rate decision'), true);
+  assert.equal(isBankingStudyQuery('Union Budget 2026 fiscal deficit'), true);
+  assert.equal(isBankingStudyQuery('latest', ['sbi.co.in']), true);
+  assert.equal(isBankingStudyQuery('distributed consensus raft protocol'), false);
+
+  assert.deepEqual(planPublicFallbackBackends({ query: 'SEBI mutual fund circular 2026' }), [
+    'rbi_rss',
+    'sebi_rss',
+    'arxiv',
+    'wikipedia',
+    'openalex',
+  ]);
+  assert.deepEqual(planPublicFallbackBackends({ query: 'Union Budget 2026 fiscal deficit', domains: ['pib.gov.in'] }), [
+    'pib_rss',
+  ]);
+  assert.deepEqual(planPublicFallbackBackends({ query: 'SBI PO notification', domains: ['sbi.co.in'] }), []);
+  assert.deepEqual(planPublicFallbackBackends({ query: 'repo rate circular', domains: ['rbi.org.in'] }), [
+    'rbi_rss',
+  ]);
+  assert.deepEqual(planPublicFallbackBackends({ query: 'mutual fund disclosure', domains: ['sebi.gov.in'] }), [
+    'sebi_rss',
+  ]);
+
+  const rbiXml = `<?xml version="1.0" encoding="UTF-8"?>
+  <rss version="2.0"><channel>
+    <item>
+      <title><![CDATA[RBI/2026-27/114: Monetary Policy Committee cuts Repo Rate to 6.00%]]></title>
+      <link>https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=99001</link>
+      <description><![CDATA[<p>Effective from 10 Feb 2026, policy repo rate stands revised at 6.00% under LAF.</p>]]></description>
+      <pubDate>Fri, 06 Feb 2026 09:30:00 GMT</pubDate>
+    </item>
+    <item>
+      <title><![CDATA[Weekly Statistical Supplement]]></title>
+      <link>https://www.rbi.org.in/Scripts/WSSView.aspx</link>
+      <description><![CDATA[Forex reserves update.]]></description>
+      <pubDate>Fri, 30 Jan 2026 11:00:00 GMT</pubDate>
+    </item>
+  </channel></rss>`;
+
+  const rbiNorm = normalizeSerpSearchHits('rbi_rss', rbiXml, { query: 'RBI repo rate MPC' });
+  assert.equal(rbiNorm.hits.length, 1);
+  assert.equal(rbiNorm.hits[0].provider, 'rbi_rss');
+  assert.equal(rbiNorm.hits[0].publishedAt, '2026-02-06');
+  assert.deepEqual(rbiNorm.hits[0].syllabusMeta, {
+    exam: 'sbi-po',
+    stage: 'mains',
+    stageMask: 2,
+    subject: 'general-awareness',
+    syllabusNodes: ['ga-monetary-policy'],
+    syllabusMask: 1024,
+    authorityKind: 'central_bank',
+    circularId: 'RBI/2026-27/114',
+    effectiveDate: '2026-02-10',
+  });
+
+  const sebiNorm = normalizeSerpSearchHits(
+    'sebi_rss',
+    `<rss><channel><item><title>SEBI/HO/MRD/2026/09 Master Circular</title><link>https://www.sebi.gov.in/legal/circulars/2026-03.html</link><description>Mutual fund liquidity disclosure norms w.e.f. 2026-04-01.</description><pubDate>Mon, 16 Mar 2026 10:00:00 GMT</pubDate></item></channel></rss>`,
+    { query: 'SEBI mutual fund' }
+  );
+  assert.equal(sebiNorm.hits.length, 1);
+  assert.equal(sebiNorm.hits[0].syllabusMeta?.authorityKind, 'regulator');
+  assert.equal(sebiNorm.hits[0].syllabusMeta?.circularId, 'SEBI/HO/MRD/2026/09');
+  assert.equal(sebiNorm.hits[0].syllabusMeta?.effectiveDate, '2026-04-01');
+
+  const pibNorm = normalizeSerpSearchHits(
+    'pib_rss',
+    `<rss><channel><item><title>Union Budget 2026 Highlights PRID=2109451</title><link>https://www.pib.gov.in/PressReleasePage.aspx?PRID=2109451</link><description>Fiscal deficit pegged at 4.4% of GDP.</description><pubDate>Sun, 01 Feb 2026 12:00:00 GMT</pubDate></item></channel></rss>`,
+    { query: 'Union Budget fiscal deficit' }
+  );
+  assert.equal(pibNorm.hits.length, 1);
+  assert.equal(pibNorm.hits[0].syllabusMeta?.authorityKind, 'budget_survey');
+  assert.equal(pibNorm.hits[0].syllabusMeta?.circularId, 'PRID=2109451');
+
+  const prelimsQuantMeta = extractBankingSyllabusMetadata({
+    query: 'SBI PO prelims simplification percentage shortcut',
+    title: 'Simplification & Percentage Drill',
+    snippet: 'Fast approximation tricks.',
+    url: 'https://ibps.in/sample-paper',
+    publishedAt: '2026-05-01',
+  });
+  assert.equal(prelimsQuantMeta?.stage, 'prelims');
+  assert.equal(prelimsQuantMeta?.subject, 'maths');
+  assert.equal(prelimsQuantMeta?.authorityKind, 'exam_body');
+
+  // AuthGR boosts official Indian banking authorities decisively over SEO coaching spam
+  for (const officialUrl of [
+    'https://www.rbi.org.in/Scripts/NotificationUser.aspx',
+    'https://sbi.co.in/web/careers',
+    'https://www.ibps.in/notifications',
+    'https://www.sebi.gov.in/legal/circulars.html',
+    'https://www.pib.gov.in/PressReleasePage.aspx?PRID=123',
+    'https://www.indiabudget.gov.in/doc/Budget_Speech.pdf',
+  ]) {
+    const auth = computeWebSourceAuthoritySignal({
+      url: officialUrl,
+      rawTitle: 'Official Circular & Notification',
+      rawSnippet: 'Published by authority.',
+    });
+    assert.equal(auth.tier, 'primary_authority', `Expected primary_authority for ${officialUrl}`);
+    assert.ok(auth.authorityScore >= 0.9);
+  }
+
+  const seoBlog = computeWebSourceAuthoritySignal({
+    url: 'https://bankingblog.example.com/sbi-po-free-pdf',
+    rawTitle: 'Crack SBI PO in 30 Days - Free PDF Download!',
+    rawSnippet: 'Best coaching for SBI PO with guaranteed selection and mock test coupon.',
+  });
+  assert.equal(seoBlog.tier, 'low_trust_seo');
+  assert.ok(seoBlog.reasons.includes('coaching_seo_signal'));
+
+  const reranked = rerankAndPruneWebHits({
+    query: 'RBI repo rate 2026 circular',
+    hits: [
+      {
+        id: 'coach-1',
+        index: 1,
+        citeKey: 'W1',
+        title: 'RBI Repo Rate 2026 Free PDF Download - Crack SBI PO in 30 Days',
+        url: 'https://bankingblog.example.com/rbi-repo-rate-pdf',
+        domain: 'bankingblog.example.com',
+        snippet: 'Download free memory-based PDF with mock test coupon.',
+        score: 0.95,
+        provider: 'tavily',
+      },
+      {
+        id: 'rbi-1',
+        index: 2,
+        citeKey: 'W2',
+        title: 'RBI/2026-27/114: Policy Repo Rate Revision',
+        url: 'https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=99001',
+        domain: 'rbi.org.in',
+        snippet: 'Effective from 10 Feb 2026 policy repo rate is 6.00%.',
+        score: 0.6,
+        provider: 'rbi_rss',
+        syllabusMeta: rbiNorm.hits[0].syllabusMeta,
+      },
+    ],
+  });
+  assert.equal(reranked.hits[0].domain, 'rbi.org.in');
+  assert.equal(reranked.hits[0].authorityTier, 'primary_authority');
+  assert.equal(reranked.hits[0].syllabusMeta?.circularId, 'RBI/2026-27/114');
+  assert.equal(reranked.hits[1].authorityTier, 'low_trust_seo');
+
+  const formatted = formatRealtimeSearchMcpResult({
+    query: 'RBI repo rate 2026',
+    mode: 'balanced',
+    backend: 'rbi_rss',
+    hits: reranked.hits,
+  });
+  assert.match(formatted.content[0].text, /sbi-po\/mains\/general-awareness/);
+  assert.match(formatted.content[0].text, /circ=RBI\/2026-27\/114/);
+  assert.equal(formatted.structuredContent.hits[0].syllabusMeta?.exam, 'sbi-po');
+});
+
+test('web-search-mcp SBI PO Step 2: PermArt MVCC delta planner, circular/URL dedup, KB body_tf, and eligibility gating', () => {
+  const nums = extractBankingNumbers('Repo rate cut by 25 bps to 6.00% with ₹2,500 crore OMO liquidity for 2026-27.');
+  assert.ok(nums.includes('25 bps'));
+  assert.ok(nums.includes('6.00%'));
+  assert.ok(nums.includes('₹2,500 crore'));
+  assert.ok(nums.includes('2026-27'));
+
+  const tf = computeCompactBodyTf('Monetary policy repo rate cut. Repo rate stands at 6.00% effective 10 Feb 2026.');
+  assert.match(tf.bodyTf, /repo\*2/);
+  assert.ok(tf.tokLen >= 6);
+  assert.ok(tf.keywords.includes('repo'));
+  assert.ok(tf.numbers.includes('6.00%'));
+
+  const circularPressHit = {
+    title: 'RBI/2026-27/114: MPC cuts Repo Rate to 6.00%',
+    url: 'https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=99001',
+    domain: 'rbi.org.in',
+    snippet: 'Short press release summary.',
+    publishedAt: '2026-02-06',
+    provider: 'rbi_rss' as const,
+    authorityTier: 'primary_authority' as const,
+    syllabusMeta: {
+      exam: 'sbi-po' as const,
+      stage: 'mains' as const,
+      subject: 'general-awareness' as const,
+      authorityKind: 'central_bank' as const,
+      circularId: 'RBI/2026-27/114',
+      effectiveDate: '2026-02-10',
+    },
+  };
+  const circularNotifHit = {
+    ...circularPressHit,
+    url: 'https://m.rbi.org.in/Scripts/NotificationUser.aspx?Id=12888',
+    domain: 'm.rbi.org.in',
+    snippet: 'Detailed RBI notification: repo rate cut by 25 bps to 6.00% under LAF effective from 10 Feb 2026 with ₹2,500 crore window.',
+  };
+  assert.equal(buildBankingIndexDocKey(circularPressHit), buildBankingIndexDocKey(circularNotifHit));
+
+  const coachingSeoHit = {
+    title: 'Best coaching for SBI PO - Free PDF download guaranteed selection',
+    url: 'https://example-coaching.in/sbi-po-repo-rate',
+    domain: 'example-coaching.in',
+    snippet: 'Use code SAVE50 for 50% off mock test coupon and crack SBI PO in 30 days.',
+    provider: 'tavily' as const,
+    authorityTier: 'low_trust_seo' as const,
+    syllabusMeta: {
+      exam: 'sbi-po' as const,
+      stage: 'prelims' as const,
+      subject: 'general-awareness' as const,
+      authorityKind: 'central_bank' as const,
+    },
+  };
+  const localKbHit = {
+    title: 'Local KB Repo Rate note',
+    url: 'https://raw.githubusercontent.com/org/repo/pack.md',
+    sourceKind: 'local_kb' as const,
+    provider: 'kb_hybrid' as const,
+  };
+  const nonBankingHit = {
+    title: 'Distributed Raft consensus paper',
+    url: 'https://arxiv.org/abs/2601.00001',
+    domain: 'arxiv.org',
+    snippet: 'Leader election safety under network partitions.',
+    provider: 'arxiv' as const,
+  };
+  const pibHit = {
+    title: 'Union Budget 2026-27 fiscal deficit pegged at 4.4% of GDP',
+    url: 'https://www.pib.gov.in/PressReleasePage.aspx?PRID=2100456',
+    domain: 'pib.gov.in',
+    snippet: 'Capital expenditure allocation raised to ₹11.2 lakh crore in Budget 2026-27.',
+    publishedAt: '2026-02-01',
+    provider: 'pib_rss' as const,
+    authorityTier: 'primary_authority' as const,
+    syllabusMeta: {
+      exam: 'sbi-po' as const,
+      stage: 'mains' as const,
+      subject: 'general-awareness' as const,
+      authorityKind: 'budget_survey' as const,
+      circularId: 'PRID=2100456',
+      effectiveDate: '2026-02-01',
+    },
+  };
+
+  const plan1 = planBankingIndexDelta(
+    [circularPressHit, circularNotifHit, coachingSeoHit, localKbHit, nonBankingHit, pibHit],
+    {},
+    { nowIso: '2026-02-10', reason: 'step2_test' }
+  );
+  assert.equal(plan1.idxPath, LIVE_BANKING_WEB_SHARD_PATH);
+  assert.equal(plan1.upserts.length, 2);
+  assert.equal(plan1.skipped.length, 1);
+  assert.equal(plan1.skipped[0].reason, 'duplicate_in_batch');
+  assert.equal(plan1.rejected.length, 3);
+  const rbiUpsert = plan1.upserts.find(u => u.circular_id === 'RBI/2026-27/114');
+  assert.ok(rbiUpsert);
+  assert.match(rbiUpsert.summary, /25 bps/);
+  assert.ok(rbiUpsert.numbers.includes('₹2,500 crore'));
+  assert.equal(plan1.shardDescriptor.units_count, 2);
+  assert.equal(plan1.shardDescriptor.min_date, '2026-02-01');
+  assert.equal(plan1.shardDescriptor.max_date, '2026-02-06');
+
+  // Re-ingest unchanged hits: 0 upserts, 2 skipped as unchanged_fingerprint
+  const plan2 = planBankingIndexDelta(
+    [circularNotifHit, pibHit],
+    { entriesByDocId: plan1.nextEntriesByDocId },
+    { nowIso: '2026-02-10' }
+  );
+  assert.equal(plan2.upserts.length, 0);
+  assert.equal(plan2.skipped.length, 2);
+  assert.ok(plan2.skipped.every(s => s.reason === 'unchanged_fingerprint'));
+
+  // Older revision is rejected in favor of newer effectiveDate
+  const olderRevision = {
+    ...circularNotifHit,
+    snippet: 'Older draft summary before correction.',
+    publishedAt: '2026-02-03',
+    syllabusMeta: { ...circularNotifHit.syllabusMeta, effectiveDate: '2026-02-03' },
+  };
+  const plan3 = planBankingIndexDelta(
+    [olderRevision],
+    { entriesByDocId: plan1.nextEntriesByDocId },
+    { nowIso: '2026-02-10' }
+  );
+  assert.equal(plan3.upserts.length, 0);
+  assert.equal(plan3.skipped[0].reason, 'older_revision');
+
+  // Newer revision wins and updates shard max_date
+  const newerRevision = {
+    ...circularNotifHit,
+    snippet: 'Corrigendum: repo rate revised effective 15 Feb 2026 to 5.75%.',
+    publishedAt: '2026-02-12',
+    syllabusMeta: { ...circularNotifHit.syllabusMeta, effectiveDate: '2026-02-15' },
+  };
+  const plan4 = planBankingIndexDelta(
+    [newerRevision],
+    { entriesByDocId: plan1.nextEntriesByDocId },
+    { nowIso: '2026-02-12' }
+  );
+  assert.equal(plan4.upserts.length, 1);
+  assert.equal(plan4.shardDescriptor.units_count, 2);
+  assert.equal(plan4.shardDescriptor.max_date, '2026-02-12');
+
+  const desc = buildLiveBankingGeneralShardDescriptor(plan4.nextEntriesByDocId);
+  assert.equal(desc.units_count, 2);
+  assert.equal(desc.vecs_path, null);
+});
+
+test('web-search-mcp CHSR-RRF Step 2: pre-retrieval curriculum gating, scope blocking, hit pre-pruning, and delta bitmasks', () => {
+  // 1. normalizeSearchArgs accepts bounded exam/stage/syllabusNodes + curriculumStrict
+  const parsed = normalizeSearchArgs({
+    query: 'RBI repo rate MPC stance',
+    exam: 'sbi-po',
+    stage: 'mains',
+    syllabusNodes: ['ga-monetary-policy', 'repo-rate'],
+    curriculumStrict: true,
+  });
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.args.exam, 'sbi-po');
+    assert.equal(parsed.args.stage, 'mains');
+    assert.deepEqual(parsed.args.stages, ['mains']);
+    assert.deepEqual(parsed.args.syllabusNodes, ['ga-monetary-policy']);
+    assert.equal(parsed.args.curriculumStrict, true);
+  }
+
+  // 2. extractKbCatalogPrfAnchors + resolveWebSearchScope block wrong-stage/wrong-exam topics BEFORE PRF & hybrid fusion
+  const mockCatalog = {
+    topics: [
+      {
+        topic_key: 'upsc/macro-economics-essay',
+        exam: 'upsc',
+        title: 'UPSC Mains Repo Rate & Monetary Policy Fiscal Essay',
+        subject: 'general-awareness',
+        stages: ['mains'],
+        stage_mask: 2,
+        syllabus_nodes: ['ga-monetary-policy'],
+        syllabus_mask: 1024,
+        keywords: ['repo rate', 'monetary policy', 'mpc', 'rbi'],
+        concepts: ['liquidity adjustment facility'],
+        units_count: 14,
+      },
+      {
+        topic_key: 'sbi-po/prelims-speed-math',
+        exam: 'sbi-po',
+        title: 'SBI PO Prelims Speed Math & Simplification',
+        subject: 'maths',
+        stages: ['prelims'],
+        stage_mask: 1,
+        syllabus_nodes: ['quant-speed-math'],
+        syllabus_mask: 1,
+        keywords: ['repo', 'percentage', 'approximation'],
+        units_count: 20,
+      },
+      {
+        topic_key: 'sbi-po/ga-monetary-policy',
+        exam: 'sbi-po',
+        title: 'SBI PO Mains RBI Monetary Policy & Repo Rate Notes',
+        subject: 'general-awareness',
+        stages: ['mains', 'interview'],
+        stage_mask: 10,
+        syllabus_nodes: ['ga-monetary-policy'],
+        syllabus_mask: 1024,
+        keywords: ['repo rate', 'mpc', 'sdf', 'msf'],
+        concepts: ['standing deposit facility', 'repo rate'],
+        units_count: 18,
+      },
+    ],
+    general_shards: [
+      {
+        shard_id: 'sbi-clerk-prelims',
+        title: 'SBI Clerk Prelims General Drill',
+        exams: ['sbi-clerk'],
+        exam_mask: 2,
+        stages: ['prelims'],
+        stage_mask: 1,
+        subjects: ['maths'],
+        keywords: ['repo', 'clerk', 'prelims'],
+      },
+    ],
+    entity_bridge: {
+      shards: ['t:upsc/macro-economics-essay', 't:sbi-po/ga-monetary-policy', 'g:sbi-clerk-prelims'],
+      entries: {
+        repo: [0, 1, 2],
+        mpc: [0, 1],
+      },
+    },
+  };
+
+  // Querying SBI PO Mains + ga-monetary-policy keeps ONLY sbi-po/ga-monetary-policy and prunes UPSC + Clerk + Prelims
+  const prfOk = extractKbCatalogPrfAnchors({
+    query: 'repo rate mpc',
+    catalog: mockCatalog,
+    exam: 'sbi-po',
+    stage: 'mains',
+    syllabusNodes: ['ga-monetary-policy'],
+  });
+  assert.ok(prfOk.matchedTopics.some(m => m.key === 'sbi-po/ga-monetary-policy'));
+  assert.ok(!prfOk.matchedTopics.some(m => m.key === 'upsc/macro-economics-essay'));
+  assert.ok(!prfOk.matchedTopics.some(m => m.key === 'sbi-clerk-prelims'));
+  assert.ok((prfOk.curriculumGate?.prunedCount || 0) >= 2);
+  assert.equal(prfOk.curriculumGate?.stageMask, 2);
+  assert.equal(prfOk.curriculumGate?.syllabusMask, 1024);
+
+  // Querying SBI PO Prelims for "repo rate mpc" finds NO admissible local topics -> scope auto-routes to web
+  const prfBlocked = extractKbCatalogPrfAnchors({
+    query: 'repo rate mpc',
+    catalog: mockCatalog,
+    exam: 'sbi-po',
+    stage: 'prelims',
+    syllabusNodes: ['ga-monetary-policy'],
+  });
+  assert.equal(prfBlocked.hasRelevantLocalTopics, false);
+  const gatedScope = resolveWebSearchScope({
+    query: 'repo rate mpc',
+    catalogMatch: prfBlocked,
+    enableKbHybrid: true,
+    exam: 'sbi-po',
+    stage: 'prelims',
+    syllabusNodes: ['ga-monetary-policy'],
+  });
+  assert.equal(gatedScope.scope, 'web');
+  assert.equal(gatedScope.reason, 'curriculum_gated_no_admissible_local_topics');
+  assert.equal(gatedScope.curriculumGate?.active, true);
+
+  // 3. rerankAndPruneWebHits pre-prunes mismatched-stage web hits before BM25F scoring
+  const rerankedGated = rerankAndPruneWebHits({
+    query: 'SBI PO quant practice',
+    stage: 'mains',
+    syllabusNodes: ['quant-di-mains'],
+    hits: [
+      {
+        id: 'pre-1',
+        index: 1,
+        citeKey: 'W1',
+        title: 'SBI PO Prelims Simplification & Approximation Speed Drill',
+        url: 'https://ibps.in/prelims-simplification',
+        domain: 'ibps.in',
+        snippet: 'Speed math approximation set for prelims.',
+        score: 0.99,
+        provider: 'brave',
+        syllabusMeta: {
+          exam: 'sbi-po',
+          stage: 'prelims',
+          stageMask: 1,
+          subject: 'maths',
+          syllabusNodes: ['quant-speed-math'],
+          syllabusMask: 1,
+          authorityKind: 'exam_body',
+        },
+      },
+      {
+        id: 'mains-1',
+        index: 2,
+        citeKey: 'W2',
+        title: 'SBI PO Mains Variable-Based DI & Data Sufficiency',
+        url: 'https://sbi.co.in/mains-di-guide',
+        domain: 'sbi.co.in',
+        snippet: 'Variable-based DI and data sufficiency sets for SBI PO Mains.',
+        score: 0.72,
+        provider: 'brave',
+        syllabusMeta: {
+          exam: 'sbi-po',
+          stage: 'mains',
+          stageMask: 2,
+          subject: 'maths',
+          syllabusNodes: ['quant-di-mains'],
+          syllabusMask: 8,
+          authorityKind: 'psb_official',
+        },
+      },
+    ],
+  });
+  assert.equal(rerankedGated.hits.length, 1);
+  assert.equal(rerankedGated.hits[0].url, 'https://sbi.co.in/mains-di-guide');
+  assert.equal(rerankedGated.curriculumPrunedCount, 1);
+
+  // 4. planBankingIndexDelta + formatRealtimeSearchMcpResult emit curriculum bitmasks and summary line
+  const deltaPlan = planBankingIndexDelta([rerankedGated.hits[0]], {}, { nowIso: '2026-06-01' });
+  assert.equal(deltaPlan.upserts.length, 1);
+  assert.equal(deltaPlan.upserts[0].stage_mask, 2);
+  assert.equal(deltaPlan.upserts[0].syllabus_mask, 8);
+  assert.deepEqual(deltaPlan.upserts[0].syllabus_nodes, ['quant-di-mains']);
+  assert.equal(deltaPlan.shardDescriptor.stage_mask, 2);
+  assert.equal(deltaPlan.shardDescriptor.syllabus_mask, 8);
+
+  const mcpFormatted = formatRealtimeSearchMcpResult({
+    query: 'SBI PO quant practice',
+    mode: 'balanced',
+    backend: 'brave',
+    hits: rerankedGated.hits,
+    scope: 'hybrid',
+    scopeReason: 'relevant_local_kb_topics_matched',
+    curriculumGate: {
+      active: true,
+      exams: ['sbi-po'],
+      examMask: 1,
+      stages: ['mains'],
+      stageMask: 2,
+      syllabusNodes: ['quant-di-mains'],
+      syllabusMask: 8,
+      prunedCount: 1,
+      admissibleCount: 1,
+    },
+  });
+  assert.match(mcpFormatted.content[0].text, /Curriculum Gate:/);
+  assert.equal(mcpFormatted.structuredContent.curriculumGate?.stageMask, 2);
+});
+
+test('web-search-mcp SBI PO Step 3: LAD-RAG layout graph, LingDT cross-page table consolidation, atomic table chunking, and ColPali DI patches', () => {
+  // 1. HTML multi-column layout + colspan/rowspan table + LingDT cross-page consolidation + SVG DI chart
+  const html = `
+    <html>
+      <head><title>RBI MPC Statement & SBI PO DI Circular</title></head>
+      <body>
+        <main>
+          <h1>Monetary Policy Rates & PSL Limits</h1>
+          <table role="presentation" class="layout-wrapper">
+            <tr>
+              <td>
+                <h2>Highlights Left Column</h2>
+                <p>Liquidity adjustment facility corridors remain symmetric around the policy repo rate.</p>
+              </td>
+              <td>
+                <h2>Highlights Right Column</h2>
+                <p>Standalone bank liquidity buffers meet LCR targets across all PSBs.</p>
+              </td>
+            </tr>
+          </table>
+          <h2>Policy Rate Schedule</h2>
+          <table>
+            <caption>Policy Rates Table</caption>
+            <thead>
+              <tr><th>Instrument</th><th>Current Rate</th><th>Previous Rate</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Policy Repo Rate</td><td>6.25%</td><td>6.50%</td></tr>
+              <tr><td>Standing Deposit Facility (SDF)</td><td>6.00%</td><td>6.25%</td></tr>
+            </tbody>
+          </table>
+          <!-- page_break -->
+          <p>Page 2 of 2 (contd.)</p>
+          <table>
+            <thead>
+              <tr><th>Instrument</th><th>Current Rate</th><th>Previous Rate</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Marginal Standing Facility (MSF)</td><td>6.50%</td><td>6.75%</td></tr>
+              <tr><td>Cash Reserve Ratio (CRR)</td><td>4.00%</td><td>4.50%</td></tr>
+            </tbody>
+          </table>
+          <figure>
+            <svg aria-label="FY26 PSB Credit Growth Bar Graph">
+              <title>FY26 PSB Credit Growth DI Chart</title>
+              <text>Retail 16.4%</text>
+              <text>MSME 14.2%</text>
+              <text>Agri 11.8%</text>
+              <rect x="10" y="10" width="30" height="80" />
+            </svg>
+            <figcaption>Figure 1: Sector-wise PSB Credit Growth Bar Graph (% YoY)</figcaption>
+          </figure>
+        </main>
+      </body>
+    </html>`;
+
+  const layout = extractLayoutAwareHtmlDocument(html, 'https://rbi.org.in/circular-2026', 16000);
+  assert.equal(layout.pageCount, 2);
+  // Layout wrapper table was unwrapped into reading-order prose columns, NOT merged as a data table!
+  assert.equal(layout.tables.length, 1, 'LingDT should consolidate split rate table across page break into 1 atomic table');
+  const tbl = layout.tables[0];
+  assert.equal(tbl.tableId, 'tbl-1');
+  assert.deepEqual(tbl.headers, ['Instrument', 'Current Rate', 'Previous Rate']);
+  assert.equal(tbl.rowCount, 4, 'Consolidated table should hold all 4 rate rows across pages 1-2');
+  assert.deepEqual(tbl.consolidatedFromPages, [1, 2]);
+  assert.equal(tbl.cellProvenance.length, 12);
+  assert.deepEqual(tbl.cellProvenance[7].headerPath, ['Current Rate', 'Marginal Standing Facility (MSF)']);
+  assert.equal(tbl.cellProvenance[7].text, '6.50%');
+  assert.deepEqual(tbl.cellProvenance[8].headerPath, ['Previous Rate', 'Marginal Standing Facility (MSF)']);
+  assert.equal(tbl.cellProvenance[8].text, '6.75%');
+
+  // LAD-RAG symbolic layout graph captures multi-column page & edges
+  assert.ok(layout.layoutGraph.nodes.some(n => n.type === 'table' && n.tableId === 'tbl-1'));
+  assert.ok(layout.layoutGraph.nodes.some(n => n.type === 'chart_region' && n.chartId === 'chart-1'));
+  assert.ok(layout.layoutGraph.edges.some(e => e.relation === 'describes_table'));
+  assert.ok(layout.layoutGraph.edges.some(e => e.relation === 'continues_table'));
+  assert.ok(layout.layoutGraph.edges.some(e => e.relation === 'describes_chart'));
+
+  // ColPali patches captured both the DI chart and table region
+  assert.ok(layout.colpaliPatches.some(p => p.regionKind === 'chart' && /Credit Growth/i.test(p.title)));
+  assert.ok(layout.colpaliPatches.some(p => p.regionKind === 'table' && p.tableIds?.includes('tbl-1')));
+
+  // MCPSHIELD sanitizer must NOT strip atomic Markdown table provenance markers
+  const sanitized = sanitizeWebEvidenceField(layout.textMarkdown, {
+    maxChars: 12000,
+    fieldName: 'passage',
+    preserveNewlines: true,
+  });
+  assert.equal(sanitized.flagged, false);
+  assert.match(sanitized.cleanText, /\*\*\[Table tbl-1/);
+
+  // 2. chunkWebMarkdownBlocks preserves atomic table_id + headers & repeats headers when splitting oversized tables
+  const bigRows = Array.from({ length: 18 }, (_, i) => `| PSL Sub-Sector Category Item #${i + 1} | ${10 + i}.50% | ₹${100 + i * 25} crore |`);
+  const oversizedTableMd = [
+    '## Priority Sector Lending Matrix',
+    '**[Table tbl-psl | headers: Category; Target Share; Limit | page: 1]**',
+    '| Category | Target Share | Limit |',
+    '| --- | --- | --- |',
+    ...bigRows,
+  ].join('\n');
+
+  const chunks = chunkWebMarkdownBlocks(oversizedTableMd, {
+    url: 'https://rbi.org.in/psl',
+    title: 'PSL Matrix',
+    targetChunkChars: 340,
+  });
+  assert.ok(chunks.length >= 2, 'Oversized table should split cleanly along row boundaries');
+  for (const ch of chunks) {
+    assert.equal(ch.isTable, true);
+    assert.equal(ch.tableId, 'tbl-psl');
+    assert.deepEqual(ch.tableHeaders, ['Category', 'Target Share', 'Limit']);
+    assert.match(ch.text, /\| Category \| Target Share \| Limit \|/);
+    assert.match(ch.text, /\| --- \| --- \| --- \|/);
+  }
+  assert.equal(isBoilerplateWebBlock(chunks[0].text), false);
+
+  // 3. pruneChunkContextAwareSentences prunes pipe tables by row (keeping header + separator + matching row)
+  const rowPruned = pruneChunkContextAwareSentences(chunks[0].text, {
+    heading: 'Priority Sector Lending Matrix',
+    origTokens: ['item', '#4', '175'],
+    synTokens: [],
+    rawQLow: 'item #4',
+    budget: 360,
+  });
+  assert.match(rowPruned.prunedBlock, /\| Category \| Target Share \| Limit \|/);
+  assert.match(rowPruned.prunedBlock, /\| --- \| --- \| --- \|/);
+  assert.match(rowPruned.prunedBlock, /Category Item #4/);
+  assert.ok(rowPruned.prunedBlock.includes('\n| '), 'Pruned table rows must stay newline-delimited, not space-joined');
+
+  // 4. ColPali patch late-interaction Chamfer scoring boosts matching DI chart / table chunks
+  const prunedHybrid = prunePassageWithHybridEvidence({
+    fullMarkdown: layout.textMarkdown,
+    url: 'https://rbi.org.in/circular-2026',
+    title: layout.title,
+    focusQuery: 'PSB Credit Growth Bar Graph Retail 16.4%',
+    maxChars: 1400,
+    queryVecs: [[1, 0, 0]],
+    colpaliPatches: layout.colpaliPatches,
+    patchVecsById: new Map([
+      ['p2-chart-1', [1, 0, 0]],
+      ['p1-tbl-1', [0, 1, 0]],
+    ]),
+  });
+  assert.equal(prunedHybrid.usedLateInteraction, true);
+  assert.ok(prunedHybrid.bestChamfer > 0.9);
+  assert.match(prunedHybrid.prunedText, /Credit Growth/i);
+
+  // 5. formatPassageMcpResult surfaces layoutGraphSummary, tables, and colpaliPatches cleanly
+  const mcpPassage = formatPassageMcpResult({
+    url: 'https://rbi.org.in/circular-2026',
+    title: layout.title,
+    focusQuery: 'MSF rate CRR',
+    passageText: layout.textMarkdown,
+    mode: 'http_html',
+    tables: layout.tables,
+    layoutGraphSummary: layout.layoutGraphSummary,
+    colpaliPatches: layout.colpaliPatches,
+  });
+  assert.match(mcpPassage.content[0].text, /Layout \(LAD-RAG\/LingDT\): 1 table \(tbl-1\) \| Consolidated: 1 \| Pages: 2 \| ColPali Patches: 2/);
+  assert.equal(mcpPassage.structuredContent.tables?.length, 1);
+  assert.deepEqual(mcpPassage.structuredContent.tables?.[0].consolidatedFromPages, [1, 2]);
+  assert.equal(mcpPassage.structuredContent.layoutGraphSummary?.consolidatedTableCount, 1);
+  assert.equal(mcpPassage.structuredContent.colpaliPatches?.length, 2);
+
+  // 6. PDF stream layout + table extraction (uncompressed synthetic PDF)
+  const page1Stream = [
+    'BT',
+    '/F1 12 Tf',
+    '1 0 0 1 72 740 Tm (RBI Policy Rate Circular 2026) Tj',
+    '1 0 0 1 72 700 Tm (Facility) Tj 1 0 0 1 260 700 Tm (Rate) Tj',
+    '1 0 0 1 72 680 Tm (Repo Rate) Tj 1 0 0 1 260 680 Tm (6.25%) Tj',
+    'ET',
+  ].join('\n');
+  const page2Stream = [
+    'BT',
+    '/F1 12 Tf',
+    '1 0 0 1 72 700 Tm (Facility) Tj 1 0 0 1 260 700 Tm (Rate) Tj',
+    '1 0 0 1 72 680 Tm (Reverse Repo) Tj 1 0 0 1 260 680 Tm (3.35%) Tj',
+    'ET',
+  ].join('\n');
+  const rawPdf = `%PDF-1.4
+1 0 obj << /Length ${page1Stream.length} >> stream
+${page1Stream}
+endstream endobj
+2 0 obj << /Length ${page2Stream.length} >> stream
+${page2Stream}
+endstream endobj
+%%EOF`;
+  const pdfDoc = extractLayoutAwarePdfDocument(new TextEncoder().encode(rawPdf), {
+    url: 'https://rbi.org.in/circular.pdf',
+  });
+  assert.equal(pdfDoc.sourceFormat, 'pdf');
+  assert.equal(pdfDoc.pageCount, 2);
+  assert.equal(pdfDoc.tables.length, 1);
+  assert.deepEqual(pdfDoc.tables[0].consolidatedFromPages, [1, 2]);
+  assert.equal(pdfDoc.tables[0].rowCount, 2);
+  assert.match(pdfDoc.textMarkdown, /Repo Rate \| 6\.25%/);
+  assert.match(pdfDoc.textMarkdown, /Reverse Repo \| 3\.35%/);
+});
+
+test('web-search-mcp SBI PO Step 4: EraRAG hyperplane-LSH, MUVERA sparse FDE, DeltaMem base-concept linking, SemanticCite/AuthGR gating, and slab consolidation', () => {
+  // Build deterministic minimal MUVERA projection tables (dim=8, reps=4, ksim=3, proj=4)
+  const dim = 8;
+  const reps = 4;
+  const ksim = 3;
+  const proj = 4;
+  const hMats = Array.from({ length: reps }, (_, r) =>
+    Array.from({ length: ksim }, (_, k) => {
+      const row = new Float32Array(dim);
+      for (let d = 0; d < dim; d++) row[d] = ((r + k + d) % 2 === 0 ? 1 : -1);
+      return row;
+    })
+  );
+  const sVecs = Array.from({ length: reps }, (_, r) => {
+    const sv = new Float32Array(dim);
+    for (let d = 0; d < dim; d++) sv[d] = ((r * 3 + d) % 2 === 0 ? 1 : -1);
+    return sv;
+  });
+  const pMaps = Array.from({ length: reps }, (_, r) => {
+    const pm = new Uint8Array(dim);
+    for (let d = 0; d < dim; d++) pm[d] = (r + d) % proj;
+    return pm;
+  });
+  const fdeTables = { dim, reps, ksim, proj, nBuckets: 1 << ksim, fdeDim: reps * (1 << ksim) * proj, hMats, sVecs, pMaps, meanVec: null };
+
+  const sampleVecA = [0.8, -0.3, 0.5, 0.1, -0.2, 0.7, 0.4, -0.6];
+  const sampleVecB = [0.75, -0.25, 0.45, 0.15, -0.15, 0.65, 0.35, -0.55];
+
+  // 1. Hyperplane-LSH signature & MUVERA sparse FDE projection
+  const lsh1 = computeHyperplaneLshSignature(sampleVecA, fdeTables);
+  const lsh2 = computeHyperplaneLshSignature(sampleVecA, fdeTables);
+  assert.ok(lsh1);
+  assert.equal(lsh1.signature, lsh2?.signature);
+  assert.equal(lsh1.buckets.length, reps);
+  assert.match(lsh1.signature, /^lsh:[0-7]{4}$/);
+
+  const projA = projectVecToMuveraDelta(sampleVecA, fdeTables, 32);
+  assert.ok(projA);
+  assert.equal(projA.vecDim, dim);
+  assert.ok(projA.muveraFde?.sf);
+  assert.equal(projA.muveraFde?.dim, fdeTables.fdeDim);
+  const unitNorm = Math.sqrt(projA.unitVec.reduce((acc, x) => acc + x * x, 0));
+  assert.ok(Math.abs(unitNorm - 1) < 1e-3, 'Projected vector must be L2-normalized');
+  assert.equal(projectVecToMuveraDelta([1, 2], fdeTables), null, 'Short vector must skip projection cleanly');
+
+  // 2. DeltaMem residual concept anchor ignores non-SBI-PO topics
+  const catalogTopics = [
+    {
+      topic_key: 'upsc/economy/monetary-policy',
+      exam: 'upsc',
+      subject: 'general-awareness',
+      stages: ['mains'],
+      syllabus_nodes: ['ga-monetary-policy'],
+      keywords: ['repo rate', 'rbi', 'monetary policy'],
+      title: 'UPSC Monetary Policy Macro Essay',
+    },
+    {
+      topic_key: 'sbi-po/general-awareness/rbi-monetary-policy',
+      exam: 'sbi-po',
+      subject: 'general-awareness',
+      stages: ['mains', 'interview'],
+      syllabus_nodes: ['ga-monetary-policy'],
+      keywords: ['repo rate', 'sdf', 'msf', 'crr', 'monetary policy'],
+      concepts: ['standing deposit facility', 'repo rate'],
+      title: 'RBI Monetary Policy & LAF Corridor',
+    },
+  ];
+
+  const rbiHit = {
+    citeKey: 'W1',
+    title: 'RBI/2026-27/120: MPC cuts Repo Rate to 6.00%',
+    url: 'https://www.rbi.org.in/Scripts/NotificationUser.aspx?Id=12999',
+    domain: 'rbi.org.in',
+    snippet: 'Repo rate cut by 25 bps to 6.00%; SDF stands at 5.75%.',
+    publishedAt: '2026-06-10',
+    provider: 'rbi_rss' as const,
+    authorityTier: 'primary_authority' as const,
+    authorityScore: 0.96,
+    syllabusMeta: {
+      exam: 'sbi-po' as const,
+      stage: 'mains' as const,
+      subject: 'general-awareness' as const,
+      authorityKind: 'central_bank' as const,
+      circularId: 'RBI/2026-27/120',
+      effectiveDate: '2026-06-10',
+      syllabusNodes: ['ga-monetary-policy'],
+    },
+  };
+  const baseLink = findBaseSyllabusConceptForHit(rbiHit, rbiHit.syllabusMeta, catalogTopics);
+  assert.equal(baseLink.baseTopicKey, 'sbi-po/general-awareness/rbi-monetary-policy');
+  assert.equal(baseLink.baseConceptKey, 'concept:sbi-po/general-awareness/rbi-monetary-policy');
+  assert.ok(baseLink.matchScore >= 0.75);
+
+  // 3. SemanticCite + AuthGR + confidence + conflict promotion gating
+  const pibPartialHit = {
+    citeKey: 'W2',
+    title: 'PIB Release: Union Budget FY27 Capex allocation ₹11.5 lakh crore',
+    url: 'https://www.pib.gov.in/PressReleasePage.aspx?PRID=2200101',
+    domain: 'pib.gov.in',
+    snippet: 'FY27 capital expenditure pegged at ₹11.5 lakh crore supporting PSB infrastructure credit.',
+    publishedAt: '2026-06-08',
+    provider: 'pib_rss' as const,
+    authorityTier: 'primary_authority' as const,
+    authorityScore: 0.92,
+    syllabusMeta: {
+      exam: 'sbi-po' as const,
+      stage: 'mains' as const,
+      subject: 'general-awareness' as const,
+      authorityKind: 'budget_survey' as const,
+      circularId: 'PRID=2200101',
+      effectiveDate: '2026-06-08',
+      syllabusNodes: ['ga-budget-economy'],
+    },
+  };
+  const contradictedHit = {
+    ...rbiHit,
+    citeKey: 'W3',
+    title: 'RBI stale memo claiming Repo Rate 6.75%',
+    url: 'https://www.rbi.org.in/Scripts/OldMemo.aspx?Id=10101',
+    syllabusMeta: { ...rbiHit.syllabusMeta, circularId: 'RBI/2024-25/09' },
+  };
+  const unverifiedHit = {
+    ...rbiHit,
+    citeKey: 'W4',
+    title: 'RBI Draft Discussion Paper',
+    url: 'https://www.rbi.org.in/Scripts/DraftPaper.aspx?Id=20202',
+    syllabusMeta: { ...rbiHit.syllabusMeta, circularId: 'RBI/2026-27/DRAFT' },
+  };
+  const lowConfHit = {
+    ...rbiHit,
+    citeKey: 'W5',
+    title: 'RBI Speech excerpt on liquidity',
+    url: 'https://www.rbi.org.in/Scripts/Speech.aspx?Id=30303',
+    syllabusMeta: { ...rbiHit.syllabusMeta, circularId: 'RBI/2026-27/SP1' },
+  };
+  const coachingSeoHit = {
+    citeKey: 'W6',
+    title: 'Best SBI PO Coaching Repo Rate PDF Download',
+    url: 'https://seo-coaching.example/sbi-po-repo',
+    domain: 'seo-coaching.example',
+    snippet: 'Guaranteed selection free PDF coupon code SAVE50.',
+    provider: 'tavily' as const,
+    authorityTier: 'low_trust_seo' as const,
+    authorityScore: 0.15,
+    syllabusMeta: rbiHit.syllabusMeta,
+  };
+  const conflictedHit = {
+    ...rbiHit,
+    citeKey: 'W7',
+    title: 'RBI Conflicted Circular on Repo Rate',
+    url: 'https://www.rbi.org.in/Scripts/ConflictMemo.aspx?Id=40404',
+    syllabusMeta: { ...rbiHit.syllabusMeta, circularId: 'RBI/2026-27/CONF' },
+  };
+
+  const verdicts = [
+    {
+      claim: 'Repo rate cut to 6.00%',
+      verdict: 'supported' as const,
+      semanticCiteClass: 'Supported' as const,
+      confidence: 0.91,
+      citeKeys: ['W1', 'W6'],
+      evidenceSpans: [
+        { citeKey: 'W1', url: rbiHit.url, quoteSpan: 'Repo rate cut by 25 bps to 6.00%', quoteFingerprint: 'fp_w1' },
+      ],
+    },
+    {
+      claim: 'FY27 capex is ₹11.5 lakh crore',
+      verdict: 'partially_supported' as const,
+      semanticCiteClass: 'Partially Supported' as const,
+      confidence: 0.72,
+      citeKeys: ['W2'],
+      evidenceSpans: [
+        { citeKey: 'W2', url: pibPartialHit.url, quoteSpan: 'FY27 capital expenditure pegged at ₹11.5 lakh crore', quoteFingerprint: 'fp_w2' },
+      ],
+    },
+    {
+      claim: 'Repo rate is 6.75%',
+      verdict: 'contradicted' as const,
+      semanticCiteClass: 'Unsupported' as const,
+      confidence: 0.94,
+      citeKeys: ['W3'],
+    },
+    {
+      claim: 'Draft paper finalized',
+      verdict: 'unverified' as const,
+      semanticCiteClass: 'Uncertain' as const,
+      confidence: 0.4,
+      citeKeys: ['W4'],
+    },
+    {
+      claim: 'Liquidity tightening implied',
+      verdict: 'supported' as const,
+      semanticCiteClass: 'Supported' as const,
+      confidence: 0.35,
+      citeKeys: ['W5'],
+    },
+  ];
+
+  const plan = planVerifiedWebPassagePromotion({
+    verdicts,
+    hits: [rbiHit, pibPartialHit, contradictedHit, unverifiedHit, lowConfHit, coachingSeoHit, conflictedHit],
+    vecsByUrl: {
+      [rbiHit.url]: sampleVecA,
+      [pibPartialHit.url]: sampleVecB,
+    },
+    conflictedUrls: [conflictedHit.url],
+    fdeTables,
+    catalogTopics,
+    query: 'RBI repo rate FY27 capex',
+    backend: 'direct_fetch',
+    nowIso: '2026-06-12',
+    nowMs: Date.parse('2026-06-12T10:00:00Z'),
+  });
+
+  assert.equal(plan.upserts.length, 2, 'Only supported/partially_supported high-AuthGR non-conflicted items promote');
+  assert.equal(plan.rejected.length, 5);
+  assert.equal(plan.withEmbeddingsCount, 2);
+  assert.equal(plan.withMuveraFdeCount, 2);
+  assert.equal(plan.withLshCount, 2);
+
+  const up1 = plan.upserts[0];
+  assert.equal(up1.delta_layer, 'web_verified_delta');
+  assert.equal(up1.verification_status, 'supported');
+  assert.equal(up1.semantic_cite_class, 'Supported');
+  assert.equal(up1.base_topic_key, 'sbi-po/general-awareness/rbi-monetary-policy');
+  assert.ok(up1.muvera_fde?.sf);
+  assert.ok(up1.lsh_signature?.startsWith('lsh:'));
+  assert.equal(up1.evidence_fingerprint, 'fp_w1');
+
+  const rejReasons = new Map(plan.rejected.map(r => [r.url, r.reason]));
+  assert.equal(rejReasons.get(contradictedHit.url), 'semantic_cite_contradicted');
+  assert.equal(rejReasons.get(unverifiedHit.url), 'semantic_cite_unverified');
+  assert.equal(rejReasons.get(lowConfHit.url), 'low_verification_confidence');
+  assert.equal(rejReasons.get(coachingSeoHit.url), 'low_trust_seo_blocked');
+  assert.equal(rejReasons.get(conflictedHit.url), 'cross_source_conflict_gated');
+
+  // Re-promoting identical verified + embedded items is skipped (idempotent)
+  const planRepeat = planVerifiedWebPassagePromotion({
+    verdicts,
+    hits: [rbiHit, pibPartialHit],
+    vecsByUrl: { [rbiHit.url]: sampleVecA, [pibPartialHit.url]: sampleVecB },
+    fdeTables,
+    catalogTopics,
+    existingEntriesByDocId: plan.nextEntriesByDocId,
+    nowIso: '2026-06-12',
+  });
+  assert.equal(planRepeat.upserts.length, 0);
+  assert.equal(planRepeat.skipped.length, 2);
+  assert.ok(planRepeat.skipped.every(s => s.reason === 'unchanged_fingerprint'));
+
+  // 4. Consolidation threshold & slab builder
+  assert.equal(shouldConsolidateWebDeltas({ pendingDeltaCount: 2, indexedCount: 2 }).shouldConsolidate, false);
+  assert.equal(shouldConsolidateWebDeltas({ pendingDeltaCount: 6, indexedCount: 6 }).shouldConsolidate, true);
+
+  const slab = buildConsolidatedDeltaSlab({
+    items: plan.upserts,
+    existingEntriesByDocId: plan.nextEntriesByDocId,
+    prevSlabVersion: 0,
+    nowMs: Date.parse('2026-06-12T10:05:00Z'),
+  });
+  assert.equal(slab.slabVersion, 1);
+  assert.equal(slab.docCount, 2);
+  assert.equal(slab.verifiedDocCount, 2);
+  assert.equal(slab.embeddedCount, 2);
+  assert.equal(slab.muveraFdeCount, 2);
+  assert.ok(slab.lshBucketCount > 0);
+  assert.equal(slab.pcaSummary.hasCentroid, true);
+  assert.equal(slab.pcaSummary.sampleCount, 2);
+  assert.ok(slab.pcaSummary.residualVariance >= 0);
+  assert.ok(slab.residualTree['sbi-po/general-awareness/rbi-monetary-policy']);
+  assert.equal(slab.shardDescriptor.slab_version, 1);
+
+  // 5. formatVerifyClaimsMcpResult surfaces kbPromotion in text & structuredContent
+  const formatted = formatVerifyClaimsMcpResult({
+    verdicts: [verdicts[0]],
+    hits: [rbiHit],
+    backend: 'direct_fetch',
+    kbPromotion: {
+      ok: true,
+      promotedCount: 1,
+      rejectedCount: 0,
+      epoch: 3,
+      withMuveraFdeCount: 1,
+      withLshCount: 1,
+      consolidated: true,
+      slabVersion: 1,
+    },
+  });
+  assert.match(formatted.content[0].text, /MVCC promoted: 1 \(FDE:1\) \[consolidated v1\]/);
+  assert.equal(formatted.structuredContent.kbPromotion?.promotedCount, 1);
+});
+
+test('web-search-mcp Step 5: bi-temporal fact versioning, non-destructive supersession, and historical comparison queries', () => {
+  // 1. Extract banking facts with distinct valid_from dates and ingested_at timestamps
+  const fy25Facts = extractBiTemporalFactsFromText({
+    text: 'Effective 2025-02-07, the RBI kept the Repo Rate at 6.50% and CRR at 4.50%. Reverse Repo Rate remains 3.35%.',
+    url: 'https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=2501',
+    title: 'RBI MPC Statement Feb 2025',
+    publishedDate: '2025-02-07',
+    ingestedAt: '2025-02-07T10:00:00.000Z',
+  });
+  const fy26Facts = extractBiTemporalFactsFromText({
+    text: 'With effect from 2026-04-09, the RBI revised the Repo Rate to 6.00% and CRR to 4.00%. Reverse Repo Rate remains 3.35%.',
+    url: 'https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx?prid=2604',
+    title: 'RBI MPC Statement Apr 2026',
+    publishedDate: '2026-04-09',
+    ingestedAt: '2026-04-09T10:00:00.000Z',
+  });
+
+  const repo25 = fy25Facts.find(f => f.factKey === 'repo_rate:pct');
+  const revRepo25 = fy25Facts.find(f => f.factKey === 'reverse_repo_rate:pct');
+  const repo26 = fy26Facts.find(f => f.factKey === 'repo_rate:pct');
+  assert.ok(repo25 && repo25.valueText === '6.50%' && repo25.valid_from === '2025-02-07');
+  assert.ok(revRepo25 && revRepo25.valueText === '3.35%');
+  assert.ok(repo26 && repo26.valueText === '6.00%' && repo26.valid_from === '2026-04-09');
+
+  // 2. Non-destructive supersession: old Repo Rate & CRR are invalidated (valid_to set, is_current=false), NEVER deleted
+  const plan1 = buildBiTemporalSupersessionPlan({
+    facts: fy25Facts,
+    nowMs: Date.parse('2025-02-07T10:05:00.000Z'),
+  });
+  assert.equal(plan1.edges.length, 0);
+
+  const plan2 = buildBiTemporalSupersessionPlan({
+    facts: fy26Facts,
+    existingFactsById: plan1.nextFactsById,
+    nowMs: Date.parse('2026-04-09T10:05:00.000Z'),
+    reason: 'web_watch_delta:direct_fetch',
+  });
+  assert.equal(plan2.edges.length, 2, 'Only changed facts (Repo Rate, CRR) emit supersession edges; unchanged Reverse Repo does not');
+
+  const repoEdge = plan2.edges.find(e => e.factKey === 'repo_rate:pct');
+  assert.ok(repoEdge);
+  assert.equal(repoEdge.old_value, '6.50%');
+  assert.equal(repoEdge.new_value, '6.00%');
+  assert.equal(repoEdge.numeric_delta, -0.5);
+  assert.equal(repoEdge.valid_from, '2026-04-09');
+  assert.equal(repoEdge.valid_to, '2026-04-09');
+  assert.equal(repoEdge.supersedes_id, repo25.factId);
+  assert.equal(repoEdge.new_fact_id, repo26.factId);
+
+  // Superseded record remains in nextFactsById with closed interval and back-link
+  const oldRepoAfter = plan2.nextFactsById[repo25.factId];
+  const newRepoAfter = plan2.nextFactsById[repo26.factId];
+  assert.equal(oldRepoAfter.is_current, false);
+  assert.equal(oldRepoAfter.temporal_status, 'superseded');
+  assert.equal(oldRepoAfter.valid_to, '2026-04-09');
+  assert.equal(oldRepoAfter.superseded_by_id, repo26.factId);
+  assert.equal(newRepoAfter.is_current, true);
+  assert.equal(newRepoAfter.valid_to, null);
+  assert.equal(newRepoAfter.supersedes_id, repo25.factId);
+
+  // Shard items keep distinct versioned doc_ids so MVCC never silently overwrites/deletes old claim
+  const shardItems = buildBiTemporalSupersessionShardItems({ plan: plan2, nowIso: '2026-04-09T10:05:00.000Z' });
+  const oldShard = shardItems.find(it => it.doc_id === repo25.factId);
+  const newShard = shardItems.find(it => it.doc_id === repo26.factId);
+  assert.ok(oldShard && oldShard.is_current === false && oldShard.valid_to === '2026-04-09');
+  assert.ok(newShard && newShard.is_current === true && newShard.supersedes_id === repo25.factId);
+
+  // 3. Query filtering: current-only by default, full chain on historical comparison, exact slice on as_of
+  const allFacts = Object.values(plan2.nextFactsById);
+  assert.equal(detectHistoricalComparisonIntent('current RBI repo rate').intent, 'current');
+  assert.equal(detectHistoricalComparisonIntent('what changed in repo rate from FY25 to FY26?').intent, 'historical_comparison');
+  assert.equal(detectHistoricalComparisonIntent('repo rate as of 2025-06-01').intent, 'as_of');
+
+  const currentRes = filterBiTemporalFactsForQuery({ facts: allFacts, query: 'current RBI repo rate' });
+  assert.equal(currentRes.intent, 'current');
+  assert.equal(currentRes.supersededCount, 0);
+  assert.equal(currentRes.facts.length, 1);
+  assert.equal(currentRes.facts[0].valueText, '6.00%');
+
+  const histRes = filterBiTemporalFactsForQuery({
+    facts: allFacts,
+    query: 'what changed in repo rate from FY25 to FY26?',
+  });
+  assert.equal(histRes.intent, 'historical_comparison');
+  assert.equal(histRes.facts.length, 2);
+  assert.equal(histRes.comparisonPairs.length, 1);
+  assert.equal(histRes.comparisonPairs[0].from.valueText, '6.50%');
+  assert.equal(histRes.comparisonPairs[0].to.valueText, '6.00%');
+  assert.equal(histRes.comparisonPairs[0].numericDelta, -0.5);
+
+  const asOfRes = filterBiTemporalFactsForQuery({
+    facts: allFacts,
+    query: 'repo rate as of 2025-06-01',
+  });
+  assert.equal(asOfRes.intent, 'as_of');
+  assert.equal(asOfRes.facts.length, 1);
+  assert.equal(asOfRes.facts[0].valueText, '6.50%');
+
+  // 4. detectWebSourceContradictions emits deterministic supersessionEdge & olderUrl
+  const conflicts = detectWebSourceContradictions(
+    [
+      {
+        id: '1',
+        index: 1,
+        citeKey: 'W1',
+        title: 'RBI MPC Apr 2026',
+        url: 'https://www.rbi.org.in/2026',
+        domain: 'rbi.org.in',
+        snippet: 'RBI monetary policy repo rate is 6.00% in April 2026.',
+        publishedAt: '2026-04-09',
+        provider: 'direct_fetch' as const,
+      },
+      {
+        id: '2',
+        index: 2,
+        citeKey: 'W2',
+        title: 'RBI MPC Feb 2025',
+        url: 'https://www.rbi.org.in/2025',
+        domain: 'rbi.org.in',
+        snippet: 'RBI monetary policy repo rate is 6.50% in February 2025.',
+        publishedAt: '2025-02-07',
+        provider: 'direct_fetch' as const,
+      },
+    ],
+    new Map(),
+    'RBI monetary policy repo rate'
+  );
+  assert.ok(conflicts.length >= 1);
+  assert.equal(conflicts[0].olderUrl, 'https://www.rbi.org.in/2025');
+  assert.ok(conflicts[0].supersessionEdge);
+  assert.equal(conflicts[0].supersessionEdge.isTemporalSupersession, true);
+  assert.equal(conflicts[0].supersessionEdge.old_value, '6.50%');
+  assert.equal(conflicts[0].supersessionEdge.new_value, '6.00%');
+  assert.ok(conflicts[0].supersessionEdge.supersedes_id.startsWith('fact:'));
+
+  // 5. formatWatchDeltaMcpResult surfaces bi-temporal supersessions and cache invalidation counts
+  const formattedWatch = formatWatchDeltaMcpResult({
+    target: 'https://www.rbi.org.in/Scripts/BS_PressReleaseDisplay.aspx',
+    isUrl: true,
+    backend: 'direct_fetch',
+    summary: 'Repo rate cut from 6.50% to 6.00%.',
+    conflicts,
+    supersessions: {
+      edges: [repoEdge],
+      epoch: 4,
+      invalidatedCount: 1,
+      upsertedCount: 1,
+    },
+    cacheInvalidation: {
+      searchEntriesInvalidated: 2,
+      passageEntriesInvalidated: 1,
+    },
+  });
+  assert.match(formattedWatch.content[0].text, /Bi-Temporal Fact Supersessions/);
+  assert.match(formattedWatch.content[0].text, /6\.50% → \*\*6\.00%\*\*/);
+  assert.match(formattedWatch.content[0].text, /Cache invalidated: 2 search, 1 passage/);
+  assert.equal(formattedWatch.structuredContent.supersessions?.edges?.length, 1);
+  assert.equal(formattedWatch.structuredContent.cacheInvalidation?.searchEntriesInvalidated, 2);
+});
+
 
 
 

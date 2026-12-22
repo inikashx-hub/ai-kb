@@ -127,3 +127,38 @@ test('compileDimSteerPeemPrompt compiles idempotently, strips prior blocks, and 
   assert.equal(guidance.includes('Conciseness: 85/100'), true);
   assert.equal(guidance.includes('Citation Strictness: 90/100'), true);
 });
+
+test('precomputed CiteGuardReport matches fresh audits across PEEM, measureOutputAxes, and diffPlaygroundBranches', async () => {
+  const { auditCiteGuardSentences, evaluatePeemHeuristic } = await import('./playground-core.js');
+  const text =
+    'Compound numerical modifiers remain singular before nouns (three-year window) [distilled-all]. Therefore, test zero as an edge constraint [distilled-all].';
+  const prompt = 'List SBI PO traps with citations.';
+  const sys = 'Cite with [source_id].';
+  const precomputed = auditCiteGuardSentences(text, SAMPLE_CHUNKS);
+
+  assert.deepEqual(
+    measureOutputAxes(text, SAMPLE_CHUNKS, precomputed),
+    measureOutputAxes(text, SAMPLE_CHUNKS)
+  );
+  assert.deepEqual(
+    evaluatePeemHeuristic(prompt, text, SAMPLE_CHUNKS, sys, precomputed),
+    evaluatePeemHeuristic(prompt, text, SAMPLE_CHUNKS, sys)
+  );
+
+  // Confirm identical branches report exact zero deltas across every metric.
+  const same = diffPlaygroundBranches({
+    branchAText: text,
+    branchBText: text,
+    chunks: SAMPLE_CHUNKS,
+    prompt,
+    systemInstruction: sys,
+    axes: { conciseness: 75, citationStrictness: 90, trapDepth: 80, formality: 65 },
+  });
+  assert.equal(same.identical, true);
+  assert.equal(same.deltaWords, 0);
+  assert.equal(same.deltaTokens, 0);
+  assert.equal(same.deltaGroundedPct, 0);
+  assert.equal(same.deltaPeem, 0);
+  assert.ok(same.axisDiffs.every((a) => a.delta === 0 && a.aScore === a.bScore));
+});
+

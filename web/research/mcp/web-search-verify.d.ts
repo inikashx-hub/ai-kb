@@ -1,5 +1,7 @@
-import { type KbCatalogPrfAnchorResult, type LocalKbSearchHit, type SearchHit, type SemanticCiteClass, type TemporalWebSearchPolicy, type WebAmbiguityFilterSummary, type WebClaimVerdict, type WebClaimVerdictStatus, type WebEvidenceSpan, type WebInjectionGuardSummary, type WebLiragEvidenceTuple, type WebPromptPrfContextSummary, type WebPromptPrfFeatures, type WebResidualSearchSummary, type WebSearchMode, type WebSearchProvider, type WebSearchScope, type WebSpanEntailmentStatus, type WebStaticityTier, type WebVerifySummaryStats } from "./web-search-normalize.js";
+import { type CurriculumGateSummary, type KbCatalogPrfAnchorResult, type LocalKbSearchHit, type SearchHit, type SemanticCiteClass, type TemporalWebSearchPolicy, type WebAmbiguityFilterSummary, type WebClaimVerdict, type WebClaimVerdictStatus, type WebEvidenceSpan, type WebInjectionGuardSummary, type WebLiragEvidenceTuple, type WebPromptPrfContextSummary, type WebPromptPrfFeatures, type WebResidualSearchSummary, type WebSearchMode, type WebSearchProvider, type WebSearchScope, type WebSpanEntailmentStatus, type WebStaticityTier, type WebVerifySummaryStats } from "./web-search-normalize.js";
 import { type EvidencePruningStats } from "./web-search-evidence.js";
+import type { ColPaliPagePatch, ExtractedTable, LayoutGraphSummary } from "./web-search-layout.js";
+import { type BiTemporalSupersessionEdge } from "./web-search-ingest.js";
 export declare function detectWebSourceContradictions(hits?: SearchHit[], prefetchedPassagesByUrl?: Map<string, {
     title?: string;
     passageText?: string;
@@ -103,7 +105,7 @@ export declare function auditClaimsAgainstEvidence({ claims, hits, passageMap, c
     verdicts: WebClaimVerdict[];
     summaryStats: WebVerifySummaryStats;
 };
-export declare function formatRealtimeSearchMcpResult({ query, mode, scope, scopeReason, recencyDays, domains, backend, answerSummary, hits, localHits, warnings, subQueries, prefetchedUrls, conflicts, saturationStatus, saturationReason, ambiguityFilter, residualSearch, promptPrfContext, kbPrfContext, prfByUrl, temporalPolicy, evidencePruning, allowLoopbackForTest, blockedUrlsCount, }: {
+export declare function formatRealtimeSearchMcpResult({ query, mode, scope, scopeReason, recencyDays, domains, backend, answerSummary, hits, localHits, warnings, subQueries, prefetchedUrls, conflicts, saturationStatus, saturationReason, ambiguityFilter, residualSearch, promptPrfContext, kbPrfContext, prfByUrl, temporalPolicy, evidencePruning, curriculumGate, allowLoopbackForTest, blockedUrlsCount, }: {
     query: string;
     mode: WebSearchMode;
     scope?: WebSearchScope;
@@ -127,6 +129,7 @@ export declare function formatRealtimeSearchMcpResult({ query, mode, scope, scop
     prfByUrl?: Map<string, WebPromptPrfFeatures> | Record<string, WebPromptPrfFeatures>;
     temporalPolicy?: TemporalWebSearchPolicy;
     evidencePruning?: EvidencePruningStats;
+    curriculumGate?: CurriculumGateSummary | null;
     allowLoopbackForTest?: boolean;
     blockedUrlsCount?: number;
 }): {
@@ -161,9 +164,10 @@ export declare function formatRealtimeSearchMcpResult({ query, mode, scope, scop
         residualSearch?: WebResidualSearchSummary | undefined;
         temporalPolicy?: TemporalWebSearchPolicy | undefined;
         evidencePruning?: EvidencePruningStats | undefined;
+        curriculumGate?: CurriculumGateSummary | undefined;
     };
 };
-export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuery, maxChars, passageText, fullLength, mode, viaShadowApi, shadowRouteId, learnedShadowRoutes, staticityTier, ttlMs, chunksEvaluated, tokenReductionPct, sentencesKept, dedupedSpans, rawInjectionScan, usedLateInteraction, publishedDate, prfFeatures, allowLoopbackForTest, }: {
+export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuery, maxChars, passageText, fullLength, mode, viaShadowApi, shadowRouteId, learnedShadowRoutes, staticityTier, ttlMs, chunksEvaluated, tokenReductionPct, sentencesKept, dedupedSpans, rawInjectionScan, usedLateInteraction, publishedDate, prfFeatures, tables, layoutGraphSummary, colpaliPatches, allowLoopbackForTest, }: {
     url: string;
     finalUrl?: string;
     title?: string;
@@ -195,6 +199,9 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
     usedLateInteraction?: boolean;
     publishedDate?: string;
     prfFeatures?: WebPromptPrfFeatures | null;
+    tables?: ExtractedTable[];
+    layoutGraphSummary?: LayoutGraphSummary;
+    colpaliPatches?: ColPaliPagePatch[];
     allowLoopbackForTest?: boolean;
 }): {
     content: {
@@ -227,6 +234,20 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
             schemaKeys?: string[];
         }[] | undefined;
         learnedShadowRoutesCount?: number | undefined;
+        tables?: {
+            tableId: string;
+            headers: string[];
+            rowCount: number;
+            colCount: number;
+            pageStart: number;
+            pageEnd: number;
+            caption?: string | undefined;
+            sectionHeading?: string | undefined;
+            consolidatedFromPages?: number[] | undefined;
+            cellProvenanceCount: number;
+        }[] | undefined;
+        layoutGraphSummary?: LayoutGraphSummary | undefined;
+        colpaliPatches?: ColPaliPagePatch[] | undefined;
         fullLength: number;
         excerptLength: number;
         fingerprint: string;
@@ -241,7 +262,7 @@ export declare function formatPassageMcpResult({ url, finalUrl, title, focusQuer
         typedPayload: import("./web-search-normalize.js").WebFidesTypedPayload;
     };
 };
-export declare function formatVerifyClaimsMcpResult({ verdicts, hits, backend, referenceReadErrors, conflicts, summaryStats, usedCachedChunksCount, allowLoopbackForTest, }: {
+export declare function formatVerifyClaimsMcpResult({ verdicts, hits, backend, referenceReadErrors, conflicts, summaryStats, usedCachedChunksCount, kbPromotion, allowLoopbackForTest, }: {
     verdicts: Array<{
         claim: string;
         verdict: WebClaimVerdictStatus;
@@ -259,9 +280,27 @@ export declare function formatVerifyClaimsMcpResult({ verdicts, hits, backend, r
         url: string;
         reason: string;
     }>;
-    conflicts?: any[];
+    conflicts?: Array<{
+        topicLabel?: string;
+        recencyNote?: string;
+        newerYear?: number | string;
+        newerCiteKey?: string;
+        [key: string]: unknown;
+    }>;
     summaryStats?: WebVerifySummaryStats;
     usedCachedChunksCount?: number;
+    kbPromotion?: {
+        ok?: boolean;
+        promotedCount?: number;
+        rejectedCount?: number;
+        skippedCount?: number;
+        epoch?: number;
+        withMuveraFdeCount?: number;
+        withLshCount?: number;
+        consolidated?: boolean;
+        slabVersion?: number;
+        pendingDeltaCount?: number;
+    } | null;
     allowLoopbackForTest?: boolean;
 }): {
     content: {
@@ -279,11 +318,28 @@ export declare function formatVerifyClaimsMcpResult({ verdicts, hits, backend, r
         }[];
         injectionGuard: WebInjectionGuardSummary;
         typedPayload: import("./web-search-normalize.js").WebFidesTypedPayload;
-        conflicts?: any[] | undefined;
+        conflicts?: {
+            topicLabel?: string;
+            recencyNote?: string;
+            newerYear?: number | string;
+            newerCiteKey?: string;
+        }[] | undefined;
         usedCachedChunksCount?: number | undefined;
+        kbPromotion?: {
+            ok?: boolean;
+            promotedCount?: number;
+            rejectedCount?: number;
+            skippedCount?: number;
+            epoch?: number;
+            withMuveraFdeCount?: number;
+            withLshCount?: number;
+            consolidated?: boolean;
+            slabVersion?: number;
+            pendingDeltaCount?: number;
+        } | undefined;
     };
 };
-export declare function formatWatchDeltaMcpResult({ target, sinceIso, recencyDays, isUrl, backend, summary, fingerprint, hits, warnings, allowLoopbackForTest, }: {
+export declare function formatWatchDeltaMcpResult({ target, sinceIso, recencyDays, isUrl, backend, summary, fingerprint, hits, warnings, conflicts, supersessions, cacheInvalidation, allowLoopbackForTest, }: {
     target: string;
     sinceIso?: string;
     recencyDays?: number;
@@ -293,6 +349,28 @@ export declare function formatWatchDeltaMcpResult({ target, sinceIso, recencyDay
     fingerprint?: string;
     hits?: SearchHit[];
     warnings?: string[];
+    conflicts?: Array<{
+        topicLabel?: string;
+        recencyNote?: string;
+        newerYear?: number | string;
+        newerCiteKey?: string;
+        supersessionEdge?: Partial<BiTemporalSupersessionEdge>;
+        [key: string]: unknown;
+    }>;
+    supersessions?: {
+        edges?: BiTemporalSupersessionEdge[];
+        epoch?: number;
+        invalidatedCount?: number;
+        upsertedCount?: number;
+        totalFacts?: number;
+        currentFacts?: number;
+        supersededFacts?: number;
+        [key: string]: unknown;
+    } | null;
+    cacheInvalidation?: {
+        searchEntriesInvalidated?: number;
+        passageEntriesInvalidated?: number;
+    } | null;
     allowLoopbackForTest?: boolean;
 }): {
     content: {
@@ -309,6 +387,28 @@ export declare function formatWatchDeltaMcpResult({ target, sinceIso, recencyDay
         summary: string;
         hits: SearchHit[];
         warnings: string[];
+        conflicts?: {
+            [key: string]: unknown;
+            topicLabel?: string;
+            recencyNote?: string;
+            newerYear?: number | string;
+            newerCiteKey?: string;
+            supersessionEdge?: Partial<BiTemporalSupersessionEdge>;
+        }[] | undefined;
+        supersessions?: {
+            [key: string]: unknown;
+            edges?: BiTemporalSupersessionEdge[];
+            epoch?: number;
+            invalidatedCount?: number;
+            upsertedCount?: number;
+            totalFacts?: number;
+            currentFacts?: number;
+            supersededFacts?: number;
+        } | undefined;
+        cacheInvalidation?: {
+            searchEntriesInvalidated?: number;
+            passageEntriesInvalidated?: number;
+        } | undefined;
         injectionGuard: WebInjectionGuardSummary;
         typedPayload: import("./web-search-normalize.js").WebFidesTypedPayload;
     };

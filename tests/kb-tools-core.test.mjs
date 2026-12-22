@@ -952,6 +952,130 @@ test("Step 6: get_weak_radar_and_clusters routes scaffold tiers by true accuracy
   assert.ok(ineq.priority > pct.priority);
 });
 
+test('Step 2: search_kb_hybrid and grep_kb_corpus forward and enforce pre-retrieval exam/stage/syllabusNodes gating', async () => {
+  const capturedSearchParams = [];
+  const prelimShard = {
+    items: [
+      {
+        doc_id: 'sbipo/prelims-speed.md',
+        url: 'https://x.test/sbipo/prelims-speed.md',
+        exam: 'sbi-po',
+        exam_mask: 1,
+        subject: 'maths',
+        stages: ['prelims'],
+        stage_mask: 1,
+        syllabus_nodes: ['quant-speed-math'],
+        syllabus_mask: 1,
+        title: 'Prelims Repo Simplification Speed Drill',
+        keywords: ['repo', 'simplification'],
+        summary: 'Prelims repo simplification note',
+        body_vocab: 'repo simplification prelims',
+      },
+    ],
+  };
+  const mainsShard = {
+    items: [
+      {
+        doc_id: 'sbipo/mains-repo.md',
+        url: 'https://x.test/sbipo/mains-repo.md',
+        exam: 'sbi-po',
+        exam_mask: 1,
+        subject: 'general-awareness',
+        stages: ['mains'],
+        stage_mask: 2,
+        syllabus_nodes: ['ga-monetary-policy'],
+        syllabus_mask: 1024,
+        title: 'Mains RBI Repo Rate Circular',
+        keywords: ['repo', 'mpc'],
+        summary: 'RBI MPC policy repo rate note',
+        body_vocab: 'repo rate mpc rbi mains',
+      },
+    ],
+  };
+
+  const loadedPaths = [];
+  const hybridOut = await executeKbToolCore(
+    'search_kb_hybrid',
+    {
+      query: 'repo',
+      exam: 'sbi-po',
+      stage: 'mains',
+      syllabusNodes: ['ga-monetary-policy'],
+      curriculumStrict: true,
+    },
+    { citedSources: [], filterEnabled: false },
+    {
+      pipelineAdapters: {
+        loadBootstrap: () => ({
+          catalog: {
+            total_units: 2,
+            topics: [
+              {
+                topic_key: 'sbipo/prelims',
+                idx_path: 'idx/prelims.json',
+                exam: 'sbi-po',
+                exam_mask: 1,
+                subject: 'maths',
+                stages: ['prelims'],
+                stage_mask: 1,
+                syllabus_nodes: ['quant-speed-math'],
+                syllabus_mask: 1,
+                units_count: 1,
+              },
+              {
+                topic_key: 'sbipo/mains',
+                idx_path: 'idx/mains.json',
+                exam: 'sbi-po',
+                exam_mask: 1,
+                subject: 'general-awareness',
+                stages: ['mains'],
+                stage_mask: 2,
+                syllabus_nodes: ['ga-monetary-policy'],
+                syllabus_mask: 1024,
+                units_count: 1,
+              },
+            ],
+            general_shards: [],
+          },
+          fdeRouter: { entries: [] },
+          fdeTables: null,
+          sessions: [],
+        }),
+        loadShards: (descs) => {
+          for (const d of descs) loadedPaths.push(d.idx_path);
+        },
+        getShard: (p) => (p === 'idx/mains.json' ? mainsShard : prelimShard),
+      },
+    }
+  );
+  assert.deepEqual(loadedPaths, ['idx/mains.json']);
+  assert.equal(hybridOut.toolResult.results.length, 1);
+  assert.equal(hybridOut.toolResult.results[0].docId, 'sbipo/mains-repo.md');
+  assert.equal(hybridOut.toolResult.predicatePushdown.stageMask, 2);
+  assert.equal(hybridOut.toolResult.predicatePushdown.syllabusMask, 1024);
+
+  const grepOut = await executeKbToolCore(
+    'grep_kb_corpus',
+    {
+      pattern: 'repo',
+      exam: 'sbi-po',
+      stage: 'mains',
+      syllabusNodes: ['ga-monetary-policy'],
+      scanPacks: false,
+    },
+    { citedSources: [] },
+    {
+      getLoadedShards: () => [prelimShard, mainsShard],
+    }
+  );
+  assert.equal(grepOut.toolResult.found, true);
+  assert.equal(grepOut.toolResult.matches.length, 1);
+  assert.equal(grepOut.toolResult.matches[0].docId, 'sbipo/mains-repo.md');
+  assert.equal(grepOut.toolResult.itemsScanned, 1);
+  assert.equal(grepOut.toolResult.predicateSkippedCount, 1);
+});
+
+
 
 
 

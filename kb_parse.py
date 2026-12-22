@@ -1,6 +1,8 @@
 """Shared markdown parsing, TOC/chapter splitting, question extraction, and search tokenization."""
 
+import math
 import re
+from pathlib import Path
 
 SEMANTIC_HEADER_START = "<!-- SEMANTIC_LINKS_START -->"
 SEMANTIC_HEADER_END = "<!-- SEMANTIC_LINKS_END -->"
@@ -465,8 +467,9 @@ def pick_confusable_neighbor(
     *,
     max_len: int = 70,
     use_fallback: bool = True,
+    dual_hypergraph: dict | None = None,
 ) -> str:
-    """LECTOR (arXiv:2508.03275): pick 1 confusable neighbor from semantic_graph.json (neighbors -> chapters -> clusters -> concepts -> SBI PO fallback)."""
+    """LECTOR (arXiv:2508.03275) + MisEdu-RAG dual-hypergraph: pick 1 confusable neighbor."""
     g = graph if isinstance(graph, dict) else {}
     topic_norm = _lector_norm(topic)
     subj_norm = _lector_norm(subject)
@@ -592,6 +595,17 @@ def pick_confusable_neighbor(
                 scored_concepts.sort(key=lambda x: x[0], reverse=True)
                 return _lector_truncate(scored_concepts[0][1], max_len)
 
+    # Tier 4.5: MisEdu-RAG dual-hypergraph (prefer real Conf: High error-instance / web-trap contrast pairs before static fallback)
+    if isinstance(dual_hypergraph, dict) and dual_hypergraph:
+        dh_hit = lookup_dual_hypergraph_misconceptions(
+            dual_hypergraph,
+            subject=subject,
+            topic=topic,
+            limit=3,
+        )
+        if dh_hit and dh_hit.get("confusable_neighbor"):
+            return _lector_truncate(dh_hit["confusable_neighbor"], max_len)
+
     # Tier 5: Canonical SBI PO semantic-interference fallback when graph has no hit
     if use_fallback:
         fb = _lector_fallback_pair(subject, topic)
@@ -606,8 +620,9 @@ def build_confusable_pairs_summary(
     limit: int = 8,
     include_fallback: bool = True,
     focus_topics: list[tuple[str, str]] | None = None,
+    dual_hypergraph: dict | None = None,
 ) -> str:
-    """Summarize LECTOR confusable pairs from semantic_graph.json (+ optional focus topics and SBI PO fallback)."""
+    """Summarize LECTOR confusable pairs from semantic_graph.json (+ optional dual-hypergraph, focus topics and SBI PO fallback)."""
     g = graph if isinstance(graph, dict) else {}
     docs = g.get("docs") or {}
     neighbors = g.get("neighbors") or {}
@@ -651,7 +666,13 @@ def build_confusable_pairs_summary(
     for subj, topic in (focus_topics or []):
         if len(pairs) >= limit:
             break
-        hit = pick_confusable_neighbor(subj, topic, g, use_fallback=include_fallback)
+        hit = pick_confusable_neighbor(
+            subj,
+            topic,
+            g,
+            use_fallback=include_fallback,
+            dual_hypergraph=dual_hypergraph,
+        )
         if hit:
             _add(f"- {subj} · {topic} <-> {hit}", f"{topic}|{hit}")
 
@@ -686,6 +707,15 @@ def build_confusable_pairs_summary(
             if len(pairs) >= limit:
                 return "\n".join(pairs)
 
+    # 4.5. MisEdu-RAG dual-hypergraph high-confidence / web-trap pairs
+    if isinstance(dual_hypergraph, dict) and dual_hypergraph and len(pairs) < limit:
+        for line in build_dual_hypergraph_summary(dual_hypergraph, limit=limit - len(pairs)).splitlines():
+            clean_line = line.strip()
+            if clean_line.startswith("- ") and "None linked" not in clean_line:
+                _add(clean_line, clean_line)
+                if len(pairs) >= limit:
+                    return "\n".join(pairs)
+
     # 5. Canonical SBI PO core fallback pairs (keeps Daily Brief contrast-paired even on sparse graphs)
     if include_fallback and len(pairs) < limit:
         for _kws, side_a, side_b in DEFAULT_SBI_CONFUSABLE_PAIRS:
@@ -694,5 +724,499 @@ def build_confusable_pairs_summary(
                 break
 
     return "\n".join(pairs[:limit]) or "- None indexed yet."
+
+
+_DH_TRACK_RE = re.compile(r"\[TRACK\s*\|([^\]]+)\]", re.IGNORECASE)
+_DH_TRAP_SIGNAL_RE = re.compile(
+    r"\b(common\s+trap|common\s+mistake|frequent(?:ly)?\s+confus\w*|students?\s+(?:often\s+)?confus\w*|"
+    r"watch\s+out|be\s+careful|distractor|pitfall|trick\s+question|edge\s+case|misconception|"
+    r"do\s+not\s+confuse|don['’]?t\s+confuse|not\s+to\s+be\s+confused|negative\s+marking\s+trap|"
+    r"wrong\s+option|often\s+confused\s+with)\b",
+    re.IGNORECASE,
+)
+_DH_CONTRAST_PATTERNS = (
+    re.compile(
+        r"(?:do\s+not|don['’]?t|never|often|frequently|students?\s+(?:often\s+)?)\s*confuse\s+([A-Za-z0-9 %()./&'-]{2,42}?)\s+with\s+"
+        r"([A-Za-z0-9 %()./&'-]{2,42}?)(?:[.,;:!?]|$|\s+(?:as|because|since|while|when|in|for|under|during)\b)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"([A-Za-z0-9 %()./&'-]{2,42}?)\s+is\s+(?:often\s+)?confused\s+with\s+"
+        r"([A-Za-z0-9 %()./&'-]{2,42}?)(?:[.,;:!?]|$|\s+(?:as|because|since|while|when|in|for)\b)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"([A-Za-z0-9 %()./&'-]{2,42}?)\s+not\s+to\s+be\s+confused\s+with\s+"
+        r"([A-Za-z0-9 %()./&'-]{2,42}?)(?:[.,;:!?]|$|\s+(?:as|because|since|while|when|in|for)\b)",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b([A-Za-z0-9 %()'-]{2,30})\s+vs\.?\s+([A-Za-z0-9 %()'-]{2,30})\b", re.IGNORECASE),
+)
+
+
+def _dh_is_template_value(val: str) -> bool:
+    s = str(val or "").strip()
+    if not s:
+        return True
+    if s.startswith("<") and s.endswith(">"):
+        return True
+    return any(tok in s for tok in ("<Exact Topic>", "<Specific 1-line", "<Quant/"))
+
+
+def _dh_normalize_subject(raw: str) -> str:
+    s = _lector_norm(raw)
+    if not s or s in {"all", "all study", "study", "general", "mixed"}:
+        return ""
+    if any(k in s for k in ("quant", "math", "data interpretation", "arithmetic")) or s == "di":
+        return "quant"
+    if any(k in s for k in ("reason", "puzzle", "syllogism")) or s == "lr":
+        return "reasoning"
+    if any(k in s for k in ("eng", "grammar", "vocab")):
+        return "english"
+    if s == "ga" or any(k in s for k in ("general awareness", "banking", "monetary", "rbi", "economy", "descriptive")):
+        return "general awareness"
+    return s
+
+
+def normalize_error_category(raw: str) -> str:
+    s = _lector_norm(raw)
+    if not s:
+        return "Unknown"
+    if any(k in s for k in ("concept", "formula", "logic", "rule", "confus")):
+        return "Conceptual"
+    if any(k in s for k in ("calc", "arith", "sign", "silly", "decimal", "base")):
+        return "Calculation"
+    if any(k in s for k in ("time", "speed", "pace", "slow", "skip")):
+        return "Time-Trap"
+    if any(k in s for k in ("read", "misread", "wording", "statement", "negat")):
+        return "Reading"
+    if any(k in s for k in ("guess", "fluke", "blind", "random")):
+        return "Guessing"
+    return "Unknown"
+
+
+def normalize_conf_level(raw: str) -> str:
+    s = _lector_norm(raw)
+    if not s:
+        return ""
+    if s.startswith("hi") or "sure" in s:
+        return "High"
+    if s.startswith("med"):
+        return "Med"
+    if s.startswith("lo"):
+        return "Low"
+    return ""
+
+
+def _dh_extract_contrast(sentence: str) -> tuple[str, str] | None:
+    clean = re.sub(r"\s+", " ", str(sentence or "")).strip()
+    for pat in _DH_CONTRAST_PATTERNS:
+        m = pat.search(clean)
+        if not m:
+            continue
+        a = m.group(1).strip(" ,.")
+        b = m.group(2).strip(" ,.")
+        if len(a) >= 2 and len(b) >= 2 and _lector_norm(a) != _lector_norm(b):
+            return (_lector_truncate(a, 46), _lector_truncate(b, 46))
+    return None
+
+
+def _dh_infer_error_type(text: str) -> str:
+    low = _lector_norm(text)
+    if any(k in low for k in ("time trap", "lengthy", "skip first", "waste time", "speed trap")):
+        return "Time-Trap"
+    if any(k in low for k in ("calculat", "decimal", "rounding", "percent base", "wrong base", "denominator", "sign error")):
+        return "Calculation"
+    if any(k in low for k in ("misread", "read carefully", "wording", "only a few", "at least", "never assume")):
+        return "Reading"
+    if any(k in low for k in ("wild guess", "negative marking", "blind guess")):
+        return "Guessing"
+    return "Conceptual"
+
+
+def parse_track_tags_from_text(
+    text: str,
+    *,
+    source: str = "track_tag",
+    default_date: str = "",
+) -> list[dict]:
+    """Parse canonical [TRACK | ...] mistake entries, ignoring fenced code blocks and template placeholders."""
+    scan = re.sub(r"```[\s\S]*?```", " ", str(text or ""))
+    entries: list[dict] = []
+    for m in _DH_TRACK_RE.finditer(scan):
+        fields: dict[str, str] = {}
+        for seg in m.group(1).split("|"):
+            if ":" not in seg:
+                continue
+            k, v = seg.split(":", 1)
+            k_clean = k.strip().lower()
+            v_clean = v.strip()
+            if k_clean and v_clean:
+                fields[k_clean] = v_clean
+        raw_subj = fields.get("subject", "")
+        raw_topic = fields.get("topic", "")
+        raw_err = fields.get("error", "")
+        if _dh_is_template_value(raw_subj) or _dh_is_template_value(raw_topic):
+            continue
+        if raw_err and _dh_is_template_value(raw_err):
+            continue
+        subj = _dh_normalize_subject(raw_subj) or "general awareness"
+        topic = raw_topic.strip()
+        topic_norm = _lector_norm(topic)
+        if not topic_norm:
+            continue
+        err_type = normalize_error_category(raw_err)
+        conf = normalize_conf_level(fields.get("conf") or fields.get("confidence") or "")
+        raw_action = fields.get("action", "")
+        action = "" if _dh_is_template_value(raw_action) else _lector_truncate(raw_action, 160)
+        raw_platform = fields.get("platform", "")
+        platform = "Self" if _dh_is_template_value(raw_platform) else _lector_truncate(raw_platform, 40)
+        date = str(fields.get("date") or default_date or "").strip()[:10]
+        entries.append({
+            "id": f"err:{re.sub(r'[^a-z0-9]+', '-', subj).strip('-')}:{re.sub(r'[^a-z0-9]+', '-', topic_norm).strip('-')}:{err_type.lower()}",
+            "subject": subj,
+            "topic": _lector_truncate(topic, 90),
+            "normalized_topic": topic_norm,
+            "error_type": err_type,
+            "conf": conf,
+            "action": action,
+            "platform": platform,
+            "date": date,
+            "source": source,
+            "count": 1,
+            "tokens": sorted(_lector_tokens(f"{subj} {topic} {action}")),
+        })
+    return entries
+
+
+def extract_trap_patterns_from_text(
+    text: str,
+    *,
+    url: str = "",
+    title: str = "",
+    subject: str = "",
+    topic: str = "",
+    date: str = "",
+    max_patterns: int = 6,
+) -> list[dict]:
+    """Deterministically extract distractor/trap sentences and contrast pairs from web explanations."""
+    clean_text = str(text or "").replace("\r\n", "\n")
+    if not clean_text.strip():
+        return []
+    subj = _dh_normalize_subject(subject)
+    topic_label = _lector_truncate(topic or title or "General", 80)
+    topic_norm = _lector_norm(topic_label) or "general"
+    segments = [
+        re.sub(r"^[-*#>\d.)\s]+", "", s).strip()
+        for s in re.split(r"(?<=[.!?])\s+|\n+", clean_text)
+    ]
+    seen: set[str] = set()
+    out: list[dict] = []
+    for seg in segments:
+        if len(seg) < 20 or len(seg) > 360:
+            continue
+        if not _DH_TRAP_SIGNAL_RE.search(seg):
+            continue
+        norm_seg = _lector_norm(seg)
+        if not norm_seg or norm_seg in seen:
+            continue
+        seen.add(norm_seg)
+        contrast = _dh_extract_contrast(seg)
+        out.append({
+            "id": f"trap:{re.sub(r'[^a-z0-9]+', '-', norm_seg)[:40].strip('-')}",
+            "subject": subj or "general awareness",
+            "topic": topic_label,
+            "normalized_topic": topic_norm,
+            "error_type": _dh_infer_error_type(seg),
+            "trap_text": _lector_truncate(seg, 200),
+            "pair_source": contrast[0] if contrast else "",
+            "pair_target": contrast[1] if contrast else "",
+            "source_url": str(url or "").strip(),
+            "source_title": _lector_truncate(title, 90),
+            "date": str(date or "").strip()[:10],
+            "tokens": sorted(_lector_tokens(f"{topic_label} {seg}")),
+            "occurrences": 1,
+        })
+        if len(out) >= max(1, min(12, max_patterns)):
+            break
+    return out
+
+
+def load_radar_and_mentor_tracks(root_dir: str | Path | None = None) -> list[dict]:
+    """Load real [TRACK | ...] mistake entries from mentor-profile.md and core/Weak Areas & Mistake Radar.md."""
+    base = Path(root_dir) if root_dir else Path.cwd()
+    tracks: list[dict] = []
+    for rel, src in (
+        ("mentor-profile.md", "mentor_profile"),
+        ("core/Weak Areas & Mistake Radar.md", "radar"),
+    ):
+        fp = base / rel
+        if not fp.is_file():
+            continue
+        try:
+            raw = fp.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        tracks.extend(parse_track_tags_from_text(raw, source=src))
+    return tracks
+
+
+def build_dual_hypergraph_index(
+    *,
+    tracks: list[dict] | None = None,
+    web_traps: list[dict] | None = None,
+    concepts: list[dict] | None = None,
+    include_canonical: bool = True,
+) -> dict:
+    """Build MisEdu-RAG concept + error-instance dual hypergraph for Python LECTOR & distill/precache."""
+    concept_edges: list[dict] = []
+    seen_cids: set[str] = set()
+    if include_canonical:
+        for idx, (kws, side_a, side_b) in enumerate(DEFAULT_SBI_CONFUSABLE_PAIRS):
+            cid = f"concept:canonical:{idx}"
+            seen_cids.add(cid)
+            concept_edges.append({
+                "id": cid,
+                "label": f"{side_a} vs {side_b}",
+                "subject": "",
+                "keywords": list(kws),
+                "contrast_pair": [side_a, side_b],
+                "source": "canonical",
+            })
+    for g in (concepts or []):
+        if not isinstance(g, dict) or not g.get("keywords"):
+            continue
+        cid = str(g.get("id") or f"concept:custom:{len(concept_edges)}")
+        if cid in seen_cids:
+            continue
+        seen_cids.add(cid)
+        concept_edges.append({
+            "id": cid,
+            "label": str(g.get("label") or cid),
+            "subject": _dh_normalize_subject(g.get("subject", "")),
+            "keywords": [str(k) for k in g.get("keywords") or [] if k],
+            "contrast_pair": list(g["contrast_pair"]) if g.get("contrast_pair") else None,
+            "source": str(g.get("source") or "kb"),
+        })
+
+    err_map: dict[str, dict] = {}
+    for raw in (tracks or []):
+        if not isinstance(raw, dict):
+            continue
+        topic = str(raw.get("topic") or "").strip()
+        topic_norm = _lector_norm(raw.get("normalized_topic") or topic)
+        if not topic_norm or _dh_is_template_value(topic):
+            continue
+        subj = _dh_normalize_subject(raw.get("subject", "")) or "general awareness"
+        err_type = normalize_error_category(raw.get("error_type") or raw.get("error") or "")
+        conf = normalize_conf_level(raw.get("conf") or raw.get("confidence") or "")
+        eid = str(raw.get("id") or f"err:{re.sub(r'[^a-z0-9]+', '-', subj)}:{re.sub(r'[^a-z0-9]+', '-', topic_norm)}:{err_type.lower()}")
+        prev = err_map.get(eid)
+        if not prev:
+            err_map[eid] = {
+                "id": eid,
+                "subject": subj,
+                "topic": _lector_truncate(topic, 90),
+                "normalized_topic": topic_norm,
+                "error_type": err_type,
+                "conf": conf,
+                "action": _lector_truncate(raw.get("action", ""), 160),
+                "date": str(raw.get("date") or "")[:10],
+                "count": max(1, int(raw.get("count") or 1)),
+                "tokens": sorted(set(raw.get("tokens") or _lector_tokens(f"{subj} {topic} {raw.get('action', '')}"))),
+                "contrast_pair": list(raw["contrast_pair"]) if raw.get("contrast_pair") else None,
+            }
+        else:
+            prev["count"] += max(1, int(raw.get("count") or 1))
+            if conf == "High" or (conf == "Med" and prev["conf"] == "Low") or not prev["conf"]:
+                prev["conf"] = conf
+            if raw.get("date") and str(raw["date"])[:10] > prev["date"]:
+                prev["date"] = str(raw["date"])[:10]
+            if raw.get("action") and len(str(raw["action"])) > len(prev["action"]):
+                prev["action"] = _lector_truncate(raw["action"], 160)
+
+    traps_list: list[dict] = []
+    seen_traps: set[str] = set()
+    for t in (web_traps or []):
+        if not isinstance(t, dict) or not t.get("trap_text"):
+            continue
+        tid = str(t.get("id") or f"trap:{len(traps_list)}")
+        if tid in seen_traps:
+            continue
+        seen_traps.add(tid)
+        traps_list.append(dict(t))
+        if t.get("pair_source") and t.get("pair_target"):
+            cid = f"concept:web:{tid}"
+            if cid not in seen_cids:
+                seen_cids.add(cid)
+                concept_edges.append({
+                    "id": cid,
+                    "label": f"{t['pair_source']} vs {t['pair_target']}",
+                    "subject": _dh_normalize_subject(t.get("subject", "")),
+                    "keywords": [t["pair_source"], t["pair_target"], str(t.get("topic") or "")],
+                    "contrast_pair": [t["pair_source"], t["pair_target"]],
+                    "source": "web",
+                })
+
+    errors_list = list(err_map.values())
+    error_hyperedges: list[dict] = []
+    for err in errors_list:
+        conf_mult = 1.85 if err["conf"] == "High" else 1.0
+        error_hyperedges.append({
+            "id": f"eh:{err['id']}",
+            "subject": err["subject"],
+            "normalized_topic": err["normalized_topic"],
+            "error_type": err["error_type"],
+            "high_conf_count": err["count"] if err["conf"] == "High" else 0,
+            "total_count": err["count"],
+            "weight": round(math.log1p(err["count"]) * conf_mult, 4),
+            "top_action": err["action"],
+        })
+
+    return {
+        "version": 1,
+        "concept_hyperedges": concept_edges,
+        "error_instances": errors_list,
+        "web_traps": traps_list,
+        "error_hyperedges": error_hyperedges,
+    }
+
+
+def _dh_choose_contrast_side(pair: list[str] | tuple[str, str], hay_norm: str) -> str:
+    a, b = str(pair[0]), str(pair[1])
+    a_core = _lector_norm(re.sub(r"\([^)]*\)", "", a))
+    b_core = _lector_norm(re.sub(r"\([^)]*\)", "", b))
+    a_hit = bool(a_core and re.search(rf"\b{re.escape(a_core)}\b", hay_norm))
+    b_hit = bool(b_core and re.search(rf"\b{re.escape(b_core)}\b", hay_norm))
+    if a_hit and not b_hit:
+        return b
+    if b_hit and not a_hit:
+        return a
+    return f"{a} vs. {b}"
+
+
+def lookup_dual_hypergraph_misconceptions(
+    dual_hypergraph: dict | None,
+    *,
+    subject: str = "",
+    topic: str = "",
+    keywords: list[str] | None = None,
+    limit: int = 3,
+) -> dict | None:
+    """Return linked contrast neighbor + ranked learner error instances & web traps for a study unit."""
+    if not isinstance(dual_hypergraph, dict):
+        return None
+    subj_norm = _dh_normalize_subject(subject)
+    hay_text = f"{topic} {' '.join(keywords or [])}".strip()
+    hay_norm = _lector_norm(hay_text)
+    if not hay_norm:
+        return None
+    hay_tokens = _lector_tokens(hay_text)
+
+    matched_errors: list[tuple[float, int, dict]] = []
+    for err in (dual_hypergraph.get("error_instances") or []):
+        e_subj = _dh_normalize_subject(err.get("subject", ""))
+        e_topic = _lector_norm(err.get("normalized_topic") or err.get("topic") or "")
+        e_tokens = set(err.get("tokens") or _lector_tokens(e_topic))
+        overlap = len(hay_tokens & e_tokens)
+        phrase_hit = bool(e_topic and e_topic in hay_norm)
+        if not phrase_hit and overlap == 0:
+            continue
+        if subj_norm and e_subj and subj_norm != e_subj and not phrase_hit and overlap < 2:
+            continue
+        is_hi = 1 if err.get("conf") == "High" else 0
+        conf_mult = 1.85 if is_hi else (1.15 if err.get("conf") == "Med" else 1.0)
+        sc = ((4.0 if phrase_hit else 0.0) + overlap * 1.5 + math.log1p(int(err.get("count") or 1))) * conf_mult
+        matched_errors.append((sc, is_hi, err))
+    matched_errors.sort(key=lambda x: (x[1], x[0]), reverse=True)
+
+    matched_traps: list[tuple[float, dict]] = []
+    for trap in (dual_hypergraph.get("web_traps") or []):
+        t_subj = _dh_normalize_subject(trap.get("subject", ""))
+        pair_a = str(trap.get("pair_source") or "")
+        pair_b = str(trap.get("pair_target") or "")
+        t_tokens = set(trap.get("tokens") or _lector_tokens(f"{trap.get('topic', '')} {pair_a} {pair_b}"))
+        overlap = len(hay_tokens & t_tokens)
+        pair_hit = bool(
+            (pair_a and _lector_norm(pair_a) in hay_norm)
+            or (pair_b and _lector_norm(pair_b) in hay_norm)
+        )
+        if not pair_hit and overlap == 0:
+            continue
+        if subj_norm and t_subj and subj_norm != t_subj and not pair_hit and overlap < 2:
+            continue
+        sc = (3.5 if pair_hit else 0.0) + overlap * 1.2 + math.log1p(int(trap.get("occurrences") or 1))
+        matched_traps.append((sc, trap))
+    matched_traps.sort(key=lambda x: x[0], reverse=True)
+
+    if not matched_errors and not matched_traps:
+        return None
+
+    confusable = ""
+    if matched_errors and matched_errors[0][2].get("contrast_pair"):
+        confusable = _dh_choose_contrast_side(matched_errors[0][2]["contrast_pair"], hay_norm)
+    if not confusable and matched_traps:
+        for _sc, tr in matched_traps:
+            if tr.get("pair_source") and tr.get("pair_target"):
+                confusable = _dh_choose_contrast_side([tr["pair_source"], tr["pair_target"]], hay_norm)
+                break
+    if not confusable:
+        best_c_sc = 0
+        for ce in (dual_hypergraph.get("concept_hyperedges") or []):
+            pair = ce.get("contrast_pair")
+            if not pair or len(pair) < 2:
+                continue
+            sc = sum(
+                2 if " " in _lector_norm(k) else 1
+                for k in (ce.get("keywords") or [])
+                if _lector_norm(k) and re.search(rf"\b{re.escape(_lector_norm(k))}\b", hay_norm)
+            )
+            if sc > best_c_sc:
+                best_c_sc = sc
+                confusable = _dh_choose_contrast_side(pair, hay_norm)
+
+    top_err = matched_errors[0][2] if matched_errors else None
+    top_trap = matched_traps[0][1] if matched_traps else None
+    has_hi = any(e[1] == 1 for e in matched_errors)
+    if top_err:
+        exact_trap = f"{top_err['error_type']}{' (High-Conf)' if top_err.get('conf') == 'High' else ''}: {top_err.get('action') or top_err.get('topic')}"
+    else:
+        exact_trap = str(top_trap.get("trap_text") or "") if top_trap else ""
+    return {
+        "confusable_neighbor": _lector_truncate(confusable, 70),
+        "has_high_conf_mistake": has_hi,
+        "dominant_error_type": (top_err or top_trap or {}).get("error_type", "Conceptual"),
+        "exact_trap": _lector_truncate(exact_trap, 180),
+        "action_drill": _lector_truncate(top_err.get("action", ""), 140) if top_err else "",
+        "matched_errors": [e[2] for e in matched_errors[:limit]],
+        "matched_traps": [t[1] for t in matched_traps[:limit]],
+    }
+
+
+def build_dual_hypergraph_summary(dual_hypergraph: dict | None, *, limit: int = 6) -> str:
+    """Summarize top dual-hypergraph misconception links (Conf: High errors first, then web traps)."""
+    if not isinstance(dual_hypergraph, dict):
+        return "- None linked yet."
+    lines: list[str] = []
+    errs = sorted(
+        dual_hypergraph.get("error_instances") or [],
+        key=lambda e: (1 if e.get("conf") == "High" else 0, int(e.get("count") or 1)),
+        reverse=True,
+    )
+    for err in errs:
+        if len(lines) >= limit:
+            break
+        badge = "High-Conf" if err.get("conf") == "High" else (err.get("error_type") or "Gap")
+        act = f": {err['action']}" if err.get("action") else ""
+        lines.append(f"- {err.get('topic', 'Topic')} [{badge}]{act}")
+    for trap in (dual_hypergraph.get("web_traps") or []):
+        if len(lines) >= limit:
+            break
+        if trap.get("pair_source") and trap.get("pair_target"):
+            lines.append(f"- {trap['pair_source']} vs. {trap['pair_target']} (web trap)")
+        elif trap.get("trap_text"):
+            lines.append(f"- {trap.get('topic', 'Concept')}: {_lector_truncate(trap['trap_text'], 80)}")
+    return "\n".join(lines[:limit]) or "- None linked yet."
+
 
 

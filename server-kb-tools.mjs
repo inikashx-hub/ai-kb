@@ -2,11 +2,17 @@ import fs from 'fs';
 import path from 'path';
 import {
   ballCarving,
+  buildDualHypergraphIndex,
   buildMuveraProjectionTables,
   centerQueryVecs,
   decomposeQueryClauses,
   decomposeQueryClausesDetailed,
+  extractWebTrapPatterns,
   hydrateFdeRouterBinarySlab,
+  mergeDualHypergraphDelta,
+  normalizeConfidenceLevel,
+  normalizeErrorCategory,
+  parseTrackTagEntries,
 } from './web/lib/search-core.mjs';
 import {
   executeKbToolCore,
@@ -15,6 +21,19 @@ import {
 import { createSnapshotMap } from './web/lib/transient-seq-core.mjs';
 import { createPermArtShardRegistry } from './web/lib/permart-contree-core.mjs';
 import { buildQbatAeroObservation } from './web/lib/qbat-core.mjs';
+import {
+  LIVE_BANKING_WEB_SHARD_ID,
+  LIVE_BANKING_WEB_SHARD_PATH,
+  buildBiTemporalSupersessionPlan,
+  buildBiTemporalSupersessionShardItems,
+  buildConsolidatedDeltaSlab,
+  detectHistoricalComparisonIntent,
+  filterBiTemporalFactsForQuery,
+  normalizeTemporalDateIso,
+  planBankingIndexDelta,
+  planVerifiedWebPassagePromotion,
+  shouldConsolidateWebDeltas,
+} from './web/lib/web-search-mcp-core.mjs';
 
 const kbCacheByRoot = new Map();
 
@@ -32,28 +51,562 @@ function getRootState(rootDir) {
       mvccRegistry: createPermArtShardRegistry(),
       queryVecCache: new Map(),
       packs: new Map(),
+      liveWebIndex: {
+        entriesByDocId: {},
+        shardDescriptor: null,
+        lastEpoch: 0,
+        totalUpserts: 0,
+        totalSkipped: 0,
+        totalRejected: 0,
+        lastIngestedAt: '',
+        pendingDeltaCount: 0,
+        consolidationCount: 0,
+        lastConsolidatedAt: '',
+        lastConsolidatedEpoch: 0,
+        verifiedPromotionsCount: 0,
+        rejectedPromotionsCount: 0,
+        consolidatedSlab: null,
+        residualTree: {},
+        lastPromotionSummary: null,
+        factsById: {},
+        supersessionEdges: [],
+        dualHypergraph: null,
+        mentorRadarLoaded: false,
+        mentorRadarTracks: [],
+      },
     });
   }
   return kbCacheByRoot.get(realRoot);
 }
 
+export function getServerMuveraProjectionTables(rootDir = process.cwd()) {
+  const state = getRootState(rootDir);
+  const catalog = loadCatalog(state);
+  loadFdeRouter(state, catalog);
+  if (!state.fdeTables) {
+    state.fdeTables = buildMuveraProjectionTables({ mrl_dim: 256, reps: 8, ksim: 4, proj: 8 });
+  }
+  return state.fdeTables;
+}
+
 export function applyServerKbShardDelta(rootDir = process.cwd(), delta = {}) {
   const state = getRootState(rootDir);
-  return state.mvccRegistry.applyShardDelta(delta);
+  const res = state.mvccRegistry.applyShardDelta(delta);
+  const cleanIdx = String(delta?.idxPath || delta?.shardId || delta?.id || delta?.path || '')
+    .trim()
+    .replace(/^\/+/, '');
+  if (res?.ok && (cleanIdx === LIVE_BANKING_WEB_SHARD_PATH || cleanIdx === LIVE_BANKING_WEB_SHARD_ID)) {
+    state.liveWebIndex.lastEpoch = res.epoch;
+    state.liveWebIndex.pendingDeltaCount += 1;
+    state.liveWebIndex.lastIngestedAt = new Date(delta?.updatedAtMs || Date.now()).toISOString();
+  }
+  return res;
 }
 
 export function consolidateServerKbDeltas(rootDir = process.cwd(), opts = {}) {
   const state = getRootState(rootDir);
-  return state.mvccRegistry.consolidate(opts);
+  const mvccRes = state.mvccRegistry.consolidate(opts);
+  let webSlab = null;
+  const shouldRebuildSlab =
+    opts?.rebuildWebSlab !== false &&
+    (state.liveWebIndex.pendingDeltaCount > 0 ||
+      Object.keys(state.liveWebIndex.entriesByDocId || {}).length > 0 ||
+      opts?.forceWebSlab === true);
+
+  if (shouldRebuildSlab) {
+    const snap = state.mvccRegistry.beginSnapshot();
+    let materialized = null;
+    try {
+      materialized = state.mvccRegistry.materializeShardSnapshot(LIVE_BANKING_WEB_SHARD_PATH, null, snap);
+    } finally {
+      snap.release();
+    }
+    const items = Array.isArray(materialized?.items) ? materialized.items : [];
+    if (items.length > 0 || opts?.forceWebSlab === true) {
+      const nowMs = Number(opts?.nowMs || Date.now()) || Date.now();
+      const prevVersion = Number(state.liveWebIndex.consolidatedSlab?.slabVersion || 0);
+      const built = buildConsolidatedDeltaSlab({
+        items,
+        existingEntriesByDocId: state.liveWebIndex.entriesByDocId,
+        prevSlabVersion: prevVersion,
+        nowMs,
+      });
+      state.liveWebIndex.consolidatedSlab = built;
+      state.liveWebIndex.residualTree = built.residualTree;
+      state.liveWebIndex.shardDescriptor = built.shardDescriptor;
+      state.liveWebIndex.pendingDeltaCount = 0;
+      state.liveWebIndex.consolidationCount += 1;
+      state.liveWebIndex.lastConsolidatedAt = built.consolidatedAt;
+      state.liveWebIndex.lastConsolidatedEpoch = mvccRes.epoch;
+      webSlab = {
+        slabVersion: built.slabVersion,
+        docCount: built.docCount,
+        verifiedDocCount: built.verifiedDocCount,
+        embeddedCount: built.embeddedCount,
+        muveraFdeCount: built.muveraFdeCount,
+        lshBucketCount: built.lshBucketCount,
+        residualTopicsCount: Object.keys(built.residualTree).length,
+        pcaSummary: built.pcaSummary,
+        consolidatedAt: built.consolidatedAt,
+      };
+    }
+  }
+  return { ...mvccRes, ...(webSlab ? { webSlab } : {}) };
 }
 
 export function getServerKbMvccStats(rootDir = process.cwd()) {
   const state = getRootState(rootDir);
+  const allFacts = Object.values(state.liveWebIndex.factsById || {});
   return {
     ...state.mvccRegistry.getStats(),
     cachedShards: state.shards.size,
     cachedVecShards: state.vecShards.size,
+    pendingWebDeltas: state.liveWebIndex.pendingDeltaCount,
+    webSlabVersion: state.liveWebIndex.consolidatedSlab?.slabVersion || 0,
+    factsTotal: allFacts.length,
+    factsCurrent: allFacts.filter(f => f && f.is_current !== false).length,
+    factsSuperseded: allFacts.filter(f => f && f.is_current === false).length,
+    supersessionEdgesCount: (state.liveWebIndex.supersessionEdges || []).length,
     recentDeltas: state.mvccRegistry.getRecentDeltas(12),
+  };
+}
+
+export function recordServerBiTemporalSupersessions(rootDir = process.cwd(), payload = {}, opts = {}) {
+  const state = getRootState(rootDir);
+  const nowMs = Number(opts.nowMs || payload.nowMs || Date.now()) || Date.now();
+  const nowIso = String(opts.nowIso || payload.nowIso || new Date(nowMs).toISOString());
+  const reason = String(payload.reason || opts.reason || 'bi_temporal_supersession');
+
+  const plan = buildBiTemporalSupersessionPlan({
+    facts: payload.facts || [],
+    existingFactsById: state.liveWebIndex.factsById || {},
+    conflictEdges: payload.conflictEdges || payload.conflicts || [],
+    nowMs,
+    nowIso,
+    reason,
+  });
+
+  const shardItems = buildBiTemporalSupersessionShardItems({ plan, nowIso });
+  let appliedEpoch = state.liveWebIndex.lastEpoch;
+  if (shardItems.length > 0) {
+    // Non-destructive write: never pass `deletes` — superseded facts are closed via valid_to & is_current: false
+    const res = applyServerKbShardDelta(rootDir, {
+      idxPath: LIVE_BANKING_WEB_SHARD_PATH,
+      shardId: LIVE_BANKING_WEB_SHARD_ID,
+      upserts: shardItems,
+      reason,
+      updatedAtMs: nowMs,
+    });
+    appliedEpoch = res.epoch;
+    state.liveWebIndex.factsById = plan.nextFactsById;
+    for (const item of shardItems) {
+      if (!item.doc_id) continue;
+      state.liveWebIndex.entriesByDocId[item.doc_id] = {
+        docId: item.doc_id,
+        fingerprint: item.fingerprint,
+        date: item.date,
+        effectiveDate: item.effective_date,
+        subject: item.subject,
+        stage: item.stage,
+        stageMask: item.stage_mask,
+        syllabusNodes: item.syllabus_nodes,
+        syllabusMask: item.syllabus_mask,
+        keywords: item.keywords,
+        authorityTier: item.authority_tier,
+        verified: true,
+        hasEmbedding: false,
+      };
+    }
+    const existingEdgeIds = new Set((state.liveWebIndex.supersessionEdges || []).map(e => e.edgeId));
+    for (const edge of plan.edges) {
+      if (!existingEdgeIds.has(edge.edgeId)) {
+        state.liveWebIndex.supersessionEdges.unshift(edge);
+        existingEdgeIds.add(edge.edgeId);
+      }
+    }
+    if (state.liveWebIndex.supersessionEdges.length > 500) {
+      state.liveWebIndex.supersessionEdges.length = 500;
+    }
+  } else {
+    state.liveWebIndex.factsById = plan.nextFactsById;
+  }
+
+  const allFacts = Object.values(state.liveWebIndex.factsById || {});
+  const currentFacts = allFacts.filter(f => f && f.is_current !== false).length;
+  const supersededFacts = allFacts.filter(f => f && f.is_current === false).length;
+
+  return {
+    ok: true,
+    epoch: appliedEpoch,
+    edges: plan.edges,
+    invalidatedCount: plan.invalidatedFacts.length,
+    invalidatedFactIds: plan.invalidatedFacts.map(f => f.factId),
+    upsertedCount: plan.upsertedFacts.length,
+    upsertedFactIds: plan.upsertedFacts.map(f => f.factId),
+    invalidatedUrls: plan.invalidatedUrls,
+    invalidatedFactKeys: plan.invalidatedFactKeys,
+    invalidatedTopicTerms: plan.invalidatedTopicTerms,
+    totalFacts: allFacts.length,
+    currentFacts,
+    supersededFacts,
+    shardItemsWritten: shardItems.length,
+  };
+}
+
+export function queryServerBiTemporalFacts(rootDir = process.cwd(), opts = {}) {
+  const state = getRootState(rootDir);
+  const allFacts = Object.values(state.liveWebIndex.factsById || {});
+  return filterBiTemporalFactsForQuery({
+    facts: allFacts,
+    query: String(opts.query || ''),
+    asOfDate: String(opts.asOfDate || ''),
+    includeSuperseded: opts.includeSuperseded,
+  });
+}
+
+function ensureMentorRadarTracksLoaded(state) {
+  if (state.liveWebIndex.mentorRadarLoaded) return state.liveWebIndex.mentorRadarTracks;
+  const loaded = [];
+  const files = [
+    { rel: 'mentor-profile.md', source: 'mentor_profile' },
+    { rel: 'core/Weak Areas & Mistake Radar.md', source: 'radar' },
+  ];
+  for (const item of files) {
+    const raw = readAllowedFile(state.realRoot, item.rel);
+    if (!raw) continue;
+    loaded.push(...parseTrackTagEntries(raw, { source: item.source }));
+  }
+  const kbData = loadEmbeddedKbData(state);
+  const journeyMistakes = Array.isArray(kbData?.journey?.mistakes) ? kbData.journey.mistakes : [];
+  for (const m of journeyMistakes) {
+    if (!m || !m.topic) continue;
+    loaded.push({
+      subject: String(m.subject || ''),
+      topic: String(m.topic || ''),
+      errorType: normalizeErrorCategory(String(m.error || '')),
+      conf: normalizeConfidenceLevel(String(m.conf || m.confidence || '')),
+      action: String(m.action || ''),
+      platform: String(m.platform || 'Self'),
+      date: String(m.date || ''),
+      source: 'radar',
+    });
+  }
+  state.liveWebIndex.mentorRadarTracks = loaded;
+  state.liveWebIndex.mentorRadarLoaded = true;
+  if (loaded.length > 0 || !state.liveWebIndex.dualHypergraph) {
+    state.liveWebIndex.dualHypergraph = mergeDualHypergraphDelta(state.liveWebIndex.dualHypergraph, {
+      tracks: loaded,
+    });
+  }
+  return loaded;
+}
+
+export function getServerDualHypergraph(rootDir = process.cwd()) {
+  const state = getRootState(rootDir);
+  ensureMentorRadarTracksLoaded(state);
+  if (!state.liveWebIndex.dualHypergraph) {
+    state.liveWebIndex.dualHypergraph = buildDualHypergraphIndex({});
+  }
+  return state.liveWebIndex.dualHypergraph;
+}
+
+export function recordServerMisconceptionTraps(rootDir = process.cwd(), payload = {}, opts = {}) {
+  const state = getRootState(rootDir);
+  ensureMentorRadarTracksLoaded(state);
+  const nowMs = Number(opts.nowMs || payload.nowMs || Date.now()) || Date.now();
+  const extractedTraps = [];
+  if (Array.isArray(payload.passages)) {
+    for (const p of payload.passages) {
+      if (!p || !p.text) continue;
+      extractedTraps.push(
+        ...extractWebTrapPatterns(String(p.text), {
+          url: String(p.url || ''),
+          title: String(p.title || ''),
+          subject: String(p.subject || ''),
+          topic: String(p.topic || ''),
+          syllabusNodes: Array.isArray(p.syllabusNodes) ? p.syllabusNodes : [],
+          date: String(p.date || ''),
+        })
+      );
+    }
+  }
+  const allTraps = [...(Array.isArray(payload.webTraps) ? payload.webTraps : []), ...extractedTraps];
+  const rawTracks = [...(Array.isArray(payload.tracks) ? payload.tracks : [])];
+  if (typeof payload.trackMarkdown === 'string' && payload.trackMarkdown.trim()) {
+    rawTracks.push(...parseTrackTagEntries(payload.trackMarkdown, { source: 'track_tag' }));
+  }
+  state.liveWebIndex.dualHypergraph = mergeDualHypergraphDelta(state.liveWebIndex.dualHypergraph, {
+    tracks: rawTracks,
+    webTraps: allTraps,
+    concepts: Array.isArray(payload.concepts) ? payload.concepts : [],
+    nowMs,
+  });
+  return {
+    ok: true,
+    addedTracks: rawTracks.length,
+    extractedTraps: allTraps.length,
+    stats: state.liveWebIndex.dualHypergraph.stats,
+  };
+}
+
+export function getServerDualHypergraphMeta(rootDir = process.cwd()) {
+  const dh = getServerDualHypergraph(rootDir);
+  const topHighConfErrors = (dh.errorInstances || [])
+    .filter(e => e.conf === 'High')
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 6)
+    .map(e => ({
+      topic: e.topic,
+      subject: e.subject,
+      errorType: e.errorType,
+      action: e.action,
+      count: e.count,
+    }));
+  const topWebTraps = (dh.webTraps || []).slice(0, 6).map(t => ({
+    topic: t.topic,
+    pairSource: t.pairSource,
+    pairTarget: t.pairTarget,
+    errorType: t.errorType,
+    trapText: t.trapText,
+    sourceUrl: t.sourceUrl,
+  }));
+  return {
+    stats: dh.stats,
+    topHighConfErrors,
+    topWebTraps,
+  };
+}
+
+export function promoteVerifiedServerWebPassages(rootDir = process.cwd(), payload = {}, opts = {}) {
+  const state = getRootState(rootDir);
+  const catalog = loadCatalog(state);
+  const fdeTables = opts.fdeTables || getServerMuveraProjectionTables(rootDir);
+  const nowMs = Number(opts.nowMs || payload.nowMs || Date.now()) || Date.now();
+  const nowIso = opts.nowIso || payload.nowIso || new Date(nowMs).toISOString().slice(0, 10);
+  const policy = opts.policy || payload.policy || undefined;
+
+  const plan = planVerifiedWebPassagePromotion({
+    verdicts: payload.verdicts || [],
+    hits: payload.hits || [],
+    fullTextByUrl: payload.fullTextByUrl || {},
+    vecsByUrl: payload.vecsByUrl || {},
+    conflictedUrls: payload.conflictedUrls || [],
+    fdeTables,
+    catalogTopics: Array.isArray(catalog?.topics) ? catalog.topics : [],
+    existingEntriesByDocId: state.liveWebIndex.entriesByDocId,
+    query: String(payload.query || opts.query || ''),
+    backend: String(payload.backend || opts.backend || ''),
+    reason: String(payload.reason || opts.reason || 'verified_web_promotion'),
+    nowIso,
+    nowMs,
+    policy,
+  });
+
+  let appliedEpoch = state.liveWebIndex.lastEpoch;
+  if (plan.upserts.length > 0) {
+    const res = applyServerKbShardDelta(rootDir, {
+      idxPath: plan.idxPath,
+      shardId: plan.shardId,
+      upserts: plan.upserts,
+      reason: plan.reason,
+      updatedAtMs: nowMs,
+    });
+    appliedEpoch = res.epoch;
+    state.liveWebIndex.entriesByDocId = plan.nextEntriesByDocId;
+    state.liveWebIndex.shardDescriptor = plan.shardDescriptor;
+    state.liveWebIndex.totalUpserts += plan.upserts.length;
+    state.liveWebIndex.verifiedPromotionsCount += plan.upserts.filter(
+      u => u.delta_layer === 'web_verified_delta'
+    ).length;
+    for (const link of plan.residualLinks || []) {
+      if (!link.baseTopicKey) continue;
+      if (!state.liveWebIndex.residualTree[link.baseTopicKey]) {
+        state.liveWebIndex.residualTree[link.baseTopicKey] = {
+          baseConceptKey: link.baseConceptKey,
+          docIds: [],
+          updatedAt: new Date(nowMs).toISOString(),
+        };
+      }
+      if (!state.liveWebIndex.residualTree[link.baseTopicKey].docIds.includes(link.docId)) {
+        state.liveWebIndex.residualTree[link.baseTopicKey].docIds.push(link.docId);
+        state.liveWebIndex.residualTree[link.baseTopicKey].updatedAt = new Date(nowMs).toISOString();
+      }
+    }
+  }
+  state.liveWebIndex.totalSkipped += plan.skipped.length;
+  state.liveWebIndex.totalRejected += plan.rejected.length;
+  state.liveWebIndex.rejectedPromotionsCount += plan.rejected.length;
+
+  const rejectionReasons = {};
+  for (const r of plan.rejected) {
+    rejectionReasons[r.reason] = (rejectionReasons[r.reason] || 0) + 1;
+  }
+
+  let consolidated = false;
+  let consolidationReason = '';
+  let slabVersion = state.liveWebIndex.consolidatedSlab?.slabVersion || 0;
+  let webSlab = null;
+  const totalIndexed = Object.keys(state.liveWebIndex.entriesByDocId).length;
+
+  if (opts.autoConsolidate !== false && plan.upserts.length > 0) {
+    const decision = opts.forceConsolidate
+      ? { shouldConsolidate: true, reason: 'forced' }
+      : shouldConsolidateWebDeltas({
+          pendingDeltaCount: state.liveWebIndex.pendingDeltaCount,
+          indexedCount: totalIndexed,
+          policy,
+        });
+    if (decision.shouldConsolidate) {
+      const cRes = consolidateServerKbDeltas(rootDir, {
+        pruneOldEpochs: true,
+        rebuildWebSlab: true,
+        nowMs,
+      });
+      consolidated = Boolean(cRes?.ok);
+      consolidationReason = decision.reason;
+      slabVersion = cRes?.webSlab?.slabVersion || slabVersion;
+      webSlab = cRes?.webSlab || null;
+    }
+  }
+
+  // MisEdu-RAG: auto-extract distractor/trap patterns from promoted web explanations into the error hypergraph.
+  let extractedTrapsCount = 0;
+  let dualHypergraphStats = state.liveWebIndex.dualHypergraph?.stats || null;
+  if (plan.upserts.length > 0 || (payload.fullTextByUrl && Object.keys(payload.fullTextByUrl).length > 0)) {
+    const trapPassages = [];
+    const seenTrapUrls = new Set();
+    const hitsArr = Array.isArray(payload.hits) ? payload.hits : [];
+    const fullMap = payload.fullTextByUrl && typeof payload.fullTextByUrl === 'object' ? payload.fullTextByUrl : {};
+    for (const h of hitsArr) {
+      const u = String(h?.url || '').trim();
+      const body = String((u && fullMap[u]) || h?.snippet || '').trim();
+      if (!body || seenTrapUrls.has(u || body.slice(0, 40))) continue;
+      seenTrapUrls.add(u || body.slice(0, 40));
+      trapPassages.push({
+        url: u,
+        title: String(h?.title || ''),
+        subject: String(h?.syllabusTags?.subject || h?.subject || ''),
+        topic: String(h?.title || payload.query || ''),
+        syllabusNodes: Array.isArray(h?.syllabusTags?.syllabus_nodes) ? h.syllabusTags.syllabus_nodes : [],
+        date: String(h?.publishedDate || h?.effectiveDate || nowIso || ''),
+        text: body,
+      });
+    }
+    if (trapPassages.length > 0) {
+      const dhRes = recordServerMisconceptionTraps(rootDir, { passages: trapPassages }, { nowMs });
+      extractedTrapsCount = dhRes.extractedTraps;
+      dualHypergraphStats = dhRes.stats;
+    }
+  }
+
+  const summary = {
+    ok: true,
+    idxPath: plan.idxPath,
+    shardId: plan.shardId,
+    epoch: appliedEpoch,
+    promotedCount: plan.upserts.length,
+    upserts: plan.upserts.length,
+    skippedCount: plan.skipped.length,
+    skipped: plan.skipped.length,
+    rejectedCount: plan.rejected.length,
+    rejected: plan.rejected.length,
+    rejectionReasons,
+    totalIndexed,
+    withEmbeddingsCount: plan.withEmbeddingsCount,
+    withMuveraFdeCount: plan.withMuveraFdeCount,
+    withLshCount: plan.withLshCount,
+    extractedTrapsCount,
+    ...(dualHypergraphStats ? { dualHypergraphStats } : {}),
+    baseConceptsLinked: Array.from(
+      new Set((plan.residualLinks || []).map(l => l.baseTopicKey).filter(Boolean))
+    ),
+    pendingDeltaCount: state.liveWebIndex.pendingDeltaCount,
+    consolidated,
+    ...(consolidationReason ? { consolidationReason } : {}),
+    ...(slabVersion > 0 ? { slabVersion } : {}),
+    ...(webSlab ? { webSlab } : {}),
+    shardDescriptor: state.liveWebIndex.shardDescriptor,
+  };
+  state.liveWebIndex.lastPromotionSummary = summary;
+  return summary;
+}
+
+export function ingestServerBankingWebHits(rootDir = process.cwd(), hits = [], opts = {}) {
+  const state = getRootState(rootDir);
+  const plan = planBankingIndexDelta(hits, { entriesByDocId: state.liveWebIndex.entriesByDocId }, opts);
+  let appliedEpoch = state.liveWebIndex.lastEpoch;
+  if (plan.upserts.length > 0) {
+    const res = applyServerKbShardDelta(rootDir, {
+      idxPath: plan.idxPath,
+      shardId: plan.shardId,
+      upserts: plan.upserts,
+      reason: plan.reason,
+      updatedAtMs: opts.updatedAtMs || Date.now(),
+    });
+    appliedEpoch = res.epoch;
+    state.liveWebIndex.entriesByDocId = plan.nextEntriesByDocId;
+    state.liveWebIndex.shardDescriptor = plan.shardDescriptor;
+    state.liveWebIndex.totalUpserts += plan.upserts.length;
+    state.liveWebIndex.lastIngestedAt = new Date(opts.updatedAtMs || Date.now()).toISOString();
+  }
+  state.liveWebIndex.totalSkipped += plan.skipped.length;
+  state.liveWebIndex.totalRejected += plan.rejected.length;
+  return {
+    ok: true,
+    idxPath: plan.idxPath,
+    shardId: plan.shardId,
+    epoch: appliedEpoch,
+    upserts: plan.upserts.length,
+    skipped: plan.skipped.length,
+    rejected: plan.rejected.length,
+    totalIndexed: Object.keys(state.liveWebIndex.entriesByDocId).length,
+    pendingDeltaCount: state.liveWebIndex.pendingDeltaCount,
+    shardDescriptor: state.liveWebIndex.shardDescriptor,
+  };
+}
+
+export function getServerLiveBankingIndexMeta(rootDir = process.cwd()) {
+  const state = getRootState(rootDir);
+  const meta = state.liveWebIndex;
+  const slab = meta.consolidatedSlab;
+  const allFacts = Object.values(meta.factsById || {});
+  return {
+    idxPath: LIVE_BANKING_WEB_SHARD_PATH,
+    totalIndexed: Object.keys(meta.entriesByDocId).length,
+    lastEpoch: meta.lastEpoch,
+    totalUpserts: meta.totalUpserts,
+    totalSkipped: meta.totalSkipped,
+    totalRejected: meta.totalRejected,
+    verifiedPromotionsCount: meta.verifiedPromotionsCount,
+    rejectedPromotionsCount: meta.rejectedPromotionsCount,
+    pendingDeltaCount: meta.pendingDeltaCount,
+    consolidationCount: meta.consolidationCount,
+    lastConsolidatedAt: meta.lastConsolidatedAt || null,
+    lastConsolidatedEpoch: meta.lastConsolidatedEpoch,
+    lastIngestedAt: meta.lastIngestedAt || null,
+    hasMuveraTables: Boolean(state.fdeTables),
+    residualTopicsCount: Object.keys(meta.residualTree || {}).length,
+    factsTotal: allFacts.length,
+    factsCurrent: allFacts.filter(f => f && f.is_current !== false).length,
+    factsSuperseded: allFacts.filter(f => f && f.is_current === false).length,
+    supersessionEdgesCount: (meta.supersessionEdges || []).length,
+    recentSupersessions: (meta.supersessionEdges || []).slice(0, 10),
+    consolidatedSlab: slab
+      ? {
+          slabVersion: slab.slabVersion,
+          consolidatedAt: slab.consolidatedAt,
+          docCount: slab.docCount,
+          verifiedDocCount: slab.verifiedDocCount,
+          mrlDim: slab.mrlDim,
+          embeddedCount: slab.embeddedCount,
+          muveraFdeCount: slab.muveraFdeCount,
+          lshBucketCount: slab.lshBucketCount,
+          pcaSummary: slab.pcaSummary,
+        }
+      : null,
+    lastPromotionSummary: meta.lastPromotionSummary,
+    dualHypergraph: getServerDualHypergraphMeta(rootDir),
+    shardDescriptor: meta.shardDescriptor,
   };
 }
 
@@ -300,11 +853,53 @@ async function loadPackContent(state, urlOrRel, b2BaseUrl = '', signal = null) {
 export async function executeServerKbTool(name, args = {}, ctx = {}) {
   const rootDir = ctx.rootDir || process.cwd();
   const state = getRootState(rootDir);
-  const catalog = loadCatalog(state);
+  const baseCatalog = loadCatalog(state);
+  const liveDesc = state.liveWebIndex?.shardDescriptor;
+  const catalog =
+    liveDesc && liveDesc.units_count > 0
+      ? {
+          ...baseCatalog,
+          general_shards: [
+            ...(Array.isArray(baseCatalog.general_shards)
+              ? baseCatalog.general_shards.filter(s => s?.shard_id !== liveDesc.shard_id)
+              : []),
+            liveDesc,
+          ],
+        }
+      : baseCatalog;
   const kbData = loadEmbeddedKbData(state);
   const b2BaseUrl = String(kbData.b2_base_url || '');
   const abortSignal = ctx?.abortSignal || null;
   const mvccSnap = state.mvccRegistry.beginSnapshot(ctx?.snapshotVersion ?? args?.snapshotVersion ?? null);
+
+  const temporalIntent =
+    name === 'search_kb_hybrid'
+      ? detectHistoricalComparisonIntent(String(args?.query || ''))
+      : { intent: 'current', asOfDate: null, includeSuperseded: false };
+  const explicitAsOf = args?.asOfDate ? normalizeTemporalDateIso(args.asOfDate, '') : '';
+  const effectiveAsOf = explicitAsOf || temporalIntent.asOfDate || '';
+  const allowSuperseded =
+    args?.includeSuperseded === true ||
+    temporalIntent.includeSuperseded === true ||
+    Boolean(effectiveAsOf);
+  const filterShardBiTemporal = sh => {
+    if (!sh || !Array.isArray(sh.items)) return sh;
+    if (allowSuperseded && !effectiveAsOf) return sh;
+    const hasTemporalItems = sh.items.some(
+      it => it && (it.is_current === false || typeof it.valid_from === 'string')
+    );
+    if (!hasTemporalItems) return sh;
+    const filtered = sh.items.filter(it => {
+      if (!it || (it.is_current === undefined && typeof it.valid_from !== 'string')) return true;
+      if (effectiveAsOf) {
+        if (it.valid_from && it.valid_from > effectiveAsOf) return false;
+        if (it.valid_to && effectiveAsOf >= it.valid_to) return false;
+        return true;
+      }
+      return it.is_current !== false;
+    });
+    return filtered.length === sh.items.length ? sh : { ...sh, items: filtered };
+  };
 
   const adapters = {
     b2BaseUrl,
@@ -318,7 +913,9 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
         release() {},
       }),
       getShardAtSnapshot: (p, snap) =>
-        state.mvccRegistry.materializeShardSnapshot(p, loadShard(state, p), snap || mvccSnap),
+        filterShardBiTemporal(
+          state.mvccRegistry.materializeShardSnapshot(p, loadShard(state, p), snap || mvccSnap)
+        ),
       loadBootstrap: () => {
         const fdeRouter = loadFdeRouter(state, catalog);
         return {
@@ -335,7 +932,10 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
           if (loadVecs && d?.vecs_path) loadVecShard(state, d.vecs_path);
         }
       },
-      getShard: p => state.mvccRegistry.materializeShardSnapshot(p, loadShard(state, p), mvccSnap),
+      getShard: p =>
+        filterShardBiTemporal(
+          state.mvccRegistry.materializeShardSnapshot(p, loadShard(state, p), mvccSnap)
+        ),
       getVecShard: p => loadVecShard(state, p),
       loadVecSlabRanges: (slabPath, ranges) => readVecSlabRanges(state.realRoot, slabPath, ranges),
       filterCandidates:
@@ -361,7 +961,7 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
       loadPackContent(state, matched.l1_rel_path || matched.l1_url || '', b2BaseUrl, opts?.signal || abortSignal),
     getLoadedShards: () =>
       Array.from(state.shards.snapshotEntries(), ([p, sh]) =>
-        state.mvccRegistry.materializeShardSnapshot(p, sh, mvccSnap)
+        filterShardBiTemporal(state.mvccRegistry.materializeShardSnapshot(p, sh, mvccSnap))
       ),
     loadShardsForLookup: () => {
       const allShardMeta = [
@@ -372,12 +972,24 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
       for (const sm of allShardMeta) {
         if (!sm?.idx_path) continue;
         const clean = String(sm.idx_path).replace(/^\/+/, '');
+        if (clean === LIVE_BANKING_WEB_SHARD_PATH) {
+          const matLive = filterShardBiTemporal(
+            state.mvccRegistry.materializeShardSnapshot(clean, null, mvccSnap)
+          );
+          if (matLive) loaded.push(matLive);
+          continue;
+        }
         if (state.shards.has(clean)) continue;
         const sh = loadShard(state, clean);
-        if (sh) loaded.push(state.mvccRegistry.materializeShardSnapshot(clean, sh, mvccSnap));
+        if (sh) {
+          loaded.push(
+            filterShardBiTemporal(state.mvccRegistry.materializeShardSnapshot(clean, sh, mvccSnap))
+          );
+        }
       }
       return loaded;
     },
+    getDualHypergraph: () => getServerDualHypergraph(rootDir),
     getRadarData: ({ subjectFilter = '' } = {}) => {
       const journey = kbData.journey && typeof kbData.journey === 'object' ? kbData.journey : {};
       const clusters = Array.isArray(kbData.semantic_clusters) ? kbData.semantic_clusters : [];
@@ -397,7 +1009,7 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
       const topTopics = (Array.isArray(journey.top_topics) ? journey.top_topics : []).slice(0, 8);
       const mistakes = (Array.isArray(journey.mistakes) ? journey.mistakes : [])
         .filter(m => !subjectFilter || String(m.subject || '').toLowerCase().includes(subjectFilter));
-      return { topTopics, mistakes, semanticClusters };
+      return { topTopics, mistakes, semanticClusters, dualHypergraph: getServerDualHypergraph(rootDir) };
     },
   };
 

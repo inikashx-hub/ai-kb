@@ -742,6 +742,17 @@ export function computeSiftMaxStageA(entries: any[] = [], {
   dateTo = "",
   recencyDays = 0,
   referenceDate = null,
+  exam = "",
+  examFilter = null,
+  activeExam = "",
+  stage = "",
+  stages = null,
+  stageFilter = null,
+  stageMask = 0,
+  syllabusNode = "",
+  syllabusNodes = null,
+  syllabusMask = 0,
+  curriculumStrict = false,
   getDocVecs = (e: any) => e.docVecs,
   isForceExact = (e: any) => Boolean(e.forceExact || e.bm > 0),
 }: any = {}) {
@@ -754,7 +765,18 @@ export function computeSiftMaxStageA(entries: any[] = [], {
     dateTo ||
     Number(recencyDays || 0) > 0 ||
     (activeSearchSubj && activeSearchSubj !== "all") ||
-    includeMisc === false
+    includeMisc === false ||
+    exam ||
+    examFilter ||
+    activeExam ||
+    stage ||
+    stages ||
+    stageFilter ||
+    Number(stageMask || 0) > 0 ||
+    syllabusNode ||
+    syllabusNodes ||
+    Number(syllabusMask || 0) > 0 ||
+    curriculumStrict
   );
   const effPredicates = predicates
     ? predicates
@@ -769,6 +791,17 @@ export function computeSiftMaxStageA(entries: any[] = [], {
           recencyDays,
           referenceDate,
           policy,
+          exam,
+          examFilter,
+          activeExam,
+          stage,
+          stages,
+          stageFilter,
+          stageMask,
+          syllabusNode,
+          syllabusNodes,
+          syllabusMask,
+          curriculumStrict,
         })
       : null;
 

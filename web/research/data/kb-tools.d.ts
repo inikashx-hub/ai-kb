@@ -67,6 +67,17 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         totalScanned: any;
         graphExpandedShards: any;
         graphEdgeReasons: any;
+        pprMeta: any;
+        dualHypergraphMeta: {
+            conceptHyperedgeCount: number;
+            errorInstanceCount: number;
+            highConfCount: number;
+            webTrapCount: number;
+            errorHyperedgeCount: number;
+            bridgeEdgeCount: number;
+            updatedAt: string;
+            linkedResultsCount: number;
+        } | null;
         bridgeExpandedShards: any;
         bridgeReasons: any;
         residualHop: any;
@@ -135,6 +146,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         totalScanned?: undefined;
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
+        pprMeta?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -179,6 +191,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
+        dualHypergraphMeta?: undefined;
     };
     addedSources: never[];
     summary: string;
@@ -198,6 +211,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         totalScanned?: undefined;
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
+        pprMeta?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -255,6 +269,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
+        dualHypergraphMeta?: undefined;
         error?: undefined;
     };
     addedSources: any[];
@@ -277,6 +292,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         totalScanned?: undefined;
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
+        pprMeta?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -320,6 +336,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
+        dualHypergraphMeta?: undefined;
         error?: undefined;
     };
     addedSources: never[];
@@ -342,6 +359,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         totalScanned?: undefined;
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
+        pprMeta?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -386,6 +404,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
+        dualHypergraphMeta?: undefined;
     };
     addedSources: never[];
     summary: string;
@@ -407,6 +426,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         totalScanned?: undefined;
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
+        pprMeta?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -451,6 +471,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
+        dualHypergraphMeta?: undefined;
     };
     addedSources: never[];
     summary: string;
@@ -472,6 +493,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         totalScanned?: undefined;
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
+        pprMeta?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -515,6 +537,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
+        dualHypergraphMeta?: undefined;
         error?: undefined;
     };
     addedSources: any[];
@@ -537,6 +560,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         totalScanned?: undefined;
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
+        pprMeta?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -581,6 +605,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
+        dualHypergraphMeta?: undefined;
     };
     addedSources: never[];
     summary: string;
@@ -602,6 +627,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         totalScanned?: undefined;
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
+        pprMeta?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -646,6 +672,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
+        dualHypergraphMeta?: undefined;
     };
     addedSources: never[];
     summary: string;
@@ -667,6 +694,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         totalScanned?: undefined;
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
+        pprMeta?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -711,6 +739,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
+        dualHypergraphMeta?: undefined;
     };
     addedSources: never[];
     summary: string;
@@ -732,6 +761,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         totalScanned?: undefined;
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
+        pprMeta?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -775,6 +805,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
+        dualHypergraphMeta?: undefined;
         error?: undefined;
     };
     addedSources: any[];
@@ -797,6 +828,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         totalScanned?: undefined;
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
+        pprMeta?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -847,6 +879,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics: any;
         recentMistakes: any;
         semanticClusters: any;
+        dualHypergraphMeta: import("./search/misconception-hypergraph.js").DualHypergraphStats | null;
         error?: undefined;
     };
     addedSources: any[];
@@ -869,6 +902,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         totalScanned?: undefined;
         graphExpandedShards?: undefined;
         graphEdgeReasons?: undefined;
+        pprMeta?: undefined;
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
@@ -912,6 +946,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         recurringWeakTopics?: undefined;
         recentMistakes?: undefined;
         semanticClusters?: undefined;
+        dualHypergraphMeta?: undefined;
         error: string;
     };
     addedSources: never[];

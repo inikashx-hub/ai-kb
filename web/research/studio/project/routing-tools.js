@@ -54,6 +54,19 @@ export function getKbToolDeclarations() {
                         type: 'NUMBER',
                         description: 'Optional soft recency decay boost weight (0 to 0.8) favoring newer study dates during ranking.',
                     },
+                    exam: {
+                        type: 'STRING',
+                        description: 'Optional exam gate (e.g. sbi-po, ibps-po) applied before Stage-1 FDE routing.',
+                    },
+                    stage: {
+                        type: 'STRING',
+                        description: 'Optional exam stage gate (prelims, mains, descriptive, or interview) to prevent curriculum leakage.',
+                    },
+                    syllabusNodes: {
+                        type: 'ARRAY',
+                        items: { type: 'STRING' },
+                        description: 'Optional canonical syllabus node IDs (e.g. ga-monetary-policy, quant-di-mains) for pre-retrieval bitmask filtering.',
+                    },
                     topK: {
                         type: 'INTEGER',
                         description: 'Number of top ranked results to return (1 to 8, default 5).',
@@ -87,6 +100,19 @@ export function getKbToolDeclarations() {
                     outcomeFilter: {
                         type: 'STRING',
                         description: 'Optional outcome filter: BOTTLENECK, SPEED_DRILL, CRUSHED, or WEAK.',
+                    },
+                    exam: {
+                        type: 'STRING',
+                        description: 'Optional exam gate (e.g. sbi-po, ibps-po) applied during shard/item filtering.',
+                    },
+                    stage: {
+                        type: 'STRING',
+                        description: 'Optional exam stage gate: prelims, mains, descriptive, or interview.',
+                    },
+                    syllabusNodes: {
+                        type: 'ARRAY',
+                        items: { type: 'STRING' },
+                        description: 'Optional canonical syllabus node IDs for bitmask filtering.',
                     },
                     maxPacks: {
                         type: 'INTEGER',

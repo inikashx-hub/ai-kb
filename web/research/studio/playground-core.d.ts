@@ -244,7 +244,7 @@ export declare function auditCiteGuardSentences(responseText: string, evidence: 
  * Instant deterministic heuristic preview; server route upgrades this with a
  * live structured-JSON Gemini Interactions API judge.
  */
-export declare function evaluatePeemHeuristic(prompt: string, response: string, evidence?: readonly PlaygroundEvidenceChunk[], systemInstruction?: string): PeemReport;
+export declare function evaluatePeemHeuristic(prompt: string, response: string, evidence?: readonly PlaygroundEvidenceChunk[], systemInstruction?: string, precomputedCiteReport?: CiteGuardReport): PeemReport;
 export declare function buildPeemJudgeSchema(): Record<string, unknown>;
 export declare function buildPromptRewriteInstruction(report: PeemReport): string;
 /**

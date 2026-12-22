@@ -1,6 +1,7 @@
 // Markdown chunking, boilerplate & hybrid evidence pruning, authority/risk signals, late-interaction reranking, ambiguity filtering, and saturation.
 
 import { bm25fScore, prepItemBm25, tokenizeQuery } from "../data/search/lexical.js";
+import { matchesCurriculumPredicates } from "../data/search/curriculum.js";
 import { computeTemporalRecencyScore, normalizeSearchPredicates } from "../data/search/vectors-predicates.js";
 import { scoreChamferMultiVec } from "../data/search/siftmax.js";
 import {
@@ -25,12 +26,15 @@ import {
   buildWebIdfMap,
   canonicalizeWebSearchUrl,
   computeContentFingerprint,
+  extractBankingSyllabusMetadata,
   extractDomainFromUrl,
   inferTemporalWebSearchPolicy,
   locateVerbatimQuoteSpan,
   sanitizeWebEvidenceField,
 } from "./web-search-normalize.js";
 import { analyzeRound1QueryCoverage } from "./web-search-planning.js";
+import type { ColPaliPagePatch } from "./web-search-layout.js";
+
 export interface WebMarkdownChunk {
   chunkId: string;
   idx: number;
@@ -39,6 +43,12 @@ export interface WebMarkdownChunk {
   url: string;
   text: string;
   rawChars: number;
+  isTable?: boolean;
+  tableId?: string;
+  tableHeaders?: string[];
+  pageRange?: string;
+  isChartRegion?: boolean;
+  chartId?: string;
 }
 
 export interface EvidencePruningStats {
@@ -73,9 +83,165 @@ export function normalizeUnitVec(vec: unknown): number[] {
   return out;
 }
 
+const MD_TABLE_SEP_RE = /^\|(?:\s*:?-{2,}:?\s*\|)+\s*$/;
+const TABLE_META_COMMENT_RE = /^<!--\s*table_id:([^\s|>]+)(?:\s*\|\s*headers:([^|>]+))?(?:\s*\|\s*pages?:([^\s>]+))?\s*-->$/i;
+const TABLE_META_MD_RE = /^\*\*\[Table\s+([^\s|\]:]+)(?::\s*([^|\]]+))?(?:\s*\|\s*headers:\s*([^|\]]+))?(?:\s*\|\s*pages?:\s*([^\]]+))?\]\*\*$/i;
+const CHART_HEADING_RE = /^###?\s+\[DI Chart\s+([^\]]+)\]/i;
+
+function isTableMetaMarkerLine(line = ""): boolean {
+  const trimmed = String(line || "").trim();
+  return TABLE_META_COMMENT_RE.test(trimmed) || TABLE_META_MD_RE.test(trimmed);
+}
+
+function isPipeTableBlockText(block = ""): boolean {
+  const lines = String(block || "")
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean);
+  for (let i = 0; i + 1 < lines.length; i += 1) {
+    if (lines[i].startsWith("|") && MD_TABLE_SEP_RE.test(lines[i + 1])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parseTableBlockMetadata(body = ""): {
+  isTable: boolean;
+  tableId?: string;
+  tableHeaders?: string[];
+  pageRange?: string;
+  markerLine: string;
+  captionLine: string;
+  headerLine: string;
+  sepLine: string;
+  dataLines: string[];
+} {
+  const lines = String(body || "")
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean);
+  let markerLine = "";
+  let captionLine = "";
+  let tableId: string | undefined;
+  let tableHeaders: string[] | undefined;
+  let pageRange: string | undefined;
+  let headerIdx = -1;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const ln = lines[i];
+    const mdMatch = ln.match(TABLE_META_MD_RE);
+    if (mdMatch) {
+      markerLine = ln;
+      tableId = mdMatch[1].trim();
+      if (mdMatch[3]) {
+        tableHeaders = mdMatch[3]
+          .split(";")
+          .map(h => h.trim())
+          .filter(Boolean);
+      }
+      if (mdMatch[4]) pageRange = mdMatch[4].trim();
+      continue;
+    }
+    const cm = ln.match(TABLE_META_COMMENT_RE);
+    if (cm) {
+      markerLine = ln;
+      tableId = cm[1].trim();
+      if (cm[2]) {
+        tableHeaders = cm[2]
+          .split(";")
+          .map(h => h.trim())
+          .filter(Boolean);
+      }
+      if (cm[3]) pageRange = cm[3].trim();
+      continue;
+    }
+    if (!captionLine && /^\*\*Table\s*(?:\([^)]+\))?:/.test(ln)) {
+      captionLine = ln;
+      continue;
+    }
+    if (ln.startsWith("|") && i + 1 < lines.length && MD_TABLE_SEP_RE.test(lines[i + 1])) {
+      headerIdx = i;
+      break;
+    }
+  }
+
+  if (headerIdx < 0) {
+    return {
+      isTable: false,
+      markerLine: "",
+      captionLine: "",
+      headerLine: "",
+      sepLine: "",
+      dataLines: [],
+    };
+  }
+
+  const headerLine = lines[headerIdx];
+  const sepLine = lines[headerIdx + 1];
+  const parsedHeaders = headerLine
+    .replace(/^\||\|$/g, "")
+    .split("|")
+    .map(c => c.trim())
+    .filter(Boolean);
+  if (!tableHeaders?.length && parsedHeaders.length) {
+    tableHeaders = parsedHeaders;
+  }
+  const dataLines = lines.slice(headerIdx + 2).filter(l => l.startsWith("|"));
+
+  return {
+    isTable: true,
+    tableId,
+    tableHeaders,
+    pageRange,
+    markerLine,
+    captionLine,
+    headerLine,
+    sepLine,
+    dataLines,
+  };
+}
+
+function splitMarkdownTableRowsToTarget(
+  meta: ReturnType<typeof parseTableBlockMetadata>,
+  maxTableChars: number
+): string[] {
+  const prefixParts = [meta.markerLine, meta.captionLine, meta.headerLine, meta.sepLine].filter(Boolean);
+  const prefix = prefixParts.join("\n");
+  if (!meta.dataLines.length) return [prefix];
+
+  const fullLength = prefix.length + 1 + meta.dataLines.join("\n").length;
+  if (fullLength <= maxTableChars) {
+    return [`${prefix}\n${meta.dataLines.join("\n")}`];
+  }
+
+  const slices: string[] = [];
+  let rowBuf: string[] = [];
+  let curLen = prefix.length;
+
+  for (const rowLine of meta.dataLines) {
+    if (rowBuf.length > 0 && curLen + rowLine.length + 1 > maxTableChars) {
+      slices.push(`${prefix}\n${rowBuf.join("\n")}`);
+      rowBuf = [rowLine];
+      curLen = prefix.length + rowLine.length + 1;
+    } else {
+      rowBuf.push(rowLine);
+      curLen += rowLine.length + 1;
+    }
+  }
+  if (rowBuf.length > 0) {
+    slices.push(`${prefix}\n${rowBuf.join("\n")}`);
+  }
+  return slices;
+}
+
 export function isBoilerplateWebBlock(blockText = ""): boolean {
   const raw = String(blockText || "").trim();
   if (!raw) return true;
+  if (isTableMetaMarkerLine(raw.split(/\r?\n/)[0]?.trim() || "") || isPipeTableBlockText(raw)) {
+    return false;
+  }
+  if (CHART_HEADING_RE.test(raw)) return false;
   if (WEB_BOILERPLATE_HEADING_RE.test(raw)) return true;
 
   const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
@@ -145,61 +311,156 @@ export function chunkWebMarkdownBlocks(
 
   const cap = Math.max(1, Math.min(64, Number(maxBlocks) || 24));
   const chunkLimit = Math.max(220, Math.min(1800, Number(targetChunkChars) || 560));
+  const atomicTableLimit = Math.max(480, Math.round(chunkLimit * 2.15));
 
-  // Split by blank lines first while separating heading lines
+  // Split into headings, atomic pipe-table blocks, chart blocks, and paragraphs
   const lines = raw.split("\n");
-  const rawBlocks: Array<{ heading: string; body: string }> = [];
+  const rawBlocks: Array<{
+    heading: string;
+    body: string;
+    isTable?: boolean;
+    isChartRegion?: boolean;
+    chartId?: string;
+  }> = [];
   let activeHeading = "";
   let currentPara: string[] = [];
+  let currentTable: string[] = [];
 
   const flushPara = () => {
     const body = currentPara.join("\n").trim();
     currentPara = [];
     if (body) {
-      rawBlocks.push({ heading: activeHeading, body });
+      const chartMatch = body.match(CHART_HEADING_RE);
+      rawBlocks.push({
+        heading: activeHeading,
+        body,
+        ...(chartMatch ? { isChartRegion: true, chartId: chartMatch[1].trim() } : {}),
+      });
     }
   };
 
-  for (const line of lines) {
+  const flushTable = () => {
+    const body = currentTable.join("\n").trim();
+    currentTable = [];
+    if (body) {
+      rawBlocks.push({ heading: activeHeading, body, isTable: true });
+    }
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
     const trimmed = line.trim();
+
     if (/^#{1,4}\s+\S/.test(trimmed)) {
+      flushTable();
       flushPara();
-      activeHeading = trimmed.replace(/^#+\s*/, "").trim();
+      const chartMatch = trimmed.match(CHART_HEADING_RE);
+      if (chartMatch) {
+        currentPara.push(trimmed);
+      } else {
+        activeHeading = trimmed.replace(/^#+\s*/, "").trim();
+      }
       continue;
     }
+
+    if (isTableMetaMarkerLine(trimmed)) {
+      flushTable();
+      flushPara();
+      currentTable.push(trimmed);
+      continue;
+    }
+
+    if (currentTable.length > 0) {
+      if (
+        trimmed.startsWith("|") ||
+        /^\*\*Table\s*(?:\([^)]+\))?:/.test(trimmed)
+      ) {
+        currentTable.push(trimmed);
+        continue;
+      }
+      if (!trimmed) {
+        flushTable();
+        continue;
+      }
+      flushTable();
+    }
+
+    if (trimmed.startsWith("|") && i + 1 < lines.length && MD_TABLE_SEP_RE.test(lines[i + 1].trim())) {
+      flushPara();
+      currentTable.push(trimmed);
+      continue;
+    }
+
     if (!trimmed) {
       flushPara();
       continue;
     }
     currentPara.push(line);
   }
+  flushTable();
   flushPara();
 
-  // Fallback if doc had only a heading
   if (!rawBlocks.length && activeHeading) {
     rawBlocks.push({ heading: activeHeading, body: activeHeading });
   }
 
-  // Filter nav/cookie/footer boilerplate blocks; keep safe fallback if all were filtered
+  // Filter nav/cookie/footer boilerplate blocks; keep atomic tables & charts intact
   const nonBoilerplate = rawBlocks.filter(
-    b => !isBoilerplateWebBlock(b.heading ? `## ${b.heading}\n${b.body}` : b.body)
+    b => b.isTable || b.isChartRegion || !isBoilerplateWebBlock(b.heading ? `## ${b.heading}\n${b.body}` : b.body)
   );
   const effectiveBlocks = nonBoilerplate.length > 0 ? nonBoilerplate : rawBlocks;
 
-  // Group small adjacent blocks under the same heading & split oversized ones along sentences
-  const expanded: Array<{ heading: string; text: string }> = [];
+  const expanded: Array<{
+    heading: string;
+    text: string;
+    isTable?: boolean;
+    tableId?: string;
+    tableHeaders?: string[];
+    pageRange?: string;
+    isChartRegion?: boolean;
+    chartId?: string;
+  }> = [];
+
+  let autoTableSeq = 0;
   for (const blk of effectiveBlocks) {
+    if (blk.isTable || isPipeTableBlockText(blk.body)) {
+      const tableMeta = parseTableBlockMetadata(blk.body);
+      if (tableMeta.isTable) {
+        autoTableSeq += 1;
+        const resolvedTableId = tableMeta.tableId || `tbl-auto-${autoTableSeq}`;
+        const slices = splitMarkdownTableRowsToTarget(tableMeta, atomicTableLimit);
+        for (const sl of slices) {
+          expanded.push({
+            heading: blk.heading,
+            text: sl,
+            isTable: true,
+            tableId: resolvedTableId,
+            tableHeaders: tableMeta.tableHeaders,
+            ...(tableMeta.pageRange ? { pageRange: tableMeta.pageRange } : {}),
+          });
+        }
+        continue;
+      }
+    }
+
     const pieces = splitLongParagraphToTarget(blk.body, chunkLimit);
     for (const piece of pieces) {
       const prev = expanded[expanded.length - 1];
       if (
         prev &&
+        !prev.isTable &&
+        !blk.isChartRegion &&
+        !prev.isChartRegion &&
         prev.heading === blk.heading &&
         prev.text.length + piece.length + 2 <= chunkLimit
       ) {
         prev.text = `${prev.text}\n\n${piece}`;
       } else {
-        expanded.push({ heading: blk.heading, text: piece });
+        expanded.push({
+          heading: blk.heading,
+          text: piece,
+          ...(blk.isChartRegion ? { isChartRegion: true, chartId: blk.chartId } : {}),
+        });
       }
     }
   }
@@ -214,6 +475,12 @@ export function chunkWebMarkdownBlocks(
       url: String(url || "").trim(),
       text: prefixed,
       rawChars: prefixed.length,
+      ...(item.isTable ? { isTable: true } : {}),
+      ...(item.tableId ? { tableId: item.tableId } : {}),
+      ...(item.tableHeaders?.length ? { tableHeaders: item.tableHeaders } : {}),
+      ...(item.pageRange ? { pageRange: item.pageRange } : {}),
+      ...(item.isChartRegion ? { isChartRegion: true } : {}),
+      ...(item.chartId ? { chartId: item.chartId } : {}),
     };
   });
 }
@@ -278,6 +545,71 @@ export function pruneChunkContextAwareSentences(
   sentencesKept: number;
   dedupedSpans: number;
 } {
+  const rawChunk = String(chunkText || "").replace(/\r\n/g, "\n").trim();
+  const tableMeta = parseTableBlockMetadata(rawChunk);
+  if (tableMeta.isTable) {
+    const lines = rawChunk.split("\n");
+    const firstHeading =
+      lines.length > 1 && /^#{1,4}\s+\S/.test(lines[0].trim())
+        ? lines[0].trim()
+        : heading
+          ? `## ${heading}`
+          : "";
+    const tablePrefixParts = [
+      firstHeading,
+      tableMeta.markerLine,
+      tableMeta.captionLine,
+      tableMeta.headerLine,
+      tableMeta.sepLine,
+    ].filter(Boolean);
+    const tablePrefix = tablePrefixParts.join("\n");
+    if (rawChunk.length <= budget || !tableMeta.dataLines.length) {
+      return {
+        prunedBlock: rawChunk.slice(0, Math.max(budget, tablePrefix.length + 120)).trim(),
+        sentencesEvaluated: tableMeta.dataLines.length,
+        sentencesKept: tableMeta.dataLines.length,
+        dedupedSpans: 0,
+      };
+    }
+
+    const qPhraseClean = String(rawQLow || "").replace(/_+/g, " ").replace(/\s+/g, " ").trim();
+    const scoredRows = tableMeta.dataLines.map((rowLn, idx) => {
+      const norm = rowLn.toLowerCase().replace(/[^a-z0-9.%]+/g, " ").replace(/\s+/g, " ").trim();
+      let sc = 0;
+      if (rawQLow.length >= 4 && norm.includes(rawQLow)) sc += 14;
+      else if (qPhraseClean.length >= 4 && norm.includes(qPhraseClean)) sc += 12;
+      for (const t of origTokens) {
+        if (norm.includes(t)) sc += /\d/.test(t) ? 5.2 : 4.0;
+      }
+      for (const t of synTokens) {
+        if (norm.includes(t)) sc += 1.5;
+      }
+      return { idx, rowLn, sc };
+    });
+
+    const keepRowIdx = new Set<number>();
+    let usedChars = tablePrefix.length;
+    const sortedRows = [...scoredRows].sort((a, b) => b.sc - a.sc || a.idx - b.idx);
+    for (const item of sortedRows) {
+      const nextLen = usedChars + item.rowLn.length + 1;
+      if (nextLen > budget && keepRowIdx.size >= 2) continue;
+      if (nextLen > budget && keepRowIdx.size > 0) continue;
+      keepRowIdx.add(item.idx);
+      usedChars = nextLen;
+    }
+    const keptRows = scoredRows
+      .filter(r => keepRowIdx.has(r.idx))
+      .sort((a, b) => a.idx - b.idx)
+      .map(r => r.rowLn);
+    const assembledTable = `${tablePrefix}\n${keptRows.join("\n")}`;
+    return {
+      prunedBlock: assembledTable.slice(0, Math.max(budget, tablePrefix.length + 120)).trim(),
+      sentencesEvaluated: scoredRows.length,
+      sentencesKept: keptRows.length,
+      dedupedSpans: 0,
+    };
+  }
+
   const { headingLine, sentences } = splitChunkHeadingAndSentences(chunkText, heading);
   if (!sentences.length) {
     return {
@@ -416,6 +748,8 @@ export function prunePassageWithHybridEvidence({
   queryVecs = [],
   clauseWeights,
   chunkVecsById = new Map<string, number[]>(),
+  colpaliPatches = [],
+  patchVecsById = new Map<string, number[]>(),
   nowMs = Date.now(),
   publishedAt = "",
   recencyHalfLifeDays = 30,
@@ -429,6 +763,8 @@ export function prunePassageWithHybridEvidence({
   queryVecs?: number[][];
   clauseWeights?: number[];
   chunkVecsById?: Map<string, number[]> | Record<string, number[]>;
+  colpaliPatches?: ColPaliPagePatch[];
+  patchVecsById?: Map<string, number[]> | Record<string, number[]>;
   nowMs?: number;
   publishedAt?: string;
   recencyHalfLifeDays?: number;
@@ -497,11 +833,19 @@ export function prunePassageWithHybridEvidence({
     chunkVecsById instanceof Map
       ? chunkVecsById
       : new Map(Object.entries(chunkVecsById || {}));
+  const patchVecMap =
+    patchVecsById instanceof Map
+      ? patchVecsById
+      : new Map(Object.entries(patchVecsById || {}));
   const normQVecs = (Array.isArray(queryVecs) ? queryVecs : []).map(normalizeUnitVec).filter(v => v.length > 0);
   const chunkDocVecs: number[][] = [];
   for (const ch of chunks) {
     const nv = normalizeUnitVec(vecMap.get(ch.chunkId));
     if (nv.length > 0) chunkDocVecs.push(nv);
+  }
+  for (const patch of Array.isArray(colpaliPatches) ? colpaliPatches : []) {
+    const pv = normalizeUnitVec(patchVecMap.get(patch.patchId));
+    if (pv.length > 0) chunkDocVecs.push(pv);
   }
 
   const cleanFocus = String(focusQuery || "").trim();
@@ -536,7 +880,10 @@ export function prunePassageWithHybridEvidence({
       title: sanitizeRankerText(ch.heading || title, 160),
       summary: sanitizeRankerText(ch.text, 1200),
       date: publishedAt,
-      hooks: ch.heading ? [sanitizeRankerText(ch.heading, 120)] : [],
+      hooks: [
+        ...(ch.heading ? [sanitizeRankerText(ch.heading, 120)] : []),
+        ...(Array.isArray(ch.tableHeaders) ? ch.tableHeaders.map(h => sanitizeRankerText(h, 80)).filter(Boolean) : []),
+      ],
     },
   }));
   const idfMap = buildWebIdfMap(synthItems.map(s => s.it));
@@ -551,11 +898,26 @@ export function prunePassageWithHybridEvidence({
     if (bm.score > bestBm25) bestBm25 = bm.score;
     const rawVec = vecMap.get(s.chunk.chunkId);
     const normChunkVec = rawVec ? normalizeUnitVec(rawVec) : [];
+    const docVecEntries: Array<{ f: string; d: number[] }> = [];
+    if (normChunkVec.length > 0) {
+      docVecEntries.push({ f: "concept", d: normChunkVec });
+    }
+    if (Array.isArray(colpaliPatches) && colpaliPatches.length > 0) {
+      for (const patch of colpaliPatches) {
+        const matchesTable = Boolean(s.chunk.tableId && patch.tableIds?.includes(s.chunk.tableId));
+        const matchesChart = Boolean(s.chunk.chartId && patch.patchId.endsWith(s.chunk.chartId));
+        if (!matchesTable && !matchesChart) continue;
+        const pVec = normalizeUnitVec(patchVecMap.get(patch.patchId));
+        if (pVec.length > 0) {
+          docVecEntries.push({ f: `patch:${patch.gridCell}`, d: pVec });
+        }
+      }
+    }
     let chamfer = 0;
     let clauseRisk = 0;
-    if (normQVecs.length > 0 && normChunkVec.length > 0) {
+    if (normQVecs.length > 0 && docVecEntries.length > 0) {
       usedLateInteraction = true;
-      const chRes = scoreChamferMultiVec(normQVecs, [{ f: "concept", d: normChunkVec }], {
+      const chRes = scoreChamferMultiVec(normQVecs, docVecEntries, {
         clauseWeights: Array.isArray(clauseWeights) && clauseWeights.length === normQVecs.length ? clauseWeights : undefined,
       });
       chamfer = Number(chRes.chamfer || 0);
@@ -673,6 +1035,9 @@ export function prunePassageWithHybridEvidence({
 const SEO_SPAM_CLICKBAIT_RE =
   /\b(?:best\s+\d+\s+.{1,40}\b(?:202\d|tools?|reviews?|deals?)|top\s+\d+\s+.{1,40}\b(?:202\d|tools?|alternatives?)|ultimate\s+guide\s+to|sponsored\s+(?:post|content)|affiliate\s+disclosure|click\s+here\s+now|buy\s+now\s+save|100%\s+free\s+download|seo\s+tips\s+for\s+websites)\b/i;
 
+const BANKING_COACHING_SEO_RE =
+  /\b(?:free\s+pdf\s+download|download\s+(?:free\s+)?memory[- ]based\s+pdf|best\s+coaching\s+(?:for|in)\s+(?:sbi|ibps|banking)|guaranteed\s+selection|crack\s+(?:sbi|ibps)\s+(?:po|clerk)\s+in\s+\d+\s+days|mock\s+test\s+coupon|use\s+code\s+[a-z0-9]{4,14}\s+for\s+\d+%\s+off|enroll\s+now\s+batch)\b/i;
+
 const SEO_SPAM_DOMAIN_RE =
   /(?:^|\.)(?:seo-deals|coupon|promo-?codes?|deals-?hub|best-?reviews?|affiliate|clickbait|top10)/i;
 
@@ -693,6 +1058,16 @@ const PRIMARY_AUTHORITY_DOMAINS = new Set([
   "modelcontextprotocol.io",
   "rbi.org.in",
   "sebi.gov.in",
+  "sbi.co.in",
+  "ibps.in",
+  "pib.gov.in",
+  "indiabudget.gov.in",
+  "finmin.gov.in",
+  "dea.gov.in",
+  "dfs.gov.in",
+  "nabard.org",
+  "sidbi.in",
+  "npci.org.in",
   "pubmed.ncbi.nlm.nih.gov",
   "ncbi.nlm.nih.gov",
   "nist.gov",
@@ -759,7 +1134,7 @@ export function computeWebSourceAuthoritySignal({
   const combinedRaw = `${rawTitle} ${rawSnippet} ${String(rawPassage || "").slice(0, 2400)}`;
   const reasons: string[] = [];
 
-  const isSeoText = SEO_SPAM_CLICKBAIT_RE.test(combinedRaw);
+  const isSeoText = SEO_SPAM_CLICKBAIT_RE.test(combinedRaw) || BANKING_COACHING_SEO_RE.test(combinedRaw);
   const isSeoHost = SEO_SPAM_DOMAIN_RE.test(host);
 
   let boilerplateRatio = 0;
@@ -776,6 +1151,7 @@ export function computeWebSourceAuthoritySignal({
 
   if (isSeoText || isSeoHost || boilerplateRatio >= 0.55) {
     if (isSeoText) reasons.push("seo_clickbait_signal");
+    if (BANKING_COACHING_SEO_RE.test(combinedRaw)) reasons.push("coaching_seo_signal");
     if (isSeoHost) reasons.push("seo_domain_pattern");
     if (boilerplateRatio >= 0.55) reasons.push("high_boilerplate_density");
     return {
@@ -973,6 +1349,7 @@ function buildReassignedSearchHits(cappedCandidates: any[] = [], query = ""): Se
         ...(c.authorityTier || h.authorityTier ? { authorityTier: c.authorityTier || h.authorityTier } : {}),
         ...(typeof c.llmVerified === "boolean" ? { llmVerified: c.llmVerified } : {}),
         ...(typeof c.debiasedConsensus === "boolean" ? { debiasedConsensus: c.debiasedConsensus } : {}),
+        ...(c.syllabusMeta || h.syllabusMeta ? { syllabusMeta: c.syllabusMeta || h.syllabusMeta } : {}),
       };
     })
   );
@@ -999,6 +1376,7 @@ function buildReassignedSearchHits(cappedCandidates: any[] = [], query = ""): Se
     if (src.authorityTier || origHit.authorityTier) h.authorityTier = src.authorityTier || origHit.authorityTier;
     if (typeof src.llmVerified === "boolean") h.llmVerified = src.llmVerified;
     if (typeof src.debiasedConsensus === "boolean") h.debiasedConsensus = src.debiasedConsensus;
+    if (src.syllabusMeta || origHit.syllabusMeta) h.syllabusMeta = src.syllabusMeta || origHit.syllabusMeta;
   });
   return rerankedHits;
 }
@@ -1012,6 +1390,15 @@ export function rerankAndPruneWebHits({
   clauseWeights,
   docVecsByUrl = new Map<string, number[][]>(),
   chunkVecsByUrl = new Map<string, Record<string, number[]> | Map<string, number[]>>(),
+  exam,
+  exams,
+  stage,
+  stages,
+  stageMask,
+  syllabusNode,
+  syllabusNodes,
+  syllabusMask,
+  curriculumStrict = false,
   maxHits = 10,
   nowMs = Date.now(),
 }: {
@@ -1023,6 +1410,15 @@ export function rerankAndPruneWebHits({
   clauseWeights?: number[];
   docVecsByUrl?: Map<string, number[][]> | Record<string, number[][]>;
   chunkVecsByUrl?: Map<string, Record<string, number[]> | Map<string, number[]>> | Record<string, any>;
+  exam?: string;
+  exams?: string[];
+  stage?: string;
+  stages?: string[];
+  stageMask?: number;
+  syllabusNode?: string;
+  syllabusNodes?: string[];
+  syllabusMask?: number;
+  curriculumStrict?: boolean;
   maxHits?: number;
   nowMs?: number;
 } = {}): {
@@ -1030,8 +1426,9 @@ export function rerankAndPruneWebHits({
   candidates: any[];
   temporalPolicy: TemporalWebSearchPolicy;
   evidencePruning: EvidencePruningStats;
+  curriculumPrunedCount?: number;
 } {
-  const list = Array.isArray(hits) ? hits : [];
+  const rawList = Array.isArray(hits) ? hits : [];
   const policy = temporalPolicy || inferTemporalWebSearchPolicy({ query, nowMs });
   const searchPredicates = normalizeSearchPredicates({
     query,
@@ -1040,7 +1437,35 @@ export function rerankAndPruneWebHits({
     referenceDate: nowMs,
     recencyBoost: policy.recencyBoost,
     recencyHalfLifeDays: policy.recencyHalfLifeDays,
+    exam,
+    exams,
+    stage,
+    stages,
+    stageMask,
+    syllabusNode,
+    syllabusNodes,
+    syllabusMask,
+    curriculumStrict,
   });
+  let curriculumPrunedCount = 0;
+  const list = searchPredicates.hasCurriculumPredicates
+    ? rawList.filter(h => {
+        const inferredMeta =
+          h?.syllabusMeta ||
+          extractBankingSyllabusMetadata({
+            title: String(h?.title || ""),
+            snippet: String(h?.snippet || ""),
+            url: String(h?.url || ""),
+            domain: String(h?.domain || ""),
+            publishedAt: String(h?.publishedAt || h?.publishedDate || ""),
+            provider: h?.provider,
+          });
+        const target = inferredMeta ? { ...h, syllabusMeta: inferredMeta } : h;
+        const ok = matchesCurriculumPredicates(target, searchPredicates);
+        if (!ok) curriculumPrunedCount += 1;
+        return ok;
+      })
+    : rawList;
   const emptyStats: EvidencePruningStats = {
     chunksEvaluated: 0,
     rawChars: 0,
@@ -1049,7 +1474,13 @@ export function rerankAndPruneWebHits({
     lateInteractionUsed: false,
   };
   if (!list.length) {
-    return { hits: [], candidates: [], temporalPolicy: policy, evidencePruning: emptyStats };
+    return {
+      hits: [],
+      candidates: [],
+      temporalPolicy: policy,
+      evidencePruning: emptyStats,
+      ...(curriculumPrunedCount > 0 ? { curriculumPrunedCount } : {}),
+    };
   }
 
   const passageMap =
@@ -1274,6 +1705,7 @@ export function rerankAndPruneWebHits({
     hits: rerankedHits,
     candidates: fused,
     temporalPolicy: policy,
+    ...(curriculumPrunedCount > 0 ? { curriculumPrunedCount } : {}),
     evidencePruning: {
       chunksEvaluated: totalChunksEvaluated,
       rawChars: totalRawChars,

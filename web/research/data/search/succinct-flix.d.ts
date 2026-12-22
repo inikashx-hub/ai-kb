@@ -140,6 +140,9 @@ export declare function getFlixRuntime(shardData: any): FlixRuntimeIndex | null;
 export declare function queryFlixShard(shardData: any, { qTokObj, rawQ, predicates, subjectSpec, includeMisc, extraTokens, }?: any): {
     subjectMask: QuadRankBitVec;
     outcomeMask: QuadRankBitVec;
+    examMask: QuadRankBitVec;
+    stageMask: QuadRankBitVec;
+    syllabusMask: QuadRankBitVec;
     predMask: QuadRankBitVec;
     lexMatchMask: QuadRankBitVec;
     docLens: number[];
@@ -150,12 +153,15 @@ export declare function queryFlixShard(shardData: any, { qTokObj, rawQ, predicat
         flixUsed: boolean;
         vocabTerms: number;
         vbinBytes: number;
-        predMatched?: undefined;
+        predMatched: number;
         lexMatched?: undefined;
     };
 } | {
     subjectMask: QuadRankBitVec;
     outcomeMask: QuadRankBitVec;
+    examMask: QuadRankBitVec;
+    stageMask: QuadRankBitVec;
+    syllabusMask: QuadRankBitVec;
     predMask: QuadRankBitVec;
     lexMatchMask: QuadRankBitVec;
     docLens: number[];

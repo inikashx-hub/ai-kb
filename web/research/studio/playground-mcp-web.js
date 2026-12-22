@@ -10,7 +10,7 @@
  *
  * Pure zero-dependency module: browser- and server-safe.
  */
-import { ALLOWED_PATCH_PATHS, applyJsonPatchWithLog, cloneSnapshot, } from './playground-patch.js';
+import { ALLOWED_PATCH_PATHS, applyJsonPatchWithLog, cloneSnapshot, sanitizeJsonPatchOps, } from './playground-patch.js';
 export const MCP_WEB_SINGLE_TOOL_NAME = 'playground_mcp_web';
 export const MCP_WEB_PROTOCOL_VERSION = '2025-11-25';
 export const MCP_WEB_ACTIONS = [
@@ -36,7 +36,7 @@ const FOCUS_LABELS = {
 export function buildMcpWebSingleToolSchema() {
     return {
         name: MCP_WEB_SINGLE_TOOL_NAME,
-        description: 'Unified MCP-Web single-tool bridge (arXiv:2612.19621) over the live Playground reactive state, RFC 6902 patch log, Drive append queue, RETIRE stream controls, and DuetUI task modules (arXiv:2509.13444).',
+        description: 'Unified MCP-Web single-tool bridge (arXiv:2612.19621) over the live Playground reactive state, Knowledge Packs, RFC 6902 patch actions, Drive append queue, RETIRE stream controls, and DuetUI task modules (arXiv:2509.13444).',
         inputSchema: {
             type: 'object',
             properties: {
@@ -73,6 +73,14 @@ export function buildMcpWebSingleToolSchema() {
                     type: 'string',
                     description: 'Short plain-English rationale recorded in the patch log and DuetUI loop.',
                 },
+                includeOutputs: {
+                    type: 'boolean',
+                    description: 'When false/omitted on read_state, truncates long branch outputs (>600 chars) to save context tokens.',
+                },
+                packQuery: {
+                    type: 'string',
+                    description: 'Optional substring filter for knowledgePacks in read_state.',
+                },
                 module: {
                     type: 'object',
                     description: 'Optional DuetUI task module descriptor when action is emit_duet_module.',
@@ -99,6 +107,14 @@ export function validateMcpWebRequest(raw) {
     const req = { action: typedAction };
     if (obj.summary !== undefined) {
         req.summary = String(obj.summary || '').trim().slice(0, 180);
+    }
+    if (typedAction === 'read_state') {
+        if (obj.includeOutputs !== undefined) {
+            req.includeOutputs = Boolean(obj.includeOutputs);
+        }
+        if (obj.packQuery !== undefined) {
+            req.packQuery = String(obj.packQuery || '').trim().slice(0, 80);
+        }
     }
     if (typedAction === 'patch_state') {
         if (typeof obj.baseRevision !== 'number' || !Number.isInteger(obj.baseRevision) || obj.baseRevision < 0) {
@@ -148,6 +164,17 @@ export function validateMcpWebRequest(raw) {
         if (!title) {
             return { ok: false, error: 'emit_duet_module module.title is required.' };
         }
+        const actionType = (['patch', 'queue_aikb', 'set_tab', 'toggle_split'].includes(String(m.actionType))
+            ? String(m.actionType)
+            : 'set_tab');
+        let validatedPatchOps;
+        if (actionType === 'patch' || m.patchOps !== undefined) {
+            const checked = sanitizeJsonPatchOps(m.patchOps);
+            if (!checked.ok) {
+                return { ok: false, error: `Invalid module.patchOps: ${checked.error}` };
+            }
+            validatedPatchOps = checked.ops;
+        }
         req.module = {
             id: String(m.id || `mcp_${Date.now().toString(36)}`).slice(0, 64),
             title,
@@ -156,16 +183,19 @@ export function validateMcpWebRequest(raw) {
                 : 'prompt_craft'),
             rationale: String(m.rationale || 'Proposed via MCP-Web bridge.').trim().slice(0, 180),
             ctaLabel,
-            actionType: (['patch', 'queue_aikb', 'set_tab', 'toggle_split'].includes(String(m.actionType))
-                ? String(m.actionType)
-                : 'set_tab'),
+            actionType,
             branchId: m.branchId === 'B' ? 'B' : 'A',
             targetTab: ALLOWED_TABS.includes(String(m.targetTab || '')) ? String(m.targetTab) : 'state',
-            patchOps: Array.isArray(m.patchOps) ? m.patchOps : undefined,
+            patchOps: validatedPatchOps,
             source: 'mcp_agent',
         };
     }
     return { ok: true, request: req };
+}
+function truncateOutputPreview(text, includeOutputs) {
+    if (includeOutputs || text.length <= 600)
+        return text;
+    return `${text.slice(0, 480)}\n...[truncated ${text.length - 480} chars; pass includeOutputs: true for full text]`;
 }
 export function executeMcpWebToolCall(args, context) {
     const validated = validateMcpWebRequest(args);
@@ -178,6 +208,19 @@ export function executeMcpWebToolCall(args, context) {
     const req = validated.request;
     const normalizedSnapshot = cloneSnapshot(context.snapshot);
     if (req.action === 'read_state') {
+        const includeOutputs = Boolean(req.includeOutputs);
+        const readSnapshot = cloneSnapshot(normalizedSnapshot);
+        readSnapshot.branchA.outputText = truncateOutputPreview(readSnapshot.branchA.outputText, includeOutputs);
+        readSnapshot.branchB.outputText = truncateOutputPreview(readSnapshot.branchB.outputText, includeOutputs);
+        const allPacks = context.knowledgePacks ?? [];
+        const query = (req.packQuery || '').toLowerCase();
+        const filteredPacks = query
+            ? allPacks.filter((p) => {
+                const haystack = `${p.id} ${p.title} ${p.subject || ''}`.toLowerCase();
+                return haystack.includes(query);
+            })
+            : allPacks;
+        const attachedPacks = allPacks.filter((p) => p.attached);
         return {
             isError: false,
             action: req.action,
@@ -193,9 +236,15 @@ export function executeMcpWebToolCall(args, context) {
                         pendingDriveQueue: context.pendingDriveQueue ?? 0,
                         steering: context.steering ?? null,
                         recentEdits: context.recentEdits ?? [],
-                        knowledgePacks: context.knowledgePacks ?? [],
+                        knowledgePacksSummary: {
+                            total: allPacks.length,
+                            returned: filteredPacks.length,
+                            attachedCount: attachedPacks.length,
+                            attachedTokensEst: attachedPacks.reduce((sum, p) => sum + (p.tokensEst || 0), 0),
+                        },
+                        knowledgePacks: filteredPacks,
                         allowedPatchPaths: ALLOWED_PATCH_PATHS,
-                        snapshot: normalizedSnapshot,
+                        snapshot: readSnapshot,
                     }),
                 },
             ],
@@ -306,6 +355,13 @@ export function executeMcpWebToolCall(args, context) {
 export function handleMcpWebJsonRpc(payload, context) {
     const id = payload?.id !== undefined ? payload.id : null;
     const method = String(payload?.method || '').trim();
+    if (method === 'ping' || method === 'notifications/initialized') {
+        return {
+            jsonrpc: '2.0',
+            id,
+            result: {},
+        };
+    }
     if (method === 'initialize') {
         return {
             jsonrpc: '2.0',
@@ -317,6 +373,7 @@ export function handleMcpWebJsonRpc(payload, context) {
                     name: 'ai-kb-playground-mcp-web',
                     version: '1.0.0',
                 },
+                instructions: 'Call playground_mcp_web with action=read_state before mutating via patch_state (using baseRevision from read_state).',
             },
         };
     }
@@ -365,6 +422,73 @@ export function createDuetContextLoop() {
         acceptedCount: 0,
         customModules: [],
     };
+}
+export function sanitizeDuetContextLoop(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return createDuetContextLoop();
+    }
+    const obj = raw;
+    const signals = [];
+    if (Array.isArray(obj.signals)) {
+        for (const item of obj.signals.slice(0, MAX_DUET_SIGNALS)) {
+            if (!item || typeof item !== 'object' || Array.isArray(item))
+                continue;
+            const sig = item;
+            const kind = String(sig.kind || '').trim();
+            if (!VALID_SIGNAL_KINDS.includes(kind))
+                continue;
+            signals.push({
+                id: String(sig.id || `duet_${signals.length}`).slice(0, 64),
+                kind,
+                actor: sig.actor === 'agent' ? 'agent' : 'human',
+                detail: String(sig.detail || kind).trim().slice(0, 110),
+                timestamp: typeof sig.timestamp === 'string' ? sig.timestamp.slice(0, 40) : new Date().toISOString(),
+            });
+        }
+    }
+    const dismissedModuleIds = Array.isArray(obj.dismissedModuleIds)
+        ? obj.dismissedModuleIds.map((x) => String(x || '').trim().slice(0, 64)).filter(Boolean).slice(-20)
+        : [];
+    const acceptedRaw = Number(obj.acceptedCount);
+    const acceptedCount = Number.isInteger(acceptedRaw) && acceptedRaw >= 0 ? acceptedRaw : 0;
+    let nextLoop = {
+        signals,
+        dismissedModuleIds,
+        acceptedCount,
+        customModules: [],
+    };
+    if (Array.isArray(obj.customModules)) {
+        for (const mod of obj.customModules.slice(0, MAX_CUSTOM_MODULES).reverse()) {
+            if (!mod || typeof mod !== 'object' || Array.isArray(mod))
+                continue;
+            const m = mod;
+            const actionType = ['patch', 'queue_aikb', 'set_tab', 'toggle_split'].includes(String(m.actionType))
+                ? String(m.actionType)
+                : 'set_tab';
+            let cleanOps;
+            if (actionType === 'patch') {
+                const checked = sanitizeJsonPatchOps(m.patchOps);
+                if (!checked.ok)
+                    continue;
+                cleanOps = checked.ops;
+            }
+            nextLoop = registerMcpDuetModule(nextLoop, {
+                id: typeof m.id === 'string' ? m.id : undefined,
+                title: typeof m.title === 'string' ? m.title : undefined,
+                focus: ['grounding', 'cost_latency', 'structure', 'export_aikb', 'prompt_craft'].includes(String(m.focus))
+                    ? String(m.focus)
+                    : 'prompt_craft',
+                rationale: typeof m.rationale === 'string' ? m.rationale : undefined,
+                ctaLabel: typeof m.ctaLabel === 'string' ? m.ctaLabel : undefined,
+                actionType,
+                branchId: m.branchId === 'B' ? 'B' : 'A',
+                targetTab: typeof m.targetTab === 'string' && ALLOWED_TABS.includes(m.targetTab) ? m.targetTab : 'state',
+                patchOps: cleanOps,
+            });
+        }
+        nextLoop.dismissedModuleIds = dismissedModuleIds;
+    }
+    return nextLoop;
 }
 export function recordDuetSignal(loop, signal) {
     const entry = {
@@ -563,7 +687,7 @@ export function sanitizeKnowledgePacks(raw) {
     if (!Array.isArray(raw))
         return [];
     const out = [];
-    for (const item of raw.slice(0, 32)) {
+    for (const item of raw.slice(0, 64)) {
         if (!item || typeof item !== 'object' || Array.isArray(item))
             continue;
         const rec = item;

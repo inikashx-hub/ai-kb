@@ -1,17 +1,21 @@
-export declare function expandStage1GraphHops({ targetTopics, targetGeneral, allTopics, generalShards, topicGraph, loadedShards, activeExam, activeSearchSubj, activeSearchTopicKey, includeMisc, predicates, outcomeFilter, subjectFilter, dateFrom, dateTo, recencyDays, referenceDate, maxHopTopics, maxHopGeneral, minEdgeScore, }?: Record<string, any>): {
+import { type HippoPprMeta, type HippoPprPassageScore } from "./hipporag-ppr.js";
+export declare function expandStage1GraphHops({ targetTopics, targetGeneral, allTopics, generalShards, topicGraph, loadedShards, activeExam, activeSearchSubj, activeSearchTopicKey, includeMisc, predicates, outcomeFilter, subjectFilter, dateFrom, dateTo, recencyDays, referenceDate, exam, examFilter, stage, stages, stageFilter, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, maxHopTopics, maxHopGeneral, minEdgeScore, entityBridge, bipartiteGraph, seedEntities, promptPrfEntities, query, rawQ, qTokObj, intent, enablePpr, pprAlpha, pprMaxIterations, pprChainTransitionShare, }?: Record<string, any>): {
     targetTopics: any[];
     targetGeneral: any[];
     graphExpandedTopicKeys: any[];
     graphExpandedGeneralIds: any[];
     graphEdgeReasons: Record<string, string>;
     graphCorroborationByKey: Record<string, any>;
+    pprScoresByKey: Record<string, number>;
+    pprTraceByKey: Record<string, HippoPprPassageScore>;
+    pprMeta: HippoPprMeta;
 };
 /**
  * O(1) Entity-to-Shard Bridge lookup (Bridge-RAG / hashed recall pointer pattern).
  * Probes query tokens, stems, currency variants, and adjacent hyphen/underscore bigrams
  * against catalog.entity_bridge to rescue shards missed by coarse FDE/title cutoffs.
  */
-export declare function lookupEntityBridge({ entityBridge, qTokObj, rawQ, allTopics, eligibleGen, existingTopicKeys, existingGeneralIds, activeExam, activeSearchSubj, activeSearchTopicKey, includeMisc, predicates, outcomeFilter, subjectFilter, dateFrom, dateTo, recencyDays, referenceDate, maxBridgeTopics, maxBridgeGeneral, }?: Record<string, any>): {
+export declare function lookupEntityBridge({ entityBridge, qTokObj, rawQ, allTopics, eligibleGen, existingTopicKeys, existingGeneralIds, activeExam, activeSearchSubj, activeSearchTopicKey, includeMisc, predicates, outcomeFilter, subjectFilter, dateFrom, dateTo, recencyDays, referenceDate, exam, examFilter, stage, stages, stageFilter, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, maxBridgeTopics, maxBridgeGeneral, }?: Record<string, any>): {
     bridgeTopics: never[];
     bridgeGeneral: never[];
     bridgeExpandedTopicKeys: never[];
@@ -36,7 +40,7 @@ export declare function resolveStage1FacetWeights({ intent, rawQ, qTokObj, facet
  * Wide, borderline-aware Stage-1 shard router (prevents truncated rerank-count misses) + multi-facet FDE decoupling + O(1) entity bridge + 1-hop graph expansion.
  * Keeps top `minTopics` and dynamically expands up to `maxTopics` whenever FDE / lexical tail stays competitive.
  */
-export declare function selectStage1Shards({ allTopics, generalShards, fdeEntries, fdeFacetIndexes, fdeTables, queryVecs, qTokObj, rawQ, sessLexByTopic, topicGraph, entityBridge, intent, facetWeights, activeExam, activeSearchSubj, activeSearchTopicKey, minTopics, maxTopics, includeMisc, predicates, policy, outcomeFilter, subjectFilter, dateFrom, dateTo, recencyDays, recencyBoost, recencyHalfLifeDays, referenceDate, expandGraph, maxHopTopics, maxBridgeTopics, maxBridgeGeneral, decodeEntryFde, clauseWeights, qbatConfig, qbatRole, }?: Record<string, any>): {
+export declare function selectStage1Shards({ allTopics, generalShards, fdeEntries, fdeFacetIndexes, fdeTables, queryVecs, qTokObj, rawQ, sessLexByTopic, topicGraph, entityBridge, intent, facetWeights, activeExam, activeSearchSubj, activeSearchTopicKey, minTopics, maxTopics, includeMisc, predicates, policy, outcomeFilter, subjectFilter, dateFrom, dateTo, recencyDays, recencyBoost, recencyHalfLifeDays, referenceDate, exam, examFilter, stage, stages, stageFilter, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, expandGraph, maxHopTopics, maxBridgeTopics, maxBridgeGeneral, decodeEntryFde, clauseWeights, qbatConfig, qbatRole, bipartiteGraph, seedEntities, promptPrfEntities, enablePpr, pprAlpha, }?: Record<string, any>): {
     targetTopics: any;
     targetGeneral: never[];
     bestClusterByTopic: Record<string, any>;
@@ -61,6 +65,9 @@ export declare function selectStage1Shards({ allTopics, generalShards, fdeEntrie
         prunedGeneral: number;
         prunedShards: number;
         policyPrunedShards: number;
+        curriculumPrunedTopics: number;
+        curriculumPrunedGeneral: number;
+        curriculumPrunedShards: number;
         policyBlockedByCode: Record<string, number>;
         fdeEntriesSkipped: number;
         filterSelectivity: number;
@@ -68,6 +75,8 @@ export declare function selectStage1Shards({ allTopics, generalShards, fdeEntrie
         activeFilters: any;
     };
     qbat: null;
+    pprScoresByKey?: undefined;
+    pprMeta?: undefined;
 } | {
     targetTopics: any[];
     targetGeneral: any[];
@@ -79,6 +88,8 @@ export declare function selectStage1Shards({ allTopics, generalShards, fdeEntrie
     graphExpandedTopicKeys: any[];
     graphExpandedGeneralIds: any[];
     graphEdgeReasons: Record<string, string>;
+    pprScoresByKey: Record<string, number>;
+    pprMeta: HippoPprMeta;
     bridgeExpandedTopicKeys: any[] | never[];
     bridgeExpandedGeneralIds: any[] | never[];
     bridgeReasons: Record<string, string> | {};
@@ -93,6 +104,9 @@ export declare function selectStage1Shards({ allTopics, generalShards, fdeEntrie
         prunedGeneral: number;
         prunedShards: number;
         policyPrunedShards: number;
+        curriculumPrunedTopics: number;
+        curriculumPrunedGeneral: number;
+        curriculumPrunedShards: number;
         policyBlockedByCode: Record<string, number>;
         fdeEntriesSkipped: number;
         filterSelectivity: number;
@@ -101,6 +115,8 @@ export declare function selectStage1Shards({ allTopics, generalShards, fdeEntrie
     };
     qbat: any;
 } | {
+    pprScoresByKey?: undefined;
+    pprMeta?: undefined;
     targetTopics: any[];
     targetGeneral: any;
     bestClusterByTopic: Record<string, any>;
@@ -125,6 +141,9 @@ export declare function selectStage1Shards({ allTopics, generalShards, fdeEntrie
         prunedGeneral: number;
         prunedShards: number;
         policyPrunedShards: number;
+        curriculumPrunedTopics: number;
+        curriculumPrunedGeneral: number;
+        curriculumPrunedShards: number;
         policyBlockedByCode: Record<string, number>;
         fdeEntriesSkipped: number;
         filterSelectivity: number;
@@ -169,6 +188,13 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
         outcomeFilter: string[] | null;
         subjectMode: string;
         subjects: string[] | null;
+        exam: string[] | null;
+        examMask: number;
+        stage: import("./curriculum.js").CurriculumStage[] | null;
+        stageMask: number;
+        syllabusNodes: string[] | null;
+        syllabusMask: number;
+        curriculumStrict: boolean;
         minDateMs: number;
         maxDateMs: number;
         recencyDays: number;
@@ -184,6 +210,9 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
             prunedGeneral: number;
             prunedShards: number;
             policyPrunedShards: number;
+            curriculumPrunedTopics: number;
+            curriculumPrunedGeneral: number;
+            curriculumPrunedShards: number;
             policyBlockedByCode: Record<string, number>;
             fdeEntriesSkipped: number;
             filterSelectivity: number;
@@ -193,6 +222,7 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
         stage2PrunedByOutcome: number;
         stage2PrunedBySubject: number;
         stage2PrunedByTemporal: number;
+        stage2PrunedByCurriculum: number;
         stage2PrunedByPolicy: number;
         stage2PrunedTotal: number;
         stageA: {
@@ -209,6 +239,8 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
     graphTopicSet: Set<string>;
     graphGenSet: Set<string>;
     graphEdgeReasons: Record<string, string>;
+    pprScoresByKey: Record<string, number>;
+    pprMeta: HippoPprMeta | null;
     bridgeTopicSet: Set<string>;
     bridgeGenSet: Set<string>;
     bridgeReasons: Record<string, string>;

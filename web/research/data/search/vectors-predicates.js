@@ -1,5 +1,6 @@
 // Vector math, RaBitQ binary sign packing, Int8 slab decoding, date/subject/outcome/policy predicates & PCA tree pruning.
 import { normalizeKbPolicyContext, evaluateKbItemPolicy } from "../../security/security-core.js";
+import { normalizeCurriculumPredicates, matchesCurriculumPredicates, } from "./curriculum.js";
 export const FDE_FACET_BUCKETS = ["concept", "trap", "problems"];
 export function normalizeFdeFacetGroup(facet = "") {
     const low = String(facet || "").trim().toLowerCase();
@@ -1133,6 +1134,7 @@ export function normalizeSearchPredicates(params = {}) {
     }
     const recencyHalfLifeDays = Math.max(1, Number(params.recencyHalfLifeDays) || (cue.hasRecencyCue ? cue.inferredHalfLifeDays : 30));
     const policy = normalizeKbPolicyContext(params.policy);
+    const curriculumPreds = normalizeCurriculumPredicates(params);
     const activeFilters = [];
     if (outcomeSet)
         activeFilters.push("outcome");
@@ -1142,6 +1144,10 @@ export function normalizeSearchPredicates(params = {}) {
         activeFilters.push("temporal");
     if (policy.enforced && policy.hasExplicitScopeRules)
         activeFilters.push("policy");
+    for (const cf of curriculumPreds.activeCurriculumFilters) {
+        if (!activeFilters.includes(cf))
+            activeFilters.push(cf);
+    }
     return {
         outcomeTargets,
         outcomeSet,
@@ -1158,12 +1164,14 @@ export function normalizeSearchPredicates(params = {}) {
         recencyBoost,
         recencyHalfLifeDays,
         policy,
+        ...curriculumPreds,
         activeFilters,
         hasHardPredicates: Boolean(outcomeSet ||
             hasTemporalFilter ||
             subjectSpec.mode !== "all" ||
             !includeMisc ||
-            (policy.enforced && policy.hasExplicitScopeRules)),
+            (policy.enforced && policy.hasExplicitScopeRules) ||
+            curriculumPreds.hasCurriculumPredicates),
     };
 }
 export function itemMatchesSubjectPredicate(target, subjectSpec, includeMisc = true) {
@@ -1198,6 +1206,10 @@ export function matchesSearchPredicates(target, predicates, opts = {}) {
     if (predicates.policy?.enforced) {
         const polVerdict = evaluateKbItemPolicy(target, predicates.policy, { isShardMeta });
         if (!polVerdict.allowed)
+            return false;
+    }
+    if (predicates.hasCurriculumPredicates) {
+        if (!matchesCurriculumPredicates(target, predicates, { isShardMeta }))
             return false;
     }
     if (isShardMeta && target.shard_id === "misc" && !predicates.includeMisc) {
@@ -1263,6 +1275,11 @@ export function matchesSearchPredicates(target, predicates, opts = {}) {
 function _pcaNodeMatchesPredicates(node, predicates) {
     if (!node || !predicates || !predicates.hasHardPredicates)
         return true;
+    if (predicates.hasCurriculumPredicates) {
+        if (!matchesCurriculumPredicates(node, predicates, { isShardMeta: true })) {
+            return false;
+        }
+    }
     if (predicates.outcomeSet && predicates.outcomeSet.size > 0 && Array.isArray(node.outcomes)) {
         if (!node.outcomes.some((o) => predicates.outcomeSet.has(String(o || "").trim().toUpperCase()))) {
             return false;
@@ -1294,6 +1311,22 @@ function _preparePcaNode(node, leafCounterRef) {
         predMeta.outcomes = node.outcomes;
     if (Array.isArray(node.subjects) && node.subjects.length)
         predMeta.subjects = node.subjects;
+    if (Array.isArray(node.exams) && node.exams.length)
+        predMeta.exams = node.exams;
+    if (Array.isArray(node.stages) && node.stages.length)
+        predMeta.stages = node.stages;
+    if (Array.isArray(node.syllabusNodes ?? node.syllabus_nodes) && (node.syllabusNodes ?? node.syllabus_nodes).length) {
+        predMeta.syllabus_nodes = node.syllabusNodes ?? node.syllabus_nodes;
+    }
+    if (Number.isFinite(Number(node.examMask ?? node.exam_mask)) && Number(node.examMask ?? node.exam_mask) > 0) {
+        predMeta.exam_mask = Number(node.examMask ?? node.exam_mask);
+    }
+    if (Number.isFinite(Number(node.stageMask ?? node.stage_mask)) && Number(node.stageMask ?? node.stage_mask) > 0) {
+        predMeta.stage_mask = Number(node.stageMask ?? node.stage_mask);
+    }
+    if (Number.isFinite(Number(node.syllabusMask ?? node.syllabus_mask)) && Number(node.syllabusMask ?? node.syllabus_mask) > 0) {
+        predMeta.syllabus_mask = Number(node.syllabusMask ?? node.syllabus_mask);
+    }
     if (node.minDate)
         predMeta.minDate = String(node.minDate);
     if (node.maxDate)

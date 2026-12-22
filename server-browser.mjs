@@ -226,7 +226,7 @@ export async function fetchPublicHtmlWithRedirectGuard(
         signal: ctrl.signal,
         headers: {
           'User-Agent': 'Mozilla/5.0 (compatible; AI-KB-Duet-Study/1.0)',
-          Accept: 'text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.8',
+          Accept: 'text/html,application/xhtml+xml,application/pdf;q=0.9,text/plain,application/json;q=0.9,*/*;q=0.8',
         },
       });
 
@@ -238,16 +238,27 @@ export async function fetchPublicHtmlWithRedirectGuard(
       }
 
       const contentType = String(resp.headers.get('content-type') || '').toLowerCase();
-      const bodyText = await resp.text();
+      const rawBuf = new Uint8Array(await resp.arrayBuffer());
       if (!resp.ok) {
         const err = new Error(`Target site returned HTTP ${resp.status}`);
         err.status = resp.status >= 400 && resp.status < 500 ? 400 : 502;
         throw err;
       }
+      const hasPdfMagic =
+        rawBuf.length >= 4 &&
+        rawBuf[0] === 0x25 &&
+        rawBuf[1] === 0x50 &&
+        rawBuf[2] === 0x44 &&
+        rawBuf[3] === 0x46;
+      const isPdf = contentType.includes('application/pdf') || /\.pdf(?:$|\?)/i.test(check.url) || hasPdfMagic;
+      const cappedBuf = rawBuf.length > 4_000_000 ? rawBuf.subarray(0, 4_000_000) : rawBuf;
+      const bodyText = isPdf ? '' : new TextDecoder('utf-8', { fatal: false }).decode(rawBuf);
       return {
         finalUrl: check.url,
         status: resp.status,
         contentType,
+        isPdf,
+        bodyBuffer: cappedBuf,
         body: bodyText.slice(0, 600_000),
       };
     }
@@ -2073,6 +2084,10 @@ export async function runWebBrowseExtract(
         headings: extracted.headings,
         links: extracted.links,
         interactiveElements,
+        ...(extracted.tables?.length ? { tables: extracted.tables } : {}),
+        ...(extracted.layoutGraphSummary ? { layoutGraphSummary: extracted.layoutGraphSummary } : {}),
+        ...(extracted.colpaliPatches?.length ? { colpaliPatches: extracted.colpaliPatches } : {}),
+        ...(extracted.pageCount ? { pageCount: extracted.pageCount } : {}),
         loginWall,
         reusedBrowser,
         reusedLivePage,
@@ -2138,6 +2153,10 @@ export async function runWebBrowseExtract(
     headings: extracted.headings,
     links: extracted.links,
     interactiveElements: extracted.interactiveElements,
+    ...(extracted.tables?.length ? { tables: extracted.tables } : {}),
+    ...(extracted.layoutGraphSummary ? { layoutGraphSummary: extracted.layoutGraphSummary } : {}),
+    ...(extracted.colpaliPatches?.length ? { colpaliPatches: extracted.colpaliPatches } : {}),
+    ...(extracted.pageCount ? { pageCount: extracted.pageCount } : {}),
     loginWall,
   };
 }

@@ -4,6 +4,7 @@ import { validatePublicWebUrl } from "../workspace/web-runner.js";
 import { tokenizeQuery } from "../data/search/lexical.js";
 import { detectCrossSourceContradictions, sanitizeRankerText } from "../data/search/rerank-cdu.js";
 import {
+  type CurriculumGateSummary,
   type KbCatalogPrfAnchorResult,
   type LocatedQuoteSpan,
   type LocalKbSearchHit,
@@ -47,6 +48,16 @@ import {
   type EvidencePruningStats,
   chunkWebMarkdownBlocks,
 } from "./web-search-evidence.js";
+import type {
+  ColPaliPagePatch,
+  ExtractedTable,
+  LayoutGraphSummary,
+} from "./web-search-layout.js";
+import {
+  type BiTemporalSupersessionEdge,
+  normalizeFactKey,
+  normalizeTemporalDateIso,
+} from "./web-search-ingest.js";
 interface WebQtyClaim {
   sourceKey: string;
   url: string;
@@ -233,12 +244,49 @@ export function detectWebSourceContradictions(
     const c2 = sortedClaims[1] || {};
     const newerYear = Number(c1.year || 0);
     const olderYear = Number(c2.year || 0);
+    const newerDateIso = normalizeTemporalDateIso(c1.publishedDate || newerYear, "");
+    const olderDateIso = normalizeTemporalDateIso(c2.publishedDate || olderYear, "");
+    const hasTemporalOrder = Boolean(newerDateIso && olderDateIso && newerDateIso > olderDateIso);
     const tag1 = c1.citeKey ? `[${c1.citeKey}]` : c1.title || "Source A";
     const tag2 = c2.citeKey ? `[${c2.citeKey}]` : c2.title || "Source B";
     const highlightedNote =
       newerYear && olderYear && newerYear !== olderYear
         ? `${tag1} (${newerYear}) states ${c1.valueText} while ${tag2} (${olderYear}) states ${c2.valueText} — newer ${newerYear} source (${tag1}) supersedes earlier figure.`
-        : `${tag1} states ${c1.valueText} vs ${tag2} stating ${c2.valueText} — verify latest policy/spec.`;
+        : hasTemporalOrder
+          ? `${tag1} (${newerDateIso}) states ${c1.valueText} while ${tag2} (${olderDateIso}) states ${c2.valueText} — newer ${newerDateIso} source (${tag1}) supersedes earlier figure.`
+          : `${tag1} states ${c1.valueText} vs ${tag2} stating ${c2.valueText} — verify latest policy/spec.`;
+
+    let supersessionEdge: BiTemporalSupersessionEdge | undefined;
+    if (hasTemporalOrder && c1.valueText && c2.valueText && String(c1.valueText).toLowerCase() !== String(c2.valueText).toLowerCase()) {
+      const factKey = normalizeFactKey(String(conflict?.topicLabel || "policy_metric"), String(conflict?.unit || "num"));
+      const oldFp = computeContentFingerprint(`${factKey}|${c2.valueText}|${olderDateIso}|${c2.url || ""}`).slice(0, 10);
+      const newFp = computeContentFingerprint(`${factKey}|${c1.valueText}|${newerDateIso}|${c1.url || ""}`).slice(0, 10);
+      const supersedesId = `fact:${factKey.replace(/[^a-z0-9:_-]+/gi, "_").slice(0, 40)}:${olderDateIso}:${oldFp}`;
+      const newFactId = `fact:${factKey.replace(/[^a-z0-9:_-]+/gi, "_").slice(0, 40)}:${newerDateIso}:${newFp}`;
+      const n1 = typeof c1.normVal === "number" ? c1.normVal : undefined;
+      const n2 = typeof c2.normVal === "number" ? c2.normVal : undefined;
+      const numericDelta = n1 !== undefined && n2 !== undefined ? Number((n1 - n2).toFixed(4)) : undefined;
+      supersessionEdge = {
+        edgeId: `edge:${computeContentFingerprint(`${supersedesId}->${newFactId}`).slice(0, 12)}`,
+        factKey,
+        label: String(conflict?.topicLabel || factKey),
+        supersedes_id: supersedesId,
+        new_fact_id: newFactId,
+        old_value: String(c2.valueText),
+        new_value: String(c1.valueText),
+        unit: String(conflict?.unit || "num"),
+        ...(numericDelta !== undefined ? { numeric_delta: numericDelta } : {}),
+        valid_from: newerDateIso,
+        valid_to: newerDateIso,
+        ingested_at: new Date().toISOString(),
+        ...(c2.url ? { older_url: String(c2.url) } : {}),
+        ...(c1.url ? { newer_url: String(c1.url) } : {}),
+        older_date: olderDateIso,
+        newer_date: newerDateIso,
+        reason: "contradiction_temporal_supersession",
+        isTemporalSupersession: true,
+      };
+    }
 
     return {
       ...conflict,
@@ -248,6 +296,8 @@ export function detectWebSourceContradictions(
       ...(c1.url ? { newerUrl: c1.url } : {}),
       ...(c2.citeKey ? { olderCiteKey: c2.citeKey } : {}),
       ...(olderYear ? { olderYear } : {}),
+      ...(c2.url ? { olderUrl: c2.url } : {}),
+      ...(supersessionEdge ? { supersessionEdge } : {}),
       recencyNote: highlightedNote,
     };
   };
@@ -1102,6 +1152,7 @@ export function formatRealtimeSearchMcpResult({
   prfByUrl,
   temporalPolicy,
   evidencePruning,
+  curriculumGate,
   allowLoopbackForTest = false,
   blockedUrlsCount = 0,
 }: {
@@ -1128,6 +1179,7 @@ export function formatRealtimeSearchMcpResult({
   prfByUrl?: Map<string, WebPromptPrfFeatures> | Record<string, WebPromptPrfFeatures>;
   temporalPolicy?: TemporalWebSearchPolicy;
   evidencePruning?: EvidencePruningStats;
+  curriculumGate?: CurriculumGateSummary | null;
   allowLoopbackForTest?: boolean;
   blockedUrlsCount?: number;
 }) {
@@ -1192,6 +1244,7 @@ export function formatRealtimeSearchMcpResult({
       if (orig.authorityTier) ch.authorityTier = orig.authorityTier;
       if (typeof orig.llmVerified === "boolean") ch.llmVerified = orig.llmVerified;
       if (typeof orig.debiasedConsensus === "boolean") ch.debiasedConsensus = orig.debiasedConsensus;
+      if (orig.syllabusMeta) ch.syllabusMeta = orig.syllabusMeta;
     }
     const tg = sanitizeWebEvidenceField(orig?.title || ch.title, { maxChars: 180, fieldName: "hit_title" });
     trackGuard(tg);
@@ -1337,6 +1390,18 @@ export function formatRealtimeSearchMcpResult({
     `Query: ${sanitizeRankerText(query, 320)}`,
   ];
   if (domains.length) lines.push(`Domains: ${domains.join(", ")}`);
+  const effectiveGate = curriculumGate || kbPrfContext?.curriculumGate || null;
+  if (effectiveGate?.active) {
+    const gateParts = [
+      effectiveGate.exams?.length ? `exam=${effectiveGate.exams.join(",")}` : "",
+      effectiveGate.stages?.length ? `stage=${effectiveGate.stages.join(",")}` : "",
+      effectiveGate.syllabusNodes?.length ? `syllabus=${effectiveGate.syllabusNodes.join(",")}` : "",
+      typeof effectiveGate.prunedCount === "number" && effectiveGate.prunedCount > 0
+        ? `pruned=${effectiveGate.prunedCount}`
+        : "",
+    ].filter(Boolean);
+    if (gateParts.length) lines.push(`Curriculum Gate: ${gateParts.join(" | ")}`);
+  }
   if (kbPrfContext?.anchorTerms?.length) {
     lines.push(
       `KB P-PRF Anchors (${kbPrfContext.matchedTopics.length || 1} topic): ${kbPrfContext.anchorTerms.join(", ")}`
@@ -1399,6 +1464,8 @@ export function formatRealtimeSearchMcpResult({
           h?.prefetched ? "full-passage" : "",
           h?.subQueryMatches && h.subQueryMatches > 1 ? `${h.subQueryMatches}x` : "",
           h?.llmVerified ? "verified" : "",
+          h?.syllabusMeta ? `${h.syllabusMeta.exam}/${h.syllabusMeta.stage}/${h.syllabusMeta.subject}` : "",
+          h?.syllabusMeta?.circularId ? `circ=${h.syllabusMeta.circularId}` : "",
           `rrf=${u.unifiedRrfScore.toFixed(4)}`,
         ]
           .filter(Boolean)
@@ -1417,6 +1484,8 @@ export function formatRealtimeSearchMcpResult({
         h.prefetched ? "full-passage" : "",
         h.subQueryMatches && h.subQueryMatches > 1 ? `${h.subQueryMatches}x` : "",
         h.llmVerified ? "verified" : "",
+        h.syllabusMeta ? `${h.syllabusMeta.exam}/${h.syllabusMeta.stage}/${h.syllabusMeta.subject}` : "",
+        h.syllabusMeta?.circularId ? `circ=${h.syllabusMeta.circularId}` : "",
       ]
         .filter(Boolean)
         .join(", ");
@@ -1468,6 +1537,7 @@ export function formatRealtimeSearchMcpResult({
       ...(residualSearch ? { residualSearch } : {}),
       ...(temporalPolicy ? { temporalPolicy } : {}),
       ...(evidencePruning ? { evidencePruning } : {}),
+      ...(effectiveGate?.active ? { curriculumGate: effectiveGate } : {}),
     },
   };
 }
@@ -1494,6 +1564,9 @@ export function formatPassageMcpResult({
   usedLateInteraction = false,
   publishedDate = "",
   prfFeatures,
+  tables = [],
+  layoutGraphSummary,
+  colpaliPatches = [],
   allowLoopbackForTest = false,
 }: {
   url: string;
@@ -1517,6 +1590,9 @@ export function formatPassageMcpResult({
   usedLateInteraction?: boolean;
   publishedDate?: string;
   prfFeatures?: WebPromptPrfFeatures | null;
+  tables?: ExtractedTable[];
+  layoutGraphSummary?: LayoutGraphSummary;
+  colpaliPatches?: ColPaliPagePatch[];
   allowLoopbackForTest?: boolean;
 }) {
   const resolvedUrl = finalUrl || url;
@@ -1621,10 +1697,36 @@ export function formatPassageMcpResult({
           })
         : null;
 
+  const cleanTables = (Array.isArray(tables) ? tables : []).slice(0, 12).map(t => ({
+    tableId: t.tableId,
+    headers: t.headers,
+    rowCount: t.rowCount,
+    colCount: t.colCount,
+    pageStart: t.pageStart,
+    pageEnd: t.pageEnd,
+    ...(t.caption ? { caption: t.caption } : {}),
+    ...(t.sectionHeading ? { sectionHeading: t.sectionHeading } : {}),
+    ...(Array.isArray(t.consolidatedFromPages) ? { consolidatedFromPages: t.consolidatedFromPages } : {}),
+    cellProvenanceCount: Array.isArray(t.cellProvenance) ? t.cellProvenance.length : 0,
+  }));
+  const cleanPatches = (Array.isArray(colpaliPatches) ? colpaliPatches : []).slice(0, 16);
+
   const headerLines = [
     `[W1] **${displayTitle}** — ${resolvedUrl}`,
     `Extraction: ${mode}${shadowTag} | Cache: ${resolvedPolicy.tier} (${Math.round(resolvedPolicy.ttlMs / 1000)}s) | Budget: ${safePassageText.length}/${fullLength || safePassageText.length} chars${pruneTag}${focusQuery ? ` | Focus: ${sanitizeRankerText(focusQuery, 160)}` : ""}${injectionGuard.flagged ? ` | Security: ${injectionGuard.risk}_injection_neutralized` : ""}`,
   ];
+  if (cleanTables.length || cleanPatches.length || layoutGraphSummary) {
+    const tableIdsTag = cleanTables.length
+      ? `${cleanTables.length} table${cleanTables.length === 1 ? "" : "s"} (${cleanTables.map(t => t.tableId).join(", ")})`
+      : "0 tables";
+    const consolidatedCount = cleanTables.filter(
+      t => Array.isArray(t.consolidatedFromPages) && t.consolidatedFromPages.length > 1
+    ).length;
+    const pagesTag = layoutGraphSummary?.pageCount ? ` | Pages: ${layoutGraphSummary.pageCount}` : "";
+    const consTag = consolidatedCount > 0 ? ` | Consolidated: ${consolidatedCount}` : "";
+    const patchTag = cleanPatches.length ? ` | ColPali Patches: ${cleanPatches.length}` : "";
+    headerLines.push(`Layout (LAD-RAG/LingDT): ${tableIdsTag}${consTag}${pagesTag}${patchTag}`);
+  }
   if (effectivePrf?.headerLine) {
     headerLines.push(effectivePrf.headerLine);
   }
@@ -1652,6 +1754,9 @@ export function formatPassageMcpResult({
       ...(usedLateInteraction ? { usedLateInteraction } : {}),
       ...(shadowRouteId ? { shadowRouteId } : {}),
       ...(cleanLearned.length ? { learnedShadowRoutes: cleanLearned, learnedShadowRoutesCount: cleanLearned.length } : {}),
+      ...(cleanTables.length ? { tables: cleanTables } : {}),
+      ...(layoutGraphSummary ? { layoutGraphSummary } : {}),
+      ...(cleanPatches.length ? { colpaliPatches: cleanPatches } : {}),
       fullLength,
       excerptLength: safePassageText.length,
       fingerprint: contentFingerprint,
@@ -1676,6 +1781,7 @@ export function formatVerifyClaimsMcpResult({
   conflicts = [],
   summaryStats,
   usedCachedChunksCount = 0,
+  kbPromotion = null,
   allowLoopbackForTest = false,
 }: {
   verdicts: Array<{
@@ -1692,9 +1798,27 @@ export function formatVerifyClaimsMcpResult({
   hits: SearchHit[];
   backend: WebSearchProvider | "cached_chunks";
   referenceReadErrors?: Array<{ url: string; reason: string }>;
-  conflicts?: any[];
+  conflicts?: Array<{
+    topicLabel?: string;
+    recencyNote?: string;
+    newerYear?: number | string;
+    newerCiteKey?: string;
+    [key: string]: unknown;
+  }>;
   summaryStats?: WebVerifySummaryStats;
   usedCachedChunksCount?: number;
+  kbPromotion?: {
+    ok?: boolean;
+    promotedCount?: number;
+    rejectedCount?: number;
+    skippedCount?: number;
+    epoch?: number;
+    withMuveraFdeCount?: number;
+    withLshCount?: number;
+    consolidated?: boolean;
+    slabVersion?: number;
+    pendingDeltaCount?: number;
+  } | null;
   allowLoopbackForTest?: boolean;
 }) {
   const { hits: safeUrlHits, blockedUrls } = filterSafePublicWebHits(hits, { allowLoopbackForTest });
@@ -1790,8 +1914,12 @@ export function formatVerifyClaimsMcpResult({
   });
 
   const cacheNote = usedCachedChunksCount > 0 ? ` | cachedChunks: ${usedCachedChunksCount}` : "";
+  const promoNote =
+    kbPromotion && (Number(kbPromotion.promotedCount || 0) > 0 || kbPromotion.consolidated)
+      ? ` | MVCC promoted: ${Number(kbPromotion.promotedCount || 0)}${kbPromotion.withMuveraFdeCount ? ` (FDE:${kbPromotion.withMuveraFdeCount})` : ""}${kbPromotion.consolidated ? ` [consolidated v${kbPromotion.slabVersion || 1}]` : ""}`
+      : "";
   const lines: string[] = [
-    `[Web Claim Verification | backend: ${backend}${cacheNote} | SemanticCite: ${computedStats.supported} Supported, ${computedStats.partiallySupported} Partially Supported, ${computedStats.unsupported} Unsupported, ${computedStats.uncertain} Uncertain${injectionGuard.flagged ? ` | security: ${injectionGuard.risk}_injection_neutralized` : ""}]`,
+    `[Web Claim Verification | backend: ${backend}${cacheNote}${promoNote} | SemanticCite: ${computedStats.supported} Supported, ${computedStats.partiallySupported} Partially Supported, ${computedStats.unsupported} Unsupported, ${computedStats.uncertain} Uncertain${injectionGuard.flagged ? ` | security: ${injectionGuard.risk}_injection_neutralized` : ""}]`,
     "",
     "## Claim Verdicts",
   ];
@@ -1847,6 +1975,7 @@ export function formatVerifyClaimsMcpResult({
       typedPayload,
       ...(safeConflicts.length ? { conflicts: safeConflicts } : {}),
       ...(usedCachedChunksCount > 0 ? { usedCachedChunksCount } : {}),
+      ...(kbPromotion ? { kbPromotion } : {}),
     },
   };
 }
@@ -1861,6 +1990,9 @@ export function formatWatchDeltaMcpResult({
   fingerprint = "",
   hits = [],
   warnings = [],
+  conflicts = [],
+  supersessions = null,
+  cacheInvalidation = null,
   allowLoopbackForTest = false,
 }: {
   target: string;
@@ -1872,6 +2004,28 @@ export function formatWatchDeltaMcpResult({
   fingerprint?: string;
   hits?: SearchHit[];
   warnings?: string[];
+  conflicts?: Array<{
+    topicLabel?: string;
+    recencyNote?: string;
+    newerYear?: number | string;
+    newerCiteKey?: string;
+    supersessionEdge?: Partial<BiTemporalSupersessionEdge>;
+    [key: string]: unknown;
+  }>;
+  supersessions?: {
+    edges?: BiTemporalSupersessionEdge[];
+    epoch?: number;
+    invalidatedCount?: number;
+    upsertedCount?: number;
+    totalFacts?: number;
+    currentFacts?: number;
+    supersededFacts?: number;
+    [key: string]: unknown;
+  } | null;
+  cacheInvalidation?: {
+    searchEntriesInvalidated?: number;
+    passageEntriesInvalidated?: number;
+  } | null;
   allowLoopbackForTest?: boolean;
 }) {
   const { hits: safeUrlHits, blockedUrls } = filterSafePublicWebHits(hits, { allowLoopbackForTest });
@@ -1886,6 +2040,8 @@ export function formatWatchDeltaMcpResult({
   if (blockedUrls.length > 0) {
     cleanWarnings.push(`Blocked ${blockedUrls.length} non-public/unsafe URL candidate(s) by SSRF guard.`);
   }
+  const safeConflicts = Array.isArray(conflicts) ? conflicts : [];
+  const safeEdges = Array.isArray(supersessions?.edges) ? supersessions.edges : [];
   const injectionGuard: WebInjectionGuardSummary = {
     flagged: summaryGuard.flagged,
     risk: summaryGuard.risk,
@@ -1900,18 +2056,40 @@ export function formatWatchDeltaMcpResult({
     summaryBullets: safeSummary
       ? safeSummary.split(/\n+/).map(l => l.trim()).filter(Boolean).slice(0, 6)
       : [],
-    keyEntities: fingerprint ? [{ kind: "fingerprint", value: fingerprint }] : [],
+    keyEntities: [
+      ...(fingerprint ? [{ kind: "fingerprint", value: fingerprint }] : []),
+      ...safeEdges.slice(0, 4).map(e => ({ kind: "supersedes", value: `${e.label}: ${e.old_value} -> ${e.new_value} (${e.valid_from})` })),
+    ],
     hits: cleanHits,
     injectionGuard,
     allowLoopbackForTest,
   });
 
   const lines: string[] = [
-    `[Web Watch Delta | mode: ${isUrl ? "url_snapshot" : "topic_feed"} | backend: ${backend} | window: ${recencyDays}d${injectionGuard.flagged ? ` | security: ${injectionGuard.risk}_injection_neutralized` : ""}]`,
+    `[Web Watch Delta | mode: ${isUrl ? "url_snapshot" : "topic_feed"} | backend: ${backend} | window: ${recencyDays}d${safeEdges.length ? ` | superseded: ${safeEdges.length}` : ""}${injectionGuard.flagged ? ` | security: ${injectionGuard.risk}_injection_neutralized` : ""}]`,
     `Target: ${sanitizeRankerText(target, 320)}${sinceIso ? ` (since ${sinceIso})` : ""}`,
   ];
   if (fingerprint) lines.push(`Snapshot Fingerprint: ${fingerprint}`);
+  if (safeEdges.length > 0) {
+    lines.push("", "## Bi-Temporal Fact Supersessions");
+    for (const e of safeEdges.slice(0, 8)) {
+      lines.push(
+        `- **${sanitizeRankerText(e.label, 80)}**: ${sanitizeRankerText(e.old_value, 40)} → **${sanitizeRankerText(e.new_value, 40)}** (valid_from: ${e.valid_from}, old valid_to: ${e.valid_to}, supersedes_id: \`${e.supersedes_id}\`)`
+      );
+    }
+    if (cacheInvalidation && ((cacheInvalidation.searchEntriesInvalidated || 0) > 0 || (cacheInvalidation.passageEntriesInvalidated || 0) > 0)) {
+      lines.push(
+        `- Cache invalidated: ${cacheInvalidation.searchEntriesInvalidated || 0} search, ${cacheInvalidation.passageEntriesInvalidated || 0} passage entry(ies).`
+      );
+    }
+  }
   lines.push("", "## Observed Fresh Content & Changes", safeSummary || "No recent delta detected.");
+  if (safeConflicts.length > 0) {
+    lines.push("", "## Detected Source Conflicts / Updates");
+    for (const c of safeConflicts.slice(0, 4)) {
+      if (c.recencyNote) lines.push(`- ${sanitizeRankerText(c.recencyNote, 260)}`);
+    }
+  }
   if (cleanHits.length) {
     lines.push("", "## Fresh Sources");
     for (const h of cleanHits) {
@@ -1933,6 +2111,9 @@ export function formatWatchDeltaMcpResult({
       summary: safeSummary,
       hits: cleanHits,
       warnings: cleanWarnings,
+      ...(safeConflicts.length ? { conflicts: safeConflicts } : {}),
+      ...(supersessions ? { supersessions } : {}),
+      ...(cacheInvalidation ? { cacheInvalidation } : {}),
       injectionGuard,
       typedPayload,
     },

@@ -1,4 +1,5 @@
 import { type SearchHit, type TemporalWebSearchPolicy, type WebAuthorityTier } from "./web-search-normalize.js";
+import type { ColPaliPagePatch } from "./web-search-layout.js";
 export interface WebMarkdownChunk {
     chunkId: string;
     idx: number;
@@ -7,6 +8,12 @@ export interface WebMarkdownChunk {
     url: string;
     text: string;
     rawChars: number;
+    isTable?: boolean;
+    tableId?: string;
+    tableHeaders?: string[];
+    pageRange?: string;
+    isChartRegion?: boolean;
+    chartId?: string;
 }
 export interface EvidencePruningStats {
     chunksEvaluated: number;
@@ -45,7 +52,7 @@ export declare function pruneChunkContextAwareSentences(chunkText?: string, { he
     sentencesKept: number;
     dedupedSpans: number;
 };
-export declare function prunePassageWithHybridEvidence({ fullMarkdown, url, title, focusQuery, maxChars, queryVecs, clauseWeights, chunkVecsById, nowMs, publishedAt, recencyHalfLifeDays, recencyBoost, }?: {
+export declare function prunePassageWithHybridEvidence({ fullMarkdown, url, title, focusQuery, maxChars, queryVecs, clauseWeights, chunkVecsById, colpaliPatches, patchVecsById, nowMs, publishedAt, recencyHalfLifeDays, recencyBoost, }?: {
     fullMarkdown?: string;
     url?: string;
     title?: string;
@@ -54,6 +61,8 @@ export declare function prunePassageWithHybridEvidence({ fullMarkdown, url, titl
     queryVecs?: number[][];
     clauseWeights?: number[];
     chunkVecsById?: Map<string, number[]> | Record<string, number[]>;
+    colpaliPatches?: ColPaliPagePatch[];
+    patchVecsById?: Map<string, number[]> | Record<string, number[]>;
     nowMs?: number;
     publishedAt?: string;
     recencyHalfLifeDays?: number;
@@ -112,7 +121,7 @@ export declare function computeWebCandidateRiskSignals({ url, domain, rawTitle, 
     riskBump: number;
     reasons: string[];
 };
-export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesByUrl, temporalPolicy, queryVecs, clauseWeights, docVecsByUrl, chunkVecsByUrl, maxHits, nowMs, }?: {
+export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesByUrl, temporalPolicy, queryVecs, clauseWeights, docVecsByUrl, chunkVecsByUrl, exam, exams, stage, stages, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, maxHits, nowMs, }?: {
     query?: string;
     hits?: SearchHit[];
     prefetchedPassagesByUrl?: Map<string, {
@@ -125,6 +134,15 @@ export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesB
     clauseWeights?: number[];
     docVecsByUrl?: Map<string, number[][]> | Record<string, number[][]>;
     chunkVecsByUrl?: Map<string, Record<string, number[]> | Map<string, number[]>> | Record<string, any>;
+    exam?: string;
+    exams?: string[];
+    stage?: string;
+    stages?: string[];
+    stageMask?: number;
+    syllabusNode?: string;
+    syllabusNodes?: string[];
+    syllabusMask?: number;
+    curriculumStrict?: boolean;
     maxHits?: number;
     nowMs?: number;
 }): {
@@ -132,6 +150,7 @@ export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesB
     candidates: any[];
     temporalPolicy: TemporalWebSearchPolicy;
     evidencePruning: EvidencePruningStats;
+    curriculumPrunedCount?: number;
 };
 export declare function buildWebFilterCandidatePool(rerankedCandidates?: any[], maxPool?: number): any[];
 export declare function applyWebAmbiguityFilterResults({ rerankedCandidates, rerankedHits, parsedVerdict, query, maxPool, }: {

@@ -927,7 +927,8 @@ export function evaluatePeemHeuristic(
   prompt: string,
   response: string,
   evidence: readonly PlaygroundEvidenceChunk[] = [],
-  systemInstruction = ''
+  systemInstruction = '',
+  precomputedCiteReport?: CiteGuardReport
 ): PeemReport {
   const p = String(prompt || '').trim();
   const r = String(response || '').trim();
@@ -947,7 +948,7 @@ export function evaluatePeemHeuristic(
   );
   const fairnessScore = clamp1to5(hasBiasCue ? 2.2 : 4.6);
 
-  const citeReport = auditCiteGuardSentences(r, evidence);
+  const citeReport = precomputedCiteReport ?? auditCiteGuardSentences(r, evidence);
   const hasOutput = wordsR > 0;
   const responseQueryOverlap = jaccardSimilarity(tokenizeContent(p), tokenizeContent(r));
   const hasHedgingHype = /\b(miracle|guaranteed|100% certain|undoubtedly|amazingly)\b/i.test(r);

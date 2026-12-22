@@ -2,6 +2,7 @@
 import { simpleStem, editDistLE, prepItemBm25, } from "./lexical.js";
 import { dotFloat, decodeInt8B64, } from "./vectors-predicates.js";
 import { inferItemHierarchyProfile } from "./hierarchy.js";
+import { resolveItemCurriculumProfile } from "./curriculum.js";
 export function buildMuveraProjectionTables(cfg = {}) {
     const dim = cfg.mrl_dim || 256;
     const reps = cfg.reps || 8;
@@ -1421,6 +1422,22 @@ export function buildFlixShardIndex(shardData) {
         const hier = inferItemHierarchyProfile(it);
         if (hier?.granularity)
             addPred(`g:${hier.granularity}`, i);
+        const curProf = resolveItemCurriculumProfile(it);
+        if (curProf.exams.length > 0) {
+            addPred("e_tagged", i);
+            for (const ex of curProf.exams)
+                addPred(`e:${ex}`, i);
+        }
+        if (curProf.stages.length > 0) {
+            addPred("st_tagged", i);
+            for (const st of curProf.stages)
+                addPred(`st:${st}`, i);
+        }
+        if (curProf.syllabusNodes.length > 0) {
+            addPred("sn_tagged", i);
+            for (const sn of curProf.syllabusNodes)
+                addPred(`sn:${sn}`, i);
+        }
     }
     const nw = (n + 31) >>> 5;
     const sortedTerms = Array.from(termSets.keys()).sort();
@@ -1513,7 +1530,49 @@ export function queryFlixShard(shardData, { qTokObj = { origTokens: [], synToken
         }
         outcomeMask = outUnion;
     }
-    const predMask = subjectMask.andWith(outcomeMask);
+    const resolveCurriculumMask = (targets, prefix, taggedKey, strict) => {
+        const tArr = targets ? Array.from(targets).filter(Boolean) : [];
+        if (!tArr.length)
+            return QuadRankBitVec.allOnes(n);
+        const matchUnion = new QuadRankBitVec(n);
+        for (const val of tArr) {
+            const m = rt.predMasks.get(`${prefix}${String(val).trim().toLowerCase()}`);
+            if (m)
+                matchUnion.orInPlace(m);
+        }
+        let taggedMask = rt.predMasks.get(taggedKey) || null;
+        if (!taggedMask) {
+            const inferredUnion = new QuadRankBitVec(n);
+            let foundAnyPrefix = false;
+            for (const [k, bv] of rt.predMasks.entries()) {
+                if (k.startsWith(prefix)) {
+                    foundAnyPrefix = true;
+                    inferredUnion.orInPlace(bv);
+                }
+            }
+            taggedMask = foundAnyPrefix ? inferredUnion : null;
+        }
+        if (!taggedMask) {
+            return strict ? new QuadRankBitVec(n) : QuadRankBitVec.allOnes(n);
+        }
+        if (!strict) {
+            const untaggedWords = new Uint32Array(nw);
+            for (let wi = 0; wi < nw; wi++)
+                untaggedWords[wi] = (~taggedMask.words[wi]) >>> 0;
+            const untagged = new QuadRankBitVec(n, untaggedWords);
+            matchUnion.orInPlace(untagged);
+        }
+        return matchUnion;
+    };
+    const curStrict = Boolean(predicates?.curriculumStrict);
+    const examMask = resolveCurriculumMask(predicates?.examTargets || predicates?.examSet, "e:", "e_tagged", curStrict);
+    const stageMask = resolveCurriculumMask(predicates?.stageTargets || predicates?.stageSet, "st:", "st_tagged", curStrict);
+    const syllabusMask = resolveCurriculumMask(predicates?.syllabusNodes || predicates?.syllabusSet, "sn:", "sn_tagged", curStrict);
+    const predMask = subjectMask
+        .andWith(outcomeMask)
+        .andWith(examMask)
+        .andWith(stageMask)
+        .andWith(syllabusMask);
     const origTokens = qTokObj?.origTokens || [];
     const synTokens = qTokObj?.synTokens || [];
     const dfWordsByTok = new Map();
@@ -1521,8 +1580,11 @@ export function queryFlixShard(shardData, { qTokObj = { origTokens: [], synToken
         return {
             subjectMask,
             outcomeMask,
+            examMask,
+            stageMask,
+            syllabusMask,
             predMask,
-            lexMatchMask: subjectMask,
+            lexMatchMask: predMask,
             docLens: rt.docLens,
             avgDocLen: rt.avgDocLen,
             dfWordsByTok,
@@ -1530,7 +1592,7 @@ export function queryFlixShard(shardData, { qTokObj = { origTokens: [], synToken
                 const w = rt.lookupExactWords(t);
                 return w ? new QuadRankBitVec(n, w) : null;
             },
-            stats: { flixUsed: true, vocabTerms: rt.numTerms, vbinBytes: rt.vbin.byteLength },
+            stats: { flixUsed: true, vocabTerms: rt.numTerms, vbinBytes: rt.vbin.byteLength, predMatched: predMask.popcount },
         };
     }
     const lexWords = new Uint32Array(nw);
@@ -1579,10 +1641,13 @@ export function queryFlixShard(shardData, { qTokObj = { origTokens: [], synToken
         }
     }
     const rawLexMask = new QuadRankBitVec(n, lexWords);
-    const lexMatchMask = subjectMask.andWith(rawLexMask);
+    const lexMatchMask = predMask.andWith(rawLexMask);
     return {
         subjectMask,
         outcomeMask,
+        examMask,
+        stageMask,
+        syllabusMask,
         predMask,
         lexMatchMask,
         docLens: rt.docLens,
@@ -1599,7 +1664,7 @@ export function queryFlixShard(shardData, { qTokObj = { origTokens: [], synToken
             flixUsed: true,
             vocabTerms: rt.numTerms,
             vbinBytes: rt.vbin.byteLength,
-            predMatched: subjectMask.popcount,
+            predMatched: predMask.popcount,
             lexMatched: lexMatchMask.popcount,
         },
     };

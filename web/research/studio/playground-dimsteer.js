@@ -115,6 +115,17 @@ const FORMAL_CUES = [
 ];
 const COMPACT_BLOCK_START = '[DimSteer Calibration]';
 const COMPACT_BLOCK_END = '[/DimSteer Calibration]';
+let cachedLexiconSets = null;
+function getLexiconSets() {
+    if (!cachedLexiconSets) {
+        cachedLexiconSets = {
+            trap: new Set(TRAP_LEXICON),
+            informal: new Set(INFORMAL_CUES),
+            formal: new Set(FORMAL_CUES),
+        };
+    }
+    return cachedLexiconSets;
+}
 function clampAxisValue(raw, fallback = 50) {
     const num = Number(raw);
     if (!Number.isFinite(num))
@@ -163,7 +174,7 @@ function splitWordsWithWhitespace(text) {
 /**
  * Deterministic axis measurement from text (no model activations required).
  */
-export function measureOutputAxes(outputText, chunks) {
+export function measureOutputAxes(outputText, chunks, precomputedCiteReport) {
     const text = String(outputText || '').trim();
     if (!text) {
         return { conciseness: 0, citationStrictness: 0, trapDepth: 0, formality: 0 };
@@ -177,30 +188,28 @@ export function measureOutputAxes(outputText, chunks) {
     const sentencePenalty = Math.max(0, (avgSentenceWords - 18) * 1.4);
     const conciseness = clampAxisValue(lengthScore - sentencePenalty);
     // 2. Citation Strictness: blends CiteGuard grounded percentage and explicit [source_id] marker density.
-    const citeReport = auditCiteGuardSentences(text, chunks);
+    const citeReport = precomputedCiteReport ?? auditCiteGuardSentences(text, chunks);
     const explicitCitations = (text.match(/\[[A-Za-z0-9._-]{2,64}\]/g) || []).length;
     const citeDensity = Math.min(100, (explicitCitations / Math.max(1, sentences.length)) * 85);
     const hasAbstainClause = /\b(?:not found|omitted|unsupported|unverified|no evidence)\b/i.test(text) ? 10 : 0;
     const citationStrictness = clampAxisValue(citeReport.groundedPct * 0.55 + citeDensity * 0.38 + hasAbstainClause);
-    // 3. Trap Depth: frequency of edge-case, distractor, and rule-boundary terms + numeric checks.
-    const lowerWords = words.map((w) => w.toLowerCase().replace(/[^a-z0-9'-]/g, ''));
+    // 3. Trap Depth & 4. Formality: single pass with O(1) Set lookups.
+    const { trap, formal, informal } = getLexiconSets();
     let trapHits = 0;
-    for (const w of lowerWords) {
-        if (TRAP_LEXICON.includes(w))
+    let formalHits = 0;
+    let informalHits = 0;
+    for (let i = 0; i < words.length; i += 1) {
+        const w = words[i].toLowerCase().replace(/[^a-z0-9'-]/g, '');
+        if (trap.has(w))
             trapHits += 1;
+        if (formal.has(w))
+            formalHits += 1;
+        if (informal.has(w))
+            informalHits += 1;
     }
     const hasNumericExample = /\b(?:\d+|zero|first|second|third|fourth|1\.|2\.|3\.)\b/i.test(text) ? 14 : 0;
     const trapRatioScore = Math.min(86, (trapHits / Math.max(1, sentences.length)) * 46);
     const trapDepth = clampAxisValue(14 + trapRatioScore + hasNumericExample);
-    // 4. Formality: formal discourse markers vs contractions/conversational fillers + punctuation restraint.
-    let formalHits = 0;
-    let informalHits = 0;
-    for (const w of lowerWords) {
-        if (FORMAL_CUES.includes(w))
-            formalHits += 1;
-        if (INFORMAL_CUES.includes(w))
-            informalHits += 1;
-    }
     const exclamationPenalty = (text.match(/!/g) || []).length * 10;
     const formality = clampAxisValue(55 + formalHits * 11 - informalHits * 14 - exclamationPenalty);
     return { conciseness, citationStrictness, trapDepth, formality };
@@ -276,17 +285,20 @@ export function diffWords(leftText, rightText, maxTokens = 160) {
 export function diffPlaygroundBranches(params) {
     const aText = String(params.branchAText || '').trim();
     const bText = String(params.branchBText || '').trim();
+    const identical = aText === bText;
     const normAxes = normalizeDimSteerAxes(params.axes);
     const wordsA = splitWordsWithWhitespace(aText).length;
-    const wordsB = splitWordsWithWhitespace(bText).length;
+    const wordsB = identical ? wordsA : splitWordsWithWhitespace(bText).length;
     const tokensA = estimateTokens(aText);
-    const tokensB = estimateTokens(bText);
+    const tokensB = identical ? tokensA : estimateTokens(bText);
     const citeA = auditCiteGuardSentences(aText, params.chunks);
-    const citeB = auditCiteGuardSentences(bText, params.chunks);
-    const peemA = evaluatePeemHeuristic(params.prompt, aText, params.chunks, params.systemInstruction);
-    const peemB = evaluatePeemHeuristic(params.prompt, bText, params.chunks, params.systemInstruction);
-    const measuredA = measureOutputAxes(aText, params.chunks);
-    const measuredB = measureOutputAxes(bText, params.chunks);
+    const citeB = identical ? citeA : auditCiteGuardSentences(bText, params.chunks);
+    const peemA = evaluatePeemHeuristic(params.prompt, aText, params.chunks, params.systemInstruction, citeA);
+    const peemB = identical
+        ? peemA
+        : evaluatePeemHeuristic(params.prompt, bText, params.chunks, params.systemInstruction, citeB);
+    const measuredA = measureOutputAxes(aText, params.chunks, citeA);
+    const measuredB = identical ? measuredA : measureOutputAxes(bText, params.chunks, citeB);
     const axisDiffs = DIMSTEER_AXIS_SPECS.map((spec) => ({
         id: spec.id,
         label: spec.label,
@@ -301,7 +313,7 @@ export function diffPlaygroundBranches(params) {
         .reduce((acc, s) => acc + splitWordsWithWhitespace(s.text).length, 0);
     return {
         segments,
-        identical: aText === bText,
+        identical,
         hasBoth: Boolean(aText && bText),
         wordsA,
         wordsB,

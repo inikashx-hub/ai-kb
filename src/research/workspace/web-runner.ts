@@ -4,6 +4,7 @@
  */
 
 import { mergeToolSources } from '../studio/project-helpers.js';
+import { extractLayoutAwareHtmlDocument } from '../mcp/web-search-layout.js';
 
 export const WEB_INTERACTIVE_TOOLS: Set<string> = new Set(['web_interactive_step', 'browser_request_credential_fill']);
 export const WEB_CREDENTIAL_TOOLS: Set<string> = new Set(['browser_request_credential_fill']);
@@ -135,118 +136,19 @@ export function validatePublicWebUrl(rawUrl = '', { allowLoopbackForTest = false
   };
 }
 
-function decodeBasicHtmlEntities(str = ''): string {
-  return String(str || '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n) || 32))
-    .replace(/&#x([0-9a-f]+);/gi, (_m, h) => String.fromCharCode(Number.parseInt(h, 16) || 32));
-}
-
-function stripTags(html = ''): string {
-  return decodeBasicHtmlEntities(String(html || '').replace(/<[^>]+>/g, ' '))
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function parseTagAttributes(attrRaw = ''): Record<string, string> {
-  const attrs: Record<string, string> = {};
-  const re = /([a-zA-Z0-9_:-]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(attrRaw)) !== null) {
-    const key = String(m[1] || '').toLowerCase();
-    const val = m[2] ?? m[3] ?? m[4] ?? '';
-    attrs[key] = decodeBasicHtmlEntities(val);
-  }
-  return attrs;
-}
-
 export function extractReadableHtmlDocument(rawHtml = '', baseUrl = '', maxChars = 12000) {
-  const html = String(rawHtml || '');
-  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const title = titleMatch ? stripTags(titleMatch[1]).slice(0, 220) : '';
-
-  const bodyHtml = html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
-    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
-    .replace(/<template[\s\S]*?<\/template>/gi, ' ');
-
-  const mainMatch = bodyHtml.match(/<(?:main|article)[^>]*>([\s\S]*?)<\/(?:main|article)>/i);
-  const focusHtml = mainMatch ? mainMatch[1] : bodyHtml;
-
-  const headings: Array<{ level: number; text: string }> = [];
-  for (const hm of focusHtml.matchAll(/<h([1-3])[^>]*>([\s\S]*?)<\/h\1>/gi)) {
-    const t = stripTags(hm[2]);
-    if (t) headings.push({ level: Number(hm[1]), text: t.slice(0, 180) });
-    if (headings.length >= 25) break;
-  }
-
-  const links: Array<{ url: string; text: string }> = [];
-  const seenLinks = new Set<string>();
-  for (const lm of focusHtml.matchAll(/<a\s+([^>]*?)>([\s\S]*?)<\/a>/gi)) {
-    const attrs = parseTagAttributes(lm[1]);
-    const href = String(attrs.href || '').trim();
-    if (!href || href.startsWith('#') || /^javascript:/i.test(href)) continue;
-    let absUrl = href;
-    try {
-      absUrl = baseUrl ? new URL(href, baseUrl).toString() : href;
-    } catch {}
-    const label = stripTags(lm[2]) || absUrl;
-    if (seenLinks.has(absUrl)) continue;
-    seenLinks.add(absUrl);
-    links.push({ url: absUrl.slice(0, 320), text: label.slice(0, 140) });
-    if (links.length >= 24) break;
-  }
-
-  const interactiveElements: Array<{ tag: string; type: string; selector: string; label: string }> = [];
-  for (const elMatch of bodyHtml.matchAll(/<(button|input|select|textarea)\b([^>]*?)(?:>([\s\S]*?)<\/\1>|\/?>)/gi)) {
-    const tag = elMatch[1].toLowerCase();
-    const attrs = parseTagAttributes(elMatch[2] || '');
-    const innerText = elMatch[3] ? stripTags(elMatch[3]) : '';
-    const selector = attrs.id
-      ? `#${attrs.id}`
-      : attrs.name
-        ? `${tag}[name="${attrs.name}"]`
-        : attrs['aria-label']
-          ? `${tag}[aria-label="${attrs['aria-label']}"]`
-          : tag;
-    interactiveElements.push({
-      tag,
-      type: attrs.type || (tag === 'button' ? 'button' : tag),
-      selector: selector.slice(0, 120),
-      label: (innerText || attrs['aria-label'] || attrs.placeholder || attrs.value || attrs.name || tag).slice(0, 100),
-    });
-    if (interactiveElements.length >= 24) break;
-  }
-
-  const mdText = focusHtml
-    .replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, (_, t) => `\n# ${stripTags(t)}\n`)
-    .replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, (_, t) => `\n## ${stripTags(t)}\n`)
-    .replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, (_, t) => `\n### ${stripTags(t)}\n`)
-    .replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, (_, t) => `\n- ${stripTags(t)}`)
-    .replace(/<(?:tr|p|div|section|br|hr)[^>]*>/gi, '\n')
-    .replace(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/gi, (_, t) => ` | ${stripTags(t)}`)
-    .replace(/<[^>]+>/g, ' ');
-
-  const cleanedLines = decodeBasicHtmlEntities(mdText)
-    .split('\n')
-    .map(ln => ln.replace(/\s+/g, ' ').trim())
-    .filter(ln => ln.length > 0 && ln !== '|');
-
-  const textMarkdown = cleanedLines.join('\n').slice(0, Math.max(400, Number(maxChars) || 12000));
-
+  const layout = extractLayoutAwareHtmlDocument(rawHtml, baseUrl, maxChars);
   return {
-    title,
-    textMarkdown,
-    headings,
-    links,
-    interactiveElements,
+    title: layout.title,
+    textMarkdown: layout.textMarkdown,
+    headings: layout.headings,
+    links: layout.links,
+    interactiveElements: layout.interactiveElements,
+    tables: layout.tables,
+    layoutGraph: layout.layoutGraph,
+    layoutGraphSummary: layout.layoutGraphSummary,
+    colpaliPatches: layout.colpaliPatches,
+    pageCount: layout.pageCount,
   };
 }
 

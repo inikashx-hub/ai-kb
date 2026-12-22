@@ -86,6 +86,8 @@ export interface McpWebToolCallRequest {
     enabled?: boolean;
     tab?: string;
     summary?: string;
+    includeOutputs?: boolean;
+    packQuery?: string;
     module?: Partial<DuetTaskModule>;
 }
 export interface McpWebToolCallResult {
@@ -173,6 +175,7 @@ export declare function validateMcpWebRequest(raw: unknown): {
 export declare function executeMcpWebToolCall(args: unknown, context: McpWebExecutionContext): McpWebToolCallResult;
 export declare function handleMcpWebJsonRpc(payload: McpWebJsonRpcRequest, context: McpWebExecutionContext): McpWebJsonRpcResponse;
 export declare function createDuetContextLoop(): DuetContextLoopState;
+export declare function sanitizeDuetContextLoop(raw: unknown): DuetContextLoopState;
 export declare function recordDuetSignal(loop: DuetContextLoopState, signal: Omit<DuetContextSignal, 'id' | 'timestamp'> & {
     id?: string;
     timestamp?: string;

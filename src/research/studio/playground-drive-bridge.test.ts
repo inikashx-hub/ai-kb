@@ -386,3 +386,44 @@ test('extended replay footer preserves structuredOutput, targetRecall, and dimSt
     { op: 'replace', path: '/dimSteerAxes', value: axes },
   ]);
 });
+
+test('mergeDriveMarkdownThreeWay trims prefix/suffix so >200-line docs auto-merge localized edits without false conflicts', () => {
+  const baseLines = Array.from({ length: 300 }, (_, i) => `Line ${i}: rule [src-${i % 5}]`);
+  const localLines = [...baseLines];
+  localLines[40] = 'Line 40: LOCAL EDIT A';
+  localLines[220] = 'Line 220: LOCAL EDIT B';
+  const remoteLines = [...baseLines];
+  remoteLines[150] = 'Line 150: REMOTE EDIT';
+
+  const result = mergeDriveMarkdownThreeWay({
+    base: { systemInstruction: '', prompt: '', output: baseLines.join('\n') },
+    local: { systemInstruction: '', prompt: '', output: localLines.join('\n') },
+    remote: { systemInstruction: '', prompt: '', output: remoteLines.join('\n') },
+  });
+
+  assert.equal(result.hasConflicts, false);
+  assert.equal(result.autoMergedCount, 1);
+  const mergedLines = result.mergedSections.output.split('\n');
+  assert.equal(mergedLines.length, 300);
+  assert.equal(mergedLines[40], 'Line 40: LOCAL EDIT A');
+  assert.equal(mergedLines[150], 'Line 150: REMOTE EDIT');
+  assert.equal(mergedLines[220], 'Line 220: LOCAL EDIT B');
+
+  // Verify single-line edit on a 500-line doc (250,000 cells untrimmed, 1 cell trimmed) merges cleanly
+  const bigBase = Array.from({ length: 500 }, (_, i) => `Entry ${i}`);
+  const bigLocal = [...bigBase];
+  bigLocal[10] = 'Entry 10 local';
+  const bigRemote = [...bigBase];
+  bigRemote[490] = 'Entry 490 remote';
+
+  const bigResult = mergeDriveMarkdownThreeWay({
+    base: { systemInstruction: '', prompt: '', output: bigBase.join('\n') },
+    local: { systemInstruction: '', prompt: '', output: bigLocal.join('\n') },
+    remote: { systemInstruction: '', prompt: '', output: bigRemote.join('\n') },
+  });
+  assert.equal(bigResult.hasConflicts, false);
+  const bigMerged = bigResult.mergedSections.output.split('\n');
+  assert.equal(bigMerged[10], 'Entry 10 local');
+  assert.equal(bigMerged[490], 'Entry 490 remote');
+});
+

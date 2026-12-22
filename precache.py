@@ -13,7 +13,9 @@ from pathlib import Path, PurePosixPath
 
 from kb_parse import (
     build_confusable_pairs_summary,
+    build_dual_hypergraph_index,
     extract_toc_chapters,
+    load_radar_and_mentor_tracks,
     match_known_chapter,
     strip_md_noise,
 )
@@ -1738,11 +1740,14 @@ def _load_confusable_pairs_summary(
                 graph = loaded
         except (OSError, ValueError):
             graph = {}
+    tracks = load_radar_and_mentor_tracks(ROOT_DIR) if "ROOT_DIR" in globals() else load_radar_and_mentor_tracks()
+    dual_hg = build_dual_hypergraph_index(tracks=tracks) if tracks else None
     return build_confusable_pairs_summary(
         graph,
         limit=limit,
         include_fallback=True,
         focus_topics=focus_topics,
+        dual_hypergraph=dual_hg,
     )
 
 

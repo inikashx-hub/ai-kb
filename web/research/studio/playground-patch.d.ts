@@ -106,6 +106,8 @@ export declare function applyJsonPatchWithLog(params: {
 export declare function createSnapshotDiffOps(prev: PlaygroundSharedSnapshot, next: PlaygroundSharedSnapshot): JsonPatchOp[];
 /**
  * Replays a sequence of patch entries from a baseline snapshot up to `targetRevision`.
+ * Clones `baseline` once and mutates the working copy in place with atomic LIFO
+ * rollback on mid-entry failure, avoiding O(H · snapshotSize) full re-cloning.
  */
 export declare function replayPatchLog(baseline: PlaygroundSharedSnapshot, entries: readonly PatchLogEntry[], targetRevision?: number): {
     snapshot: PlaygroundSharedSnapshot;

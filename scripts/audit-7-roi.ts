@@ -72,7 +72,7 @@ function addUsage(acc: UsageAccum, usage: any, model: string) {
   // Treat thought tokens as output tokens for Gemini billing accuracy
   acc.costUsd += estimateModelCostUsd(model, {
     inputTokens: input,
-    cachedTokens: cached,
+    cachedInputTokens: cached,
     outputTokens: output + thought,
   });
 }

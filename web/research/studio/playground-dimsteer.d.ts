@@ -6,7 +6,7 @@
  *
  * Pure zero-dependency module: zero node:* imports, browser- and server-safe.
  */
-import { type PeemReport, type PlaygroundEvidenceChunk } from './playground-core.js';
+import { type CiteGuardReport, type PeemReport, type PlaygroundEvidenceChunk } from './playground-core.js';
 export type DimSteerAxisId = 'conciseness' | 'citationStrictness' | 'trapDepth' | 'formality';
 export interface DimSteerAxisValues {
     conciseness: number;
@@ -70,7 +70,7 @@ export declare function countActiveAxisSteers(axes: DimSteerAxisValues): number;
 /**
  * Deterministic axis measurement from text (no model activations required).
  */
-export declare function measureOutputAxes(outputText: string, chunks: PlaygroundEvidenceChunk[]): DimSteerAxisValues;
+export declare function measureOutputAxes(outputText: string, chunks: PlaygroundEvidenceChunk[], precomputedCiteReport?: CiteGuardReport): DimSteerAxisValues;
 /**
  * Computes compact token-level LCS diff between two texts, coalescing adjacent same/del/add spans.
  */

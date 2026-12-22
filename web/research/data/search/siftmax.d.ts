@@ -76,7 +76,7 @@ export declare function sampleTailHorvitzThompson(tailPool?: any[], sampleK?: nu
     sampledIndices: Set<number>;
     piByIdx: Float64Array;
 };
-export declare function computeSiftMaxStageA(entries?: any[], { queryVecs, qSignWords, dim, boundMargin, conformalCurve, basePruneFloor, topKCutoff, maxRefinements, tailReserveRatio, usePcaTree, pcaThreshold, predicates, policy, outcomeFilter, subjectFilter, activeSearchSubj, includeMisc, dateFrom, dateTo, recencyDays, referenceDate, getDocVecs, isForceExact, }?: any): {
+export declare function computeSiftMaxStageA(entries?: any[], { queryVecs, qSignWords, dim, boundMargin, conformalCurve, basePruneFloor, topKCutoff, maxRefinements, tailReserveRatio, usePcaTree, pcaThreshold, predicates, policy, outcomeFilter, subjectFilter, activeSearchSubj, includeMisc, dateFrom, dateTo, recencyDays, referenceDate, exam, examFilter, activeExam, stage, stages, stageFilter, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, getDocVecs, isForceExact, }?: any): {
     stageA: {
         idx: number;
         entry: any;

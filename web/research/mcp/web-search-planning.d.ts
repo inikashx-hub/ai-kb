@@ -65,15 +65,33 @@ export declare function buildLiragEvidenceTuple(hit: SearchHit, { passagePrf, pa
     passageText?: string;
     query?: string;
 }): WebLiragEvidenceTuple;
-export declare function extractKbCatalogPrfAnchors({ query, catalog, maxAnchorTerms, }?: {
+export declare function extractKbCatalogPrfAnchors({ query, catalog, maxAnchorTerms, exam, exams, stage, stages, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, }?: {
     query?: string;
     catalog?: any;
     maxAnchorTerms?: number;
+    exam?: string;
+    exams?: string[];
+    stage?: string;
+    stages?: string[];
+    stageMask?: number;
+    syllabusNode?: string;
+    syllabusNodes?: string[];
+    syllabusMask?: number;
+    curriculumStrict?: boolean;
 }): KbCatalogPrfAnchorResult;
-export declare function resolveWebSearchScope({ requestedScope, catalogMatch, enableKbHybrid, }?: {
+export declare function resolveWebSearchScope({ requestedScope, catalogMatch, enableKbHybrid, exam, exams, stage, stages, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, }?: {
     requestedScope?: WebSearchScope;
     catalogMatch?: KbCatalogPrfAnchorResult | null;
     enableKbHybrid?: boolean;
+    exam?: string;
+    exams?: string[];
+    stage?: string;
+    stages?: string[];
+    stageMask?: number;
+    syllabusNode?: string;
+    syllabusNodes?: string[];
+    syllabusMask?: number;
+    curriculumStrict?: boolean;
 }): WebSearchScopeResolution;
 export declare function normalizeKbHybridSearchHits(rawKbResult?: any, { limit }?: {
     limit?: number;

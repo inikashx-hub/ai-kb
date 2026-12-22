@@ -1663,6 +1663,211 @@ class Test2026VectorSearchUpgrades(unittest.TestCase):
         self.assertIn("Only a few Syllogism <-> Only", summary)
         self.assertIn("SBI PO core pair", summary)
 
+    def test_step2_curriculum_bitmasks_flix_and_pca(self):
+        items = [
+            {
+                "doc_id": "sbi-po/prelims-speed.md",
+                "topic_key": "sbi-po/quant-simplification",
+                "exam": "sbi-po",
+                "subject": "quant",
+                "source_subject": "quant",
+                "stage": "prelims",
+                "title": "SBI PO Prelims Simplification & Approximation",
+                "keywords": ["simplification", "approximation"],
+                "body_vocab": "simplification approximation bodmas prelims",
+            },
+            {
+                "doc_id": "sbi-po/mains-mpc.md",
+                "topic_key": "sbi-po/ga-monetary-policy",
+                "exam": "sbi-po",
+                "subject": "general-awareness",
+                "source_subject": "general-awareness",
+                "stage": "mains",
+                "title": "SBI PO Mains RBI MPC Repo Rate & SDF",
+                "keywords": ["repo rate", "mpc", "sdf"],
+                "body_vocab": "repo rate mpc sdf rbi monetary policy",
+            },
+        ]
+        # Profile inference + compact index bitmasks match TS bit definitions 1:1
+        p0 = build_kb._infer_curriculum_profile_py(items[0])
+        p1 = build_kb._infer_curriculum_profile_py(items[1])
+        self.assertEqual(p0["exam_mask"], build_kb.EXAM_BIT_BY_NAME_PY["sbi-po"])
+        self.assertEqual(p0["stage_mask"], build_kb.STAGE_BIT_BY_NAME_PY["prelims"])
+        self.assertEqual(p0["syllabus_mask"], build_kb.SYLLABUS_BIT_BY_ID_PY["quant-speed-math"])
+        self.assertEqual(p1["stage_mask"] & build_kb.STAGE_BIT_BY_NAME_PY["mains"], build_kb.STAGE_BIT_BY_NAME_PY["mains"])
+        self.assertEqual(p1["syllabus_mask"], build_kb.SYLLABUS_BIT_BY_ID_PY["ga-monetary-policy"])
+
+        meta = build_kb._collect_predicate_meta_py(items)
+        self.assertEqual(meta["exam_mask"], build_kb.EXAM_BIT_BY_NAME_PY["sbi-po"])
+        self.assertEqual(meta["stage_mask"] & build_kb.STAGE_BIT_BY_NAME_PY["prelims"], build_kb.STAGE_BIT_BY_NAME_PY["prelims"])
+        self.assertEqual(meta["stage_mask"] & build_kb.STAGE_BIT_BY_NAME_PY["mains"], build_kb.STAGE_BIT_BY_NAME_PY["mains"])
+        self.assertEqual(
+            meta["syllabus_mask"],
+            build_kb.SYLLABUS_BIT_BY_ID_PY["quant-speed-math"] | build_kb.SYLLABUS_BIT_BY_ID_PY["ga-monetary-policy"],
+        )
+
+        # FliX bitvectors emit e:*, st:*, sn:*, *_tagged predicates
+        flix = build_kb.build_flix_shard_index_py(items)
+        self.assertIn("e:sbi-po", flix["pred"])
+        self.assertIn("e_tagged", flix["pred"])
+        self.assertIn("st:prelims", flix["pred"])
+        self.assertIn("st:mains", flix["pred"])
+        self.assertIn("st_tagged", flix["pred"])
+        self.assertIn("sn:quant-speed-math", flix["pred"])
+        self.assertIn("sn:ga-monetary-policy", flix["pred"])
+        self.assertIn("sn_tagged", flix["pred"])
+
+        # PCA shard tree propagates exam_mask / stage_mask / syllabus_mask on leaf and internal nodes
+        v0 = [1.0] + [0.0] * 7
+        v1 = [0.0, 1.0] + [0.0] * 6
+        vec_list = [v0[:] for _ in range(8)] + [v1[:] for _ in range(8)]
+        p2v = [list(range(0, 8)), list(range(8, 16))]
+        tree = build_kb.build_shard_pca_tree(
+            vec_list,
+            max_depth=2,
+            min_vecs=16,
+            min_leaf_size=4,
+            subspace_k=2,
+            items=items,
+            p2v=p2v,
+        )
+        self.assertIsNotNone(tree)
+        root = tree["root"]
+        self.assertEqual(root["exam_mask"], build_kb.EXAM_BIT_BY_NAME_PY["sbi-po"])
+        self.assertTrue((root["stage_mask"] & build_kb.STAGE_BIT_BY_NAME_PY["prelims"]) != 0)
+        self.assertTrue((root["stage_mask"] & build_kb.STAGE_BIT_BY_NAME_PY["mains"]) != 0)
+        self.assertTrue((root["syllabus_mask"] & build_kb.SYLLABUS_BIT_BY_ID_PY["quant-speed-math"]) != 0)
+        self.assertTrue((root["syllabus_mask"] & build_kb.SYLLABUS_BIT_BY_ID_PY["ga-monetary-policy"]) != 0)
+
+
+class TestHippoRag2BipartitePpr(unittest.TestCase):
+    def test_bipartite_entity_passage_graph_and_ppr(self):
+        docs = [
+            {
+                "doc_id": "chats/ga/rbi-mpc.md",
+                "doc_type": "chat",
+                "exam": "sbi-po",
+                "subject": "general-awareness",
+                "topic_slug": "rbi-mpc",
+                "title": "RBI MPC & Repo Rate Policy",
+                "summary": "Monetary Policy Committee repo-rate corridor with SDF and MSF.",
+                "concepts": ["rbi", "mpc", "repo-rate", "sdf"],
+                "hooks": ["laf-corridor"],
+                "archetypes": [],
+            },
+            {
+                "doc_id": "chats/ga/basel-iii.md",
+                "doc_type": "chat",
+                "exam": "sbi-po",
+                "subject": "general-awareness",
+                "topic_slug": "basel-iii",
+                "title": "Basel III CRAR & Liquidity Norms",
+                "summary": "Capital adequacy ratio CRAR, CET1, LCR, and PCA triggers.",
+                "concepts": ["basel-iii", "crar", "lcr", "pca"],
+                "hooks": [],
+                "archetypes": [],
+            },
+            {
+                "doc_id": "chats/ga/psl-essay.md",
+                "doc_type": "chat",
+                "exam": "sbi-po",
+                "subject": "general-awareness",
+                "topic_slug": "psl-inclusion",
+                "title": "PSL Targets & Financial Inclusion Descriptive",
+                "summary": "Priority sector lending ANBC norms and MSME credit inclusion.",
+                "concepts": ["psl", "anbc", "msme-credit", "financial-inclusion"],
+                "hooks": [],
+                "archetypes": [],
+            },
+            {
+                "doc_id": "chats/english/adjectives.md",
+                "doc_type": "chat",
+                "exam": "sbi-po",
+                "subject": "english",
+                "topic_slug": "adjectives",
+                "title": "Adjectives Grammar Rules",
+                "summary": "Comparative and superlative adjective degrees.",
+                "concepts": ["adjective", "comparative", "superlative"],
+                "hooks": [],
+                "archetypes": [],
+            },
+        ]
+
+        bp = semantic.build_bipartite_entity_passage_graph(docs)
+        self.assertEqual(bp["version"], 1)
+        self.assertEqual(bp["stats"]["passage_count"], 4)
+        self.assertGreater(bp["stats"]["edge_count"], 10)
+        self.assertGreater(bp["stats"]["chain_edge_count"], 10)
+        self.assertIn("repo-rate", bp["entity_to_passages"])
+        self.assertIn("t:sbi-po/general-awareness/rbi-mpc", bp["passage_to_entities"])
+
+        ppr = semantic.compute_ppr_scores(
+            bp,
+            seed_entities=["repo-rate", "rbi"],
+            seed_passages=["t:sbi-po/general-awareness/rbi-mpc"],
+            alpha=0.42,
+            max_iter=40,
+            tol=1e-6,
+            top_k=10,
+        )
+        self.assertTrue(ppr["active"])
+        self.assertTrue(ppr["converged"])
+        scores = ppr["scores"]
+        self.assertGreater(scores.get("t:sbi-po/general-awareness/rbi-mpc", 0.0), 0.0)
+        self.assertGreater(scores.get("t:sbi-po/general-awareness/basel-iii", 0.0), 0.0)
+        self.assertGreater(scores.get("t:sbi-po/general-awareness/psl-inclusion", 0.0), 0.0)
+        self.assertEqual(scores.get("t:sbi-po/english/adjectives", 0.0), 0.0)
+
+
+class TestMisEduDualHypergraph(unittest.TestCase):
+    def test_track_parsing_and_template_filtering(self):
+        import kb_parse
+
+        raw = (
+            "[TRACK | Subject: <Quant/GA> | Topic: <Exact Topic> | Error: <Conceptual> | Action: <Drill> | Conf: <High>]\n"
+            "```\n"
+            "[TRACK | Subject: Quant | Topic: Fenced Ignore | Error: Calculation | Action: Skip | Conf: High]\n"
+            "```\n"
+            "[TRACK | Subject: GA | Topic: PSL Subtargets | Platform: Oliveboard | Error: Conceptual | Action: Check SMF 10% vs Weaker 12% | Conf: High | Date: 2026-12-20]\n"
+        )
+        tracks = kb_parse.parse_track_tags_from_text(raw, source="radar")
+        self.assertEqual(len(tracks), 1)
+        self.assertEqual(tracks[0]["subject"], "general awareness")
+        self.assertEqual(tracks[0]["conf"], "High")
+        self.assertEqual(tracks[0]["error_type"], "Conceptual")
+
+    def test_lector_prefers_dual_hypergraph_web_trap_over_static_fallback(self):
+        import kb_parse
+
+        tracks = kb_parse.parse_track_tags_from_text(
+            "[TRACK | Subject: GA | Topic: Standing Deposit Facility | Error: Conceptual | Action: Remember zero collateral requirement | Conf: High]"
+        )
+        traps = kb_parse.extract_trap_patterns_from_text(
+            "Common trap: Do not confuse SDF with VRRR Reverse Repo, which requires government securities collateral.",
+            url="https://www.rbi.org.in/sdf-note",
+            title="RBI SDF Note",
+            subject="GA",
+            topic="Standing Deposit Facility",
+        )
+        self.assertEqual(len(traps), 1)
+        self.assertEqual(traps[0]["pair_target"], "VRRR Reverse Repo")
+
+        dh = kb_parse.build_dual_hypergraph_index(tracks=tracks, web_traps=traps)
+        # Dual hypergraph supplies real linked contrast pair
+        nb = kb_parse.pick_confusable_neighbor("GA", "Standing Deposit Facility", {}, dual_hypergraph=dh)
+        self.assertIn("VRRR Reverse Repo", nb)
+        # Without dual_hypergraph, backward-compatible static fallback still fires
+        fb = kb_parse.pick_confusable_neighbor("GA", "SDF", {})
+        self.assertIn("Reverse Repo", fb)
+        # Lookup surfaces High-Conf badge and action drill
+        ov = kb_parse.lookup_dual_hypergraph_misconceptions(dh, subject="GA", topic="Standing Deposit Facility")
+        self.assertIsNotNone(ov)
+        self.assertTrue(ov["has_high_conf_mistake"])
+        self.assertIn("zero collateral", ov["action_drill"])
+
+        summary = kb_parse.build_confusable_pairs_summary({}, limit=6, dual_hypergraph=dh)
+        self.assertIn("Standing Deposit Facility [High-Conf]", summary)
+
 
 if __name__ == "__main__":
     unittest.main()

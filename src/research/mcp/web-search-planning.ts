@@ -2,8 +2,11 @@
 
 import { decomposeQueryClausesDetailed, tokenizeQuery } from "../data/search/lexical.js";
 import { sanitizeRankerText } from "../data/search/rerank-cdu.js";
+import { matchesCurriculumPredicates, normalizeCurriculumPredicates } from "../data/search/curriculum.js";
 import { extractQueryHardnessFeatures } from "../data/qbat.js";
 import {
+  type BankingSyllabusStage,
+  type CurriculumGateSummary,
   type WebSearchMode,
   type WebSearchScope,
   type WebSearchProvider,
@@ -670,12 +673,57 @@ export function extractKbCatalogPrfAnchors({
   query = "",
   catalog = null,
   maxAnchorTerms = 4,
+  exam,
+  exams,
+  stage,
+  stages,
+  stageMask,
+  syllabusNode,
+  syllabusNodes,
+  syllabusMask,
+  curriculumStrict = false,
 }: {
   query?: string;
   catalog?: any;
   maxAnchorTerms?: number;
+  exam?: string;
+  exams?: string[];
+  stage?: string;
+  stages?: string[];
+  stageMask?: number;
+  syllabusNode?: string;
+  syllabusNodes?: string[];
+  syllabusMask?: number;
+  curriculumStrict?: boolean;
 } = {}): KbCatalogPrfAnchorResult {
   const cleanQuery = String(query || "").replace(/\s+/g, " ").trim();
+  const curriculumPreds = normalizeCurriculumPredicates({
+    exam,
+    exams,
+    stage,
+    stages,
+    stageMask,
+    syllabusNode,
+    syllabusNodes,
+    syllabusMask,
+    curriculumStrict,
+  });
+  const baseGate: CurriculumGateSummary | undefined = curriculumPreds.hasCurriculumPredicates
+    ? {
+        active: true,
+        ...(curriculumPreds.examTargets?.length ? { exams: curriculumPreds.examTargets, examMask: curriculumPreds.examMask } : {}),
+        ...(curriculumPreds.stageTargets?.length
+          ? { stages: curriculumPreds.stageTargets as BankingSyllabusStage[], stageMask: curriculumPreds.stageMask }
+          : {}),
+        ...(curriculumPreds.syllabusNodes?.length
+          ? { syllabusNodes: curriculumPreds.syllabusNodes, syllabusMask: curriculumPreds.syllabusMask }
+          : {}),
+        ...(curriculumPreds.curriculumStrict ? { curriculumStrict: true } : {}),
+        prunedCount: 0,
+        admissibleCount: 0,
+      }
+    : undefined;
+
   if (!cleanQuery || !catalog || typeof catalog !== "object") {
     return {
       matchedTopics: [],
@@ -684,6 +732,7 @@ export function extractKbCatalogPrfAnchors({
       isShortOrUnderspecified: false,
       hasRelevantLocalTopics: false,
       relevanceScore: 0,
+      ...(baseGate ? { curriculumGate: baseGate } : {}),
     };
   }
 
@@ -704,11 +753,51 @@ export function extractKbCatalogPrfAnchors({
   const isShortOrUnderspecified = substantiveToks.length <= 3 || cleanQuery.length <= 36;
   const qLow = cleanQuery.toLowerCase();
 
-  const topics = Array.isArray(catalog.topics) ? catalog.topics : [];
-  const generalShards = Array.isArray(catalog.general_shards) ? catalog.general_shards : [];
+  const rawTopics = Array.isArray(catalog.topics) ? catalog.topics : [];
+  const rawGeneralShards = Array.isArray(catalog.general_shards) ? catalog.general_shards : [];
+
+  // Pre-Retrieval Curriculum-Gated Admissibility (CHSR-RRF / CERB): filter catalog shards BEFORE PRF & bridge expansion
+  let curriculumPrunedCount = 0;
+  const blockedBridgeCodes = new Set<string>();
+  const topics: any[] = [];
+  for (const t of rawTopics) {
+    if (!t || typeof t !== "object") continue;
+    const tKey = String(t.topic_key || t.key || "").trim();
+    if (curriculumPreds.hasCurriculumPredicates && !matchesCurriculumPredicates(t, curriculumPreds, { isShardMeta: true })) {
+      curriculumPrunedCount += 1;
+      if (tKey) blockedBridgeCodes.add(`t:${tKey}`);
+      continue;
+    }
+    topics.push(t);
+  }
+  const generalShards: any[] = [];
+  for (const s of rawGeneralShards) {
+    if (!s || typeof s !== "object") continue;
+    const sId = String(s.shard_id || s.shard_key || "").trim();
+    if (curriculumPreds.hasCurriculumPredicates && !matchesCurriculumPredicates(s, curriculumPreds, { isShardMeta: true })) {
+      curriculumPrunedCount += 1;
+      if (sId) blockedBridgeCodes.add(`g:${sId}`);
+      continue;
+    }
+    generalShards.push(s);
+  }
   const entityBridge = catalog.entity_bridge && typeof catalog.entity_bridge === "object" ? catalog.entity_bridge : null;
   const ebEntries: Record<string, number[]> = entityBridge?.entries && typeof entityBridge.entries === "object" ? entityBridge.entries : {};
   const ebShards: string[] = Array.isArray(entityBridge?.shards) ? entityBridge.shards : [];
+
+  const isBridgeCodeAdmissible = (code: string): boolean => {
+    if (!curriculumPreds.hasCurriculumPredicates) return true;
+    if (blockedBridgeCodes.has(code)) return false;
+    if (code.startsWith("t:")) {
+      const tKey = code.slice(2);
+      return matchesCurriculumPredicates({ topic_key: tKey, key: tKey }, curriculumPreds, { isShardMeta: true });
+    }
+    if (code.startsWith("g:")) {
+      const sId = code.slice(2);
+      return matchesCurriculumPredicates({ shard_id: sId, shard_key: sId }, curriculumPreds, { isShardMeta: true });
+    }
+    return true;
+  };
 
   const matchedTopics: KbCatalogTopicMatch[] = [];
   const shardKeySet = new Set<string>();
@@ -740,7 +829,7 @@ export function extractKbCatalogPrfAnchors({
     if (!isSpecificEnough) continue;
     for (const idx of indices) {
       const code = ebShards[idx];
-      if (!code || code === "g:misc") continue;
+      if (!code || code === "g:misc" || !isBridgeCodeAdmissible(code)) continue;
       const boost = code.startsWith("t:") ? 2.6 * specificity + 1.0 : 1.5 * specificity + 0.4;
       matchedBridgeShardScores.set(code, (matchedBridgeShardScores.get(code) || 0) + boost);
     }
@@ -757,7 +846,7 @@ export function extractKbCatalogPrfAnchors({
       if (isGenericKbToken(entryTerm) || entryTerm.length < 3) continue;
       for (const idx of idxList) {
         const code = ebShards[idx];
-        if (!code || code === "g:misc") continue;
+        if (!code || code === "g:misc" || !isBridgeCodeAdmissible(code)) continue;
         let arr = termsByShardCode.get(code);
         if (!arr) {
           arr = [];
@@ -917,6 +1006,14 @@ export function extractKbCatalogPrfAnchors({
       ? `${cleanQuery} ${anchorTail}`.replace(/\s+/g, " ").trim().slice(0, 600)
       : cleanQuery;
 
+  const curriculumGate: CurriculumGateSummary | undefined = baseGate
+    ? {
+        ...baseGate,
+        prunedCount: curriculumPrunedCount,
+        admissibleCount: topics.length + generalShards.length,
+      }
+    : undefined;
+
   return {
     matchedTopics: matchedTopics.slice(0, 6),
     anchorTerms: topAnchorTerms,
@@ -924,6 +1021,7 @@ export function extractKbCatalogPrfAnchors({
     isShortOrUnderspecified,
     hasRelevantLocalTopics,
     relevanceScore,
+    ...(curriculumGate ? { curriculumGate } : {}),
   };
 }
 
@@ -931,30 +1029,104 @@ export function resolveWebSearchScope({
   requestedScope,
   catalogMatch,
   enableKbHybrid = true,
+  exam,
+  exams,
+  stage,
+  stages,
+  stageMask,
+  syllabusNode,
+  syllabusNodes,
+  syllabusMask,
+  curriculumStrict = false,
 }: {
   requestedScope?: WebSearchScope;
   catalogMatch?: KbCatalogPrfAnchorResult | null;
   enableKbHybrid?: boolean;
+  exam?: string;
+  exams?: string[];
+  stage?: string;
+  stages?: string[];
+  stageMask?: number;
+  syllabusNode?: string;
+  syllabusNodes?: string[];
+  syllabusMask?: number;
+  curriculumStrict?: boolean;
 } = {}): WebSearchScopeResolution {
+  const curriculumPreds = normalizeCurriculumPredicates({
+    exam,
+    exams,
+    stage,
+    stages,
+    stageMask,
+    syllabusNode,
+    syllabusNodes,
+    syllabusMask,
+    curriculumStrict,
+  });
+
+  let curriculumGate = catalogMatch?.curriculumGate;
+  if (!curriculumGate && curriculumPreds.hasCurriculumPredicates) {
+    curriculumGate = {
+      active: true,
+      ...(curriculumPreds.examTargets?.length ? { exams: curriculumPreds.examTargets, examMask: curriculumPreds.examMask } : {}),
+      ...(curriculumPreds.stageTargets?.length
+        ? { stages: curriculumPreds.stageTargets as BankingSyllabusStage[], stageMask: curriculumPreds.stageMask }
+        : {}),
+      ...(curriculumPreds.syllabusNodes?.length
+        ? { syllabusNodes: curriculumPreds.syllabusNodes, syllabusMask: curriculumPreds.syllabusMask }
+        : {}),
+      ...(curriculumPreds.curriculumStrict ? { curriculumStrict: true } : {}),
+    };
+  }
+
+  let hasRelevantLocal = Boolean(catalogMatch?.hasRelevantLocalTopics);
+  let gatedOutByScopeFilter = false;
+  if (hasRelevantLocal && curriculumPreds.hasCurriculumPredicates && Array.isArray(catalogMatch?.matchedTopics)) {
+    const admissibleTopics = catalogMatch.matchedTopics.filter(m =>
+      matchesCurriculumPredicates({ topic_key: m.key, key: m.key, title: m.title, subject: m.subject }, curriculumPreds, {
+        isShardMeta: true,
+      })
+    );
+    const blockedHere = catalogMatch.matchedTopics.length - admissibleTopics.length;
+    if (blockedHere > 0 && curriculumGate) {
+      curriculumGate = {
+        ...curriculumGate,
+        prunedCount: (curriculumGate.prunedCount || 0) + blockedHere,
+        admissibleCount: admissibleTopics.length,
+      };
+    }
+    if (!admissibleTopics.some(m => m.score >= 2.2)) {
+      hasRelevantLocal = false;
+      gatedOutByScopeFilter = true;
+    }
+  }
+
   if (requestedScope === "web" || requestedScope === "hybrid" || requestedScope === "local") {
     return {
       scope: requestedScope,
       requestedScope,
       autoSelected: false,
       reason: `explicit_${requestedScope}_scope`,
+      ...(curriculumGate ? { curriculumGate } : {}),
     };
   }
-  if (enableKbHybrid && catalogMatch?.hasRelevantLocalTopics) {
+  if (enableKbHybrid && hasRelevantLocal) {
     return {
       scope: "hybrid",
       autoSelected: true,
       reason: "relevant_local_kb_topics_matched",
+      ...(curriculumGate ? { curriculumGate } : {}),
     };
   }
+  const noLocalReason =
+    gatedOutByScopeFilter || (curriculumGate?.active && (curriculumGate.prunedCount || 0) > 0)
+      ? "curriculum_gated_no_admissible_local_topics"
+      : "no_relevant_local_kb_topics";
   return {
     scope: "web",
     autoSelected: true,
-    reason: enableKbHybrid ? "no_relevant_local_kb_topics" : "kb_hybrid_disabled",
+    reason: enableKbHybrid ? noLocalReason : "kb_hybrid_disabled",
+    ...(curriculumGate ? { curriculumGate } : {}),
   };
 }
 
@@ -1056,6 +1228,7 @@ export function fuseLocalAndWebHitsRrf({
       if (typeof orig.llmVerified === "boolean") w.llmVerified = orig.llmVerified;
       if (orig.publishedDate) w.publishedDate = orig.publishedDate;
       if (orig.publishedAt && !w.publishedDate) w.publishedDate = orig.publishedAt;
+      if (orig.syllabusMeta) w.syllabusMeta = orig.syllabusMeta;
     }
   }
 
@@ -1102,6 +1275,7 @@ export function fuseLocalAndWebHitsRrf({
       ...(w.authorityTier ? { authorityTier: w.authorityTier } : {}),
       ...(w.prefetched !== undefined ? { prefetched: w.prefetched } : {}),
       ...(typeof w.llmVerified === "boolean" ? { llmVerified: w.llmVerified } : {}),
+      ...(w.syllabusMeta ? { syllabusMeta: w.syllabusMeta } : {}),
       _lexOverlap: overlap,
     });
   });

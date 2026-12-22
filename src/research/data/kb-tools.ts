@@ -2,15 +2,20 @@
 // Zero DOM or Node builtin dependencies.
 
 import {
+  buildDualHypergraphIndex,
   getBaseDocumentKey,
   getCandidateChapterKey,
+  lookupUnitMisconceptions,
   matchesSearchPredicates,
   mergeCoherentUnitTexts,
   normalizeCommaNumsJs,
+  normalizeConfidenceLevel,
+  normalizeErrorCategory,
   normalizeSearchPredicates,
   runHybridSearchPipeline,
   sliceAnchorBlock,
 } from './search/index.js';
+import type { DualHypergraphIndex } from './search/misconception-hypergraph.js';
 import { DEFAULT_QBAT_CONFIG, normalizeQbatConfig } from './qbat.js';
 import { mergeToolSources } from '../studio/project-helpers.js';
 import {
@@ -565,6 +570,19 @@ export async function executeKbToolCore(
     const recencyBoost = args?.recencyBoost;
     const recencyHalfLifeDays = args?.recencyHalfLifeDays;
     const referenceDate = args?.referenceDate;
+    const exam = args?.exam ?? args?.examFilter ?? adapters.activeExam ?? '';
+    const exams = args?.exams;
+    const stage = args?.stage ?? args?.stageFilter;
+    const stages = args?.stages;
+    const stageMask = args?.stageMask ?? args?.stage_mask;
+    const syllabusNode = args?.syllabusNode ?? args?.syllabus_node;
+    const syllabusNodes = args?.syllabusNodes ?? args?.syllabus_nodes;
+    const syllabusMask = args?.syllabusMask ?? args?.syllabus_mask;
+    const curriculumStrict = Boolean(args?.curriculumStrict ?? args?.strictCurriculumGate ?? false);
+    const seedEntities = Array.isArray(args?.seedEntities) ? args.seedEntities : [];
+    const promptPrfEntities = Array.isArray(args?.promptPrfEntities) ? args.promptPrfEntities : [];
+    const enablePpr = args?.enablePpr !== false;
+    const pprAlpha = typeof args?.pprAlpha === 'number' && Number.isFinite(args.pprAlpha) ? args.pprAlpha : undefined;
     const policy = resolveToolPolicyContext(args, ctx, adapters);
     const hasExplicitTopK = Number.isFinite(Number(args?.topK)) && Number(args.topK) > 0;
     const requestedTopK = hasExplicitTopK ? Math.max(1, Math.min(8, Number(args.topK))) : 5;
@@ -577,12 +595,21 @@ export async function executeKbToolCore(
       {
         query,
         activeExam: adapters.activeExam ?? '',
+        exam,
+        exams,
         activeSearchSubj: subject,
         activeSearchTopicKey: topicKeyFilter,
         includeMisc: false,
         intent,
         outcomeFilter,
         subjectFilter,
+        stage,
+        stages,
+        stageMask,
+        syllabusNode,
+        syllabusNodes,
+        syllabusMask,
+        curriculumStrict,
         dateFrom,
         dateTo,
         recencyDays,
@@ -606,6 +633,10 @@ export async function executeKbToolCore(
         residualTopK: hasExplicitTopK ? requestedTopK : undefined,
         qbatConfig,
         qbatRole,
+        seedEntities,
+        promptPrfEntities,
+        enablePpr,
+        pprAlpha,
         earlyTermination: args?.earlyTermination,
         signal,
       },
@@ -669,46 +700,75 @@ export async function executeKbToolCore(
       residualClauseSim: u.residualClauseSim ?? 0,
       matchedQuestions: (u.matchedQs || []).slice(0, 4).map((m: any) => m.q),
     }));
-    const results = topFused.map((c: any, idx: number) => ({
-      id: c.it?.url || `${c.it?.doc_id || 'res'}#${c.it?.part_idx || idx}`,
-      docId: c.it?.doc_id || c.it?.url || '',
-      url: c.it?.url || '',
-      relPath: extractRel(c.it?.url || ''),
-      title: c.it?.title || c.it?.session || 'Study Unit',
-      subject: c.it?.subject || '',
-      topicKey: c.it?.topic_key || '',
-      category: getPackCategoryLabel(c.it?.kind),
-      docType: c.docType || c.it?.doc_type || '',
-      granularity: c.granularity || c.it?.granularity || '',
-      diversityBucket: c.diversityBucket || '',
-      outcome: c.it?.outcome || '',
-      date: c.it?.date || '',
-      score: Number((c.rrf || c.bm || c.chamfer || 0).toFixed(4)),
-      chamfer: Number((c.chamfer || 0).toFixed(4)),
-      riskScore: Number((c.riskScore || 0).toFixed(4)),
-      clauseRisk: Number((c.clauseRisk || 0).toFixed(4)),
-      bestFacet: c.bestFacet || '',
-      vecReason: c.vecReason || '',
-      spikeFlagged: Boolean(c.spikeFlagged),
-      viaGraph: Boolean(c.viaGraph),
-      graphReason: c.graphReason || '',
-      viaBridge: Boolean(c.viaBridge),
-      bridgeReason: c.bridgeReason || '',
-      viaResidualHop: Boolean(c.viaResidualHop),
-      residualClauseIdx: c.residualClauseIdx ?? null,
-      residualClauseSim: c.residualClauseSim ?? 0,
-      llmVerified: Boolean(c.llmVerified),
-      retrievalLayer: out.retrievalLabel,
-      hits: (c.hits || []).slice(0, 6),
-      hooks: (c.it?.hooks || []).slice(0, 4),
-      archetypes: (c.it?.archetypes || []).slice(0, 4),
-      matchedQuestions: (c.matchedQs || []).slice(0, 3).map((mq: any) => mq.q),
-      summary: sanitizeKbExcerptForContext(String(c.it?.summary || '').slice(0, 260), {
-        sourceKind: 'kb_summary',
-        sourceName: c.it?.title || 'Study Unit',
-        maxChars: 300,
-      }).text,
-    }));
+    const rawDualHg: DualHypergraphIndex | null =
+      (typeof adapters.getDualHypergraph === 'function' ? adapters.getDualHypergraph() : null) ||
+      ctx?.dualHypergraph ||
+      args?.dualHypergraph ||
+      null;
+    let misconceptionLinkedCount = 0;
+    const results = topFused.map((c: any, idx: number) => {
+      const unitMisconceptions = rawDualHg
+        ? lookupUnitMisconceptions(rawDualHg, {
+            title: String(c.it?.title || c.it?.session || ''),
+            topicKey: String(c.it?.topic_key || ''),
+            subject: String(c.it?.subject || ''),
+            keywords: [
+              ...(Array.isArray(c.hits) ? c.hits.slice(0, 6).map(String) : []),
+              ...(Array.isArray(c.it?.hooks) ? c.it.hooks.slice(0, 4).map(String) : []),
+              ...(Array.isArray(c.it?.archetypes) ? c.it.archetypes.slice(0, 4).map(String) : []),
+            ],
+            limit: 3,
+          })
+        : null;
+      if (unitMisconceptions) misconceptionLinkedCount += 1;
+      return {
+        id: c.it?.url || `${c.it?.doc_id || 'res'}#${c.it?.part_idx || idx}`,
+        docId: c.it?.doc_id || c.it?.url || '',
+        url: c.it?.url || '',
+        relPath: extractRel(c.it?.url || ''),
+        title: c.it?.title || c.it?.session || 'Study Unit',
+        subject: c.it?.subject || '',
+        topicKey: c.it?.topic_key || '',
+        category: getPackCategoryLabel(c.it?.kind),
+        docType: c.docType || c.it?.doc_type || '',
+        granularity: c.granularity || c.it?.granularity || '',
+        diversityBucket: c.diversityBucket || '',
+        outcome: c.it?.outcome || '',
+        date: c.it?.date || '',
+        score: Number((c.rrf || c.bm || c.chamfer || 0).toFixed(4)),
+        chamfer: Number((c.chamfer || 0).toFixed(4)),
+        riskScore: Number((c.riskScore || 0).toFixed(4)),
+        clauseRisk: Number((c.clauseRisk || 0).toFixed(4)),
+        bestFacet: c.bestFacet || '',
+        vecReason: c.vecReason || '',
+        spikeFlagged: Boolean(c.spikeFlagged),
+        viaGraph: Boolean(c.viaGraph),
+        graphReason: c.graphReason || '',
+        viaBridge: Boolean(c.viaBridge),
+        bridgeReason: c.bridgeReason || '',
+        viaResidualHop: Boolean(c.viaResidualHop),
+        residualClauseIdx: c.residualClauseIdx ?? null,
+        residualClauseSim: c.residualClauseSim ?? 0,
+        llmVerified: Boolean(c.llmVerified),
+        retrievalLayer: out.retrievalLabel,
+        hits: (c.hits || []).slice(0, 6),
+        hooks: (c.it?.hooks || []).slice(0, 4),
+        archetypes: (c.it?.archetypes || []).slice(0, 4),
+        matchedQuestions: (c.matchedQs || []).slice(0, 3).map((mq: any) => mq.q),
+        ...(unitMisconceptions
+          ? {
+              confusableNeighbor: unitMisconceptions.confusableNeighbor,
+              trapAlert: unitMisconceptions.exactTrap,
+              misconceptions: unitMisconceptions,
+            }
+          : {}),
+        summary: sanitizeKbExcerptForContext(String(c.it?.summary || '').slice(0, 260), {
+          sourceKind: 'kb_summary',
+          sourceName: c.it?.title || 'Study Unit',
+          maxChars: 300,
+        }).text,
+      };
+    });
 
     return {
       toolResult: {
@@ -728,6 +788,13 @@ export async function executeKbToolCore(
         totalScanned: out.totalScanned,
         graphExpandedShards: out.graphTopicSet.size + out.graphGenSet.size,
         graphEdgeReasons: out.graphEdgeReasons || {},
+        pprMeta: out.pprMeta || null,
+        dualHypergraphMeta: rawDualHg
+          ? {
+              ...rawDualHg.stats,
+              linkedResultsCount: misconceptionLinkedCount,
+            }
+          : null,
         bridgeExpandedShards: (out.bridgeTopicSet?.size || 0) + (out.bridgeGenSet?.size || 0),
         bridgeReasons: out.bridgeReasons || {},
         residualHop: out.residualHop || null,
@@ -783,6 +850,15 @@ export async function executeKbToolCore(
       outcomeFilter,
       subjectFilter,
       activeSearchSubj: subject,
+      exam: args?.exam ?? args?.examFilter ?? adapters.activeExam ?? '',
+      exams: args?.exams,
+      stage: args?.stage ?? args?.stageFilter,
+      stages: args?.stages,
+      stageMask: args?.stageMask ?? args?.stage_mask,
+      syllabusNode: args?.syllabusNode ?? args?.syllabus_node,
+      syllabusNodes: args?.syllabusNodes ?? args?.syllabus_nodes,
+      syllabusMask: args?.syllabusMask ?? args?.syllabus_mask,
+      curriculumStrict: Boolean(args?.curriculumStrict ?? args?.strictCurriculumGate ?? false),
       includeMisc: subject === 'all' || subject === 'miscellaneous',
       policy,
     });
@@ -1559,6 +1635,39 @@ export async function executeKbToolCore(
         : []),
     ];
 
+    const radarDualHg: DualHypergraphIndex | null =
+      radarData.dualHypergraph ||
+      (typeof adapters.getDualHypergraph === 'function' ? adapters.getDualHypergraph() : null) ||
+      (allMistakes.length > 0
+        ? buildDualHypergraphIndex({
+            tracks: allMistakes.map((m: { subject?: string; topic?: string; error?: string; action?: string; conf?: string; confidence?: string; date?: string }) => ({
+              subject: String(m.subject || ''),
+              topic: String(m.topic || ''),
+              errorType: normalizeErrorCategory(String(m.error || '')),
+              conf: normalizeConfidenceLevel(String(m.conf || m.confidence || '')),
+              action: String(m.action || ''),
+              date: String(m.date || ''),
+              trapSummary: `${String(m.error || 'Gap')}: ${String(m.action || '')}`,
+            })),
+          })
+        : null);
+    const trapLines: string[] = [];
+    if (radarDualHg) {
+      const topBridges = radarDualHg.bridgeEdges.slice(0, 4);
+      for (const br of topBridges) {
+        const eh = radarDualHg.errorHyperedges.find((e) => e.id === br.errorHyperedgeId);
+        const ch = radarDualHg.conceptHyperedges.find((c) => c.id === br.conceptHyperedgeId);
+        if (eh && ch) {
+          trapLines.push(
+            `- ${ch.label} <-> ${eh.label}${eh.highConfCount > 0 ? ' [High-Conf]' : ''}${eh.topAction ? `: ${eh.topAction}` : ''}`
+          );
+        }
+      }
+      if (trapLines.length > 0) {
+        summaryLines.push('## Dual-Hypergraph Misconception Links', ...trapLines);
+      }
+    }
+
     const summaryMd = summaryLines.join('\n');
     const merged = mergeToolSources(existingSources, [
       {
@@ -1581,6 +1690,7 @@ export async function executeKbToolCore(
         recurringWeakTopics: topTopics,
         recentMistakes: mistakes,
         semanticClusters: filteredClusters,
+        dualHypergraphMeta: radarDualHg ? radarDualHg.stats : null,
       },
       addedSources: merged.addedSources,
       summary: `Radar: ${topTopics.length} weak topics, ${filteredClusters.length} clusters${assigned?.citeKey ? ` [${assigned.citeKey}]` : ''}`,

@@ -300,3 +300,52 @@ test('dimSteerAxes participates in RFC 6902 patch, validation, conflict detectio
   const replayed = replayPatchLog(BASELINE, [step1.entry, step2.entry]);
   assert.deepEqual(replayed.snapshot, step2.nextSnapshot);
 });
+
+test('replayPatchLog mutates a single working clone with atomic mid-entry rollback and leaves baseline untouched', () => {
+  const start: PlaygroundSharedSnapshot = {
+    ...BASELINE,
+    branchA: { ...BASELINE.branchA, model: 'gemini-helium', thinkingLevel: 'minimal' },
+  };
+  const good = applyJsonPatchWithLog({
+    snapshot: start,
+    currentRevision: 0,
+    actor: 'user',
+    summary: 'Valid edit',
+    rawOps: [
+      { op: 'replace', path: '/prompt', value: 'Committed prompt' },
+      { op: 'add', path: '/evidenceIds/-', value: 'pack-extra' },
+    ],
+  });
+  assert.ok(good.ok && good.entry);
+
+  // Second entry mutates model (auto-normalizing thinkingLevel), prompt, and evidence,
+  // then fails a trailing test op — working snapshot must roll back cleanly to rev 1.
+  const failingEntry = {
+    ...good.entry,
+    id: 'patch-fail-2',
+    revision: 2,
+    baseRevision: 1,
+    summary: 'Failing multi-op entry',
+    ops: [
+      { op: 'replace' as const, path: '/prompt', value: 'Should be rolled back' },
+      { op: 'replace' as const, path: '/branchA/model', value: 'gemini-4-neon' },
+      { op: 'remove' as const, path: '/evidenceIds/0' },
+      { op: 'test' as const, path: '/targetRecall', value: 0.55 },
+    ],
+    reverseOps: [],
+  };
+
+  const replayed = replayPatchLog(start, [good.entry, failingEntry]);
+  assert.equal(replayed.revision, 1);
+  assert.equal(replayed.appliedCount, 1);
+  assert.ok(replayed.error?.includes('rev 2'));
+  assert.deepEqual(replayed.snapshot, good.nextSnapshot);
+  assert.equal(replayed.snapshot.branchA.model, 'gemini-helium');
+  assert.equal(replayed.snapshot.branchA.thinkingLevel, 'minimal');
+
+  // Baseline object itself must remain completely unchanged.
+  assert.equal(start.prompt, BASELINE.prompt);
+  assert.deepEqual(start.evidenceIds, BASELINE.evidenceIds);
+  assert.equal(start.branchA.model, 'gemini-helium');
+});
+
