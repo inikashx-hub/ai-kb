@@ -1,6 +1,39 @@
 {
-  "last_generated_date": "2026-12-20",
+  "last_generated_date": "2026-12-22",
   "tracks": [
+    {
+      "id": "daily-briefing-2026-12-22",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Baseline Trap Drills Brief",
+      "date": "2026-12-22",
+      "topics": [
+        "Due Today Spaced Revision",
+        "Thought-Process Shifts",
+        "Trap Drills Calibration"
+      ],
+      "script_model": "gemini-3.5-flash-lite:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-22.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-22.mp3",
+      "transcript": [
+        "Host: Welcome back to your daily SBI PO 2027 study brief. We are sitting exactly two hundred thirty six days away from prelims, and today we are locking in our foundational baseline with high signal trap drills.",
+        "Mentor: That is right. Since our mistake radar is currently clean with zero tracked errors, today is all about rigorously testing our core mental reflexes across quantitative aptitude, logical reasoning, and English language.",
+        "Host: Let us jump straight into the details. What are the major conceptual traps hiding in today's five practice drills across reasoning and quant?",
+        "Mentor: Watch out for algebraic inequality cross multiplication traps and copular verb adjective confusion in English, specifically knowing when to use predicate adjectives like feeling bad rather than an incorrect adverb like badly.",
+        "Host: That is such a vital grammar distinction. We also want to keep our eyes peeled for comparative errors ensuring we always compare like with like across every sentence.",
+        "Mentor: Absolutely. Total precision on grammar rules and inequality sign case splits saves precious seconds during the exam and completely eliminates silly negative markings.",
+        "Host: How should aspirants approach the compound and simple interest arithmetic drill in today's set without getting bogged down in messy calculation loops?",
+        "Mentor: Use the effective rate approach for the two year compound interest to quickly find the base principal, then apply straightforward linear scaling for the three year simple interest. Keep your calculation steps clean.",
+        "Host: And what about our spaced revision queue due today? Do we have any pending interval drills hanging over our preparation?",
+        "Mentor: Our spaced revision queue is completely clear today. This gives us full mental bandwidth to tackle these five cold sprints without any backlog weighing down our study session.",
+        "Host: Brilliant. Open up your study portal, attempt every drill cold, write down your confidence levels and reasoning, and let us elevate our preparation to secure that top rank."
+      ],
+      "size_kb": 672.1,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-22.mp3"
+    },
     {
       "id": "interview-drill-2026-12-20",
       "kind": "interview",
@@ -434,5 +467,5 @@
       "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-10.mp3"
     }
   ],
-  "updated_at": "2026-12-20T02:09:04Z"
+  "updated_at": "2026-12-22T09:50:13Z"
 }

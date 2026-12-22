@@ -1,54 +1,54 @@
 {
-  "date": "2026-12-21",
-  "model": "gemini-3.8-flash:high",
+  "date": "2026-12-22",
+  "model": "gemini-4-hydrogen:high",
   "items": [
     {
-      "id": "sbi-po-oral-01",
-      "category": "Profile & Career Narrative",
-      "title": "Why SBI PO over Specialized Corporate/Tech Careers",
-      "framework": "Past-Present-Future (Anchor-Pivot-Propel)",
-      "prompt": "With your academic background, you could have pursued lucrative positions in corporate fintech or multinational firms. Why are you specifically committed to starting as a Probationary Officer at State Bank of India?",
-      "sample_opener": "Sir, while corporate roles offer specialized exposure, State Bank of India provides an unparalleled scale of grassroots financial impact combined with systemic responsibility. My preparation has anchored on..."
+      "id": "1",
+      "category": "Banking & RBI Policy",
+      "title": "SDF vs. Reverse Repo Liquidity Management",
+      "framework": "Definition -> Structural Difference -> Policy Impact",
+      "prompt": "Why did the RBI introduce the Standing Deposit Facility (SDF) in 2022 when Fixed Rate Reverse Repo already existed?",
+      "sample_opener": "Sir, the primary constraint with Reverse Repo was that the RBI had to pledge government securities as collateral to absorb liquidity. SDF removed that collateral requirement, giving the RBI unlimited, non-collateralized power to absorb excess liquidity at the floor of the LAF corridor."
     },
     {
-      "id": "sbi-po-oral-02",
-      "category": "Banking & Macro Awareness",
-      "title": "CBDC (Digital Rupee) vs. UPI Redundancy",
-      "framework": "Feature-Function-Systemic Impact",
-      "prompt": "India already leads the world in real-time payments through UPI. Isn't the introduction of the Central Bank Digital Currency (e-Rupee) redundant and an unnecessary duplication of financial infrastructure?",
-      "sample_opener": "Panelists often view them as competing rails, but conceptually, UPI is a payment transfer vehicle for commercial bank money, whereas CBDC is sovereign legal tender itself—the digital equivalent of physical currency..."
+      "id": "2",
+      "category": "Banking Fundamentals",
+      "title": "Depositor Protection & DICGC Exclusions",
+      "framework": "Rule -> Coverage Scope -> Rationale",
+      "prompt": "A corporate client asks whether their company's Current Account and the State Government's treasury deposit enjoy the same ₹5 lakh DICGC protection. How would you clarify?",
+      "sample_opener": "Sir, private limited company current accounts are covered up to ₹5 lakh per bank under DICGC, just like individual savings or fixed deposits. However, deposits of Central and State Governments, foreign governments, and inter-bank deposits are explicitly excluded under the DICGC Act."
     },
     {
-      "id": "sbi-po-oral-03",
-      "category": "Situational Branch Leadership",
-      "title": "Balancing NPA Recovery Targets vs. Local Distress",
-      "framework": "Stakeholder-Prudence-Regulation (CAR Model)",
-      "prompt": "You are appointed as a Branch Manager in a semi-urban branch facing severe agri-NPA slippages. Head Office is demanding aggressive recovery, but the local farming community has faced unseasonal crop failure. How do you manage this without causing civil unrest or defaulting on your audit targets?",
-      "sample_opener": "My approach would balance regulatory compliance with humane banking prudence. First, I would assess whether the distress warrants restructuring under RBI relief guidelines for natural calamities rather than treating them as willful defaults..."
+      "id": "3",
+      "category": "HR & Motivation",
+      "title": "Why SBI PO & Early-Stage Preparation Discipline",
+      "framework": "Present -> Process -> Long-Term Fit",
+      "prompt": "You have started preparing well ahead of the 2027 cycle. Why SBI specifically, and how are you using this long runway without losing momentum?",
+      "sample_opener": "Ma'am, SBI offers unmatched scale across retail, corporate, and rural banking, which gives an officer early leadership exposure. I am using this early phase to build conceptual depth—eliminating blind shortcuts in Quant, Reasoning, and Banking rules—before shifting into timed mock sprints."
     },
     {
-      "id": "sbi-po-oral-04",
-      "category": "Group Exercise / Discussion",
-      "title": "Financial Inclusion Mandate vs. Commercial Profitability",
-      "framework": "Thesis-Antithesis-Synthesis",
-      "prompt": "Public Sector Banks carry the primary burden of government social schemes (PMJDY, PMSBY, APY) which have low fee yields. In a group discussion, how would you structure the argument that social banking and shareholder returns are mutually sustainable?",
-      "sample_opener": "Members of the group, social inclusion and commercial profitability are not a zero-sum game; rather, financial inclusion acts as the top of the funnel for future retail asset underwriting and low-cost CASA generation..."
+      "id": "4",
+      "category": "Situational Judgment",
+      "title": "Handling a Compound vs. Simple Interest Dispute",
+      "framework": "Empathy -> Transparent Breakdown -> Documentation",
+      "prompt": "An elderly borrower complains that his loan interest grew much faster over two years than the annual rate he multiplied in his head. How do you explain this without sounding dismissive?",
+      "sample_opener": "Sir, I would first acknowledge his concern and sit with him using simple numbers—showing how simple interest applies only to the original principal, while compounding adds unpaid interest into the next period's base. Then I would walk him through his exact sanction schedule so every rupee is transparent."
     },
     {
-      "id": "sbi-po-oral-05",
-      "category": "Ethical Judgment & Compliance",
-      "title": "Political Pressure on Credit Appraisal",
-      "framework": "Principle-Procedure-Diplomacy",
-      "prompt": "A local public representative visits your branch and insists you sanction unsecured mudra loans to an unvetted list of beneficiaries before an upcoming local election. How do you handle this individual without jeopardizing branch operations?",
-      "sample_opener": "I would maintain absolute courtesy while anchoring strictly to SBI's credit appraisal standards. I would explain that every sanction must clear automated digital underwriting and documentary KYC to protect both the borrower and the bank from audit penalties..."
+      "id": "5",
+      "category": "Group Exercise / GD",
+      "title": "Speed of Digital Credit vs. Underwriting Rigor",
+      "framework": "3-Pillar (Customer, Bank Risk, Regulator)",
+      "prompt": "In a 60-second opening pitch for a Group Exercise: Should public sector banks prioritize instant digital loan approvals to match fintechs, or retain stricter manual checks?",
+      "sample_opener": "Friends, speed and underwriting rigor are not mutually exclusive if segmented by ticket size. For small, data-verified retail loans, automated scoring improves inclusion; however, for high-value commercial exposures, rigorous human due diligence remains essential to protect asset quality and prevent NPAs."
     },
     {
-      "id": "sbi-po-oral-06",
-      "category": "Macro Trends & Financial Stability",
-      "title": "Elevated Credit-Deposit (C/D) Ratio Risks",
-      "framework": "Cause-Mechanism-Resolution",
-      "prompt": "Indian commercial banks have recently seen credit growth outpace deposit growth, pushing Credit-Deposit ratios above 80%. As an SBI PO candidate, what systemic risks do you see in this mismatch, and what steps should banks take?",
-      "sample_opener": "A persistent divergence between loan and deposit growth forces banks to rely on high-cost wholesale certificates of deposit, compressing Net Interest Margins and creating asset-liability duration mismatches. To counter this, banks must innovate deposit products..."
+      "id": "6",
+      "category": "Conversation Initiation",
+      "title": "Explaining CRR & SLR in Plain Language",
+      "framework": "Analogy -> Bank Balance Sheet -> Customer Benefit",
+      "prompt": "During a branch outreach camp, a small trader asks why banks cannot lend out 100% of the deposits they collect. How do you start the conversation?",
+      "sample_opener": "Good morning! Think of a bank like a water reservoir—even when demand is high, you always keep an emergency reserve so taps never run dry. Rules like CRR and SLR ensure a safe portion of every deposit stays liquid with the RBI or in safe securities, protecting your money whenever you need to withdraw it."
     }
   ]
 }

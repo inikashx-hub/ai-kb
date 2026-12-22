@@ -1,227 +1,205 @@
-# Daily Think-First Practice Brief (2026-12-21)
+# Daily Think-First Practice Brief (2026-12-22)
+
+> **Phase 1 Focus (236d to Prelims | 272d to Mains):** Zero tracked errors logged yet—today's brief calibrates your baseline across core SBI PO look-alike traps. Solve every drill cold, note your reasoning and confidence (`High/Med/Low`) before scrolling to Section 3.
 
 ---
 
 ## 1. 5 Targeted Trap Drills (Attempt & write your thought process first)
 
-### Drill 1: Syllogism Boundary Constraints
-*LECTOR Pair:* `Only a few` vs. `Only`  
-*Scaffold:* `[50-80% | Mains Trap + Hint Cue]`  
-*Hint Cue:* "Only A are B" reverses subject-predicate ($B \subseteq A$) and strictly locks $B$ against overlapping with any other set.
+### Drill 1 — Reasoning (Syllogism) | Target: 45s
+*Scaffold:* [Prelims Cold Sprint]
+*LECTOR Pair:* Only a few vs. Only
 
 **Statements:**
-1. Only a few Glaciers are Icebergs.
-2. Only Icebergs are Permafrost.
-3. All Glaciers are Tundras.
+- Only a few Credits are Debits.
+- Only Debits are Bonds.
+- Some Credits are Equity.
 
 **Conclusions:**
-- I. Some Tundras are definitely not Icebergs.
-- II. Some Permafrost can be Glaciers.
+I. Some Bonds can be Equity.
+II. Some Debits are definitely not Credits.
+III. At least some Credits are not Debits.
 
-*Select which conclusion(s) logically follow:*  
-(A) Only I follows  
-(B) Only II follows  
-(C) Either I or II follows  
-(D) Neither I nor II follows  
-(E) Both I and II follow  
-
----
-
-### Drill 2: Rational Inequalities with Unknown Sign Denominator
-*LECTOR Pair:* `Unknown-sign cross-multiply` vs. `Sign case-split`  
-*Scaffold:* `[<50% | Worked + Faded Step]`  
-
-**Worked Example:**  
-*Problem:* Solve $\frac{x-2}{x+3} \le 0$.  
-*Method:* Never cross-multiply by $(x+3)$ because $(x+3)$ changes sign at $x = -3$.  
-*Step 1:* Identify critical boundary values where numerator/denominator equal zero: $x = 2$ and $x = -3$.  
-*Step 2:* Denominator cannot be zero: $x \ne -3$.  
-*Step 3:* Sign test on intervals $(-\infty, -3)$, $(-3, 2]$, $[2, \infty)$:  
-- For $x > 2$: $(+)/(+) = (+) > 0$  
-- For $-3 < x \le 2$: $(-) / (+) = (-) \le 0$  
-- For $x < -3$: $(-) / (-) = (+) > 0$  
-*Result:* $-3 < x \le 2$.
-
-**Faded Step (Your Turn):**  
-Find the integer solution set for $y$ satisfying:
-$$\frac{2y - 5}{y - 4} \ge 3 \quad (y \ne 4)$$
-*Your Task:* Set the right side to zero, combine into a single rational fraction, and deduce the valid range and count of integer values of $y$.
+(A) Only I and III follow
+(B) Only II and III follow
+(C) Only III follows
+(D) Only I and II follow
+(E) All I, II and III follow
 
 ---
 
-### Drill 3: Semi-Annual Compounding vs. Simple Interest
-*LECTOR Pair:* `Nominal Annual Rate` vs. `Compounded Semi-Annually Equivalent`  
-*Scaffold:* `[>80% | Prelims Cold Sprint]` *(Target Time: 45 seconds)*  
+### Drill 2 — Quant (Algebraic Inequality) | Target: 60s
+*Scaffold:* [Prelims Cold Sprint]
+*LECTOR Pair:* Unknown-sign cross-multiply vs. Sign case-split
 
-A principal sum of ₹16,000 is invested for 1.5 years at 20% per annum. What is the difference between the Compound Interest compounded semi-annually and the Simple Interest for the same duration at the same nominal rate?
+Find all real values of $x$ ($x \neq 3$) satisfying:
+$$\frac{2x - 1}{x - 3} \le 1$$
 
-(A) ₹480  
-(B) ₹496  
-(C) ₹512  
-(D) ₹331  
-(E) ₹640  
-
----
-
-### Drill 4: Determiners of Countable vs. Uncountable Nouns
-*LECTOR Pair:* `Fewer` vs. `Less`  
-*Scaffold:* `[>80% | Prelims Cold Sprint]` *(Target Time: 30 seconds)*  
-
-Read the sentence to find which grammatical segment contains an error:
-
-> *"The microfinance branch disbursed (A) / substantially less agricultural loans (B) / this fiscal quarter despite (C) / having fewer capital reserves on hand. (D) / No error (E)"*
-
-(A) A  
-(B) B  
-(C) C  
-(D) D  
-(E) E  
+(A) $x \le -2$
+(B) $-2 \le x < 3$
+(C) $x \le -2 \text{ or } x > 3$
+(D) $x < 3$
+(E) $x \ge -2 \text{ and } x \neq 3$
 
 ---
 
-### Drill 5: Critical Reasoning — Assumption vs. Alternate Possibility
-*LECTOR Pair:* `Definite conclusion` vs. `Possibility`  
-*Scaffold:* `[50-80% | Mains Trap + Hint Cue]`  
-*Hint Cue:* Weakening requires puncturing the necessary bridge between premise and conclusion, not just floating a benign alternative scenario.
+### Drill 3 — English (Error Spotting) | Target: 35s
+*Scaffold:* [Prelims Cold Sprint]
+*LECTOR Pair:* Adjective vs. Adverb (copular verbs & -ly adjectives)
 
-**Argument:**  
-*"The Reserve Bank of India’s rollout of the Central Bank Digital Currency (Retail e-Rupee) will inevitably deplete the low-cost CASA (Current Account Savings Account) deposit base of scheduled commercial banks. Because retail depositors can hold sovereign, risk-free digital currency directly in central bank ledgers without needing commercial credit risk exposure, they will systematically migrate funds away from commercial bank savings accounts."*
+Identify the segment containing a grammatical error:
 
-**Which of the following, if true, most seriously weakens the argument's conclusion?**  
-(A) Several non-banking financial companies (NBFCs) plan to offer higher interest rates on corporate fixed deposits than commercial banks.  
-(B) Retail e-Rupee wallets are designed with non-interest-bearing caps on balances and offer zero interest yield to the holder.  
-(C) UPI transactions currently handle over 14 billion low-value transactions monthly with negligible system downtime.  
-(D) Commercial banks might choose to raise their deposit interest rates to retain high-net-worth customers.  
-(E) Many rural citizens still lack uninterrupted 4G/5G smartphone access to operate digital wallets smoothly.  
+Although the quarterly audit team (A) / felt badly about flagging the discrepancies, (B) / the compliance officer remained (C) / unusually calm during the briefing. (D) / No error (E)
+
+(A) Segment A
+(B) Segment B
+(C) Segment C
+(D) Segment D
+(E) No error
+
+---
+
+### Drill 4 — Quant (Arithmetic) | Target: 50s
+*Scaffold:* [Prelims Cold Sprint]
+*LECTOR Pair:* Simple Interest vs. Compound Interest (effective rate vs. linear scaling)
+
+A sum $P$ invested at $20\%$ p.a. compound interest (compounded annually) for $2$ years earns ₹$880$ as interest. If the same sum $P$ is invested at $20\%$ p.a. simple interest for $3$ years, what is the total interest earned?
+
+(A) ₹1,200
+(B) ₹1,320
+(C) ₹1,456
+(D) ₹1,280
+(E) ₹800
+
+---
+
+### Drill 5 — Reasoning (Syllogism) | Target: 45s
+*Scaffold:* [Prelims Cold Sprint]
+*LECTOR Pair:* Either-Or vs. Neither-Nor
+
+**Statements:**
+- Some Banks are Branches.
+- No Branch is an ATM.
+- All ATMs are Digital.
+
+**Conclusions:**
+I. All Banks are Digital.
+II. No Bank is Digital.
+
+(A) Only I follows
+(B) Only II follows
+(C) Either I or II follows
+(D) Neither I nor II follows
+(E) Both I and II follow
 
 ---
 
 ## 2. 3 PYQ-Pattern GA / Banking Questions
 
-### Question 1: Operational Framework of Standing Deposit Facility (SDF)
-*LECTOR Pair:* `Standing Deposit Facility (SDF)` vs. `Fixed Rate Reverse Repo (FRRR)`  
+### GA 1 — Monetary Policy Operations
+*LECTOR Pair:* SDF vs. Reverse Repo
 
-Under the revised liquidity management framework of the Reserve Bank of India, which of the following statements regarding the Standing Deposit Facility (SDF) is **INCORRECT**?  
-(A) The SDF serves as the floor of the LAF corridor during standard operational regimes.  
-(B) Banks depositing funds under the SDF receive government securities as collateral from the RBI.  
-(C) The SDF rate is pegged 25 basis points below the policy Repo Rate.  
-(D) Eligible participants can place uncollateralized overnight deposits with the RBI at their discretion.  
-(E) SDF absorption does not expand the RBI’s collateral liability constraint.  
+Under the RBI's Liquidity Adjustment Facility (LAF), which structural feature distinguishes the **Standing Deposit Facility (SDF)** from the **Fixed Rate Reverse Repo (FRRR)**?
 
----
-
-### Question 2: Basel III Loss-Absorbency in Additional Tier 1 (AT1) Capital
-Which regulatory feature distinguishes Basel III Additional Tier 1 (AT1) Perpetual Bonds from Tier 2 Capital Instruments in Indian Scheduled Commercial Banks?  
-(A) AT1 bonds have a fixed maturity of 10 years, whereas Tier 2 instruments are perpetual.  
-(B) AT1 coupon payments are mandatory and cumulative if the bank incurs a loss.  
-(C) AT1 bonds feature an explicit principal write-down or equity conversion clause triggered at the Point of Non-Viability (PONV) prior to public recapitalization.  
-(D) Tier 2 bonds can be written off without wiping out existing common equity shares.  
-(E) AT1 capital must constitute at least 8.0% of a bank’s Risk-Weighted Assets (RWAs).  
+(A) SDF requires no collateral from the RBI, whereas Reverse Repo requires government securities as collateral.
+(B) SDF is used to inject overnight liquidity into banks, whereas Reverse Repo absorbs excess liquidity.
+(C) SDF is restricted solely to Scheduled Commercial Banks excluding RRBs, whereas Reverse Repo covers NBFCs.
+(D) The SDF rate sits 25 basis points above the Repo Rate, whereas Reverse Repo sits below it.
+(E) SDF operations carry a minimum 14-day tenor, whereas Reverse Repo is strictly overnight.
 
 ---
 
-### Question 3: Priority Sector Lending (PSL) Mandates
-What is the mandated Priority Sector Lending (PSL) target as a percentage of Adjusted Net Bank Credit (ANBC) or Credit Equivalent Amount of Off-Balance Sheet Exposure (CEOBE), whichever is higher, for **Small Finance Banks (SFBs)** versus **Domestic Scheduled Commercial Banks (excluding RRBs & SFBs)**?  
-(A) 75% for SFBs; 40% for Domestic Commercial Banks  
-(B) 40% for SFBs; 40% for Domestic Commercial Banks  
-(C) 60% for SFBs; 40% for Domestic Commercial Banks  
-(D) 75% for SFBs; 60% for Domestic Commercial Banks  
-(E) 50% for SFBs; 32% for Domestic Commercial Banks  
+### GA 2 — Statutory Reserve Framework
+*LECTOR Pair:* CRR (RBI Act) vs. SLR (BR Act)
+
+With reference to statutory reserve requirements of Scheduled Commercial Banks in India, which statement is **correct**?
+
+(A) CRR is mandated under Section 24 of the Banking Regulation Act, 1949, while SLR falls under Section 42 of the RBI Act, 1934.
+(B) CRR is maintained solely as cash balances with the RBI and earns no interest, whereas SLR can be held in cash, gold, or unencumbered approved securities.
+(C) Commercial banks earn the Bank Rate as annual interest on their CRR balances held with the RBI.
+(D) Both CRR and SLR are computed as percentages of a bank's Total Risk-Weighted Assets (RWA).
+(E) CRR carries a statutory floor of 3%, while SLR carries a statutory ceiling of 25%.
+
+---
+
+### GA 3 — Depositor Protection (DICGC)
+
+Which of the following deposits held with a DICGC-insured commercial bank in India is **NOT** covered under the ₹5 lakh DICGC deposit insurance framework?
+
+(A) Savings bank account held by a resident individual
+(B) Fixed Deposit held jointly by two family members in the same bank
+(C) Current account balance held by a private limited company
+(D) Deposits of a State Government held in the bank
+(E) Recurring Deposit held by a senior citizen
 
 ---
 
 ## 3. Verification & Optimal 5-Second Triggers
 
-### Drill 1 Verification:
-- **Correct Answer:** **(A) Only I follows**
-- **Derivation:**
-  - *Statement 1:* "Only a few Glaciers are Icebergs" $\implies$ (i) Some Glaciers are Icebergs, (ii) Some Glaciers are not Icebergs.
-  - *Statement 2:* "Only Icebergs are Permafrost" $\implies$ All Permafrost are Icebergs ($P \subseteq I$), and Permafrost **cannot** overlap with any set outside Icebergs.
-  - *Statement 3:* "All Glaciers are Tundras" ($G \subseteq T$).
-  - *Checking Conclusion I:* Since all Glaciers are Tundras, the specific part of Glaciers that cannot be Icebergs (from Statement 1) resides inside Tundras. Hence, those Tundras can never be Icebergs. Therefore, "Some Tundras are definitely not Icebergs" is mathematically certain. Follows.
-  - *Checking Conclusion II:* Permafrost is bound by "Only". It cannot share elements with Glaciers. Thus, "Some Permafrost can be Glaciers" is impossible. Does not follow.
-- **LookAlike Traps:**
-  - **Trap (B):** Neglecting the exclusivity rule of "Only", mistaking it for simple conversion.
-  - **Trap (E):** Believing "can be" (possibility) is valid without checking the negative boundary imposed by "Only".
-- **5-Second Trigger:** Encountering `Only A are B` $\implies$ immediately encircle $B$ inside $A$ and place a "no entry" cross on $B$ for all other entities.
+### Drill 1 — Answer: **(B) Only II and III follow**
+- **Mains Breakdown:** "Only Debits are Bonds" means **All Bonds are Debits** *and* Bonds cannot intersect any entity outside Debits (neither Credits nor Equity). Thus Conclusion I is **False**. Since Bonds exist inside Debits and are barred from touching Credits, that Bond-portion of Debits is definitely not Credits $\implies$ Conclusion II is **True**. From "Only a few Credits are Debits," both *Some* and *Some not* hold $\implies$ Conclusion III is **True**.
+- **5-Second Trigger:** Spot *"Only A are B"* $\rightarrow$ lock **B inside A with a firewall** against every third circle.
+- **Trap (A):** Reversing *"Only Debits are Bonds"* into *"All Debits are Bonds"* or letting Bonds overlap Equity under possibility.
+- **Trap (C):** Treating *"Only A are B"* identically to *"All B are A"*, missing the negative boundary that forces Conclusion II.
+- **Trap (D):** Misreading *"Only a few Credits are Debits"* as *"All Credits are Debits"*, discarding Conclusion III.
+- **Trap (E):** Treating any *"can be"* statement as valid without checking the *"Only"* exclusion barrier.
+
+### Drill 2 — Answer: **(B) $-2 \le x < 3$**
+- **Mains Breakdown:** Never cross-multiply by $(x - 3)$ because its sign is unknown. Shift $1$ to LHS:
+  $$\frac{2x - 1}{x - 3} - 1 \le 0 \implies \frac{x + 2}{x - 3} \le 0$$
+  Critical points: $x = -2$ (included, numerator $= 0$) and $x = 3$ (excluded, denominator $\neq 0$). Testing intervals gives $-2 \le x < 3$. (Sanity check: $x = -3 \implies \frac{-7}{-6} = \frac{7}{6} > 1$, fails; $x = 0 \implies \frac{1}{3} \le 1$, holds.)
+- **5-Second Trigger:** Variable in denominator? **Subtract RHS to 0 and wavy-curve**; never cross-multiply blind.
+- **Trap (A):** Blind cross-multiplication assuming $x - 3 > 0$, yielding $2x - 1 \le x - 3 \implies x \le -2$.
+- **Trap (C):** Selecting the positive wavy-curve intervals instead of the $\le 0$ interval.
+- **Trap (D):** Assuming any negative denominator forces the fraction $\le 1$, ignoring $x < -2$ where negative/negative becomes $> 1$.
+- **Trap (E):** Flipping the inequality for $x - 3 < 0$ to get $x \ge -2$, then forgetting to intersect with $x < 3$.
+
+### Drill 3 — Answer: **(B) Segment B**
+- **Mains Breakdown:** `feel` acts here as a **copular (linking) verb** describing an emotional state, so it must take an adjective (`felt bad`), not an adverb (`felt badly`, which implies defective physical touch). Meanwhile, `quarterly` in (A) is a valid `-ly` adjective modifying `audit team`, and `unusually calm` in (D) correctly pairs an adverb (`unusually`) with a predicate adjective (`calm`) after linking verb `remained`.
+- **5-Second Trigger:** Sensory/state verbs (`feel`, `look`, `seem`, `remain`) = **linking verbs $\rightarrow$ take adjectives, not `-ly` adverbs**.
+- **Trap (A):** Mistaking the `-ly` adjective `quarterly` for an adverb modifying a noun.
+- **Trap (C):** Expecting an action/passive construction after `remained`.
+- **Trap (D):** Trying to convert predicate adjective `calm` into `calmly`.
+- **Trap (E):** Accepting colloquial *"felt badly"* in formal banking exam grammar.
+
+### Drill 4 — Answer: **(A) ₹1,200**
+- **Mains Breakdown:** Effective 2-year CI rate at $20\%$ p.a. $= 20 + 20 + \frac{20 \times 20}{100} = 44\%$. Since $44\%$ of $P = 880$, $P = \frac{880}{0.44} = ₹2,000$. At $20\%$ p.a. SI for $3$ years, effective rate $= 20\% \times 3 = 60\% \implies \text{SI} = 60\% \text{ of } 2,000 = ₹1,200$.
+- **Prelims Shortcut:** Ratio of rates $= \frac{60\%}{44\%} = \frac{15}{11} \implies 880 \times \frac{15}{11} = 80 \times 15 = ₹1,200$.
+- **5-Second Trigger:** 2-yr CI at $r\%$ is **$2r + \frac{r^2}{100}$**, never $2r$; scale directly via effective percentage ratio.
+- **Trap (B):** Treating 2-year CI as linear $40\%$ to get $P = 2,200$ (or scaling $880 \times \frac{3}{2}$), yielding ₹1,320.
+- **Trap (C):** Computing 3-year CI ($72.8\%$ of $2,000 = ₹1,456$) instead of 3-year SI.
+- **Trap (D):** Adding 1 year of SI (₹400) onto the given 2-year CI (₹880) instead of switching to SI for all 3 years.
+- **Trap (E):** Computing 2-year SI ($40\%$ of $2,000$) instead of 3-year SI.
+
+### Drill 5 — Answer: **(D) Neither I nor II follows**
+- **Mains Breakdown:** Both conclusions can be true individually in separate diagrams, so neither is definite. To test Either-Or, check if *both can be false simultaneously*: if **some** Banks are Digital and **some** Banks are not Digital, then *"All Banks are Digital"* is **False** AND *"No Bank is Digital"* is **False**. Because **"All + No"** fails to exhaust the middle case (*Some*), it is **Neither-Nor**.
+- **5-Second Trigger:** Only **Some + No** and **All + Some not** form Either-Or; **"All + No" = instant Neither-Nor**.
+- **Trap (C):** Treating *"All + No"* as a complementary Either-Or pair by ignoring the partial-overlap (*Some*) case.
+- **Trap (A):** Misreading *"All ATMs are Digital"* as forcing all Banks inside Digital.
+- **Trap (B):** Stretching *"No Branch is ATM"* + *"All ATMs are Digital"* into *"No Branch/Bank is Digital"*.
+- **Trap (E):** Confusing possibility with definite validity for mutually contradictory claims.
 
 ---
 
-### Drill 2 Verification:
-- **Correct Answer:** $4 < y \le 7$; Valid integers: $\{5, 6, 7\}$ (Count = 3).
-- **Derivation:**
-  $$\frac{2y - 5}{y - 4} - 3 \ge 0 \implies \frac{(2y - 5) - 3(y - 4)}{y - 4} \ge 0 \implies \frac{-y + 7}{y - 4} \ge 0$$
-  Multiply numerator and denominator by $-1$ (flips inequality sign):
-  $$\frac{y - 7}{y - 4} \le 0$$
-  - Critical points: $y = 4$ and $y = 7$.
-  - Domain constraint: $y \ne 4$ (division by zero).
-  - Rational sign rule: The quotient is $\le 0$ strictly between the roots: $4 < y \le 7$.
-  - Integer solutions: $y \in \{5, 6, 7\}$.
-- **Fatal Error Trap:**
-  - Multiplying directly by $(y-4)$ as $2y - 5 \ge 3(y - 4) \implies y \le 7$. This falsely includes $y = 0, 1, 2, 3$ where $(y-4)$ is negative, flipping the sign in reality!
-- **5-Second Trigger:** Never cross-multiply algebraic denominators without established sign parity; always subtract constant to zero the RHS.
+### GA Solutions & Triggers
+- **GA 1 — Answer: (A)**
+  - **Trigger:** **SDF = Collateral-free absorption at Repo − 25 bps** (LAF floor); **MSF = Repo + 25 bps** (injection ceiling).
+  - **Trap (B):** Confusing SDF (absorbs liquidity) with MSF (injects overnight liquidity).
+  - **Trap (C):** Mixing up LAF counterparty access with call-money/RRB exclusions.
+  - **Trap (D):** Assigning MSF's $+25\text{ bps}$ spread above Repo to SDF (which sits $25\text{ bps}$ *below* Repo).
+  - **Trap (E):** Confusing overnight SDF with 14-day Variable Rate Reverse Repo (VRRR).
+
+- **GA 2 — Answer: (B)**
+  - **Trigger:** **CRR = RBI Act Sec 42 (cash at RBI, 0% interest)**; **SLR = BR Act Sec 24 (cash/gold/approved G-Secs)**; both use **NDTL**.
+  - **Trap (A):** Swapping the governing statutes (BR Act Sec 24 vs. RBI Act Sec 42).
+  - **Trap (C):** Thinking CRR earns Bank Rate (in reality, banks pay Bank Rate-linked *penalties* on CRR shortfalls).
+  - **Trap (D):** Confusing NDTL (base for CRR/SLR) with RWA (base for Basel III Capital Adequacy / CRAR).
+  - **Trap (E):** Citing pre-2006/2007 statutory floors/ceilings (CRR floor/ceiling were removed; SLR statutory ceiling is 40%).
+
+- **GA 3 — Answer: (D)**
+  - **Trigger:** DICGC covers **retail + corporate deposits up to ₹5L**, excluding **Central/State Govts, Foreign Govts, and Inter-bank deposits**.
+  - **Trap (A), (B), (C), (E):** Assuming DICGC excludes corporate current accounts (C) or groups joint FDs/senior RDs out of coverage—all four are insured up to ₹5 lakh per depositor per bank in the same right and capacity.
 
 ---
 
-### Drill 3 Verification:
-- **Correct Answer:** **(B) ₹496**
-- **Derivation:**
-  - $P = 16,000$, nominal rate $= 20\%$ p.a., time $= 1.5\text{ years}$.
-  - **SI:** $\text{SI} = \frac{16000 \times 20 \times 1.5}{100} = 16000 \times 0.30 = ₹4,800$.
-  - **CI (Semi-annual):** Rate $r = \frac{20\%}{2} = 10\%$, periods $n = 1.5 \times 2 = 3$ half-years.
-    $$\text{Effective CI multiplier} = (1.1)^3 - 1 = 1.331 - 1 = 0.331$$
-    $$\text{CI} = 16,000 \times 0.331 = ₹5,296$$
-  - $\text{Difference} = 5,296 - 4,800 = ₹496$.
-- **LookAlike Traps:**
-  - **Trap (A) - ₹480:** Calculating $3 \times P \times r^2 = 16000 \times 3 \times 0.01 = 480$, forgetting the 3rd-order term $+ P \cdot r^3$.
-  - **Trap (C) - ₹512:** Applying 20% annual compounding compounded quarterly by mistake.
-  - **Trap (D) - ₹331:** Calculating the per-thousand unit yield ($1000 \times 0.331$) and failing to scale by 16.
-  - **Trap (E) - ₹640:** Using 2-year difference formula $P(R/100)^2$ directly.
-- **5-Second Trigger:** Difference for 3 half-years at 10% is simply $P \times (3r^2 + r^3) = 16,000 \times (0.03 + 0.001) = 16,000 \times 0.031 = ₹496$.
-
----
-
-### Drill 4 Verification:
-- **Correct Answer:** **(B)**
-- **Derivation:**
-  - "Loans" is a plural countable noun. Modifying it requires the comparative quantifier **fewer**, not **less** (which modifies uncountable mass nouns like credit, liquidity, or capital).
-  - Correction: *"disbursed substantially fewer agricultural loans..."*
-  - Note: Segment (D) correctly uses "fewer capital reserves" ("reserves" is countable plural).
-- **LookAlike Traps:**
-  - **Trap (D):** Misidentifying "capital reserves" as uncountable and wrongly flagging (D).
-  - **Trap (E):** Blindness to "less vs. fewer" when separated by adverbs ("substantially").
-- **5-Second Trigger:** Pair check: Countable noun with plural suffix (-s) $\to$ **fewer**; Uncountable mass $\to$ **less**.
-
----
-
-### Drill 5 Verification:
-- **Correct Answer:** **(B)**
-- **Derivation:**
-  - *Core Premise:* Depositors migrate to retail e-Rupee because it is safe and digital.
-  - *Conclusion:* Bank CASA balances will be systematically depleted.
-  - *Vulnerability:* Why do people park large operational savings in commercial bank accounts despite credit risk? Because CASA accounts yield interest (typically 2.70%–4.00%) and support overdrafts, whereas an unremunerated, capped wallet incurs an opportunity loss. Option (B) destroys the financial incentive to substitute interest-bearing savings for digital cash.
-- **LookAlike Traps:**
-  - **Trap (A):** Out of scope; deals with NBFC term deposits, not the CASA vs. e-Rupee substitution axis.
-  - **Trap (C):** Merely introduces an alternative payment rail (UPI) without nullifying the argument's currency substitution mechanism.
-  - **Trap (D):** Speculative future reaction by banks, not an inherent property breaking the premise.
-  - **Trap (E):** Practical friction that merely slows adoption rather than disproving the systemic threat.
-- **5-Second Trigger:** In CR weakening questions, find the choice that removes the underlying economic incentive linking the premise to the behavior.
-
----
-
-### GA Verification:
-1. **Question 1:** **(B)**
-   - *Explanation:* The defining feature of the Standing Deposit Facility (introduced in April 2022 under Section 17 of the RBI Act) is that it is **uncollateralized**. Unlike Reverse Repo, the RBI does not provide government securities to banks when absorbing liquidity through SDF.
-   - *Trap Breakdown:* Option (B) describes the traditional Fixed Rate Reverse Repo, not SDF.
-
-2. **Question 2:** **(C)**
-   - *Explanation:* Under RBI Basel III norms, AT1 instruments must incorporate loss-absorption mechanisms at the pre-specified Point of Non-Viability (PONV) or when CET1 falls below 6.125% (or 5.5% globally). This is executed via permanent/temporary write-down or conversion to common shares.
-   - *Trap Breakdown:* Option (A) is false because AT1 bonds are perpetual with call options; Option (B) is false because AT1 coupons are discretionary and strictly non-cumulative.
-
-3. **Question 3:** **(A)**
-   - *Explanation:* Small Finance Banks (SFBs) have a stringent priority sector target of **75%** of their ANBC/CEOBE to preserve their grassroots lending mandate. For Domestic Scheduled Commercial Banks, the standard PSL target remains **40%**.
-   - *Trap Breakdown:* Option (B) assumes uniform targets across all bank categories.
-
----
-
-> Generated on `2026-12-21` via `gemini-3.8-flash:high`
+> Generated on `2026-12-22` via `gemini-4-hydrogen:high`

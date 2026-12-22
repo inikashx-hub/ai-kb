@@ -82,7 +82,7 @@ U39: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs
 U40: https://raw.githubusercontent.com/inikashx-hub/ai-kb/main/_ai_bundles/packs/sbi-po/miscellaneous/ai-knowledge-bundle-index-retrieva-l/c-ai-knowledg-f37c-bdb1-p18.md
 
 [CATALOG]
-- U1 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • Num: 237, 273 • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
+- U1 | [core-semantic] Cluster: Core · Unclustered (1 part(s), 2KB) | Sec: core • Num: 236, 272 • KW: core, unclustered, weak, areas, mistake, radar, preparation, timeline
 - U2 | [core-semantic] Cluster: English · Unclustered (1 part(s), 2KB) | Sec: english • KW: english, unclustered, adjective, adverb, copular, verbs, adjectives, compound
 - U3 | [core-semantic] Cluster: General Awareness · Unclustered (1 part(s), 1KB) | Sec: general-awareness • Num: 224 • KW: general, awareness, unclustered, document, rbi, monetary, policy, 224
 - U4§banking-insur-5e31 | [distilled] Banking & Insurance General Awareness Compendium (Distilled) (1 part(s), 27KB) | Sec: Banking & Insurance General Awareness Compendium (Distilled); TL;DR; Key Concepts, Rules & Formulas • Num: 40%, 18%, 4%, 2%, 6% • Q: Monetary Policy & Liquidity Norms | Capital Requirements & Net…

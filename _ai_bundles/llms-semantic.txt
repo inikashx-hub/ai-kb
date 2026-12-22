@@ -1,5 +1,5 @@
 # Inter-URL Semantic Concept Index
-> Updated `2026-12-21T17:29:23Z` | Cross-Folder Clusters: 3
+> Updated `2026-12-22T09:48:17Z` | Cross-Folder Clusters: 3
 > Use these URLs when a question spans multiple folders or dates.
 
 ## Semantic Concept Clusters
