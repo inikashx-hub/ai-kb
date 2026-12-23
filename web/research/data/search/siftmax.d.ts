@@ -7,10 +7,15 @@ export declare function facetToVecReason(bestFacet: string): string;
  */
 export declare function scoreChamferMultiVec(queryVecs: any[], docVecs: any[], opts?: {
     clauseWeights?: number[];
+    clauseSigns?: number[];
+    signedMaxSim?: boolean;
+    negLambda?: number;
     maxWinsPerDocVec?: number;
     cardinalityAlpha?: number;
     riskLambda?: number;
     cardinalityNorm?: boolean;
+    hubPenalty?: boolean;
+    hubLambda?: number;
 }): {
     chamfer: number;
     rawChamfer: number;
@@ -24,6 +29,9 @@ export declare function scoreChamferMultiVec(queryVecs: any[], docVecs: any[], o
     spikeFlagged: boolean;
     maxWinnerShare: number;
     cardinalityScale: number;
+    hubAdjusted: boolean;
+    negPenalty: number;
+    signedApplied: boolean;
 };
 export declare function siftMaxEstimateBinary({ queryVecs, qSignWords, queryPairCos, docVecs, dim, boundMargin, conformalCurve, docVecIndices, clauseActiveMasks, pcaPrunedFloor, b1Rot, b1RotSeed, }: {
     queryVecs: any[];
@@ -63,6 +71,9 @@ export declare function siftMaxScoreItem({ queryVecs, qSignWords, queryPairCos, 
     spikeFlagged: boolean;
     maxWinnerShare: number;
     cardinalityScale: number;
+    hubAdjusted: boolean;
+    negPenalty: number;
+    signedApplied: boolean;
     binEst: number;
     binUpper: number;
     pruned: boolean;

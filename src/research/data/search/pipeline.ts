@@ -12,8 +12,11 @@ import {
   bm25fScore,
   decomposeQueryClauses,
   decomposeQueryClausesDetailed,
+  extractLexicalSubClauses,
+  extractRm3ExpansionTerms,
   normalizeCommaNumsJs,
   prepItemBm25,
+  scoreRm3ExpansionOnItem,
   simpleStem,
   splitLexWords,
   tokenizeQuery,
@@ -22,6 +25,7 @@ import {
   FDE_FACET_BUCKETS,
   RABITQ_ROT_SEED,
   computeTemporalRecencyScore,
+  computeVectorRocchioShift,
   decodeInt8B64,
   dotFloat,
   itemMatchesSubjectPredicate,
@@ -41,10 +45,15 @@ import {
   hydrateFdeRouterBinarySlab,
   queryFlixShard,
 } from "./succinct-flix.js";
-import { classifyQueryGranularityIntent, resolveRetrievalIntentProfile } from "./hierarchy.js";
+import {
+  classifyQueryGranularityIntent,
+  computeEntropyGatedGranularityPrior,
+  resolveRetrievalIntentProfile,
+} from "./hierarchy.js";
 import { hydrateSplitVecSlabsForBatch, scoreChamferMultiVec, siftMaxScoreBatch } from "./siftmax.js";
 import {
   applyFinalFilterVerdicts,
+  computeFilterCandidateIds,
   detectCrossSourceContradictions,
   rrfFuseCandidates,
   selectCandidatesForFinalFilter,
@@ -1455,15 +1464,18 @@ export function computeSessionLexicalScores(sessions: any[] = [], qTokObj: any =
 }
 
 export function formatFilterBorderlinePayload(borderline: any[] = []) {
-  return (Array.isArray(borderline) ? borderline : []).map(c => {
+  const list = Array.isArray(borderline) ? borderline : [];
+  const ids = computeFilterCandidateIds(list);
+  return list.map((c, idx) => {
     const it = c?.it || c || {};
     return {
-      id: `${it.doc_id || it.url || ""}#${it.part_idx || 1}`,
+      id: ids[idx],
       title: it.title || it.session || "Pack",
       subject: it.subject || "study",
       outcome: it.outcome || "-",
       chamfer: Number(c?.chamfer || 0),
       bm25f: Number(c?.bm ?? c?.bm25f ?? 0),
+      ...(c?.ccScore != null && Number.isFinite(Number(c.ccScore)) ? { ccScore: Number(c.ccScore) } : {}),
       matchedQ: c?.matchedQ || c?.matchedQs?.[0]?.q || "",
       hooks: Array.isArray(it.hooks) ? it.hooks.slice(0, 2).join(" | ") : "",
       summary: String(it.summary || "").slice(0, 180),
@@ -1654,6 +1666,9 @@ async function _runHybridSearchPipelineInner(
     : Array.isArray(queryVecs?.clauseWeights) && queryVecs.clauseWeights.length === (queryVecs?.length || 0)
       ? queryVecs.clauseWeights
       : (decompMeta && decompMeta.weights.length === (queryVecs?.length || 0) ? decompMeta.weights : null);
+  const resolvedClauseSigns = Array.isArray(params.clauseSigns) && params.clauseSigns.length === (queryVecs?.length || 0)
+    ? params.clauseSigns
+    : (decompMeta && decompMeta.hasNegation && decompMeta.signs.length === (queryVecs?.length || 0) ? decompMeta.signs : null);
   const rotSeed = Number(fdeRouter?.b1_rot_seed ?? fdeRouter?.b1_conformal?.rot_seed) || RABITQ_ROT_SEED;
   const shouldRotQuery = (fdeRouter?.b1_rot ?? fdeRouter?.b1_conformal?.rotation) !== "none";
   const qSignWords = hasVecs ? queryVecs.map((v: any) => packBinarySignWords(v, { rotate: shouldRotQuery, seed: rotSeed })) : null;
@@ -1864,9 +1879,13 @@ async function _runHybridSearchPipelineInner(
   let flixLexSkipped = 0;
   let flixBytesTotal = 0;
   let stage2PrunedByCurriculum = 0;
+  let stage2AvgDocLen = 280;
+  let stage2IdfMap: Record<string, number> = {};
 
   if (canReuseLexical) {
     totalScanned = reuseState.itemRecords.length;
+    stage2AvgDocLen = Number(reuseState.avgDocLen) || 280;
+    stage2IdfMap = reuseState.idfMap || {};
     const vecCacheByPath = new Map<string, any>();
     const resolveVecInfo = (vecsPath: string) => {
       if (!hasVecs || !vecsPath) return null;
@@ -2013,6 +2032,7 @@ async function _runHybridSearchPipelineInner(
           bridgeReason: pool.bridgeReason,
           bridgeTokens: pool.bridgeTokens,
           flixRes,
+          flixIdx: idx,
           flixLexHit,
           flixDocLen,
         });
@@ -2107,13 +2127,16 @@ async function _runHybridSearchPipelineInner(
     };
 
     const itemRecords: any[] = [];
-    batchEntries = rawItems.map(({ it, idx, vecSlot, vecsPath, vecData, decodedVecs, liveVec, viaGraph, graphReason, viaBridge, bridgeReason, bridgeTokens, flixRes, flixLexHit }) => {
+    stage2AvgDocLen = avgDocLen;
+    stage2IdfMap = idfMap;
+    const qSubClauses = extractLexicalSubClauses(qLow);
+    batchEntries = rawItems.map(({ it, idx, vecSlot, vecsPath, vecData, decodedVecs, liveVec, viaGraph, graphReason, viaBridge, bridgeReason, bridgeTokens, flixRes, flixIdx, flixLexHit }) => {
       let bm: any;
       if (flixRes && !flixLexHit && tokens.length > 0) {
         bm = { score: 0, hits: [], matchedQs: [], lexClauseRisk: 0, lexMinCov: 1 };
         flixLexSkipped++;
       } else {
-        bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
+        bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen, qSubClauses);
       }
       const matchedBridgeToks = (!flixRes || flixLexHit) && Array.isArray(bridgeTokens) && bridgeTokens.length
         ? bridgeTokens.filter((bt: string) => itemMatchesBridgeTok(it, bt))
@@ -2180,6 +2203,9 @@ async function _runHybridSearchPipelineInner(
         bridgeReason: rec.bridgeReason,
         pprItemScore: pprItemMatch.score,
         pprMatchedEntities: pprItemMatch.matchedEntities,
+        _flixRes: flixRes || null,
+        _flixIdx: Number.isInteger(flixIdx) ? flixIdx : -1,
+        _flixLexHit: Boolean(flixLexHit),
         forceExact: rec.bm > 0,
       };
     });
@@ -2259,7 +2285,14 @@ async function _runHybridSearchPipelineInner(
     tailSeed: params.tailSeed,
     earlyTermination: resolvedEarlyTermination,
     qbatPolicy: qbatInfo?.policy || null,
-    chamferOpts: resolvedClauseWeights ? { clauseWeights: resolvedClauseWeights } : {},
+    chamferOpts: {
+      ...(resolvedClauseWeights ? { clauseWeights: resolvedClauseWeights } : {}),
+      ...(resolvedClauseSigns ? { clauseSigns: resolvedClauseSigns } : {}),
+      ...(params.signedMaxSim !== undefined ? { signedMaxSim: params.signedMaxSim } : {}),
+      ...(params.negLambda !== undefined ? { negLambda: params.negLambda } : {}),
+      ...(params.hubPenalty !== undefined ? { hubPenalty: params.hubPenalty } : {}),
+      ...(params.hubLambda !== undefined ? { hubLambda: params.hubLambda } : {}),
+    },
     isForceExact: (e: any) => e.bm > 0,
   };
   let hydrationPass1: any = null;
@@ -2273,6 +2306,166 @@ async function _runHybridSearchPipelineInner(
     preExactByEntryIdx: hydrationPass1?.preExactByEntryIdx || null,
     slabStats: hydrationPass1?.slabStats || null,
   });
+
+  // Classical RM3 / Rocchio Pseudo-Relevance Lexical Expansion (arXiv:2511.19349):
+  // Runs once after Stage-2 Pass-1 scoring to extract consensus domain vocabulary across top
+  // feedback documents, boosting/rescuing related items before fusion without touching non-matching FliX docs.
+  const rm3Enabled = params.rm3Expansion !== false && tokens.length > 0;
+  let rm3Summary: {
+    active: boolean;
+    fbDocCount: number;
+    lambda: number;
+    terms: string[];
+    boostedCount: number;
+    rescuedCount: number;
+  } = {
+    active: false,
+    fbDocCount: 0,
+    lambda: Number(params.rm3Lambda ?? 0.65),
+    terms: [],
+    boostedCount: 0,
+    rescuedCount: 0,
+  };
+
+  if (rm3Enabled && siftBatch.scored.length >= 2) {
+    const rm3FeedbackPool = siftBatch.scored.filter((e: any) => !e.predicatePruned);
+    const rm3Res = extractRm3ExpansionTerms(rm3FeedbackPool, qTokObj, {
+      fbDocs: params.rm3FbDocs ?? 5,
+      maxTerms: params.rm3MaxTerms ?? 6,
+      lambda: params.rm3Lambda ?? 0.65,
+      idfMap: stage2IdfMap,
+      globalDf: catalog?.global_df || {},
+      totalDocs: Math.max(catalog?.total_units || 0, rm3FeedbackPool.length),
+    });
+    rm3Summary.fbDocCount = rm3Res.fbDocCount;
+    rm3Summary.lambda = rm3Res.lambda;
+
+    if (rm3Res.terms.length > 0) {
+      const minRescueMatches = Math.min(2, rm3Res.terms.length);
+      let boostedCount = 0;
+      let rescuedCount = 0;
+      for (const e of siftBatch.scored) {
+        if (e.predicatePruned) continue;
+        const alreadyActive = e.bm > 0 || e.chamfer >= minChamfer;
+        if (!alreadyActive && e._flixRes && !e._flixLexHit && e._flixIdx >= 0) {
+          let flixRm3Count = 0;
+          for (const rt of rm3Res.terms) {
+            const tm = e._flixRes.termMaskForToken(rt.term);
+            if (tm && tm.test(e._flixIdx)) flixRm3Count++;
+          }
+          if (flixRm3Count < minRescueMatches) continue;
+        }
+        const rm3Hit = scoreRm3ExpansionOnItem(e.it, rm3Res, {
+          avgDocLen: stage2AvgDocLen,
+          maxBoost: Number(params.rm3MaxBoost ?? 8.5),
+          expansionGain: Number(params.rm3Gain ?? 2.2),
+        });
+        if (rm3Hit.boost <= 0) continue;
+        if (alreadyActive) {
+          e.bm = Number((e.bm + rm3Hit.boost).toFixed(6));
+          e.hits = [...(e.hits || []), `RM3: ${rm3Hit.hits.slice(0, 3).join(", ")}`];
+          boostedCount++;
+        } else if (rm3Hit.matchedTerms >= minRescueMatches) {
+          e.bm = rm3Hit.boost;
+          e.hits = [...(e.hits || []), `RM3 Rescue: ${rm3Hit.hits.slice(0, 3).join(", ")}`];
+          rescuedCount++;
+        }
+      }
+      rm3Summary = {
+        active: true,
+        fbDocCount: rm3Res.fbDocCount,
+        lambda: rm3Res.lambda,
+        terms: rm3Res.terms.map(t => t.term),
+        boostedCount,
+        rescuedCount,
+      };
+    }
+  }
+
+  // Training-free Vector PRF / Rocchio Query Shift (arXiv:2504.01448, arXiv:2503.14887):
+  // Shifts query clause vectors toward the centroid of top refined Pass-1 matches and blends
+  // conservatively across already-decoded refined items to rescue near-threshold semantic hits.
+  const vectorPrfEnabled = params.vectorPrf !== false && hasVecs;
+  let vectorPrfSummary = {
+    active: false,
+    shiftedClauses: 0,
+    fbDocCount: 0,
+    boostedCount: 0,
+    rescuedCount: 0,
+  };
+
+  if (vectorPrfEnabled && siftBatch.scored.length >= 2) {
+    const vecFbPool = siftBatch.scored
+      .filter(
+        (e: any) =>
+          !e.predicatePruned &&
+          e.refined &&
+          e.docVecs?.length &&
+          (e.chamfer >= Math.max(0.32, minChamfer * 0.9) || e.bm > 0)
+      )
+      .sort(
+        (a: any, b: any) =>
+          (Number(b.chamfer || 0) * 3 + (b.bm > 0 ? Math.log1p(b.bm) : 0)) -
+          (Number(a.chamfer || 0) * 3 + (a.bm > 0 ? Math.log1p(a.bm) : 0))
+      )
+      .slice(0, Math.max(2, Number(params.vectorPrfFbDocs ?? 5)));
+
+    if (vecFbPool.length >= Math.max(1, Number(params.vectorPrfMinDocs ?? 2))) {
+      const fbInputs = vecFbPool.map((e: any) => ({
+        docVecs: e.docVecs,
+        weight: Math.max(0.2, Number(e.chamfer || 0) + (e.bm > 0 ? 0.15 * Math.log1p(e.bm) : 0)),
+      }));
+      let shiftedClauses = 0;
+      const prfQueryVecs = queryVecs.map((qv: any, qi: number) => {
+        if (resolvedClauseSigns?.[qi] === -1) return qv;
+        const shift = computeVectorRocchioShift(qv, fbInputs, {
+          alpha: params.vectorPrfAlpha ?? 0.75,
+          beta: params.vectorPrfBeta ?? 0.25,
+          gamma: 0,
+          minFeedbackCos: params.vectorPrfMinCos ?? 0.25,
+          minFeedbackVecs: params.vectorPrfMinDocs ?? 2,
+          maxFeedback: params.vectorPrfFbDocs ?? 5,
+        });
+        if (shift.shifted) {
+          shiftedClauses++;
+          return shift.vec;
+        }
+        return qv;
+      });
+
+      if (shiftedClauses > 0) {
+        let boostedCount = 0;
+        let rescuedCount = 0;
+        for (const e of siftBatch.scored) {
+          if (e.predicatePruned || !e.refined || !e.docVecs?.length) continue;
+          const prfExact = scoreChamferMultiVec(prfQueryVecs, e.docVecs, siftOptsPass1.chamferOpts);
+          const prevChamfer = Number(e.chamfer || 0);
+          const blended = Number((0.55 * prevChamfer + 0.45 * Number(prfExact.chamfer || 0)).toFixed(6));
+          if (blended > prevChamfer + 1e-6) {
+            e.chamfer = blended;
+            if (Array.isArray(e.clauseSims) && Array.isArray(prfExact.clauseSims) && e.clauseSims.length === prfExact.clauseSims.length) {
+              e.clauseSims = e.clauseSims.map((v: number, qi: number) =>
+                Number(Math.max(Number(v || 0), 0.55 * Number(v || 0) + 0.45 * Number(prfExact.clauseSims[qi] || 0)).toFixed(6))
+              );
+              e.minClauseSim = Math.min(...e.clauseSims);
+            }
+            boostedCount++;
+            if (prevChamfer < minChamfer && blended >= minChamfer && e.bm <= 0) {
+              rescuedCount++;
+              e.hits = [...(e.hits || []), "Vector PRF Rescue"];
+            }
+          }
+        }
+        vectorPrfSummary = {
+          active: true,
+          shiftedClauses,
+          fbDocCount: vecFbPool.length,
+          boostedCount,
+          rescuedCount,
+        };
+      }
+    }
+  }
 
   const rawCandidates = siftBatch.scored
     .filter((e: any) => {
@@ -2318,6 +2511,8 @@ async function _runHybridSearchPipelineInner(
     query: qAnchor || query,
     hierarchyPrior,
     applyHierarchyPrior: params.applyHierarchyPrior !== false,
+    entropyGranularityGate: params.entropyGranularityGate,
+    weakestLinkGuard: params.weakestLinkGuard,
     recencyBoost: predicates.recencyBoost,
     recencyHalfLifeDays: predicates.recencyHalfLifeDays,
     referenceDateMs: predicates.referenceDateMs,
@@ -2437,11 +2632,36 @@ async function _runHybridSearchPipelineInner(
         missingClauseText = rawClauses[worstQi];
       }
 
-      const missingClauseVec = queryVecs[worstQi];
-      const missingClauseSign = qSignWords[worstQi];
+      let missingClauseVec = queryVecs[worstQi];
+      let missingClauseSign = qSignWords[worstQi];
       const resQTokObj = tokenizeQuery(missingClauseText.toLowerCase());
       const resQLow = normalizeCommaNumsJs(missingClauseText.toLowerCase());
       const resSessLex = computeSessionLexicalScores(sessions, resQTokObj);
+
+      if (vectorPrfEnabled && resolvedClauseSigns?.[worstQi] !== -1) {
+        const resPrfFb = siftBatch.scored
+          .filter((e: any) => !e.predicatePruned && e.refined && e.docVecs?.length)
+          .map((e: any) => ({
+            docVecs: e.docVecs,
+            weight: Math.max(0.2, Number(e.chamfer || 0) + (e.bm > 0 ? 0.15 * Math.log1p(e.bm) : 0)),
+          }));
+        if (resPrfFb.length >= 2) {
+          const resShift = computeVectorRocchioShift(missingClauseVec, resPrfFb, {
+            alpha: params.vectorPrfAlpha ?? 0.75,
+            beta: params.vectorPrfBeta ?? 0.25,
+            gamma: 0,
+            minFeedbackCos: 0.20,
+            minFeedbackVecs: 2,
+            maxFeedback: 4,
+          });
+          if (resShift.shifted) {
+            missingClauseVec = resShift.vec;
+            missingClauseSign = packBinarySignWords(missingClauseVec, { rotate: shouldRotQuery, seed: rotSeed });
+            residualHop.vectorPrfShifted = true;
+            residualHop.vectorPrfUsedCount = resShift.usedCount;
+          }
+        }
+      }
 
       residualHop.triggered = true;
       residualHop.missingClauseIdx = worstQi;
@@ -2684,12 +2904,13 @@ async function _runHybridSearchPipelineInner(
 
       const resBatchEntries: any[] = [];
       const seenResItemKeys = new Set<string>();
+      const resSubClauses = extractLexicalSubClauses(resQLow);
 
       for (const r of resNewRawItems) {
         const ik = `${r.it?.url}::${r.it?.doc_id}`;
         if (seenResItemKeys.has(ik)) continue;
         seenResItemKeys.add(ik);
-        const bm = bm25fScore(r.it, resQTokObj, resQLow, resIdfMap, resAvgDocLen);
+        const bm = bm25fScore(r.it, resQTokObj, resQLow, resIdfMap, resAvgDocLen, resSubClauses);
         const docVecs: any[] = [];
         const vecIndices: number[] = [];
         if (hasVecs && r.liveVec) {
@@ -2737,7 +2958,7 @@ async function _runHybridSearchPipelineInner(
         if (topCheckKeySet.has(ik) || seenResItemKeys.has(ik)) continue;
         seenResItemKeys.add(ik);
         const bm = resTokens.length
-          ? bm25fScore(e.it, resQTokObj, resQLow, resIdfMap, resAvgDocLen)
+          ? bm25fScore(e.it, resQTokObj, resQLow, resIdfMap, resAvgDocLen, resSubClauses)
           : { score: 0, hits: [], matchedQs: [] };
         resBatchEntries.push({
           ...e,
@@ -2838,7 +3059,14 @@ async function _runHybridSearchPipelineInner(
             ? scoreChamferMultiVec(
                 queryVecs,
                 rh.docVecs,
-                resolvedClauseWeights ? { clauseWeights: resolvedClauseWeights } : {}
+                {
+                  ...(resolvedClauseWeights ? { clauseWeights: resolvedClauseWeights } : {}),
+                  ...(resolvedClauseSigns ? { clauseSigns: resolvedClauseSigns } : {}),
+                  ...(params.signedMaxSim !== undefined ? { signedMaxSim: params.signedMaxSim } : {}),
+                  ...(params.negLambda !== undefined ? { negLambda: params.negLambda } : {}),
+                  ...(params.hubPenalty !== undefined ? { hubPenalty: params.hubPenalty } : {}),
+                  ...(params.hubLambda !== undefined ? { hubLambda: params.hubLambda } : {}),
+                }
               )
             : null;
           const fullClauseSims = multiExact && multiExact.clauseSims?.length === queryVecs.length
@@ -2934,6 +3162,7 @@ async function _runHybridSearchPipelineInner(
           filterInfo = {
             used: Boolean(ff.used),
             debiasedConsensus: Boolean(ff.debiasedConsensus),
+            ...(ff.selectionMode ? { selectionMode: ff.selectionMode } : {}),
             reason: ff.reason || decision.reason || "borderline",
             model: ff.model || ff.modelUsed || FINAL_FILTER_MODEL,
             thinkingLevel: ff.thinkingLevel || FINAL_FILTER_LEVEL,
@@ -2951,14 +3180,16 @@ async function _runHybridSearchPipelineInner(
         ) {
           const prevLen = candidates.length;
           candidates = applyFinalFilterVerdicts(candidates, ff);
-          const dropList = Array.isArray(ff.worst_drop_ids) ? ff.worst_drop_ids : (Array.isArray(ff.drop_ids) ? ff.drop_ids : null);
-          const dropCount = dropList ? dropList.length : Math.max(0, prevLen - candidates.length);
+          const dropCount = Math.max(0, prevLen - candidates.length);
           const keptCount = Math.max(0, decision.borderline.length - dropCount);
-          const isDualEnd = Array.isArray(ff.best_ids) || Array.isArray(ff.worst_drop_ids) || ff.selectionMode === "dual_end";
+          const isDualOrderVerdict = Boolean(ff.forward && ff.reverse);
+          const isDualEnd =
+            !isDualOrderVerdict &&
+            (ff.selectionMode === "dual_end" || Array.isArray(ff.best_ids) || Array.isArray(ff.worst_drop_ids));
           filterInfo = {
             used: true,
-            debiasedConsensus: Boolean(ff.debiasedConsensus || (ff.forward && ff.reverse)),
-            selectionMode: isDualEnd && !(ff.forward && ff.reverse) ? "dual_end" : "listwise",
+            debiasedConsensus: Boolean(ff.debiasedConsensus || isDualOrderVerdict),
+            selectionMode: isDualEnd ? "dual_end" : "listwise",
             reason: ff.reason || decision.reason || "borderline",
             model: ff.modelUsed || ff.model || FINAL_FILTER_MODEL,
             thinkingLevel: ff.thinkingLevel || FINAL_FILTER_LEVEL,
@@ -2986,6 +3217,8 @@ async function _runHybridSearchPipelineInner(
         query,
         diverse: diverseCdusEnabled,
         diversityLambda: params.diversityLambda,
+        packUShaped: params.packUShaped === true,
+        ...(params.uShapedMinItems !== undefined ? { uShapedMinItems: params.uShapedMinItems } : {}),
       })
     : [];
   const diversityStats = summarizeDiversityMetrics(
@@ -3142,10 +3375,16 @@ async function _runHybridSearchPipelineInner(
     candidates,
     filterInfo,
     coherentUnits,
-    hierarchyPrior,
+    hierarchyPrior: computeEntropyGatedGranularityPrior(
+      hierarchyPrior,
+      candidates.map((c: any) => ({ granularity: c.granularity, score: c.ccScore })),
+      { enabled: params.entropyGranularityGate !== false && params.applyHierarchyPrior !== false }
+    ),
     diversityStats,
     conflicts,
     residualHop,
+    rm3Expansion: rm3Summary,
+    vectorPrf: vectorPrfSummary,
     retrievalLabel,
     reusableState,
     mvcc: mvccSnap || mvccShardsWithDeltas > 0

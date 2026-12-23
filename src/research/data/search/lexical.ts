@@ -53,6 +53,8 @@ export interface QuestionMatch {
 }
 
 export const BM25_BODY_K1 = 1.2;
+// Smoothly caps saturated body weight at 1.5 * (1.2 + 1) = 3.30, strictly below qWords (3.8) and titleWords (4.2).
+export const BM25_BODY_BASE_WEIGHT = 1.5;
 
 export interface Bm25ItemPrep {
   breadcrumb: string;
@@ -80,10 +82,44 @@ export interface Bm25ScoreResult {
 export interface DetailedQueryClauses {
   clauses: string[];
   weights: number[];
+  signs: Array<1 | -1>;
+  hasNegation: boolean;
   isLongNarrative: boolean;
   rawClauseCount: number;
   droppedPreamble: boolean;
   hasTrapSignal: boolean;
+}
+
+export interface Rm3ExpansionTerm {
+  term: string;
+  weight: number;
+  rm1Weight: number;
+  dfFb: number;
+  idf: number;
+}
+
+export interface Rm3FeedbackCandidate {
+  it: any;
+  score?: number;
+  bm?: number;
+  chamfer?: number;
+}
+
+export interface Rm3ExpansionOptions {
+  fbDocs?: number;
+  maxTerms?: number;
+  minFeedbackDocs?: number;
+  lambda?: number;
+  temp?: number;
+  idfMap?: Record<string, number>;
+  globalDf?: Record<string, number>;
+  totalDocs?: number;
+}
+
+export interface Rm3ExpansionResult {
+  terms: Rm3ExpansionTerm[];
+  lambda: number;
+  fbDocCount: number;
 }
 
 export function normalizeCommaNumsJs(str: unknown): string {
@@ -250,17 +286,29 @@ export function sortedHasPrefixMatch(sortedWords: string[], t: string, tRoot = "
   return false;
 }
 
-function extractRawWordSeq(str: unknown): string[] {
-  return normalizeCommaNumsJs(str)
+function extractBigramSeq(str: unknown): string[] {
+  const rawParts = normalizeCommaNumsJs(str)
     .toLowerCase()
     .split(/[^a-z0-9_.\-%]+/)
     .filter(Boolean);
+  const out: string[] = [];
+  for (const tok of rawParts) {
+    const subParts = (tok.includes("_") || /[a-z]-[a-z]/.test(tok))
+      ? tok.split(/[_\-]+/).filter(Boolean)
+      : [tok];
+    for (const part of subParts) {
+      if (!part) continue;
+      if (SEARCH_STOPWORDS.has(part)) continue;
+      if (part.length >= 2 || /\d/.test(part)) out.push(part);
+    }
+  }
+  return out;
 }
 
 function buildAdjacentBigrams(segments: string[]): Set<string> {
   const bigrams = new Set<string>();
   for (const seg of segments) {
-    const seq = extractRawWordSeq(seg);
+    const seq = extractBigramSeq(seg);
     for (let i = 0; i < seq.length - 1; i++) {
       bigrams.add(`${seq[i]} ${seq[i + 1]}`);
     }
@@ -349,7 +397,13 @@ export function prepItemBm25(it: any): Bm25ItemPrep {
   const qWords = new Set(splitLexWords(qStr));
   const metaWords = new Set(splitLexWords(metaStr));
   const bodyWords = new Set(splitLexWords(bodyStr));
-  const titleBigrams = buildAdjacentBigrams([titleStr]);
+  const titleBigramSegments = [
+    String(it.title || ""),
+    ...(Array.isArray(it.subtypes) ? it.subtypes.map((s: unknown) => String(s || "")) : []),
+    ...(Array.isArray(it.archetypes) ? it.archetypes.map((s: unknown) => String(s || "")) : []),
+    ...(Array.isArray(it.hooks) ? it.hooks.map((s: unknown) => String(s || "")) : []),
+  ];
+  const titleBigrams = buildAdjacentBigrams(titleBigramSegments);
   const qBigrams = buildAdjacentBigrams(qList.map((q: unknown) => String(q || "")));
   const allWordArr = Array.from(new Set([...titleWords, ...qWords, ...metaWords, ...bodyWords])).filter(w => w.length >= 3).sort();
   const docLen = Math.max(20, bodyWords.size + metaWords.size);
@@ -397,7 +451,8 @@ export function bm25fScore(
   qTokObj: QueryTokenization,
   rawQ: string,
   idfMap: Record<string, number>,
-  avgDocLen = 280
+  avgDocLen = 280,
+  precomputedSubClauses?: QueryTokenization[]
 ): Bm25ScoreResult {
   const { origTokens, synTokens } = qTokObj;
   if (!origTokens.length) {
@@ -426,11 +481,16 @@ export function bm25fScore(
   }
 
   // Adjacent-bigram proximity bonus when full exact phrase didn't already match
-  if (origTokens.length >= 2 && (!titlePhraseMatched || !qPhraseMatched)) {
+  const rawBigramSeq = rawQ ? extractBigramSeq(rawQ) : [];
+  const queryBigramSeq = rawBigramSeq.length >= 2 ? rawBigramSeq : origTokens;
+  if (queryBigramSeq.length >= 2 && (!titlePhraseMatched || !qPhraseMatched)) {
     let titleBigramHits = 0;
     let qBigramHits = 0;
-    for (let i = 0; i < origTokens.length - 1; i++) {
-      const bg = `${origTokens[i]} ${origTokens[i + 1]}`;
+    const seenQueryBigrams = new Set<string>();
+    for (let i = 0; i < queryBigramSeq.length - 1; i++) {
+      const bg = `${queryBigramSeq[i]} ${queryBigramSeq[i + 1]}`;
+      if (seenQueryBigrams.has(bg)) continue;
+      seenQueryBigrams.add(bg);
       if (!titlePhraseMatched && bm.titleBigrams.has(bg)) titleBigramHits++;
       if (!qPhraseMatched && bm.qBigrams.has(bg)) qBigramHits++;
     }
@@ -456,7 +516,7 @@ export function bm25fScore(
       if (bm.metaWords.has(t)) { maxW = Math.max(maxW, 2.8); fieldCount++; }
       if (bm.bodyWords.has(t)) {
         const tf = Math.max(1, bm.bodyTfMap.get(t) || 1);
-        const bodyW = 2.0 * ((tf * (BM25_BODY_K1 + 1)) / (tf + BM25_BODY_K1 * lenNorm));
+        const bodyW = BM25_BODY_BASE_WEIGHT * ((tf * (BM25_BODY_K1 + 1)) / (tf + BM25_BODY_K1 * lenNorm));
         if (bodyW > maxW) {
           maxW = bodyW;
           bestFromBody = true;
@@ -498,7 +558,7 @@ export function bm25fScore(
   let lexClauseRisk = 0;
   let lexMinCov = 1;
   if (sc > 0) {
-    const subClauses = extractLexicalSubClauses(rawQ);
+    const subClauses = precomputedSubClauses ?? extractLexicalSubClauses(rawQ);
     if (subClauses.length >= 2) {
       const covs = subClauses.map(sub => {
         let m = 0;
@@ -545,6 +605,217 @@ const LONG_QUERY_FILLER_WORDS = new Set([
   "mock", "exam", "test", "suppose", "consider", "given", "below", "above", "someone",
   "somehow", "something", "anything", "confused", "confusion", "stick", "stuck", "feel",
 ]);
+
+function isEligibleRm3Term(term: string, excludedSet: Set<string>): boolean {
+  if (!term || term.length < 3 || term.length > 28) return false;
+  if (excludedSet.has(term) || SEARCH_STOPWORDS.has(term) || LONG_QUERY_FILLER_WORDS.has(term)) return false;
+  if (!/[a-z]/.test(term)) return false;
+  if (/^[0-9a-f]{12,}$/i.test(term)) return false;
+  if (term.includes("://") || term.includes("http")) return false;
+  return true;
+}
+
+/**
+ * Classical RM3 / Rocchio Pseudo-Relevance Lexical Expansion (Lavrenko & Croft; arXiv:2511.19349):
+ * Extracts consensus expansion terms from top Pass-1 feedback documents weighted by softmax
+ * relevance P(D|Q), multi-field BM25F salience, and corpus IDF, then blends via (1 - lambda)
+ * without LLM calls or index changes.
+ */
+export function extractRm3ExpansionTerms(
+  candidates: Rm3FeedbackCandidate[] = [],
+  qTokObj: QueryTokenization,
+  opts: Rm3ExpansionOptions = {}
+): Rm3ExpansionResult {
+  const lambda = Math.max(0.1, Math.min(0.95, Number(opts.lambda ?? 0.65)));
+  const origTokens = qTokObj?.origTokens || [];
+  const synTokens = qTokObj?.synTokens || [];
+  if (!origTokens.length || !Array.isArray(candidates) || !candidates.length) {
+    return { terms: [], lambda, fbDocCount: 0 };
+  }
+
+  const fbDocs = Math.max(2, Math.min(10, Math.floor(Number(opts.fbDocs ?? 5))));
+  const maxTerms = Math.max(1, Math.min(12, Math.floor(Number(opts.maxTerms ?? 6))));
+  const temp = Math.max(0.1, Math.min(5.0, Number(opts.temp ?? 1.0)));
+  const reqMinFbDocs = opts.minFeedbackDocs !== undefined
+    ? Math.max(1, Math.floor(Number(opts.minFeedbackDocs)))
+    : 2;
+
+  const scoredPool: Array<{ it: any; score: number }> = [];
+  for (const c of candidates) {
+    if (!c?.it) continue;
+    let s = 0;
+    if (c.score !== undefined && Number.isFinite(Number(c.score))) {
+      s = Number(c.score);
+    } else {
+      const bmVal = Number(c.bm || 0);
+      const chVal = Number(c.chamfer || 0);
+      if (bmVal > 0) s += Math.log1p(bmVal);
+      if (chVal > 0) s += 3.0 * chVal;
+    }
+    if (s > 0) scoredPool.push({ it: c.it, score: s });
+  }
+
+  if (scoredPool.length < reqMinFbDocs) {
+    return { terms: [], lambda, fbDocCount: scoredPool.length };
+  }
+
+  scoredPool.sort((a, b) => b.score - a.score);
+  const selected = scoredPool.slice(0, fbDocs);
+  const maxScore = selected[0].score || 1.0;
+
+  const docWeights = new Float64Array(selected.length);
+  let wSum = 0;
+  for (let i = 0; i < selected.length; i++) {
+    const z = (selected[i].score - maxScore) / (maxScore * temp);
+    const w = Math.exp(Math.max(-20, Math.min(0, z)));
+    docWeights[i] = w;
+    wSum += w;
+  }
+  if (wSum > 0) {
+    for (let i = 0; i < selected.length; i++) docWeights[i] /= wSum;
+  }
+
+  const excludedSet = new Set<string>([...origTokens, ...synTokens]);
+  for (const t of origTokens) excludedSet.add(simpleStem(t));
+
+  const termAcc = new Map<string, { score: number; dfFb: number }>();
+  const totalDocs = Math.max(selected.length + 1, Number(opts.totalDocs || 0));
+
+  for (let i = 0; i < selected.length; i++) {
+    const bm = prepItemBm25(selected[i].it);
+    const pDoc = docWeights[i];
+    if (pDoc <= 0) continue;
+
+    const docTermWeights = new Map<string, number>();
+    const addFieldTerms = (words: Iterable<string>, weight: number, useBodyTf = false) => {
+      for (const rawTerm of words) {
+        if (!isEligibleRm3Term(rawTerm, excludedSet)) continue;
+        let termW = weight;
+        if (useBodyTf) {
+          const tf = Math.max(1, bm.bodyTfMap.get(rawTerm) || 1);
+          termW = weight * (1 + Math.log1p(tf));
+        }
+        docTermWeights.set(rawTerm, (docTermWeights.get(rawTerm) || 0) + termW);
+      }
+    };
+
+    addFieldTerms(bm.titleWords, 2.2);
+    addFieldTerms(bm.metaWords, 1.6);
+    addFieldTerms(bm.qWords, 1.4);
+    addFieldTerms(bm.bodyWords, 0.75, true);
+
+    const lenScale = Math.pow(Math.max(20, bm.docLen), 0.7);
+    for (const [term, localW] of docTermWeights.entries()) {
+      const prev = termAcc.get(term);
+      const contrib = pDoc * (localW / lenScale);
+      if (prev) {
+        prev.score += contrib;
+        prev.dfFb += 1;
+      } else {
+        termAcc.set(term, { score: contrib, dfFb: 1 });
+      }
+    }
+  }
+
+  const effMinTermDf = selected.length >= 2 ? Math.min(selected.length, reqMinFbDocs) : 1;
+  const ranked: Array<{ term: string; rawScore: number; dfFb: number; idf: number }> = [];
+  for (const [term, stat] of termAcc.entries()) {
+    if (stat.dfFb < effMinTermDf) continue;
+    const explicitIdf = Number(opts.idfMap?.[term] || 0);
+    let idf = explicitIdf;
+    if (!(idf > 0)) {
+      const gDf = Number(opts.globalDf?.[term] || 0);
+      const effDf = Math.max(gDf, stat.dfFb);
+      idf = Math.log((totalDocs + 1) / (effDf + 0.5)) + 0.5;
+    }
+    const rawScore = stat.score * Math.max(0.5, idf);
+    if (rawScore > 0) {
+      ranked.push({ term, rawScore, dfFb: stat.dfFb, idf });
+    }
+  }
+
+  if (!ranked.length) {
+    return { terms: [], lambda, fbDocCount: selected.length };
+  }
+
+  ranked.sort((a, b) => b.rawScore - a.rawScore || a.term.localeCompare(b.term));
+  const picked = ranked.slice(0, maxTerms);
+  const pickedSum = picked.reduce((acc, r) => acc + r.rawScore, 0) || 1.0;
+  const expMass = 1 - lambda;
+
+  return {
+    terms: picked.map(r => {
+      const rm1Weight = Number((r.rawScore / pickedSum).toFixed(6));
+      return {
+        term: r.term,
+        rm1Weight,
+        weight: Number((expMass * rm1Weight).toFixed(6)),
+        dfFb: r.dfFb,
+        idf: Number(r.idf.toFixed(4)),
+      };
+    }),
+    lambda,
+    fbDocCount: selected.length,
+  };
+}
+
+/**
+ * Scores a candidate document strictly on exact RM3 expansion vocabulary terms.
+ * Uses bounded expansion gain so consensus pseudo-relevance boosts recall without
+ * overpowering exact query matches.
+ */
+export function scoreRm3ExpansionOnItem(
+  item: any,
+  rm3: Rm3ExpansionResult | null | undefined,
+  opts: { avgDocLen?: number; maxBoost?: number; expansionGain?: number } = {}
+): { boost: number; matchedTerms: number; hits: string[] } {
+  const terms = rm3?.terms;
+  if (!item || !terms?.length) {
+    return { boost: 0, matchedTerms: 0, hits: [] };
+  }
+  const bm = prepItemBm25(item);
+  const lenNorm = 0.72 + 0.28 * (bm.docLen / Math.max(40, opts.avgDocLen ?? 280));
+  const gain = Math.max(0.1, Number(opts.expansionGain ?? 2.2));
+  const maxBoost = Math.max(0.5, Number(opts.maxBoost ?? 8.5));
+
+  let rawScore = 0;
+  let matchedTerms = 0;
+  const hits: string[] = [];
+
+  for (const rt of terms) {
+    const t = rt.term;
+    let maxW = 0;
+    let fieldCount = 0;
+    let bestFromBody = false;
+    if (bm.titleWords.has(t)) { maxW = Math.max(maxW, 4.2); fieldCount++; }
+    if (bm.qWords.has(t)) { maxW = Math.max(maxW, 3.8); fieldCount++; }
+    if (bm.metaWords.has(t)) { maxW = Math.max(maxW, 2.8); fieldCount++; }
+    if (bm.bodyWords.has(t)) {
+      const tf = Math.max(1, bm.bodyTfMap.get(t) || 1);
+      const bodyW = BM25_BODY_BASE_WEIGHT * ((tf * (BM25_BODY_K1 + 1)) / (tf + BM25_BODY_K1 * lenNorm));
+      if (bodyW > maxW) {
+        maxW = bodyW;
+        bestFromBody = true;
+      }
+      fieldCount++;
+    }
+    if (fieldCount > 0) {
+      const crossFieldBonus = Math.min(1.2, (fieldCount - 1) * 0.35);
+      const sat = bestFromBody
+        ? maxW + crossFieldBonus / lenNorm
+        : (maxW + crossFieldBonus) / lenNorm;
+      rawScore += sat * (rt.idf || 1.2) * rt.weight;
+      matchedTerms++;
+      hits.push(t);
+    }
+  }
+
+  if (matchedTerms === 0 || rawScore <= 0) {
+    return { boost: 0, matchedTerms: 0, hits: [] };
+  }
+  const boost = Math.min(maxBoost, rawScore * gain);
+  return { boost: Number(boost.toFixed(6)), matchedTerms, hits };
+}
 
 function stripConversationalPreamble(text: string): string {
   const s = String(text || "").trim();
@@ -604,10 +875,22 @@ function clauseTokenSet(text: string): Set<string> {
   );
 }
 
+const CLAUSE_NEGATION_LEAD_RE =
+  /^(?:not|never|without|except(?:\s+(?:for|when))?|excluding|exclude|excludes|omit(?:ting)?|skip(?:ping)?|avoid(?:ing)?|instead\s+of|rather\s+than|other\s+than|apart\s+from|don'?t(?:\s+use|\s+include)?|do\s+not(?:\s+use|\s+include)?|minus)\b/i;
+
+export function detectClausePolarity(clauseText: string, { isRoot = false, isTrapLens = false }: { isRoot?: boolean; isTrapLens?: boolean } = {}): 1 | -1 {
+  if (isRoot || isTrapLens) return 1;
+  const clean = String(clauseText || "").trim();
+  if (!clean) return 1;
+  if (/^not\s+only\b/i.test(clean)) return 1;
+  return CLAUSE_NEGATION_LEAD_RE.test(clean) ? -1 : 1;
+}
+
 /**
  * Long-query-resilient Multi-Vector Query Decomposition (ConstBERT/ColBERT-v2 2026 fix):
  * Prevents MaxSim dilution and tail-constraint truncation on multi-sentence / narrative prompts
- * via preamble stripping, sentence + discourse segmentation, content distillation, and clause weighting.
+ * via preamble stripping, sentence + discourse segmentation, content distillation, clause weighting,
+ * and Signed MaxSim negation polarity tagging (arXiv:2607.05803).
  */
 export function decomposeQueryClausesDetailed(qText: unknown, { maxClauses = 6 }: { maxClauses?: number } = {}): DetailedQueryClauses {
   const raw = String(qText || "").replace(/\s+/g, " ").trim();
@@ -615,6 +898,8 @@ export function decomposeQueryClausesDetailed(qText: unknown, { maxClauses = 6 }
     return {
       clauses: [],
       weights: [],
+      signs: [],
+      hasNegation: false,
       isLongNarrative: false,
       rawClauseCount: 0,
       droppedPreamble: false,
@@ -639,7 +924,7 @@ export function decomposeQueryClausesDetailed(qText: unknown, { maxClauses = 6 }
   const subParts: string[] = [];
   for (const sent of rawSentences.length ? rawSentences : [cleaned]) {
     const pieces = sent
-      .split(/[,;+]|(?:\s+(?:where|whereas|however|instead of|rather than|even though|although|provided that|except when|assuming|and|vs\.?|with|but)\s+)/i)
+      .split(/[,;+]|(?:\s+(?:where|whereas|however|even though|although|provided that|assuming|and|vs\.?|with|but)\s+)|(?:\s+(?=(?:instead\s+of|rather\s+than|except\s+when|except\s+for|excluding|without)\b))/i)
       .map(s => s.trim())
       .filter(s => s.length >= 4 && /[a-z0-9]/i.test(s));
     if (pieces.length > 1) {
@@ -652,7 +937,7 @@ export function decomposeQueryClausesDetailed(qText: unknown, { maxClauses = 6 }
   const hasTrapSignal = /(?:\btrap\b|\bmistake\b|\bfail|\bwrong\b|\bslow\b|\bhabit\b|x=100|\bassum|\bpitfall)/i.test(raw);
   const rootText = isLongNarrative ? distillClauseText(cleaned, 22) : raw;
 
-  const entries: Array<{ text: string; weight: number }> = [];
+  const entries: Array<{ text: string; weight: number; sign: 1 | -1 }> = [];
   const tokenSets: Array<Set<string>> = [];
   const tryAdd = (text: string, opts: { isRoot?: boolean; isTrapLens?: boolean } = {}) => {
     const t = String(text || "").replace(/\s+/g, " ").trim();
@@ -672,6 +957,7 @@ export function decomposeQueryClausesDetailed(qText: unknown, { maxClauses = 6 }
     entries.push({
       text: t,
       weight: computeClauseSalienceWeight(t, opts),
+      sign: detectClausePolarity(t, opts),
     });
     tokenSets.push(tSet);
     return true;
@@ -712,10 +998,13 @@ export function decomposeQueryClausesDetailed(qText: unknown, { maxClauses = 6 }
   const rawW = sliced.map(e => e.weight);
   const meanW = rawW.reduce((a, b) => a + b, 0) / Math.max(1, rawW.length);
   const normWeights = rawW.map(w => Number((w / (meanW || 1)).toFixed(4)));
+  const signs = sliced.map(e => e.sign);
 
   return {
     clauses: sliced.map(e => e.text),
     weights: normWeights,
+    signs,
+    hasNegation: signs.some(s => s < 0),
     isLongNarrative,
     rawClauseCount: subParts.length,
     droppedPreamble,

@@ -141,6 +141,7 @@ import {
   FINAL_FILTER_LEVEL,
   FINAL_FILTER_MODEL,
   decomposeQueryClauses,
+  shouldRunDualOrderFilter,
 } from './web/lib/search-core.mjs';
 import {
   createStudyChatSqlStore,
@@ -2952,10 +2953,32 @@ export function createLocalEdgeRouter({
         if (valid.length) queryVecs = valid;
       }
       const filterCandidates = rerank && keys.length > 0
-        ? async ({ dual, signal: sig }) => {
+        ? async ({ dual, decision, signal: sig }) => {
+            const filterPlan = shouldRunDualOrderFilter(decision?.borderline || []);
+            if (!filterPlan.runFilter) return null;
+            if (!filterPlan.dualOrder) {
+              const useDualEnd = filterPlan.selectionMode === 'dual_end' && Boolean(dual?.dualEnd);
+              const singlePayload = useDualEnd ? dual.dualEnd : dual.forward;
+              const singleMode = useDualEnd ? 'dual_end' : 'listwise';
+              const singleRes = await callEdgeGeminiJson({
+                prompt: singlePayload.prompt,
+                responseSchema: singlePayload.responseSchema,
+                thinkingLevel: filterPlan.thinkingLevel || 'LOW',
+                signal: sig,
+              });
+              const parsed = singleRes?.parsed;
+              if (!parsed || typeof parsed !== 'object') return null;
+              return {
+                ...parsed,
+                selectionMode: singleMode,
+                debiasedConsensus: false,
+                model: singleRes?.model || FINAL_FILTER_MODEL,
+                thinkingLevel: singleRes?.thinkingLevel || filterPlan.thinkingLevel || 'LOW',
+              };
+            }
             const [fwdRes, revRes] = await Promise.allSettled([
-              callEdgeGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema, signal: sig }),
-              callEdgeGeminiJson({ prompt: dual.reverse.prompt, responseSchema: dual.reverse.responseSchema, signal: sig }),
+              callEdgeGeminiJson({ prompt: dual.forward.prompt, responseSchema: dual.forward.responseSchema, thinkingLevel: 'HIGH', signal: sig }),
+              callEdgeGeminiJson({ prompt: dual.reverse.prompt, responseSchema: dual.reverse.responseSchema, thinkingLevel: 'HIGH', signal: sig }),
             ]);
             const forward = fwdRes.status === 'fulfilled' ? fwdRes.value?.parsed : null;
             const reverse = revRes.status === 'fulfilled' ? revRes.value?.parsed : null;
@@ -2964,6 +2987,8 @@ export function createLocalEdgeRouter({
             return {
               forward,
               reverse,
+              debiasedConsensus: Boolean(forward && reverse),
+              selectionMode: 'listwise',
               model: used?.model || FINAL_FILTER_MODEL,
               thinkingLevel: used?.thinkingLevel || FINAL_FILTER_LEVEL,
             };

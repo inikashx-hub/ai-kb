@@ -121,10 +121,15 @@ export function scoreChamferMultiVec(
   docVecs: any[],
   opts: {
     clauseWeights?: number[];
+    clauseSigns?: number[];
+    signedMaxSim?: boolean;
+    negLambda?: number;
     maxWinsPerDocVec?: number;
     cardinalityAlpha?: number;
     riskLambda?: number;
     cardinalityNorm?: boolean;
+    hubPenalty?: boolean;
+    hubLambda?: number;
   } = {}
 ) {
   const nQ = queryVecs?.length || 0;
@@ -143,6 +148,9 @@ export function scoreChamferMultiVec(
       spikeFlagged: false,
       maxWinnerShare: 0,
       cardinalityScale: 1,
+      hubAdjusted: false,
+      negPenalty: 0,
+      signedApplied: false,
     };
   }
 
@@ -152,22 +160,66 @@ export function scoreChamferMultiVec(
     return dv.length ? dv : null;
   };
   const getFacet = (dv: any) => (dv && dv.f ? dv.f : "concept");
+  const useHubPenalty = opts.hubPenalty !== false;
+  const rawHubLambda = opts.hubLambda !== undefined ? Number(opts.hubLambda) : 0.5;
+  const hubLambda = Number.isFinite(rawHubLambda) && rawHubLambda > 0 ? Math.min(2.0, rawHubLambda) : 0;
 
   const docFloats = new Array(nDoc);
   const docFacets = new Array<string>(nDoc);
+  const docHubPens = new Float32Array(nDoc);
+  let hubAdjusted = false;
   for (let di = 0; di < nDoc; di++) {
     const dv = docVecs[di];
     docFloats[di] = getFloat(dv);
     docFacets[di] = getFacet(dv);
+    if (useHubPenalty && hubLambda > 0 && dv && typeof dv === "object" && "h" in dv) {
+      const rawH = Number(dv.h);
+      if (Number.isFinite(rawH) && rawH > 0) {
+        docHubPens[di] = hubLambda * Math.min(0.5, rawH);
+        hubAdjusted = true;
+      }
+    }
+  }
+
+  const rawSigns = opts.signedMaxSim !== false && Array.isArray(opts.clauseSigns) && opts.clauseSigns.length === nQ
+    ? opts.clauseSigns
+    : null;
+  const negMask = new Uint8Array(nQ);
+  const posIndices: number[] = [];
+  const negIndices: number[] = [];
+  if (rawSigns) {
+    for (let qi = 0; qi < nQ; qi++) {
+      if (Number(rawSigns[qi]) < 0) {
+        negMask[qi] = 1;
+        negIndices.push(qi);
+      } else {
+        posIndices.push(qi);
+      }
+    }
+  } else {
+    for (let qi = 0; qi < nQ; qi++) posIndices.push(qi);
+  }
+  const hasNegClauses = negIndices.length > 0;
+  const nPos = posIndices.length;
+
+  const rawWeights = Array.isArray(opts.clauseWeights) && opts.clauseWeights.length === nQ
+    ? opts.clauseWeights
+    : null;
+  const hasClauseWeights = Boolean(rawWeights);
+  const cWeights = new Float32Array(nQ);
+  for (let qi = 0; qi < nQ; qi++) {
+    cWeights[qi] = rawWeights && Number.isFinite(Number(rawWeights[qi])) && Number(rawWeights[qi]) > 0
+      ? Number(rawWeights[qi])
+      : 1.0;
   }
 
   const rowTop1 = new Float32Array(nQ);
   const rowTop2Mean = new Float32Array(nQ);
   const unconstrainedWins = new Int32Array(nDoc);
-  const useBoundedPairs = nQ >= 2 && nDoc >= 2;
+  const useBoundedPairs = nPos >= 2 && nDoc >= 2;
   let pairCount = 0;
   if (useBoundedPairs) {
-    ensureChamferPairScratch(nQ * nDoc);
+    ensureChamferPairScratch(nPos * nDoc);
   }
   const pairSims = _chamferPairSims;
   const pairQi = _chamferPairQi;
@@ -179,13 +231,16 @@ export function scoreChamferMultiVec(
 
   for (let qi = 0; qi < nQ; qi++) {
     const qv = queryVecs[qi];
+    const isNeg = negMask[qi] === 1;
     let m1 = 0;
     let m2 = 0;
     let bestDi = 0;
     for (let di = 0; di < nDoc; di++) {
       const vec = docFloats[di];
       if (!vec) continue;
-      const sim = Math.max(0, dotFloat(qv, vec));
+      const rawSim = Math.max(0, dotFloat(qv, vec));
+      const hPen = docHubPens[di];
+      const sim = hPen > 0 ? Math.max(0, rawSim - hPen) : rawSim;
       if (sim > m1) {
         m2 = m1;
         m1 = sim;
@@ -193,11 +248,11 @@ export function scoreChamferMultiVec(
       } else if (sim > m2) {
         m2 = sim;
       }
-      if (sim > bestFacetSim) {
+      if (!isNeg && sim > bestFacetSim) {
         bestFacetSim = sim;
         bestFacet = docFacets[di];
       }
-      if (useBoundedPairs) {
+      if (useBoundedPairs && !isNeg) {
         pairSims[pairCount] = sim;
         pairQi[pairCount] = qi;
         pairDi[pairCount] = di;
@@ -206,35 +261,30 @@ export function scoreChamferMultiVec(
     }
     rowTop1[qi] = m1;
     rowTop2Mean[qi] = nDoc >= 2 ? 0.5 * (m1 + m2) : m1;
-    unconstrainedWins[bestDi] += 1;
-    if (m1 > peakSim) peakSim = m1;
+    if (!isNeg) {
+      unconstrainedWins[bestDi] += 1;
+      if (m1 > peakSim) peakSim = m1;
+    }
   }
 
-  const rawWeights = Array.isArray(opts.clauseWeights) && opts.clauseWeights.length === nQ
-    ? opts.clauseWeights
-    : null;
-  const hasClauseWeights = Boolean(rawWeights);
-  const cWeights = new Float32Array(nQ);
-  let totalClauseW = 0;
-  let maxClauseW = 0;
-  for (let qi = 0; qi < nQ; qi++) {
-    const w = rawWeights && Number.isFinite(Number(rawWeights[qi])) && Number(rawWeights[qi]) > 0
-      ? Number(rawWeights[qi])
-      : 1.0;
-    cWeights[qi] = w;
-    totalClauseW += w;
-    if (w > maxClauseW) maxClauseW = w;
+  let totalPosW = 0;
+  let maxPosW = 0;
+  for (let p = 0; p < nPos; p++) {
+    const w = cWeights[posIndices[p]];
+    totalPosW += w;
+    if (w > maxPosW) maxPosW = w;
   }
-  if (totalClauseW <= 0) totalClauseW = nQ;
+  if (totalPosW <= 0) totalPosW = Math.max(1, nPos);
 
   let rawMean = 0;
   let top2Mean = 0;
-  for (let qi = 0; qi < nQ; qi++) {
+  for (let p = 0; p < nPos; p++) {
+    const qi = posIndices[p];
     rawMean += cWeights[qi] * rowTop1[qi];
     top2Mean += cWeights[qi] * rowTop2Mean[qi];
   }
-  rawMean /= totalClauseW;
-  top2Mean /= totalClauseW;
+  rawMean /= totalPosW;
+  top2Mean /= totalPosW;
 
   let maxUnconstrainedWins = 0;
   for (let di = 0; di < nDoc; di++) {
@@ -242,22 +292,23 @@ export function scoreChamferMultiVec(
       maxUnconstrainedWins = unconstrainedWins[di];
     }
   }
-  const maxWinnerShare = nQ > 0 ? maxUnconstrainedWins / nQ : 0;
+  const maxWinnerShare = nPos > 0 ? maxUnconstrainedWins / nPos : 0;
   const spikeFlagged = Boolean(
-    (nQ >= 3 && nDoc >= 3 && maxWinnerShare >= 0.75) ||
-    (nQ === 2 && nDoc >= 4 && maxWinnerShare >= 0.99)
+    (nPos >= 3 && nDoc >= 3 && maxWinnerShare >= 0.75) ||
+    (nPos === 2 && nDoc >= 4 && maxWinnerShare >= 0.99)
   );
 
   let cappedMean = rawMean;
   let cappedPeak = peakSim;
-  let cappedMin = rowTop1[0] || 0;
-  for (let qi = 1; qi < nQ; qi++) {
-    if (rowTop1[qi] < cappedMin) cappedMin = rowTop1[qi];
+  let cappedMin = nPos > 0 ? (rowTop1[posIndices[0]] || 0) : 0;
+  for (let p = 1; p < nPos; p++) {
+    const v = rowTop1[posIndices[p]];
+    if (v < cappedMin) cappedMin = v;
   }
   let qClauseScores = rowTop1;
 
   if (useBoundedPairs) {
-    const cap = opts.maxWinsPerDocVec ?? Math.max(1, Math.ceil(nQ / 2));
+    const cap = opts.maxWinsPerDocVec ?? Math.max(1, Math.ceil(nPos / 2));
     const m = pairCount;
     for (let start = (m >>> 1) - 1; start >= 0; start--) {
       let i = start;
@@ -293,11 +344,11 @@ export function scoreChamferMultiVec(
     }
 
     const qAssigned = new Uint8Array(nQ);
-    const qScore = new Float32Array(nQ);
+    const qScore = new Float32Array(rowTop1);
     const dWins = new Int32Array(nDoc);
     let assignedCnt = 0;
     let heapLen = m;
-    while (heapLen > 0 && assignedCnt < nQ) {
+    while (heapLen > 0 && assignedCnt < nPos) {
       const topSim = pairSims[0];
       const topQi = pairQi[0];
       const topDi = pairDi[0];
@@ -340,8 +391,9 @@ export function scoreChamferMultiVec(
       dWins[topDi] += 1;
       assignedCnt++;
     }
-    if (assignedCnt < nQ) {
-      for (let qi = 0; qi < nQ; qi++) {
+    if (assignedCnt < nPos) {
+      for (let p = 0; p < nPos; p++) {
+        const qi = posIndices[p];
         if (!qAssigned[qi]) qScore[qi] = rowTop2Mean[qi];
       }
     }
@@ -350,8 +402,9 @@ export function scoreChamferMultiVec(
     cappedPeak = 0;
     cappedMin = Infinity;
     let coreClauseMin = Infinity;
-    const coreThresh = maxClauseW * 0.72;
-    for (let qi = 0; qi < nQ; qi++) {
+    const coreThresh = maxPosW * 0.72;
+    for (let p = 0; p < nPos; p++) {
+      const qi = posIndices[p];
       cSum += cWeights[qi] * qScore[qi];
       if (qScore[qi] > cappedPeak) cappedPeak = qScore[qi];
       if (qScore[qi] < cappedMin) cappedMin = qScore[qi];
@@ -361,7 +414,7 @@ export function scoreChamferMultiVec(
       cappedMin = coreClauseMin;
     }
     if (!Number.isFinite(cappedMin)) cappedMin = 0;
-    cappedMean = cSum / totalClauseW;
+    cappedMean = cSum / totalPosW;
     if (spikeFlagged) {
       cappedMean = 0.55 * cappedMean + 0.45 * top2Mean;
       cappedPeak = 0.7 * cappedPeak + 0.3 * top2Mean;
@@ -370,16 +423,37 @@ export function scoreChamferMultiVec(
   }
 
   let downsideDev = 0;
-  if (nQ >= 2) {
+  if (nPos >= 2) {
     let qRawMean = 0;
-    for (let qi = 0; qi < nQ; qi++) qRawMean += cWeights[qi] * qClauseScores[qi];
-    qRawMean /= totalClauseW;
+    for (let p = 0; p < nPos; p++) {
+      const qi = posIndices[p];
+      qRawMean += cWeights[qi] * qClauseScores[qi];
+    }
+    qRawMean /= totalPosW;
     let downSq = 0;
-    for (let qi = 0; qi < nQ; qi++) {
+    for (let p = 0; p < nPos; p++) {
+      const qi = posIndices[p];
       const drop = Math.max(0, qRawMean - qClauseScores[qi]);
       downSq += cWeights[qi] * drop * drop;
     }
-    downsideDev = Math.sqrt(downSq / totalClauseW);
+    downsideDev = Math.sqrt(downSq / totalPosW);
+  }
+
+  let negPenalty = 0;
+  if (hasNegClauses) {
+    const rawNegLambda = opts.negLambda !== undefined ? Number(opts.negLambda) : 0.45;
+    const negLambda = Number.isFinite(rawNegLambda) && rawNegLambda > 0 ? Math.min(1.5, rawNegLambda) : 0;
+    if (negLambda > 0) {
+      let negW = 0;
+      let negSum = 0;
+      for (const qi of negIndices) {
+        negW += cWeights[qi];
+        negSum += cWeights[qi] * rowTop1[qi];
+      }
+      if (negW > 0) {
+        negPenalty = negLambda * (negSum / negW);
+      }
+    }
   }
 
   const alpha = opts.cardinalityAlpha ?? 0.035;
@@ -389,11 +463,12 @@ export function scoreChamferMultiVec(
       ? 1.0
       : 1.0 / (1.0 + alpha * Math.log2(nDoc / 4));
 
-  const rawChamfer = nQ > 1 ? 0.45 * peakSim + 0.55 * rawMean : peakSim;
-  const baseCapped =
-    nQ > 1
+  const rawChamfer = nPos > 1 ? 0.45 * peakSim + 0.55 * rawMean : (nPos === 1 ? peakSim : 0);
+  const posCapped =
+    nPos > 1
       ? Math.max(0, 0.25 * cappedPeak + 0.55 * cappedMean + 0.20 * cappedMin - riskLambda * downsideDev)
-      : cappedPeak;
+      : (nPos === 1 ? cappedPeak : 0);
+  const baseCapped = negPenalty > 0 ? Math.max(0, posCapped - negPenalty) : posCapped;
   const chamfer = baseCapped * cardinalityScale;
 
   return {
@@ -409,6 +484,9 @@ export function scoreChamferMultiVec(
     spikeFlagged,
     maxWinnerShare,
     cardinalityScale,
+    hubAdjusted,
+    negPenalty: Number(negPenalty.toFixed(6)),
+    signedApplied: hasNegClauses,
   };
 }
 

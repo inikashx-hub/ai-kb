@@ -43,6 +43,7 @@ function extractSiblingTokens(text: unknown, { excludePureNumbers = false } = {}
 export function hasUnresolvedContinuationCue(it: unknown): boolean {
   if (!it || typeof it !== "object") return false;
   const rec = it as Record<string, unknown>;
+  const hasFullChunkText = Boolean(String(rec.text || "").trim() || String(rec.snippet || "").trim());
   const raw = String(rec.text || rec.snippet || rec.summary || "")
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/\r\n/g, "\n")
@@ -51,7 +52,8 @@ export function hasUnresolvedContinuationCue(it: unknown): boolean {
 
   if (
     /(?:\bto be continued\b|\bcontinued\b|\bcontd\.?|\bsee\s+(?:below|next\s+part|part\s+\d+)\b|\bas\s+follows\b|\bfor\s+example)\s*[)\].…:]*$/i.test(raw) ||
-    /(?::|\.{3}|…)\s*$/.test(raw)
+    /:\s*$/.test(raw) ||
+    (hasFullChunkText && /(?:\.{3}|…)\s*$/.test(raw))
   ) {
     return true;
   }
@@ -67,7 +69,11 @@ export function hasUnresolvedContinuationCue(it: unknown): boolean {
 
   if (/^#{1,6}\s+\S/.test(lastLine)) return true;
 
-  if (/^(?:[-*+]|\d+[.)])\s+/.test(lastLine) && !/[.!?\]"'”’)]\s*$/.test(lastLine)) {
+  if (
+    /^(?:[-*+]|\d+[.)])\s+/.test(lastLine) &&
+    !/[.!?\]"'”’)]\s*$/.test(lastLine) &&
+    (hasFullChunkText || !/(?:\.{3}|…)\s*$/.test(lastLine))
+  ) {
     return true;
   }
 
@@ -83,38 +89,44 @@ export function siblingSharesHeaderOrQueryTokens(
   const s = (siblingIt && typeof siblingIt === "object" ? siblingIt : {}) as Record<string, unknown>;
   const pParts = stripPartTag(p.title);
   const sParts = stripPartTag(s.title);
+  const hasQuery = Boolean(queryTokens && queryTokens.size > 0);
 
-  const pHeaderText = [
+  // Exclude chapter_title from header-overlap checks because parent chapters repeat across unrelated parts.
+  const pSubHeaderText = [
     ...(Array.isArray(p.sections) ? p.sections : []),
     p.section_title || "",
-    p.chapter_title || "",
     pParts.bracketSection,
   ].join(" ");
-  const sHeaderText = [
+  const sSubHeaderText = [
     ...(Array.isArray(s.sections) ? s.sections : []),
     s.section_title || "",
-    s.chapter_title || "",
     sParts.bracketSection,
   ].join(" ");
 
-  const pHeaderToks = extractSiblingTokens(pHeaderText, { excludePureNumbers: true });
-  const sHeaderToks = extractSiblingTokens(sHeaderText, { excludePureNumbers: true });
-  if (pHeaderToks.size && sHeaderToks.size) {
-    for (const tok of pHeaderToks) {
-      if (sHeaderToks.has(tok)) return true;
+  const pSubHeaderToks = extractSiblingTokens(pSubHeaderText, { excludePureNumbers: true });
+  const sSubHeaderToks = extractSiblingTokens(sSubHeaderText, { excludePureNumbers: true });
+  if (pSubHeaderToks.size && sSubHeaderToks.size) {
+    for (const tok of pSubHeaderToks) {
+      if (sSubHeaderToks.has(tok) && (!hasQuery || queryTokens.has(tok))) {
+        return true;
+      }
     }
   }
 
-  if (queryTokens && queryTokens.size > 0) {
+  if (hasQuery) {
     const includeSiblingTitle =
       Boolean(sParts.cleanTitle) &&
       sParts.cleanTitle.toLowerCase() !== pParts.cleanTitle.toLowerCase();
+    const pChapter = String(p.chapter_title || "").trim().toLowerCase();
+    const sChapter = String(s.chapter_title || "").trim();
+    const includeSiblingChapter =
+      Boolean(sChapter) && sChapter.toLowerCase() !== pChapter;
     const sOwnText = [
       includeSiblingTitle ? sParts.cleanTitle : "",
       sParts.bracketSection,
       ...(Array.isArray(s.sections) ? s.sections : []),
       s.section_title || "",
-      s.chapter_title || "",
+      includeSiblingChapter ? sChapter : "",
       ...(Array.isArray(s.keywords) ? s.keywords : []),
       ...(Array.isArray(s.concepts) ? s.concepts : []),
       ...(Array.isArray(s.questions) ? s.questions : []),
@@ -145,6 +157,34 @@ export function shouldStitchSiblingPart(
   const sPart = Number(sIt.part_idx || 1);
   if (sPart === pPart + 1 && hasUnresolvedContinuationCue(pIt)) return true;
   return siblingSharesHeaderOrQueryTokens(pIt, sIt, queryTokens);
+}
+
+/**
+ * U-shaped context packing for "Lost in the Middle" mitigation (arXiv:2410.05983).
+ * Places highest-ranked items at the beginning and end of the prompt window while
+ * pushing lower-ranked items toward the middle. Returns a shallow copy; leaves
+ * lists shorter than `minItems` (default 4) in their original order.
+ */
+export function reorderForContextWindow<T>(
+  items: readonly T[] = [],
+  opts: { minItems?: number } = {}
+): T[] {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const rawMin = Number(opts.minItems);
+  const minItems = Number.isFinite(rawMin) ? Math.max(3, Math.floor(rawMin)) : 4;
+  if (items.length < minItems) return [...items];
+
+  const front: T[] = [];
+  const back: T[] = [];
+  for (let i = 0; i < items.length; i++) {
+    if ((i & 1) === 0) {
+      front.push(items[i]);
+    } else {
+      back.push(items[i]);
+    }
+  }
+  back.reverse();
+  return [...front, ...back];
 }
 
 export function stitchCoherentDocumentUnits(
@@ -325,17 +365,26 @@ export function stitchCoherentDocumentUnits(
   }
 
   const sortedUnits = units.sort((a, b) => b.score - a.score);
+  const finalizeUnits = (list: typeof units) =>
+    opts.packUShaped === true
+      ? reorderForContextWindow(list, { minItems: opts.uShapedMinItems })
+      : list;
   if (!diverse || sortedUnits.length <= 1) {
-    return sortedUnits.slice(0, maxUnits);
+    return finalizeUnits(sortedUnits.slice(0, maxUnits));
   }
-  return selectDiverseCandidates(sortedUnits, {
-    maxSelect: maxUnits,
-    lambda: opts.diversityLambda ?? 0.74,
-    minRelevanceRatio: opts.diversityMinRelevanceRatio ?? 0.35,
-    maxPerColor: opts.maxPerColor ?? 1,
-    preserveTop1: true,
-    allowSameBaseDocSiblings: false,
-  });
+  return finalizeUnits(
+    selectDiverseCandidates(sortedUnits, {
+      maxSelect: maxUnits,
+      minSelect: opts.minUnits ?? opts.minSelect ?? 2,
+      adaptiveK: opts.adaptiveK,
+      adaptiveOpts: opts.adaptiveOpts,
+      lambda: opts.diversityLambda ?? 0.74,
+      minRelevanceRatio: opts.diversityMinRelevanceRatio ?? 0.35,
+      maxPerColor: opts.maxPerColor ?? 1,
+      preserveTop1: true,
+      allowSameBaseDocSiblings: false,
+    })
+  );
 }
 
 export function mergeCoherentUnitTexts(partRecords: any[] = [], anchorQuery = "", maxChars = 4800): string {
@@ -908,11 +957,11 @@ export function buildStep1AiStudioRouterPrompt({
   }
 
   const responseSchema = {
-    type: "OBJECT",
+    type: "object",
     properties: {
-      branch: { type: "STRING" },
-      urls: { type: "ARRAY", items: { type: "STRING" } },
-      reason: { type: "STRING" },
+      branch: { type: "string" },
+      urls: { type: "array", items: { type: "string" } },
+      reason: { type: "string" },
     },
     required: ["branch", "urls", "reason"],
   };

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { selectAdaptiveCutoff, selectDiverseCandidates } from './rerank-filter';
+import { stitchCoherentDocumentUnits } from './cdu-grounding';
 import { evaluateAdaptiveCutoffEfficiency } from '../kb-eval';
-import { buildWebFilterCandidatePool } from '../../mcp/web-search-evidence';
+import { applyWebAmbiguityFilterResults, buildWebFilterCandidatePool } from '../../mcp/web-search-evidence';
 
 test('selectAdaptiveCutoff detects noise floor, sharp gap drop, convex elbow, and preserves flat/linear pools', () => {
   // 1. Noise floor tail drops sharply below 0.30 * top
@@ -38,7 +39,7 @@ test('selectAdaptiveCutoff detects noise floor, sharp gap drop, convex elbow, an
   assert.equal(selectAdaptiveCutoff([0.9], { minK: 2, maxK: 5 }).k, 1);
 });
 
-test('selectDiverseCandidates and buildWebFilterCandidatePool shrink sharp pools while honoring adaptiveK=false', () => {
+test('selectDiverseCandidates, stitchCoherentDocumentUnits, and buildWebFilterCandidatePool shrink sharp pools while honoring adaptiveK=false', () => {
   const makeCand = (id: string, rrf: number, topic: string) => ({
     rrf,
     it: {
@@ -66,11 +67,95 @@ test('selectDiverseCandidates and buildWebFilterCandidatePool shrink sharp pools
   const fixed = selectDiverseCandidates(sharpPool, { maxSelect: 5, adaptiveK: false });
   assert.equal(fixed.length, 5);
 
+  const cduAdaptive = stitchCoherentDocumentUnits(sharpPool, sharpPool, { maxUnits: 5 });
+  assert.equal(cduAdaptive.length, 2);
+
+  const cduMinUnits = stitchCoherentDocumentUnits(sharpPool, sharpPool, { maxUnits: 5, minUnits: 3 });
+  assert.equal(cduMinUnits.length, 3);
+
+  const cduFixed = stitchCoherentDocumentUnits(sharpPool, sharpPool, { maxUnits: 5, adaptiveK: false });
+  assert.equal(cduFixed.length, 5);
+
   const webAdaptive = buildWebFilterCandidatePool(sharpPool, 5);
   assert.equal(webAdaptive.length, 2);
 
   const webFixed = buildWebFilterCandidatePool(sharpPool, 5, { adaptiveK: false });
   assert.equal(webFixed.length, 5);
+});
+
+test('applyWebAmbiguityFilterResults aligns poolSize, keptCount, and droppedCount with adaptive pools', () => {
+  const makeWebCand = (id: string, rrf: number, topic: string) => ({
+    rrf,
+    bm: rrf * 10,
+    chamfer: 0,
+    riskScore: 0.1,
+    it: {
+      url: `https://example.org/${id}`,
+      title: `${topic} ${id}`,
+      summary: `Evidence for ${topic} ${id}.`,
+    },
+    hit: {
+      id,
+      index: 1,
+      citeKey: `W${id}`,
+      title: `${topic} ${id}`,
+      url: `https://example.org/${id}`,
+      domain: 'example.org',
+      snippet: `Evidence for ${topic} ${id}.`,
+      provider: 'tavily' as const,
+    },
+  });
+
+  const cands = [
+    makeWebCand('1', 1.0, 'monetary policy repo'),
+    makeWebCand('2', 0.93, 'reverse repo liquidity'),
+    makeWebCand('3', 0.22, 'unrelated history'),
+    makeWebCand('4', 0.16, 'unrelated geography'),
+    makeWebCand('5', 0.11, 'unrelated botany'),
+  ];
+  const hits = cands.map(c => c.hit);
+
+  const pool = buildWebFilterCandidatePool(cands, 5);
+  assert.equal(pool.length, 2);
+
+  // Applying with exact adaptive pool.length aligns telemetry 1:1
+  const applied = applyWebAmbiguityFilterResults({
+    rerankedCandidates: cands,
+    rerankedHits: hits,
+    parsedVerdict: { best_ids: ['https://example.org/1'], worst_drop_ids: ['https://example.org/2'] },
+    query: 'monetary policy repo',
+    maxPool: pool.length,
+  });
+  assert.equal(applied.poolSize, 2);
+  assert.equal(applied.keptCount, 1);
+  assert.equal(applied.droppedCount, 1);
+  assert.deepEqual(applied.droppedUrls, ['https://example.org/2']);
+  assert.equal(applied.candidates.length, 4); // 1 kept + 3 untouched tail items
+
+  // Applying with default adaptiveK (omitted) aligns directly with buildWebFilterCandidatePool
+  const appliedDefault = applyWebAmbiguityFilterResults({
+    rerankedCandidates: cands,
+    rerankedHits: hits,
+    parsedVerdict: { best_ids: ['https://example.org/1'], worst_drop_ids: ['https://example.org/2'] },
+    query: 'monetary policy repo',
+    maxPool: 5,
+  });
+  assert.equal(appliedDefault.poolSize, 2);
+  assert.equal(appliedDefault.keptCount, 1);
+  assert.equal(appliedDefault.droppedCount, 1);
+
+  // Explicit adaptiveK: true yields the same aligned pool
+  const appliedAdaptive = applyWebAmbiguityFilterResults({
+    rerankedCandidates: cands,
+    rerankedHits: hits,
+    parsedVerdict: { best_ids: ['https://example.org/1'], worst_drop_ids: ['https://example.org/2'] },
+    query: 'monetary policy repo',
+    maxPool: 5,
+    adaptiveK: true,
+  });
+  assert.equal(appliedAdaptive.poolSize, 2);
+  assert.equal(appliedAdaptive.keptCount, 1);
+  assert.equal(appliedAdaptive.droppedCount, 1);
 });
 
 test('evaluateAdaptiveCutoffEfficiency reports avg kept k, token savings, and recall preservation', () => {

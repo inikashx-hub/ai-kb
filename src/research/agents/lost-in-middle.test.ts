@@ -155,3 +155,41 @@ test('stabilizeCoordinatorGrounding preserves cached prefix order across turns w
   assert.ok(posD1 < posD3 && posD3 < posD4 && posD4 < posD2);
   assert.equal(turn2.stats.lostInMiddleApplied, true);
 });
+
+test('indexAndDeduplicateContextBlocks sorts scored turn-1 blocks and weak updated_deltas before U-shaping', () => {
+  const makeBlock = (id: string, body: string, extra: Record<string, any> = {}) => ({
+    key: id,
+    kind: 'kb_hit',
+    title: id,
+    topicKey: `topic/${id}`,
+    snippet: body.repeat(4),
+    ...extra,
+  });
+
+  // Unsorted scored turn-1 blocks must place strongest at primacy (front) and #2 at recency (back)
+  const turn1 = indexAndDeduplicateContextBlocks(
+    [
+      makeBlock('low', 'Low score body ', { rrf: 0.40 }),
+      makeBlock('top', 'Top score body ', { rrf: 0.95 }),
+      makeBlock('mid', 'Mid score body ', { rrf: 0.65 }),
+      makeBlock('sec', 'Second score body ', { rrf: 0.85 }),
+    ],
+    null
+  );
+  assert.equal(turn1.lostInMiddleApplied, true);
+  assert.deepEqual(turn1.deltaEntries.map(e => e.key), ['top', 'mid', 'low', 'sec']);
+
+  // On turn 2, a weak updated_delta must NOT displace stronger novel deltas from primacy/recency edges
+  const turn2 = indexAndDeduplicateContextBlocks(
+    [
+      makeBlock('low', 'Updated low score body changed ', { rrf: 0.20 }),
+      makeBlock('n_mid', 'Novel mid body ', { rrf: 0.75 }),
+      makeBlock('n_top', 'Novel top body ', { rrf: 0.99 }),
+      makeBlock('n_sec', 'Novel second body ', { rrf: 0.88 }),
+    ],
+    turn1.index
+  );
+  assert.equal(turn2.lostInMiddleApplied, true);
+  assert.deepEqual(turn2.deltaEntries.map(e => e.key), ['n_top', 'n_mid', 'low', 'n_sec']);
+});
+

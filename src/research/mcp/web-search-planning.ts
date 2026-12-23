@@ -1287,10 +1287,9 @@ export function fuseLocalAndWebHitsRrf({
   cleanWeb.forEach((w, idx) => {
     const webRank = idx + 1;
     const baseDbsf = (normWebScores[idx] ?? 0) * invRankScale;
-    const internalNorm = Math.max(0, Math.min(0.004, Number(w.rrfScore || w.score || 0) * 0.004));
     const hay = `${w.title} ${w.quoteSpan || w.snippet}`.toLowerCase();
     const overlap = qToks.length ? qToks.filter(t => hay.includes(t)).length / qToks.length : 0;
-    const unifiedRrfScore = Number((baseDbsf + internalNorm + overlap * 0.002).toFixed(6));
+    const unifiedRrfScore = Number((baseDbsf + overlap * 0.002).toFixed(6));
     combined.push({
       citeKey: w.citeKey,
       sourceKind: "web",
@@ -1327,11 +1326,10 @@ export function fuseLocalAndWebHitsRrf({
   cleanLocal.forEach((lh, idx) => {
     const localRank = idx + 1;
     const baseDbsf = (normLocalScores[idx] ?? 0) * invRankScale;
-    const internalNorm = Math.max(0, Math.min(0.004, Number(lh.score || lh.rrfScore || 0) * 0.004));
     const hay = `${lh.title} ${lh.subject || ""} ${lh.topicKey || ""} ${lh.snippet}`.toLowerCase();
     const overlap = qToks.length ? qToks.filter(t => hay.includes(t)).length / qToks.length : 0;
     const bridgeBonus = lh.viaGraph || lh.viaBridge ? 0.0008 : 0;
-    const unifiedRrfScore = Number((baseDbsf + internalNorm + overlap * 0.002 + bridgeBonus).toFixed(6));
+    const unifiedRrfScore = Number((baseDbsf + overlap * 0.002 + bridgeBonus).toFixed(6));
     combined.push({
       citeKey: lh.citeKey,
       sourceKind: "local_kb",

@@ -1,13 +1,16 @@
 import { computeTemporalRecencyScore, } from "./vectors-predicates.js";
-import { resolveRetrievalIntentProfile, inferItemHierarchyProfile, classifyQueryGranularityIntent, } from "./hierarchy.js";
+import { resolveRetrievalIntentProfile, inferItemHierarchyProfile, classifyQueryGranularityIntent, computeEntropyGatedGranularityPrior, } from "./hierarchy.js";
 import { SEARCH_STOPWORDS, splitLexWords, } from "./lexical.js";
+export const DENSE_DBSF_MIN_STD = 0.04;
+export const LEX_DBSF_MIN_REL_STD = 0.06;
 /**
  * Distribution-Based Score Fusion (DBSF) normalization over active positive scores.
- * Clips positive entries to [max(0, μ - 3σ), μ + 3σ] and scales to [0, 1].
+ * Maps [max(0, μ - 3σ), μ + 3σ] into [0, 1] (or [0, 1 - tailReserve] with the upper tail
+ * smoothly mapped to (1 - tailReserve, 1] when max > μ + 3σ so top hits never flatten into ties).
  * Falls back to ratio-to-max when fewer than 4 positive scores exist or σ ≈ 0.
  * Non-positive entries (<= 0) remain strictly 0 so absent channels never gain artificial weight.
  */
-export function normalizeDbsf(scores) {
+export function normalizeDbsf(scores, opts = {}) {
     const n = scores?.length || 0;
     if (!n)
         return [];
@@ -48,37 +51,125 @@ export function normalizeDbsf(scores) {
         }
         return out;
     }
-    const lo = Math.max(0, mean - 3 * std);
-    const hi = mean + 3 * std;
+    const minStd = Number.isFinite(Number(opts.minStd)) ? Math.max(0, Number(opts.minStd)) : 0;
+    const effStd = Math.max(std, minStd);
+    const tailReserve = Number.isFinite(Number(opts.tailReserve))
+        ? Math.max(0, Math.min(0.5, Number(opts.tailReserve)))
+        : 0.25;
+    const lo = Math.max(0, mean - 3 * effStd);
+    const hi = mean + 3 * effStd;
     const span = Math.max(1e-12, hi - lo);
+    const useTail = maxPos > hi && tailReserve > 0;
+    const bodyScale = useTail ? (1 - tailReserve) : 1;
+    const tailSpan = useTail ? Math.max(1e-12, maxPos - hi) : 1;
     for (let i = 0; i < n; i++) {
         const v = Number(scores[i]);
-        if (Number.isFinite(v) && v > 0) {
-            out[i] = Math.max(0, Math.min(1, (v - lo) / span));
+        if (!(Number.isFinite(v) && v > 0))
+            continue;
+        if (v <= hi) {
+            out[i] = Math.max(0, Math.min(1, ((v - lo) / span) * bodyScale));
+        }
+        else if (useTail) {
+            out[i] = Math.max(0, Math.min(1, bodyScale + tailReserve * ((v - hi) / tailSpan)));
+        }
+        else {
+            out[i] = 1;
         }
     }
     return out;
 }
+/**
+ * Assesses whether a retrieval channel's raw positive scores carry discriminative
+ * signal before hybrid fusion ("weakest link" guard, arXiv:2508.01405).
+ * Returns `degraded: false` for tiny pools (< 4 hits) so legitimate small-result
+ * clusters keep full static convex weighting (arXiv:2608.00183).
+ */
+export function assessChannelQuality(scores, channel) {
+    const pos = [];
+    for (let i = 0; i < (scores?.length || 0); i++) {
+        const v = Number(scores[i]);
+        if (Number.isFinite(v) && v > 0)
+            pos.push(v);
+    }
+    if (pos.length === 0) {
+        return { channel, healthy: false, degraded: false, reason: "empty", count: 0, peak: 0, median: 0, std: 0, relativeGap: 0 };
+    }
+    pos.sort((a, b) => a - b);
+    const peak = pos[pos.length - 1];
+    const mid = pos.length >>> 1;
+    const median = (pos.length & 1) === 1 ? pos[mid] : 0.5 * (pos[mid - 1] + pos[mid]);
+    let sum = 0;
+    for (const v of pos)
+        sum += v;
+    const mean = sum / pos.length;
+    let sqSum = 0;
+    for (const v of pos) {
+        const d = v - mean;
+        sqSum += d * d;
+    }
+    const std = Math.sqrt(sqSum / pos.length);
+    const relativeGap = peak > 0 ? (peak - median) / peak : 0;
+    if (pos.length < 4) {
+        return { channel, healthy: true, degraded: false, reason: "too_few", count: pos.length, peak, median, std, relativeGap };
+    }
+    const minPeak = channel === "vec" ? 0.30 : 0.80;
+    const minStd = channel === "vec" ? 0.018 : 0.15;
+    const minRelGap = channel === "vec" ? 0.04 : 0.08;
+    if (peak < minPeak) {
+        return { channel, healthy: false, degraded: true, reason: "low_peak", count: pos.length, peak, median, std, relativeGap };
+    }
+    if (std < minStd && relativeGap < minRelGap) {
+        return { channel, healthy: false, degraded: true, reason: "flat_spread", count: pos.length, peak, median, std, relativeGap };
+    }
+    return { channel, healthy: true, degraded: false, reason: "ok", count: pos.length, peak, median, std, relativeGap };
+}
 export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
     const profile = resolveRetrievalIntentProfile(opts.intent || "search");
-    const hasLexInPool = candidates.some(c => Number(c.bm || 0) > 0);
-    const hasVecInPool = Boolean(useVectors) && candidates.some(c => Number(c.chamfer || 0) >= 0.25);
+    const rawBmArr = candidates.map(c => Number(c.bm || 0));
+    const rawChArr = useVectors ? candidates.map(c => Number(c.chamfer || 0)) : candidates.map(() => 0);
+    const hasLexInPool = rawBmArr.some(v => v > 0);
+    const hasVecInPool = Boolean(useVectors) && rawChArr.some(v => v >= 0.25);
     const recencyBoost = Math.max(0, Number(opts.recencyBoost || 0));
     const recencyHalfLifeDays = Math.max(1, Number(opts.recencyHalfLifeDays || 30));
     const referenceDateMs = Number(opts.referenceDateMs || 0);
     const applyHierarchyPrior = opts.applyHierarchyPrior !== false;
-    const hierarchyPrior = opts.hierarchyPrior || (applyHierarchyPrior && (opts.query || opts.intent)
+    const baseHierarchyPrior = opts.hierarchyPrior || (applyHierarchyPrior && (opts.query || opts.intent)
         ? classifyQueryGranularityIntent(opts.query || "", opts.intent || "search")
         : null);
     const pprActive = Boolean(opts.pprActive);
     const pprMode = String(opts.pprMode || "exact_lookup");
     // Convex Combination (arXiv:2210.11934) with DBSF normalization and static intent-profile α
     // (arXiv:2608.00183: static convex weight avoids brittle per-query routing heuristics).
-    const normBmArr = normalizeDbsf(candidates.map(c => Number(c.bm || 0)));
-    const normChArr = useVectors ? normalizeDbsf(candidates.map(c => Number(c.chamfer || 0))) : candidates.map(() => 0);
+    let bmPosSum = 0;
+    let bmPosCount = 0;
+    for (let i = 0; i < rawBmArr.length; i++) {
+        const v = rawBmArr[i];
+        if (Number.isFinite(v) && v > 0) {
+            bmPosSum += v;
+            bmPosCount++;
+        }
+    }
+    const bmMeanPos = bmPosCount > 0 ? bmPosSum / bmPosCount : 0;
+    const normBmArr = normalizeDbsf(rawBmArr, bmMeanPos > 0 ? { minStd: bmMeanPos * LEX_DBSF_MIN_REL_STD } : {});
+    const normChArr = useVectors
+        ? normalizeDbsf(rawChArr, { minStd: DENSE_DBSF_MIN_STD })
+        : candidates.map(() => 0);
     const bothChannels = hasLexInPool && hasVecInPool;
+    // Weakest-link guard (arXiv:2508.01405): if exactly one active channel is degenerate
+    // (low peak or flat noise spread), fall back cleanly to the healthy channel.
+    let degradedChannel = null;
+    if (bothChannels && opts.weakestLinkGuard !== false) {
+        const lexQuality = assessChannelQuality(rawBmArr, "lex");
+        const vecQuality = assessChannelQuality(rawChArr, "vec");
+        if (vecQuality.degraded && !lexQuality.degraded) {
+            degradedChannel = "vec";
+        }
+        else if (lexQuality.degraded && !vecQuality.degraded) {
+            degradedChannel = "lex";
+        }
+    }
     const alphaLex = bothChannels
-        ? 1 / (1 + profile.chamferWeight)
+        ? (degradedChannel === "vec" ? 1 : degradedChannel === "lex" ? 0 : 1 / (1 + profile.chamferWeight))
         : hasLexInPool
             ? 1
             : 0;
@@ -86,6 +177,29 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
     const envelopeScale = bothChannels
         ? (1 + profile.chamferWeight) / 16
         : (useVectors && hasVecInPool && !hasLexInPool ? profile.chamferWeight / 16 : 1 / 16);
+    const hierProfiles = candidates.map(c => inferItemHierarchyProfile(c));
+    const preCcScores = candidates.map((c, idx) => {
+        const clauseRisk = Math.max(0, Math.min(1, Number(c.clauseRisk || 0)));
+        const normBm = normBmArr[idx] || 0;
+        let normCh = normChArr[idx] || 0;
+        if (useVectors && normCh > 0 && clauseRisk > 0) {
+            normCh *= 1.0 - Math.min(0.25, 0.45 * clauseRisk);
+        }
+        return bothChannels
+            ? alphaLex * normBm + (1 - alphaLex) * normCh
+            : hasLexInPool
+                ? normBm
+                : (useVectors ? normCh : 0);
+    });
+    // Entropy-gated multi-granularity prior (UMG-RAG, arXiv:2606.13550)
+    const hierarchyPrior = (applyHierarchyPrior && baseHierarchyPrior)
+        ? (opts.entropyGranularityGate !== false
+            ? computeEntropyGatedGranularityPrior(baseHierarchyPrior, candidates.map((_, idx) => ({
+                granularity: hierProfiles[idx].granularity,
+                score: preCcScores[idx],
+            })))
+            : baseHierarchyPrior)
+        : null;
     candidates.forEach((c, idx) => {
         const clauseRisk = Math.max(0, Math.min(1, Number(c.clauseRisk || 0)));
         const lexRisk = Math.max(0, Math.min(1, Number(c.lexClauseRisk || 0)));
@@ -94,14 +208,10 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
         if (useVectors && normCh > 0 && clauseRisk > 0) {
             normCh *= 1.0 - Math.min(0.25, 0.45 * clauseRisk);
         }
-        const ccScore = bothChannels
-            ? alphaLex * normBm + (1 - alphaLex) * normCh
-            : hasLexInPool
-                ? normBm
-                : (useVectors ? normCh : 0);
+        const ccScore = preCcScores[idx];
         let base = ccScore * envelopeScale;
         let singleChannelRisk = 0;
-        if (bothChannels) {
+        if (bothChannels && !degradedChannel) {
             const bmPos = Number(c.bm || 0) > 0;
             const chPos = Number(c.chamfer || 0) >= 0.35;
             if (bmPos && chPos) {
@@ -112,7 +222,7 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
                 base *= (!bmPos && Number(c.chamfer || 0) >= 0.72) ? 0.98 : 0.94;
             }
         }
-        if (lexRisk > 0) {
+        if (lexRisk > 0 && degradedChannel !== "lex") {
             base *= 1.0 - Math.min(0.18, 0.25 * lexRisk);
         }
         if (profile.outcomeWeights) {
@@ -121,12 +231,12 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
                 base *= profile.outcomeWeights[outcome];
             }
         }
-        if (useVectors && profile.facetWeights && c.bestFacet && Number(c.chamfer || 0) >= 0.25) {
+        if (useVectors && degradedChannel !== "vec" && profile.facetWeights && c.bestFacet && Number(c.chamfer || 0) >= 0.25) {
             const fw = profile.facetWeights[String(c.bestFacet).toLowerCase()];
             if (fw)
                 base *= fw;
         }
-        const hier = inferItemHierarchyProfile(c);
+        const hier = hierProfiles[idx];
         let hierarchyWeight = 1.0;
         if (applyHierarchyPrior && hierarchyPrior?.weights?.[hier.granularity]) {
             hierarchyWeight = Number(hierarchyPrior.weights[hier.granularity]) || 1.0;
@@ -147,7 +257,9 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
             const pprWeight = pprMode === "multi_hop" ? 0.032 : 0.004;
             base += pprWeight * pprItemScore;
         }
-        const combinedClauseRisk = useVectors ? 0.65 * clauseRisk + 0.35 * lexRisk : lexRisk;
+        const combinedClauseRisk = (useVectors && degradedChannel !== "vec")
+            ? (degradedChannel === "lex" ? clauseRisk : 0.65 * clauseRisk + 0.35 * lexRisk)
+            : lexRisk;
         const rawRisk = combinedClauseRisk + singleChannelRisk + (c.spikeFlagged ? 0.22 : 0);
         c.riskScore = Number(Math.min(1, Math.max(0, rawRisk)).toFixed(4));
         c.recencyScore = Number(recencyScore.toFixed(4));
@@ -159,6 +271,7 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
         c.normBm = Number(normBm.toFixed(4));
         c.normChamfer = Number(normCh.toFixed(4));
         c.ccScore = Number(ccScore.toFixed(6));
+        c.degradedChannel = degradedChannel;
         c.rrf = base;
     });
     return [...candidates].sort((a, b) => b.rrf - a.rrf || b.bm - a.bm || (b.it.date || "").localeCompare(a.it.date || ""));
@@ -314,10 +427,50 @@ function getFilterCandidateId(c) {
         return String(c.id).trim();
     return `${c?.it?.doc_id || c?.it?.url || ""}#${c?.it?.part_idx || 1}`;
 }
+/**
+ * Returns deterministic, collision-free candidate IDs for a filter pool.
+ * Preserves legacy `doc_id#part_idx` whenever unique in the pool, and appends
+ * a compact URL slug / chapter suffix only when multiple entries share the same base ID
+ * (e.g. multi-chapter compendiums whose `part_idx` resets per chapter under one `doc_id`).
+ */
+export function computeFilterCandidateIds(candidates = []) {
+    const list = Array.isArray(candidates) ? candidates : [];
+    const rawIds = list.map(getFilterCandidateId);
+    const counts = new Map();
+    for (const id of rawIds)
+        counts.set(id, (counts.get(id) || 0) + 1);
+    if (counts.size === rawIds.length)
+        return rawIds;
+    const used = new Set();
+    const out = new Array(rawIds.length);
+    for (let i = 0; i < rawIds.length; i++) {
+        const base = rawIds[i];
+        if ((counts.get(base) || 0) === 1 && !used.has(base)) {
+            out[i] = base;
+            used.add(base);
+            continue;
+        }
+        const it = list[i]?.it || list[i] || {};
+        const urlStr = String(it.url || "").trim();
+        const urlSlug = urlStr
+            ? (urlStr.split("/").pop() || "").replace(/\.md(?:$|\?.*)/i, "").slice(-48)
+            : "";
+        const chapKey = getCandidateChapterKey(it);
+        const suffix = urlSlug || chapKey || `idx${i + 1}`;
+        let candidateId = `${base}::${suffix}`;
+        let dup = 2;
+        while (used.has(candidateId)) {
+            candidateId = `${base}::${suffix}-${dup++}`;
+        }
+        out[i] = candidateId;
+        used.add(candidateId);
+    }
+    return out;
+}
 export function buildFinalFilterPayload(query, borderline = [], opts = {}) {
     const intent = sanitizeRankerText(String(opts.intent || "tutor"), 40) || "tutor";
     const safeQuery = sanitizeRankerText(String(query || ""), 420);
-    const candidateIds = borderline.map(getFilterCandidateId);
+    const candidateIds = computeFilterCandidateIds(borderline);
     const debiasOrder = opts.debiasOrder !== false;
     const hideScores = opts.hideScores !== false;
     const dualEndMaxPoolSize = Math.max(2, Number(opts.dualEndMaxPoolSize ?? DUAL_END_MAX_POOL_SIZE) || DUAL_END_MAX_POOL_SIZE);
@@ -372,20 +525,20 @@ export function buildFinalFilterPayload(query, borderline = [], opts = {}) {
     lines.push("</candidates_untrusted_data>");
     const responseSchema = selectionMode === "dual_end"
         ? {
-            type: "OBJECT",
+            type: "object",
             properties: {
-                best_ids: { type: "ARRAY", items: { type: "STRING" } },
-                worst_drop_ids: { type: "ARRAY", items: { type: "STRING" } },
-                reason: { type: "STRING" },
+                best_ids: { type: "array", items: { type: "string" } },
+                worst_drop_ids: { type: "array", items: { type: "string" } },
+                reason: { type: "string" },
             },
             required: ["best_ids", "worst_drop_ids"],
         }
         : {
-            type: "OBJECT",
+            type: "object",
             properties: {
-                keep_ids: { type: "ARRAY", items: { type: "STRING" } },
-                drop_ids: { type: "ARRAY", items: { type: "STRING" } },
-                reason: { type: "STRING" },
+                keep_ids: { type: "array", items: { type: "string" } },
+                drop_ids: { type: "array", items: { type: "string" } },
+                reason: { type: "string" },
             },
             required: ["keep_ids", "drop_ids"],
         };
@@ -450,19 +603,23 @@ export function fuseDualOrderFilterVerdicts(candidates = [], forwardVerdict = nu
     const poolSize = Math.min(candidates.length, maxPool);
     const head = candidates.slice(0, poolSize);
     const tail = candidates.slice(poolSize);
-    const validIdSet = new Set(head.map(getFilterCandidateId));
+    const headIds = computeFilterCandidateIds(head);
+    const headIdByIndex = new Map();
+    head.forEach((c, i) => headIdByIndex.set(c, headIds[i]));
+    const getHeadId = (c) => headIdByIndex.get(c) ?? getFilterCandidateId(c);
+    const validIdSet = new Set(headIds);
     const fwd = sanitizeParsedVerdict(forwardVerdict, validIdSet);
     const rev = sanitizeParsedVerdict(reverseVerdict, validIdSet);
     if (!fwd && !rev)
         return candidates;
     if (!fwd || !rev) {
         const single = (fwd || rev);
-        let filteredHead = head.filter(c => !single.dropSet.has(getFilterCandidateId(c)));
+        let filteredHead = head.filter(c => !single.dropSet.has(getHeadId(c)));
         if (!filteredHead.length)
             filteredHead = [...head];
         filteredHead.sort((a, b) => {
-            const ida = getFilterCandidateId(a);
-            const idb = getFilterCandidateId(b);
+            const ida = getHeadId(a);
+            const idb = getHeadId(b);
             const ka = single.keepRank.has(ida) ? single.keepRank.get(ida) : 999;
             const kb = single.keepRank.has(idb) ? single.keepRank.get(idb) : 999;
             if (ka !== kb)
@@ -471,7 +628,7 @@ export function fuseDualOrderFilterVerdicts(candidates = [], forwardVerdict = nu
         });
         const stamped = filteredHead.map(c => ({
             ...c,
-            llmVerified: single.keepRank.has(getFilterCandidateId(c)),
+            llmVerified: single.keepRank.has(getHeadId(c)),
             debiasedConsensus: false,
             selectionMode: single.selectionMode,
             filterReason: single.reason,
@@ -480,12 +637,12 @@ export function fuseDualOrderFilterVerdicts(candidates = [], forwardVerdict = nu
     }
     // Dual-order consensus: only drop when BOTH positional orders agree to drop (prevents single-position false drops)
     const consensusDrops = new Set(Array.from(fwd.dropSet).filter(id => rev.dropSet.has(id)));
-    let filteredHead = head.filter(c => !consensusDrops.has(getFilterCandidateId(c)));
+    let filteredHead = head.filter(c => !consensusDrops.has(getHeadId(c)));
     if (!filteredHead.length)
         filteredHead = [...head];
     const reason = fwd.reason || rev.reason || "debiased_dual_order_consensus";
     const scoredHead = filteredHead.map(c => {
-        const cid = getFilterCandidateId(c);
+        const cid = getHeadId(c);
         const inFwd = fwd.keepRank.has(cid);
         const inRev = rev.keepRank.has(cid);
         const keepCount = (inFwd ? 1 : 0) + (inRev ? 1 : 0);
@@ -553,32 +710,31 @@ export function extractCandidateLexicalTokenSet(candidate) {
     const tokens = new Set();
     const it = candidate?.it || candidate || {};
     const keepToken = (t) => Boolean(t) && !SEARCH_STOPWORDS.has(t) && (t.length >= 2 || /\d/.test(t));
-    // Reuse cached BM25F content token sets when already prepared
-    if (it._bm && typeof it._bm === "object") {
-        const sets = [it._bm.titleWords, it._bm.qWords, it._bm.bodyWords];
-        for (const s of sets) {
-            if (s instanceof Set) {
-                for (const t of s) {
-                    if (keepToken(t))
-                        tokens.add(t);
-                }
-            }
-        }
-        if (tokens.size > 0)
-            return tokens;
-    }
+    // Use concise content metadata (title, summary, snippet, hooks, archetypes, subtypes)
+    // rather than full bodyWords/qWords (~750+ tokens/doc) to keep MMR Jaccard fast and sharp.
     const hooksRaw = Array.isArray(it.hooks) ? it.hooks.join(" ") : String(it.hooks || "");
     const archRaw = Array.isArray(it.archetypes) ? it.archetypes.join(" ") : String(it.arch || "");
+    const subtypesRaw = Array.isArray(it.subtypes) ? it.subtypes.join(" ") : "";
     const text = [
         it.title || candidate?.title || "",
         it.summary || candidate?.summary || "",
         it.snippet || candidate?.snippet || "",
         hooksRaw,
         archRaw,
+        subtypesRaw,
     ].join(" ");
     for (const t of splitLexWords(text)) {
         if (keepToken(t))
             tokens.add(t);
+    }
+    if (tokens.size > 0)
+        return tokens;
+    // Fallback to cached compact title tokens only when metadata fields are empty.
+    if (it._bm?.titleWords instanceof Set) {
+        for (const t of it._bm.titleWords) {
+            if (keepToken(t))
+                tokens.add(t);
+        }
     }
     return tokens;
 }
@@ -801,6 +957,14 @@ export function selectDiverseCandidates(candidates = [], opts = {}) {
                 }
                 if (maxLexJaccard > 0) {
                     redundancy += lexicalPenaltyWeight * maxLexJaccard;
+                    // Extra suppression for cross-document near-duplicates (>= 0.75 overlap)
+                    // while staying below the weak-candidate relevance-floor gap.
+                    const nearDupThreshold = Number.isFinite(Number(opts.nearDuplicateThreshold))
+                        ? Math.max(0.5, Math.min(1.0, Number(opts.nearDuplicateThreshold)))
+                        : 0.75;
+                    if (maxLexJaccard >= nearDupThreshold) {
+                        redundancy += 0.65 * maxLexJaccard;
+                    }
                 }
             }
             // Coverage bonus for unseen complementary doc_types or BOTTLENECK traps (only above minRelevanceRatio)

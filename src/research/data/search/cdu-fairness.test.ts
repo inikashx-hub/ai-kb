@@ -70,6 +70,11 @@ test('prepItemBm25 prepends contextual document breadcrumb into bodyWords withou
 test('hasUnresolvedContinuationCue detects trailing cues, colons, tables, headings, and open lists', () => {
   assert.equal(hasUnresolvedContinuationCue({ summary: 'Normal complete sentence.' }), false);
   assert.equal(hasUnresolvedContinuationCue({ summary: 'Summary for part 1' }), false);
+  assert.equal(hasUnresolvedContinuationCue({ summary: 'Banking Regulation Ratios · Static Banking &…' }), false);
+  assert.equal(hasUnresolvedContinuationCue({ summary: '101. The RBI increased minimum deposit amount · Covered…' }), false);
+  assert.equal(hasUnresolvedContinuationCue({ summary: 'Truncated metadata preview...' }), false);
+  assert.equal(hasUnresolvedContinuationCue({ text: 'Actual chunk ended mid-stream…' }), true);
+  assert.equal(hasUnresolvedContinuationCue({ snippet: 'Snippet trailing off...' }), true);
   assert.equal(hasUnresolvedContinuationCue({ summary: 'Repo rate norms continued...' }), true);
   assert.equal(hasUnresolvedContinuationCue({ summary: 'The sub-limits are as follows:' }), true);
   assert.equal(hasUnresolvedContinuationCue({ summary: 'Table below:\n| Tier | Limit |\n| --- | --- |' }), true);
@@ -122,12 +127,27 @@ test('stitchCoherentDocumentUnits blocks zero-signal trailing parts unless gated
   assert.equal(stitchedByCue[0].isCoherentUnit, true);
   assert.deepEqual(stitchedByCue[0].partRange, [1, 2]);
 
-  // Shared non-boilerplate section header token stitches sibling
+  // Shared non-boilerplate section header token stitches sibling when no query restricts it
   const p1Sec = { ...p1Plain, it: { ...p1Plain.it, sections: ['PSL Sub-targets'] } };
   const p2SameSec = { ...p2ZeroNoise, it: { ...p2ZeroNoise.it, sections: ['PSL Weaker Sections'] } };
   const p2DiffSec = { ...p2ZeroNoise, it: { ...p2ZeroNoise.it, sections: ['Section 2 Appendices'] } };
   assert.equal(siblingSharesHeaderOrQueryTokens(p1Sec.it, p2SameSec.it), true);
   assert.equal(siblingSharesHeaderOrQueryTokens(p1Sec.it, p2DiffSec.it), false);
+
+  // When a query is supplied, shared sub-heading tokens must match the query to stitch
+  assert.equal(siblingSharesHeaderOrQueryTokens(p1Sec.it, p2SameSec.it, new Set(['repo', 'rate'])), false);
+  assert.equal(siblingSharesHeaderOrQueryTokens(p1Sec.it, p2SameSec.it, new Set(['psl', 'norms'])), true);
+
+  // Repeated parent chapter_title alone never stitches zero-signal siblings (even if query matches chapter_title)
+  const p1Chap = { ...p1Plain, it: { ...p1Plain.it, chapter_title: 'Monetary Policy' } };
+  const p2Chap = { ...p2ZeroNoise, it: { ...p2ZeroNoise.it, chapter_title: 'Monetary Policy' } };
+  assert.equal(siblingSharesHeaderOrQueryTokens(p1Chap.it, p2Chap.it), false);
+  assert.equal(siblingSharesHeaderOrQueryTokens(p1Chap.it, p2Chap.it, new Set(['monetary', 'policy'])), false);
+  const blockedByChapter = stitchCoherentDocumentUnits([p1Chap], [p1Chap, p2Chap], {
+    maxUnits: 3,
+    query: 'monetary policy repo',
+  });
+  assert.equal(blockedByChapter[0].isCoherentUnit, false);
 
   // Generic structural header words ("Section 1" vs "Section 2") do not falsely stitch
   const p1Generic = { ...p1Plain, it: { ...p1Plain.it, sections: ['Section 1'] } };

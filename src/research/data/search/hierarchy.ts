@@ -22,6 +22,21 @@ export interface QueryGranularityIntent {
   reasons: string[];
 }
 
+export interface EntropyGatedGranularityInput {
+  granularity?: string;
+  score?: number;
+  it?: any;
+}
+
+export interface EntropyGatedGranularityPrior extends QueryGranularityIntent {
+  entropyGated: boolean;
+  entropy: number;
+  gate: number;
+  dominantLevel: "L1" | "L2" | "L3" | "balanced";
+  massByLevel: { L1: number; L2: number; L3: number };
+  baseWeights: { L1: number; L2: number; L3: number };
+}
+
 export const RETRIEVAL_INTENT_PROFILES: Record<string, RetrievalIntentProfile> = {
   search: {
     id: "search",
@@ -221,3 +236,162 @@ export function classifyQueryGranularityIntent(query = "", intent = "search"): Q
 
   return { level, confidence, weights, reasons };
 }
+
+/**
+ * Entropy-gated multi-granularity prior over L1/L2/L3 (UMG-RAG, arXiv:2606.13550):
+ * Measures normalized Shannon entropy across active granularity levels using top-3 squared
+ * evidence mass per level. High entropy (uncertain/tied evidence) defers cleanly to the
+ * static query granularity intent; low entropy (peaked evidence in one level) raises the
+ * gate to reinforce empirical granularity evidence rather than blindly penalizing it.
+ */
+export function computeEntropyGatedGranularityPrior(
+  basePrior: QueryGranularityIntent,
+  candidates: EntropyGatedGranularityInput[] = [],
+  opts: {
+    enabled?: boolean;
+    maxTopPerLevel?: number;
+    maxGate?: number;
+    minGate?: number;
+    boostRadius?: number;
+  } = {}
+): EntropyGatedGranularityPrior {
+  const baseWeights = {
+    L1: Number(basePrior?.weights?.L1 ?? 1.0) || 1.0,
+    L2: Number(basePrior?.weights?.L2 ?? 1.0) || 1.0,
+    L3: Number(basePrior?.weights?.L3 ?? 1.0) || 1.0,
+  };
+  const reasons = Array.isArray(basePrior?.reasons) ? [...basePrior.reasons] : [];
+  const levels = ["L1", "L2", "L3"] as const;
+  const maxTopPerLevel = Math.max(1, Math.min(8, Math.floor(Number(opts.maxTopPerLevel ?? 3))));
+  const maxGate = Math.max(0, Math.min(1.0, Number(opts.maxGate ?? 0.85)));
+  const minGate = Math.max(0, Math.min(0.5, Number(opts.minGate ?? 0.08)));
+  const boostRadius = Math.max(0.02, Math.min(0.3, Number(opts.boostRadius ?? 0.14)));
+
+  const scoresByLevel: Record<"L1" | "L2" | "L3", number[]> = { L1: [], L2: [], L3: [] };
+  if (Array.isArray(candidates)) {
+    for (const c of candidates) {
+      if (!c) continue;
+      const g = c.granularity === "L1" || c.granularity === "L2" || c.granularity === "L3"
+        ? c.granularity
+        : inferItemHierarchyProfile(c).granularity;
+      if (g !== "L1" && g !== "L2" && g !== "L3") continue;
+      const s = Number(c.score ?? 0);
+      if (Number.isFinite(s) && s > 0) {
+        scoresByLevel[g].push(s);
+      }
+    }
+  }
+
+  const rawEnergy: Record<"L1" | "L2" | "L3", number> = { L1: 0, L2: 0, L3: 0 };
+  let totalEnergy = 0;
+  let activeCount = 0;
+  for (const lvl of levels) {
+    const arr = scoresByLevel[lvl];
+    if (!arr.length) continue;
+    arr.sort((a, b) => b - a);
+    let e = 0;
+    const limit = Math.min(maxTopPerLevel, arr.length);
+    for (let i = 0; i < limit; i++) {
+      e += arr[i] * arr[i];
+    }
+    if (e > 0) {
+      rawEnergy[lvl] = e;
+      totalEnergy += e;
+      activeCount++;
+    }
+  }
+
+  const massByLevel = {
+    L1: totalEnergy > 0 ? Number((rawEnergy.L1 / totalEnergy).toFixed(4)) : 0,
+    L2: totalEnergy > 0 ? Number((rawEnergy.L2 / totalEnergy).toFixed(4)) : 0,
+    L3: totalEnergy > 0 ? Number((rawEnergy.L3 / totalEnergy).toFixed(4)) : 0,
+  };
+
+  if (opts.enabled === false || !Array.isArray(candidates) || candidates.length < 3 || activeCount < 2 || totalEnergy <= 0) {
+    return {
+      level: basePrior?.level || "balanced",
+      confidence: Number(basePrior?.confidence || 0),
+      weights: { ...baseWeights },
+      reasons,
+      entropyGated: false,
+      entropy: activeCount >= 2 ? 1 : 0,
+      gate: 0,
+      dominantLevel: activeCount === 1
+        ? (rawEnergy.L1 > 0 ? "L1" : rawEnergy.L2 > 0 ? "L2" : "L3")
+        : "balanced",
+      massByLevel,
+      baseWeights,
+    };
+  }
+
+  let shannon = 0;
+  for (const lvl of levels) {
+    const p = rawEnergy[lvl] / totalEnergy;
+    if (p > 1e-12) {
+      shannon -= p * Math.log(p);
+    }
+  }
+  const maxEntropy = Math.log(activeCount);
+  const entropy = maxEntropy > 0 ? Math.max(0, Math.min(1, shannon / maxEntropy)) : 1;
+  const rawGate = Math.max(0, 1 - entropy);
+  const effGate = rawGate >= minGate ? Math.min(maxGate, rawGate) : 0;
+
+  const uniformP = 1 / activeCount;
+  let dominantLevel: "L1" | "L2" | "L3" | "balanced" = "balanced";
+  let bestP = 0;
+  for (const lvl of levels) {
+    const p = rawEnergy[lvl] / totalEnergy;
+    if (p > bestP) {
+      bestP = p;
+      if (p - uniformP >= 0.08) dominantLevel = lvl;
+    }
+  }
+
+  if (effGate <= 0) {
+    return {
+      level: basePrior?.level || "balanced",
+      confidence: Number(basePrior?.confidence || 0),
+      weights: { ...baseWeights },
+      reasons,
+      entropyGated: false,
+      entropy: Number(entropy.toFixed(4)),
+      gate: 0,
+      dominantLevel,
+      massByLevel,
+      baseWeights,
+    };
+  }
+
+  const denom = Math.max(0.25, 1 - uniformP);
+  const weights = { ...baseWeights };
+  for (const lvl of levels) {
+    if (rawEnergy[lvl] <= 0) {
+      weights[lvl] = Number(((1 - effGate) * baseWeights[lvl] + effGate * 1.0).toFixed(4));
+    } else {
+      const p = rawEnergy[lvl] / totalEnergy;
+      const empOffset = Math.max(-1, Math.min(1, (p - uniformP) / denom));
+      const empW = 1.0 + boostRadius * empOffset;
+      weights[lvl] = Number(((1 - effGate) * baseWeights[lvl] + effGate * empW).toFixed(4));
+    }
+  }
+
+  if (dominantLevel !== "balanced") {
+    reasons.push(`entropy_gated_${dominantLevel}`);
+  } else {
+    reasons.push("entropy_gated");
+  }
+
+  return {
+    level: dominantLevel !== "balanced" ? dominantLevel : (basePrior?.level || "balanced"),
+    confidence: Number(Math.max(Number(basePrior?.confidence || 0), effGate).toFixed(3)),
+    weights,
+    reasons,
+    entropyGated: true,
+    entropy: Number(entropy.toFixed(4)),
+    gate: Number(effGate.toFixed(4)),
+    dominantLevel,
+    massByLevel,
+    baseWeights,
+  };
+}
+

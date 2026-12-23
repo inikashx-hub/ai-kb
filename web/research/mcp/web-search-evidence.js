@@ -1,5 +1,5 @@
 // Markdown chunking, boilerplate & hybrid evidence pruning, authority/risk signals, late-interaction reranking, ambiguity filtering, and saturation.
-import { bm25fScore, prepItemBm25, tokenizeQuery } from "../data/search/lexical.js";
+import { bm25fScore, extractLexicalSubClauses, prepItemBm25, tokenizeQuery } from "../data/search/lexical.js";
 import { matchesCurriculumPredicates } from "../data/search/curriculum.js";
 import { computeTemporalRecencyScore, normalizeSearchPredicates } from "../data/search/vectors-predicates.js";
 import { scoreChamferMultiVec } from "../data/search/siftmax.js";
@@ -790,8 +790,9 @@ export function prunePassageWithHybridEvidence({ fullMarkdown = "", url = "", ti
     let usedLateInteraction = false;
     let bestBm25 = 0;
     let bestChamfer = 0;
+    const chunkSubClauses = extractLexicalSubClauses(rawQLow);
     const chunkCands = synthItems.map(s => {
-        const bm = bm25fScore(s.it, qTok, rawQLow, idfMap, avgLen);
+        const bm = bm25fScore(s.it, qTok, rawQLow, idfMap, avgLen, chunkSubClauses);
         if (bm.score > bestBm25)
             bestBm25 = bm.score;
         const rawVec = vecMap.get(s.chunk.chunkId);
@@ -1400,8 +1401,9 @@ export function rerankAndPruneWebHits({ query = "", hits = [], prefetchedPassage
     });
     const idfMap = buildWebIdfMap(syntheticItems.map(s => s.it));
     const avgDocLen = syntheticItems.reduce((acc, s) => acc + prepItemBm25(s.it).docLen, 0) / Math.max(1, syntheticItems.length);
+    const candSubClauses = extractLexicalSubClauses(rawQLow);
     const candidates = syntheticItems.map((entry, idx) => {
-        const bmRes = bm25fScore(entry.it, qTok, rawQLow, idfMap, avgDocLen);
+        const bmRes = bm25fScore(entry.it, qTok, rawQLow, idfMap, avgDocLen, candSubClauses);
         const subMatches = Math.max(1, Number(entry.hit.subQueryMatches || 1));
         const providerPrior = Number(entry.hit.score || 0) > 0 ? Number(entry.hit.score) * 2.0 : Math.max(0, 1.5 - idx * 0.12);
         const consensusBoost = (subMatches - 1) * 3.0 + (entry.prefetched ? 1.8 : 0);
@@ -1590,26 +1592,32 @@ export function buildWebFilterCandidatePool(rerankedCandidates = [], maxPool = 6
             bm: Number(c?.bm || 0),
             chamfer: Number(c?.chamfer || 0),
             rrf: Number(c?.rrf || 0),
+            ...(c?.ccScore != null && Number.isFinite(Number(c.ccScore)) ? { ccScore: Number(c.ccScore) } : {}),
             riskScore: Number(c?.riskScore || 0),
             _origCandidate: c,
         };
     });
 }
-export function applyWebAmbiguityFilterResults({ rerankedCandidates = [], rerankedHits = [], parsedVerdict = null, query = "", maxPool = 6, }) {
+export function applyWebAmbiguityFilterResults({ rerankedCandidates = [], rerankedHits = [], parsedVerdict = null, query = "", maxPool = 6, adaptiveK = true, minPool, }) {
     const candidates = Array.isArray(rerankedCandidates) ? rerankedCandidates : [];
     const hits = Array.isArray(rerankedHits) ? rerankedHits : [];
     if (!candidates.length || !parsedVerdict || typeof parsedVerdict !== "object") {
+        const unchangedPoolSize = Math.min(candidates.length, Math.max(1, maxPool));
         return {
             hits,
             candidates,
-            keptCount: Math.min(candidates.length, maxPool),
+            poolSize: unchangedPoolSize,
+            keptCount: unchangedPoolSize,
             droppedCount: 0,
             droppedUrls: [],
             debiasedConsensus: false,
             reason: "no_verdict_applied",
         };
     }
-    const pool = buildWebFilterCandidatePool(candidates, maxPool, { adaptiveK: false });
+    const pool = buildWebFilterCandidatePool(candidates, maxPool, {
+        adaptiveK: Boolean(adaptiveK),
+        ...(minPool !== undefined ? { minPool } : {}),
+    });
     const tailCandidates = candidates.slice(pool.length);
     const filteredPool = applyFinalFilterVerdicts(pool, parsedVerdict);
     const keptUrlSet = new Set(filteredPool.map((fc) => String(fc?.id || "").trim()).filter(Boolean));
@@ -1662,6 +1670,7 @@ export function applyWebAmbiguityFilterResults({ rerankedCandidates = [], rerank
     return {
         hits: nextHits,
         candidates: postCandidates,
+        poolSize: pool.length,
         keptCount: keptCandidates.length,
         droppedCount: droppedUrls.length,
         droppedUrls,

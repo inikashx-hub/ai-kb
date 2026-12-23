@@ -563,27 +563,35 @@ export function indexAndDeduplicateContextBlocks(
   const updatedDeltas = deltaEntries.filter(e => e.status === 'updated_delta');
   const duplicateDeltas = deltaEntries.filter(e => e.status !== 'novel' && e.status !== 'updated_delta');
   const hasPriorIndex = existingByKey.size > 0;
-  if (hasPriorIndex && novelOnly.length > 1) {
-    const getScore = (e: any): number | null => {
-      const s = e?.item?.rrf ?? e?.item?.score ?? e?.item?.rawResult?.rrf ?? e?.item?.rawResult?.score;
-      return s != null && Number.isFinite(Number(s)) ? Number(s) : null;
-    };
-    const anyScored = novelOnly.some(e => getScore(e) !== null);
-    novelOnly.sort((a, b) => {
-      if (anyScored) {
-        const sa = getScore(a) ?? -Infinity;
-        const sb = getScore(b) ?? -Infinity;
-        if (sa !== sb) return sb - sa;
+  const getScore = (e: any): number | null => {
+    const s = e?.item?.rrf ?? e?.item?.score ?? e?.item?.rawResult?.rrf ?? e?.item?.rawResult?.score;
+    return s != null && Number.isFinite(Number(s)) ? Number(s) : null;
+  };
+  const activeDeltas = [...updatedDeltas, ...novelOnly];
+  const anyActiveScored = activeDeltas.length > 1 && activeDeltas.some(e => getScore(e) !== null);
+  if (anyActiveScored) {
+    activeDeltas.sort((a, b) => {
+      const sa = getScore(a) ?? -Infinity;
+      const sb = getScore(b) ?? -Infinity;
+      if (sa !== sb) return sb - sa;
+      if (hasPriorIndex) {
+        const tA = String(a.item?.topicKey || a.item?.category || '');
+        const tB = String(b.item?.topicKey || b.item?.category || '');
+        return tA.localeCompare(tB) || a.key.localeCompare(b.key);
       }
+      return 0;
+    });
+  } else if (hasPriorIndex && novelOnly.length > 1) {
+    novelOnly.sort((a, b) => {
       const tA = String(a.item?.topicKey || a.item?.category || '');
       const tB = String(b.item?.topicKey || b.item?.category || '');
       return tA.localeCompare(tB) || a.key.localeCompare(b.key);
     });
+    activeDeltas.splice(0, activeDeltas.length, ...updatedDeltas, ...novelOnly);
   }
 
   // Apply Lost-in-the-Middle (arXiv:2307.03172) strictly inside the tail dynamic delta zone
   // so reusedEntries (immutable prefix zone) remain admission-locked for KV/prefix cache hits.
-  const activeDeltas = [...updatedDeltas, ...novelOnly];
   const lostInMiddleApplied = Boolean(lostInMiddleDelta && activeDeltas.length > 2);
   const finalDeltaEntries = [
     ...(lostInMiddleApplied ? reorderLostInMiddle(activeDeltas) : activeDeltas),

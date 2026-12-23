@@ -105,6 +105,151 @@ export function projectQueryVecRae(vec, raeProj = null) {
     proj._meanCentered = true;
     return proj;
 }
+function resolveFeedbackBestUnitVec(item, qUnit) {
+    if (!item)
+        return null;
+    const dim = qUnit.length;
+    const extractRaw = (v) => {
+        const arr = v && typeof v === "object" && "d" in v ? v.d : v;
+        if (!arr || arr.length !== dim)
+            return null;
+        let nSq = 0;
+        const u = new Float32Array(dim);
+        for (let i = 0; i < dim; i++) {
+            const val = Number(arr[i]);
+            const clean = Number.isFinite(val) ? val : 0;
+            u[i] = clean;
+            nSq += clean * clean;
+        }
+        if (nSq <= 1e-12)
+            return null;
+        const inv = 1 / Math.sqrt(nSq);
+        for (let i = 0; i < dim; i++)
+            u[i] *= inv;
+        return u;
+    };
+    if (typeof item === "object" && ("docVecs" in item || "vec" in item)) {
+        const rawW = Number(item.weight);
+        const weight = Number.isFinite(rawW) && rawW > 0 ? rawW : 1.0;
+        if (Array.isArray(item.docVecs)) {
+            let bestU = null;
+            let bestCos = -Infinity;
+            for (const dv of item.docVecs) {
+                const u = extractRaw(dv);
+                if (!u)
+                    continue;
+                const c = dotFloat(qUnit, u);
+                if (c > bestCos) {
+                    bestCos = c;
+                    bestU = u;
+                }
+            }
+            return bestU ? { unitVec: bestU, cos: bestCos, weight } : null;
+        }
+        const u = extractRaw(item.vec);
+        return u ? { unitVec: u, cos: dotFloat(qUnit, u), weight } : null;
+    }
+    const u = extractRaw(item);
+    return u ? { unitVec: u, cos: dotFloat(qUnit, u), weight: 1.0 } : null;
+}
+/**
+ * Training-free Vector PRF / Rocchio Query Shift (arXiv:2504.01448, arXiv:2503.14887):
+ * Combines the unit query vector q with the relevance-weighted centroid of best-aligned
+ * feedback vectors (and optional negative vectors) while guarding against topic drift
+ * when fewer than `minFeedbackVecs` exceed `minFeedbackCos`.
+ */
+export function computeVectorRocchioShift(queryVec, feedback = [], opts = {}) {
+    const qUnit = centerNormalizeVec(queryVec, null);
+    const dim = qUnit.length;
+    let qNormSq = 0;
+    for (let i = 0; i < dim; i++)
+        qNormSq += qUnit[i] * qUnit[i];
+    if (!dim || qNormSq <= 1e-12) {
+        return { shifted: false, vec: qUnit, usedCount: 0, negUsedCount: 0, meanFeedbackCos: 0, deltaCos: 1 };
+    }
+    const alpha = Math.max(0.1, Math.min(0.95, Number(opts.alpha ?? 0.75)));
+    const beta = Math.max(0, Math.min(0.9, Number(opts.beta ?? 0.25)));
+    const gamma = Math.max(0, Math.min(0.4, Number(opts.gamma ?? 0.1)));
+    const minFeedbackVecs = Math.max(1, Math.floor(Number(opts.minFeedbackVecs ?? 2)));
+    const minFeedbackCos = Math.max(0, Math.min(0.95, Number(opts.minFeedbackCos ?? 0.25)));
+    const maxFeedback = Math.max(1, Math.min(16, Math.floor(Number(opts.maxFeedback ?? 5))));
+    if (beta <= 0 || !Array.isArray(feedback) || !feedback.length) {
+        return { shifted: false, vec: qUnit, usedCount: 0, negUsedCount: 0, meanFeedbackCos: 0, deltaCos: 1 };
+    }
+    const positives = [];
+    for (const item of feedback) {
+        const resolved = resolveFeedbackBestUnitVec(item, qUnit);
+        if (resolved && resolved.cos >= minFeedbackCos) {
+            positives.push(resolved);
+        }
+    }
+    if (positives.length < minFeedbackVecs) {
+        return { shifted: false, vec: qUnit, usedCount: 0, negUsedCount: 0, meanFeedbackCos: 0, deltaCos: 1 };
+    }
+    positives.sort((a, b) => b.weight * b.cos - a.weight * a.cos);
+    const pickedPos = positives.slice(0, maxFeedback);
+    const posAcc = new Float64Array(dim);
+    let posCosSum = 0;
+    for (const p of pickedPos) {
+        const w = p.weight;
+        posCosSum += p.cos;
+        for (let i = 0; i < dim; i++)
+            posAcc[i] += w * p.unitVec[i];
+    }
+    let posNormSq = 0;
+    for (let i = 0; i < dim; i++)
+        posNormSq += posAcc[i] * posAcc[i];
+    if (posNormSq <= 1e-12) {
+        return { shifted: false, vec: qUnit, usedCount: 0, negUsedCount: 0, meanFeedbackCos: 0, deltaCos: 1 };
+    }
+    const posInv = 1 / Math.sqrt(posNormSq);
+    const negAcc = new Float64Array(dim);
+    let negUsedCount = 0;
+    let negInv = 0;
+    if (gamma > 0 && Array.isArray(opts.negativeVecs) && opts.negativeVecs.length) {
+        for (const item of opts.negativeVecs) {
+            const resolved = resolveFeedbackBestUnitVec(item, qUnit);
+            if (!resolved)
+                continue;
+            negUsedCount++;
+            for (let i = 0; i < dim; i++)
+                negAcc[i] += resolved.weight * resolved.unitVec[i];
+        }
+        if (negUsedCount > 0) {
+            let negNormSq = 0;
+            for (let i = 0; i < dim; i++)
+                negNormSq += negAcc[i] * negAcc[i];
+            if (negNormSq > 1e-12)
+                negInv = 1 / Math.sqrt(negNormSq);
+            else
+                negUsedCount = 0;
+        }
+    }
+    const shiftedRaw = new Float64Array(dim);
+    let shiftedNormSq = 0;
+    for (let i = 0; i < dim; i++) {
+        const val = alpha * qUnit[i] + beta * (posAcc[i] * posInv) - (negInv > 0 ? gamma * (negAcc[i] * negInv) : 0);
+        shiftedRaw[i] = val;
+        shiftedNormSq += val * val;
+    }
+    if (shiftedNormSq <= 1e-12) {
+        return { shifted: false, vec: qUnit, usedCount: 0, negUsedCount: 0, meanFeedbackCos: 0, deltaCos: 1 };
+    }
+    const outVec = new Float32Array(dim);
+    const shiftedInv = 1 / Math.sqrt(shiftedNormSq);
+    for (let i = 0; i < dim; i++)
+        outVec[i] = shiftedRaw[i] * shiftedInv;
+    if (queryVec?._meanCentered)
+        outVec._meanCentered = true;
+    return {
+        shifted: true,
+        vec: outVec,
+        usedCount: pickedPos.length,
+        negUsedCount,
+        meanFeedbackCos: Number((posCosSum / pickedPos.length).toFixed(4)),
+        deltaCos: Number(dotFloat(qUnit, outVec).toFixed(4)),
+    };
+}
 export function ballCarving(vecs, cosThresh = 0.85, weights = null) {
     const kept = [];
     const hasWeights = Array.isArray(weights) && weights.length === vecs.length;
@@ -558,7 +703,8 @@ class ShardDocVec {
     _d;
     _b1Offset;
     _b1Words;
-    constructor(f, o, idx, b, s, b1, d, b1Offset, b1Words, slabMeta) {
+    h;
+    constructor(f, o, idx, b, s, b1, d, b1Offset, b1Words, slabMeta, h = 0) {
         this.f = f;
         this._o = o;
         this._idx = idx;
@@ -568,6 +714,7 @@ class ShardDocVec {
         this._d = d;
         this._b1Offset = b1Offset;
         this._b1Words = b1Words;
+        this.h = h > 0 && Number.isFinite(h) ? h : 0;
         this[B1_SLAB_META] = slabMeta;
     }
 }
@@ -731,7 +878,7 @@ export function prepareShardDocVecs(vecData) {
                 effectiveOffset = -1;
             }
         }
-        const entry = new ShardDocVec(v.f || "concept", v.o || "", idx, v.b || "", v.s || 0, b1Words, v._d || null, effectiveOffset, nWords, slabMeta);
+        const entry = new ShardDocVec(v.f || "concept", v.o || "", idx, v.b || "", v.s || 0, b1Words, v._d || null, effectiveOffset, nWords, slabMeta, Number(v.h || 0));
         if (vecData._slabHydrated && (entry._d || entry._b)) {
             vecData._slabHydrated[idx] = 1;
         }

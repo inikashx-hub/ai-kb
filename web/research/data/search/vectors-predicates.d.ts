@@ -4,6 +4,35 @@ export declare function dotFloat(a: ArrayLike<number>, b: ArrayLike<number>): nu
 export declare function centerNormalizeVec(vec: any, meanVec?: any): Float32Array;
 export declare function centerQueryVecs(queryVecs: any[], meanVec?: any): Float32Array[];
 export declare function projectQueryVecRae(vec: any, raeProj?: any): Float32Array;
+export interface VectorRocchioFeedback {
+    vec?: ArrayLike<number> | null;
+    docVecs?: any[] | null;
+    weight?: number;
+}
+export interface VectorRocchioShiftOptions {
+    alpha?: number;
+    beta?: number;
+    gamma?: number;
+    minFeedbackVecs?: number;
+    minFeedbackCos?: number;
+    maxFeedback?: number;
+    negativeVecs?: Array<ArrayLike<number> | VectorRocchioFeedback>;
+}
+export interface VectorRocchioShiftResult {
+    shifted: boolean;
+    vec: Float32Array;
+    usedCount: number;
+    negUsedCount: number;
+    meanFeedbackCos: number;
+    deltaCos: number;
+}
+/**
+ * Training-free Vector PRF / Rocchio Query Shift (arXiv:2504.01448, arXiv:2503.14887):
+ * Combines the unit query vector q with the relevance-weighted centroid of best-aligned
+ * feedback vectors (and optional negative vectors) while guarding against topic drift
+ * when fewer than `minFeedbackVecs` exceed `minFeedbackCos`.
+ */
+export declare function computeVectorRocchioShift(queryVec: ArrayLike<number> | null | undefined, feedback?: Array<ArrayLike<number> | VectorRocchioFeedback>, opts?: VectorRocchioShiftOptions): VectorRocchioShiftResult;
 export declare function ballCarving(vecs: any[], cosThresh?: number, weights?: number[] | null): any[];
 export declare const DEFAULT_FACET_SALIENCE_WEIGHTS: Record<string, number>;
 /**

@@ -4,7 +4,7 @@
  * Pure-ESM Study Chat Organization, SQLite FTS5 Indexing, & MUVERA/BM25F Hybrid Retrieval Core.
  * Zero Node-only, DOM-only, or Cloudflare-only APIs.
  */
-import { FINAL_FILTER_LEVEL, FINAL_FILTER_MODEL, bm25fScore, buildDualOrderFilterPayloads, centerNormalizeVec, encodeBinarySignB64, fuseDualOrderFilterVerdicts, packBinarySignWords, prepItemBm25, rrfFuseCandidates, scoreChamferMultiVec, selectCandidatesForFinalFilter, tokenizeQuery, } from '../data/search/index.js';
+import { FINAL_FILTER_LEVEL, FINAL_FILTER_MODEL, bm25fScore, buildDualOrderFilterPayloads, centerNormalizeVec, encodeBinarySignB64, extractLexicalSubClauses, fuseDualOrderFilterVerdicts, packBinarySignWords, prepItemBm25, rrfFuseCandidates, scoreChamferMultiVec, selectCandidatesForFinalFilter, tokenizeQuery, } from '../data/search/index.js';
 import { addMod61, canonicalStringify, createRopeStore, formatHash61Hex, fromArrayToRope, hashString61, mulMod61, powBase61, } from '../data/hashrope.js';
 import { createSnapshotIterator, snapshotThreadNodes } from '../data/transient-seq.js';
 import { PermArtTree } from '../data/permart-contree.js';
@@ -590,12 +590,13 @@ export async function searchStudyChatsHybrid({ query = '', chunks = [], chunkVec
         idfMap[t] = Math.log((nItems + 1) / ((df[t] || 0) + 0.5)) + 0.5;
     }
     const rawCandidates = [];
+    const qSubClauses = extractLexicalSubClauses(qLow);
     for (const ch of scoped) {
         const it = {
             ...ch,
             summary: `${ch.folder || ''} ${(ch.tags || []).join(' ')} ${ch.bodyText || ch.summary || ''}`,
         };
-        const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
+        const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen, qSubClauses);
         const vecEntry = chunkVecsMap instanceof Map ? chunkVecsMap.get(ch.chunkId) : null;
         const docVecs = vecEntry ? (Array.isArray(vecEntry) ? vecEntry : [vecEntry]) : [];
         const vecScore = hasVecs && docVecs.length
@@ -656,15 +657,25 @@ export async function searchStudyChatsHybrid({ query = '', chunks = [], chunkVec
                         dropped: ff.dropped ?? Math.max(0, prevLen - ff.candidates.length),
                     };
                 }
-                else if (ff && (ff.forward || ff.reverse || Array.isArray(ff.best_ids) || Array.isArray(ff.worst_drop_ids))) {
+                else if (ff &&
+                    (ff.forward ||
+                        ff.reverse ||
+                        Array.isArray(ff.best_ids) ||
+                        Array.isArray(ff.worst_drop_ids) ||
+                        Array.isArray(ff.keep_ids) ||
+                        Array.isArray(ff.drop_ids))) {
                     const prevLen = candidates.length;
-                    const isSingleDualEnd = !(ff.forward || ff.reverse) && (Array.isArray(ff.best_ids) || Array.isArray(ff.worst_drop_ids));
-                    candidates = isSingleDualEnd
-                        ? fuseDualOrderFilterVerdicts(candidates, ff, null)
-                        : fuseDualOrderFilterVerdicts(candidates, ff.forward || null, ff.reverse || null);
+                    const isDualWrapper = Boolean(ff.forward || ff.reverse);
+                    const isDualOrder = Boolean(ff.forward && ff.reverse);
+                    const isSingleDualEnd = !isDualWrapper &&
+                        (ff.selectionMode === 'dual_end' || Array.isArray(ff.best_ids) || Array.isArray(ff.worst_drop_ids));
+                    candidates = isDualWrapper
+                        ? fuseDualOrderFilterVerdicts(candidates, ff.forward || null, ff.reverse || null)
+                        : fuseDualOrderFilterVerdicts(candidates, ff, null);
                     filterInfo = {
                         used: true,
-                        selectionMode: ff.selectionMode || (isSingleDualEnd ? 'dual_end' : 'listwise'),
+                        debiasedConsensus: Boolean(ff.debiasedConsensus || isDualOrder),
+                        selectionMode: isDualOrder ? 'listwise' : (ff.selectionMode || (isSingleDualEnd ? 'dual_end' : 'listwise')),
                         reason: ff.reason || decision.reason || (isSingleDualEnd ? 'dual_end_setwise_filter' : 'debiased_dual_order_consensus'),
                         model: ff.model || FINAL_FILTER_MODEL,
                         thinkingLevel: ff.thinkingLevel || FINAL_FILTER_LEVEL,

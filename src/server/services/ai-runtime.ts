@@ -317,6 +317,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
         chamfer: Number(c?.chamfer || 0).toFixed(3),
         bm25f: Number(c?.bm25f || 0).toFixed(2),
         rrf: Number(c?.rrf ?? c?.bm25f ?? c?.bm ?? 0),
+        ...(c?.ccScore != null && Number.isFinite(Number(c.ccScore)) ? { ccScore: Number(c.ccScore) } : {}),
         riskScore: Number(c?.riskScore || 0),
         matchedQ: String(c?.matchedQ || '').slice(0, 140),
         hooks: String(c?.hooks || '').slice(0, 160),

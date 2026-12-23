@@ -172,15 +172,18 @@ export declare function buildWebFilterCandidatePool(rerankedCandidates?: any[], 
     noiseFloorRatio?: number;
     minElbowDistance?: number;
 }): any[];
-export declare function applyWebAmbiguityFilterResults({ rerankedCandidates, rerankedHits, parsedVerdict, query, maxPool, }: {
+export declare function applyWebAmbiguityFilterResults({ rerankedCandidates, rerankedHits, parsedVerdict, query, maxPool, adaptiveK, minPool, }: {
     rerankedCandidates: any[];
     rerankedHits: SearchHit[];
     parsedVerdict: any;
     query?: string;
     maxPool?: number;
+    adaptiveK?: boolean;
+    minPool?: number;
 }): {
     hits: SearchHit[];
     candidates: any[];
+    poolSize: number;
     keptCount: number;
     droppedCount: number;
     droppedUrls: string[];

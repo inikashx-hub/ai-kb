@@ -259,6 +259,99 @@ def apply_corpus_mean_centering(vecs_256: dict[str, list[float]]) -> tuple[dict[
     return centered, mean_vec
 
 
+def compute_corpus_hubness_scores(
+    vecs_256: dict[str, list[float]],
+    k: int = 10,
+    max_sample: int = 512,
+    min_excess: float = 0.005,
+    max_hub: float = 0.5,
+) -> dict[str, float]:
+    """
+    Zero-training CSLS hubness excess (arXiv:2605.26575):
+    For each unit vector u, compute r_T(u) = mean of top-k positive cosine
+    similarities to other corpus vectors, then emit sparse non-negative excess
+    max(0, r_T(u) - median(r_T)) clamped to [0, max_hub].
+    Emitting only positive excess keeps legacy shards compatible and preserves
+    Stage-A binary upper-bound soundness (sim_adj <= sim <= binUpper).
+    """
+    if not vecs_256 or len(vecs_256) < 4:
+        return {}
+    uids: list[str] = []
+    rows: list[list[float]] = []
+    dim = 0
+    for uid, v in vecs_256.items():
+        if not isinstance(v, (list, tuple)) or not v:
+            continue
+        if dim == 0:
+            dim = len(v)
+        elif len(v) != dim:
+            continue
+        vals = [float(x) if math.isfinite(float(x)) else 0.0 for x in v]
+        nrm = math.sqrt(sum(x * x for x in vals))
+        if nrm <= 1e-8:
+            continue
+        uids.append(uid)
+        rows.append([x / nrm for x in vals])
+
+    n = len(uids)
+    if n < 4:
+        return {}
+
+    m_cap = max(2, int(max_sample or 512))
+    if n <= m_cap:
+        ref_indices = list(range(n))
+    else:
+        step = (n - 1) / float(m_cap - 1)
+        ref_indices = sorted({min(n - 1, int(round(i * step))) for i in range(m_cap)})
+    m = len(ref_indices)
+    eff_k = max(1, min(int(k or 10), m - 1))
+    ref_pos_by_uid = {uids[idx]: pos for pos, idx in enumerate(ref_indices)}
+
+    r_vals: list[float] = []
+    if np is not None:
+        mat = np.asarray(rows, dtype=np.float32)
+        ref_mat = mat[ref_indices]
+        sims = mat @ ref_mat.T
+        np.maximum(sims, 0.0, out=sims)
+        for i, uid in enumerate(uids):
+            self_pos = ref_pos_by_uid.get(uid)
+            if self_pos is not None:
+                sims[i, self_pos] = -1.0
+        top_part = np.partition(sims, m - eff_k, axis=1)[:, m - eff_k :]
+        np.maximum(top_part, 0.0, out=top_part)
+        r_vals = [float(x) for x in top_part.mean(axis=1)]
+    else:
+        ref_rows = [rows[idx] for idx in ref_indices]
+        for i, uid in enumerate(uids):
+            u = rows[i]
+            self_pos = ref_pos_by_uid.get(uid)
+            cands: list[float] = []
+            for pos, rv in enumerate(ref_rows):
+                if pos == self_pos:
+                    continue
+                dot = sum(a * b for a, b in zip(u, rv))
+                cands.append(dot if dot > 0.0 else 0.0)
+            cands.sort(reverse=True)
+            top_c = cands[:eff_k]
+            r_vals.append(sum(top_c) / float(len(top_c)) if top_c else 0.0)
+
+    if max(r_vals) - min(r_vals) <= 1e-6:
+        return {}
+
+    sorted_r = sorted(r_vals)
+    mid = n // 2
+    r_med = sorted_r[mid] if (n % 2 == 1) else 0.5 * (sorted_r[mid - 1] + sorted_r[mid])
+
+    hub_map: dict[str, float] = {}
+    cap_h = max(0.0, float(max_hub or 0.5))
+    floor_e = max(0.0, float(min_excess or 0.0))
+    for uid, r_u in zip(uids, r_vals):
+        excess = r_u - r_med
+        if excess > floor_e:
+            hub_map[uid] = round(min(cap_h, excess), 4)
+    return hub_map
+
+
 INT8_SLAB_MIN_VECS = 48
 INT8_SLAB_FORMAT = "f32_i8_v1"
 
@@ -345,6 +438,8 @@ def emit_split_vec_shard_py(
                 item["o"] = r["o"]
             if r.get("w"):
                 item["w"] = r["w"]
+            if float(r.get("h", 0.0) or 0.0) > 0.0:
+                item["h"] = r["h"]
             lean_vecs.append(item)
         out_payload["vecs"] = lean_vecs
         out_payload["int8_slab"] = slab_rel
@@ -5439,6 +5534,7 @@ def build_sharded_search_and_muvera_vectors(
     vecs_256: dict[str, list[float]],
     unit_meta: dict[str, dict],
     mean_vec: list[float] | None = None,
+    hubness: dict[str, float] | None = None,
 ) -> None:
     """
     Build the complete 2-stage Google MUVERA + MRL-256 int8 + BM25F sharded index inside:
@@ -5447,6 +5543,7 @@ def build_sharded_search_and_muvera_vectors(
     """
     IDX_DIR.mkdir(parents=True, exist_ok=True)
     VECS_DIR.mkdir(parents=True, exist_ok=True)
+    hubness_map = hubness if hubness is not None else compute_corpus_hubness_scores(vecs_256)
     raw_neighbors_map = graph.get("neighbors", {})
     neighbors = alpha_prune_doc_neighbors(raw_neighbors_map, alpha=1.15, min_keep=1)
     chapter_neighbors = graph.get("chapter_neighbors", {})
@@ -5635,7 +5732,11 @@ def build_sharded_search_and_muvera_vectors(
                     b1_b64 = pack_binary_sign_b64(v256)
                     raw_f = um.get("facet", "mastery")
                     vec_uid_to_idx[uid] = len(vec_list)
-                    vec_list.append({"f": raw_f, "b": b64, "b1": b1_b64, "s": sc})
+                    l1_rec = {"f": raw_f, "b": b64, "b1": b1_b64, "s": sc}
+                    h_val = float(hubness_map.get(uid, 0.0) or 0.0)
+                    if h_val > 0.005:
+                        l1_rec["h"] = round(min(0.5, h_val), 4)
+                    vec_list.append(l1_rec)
                     topic_raw_vecs_256.append(v256)
                     topic_raw_facet_vecs.append((raw_f, v256))
 
@@ -5708,6 +5809,9 @@ def build_sharded_search_and_muvera_vectors(
                         v_rec["o"] = um["outcome"]
                     if float(um.get("weight", 1.0) or 1.0) > 1.05:
                         v_rec["w"] = round(float(um["weight"]), 3)
+                    h_val = float(hubness_map.get(uid, 0.0) or 0.0)
+                    if h_val > 0.005:
+                        v_rec["h"] = round(min(0.5, h_val), 4)
                     vec_list.append(v_rec)
                     topic_raw_vecs_256.append(v256)
                     topic_raw_facet_vecs.append((raw_f, v256))
@@ -5953,6 +6057,9 @@ def build_sharded_search_and_muvera_vectors(
                         v_rec["o"] = um["outcome"]
                     if float(um.get("weight", 1.0) or 1.0) > 1.05:
                         v_rec["w"] = round(float(um["weight"]), 3)
+                    h_val = float(hubness_map.get(uid, 0.0) or 0.0)
+                    if h_val > 0.005:
+                        v_rec["h"] = round(min(0.5, h_val), 4)
                     sh_vec_list.append(v_rec)
                 matched_v.append(sh_uid_to_idx[uid])
                 raw_vecs_u.append(v256)

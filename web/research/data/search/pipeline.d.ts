@@ -164,6 +164,7 @@ export declare function formatFilterBorderlinePayload(borderline?: any[]): {
     outcome: any;
     chamfer: number;
     bm25f: number;
+    ccScore?: number | undefined;
     matchedQ: any;
     hooks: any;
     summary: string;
@@ -328,7 +329,7 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
     candidates: any[];
     filterInfo: Record<string, any>;
     coherentUnits: any[];
-    hierarchyPrior: import("./hierarchy.js").QueryGranularityIntent;
+    hierarchyPrior: import("./hierarchy.js").EntropyGatedGranularityPrior;
     diversityStats: {
         total: number;
         uniqueBuckets: number;
@@ -339,6 +340,21 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
     };
     conflicts: any[];
     residualHop: Record<string, any>;
+    rm3Expansion: {
+        active: boolean;
+        fbDocCount: number;
+        lambda: number;
+        terms: string[];
+        boostedCount: number;
+        rescuedCount: number;
+    };
+    vectorPrf: {
+        active: boolean;
+        shiftedClauses: number;
+        fbDocCount: number;
+        boostedCount: number;
+        rescuedCount: number;
+    };
     retrievalLabel: string;
     reusableState: any;
     mvcc: {

@@ -594,6 +594,50 @@ class TestSemanticHybridUpgrade(unittest.TestCase):
         sem_c = semantic.center_mrl256_unit(raw["u0"], mean_vec)
         self.assertAlmostEqual(sum(a * b for a, b in zip(sem_c, centered["u0"])), 1.0, places=5)
 
+    def test_csls_hubness_scores_identify_hub_and_preserve_sparse_field(self):
+        # Construct 6 orthogonal vectors plus 1 hub averaging dims 0..5
+        vecs = {}
+        for i in range(6):
+            v = [0.0] * 16
+            v[i] = 1.0
+            vecs[f"spec_{i}"] = v
+        # Add 2 near-duplicate pairs so baseline median r_T stays distinct, and 1 broad hub
+        hub = [0.0] * 16
+        for i in range(6):
+            hub[i] = 1.0 / (6.0 ** 0.5)
+        vecs["hub"] = hub
+        v_dup = [0.0] * 16
+        v_dup[6] = 1.0
+        vecs["iso_a"] = v_dup
+        vecs["iso_b"] = [0.0] * 7 + [1.0] + [0.0] * 8
+
+        hub_map = build_kb.compute_corpus_hubness_scores(vecs, k=4)
+        self.assertIn("hub", hub_map)
+        self.assertGreater(hub_map["hub"], 0.05)
+        self.assertNotIn("iso_a", hub_map)
+        self.assertNotIn("iso_b", hub_map)
+
+        # Tiny (< 4) and identical-vector sets return empty map
+        self.assertEqual(build_kb.compute_corpus_hubness_scores({"a": [1.0, 0.0], "b": [0.0, 1.0]}), {})
+        same = {f"s{i}": [1.0, 0.0, 0.0, 0.0] for i in range(5)}
+        self.assertEqual(build_kb.compute_corpus_hubness_scores(same, k=3), {})
+
+        # Lean split-shard emission keeps positive 'h' and omits missing/zero 'h'
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            shard_path = Path(td) / "t.json"
+            payload = {
+                "dim": 4,
+                "vecs": [
+                    {"f": "concept", "b": "", "b1": "", "s": 0.01, "h": 0.14},
+                    {"f": "concept", "b": "", "b1": "", "s": 0.01},
+                ],
+                "p2v": [[0], [1]],
+            }
+            out = build_kb.emit_split_vec_shard_py(str(shard_path), payload, min_vecs=2)
+            self.assertEqual(out["vecs"][0].get("h"), 0.14)
+            self.assertNotIn("h", out["vecs"][1])
+
     def test_subquery_risk_minimization_prefers_balanced_clauses_and_marks_high_risk(self):
         # Balanced 2-clause match [0.64, 0.62] vs skewed 1-clause partial [0.90, 0.04]
         sim_balanced = [

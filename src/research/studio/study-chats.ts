@@ -12,6 +12,7 @@ import {
   buildDualOrderFilterPayloads,
   centerNormalizeVec,
   encodeBinarySignB64,
+  extractLexicalSubClauses,
   fuseDualOrderFilterVerdicts,
   packBinarySignWords,
   prepItemBm25,
@@ -624,12 +625,13 @@ export async function searchStudyChatsHybrid({
   }
 
   const rawCandidates: any[] = [];
+  const qSubClauses = extractLexicalSubClauses(qLow);
   for (const ch of scoped) {
     const it = {
       ...ch,
       summary: `${ch.folder || ''} ${(ch.tags || []).join(' ')} ${ch.bodyText || ch.summary || ''}`,
     };
-    const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen);
+    const bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen, qSubClauses);
     const vecEntry = chunkVecsMap instanceof Map ? chunkVecsMap.get(ch.chunkId) : null;
     const docVecs = vecEntry ? (Array.isArray(vecEntry) ? vecEntry : [vecEntry]) : [];
     const vecScore: any =
@@ -693,15 +695,28 @@ export async function searchStudyChatsHybrid({
             kept: ff.kept ?? (ff.used ? ff.candidates.filter((c: any) => c.llmVerified).length : 0),
             dropped: ff.dropped ?? Math.max(0, prevLen - ff.candidates.length),
           };
-        } else if (ff && (ff.forward || ff.reverse || Array.isArray(ff.best_ids) || Array.isArray(ff.worst_drop_ids))) {
+        } else if (
+          ff &&
+          (ff.forward ||
+            ff.reverse ||
+            Array.isArray(ff.best_ids) ||
+            Array.isArray(ff.worst_drop_ids) ||
+            Array.isArray(ff.keep_ids) ||
+            Array.isArray(ff.drop_ids))
+        ) {
           const prevLen = candidates.length;
-          const isSingleDualEnd = !(ff.forward || ff.reverse) && (Array.isArray(ff.best_ids) || Array.isArray(ff.worst_drop_ids));
-          candidates = isSingleDualEnd
-            ? fuseDualOrderFilterVerdicts(candidates, ff, null)
-            : fuseDualOrderFilterVerdicts(candidates, ff.forward || null, ff.reverse || null);
+          const isDualWrapper = Boolean(ff.forward || ff.reverse);
+          const isDualOrder = Boolean(ff.forward && ff.reverse);
+          const isSingleDualEnd =
+            !isDualWrapper &&
+            (ff.selectionMode === 'dual_end' || Array.isArray(ff.best_ids) || Array.isArray(ff.worst_drop_ids));
+          candidates = isDualWrapper
+            ? fuseDualOrderFilterVerdicts(candidates, ff.forward || null, ff.reverse || null)
+            : fuseDualOrderFilterVerdicts(candidates, ff, null);
           filterInfo = {
             used: true,
-            selectionMode: ff.selectionMode || (isSingleDualEnd ? 'dual_end' : 'listwise'),
+            debiasedConsensus: Boolean(ff.debiasedConsensus || isDualOrder),
+            selectionMode: isDualOrder ? 'listwise' : (ff.selectionMode || (isSingleDualEnd ? 'dual_end' : 'listwise')),
             reason: ff.reason || decision.reason || (isSingleDualEnd ? 'dual_end_setwise_filter' : 'debiased_dual_order_consensus'),
             model: ff.model || FINAL_FILTER_MODEL,
             thinkingLevel: ff.thinkingLevel || FINAL_FILTER_LEVEL,

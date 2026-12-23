@@ -2475,7 +2475,7 @@ export function createRealtimeWebSearchExecutor({
               ? { forward: fwdVerdict, reverse: revVerdict }
               : fwdVerdict || revVerdict,
             query,
-            maxPool: 6,
+            maxPool: pool.length,
           });
           finalHits = applied.hits;
           currentCandidates = applied.candidates;
@@ -2502,7 +2502,7 @@ export function createRealtimeWebSearchExecutor({
             dualOrder: Boolean(fwdVerdict && revVerdict),
             thinkingLevel,
             selectionMode: Boolean(fwdVerdict && revVerdict) ? "listwise" : (singlePayload.selectionMode || "listwise"),
-            poolSize: pool.length,
+            poolSize: applied.poolSize ?? pool.length,
             keptCount: applied.keptCount,
             droppedCount: applied.droppedCount,
             reason: applied.reason,

@@ -68,3 +68,41 @@ test('selectDiverseCandidates demotes cross-document lexical near-duplicates in 
   const floored = selectDiverseCandidates(withWeakNoise, { maxSelect: 2 });
   assert.deepEqual(floored.map(c => c.it.doc_id), ['doc-1', 'doc-2']);
 });
+
+test('extractCandidateLexicalTokenSet stays compact by excluding bloated bodyWords/qWords', () => {
+  const item: Record<string, any> = {
+    title: 'Basel Capital Adequacy',
+    summary: 'Minimum tier-one CRAR norms for banks.',
+    questions: Array.from({ length: 10 }, (_, i) => `questiontoken${i} unique filler`),
+    body_tf: Array.from({ length: 50 }, (_, i) => `bodytoken${i}*2`).join(' '),
+  };
+  prepItemBm25(item);
+  const tokens = extractCandidateLexicalTokenSet({ it: item });
+  assert.equal(tokens.has('basel'), true);
+  assert.equal(tokens.has('crar'), true);
+  assert.equal(tokens.has('bodytoken0'), false);
+  assert.equal(tokens.has('questiontoken0'), false);
+});
+
+test('selectDiverseCandidates suppresses verbatim cross-doc clones even at 0.96x top-1 score', () => {
+  const mk = (docId: string, rrf: number, title: string, summary: string) => ({
+    rrf,
+    it: {
+      doc_id: docId,
+      url: `https://kb/${docId}.md`,
+      subject: 'ga',
+      kind: 'session_digest',
+      outcome: 'BOTTLENECK',
+      title,
+      summary,
+    },
+  });
+  const pool = [
+    mk('orig', 1.0, 'RBI Repo Rate Cut Monetary Policy Committee', 'Repo rate stands at 6.00% effective February following MPC review.'),
+    mk('clone', 0.96, 'RBI Repo Rate Cut Monetary Policy Committee', 'Repo rate stands at 6.00% effective February following MPC review.'),
+    mk('distinct', 0.80, 'Statutory Liquidity Ratio Cash Reserve Norms', 'Scheduled banks maintain SLR and CRR reserve ratios under RBI rules.'),
+  ];
+  const selected = selectDiverseCandidates(pool, { maxSelect: 2, adaptiveK: false });
+  assert.deepEqual(selected.map(c => c.it.doc_id), ['orig', 'distinct']);
+});
+
