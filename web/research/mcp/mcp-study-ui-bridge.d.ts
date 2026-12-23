@@ -9,14 +9,22 @@
  *
  * Pure zero-dependency TypeScript (browser & server safe).
  */
-import { type StudyArtifactSpec, type StudyArtifactState, type StudyPatchApplyResult } from './mcp-study-schema.js';
+import { type StudyArtifactProvenance, type StudyArtifactSpec, type StudyArtifactState, type StudyPatchApplyResult, type StudyPatchHistoryEntry, type StudyProvenanceMcpContext } from './mcp-study-schema.js';
+import { type ComputeStepTraceInput, type StudyExecutionTrace } from './mcp-study-trace.js';
+import { type StudyMalleableControls } from './mcp-study-malleable.js';
+import { type StudyMisconceptionTag, type StudyPedagogyPlan, type StudyScaffoldingStage, type StudyScaffoldingState, type StudySymbolConsistencyReport, type StudySymbolLedgerEntry } from './mcp-study-pedagogy.js';
+import { type StudyRavReport, type StudyRavSummary, type StudyRavVisualOverrides } from './mcp-study-rav.js';
 export * from './mcp-study-schema.js';
+export * from './mcp-study-trace.js';
+export * from './mcp-study-malleable.js';
+export * from './mcp-study-pedagogy.js';
+export * from './mcp-study-rav.js';
 export declare const MCP_APP_HTML_MIME = "text/html;profile=mcp-app";
 export declare const MCP_STUDY_UI_URI_PREFIX = "ui://study/";
 export declare const MCP_STUDY_APPS_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none';";
 export declare const MCP_STUDY_APPS_META_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none';";
-export declare const MCP_STUDY_TOOL_NAMES: readonly ['create_study_artifact', 'update_artifact_state', 'grade_interaction', 'patch_artifact_schema'];
-export type StudyBridgeEventType = 'answer_submitted' | 'node_clicked' | 'request_hint' | 'parameter_changed';
+export declare const MCP_STUDY_TOOL_NAMES: readonly ['create_study_artifact', 'update_artifact_state', 'grade_interaction', 'patch_artifact_schema', 'compute_step_trace', 'update_malleable_controls', 'plan_study_pedagogy', 'escalate_scaffolding', 'verify_study_artifact'];
+export type StudyBridgeEventType = 'answer_submitted' | 'node_clicked' | 'step_clicked' | 'series_clicked' | 'provenance_selected' | 'view_changed' | 'slide_changed' | 'trace_scrubbed' | 'malleable_controls_changed' | 'symbol_selected' | 'scaffold_escalated' | 'request_hint' | 'parameter_changed';
 export declare const STUDY_BRIDGE_EVENT_TYPES: readonly StudyBridgeEventType[];
 export declare const ALLOWED_STUDY_BRIDGE_METHODS: readonly ['ui/event', 'ui/resize', 'tools/call', 'resources/read'];
 export type StudyBridgeMethod = (typeof ALLOWED_STUDY_BRIDGE_METHODS)[number];
@@ -30,6 +38,8 @@ export interface StudyBridgeEventRecord {
     toolName: string;
     summary: string;
     payload: Record<string, unknown>;
+    provenance?: StudyArtifactProvenance | null;
+    mcpContext?: StudyProvenanceMcpContext | null;
     ts: string;
 }
 export interface StudyGradeResult {
@@ -42,11 +52,17 @@ export interface StudyGradeResult {
     score: number;
     maxScore: number;
     attempts: number;
+    attemptCount: number;
+    hintTier: number;
+    misconceptionTag: StudyMisconceptionTag;
+    scaffolding?: StudyScaffoldingState;
     streak: number;
     feedback: string;
     explanation: string;
     glows: string[];
     grows: string[];
+    provenance?: StudyArtifactProvenance | null;
+    mcpContext?: StudyProvenanceMcpContext | null;
     state: StudyArtifactState;
 }
 export interface StudyBridgeValidationResult {
@@ -143,7 +159,82 @@ export interface StudyArtifactStore {
         summary?: string;
         hint?: string;
         grade?: StudyGradeResult;
+        provenance?: StudyArtifactProvenance | null;
+        mcpContext?: StudyProvenanceMcpContext | null;
         state?: StudyArtifactState;
+        artifact?: StudyArtifactSpec;
+    };
+    computeStepTrace: (input: ComputeStepTraceInput & {
+        artifactId?: string;
+        commit?: boolean;
+    }) => {
+        ok: boolean;
+        error?: string;
+        trace?: StudyExecutionTrace;
+        resourceUri?: string;
+        artifact?: StudyArtifactSpec;
+    };
+    updateMalleableControls: (idOrUri: string, controlsPatch?: Record<string, unknown>, opts?: {
+        baseVersion?: number;
+    }) => {
+        ok: boolean;
+        error?: string;
+        resourceUri?: string;
+        prevVersion?: number;
+        version?: number;
+        controls?: StudyMalleableControls;
+        changed?: boolean;
+        changedPaths?: string[];
+        historyEntry?: StudyPatchHistoryEntry;
+        summary?: string;
+        artifact?: StudyArtifactSpec;
+    };
+    planStudyPedagogy: (idOrUri: string, input?: {
+        learningObjective?: string;
+        symbolLedger?: unknown[];
+    }) => {
+        ok: boolean;
+        error?: string;
+        resourceUri?: string;
+        symbolLedger?: StudySymbolLedgerEntry[];
+        pedagogyPlan?: StudyPedagogyPlan;
+        consistency?: StudySymbolConsistencyReport;
+        artifact?: StudyArtifactSpec;
+    };
+    escalateScaffolding: (idOrUri: string, input?: {
+        action?: 'request_hint' | 'wrong_attempt' | 'correct_attempt' | 'set_stage';
+        targetStage?: StudyScaffoldingStage;
+        selectedOptionId?: string;
+    }) => {
+        ok: boolean;
+        error?: string;
+        resourceUri?: string;
+        scaffolding?: StudyScaffoldingState;
+        state?: StudyArtifactState;
+        artifact?: StudyArtifactSpec;
+    };
+    applyRavRevision: (idOrUri: string, input: {
+        visualOverrides?: Partial<StudyRavVisualOverrides>;
+        repairLedger?: boolean;
+        rationale?: string;
+        attempt?: number;
+    }) => {
+        ok: boolean;
+        error?: string;
+        resourceUri?: string;
+        repairedLedgerCount?: number;
+        artifact?: StudyArtifactSpec;
+    };
+    recordRavResult: (idOrUri: string, summary: StudyRavSummary) => {
+        ok: boolean;
+        error?: string;
+        artifact?: StudyArtifactSpec;
+    };
+    verifyArtifactStatic: (idOrUri: string, options?: {
+        useVlm?: boolean;
+        simulateDefect?: 'svg_crowding' | 'overflow' | 'ledger_drift' | null;
+        maxRevisions?: number;
+    }) => StudyRavReport & {
         artifact?: StudyArtifactSpec;
     };
     getEventLog: (idOrUri?: string) => StudyBridgeEventRecord[];

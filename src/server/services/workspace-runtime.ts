@@ -61,6 +61,7 @@ import {
   readAllowedKbFile,
 } from '../config/env.js';
 import { createAiRuntime } from './ai-runtime.js';
+import { runClosedLoopStudyRavVerification } from './study-rav-runner.js';
 import type { TenantAuthResult } from '../types.js';
 
 export function createWorkspaceRuntime(deps: {
@@ -547,7 +548,7 @@ export function createWorkspaceRuntime(deps: {
       rootDir: ROOT_REAL,
       workspaceId: cleanWs,
     });
-    return createMcpRegistry({
+    const reg = createMcpRegistry({
       rootDir: ROOT_REAL,
       persistRelPath: relJson,
       encryptionSecret: `${baseSecret}:mcp:${cleanWs}`,
@@ -563,6 +564,24 @@ export function createWorkspaceRuntime(deps: {
       sandboxRuntime: serverSandbox,
       webSearchExecutor,
     });
+    reg.setStudyRavRunner?.(async (ravArgs: {
+      artifactId: string;
+      useVlm?: boolean;
+      simulateDefect?: 'svg_crowding' | 'overflow' | 'ledger_drift' | null;
+      forceRav?: boolean;
+    }) =>
+      runClosedLoopStudyRavVerification({
+        workspaceId: cleanWs,
+        artifactId: ravArgs.artifactId,
+        registryBridge: reg as any,
+        getServerAiClient: () => aiRuntime.getServerAiClient(),
+        getGeminiApiKeys: () => aiRuntime.getGeminiApiKeys(),
+        useVlm: ravArgs.useVlm,
+        simulateDefect: ravArgs.simulateDefect || null,
+        forceRav: Boolean(ravArgs.forceRav),
+      })
+    );
+    return reg;
   }
 
   async function getMcpRegistryForWorkspaceAsync(workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {

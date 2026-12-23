@@ -939,6 +939,17 @@ export async function warmUpBrowserPool({ allowLoopbackForTest = false } = {}) {
   return { ok: true, warm: true, ...sharedWarmBrowserPool.getStatus() };
 }
 
+export async function acquireWarmBrowserContext({
+  timeoutMs = 10000,
+  allowLoopbackForTest = false,
+} = {}) {
+  const cap = detectBrowserCapability();
+  if (cap.browserRunner !== 'playwright' || !cap.executablePath) {
+    return null;
+  }
+  return await sharedWarmBrowserPool.acquireContext(cap.executablePath, timeoutMs, { allowLoopbackForTest });
+}
+
 export async function disposeAllWarmBrowsers() {
   await sharedWarmBrowserPool.disposeAll();
 }

@@ -3047,10 +3047,53 @@
               <pre class="coding-term-output mcp-output-pre hidden" id="mcpStudySpecPre"></pre>
               <div class="mcp-study-log" id="mcpStudyPatchHistory" aria-label="Schema patch history"></div>
             </div>
+            <div class="mcp-study-pedagogy-wrap hidden" id="mcpStudyPedagogyPanel" role="region" aria-label="Symbol Ledger and Cognitive Scaffolding state">
+              <div class="mcp-study-log-head">
+                <strong>Symbol Ledger &amp; Pedagogy-First Scaffolding (<code>plan_study_pedagogy</code> &middot; <code>escalate_scaffolding</code>)</strong>
+                <div class="mcp-study-pedagogy-actions">
+                  <span class="meta tabular" id="mcpStudyPedagogySummary">Symbol ledger planned before render with color &amp; unit invariants.</span>
+                  <button type="button" class="batch-btn" id="mcpStudyPlanPedagogyBtn">Plan Symbol Ledger</button>
+                  <button type="button" class="batch-btn" id="mcpStudyEscalateBtn">Escalate Scaffolding Tier</button>
+                </div>
+              </div>
+              <div class="mcp-study-ledger-grid" id="mcpStudySymbolLedgerList" aria-label="Artifact symbol ledger entries"></div>
+              <div class="mcp-study-scaffold-box">
+                <div class="meta tabular" id="mcpStudyScaffoldingSummary">Attempt #0 &middot; Hint Tier 0/4 &middot; Cold Probe &middot; No misconception recorded</div>
+                <div class="mcp-study-scaffold-prompt" id="mcpStudyScaffoldingPrompt">Submit an answer or request a hint inside the widget to step through Socratic Question &rarr; Structural Hint &rarr; Faded Worked Example &rarr; Full Reveal.</div>
+              </div>
+              <div class="meta tabular" id="mcpStudyPedagogyStatus" role="status" aria-live="polite"></div>
+            </div>
+            <div class="mcp-study-rav-wrap hidden" id="mcpStudyRavPanel" role="region" aria-label="Closed-Loop Visual Verification and Self-Correction (RaV)">
+              <div class="mcp-study-log-head">
+                <strong>Closed-Loop Visual Verification &amp; Self-Correction (<code>verify_study_artifact</code> &middot; RaV)</strong>
+                <div class="mcp-study-pedagogy-actions">
+                  <span class="meta tabular" id="mcpStudyRavSummary">Writer &rarr; Renderer &rarr; Reviewer &rarr; Reviser ready (up to 2 revisions).</span>
+                  <button type="button" class="batch-btn" id="mcpStudyVerifyRavBtn">Run RaV Self-Check</button>
+                  <button type="button" class="batch-btn" id="mcpStudyTestRavDefectBtn">Test Defect Self-Correction</button>
+                  <button type="button" class="batch-btn" id="mcpStudyRavToggleCapsBtn" aria-pressed="false">View Temporal Captures</button>
+                </div>
+              </div>
+              <div class="mcp-study-rav-kpis tabular" id="mcpStudyRavMetrics"></div>
+              <div class="mcp-study-rav-checklist" id="mcpStudyRavChecklist" aria-label="RaV 5-point visual and pedagogy rubric"></div>
+              <div class="mcp-study-log" id="mcpStudyRavRevisions" aria-label="Targeted RaV revision patches"></div>
+              <div class="mcp-study-rav-captures hidden" id="mcpStudyRavCaptures" aria-label="Temporal before, during, and after captures"></div>
+              <div class="meta tabular" id="mcpStudyRavStatus" role="status" aria-live="polite"></div>
+            </div>
+            <div class="mcp-study-provenance-wrap hidden" id="mcpStudyProvenancePanel" role="region" aria-label="Anchored MCP provenance context">
+              <div class="mcp-study-log-head">
+                <strong>Anchored MCP Provenance Context (LLM-Native)</strong>
+                <div class="mcp-study-prov-actions">
+                  <span class="meta tabular" id="mcpStudyProvenanceSummary">Click any node, chart series bar, or step card.</span>
+                  <button type="button" class="batch-btn" id="mcpStudyCopyProvBtn">Copy Context JSON</button>
+                </div>
+              </div>
+              <div class="mcp-study-prov-grid" id="mcpStudyProvenanceBody"></div>
+              <pre class="coding-term-output mcp-output-pre hidden" id="mcpStudyProvenancePre"></pre>
+            </div>
             <div class="mcp-study-log-wrap">
               <div class="mcp-study-log-head">
                 <strong>Bidirectional Bridge Event Log</strong>
-                <span class="meta">JSON-RPC 2.0 &middot; answer_submitted &middot; node_clicked &middot; request_hint &middot; parameter_changed</span>
+                <span class="meta">JSON-RPC 2.0 &middot; symbol_selected &middot; scaffold_escalated &middot; malleable_controls_changed &middot; view_changed &middot; slide_changed &middot; trace_scrubbed &middot; node_clicked &middot; step_clicked &middot; series_clicked &middot; parameter_changed &middot; request_hint &middot; answer_submitted</span>
               </div>
               <div class="mcp-study-log" id="mcpAppsBridgeLog" role="log" aria-live="polite" aria-label="Bidirectional MCP UI bridge events"></div>
             </div>

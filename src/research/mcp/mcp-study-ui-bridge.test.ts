@@ -19,6 +19,11 @@ test('MCP Study UI tools expose _meta.ui.resourceUri and text/html;profile=mcp-a
     'update_artifact_state',
     'grade_interaction',
     'patch_artifact_schema',
+    'compute_step_trace',
+    'update_malleable_controls',
+    'plan_study_pedagogy',
+    'escalate_scaffolding',
+    'verify_study_artifact',
   ]);
   for (const tool of STUDY_UI_ARTIFACT_TOOLS) {
     assert.ok(isStudyArtifactUri(tool._meta.ui.resourceUri));

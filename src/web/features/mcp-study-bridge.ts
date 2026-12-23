@@ -13,6 +13,15 @@ import { validateStudyBridgeJsonRpcMessage } from "../../lib/mcp-protocol-core.m
 export type StudyBridgeEventType =
   | "answer_submitted"
   | "node_clicked"
+  | "step_clicked"
+  | "series_clicked"
+  | "provenance_selected"
+  | "view_changed"
+  | "slide_changed"
+  | "trace_scrubbed"
+  | "malleable_controls_changed"
+  | "symbol_selected"
+  | "scaffold_escalated"
   | "request_hint"
   | "parameter_changed";
 
@@ -26,6 +35,8 @@ export interface StudyBridgeEventRecord {
   toolName?: string;
   summary?: string;
   payload?: Record<string, unknown>;
+  provenance?: Record<string, unknown> | null;
+  mcpContext?: Record<string, unknown> | null;
   ts?: string;
 }
 
@@ -40,6 +51,12 @@ export interface StudyUiBridgeMountOptions {
   onStatus?: (message: string) => void;
   onEventsUpdated?: (events: StudyBridgeEventRecord[]) => void;
   onStateUpdated?: (state: Record<string, unknown>, eventType: StudyBridgeEventType, toolName: string) => void;
+  onArtifactUpdated?: (artifact: Record<string, unknown>, eventType: StudyBridgeEventType, toolName: string) => void;
+  onProvenanceUpdated?: (
+    provenance: Record<string, unknown> | null,
+    mcpContext: Record<string, unknown> | null,
+    eventType: StudyBridgeEventType
+  ) => void;
 }
 
 export interface StudyUiBridgeHostController {
@@ -184,6 +201,8 @@ export function createStudyUiBridgeHost(): StudyUiBridgeHostController {
             summary?: string;
             hint?: string;
             grade?: Record<string, unknown>;
+            provenance?: Record<string, unknown> | null;
+            mcpContext?: Record<string, unknown> | null;
             state?: Record<string, unknown>;
             artifact?: Record<string, unknown>;
             events?: StudyBridgeEventRecord[];
@@ -204,8 +223,18 @@ export function createStudyUiBridgeHost(): StudyUiBridgeHostController {
         if (Array.isArray(result.events)) {
           opts.onEventsUpdated?.(result.events);
         }
+        if (result.artifact) {
+          opts.onArtifactUpdated?.(result.artifact, eventType, String(result.toolName || "update_artifact_state"));
+        }
         if (result.state) {
           opts.onStateUpdated?.(result.state, eventType, String(result.toolName || "update_artifact_state"));
+        }
+        if (result.provenance !== undefined || result.mcpContext !== undefined) {
+          opts.onProvenanceUpdated?.(
+            (result.provenance as Record<string, unknown> | null) ?? null,
+            (result.mcpContext as Record<string, unknown> | null) ?? null,
+            eventType
+          );
         }
         opts.onStatus?.(
           `Synced ${eventType} via ${result.toolName || "MCP"} — ${result.summary || "state updated"}`

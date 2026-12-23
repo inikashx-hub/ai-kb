@@ -8,12 +8,137 @@
  * Pure zero-dependency TypeScript (browser & server safe).
  */
 
+import {
+  type StudyExecutionTrace,
+  buildTraceForArtifactSpec,
+  cloneStudyExecutionTrace,
+  validateStudyExecutionTrace,
+} from './mcp-study-trace.js';
+import {
+  type StudyMalleableControls,
+  DEFAULT_STUDY_MALLEABLE_CONTROLS,
+  cloneMalleableControls,
+  sanitizeMalleableControls,
+  validateMalleableControls,
+} from './mcp-study-malleable.js';
+import {
+  type StudyColorToken,
+  type StudyMisconceptionTag,
+  type StudyPedagogyPlan,
+  type StudyScaffoldingState,
+  type StudySymbolLedgerEntry,
+  STUDY_COLOR_TOKENS,
+  buildPedagogyPlan,
+  buildSymbolLedgerForTopic,
+  createInitialScaffoldingState,
+  resolveColorHex,
+  sanitizeSymbolLedgerEntry,
+  validateSymbolLedger,
+} from './mcp-study-pedagogy.js';
+import {
+  type StudyRavSummary,
+  type StudyRavVisualOverrides,
+  DEFAULT_STUDY_RAV_VISUAL_OVERRIDES,
+  cloneStudyRavVisualOverrides,
+  sanitizeStudyRavVisualOverrides,
+} from './mcp-study-rav.js';
+
+export type StudyProvenanceEntityType =
+  | 'concept'
+  | 'series'
+  | 'step'
+  | 'question'
+  | 'parameter';
+
+export type StudyViewId = 'explainer' | 'map' | 'timeline' | 'slides' | 'quiz';
+
+export const STUDY_VIEW_IDS: readonly StudyViewId[] = [
+  'explainer',
+  'map',
+  'timeline',
+  'slides',
+  'quiz',
+];
+
+export interface StudyExplainerSegment {
+  id: string;
+  conceptId: string;
+  heading: string;
+  body: string;
+  analogy: string;
+  sourceChunkId: string;
+  microCheckPrompt?: string;
+  microCheckOptions?: Array<{ id: string; label: string }>;
+  microCheckAnswerId?: string;
+}
+
+export interface StudySummarySlide {
+  id: string;
+  index: number;
+  title: string;
+  bullets: string[];
+  keyFormula?: string;
+  conceptId: string;
+  sourceChunkId: string;
+  narrationScript: string;
+}
+
+export interface StudyArtifactProvenance {
+  entityType: StudyProvenanceEntityType;
+  entityId: string;
+  sourceChunkId: string;
+  sourceTitle?: string;
+  sourceExcerpt?: string;
+  sourceLocation?: string;
+  formula?: string;
+  derivation?: string;
+  dataSlice: Record<string, unknown>;
+  assumptions: string[];
+  vizSpec?: Record<string, unknown>;
+}
+
+export interface StudyProvenanceMcpContext {
+  resourceUri: string;
+  artifactId: string;
+  specVersion: number;
+  anchored: true;
+  entityType: StudyProvenanceEntityType;
+  entityId: string;
+  sourceChunkId: string;
+  sourceTitle?: string;
+  sourceExcerpt?: string;
+  sourceLocation?: string;
+  formula?: string;
+  derivation?: string;
+  dataSlice: Record<string, unknown>;
+  assumptions: string[];
+  vizSpec?: Record<string, unknown>;
+  groundingPrompt: string;
+}
+
+export interface StudyChartSeries {
+  id: string;
+  label: string;
+  role?: 'baseline' | 'intermediate' | 'output' | 'comparison';
+  formula: string;
+  color: string;
+  symbol?: string;
+  colorToken?: StudyColorToken;
+  units?: string;
+  provenance: StudyArtifactProvenance;
+}
+
 export interface StudyConcept {
   id: string;
   label: string;
   summary: string;
   formula?: string;
   role?: 'foundation' | 'mechanism' | 'edge_case' | 'transfer';
+  symbol?: string;
+  colorToken?: StudyColorToken;
+  colorHex?: string;
+  units?: string;
+  provenance?: StudyArtifactProvenance;
 }
 
 /** Backward-compatible alias for Step 1 callers */
@@ -34,6 +159,11 @@ export interface StudyStep {
   detail: string;
   conceptId?: string;
   formula?: string;
+  symbol?: string;
+  colorToken?: StudyColorToken;
+  colorHex?: string;
+  units?: string;
+  provenance?: StudyArtifactProvenance;
 }
 
 export interface StudySourceRef {
@@ -52,6 +182,7 @@ export interface StudyArtifactParameter {
   step: number;
   value: number;
   unit?: string;
+  provenance?: StudyArtifactProvenance;
 }
 
 export interface StudyArtifactQuestion {
@@ -61,21 +192,34 @@ export interface StudyArtifactQuestion {
   correctOptionId: string;
   explanation: string;
   hints: string[];
+  conceptId?: string;
+  provenance?: StudyArtifactProvenance;
 }
 
 export interface StudyArtifactState {
   selectedNodeId: string;
   selectedStepId?: string;
+  selectedSeriesId?: string;
+  activeView?: StudyViewId;
+  activeSlideIndex?: number;
   activeQuestionIndex?: number;
+  activeTraceStep?: number;
   parameters: Record<string, number>;
   hintTier: number;
+  attemptCount?: number;
+  misconceptionTag?: StudyMisconceptionTag;
+  scaffolding?: StudyScaffoldingState;
   lastAnswerOptionId: string;
   lastAnswerCorrect: boolean | null;
   lastFeedback: string;
+  lastGlows?: string[];
+  lastGrows?: string[];
   attempts: number;
   correctCount: number;
   streak: number;
   lastEventType: string;
+  activeProvenance?: StudyArtifactProvenance | null;
+  ravSummary?: StudyRavSummary | null;
   updatedAt: string;
 }
 
@@ -114,7 +258,16 @@ export interface StudyArtifactSpec {
   /** Synced mirror of questions[0] for Step 1 compatibility */
   question: StudyArtifactQuestion;
   parameters: StudyArtifactParameter[];
+  chartSeries: StudyChartSeries[];
   sourceRefs: StudySourceRef[];
+  explainerSegments?: StudyExplainerSegment[];
+  slides?: StudySummarySlide[];
+  trace?: StudyExecutionTrace;
+  malleableControls?: StudyMalleableControls;
+  symbolLedger?: StudySymbolLedgerEntry[];
+  pedagogyPlan?: StudyPedagogyPlan;
+  visualOverrides?: StudyRavVisualOverrides;
+  ravSummary?: StudyRavSummary | null;
   state: StudyArtifactState;
   patchHistory: StudyPatchHistoryEntry[];
   createdAt: string;
@@ -161,7 +314,15 @@ export const ALLOWED_PATCH_ROOTS: readonly string[] = [
   'steps',
   'questions',
   'parameters',
+  'chartSeries',
   'sourceRefs',
+  'explainerSegments',
+  'slides',
+  'trace',
+  'malleableControls',
+  'symbolLedger',
+  'pedagogyPlan',
+  'visualOverrides',
 ];
 
 const FORBIDDEN_POINTER_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -187,32 +348,179 @@ function sanitizeKey(val: unknown, maxLen = 64): string {
     .slice(0, maxLen);
 }
 
+function clonePlainRecord(rec: unknown): Record<string, unknown> {
+  if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return {};
+  try {
+    return JSON.parse(JSON.stringify(rec)) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+export function cloneProvenance(
+  prov?: StudyArtifactProvenance | null
+): StudyArtifactProvenance | undefined {
+  if (!prov || typeof prov !== 'object') return undefined;
+  return {
+    entityType: prov.entityType,
+    entityId: prov.entityId,
+    sourceChunkId: prov.sourceChunkId,
+    ...(prov.sourceTitle ? { sourceTitle: prov.sourceTitle } : {}),
+    ...(prov.sourceExcerpt ? { sourceExcerpt: prov.sourceExcerpt } : {}),
+    ...(prov.sourceLocation ? { sourceLocation: prov.sourceLocation } : {}),
+    ...(prov.formula ? { formula: prov.formula } : {}),
+    ...(prov.derivation ? { derivation: prov.derivation } : {}),
+    dataSlice: clonePlainRecord(prov.dataSlice),
+    assumptions: Array.isArray(prov.assumptions) ? [...prov.assumptions] : [],
+    ...(prov.vizSpec ? { vizSpec: clonePlainRecord(prov.vizSpec) } : {}),
+  };
+}
+
+export function sanitizeStudyProvenance(
+  raw: unknown,
+  fallback: Partial<StudyArtifactProvenance> = {}
+): StudyArtifactProvenance | undefined {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
+  if (!src && !fallback.sourceChunkId) return undefined;
+  const validTypes: StudyProvenanceEntityType[] = ['concept', 'series', 'step', 'question', 'parameter'];
+  const rawType = String(src?.entityType || fallback.entityType || 'concept').trim() as StudyProvenanceEntityType;
+  const entityType = validTypes.includes(rawType) ? rawType : (fallback.entityType || 'concept');
+  const entityId = sanitizeKey(src?.entityId ?? fallback.entityId ?? 'item') || 'item';
+  const sourceChunkId = cleanStr(src?.sourceChunkId ?? fallback.sourceChunkId ?? '', 64);
+  if (!sourceChunkId) return undefined;
+  const sourceTitle = cleanStr(src?.sourceTitle ?? fallback.sourceTitle ?? '', 120);
+  const sourceExcerpt = cleanStr(src?.sourceExcerpt ?? fallback.sourceExcerpt ?? '', 360);
+  const sourceLocation = cleanStr(src?.sourceLocation ?? fallback.sourceLocation ?? '', 80);
+  const formula = cleanStr(src?.formula ?? fallback.formula ?? '', 160);
+  const derivation = cleanStr(src?.derivation ?? fallback.derivation ?? '', 260);
+  const rawAssumptions = Array.isArray(src?.assumptions)
+    ? src!.assumptions
+    : Array.isArray(fallback.assumptions)
+      ? fallback.assumptions
+      : [];
+  const assumptions = rawAssumptions
+    .slice(0, 8)
+    .map(a => cleanStr(a, 180))
+    .filter(Boolean);
+  const dataSlice =
+    src?.dataSlice && typeof src.dataSlice === 'object' && !Array.isArray(src.dataSlice)
+      ? (sanitizeJsonValue(src.dataSlice) as Record<string, unknown>)
+      : clonePlainRecord(fallback.dataSlice);
+  const vizSpec =
+    src?.vizSpec && typeof src.vizSpec === 'object' && !Array.isArray(src.vizSpec)
+      ? (sanitizeJsonValue(src.vizSpec) as Record<string, unknown>)
+      : fallback.vizSpec
+        ? clonePlainRecord(fallback.vizSpec)
+        : undefined;
+  return {
+    entityType,
+    entityId,
+    sourceChunkId,
+    ...(sourceTitle ? { sourceTitle } : {}),
+    ...(sourceExcerpt ? { sourceExcerpt } : {}),
+    ...(sourceLocation ? { sourceLocation } : {}),
+    ...(formula ? { formula } : {}),
+    ...(derivation ? { derivation } : {}),
+    dataSlice,
+    assumptions,
+    ...(vizSpec ? { vizSpec } : {}),
+  };
+}
+
 export function cloneStudyArtifactSpec(spec: StudyArtifactSpec): StudyArtifactSpec {
-  const concepts = spec.concepts.map(c => ({ ...c }));
+  const concepts = spec.concepts.map(c => ({
+    ...c,
+    ...(c.provenance ? { provenance: cloneProvenance(c.provenance) } : {}),
+  }));
   const questions = spec.questions.map(q => ({
     ...q,
     options: q.options.map(o => ({ ...o })),
     hints: [...q.hints],
+    ...(q.provenance ? { provenance: cloneProvenance(q.provenance) } : {}),
   }));
+  const chartSeries: StudyChartSeries[] = Array.isArray(spec.chartSeries)
+    ? spec.chartSeries.map(s => ({
+        ...s,
+        provenance: cloneProvenance(s.provenance) || {
+          entityType: 'series',
+          entityId: s.id,
+          sourceChunkId: spec.sourceRefs[0]?.sourceChunkId || `chunk-${spec.id}`,
+          formula: s.formula,
+          dataSlice: {},
+          assumptions: [],
+        },
+      }))
+    : [];
   return {
     ...spec,
     concepts,
-    nodes: concepts.map(c => ({ ...c })),
+    nodes: concepts.map(c => ({
+      ...c,
+      ...(c.provenance ? { provenance: cloneProvenance(c.provenance) } : {}),
+    })),
     edges: spec.edges.map(e => ({ ...e })),
-    steps: spec.steps.map(s => ({ ...s })),
+    steps: spec.steps.map(s => ({
+      ...s,
+      ...(s.provenance ? { provenance: cloneProvenance(s.provenance) } : {}),
+    })),
     questions,
     question: questions[0]
       ? {
           ...questions[0],
           options: questions[0].options.map(o => ({ ...o })),
           hints: [...questions[0].hints],
+          ...(questions[0].provenance ? { provenance: cloneProvenance(questions[0].provenance) } : {}),
         }
       : { id: 'q-empty', prompt: '', options: [], correctOptionId: '', explanation: '', hints: [] },
-    parameters: spec.parameters.map(p => ({ ...p })),
+    parameters: spec.parameters.map(p => ({
+      ...p,
+      ...(p.provenance ? { provenance: cloneProvenance(p.provenance) } : {}),
+    })),
+    chartSeries,
     sourceRefs: spec.sourceRefs.map(r => ({ ...r })),
+    ...(Array.isArray(spec.explainerSegments)
+      ? {
+          explainerSegments: spec.explainerSegments.map(seg => ({
+            ...seg,
+            ...(seg.microCheckOptions
+              ? { microCheckOptions: seg.microCheckOptions.map(o => ({ ...o })) }
+              : {}),
+          })),
+        }
+      : {}),
+    ...(Array.isArray(spec.slides)
+      ? { slides: spec.slides.map(sl => ({ ...sl, bullets: [...sl.bullets] })) }
+      : {}),
+    ...(spec.trace ? { trace: cloneStudyExecutionTrace(spec.trace) } : {}),
+    malleableControls: cloneMalleableControls(spec.malleableControls),
+    ...(Array.isArray(spec.symbolLedger)
+      ? { symbolLedger: spec.symbolLedger.map(entry => ({ ...entry })) }
+      : {}),
+    ...(spec.pedagogyPlan
+      ? {
+          pedagogyPlan: {
+            ...spec.pedagogyPlan,
+            prereqOrder: [...spec.pedagogyPlan.prereqOrder],
+          },
+        }
+      : {}),
+    visualOverrides: cloneStudyRavVisualOverrides(spec.visualOverrides || DEFAULT_STUDY_RAV_VISUAL_OVERRIDES),
+    ...(spec.ravSummary !== undefined
+      ? { ravSummary: spec.ravSummary ? { ...spec.ravSummary } : null }
+      : {}),
     state: {
       ...spec.state,
+      attemptCount: Number(spec.state.attemptCount ?? spec.state.attempts ?? 0),
       parameters: { ...spec.state.parameters },
+      ...(spec.state.scaffolding ? { scaffolding: { ...spec.state.scaffolding } } : {}),
+      ...(Array.isArray(spec.state.lastGlows) ? { lastGlows: [...spec.state.lastGlows] } : {}),
+      ...(Array.isArray(spec.state.lastGrows) ? { lastGrows: [...spec.state.lastGrows] } : {}),
+      ...(spec.state.activeProvenance !== undefined
+        ? { activeProvenance: spec.state.activeProvenance ? cloneProvenance(spec.state.activeProvenance) || null : null }
+        : {}),
+      ...(spec.state.ravSummary !== undefined
+        ? { ravSummary: spec.state.ravSummary ? { ...spec.state.ravSummary } : null }
+        : {}),
     },
     patchHistory: spec.patchHistory.map(h => ({ ...h, paths: [...h.paths] })),
     _meta: {
@@ -542,7 +850,856 @@ export function validateStudyArtifactSpec(spec: unknown): StudySpecValidationRes
     if (!cleanStr(r.excerpt, 360)) errors.push(`sourceRefs[${idx}].excerpt is required.`);
   });
 
+  const checkProv = (rawProv: unknown, pathLabel: string) => {
+    if (rawProv === undefined || rawProv === null) return;
+    if (typeof rawProv !== 'object' || Array.isArray(rawProv)) {
+      errors.push(`${pathLabel}.provenance must be an object.`);
+      return;
+    }
+    const p = rawProv as Record<string, unknown>;
+    if (!cleanStr(p.sourceChunkId, 64)) {
+      errors.push(`${pathLabel}.provenance.sourceChunkId must be a non-empty string.`);
+    }
+    if (p.assumptions !== undefined && !Array.isArray(p.assumptions)) {
+      errors.push(`${pathLabel}.provenance.assumptions must be an array.`);
+    }
+  };
+  concepts.forEach((raw, idx) => {
+    if (raw && typeof raw === 'object') checkProv((raw as Record<string, unknown>).provenance, `concepts[${idx}]`);
+  });
+  steps.forEach((raw, idx) => {
+    if (raw && typeof raw === 'object') checkProv((raw as Record<string, unknown>).provenance, `steps[${idx}]`);
+  });
+  questions.forEach((raw, idx) => {
+    if (raw && typeof raw === 'object') checkProv((raw as Record<string, unknown>).provenance, `questions[${idx}]`);
+  });
+  const chartSeries = Array.isArray(s.chartSeries) ? s.chartSeries : [];
+  if (chartSeries.length > 8) errors.push('chartSeries cannot exceed 8 items.');
+  chartSeries.forEach((raw, idx) => {
+    const cs = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+    if (!cs) {
+      errors.push(`chartSeries[${idx}] must be an object.`);
+      return;
+    }
+    if (!sanitizeKey(cs.id)) errors.push(`chartSeries[${idx}].id is required.`);
+    if (!cleanStr(cs.label, 64)) errors.push(`chartSeries[${idx}].label is required.`);
+    checkProv(cs.provenance, `chartSeries[${idx}]`);
+  });
+
+  const explainerSegments = Array.isArray(s.explainerSegments) ? s.explainerSegments : [];
+  if (explainerSegments.length > 12) errors.push('explainerSegments cannot exceed 12 items.');
+  explainerSegments.forEach((raw, idx) => {
+    const seg = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+    if (!seg) {
+      errors.push(`explainerSegments[${idx}] must be an object.`);
+      return;
+    }
+    if (!cleanStr(seg.heading, 100)) errors.push(`explainerSegments[${idx}].heading is required.`);
+    if (!cleanStr(seg.body, 480)) errors.push(`explainerSegments[${idx}].body is required.`);
+    if (seg.conceptId && !conceptIds.has(sanitizeKey(seg.conceptId))) {
+      errors.push(`explainerSegments[${idx}].conceptId "${String(seg.conceptId)}" does not match a concept.`);
+    }
+  });
+
+  const slides = Array.isArray(s.slides) ? s.slides : [];
+  if (slides.length > 12) errors.push('slides cannot exceed 12 items.');
+  slides.forEach((raw, idx) => {
+    const sl = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+    if (!sl) {
+      errors.push(`slides[${idx}] must be an object.`);
+      return;
+    }
+    if (!cleanStr(sl.title, 100)) errors.push(`slides[${idx}].title is required.`);
+    if (!Array.isArray(sl.bullets) || sl.bullets.length === 0) {
+      errors.push(`slides[${idx}].bullets must be a non-empty array.`);
+    }
+    if (sl.conceptId && !conceptIds.has(sanitizeKey(sl.conceptId))) {
+      errors.push(`slides[${idx}].conceptId "${String(sl.conceptId)}" does not match a concept.`);
+    }
+  });
+
+  if (s.trace !== undefined) {
+    const trCheck = validateStudyExecutionTrace(s.trace);
+    if (!trCheck.ok) {
+      errors.push(...trCheck.errors);
+    }
+  }
+
+  if (s.malleableControls !== undefined) {
+    const mcCheck = validateMalleableControls(s.malleableControls);
+    if (!mcCheck.ok) {
+      errors.push(...mcCheck.errors);
+    }
+  }
+
+  if (s.symbolLedger !== undefined) {
+    const ledgerCheck = validateSymbolLedger(s.symbolLedger);
+    if (!ledgerCheck.ok) {
+      errors.push(...ledgerCheck.errors);
+    }
+  }
+
+  if (s.pedagogyPlan !== undefined) {
+    const p = s.pedagogyPlan;
+    if (!p || typeof p !== 'object' || Array.isArray(p)) {
+      errors.push('pedagogyPlan must be an object.');
+    } else {
+      const pp = p as Record<string, unknown>;
+      if (!cleanStr(pp.learningObjective, 220)) {
+        errors.push('pedagogyPlan.learningObjective is required.');
+      }
+      if (!cleanStr(pp.notationRule, 240)) {
+        errors.push('pedagogyPlan.notationRule is required.');
+      }
+    }
+  }
+
+  if (s.visualOverrides !== undefined) {
+    if (!s.visualOverrides || typeof s.visualOverrides !== 'object' || Array.isArray(s.visualOverrides)) {
+      errors.push('visualOverrides must be an object.');
+    } else {
+      sanitizeStudyRavVisualOverrides(s.visualOverrides);
+    }
+  }
+
   return { ok: errors.length === 0, errors };
+}
+
+export function computeLiveDataSlice(
+  parameters: Record<string, number>,
+  seriesId = ''
+): {
+  mode: 'successive_pct' | 'linear_scale';
+  values: { base: number; intermediate: number; final: number; delta: number };
+  slice: Record<string, unknown>;
+} {
+  const p = parameters && typeof parameters === 'object' ? parameters : {};
+  if (typeof p.markupPct === 'number' || typeof p.discountPct === 'number') {
+    const r = Number(p.markupPct || 0);
+    const d = Number(p.discountPct || 0);
+    const base = 100;
+    const afterRise = Number((base * (1 + r / 100)).toFixed(2));
+    const finalVal = Number((afterRise * (1 - d / 100)).toFixed(2));
+    const netPct = Number((finalVal - base).toFixed(2));
+    const crossTerm = Number(((-r * d) / 100).toFixed(2));
+    const slice: Record<string, unknown> = {
+      B_0: base,
+      markupPct: r,
+      discountPct: d,
+      B_1_afterMarkup: afterRise,
+      B_2_final: finalVal,
+      netPct,
+      crossTermPct: crossTerm,
+    };
+    if (seriesId === 'series-base') slice.focusedValue = base;
+    else if (seriesId === 'series-rise') slice.focusedValue = afterRise;
+    else if (seriesId === 'series-drop') slice.focusedValue = finalVal;
+    return {
+      mode: 'successive_pct',
+      values: { base, intermediate: afterRise, final: finalVal, delta: netPct },
+      slice,
+    };
+  }
+  const keys = Object.keys(p);
+  const kKey = keys[0] || 'scale';
+  const bKey = keys[1] || 'offset';
+  const k = keys.length ? Number(p[kKey] ?? 1) : 1;
+  const b = keys.length > 1 ? Number(p[bKey] ?? 0) : 0;
+  const base = 10;
+  const scaled = Number((base * k).toFixed(2));
+  const finalVal = Number((scaled + b).toFixed(2));
+  const slice: Record<string, unknown> = {
+    x: base,
+    [kKey]: k,
+    ...(keys.length > 1 ? { [bKey]: b } : {}),
+    scaled_kx: scaled,
+    output: finalVal,
+  };
+  if (seriesId === 'series-base') slice.focusedValue = base;
+  else if (seriesId === 'series-rise') slice.focusedValue = scaled;
+  else if (seriesId === 'series-drop') slice.focusedValue = finalVal;
+  return {
+    mode: 'linear_scale',
+    values: { base, intermediate: scaled, final: finalVal, delta: Number((finalVal - base).toFixed(2)) },
+    slice,
+  };
+}
+
+export function buildDefaultChartSeries(spec: {
+  id: string;
+  topic: string;
+  parameters: Record<string, number>;
+  sourceRefs: StudySourceRef[];
+}): StudyChartSeries[] {
+  const firstRef = spec.sourceRefs[0];
+  const secondRef = spec.sourceRefs[1] || firstRef;
+  const baseChunk = firstRef?.sourceChunkId || `chunk-${spec.id}-1`;
+  const trapChunk = secondRef?.sourceChunkId || baseChunk;
+  const live = computeLiveDataSlice(spec.parameters);
+
+  if (live.mode === 'successive_pct') {
+    return [
+      {
+        id: 'series-base',
+        label: 'Base (B₀)',
+        role: 'baseline',
+        formula: 'B_0 = 100',
+        color: '#64748b',
+        provenance: {
+          entityType: 'series',
+          entityId: 'series-base',
+          sourceChunkId: baseChunk,
+          sourceTitle: firstRef?.title || 'Reference Base Rule',
+          sourceExcerpt: firstRef?.excerpt || `Reference base anchored for ${spec.topic}.`,
+          sourceLocation: firstRef?.location || 'Viz Bar 1',
+          formula: 'B_0 = 100',
+          derivation: 'Anchor starting reference quantity at 100 units so percentage shifts read as direct units.',
+          dataSlice: { ...live.slice, focusedValue: live.values.base },
+          assumptions: ['Positive baseline reference (B_0 > 0)', 'Normalized 100-unit scale'],
+          vizSpec: { chartType: 'bar', seriesIndex: 0, xAxis: 'stage', yAxis: 'value', unit: 'units' },
+        },
+      },
+      {
+        id: 'series-rise',
+        label: 'After Markup (+r%)',
+        role: 'intermediate',
+        formula: 'B_1 = B_0 × (1 + r/100)',
+        color: '#3b82f6',
+        provenance: {
+          entityType: 'series',
+          entityId: 'series-rise',
+          sourceChunkId: baseChunk,
+          sourceTitle: firstRef?.title || 'Successive Change Multiplier Rule',
+          sourceExcerpt: firstRef?.excerpt || 'Sequential percentage shifts compose multiplicatively.',
+          sourceLocation: firstRef?.location || 'Viz Bar 2',
+          formula: 'B_1 = B_0 × (1 + r/100)',
+          derivation: 'Multiply B_0 by (1 + markupPct/100); establishes the new active reference base B_1.',
+          dataSlice: { ...live.slice, focusedValue: live.values.intermediate },
+          assumptions: ['Markup applies directly to B_0', 'r% expressed as percentage points in [0, 100]'],
+          vizSpec: { chartType: 'bar', seriesIndex: 1, xAxis: 'stage', yAxis: 'value', unit: 'units' },
+        },
+      },
+      {
+        id: 'series-drop',
+        label: 'Final After Discount (−d%)',
+        role: 'output',
+        formula: 'B_2 = B_1 × (1 − d/100) = B_0 × (1 + (r − d − rd/100)/100)',
+        color: live.values.delta >= 0 ? '#22c55e' : '#f59e0b',
+        provenance: {
+          entityType: 'series',
+          entityId: 'series-drop',
+          sourceChunkId: trapChunk,
+          sourceTitle: secondRef?.title || 'Base-Shift Trap Note',
+          sourceExcerpt: secondRef?.excerpt || 'When r = d, net change is −r²/100% because reduction acts on a larger base.',
+          sourceLocation: secondRef?.location || 'Viz Bar 3',
+          formula: 'Net % = r − d − (r × d) / 100',
+          derivation: 'Apply discount multiplier (1 − d/100) to intermediate base B_1, then subtract B_0.',
+          dataSlice: { ...live.slice, focusedValue: live.values.final },
+          assumptions: ['Discount operates on B_1 rather than B_0', 'Cross-term −rd/100 drives asymmetry'],
+          vizSpec: { chartType: 'bar', seriesIndex: 2, xAxis: 'stage', yAxis: 'value', unit: '%' },
+        },
+      },
+    ];
+  }
+
+  return [
+    {
+      id: 'series-base',
+      label: 'Input x',
+      role: 'baseline',
+      formula: 'x = 10',
+      color: '#64748b',
+      provenance: {
+        entityType: 'series',
+        entityId: 'series-base',
+        sourceChunkId: baseChunk,
+        sourceTitle: firstRef?.title || 'Model Baseline',
+        sourceExcerpt: firstRef?.excerpt || `Baseline input evaluation for ${spec.topic}.`,
+        sourceLocation: firstRef?.location || 'Viz Bar 1',
+        formula: 'x = 10',
+        derivation: 'Fixed probe input x = 10 used to compare scaling and offset parameter shifts.',
+        dataSlice: { ...live.slice, focusedValue: live.values.base },
+        assumptions: ['Fixed probe point x = 10', 'Linear response domain'],
+        vizSpec: { chartType: 'bar', seriesIndex: 0, xAxis: 'stage', yAxis: 'value' },
+      },
+    },
+    {
+      id: 'series-rise',
+      label: 'Scaled k·x',
+      role: 'intermediate',
+      formula: 'y_1 = k · x',
+      color: '#3b82f6',
+      provenance: {
+        entityType: 'series',
+        entityId: 'series-rise',
+        sourceChunkId: baseChunk,
+        sourceTitle: firstRef?.title || 'Scaling Term',
+        sourceExcerpt: firstRef?.excerpt || `Multiplicative scaling stage for ${spec.topic}.`,
+        sourceLocation: firstRef?.location || 'Viz Bar 2',
+        formula: 'y_1 = k · x',
+        derivation: 'Apply primary scaling factor k to baseline probe x.',
+        dataSlice: { ...live.slice, focusedValue: live.values.intermediate },
+        assumptions: ['k acts linearly on x', 'No saturation cap in probe range'],
+        vizSpec: { chartType: 'bar', seriesIndex: 1, xAxis: 'stage', yAxis: 'value' },
+      },
+    },
+    {
+      id: 'series-drop',
+      label: 'Final k·x + b',
+      role: 'output',
+      formula: 'y = k · x + b',
+      color: '#22c55e',
+      provenance: {
+        entityType: 'series',
+        entityId: 'series-drop',
+        sourceChunkId: trapChunk,
+        sourceTitle: secondRef?.title || 'Combined Output',
+        sourceExcerpt: secondRef?.excerpt || `Affine output combining scaling and offset in ${spec.topic}.`,
+        sourceLocation: secondRef?.location || 'Viz Bar 3',
+        formula: 'y = k · x + b',
+        derivation: 'Shift scaled output y_1 by additive offset parameter b.',
+        dataSlice: { ...live.slice, focusedValue: live.values.final },
+        assumptions: ['Additive offset independent of k', 'Consistent units between k·x and b'],
+        vizSpec: { chartType: 'bar', seriesIndex: 2, xAxis: 'stage', yAxis: 'value' },
+      },
+    },
+  ];
+}
+
+export function hydrateStudyArtifactProvenance(spec: StudyArtifactSpec): StudyArtifactSpec {
+  const refs = Array.isArray(spec.sourceRefs) ? spec.sourceRefs : [];
+  const defaultRef = refs[0] || {
+    id: `src-${spec.id}-1`,
+    sourceChunkId: `chunk-${spec.id}-1`,
+    title: `${spec.subject} Reference`,
+    excerpt: `Grounded note for ${spec.topic}.`,
+    location: `${spec.subject} · Spec`,
+  };
+  const altRef = refs[1] || defaultRef;
+  const live = computeLiveDataSlice(spec.state?.parameters || {});
+
+  const concepts: StudyConcept[] = spec.concepts.map((c, idx) => {
+    const ref = c.role === 'edge_case' || c.role === 'transfer' ? altRef : defaultRef;
+    const prov = sanitizeStudyProvenance(c.provenance, {
+      entityType: 'concept',
+      entityId: c.id,
+      sourceChunkId: ref.sourceChunkId || `chunk-${spec.id}-${idx + 1}`,
+      sourceTitle: ref.title,
+      sourceExcerpt: ref.excerpt,
+      sourceLocation: ref.location || `${spec.subject} · Concept ${idx + 1}`,
+      formula: c.formula || '',
+      derivation: c.summary,
+      dataSlice: live.slice,
+      assumptions: [
+        `Role: ${c.role || 'mechanism'} inside ${spec.topic}`,
+        'Evaluated against current slider parameter state',
+      ],
+    });
+    return { ...c, provenance: prov };
+  });
+
+  const conceptById = new Map(concepts.map(c => [c.id, c]));
+
+  const steps: StudyStep[] = spec.steps.map((st, idx) => {
+    const linkedConcept = st.conceptId ? conceptById.get(st.conceptId) : undefined;
+    const ref =
+      linkedConcept?.provenance?.sourceChunkId
+        ? refs.find(r => r.sourceChunkId === linkedConcept.provenance?.sourceChunkId) || defaultRef
+        : defaultRef;
+    const prov = sanitizeStudyProvenance(st.provenance, {
+      entityType: 'step',
+      entityId: st.id,
+      sourceChunkId: linkedConcept?.provenance?.sourceChunkId || ref.sourceChunkId,
+      sourceTitle: ref.title,
+      sourceExcerpt: ref.excerpt,
+      sourceLocation: ref.location || `Step ${st.order || idx + 1}`,
+      formula: st.formula || linkedConcept?.formula || '',
+      derivation: st.detail,
+      dataSlice: { ...live.slice, stepOrder: st.order || idx + 1 },
+      assumptions: linkedConcept?.provenance?.assumptions?.length
+        ? [...linkedConcept.provenance.assumptions]
+        : [`Step ${st.order || idx + 1} holds sequentially in ${spec.topic}`],
+    });
+    return { ...st, provenance: prov };
+  });
+
+  const questions: StudyArtifactQuestion[] = spec.questions.map((q, idx) => {
+    const prov = sanitizeStudyProvenance(q.provenance, {
+      entityType: 'question',
+      entityId: q.id,
+      sourceChunkId: altRef.sourceChunkId || defaultRef.sourceChunkId,
+      sourceTitle: altRef.title,
+      sourceExcerpt: altRef.excerpt,
+      sourceLocation: altRef.location || `Formative Check Q${idx + 1}`,
+      formula: concepts[concepts.length - 1]?.formula || '',
+      derivation: q.explanation,
+      dataSlice: { ...live.slice, questionId: q.id },
+      assumptions: [
+        'Single best option matches canonical formula derivation',
+        'Answer feedback remains strictly anchored to source excerpt',
+      ],
+    });
+    return { ...q, provenance: prov };
+  });
+
+  const baseSeries =
+    Array.isArray(spec.chartSeries) && spec.chartSeries.length > 0
+      ? spec.chartSeries
+      : buildDefaultChartSeries({
+          id: spec.id,
+          topic: spec.topic,
+          parameters: spec.state?.parameters || {},
+          sourceRefs: refs.length ? refs : [defaultRef],
+        });
+
+  const chartSeries: StudyChartSeries[] = baseSeries.map((s, idx) => {
+    const seriesLive = computeLiveDataSlice(spec.state?.parameters || {}, s.id);
+    const ref = idx >= 2 ? altRef : defaultRef;
+    const prov = sanitizeStudyProvenance(s.provenance, {
+      entityType: 'series',
+      entityId: s.id,
+      sourceChunkId: ref.sourceChunkId,
+      sourceTitle: ref.title,
+      sourceExcerpt: ref.excerpt,
+      sourceLocation: ref.location || `Viz Series ${idx + 1}`,
+      formula: s.formula,
+      derivation: `Rendered series "${s.label}" computed directly from live parameter state.`,
+      dataSlice: seriesLive.slice,
+      assumptions: ['Series values recompute deterministically from parameter state'],
+      vizSpec: { chartType: 'bar', seriesIndex: idx, xAxis: 'stage', yAxis: 'value' },
+    })!;
+    return {
+      ...s,
+      provenance: {
+        ...prov,
+        dataSlice: seriesLive.slice,
+      },
+    };
+  });
+
+  const activeProv =
+    spec.state?.activeProvenance && spec.state.activeProvenance.sourceChunkId
+      ? {
+          ...cloneProvenance(spec.state.activeProvenance)!,
+          dataSlice:
+            spec.state.activeProvenance.entityType === 'series'
+              ? computeLiveDataSlice(spec.state?.parameters || {}, spec.state.activeProvenance.entityId).slice
+              : { ...spec.state.activeProvenance.dataSlice, ...live.slice },
+        }
+      : concepts.find(c => c.id === spec.state?.selectedNodeId)?.provenance || concepts[0]?.provenance || null;
+
+  const hydratedQuestions: StudyArtifactQuestion[] = questions.map((q, idx) => {
+    if (q.conceptId && conceptById.has(q.conceptId)) return q;
+    const matched =
+      idx === 0
+        ? concepts.find(c => c.role === 'edge_case' || c.role === 'transfer') || concepts[concepts.length - 1] || concepts[0]
+        : concepts[Math.min(idx, concepts.length - 1)] || concepts[0];
+    return { ...q, conceptId: matched?.id };
+  });
+
+  const analogyTemplates: Record<string, string> = {
+    foundation: 'Think of setting a clean starting peg on a measuring tape at 100 so every move reads straight off the scale.',
+    mechanism: 'Like stepping onto an escalator that multiplies your height before the next stage even begins.',
+    edge_case: 'Picture filling a bucket up 20% and pouring 20% out of the FULLER bucket — you pour out more than you added.',
+    transfer: 'Like checking a receipt discount after tax: multiplying factors once lets you verify any final total at a glance.',
+  };
+
+  const existingSegs = Array.isArray(spec.explainerSegments) ? spec.explainerSegments : [];
+  const explainerSegments: StudyExplainerSegment[] =
+    existingSegs.length > 0
+      ? existingSegs.map((seg, idx) => {
+          const linked = conceptById.get(seg.conceptId) || concepts[Math.min(idx, concepts.length - 1)] || concepts[0];
+          return {
+            ...seg,
+            id: sanitizeKey(seg.id) || `exp-${idx + 1}`,
+            conceptId: linked?.id || seg.conceptId,
+            sourceChunkId: cleanStr(seg.sourceChunkId || linked?.provenance?.sourceChunkId || defaultRef.sourceChunkId, 64),
+          };
+        })
+      : concepts.map((c, idx) => {
+          const roleKey = c.role || (idx === 0 ? 'foundation' : idx === 1 ? 'mechanism' : idx === 2 ? 'edge_case' : 'transfer');
+          const nextConcept = concepts[(idx + 1) % concepts.length];
+          return {
+            id: `exp-${c.id}`,
+            conceptId: c.id,
+            heading: `${idx + 1}. ${c.label}`,
+            body: c.summary,
+            analogy: analogyTemplates[roleKey] || `Picture "${c.label}" as a concrete checkpoint inside ${spec.topic}.`,
+            sourceChunkId: c.provenance?.sourceChunkId || defaultRef.sourceChunkId,
+            microCheckPrompt: `Quick check: what does "${c.label}" anchor in ${spec.topic}?`,
+            microCheckOptions: [
+              { id: 'yes', label: c.formula ? `It applies ${c.formula} directly` : `It defines the ${roleKey.replace('_', ' ')} step` },
+              { id: 'no', label: nextConcept ? `It replaces "${nextConcept.label}" without changing the base` : 'It can always be skipped safely' },
+            ],
+            microCheckAnswerId: 'yes',
+          };
+        });
+
+  const existingSlides = Array.isArray(spec.slides) ? spec.slides : [];
+  const slides: StudySummarySlide[] =
+    existingSlides.length > 0
+      ? existingSlides.map((sl, idx) => {
+          const linked = conceptById.get(sl.conceptId) || concepts[Math.min(idx, concepts.length - 1)] || concepts[0];
+          return {
+            ...sl,
+            id: sanitizeKey(sl.id) || `slide-${idx + 1}`,
+            index: idx,
+            conceptId: linked?.id || sl.conceptId,
+            sourceChunkId: cleanStr(sl.sourceChunkId || linked?.provenance?.sourceChunkId || defaultRef.sourceChunkId, 64),
+            bullets: Array.isArray(sl.bullets) ? sl.bullets.map(b => cleanStr(b, 220)).filter(Boolean) : [linked?.summary || spec.description],
+          };
+        })
+      : concepts.map((c, idx) => {
+          const matchingStep = steps.find(st => st.conceptId === c.id) || steps[idx];
+          const excerpt = c.provenance?.sourceExcerpt || defaultRef.excerpt;
+          const bullets = [
+            c.summary,
+            matchingStep ? `Walkthrough Step ${matchingStep.order}: ${matchingStep.detail}` : '',
+            c.provenance?.assumptions?.[0] ? `Key assumption: ${c.provenance.assumptions[0]}` : '',
+          ].filter(Boolean);
+          return {
+            id: `slide-${c.id}`,
+            index: idx,
+            title: `${idx + 1}/${concepts.length} · ${c.label}`,
+            bullets,
+            ...(c.formula ? { keyFormula: c.formula } : {}),
+            conceptId: c.id,
+            sourceChunkId: c.provenance?.sourceChunkId || defaultRef.sourceChunkId,
+            narrationScript: `Slide ${idx + 1}: ${c.label}. ${c.summary}${c.formula ? ` Watch the relation ${c.formula}.` : ''} Source context: ${excerpt}`,
+          };
+        });
+
+  const activeView: StudyViewId =
+    spec.state?.activeView && STUDY_VIEW_IDS.includes(spec.state.activeView)
+      ? spec.state.activeView
+      : 'map';
+  const activeSlideIndex = Math.max(
+    0,
+    Math.min(Math.max(0, slides.length - 1), Number(spec.state?.activeSlideIndex || 0))
+  );
+
+  const hydratedTrace = spec.trace
+    ? cloneStudyExecutionTrace(spec.trace)
+    : buildTraceForArtifactSpec({
+        id: spec.id,
+        title: spec.title,
+        subject: spec.subject,
+        concepts,
+        steps,
+        parameters: spec.parameters,
+        state: spec.state,
+      });
+  const activeTraceStep = Math.max(
+    0,
+    Math.min(
+      Math.max(0, (hydratedTrace?.snapshots.length || 1) - 1),
+      Number(spec.state?.activeTraceStep || 0)
+    )
+  );
+
+  // Step 7: Pedagogy-first Symbol Ledger planned BEFORE rendering/binding colors & notation
+  const rawLedger = Array.isArray(spec.symbolLedger) ? spec.symbolLedger : [];
+  const parsedLedger = rawLedger
+    .map((entry, idx) => sanitizeSymbolLedgerEntry(entry, idx))
+    .filter((entry): entry is StudySymbolLedgerEntry => entry !== null);
+  const symbolLedger =
+    parsedLedger.length > 0
+      ? parsedLedger
+      : buildSymbolLedgerForTopic({
+          topic: spec.topic,
+          parameters: spec.parameters,
+          concepts,
+        });
+
+  const ledgerByConcept = new Map<string, StudySymbolLedgerEntry>();
+  const ledgerBySeries = new Map<string, StudySymbolLedgerEntry>();
+  for (const entry of symbolLedger) {
+    if (entry.conceptId && !ledgerByConcept.has(entry.conceptId)) {
+      ledgerByConcept.set(entry.conceptId, entry);
+    }
+    if (entry.seriesId && !ledgerBySeries.has(entry.seriesId)) {
+      ledgerBySeries.set(entry.seriesId, entry);
+    }
+  }
+
+  const ledgerBoundConcepts: StudyConcept[] = concepts.map((c, idx) => {
+    const matched =
+      ledgerByConcept.get(c.id) ||
+      (c.symbol ? symbolLedger.find(e => e.symbol.toLowerCase() === c.symbol?.toLowerCase()) : undefined) ||
+      symbolLedger[idx % symbolLedger.length];
+    const token =
+      c.colorToken && STUDY_COLOR_TOKENS.includes(c.colorToken)
+        ? c.colorToken
+        : matched?.colorToken || STUDY_COLOR_TOKENS[idx % STUDY_COLOR_TOKENS.length];
+    const resolved = resolveColorHex(token);
+    return {
+      ...c,
+      symbol: c.symbol || matched?.symbol || `S${idx + 1}`,
+      colorToken: resolved.colorToken,
+      colorHex: resolved.colorHex,
+      units: c.units || matched?.units || 'units',
+    };
+  });
+
+  const boundConceptById = new Map(ledgerBoundConcepts.map(c => [c.id, c]));
+
+  const ledgerBoundSteps: StudyStep[] = steps.map((st, idx) => {
+    const linked = st.conceptId ? boundConceptById.get(st.conceptId) : ledgerBoundConcepts[idx % ledgerBoundConcepts.length];
+    const matched =
+      (st.conceptId ? ledgerByConcept.get(st.conceptId) : undefined) ||
+      (linked?.symbol ? symbolLedger.find(e => e.symbol === linked.symbol) : undefined) ||
+      symbolLedger[idx % symbolLedger.length];
+    const token = linked?.colorToken || matched?.colorToken || 'blue';
+    const resolved = resolveColorHex(token);
+    return {
+      ...st,
+      symbol: st.symbol || linked?.symbol || matched?.symbol || `S${idx + 1}`,
+      colorToken: resolved.colorToken,
+      colorHex: resolved.colorHex,
+      units: st.units || linked?.units || matched?.units || 'units',
+    };
+  });
+
+  const ledgerBoundSeries: StudyChartSeries[] = chartSeries.map((cs, idx) => {
+    const matched =
+      ledgerBySeries.get(cs.id) ||
+      symbolLedger.find(e => e.role === (cs.role === 'baseline' ? 'baseline' : cs.role === 'intermediate' ? 'intermediate' : 'output')) ||
+      symbolLedger[idx % symbolLedger.length];
+    const token = matched?.colorToken || (idx === 0 ? 'slate' : idx === 1 ? 'blue' : 'green');
+    const resolved = resolveColorHex(token);
+    return {
+      ...cs,
+      color: resolved.colorHex,
+      symbol: cs.symbol || matched?.symbol,
+      colorToken: resolved.colorToken,
+      units: cs.units || matched?.units,
+    };
+  });
+
+  const pedagogyPlan =
+    spec.pedagogyPlan && spec.pedagogyPlan.learningObjective
+      ? {
+          ...spec.pedagogyPlan,
+          plannedBeforeRender: true,
+          antiAnswerLeakGuard: true,
+          prereqOrder:
+            Array.isArray(spec.pedagogyPlan.prereqOrder) && spec.pedagogyPlan.prereqOrder.length
+              ? [...spec.pedagogyPlan.prereqOrder]
+              : ledgerBoundConcepts.map(c => c.id),
+        }
+      : buildPedagogyPlan({
+          topic: spec.topic,
+          learningObjective: spec.description,
+          concepts: ledgerBoundConcepts,
+          symbolLedger,
+          ledgerVersion: spec.version || 1,
+        });
+
+  const activeQuestion =
+    hydratedQuestions[Math.max(0, Math.min(hydratedQuestions.length - 1, Number(spec.state?.activeQuestionIndex || 0)))] ||
+    hydratedQuestions[0];
+  const initialScaffolding =
+    spec.state?.scaffolding && typeof spec.state.scaffolding === 'object'
+      ? { ...spec.state.scaffolding }
+      : createInitialScaffoldingState({
+          topic: spec.topic,
+          question: activeQuestion,
+          symbolLedger,
+          attemptCount: Number(spec.state?.attemptCount ?? spec.state?.attempts ?? 0),
+          hintTier: Number(spec.state?.hintTier ?? 0),
+        });
+
+  return {
+    ...spec,
+    concepts: ledgerBoundConcepts,
+    nodes: ledgerBoundConcepts.map(c => ({ ...c, ...(c.provenance ? { provenance: cloneProvenance(c.provenance) } : {}) })),
+    steps: ledgerBoundSteps,
+    questions: hydratedQuestions,
+    question: {
+      ...hydratedQuestions[0],
+      options: hydratedQuestions[0].options.map(o => ({ ...o })),
+      hints: [...hydratedQuestions[0].hints],
+      ...(hydratedQuestions[0].provenance ? { provenance: cloneProvenance(hydratedQuestions[0].provenance) } : {}),
+    },
+    chartSeries: ledgerBoundSeries,
+    explainerSegments,
+    slides,
+    ...(hydratedTrace ? { trace: hydratedTrace } : {}),
+    malleableControls: sanitizeMalleableControls(spec.malleableControls, DEFAULT_STUDY_MALLEABLE_CONTROLS),
+    symbolLedger,
+    pedagogyPlan,
+    state: {
+      ...spec.state,
+      attemptCount: Number(spec.state?.attemptCount ?? spec.state?.attempts ?? 0),
+      misconceptionTag: spec.state?.misconceptionTag || initialScaffolding.misconceptionTag,
+      scaffolding: initialScaffolding,
+      activeView,
+      activeSlideIndex,
+      activeTraceStep,
+      activeProvenance: activeProv ? cloneProvenance(activeProv) || null : null,
+    },
+  };
+}
+
+export function resolveSynchronizedSelection(
+  spec: StudyArtifactSpec,
+  input: { conceptId?: string; stepId?: string; slideIndex?: number; questionId?: string }
+): {
+  selectedNodeId: string;
+  selectedStepId: string;
+  activeSlideIndex: number;
+  activeQuestionIndex: number;
+  sourceChunkId: string;
+} {
+  const concepts = spec.concepts || [];
+  const steps = spec.steps || [];
+  const slides = Array.isArray(spec.slides) ? spec.slides : [];
+  const questions = spec.questions || [];
+
+  let conceptId = input.conceptId ? sanitizeKey(input.conceptId) : '';
+  let stepId = input.stepId ? sanitizeKey(input.stepId) : '';
+  let slideIdx =
+    typeof input.slideIndex === 'number' && Number.isFinite(input.slideIndex)
+      ? Math.max(0, Math.min(Math.max(0, slides.length - 1), Math.trunc(input.slideIndex)))
+      : -1;
+  let qIdx = input.questionId
+    ? questions.findIndex(q => q.id === sanitizeKey(input.questionId) || q.id === input.questionId)
+    : -1;
+
+  if (!conceptId && stepId) {
+    const st = steps.find(s => s.id === stepId);
+    if (st?.conceptId) conceptId = st.conceptId;
+  }
+  if (!conceptId && slideIdx >= 0 && slides[slideIdx]) {
+    conceptId = slides[slideIdx].conceptId;
+  }
+  if (!conceptId && qIdx >= 0 && questions[qIdx]?.conceptId) {
+    conceptId = String(questions[qIdx].conceptId);
+  }
+  if (!conceptId || !concepts.some(c => c.id === conceptId)) {
+    conceptId = concepts.some(c => c.id === spec.state?.selectedNodeId)
+      ? spec.state.selectedNodeId
+      : concepts[0]?.id || '';
+  }
+
+  if (!stepId || !steps.some(s => s.id === stepId)) {
+    const matchedStep = steps.find(s => s.conceptId === conceptId) || steps.find(s => s.id === spec.state?.selectedStepId) || steps[0];
+    stepId = matchedStep?.id || '';
+  }
+  if (slideIdx < 0) {
+    const matchedSlideIdx = slides.findIndex(sl => sl.conceptId === conceptId);
+    slideIdx = matchedSlideIdx >= 0 ? matchedSlideIdx : Math.max(0, Math.min(Math.max(0, slides.length - 1), Number(spec.state?.activeSlideIndex || 0)));
+  }
+  if (qIdx < 0) {
+    const matchedQIdx = questions.findIndex(q => q.conceptId === conceptId);
+    qIdx = matchedQIdx >= 0 ? matchedQIdx : Math.max(0, Math.min(Math.max(0, questions.length - 1), Number(spec.state?.activeQuestionIndex || 0)));
+  }
+  const activeConcept = concepts.find(c => c.id === conceptId) || concepts[0];
+  const sourceChunkId = activeConcept?.provenance?.sourceChunkId || spec.sourceRefs[0]?.sourceChunkId || '';
+
+  return {
+    selectedNodeId: conceptId,
+    selectedStepId: stepId,
+    activeSlideIndex: slideIdx,
+    activeQuestionIndex: qIdx,
+    sourceChunkId,
+  };
+}
+
+export function resolveStudyElementProvenance(
+  spec: StudyArtifactSpec,
+  entityType: StudyProvenanceEntityType,
+  entityId: string,
+  liveParams?: Record<string, number>
+): StudyArtifactProvenance | null {
+  const params = liveParams || spec.state?.parameters || {};
+  const hydrated = hydrateStudyArtifactProvenance({
+    ...spec,
+    state: { ...spec.state, parameters: params },
+  });
+  const cleanId = sanitizeKey(entityId);
+  const live = computeLiveDataSlice(params, entityType === 'series' ? cleanId : '');
+
+  if (entityType === 'concept') {
+    const match = hydrated.concepts.find(c => c.id === cleanId) || hydrated.concepts[0];
+    if (!match?.provenance) return null;
+    return { ...cloneProvenance(match.provenance)!, dataSlice: { ...match.provenance.dataSlice, ...live.slice } };
+  }
+  if (entityType === 'step') {
+    const match = hydrated.steps.find(s => s.id === cleanId) || hydrated.steps[0];
+    if (!match?.provenance) return null;
+    return {
+      ...cloneProvenance(match.provenance)!,
+      dataSlice: { ...match.provenance.dataSlice, ...live.slice, stepOrder: match.order },
+    };
+  }
+  if (entityType === 'series') {
+    const match = hydrated.chartSeries.find(s => s.id === cleanId) || hydrated.chartSeries[0];
+    if (!match?.provenance) return null;
+    return { ...cloneProvenance(match.provenance)!, dataSlice: live.slice };
+  }
+  if (entityType === 'question') {
+    const match = hydrated.questions.find(q => q.id === cleanId) || hydrated.questions[0];
+    if (!match?.provenance) return null;
+    return {
+      ...cloneProvenance(match.provenance)!,
+      dataSlice: { ...match.provenance.dataSlice, ...live.slice, questionId: match.id },
+    };
+  }
+  if (entityType === 'parameter') {
+    const match = hydrated.parameters.find(p => p.key === entityId || sanitizeKey(p.key) === cleanId);
+    const baseRef = hydrated.sourceRefs[0];
+    return {
+      entityType: 'parameter',
+      entityId: match?.key || cleanId,
+      sourceChunkId: match?.provenance?.sourceChunkId || baseRef?.sourceChunkId || `chunk-${spec.id}-param`,
+      sourceTitle: match?.provenance?.sourceTitle || baseRef?.title || 'Interactive Parameter',
+      sourceExcerpt: match?.provenance?.sourceExcerpt || baseRef?.excerpt || `Parameter bound inside ${spec.topic}.`,
+      sourceLocation: match?.provenance?.sourceLocation || baseRef?.location || 'Parameter Control',
+      formula: match?.provenance?.formula || hydrated.chartSeries[2]?.formula || '',
+      derivation: match ? `Tunable range [${match.min}, ${match.max}] step ${match.step}${match.unit ? ' ' + match.unit : ''}.` : '',
+      dataSlice: { ...live.slice, activeParameterKey: match?.key || entityId },
+      assumptions: match?.provenance?.assumptions || ['Values clamped strictly within defined [min, max] bounds'],
+    };
+  }
+  return null;
+}
+
+export function formatProvenanceMcpContext(
+  provenance: StudyArtifactProvenance,
+  spec: Pick<StudyArtifactSpec, 'id' | 'uri' | 'version' | 'topic'>
+): StudyProvenanceMcpContext {
+  const assumptionsText = provenance.assumptions.length
+    ? provenance.assumptions.join('; ')
+    : 'Standard model assumptions apply';
+  const sliceText = JSON.stringify(provenance.dataSlice || {});
+  const groundingPrompt = [
+    `Anchor explanation to ${spec.uri} (v${spec.version}) · ${provenance.entityType}:${provenance.entityId}`,
+    `sourceChunkId=${provenance.sourceChunkId}`,
+    provenance.formula ? `formula=${provenance.formula}` : '',
+    `dataSlice=${sliceText}`,
+    `assumptions=[${assumptionsText}]`,
+  ]
+    .filter(Boolean)
+    .join(' | ');
+  return {
+    resourceUri: spec.uri,
+    artifactId: spec.id,
+    specVersion: spec.version,
+    anchored: true,
+    entityType: provenance.entityType,
+    entityId: provenance.entityId,
+    sourceChunkId: provenance.sourceChunkId,
+    ...(provenance.sourceTitle ? { sourceTitle: provenance.sourceTitle } : {}),
+    ...(provenance.sourceExcerpt ? { sourceExcerpt: provenance.sourceExcerpt } : {}),
+    ...(provenance.sourceLocation ? { sourceLocation: provenance.sourceLocation } : {}),
+    ...(provenance.formula ? { formula: provenance.formula } : {}),
+    ...(provenance.derivation ? { derivation: provenance.derivation } : {}),
+    dataSlice: clonePlainRecord(provenance.dataSlice),
+    assumptions: [...provenance.assumptions],
+    ...(provenance.vizSpec ? { vizSpec: clonePlainRecord(provenance.vizSpec) } : {}),
+    groundingPrompt,
+  };
 }
 
 function normalizePatchedSpec(draft: Record<string, unknown>, base: StudyArtifactSpec): StudyArtifactSpec {
@@ -552,12 +1709,14 @@ function normalizePatchedSpec(draft: Record<string, unknown>, base: StudyArtifac
     const role = typeof c.role === 'string' && validRoles.includes(c.role)
       ? (c.role as StudyConcept['role'])
       : undefined;
+    const prov = sanitizeStudyProvenance(c.provenance);
     return {
       id: sanitizeKey(c.id) || `concept-${idx + 1}`,
       label: cleanStr(c.label, 64),
       summary: cleanStr(c.summary, 320),
       ...(c.formula ? { formula: cleanStr(c.formula, 96) } : {}),
       ...(role ? { role } : {}),
+      ...(prov ? { provenance: prov } : {}),
     };
   });
 
@@ -579,6 +1738,7 @@ function normalizePatchedSpec(draft: Record<string, unknown>, base: StudyArtifac
   const steps: StudyStep[] = (Array.isArray(draft.steps) ? draft.steps : []).map((raw, idx) => {
     const st = raw as Record<string, unknown>;
     const orderNum = Number.isFinite(Number(st.order)) ? Math.max(1, Math.trunc(Number(st.order))) : idx + 1;
+    const prov = sanitizeStudyProvenance(st.provenance);
     return {
       id: sanitizeKey(st.id) || `step-${idx + 1}`,
       order: orderNum,
@@ -586,6 +1746,7 @@ function normalizePatchedSpec(draft: Record<string, unknown>, base: StudyArtifac
       detail: cleanStr(st.detail, 320),
       ...(st.conceptId ? { conceptId: sanitizeKey(st.conceptId) } : {}),
       ...(st.formula ? { formula: cleanStr(st.formula, 96) } : {}),
+      ...(prov ? { provenance: prov } : {}),
     };
   });
 
@@ -595,6 +1756,7 @@ function normalizePatchedSpec(draft: Record<string, unknown>, base: StudyArtifac
     const max = Number(p.max);
     const step = Number(p.step);
     const value = Math.max(min, Math.min(max, Number(p.value)));
+    const prov = sanitizeStudyProvenance(p.provenance);
     return {
       key: String(p.key || `param${idx + 1}`).replace(/[^a-zA-Z0-9_]/g, '').slice(0, 32) || `param${idx + 1}`,
       label: cleanStr(p.label, 48),
@@ -603,6 +1765,7 @@ function normalizePatchedSpec(draft: Record<string, unknown>, base: StudyArtifac
       step,
       value,
       unit: p.unit ? cleanStr(p.unit, 12) : '',
+      ...(prov ? { provenance: prov } : {}),
     };
   });
 
@@ -618,6 +1781,7 @@ function normalizePatchedSpec(draft: Record<string, unknown>, base: StudyArtifac
     const hints = Array.isArray(q.hints)
       ? q.hints.slice(0, 5).map(h => cleanStr(h, 240)).filter(Boolean)
       : [];
+    const prov = sanitizeStudyProvenance(q.provenance);
     return {
       id: sanitizeKey(q.id) || `q-${base.id}-${idx + 1}`,
       prompt: cleanStr(q.prompt, 320),
@@ -625,6 +1789,7 @@ function normalizePatchedSpec(draft: Record<string, unknown>, base: StudyArtifac
       correctOptionId: sanitizeKey(q.correctOptionId),
       explanation: cleanStr(q.explanation, 320),
       hints: hints.length ? hints : ['Inspect the concept map and steps to trace the key change.'],
+      ...(prov ? { provenance: prov } : {}),
     };
   });
 
@@ -636,6 +1801,29 @@ function normalizePatchedSpec(draft: Record<string, unknown>, base: StudyArtifac
       title: cleanStr(r.title, 120),
       excerpt: cleanStr(r.excerpt, 360),
       ...(r.location ? { location: cleanStr(r.location, 80) } : {}),
+    };
+  });
+
+  const rawSeries = Array.isArray(draft.chartSeries) ? draft.chartSeries : base.chartSeries;
+  const chartSeries: StudyChartSeries[] = (Array.isArray(rawSeries) ? rawSeries : []).map((raw, idx) => {
+    const s = raw as Record<string, unknown>;
+    const validRoles = ['baseline', 'intermediate', 'output', 'comparison'];
+    const role = typeof s.role === 'string' && validRoles.includes(s.role)
+      ? (s.role as StudyChartSeries['role'])
+      : undefined;
+    const prov = sanitizeStudyProvenance(s.provenance, {
+      entityType: 'series',
+      entityId: sanitizeKey(s.id) || `series-${idx + 1}`,
+      sourceChunkId: sourceRefs[0]?.sourceChunkId || `chunk-${base.id}-1`,
+      formula: cleanStr(s.formula || '', 160),
+    })!;
+    return {
+      id: sanitizeKey(s.id) || `series-${idx + 1}`,
+      label: cleanStr(s.label, 64),
+      ...(role ? { role } : {}),
+      formula: cleanStr(s.formula || '', 160),
+      color: cleanStr(s.color || '#3b82f6', 24) || '#3b82f6',
+      provenance: prov,
     };
   });
 
@@ -659,7 +1847,49 @@ function normalizePatchedSpec(draft: Record<string, unknown>, base: StudyArtifac
   const activeQ = questions[nextActiveQIdx] || questions[0];
   const nextHintTier = Math.max(0, Math.min(activeQ.hints.length, base.state.hintTier));
 
-  return {
+  const rawExplainers = Array.isArray(draft.explainerSegments) ? draft.explainerSegments : base.explainerSegments;
+  const explainerSegments: StudyExplainerSegment[] | undefined = Array.isArray(rawExplainers)
+    ? rawExplainers.map((raw, idx) => {
+        const seg = raw as Record<string, unknown>;
+        const opts = Array.isArray(seg.microCheckOptions)
+          ? seg.microCheckOptions.slice(0, 4).map((oRaw, oIdx) => {
+              const o = oRaw as Record<string, unknown>;
+              return { id: sanitizeKey(o.id) || String.fromCharCode(97 + oIdx), label: cleanStr(o.label, 140) };
+            })
+          : undefined;
+        return {
+          id: sanitizeKey(seg.id) || `exp-${idx + 1}`,
+          conceptId: sanitizeKey(seg.conceptId) || concepts[Math.min(idx, concepts.length - 1)]?.id || '',
+          heading: cleanStr(seg.heading, 100),
+          body: cleanStr(seg.body, 480),
+          analogy: cleanStr(seg.analogy || '', 320),
+          sourceChunkId: cleanStr(seg.sourceChunkId || sourceRefs[0]?.sourceChunkId || `chunk-${base.id}-1`, 64),
+          ...(seg.microCheckPrompt ? { microCheckPrompt: cleanStr(seg.microCheckPrompt, 220) } : {}),
+          ...(opts?.length ? { microCheckOptions: opts } : {}),
+          ...(seg.microCheckAnswerId ? { microCheckAnswerId: sanitizeKey(seg.microCheckAnswerId) } : {}),
+        };
+      })
+    : undefined;
+
+  const rawSlides = Array.isArray(draft.slides) ? draft.slides : base.slides;
+  const slides: StudySummarySlide[] | undefined = Array.isArray(rawSlides)
+    ? rawSlides.map((raw, idx) => {
+        const sl = raw as Record<string, unknown>;
+        const bullets = Array.isArray(sl.bullets) ? sl.bullets.slice(0, 6).map(b => cleanStr(b, 220)).filter(Boolean) : [];
+        return {
+          id: sanitizeKey(sl.id) || `slide-${idx + 1}`,
+          index: idx,
+          title: cleanStr(sl.title, 100),
+          bullets,
+          ...(sl.keyFormula ? { keyFormula: cleanStr(sl.keyFormula, 96) } : {}),
+          conceptId: sanitizeKey(sl.conceptId) || concepts[Math.min(idx, concepts.length - 1)]?.id || '',
+          sourceChunkId: cleanStr(sl.sourceChunkId || sourceRefs[0]?.sourceChunkId || `chunk-${base.id}-1`, 64),
+          narrationScript: cleanStr(sl.narrationScript || bullets.join(' '), 480),
+        };
+      })
+    : undefined;
+
+  return hydrateStudyArtifactProvenance({
     id: base.id,
     uri: base.uri,
     title: cleanStr(draft.title, 120),
@@ -679,7 +1909,17 @@ function normalizePatchedSpec(draft: Record<string, unknown>, base: StudyArtifac
       hints: [...questions[0].hints],
     },
     parameters,
+    chartSeries,
     sourceRefs,
+    ...(explainerSegments ? { explainerSegments } : {}),
+    ...(slides ? { slides } : {}),
+    ...(draft.trace && typeof draft.trace === 'object'
+      ? { trace: cloneStudyExecutionTrace(draft.trace as StudyExecutionTrace) }
+      : {}),
+    malleableControls: sanitizeMalleableControls(
+      draft.malleableControls ?? base.malleableControls,
+      base.malleableControls ?? DEFAULT_STUDY_MALLEABLE_CONTROLS
+    ),
     state: {
       ...base.state,
       selectedNodeId: nextSelectedNodeId,
@@ -698,7 +1938,7 @@ function normalizePatchedSpec(draft: Record<string, unknown>, base: StudyArtifac
         visibility: [...base._meta.ui.visibility],
       },
     },
-  };
+  });
 }
 
 export function applyStudyArtifactJsonPatch(

@@ -15,13 +15,103 @@ import { summarizeReversePrimitivesOverview } from "../../lib/mcp-reverse-primit
 import { summarizeCrossSiteTrustPosture } from "../../lib/mcp-cross-site-trust-core.mjs";
 import {
   DEFAULT_MCP_WEB_SURFACES,
+  STUDY_MISCONCEPTION_LABELS,
+  STUDY_SCAFFOLDING_STAGE_LABELS,
   buildStudyPatchPresets,
   canRenderMcpAppsUi,
+  checkSymbolLedgerConsistency,
   compileMcpWebSurfaceTools,
   isMcpAppsUiContent,
   isMcpUiResourceUri,
 } from "../../lib/mcp-protocol-core.mjs";
 import { createStudyUiBridgeHost, type StudyBridgeEventRecord } from "./mcp-study-bridge.js";
+
+interface WorkbenchLedgerEntry {
+  id?: string;
+  symbol?: string;
+  meaning?: string;
+  colorToken?: string;
+  colorHex?: string;
+  units?: string;
+  role?: string;
+}
+
+interface WorkbenchPedagogyPlan {
+  plannedBeforeRender?: boolean;
+  ledgerVersion?: number;
+  notationRule?: string;
+}
+
+interface WorkbenchScaffoldingState {
+  attemptCount?: number;
+  hintTier?: number;
+  stage?: string;
+  misconceptionTag?: string;
+  misconceptionLabel?: string;
+  activePrompt?: string;
+  answerWithheld?: boolean;
+}
+
+interface WorkbenchRavChecklistItem {
+  id?: string;
+  label?: string;
+  passed?: boolean;
+  score?: number;
+  details?: string;
+}
+
+interface WorkbenchRavRevision {
+  attempt?: number;
+  patchId?: string;
+  rationale?: string;
+  targetDefects?: string[];
+  repairedLedgerCount?: number;
+  ts?: string;
+}
+
+interface WorkbenchRavCapture {
+  stage?: string;
+  label?: string;
+  activeView?: string;
+  summaryText?: string;
+  stateChanged?: boolean;
+  screenshotDataUrl?: string;
+  domDiagnostics?: {
+    overflowPx?: number;
+    overlappingPairs?: unknown[];
+    clippedElements?: unknown[];
+    consoleErrors?: unknown[];
+  };
+}
+
+interface WorkbenchRavSummary {
+  verified?: boolean;
+  passed?: boolean;
+  runner?: string;
+  vlmUsed?: boolean;
+  revisionCount?: number;
+  maxRevisions?: number;
+  overallScore?: number;
+  domSummary?: {
+    maxOverflowPx?: number;
+    overlapCount?: number;
+    clippedCount?: number;
+    consoleErrorCount?: number;
+    interactiveStagesChanged?: number;
+  };
+  checklist?: WorkbenchRavChecklistItem[];
+  revisions?: WorkbenchRavRevision[];
+  verifiedAt?: string;
+}
+
+interface WorkbenchRavReport extends WorkbenchRavSummary {
+  artifactId?: string;
+  resourceUri?: string;
+  specVersion?: number;
+  vlmSummary?: string;
+  durationMs?: number;
+  captures?: WorkbenchRavCapture[];
+}
 import {
   buildToolArgsTemplate,
   formatGuardPresetPayload,
@@ -74,8 +164,16 @@ let mcpAppsStatusMsg = "";
 let mcpStudyCreating = false;
 let mcpStudyPatching = false;
 let mcpStudyPatchStatusMsg = "";
+let mcpStudyPedagogyLoading = false;
+let mcpStudyPedagogyStatusMsg = "";
+let mcpStudyRavLoading = false;
+let mcpStudyRavStatusMsg = "";
+let mcpStudyRavShowCaptures = false;
+let mcpStudyRavReport: WorkbenchRavReport | null = null;
 let mcpStudyShowSpec = false;
 let mcpStudyBridgeEvents: StudyBridgeEventRecord[] = [];
+let mcpStudyActiveProvenance: Record<string, unknown> | null = null;
+let mcpStudyActiveMcpContext: Record<string, unknown> | null = null;
 const studyBridgeHost = createStudyUiBridgeHost();
 let mcpScsStatusMsg = "";
 
@@ -1883,7 +1981,12 @@ function renderMcpAppsPane(): void {
     const paramsCount = Array.isArray(activeStudyArtifact.parameters) ? activeStudyArtifact.parameters.length : 0;
     const refsCount = Array.isArray(activeStudyArtifact.sourceRefs) ? activeStudyArtifact.sourceRefs.length : 0;
     if (specSummaryEl) {
-      specSummaryEl.textContent = `${activeStudyArtifact.uri} · v${Number(activeStudyArtifact.version || 1)} · ${conceptsCount} concepts · ${edgesCount} edges · ${stepsCount} steps · ${qsCount} Q · ${paramsCount} params · ${refsCount} refs`;
+      const mc = activeStudyArtifact.malleableControls;
+      const mcLabel =
+        mc && typeof mc === "object"
+          ? ` · ${String(mc.depth || "balanced")}/${String(mc.abstraction || "analogy")}/${String(mc.scaffoldLevel || "hint_only")}/${String(mc.analogyDomain || "everyday")}`
+          : "";
+      specSummaryEl.textContent = `${activeStudyArtifact.uri} · v${Number(activeStudyArtifact.version || 1)} · ${conceptsCount} concepts · ${edgesCount} edges · ${stepsCount} steps · ${qsCount} Q · ${paramsCount} params · ${refsCount} refs${mcLabel}`;
     }
     if (toggleSpecBtn) {
       toggleSpecBtn.textContent = mcpStudyShowSpec ? "Hide Canonical Spec" : "View Canonical Spec";
@@ -1932,6 +2035,381 @@ function renderMcpAppsPane(): void {
         }
       }
     }
+    const pedPanelEl = domEl("mcpStudyPedagogyPanel");
+    const pedSummaryEl = domEl("mcpStudyPedagogySummary");
+    const ledgerListEl = domEl("mcpStudySymbolLedgerList");
+    const scafSummaryEl = domEl("mcpStudyScaffoldingSummary");
+    const scafPromptEl = domEl("mcpStudyScaffoldingPrompt");
+    const pedStatusEl = domEl("mcpStudyPedagogyStatus");
+    const planPedBtn = domEl("mcpStudyPlanPedagogyBtn") as HTMLButtonElement | null;
+    const escalateBtn = domEl("mcpStudyEscalateBtn") as HTMLButtonElement | null;
+
+    if (pedPanelEl) {
+      pedPanelEl.classList.remove("hidden");
+      const rawLedger = Array.isArray(activeStudyArtifact.symbolLedger)
+        ? (activeStudyArtifact.symbolLedger as WorkbenchLedgerEntry[])
+        : [];
+      const rawPlan =
+        activeStudyArtifact.pedagogyPlan && typeof activeStudyArtifact.pedagogyPlan === "object"
+          ? (activeStudyArtifact.pedagogyPlan as WorkbenchPedagogyPlan)
+          : null;
+      const consistency = checkSymbolLedgerConsistency({
+        symbolLedger: rawLedger,
+        concepts: Array.isArray(activeStudyArtifact.concepts) ? activeStudyArtifact.concepts : [],
+        chartSeries: Array.isArray(activeStudyArtifact.chartSeries) ? activeStudyArtifact.chartSeries : [],
+      });
+      if (pedSummaryEl) {
+        const planVer = rawPlan?.ledgerVersion ? `Ledger v${rawPlan.ledgerVersion}` : "Ledger ready";
+        const plannedTag = rawPlan?.plannedBeforeRender !== false ? "Planned before render" : "Pending plan";
+        pedSummaryEl.textContent = `${planVer} · ${rawLedger.length} symbol(s) · ${consistency.coveragePct}% coverage · ${plannedTag}`;
+      }
+      if (ledgerListEl) {
+        ledgerListEl.replaceChildren();
+        if (!rawLedger.length) {
+          const emptyEl = document.createElement("div");
+          emptyEl.className = "mcp-study-log-empty meta";
+          emptyEl.textContent = "No symbols in ledger yet. Click Plan Symbol Ledger to generate symbol mappings.";
+          ledgerListEl.appendChild(emptyEl);
+        } else {
+          for (const entry of rawLedger) {
+            const item = document.createElement("div");
+            item.className = "mcp-study-ledger-item";
+
+            const top = document.createElement("div");
+            top.className = "mcp-study-ledger-top";
+
+            const swatch = document.createElement("span");
+            swatch.className = "mcp-study-ledger-swatch";
+            swatch.style.backgroundColor = String(entry.colorHex || "#3b82f6");
+            swatch.setAttribute("aria-hidden", "true");
+
+            const symEl = document.createElement("span");
+            symEl.className = "mcp-study-ledger-sym";
+            symEl.textContent = String(entry.symbol || "x");
+
+            const tokenEl = document.createElement("span");
+            tokenEl.className = "meta";
+            tokenEl.textContent = String(entry.colorToken || "blue");
+
+            const unitsEl = document.createElement("span");
+            unitsEl.className = "mcp-study-ledger-units tabular";
+            unitsEl.textContent = String(entry.units || "units");
+
+            top.appendChild(swatch);
+            top.appendChild(symEl);
+            top.appendChild(tokenEl);
+            top.appendChild(unitsEl);
+
+            const meaningEl = document.createElement("div");
+            meaningEl.className = "mcp-study-ledger-meaning";
+            meaningEl.textContent = `${String(entry.meaning || "")} (${String(entry.role || "variable")})`;
+
+            item.appendChild(top);
+            item.appendChild(meaningEl);
+            ledgerListEl.appendChild(item);
+          }
+        }
+      }
+
+      const activeState = (activeStudyArtifact.state && typeof activeStudyArtifact.state === "object"
+        ? activeStudyArtifact.state
+        : {}) as Record<string, unknown>;
+      const scaf =
+        activeState.scaffolding && typeof activeState.scaffolding === "object"
+          ? (activeState.scaffolding as WorkbenchScaffoldingState)
+          : null;
+      const attemptCount = Number(scaf?.attemptCount ?? activeState.attemptCount ?? activeState.attempts ?? 0);
+      const hintTier = Number(scaf?.hintTier ?? activeState.hintTier ?? 0);
+      const stageKey = String(scaf?.stage || "initial");
+      const stageMap = STUDY_SCAFFOLDING_STAGE_LABELS as Record<string, string>;
+      const miscMap = STUDY_MISCONCEPTION_LABELS as Record<string, string>;
+      const stageLabel = stageMap[stageKey] || "Cold Probe";
+      const miscKey = String(scaf?.misconceptionTag || activeState.misconceptionTag || "none");
+      const miscLabel = String(
+        scaf?.misconceptionLabel || miscMap[miscKey] || "None recorded"
+      );
+      const guardLabel = scaf?.answerWithheld === false ? "Answer revealed" : "Answer withheld";
+
+      if (scafSummaryEl) {
+        scafSummaryEl.textContent = `Attempt #${attemptCount} · Hint Tier ${hintTier}/4 · ${stageLabel} · ${guardLabel} · Misconception: ${miscLabel}`;
+      }
+      if (scafPromptEl) {
+        scafPromptEl.textContent = String(
+          scaf?.activePrompt ||
+            "Submit an answer or request a hint inside the widget to step through Socratic Question -> Structural Hint -> Faded Worked Example -> Full Reveal."
+        );
+      }
+      if (pedStatusEl) {
+        pedStatusEl.textContent = mcpStudyPedagogyStatusMsg || (rawPlan?.notationRule || "");
+      }
+      if (planPedBtn) {
+        planPedBtn.disabled = mcpStudyPedagogyLoading;
+        planPedBtn.textContent = mcpStudyPedagogyLoading ? "Planning..." : "Plan Symbol Ledger";
+      }
+      if (escalateBtn) {
+        escalateBtn.disabled = mcpStudyPedagogyLoading || hintTier >= 4;
+        escalateBtn.textContent = mcpStudyPedagogyLoading
+          ? "Updating..."
+          : hintTier >= 4
+            ? "Tier 4 · Max Revealed"
+            : "Escalate Scaffolding Tier";
+      }
+    }
+
+    const ravPanelEl = domEl("mcpStudyRavPanel");
+    const ravSummaryEl = domEl("mcpStudyRavSummary");
+    const ravMetricsEl = domEl("mcpStudyRavMetrics");
+    const ravChecklistEl = domEl("mcpStudyRavChecklist");
+    const ravRevisionsEl = domEl("mcpStudyRavRevisions");
+    const ravCapturesEl = domEl("mcpStudyRavCaptures");
+    const ravStatusEl = domEl("mcpStudyRavStatus");
+    const verifyRavBtn = domEl("mcpStudyVerifyRavBtn") as HTMLButtonElement | null;
+    const testDefectBtn = domEl("mcpStudyTestRavDefectBtn") as HTMLButtonElement | null;
+    const toggleCapsBtn = domEl("mcpStudyRavToggleCapsBtn") as HTMLButtonElement | null;
+
+    if (ravPanelEl) {
+      ravPanelEl.classList.remove("hidden");
+      const activeRavReport =
+        (mcpStudyRavReport && (!mcpStudyRavReport.resourceUri || mcpStudyRavReport.resourceUri === activeStudyArtifact.uri)
+          ? mcpStudyRavReport
+          : null) ||
+        (rendered?.kind === "study_artifact" && rendered?.uri === activeStudyArtifact.uri && rendered?.ravReport
+          ? (rendered.ravReport as WorkbenchRavReport)
+          : null);
+      const ravData: WorkbenchRavSummary | null =
+        activeRavReport ||
+        (activeStudyArtifact.ravSummary as WorkbenchRavSummary | null) ||
+        (activeStudyArtifact.state?.ravSummary as WorkbenchRavSummary | null) ||
+        null;
+
+      if (verifyRavBtn) {
+        verifyRavBtn.disabled = mcpStudyRavLoading;
+        verifyRavBtn.textContent = mcpStudyRavLoading ? "Verifying..." : "Run RaV Self-Check";
+      }
+      if (testDefectBtn) {
+        testDefectBtn.disabled = mcpStudyRavLoading;
+        testDefectBtn.textContent = mcpStudyRavLoading ? "Revising..." : "Test Defect Self-Correction";
+      }
+      if (toggleCapsBtn) {
+        const capCount = Array.isArray(activeRavReport?.captures) ? activeRavReport.captures.length : 0;
+        toggleCapsBtn.disabled = capCount === 0;
+        toggleCapsBtn.setAttribute("aria-pressed", String(mcpStudyRavShowCaptures && capCount > 0));
+        toggleCapsBtn.textContent =
+          capCount > 0
+            ? (mcpStudyRavShowCaptures ? `Hide Temporal Captures (${capCount})` : `View Temporal Captures (${capCount})`)
+            : "View Temporal Captures";
+      }
+
+      if (ravSummaryEl) {
+        if (ravData && ravData.verified) {
+          const verdict = ravData.passed ? "PASSED" : "NEEDS REVIEW";
+          const vlmTag = ravData.vlmUsed ? " · VLM Critic" : " · Deterministic Critic";
+          ravSummaryEl.textContent = `${verdict} (${Number(ravData.overallScore || 0)}/100) · ${String(ravData.runner || "headless_chromium")}${vlmTag} · Revisions ${Number(ravData.revisionCount || 0)}/${Number(ravData.maxRevisions || 2)}`;
+        } else {
+          ravSummaryEl.textContent = "Pre-serve RaV pending: click Run RaV Self-Check or Render Widget to run temporal Chromium inspection.";
+        }
+      }
+
+      if (ravMetricsEl) {
+        ravMetricsEl.replaceChildren();
+        const ds = ravData?.domSummary || {};
+        const kpiPairs: Array<{ label: string; val: string }> = ravData && ravData.verified
+          ? [
+              { label: "RaV Score", val: `${Number(ravData.overallScore || 0)} / 100` },
+              { label: "Horizontal Overflow", val: `${Number(ds.maxOverflowPx || 0)} px` },
+              { label: "AABB Overlaps", val: String(Number(ds.overlapCount || 0)) },
+              { label: "Console Errors", val: String(Number(ds.consoleErrorCount || 0)) },
+              { label: "Revisions Applied", val: `${Number(ravData.revisionCount || 0)} / ${Number(ravData.maxRevisions || 2)}` },
+            ]
+          : [
+              { label: "RaV Score", val: "Pending" },
+              { label: "Horizontal Overflow", val: "—" },
+              { label: "AABB Overlaps", val: "—" },
+              { label: "Console Errors", val: "—" },
+              { label: "Revisions Applied", val: "0 / 2" },
+            ];
+        for (const k of kpiPairs) {
+          const cell = document.createElement("div");
+          cell.className = "tutor-mcp-metric-cell";
+          const lbl = document.createElement("div");
+          lbl.className = "tutor-mcp-metric-label";
+          lbl.textContent = k.label;
+          const val = document.createElement("div");
+          val.className = "tutor-mcp-metric-val";
+          val.textContent = k.val;
+          cell.appendChild(lbl);
+          cell.appendChild(val);
+          ravMetricsEl.appendChild(cell);
+        }
+      }
+
+      if (ravChecklistEl) {
+        ravChecklistEl.replaceChildren();
+        const items = Array.isArray(ravData?.checklist) ? ravData.checklist : [];
+        if (!items.length) {
+          const empty = document.createElement("div");
+          empty.className = "mcp-study-log-empty meta";
+          empty.textContent = "Checklist diagnostics populate after Chromium temporal verification runs.";
+          ravChecklistEl.appendChild(empty);
+        } else {
+          for (const item of items) {
+            const box = document.createElement("div");
+            box.className = `mcp-study-rav-check-item ${item.passed ? "ok" : "warn"}`;
+            const top = document.createElement("div");
+            top.className = "mcp-study-log-head";
+            const strong = document.createElement("strong");
+            strong.textContent = String(item.label || item.id || "Check");
+            const badge = document.createElement("span");
+            badge.className = "meta tabular";
+            badge.textContent = `${item.passed ? "PASS" : "REVISE"} · ${Number(item.score || 0)}/100`;
+            top.appendChild(strong);
+            top.appendChild(badge);
+            const det = document.createElement("div");
+            det.className = "meta tabular";
+            det.textContent = String(item.details || "");
+            box.appendChild(top);
+            box.appendChild(det);
+            ravChecklistEl.appendChild(box);
+          }
+        }
+      }
+
+      if (ravRevisionsEl) {
+        ravRevisionsEl.replaceChildren();
+        const revs = Array.isArray(ravData?.revisions) ? ravData.revisions : [];
+        if (!revs.length) {
+          const cleanNote = document.createElement("div");
+          cleanNote.className = "mcp-study-log-empty meta";
+          cleanNote.textContent = ravData?.verified
+            ? "0 revision patches needed — initial render passed all 5 RaV visual & pedagogy checks."
+            : "Revision trace will list up to 2 targeted code/override patches if any layout or ledger defect is flagged.";
+          ravRevisionsEl.appendChild(cleanNote);
+        } else {
+          for (const rev of revs) {
+            const row = document.createElement("div");
+            row.className = "mcp-study-log-row";
+            const top = document.createElement("div");
+            top.className = "mcp-study-log-head";
+            const title = document.createElement("strong");
+            title.textContent = `Patch #${Number(rev.attempt || 1)} (${String(rev.patchId || "rav-patch")})`;
+            const tag = document.createElement("span");
+            tag.className = "meta tabular";
+            tag.textContent = Array.isArray(rev.targetDefects) ? rev.targetDefects.join(", ") : "";
+            top.appendChild(title);
+            top.appendChild(tag);
+            const desc = document.createElement("div");
+            desc.className = "meta";
+            desc.textContent = String(rev.rationale || "");
+            row.appendChild(top);
+            row.appendChild(desc);
+            ravRevisionsEl.appendChild(row);
+          }
+        }
+      }
+
+      if (ravCapturesEl) {
+        const caps = Array.isArray(activeRavReport?.captures) ? activeRavReport.captures : [];
+        const showCaps = Boolean(mcpStudyRavShowCaptures && caps.length > 0);
+        ravCapturesEl.classList.toggle("hidden", !showCaps);
+        ravCapturesEl.replaceChildren();
+        if (showCaps) {
+          for (const cap of caps) {
+            const card = document.createElement("div");
+            card.className = "mcp-study-rav-cap-card";
+            const lbl = document.createElement("strong");
+            lbl.textContent = String(cap.label || cap.stage || "Stage");
+            card.appendChild(lbl);
+            const metaLine = document.createElement("div");
+            metaLine.className = "meta tabular";
+            const ov = Number(cap.domDiagnostics?.overflowPx || 0);
+            const ovl = Array.isArray(cap.domDiagnostics?.overlappingPairs) ? cap.domDiagnostics.overlappingPairs.length : 0;
+            metaLine.textContent = `View: ${String(cap.activeView || "map")} · Changed: ${cap.stateChanged ? "yes" : "initial"} · Overflow: ${ov}px · Overlaps: ${ovl}`;
+            card.appendChild(metaLine);
+            if (cap.screenshotDataUrl) {
+              const img = document.createElement("img");
+              img.className = "mcp-study-rav-cap-img";
+              img.alt = `Temporal capture: ${String(cap.label || cap.stage || "stage")}`;
+              img.src = String(cap.screenshotDataUrl);
+              card.appendChild(img);
+            }
+            ravCapturesEl.appendChild(card);
+          }
+        }
+      }
+
+      if (ravStatusEl) {
+        ravStatusEl.textContent = mcpStudyRavStatusMsg || String(activeRavReport?.vlmSummary || "");
+      }
+    }
+
+    const provPanelEl = domEl("mcpStudyProvenancePanel");
+    const provSummaryEl = domEl("mcpStudyProvenanceSummary");
+    const provBodyEl = domEl("mcpStudyProvenanceBody");
+    const provPreEl = domEl("mcpStudyProvenancePre");
+    const matchesActiveUri = (ctx: Record<string, unknown> | null | undefined) => {
+      if (!ctx) return false;
+      const uri = typeof ctx.resourceUri === "string" ? ctx.resourceUri : "";
+      return !uri || uri === activeStudyArtifact.uri;
+    };
+    const renderedMatchesActive = rendered?.kind === "study_artifact" && rendered.uri === activeStudyArtifact.uri;
+    const mcpCtx =
+      (matchesActiveUri(mcpStudyActiveMcpContext) ? mcpStudyActiveMcpContext : null) ||
+      (renderedMatchesActive ? (rendered.mcpContext as Record<string, unknown> | null) : null) ||
+      null;
+    const prov =
+      (mcpStudyActiveProvenance && (!mcpStudyActiveMcpContext || matchesActiveUri(mcpStudyActiveMcpContext))
+        ? mcpStudyActiveProvenance
+        : null) ||
+      (renderedMatchesActive ? (rendered.provenance as Record<string, unknown> | null) : null) ||
+      activeStudyArtifact?.state?.activeProvenance ||
+      activeStudyArtifact?.concepts?.[0]?.provenance ||
+      null;
+    if (provPanelEl) {
+      provPanelEl.classList.toggle("hidden", !prov);
+    }
+    if (prov && provBodyEl && provSummaryEl) {
+      const entityLabel = `${String(prov.entityType || "concept")}:${String(prov.entityId || "item")}`;
+      const chunkId = String(prov.sourceChunkId || "unanchored");
+      provSummaryEl.textContent = `Anchored to ${entityLabel} · chunk:${chunkId}`;
+      provBodyEl.replaceChildren();
+      const cells: Array<{ label: string; value: string; mono?: boolean }> = [
+        { label: "Source Chunk & Location", value: `${chunkId}${prov.sourceLocation ? ` · ${String(prov.sourceLocation)}` : ""}${prov.sourceTitle ? ` (${String(prov.sourceTitle)})` : ""}`, mono: true },
+        { label: "Formula", value: String(prov.formula || "—"), mono: true },
+        { label: "Live Data Slice", value: JSON.stringify(prov.dataSlice || {}), mono: true },
+        {
+          label: "Assumptions",
+          value: Array.isArray(prov.assumptions) && prov.assumptions.length
+            ? prov.assumptions.map((a: unknown) => String(a)).join(" · ")
+            : "Standard model assumptions apply",
+        },
+      ];
+      for (const c of cells) {
+        const cell = document.createElement("div");
+        cell.className = "mcp-study-prov-cell";
+        const lbl = document.createElement("div");
+        lbl.className = "mcp-study-prov-label";
+        lbl.textContent = c.label;
+        const val = document.createElement("div");
+        val.className = `mcp-study-prov-value${c.mono ? " mcp-study-prov-mono" : ""}`;
+        val.textContent = c.value;
+        cell.appendChild(lbl);
+        cell.appendChild(val);
+        provBodyEl.appendChild(cell);
+      }
+      if (provPreEl) {
+        const ctxPayload = mcpCtx || {
+          resourceUri: activeStudyArtifact.uri,
+          specVersion: activeStudyArtifact.version,
+          anchored: true,
+          ...prov,
+        };
+        provPreEl.textContent = formatJsonPreview(ctxPayload);
+      }
+    }
+  } else {
+    domEl("mcpStudyPedagogyPanel")?.classList.add("hidden");
+    domEl("mcpStudyRavPanel")?.classList.add("hidden");
+    domEl("mcpStudyProvenancePanel")?.classList.add("hidden");
   }
 
   if (hostEl) {
@@ -1941,6 +2419,8 @@ function renderMcpAppsPane(): void {
       if (hostEl.dataset.renderedSig !== sig) {
         hostEl.dataset.renderedSig = sig;
         if (rendered.kind === "study_artifact") {
+          mcpStudyActiveProvenance = (rendered.provenance as Record<string, unknown> | null) || (rendered.state?.activeProvenance as Record<string, unknown> | null) || null;
+          mcpStudyActiveMcpContext = (rendered.mcpContext as Record<string, unknown> | null) || null;
           unmountSandboxedSrcdocIframe(hostEl);
           studyBridgeHost.mount(hostEl, {
             title: String(rendered.title || rendered.uri || "Study Artifact"),
@@ -1963,6 +2443,46 @@ function renderMcpAppsPane(): void {
               if (appState.mcpAppsRendered) {
                 appState.mcpAppsRendered = { ...appState.mcpAppsRendered, state: nextState };
               }
+            },
+            onArtifactUpdated: (nextArtifact, eventType) => {
+              const nextUri = String(nextArtifact.uri || "");
+              const prevData = appState.mcpAppsSurfacesData || {};
+              const prevList = Array.isArray(prevData.studyArtifacts) ? prevData.studyArtifacts : [];
+              const nextList = prevList.some((a: Record<string, unknown>) => a?.uri === nextUri)
+                ? prevList.map((a: Record<string, unknown>) => (a?.uri === nextUri ? nextArtifact : a))
+                : [nextArtifact, ...prevList];
+              appState.mcpAppsSurfacesData = { ...prevData, studyArtifacts: nextList };
+              if (appState.mcpAppsRendered) {
+                appState.mcpAppsRendered = {
+                  ...appState.mcpAppsRendered,
+                  artifact: nextArtifact,
+                  state: (nextArtifact.state as Record<string, unknown>) || appState.mcpAppsRendered.state,
+                };
+              }
+              if (eventType === "malleable_controls_changed") {
+                mcpStudyPatchStatusMsg = `Malleable controls updated ${nextUri} in place -> v${Number(nextArtifact.version || 1)}`;
+              }
+              if (
+                eventType === "malleable_controls_changed" ||
+                eventType === "symbol_selected" ||
+                eventType === "scaffold_escalated" ||
+                eventType === "request_hint" ||
+                eventType === "answer_submitted"
+              ) {
+                renderMcpAppsPane();
+              }
+            },
+            onProvenanceUpdated: (nextProv, nextCtx) => {
+              mcpStudyActiveProvenance = nextProv;
+              mcpStudyActiveMcpContext = nextCtx;
+              if (appState.mcpAppsRendered) {
+                appState.mcpAppsRendered = {
+                  ...appState.mcpAppsRendered,
+                  provenance: nextProv,
+                  mcpContext: nextCtx,
+                };
+              }
+              renderMcpAppsPane();
             },
           });
         } else {
@@ -3867,6 +4387,8 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
     appsSurfSel.addEventListener("change", () => {
       const opt = getSelectedMcpAppOption();
       if (opt?.uri) appState.mcpAppsSelectedUri = opt.uri;
+      mcpStudyActiveProvenance = null;
+      mcpStudyActiveMcpContext = null;
       mcpAppsStatusMsg = "";
       renderMcpAppsPane();
     });
@@ -3909,6 +4431,9 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
         }).catch(() => null);
         const data = await resp?.json().catch(() => ({}));
         if (resp?.ok && data?.srcdoc) {
+          if (data.ravReport) {
+            mcpStudyRavReport = data.ravReport as WorkbenchRavReport;
+          }
           appState.mcpAppsRendered = data;
           mcpAppsStatusMsg = `Mounted ${data.kind === "declarative_surface" ? "MCP-Web Surface" : "Sandboxed MCP App"} (${data.uri || opt.uri}) · Strict CSP`;
         } else {
@@ -3948,6 +4473,9 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
         const data = await resp?.json().catch(() => ({}));
         if (resp?.ok && data?.rendered?.srcdoc) {
           if (titleInput) titleInput.value = "";
+          if (data.ravReport) {
+            mcpStudyRavReport = data.ravReport as WorkbenchRavReport;
+          }
           const prevData = appState.mcpAppsSurfacesData || {};
           const prevList = Array.isArray(prevData.studyArtifacts) ? prevData.studyArtifacts : [];
           appState.mcpAppsSurfacesData = {
@@ -4017,6 +4545,17 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
     toggleSpecBtn.addEventListener("click", () => {
       mcpStudyShowSpec = !mcpStudyShowSpec;
       renderMcpAppsPane();
+    });
+  }
+
+  const copyProvBtn = domEl("mcpStudyCopyProvBtn");
+  if (copyProvBtn && !copyProvBtn.dataset.bound) {
+    copyProvBtn.dataset.bound = "1";
+    copyProvBtn.addEventListener("click", () => {
+      const preEl = domEl("mcpStudyProvenancePre");
+      const text = String(preEl?.textContent || "").trim();
+      if (!text) return;
+      void copyText(text, copyProvBtn);
     });
   }
 
@@ -4106,6 +4645,241 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
         mcpStudyPatching = false;
         renderMcpAppsPane();
       }
+    });
+  }
+
+  const planPedagogyBtn = domEl("mcpStudyPlanPedagogyBtn");
+  if (planPedagogyBtn && !planPedagogyBtn.dataset.bound) {
+    planPedagogyBtn.dataset.bound = "1";
+    planPedagogyBtn.addEventListener("click", async () => {
+      const art = resolveActiveStudyArtifact();
+      if (!art) {
+        mcpStudyPedagogyStatusMsg = "Create or select a ui://study/ artifact before planning its symbol ledger.";
+        renderMcpAppsPane();
+        return;
+      }
+      const liveRendered = appState.mcpAppsRendered;
+      const liveNonce =
+        liveRendered?.kind === "study_artifact" && liveRendered?.uri === art.uri
+          ? String(liveRendered.bridgeNonce || "")
+          : "";
+      mcpStudyPedagogyLoading = true;
+      mcpStudyPedagogyStatusMsg = `Planning Symbol Ledger for ${art.uri} via plan_study_pedagogy...`;
+      renderMcpAppsPane();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/apps/study/pedagogy`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            artifactId: art.id,
+            resourceUri: art.uri,
+            ...(liveNonce ? { bridgeNonce: liveNonce } : {}),
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok && data?.ok && data?.artifact) {
+          const prevData = appState.mcpAppsSurfacesData || {};
+          const prevList = Array.isArray(prevData.studyArtifacts) ? prevData.studyArtifacts : [];
+          appState.mcpAppsSurfacesData = {
+            ...prevData,
+            studyArtifacts: [
+              data.artifact,
+              ...prevList.filter((a: Record<string, unknown>) => a?.uri !== data.resourceUri),
+            ],
+          };
+          if (Array.isArray(data.events)) {
+            mcpStudyBridgeEvents = data.events;
+          }
+          const hostEl = domEl("mcpAppsSandboxHost");
+          const pushedInPlace =
+            liveRendered?.kind === "study_artifact" &&
+            liveRendered?.uri === data.resourceUri &&
+            studyBridgeHost.sendSpecPatch(hostEl, data.artifact, String(data.rendered?.bridgeNonce || liveNonce));
+          if (pushedInPlace) {
+            appState.mcpAppsRendered = {
+              ...liveRendered,
+              title: data.artifact.title,
+              state: data.artifact.state,
+              artifact: data.artifact,
+            };
+          } else if (data.rendered?.srcdoc) {
+            appState.mcpAppsSelectedUri = String(data.resourceUri || "");
+            appState.mcpAppsRendered = data.rendered;
+          }
+          const cov = Number(data.consistency?.coveragePct ?? 100);
+          mcpStudyPedagogyStatusMsg = `Symbol Ledger v${Number(data.pedagogyPlan?.ledgerVersion || 1)} verified (${cov}% consistency across concepts, graph & series).`;
+        } else {
+          mcpStudyPedagogyStatusMsg = String(data?.error || `Pedagogy plan failed (HTTP ${resp?.status || 0}).`);
+        }
+      } finally {
+        mcpStudyPedagogyLoading = false;
+        renderMcpAppsPane();
+      }
+    });
+  }
+
+  const escalateScaffoldBtn = domEl("mcpStudyEscalateBtn");
+  if (escalateScaffoldBtn && !escalateScaffoldBtn.dataset.bound) {
+    escalateScaffoldBtn.dataset.bound = "1";
+    escalateScaffoldBtn.addEventListener("click", async () => {
+      const art = resolveActiveStudyArtifact();
+      if (!art) {
+        mcpStudyPedagogyStatusMsg = "Create or select a ui://study/ artifact before escalating scaffolding.";
+        renderMcpAppsPane();
+        return;
+      }
+      const liveRendered = appState.mcpAppsRendered;
+      const liveNonce =
+        liveRendered?.kind === "study_artifact" && liveRendered?.uri === art.uri
+          ? String(liveRendered.bridgeNonce || "")
+          : "";
+      mcpStudyPedagogyLoading = true;
+      mcpStudyPedagogyStatusMsg = `Escalating cognitive scaffolding for ${art.uri} via escalate_scaffolding...`;
+      renderMcpAppsPane();
+      try {
+        const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/apps/study/scaffold`, {
+          method: "POST",
+          headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify({
+            artifactId: art.id,
+            resourceUri: art.uri,
+            action: "request_hint",
+            ...(liveNonce ? { bridgeNonce: liveNonce } : {}),
+          }),
+        }).catch(() => null);
+        const data = await resp?.json().catch(() => ({}));
+        if (resp?.ok && data?.ok && data?.artifact) {
+          const prevData = appState.mcpAppsSurfacesData || {};
+          const prevList = Array.isArray(prevData.studyArtifacts) ? prevData.studyArtifacts : [];
+          appState.mcpAppsSurfacesData = {
+            ...prevData,
+            studyArtifacts: [
+              data.artifact,
+              ...prevList.filter((a: Record<string, unknown>) => a?.uri !== data.resourceUri),
+            ],
+          };
+          if (Array.isArray(data.events)) {
+            mcpStudyBridgeEvents = data.events;
+          }
+          const hostEl = domEl("mcpAppsSandboxHost");
+          const pushedInPlace =
+            liveRendered?.kind === "study_artifact" &&
+            liveRendered?.uri === data.resourceUri &&
+            studyBridgeHost.sendSpecPatch(hostEl, data.artifact, String(data.rendered?.bridgeNonce || liveNonce));
+          if (pushedInPlace) {
+            appState.mcpAppsRendered = {
+              ...liveRendered,
+              title: data.artifact.title,
+              state: data.artifact.state,
+              artifact: data.artifact,
+            };
+          } else if (data.rendered?.srcdoc) {
+            appState.mcpAppsSelectedUri = String(data.resourceUri || "");
+            appState.mcpAppsRendered = data.rendered;
+          }
+          const scaf = data.scaffolding as WorkbenchScaffoldingState | undefined;
+          const stageKey = String(scaf?.stage || "initial");
+          const stageMap = STUDY_SCAFFOLDING_STAGE_LABELS as Record<string, string>;
+          mcpStudyPedagogyStatusMsg = `${stageMap[stageKey] || stageKey} (Tier ${Number(scaf?.hintTier ?? 0)}/4) active.`;
+        } else {
+          mcpStudyPedagogyStatusMsg = String(data?.error || `Scaffolding escalation failed (HTTP ${resp?.status || 0}).`);
+        }
+      } finally {
+        mcpStudyPedagogyLoading = false;
+        renderMcpAppsPane();
+      }
+    });
+  }
+
+  const runRavVerificationFromUi = async (
+    simulateDefect: "svg_crowding" | "overflow" | "ledger_drift" | null
+  ): Promise<void> => {
+    const art = resolveActiveStudyArtifact();
+    if (!art) {
+      mcpStudyRavStatusMsg = "Create or select a ui://study/ artifact before running RaV verification.";
+      renderMcpAppsPane();
+      return;
+    }
+    const liveRendered = appState.mcpAppsRendered;
+    const liveNonce =
+      liveRendered?.kind === "study_artifact" && liveRendered?.uri === art.uri
+        ? String(liveRendered.bridgeNonce || "")
+        : "";
+    mcpStudyRavLoading = true;
+    mcpStudyRavStatusMsg = simulateDefect
+      ? `Simulating "${simulateDefect}" defect and running closed-loop Chromium RaV self-correction on ${art.uri}...`
+      : `Running Writer -> Renderer -> Reviewer -> Reviser Chromium check on ${art.uri}...`;
+    renderMcpAppsPane();
+    try {
+      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/apps/study/verify`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          artifactId: art.id,
+          resourceUri: art.uri,
+          ...(simulateDefect ? { simulateDefect } : {}),
+          ...(liveNonce ? { bridgeNonce: liveNonce } : {}),
+        }),
+      }).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      if (resp?.ok && data?.ok && data?.ravReport) {
+        const rep = data.ravReport as WorkbenchRavReport;
+        mcpStudyRavReport = rep;
+        if (Array.isArray(rep.captures) && rep.captures.length > 0 && simulateDefect) {
+          mcpStudyRavShowCaptures = true;
+        }
+        if (data.artifact) {
+          const prevData = appState.mcpAppsSurfacesData || {};
+          const prevList = Array.isArray(prevData.studyArtifacts) ? prevData.studyArtifacts : [];
+          appState.mcpAppsSurfacesData = {
+            ...prevData,
+            studyArtifacts: [
+              data.artifact,
+              ...prevList.filter((a: Record<string, unknown>) => a?.uri !== data.resourceUri),
+            ],
+          };
+        }
+        if (Array.isArray(data.events)) {
+          mcpStudyBridgeEvents = data.events;
+        }
+        if (data.rendered?.srcdoc) {
+          appState.mcpAppsSelectedUri = String(data.resourceUri || "");
+          appState.mcpAppsRendered = data.rendered;
+        }
+        mcpStudyRavStatusMsg = rep.passed
+          ? `RaV verified (${rep.overallScore}/100 · ${rep.revisionCount} patch(es) · ${rep.durationMs || 0}ms). ${rep.vlmSummary || ""}`
+          : `RaV completed with warnings (${rep.overallScore}/100 · ${rep.revisionCount} patch(es)). ${rep.vlmSummary || ""}`;
+      } else {
+        mcpStudyRavStatusMsg = String(data?.error || `RaV verification failed (HTTP ${resp?.status || 0}).`);
+      }
+    } finally {
+      mcpStudyRavLoading = false;
+      renderMcpAppsPane();
+    }
+  };
+
+  const verifyRavBtn = domEl("mcpStudyVerifyRavBtn");
+  if (verifyRavBtn && !verifyRavBtn.dataset.bound) {
+    verifyRavBtn.dataset.bound = "1";
+    verifyRavBtn.addEventListener("click", () => {
+      void runRavVerificationFromUi(null);
+    });
+  }
+
+  const testRavDefectBtn = domEl("mcpStudyTestRavDefectBtn");
+  if (testRavDefectBtn && !testRavDefectBtn.dataset.bound) {
+    testRavDefectBtn.dataset.bound = "1";
+    testRavDefectBtn.addEventListener("click", () => {
+      void runRavVerificationFromUi("svg_crowding");
+    });
+  }
+
+  const toggleRavCapsBtn = domEl("mcpStudyRavToggleCapsBtn");
+  if (toggleRavCapsBtn && !toggleRavCapsBtn.dataset.bound) {
+    toggleRavCapsBtn.dataset.bound = "1";
+    toggleRavCapsBtn.addEventListener("click", () => {
+      mcpStudyRavShowCaptures = !mcpStudyRavShowCaptures;
+      renderMcpAppsPane();
     });
   }
 
