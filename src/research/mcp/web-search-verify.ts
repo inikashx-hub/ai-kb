@@ -1449,8 +1449,13 @@ export function formatRealtimeSearchMcpResult({
     if (parts.length) lines.push(`Evidence Rerank: ${parts.join(" | ")}`);
   }
   if (ambiguityFilter?.executed) {
+    const modeLabel = ambiguityFilter.dualOrder
+      ? "dual-order"
+      : ambiguityFilter.selectionMode === "dual_end"
+        ? "single-pass DualEnd"
+        : "single-pass";
     lines.push(
-      `Ambiguity Filter: ${ambiguityFilter.dualOrder ? "dual-order" : "single-pass"} (${ambiguityFilter.thinkingLevel}) | kept ${ambiguityFilter.keptCount}/${ambiguityFilter.poolSize}, dropped ${ambiguityFilter.droppedCount}`
+      `Ambiguity Filter: ${modeLabel} (${ambiguityFilter.thinkingLevel}) | kept ${ambiguityFilter.keptCount}/${ambiguityFilter.poolSize}, dropped ${ambiguityFilter.droppedCount}`
     );
   }
   if (residualSearch?.executed) {

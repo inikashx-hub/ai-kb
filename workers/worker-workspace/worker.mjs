@@ -4646,9 +4646,11 @@ export class WorkspaceDO {
               return { candidates: decision?.borderline || [], used: false, reason: dualGate.reason, model: FINAL_FILTER_MODEL, thinkingLevel: dualGate.thinkingLevel };
             }
             if (!dualGate.dualOrder) {
+              const useDualEnd = dualGate.selectionMode === "dual_end" && Boolean(dual.dualEnd);
+              const singlePayload = useDualEnd ? dual.dualEnd : dual.forward;
               const fwdOnly = await this.callWorkerGeminiJson({
-                prompt: dual.forward.prompt,
-                responseSchema: dual.forward.responseSchema,
+                prompt: singlePayload.prompt,
+                responseSchema: singlePayload.responseSchema,
                 thinkingLevel: dualGate.thinkingLevel,
                 signal: sig,
               }).catch(() => null);
@@ -4656,6 +4658,7 @@ export class WorkspaceDO {
               return {
                 forward: fwdOnly.parsed,
                 reverse: null,
+                selectionMode: singlePayload.selectionMode || "listwise",
                 reason: dualGate.reason,
                 model: fwdOnly.model || FINAL_FILTER_MODEL,
                 thinkingLevel: fwdOnly.thinkingLevel || dualGate.thinkingLevel,

@@ -13,6 +13,12 @@ export declare const CONTEXTPILOT_VERSION = 1;
 export declare const DEFAULT_CONTEXTPILOT_INDEX_MAX_ENTRIES = 160;
 export declare const DEFAULT_DEDUP_MIN_BYTES = 260;
 export declare function computePrefixHash61(payload: any): string;
+/**
+ * U-shaped ("Lost in the Middle", arXiv:2307.03172) positional reordering.
+ * Places strongest items at primacy/recency edges (0 -> front, 1 -> back,
+ * 2 -> second-from-front, 3 -> second-from-back, ...) and weakest in the middle.
+ */
+export declare function reorderLostInMiddle<T>(items?: T[]): T[];
 export declare function normalizeSourceIdentity(src?: any, fallbackIdx?: number): string;
 export declare function normalizeRetrievalHitKey(hit?: any, fallbackIdx?: number): string;
 export declare function createContextPilotIndex(raw?: any): {
@@ -116,7 +122,8 @@ export declare function canonicalizeSystemPromptSections({ trustedPolicyParts, s
 /**
  * Index and canonically order candidate retrieval/grounding blocks.
  */
-export declare function indexAndDeduplicateContextBlocks(blocks?: any[], priorContextIndex?: any, { round, turnIdx, preserveAdmissionOrder }?: {
+export declare function indexAndDeduplicateContextBlocks(blocks?: any[], priorContextIndex?: any, { round, turnIdx, preserveAdmissionOrder, lostInMiddleDelta }?: {
+    lostInMiddleDelta?: boolean | undefined;
     preserveAdmissionOrder?: boolean | undefined;
     round?: number | undefined;
     turnIdx?: number | undefined;
@@ -151,6 +158,7 @@ export declare function indexAndDeduplicateContextBlocks(blocks?: any[], priorCo
     orderedEntries: any[];
     deduplicatedCount: number;
     savedBytes: number;
+    lostInMiddleApplied: boolean;
     prefixStabilityRatio: number;
 };
 /**
@@ -224,6 +232,42 @@ export declare function stabilizeCoordinatorGrounding({ goal, searchResults, coh
         deltaCount: number;
         deduplicatedCount: number;
         savedBytes: number;
+        prefixHash: string;
+        lostInMiddleApplied?: undefined;
+    };
+} | {
+    text: string;
+    contextIndex: {
+        version: number;
+        nextCidSeq: number;
+        systemPrefixHash: string;
+        toolPrefixHash: string;
+        messagePrefixHash: string;
+        combinedPrefixHash: string;
+        toolOrder: string[];
+        sourceOrder: string[];
+        blocks: any[];
+        stats: {
+            totalLookups: number;
+            prefixHits: number;
+            prefixMisses: number;
+            deduplicatedBlocks: number;
+            savedBytes: number;
+            sharedPrefixTurns: number;
+            lastRound: number;
+            promptTokensTotal: number;
+            cachedTokensTotal: number;
+            lastCachedTokens: number;
+            lastPromptTokens: number;
+            kvCacheHitRatio: number;
+        };
+    };
+    stats: {
+        prefixHitCount: number;
+        deltaCount: number;
+        deduplicatedCount: number;
+        savedBytes: number;
+        lostInMiddleApplied: boolean;
         prefixHash: string;
     };
 };

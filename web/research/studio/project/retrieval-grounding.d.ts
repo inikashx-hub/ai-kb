@@ -116,6 +116,42 @@ export declare function buildCoordinatorRetrievalGroundingWithIndex({ goal, sear
         deduplicatedCount: number;
         savedBytes: number;
         prefixHash: string;
+        lostInMiddleApplied?: undefined;
+    };
+} | {
+    text: string;
+    contextIndex: {
+        version: number;
+        nextCidSeq: number;
+        systemPrefixHash: string;
+        toolPrefixHash: string;
+        messagePrefixHash: string;
+        combinedPrefixHash: string;
+        toolOrder: string[];
+        sourceOrder: string[];
+        blocks: any[];
+        stats: {
+            totalLookups: number;
+            prefixHits: number;
+            prefixMisses: number;
+            deduplicatedBlocks: number;
+            savedBytes: number;
+            sharedPrefixTurns: number;
+            lastRound: number;
+            promptTokensTotal: number;
+            cachedTokensTotal: number;
+            lastCachedTokens: number;
+            lastPromptTokens: number;
+            kvCacheHitRatio: number;
+        };
+    };
+    stats: {
+        prefixHitCount: number;
+        deltaCount: number;
+        deduplicatedCount: number;
+        savedBytes: number;
+        lostInMiddleApplied: boolean;
+        prefixHash: string;
     };
 };
 export declare function buildCoordinatorRetrievalGrounding({ goal, searchResults, coherentUnits, weakTopics, topFocus, semanticClusters, conflicts, contextIndex, priorContextIndex, maxChars, }?: any): string;

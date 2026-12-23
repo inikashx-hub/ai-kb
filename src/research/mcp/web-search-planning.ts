@@ -1,7 +1,7 @@
 // Parallel search planning, PromptPRF, LiR3AG tuples, KB catalog PRF expansion, RRF hybrid fusion, and residual search.
 
 import { decomposeQueryClausesDetailed, tokenizeQuery } from "../data/search/lexical.js";
-import { sanitizeRankerText } from "../data/search/rerank-cdu.js";
+import { normalizeDbsf, sanitizeRankerText } from "../data/search/rerank-cdu.js";
 import {
   matchesCurriculumPredicates,
   normalizeCurriculumPredicates,
@@ -1274,16 +1274,23 @@ export function fuseLocalAndWebHitsRrf({
   }));
 
   const cleanK = Math.max(1, Number(k) || 60);
+  const invRankScale = 1 / (cleanK + 1);
   const qToks = tokenizeQuery(String(query || "")).origTokens.filter(t => !RESIDUAL_DIRECTIVE_VERBS.has(t));
   const combined: Array<UnifiedSearchHit & { _lexOverlap: number }> = [];
 
+  const rawWebScores = cleanWeb.map(w => Math.max(0, Number(w.rrfScore ?? w.score ?? 0)));
+  const hasWebScores = rawWebScores.some(s => s > 0);
+  const normWebScores = hasWebScores
+    ? normalizeDbsf(rawWebScores)
+    : cleanWeb.map((_, idx) => (cleanK + 1) / (cleanK + idx + 1));
+
   cleanWeb.forEach((w, idx) => {
     const webRank = idx + 1;
-    const baseRrf = 1 / (cleanK + webRank);
+    const baseDbsf = (normWebScores[idx] ?? 0) * invRankScale;
     const internalNorm = Math.max(0, Math.min(0.004, Number(w.rrfScore || w.score || 0) * 0.004));
     const hay = `${w.title} ${w.quoteSpan || w.snippet}`.toLowerCase();
     const overlap = qToks.length ? qToks.filter(t => hay.includes(t)).length / qToks.length : 0;
-    const unifiedRrfScore = Number((baseRrf + internalNorm + overlap * 0.002).toFixed(6));
+    const unifiedRrfScore = Number((baseDbsf + internalNorm + overlap * 0.002).toFixed(6));
     combined.push({
       citeKey: w.citeKey,
       sourceKind: "web",
@@ -1311,14 +1318,20 @@ export function fuseLocalAndWebHitsRrf({
     });
   });
 
+  const rawLocalScores = cleanLocal.map(lh => Math.max(0, Number(lh.score ?? lh.rrfScore ?? 0)));
+  const hasLocalScores = rawLocalScores.some(s => s > 0);
+  const normLocalScores = hasLocalScores
+    ? normalizeDbsf(rawLocalScores)
+    : cleanLocal.map((_, idx) => (cleanK + 1) / (cleanK + idx + 1));
+
   cleanLocal.forEach((lh, idx) => {
     const localRank = idx + 1;
-    const baseRrf = 1 / (cleanK + localRank);
+    const baseDbsf = (normLocalScores[idx] ?? 0) * invRankScale;
     const internalNorm = Math.max(0, Math.min(0.004, Number(lh.score || lh.rrfScore || 0) * 0.004));
     const hay = `${lh.title} ${lh.subject || ""} ${lh.topicKey || ""} ${lh.snippet}`.toLowerCase();
     const overlap = qToks.length ? qToks.filter(t => hay.includes(t)).length / qToks.length : 0;
     const bridgeBonus = lh.viaGraph || lh.viaBridge ? 0.0008 : 0;
-    const unifiedRrfScore = Number((baseRrf + internalNorm + overlap * 0.002 + bridgeBonus).toFixed(6));
+    const unifiedRrfScore = Number((baseDbsf + internalNorm + overlap * 0.002 + bridgeBonus).toFixed(6));
     combined.push({
       citeKey: lh.citeKey,
       sourceKind: "local_kb",
@@ -1347,7 +1360,11 @@ export function fuseLocalAndWebHitsRrf({
     const ra = a.webRank || a.localRank || 999;
     const rb = b.webRank || b.localRank || 999;
     if (ra !== rb) return ra - rb;
-    return a.sourceKind === "web" ? -1 : 1;
+    if (a.sourceKind === b.sourceKind) return 0;
+    // Transitive alternating interleave when tied at identical score, overlap, and channel rank.
+    const preferWeb = ra % 2 === 1;
+    if (a.sourceKind === "web") return preferWeb ? -1 : 1;
+    return preferWeb ? 1 : -1;
   });
 
   const cap = Math.max(1, Math.min(24, Number(limit) || 14));

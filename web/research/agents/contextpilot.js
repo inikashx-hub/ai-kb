@@ -17,6 +17,25 @@ export const DEFAULT_DEDUP_MIN_BYTES = 260;
 export function computePrefixHash61(payload) {
     return formatHash61Hex(hashString61(`CTX_PILOT:${canonicalStringify(payload ?? '')}`));
 }
+/**
+ * U-shaped ("Lost in the Middle", arXiv:2307.03172) positional reordering.
+ * Places strongest items at primacy/recency edges (0 -> front, 1 -> back,
+ * 2 -> second-from-front, 3 -> second-from-back, ...) and weakest in the middle.
+ */
+export function reorderLostInMiddle(items = []) {
+    const list = Array.isArray(items) ? items : [];
+    if (list.length <= 2)
+        return list.slice();
+    const front = [];
+    const back = [];
+    for (let i = 0; i < list.length; i += 1) {
+        if (i % 2 === 0)
+            front.push(list[i]);
+        else
+            back.push(list[i]);
+    }
+    return [...front, ...back.reverse()];
+}
 function clampStr(val = '', maxLen = 240) {
     return String(val ?? '')
         .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ')
@@ -359,7 +378,7 @@ export function canonicalizeSystemPromptSections({ trustedPolicyParts = [], stat
 /**
  * Index and canonically order candidate retrieval/grounding blocks.
  */
-export function indexAndDeduplicateContextBlocks(blocks = [], priorContextIndex = null, { round = 0, turnIdx = 0, preserveAdmissionOrder = true } = {}) {
+export function indexAndDeduplicateContextBlocks(blocks = [], priorContextIndex = null, { round = 0, turnIdx = 0, preserveAdmissionOrder = true, lostInMiddleDelta = true } = {}) {
     const index = normalizeContextPilotIndex(priorContextIndex);
     const existingByKey = new Map(index.blocks.map((b, pos) => [b.key, { block: b, pos }]));
     const existingByDigest = new Map();
@@ -499,24 +518,45 @@ export function indexAndDeduplicateContextBlocks(blocks = [], priorContextIndex 
         reusedEntries.sort((a, b) => a.admissionOrder - b.admissionOrder);
     }
     const novelOnly = deltaEntries.filter(e => e.status === 'novel');
-    const otherDeltas = deltaEntries.filter(e => e.status !== 'novel');
+    const updatedDeltas = deltaEntries.filter(e => e.status === 'updated_delta');
+    const duplicateDeltas = deltaEntries.filter(e => e.status !== 'novel' && e.status !== 'updated_delta');
     const hasPriorIndex = existingByKey.size > 0;
     if (hasPriorIndex && novelOnly.length > 1) {
+        const getScore = (e) => {
+            const s = e?.item?.rrf ?? e?.item?.score ?? e?.item?.rawResult?.rrf ?? e?.item?.rawResult?.score;
+            return s != null && Number.isFinite(Number(s)) ? Number(s) : null;
+        };
+        const anyScored = novelOnly.some(e => getScore(e) !== null);
         novelOnly.sort((a, b) => {
+            if (anyScored) {
+                const sa = getScore(a) ?? -Infinity;
+                const sb = getScore(b) ?? -Infinity;
+                if (sa !== sb)
+                    return sb - sa;
+            }
             const tA = String(a.item?.topicKey || a.item?.category || '');
             const tB = String(b.item?.topicKey || b.item?.category || '');
             return tA.localeCompare(tB) || a.key.localeCompare(b.key);
         });
     }
+    // Apply Lost-in-the-Middle (arXiv:2307.03172) strictly inside the tail dynamic delta zone
+    // so reusedEntries (immutable prefix zone) remain admission-locked for KV/prefix cache hits.
+    const activeDeltas = [...updatedDeltas, ...novelOnly];
+    const lostInMiddleApplied = Boolean(lostInMiddleDelta && activeDeltas.length > 2);
+    const finalDeltaEntries = [
+        ...(lostInMiddleApplied ? reorderLostInMiddle(activeDeltas) : activeDeltas),
+        ...duplicateDeltas,
+    ];
     index.stats.deduplicatedBlocks += deduplicatedCount;
     index.stats.savedBytes += savedBytes;
     return {
         index,
         prefixEntries: reusedEntries,
-        deltaEntries: [...otherDeltas, ...novelOnly],
-        orderedEntries: [...reusedEntries, ...otherDeltas, ...novelOnly],
+        deltaEntries: finalDeltaEntries,
+        orderedEntries: [...reusedEntries, ...finalDeltaEntries],
         deduplicatedCount,
         savedBytes,
+        lostInMiddleApplied,
         prefixStabilityRatio: input.length > 0 ? Number((reusedEntries.length / input.length).toFixed(4)) : 1,
     };
 }
@@ -672,8 +712,10 @@ export function stabilizeCoordinatorGrounding({ goal = '', searchResults = [], c
     const hadPriorHits = Boolean(priorContextIndex &&
         Array.isArray(priorContextIndex.blocks) &&
         priorContextIndex.blocks.some((b) => b?.kind === 'kb_hit'));
+    // Slice top-6 deltas before applying U-shaped ordering so rank #1 is never truncated off the back edge.
     const indexed = indexAndDeduplicateContextBlocks(candidateBlocks, priorContextIndex, {
         preserveAdmissionOrder: true,
+        lostInMiddleDelta: false,
     });
     const formatHitLine = (entry, idx) => {
         const r = entry.item?.rawResult || {};
@@ -704,7 +746,14 @@ export function stabilizeCoordinatorGrounding({ goal = '', searchResults = [], c
     };
     const sections = [];
     const prefixHits = indexed.prefixEntries.slice(0, 6);
-    const deltaHits = indexed.deltaEntries.slice(0, 6);
+    const rawDeltaHits = indexed.deltaEntries.slice(0, 6);
+    const activeDeltaHits = rawDeltaHits.filter(e => e.status === 'updated_delta' || e.status === 'novel');
+    const dupDeltaHits = rawDeltaHits.filter(e => e.status !== 'updated_delta' && e.status !== 'novel');
+    const lostInMiddleApplied = activeDeltaHits.length > 2;
+    const deltaHits = [
+        ...(lostInMiddleApplied ? reorderLostInMiddle(activeDeltaHits) : activeDeltaHits),
+        ...dupDeltaHits,
+    ];
     if (hadPriorHits) {
         if (prefixHits.length > 0) {
             const lines = prefixHits.map((e, i) => formatHitLine(e, i));
@@ -808,6 +857,7 @@ export function stabilizeCoordinatorGrounding({ goal = '', searchResults = [], c
             deltaCount: deltaHits.length,
             deduplicatedCount: indexed.deduplicatedCount,
             savedBytes: indexed.savedBytes,
+            lostInMiddleApplied,
             prefixHash: computePrefixHash61(sections[0] || ''),
         },
     };

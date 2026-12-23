@@ -693,12 +693,16 @@ export async function searchStudyChatsHybrid({
             kept: ff.kept ?? (ff.used ? ff.candidates.filter((c: any) => c.llmVerified).length : 0),
             dropped: ff.dropped ?? Math.max(0, prevLen - ff.candidates.length),
           };
-        } else if (ff && (ff.forward || ff.reverse)) {
+        } else if (ff && (ff.forward || ff.reverse || Array.isArray(ff.best_ids) || Array.isArray(ff.worst_drop_ids))) {
           const prevLen = candidates.length;
-          candidates = fuseDualOrderFilterVerdicts(candidates, ff.forward || null, ff.reverse || null);
+          const isSingleDualEnd = !(ff.forward || ff.reverse) && (Array.isArray(ff.best_ids) || Array.isArray(ff.worst_drop_ids));
+          candidates = isSingleDualEnd
+            ? fuseDualOrderFilterVerdicts(candidates, ff, null)
+            : fuseDualOrderFilterVerdicts(candidates, ff.forward || null, ff.reverse || null);
           filterInfo = {
             used: true,
-            reason: ff.reason || decision.reason || 'debiased_dual_order_consensus',
+            selectionMode: ff.selectionMode || (isSingleDualEnd ? 'dual_end' : 'listwise'),
+            reason: ff.reason || decision.reason || (isSingleDualEnd ? 'dual_end_setwise_filter' : 'debiased_dual_order_consensus'),
             model: ff.model || FINAL_FILTER_MODEL,
             thinkingLevel: ff.thinkingLevel || FINAL_FILTER_LEVEL,
             kept: candidates.filter(c => c.llmVerified).length,

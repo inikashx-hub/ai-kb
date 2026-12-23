@@ -9,6 +9,7 @@ import {
   isolateSentencesInBlock,
   rrfFuseCandidates,
   sanitizeRankerText,
+  selectAdaptiveCutoff,
   selectCandidatesForFinalFilter,
   shouldRunDualOrderFilter,
   sliceAnchorBlock,
@@ -1927,8 +1928,33 @@ export function rerankAndPruneWebHits({
   };
 }
 
-export function buildWebFilterCandidatePool(rerankedCandidates: any[] = [], maxPool = 6): any[] {
-  return (Array.isArray(rerankedCandidates) ? rerankedCandidates : []).slice(0, Math.max(1, maxPool)).map(c => {
+export function buildWebFilterCandidatePool(
+  rerankedCandidates: any[] = [],
+  maxPool = 6,
+  opts: {
+    adaptiveK?: boolean;
+    minPool?: number;
+    minRelativeDrop?: number;
+    noiseFloorRatio?: number;
+    minElbowDistance?: number;
+  } = {}
+): any[] {
+  const cap = Math.max(1, maxPool);
+  const sliced = (Array.isArray(rerankedCandidates) ? rerankedCandidates : []).slice(0, cap);
+  let effectiveCap = sliced.length;
+  if (opts.adaptiveK !== false && sliced.length > 2) {
+    const scores = sliced
+      .map(c => Number(c?.rrf ?? c?.score ?? c?.bm ?? 0))
+      .sort((a, b) => b - a);
+    effectiveCap = selectAdaptiveCutoff(scores, {
+      minK: opts.minPool ?? 2,
+      maxK: sliced.length,
+      ...(opts.minRelativeDrop !== undefined ? { minRelativeDrop: opts.minRelativeDrop } : {}),
+      ...(opts.noiseFloorRatio !== undefined ? { noiseFloorRatio: opts.noiseFloorRatio } : {}),
+      ...(opts.minElbowDistance !== undefined ? { minElbowDistance: opts.minElbowDistance } : {}),
+    }).k;
+  }
+  return sliced.slice(0, effectiveCap).map(c => {
     const url = String(c?.it?.url || c?.hit?.url || "").trim();
     const riskReasons = Array.isArray(c?.webRiskReasons) ? c.webRiskReasons.join(",") : "";
     return {
@@ -1982,7 +2008,7 @@ export function applyWebAmbiguityFilterResults({
     };
   }
 
-  const pool = buildWebFilterCandidatePool(candidates, maxPool);
+  const pool = buildWebFilterCandidatePool(candidates, maxPool, { adaptiveK: false });
   const tailCandidates = candidates.slice(pool.length);
   const filteredPool = applyFinalFilterVerdicts(pool, parsedVerdict);
   const keptUrlSet = new Set(filteredPool.map((fc: any) => String(fc?.id || "").trim()).filter(Boolean));
@@ -2062,6 +2088,7 @@ export function assessWebSearchSaturation(
     required: boolean;
     dualOrder: boolean;
     thinkingLevel: string;
+    selectionMode?: "dual_end" | "listwise";
     reason: string;
   };
   borderlineIds: string[];
@@ -2082,7 +2109,7 @@ export function assessWebSearchSaturation(
     return {
       saturationStatus: "refine_needed",
       reason: "no_web_candidates",
-      filterDecision: { required: false, dualOrder: false, thinkingLevel: "LOW", reason: "empty_pool" },
+      filterDecision: { required: false, dualOrder: false, thinkingLevel: "LOW", selectionMode: "listwise", reason: "empty_pool" },
       borderlineIds: [],
       earlyTermination: {
         shouldTerminate: false,
@@ -2163,6 +2190,9 @@ export function assessWebSearchSaturation(
   const filterRequired = Boolean((finalSel.required && dualGate.runFilter) || escalatePoolRisk);
   const filterDualOrder = Boolean(dualGate.dualOrder || escalatePoolRisk);
   const filterThinkingLevel = filterDualOrder ? "HIGH" : String(dualGate.thinkingLevel || "LOW");
+  const filterSelectionMode: "dual_end" | "listwise" = filterDualOrder
+    ? "listwise"
+    : (dualGate.selectionMode || (topPool.length <= 6 ? "dual_end" : "listwise"));
   const filterReason = escalatePoolRisk && !dualGate.dualOrder
     ? "pool_seo_or_injection_risk"
     : String(dualGate.reason || finalSel.reason || "");
@@ -2216,6 +2246,7 @@ export function assessWebSearchSaturation(
       required: filterRequired,
       dualOrder: filterDualOrder,
       thinkingLevel: filterThinkingLevel,
+      selectionMode: filterSelectionMode,
       reason: filterReason,
     },
     borderlineIds: (finalSel.borderline || []).map((c: any) => String(c?.it?.url || c?.hit?.url || "")).filter(Boolean),

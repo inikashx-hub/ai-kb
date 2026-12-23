@@ -1153,7 +1153,12 @@ export function formatRealtimeSearchMcpResult({ query, mode, scope = "web", scop
             lines.push(`Evidence Rerank: ${parts.join(" | ")}`);
     }
     if (ambiguityFilter?.executed) {
-        lines.push(`Ambiguity Filter: ${ambiguityFilter.dualOrder ? "dual-order" : "single-pass"} (${ambiguityFilter.thinkingLevel}) | kept ${ambiguityFilter.keptCount}/${ambiguityFilter.poolSize}, dropped ${ambiguityFilter.droppedCount}`);
+        const modeLabel = ambiguityFilter.dualOrder
+            ? "dual-order"
+            : ambiguityFilter.selectionMode === "dual_end"
+                ? "single-pass DualEnd"
+                : "single-pass";
+        lines.push(`Ambiguity Filter: ${modeLabel} (${ambiguityFilter.thinkingLevel}) | kept ${ambiguityFilter.keptCount}/${ambiguityFilter.poolSize}, dropped ${ambiguityFilter.droppedCount}`);
     }
     if (residualSearch?.executed) {
         lines.push(`Residual Round-2 (Seek+WebFilter): ${residualSearch.residualQueries.join(" | ")}${residualSearch.newHitsAdded > 0 ? ` (+${residualSearch.newHitsAdded} new hits)` : ""}`);

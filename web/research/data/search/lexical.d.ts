@@ -13,13 +13,18 @@ export interface QuestionMatch {
     matched: number;
     idx: number;
 }
+export declare const BM25_BODY_K1 = 1.2;
 export interface Bm25ItemPrep {
+    breadcrumb: string;
     titleStr: string;
     qStr: string;
     titleWords: Set<string>;
     qWords: Set<string>;
     metaWords: Set<string>;
     bodyWords: Set<string>;
+    bodyTfMap: Map<string, number>;
+    titleBigrams: Set<string>;
+    qBigrams: Set<string>;
     allWordArr: string[];
     docLen: number;
 }
@@ -45,6 +50,11 @@ export declare function tokenizeQuery(q: unknown): QueryTokenization;
 export declare function editDistLE(a: string, b: string, maxD: number): boolean;
 export declare function scoreItemQuestions(item: any, qTokObj: QueryTokenization, rawQ: string, idfMap: Record<string, number>): QuestionMatch[];
 export declare function sortedHasPrefixMatch(sortedWords: string[], t: string, tRoot?: string): boolean;
+export declare function parseBodyTf(rawBodyTf: unknown): {
+    plainText: string;
+    tfMap: Map<string, number>;
+};
+export declare function buildDocumentBreadcrumb(it: unknown): string;
 export declare function prepItemBm25(it: any): Bm25ItemPrep;
 export declare function extractLexicalSubClauses(rawQ: string): QueryTokenization[];
 export declare function bm25fScore(item: any, qTokObj: QueryTokenization, rawQ: string, idfMap: Record<string, number>, avgDocLen?: number): Bm25ScoreResult;

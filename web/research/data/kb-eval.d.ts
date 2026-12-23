@@ -2,11 +2,27 @@
  * Pure runtime-agnostic Knowledge Base Evaluation Helpers.
  * Computes recall@k, MRR, and grounded citation coverage over retrieval runs.
  */
+import { type AdaptiveCutoffOptions } from './search/rerank-filter.js';
 export declare function evaluateRetrievalHitRate(expectedIds?: any[], retrievedIds?: any[], k?: number): {
     recallAtK: number;
     mrr: number;
     matchedCount: number;
     expectedCount: number;
+};
+export declare function evaluateAdaptiveCutoffEfficiency(runs?: Array<{
+    expectedIds: any[];
+    retrievedIds: any[];
+    scores: number[];
+    fixedK?: number;
+    adaptiveOpts?: AdaptiveCutoffOptions;
+}>): {
+    totalQueries: number;
+    avgFixedK: number;
+    avgAdaptiveK: number;
+    tokenSavingsPct: number;
+    fixedRecallAtK: number;
+    adaptiveRecallAtK: number;
+    recallDelta: number;
 };
 export declare function scoreGroundedAnswerCoverage({ answerText, sourceSnippets, minOverlapRatio, }?: {
     answerText?: string;

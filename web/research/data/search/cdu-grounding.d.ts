@@ -1,3 +1,6 @@
+export declare function hasUnresolvedContinuationCue(it: unknown): boolean;
+export declare function siblingSharesHeaderOrQueryTokens(primaryIt: unknown, siblingIt: unknown, queryTokens?: Set<string>): boolean;
+export declare function shouldStitchSiblingPart(primary: unknown, sibling: unknown, queryTokens?: Set<string>): boolean;
 export declare function stitchCoherentDocumentUnits(selectedCandidates?: any[], poolCandidates?: any[], opts?: Record<string, any>): any[];
 export declare function mergeCoherentUnitTexts(partRecords?: any[], anchorQuery?: string, maxChars?: number): string;
 export declare function extractQuantitativeClaims(textOrLines: any, meta?: Record<string, any>): any[];

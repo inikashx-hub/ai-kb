@@ -126,6 +126,7 @@ export interface WebAmbiguityFilterSummary {
     executed: boolean;
     dualOrder: boolean;
     thinkingLevel: string;
+    selectionMode?: "dual_end" | "listwise";
     poolSize: number;
     keptCount: number;
     droppedCount: number;

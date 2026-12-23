@@ -165,7 +165,13 @@ export declare function rerankAndPruneWebHits({ query, hits, prefetchedPassagesB
         reason: string;
     };
 };
-export declare function buildWebFilterCandidatePool(rerankedCandidates?: any[], maxPool?: number): any[];
+export declare function buildWebFilterCandidatePool(rerankedCandidates?: any[], maxPool?: number, opts?: {
+    adaptiveK?: boolean;
+    minPool?: number;
+    minRelativeDrop?: number;
+    noiseFloorRatio?: number;
+    minElbowDistance?: number;
+}): any[];
 export declare function applyWebAmbiguityFilterResults({ rerankedCandidates, rerankedHits, parsedVerdict, query, maxPool, }: {
     rerankedCandidates: any[];
     rerankedHits: SearchHit[];
@@ -192,6 +198,7 @@ export declare function assessWebSearchSaturation(rerankedCandidates?: any[], { 
         required: boolean;
         dualOrder: boolean;
         thinkingLevel: string;
+        selectionMode?: "dual_end" | "listwise";
         reason: string;
     };
     borderlineIds: string[];

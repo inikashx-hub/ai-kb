@@ -3,7 +3,7 @@ import { bm25fScore, prepItemBm25, tokenizeQuery } from "../data/search/lexical.
 import { matchesCurriculumPredicates } from "../data/search/curriculum.js";
 import { computeTemporalRecencyScore, normalizeSearchPredicates } from "../data/search/vectors-predicates.js";
 import { scoreChamferMultiVec } from "../data/search/siftmax.js";
-import { applyFinalFilterVerdicts, isolateSentencesInBlock, rrfFuseCandidates, sanitizeRankerText, selectCandidatesForFinalFilter, shouldRunDualOrderFilter, sliceAnchorBlock, } from "../data/search/rerank-cdu.js";
+import { applyFinalFilterVerdicts, isolateSentencesInBlock, rrfFuseCandidates, sanitizeRankerText, selectAdaptiveCutoff, selectCandidatesForFinalFilter, shouldRunDualOrderFilter, sliceAnchorBlock, } from "../data/search/rerank-cdu.js";
 import { evaluateEarlyProbingTermination } from "../data/qbat.js";
 import { evaluateQueryKnowledgeTracing, scoreHitKnowledgeTracingBoost, } from "../data/search/knowledge-tracing.js";
 import { WEB_BOILERPLATE_HEADING_RE, WEB_MD_LINK_ONLY_LINE_RE, WEB_NAV_BOILERPLATE_LINE_RE, assignWebCiteKeys, buildWebIdfMap, canonicalizeWebSearchUrl, computeContentFingerprint, extractBankingSyllabusMetadata, extractDomainFromUrl, inferTemporalWebSearchPolicy, locateVerbatimQuoteSpan, sanitizeWebEvidenceField, } from "./web-search-normalize.js";
@@ -1561,8 +1561,23 @@ export function rerankAndPruneWebHits({ query = "", hits = [], prefetchedPassage
         },
     };
 }
-export function buildWebFilterCandidatePool(rerankedCandidates = [], maxPool = 6) {
-    return (Array.isArray(rerankedCandidates) ? rerankedCandidates : []).slice(0, Math.max(1, maxPool)).map(c => {
+export function buildWebFilterCandidatePool(rerankedCandidates = [], maxPool = 6, opts = {}) {
+    const cap = Math.max(1, maxPool);
+    const sliced = (Array.isArray(rerankedCandidates) ? rerankedCandidates : []).slice(0, cap);
+    let effectiveCap = sliced.length;
+    if (opts.adaptiveK !== false && sliced.length > 2) {
+        const scores = sliced
+            .map(c => Number(c?.rrf ?? c?.score ?? c?.bm ?? 0))
+            .sort((a, b) => b - a);
+        effectiveCap = selectAdaptiveCutoff(scores, {
+            minK: opts.minPool ?? 2,
+            maxK: sliced.length,
+            ...(opts.minRelativeDrop !== undefined ? { minRelativeDrop: opts.minRelativeDrop } : {}),
+            ...(opts.noiseFloorRatio !== undefined ? { noiseFloorRatio: opts.noiseFloorRatio } : {}),
+            ...(opts.minElbowDistance !== undefined ? { minElbowDistance: opts.minElbowDistance } : {}),
+        }).k;
+    }
+    return sliced.slice(0, effectiveCap).map(c => {
         const url = String(c?.it?.url || c?.hit?.url || "").trim();
         const riskReasons = Array.isArray(c?.webRiskReasons) ? c.webRiskReasons.join(",") : "";
         return {
@@ -1594,7 +1609,7 @@ export function applyWebAmbiguityFilterResults({ rerankedCandidates = [], rerank
             reason: "no_verdict_applied",
         };
     }
-    const pool = buildWebFilterCandidatePool(candidates, maxPool);
+    const pool = buildWebFilterCandidatePool(candidates, maxPool, { adaptiveK: false });
     const tailCandidates = candidates.slice(pool.length);
     const filteredPool = applyFinalFilterVerdicts(pool, parsedVerdict);
     const keptUrlSet = new Set(filteredPool.map((fc) => String(fc?.id || "").trim()).filter(Boolean));
@@ -1661,7 +1676,7 @@ export function assessWebSearchSaturation(rerankedCandidates = [], { query = "",
         return {
             saturationStatus: "refine_needed",
             reason: "no_web_candidates",
-            filterDecision: { required: false, dualOrder: false, thinkingLevel: "LOW", reason: "empty_pool" },
+            filterDecision: { required: false, dualOrder: false, thinkingLevel: "LOW", selectionMode: "listwise", reason: "empty_pool" },
             borderlineIds: [],
             earlyTermination: {
                 shouldTerminate: false,
@@ -1733,6 +1748,9 @@ export function assessWebSearchSaturation(rerankedCandidates = [], { query = "",
     const filterRequired = Boolean((finalSel.required && dualGate.runFilter) || escalatePoolRisk);
     const filterDualOrder = Boolean(dualGate.dualOrder || escalatePoolRisk);
     const filterThinkingLevel = filterDualOrder ? "HIGH" : String(dualGate.thinkingLevel || "LOW");
+    const filterSelectionMode = filterDualOrder
+        ? "listwise"
+        : (dualGate.selectionMode || (topPool.length <= 6 ? "dual_end" : "listwise"));
     const filterReason = escalatePoolRisk && !dualGate.dualOrder
         ? "pool_seo_or_injection_risk"
         : String(dualGate.reason || finalSel.reason || "");
@@ -1783,6 +1801,7 @@ export function assessWebSearchSaturation(rerankedCandidates = [], { query = "",
             required: filterRequired,
             dualOrder: filterDualOrder,
             thinkingLevel: filterThinkingLevel,
+            selectionMode: filterSelectionMode,
             reason: filterReason,
         },
         borderlineIds: (finalSel.borderline || []).map((c) => String(c?.it?.url || c?.hit?.url || "")).filter(Boolean),

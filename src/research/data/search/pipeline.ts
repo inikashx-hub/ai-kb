@@ -2940,14 +2940,25 @@ async function _runHybridSearchPipelineInner(
             kept: ff.kept ?? (ff.used ? ff.candidates.filter((c: any) => c.llmVerified).length : 0),
             dropped: ff.dropped ?? (ff.used ? Math.max(0, prevLen - ff.candidates.length) : 0),
           };
-        } else if (ff && (Array.isArray(ff.keep_ids) || Array.isArray(ff.drop_ids) || ff.forward || ff.reverse)) {
+        } else if (
+          ff &&
+          (Array.isArray(ff.keep_ids) ||
+            Array.isArray(ff.drop_ids) ||
+            Array.isArray(ff.best_ids) ||
+            Array.isArray(ff.worst_drop_ids) ||
+            ff.forward ||
+            ff.reverse)
+        ) {
           const prevLen = candidates.length;
           candidates = applyFinalFilterVerdicts(candidates, ff);
-          const dropCount = Array.isArray(ff.drop_ids) ? ff.drop_ids.length : Math.max(0, prevLen - candidates.length);
+          const dropList = Array.isArray(ff.worst_drop_ids) ? ff.worst_drop_ids : (Array.isArray(ff.drop_ids) ? ff.drop_ids : null);
+          const dropCount = dropList ? dropList.length : Math.max(0, prevLen - candidates.length);
           const keptCount = Math.max(0, decision.borderline.length - dropCount);
+          const isDualEnd = Array.isArray(ff.best_ids) || Array.isArray(ff.worst_drop_ids) || ff.selectionMode === "dual_end";
           filterInfo = {
             used: true,
             debiasedConsensus: Boolean(ff.debiasedConsensus || (ff.forward && ff.reverse)),
+            selectionMode: isDualEnd && !(ff.forward && ff.reverse) ? "dual_end" : "listwise",
             reason: ff.reason || decision.reason || "borderline",
             model: ff.modelUsed || ff.model || FINAL_FILTER_MODEL,
             thinkingLevel: ff.thinkingLevel || FINAL_FILTER_LEVEL,

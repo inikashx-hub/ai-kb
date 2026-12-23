@@ -1,6 +1,122 @@
-import { normalizeCommaNumsJs, splitLexWords, simpleStem, tokenizeQuery, } from "./lexical.js";
+import { SEARCH_STOPWORDS, normalizeCommaNumsJs, splitLexWords, simpleStem, tokenizeQuery, } from "./lexical.js";
 import { inferItemHierarchyProfile, } from "./hierarchy.js";
 import { getBaseDocumentKey, getCandidateChapterKey, sanitizeRankerText, selectDiverseCandidates, } from "./rerank-filter.js";
+const SIBLING_BOILERPLATE_RE = /^(?:parts?|chapters?|ch|sections?|sec|continued|contd?|summary|notes?|pages?|unit|doc|document|overview|intro|introduction|appendix|next|prev|previous|items?|list|table|file)$/;
+function stripPartTag(rawTitle) {
+    const s = String(rawTitle || "").trim();
+    const m = s.match(/\[Part\s+\d+\/\d+(?:\s*·\s*([^\]]+))?\]\s*$/i);
+    const bracketSection = m?.[1]?.trim() || "";
+    const cleanTitle = s.replace(/\s*\[Part\s+\d+\/\d+[^\]]*\]\s*$/i, "").trim();
+    return { cleanTitle, bracketSection };
+}
+function extractSiblingTokens(text, { excludePureNumbers = false } = {}) {
+    const out = new Set();
+    const words = splitLexWords(text);
+    for (const w of words) {
+        if (!w || w.length < 2) {
+            if (excludePureNumbers || !/\d/.test(w))
+                continue;
+        }
+        if (SEARCH_STOPWORDS.has(w) || SIBLING_BOILERPLATE_RE.test(w))
+            continue;
+        if (excludePureNumbers && /^\d+(?:\.\d+)?$/.test(w))
+            continue;
+        out.add(w);
+    }
+    return out;
+}
+export function hasUnresolvedContinuationCue(it) {
+    if (!it || typeof it !== "object")
+        return false;
+    const rec = it;
+    const raw = String(rec.text || rec.snippet || rec.summary || "")
+        .replace(/<!--[\s\S]*?-->/g, "")
+        .replace(/\r\n/g, "\n")
+        .trim();
+    if (!raw)
+        return false;
+    if (/(?:\bto be continued\b|\bcontinued\b|\bcontd\.?|\bsee\s+(?:below|next\s+part|part\s+\d+)\b|\bas\s+follows\b|\bfor\s+example)\s*[)\].…:]*$/i.test(raw) ||
+        /(?::|\.{3}|…)\s*$/.test(raw)) {
+        return true;
+    }
+    const lines = raw.split("\n").map(l => l.trim()).filter(Boolean);
+    if (!lines.length)
+        return false;
+    const lastLine = lines[lines.length - 1];
+    if (/^\|.*(?:\||$)/.test(lastLine) && lastLine.includes("|")) {
+        const pipeCount = (lastLine.match(/\|/g) || []).length;
+        if (pipeCount >= 2 || /^\|[-:\s|]+$/.test(lastLine))
+            return true;
+    }
+    if (/^#{1,6}\s+\S/.test(lastLine))
+        return true;
+    if (/^(?:[-*+]|\d+[.)])\s+/.test(lastLine) && !/[.!?\]"'”’)]\s*$/.test(lastLine)) {
+        return true;
+    }
+    return false;
+}
+export function siblingSharesHeaderOrQueryTokens(primaryIt, siblingIt, queryTokens = new Set()) {
+    const p = (primaryIt && typeof primaryIt === "object" ? primaryIt : {});
+    const s = (siblingIt && typeof siblingIt === "object" ? siblingIt : {});
+    const pParts = stripPartTag(p.title);
+    const sParts = stripPartTag(s.title);
+    const pHeaderText = [
+        ...(Array.isArray(p.sections) ? p.sections : []),
+        p.section_title || "",
+        p.chapter_title || "",
+        pParts.bracketSection,
+    ].join(" ");
+    const sHeaderText = [
+        ...(Array.isArray(s.sections) ? s.sections : []),
+        s.section_title || "",
+        s.chapter_title || "",
+        sParts.bracketSection,
+    ].join(" ");
+    const pHeaderToks = extractSiblingTokens(pHeaderText, { excludePureNumbers: true });
+    const sHeaderToks = extractSiblingTokens(sHeaderText, { excludePureNumbers: true });
+    if (pHeaderToks.size && sHeaderToks.size) {
+        for (const tok of pHeaderToks) {
+            if (sHeaderToks.has(tok))
+                return true;
+        }
+    }
+    if (queryTokens && queryTokens.size > 0) {
+        const includeSiblingTitle = Boolean(sParts.cleanTitle) &&
+            sParts.cleanTitle.toLowerCase() !== pParts.cleanTitle.toLowerCase();
+        const sOwnText = [
+            includeSiblingTitle ? sParts.cleanTitle : "",
+            sParts.bracketSection,
+            ...(Array.isArray(s.sections) ? s.sections : []),
+            s.section_title || "",
+            s.chapter_title || "",
+            ...(Array.isArray(s.keywords) ? s.keywords : []),
+            ...(Array.isArray(s.concepts) ? s.concepts : []),
+            ...(Array.isArray(s.questions) ? s.questions : []),
+            s.summary || "",
+            s.body_vocab || "",
+        ].join(" ");
+        const sOwnToks = extractSiblingTokens(sOwnText);
+        for (const qt of queryTokens) {
+            if (sOwnToks.has(qt))
+                return true;
+        }
+    }
+    return false;
+}
+export function shouldStitchSiblingPart(primary, sibling, queryTokens = new Set()) {
+    const pCand = (primary && typeof primary === "object" ? primary : {});
+    const sCand = (sibling && typeof sibling === "object" ? sibling : {});
+    const hasExplicitSignal = Number(sCand.bm || 0) > 0 || Number(sCand.chamfer || 0) >= 0.28;
+    if (hasExplicitSignal)
+        return true;
+    const pIt = (pCand.it && typeof pCand.it === "object" ? pCand.it : {});
+    const sIt = (sCand.it && typeof sCand.it === "object" ? sCand.it : {});
+    const pPart = Number(pIt.part_idx || 1);
+    const sPart = Number(sIt.part_idx || 1);
+    if (sPart === pPart + 1 && hasUnresolvedContinuationCue(pIt))
+        return true;
+    return siblingSharesHeaderOrQueryTokens(pIt, sIt, queryTokens);
+}
 export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandidates = [], opts = {}) {
     const selected = Array.isArray(selectedCandidates) ? selectedCandidates.filter(Boolean) : [];
     if (!selected.length)
@@ -10,9 +126,11 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
     const expandSiblings = opts.expandSiblings !== false;
     const diverse = opts.diverse !== false;
     const pool = Array.isArray(poolCandidates) && poolCandidates.length ? poolCandidates : selected;
+    const queryTokenSet = new Set(opts.query ? tokenizeQuery(opts.query).origTokens.filter(t => !SIBLING_BOILERPLATE_RE.test(t)) : []);
     const candUrlOrId = (c) => String(c?.it?.url || `${c?.it?.doc_id || ""}#${c?.it?.part_idx || 1}`);
     const selectedKeys = new Set(selected.map(candUrlOrId));
     // Optional neighbor-part expansion: recover adjacent split parts (p +/- 1) on the same chapter/baseDoc
+    // gated on lexical/vector signal, unresolved continuation cues, or shared header/query tokens.
     const expandedList = [...selected];
     if (expandSiblings) {
         for (const c of selected) {
@@ -37,8 +155,7 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
                 const oChap = getCandidateChapterKey(other.it);
                 if (chapKey && oChap && chapKey !== oChap)
                     continue;
-                const hasSignal = Number(other.bm || 0) > 0 || Number(other.chamfer || 0) >= 0.28 || oPart === partIdx + 1;
-                if (!hasSignal)
+                if (!shouldStitchSiblingPart(c, other, queryTokenSet))
                     continue;
                 selectedKeys.add(ok);
                 expandedList.push({ ...other, _stitchedSibling: true });

@@ -2419,6 +2419,7 @@ export function createRealtimeWebSearchExecutor({
       executed: false,
       dualOrder: false,
       thinkingLevel: saturation.filterDecision.thinkingLevel,
+      selectionMode: saturation.filterDecision.selectionMode || "listwise",
       poolSize: Math.min(6, reranked.candidates.length),
       keptCount: Math.min(6, reranked.candidates.length),
       droppedCount: 0,
@@ -2437,6 +2438,11 @@ export function createRealtimeWebSearchExecutor({
         const pool = buildWebFilterCandidatePool(reranked.candidates, 6);
         const dualPayloads = buildDualOrderFilterPayloads(query, pool, { intent: "web_search" });
         const thinkingLevel = saturation.filterDecision.thinkingLevel || "LOW";
+        const useDualEndSingle =
+          !saturation.filterDecision.dualOrder &&
+          saturation.filterDecision.selectionMode === "dual_end" &&
+          Boolean(dualPayloads.dualEnd);
+        const singlePayload = useDualEndSingle ? dualPayloads.dualEnd : dualPayloads.forward;
         const [fwdVerdict, revVerdict] = saturation.filterDecision.dualOrder
           ? await Promise.all([
               runGeminiFilterPass({
@@ -2454,8 +2460,8 @@ export function createRealtimeWebSearchExecutor({
             ])
           : [
               await runGeminiFilterPass({
-                prompt: dualPayloads.forward.prompt,
-                responseSchema: dualPayloads.forward.responseSchema,
+                prompt: singlePayload.prompt,
+                responseSchema: singlePayload.responseSchema,
                 thinkingLevel,
                 signal,
               }),
@@ -2495,6 +2501,7 @@ export function createRealtimeWebSearchExecutor({
             executed: true,
             dualOrder: Boolean(fwdVerdict && revVerdict),
             thinkingLevel,
+            selectionMode: Boolean(fwdVerdict && revVerdict) ? "listwise" : (singlePayload.selectionMode || "listwise"),
             poolSize: pool.length,
             keptCount: applied.keptCount,
             droppedCount: applied.droppedCount,

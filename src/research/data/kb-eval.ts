@@ -3,6 +3,8 @@
  * Computes recall@k, MRR, and grounded citation coverage over retrieval runs.
  */
 
+import { type AdaptiveCutoffOptions, selectAdaptiveCutoff } from './search/rerank-filter.js';
+
 export function evaluateRetrievalHitRate(expectedIds: any[] = [], retrievedIds: any[] = [], k = 5) {
   const expected = new Set((Array.isArray(expectedIds) ? expectedIds : []).map(String).filter(Boolean));
   if (!expected.size) {
@@ -22,6 +24,66 @@ export function evaluateRetrievalHitRate(expectedIds: any[] = [], retrievedIds: 
     mrr: firstRank ? Number((1 / firstRank).toFixed(4)) : 0,
     matchedCount,
     expectedCount: expected.size,
+  };
+}
+
+export function evaluateAdaptiveCutoffEfficiency(
+  runs: Array<{
+    expectedIds: any[];
+    retrievedIds: any[];
+    scores: number[];
+    fixedK?: number;
+    adaptiveOpts?: AdaptiveCutoffOptions;
+  }> = []
+) {
+  const list = Array.isArray(runs) ? runs : [];
+  if (!list.length) {
+    return {
+      totalQueries: 0,
+      avgFixedK: 0,
+      avgAdaptiveK: 0,
+      tokenSavingsPct: 0,
+      fixedRecallAtK: 0,
+      adaptiveRecallAtK: 0,
+      recallDelta: 0,
+    };
+  }
+  let sumFixedK = 0;
+  let sumAdaptiveK = 0;
+  let sumFixedRecall = 0;
+  let sumAdaptiveRecall = 0;
+  for (const run of list) {
+    const fixedK = Math.max(1, Number(run.fixedK ?? run.retrievedIds?.length ?? 5));
+    const clampedFixedK = Math.min(fixedK, Math.max(1, run.retrievedIds?.length || 1));
+    const sortedScores = (Array.isArray(run.scores) ? run.scores : [])
+      .slice(0, clampedFixedK)
+      .sort((a, b) => Number(b) - Number(a));
+    const adaptiveK = Math.max(
+      1,
+      selectAdaptiveCutoff(sortedScores, {
+        minK: 2,
+        maxK: clampedFixedK,
+        ...(run.adaptiveOpts || {}),
+      }).k
+    );
+    sumFixedK += clampedFixedK;
+    sumAdaptiveK += adaptiveK;
+    sumFixedRecall += evaluateRetrievalHitRate(run.expectedIds, run.retrievedIds, clampedFixedK).recallAtK;
+    sumAdaptiveRecall += evaluateRetrievalHitRate(run.expectedIds, run.retrievedIds, adaptiveK).recallAtK;
+  }
+  const n = list.length;
+  const avgFixedK = Number((sumFixedK / n).toFixed(4));
+  const avgAdaptiveK = Number((sumAdaptiveK / n).toFixed(4));
+  const fixedRecallAtK = Number((sumFixedRecall / n).toFixed(4));
+  const adaptiveRecallAtK = Number((sumAdaptiveRecall / n).toFixed(4));
+  return {
+    totalQueries: n,
+    avgFixedK,
+    avgAdaptiveK,
+    tokenSavingsPct: sumFixedK > 0 ? Number((((sumFixedK - sumAdaptiveK) / sumFixedK) * 100).toFixed(2)) : 0,
+    fixedRecallAtK,
+    adaptiveRecallAtK,
+    recallDelta: Number((adaptiveRecallAtK - fixedRecallAtK).toFixed(4)),
   };
 }
 

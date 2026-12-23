@@ -347,7 +347,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
     }
 
     const dual = buildDualOrderFilterPayloads(cleanQuery, cleanCandidates, { intent });
-    const schema = {
+    const listwiseSchema = {
       type: Type.OBJECT,
       properties: {
         keep_ids: { type: Type.ARRAY, items: { type: Type.STRING } },
@@ -355,6 +355,15 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
         reason: { type: Type.STRING },
       },
       required: ['keep_ids', 'drop_ids'],
+    };
+    const dualEndSchema = {
+      type: Type.OBJECT,
+      properties: {
+        best_ids: { type: Type.ARRAY, items: { type: Type.STRING } },
+        worst_drop_ids: { type: Type.ARRAY, items: { type: Type.STRING } },
+        reason: { type: Type.STRING },
+      },
+      required: ['best_ids', 'worst_drop_ids'],
     };
 
     const boundedMs = Math.max(1500, Math.min(12000, Number(timeoutMs) || 5500));
@@ -373,7 +382,12 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
         } catch {}
       }, boundedMs);
 
-      const runPass = async (client: any, promptText: string, thinkingLevelEnum: ThinkingLevel) => {
+      const runPass = async (
+        client: any,
+        promptText: string,
+        thinkingLevelEnum: ThinkingLevel,
+        selectionMode: 'dual_end' | 'listwise' = 'listwise'
+      ) => {
         const resp = await client.models.generateContent({
           model: 'gemini-3.5-flash-lite',
           contents: [{ role: 'user', parts: [{ text: promptText }] }],
@@ -381,20 +395,38 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
             responseMimeType: 'application/json',
             thinkingConfig: { thinkingLevel: thinkingLevelEnum },
             abortSignal: attemptCtrl.signal,
-            responseSchema: schema,
+            responseSchema: selectionMode === 'dual_end' ? dualEndSchema : listwiseSchema,
           },
         });
         const parsed = JSON.parse(String(resp?.text || '{}').trim() || '{}');
+        if (selectionMode === 'dual_end' || Array.isArray(parsed.best_ids) || Array.isArray(parsed.worst_drop_ids)) {
+          const bestIds = Array.isArray(parsed.best_ids) ? parsed.best_ids.map((x: any) => String(x || '').trim()).filter(Boolean) : [];
+          const worstDropIds = Array.isArray(parsed.worst_drop_ids) ? parsed.worst_drop_ids.map((x: any) => String(x || '').trim()).filter(Boolean) : [];
+          const keepIds = Array.isArray(parsed.keep_ids) ? parsed.keep_ids.map((x: any) => String(x || '').trim()).filter(Boolean) : bestIds;
+          const dropIds = Array.isArray(parsed.drop_ids) ? parsed.drop_ids.map((x: any) => String(x || '').trim()).filter(Boolean) : worstDropIds;
+          return {
+            best_ids: bestIds,
+            worst_drop_ids: worstDropIds,
+            keep_ids: keepIds,
+            drop_ids: dropIds,
+            selectionMode: 'dual_end' as const,
+            reason: String(parsed.reason || 'dual_end_setwise_filter').slice(0, 160),
+          };
+        }
         return {
           keep_ids: Array.isArray(parsed.keep_ids) ? parsed.keep_ids.map((x: any) => String(x || '').trim()).filter(Boolean) : [],
           drop_ids: Array.isArray(parsed.drop_ids) ? parsed.drop_ids.map((x: any) => String(x || '').trim()).filter(Boolean) : [],
+          selectionMode: 'listwise' as const,
           reason: String(parsed.reason || 'ambiguous_rrf_margin').slice(0, 160),
         };
       };
 
       const runFilter = async (client: any) => {
         if (!filterPlan.dualOrder) {
-          const fwdVerdict = await runPass(client, dual.forward.prompt, ThinkingLevel.LOW);
+          const useDualEnd = filterPlan.selectionMode === 'dual_end' && Boolean(dual.dualEnd);
+          const singlePayload = useDualEnd ? dual.dualEnd! : dual.forward;
+          const singleMode = useDualEnd ? 'dual_end' : 'listwise';
+          const fwdVerdict = await runPass(client, singlePayload.prompt, ThinkingLevel.LOW, singleMode);
           const fusedList = fuseDualOrderFilterVerdicts(cleanCandidates, fwdVerdict, null, { maxPool: cleanCandidates.length });
           const keptIdSet = new Set(fusedList.map((c: any) => c.id));
           const keepIds = fusedList.filter((c: any) => c.llmVerified).map((c: any) => c.id);
@@ -403,17 +435,19 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
           return {
             keep_ids: keepIds,
             drop_ids: dropIds,
+            ...(useDualEnd ? { best_ids: fwdVerdict.best_ids || keepIds, worst_drop_ids: fwdVerdict.worst_drop_ids || dropIds } : {}),
             forward: fwdVerdict,
             reverse: null,
             debiasedConsensus: false,
+            selectionMode: singleMode,
             reason: String(reason).slice(0, 160),
             modelUsed: 'gemini-3.5-flash-lite',
             thinkingLevel: 'LOW',
           };
         }
         const [fwdRes, revRes] = await Promise.allSettled([
-          runPass(client, dual.forward.prompt, ThinkingLevel.HIGH),
-          runPass(client, dual.reverse.prompt, ThinkingLevel.HIGH),
+          runPass(client, dual.forward.prompt, ThinkingLevel.HIGH, 'listwise'),
+          runPass(client, dual.reverse.prompt, ThinkingLevel.HIGH, 'listwise'),
         ]);
         const fwdVerdict = fwdRes.status === 'fulfilled' ? fwdRes.value : null;
         const revVerdict = revRes.status === 'fulfilled' ? revRes.value : null;
@@ -431,6 +465,7 @@ export function createAiRuntime(deps: AiRuntimeDeps) {
           forward: fwdVerdict,
           reverse: revVerdict,
           debiasedConsensus: Boolean(fwdVerdict && revVerdict),
+          selectionMode: 'listwise' as const,
           reason: String(reason).slice(0, 160),
           modelUsed: 'gemini-3.5-flash-lite',
           thinkingLevel: 'HIGH',
