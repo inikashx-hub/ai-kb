@@ -300,3 +300,131 @@ test('StudyArtifactStore enforces pedagogy-first ledger across seed artifact, re
   assert.equal(symEvt.eventType, 'symbol_selected');
   assert.equal(symEvt.state?.selectedNodeId, 'rise');
 });
+
+test('Step 7 multi-domain ledgers, step drift detection, custom ledger propagation, and anti-answer-leak HTML enforcement', () => {
+  const cgLedger = buildSymbolLedgerForTopic({
+    topic: 'Compound Interest Growth',
+    parameters: [
+      { key: 'principal', label: 'Principal', unit: '$', value: 1000 },
+      { key: 'ratePct', label: 'Rate', unit: '%', value: 8 },
+      { key: 'periods', label: 'Years', unit: 'yr', value: 5 },
+    ],
+    concepts: [
+      { id: 'c0', label: 'Principal', summary: 'Initial capital' },
+      { id: 'c1', label: 'Year 1', summary: 'First compounding' },
+    ],
+  });
+  assert.equal(validateSymbolLedger(cgLedger).ok, true);
+  assert.ok(cgLedger.some(e => e.symbol === 'P₀' && e.units === '$'));
+  assert.ok(cgLedger.some(e => e.symbol === 'Pₜ'));
+
+  const gdLedger = buildSymbolLedgerForTopic({
+    topic: 'Gradient Descent Convergence',
+    parameters: [
+      { key: 'lr', label: 'Learning Rate', unit: 'step', value: 0.2 },
+      { key: 'x0', label: 'Start', unit: 'units', value: 8 },
+    ],
+  });
+  assert.equal(validateSymbolLedger(gdLedger).ok, true);
+  assert.ok(gdLedger.some(e => e.symbol === '∇L'));
+  assert.ok(gdLedger.some(e => e.symbol === 'η'));
+
+  // scrubAnswerLeak catches choice/answer-is forms while keeping B0/B1 symbols intact
+  const qLeak = {
+    prompt: 'Which choice computes B1?',
+    options: [
+      { id: 'b', label: 'Multiply B0 by 1.25 to get B1' },
+      { id: 'a', label: 'Add 0.25' },
+    ],
+    correctOptionId: 'b',
+    explanation: 'Multiply B0 by 1.25.',
+    hints: [],
+  };
+  const cleanChoice = scrubAnswerLeak('Compare B1 and check choice B or answer is b.', qLeak);
+  assert.ok(cleanChoice.includes('B1'));
+  assert.ok(!/choice\s+B/i.test(cleanChoice));
+  assert.ok(!/answer\s+is\s+b/i.test(cleanChoice));
+
+  // checkSymbolLedgerConsistency catches step color drift when steps are passed
+  const stepDrift = checkSymbolLedgerConsistency({
+    symbolLedger: [
+      { id: 's1', symbol: 'P₀', meaning: 'Principal', colorToken: 'slate', colorHex: '#94a3b8', units: '$', role: 'baseline', conceptId: 'c0' },
+    ],
+    steps: [
+      { id: 'st-1', title: 'Start', conceptId: 'c0', symbol: 'P₀', colorHex: '#ff0000' },
+    ],
+  });
+  assert.equal(stepDrift.ok, false);
+  assert.ok(stepDrift.issues.some(i => i.entityRef === 'step:st-1' && i.code === 'color_hex_mismatch'));
+
+  const store = createStudyArtifactStore();
+  // Default artifact hints never dump the correctOptionId
+  const created = store.createArtifact({
+    topic: 'Linear Affine Scaling',
+    subject: 'Algebra',
+    sourceText: 'Affine transform scales x0 by k and adds b.',
+    correctOptionId: 'b',
+  });
+  assert.ok(created.artifact);
+  const createdArt = created.artifact;
+  assert.ok(createdArt.question.hints.every(h => !/option\s+["']?B["']?/i.test(h)));
+
+  // Custom Symbol Ledger planned via planStudyPedagogy propagates to concepts, nodes, steps, chartSeries, and scaffolding prompt
+  const seed = store.getArtifact('seed-di-ratios');
+  assert.ok(seed);
+  const customLedger = [
+    { id: 'sym-q0', symbol: 'Q₀', meaning: 'Starting base', colorToken: 'blue', colorHex: SYMBOL_COLOR_PALETTE.blue.hex, units: 'USD', role: 'baseline', conceptId: seed.concepts[0].id, seriesId: 'series-base' },
+    { id: 'sym-m', symbol: 'm%', meaning: 'Markup rate', colorToken: 'teal', colorHex: SYMBOL_COLOR_PALETTE.teal.hex, units: '%', role: 'rate', conceptId: seed.concepts[1].id },
+    { id: 'sym-q1', symbol: 'Q₁', meaning: 'Scaled base', colorToken: 'amber', colorHex: SYMBOL_COLOR_PALETTE.amber.hex, units: 'USD', role: 'intermediate', conceptId: seed.concepts[1].id, seriesId: 'series-rise' },
+    { id: 'sym-k', symbol: 'k%', meaning: 'Discount rate', colorToken: 'rose', colorHex: SYMBOL_COLOR_PALETTE.rose.hex, units: '%', role: 'rate', conceptId: seed.concepts[2].id },
+    { id: 'sym-q2', symbol: 'Q₂', meaning: 'Final total', colorToken: 'green', colorHex: SYMBOL_COLOR_PALETTE.green.hex, units: 'USD', role: 'output', conceptId: seed.concepts[3].id, seriesId: 'series-drop' },
+  ];
+  const replanned = store.planStudyPedagogy(seed.uri, {
+    learningObjective: 'Track custom Q0 -> Q1 -> Q2 notation.',
+    symbolLedger: customLedger,
+  });
+  assert.equal(replanned.ok, true);
+  assert.equal(replanned.consistency?.coveragePct, 100);
+  assert.equal(replanned.consistency?.ok, true);
+  const repArt = replanned.artifact!;
+  assert.equal(repArt.concepts[0].symbol, 'Q₀');
+  assert.equal(repArt.concepts[0].colorToken, 'blue');
+  assert.equal(repArt.concepts[0].units, 'USD');
+  assert.equal(repArt.nodes[0].symbol, 'Q₀');
+  assert.equal(repArt.steps[0].symbol, 'Q₀');
+  assert.equal(repArt.chartSeries[0].symbol, 'Q₀');
+  assert.equal(repArt.chartSeries[0].color, SYMBOL_COLOR_PALETTE.blue.hex);
+  assert.ok(repArt.state.scaffolding?.activePrompt.includes('Q₀'));
+
+  // Worked-example mode keeps answer/explanation withheld before Tier 4/solve
+  store.updateMalleableControls(seed.uri, { scaffoldLevel: 'worked_example' });
+  const hint1 = store.handleBridgeEvent(seed.uri, 'request_hint', {});
+  assert.equal(hint1.ok, true);
+  assert.equal(hint1.state?.scaffolding?.answerWithheld, true);
+  const artWhileWithheld = store.getArtifact(seed.uri)!;
+  const htmlWithheld = renderStudyArtifactHtml(artWhileWithheld, { bridgeNonce: 'ped-7-check' });
+  assert.ok(htmlWithheld.includes('answer stays withheld until solved or Tier 4'));
+  assert.ok(htmlWithheld.includes('Tier 4 (Full Reveal)'));
+  assert.ok(htmlWithheld.includes('hintBtn.disabled = atMaxReveal'));
+  assert.ok(htmlWithheld.includes('findLedgerEntryForParam'));
+  assert.ok(htmlWithheld.includes('findLedgerEntryForTraceKey'));
+
+  // request_hint resolves activeQuestionIndex when questionId is omitted, and escalateScaffolding attaches provenance/mcpContext
+  if (createdArt.questions.length > 1) {
+    store.updateArtifactState(createdArt.uri, { activeQuestionIndex: 1 });
+    const hq2 = store.handleBridgeEvent(createdArt.uri, 'request_hint', {});
+    assert.equal(hq2.ok, true);
+    assert.ok(hq2.provenance);
+    assert.equal(hq2.provenance?.entityId, createdArt.questions[1].id);
+    assert.ok(hq2.mcpContext);
+  }
+  const esc = store.escalateScaffolding(seed.uri, { action: 'correct_attempt' });
+  assert.equal(esc.ok, true);
+  assert.equal(esc.scaffolding?.stage, 'full_reveal');
+  assert.equal(esc.scaffolding?.answerWithheld, false);
+  const evts = store.getEventLog(seed.uri);
+  const latestScafEvt = evts.find(e => e.eventType === 'scaffold_escalated');
+  assert.ok(latestScafEvt?.provenance);
+  assert.ok(latestScafEvt?.mcpContext);
+});
+

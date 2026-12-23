@@ -302,3 +302,67 @@ test('Built-in MCP tool verify_study_artifact returns valid _meta, ravReport, an
     reg.close();
   }
 });
+
+test('Step 8 catches steps symbol ledger drift, repairs via RaV, and tracks specVersion on MCP tools/resources', async () => {
+  const { checkSymbolLedgerConsistency } = await import('./mcp-study-pedagogy.js');
+  const driftReport = checkSymbolLedgerConsistency({
+    symbolLedger: [
+      {
+        id: 'sym-a',
+        symbol: 'x',
+        meaning: 'Base quantity',
+        colorToken: 'blue',
+        colorHex: '#3b82f6',
+        units: 'units',
+        conceptId: 'def',
+      },
+    ],
+    concepts: [{ id: 'def', label: 'Definition', symbol: 'x', colorHex: '#3b82f6' }],
+    steps: [{ id: 'step-1', title: 'Setup', conceptId: 'def', symbol: 'x', colorHex: '#f43f5e' }],
+    chartSeries: [{ id: 's1', label: 'Series', color: '#3b82f6' }],
+  });
+  assert.equal(driftReport.ok, false);
+  assert.ok(driftReport.issues.some(i => i.entityRef === 'step:step-1' && i.code === 'color_hex_mismatch'));
+
+  const store = createStudyArtifactStore();
+  const created = store.createArtifact({
+    title: 'Steps Ledger Drift Lab',
+    subject: 'Quant',
+    topic: 'Symbol Consistency',
+  });
+  const report = store.verifyArtifactStatic(created.resourceUri, {
+    simulateDefect: 'ledger_drift',
+    useVlm: false,
+  });
+  assert.equal(report.ok, true);
+  assert.equal(report.passed, true);
+  assert.ok(report.revisionCount >= 1);
+  assert.equal(report.artifact?.ravSummary?.verified, true);
+  assert.equal(report.artifact?.ravSummary?.specVersion, report.artifact?.version);
+
+  const reg = createMcpRegistry({});
+  try {
+    const createdRes = await reg.executeTool('study-actions', 'create_study_artifact', {
+      title: 'Pre-Serve RaV Check',
+      subject: 'Quant',
+      topic: 'Ratios',
+    });
+    assert.ok(!createdRes.isError);
+    assert.equal(createdRes.artifact?.ravSummary?.verified, true);
+    assert.equal(createdRes.artifact?.ravSummary?.specVersion, createdRes.artifact?.version);
+
+    const contrastRes = await reg.executeTool('study-actions', 'create_contrast_artifact', {
+      artifactId: createdRes.artifact?.id,
+    });
+    assert.ok(!contrastRes.isError);
+    assert.equal(contrastRes.artifact?.ravSummary?.verified, true);
+    assert.equal(contrastRes.artifact?.ravSummary?.specVersion, contrastRes.artifact?.version);
+
+    const readRes = await reg.readResource('study-actions', contrastRes.resourceUri);
+    const html = readRes?.contents?.[0]?.text || '';
+    assert.ok(html.includes('id="contrastPanel"'));
+  } finally {
+    reg.close();
+  }
+});
+

@@ -11,6 +11,7 @@ import { type StudyExecutionTrace } from './mcp-study-trace.js';
 import { type StudyMalleableControls } from './mcp-study-malleable.js';
 import { type StudyColorToken, type StudyMisconceptionTag, type StudyPedagogyPlan, type StudyScaffoldingState, type StudySymbolLedgerEntry } from './mcp-study-pedagogy.js';
 import { type StudyRavSummary, type StudyRavVisualOverrides } from './mcp-study-rav.js';
+import { type StudyContrastSpec, type StudyJitCallout } from './mcp-study-memory.js';
 export type StudyProvenanceEntityType = 'concept' | 'series' | 'step' | 'question' | 'parameter';
 export type StudyViewId = 'explainer' | 'map' | 'timeline' | 'slides' | 'quiz';
 export declare const STUDY_VIEW_IDS: readonly StudyViewId[];
@@ -212,6 +213,8 @@ export interface StudyArtifactSpec {
     pedagogyPlan?: StudyPedagogyPlan;
     visualOverrides?: StudyRavVisualOverrides;
     ravSummary?: StudyRavSummary | null;
+    contrastSpec?: StudyContrastSpec | null;
+    jitCallouts?: StudyJitCallout[];
     state: StudyArtifactState;
     patchHistory: StudyPatchHistoryEntry[];
     createdAt: string;
@@ -252,7 +255,7 @@ export declare function parseJsonPointer(pointer: string): {
 };
 export declare function validateStudyArtifactSpec(spec: unknown): StudySpecValidationResult;
 export declare function computeLiveDataSlice(parameters: Record<string, number>, seriesId?: string): {
-    mode: 'successive_pct' | 'linear_scale';
+    mode: 'successive_pct' | 'compound_growth' | 'binary_search' | 'gradient_descent' | 'linear_scale';
     values: {
         base: number;
         intermediate: number;

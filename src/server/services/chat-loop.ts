@@ -21,6 +21,7 @@ import {
   normalizeRoutableModelId,
 } from '../../../web/lib/project-core.mjs';
 import { formatMcpToolResultAsCitation } from '../../../web/lib/mcp-core.mjs';
+import { extractStudyArtifactMetaFromToolResult } from '../../../web/lib/mcp-protocol-core.mjs';
 import { DEFAULT_SCS_TOOL_THRESHOLD_BYTES } from '../../../web/lib/mcp-shared-context-core.mjs';
 import {
   normalizeAllowedConnectors,
@@ -133,6 +134,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     const rawEnabledMcp = threadRole !== 'side' ? wsMcpRegistry.listEnabledForRole(threadRole) : [];
     const enabledMcpConnectors = filterAllowedMcpConnectors(rawEnabledMcp, allowedConnectors);
     const toolsEnabled = threadRole !== 'side' && body.enableTools !== false;
+    const visualArtifacts = Boolean(body.visualArtifacts || extra?.visualArtifacts);
     const workerOffset = Number.isInteger(body.workerIndex) ? body.workerIndex : 0;
     const initialSources = Array.isArray(body.sources) ? body.sources : [];
     const topicScope = String(body.topicScope || '').trim().slice(0, 120);
@@ -377,6 +379,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           instructions: body.instructions,
           sources: initialSources,
           preferArtifact: Boolean(body.preferArtifact),
+          visualArtifacts,
           projectMemory: body.projectMemory,
           knowledgeGraphContext,
           codingSessionContext: '',
@@ -476,6 +479,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       enableCheckpointElision,
       clarificationResolved: Boolean(body.clarificationResolved || extra?.clarificationResolved),
       preferArtifact: Boolean(body.preferArtifact),
+      visualArtifacts,
       knowledgeGraphContext,
       codingSessionActive: Boolean(codingSessionContext),
       socraticFriction,
@@ -630,10 +634,13 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           }
         : null;
 
+    const studyMeta =
+      mcpEntry.connector?.id === 'study-actions' ? extractStudyArtifactMetaFromToolResult(rawRes) : {};
     let mcpToolResult: any = {
       ok: !rawRes?.isError,
       citeKey: cited.citeKey,
       content: cited.textSummary,
+      ...studyMeta,
       ...(webMeta || {}),
       ...(extraMeta || {}),
     };
@@ -1017,6 +1024,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       ? body.fallbackModels.map((m: any) => normalizeRoutableModelId(m, '')).filter(Boolean)
       : buildRoleFallbackModels(requestedPrimaryModel, 'coordinator');
     const preferArtifact = Boolean(body.preferArtifact);
+    const visualArtifacts = Boolean(body.visualArtifacts || extra?.visualArtifacts);
     const enableTools = Boolean(body.enableTools);
     const filterEnabled = body.filterEnabled !== false;
     const initialSources = Array.isArray(body.sources) ? body.sources : [];
@@ -1024,6 +1032,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     const systemInstruction = buildSynthesizeSystemInstruction({
       activePack,
       preferArtifact,
+      visualArtifacts,
       enableTools,
       instructions: body.instructions,
       projectMemory: body.projectMemory,

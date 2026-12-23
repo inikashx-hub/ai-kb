@@ -122,6 +122,13 @@ export declare function validateSymbolLedger(rawLedger: unknown): {
 export declare function checkSymbolLedgerConsistency(input: {
     symbolLedger?: StudySymbolLedgerEntry[];
     concepts?: StudyPedagogyConceptInput[];
+    steps?: Array<{
+        id: string;
+        title?: string;
+        conceptId?: string;
+        symbol?: string;
+        colorHex?: string;
+    }>;
     chartSeries?: Array<{
         id: string;
         label: string;

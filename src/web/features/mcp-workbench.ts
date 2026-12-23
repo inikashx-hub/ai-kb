@@ -170,6 +170,106 @@ let mcpStudyRavLoading = false;
 let mcpStudyRavStatusMsg = "";
 let mcpStudyRavShowCaptures = false;
 let mcpStudyRavReport: WorkbenchRavReport | null = null;
+interface WorkbenchMemorySummary {
+  totalEvents?: number;
+  correctEvents?: number;
+  wrongEvents?: number;
+  monitoredConcepts?: number;
+  confusablePairsCount?: number;
+  highInterferenceCount?: number;
+  dueNowCount?: number;
+  avgRetentionPct?: number;
+}
+interface WorkbenchConfusionPair {
+  pairKey?: string;
+  conceptAId?: string;
+  conceptALabel?: string;
+  conceptBId?: string;
+  conceptBLabel?: string;
+  semanticSimilarity?: number;
+  coMistakeCount?: number;
+  coMistakeRate?: number;
+  interferenceScore?: number;
+  recommendedAction?: string;
+  contrastUri?: string;
+}
+interface WorkbenchJitCallout {
+  id?: string;
+  headline?: string;
+  socraticPrompt?: string;
+  severity?: string;
+  source?: string;
+}
+interface WorkbenchMemoryEventItem {
+  conceptId?: string;
+  conceptLabel?: string;
+  correct?: boolean;
+  hintTier?: number;
+  responseTimeMs?: number;
+  confusedWith?: string;
+  misconceptionTag?: string;
+  ts?: string;
+}
+interface WorkbenchMemorySnapshot {
+  summary?: WorkbenchMemorySummary;
+  confusionPairs?: WorkbenchConfusionPair[];
+  jitCallouts?: WorkbenchJitCallout[];
+  recentEvents?: WorkbenchMemoryEventItem[];
+  contrastArtifacts?: Array<{ id?: string; uri?: string; title?: string }>;
+}
+let mcpStudyMemoryLoading = false;
+let mcpStudyMemoryStatusMsg = "";
+let mcpStudyMemorySnapshot: WorkbenchMemorySnapshot | null = null;
+let triggerStudyContrastHandler: ((conceptAId?: string, conceptBId?: string) => Promise<void>) | null = null;
+interface WorkbenchSecurityFinding {
+  id?: string;
+  severity?: string;
+  category?: string;
+  target?: string;
+  message?: string;
+  snippet?: string;
+  blocking?: boolean;
+}
+interface WorkbenchSecurityReport {
+  ok?: boolean;
+  blocked?: boolean;
+  score?: number;
+  riskLevel?: string;
+  isolationMode?: string;
+  blockingCount?: number;
+  warningCount?: number;
+  inspectedToolsCount?: number;
+  sanitizedFieldsCount?: number;
+  csp?: {
+    metaCsp?: string;
+    httpHeaderCsp?: string;
+    connectSrc?: string;
+    scriptSrc?: string;
+    externalScriptsBlocked?: boolean;
+    networkExfiltrationBlocked?: boolean;
+  };
+  findings?: WorkbenchSecurityFinding[];
+  allowedMethods?: string[];
+  confirmRequiredEvents?: string[];
+}
+interface PendingConfirmUiItem {
+  req: {
+    id: string;
+    method: string;
+    eventType: string;
+    actionTier: "read_only" | "state_mutating" | "external";
+    resourceUri: string;
+    reason: string;
+    payload: Record<string, unknown>;
+  };
+  resolve: (approved: boolean) => void;
+}
+let mcpStudySecurityLoading = false;
+let mcpStudySecurityStatusMsg = "";
+let mcpStudySecurityReport: WorkbenchSecurityReport | null = null;
+let mcpStudyRequireConfirm = true;
+let mcpStudyBlockedCallsCount = 0;
+let mcpStudyPendingConfirm: PendingConfirmUiItem | null = null;
 let mcpStudyShowSpec = false;
 let mcpStudyBridgeEvents: StudyBridgeEventRecord[] = [];
 let mcpStudyActiveProvenance: Record<string, unknown> | null = null;
@@ -2056,6 +2156,7 @@ function renderMcpAppsPane(): void {
       const consistency = checkSymbolLedgerConsistency({
         symbolLedger: rawLedger,
         concepts: Array.isArray(activeStudyArtifact.concepts) ? activeStudyArtifact.concepts : [],
+        steps: Array.isArray(activeStudyArtifact.steps) ? activeStudyArtifact.steps : [],
         chartSeries: Array.isArray(activeStudyArtifact.chartSeries) ? activeStudyArtifact.chartSeries : [],
       });
       if (pedSummaryEl) {
@@ -2342,6 +2443,341 @@ function renderMcpAppsPane(): void {
       }
     }
 
+    const memPanelEl = domEl("mcpStudyMemoryPanel");
+    const memSummaryEl = domEl("mcpStudyMemorySummary");
+    const memMetricsEl = domEl("mcpStudyMemoryMetrics");
+    const memPairsEl = domEl("mcpStudyMemoryPairs");
+    const memJitEl = domEl("mcpStudyMemoryJit");
+    const memEventsEl = domEl("mcpStudyMemoryEvents");
+    const memStatusEl = domEl("mcpStudyMemoryStatus");
+    const logMissBtn = domEl("mcpStudyLogMissBtn") as HTMLButtonElement | null;
+    const contrastBtn = domEl("mcpStudyContrastBtn") as HTMLButtonElement | null;
+    const refreshMemBtn = domEl("mcpStudyRefreshMemoryBtn") as HTMLButtonElement | null;
+    if (memPanelEl) {
+      memPanelEl.classList.remove("hidden");
+      const snap = mcpStudyMemorySnapshot || {};
+      const mSum = snap.summary || {};
+      const pairs = Array.isArray(snap.confusionPairs) ? snap.confusionPairs : [];
+      const jitList = Array.isArray(activeStudyArtifact?.jitCallouts) && activeStudyArtifact.jitCallouts.length
+        ? (activeStudyArtifact.jitCallouts as WorkbenchJitCallout[])
+        : Array.isArray(snap.jitCallouts)
+          ? snap.jitCallouts
+          : [];
+      const recentEvs = Array.isArray(snap.recentEvents) ? snap.recentEvents : [];
+      const contrastCount = Array.isArray(snap.contrastArtifacts) ? snap.contrastArtifacts.length : 0;
+      if (memSummaryEl) {
+        memSummaryEl.textContent = `${Number(mSum.totalEvents || 0)} events · ${Number(mSum.confusablePairsCount || 0)} confusable pair(s) · ${Number(mSum.dueNowCount || 0)} due now`;
+      }
+      if (logMissBtn) {
+        logMissBtn.disabled = mcpStudyMemoryLoading;
+        logMissBtn.textContent = mcpStudyMemoryLoading ? "Recording..." : "Log Missed Attempt";
+      }
+      if (contrastBtn) {
+        contrastBtn.disabled = mcpStudyMemoryLoading;
+        contrastBtn.textContent = mcpStudyMemoryLoading ? "Building..." : "Generate Contrast Artifact";
+      }
+      if (refreshMemBtn) {
+        refreshMemBtn.disabled = mcpStudyMemoryLoading;
+      }
+      if (memMetricsEl) {
+        memMetricsEl.replaceChildren();
+        const kpis: Array<{ label: string; value: string }> = [
+          { label: "Events", value: String(Number(mSum.totalEvents || 0)) },
+          { label: "Tracked", value: String(Number(mSum.monitoredConcepts || 0)) },
+          { label: "Pairs", value: String(Number(mSum.confusablePairsCount || 0)) },
+          { label: "Due Now", value: String(Number(mSum.dueNowCount || 0)) },
+          { label: "Contrasts", value: String(contrastCount) },
+        ];
+        for (const k of kpis) {
+          const cell = document.createElement("div");
+          cell.className = "mcp-study-prov-cell";
+          const lbl = document.createElement("div");
+          lbl.className = "mcp-study-prov-label";
+          lbl.textContent = k.label;
+          const val = document.createElement("div");
+          val.className = "mcp-study-prov-value mcp-study-prov-mono";
+          val.textContent = k.value;
+          cell.appendChild(lbl);
+          cell.appendChild(val);
+          memMetricsEl.appendChild(cell);
+        }
+      }
+      if (memPairsEl) {
+        memPairsEl.replaceChildren();
+        const contrastList = Array.isArray(snap.contrastArtifacts) ? snap.contrastArtifacts : [];
+        if (!pairs.length && !contrastList.length) {
+          const empty = document.createElement("div");
+          empty.className = "mcp-study-log-empty meta";
+          empty.textContent = "No high-interference pairs yet. Miss a quiz item or click Log Missed Attempt to score semantic similarity + co-mistake rate.";
+          memPairsEl.appendChild(empty);
+        } else {
+          for (const p of pairs.slice(0, 4)) {
+            const card = document.createElement("div");
+            const cls = p.recommendedAction === "auto_contrast" ? "high" : p.recommendedAction === "review_pair" ? "review" : "";
+            card.className = `mcp-study-mem-pair${cls ? ` ${cls}` : ""}`;
+            const head = document.createElement("div");
+            head.className = "mcp-study-log-head";
+            const titleEl = document.createElement("strong");
+            titleEl.textContent = `${String(p.conceptALabel || p.conceptAId || "A")} ↔ ${String(p.conceptBLabel || p.conceptBId || "B")}`;
+            const scoreEl = document.createElement("span");
+            scoreEl.className = "meta tabular";
+            scoreEl.textContent = `${Math.round(Number(p.interferenceScore || 0) * 100)}% interference`;
+            head.appendChild(titleEl);
+            head.appendChild(scoreEl);
+            const metaLine = document.createElement("div");
+            metaLine.className = "meta tabular";
+            metaLine.textContent = `Semantic ${Math.round(Number(p.semanticSimilarity || 0) * 100)}% · Co-mistakes: ${Number(p.coMistakeCount || 0)} (${Math.round(Number(p.coMistakeRate || 0) * 100)}%)`;
+            const actBtn = document.createElement("button");
+            actBtn.type = "button";
+            actBtn.className = "batch-btn";
+            actBtn.textContent = `Contrast ${String(p.conceptALabel || "A")} vs ${String(p.conceptBLabel || "B")}`;
+            actBtn.addEventListener("click", () => {
+              void triggerStudyContrastHandler?.(String(p.conceptAId || ""), String(p.conceptBId || ""));
+            });
+            card.appendChild(head);
+            card.appendChild(metaLine);
+            card.appendChild(actBtn);
+            memPairsEl.appendChild(card);
+          }
+          for (const c of contrastList.slice(0, 4)) {
+            const uri = String(c.uri || (c.id ? `ui://study/${c.id}` : "")).trim();
+            if (!uri) continue;
+            const card = document.createElement("div");
+            card.className = "mcp-study-mem-pair review";
+            const head = document.createElement("div");
+            head.className = "mcp-study-log-head";
+            const titleEl = document.createElement("strong");
+            titleEl.textContent = String(c.title || uri);
+            const badgeEl = document.createElement("span");
+            badgeEl.className = "meta tabular";
+            badgeEl.textContent = uri;
+            head.appendChild(titleEl);
+            head.appendChild(badgeEl);
+            const openBtn = document.createElement("button");
+            openBtn.type = "button";
+            openBtn.className = "batch-btn mcp-study-open-contrast-btn";
+            openBtn.textContent = `Open Contrast ${uri}`;
+            openBtn.addEventListener("click", () => {
+              const prevData = appState.mcpAppsSurfacesData || {};
+              const prevList = Array.isArray(prevData.studyArtifacts) ? prevData.studyArtifacts : [];
+              if (!prevList.some((a: any) => a?.uri === uri || (c.id && a?.id === c.id))) {
+                appState.mcpAppsSurfacesData = { ...prevData, studyArtifacts: [c, ...prevList] };
+              }
+              appState.mcpAppsSelectedUri = uri;
+              renderMcpAppsPane();
+              (domEl("mcpAppsRenderBtn") as HTMLButtonElement | null)?.click();
+            });
+            card.appendChild(head);
+            card.appendChild(openBtn);
+            memPairsEl.appendChild(card);
+          }
+        }
+      }
+      if (memJitEl) {
+        memJitEl.replaceChildren();
+        if (jitList.length > 0) {
+          for (const item of jitList.slice(0, 3)) {
+            const box = document.createElement("div");
+            box.className = `mcp-study-mem-callout${item.severity === "high" ? " high" : ""}`;
+            const hd = document.createElement("strong");
+            hd.textContent = String(item.headline || "Irec Recall Checkpoint");
+            const body = document.createElement("div");
+            body.className = "meta";
+            body.textContent = String(item.socraticPrompt || "");
+            box.appendChild(hd);
+            box.appendChild(body);
+            memJitEl.appendChild(box);
+          }
+        }
+      }
+      if (memEventsEl) {
+        memEventsEl.replaceChildren();
+        if (!recentEvs.length) {
+          const empty = document.createElement("div");
+          empty.className = "mcp-study-log-empty meta";
+          empty.textContent = "No persisted learner interaction events yet.";
+          memEventsEl.appendChild(empty);
+        } else {
+          for (const ev of recentEvs.slice(0, 5)) {
+            const row = document.createElement("div");
+            row.className = "mcp-study-log-row";
+            const top = document.createElement("div");
+            top.className = "mcp-study-log-top";
+            const strong = document.createElement("strong");
+            strong.textContent = `${ev.correct ? "Recalled" : "Missed"} · ${String(ev.conceptLabel || ev.conceptId || "concept")}`;
+            const m = document.createElement("span");
+            m.className = "meta tabular";
+            m.textContent = `tier ${Number(ev.hintTier || 0)} · ${Number(ev.responseTimeMs || 0)}ms${ev.confusedWith ? ` · vs ${ev.confusedWith}` : ""}`;
+            top.appendChild(strong);
+            top.appendChild(m);
+            row.appendChild(top);
+            memEventsEl.appendChild(row);
+          }
+        }
+      }
+      if (memStatusEl) {
+        memStatusEl.textContent = mcpStudyMemoryStatusMsg;
+      }
+    }
+
+    const secPanelEl = domEl("mcpStudySecurityPanel");
+    if (secPanelEl) {
+      secPanelEl.classList.remove("hidden");
+      const secSummaryEl = domEl("mcpStudySecuritySummary");
+      const secMetricsEl = domEl("mcpStudySecurityMetrics");
+      const secConfirmEl = domEl("mcpStudyConfirmBanner");
+      const secCspEl = domEl("mcpStudySecurityCsp");
+      const secFindingsEl = domEl("mcpStudySecurityFindings");
+      const secStatusEl = domEl("mcpStudySecurityStatus");
+      const scanSecBtn = domEl("mcpStudyScanSecBtn") as HTMLButtonElement | null;
+      const poisonSecBtn = domEl("mcpStudyTestPoisonBtn") as HTMLButtonElement | null;
+      const toggleGateBtn = domEl("mcpStudyToggleConfirmBtn") as HTMLButtonElement | null;
+
+      const report = mcpStudySecurityReport || ((rendered as Record<string, unknown> | null)?.securityReport as WorkbenchSecurityReport | undefined) || null;
+      const blocked = Boolean(report?.blocked);
+      const isoMode = String((rendered as Record<string, unknown> | null)?.isolationMode || report?.isolationMode || "double_sandbox_srcdoc");
+      const isoLabel = isoMode === "double_sandbox_srcdoc" ? "Double srcdoc" : "Single srcdoc";
+      const connectSrcLabel = String(report?.csp?.connectSrc || "'none'");
+      const sanitizedCount = Number(report?.sanitizedFieldsCount || 0);
+      secPanelEl.classList.toggle("blocked", blocked);
+      if (secSummaryEl) {
+        const risk = String(report?.riskLevel || "safe").toUpperCase();
+        const score = Number(report?.score ?? 100);
+        secSummaryEl.textContent = blocked
+          ? `BLOCKED (${score}/100 · ${risk}) · ${Number(report?.blockingCount || 0)} critical/high finding(s)`
+          : `VERIFIED (${score}/100 · ${risk}) · ${isoLabel} · connect-src ${connectSrcLabel}${sanitizedCount > 0 ? ` · ${sanitizedCount} sanitized` : ""}`;
+      }
+      if (scanSecBtn) {
+        scanSecBtn.disabled = mcpStudySecurityLoading;
+        scanSecBtn.textContent = mcpStudySecurityLoading ? "Scanning..." : "Run Security Scan";
+      }
+      if (poisonSecBtn) {
+        poisonSecBtn.disabled = mcpStudySecurityLoading;
+      }
+      if (toggleGateBtn) {
+        toggleGateBtn.setAttribute("aria-pressed", mcpStudyRequireConfirm ? "true" : "false");
+        toggleGateBtn.textContent = `Mutating Gate: ${mcpStudyRequireConfirm ? "ON" : "OFF"}`;
+      }
+      if (secMetricsEl) {
+        secMetricsEl.replaceChildren();
+        const secKpis: Array<{ label: string; value: string }> = [
+          { label: "Verdict", value: blocked ? "BLOCKED" : "PASS" },
+          { label: "Score", value: `${Number(report?.score ?? 100)} / 100` },
+          { label: "Isolation", value: isoLabel },
+          { label: "Findings", value: String((report?.findings || []).length) },
+          { label: "Sanitized", value: String(sanitizedCount) },
+          { label: "Blocked Calls", value: String(mcpStudyBlockedCallsCount) },
+        ];
+        for (const k of secKpis) {
+          const cell = document.createElement("div");
+          cell.className = "mcp-study-prov-cell";
+          const lbl = document.createElement("div");
+          lbl.className = "mcp-study-prov-label";
+          lbl.textContent = k.label;
+          const val = document.createElement("div");
+          val.className = "mcp-study-prov-value mcp-study-prov-mono";
+          val.textContent = k.value;
+          cell.appendChild(lbl);
+          cell.appendChild(val);
+          secMetricsEl.appendChild(cell);
+        }
+      }
+      if (secConfirmEl) {
+        secConfirmEl.replaceChildren();
+        if (mcpStudyPendingConfirm) {
+          const pending = mcpStudyPendingConfirm;
+          secConfirmEl.classList.remove("hidden");
+          const hd = document.createElement("strong");
+          hd.textContent = `Host Confirmation Required: ${pending.req.method} -> ${pending.req.eventType} (${pending.req.actionTier})`;
+          const msg = document.createElement("div");
+          msg.className = "meta";
+          msg.textContent = pending.req.reason;
+          const payloadLine = document.createElement("div");
+          payloadLine.className = "meta tabular";
+          payloadLine.textContent = `Target: ${pending.req.resourceUri} · Payload: ${JSON.stringify(pending.req.payload).slice(0, 140)}`;
+          const actions = document.createElement("div");
+          actions.className = "mcp-study-sec-confirm-actions";
+          const approveBtn = document.createElement("button");
+          approveBtn.type = "button";
+          approveBtn.className = "primary-btn";
+          approveBtn.id = "mcpStudyConfirmApproveBtn";
+          approveBtn.textContent = "Approve Action";
+          approveBtn.addEventListener("click", () => {
+            const cur = mcpStudyPendingConfirm;
+            mcpStudyPendingConfirm = null;
+            cur?.resolve(true);
+            renderMcpAppsPane();
+          });
+          const denyBtn = document.createElement("button");
+          denyBtn.type = "button";
+          denyBtn.className = "batch-btn";
+          denyBtn.id = "mcpStudyConfirmDenyBtn";
+          denyBtn.textContent = "Deny Action";
+          denyBtn.addEventListener("click", () => {
+            const cur = mcpStudyPendingConfirm;
+            mcpStudyPendingConfirm = null;
+            cur?.resolve(false);
+            renderMcpAppsPane();
+          });
+          actions.appendChild(approveBtn);
+          actions.appendChild(denyBtn);
+          secConfirmEl.appendChild(hd);
+          secConfirmEl.appendChild(msg);
+          secConfirmEl.appendChild(payloadLine);
+          secConfirmEl.appendChild(actions);
+        } else {
+          secConfirmEl.classList.add("hidden");
+        }
+      }
+      if (secCspEl) {
+        const metaCsp = String(report?.csp?.metaCsp || "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; object-src 'none'; worker-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none';");
+        const allowedList = Array.isArray(report?.allowedMethods) && report.allowedMethods.length > 0
+          ? report.allowedMethods.join(", ")
+          : "ui/event, ui/resize, tools/call, resources/read";
+        secCspEl.textContent = `Active Dynamic CSP: ${metaCsp} · RPC Allowlist: ${allowedList}`;
+      }
+      if (secFindingsEl) {
+        secFindingsEl.replaceChildren();
+        const findings = Array.isArray(report?.findings) ? report.findings : [];
+        if (findings.length === 0) {
+          const clean = document.createElement("div");
+          clean.className = "mcp-study-log-empty meta";
+          clean.textContent = "0 poisoning, prompt-injection, exfiltration, or deceptive overlay findings across tool metadata and rendered HTML.";
+          secFindingsEl.appendChild(clean);
+        } else {
+          for (const f of findings.slice(0, 6)) {
+            const card = document.createElement("div");
+            const sev = String(f.severity || "low").toLowerCase();
+            card.className = `mcp-study-sec-finding ${sev}`;
+            const top = document.createElement("div");
+            top.className = "mcp-study-log-head";
+            const t = document.createElement("strong");
+            t.textContent = `${f.blocking ? "BLOCKED" : "NOTE"} · ${String(f.category || "security")} (${String(f.target || "artifact")})`;
+            const badge = document.createElement("span");
+            badge.className = "meta tabular";
+            badge.textContent = sev.toUpperCase();
+            top.appendChild(t);
+            top.appendChild(badge);
+            const body = document.createElement("div");
+            body.className = "meta";
+            body.textContent = String(f.message || "");
+            card.appendChild(top);
+            card.appendChild(body);
+            if (f.snippet) {
+              const sn = document.createElement("div");
+              sn.className = "meta tabular";
+              sn.textContent = `Matched: ${String(f.snippet).slice(0, 96)}`;
+              card.appendChild(sn);
+            }
+            secFindingsEl.appendChild(card);
+          }
+        }
+      }
+      if (secStatusEl) {
+        secStatusEl.textContent = mcpStudySecurityStatusMsg;
+      }
+    }
+
     const provPanelEl = domEl("mcpStudyProvenancePanel");
     const provSummaryEl = domEl("mcpStudyProvenanceSummary");
     const provBodyEl = domEl("mcpStudyProvenanceBody");
@@ -2409,6 +2845,8 @@ function renderMcpAppsPane(): void {
   } else {
     domEl("mcpStudyPedagogyPanel")?.classList.add("hidden");
     domEl("mcpStudyRavPanel")?.classList.add("hidden");
+    domEl("mcpStudyMemoryPanel")?.classList.add("hidden");
+    domEl("mcpStudySecurityPanel")?.classList.add("hidden");
     domEl("mcpStudyProvenancePanel")?.classList.add("hidden");
   }
 
@@ -2482,6 +2920,43 @@ function renderMcpAppsPane(): void {
                   mcpContext: nextCtx,
                 };
               }
+              renderMcpAppsPane();
+            },
+            onMemoryUpdated: (nextMem, nextArtifacts, contrastInfo) => {
+              mcpStudyMemorySnapshot = nextMem as WorkbenchMemorySnapshot;
+              if (Array.isArray(nextArtifacts) && nextArtifacts.length > 0) {
+                const prevData = appState.mcpAppsSurfacesData || {};
+                appState.mcpAppsSurfacesData = { ...prevData, studyArtifacts: nextArtifacts };
+              }
+              if (contrastInfo?.contrastResourceUri) {
+                const latency =
+                  typeof contrastInfo.memoryEvent?.responseTimeMs === "number"
+                    ? ` (${Number(contrastInfo.memoryEvent.responseTimeMs)}ms)`
+                    : "";
+                mcpStudyMemoryStatusMsg = `Recorded quiz miss${latency} & auto-generated contrast artifact ${contrastInfo.contrastResourceUri}.`;
+              } else if (contrastInfo?.memoryEvent) {
+                const outcome = contrastInfo.memoryEvent.correct ? "recall" : "miss";
+                const latency =
+                  typeof contrastInfo.memoryEvent.responseTimeMs === "number"
+                    ? ` (${Number(contrastInfo.memoryEvent.responseTimeMs)}ms)`
+                    : "";
+                mcpStudyMemoryStatusMsg = `Recorded quiz ${outcome}${latency} into adaptive memory.`;
+              }
+              renderMcpAppsPane();
+            },
+            requireMutatingConfirmation: mcpStudyRequireConfirm,
+            onConfirmRequired: (req) =>
+              new Promise<boolean>((resolve) => {
+                if (mcpStudyPendingConfirm) {
+                  mcpStudyPendingConfirm.resolve(false);
+                }
+                mcpStudyPendingConfirm = { req, resolve };
+                renderMcpAppsPane();
+                domEl("mcpStudySecurityPanel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+              }),
+            onSecurityBlocked: (reason) => {
+              mcpStudyBlockedCallsCount += 1;
+              mcpStudySecurityStatusMsg = reason;
               renderMcpAppsPane();
             },
           });
@@ -3178,6 +3653,12 @@ export async function loadMcpAppsSurfaces(): Promise<void> {
       appState.mcpAppsSurfacesData = data;
       if (Array.isArray(data.studyEvents)) {
         mcpStudyBridgeEvents = data.studyEvents;
+      }
+      if (data.studyMemory && typeof data.studyMemory === "object") {
+        mcpStudyMemorySnapshot = data.studyMemory as WorkbenchMemorySnapshot;
+      }
+      if (data.studySecurity && typeof data.studySecurity === "object") {
+        mcpStudySecurityReport = data.studySecurity as WorkbenchSecurityReport;
       }
     }
   }
@@ -4879,6 +5360,226 @@ export function bindMcpWorkbenchEvents(onReloadConnectors?: () => Promise<void>)
     toggleRavCapsBtn.dataset.bound = "1";
     toggleRavCapsBtn.addEventListener("click", () => {
       mcpStudyRavShowCaptures = !mcpStudyRavShowCaptures;
+      renderMcpAppsPane();
+    });
+  }
+
+  const refreshMemoryFromUi = async (): Promise<void> => {
+    const art = resolveActiveStudyArtifact();
+    mcpStudyMemoryLoading = true;
+    mcpStudyMemoryStatusMsg = "Refreshing LECTOR adaptive memory & interference matrix...";
+    renderMcpAppsPane();
+    try {
+      const qs = art?.id ? `?artifactId=${encodeURIComponent(art.id)}` : "";
+      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/apps/study/memory${qs}`, {
+        headers: edgeAuthHeaders(),
+      }).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      if (resp?.ok && data?.ok && data?.memory) {
+        mcpStudyMemorySnapshot = data.memory as WorkbenchMemorySnapshot;
+        mcpStudyMemoryStatusMsg = `Loaded ${Number(mcpStudyMemorySnapshot.summary?.totalEvents || 0)} event(s) and ${Number(mcpStudyMemorySnapshot.summary?.confusablePairsCount || 0)} confusable pair(s).`;
+      } else {
+        mcpStudyMemoryStatusMsg = String(data?.error || `Memory fetch failed (HTTP ${resp?.status || 0}).`);
+      }
+    } finally {
+      mcpStudyMemoryLoading = false;
+      renderMcpAppsPane();
+    }
+  };
+
+  const triggerContrastFromUi = async (conceptAId = "", conceptBId = ""): Promise<void> => {
+    const art = resolveActiveStudyArtifact();
+    mcpStudyMemoryLoading = true;
+    mcpStudyMemoryStatusMsg = "Generating Side-by-Side Contrast Artifact via create_contrast_artifact...";
+    renderMcpAppsPane();
+    try {
+      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/apps/study/contrast`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          ...(art?.id ? { artifactId: art.id } : {}),
+          ...(conceptAId ? { conceptAId } : {}),
+          ...(conceptBId ? { conceptBId } : {}),
+        }),
+      }).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      if (resp?.ok && data?.ok) {
+        if (data.memory && typeof data.memory === "object") {
+          mcpStudyMemorySnapshot = data.memory as WorkbenchMemorySnapshot;
+        }
+        if (Array.isArray(data.artifacts)) {
+          const prevData = appState.mcpAppsSurfacesData || {};
+          appState.mcpAppsSurfacesData = { ...prevData, studyArtifacts: data.artifacts };
+        }
+        if (Array.isArray(data.events)) {
+          mcpStudyBridgeEvents = data.events;
+        }
+        if (data.ravReport) {
+          mcpStudyRavReport = data.ravReport as WorkbenchRavReport;
+        }
+        if (data.rendered?.srcdoc) {
+          appState.mcpAppsSelectedUri = String(data.resourceUri || "");
+          appState.mcpAppsRendered = data.rendered;
+        }
+        mcpStudyMemoryStatusMsg = `Opened contrast artifact ${String(data.resourceUri || "")}.`;
+      } else {
+        mcpStudyMemoryStatusMsg = String(data?.error || `Contrast generation failed (HTTP ${resp?.status || 0}).`);
+      }
+    } finally {
+      mcpStudyMemoryLoading = false;
+      renderMcpAppsPane();
+    }
+  };
+  triggerStudyContrastHandler = triggerContrastFromUi;
+
+  const logMissedAttemptFromUi = async (): Promise<void> => {
+    const art = resolveActiveStudyArtifact();
+    if (!art) {
+      mcpStudyMemoryStatusMsg = "Select or create a ui://study/ artifact first.";
+      renderMcpAppsPane();
+      return;
+    }
+    const concepts = Array.isArray(art.concepts) ? art.concepts : [];
+    const primary = concepts.find((c: Record<string, unknown>) => c?.id === art.state?.selectedNodeId) || concepts[0];
+    const sibling = concepts.find((c: Record<string, unknown>) => c?.id && c.id !== primary?.id);
+    const conceptId = String(primary?.id || "drop");
+    const confusedWith = sibling ? String(sibling.id) : "";
+    mcpStudyMemoryLoading = true;
+    mcpStudyMemoryStatusMsg = `Logging missed attempt on "${String(primary?.label || conceptId)}" via record_memory_event...`;
+    renderMcpAppsPane();
+    try {
+      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/apps/study/memory`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          artifactId: art.id,
+          conceptId,
+          conceptLabel: String(primary?.label || conceptId),
+          correct: false,
+          hintTier: Math.min(4, Math.max(1, Number(art.state?.hintTier || 1))),
+          responseTimeMs: 4200,
+          confusedWith,
+          misconceptionTag: String(art.state?.misconceptionTag || "base_shift_omission"),
+          autoContrast: true,
+        }),
+      }).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      if (resp?.ok && data?.ok) {
+        if (data.memory && typeof data.memory === "object") {
+          mcpStudyMemorySnapshot = data.memory as WorkbenchMemorySnapshot;
+        }
+        if (Array.isArray(data.artifacts)) {
+          const prevData = appState.mcpAppsSurfacesData || {};
+          appState.mcpAppsSurfacesData = { ...prevData, studyArtifacts: data.artifacts };
+        }
+        if (Array.isArray(data.events)) {
+          mcpStudyBridgeEvents = data.events;
+        }
+        if (data.ravReport) {
+          mcpStudyRavReport = data.ravReport as WorkbenchRavReport;
+        }
+        if (data.rendered?.srcdoc) {
+          appState.mcpAppsSelectedUri = String(data.contrastResourceUri || data.rendered.uri || "");
+          appState.mcpAppsRendered = data.rendered;
+        }
+        mcpStudyMemoryStatusMsg = data.contrastResourceUri
+          ? `Recorded miss & auto-generated contrast artifact ${String(data.contrastResourceUri)}.`
+          : "Recorded missed attempt into adaptive memory store.";
+      } else {
+        mcpStudyMemoryStatusMsg = String(data?.error || `Memory event failed (HTTP ${resp?.status || 0}).`);
+      }
+    } finally {
+      mcpStudyMemoryLoading = false;
+      renderMcpAppsPane();
+    }
+  };
+
+  const logMissBtnBind = domEl("mcpStudyLogMissBtn");
+  if (logMissBtnBind && !logMissBtnBind.dataset.bound) {
+    logMissBtnBind.dataset.bound = "1";
+    logMissBtnBind.addEventListener("click", () => {
+      void logMissedAttemptFromUi();
+    });
+  }
+
+  const contrastBtnBind = domEl("mcpStudyContrastBtn");
+  if (contrastBtnBind && !contrastBtnBind.dataset.bound) {
+    contrastBtnBind.dataset.bound = "1";
+    contrastBtnBind.addEventListener("click", () => {
+      void triggerContrastFromUi();
+    });
+  }
+
+  const refreshMemBtnBind = domEl("mcpStudyRefreshMemoryBtn");
+  if (refreshMemBtnBind && !refreshMemBtnBind.dataset.bound) {
+    refreshMemBtnBind.dataset.bound = "1";
+    refreshMemBtnBind.addEventListener("click", () => {
+      void refreshMemoryFromUi();
+    });
+  }
+
+  const runSecurityScanFromUi = async (simulatePoisoning = false): Promise<void> => {
+    const art = resolveActiveStudyArtifact();
+    mcpStudySecurityLoading = true;
+    mcpStudySecurityStatusMsg = simulatePoisoning
+      ? "Running MCPTox hidden-instruction & deceptive-overlay poisoning probe..."
+      : "Scanning tool metadata, source sanitization, CSP, and rendered HTML...";
+    renderMcpAppsPane();
+    try {
+      const resp = await edgeRelayAwareFetch(`${getMcpBaseUrl()}/apps/study/security`, {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          ...(art?.id ? { artifactId: art.id } : {}),
+          simulatePoisoning,
+        }),
+      }).catch(() => null);
+      const data = await resp?.json().catch(() => ({}));
+      if (resp?.ok && data?.ok && data?.securityReport) {
+        mcpStudySecurityReport = data.securityReport as WorkbenchSecurityReport;
+        if (simulatePoisoning && mcpStudySecurityReport.blocked) {
+          mcpStudyBlockedCallsCount += Number(mcpStudySecurityReport.blockingCount || 1);
+          mcpStudySecurityStatusMsg = `Probe blocked ${Number(mcpStudySecurityReport.blockingCount || 0)} poisoned/deceptive threat(s) before render.`;
+        } else {
+          mcpStudySecurityStatusMsg = mcpStudySecurityReport.blocked
+            ? `Security scan blocked artifact (${Number(mcpStudySecurityReport.blockingCount || 0)} critical/high finding(s)).`
+            : `Security scan passed (${Number(mcpStudySecurityReport.score ?? 100)}/100) across ${Number(mcpStudySecurityReport.inspectedToolsCount || 0)} tool(s).`;
+        }
+      } else {
+        mcpStudySecurityStatusMsg = String(data?.error || `Security scan failed (HTTP ${resp?.status || 0}).`);
+      }
+    } finally {
+      mcpStudySecurityLoading = false;
+      renderMcpAppsPane();
+    }
+  };
+
+  const scanSecBtnBind = domEl("mcpStudyScanSecBtn");
+  if (scanSecBtnBind && !scanSecBtnBind.dataset.bound) {
+    scanSecBtnBind.dataset.bound = "1";
+    scanSecBtnBind.addEventListener("click", () => {
+      void runSecurityScanFromUi(false);
+    });
+  }
+
+  const poisonSecBtnBind = domEl("mcpStudyTestPoisonBtn");
+  if (poisonSecBtnBind && !poisonSecBtnBind.dataset.bound) {
+    poisonSecBtnBind.dataset.bound = "1";
+    poisonSecBtnBind.addEventListener("click", () => {
+      void runSecurityScanFromUi(true);
+    });
+  }
+
+  const toggleConfirmBtnBind = domEl("mcpStudyToggleConfirmBtn");
+  if (toggleConfirmBtnBind && !toggleConfirmBtnBind.dataset.bound) {
+    toggleConfirmBtnBind.dataset.bound = "1";
+    toggleConfirmBtnBind.addEventListener("click", () => {
+      mcpStudyRequireConfirm = !mcpStudyRequireConfirm;
+      mcpStudySecurityStatusMsg = mcpStudyRequireConfirm
+        ? "Host confirmation gate enabled for state-mutating and app-only actions."
+        : "Host confirmation gate relaxed (read-only allowlist and CSP remain enforced).";
+      const hostEl = domEl("mcpAppsSandboxHost");
+      if (hostEl) hostEl.dataset.renderedSig = "";
       renderMcpAppsPane();
     });
   }

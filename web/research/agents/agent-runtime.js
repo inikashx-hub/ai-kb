@@ -14,6 +14,7 @@ import { buildMutatingToolPreviewReceipt, canonicalizeJson, computeArgDigestSha2
 import { extractTransientWorkspaceTokens, mergeWorkspaceTokenMaps } from '../workspace/workspace-core.js';
 import { canonicalizeSystemPromptSections } from './contextpilot.js';
 import { resolveServerInitiatedCheckpointSubmission } from '../mcp/mcp-reverse-primitives.js';
+import { isStudyArtifactWidgetToolName } from '../mcp/mcp-study-ui-bridge.js';
 export { extractTrackTags };
 export function parseMemoryNotes(rawText) {
     return parseMemoryNotesFromResponse(rawText);
@@ -96,7 +97,7 @@ export async function resolveMergedWorkspaceTokensCore({ request = null, activeP
 /**
  * Shared system prompt builder across Express and Cloudflare Worker tutors.
  */
-export function buildTutorSystemPromptLayoutCore({ instructions = '', sources = [], conflicts = [], preferArtifact = false, projectMemory = '', knowledgeGraphContext = '', threadRole = 'worker', toolsEnabled = false, mcpConnectors = [], activePack = null, maxSources = 14, maxSourceChars = 12000, readDiskSource = null, priorSourceOrder = [], standingRulesPrompt = '', securityPolicyParts = [], trustedPolicyParts = [], untrustedDynamicSections = [], codingSessionContext = '', repoRulesContext = '', planMode = false, socraticFrictionContext = '', maxTotalChars = 60_000, untrustedDynamicMaxChars = 12_000, } = {}) {
+export function buildTutorSystemPromptLayoutCore({ instructions = '', sources = [], conflicts = [], preferArtifact = false, visualArtifacts = false, projectMemory = '', knowledgeGraphContext = '', threadRole = 'worker', toolsEnabled = false, mcpConnectors = [], activePack = null, maxSources = 14, maxSourceChars = 12000, readDiskSource = null, priorSourceOrder = [], standingRulesPrompt = '', securityPolicyParts = [], trustedPolicyParts = [], untrustedDynamicSections = [], codingSessionContext = '', repoRulesContext = '', planMode = false, socraticFrictionContext = '', maxTotalChars = 60_000, untrustedDynamicMaxChars = 12_000, } = {}) {
     const pack = activePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
     const isCodePack = isCodeDomainPack(pack);
     const packName = String(pack?.name || 'Workspace').trim() || 'Workspace';
@@ -135,7 +136,19 @@ export function buildTutorSystemPromptLayoutCore({ instructions = '', sources = 
             .slice()
             .sort((a, b) => String(a.id || a.name || '').localeCompare(String(b.id || b.name || '')));
         if (activeMcp.length) {
-            staticParts.push('', '### Connected External MCP Tools', '- Read-only MCP tools execute automatically and cite returned data cleanly.', '- Write/mutating MCP tools (marked [WRITE — requires user approval]) will pause the thread and ask the user for confirmation before executing. Only call write tools when the user asks to record, log, save, or modify records.', ...activeMcp.map((c) => `- ${c.name} (${c.transport}): ${c.tools.map((t) => t.name).slice(0, 8).join(', ')}`));
+            const mcpLines = activeMcp
+                .map((c) => {
+                const visibleTools = (c.tools || [])
+                    .map((t) => String(t?.name || '').trim())
+                    .filter((name) => Boolean(name) && (Boolean(visualArtifacts) || !isStudyArtifactWidgetToolName(name, { connector: c, tool: { name } })));
+                return visibleTools.length
+                    ? `- ${c.name} (${c.transport}): ${visibleTools.slice(0, 8).join(', ')}`
+                    : '';
+            })
+                .filter(Boolean);
+            if (mcpLines.length) {
+                staticParts.push('', '### Connected External MCP Tools', '- Read-only MCP tools execute automatically and cite returned data cleanly.', '- Write/mutating MCP tools (marked [WRITE — requires user approval]) will pause the thread and ask the user for confirmation before executing. Only call write tools when the user asks to record, log, save, or modify records.', ...mcpLines);
+            }
         }
     }
     if (threadRole === 'side') {
@@ -159,6 +172,11 @@ export function buildTutorSystemPromptLayoutCore({ instructions = '', sources = 
     staticParts.push('', '### Interactive Artifacts Protocol', preferArtifact
         ? '- The user explicitly requested an interactive Artifact deliverable for this turn. Wrap the main structured deliverable (reference sheet, comparison table, interactive check, runnable Python/JS script, or self-contained HTML+JS explainer) inside <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz|python|javascript">...</kb-artifact>.'
         : '- When the user asks for a reusable reference sheet, comparison table, interactive check, runnable Python/JS verification script, or visual explainer, wrap that standalone deliverable in <kb-artifact title="Concise Descriptive Title" key="stable-slug" type="markdown|table|html|quiz|python|javascript">...</kb-artifact> and keep conversational guidance outside the tag.', '- For type="html", output clean self-contained HTML + inline <style> + inline <script> (dark slate palette compatible, zero external CDNs or network calls; optional host bridge window.__AIKB_BRIDGE__.emitTrack({subject,topic,error,action}) and saveState(obj)).', `- For type="quiz", output valid JSON matching {"questions":[{"id":"q1","question":"...","options":["...","...","...","..."],"correctIndex":0,"distractorBugs":["","...","...","..."],"explanation":"...","subject":"${quizTopicHint}","topic":"..."}],"timeLimitSec":300,"marksPerQuestion":1,"negativeMark":0.25}. Anchor each question on the correct solution first, derive every wrong option from one realistic student mistake (sign flip, wrong % base, reading "at least" as "exact", skipping 100%), and keep "distractorBugs" aligned to options ("" at correctIndex) hidden until grading.`);
+    if (visualArtifacts) {
+        staticParts.push('', '### Visually Interactive Study Artifacts (Enabled)', '- Visually Interactive Artifacts mode is ON for this turn: pair concise explanations with a genuinely interactive visual widget instead of dense text walls whenever illustrating concepts, puzzles, data interpretation sets, formulas, workflows, or comparisons.', toolsEnabled
+            ? '- Preferred: call `create_study_artifact` (and `compute_step_trace` / `patch_artifact_schema` / `verify_study_artifact` as helpful) to emit an interactive `ui://study/<id>` resource with Concept Map nodes, Symbol Ledger, Step-by-Step Timeline, and Formative Check.'
+            : '- External tools are off for this turn: emit a self-contained interactive `<kb-artifact title="..." key="visual-explainer" type="html">...</kb-artifact>` widget with crisp inline SVG diagrams, clickable steps/nodes, or interactive sliders.', '- Keep the main chat response concise and point directly to what the interactive visual lets the user explore.');
+    }
     const dynamicSections = [];
     const cleanMem = String(projectMemory || '').trim().slice(0, 6000);
     if (cleanMem) {

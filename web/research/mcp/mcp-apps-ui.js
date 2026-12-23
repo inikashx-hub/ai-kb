@@ -10,6 +10,7 @@
  */
 export const MCP_APP_JSON_MIME = 'application/vnd.mcp-app+json';
 export const MCP_APPS_SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none';";
+export const MCP_APPS_SANDBOX_META_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none';";
 export const DEFAULT_MCP_WEB_SURFACES = [
     {
         surfaceId: 'study-radar',
@@ -378,7 +379,7 @@ function buildInlineSrcdocDocument({ title, bridgeNonce, initialState, bodyHtml,
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta http-equiv="Content-Security-Policy" content="${MCP_APPS_SANDBOX_CSP}" />
+<meta http-equiv="Content-Security-Policy" content="${MCP_APPS_SANDBOX_META_CSP}" />
 <title>${escapeHtmlSafe(title)}</title>
 <style>
   :root { color-scheme: dark; --bg:#0b111e; --surface:#131c2e; --border:#26334d; --text:#e2e8f0; --muted:#94a3b8; --accent:#2563eb; }

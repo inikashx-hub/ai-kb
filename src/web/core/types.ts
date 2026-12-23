@@ -180,6 +180,7 @@ export interface WebAppState {
   tutorHashropeOpen: boolean;
   tutorBtwEphemeral: boolean;
   tutorBgMode: boolean;
+  tutorVisualArtifacts: boolean;
   ephemeralSideMessages: any[];
   activeSynthBatchId: string;
   tutorBackupNoticeTimer: any;

@@ -116,6 +116,7 @@ export const PROJECT_BTW_MODE_KEY = "ai_kb_project_btw_ephemeral_v1";
 export const PROJECT_ROLE_ROUTING_KEY = "ai_kb_project_role_routing_v1";
 export const PROJECT_QBAT_CONFIG_KEY = "ai_kb_qbat_config_v1";
 export const PROJECT_BG_MODE_KEY = "ai_kb_project_bg_mode_v1";
+export const PROJECT_VISUAL_ARTIFACTS_KEY = "ai_kb_visual_artifacts_v1";
 export const PROJECT_EDGE_RELAY_KEY = "ai_kb_project_edge_relay_v1";
 export const PROJECT_CUSTOM_NOTES_KEY = "ai_kb_project_custom_notes_v1";
 export const PROJECT_PINNED_CACHE_KEY = "ai_kb_project_pinned_cache_v1";
@@ -337,6 +338,7 @@ export const appState: WebAppState = {
   tutorHashropeOpen: false,
   tutorBtwEphemeral: safeGet(PROJECT_BTW_MODE_KEY, "0") === "1",
   tutorBgMode: safeGet(PROJECT_BG_MODE_KEY, "0") === "1",
+  tutorVisualArtifacts: safeGet(PROJECT_VISUAL_ARTIFACTS_KEY, "0") === "1",
   ephemeralSideMessages: [],
   activeSynthBatchId: "",
   tutorBackupNoticeTimer: null,

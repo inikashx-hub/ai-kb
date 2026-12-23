@@ -119,7 +119,8 @@ test('Seed artifact bundles trace, compute_step_trace tool updates trace, parame
   assert.equal(scrubEvt.state?.activeTraceStep, 2);
   assert.equal(scrubEvt.state?.selectedNodeId, 'drop');
 
-  // computeStepTrace commits a new domain trace onto the artifact and logs compute_step_trace
+  // computeStepTrace commits a new domain trace onto the artifact, bumps version, and logs compute_step_trace
+  const versionBeforeTrace = store.getArtifact(uri)!.version;
   const computed = store.computeStepTrace({
     artifactId: uri,
     domain: 'binary_search',
@@ -129,7 +130,21 @@ test('Seed artifact bundles trace, compute_step_trace tool updates trace, parame
   assert.equal(computed.ok, true);
   assert.equal(computed.trace?.domain, 'binary_search');
   assert.equal(store.getArtifact(uri)?.trace?.domain, 'binary_search');
+  assert.equal(store.getArtifact(uri)?.version, versionBeforeTrace + 1);
   assert.ok(store.getEventLog(uri).some(e => e.toolName === 'compute_step_trace'));
+
+  // parameter_changed refreshes non-successive_percent traces (e.g., gradient_descent)
+  const gdCommitted = store.computeStepTrace({
+    artifactId: uri,
+    domain: 'gradient_descent',
+    parameters: { x0: 8, target: 2, lr: 0.2, iterations: 4 },
+    commit: true,
+  });
+  assert.equal(gdCommitted.ok, true);
+  const gdUpdated = store.handleBridgeEvent(uri, 'parameter_changed', { key: 'lr', value: 0.4 });
+  assert.equal(gdUpdated.ok, true);
+  assert.equal(gdUpdated.artifact?.trace?.domain, 'gradient_descent');
+  assert.equal(gdUpdated.artifact?.trace?.parameters.lr, 0.4);
 
   // Rejects unknown domain cleanly
   const bad = store.computeStepTrace({ domain: 'not_a_solver' });

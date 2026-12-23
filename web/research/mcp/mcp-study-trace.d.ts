@@ -8,7 +8,7 @@
  * Bundled inside StudyArtifactSpec.trace for instant, backend-free,
  * client-side scrubbable playback and smooth numeric interpolation.
  */
-export type StudyTraceDomain = 'successive_percent' | 'compound_growth' | 'binary_search' | 'gradient_descent';
+export type StudyTraceDomain = 'successive_percent' | 'compound_growth' | 'binary_search' | 'gradient_descent' | 'mixture_replacement' | 'circular_seating' | 'floor_constraint' | 'dijkstra_shortest_path';
 export declare const STUDY_TRACE_DOMAINS: readonly StudyTraceDomain[];
 export type StudyTraceScalar = number | string | boolean | null;
 export interface StudyTraceDiffEntry {

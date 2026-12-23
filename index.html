@@ -1110,6 +1110,10 @@
                 <input type="checkbox" id="tutorArtifactModeCheck" />
                 Artifact Output
               </label>
+              <label class="checkbox-label" style="min-height:34px;padding:4px 10px;" title="Enable visually interactive ui://study/ widgets and SVG explainers (off by default for faster text chat)">
+                <input type="checkbox" id="tutorVisualArtifactCheck" />
+                Visual Artifacts
+              </label>
               <label class="checkbox-label" style="min-height:34px;padding:4px 10px;" title="Allow parallel workers to search and read the 5-layer KB dynamically">
                 <input type="checkbox" id="tutorToolsCheck" checked />
                 Tool Search
@@ -3078,6 +3082,38 @@
               <div class="mcp-study-log" id="mcpStudyRavRevisions" aria-label="Targeted RaV revision patches"></div>
               <div class="mcp-study-rav-captures hidden" id="mcpStudyRavCaptures" aria-label="Temporal before, during, and after captures"></div>
               <div class="meta tabular" id="mcpStudyRavStatus" role="status" aria-live="polite"></div>
+            </div>
+            <div class="mcp-study-memory-wrap hidden" id="mcpStudyMemoryPanel" role="region" aria-label="Adaptive Memory, Semantic Interference, and Just-in-Time Recall">
+              <div class="mcp-study-log-head">
+                <strong>Adaptive Memory, Semantic Interference &amp; JIT Recall (<code>record_memory_event</code> &middot; <code>create_contrast_artifact</code>)</strong>
+                <div class="mcp-study-pedagogy-actions">
+                  <span class="meta tabular" id="mcpStudyMemorySummary">LECTOR interference-aware scheduling ready.</span>
+                  <button type="button" class="batch-btn" id="mcpStudyLogMissBtn">Log Missed Attempt</button>
+                  <button type="button" class="batch-btn" id="mcpStudyContrastBtn">Generate Contrast Artifact</button>
+                  <button type="button" class="batch-btn" id="mcpStudyRefreshMemoryBtn">Refresh Memory</button>
+                </div>
+              </div>
+              <div class="mcp-study-mem-kpis tabular" id="mcpStudyMemoryMetrics"></div>
+              <div class="mcp-study-mem-pairs" id="mcpStudyMemoryPairs" aria-label="Semantic interference and co-mistake concept pairs"></div>
+              <div class="mcp-study-mem-jit" id="mcpStudyMemoryJit" aria-label="Just-in-time Socratic recall callouts"></div>
+              <div class="mcp-study-log" id="mcpStudyMemoryEvents" aria-label="Recent persisted learner interaction events"></div>
+              <div class="meta tabular" id="mcpStudyMemoryStatus" role="status" aria-live="polite"></div>
+            </div>
+            <div class="mcp-study-security-wrap hidden" id="mcpStudySecurityPanel" role="region" aria-label="Sandbox Security, Dynamic CSP, and Tool Poisoning Inspection">
+              <div class="mcp-study-log-head">
+                <strong>ui:// Sandbox Security &amp; Poisoning Defense (<code>inspect_artifact_security</code> &middot; Double Isolation)</strong>
+                <div class="mcp-study-pedagogy-actions">
+                  <span class="meta tabular" id="mcpStudySecuritySummary">Double-sandboxed srcdoc &middot; connect-src 'none' &middot; Confirmation gate active.</span>
+                  <button type="button" class="batch-btn" id="mcpStudyScanSecBtn">Run Security Scan</button>
+                  <button type="button" class="batch-btn" id="mcpStudyTestPoisonBtn">Test Tool Poisoning Block</button>
+                  <button type="button" class="batch-btn" id="mcpStudyToggleConfirmBtn" aria-pressed="true">Mutating Gate: ON</button>
+                </div>
+              </div>
+              <div class="mcp-study-sec-kpis tabular" id="mcpStudySecurityMetrics"></div>
+              <div class="mcp-study-sec-confirm hidden" id="mcpStudyConfirmBanner" role="alertdialog" aria-label="Host confirmation required for artifact action"></div>
+              <div class="mcp-study-sec-csp" id="mcpStudySecurityCsp" aria-label="Active dynamic Content Security Policy"></div>
+              <div class="mcp-study-sec-findings" id="mcpStudySecurityFindings" aria-label="Static and schema security inspection findings"></div>
+              <div class="meta tabular" id="mcpStudySecurityStatus" role="status" aria-live="polite"></div>
             </div>
             <div class="mcp-study-provenance-wrap hidden" id="mcpStudyProvenancePanel" role="region" aria-label="Anchored MCP provenance context">
               <div class="mcp-study-log-head">

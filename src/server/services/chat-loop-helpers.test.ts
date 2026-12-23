@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { buildTutorSystemPromptCore } from '../../research/agents/agent-runtime.js';
 import {
   buildSynthesizeSystemInstruction,
   extractSubagentJsonSummary,
@@ -44,4 +45,49 @@ test('buildSynthesizeSystemInstruction includes role, artifact guidance, instruc
   assert.match(prompt, /Consolidated Study Brief/);
   assert.match(prompt, /Be brief\./);
   assert.match(prompt, /Ship weekly\./);
+  assert.doesNotMatch(prompt, /Visual Synthesis Map/);
+
+  const visualSynth = buildSynthesizeSystemInstruction({
+    activePack: { name: 'Quant', persona: { coordinatorRoleLabel: 'Coordinator' } },
+    visualArtifacts: true,
+  });
+  assert.match(visualSynth, /Visually Interactive Artifacts mode is ON/);
+  assert.match(visualSynth, /Visual Synthesis Map/);
 });
+
+test('buildTutorSystemPromptCore toggles Visually Interactive Study Artifacts guidance and MCP study tool visibility', () => {
+  const sampleMcp = [
+    {
+      id: 'study-actions',
+      name: 'Study Actions',
+      transport: 'builtin',
+      enabled: true,
+      tools: [{ name: 'create_study_artifact' }, { name: 'list_study_backlog' }],
+    },
+  ];
+  const offPrompt = buildTutorSystemPromptCore({
+    visualArtifacts: false,
+    toolsEnabled: true,
+    mcpConnectors: sampleMcp,
+  });
+  assert.doesNotMatch(offPrompt, /Visually Interactive Study Artifacts \(Enabled\)/);
+  assert.doesNotMatch(offPrompt, /create_study_artifact/);
+  assert.match(offPrompt, /list_study_backlog/);
+
+  const onToolsPrompt = buildTutorSystemPromptCore({
+    visualArtifacts: true,
+    toolsEnabled: true,
+    mcpConnectors: sampleMcp,
+  });
+  assert.match(onToolsPrompt, /Visually Interactive Study Artifacts \(Enabled\)/);
+  assert.match(onToolsPrompt, /create_study_artifact/);
+
+  const onNoToolsPrompt = buildTutorSystemPromptCore({
+    visualArtifacts: true,
+    toolsEnabled: false,
+    mcpConnectors: sampleMcp,
+  });
+  assert.match(onNoToolsPrompt, /Visually Interactive Study Artifacts \(Enabled\)/);
+  assert.match(onNoToolsPrompt, /type="html"/);
+});
+

@@ -189,6 +189,7 @@ export interface StudyRavSummary {
   revisionCount: number;
   maxRevisions: number;
   overallScore: number;
+  specVersion?: number;
   domSummary: StudyRavDomSummary;
   checklist: StudyRavChecklistItem[];
   revisions: StudyRavRevisionRecord[];

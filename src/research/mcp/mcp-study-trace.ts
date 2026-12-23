@@ -13,13 +13,21 @@ export type StudyTraceDomain =
   | 'successive_percent'
   | 'compound_growth'
   | 'binary_search'
-  | 'gradient_descent';
+  | 'gradient_descent'
+  | 'mixture_replacement'
+  | 'circular_seating'
+  | 'floor_constraint'
+  | 'dijkstra_shortest_path';
 
 export const STUDY_TRACE_DOMAINS: readonly StudyTraceDomain[] = [
   'successive_percent',
   'compound_growth',
   'binary_search',
   'gradient_descent',
+  'mixture_replacement',
+  'circular_seating',
+  'floor_constraint',
+  'dijkstra_shortest_path',
 ];
 
 export type StudyTraceScalar = number | string | boolean | null;
@@ -431,6 +439,288 @@ function buildGradientDescentTrace(input: ComputeStepTraceInput): StudyExecution
   };
 }
 
+function buildMixtureReplacementTrace(input: ComputeStepTraceInput): StudyExecutionTrace {
+  const params = input.parameters || {};
+  const volume = roundNum(clamp(Number(params.volume ?? 80), 5, 10000), 2);
+  const drawn = roundNum(clamp(Number(params.drawn ?? 16), 1, volume * 0.9), 2);
+  const cycles = Math.trunc(clamp(Number(params.cycles ?? 3), 1, 8));
+  const nowIso = input.nowIso || new Date().toISOString();
+  const retention = roundNum(1 - drawn / volume, 4);
+  const cIds = input.conceptIds || ['replacement-decay', 'alligation-linear'];
+  const sChunks = input.sourceChunkIds || ['quant-mix-01', 'quant-mix-02'];
+
+  const snapshots: StudyTraceSnapshot[] = [];
+  let milk = volume;
+  let prevState: Record<string, StudyTraceScalar> = {
+    cycle: 0,
+    milkL: volume,
+    waterL: 0,
+    concentrationPct: 100,
+    retentionFactor: retention,
+  };
+  snapshots.push({
+    step: 0,
+    label: 'Initial Pure Vessel',
+    state: { ...prevState },
+    diff: [],
+    annotation: `Start with ${volume} L pure milk (100% concentration). Each cycle replaces ${drawn} L (factor ${retention}).`,
+    formula: `M₀ = ${volume}`,
+    conceptId: cIds[0],
+    sourceChunkId: sChunks[0],
+    highlightKey: 'milkL',
+  });
+
+  for (let i = 1; i <= cycles; i += 1) {
+    const nextMilk = roundNum(milk * retention, 2);
+    const nextWater = roundNum(volume - nextMilk, 2);
+    const concPct = roundNum((nextMilk / volume) * 100, 2);
+    const nextState: Record<string, StudyTraceScalar> = {
+      cycle: i,
+      milkL: nextMilk,
+      waterL: nextWater,
+      concentrationPct: concPct,
+      retentionFactor: retention,
+    };
+    snapshots.push({
+      step: i,
+      label: `Cycle ${i} Replacement`,
+      state: nextState,
+      diff: computeStateDiff(prevState, nextState),
+      annotation: `Drawn ${drawn} L of diluted mix removes ${roundNum(milk - nextMilk, 2)} L milk (not ${drawn} L!). Remaining milk = ${nextMilk} L (${concPct}%).`,
+      formula: `M_${i} = ${milk} × (1 − ${drawn}/${volume}) = ${nextMilk}`,
+      conceptId: cIds[i % cIds.length],
+      sourceChunkId: sChunks[i % sChunks.length],
+      highlightKey: 'milkL',
+    });
+    prevState = nextState;
+    milk = nextMilk;
+  }
+
+  return {
+    id: slugTraceId('mixture_replacement', `${volume}-${drawn}-${cycles}`),
+    domain: 'mixture_replacement',
+    title: input.title || `Mixture Replacement Trace (${volume}L, −${drawn}L × ${cycles})`,
+    parameters: { volume, drawn, cycles },
+    computedAt: nowIso,
+    totalSteps: snapshots.length,
+    snapshots,
+  };
+}
+
+function buildCircularSeatingTrace(input: ComputeStepTraceInput): StudyExecutionTrace {
+  const params = input.parameters || {};
+  const seats = Math.trunc(clamp(Number(params.seats ?? 8), 4, 12));
+  const nowIso = input.nowIso || new Date().toISOString();
+  const cIds = input.conceptIds || ['circular-facing-in', 'circular-facing-out'];
+  const sChunks = input.sourceChunkIds || ['logic-circ-01', 'logic-circ-02'];
+  const wrap = (seat: number): number => ((seat - 1 + seats * 4) % seats) + 1;
+
+  const s0: Record<string, StudyTraceScalar> = { activeEntity: 'A', seat: 1, facing: 'IN', stepDelta: 0 };
+  const seatB = wrap(1 - 2);
+  const s1: Record<string, StudyTraceScalar> = { activeEntity: 'B', seat: seatB, facing: 'OUT', stepDelta: -2 };
+  const seatC = wrap(seatB - 3);
+  const s2: Record<string, StudyTraceScalar> = { activeEntity: 'C', seat: seatC, facing: 'IN', stepDelta: -3 };
+  const seatD = wrap(1 + Math.floor(seats / 2));
+  const s3: Record<string, StudyTraceScalar> = { activeEntity: 'D', seat: seatD, facing: 'IN', stepDelta: Math.floor(seats / 2) };
+
+  return {
+    id: slugTraceId('circular_seating', `${seats}-seat`),
+    domain: 'circular_seating',
+    title: input.title || `${seats}-Person Circular Seating Polarity Trace`,
+    parameters: { seats },
+    computedAt: nowIso,
+    totalSteps: 4,
+    snapshots: [
+      {
+        step: 0,
+        label: 'Anchor A (Facing IN)',
+        state: s0,
+        diff: [],
+        annotation: 'Pin A at seat 1 facing IN: left = clockwise (+1), right = counter-clockwise (−1).',
+        formula: 'IN: right = −1 mod N',
+        conceptId: cIds[0],
+        sourceChunkId: sChunks[0],
+        highlightKey: 'seat',
+      },
+      {
+        step: 1,
+        label: 'Place B (2nd Right of A)',
+        state: s1,
+        diff: computeStateDiff(s0, s1),
+        annotation: `A faces IN, so 2nd right moves counter-clockwise (−2) to seat ${seatB}. B faces OUT, inverting polarity.`,
+        formula: `seat(B) = wrap(1 − 2) = ${seatB}`,
+        conceptId: cIds[1 % cIds.length],
+        sourceChunkId: sChunks[1 % sChunks.length],
+        highlightKey: 'seat',
+      },
+      {
+        step: 2,
+        label: 'Place C (3rd Left of B)',
+        state: s2,
+        diff: computeStateDiff(s1, s2),
+        annotation: `B faces OUT, so 3rd left moves counter-clockwise (−3) from seat ${seatB} to seat ${seatC}.`,
+        formula: `seat(C) = wrap(${seatB} − 3) = ${seatC}`,
+        conceptId: cIds[1 % cIds.length],
+        sourceChunkId: sChunks[1 % sChunks.length],
+        highlightKey: 'seat',
+      },
+      {
+        step: 3,
+        label: 'Place D Opposite A',
+        state: s3,
+        diff: computeStateDiff(s2, s3),
+        annotation: `Opposite across a ${seats}-seat circle offsets by +${Math.floor(seats / 2)}, anchoring D at seat ${seatD}.`,
+        formula: `seat(D) = wrap(1 + ${Math.floor(seats / 2)}) = ${seatD}`,
+        conceptId: cIds[0],
+        sourceChunkId: sChunks[0],
+        highlightKey: 'seat',
+      },
+    ],
+  };
+}
+
+function buildFloorConstraintTrace(input: ComputeStepTraceInput): StudyExecutionTrace {
+  const params = input.parameters || {};
+  const totalFloors = Math.trunc(clamp(Number(params.totalFloors ?? 7), 4, 12));
+  const nowIso = input.nowIso || new Date().toISOString();
+  const cIds = input.conceptIds || ['floor-between-inclusive', 'people-between-exclusive'];
+  const sChunks = input.sourceChunkIds || ['logic-floor-01', 'logic-floor-02'];
+
+  const s0: Record<string, StudyTraceScalar> = { placedCount: 1, floorP: 6, floorQ: 0, vacantFloor: 0, remainingSlots: totalFloors - 1 };
+  const s1: Record<string, StudyTraceScalar> = { placedCount: 2, floorP: 6, floorQ: 3, vacantFloor: 0, remainingSlots: totalFloors - 2 };
+  const s2: Record<string, StudyTraceScalar> = { placedCount: 3, floorP: 6, floorQ: 3, vacantFloor: 1, remainingSlots: totalFloors - 4 };
+  const s3: Record<string, StudyTraceScalar> = { placedCount: 6, floorP: 6, floorQ: 3, vacantFloor: 1, remainingSlots: 0 };
+
+  return {
+    id: slugTraceId('floor_constraint', `${totalFloors}-floor`),
+    domain: 'floor_constraint',
+    title: input.title || `${totalFloors}-Floor Vacant-Slot Deduction Trace`,
+    parameters: { totalFloors },
+    computedAt: nowIso,
+    totalSteps: 4,
+    snapshots: [
+      {
+        step: 0,
+        label: 'Anchor P = Floor 6',
+        state: s0,
+        diff: [],
+        annotation: `Initialize ${totalFloors} slots (1 vacant). Fix P on floor 6.`,
+        formula: 'slot(P) = 6',
+        conceptId: cIds[0],
+        sourceChunkId: sChunks[0],
+        highlightKey: 'remainingSlots',
+      },
+      {
+        step: 1,
+        label: 'Propagate Q (2 Floors Below)',
+        state: s1,
+        diff: computeStateDiff(s0, s1),
+        annotation: 'Exactly 2 floors between P(6) and Q places Q on floor 3 (floors 4 and 5 lie inside the gap).',
+        formula: '|6 − 3| − 1 = 2',
+        conceptId: cIds[0],
+        sourceChunkId: sChunks[0],
+        highlightKey: 'floorQ',
+      },
+      {
+        step: 2,
+        label: 'Eliminate Odd Floors Below 4',
+        state: s2,
+        diff: computeStateDiff(s1, s2),
+        annotation: 'R occupies floor 4 (above Q=3). Odd floor below 4 excluding Q(3) forces Vacant = Floor 1.',
+        formula: 'vacant ∈ {1, 3} \\ {3} = {1}',
+        conceptId: cIds[1 % cIds.length],
+        sourceChunkId: sChunks[1 % sChunks.length],
+        highlightKey: 'vacantFloor',
+      },
+      {
+        step: 3,
+        label: 'Complete Remaining Assignments',
+        state: s3,
+        diff: computeStateDiff(s2, s3),
+        annotation: 'S sits immediately above vacant (floor 2). T > U on remaining {5, 7} puts T = Floor 7 and U = Floor 5.',
+        formula: 'T = 7, U = 5, S = 2, Vacant = 1',
+        conceptId: cIds[1 % cIds.length],
+        sourceChunkId: sChunks[1 % sChunks.length],
+        highlightKey: 'placedCount',
+      },
+    ],
+  };
+}
+
+function buildDijkstraTrace(input: ComputeStepTraceInput): StudyExecutionTrace {
+  const params = input.parameters || {};
+  const edgeBA = Math.max(1, Math.min(10, Math.round(Number(params.edgeWeight ?? 2))));
+  const nowIso = input.nowIso || new Date().toISOString();
+  const cIds = input.conceptIds || ['pq', 'lock', 'relax', 'nonneg'];
+  const sChunks = input.sourceChunkIds || ['alg-dijk-01', 'alg-dijk-02'];
+  const wSA = 4;
+  const wSB = 1;
+  const wAT = 1;
+  const wBT = 6;
+  const relaxedA = Math.min(wSA, wSB + edgeBA);
+  const settledT = Math.min(wSB + wBT, relaxedA + wAT);
+
+  const s0: Record<string, StudyTraceScalar> = { popped: 'S', distS: 0, distA: 99, distB: 99, distT: 99, relaxedEdge: 'init', settled: 'S' };
+  const s1: Record<string, StudyTraceScalar> = { popped: 'B', distS: 0, distA: wSA, distB: wSB, distT: 99, relaxedEdge: 'S->A,S->B', settled: 'S,B' };
+  const s2: Record<string, StudyTraceScalar> = { popped: 'A', distS: 0, distA: relaxedA, distB: wSB, distT: wSB + wBT, relaxedEdge: 'B->A,B->T', settled: 'S,B,A' };
+  const s3: Record<string, StudyTraceScalar> = { popped: 'T', distS: 0, distA: relaxedA, distB: wSB, distT: settledT, relaxedEdge: 'A->T', settled: 'S,B,A,T' };
+
+  return {
+    id: slugTraceId('dijkstra_shortest_path', `ba-${edgeBA}`),
+    domain: 'dijkstra_shortest_path',
+    title: input.title || `Dijkstra Shortest-Path Relaxation (B→A = ${edgeBA})`,
+    parameters: { edgeWeight: edgeBA },
+    computedAt: nowIso,
+    totalSteps: 4,
+    snapshots: [
+      {
+        step: 0,
+        label: 'Initialize Source S = 0',
+        state: s0,
+        diff: [],
+        annotation: 'Pin dist[S] = 0 and push (0, S) into the min-priority queue. All other vertices start at ∞.',
+        formula: 'dist[S] = 0, others = ∞',
+        conceptId: cIds[0],
+        sourceChunkId: sChunks[0],
+        highlightKey: 'distS',
+      },
+      {
+        step: 1,
+        label: 'Relax Outgoing Edges of S, Pop B',
+        state: s1,
+        diff: computeStateDiff(s0, s1),
+        annotation: `From S: A becomes ${wSA}, B becomes ${wSB}. Because weights are ≥ 0, min node B (${wSB}) is locked permanently.`,
+        formula: `lock(B) = ${wSB} < ${wSA}`,
+        conceptId: cIds[1 % cIds.length],
+        sourceChunkId: sChunks[0],
+        highlightKey: 'distB',
+      },
+      {
+        step: 2,
+        label: `Relax B→A (${edgeBA}) & B→T (${wBT})`,
+        state: s2,
+        diff: computeStateDiff(s1, s2),
+        annotation: `Via B: dist[A] updates to min(${wSA}, ${wSB}+${edgeBA}) = ${relaxedA}. dist[T] becomes ${wSB + wBT}. Next min locked: A.`,
+        formula: `dist[A] = min(${wSA}, ${wSB} + ${edgeBA}) = ${relaxedA}`,
+        conceptId: cIds[2 % cIds.length],
+        sourceChunkId: sChunks[1 % sChunks.length],
+        highlightKey: 'distA',
+      },
+      {
+        step: 3,
+        label: `Relax A→T (${wAT}), Settle T = ${settledT}`,
+        state: s3,
+        diff: computeStateDiff(s2, s3),
+        annotation: `Via A: dist[T] updates to min(${wSB + wBT}, ${relaxedA}+${wAT}) = ${settledT}. All shortest paths locked.`,
+        formula: `dist[T] = min(${wSB + wBT}, ${relaxedA} + ${wAT}) = ${settledT}`,
+        conceptId: cIds[3 % cIds.length],
+        sourceChunkId: sChunks[1 % sChunks.length],
+        highlightKey: 'distT',
+      },
+    ],
+  };
+}
+
 export function computeStepTrace(input: ComputeStepTraceInput = {}): StudyExecutionTrace {
   const domainRaw = String(input.domain || 'successive_percent').trim() as StudyTraceDomain;
   switch (domainRaw) {
@@ -440,6 +730,14 @@ export function computeStepTrace(input: ComputeStepTraceInput = {}): StudyExecut
       return buildBinarySearchTrace(input);
     case 'gradient_descent':
       return buildGradientDescentTrace(input);
+    case 'mixture_replacement':
+      return buildMixtureReplacementTrace(input);
+    case 'circular_seating':
+      return buildCircularSeatingTrace(input);
+    case 'floor_constraint':
+      return buildFloorConstraintTrace(input);
+    case 'dijkstra_shortest_path':
+      return buildDijkstraTrace(input);
     case 'successive_percent':
     default:
       return buildSuccessivePercentTrace(input);

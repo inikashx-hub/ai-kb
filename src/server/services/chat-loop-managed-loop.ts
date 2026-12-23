@@ -5,6 +5,7 @@ import { DEFAULT_PRIMARY_TEXT_MODEL, isKeyAuthOrDisabledError, isVertexExpressKe
 import { isValidAgentRunId, } from '../../../server-runs.mjs';
 import { buildRoleFallbackModels, extractGeminiFunctionCalls, getKbToolDeclarations, makeThreadUid, } from '../../../web/lib/project-core.mjs';
 import { buildMcpGeminiToolDeclarations, MCP_DISCOVER_TOOL_NAME, prependSchemaHintsToDeclarations, } from '../../../web/lib/mcp-core.mjs';
+import { filterStudyArtifactToolsFromBundle, isStudyArtifactWidgetToolName, } from '../../../web/lib/mcp-protocol-core.mjs';
 import { SCS_READ_TOOL_DECLARATION, } from '../../../web/lib/mcp-shared-context-core.mjs';
 import { filterToolDeclarationsByScope, isToolAllowedByConnectors, } from '../../../web/lib/duet-core.mjs';
 import { REMEM_TIMELINE_TOOL_DECLARATION, } from '../../../web/lib/knowledge-graph-core.mjs';
@@ -141,7 +142,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 (isCodePackForRun
                     ? Math.min(256, maxRounds + Math.max(12, Math.min(32, maxRounds)))
                     : Math.min(256, maxRounds + 4)));
-        const scopedTools = filterToolDeclarationsByScope({
+        const rawScopedTools = filterToolDeclarationsByScope({
             allowedConnectors: src.allowedConnectors || [],
             isCodePack: isCodePackForRun,
             kbDeclarations: getKbToolDeclarations(),
@@ -151,6 +152,15 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             codingDeclarations: isCodePackForRun ? getCodingToolDeclarations() : [],
             mcpBundle: rawMcpBundle,
         });
+        const visualArtifactsEnabled = Boolean(src.visualArtifacts);
+        const filteredMcpBundle = filterStudyArtifactToolsFromBundle(rawScopedTools.mcpBundle, visualArtifactsEnabled);
+        const scopedTools = visualArtifactsEnabled
+            ? rawScopedTools
+            : {
+                ...rawScopedTools,
+                mcpBundle: filteredMcpBundle,
+                allDeclarations: rawScopedTools.allDeclarations.filter((d) => !isStudyArtifactWidgetToolName(String(d?.name || ''), rawScopedTools.mcpBundle?.toolLookup?.get(String(d?.name || '')) || null)),
+            };
         const mcpBundle = scopedTools.mcpBundle;
         const usedMcpTools = [];
         let lastUsedMcpTool = '';
@@ -1378,6 +1388,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                         threadRole,
                         topicScope: toolCtx.topicScope || src.topicScope || '',
                         preferArtifact: Boolean(src.preferArtifact),
+                        visualArtifacts: visualArtifactsEnabled,
                         filterEnabled: src.filterEnabled !== false,
                         allowedConnectors: scopedTools.scope,
                         taintedReasons: turnTaintedReasons,
@@ -2504,6 +2515,8 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                                 if (!decl?.name || decl.name === MCP_DISCOVER_TOOL_NAME)
                                     continue;
                                 const lookupCandidate = disc.toolLookup.get(decl.name);
+                                if (!visualArtifactsEnabled && isStudyArtifactWidgetToolName(decl.name, lookupCandidate))
+                                    continue;
                                 const candidateBundle = { toolLookup: new Map([[decl.name, lookupCandidate]]) };
                                 if (!isToolAllowedByConnectors(decl.name, toolCtx.allowedConnectors, candidateBundle))
                                     continue;
@@ -2576,6 +2589,8 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                                     fallbackModels: roleFallbackModels,
                                     threadRole,
                                     topicScope: src.topicScope || '',
+                                    preferArtifact: Boolean(src.preferArtifact),
+                                    visualArtifacts: visualArtifactsEnabled,
                                     filterEnabled: src.filterEnabled !== false,
                                     allowedConnectors: scopedTools.scope,
                                     taintedReasons: turnTaintedReasons,
@@ -2671,6 +2686,8 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                                     workerOffset,
                                     threadRole,
                                     topicScope: src.topicScope || '',
+                                    preferArtifact: Boolean(src.preferArtifact),
+                                    visualArtifacts: visualArtifactsEnabled,
                                     filterEnabled: src.filterEnabled !== false,
                                     allowedConnectors: scopedTools.scope,
                                     systemInstruction,
@@ -2865,6 +2882,8 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                                     fallbackModels: roleFallbackModels,
                                     threadRole,
                                     topicScope: src.topicScope || '',
+                                    preferArtifact: Boolean(src.preferArtifact),
+                                    visualArtifacts: visualArtifactsEnabled,
                                     filterEnabled: src.filterEnabled !== false,
                                     allowedConnectors: scopedTools.scope,
                                     taintedReasons: turnTaintedReasons,
@@ -2976,6 +2995,8 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                                 workerOffset,
                                 threadRole,
                                 topicScope: src.topicScope || '',
+                                preferArtifact: Boolean(src.preferArtifact),
+                                visualArtifacts: visualArtifactsEnabled,
                                 filterEnabled: src.filterEnabled !== false,
                                 allowedConnectors: scopedTools.scope,
                                 systemInstruction,

@@ -3,11 +3,17 @@ import assert from 'node:assert/strict';
 import {
   MCP_APP_HTML_MIME,
   MCP_STUDY_APPS_META_CSP,
+  MCP_STUDY_TOOL_NAMES,
   STUDY_UI_ARTIFACT_TOOLS,
   buildStudyBridgeJsonRpcRequest,
   createStudyArtifactStore,
   extractStudyArtifactIdFromUri,
+  extractStudyArtifactMetaFromToolResult,
+  filterStudyArtifactToolsFromBundle,
   isStudyArtifactUri,
+  isStudyArtifactWidgetToolName,
+  minifyStudyInlineCss,
+  minifyStudyInlineJs,
   renderStudyArtifactHtml,
   validateStudyBridgeJsonRpcMessage,
 } from './mcp-study-ui-bridge.js';
@@ -24,6 +30,10 @@ test('MCP Study UI tools expose _meta.ui.resourceUri and text/html;profile=mcp-a
     'plan_study_pedagogy',
     'escalate_scaffolding',
     'verify_study_artifact',
+    'record_memory_event',
+    'get_memory_state',
+    'create_contrast_artifact',
+    'inspect_artifact_security',
   ]);
   for (const tool of STUDY_UI_ARTIFACT_TOOLS) {
     assert.ok(isStudyArtifactUri(tool._meta.ui.resourceUri));
@@ -121,6 +131,54 @@ test('validateStudyBridgeJsonRpcMessage enforces JSON-RPC 2.0, nonce, method all
     ).ok,
     false
   );
+
+  // tools/call validation and normalization
+  const toolReq = validateStudyBridgeJsonRpcMessage(
+    buildStudyBridgeJsonRpcRequest({
+      id: 'tool-1',
+      method: 'tools/call',
+      nonce: 'nonce-xyz',
+      params: {
+        name: 'get_memory_state',
+        arguments: { artifactId: 'seed-di-ratios' },
+        _meta: { visibility: ['app'] },
+      },
+    }),
+    'nonce-xyz'
+  );
+  assert.equal(toolReq.ok, true);
+  assert.equal(toolReq.method, 'tools/call');
+  assert.equal(toolReq.params?.name, 'get_memory_state');
+  assert.deepEqual(toolReq.params?.arguments, { artifactId: 'seed-di-ratios' });
+  assert.deepEqual((toolReq.params?._meta as { visibility?: string[] })?.visibility, ['app']);
+  assert.equal(
+    validateStudyBridgeJsonRpcMessage(
+      buildStudyBridgeJsonRpcRequest({ method: 'tools/call', nonce: 'nonce-xyz', params: { name: 'bad name!' } }),
+      'nonce-xyz'
+    ).ok,
+    false
+  );
+
+  // resources/read validation and normalization
+  const resReq = validateStudyBridgeJsonRpcMessage(
+    buildStudyBridgeJsonRpcRequest({
+      id: 'res-1',
+      method: 'resources/read',
+      nonce: 'nonce-xyz',
+      params: { uri: 'ui://study/seed-di-ratios' },
+    }),
+    'nonce-xyz'
+  );
+  assert.equal(resReq.ok, true);
+  assert.equal(resReq.method, 'resources/read');
+  assert.equal(resReq.params?.uri, 'ui://study/seed-di-ratios');
+  assert.equal(
+    validateStudyBridgeJsonRpcMessage(
+      buildStudyBridgeJsonRpcRequest({ method: 'resources/read', nonce: 'nonce-xyz', params: { uri: '' } }),
+      'nonce-xyz'
+    ).ok,
+    false
+  );
 });
 
 test('renderStudyArtifactHtml enforces strict CSP and escapes script injection', () => {
@@ -134,10 +192,109 @@ test('renderStudyArtifactHtml enforces strict CSP and escapes script injection',
   assert.ok(!html.includes('frame-ancestors'));
   assert.ok(html.includes("connect-src 'none'"));
   assert.ok(!html.includes('<script>alert(1)</script>'));
-  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('Safe Lab'));
+  const rawHtml = renderStudyArtifactHtml(
+    { ...created.artifact, title: 'Raw <script>alert(1)</script> Lab' },
+    { bridgeNonce: 'nonce-safe-2' }
+  );
+  assert.ok(!rawHtml.includes('<script>alert(1)</script>'));
+  assert.ok(rawHtml.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   assert.ok(html.includes('__MCP_UI_BRIDGE__'));
   assert.ok(html.includes('ui/spec_patched'));
   assert.ok(html.includes('tabStepsBtn'));
   assert.ok(html.includes('tabSourcesBtn'));
   assert.ok(html.includes('nonce-safe-1'));
 });
+
+test('minifyStudyInlineCss and minifyStudyInlineJs shrink HTML safely while preserving strings, regexes, and valid JS', () => {
+  const css = minifyStudyInlineCss('/* comment */\n  .panel { padding: 12px; color: #fff; }\n');
+  assert.equal(css, '.panel{padding:12px;color:#fff}');
+
+  const sampleJs = [
+    '// leading comment',
+    'var url = "https://example.com/a//b";',
+    'var re = /^Step \\d+:\\s*/i;',
+    'function calc(a, b) {',
+    '  /* block */',
+    '  if (a === b) return -1;',
+    '  return (a + b) / 2;',
+    '}',
+  ].join('\n');
+  const minJs = minifyStudyInlineJs(sampleJs);
+  assert.ok(!minJs.includes('leading comment'));
+  assert.ok(!minJs.includes('block'));
+  assert.ok(minJs.includes('"https://example.com/a//b"'));
+  assert.ok(minJs.includes('/^Step \\d+:\\s*/i'));
+  assert.doesNotThrow(() => new Function(`${minJs}; return calc(2, 4);`)());
+  assert.equal(new Function(`${minJs}; return calc(2, 4);`)(), 3);
+
+  const store = createStudyArtifactStore();
+  const seed = store.listArtifacts()[0];
+  const html = renderStudyArtifactHtml(seed, { bridgeNonce: 'nonce-min-1' });
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch);
+  assert.doesNotThrow(() => new Function(scriptMatch[1]));
+  assert.ok(Buffer.byteLength(html, 'utf8') < 160000);
+});
+
+test('filterStudyArtifactToolsFromBundle hides interactive widget tools when visualArtifacts is false and keeps non-widget tools', () => {
+  const studyDecl = { name: 'mcp__study-actions__create_study_artifact' };
+  const patchDecl = { name: 'mcp__study-actions__patch_artifact_schema' };
+  const backlogDecl = { name: 'mcp__study-actions__list_study_backlog' };
+  const webDecl = { name: 'mcp__realtime-web-search__web_search' };
+  const toolLookup = new Map([
+    [studyDecl.name, { connector: { id: 'study-actions' }, tool: { name: 'create_study_artifact' } }],
+    [patchDecl.name, { connector: { id: 'study-actions' }, tool: { name: 'patch_artifact_schema' } }],
+    [backlogDecl.name, { connector: { id: 'study-actions' }, tool: { name: 'list_study_backlog' } }],
+    [webDecl.name, { connector: { id: 'realtime-web-search' }, tool: { name: 'web_search' } }],
+  ]);
+  const bundle = {
+    declarations: [studyDecl, patchDecl, backlogDecl, webDecl],
+    toolLookup,
+  };
+
+  assert.equal(isStudyArtifactWidgetToolName('create_study_artifact'), true);
+  assert.equal(isStudyArtifactWidgetToolName('list_study_backlog'), false);
+
+  const offBundle = filterStudyArtifactToolsFromBundle(bundle, false);
+  assert.deepEqual(
+    offBundle.declarations.map(d => d.name),
+    [backlogDecl.name, webDecl.name]
+  );
+  assert.equal(offBundle.toolLookup.has(studyDecl.name), false);
+  assert.equal(offBundle.toolLookup.has(backlogDecl.name), true);
+  assert.equal(offBundle.toolLookup.has(webDecl.name), true);
+
+  const onBundle = filterStudyArtifactToolsFromBundle(bundle, true);
+  assert.equal(onBundle.declarations.length, 4);
+  assert.equal(onBundle.toolLookup.has(studyDecl.name), true);
+  assert.ok(MCP_STUDY_TOOL_NAMES.includes('create_study_artifact'));
+});
+
+test('extractStudyArtifactMetaFromToolResult extracts ui://study/ URI, id, and title safely', () => {
+  assert.deepEqual(
+    extractStudyArtifactMetaFromToolResult({
+      resourceUri: 'ui://study/ratio-lattice-1',
+      artifact: { id: 'ratio-lattice-1', title: 'Ratio Lattice Visual' },
+    }),
+    {
+      studyResourceUri: 'ui://study/ratio-lattice-1',
+      studyArtifactId: 'ratio-lattice-1',
+      studyArtifactTitle: 'Ratio Lattice Visual',
+    }
+  );
+  assert.deepEqual(
+    extractStudyArtifactMetaFromToolResult({
+      structuredContent: {
+        contrastResourceUri: 'ui://study/contrast-a-vs-b',
+      },
+    }),
+    {
+      studyResourceUri: 'ui://study/contrast-a-vs-b',
+      studyArtifactId: 'contrast-a-vs-b',
+    }
+  );
+  assert.deepEqual(extractStudyArtifactMetaFromToolResult({ resourceUri: 'ui://other/not-study' }), {});
+  assert.deepEqual(extractStudyArtifactMetaFromToolResult(null), {});
+});
+

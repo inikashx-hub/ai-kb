@@ -11,6 +11,7 @@ import { buildTraceForArtifactSpec, cloneStudyExecutionTrace, validateStudyExecu
 import { DEFAULT_STUDY_MALLEABLE_CONTROLS, cloneMalleableControls, sanitizeMalleableControls, validateMalleableControls, } from './mcp-study-malleable.js';
 import { STUDY_COLOR_TOKENS, buildPedagogyPlan, buildSymbolLedgerForTopic, createInitialScaffoldingState, resolveColorHex, sanitizeSymbolLedgerEntry, validateSymbolLedger, } from './mcp-study-pedagogy.js';
 import { DEFAULT_STUDY_RAV_VISUAL_OVERRIDES, cloneStudyRavVisualOverrides, sanitizeStudyRavVisualOverrides, } from './mcp-study-rav.js';
+import { sanitizeUntrustedSourceText } from './mcp-study-security.js';
 export const STUDY_VIEW_IDS = [
     'explainer',
     'map',
@@ -43,6 +44,8 @@ export const ALLOWED_PATCH_ROOTS = [
     'symbolLedger',
     'pedagogyPlan',
     'visualOverrides',
+    'contrastSpec',
+    'jitCallouts',
 ];
 const FORBIDDEN_POINTER_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_PATCH_OPS = 24;
@@ -50,11 +53,7 @@ const MAX_PATCH_DEPTH = 5;
 const MAX_PATCH_BYTES = 32_000;
 const MAX_HISTORY_ENTRIES = 25;
 function cleanStr(val, maxLen) {
-    return String(val ?? '')
-        .replace(/[\u0000-\u001f]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, maxLen);
+    return sanitizeUntrustedSourceText(val, maxLen).text;
 }
 function sanitizeKey(val, maxLen = 64) {
     return String(val ?? '')
@@ -218,6 +217,21 @@ export function cloneStudyArtifactSpec(spec) {
         visualOverrides: cloneStudyRavVisualOverrides(spec.visualOverrides || DEFAULT_STUDY_RAV_VISUAL_OVERRIDES),
         ...(spec.ravSummary !== undefined
             ? { ravSummary: spec.ravSummary ? { ...spec.ravSummary } : null }
+            : {}),
+        ...(spec.contrastSpec !== undefined
+            ? {
+                contrastSpec: spec.contrastSpec
+                    ? {
+                        ...spec.contrastSpec,
+                        conceptA: { ...spec.contrastSpec.conceptA },
+                        conceptB: { ...spec.contrastSpec.conceptB },
+                        comparisonRows: spec.contrastSpec.comparisonRows.map(r => ({ ...r })),
+                    }
+                    : null,
+            }
+            : {}),
+        ...(Array.isArray(spec.jitCallouts)
+            ? { jitCallouts: spec.jitCallouts.map(c => ({ ...c })) }
             : {}),
         state: {
             ...spec.state,
@@ -702,6 +716,32 @@ export function validateStudyArtifactSpec(spec) {
             sanitizeStudyRavVisualOverrides(s.visualOverrides);
         }
     }
+    if (s.contrastSpec !== undefined && s.contrastSpec !== null) {
+        if (typeof s.contrastSpec !== 'object' || Array.isArray(s.contrastSpec)) {
+            errors.push('contrastSpec must be an object or null.');
+        }
+        else {
+            const cs = s.contrastSpec;
+            if (!cs.conceptA || typeof cs.conceptA !== 'object' || Array.isArray(cs.conceptA)) {
+                errors.push('contrastSpec.conceptA must be an object.');
+            }
+            if (!cs.conceptB || typeof cs.conceptB !== 'object' || Array.isArray(cs.conceptB)) {
+                errors.push('contrastSpec.conceptB must be an object.');
+            }
+        }
+    }
+    if (s.jitCallouts !== undefined) {
+        if (!Array.isArray(s.jitCallouts)) {
+            errors.push('jitCallouts must be an array.');
+        }
+        else {
+            s.jitCallouts.forEach((item, idx) => {
+                if (!item || typeof item !== 'object' || Array.isArray(item)) {
+                    errors.push(`jitCallouts[${idx}] must be an object.`);
+                }
+            });
+        }
+    }
     return { ok: errors.length === 0, errors };
 }
 export function computeLiveDataSlice(parameters, seriesId = '') {
@@ -732,6 +772,95 @@ export function computeLiveDataSlice(parameters, seriesId = '') {
         return {
             mode: 'successive_pct',
             values: { base, intermediate: afterRise, final: finalVal, delta: netPct },
+            slice,
+        };
+    }
+    if (typeof p.principal === 'number' || typeof p.ratePct === 'number' || typeof p.periods === 'number') {
+        const principal = Math.max(1, Number(p.principal ?? 1000));
+        const ratePct = Number(p.ratePct ?? 10);
+        const periods = Math.max(1, Math.min(20, Math.round(Number(p.periods ?? 5))));
+        const growthFactor = Number(((1 + ratePct / 100) ** periods).toFixed(4));
+        const afterOne = Number((principal * (1 + ratePct / 100)).toFixed(2));
+        const finalVal = Number((principal * growthFactor).toFixed(2));
+        const totalInterest = Number((finalVal - principal).toFixed(2));
+        const slice = {
+            principal,
+            ratePct,
+            periods,
+            afterPeriod1: afterOne,
+            finalBalance: finalVal,
+            totalInterest,
+            growthFactor,
+        };
+        if (seriesId === 'series-base')
+            slice.focusedValue = principal;
+        else if (seriesId === 'series-rise')
+            slice.focusedValue = afterOne;
+        else if (seriesId === 'series-drop')
+            slice.focusedValue = finalVal;
+        return {
+            mode: 'compound_growth',
+            values: { base: principal, intermediate: afterOne, final: finalVal, delta: totalInterest },
+            slice,
+        };
+    }
+    if (typeof p.lr === 'number' || typeof p.x0 === 'number') {
+        const x0 = Number(p.x0 ?? 8);
+        const target = Number(p.target ?? 2);
+        const lr = Number(p.lr ?? 0.25);
+        const iterations = Math.max(1, Math.min(20, Math.round(Number(p.iterations ?? 6))));
+        const initialLoss = Number(((x0 - target) ** 2).toFixed(4));
+        const x1 = Number((x0 - lr * 2 * (x0 - target)).toFixed(4));
+        let xFinal = x0;
+        for (let i = 0; i < iterations; i += 1) {
+            xFinal = xFinal - lr * 2 * (xFinal - target);
+        }
+        xFinal = Number(xFinal.toFixed(4));
+        const finalLoss = Number(((xFinal - target) ** 2).toFixed(4));
+        const lossDelta = Number((finalLoss - initialLoss).toFixed(4));
+        const slice = {
+            x0,
+            target,
+            lr,
+            iterations,
+            x1,
+            xFinal,
+            initialLoss,
+            finalLoss,
+            lossDelta,
+        };
+        if (seriesId === 'series-base')
+            slice.focusedValue = initialLoss;
+        else if (seriesId === 'series-rise')
+            slice.focusedValue = Number(((x1 - target) ** 2).toFixed(4));
+        else if (seriesId === 'series-drop')
+            slice.focusedValue = finalLoss;
+        return {
+            mode: 'gradient_descent',
+            values: { base: initialLoss, intermediate: Number(((x1 - target) ** 2).toFixed(4)), final: finalLoss, delta: lossDelta },
+            slice,
+        };
+    }
+    if (typeof p.target === 'number' && typeof p.length === 'number') {
+        const length = Math.max(1, Math.round(Number(p.length)));
+        const target = Number(p.target);
+        const maxProbes = Math.max(1, Math.ceil(Math.log2(length + 1)));
+        const halfWindow = Math.max(1, Math.floor(length / 2));
+        const slice = {
+            target,
+            length,
+            halfWindow,
+            maxProbes,
+        };
+        if (seriesId === 'series-base')
+            slice.focusedValue = length;
+        else if (seriesId === 'series-rise')
+            slice.focusedValue = halfWindow;
+        else if (seriesId === 'series-drop')
+            slice.focusedValue = maxProbes;
+        return {
+            mode: 'binary_search',
+            values: { base: length, intermediate: halfWindow, final: maxProbes, delta: Number((maxProbes - length).toFixed(2)) },
             slice,
         };
     }
@@ -1369,6 +1498,10 @@ function normalizePatchedSpec(draft, base) {
         const role = typeof c.role === 'string' && validRoles.includes(c.role)
             ? c.role
             : undefined;
+        const rawToken = typeof c.colorToken === 'string' && STUDY_COLOR_TOKENS.includes(c.colorToken)
+            ? c.colorToken
+            : undefined;
+        const colorResolved = rawToken ? resolveColorHex(rawToken) : undefined;
         const prov = sanitizeStudyProvenance(c.provenance);
         return {
             id: sanitizeKey(c.id) || `concept-${idx + 1}`,
@@ -1376,6 +1509,9 @@ function normalizePatchedSpec(draft, base) {
             summary: cleanStr(c.summary, 320),
             ...(c.formula ? { formula: cleanStr(c.formula, 96) } : {}),
             ...(role ? { role } : {}),
+            ...(c.symbol ? { symbol: cleanStr(c.symbol, 16) } : {}),
+            ...(colorResolved ? { colorToken: colorResolved.colorToken, colorHex: colorResolved.colorHex } : {}),
+            ...(c.units ? { units: cleanStr(c.units, 24) } : {}),
             ...(prov ? { provenance: prov } : {}),
         };
     });
@@ -1396,6 +1532,10 @@ function normalizePatchedSpec(draft, base) {
     const steps = (Array.isArray(draft.steps) ? draft.steps : []).map((raw, idx) => {
         const st = raw;
         const orderNum = Number.isFinite(Number(st.order)) ? Math.max(1, Math.trunc(Number(st.order))) : idx + 1;
+        const rawToken = typeof st.colorToken === 'string' && STUDY_COLOR_TOKENS.includes(st.colorToken)
+            ? st.colorToken
+            : undefined;
+        const colorResolved = rawToken ? resolveColorHex(rawToken) : undefined;
         const prov = sanitizeStudyProvenance(st.provenance);
         return {
             id: sanitizeKey(st.id) || `step-${idx + 1}`,
@@ -1404,6 +1544,9 @@ function normalizePatchedSpec(draft, base) {
             detail: cleanStr(st.detail, 320),
             ...(st.conceptId ? { conceptId: sanitizeKey(st.conceptId) } : {}),
             ...(st.formula ? { formula: cleanStr(st.formula, 96) } : {}),
+            ...(st.symbol ? { symbol: cleanStr(st.symbol, 16) } : {}),
+            ...(colorResolved ? { colorToken: colorResolved.colorToken, colorHex: colorResolved.colorHex } : {}),
+            ...(st.units ? { units: cleanStr(st.units, 24) } : {}),
             ...(prov ? { provenance: prov } : {}),
         };
     });
@@ -1445,6 +1588,7 @@ function normalizePatchedSpec(draft, base) {
             correctOptionId: sanitizeKey(q.correctOptionId),
             explanation: cleanStr(q.explanation, 320),
             hints: hints.length ? hints : ['Inspect the concept map and steps to trace the key change.'],
+            ...(q.conceptId ? { conceptId: sanitizeKey(q.conceptId) } : {}),
             ...(prov ? { provenance: prov } : {}),
         };
     });
@@ -1465,6 +1609,10 @@ function normalizePatchedSpec(draft, base) {
         const role = typeof s.role === 'string' && validRoles.includes(s.role)
             ? s.role
             : undefined;
+        const rawToken = typeof s.colorToken === 'string' && STUDY_COLOR_TOKENS.includes(s.colorToken)
+            ? s.colorToken
+            : undefined;
+        const colorResolved = rawToken ? resolveColorHex(rawToken) : undefined;
         const prov = sanitizeStudyProvenance(s.provenance, {
             entityType: 'series',
             entityId: sanitizeKey(s.id) || `series-${idx + 1}`,
@@ -1476,7 +1624,10 @@ function normalizePatchedSpec(draft, base) {
             label: cleanStr(s.label, 64),
             ...(role ? { role } : {}),
             formula: cleanStr(s.formula || '', 160),
-            color: cleanStr(s.color || '#3b82f6', 24) || '#3b82f6',
+            color: colorResolved ? colorResolved.colorHex : cleanStr(s.color || '#3b82f6', 24) || '#3b82f6',
+            ...(s.symbol ? { symbol: cleanStr(s.symbol, 16) } : {}),
+            ...(colorResolved ? { colorToken: colorResolved.colorToken } : {}),
+            ...(s.units ? { units: cleanStr(s.units, 24) } : {}),
             provenance: prov,
         };
     });
@@ -1538,6 +1689,123 @@ function normalizePatchedSpec(draft, base) {
             };
         })
         : undefined;
+    const symbolLedger = Array.isArray(draft.symbolLedger)
+        ? draft.symbolLedger
+            .map((entry, idx) => sanitizeSymbolLedgerEntry(entry, idx))
+            .filter((e) => Boolean(e))
+        : Array.isArray(base.symbolLedger)
+            ? base.symbolLedger.map(entry => ({ ...entry }))
+            : undefined;
+    const rawPed = draft.pedagogyPlan && typeof draft.pedagogyPlan === 'object' && !Array.isArray(draft.pedagogyPlan)
+        ? draft.pedagogyPlan
+        : null;
+    const pedagogyPlan = rawPed
+        ? {
+            plannedBeforeRender: rawPed.plannedBeforeRender !== false,
+            learningObjective: cleanStr(rawPed.learningObjective || base.pedagogyPlan?.learningObjective || `Master ${base.topic}`, 220),
+            prereqOrder: Array.isArray(rawPed.prereqOrder)
+                ? rawPed.prereqOrder.map(x => sanitizeKey(x)).filter(Boolean)
+                : base.pedagogyPlan?.prereqOrder
+                    ? [...base.pedagogyPlan.prereqOrder]
+                    : concepts.map(c => c.id),
+            antiAnswerLeakGuard: rawPed.antiAnswerLeakGuard !== false,
+            ledgerVersion: Number.isFinite(Number(rawPed.ledgerVersion))
+                ? Math.max(1, Math.trunc(Number(rawPed.ledgerVersion)))
+                : base.pedagogyPlan?.ledgerVersion || 1,
+            notationRule: cleanStr(rawPed.notationRule || base.pedagogyPlan?.notationRule || 'Keep symbol notation consistent across views.', 240),
+        }
+        : base.pedagogyPlan
+            ? {
+                ...base.pedagogyPlan,
+                prereqOrder: [...base.pedagogyPlan.prereqOrder],
+            }
+            : undefined;
+    const sanitizeContrastCol = (raw) => {
+        const col = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+        return {
+            conceptId: sanitizeKey(col.conceptId),
+            label: cleanStr(col.label, 80),
+            role: cleanStr(col.role, 32),
+            coreRule: cleanStr(col.coreRule, 280),
+            formula: cleanStr(col.formula, 120),
+            typicalTrap: cleanStr(col.typicalTrap, 220),
+            whenToApply: cleanStr(col.whenToApply, 220),
+            workedCue: cleanStr(col.workedCue, 220),
+            artifactId: sanitizeKey(col.artifactId) || base.id,
+        };
+    };
+    let contrastSpec;
+    if (draft.contrastSpec === null) {
+        contrastSpec = null;
+    }
+    else if (draft.contrastSpec && typeof draft.contrastSpec === 'object' && !Array.isArray(draft.contrastSpec)) {
+        const cs = draft.contrastSpec;
+        const rows = Array.isArray(cs.comparisonRows)
+            ? cs.comparisonRows.slice(0, 12).map(rRaw => {
+                const r = rRaw && typeof rRaw === 'object' && !Array.isArray(rRaw) ? rRaw : {};
+                return {
+                    dimension: cleanStr(r.dimension, 64),
+                    conceptAValue: cleanStr(r.conceptAValue, 180),
+                    conceptBValue: cleanStr(r.conceptBValue, 180),
+                    discriminator: cleanStr(r.discriminator, 180),
+                };
+            })
+            : [];
+        contrastSpec = {
+            id: sanitizeKey(cs.id) || `contrast-${base.id}`,
+            sourceArtifactId: sanitizeKey(cs.sourceArtifactId) || base.id,
+            conceptA: sanitizeContrastCol(cs.conceptA),
+            conceptB: sanitizeContrastCol(cs.conceptB),
+            sharedSurface: cleanStr(cs.sharedSurface, 260),
+            keyDiscriminator: cleanStr(cs.keyDiscriminator, 260),
+            interferenceScore: Number.isFinite(Number(cs.interferenceScore)) ? Math.max(0, Math.min(1, Number(cs.interferenceScore))) : 0,
+            semanticSimilarity: Number.isFinite(Number(cs.semanticSimilarity)) ? Math.max(0, Math.min(1, Number(cs.semanticSimilarity))) : 0,
+            coMistakeCount: Number.isFinite(Number(cs.coMistakeCount)) ? Math.max(0, Math.trunc(Number(cs.coMistakeCount))) : 0,
+            coMistakeRate: Number.isFinite(Number(cs.coMistakeRate)) ? Math.max(0, Math.min(1, Number(cs.coMistakeRate))) : 0,
+            comparisonRows: rows,
+            socraticCheck: cleanStr(cs.socraticCheck, 280),
+            createdAt: cleanStr(cs.createdAt || new Date().toISOString(), 48),
+        };
+    }
+    else if (base.contrastSpec !== undefined) {
+        contrastSpec = base.contrastSpec
+            ? {
+                ...base.contrastSpec,
+                conceptA: { ...base.contrastSpec.conceptA },
+                conceptB: { ...base.contrastSpec.conceptB },
+                comparisonRows: base.contrastSpec.comparisonRows.map(r => ({ ...r })),
+            }
+            : null;
+    }
+    const validSeverities = ['high', 'medium', 'info'];
+    const validSources = ['direct_mistake', 'semantic_sibling', 'confusion_pair'];
+    const jitCallouts = Array.isArray(draft.jitCallouts)
+        ? draft.jitCallouts
+            .slice(0, 12)
+            .filter((item) => Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+            .map((c, idx) => ({
+            id: sanitizeKey(c.id) || `jit-${idx + 1}`,
+            conceptId: sanitizeKey(c.conceptId),
+            conceptLabel: cleanStr(c.conceptLabel, 80),
+            ...(c.relatedConceptId ? { relatedConceptId: sanitizeKey(c.relatedConceptId) } : {}),
+            ...(c.relatedConceptLabel ? { relatedConceptLabel: cleanStr(c.relatedConceptLabel, 80) } : {}),
+            severity: (typeof c.severity === 'string' && validSeverities.includes(c.severity)
+                ? c.severity
+                : 'info'),
+            source: (typeof c.source === 'string' && validSources.includes(c.source)
+                ? c.source
+                : 'direct_mistake'),
+            headline: cleanStr(c.headline, 120),
+            socraticPrompt: cleanStr(c.socraticPrompt, 280),
+            misconceptionTag: cleanStr(c.misconceptionTag || 'none', 64),
+            hintTierSeen: Number.isFinite(Number(c.hintTierSeen)) ? Math.max(0, Math.trunc(Number(c.hintTierSeen))) : 0,
+            wrongCount: Number.isFinite(Number(c.wrongCount)) ? Math.max(0, Math.trunc(Number(c.wrongCount))) : 0,
+            similarityScore: Number.isFinite(Number(c.similarityScore)) ? Math.max(0, Math.min(1, Number(c.similarityScore))) : 0,
+            ts: cleanStr(c.ts || new Date().toISOString(), 48),
+        }))
+        : Array.isArray(base.jitCallouts)
+            ? base.jitCallouts.map(c => ({ ...c }))
+            : undefined;
     return hydrateStudyArtifactProvenance({
         id: base.id,
         uri: base.uri,
@@ -1566,6 +1834,14 @@ function normalizePatchedSpec(draft, base) {
             ? { trace: cloneStudyExecutionTrace(draft.trace) }
             : {}),
         malleableControls: sanitizeMalleableControls(draft.malleableControls ?? base.malleableControls, base.malleableControls ?? DEFAULT_STUDY_MALLEABLE_CONTROLS),
+        ...(symbolLedger && symbolLedger.length > 0 ? { symbolLedger } : {}),
+        ...(pedagogyPlan ? { pedagogyPlan } : {}),
+        visualOverrides: sanitizeStudyRavVisualOverrides(draft.visualOverrides ?? base.visualOverrides ?? DEFAULT_STUDY_RAV_VISUAL_OVERRIDES),
+        ...(base.ravSummary !== undefined
+            ? { ravSummary: base.ravSummary ? { ...base.ravSummary } : null }
+            : {}),
+        ...(contrastSpec !== undefined ? { contrastSpec } : {}),
+        ...(jitCallouts !== undefined ? { jitCallouts } : {}),
         state: {
             ...base.state,
             selectedNodeId: nextSelectedNodeId,

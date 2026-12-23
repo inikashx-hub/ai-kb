@@ -145,3 +145,129 @@ test('StudyArtifactStore.patchArtifactSchema records schema_patched events and k
   const logs = store.getEventLog(seed.uri);
   assert.ok(logs.some(e => e.toolName === 'patch_artifact_schema' && e.eventType === 'schema_patched'));
 });
+
+test('applyStudyArtifactJsonPatch preserves pedagogy, RaV, memory, contrast, notation fields, and sanitizes patched text', () => {
+  const { seed } = getSeedSpec();
+  const baseWithExtras = {
+    ...seed,
+    ravSummary: {
+      passed: true,
+      runner: 'static_fallback' as const,
+      overallScore: 100,
+      revisionCount: 1,
+      maxRevisions: 2,
+      checksPassed: 5,
+      checksTotal: 5,
+      lastVerifiedAt: '2026-12-22T00:00:00.000Z',
+    },
+    contrastSpec: {
+      id: 'contrast-base-net',
+      sourceArtifactId: seed.id,
+      conceptA: {
+        conceptId: 'base',
+        label: 'Base Shift',
+        role: 'foundation',
+        coreRule: 'Track B0.',
+        formula: 'B0 = 100',
+        typicalTrap: 'Using final value as base.',
+        whenToApply: 'Start of change.',
+        workedCue: 'Anchor at 100.',
+        artifactId: seed.id,
+      },
+      conceptB: {
+        conceptId: 'net',
+        label: 'Net Change',
+        role: 'transfer',
+        coreRule: 'Multiply factors.',
+        formula: 'B2/B0 - 1',
+        typicalTrap: 'Adding raw percents.',
+        whenToApply: 'After two shifts.',
+        workedCue: 'Include -rd/100.',
+        artifactId: seed.id,
+      },
+      sharedSurface: 'Both use percentages',
+      keyDiscriminator: 'Reference base shifts after step 1',
+      interferenceScore: 0.72,
+      semanticSimilarity: 0.65,
+      coMistakeCount: 2,
+      coMistakeRate: 0.5,
+      comparisonRows: [
+        { dimension: 'Base', conceptAValue: 'B0', conceptBValue: 'B1', discriminator: 'Step 2 multiplies B1' },
+      ],
+      socraticCheck: 'Which value is multiplied by (1 - d/100)?',
+      createdAt: '2026-12-22T00:00:00.000Z',
+    },
+    jitCallouts: [
+      {
+        id: 'jit-1',
+        conceptId: 'base',
+        conceptLabel: 'Base Shift',
+        severity: 'high' as const,
+        source: 'direct_mistake' as const,
+        headline: 'Watch the shifting base',
+        socraticPrompt: 'Does the discount apply to 100 or to B1?',
+        misconceptionTag: 'additive_percent_error',
+        hintTierSeen: 1,
+        wrongCount: 2,
+        similarityScore: 0.8,
+        ts: '2026-12-22T00:00:00.000Z',
+      },
+    ],
+  };
+
+  const patched = applyStudyArtifactJsonPatch(
+    baseWithExtras,
+    [
+      { op: 'replace', path: '/title', value: 'Safe <script>alert(1)</script> Patched Lab' },
+      { op: 'replace', path: '/visualOverrides/svgHeight', value: 180 },
+      { op: 'replace', path: '/pedagogyPlan/notationRule', value: 'Always label B0, B1, B2 in fixed colors.' },
+      { op: 'replace', path: '/questions/0/conceptId', value: 'rise' },
+      {
+        op: 'replace',
+        path: '/symbolLedger/0',
+        value: {
+          id: 'sym-custom-base',
+          symbol: 'P₀',
+          meaning: 'Custom principal base',
+          colorToken: 'teal',
+          units: 'INR',
+          role: 'baseline',
+          conceptId: 'base',
+        },
+      },
+    ],
+    { baseVersion: seed.version, reason: 'Preserve Step 2+ fields on patch' }
+  );
+
+  assert.equal(patched.ok, true, patched.error);
+  const art = patched.artifact!;
+  assert.ok(!art.title.includes('<script>'));
+  assert.equal(art.title, 'Safe Patched Lab');
+  assert.equal(art.visualOverrides?.svgHeight, 180);
+  assert.equal(art.pedagogyPlan?.notationRule, 'Always label B0, B1, B2 in fixed colors.');
+  assert.equal(art.symbolLedger?.[0]?.symbol, 'P₀');
+  assert.equal(art.symbolLedger?.[0]?.colorToken, 'teal');
+  assert.equal(art.symbolLedger?.[0]?.units, 'INR');
+  assert.equal(art.questions[0].conceptId, 'rise');
+  assert.equal(art.ravSummary?.overallScore, 100);
+  assert.equal(art.contrastSpec?.conceptA.label, 'Base Shift');
+  assert.equal(art.contrastSpec?.comparisonRows.length, 1);
+  assert.equal(art.jitCallouts?.[0]?.id, 'jit-1');
+  assert.equal(art.concepts[0].colorToken, seed.concepts[0].colorToken);
+  assert.equal(art.steps[0].colorToken, seed.steps[0].colorToken);
+  assert.equal(art.chartSeries[0].colorToken, 'teal');
+
+  // Subsequent malleable control patch keeps all preserved fields intact
+  const malleablePatch = applyStudyArtifactJsonPatch(
+    art,
+    [{ op: 'replace', path: '/malleableControls/depth', value: 'rigorous' }],
+    { baseVersion: art.version, reason: 'Malleable update' }
+  );
+  assert.equal(malleablePatch.ok, true, malleablePatch.error);
+  assert.equal(malleablePatch.artifact?.visualOverrides?.svgHeight, 180);
+  assert.equal(malleablePatch.artifact?.pedagogyPlan?.notationRule, 'Always label B0, B1, B2 in fixed colors.');
+  assert.equal(malleablePatch.artifact?.symbolLedger?.[0]?.symbol, 'P₀');
+  assert.equal(malleablePatch.artifact?.ravSummary?.overallScore, 100);
+  assert.equal(malleablePatch.artifact?.contrastSpec?.id, 'contrast-base-net');
+  assert.equal(malleablePatch.artifact?.jitCallouts?.length, 1);
+});

@@ -44,6 +44,8 @@ import {
   summarizeBatchProgress,
   validateArtifactBridgeMessage,
 } from "../../lib/project-core.mjs";
+import { isStudyArtifactUri } from "../../lib/mcp-protocol-core.mjs";
+import { createStudyUiBridgeHost } from "./mcp-study-bridge.js";
 import { selectFollowupChipsForTurn } from "../../lib/sleep-time-compute-core.mjs";
 import { getFeatureHooks } from "../core/feature-hooks.js";
 import { switchMode } from "./navigation.js";
@@ -123,6 +125,8 @@ export async function toggleKbResultPinInProject(
 }
 
 const sandboxBridgeCleanupMap = new WeakMap<HTMLElement, () => void>();
+const workspaceStudyBridgeHost = createStudyUiBridgeHost();
+const workspaceStudySrcdocCache = new WeakMap<object, { srcdoc: string; bridgeNonce: string; uri: string }>();
 
 export function unmountSandboxedSrcdocIframe(container: HTMLElement | null): void {
   if (!container) return;
@@ -503,18 +507,97 @@ export function renderArtifactWorkspace(preferredId?: string): void {
   if (mode === "code") return;
 
   const aType = normalizeArtifactType(current.type, current.content || "");
+  const hasStudyUri = isStudyArtifactUri(current.resourceUri);
   if (mode === "source") {
-    bodyEl.innerHTML = `<pre class="artifact-source-pre"><code>${escapeHtml(String(current.content || ""))}</code></pre>`;
+    workspaceStudyBridgeHost.unmount(bodyEl);
+    unmountSandboxedSrcdocIframe(bodyEl);
+    const cachedStudy = typeof current === "object" && current ? workspaceStudySrcdocCache.get(current) : undefined;
+    const sourceText = String(current.content || cachedStudy?.srcdoc || current.resourceUri || "");
+    bodyEl.innerHTML = `<pre class="artifact-source-pre"><code>${escapeHtml(sourceText)}</code></pre>`;
   } else if (mode === "runner") {
+    workspaceStudyBridgeHost.unmount(bodyEl);
+    unmountSandboxedSrcdocIframe(bodyEl);
     renderSandboxArtifactRunner(bodyEl, current);
+  } else if (hasStudyUri) {
+    unmountSandboxedSrcdocIframe(bodyEl);
+    const studyUri = String(current.resourceUri);
+    const studyTitle = String(current.title || studyUri);
+    const cachedStudy = typeof current === "object" && current ? workspaceStudySrcdocCache.get(current) : undefined;
+    if (cachedStudy?.srcdoc && cachedStudy.uri === studyUri) {
+      workspaceStudyBridgeHost.mount(bodyEl, {
+        title: studyTitle,
+        resourceUri: studyUri,
+        bridgeNonce: cachedStudy.bridgeNonce,
+        srcdoc: cachedStudy.srcdoc,
+        mcpBaseUrl: resolveSiteUrl("api/mcp"),
+        getHeaders: (extra: Record<string, string> = {}) => edgeAuthHeaders(extra),
+        fetchFn: (url: string, init?: RequestInit) => edgeRelayAwareFetch(url, init),
+      });
+    } else {
+      workspaceStudyBridgeHost.unmount(bodyEl);
+      const loadingEl = document.createElement("div");
+      loadingEl.className = "meta";
+      loadingEl.textContent = `Loading interactive visual widget (${studyUri})...`;
+      bodyEl.replaceChildren(loadingEl);
+      void edgeRelayAwareFetch(resolveSiteUrl("api/mcp/apps/render"), {
+        method: "POST",
+        headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          serverId: "study-actions",
+          uri: studyUri,
+          skipRav: true,
+        }),
+      })
+        .then(async (resp) => {
+          const data = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
+          if (appState.tutorActiveArtifactId !== current.id || (appState.tutorArtifactMode || "preview") !== "preview") {
+            return;
+          }
+          if (resp.ok && typeof data?.srcdoc === "string" && data.srcdoc) {
+            const bridgeNonce = String(data.bridgeNonce || "");
+            if (typeof current === "object" && current) {
+              workspaceStudySrcdocCache.set(current, {
+                srcdoc: data.srcdoc,
+                bridgeNonce,
+                uri: studyUri,
+              });
+            }
+            workspaceStudyBridgeHost.mount(bodyEl, {
+              title: String(data.title || studyTitle),
+              resourceUri: studyUri,
+              bridgeNonce,
+              srcdoc: data.srcdoc,
+              mcpBaseUrl: resolveSiteUrl("api/mcp"),
+              getHeaders: (extra: Record<string, string> = {}) => edgeAuthHeaders(extra),
+              fetchFn: (url: string, init?: RequestInit) => edgeRelayAwareFetch(url, init),
+            });
+          } else {
+            const errEl = document.createElement("div");
+            errEl.className = "meta";
+            errEl.textContent = String(data?.error || `Unable to render ${studyUri} (HTTP ${resp.status}).`);
+            bodyEl.replaceChildren(errEl);
+          }
+        })
+        .catch((err: unknown) => {
+          if (appState.tutorActiveArtifactId !== current.id) return;
+          const errEl = document.createElement("div");
+          errEl.className = "meta";
+          errEl.textContent = `Unable to load ${studyUri}: ${err instanceof Error ? err.message : "network error"}`;
+          bodyEl.replaceChildren(errEl);
+        });
+    }
   } else if (aType === "quiz") {
+    workspaceStudyBridgeHost.unmount(bodyEl);
     renderArtifactQuizRunner(bodyEl, current);
   } else if (aType === "html") {
+    workspaceStudyBridgeHost.unmount(bodyEl);
     mountSandboxedSrcdocIframe(bodyEl, String(current.content || ""), {
       title: current.title || "Interactive Artifact",
       className: "artifact-iframe",
     });
   } else {
+    workspaceStudyBridgeHost.unmount(bodyEl);
+    unmountSandboxedSrcdocIframe(bodyEl);
     bodyEl.innerHTML = renderMarkdownSafe(
       String(current.content || ""),
       appState.tutorActiveSources || [],

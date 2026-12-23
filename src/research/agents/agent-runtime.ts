@@ -26,6 +26,7 @@ import {
 import { extractTransientWorkspaceTokens, mergeWorkspaceTokenMaps } from '../workspace/workspace-core.js';
 import { canonicalizeSystemPromptSections } from './contextpilot.js';
 import { resolveServerInitiatedCheckpointSubmission } from '../mcp/mcp-reverse-primitives.js';
+import { isStudyArtifactWidgetToolName } from '../mcp/mcp-study-ui-bridge.js';
 
 export { extractTrackTags };
 
@@ -134,6 +135,7 @@ export function buildTutorSystemPromptLayoutCore({
   sources = [],
   conflicts = [],
   preferArtifact = false,
+  visualArtifacts = false,
   projectMemory = '',
   knowledgeGraphContext = '',
   threadRole = 'worker',
@@ -198,13 +200,25 @@ export function buildTutorSystemPromptLayoutCore({
       .slice()
       .sort((a: any, b: any) => String(a.id || a.name || '').localeCompare(String(b.id || b.name || '')));
     if (activeMcp.length) {
-      staticParts.push(
-        '',
-        '### Connected External MCP Tools',
-        '- Read-only MCP tools execute automatically and cite returned data cleanly.',
-        '- Write/mutating MCP tools (marked [WRITE — requires user approval]) will pause the thread and ask the user for confirmation before executing. Only call write tools when the user asks to record, log, save, or modify records.',
-        ...activeMcp.map((c: any) => `- ${c.name} (${c.transport}): ${c.tools.map((t: any) => t.name).slice(0, 8).join(', ')}`)
-      );
+      const mcpLines = activeMcp
+        .map((c: any) => {
+          const visibleTools = (c.tools || [])
+            .map((t: any) => String(t?.name || '').trim())
+            .filter((name: string) => Boolean(name) && (Boolean(visualArtifacts) || !isStudyArtifactWidgetToolName(name, { connector: c, tool: { name } })));
+          return visibleTools.length
+            ? `- ${c.name} (${c.transport}): ${visibleTools.slice(0, 8).join(', ')}`
+            : '';
+        })
+        .filter(Boolean);
+      if (mcpLines.length) {
+        staticParts.push(
+          '',
+          '### Connected External MCP Tools',
+          '- Read-only MCP tools execute automatically and cite returned data cleanly.',
+          '- Write/mutating MCP tools (marked [WRITE — requires user approval]) will pause the thread and ask the user for confirmation before executing. Only call write tools when the user asks to record, log, save, or modify records.',
+          ...mcpLines
+        );
+      }
     }
   }
 
@@ -256,6 +270,18 @@ export function buildTutorSystemPromptLayoutCore({
     '- For type="html", output clean self-contained HTML + inline <style> + inline <script> (dark slate palette compatible, zero external CDNs or network calls; optional host bridge window.__AIKB_BRIDGE__.emitTrack({subject,topic,error,action}) and saveState(obj)).',
     `- For type="quiz", output valid JSON matching {"questions":[{"id":"q1","question":"...","options":["...","...","...","..."],"correctIndex":0,"distractorBugs":["","...","...","..."],"explanation":"...","subject":"${quizTopicHint}","topic":"..."}],"timeLimitSec":300,"marksPerQuestion":1,"negativeMark":0.25}. Anchor each question on the correct solution first, derive every wrong option from one realistic student mistake (sign flip, wrong % base, reading "at least" as "exact", skipping 100%), and keep "distractorBugs" aligned to options ("" at correctIndex) hidden until grading.`
   );
+
+  if (visualArtifacts) {
+    staticParts.push(
+      '',
+      '### Visually Interactive Study Artifacts (Enabled)',
+      '- Visually Interactive Artifacts mode is ON for this turn: pair concise explanations with a genuinely interactive visual widget instead of dense text walls whenever illustrating concepts, puzzles, data interpretation sets, formulas, workflows, or comparisons.',
+      toolsEnabled
+        ? '- Preferred: call `create_study_artifact` (and `compute_step_trace` / `patch_artifact_schema` / `verify_study_artifact` as helpful) to emit an interactive `ui://study/<id>` resource with Concept Map nodes, Symbol Ledger, Step-by-Step Timeline, and Formative Check.'
+        : '- External tools are off for this turn: emit a self-contained interactive `<kb-artifact title="..." key="visual-explainer" type="html">...</kb-artifact>` widget with crisp inline SVG diagrams, clickable steps/nodes, or interactive sliders.',
+      '- Keep the main chat response concise and point directly to what the interactive visual lets the user explore.'
+    );
+  }
 
   const dynamicSections: Array<{ heading: string; body: string }> = [];
   const cleanMem = String(projectMemory || '').trim().slice(0, 6000);

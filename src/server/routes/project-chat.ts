@@ -689,6 +689,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       groundingBlock = '';
     }
 
+    const visualArtifacts = Boolean(body.visualArtifacts);
     const activePack = ctx.resolveRequestDomainPack(req, body, workspaceId);
     const systemInstruction = [
       `You are the ${activePack.persona?.coordinatorRoleLabel || 'Project Coordinator'} for a ${
@@ -696,7 +697,9 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       } workspace.`,
       "Decompose the user's objective into 2 to 4 focused, non-overlapping parallel worker tasks that can execute independently at the same time.",
       'Match each task to the closest topic_key from Available Topics when clear, using any Matching KB Evidence topic_key hints below.',
-      'Set preferArtifact true when a task should produce a cheat-sheet, comparison table, quiz, or interactive HTML reference.',
+      visualArtifacts
+        ? 'Visually Interactive Artifacts mode is ON: set preferArtifact true for tasks that benefit from interactive diagrams, timelines, concept maps, or HTML/SVG explainers.'
+        : 'Set preferArtifact true when a task should produce a cheat-sheet, comparison table, quiz, or interactive HTML reference.',
       cleanInst ? `\n### Project Instructions\n${cleanInst}` : '',
       cleanMem ? `\n### Shared Project Memory\n${cleanMem}` : '',
       `\n### Available Topics\n${topicCatalogText}`,
@@ -1122,6 +1125,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
           instructions: body.instructions || '',
           sources,
           preferArtifact: Boolean(body.preferArtifact),
+          visualArtifacts: Boolean(body.visualArtifacts),
           projectMemory: combinedProjectMemory,
           repoRulesContext: '',
           planMode: false,

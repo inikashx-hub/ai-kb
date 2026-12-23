@@ -78,12 +78,14 @@ export function extractSubagentJsonSummary(rawText = ''): SubagentJsonSummary | 
 export function buildSynthesizeSystemInstruction({
   activePack,
   preferArtifact = false,
+  visualArtifacts = false,
   enableTools = false,
   instructions = '',
   projectMemory = '',
 }: {
   activePack?: DomainPackLike | null;
   preferArtifact?: boolean;
+  visualArtifacts?: boolean;
   enableTools?: boolean;
   instructions?: string;
   projectMemory?: string;
@@ -101,9 +103,11 @@ export function buildSynthesizeSystemInstruction({
     '3. Call out any gaps, cross-source contradictions, or workers that failed/stalled so the user knows what still needs attention.',
     '4. End with a prioritized 1-2-3 Next Action Plan.',
     '5. Optionally emit <kb-memory>- 1-line cross-thread insight</kb-memory> for reusable takeaways, and preserve/summarize key [TRACK | ...] items if issues were flagged.',
-    preferArtifact
-      ? '6. When a combined comparison table or consolidated reference sheet adds clear value, wrap it in <kb-artifact title="Consolidated Study Brief" type="markdown|table">...</kb-artifact>.'
-      : '6. Keep the synthesis crisp in conversational markdown unless a consolidated <kb-artifact> table clearly improves clarity.',
+    visualArtifacts
+      ? '6. Visually Interactive Artifacts mode is ON: pair the synthesis with an interactive <kb-artifact title="Visual Synthesis Map" type="html">...</kb-artifact> SVG/timeline explainer or call create_study_artifact when interactive study tools are enabled.'
+      : preferArtifact
+        ? '6. When a combined comparison table or consolidated reference sheet adds clear value, wrap it in <kb-artifact title="Consolidated Study Brief" type="markdown|table">...</kb-artifact>.'
+        : '6. Keep the synthesis crisp in conversational markdown unless a consolidated <kb-artifact> table clearly improves clarity.',
     enableTools ? `\n${buildToolInstructionsSection('coordinator', { activePack: pack })}` : '',
     cleanInst ? `\n### Project Instructions\n${cleanInst}` : '',
     cleanMem ? `\n### Shared Project Memory\n${cleanMem}` : '',

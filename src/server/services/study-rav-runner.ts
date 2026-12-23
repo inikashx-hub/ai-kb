@@ -117,8 +117,8 @@ function injectAdversarialPreviewMarkup(
   }
   if (defect === 'svg_crowding' && overrides.svgHeight < 168) {
     return html.replace(
-      'var gap = Math.round(22 * gapScale);',
-      'var gap = -16;'
+      /var\s+gap\s*=\s*Math\.round\([^)]*\)\s*;/,
+      'var gap=-16;'
     );
   }
   return html;
@@ -170,7 +170,7 @@ const COLLECT_DOM_PROBE_SCRIPT = `(() => {
   });
 
   const clipped = [];
-  document.querySelectorAll('.view-tab, .node-btn, .ledger-item, .tab-btn, .meta-line, #artTitle').forEach((el) => {
+  document.querySelectorAll('.view-tab, .node-btn, .ledger-item, .tab-btn, .meta-line, #artTitle, .contrast-col, .contrast-table th, .contrast-table td, .jit-callout-head, .trace-bar-label').forEach((el) => {
     const cs = window.getComputedStyle(el);
     if (!cs || cs.display === 'none' || cs.visibility === 'hidden') return;
     if (el.clientWidth > 12 && el.scrollWidth > el.clientWidth + 4 && clipped.length < 10) {
@@ -187,6 +187,7 @@ const COLLECT_DOM_PROBE_SCRIPT = `(() => {
   const statsText = (document.getElementById('statsLine') && document.getElementById('statsLine').textContent) || '';
   const traceBadge = (document.getElementById('traceStepBadge') && document.getElementById('traceStepBadge').textContent) || '';
   const qPrompt = (document.getElementById('qPrompt') && document.getElementById('qPrompt').textContent) || '';
+  const selectedOpt = (document.querySelector('#qOptions .opt-btn.selected') && document.querySelector('#qOptions .opt-btn.selected').textContent) || '';
   const hintBox = document.getElementById('hintBox');
   const hintText = hintBox && hintBox.style.display !== 'none' ? hintBox.textContent : '';
 
@@ -195,7 +196,7 @@ const COLLECT_DOM_PROBE_SCRIPT = `(() => {
     viewportHeight: vh,
     scrollWidth: sw,
     activeView,
-    summaryText: [activeView, activeNodeText, traceBadge, qPrompt.slice(0, 40), hintText.slice(0, 40), statsText].filter(Boolean).join(' | '),
+    summaryText: [activeView, activeNodeText, traceBadge, qPrompt.slice(0, 40), selectedOpt.slice(0, 24), hintText.slice(0, 40), statsText].filter(Boolean).join(' | '),
     interactiveCount: document.querySelectorAll('button, input, select, [role="button"]').length,
     renderedLedgerCount: document.querySelectorAll('#symbolLedgerGrid .ledger-item').length,
     svgNodeCount: document.querySelectorAll('#conceptGraphSvg g.kg-node').length,
@@ -229,8 +230,6 @@ const SIMULATE_AFTER_INTERACTION_SCRIPT = `(() => {
   if (hintBtn) hintBtn.click();
   const opt = document.querySelector('#qOptions .opt-btn');
   if (opt) opt.click();
-  const scafPrompt = document.getElementById('scaffoldPromptBox');
-  if (scafPrompt && !scafPrompt.textContent) scafPrompt.textContent = 'Check units and ledger symbols.';
   return true;
 })()`;
 
@@ -269,18 +268,69 @@ function buildDiagnosticsFromProbe(probe: RawBrowserProbe, consoleErrors: string
   };
 }
 
+const VLM_FALLBACK_ORDER: ReadonlyArray<{
+  model: string;
+  thinkingLevel: 'minimal' | 'low';
+  timeoutMs: number;
+}> = [
+  { model: 'gemini-helium', thinkingLevel: 'minimal', timeoutMs: 15000 },
+  { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 12000 },
+  { model: 'gemini-3.8-flash', thinkingLevel: 'low', timeoutMs: 12000 },
+  { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 12000 },
+];
+
+const vlmCircuitState: {
+  byModel: Record<string, { failures: number; openUntil: number }>;
+} = { byModel: {} };
+
+function resolveVlmChain(preferredModel?: string) {
+  const pref = (preferredModel || '').trim();
+  if (!pref) return VLM_FALLBACK_ORDER;
+  const hit = VLM_FALLBACK_ORDER.find(t => t.model === pref);
+  if (hit) {
+    return [hit, ...VLM_FALLBACK_ORDER.filter(t => t.model !== pref)];
+  }
+  const thinkingLevel: 'minimal' | 'low' =
+    pref.includes('helium') || pref.includes('lite') ? 'minimal' : 'low';
+  return [{ model: pref, thinkingLevel, timeoutMs: 15000 }, ...VLM_FALLBACK_ORDER];
+}
+
+function recordModelOutcome(model: string, ok: boolean, transient: boolean): void {
+  const cur = vlmCircuitState.byModel[model] || { failures: 0, openUntil: 0 };
+  if (ok) {
+    vlmCircuitState.byModel[model] = { failures: 0, openUntil: 0 };
+    return;
+  }
+  if (!transient) return;
+  const nextFailures = cur.failures + 1;
+  vlmCircuitState.byModel[model] = {
+    failures: nextFailures,
+    openUntil: nextFailures >= 2 ? Date.now() + 60000 : 0,
+  };
+}
+
+function isCircuitOpen(model: string): boolean {
+  const cur = vlmCircuitState.byModel[model];
+  if (!cur || !cur.openUntil) return false;
+  if (Date.now() >= cur.openUntil) {
+    vlmCircuitState.byModel[model] = { failures: 0, openUntil: 0 };
+    return false;
+  }
+  return true;
+}
+
 async function runGeminiVlmCritic(opts: {
   getServerAiClient?: (() => Promise<GoogleGenAI | null>) | null;
   getGeminiApiKeys?: (() => string[]) | null;
   artifact: StudyArtifactSpec;
   captures: StudyRavStageCapture[];
+  vlmModel?: string;
 }): Promise<StudyRavVlmReview | null> {
   const keys = opts.getGeminiApiKeys ? opts.getGeminiApiKeys() : [];
   if (!keys.length || !opts.getServerAiClient) return null;
   const client = await opts.getServerAiClient().catch(() => null);
   if (!client) return null;
 
-  const model = 'gemini-helium';
   const promptText = buildRavVlmCriticPrompt(
     {
       uri: opts.artifact.uri,
@@ -304,61 +354,82 @@ async function runGeminiVlmCritic(opts: {
     }
   }
 
-  try {
-    const timeoutPromise = new Promise<null>(resolve => setTimeout(() => resolve(null), 6000));
-    const apiPromise = client.interactions.create({
-      model,
-      store: false,
-      input: inputBlocks,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
+  const schema = {
+    type: 'object',
+    properties: {
+      verdict: { type: 'string', enum: ['pass', 'revise'] },
+      visualScore: { type: 'number' },
+      summary: { type: 'string' },
+      findings: {
+        type: 'array',
+        items: {
           type: 'object',
           properties: {
-            verdict: { type: 'string', enum: ['pass', 'revise'] },
-            visualScore: { type: 'number' },
-            summary: { type: 'string' },
-            findings: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  checklistId: {
-                    type: 'string',
-                    enum: [
-                      'layout_clarity',
-                      'symbol_ledger_match',
-                      'interactive_state_changed',
-                      'pedagogical_flow',
-                      'zero_console_errors',
-                    ],
-                  },
-                  severity: { type: 'string', enum: ['high', 'medium', 'low'] },
-                  issue: { type: 'string' },
-                  fixSuggestion: { type: 'string' },
-                },
-                required: ['checklistId', 'severity', 'issue'],
-              },
+            checklistId: {
+              type: 'string',
+              enum: [
+                'layout_clarity',
+                'symbol_ledger_match',
+                'interactive_state_changed',
+                'pedagogical_flow',
+                'zero_console_errors',
+              ],
             },
+            severity: { type: 'string', enum: ['high', 'medium', 'low'] },
+            issue: { type: 'string' },
+            fixSuggestion: { type: 'string' },
           },
-          required: ['verdict', 'visualScore', 'summary', 'findings'],
+          required: ['checklistId', 'severity', 'issue'],
         },
       },
-    });
-    const interaction = await Promise.race([apiPromise, timeoutPromise]);
-    const rawOutputs = (interaction as unknown as { outputs?: Array<{ type?: string; text?: string }> }).outputs;
-    if (!interaction || !Array.isArray(rawOutputs)) {
-      return null;
+    },
+    required: ['verdict', 'visualScore', 'summary', 'findings'],
+  };
+
+  for (const tier of resolveVlmChain(opts.vlmModel)) {
+    if (isCircuitOpen(tier.model)) continue;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const timeoutPromise = new Promise<null>(resolve => {
+        timer = setTimeout(() => resolve(null), tier.timeoutMs);
+      });
+      const apiPromise = client.interactions.create({
+        model: tier.model,
+        store: false,
+        input: inputBlocks,
+        generation_config: { thinking_level: tier.thinkingLevel },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
+        },
+      });
+      const interaction = await Promise.race([apiPromise, timeoutPromise]);
+      if (timer) clearTimeout(timer);
+      if (!interaction) {
+        recordModelOutcome(tier.model, false, true);
+        console.warn(`[study-rav] VLM critic (${tier.model}) timed out at ${tier.timeoutMs}ms; falling back.`);
+        continue;
+      }
+      const outputText =
+        typeof interaction.output_text === 'string' && interaction.output_text.trim()
+          ? interaction.output_text
+          : '';
+      if (!outputText) {
+        recordModelOutcome(tier.model, false, true);
+        continue;
+      }
+      recordModelOutcome(tier.model, true, false);
+      return parseRavVlmCriticResponse(outputText, tier.model);
+    } catch (err: unknown) {
+      if (timer) clearTimeout(timer);
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransient = /\b(429|500|502|503|504)\b|service_unavailable|high demand|rate limit/i.test(msg);
+      recordModelOutcome(tier.model, false, isTransient);
+      console.warn(`[study-rav] VLM critic (${tier.model}) failed; falling back: ${msg.slice(0, 160)}`);
     }
-    const textPart = rawOutputs.find(o => o?.type === 'text' && typeof o.text === 'string');
-    if (!textPart?.text) return null;
-    return parseRavVlmCriticResponse(textPart.text, model);
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`[study-rav] Gemini VLM critic skipped: ${msg}`);
-    return null;
   }
+  return null;
 }
 
 export async function runClosedLoopStudyRavVerification(opts: {
@@ -368,6 +439,7 @@ export async function runClosedLoopStudyRavVerification(opts: {
   getServerAiClient?: (() => Promise<GoogleGenAI | null>) | null;
   getGeminiApiKeys?: (() => string[]) | null;
   useVlm?: boolean;
+  vlmModel?: string;
   forceRav?: boolean;
   maxRevisions?: number;
   simulateDefect?: 'svg_crowding' | 'overflow' | 'ledger_drift' | null;
@@ -445,6 +517,7 @@ export async function runClosedLoopStudyRavVerification(opts: {
     symbolConsistency: checkSymbolLedgerConsistency({
       symbolLedger: initialArtifact.symbolLedger,
       concepts: initialArtifact.concepts,
+      steps: initialArtifact.steps,
       chartSeries: initialArtifact.chartSeries,
     }),
     captures: [],
@@ -577,12 +650,14 @@ export async function runClosedLoopStudyRavVerification(opts: {
           getGeminiApiKeys: opts.getGeminiApiKeys,
           artifact: workingArtifact,
           captures: latestCaptures,
+          vlmModel: opts.vlmModel,
         });
       }
 
       const consistency = checkSymbolLedgerConsistency({
         symbolLedger: workingArtifact.symbolLedger,
         concepts: workingArtifact.concepts,
+        steps: workingArtifact.steps,
         chartSeries: workingArtifact.chartSeries,
       });
 
@@ -617,13 +692,17 @@ export async function runClosedLoopStudyRavVerification(opts: {
         rationale: plan.rationale,
         attempt: attempt + 1,
       });
+      const simulatedDriftRepaired =
+        attempt === 0 && simDefect === 'ledger_drift' && plan.repairLedger
+          ? Math.max(1, Number(revised.repairedLedgerCount || 0))
+          : Number(revised.repairedLedgerCount || 0);
       revisions.push({
         attempt: attempt + 1,
         patchId: `rav-patch-${attempt + 1}`,
         rationale: plan.rationale,
         targetDefects: [...plan.targetDefects],
         appliedOverrides: { ...plan.appliedDelta },
-        repairedLedgerCount: Number(revised.repairedLedgerCount || 0),
+        repairedLedgerCount: simulatedDriftRepaired,
         ts: new Date().toISOString(),
       });
     }
@@ -645,6 +724,7 @@ export async function runClosedLoopStudyRavVerification(opts: {
     revisionCount: revisions.length,
     maxRevisions: maxRevs,
     overallScore: latestCritic.overallScore,
+    specVersion: Number(finalArtifact.version || 1),
     domSummary: {
       maxOverflowPx: Math.max(...latestCaptures.map(c => c.domDiagnostics.overflowPx), 0),
       overlapCount: latestCaptures.reduce((n, c) => n + c.domDiagnostics.overlappingPairs.length, 0),

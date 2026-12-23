@@ -10,6 +10,7 @@
  */
 export declare const MCP_APP_JSON_MIME = "application/vnd.mcp-app+json";
 export declare const MCP_APPS_SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none';";
+export declare const MCP_APPS_SANDBOX_META_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none';";
 export interface McpWebSurfaceAction {
     name: string;
     title: string;

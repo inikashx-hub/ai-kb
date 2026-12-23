@@ -5,6 +5,7 @@ import {
   DEFAULT_PROJECT_INST,
   HOME_BRIEF_EXPANDED_KEY,
   PROJECT_BG_MODE_KEY,
+  PROJECT_VISUAL_ARTIFACTS_KEY,
   getActiveDomainPack,
   safeGet,
   safeSet,
@@ -12,6 +13,7 @@ import {
 } from "../core/state.js";
 import { copyText, domEl, resolveSiteUrl, setBannerNotice } from "../core/helpers.js";
 import { escapeHtml } from "../../lib/studio-core.mjs";
+import { isStudyArtifactUri } from "../../lib/mcp-protocol-core.mjs";
 import {
   appendTurnPairToThread,
   buildConversationMessagesFromNodes,
@@ -649,6 +651,37 @@ export async function consumeChatSseStream(
               if (cleanTarget) markTopicPracticedNow(cleanTarget);
             }
           }
+          if (te.status === "done" && isStudyArtifactUri(te.studyResourceUri)) {
+            const studyUri = String(te.studyResourceUri);
+            const rawArtId = String(te.studyArtifactId || studyUri.replace(/^ui:\/\/study\//i, "") || makeThreadUid("study"));
+            const artId = `study_${rawArtId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+            const existingArts = loadCustomArtifacts();
+            const existingIdx = existingArts.findIndex((a: { id?: string; resourceUri?: string }) => a?.id === artId || a?.resourceUri === studyUri);
+            const entry = {
+              ...(existingIdx >= 0 ? existingArts[existingIdx] : {}),
+              id: artId,
+              title: String(te.studyArtifactTitle || "Interactive Study Artifact"),
+              type: "html",
+              resourceUri: studyUri,
+              studyArtifactId: rawArtId,
+              content: "",
+              version: existingIdx >= 0 ? Number(existingArts[existingIdx]?.version || 1) + 1 : 1,
+              threadId: thread.id,
+              isCustom: true,
+              updatedAt: new Date().toISOString(),
+            };
+            const nextArts = existingIdx >= 0
+              ? existingArts.map((a: unknown, i: number) => (i === existingIdx ? entry : a))
+              : [...existingArts, entry];
+            saveCustomArtifacts(nextArts);
+            const attachedIds: string[] = Array.isArray(modelNode.artifactIds) ? [...modelNode.artifactIds] : [];
+            if (!attachedIds.includes(entry.id)) {
+              attachedIds.push(entry.id);
+              modelNode.artifactIds = attachedIds;
+            }
+            appState.tutorArtifactMode = "preview";
+            renderArtifactWorkspace(entry.id);
+          }
           scheduleRender(true);
         }
         if (evt.chunk) {
@@ -834,6 +867,7 @@ export async function refreshContextInspector(): Promise<void> {
         compactionSummary: String(thread?.compactionSummary || ""),
         codingSessionId: isCodePack ? (appState.codingActiveSessionId || "") : "",
         planMode: isCodePack && Boolean(appState.tutorPlanMode),
+        visualArtifacts: Boolean((domEl("tutorVisualArtifactCheck") as HTMLInputElement | null)?.checked ?? appState.tutorVisualArtifacts),
         enableTools: (domEl("tutorToolsCheck") as HTMLInputElement | null)?.checked !== false,
       }),
     });
@@ -3024,6 +3058,8 @@ export async function executeThreadTurn(
     titleOverride?: string;
     preferArtifact?: boolean;
     preferArtifactOverride?: boolean;
+    visualArtifacts?: boolean;
+    visualArtifactsOverride?: boolean;
     enableToolsOverride?: boolean;
     backgroundOverride?: boolean;
     allowSleepDirectServe?: boolean;
@@ -3048,6 +3084,11 @@ export async function executeThreadTurn(
   );
   const preferArtifact = Boolean(
     opts.preferArtifactOverride ?? opts.preferArtifact ?? (domEl("tutorArtifactModeCheck") as HTMLInputElement | null)?.checked
+  );
+  const visualArtifacts = Boolean(
+    opts.visualArtifactsOverride ??
+      opts.visualArtifacts ??
+      ((domEl("tutorVisualArtifactCheck") as HTMLInputElement | null)?.checked ?? appState.tutorVisualArtifacts)
   );
   const enableTools = Boolean(
     opts.enableToolsOverride ?? ((domEl("tutorToolsCheck") as HTMLInputElement | null)?.checked !== false)
@@ -3104,6 +3145,7 @@ export async function executeThreadTurn(
         originalPrompt: userText,
         topicScope,
         preferArtifact,
+        visualArtifacts,
       });
       evpiModelNode.isStreaming = false;
       thread.isStreaming = false;
@@ -3162,6 +3204,7 @@ export async function executeThreadTurn(
       mode: opts.mode || "append",
       topicScope,
       preferArtifact,
+      visualArtifacts,
       enableTools,
       planMode: isCodePackReq && Boolean(appState.tutorPlanMode),
       autonomousMode: Boolean(autonomousProfile && !appState.tutorPlanMode),
@@ -3261,6 +3304,7 @@ export function initTutorBindings(): void {
       const originalPrompt = String(pta?.originalPrompt || "").trim();
       const origTopicScope = String(pta?.topicScope || th.topicScope || "");
       const origPreferArtifact = Boolean(pta?.preferArtifact);
+      const origVisualArtifacts = Boolean(pta?.visualArtifacts);
       const placeholderModelId = String(th.clarification?.modelNodeId || "");
 
       th.pendingApproval = null;
@@ -3321,6 +3365,7 @@ export function initTutorBindings(): void {
         clarificationResolved: true,
         topicScopeOverride: applied.topicScope,
         preferArtifactOverride: applied.preferArtifact,
+        visualArtifactsOverride: origVisualArtifacts,
       });
     },
     onResumeJob: async (tid: string, jobId: string) => {
@@ -4166,6 +4211,18 @@ export function initTutorBindings(): void {
     bgCheck.addEventListener("change", () => {
       appState.tutorBgMode = Boolean(bgCheck.checked);
       safeSet(PROJECT_BG_MODE_KEY, appState.tutorBgMode ? "1" : "0");
+    });
+  }
+  const visualCheck = domEl("tutorVisualArtifactCheck") as HTMLInputElement | null;
+  if (visualCheck && !visualCheck.dataset.bound) {
+    visualCheck.dataset.bound = "1";
+    visualCheck.checked = Boolean(appState.tutorVisualArtifacts);
+    visualCheck.addEventListener("change", () => {
+      appState.tutorVisualArtifacts = Boolean(visualCheck.checked);
+      safeSet(PROJECT_VISUAL_ARTIFACTS_KEY, appState.tutorVisualArtifacts ? "1" : "0");
+      if (appState.tutorContextOpen) {
+        void refreshContextInspector();
+      }
     });
   }
   let voiceStream: MediaStream | null = null;

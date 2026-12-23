@@ -779,10 +779,25 @@ export function registerMcpRuntimeRoutes(
       if (isStudyArtifactUri(uri)) {
         const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
         const studyReg = wsMcp as unknown as {
-          getStudyArtifact?: (idOrUri: string) => (JsonRecord & { uri: string; title: string; _meta?: JsonRecord }) | null;
+          getStudyArtifact?: (idOrUri: string) => (JsonRecord & { id: string; uri: string; title: string; _meta?: JsonRecord }) | null;
+          inspectStudyArtifactSecurity?: (input?: JsonRecord) => JsonRecord & { blocked?: boolean; blockingCount?: number };
         };
         const studyArt = typeof studyReg.getStudyArtifact === 'function' ? studyReg.getStudyArtifact(uri) : null;
         if (studyArt) {
+          const html = renderStudyArtifactHtml(studyArt);
+          const securityReport = typeof studyReg.inspectStudyArtifactSecurity === 'function'
+            ? studyReg.inspectStudyArtifactSecurity({ artifactId: studyArt.id, probeHtml: html })
+            : null;
+          if (securityReport && securityReport.blocked) {
+            return res.status(403).json({
+              jsonrpc: '2.0',
+              id: rpcId,
+              error: {
+                code: -32003,
+                message: `Study artifact "${studyArt.uri}" blocked by static sandbox security inspection (${Number(securityReport.blockingCount || 0)} finding(s)).`,
+              },
+            });
+          }
           return res.json({
             jsonrpc: '2.0',
             id: rpcId,
@@ -792,7 +807,7 @@ export function registerMcpRuntimeRoutes(
                   uri: studyArt.uri,
                   name: studyArt.title,
                   mimeType: MCP_APP_HTML_MIME,
-                  text: renderStudyArtifactHtml(studyArt),
+                  text: html,
                   _meta: studyArt._meta,
                 },
               ],

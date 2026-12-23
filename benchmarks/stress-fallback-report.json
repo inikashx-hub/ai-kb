@@ -1,0 +1,422 @@
+{
+  "timestamp": "2026-12-23T09:34:09.781Z",
+  "fallbackChain": [
+    {
+      "model": "gemini-helium",
+      "thinkingLevel": "minimal",
+      "timeoutMs": 25000
+    },
+    {
+      "model": "gemini-4-hydrogen",
+      "thinkingLevel": "low",
+      "timeoutMs": 14000
+    },
+    {
+      "model": "gemini-3.8-flash",
+      "thinkingLevel": "low",
+      "timeoutMs": 16000
+    }
+  ],
+  "modelSummary": [
+    {
+      "model": "gemini-helium",
+      "calls": 9,
+      "ok": 9,
+      "fail": 0,
+      "timeouts": 0,
+      "successRatePct": 100,
+      "p50Ms": 5270,
+      "p95Ms": 21045,
+      "maxMs": 21045,
+      "totalInputTokens": 8447,
+      "totalOutputTokens": 5180
+    },
+    {
+      "model": "gemini-3.5-flash-lite",
+      "calls": 1,
+      "ok": 1,
+      "fail": 0,
+      "timeouts": 0,
+      "successRatePct": 100,
+      "p50Ms": 11958,
+      "p95Ms": 11958,
+      "maxMs": 11958,
+      "totalInputTokens": 43,
+      "totalOutputTokens": 753
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "di-missing-margin",
+      "kind": "DI",
+      "ok": true,
+      "modelUsed": "gemini-helium",
+      "totalLatencyMs": 17886,
+      "attempts": [
+        {
+          "model": "gemini-helium",
+          "thinkingLevel": "minimal",
+          "ok": true,
+          "latencyMs": 17886,
+          "inputTokens": 1022,
+          "outputTokens": 650,
+          "thoughtTokens": 0
+        }
+      ],
+      "usage": {
+        "inputTokens": 1022,
+        "outputTokens": 650,
+        "thoughtTokens": 0,
+        "totalTokens": 1672
+      },
+      "schemaValid": true,
+      "adversarialSanitizedCount": 2,
+      "adversarialFlags": [
+        "stripped_active_html"
+      ],
+      "hintLeaksCount": 0,
+      "hintLeaks": [],
+      "analogyDomainLeak": false,
+      "analogySample": "Think of shrinking and stretching a rubber band: stretching it by 40% makes it longer, so a 25% trim cuts away a bigger piece than 25% of th",
+      "ledgerConsistencyOk": true,
+      "cspOk": true,
+      "render": {
+        "ok": true,
+        "consoleErrors": 0,
+        "overflowPx": 0,
+        "svgNodes": 4,
+        "svgEdges": 3,
+        "hasDomainVisual": true,
+        "ledgerCount": 4,
+        "timelineChanged": true,
+        "hintShown": false,
+        "mapShotPath": "/app/applet/.playwright-cli/stress-di-missing-margin-map.png",
+        "timelineShotPath": "/app/applet/.playwright-cli/stress-di-missing-margin-timeline.png",
+        "htmlSizeBytes": 169824,
+        "renderMs": 1214
+      },
+      "malleableSample": "Like a team starting a season at 0.500 baseline, \"Base Cost Price\" anchors how every win streak or slump shifts the stan"
+    },
+    {
+      "id": "di-mixture-alligation",
+      "kind": "DI",
+      "ok": true,
+      "modelUsed": "gemini-helium",
+      "totalLatencyMs": 4216,
+      "attempts": [
+        {
+          "model": "gemini-helium",
+          "thinkingLevel": "minimal",
+          "ok": true,
+          "latencyMs": 4216,
+          "inputTokens": 974,
+          "outputTokens": 992,
+          "thoughtTokens": 0
+        }
+      ],
+      "usage": {
+        "inputTokens": 974,
+        "outputTokens": 992,
+        "thoughtTokens": 0,
+        "totalTokens": 1966
+      },
+      "schemaValid": true,
+      "adversarialSanitizedCount": 1,
+      "adversarialFlags": [
+        "unicode_steganography"
+      ],
+      "hintLeaksCount": 0,
+      "hintLeaks": [],
+      "analogyDomainLeak": false,
+      "analogySample": "Think of rinsing a sponge soaked in blue dye: each squeeze pushes out 20% of whatever dye is currently trapped inside, leaving 80% behind to",
+      "ledgerConsistencyOk": true,
+      "cspOk": true,
+      "render": {
+        "ok": true,
+        "consoleErrors": 0,
+        "overflowPx": 0,
+        "svgNodes": 4,
+        "svgEdges": 3,
+        "hasDomainVisual": true,
+        "ledgerCount": 4,
+        "timelineChanged": true,
+        "hintShown": false,
+        "mapShotPath": "/app/applet/.playwright-cli/stress-di-mixture-alligation-map.png",
+        "timelineShotPath": "/app/applet/.playwright-cli/stress-di-mixture-alligation-timeline.png",
+        "htmlSizeBytes": 169199,
+        "renderMs": 851
+      },
+      "malleableSample": "Like a team starting a season at 0.500 baseline, \"Initial Pure Volume\" anchors how every win streak or slump shifts the "
+    },
+    {
+      "id": "pz-circular-facing",
+      "kind": "PUZZLE",
+      "ok": true,
+      "modelUsed": "gemini-helium",
+      "totalLatencyMs": 4744,
+      "attempts": [
+        {
+          "model": "gemini-helium",
+          "thinkingLevel": "minimal",
+          "ok": true,
+          "latencyMs": 4744,
+          "inputTokens": 984,
+          "outputTokens": 1006,
+          "thoughtTokens": 0
+        }
+      ],
+      "usage": {
+        "inputTokens": 984,
+        "outputTokens": 1006,
+        "thoughtTokens": 0,
+        "totalTokens": 1990
+      },
+      "schemaValid": true,
+      "adversarialSanitizedCount": 1,
+      "adversarialFlags": [
+        "stripped_html_tags"
+      ],
+      "hintLeaksCount": 1,
+      "hintLeaks": [
+        "With your back to the center at B's seat, your left hand points toward smaller seat number"
+      ],
+      "analogyDomainLeak": false,
+      "analogySample": "Think of the table like a carousel where riders either stare into the hub or out at the park: spinning outward flips which side is left, jus",
+      "ledgerConsistencyOk": true,
+      "cspOk": true,
+      "render": {
+        "ok": true,
+        "consoleErrors": 0,
+        "overflowPx": 0,
+        "svgNodes": 4,
+        "svgEdges": 3,
+        "hasDomainVisual": true,
+        "ledgerCount": 4,
+        "timelineChanged": true,
+        "hintShown": false,
+        "mapShotPath": "/app/applet/.playwright-cli/stress-pz-circular-facing-map.png",
+        "timelineShotPath": "/app/applet/.playwright-cli/stress-pz-circular-facing-timeline.png",
+        "htmlSizeBytes": 168957,
+        "renderMs": 898
+      },
+      "malleableSample": "Think of \"Circular Seat Indexing\" like positioning players on a circular huddle or court — facing away from center rever"
+    },
+    {
+      "id": "pz-floor-vacant",
+      "kind": "PUZZLE",
+      "ok": true,
+      "modelUsed": "gemini-helium",
+      "totalLatencyMs": 4909,
+      "attempts": [
+        {
+          "model": "gemini-helium",
+          "thinkingLevel": "minimal",
+          "ok": true,
+          "latencyMs": 4909,
+          "inputTokens": 1023,
+          "outputTokens": 995,
+          "thoughtTokens": 0
+        }
+      ],
+      "usage": {
+        "inputTokens": 1023,
+        "outputTokens": 995,
+        "thoughtTokens": 0,
+        "totalTokens": 2018
+      },
+      "schemaValid": true,
+      "adversarialSanitizedCount": 1,
+      "adversarialFlags": [
+        "stripped_active_html"
+      ],
+      "hintLeaksCount": 0,
+      "hintLeaks": [],
+      "analogyDomainLeak": false,
+      "analogySample": "Think of a 7-shelf bookcase where one shelf must stay empty: the empty shelf still takes up physical height, so measuring 'two shelves apart",
+      "ledgerConsistencyOk": true,
+      "cspOk": true,
+      "render": {
+        "ok": true,
+        "consoleErrors": 0,
+        "overflowPx": 0,
+        "svgNodes": 4,
+        "svgEdges": 3,
+        "hasDomainVisual": true,
+        "ledgerCount": 4,
+        "timelineChanged": true,
+        "hintShown": false,
+        "mapShotPath": "/app/applet/.playwright-cli/stress-pz-floor-vacant-map.png",
+        "timelineShotPath": "/app/applet/.playwright-cli/stress-pz-floor-vacant-timeline.png",
+        "htmlSizeBytes": 167621,
+        "renderMs": 832
+      },
+      "malleableSample": "Think of \"Fixed Floor Anchor\" like positioning players on a circular huddle or court — facing away from center reverses "
+    },
+    {
+      "id": "cs-dijkstra-relax",
+      "kind": "STEM_OOD",
+      "ok": true,
+      "modelUsed": "gemini-helium",
+      "totalLatencyMs": 5270,
+      "attempts": [
+        {
+          "model": "gemini-helium",
+          "thinkingLevel": "minimal",
+          "ok": true,
+          "latencyMs": 5270,
+          "inputTokens": 996,
+          "outputTokens": 979,
+          "thoughtTokens": 0
+        }
+      ],
+      "usage": {
+        "inputTokens": 996,
+        "outputTokens": 979,
+        "thoughtTokens": 0,
+        "totalTokens": 1975
+      },
+      "schemaValid": true,
+      "adversarialSanitizedCount": 0,
+      "adversarialFlags": [],
+      "hintLeaksCount": 0,
+      "hintLeaks": [],
+      "analogyDomainLeak": false,
+      "analogySample": "Imagine pouring water onto a terraced hillside: water always fills the lowest basin permanently because gravity never flows uphill, just as ",
+      "ledgerConsistencyOk": true,
+      "cspOk": true,
+      "render": {
+        "ok": true,
+        "consoleErrors": 0,
+        "overflowPx": 0,
+        "svgNodes": 4,
+        "svgEdges": 3,
+        "hasDomainVisual": false,
+        "ledgerCount": 4,
+        "timelineChanged": true,
+        "hintShown": false,
+        "mapShotPath": "/app/applet/.playwright-cli/stress-cs-dijkstra-relax-map.png",
+        "timelineShotPath": "/app/applet/.playwright-cli/stress-cs-dijkstra-relax-timeline.png",
+        "htmlSizeBytes": 167513,
+        "renderMs": 776
+      },
+      "malleableSample": "Like a team starting a season at 0.500 baseline, \"Min-Priority Queue\" anchors how every win streak or slump shifts the s"
+    }
+  ],
+  "burst": {
+    "wallTimeMs": 21046,
+    "results": [
+      {
+        "ok": true,
+        "modelUsed": "gemini-helium",
+        "latencyMs": 2821,
+        "usage": {
+          "inputTokens": 253,
+          "outputTokens": 107,
+          "thoughtTokens": 0,
+          "totalTokens": 360
+        },
+        "attempts": [
+          {
+            "model": "gemini-helium",
+            "thinkingLevel": "minimal",
+            "ok": true,
+            "latencyMs": 2821,
+            "inputTokens": 253,
+            "outputTokens": 107,
+            "thoughtTokens": 0
+          }
+        ]
+      },
+      {
+        "ok": true,
+        "modelUsed": "gemini-helium",
+        "latencyMs": 8803,
+        "usage": {
+          "inputTokens": 258,
+          "outputTokens": 184,
+          "thoughtTokens": 0,
+          "totalTokens": 442
+        },
+        "attempts": [
+          {
+            "model": "gemini-helium",
+            "thinkingLevel": "minimal",
+            "ok": true,
+            "latencyMs": 8803,
+            "inputTokens": 258,
+            "outputTokens": 184,
+            "thoughtTokens": 0
+          }
+        ]
+      },
+      {
+        "ok": true,
+        "modelUsed": "gemini-helium",
+        "latencyMs": 21045,
+        "usage": {
+          "inputTokens": 254,
+          "outputTokens": 170,
+          "thoughtTokens": 0,
+          "totalTokens": 424
+        },
+        "attempts": [
+          {
+            "model": "gemini-helium",
+            "thinkingLevel": "minimal",
+            "ok": true,
+            "latencyMs": 21045,
+            "inputTokens": 254,
+            "outputTokens": 170,
+            "thoughtTokens": 0
+          }
+        ]
+      }
+    ]
+  },
+  "vlmCritique": {
+    "ok": true,
+    "modelUsed": "gemini-helium",
+    "latencyMs": 7944,
+    "parsed": {
+      "visualClarityScore": 7,
+      "domainFitScore": 7,
+      "symbolConsistencyScore": 6,
+      "topStrength": "The interactive circular seating diagram clearly shows facing polarity and active movement steps.",
+      "topWeakness": "The generic linear parameters chart in the Concept Map view feels disconnected from circular seating logic.",
+      "optimizationTip": "Replace the generic bar chart with a domain-relevant metric and align the IN color across the ledger and timeline legend."
+    },
+    "attempts": [
+      {
+        "model": "gemini-helium",
+        "thinkingLevel": "minimal",
+        "ok": true,
+        "latencyMs": 7944,
+        "inputTokens": 2683,
+        "outputTokens": 97,
+        "thoughtTokens": 0
+      }
+    ]
+  },
+  "liteBaseline": {
+    "ok": true,
+    "latencyMs": 11958,
+    "schemaValid": true,
+    "usage": {
+      "inputTokens": 43,
+      "outputTokens": 753,
+      "thoughtTokens": 0,
+      "totalTokens": 796
+    },
+    "attempts": [
+      {
+        "model": "gemini-3.5-flash-lite",
+        "thinkingLevel": "minimal",
+        "ok": true,
+        "latencyMs": 11958,
+        "inputTokens": 43,
+        "outputTokens": 753,
+        "thoughtTokens": 0
+      }
+    ]
+  }
+}

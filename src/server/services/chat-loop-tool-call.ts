@@ -1014,6 +1014,9 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                     layerLabel: cpLayer,
                     durationMs: Date.now() - t0,
                     addedCiteKeys: (cited.addedSources || []).map((s) => s.citeKey),
+                    ...(mcpToolResult?.studyResourceUri ? { studyResourceUri: mcpToolResult.studyResourceUri } : {}),
+                    ...(mcpToolResult?.studyArtifactId ? { studyArtifactId: mcpToolResult.studyArtifactId } : {}),
+                    ...(mcpToolResult?.studyArtifactTitle ? { studyArtifactTitle: mcpToolResult.studyArtifactTitle } : {}),
                 });
                 return {
                     responsePart: {
@@ -3182,6 +3185,9 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
             ...(exec?.outputPreview ? { outputPreview: exec.outputPreview } : {}),
             ...(exec?.diffPreview ? { diffPreview: exec.diffPreview } : {}),
             ...(exec?.toolResult?.session?.sessionId ? { codingSessionId: exec.toolResult.session.sessionId } : {}),
+            ...(exec?.toolResult?.studyResourceUri ? { studyResourceUri: exec.toolResult.studyResourceUri } : {}),
+            ...(exec?.toolResult?.studyArtifactId ? { studyArtifactId: exec.toolResult.studyArtifactId } : {}),
+            ...(exec?.toolResult?.studyArtifactTitle ? { studyArtifactTitle: exec.toolResult.studyArtifactTitle } : {}),
             ...(exec?.previewImage ? { previewImage: exec.previewImage } : {}),
         });
         return {

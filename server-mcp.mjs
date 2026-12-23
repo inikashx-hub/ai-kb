@@ -422,6 +422,34 @@ function writeStudyLogJson(realRoot, data) {
   return target;
 }
 
+function ensureVerifiedStudyArtifact(studyStore, idOrUri) {
+  if (!studyStore) return null;
+  let art = studyStore.getArtifact(idOrUri);
+  if (!art) return null;
+  const rav = art.ravSummary || art.state?.ravSummary;
+  const isFresh = Boolean(rav?.verified && Number(rav?.specVersion || 0) === Number(art.version || 1));
+  if (!isFresh && typeof studyStore.verifyArtifactStatic === "function") {
+    const rep = studyStore.verifyArtifactStatic(art.id, { useVlm: false });
+    if (rep?.artifact) art = rep.artifact;
+  }
+  return art;
+}
+
+function renderInspectedStudyArtifactHtml(studyStore, artifact) {
+  const html = renderStudyArtifactHtml(artifact);
+  if (studyStore && typeof studyStore.inspectArtifactSecurity === "function") {
+    const securityReport = studyStore.inspectArtifactSecurity({
+      artifactId: artifact?.id,
+      probeHtml: html,
+    });
+    if (securityReport?.blocked) {
+      return { ok: false, securityReport, html: "" };
+    }
+    return { ok: true, securityReport, html };
+  }
+  return { ok: true, securityReport: null, html };
+}
+
 function executeBuiltinStudyTool(realRoot, toolName, args = {}, duetHooks = null, studyStore = null) {
   const { files } = safeReadTrackerDir(realRoot);
   const studyLog = readStudyLogJson(realRoot);
@@ -632,10 +660,20 @@ function executeBuiltinStudyTool(realRoot, toolName, args = {}, duetHooks = null
       return { isError: true, content: [{ type: "text", text: "Study UI artifact store unavailable." }] };
     }
     const created = studyStore.createArtifact(args && typeof args === "object" ? args : {});
+    const verifiedArt = ensureVerifiedStudyArtifact(studyStore, created.resourceUri) || created.artifact;
+    const inspected = renderInspectedStudyArtifactHtml(studyStore, verifiedArt);
+    if (!inspected.ok) {
+      return {
+        isError: true,
+        securityReport: inspected.securityReport,
+        content: [{ type: "text", text: `Artifact "${created.resourceUri}" blocked by static sandbox security inspection.` }],
+      };
+    }
     return {
       _meta: created._meta,
       resourceUri: created.resourceUri,
-      artifact: created.artifact,
+      artifact: verifiedArt,
+      ...(inspected.securityReport ? { securityReport: inspected.securityReport } : {}),
       content: [
         {
           type: "text",
@@ -644,9 +682,12 @@ function executeBuiltinStudyTool(realRoot, toolName, args = {}, duetHooks = null
               ok: true,
               resourceUri: created.resourceUri,
               mimeType: MCP_APP_HTML_MIME,
-              title: created.artifact.title,
-              subject: created.artifact.subject,
-              topic: created.artifact.topic,
+              title: verifiedArt.title,
+              subject: verifiedArt.subject,
+              topic: verifiedArt.topic,
+              ravVerified: Boolean(verifiedArt.ravSummary?.verified),
+              ravPassed: Boolean(verifiedArt.ravSummary?.passed),
+              securityScore: Number(inspected.securityReport?.score ?? 100),
               _meta: created._meta,
             },
             null,
@@ -658,7 +699,7 @@ function executeBuiltinStudyTool(realRoot, toolName, args = {}, duetHooks = null
           resource: {
             uri: created.resourceUri,
             mimeType: MCP_APP_HTML_MIME,
-            text: renderStudyArtifactHtml(created.artifact),
+            text: inspected.html,
           },
         },
       ],
@@ -966,11 +1007,22 @@ function executeBuiltinStudyTool(realRoot, toolName, args = {}, duetHooks = null
         content: [{ type: "text", text: `Failed verifying study artifact "${artifactId}".` }],
       };
     }
+    const inspectedVerify = report.artifact
+      ? renderInspectedStudyArtifactHtml(studyStore, report.artifact)
+      : null;
+    if (inspectedVerify && !inspectedVerify.ok) {
+      return {
+        isError: true,
+        securityReport: inspectedVerify.securityReport,
+        content: [{ type: "text", text: `Verified artifact "${report.resourceUri}" blocked by static sandbox security inspection.` }],
+      };
+    }
     return {
       ...(report.artifact?._meta ? { _meta: report.artifact._meta } : {}),
       resourceUri: report.resourceUri,
       ravReport: report,
       artifact: report.artifact,
+      ...(inspectedVerify?.securityReport ? { securityReport: inspectedVerify.securityReport } : {}),
       content: [
         {
           type: "text",
@@ -989,19 +1041,181 @@ function executeBuiltinStudyTool(realRoot, toolName, args = {}, duetHooks = null
             2
           ),
         },
-        ...(report.artifact
+        ...(inspectedVerify
           ? [
               {
                 type: "resource",
                 resource: {
                   uri: report.resourceUri,
                   mimeType: MCP_APP_HTML_MIME,
-                  text: renderStudyArtifactHtml(report.artifact),
+                  text: inspectedVerify.html,
                 },
               },
             ]
           : []),
       ],
+    };
+  }
+
+  if (toolName === "record_memory_event") {
+    if (!studyStore || typeof studyStore.recordMemoryEvent !== "function") {
+      return { isError: true, content: [{ type: "text", text: "Study adaptive memory engine unavailable." }] };
+    }
+    const res = studyStore.recordMemoryEvent({
+      artifactId: typeof args?.artifactId === "string" ? args.artifactId : undefined,
+      conceptId: String(args?.conceptId || "base").trim(),
+      conceptLabel: typeof args?.conceptLabel === "string" ? args.conceptLabel : undefined,
+      correct: Boolean(args?.correct),
+      hintTier: Number.isFinite(Number(args?.hintTier)) ? Number(args.hintTier) : 0,
+      responseTimeMs: Number.isFinite(Number(args?.responseTimeMs)) ? Number(args.responseTimeMs) : 0,
+      confusedWith: typeof args?.confusedWith === "string" ? args.confusedWith : undefined,
+      misconceptionTag: typeof args?.misconceptionTag === "string" ? args.misconceptionTag : undefined,
+      autoContrast: args?.autoContrast !== false,
+    });
+    const verifiedContrast =
+      res.contrastArtifact && res.contrastResourceUri
+        ? ensureVerifiedStudyArtifact(studyStore, res.contrastResourceUri) || res.contrastArtifact
+        : res.contrastArtifact;
+    const inspectedMemContrast = verifiedContrast
+      ? renderInspectedStudyArtifactHtml(studyStore, verifiedContrast)
+      : null;
+    if (inspectedMemContrast && !inspectedMemContrast.ok) {
+      return {
+        isError: true,
+        securityReport: inspectedMemContrast.securityReport,
+        content: [{ type: "text", text: `Contrast artifact "${res.contrastResourceUri}" blocked by static sandbox security inspection.` }],
+      };
+    }
+    return {
+      ...(verifiedContrast?._meta ? { _meta: verifiedContrast._meta } : {}),
+      memoryEvent: res.event,
+      snapshot: res.snapshot,
+      ...(res.contrastResourceUri ? { contrastResourceUri: res.contrastResourceUri } : {}),
+      ...(verifiedContrast ? { contrastArtifact: verifiedContrast } : {}),
+      ...(inspectedMemContrast?.securityReport ? { securityReport: inspectedMemContrast.securityReport } : {}),
+      jitCallouts: res.jitCallouts,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              ok: true,
+              event: res.event,
+              summary: res.snapshot.summary,
+              contrastResourceUri: res.contrastResourceUri || null,
+              jitCalloutsCount: res.jitCallouts.length,
+            },
+            null,
+            2
+          ),
+        },
+        ...(inspectedMemContrast
+          ? [
+              {
+                type: "resource",
+                resource: {
+                  uri: res.contrastResourceUri,
+                  mimeType: MCP_APP_HTML_MIME,
+                  text: inspectedMemContrast.html,
+                },
+              },
+            ]
+          : []),
+      ],
+    };
+  }
+
+  if (toolName === "get_memory_state") {
+    if (!studyStore || typeof studyStore.getMemorySnapshot !== "function") {
+      return { isError: true, content: [{ type: "text", text: "Study adaptive memory engine unavailable." }] };
+    }
+    const artifactId = String(args?.artifactId || args?.resourceUri || args?.uri || "").trim();
+    const snapshot = studyStore.getMemorySnapshot(artifactId);
+    return {
+      snapshot,
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(snapshot, null, 2),
+        },
+      ],
+    };
+  }
+
+  if (toolName === "create_contrast_artifact") {
+    if (!studyStore || typeof studyStore.createContrastArtifact !== "function") {
+      return { isError: true, content: [{ type: "text", text: "Study contrast artifact generator unavailable." }] };
+    }
+    const res = studyStore.createContrastArtifact({
+      artifactId: typeof args?.artifactId === "string" ? args.artifactId : undefined,
+      conceptAId: typeof args?.conceptAId === "string" ? args.conceptAId : undefined,
+      conceptBId: typeof args?.conceptBId === "string" ? args.conceptBId : undefined,
+    });
+    if (!res.ok || !res.artifact) {
+      return {
+        isError: true,
+        content: [{ type: "text", text: res.error || "Failed creating contrast artifact." }],
+      };
+    }
+    const verifiedContrast =
+      ensureVerifiedStudyArtifact(studyStore, res.resourceUri || res.artifact.uri) || res.artifact;
+    const inspectedContrast = renderInspectedStudyArtifactHtml(studyStore, verifiedContrast);
+    if (!inspectedContrast.ok) {
+      return {
+        isError: true,
+        securityReport: inspectedContrast.securityReport,
+        content: [{ type: "text", text: `Contrast artifact "${res.resourceUri}" blocked by static sandbox security inspection.` }],
+      };
+    }
+    return {
+      _meta: verifiedContrast._meta,
+      resourceUri: res.resourceUri,
+      contrastSpec: res.contrastSpec,
+      artifact: verifiedContrast,
+      ...(inspectedContrast.securityReport ? { securityReport: inspectedContrast.securityReport } : {}),
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              ok: true,
+              resourceUri: res.resourceUri,
+              contrastSpec: res.contrastSpec,
+              ravVerified: Boolean(verifiedContrast.ravSummary?.verified),
+              ravPassed: Boolean(verifiedContrast.ravSummary?.passed),
+            },
+            null,
+            2
+          ),
+        },
+        {
+          type: "resource",
+          resource: {
+            uri: res.resourceUri,
+            mimeType: MCP_APP_HTML_MIME,
+            text: inspectedContrast.html,
+          },
+        },
+      ],
+    };
+  }
+
+  if (toolName === "inspect_artifact_security") {
+    if (!studyStore || typeof studyStore.inspectArtifactSecurity !== "function") {
+      return { isError: true, content: [{ type: "text", text: "Study security inspector unavailable." }] };
+    }
+    const report = studyStore.inspectArtifactSecurity({
+      artifactId: typeof args?.artifactId === "string" ? args.artifactId : undefined,
+      allowlistScriptOrigins: Array.isArray(args?.allowlistScriptOrigins) ? args.allowlistScriptOrigins : undefined,
+      allowlistConnectOrigins: Array.isArray(args?.allowlistConnectOrigins) ? args.allowlistConnectOrigins : undefined,
+      probeHtml: typeof args?.probeHtml === "string" ? args.probeHtml : undefined,
+      probeTools: Array.isArray(args?.probeTools) ? args.probeTools : undefined,
+      simulatePoisoning: args?.simulatePoisoning === true,
+    });
+    return {
+      isError: report.blocked === true,
+      securityReport: report,
+      content: [{ type: "text", text: JSON.stringify(report, null, 2) }],
     };
   }
 
@@ -1076,15 +1290,24 @@ function readBuiltinStudyResource(realRoot, uri, studyStore = null) {
   }
 
   if (isStudyArtifactUri(uri) && studyStore) {
-    const artifact = studyStore.getArtifact(uri);
+    const artifact = ensureVerifiedStudyArtifact(studyStore, uri) || studyStore.getArtifact(uri);
     if (artifact) {
+      const inspectedRes = renderInspectedStudyArtifactHtml(studyStore, artifact);
+      if (!inspectedRes.ok) {
+        return {
+          isError: true,
+          blocked: true,
+          securityReport: inspectedRes.securityReport,
+          contents: [],
+        };
+      }
       return {
         contents: [
           {
             uri: artifact.uri,
             name: artifact.title,
             mimeType: MCP_APP_HTML_MIME,
-            text: renderStudyArtifactHtml(artifact),
+            text: inspectedRes.html,
             _meta: artifact._meta,
           },
         ],
@@ -1274,7 +1497,6 @@ export function createMcpRegistry({
   const transitionGraphCache = new Map();
   const queryVectorLru = new Map();
   const scsStore = createSharedContextStore({ workspaceId: cleanWs });
-  const studyArtifactStore = createStudyArtifactStore();
   const sessionRacStates = new Map();
   const MAX_RAC_SESSION_STATES = 200;
   const resolveRacSessionKey = (execOpts = {}) => {
@@ -1430,6 +1652,11 @@ export function createMcpRegistry({
           last_used_at_ms INTEGER NOT NULL,
           PRIMARY KEY (role, prev_tool, next_tool)
         );
+        CREATE TABLE IF NOT EXISTS mcp_study_state (
+          state_key TEXT PRIMARY KEY,
+          state_json TEXT NOT NULL,
+          updated_at_ms INTEGER NOT NULL
+        );
       `);
       try {
         const telRows = approvalDb.prepare("SELECT server_id, entries_json FROM mcp_telemetry").all();
@@ -1487,6 +1714,36 @@ export function createMcpRegistry({
       approvalDb = null;
     }
   }
+
+  const studyStateKey = `workspace:${cleanWs}`;
+  const studyArtifactStore = createStudyArtifactStore({
+    persistence: approvalDb
+      ? {
+          loadState: () => {
+            try {
+              const row = approvalDb
+                .prepare("SELECT state_json FROM mcp_study_state WHERE state_key = ?")
+                .get(studyStateKey);
+              return row?.state_json ? JSON.parse(String(row.state_json)) : null;
+            } catch (err) {
+              console.warn("[server-mcp] Failed loading study adaptive memory state:", String(err?.message || err));
+              return null;
+            }
+          },
+          saveState: state => {
+            try {
+              approvalDb
+                .prepare(
+                  "INSERT OR REPLACE INTO mcp_study_state (state_key, state_json, updated_at_ms) VALUES (?, ?, ?)"
+                )
+                .run(studyStateKey, JSON.stringify(state), Date.now());
+            } catch (err) {
+              console.warn("[server-mcp] Failed saving study adaptive memory state:", String(err?.message || err));
+            }
+          },
+        }
+      : undefined,
+  });
 
   const buildDefaultBuiltin = () => ({
     id: BUILTIN_STUDY_CONNECTOR_ID,
@@ -3917,9 +4174,16 @@ export function createMcpRegistry({
       const res = executeBuiltinStudyTool(realRoot, rawToolName, args, activeDuetHooks, studyArtifactStore);
       if (
         (rawToolName === "create_study_artifact" ||
+          rawToolName === "update_artifact_state" ||
           rawToolName === "patch_artifact_schema" ||
+          rawToolName === "compute_step_trace" ||
+          rawToolName === "update_malleable_controls" ||
           rawToolName === "plan_study_pedagogy" ||
-          rawToolName === "verify_study_artifact") &&
+          rawToolName === "escalate_scaffolding" ||
+          rawToolName === "verify_study_artifact" ||
+          rawToolName === "record_memory_event" ||
+          rawToolName === "create_contrast_artifact" ||
+          rawToolName === "grade_interaction") &&
         !res?.isError
       ) {
         const builtinConn = connectors.get(BUILTIN_STUDY_CONNECTOR_ID);
@@ -5244,7 +5508,61 @@ export function createMcpRegistry({
       }
       return res;
     },
+    recordStudyMemoryEvent: (input = {}) => {
+      const res = studyArtifactStore.recordMemoryEvent(input);
+      if (res.contrastArtifact) {
+        const builtinConn = connectors.get(BUILTIN_STUDY_CONNECTOR_ID);
+        if (builtinConn) {
+          builtinConn.resources = [
+            ...BUILTIN_RESOURCES.filter(r => !isStudyArtifactUri(r.uri)),
+            ...studyArtifactStore.listResources(),
+          ];
+        }
+      }
+      return res;
+    },
+    getStudyMemorySnapshot: (idOrUri = "") => studyArtifactStore.getMemorySnapshot(idOrUri),
+    createStudyContrastArtifact: (input = {}) => {
+      const res = studyArtifactStore.createContrastArtifact(input);
+      if (res.ok && res.artifact) {
+        const builtinConn = connectors.get(BUILTIN_STUDY_CONNECTOR_ID);
+        if (builtinConn) {
+          builtinConn.resources = [
+            ...BUILTIN_RESOURCES.filter(r => !isStudyArtifactUri(r.uri)),
+            ...studyArtifactStore.listResources(),
+          ];
+        }
+      }
+      return res;
+    },
+    inspectStudyArtifactSecurity: (input = {}) => studyArtifactStore.inspectArtifactSecurity(input),
     getStudyArtifactEvents: idOrUri => studyArtifactStore.getEventLog(idOrUri),
+    callStudyArtifactTool: (toolName, args = {}) => {
+      const cleanName = String(toolName || "").trim();
+      const allowedStudyTools = new Set(STUDY_UI_ARTIFACT_TOOLS.map(t => t.name));
+      if (!allowedStudyTools.has(cleanName)) {
+        return { isError: true, blocked: true, content: [{ type: "text", text: `Disallowed study bridge tool: "${cleanName}".` }] };
+      }
+      const res = executeBuiltinStudyTool(realRoot, cleanName, args && typeof args === "object" ? args : {}, activeDuetHooks, studyArtifactStore);
+      if (!res?.isError && cleanName !== "get_memory_state" && cleanName !== "inspect_artifact_security") {
+        const builtinConn = connectors.get(BUILTIN_STUDY_CONNECTOR_ID);
+        if (builtinConn) {
+          builtinConn.resources = [
+            ...BUILTIN_RESOURCES.filter(r => !isStudyArtifactUri(r.uri)),
+            ...studyArtifactStore.listResources(),
+          ];
+        }
+      }
+      return res;
+    },
+    readStudyArtifactResource: uri => {
+      const cleanUri = String(uri || "").trim();
+      if (!isStudyArtifactUri(cleanUri) && !/^study:\/\/[a-z0-9._/-]+$/i.test(cleanUri)) {
+        return { ok: false, blocked: true, error: `Disallowed study bridge resource URI: "${cleanUri}".`, contents: [] };
+      }
+      const res = readBuiltinStudyResource(realRoot, cleanUri, studyArtifactStore);
+      return { ok: Array.isArray(res?.contents) && res.contents.length > 0, contents: res?.contents || [] };
+    },
     getDesignReport: (serverId = "") => {
       const all = Array.from(connectors.values());
       if (serverId) {

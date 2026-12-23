@@ -118,6 +118,21 @@ test('resolveStudyElementProvenance and formatProvenanceMcpContext stay live wit
   assert.equal(ctx.sourceChunkId, 'quant-pct-02');
   assert.match(ctx.groundingPrompt, /sourceChunkId=quant-pct-02/);
   assert.match(ctx.groundingPrompt, /"netPct":20/);
+
+  const cg = computeLiveDataSlice({ principal: 1000, ratePct: 10, periods: 2 }, 'series-drop');
+  assert.equal(cg.mode, 'compound_growth');
+  assert.equal(cg.values.final, 1210);
+  assert.equal(cg.slice.totalInterest, 210);
+  assert.equal(cg.slice.focusedValue, 1210);
+
+  const gd = computeLiveDataSlice({ x0: 10, target: 2, lr: 0.25, iterations: 2 }, 'series-base');
+  assert.equal(gd.mode, 'gradient_descent');
+  assert.equal(gd.slice.initialLoss, 64);
+  assert.ok(Number(gd.slice.finalLoss) < Number(gd.slice.initialLoss));
+
+  const bs = computeLiveDataSlice({ target: 44, length: 10 }, 'series-drop');
+  assert.equal(bs.mode, 'binary_search');
+  assert.equal(bs.slice.maxProbes, 4);
 });
 
 test('Bridge events anchor server-side provenance and ignore spoofed iframe provenance payloads', () => {

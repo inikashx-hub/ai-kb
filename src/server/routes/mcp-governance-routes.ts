@@ -10,6 +10,8 @@ import {
   MCP_APP_HTML_MIME,
   MCP_APP_JSON_MIME,
   MCP_STUDY_APPS_CSP,
+  buildDoubleIsolatedIframeSrcdoc,
+  buildDynamicArtifactCsp,
   canRenderMcpAppsUi,
   isMcpAppsUiContent,
   isMcpUiResourceUri,
@@ -472,20 +474,38 @@ export function registerMcpGovernanceRoutes(
         const bridgeNonce = crypto.randomBytes(12).toString('hex');
         const studyReg = wsMcp as unknown as {
           getStudyArtifact?: (idOrUri: string) => (JsonRecord & { id: string; uri: string; title: string; state?: JsonRecord; _meta?: JsonRecord }) | null;
+          inspectStudyArtifactSecurity?: (input?: JsonRecord) => JsonRecord & { ok?: boolean; blocked?: boolean };
         };
         if (isStudyArtifactUri(cleanUri) && typeof studyReg.getStudyArtifact === 'function') {
           const studyArt = studyReg.getStudyArtifact(cleanUri);
           if (studyArt) {
+            const innerSrcdoc = renderStudyArtifactHtml(studyArt, { bridgeNonce });
+            const securityReport = typeof studyReg.inspectStudyArtifactSecurity === 'function'
+              ? studyReg.inspectStudyArtifactSecurity({ artifactId: studyArt.id, probeHtml: innerSrcdoc })
+              : null;
+            if (securityReport && securityReport.blocked) {
+              return res.status(403).json({
+                error: 'Study artifact blocked by static sandbox security inspection.',
+                securityReport,
+              });
+            }
+            const dynamicCsp = buildDynamicArtifactCsp();
+            const srcdoc = buildDoubleIsolatedIframeSrcdoc(innerSrcdoc, {
+              bridgeNonce,
+              title: studyArt.title,
+            });
             rendered = {
               uri: studyArt.uri,
               artifactId: studyArt.id,
               title: studyArt.title,
               kind: 'study_artifact',
               mimeType: MCP_APP_HTML_MIME,
-              csp: MCP_STUDY_APPS_CSP,
-              srcdoc: renderStudyArtifactHtml(studyArt, { bridgeNonce }),
+              csp: dynamicCsp.httpHeaderCsp || MCP_STUDY_APPS_CSP,
+              isolationMode: 'double_sandbox_srcdoc',
+              srcdoc,
               bridgeNonce,
               state: studyArt.state,
+              ...(securityReport ? { securityReport } : {}),
               artifact: studyArt,
               _meta: studyArt._meta,
             };

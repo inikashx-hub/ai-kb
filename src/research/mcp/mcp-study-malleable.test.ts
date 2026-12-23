@@ -20,6 +20,10 @@ import {
   sanitizeMalleableControls,
   validateMalleableControls,
 } from './mcp-study-ui-bridge';
+import {
+  adaptExplainerBody,
+  adaptStepDetail,
+} from './mcp-study-malleable';
 
 test('Malleable tool and bridge event are registered with MCP Apps metadata', () => {
   assert.ok(MCP_STUDY_TOOL_NAMES.includes('update_malleable_controls'));
@@ -175,7 +179,7 @@ test('patchArtifactSchema validates /malleableControls and rolls back invalid ed
   assert.equal(good.artifact?.malleableControls?.analogyDomain, 'sports');
 });
 
-test('renderStudyArtifactHtml embeds compact malleable control strip and preserves strict CSP', () => {
+test('renderStudyArtifactHtml embeds compact malleable control strip, error rollback, and strict CSP', () => {
   const store = createStudyArtifactStore();
   const seed = store.listArtifacts()[0];
   const html = renderStudyArtifactHtml(seed, { bridgeNonce: 'nonce-mal-1' });
@@ -186,7 +190,59 @@ test('renderStudyArtifactHtml embeds compact malleable control strip and preserv
   assert.ok(html.includes('id="malScafGroup"'));
   assert.ok(html.includes('id="malDomainSel"'));
   assert.ok(html.includes('malleable_controls_changed'));
+  assert.ok(html.includes('pendingMalleableById'));
+  assert.ok(html.includes('Cancelled by host'));
+  assert.ok(html.includes('if (cur.analogyDomain === val) return;'));
   assert.ok(html.includes('Intuition'));
   assert.ok(html.includes('Rigorous'));
   assert.ok(html.includes('Cold Recall'));
 });
+
+test('updateMalleableControls synchronizes state.scaffolding and records provenance across scaffold transitions', () => {
+  const store = createStudyArtifactStore();
+  const seed = store.listArtifacts()[0];
+
+  const hintRes = store.handleBridgeEvent(seed.id, 'request_hint', {});
+  assert.equal(hintRes.ok, true);
+  assert.equal(hintRes.state?.scaffolding?.hintTier, 1);
+
+  const coldRes = store.updateMalleableControls(seed.id, { scaffoldLevel: 'cold_recall' });
+  assert.equal(coldRes.ok, true);
+  assert.equal(coldRes.artifact?.state.hintTier, 0);
+  assert.equal(coldRes.artifact?.state.scaffolding?.hintTier, 0);
+  assert.equal(coldRes.artifact?.state.scaffolding?.stage, 'initial');
+  assert.equal(coldRes.artifact?.state.scaffolding?.answerWithheld, true);
+
+  const workedRes = store.updateMalleableControls(seed.id, { scaffoldLevel: 'worked_example' });
+  assert.equal(workedRes.ok, true);
+  assert.equal(workedRes.artifact?.state.hintTier, 1);
+  assert.equal(workedRes.artifact?.state.scaffolding?.hintTier, 1);
+  assert.equal(workedRes.artifact?.state.scaffolding?.stage, 'socratic_question');
+
+  const events = store.getEventLog(seed.id);
+  const malEvt = events.find(e => e.eventType === 'malleable_controls_changed');
+  assert.ok(malEvt);
+  assert.ok(malEvt.provenance?.sourceChunkId);
+  assert.ok(malEvt.mcpContext?.anchored);
+});
+
+test('adaptStepDetail stays within 320-char spec limit and adaptExplainerBody handles intuition + formal', () => {
+  const longCore = 'A'.repeat(280);
+  const adaptedStep = adaptStepDetail(longCore, {
+    depth: 'rigorous',
+    abstraction: 'formal',
+    scaffoldLevel: 'worked_example',
+    analogyDomain: 'everyday',
+  }, 'B_2 = B_1 * (1 - d/100)');
+  assert.ok(adaptedStep.length <= 320);
+  assert.ok(adaptedStep.includes(' || Worked example (rigorous check):'));
+
+  const mixedExplainer = adaptExplainerBody('Base concept explanation.', {
+    depth: 'intuition',
+    abstraction: 'formal',
+    scaffoldLevel: 'hint_only',
+    analogyDomain: 'everyday',
+  }, 'y = k * x');
+  assert.ok(mixedExplainer.includes('Intuition + Formal notation (y = k * x)'));
+});
+

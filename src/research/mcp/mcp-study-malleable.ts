@@ -326,6 +326,52 @@ const DOMAIN_ANALOGY_TEMPLATES: Record<StudyAnalogyDomain, string[]> = {
   ],
 };
 
+const SPATIAL_LOGIC_ANALOGY_TEMPLATES: Record<StudyAnalogyDomain, string[]> = {
+  everyday: [
+    'Think of "{label}" as placing labeled pins on a clock face — flipping which way a viewer faces immediately swaps left and right.',
+    'Like numbering lockers on a hallway wall, "{label}" keeps empty slots distinct from occupied slots so offsets never drift.',
+    'Anchor one fixed reference mark first; "{label}" then lets every relative clue lock directly into its neighbor.',
+    'Verify the completed layout backward against every single clue — "{label}" catches mirrored flips and off-by-one gaps.',
+  ],
+  finance: [
+    'Treat "{label}" like mapping counterparties around a boardroom table — perspective flips clockwise priority depending on seat orientation.',
+    'Like assigning sequential ledger slots where one slot is frozen blank, "{label}" distinguishes slot positions from active entries.',
+    'Lock the anchor entity first like a benchmark bond; "{label}" propagates every relative spread from that fixed seat.',
+    'Reconcile every constraint like a balanced trial ledger — "{label}" exposes contradictory placements immediately.',
+  ],
+  cooking: [
+    'Picture "{label}" like setting plates around a dinner table — a diner facing outward reaches opposite sides compared to one facing inward.',
+    'Like spacing trays on oven racks with one empty shelf left open for airflow, "{label}" counts physical rack slots separately from dishes.',
+    'Set the centerpiece dish first; "{label}" positions every side dish strictly by relative left/right or above/below clues.',
+    'Double-check the plated table against the host card — "{label}" ensures no guest or rack constraint conflicts.',
+  ],
+  sports: [
+    'Think of "{label}" like positioning players on a circular huddle or court — facing away from center reverses left-flank and right-flank calls.',
+    'Like seeding tournament brackets with a bye slot, "{label}" keeps vacant bye rounds separate from active player counts.',
+    'Assign the captain anchor first; "{label}" resolves every relative matchup clue outward from that fixed mark.',
+    'Replay the full formation from the scoreboard referee sheet — "{label}" flags any mirrored wing or skipped position.',
+  ],
+  music: [
+    'Picture "{label}" like arranging chairs in a semicircle orchestra — facing the conductor versus facing the hall swaps stage-left and stage-right.',
+    'Like counting measure rests on a staff, "{label}" treats a silent rest slot as a real position that shifts the next note.',
+    'Fix the concertmaster seat first; "{label}" aligns every relative interval and seating offset around that anchor.',
+    'Sight-read the score backward against the seating chart — "{label}" reveals any inverted cue or skipped beat.',
+  ],
+  software: [
+    'Think of "{label}" as indexing a circular ring buffer — toggling orientation reverses next (+1) and prev (−1) modulo N.',
+    'Like storing explicit null tombstones in an array, "{label}" separates raw index distance from count of non-null elements.',
+    'Pin the root node before running constraint propagation; "{label}" narrows valid candidate domains deterministically.',
+    'Run an invariant assertion pass over every clue — "{label}" catches orientation inversions and off-by-one indexing bugs.',
+  ],
+};
+
+function isSpatialOrLogicPuzzleTopic(topic: string, conceptLabel: string): boolean {
+  const combined = `${topic} ${conceptLabel}`.toLowerCase();
+  const isPctOrRate = /percent|%|discount|markup|compound|interest|margin|cagr|ratio|mixture|alligation|revenue|profit|loss|npa/.test(combined);
+  if (isPctOrRate) return false;
+  return /seat|circular|floor|vacant|schedul|puzzle|facing|clockwise|linear|box|stack|grid|blood\s+relation|syllogism|ranking|order|arrangement|calendar/.test(combined);
+}
+
 export function buildMalleableAnalogy(
   domain: StudyAnalogyDomain,
   topic: string,
@@ -334,7 +380,9 @@ export function buildMalleableAnalogy(
 ): string {
   const safeDomain = STUDY_ANALOGY_DOMAINS.includes(domain) ? domain : 'everyday';
   const cleanLabel = cleanText(conceptLabel || topic, 64) || 'this concept';
-  const bank = DOMAIN_ANALOGY_TEMPLATES[safeDomain];
+  const bank = isSpatialOrLogicPuzzleTopic(topic, conceptLabel)
+    ? SPATIAL_LOGIC_ANALOGY_TEMPLATES[safeDomain]
+    : DOMAIN_ANALOGY_TEMPLATES[safeDomain];
   const tpl = bank[Math.abs(index) % bank.length];
   return tpl.replace(/\{label\}/g, cleanLabel);
 }
@@ -349,6 +397,22 @@ function stripFramingSuffix(text: string): string {
   return text.trim();
 }
 
+function fitWithFramingSuffix(core: string, suffix: string, maxLen: number): string {
+  const cleanCore = cleanText(core, maxLen);
+  const cleanSuffix = cleanText(suffix, maxLen);
+  if (!cleanSuffix) return cleanCore;
+  const overhead = FRAMING_MARKER.length + cleanSuffix.length;
+  if (overhead >= maxLen) {
+    return cleanSuffix.slice(0, maxLen);
+  }
+  const maxCoreLen = Math.max(24, maxLen - overhead);
+  const clippedCore =
+    cleanCore.length > maxCoreLen
+      ? `${cleanCore.slice(0, Math.max(1, maxCoreLen - 1)).trimEnd()}…`
+      : cleanCore;
+  return `${clippedCore}${FRAMING_MARKER}${cleanSuffix}`;
+}
+
 export function adaptExplainerBody(
   rawBody: string,
   controls: StudyMalleableControls,
@@ -356,33 +420,46 @@ export function adaptExplainerBody(
 ): string {
   const core = stripFramingSuffix(rawBody);
   const fNote = formula ? ` (${cleanText(formula, 80)})` : '';
+  const domainAdj = STUDY_ANALOGY_DOMAIN_LABELS[controls.analogyDomain].toLowerCase();
   if (controls.depth === 'intuition' && controls.abstraction === 'analogy') {
-    return cleanText(
-      `${core}${FRAMING_MARKER}Intuition view: focus on the direction and active reference base in the ${STUDY_ANALOGY_DOMAIN_LABELS[controls.analogyDomain].toLowerCase()} analogy before symbols.`,
+    return fitWithFramingSuffix(
+      core,
+      `Intuition view: focus on the direction and active reference base in the ${domainAdj} analogy before symbols.`,
+      480
+    );
+  }
+  if (controls.depth === 'intuition' && controls.abstraction === 'formal') {
+    return fitWithFramingSuffix(
+      core,
+      `Intuition + Formal notation${fNote}: anchor what each symbolic multiplier represents physically before deriving digits.`,
       480
     );
   }
   if (controls.depth === 'rigorous' && controls.abstraction === 'formal') {
-    return cleanText(
-      `${core}${FRAMING_MARKER}Formal derivation${fNote}: verify factor composition, domain invariants, and second-order cross-terms explicitly.`,
+    return fitWithFramingSuffix(
+      core,
+      `Formal derivation${fNote}: verify factor composition, domain invariants, and second-order cross-terms explicitly.`,
       480
     );
   }
   if (controls.depth === 'rigorous') {
-    return cleanText(
-      `${core}${FRAMING_MARKER}Rigorous focus${fNote}: trace exact numeric sensitivity and boundary conditions across steps.`,
+    return fitWithFramingSuffix(
+      core,
+      `Rigorous focus${fNote}: trace exact numeric sensitivity and boundary conditions across steps.`,
       480
     );
   }
   if (controls.depth === 'intuition') {
-    return cleanText(
-      `${core}${FRAMING_MARKER}Quick intuition: picture why sequential scaling behaves differently from simple addition.`,
+    return fitWithFramingSuffix(
+      core,
+      'Quick intuition: picture why sequential scaling behaves differently from simple addition.',
       480
     );
   }
   if (controls.abstraction === 'formal') {
-    return cleanText(
-      `${core}${FRAMING_MARKER}Formal notation${fNote}: keep symbolic multipliers and reference indices explicit.`,
+    return fitWithFramingSuffix(
+      core,
+      `Formal notation${fNote}: keep symbolic multipliers and reference indices explicit.`,
       480
     );
   }
@@ -395,26 +472,38 @@ export function adaptStepDetail(
   formula?: string
 ): string {
   const core = stripFramingSuffix(rawDetail);
-  const fText = formula ? cleanText(formula, 80) : 'the governing relation';
+  const fText = formula ? cleanText(formula, 64) : 'the governing relation';
   if (controls.scaffoldLevel === 'worked_example') {
-    return cleanText(
-      `${core}${FRAMING_MARKER}Worked example: substitute concrete baseline values into ${fText} and inspect the intermediate output.`,
-      400
+    const toneNote = controls.depth === 'rigorous' ? ' (rigorous check)' : '';
+    return fitWithFramingSuffix(
+      core,
+      `Worked example${toneNote}: substitute concrete baseline values into ${fText} and inspect intermediate output.`,
+      320
     );
   }
   if (controls.scaffoldLevel === 'cold_recall') {
-    return cleanText(
-      `${core}${FRAMING_MARKER}Cold recall check: predict this step's output before checking the formula or trace.`,
-      400
+    const formalCue = controls.abstraction === 'formal' ? ` using ${fText}` : '';
+    return fitWithFramingSuffix(
+      core,
+      `Cold recall check: predict this step's output${formalCue} before checking the trace.`,
+      320
     );
   }
   if (controls.depth === 'rigorous') {
-    return cleanText(
-      `${core}${FRAMING_MARKER}Hint-only (rigorous): justify why ${fText} holds under parameter shifts.`,
-      400
+    return fitWithFramingSuffix(
+      core,
+      `Hint-only (rigorous): justify why ${fText} holds under parameter shifts.`,
+      320
     );
   }
-  return cleanText(core, 400);
+  if (controls.abstraction === 'formal') {
+    return fitWithFramingSuffix(
+      core,
+      `Formal step invariant: write ${fText} explicitly before substituting values.`,
+      320
+    );
+  }
+  return cleanText(core, 320);
 }
 
 export function adaptSlideNarration(
@@ -424,25 +513,24 @@ export function adaptSlideNarration(
 ): string {
   const core = stripFramingSuffix(rawNarration);
   const domainLabel = STUDY_ANALOGY_DOMAIN_LABELS[controls.analogyDomain];
+  const cues: string[] = [];
   if (controls.abstraction === 'formal') {
-    return cleanText(
-      `${core}${FRAMING_MARKER}Formal cue: read each symbol aloud and verify which base quantity "${conceptLabel}" scales.`,
-      480
-    );
+    cues.push(`Formal cue: read each symbol aloud and verify which base quantity "${conceptLabel}" scales.`);
   }
   if (controls.depth === 'intuition') {
-    return cleanText(
-      `${core}${FRAMING_MARKER}${domainLabel} cue: tie "${conceptLabel}" back to the everyday pattern before jumping to arithmetic.`,
-      480
-    );
+    cues.push(`${domainLabel} cue: tie "${conceptLabel}" back to the intuitive pattern before arithmetic.`);
+  } else if (controls.depth === 'rigorous') {
+    cues.push(`Rigorous cue: verify boundary behavior and cross-terms for "${conceptLabel}".`);
   }
   if (controls.scaffoldLevel === 'cold_recall') {
-    return cleanText(
-      `${core}${FRAMING_MARKER}Pause and recall the key takeaway for "${conceptLabel}" before advancing to the next slide.`,
-      480
-    );
+    cues.push(`Pause and recall the key takeaway for "${conceptLabel}" before advancing.`);
+  } else if (controls.scaffoldLevel === 'worked_example') {
+    cues.push(`Walk through one concrete numerical substitution for "${conceptLabel}".`);
   }
-  return cleanText(core, 480);
+  if (!cues.length) {
+    return cleanText(core, 480);
+  }
+  return fitWithFramingSuffix(core, cues.join(' '), 480);
 }
 
 export function buildMalleablePatchOps(input: {
