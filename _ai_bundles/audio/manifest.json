@@ -1,6 +1,75 @@
 {
-  "last_generated_date": "2026-12-22",
+  "last_generated_date": "2026-12-24",
   "tracks": [
+    {
+      "id": "interview-drill-2026-12-24",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO Interview & Group Exercise Conversation Initiation Drill",
+      "date": "2026-12-24",
+      "topics": [
+        "Group Exercise Openers",
+        "O-B-Q Framework",
+        "P-R-E-P Framework",
+        "e-Rupee vs UPI",
+        "Rural Financial Literacy"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-24.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2026-12-24.mp3",
+      "transcript": [
+        "Panelist: Welcome to this SBI PO interview practice audio session. Today we will train you on mastering crisp, high-impact conversation openers for your group exercise and personal interview rounds. Coach, let us begin with our first financial topic.",
+        "Coach: Right. Listeners, here is your first rapid-fire prompt. Should India prioritize the central bank digital currency e-Rupee over the existing UPI ecosystem for retail transactions? Pause the recording right now and speak your two-sentence opener out loud.",
+        "Panelist: Now let us listen to a sharp model opener using the Opinion Bridge Question framework. Pay close attention to how the speaker transitions smoothly from a firm statement into leading the group discussion.",
+        "Coach: While UPI excels at instant retail payments, the e-Rupee offers direct sovereign settlement that eliminates interbank clearing risks and transaction costs. How can State Bank of India leverage both digital payment systems to enhance financial efficiency across urban and rural markets?",
+        "Panelist: That was exceptional. Stating a clear opinion followed by a bridging statement and an open question invites fellow participants into the conversation while establishing your leadership. Let us move directly to our second topic.",
+        "Coach: Here is your second prompt. Is digital financial literacy a greater barrier to deep rural banking adoption than physical branch infrastructure? Pause the audio here, take a brief breath, and deliver your sharp opening response.",
+        "Panelist: Now let us review a model opener utilizing the PREP framework, which stands for Point, Reason, Example, and Point. Notice how it delivers maximum impact in just two sentences.",
+        "Coach: Digital financial literacy is undoubtedly the primary catalyst for rural growth because physical access without user understanding results in dormant accounts. Reserve Bank of India inclusion surveys prove that building customer trust through financial literacy directly drives low-cost CASA deposit growth in rural branches.",
+        "Panelist: Notice how the candidate backed their core assertion with relevant banking terminology like CASA deposits and RBI policy focus. That immediately signals strong domain awareness and analytical clarity to the interview panel.",
+        "Coach: Mastering these rapid opening frameworks will ensure you never freeze during group exercises. Keep practicing these prompts, speak with controlled pace, and approach your SBI PO interview with complete confidence."
+      ],
+      "size_kb": 863.7,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2026-12-24.mp3"
+    },
+    {
+      "id": "daily-briefing-2026-12-24",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Baseline Strategy and Core Trap Drills",
+      "date": "2026-12-24",
+      "topics": [
+        "Baseline Strategy",
+        "English Modifier and Quantifier Traps",
+        "Restricted Syllogisms Logic",
+        "Quant Interest Base Shifts"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-24.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-24.mp3",
+      "transcript": [
+        "Host: Welcome back to SBI PO Daily Brief! We are two hundred thirty-four days out from Prelims, establishing our baseline today. Mentor, how do we approach a day with zero past errors due for revision?",
+        "Mentor: It is the perfect opportunity! Today is about replacing default reading habits with five-second optimal triggers so competitive exam traps stand out instantly.",
+        "Host: Let us unpack that English modifier trap first. Why did bond yields seemed unusually nervously catch people off guard?",
+        "Mentor: Because people gloss over double adverbs! Seem is a copular verb describing a state, so it requires the adjective nervous, modified by the adverb unusually.",
+        "Host: That makes total sense! What about the quantifier drill with fewer auditors and less capital cushion?",
+        "Mentor: Always check countability immediately! Use fewer for countable items like auditors, but less and little for uncountable terms like cushion and margin.",
+        "Host: Right! Moving to Reasoning, the syllogism phrase Only Gilts are Sovereign tripped up several practice attempts.",
+        "Mentor: Remember the instant trigger! Only A are B converts to All B are A, and B is strictly locked out from connecting with any other set.",
+        "Host: Brilliant distinction. And in Quant, what is the core shift between simple interest and compound interest bases?",
+        "Mentor: Simple interest relies on a linear base, while compound interest works on a successive base. Always calculate the updated principal amount first before solving.",
+        "Host: So our action item today is locking in these trigger rules before starting new mock tests?",
+        "Mentor: Exactly! Write your reasoning first, lock down your execution triggers, and you will build an unshakeable foundation for Prelims and Mains."
+      ],
+      "size_kb": 608.0,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-24.mp3"
+    },
     {
       "id": "daily-briefing-2026-12-22",
       "kind": "briefing",
@@ -467,5 +536,5 @@
       "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-10.mp3"
     }
   ],
-  "updated_at": "2026-12-22T09:50:13Z"
+  "updated_at": "2026-12-24T16:39:46Z"
 }

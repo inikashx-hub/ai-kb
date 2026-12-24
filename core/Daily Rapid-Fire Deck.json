@@ -1,54 +1,54 @@
 {
-  "date": "2026-12-22",
+  "date": "2026-12-24",
   "model": "gemini-4-hydrogen:high",
   "items": [
     {
-      "id": "1",
-      "category": "Banking & RBI Policy",
-      "title": "SDF vs. Reverse Repo Liquidity Management",
-      "framework": "Definition -> Structural Difference -> Policy Impact",
-      "prompt": "Why did the RBI introduce the Standing Deposit Facility (SDF) in 2022 when Fixed Rate Reverse Repo already existed?",
-      "sample_opener": "Sir, the primary constraint with Reverse Repo was that the RBI had to pledge government securities as collateral to absorb liquidity. SDF removed that collateral requirement, giving the RBI unlimited, non-collateralized power to absorb excess liquidity at the floor of the LAF corridor."
+      "id": "sbi-20261224-01",
+      "category": "Personal / HR",
+      "title": "Why SBI PO & Early-Runway Preparation Strategy",
+      "framework": "Motivation -> Transferable Skill -> Structured 3-Phase Execution",
+      "prompt": "You are preparing well ahead of the 2027 SBI PO cycle. Why do you specifically want to join State Bank of India as a Probationary Officer rather than pursuing a private-sector or non-banking role, and how do you avoid burnout over an 8-month runway?",
+      "sample_opener": "SBI offers unmatched scale across retail, corporate, and rural credit where a PO learns full-cycle risk and operations early; to sustain consistency over an 8-month runway, I anchor my prep in Phase-wise conceptual depth and error-log reviews rather than blind mock volume."
     },
     {
-      "id": "2",
-      "category": "Banking Fundamentals",
-      "title": "Depositor Protection & DICGC Exclusions",
-      "framework": "Rule -> Coverage Scope -> Rationale",
-      "prompt": "A corporate client asks whether their company's Current Account and the State Government's treasury deposit enjoy the same ₹5 lakh DICGC protection. How would you clarify?",
-      "sample_opener": "Sir, private limited company current accounts are covered up to ₹5 lakh per bank under DICGC, just like individual savings or fixed deposits. However, deposits of Central and State Governments, foreign governments, and inter-bank deposits are explicitly excluded under the DICGC Act."
+      "id": "sbi-20261224-02",
+      "category": "Banking Awareness",
+      "title": "SDF vs. Reverse Repo in RBI Liquidity Management",
+      "framework": "Definition -> Key Structural Difference -> Policy Rationale",
+      "prompt": "Explain to the panel why the RBI introduced the Standing Deposit Facility (SDF) in 2022 when Fixed Rate Reverse Repo already existed for absorbing excess liquidity.",
+      "sample_opener": "Unlike Reverse Repo, SDF allows the RBI to absorb surplus liquidity without pledging government securities as collateral, removing collateral constraints during high-liquidity phases and establishing a cleaner, uncollateralized floor for the LAF corridor."
     },
     {
-      "id": "3",
-      "category": "HR & Motivation",
-      "title": "Why SBI PO & Early-Stage Preparation Discipline",
-      "framework": "Present -> Process -> Long-Term Fit",
-      "prompt": "You have started preparing well ahead of the 2027 cycle. Why SBI specifically, and how are you using this long runway without losing momentum?",
-      "sample_opener": "Ma'am, SBI offers unmatched scale across retail, corporate, and rural banking, which gives an officer early leadership exposure. I am using this early phase to build conceptual depth—eliminating blind shortcuts in Quant, Reasoning, and Banking rules—before shifting into timed mock sprints."
+      "id": "sbi-20261224-03",
+      "category": "Banking / Policy",
+      "title": "PSL Sub-Targets (SMF 10% & Weaker Sections 12%) vs. Asset Quality",
+      "framework": "Mandate Context -> Risk Challenge -> Mitigation Lever",
+      "prompt": "Domestic commercial banks must meet 10% lending to Small & Marginal Farmers and 12% to Weaker Sections under PSL. How can a branch manager meet these sub-targets without inflating NPAs?",
+      "sample_opener": "Meeting the 10% SMF and 12% Weaker Sections mandates sustainably requires shifting from target-chasing to cash-flow underwriting—using KCC linkages, SHG credit histories, co-lending partnerships, and timely post-disbursement monitoring rather than last-quarter bulk sanctions."
     },
     {
-      "id": "4",
+      "id": "sbi-20261224-04",
+      "category": "Group Exercise (GE)",
+      "title": "Capital Allocation: Digital Onboarding vs. Rural Brick-and-Mortar",
+      "framework": "Acknowledge Trade-off -> Hybrid Solution -> Measurable Metric",
+      "prompt": "Your Group Exercise team has ₹100 crore to expand SBI's semi-urban and rural deposit base: half the group wants full mobile-app acquisition, while the other half wants new physical branches. How do you steer consensus?",
+      "sample_opener": "Rather than treating digital and physical as mutually exclusive, we can propose a phygital hub-and-spoke allocation—investing in assisted digital kiosks and Business Correspondents for low-cost acquisition while reserving physical branches for high-value MSME and agri-credit hubs."
+    },
+    {
+      "id": "sbi-20261224-05",
       "category": "Situational Judgment",
-      "title": "Handling a Compound vs. Simple Interest Dispute",
-      "framework": "Empathy -> Transparent Breakdown -> Documentation",
-      "prompt": "An elderly borrower complains that his loan interest grew much faster over two years than the annual rate he multiplied in his head. How do you explain this without sounding dismissive?",
-      "sample_opener": "Sir, I would first acknowledge his concern and sit with him using simple numbers—showing how simple interest applies only to the original principal, while compounding adds unpaid interest into the next period's base. Then I would walk him through his exact sanction schedule so every rupee is transparent."
+      "title": "De-escalating an Angry Customer with a Frozen KYC Account",
+      "framework": "Empathy & Privacy -> Policy Clarity -> Immediate Actionable Path",
+      "prompt": "As an Assistant Manager on the floor, an elderly pensioner starts shouting because his account was frozen for pending Re-KYC and he needs urgent medical funds today. How do you handle the next 5 minutes?",
+      "sample_opener": "I would first invite the customer away from the crowded counter to a quiet desk, acknowledge his urgency with empathy, verify the exact freeze reason on CBS, and facilitate priority digital or Aadhaar-based Re-KYC restoration within compliance norms so he can access his pension immediately."
     },
     {
-      "id": "5",
-      "category": "Group Exercise / GD",
-      "title": "Speed of Digital Credit vs. Underwriting Rigor",
-      "framework": "3-Pillar (Customer, Bank Risk, Regulator)",
-      "prompt": "In a 60-second opening pitch for a Group Exercise: Should public sector banks prioritize instant digital loan approvals to match fintechs, or retain stricter manual checks?",
-      "sample_opener": "Friends, speed and underwriting rigor are not mutually exclusive if segmented by ticket size. For small, data-verified retail loans, automated scoring improves inclusion; however, for high-value commercial exposures, rigorous human due diligence remains essential to protect asset quality and prevent NPAs."
-    },
-    {
-      "id": "6",
+      "id": "sbi-20261224-06",
       "category": "Conversation Initiation",
-      "title": "Explaining CRR & SLR in Plain Language",
-      "framework": "Analogy -> Bank Balance Sheet -> Customer Benefit",
-      "prompt": "During a branch outreach camp, a small trader asks why banks cannot lend out 100% of the deposits they collect. How do you start the conversation?",
-      "sample_opener": "Good morning! Think of a bank like a water reservoir—even when demand is high, you always keep an emergency reserve so taps never run dry. Rules like CRR and SLR ensure a safe portion of every deposit stays liquid with the RBI or in safe securities, protecting your money whenever you need to withdraw it."
+      "title": "Explaining Repo Rate & CRR Changes to a Small Shopkeeper",
+      "framework": "Relatable Analogy -> Direct Loan Impact -> Actionable Advice",
+      "prompt": "Initiate a 45-second plain-language conversation with a small MSME borrower who asks why his floating-rate loan EMI went up even though he never missed a payment.",
+      "sample_opener": "Think of the Repo Rate as the wholesale cost at which banks borrow funds from the RBI—when the RBI raises it to cool inflation, banks' funding costs rise, which passes into floating EBLR loans; let's review your tenure versus EMI options so your monthly cash flow stays comfortable."
     }
   ]
 }
