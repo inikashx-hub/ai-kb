@@ -1,5 +1,5 @@
-export type CurriculumExam = 'sbi-po' | 'ibps-po' | 'rbi-grade-b' | 'nabard' | 'sebi' | 'ssc-cgl' | 'upsc' | string;
-export type CurriculumStage = 'prelims' | 'mains' | 'interview' | 'descriptive' | 'phase1' | 'phase2';
+export type CurriculumExam = 'sbi-po' | 'sbi-clerk' | 'ibps-po' | 'ibps-clerk' | 'rbi-grade-b' | 'rbi-assistant' | 'upsc' | 'ssc' | 'regulatory' | 'general' | string;
+export type CurriculumStage = 'prelims' | 'mains' | 'descriptive' | 'interview';
 export interface CurriculumPredicates {
     examTargets: string[];
     stageTargets: CurriculumStage[];
@@ -19,6 +19,9 @@ export interface ItemCurriculumProfile {
     stageMask: number;
     syllabusMask: number;
 }
+export declare const STAGE_BIT_BY_NAME: Record<CurriculumStage, number>;
+export declare const EXAM_BIT_BY_NAME: Record<string, number>;
+export declare const SYLLABUS_BIT_BY_ID: Record<string, number>;
 export declare function normalizeCurriculumExam(raw: unknown): string;
 export declare function normalizeCurriculumStage(raw: unknown): CurriculumStage | '';
 export declare function normalizeCurriculumSyllabusNode(raw: unknown): string;

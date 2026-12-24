@@ -6,6 +6,7 @@ import {
 } from "../qbat.js";
 import { evaluateKbItemPolicy } from "../../security/security-core.js";
 import {
+  BM25_PLUS_DELTA,
   FINAL_FILTER_LEVEL,
   FINAL_FILTER_MODEL,
   SEARCH_STOPWORDS,
@@ -48,11 +49,18 @@ import {
   inferItemHierarchyProfile,
   resolveRetrievalIntentProfile,
 } from "./hierarchy.js";
-import { hydrateSplitVecSlabsForBatch, scoreChamferMultiVec, siftMaxScoreBatch } from "./siftmax.js";
+import {
+  SMOOTH_MAX_DEFAULT_BLEND,
+  SMOOTH_MAX_DEFAULT_TEMP,
+  hydrateSplitVecSlabsForBatch,
+  scoreChamferMultiVec,
+  siftMaxScoreBatch,
+} from "./siftmax.js";
 import {
   applyFinalFilterVerdicts,
   computeFilterCandidateIds,
   detectCrossSourceContradictions,
+  evaluateRetrievalSufficiency,
   rrfFuseCandidates,
   selectCandidatesForFinalFilter,
   stitchCoherentDocumentUnits,
@@ -2157,7 +2165,15 @@ async function _runHybridSearchPipelineInner(
         bm = { score: 0, hits: [], matchedQs: [], lexClauseRisk: 0, lexMinCov: 1 };
         flixLexSkipped++;
       } else {
-        bm = bm25fScore(it, qTokObj, qLow, idfMap, avgDocLen, qSubClauses);
+        bm = bm25fScore(
+          it,
+          qTokObj,
+          qLow,
+          idfMap,
+          avgDocLen,
+          qSubClauses,
+          { bm25PlusDelta: params.bm25PlusDelta !== undefined ? params.bm25PlusDelta : BM25_PLUS_DELTA }
+        );
       }
       const matchedBridgeToks = (!flixRes || flixLexHit) && Array.isArray(bridgeTokens) && bridgeTokens.length
         ? bridgeTokens.filter((bt: string) => itemMatchesBridgeTok(it, bt))
@@ -2314,6 +2330,8 @@ async function _runHybridSearchPipelineInner(
       ...(params.negMargin !== undefined ? { negMargin: params.negMargin } : {}),
       ...(params.hubPenalty !== undefined ? { hubPenalty: params.hubPenalty } : {}),
       ...(params.hubLambda !== undefined ? { hubLambda: params.hubLambda } : {}),
+      smoothMaxTemp: params.smoothMaxTemp !== undefined ? params.smoothMaxTemp : SMOOTH_MAX_DEFAULT_TEMP,
+      smoothMaxBlend: params.smoothMaxBlend !== undefined ? params.smoothMaxBlend : SMOOTH_MAX_DEFAULT_BLEND,
     },
     isForceExact: (e: any) => e.bm > 0,
   };
@@ -2372,8 +2390,14 @@ async function _runHybridSearchPipelineInner(
       pprMatchedEntities: Array.isArray(e.pprMatchedEntities) ? e.pprMatchedEntities : [],
     }));
 
-  const fusionMeta: { degradedChannel: "lex" | "vec" | null; hierarchyPrior: any } = {
+  const fusionMeta: {
+    degradedChannel: "lex" | "vec" | null;
+    fusionTaxBypass: "lex" | "vec" | null;
+    scoreNorm?: "dbsf" | "ecdf";
+    hierarchyPrior: any;
+  } = {
     degradedChannel: null,
+    fusionTaxBypass: null,
     hierarchyPrior: null,
   };
   let candidates = rrfFuseCandidates(rawCandidates, hasVecs, {
@@ -2382,6 +2406,8 @@ async function _runHybridSearchPipelineInner(
     hierarchyPrior,
     applyHierarchyPrior: params.applyHierarchyPrior !== false,
     weakestLinkGuard: params.weakestLinkGuard,
+    scoreNorm: params.scoreNorm,
+    fusionTaxGuard: params.fusionTaxGuard !== false,
     recencyBoost: predicates.recencyBoost,
     recencyHalfLifeDays: predicates.recencyHalfLifeDays,
     referenceDateMs: predicates.referenceDateMs,
@@ -2794,7 +2820,15 @@ async function _runHybridSearchPipelineInner(
         const ik = `${r.it?.url}::${r.it?.doc_id}`;
         if (seenResItemKeys.has(ik)) continue;
         seenResItemKeys.add(ik);
-        const bm = bm25fScore(r.it, resQTokObj, resQLow, resIdfMap, resAvgDocLen, resSubClauses);
+        const bm = bm25fScore(
+          r.it,
+          resQTokObj,
+          resQLow,
+          resIdfMap,
+          resAvgDocLen,
+          resSubClauses,
+          { bm25PlusDelta: params.bm25PlusDelta !== undefined ? params.bm25PlusDelta : BM25_PLUS_DELTA }
+        );
         const docVecs: any[] = [];
         const vecIndices: number[] = [];
         if (hasVecs && r.liveVec) {
@@ -2842,7 +2876,15 @@ async function _runHybridSearchPipelineInner(
         if (topCheckKeySet.has(ik) || seenResItemKeys.has(ik)) continue;
         seenResItemKeys.add(ik);
         const bm = resTokens.length
-          ? bm25fScore(e.it, resQTokObj, resQLow, resIdfMap, resAvgDocLen, resSubClauses)
+          ? bm25fScore(
+              e.it,
+              resQTokObj,
+              resQLow,
+              resIdfMap,
+              resAvgDocLen,
+              resSubClauses,
+              { bm25PlusDelta: params.bm25PlusDelta !== undefined ? params.bm25PlusDelta : BM25_PLUS_DELTA }
+            )
           : { score: 0, hits: [], matchedQs: [] };
         resBatchEntries.push({
           ...e,
@@ -2871,6 +2913,12 @@ async function _runHybridSearchPipelineInner(
         tailSeed: params.tailSeed,
         earlyTermination: resolvedEarlyTermination,
         qbatPolicy: qbatInfo?.policy || null,
+        chamferOpts: {
+          ...(params.hubPenalty !== undefined ? { hubPenalty: params.hubPenalty } : {}),
+          ...(params.hubLambda !== undefined ? { hubLambda: params.hubLambda } : {}),
+          smoothMaxTemp: params.smoothMaxTemp !== undefined ? params.smoothMaxTemp : SMOOTH_MAX_DEFAULT_TEMP,
+          smoothMaxBlend: params.smoothMaxBlend !== undefined ? params.smoothMaxBlend : SMOOTH_MAX_DEFAULT_BLEND,
+        },
         isForceExact: (entry: any) => entry.resBm > 0,
       };
       let resHydration: any = null;
@@ -2951,6 +2999,8 @@ async function _runHybridSearchPipelineInner(
                   ...(params.negMargin !== undefined ? { negMargin: params.negMargin } : {}),
                   ...(params.hubPenalty !== undefined ? { hubPenalty: params.hubPenalty } : {}),
                   ...(params.hubLambda !== undefined ? { hubLambda: params.hubLambda } : {}),
+                  smoothMaxTemp: params.smoothMaxTemp !== undefined ? params.smoothMaxTemp : SMOOTH_MAX_DEFAULT_TEMP,
+                  smoothMaxBlend: params.smoothMaxBlend !== undefined ? params.smoothMaxBlend : SMOOTH_MAX_DEFAULT_BLEND,
                 }
               )
             : null;
@@ -3099,6 +3149,9 @@ async function _runHybridSearchPipelineInner(
   }
 
   const diverseCdusEnabled = params.diverse !== false;
+  const resolvedDiversityMode = String(params.diversityMode ?? params.diversitySelectionMode ?? "ccbqp").toLowerCase() === "mmr"
+    ? "mmr"
+    : "ccbqp";
   const effCduPoolN = diverseCdusEnabled ? Math.max(cduTopN, maxCdus * 3) : cduTopN;
   const coherentUnits = computeCdus && candidates.length
     ? stitchCoherentDocumentUnits(candidates.slice(0, effCduPoolN), candidates, {
@@ -3107,6 +3160,8 @@ async function _runHybridSearchPipelineInner(
         query,
         diverse: diverseCdusEnabled,
         diversityLambda: params.diversityLambda,
+        diversityMode: resolvedDiversityMode,
+        ...(params.ccbqpIterations !== undefined ? { ccbqpIterations: params.ccbqpIterations } : {}),
         packUShaped: params.packUShaped === true,
         ...(params.uShapedMinItems !== undefined ? { uShapedMinItems: params.uShapedMinItems } : {}),
       })
@@ -3192,6 +3247,22 @@ async function _runHybridSearchPipelineInner(
     blockedByCode: policyBlockedByCode,
   };
 
+  const resolvedDegradedChannel = fusionMeta.degradedChannel ??
+    ((candidates.find((c: any) => c?.degradedChannel === "lex" || c?.degradedChannel === "vec")?.degradedChannel ?? null) as
+      | "lex"
+      | "vec"
+      | null);
+  const retrievalSufficiency = evaluateRetrievalSufficiency({
+    candidates,
+    useVectors: hasVecs,
+    degradedChannel: resolvedDegradedChannel,
+    minClauseSim: residualHop.triggered
+      ? residualHop.afterMinClauseSim
+      : (hasVecs && queryVecs.length >= 2 ? residualHop.beforeMinClauseSim : candidates[0]?.minClauseSim ?? null),
+    isMultiClause: hasVecs && queryVecs.length >= 2,
+    ...(params.sufficiencyThreshold !== undefined ? { threshold: params.sufficiencyThreshold } : {}),
+  });
+
   return {
     query,
     qAnchor,
@@ -3266,14 +3337,14 @@ async function _runHybridSearchPipelineInner(
     filterInfo,
     coherentUnits,
     hierarchyPrior: fusionMeta.hierarchyPrior || hierarchyPrior,
+    diversityMode: resolvedDiversityMode,
     diversityStats,
     conflicts,
     residualHop,
-    degradedChannel: fusionMeta.degradedChannel ??
-      ((candidates.find((c: any) => c?.degradedChannel === "lex" || c?.degradedChannel === "vec")?.degradedChannel ?? null) as
-        | "lex"
-        | "vec"
-        | null),
+    degradedChannel: resolvedDegradedChannel,
+    fusionTaxBypass: fusionMeta.fusionTaxBypass ?? null,
+    scoreNorm: fusionMeta.scoreNorm ?? (params.scoreNorm === "ecdf" ? "ecdf" : "dbsf"),
+    retrievalSufficiency,
     retrievalLabel,
     reusableState,
     mvcc: mvccSnap || mvccShardsWithDeltas > 0

@@ -1497,7 +1497,7 @@ async function embedQueryClausesServer(state, query, ctx, signal = null) {
     const vecs = await ctx.embedClauses(clauses);
     if (signal?.aborted || ctx?.abortSignal?.aborted) return null;
     if (Array.isArray(vecs) && vecs.length > 0) {
-      const centered = centerQueryVecs(vecs, state.fdeTables?.meanVec || null);
+      const centered = centerQueryVecs(vecs, state.fdeTables?.meanVec || null, state.fdeTables?.topPcs || null);
       const weights = centered.length === decomp.weights?.length ? decomp.weights : null;
       const carved = ballCarving(centered, 0.85, weights);
       if (state.queryVecCache.size >= 60) {

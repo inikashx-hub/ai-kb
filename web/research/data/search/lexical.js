@@ -38,6 +38,26 @@ export const SEARCH_STOPWORDS = new Set([
 export const BM25_BODY_K1 = 1.2;
 // Smoothly caps saturated body weight at 1.5 * (1.2 + 1) = 3.30, strictly below qWords (3.8) and titleWords (4.2).
 export const BM25_BODY_BASE_WEIGHT = 1.5;
+export const BM25_BODY_MAX_WEIGHT = BM25_BODY_BASE_WEIGHT * (BM25_BODY_K1 + 1);
+/** Default BM25+ lower-bound TF floor delta (arXiv:2407.03618 / Lv & Zhai). */
+export const BM25_PLUS_DELTA = 0.75;
+/**
+ * Computes BM25/BM25+ body term weight with exact cap < BM25_BODY_MAX_WEIGHT (3.30).
+ * Rescaling by (k1 + 1) / (k1 + 1 + delta) preserves exact legacy Okapi at delta = 0,
+ * stays monotonic in tf and delta, lifts penalized long docs relatively more than short
+ * docs, and prevents body matches from outranking question (3.8) or title (4.2) matches.
+ */
+export function computeBm25BodyWeight(tf, lenNorm, bm25PlusDelta = 0) {
+    if (!Number.isFinite(tf) || tf <= 0)
+        return 0;
+    const effLenNorm = Number.isFinite(lenNorm) && lenNorm > 0 ? lenNorm : 1;
+    const delta = Number.isFinite(bm25PlusDelta) && bm25PlusDelta > 0 ? bm25PlusDelta : 0;
+    const tfSat = (tf * (BM25_BODY_K1 + 1)) / (tf + BM25_BODY_K1 * effLenNorm);
+    if (delta === 0)
+        return BM25_BODY_BASE_WEIGHT * tfSat;
+    const normScale = (BM25_BODY_K1 + 1) / (BM25_BODY_K1 + 1 + delta);
+    return BM25_BODY_BASE_WEIGHT * normScale * (tfSat + delta);
+}
 export function normalizeCommaNumsJs(str) {
     return String(str || "").replace(/\b\d{1,3}(?:,\d{2})*,\d{3}\b/g, m => m.replace(/,/g, ""));
 }
@@ -370,7 +390,7 @@ export function extractLexicalSubClauses(rawQ) {
     }
     return out.length >= 2 ? out : [];
 }
-export function bm25fScore(item, qTokObj, rawQ, idfMap, avgDocLen = 280, precomputedSubClauses) {
+export function bm25fScore(item, qTokObj, rawQ, idfMap, avgDocLen = 280, precomputedSubClauses, opts) {
     const { origTokens, synTokens } = qTokObj;
     if (!origTokens.length) {
         return {
@@ -427,6 +447,9 @@ export function bm25fScore(item, qTokObj, rawQ, idfMap, avgDocLen = 280, precomp
             hits.push("Q Bigram");
         }
     }
+    const bm25PlusDelta = Number.isFinite(Number(opts?.bm25PlusDelta))
+        ? Math.max(0, Number(opts?.bm25PlusDelta))
+        : 0;
     const scoreGroup = (toks, mult, isOrig) => {
         toks.forEach(t => {
             const idf = idfMap[t] || 1.2;
@@ -448,7 +471,7 @@ export function bm25fScore(item, qTokObj, rawQ, idfMap, avgDocLen = 280, precomp
             }
             if (bm.bodyWords.has(t)) {
                 const tf = Math.max(1, bm.bodyTfMap.get(t) || 1);
-                const bodyW = BM25_BODY_BASE_WEIGHT * ((tf * (BM25_BODY_K1 + 1)) / (tf + BM25_BODY_K1 * lenNorm));
+                const bodyW = computeBm25BodyWeight(tf, lenNorm, bm25PlusDelta);
                 if (bodyW > maxW) {
                     maxW = bodyW;
                     bestFromBody = true;

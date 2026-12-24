@@ -330,6 +330,7 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
     filterInfo: Record<string, any>;
     coherentUnits: any[];
     hierarchyPrior: any;
+    diversityMode: string;
     diversityStats: {
         total: number;
         uniqueBuckets: number;
@@ -341,6 +342,9 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
     conflicts: any[];
     residualHop: Record<string, any>;
     degradedChannel: "lex" | "vec" | null;
+    fusionTaxBypass: "lex" | "vec" | null;
+    scoreNorm: "dbsf" | "ecdf";
+    retrievalSufficiency: import("./rerank-filter.js").RetrievalSufficiencyResult;
     retrievalLabel: string;
     reusableState: any;
     mvcc: {

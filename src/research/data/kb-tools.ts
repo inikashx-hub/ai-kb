@@ -639,6 +639,7 @@ export async function executeKbToolCore(
         enablePpr,
         pprAlpha,
         earlyTermination: args?.earlyTermination,
+        ...(args?.sufficiencyThreshold !== undefined ? { sufficiencyThreshold: args.sufficiencyThreshold } : {}),
         signal,
       },
       adapters.pipelineAdapters
@@ -816,10 +817,15 @@ export async function executeKbToolCore(
         },
         coherentUnits,
         conflicts: out.conflicts,
+        retrievalSufficiency: out.retrievalSufficiency || null,
+        webEscalationRecommended: Boolean(out.retrievalSufficiency?.recommendWebEscalation),
+        ...(out.retrievalSufficiency && !out.retrievalSufficiency.sufficient
+          ? { sufficiencyCaveat: out.retrievalSufficiency.guidance }
+          : {}),
         results,
       },
       addedSources: [],
-      summary: `${results.length} hit${results.length === 1 ? '' : 's'} for "${query.slice(0, 40)}"`,
+      summary: `${results.length} hit${results.length === 1 ? '' : 's'} for "${query.slice(0, 40)}"${out.retrievalSufficiency && !out.retrievalSufficiency.sufficient ? ' [INSUFFICIENT_CONTEXT: escalate once to web or abstain]' : ''}`,
       layerLabel: out.retrievalLabel,
       durationMs: Date.now() - t0,
     };

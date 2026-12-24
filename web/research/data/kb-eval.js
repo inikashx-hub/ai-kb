@@ -2,7 +2,7 @@
  * Pure runtime-agnostic Knowledge Base Evaluation Helpers.
  * Computes recall@k, MRR, and grounded citation coverage over retrieval runs.
  */
-import { selectAdaptiveCutoff } from './search/rerank-filter.js';
+import { calibrateSufficiencyThreshold, selectAdaptiveCutoff, } from './search/rerank-filter.js';
 export function evaluateRetrievalHitRate(expectedIds = [], retrievedIds = [], k = 5) {
     const expected = new Set((Array.isArray(expectedIds) ? expectedIds : []).map(String).filter(Boolean));
     if (!expected.size) {
@@ -1857,5 +1857,152 @@ export async function evaluateConsolidationRegressionGateAsync({ slabItems = [],
         suiteReport,
         nowMs,
     });
+}
+/**
+ * Compares legacy Okapi BM25F vs BM25+ recall@k separately across long compendium
+ * chunks and short distilled notes (arXiv:2407.03618 validation check).
+ */
+export function evaluateBm25PlusLongVsShortRecall(cases = [], k = 5) {
+    const safeK = Math.max(1, Math.floor(Number(k) || 5));
+    const summarize = (subset) => {
+        const count = subset.length;
+        if (!count)
+            return { count: 0, legacyHitRate: 0, bm25PlusHitRate: 0, delta: 0 };
+        let legacyHits = 0;
+        let plusHits = 0;
+        for (const c of subset) {
+            if (evaluateRetrievalHitRate(c.expectedIds, c.legacyRetrievedIds, safeK).matchedCount > 0)
+                legacyHits++;
+            if (evaluateRetrievalHitRate(c.expectedIds, c.bm25PlusRetrievedIds, safeK).matchedCount > 0)
+                plusHits++;
+        }
+        const legacyHitRate = Number((legacyHits / count).toFixed(4));
+        const bm25PlusHitRate = Number((plusHits / count).toFixed(4));
+        return {
+            count,
+            legacyHitRate,
+            bm25PlusHitRate,
+            delta: Number((bm25PlusHitRate - legacyHitRate).toFixed(4)),
+        };
+    };
+    const valid = Array.isArray(cases) ? cases : [];
+    return {
+        k: safeK,
+        longCompendium: summarize(valid.filter(c => c.lengthBucket === 'long_compendium')),
+        shortNote: summarize(valid.filter(c => c.lengthBucket === 'short_note')),
+        overall: summarize(valid),
+    };
+}
+/**
+ * Per-query win/loss diagnostic for hybrid fusion (arXiv:2610.30612), tracking
+ * individual query regressions via MRR@k rather than mean score alone.
+ */
+export function evaluateFusionTaxWinLoss(cases = [], k = 5) {
+    const safeK = Math.max(1, Math.floor(Number(k) || 5));
+    const valid = Array.isArray(cases) ? cases : [];
+    if (!valid.length) {
+        return {
+            k: safeK,
+            count: 0,
+            wins: 0,
+            losses: 0,
+            ties: 0,
+            winRate: 0,
+            lossRate: 0,
+            baselineMeanMrr: 0,
+            candidateMeanMrr: 0,
+            meanMrrDelta: 0,
+            regressedIds: [],
+        };
+    }
+    let wins = 0;
+    let losses = 0;
+    let ties = 0;
+    let baseSum = 0;
+    let candSum = 0;
+    const regressedIds = [];
+    for (const c of valid) {
+        const baseMrr = evaluateRetrievalHitRate(c.expectedIds, c.baselineIds, safeK).mrr;
+        const candMrr = evaluateRetrievalHitRate(c.expectedIds, c.candidateIds, safeK).mrr;
+        baseSum += baseMrr;
+        candSum += candMrr;
+        const diff = candMrr - baseMrr;
+        if (diff > 1e-6) {
+            wins++;
+        }
+        else if (diff < -1e-6) {
+            losses++;
+            regressedIds.push(c.id);
+        }
+        else {
+            ties++;
+        }
+    }
+    const n = valid.length;
+    const baselineMeanMrr = Number((baseSum / n).toFixed(4));
+    const candidateMeanMrr = Number((candSum / n).toFixed(4));
+    return {
+        k: safeK,
+        count: n,
+        wins,
+        losses,
+        ties,
+        winRate: Number((wins / n).toFixed(4)),
+        lossRate: Number((losses / n).toFixed(4)),
+        baselineMeanMrr,
+        candidateMeanMrr,
+        meanMrrDelta: Number((candidateMeanMrr - baselineMeanMrr).toFixed(4)),
+        regressedIds,
+    };
+}
+/**
+ * Split-conformal offline calibration of the zero-LLM retrieval sufficiency
+ * threshold `tau_suff` (arXiv:2411.06037 & TARG arXiv:2511.09803), bounding
+ * the empirical false-sufficient rate by `alpha`.
+ */
+export function calibrateSufficiencyGateFromCases(cases = [], opts = {}) {
+    const valid = (Array.isArray(cases) ? cases : []).filter(Boolean);
+    const alpha = Number.isFinite(Number(opts.alpha))
+        ? Math.max(0.01, Math.min(0.5, Number(opts.alpha)))
+        : 0.1;
+    const extractScore = (c) => {
+        const raw = c.sufficiencyScore ?? c.retrievalSufficiency?.score ?? 0;
+        return Number.isFinite(Number(raw)) ? Math.max(0, Math.min(1, Number(raw))) : 0;
+    };
+    const negatives = valid.filter(c => !c.hasSufficientEvidence);
+    const positives = valid.filter(c => c.hasSufficientEvidence);
+    const threshold = calibrateSufficiencyThreshold(negatives.map(extractScore), alpha);
+    let falseSufficientCount = 0;
+    let webEscalationCount = 0;
+    for (const neg of negatives) {
+        if (extractScore(neg) >= threshold)
+            falseSufficientCount++;
+        else
+            webEscalationCount++;
+    }
+    let trueSufficientCount = 0;
+    for (const pos of positives) {
+        if (extractScore(pos) >= threshold)
+            trueSufficientCount++;
+        else
+            webEscalationCount++;
+    }
+    return {
+        alpha,
+        threshold,
+        calibrationNegativeCount: negatives.length,
+        positiveCount: positives.length,
+        negativeCount: negatives.length,
+        falseSufficientRate: negatives.length
+            ? Number((falseSufficientCount / negatives.length).toFixed(4))
+            : 0,
+        trueSufficientRecall: positives.length
+            ? Number((trueSufficientCount / positives.length).toFixed(4))
+            : 0,
+        falseEscalationRate: positives.length
+            ? Number(((positives.length - trueSufficientCount) / positives.length).toFixed(4))
+            : 0,
+        webEscalationCount,
+    };
 }
 //# sourceMappingURL=kb-eval.js.map

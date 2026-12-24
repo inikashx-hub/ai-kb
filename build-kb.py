@@ -259,6 +259,128 @@ def apply_corpus_mean_centering(vecs_256: dict[str, list[float]]) -> tuple[dict[
     return centered, mean_vec
 
 
+def compute_corpus_top_pcs_mrl256(
+    vecs_256: dict[str, list[float]] | list[list[float]],
+    mean_vec: list[float] | None = None,
+    top_k: int = 2,
+    max_iters: int = 24,
+    max_sample: int = 512,
+) -> list[list[float]]:
+    """
+    All-but-the-Top (arXiv:1702.01417) deterministic deflated power iteration:
+    Computes the top-k orthonormal principal directions on mean-centered MRL vectors
+    without requiring numpy. Returns rounded unit vectors.
+    """
+    k = max(0, int(top_k or 0))
+    if k == 0:
+        return []
+    rows = list(vecs_256.values()) if isinstance(vecs_256, dict) else list(vecs_256 or [])
+    valid = [v for v in rows if isinstance(v, (list, tuple)) and len(v) > 0]
+    if len(valid) < max(3, k + 1):
+        return []
+    dim = len(valid[0])
+    valid = [v for v in valid if len(v) == dim]
+    if len(valid) < max(3, k + 1):
+        return []
+    if len(valid) > max_sample:
+        step = len(valid) / float(max_sample)
+        valid = [valid[int(i * step)] for i in range(max_sample)]
+
+    use_mean = mean_vec if (mean_vec and len(mean_vec) == dim) else [
+        sum(float(v[j]) for v in valid) / float(len(valid)) for j in range(dim)
+    ]
+    centered = [
+        [float(v[j]) - float(use_mean[j]) for j in range(dim)]
+        for v in valid
+    ]
+
+    pcs: list[list[float]] = []
+    iters = max(4, int(max_iters or 24))
+    for p_idx in range(k):
+        # Deterministic starting vector orthogonalized against prior PCs
+        w = [math.sin((p_idx + 1) * (j + 1) * 0.731) + 0.1 for j in range(dim)]
+        for prev in pcs:
+            dot_prev = sum(w[j] * prev[j] for j in range(dim))
+            for j in range(dim):
+                w[j] -= dot_prev * prev[j]
+        wn = math.sqrt(sum(x * x for x in w))
+        if wn <= 1e-12:
+            break
+        w = [x / wn for x in w]
+
+        converged_energy = 0.0
+        for _ in range(iters):
+            acc = [0.0] * dim
+            for x in centered:
+                d = sum(x[j] * w[j] for j in range(dim))
+                for j in range(dim):
+                    acc[j] += d * x[j]
+            for prev in pcs:
+                dot_prev = sum(acc[j] * prev[j] for j in range(dim))
+                for j in range(dim):
+                    acc[j] -= dot_prev * prev[j]
+            an = math.sqrt(sum(v * v for v in acc))
+            if an <= 1e-10:
+                converged_energy = 0.0
+                break
+            converged_energy = an / float(len(centered))
+            w = [v / an for v in acc]
+
+        if converged_energy <= 1e-8:
+            break
+        pcs.append([round(v, 6) for v in w])
+        # Deflate data matrix along the discovered principal component
+        for x in centered:
+            d = sum(x[j] * w[j] for j in range(dim))
+            for j in range(dim):
+                x[j] -= d * w[j]
+    return pcs
+
+
+def abtt_project_mrl256_unit(
+    vec: list[float],
+    mean_vec: list[float] | None,
+    top_pcs: list[list[float]] | None = None,
+) -> list[float]:
+    """Subtract corpus mean and top-k PCs (arXiv:1702.01417), then L2-normalize."""
+    n = len(vec or [])
+    if not n:
+        return []
+    vals = [float(x) if math.isfinite(float(x)) else 0.0 for x in vec]
+    work = [vals[j] - float(mean_vec[j]) for j in range(n)] if (mean_vec and len(mean_vec) == n) else list(vals)
+    for pc in (top_pcs or ()):
+        if len(pc) != n:
+            continue
+        pc_norm_sq = sum(float(pc[j]) * float(pc[j]) for j in range(n))
+        if pc_norm_sq <= 1e-12:
+            continue
+        scale = sum(work[j] * float(pc[j]) for j in range(n)) / pc_norm_sq
+        for j in range(n):
+            work[j] -= scale * float(pc[j])
+    wn = math.sqrt(sum(v * v for v in work))
+    if wn > 1e-12:
+        return [v / wn for v in work]
+    return center_mrl256_unit(vals, None)
+
+
+def apply_abtt_mrl256(
+    vecs_256: dict[str, list[float]],
+    top_k: int = 2,
+) -> tuple[dict[str, list[float]], list[float], list[list[float]]]:
+    """Center corpus vectors and remove top-k principal directions (opt-in ABTT)."""
+    if not vecs_256 or len(vecs_256) < 2:
+        return vecs_256, [], []
+    mean_vec = compute_corpus_mean_mrl256(vecs_256)
+    if not mean_vec:
+        return vecs_256, [], []
+    top_pcs = compute_corpus_top_pcs_mrl256(vecs_256, mean_vec=mean_vec, top_k=top_k)
+    projected = {
+        uid: abtt_project_mrl256_unit(v, mean_vec, top_pcs)
+        for uid, v in vecs_256.items()
+    }
+    return projected, mean_vec, top_pcs
+
+
 def compute_corpus_hubness_scores(
     vecs_256: dict[str, list[float]],
     k: int = 10,
@@ -2007,13 +2129,96 @@ def build_flix_shard_index_py(items: list[dict]) -> dict:
         k: base64.b64encode(encode_rrr_bitvec_py(n, idxs)).decode("ascii")
         for k, idxs in sorted(pred_sets.items())
     }
+    avg_dl = round(sum_dl / n, 2) if n > 0 else 280
+    denom_avg = max(40.0, float(avg_dl))
+    bm25_k1 = 1.2
+    bm25_base_w = 1.5
+    bm25_max_w = bm25_base_w * (bm25_k1 + 1.0)
+    bm25p_delta = 0.75
+    norm_scale = (bm25_k1 + 1.0) / (bm25_k1 + 1.0 + bm25p_delta)
+    entry_re = re.compile(r"^(.+?)\*(\d+)$")
+    part_re = re.compile(r"\[Part\s+\d+/\d+(?:\s*·\s*([^\]]+))?\]\s*$", re.I)
+    strip_part_re = re.compile(r"\s*\[Part\s+\d+/\d+[^\]]*\]\s*$", re.I)
+
+    def _build_breadcrumb(doc_it: dict) -> str:
+        raw_t = str(doc_it.get("title") or "").strip()
+        pm = part_re.search(raw_t)
+        bracket_sec = (pm.group(1) or "").strip() if pm else ""
+        clean_t = strip_part_re.sub("", raw_t).strip()
+        doc_t = str(doc_it.get("doc_title") or doc_it.get("base_title") or doc_it.get("parent_title") or clean_t or "").strip()
+        secs = doc_it.get("sections") or ()
+        sec_h = str(
+            doc_it.get("section_title")
+            or doc_it.get("chapter_title")
+            or (secs[0] if isinstance(secs, (list, tuple)) and secs else "")
+            or bracket_sec
+            or ""
+        ).strip()
+        parts: list[str] = []
+        if doc_t:
+            parts.append(doc_t)
+        if sec_h and sec_h.lower() != doc_t.lower() and sec_h.lower() not in doc_t.lower():
+            parts.append(sec_h)
+        return " · ".join(parts)
+
+    bm25p_w_raw: dict[str, list[int]] = defaultdict(list)
+    for i, it in enumerate(items or ()):
+        it = it or {}
+        bc = _build_breadcrumb(it)
+        tf_map: dict[str, int] = {}
+        plain_tf_tokens: list[str] = []
+        raw_btf = str(it.get("body_tf") or "").strip()
+        if raw_btf:
+            for ent in re.split(r"[\s,;]+", raw_btf):
+                if not ent:
+                    continue
+                em = entry_re.match(ent)
+                if "*" in ent and not em:
+                    continue
+                raw_term = em.group(1) if em else ent
+                cnt = int(em.group(2)) if em else 1
+                if cnt <= 0:
+                    continue
+                norm_term = _flix_normalize_comma_nums_py(raw_term).lower().strip()
+                if not norm_term:
+                    continue
+                for tok in (p for p in _LEX_SPLIT_RE_PY.split(norm_term) if p):
+                    plain_tf_tokens.append(tok)
+                    tf_map[tok] = tf_map.get(tok, 0) + cnt
+                    if "_" in tok or _HYPHEN_ALPHA_RE_PY.search(tok):
+                        subs = [sp for sp in re.split(r"[_\-]+", tok) if sp]
+                        if len(subs) > 1:
+                            for sp in subs:
+                                if sp and sp != tok and cnt > tf_map.get(sp, 0):
+                                    tf_map[sp] = cnt
+        b_str = " ".join([
+            f"{bc} " if bc else "",
+            " ".join(str(x) for x in (it.get("numbers") or ())),
+            str(it.get("body_vocab") or ""),
+            " ".join(plain_tf_tokens),
+            str(it.get("summary") or ""),
+        ])
+        b_words = set(_flix_split_lex_words_py(b_str))
+        len_norm = 0.72 + 0.28 * (doc_lens[i] / denom_avg)
+        for tok in b_words:
+            if not tok:
+                continue
+            tf = max(1, tf_map.get(tok, 1))
+            tf_sat = (tf * (bm25_k1 + 1.0)) / (tf + bm25_k1 * len_norm)
+            w = bm25_base_w * norm_scale * (tf_sat + bm25p_delta)
+            q = max(1, min(255, int(math.floor((w / bm25_max_w) * 255.0 + 0.5))))
+            bm25p_w_raw[tok].extend((i, q))
+
     vbin_bytes = encode_flix_binary_v1_py(n, sorted_terms, posting_words_by_term)
     return {
         "v": 1,
         "n": n,
-        "avg_dl": round(sum_dl / n, 2) if n > 0 else 280,
+        "avg_dl": avg_dl,
         "dl": doc_lens,
         "full_vocab": True,
+        "bm25p_delta": bm25p_delta,
+        "bm25p_scale": round(bm25_max_w, 4),
+        "bm25p_w": {k: bm25p_w_raw[k] for k in sorted(bm25p_w_raw.keys())},
         "pred": pred_obj,
         "vbin": base64.b64encode(vbin_bytes).decode("ascii"),
     }
@@ -5535,6 +5740,7 @@ def build_sharded_search_and_muvera_vectors(
     unit_meta: dict[str, dict],
     mean_vec: list[float] | None = None,
     hubness: dict[str, float] | None = None,
+    top_pcs: list[list[float]] | None = None,
 ) -> None:
     """
     Build the complete 2-stage Google MUVERA + MRL-256 int8 + BM25F sharded index inside:
@@ -6155,6 +6361,7 @@ def build_sharded_search_and_muvera_vectors(
             "fde_encoding": FDE_SUCCINCT_ENCODING,
             "sparse_k": MUVERA_SPARSE_K,
             "mean_vec": list(mean_vec or []),
+            **({"top_pcs": list(top_pcs)} if top_pcs else {}),
             "b1_rot": RABITQ_ROT_METHOD,
             "b1_rot_seed": RABITQ_ROT_SEED,
             "b1_conformal": b1_conformal,
@@ -6473,7 +6680,7 @@ def main() -> None:
     recent_dates = get_git_recent_dates(RECENT_DAYS)
     git_created = get_git_created_timestamps()
     vecs_256, unit_meta = load_sharded_mrl256_vectors()
-    vecs_256, corpus_mean_vec = apply_corpus_mean_centering(vecs_256)
+    vecs_256, corpus_mean_vec, corpus_top_pcs = apply_abtt_mrl256(vecs_256, top_k=2)
 
     hot_core_items: list[dict] = []
     recent_docs: list[dict] = []
@@ -7111,6 +7318,7 @@ def main() -> None:
     build_sharded_search_and_muvera_vectors(
         index_units, topic_cards, graph, doc_to_pack_urls, part_records_by_doc, kb_pattern_by_doc_ch, vecs_256, unit_meta,
         mean_vec=corpus_mean_vec,
+        top_pcs=corpus_top_pcs,
     )
     journey = build_journey_payload(chats_journal)
     interview_scenarios = build_interview_scenarios(chats_journal)

@@ -485,7 +485,7 @@ export function decodeFloat32VecBlob(blob: any): Float32Array | null {
 
 export function computeStudyChatBinarySign(vec256: any, fdeTables: any = null): string {
   if (!vec256 || !vec256.length) return '';
-  const centered = centerNormalizeVec(vec256, fdeTables?.meanVec || null);
+  const centered = centerNormalizeVec(vec256, fdeTables?.meanVec || null, fdeTables?.topPcs || null);
   const words = packBinarySignWords(centered);
   return encodeBinarySignB64(words);
 }

@@ -1130,11 +1130,16 @@
       return it._bm;
     }
 
-    function bm25fScore(item, qTokObj, rawQ, idfMap, avgDocLen = 280) {
+    function bm25fScore(item, qTokObj, rawQ, idfMap, avgDocLen = 280, opts = {}) {
       const { origTokens, synTokens } = qTokObj;
       if (!origTokens.length) {
         return { score: 0, hits: [], matchedQs: [] };
       }
+      const BM25_BODY_K1 = 1.2;
+      const BM25_BODY_BASE_WEIGHT = 1.5;
+      const BM25_PLUS_DELTA = 0.75;
+      const rawDelta = opts && opts.bm25PlusDelta !== undefined ? Number(opts.bm25PlusDelta) : BM25_PLUS_DELTA;
+      const bm25PlusDelta = Number.isFinite(rawDelta) && rawDelta > 0 ? rawDelta : 0;
       const bm = prepItemBm25(item);
       const lenNorm = 0.72 + 0.28 * (bm.docLen / Math.max(40, avgDocLen));
       const matchedQs = scoreItemQuestions(item, qTokObj, rawQ, idfMap);
@@ -1153,20 +1158,30 @@
         toks.forEach(t => {
           const idf = idfMap[t] || 1.2;
           const tRoot = simpleStem(t);
-          let fieldSc = 0;
+          let maxW = 0;
+          let bestFromBody = false;
           let fieldCount = 0;
-          if (bm.titleWords.has(t)) { fieldSc = Math.max(fieldSc, 4.2 / lenNorm); fieldCount++; }
-          if (bm.qWords.has(t)) { fieldSc = Math.max(fieldSc, 3.8 / lenNorm); fieldCount++; }
-          if (bm.metaWords.has(t)) { fieldSc = Math.max(fieldSc, 2.8 / lenNorm); fieldCount++; }
+          if (bm.titleWords.has(t)) { maxW = Math.max(maxW, 4.2); fieldCount++; }
+          if (bm.qWords.has(t)) { maxW = Math.max(maxW, 3.8); fieldCount++; }
+          if (bm.metaWords.has(t)) { maxW = Math.max(maxW, 2.8); fieldCount++; }
           const tf = bm.bodyTf.get(t) || 0;
           if (tf > 0) {
-            const tfSat = (tf * 2.2) / (tf + 1.2 * lenNorm);
-            fieldSc = Math.max(fieldSc, 2.0 * tfSat);
+            const tfSat = (tf * (BM25_BODY_K1 + 1)) / (tf + BM25_BODY_K1 * lenNorm);
+            const bodyW = bm25PlusDelta === 0
+              ? BM25_BODY_BASE_WEIGHT * tfSat
+              : BM25_BODY_BASE_WEIGHT * ((BM25_BODY_K1 + 1) / (BM25_BODY_K1 + 1 + bm25PlusDelta)) * (tfSat + bm25PlusDelta);
+            if (bodyW > maxW) {
+              maxW = bodyW;
+              bestFromBody = true;
+            }
             fieldCount++;
             if (isOrig && hits.length < 3) hits.push(`Body: ${t}${tf > 1 ? ` (${tf}x)` : ""}`);
           }
           if (fieldCount > 0) {
-            const sat = fieldSc + Math.min(1.5, (fieldCount - 1) * 0.45) / lenNorm;
+            const crossFieldBonus = Math.min(1.5, (fieldCount - 1) * 0.45);
+            const sat = bestFromBody
+              ? maxW + crossFieldBonus / lenNorm
+              : (maxW + crossFieldBonus) / lenNorm;
             sc += sat * idf * mult;
             if (isOrig) origMatched++;
           } else if (t.length >= 4) {

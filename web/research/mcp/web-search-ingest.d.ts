@@ -41,10 +41,27 @@ export interface BiTemporalSupersessionEdge {
 }
 export interface ConsolidatedDeltaSlab {
     slabVersion: number;
+    consolidatedAt: string;
     updatedAt: string;
     items: Record<string, unknown>[];
     supersessions: BiTemporalSupersessionEdge[];
     itemCount: number;
+    docCount: number;
+    verifiedDocCount: number;
+    embeddedCount: number;
+    muveraFdeCount: number;
+    lshBucketCount: number;
+    pcaSummary: {
+        hasCentroid: boolean;
+        sampleCount: number;
+        residualVariance: number;
+    };
+    residualTree: Record<string, {
+        baseConceptKey: string;
+        docIds: string[];
+        updatedAt: string;
+    }>;
+    shardDescriptor: Record<string, unknown>;
 }
 export declare function normalizeFactKey(topic: string, unit?: string): string;
 export declare function normalizeTemporalDateIso(raw: unknown, fallback?: string): string;
@@ -67,12 +84,23 @@ export declare function buildBiTemporalSupersessionPlan(input?: {
     supersededKeys: string[];
 };
 export declare function buildBiTemporalSupersessionShardItems(edges?: BiTemporalSupersessionEdge[]): Array<Record<string, unknown>>;
-export declare function shouldConsolidateWebDeltas(input: {
+export declare function shouldConsolidateWebDeltas(input?: {
     deltaCount?: number;
+    pendingDeltaCount?: number;
+    indexedCount?: number;
     pendingDeltas?: unknown[];
     threshold?: number;
-}): boolean;
+}): {
+    shouldConsolidate: boolean;
+    reason: string;
+    pendingDeltaCount: number;
+    threshold: number;
+};
 export declare function buildConsolidatedDeltaSlab(input?: {
+    items?: Array<Record<string, unknown>>;
+    existingEntriesByDocId?: Record<string, unknown>;
+    prevSlabVersion?: number;
+    nowMs?: number;
     baseSlab?: Partial<ConsolidatedDeltaSlab> | null;
     deltas?: Array<Record<string, unknown>>;
     supersessions?: BiTemporalSupersessionEdge[];
@@ -85,10 +113,48 @@ export declare function planBankingIndexDelta(input?: {
     skippedDuplicates: number;
 };
 export declare function planVerifiedWebPassagePromotion(input?: {
+    verdicts?: Array<Record<string, unknown>>;
+    hits?: Array<Record<string, unknown>>;
     passages?: Array<Record<string, unknown>>;
+    fullTextByUrl?: Record<string, string>;
+    vecsByUrl?: Record<string, number[]>;
+    conflictedUrls?: string[];
+    fdeTables?: unknown;
+    catalogTopics?: Array<Record<string, unknown>>;
+    existingEntriesByDocId?: Record<string, Record<string, unknown>>;
+    query?: string;
+    backend?: string;
+    reason?: string;
+    nowIso?: string;
+    nowMs?: number;
     minScore?: number;
+    minConfidence?: number;
+    policy?: Record<string, unknown>;
 }): {
     promoted: Array<Record<string, unknown>>;
     heldBack: Array<Record<string, unknown>>;
+    upserts: Array<Record<string, unknown>>;
+    skipped: Array<{
+        url: string;
+        docId?: string;
+        reason: string;
+    }>;
+    rejected: Array<{
+        url: string;
+        reason: string;
+    }>;
+    nextEntriesByDocId: Record<string, Record<string, unknown>>;
+    residualLinks: Array<{
+        docId: string;
+        baseTopicKey: string;
+        baseConceptKey: string;
+    }>;
+    idxPath: string;
+    shardId: string;
+    reason: string;
+    shardDescriptor: Record<string, unknown>;
+    withEmbeddingsCount: number;
+    withMuveraFdeCount: number;
+    withLshCount: number;
 };
 //# sourceMappingURL=web-search-ingest.d.ts.map

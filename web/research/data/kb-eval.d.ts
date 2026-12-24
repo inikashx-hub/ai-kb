@@ -2,7 +2,7 @@
  * Pure runtime-agnostic Knowledge Base Evaluation Helpers.
  * Computes recall@k, MRR, and grounded citation coverage over retrieval runs.
  */
-import { type AdaptiveCutoffOptions } from './search/rerank-filter.js';
+import { type AdaptiveCutoffOptions, type RetrievalSufficiencyResult } from './search/rerank-filter.js';
 export declare function evaluateRetrievalHitRate(expectedIds?: any[], retrievedIds?: any[], k?: number): {
     recallAtK: number;
     mrr: number;
@@ -374,4 +374,86 @@ export declare function evaluateConsolidationRegressionGateAsync({ slabItems, pr
     retrieve?: (gCase: SbiGoldenCase, candidatePool: SbiGoldenHit[]) => Promise<SbiGoldenHit[]> | SbiGoldenHit[];
     nowMs?: number;
 }): Promise<ConsolidationRegressionGateResult>;
+export interface Bm25LengthRecallCase {
+    id: string;
+    lengthBucket: 'long_compendium' | 'short_note';
+    expectedIds: string[];
+    legacyRetrievedIds: string[];
+    bm25PlusRetrievedIds: string[];
+}
+export interface Bm25LengthRecallReport {
+    k: number;
+    longCompendium: {
+        count: number;
+        legacyHitRate: number;
+        bm25PlusHitRate: number;
+        delta: number;
+    };
+    shortNote: {
+        count: number;
+        legacyHitRate: number;
+        bm25PlusHitRate: number;
+        delta: number;
+    };
+    overall: {
+        count: number;
+        legacyHitRate: number;
+        bm25PlusHitRate: number;
+        delta: number;
+    };
+}
+/**
+ * Compares legacy Okapi BM25F vs BM25+ recall@k separately across long compendium
+ * chunks and short distilled notes (arXiv:2407.03618 validation check).
+ */
+export declare function evaluateBm25PlusLongVsShortRecall(cases?: Bm25LengthRecallCase[], k?: number): Bm25LengthRecallReport;
+export interface FusionTaxComparisonCase {
+    id: string;
+    expectedIds: string[];
+    baselineIds: string[];
+    candidateIds: string[];
+}
+export interface FusionTaxWinLossReport {
+    k: number;
+    count: number;
+    wins: number;
+    losses: number;
+    ties: number;
+    winRate: number;
+    lossRate: number;
+    baselineMeanMrr: number;
+    candidateMeanMrr: number;
+    meanMrrDelta: number;
+    regressedIds: string[];
+}
+/**
+ * Per-query win/loss diagnostic for hybrid fusion (arXiv:2610.30612), tracking
+ * individual query regressions via MRR@k rather than mean score alone.
+ */
+export declare function evaluateFusionTaxWinLoss(cases?: FusionTaxComparisonCase[], k?: number): FusionTaxWinLossReport;
+export interface SufficiencyCalibrationCase {
+    id: string;
+    hasSufficientEvidence: boolean;
+    sufficiencyScore?: number;
+    retrievalSufficiency?: Partial<RetrievalSufficiencyResult> | null;
+}
+export interface SufficiencyCalibrationReport {
+    alpha: number;
+    threshold: number;
+    calibrationNegativeCount: number;
+    positiveCount: number;
+    negativeCount: number;
+    falseSufficientRate: number;
+    trueSufficientRecall: number;
+    falseEscalationRate: number;
+    webEscalationCount: number;
+}
+/**
+ * Split-conformal offline calibration of the zero-LLM retrieval sufficiency
+ * threshold `tau_suff` (arXiv:2411.06037 & TARG arXiv:2511.09803), bounding
+ * the empirical false-sufficient rate by `alpha`.
+ */
+export declare function calibrateSufficiencyGateFromCases(cases?: SufficiencyCalibrationCase[], opts?: {
+    alpha?: number;
+}): SufficiencyCalibrationReport;
 //# sourceMappingURL=kb-eval.d.ts.map

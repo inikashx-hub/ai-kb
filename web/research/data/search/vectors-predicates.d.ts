@@ -1,8 +1,8 @@
 export declare const FDE_FACET_BUCKETS: string[];
 export declare function normalizeFdeFacetGroup(facet?: string): string;
 export declare function dotFloat(a: ArrayLike<number>, b: ArrayLike<number>): number;
-export declare function centerNormalizeVec(vec: any, meanVec?: any): Float32Array;
-export declare function centerQueryVecs(queryVecs: any[], meanVec?: any): Float32Array[];
+export declare function centerNormalizeVec(vec: any, meanVec?: any, topPcs?: ArrayLike<number>[] | null): Float32Array;
+export declare function centerQueryVecs(queryVecs: any[], meanVec?: any, topPcs?: ArrayLike<number>[] | null): Float32Array[];
 export declare function projectQueryVecRae(vec: any, raeProj?: any): Float32Array;
 export interface VectorRocchioFeedback {
     vec?: ArrayLike<number> | null;

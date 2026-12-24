@@ -18,7 +18,7 @@ export function dotFloat(a, b) {
         s += a[i] * b[i];
     return s;
 }
-export function centerNormalizeVec(vec, meanVec = null) {
+export function centerNormalizeVec(vec, meanVec = null, topPcs = null) {
     const n = vec?.length || 0;
     if (!n)
         return new Float32Array(0);
@@ -26,43 +26,89 @@ export function centerNormalizeVec(vec, meanVec = null) {
     const canCenter = Boolean(!vec._meanCentered &&
         meanVec &&
         meanVec.length === n);
+    const validPcs = !vec._abttApplied && Array.isArray(topPcs)
+        ? topPcs.filter(p => p && p.length === n)
+        : [];
+    let centeredFlag = Boolean(vec._meanCentered);
     if (canCenter) {
-        let normSq = 0;
         for (let i = 0; i < n; i++) {
             const v = Number(vec[i]);
             const m = Number(meanVec[i]);
-            const d = (Number.isFinite(v) ? v : 0) - (Number.isFinite(m) ? m : 0);
-            out[i] = d;
-            normSq += d * d;
+            out[i] = (Number.isFinite(v) ? v : 0) - (Number.isFinite(m) ? m : 0);
         }
-        const cnorm = Math.sqrt(normSq);
-        if (cnorm > 1e-8) {
-            for (let i = 0; i < n; i++)
-                out[i] /= cnorm;
-            out._meanCentered = true;
-            return out;
+        centeredFlag = true;
+    }
+    else {
+        for (let i = 0; i < n; i++) {
+            const v = Number(vec[i]);
+            out[i] = Number.isFinite(v) ? v : 0;
+        }
+    }
+    // All-but-the-Top (arXiv:1702.01417): remove projections onto top-k principal components
+    let abttFlag = Boolean(vec._abttApplied);
+    if (validPcs.length > 0) {
+        const work = new Float32Array(out);
+        for (const pc of validPcs) {
+            let proj = 0;
+            let pcNormSq = 0;
+            for (let i = 0; i < n; i++) {
+                const pv = Number(pc[i]);
+                const cleanP = Number.isFinite(pv) ? pv : 0;
+                proj += work[i] * cleanP;
+                pcNormSq += cleanP * cleanP;
+            }
+            if (pcNormSq <= 1e-12)
+                continue;
+            const scale = proj / pcNormSq;
+            for (let i = 0; i < n; i++) {
+                const pv = Number(pc[i]);
+                work[i] -= scale * (Number.isFinite(pv) ? pv : 0);
+            }
+        }
+        let workNormSq = 0;
+        for (let i = 0; i < n; i++)
+            workNormSq += work[i] * work[i];
+        if (workNormSq > 1e-12) {
+            out.set(work);
+            abttFlag = true;
         }
     }
     let normSq = 0;
+    for (let i = 0; i < n; i++)
+        normSq += out[i] * out[i];
+    if (normSq > 1e-16) {
+        const inv = 1.0 / Math.sqrt(normSq);
+        for (let i = 0; i < n; i++)
+            out[i] *= inv;
+        if (centeredFlag)
+            out._meanCentered = true;
+        if (abttFlag)
+            out._abttApplied = true;
+        return out;
+    }
+    // Fallback when centering zeroes out the vector: normalize original input
+    let rawNormSq = 0;
     for (let i = 0; i < n; i++) {
         const v = Number(vec[i]);
         const clean = Number.isFinite(v) ? v : 0;
         out[i] = clean;
-        normSq += clean * clean;
+        rawNormSq += clean * clean;
     }
-    const norm = Math.sqrt(normSq) || 1.0;
+    const rawNorm = Math.sqrt(rawNormSq) || 1.0;
     for (let i = 0; i < n; i++)
-        out[i] /= norm;
+        out[i] /= rawNorm;
     if (vec._meanCentered)
         out._meanCentered = true;
+    if (vec._abttApplied)
+        out._abttApplied = true;
     return out;
 }
-export function centerQueryVecs(queryVecs, meanVec = null) {
+export function centerQueryVecs(queryVecs, meanVec = null, topPcs = null) {
     if (!Array.isArray(queryVecs) || !queryVecs.length)
         return [];
     return queryVecs
         .filter(v => v && v.length > 0)
-        .map(v => centerNormalizeVec(v, meanVec));
+        .map(v => centerNormalizeVec(v, meanVec, topPcs));
 }
 export function projectQueryVecRae(vec, raeProj = null) {
     if (!vec || !vec.length)

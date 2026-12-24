@@ -9,6 +9,7 @@ export declare function buildMuveraProjectionTables(cfg?: any): {
     sVecs: Float32Array<ArrayBufferLike>[];
     pMaps: Uint8Array<ArrayBufferLike>[];
     meanVec: Float32Array<ArrayBufferLike> | null;
+    topPcs: Float32Array<ArrayBufferLike>[];
 };
 export declare const MUVERA_SPARSE_K = 192;
 export declare const FDE_SPARSE_ENCODING = "sparse_topk_i8_v1";
@@ -104,6 +105,9 @@ declare class FlixRuntimeIndex {
     avgDocLen: number;
     docLens: number[];
     fullVocab: boolean;
+    bm25pDelta: number;
+    bm25pScale: number;
+    bm25pWeights: Map<string, number[]>;
     predMasks: Map<string, QuadRankBitVec>;
     vbin: Uint8Array;
     numTerms: number;
@@ -126,6 +130,12 @@ declare class FlixRuntimeIndex {
         maxEditDist?: number | undefined;
         minTermLen?: number | undefined;
     }): void;
+    get hasEagerBm25p(): boolean;
+    /**
+     * Sums eager quantized BM25+ body weights across matched query terms (arXiv:2407.03618).
+     * Unmatched terms remain strictly 0 (BM25+ score-shift property).
+     */
+    scoreEagerBm25pBody(tokens: string[], idfMap?: Record<string, number>, mask?: QuadRankBitVec | null): Float32Array;
 }
 export declare function buildFlixShardIndex(shardData: any): {
     v: number;
@@ -133,6 +143,9 @@ export declare function buildFlixShardIndex(shardData: any): {
     avg_dl: number;
     dl: number[];
     full_vocab: boolean;
+    bm25p_delta: number;
+    bm25p_scale: number;
+    bm25p_w: Record<string, number[]>;
     pred: Record<string, string>;
     vbin: string;
 };
@@ -147,6 +160,9 @@ export declare function queryFlixShard(shardData: any, { qTokObj, rawQ, predicat
     lexMatchMask: QuadRankBitVec;
     docLens: number[];
     avgDocLen: number;
+    bm25pDelta: number;
+    hasEagerBm25p: boolean;
+    scoreEagerBm25pBody: (tokens: string[], idfMap?: Record<string, number>) => Float32Array<ArrayBufferLike>;
     dfWordsByTok: Map<string, Uint32Array<ArrayBufferLike>>;
     termMaskForToken: (t: string) => QuadRankBitVec | null;
     stats: {
@@ -166,6 +182,9 @@ export declare function queryFlixShard(shardData: any, { qTokObj, rawQ, predicat
     lexMatchMask: QuadRankBitVec;
     docLens: number[];
     avgDocLen: number;
+    bm25pDelta: number;
+    hasEagerBm25p: boolean;
+    scoreEagerBm25pBody: (tokens: string[], idfMap?: Record<string, number>) => Float32Array<ArrayBufferLike>;
     dfWordsByTok: Map<string, Uint32Array<ArrayBufferLike>>;
     termMaskForToken: (t: string) => QuadRankBitVec | null;
     stats: {

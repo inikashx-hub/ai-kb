@@ -79,6 +79,43 @@ export function normalizeDbsf(scores, opts = {}) {
     return out;
 }
 /**
+ * Non-parametric Empirical CDF (ECDF) score normalization (arXiv:2610.30612).
+ * Maps active positive scores (> 0) to average-tie percentile ranks in (0, 1]
+ * without Gaussian assumptions; non-positive scores remain strictly 0.
+ */
+export function normalizeEmpiricalCdf(scores) {
+    const n = scores?.length || 0;
+    if (!n)
+        return [];
+    const out = new Array(n).fill(0);
+    const pos = [];
+    for (let i = 0; i < n; i++) {
+        const v = Number(scores[i]);
+        if (Number.isFinite(v) && v > 0)
+            pos.push({ idx: i, val: v });
+    }
+    const m = pos.length;
+    if (!m)
+        return out;
+    if (m === 1) {
+        out[pos[0].idx] = 1;
+        return out;
+    }
+    pos.sort((a, b) => a.val - b.val);
+    let i = 0;
+    while (i < m) {
+        let j = i;
+        while (j + 1 < m && pos[j + 1].val === pos[i].val)
+            j++;
+        const avgRank = 0.5 * (i + j) + 1;
+        const cdf = avgRank / m;
+        for (let k = i; k <= j; k++)
+            out[pos[k].idx] = cdf;
+        i = j + 1;
+    }
+    return out;
+}
+/**
  * Assesses whether a retrieval channel's raw positive scores carry discriminative
  * signal before hybrid fusion ("weakest link" guard, arXiv:2508.01405).
  * Returns `degraded: false` for tiny pools (< 4 hits) so legitimate small-result
@@ -124,19 +161,28 @@ export function assessChannelQuality(scores, channel, opts = {}) {
     const minPositive = Number.isFinite(Number(opts.minPositive)) ? Math.max(0, Number(opts.minPositive)) : 0;
     const pos = [];
     let peak = 0;
+    let secondPeak = 0;
     let sum = 0;
     for (let i = 0; i < (scores?.length || 0); i++) {
         const v = Number(scores[i]);
         if (Number.isFinite(v) && v > 0 && v >= minPositive) {
             pos.push(v);
-            if (v > peak)
+            if (v > peak) {
+                secondPeak = peak;
                 peak = v;
+            }
+            else if (v > secondPeak) {
+                secondPeak = v;
+            }
             sum += v;
         }
     }
+    const totalCount = scores?.length || 0;
+    const coverageRatio = totalCount > 0 ? Number((pos.length / totalCount).toFixed(4)) : 0;
     if (pos.length === 0) {
-        return { channel, healthy: false, degraded: false, reason: "empty", count: 0, peak: 0, median: 0, std: 0, relativeGap: 0 };
+        return { channel, healthy: false, degraded: false, reason: "empty", count: 0, coverageRatio: 0, peak: 0, secondPeak: 0, peakMargin: 0, median: 0, std: 0, relativeGap: 0 };
     }
+    const peakMargin = peak > 0 ? Math.max(0, (peak - secondPeak) / peak) : 0;
     const mid = pos.length >>> 1;
     const hiMed = quickSelect(pos, mid);
     let median = hiMed;
@@ -157,18 +203,18 @@ export function assessChannelQuality(scores, channel, opts = {}) {
     const std = Math.sqrt(sqSum / pos.length);
     const relativeGap = peak > 0 ? (peak - median) / peak : 0;
     if (pos.length < 4) {
-        return { channel, healthy: true, degraded: false, reason: "too_few", count: pos.length, peak, median, std, relativeGap };
+        return { channel, healthy: true, degraded: false, reason: "too_few", count: pos.length, coverageRatio, peak, secondPeak, peakMargin, median, std, relativeGap };
     }
     const minPeak = channel === "vec" ? 0.30 : 0.80;
     const minStd = channel === "vec" ? 0.018 : 0.15;
     const minRelGap = channel === "vec" ? 0.04 : 0.08;
     if (peak < minPeak) {
-        return { channel, healthy: false, degraded: true, reason: "low_peak", count: pos.length, peak, median, std, relativeGap };
+        return { channel, healthy: false, degraded: true, reason: "low_peak", count: pos.length, coverageRatio, peak, secondPeak, peakMargin, median, std, relativeGap };
     }
     if (std < minStd && relativeGap < minRelGap) {
-        return { channel, healthy: false, degraded: true, reason: "flat_spread", count: pos.length, peak, median, std, relativeGap };
+        return { channel, healthy: false, degraded: true, reason: "flat_spread", count: pos.length, coverageRatio, peak, secondPeak, peakMargin, median, std, relativeGap };
     }
-    return { channel, healthy: true, degraded: false, reason: "ok", count: pos.length, peak, median, std, relativeGap };
+    return { channel, healthy: true, degraded: false, reason: "ok", count: pos.length, coverageRatio, peak, secondPeak, peakMargin, median, std, relativeGap };
 }
 export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
     const profile = resolveRetrievalIntentProfile(opts.intent || "search");
@@ -197,27 +243,56 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
         }
     }
     const bmMeanPos = bmPosCount > 0 ? bmPosSum / bmPosCount : 0;
-    const normBmArr = normalizeDbsf(rawBmArr, bmMeanPos > 0 ? { minStd: bmMeanPos * LEX_DBSF_MIN_REL_STD } : {});
+    const useEcdf = opts.scoreNorm === "ecdf";
+    const normBmArr = useEcdf
+        ? normalizeEmpiricalCdf(rawBmArr)
+        : normalizeDbsf(rawBmArr, bmMeanPos > 0 ? { minStd: bmMeanPos * LEX_DBSF_MIN_REL_STD } : {});
     const normChArr = useVectors
-        ? normalizeDbsf(rawChArr, { minStd: DENSE_DBSF_MIN_STD })
+        ? (useEcdf
+            ? normalizeEmpiricalCdf(rawChArr)
+            : normalizeDbsf(rawChArr, { minStd: DENSE_DBSF_MIN_STD }))
         : candidates.map(() => 0);
     const bothChannels = hasLexInPool && hasVecInPool;
-    // Weakest-link guard (arXiv:2508.01405): if exactly one active channel is degenerate
-    // (low peak or flat noise spread), fall back cleanly to the healthy channel.
+    // Weakest-link guard (arXiv:2508.01405) + optional Fusion-Tax dominance guard (arXiv:2610.30612):
+    // if one channel is degenerate fall back cleanly; when fusionTaxGuard is enabled and one
+    // healthy channel exhibits a sharp top-1 spike while the other is flat, bias mixing toward it.
     let degradedChannel = null;
-    if (bothChannels && opts.weakestLinkGuard !== false) {
+    let fusionTaxBypass = null;
+    if (bothChannels && (opts.weakestLinkGuard !== false || opts.fusionTaxGuard === true)) {
         const lexQuality = assessChannelQuality(rawBmArr, "lex");
         const vecQuality = assessChannelQuality(rawChArr, "vec", { minPositive: VEC_MIN_ACTIVE_SCORE });
-        if (vecQuality.degraded && !lexQuality.degraded) {
-            degradedChannel = "vec";
+        if (opts.weakestLinkGuard !== false) {
+            if (vecQuality.degraded && !lexQuality.degraded) {
+                degradedChannel = "vec";
+            }
+            else if (lexQuality.degraded && !vecQuality.degraded) {
+                degradedChannel = "lex";
+            }
         }
-        else if (lexQuality.degraded && !vecQuality.degraded) {
-            degradedChannel = "lex";
+        if (!degradedChannel && opts.fusionTaxGuard === true) {
+            const lexDominant = lexQuality.count >= 2 && vecQuality.count >= 4 && lexQuality.peak >= 1.5 &&
+                lexQuality.peakMargin >= 0.35 && lexQuality.relativeGap >= 0.25 &&
+                vecQuality.relativeGap < 0.08 && vecQuality.peakMargin < 0.12;
+            const vecDominant = vecQuality.count >= 2 && lexQuality.count >= 4 && vecQuality.peak >= 0.62 &&
+                vecQuality.peakMargin >= 0.18 && vecQuality.relativeGap >= 0.18 &&
+                lexQuality.relativeGap < 0.08 && lexQuality.peakMargin < 0.12;
+            if (lexDominant && !vecDominant)
+                fusionTaxBypass = "lex";
+            else if (vecDominant && !lexDominant)
+                fusionTaxBypass = "vec";
         }
     }
     const singleChannelMode = degradedChannel === "vec" ? "lex" : degradedChannel === "lex" ? "vec" : null;
     const alphaLex = bothChannels
-        ? (singleChannelMode === "lex" ? 1 : singleChannelMode === "vec" ? 0 : 1 / (1 + profile.chamferWeight))
+        ? (singleChannelMode === "lex"
+            ? 1
+            : singleChannelMode === "vec"
+                ? 0
+                : fusionTaxBypass === "lex"
+                    ? 0.9
+                    : fusionTaxBypass === "vec"
+                        ? 0.1
+                        : 1 / (1 + profile.chamferWeight))
         : hasLexInPool
             ? 1
             : 0;
@@ -253,7 +328,7 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
         const ccScore = preCcScores[idx];
         let base = ccScore * envelopeScale;
         let singleChannelRisk = 0;
-        if (bothChannels && !degradedChannel) {
+        if (bothChannels && !degradedChannel && !fusionTaxBypass) {
             const bmPos = Number(c.bm || 0) > 0;
             const chPos = Number(c.chamfer || 0) >= 0.35;
             if (bmPos && chPos) {
@@ -317,13 +392,110 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
         c.normChamfer = Number(normCh.toFixed(4));
         c.ccScore = Number(ccScore.toFixed(6));
         c.degradedChannel = degradedChannel;
+        c.fusionTaxBypass = fusionTaxBypass;
         c.rrf = base;
     });
     if (opts.metaOut && typeof opts.metaOut === "object") {
         opts.metaOut.degradedChannel = degradedChannel;
+        opts.metaOut.fusionTaxBypass = fusionTaxBypass;
+        opts.metaOut.scoreNorm = useEcdf ? "ecdf" : "dbsf";
         opts.metaOut.hierarchyPrior = hierarchyPrior;
     }
     return [...candidates].sort((a, b) => b.rrf - a.rrf || b.bm - a.bm || (b.it.date || "").localeCompare(a.it.date || ""));
+}
+/**
+ * Split-conformal calibration over negative (insufficient) retrieval scores.
+ * Returns the threshold upper-bounding false-sufficient rate by `alpha`.
+ */
+export function calibrateSufficiencyThreshold(negativeScores, alpha = 0.1) {
+    const valid = (Array.isArray(negativeScores) ? negativeScores : [])
+        .map(Number)
+        .filter(v => Number.isFinite(v) && v >= 0)
+        .sort((a, b) => a - b);
+    if (!valid.length)
+        return 0.5;
+    const clampedAlpha = Math.max(0.01, Math.min(0.5, Number.isFinite(alpha) ? alpha : 0.1));
+    const idx = Math.min(valid.length - 1, Math.max(0, Math.ceil((valid.length + 1) * (1 - clampedAlpha)) - 1));
+    return Number(Math.max(0, Math.min(1, valid[idx])).toFixed(4));
+}
+function buildSufficiencyGuidance(sufficient, reason) {
+    if (sufficient) {
+        return "Local KB evidence satisfies all coverage checks; answer with [S#] citations.";
+    }
+    return `Insufficient local KB evidence (${reason}). Escalate once to the live web search tool if current/external context can verify the query, or abstain / state an explicit insufficient-context caveat instead of guessing from weak hits.`;
+}
+/**
+ * Zero-LLM retrieval sufficiency gate inspired by Sufficient Context (arXiv:2411.06037)
+ * and TARG (arXiv:2511.09803), scoring signals already computed by the pipeline.
+ */
+export function evaluateRetrievalSufficiency(input = {}) {
+    const list = Array.isArray(input.candidates) ? input.candidates.filter(Boolean) : [];
+    const threshold = Number.isFinite(Number(input.threshold))
+        ? Math.max(0, Math.min(1, Number(input.threshold)))
+        : 0.48;
+    if (!list.length) {
+        return {
+            sufficient: false,
+            recommendWebEscalation: true,
+            action: "escalate_web_or_abstain",
+            guidance: buildSufficiencyGuidance(false, "empty_candidates"),
+            score: 0,
+            threshold,
+            reason: "empty_candidates",
+            signals: { top1Strength: 0, spreadScore: 0, clauseCoverage: 0, channelHealth: 0 },
+        };
+    }
+    const top1 = list[0];
+    const rrfScores = list.map(c => Number(c?.rrf ?? c?.score ?? 0));
+    const top1Bm = Math.max(0, Number(top1?.bm || 0));
+    const top1Ch = Math.max(0, Number(top1?.chamfer || 0));
+    const lexStrength = Math.min(1, top1Bm / 10.0);
+    const vecStrength = input.useVectors ? Math.min(1, Math.max(0, (top1Ch - 0.22) / 0.50)) : 0;
+    const top1Strength = input.useVectors && input.degradedChannel !== "vec"
+        ? (input.degradedChannel === "lex" ? vecStrength : Math.max(lexStrength, vecStrength))
+        : lexStrength;
+    let spreadScore = 0.65;
+    if (rrfScores.length >= 2) {
+        const q = assessChannelQuality(rrfScores, "lex");
+        spreadScore = rrfScores.length >= 4
+            ? Math.min(1, q.relativeGap / 0.30)
+            : Math.min(1, q.peakMargin / 0.30);
+    }
+    const rawMinClause = input.minClauseSim;
+    const hasClauseCheck = Boolean(input.useVectors && input.isMultiClause && Number.isFinite(Number(rawMinClause)));
+    const clauseCoverage = hasClauseCheck
+        ? Math.min(1, Math.max(0, (Number(rawMinClause) - 0.18) / 0.40))
+        : 1;
+    const channelHealth = input.degradedChannel ? 0.78 : 1.0;
+    const score = Number(Math.max(0, Math.min(1, (0.48 * top1Strength + 0.22 * spreadScore + 0.30 * clauseCoverage) * channelHealth)).toFixed(4));
+    const clauseOk = !hasClauseCheck || clauseCoverage >= 0.25;
+    const sufficient = score >= threshold && top1Strength >= 0.20 && clauseOk;
+    let reason = "strong_evidence";
+    if (!sufficient) {
+        if (!clauseOk || clauseCoverage < 0.35)
+            reason = "missing_clause_coverage";
+        else if (top1Strength < 0.25)
+            reason = "weak_top_match";
+        else if (spreadScore < 0.20)
+            reason = "flat_ranking_spread";
+        else
+            reason = "insufficient_score";
+    }
+    return {
+        sufficient,
+        recommendWebEscalation: !sufficient,
+        action: sufficient ? "answer" : "escalate_web_or_abstain",
+        guidance: buildSufficiencyGuidance(sufficient, reason),
+        score,
+        threshold,
+        reason,
+        signals: {
+            top1Strength: Number(top1Strength.toFixed(4)),
+            spreadScore: Number(spreadScore.toFixed(4)),
+            clauseCoverage: Number(clauseCoverage.toFixed(4)),
+            channelHealth,
+        },
+    };
 }
 export function selectCandidatesForFinalFilter(candidates = [], opts = {}) {
     const query = String(opts.query || "").trim();
@@ -935,6 +1107,171 @@ export function selectDiverseCandidates(candidates = [], opts = {}) {
         }).k);
     const maxRel = Math.max(...scoredPool.map(x => x.rel), 0);
     const normRel = (r) => (maxRel > 0 ? Math.max(0, r / maxRel) : 1);
+    if (String(opts.selectionMode || "mmr").toLowerCase() === "ccbqp") {
+        const n = scoredPool.length;
+        const k = Math.min(maxSelect, n);
+        const ordered = [...scoredPool].sort((a, b) => b.rel - a.rel || a.idx - b.idx);
+        const nearDupThreshold = Number.isFinite(Number(opts.nearDuplicateThreshold))
+            ? Math.max(0.5, Math.min(1.0, Number(opts.nearDuplicateThreshold)))
+            : 0.75;
+        const penW = Math.max(0, 1 - lambda);
+        const maxIters = Math.max(1, Math.min(100, Math.floor(Number(opts.ccbqpIterations ?? 20))));
+        // Linear utility vector u (relevance + complementary type prior) and hard relevance-floor mask
+        const u = new Float64Array(n);
+        const passesFloorArr = new Uint8Array(n);
+        for (let i = 0; i < n; i++) {
+            const entry = ordered[i];
+            const nr = normRel(entry.rel);
+            const passesFloor = maxRel <= 0 || nr >= minRelevanceRatio;
+            passesFloorArr[i] = passesFloor ? 1 : 0;
+            let cov = 0;
+            if (passesFloor) {
+                const dt = entry.hier.docType;
+                if (dt === "topic_mastery" || dt === "compendium" || dt === "kb_pattern")
+                    cov += 0.08;
+                if (entry.hier.outcome === "BOTTLENECK")
+                    cov += 0.06;
+            }
+            u[i] = lambda * nr + penW * cov - (passesFloor ? 0 : penW * 0.65);
+        }
+        // Symmetric pairwise redundancy matrix S (zero diagonal, bounded for stability)
+        const S = Array.from({ length: n }, () => new Float64Array(n));
+        for (let i = 0; i < n; i++) {
+            const a = ordered[i];
+            for (let j = i + 1; j < n; j++) {
+                const b = ordered[j];
+                let sim = 0;
+                if (a.hier.colorKey === b.hier.colorKey)
+                    sim += 0.55 / maxPerColor;
+                if (a.hier.docType === b.hier.docType)
+                    sim += 0.14;
+                if (a.hier.archetype === b.hier.archetype)
+                    sim += 0.10;
+                if (a.hier.outcome && a.hier.outcome !== "NONE" && a.hier.outcome === b.hier.outcome) {
+                    sim += 0.06;
+                }
+                if (a.baseKey && a.baseKey === b.baseKey && !opts.allowSameBaseDocSiblings) {
+                    sim += 0.35;
+                }
+                if (lexicalPenaltyWeight > 0 &&
+                    a.lexTokens && a.lexTokens.size > 0 &&
+                    b.lexTokens && b.lexTokens.size > 0) {
+                    const jacc = computeTokenJaccard(a.lexTokens, b.lexTokens);
+                    if (jacc > 0) {
+                        sim += lexicalPenaltyWeight * jacc;
+                        if (jacc >= nearDupThreshold)
+                            sim += 0.65 * jacc;
+                    }
+                }
+                if (sim > 2.0)
+                    sim = 2.0;
+                S[i][j] = sim;
+                S[j][i] = sim;
+            }
+        }
+        // Frank-Wolfe over masked capped simplex { 0 <= x_i <= mask_i, sum(x_i) <= k }
+        // Objective: maximize u^T x - 0.5 * penW * x^T S x
+        const x = new Float64Array(n);
+        const lockTop1 = preserveTop1 && n > 0;
+        const freeIdxs = Array.from({ length: lockTop1 ? n - 1 : n }, (_, idx) => (lockTop1 ? idx + 1 : idx));
+        const freeSlots = Math.max(0, k - (lockTop1 ? 1 : 0));
+        const eligibleFreeIdxs = freeIdxs.filter(i => passesFloorArr[i] === 1);
+        const enforceFloorMask = eligibleFreeIdxs.length >= freeSlots;
+        const activeFreeIdxs = enforceFloorMask ? eligibleFreeIdxs : freeIdxs;
+        if (lockTop1) {
+            x[0] = 1.0;
+        }
+        else if (n > 0) {
+            const initPool = eligibleFreeIdxs.length >= k ? eligibleFreeIdxs : freeIdxs;
+            const initW = initPool.length > 0 ? Math.min(1.0, k / initPool.length) : 0;
+            for (const idx of initPool)
+                x[idx] = initW;
+        }
+        const grad = new Float64Array(n);
+        const sVert = new Float64Array(n);
+        const dVec = new Float64Array(n);
+        for (let iter = 0; iter < maxIters; iter++) {
+            for (let i = 0; i < n; i++) {
+                let sx = 0;
+                const row = S[i];
+                for (let j = 0; j < n; j++)
+                    sx += row[j] * x[j];
+                grad[i] = u[i] - penW * sx;
+            }
+            // Exact LMO on the masked capped simplex: top freeSlots allowed indices by gradient
+            sVert.fill(0);
+            if (lockTop1)
+                sVert[0] = 1.0;
+            if (freeSlots > 0 && activeFreeIdxs.length > 0) {
+                if (enforceFloorMask || eligibleFreeIdxs.length === 0) {
+                    activeFreeIdxs.sort((a, b) => grad[b] - grad[a] || ordered[b].rel - ordered[a].rel || ordered[a].idx - ordered[b].idx);
+                    for (let m = 0; m < freeSlots && m < activeFreeIdxs.length; m++) {
+                        sVert[activeFreeIdxs[m]] = 1.0;
+                    }
+                }
+                else {
+                    // Fewer than k floor-passing candidates exist: pin all eligible candidates and optimize remaining slots.
+                    for (const ei of eligibleFreeIdxs)
+                        sVert[ei] = 1.0;
+                    const remainingSlots = Math.max(0, freeSlots - eligibleFreeIdxs.length);
+                    if (remainingSlots > 0) {
+                        const fallbackIdxs = freeIdxs.filter(i => passesFloorArr[i] === 0);
+                        fallbackIdxs.sort((a, b) => grad[b] - grad[a] || ordered[b].rel - ordered[a].rel || ordered[a].idx - ordered[b].idx);
+                        for (let m = 0; m < remainingSlots && m < fallbackIdxs.length; m++) {
+                            sVert[fallbackIdxs[m]] = 1.0;
+                        }
+                    }
+                }
+            }
+            let gDotD = 0;
+            for (let i = 0; i < n; i++) {
+                const di = sVert[i] - x[i];
+                dVec[i] = di;
+                gDotD += grad[i] * di;
+            }
+            if (gDotD <= 1e-12)
+                break;
+            let dSd = 0;
+            for (let i = 0; i < n; i++) {
+                const di = dVec[i];
+                if (di === 0)
+                    continue;
+                const row = S[i];
+                let acc = 0;
+                for (let j = 0; j < n; j++)
+                    acc += row[j] * dVec[j];
+                dSd += di * acc;
+            }
+            const curv = penW * dSd;
+            const gamma = curv > 1e-12 ? Math.max(0, Math.min(1, gDotD / curv)) : 1.0;
+            for (let i = 0; i < n; i++) {
+                x[i] = Math.max(0, Math.min(1, x[i] + gamma * dVec[i]));
+            }
+        }
+        // Round continuous weights to discrete top-k subset (honoring top-1 lock & minRelevanceRatio floor mask)
+        const ranked = Array.from({ length: n }, (_, i) => i);
+        ranked.sort((a, b) => {
+            if (lockTop1 && (a === 0 || b === 0))
+                return a === 0 ? -1 : 1;
+            const floorDiff = passesFloorArr[b] - passesFloorArr[a];
+            if (floorDiff !== 0)
+                return floorDiff;
+            const dw = x[b] - x[a];
+            if (Math.abs(dw) > 1e-9)
+                return dw;
+            return ordered[b].rel - ordered[a].rel || ordered[a].idx - ordered[b].idx;
+        });
+        return ranked.slice(0, k).map(i => {
+            const entry = ordered[i];
+            return {
+                ...entry.c,
+                docType: entry.hier.docType,
+                granularity: entry.hier.granularity,
+                diversityBucket: entry.hier.colorKey,
+                ccbqpWeight: Number(x[i].toFixed(4)),
+            };
+        });
+    }
     const colorCounts = new Map();
     const docTypeCounts = new Map();
     const outcomeCounts = new Map();

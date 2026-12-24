@@ -15,6 +15,16 @@ export interface QuestionMatch {
 }
 export declare const BM25_BODY_K1 = 1.2;
 export declare const BM25_BODY_BASE_WEIGHT = 1.5;
+export declare const BM25_BODY_MAX_WEIGHT: number;
+/** Default BM25+ lower-bound TF floor delta (arXiv:2407.03618 / Lv & Zhai). */
+export declare const BM25_PLUS_DELTA = 0.75;
+/**
+ * Computes BM25/BM25+ body term weight with exact cap < BM25_BODY_MAX_WEIGHT (3.30).
+ * Rescaling by (k1 + 1) / (k1 + 1 + delta) preserves exact legacy Okapi at delta = 0,
+ * stays monotonic in tf and delta, lifts penalized long docs relatively more than short
+ * docs, and prevents body matches from outranking question (3.8) or title (4.2) matches.
+ */
+export declare function computeBm25BodyWeight(tf: number, lenNorm: number, bm25PlusDelta?: number): number;
 export interface Bm25ItemPrep {
     breadcrumb: string;
     titleStr: string;
@@ -60,7 +70,11 @@ export declare function parseBodyTf(rawBodyTf: unknown): {
 export declare function buildDocumentBreadcrumb(it: unknown): string;
 export declare function prepItemBm25(it: any): Bm25ItemPrep;
 export declare function extractLexicalSubClauses(rawQ: string): QueryTokenization[];
-export declare function bm25fScore(item: any, qTokObj: QueryTokenization, rawQ: string, idfMap: Record<string, number>, avgDocLen?: number, precomputedSubClauses?: QueryTokenization[]): Bm25ScoreResult;
+export interface Bm25fOptions {
+    /** BM25+ lower-bound term-frequency delta (arXiv:2407.03618 / Lv & Zhai). Defaults to 0 (legacy Okapi). */
+    bm25PlusDelta?: number;
+}
+export declare function bm25fScore(item: any, qTokObj: QueryTokenization, rawQ: string, idfMap: Record<string, number>, avgDocLen?: number, precomputedSubClauses?: QueryTokenization[], opts?: Bm25fOptions): Bm25ScoreResult;
 export declare function detectClausePolarity(clauseText: string, { isRoot, isTrapLens }?: {
     isRoot?: boolean;
     isTrapLens?: boolean;

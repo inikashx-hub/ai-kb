@@ -44,6 +44,13 @@ test('server-credential-broker strips host secrets while preserving broker-allow
   const sanitized = buildBrokerSanitizedEnv({
     PATH: '/usr/bin',
     HOME: '/tmp',
+    NODE_USE_ENV_PROXY: '1',
+    HTTP_PROXY: 'http://proxy.internal:8080',
+    HTTPS_PROXY: 'http://proxy.internal:8443',
+    NO_PROXY: 'localhost,127.0.0.1',
+    http_proxy: 'http://proxy.internal:8080',
+    https_proxy: 'http://proxy.internal:8443',
+    no_proxy: 'localhost,127.0.0.1',
     GEMINI_API_KEY: 'kept-for-broker',
     GEMINI_API_KEY_1: 'kept-slot-1',
     DATABASE_URL: 'postgres://secret',
@@ -51,6 +58,13 @@ test('server-credential-broker strips host secrets while preserving broker-allow
     CUSTOM_FLAG: '1',
   }, ['CUSTOM_FLAG']);
   assert.equal(sanitized.PATH, '/usr/bin');
+  assert.equal(sanitized.NODE_USE_ENV_PROXY, '1');
+  assert.equal(sanitized.HTTP_PROXY, 'http://proxy.internal:8080');
+  assert.equal(sanitized.HTTPS_PROXY, 'http://proxy.internal:8443');
+  assert.equal(sanitized.NO_PROXY, 'localhost,127.0.0.1');
+  assert.equal(sanitized.http_proxy, 'http://proxy.internal:8080');
+  assert.equal(sanitized.https_proxy, 'http://proxy.internal:8443');
+  assert.equal(sanitized.no_proxy, 'localhost,127.0.0.1');
   assert.equal(sanitized.GEMINI_API_KEY, 'kept-for-broker');
   assert.equal(sanitized.GEMINI_API_KEY_1, 'kept-slot-1');
   assert.equal(sanitized.CUSTOM_FLAG, '1');

@@ -5,6 +5,10 @@ export declare function facetToVecReason(bestFacet: string): string;
 /**
  * Capacity-Capped + Boilerplate-Spike-Resilient + Cardinality-Calibrated Multi-Vector MaxSim.
  */
+/** Default temperature τ for mean-calibrated Smooth-MaxSim LogSumExp (arXiv:2604.05253). */
+export declare const SMOOTH_MAX_DEFAULT_TEMP = 0.2;
+/** Default blend factor β ∈ [0, 1] between hard MaxSim and mean-calibrated LSE. */
+export declare const SMOOTH_MAX_DEFAULT_BLEND = 0.35;
 export declare function scoreChamferMultiVec(queryVecs: any[], docVecs: any[], opts?: {
     clauseWeights?: number[];
     clauseSigns?: number[];
@@ -17,6 +21,10 @@ export declare function scoreChamferMultiVec(queryVecs: any[], docVecs: any[], o
     cardinalityNorm?: boolean;
     hubPenalty?: boolean;
     hubLambda?: number;
+    /** Mean-calibrated LogSumExp temperature τ (arXiv:2604.05253). Omit or <= 0 to disable. */
+    smoothMaxTemp?: number;
+    /** Blend factor β ∈ [0, 1] between hard MaxSim and mean-calibrated LSE (guaranteed <= hardMax). */
+    smoothMaxBlend?: number;
 }): {
     chamfer: number;
     rawChamfer: number;
@@ -33,6 +41,7 @@ export declare function scoreChamferMultiVec(queryVecs: any[], docVecs: any[], o
     hubAdjusted: boolean;
     negPenalty: number;
     signedApplied: boolean;
+    smoothApplied: boolean;
 };
 export declare function siftMaxEstimateBinary({ queryVecs, qSignWords, queryPairCos, docVecs, dim, boundMargin, conformalCurve, docVecIndices, clauseActiveMasks, pcaPrunedFloor, b1Rot, b1RotSeed, clauseSigns, signedMaxSim, }: {
     queryVecs: any[];
@@ -77,6 +86,7 @@ export declare function siftMaxScoreItem({ queryVecs, qSignWords, queryPairCos, 
     hubAdjusted: boolean;
     negPenalty: number;
     signedApplied: boolean;
+    smoothApplied: boolean;
     binEst: number;
     binUpper: number;
     pruned: boolean;

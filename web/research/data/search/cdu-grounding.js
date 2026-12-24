@@ -328,6 +328,7 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
     if (!diverse || sortedUnits.length <= 1) {
         return finalizeUnits(sortedUnits.slice(0, maxUnits));
     }
+    const resolvedSelectionMode = opts.diversityMode ?? opts.selectionMode;
     return finalizeUnits(selectDiverseCandidates(sortedUnits, {
         maxSelect: maxUnits,
         minSelect: opts.minUnits ?? opts.minSelect ?? 2,
@@ -338,6 +339,8 @@ export function stitchCoherentDocumentUnits(selectedCandidates = [], poolCandida
         maxPerColor: opts.maxPerColor ?? 1,
         preserveTop1: true,
         allowSameBaseDocSiblings: false,
+        ...(resolvedSelectionMode !== undefined ? { selectionMode: resolvedSelectionMode } : {}),
+        ...(opts.ccbqpIterations !== undefined ? { ccbqpIterations: opts.ccbqpIterations } : {}),
     }));
 }
 export function mergeCoherentUnitTexts(partRecords = [], anchorQuery = "", maxChars = 4800) {

@@ -971,12 +971,168 @@ def is_non_chat_compendium(text: str) -> bool:
     return is_structured_qa
 
 
+def extract_window_context_hint(window_text: str, max_len: int = 72) -> str:
+    """
+    Zero-LLM deterministic contextual hint for a chunk window (arXiv:2504.19754):
+    Extracts the first compact markdown heading, bold subheader, numbered question/section,
+    or markdown table header without rewriting chunk content.
+    """
+    lines = [raw_ln.strip() for raw_ln in str(window_text or "").splitlines()[:8] if raw_ln.strip()]
+    for ln in lines:
+        m = re.match(r"^#{1,6}\s+(.+)$", ln)
+        if m:
+            hint = re.sub(r"[*_`]+", "", m.group(1)).strip()
+            if hint:
+                return hint[:max_len].strip()
+        if ln.startswith("**") and ln.endswith("**") and 4 <= len(ln) <= max_len + 4:
+            hint = ln.strip("* ").strip()
+            if hint:
+                return hint[:max_len].strip()
+    for ln in lines:
+        if ln.startswith("|") and ln.endswith("|") and not re.match(r"^\|[\s:\-|]+\|$", ln):
+            cols = [re.sub(r"[*_`]+", "", c).strip() for c in ln.strip("|").split("|") if c.strip()]
+            if len(cols) >= 2:
+                return ("Table: " + ", ".join(cols[:4]))[:max_len].strip()
+        m_num = re.match(r"^(?:Q\d+[.):]\s+|(?:\d+\.)+\s+[A-Z]).+$", ln)
+        if m_num:
+            clean = re.sub(r"[*_`]+", "", ln).strip()
+            if clean:
+                return clean[:max_len].strip()
+    return ""
+
+
+def extract_part1_context_anchor(first_text: str, max_len: int = 160) -> str:
+    """
+    Extract a compact deterministic anchor from Part 1 of a chapter/doc:
+    table column names (if a table appears early) plus the first key formula/rule/stem line,
+    capped cleanly at ~160 chars so mid-chapter slices (Part 2..N) retain schema & rules.
+    """
+    cols_part = ""
+    rule_part = ""
+    for raw_ln in str(first_text or "").splitlines()[:24]:
+        ln = raw_ln.strip()
+        if not ln or ln.startswith(("Chapter:", "Context:", "Anchor:", "Prev:", "<!--")):
+            continue
+        if ln.startswith("|") and ln.endswith("|"):
+            if not re.match(r"^\|[\s:\-|]+\|$", ln) and not cols_part:
+                cols = [re.sub(r"[*_`]+", "", c).strip() for c in ln.strip("|").split("|") if c.strip()]
+                if len(cols) >= 2:
+                    cols_part = ("Cols: " + ", ".join(cols[:5]))[:76].strip()
+            continue
+        if re.match(r"^#{1,6}\s+", ln) or re.match(r"^[\-*_]{3,}$", ln):
+            continue
+        clean = re.sub(r"[*_`]+", "", ln).lstrip("-•* ").strip()
+        clean = " ".join(clean.replace("|", " ").split())
+        if len(clean) >= 16 and not rule_part:
+            rule_part = clean
+        if cols_part and rule_part:
+            break
+
+    if cols_part and rule_part:
+        joined = f"{cols_part}; {rule_part}"
+    else:
+        joined = cols_part or rule_part
+    if len(joined) <= max_len:
+        return joined
+    cut = joined[: max_len - 3].rsplit(" ", 1)[0].strip()
+    return (cut or joined[: max_len - 3]).strip() + "..."
+
+
+def extract_prev_slice_tail(prev_text: str, max_len: int = 120) -> str:
+    """
+    Extract the last non-empty sentence/clause from Part i-1 so mid-chapter slices preserve
+    local referent continuity across chunk boundaries.
+    """
+    clean_lines: list[str] = []
+    for raw_ln in str(prev_text or "").splitlines():
+        ln = raw_ln.strip()
+        if not ln or ln.startswith(("Chapter:", "Context:", "Anchor:", "Prev:", "<!--")):
+            continue
+        if re.match(r"^[\-*_=]{3,}$", ln):
+            continue
+        clean_lines.append(ln)
+    if not clean_lines:
+        return ""
+    tail_block = " ".join(clean_lines[-3:])
+    tail_block = re.sub(r"[*_`]+", "", tail_block)
+    tail_block = " ".join(tail_block.replace("|", " ").split()).strip()
+    if not tail_block:
+        return ""
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", tail_block) if s.strip()]
+    last_sent = sentences[-1] if sentences else tail_block
+    if len(last_sent) <= max_len:
+        return last_sent
+    tail_slice = last_sent[-(max_len - 3) :]
+    if " " in tail_slice:
+        tail_slice = tail_slice.split(" ", 1)[1]
+    return "..." + tail_slice.strip()
+
+
+def _strip_slice_prefix_lines(text: str) -> str:
+    lines = str(text or "").splitlines()
+    idx = 0
+    while idx < len(lines) and (
+        lines[idx].startswith("Chapter: ")
+        or lines[idx].startswith("Context: ")
+        or lines[idx].startswith("Anchor: ")
+        or lines[idx].startswith("Prev: ")
+    ):
+        idx += 1
+    return "\n".join(lines[idx:]).lstrip("\n")
+
+
+def _build_contextual_slice_header(
+    ch_title: str,
+    idx: int,
+    tot: int,
+    doc_context_prefix: str = "",
+    window_hint: str = "",
+    part1_anchor: str = "",
+    prev_tail: str = "",
+) -> str:
+    parts: list[str] = []
+    doc_ctx = " ".join(str(doc_context_prefix or "").replace("|", " ").split())[:80].strip()
+    if doc_ctx:
+        parts.append(doc_ctx)
+    ch_clean = " ".join(str(ch_title or "").replace("|", " ").split())[:80].strip()
+    if ch_clean and ch_clean.lower() != doc_ctx.lower():
+        parts.append(ch_clean)
+    hint_clean = " ".join(str(window_hint or "").replace("|", " ").split())[:72].strip()
+    if hint_clean and hint_clean.lower() not in {p.lower() for p in parts}:
+        parts.append(hint_clean)
+    suffix = f" (Part {idx}/{tot})" if tot > 1 else ""
+    header_lines: list[str] = []
+    if parts:
+        header_lines.append(f"Context: {' | '.join(parts)}{suffix}")
+    else:
+        header_lines.append(f"Chapter: {ch_title}{suffix}")
+
+    if idx > 1 and tot > 1:
+        anchor_clean = " ".join(str(part1_anchor or "").split())[:160].strip()
+        if anchor_clean and anchor_clean.lower() not in (hint_clean.lower(), ch_clean.lower()):
+            header_lines.append(f"Anchor: {anchor_clean}")
+        tail_clean = " ".join(str(prev_tail or "").split())[:120].strip()
+        if tail_clean and tail_clean.lower() != anchor_clean.lower():
+            header_lines.append(f"Prev: {tail_clean}")
+
+    return "\n".join(header_lines) + "\n"
+
+
 def slice_chapter_body(
-    ch_num: int, ch_title: str, body: str, base_char_start: int, max_windows: int = 12
+    ch_num: int,
+    ch_title: str,
+    body: str,
+    base_char_start: int,
+    max_windows: int = 12,
+    doc_context_prefix: str = "",
+    include_context_prefix: bool = False,
 ) -> list[tuple[int, int, int, str, str, int, int]]:
     """
     Sub-slice a long chapter into line-aligned overlapping windows so Q6-Q120+
     inside 40KB+ chapters get full semantic vector coverage with exact char spans.
+    When `include_context_prefix=True` or `doc_context_prefix` is non-empty,
+    prepends a compact deterministic `Context: <doc> | <chapter> | <heading>` header plus,
+    for mid-chapter slices (`Part > 1`), the compact Part-1 anchor and previous-slice tail sentence.
     Returns list of (ch_num, sub_idx, sub_total, ch_title, text, char_start, char_end).
     """
     stripped = body.strip()
@@ -986,14 +1142,37 @@ def slice_chapter_body(
     trail_ws = len(body) - len(body.rstrip())
     clean_start = base_char_start + lead_ws
     clean_end = base_char_start + len(body) - trail_ws
+    use_ctx = bool(include_context_prefix or str(doc_context_prefix or "").strip())
 
-    prefix_base = f"Chapter: {ch_title}\n"
+    if use_ctx:
+        prefix_base = _build_contextual_slice_header(
+            ch_title, 1, 1, doc_context_prefix, extract_window_context_hint(stripped)
+        )
+    else:
+        prefix_base = f"Chapter: {ch_title}\n"
     if len(prefix_base) + len(stripped) <= MAX_EMBED_TEXT_CHARS:
         txt = (prefix_base + stripped)[:MAX_EMBED_TEXT_CHARS]
         return [(ch_num, 1, 1, ch_title, txt, clean_start, clean_end)]
 
     lines = body.splitlines(keepends=True)
-    header_budget = len(f"Chapter: {ch_title} (Part 99/99)\n")
+    header_budget = (
+        min(
+            520,
+            len(
+                _build_contextual_slice_header(
+                    ch_title,
+                    99,
+                    99,
+                    doc_context_prefix,
+                    "X" * 48,
+                    part1_anchor="A" * 160,
+                    prev_tail="P" * 120,
+                )
+            ),
+        )
+        if use_ctx
+        else len(f"Chapter: {ch_title} (Part 99/99)\n")
+    )
     budget = max(800, MAX_EMBED_TEXT_CHARS - header_budget)
     overlap_budget = min(180, budget // 4)
 
@@ -1058,9 +1237,22 @@ def slice_chapter_body(
         windows = [windows[int(i * step)] for i in range(cap)]
 
     tot = len(windows)
+    part1_anchor = extract_part1_context_anchor(windows[0][0]) if (use_ctx and windows) else ""
     out = []
     for idx, (w_txt, c0, c1) in enumerate(windows, 1):
-        hdr = f"Chapter: {ch_title} (Part {idx}/{tot})\n" if tot > 1 else prefix_base
+        if use_ctx:
+            prev_tail = extract_prev_slice_tail(windows[idx - 2][0]) if idx > 1 else ""
+            hdr = _build_contextual_slice_header(
+                ch_title,
+                idx,
+                tot,
+                doc_context_prefix,
+                extract_window_context_hint(w_txt),
+                part1_anchor=part1_anchor if idx > 1 else "",
+                prev_tail=prev_tail,
+            )
+        else:
+            hdr = f"Chapter: {ch_title} (Part {idx}/{tot})\n" if tot > 1 else prefix_base
         out.append((ch_num, idx, tot, ch_title, (hdr + w_txt)[:MAX_EMBED_TEXT_CHARS], c0, c1))
     return out
 
@@ -1216,7 +1408,17 @@ def split_kb_chapters(txt: str, book_stem: str = "") -> list[tuple[int, int, int
     for ch_num, ch_title, chunks in raw_sections:
         ch_windows: list[tuple[int, int, int, str, str, int, int]] = []
         for body_raw, c0, _c1 in chunks:
-            ch_windows.extend(slice_chapter_body(ch_num, ch_title, body_raw, c0, max_windows=MAX_KB_PER_CHAPTER_VECTORS))
+            ch_windows.extend(
+                slice_chapter_body(
+                    ch_num,
+                    ch_title,
+                    body_raw,
+                    c0,
+                    max_windows=MAX_KB_PER_CHAPTER_VECTORS,
+                    doc_context_prefix=book_stem,
+                    include_context_prefix=True,
+                )
+            )
         if ch_windows:
             all_ch_windows.append((ch_num, ch_title, ch_windows))
 
@@ -1239,9 +1441,19 @@ def split_kb_chapters(txt: str, book_stem: str = "") -> list[tuple[int, int, int
             step = len(ch_windows) / float(cap)
             ch_windows = [ch_windows[int(i * step)] for i in range(cap)]
         tot = len(ch_windows)
-        for s_idx, w in enumerate(ch_windows, 1):
-            body_part = w[4].split("\n", 1)[1] if w[4].startswith("Chapter: ") and "\n" in w[4] else w[4]
-            hdr = f"Chapter: {ch_title} (Part {s_idx}/{tot})\n" if tot > 1 else f"Chapter: {ch_title}\n"
+        raw_bodies = [_strip_slice_prefix_lines(w[4]) for w in ch_windows]
+        part1_anchor = extract_part1_context_anchor(raw_bodies[0]) if raw_bodies else ""
+        for s_idx, (w, body_part) in enumerate(zip(ch_windows, raw_bodies), 1):
+            prev_tail = extract_prev_slice_tail(raw_bodies[s_idx - 2]) if s_idx > 1 else ""
+            hdr = _build_contextual_slice_header(
+                ch_title,
+                s_idx,
+                tot,
+                doc_context_prefix=book_stem,
+                window_hint=extract_window_context_hint(body_part),
+                part1_anchor=part1_anchor if s_idx > 1 else "",
+                prev_tail=prev_tail,
+            )
             slices.append((ch_num, s_idx, tot, ch_title, (hdr + body_part)[:MAX_EMBED_TEXT_CHARS], w[5], w[6]))
 
     return slices[:MAX_KB_CHAPTER_VECTORS]
@@ -1291,7 +1503,7 @@ def add_compendium_doc(
         )
         prefixed, sha = make_embed_payload(f"{clean_title} - {lbl}", body_for_payload)
         if sub_idx == 1 and len(snippet_samples) < 12:
-            snippet_samples.append(f"{ch_title}: {body_for_payload[:380]}")
+            snippet_samples.append(f"{ch_title}: {_strip_slice_prefix_lines(body_for_payload)[:380]}")
         unit_ids.append(uid)
         embed_units.append({
             "unit_id": uid,
@@ -1374,7 +1586,16 @@ def add_sliced_doc_units(
         })
         return [base_uid]
 
-    slices = slice_chapter_body(seg_idx, doc_title, raw_body, 0, max_windows=max_windows)
+    doc_ctx = f"{exam.upper()} {subj}".strip()
+    slices = slice_chapter_body(
+        seg_idx,
+        doc_title,
+        raw_body,
+        0,
+        max_windows=max_windows,
+        doc_context_prefix=doc_ctx,
+        include_context_prefix=True,
+    )
     unit_ids: list[str] = []
     for _ch, sub_idx, sub_total, _ch_title, ch_text, c_start, c_end in slices:
         uid = base_uid if sub_total == 1 else f"{base_uid}_s{sub_idx:02d}"

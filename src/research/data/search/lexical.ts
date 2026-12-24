@@ -55,6 +55,25 @@ export interface QuestionMatch {
 export const BM25_BODY_K1 = 1.2;
 // Smoothly caps saturated body weight at 1.5 * (1.2 + 1) = 3.30, strictly below qWords (3.8) and titleWords (4.2).
 export const BM25_BODY_BASE_WEIGHT = 1.5;
+export const BM25_BODY_MAX_WEIGHT = BM25_BODY_BASE_WEIGHT * (BM25_BODY_K1 + 1);
+/** Default BM25+ lower-bound TF floor delta (arXiv:2407.03618 / Lv & Zhai). */
+export const BM25_PLUS_DELTA = 0.75;
+
+/**
+ * Computes BM25/BM25+ body term weight with exact cap < BM25_BODY_MAX_WEIGHT (3.30).
+ * Rescaling by (k1 + 1) / (k1 + 1 + delta) preserves exact legacy Okapi at delta = 0,
+ * stays monotonic in tf and delta, lifts penalized long docs relatively more than short
+ * docs, and prevents body matches from outranking question (3.8) or title (4.2) matches.
+ */
+export function computeBm25BodyWeight(tf: number, lenNorm: number, bm25PlusDelta = 0): number {
+  if (!Number.isFinite(tf) || tf <= 0) return 0;
+  const effLenNorm = Number.isFinite(lenNorm) && lenNorm > 0 ? lenNorm : 1;
+  const delta = Number.isFinite(bm25PlusDelta) && bm25PlusDelta > 0 ? bm25PlusDelta : 0;
+  const tfSat = (tf * (BM25_BODY_K1 + 1)) / (tf + BM25_BODY_K1 * effLenNorm);
+  if (delta === 0) return BM25_BODY_BASE_WEIGHT * tfSat;
+  const normScale = (BM25_BODY_K1 + 1) / (BM25_BODY_K1 + 1 + delta);
+  return BM25_BODY_BASE_WEIGHT * normScale * (tfSat + delta);
+}
 
 export interface Bm25ItemPrep {
   breadcrumb: string;
@@ -414,13 +433,19 @@ export function extractLexicalSubClauses(rawQ: string): QueryTokenization[] {
   return out.length >= 2 ? out : [];
 }
 
+export interface Bm25fOptions {
+  /** BM25+ lower-bound term-frequency delta (arXiv:2407.03618 / Lv & Zhai). Defaults to 0 (legacy Okapi). */
+  bm25PlusDelta?: number;
+}
+
 export function bm25fScore(
   item: any,
   qTokObj: QueryTokenization,
   rawQ: string,
   idfMap: Record<string, number>,
   avgDocLen = 280,
-  precomputedSubClauses?: QueryTokenization[]
+  precomputedSubClauses?: QueryTokenization[],
+  opts?: Bm25fOptions
 ): Bm25ScoreResult {
   const { origTokens, synTokens } = qTokObj;
   if (!origTokens.length) {
@@ -472,6 +497,10 @@ export function bm25fScore(
     }
   }
 
+  const bm25PlusDelta = Number.isFinite(Number(opts?.bm25PlusDelta))
+    ? Math.max(0, Number(opts?.bm25PlusDelta))
+    : 0;
+
   const scoreGroup = (toks: string[], mult: number, isOrig: boolean) => {
     toks.forEach(t => {
       const idf = idfMap[t] || 1.2;
@@ -484,7 +513,7 @@ export function bm25fScore(
       if (bm.metaWords.has(t)) { maxW = Math.max(maxW, 2.8); fieldCount++; }
       if (bm.bodyWords.has(t)) {
         const tf = Math.max(1, bm.bodyTfMap.get(t) || 1);
-        const bodyW = BM25_BODY_BASE_WEIGHT * ((tf * (BM25_BODY_K1 + 1)) / (tf + BM25_BODY_K1 * lenNorm));
+        const bodyW = computeBm25BodyWeight(tf, lenNorm, bm25PlusDelta);
         if (bodyW > maxW) {
           maxW = bodyW;
           bestFromBody = true;

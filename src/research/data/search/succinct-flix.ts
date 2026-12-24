@@ -1,6 +1,9 @@
 // MUVERA FDE sparse/succinct codecs, Elias-Fano sorted arrays, QuadRankBitVec, RRRBitVec, and FLIX shard index.
 
 import {
+  BM25_BODY_MAX_WEIGHT,
+  BM25_PLUS_DELTA,
+  computeBm25BodyWeight,
   simpleStem,
   editDistLE,
   prepItemBm25,
@@ -63,7 +66,30 @@ export function buildMuveraProjectionTables(cfg: any = {}) {
     }
     if (allFinite && hasNonZero) meanVec = mv;
   }
-  return { dim, reps, ksim, proj, nBuckets: 1 << ksim, fdeDim: reps * (1 << ksim) * proj, hMats, sVecs, pMaps, meanVec };
+  const topPcs: Float32Array[] = [];
+  if (Array.isArray(cfg.top_pcs)) {
+    for (const rawPc of cfg.top_pcs) {
+      if (!Array.isArray(rawPc) || rawPc.length !== dim) continue;
+      const pc = new Float32Array(dim);
+      let allFinite = true;
+      let normSq = 0;
+      for (let j = 0; j < dim; j++) {
+        const val = Number(rawPc[j]);
+        if (!Number.isFinite(val)) {
+          allFinite = false;
+          break;
+        }
+        pc[j] = val;
+        normSq += val * val;
+      }
+      if (allFinite && normSq > 1e-12) {
+        const inv = 1.0 / Math.sqrt(normSq);
+        for (let j = 0; j < dim; j++) pc[j] *= inv;
+        topPcs.push(pc);
+      }
+    }
+  }
+  return { dim, reps, ksim, proj, nBuckets: 1 << ksim, fdeDim: reps * (1 << ksim) * proj, hMats, sVecs, pMaps, meanVec, topPcs };
 }
 
 export const MUVERA_SPARSE_K = 192;
@@ -1173,6 +1199,9 @@ class FlixRuntimeIndex {
   avgDocLen: number;
   docLens: number[];
   fullVocab: boolean;
+  bm25pDelta: number;
+  bm25pScale: number;
+  bm25pWeights: Map<string, number[]>;
   predMasks: Map<string, QuadRankBitVec>;
   vbin: Uint8Array;
   numTerms: number;
@@ -1188,6 +1217,19 @@ class FlixRuntimeIndex {
     this.avgDocLen = Number(flixObj?.avg_dl) || 280;
     this.docLens = Array.isArray(flixObj?.dl) ? flixObj.dl : [];
     this.fullVocab = flixObj?.full_vocab !== false;
+    this.bm25pDelta = Number.isFinite(Number(flixObj?.bm25p_delta)) ? Math.max(0, Number(flixObj.bm25p_delta)) : 0;
+    this.bm25pScale = Number.isFinite(Number(flixObj?.bm25p_scale)) && Number(flixObj.bm25p_scale) > 0
+      ? Number(flixObj.bm25p_scale)
+      : BM25_BODY_MAX_WEIGHT;
+    this.bm25pWeights = new Map();
+    const rawBm25p = flixObj?.bm25p_w;
+    if (rawBm25p && typeof rawBm25p === "object") {
+      for (const [term, pairs] of Object.entries(rawBm25p)) {
+        if (Array.isArray(pairs) && pairs.length >= 2) {
+          this.bm25pWeights.set(term, pairs as number[]);
+        }
+      }
+    }
 
     this.predMasks = new Map();
     const rawPred = flixObj?.pred || {};
@@ -1374,6 +1416,38 @@ class FlixRuntimeIndex {
       }
     }
   }
+
+  get hasEagerBm25p(): boolean {
+    return this.bm25pWeights.size > 0;
+  }
+
+  /**
+   * Sums eager quantized BM25+ body weights across matched query terms (arXiv:2407.03618).
+   * Unmatched terms remain strictly 0 (BM25+ score-shift property).
+   */
+  scoreEagerBm25pBody(
+    tokens: string[],
+    idfMap: Record<string, number> = {},
+    mask: QuadRankBitVec | null = null
+  ): Float32Array {
+    const scores = new Float32Array(this.numDocs);
+    if (!this.bm25pWeights.size || !Array.isArray(tokens) || !tokens.length) return scores;
+    const invQuant = this.bm25pScale / 255;
+    for (const tok of tokens) {
+      if (!tok) continue;
+      const pairs = this.bm25pWeights.get(tok);
+      if (!pairs) continue;
+      const idf = Number.isFinite(Number(idfMap[tok])) ? Number(idfMap[tok]) : 1.2;
+      const scale = invQuant * idf;
+      for (let p = 0; p + 1 < pairs.length; p += 2) {
+        const docIdx = pairs[p];
+        if (docIdx < 0 || docIdx >= this.numDocs) continue;
+        if (mask && ((mask.words[docIdx >>> 5] >>> (docIdx & 31)) & 1) === 0) continue;
+        scores[docIdx] += pairs[p + 1] * scale;
+      }
+    }
+    return scores;
+  }
 }
 
 export function buildFlixShardIndex(shardData: any) {
@@ -1453,13 +1527,38 @@ export function buildFlixShardIndex(shardData: any) {
     predObj[k] = RRRBitVec.fromIndices(n, idxs).encodeB64();
   }
 
+  const avgDl = n > 0 ? Number((sumDl / n).toFixed(2)) : 280;
+  const denomAvg = Math.max(40, avgDl);
+  const bm25pW: Record<string, number[]> = {};
+  const bm25pScale = BM25_BODY_MAX_WEIGHT;
+  for (let i = 0; i < n; i++) {
+    const it = items[i] || {};
+    const bm = prepItemBm25(it);
+    const lenNorm = 0.72 + 0.28 * (docLens[i] / denomAvg);
+    for (const tok of bm.bodyWords) {
+      if (!tok) continue;
+      const tf = Math.max(1, bm.bodyTfMap.get(tok) || 1);
+      const w = computeBm25BodyWeight(tf, lenNorm, BM25_PLUS_DELTA);
+      const q = Math.max(1, Math.min(255, Math.round((w / bm25pScale) * 255)));
+      if (!bm25pW[tok]) bm25pW[tok] = [];
+      bm25pW[tok].push(i, q);
+    }
+  }
+  const sortedBm25pW: Record<string, number[]> = {};
+  for (const tok of Object.keys(bm25pW).sort()) {
+    sortedBm25pW[tok] = bm25pW[tok];
+  }
+
   const vbinBytes = encodeFlixBinaryV1(n, sortedTerms, postingWordsByTerm);
   const flix = {
     v: 1,
     n,
-    avg_dl: n > 0 ? Number((sumDl / n).toFixed(2)) : 280,
+    avg_dl: avgDl,
     dl: docLens,
     full_vocab: true,
+    bm25p_delta: BM25_PLUS_DELTA,
+    bm25p_scale: Number(bm25pScale.toFixed(4)),
+    bm25p_w: sortedBm25pW,
     pred: predObj,
     vbin: bytesToBase64(vbinBytes),
   };
@@ -1609,6 +1708,10 @@ export function queryFlixShard(shardData: any, {
       lexMatchMask: predMask,
       docLens: rt.docLens,
       avgDocLen: rt.avgDocLen,
+      bm25pDelta: rt.bm25pDelta,
+      hasEagerBm25p: rt.hasEagerBm25p,
+      scoreEagerBm25pBody: (tokens: string[], idfMap?: Record<string, number>) =>
+        rt.scoreEagerBm25pBody(tokens, idfMap, predMask),
       dfWordsByTok,
       termMaskForToken: (t: string) => {
         const w = rt.lookupExactWords(t);
@@ -1673,6 +1776,10 @@ export function queryFlixShard(shardData: any, {
     lexMatchMask,
     docLens: rt.docLens,
     avgDocLen: rt.avgDocLen,
+    bm25pDelta: rt.bm25pDelta,
+    hasEagerBm25p: rt.hasEagerBm25p,
+    scoreEagerBm25pBody: (tokens: string[], idfMap?: Record<string, number>) =>
+      rt.scoreEagerBm25pBody(tokens, idfMap, predMask),
     dfWordsByTok,
     termMaskForToken: (t: string) => {
       const cached = dfWordsByTok.get(t);

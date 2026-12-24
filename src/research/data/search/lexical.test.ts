@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import {
   BM25_BODY_BASE_WEIGHT,
   BM25_BODY_K1,
+  BM25_BODY_MAX_WEIGHT,
+  BM25_PLUS_DELTA,
   bm25fScore,
+  computeBm25BodyWeight,
   extractLexicalSubClauses,
   parseBodyTf,
   prepItemBm25,
@@ -55,6 +58,25 @@ test('bm25fScore rewards higher body_tf frequencies with sublinear BM25 saturati
   const titleOnly = bm25fScore({ title: 'Repo Overview', summary: 'Overview note.', questions: [] }, q, 'repo', idf, 20);
   assert.ok(extremeBody.score < questionOnly.score, 'extreme body TF must stay below exact question match');
   assert.ok(extremeBody.score < titleOnly.score, 'extreme body TF must stay below exact title match');
+
+  // BM25+ rescaling must preserve exact legacy delta=0, lift penalized long docs relatively more,
+  // and keep extreme body TF strictly below exact question (3.8) and title (4.2) matches for all deltas.
+  assert.equal(computeBm25BodyWeight(0, 1.0, BM25_PLUS_DELTA), 0);
+  assert.equal(
+    computeBm25BodyWeight(4, expectedLenNorm, 0),
+    BM25_BODY_BASE_WEIGHT * ((4 * (BM25_BODY_K1 + 1)) / (4 + BM25_BODY_K1 * expectedLenNorm))
+  );
+  for (const delta of [0.5, BM25_PLUS_DELTA, 1.0, 2.0]) {
+    assert.ok(computeBm25BodyWeight(500, 0.72, delta) < BM25_BODY_MAX_WEIGHT);
+    const extremePlus = bm25fScore({ ...base, body_tf: 'repo*500 policy*1' }, q, 'repo', idf, 20, undefined, { bm25PlusDelta: delta });
+    assert.ok(extremePlus.score < questionOnly.score, `BM25+ delta=${delta} extreme body TF must stay below exact question match`);
+    assert.ok(extremePlus.score < titleOnly.score, `BM25+ delta=${delta} extreme body TF must stay below exact title match`);
+    assert.ok(
+      computeBm25BodyWeight(1, 2.0, delta) / computeBm25BodyWeight(1, 2.0, 0) >
+      computeBm25BodyWeight(1, 0.72, delta) / computeBm25BodyWeight(1, 0.72, 0),
+      `BM25+ delta=${delta} must lift penalized long docs relatively more than short docs`
+    );
+  }
 });
 
 test('bm25fScore applies adjacent-bigram proximity bonus in order without cross-question bleed', () => {

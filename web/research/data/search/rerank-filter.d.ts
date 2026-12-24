@@ -22,15 +22,58 @@ export interface ChannelQualityResult {
     degraded: boolean;
     reason: ChannelQualityReason;
     count: number;
+    coverageRatio: number;
     peak: number;
+    secondPeak: number;
+    peakMargin: number;
     median: number;
     std: number;
     relativeGap: number;
 }
+/**
+ * Non-parametric Empirical CDF (ECDF) score normalization (arXiv:2610.30612).
+ * Maps active positive scores (> 0) to average-tie percentile ranks in (0, 1]
+ * without Gaussian assumptions; non-positive scores remain strictly 0.
+ */
+export declare function normalizeEmpiricalCdf(scores: ArrayLike<number>): number[];
 export declare function assessChannelQuality(scores: ArrayLike<number>, channel: RetrievalChannel, opts?: {
     minPositive?: number;
 }): ChannelQualityResult;
 export declare function rrfFuseCandidates(candidates: any[], useVectors?: boolean, opts?: Record<string, any>): any[];
+export type SufficiencyReason = "empty_candidates" | "strong_evidence" | "weak_top_match" | "flat_ranking_spread" | "missing_clause_coverage" | "insufficient_score";
+export type SufficiencyAction = "answer" | "escalate_web_or_abstain";
+export interface RetrievalSufficiencyResult {
+    sufficient: boolean;
+    recommendWebEscalation: boolean;
+    action: SufficiencyAction;
+    guidance: string;
+    score: number;
+    threshold: number;
+    reason: SufficiencyReason;
+    signals: {
+        top1Strength: number;
+        spreadScore: number;
+        clauseCoverage: number;
+        channelHealth: number;
+    };
+}
+/**
+ * Split-conformal calibration over negative (insufficient) retrieval scores.
+ * Returns the threshold upper-bounding false-sufficient rate by `alpha`.
+ */
+export declare function calibrateSufficiencyThreshold(negativeScores: number[], alpha?: number): number;
+/**
+ * Zero-LLM retrieval sufficiency gate inspired by Sufficient Context (arXiv:2411.06037)
+ * and TARG (arXiv:2511.09803), scoring signals already computed by the pipeline.
+ */
+export declare function evaluateRetrievalSufficiency(input?: {
+    candidates?: any[];
+    useVectors?: boolean;
+    degradedChannel?: RetrievalChannel | null;
+    minClauseSim?: number | null;
+    isMultiClause?: boolean;
+    threshold?: number;
+}): RetrievalSufficiencyResult;
 export declare function selectCandidatesForFinalFilter(candidates?: any[], opts?: Record<string, any>): {
     required: boolean;
     reason: string;

@@ -372,6 +372,7 @@ export function stitchCoherentDocumentUnits(
   if (!diverse || sortedUnits.length <= 1) {
     return finalizeUnits(sortedUnits.slice(0, maxUnits));
   }
+  const resolvedSelectionMode = opts.diversityMode ?? opts.selectionMode;
   return finalizeUnits(
     selectDiverseCandidates(sortedUnits, {
       maxSelect: maxUnits,
@@ -383,6 +384,8 @@ export function stitchCoherentDocumentUnits(
       maxPerColor: opts.maxPerColor ?? 1,
       preserveTop1: true,
       allowSameBaseDocSiblings: false,
+      ...(resolvedSelectionMode !== undefined ? { selectionMode: resolvedSelectionMode } : {}),
+      ...(opts.ccbqpIterations !== undefined ? { ccbqpIterations: opts.ccbqpIterations } : {}),
     })
   );
 }

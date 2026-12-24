@@ -1,36 +1,32 @@
-// Dual-hypergraph misconception index linking concept hyperedges to recurring error patterns.
-export function normalizeErrorCategory(raw) {
-    const s = String(raw || '').trim().toLowerCase();
-    if (!s)
-        return 'unknown';
-    if (/concept|gap|forgot|theory|rule|logic/.test(s))
-        return 'concept_gap';
-    if (/silly|careless|calc|arith|sign/.test(s))
-        return 'silly_mistake';
-    if (/formula|equation|identity/.test(s))
-        return 'formula_slip';
-    if (/time|speed|rush|timeout|slow/.test(s))
-        return 'time_pressure';
-    if (/misread|read|not\b|except|stem/.test(s))
-        return 'misread_stem';
-    if (/trap|distractor|confus|close/.test(s))
-        return 'trap_option';
-    return 'unknown';
-}
-export function normalizeConfidenceLevel(raw) {
-    const s = String(raw || '').trim().toLowerCase();
-    if (!s)
-        return 'unknown';
-    if (/high|sure|certain|100/.test(s))
-        return 'high';
-    if (/med|mod|50|70/.test(s))
-        return 'medium';
-    if (/low|unsure|weak/.test(s))
-        return 'low';
-    if (/guess|wild|random|0/.test(s))
-        return 'guess';
-    return 'unknown';
-}
+// Dual-hypergraph misconception index linking concept hyperedges to recurring error patterns and web traps.
+const CANONICAL_CONCEPT_SEEDS = [
+    { id: 'c:quant:percentage', subject: 'quant', label: 'Percentage Change & Base', tokens: ['percentage', 'percent', 'base', 'successive', 'change'] },
+    { id: 'c:quant:ratio', subject: 'quant', label: 'Ratio & Proportion', tokens: ['ratio', 'proportion', 'mixture', 'alligation'] },
+    { id: 'c:quant:si-ci', subject: 'quant', label: 'Simple & Compound Interest', tokens: ['simple', 'compound', 'interest', 'installment', 'rate'] },
+    { id: 'c:quant:profit-loss', subject: 'quant', label: 'Profit Loss & Discount', tokens: ['profit', 'loss', 'discount', 'markup', 'cost', 'selling'] },
+    { id: 'c:quant:tsd', subject: 'quant', label: 'Time Speed & Distance', tokens: ['time', 'speed', 'distance', 'train', 'boat', 'stream'] },
+    { id: 'c:quant:di', subject: 'quant', label: 'Data Interpretation', tokens: ['data', 'interpretation', 'chart', 'graph', 'caselet', 'table'] },
+    { id: 'c:reasoning:syllogism', subject: 'reasoning', label: 'Syllogism & Possibility', tokens: ['syllogism', 'possibility', 'only', 'few', 'conclusion'] },
+    { id: 'c:reasoning:puzzles', subject: 'reasoning', label: 'Seating & Floor Puzzles', tokens: ['puzzle', 'seating', 'floor', 'flat', 'arrangement', 'scheduling'] },
+    { id: 'c:reasoning:inequality', subject: 'reasoning', label: 'Coded Inequality', tokens: ['inequality', 'coded', 'either', 'neither'] },
+    { id: 'c:reasoning:critical', subject: 'reasoning', label: 'Critical Reasoning', tokens: ['assumption', 'inference', 'argument', 'course', 'action'] },
+    { id: 'c:english:grammar', subject: 'english', label: 'Error Spotting & Grammar', tokens: ['grammar', 'error', 'spotting', 'adjective', 'preposition', 'tense', 'verb'] },
+    { id: 'c:english:quantifiers', subject: 'english', label: 'Quantifiers & Modifiers', tokens: ['quantifier', 'quantifiers', 'few', 'little', 'much', 'many', 'countable'] },
+    { id: 'c:english:rc', subject: 'english', label: 'Reading Comprehension', tokens: ['reading', 'comprehension', 'passage', 'tone', 'inference'] },
+    { id: 'c:ga:monetary-policy', subject: 'general awareness', label: 'Monetary Policy & LAF Corridor', tokens: ['rbi', 'monetary', 'policy', 'mpc', 'repo', 'sdf', 'msf', 'laf', 'corridor', 'reverse'] },
+    { id: 'c:ga:reserve-ratios', subject: 'general awareness', label: 'CRR & SLR Reserve Ratios', tokens: ['crr', 'slr', 'cash', 'reserve', 'statutory', 'liquidity', 'interest'] },
+    { id: 'c:ga:basel', subject: 'general awareness', label: 'Basel III & Capital Adequacy', tokens: ['basel', 'crar', 'cet1', 'ccb', 'capital', 'tier', 'buffer'] },
+    { id: 'c:ga:psl', subject: 'general awareness', label: 'Priority Sector Lending', tokens: ['psl', 'priority', 'sector', 'lending', 'anbc', 'msme', 'agriculture'] },
+    { id: 'c:ga:payments', subject: 'general awareness', label: 'Payment Systems & NPCI', tokens: ['upi', 'npci', 'neft', 'rtgs', 'imps', 'cbdc', 'digital', 'rupee'] },
+    { id: 'c:ga:budget', subject: 'general awareness', label: 'Union Budget & Fiscal Policy', tokens: ['budget', 'fiscal', 'deficit', 'capex', 'gdp', 'revenue'] },
+    { id: 'c:descriptive:writing', subject: 'descriptive', label: 'Essay & Formal Letter', tokens: ['essay', 'letter', 'precis', 'descriptive', 'format'] },
+];
+const STOPWORD_LIST = [
+    'the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were',
+    'have', 'has', 'had', 'not', 'but', 'into', 'over', 'under', 'about', 'common',
+    'trap', 'mistake', 'students', 'often', 'confuse', 'watch', 'out', 'wrong',
+    'option', 'claiming', 'because', 'during', 'question', 'questions', 'check',
+];
 function slugify(raw) {
     return String(raw || '')
         .trim()
@@ -38,11 +34,369 @@ function slugify(raw) {
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '') || 'general';
 }
+function normalizeSubject(raw) {
+    const s = String(raw || '').trim().toLowerCase().replace(/[_-]+/g, ' ');
+    if (!s)
+        return 'general';
+    if (s === 'ga' || s.includes('general awareness') || s.includes('banking') || s.includes('current')) {
+        return 'general awareness';
+    }
+    if (s.includes('quant') || s.includes('math') || s === 'di')
+        return 'quant';
+    if (s.includes('reason'))
+        return 'reasoning';
+    if (s.includes('eng') || s.includes('verbal') || s.includes('rc'))
+        return 'english';
+    if (s.includes('desc'))
+        return 'descriptive';
+    if (s.includes('comp'))
+        return 'computer';
+    return s;
+}
 function extractTokens(raw) {
     return Array.from(new Set(String(raw || '')
         .toLowerCase()
         .split(/[^a-z0-9]+/)
-        .filter(t => t.length >= 3))).slice(0, 12);
+        .filter(t => t.length >= 2 && !STOPWORD_LIST.includes(t)))).slice(0, 16);
+}
+export function normalizeErrorCategory(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s)
+        return 'Unknown';
+    if (/concept|gap|forgot|theory|logic|confus/.test(s))
+        return 'Conceptual';
+    if (/calc|silly|careless|arith|sign|formula|equation|identity/.test(s))
+        return 'Calculation';
+    if (/read|misread|not\b|except|stem/.test(s))
+        return 'Reading';
+    if (/time|speed|rush|timeout|slow/.test(s))
+        return 'Time';
+    if (/trap|distractor|close/.test(s))
+        return 'Trap';
+    return String(raw).trim();
+}
+export function normalizeConfidenceLevel(raw) {
+    const s = String(raw || '').trim().toLowerCase();
+    if (!s)
+        return 'Unknown';
+    if (/high|sure|certain|100/.test(s))
+        return 'High';
+    if (/med|mod|50|70/.test(s))
+        return 'Med';
+    if (/low|unsure|weak/.test(s))
+        return 'Low';
+    if (/guess|wild|random|0/.test(s))
+        return 'Guess';
+    return 'Unknown';
+}
+function confRank(conf) {
+    const n = normalizeConfidenceLevel(conf);
+    if (n === 'High')
+        return 3;
+    if (n === 'Med')
+        return 2;
+    if (n === 'Low')
+        return 1;
+    return 0;
+}
+function stripFencedCodeBlocks(raw) {
+    return String(raw || '').replace(/```[\s\S]*?```/g, '');
+}
+export function parseTrackTagEntries(rawText, opts = {}) {
+    const clean = stripFencedCodeBlocks(rawText);
+    if (!clean.trim())
+        return [];
+    const source = String(opts.source || 'track');
+    const entries = [];
+    const tagRe = /\[(?:TRACK|MISTAKE|TRAP)\s*(?:\||:)\s*([^\]]+)\]/gi;
+    let m;
+    while ((m = tagRe.exec(clean)) !== null) {
+        const body = m[1].trim();
+        // Skip template placeholders containing angle-bracket tokens like <Exact Topic>
+        if (/<[^>]+>/.test(body))
+            continue;
+        const parts = body.split('|').map(s => s.trim()).filter(Boolean);
+        const fields = {};
+        for (const p of parts) {
+            const sep = p.includes(':') ? p.indexOf(':') : p.indexOf('=');
+            if (sep > 0) {
+                const k = p.slice(0, sep).trim().toLowerCase();
+                const v = p.slice(sep + 1).trim();
+                if (k && v)
+                    fields[k] = v;
+            }
+        }
+        const topic = fields.topic || parts[0] || 'General';
+        const subject = normalizeSubject(fields.subject || 'general');
+        const rawErr = fields.error || fields.errortype || fields.type || fields.trap || '';
+        entries.push({
+            subject,
+            topic,
+            errorType: normalizeErrorCategory(rawErr),
+            error: rawErr || normalizeErrorCategory(rawErr),
+            conf: normalizeConfidenceLevel(fields.conf || fields.confidence || ''),
+            action: fields.action || fields.fix || '',
+            platform: fields.platform || 'Self',
+            date: fields.date || new Date().toISOString().slice(0, 10),
+            source,
+            note: source,
+        });
+    }
+    return entries;
+}
+export function extractWebTrapPatterns(text, meta = {}) {
+    const clean = String(text || '');
+    if (!clean.trim())
+        return [];
+    const results = [];
+    const seen = new Set();
+    const subject = normalizeSubject(meta.subject || '');
+    const baseTopic = String(meta.topic || '').trim();
+    const sourceUrl = String(meta.url || '');
+    const sourceTitle = String(meta.title || '');
+    const date = String(meta.date || '').slice(0, 10);
+    const syllabusNodes = Array.isArray(meta.syllabusNodes) ? meta.syllabusNodes.map(String) : [];
+    const pushTrap = (trapText, pairSource, pairTarget, errorType) => {
+        const cleanTrap = trapText.replace(/\s+/g, ' ').trim();
+        if (cleanTrap.length < 8)
+            return;
+        const key = `${slugify(pairSource)}:${slugify(pairTarget)}:${slugify(cleanTrap.slice(0, 48))}`;
+        if (seen.has(key))
+            return;
+        seen.add(key);
+        const topic = baseTopic || pairSource || cleanTrap.split(/\s+/).slice(0, 4).join(' ');
+        results.push({
+            id: `wt:${slugify(topic)}:${key.slice(0, 40)}`,
+            subject,
+            topic,
+            normalizedTopic: slugify(topic),
+            errorType,
+            trapText: cleanTrap,
+            pairSource: pairSource.trim(),
+            pairTarget: pairTarget.trim(),
+            sourceUrl,
+            sourceTitle,
+            date,
+            syllabusNodes,
+            linkedConcepts: extractTokens(`${subject} ${topic} ${pairSource} ${pairTarget} ${cleanTrap}`),
+            occurrences: 1,
+        });
+    };
+    // Sentence-level scan for contrast pairs & distractor warnings
+    const sentences = clean.split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(Boolean);
+    for (const sent of sentences) {
+        if (results.length >= 12)
+            break;
+        const confuseMatch = sent.match(/\b(?:do\s+not|don't|never|often|commonly|frequently|usually|students?\s+often)?\s*confus(?:e|ed|ing)\s+([A-Za-z0-9][A-Za-z0-9\s/-]{1,40}?)\s+(?:with|and|vs\.?)\s+([A-Za-z0-9][A-Za-z0-9\s/-]{1,40}?)(?=[,;.]|\s+(?:because|which|while|whereas|during|when|in|as|for|that|since)\b|$)/i);
+        if (confuseMatch) {
+            pushTrap(sent, confuseMatch[1], confuseMatch[2], 'Conceptual');
+            continue;
+        }
+        if (/\b(?:without|no|not\s+any|free\s+of)\s+(?:any\s+)?(?:trap|pitfall|mistake|misconception)s?\b/i.test(sent)) {
+            continue;
+        }
+        const markerMatch = sent.match(/\b(?:common\s+(?:trap|mistake|pitfall|misconception)|watch\s+out\s+for|(?:trap|pitfall|misconception|distractor)\s*:)\s*(.{8,180})/i);
+        if (markerMatch) {
+            pushTrap(markerMatch[0], baseTopic, '', /confus|conceptual/i.test(sent) ? 'Conceptual' : 'Trap');
+        }
+    }
+    return results;
+}
+function normalizeWebTrapInput(raw) {
+    if (!raw || typeof raw !== 'object')
+        return null;
+    const t = raw;
+    const trapText = String(t.trapText || t.trap_text || t.note || t.error || '').trim();
+    const pairSource = String(t.pairSource || t.pair_source || '').trim();
+    const pairTarget = String(t.pairTarget || t.pair_target || '').trim();
+    if (!trapText && !pairTarget)
+        return null;
+    const topic = String(t.topic || pairSource || trapText.split(/\s+/).slice(0, 4).join(' ') || 'General').trim();
+    const normalizedTopic = String(t.normalizedTopic || t.normalized_topic || slugify(topic));
+    const subject = normalizeSubject(t.subject || '');
+    const tokens = Array.isArray(t.linkedConcepts)
+        ? t.linkedConcepts.map(String)
+        : Array.isArray(t.tokens)
+            ? t.tokens.map(String)
+            : extractTokens(`${subject} ${topic} ${pairSource} ${pairTarget} ${trapText}`);
+    return {
+        id: String(t.id || `wt:${normalizedTopic}:${slugify((pairTarget || trapText).slice(0, 32))}`),
+        subject,
+        topic,
+        normalizedTopic,
+        errorType: normalizeErrorCategory(t.errorType || t.error_type || 'Conceptual'),
+        trapText,
+        pairSource,
+        pairTarget,
+        sourceUrl: String(t.sourceUrl || t.source_url || ''),
+        sourceTitle: String(t.sourceTitle || t.source_title || ''),
+        date: String(t.date || '').slice(0, 10),
+        syllabusNodes: Array.isArray(t.syllabusNodes) ? t.syllabusNodes.map(String) : [],
+        linkedConcepts: tokens,
+        occurrences: Math.max(1, Number(t.occurrences || 1) || 1),
+    };
+}
+function finalizeDualHypergraph(version, conceptMap, errorInstanceMap, webTrapMap) {
+    const errorMap = new Map();
+    const bridgeMap = new Map();
+    let totalMistakes = 0;
+    let highConfCount = 0;
+    for (const c of conceptMap.values()) {
+        c.mistakeCount = 0;
+    }
+    for (const inst of errorInstanceMap.values()) {
+        totalMistakes += inst.count;
+        if (normalizeConfidenceLevel(inst.conf) === 'High')
+            highConfCount += inst.count;
+        const cid = `c:${slugify(inst.subject)}:${inst.normalizedTopic}`;
+        let concept = conceptMap.get(cid);
+        if (!concept) {
+            concept = {
+                id: cid,
+                label: inst.topic,
+                subject: inst.subject,
+                unitKey: `${slugify(inst.subject)}:${inst.normalizedTopic}`,
+                tokens: inst.tokens.length ? [...inst.tokens] : extractTokens(`${inst.subject} ${inst.topic}`),
+                mistakeCount: 0,
+            };
+            conceptMap.set(cid, concept);
+        }
+        concept.mistakeCount += inst.count;
+        const eid = `e:${slugify(String(inst.errorType))}:${inst.normalizedTopic}`;
+        let errorEdge = errorMap.get(eid);
+        if (!errorEdge) {
+            errorEdge = {
+                id: eid,
+                label: `${inst.topic} (${inst.errorType})`,
+                errorType: inst.errorType,
+                count: 0,
+                highConfCount: 0,
+                topAction: inst.action || '',
+            };
+            errorMap.set(eid, errorEdge);
+        }
+        errorEdge.count += inst.count;
+        if (normalizeConfidenceLevel(inst.conf) === 'High')
+            errorEdge.highConfCount += inst.count;
+        if (inst.action)
+            errorEdge.topAction = inst.action;
+        const bid = `${cid}|${eid}`;
+        const prevBridge = bridgeMap.get(bid);
+        if (prevBridge)
+            prevBridge.weight += inst.count;
+        else
+            bridgeMap.set(bid, { conceptHyperedgeId: cid, errorHyperedgeId: eid, weight: inst.count });
+    }
+    const conceptHyperedges = Array.from(conceptMap.values());
+    const errorHyperedges = Array.from(errorMap.values());
+    const errorInstances = Array.from(errorInstanceMap.values()).sort((a, b) => confRank(b.conf) - confRank(a.conf) || b.count - a.count);
+    const webTraps = Array.from(webTrapMap.values()).sort((a, b) => b.occurrences - a.occurrences);
+    const bridges = Array.from(bridgeMap.values()).sort((a, b) => b.weight - a.weight);
+    return {
+        version,
+        updatedAt: new Date().toISOString(),
+        conceptHyperedges,
+        errorHyperedges,
+        errorInstances,
+        webTraps,
+        bridges,
+        bridgeEdges: bridges,
+        stats: {
+            conceptHyperedgeCount: conceptHyperedges.length,
+            conceptCount: conceptHyperedges.length,
+            errorInstanceCount: errorInstances.length,
+            errorCount: errorHyperedges.length,
+            highConfCount,
+            webTrapCount: webTraps.length,
+            bridgeEdgeCount: bridges.length,
+            bridgeCount: bridges.length,
+            totalMistakes,
+        },
+    };
+}
+function seedConceptMap() {
+    const conceptMap = new Map();
+    for (const seed of CANONICAL_CONCEPT_SEEDS) {
+        conceptMap.set(seed.id, {
+            id: seed.id,
+            label: seed.label,
+            subject: seed.subject,
+            unitKey: seed.id.replace(/^c:/, ''),
+            tokens: [...seed.tokens],
+            mistakeCount: 0,
+        });
+    }
+    return conceptMap;
+}
+function mergeRowsIntoMaps(conceptMap, errorInstanceMap, webTrapMap, rows, rawWebTraps) {
+    for (const row of rows) {
+        if (!row || typeof row !== 'object')
+            continue;
+        const topic = String(row.topic || row.unitKey || 'General Concept').trim();
+        const subject = normalizeSubject(row.subject || '');
+        const normalizedTopic = slugify(topic);
+        const errorType = normalizeErrorCategory(row.errorType || row.error || row.trapSummary);
+        const conf = normalizeConfidenceLevel(row.conf || row.confidence);
+        const action = String(row.action || '').trim();
+        const key = `${slugify(subject)}:${normalizedTopic}:${slugify(String(errorType))}`;
+        const inc = Math.max(1, Number(row.count) || 1);
+        const tokens = extractTokens(`${subject} ${topic}`);
+        const prev = errorInstanceMap.get(key);
+        if (prev) {
+            prev.count += inc;
+            if (confRank(conf) >= confRank(prev.conf))
+                prev.conf = conf;
+            if (action)
+                prev.action = action;
+            if (row.date && String(row.date) > prev.date)
+                prev.date = String(row.date);
+            prev.tokens = Array.from(new Set([...prev.tokens, ...tokens]));
+        }
+        else {
+            errorInstanceMap.set(key, {
+                id: `ei:${key}`,
+                subject,
+                topic,
+                normalizedTopic,
+                errorType,
+                conf,
+                action,
+                platform: String(row.platform || 'Self'),
+                date: String(row.date || ''),
+                source: String(row.source || row.note || 'track'),
+                count: inc,
+                tokens,
+            });
+        }
+        const cid = `c:${slugify(subject)}:${normalizedTopic}`;
+        if (!conceptMap.has(cid)) {
+            conceptMap.set(cid, {
+                id: cid,
+                label: topic,
+                subject,
+                unitKey: `${slugify(subject)}:${normalizedTopic}`,
+                tokens,
+                mistakeCount: 0,
+            });
+        }
+    }
+    for (const rawTrap of rawWebTraps) {
+        const trap = normalizeWebTrapInput(rawTrap);
+        if (!trap)
+            continue;
+        const prev = webTrapMap.get(trap.id);
+        if (prev) {
+            prev.occurrences += trap.occurrences;
+            if (!prev.pairTarget && trap.pairTarget)
+                prev.pairTarget = trap.pairTarget;
+            if (!prev.sourceUrl && trap.sourceUrl)
+                prev.sourceUrl = trap.sourceUrl;
+            prev.linkedConcepts = Array.from(new Set([...prev.linkedConcepts, ...trap.linkedConcepts]));
+        }
+        else {
+            webTrapMap.set(trap.id, trap);
+        }
+    }
 }
 export function buildDualHypergraphIndex(input = {}) {
     const rows = [
@@ -51,247 +405,127 @@ export function buildDualHypergraphIndex(input = {}) {
         ...(Array.isArray(input?.tracks) ? input.tracks : []),
         ...(Array.isArray(input?.entries) ? input.entries : []),
     ];
-    const conceptMap = new Map();
-    const errorMap = new Map();
-    const bridgeMap = new Map();
-    let totalMistakes = 0;
-    for (const row of rows) {
-        if (!row || typeof row !== 'object')
-            continue;
-        const topicLabel = String(row.topic || row.unitKey || 'General Concept').trim();
-        const subject = String(row.subject || 'general').trim().toLowerCase();
-        const unitKey = String(row.unitKey || `${slugify(subject)}:${slugify(topicLabel)}`);
-        const cid = `c:${slugify(unitKey)}`;
-        const errCat = normalizeErrorCategory(row.errorType || row.error || row.trapSummary);
-        const conf = normalizeConfidenceLevel(row.conf || row.confidence);
-        const eid = `e:${errCat}:${slugify(String(row.trapSummary || row.error || row.note || errCat).slice(0, 48))}`;
-        const inc = Math.max(1, Number(row.count) || 1);
-        totalMistakes += inc;
-        let concept = conceptMap.get(cid);
-        if (!concept) {
-            concept = {
-                id: cid,
-                label: topicLabel,
-                subject,
-                unitKey,
-                tokens: extractTokens(`${subject} ${topicLabel}`),
-                mistakeCount: 0,
-            };
-            conceptMap.set(cid, concept);
-        }
-        concept.mistakeCount += inc;
-        let errorEdge = errorMap.get(eid);
-        if (!errorEdge) {
-            errorEdge = {
-                id: eid,
-                label: String(row.trapSummary || row.error || row.note || errCat.replace(/_/g, ' ')).trim(),
-                errorType: errCat,
-                count: 0,
-                highConfCount: 0,
-                topAction: String(row.action || '').trim(),
-            };
-            errorMap.set(eid, errorEdge);
-        }
-        errorEdge.count += inc;
-        if (conf === 'high')
-            errorEdge.highConfCount += inc;
-        if (!errorEdge.topAction && row.action)
-            errorEdge.topAction = String(row.action).trim();
-        const bid = `${cid}|${eid}`;
-        const bridge = bridgeMap.get(bid);
-        if (bridge)
-            bridge.weight += inc;
-        else
-            bridgeMap.set(bid, { conceptHyperedgeId: cid, errorHyperedgeId: eid, weight: inc });
-    }
-    const conceptHyperedges = Array.from(conceptMap.values());
-    const errorHyperedges = Array.from(errorMap.values());
-    const bridges = Array.from(bridgeMap.values()).sort((a, b) => b.weight - a.weight);
-    return {
-        version: 1,
-        updatedAt: new Date().toISOString(),
-        conceptHyperedges,
-        errorHyperedges,
-        bridges,
-        bridgeEdges: bridges,
-        stats: {
-            conceptCount: conceptHyperedges.length,
-            errorCount: errorHyperedges.length,
-            bridgeCount: bridges.length,
-            totalMistakes,
-        },
-    };
+    const rawWebTraps = Array.isArray(input?.webTraps) ? input.webTraps : [];
+    const conceptMap = seedConceptMap();
+    const errorInstanceMap = new Map();
+    const webTrapMap = new Map();
+    mergeRowsIntoMaps(conceptMap, errorInstanceMap, webTrapMap, rows, rawWebTraps);
+    return finalizeDualHypergraph(1, conceptMap, errorInstanceMap, webTrapMap);
 }
-export function mergeDualHypergraphDelta(base, deltaRows = []) {
-    const rebuilt = buildDualHypergraphIndex({ entries: deltaRows });
-    if (!base || typeof base !== 'object')
-        return rebuilt;
-    const conceptMap = new Map((base.conceptHyperedges || []).map(c => [c.id, { ...c, tokens: [...(c.tokens || [])] }]));
-    const errorMap = new Map((base.errorHyperedges || []).map(e => [e.id, { ...e }]));
-    const bridgeMap = new Map((base.bridges || base.bridgeEdges || []).map(b => [`${b.conceptHyperedgeId}|${b.errorHyperedgeId}`, { ...b }]));
-    for (const c of rebuilt.conceptHyperedges) {
-        const prev = conceptMap.get(c.id);
-        if (prev) {
-            prev.mistakeCount += c.mistakeCount;
-            prev.tokens = Array.from(new Set([...prev.tokens, ...c.tokens]));
+export function mergeDualHypergraphDelta(base, delta = []) {
+    const conceptMap = seedConceptMap();
+    const errorInstanceMap = new Map();
+    const webTrapMap = new Map();
+    if (base && typeof base === 'object') {
+        for (const c of base.conceptHyperedges || []) {
+            conceptMap.set(c.id, { ...c, tokens: [...(c.tokens || [])] });
         }
-        else {
-            conceptMap.set(c.id, c);
+        for (const ei of base.errorInstances || []) {
+            const key = `${slugify(ei.subject)}:${ei.normalizedTopic}:${slugify(String(ei.errorType))}`;
+            errorInstanceMap.set(key, { ...ei, tokens: [...(ei.tokens || [])] });
         }
-    }
-    for (const e of rebuilt.errorHyperedges) {
-        const prev = errorMap.get(e.id);
-        if (prev) {
-            prev.count += e.count;
-            prev.highConfCount += e.highConfCount;
-            if (!prev.topAction && e.topAction)
-                prev.topAction = e.topAction;
-        }
-        else {
-            errorMap.set(e.id, e);
+        for (const wt of base.webTraps || []) {
+            webTrapMap.set(wt.id, { ...wt, linkedConcepts: [...(wt.linkedConcepts || [])], syllabusNodes: [...(wt.syllabusNodes || [])] });
         }
     }
-    for (const b of rebuilt.bridges) {
-        const key = `${b.conceptHyperedgeId}|${b.errorHyperedgeId}`;
-        const prev = bridgeMap.get(key);
-        if (prev)
-            prev.weight += b.weight;
-        else
-            bridgeMap.set(key, b);
+    let rows = [];
+    let rawWebTraps = [];
+    if (Array.isArray(delta)) {
+        rows = delta;
     }
-    const conceptHyperedges = Array.from(conceptMap.values());
-    const errorHyperedges = Array.from(errorMap.values());
-    const bridges = Array.from(bridgeMap.values()).sort((a, b) => b.weight - a.weight);
-    return {
-        version: (base.version || 1) + 1,
-        updatedAt: new Date().toISOString(),
-        conceptHyperedges,
-        errorHyperedges,
-        bridges,
-        bridgeEdges: bridges,
-        stats: {
-            conceptCount: conceptHyperedges.length,
-            errorCount: errorHyperedges.length,
-            bridgeCount: bridges.length,
-            totalMistakes: (base.stats?.totalMistakes || 0) + rebuilt.stats.totalMistakes,
-        },
-    };
+    else if (delta && typeof delta === 'object') {
+        rows = [
+            ...(Array.isArray(delta.mistakes) ? delta.mistakes : []),
+            ...(Array.isArray(delta.traps) ? delta.traps : []),
+            ...(Array.isArray(delta.tracks) ? delta.tracks : []),
+            ...(Array.isArray(delta.entries) ? delta.entries : []),
+        ];
+        rawWebTraps = Array.isArray(delta.webTraps) ? delta.webTraps : [];
+    }
+    mergeRowsIntoMaps(conceptMap, errorInstanceMap, webTrapMap, rows, rawWebTraps);
+    return finalizeDualHypergraph((base?.version || 0) + 1, conceptMap, errorInstanceMap, webTrapMap);
 }
 export function lookupUnitMisconceptions(index, query = {}) {
-    const bridgeList = index?.bridges || index?.bridgeEdges || [];
-    if (!index || bridgeList.length === 0)
+    if (!index)
         return null;
     const limit = Math.max(1, Number(query.limit) || 6);
-    const qTokens = extractTokens(`${query.subject || ''} ${query.topic || ''} ${query.title || ''} ${query.topicKey || ''} ${query.unitKey || ''} ${(query.keywords || []).join(' ')} ${query.text || ''}`);
+    const qSubj = query.subject ? normalizeSubject(query.subject) : '';
+    const qTokens = extractTokens(`${query.topic || ''} ${query.title || ''} ${query.topicKey || ''} ${query.unitKey || ''} ${(query.keywords || []).join(' ')} ${query.text || ''}`);
+    const qTokenSet = new Set(qTokens);
     const qUnit = String(query.unitKey || query.topicKey || '').trim().toLowerCase();
-    const conceptById = new Map(index.conceptHyperedges.map(c => [c.id, c]));
-    const errorById = new Map(index.errorHyperedges.map(e => [e.id, e]));
+    const conceptById = new Map((index.conceptHyperedges || []).map(c => [c.id, c]));
+    const errorById = new Map((index.errorHyperedges || []).map(e => [e.id, e]));
+    const bridgeList = index.bridges || index.bridgeEdges || [];
     const scored = [];
     for (const bridge of bridgeList) {
         const concept = conceptById.get(bridge.conceptHyperedgeId);
         const error = errorById.get(bridge.errorHyperedgeId);
         if (!concept || !error)
             continue;
-        let score = bridge.weight * 0.25 + error.highConfCount * 0.4;
-        if (qUnit && concept.unitKey.toLowerCase() === qUnit)
-            score += 4;
-        if (query.subject && concept.subject.toLowerCase() === query.subject.trim().toLowerCase())
-            score += 1.5;
-        for (const qt of qTokens) {
-            if (concept.tokens.includes(qt))
-                score += 1.0;
+        const cSubj = normalizeSubject(concept.subject);
+        if (qSubj && qSubj !== 'general' && cSubj !== 'general' && qSubj !== cSubj)
+            continue;
+        let tokenHits = 0;
+        for (const tok of concept.tokens || []) {
+            if (qTokenSet.has(tok))
+                tokenHits += 1;
         }
-        if (score > 0.25)
-            scored.push({ concept, error, weight: bridge.weight, score: Number(score.toFixed(3)) });
+        const exactUnit = Boolean(qUnit && (concept.unitKey.toLowerCase() === qUnit || qUnit.includes(concept.unitKey.toLowerCase())));
+        if (!exactUnit && tokenHits === 0)
+            continue;
+        const score = tokenHits * 1.5 + (exactUnit ? 4.0 : 0) + bridge.weight * 0.35 + error.highConfCount * 0.8;
+        scored.push({ concept, error, weight: bridge.weight, score: Number(score.toFixed(3)) });
+    }
+    const matchedTraps = [];
+    for (const trap of index.webTraps || []) {
+        const tSubj = normalizeSubject(trap.subject);
+        if (qSubj && qSubj !== 'general' && tSubj !== 'general' && qSubj !== tSubj)
+            continue;
+        let hits = 0;
+        for (const tok of trap.linkedConcepts || []) {
+            if (qTokenSet.has(tok))
+                hits += 1;
+        }
+        if (hits === 0)
+            continue;
+        matchedTraps.push({ trap, score: hits * 1.4 + trap.occurrences * 0.25 });
     }
     const matches = scored.sort((a, b) => b.score - a.score).slice(0, limit);
-    if (matches.length === 0)
+    matchedTraps.sort((a, b) => b.score - a.score);
+    if (matches.length === 0 && matchedTraps.length === 0)
         return null;
-    const top = matches[0];
+    const matchedInstances = (index.errorInstances || []).filter(inst => {
+        const iSubj = normalizeSubject(inst.subject);
+        if (qSubj && qSubj !== 'general' && iSubj !== 'general' && qSubj !== iSubj)
+            return false;
+        return inst.tokens.some(t => qTokenSet.has(t));
+    }).sort((a, b) => confRank(b.conf) - confRank(a.conf) || b.count - a.count);
+    const topMatch = matches[0] || null;
+    const topInst = matchedInstances[0] || null;
+    const topTrap = matchedTraps[0]?.trap || null;
+    const hasHighConfMistake = Boolean((topMatch && topMatch.error.highConfCount > 0) ||
+        matchedInstances.some(i => normalizeConfidenceLevel(i.conf) === 'High'));
+    const dominantErrorType = topInst?.errorType || topMatch?.error.errorType || topTrap?.errorType || null;
+    const confusableNeighbor = (topTrap?.pairTarget ? topTrap.pairTarget : null) ||
+        (topTrap?.trapText ? topTrap.trapText : null) ||
+        (matches.length > 1 ? matches[1].concept.label : null);
+    const actionDrill = topInst?.action || topMatch?.error.topAction || null;
+    const exactTrap = topInst
+        ? `${hasHighConfMistake ? 'High-Conf ' : ''}${topInst.errorType} trap on ${topInst.topic}${topInst.count > 1 ? ` (${topInst.count}x)` : ''}`
+        : topTrap?.trapText || topMatch?.error.label || null;
+    const diagnosticPrompt = confusableNeighbor
+        ? `Contrast ${query.topic || query.title || 'this concept'} against ${confusableNeighbor}${actionDrill ? ` — drill: ${actionDrill}` : ''}.`
+        : actionDrill
+            ? `Avoid repeating ${dominantErrorType || 'past'} error — ${actionDrill}.`
+            : null;
     return {
         matches,
-        confusableNeighbor: matches.length > 1 ? matches[1].concept.label : null,
-        exactTrap: top ? top.error.label : null,
+        hasHighConfMistake,
+        dominantErrorType,
+        confusableNeighbor,
+        exactTrap,
+        actionDrill,
+        diagnosticPrompt,
     };
-}
-export function extractWebTrapPatterns(text) {
-    const clean = String(text || '');
-    if (!clean.trim())
-        return [];
-    const results = [];
-    const patterns = [
-        { re: /\b(?:common\s+mistake|pitfall|trap|watch\s+out|misconception)[:\-\s]+([^.\n]{8,140})/gi, errorType: 'trap_option', label: 'Trap' },
-        { re: /\b(?:do\s+not\s+confuse|confused\s+with|unlike)[:\-\s]+([^.\n]{8,140})/gi, errorType: 'concept_gap', label: 'Confusion' },
-    ];
-    for (const p of patterns) {
-        let m;
-        while ((m = p.re.exec(clean)) !== null) {
-            const note = m[1].trim();
-            if (!note)
-                continue;
-            results.push({
-                topic: note.split(/\s+/).slice(0, 4).join(' '),
-                errorType: p.errorType,
-                error: `${p.label}: ${note}`,
-                conf: 'medium',
-                note,
-            });
-            if (results.length >= 12)
-                return results;
-        }
-    }
-    return results;
-}
-export function parseTrackTagEntries(rawText, opts = {}) {
-    const clean = String(rawText || '');
-    if (!clean.trim())
-        return [];
-    const entries = [];
-    const tagRe = /\[(?:TRACK|MISTAKE|TRAP)\s*:\s*([^\]]+)\]/gi;
-    let m;
-    while ((m = tagRe.exec(clean)) !== null) {
-        const parts = m[1].split('|').map(s => s.trim());
-        const fields = {};
-        for (const p of parts) {
-            const eq = p.indexOf('=');
-            if (eq > 0)
-                fields[p.slice(0, eq).trim().toLowerCase()] = p.slice(eq + 1).trim();
-        }
-        const topic = fields.topic || parts[0] || 'General';
-        const subject = fields.subject || 'general';
-        const error = fields.error || fields.err || fields.trap || m[1].trim();
-        entries.push({
-            subject,
-            topic,
-            errorType: normalizeErrorCategory(fields.errortype || fields.type || error),
-            error,
-            conf: normalizeConfidenceLevel(fields.conf || fields.confidence || ''),
-            action: fields.action || fields.fix || '',
-            date: fields.date || new Date().toISOString().slice(0, 10),
-            note: opts.source || 'track',
-        });
-    }
-    if (entries.length === 0) {
-        for (const line of clean.split('\n')) {
-            const trimmed = line.replace(/^[-*]\s*/, '').trim();
-            if (!trimmed || trimmed.startsWith('#'))
-                continue;
-            if (trimmed.includes('|')) {
-                const cols = trimmed.split('|').map(s => s.trim()).filter(Boolean);
-                if (cols.length >= 2 && !/^[-:]+$/.test(cols[0])) {
-                    entries.push({
-                        subject: cols[0] || 'general',
-                        topic: cols[1] || 'General',
-                        error: cols[2] || trimmed,
-                        errorType: normalizeErrorCategory(cols[2] || trimmed),
-                        conf: normalizeConfidenceLevel(cols[3] || ''),
-                        action: cols[4] || '',
-                        note: opts.source || 'table',
-                    });
-                }
-            }
-        }
-    }
-    return entries;
 }
 //# sourceMappingURL=misconception-hypergraph.js.map

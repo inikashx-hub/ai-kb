@@ -116,6 +116,11 @@ function ensureChamferPairScratch(needed: number): void {
 /**
  * Capacity-Capped + Boilerplate-Spike-Resilient + Cardinality-Calibrated Multi-Vector MaxSim.
  */
+/** Default temperature τ for mean-calibrated Smooth-MaxSim LogSumExp (arXiv:2604.05253). */
+export const SMOOTH_MAX_DEFAULT_TEMP = 0.20;
+/** Default blend factor β ∈ [0, 1] between hard MaxSim and mean-calibrated LSE. */
+export const SMOOTH_MAX_DEFAULT_BLEND = 0.35;
+
 export function scoreChamferMultiVec(
   queryVecs: any[],
   docVecs: any[],
@@ -131,6 +136,10 @@ export function scoreChamferMultiVec(
     cardinalityNorm?: boolean;
     hubPenalty?: boolean;
     hubLambda?: number;
+    /** Mean-calibrated LogSumExp temperature τ (arXiv:2604.05253). Omit or <= 0 to disable. */
+    smoothMaxTemp?: number;
+    /** Blend factor β ∈ [0, 1] between hard MaxSim and mean-calibrated LSE (guaranteed <= hardMax). */
+    smoothMaxBlend?: number;
   } = {}
 ) {
   const nQ = queryVecs?.length || 0;
@@ -152,6 +161,7 @@ export function scoreChamferMultiVec(
       hubAdjusted: false,
       negPenalty: 0,
       signedApplied: false,
+      smoothApplied: false,
     };
   }
 
@@ -226,6 +236,14 @@ export function scoreChamferMultiVec(
   const pairQi = _chamferPairQi;
   const pairDi = _chamferPairDi;
 
+  const smoothTau = Number.isFinite(Number(opts.smoothMaxTemp)) ? Number(opts.smoothMaxTemp) : 0;
+  const smoothBeta = Number.isFinite(Number(opts.smoothMaxBlend))
+    ? Math.max(0, Math.min(1, Number(opts.smoothMaxBlend)))
+    : 0;
+  const useSmoothMax = smoothTau > 0 && smoothBeta > 0 && nDoc >= 2;
+  const clauseLse = useSmoothMax ? new Float32Array(nQ) : null;
+  const tmpClauseSims = useSmoothMax ? new Float64Array(nDoc) : null;
+
   let peakSim = 0;
   let bestFacet = "";
   let bestFacetSim = -1;
@@ -236,6 +254,7 @@ export function scoreChamferMultiVec(
     let m1 = 0;
     let m2 = 0;
     let bestDi = 0;
+    let validSimCnt = 0;
     for (let di = 0; di < nDoc; di++) {
       const vec = docFloats[di];
       if (!vec) continue;
@@ -243,6 +262,9 @@ export function scoreChamferMultiVec(
       const hPen = docHubPens[di];
       // Do not soften negation penalties on hub vectors matching excluded concepts.
       const sim = !isNeg && hPen > 0 ? Math.max(0, rawSim - hPen) : rawSim;
+      if (tmpClauseSims && !isNeg) {
+        tmpClauseSims[validSimCnt++] = sim;
+      }
       if (sim > m1) {
         m2 = m1;
         m1 = sim;
@@ -260,6 +282,14 @@ export function scoreChamferMultiVec(
         pairDi[pairCount] = di;
         pairCount++;
       }
+    }
+    if (clauseLse && tmpClauseSims && !isNeg && validSimCnt > 0) {
+      let expSum = 0;
+      for (let k = 0; k < validSimCnt; k++) {
+        expSum += Math.exp((tmpClauseSims[k] - m1) / smoothTau);
+      }
+      // Mean-calibrated LogSumExp satisfies lse <= m1, preserving Stage-A upper-bound soundness.
+      clauseLse[qi] = Math.max(0, Math.min(m1, m1 + smoothTau * Math.log(expSum / validSimCnt)));
     }
     rowTop1[qi] = m1;
     rowTop2Mean[qi] = nDoc >= 2 ? 0.5 * (m1 + m2) : m1;
@@ -424,6 +454,30 @@ export function scoreChamferMultiVec(
     }
   }
 
+  // Smooth-MaxSim blend (arXiv:2604.05253): dampens isolated outlier facet spikes while staying <= hard MaxSim.
+  let smoothApplied = false;
+  if (useSmoothMax && clauseLse && nPos > 0) {
+    const smoothed = new Float32Array(qClauseScores);
+    let sSum = 0;
+    let sPeak = 0;
+    let sMin = Infinity;
+    for (let p = 0; p < nPos; p++) {
+      const qi = posIndices[p];
+      const baseV = qClauseScores[qi];
+      const targetV = Math.min(baseV, clauseLse[qi]);
+      const blended = (1 - smoothBeta) * baseV + smoothBeta * targetV;
+      smoothed[qi] = blended;
+      sSum += cWeights[qi] * blended;
+      if (blended > sPeak) sPeak = blended;
+      if (blended < sMin) sMin = blended;
+    }
+    qClauseScores = smoothed;
+    cappedMean = Math.min(cappedMean, sSum / totalPosW);
+    cappedPeak = Math.min(cappedPeak, sPeak);
+    cappedMin = Number.isFinite(sMin) ? Math.min(cappedMin, sMin) : cappedMin;
+    smoothApplied = true;
+  }
+
   let downsideDev = 0;
   if (nPos >= 2) {
     let qRawMean = 0;
@@ -492,6 +546,7 @@ export function scoreChamferMultiVec(
     hubAdjusted,
     negPenalty: Number(negPenalty.toFixed(6)),
     signedApplied: hasNegClauses,
+    smoothApplied,
   };
 }
 
