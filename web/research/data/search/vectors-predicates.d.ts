@@ -33,7 +33,7 @@ export interface VectorRocchioShiftResult {
  * when fewer than `minFeedbackVecs` exceed `minFeedbackCos`.
  */
 export declare function computeVectorRocchioShift(queryVec: ArrayLike<number> | null | undefined, feedback?: Array<ArrayLike<number> | VectorRocchioFeedback>, opts?: VectorRocchioShiftOptions): VectorRocchioShiftResult;
-export declare function ballCarving(vecs: any[], cosThresh?: number, weights?: number[] | null): any[];
+export declare function ballCarving(vecs: any[], cosThresh?: number, weights?: number[] | null, signs?: number[] | null): any[];
 export declare const DEFAULT_FACET_SALIENCE_WEIGHTS: Record<string, number>;
 /**
  * Salience-weighted multi-vector chapter/chunk compression & near-duplicate merging

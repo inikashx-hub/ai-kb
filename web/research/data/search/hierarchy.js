@@ -208,11 +208,27 @@ export function computeEntropyGatedGranularityPrior(basePrior, candidates = [], 
         L3: Number(basePrior?.weights?.L3 ?? 1.0) || 1.0,
     };
     const reasons = Array.isArray(basePrior?.reasons) ? [...basePrior.reasons] : [];
+    const baseLevel = String(basePrior?.level || "balanced");
+    if (opts.enabled !== false && !opts.overrideExplicitIntent && baseLevel !== "balanced") {
+        return {
+            level: baseLevel,
+            confidence: Number(basePrior?.confidence || 0),
+            weights: { ...baseWeights },
+            reasons,
+            entropyGated: false,
+            entropy: 0,
+            gate: 0,
+            dominantLevel: baseLevel === "L1" || baseLevel === "L2" || baseLevel === "L3" ? baseLevel : "balanced",
+            massByLevel: { L1: 0, L2: 0, L3: 0 },
+            baseWeights,
+        };
+    }
     const levels = ["L1", "L2", "L3"];
     const maxTopPerLevel = Math.max(1, Math.min(8, Math.floor(Number(opts.maxTopPerLevel ?? 3))));
     const maxGate = Math.max(0, Math.min(1.0, Number(opts.maxGate ?? 0.85)));
     const minGate = Math.max(0, Math.min(0.5, Number(opts.minGate ?? 0.08)));
     const boostRadius = Math.max(0.02, Math.min(0.3, Number(opts.boostRadius ?? 0.14)));
+    const minDominantHits = Math.max(1, Math.floor(Number(opts.minDominantHits ?? 2)));
     const scoresByLevel = { L1: [], L2: [], L3: [] };
     if (Array.isArray(candidates)) {
         for (const c of candidates) {
@@ -291,7 +307,8 @@ export function computeEntropyGatedGranularityPrior(basePrior, candidates = [], 
                 dominantLevel = lvl;
         }
     }
-    if (effGate <= 0) {
+    const insufficientDominantSupport = dominantLevel !== "balanced" && scoresByLevel[dominantLevel].length < minDominantHits;
+    if (effGate <= 0 || insufficientDominantSupport) {
         return {
             level: basePrior?.level || "balanced",
             confidence: Number(basePrior?.confidence || 0),

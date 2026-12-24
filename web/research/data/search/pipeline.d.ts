@@ -329,7 +329,7 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
     candidates: any[];
     filterInfo: Record<string, any>;
     coherentUnits: any[];
-    hierarchyPrior: import("./hierarchy.js").EntropyGatedGranularityPrior;
+    hierarchyPrior: any;
     diversityStats: {
         total: number;
         uniqueBuckets: number;
@@ -340,6 +340,7 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
     };
     conflicts: any[];
     residualHop: Record<string, any>;
+    degradedChannel: "lex" | "vec" | null;
     rm3Expansion: {
         active: boolean;
         fbDocCount: number;
@@ -347,6 +348,7 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
         terms: string[];
         boostedCount: number;
         rescuedCount: number;
+        skippedReason?: string;
     };
     vectorPrf: {
         active: boolean;

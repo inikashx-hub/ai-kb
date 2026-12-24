@@ -202,7 +202,8 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
                 continue;
             const rawSim = Math.max(0, dotFloat(qv, vec));
             const hPen = docHubPens[di];
-            const sim = hPen > 0 ? Math.max(0, rawSim - hPen) : rawSim;
+            // Do not soften negation penalties on hub vectors matching excluded concepts.
+            const sim = !isNeg && hPen > 0 ? Math.max(0, rawSim - hPen) : rawSim;
             if (sim > m1) {
                 m2 = m1;
                 m1 = sim;
@@ -398,12 +399,15 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
     if (hasNegClauses) {
         const rawNegLambda = opts.negLambda !== undefined ? Number(opts.negLambda) : 0.45;
         const negLambda = Number.isFinite(rawNegLambda) && rawNegLambda > 0 ? Math.min(1.5, rawNegLambda) : 0;
+        const rawNegMargin = opts.negMargin !== undefined ? Number(opts.negMargin) : 0.55;
+        const negMargin = Number.isFinite(rawNegMargin) ? Math.max(0, Math.min(0.95, rawNegMargin)) : 0.55;
         if (negLambda > 0) {
             let negW = 0;
             let negSum = 0;
             for (const qi of negIndices) {
+                const excess = Math.max(0, rowTop1[qi] - negMargin);
                 negW += cWeights[qi];
-                negSum += cWeights[qi] * rowTop1[qi];
+                negSum += cWeights[qi] * excess;
             }
             if (negW > 0) {
                 negPenalty = negLambda * (negSum / negW);
@@ -439,7 +443,7 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
         signedApplied: hasNegClauses,
     };
 }
-export function siftMaxEstimateBinary({ queryVecs, qSignWords, queryPairCos = null, docVecs, dim = 256, boundMargin = 0.24, conformalCurve = null, docVecIndices = null, clauseActiveMasks = null, pcaPrunedFloor = 0, b1Rot = RABITQ_ROT_METHOD, b1RotSeed = RABITQ_ROT_SEED, }) {
+export function siftMaxEstimateBinary({ queryVecs, qSignWords, queryPairCos = null, docVecs, dim = 256, boundMargin = 0.24, conformalCurve = null, docVecIndices = null, clauseActiveMasks = null, pcaPrunedFloor = 0, b1Rot = RABITQ_ROT_METHOD, b1RotSeed = RABITQ_ROT_SEED, clauseSigns = null, signedMaxSim = true, }) {
     if (!queryVecs?.length || !docVecs?.length) {
         return { binEst: 0, binUpper: 0, clauseUppers: [] };
     }
@@ -510,11 +514,21 @@ export function siftMaxEstimateBinary({ queryVecs, qSignWords, queryPairCos = nu
             }
         }
     }
+    const rawSigns = signedMaxSim !== false && Array.isArray(clauseSigns) && clauseSigns.length === nQ
+        ? clauseSigns
+        : null;
+    const posIndices = [];
+    for (let qi = 0; qi < nQ; qi++) {
+        if (!rawSigns || Number(rawSigns[qi]) >= 0)
+            posIndices.push(qi);
+    }
+    const nPos = posIndices.length;
     let binPeak = 0;
     let binSum = 0;
     let upperPeak = 0;
     let upperSum = 0;
-    for (let qi = 0; qi < nQ; qi++) {
+    for (let p = 0; p < nPos; p++) {
+        const qi = posIndices[p];
         binSum += clauseEsts[qi];
         if (clauseEsts[qi] > binPeak)
             binPeak = clauseEsts[qi];
@@ -522,8 +536,10 @@ export function siftMaxEstimateBinary({ queryVecs, qSignWords, queryPairCos = nu
         if (clauseUppers[qi] > upperPeak)
             upperPeak = clauseUppers[qi];
     }
-    const binEst = nQ > 1 ? 0.45 * binPeak + 0.55 * (binSum / nQ) : binPeak;
-    const binUpper = Math.min(1.0, nQ > 1 ? 0.45 * upperPeak + 0.55 * (upperSum / nQ) : upperPeak);
+    const binEst = nPos > 1 ? 0.45 * binPeak + 0.55 * (binSum / nPos) : (nPos === 1 ? binPeak : 0);
+    const binUpper = nPos > 1
+        ? Math.min(1.0, 0.45 * upperPeak + 0.55 * (upperSum / nPos))
+        : (nPos === 1 ? Math.min(1.0, upperPeak) : 0);
     return { binEst, binUpper, clauseUppers: Array.from(clauseUppers) };
 }
 export function siftMaxScoreItem({ queryVecs, qSignWords, queryPairCos = null, docVecs, dim = 256, boundMargin = 0.24, conformalCurve = null, pruneFloor = 0.24, forceExact = false, chamferOpts = {}, }) {
@@ -538,6 +554,8 @@ export function siftMaxScoreItem({ queryVecs, qSignWords, queryPairCos = null, d
         dim,
         boundMargin,
         conformalCurve,
+        clauseSigns: chamferOpts?.clauseSigns ?? null,
+        signedMaxSim: chamferOpts?.signedMaxSim,
     });
     if (!forceExact && est.binUpper < pruneFloor) {
         return { chamfer: 0, vecReason: "", binEst: est.binEst, binUpper: est.binUpper, pruned: true, refined: false };
@@ -725,8 +743,16 @@ function quickSelectTopK(arr, k, cmp) {
             break;
     }
 }
-export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWords = null, dim = 256, boundMargin = 0.24, conformalCurve = null, basePruneFloor = 0.24, topKCutoff = 20, maxRefinements = 220, tailReserveRatio = 0.12, usePcaTree = true, pcaThreshold = undefined, predicates = null, policy = undefined, outcomeFilter = "", subjectFilter = null, activeSearchSubj = "all", includeMisc = true, dateFrom = "", dateTo = "", recencyDays = 0, referenceDate = null, exam = "", examFilter = null, activeExam = "", stage = "", stages = null, stageFilter = null, stageMask = 0, syllabusNode = "", syllabusNodes = null, syllabusMask = 0, curriculumStrict = false, getDocVecs = (e) => e.docVecs, isForceExact = (e) => Boolean(e.forceExact || e.bm > 0), } = {}) {
+export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWords = null, dim = 256, boundMargin = 0.24, conformalCurve = null, basePruneFloor = 0.24, topKCutoff = 20, maxRefinements = 220, tailReserveRatio = 0.12, usePcaTree = true, pcaThreshold = undefined, predicates = null, policy = undefined, outcomeFilter = "", subjectFilter = null, activeSearchSubj = "all", includeMisc = true, dateFrom = "", dateTo = "", recencyDays = 0, referenceDate = null, exam = "", examFilter = null, activeExam = "", stage = "", stages = null, stageFilter = null, stageMask = 0, syllabusNode = "", syllabusNodes = null, syllabusMask = 0, curriculumStrict = false, getDocVecs = (e) => e.docVecs, isForceExact = (e) => Boolean(e.forceExact || e.bm > 0), chamferOpts = null, clauseSigns = null, signedMaxSim = undefined, } = {}) {
     const nQ = queryVecs.length;
+    const effSignedMaxSim = signedMaxSim !== false && chamferOpts?.signedMaxSim !== false;
+    const effClauseSigns = effSignedMaxSim
+        ? (Array.isArray(clauseSigns) && clauseSigns.length === nQ
+            ? clauseSigns
+            : Array.isArray(chamferOpts?.clauseSigns) && chamferOpts.clauseSigns.length === nQ
+                ? chamferOpts.clauseSigns
+                : null)
+        : null;
     const hasExplicitPreds = Boolean(predicates ||
         outcomeFilter ||
         subjectFilter ||
@@ -927,6 +953,8 @@ export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWord
                 pcaPrunedFloor: effPcaThreshold,
                 b1Rot: entryRot,
                 b1RotSeed: entryRotSeed,
+                clauseSigns: effClauseSigns,
+                signedMaxSim: effSignedMaxSim,
             });
             const tightUpper = anyActive && docPcaMaxUpper > 0
                 ? Math.min(est.binUpper, docPcaMaxUpper)
@@ -943,6 +971,8 @@ export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWord
             conformalCurve,
             b1Rot: entryRot,
             b1RotSeed: entryRotSeed,
+            clauseSigns: effClauseSigns,
+            signedMaxSim: effSignedMaxSim,
         });
         return { idx, entry, docVecs, force, binEst: est.binEst, binUpper: est.binUpper, pcaPruned: false, predicatePruned: false };
     });
@@ -1560,6 +1590,7 @@ export function siftMaxScoreBatch(entries = [], { queryVecs = null, qSignWords =
         referenceDate,
         getDocVecs,
         isForceExact,
+        chamferOpts,
     });
     const { refineOrder, headBudget, pcaShardCache, pcaPrunedCount, pcaVecsPruned, pcaVecsTotal, pcaLeavesVisited, pcaLeavesTotal, pcaPredicatePrunedLeaves = 0, predicatePrunedCount = 0, policyPrunedCount = 0, filterSelectivity = 1, hasFilter = false, } = stageAInfo;
     const earlyStopCfg = resolveSiftEarlyStopConfig(earlyTermination, {

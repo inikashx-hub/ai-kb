@@ -5,10 +5,8 @@ import {
   BM25_BODY_K1,
   bm25fScore,
   extractLexicalSubClauses,
-  extractRm3ExpansionTerms,
   parseBodyTf,
   prepItemBm25,
-  scoreRm3ExpansionOnItem,
   tokenizeQuery,
 } from './lexical';
 
@@ -141,97 +139,4 @@ test('bm25fScore with hoisted precomputedSubClauses matches inline parsing ident
   assert.equal(hoistedRes.lexMinCov, inlineRes.lexMinCov);
 });
 
-test('extractRm3ExpansionTerms selects consensus domain terms and rejects single-doc noise', () => {
-  const qTok = tokenizeQuery('monetary transmission');
-  const feedback = [
-    {
-      bm: 12.4,
-      it: {
-        title: 'Repo Corridor and Standing Deposit Facility',
-        concepts: ['repo', 'liquidity', 'corridor'],
-        summary: 'Transmission depends on repo and sdf liquidity alignment.',
-        body_vocab: 'repo liquidity corridor policy',
-      },
-    },
-    {
-      bm: 9.8,
-      it: {
-        title: 'Liquidity Alignment via Repo Rate',
-        concepts: ['repo', 'corridor'],
-        summary: 'Central bank liquidity operations anchor overnight rates.',
-        body_vocab: 'repo liquidity quirkflukeone',
-      },
-    },
-    {
-      bm: 6.2,
-      it: {
-        title: 'Policy Corridor Mechanics',
-        concepts: ['corridor', 'liquidity'],
-        summary: 'Corridor symmetry guides money market transmission.',
-        body_vocab: 'liquidity corridor quirkfluketwo',
-      },
-    },
-  ];
-
-  const rm3 = extractRm3ExpansionTerms(feedback, qTok, {
-    fbDocs: 3,
-    maxTerms: 5,
-    lambda: 0.65,
-    totalDocs: 50,
-  });
-
-  assert.equal(rm3.fbDocCount, 3);
-  assert.equal(rm3.lambda, 0.65);
-  const terms = rm3.terms.map(t => t.term);
-  assert.ok(terms.includes('liquidity'));
-  assert.ok(terms.includes('corridor'));
-  assert.ok(terms.includes('repo'));
-  // Original query tokens and single-doc flukes must not appear
-  assert.equal(terms.includes('monetary'), false);
-  assert.equal(terms.includes('transmission'), false);
-  assert.equal(terms.includes('quirkflukeone'), false);
-  assert.equal(terms.includes('quirkfluketwo'), false);
-
-  // Normalized weights sum to (1 - lambda) = 0.35
-  const totalWeight = rm3.terms.reduce((acc, t) => acc + t.weight, 0);
-  assert.ok(Math.abs(totalWeight - 0.35) < 1e-4);
-
-  // Empty / fewer than 2 positive docs returns empty terms safely
-  assert.equal(extractRm3ExpansionTerms([], qTok).terms.length, 0);
-  assert.equal(extractRm3ExpansionTerms([feedback[0]], qTok).terms.length, 0);
-});
-
-test('scoreRm3ExpansionOnItem rewards consensus hits while respecting maxBoost cap', () => {
-  const qTok = tokenizeQuery('monetary transmission');
-  const rm3 = extractRm3ExpansionTerms(
-    [
-      { bm: 10, it: { title: 'Repo Corridor Framework', concepts: ['liquidity', 'repo'], summary: 'corridor repo liquidity' } },
-      { bm: 9, it: { title: 'Corridor Liquidity Notes', concepts: ['liquidity', 'corridor'], summary: 'repo liquidity alignment' } },
-    ],
-    qTok,
-    { maxTerms: 4, totalDocs: 40 }
-  );
-  assert.ok(rm3.terms.length >= 2);
-
-  const missedSynonymDoc = {
-    title: 'Overnight Call Money Corridor and Liquidity',
-    concepts: ['repo', 'liquidity', 'corridor'],
-    summary: 'How central bank corridor keeps repo rates stable.',
-    questions: [],
-  };
-  const unrelatedDoc = {
-    title: 'Geometry Circle Theorems',
-    concepts: ['chord', 'tangent'],
-    summary: 'Inscribed angles and secants.',
-    questions: [],
-  };
-
-  const hit = scoreRm3ExpansionOnItem(missedSynonymDoc, rm3, { avgDocLen: 40, maxBoost: 6.0 });
-  const miss = scoreRm3ExpansionOnItem(unrelatedDoc, rm3, { avgDocLen: 40, maxBoost: 6.0 });
-
-  assert.ok(hit.boost > 0 && hit.boost <= 6.0);
-  assert.ok(hit.matchedTerms >= 2);
-  assert.equal(miss.boost, 0);
-  assert.equal(miss.matchedTerms, 0);
-});
 

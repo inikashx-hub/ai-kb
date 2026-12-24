@@ -55,9 +55,11 @@ export declare function classifyQueryGranularityIntent(query?: string, intent?: 
  */
 export declare function computeEntropyGatedGranularityPrior(basePrior: QueryGranularityIntent, candidates?: EntropyGatedGranularityInput[], opts?: {
     enabled?: boolean;
+    overrideExplicitIntent?: boolean;
     maxTopPerLevel?: number;
     maxGate?: number;
     minGate?: number;
     boostRadius?: number;
+    minDominantHits?: number;
 }): EntropyGatedGranularityPrior;
 //# sourceMappingURL=hierarchy.d.ts.map

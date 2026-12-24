@@ -78,3 +78,21 @@ test('prepareShardDocVecs preserves sparse hubness field for split shard scoring
   assert.equal(resClean.hubAdjusted, false);
   assert.ok(resClean.chamfer > resHub.chamfer);
 });
+
+test('scoreChamferMultiVec does not apply hubness penalty to negated clauses', () => {
+  const qPos = unitVec([1, 0, 0, 0]);
+  const qNeg = unitVec([0, 1, 0, 0]);
+  // Positive match 0.8 on qPos, strong excluded match 0.6 on qNeg, hub excess h = 0.24 (hPen = 0.12)
+  const rawVec = unitVec([0.8, 0.6, 0, 0]);
+  const hubRes = scoreChamferMultiVec([qPos, qNeg], [{ f: 'concept', d: rawVec, h: 0.24 }], {
+    clauseSigns: [1, -1],
+  });
+  const nonHubRes = scoreChamferMultiVec([qPos, qNeg], [{ f: 'concept', d: rawVec }], {
+    clauseSigns: [1, -1],
+  });
+  // negPenalty must stay 0.45 * (0.6 - 0.32) (not softened by hubness penalty)
+  assert.ok(Math.abs(hubRes.negPenalty - nonHubRes.negPenalty) < 1e-6);
+  assert.ok(Math.abs(hubRes.negPenalty - 0.45 * (0.6 - 0.32)) < 1e-5);
+  // Positive clause still gets hubness penalty (0.8 - 0.12 = 0.68)
+  assert.ok(hubRes.chamfer < nonHubRes.chamfer);
+});

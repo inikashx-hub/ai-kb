@@ -185,4 +185,57 @@ test('rrfFuseCandidates weakest-link guard isolates a degraded channel and honor
   assert.equal(bothBad[0].degradedChannel, null);
 });
 
+test('rrfFuseCandidates degraded fallback matches single-channel envelopeScale and ignores sub-threshold vec noise', () => {
+  // Degraded vector channel must match pure lexical envelope (no ~2.15x hybrid inflation)
+  const flatVecPool = [
+    { bm: 9.0, chamfer: 0.55, it: { doc_id: 'lex1', url: 'https://kb/l1', title: 'Lex 1' } },
+    { bm: 7.0, chamfer: 0.555, it: { doc_id: 'lex2', url: 'https://kb/l2', title: 'Lex 2' } },
+    { bm: 3.0, chamfer: 0.56, it: { doc_id: 'lex3', url: 'https://kb/l3', title: 'Lex 3' } },
+    { bm: 1.0, chamfer: 0.565, it: { doc_id: 'lex4', url: 'https://kb/l4', title: 'Lex 4' } },
+  ];
+  const guardedVec = rrfFuseCandidates(flatVecPool.map(c => ({ ...c })), true, { query: 'repo rate' });
+  const lexOnly = rrfFuseCandidates(flatVecPool.map(c => ({ ...c })), false, { query: 'repo rate' });
+  assert.equal(guardedVec[0].degradedChannel, 'vec');
+  assert.ok(Math.abs(guardedVec[0].rrf - lexOnly[0].rrf) < 1e-6);
 
+  // Degraded lexical channel must match pure vector envelope
+  const noisyLexPool = [
+    { bm: 0.6, chamfer: 0.30, it: { doc_id: 'v4', url: 'https://kb/v4', title: 'V4' } },
+    { bm: 0.5, chamfer: 0.88, it: { doc_id: 'v1', url: 'https://kb/v1', title: 'V1' } },
+    { bm: 0.4, chamfer: 0.62, it: { doc_id: 'v2', url: 'https://kb/v2', title: 'V2' } },
+    { bm: 0.2, chamfer: 0.44, it: { doc_id: 'v3', url: 'https://kb/v3', title: 'V3' } },
+  ];
+  const guardedLex = rrfFuseCandidates(noisyLexPool.map(c => ({ ...c })), true, { query: 'monetary stance' });
+  const vecOnly = rrfFuseCandidates(
+    noisyLexPool.map(c => ({ ...c, bm: 0 })),
+    true,
+    { query: 'monetary stance' }
+  );
+  assert.equal(guardedLex[0].degradedChannel, 'lex');
+  assert.ok(Math.abs(guardedLex[0].rrf - vecOnly[0].rrf) < 1e-6);
+
+  // Stray sub-0.25 dense noise must not deflate median and mask a flat active vector cluster
+  const withSubFloorNoise = [0.55, 0.545, 0.54, 0.535, 0.05, 0.04, 0.03, 0.02];
+  assert.equal(assessChannelQuality(withSubFloorNoise, 'vec').reason, 'ok');
+  assert.equal(
+    assessChannelQuality(withSubFloorNoise, 'vec', { minPositive: 0.25 }).reason,
+    'flat_spread'
+  );
+});
+
+test('assessChannelQuality quickselect median matches sorted reference across duplicates and even/odd lengths', () => {
+  const cases = [
+    [5, 5, 5, 5, 5, 5],
+    [10, 1, 9, 2, 8, 3, 7],
+    [10, 1, 9, 2, 8, 3, 7, 4],
+    [1.2, 5.0, 1.2, 1.2, 9.0, 1.2, 3.3, 1.2, 4.4],
+  ];
+  for (const arr of cases) {
+    const res = assessChannelQuality(arr, 'lex');
+    const s = [...arr].sort((a, b) => a - b);
+    const m = s.length >> 1;
+    const expected = (s.length & 1) ? s[m] : 0.5 * (s[m - 1] + s[m]);
+    assert.ok(Math.abs(res.median - expected) < 1e-12);
+    assert.equal(res.peak, s[s.length - 1]);
+  }
+});

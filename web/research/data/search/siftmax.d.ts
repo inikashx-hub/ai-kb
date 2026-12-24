@@ -10,6 +10,7 @@ export declare function scoreChamferMultiVec(queryVecs: any[], docVecs: any[], o
     clauseSigns?: number[];
     signedMaxSim?: boolean;
     negLambda?: number;
+    negMargin?: number;
     maxWinsPerDocVec?: number;
     cardinalityAlpha?: number;
     riskLambda?: number;
@@ -33,7 +34,7 @@ export declare function scoreChamferMultiVec(queryVecs: any[], docVecs: any[], o
     negPenalty: number;
     signedApplied: boolean;
 };
-export declare function siftMaxEstimateBinary({ queryVecs, qSignWords, queryPairCos, docVecs, dim, boundMargin, conformalCurve, docVecIndices, clauseActiveMasks, pcaPrunedFloor, b1Rot, b1RotSeed, }: {
+export declare function siftMaxEstimateBinary({ queryVecs, qSignWords, queryPairCos, docVecs, dim, boundMargin, conformalCurve, docVecIndices, clauseActiveMasks, pcaPrunedFloor, b1Rot, b1RotSeed, clauseSigns, signedMaxSim, }: {
     queryVecs: any[];
     qSignWords?: any[] | null;
     queryPairCos?: number[][] | null;
@@ -46,6 +47,8 @@ export declare function siftMaxEstimateBinary({ queryVecs, qSignWords, queryPair
     pcaPrunedFloor?: number;
     b1Rot?: string | boolean;
     b1RotSeed?: number;
+    clauseSigns?: number[] | null;
+    signedMaxSim?: boolean;
 }): {
     binEst: number;
     binUpper: number;
@@ -87,7 +90,7 @@ export declare function sampleTailHorvitzThompson(tailPool?: any[], sampleK?: nu
     sampledIndices: Set<number>;
     piByIdx: Float64Array;
 };
-export declare function computeSiftMaxStageA(entries?: any[], { queryVecs, qSignWords, dim, boundMargin, conformalCurve, basePruneFloor, topKCutoff, maxRefinements, tailReserveRatio, usePcaTree, pcaThreshold, predicates, policy, outcomeFilter, subjectFilter, activeSearchSubj, includeMisc, dateFrom, dateTo, recencyDays, referenceDate, exam, examFilter, activeExam, stage, stages, stageFilter, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, getDocVecs, isForceExact, }?: any): {
+export declare function computeSiftMaxStageA(entries?: any[], { queryVecs, qSignWords, dim, boundMargin, conformalCurve, basePruneFloor, topKCutoff, maxRefinements, tailReserveRatio, usePcaTree, pcaThreshold, predicates, policy, outcomeFilter, subjectFilter, activeSearchSubj, includeMisc, dateFrom, dateTo, recencyDays, referenceDate, exam, examFilter, activeExam, stage, stages, stageFilter, stageMask, syllabusNode, syllabusNodes, syllabusMask, curriculumStrict, getDocVecs, isForceExact, chamferOpts, clauseSigns, signedMaxSim, }?: any): {
     stageA: {
         idx: number;
         entry: any;

@@ -1,0 +1,948 @@
+{
+  "generatedAt": "2026-12-24T04:40:55.251Z",
+  "suiteWallTimeMs": 40708,
+  "corpusStats": {
+    "totalItems": 84,
+    "vectorizedItems": 61,
+    "totalVecFiles": 6,
+    "totalRawVecs": 736,
+    "liveHubCount": 350,
+    "benchQueries": 12,
+    "contrastQueries": 6,
+    "residualHopQueries": 4
+  },
+  "prunedSteps": {
+    "step5_rm3Expansion": "PRUNED — redundant lexical complexity with zero benchmark benefit and filler-word drift on fallback prose",
+    "step6A_pass1GlobalVectorPrf": "PRUNED — -9.0% top-1 margin compression and +128% dense Stage-2 latency tax",
+    "step7_entropyGranularityGate": "PRUNED — deterministic regex classifyQueryGranularityIntent retained without post-hoc entropy mutation"
+  },
+  "apiUsage": {
+    "embedModel": "gemini-embedding-2",
+    "embedCount": 53,
+    "embedTotal": 53,
+    "embedLatencyMs": 3584,
+    "genModel": "gemini-3.5-flash-lite",
+    "genCalls": 10,
+    "genSucceeded": 10,
+    "genFailed": 0,
+    "totalInputTokens": 10194,
+    "totalOutputTokens": 137,
+    "totalThoughtTokens": 0,
+    "totalTokens": 10331,
+    "avgGenLatencyMs": 803
+  },
+  "pipelineSmoke": {
+    "degradedChannel": null,
+    "hierarchyPriorLevel": "balanced",
+    "residualHopTriggered": true,
+    "candidateCount": 61,
+    "cduCount": 10
+  },
+  "step1_uShapedPacking": {
+    "complexity": {
+      "time": "O(K)",
+      "space": "O(K)"
+    },
+    "scaling": {
+      "K5": {
+        "usPerCall": 1.119
+      },
+      "K10": {
+        "usPerCall": 0.231
+      },
+      "K50": {
+        "usPerCall": 0.958
+      },
+      "K200": {
+        "usPerCall": 7.74
+      },
+      "K1000": {
+        "usPerCall": 14.221
+      }
+    },
+    "liveNeedleTrials": [
+      {
+        "id": "needle_mid_rank6",
+        "poolSize": 12,
+        "estPromptTokens": 728,
+        "needlePosDescending": 6,
+        "needlePosUShaped": 10,
+        "descRecall": 1,
+        "uShapedRecall": 1,
+        "descLatencyMs": 632,
+        "uShapedLatencyMs": 733,
+        "descAns": "1.65%, Rs 4,250 crore, RBID/SLR-8842",
+        "uShapedAns": "1.65%, Rs 4,250 crore, RBID/SLR-8842"
+      },
+      {
+        "id": "needle_mid_rank4",
+        "poolSize": 12,
+        "estPromptTokens": 712,
+        "needlePosDescending": 4,
+        "needlePosUShaped": 11,
+        "descRecall": 1,
+        "uShapedRecall": 1,
+        "descLatencyMs": 602,
+        "uShapedLatencyMs": 538,
+        "descAns": "3.40% and UBL-Q4-77",
+        "uShapedAns": "3.40% UBL-Q4-77"
+      },
+      {
+        "id": "needle_mid_rank8",
+        "poolSize": 12,
+        "estPromptTokens": 705,
+        "needlePosDescending": 8,
+        "needlePosUShaped": 9,
+        "descRecall": 1,
+        "uShapedRecall": 1,
+        "descLatencyMs": 815,
+        "uShapedLatencyMs": 748,
+        "descAns": "0.42%, XR-908",
+        "uShapedAns": "0.42%, XR-908"
+      }
+    ],
+    "avgDescendingRecall": 1,
+    "avgUShapedRecall": 1,
+    "longContextNeedleTrials": [
+      {
+        "id": "long30_mid_rank14",
+        "poolSize": 30,
+        "estPromptTokens": 1637,
+        "needlePosDescending": 14,
+        "needlePosUShaped": 24,
+        "descRecall": 1,
+        "uShapedRecall": 1,
+        "descLatencyMs": 876,
+        "uShapedLatencyMs": 1358,
+        "descAns": "19 days, TKZ-884",
+        "uShapedAns": "19 days, TKZ-884"
+      },
+      {
+        "id": "long30_mid_rank16",
+        "poolSize": 30,
+        "estPromptTokens": 1633,
+        "needlePosDescending": 16,
+        "needlePosUShaped": 23,
+        "descRecall": 1,
+        "uShapedRecall": 1,
+        "descLatencyMs": 733,
+        "uShapedLatencyMs": 990,
+        "descAns": "T+2 hours, CLG-559",
+        "uShapedAns": "T+2 hours, CLG-559"
+      }
+    ],
+    "longAvgDescendingRecall": 1,
+    "longAvgUShapedRecall": 1,
+    "wiringNote": "pipeline.ts defaults packUShaped=false; kb-tools.ts defaults true; contextpilot.ts uses minItems=3 vs default 4"
+  },
+  "step2_weakestLinkGuard": {
+    "complexity": {
+      "time": "O(N) (3-way quickselect median)",
+      "space": "O(N)"
+    },
+    "realCorpusTriggers": 0,
+    "realDetails": [
+      {
+        "id": "q01_rbi",
+        "degradedChannel": null,
+        "lexReason": "ok",
+        "lexPeak": 96.306,
+        "lexRelGap": 0.915,
+        "vecReason": "ok",
+        "vecStd": 0.0343,
+        "vecRelGap": 0.078
+      },
+      {
+        "id": "q02_banking",
+        "degradedChannel": null,
+        "lexReason": "ok",
+        "lexPeak": 88.464,
+        "lexRelGap": 0.911,
+        "vecReason": "empty",
+        "vecStd": 0,
+        "vecRelGap": 0
+      },
+      {
+        "id": "q03_budget",
+        "degradedChannel": null,
+        "lexReason": "ok",
+        "lexPeak": 139.322,
+        "lexRelGap": 0.964,
+        "vecReason": "too_few",
+        "vecStd": 0.0106,
+        "vecRelGap": 0.063
+      },
+      {
+        "id": "q04_schemes",
+        "degradedChannel": null,
+        "lexReason": "ok",
+        "lexPeak": 55.153,
+        "lexRelGap": 0.856,
+        "vecReason": "too_few",
+        "vecStd": 0,
+        "vecRelGap": 0
+      },
+      {
+        "id": "q05_awards",
+        "degradedChannel": null,
+        "lexReason": "ok",
+        "lexPeak": 123.856,
+        "lexRelGap": 0.938,
+        "vecReason": "too_few",
+        "vecStd": 0,
+        "vecRelGap": 0
+      },
+      {
+        "id": "q06_sports",
+        "degradedChannel": null,
+        "lexReason": "ok",
+        "lexPeak": 114.837,
+        "lexRelGap": 0.949,
+        "vecReason": "ok",
+        "vecStd": 0.0256,
+        "vecRelGap": 0.129
+      },
+      {
+        "id": "q07_intl_org",
+        "degradedChannel": null,
+        "lexReason": "ok",
+        "lexPeak": 85.195,
+        "lexRelGap": 0.913,
+        "vecReason": "too_few",
+        "vecStd": 0.0088,
+        "vecRelGap": 0.065
+      },
+      {
+        "id": "q08_polity",
+        "degradedChannel": null,
+        "lexReason": "ok",
+        "lexPeak": 126.208,
+        "lexRelGap": 0.951,
+        "vecReason": "too_few",
+        "vecStd": 0,
+        "vecRelGap": 0
+      },
+      {
+        "id": "q09_mcp",
+        "degradedChannel": null,
+        "lexReason": "ok",
+        "lexPeak": 208.825,
+        "lexRelGap": 0.963,
+        "vecReason": "empty",
+        "vecStd": 0,
+        "vecRelGap": 0
+      },
+      {
+        "id": "q10_llm_route",
+        "degradedChannel": null,
+        "lexReason": "ok",
+        "lexPeak": 106.023,
+        "lexRelGap": 0.948,
+        "vecReason": "empty",
+        "vecStd": 0,
+        "vecRelGap": 0
+      },
+      {
+        "id": "q11_paraphrase_bank",
+        "degradedChannel": null,
+        "lexReason": "ok",
+        "lexPeak": 35.616,
+        "lexRelGap": 0.82,
+        "vecReason": "empty",
+        "vecStd": 0,
+        "vecRelGap": 0
+      },
+      {
+        "id": "q12_paraphrase_rag",
+        "degradedChannel": null,
+        "lexReason": "ok",
+        "lexPeak": 47.482,
+        "lexRelGap": 0.884,
+        "vecReason": "empty",
+        "vecStd": 0,
+        "vecRelGap": 0
+      }
+    ],
+    "faultScenarios": {
+      "flatVecNoise": {
+        "offTop1": "d0",
+        "onTop1": "d0",
+        "degradedDetected": "vec",
+        "offMargin": 0.2801,
+        "onMargin": 0.4526,
+        "recoveredTruth": false
+      },
+      "flatVecHijack": {
+        "offTop1": "d11",
+        "onTop1": "d0",
+        "degradedDetected": "vec",
+        "offMargin": 0.0466,
+        "onMargin": 0.0154,
+        "recoveredTruth": true
+      },
+      "lowPeakLexNoise": {
+        "offTop1": "d0",
+        "onTop1": "d0",
+        "degradedDetected": "lex",
+        "offMargin": 0.0303,
+        "onMargin": 0.2727,
+        "recoveredTruth": false
+      }
+    },
+    "scaling": {
+      "N84": {
+        "baseMs": 0.3424,
+        "guardMs": 0.2695,
+        "deltaMs": -0.0729,
+        "ratio": 0.787
+      },
+      "N500": {
+        "baseMs": 1.7804,
+        "guardMs": 1.8582,
+        "deltaMs": 0.0778,
+        "ratio": 1.044
+      },
+      "N2000": {
+        "baseMs": 6.73,
+        "guardMs": 6.5743,
+        "deltaMs": -0.1557,
+        "ratio": 0.977
+      }
+    }
+  },
+  "step3_cslsHubness": {
+    "complexity": {
+      "offlineTime": "O(N * M * d), M<=512",
+      "onlineTime": "O(nDoc) per exact Chamfer",
+      "onlineSpace": "1 sparse float/hub vec + Float32Array(nDoc)"
+    },
+    "liveShardHubCount": 350,
+    "dormantInCurrentShards": false,
+    "liveShardAblationAtLambda0_5": {
+      "top1Changed": 0,
+      "avgTop5Overlap": 4.83,
+      "avgVecMsOff": 1.91,
+      "avgVecMsOn": 2.43,
+      "avgHubAdjustedDocs": 54
+    },
+    "simulatedCsls": {
+      "totalVecs": 736,
+      "hubCount": 350,
+      "hubPct": 47.6,
+      "rMin": 0.3133,
+      "rMed": 0.5255,
+      "rP90": 0.6322,
+      "rMax": 0.7849,
+      "avgHubExcess": 0.0713,
+      "sparseJsonBytesAdded": 3814,
+      "computeMs": 605.76,
+      "topHubs": [
+        {
+          "key": "core:3",
+          "shard": "core",
+          "idx": 3,
+          "facet": "mastery",
+          "rT": 0.7849,
+          "h": 0.2593
+        },
+        {
+          "key": "adjectives:5",
+          "shard": "adjectives",
+          "idx": 5,
+          "facet": "mastery",
+          "rT": 0.7849,
+          "h": 0.2593
+        },
+        {
+          "key": "core:4",
+          "shard": "core",
+          "idx": 4,
+          "facet": "mastery",
+          "rT": 0.7831,
+          "h": 0.2576
+        },
+        {
+          "key": "adjectives:4",
+          "shard": "adjectives",
+          "idx": 4,
+          "facet": "mastery",
+          "rT": 0.7831,
+          "h": 0.2576
+        },
+        {
+          "key": "core:6",
+          "shard": "core",
+          "idx": 6,
+          "facet": "mastery",
+          "rT": 0.7689,
+          "h": 0.2434
+        },
+        {
+          "key": "adjectives:1",
+          "shard": "adjectives",
+          "idx": 1,
+          "facet": "mastery",
+          "rT": 0.7689,
+          "h": 0.2434
+        },
+        {
+          "key": "core:5",
+          "shard": "core",
+          "idx": 5,
+          "facet": "mastery",
+          "rT": 0.7639,
+          "h": 0.2384
+        },
+        {
+          "key": "adjectives:2",
+          "shard": "adjectives",
+          "idx": 2,
+          "facet": "mastery",
+          "rT": 0.7639,
+          "h": 0.2384
+        },
+        {
+          "key": "core:8",
+          "shard": "core",
+          "idx": 8,
+          "facet": "mastery",
+          "rT": 0.7495,
+          "h": 0.2239
+        },
+        {
+          "key": "adjectives:3",
+          "shard": "adjectives",
+          "idx": 3,
+          "facet": "mastery",
+          "rT": 0.7495,
+          "h": 0.2239
+        }
+      ]
+    },
+    "ablationAtLambda0_5": {
+      "top1Changed": 0,
+      "avgTop5Overlap": 4.83,
+      "topHubHitsInTop5Off": 0,
+      "topHubHitsInTop5On": 0,
+      "avgVecMsOff": 1.91,
+      "avgVecMsOn": 1.94,
+      "avgHubAdjustedDocs": 54
+    },
+    "lambdaSensitivity": {
+      "lam_0.25": {
+        "top1Changed": 0,
+        "avgTop5Overlap": 4.83
+      },
+      "lam_0.5": {
+        "top1Changed": 0,
+        "avgTop5Overlap": 4.83
+      },
+      "lam_1": {
+        "top1Changed": 0,
+        "avgTop5Overlap": 4.5
+      }
+    }
+  },
+  "step4_signedMaxSim": {
+    "complexity": {
+      "time": "O(|Q_pos| * nDoc * d + |Q_neg| * nDoc * d)",
+      "space": "O(|Q| + nDoc)"
+    },
+    "unsignedVsSignedTop1Flips": 0,
+    "excludedLeaksTop5TotalSlots": 30,
+    "excludedLeaksUnsigned": 7,
+    "excludedLeaksSignedRaw0": 7,
+    "excludedLeaksPrev055": 7,
+    "excludedLeaksCalibrated032": 7,
+    "negPenalizedExclDocs032": 4,
+    "bgFalsePositives032": 0,
+    "avgBgNegCos": 0.072,
+    "avgVecMsUnsigned": 4.17,
+    "avgVecMsSigned": 4.73,
+    "ballCarvingPreservesSigns": true,
+    "defaultNegMargin": 0.32,
+    "trials": [
+      {
+        "id": "c01_no_nbfc",
+        "q": "banking regulations without NBFCs",
+        "decompHasNeg": true,
+        "decompClauses": [
+          "banking regulations without NBFCs",
+          "banking regulations",
+          "NBFCs"
+        ],
+        "decompSigns": [
+          1,
+          1,
+          -1
+        ],
+        "bgNegMeanCos": 0.072,
+        "cleanP90Cos": 0.194,
+        "maxNegOnLeakedRawUnstripped": 0,
+        "maxNegOnLeakedStripped": 0,
+        "negPenalizedExclDocs032": 0,
+        "bgFalsePositives032": 0,
+        "bgDocsOver0_55": 0,
+        "unsignedTop1": "Banking & Insurance General Awareness Compendium [Pa",
+        "signedRawTop1": "Banking & Insurance General Awareness Compendium [Pa",
+        "gated032Top1": "Banking & Insurance General Awareness Compendium [Pa",
+        "excludedInTop5": {
+          "unsigned": 0,
+          "signedRaw0": 0,
+          "signedGated032": 0,
+          "signedPrev055": 0
+        },
+        "avgNegPenaltyRaw0": 0.0446,
+        "avgNegPenaltyGated032": 0,
+        "avgNegPenaltyPrev055": 0,
+        "stageABoundOk": true
+      },
+      {
+        "id": "c02_except_budget",
+        "q": "Indian economy policy except union budget",
+        "decompHasNeg": true,
+        "decompClauses": [
+          "Indian economy policy except union budget",
+          "Indian economy policy",
+          "union budget"
+        ],
+        "decompSigns": [
+          1,
+          1,
+          -1
+        ],
+        "bgNegMeanCos": 0.067,
+        "cleanP90Cos": 0.132,
+        "maxNegOnLeakedRawUnstripped": 0.19,
+        "maxNegOnLeakedStripped": 0.266,
+        "negPenalizedExclDocs032": 0,
+        "bgFalsePositives032": 0,
+        "bgDocsOver0_55": 0,
+        "unsignedTop1": "Banking & Insurance General Awareness Compendium [Pa",
+        "signedRawTop1": "Banking & Insurance General Awareness Compendium [Pa",
+        "gated032Top1": "Banking & Insurance General Awareness Compendium [Pa",
+        "excludedInTop5": {
+          "unsigned": 3,
+          "signedRaw0": 3,
+          "signedGated032": 3,
+          "signedPrev055": 3
+        },
+        "avgNegPenaltyRaw0": 0.0358,
+        "avgNegPenaltyGated032": 0,
+        "avgNegPenaltyPrev055": 0,
+        "stageABoundOk": true
+      },
+      {
+        "id": "c03_no_awards",
+        "q": "appointments and resignations excluding awards honours",
+        "decompHasNeg": true,
+        "decompClauses": [
+          "appointments and resignations excluding awards honours",
+          "appointments",
+          "resignations",
+          "awards honours"
+        ],
+        "decompSigns": [
+          1,
+          1,
+          1,
+          -1
+        ],
+        "bgNegMeanCos": 0.069,
+        "cleanP90Cos": 0.129,
+        "maxNegOnLeakedRawUnstripped": 0.257,
+        "maxNegOnLeakedStripped": 0.277,
+        "negPenalizedExclDocs032": 0,
+        "bgFalsePositives032": 0,
+        "bgDocsOver0_55": 0,
+        "unsignedTop1": "Banking & Insurance General Awareness Compendium [Pa",
+        "signedRawTop1": "Banking & Insurance General Awareness Compendium [Pa",
+        "gated032Top1": "Banking & Insurance General Awareness Compendium [Pa",
+        "excludedInTop5": {
+          "unsigned": 0,
+          "signedRaw0": 2,
+          "signedGated032": 0,
+          "signedPrev055": 0
+        },
+        "avgNegPenaltyRaw0": 0.0357,
+        "avgNegPenaltyGated032": 0,
+        "avgNegPenaltyPrev055": 0,
+        "stageABoundOk": true
+      },
+      {
+        "id": "c04_no_sports",
+        "q": "international organisations HQ without sports championships",
+        "decompHasNeg": true,
+        "decompClauses": [
+          "international organisations HQ without sports championships",
+          "international organisations HQ",
+          "sports championships"
+        ],
+        "decompSigns": [
+          1,
+          1,
+          -1
+        ],
+        "bgNegMeanCos": 0.082,
+        "cleanP90Cos": 0.147,
+        "maxNegOnLeakedRawUnstripped": 0.282,
+        "maxNegOnLeakedStripped": 0.356,
+        "negPenalizedExclDocs032": 2,
+        "bgFalsePositives032": 0,
+        "bgDocsOver0_55": 0,
+        "unsignedTop1": "Banking & Insurance General Awareness Compendium [Pa",
+        "signedRawTop1": "Banking & Insurance General Awareness Compendium [Pa",
+        "gated032Top1": "Banking & Insurance General Awareness Compendium [Pa",
+        "excludedInTop5": {
+          "unsigned": 1,
+          "signedRaw0": 1,
+          "signedGated032": 1,
+          "signedPrev055": 1
+        },
+        "avgNegPenaltyRaw0": 0.039,
+        "avgNegPenaltyGated032": 0.0161,
+        "avgNegPenaltyPrev055": 0,
+        "stageABoundOk": true
+      },
+      {
+        "id": "c05_instead_mcp",
+        "q": "two-step LLM routing instead of MCP connectors",
+        "decompHasNeg": true,
+        "decompClauses": [
+          "two-step LLM routing instead of MCP connectors",
+          "two-step LLM routing",
+          "MCP connectors"
+        ],
+        "decompSigns": [
+          1,
+          1,
+          -1
+        ],
+        "bgNegMeanCos": 0.069,
+        "cleanP90Cos": 0.148,
+        "maxNegOnLeakedRawUnstripped": 0,
+        "maxNegOnLeakedStripped": 0,
+        "negPenalizedExclDocs032": 0,
+        "bgFalsePositives032": 0,
+        "bgDocsOver0_55": 0,
+        "unsignedTop1": "AI Knowledge Bundle Index Retrieva l [Part 1/18]",
+        "signedRawTop1": "AI Knowledge Bundle Index Retrieva l [Part 1/18]",
+        "gated032Top1": "AI Knowledge Bundle Index Retrieva l [Part 1/18]",
+        "excludedInTop5": {
+          "unsigned": 1,
+          "signedRaw0": 1,
+          "signedGated032": 1,
+          "signedPrev055": 1
+        },
+        "avgNegPenaltyRaw0": 0.0328,
+        "avgNegPenaltyGated032": 0,
+        "avgNegPenaltyPrev055": 0,
+        "stageABoundOk": true
+      },
+      {
+        "id": "c06_no_polity",
+        "q": "geography national parks Ramsar rather than constitution polity",
+        "decompHasNeg": true,
+        "decompClauses": [
+          "geography national parks Ramsar rather than constitution polity",
+          "geography national parks Ramsar",
+          "constitution polity"
+        ],
+        "decompSigns": [
+          1,
+          1,
+          -1
+        ],
+        "bgNegMeanCos": 0.074,
+        "cleanP90Cos": 0.142,
+        "maxNegOnLeakedRawUnstripped": 0.295,
+        "maxNegOnLeakedStripped": 0.322,
+        "negPenalizedExclDocs032": 2,
+        "bgFalsePositives032": 0,
+        "bgDocsOver0_55": 0,
+        "unsignedTop1": "Pattern Analysis: 16. Geography, National Parks & Ra",
+        "signedRawTop1": "Pattern Analysis: 16. Geography, National Parks & Ra",
+        "gated032Top1": "Pattern Analysis: 16. Geography, National Parks & Ra",
+        "excludedInTop5": {
+          "unsigned": 2,
+          "signedRaw0": 0,
+          "signedGated032": 2,
+          "signedPrev055": 2
+        },
+        "avgNegPenaltyRaw0": 0.0384,
+        "avgNegPenaltyGated032": 0.0008,
+        "avgNegPenaltyPrev055": 0,
+        "stageABoundOk": true
+      }
+    ]
+  },
+  "step6_residualHopVectorPrf": {
+    "complexity": {
+      "residualHopDefault": "O(F * nDoc * d) + 1 packBinarySignWords [single shifted clause vector]",
+      "space": "O(|Q| * d)"
+    },
+    "queries": 4,
+    "triggeredCount": 4,
+    "prfShiftedCount": 1,
+    "top1Changed": 0,
+    "details": [
+      {
+        "id": "rh01_mpc_slr",
+        "q": "RBI repo rate MPC decisions and comparative adjectives grammar rules",
+        "clauseCount": 4,
+        "triggered": true,
+        "vectorPrfShifted": true,
+        "usedFeedbackCount": 4,
+        "beforeMinClauseSimOff": 0.1937,
+        "afterMinClauseSimOff": 0.1937,
+        "afterMinClauseSimOn": 0.1937,
+        "extraShardsOff": 0,
+        "extraShardsOn": 0,
+        "addedCandsOff": 0,
+        "addedCandsOn": 0,
+        "top1Changed": false,
+        "top5Overlap": 5,
+        "offMs": 493.97,
+        "onMs": 376.04,
+        "deltaMs": -117.93
+      },
+      {
+        "id": "rh02_mcp_sarfaesi",
+        "q": "MCP plug and play connectors and SARFAESI NPA recovery timelines",
+        "clauseCount": 5,
+        "triggered": true,
+        "vectorPrfShifted": false,
+        "usedFeedbackCount": 0,
+        "beforeMinClauseSimOff": 0.1003,
+        "afterMinClauseSimOff": 0.1003,
+        "afterMinClauseSimOn": 0.1003,
+        "extraShardsOff": 0,
+        "extraShardsOn": 0,
+        "addedCandsOff": 0,
+        "addedCandsOn": 0,
+        "top1Changed": false,
+        "top5Overlap": 5,
+        "offMs": 208.36,
+        "onMs": 202.7,
+        "deltaMs": -5.66
+      },
+      {
+        "id": "rh03_basel_github",
+        "q": "Basel III capital adequacy norms and GitHub Actions workflow errors",
+        "clauseCount": 4,
+        "triggered": true,
+        "vectorPrfShifted": false,
+        "usedFeedbackCount": 0,
+        "beforeMinClauseSimOff": 0.1222,
+        "afterMinClauseSimOff": 0.1222,
+        "afterMinClauseSimOn": 0.1222,
+        "extraShardsOff": 0,
+        "extraShardsOn": 0,
+        "addedCandsOff": 0,
+        "addedCandsOn": 0,
+        "top1Changed": false,
+        "top5Overlap": 5,
+        "offMs": 485.07,
+        "onMs": 462.38,
+        "deltaMs": -22.69
+      },
+      {
+        "id": "rh04_llm_dicgc",
+        "q": "two step LLM routing optimization and DICGC deposit insurance coverage",
+        "clauseCount": 4,
+        "triggered": true,
+        "vectorPrfShifted": false,
+        "usedFeedbackCount": 0,
+        "beforeMinClauseSimOff": 0.1503,
+        "afterMinClauseSimOff": 0.1503,
+        "afterMinClauseSimOn": 0.1503,
+        "extraShardsOff": 0,
+        "extraShardsOn": 0,
+        "addedCandsOff": 0,
+        "addedCandsOn": 0,
+        "top1Changed": false,
+        "top5Overlap": 5,
+        "offMs": 331.52,
+        "onMs": 340.93,
+        "deltaMs": 9.41
+      }
+    ],
+    "judgeResults": []
+  },
+  "e2eCombinedJudge": {
+    "queriesEvaluated": 7,
+    "winsEnhanced": 0,
+    "winsBaseline": 0,
+    "ties": 7,
+    "judgedNonIdentical": 0,
+    "avgOffScore": null,
+    "avgOnScore": null,
+    "details": [
+      {
+        "id": "q01_rbi",
+        "kind": "exact_core",
+        "identical": true,
+        "winner": "TIE",
+        "top5Overlap": 5,
+        "offMs": 172.112,
+        "onMs": 165.906
+      },
+      {
+        "id": "q02_banking",
+        "kind": "exact_core",
+        "identical": true,
+        "winner": "TIE",
+        "top5Overlap": 5,
+        "offMs": 236.291,
+        "onMs": 235.389
+      },
+      {
+        "id": "q04_schemes",
+        "kind": "broad_chapter",
+        "identical": true,
+        "winner": "TIE",
+        "top5Overlap": 5,
+        "offMs": 224.874,
+        "onMs": 211.294
+      },
+      {
+        "id": "q09_mcp",
+        "kind": "distilled_tech",
+        "identical": true,
+        "winner": "TIE",
+        "top5Overlap": 5,
+        "offMs": 156.488,
+        "onMs": 154.733
+      },
+      {
+        "id": "q10_llm_route",
+        "kind": "distilled_tech",
+        "identical": true,
+        "winner": "TIE",
+        "top5Overlap": 5,
+        "offMs": 181.887,
+        "onMs": 183.938
+      },
+      {
+        "id": "q11_paraphrase_bank",
+        "kind": "paraphrase",
+        "identical": true,
+        "winner": "TIE",
+        "top5Overlap": 5,
+        "offMs": 228.73,
+        "onMs": 225.446
+      },
+      {
+        "id": "q12_paraphrase_rag",
+        "kind": "paraphrase",
+        "identical": true,
+        "winner": "TIE",
+        "top5Overlap": 5,
+        "offMs": 257.453,
+        "onMs": 256.989
+      }
+    ]
+  },
+  "callLog": [
+    {
+      "label": "step1_desc_needle_mid_rank6",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 632,
+      "inputTokens": 701,
+      "outputTokens": 24,
+      "thoughtTokens": 0,
+      "totalTokens": 725
+    },
+    {
+      "label": "step1_ushape_needle_mid_rank6",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 733,
+      "inputTokens": 701,
+      "outputTokens": 24,
+      "thoughtTokens": 0,
+      "totalTokens": 725
+    },
+    {
+      "label": "step1_ushape_needle_mid_rank4",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 538,
+      "inputTokens": 691,
+      "outputTokens": 13,
+      "thoughtTokens": 0,
+      "totalTokens": 704
+    },
+    {
+      "label": "step1_desc_needle_mid_rank4",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 602,
+      "inputTokens": 691,
+      "outputTokens": 14,
+      "thoughtTokens": 0,
+      "totalTokens": 705
+    },
+    {
+      "label": "step1_ushape_needle_mid_rank8",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 748,
+      "inputTokens": 687,
+      "outputTokens": 10,
+      "thoughtTokens": 0,
+      "totalTokens": 697
+    },
+    {
+      "label": "step1_desc_needle_mid_rank8",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 815,
+      "inputTokens": 687,
+      "outputTokens": 10,
+      "thoughtTokens": 0,
+      "totalTokens": 697
+    },
+    {
+      "label": "step1_long_desc_long30_mid_rank14",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 876,
+      "inputTokens": 1514,
+      "outputTokens": 10,
+      "thoughtTokens": 0,
+      "totalTokens": 1524
+    },
+    {
+      "label": "step1_long_ushape_long30_mid_rank14",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1358,
+      "inputTokens": 1514,
+      "outputTokens": 10,
+      "thoughtTokens": 0,
+      "totalTokens": 1524
+    },
+    {
+      "label": "step1_long_desc_long30_mid_rank16",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 733,
+      "inputTokens": 1504,
+      "outputTokens": 11,
+      "thoughtTokens": 0,
+      "totalTokens": 1515
+    },
+    {
+      "label": "step1_long_ushape_long30_mid_rank16",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 990,
+      "inputTokens": 1504,
+      "outputTokens": 11,
+      "thoughtTokens": 0,
+      "totalTokens": 1515
+    }
+  ]
+}

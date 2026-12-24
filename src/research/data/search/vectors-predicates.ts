@@ -284,15 +284,23 @@ export function computeVectorRocchioShift(
   };
 }
 
-export function ballCarving(vecs: any[], cosThresh = 0.85, weights: number[] | null = null): any[] {
+export function ballCarving(
+  vecs: any[],
+  cosThresh = 0.85,
+  weights: number[] | null = null,
+  signs: number[] | null = null
+): any[] {
   const kept: any[] = [];
   const hasWeights = Array.isArray(weights) && weights.length === vecs.length;
+  const hasSigns = Array.isArray(signs) && signs.length === vecs.length;
   const keptWeights: number[] = [];
+  const keptSigns: number[] = [];
   for (let i = 0; i < vecs.length; i++) {
     const v = vecs[i];
     if (!kept.some(k => dotFloat(k, v) >= cosThresh)) {
       kept.push(v);
       if (hasWeights) keptWeights.push(Number(weights![i]) || 1.0);
+      if (hasSigns) keptSigns.push(Number(signs![i]) < 0 ? -1 : 1);
     }
   }
   if (hasWeights && keptWeights.length === kept.length && keptWeights.length > 0) {
@@ -300,6 +308,12 @@ export function ballCarving(vecs: any[], cosThresh = 0.85, weights: number[] | n
     const normW = keptWeights.map(w => Number((w / (meanW || 1)).toFixed(4)));
     Object.defineProperty(kept, "clauseWeights", {
       value: normW,
+      configurable: true,
+    });
+  }
+  if (hasSigns && keptSigns.length === kept.length && keptSigns.length > 0) {
+    Object.defineProperty(kept, "clauseSigns", {
+      value: keptSigns,
       configurable: true,
     });
   }

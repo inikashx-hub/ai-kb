@@ -529,20 +529,18 @@ export function bm25fScore(item, qTokObj, rawQ, idfMap, avgDocLen = 280, precomp
         sc += 1.5;
     return { score: sc, hits, matchedQs, lexClauseRisk, lexMinCov };
 }
-const LONG_QUERY_FILLER_WORDS = new Set([
-    "i", "am", "was", "were", "have", "has", "had", "been", "being", "do", "does", "did",
-    "can", "could", "would", "should", "may", "might", "will", "shall", "please", "pls",
-    "help", "me", "my", "we", "our", "you", "your", "they", "their", "them", "this", "that",
-    "these", "those", "here", "there", "very", "really", "actually", "basically", "simply",
-    "just", "always", "keep", "getting", "trying", "solve", "solving", "understand",
-    "explain", "tell", "about", "regarding", "question", "questions", "problem", "problems",
-    "mock", "exam", "test", "suppose", "consider", "given", "below", "above", "someone",
-    "somehow", "something", "anything", "confused", "confusion", "stick", "stuck", "feel",
-]);
+const LONG_QUERY_FILLER_WORDS_RE = /^(?:i|am|was|were|have|has|had|been|being|do|does|did|can|could|would|should|may|might|will|shall|please|pls|help|me|my|we|our|you|your|they|their|them|this|that|these|those|here|there|very|really|actually|basically|simply|just|always|keep|getting|trying|solve|solving|understand|explain|tell|about|regarding|question|questions|problem|problems|mock|exam|test|suppose|consider|given|below|above|someone|somehow|something|anything|confused|confusion|stick|stuck|feel)$/;
+const RM3_BOILERPLATE_RE = /^(?:parts?|based|distilled|bundles?|compendium|implemented|overview|chapters?|index|document|section|page|summary|inikashx|units?|notes?)$/;
 function isEligibleRm3Term(term, excludedSet) {
     if (!term || term.length < 3 || term.length > 28)
         return false;
-    if (excludedSet.has(term) || SEARCH_STOPWORDS.has(term) || LONG_QUERY_FILLER_WORDS.has(term))
+    if (term.includes(".") || term.includes("/") || term.includes("\\"))
+        return false;
+    if (excludedSet.has(term) ||
+        excludedSet.has(simpleStem(term)) ||
+        SEARCH_STOPWORDS.has(term) ||
+        LONG_QUERY_FILLER_WORDS_RE.test(term) ||
+        RM3_BOILERPLATE_RE.test(term))
         return false;
     if (!/[a-z]/.test(term))
         return false;
@@ -771,7 +769,7 @@ function distillClauseText(rawClause, maxWords = 20) {
         const low = w.toLowerCase().replace(/^[^a-z0-9₹%]+|[^a-z0-9₹%]+$/gi, "");
         const hasDigitOrSymbol = /[\d₹%<>=\/:]/.test(w);
         if (hasDigitOrSymbol ||
-            (low && !LONG_QUERY_FILLER_WORDS.has(low) && (low.length >= 3 || /^(?:vs|or|no|if|rbi|sbi|po|ga|di|si|ci)$/i.test(low)))) {
+            (low && !LONG_QUERY_FILLER_WORDS_RE.test(low) && (low.length >= 3 || /^(?:vs|or|no|if|rbi|sbi|po|ga|di|si|ci)$/i.test(low)))) {
             kept.push(w);
         }
         if (kept.length >= maxWords)
@@ -800,7 +798,7 @@ function clauseTokenSet(text) {
     return new Set(String(text || "")
         .toLowerCase()
         .split(/[^a-z0-9%₹:\/.+-]+/)
-        .filter(t => t.length >= 2 && !LONG_QUERY_FILLER_WORDS.has(t)));
+        .filter(t => t.length >= 2 && !LONG_QUERY_FILLER_WORDS_RE.test(t)));
 }
 const CLAUSE_NEGATION_LEAD_RE = /^(?:not|never|without|except(?:\s+(?:for|when))?|excluding|exclude|excludes|omit(?:ting)?|skip(?:ping)?|avoid(?:ing)?|instead\s+of|rather\s+than|other\s+than|apart\s+from|don'?t(?:\s+use|\s+include)?|do\s+not(?:\s+use|\s+include)?|minus)\b/i;
 export function detectClausePolarity(clauseText, { isRoot = false, isTrapLens = false } = {}) {
@@ -847,7 +845,7 @@ export function decomposeQueryClausesDetailed(qText, { maxClauses = 6 } = {}) {
     const subParts = [];
     for (const sent of rawSentences.length ? rawSentences : [cleaned]) {
         const pieces = sent
-            .split(/[,;+]|(?:\s+(?:where|whereas|however|even though|although|provided that|assuming|and|vs\.?|with|but)\s+)|(?:\s+(?=(?:instead\s+of|rather\s+than|except\s+when|except\s+for|excluding|without)\b))/i)
+            .split(/[,;+]|(?:\s+(?:where|whereas|however|even though|although|provided that|assuming|and|vs\.?|with|but)\s+)|(?:\s+(?=(?:instead\s+of|rather\s+than|other\s+than|apart\s+from|except(?:\s+(?:when|for))?|excluding|exclude[sd]?|omitting|omit|skipping|skip|avoiding|avoid|without|never|don'?t|do\s+not|minus|(?<!\bdo\s)not(?!\s+only\b))\b))/i)
             .map(s => s.trim())
             .filter(s => s.length >= 4 && /[a-z0-9]/i.test(s));
         if (pieces.length > 1) {
@@ -867,10 +865,13 @@ export function decomposeQueryClausesDetailed(qText, { maxClauses = 6 } = {}) {
         if (!t || t.length < 4)
             return false;
         const normLow = t.toLowerCase();
+        const sign = detectClausePolarity(t, opts);
         const tSet = clauseTokenSet(t);
         for (let i = 0; i < entries.length; i++) {
             if (entries[i].text.toLowerCase() === normLow)
                 return false;
+            if (entries[i].sign !== sign)
+                continue;
             const other = tokenSets[i];
             if (!opts.isTrapLens && tSet.size >= 2 && other.size >= 2) {
                 let inter = 0;
@@ -885,7 +886,7 @@ export function decomposeQueryClausesDetailed(qText, { maxClauses = 6 } = {}) {
         entries.push({
             text: t,
             weight: computeClauseSalienceWeight(t, opts),
-            sign: detectClausePolarity(t, opts),
+            sign,
         });
         tokenSets.push(tSet);
         return true;

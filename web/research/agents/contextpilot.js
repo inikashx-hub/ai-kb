@@ -11,6 +11,7 @@
  */
 import { canonicalStringify, formatHash61Hex, hashString61, } from '../data/hashrope.js';
 import { boundSystemInstructionPreservingTrustedPolicy, DEFAULT_UNTRUSTED_DYNAMIC_MAX_CHARS, partitionSystemPromptBudgets, } from '../security/coma-budget.js';
+import { reorderForContextWindow } from '../data/search/cdu-grounding.js';
 export const CONTEXTPILOT_VERSION = 1;
 export const DEFAULT_CONTEXTPILOT_INDEX_MAX_ENTRIES = 160;
 export const DEFAULT_DEDUP_MIN_BYTES = 260;
@@ -24,17 +25,7 @@ export function computePrefixHash61(payload) {
  */
 export function reorderLostInMiddle(items = []) {
     const list = Array.isArray(items) ? items : [];
-    if (list.length <= 2)
-        return list.slice();
-    const front = [];
-    const back = [];
-    for (let i = 0; i < list.length; i += 1) {
-        if (i % 2 === 0)
-            front.push(list[i]);
-        else
-            back.push(list[i]);
-    }
-    return [...front, ...back.reverse()];
+    return reorderForContextWindow(list, { minItems: 3 });
 }
 function clampStr(val = '', maxLen = 240) {
     return String(val ?? '')

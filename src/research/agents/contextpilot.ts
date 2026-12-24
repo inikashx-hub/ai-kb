@@ -20,6 +20,7 @@ import {
   DEFAULT_UNTRUSTED_DYNAMIC_MAX_CHARS,
   partitionSystemPromptBudgets,
 } from '../security/coma-budget.js';
+import { reorderForContextWindow } from '../data/search/cdu-grounding.js';
 
 export const CONTEXTPILOT_VERSION = 1;
 export const DEFAULT_CONTEXTPILOT_INDEX_MAX_ENTRIES = 160;
@@ -36,14 +37,7 @@ export function computePrefixHash61(payload: any): string {
  */
 export function reorderLostInMiddle<T>(items: T[] = []): T[] {
   const list = Array.isArray(items) ? items : [];
-  if (list.length <= 2) return list.slice();
-  const front: T[] = [];
-  const back: T[] = [];
-  for (let i = 0; i < list.length; i += 1) {
-    if (i % 2 === 0) front.push(list[i]);
-    else back.push(list[i]);
-  }
-  return [...front, ...back.reverse()];
+  return reorderForContextWindow(list, { minItems: 3 });
 }
 
 function clampStr(val: any = '', maxLen = 240): string {

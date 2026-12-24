@@ -79,6 +79,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         bridgeExpandedShards: any;
         bridgeReasons: any;
         residualHop: any;
+        degradedChannel: any;
         qbat: any;
         mvcc: any;
         siftMaxStats: any;
@@ -149,6 +150,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
+        degradedChannel?: undefined;
         qbat?: undefined;
         mvcc?: undefined;
         siftMaxStats?: undefined;
@@ -215,6 +217,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
+        degradedChannel?: undefined;
         qbat?: undefined;
         mvcc?: undefined;
         siftMaxStats?: undefined;
@@ -297,6 +300,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
+        degradedChannel?: undefined;
         qbat?: undefined;
         mvcc?: undefined;
         siftMaxStats?: undefined;
@@ -365,6 +369,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
+        degradedChannel?: undefined;
         qbat?: undefined;
         mvcc?: undefined;
         siftMaxStats?: undefined;
@@ -433,6 +438,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
+        degradedChannel?: undefined;
         qbat?: undefined;
         mvcc?: undefined;
         siftMaxStats?: undefined;
@@ -501,6 +507,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
+        degradedChannel?: undefined;
         qbat?: undefined;
         mvcc?: undefined;
         siftMaxStats?: undefined;
@@ -569,6 +576,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
+        degradedChannel?: undefined;
         qbat?: undefined;
         mvcc?: undefined;
         siftMaxStats?: undefined;
@@ -637,6 +645,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
+        degradedChannel?: undefined;
         qbat?: undefined;
         mvcc?: undefined;
         siftMaxStats?: undefined;
@@ -705,6 +714,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
+        degradedChannel?: undefined;
         qbat?: undefined;
         mvcc?: undefined;
         siftMaxStats?: undefined;
@@ -773,6 +783,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
+        degradedChannel?: undefined;
         qbat?: undefined;
         mvcc?: undefined;
         siftMaxStats?: undefined;
@@ -841,6 +852,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
+        degradedChannel?: undefined;
         qbat?: undefined;
         mvcc?: undefined;
         siftMaxStats?: undefined;
@@ -921,6 +933,7 @@ export declare function executeKbToolCore(name: string, args?: Record<string, an
         bridgeExpandedShards?: undefined;
         bridgeReasons?: undefined;
         residualHop?: undefined;
+        degradedChannel?: undefined;
         qbat?: undefined;
         mvcc?: undefined;
         siftMaxStats?: undefined;

@@ -1,6 +1,6 @@
 // Runtime-agnostic 4-tool KB execution engine (Browser, Node Express, Cloudflare Worker).
 // Zero DOM or Node builtin dependencies.
-import { buildDualHypergraphIndex, getBaseDocumentKey, getCandidateChapterKey, lookupUnitMisconceptions, matchesSearchPredicates, mergeCoherentUnitTexts, normalizeCommaNumsJs, normalizeConfidenceLevel, normalizeErrorCategory, normalizeSearchPredicates, runHybridSearchPipeline, sliceAnchorBlock, } from './search/index.js';
+import { buildDualHypergraphIndex, getBaseDocumentKey, getCandidateChapterKey, lookupUnitMisconceptions, matchesSearchPredicates, mergeCoherentUnitTexts, normalizeCommaNumsJs, normalizeConfidenceLevel, normalizeErrorCategory, normalizeSearchPredicates, reorderForContextWindow, runHybridSearchPipeline, sliceAnchorBlock, } from './search/index.js';
 import { DEFAULT_QBAT_CONFIG, normalizeQbatConfig } from './qbat.js';
 import { mergeToolSources } from '../studio/project-helpers.js';
 import { evaluateKbItemPolicy, normalizeKbPolicyContext, sanitizeKbExcerptForContext, } from '../security/security-core.js';
@@ -649,7 +649,7 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
             }
         }
         const topFused = pooledTop.slice(0, effectiveTopK);
-        const coherentUnits = out.coherentUnits.slice(0, effectiveTopK).map((u) => ({
+        const rawCoherentUnits = out.coherentUnits.slice(0, effectiveTopK).map((u) => ({
             cduId: u.cduId,
             title: u.title,
             isCoherentUnit: u.isCoherentUnit,
@@ -671,6 +671,10 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
             residualClauseSim: u.residualClauseSim ?? 0,
             matchedQuestions: (u.matchedQs || []).slice(0, 4).map((m) => m.q),
         }));
+        // Pack LLM-bound coherent units U-shaped after top-K slicing so rank #1 is never truncated.
+        const coherentUnits = args?.packUShaped !== false
+            ? reorderForContextWindow(rawCoherentUnits, { minItems: args?.uShapedMinItems })
+            : rawCoherentUnits;
         const rawDualHg = (typeof adapters.getDualHypergraph === 'function' ? adapters.getDualHypergraph() : null) ||
             ctx?.dualHypergraph ||
             args?.dualHypergraph ||
@@ -769,6 +773,7 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
                 bridgeExpandedShards: (out.bridgeTopicSet?.size || 0) + (out.bridgeGenSet?.size || 0),
                 bridgeReasons: out.bridgeReasons || {},
                 residualHop: out.residualHop || null,
+                degradedChannel: out.degradedChannel ?? null,
                 qbat: out.qbat || null,
                 mvcc: out.mvcc || null,
                 siftMaxStats: out.siftMaxStats,

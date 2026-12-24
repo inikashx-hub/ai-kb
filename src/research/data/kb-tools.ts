@@ -12,6 +12,7 @@ import {
   normalizeConfidenceLevel,
   normalizeErrorCategory,
   normalizeSearchPredicates,
+  reorderForContextWindow,
   runHybridSearchPipeline,
   sliceAnchorBlock,
 } from './search/index.js';
@@ -678,7 +679,7 @@ export async function executeKbToolCore(
     }
 
     const topFused = pooledTop.slice(0, effectiveTopK);
-    const coherentUnits = out.coherentUnits.slice(0, effectiveTopK).map((u: any) => ({
+    const rawCoherentUnits = out.coherentUnits.slice(0, effectiveTopK).map((u: any) => ({
       cduId: u.cduId,
       title: u.title,
       isCoherentUnit: u.isCoherentUnit,
@@ -700,6 +701,10 @@ export async function executeKbToolCore(
       residualClauseSim: u.residualClauseSim ?? 0,
       matchedQuestions: (u.matchedQs || []).slice(0, 4).map((m: any) => m.q),
     }));
+    // Pack LLM-bound coherent units U-shaped after top-K slicing so rank #1 is never truncated.
+    const coherentUnits = args?.packUShaped !== false
+      ? reorderForContextWindow(rawCoherentUnits, { minItems: args?.uShapedMinItems })
+      : rawCoherentUnits;
     const rawDualHg: DualHypergraphIndex | null =
       (typeof adapters.getDualHypergraph === 'function' ? adapters.getDualHypergraph() : null) ||
       ctx?.dualHypergraph ||
@@ -799,6 +804,7 @@ export async function executeKbToolCore(
         bridgeExpandedShards: (out.bridgeTopicSet?.size || 0) + (out.bridgeGenSet?.size || 0),
         bridgeReasons: out.bridgeReasons || {},
         residualHop: out.residualHop || null,
+        degradedChannel: out.degradedChannel ?? null,
         qbat: out.qbat || null,
         mvcc: out.mvcc || null,
         siftMaxStats: out.siftMaxStats,

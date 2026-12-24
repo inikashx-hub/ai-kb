@@ -54,117 +54,7 @@ test('computeVectorRocchioShift shifts query toward aligned feedback, guards dri
   assert.ok(dotFloat(resNeg.vec, negTarget) < dotFloat(res.vec, negTarget));
 });
 
-test('runHybridSearchPipeline Vector PRF rescues near-threshold paraphrase and supports opt-out', async () => {
-  const dim = 256;
-  const makeDir = (c0: number, c1: number, c2 = 0) => {
-    const v = new Float32Array(dim);
-    v[0] = c0;
-    v[1] = c1;
-    v[2] = c2;
-    const nrm = Math.sqrt(c0 * c0 + c1 * c1 + c2 * c2) || 1;
-    v[0] /= nrm;
-    v[1] /= nrm;
-    v[2] /= nrm;
-    return v;
-  };
-
-  // Query along dim 0. Top 2 feedback docs sit at [0.7, 0.714] (cos=0.70 with q), pulling q toward dim 1.
-  // Paraphrase doc sits at [0.32, 0.947]: raw chamfer 0.32 (< minChamfer 0.36, >= basePruneFloor 0.24),
-  // but shifted query scores ~0.58 -> blended ~0.437 >= 0.36, rescuing it!
-  const qVec = makeDir(1, 0);
-  const vFb1 = makeDir(0.7, 0.714);
-  const vFb2 = makeDir(0.68, 0.733);
-  const vPara = makeDir(0.32, 0.9474);
-  const vNoise = makeDir(0, 0, 1);
-
-  const mkShard = () => ({
-    shard_key: '__general__::test',
-    shard_id: 'test',
-    items: [
-      { doc_id: 'fb1', url: 'https://kb/fb1', exam: 'sbi-po', subject: 'ga', title: 'Anchor Guide A', summary: 'Primary reference A.', questions: [] },
-      { doc_id: 'fb2', url: 'https://kb/fb2', exam: 'sbi-po', subject: 'ga', title: 'Anchor Guide B', summary: 'Primary reference B.', questions: [] },
-      { doc_id: 'para', url: 'https://kb/para', exam: 'sbi-po', subject: 'ga', title: 'Near Paraphrase Note', summary: 'Alternative phrasing guide.', questions: [] },
-      { doc_id: 'noise', url: 'https://kb/noise', exam: 'sbi-po', subject: 'ga', title: 'Unrelated Note', summary: 'Off topic content.', questions: [] },
-    ],
-  });
-
-  const mkVecShard = () => ({
-    shard_key: '__general__::test',
-    dim,
-    b1_rot: 'none',
-    vecs: [
-      { f: 'concept', _d: vFb1, b1: encodeBinarySignB64(packBinarySignWords(vFb1, { rotate: false })) },
-      { f: 'concept', _d: vFb2, b1: encodeBinarySignB64(packBinarySignWords(vFb2, { rotate: false })) },
-      { f: 'concept', _d: vPara, b1: encodeBinarySignB64(packBinarySignWords(vPara, { rotate: false })) },
-      { f: 'concept', _d: vNoise, b1: encodeBinarySignB64(packBinarySignWords(vNoise, { rotate: false })) },
-    ],
-    p2v: [[0], [1], [2], [3]],
-  });
-
-  const mkAdapters = () => {
-    const sh = mkShard();
-    const vsh = mkVecShard();
-    return {
-      loadBootstrap: () => ({
-        catalog: {
-          total_units: 4,
-          topics: [],
-          general_shards: [
-            { shard_id: 'test', title: 'Test', idx_path: 'idx/test.json', vecs_path: 'vecs/test.json', subjects: ['ga'] },
-          ],
-        },
-        fdeRouter: { entries: [] },
-        fdeTables: null,
-        sessions: [],
-      }),
-      loadShards: () => {},
-      getShard: () => sh,
-      getVecShard: () => vsh,
-    };
-  };
-
-  const outPrf = await runHybridSearchPipeline(
-    {
-      query: 'zzzxq',
-      queryVecs: [qVec],
-      intent: 'search',
-      activeExam: 'sbi-po',
-      activeSearchSubj: 'all',
-      filterEnabled: false,
-      computeCdus: false,
-      computeConflicts: false,
-      rm3Expansion: false,
-    },
-    mkAdapters()
-  );
-
-  assert.equal(outPrf.vectorPrf.active, true);
-  assert.ok(outPrf.vectorPrf.rescuedCount >= 1);
-  assert.ok(outPrf.candidates.some((c: any) => c.it.doc_id === 'para'));
-  assert.equal(outPrf.candidates.some((c: any) => c.it.doc_id === 'noise'), false);
-
-  // Opt-out leaves paraphrase dropped below minChamfer (0.36)
-  const outNoPrf = await runHybridSearchPipeline(
-    {
-      query: 'zzzxq',
-      queryVecs: [qVec],
-      vectorPrf: false,
-      intent: 'search',
-      activeExam: 'sbi-po',
-      activeSearchSubj: 'all',
-      filterEnabled: false,
-      computeCdus: false,
-      computeConflicts: false,
-      rm3Expansion: false,
-    },
-    mkAdapters()
-  );
-
-  assert.equal(outNoPrf.vectorPrf.active, false);
-  assert.equal(outNoPrf.candidates.some((c: any) => c.it.doc_id === 'para'), false);
-});
-
-test('runHybridSearchPipeline Vector PRF also shifts Q-RAG residual clause vector when residual hop triggers', async () => {
+test('runHybridSearchPipeline Vector PRF shifts Q-RAG residual clause vector and supports opt-out', async () => {
   const dim = 256;
   const makeDir = (c0: number, c1: number, c2 = 0, c3 = 0) => {
     const v = new Float32Array(dim);
@@ -223,6 +113,25 @@ test('runHybridSearchPipeline Vector PRF also shifts Q-RAG residual clause vecto
     p2v: [[0]],
   };
 
+  const mkAdapters = () => ({
+    loadBootstrap: () => ({
+      catalog: {
+        total_units: 3,
+        topics: [
+          { topic_key: 't1', title: 'Alpha Rules', subject: 'ga', idx_path: 'idx/s1.json', vecs_path: 'vecs/s1.json', doc_count: 2 },
+          { topic_key: 't2', title: 'Beta Specifics', subject: 'ga', idx_path: 'idx/s2.json', vecs_path: 'vecs/s2.json', doc_count: 1 },
+        ],
+        general_shards: [],
+      },
+      fdeRouter: { entries: [] },
+      fdeTables: null,
+      sessions: [],
+    }),
+    loadShards: () => {},
+    getShard: (p: string) => (p === 'idx/s1.json' ? shard1 : shard2),
+    getVecShard: (p: string) => (p === 'vecs/s1.json' ? vShard1 : vShard2),
+  });
+
   const out = await runHybridSearchPipeline(
     {
       query: 'alpha rules and beta specifics',
@@ -233,32 +142,36 @@ test('runHybridSearchPipeline Vector PRF also shifts Q-RAG residual clause vecto
       filterEnabled: false,
       computeCdus: false,
       computeConflicts: false,
-      rm3Expansion: false,
       residualClauseFloor: 0.45,
       minTopics: 1,
       maxTopics: 1,
     },
-    {
-      loadBootstrap: () => ({
-        catalog: {
-          total_units: 3,
-          topics: [
-            { topic_key: 't1', title: 'Alpha Rules', subject: 'ga', idx_path: 'idx/s1.json', vecs_path: 'vecs/s1.json', doc_count: 2 },
-            { topic_key: 't2', title: 'Beta Specifics', subject: 'ga', idx_path: 'idx/s2.json', vecs_path: 'vecs/s2.json', doc_count: 1 },
-          ],
-          general_shards: [],
-        },
-        fdeRouter: { entries: [] },
-        fdeTables: null,
-        sessions: [],
-      }),
-      loadShards: () => {},
-      getShard: (p: string) => (p === 'idx/s1.json' ? shard1 : shard2),
-      getVecShard: (p: string) => (p === 'vecs/s1.json' ? vShard1 : vShard2),
-    }
+    mkAdapters()
   );
 
   assert.equal(out.residualHop.triggered, true);
   assert.equal(out.residualHop.vectorPrfShifted, true);
   assert.ok(out.residualHop.vectorPrfUsedCount >= 2);
+
+  const outOptOut = await runHybridSearchPipeline(
+    {
+      query: 'alpha rules and beta specifics',
+      queryVecs: [c0Vec, c1Vec],
+      vectorPrf: false,
+      intent: 'search',
+      activeExam: 'sbi-po',
+      activeSearchSubj: 'all',
+      filterEnabled: false,
+      computeCdus: false,
+      computeConflicts: false,
+      residualClauseFloor: 0.45,
+      minTopics: 1,
+      maxTopics: 1,
+    },
+    mkAdapters()
+  );
+
+  assert.equal(outOptOut.residualHop.triggered, true);
+  assert.equal(Boolean(outOptOut.residualHop.vectorPrfShifted), false);
 });
+

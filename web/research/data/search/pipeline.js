@@ -4,7 +4,7 @@ import { FINAL_FILTER_LEVEL, FINAL_FILTER_MODEL, SEARCH_STOPWORDS, bm25fScore, d
 import { FDE_FACET_BUCKETS, RABITQ_ROT_SEED, computeTemporalRecencyScore, computeVectorRocchioShift, decodeInt8B64, dotFloat, itemMatchesSubjectPredicate, matchesSearchPredicates, normalizeFdeFacetGroup, normalizeSearchPredicates, packBinarySignWords, parseIsoDateMs, prepareShardDocVecs, projectQueryVecRae, } from "./vectors-predicates.js";
 import { matchesCurriculumPredicates, normalizeCurriculumExam } from "./curriculum.js";
 import { QuadRankBitVec, buildQueryMuveraFDE, dotSparseFde, hydrateFdeRouterBinarySlab, queryFlixShard, } from "./succinct-flix.js";
-import { classifyQueryGranularityIntent, computeEntropyGatedGranularityPrior, resolveRetrievalIntentProfile, } from "./hierarchy.js";
+import { classifyQueryGranularityIntent, computeEntropyGatedGranularityPrior, inferItemHierarchyProfile, resolveRetrievalIntentProfile, } from "./hierarchy.js";
 import { hydrateSplitVecSlabsForBatch, scoreChamferMultiVec, siftMaxScoreBatch } from "./siftmax.js";
 import { applyFinalFilterVerdicts, computeFilterCandidateIds, detectCrossSourceContradictions, rrfFuseCandidates, selectCandidatesForFinalFilter, stitchCoherentDocumentUnits, summarizeDiversityMetrics, } from "./rerank-cdu.js";
 import { buildBipartiteEntityPassageGraph, classifyHippoQueryMode, extractSeedEntitiesFromInputs, runHippoRagPpr, scoreItemAgainstPprEntities, } from "./hipporag-ppr.js";
@@ -1442,12 +1442,37 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
             : (decompMeta && decompMeta.weights.length === (queryVecs?.length || 0) ? decompMeta.weights : null);
     const resolvedClauseSigns = Array.isArray(params.clauseSigns) && params.clauseSigns.length === (queryVecs?.length || 0)
         ? params.clauseSigns
-        : (decompMeta && decompMeta.hasNegation && decompMeta.signs.length === (queryVecs?.length || 0) ? decompMeta.signs : null);
+        : Array.isArray(queryVecs?.clauseSigns) && queryVecs.clauseSigns.length === (queryVecs?.length || 0)
+            ? queryVecs.clauseSigns
+            : (decompMeta && decompMeta.hasNegation && decompMeta.signs.length === (queryVecs?.length || 0) ? decompMeta.signs : null);
+    const minPositiveClauseSim = (sims) => {
+        if (!Array.isArray(sims) || !sims.length)
+            return 0;
+        let best = Infinity;
+        for (let qi = 0; qi < sims.length; qi++) {
+            if (resolvedClauseSigns?.[qi] === -1)
+                continue;
+            const v = Number(sims[qi] || 0);
+            if (v < best)
+                best = v;
+        }
+        return best === Infinity ? 0 : best;
+    };
     const rotSeed = Number(fdeRouter?.b1_rot_seed ?? fdeRouter?.b1_conformal?.rot_seed) || RABITQ_ROT_SEED;
     const shouldRotQuery = (fdeRouter?.b1_rot ?? fdeRouter?.b1_conformal?.rotation) !== "none";
     const qSignWords = hasVecs ? queryVecs.map((v) => packBinarySignWords(v, { rotate: shouldRotQuery, seed: rotSeed })) : null;
     const qbatConfig = params.qbatConfig ? normalizeQbatConfig(params.qbatConfig) : null;
     const qbatRole = String(params.qbatRole || intent || "search").trim().toLowerCase();
+    // Stage 1: Exclude negated clauses from MUVERA FDE lookup so excluded concepts do not attract shards.
+    const stage1PosIndices = hasVecs && resolvedClauseSigns
+        ? queryVecs.map((_, qi) => (resolvedClauseSigns[qi] === -1 ? -1 : qi)).filter((qi) => qi >= 0)
+        : null;
+    const stage1QueryVecs = stage1PosIndices && stage1PosIndices.length > 0
+        ? stage1PosIndices.map((qi) => queryVecs[qi])
+        : queryVecs;
+    const stage1ClauseWeights = stage1PosIndices && stage1PosIndices.length > 0 && resolvedClauseWeights
+        ? stage1PosIndices.map((qi) => resolvedClauseWeights[qi])
+        : resolvedClauseWeights;
     // Stage 1: Wide shard selection with predicate pushdown + decoupled multi-facet FDE + QBAT query-hardness sizing + O(1) Entity Bridge
     const stage1 = selectStage1Shards({
         allTopics,
@@ -1455,8 +1480,8 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         fdeEntries: fdeRouter?.entries || [],
         fdeFacetIndexes: params.fdeFacetIndexes ?? fdeRouter?.facet_indexes ?? null,
         fdeTables: hasVecs ? fdeTables : null,
-        queryVecs,
-        clauseWeights: resolvedClauseWeights,
+        queryVecs: stage1QueryVecs,
+        clauseWeights: stage1ClauseWeights,
         qTokObj,
         rawQ: qLow,
         sessLexByTopic,
@@ -2040,6 +2065,7 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
             ...(resolvedClauseSigns ? { clauseSigns: resolvedClauseSigns } : {}),
             ...(params.signedMaxSim !== undefined ? { signedMaxSim: params.signedMaxSim } : {}),
             ...(params.negLambda !== undefined ? { negLambda: params.negLambda } : {}),
+            ...(params.negMargin !== undefined ? { negMargin: params.negMargin } : {}),
             ...(params.hubPenalty !== undefined ? { hubPenalty: params.hubPenalty } : {}),
             ...(params.hubLambda !== undefined ? { hubLambda: params.hubLambda } : {}),
         },
@@ -2069,67 +2095,90 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         rescuedCount: 0,
     };
     if (rm3Enabled && siftBatch.scored.length >= 2) {
-        const rm3FeedbackPool = siftBatch.scored.filter((e) => !e.predicatePruned);
-        const rm3Res = extractRm3ExpansionTerms(rm3FeedbackPool, qTokObj, {
-            fbDocs: params.rm3FbDocs ?? 5,
-            maxTerms: params.rm3MaxTerms ?? 6,
-            lambda: params.rm3Lambda ?? 0.65,
-            idfMap: stage2IdfMap,
-            globalDf: catalog?.global_df || {},
-            totalDocs: Math.max(catalog?.total_units || 0, rm3FeedbackPool.length),
-        });
-        rm3Summary.fbDocCount = rm3Res.fbDocCount;
-        rm3Summary.lambda = rm3Res.lambda;
-        if (rm3Res.terms.length > 0) {
-            const minRescueMatches = Math.min(2, rm3Res.terms.length);
-            let boostedCount = 0;
-            let rescuedCount = 0;
-            for (const e of siftBatch.scored) {
-                if (e.predicatePruned)
-                    continue;
-                const alreadyActive = e.bm > 0 || e.chamfer >= minChamfer;
-                if (!alreadyActive && e._flixRes && !e._flixLexHit && e._flixIdx >= 0) {
-                    let flixRm3Count = 0;
-                    for (const rt of rm3Res.terms) {
-                        const tm = e._flixRes.termMaskForToken(rt.term);
-                        if (tm && tm.test(e._flixIdx))
-                            flixRm3Count++;
-                    }
-                    if (flixRm3Count < minRescueMatches)
+        const rm3MaxTriggerBm = Number.isFinite(Number(params.rm3MaxTriggerBm))
+            ? Number(params.rm3MaxTriggerBm)
+            : 1.5;
+        let maxGenuineBm = 0;
+        for (const e of siftBatch.scored) {
+            if (e.predicatePruned)
+                continue;
+            const b = Number(e.bm || 0);
+            if (b > maxGenuineBm)
+                maxGenuineBm = b;
+        }
+        if (params.rm3Expansion !== true && maxGenuineBm >= rm3MaxTriggerBm) {
+            rm3Summary.skippedReason = "sufficient_lexical_recall";
+        }
+        else {
+            const rm3MinFbBm = Number.isFinite(Number(params.rm3MinFbBm)) ? Number(params.rm3MinFbBm) : 0.8;
+            const rm3MinFbChamfer = Number.isFinite(Number(params.rm3MinFbChamfer))
+                ? Number(params.rm3MinFbChamfer)
+                : Math.max(0.45, minChamfer);
+            const rm3FeedbackPool = siftBatch.scored.filter((e) => !e.predicatePruned &&
+                (Number(e.bm || 0) >= rm3MinFbBm || Number(e.chamfer || 0) >= rm3MinFbChamfer));
+            const rm3Res = extractRm3ExpansionTerms(rm3FeedbackPool, qTokObj, {
+                fbDocs: params.rm3FbDocs ?? 5,
+                maxTerms: params.rm3MaxTerms ?? 6,
+                lambda: params.rm3Lambda ?? 0.65,
+                idfMap: stage2IdfMap,
+                globalDf: catalog?.global_df || {},
+                totalDocs: Math.max(catalog?.total_units || 0, rm3FeedbackPool.length),
+            });
+            rm3Summary.fbDocCount = rm3Res.fbDocCount;
+            rm3Summary.lambda = rm3Res.lambda;
+            if (rm3Res.terms.length > 0) {
+                const minRescueMatches = Math.min(2, rm3Res.terms.length);
+                let boostedCount = 0;
+                let rescuedCount = 0;
+                for (const e of siftBatch.scored) {
+                    if (e.predicatePruned)
                         continue;
+                    const alreadyActive = e.bm > 0 || e.chamfer >= minChamfer;
+                    if (!alreadyActive && e._flixRes && !e._flixLexHit && e._flixIdx >= 0) {
+                        let flixRm3Count = 0;
+                        for (const rt of rm3Res.terms) {
+                            const tm = e._flixRes.termMaskForToken(rt.term);
+                            if (tm && tm.test(e._flixIdx))
+                                flixRm3Count++;
+                        }
+                        if (flixRm3Count < minRescueMatches)
+                            continue;
+                    }
+                    const rm3Hit = scoreRm3ExpansionOnItem(e.it, rm3Res, {
+                        avgDocLen: stage2AvgDocLen,
+                        maxBoost: Number(params.rm3MaxBoost ?? 8.5),
+                        expansionGain: Number(params.rm3Gain ?? 2.2),
+                    });
+                    if (rm3Hit.boost <= 0)
+                        continue;
+                    if (alreadyActive) {
+                        e.bm = Number((e.bm + rm3Hit.boost).toFixed(6));
+                        e.hits = [...(e.hits || []), `RM3: ${rm3Hit.hits.slice(0, 3).join(", ")}`];
+                        boostedCount++;
+                    }
+                    else if (rm3Hit.matchedTerms >= minRescueMatches) {
+                        e.bm = rm3Hit.boost;
+                        e.rm3Rescued = true;
+                        e.hits = [...(e.hits || []), `RM3 Rescue: ${rm3Hit.hits.slice(0, 3).join(", ")}`];
+                        rescuedCount++;
+                    }
                 }
-                const rm3Hit = scoreRm3ExpansionOnItem(e.it, rm3Res, {
-                    avgDocLen: stage2AvgDocLen,
-                    maxBoost: Number(params.rm3MaxBoost ?? 8.5),
-                    expansionGain: Number(params.rm3Gain ?? 2.2),
-                });
-                if (rm3Hit.boost <= 0)
-                    continue;
-                if (alreadyActive) {
-                    e.bm = Number((e.bm + rm3Hit.boost).toFixed(6));
-                    e.hits = [...(e.hits || []), `RM3: ${rm3Hit.hits.slice(0, 3).join(", ")}`];
-                    boostedCount++;
-                }
-                else if (rm3Hit.matchedTerms >= minRescueMatches) {
-                    e.bm = rm3Hit.boost;
-                    e.hits = [...(e.hits || []), `RM3 Rescue: ${rm3Hit.hits.slice(0, 3).join(", ")}`];
-                    rescuedCount++;
-                }
+                rm3Summary = {
+                    active: true,
+                    fbDocCount: rm3Res.fbDocCount,
+                    lambda: rm3Res.lambda,
+                    terms: rm3Res.terms.map(t => t.term),
+                    boostedCount,
+                    rescuedCount,
+                };
             }
-            rm3Summary = {
-                active: true,
-                fbDocCount: rm3Res.fbDocCount,
-                lambda: rm3Res.lambda,
-                terms: rm3Res.terms.map(t => t.term),
-                boostedCount,
-                rescuedCount,
-            };
         }
     }
     // Training-free Vector PRF / Rocchio Query Shift (arXiv:2504.01448, arXiv:2503.14887):
-    // Shifts query clause vectors toward the centroid of top refined Pass-1 matches and blends
-    // conservatively across already-decoded refined items to rescue near-threshold semantic hits.
+    // Default-on inside the Q-RAG residual hop (single query vector shift, zero extra Pass-1 Chamfer).
+    // Global Pass-1 re-scoring is strictly opt-in (`vectorPrfPass1: true` or `vectorPrf: true`).
     const vectorPrfEnabled = params.vectorPrf !== false && hasVecs;
+    const vectorPrfPass1Enabled = vectorPrfEnabled && (params.vectorPrfPass1 === true || params.vectorPrf === true);
     let vectorPrfSummary = {
         active: false,
         shiftedClauses: 0,
@@ -2137,12 +2186,38 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         boostedCount: 0,
         rescuedCount: 0,
     };
-    if (vectorPrfEnabled && siftBatch.scored.length >= 2) {
+    const isDecisiveExactPass1 = (() => {
+        if (params.vectorPrf === true || params.vectorPrfPass1 === true)
+            return false;
+        let top1 = null;
+        let top2Chamfer = 0;
+        for (const e of siftBatch.scored) {
+            if (e.predicatePruned || !e.refined)
+                continue;
+            const ch = Number(e.chamfer || 0);
+            if (!top1 || ch > Number(top1.chamfer || 0)) {
+                if (top1)
+                    top2Chamfer = Math.max(top2Chamfer, Number(top1.chamfer || 0));
+                top1 = e;
+            }
+            else if (ch > top2Chamfer) {
+                top2Chamfer = ch;
+            }
+        }
+        if (!top1)
+            return false;
+        return (!top1.rm3Rescued &&
+            Number(top1.bm || 0) >= 4.0 &&
+            Number(top1.chamfer || 0) >= 0.72 &&
+            Number(top1.chamfer || 0) - top2Chamfer >= 0.12 &&
+            Number(top1.minClauseSim || 0) >= 0.55);
+    })();
+    if (vectorPrfPass1Enabled && !isDecisiveExactPass1 && siftBatch.scored.length >= 2) {
         const vecFbPool = siftBatch.scored
             .filter((e) => !e.predicatePruned &&
             e.refined &&
             e.docVecs?.length &&
-            (e.chamfer >= Math.max(0.32, minChamfer * 0.9) || e.bm > 0))
+            (e.chamfer >= Math.max(0.32, minChamfer * 0.9) || (e.bm > 0 && !e.rm3Rescued)))
             .sort((a, b) => (Number(b.chamfer || 0) * 3 + (b.bm > 0 ? Math.log1p(b.bm) : 0)) -
             (Number(a.chamfer || 0) * 3 + (a.bm > 0 ? Math.log1p(a.bm) : 0)))
             .slice(0, Math.max(2, Number(params.vectorPrfFbDocs ?? 5)));
@@ -2182,7 +2257,16 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                         e.chamfer = blended;
                         if (Array.isArray(e.clauseSims) && Array.isArray(prfExact.clauseSims) && e.clauseSims.length === prfExact.clauseSims.length) {
                             e.clauseSims = e.clauseSims.map((v, qi) => Number(Math.max(Number(v || 0), 0.55 * Number(v || 0) + 0.45 * Number(prfExact.clauseSims[qi] || 0)).toFixed(6)));
-                            e.minClauseSim = Math.min(...e.clauseSims);
+                            e.minClauseSim = minPositiveClauseSim(e.clauseSims);
+                        }
+                        if (Number.isFinite(Number(prfExact.clauseRisk))) {
+                            e.clauseRisk = Number((0.55 * Number(e.clauseRisk || 0) + 0.45 * Number(prfExact.clauseRisk)).toFixed(6));
+                        }
+                        if (!e.bestFacet && prfExact.bestFacet) {
+                            e.bestFacet = prfExact.bestFacet;
+                        }
+                        if (!e.vecReason && prfExact.vecReason) {
+                            e.vecReason = prfExact.vecReason;
                         }
                         boostedCount++;
                         if (prevChamfer < minChamfer && blended >= minChamfer && e.bm <= 0) {
@@ -2217,6 +2301,7 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         .map((e) => ({
         it: e.it,
         bm: e.bm,
+        rm3Rescued: Boolean(e.rm3Rescued),
         lexClauseRisk: e.lexClauseRisk || 0,
         chamfer: e.chamfer,
         minClauseSim: e.minClauseSim || 0,
@@ -2239,18 +2324,24 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         pprItemScore: Number(e.pprItemScore || 0),
         pprMatchedEntities: Array.isArray(e.pprMatchedEntities) ? e.pprMatchedEntities : [],
     }));
+    const fusionMeta = {
+        degradedChannel: null,
+        hierarchyPrior: null,
+    };
     let candidates = rrfFuseCandidates(rawCandidates, hasVecs, {
         intent,
         query: qAnchor || query,
         hierarchyPrior,
         applyHierarchyPrior: params.applyHierarchyPrior !== false,
         entropyGranularityGate: params.entropyGranularityGate,
+        overrideExplicitIntent: params.overrideExplicitIntent,
         weakestLinkGuard: params.weakestLinkGuard,
         recencyBoost: predicates.recencyBoost,
         recencyHalfLifeDays: predicates.recencyHalfLifeDays,
         referenceDateMs: predicates.referenceDateMs,
         pprActive: Boolean(pprMeta?.active),
         pprMode: pprMeta?.mode || "exact_lookup",
+        metaOut: fusionMeta,
     });
     // Q-RAG In-Pipeline Residual Clause Hop (Wu et al.):
     // When a multi-clause query leaves one decomposed clause below `residualClauseFloor` across topK results,
@@ -2294,22 +2385,28 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
             }
             return cov.map(v => Number(v.toFixed(4)));
         };
+        const posClauseIndices = [];
+        for (let qi = 0; qi < queryVecs.length; qi++) {
+            if (resolvedClauseSigns?.[qi] !== -1)
+                posClauseIndices.push(qi);
+        }
         const topCheck = candidates.slice(0, Math.min(candidates.length, residualCheckK));
         const beforeCoverage = computeClauseCoverage(topCheck);
-        let worstQi = 0;
-        let worstSim = beforeCoverage[0] ?? 0;
-        for (let qi = 1; qi < beforeCoverage.length; qi++) {
+        let worstQi = posClauseIndices.length ? posClauseIndices[0] : 0;
+        let worstSim = posClauseIndices.length ? (beforeCoverage[worstQi] ?? 0) : 1;
+        for (let p = 1; p < posClauseIndices.length; p++) {
+            const qi = posClauseIndices[p];
             if (beforeCoverage[qi] < worstSim) {
                 worstSim = beforeCoverage[qi];
                 worstQi = qi;
             }
         }
         residualHop.beforeClauseCoverage = beforeCoverage;
-        residualHop.beforeMinClauseSim = worstSim;
+        residualHop.beforeMinClauseSim = posClauseIndices.length ? worstSim : 0;
         residualHop.afterClauseCoverage = [...beforeCoverage];
-        residualHop.afterMinClauseSim = worstSim;
-        if (worstSim >= residualClauseFloor) {
-            residualHop.reason = "all_clauses_covered";
+        residualHop.afterMinClauseSim = posClauseIndices.length ? worstSim : 0;
+        if (!posClauseIndices.length || worstSim >= residualClauseFloor) {
+            residualHop.reason = posClauseIndices.length ? "all_clauses_covered" : "all_clauses_negated";
         }
         else {
             // Resolve sub-clause text corresponding to the worst-covered clause vector
@@ -2369,8 +2466,14 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
             const resQLow = normalizeCommaNumsJs(missingClauseText.toLowerCase());
             const resSessLex = computeSessionLexicalScores(sessions, resQTokObj);
             if (vectorPrfEnabled && resolvedClauseSigns?.[worstQi] !== -1) {
+                const resPrfMinChamfer = Number.isFinite(Number(params.vectorPrfResMinChamfer))
+                    ? Number(params.vectorPrfResMinChamfer)
+                    : Math.max(0.32, minChamfer * 0.9);
                 const resPrfFb = siftBatch.scored
-                    .filter((e) => !e.predicatePruned && e.refined && e.docVecs?.length)
+                    .filter((e) => !e.predicatePruned &&
+                    e.refined &&
+                    e.docVecs?.length &&
+                    (Number(e.chamfer || 0) >= resPrfMinChamfer || (Number(e.bm || 0) > 0 && !e.rm3Rescued)))
                     .map((e) => ({
                     docVecs: e.docVecs,
                     weight: Math.max(0.2, Number(e.chamfer || 0) + (e.bm > 0 ? 0.15 * Math.log1p(e.bm) : 0)),
@@ -2764,7 +2867,7 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                             : new Array(queryVecs.length).fill(0);
                         prevCs[worstQi] = Math.max(prevCs[worstQi] || 0, resSim);
                         existing.clauseSims = prevCs;
-                        existing.minClauseSim = Math.min(...prevCs);
+                        existing.minClauseSim = minPositiveClauseSim(prevCs);
                         existing.viaResidualHop = true;
                         existing.residualClauseIdx = worstQi;
                         existing.residualClauseSim = Number(resSim.toFixed(4));
@@ -2785,6 +2888,7 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                             ...(resolvedClauseSigns ? { clauseSigns: resolvedClauseSigns } : {}),
                             ...(params.signedMaxSim !== undefined ? { signedMaxSim: params.signedMaxSim } : {}),
                             ...(params.negLambda !== undefined ? { negLambda: params.negLambda } : {}),
+                            ...(params.negMargin !== undefined ? { negMargin: params.negMargin } : {}),
                             ...(params.hubPenalty !== undefined ? { hubPenalty: params.hubPenalty } : {}),
                             ...(params.hubLambda !== undefined ? { hubLambda: params.hubLambda } : {}),
                         })
@@ -2797,12 +2901,13 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                     const resRankBoost = rIdx < topResSlotLimit
                         ? top1Rrf * Math.max(0.82, 0.96 - rIdx * 0.05)
                         : top1Rrf * Math.max(0.45, 0.72 - rIdx * 0.04);
+                    const resHier = inferItemHierarchyProfile(rh);
                     const fusedItem = {
                         it: rh.it,
                         bm: Math.max(Number(rh.bm || 0), Number(rh.resBm || 0)),
                         lexClauseRisk: rh.lexClauseRisk || 0,
                         chamfer: Math.max(Number(multiExact?.chamfer || 0), resSim * 0.85),
-                        minClauseSim: Math.min(...fullClauseSims),
+                        minClauseSim: minPositiveClauseSim(fullClauseSims),
                         clauseRisk: Number(multiExact?.clauseRisk || 0),
                         clauseSims: fullClauseSims,
                         hits: mergedHits,
@@ -2821,6 +2926,10 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                         bridgeReason: rh.bridgeReason || "",
                         pprItemScore: Number(rh.pprItemScore || 0),
                         pprMatchedEntities: Array.isArray(rh.pprMatchedEntities) ? rh.pprMatchedEntities : [],
+                        docType: resHier.docType,
+                        granularity: resHier.granularity,
+                        diversityBucket: resHier.colorKey,
+                        ccScore: Number((resRankBoost / Math.max(top1Rrf, 1e-6)).toFixed(6)),
                         viaResidualHop: true,
                         residualClauseIdx: worstQi,
                         residualClauseSim: Number(resSim.toFixed(4)),
@@ -2834,7 +2943,7 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                 candidates.sort((a, b) => b.rrf - a.rrf || b.bm - a.bm || (b.it?.date || "").localeCompare(a.it?.date || ""));
                 const afterCoverage = computeClauseCoverage(candidates.slice(0, Math.min(candidates.length, residualCheckK)));
                 residualHop.afterClauseCoverage = afterCoverage;
-                residualHop.afterMinClauseSim = Math.min(...afterCoverage);
+                residualHop.afterMinClauseSim = minPositiveClauseSim(afterCoverage);
                 residualHop.addedCandidates = newlyAdded;
                 residualHop.reason = newlyAdded > 0 || residualHop.afterMinClauseSim >= residualClauseFloor
                     ? "missing_clause_rescued"
@@ -3080,10 +3189,13 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         candidates,
         filterInfo,
         coherentUnits,
-        hierarchyPrior: computeEntropyGatedGranularityPrior(hierarchyPrior, candidates.map((c) => ({ granularity: c.granularity, score: c.ccScore })), { enabled: params.entropyGranularityGate !== false && params.applyHierarchyPrior !== false }),
+        hierarchyPrior: fusionMeta.hierarchyPrior ||
+            computeEntropyGatedGranularityPrior(hierarchyPrior, [], { enabled: false }),
         diversityStats,
         conflicts,
         residualHop,
+        degradedChannel: fusionMeta.degradedChannel ??
+            (candidates.find((c) => c?.degradedChannel === "lex" || c?.degradedChannel === "vec")?.degradedChannel ?? null),
         rm3Expansion: rm3Summary,
         vectorPrf: vectorPrfSummary,
         retrievalLabel,

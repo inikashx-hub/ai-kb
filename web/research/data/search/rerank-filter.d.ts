@@ -27,13 +27,9 @@ export interface ChannelQualityResult {
     std: number;
     relativeGap: number;
 }
-/**
- * Assesses whether a retrieval channel's raw positive scores carry discriminative
- * signal before hybrid fusion ("weakest link" guard, arXiv:2508.01405).
- * Returns `degraded: false` for tiny pools (< 4 hits) so legitimate small-result
- * clusters keep full static convex weighting (arXiv:2608.00183).
- */
-export declare function assessChannelQuality(scores: ArrayLike<number>, channel: RetrievalChannel): ChannelQualityResult;
+export declare function assessChannelQuality(scores: ArrayLike<number>, channel: RetrievalChannel, opts?: {
+    minPositive?: number;
+}): ChannelQualityResult;
 export declare function rrfFuseCandidates(candidates: any[], useVectors?: boolean, opts?: Record<string, any>): any[];
 export declare function selectCandidatesForFinalFilter(candidates?: any[], opts?: Record<string, any>): {
     required: boolean;

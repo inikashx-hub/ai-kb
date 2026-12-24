@@ -84,23 +84,70 @@ export function normalizeDbsf(scores, opts = {}) {
  * Returns `degraded: false` for tiny pools (< 4 hits) so legitimate small-result
  * clusters keep full static convex weighting (arXiv:2608.00183).
  */
-export function assessChannelQuality(scores, channel) {
+const VEC_MIN_ACTIVE_SCORE = 0.25;
+function quickSelect(arr, k) {
+    let left = 0;
+    let right = arr.length - 1;
+    while (left < right) {
+        const mid = (left + right) >>> 1;
+        const pivot = arr[mid];
+        let lt = left;
+        let i = left;
+        let gt = right;
+        while (i <= gt) {
+            const v = arr[i];
+            if (v < pivot) {
+                arr[i] = arr[lt];
+                arr[lt] = v;
+                lt++;
+                i++;
+            }
+            else if (v > pivot) {
+                arr[i] = arr[gt];
+                arr[gt] = v;
+                gt--;
+            }
+            else {
+                i++;
+            }
+        }
+        if (k < lt)
+            right = lt - 1;
+        else if (k > gt)
+            left = gt + 1;
+        else
+            return arr[k];
+    }
+    return arr[k];
+}
+export function assessChannelQuality(scores, channel, opts = {}) {
+    const minPositive = Number.isFinite(Number(opts.minPositive)) ? Math.max(0, Number(opts.minPositive)) : 0;
     const pos = [];
+    let peak = 0;
+    let sum = 0;
     for (let i = 0; i < (scores?.length || 0); i++) {
         const v = Number(scores[i]);
-        if (Number.isFinite(v) && v > 0)
+        if (Number.isFinite(v) && v > 0 && v >= minPositive) {
             pos.push(v);
+            if (v > peak)
+                peak = v;
+            sum += v;
+        }
     }
     if (pos.length === 0) {
         return { channel, healthy: false, degraded: false, reason: "empty", count: 0, peak: 0, median: 0, std: 0, relativeGap: 0 };
     }
-    pos.sort((a, b) => a - b);
-    const peak = pos[pos.length - 1];
     const mid = pos.length >>> 1;
-    const median = (pos.length & 1) === 1 ? pos[mid] : 0.5 * (pos[mid - 1] + pos[mid]);
-    let sum = 0;
-    for (const v of pos)
-        sum += v;
+    const hiMed = quickSelect(pos, mid);
+    let median = hiMed;
+    if ((pos.length & 1) === 0) {
+        let loMed = -Infinity;
+        for (let i = 0; i < mid; i++) {
+            if (pos[i] > loMed)
+                loMed = pos[i];
+        }
+        median = 0.5 * (loMed + hiMed);
+    }
     const mean = sum / pos.length;
     let sqSum = 0;
     for (const v of pos) {
@@ -128,7 +175,7 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
     const rawBmArr = candidates.map(c => Number(c.bm || 0));
     const rawChArr = useVectors ? candidates.map(c => Number(c.chamfer || 0)) : candidates.map(() => 0);
     const hasLexInPool = rawBmArr.some(v => v > 0);
-    const hasVecInPool = Boolean(useVectors) && rawChArr.some(v => v >= 0.25);
+    const hasVecInPool = Boolean(useVectors) && rawChArr.some(v => v >= VEC_MIN_ACTIVE_SCORE);
     const recencyBoost = Math.max(0, Number(opts.recencyBoost || 0));
     const recencyHalfLifeDays = Math.max(1, Number(opts.recencyHalfLifeDays || 30));
     const referenceDateMs = Number(opts.referenceDateMs || 0);
@@ -159,24 +206,29 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
     // (low peak or flat noise spread), fall back cleanly to the healthy channel.
     let degradedChannel = null;
     if (bothChannels && opts.weakestLinkGuard !== false) {
-        const lexQuality = assessChannelQuality(rawBmArr, "lex");
-        const vecQuality = assessChannelQuality(rawChArr, "vec");
-        if (vecQuality.degraded && !lexQuality.degraded) {
+        const genuineBmArr = candidates.map(c => (c.rm3Rescued ? 0 : Number(c.bm || 0)));
+        const lexQuality = assessChannelQuality(genuineBmArr, "lex");
+        const lexDegraded = lexQuality.degraded || (lexQuality.reason === "empty" && hasLexInPool);
+        const vecQuality = assessChannelQuality(rawChArr, "vec", { minPositive: VEC_MIN_ACTIVE_SCORE });
+        if (vecQuality.degraded && !lexDegraded) {
             degradedChannel = "vec";
         }
-        else if (lexQuality.degraded && !vecQuality.degraded) {
+        else if (lexDegraded && !vecQuality.degraded) {
             degradedChannel = "lex";
         }
     }
+    const singleChannelMode = degradedChannel === "vec" ? "lex" : degradedChannel === "lex" ? "vec" : null;
     const alphaLex = bothChannels
-        ? (degradedChannel === "vec" ? 1 : degradedChannel === "lex" ? 0 : 1 / (1 + profile.chamferWeight))
+        ? (singleChannelMode === "lex" ? 1 : singleChannelMode === "vec" ? 0 : 1 / (1 + profile.chamferWeight))
         : hasLexInPool
             ? 1
             : 0;
     // Preserve legacy RRF magnitude envelope (~0.0625 single-channel, ~0.134 hybrid) for downstream thresholds.
-    const envelopeScale = bothChannels
+    const envelopeScale = bothChannels && !singleChannelMode
         ? (1 + profile.chamferWeight) / 16
-        : (useVectors && hasVecInPool && !hasLexInPool ? profile.chamferWeight / 16 : 1 / 16);
+        : ((singleChannelMode === "vec" || (useVectors && hasVecInPool && !hasLexInPool))
+            ? profile.chamferWeight / 16
+            : 1 / 16);
     const hierProfiles = candidates.map(c => inferItemHierarchyProfile(c));
     const preCcScores = candidates.map((c, idx) => {
         const clauseRisk = Math.max(0, Math.min(1, Number(c.clauseRisk || 0)));
@@ -197,8 +249,10 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
             ? computeEntropyGatedGranularityPrior(baseHierarchyPrior, candidates.map((_, idx) => ({
                 granularity: hierProfiles[idx].granularity,
                 score: preCcScores[idx],
-            })))
-            : baseHierarchyPrior)
+            })), opts.overrideExplicitIntent !== undefined
+                ? { overrideExplicitIntent: Boolean(opts.overrideExplicitIntent) }
+                : {})
+            : computeEntropyGatedGranularityPrior(baseHierarchyPrior, [], { enabled: false }))
         : null;
     candidates.forEach((c, idx) => {
         const clauseRisk = Math.max(0, Math.min(1, Number(c.clauseRisk || 0)));
@@ -213,8 +267,9 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
         let singleChannelRisk = 0;
         if (bothChannels && !degradedChannel) {
             const bmPos = Number(c.bm || 0) > 0;
+            const genuineBmPos = bmPos && !c.rm3Rescued;
             const chPos = Number(c.chamfer || 0) >= 0.35;
-            if (bmPos && chPos) {
+            if (genuineBmPos && chPos) {
                 base *= 1.04;
             }
             else if (!bmPos || Number(c.chamfer || 0) < 0.20) {
@@ -238,8 +293,11 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
         }
         const hier = hierProfiles[idx];
         let hierarchyWeight = 1.0;
-        if (applyHierarchyPrior && hierarchyPrior?.weights?.[hier.granularity]) {
-            hierarchyWeight = Number(hierarchyPrior.weights[hier.granularity]) || 1.0;
+        const hLvl = hier.granularity === "L1" || hier.granularity === "L2" || hier.granularity === "L3"
+            ? hier.granularity
+            : null;
+        if (applyHierarchyPrior && hLvl && hierarchyPrior?.weights?.[hLvl]) {
+            hierarchyWeight = Number(hierarchyPrior.weights[hLvl]) || 1.0;
             base *= hierarchyWeight;
         }
         let recencyScore = 0;
@@ -274,6 +332,10 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
         c.degradedChannel = degradedChannel;
         c.rrf = base;
     });
+    if (opts.metaOut && typeof opts.metaOut === "object") {
+        opts.metaOut.degradedChannel = degradedChannel;
+        opts.metaOut.hierarchyPrior = hierarchyPrior;
+    }
     return [...candidates].sort((a, b) => b.rrf - a.rrf || b.bm - a.bm || (b.it.date || "").localeCompare(a.it.date || ""));
 }
 export function selectCandidatesForFinalFilter(candidates = [], opts = {}) {
