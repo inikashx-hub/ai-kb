@@ -102,6 +102,17 @@ export interface EdgeIngestState {
   syncing: boolean;
 }
 
+export interface StagedChatAttachment {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'text' | 'image' | 'pdf' | 'audio';
+  textContent?: string;
+  base64Data?: string;
+  truncated?: boolean;
+}
+
 export interface WebAppState {
   domainPacksList: DomainPack[];
   activeDomainPackId: string;
@@ -386,6 +397,9 @@ export interface WebAppState {
   codePackBrief: any;
   codeConnectorsLoaded: boolean;
   codeConnectorsError: string;
+  tutorPendingAttachments: any[];
+  tutorLastSavedThreadId: string;
+  tutorDeletedThreadUndoBuffer: any;
   [key: string]: any;
 }
 

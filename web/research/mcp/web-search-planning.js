@@ -33,8 +33,10 @@ export function planParallelWebSearchQueries({ query = "", mode = "balanced", do
         decomp.clauses.length >= 2 ||
         /\b(?:vs\.?|versus|compare|comparison|difference\s+between|and\s+also)\b/i.test(cleanQuery);
     if (isComparativeOrMulti || mode === "deep") {
-        for (const clause of decomp.clauses) {
-            const cleanClause = String(clause || "").replace(/\s+/g, " ").trim();
+        for (let idx = 0; idx < decomp.clauses.length; idx++) {
+            if (decomp.signs?.[idx] === -1)
+                continue;
+            const cleanClause = String(decomp.clauses[idx] || "").replace(/\s+/g, " ").trim();
             if (!cleanClause || cleanClause.length < 6)
                 continue;
             const low = cleanClause.toLowerCase();
@@ -54,7 +56,7 @@ export function planParallelWebSearchQueries({ query = "", mode = "balanced", do
         subQueries: candidates.slice(0, maxClauses),
         isMultiFacet: candidates.length > 1 || isComparativeOrMulti,
         hardnessScore: Number(hardness?.ambiguityRatio || 0),
-        clauses: decomp.clauses,
+        clauses: decomp.clauses.filter((_, idx) => decomp.signs?.[idx] !== -1),
         prefetchTargetCount: mode === "deep" ? 3 : 2,
     };
 }
@@ -120,7 +122,7 @@ export function analyzeRound1QueryCoverage(query = "", candidatesOrHits = [], pr
             ? new Map(Object.entries(prefetchedPassagesByUrl))
             : undefined;
     const decomp = decomposeQueryClausesDetailed(cleanQ, { maxClauses: 4 });
-    const rawClauses = (decomp.clauses || []).filter(c => !/^thought process habit trap/i.test(c));
+    const rawClauses = (decomp.clauses || []).filter((c, idx) => decomp.signs?.[idx] !== -1 && !/^thought process habit trap/i.test(c));
     const clauses = rawClauses.length >= 2 ? rawClauses.slice(1) : rawClauses.length ? rawClauses : [cleanQ];
     const list = Array.isArray(candidatesOrHits) ? candidatesOrHits : [];
     const cleanItems = list.filter(item => {

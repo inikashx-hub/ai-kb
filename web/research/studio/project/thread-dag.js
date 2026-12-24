@@ -4,6 +4,7 @@ import { isSafePreviewImageDataUrl, } from "../../security/security-core.js";
 import { extractTrackTags, formatProjectSourcePromptHeader, makeThreadUid, mergeToolSources, parseMemoryNotesFromResponse, parseWaitRequestFromResponse, } from "../project-helpers.js";
 import { appendRopeItem, computeRopeStats, concatRopes, createRopeStore, exportRopeDelta, fromArrayToRope, hydrateRopeFromSnapshot, sliceRope, } from "../../data/hashrope.js";
 import { normalizeToolCalls, upsertToolCallEvent, } from "./routing-tools.js";
+import { normalizeThreadAttachmentsList } from "./chat-attachments.js";
 import { buildGroundedPromptExport, mergeExternalAndSliceConflicts, parseArtifactsFromResponse, parseTrackTagFields, pickPreservedSourceSignals, } from "./artifacts-memory.js";
 export const THREAD_STATUS_ORDER = ['running', 'ready_review', 'waiting', 'idle', 'resolved'];
 export const THREAD_STATUS_META = {
@@ -108,6 +109,13 @@ export function ensureThreadSchema(rawThread, opts = {}) {
                 delete n.bgJobId;
             if (Array.isArray(n.toolCalls)) {
                 n.toolCalls = normalizeToolCalls(n.toolCalls, normalizeInterrupted && !keepNodeStream);
+            }
+            if (Array.isArray(n.attachments) && n.attachments.length) {
+                const cleanAtts = normalizeThreadAttachmentsList(n.attachments);
+                if (cleanAtts.length)
+                    n.attachments = cleanAtts;
+                else
+                    delete n.attachments;
             }
         }
         if (!activeRootId) {
@@ -375,6 +383,7 @@ export function ensureThreadSchema(rawThread, opts = {}) {
         ...(pendingApproval ? { pendingApproval } : {}),
         topicScope: String(th.topicScope || ''),
         pinned: Boolean(th.pinned),
+        ...(th.temporary ? { temporary: true } : {}),
         unread: Boolean(th.unread),
         ...(th.targetRole ? { targetRole: String(th.targetRole).trim().toLowerCase().slice(0, 32) } : {}),
         ...(th.routineId ? { routineId: String(th.routineId).trim().slice(0, 64) } : {}),
@@ -583,16 +592,18 @@ export function getThreadHashropeStats(rawThread, allThreads = []) {
         mode: hasDualWrite ? 'dual_write' : 'json_fallback',
     });
 }
-export function appendTurnPairToThread(rawThread, { userText, modelText = '', sources = [], toolCalls = [], isStreaming = true, isError = false, fallbackPrompt = '', }) {
+export function appendTurnPairToThread(rawThread, { userText, modelText = '', sources = [], toolCalls = [], attachments = [], isStreaming = true, isError = false, fallbackPrompt = '', }) {
     const thread = ensureThreadSchema(rawThread);
     const path = getActiveThreadNodes(thread);
     const last = path.length ? path[path.length - 1] : null;
     const parentId = last ? last.id : null;
+    const cleanAttachments = normalizeThreadAttachmentsList(attachments);
     const userNode = {
         id: makeThreadUid('u'),
         parentId,
         role: 'user',
         text: String(userText || ''),
+        ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
         isStreaming: false,
         isError: false,
         activeChildId: '',

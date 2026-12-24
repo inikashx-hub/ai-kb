@@ -1,5 +1,5 @@
 import { computeTemporalRecencyScore, } from "./vectors-predicates.js";
-import { resolveRetrievalIntentProfile, inferItemHierarchyProfile, classifyQueryGranularityIntent, computeEntropyGatedGranularityPrior, } from "./hierarchy.js";
+import { resolveRetrievalIntentProfile, inferItemHierarchyProfile, classifyQueryGranularityIntent, } from "./hierarchy.js";
 import { SEARCH_STOPWORDS, splitLexWords, } from "./lexical.js";
 export const DENSE_DBSF_MIN_STD = 0.04;
 export const LEX_DBSF_MIN_REL_STD = 0.06;
@@ -206,14 +206,12 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
     // (low peak or flat noise spread), fall back cleanly to the healthy channel.
     let degradedChannel = null;
     if (bothChannels && opts.weakestLinkGuard !== false) {
-        const genuineBmArr = candidates.map(c => (c.rm3Rescued ? 0 : Number(c.bm || 0)));
-        const lexQuality = assessChannelQuality(genuineBmArr, "lex");
-        const lexDegraded = lexQuality.degraded || (lexQuality.reason === "empty" && hasLexInPool);
+        const lexQuality = assessChannelQuality(rawBmArr, "lex");
         const vecQuality = assessChannelQuality(rawChArr, "vec", { minPositive: VEC_MIN_ACTIVE_SCORE });
-        if (vecQuality.degraded && !lexDegraded) {
+        if (vecQuality.degraded && !lexQuality.degraded) {
             degradedChannel = "vec";
         }
-        else if (lexDegraded && !vecQuality.degraded) {
+        else if (lexQuality.degraded && !vecQuality.degraded) {
             degradedChannel = "lex";
         }
     }
@@ -243,17 +241,7 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
                 ? normBm
                 : (useVectors ? normCh : 0);
     });
-    // Entropy-gated multi-granularity prior (UMG-RAG, arXiv:2606.13550)
-    const hierarchyPrior = (applyHierarchyPrior && baseHierarchyPrior)
-        ? (opts.entropyGranularityGate !== false
-            ? computeEntropyGatedGranularityPrior(baseHierarchyPrior, candidates.map((_, idx) => ({
-                granularity: hierProfiles[idx].granularity,
-                score: preCcScores[idx],
-            })), opts.overrideExplicitIntent !== undefined
-                ? { overrideExplicitIntent: Boolean(opts.overrideExplicitIntent) }
-                : {})
-            : computeEntropyGatedGranularityPrior(baseHierarchyPrior, [], { enabled: false }))
-        : null;
+    const hierarchyPrior = applyHierarchyPrior && baseHierarchyPrior ? baseHierarchyPrior : null;
     candidates.forEach((c, idx) => {
         const clauseRisk = Math.max(0, Math.min(1, Number(c.clauseRisk || 0)));
         const lexRisk = Math.max(0, Math.min(1, Number(c.lexClauseRisk || 0)));
@@ -267,9 +255,8 @@ export function rrfFuseCandidates(candidates, useVectors = false, opts = {}) {
         let singleChannelRisk = 0;
         if (bothChannels && !degradedChannel) {
             const bmPos = Number(c.bm || 0) > 0;
-            const genuineBmPos = bmPos && !c.rm3Rescued;
             const chPos = Number(c.chamfer || 0) >= 0.35;
-            if (genuineBmPos && chPos) {
+            if (bmPos && chPos) {
                 base *= 1.04;
             }
             else if (!bmPos || Number(c.chamfer || 0) < 0.20) {

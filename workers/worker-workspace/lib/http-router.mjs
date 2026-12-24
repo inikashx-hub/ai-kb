@@ -126,6 +126,13 @@ import {
 import {
   sanitizeTenantId,
 } from "../../../web/lib/tenancy-core.mjs";
+import {
+  DEFAULT_CLOUD_JOB_TTL_MS,
+  DEFAULT_CLOUD_MAX_JOBS,
+  buildPhoneOffCatchupDigest,
+  computeNextScheduledWakeMs,
+  parseSinceTimestampMs,
+} from "../../../web/lib/phone-off-cloud-core.mjs";
 
 export function createWorkspaceHttpRouter({
   VALID_JOB_ID_RE,
@@ -3339,6 +3346,77 @@ export function createWorkspaceHttpRouter({
         if (resJob?.ok) resumedJob = resJob.job;
       }
       return jsonRes({ ok: true, session: out.session, ...(resumedJob ? { resumedJob } : {}) });
+    }
+
+    const buildWorkerPhoneOffDigest = async (sinceRaw = "") => {
+      const nowMs = Date.now();
+      const jobRows = this.sql
+        .exec("SELECT job_id, thread_id, kind, status, model_used, error, updated_at, updated_at_ms FROM jobs ORDER BY updated_at_ms DESC LIMIT ?", DEFAULT_CLOUD_MAX_JOBS)
+        .toArray();
+      const jobs = jobRows.map((row) => ({
+        jobId: String(row.job_id || ""),
+        threadId: String(row.thread_id || ""),
+        kind: String(row.kind || "chat"),
+        status: String(row.status || ""),
+        modelUsed: String(row.model_used || ""),
+        error: String(row.error || ""),
+        updatedAt: String(row.updated_at || ""),
+        updatedAtMs: Number(row.updated_at_ms || 0),
+      }));
+      const runs = this.listDurableRuns({ limit: 64 });
+      const remRows = this.sql
+        .exec("SELECT id, fire_at_ms, status FROM reminders WHERE status IN ('pending', 'scheduled') ORDER BY fire_at_ms ASC LIMIT 16")
+        .toArray();
+      const rtRows = this.sql
+        .exec("SELECT id, enabled, next_run_ms FROM routines WHERE enabled = 1 ORDER BY next_run_ms ASC LIMIT 24")
+        .toArray();
+      const pushRow = this.sql.exec("SELECT COUNT(*) AS cnt FROM push_subscriptions").toArray()[0];
+      const pushSubscriptionCount = Math.max(0, Number(pushRow?.cnt || 0));
+      let alarmAtMs = 0;
+      try {
+        alarmAtMs = Number(await this.ctx?.storage?.getAlarm?.()) || 0;
+      } catch (err) {
+        console.warn("[worker-continuity] getAlarm failed:", err);
+      }
+      const nextWakeAtMs = computeNextScheduledWakeMs({
+        reminders: remRows,
+        routines: rtRows.map((r) => ({ enabled: Number(r.enabled) === 1, nextRunAtMs: Number(r.next_run_ms || 0) })),
+        alarmAtMs,
+        fallbackIntervalMs: 60_000,
+        nowMs,
+      });
+      const fallbackKeyCount = typeof collectGeminiKeys === "function" ? collectGeminiKeys(this.env).length : 0;
+      const sinceMs = parseSinceTimestampMs(sinceRaw, 0);
+      return buildPhoneOffCatchupDigest({
+        jobs,
+        runs,
+        sinceMs,
+        nowMs,
+        uptimeSec: this.lastAlarmAtMs ? Math.max(0, Math.round((nowMs - Number(this.bootedAtMs || this.lastAlarmAtMs)) / 1000)) : 0,
+        schedulerActive: true,
+        retentionMs: DEFAULT_CLOUD_JOB_TTL_MS,
+        maxJobs: DEFAULT_CLOUD_MAX_JOBS,
+        lastBootAtMs: Number(this.bootedAtMs || 0),
+        reaperStats: this.lastReaperStats || null,
+        runtime: "worker",
+        nextWakeAtMs,
+        pushSubscriptionCount,
+        fallbackKeyCount,
+        checkpointing: true,
+      });
+    };
+
+    if ((pathname === "/api/edge/runs/phone-off-digest" || pathname === "/api/runs/phone-off-digest") && request.method === "GET") {
+      const digest = await buildWorkerPhoneOffDigest(url.searchParams.get("since") || "");
+      return jsonRes({ workspaceId: this.workspaceId || "default-workspace", ...digest });
+    }
+
+    if ((pathname === "/api/edge/runs/wake-recovery" || pathname === "/api/runs/wake-recovery") && request.method === "POST") {
+      const body = await request.json().catch(() => ({}));
+      const recovery = await this.reapOrphanedRunsAndDrainQueue({ onBoot: false, launchDrained: true }).catch(() => null);
+      await this.scheduleNextAlarm().catch(() => {});
+      const digest = await buildWorkerPhoneOffDigest(body?.since || url.searchParams.get("since") || "");
+      return jsonRes({ workspaceId: this.workspaceId || "default-workspace", recovery, ...digest });
     }
 
     if (pathname === "/api/edge/runs" && request.method === "GET") {

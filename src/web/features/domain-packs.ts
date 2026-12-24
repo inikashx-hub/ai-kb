@@ -96,7 +96,7 @@ export function renderActiveDomainPackChrome(): void {
           const badge = days >= 0 ? `${days}d left` : `${Math.abs(days)}d ago`;
           return `<span class="meta-tag accent tabular">${escapeHtml(m.label)}: ${escapeHtml(badge)}</span>`;
         })
-        .join(`<span class="meta-sep" aria-hidden="true">·</span>`);
+        .join("");
     }
   }
   const chromeCopy = getDomainPackChromeCopy(pack);
@@ -154,7 +154,12 @@ export function renderActiveDomainPackChrome(): void {
     el.classList.toggle("hidden", !scope.showAudioCoach);
   });
   document.querySelectorAll('.mode-btn[data-mode="packs"], .mobile-nav-btn[data-mode="packs"]').forEach(el => {
-    el.textContent = scope.navPacksLabel;
+    const labelEl = el.querySelector('.mobile-nav-label');
+    if (labelEl) {
+      labelEl.textContent = scope.navPacksLabel;
+    } else {
+      el.textContent = scope.navPacksLabel;
+    }
   });
   document.querySelectorAll('#navMoreMenu [data-mode="journey"]').forEach(el => {
     el.textContent = scope.navJourneyLabel;

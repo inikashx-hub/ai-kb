@@ -888,6 +888,9 @@ export function estimateTurnTokens(turn = {}) {
                 tokens += 128;
             }
         }
+        else if (part.inlineData) {
+            tokens += 258;
+        }
         else {
             tokens += 16;
         }

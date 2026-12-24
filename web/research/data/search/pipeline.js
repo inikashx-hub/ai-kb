@@ -1,10 +1,10 @@
 import { DEFAULT_QBAT_CONFIG, allocateSearchAndContextBudgets, extractQueryHardnessFeatures, normalizeQbatConfig, } from "../qbat.js";
 import { evaluateKbItemPolicy } from "../../security/security-core.js";
-import { FINAL_FILTER_LEVEL, FINAL_FILTER_MODEL, SEARCH_STOPWORDS, bm25fScore, decomposeQueryClauses, decomposeQueryClausesDetailed, extractLexicalSubClauses, extractRm3ExpansionTerms, normalizeCommaNumsJs, prepItemBm25, scoreRm3ExpansionOnItem, simpleStem, splitLexWords, tokenizeQuery, } from "./lexical.js";
+import { FINAL_FILTER_LEVEL, FINAL_FILTER_MODEL, SEARCH_STOPWORDS, bm25fScore, decomposeQueryClauses, decomposeQueryClausesDetailed, extractLexicalSubClauses, normalizeCommaNumsJs, prepItemBm25, simpleStem, splitLexWords, tokenizeQuery, } from "./lexical.js";
 import { FDE_FACET_BUCKETS, RABITQ_ROT_SEED, computeTemporalRecencyScore, computeVectorRocchioShift, decodeInt8B64, dotFloat, itemMatchesSubjectPredicate, matchesSearchPredicates, normalizeFdeFacetGroup, normalizeSearchPredicates, packBinarySignWords, parseIsoDateMs, prepareShardDocVecs, projectQueryVecRae, } from "./vectors-predicates.js";
 import { matchesCurriculumPredicates, normalizeCurriculumExam } from "./curriculum.js";
 import { QuadRankBitVec, buildQueryMuveraFDE, dotSparseFde, hydrateFdeRouterBinarySlab, queryFlixShard, } from "./succinct-flix.js";
-import { classifyQueryGranularityIntent, computeEntropyGatedGranularityPrior, inferItemHierarchyProfile, resolveRetrievalIntentProfile, } from "./hierarchy.js";
+import { classifyQueryGranularityIntent, inferItemHierarchyProfile, resolveRetrievalIntentProfile, } from "./hierarchy.js";
 import { hydrateSplitVecSlabsForBatch, scoreChamferMultiVec, siftMaxScoreBatch } from "./siftmax.js";
 import { applyFinalFilterVerdicts, computeFilterCandidateIds, detectCrossSourceContradictions, rrfFuseCandidates, selectCandidatesForFinalFilter, stitchCoherentDocumentUnits, summarizeDiversityMetrics, } from "./rerank-cdu.js";
 import { buildBipartiteEntityPassageGraph, classifyHippoQueryMode, extractSeedEntitiesFromInputs, runHippoRagPpr, scoreItemAgainstPprEntities, } from "./hipporag-ppr.js";
@@ -2082,209 +2082,9 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         preExactByEntryIdx: hydrationPass1?.preExactByEntryIdx || null,
         slabStats: hydrationPass1?.slabStats || null,
     });
-    // Classical RM3 / Rocchio Pseudo-Relevance Lexical Expansion (arXiv:2511.19349):
-    // Runs once after Stage-2 Pass-1 scoring to extract consensus domain vocabulary across top
-    // feedback documents, boosting/rescuing related items before fusion without touching non-matching FliX docs.
-    const rm3Enabled = params.rm3Expansion !== false && tokens.length > 0;
-    let rm3Summary = {
-        active: false,
-        fbDocCount: 0,
-        lambda: Number(params.rm3Lambda ?? 0.65),
-        terms: [],
-        boostedCount: 0,
-        rescuedCount: 0,
-    };
-    if (rm3Enabled && siftBatch.scored.length >= 2) {
-        const rm3MaxTriggerBm = Number.isFinite(Number(params.rm3MaxTriggerBm))
-            ? Number(params.rm3MaxTriggerBm)
-            : 1.5;
-        let maxGenuineBm = 0;
-        for (const e of siftBatch.scored) {
-            if (e.predicatePruned)
-                continue;
-            const b = Number(e.bm || 0);
-            if (b > maxGenuineBm)
-                maxGenuineBm = b;
-        }
-        if (params.rm3Expansion !== true && maxGenuineBm >= rm3MaxTriggerBm) {
-            rm3Summary.skippedReason = "sufficient_lexical_recall";
-        }
-        else {
-            const rm3MinFbBm = Number.isFinite(Number(params.rm3MinFbBm)) ? Number(params.rm3MinFbBm) : 0.8;
-            const rm3MinFbChamfer = Number.isFinite(Number(params.rm3MinFbChamfer))
-                ? Number(params.rm3MinFbChamfer)
-                : Math.max(0.45, minChamfer);
-            const rm3FeedbackPool = siftBatch.scored.filter((e) => !e.predicatePruned &&
-                (Number(e.bm || 0) >= rm3MinFbBm || Number(e.chamfer || 0) >= rm3MinFbChamfer));
-            const rm3Res = extractRm3ExpansionTerms(rm3FeedbackPool, qTokObj, {
-                fbDocs: params.rm3FbDocs ?? 5,
-                maxTerms: params.rm3MaxTerms ?? 6,
-                lambda: params.rm3Lambda ?? 0.65,
-                idfMap: stage2IdfMap,
-                globalDf: catalog?.global_df || {},
-                totalDocs: Math.max(catalog?.total_units || 0, rm3FeedbackPool.length),
-            });
-            rm3Summary.fbDocCount = rm3Res.fbDocCount;
-            rm3Summary.lambda = rm3Res.lambda;
-            if (rm3Res.terms.length > 0) {
-                const minRescueMatches = Math.min(2, rm3Res.terms.length);
-                let boostedCount = 0;
-                let rescuedCount = 0;
-                for (const e of siftBatch.scored) {
-                    if (e.predicatePruned)
-                        continue;
-                    const alreadyActive = e.bm > 0 || e.chamfer >= minChamfer;
-                    if (!alreadyActive && e._flixRes && !e._flixLexHit && e._flixIdx >= 0) {
-                        let flixRm3Count = 0;
-                        for (const rt of rm3Res.terms) {
-                            const tm = e._flixRes.termMaskForToken(rt.term);
-                            if (tm && tm.test(e._flixIdx))
-                                flixRm3Count++;
-                        }
-                        if (flixRm3Count < minRescueMatches)
-                            continue;
-                    }
-                    const rm3Hit = scoreRm3ExpansionOnItem(e.it, rm3Res, {
-                        avgDocLen: stage2AvgDocLen,
-                        maxBoost: Number(params.rm3MaxBoost ?? 8.5),
-                        expansionGain: Number(params.rm3Gain ?? 2.2),
-                    });
-                    if (rm3Hit.boost <= 0)
-                        continue;
-                    if (alreadyActive) {
-                        e.bm = Number((e.bm + rm3Hit.boost).toFixed(6));
-                        e.hits = [...(e.hits || []), `RM3: ${rm3Hit.hits.slice(0, 3).join(", ")}`];
-                        boostedCount++;
-                    }
-                    else if (rm3Hit.matchedTerms >= minRescueMatches) {
-                        e.bm = rm3Hit.boost;
-                        e.rm3Rescued = true;
-                        e.hits = [...(e.hits || []), `RM3 Rescue: ${rm3Hit.hits.slice(0, 3).join(", ")}`];
-                        rescuedCount++;
-                    }
-                }
-                rm3Summary = {
-                    active: true,
-                    fbDocCount: rm3Res.fbDocCount,
-                    lambda: rm3Res.lambda,
-                    terms: rm3Res.terms.map(t => t.term),
-                    boostedCount,
-                    rescuedCount,
-                };
-            }
-        }
-    }
     // Training-free Vector PRF / Rocchio Query Shift (arXiv:2504.01448, arXiv:2503.14887):
-    // Default-on inside the Q-RAG residual hop (single query vector shift, zero extra Pass-1 Chamfer).
-    // Global Pass-1 re-scoring is strictly opt-in (`vectorPrfPass1: true` or `vectorPrf: true`).
+    // Default-on inside the Q-RAG residual hop (single missing-clause vector shift, zero Pass-1 overhead).
     const vectorPrfEnabled = params.vectorPrf !== false && hasVecs;
-    const vectorPrfPass1Enabled = vectorPrfEnabled && (params.vectorPrfPass1 === true || params.vectorPrf === true);
-    let vectorPrfSummary = {
-        active: false,
-        shiftedClauses: 0,
-        fbDocCount: 0,
-        boostedCount: 0,
-        rescuedCount: 0,
-    };
-    const isDecisiveExactPass1 = (() => {
-        if (params.vectorPrf === true || params.vectorPrfPass1 === true)
-            return false;
-        let top1 = null;
-        let top2Chamfer = 0;
-        for (const e of siftBatch.scored) {
-            if (e.predicatePruned || !e.refined)
-                continue;
-            const ch = Number(e.chamfer || 0);
-            if (!top1 || ch > Number(top1.chamfer || 0)) {
-                if (top1)
-                    top2Chamfer = Math.max(top2Chamfer, Number(top1.chamfer || 0));
-                top1 = e;
-            }
-            else if (ch > top2Chamfer) {
-                top2Chamfer = ch;
-            }
-        }
-        if (!top1)
-            return false;
-        return (!top1.rm3Rescued &&
-            Number(top1.bm || 0) >= 4.0 &&
-            Number(top1.chamfer || 0) >= 0.72 &&
-            Number(top1.chamfer || 0) - top2Chamfer >= 0.12 &&
-            Number(top1.minClauseSim || 0) >= 0.55);
-    })();
-    if (vectorPrfPass1Enabled && !isDecisiveExactPass1 && siftBatch.scored.length >= 2) {
-        const vecFbPool = siftBatch.scored
-            .filter((e) => !e.predicatePruned &&
-            e.refined &&
-            e.docVecs?.length &&
-            (e.chamfer >= Math.max(0.32, minChamfer * 0.9) || (e.bm > 0 && !e.rm3Rescued)))
-            .sort((a, b) => (Number(b.chamfer || 0) * 3 + (b.bm > 0 ? Math.log1p(b.bm) : 0)) -
-            (Number(a.chamfer || 0) * 3 + (a.bm > 0 ? Math.log1p(a.bm) : 0)))
-            .slice(0, Math.max(2, Number(params.vectorPrfFbDocs ?? 5)));
-        if (vecFbPool.length >= Math.max(1, Number(params.vectorPrfMinDocs ?? 2))) {
-            const fbInputs = vecFbPool.map((e) => ({
-                docVecs: e.docVecs,
-                weight: Math.max(0.2, Number(e.chamfer || 0) + (e.bm > 0 ? 0.15 * Math.log1p(e.bm) : 0)),
-            }));
-            let shiftedClauses = 0;
-            const prfQueryVecs = queryVecs.map((qv, qi) => {
-                if (resolvedClauseSigns?.[qi] === -1)
-                    return qv;
-                const shift = computeVectorRocchioShift(qv, fbInputs, {
-                    alpha: params.vectorPrfAlpha ?? 0.75,
-                    beta: params.vectorPrfBeta ?? 0.25,
-                    gamma: 0,
-                    minFeedbackCos: params.vectorPrfMinCos ?? 0.25,
-                    minFeedbackVecs: params.vectorPrfMinDocs ?? 2,
-                    maxFeedback: params.vectorPrfFbDocs ?? 5,
-                });
-                if (shift.shifted) {
-                    shiftedClauses++;
-                    return shift.vec;
-                }
-                return qv;
-            });
-            if (shiftedClauses > 0) {
-                let boostedCount = 0;
-                let rescuedCount = 0;
-                for (const e of siftBatch.scored) {
-                    if (e.predicatePruned || !e.refined || !e.docVecs?.length)
-                        continue;
-                    const prfExact = scoreChamferMultiVec(prfQueryVecs, e.docVecs, siftOptsPass1.chamferOpts);
-                    const prevChamfer = Number(e.chamfer || 0);
-                    const blended = Number((0.55 * prevChamfer + 0.45 * Number(prfExact.chamfer || 0)).toFixed(6));
-                    if (blended > prevChamfer + 1e-6) {
-                        e.chamfer = blended;
-                        if (Array.isArray(e.clauseSims) && Array.isArray(prfExact.clauseSims) && e.clauseSims.length === prfExact.clauseSims.length) {
-                            e.clauseSims = e.clauseSims.map((v, qi) => Number(Math.max(Number(v || 0), 0.55 * Number(v || 0) + 0.45 * Number(prfExact.clauseSims[qi] || 0)).toFixed(6)));
-                            e.minClauseSim = minPositiveClauseSim(e.clauseSims);
-                        }
-                        if (Number.isFinite(Number(prfExact.clauseRisk))) {
-                            e.clauseRisk = Number((0.55 * Number(e.clauseRisk || 0) + 0.45 * Number(prfExact.clauseRisk)).toFixed(6));
-                        }
-                        if (!e.bestFacet && prfExact.bestFacet) {
-                            e.bestFacet = prfExact.bestFacet;
-                        }
-                        if (!e.vecReason && prfExact.vecReason) {
-                            e.vecReason = prfExact.vecReason;
-                        }
-                        boostedCount++;
-                        if (prevChamfer < minChamfer && blended >= minChamfer && e.bm <= 0) {
-                            rescuedCount++;
-                            e.hits = [...(e.hits || []), "Vector PRF Rescue"];
-                        }
-                    }
-                }
-                vectorPrfSummary = {
-                    active: true,
-                    shiftedClauses,
-                    fbDocCount: vecFbPool.length,
-                    boostedCount,
-                    rescuedCount,
-                };
-            }
-        }
-    }
     const rawCandidates = siftBatch.scored
         .filter((e) => {
         if (e.predicatePruned)
@@ -2301,7 +2101,6 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         .map((e) => ({
         it: e.it,
         bm: e.bm,
-        rm3Rescued: Boolean(e.rm3Rescued),
         lexClauseRisk: e.lexClauseRisk || 0,
         chamfer: e.chamfer,
         minClauseSim: e.minClauseSim || 0,
@@ -2333,8 +2132,6 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         query: qAnchor || query,
         hierarchyPrior,
         applyHierarchyPrior: params.applyHierarchyPrior !== false,
-        entropyGranularityGate: params.entropyGranularityGate,
-        overrideExplicitIntent: params.overrideExplicitIntent,
         weakestLinkGuard: params.weakestLinkGuard,
         recencyBoost: predicates.recencyBoost,
         recencyHalfLifeDays: predicates.recencyHalfLifeDays,
@@ -2473,7 +2270,7 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
                     .filter((e) => !e.predicatePruned &&
                     e.refined &&
                     e.docVecs?.length &&
-                    (Number(e.chamfer || 0) >= resPrfMinChamfer || (Number(e.bm || 0) > 0 && !e.rm3Rescued)))
+                    (Number(e.chamfer || 0) >= resPrfMinChamfer || Number(e.bm || 0) > 0))
                     .map((e) => ({
                     docVecs: e.docVecs,
                     weight: Math.max(0.2, Number(e.chamfer || 0) + (e.bm > 0 ? 0.15 * Math.log1p(e.bm) : 0)),
@@ -3189,15 +2986,12 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         candidates,
         filterInfo,
         coherentUnits,
-        hierarchyPrior: fusionMeta.hierarchyPrior ||
-            computeEntropyGatedGranularityPrior(hierarchyPrior, [], { enabled: false }),
+        hierarchyPrior: fusionMeta.hierarchyPrior || hierarchyPrior,
         diversityStats,
         conflicts,
         residualHop,
         degradedChannel: fusionMeta.degradedChannel ??
             (candidates.find((c) => c?.degradedChannel === "lex" || c?.degradedChannel === "vec")?.degradedChannel ?? null),
-        rm3Expansion: rm3Summary,
-        vectorPrf: vectorPrfSummary,
         retrievalLabel,
         reusableState,
         mvcc: mvccSnap || mvccShardsWithDeltas > 0

@@ -755,10 +755,11 @@ export function createTenantAuthService({
     return rows.map(r => {
       let cred = {};
       try { cred = typeof r.credential_json === 'object' ? r.credential_json : JSON.parse(r.credential_json || '{}'); } catch {}
+      const transports = Array.isArray(cred.transports) ? cred.transports.filter(Boolean) : [];
       return {
         id: r.subject,
         type: 'public-key',
-        transports: Array.isArray(cred.transports) ? cred.transports : ['internal', 'hybrid'],
+        ...(transports.length > 0 ? { transports } : {}),
       };
     });
   };

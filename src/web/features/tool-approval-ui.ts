@@ -869,7 +869,7 @@ export function buildCompactApprovalFeedCardHtml(thread: any, approvalOverride?:
   `;
 }
 
-function base64UrlToUint8Array(b64url: string): Uint8Array {
+export function base64UrlToUint8Array(b64url: string): Uint8Array {
   const b64 = String(b64url || "").replace(/-/g, "+").replace(/_/g, "/");
   const pad = b64.length % 4 ? "=".repeat(4 - (b64.length % 4)) : "";
   const bin = atob(b64 + pad);
@@ -878,12 +878,50 @@ function base64UrlToUint8Array(b64url: string): Uint8Array {
   return out;
 }
 
-function bufferToBase64Url(buf: ArrayBuffer | Uint8Array | null | undefined): string {
+export function bufferToBase64Url(buf: ArrayBuffer | Uint8Array | null | undefined): string {
   if (!buf) return "";
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
   let bin = "";
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+export function isEmbeddedBrowserFrame(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export function formatWebAuthnError(err: any, mode: "login" | "register" | "verify" = "login"): string {
+  const name = String(err?.name || "");
+  const msg = String(err?.message || "").trim();
+  const inFrame = isEmbeddedBrowserFrame();
+  const policyBlocked = /permissions policy|not enabled in this document|publickey-credentials/i.test(msg);
+
+  if (policyBlocked || (inFrame && (name === "NotAllowedError" || name === "SecurityError"))) {
+    return "Fingerprint and passkey prompts are blocked inside this embedded preview window. Open this app directly in its own browser tab, then try again.";
+  }
+  if (name === "InvalidStateError" && mode === "register") {
+    return "This device already has a passkey registered for this workspace.";
+  }
+  if (name === "NotAllowedError") {
+    return mode === "register"
+      ? "Passkey setup was cancelled or timed out. Make sure your device screen lock or fingerprint is enabled and try again."
+      : "Sign-in was cancelled or timed out. Try again or use your workspace passcode.";
+  }
+  if (name === "SecurityError") {
+    return "This browser address cannot use passkeys here. Open the app over HTTPS directly in a browser tab.";
+  }
+  if (name === "NotSupportedError") {
+    return "This browser or device does not support fingerprint passkeys here. Try Chrome, Safari, or Edge with screen lock enabled.";
+  }
+  if (name === "AbortError") {
+    return "Passkey request was interrupted. Please try again.";
+  }
+  return msg || (mode === "register" ? "Could not register passkey on this device." : "Passkey verification cancelled.");
 }
 
 export async function signApprovalPasskeyChallenge(desc: NormalizedApprovalDescriptor): Promise<{

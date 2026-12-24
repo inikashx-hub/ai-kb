@@ -3241,8 +3241,9 @@ export function createLocalEdgeRouter({
   };
 
   const getAllowedOriginsForReq = req => {
-    const host = String(reqGetHeader(req, 'x-forwarded-host') || reqGetHeader(req, 'host') || 'localhost:3000');
-    const proto = req?.secure || reqGetHeader(req, 'x-forwarded-proto') === 'https' ? 'https' : 'http';
+    const host = String(reqGetHeader(req, 'x-forwarded-host') || reqGetHeader(req, 'host') || 'localhost:3000').split(',')[0].trim();
+    const rawProto = String(reqGetHeader(req, 'x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+    const proto = req?.secure || rawProto === 'https' ? 'https' : 'http';
     const origins = [`${proto}://${host}`, 'http://localhost:3000', 'http://127.0.0.1:3000'];
     const originHdr = String(reqGetHeader(req, 'origin') || '').trim();
     if (/^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9.-]+$/i.test(originHdr)) {
@@ -3252,9 +3253,10 @@ export function createLocalEdgeRouter({
   };
 
   const getRequestOriginInfo = req => {
-    const rawHost = String(reqGetHeader(req, 'x-forwarded-host') || reqGetHeader(req, 'host') || 'localhost:3000');
+    const rawHost = String(reqGetHeader(req, 'x-forwarded-host') || reqGetHeader(req, 'host') || 'localhost:3000').split(',')[0].trim();
+    const rawProto = String(reqGetHeader(req, 'x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
     const hostname = rawHost.split(':')[0] || 'localhost';
-    const isSecure = Boolean(req?.secure || reqGetHeader(req, 'x-forwarded-proto') === 'https' || hostname === 'localhost' || hostname === '127.0.0.1');
+    const isSecure = Boolean(req?.secure || rawProto === 'https' || hostname === 'localhost' || hostname === '127.0.0.1');
     return { rawHost, hostname, isSecure };
   };
 
@@ -3540,6 +3542,8 @@ export function createLocalEdgeRouter({
       challenge,
       rpId: hostname,
       allowCredentials,
+      userVerification: 'preferred',
+      timeout: 60000,
     });
   });
 
@@ -3853,7 +3857,16 @@ export function createLocalEdgeRouter({
         { type: 'public-key', alg: -7 },
         { type: 'public-key', alg: -257 },
       ],
-      excludeCredentials: existing.map(c => ({ id: c.id, type: 'public-key' })),
+      authenticatorSelection: {
+        residentKey: 'preferred',
+        userVerification: 'preferred',
+      },
+      timeout: 60000,
+      excludeCredentials: existing.map(c => ({
+        id: c.id,
+        type: 'public-key',
+        ...(Array.isArray(c.transports) && c.transports.length > 0 ? { transports: c.transports } : {}),
+      })),
     });
   });
 

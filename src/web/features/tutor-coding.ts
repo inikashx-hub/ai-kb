@@ -32,6 +32,7 @@ import {
   ensureThreadSchema,
   evaluateArtifactQuiz,
   filterUnifiedLibrary,
+  formatAttachmentSize,
   getActiveThreadNodes,
   getArtifactDownloadInfo,
   normalizeArtifactQuizData,
@@ -618,13 +619,40 @@ export function renderTutorSidebar(): void {
   const pinList = domEl("tutorPinList");
   const backCoordBtn = domEl("tutorBackToCoordBtn");
   const remWorkerBtn = domEl("tutorRemoveWorkerBtn");
+  const deleteMenuBtn = domEl("tutorDeleteChatMenuBtn");
+  const tempBtn = domEl("tutorTempChatBtn");
+  const tempMenuBtn = domEl("tutorMenuTempChatBtn");
+  const tempBanner = domEl("tutorTempChatBanner");
 
   if (countEl) countEl.textContent = String(threads.length);
   const activeThread = threads.find((t: any) => t.id === activeId) || threads[0];
+  const activeNodes = activeThread ? getActiveThreadNodes(activeThread) : [];
   const isCoord = Boolean(activeThread && (activeThread.role === "coordinator" || activeThread.isCoordinator));
   const isWorker = Boolean(activeThread && !isCoord);
+  const isTemp = Boolean(activeThread?.temporary);
+  const canClearCoord = Boolean(isCoord && activeNodes.length > 0);
   if (backCoordBtn) backCoordBtn.classList.toggle("hidden", !isWorker);
-  if (remWorkerBtn) remWorkerBtn.classList.toggle("hidden", !isWorker);
+  if (remWorkerBtn) {
+    remWorkerBtn.classList.toggle("hidden", !isWorker && !canClearCoord);
+    remWorkerBtn.textContent = isWorker ? "Delete Chat" : "Clear Chat";
+    remWorkerBtn.title = isWorker
+      ? "Delete this chat thread (Undo available)"
+      : "Clear messages in this chat (Undo available)";
+  }
+  if (deleteMenuBtn) {
+    deleteMenuBtn.textContent = isWorker ? "Delete Chat" : "Clear Chat";
+  }
+  if (tempBtn) {
+    tempBtn.classList.toggle("active", isTemp);
+    tempBtn.setAttribute("aria-pressed", isTemp ? "true" : "false");
+    tempBtn.textContent = isTemp ? "Exit Temp Chat" : "Temporary Chat";
+  }
+  if (tempMenuBtn) {
+    tempMenuBtn.setAttribute("aria-checked", isTemp ? "true" : "false");
+  }
+  if (tempBanner) {
+    tempBanner.classList.toggle("hidden", !isTemp);
+  }
 
   const filterMode = String(appState.tutorOverviewFilter || "all");
   const filtered = threads.filter((t: any) => {
@@ -634,22 +662,26 @@ export function renderTutorSidebar(): void {
   });
 
   if (listEl) {
-    listEl.innerHTML = filtered
-      .map((t: any) => {
-        const isRunning = runningIds.has(t.id);
-        const nodes = getActiveThreadNodes(t);
-        const isSel = t.id === activeId;
-        const badge = isRunning ? "Running..." : t.resolved ? "Resolved" : `${nodes.length} turn(s)`;
-        return `
-          <button type="button" class="tutor-thread-btn ${isSel ? "active" : ""}" data-thread-id="${escapeHtml(t.id)}">
-            <span class="tutor-thread-title">${escapeHtml(t.title || t.id)}</span>
-            <span class="meta tabular">${escapeHtml(badge)}</span>
-          </button>
-        `;
-      })
-      .join("");
+    const rows = filtered.map((t: any) => {
+      const isRunning = runningIds.has(t.id);
+      const nodes = getActiveThreadNodes(t);
+      const isSel = t.id === activeId;
+      const isThreadCoord = Boolean(t.role === "coordinator" || t.isCoordinator);
+      const labelTitle = String(t.title || t.id);
+      const statusPrefix = t.temporary ? "Temporary · " : "";
+      const badge = isRunning
+        ? `${statusPrefix}Running...`
+        : t.resolved
+          ? `${statusPrefix}Resolved`
+          : `${statusPrefix}${nodes.length} turn(s)`;
 
-    listEl.querySelectorAll("button[data-thread-id]").forEach((btn: any) => {
+      const row = document.createElement("div");
+      row.className = "tutor-thread-row";
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `tutor-thread-btn ${isSel ? "active" : ""}`;
+      btn.dataset.threadId = String(t.id || "");
       btn.addEventListener("click", () => {
         const tid = btn.dataset.threadId;
         if (!tid) return;
@@ -658,7 +690,41 @@ export function renderTutorSidebar(): void {
         renderTutorConversation();
         renderTutorHashropeMeta();
       });
+
+      const titleSpan = document.createElement("span");
+      titleSpan.className = "tutor-thread-title";
+      titleSpan.textContent = labelTitle;
+      const metaSpan = document.createElement("span");
+      metaSpan.className = "meta tabular";
+      metaSpan.textContent = badge;
+      btn.append(titleSpan, metaSpan);
+      row.appendChild(btn);
+
+      if (!isThreadCoord || nodes.length > 0) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "tutor-thread-del-btn";
+        delBtn.dataset.deleteThreadId = String(t.id || "");
+        delBtn.textContent = isThreadCoord ? "Clear" : "×";
+        delBtn.title = isThreadCoord ? "Clear messages in this chat" : "Delete chat";
+        delBtn.setAttribute(
+          "aria-label",
+          isThreadCoord ? `Clear messages in ${labelTitle}` : `Delete ${labelTitle}`
+        );
+        delBtn.addEventListener("click", (ev: Event) => {
+          ev.stopPropagation();
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(
+              new CustomEvent("ai-kb-delete-thread", { detail: { threadId: String(t.id || "") } })
+            );
+          }
+        });
+        row.appendChild(delBtn);
+      }
+
+      return row;
     });
+    listEl.replaceChildren(...rows);
   }
 
   const mem = String(localStorage.getItem("ai_kb_project_memory_v1") || "");
@@ -710,7 +776,8 @@ export function renderTutorConversation(): void {
   const runningIds = getRunningThreadIdSet(threads);
   const isRun = runningIds.has(active.id);
   if (statusEl) {
-    statusEl.textContent = `${isCoordActive ? "Coordinator" : "Worker"} · ${isRun ? "Streaming" : "Idle"}`;
+    const roleLabel = active.temporary ? "Temporary" : isCoordActive ? "Coordinator" : "Chat";
+    statusEl.textContent = `${roleLabel} · ${isRun ? "Streaming" : "Idle"}`;
   }
   const pinBtn = domEl("tutorPinThreadBtn");
   if (pinBtn) {
@@ -926,8 +993,18 @@ export function renderTutorConversation(): void {
                 ? "Synthesizing results..."
                 : "Thinking..."
               : "");
+      const nodeAtts = Array.isArray(n.attachments) ? n.attachments : [];
+      const attachmentsHtml =
+        isUser && nodeAtts.length
+          ? `<div class="tutor-node-attachments">${nodeAtts
+              .map(
+                (att: any) =>
+                  `<span class="tutor-node-att-badge"><span>${escapeHtml(String(att.kind || "file").toUpperCase())}</span><span>${escapeHtml(String(att.name || "file"))}</span><span class="tabular">${escapeHtml(formatAttachmentSize(Number(att.sizeBytes) || 0))}</span></span>`
+              )
+              .join("")}</div>`
+          : "";
       const html = isUser
-        ? `<div class="tutor-user-text">${escapeHtml(n.text || "")}</div>`
+        ? `<div class="tutor-user-text">${escapeHtml(n.text || "")}</div>${attachmentsHtml}`
         : bodySourceText
           ? renderMarkdownSafe(bodySourceText, n.sources || appState.tutorActiveSources || [], allArts)
           : "";

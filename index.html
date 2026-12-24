@@ -2,7 +2,7 @@
 <html lang="en" data-root="./">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>AI KB — 5-Layer MUVERA Search, Topic Continuity &amp; SBI PO</title>
   <meta name="description" content="5-Layer MUVERA Search, Topic Continuity, Semantic Clusters, Active Recall Studio, Journey &amp; Mistake Tracker, and SBI PO Audio &amp; Interview Practice." />
   <meta property="og:title" content="AI KB — 5-Layer MUVERA Search, Topic Continuity &amp; SBI PO" />
@@ -109,8 +109,11 @@
           <button type="button" class="batch-btn" id="tutorSplitToggleBtn" aria-expanded="false" aria-controls="tutorSplitPane" title="Compare two threads side by side on desktop">Split View</button>
           <button type="button" class="batch-btn" id="tutorNotifBtn" aria-expanded="false" aria-controls="tutorNotifPopover" title="Alerts, reminders, and worker updates">Alerts</button>
           <div class="nav-more-wrap tutor-actions-more-wrap" id="tutorActionsMoreWrap">
-            <button type="button" class="batch-btn" id="tutorActionsMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="tutorActionsMoreMenu">Actions &#9662;</button>
+            <button type="button" class="batch-btn" id="tutorActionsMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="tutorActionsMoreMenu">Actions<span aria-hidden="true">&#9662;</span></button>
             <div class="tutor-actions-more-menu hidden" id="tutorActionsMoreMenu" role="menu" aria-label="Thread actions">
+              <button type="button" class="nav-more-item" id="tutorMenuNewChatBtn" role="menuitem">New Chat</button>
+              <button type="button" class="nav-more-item" id="tutorMenuTempChatBtn" aria-checked="false" role="menuitemcheckbox">Temporary Chat</button>
+              <button type="button" class="nav-more-item" id="tutorDeleteChatMenuBtn" role="menuitem">Delete Chat</button>
               <button type="button" class="nav-more-item" id="tutorBriefBtn" aria-expanded="false" aria-controls="homeBriefStrip" role="menuitem">Brief</button>
               <button type="button" class="nav-more-item" id="tutorPinThreadBtn" aria-checked="false" role="menuitemcheckbox">Pin Thread</button>
               <button type="button" class="nav-more-item" id="tutorOrganizeThreadBtn" aria-expanded="false" aria-controls="tutorChatOrganizeBox" role="menuitem">Organize Chat</button>
@@ -125,8 +128,9 @@
           </div>
           <button type="button" class="batch-btn hidden" id="tutorSteerBtn" title="Steer or redirect this worker (/steer)">Steer Worker</button>
           <button type="button" class="batch-btn hidden" id="tutorBackToCoordBtn" title="Return to Project Coordinator">&larr; Coordinator</button>
-          <button type="button" class="rec-btn hidden" id="tutorRemoveWorkerBtn" title="Remove this worker thread (Undo available)">Remove Worker</button>
-          <button type="button" class="primary-btn" id="tutorNewThreadBtn">+ New Worker</button>
+          <button type="button" class="rec-btn hidden" id="tutorRemoveWorkerBtn" title="Delete chat or clear messages (Undo available)">Delete Chat</button>
+          <button type="button" class="batch-btn" id="tutorTempChatBtn" aria-pressed="false" title="Start or exit a Temporary Chat (not saved to history or memory)">Temporary Chat</button>
+          <button type="button" class="primary-btn" id="tutorNewThreadBtn" title="Start a new chat">+ New Chat</button>
         </div>
       </div>
 
@@ -1076,6 +1080,11 @@
 
           <div class="tutor-archive-banner hidden" id="tutorRoutineArchiveBanner" role="status" aria-live="polite"></div>
 
+          <div class="tutor-temp-banner hidden" id="tutorTempChatBanner" role="status" aria-live="polite">
+            <span><strong>Temporary Chat</strong> — Not saved to history, sync, or project memory.</span>
+            <button type="button" class="batch-btn" id="tutorTempExitBtn">Exit Temp Chat</button>
+          </div>
+
           <div class="tutor-messages" id="tutorMessages"></div>
 
           <div class="tutor-side-drawer hidden" id="tutorSideDrawer">
@@ -1181,9 +1190,13 @@
               <button type="button" class="tutor-dynamic-inspect hidden" id="tutorDynamicInspectBtn">Inspect [S1]</button>
             </div>
             <div class="tutor-ambient-insight hidden" id="tutorAmbientInsightBar" role="region" aria-label="Prepared insight" data-inference-id=""></div>
+            <div class="tutor-attachments-row hidden" id="tutorAttachmentsRow" role="list" aria-label="Attached files"></div>
+            <div class="meta hidden tutor-attach-notice" id="tutorAttachNotice" role="status" aria-live="polite"></div>
+            <input type="file" id="tutorAttachInput" class="hidden" multiple accept="image/*,.pdf,.txt,.md,.markdown,.csv,.tsv,.json,.js,.mjs,.ts,.tsx,.jsx,.py,.html,.css,.scss,.xml,.yaml,.yml,.toml,.ini,.sql,.sh,.log,.audio/*" aria-label="Add files to chat" />
             <div class="tutor-input-row">
-              <textarea id="tutorInputBox" rows="2" placeholder="Ask a doubt, /plan (Shift+Tab), /compact focus, /context, /rewind, /clear, /code, or /dispatch..." aria-label="Ask your project tutor"></textarea>
+              <textarea id="tutorInputBox" rows="2" placeholder="Ask a doubt, attach files, /plan (Shift+Tab), /compact focus, /context, /rewind, /clear, /code, or /dispatch..." aria-label="Ask your project tutor"></textarea>
               <div class="tutor-send-col">
+                <button type="button" class="batch-btn tutor-attach-btn" id="tutorAttachBtn" title="Attach images, PDFs, audio, or text/code files">+ Add Files</button>
                 <button type="button" class="primary-btn" id="tutorSendBtn">Send</button>
                 <button type="button" class="rec-btn hidden" id="tutorStopBtn">Stop</button>
               </div>
@@ -1463,6 +1476,23 @@
       </div>
 
       <div id="tasksQuotaBanner" class="card duet-quota-bar hidden" aria-live="polite"></div>
+
+      <section id="tasksCloudContinuityCard" class="card" aria-label="Phone-Off Cloud Continuity" style="margin-bottom:12px;">
+        <div class="duet-section-head">
+          <div>
+            <div class="section-title">Phone-Off Cloud Continuity</div>
+            <div class="meta" id="tasksCloudContinuitySummary">Checking always-on cloud runtime…</div>
+          </div>
+          <div class="btns">
+            <button type="button" class="batch-btn" id="tasksCloudPushBtn">Enable Alerts</button>
+            <button type="button" class="batch-btn" id="tasksCloudCatchupBtn">Catch Up Now</button>
+            <button type="button" class="good-btn" id="tasksCloudResumeBtn">Resume Paused</button>
+          </div>
+        </div>
+        <div class="meta tabular" id="tasksCloudContinuityMeta" aria-live="polite" style="margin-top:6px;">7-day retention · Graceful checkpointing · Auto-cascade (no weekly freeze)</div>
+        <div id="tasksCloudContinuityNotice" class="meta hidden" role="status" aria-live="polite" style="margin-top:6px;"></div>
+        <div id="tasksCloudMissedList" class="hidden" aria-label="Missed cloud activity while phone was off" style="margin-top:8px;"></div>
+      </section>
 
       <div id="tasksApprovalBlock">
         <div class="section-title">Pending Tool &amp; Worker Approvals</div>
@@ -2079,7 +2109,7 @@
         <button type="button" class="idx-btn copy-btn" id="deepSearchBtn" title="Run MUVERA FDE + Multi-Vector Chamfer + RRF + MMR">Deep Search</button>
         <button type="button" class="idx-btn copy-btn" id="exactGrepBtn" title="Direct Symbolic &amp; Exact Corpus Grep across Shards &amp; Packs">Exact Grep</button>
         <button type="button" class="good-btn" id="aiStudioRouteBtn" title="Run Step-1 Mini Search Catalog Router (Flash-Lite @ HIGH or Offline BM25F) for Google AI Studio">AI Studio Route</button>
-        <button type="button" id="photoSearchBtn" title="Search using a question photo or screenshot">Photo</button>
+        <button type="button" class="batch-btn" id="photoSearchBtn" title="Search using a question photo or screenshot">Photo</button>
         <input type="file" id="photoSearchInput" accept="image/*" class="hidden" />
       </div>
       <div class="tabs" id="docSearchSubjTabs"></div>
@@ -2180,10 +2210,10 @@
             <div class="meta" id="scenarioCat"></div>
           </div>
           <div class="btns">
-            <button type="button" id="speakPromptBtn">Ask Aloud</button>
-            <button type="button" id="prevScenarioBtn">Prev Prompt</button>
-            <button type="button" id="nextScenarioBtn">Next Prompt</button>
-            <button type="button" id="toggleHintBtn">Show Framework</button>
+            <button type="button" class="batch-btn" id="speakPromptBtn">Ask Aloud</button>
+            <button type="button" class="batch-btn" id="prevScenarioBtn">Prev Prompt</button>
+            <button type="button" class="batch-btn" id="nextScenarioBtn">Next Prompt</button>
+            <button type="button" class="batch-btn" id="toggleHintBtn">Show Framework</button>
           </div>
         </div>
         <div style="margin-top:10px;font-size:0.95rem;" id="scenarioPrompt"></div>
@@ -2193,7 +2223,7 @@
           <div class="btns" id="drillActionBtns">
             <button type="button" class="copy-btn" id="startDrillBtn">Rapid-Fire Go (0 ms)</button>
             <button type="button" class="rec-btn hidden" id="stopDrillBtn">Done Answering</button>
-            <button type="button" class="hidden" id="stopBlitzBtn">Stop Blitz</button>
+            <button type="button" class="rec-btn hidden" id="stopBlitzBtn">Stop Blitz</button>
             <button type="button" class="good-btn hidden" id="aiAnalyzeBtn">Audit Answer</button>
             <button type="button" class="idx-btn copy-btn hidden" id="decisionScoreBtn">Rubric Score (Decision-1)</button>
             <button type="button" class="idx-btn copy-btn hidden" id="blitzRunBtn">Start 6-Q Blitz</button>
@@ -3597,12 +3627,13 @@
 
       <div id="authLoginSection" class="auth-modal-section hidden">
         <div class="title" style="font-size:0.9rem;">Sign In to Workspace</div>
-        <div class="meta" style="margin-bottom:8px;">Unlock multi-device cloud sync, scheduled routines, and Web Push alerts.</div>
+        <div class="meta" style="margin-bottom:8px;">Unlock with your passcode, or use your device fingerprint, Face ID, Touch ID, or passkey.</div>
         <input type="password" id="authLoginPasscodeInput" autocomplete="current-password" placeholder="Enter workspace passcode" aria-label="Workspace passcode" />
         <div class="btns">
           <button type="button" class="primary-btn" id="authLoginSubmitBtn">Sign In with Passcode</button>
           <button type="button" class="good-btn" id="authPasskeyLoginBtn">Sign in with Passkey</button>
         </div>
+        <div class="meta hidden" id="authPasskeyLoginNotice" role="status" aria-live="polite" style="margin-top:8px;"></div>
       </div>
 
       <div id="authSessionSection" class="auth-modal-section hidden">
@@ -3619,14 +3650,15 @@
 
         <div class="auth-subpanel">
           <div class="tutor-panel-head">
-            <strong>Passkeys (Face ID / Touch ID / Security Key)</strong>
+            <strong>Passkeys (Fingerprint / Face ID / Touch ID)</strong>
           </div>
-          <div class="meta" style="margin-bottom:6px;">Register passkeys on your devices for passwordless unlock.</div>
+          <div class="meta" style="margin-bottom:6px;">Register passkeys on your devices for fingerprint or passwordless unlock.</div>
           <div id="authPasskeysList" class="auth-passkey-list"></div>
           <div class="tutor-input-row" style="margin-top:8px;">
             <input type="text" id="authPasskeyLabelInput" maxlength="48" placeholder="Device label (e.g. Pixel / MacBook)" aria-label="Passkey device label" style="margin-bottom:0;" />
             <button type="button" class="batch-btn" id="authPasskeyRegisterBtn">Add Passkey</button>
           </div>
+          <div class="meta hidden" id="authPasskeyRegisterNotice" role="status" aria-live="polite" style="margin-top:6px;"></div>
         </div>
 
         <div class="auth-subpanel">
@@ -4310,11 +4342,26 @@
   </aside>
 
   <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Primary mobile navigation">
-    <button type="button" class="mobile-nav-btn active" data-mode="home">Home</button>
-    <button type="button" class="mobile-nav-btn" data-mode="packs">Packs</button>
-    <button type="button" class="mobile-nav-btn" data-mode="studio">Studio</button>
-    <button type="button" class="mobile-nav-btn" data-mode="make" id="mobileNavMakeBtn">Make</button>
-    <button type="button" class="mobile-nav-btn" id="mobileNavMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="navMoreMenu">More &#9662;</button>
+    <button type="button" class="mobile-nav-btn active" data-mode="home">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5"/></svg>
+      <span class="mobile-nav-label">Home</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-mode="packs">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3L3 7.5l9 4.5 9-4.5L12 3z"/><path d="M3 12l9 4.5 9-4.5"/><path d="M3 16.5L12 21l9-4.5"/></svg>
+      <span class="mobile-nav-label">Packs</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-mode="studio">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      <span class="mobile-nav-label">Studio</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" data-mode="make" id="mobileNavMakeBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="M9 15h6"/></svg>
+      <span class="mobile-nav-label">Make</span>
+    </button>
+    <button type="button" class="mobile-nav-btn" id="mobileNavMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="navMoreMenu">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>
+      <span class="mobile-nav-label">More</span>
+    </button>
   </nav>
 
   <div class="nav-more-menu hidden" id="navMoreMenu" role="menu" aria-label="Additional study tools">

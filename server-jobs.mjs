@@ -1252,6 +1252,35 @@ export function createBackgroundJobStore({
     return res;
   };
 
+  const pauseAllRunningJobsForShutdown = () => {
+    const pausedIds = [];
+    for (const [id, job] of jobs.entries()) {
+      if (job.status !== "running") continue;
+      if (job.checkpoint && typeof job.checkpoint === "object") {
+        const hydratedCp = hydrateCheckpointLoopContents(job.checkpoint);
+        job.pausedLoopState = {
+          ...job.checkpoint,
+          loopContents: hydratedCp.loopContents,
+          ropeRootHash: hydratedCp.ropeRootHash || job.checkpoint.ropeRootHash || "",
+          hashropeStats: hydratedCp.hashropeStats || job.checkpoint.hashropeStats || null,
+        };
+      }
+      job.status = "paused_resumable";
+      job.error = "";
+      job.pendingToolAction = null;
+      job.toolCalls = job.toolCalls.map(t => (t.status === "running" ? { ...t, status: "done" } : t));
+      try {
+        job.abortController?.abort(new Error("Server shutting down; checkpointed for auto-resume"));
+      } catch (err) {
+        console.warn("[server-jobs] abort during shutdown warning:", err?.message || err);
+      }
+      touch(job);
+      persistJob(job);
+      pausedIds.push(id);
+    }
+    return pausedIds;
+  };
+
   const close = () => {
     storeClosed = true;
     if (typeof unsubControl === "function") {
@@ -1268,6 +1297,7 @@ export function createBackgroundJobStore({
     flushPendingWrites,
     replayPgOutbox: () => drainPgOutbox({ retryFailed: true }),
     getOutboxStats,
+    getRetentionConfig: () => ({ maxJobs: cap, ttlMs: ttl }),
     createJob,
     getJob,
     getJobAsync,
@@ -1282,6 +1312,7 @@ export function createBackgroundJobStore({
     checkpointJob,
     pauseJobForApproval,
     pauseJobForBrowserTakeover,
+    pauseAllRunningJobsForShutdown,
     resumeJobFromPause,
     resumeJobFromPauseAsync,
     getResumableJobs,

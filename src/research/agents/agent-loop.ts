@@ -188,6 +188,20 @@ function normalizeRawChatMessage(m: any = {}, maxPartChars = 24000) {
         if (typeof p.text === 'string' && p.text.trim()) {
           out.text = p.text.slice(0, maxPartChars);
         }
+        if (
+          p.inlineData &&
+          typeof p.inlineData === 'object' &&
+          typeof p.inlineData.mimeType === 'string' &&
+          typeof p.inlineData.data === 'string' &&
+          p.inlineData.mimeType.trim() &&
+          p.inlineData.data.length > 0 &&
+          p.inlineData.data.length <= 12_500_000
+        ) {
+          out.inlineData = {
+            mimeType: p.inlineData.mimeType.trim().slice(0, 96),
+            data: p.inlineData.data,
+          };
+        }
         if (p.functionCall) out.functionCall = p.functionCall;
         if (p.functionResponse) out.functionResponse = p.functionResponse;
         if (p.thoughtSignature) out.thoughtSignature = p.thoughtSignature;

@@ -177,30 +177,35 @@
   gap: 12px;
 }
 
-#mcpPanePool .tutor-mcp-telemetry-grid {
+.tutor-mcp-telemetry-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   margin-top: 10px;
+  margin-bottom: 12px;
+  min-width: 0;
+  max-width: 100%;
 }
 
-#mcpPanePool .tutor-mcp-metric-cell {
+.tutor-mcp-metric-cell {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 9px 11px;
+  min-width: 0;
 }
 
-#mcpPanePool .tutor-mcp-metric-label {
+.tutor-mcp-metric-label {
   font-size: 11.5px;
   color: var(--text-muted);
 }
 
-#mcpPanePool .tutor-mcp-metric-val {
+.tutor-mcp-metric-val {
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text);
   margin-top: 2px;
+  overflow-wrap: anywhere;
 }
 
 #mcpPanePool .tutor-mcp-eval-cases {
@@ -639,6 +644,225 @@
   background: rgba(245, 158, 11, 0.07);
 }
 
+/* MCP header, directory headings, gateway fields & two-way/reverse grids */
+.mcp-view-shell {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mcp-header-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mcp-page-title {
+  margin: 0 0 4px;
+  font-size: 20px;
+  line-height: 1.25;
+}
+
+.mcp-header-actions,
+.mcp-gateway-strip-actions,
+.mcp-two-way-sim-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mcp-nav-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mcp-scope-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tutor-mcp-directory-head,
+.tutor-mcp-card-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tutor-mcp-directory-head strong,
+.tutor-mcp-card-head strong {
+  display: block;
+  margin-bottom: 2px;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.tutor-mcp-directory-head .meta,
+.tutor-mcp-card-head .meta {
+  display: block;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.tutor-mcp-add-form,
+.mcp-two-way-connect-form,
+.mcp-reverse-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  margin-bottom: 12px;
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mcp-gateway-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mcp-gateway-field label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.mcp-gateway-field input,
+.mcp-gateway-field select,
+.mcp-gateway-field textarea,
+.tutor-mcp-form-grid input,
+.tutor-mcp-form-grid select,
+.tutor-mcp-http-fields input,
+.tutor-mcp-stdio-fields input,
+.mcp-server-json-fields textarea,
+.tutor-mcp-marketplace-bar input[type="search"] {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.tutor-mcp-form-grid,
+.tutor-mcp-http-fields,
+.tutor-mcp-stdio-fields,
+.mcp-two-way-form-grid,
+.mcp-two-way-feed-grid,
+.mcp-reverse-grid,
+.mcp-reverse-form-grid,
+.mcp-reverse-sample-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mcp-reverse-form-row2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+  min-width: 0;
+}
+
+.tutor-mcp-form-foot,
+.mcp-two-way-form-foot,
+.tutor-mcp-oauth-bar,
+.tutor-mcp-marketplace-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tutor-mcp-scopes,
+.mcp-gateway-personas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mcp-two-way-inspector-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+
+.mcp-two-way-site-select-wrap {
+  flex: 1 1 180px;
+}
+
+.mcp-two-way-webhook-box {
+  flex: 2 1 240px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.mcp-two-way-webhook-url {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.mcp-reverse-section {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mcp-reverse-col,
+.mcp-two-way-feed-col {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (min-width: 720px) {
+  .tutor-mcp-directory-head {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+}
+
 @media (max-width: 720px) {
   .mcp-apps-controls,
   .mcp-study-create-row,
@@ -651,9 +875,21 @@
   .mcp-study-mem-kpis,
   .mcp-study-mem-pairs,
   .mcp-study-sec-kpis,
-  #mcpPanePool .tutor-mcp-telemetry-grid {
+  .tutor-mcp-form-grid,
+  .tutor-mcp-http-fields,
+  .tutor-mcp-stdio-fields,
+  .mcp-two-way-form-grid,
+  .mcp-two-way-feed-grid,
+  .mcp-reverse-grid,
+  .mcp-reverse-form-grid,
+  .mcp-reverse-form-row2,
+  .mcp-reverse-sample-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .tutor-mcp-telemetry-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mcp-two-way-form-foot > .btns {
+    width: 100% !important;
+  }
 }
-
-

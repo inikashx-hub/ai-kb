@@ -130,3 +130,21 @@ export {
   resolveLibraryPinTargetForKbResult,
   selectTargetCandidatesForWindow,
 } from './project/retrieval-grounding.js';
+
+export {
+  MAX_BINARY_ATTACHMENT_BYTES,
+  MAX_CHAT_ATTACHMENTS,
+  MAX_TEXT_ATTACHMENT_BYTES,
+  MAX_TEXT_ATTACHMENT_CHARS,
+  MAX_TOTAL_ATTACHMENTS_BYTES,
+  buildChatTurnAttachmentEnvelope,
+  classifyChatAttachmentFile,
+  deleteChatThreadFromList,
+  filterPersistableThreads,
+  formatAttachmentSize,
+  normalizeThreadAttachmentsList,
+  type ChatAttachmentKind,
+  type ChatAttachmentMeta,
+  type StagedChatAttachment,
+} from './project/chat-attachments.js';
+

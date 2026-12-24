@@ -240,11 +240,12 @@ import {
 import { createSnapshotMap, createTransientSequence } from "../../web/lib/transient-seq-core.mjs";
 import { createPersistentThunkPool } from "../../web/lib/persistent-thunk-core.mjs";
 import { createPermArtShardRegistry } from "../../web/lib/permart-contree-core.mjs";
+import { buildJobSettlementNotification } from "../../web/lib/phone-off-cloud-core.mjs";
 import {
   createCloudflareContainerAdapter,
   createCompanionNodeManager,
   selectSandboxRuntimeAdapter,
-} from "../../server-runtime-adapters.mjs";
+} from "../../web/lib/runtime-adapters-core.mjs";
 import {
   buildInboundInjectionAuditPayload,
   decryptSecretPayloadAsync,
@@ -5348,6 +5349,15 @@ export class WorkspaceDO {
           this.sql.exec("UPDATE jobs SET status = 'error', error = ?, updated_at = ?, updated_at_ms = ? WHERE job_id = ?", msg, new Date().toISOString(), Date.now(), slice.jobId);
           this.updateDurableRun(sRow.run_id, "failed", { error: msg, pausedSlice: "" });
           this.broadcast({ type: "job_error", jobId: slice.jobId, threadId: slice.threadId || "", error: msg });
+          await this.dispatchWebPush(buildJobSettlementNotification({
+            jobId: slice.jobId,
+            runId: sRow.run_id,
+            threadId: slice.threadId || "",
+            status: "error",
+            error: msg,
+          })).catch((pushErr) => {
+            console.warn("[worker-alarm] slice failure push skipped:", pushErr);
+          });
         } finally {
           this.activeJobControllers.delete(slice.jobId);
         }

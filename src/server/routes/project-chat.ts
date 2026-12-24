@@ -175,7 +175,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
 
     if (!aborted) {
       if (result.completed) {
-        if (gatheredText.trim() && wsCtx?.kgStore) {
+        if (!params.isTemporary && gatheredText.trim() && wsCtx?.kgStore) {
           try {
             const userMsg =
               [...(params.contents || [])].reverse().find((m: any) => m.role === 'user')?.parts?.[0]?.text || '';
@@ -199,7 +199,8 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
           } catch {}
         }
         const shouldScheduleSleep =
-          params.enableSleepTimeCompute === true || process.env.AIKB_ENABLE_SLEEP_TIME_COMPUTE === '1';
+          !params.isTemporary &&
+          (params.enableSleepTimeCompute === true || process.env.AIKB_ENABLE_SLEEP_TIME_COMPUTE === '1');
         if (shouldScheduleSleep && !result.pausedForApproval && !result.pausedForTakeover && gatheredText.trim() && result.meta?.sleepComputeDirectServe !== true) {
           try {
             const sleepMgr = ctx.getSleepComputeForWorkspace?.(wsId);

@@ -26,6 +26,7 @@ import {
   buildSeedArtifacts,
   ensureCoordinatorThread,
   ensureThreadSchema,
+  filterPersistableThreads,
   getActiveThreadNodes,
   getThreadHashropeStats,
   normalizeArtifactType,
@@ -394,12 +395,16 @@ export function saveProjectThreads(threads: any[], activeId?: string): void {
   appState.tutorThreadsCache = clean;
   if (typeof activeId === "string" && activeId) {
     appState.activeThreadId = clean.some((t: any) => t.id === activeId) ? activeId : clean[0]?.id || "";
-    safeSet(PROJECT_ACTIVE_THREAD_KEY, appState.activeThreadId);
   } else if (!clean.some((t: any) => t.id === appState.activeThreadId)) {
     appState.activeThreadId = clean[0]?.id || "";
-    safeSet(PROJECT_ACTIVE_THREAD_KEY, appState.activeThreadId);
   }
-  safeSet(PROJECT_THREADS_KEY, JSON.stringify(clean));
+  const activeObj = clean.find((t: any) => t.id === appState.activeThreadId);
+  if (activeObj && !activeObj.temporary) {
+    appState.tutorLastSavedThreadId = activeObj.id;
+    safeSet(PROJECT_ACTIVE_THREAD_KEY, activeObj.id);
+  }
+  const persistable = filterPersistableThreads(clean);
+  safeSet(PROJECT_THREADS_KEY, JSON.stringify(persistable));
   renderTutorHashropeMeta();
 }
 

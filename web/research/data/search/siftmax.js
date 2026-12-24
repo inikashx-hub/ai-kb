@@ -399,8 +399,8 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
     if (hasNegClauses) {
         const rawNegLambda = opts.negLambda !== undefined ? Number(opts.negLambda) : 0.45;
         const negLambda = Number.isFinite(rawNegLambda) && rawNegLambda > 0 ? Math.min(1.5, rawNegLambda) : 0;
-        const rawNegMargin = opts.negMargin !== undefined ? Number(opts.negMargin) : 0.55;
-        const negMargin = Number.isFinite(rawNegMargin) ? Math.max(0, Math.min(0.95, rawNegMargin)) : 0.55;
+        const rawNegMargin = opts.negMargin !== undefined ? Number(opts.negMargin) : 0.32;
+        const negMargin = Number.isFinite(rawNegMargin) ? Math.max(0, Math.min(0.95, rawNegMargin)) : 0.32;
         if (negLambda > 0) {
             let negW = 0;
             let negSum = 0;

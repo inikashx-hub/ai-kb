@@ -15,13 +15,20 @@ import { copyText, domEl, resolveSiteUrl, setBannerNotice } from "../core/helper
 import { escapeHtml } from "../../lib/studio-core.mjs";
 import { isStudyArtifactUri } from "../../lib/mcp-protocol-core.mjs";
 import {
+  MAX_CHAT_ATTACHMENTS,
+  MAX_TOTAL_ATTACHMENTS_BYTES,
   appendTurnPairToThread,
+  buildChatTurnAttachmentEnvelope,
   buildConversationMessagesFromNodes,
+  classifyChatAttachmentFile,
+  deleteChatThreadFromList,
+  formatAttachmentSize,
   getActiveThreadNodes,
   makeThreadUid,
   parseArtifactsFromResponse,
   parseSlashCommand,
 } from "../../lib/project-core.mjs";
+import type { StagedChatAttachment } from "../core/types.js";
 import {
   buildDeterministicCompactionSummary,
   buildTurnCheckpointRecord,
@@ -2624,17 +2631,235 @@ export async function startGoalLoop(opts: { condition?: string; maxIterations?: 
   void step();
 }
 
+function setTutorAttachNotice(msg = "", tone: "ok" | "err" | "" = ""): void {
+  const el = domEl("tutorAttachNotice");
+  if (!el) return;
+  const clean = String(msg || "").trim();
+  el.textContent = clean;
+  el.classList.toggle("hidden", !clean);
+  el.classList.toggle("err", tone === "err");
+}
+
+export function renderTutorPendingAttachments(): void {
+  const row = domEl("tutorAttachmentsRow");
+  if (!row) return;
+  const list: StagedChatAttachment[] = Array.isArray(appState.tutorPendingAttachments)
+    ? appState.tutorPendingAttachments
+    : [];
+  if (!list.length) {
+    row.replaceChildren();
+    row.classList.add("hidden");
+    return;
+  }
+  const chips = list.map((att, idx) => {
+    const chip = document.createElement("div");
+    chip.className = "tutor-attach-chip";
+    chip.setAttribute("role", "listitem");
+
+    const badge = document.createElement("span");
+    badge.className = "meta-tag";
+    badge.textContent = String(att.kind || "file").toUpperCase();
+
+    const name = document.createElement("span");
+    name.className = "tutor-attach-name";
+    name.textContent = att.name;
+    name.title = att.name;
+
+    const size = document.createElement("span");
+    size.className = "meta tabular";
+    size.textContent = formatAttachmentSize(att.sizeBytes);
+
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "tutor-attach-remove";
+    rm.textContent = "×";
+    rm.title = `Remove ${att.name}`;
+    rm.setAttribute("aria-label", `Remove ${att.name}`);
+    rm.addEventListener("click", () => {
+      const cur = Array.isArray(appState.tutorPendingAttachments) ? appState.tutorPendingAttachments : [];
+      appState.tutorPendingAttachments = cur.filter((_, i) => i !== idx);
+      setTutorAttachNotice("");
+      renderTutorPendingAttachments();
+    });
+
+    chip.append(badge, name, size, rm);
+    return chip;
+  });
+  row.replaceChildren(...chips);
+  row.classList.remove("hidden");
+}
+
+function readFileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error(`Could not read "${file.name}".`));
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      const comma = result.indexOf(",");
+      resolve(comma >= 0 ? result.slice(comma + 1) : result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function addFilesToChatComposer(files: FileList | File[] | null | undefined): Promise<void> {
+  const incoming = files ? Array.from(files) : [];
+  if (!incoming.length) return;
+  const current: StagedChatAttachment[] = Array.isArray(appState.tutorPendingAttachments)
+    ? [...appState.tutorPendingAttachments]
+    : [];
+  const errors: string[] = [];
+
+  for (const file of incoming) {
+    if (current.length >= MAX_CHAT_ATTACHMENTS) {
+      errors.push(`Maximum ${MAX_CHAT_ATTACHMENTS} files per message.`);
+      break;
+    }
+    const existingTotal = current.reduce((acc, item) => acc + (Number(item.sizeBytes) || 0), 0);
+    if (existingTotal + (file.size || 0) > MAX_TOTAL_ATTACHMENTS_BYTES) {
+      errors.push(`Total attachments exceed ${formatAttachmentSize(MAX_TOTAL_ATTACHMENTS_BYTES)}.`);
+      break;
+    }
+    const verdict = classifyChatAttachmentFile({
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+    });
+    if (!verdict.ok) {
+      errors.push(verdict.error);
+      continue;
+    }
+    try {
+      const staged: StagedChatAttachment = {
+        id: makeThreadUid("att"),
+        name: file.name,
+        mimeType: verdict.normalizedMime,
+        sizeBytes: file.size || 0,
+        kind: verdict.kind,
+      };
+      if (verdict.kind === "text") {
+        staged.textContent = await file.text();
+      } else {
+        staged.base64Data = await readFileAsBase64(file);
+      }
+      current.push(staged);
+    } catch (err: any) {
+      errors.push(err?.message || `Failed to read "${file.name}".`);
+    }
+  }
+
+  appState.tutorPendingAttachments = current;
+  renderTutorPendingAttachments();
+  if (errors.length) {
+    setTutorAttachNotice(errors[0], "err");
+  } else {
+    setTutorAttachNotice("");
+  }
+}
+
+export function createNewChatThread(opts: { temporary?: boolean; focusInput?: boolean } = {}): any {
+  const threads = [...loadProjectThreads()];
+  const isTemp = Boolean(opts.temporary);
+  const id = makeThreadUid(isTemp ? "temp" : "chat");
+  const savedCount = threads.filter((t: any) => !t?.temporary && t?.role !== "coordinator" && !t?.isCoordinator).length;
+  const tempCount = threads.filter((t: any) => Boolean(t?.temporary)).length;
+  const title = isTemp
+    ? tempCount === 0
+      ? "Temporary Chat"
+      : `Temporary Chat ${tempCount + 1}`
+    : `Chat ${savedCount + 1}`;
+  const nowIso = new Date().toISOString();
+  const nextThread = {
+    id,
+    title,
+    role: "worker",
+    isCoordinator: false,
+    ...(isTemp ? { temporary: true } : {}),
+    nodes: [],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  threads.push(nextThread);
+  saveProjectThreads(threads, id);
+  renderTutorAll();
+  renderUndoClearBanner();
+  if (opts.focusInput !== false) {
+    (domEl("tutorInputBox") as HTMLTextAreaElement | null)?.focus();
+  }
+  return nextThread;
+}
+
+export function toggleTemporaryChatMode(forceState?: boolean): void {
+  const { threads, activeId } = getTutorThreadsState();
+  const active = threads.find((t: any) => t.id === activeId) || threads[0];
+  const currentlyTemp = Boolean(active?.temporary);
+  const wantTemp = typeof forceState === "boolean" ? forceState : !currentlyTemp;
+  if (wantTemp) {
+    if (active && !active.temporary) {
+      appState.tutorLastSavedThreadId = active.id;
+    }
+    createNewChatThread({ temporary: true, focusInput: true });
+    return;
+  }
+  const nextThreads = threads.filter((t: any) => !t?.temporary);
+  const fallbackCoord = nextThreads.find((t: any) => t.role === "coordinator" || t.isCoordinator) || nextThreads[0];
+  const restoreId =
+    appState.tutorLastSavedThreadId && nextThreads.some((t: any) => t.id === appState.tutorLastSavedThreadId)
+      ? appState.tutorLastSavedThreadId
+      : fallbackCoord?.id || "";
+  saveProjectThreads(nextThreads, restoreId);
+  renderTutorAll();
+  renderUndoClearBanner();
+  (domEl("tutorInputBox") as HTMLTextAreaElement | null)?.focus();
+}
+
+export function deleteChatThreadById(targetId?: string): void {
+  const { threads, activeId } = getTutorThreadsState();
+  const tid = String(targetId || activeId || "").trim();
+  const target = threads.find((t: any) => t.id === tid);
+  if (!target) return;
+  if (target.role === "coordinator" || target.isCoordinator) {
+    if (target.id !== activeId) {
+      saveProjectThreads(threads, target.id);
+    }
+    clearActiveThreadWithUndo();
+    return;
+  }
+  const abortCtrl = tutorThreadAbortMap.get(target.id);
+  if (abortCtrl) abortCtrl.abort();
+  const res = deleteChatThreadFromList(threads, target.id, activeId);
+  if (!res.deletedThread) return;
+  if (!res.deletedThread.temporary) {
+    appState.tutorDeletedThreadUndoBuffer = {
+      thread: res.deletedThread,
+      index: res.deletedIndex,
+    };
+    appState.tutorClearUndoBuffer = null;
+  }
+  saveProjectThreads(res.nextThreads, res.nextActiveId);
+  renderTutorAll();
+  renderUndoClearBanner();
+}
+
 export function renderUndoClearBanner(): void {
   const banner = domEl("tutorUndoClearBanner");
   const txt = domEl("tutorUndoClearText");
-  const buf = appState.tutorClearUndoBuffer;
+  const btn = domEl("tutorUndoClearBtn");
+  const clearBuf = appState.tutorClearUndoBuffer;
+  const delBuf = appState.tutorDeletedThreadUndoBuffer;
   if (!banner) return;
   const { activeId } = getTutorThreadsState();
-  const visible = Boolean(buf && buf.threadId === activeId);
+  const clearVisible = Boolean(clearBuf && clearBuf.threadId === activeId);
+  const delVisible = Boolean(!clearVisible && delBuf?.thread);
+  const visible = clearVisible || delVisible;
   banner.classList.toggle("hidden", !visible);
-  if (visible && txt) {
-    const count = Array.isArray(buf.nodes) ? buf.nodes.length : 0;
-    txt.textContent = `Cleared ${count} message(s) from "${buf.title || "Thread"}".`;
+  if (clearVisible && txt) {
+    const count = Array.isArray(clearBuf.nodes) ? clearBuf.nodes.length : 0;
+    txt.textContent = `Cleared ${count} message(s) from "${clearBuf.title || "Thread"}".`;
+    if (btn) btn.textContent = "Undo Clear (/undo)";
+  } else if (delVisible && txt) {
+    txt.textContent = `Deleted "${delBuf.thread.title || "Chat"}".`;
+    if (btn) btn.textContent = "Undo Delete";
   }
 }
 
@@ -2648,6 +2873,7 @@ export function clearActiveThreadWithUndo(): void {
     return;
   }
   appState.tutorClearUndoBuffer = undoBuf;
+  appState.tutorDeletedThreadUndoBuffer = null;
   active.nodes = [];
   active.activeRootId = "";
   active.compactionSummary = "";
@@ -2663,6 +2889,18 @@ export function clearActiveThreadWithUndo(): void {
 }
 
 export function undoClearActiveThread(): boolean {
+  const delBuf = appState.tutorDeletedThreadUndoBuffer;
+  if (delBuf?.thread && !appState.tutorClearUndoBuffer) {
+    const { threads } = getTutorThreadsState();
+    const list = [...threads];
+    const insertAt = Math.max(0, Math.min(list.length, Number(delBuf.index) || list.length));
+    list.splice(insertAt, 0, delBuf.thread);
+    appState.tutorDeletedThreadUndoBuffer = null;
+    saveProjectThreads(list, delBuf.thread.id);
+    renderTutorAll();
+    renderUndoClearBanner();
+    return true;
+  }
   const buf = appState.tutorClearUndoBuffer;
   if (!buf) return false;
   const { threads } = getTutorThreadsState();
@@ -3064,13 +3302,21 @@ export async function executeThreadTurn(
     backgroundOverride?: boolean;
     allowSleepDirectServe?: boolean;
     role?: string;
+    attachments?: StagedChatAttachment[];
   } = {}
 ): Promise<void> {
   const { threads } = getTutorThreadsState();
   let thread = threads.find((t: any) => t.id === threadId) || threads[0];
   if (!thread) return;
-  const userText = String(opts.userText || opts.prompt || "").trim();
-  if (!userText) return;
+  const rawUserText = String(opts.userText || opts.prompt || "").trim();
+  const stagedAttachments = Array.isArray(opts.attachments) ? opts.attachments : [];
+  if (!rawUserText && !stagedAttachments.length) return;
+  const attEnv = buildChatTurnAttachmentEnvelope({
+    userText: rawUserText,
+    attachments: stagedAttachments,
+  });
+  const userText = attEnv.effectiveText || rawUserText;
+  const displayUserText = String(opts.displayUserText || attEnv.displayText || rawUserText).trim();
   if (opts.titleOverride) thread.title = String(opts.titleOverride);
 
   const pack = getActiveDomainPack();
@@ -3103,7 +3349,7 @@ export async function executeThreadTurn(
   const lastModelText = String(lastModelNode?.text || "").trim();
   const lastAssistantAskedQuestion = /\?\s*$/.test(lastModelText) || Boolean(thread.clarification);
 
-  if (!opts.clarificationResolved && !bgChecked && enableTools && role !== "side") {
+  if (!opts.clarificationResolved && !bgChecked && enableTools && role !== "side" && !attEnv.inlineParts.length) {
     const evpiGate = assessQueryClarificationEvpi({
       queryText: userText,
       topicScope,
@@ -3118,7 +3364,8 @@ export async function executeThreadTurn(
     if (evpiGate.shouldAsk && Array.isArray(evpiGate.choiceOptions) && evpiGate.choiceOptions.length >= 2) {
       const evpiApprovalId = makeThreadUid("evpi_local");
       const evpiPair = appendTurnPairToThread(thread, {
-        userText: opts.displayUserText || userText,
+        userText: displayUserText,
+        attachments: attEnv.attachmentMeta,
         modelText: "Quick check before running multi-step KB search — pick a focus above in 1 tap.",
         isStreaming: false,
       });
@@ -3158,12 +3405,22 @@ export async function executeThreadTurn(
 
   const ideContextBlock = getPackFunctionScope(pack).isCodePack ? buildEmbeddedIdePromptContext() : "";
   const effectivePromptText = ideContextBlock ? `${ideContextBlock}\n\n${userText}` : userText;
-  const conversationMessages = buildConversationMessagesFromNodes(priorNodes, effectivePromptText);
+  const baseConversationMessages = buildConversationMessagesFromNodes(priorNodes, effectivePromptText);
+  const conversationMessages: any[] = baseConversationMessages.map((m: { role: string; text: string }, idx: number) => {
+    if (attEnv.inlineParts.length && idx === baseConversationMessages.length - 1 && m.role === "user") {
+      return {
+        role: "user",
+        parts: [{ text: effectivePromptText }, ...attEnv.inlineParts],
+      };
+    }
+    return m;
+  });
 
-  await captureTurnCheckpoint(thread, userText);
+  await captureTurnCheckpoint(thread, displayUserText);
 
   const pair = appendTurnPairToThread(thread, {
-    userText: opts.displayUserText || userText,
+    userText: displayUserText,
+    attachments: attEnv.attachmentMeta,
     modelText: "",
     isStreaming: true,
   });
@@ -3201,6 +3458,7 @@ export async function executeThreadTurn(
       threadId: thread.id,
       threadTitle: thread.title,
       role,
+      ...(thread.temporary ? { temporary: true } : {}),
       mode: opts.mode || "append",
       topicScope,
       preferArtifact,
@@ -3237,7 +3495,10 @@ export async function executeThreadTurn(
       if (browserKeys.length > 0) {
         const gen = await callBrowserGeminiGenerate({
           keys: browserKeys,
-          contents: conversationMessages.map((m: { role: string; text: string }) => ({ role: m.role, parts: [{ text: m.text }] })),
+          contents: conversationMessages.map((m: any) => ({
+            role: m.role,
+            parts: Array.isArray(m.parts) ? m.parts : [{ text: m.text }],
+          })),
           systemInstruction: loadProjectInstructions(),
           primaryModel: "gemini-3.5-flash-lite",
         });
@@ -3578,8 +3839,11 @@ export function initTutorBindings(): void {
 
   const submit = async () => {
     const raw = String(inputBox?.value || "").trim();
-    if (!raw) return;
-    const slash = parseSlashCommand(raw);
+    const pendingAtts: StagedChatAttachment[] = Array.isArray(appState.tutorPendingAttachments)
+      ? [...appState.tutorPendingAttachments]
+      : [];
+    if (!raw && !pendingAtts.length) return;
+    const slash = raw && !pendingAtts.length ? parseSlashCommand(raw) : null;
     if (slash?.cmd === "btw") {
       appState.tutorSideOpen = true;
       domEl("tutorSideDrawer")?.classList.remove("hidden");
@@ -3781,8 +4045,13 @@ export function initTutorBindings(): void {
       return;
     }
     if (inputBox) inputBox.value = "";
+    if (pendingAtts.length) {
+      appState.tutorPendingAttachments = [];
+      setTutorAttachNotice("");
+      renderTutorPendingAttachments();
+    }
     const { activeId } = getTutorThreadsState();
-    await executeThreadTurn(activeId, { prompt: raw });
+    await executeThreadTurn(activeId, { prompt: raw, attachments: pendingAtts });
   };
 
   if (sendBtn && !sendBtn.dataset.bound) {
@@ -3818,22 +4087,53 @@ export function initTutorBindings(): void {
         renderAmbientInnerThoughtBar();
       }, 220);
     });
+    inputBox.addEventListener("paste", (e: ClipboardEvent) => {
+      const pastedFiles = e.clipboardData?.files;
+      if (pastedFiles && pastedFiles.length > 0) {
+        void addFilesToChatComposer(pastedFiles);
+      }
+    });
   }
 
+  const attachInput = domEl("tutorAttachInput") as HTMLInputElement | null;
+  domEl("tutorAttachBtn")?.addEventListener("click", () => {
+    attachInput?.click();
+  });
+  attachInput?.addEventListener("change", () => {
+    if (attachInput.files && attachInput.files.length) {
+      void addFilesToChatComposer(attachInput.files);
+    }
+    attachInput.value = "";
+  });
+  const composerEl = document.querySelector(".tutor-composer");
+  composerEl?.addEventListener("dragover", (e: Event) => {
+    e.preventDefault();
+  });
+  composerEl?.addEventListener("drop", (e: Event) => {
+    const de = e as DragEvent;
+    if (de.dataTransfer?.files && de.dataTransfer.files.length > 0) {
+      e.preventDefault();
+      void addFilesToChatComposer(de.dataTransfer.files);
+    }
+  });
+  renderTutorPendingAttachments();
+
   domEl("tutorNewThreadBtn")?.addEventListener("click", () => {
-    const threads = loadProjectThreads();
-    const id = makeThreadUid("worker");
-    threads.push({
-      id,
-      title: `Worker ${threads.length}`,
-      role: "worker",
-      isCoordinator: false,
-      nodes: [],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    });
-    saveProjectThreads(threads, id);
-    renderTutorAll();
+    createNewChatThread({ temporary: false, focusInput: true });
+  });
+  domEl("tutorMenuNewChatBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    createNewChatThread({ temporary: false, focusInput: true });
+  });
+  domEl("tutorTempChatBtn")?.addEventListener("click", () => {
+    toggleTemporaryChatMode();
+  });
+  domEl("tutorMenuTempChatBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    toggleTemporaryChatMode();
+  });
+  domEl("tutorTempExitBtn")?.addEventListener("click", () => {
+    toggleTemporaryChatMode(false);
   });
 
   domEl("tutorRoutingBtn")?.addEventListener("click", () => {
@@ -4084,14 +4384,20 @@ export function initTutorBindings(): void {
     }
   });
   domEl("tutorRemoveWorkerBtn")?.addEventListener("click", () => {
-    const { threads, activeId } = getTutorThreadsState();
-    const active = threads.find((t: any) => t.id === activeId);
-    if (!active || active.isCoordinator || active.role === "coordinator") return;
-    const next = threads.filter((t: any) => t.id !== active.id);
-    const coord = next.find((t: any) => t.role === "coordinator" || t.isCoordinator) || next[0];
-    saveProjectThreads(next, coord?.id || "");
-    renderTutorAll();
+    deleteChatThreadById();
   });
+  domEl("tutorDeleteChatMenuBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    deleteChatThreadById();
+  });
+  if (typeof window !== "undefined") {
+    window.addEventListener("ai-kb-delete-thread", (ev: Event) => {
+      const ce = ev as CustomEvent<{ threadId?: string }>;
+      if (ce?.detail?.threadId) {
+        deleteChatThreadById(ce.detail.threadId);
+      }
+    });
+  }
 
   domEl("tutorOverviewFilter")?.addEventListener("click", (e: any) => {
     const btn = e.target?.closest?.("button[data-filter]");
@@ -4353,6 +4659,7 @@ export function initTutorBindings(): void {
   });
   domEl("tutorUndoClearDismissBtn")?.addEventListener("click", () => {
     appState.tutorClearUndoBuffer = null;
+    appState.tutorDeletedThreadUndoBuffer = null;
     renderUndoClearBanner();
   });
 

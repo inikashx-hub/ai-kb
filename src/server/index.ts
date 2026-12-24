@@ -332,9 +332,14 @@ export function startServer() {
 
   const shutdownBrowserPools = () => {
     orchestrator.stopReaper();
-    const forceExitTimer = setTimeout(() => process.exit(0), 2500);
+    const forceExitTimer = setTimeout(() => process.exit(0), 4000);
     forceExitTimer.unref?.();
     void (async () => {
+      try {
+        await orchestrator.checkpointAndDrainForShutdown?.();
+      } catch (err) {
+        console.warn('[shutdown] checkpointAndDrainForShutdown failed:', (err as Error)?.message || err);
+      }
       try {
         wsGateway?.close?.();
       } catch {}

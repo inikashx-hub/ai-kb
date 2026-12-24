@@ -417,6 +417,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
       quotaThrottledReason: adaptive.reason || '',
       isAutonomous,
       isBackground,
+      isTemporary: Boolean(body.temporary),
       sandboxMode,
       sandboxAutoRun,
       sandboxHasOpenTab,

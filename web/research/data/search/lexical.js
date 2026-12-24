@@ -530,220 +530,6 @@ export function bm25fScore(item, qTokObj, rawQ, idfMap, avgDocLen = 280, precomp
     return { score: sc, hits, matchedQs, lexClauseRisk, lexMinCov };
 }
 const LONG_QUERY_FILLER_WORDS_RE = /^(?:i|am|was|were|have|has|had|been|being|do|does|did|can|could|would|should|may|might|will|shall|please|pls|help|me|my|we|our|you|your|they|their|them|this|that|these|those|here|there|very|really|actually|basically|simply|just|always|keep|getting|trying|solve|solving|understand|explain|tell|about|regarding|question|questions|problem|problems|mock|exam|test|suppose|consider|given|below|above|someone|somehow|something|anything|confused|confusion|stick|stuck|feel)$/;
-const RM3_BOILERPLATE_RE = /^(?:parts?|based|distilled|bundles?|compendium|implemented|overview|chapters?|index|document|section|page|summary|inikashx|units?|notes?)$/;
-function isEligibleRm3Term(term, excludedSet) {
-    if (!term || term.length < 3 || term.length > 28)
-        return false;
-    if (term.includes(".") || term.includes("/") || term.includes("\\"))
-        return false;
-    if (excludedSet.has(term) ||
-        excludedSet.has(simpleStem(term)) ||
-        SEARCH_STOPWORDS.has(term) ||
-        LONG_QUERY_FILLER_WORDS_RE.test(term) ||
-        RM3_BOILERPLATE_RE.test(term))
-        return false;
-    if (!/[a-z]/.test(term))
-        return false;
-    if (/^[0-9a-f]{12,}$/i.test(term))
-        return false;
-    if (term.includes("://") || term.includes("http"))
-        return false;
-    return true;
-}
-/**
- * Classical RM3 / Rocchio Pseudo-Relevance Lexical Expansion (Lavrenko & Croft; arXiv:2511.19349):
- * Extracts consensus expansion terms from top Pass-1 feedback documents weighted by softmax
- * relevance P(D|Q), multi-field BM25F salience, and corpus IDF, then blends via (1 - lambda)
- * without LLM calls or index changes.
- */
-export function extractRm3ExpansionTerms(candidates = [], qTokObj, opts = {}) {
-    const lambda = Math.max(0.1, Math.min(0.95, Number(opts.lambda ?? 0.65)));
-    const origTokens = qTokObj?.origTokens || [];
-    const synTokens = qTokObj?.synTokens || [];
-    if (!origTokens.length || !Array.isArray(candidates) || !candidates.length) {
-        return { terms: [], lambda, fbDocCount: 0 };
-    }
-    const fbDocs = Math.max(2, Math.min(10, Math.floor(Number(opts.fbDocs ?? 5))));
-    const maxTerms = Math.max(1, Math.min(12, Math.floor(Number(opts.maxTerms ?? 6))));
-    const temp = Math.max(0.1, Math.min(5.0, Number(opts.temp ?? 1.0)));
-    const reqMinFbDocs = opts.minFeedbackDocs !== undefined
-        ? Math.max(1, Math.floor(Number(opts.minFeedbackDocs)))
-        : 2;
-    const scoredPool = [];
-    for (const c of candidates) {
-        if (!c?.it)
-            continue;
-        let s = 0;
-        if (c.score !== undefined && Number.isFinite(Number(c.score))) {
-            s = Number(c.score);
-        }
-        else {
-            const bmVal = Number(c.bm || 0);
-            const chVal = Number(c.chamfer || 0);
-            if (bmVal > 0)
-                s += Math.log1p(bmVal);
-            if (chVal > 0)
-                s += 3.0 * chVal;
-        }
-        if (s > 0)
-            scoredPool.push({ it: c.it, score: s });
-    }
-    if (scoredPool.length < reqMinFbDocs) {
-        return { terms: [], lambda, fbDocCount: scoredPool.length };
-    }
-    scoredPool.sort((a, b) => b.score - a.score);
-    const selected = scoredPool.slice(0, fbDocs);
-    const maxScore = selected[0].score || 1.0;
-    const docWeights = new Float64Array(selected.length);
-    let wSum = 0;
-    for (let i = 0; i < selected.length; i++) {
-        const z = (selected[i].score - maxScore) / (maxScore * temp);
-        const w = Math.exp(Math.max(-20, Math.min(0, z)));
-        docWeights[i] = w;
-        wSum += w;
-    }
-    if (wSum > 0) {
-        for (let i = 0; i < selected.length; i++)
-            docWeights[i] /= wSum;
-    }
-    const excludedSet = new Set([...origTokens, ...synTokens]);
-    for (const t of origTokens)
-        excludedSet.add(simpleStem(t));
-    const termAcc = new Map();
-    const totalDocs = Math.max(selected.length + 1, Number(opts.totalDocs || 0));
-    for (let i = 0; i < selected.length; i++) {
-        const bm = prepItemBm25(selected[i].it);
-        const pDoc = docWeights[i];
-        if (pDoc <= 0)
-            continue;
-        const docTermWeights = new Map();
-        const addFieldTerms = (words, weight, useBodyTf = false) => {
-            for (const rawTerm of words) {
-                if (!isEligibleRm3Term(rawTerm, excludedSet))
-                    continue;
-                let termW = weight;
-                if (useBodyTf) {
-                    const tf = Math.max(1, bm.bodyTfMap.get(rawTerm) || 1);
-                    termW = weight * (1 + Math.log1p(tf));
-                }
-                docTermWeights.set(rawTerm, (docTermWeights.get(rawTerm) || 0) + termW);
-            }
-        };
-        addFieldTerms(bm.titleWords, 2.2);
-        addFieldTerms(bm.metaWords, 1.6);
-        addFieldTerms(bm.qWords, 1.4);
-        addFieldTerms(bm.bodyWords, 0.75, true);
-        const lenScale = Math.pow(Math.max(20, bm.docLen), 0.7);
-        for (const [term, localW] of docTermWeights.entries()) {
-            const prev = termAcc.get(term);
-            const contrib = pDoc * (localW / lenScale);
-            if (prev) {
-                prev.score += contrib;
-                prev.dfFb += 1;
-            }
-            else {
-                termAcc.set(term, { score: contrib, dfFb: 1 });
-            }
-        }
-    }
-    const effMinTermDf = selected.length >= 2 ? Math.min(selected.length, reqMinFbDocs) : 1;
-    const ranked = [];
-    for (const [term, stat] of termAcc.entries()) {
-        if (stat.dfFb < effMinTermDf)
-            continue;
-        const explicitIdf = Number(opts.idfMap?.[term] || 0);
-        let idf = explicitIdf;
-        if (!(idf > 0)) {
-            const gDf = Number(opts.globalDf?.[term] || 0);
-            const effDf = Math.max(gDf, stat.dfFb);
-            idf = Math.log((totalDocs + 1) / (effDf + 0.5)) + 0.5;
-        }
-        const rawScore = stat.score * Math.max(0.5, idf);
-        if (rawScore > 0) {
-            ranked.push({ term, rawScore, dfFb: stat.dfFb, idf });
-        }
-    }
-    if (!ranked.length) {
-        return { terms: [], lambda, fbDocCount: selected.length };
-    }
-    ranked.sort((a, b) => b.rawScore - a.rawScore || a.term.localeCompare(b.term));
-    const picked = ranked.slice(0, maxTerms);
-    const pickedSum = picked.reduce((acc, r) => acc + r.rawScore, 0) || 1.0;
-    const expMass = 1 - lambda;
-    return {
-        terms: picked.map(r => {
-            const rm1Weight = Number((r.rawScore / pickedSum).toFixed(6));
-            return {
-                term: r.term,
-                rm1Weight,
-                weight: Number((expMass * rm1Weight).toFixed(6)),
-                dfFb: r.dfFb,
-                idf: Number(r.idf.toFixed(4)),
-            };
-        }),
-        lambda,
-        fbDocCount: selected.length,
-    };
-}
-/**
- * Scores a candidate document strictly on exact RM3 expansion vocabulary terms.
- * Uses bounded expansion gain so consensus pseudo-relevance boosts recall without
- * overpowering exact query matches.
- */
-export function scoreRm3ExpansionOnItem(item, rm3, opts = {}) {
-    const terms = rm3?.terms;
-    if (!item || !terms?.length) {
-        return { boost: 0, matchedTerms: 0, hits: [] };
-    }
-    const bm = prepItemBm25(item);
-    const lenNorm = 0.72 + 0.28 * (bm.docLen / Math.max(40, opts.avgDocLen ?? 280));
-    const gain = Math.max(0.1, Number(opts.expansionGain ?? 2.2));
-    const maxBoost = Math.max(0.5, Number(opts.maxBoost ?? 8.5));
-    let rawScore = 0;
-    let matchedTerms = 0;
-    const hits = [];
-    for (const rt of terms) {
-        const t = rt.term;
-        let maxW = 0;
-        let fieldCount = 0;
-        let bestFromBody = false;
-        if (bm.titleWords.has(t)) {
-            maxW = Math.max(maxW, 4.2);
-            fieldCount++;
-        }
-        if (bm.qWords.has(t)) {
-            maxW = Math.max(maxW, 3.8);
-            fieldCount++;
-        }
-        if (bm.metaWords.has(t)) {
-            maxW = Math.max(maxW, 2.8);
-            fieldCount++;
-        }
-        if (bm.bodyWords.has(t)) {
-            const tf = Math.max(1, bm.bodyTfMap.get(t) || 1);
-            const bodyW = BM25_BODY_BASE_WEIGHT * ((tf * (BM25_BODY_K1 + 1)) / (tf + BM25_BODY_K1 * lenNorm));
-            if (bodyW > maxW) {
-                maxW = bodyW;
-                bestFromBody = true;
-            }
-            fieldCount++;
-        }
-        if (fieldCount > 0) {
-            const crossFieldBonus = Math.min(1.2, (fieldCount - 1) * 0.35);
-            const sat = bestFromBody
-                ? maxW + crossFieldBonus / lenNorm
-                : (maxW + crossFieldBonus) / lenNorm;
-            rawScore += sat * (rt.idf || 1.2) * rt.weight;
-            matchedTerms++;
-            hits.push(t);
-        }
-    }
-    if (matchedTerms === 0 || rawScore <= 0) {
-        return { boost: 0, matchedTerms: 0, hits: [] };
-    }
-    const boost = Math.min(maxBoost, rawScore * gain);
-    return { boost: Number(boost.toFixed(6)), matchedTerms, hits };
-}
 function stripConversationalPreamble(text) {
     const s = String(text || "").trim();
     if (!s)
@@ -864,9 +650,15 @@ export function decomposeQueryClausesDetailed(qText, { maxClauses = 6 } = {}) {
         const t = String(text || "").replace(/\s+/g, " ").trim();
         if (!t || t.length < 4)
             return false;
-        const normLow = t.toLowerCase();
         const sign = detectClausePolarity(t, opts);
-        const tSet = clauseTokenSet(t);
+        // Strip leading negation markers from excluded clauses before embedding so the
+        // negative vector represents the pure excluded concept while sign=-1 is preserved.
+        const stripped = sign === -1
+            ? t.replace(CLAUSE_NEGATION_LEAD_RE, "").replace(/^[:,\s-]+/, "").trim()
+            : t;
+        const storedText = stripped.length >= 2 ? stripped : t;
+        const normLow = storedText.toLowerCase();
+        const tSet = clauseTokenSet(storedText);
         for (let i = 0; i < entries.length; i++) {
             if (entries[i].text.toLowerCase() === normLow)
                 return false;
@@ -884,7 +676,7 @@ export function decomposeQueryClausesDetailed(qText, { maxClauses = 6 } = {}) {
             }
         }
         entries.push({
-            text: t,
+            text: storedText,
             weight: computeClauseSalienceWeight(t, opts),
             sign,
         });

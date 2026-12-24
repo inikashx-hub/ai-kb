@@ -1,4 +1,4 @@
-const CACHE_VERSION = "ai-kb-duet-v18";
+const CACHE_VERSION = "ai-kb-duet-v19";
 const PRECACHE_URLS = [
   "/",
   "/manifest.webmanifest",
@@ -34,6 +34,7 @@ const PRECACHE_URLS = [
   "/web/lib/security-core.mjs",
   "/web/lib/rac-lineage-core.mjs",
   "/web/lib/structural-policy-core.mjs",
+  "/web/lib/phone-off-cloud-core.mjs",
   "/web/lib/firebase-workspace-auth.mjs",
   "/web/icons/icon-192.png",
   "/web/icons/icon-512.png",

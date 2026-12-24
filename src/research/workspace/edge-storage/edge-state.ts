@@ -824,6 +824,15 @@ export function createEdgeStateCore({
     return { publicKey: pub, privateKey: priv, subject };
   };
 
+  const getPushSubscriptionCount = () => {
+    try {
+      const row = sql.get('SELECT COUNT(*) AS cnt FROM push_subscriptions');
+      return Math.max(0, Number(row?.cnt || 0));
+    } catch {
+      return 0;
+    }
+  };
+
   const dispatchWebPush = async (payloadObj: any) => {
     const subs = sql.all('SELECT endpoint, p256dh, auth FROM push_subscriptions LIMIT 25');
     if (!subs.length) return { sent: 0, removed: 0 };
@@ -1211,6 +1220,7 @@ export function createEdgeStateCore({
     issuePushActionToken,
     verifyAndConsumePushActionToken,
     getOrCreateVapidKeys,
+    getPushSubscriptionCount,
     dispatchWebPush,
     addNotification,
     triggerBrowserTakeoverAlert,

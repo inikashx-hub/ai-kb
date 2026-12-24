@@ -341,22 +341,6 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
     conflicts: any[];
     residualHop: Record<string, any>;
     degradedChannel: "lex" | "vec" | null;
-    rm3Expansion: {
-        active: boolean;
-        fbDocCount: number;
-        lambda: number;
-        terms: string[];
-        boostedCount: number;
-        rescuedCount: number;
-        skippedReason?: string;
-    };
-    vectorPrf: {
-        active: boolean;
-        shiftedClauses: number;
-        fbDocCount: number;
-        boostedCount: number;
-        rescuedCount: number;
-    };
     retrievalLabel: string;
     reusableState: any;
     mvcc: {

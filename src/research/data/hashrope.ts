@@ -147,8 +147,25 @@ export function createRopeStore(initialNodes: any = null): RopeStore {
   };
 }
 
+function redactOversizedBinaryForHash(value: any): any {
+  if (value === null || value === undefined || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(redactOversizedBinaryForHash);
+  if (typeof value.mimeType === 'string' && typeof value.data === 'string' && value.data.length > 1024) {
+    return {
+      mimeType: value.mimeType,
+      dataLength: value.data.length,
+      dataSample: `${value.data.slice(0, 128)}:${value.data.slice(-128)}`,
+    };
+  }
+  const out: Record<string, any> = {};
+  for (const k of Object.keys(value)) {
+    out[k] = redactOversizedBinaryForHash(value[k]);
+  }
+  return out;
+}
+
 function makeLeafNode(store: RopeStore, item: any): HashRopeNode {
-  const itemJson = canonicalStringify(item);
+  const itemJson = canonicalStringify(redactOversizedBinaryForHash(item));
   const byteLength = itemJson.length;
   const tokenEst = Math.max(1, Math.ceil(byteLength / 4));
   const rawHash = hashString61(`L:${itemJson}`);

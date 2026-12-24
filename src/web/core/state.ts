@@ -587,6 +587,9 @@ export const appState: WebAppState = {
   codePackBrief: null,
   codeConnectorsLoaded: false,
   codeConnectorsError: "",
+  tutorPendingAttachments: [],
+  tutorLastSavedThreadId: "",
+  tutorDeletedThreadUndoBuffer: null,
 };
 
 export const tutorThreadAbortMap = new Map<string, AbortController>();

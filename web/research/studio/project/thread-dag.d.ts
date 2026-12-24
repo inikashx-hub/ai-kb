@@ -25,13 +25,14 @@ export declare function getThreadHashropeStats(rawThread: any, allThreads?: any[
     dedupedBytes: number;
     mode: string;
 };
-export declare function appendTurnPairToThread(rawThread: any, { userText, modelText, sources, toolCalls, isStreaming, isError, fallbackPrompt, }: any): {
+export declare function appendTurnPairToThread(rawThread: any, { userText, modelText, sources, toolCalls, attachments, isStreaming, isError, fallbackPrompt, }: any): {
     thread: any;
     userNode: {
         id: string;
         parentId: any;
         role: string;
         text: string;
+        attachments?: import("./chat-attachments.js").ChatAttachmentMeta[] | undefined;
         isStreaming: boolean;
         isError: boolean;
         activeChildId: string;

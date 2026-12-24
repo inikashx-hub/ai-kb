@@ -1105,9 +1105,11 @@ export function createWorkspaceRuntime(deps: {
       await tenantDb.ensureSchema();
     }
     const storeDbPath = pgPool ? ':memory:' : LOCAL_DATA_DB_PATH;
+    const configuredMaxJobs = Math.max(32, Math.min(2000, Number(process.env.AIKB_MAX_JOBS || 128) || 128));
+    const configuredJobTtlMs = Math.max(30 * 60 * 1000, Number(process.env.AIKB_JOB_TTL_MS || 7 * 24 * 60 * 60 * 1000) || 7 * 24 * 60 * 60 * 1000);
     serverJobStore = createBackgroundJobStore({
-      maxJobs: 32,
-      ttlMs: 30 * 60 * 1000,
+      maxJobs: configuredMaxJobs,
+      ttlMs: configuredJobTtlMs,
       dbPath: storeDbPath,
       pgPool,
       tenantDb,

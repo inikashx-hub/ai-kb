@@ -38,6 +38,14 @@ import {
 } from './web/lib/progent-policy-core.mjs';
 import { isValidAgentRunId, isValidRunArtifactId } from './server-runs.mjs';
 import { normalizeBackgroundJobId } from './server-jobs.mjs';
+import {
+  DEFAULT_CLOUD_JOB_TTL_MS,
+  DEFAULT_CLOUD_MAX_JOBS,
+  buildJobSettlementNotification,
+  buildPhoneOffCatchupDigest,
+  computeNextScheduledWakeMs,
+  parseSinceTimestampMs,
+} from './web/lib/phone-off-cloud-core.mjs';
 
 export function createOrchestrationService({
   defaultPrimaryModel = 'gemini-2.5-flash',
@@ -67,6 +75,8 @@ export function createOrchestrationService({
   getServerSandbox = () => null,
 } = {}) {
   const activeExecutionJobs = new Set();
+  const bootedAtMs = Date.now();
+  let lastReaperStats = null;
   let reaperTimer = null;
 
   const getMaxConcurrentRuns = () =>
@@ -313,6 +323,22 @@ export function createOrchestrationService({
       if (typeof onSettled === 'function') {
         try { await onSettled(doneJob); } catch {}
       }
+      if (edge?.recordNotification && doneJob) {
+        try {
+          await edge.recordNotification(
+            buildJobSettlementNotification({
+              jobId,
+              runId,
+              threadId,
+              status: 'done',
+              text: doneJob.text || '',
+              modelUsed: result?.meta?.model || doneJob.modelUsed || '',
+            })
+          );
+        } catch (err) {
+          console.warn('[orchestrator] completion notification failed:', err?.message || err);
+        }
+      }
       edge?.broadcastEvent?.({
         type: 'job_completed',
         jobId,
@@ -332,6 +358,22 @@ export function createOrchestrationService({
       }
       if (typeof onSettled === 'function') {
         try { await onSettled(errJob); } catch {}
+      }
+      if (edge?.recordNotification) {
+        try {
+          await edge.recordNotification(
+            buildJobSettlementNotification({
+              jobId,
+              runId,
+              threadId,
+              status: 'error',
+              error: errMsg,
+              modelUsed: errJob?.modelUsed || '',
+            })
+          );
+        } catch (err) {
+          console.warn('[orchestrator] failure notification failed:', err?.message || err);
+        }
       }
       edge?.broadcastEvent?.({
         type: 'job_failed',
@@ -703,11 +745,101 @@ export function createOrchestrationService({
         }));
 
     const launched = await drainQueuedRuns().catch(() => 0);
-    return {
+    const stats = {
       reapedCount: Array.isArray(reapRes?.reaped) ? reapRes.reaped.length : 0,
       resumableCount: Array.isArray(reapRes?.resumableRuns) ? reapRes.resumableRuns.length : 0,
       launchedCount: launched,
+      checkedAt: new Date().toISOString(),
     };
+    lastReaperStats = stats;
+    if (stats.launchedCount > 0 || stats.resumableCount > 0) {
+      getLocalEdge?.()?.broadcastEvent?.({
+        type: 'run_recovered',
+        ...stats,
+      });
+    }
+    return stats;
+  };
+
+  const checkpointAndDrainForShutdown = async () => {
+    stopReaper();
+    const jobStore = getServerJobStore();
+    const runStore = getServerRunStore();
+    const pausedJobIds = typeof jobStore?.pauseAllRunningJobsForShutdown === 'function'
+      ? jobStore.pauseAllRunningJobsForShutdown()
+      : [];
+    const pausedRunIds = [];
+    if (runStore) {
+      for (const jobId of pausedJobIds) {
+        const runId = `run-${jobId}`.slice(0, 64);
+        if (!isValidAgentRunId(runId)) continue;
+        try {
+          const j = jobStore?.getJob?.(jobId);
+          await (runStore.updateRunStateAsync
+            ? runStore.updateRunStateAsync(runId, 'paused_resumable', {
+                ...(j?.checkpoint ? { checkpoint: j.checkpoint } : {}),
+                pendingToolAction: null,
+              })
+            : Promise.resolve(
+                runStore.updateRunState?.(runId, 'paused_resumable', {
+                  ...(j?.checkpoint ? { checkpoint: j.checkpoint } : {}),
+                  pendingToolAction: null,
+                })
+              ));
+          pausedRunIds.push(runId);
+        } catch (err) {
+          console.warn('[orchestrator] shutdown run checkpoint failed:', err?.message || err);
+        }
+      }
+    }
+    return { pausedJobIds, pausedRunIds };
+  };
+
+  const buildWorkspacePhoneOffDigest = async (workspaceId, sinceRaw = '') => {
+    const jobStore = getServerJobStore();
+    const runStore = getServerRunStore();
+    const jobs = await (jobStore?.listJobsAsync
+      ? jobStore.listJobsAsync([], { workspaceId })
+      : Promise.resolve(jobStore?.listJobs?.([], { workspaceId }) || []));
+    const runs = await (runStore?.listRunsAsync
+      ? runStore.listRunsAsync({ limit: 64, workspaceId })
+      : Promise.resolve(runStore?.listRuns?.({ limit: 64, workspaceId }) || []));
+    const retentionCfg = jobStore?.getRetentionConfig?.() || {
+      maxJobs: DEFAULT_CLOUD_MAX_JOBS,
+      ttlMs: DEFAULT_CLOUD_JOB_TTL_MS,
+    };
+    const edge = getLocalEdge?.();
+    const reminders = edge?.listReminders?.({ status: 'pending', limit: 12 }) || [];
+    const routines = edge?.listRoutines?.() || [];
+    const pushSubscriptionCount = Number(edge?.getPushSubscriptionCount?.() || 0);
+    const intervalMs = Math.max(5_000, Number(process.env.AIKB_SCHEDULER_INTERVAL_MS || 20_000) || 20_000);
+    const nowMs = Date.now();
+    const nextWakeAtMs = computeNextScheduledWakeMs({
+      reminders,
+      routines,
+      fallbackIntervalMs: intervalMs,
+      nowMs,
+    });
+    const baseKeys = typeof getGeminiApiKeys === 'function' ? getGeminiApiKeys() : [];
+    const fallbackKeyCount = Array.isArray(baseKeys) ? baseKeys.length : 0;
+    const sinceMs = parseSinceTimestampMs(sinceRaw, 0);
+    return buildPhoneOffCatchupDigest({
+      jobs,
+      runs,
+      sinceMs,
+      nowMs,
+      uptimeSec: Math.round(process.uptime()),
+      schedulerActive: process.env.ENABLE_WORKER_SCHEDULER !== '0',
+      retentionMs: retentionCfg.ttlMs,
+      maxJobs: retentionCfg.maxJobs,
+      lastBootAtMs: bootedAtMs,
+      reaperStats: lastReaperStats,
+      runtime: 'express',
+      nextWakeAtMs,
+      pushSubscriptionCount,
+      fallbackKeyCount,
+      checkpointing: true,
+    });
   };
 
   const startReaper = () => {
@@ -1241,6 +1373,23 @@ export function createOrchestrationService({
       return res.json({ ok: true, workspaceId: tenant.workspaceId, runs });
     });
 
+    app.get('/api/runs/phone-off-digest', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const digest = await buildWorkspacePhoneOffDigest(tenant.workspaceId, req.query.since);
+      return res.json({ workspaceId: tenant.workspaceId, ...digest });
+    });
+
+    app.post('/api/runs/wake-recovery', async (req, res) => {
+      const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
+      if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const originCheck = verifyExpressSameOrigin(req);
+      if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site wake recovery rejected.' });
+      const recovery = await reapStaleAndRecoverOnBoot();
+      const digest = await buildWorkspacePhoneOffDigest(tenant.workspaceId, req.body?.since || req.query.since);
+      return res.json({ workspaceId: tenant.workspaceId, recovery, ...digest });
+    });
+
     app.get('/api/runs/:runId', async (req, res) => {
       const tenant = await resolveExpressTenantAuth(req, { minRole: 'viewer' });
       if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
@@ -1568,6 +1717,7 @@ export function createOrchestrationService({
     startBackgroundJob,
     launchResumedBackgroundJob,
     reapStaleAndRecoverOnBoot,
+    checkpointAndDrainForShutdown,
     startReaper,
     stopReaper,
   };

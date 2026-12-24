@@ -111,6 +111,9 @@
           <div class="nav-more-wrap tutor-actions-more-wrap" id="tutorActionsMoreWrap">
             <button type="button" class="batch-btn" id="tutorActionsMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="tutorActionsMoreMenu">Actions &#9662;</button>
             <div class="tutor-actions-more-menu hidden" id="tutorActionsMoreMenu" role="menu" aria-label="Thread actions">
+              <button type="button" class="nav-more-item" id="tutorMenuNewChatBtn" role="menuitem">New Chat</button>
+              <button type="button" class="nav-more-item" id="tutorMenuTempChatBtn" aria-checked="false" role="menuitemcheckbox">Temporary Chat</button>
+              <button type="button" class="nav-more-item" id="tutorDeleteChatMenuBtn" role="menuitem">Delete Chat</button>
               <button type="button" class="nav-more-item" id="tutorBriefBtn" aria-expanded="false" aria-controls="homeBriefStrip" role="menuitem">Brief</button>
               <button type="button" class="nav-more-item" id="tutorPinThreadBtn" aria-checked="false" role="menuitemcheckbox">Pin Thread</button>
               <button type="button" class="nav-more-item" id="tutorOrganizeThreadBtn" aria-expanded="false" aria-controls="tutorChatOrganizeBox" role="menuitem">Organize Chat</button>
@@ -125,8 +128,9 @@
           </div>
           <button type="button" class="batch-btn hidden" id="tutorSteerBtn" title="Steer or redirect this worker (/steer)">Steer Worker</button>
           <button type="button" class="batch-btn hidden" id="tutorBackToCoordBtn" title="Return to Project Coordinator">&larr; Coordinator</button>
-          <button type="button" class="rec-btn hidden" id="tutorRemoveWorkerBtn" title="Remove this worker thread (Undo available)">Remove Worker</button>
-          <button type="button" class="primary-btn" id="tutorNewThreadBtn">+ New Worker</button>
+          <button type="button" class="rec-btn hidden" id="tutorRemoveWorkerBtn" title="Delete chat or clear messages (Undo available)">Delete Chat</button>
+          <button type="button" class="batch-btn" id="tutorTempChatBtn" aria-pressed="false" title="Start or exit a Temporary Chat (not saved to history or memory)">Temporary Chat</button>
+          <button type="button" class="primary-btn" id="tutorNewThreadBtn" title="Start a new chat">+ New Chat</button>
         </div>
       </div>
 
@@ -1076,6 +1080,11 @@
 
           <div class="tutor-archive-banner hidden" id="tutorRoutineArchiveBanner" role="status" aria-live="polite"></div>
 
+          <div class="tutor-temp-banner hidden" id="tutorTempChatBanner" role="status" aria-live="polite">
+            <span><strong>Temporary Chat</strong> — Not saved to history, sync, or project memory.</span>
+            <button type="button" class="batch-btn" id="tutorTempExitBtn">Exit Temp Chat</button>
+          </div>
+
           <div class="tutor-messages" id="tutorMessages"></div>
 
           <div class="tutor-side-drawer hidden" id="tutorSideDrawer">
@@ -1181,9 +1190,13 @@
               <button type="button" class="tutor-dynamic-inspect hidden" id="tutorDynamicInspectBtn">Inspect [S1]</button>
             </div>
             <div class="tutor-ambient-insight hidden" id="tutorAmbientInsightBar" role="region" aria-label="Prepared insight" data-inference-id=""></div>
+            <div class="tutor-attachments-row hidden" id="tutorAttachmentsRow" role="list" aria-label="Attached files"></div>
+            <div class="meta hidden tutor-attach-notice" id="tutorAttachNotice" role="status" aria-live="polite"></div>
+            <input type="file" id="tutorAttachInput" class="hidden" multiple accept="image/*,.pdf,.txt,.md,.markdown,.csv,.tsv,.json,.js,.mjs,.ts,.tsx,.jsx,.py,.html,.css,.scss,.xml,.yaml,.yml,.toml,.ini,.sql,.sh,.log,.audio/*" aria-label="Add files to chat" />
             <div class="tutor-input-row">
-              <textarea id="tutorInputBox" rows="2" placeholder="Ask a doubt, /plan (Shift+Tab), /compact focus, /context, /rewind, /clear, /code, or /dispatch..." aria-label="Ask your project tutor"></textarea>
+              <textarea id="tutorInputBox" rows="2" placeholder="Ask a doubt, attach files, /plan (Shift+Tab), /compact focus, /context, /rewind, /clear, /code, or /dispatch..." aria-label="Ask your project tutor"></textarea>
               <div class="tutor-send-col">
+                <button type="button" class="batch-btn tutor-attach-btn" id="tutorAttachBtn" title="Attach images, PDFs, audio, or text/code files">+ Add Files</button>
                 <button type="button" class="primary-btn" id="tutorSendBtn">Send</button>
                 <button type="button" class="rec-btn hidden" id="tutorStopBtn">Stop</button>
               </div>
@@ -3597,12 +3610,13 @@
 
       <div id="authLoginSection" class="auth-modal-section hidden">
         <div class="title" style="font-size:0.9rem;">Sign In to Workspace</div>
-        <div class="meta" style="margin-bottom:8px;">Unlock multi-device cloud sync, scheduled routines, and Web Push alerts.</div>
+        <div class="meta" style="margin-bottom:8px;">Unlock with your passcode, or use your device fingerprint, Face ID, Touch ID, or passkey.</div>
         <input type="password" id="authLoginPasscodeInput" autocomplete="current-password" placeholder="Enter workspace passcode" aria-label="Workspace passcode" />
         <div class="btns">
           <button type="button" class="primary-btn" id="authLoginSubmitBtn">Sign In with Passcode</button>
           <button type="button" class="good-btn" id="authPasskeyLoginBtn">Sign in with Passkey</button>
         </div>
+        <div class="meta hidden" id="authPasskeyLoginNotice" role="status" aria-live="polite" style="margin-top:8px;"></div>
       </div>
 
       <div id="authSessionSection" class="auth-modal-section hidden">
@@ -3619,14 +3633,15 @@
 
         <div class="auth-subpanel">
           <div class="tutor-panel-head">
-            <strong>Passkeys (Face ID / Touch ID / Security Key)</strong>
+            <strong>Passkeys (Fingerprint / Face ID / Touch ID)</strong>
           </div>
-          <div class="meta" style="margin-bottom:6px;">Register passkeys on your devices for passwordless unlock.</div>
+          <div class="meta" style="margin-bottom:6px;">Register passkeys on your devices for fingerprint or passwordless unlock.</div>
           <div id="authPasskeysList" class="auth-passkey-list"></div>
           <div class="tutor-input-row" style="margin-top:8px;">
             <input type="text" id="authPasskeyLabelInput" maxlength="48" placeholder="Device label (e.g. Pixel / MacBook)" aria-label="Passkey device label" style="margin-bottom:0;" />
             <button type="button" class="batch-btn" id="authPasskeyRegisterBtn">Add Passkey</button>
           </div>
+          <div class="meta hidden" id="authPasskeyRegisterNotice" role="status" aria-live="polite" style="margin-top:6px;"></div>
         </div>
 
         <div class="auth-subpanel">

@@ -239,6 +239,7 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         privateKey: string;
         subject: string;
     }>;
+    getPushSubscriptionCount: () => number;
     dispatchWebPush: (payloadObj: any) => Promise<{
         sent: number;
         removed: number;

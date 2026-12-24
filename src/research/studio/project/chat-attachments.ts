@@ -1,0 +1,281 @@
+/**
+ * Pure helpers for chat attachments, temporary (incognito) chats, and safe chat deletion.
+ * Zero DOM/Node dependencies so identical code runs in browser and Node/Worker runtimes.
+ */
+
+export const MAX_CHAT_ATTACHMENTS = 6;
+export const MAX_TEXT_ATTACHMENT_BYTES = 512 * 1024;
+export const MAX_TEXT_ATTACHMENT_CHARS = 60_000;
+export const MAX_BINARY_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+export const MAX_TOTAL_ATTACHMENTS_BYTES = 20 * 1024 * 1024;
+
+export type ChatAttachmentKind = 'text' | 'image' | 'pdf' | 'audio';
+
+export interface ChatAttachmentMeta {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: ChatAttachmentKind;
+}
+
+export interface StagedChatAttachment extends ChatAttachmentMeta {
+  textContent?: string;
+  base64Data?: string;
+  truncated?: boolean;
+}
+
+const TEXT_EXTENSIONS = [
+  'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'js', 'mjs', 'cjs',
+  'ts', 'tsx', 'jsx', 'py', 'rb', 'go', 'rs', 'java', 'c', 'h', 'cpp', 'hpp',
+  'cs', 'php', 'sh', 'bash', 'zsh', 'html', 'htm', 'css', 'scss', 'less',
+  'xml', 'svg', 'yaml', 'yml', 'toml', 'ini', 'env', 'sql', 'log', 'tex', 'r',
+];
+
+const BINARY_IMAGE_MIMES = [
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+];
+
+export function formatAttachmentSize(bytes = 0): string {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n < 1024) return `${Math.round(n)} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function getFileExtension(name = ''): string {
+  const clean = String(name || '').trim().toLowerCase();
+  const idx = clean.lastIndexOf('.');
+  return idx >= 0 && idx < clean.length - 1 ? clean.slice(idx + 1) : '';
+}
+
+export function classifyChatAttachmentFile({
+  name = '',
+  mimeType = '',
+  sizeBytes = 0,
+}: {
+  name?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+} = {}):
+  | { ok: true; kind: ChatAttachmentKind; normalizedMime: string; badge: string }
+  | { ok: false; error: string } {
+  const cleanName = String(name || 'file').trim() || 'file';
+  const rawMime = String(mimeType || '').split(';')[0].trim().toLowerCase();
+  const ext = getFileExtension(cleanName);
+  const bytes = Math.max(0, Number(sizeBytes) || 0);
+
+  if (BINARY_IMAGE_MIMES.includes(rawMime) || ['png', 'jpg', 'jpeg', 'webp', 'gif', 'heic', 'heif'].includes(ext)) {
+    if (bytes > MAX_BINARY_ATTACHMENT_BYTES) {
+      return {
+        ok: false,
+        error: `"${cleanName}" exceeds the ${formatAttachmentSize(MAX_BINARY_ATTACHMENT_BYTES)} image limit.`,
+      };
+    }
+    const normMime =
+      rawMime === 'image/jpg'
+        ? 'image/jpeg'
+        : rawMime || (ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg');
+    return { ok: true, kind: 'image', normalizedMime: normMime, badge: 'IMG' };
+  }
+
+  if (rawMime === 'application/pdf' || ext === 'pdf') {
+    if (bytes > MAX_BINARY_ATTACHMENT_BYTES) {
+      return {
+        ok: false,
+        error: `"${cleanName}" exceeds the ${formatAttachmentSize(MAX_BINARY_ATTACHMENT_BYTES)} PDF limit.`,
+      };
+    }
+    return { ok: true, kind: 'pdf', normalizedMime: 'application/pdf', badge: 'PDF' };
+  }
+
+  if (rawMime.startsWith('audio/') || ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'webm'].includes(ext)) {
+    if (bytes > MAX_BINARY_ATTACHMENT_BYTES) {
+      return {
+        ok: false,
+        error: `"${cleanName}" exceeds the ${formatAttachmentSize(MAX_BINARY_ATTACHMENT_BYTES)} audio limit.`,
+      };
+    }
+    const normMime = rawMime || (ext === 'mp3' ? 'audio/mpeg' : ext === 'wav' ? 'audio/wav' : 'audio/mpeg');
+    return { ok: true, kind: 'audio', normalizedMime: normMime, badge: 'AUD' };
+  }
+
+  const isTextMime =
+    rawMime.startsWith('text/') ||
+    rawMime === 'application/json' ||
+    rawMime === 'application/xml' ||
+    rawMime === 'application/javascript' ||
+    rawMime === 'application/typescript' ||
+    rawMime === 'application/x-sh';
+  if (isTextMime || TEXT_EXTENSIONS.includes(ext)) {
+    if (bytes > MAX_TEXT_ATTACHMENT_BYTES) {
+      return {
+        ok: false,
+        error: `"${cleanName}" exceeds the ${formatAttachmentSize(MAX_TEXT_ATTACHMENT_BYTES)} text file limit.`,
+      };
+    }
+    return {
+      ok: true,
+      kind: 'text',
+      normalizedMime: rawMime || 'text/plain',
+      badge: ext ? ext.toUpperCase().slice(0, 4) : 'TXT',
+    };
+  }
+
+  return {
+    ok: false,
+    error: `Unsupported file type for "${cleanName}". Attach images, PDFs, audio, or text/code/data files.`,
+  };
+}
+
+export function normalizeThreadAttachmentsList(raw: any): ChatAttachmentMeta[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ChatAttachmentMeta[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const name = String(item.name || '').trim().slice(0, 140);
+    if (!name) continue;
+    const rawKind = String(item.kind || '').trim().toLowerCase();
+    const kind: ChatAttachmentKind =
+      rawKind === 'image' || rawKind === 'pdf' || rawKind === 'audio' ? rawKind : 'text';
+    out.push({
+      id: String(item.id || `att_${out.length + 1}`).slice(0, 64),
+      name,
+      mimeType: String(item.mimeType || 'application/octet-stream').slice(0, 96),
+      sizeBytes: Math.max(0, Math.round(Number(item.sizeBytes) || 0)),
+      kind,
+    });
+    if (out.length >= MAX_CHAT_ATTACHMENTS) break;
+  }
+  return out;
+}
+
+export function buildChatTurnAttachmentEnvelope({
+  userText = '',
+  attachments = [],
+}: {
+  userText?: string;
+  attachments?: StagedChatAttachment[];
+} = {}): {
+  effectiveText: string;
+  displayText: string;
+  attachmentMeta: ChatAttachmentMeta[];
+  inlineParts: Array<{ inlineData: { mimeType: string; data: string } }>;
+} {
+  const cleanPrompt = String(userText || '').trim();
+  const list = Array.isArray(attachments) ? attachments.slice(0, MAX_CHAT_ATTACHMENTS) : [];
+  if (!list.length) {
+    return {
+      effectiveText: cleanPrompt,
+      displayText: cleanPrompt,
+      attachmentMeta: [],
+      inlineParts: [],
+    };
+  }
+
+  const attachmentMeta: ChatAttachmentMeta[] = list.map((att, idx) => ({
+    id: String(att.id || `att_${idx + 1}`).slice(0, 64),
+    name: String(att.name || `file_${idx + 1}`).slice(0, 140),
+    mimeType: String(att.mimeType || 'application/octet-stream').slice(0, 96),
+    sizeBytes: Math.max(0, Math.round(Number(att.sizeBytes) || 0)),
+    kind: att.kind,
+  }));
+
+  const textBlocks: string[] = [];
+  const inlineParts: Array<{ inlineData: { mimeType: string; data: string } }> = [];
+  const nonTextNames: string[] = [];
+
+  for (const att of list) {
+    if (att.kind === 'text') {
+      const rawTxt = String(att.textContent || '');
+      const clipped =
+        rawTxt.length > MAX_TEXT_ATTACHMENT_CHARS
+          ? `${rawTxt.slice(0, MAX_TEXT_ATTACHMENT_CHARS)}\n... [truncated]`
+          : rawTxt;
+      textBlocks.push(
+        `<attached_file name="${att.name.replace(/"/g, "'")}" mime="${att.mimeType}" size="${formatAttachmentSize(att.sizeBytes)}">\n${clipped}\n</attached_file>`
+      );
+    } else if (att.base64Data) {
+      inlineParts.push({
+        inlineData: {
+          mimeType: att.mimeType,
+          data: att.base64Data,
+        },
+      });
+      nonTextNames.push(`${att.name} (${att.mimeType})`);
+    }
+  }
+
+  const promptBase =
+    cleanPrompt ||
+    `Please analyze ${list.length === 1 ? `the attached file (${list[0].name})` : `the ${list.length} attached files`}.`;
+  const partsOut: string[] = [promptBase];
+  if (nonTextNames.length) {
+    partsOut.push(`Attached binary files: ${nonTextNames.join(', ')}`);
+  }
+  if (textBlocks.length) {
+    partsOut.push(textBlocks.join('\n\n'));
+  }
+
+  return {
+    effectiveText: partsOut.join('\n\n'),
+    displayText: cleanPrompt || `Attached ${list.map(a => a.name).join(', ')}`,
+    attachmentMeta,
+    inlineParts,
+  };
+}
+
+export function filterPersistableThreads<T extends { temporary?: boolean }>(threads: T[] = []): T[] {
+  return (Array.isArray(threads) ? threads : []).filter(t => t && !t.temporary);
+}
+
+export function deleteChatThreadFromList<T extends { id?: string; role?: string; isCoordinator?: boolean }>(
+  threads: T[] = [],
+  targetId = '',
+  activeId = ''
+): {
+  nextThreads: T[];
+  deletedThread: T | null;
+  deletedIndex: number;
+  nextActiveId: string;
+} {
+  const list = Array.isArray(threads) ? [...threads] : [];
+  const cleanId = String(targetId || '').trim();
+  const idx = list.findIndex(t => t && t.id === cleanId);
+  if (idx < 0) {
+    return {
+      nextThreads: list,
+      deletedThread: null,
+      deletedIndex: -1,
+      nextActiveId: String(activeId || list[0]?.id || ''),
+    };
+  }
+  const target = list[idx];
+  if (target.role === 'coordinator' || target.isCoordinator) {
+    return {
+      nextThreads: list,
+      deletedThread: null,
+      deletedIndex: -1,
+      nextActiveId: String(activeId || target.id || ''),
+    };
+  }
+  const nextThreads = list.filter((_, i) => i !== idx);
+  let nextActiveId = String(activeId || '');
+  if (!nextThreads.some(t => t.id === nextActiveId)) {
+    const coord = nextThreads.find(t => t.role === 'coordinator' || t.isCoordinator);
+    const neighbor = nextThreads[Math.min(idx, nextThreads.length - 1)];
+    nextActiveId = String(coord?.id || neighbor?.id || '');
+  }
+  return {
+    nextThreads,
+    deletedThread: target,
+    deletedIndex: idx,
+    nextActiveId,
+  };
+}

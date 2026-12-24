@@ -46,6 +46,19 @@ import {
 } from "./tutor-storage.js";
 import { getTutorThreadsState, renderTutorConversation, renderTutorSidebar } from "./tutor-coding.js";
 import { bindApprovalContainerEvents, buildCompactApprovalFeedCardHtml } from "./tool-approval-ui.js";
+import {
+  canAccessCloudRuns,
+  enablePhonePushAlerts,
+  fetchPhoneOffCatchupDigest,
+  getCachedCloudDigest,
+  runPhoneWakeCatchup,
+  triggerCloudWakeRecovery,
+  type CloudCatchupDigest,
+} from "./tutor-edge.js";
+import {
+  buildMissedActivityBriefItems,
+  formatRelativeDurationShort,
+} from "../../lib/phone-off-cloud-core.mjs";
 
 const STANDING_RULES_KEY = "ai_kb_standing_rules_v1";
 const STANDING_AUDIT_KEY = "ai_kb_standing_rules_audit_v1";
@@ -1138,6 +1151,211 @@ export function renderTasksView(opts: { skipReconcile?: boolean } = {}): void {
   renderMorningBriefCard("tasks");
   renderStandingRulesSection();
   renderProactivePolicySection();
+  renderCloudContinuityCard(getCachedCloudDigest());
+}
+
+function renderMissedActivityList(digest: CloudCatchupDigest | null): void {
+  const listEl = domEl("tasksCloudMissedList");
+  if (!listEl) return;
+  while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+
+  const items = buildMissedActivityBriefItems(digest, 4) as Array<{
+    badge: string;
+    summary: string;
+    actionLabel: string;
+    url: string;
+    status: string;
+  }>;
+  if (!items.length) {
+    listEl.classList.add("hidden");
+    return;
+  }
+
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.style.display = "flex";
+    row.style.alignItems = "center";
+    row.style.justifyContent = "space-between";
+    row.style.gap = "10px";
+    row.style.padding = "6px 0";
+    row.style.borderTop = "1px solid var(--border, rgba(148,163,184,0.18))";
+
+    const info = document.createElement("div");
+    info.style.minWidth = "0";
+    const title = document.createElement("div");
+    title.className = "meta";
+    title.style.fontWeight = "600";
+    title.style.color = "var(--text, #e2e8f0)";
+    title.textContent = item.badge;
+    const desc = document.createElement("div");
+    desc.className = "meta";
+    desc.textContent = item.summary;
+    info.appendChild(title);
+    info.appendChild(desc);
+
+    const link = document.createElement("a");
+    link.className = "batch-btn";
+    link.href = item.url.startsWith("/") ? item.url : "/?mode=tasks";
+    link.style.textDecoration = "none";
+    link.style.whiteSpace = "nowrap";
+    link.textContent = item.actionLabel;
+
+    row.appendChild(info);
+    row.appendChild(link);
+    listEl.appendChild(row);
+  }
+  listEl.classList.remove("hidden");
+}
+
+function updateCloudPushButton(digest: CloudCatchupDigest | null, canSync: boolean): void {
+  const pushBtn = domEl("tasksCloudPushBtn") as HTMLButtonElement | null;
+  if (!pushBtn) return;
+  const permission = typeof window !== "undefined" && "Notification" in window
+    ? Notification.permission
+    : "unsupported";
+  const serverHasSub = Boolean(digest?.cloud?.pushReady || (digest?.cloud?.pushSubscriptionCount || 0) > 0);
+  const alertsArmed = permission === "granted" && serverHasSub;
+  pushBtn.textContent = alertsArmed ? "Alerts On" : "Enable Alerts";
+  pushBtn.disabled = !canSync;
+}
+
+function renderCloudContinuityCard(digest: CloudCatchupDigest | null): void {
+  const summaryEl = domEl("tasksCloudContinuitySummary");
+  const metaEl = domEl("tasksCloudContinuityMeta");
+  const resumeBtn = domEl("tasksCloudResumeBtn") as HTMLButtonElement | null;
+  if (!summaryEl || !metaEl) return;
+
+  const canSync = canAccessCloudRuns();
+  const runtimeLabel = digest?.cloud?.runtime === "worker" ? "Edge Worker" : "Cloud runtime";
+  const wsLabel = appState.edgeWsStatus === "connected"
+    ? "Live link connected"
+    : appState.edgeWsStatus === "connecting"
+      ? "Reconnecting live link…"
+      : appState.edgeWorkspaceUnlocked
+        ? "Auto-reconnect armed"
+        : canSync
+          ? `${runtimeLabel} active`
+          : "Unlock workspace to sync";
+
+  updateCloudPushButton(digest, canSync);
+
+  if (!digest || !digest.ok) {
+    summaryEl.textContent = `${wsLabel} · Cloud keeps running when your phone is off`;
+    metaEl.textContent = "7-day retention · Graceful checkpointing · Auto-cascade (no weekly freeze)";
+    if (resumeBtn) resumeBtn.disabled = !canSync;
+    renderMissedActivityList(null);
+    return;
+  }
+
+  const c = digest.counts || {};
+  const cloud = digest.cloud || {};
+  const uptimeLabel = formatRelativeDurationShort((cloud.uptimeSec || 0) * 1000);
+  const parts: string[] = [];
+  if (digest.offlineDurationLabel) parts.push(`Away ${digest.offlineDurationLabel}`);
+  if ((c.completedSince || 0) > 0) parts.push(`${c.completedSince} finished`);
+  if ((c.waitingApproval || 0) > 0) parts.push(`${c.waitingApproval} need approval`);
+  if ((c.pausedResumable || 0) > 0) parts.push(`${c.pausedResumable} paused`);
+  if ((c.running || 0) > 0) parts.push(`${c.running} running`);
+  if ((c.queued || 0) > 0) parts.push(`${c.queued} queued`);
+  if ((c.failedSince || 0) > 0) parts.push(`${c.failedSince} failed`);
+
+  summaryEl.textContent = parts.length
+    ? `${wsLabel} · ${parts.join(" · ")}`
+    : `${wsLabel} · All quiet while away (up ${uptimeLabel})`;
+
+  const retDays = cloud.retentionDays || 7;
+  const maxJobs = cloud.maxJobs || 128;
+  const schedLabel = cloud.schedulerActive === false ? "Scheduler paused" : "Scheduler active";
+  const metaParts: string[] = [
+    schedLabel,
+    `${retDays}-day retention (${maxJobs} jobs)`,
+  ];
+  if (cloud.nextWakeLabel) metaParts.push(`Next wake ${cloud.nextWakeLabel}`);
+  const keyCount = cloud.fallbackKeyCount || 0;
+  metaParts.push(keyCount > 1 ? `No weekly freeze · ${keyCount}-key cascade` : "No weekly freeze · Auto-cascade");
+  metaEl.textContent = metaParts.join(" · ");
+
+  if (resumeBtn) {
+    resumeBtn.disabled = !canSync;
+  }
+  renderMissedActivityList(digest);
+}
+
+function setCloudContinuityNotice(msg: string, isError = false): void {
+  const el = domEl("tasksCloudContinuityNotice");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.toggle("hidden", !msg);
+  el.style.color = isError ? "var(--danger, #f87171)" : "var(--good, #34d399)";
+}
+
+function bindCloudContinuityControls(): void {
+  const pushBtn = domEl("tasksCloudPushBtn") as HTMLButtonElement | null;
+  if (pushBtn && !pushBtn.dataset.bound) {
+    pushBtn.dataset.bound = "1";
+    pushBtn.addEventListener("click", () => {
+      void (async () => {
+        pushBtn.disabled = true;
+        setCloudContinuityNotice("Arming locked-screen push alerts…");
+        const result = await enablePhonePushAlerts();
+        pushBtn.disabled = !canAccessCloudRuns();
+        setCloudContinuityNotice(result.message, !result.ok);
+        updateCloudPushButton(getCachedCloudDigest(), canAccessCloudRuns());
+      })();
+    });
+  }
+
+  const catchupBtn = domEl("tasksCloudCatchupBtn") as HTMLButtonElement | null;
+  if (catchupBtn && !catchupBtn.dataset.bound) {
+    catchupBtn.dataset.bound = "1";
+    catchupBtn.addEventListener("click", () => {
+      void (async () => {
+        catchupBtn.disabled = true;
+        setCloudContinuityNotice("Syncing cloud activity…");
+        const digest = await runPhoneWakeCatchup("manual", true);
+        catchupBtn.disabled = false;
+        if (digest) {
+          renderCloudContinuityCard(digest);
+          setCloudContinuityNotice("Synced latest cloud status.");
+        } else {
+          setCloudContinuityNotice(
+            canAccessCloudRuns() ? "Could not reach cloud digest endpoint." : "Unlock workspace first to sync.",
+            true
+          );
+        }
+      })();
+    });
+  }
+
+  const resumeBtn = domEl("tasksCloudResumeBtn") as HTMLButtonElement | null;
+  if (resumeBtn && !resumeBtn.dataset.bound) {
+    resumeBtn.dataset.bound = "1";
+    resumeBtn.addEventListener("click", () => {
+      void (async () => {
+        resumeBtn.disabled = true;
+        setCloudContinuityNotice("Checking for paused or queued cloud runs…");
+        const digest = await triggerCloudWakeRecovery();
+        resumeBtn.disabled = !canAccessCloudRuns();
+        if (digest) {
+          renderCloudContinuityCard(digest);
+          const launched = digest.recovery?.launchedCount || 0;
+          const resumable = digest.recovery?.resumableCount || 0;
+          setCloudContinuityNotice(
+            launched > 0
+              ? `Resumed ${launched} cloud run${launched === 1 ? "" : "s"}.`
+              : resumable > 0
+                ? `Recovered ${resumable} checkpointed run${resumable === 1 ? "" : "s"}.`
+                : "No paused runs waiting right now."
+          );
+        } else {
+          setCloudContinuityNotice(
+            canAccessCloudRuns() ? "Wake recovery unavailable." : "Unlock workspace first to resume runs.",
+            true
+          );
+        }
+      })();
+    });
+  }
 }
 
 export function initInspectorToggleBindings(): void {
@@ -1563,6 +1781,7 @@ export async function refreshTasksData(): Promise<void> {
     });
   }
   initInspectorToggleBindings();
+  bindCloudContinuityControls();
 
   const canQueryRemoteJobs =
     !appState.edgeAuthState?.checked ||
@@ -1572,7 +1791,8 @@ export async function refreshTasksData(): Promise<void> {
     try {
       const endpoints = getUnifiedEdgeEndpoints();
       const jobsUrl = endpoints.isLocalExpress ? `${endpoints.origin}/api/project/jobs` : `${endpoints.origin}/api/edge/jobs`;
-      const fetches: Promise<any>[] = [
+      const fetches: Promise<unknown>[] = [
+        fetchPhoneOffCatchupDigest().catch(() => null),
         edgeRelayAwareFetch(jobsUrl, { headers: edgeAuthHeaders() })
           .then(async (resp) => {
             if (!resp?.ok) return;
@@ -1608,16 +1828,23 @@ export async function refreshTasksData(): Promise<void> {
         );
       }
       await Promise.all(fetches);
-    } catch {}
+    } catch (err) {
+      console.warn("[tasks] refreshTasksData warning:", err);
+    }
   }
   renderTasksView();
   void getTutorThreadsState;
 }
 
-if (typeof window !== "undefined" && !(window as any).__aikbQueueSyncBound) {
-  (window as any).__aikbQueueSyncBound = true;
-  window.addEventListener("ai-kb-proactive-queue-updated", (evt: any) => {
-    const kind = String(evt?.detail?.type || "");
+if (typeof window !== "undefined" && !(window as unknown as { __aikbQueueSyncBound?: boolean }).__aikbQueueSyncBound) {
+  (window as unknown as { __aikbQueueSyncBound?: boolean }).__aikbQueueSyncBound = true;
+  window.addEventListener("ai-kb-cloud-catchup", (evt: Event) => {
+    const customEvt = evt as CustomEvent<{ digest?: CloudCatchupDigest | null }>;
+    renderCloudContinuityCard(customEvt?.detail?.digest ?? getCachedCloudDigest());
+  });
+  window.addEventListener("ai-kb-proactive-queue-updated", (evt: Event) => {
+    const customEvt = evt as CustomEvent<{ type?: string }>;
+    const kind = String(customEvt?.detail?.type || "");
     if (appState.edgeWorkspaceUnlocked) {
       if (kind === "outbox_updated") {
         void refreshTasksOutbox();

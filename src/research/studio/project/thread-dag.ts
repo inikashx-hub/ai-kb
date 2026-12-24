@@ -29,6 +29,7 @@ import {
   normalizeToolCalls,
   upsertToolCallEvent,
 } from "./routing-tools.js";
+import { normalizeThreadAttachmentsList } from "./chat-attachments.js";
 import {
   buildGroundedPromptExport,
   mergeExternalAndSliceConflicts,
@@ -141,6 +142,11 @@ export function ensureThreadSchema(rawThread: any, opts: any = {}): any {
       else delete n.bgJobId;
       if (Array.isArray(n.toolCalls)) {
         n.toolCalls = normalizeToolCalls(n.toolCalls, normalizeInterrupted && !keepNodeStream);
+      }
+      if (Array.isArray(n.attachments) && n.attachments.length) {
+        const cleanAtts = normalizeThreadAttachmentsList(n.attachments);
+        if (cleanAtts.length) n.attachments = cleanAtts;
+        else delete n.attachments;
       }
     }
     if (!activeRootId) {
@@ -415,6 +421,7 @@ export function ensureThreadSchema(rawThread: any, opts: any = {}): any {
     ...(pendingApproval ? { pendingApproval } : {}),
     topicScope: String(th.topicScope || ''),
     pinned: Boolean(th.pinned),
+    ...(th.temporary ? { temporary: true } : {}),
     unread: Boolean(th.unread),
     ...(th.targetRole ? { targetRole: String(th.targetRole).trim().toLowerCase().slice(0, 32) } : {}),
     ...(th.routineId ? { routineId: String(th.routineId).trim().slice(0, 64) } : {}),
@@ -642,6 +649,7 @@ export function appendTurnPairToThread(
     modelText = '',
     sources = [],
     toolCalls = [],
+    attachments = [],
     isStreaming = true,
     isError = false,
     fallbackPrompt = '',
@@ -651,12 +659,14 @@ export function appendTurnPairToThread(
   const path = getActiveThreadNodes(thread);
   const last = path.length ? path[path.length - 1] : null;
   const parentId = last ? last.id : null;
+  const cleanAttachments = normalizeThreadAttachmentsList(attachments);
 
   const userNode = {
     id: makeThreadUid('u'),
     parentId,
     role: 'user',
     text: String(userText || ''),
+    ...(cleanAttachments.length ? { attachments: cleanAttachments } : {}),
     isStreaming: false,
     isError: false,
     activeChildId: '',
