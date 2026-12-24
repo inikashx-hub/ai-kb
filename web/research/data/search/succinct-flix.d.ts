@@ -143,9 +143,6 @@ export declare function buildFlixShardIndex(shardData: any): {
     avg_dl: number;
     dl: number[];
     full_vocab: boolean;
-    bm25p_delta: number;
-    bm25p_scale: number;
-    bm25p_w: Record<string, number[]>;
     pred: Record<string, string>;
     vbin: string;
 };

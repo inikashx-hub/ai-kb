@@ -69,34 +69,37 @@ test('BM25+ lower-bound TF floor boosts matched long documents monotonically wit
   const miss = bm25fScore({ doc_id: 'miss', title: 'History', body_tf: 'battle*3' }, qTok, query, idf, 200, undefined, { bm25PlusDelta: 1.0 });
   assert.equal(miss.score, 0);
 
-  // FLIX eager quantized BM25+ weights match JS/Python exactly and approximate computeBm25BodyWeight.
+  // FLIX shard omits unused eager bm25p_w bloat and stays lean/compatible with JS & Python.
   const flixItems = [
     { doc_id: 'long-1', title: 'Compendium', body_tf: 'compound*2 interest*1', summary: 'Long reference chapter.' },
     { doc_id: 'short-1', title: 'Quick Note', body_tf: 'interest*1', summary: 'Short note.' },
   ];
   const flixShard = { items: flixItems.map(x => ({ ...x })) };
   const jsFlix = buildFlixShardIndex(flixShard);
-  assert.equal(jsFlix.bm25p_delta, BM25_PLUS_DELTA);
-  assert.ok(jsFlix.bm25p_w.compound && jsFlix.bm25p_w.compound.length === 2);
+  assert.equal(BM25_PLUS_DELTA, 0);
+  assert.equal(jsFlix.bm25p_w, undefined);
+  assert.equal(jsFlix.bm25p_delta, undefined);
+  assert.equal(jsFlix.bm25p_scale, undefined);
 
   const qRes = queryFlixShard(flixShard, { qTokObj: tokenizeQuery('compound interest'), rawQ: 'compound interest' });
-  assert.equal(qRes.hasEagerBm25p, true);
+  assert.equal(qRes.hasEagerBm25p, false);
   const eagerScores = qRes.scoreEagerBm25pBody(['compound', 'interest'], { compound: 2.0, interest: 1.5 });
-  const lenNorm0 = 0.72 + 0.28 * (jsFlix.dl[0] / Math.max(40, jsFlix.avg_dl));
-  const expected0 =
-    computeBm25BodyWeight(2, lenNorm0, BM25_PLUS_DELTA) * 2.0 +
-    computeBm25BodyWeight(1, lenNorm0, BM25_PLUS_DELTA) * 1.5;
-  assert.ok(Math.abs(eagerScores[0] - expected0) < 0.05, `expected eager ${eagerScores[0]} ~ ${expected0}`);
-  assert.ok(eagerScores[0] > eagerScores[1]);
+  assert.equal(eagerScores[0], 0);
+  assert.equal(eagerScores[1], 0);
 
   const pyFlixOut = execFileSync('python3', ['-c', `
 import json, importlib.util, pathlib
 spec = importlib.util.spec_from_file_location("build_kb", pathlib.Path("build-kb.py"))
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 items = json.loads(r'''${JSON.stringify(flixItems)}''')
-print(json.dumps(m.build_flix_shard_index_py(items)["bm25p_w"]))
+print(json.dumps(m.build_flix_shard_index_py(items)))
   `], { encoding: 'utf8' });
-  assert.deepEqual(jsFlix.bm25p_w, JSON.parse(pyFlixOut));
+  const pyFlix = JSON.parse(pyFlixOut);
+  assert.equal(pyFlix.bm25p_w, undefined);
+  assert.equal(pyFlix.bm25p_delta, undefined);
+  assert.equal(pyFlix.bm25p_scale, undefined);
+  assert.deepEqual(jsFlix.dl, pyFlix.dl);
+  assert.equal(jsFlix.avg_dl, pyFlix.avg_dl);
 
   const recallReport = evaluateBm25PlusLongVsShortRecall([
     { id: 'c1', lengthBucket: 'long_compendium', expectedIds: ['long-1'], legacyRetrievedIds: ['other'], bm25PlusRetrievedIds: ['long-1'] },
@@ -412,22 +415,22 @@ test('runHybridSearchPipeline surfaces retrievalSufficiency and forwards bm25Plu
     { query: bodyQuery, intent: 'search', bm25PlusDelta: BM25_PLUS_DELTA, enableResidualHop: false, filterEnabled: false },
     loadOpts
   );
-  const resOptOut = await runHybridSearchPipeline(
-    { query: bodyQuery, intent: 'search', bm25PlusDelta: 0, enableResidualHop: false, filterEnabled: false },
+  const resOptIn = await runHybridSearchPipeline(
+    { query: bodyQuery, intent: 'search', bm25PlusDelta: 0.75, enableResidualHop: false, filterEnabled: false },
     loadOpts
   );
   assert.equal(resDefault.candidates[0].bm, resExplicit.candidates[0].bm);
   assert.equal(resDefault.scoreNorm, 'dbsf');
-  assert.equal(resDefault.diversityMode, 'ccbqp');
-  assert.equal(typeof resDefault.coherentUnits[0].ccbqpWeight, 'number');
-  assert.ok(resDefault.candidates[0].bm > resOptOut.candidates[0].bm);
+  assert.equal(resDefault.diversityMode, 'mmr');
+  assert.equal(resDefault.coherentUnits[0].ccbqpWeight, undefined);
+  assert.ok(resOptIn.candidates[0].bm > resDefault.candidates[0].bm);
 
-  const resMmr = await runHybridSearchPipeline(
-    { query: bodyQuery, intent: 'search', diversityMode: 'mmr', enableResidualHop: false, filterEnabled: false },
+  const resCcbqp = await runHybridSearchPipeline(
+    { query: bodyQuery, intent: 'search', diversityMode: 'ccbqp', enableResidualHop: false, filterEnabled: false },
     loadOpts
   );
-  assert.equal(resMmr.diversityMode, 'mmr');
-  assert.equal(resMmr.coherentUnits[0].ccbqpWeight, undefined);
+  assert.equal(resCcbqp.diversityMode, 'ccbqp');
+  assert.equal(typeof resCcbqp.coherentUnits[0].ccbqpWeight, 'number');
 });
 
 test('CCBQP Frank-Wolfe diversity selection suppresses near-duplicates, honors relevance floor, and keeps MMR default', () => {
@@ -642,5 +645,82 @@ test('semantic.py slice_chapter_body emits deterministic contextual prefixes wit
   assert.ok(parsed.add_uids.length >= 2);
   assert.ok(parsed.unit_texts[1].includes('Context: SBI-PO general-awareness | RBI Notes'), `add_sliced_doc_units missing context prefix: ${parsed.unit_texts[1].slice(0, 160)}`);
   assert.ok(parsed.unit_texts[1].includes('\nAnchor: Cols: Tool, Rate, Collateral; '), 'add_sliced_doc_units Part 2 missing Part-1 anchor');
+
+  // Prefix hygiene: skip metadata lines, generic 1-word headings/tails, and mid-word column cuts
+  const hygOut = execFileSync('python3', ['-c', `
+import json, sys
+sys.path.insert(0, ".")
+import semantic
+meta_doc = "> Source: chats/misc/notes.md\\nUpdated: 2026-12-01\\nCumulative Sessions Folded: 12\\n| Status Tier | Adjective Subtype / Rule Cluster | Evidence & Readiness Status |\\n|---|---|---|\\n| Core | Comparative rules | Tested |\\nKey rule: Use than after comparative adjectives when comparing two items."
+hint_generic = semantic.extract_window_context_hint("### Statements:\\nAll banks follow policy rules.")
+anchor_clean = semantic.extract_part1_context_anchor(meta_doc)
+tail_clean = semantic.extract_prev_slice_tail("Preceding rule explains the repo corridor floor clearly.\\nConclusions:")
+print(json.dumps({"hint": hint_generic, "anchor": anchor_clean, "tail": tail_clean}))
+  `], { encoding: 'utf8' }).trim();
+  const hyg = JSON.parse(hygOut);
+  assert.equal(hyg.hint, '');
+  assert.ok(!/Source:|Updated:|Cumulative Sessions/i.test(hyg.anchor), `metadata leaked into anchor: ${hyg.anchor}`);
+  assert.ok(!/Evidence & Readiness St\b/.test(hyg.anchor), `column truncated mid-word: ${hyg.anchor}`);
+  assert.ok(hyg.anchor.includes('Key rule:'), `expected real rule line in anchor: ${hyg.anchor}`);
+  assert.ok(!/^Conclusions:?$/i.test(hyg.tail) && hyg.tail.includes('repo corridor floor'), `bad prev tail: ${hyg.tail}`);
 });
+
+test('queryFlixShard and runHybridSearchPipeline honor explicit includeMisc: true over default all-study scope', async () => {
+  const shardId = 'distilled_misc';
+  const idxPath = '_ai_bundles/idx/distilled_misc.json';
+  const shard = {
+    shard_id: shardId,
+    idx_path: idxPath,
+    items: [
+      {
+        doc_id: 'dist-mcp',
+        url: 'kb://dist-mcp',
+        subject: 'distilled',
+        source_subject: 'miscellaneous',
+        title: 'MCP Scaling and Plug-and-Play Connectors',
+        summary: 'Tool routing architecture across MCP servers.',
+        body_tf: 'mcp:4 scaling:3 connectors:3 routing:2',
+      },
+      {
+        doc_id: 'study-rbi',
+        url: 'kb://study-rbi',
+        subject: 'general-awareness',
+        title: 'RBI Policy Overview',
+        summary: 'Monetary policy framework and repo rate.',
+        body_tf: 'rbi:3 repo:2 policy:2',
+      },
+    ],
+  };
+  buildFlixShardIndex(shard);
+
+  const qTok = tokenizeQuery('mcp scaling connectors');
+  const qExcluded = queryFlixShard(shard, { qTokObj: qTok, rawQ: 'mcp scaling connectors', subjectSpec: { mode: 'all-study', subjects: null } });
+  assert.equal(qExcluded.lexMatchMask.words[0] & 1, 0, 'all-study without includeMisc must exclude misc_eff');
+
+  const qIncluded = queryFlixShard(shard, {
+    qTokObj: qTok,
+    rawQ: 'mcp scaling connectors',
+    subjectSpec: { mode: 'all-study', subjects: null },
+    includeMisc: true,
+  });
+  assert.equal(qIncluded.lexMatchMask.words[0] & 1, 1, 'explicit includeMisc: true must include misc_eff items');
+
+  const catalog = {
+    topics: [],
+    general_shards: [{ shard_id: shardId, idx_path: idxPath, units_count: shard.items.length }],
+    global_df: { mcp: 1, scaling: 1, connectors: 1 },
+    total_units: shard.items.length,
+  };
+  const pipeOut = await runHybridSearchPipeline(
+    { query: 'mcp scaling connectors', intent: 'search', includeMisc: true, enableResidualHop: false, filterEnabled: false },
+    {
+      loadBootstrap: () => ({ catalog, fdeRouter: { entries: [] }, fdeTables: null, sessions: [] }),
+      loadShards: () => {},
+      getShard: p => (String(p).replace(/^\/+/, '') === idxPath ? shard : null),
+      getVecShard: () => null,
+    }
+  );
+  assert.equal(pipeOut.candidates[0]?.it?.doc_id, 'dist-mcp');
+});
+
 

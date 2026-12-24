@@ -971,6 +971,73 @@ def is_non_chat_compendium(text: str) -> bool:
     return is_structured_qa
 
 
+_GENERIC_CTX_LABELS = {
+    "statements",
+    "statement",
+    "conclusions",
+    "conclusion",
+    "overview",
+    "summary",
+    "notes",
+    "note",
+    "introduction",
+    "intro",
+    "answer",
+    "answers",
+    "solution",
+    "solutions",
+    "question",
+    "questions",
+    "examples",
+    "example",
+    "table",
+    "details",
+    "misc",
+}
+
+_CTX_META_PREFIX_RE = re.compile(
+    r"^(?:>\s*)?(?:source|updated|last updated|engine|cumulative sessions? folded|"
+    r"current baseline|session log|generated|compiled|tags?|subject|exam|status|date)\s*:",
+    re.I,
+)
+
+
+def _is_meaningful_ctx_text(text: str, min_len: int = 12) -> bool:
+    cleaned = re.sub(r"[*_`:#|]+", " ", str(text or "")).strip()
+    cleaned = " ".join(cleaned.split())
+    if len(cleaned) < min_len:
+        return False
+    low = cleaned.lower().rstrip(".:;,")
+    if low in _GENERIC_CTX_LABELS:
+        return False
+    words = [w for w in re.split(r"\s+", low) if any(ch.isalnum() for ch in w)]
+    if len(words) < 2 and len(low) < 18:
+        return False
+    return True
+
+
+def _trim_cols_part(cols: list[str], max_len: int = 76) -> str:
+    kept: list[str] = []
+    cur = "Cols: "
+    for col in cols[:5]:
+        c = " ".join(str(col or "").split()).strip()
+        if not c:
+            continue
+        sep = ", " if kept else ""
+        if len(cur) + len(sep) + len(c) <= max_len:
+            cur += sep + c
+            kept.append(c)
+        elif not kept:
+            cut = c[: max(0, max_len - len(cur))].rsplit(" ", 1)[0].strip()
+            if cut:
+                cur += cut
+                kept.append(cut)
+            break
+        else:
+            break
+    return cur.strip() if kept else ""
+
+
 def extract_window_context_hint(window_text: str, max_len: int = 72) -> str:
     """
     Zero-LLM deterministic contextual hint for a chunk window (arXiv:2504.19754):
@@ -979,24 +1046,26 @@ def extract_window_context_hint(window_text: str, max_len: int = 72) -> str:
     """
     lines = [raw_ln.strip() for raw_ln in str(window_text or "").splitlines()[:8] if raw_ln.strip()]
     for ln in lines:
+        if _CTX_META_PREFIX_RE.match(ln):
+            continue
         m = re.match(r"^#{1,6}\s+(.+)$", ln)
         if m:
-            hint = re.sub(r"[*_`]+", "", m.group(1)).strip()
-            if hint:
+            hint = re.sub(r"[*_`]+", "", m.group(1)).strip().rstrip(":")
+            if _is_meaningful_ctx_text(hint, min_len=8):
                 return hint[:max_len].strip()
         if ln.startswith("**") and ln.endswith("**") and 4 <= len(ln) <= max_len + 4:
-            hint = ln.strip("* ").strip()
-            if hint:
+            hint = ln.strip("* ").strip().rstrip(":")
+            if _is_meaningful_ctx_text(hint, min_len=8):
                 return hint[:max_len].strip()
     for ln in lines:
         if ln.startswith("|") and ln.endswith("|") and not re.match(r"^\|[\s:\-|]+\|$", ln):
             cols = [re.sub(r"[*_`]+", "", c).strip() for c in ln.strip("|").split("|") if c.strip()]
             if len(cols) >= 2:
-                return ("Table: " + ", ".join(cols[:4]))[:max_len].strip()
+                return _trim_cols_part(cols, max_len=max_len).replace("Cols:", "Table:", 1).strip()
         m_num = re.match(r"^(?:Q\d+[.):]\s+|(?:\d+\.)+\s+[A-Z]).+$", ln)
         if m_num:
             clean = re.sub(r"[*_`]+", "", ln).strip()
-            if clean:
+            if _is_meaningful_ctx_text(clean, min_len=10):
                 return clean[:max_len].strip()
     return ""
 
@@ -1009,21 +1078,25 @@ def extract_part1_context_anchor(first_text: str, max_len: int = 160) -> str:
     """
     cols_part = ""
     rule_part = ""
-    for raw_ln in str(first_text or "").splitlines()[:24]:
+    for raw_ln in str(first_text or "").splitlines()[:60]:
         ln = raw_ln.strip()
         if not ln or ln.startswith(("Chapter:", "Context:", "Anchor:", "Prev:", "<!--")):
+            continue
+        if _CTX_META_PREFIX_RE.match(ln):
             continue
         if ln.startswith("|") and ln.endswith("|"):
             if not re.match(r"^\|[\s:\-|]+\|$", ln) and not cols_part:
                 cols = [re.sub(r"[*_`]+", "", c).strip() for c in ln.strip("|").split("|") if c.strip()]
                 if len(cols) >= 2:
-                    cols_part = ("Cols: " + ", ".join(cols[:5]))[:76].strip()
+                    cols_part = _trim_cols_part(cols, max_len=76)
             continue
         if re.match(r"^#{1,6}\s+", ln) or re.match(r"^[\-*_]{3,}$", ln):
             continue
-        clean = re.sub(r"[*_`]+", "", ln).lstrip("-•* ").strip()
+        clean = re.sub(r"[*_`]+", "", ln).lstrip("-•*> ").strip()
         clean = " ".join(clean.replace("|", " ").split())
-        if len(clean) >= 16 and not rule_part:
+        if _CTX_META_PREFIX_RE.match(clean) or re.match(r"^note\s*:", clean, re.I):
+            continue
+        if _is_meaningful_ctx_text(clean, min_len=16) and not rule_part:
             rule_part = clean
         if cols_part and rule_part:
             break
@@ -1050,6 +1123,8 @@ def extract_prev_slice_tail(prev_text: str, max_len: int = 120) -> str:
             continue
         if re.match(r"^[\-*_=]{3,}$", ln):
             continue
+        if _CTX_META_PREFIX_RE.match(ln):
+            continue
         clean_lines.append(ln)
     if not clean_lines:
         return ""
@@ -1059,7 +1134,13 @@ def extract_prev_slice_tail(prev_text: str, max_len: int = 120) -> str:
     if not tail_block:
         return ""
     sentences = [s.strip() for s in re.split(r"(?<=[.!?।])\s+", tail_block) if s.strip()]
-    last_sent = sentences[-1] if sentences else tail_block
+    last_sent = ""
+    for cand in reversed(sentences):
+        if _is_meaningful_ctx_text(cand, min_len=14):
+            last_sent = cand
+            break
+    if not last_sent:
+        return ""
     if len(last_sent) <= max_len:
         return last_sent
     tail_slice = last_sent[-(max_len - 3) :]
@@ -1237,7 +1318,7 @@ def slice_chapter_body(
         windows = [windows[int(i * step)] for i in range(cap)]
 
     tot = len(windows)
-    part1_anchor = extract_part1_context_anchor(windows[0][0]) if (use_ctx and windows) else ""
+    part1_anchor = extract_part1_context_anchor(body[:8000] or windows[0][0]) if (use_ctx and windows) else ""
     out = []
     for idx, (w_txt, c0, c1) in enumerate(windows, 1):
         if use_ctx:
@@ -1442,7 +1523,7 @@ def split_kb_chapters(txt: str, book_stem: str = "") -> list[tuple[int, int, int
             ch_windows = [ch_windows[int(i * step)] for i in range(cap)]
         tot = len(ch_windows)
         raw_bodies = [_strip_slice_prefix_lines(w[4]) for w in ch_windows]
-        part1_anchor = extract_part1_context_anchor(raw_bodies[0]) if raw_bodies else ""
+        part1_anchor = extract_part1_context_anchor("\n".join(raw_bodies[:3])) if raw_bodies else ""
         for s_idx, (w, body_part) in enumerate(zip(ch_windows, raw_bodies), 1):
             prev_tail = extract_prev_slice_tail(raw_bodies[s_idx - 2]) if s_idx > 1 else ""
             hdr = _build_contextual_slice_header(

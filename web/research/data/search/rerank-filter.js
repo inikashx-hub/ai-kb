@@ -449,8 +449,8 @@ export function evaluateRetrievalSufficiency(input = {}) {
     const rrfScores = list.map(c => Number(c?.rrf ?? c?.score ?? 0));
     const top1Bm = Math.max(0, Number(top1?.bm || 0));
     const top1Ch = Math.max(0, Number(top1?.chamfer || 0));
-    const lexStrength = Math.min(1, top1Bm / 10.0);
-    const vecStrength = input.useVectors ? Math.min(1, Math.max(0, (top1Ch - 0.22) / 0.50)) : 0;
+    const lexStrength = Math.min(1, top1Bm / 70.0);
+    const vecStrength = input.useVectors ? Math.min(1, Math.max(0, (top1Ch - 0.10) / 0.36)) : 0;
     const top1Strength = input.useVectors && input.degradedChannel !== "vec"
         ? (input.degradedChannel === "lex" ? vecStrength : Math.max(lexStrength, vecStrength))
         : lexStrength;
@@ -467,14 +467,15 @@ export function evaluateRetrievalSufficiency(input = {}) {
         ? Math.min(1, Math.max(0, (Number(rawMinClause) - 0.18) / 0.40))
         : 1;
     const channelHealth = input.degradedChannel ? 0.78 : 1.0;
-    const score = Number(Math.max(0, Math.min(1, (0.48 * top1Strength + 0.22 * spreadScore + 0.30 * clauseCoverage) * channelHealth)).toFixed(4));
+    const score = Number(Math.max(0, Math.min(1, (0.58 * top1Strength + 0.14 * spreadScore + 0.28 * clauseCoverage) * channelHealth)).toFixed(4));
     const clauseOk = !hasClauseCheck || clauseCoverage >= 0.25;
-    const sufficient = score >= threshold && top1Strength >= 0.20 && clauseOk;
+    const minTop1Strength = input.useVectors ? 0.45 : 0.20;
+    const sufficient = score >= threshold && top1Strength >= minTop1Strength && clauseOk;
     let reason = "strong_evidence";
     if (!sufficient) {
         if (!clauseOk || clauseCoverage < 0.35)
             reason = "missing_clause_coverage";
-        else if (top1Strength < 0.25)
+        else if (top1Strength < minTop1Strength)
             reason = "weak_top_match";
         else if (spreadScore < 0.20)
             reason = "flat_ranking_spread";

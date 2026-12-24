@@ -2846,9 +2846,9 @@ async function _runHybridSearchPipelineInner(params = {}, adapters = {}, mvccSna
         }
     }
     const diverseCdusEnabled = params.diverse !== false;
-    const resolvedDiversityMode = String(params.diversityMode ?? params.diversitySelectionMode ?? "ccbqp").toLowerCase() === "mmr"
-        ? "mmr"
-        : "ccbqp";
+    const resolvedDiversityMode = String(params.diversityMode ?? params.diversitySelectionMode ?? "mmr").toLowerCase() === "ccbqp"
+        ? "ccbqp"
+        : "mmr";
     const effCduPoolN = diverseCdusEnabled ? Math.max(cduTopN, maxCdus * 3) : cduTopN;
     const coherentUnits = computeCdus && candidates.length
         ? stitchCoherentDocumentUnits(candidates.slice(0, effCduPoolN), candidates, {

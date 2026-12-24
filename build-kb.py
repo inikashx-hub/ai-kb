@@ -2130,85 +2130,6 @@ def build_flix_shard_index_py(items: list[dict]) -> dict:
         for k, idxs in sorted(pred_sets.items())
     }
     avg_dl = round(sum_dl / n, 2) if n > 0 else 280
-    denom_avg = max(40.0, float(avg_dl))
-    bm25_k1 = 1.2
-    bm25_base_w = 1.5
-    bm25_max_w = bm25_base_w * (bm25_k1 + 1.0)
-    bm25p_delta = 0.75
-    norm_scale = (bm25_k1 + 1.0) / (bm25_k1 + 1.0 + bm25p_delta)
-    entry_re = re.compile(r"^(.+?)\*(\d+)$")
-    part_re = re.compile(r"\[Part\s+\d+/\d+(?:\s*·\s*([^\]]+))?\]\s*$", re.I)
-    strip_part_re = re.compile(r"\s*\[Part\s+\d+/\d+[^\]]*\]\s*$", re.I)
-
-    def _build_breadcrumb(doc_it: dict) -> str:
-        raw_t = str(doc_it.get("title") or "").strip()
-        pm = part_re.search(raw_t)
-        bracket_sec = (pm.group(1) or "").strip() if pm else ""
-        clean_t = strip_part_re.sub("", raw_t).strip()
-        doc_t = str(doc_it.get("doc_title") or doc_it.get("base_title") or doc_it.get("parent_title") or clean_t or "").strip()
-        secs = doc_it.get("sections") or ()
-        sec_h = str(
-            doc_it.get("section_title")
-            or doc_it.get("chapter_title")
-            or (secs[0] if isinstance(secs, (list, tuple)) and secs else "")
-            or bracket_sec
-            or ""
-        ).strip()
-        parts: list[str] = []
-        if doc_t:
-            parts.append(doc_t)
-        if sec_h and sec_h.lower() != doc_t.lower() and sec_h.lower() not in doc_t.lower():
-            parts.append(sec_h)
-        return " · ".join(parts)
-
-    bm25p_w_raw: dict[str, list[int]] = defaultdict(list)
-    for i, it in enumerate(items or ()):
-        it = it or {}
-        bc = _build_breadcrumb(it)
-        tf_map: dict[str, int] = {}
-        plain_tf_tokens: list[str] = []
-        raw_btf = str(it.get("body_tf") or "").strip()
-        if raw_btf:
-            for ent in re.split(r"[\s,;]+", raw_btf):
-                if not ent:
-                    continue
-                em = entry_re.match(ent)
-                if "*" in ent and not em:
-                    continue
-                raw_term = em.group(1) if em else ent
-                cnt = int(em.group(2)) if em else 1
-                if cnt <= 0:
-                    continue
-                norm_term = _flix_normalize_comma_nums_py(raw_term).lower().strip()
-                if not norm_term:
-                    continue
-                for tok in (p for p in _LEX_SPLIT_RE_PY.split(norm_term) if p):
-                    plain_tf_tokens.append(tok)
-                    tf_map[tok] = tf_map.get(tok, 0) + cnt
-                    if "_" in tok or _HYPHEN_ALPHA_RE_PY.search(tok):
-                        subs = [sp for sp in re.split(r"[_\-]+", tok) if sp]
-                        if len(subs) > 1:
-                            for sp in subs:
-                                if sp and sp != tok and cnt > tf_map.get(sp, 0):
-                                    tf_map[sp] = cnt
-        b_str = " ".join([
-            f"{bc} " if bc else "",
-            " ".join(str(x) for x in (it.get("numbers") or ())),
-            str(it.get("body_vocab") or ""),
-            " ".join(plain_tf_tokens),
-            str(it.get("summary") or ""),
-        ])
-        b_words = set(_flix_split_lex_words_py(b_str))
-        len_norm = 0.72 + 0.28 * (doc_lens[i] / denom_avg)
-        for tok in b_words:
-            if not tok:
-                continue
-            tf = max(1, tf_map.get(tok, 1))
-            tf_sat = (tf * (bm25_k1 + 1.0)) / (tf + bm25_k1 * len_norm)
-            w = bm25_base_w * norm_scale * (tf_sat + bm25p_delta)
-            q = max(1, min(255, int(math.floor((w / bm25_max_w) * 255.0 + 0.5))))
-            bm25p_w_raw[tok].extend((i, q))
-
     vbin_bytes = encode_flix_binary_v1_py(n, sorted_terms, posting_words_by_term)
     return {
         "v": 1,
@@ -2216,9 +2137,6 @@ def build_flix_shard_index_py(items: list[dict]) -> dict:
         "avg_dl": avg_dl,
         "dl": doc_lens,
         "full_vocab": True,
-        "bm25p_delta": bm25p_delta,
-        "bm25p_scale": round(bm25_max_w, 4),
-        "bm25p_w": {k: bm25p_w_raw[k] for k in sorted(bm25p_w_raw.keys())},
         "pred": pred_obj,
         "vbin": base64.b64encode(vbin_bytes).decode("ascii"),
     }

@@ -2,8 +2,6 @@
 
 import {
   BM25_BODY_MAX_WEIGHT,
-  BM25_PLUS_DELTA,
-  computeBm25BodyWeight,
   simpleStem,
   editDistLE,
   prepItemBm25,
@@ -1528,27 +1526,6 @@ export function buildFlixShardIndex(shardData: any) {
   }
 
   const avgDl = n > 0 ? Number((sumDl / n).toFixed(2)) : 280;
-  const denomAvg = Math.max(40, avgDl);
-  const bm25pW: Record<string, number[]> = {};
-  const bm25pScale = BM25_BODY_MAX_WEIGHT;
-  for (let i = 0; i < n; i++) {
-    const it = items[i] || {};
-    const bm = prepItemBm25(it);
-    const lenNorm = 0.72 + 0.28 * (docLens[i] / denomAvg);
-    for (const tok of bm.bodyWords) {
-      if (!tok) continue;
-      const tf = Math.max(1, bm.bodyTfMap.get(tok) || 1);
-      const w = computeBm25BodyWeight(tf, lenNorm, BM25_PLUS_DELTA);
-      const q = Math.max(1, Math.min(255, Math.round((w / bm25pScale) * 255)));
-      if (!bm25pW[tok]) bm25pW[tok] = [];
-      bm25pW[tok].push(i, q);
-    }
-  }
-  const sortedBm25pW: Record<string, number[]> = {};
-  for (const tok of Object.keys(bm25pW).sort()) {
-    sortedBm25pW[tok] = bm25pW[tok];
-  }
-
   const vbinBytes = encodeFlixBinaryV1(n, sortedTerms, postingWordsByTerm);
   const flix = {
     v: 1,
@@ -1556,9 +1533,6 @@ export function buildFlixShardIndex(shardData: any) {
     avg_dl: avgDl,
     dl: docLens,
     full_vocab: true,
-    bm25p_delta: BM25_PLUS_DELTA,
-    bm25p_scale: Number(bm25pScale.toFixed(4)),
-    bm25p_w: sortedBm25pW,
     pred: predObj,
     vbin: bytesToBase64(vbinBytes),
   };
@@ -1600,7 +1574,7 @@ export function queryFlixShard(shardData: any, {
   rawQ = "",
   predicates = null,
   subjectSpec = null,
-  includeMisc = true,
+  includeMisc = undefined,
   extraTokens = [],
 }: any = {}) {
   const rt = getFlixRuntime(shardData);
@@ -1610,8 +1584,11 @@ export function queryFlixShard(shardData: any, {
 
   let subjectMask = QuadRankBitVec.allOnes(n);
   const effSubjSpec = subjectSpec || predicates?.subjectSpec || null;
-  const effIncludeMisc = predicates?.includeMisc !== undefined ? Boolean(predicates.includeMisc) : Boolean(includeMisc);
-  if (!effIncludeMisc || effSubjSpec?.mode === "all-study") {
+  const hasExplicitIncludeMisc = predicates?.includeMisc !== undefined || includeMisc !== undefined;
+  const effIncludeMisc = predicates?.includeMisc !== undefined
+    ? Boolean(predicates.includeMisc)
+    : (includeMisc !== undefined ? Boolean(includeMisc) : effSubjSpec?.mode !== "all-study");
+  if (!effIncludeMisc || (!hasExplicitIncludeMisc && effSubjSpec?.mode === "all-study")) {
     const miscMask = rt.predMasks.get("misc_eff") || rt.predMasks.get("s:miscellaneous");
     if (miscMask) {
       const nonMiscWords = new Uint32Array(nw);

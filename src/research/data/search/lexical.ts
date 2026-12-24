@@ -56,8 +56,8 @@ export const BM25_BODY_K1 = 1.2;
 // Smoothly caps saturated body weight at 1.5 * (1.2 + 1) = 3.30, strictly below qWords (3.8) and titleWords (4.2).
 export const BM25_BODY_BASE_WEIGHT = 1.5;
 export const BM25_BODY_MAX_WEIGHT = BM25_BODY_BASE_WEIGHT * (BM25_BODY_K1 + 1);
-/** Default BM25+ lower-bound TF floor delta (arXiv:2407.03618 / Lv & Zhai). */
-export const BM25_PLUS_DELTA = 0.75;
+/** Default BM25+ lower-bound TF floor delta (arXiv:2407.03618 / Lv & Zhai). Opt-in via bm25PlusDelta (0.5–1.0). */
+export const BM25_PLUS_DELTA = 0;
 
 /**
  * Computes BM25/BM25+ body term weight with exact cap < BM25_BODY_MAX_WEIGHT (3.30).

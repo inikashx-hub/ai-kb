@@ -16,8 +16,8 @@ export interface QuestionMatch {
 export declare const BM25_BODY_K1 = 1.2;
 export declare const BM25_BODY_BASE_WEIGHT = 1.5;
 export declare const BM25_BODY_MAX_WEIGHT: number;
-/** Default BM25+ lower-bound TF floor delta (arXiv:2407.03618 / Lv & Zhai). */
-export declare const BM25_PLUS_DELTA = 0.75;
+/** Default BM25+ lower-bound TF floor delta (arXiv:2407.03618 / Lv & Zhai). Opt-in via bm25PlusDelta (0.5–1.0). */
+export declare const BM25_PLUS_DELTA = 0;
 /**
  * Computes BM25/BM25+ body term weight with exact cap < BM25_BODY_MAX_WEIGHT (3.30).
  * Rescaling by (k1 + 1) / (k1 + 1 + delta) preserves exact legacy Okapi at delta = 0,

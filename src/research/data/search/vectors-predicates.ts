@@ -1456,10 +1456,13 @@ export function computeTemporalRecencyScore(
 export function normalizeSearchPredicates(params: any = {}) {
   const outcomeTargets = normalizeOutcomeFilter(params.outcomeFilter);
   const outcomeSet = outcomeTargets ? new Set(outcomeTargets) : null;
-  const subjectSpec = normalizeSubjectFilter(params.subjectFilter, params.activeSearchSubj ?? "all-study");
+  const rawSubjectSpec = normalizeSubjectFilter(params.subjectFilter, params.activeSearchSubj ?? "all-study");
   const includeMisc = params.includeMisc !== undefined
     ? Boolean(params.includeMisc)
-    : (subjectSpec.mode === "all" || Boolean(subjectSpec.subjects?.has("miscellaneous")));
+    : (rawSubjectSpec.mode === "all" || Boolean(rawSubjectSpec.subjects?.has("miscellaneous")));
+  const subjectSpec = (params.includeMisc === true && rawSubjectSpec.mode === "all-study")
+    ? { mode: "all", subjects: null }
+    : rawSubjectSpec;
 
   const refExplicit = parseIsoDateMs(params.referenceDate);
   const referenceDateMs = refExplicit > 0 ? refExplicit : Date.now();
