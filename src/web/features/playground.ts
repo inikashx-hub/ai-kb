@@ -8,7 +8,7 @@ import { buildWorkspaceTokenHeader, connectWorkspaceSlot, getWorkspaceSlotStatus
 import { MCP_WEB_SINGLE_TOOL_NAME, buildBidirectionalContextBlock, buildMcpWebBridgeSnippet, computeDuetSteeringSummary, createDuetContextLoop, dismissDuetModule, executeMcpWebToolCall, mapDimSteerAxisToDuetKind, recordDuetSignal, registerMcpDuetModule, sanitizeDuetContextLoop, synthesizeDuetModules, } from "../../lib/playground-mcp-web.mjs";
 import { DEFAULT_DIMSTEER_AXES, DIMSTEER_AXIS_SPECS, compileDimSteerPeemPrompt, countActiveAxisSteers, describeAxisState, diffPlaygroundBranches, normalizeDimSteerAxes, } from "../../lib/playground-dimsteer.mjs";
 import { DATA, safeGet, safeSet, selectedExtraUrls, selectedPacks } from "../core/state.js";
-import { copyText, domEl } from "../core/helpers.js";
+import { copyText, domEl, refreshAllHorizontalScrollFades } from "../core/helpers.js";
 import { getFeatureHooks } from "../core/feature-hooks.js";
 import { edgeAuthHeaders } from "./tutor-storage.js";
 const PLAYGROUND_PRESETS_KEY = "ai_kb_playground_presets_v1";
@@ -2081,6 +2081,7 @@ function renderDynamicPanels() {
         renderInspectorDrive(body);
     else
         renderInspectorPapers(body);
+    refreshAllHorizontalScrollFades(domEl("view-playground"));
 }
 function persistDriveConfig() {
     safeSet(PLAYGROUND_DRIVE_CFG_KEY, JSON.stringify(state.driveConfig));
@@ -4111,6 +4112,7 @@ export function initPlayground() {
             return;
         }
     }
+    state.splitEnabled = typeof window !== "undefined" ? window.innerWidth >= 900 : true;
     applyTemplate("grounded-qa");
     const initialSnap = captureSnapshot();
     state.baselineSnapshot = initialSnap;

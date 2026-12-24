@@ -128,8 +128,10 @@
   white-space: nowrap;
 }
 
-.seg-btn:hover {
-  color: var(--text);
+@media (hover: hover) {
+  .seg-btn:hover {
+    color: var(--text);
+  }
 }
 
 .seg-btn.active {
@@ -157,6 +159,9 @@
 }
 
 @media (max-width: 1023px) {
+  #tutorSplitToggleBtn {
+    display: none;
+  }
   .tutor-grid[data-active-pane="chat"] .tutor-sidebar,
   .tutor-grid[data-active-pane="chat"] .tutor-artifacts-pane {
     display: none;
@@ -304,6 +309,10 @@
   padding: 10px 12px;
 }
 
+.tutor-composer-tools-bar {
+  display: none;
+}
+
 .tutor-composer-meta {
   display: flex;
   align-items: center;
@@ -411,9 +420,11 @@
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.tutor-starter-btn:hover {
-  background: var(--surface-hover);
-  border-color: rgba(59, 130, 246, 0.5);
+@media (hover: hover) {
+  .tutor-starter-btn:hover {
+    background: var(--surface-hover);
+    border-color: rgba(59, 130, 246, 0.5);
+  }
 }
 
 .tutor-thread-btn {
@@ -435,9 +446,11 @@
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.tutor-thread-btn:hover {
-  background: var(--surface-hover);
-  border-color: var(--border-strong);
+@media (hover: hover) {
+  .tutor-thread-btn:hover {
+    background: var(--surface-hover);
+    border-color: var(--border-strong);
+  }
 }
 
 .tutor-thread-btn.active {
@@ -483,10 +496,12 @@
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
-.tutor-thread-del-btn:hover {
-  background: rgba(239, 68, 68, 0.16);
-  color: #fca5a5;
-  border-color: rgba(239, 68, 68, 0.45);
+@media (hover: hover) {
+  .tutor-thread-del-btn:hover {
+    background: rgba(239, 68, 68, 0.16);
+    color: #fca5a5;
+    border-color: rgba(239, 68, 68, 0.45);
+  }
 }
 
 .tutor-temp-banner {
@@ -548,9 +563,11 @@
   line-height: 1;
 }
 
-.tutor-attach-remove:hover {
-  color: #fca5a5;
-  background: rgba(239, 68, 68, 0.16);
+@media (hover: hover) {
+  .tutor-attach-remove:hover {
+    color: #fca5a5;
+    background: rgba(239, 68, 68, 0.16);
+  }
 }
 
 .tutor-attach-notice {
@@ -586,6 +603,248 @@
 }
 
 @media (max-width: 899px) {
+  /* Compact Home chrome so chat and composer sit above the fold */
+  .tutor-header-bar {
+    padding: 8px 10px;
+    gap: 6px;
+    margin-bottom: 6px;
+    border-radius: var(--radius);
+  }
+
+  .tutor-header-left {
+    width: 100%;
+    min-width: 0;
+    gap: 3px;
+  }
+
+  .tutor-title-row {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  #tutorActiveThreadTitle {
+    font-size: 14.5px;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  #tutorThreadRoleStatus {
+    flex-shrink: 0;
+    font-size: 10.5px;
+    padding: 2px 6px;
+    white-space: nowrap;
+  }
+
+  .tutor-status-meta-row {
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  #tutorStatusSummary {
+    font-size: 11px;
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .tutor-hashrope-meta-btn {
+    min-height: 26px;
+    padding: 2px 7px;
+    font-size: 10.5px;
+    line-height: 1.2;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .tutor-header-controls {
+    width: 100%;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  #tutorRoutingBtn,
+  #tutorLibraryBtn,
+  #tutorNotifBtn,
+  #tutorTempChatBtn {
+    display: none;
+  }
+
+  #tutorDepthSelect {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 6px 8px;
+  }
+
+  .tutor-actions-more-wrap {
+    flex: 0 0 auto;
+  }
+
+  #tutorActionsMoreBtn,
+  #tutorNewThreadBtn {
+    padding: 8px 10px;
+    font-size: 12.5px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .home-priority-deck {
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  .home-brief-strip,
+  .home-approvals-feed {
+    padding: 6px 10px;
+    margin-bottom: 0;
+  }
+
+  .home-brief-summary-bar {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .home-brief-summary-main {
+    min-width: 0;
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow: hidden;
+  }
+
+  #homeBriefHeadline {
+    display: none;
+  }
+
+  .home-brief-summary-bar .btns {
+    flex-wrap: nowrap;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  #homeBriefRefreshBtn,
+  #homeBriefToggleBtn {
+    padding: 6px 10px;
+    font-size: 12px;
+  }
+
+  .tutor-mobile-tabs {
+    margin-bottom: 6px;
+  }
+
+  .tutor-chat-stage {
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .tutor-messages,
+  .tutor-stream {
+    min-height: 120px;
+    gap: 8px;
+  }
+
+  .segmented {
+    scrollbar-width: none;
+  }
+
+  .segmented::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tutor-starters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 6px;
+    padding-right: 12px;
+  }
+
+  .tutor-starters::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tutor-starters .tutor-starter-btn {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .tutor-composer {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .tutor-composer-tools-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .tutor-composer-tools-toggle {
+    flex: 0 0 auto;
+    padding: 6px 10px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
+  .tutor-composer-tools-summary {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11.5px;
+  }
+
+  .tutor-composer:not(.tools-open) .tutor-composer-meta {
+    display: none;
+  }
+
+  .tutor-composer.tools-open .tutor-composer-meta {
+    display: flex;
+  }
+
+  .tutor-dynamic-strip {
+    flex-wrap: nowrap;
+    padding: 0;
+    gap: 6px;
+    font-size: 11px;
+  }
+
+  .tutor-dynamic-summary {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tutor-context-budget {
+    min-height: 26px;
+    padding: 2px 6px;
+    font-size: 10.5px;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .tutor-composer textarea {
+    min-height: 54px;
+    padding: 8px 10px;
+  }
+
   .tutor-thread-del-btn,
   .tutor-attach-remove {
     min-width: 44px;
@@ -595,6 +854,7 @@
   .tutor-input-row {
     flex-direction: column;
     align-items: stretch;
+    gap: 6px;
   }
 
   .tutor-send-col {
@@ -606,7 +866,145 @@
   .tutor-send-col > button {
     flex: 1 1 auto;
   }
+
+  /* Bottom-sheet presentation for inline tutor popovers & Library Hub on mobile */
+  body.tutor-sheet-open {
+    overflow: hidden;
+  }
+
+  .tutor-sheet-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 84;
+    background: rgba(5, 10, 20, 0.72);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+  }
+
+  .tutor-routing-popover,
+  .tutor-library-hub,
+  .tutor-edge-popover {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    width: 100%;
+    max-width: 100%;
+    max-height: min(86dvh, calc(100dvh - 56px));
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    z-index: 85;
+    margin: 0;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-bottom: 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    padding: 0 12px calc(18px + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 -16px 40px rgba(0, 0, 0, 0.55);
+  }
+
+  .tutor-routing-popover > .tutor-routing-head,
+  .tutor-edge-popover > .tutor-routing-head,
+  .tutor-library-hub > .tutor-library-head {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 0 -12px 10px;
+    padding: 12px 14px 10px;
+    background: var(--bg-elevated);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tutor-routing-popover > .tutor-routing-head > div:first-child,
+  .tutor-edge-popover > .tutor-routing-head > div:first-child,
+  .tutor-library-hub > .tutor-library-head > div:first-child {
+    flex: 1 1 170px;
+    min-width: 0;
+  }
+
+  .tutor-routing-popover > .tutor-routing-head > div:first-child strong,
+  .tutor-edge-popover > .tutor-routing-head > div:first-child strong,
+  .tutor-library-hub > .tutor-library-head > div:first-child strong {
+    font-size: 15px;
+    color: var(--text);
+  }
+
+  .tutor-routing-popover > .tutor-routing-head > .btns,
+  .tutor-edge-popover > .tutor-routing-head > .btns,
+  .tutor-library-hub > .tutor-library-head > .btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .tutor-routing-grid,
+  .tutor-library-grid,
+  .tutor-hashrope-grid,
+  .tutor-notif-list,
+  .tutor-remind-list {
+    display: grid;
+    gap: 8px;
+  }
+
+  .tutor-routing-row {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px;
+    display: grid;
+    gap: 8px;
+  }
+
+  .tutor-routing-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .tutor-library-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+
+  .tutor-lib-filter-tabs {
+    width: 100%;
+    margin-bottom: 8px;
+  }
+
+  .tutor-lib-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px;
+    min-width: 0;
+  }
+
+  .tutor-lib-card-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--text);
+    word-break: break-word;
+  }
 }
 
+.tutor-sheet-backdrop {
+  display: none;
+}
 
-
+@media (max-width: 899px) {
+  .tutor-sheet-backdrop:not(.hidden) {
+    display: block;
+  }
+}

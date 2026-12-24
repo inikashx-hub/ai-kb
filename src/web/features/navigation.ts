@@ -1,7 +1,29 @@
 import { appState, getActiveDomainPack } from "../core/state.js";
 import { getPackFunctionScope } from "../../lib/coding-session-core.mjs";
-import { domEl, qs, qsa } from "../core/helpers.js";
+import { domEl, qs, qsa, refreshAllHorizontalScrollFades, syncTutorSheetChrome } from "../core/helpers.js";
 import { getFeatureHooks } from "../core/feature-hooks.js";
+
+export function syncTopbarHeightVar(): void {
+  if (typeof document === "undefined") return;
+  const topbar = qs(".topbar") as HTMLElement | null;
+  if (!topbar) return;
+  const h = Math.round(topbar.getBoundingClientRect().height || 0);
+  if (h > 0) {
+    document.documentElement.style.setProperty("--topbar-h", `${h}px`);
+  }
+}
+
+export function syncResponsiveTabLabels(): void {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  const isMobile = window.innerWidth < 900;
+  for (const btn of qsa("#mcpSubTabBar [data-mobile-label]")) {
+    const mobileLabel = btn.dataset?.mobileLabel;
+    const desktopLabel = btn.dataset?.desktopLabel;
+    if (!mobileLabel || !desktopLabel) continue;
+    const target = isMobile ? mobileLabel : desktopLabel;
+    if (btn.textContent !== target) btn.textContent = target;
+  }
+}
 
 export interface BackNavFunction {
   (): void;
@@ -111,6 +133,10 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
   }
 
   domEl("navMoreMenu")?.classList.add("hidden");
+  domEl("navMoreBackdrop")?.classList.add("hidden");
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.remove("nav-more-open");
+  }
   domEl("navMoreBtn")?.setAttribute("aria-expanded", "false");
   domEl("mobileNavMoreBtn")?.setAttribute("aria-expanded", "false");
   syncContextBackButtons();
@@ -156,6 +182,16 @@ export function switchMode(mode: string, sub: any = "", pushHistory = true): voi
     kind: m === "home" && ["studio", "audio", "search"].includes(prevMode) ? "mode_return_home" : "",
     prevFocusState: prevFocus,
   });
+
+  syncTopbarHeightVar();
+  syncResponsiveTabLabels();
+  refreshAllHorizontalScrollFades();
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      syncTopbarHeightVar();
+      refreshAllHorizontalScrollFades();
+    });
+  }
 }
 
 export function handleApprovalResolvedEvent(detail: any): void {
@@ -166,6 +202,22 @@ export function handleApprovalResolvedEvent(detail: any): void {
 
 export function initNavigationBindings(): void {
   if (typeof document === "undefined") return;
+  syncTopbarHeightVar();
+  syncResponsiveTabLabels();
+  refreshAllHorizontalScrollFades();
+  if (typeof window !== "undefined" && !(window as any).__aiKbResponsiveSyncBound) {
+    (window as any).__aiKbResponsiveSyncBound = true;
+    let resizeRaf = 0;
+    window.addEventListener("resize", () => {
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        syncTopbarHeightVar();
+        syncResponsiveTabLabels();
+        refreshAllHorizontalScrollFades();
+      });
+    }, { passive: true });
+  }
   const nav = qs(".mode-nav");
   if (nav && !nav.dataset.bound) {
     nav.dataset.bound = "1";
@@ -186,6 +238,46 @@ export function initNavigationBindings(): void {
   const moreBtn = domEl("navMoreBtn");
   const mobMoreBtn = domEl("mobileNavMoreBtn");
   const moreMenu = domEl("navMoreMenu");
+  const moreBackdrop = domEl("navMoreBackdrop");
+  const moreCloseBtn = domEl("navMoreCloseBtn");
+  const closeNavMoreMenu = (restoreFocus = false) => {
+    if (!moreMenu) return;
+    moreMenu.classList.add("hidden");
+    moreBackdrop?.classList.add("hidden");
+    document.body?.classList.remove("nav-more-open");
+    moreBtn?.setAttribute("aria-expanded", "false");
+    mobMoreBtn?.setAttribute("aria-expanded", "false");
+    if (restoreFocus) {
+      if (window.innerWidth < 900) mobMoreBtn?.focus();
+      else moreBtn?.focus();
+    }
+  };
+  const toggleNavMoreMenu = (anchor: HTMLElement | null) => {
+    if (!moreMenu) return;
+    const willOpen = moreMenu.classList.contains("hidden");
+    if (willOpen) {
+      moreMenu.scrollTop = 0;
+      if (window.innerWidth >= 900 && anchor) {
+        const rect = anchor.getBoundingClientRect();
+        moreMenu.style.top = `${rect.bottom + 6}px`;
+        moreMenu.style.left = `${Math.max(10, Math.min(window.innerWidth - 220, rect.left - 40))}px`;
+        moreMenu.style.bottom = "auto";
+        moreMenu.style.right = "auto";
+      } else {
+        moreMenu.style.top = "";
+        moreMenu.style.left = "";
+        moreMenu.style.bottom = "";
+        moreMenu.style.right = "";
+      }
+      moreMenu.classList.remove("hidden");
+      moreBackdrop?.classList.toggle("hidden", window.innerWidth >= 900);
+      document.body?.classList.toggle("nav-more-open", window.innerWidth < 900);
+      moreBtn?.setAttribute("aria-expanded", "true");
+      mobMoreBtn?.setAttribute("aria-expanded", "true");
+    } else {
+      closeNavMoreMenu(false);
+    }
+  };
   if (moreMenu && !moreMenu.dataset.bound) {
     moreMenu.dataset.bound = "1";
     moreMenu.addEventListener("click", (e: any) => {
@@ -195,49 +287,41 @@ export function initNavigationBindings(): void {
         return;
       }
       if (e.target?.closest?.("#navOpenInspectorBtn")) {
-        moreMenu.classList.add("hidden");
-        moreBtn?.setAttribute("aria-expanded", "false");
-        mobMoreBtn?.setAttribute("aria-expanded", "false");
+        closeNavMoreMenu(false);
         appState.advancedInspectorOpen = true;
         domEl("advancedInspectorDrawer")?.classList.remove("hidden");
       }
     });
   }
+  if (moreBackdrop && !moreBackdrop.dataset.bound) {
+    moreBackdrop.dataset.bound = "1";
+    moreBackdrop.addEventListener("click", () => closeNavMoreMenu(false));
+  }
+  if (moreCloseBtn && !moreCloseBtn.dataset.bound) {
+    moreCloseBtn.dataset.bound = "1";
+    moreCloseBtn.addEventListener("click", () => closeNavMoreMenu(true));
+  }
   if (moreBtn && moreMenu && !moreBtn.dataset.bound) {
     moreBtn.dataset.bound = "1";
     moreBtn.addEventListener("click", (e: Event) => {
       e.stopPropagation();
-      const willOpen = moreMenu.classList.contains("hidden");
-      if (willOpen) {
-        const rect = moreBtn.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          moreMenu.style.top = `${rect.bottom + 6}px`;
-          moreMenu.style.left = `${Math.max(10, Math.min(window.innerWidth - 200, rect.left - 40))}px`;
-          moreMenu.style.bottom = "auto";
-          moreMenu.style.right = "auto";
-        } else if (mobMoreBtn) {
-          const mRect = mobMoreBtn.getBoundingClientRect();
-          moreMenu.style.bottom = `${Math.max(64, window.innerHeight - mRect.top + 8)}px`;
-          moreMenu.style.right = "12px";
-          moreMenu.style.top = "auto";
-          moreMenu.style.left = "auto";
-        }
-      }
-      moreMenu.classList.toggle("hidden", !willOpen);
-      moreBtn.setAttribute("aria-expanded", String(willOpen));
-      mobMoreBtn?.setAttribute("aria-expanded", String(willOpen));
+      toggleNavMoreMenu(moreBtn);
     });
     document.addEventListener("click", (e: any) => {
       if (
+        !moreMenu.classList.contains("hidden") &&
         moreWrap &&
         !moreWrap.contains(e.target) &&
         e.target !== mobMoreBtn &&
         !mobMoreBtn?.contains?.(e.target) &&
         !moreMenu.contains(e.target)
       ) {
-        moreMenu.classList.add("hidden");
-        moreBtn.setAttribute("aria-expanded", "false");
-        mobMoreBtn?.setAttribute("aria-expanded", "false");
+        closeNavMoreMenu(false);
+      }
+    });
+    document.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !moreMenu.classList.contains("hidden")) {
+        closeNavMoreMenu(true);
       }
     });
   }
@@ -245,17 +329,7 @@ export function initNavigationBindings(): void {
     mobMoreBtn.dataset.bound = "1";
     mobMoreBtn.addEventListener("click", (e: Event) => {
       e.stopPropagation();
-      const willOpen = moreMenu.classList.contains("hidden");
-      if (willOpen) {
-        const rect = mobMoreBtn.getBoundingClientRect();
-        moreMenu.style.bottom = `${Math.max(64, window.innerHeight - rect.top + 8)}px`;
-        moreMenu.style.right = "12px";
-        moreMenu.style.top = "auto";
-        moreMenu.style.left = "auto";
-      }
-      moreMenu.classList.toggle("hidden", !willOpen);
-      mobMoreBtn.setAttribute("aria-expanded", String(willOpen));
-      moreBtn?.setAttribute("aria-expanded", String(willOpen));
+      toggleNavMoreMenu(null);
     });
   }
   domEl("tabFlashcardsBtn")?.addEventListener("click", () => getFeatureHooks().switchStudioSubMode("flashcards"));
@@ -274,6 +348,7 @@ export function initNavigationBindings(): void {
     appState.tutorRoutingOpen = false;
     domEl("tutorRoutingPopover")?.classList.add("hidden");
     domEl("tutorRoutingBtn")?.setAttribute("aria-expanded", "false");
+    syncTutorSheetChrome();
     switchMode("mcp");
   });
   domEl("inspectorOpenMcpTabBtn")?.addEventListener("click", () => {

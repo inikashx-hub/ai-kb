@@ -91,6 +91,7 @@ export declare function getPackFunctionScope(packOrId: any): {
     showCodingTools: boolean;
     navPacksLabel: string;
     navJourneyLabel: string;
+    mobileArtifactsLabel: string;
     moreMenuAriaLabel: string;
 };
 export declare function getDomainPackChromeCopy(packOrId: any): {

@@ -151,6 +151,7 @@ test('getPackFunctionScope strictly separates Code pack and SBI PO study pack fu
   assert.equal(codeScope.showCodeSlashTools, true);
   assert.equal(codeScope.navPacksLabel, 'Docs');
   assert.equal(codeScope.navJourneyLabel, 'Risk Log');
+  assert.equal(codeScope.mobileArtifactsLabel, 'Artifacts / Code');
 
   const studyScope = getPackFunctionScope({ id: 'sbi-po-2027', name: 'SBI PO 2027' });
   assert.equal(studyScope.profile, 'study');
@@ -161,6 +162,7 @@ test('getPackFunctionScope strictly separates Code pack and SBI PO study pack fu
   assert.equal(studyScope.showCodeSlashTools, false);
   assert.equal(studyScope.navPacksLabel, 'Packs');
   assert.equal(studyScope.navJourneyLabel, 'Journey');
+  assert.equal(studyScope.mobileArtifactsLabel, 'Artifacts');
 
   assert.equal(isCodeOnlySlashCommand('/code'), true);
   assert.equal(isCodeOnlySlashCommand('lsp'), true);

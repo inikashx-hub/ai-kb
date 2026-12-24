@@ -300,6 +300,7 @@ export function getPackFunctionScope(packOrId: any) {
     showCodingTools: isCodePack,
     navPacksLabel: isCodePack ? 'Docs' : 'Packs',
     navJourneyLabel: isCodePack ? 'Risk Log' : 'Journey',
+    mobileArtifactsLabel: isCodePack ? 'Artifacts / Code' : 'Artifacts',
     moreMenuAriaLabel: isCodePack ? 'More coding tools' : 'More workspace tools',
   };
 }

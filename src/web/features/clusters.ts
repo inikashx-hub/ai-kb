@@ -221,13 +221,13 @@ export function renderJourney(): void {
                : "—";
              return `
                <tr>
-                 <td class="tabular">${escapeHtml(r.date || r.Date || "—")}</td>
-                 <td>${escapeHtml(subj)}</td>
-                 <td>${escapeHtml(topic)}</td>
-                 <td>${confBadge}</td>
-                 <td>${escapeHtml(err)}</td>
-                 <td>${escapeHtml(act)}</td>
-                 <td>${twinCell}</td>
+                 <td class="tabular" data-label="Date">${escapeHtml(r.date || r.Date || "—")}</td>
+                 <td data-label="Subject">${escapeHtml(subj)}</td>
+                 <td data-label="Topic">${escapeHtml(topic)}</td>
+                 <td data-label="Confidence">${confBadge}</td>
+                 <td data-label="Error / Trap">${escapeHtml(err)}</td>
+                 <td data-label="Action">${escapeHtml(act)}</td>
+                 <td data-label="Twin">${twinCell}</td>
                </tr>
              `;
            })
@@ -255,10 +255,10 @@ export function renderJourney(): void {
            .map(
              (m: any) => `
                <tr>
-                 <td class="tabular">${escapeHtml(m.date || "—")}</td>
-                 <td>${escapeHtml(m.title || m.platform || "Mock")}</td>
-                 <td class="tabular">${escapeHtml(m.score ?? "—")}</td>
-                 <td class="tabular">${escapeHtml(m.percentile ?? "—")}</td>
+                 <td class="tabular" data-label="Date">${escapeHtml(m.date || "—")}</td>
+                 <td data-label="Mock / Platform">${escapeHtml(m.title || m.platform || "Mock")}</td>
+                 <td class="tabular" data-label="Score">${escapeHtml(m.score ?? "—")}</td>
+                 <td class="tabular" data-label="Percentile">${escapeHtml(m.percentile ?? "—")}</td>
                </tr>
              `
            )

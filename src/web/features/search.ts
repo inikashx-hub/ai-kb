@@ -1,5 +1,5 @@
 import { DATA, appState } from "../core/state.js";
-import { copyText, domEl, ensureSearchBootstrap, highlightTermsHtml, resolveSiteUrl } from "../core/helpers.js";
+import { copyText, domEl, ensureSearchBootstrap, highlightTermsHtml, refreshAllHorizontalScrollFades, resolveSiteUrl } from "../core/helpers.js";
 import { buildAiStudioPromptExport, tokenizeQuery } from "../../lib/search-core.mjs";
 import { escapeHtml, subjectLabel } from "../../lib/studio-core.mjs";
 import { loadBrowserKeyPool } from "./keys.js";
@@ -30,6 +30,7 @@ function renderSearchSubjectTabs(): void {
       renderDocSearch();
     });
   });
+  refreshAllHorizontalScrollFades(root);
 }
 
 function renderSearchTopicTabs(): void {
@@ -55,6 +56,7 @@ function renderSearchTopicTabs(): void {
       renderDocSearch();
     });
   });
+  refreshAllHorizontalScrollFades(root);
 }
 
 function renderSearchResultsList(results: any[], query: string, modeLabel = "Hybrid"): void {
@@ -184,7 +186,7 @@ export function renderDocSearch(): void {
         subjectLabel: t.subject_label,
         topicKey: t.topic_key,
         url: t.l1_url || t.resume_urls?.[0] || "",
-        excerpt: `Sessions: ${t.sessions_count || 1} · Parts: ${t.parts_count || 1} · ${t.l1_rel_path || ""}`,
+        excerpt: `Sessions: ${t.sessions_count || 1} · Parts: ${t.parts_count || 1} · ${t.subject_label || subjectLabel(t.subject || "")} · ~${t.est_tokens_k || 5}k tok`,
         score: hits + (text.includes(qLower) ? 2 : 0),
       });
     }

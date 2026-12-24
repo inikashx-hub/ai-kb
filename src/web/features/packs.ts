@@ -5,10 +5,29 @@ import {
   selectedExtraUrls,
   selectedPacks,
 } from "../core/state.js";
-import { copyText, domEl, pluralize } from "../core/helpers.js";
+import { copyText, domEl, pluralize, refreshAllHorizontalScrollFades } from "../core/helpers.js";
 import { escapeHtml, subjectLabel } from "../../lib/studio-core.mjs";
 import { switchMode } from "./navigation.js";
 import { loadMixIntoPlayground } from "./playground.js";
+
+function renderPackCardHtml(p: any): string {
+  const isSel = selectedPacks.has(p.name);
+  const count = Array.isArray(p.urls) ? p.urls.length : 0;
+  return `
+    <div class="card">
+      <div class="row">
+        <div>
+          <div class="title">${escapeHtml(p.title || p.name)}</div>
+          <div class="meta">${escapeHtml(p.subject_label || subjectLabel(p.subject || ""))} · ${escapeHtml(p.kind || "pack")} · ${pluralize(count, "part URL", "part URLs")}</div>
+        </div>
+        <div class="btns">
+          <button type="button" class="batch-btn ${isSel ? "copied" : ""}" data-pack-toggle="${escapeHtml(p.name)}" aria-pressed="${String(isSel)}">${isSel ? "In Mix ✓" : "+ Select Pack"}</button>
+          <button type="button" class="copy-btn" data-pack-copy="${escapeHtml(p.name)}">Copy URLs</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
 
 export function getSelectedUrls(): string[] {
   const urls: string[] = [];
@@ -56,6 +75,7 @@ export function renderSubjectTabs(): void {
       renderPacksList();
     });
   });
+  refreshAllHorizontalScrollFades(root.parentElement || root);
 }
 
 export function renderPacksList(): void {
@@ -105,28 +125,35 @@ export function renderPacksList(): void {
 
   if (packs.length) {
     sections.push(`<div class="section-title">Context Packs (${packs.length})</div>`);
-    sections.push(
-      packs
-        .map((p: any) => {
-          const isSel = selectedPacks.has(p.name);
-          const count = Array.isArray(p.urls) ? p.urls.length : 0;
-          return `
-            <div class="card">
-              <div class="row">
-                <div>
-                  <div class="title">${escapeHtml(p.title || p.name)}</div>
-                  <div class="meta">${escapeHtml(p.subject_label || subjectLabel(p.subject || ""))} · ${escapeHtml(p.kind || "pack")} · ${pluralize(count, "part URL", "part URLs")}</div>
+    if (subj === "all" && !query) {
+      const grouped = new Map<string, any[]>();
+      for (const p of packs) {
+        const label = String(p.subject_label || subjectLabel(p.subject || "") || "General");
+        const arr = grouped.get(label) || [];
+        arr.push(p);
+        grouped.set(label, arr);
+      }
+      const groupEntries = Array.from(grouped.entries());
+      sections.push(
+        groupEntries
+          .map(
+            ([label, items], idx) => `
+              <details class="packs-group-details"${idx === 0 ? " open" : ""}>
+                <summary class="packs-group-summary">
+                  <span>${escapeHtml(label)}</span>
+                  <span class="packs-group-summary-meta tabular">${pluralize(items.length, "pack")}</span>
+                </summary>
+                <div class="packs-group-body">
+                  ${items.map(renderPackCardHtml).join("")}
                 </div>
-                <div class="btns">
-                  <button type="button" class="batch-btn ${isSel ? "copied" : ""}" data-pack-toggle="${escapeHtml(p.name)}" aria-pressed="${String(isSel)}">${isSel ? "In Mix ✓" : "+ Select Pack"}</button>
-                  <button type="button" class="copy-btn" data-pack-copy="${escapeHtml(p.name)}">Copy URLs</button>
-                </div>
-              </div>
-            </div>
-          `;
-        })
-        .join("")
-    );
+              </details>
+            `
+          )
+          .join("")
+      );
+    } else {
+      sections.push(packs.map(renderPackCardHtml).join(""));
+    }
   }
 
   root.innerHTML = sections.length

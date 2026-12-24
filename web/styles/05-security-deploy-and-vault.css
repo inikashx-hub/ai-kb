@@ -99,3 +99,64 @@
   border-radius: var(--radius);
   padding: 10px 12px;
 }
+
+/* Browser Gemini API Key Vault */
+.keys-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.keys-head-row > label {
+  flex: 1 1 0;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.keys-head-row > .batch-btn,
+.keys-head-row > .btns,
+.keys-head-row > .meta-tag {
+  flex-shrink: 0;
+}
+
+.key-vault-warn {
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #fde68a;
+}
+
+.key-vault-textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.key-vault-textarea.masked {
+  -webkit-text-security: disc;
+}
+
+.key-vault-list {
+  display: grid;
+  gap: 8px;
+}
+
+@media (max-width: 899px) {
+  .key-vault-textarea {
+    font-size: 16px;
+  }
+}
+
+

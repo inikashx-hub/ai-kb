@@ -4,14 +4,19 @@ import type * as HelpersModule from "./helpers.js";
 
 const helpers = (await import("../../../web/dist/core/helpers.js" as string)) as typeof HelpersModule;
 const {
+  TUTOR_SHEET_IDS,
   buildPackFetchUrls,
+  computeHorizontalScrollEdges,
   extractRepoRelPath,
+  formatComposerToolsSummary,
   highlightTermsHtml,
   pluralize,
   resolveAudioFallbackUrl,
   resolveAudioTrackUrl,
   resolveSiteUrl,
   setBannerNotice,
+  syncHorizontalScrollFade,
+  syncTutorSheetChrome,
 } = helpers;
 
 test("extractRepoRelPath strips raw GitHub, B2 CDN prefixes, and leading slashes", () => {
@@ -113,4 +118,54 @@ test("pluralize handles singular, zero, and plural counts cleanly", () => {
 
 test("setBannerNotice returns cleanly without DOM", () => {
   assert.doesNotThrow(() => setBannerNotice("missingId", "Saved", "ok"));
+});
+
+test("formatComposerToolsSummary summarizes active scope and flags concisely", () => {
+  assert.equal(formatComposerToolsSummary(), "Auto");
+  assert.equal(
+    formatComposerToolsSummary({ topicScope: "", toolSearch: true }),
+    "Auto · Tool Search"
+  );
+  assert.equal(
+    formatComposerToolsSummary({
+      topicScope: "  Adjectives  ",
+      artifactMode: true,
+      visualArtifacts: true,
+      toolSearch: false,
+      background: true,
+    }),
+    "Adjectives · Artifacts · Visual · Background"
+  );
+});
+
+test("TUTOR_SHEET_IDS includes audited inline popovers and syncTutorSheetChrome is safe without DOM", () => {
+  assert.equal(TUTOR_SHEET_IDS.includes("tutorRoutingPopover"), true);
+  assert.equal(TUTOR_SHEET_IDS.includes("tutorLibraryHub"), true);
+  assert.equal(TUTOR_SHEET_IDS.includes("tutorHashropePopover"), true);
+  assert.equal(TUTOR_SHEET_IDS.includes("tutorNotifPopover"), true);
+  assert.equal(syncTutorSheetChrome("tutorRoutingPopover"), false);
+});
+
+test("computeHorizontalScrollEdges detects left and right overflow accurately", () => {
+  assert.deepEqual(
+    computeHorizontalScrollEdges({ scrollLeft: 0, scrollWidth: 320, clientWidth: 320 }),
+    { left: false, right: false }
+  );
+  assert.deepEqual(
+    computeHorizontalScrollEdges({ scrollLeft: 0, scrollWidth: 322, clientWidth: 320 }),
+    { left: false, right: false }
+  );
+  assert.deepEqual(
+    computeHorizontalScrollEdges({ scrollLeft: 0, scrollWidth: 500, clientWidth: 320 }),
+    { left: false, right: true }
+  );
+  assert.deepEqual(
+    computeHorizontalScrollEdges({ scrollLeft: 40, scrollWidth: 500, clientWidth: 320 }),
+    { left: true, right: true }
+  );
+  assert.deepEqual(
+    computeHorizontalScrollEdges({ scrollLeft: 180, scrollWidth: 500, clientWidth: 320 }),
+    { left: true, right: false }
+  );
+  assert.deepEqual(syncHorizontalScrollFade(null), { left: false, right: false });
 });

@@ -11,7 +11,7 @@ import {
   safeSet,
   tutorThreadAbortMap,
 } from "../core/state.js";
-import { copyText, domEl, resolveSiteUrl, setBannerNotice } from "../core/helpers.js";
+import { copyText, domEl, formatComposerToolsSummary, resolveSiteUrl, setBannerNotice, syncTutorSheetChrome } from "../core/helpers.js";
 import { escapeHtml } from "../../lib/studio-core.mjs";
 import { isStudyArtifactUri } from "../../lib/mcp-protocol-core.mjs";
 import {
@@ -925,6 +925,7 @@ export function setContextPopoverOpen(open: boolean): void {
     if (appState.tutorSurfaceOpen) setSurfacePopoverOpen(false);
     void refreshContextInspector();
   }
+  syncTutorSheetChrome(appState.tutorContextOpen ? "tutorContextPopover" : "");
 }
 
 export function setRewindPopoverOpen(open: boolean): void {
@@ -938,6 +939,7 @@ export function setRewindPopoverOpen(open: boolean): void {
     if (appState.tutorSurfaceOpen) setSurfacePopoverOpen(false);
     void refreshRewindCheckpoints();
   }
+  syncTutorSheetChrome(appState.tutorRewindOpen ? "tutorRewindPopover" : "");
 }
 
 export function setCodeIntelTab(tab: "lsp" | "security" | "stack" | "ship" | "stratum"): void {
@@ -983,6 +985,7 @@ export function setCodeIntelPopoverOpen(open: boolean, tab?: "lsp" | "security" 
     if (appState.tutorSurfaceOpen) setSurfacePopoverOpen(false);
     setCodeIntelTab(tab || (appState.tutorCodeIntelTab as any) || "lsp");
   }
+  syncTutorSheetChrome(appState.tutorCodeIntelOpen ? "tutorCodeIntelPopover" : "");
 }
 
 // ============================================================================
@@ -1020,6 +1023,7 @@ export function setExtPopoverOpen(open: boolean, tab?: "hooks" | "skills" | "tea
     if (appState.tutorSurfaceOpen) setSurfacePopoverOpen(false);
     setExtTab(tab || (appState.tutorExtTab as any) || "hooks");
   }
+  syncTutorSheetChrome(appState.tutorExtOpen ? "tutorExtPopover" : "");
 }
 
 export async function refreshHooksView(): Promise<void> {
@@ -4136,16 +4140,45 @@ export function initTutorBindings(): void {
     toggleTemporaryChatMode(false);
   });
 
+  const closeAllTutorSheets = () => {
+    appState.tutorRoutingOpen = false;
+    domEl("tutorRoutingPopover")?.classList.add("hidden");
+    domEl("tutorRoutingBtn")?.setAttribute("aria-expanded", "false");
+    appState.tutorLibraryOpen = false;
+    renderTutorLibraryHub();
+    appState.tutorHashropeOpen = false;
+    domEl("tutorHashropePopover")?.classList.add("hidden");
+    domEl("tutorHashropeMetaBtn")?.setAttribute("aria-expanded", "false");
+    appState.tutorNotifOpen = false;
+    renderTutorAlertsUi();
+    appState.tutorRemindOpen = false;
+    renderTutorRemindPopover();
+    appState.tutorShareOpen = false;
+    renderTutorSharePopover();
+    if (appState.tutorContextOpen) setContextPopoverOpen(false);
+    if (appState.tutorRewindOpen) setRewindPopoverOpen(false);
+    if (appState.tutorCodeIntelOpen) setCodeIntelPopoverOpen(false);
+    if (appState.tutorExtOpen) setExtPopoverOpen(false);
+    syncTutorSheetChrome();
+  };
+
+  domEl("tutorSheetBackdrop")?.addEventListener("click", (e: Event) => {
+    e.stopPropagation();
+    closeAllTutorSheets();
+  });
+
   domEl("tutorRoutingBtn")?.addEventListener("click", () => {
     appState.tutorRoutingOpen = !appState.tutorRoutingOpen;
     domEl("tutorRoutingPopover")?.classList.toggle("hidden", !appState.tutorRoutingOpen);
     domEl("tutorRoutingBtn")?.setAttribute("aria-expanded", String(appState.tutorRoutingOpen));
     renderTutorRoutingPopover();
+    syncTutorSheetChrome(appState.tutorRoutingOpen ? "tutorRoutingPopover" : "");
   });
   domEl("tutorRoutingCloseBtn")?.addEventListener("click", () => {
     appState.tutorRoutingOpen = false;
     domEl("tutorRoutingPopover")?.classList.add("hidden");
     domEl("tutorRoutingBtn")?.setAttribute("aria-expanded", "false");
+    syncTutorSheetChrome();
   });
 
   domEl("tutorLibraryBtn")?.addEventListener("click", () => {
@@ -4162,11 +4195,13 @@ export function initTutorBindings(): void {
     domEl("tutorHashropePopover")?.classList.toggle("hidden", !appState.tutorHashropeOpen);
     domEl("tutorHashropeMetaBtn")?.setAttribute("aria-expanded", String(appState.tutorHashropeOpen));
     renderTutorHashropeMeta();
+    syncTutorSheetChrome(appState.tutorHashropeOpen ? "tutorHashropePopover" : "");
   });
   domEl("tutorHashropeCloseBtn")?.addEventListener("click", () => {
     appState.tutorHashropeOpen = false;
     domEl("tutorHashropePopover")?.classList.add("hidden");
     domEl("tutorHashropeMetaBtn")?.setAttribute("aria-expanded", "false");
+    syncTutorSheetChrome();
   });
 
   domEl("tutorNotifBtn")?.addEventListener("click", () => {
@@ -4199,14 +4234,40 @@ export function initTutorBindings(): void {
   const closeActionsMenu = () => {
     appState.tutorActionsMoreOpen = false;
     domEl("tutorActionsMoreMenu")?.classList.add("hidden");
+    domEl("tutorActionsBackdrop")?.classList.add("hidden");
     domEl("tutorActionsMoreBtn")?.setAttribute("aria-expanded", "false");
   };
 
   domEl("tutorActionsMoreBtn")?.addEventListener("click", (e: Event) => {
     e.stopPropagation();
     appState.tutorActionsMoreOpen = !appState.tutorActionsMoreOpen;
-    domEl("tutorActionsMoreMenu")?.classList.toggle("hidden", !appState.tutorActionsMoreOpen);
+    const menu = domEl("tutorActionsMoreMenu");
+    menu?.classList.toggle("hidden", !appState.tutorActionsMoreOpen);
+    domEl("tutorActionsBackdrop")?.classList.toggle("hidden", !appState.tutorActionsMoreOpen);
     domEl("tutorActionsMoreBtn")?.setAttribute("aria-expanded", String(appState.tutorActionsMoreOpen));
+    if (appState.tutorActionsMoreOpen && menu) {
+      menu.scrollTop = 0;
+    }
+  });
+  domEl("tutorActionsBackdrop")?.addEventListener("click", (e: Event) => {
+    e.stopPropagation();
+    closeActionsMenu();
+  });
+  domEl("tutorActionsCloseBtn")?.addEventListener("click", (e: Event) => {
+    e.stopPropagation();
+    closeActionsMenu();
+    domEl("tutorActionsMoreBtn")?.focus();
+  });
+  document.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (e.key !== "Escape") return;
+    if (appState.tutorActionsMoreOpen) {
+      closeActionsMenu();
+      domEl("tutorActionsMoreBtn")?.focus();
+      return;
+    }
+    if (syncTutorSheetChrome()) {
+      closeAllTutorSheets();
+    }
   });
   document.addEventListener("click", (e: any) => {
     const wrap = domEl("tutorActionsMoreWrap");
@@ -4214,6 +4275,64 @@ export function initTutorBindings(): void {
       closeActionsMenu();
     }
   });
+
+  domEl("tutorMenuRoutingBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    appState.tutorRoutingOpen = true;
+    domEl("tutorRoutingPopover")?.classList.remove("hidden");
+    domEl("tutorRoutingBtn")?.setAttribute("aria-expanded", "true");
+    renderTutorRoutingPopover();
+    syncTutorSheetChrome("tutorRoutingPopover");
+  });
+  domEl("tutorMenuLibraryBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    appState.tutorLibraryOpen = true;
+    renderTutorLibraryHub();
+  });
+  domEl("tutorMenuNotifBtn")?.addEventListener("click", () => {
+    closeActionsMenu();
+    appState.tutorNotifOpen = true;
+    renderTutorAlertsUi();
+  });
+
+  const tutorComposerEl = domEl("tutorComposer");
+  const toolsToggleBtn = domEl("tutorComposerToolsBtn");
+  const toolsSummaryEl = domEl("tutorComposerToolsSummary");
+  const updateComposerToolsSummary = () => {
+    if (!toolsSummaryEl) return;
+    const scopeEl = domEl("tutorTopicScope") as HTMLSelectElement | null;
+    const artEl = domEl("tutorArtifactModeCheck") as HTMLInputElement | null;
+    const visEl = domEl("tutorVisualArtifactCheck") as HTMLInputElement | null;
+    const toolEl = domEl("tutorToolsCheck") as HTMLInputElement | null;
+    const bgEl = domEl("tutorBgModeCheck") as HTMLInputElement | null;
+    const selectedLabel = scopeEl?.value
+      ? (scopeEl.selectedOptions?.[0]?.textContent || scopeEl.value).trim()
+      : "";
+    toolsSummaryEl.textContent = formatComposerToolsSummary({
+      topicScope: selectedLabel,
+      artifactMode: Boolean(artEl?.checked),
+      visualArtifacts: Boolean(visEl?.checked),
+      toolSearch: Boolean(toolEl?.checked),
+      background: Boolean(bgEl?.checked),
+    });
+  };
+  toolsToggleBtn?.addEventListener("click", () => {
+    if (!tutorComposerEl) return;
+    const isOpen = tutorComposerEl.classList.toggle("tools-open");
+    toolsToggleBtn.setAttribute("aria-expanded", String(isOpen));
+    toolsToggleBtn.textContent = isOpen ? "− Hide Tools" : "+ Tools";
+    updateComposerToolsSummary();
+  });
+  for (const id of [
+    "tutorTopicScope",
+    "tutorArtifactModeCheck",
+    "tutorVisualArtifactCheck",
+    "tutorToolsCheck",
+    "tutorBgModeCheck",
+  ]) {
+    domEl(id)?.addEventListener("change", updateComposerToolsSummary);
+  }
+  updateComposerToolsSummary();
 
   domEl("tutorBriefBtn")?.addEventListener("click", () => {
     closeActionsMenu();

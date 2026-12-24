@@ -162,7 +162,12 @@ export function renderActiveDomainPackChrome(): void {
     }
   });
   document.querySelectorAll('#navMoreMenu [data-mode="journey"]').forEach(el => {
-    el.textContent = scope.navJourneyLabel;
+    const labelEl = el.querySelector("span");
+    if (labelEl) {
+      labelEl.textContent = scope.navJourneyLabel;
+    } else {
+      el.textContent = scope.navJourneyLabel;
+    }
   });
   const moreMenu = domEl("navMoreMenu");
   if (moreMenu) moreMenu.setAttribute("aria-label", scope.moreMenuAriaLabel);
@@ -199,7 +204,11 @@ export function renderActiveDomainPackChrome(): void {
   }
   domEl("openCodeIdeLink")?.classList.toggle("hidden", !scope.isCodePack);
   const mobileArtTab = domEl("tutorMobileArtTab");
-  if (mobileArtTab) mobileArtTab.textContent = scope.mobileArtifactsLabel;
+  if (mobileArtTab) {
+    const label = String(scope.mobileArtifactsLabel || (scope.isCodePack ? "Artifacts / Code" : "Artifacts")).trim();
+    mobileArtTab.textContent = label;
+    mobileArtTab.classList.toggle("hidden", !label);
+  }
 
   // Gate Context Inspector repo rules, coder routing row, Plan Mode banner, and tooltips
   const ctxPopover = domEl("tutorContextPopover");

@@ -2,7 +2,7 @@
 <html lang="en" data-root="./">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>AI KB — 5-Layer MUVERA Search, Topic Continuity &amp; SBI PO</title>
   <meta name="description" content="5-Layer MUVERA Search, Topic Continuity, Semantic Clusters, Active Recall Studio, Journey &amp; Mistake Tracker, and SBI PO Audio &amp; Interview Practice." />
   <meta property="og:title" content="AI KB — 5-Layer MUVERA Search, Topic Continuity &amp; SBI PO" />
@@ -54,7 +54,6 @@
           <div class="domain-pack-popover hidden" id="domainPackPopover" role="menu" aria-label="Switch active Domain Pack"></div>
         </div>
         <div class="domain-pack-bar-actions">
-          <span class="brand-sub" id="subInfo"></span>
           <span class="meta domain-pack-tagline" id="domainPackActiveTagline">Banking Exam Prep · 5 Subject Slots · Prelims &amp; Mains Depth</span>
           <span class="offline-flag hidden" id="pwaOfflineFlag">Offline</span>
           <button type="button" class="batch-btn hidden" id="pwaInstallBtn" title="Install app for offline study &amp; push alerts">Install</button>
@@ -62,7 +61,10 @@
           <button type="button" class="batch-btn" id="topbarAuthBtn" aria-expanded="false" aria-controls="authWorkspaceModal">Sign In</button>
         </div>
       </div>
-      <div class="quick hidden" id="quickBar"></div>
+      <div class="ws-meta-row">
+        <span class="brand-sub" id="subInfo"></span>
+        <div class="quick hidden" id="quickBar"></div>
+      </div>
       <div class="tabs hidden" id="examTabs" style="margin-bottom:0;"></div>
     </div>
 
@@ -79,8 +81,10 @@
     </div>
 
     <section id="view-packs" class="hidden">
-      <input class="search" id="searchBox" type="search" placeholder="Filter topics, chapters, or sessions..." aria-label="Filter packs and topics" />
-      <div class="tabs" id="subjectTabs"></div>
+      <div class="packs-sticky-bar">
+        <input class="search" id="searchBox" type="search" placeholder="Filter topics, chapters, or sessions..." aria-label="Filter packs and topics" />
+        <div class="tabs" id="subjectTabs"></div>
+      </div>
       <div id="listRoot"></div>
     </section>
 
@@ -109,10 +113,18 @@
           <button type="button" class="batch-btn" id="tutorSplitToggleBtn" aria-expanded="false" aria-controls="tutorSplitPane" title="Compare two threads side by side on desktop">Split View</button>
           <button type="button" class="batch-btn" id="tutorNotifBtn" aria-expanded="false" aria-controls="tutorNotifPopover" title="Alerts, reminders, and worker updates">Alerts</button>
           <div class="nav-more-wrap tutor-actions-more-wrap" id="tutorActionsMoreWrap">
-            <button type="button" class="batch-btn" id="tutorActionsMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="tutorActionsMoreMenu">Actions &#9662;</button>
+            <button type="button" class="batch-btn" id="tutorActionsMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="tutorActionsMoreMenu">Actions <span class="tutor-actions-alert-dot hidden" id="tutorActionsAlertDot" aria-hidden="true"></span>&#9662;</button>
+            <div class="tutor-actions-backdrop hidden" id="tutorActionsBackdrop" aria-hidden="true"></div>
             <div class="tutor-actions-more-menu hidden" id="tutorActionsMoreMenu" role="menu" aria-label="Thread actions">
+              <div class="tutor-actions-sheet-head">
+                <strong>Thread Actions</strong>
+                <button type="button" class="batch-btn tutor-actions-sheet-close" id="tutorActionsCloseBtn" aria-label="Close thread actions">Done</button>
+              </div>
               <button type="button" class="nav-more-item" id="tutorMenuNewChatBtn" role="menuitem">New Chat</button>
               <button type="button" class="nav-more-item" id="tutorMenuTempChatBtn" aria-checked="false" role="menuitemcheckbox">Temporary Chat</button>
+              <button type="button" class="nav-more-item tutor-menu-mobile-only" id="tutorMenuRoutingBtn" role="menuitem">Routing</button>
+              <button type="button" class="nav-more-item tutor-menu-mobile-only" id="tutorMenuLibraryBtn" role="menuitem">Library</button>
+              <button type="button" class="nav-more-item tutor-menu-mobile-only" id="tutorMenuNotifBtn" role="menuitem">Alerts</button>
               <button type="button" class="nav-more-item" id="tutorDeleteChatMenuBtn" role="menuitem">Delete Chat</button>
               <button type="button" class="nav-more-item" id="tutorBriefBtn" aria-expanded="false" aria-controls="homeBriefStrip" role="menuitem">Brief</button>
               <button type="button" class="nav-more-item" id="tutorPinThreadBtn" aria-checked="false" role="menuitemcheckbox">Pin Thread</button>
@@ -171,6 +183,8 @@
           </div>
         </div>
       </div>
+
+      <div class="tutor-sheet-backdrop hidden" id="tutorSheetBackdrop" aria-hidden="true"></div>
 
       <div id="tutorHashropePopover" class="tutor-routing-popover tutor-hashrope-popover hidden" role="region" aria-label="Hashrope context lineage and deduplication">
         <div class="tutor-routing-head">
@@ -1110,8 +1124,12 @@
 
           <div class="tutor-citation-drawer hidden" id="tutorCitationDrawer"></div>
 
-          <div class="tutor-composer">
-            <div class="tutor-composer-meta">
+          <div class="tutor-composer" id="tutorComposer">
+            <div class="tutor-composer-tools-bar" id="tutorComposerToolsBar">
+              <button type="button" class="batch-btn tutor-composer-tools-toggle" id="tutorComposerToolsBtn" aria-expanded="false" aria-controls="tutorComposerMeta">+ Tools</button>
+              <span class="meta tutor-composer-tools-summary" id="tutorComposerToolsSummary">Auto · Tool Search</span>
+            </div>
+            <div class="tutor-composer-meta" id="tutorComposerMeta">
               <select id="tutorTopicScope" aria-label="Scope retrieval to topic">
                 <option value="">Auto-Retrieve All Topics</option>
               </select>
@@ -2013,9 +2031,9 @@
 
       <div class="studio-subnav">
         <div class="segmented" role="tablist" aria-label="Studio modes">
-          <button type="button" class="seg-btn active" id="tabFlashcardsBtn" role="tab" aria-selected="true">Active Recall Flashcards</button>
-          <button type="button" class="seg-btn" id="tabQuizBtn" role="tab" aria-selected="false">Daily Brief Timed Quiz</button>
-          <button type="button" class="seg-btn" id="tabCalcBtn" role="tab" aria-selected="false">Rapid Calc</button>
+          <button type="button" class="seg-btn active" id="tabFlashcardsBtn" role="tab" aria-selected="true" title="Active Recall Flashcards">Flashcards</button>
+          <button type="button" class="seg-btn" id="tabQuizBtn" role="tab" aria-selected="false" title="Daily Brief Timed Quiz">Timed Quiz</button>
+          <button type="button" class="seg-btn" id="tabCalcBtn" role="tab" aria-selected="false" title="Rapid Calc Speed Arithmetic">Rapid Calc</button>
         </div>
         <div class="btns" id="studioExportWrap">
           <button type="button" class="batch-btn hidden" id="studioBackNavBtn">&larr; Back</button>
@@ -2092,7 +2110,7 @@
         <button type="button" class="idx-btn copy-btn" id="deepSearchBtn" title="Run MUVERA FDE + Multi-Vector Chamfer + RRF + MMR">Deep Search</button>
         <button type="button" class="idx-btn copy-btn" id="exactGrepBtn" title="Direct Symbolic &amp; Exact Corpus Grep across Shards &amp; Packs">Exact Grep</button>
         <button type="button" class="good-btn" id="aiStudioRouteBtn" title="Run Step-1 Mini Search Catalog Router (Flash-Lite @ HIGH or Offline BM25F) for Google AI Studio">AI Studio Route</button>
-        <button type="button" id="photoSearchBtn" title="Search using a question photo or screenshot">Photo</button>
+        <button type="button" class="batch-btn" id="photoSearchBtn" title="Search using a question photo or screenshot">Photo</button>
         <input type="file" id="photoSearchInput" accept="image/*" class="hidden" />
       </div>
       <div class="tabs" id="docSearchSubjTabs"></div>
@@ -2121,7 +2139,7 @@
       <div class="toggle-row">
         <div>
           <div class="title" id="initiationToggleLabel">Conversation Initiation Mode (Rapid-Fire)</div>
-          <div class="meta">Focus on the first 5s: 0 ms hardware TTS prompts, voice-onset delay timer, and <code class="inline-code">thinkingLevel: MINIMAL</code> when live.</div>
+          <div class="meta">Focus on the first 5s: instant spoken prompts, voice-onset delay timer, and low-latency live coaching.</div>
         </div>
         <label class="switch">
           <input type="checkbox" role="switch" id="initiationToggle" aria-labelledby="initiationToggleLabel" checked />
@@ -2155,8 +2173,8 @@
 
           <label class="meta" for="coachModeSelect"><strong>Transport Mode (4G vs Wi-Fi):</strong></label>
           <select id="coachModeSelect" style="margin-top:4px;">
-            <option value="rapid-deck">Rapid-Fire Local Deck (0 ms on 4G · Batch AI Audit)</option>
-            <option value="lite-4g">4G Ultra-Light Live (~2 KB/turn · MINIMAL)</option>
+            <option value="rapid-deck">Rapid-Fire Local Deck (Offline · Batch Audit)</option>
+            <option value="lite-4g">4G Ultra-Light Live (~2 KB/turn · Low Latency)</option>
             <option value="gemini4-live">Gemini Live Voice (Streaming + Hybrid VAD)</option>
             <option value="phonic-11">Phonic 1.1 Realism (Optional Paid · pcm_8000)</option>
           </select>
@@ -2176,7 +2194,7 @@
               <input type="text" id="phonicMinterUrl" placeholder="Optional: Token Minter Web App URL" />
               <div class="btns">
                 <button type="button" class="good-btn" id="savePhonicBtn">Save Phonic Config</button>
-                <button type="button" id="clearPhonicBtn">Clear Phonic</button>
+                <button type="button" class="batch-btn" id="clearPhonicBtn">Clear Phonic</button>
               </div>
               <div class="meta" id="phonicStatusMsg"></div>
             </div>
@@ -2193,10 +2211,10 @@
             <div class="meta" id="scenarioCat"></div>
           </div>
           <div class="btns">
-            <button type="button" id="speakPromptBtn">Ask Aloud</button>
-            <button type="button" id="prevScenarioBtn">Prev Prompt</button>
-            <button type="button" id="nextScenarioBtn">Next Prompt</button>
-            <button type="button" id="toggleHintBtn">Show Framework</button>
+            <button type="button" class="batch-btn" id="speakPromptBtn">Ask Aloud</button>
+            <button type="button" class="batch-btn" id="prevScenarioBtn">Prev Prompt</button>
+            <button type="button" class="batch-btn" id="nextScenarioBtn">Next Prompt</button>
+            <button type="button" class="batch-btn" id="toggleHintBtn">Show Framework</button>
           </div>
         </div>
         <div style="margin-top:10px;font-size:0.95rem;" id="scenarioPrompt"></div>
@@ -2204,9 +2222,9 @@
 
         <div style="margin-top:12px;">
           <div class="btns" id="drillActionBtns">
-            <button type="button" class="copy-btn" id="startDrillBtn">Rapid-Fire Go (0 ms)</button>
+            <button type="button" class="copy-btn" id="startDrillBtn">Start Rapid-Fire Drill</button>
             <button type="button" class="rec-btn hidden" id="stopDrillBtn">Done Answering</button>
-            <button type="button" class="hidden" id="stopBlitzBtn">Stop Blitz</button>
+            <button type="button" class="rec-btn hidden" id="stopBlitzBtn">Stop Blitz</button>
             <button type="button" class="good-btn hidden" id="aiAnalyzeBtn">Audit Answer</button>
             <button type="button" class="idx-btn copy-btn hidden" id="decisionScoreBtn">Rubric Score (Decision-1)</button>
             <button type="button" class="idx-btn copy-btn hidden" id="blitzRunBtn">Start 6-Q Blitz</button>
@@ -2215,18 +2233,18 @@
 
             <button type="button" class="idx-btn copy-btn hidden" id="lite4gStartBtn">Start 4G Panelist</button>
             <button type="button" class="rec-btn hidden" id="lite4gTurnBtn">Speak Reply (4G Lite)</button>
-            <button type="button" class="hidden" id="lite4gStopBtn">End 4G Round</button>
+            <button type="button" class="rec-btn hidden" id="lite4gStopBtn">End 4G Round</button>
 
             <button type="button" class="idx-btn copy-btn hidden" id="liveConnectBtn">Connect Voice</button>
             <button type="button" class="rec-btn hidden" id="livePttBtn">Push-to-Talk</button>
-            <button type="button" class="hidden" id="liveDisconnectBtn">End Call</button>
+            <button type="button" class="rec-btn hidden" id="liveDisconnectBtn">End Call</button>
           </div>
           <div class="btns hidden" id="lite4gFallbackRow" style="margin-top:8px;">
             <input type="text" id="lite4gTextInput" placeholder="Optional quick reply if mic STT is blocked..." style="margin:0;flex:1;" />
             <button type="button" class="copy-btn" id="lite4gSendTextBtn">Send</button>
           </div>
           <div class="meter-wrap"><div class="meter-fill" id="micMeter"></div></div>
-          <div class="meta" id="drillTimerLine">Ready. Pick Rapid-Fire Deck (0 ms on 4G) or enable Live AI Coach above.</div>
+          <div class="meta" id="drillTimerLine">Ready. Pick Rapid-Fire Deck or enable Live AI Coach above.</div>
           <audio id="userPlayback" controls class="hidden"></audio>
         </div>
 
@@ -2269,8 +2287,8 @@
         </div>
 
         <div style="margin-top:12px;">
-          <div class="keys-head-row" style="align-items:center;margin-bottom:6px;">
-            <label class="meta" for="browserKeysInput" style="flex:1;min-width:200px;"><strong>Gemini API Keys (one per line, comma, or semicolon — tried in order 1..N):</strong></label>
+          <div class="keys-head-row" style="margin-bottom:6px;">
+            <label class="meta" for="browserKeysInput"><strong>Gemini API Keys (one per line, comma, or semicolon — tried in order 1..N):</strong></label>
             <button type="button" class="batch-btn" id="toggleKeysMaskBtn" aria-label="Reveal API keys" aria-pressed="false">Show Keys</button>
           </div>
           <textarea
@@ -2327,12 +2345,12 @@
 
         <div class="mcp-nav-row">
           <div class="segmented mcp-subtab-bar" id="mcpSubTabBar" role="tablist" aria-label="MCP control plane sections">
-            <button type="button" class="seg-btn active" id="mcpSubTabBtnMarketplace" role="tab" aria-selected="true" data-mcp-subtab="marketplace">Connectors &amp; Marketplace</button>
-            <button type="button" class="seg-btn" id="mcpSubTabBtnPlayground" role="tab" aria-selected="false" data-mcp-subtab="playground">Playground &amp; Resources</button>
-            <button type="button" class="seg-btn" id="mcpSubTabBtnSecurity" role="tab" aria-selected="false" data-mcp-subtab="security">Security &amp; Lineage</button>
-            <button type="button" class="seg-btn" id="mcpSubTabBtnPool" role="tab" aria-selected="false" data-mcp-subtab="pool">Pool &amp; Tasks</button>
-            <button type="button" class="seg-btn" id="mcpSubTabBtnBenchmarks" role="tab" aria-selected="false" data-mcp-subtab="benchmarks">Reliability &amp; Benchmarks</button>
-            <button type="button" class="seg-btn" id="mcpSubTabBtnDesign" role="tab" aria-selected="false" data-mcp-subtab="design">Tool Design &amp; Routing</button>
+            <button type="button" class="seg-btn active" id="mcpSubTabBtnMarketplace" role="tab" aria-selected="true" data-mcp-subtab="marketplace" data-desktop-label="Connectors &amp; Marketplace" data-mobile-label="Connectors">Connectors &amp; Marketplace</button>
+            <button type="button" class="seg-btn" id="mcpSubTabBtnPlayground" role="tab" aria-selected="false" data-mcp-subtab="playground" data-desktop-label="Playground &amp; Resources" data-mobile-label="Playground">Playground &amp; Resources</button>
+            <button type="button" class="seg-btn" id="mcpSubTabBtnSecurity" role="tab" aria-selected="false" data-mcp-subtab="security" data-desktop-label="Security &amp; Lineage" data-mobile-label="Security">Security &amp; Lineage</button>
+            <button type="button" class="seg-btn" id="mcpSubTabBtnPool" role="tab" aria-selected="false" data-mcp-subtab="pool" data-desktop-label="Pool &amp; Tasks" data-mobile-label="Pool &amp; Tasks">Pool &amp; Tasks</button>
+            <button type="button" class="seg-btn" id="mcpSubTabBtnBenchmarks" role="tab" aria-selected="false" data-mcp-subtab="benchmarks" data-desktop-label="Reliability &amp; Benchmarks" data-mobile-label="Benchmarks">Reliability &amp; Benchmarks</button>
+            <button type="button" class="seg-btn" id="mcpSubTabBtnDesign" role="tab" aria-selected="false" data-mcp-subtab="design" data-desktop-label="Tool Design &amp; Routing" data-mobile-label="Routing">Tool Design &amp; Routing</button>
           </div>
           <div class="mcp-scope-bar hidden" id="mcpConnectorScopeBar">
             <label class="meta" for="mcpInspectedConnectorSelect"><strong>Inspected Server</strong></label>
@@ -4332,22 +4350,71 @@
     <button type="button" class="mobile-nav-btn" id="mobileNavMoreBtn" aria-expanded="false" aria-haspopup="menu" aria-controls="navMoreMenu">More &#9662;</button>
   </nav>
 
+  <div class="nav-more-backdrop hidden" id="navMoreBackdrop" aria-hidden="true"></div>
   <div class="nav-more-menu hidden" id="navMoreMenu" role="menu" aria-label="Additional study tools">
-    <button type="button" class="nav-more-item nav-more-mobile-only" data-mode="tasks" id="mobileNavTasksBtn" role="menuitem">Tasks</button>
-    <button type="button" class="nav-more-item nav-more-mobile-only" data-mode="mcp" id="mobileNavMcpBtn" role="menuitem">MCP</button>
-    <button type="button" class="nav-more-item nav-more-mobile-only" data-mode="playground" id="mobileNavPlaygroundBtn" role="menuitem">Playground</button>
-    <button type="button" class="nav-more-item" data-mode="search" role="menuitem">Search</button>
-    <button type="button" class="nav-more-item" data-mode="semantic" role="menuitem">Clusters</button>
-    <button type="button" class="nav-more-item" data-mode="journey" role="menuitem">Journey</button>
-    <button type="button" class="nav-more-item" data-mode="audio" role="menuitem">Audio</button>
-    <button type="button" class="nav-more-item" data-mode="keys" id="navKeysBtn" role="menuitem">Keys</button>
-    <button type="button" class="nav-more-item nav-more-divider" id="navOpenInspectorBtn" role="menuitem">Advanced Inspector...</button>
+    <div class="nav-more-sheet-head">
+      <span class="nav-more-handle" aria-hidden="true"></span>
+      <div class="nav-more-sheet-title-row">
+        <strong>More Tools</strong>
+        <button type="button" class="batch-btn nav-more-close-btn" id="navMoreCloseBtn" aria-label="Close navigation menu">Done</button>
+      </div>
+    </div>
+
+    <div class="nav-more-group nav-more-group-mobile-only" role="group" aria-label="Workspace">
+      <div class="nav-more-group-label">Workspace</div>
+      <div class="nav-more-tile-grid">
+        <button type="button" class="nav-more-item nav-more-tile" data-mode="tasks" id="mobileNavTasksBtn" role="menuitem">
+          <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m8 11 2 2 4-4"/><path d="M8 16h8"/></svg>
+          <span>Tasks</span>
+        </button>
+        <button type="button" class="nav-more-item nav-more-tile" data-mode="mcp" id="mobileNavMcpBtn" role="menuitem">
+          <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48 2.83-2.83"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>MCP</span>
+        </button>
+        <button type="button" class="nav-more-item nav-more-tile" data-mode="playground" id="mobileNavPlaygroundBtn" role="menuitem">
+          <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          <span>Playground</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="nav-more-group" role="group" aria-label="Study and research">
+      <div class="nav-more-group-label">Study &amp; Research</div>
+      <button type="button" class="nav-more-item" data-mode="search" role="menuitem">
+        <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span>Search</span>
+      </button>
+      <button type="button" class="nav-more-item" data-mode="semantic" role="menuitem">
+        <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="m8.2 7.2 7.3-.1M7.3 8.1l3.6 7.8M16.7 9.1l-3.6 6.8"/></svg>
+        <span>Clusters</span>
+      </button>
+      <button type="button" class="nav-more-item" data-mode="journey" role="menuitem">
+        <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>
+        <span>Journey</span>
+      </button>
+      <button type="button" class="nav-more-item" data-mode="audio" role="menuitem">
+        <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/></svg>
+        <span>Audio</span>
+      </button>
+    </div>
+
+    <div class="nav-more-group nav-more-group-system" role="group" aria-label="System">
+      <div class="nav-more-group-label">System</div>
+      <button type="button" class="nav-more-item" data-mode="keys" id="navKeysBtn" role="menuitem">
+        <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2M15 8l3 3M17 6l2 2"/></svg>
+        <span>Keys</span>
+      </button>
+      <button type="button" class="nav-more-item nav-more-divider" id="navOpenInspectorBtn" role="menuitem">
+        <svg class="nav-more-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 7v6c0 5 3.4 7.8 8 9 4.6-1.2 8-4 8-9V7l-8-4Z"/><path d="m9 12 2 2 4-4"/></svg>
+        <span>Advanced Inspector...</span>
+      </button>
+    </div>
   </div>
 
   <div class="bar" id="mixBar">
     <div class="bar-info" id="mixInfo">0 URLs selected</div>
     <div class="btns">
-      <button type="button" id="clearMixBtn">Clear</button>
+      <button type="button" class="batch-btn" id="clearMixBtn">Clear</button>
       <button type="button" class="batch-btn" id="openMixPlaygroundBtn">Open in Playground</button>
       <button type="button" class="copy-btn" id="copyMixBtn">Copy Mix</button>
     </div>

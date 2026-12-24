@@ -45,6 +45,108 @@ export function pluralize(count: number, singular: string, plural = `${singular}
   return `${n} ${n === 1 ? singular : plural}`;
 }
 
+export interface ComposerToolsSummaryOptions {
+  topicScope?: string;
+  artifactMode?: boolean;
+  visualArtifacts?: boolean;
+  toolSearch?: boolean;
+  background?: boolean;
+}
+
+export function formatComposerToolsSummary(opts: ComposerToolsSummaryOptions = {}): string {
+  const parts: string[] = [];
+  const topic = String(opts.topicScope || "").trim();
+  parts.push(topic || "Auto");
+  if (opts.artifactMode) parts.push("Artifacts");
+  if (opts.visualArtifacts) parts.push("Visual");
+  if (opts.toolSearch) parts.push("Tool Search");
+  if (opts.background) parts.push("Background");
+  return parts.join(" · ");
+}
+
+export const TUTOR_SHEET_IDS = [
+  "tutorRoutingPopover",
+  "tutorLibraryHub",
+  "tutorHashropePopover",
+  "tutorNotifPopover",
+  "tutorRemindPopover",
+  "tutorSharePopover",
+  "tutorContextPopover",
+  "tutorRewindPopover",
+  "tutorCodeIntelPopover",
+  "tutorExtPopover",
+] as const;
+
+export function syncTutorSheetChrome(resetScrollForId = ""): boolean {
+  const anyOpen = TUTOR_SHEET_IDS.some(id => {
+    const el = domEl(id);
+    return Boolean(el && !el.classList.contains("hidden"));
+  });
+  const backdrop = domEl("tutorSheetBackdrop");
+  if (backdrop) backdrop.classList.toggle("hidden", !anyOpen);
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.toggle("tutor-sheet-open", anyOpen);
+  }
+  if (resetScrollForId) {
+    const target = domEl(resetScrollForId);
+    if (target) target.scrollTop = 0;
+  }
+  return anyOpen;
+}
+
+export const HSCROLL_FADE_SELECTOR =
+  '.ws-meta-row, .tutor-starters, .segmented, .pg-inspector-tabs, .mcp-subtab-bar, .mcp-workbench [role="tablist"], .mcp-panel [role="tablist"], .tabs';
+
+export function computeHorizontalScrollEdges(metrics: {
+  scrollLeft: number;
+  scrollWidth: number;
+  clientWidth: number;
+}): { left: boolean; right: boolean } {
+  const clientWidth = Math.max(0, Number(metrics?.clientWidth) || 0);
+  const scrollWidth = Math.max(0, Number(metrics?.scrollWidth) || 0);
+  const scrollLeft = Math.max(0, Number(metrics?.scrollLeft) || 0);
+  if (clientWidth <= 0 || scrollWidth <= clientWidth + 2) {
+    return { left: false, right: false };
+  }
+  return {
+    left: scrollLeft > 2,
+    right: scrollLeft + clientWidth < scrollWidth - 2,
+  };
+}
+
+export function syncHorizontalScrollFade(el: HTMLElement | null): { left: boolean; right: boolean } {
+  if (!el || !el.classList) return { left: false, right: false };
+  el.classList.add("hscroll-fade");
+  const edges = computeHorizontalScrollEdges({
+    scrollLeft: el.scrollLeft,
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  });
+  el.classList.toggle("can-scroll-left", edges.left);
+  el.classList.toggle("can-scroll-right", edges.right);
+  return edges;
+}
+
+export function bindHorizontalScrollFade(el: HTMLElement | null): void {
+  if (!el) return;
+  syncHorizontalScrollFade(el);
+  if (el.dataset && !el.dataset.hscrollBound) {
+    el.dataset.hscrollBound = "1";
+    el.addEventListener("scroll", () => {
+      syncHorizontalScrollFade(el);
+    }, { passive: true });
+  }
+}
+
+export function refreshAllHorizontalScrollFades(
+  root: ParentNode | null = typeof document !== "undefined" ? document : null
+): void {
+  if (!root) return;
+  for (const el of qsa(HSCROLL_FADE_SELECTOR, root)) {
+    bindHorizontalScrollFade(el as HTMLElement);
+  }
+}
+
 export function resolveSiteUrl(relPath: string): string {
   if (!relPath) return "";
   if (/^https?:\/\//i.test(relPath)) return relPath;

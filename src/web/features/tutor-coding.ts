@@ -10,7 +10,7 @@ import {
   PROJECT_CUSTOM_NOTES_KEY,
   todayIso,
 } from "../core/state.js";
-import { copyText, domEl, resolveSiteUrl } from "../core/helpers.js";
+import { copyText, domEl, resolveSiteUrl, syncTutorSheetChrome } from "../core/helpers.js";
 import { buildTwinDrillPrompt, escapeHtml, isTwinDrillSubject } from "../../lib/studio-core.mjs";
 import { resolveAutonomousCodingProfile } from "../../lib/domain-packs-core.mjs";
 import {
@@ -1211,6 +1211,7 @@ export function renderTutorLibraryHub(): void {
   if (!hub) return;
   hub.classList.toggle("hidden", !appState.tutorLibraryOpen);
   domEl("tutorLibraryBtn")?.setAttribute("aria-expanded", String(Boolean(appState.tutorLibraryOpen)));
+  syncTutorSheetChrome(appState.tutorLibraryOpen ? "tutorLibraryHub" : "");
   if (!appState.tutorLibraryOpen) return;
   const items = filterUnifiedLibrary(getFullLibraryCatalog(), {
     filterGroup: appState.tutorLibFilter || "all",
@@ -1276,7 +1277,16 @@ export function renderTutorAlertsUi(): void {
     btn.textContent = unread ? `Alerts (${unread})` : "Alerts";
     btn.setAttribute("aria-expanded", String(Boolean(appState.tutorNotifOpen)));
   }
+  const menuNotifBtn = domEl("tutorMenuNotifBtn");
+  if (menuNotifBtn) {
+    menuNotifBtn.textContent = unread ? `Alerts (${unread})` : "Alerts";
+  }
+  const alertDot = domEl("tutorActionsAlertDot");
+  if (alertDot) {
+    alertDot.classList.toggle("hidden", unread <= 0);
+  }
   if (pop) pop.classList.toggle("hidden", !appState.tutorNotifOpen);
+  syncTutorSheetChrome(appState.tutorNotifOpen ? "tutorNotifPopover" : "");
   if (sum) sum.textContent = notifs.length ? `${notifs.length} alert(s), ${unread} unread` : "No notifications yet.";
   if (list) {
     list.innerHTML = notifs.length
@@ -1290,6 +1300,7 @@ export function renderTutorRemindPopover(): void {
   const list = domEl("tutorRemindList");
   if (pop) pop.classList.toggle("hidden", !appState.tutorRemindOpen);
   domEl("tutorRemindBtn")?.setAttribute("aria-expanded", String(Boolean(appState.tutorRemindOpen)));
+  syncTutorSheetChrome(appState.tutorRemindOpen ? "tutorRemindPopover" : "");
   if (list) {
     const items = Array.isArray(appState.edgeReminders) ? appState.edgeReminders : [];
     list.innerHTML = items.length
@@ -1303,6 +1314,7 @@ export function renderTutorSharePopover(): void {
   const resEl = domEl("tutorShareResult");
   const anchor = domEl("tutorShareLinkAnchor") as HTMLAnchorElement | null;
   if (pop) pop.classList.toggle("hidden", !appState.tutorShareOpen);
+  syncTutorSheetChrome(appState.tutorShareOpen ? "tutorSharePopover" : "");
   domEl("tutorShareBtn")?.setAttribute("aria-expanded", String(Boolean(appState.tutorShareOpen)));
   if (appState.edgeLastShare?.url && resEl && anchor) {
     resEl.classList.remove("hidden");

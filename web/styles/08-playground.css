@@ -214,8 +214,10 @@
   white-space: nowrap;
 }
 
-.pg-mini-btn:hover:not(:disabled) {
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .pg-mini-btn:hover:not(:disabled) {
+    background: var(--surface-hover);
+  }
 }
 
 .pg-mini-btn:disabled {
@@ -409,6 +411,31 @@
 .pg-axis-row input[type="range"] {
   width: 100%;
   min-width: 0;
+}
+
+@media (max-width: 899px) {
+  section.pg-panel {
+    order: -1;
+  }
+
+  .pg-select,
+  .pg-input,
+  .pg-textarea,
+  .pg-textarea-mono {
+    font-size: 16px;
+  }
+
+  .pg-branch-output {
+    min-height: 96px;
+  }
+
+  .pg-inspector-tabs {
+    scrollbar-width: none;
+  }
+
+  .pg-inspector-tabs::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 /* Keep closed modals and popovers visually hidden even without .hidden class fallback */
