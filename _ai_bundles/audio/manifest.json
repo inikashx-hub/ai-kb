@@ -1,6 +1,74 @@
 {
-  "last_generated_date": "2026-12-24",
+  "last_generated_date": "2026-12-25",
   "tracks": [
+    {
+      "id": "interview-drill-2026-12-25",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO Audio Drill: Master Conversation Openers for Group Exercises and Interviews",
+      "date": "2026-12-25",
+      "topics": [
+        "Group Exercise Conversation Initiation",
+        "PREP Framework",
+        "Opinion-Bridge-Question Framework",
+        "Digital Rupee & Rural Banking",
+        "PSU Bank Social Banking vs Profitability"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-25.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2026-12-25.mp3",
+      "transcript": [
+        "Panelist: Welcome to this SBI PO conversation initiation audio drill. Today we are sharpening your opening responses for group exercises and personal interviews.",
+        "Coach: Opening strong creates an immediate positive impression. By using frameworks like PREP or Opinion-Bridge-Question, candidates can avoid hesitation and guide the discussion smoothly.",
+        "Panelist: Let us try prompt one on Central Bank Digital Currency. Pause the audio after this question and practice opening first: Is the RBI Digital Rupee ready to replace physical cash in rural India?",
+        "Coach: Here is a model opener using the PREP framework. While the Digital Rupee modernizes settlement efficiency, limited rural internet connectivity remains a primary bottleneck. Therefore, offline digital transaction capability must precede any shift away from physical cash.",
+        "Panelist: That point-reason-example structure immediately frames the issue with clarity. It shows the interview panel that you possess both domain awareness and structured thinking.",
+        "Coach: Precisely. In group discussions, delivering a grounded assertion within two sentences prevents candidate overlap and establishes your leadership early on.",
+        "Panelist: Now for prompt two regarding public sector banking strategy. Pause and practice opening this: Should public sector banks prioritize profitability or focus primarily on social financial inclusion?",
+        "Coach: Here is a sharp model opener using the Opinion-Bridge-Question framework. Public sector banks can achieve a sustainable balance because digital banking significantly reduces the cost of serving priority sectors. How effectively can rural branches leverage technology to maintain profitability while broadening financial inclusion?",
+        "Panelist: Ending with an open question invites constructive dialogue while demonstrating collaborative leadership. It turns a standard response into an engaging discussion point.",
+        "Coach: Practice these two-sentence openers until they feel natural. Structure your thoughts quickly, state your point clearly, and take charge of your SBI PO conversation."
+      ],
+      "size_kb": 668.5,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2026-12-25.mp3"
+    },
+    {
+      "id": "daily-briefing-2026-12-25",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Daily Strategy and Trap Drill Summary",
+      "date": "2026-12-25",
+      "topics": [
+        "Syllogism Exclusivity Rules",
+        "Quant Semi-Annual Compounding",
+        "English Participial Adjectives and Comparisons"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-25.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-25.mp3",
+      "transcript": [
+        "Host: Welcome back to the SBI PO 2027 Sprint! We have two hundred thirty-three days to Prelims, and today we are breaking down our high-signal trap drills and core cognitive shifts. Mentor, where are we starting today?",
+        "Mentor: We start with Reasoning syllogisms. The biggest trap aspirants fall into is treating 'Only' and 'Only a few' the same. Remember, 'Only Mobiles are Tablets' means all Tablets are strictly Mobiles, and no other category can ever touch Tablets.",
+        "Host: Right! So if a conclusion asks whether some Laptops could possibly be Tablets, that is completely false because Tablets are locked exclusively to Mobiles!",
+        "Mentor: Spot on. That instant five-second trigger saves you from drawing complex diagrams. Meanwhile, conclusion three states no Tablet is a Charger, which must follow because of that exact exclusivity rule.",
+        "Host: That makes total sense. Now, moving to Quant, we had a semi-annual compound interest versus simple interest problem over a year and a half. What is the execution habit shift here?",
+        "Mentor: Never blindly apply standard three-year annual difference shortcuts! When twenty percent annual interest compounds semi-annually over one and a half years, you get three periods at ten percent, giving an effective rate of thirty-three point one percent.",
+        "Host: Ah, while simple interest gives thirty percent over the same tenure! So the three point one percent difference equals four hundred sixty-five rupees, making the principal fifteen thousand rupees.",
+        "Mentor: Exactly! That shift from standard formulas to effective multi-period rates takes just five seconds to trigger. Now let us touch on our English semantic insights.",
+        "Host: Yes! We saw participial adjectives, like active '-ing' versus passive '-ed' forms, plus critical comparison rules.",
+        "Mentor: Correct. Never describe financial statements as 'bored' when you mean 'boring', because statements do not experience boredom. Also, when comparing, always compare like with like using 'that of', and include 'other' in exclusive comparisons.",
+        "Host: Comparing the climate of city A to 'that of' city B, or saying iron is more precious than 'any other' metal! These triggers keep our accuracy razor-sharp.",
+        "Mentor: That is the daily discipline. Clear your trap drills, build those five-second cognitive triggers, and keep advancing step by step towards SBI PO 2027!"
+      ],
+      "size_kb": 823.0,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-25.mp3"
+    },
     {
       "id": "interview-drill-2026-12-24",
       "kind": "interview",
@@ -536,5 +604,5 @@
       "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-10.mp3"
     }
   ],
-  "updated_at": "2026-12-24T16:39:46Z"
+  "updated_at": "2026-12-25T14:26:50Z"
 }

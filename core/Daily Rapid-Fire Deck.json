@@ -1,54 +1,54 @@
 {
-  "date": "2026-12-24",
-  "model": "gemini-4-hydrogen:high",
+  "date": "2026-12-25",
+  "model": "gemini-3.8-flash:high",
   "items": [
     {
-      "id": "sbi-20261224-01",
-      "category": "Personal / HR",
-      "title": "Why SBI PO & Early-Runway Preparation Strategy",
-      "framework": "Motivation -> Transferable Skill -> Structured 3-Phase Execution",
-      "prompt": "You are preparing well ahead of the 2027 SBI PO cycle. Why do you specifically want to join State Bank of India as a Probationary Officer rather than pursuing a private-sector or non-banking role, and how do you avoid burnout over an 8-month runway?",
-      "sample_opener": "SBI offers unmatched scale across retail, corporate, and rural credit where a PO learns full-cycle risk and operations early; to sustain consistency over an 8-month runway, I anchor my prep in Phase-wise conceptual depth and error-log reviews rather than blind mock volume."
+      "id": "sbi_oral_001",
+      "category": "Banking Operations & RBI Policy",
+      "title": "Collateralized vs Uncollateralized Liquidity Absorption",
+      "framework": "Technical Distinction -> Systemic Impact -> Strategic Balance",
+      "prompt": "Why did the Reserve Bank introduce the Standing Deposit Facility (SDF) when the Reverse Repo mechanism was already operational?",
+      "sample_opener": "Sir, the core limitation of the traditional Reverse Repo facility was that it was collateralized—meaning the RBI had to transfer Government Securities from its balance sheet to absorbing banks. During episodes of massive systemic liquidity surges, such as demonetization or heavy foreign capital inflows, the RBI risked exhausting its stock of unencumbered G-Secs. The SDF solved this structural bottleneck by empowering the central bank to absorb overnight liquidity without pledging collateral."
     },
     {
-      "id": "sbi-20261224-02",
-      "category": "Banking Awareness",
-      "title": "SDF vs. Reverse Repo in RBI Liquidity Management",
-      "framework": "Definition -> Key Structural Difference -> Policy Rationale",
-      "prompt": "Explain to the panel why the RBI introduced the Standing Deposit Facility (SDF) in 2022 when Fixed Rate Reverse Repo already existed for absorbing excess liquidity.",
-      "sample_opener": "Unlike Reverse Repo, SDF allows the RBI to absorb surplus liquidity without pledging government securities as collateral, removing collateral constraints during high-liquidity phases and establishing a cleaner, uncollateralized floor for the LAF corridor."
+      "id": "sbi_oral_002",
+      "category": "Macroeconomics & Financial Inclusion",
+      "title": "Evaluating the 10% SMF Sub-target Mandate",
+      "framework": "Intent vs Friction -> Ground Reality -> Sustainable Mitigation",
+      "prompt": "Do mandatory sub-targets like 10% for Small and Marginal Farmers strengthen banks or simply create stressed assets?",
+      "sample_opener": "Panel members, the mandate targets credit democratization where market forces naturally hesitate due to elevated transaction costs and absence of formal land titles. While pushing credit aggressively without underwriting rigor creates NPA clusters, the solution is not reducing targets, but adopting digital agri-stack underwriting, Kisan Credit Card digitizations, and financing Farmer Producer Organizations (FPOs) to aggregate individual farm risks."
     },
     {
-      "id": "sbi-20261224-03",
-      "category": "Banking / Policy",
-      "title": "PSL Sub-Targets (SMF 10% & Weaker Sections 12%) vs. Asset Quality",
-      "framework": "Mandate Context -> Risk Challenge -> Mitigation Lever",
-      "prompt": "Domestic commercial banks must meet 10% lending to Small & Marginal Farmers and 12% to Weaker Sections under PSL. How can a branch manager meet these sub-targets without inflating NPAs?",
-      "sample_opener": "Meeting the 10% SMF and 12% Weaker Sections mandates sustainably requires shifting from target-chasing to cash-flow underwriting—using KCC linkages, SHG credit histories, co-lending partnerships, and timely post-disbursement monitoring rather than last-quarter bulk sanctions."
+      "id": "sbi_oral_003",
+      "category": "Situational & Crisis Handling",
+      "title": "Managing Branch Liquidity Strain under Public Panic",
+      "framework": "Calm Demeanor -> Transparency & Order -> Operational Escalation",
+      "prompt": "You are an SBI Branch Manager. Rumors spread on social media that your branch is short on funds, and an anxious crowd gathers demanding immediate full deposit withdrawals. How do you act?",
+      "sample_opener": "My immediate priority is twofold: maintaining operational transparency and ensuring uninterrupted cash availability. I would first address the depositors directly inside the banking hall, demonstrating that our cash counters and ATMs are operating at full capacity. Simultaneously, I would activate our Currency Chest link to replenish branch cash reserves visibly, while alerting local administrative authorities to dispel malicious digital misinformation."
     },
     {
-      "id": "sbi-20261224-04",
-      "category": "Group Exercise (GE)",
-      "title": "Capital Allocation: Digital Onboarding vs. Rural Brick-and-Mortar",
-      "framework": "Acknowledge Trade-off -> Hybrid Solution -> Measurable Metric",
-      "prompt": "Your Group Exercise team has ₹100 crore to expand SBI's semi-urban and rural deposit base: half the group wants full mobile-app acquisition, while the other half wants new physical branches. How do you steer consensus?",
-      "sample_opener": "Rather than treating digital and physical as mutually exclusive, we can propose a phygital hub-and-spoke allocation—investing in assisted digital kiosks and Business Correspondents for low-cost acquisition while reserving physical branches for high-value MSME and agri-credit hubs."
+      "id": "sbi_oral_004",
+      "category": "Group Exercise Leadership",
+      "title": "Prioritizing Branch Tech Upgrades vs Human Capital",
+      "framework": "Acknowledge Conflict -> Synthesize Polar Views -> Propose Tiered Resource Allocation",
+      "prompt": "In a Group Exercise discussing whether SBI should divert 70% of its capital expenditure toward pure AI banking versus rural branch expansion, how will you guide a deadlocked group?",
+      "sample_opener": "Friends, our group is currently divided between pure digital scalability and physical grassroots outreach, but in a diverse economy like India, these are complementary vectors rather than zero-sum choices. I suggest we structure our recommendation around the 'Phygital' model: allocating automated self-service kiosks and digital underwriting to Tier-1 and Tier-2 centers, while deploying capital in rural belts toward low-cost Customer Service Points supervised by mobile branch officers."
     },
     {
-      "id": "sbi-20261224-05",
-      "category": "Situational Judgment",
-      "title": "De-escalating an Angry Customer with a Frozen KYC Account",
-      "framework": "Empathy & Privacy -> Policy Clarity -> Immediate Actionable Path",
-      "prompt": "As an Assistant Manager on the floor, an elderly pensioner starts shouting because his account was frozen for pending Re-KYC and he needs urgent medical funds today. How do you handle the next 5 minutes?",
-      "sample_opener": "I would first invite the customer away from the crowded counter to a quiet desk, acknowledge his urgency with empathy, verify the exact freeze reason on CBS, and facilitate priority digital or Aadhaar-based Re-KYC restoration within compliance norms so he can access his pension immediately."
+      "id": "sbi_oral_005",
+      "category": "Ethics & Governance",
+      "title": "Whistleblowing vs Internal Hierarchy Pressure",
+      "framework": "Moral Anchor -> Procedural Compliance -> Institutional Protection",
+      "prompt": "Your Regional Manager instructs you verbally to approve an agricultural infrastructure loan that violates PSL documentation criteria, assuring you they will protect you. What is your course of action?",
+      "sample_opener": "Sir, in banking, verbal assurances hold zero legal and audit standing. While maintaining complete professional respect toward my senior officer, I would politely decline to execute the sanction without compliant documentation and request written directions on our core system. If undue pressure persists, I am duty-bound by SBI's internal code of conduct and Whistleblower Policy to escalate the irregularity to the Chief Vigilance Officer."
     },
     {
-      "id": "sbi-20261224-06",
-      "category": "Conversation Initiation",
-      "title": "Explaining Repo Rate & CRR Changes to a Small Shopkeeper",
-      "framework": "Relatable Analogy -> Direct Loan Impact -> Actionable Advice",
-      "prompt": "Initiate a 45-second plain-language conversation with a small MSME borrower who asks why his floating-rate loan EMI went up even though he never missed a payment.",
-      "sample_opener": "Think of the Repo Rate as the wholesale cost at which banks borrow funds from the RBI—when the RBI raises it to cool inflation, banks' funding costs rise, which passes into floating EBLR loans; let's review your tenure versus EMI options so your monthly cash flow stays comfortable."
+      "id": "sbi_oral_006",
+      "category": "Personal & Motivation",
+      "title": "Relevance of Academic Background to Modern Banking",
+      "framework": "Core Competency -> Translatable Analytical Skill -> Tangible SBI Output",
+      "prompt": "With your academic background, why are you opting for a career as a Probationary Officer at State Bank of India rather than pursuing specialized industry roles?",
+      "sample_opener": "Sir, modern commercial banking—especially at State Bank of India—is no longer limited to basic ledger accounting; it is a blend of quantitative risk assessment, large-scale systems management, and customer behavioral insights. My academic training has sharpened my ability to parse complex data structures, solve multi-variable operational problems, and perform under rigorous timelines—skills directly applicable to managing branch portfolios, evaluating balance sheets, and mitigating operational credit risk as an SBI PO."
     }
   ]
 }
