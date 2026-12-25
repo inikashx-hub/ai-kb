@@ -74,5 +74,9 @@ export interface LayoutExtractedDocument {
     publishedDate?: string;
 }
 export declare function extractLayoutAwareHtmlDocument(rawHtml?: string, baseUrl?: string, maxChars?: number): LayoutExtractedDocument;
-export declare function extractLayoutAwarePdfDocument(rawText?: string, sourceUrl?: string, maxChars?: number): LayoutExtractedDocument;
+export declare function extractLayoutAwarePdfDocument(rawInput?: string | Uint8Array, sourceUrlOrOpts?: string | {
+    url?: string;
+    maxChars?: number;
+    inflateFn?: (buf: Uint8Array) => Uint8Array | null;
+}, maxCharsArg?: number): LayoutExtractedDocument;
 //# sourceMappingURL=web-search-layout.d.ts.map

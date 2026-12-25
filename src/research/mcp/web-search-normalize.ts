@@ -24,6 +24,8 @@ export type WebSearchScope = "web" | "hybrid" | "local";
 export type WebSearchProvider =
   | "gemini_grounding"
   | "tavily"
+  | "exa"
+  | "tavily_exa"
   | "brave"
   | "searxng"
   | "arxiv"
@@ -1455,13 +1457,17 @@ export function planPublicFallbackBackends({
     cleanDomains.some(d => hosts.some(auth => d === auth || d.endsWith(`.${auth}`)));
 
   const isArxivExplicit = /\b(?:arxiv|preprint)\b/i.test(query);
+  const isDailyCaHint =
+    /\b(?:daily\s+(?:current\s+affairs|ca|ga|news)|today(?:'s)?\s+(?:current\s+affairs|ca|news)|current\s+affairs|general\s+awareness|previous\s+year\s+question|pyq)\b/i.test(query);
   const isAcademicHint =
-    /\b(?:paper|arxiv|study|benchmark|theorem|survey|algorithm|doi|journal|dataset|202\d)\b/i.test(query);
-  const isBankingHint = isBankingStudyQuery(query, cleanDomains);
+    /\b(?:paper|arxiv|study|benchmark|theorem|survey|algorithm|doi|journal|dataset|preprint|citation)\b/i.test(query) ||
+    (!isDailyCaHint && /\b202\d\b/.test(query));
+  const isBankingHint = isBankingStudyQuery(query, cleanDomains) || isDailyCaHint;
   const isSebiExplicit = SEBI_QUERY_HINT_RE.test(query) || hasExplicitDomain(["sebi.gov.in"]);
   const isBudgetSurveyExplicit = BUDGET_SURVEY_HINT_RE.test(query) || hasExplicitDomain(["indiabudget.gov.in"]);
   const isPibOrBudgetHint =
     PIB_BUDGET_QUERY_HINT_RE.test(query) ||
+    isDailyCaHint ||
     hasExplicitDomain(["pib.gov.in", "indiabudget.gov.in", "finmin.gov.in", "dea.gov.in", "dfs.gov.in"]);
   const isSbiCareerHint = SBI_CAREERS_HINT_RE.test(query) || hasExplicitDomain(["sbi.co.in"]);
   const isIbpsNoticeHint = IBPS_NOTICES_HINT_RE.test(query) || hasExplicitDomain(["ibps.in"]);
@@ -1487,7 +1493,7 @@ export function planPublicFallbackBackends({
     }
   }
 
-  if (domainAllows("arxiv.org") && (cleanDomains.length > 0 || isAcademicHint)) {
+  if (domainAllows("arxiv.org") && !isDailyCaHint && (cleanDomains.length > 0 || isAcademicHint)) {
     out.push("arxiv");
   }
   if (
@@ -1497,18 +1503,50 @@ export function planPublicFallbackBackends({
     out.push("wikipedia");
   }
   const allowOpenAlex =
-    cleanDomains.length === 0 ||
-    domainAllows("openalex.org") ||
-    cleanDomains.some(d => d.endsWith(".edu") || d.endsWith(".org") || d.includes("arxiv") || d.includes("doi"));
+    !isDailyCaHint &&
+    (cleanDomains.length === 0 ||
+      domainAllows("openalex.org") ||
+      cleanDomains.some(d => d.endsWith(".edu") || d.endsWith(".org") || d.includes("arxiv") || d.includes("doi")));
   if (allowOpenAlex && !cleanDomains.some(d => d.includes("wikipedia.org"))) {
     out.push("openalex");
   }
   return out;
 }
 
+export function formatExaDateBounds({
+  recencyDays = 0,
+  targetDateIso = "",
+  nowMs = Date.now(),
+}: {
+  recencyDays?: number;
+  targetDateIso?: string;
+  nowMs?: number;
+} = {}): { startPublishedDate?: string; endPublishedDate?: string } {
+  const days = Number(recencyDays) || 0;
+  const cleanTarget = /^\d{4}-\d{2}-\d{2}$/.test(String(targetDateIso || "").trim())
+    ? String(targetDateIso).trim()
+    : "";
+  if (days <= 0 && !cleanTarget) return {};
+
+  const anchorIso = cleanTarget || new Date(nowMs).toISOString().slice(0, 10);
+  const anchorStartMs = Date.parse(`${anchorIso}T00:00:00.000Z`);
+  if (!Number.isFinite(anchorStartMs)) return {};
+
+  const lookbackDays = days > 0 ? Math.max(1, Math.min(3650, Math.round(days))) : 7;
+  const startPublishedDate = new Date(anchorStartMs - lookbackDays * 86_400_000).toISOString();
+  const endPublishedDate = cleanTarget
+    ? new Date(anchorStartMs + 2 * 86_400_000 - 1).toISOString()
+    : undefined;
+  return {
+    startPublishedDate,
+    ...(endPublishedDate ? { endPublishedDate } : {}),
+  };
+}
+
 export function normalizeSerpSearchHits(
   provider:
     | "tavily"
+    | "exa"
     | "brave"
     | "searxng"
     | "arxiv"
@@ -1540,6 +1578,26 @@ export function normalizeSerpSearchHits(
         snippet: String(r?.content || r?.snippet || "").replace(/\s+/g, " ").trim().slice(0, 320),
         publishedAt: String(r?.published_date || r?.publishedAt || "").trim().slice(0, 40) || undefined,
         provider: "tavily" as WebSearchProvider,
+        score: Number.isFinite(Number(r?.score)) ? Number(r.score) : undefined,
+      });
+    }
+  } else if (provider === "exa") {
+    answerSummary = String(rawJson?.answer || rawJson?.summary || "").trim();
+    const results = Array.isArray(rawJson?.results) ? rawJson.results : [];
+    for (const r of results) {
+      const url = String(r?.url || "").trim();
+      if (!url || !/^https?:\/\//i.test(url)) continue;
+      const highlightText = Array.isArray(r?.highlights) && r.highlights.length > 0
+        ? r.highlights.slice(0, 3).map((hl: any) => String(hl || "").trim()).filter(Boolean).join(" ... ")
+        : "";
+      const rawSnippet = highlightText || String(r?.summary || r?.text || r?.snippet || "");
+      rawList.push({
+        title: String(r?.title || extractDomainFromUrl(url) || url).replace(/\s+/g, " ").trim().slice(0, 180),
+        url,
+        domain: extractDomainFromUrl(url),
+        snippet: rawSnippet.replace(/\s+/g, " ").trim().slice(0, 320),
+        publishedAt: String(r?.publishedDate || r?.published_date || "").trim().slice(0, 40) || undefined,
+        provider: "exa" as WebSearchProvider,
         score: Number.isFinite(Number(r?.score)) ? Number(r.score) : undefined,
       });
     }

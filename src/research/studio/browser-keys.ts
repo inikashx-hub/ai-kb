@@ -16,6 +16,8 @@ import {
 } from '../agents/gemini-cascade.js';
 
 export const BROWSER_KEYS_STORAGE_KEY = 'ai_kb_browser_gemini_keys_v1';
+export const BROWSER_TAVILY_KEY_STORAGE_KEY = 'ai_kb_browser_tavily_key_v1';
+export const BROWSER_EXA_KEY_STORAGE_KEY = 'ai_kb_browser_exa_key_v1';
 
 export {
   DEFAULT_PRIMARY_TEXT_MODEL,

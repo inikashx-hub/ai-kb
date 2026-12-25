@@ -581,7 +581,7 @@ export function createChatLoopService(deps: ChatLoopDeps) {
               : {}),
             ...(Array.isArray(sc.hits) && sc.hits.length
               ? {
-                  hits: sc.hits.slice(0, 12).map((h: any) => ({
+                  hits: sc.hits.slice(0, 20).map((h: any) => ({
                     citeKey: String(h?.citeKey || ''),
                     url: String(h?.url || ''),
                     ...(h?.canonicalUrl ? { canonicalUrl: String(h.canonicalUrl) } : {}),

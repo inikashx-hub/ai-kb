@@ -115,11 +115,16 @@ export function registerHealthDeployRoutes(app: Express, ctx: ServerRuntimeConte
       ctx.coordinator?.isRemoteEnabled?.() || ctx.coordinator?.isClustered || ctx.coordinator?.isDistributed
     );
     const isAuthenticated = tenant.ok && tenant.mode !== 'unbootstrapped_default';
+    const tavilyConfigured = Boolean(String(process.env.TAVILY_API_KEY || '').trim());
+    const exaConfigured = Boolean(String(process.env.EXA_API_KEY || '').trim());
     const baseHealth = {
       ok: true,
       serverAiAvailable: keys.length > 0,
       backgroundJobsAvailable: keys.length > 0,
       mcpAvailable: true,
+      tavilyConfigured,
+      exaConfigured,
+      dualSerpReady: tavilyConfigured && exaConfigured,
       hasByok: isAuthenticated ? hasByok : false,
       role: tenant.ok ? tenant.role : null,
       userId: isAuthenticated ? tenant.userId : null,

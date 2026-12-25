@@ -144,13 +144,17 @@ export function buildBipartiteEntityPassageGraph(opts: {
     for (const [e, ps] of Object.entries(opts.existingGraph.entity_to_passages || {})) {
       const ne = normTerm(e);
       for (const p of ps || []) {
-        addEdge(entity_to_passages, ne, String(p));
-        addEdge(passage_to_entities, String(p), ne);
+        const pid = typeof p === 'string' ? p : String((p as { id?: unknown })?.id || '').trim();
+        if (!pid) continue;
+        addEdge(entity_to_passages, ne, pid);
+        addEdge(passage_to_entities, pid, ne);
       }
     }
     for (const [p, es] of Object.entries(opts.existingGraph.passage_to_entities || {})) {
       for (const e of es || []) {
-        const ne = normTerm(e);
+        const entRaw = typeof e === 'string' ? e : String((e as { entity?: unknown; id?: unknown })?.entity || (e as { id?: unknown })?.id || '').trim();
+        const ne = normTerm(entRaw);
+        if (!ne) continue;
         addEdge(passage_to_entities, String(p), ne);
         addEdge(entity_to_passages, ne, String(p));
       }
@@ -158,7 +162,9 @@ export function buildBipartiteEntityPassageGraph(opts: {
     for (const [a, bs] of Object.entries(opts.existingGraph.entity_to_entities || {})) {
       const na = normTerm(a);
       for (const b of bs || []) {
-        const nb = normTerm(b);
+        const bRaw = typeof b === 'string' ? b : String((b as { entity?: unknown; id?: unknown })?.entity || (b as { id?: unknown })?.id || '').trim();
+        const nb = normTerm(bRaw);
+        if (!nb) continue;
         addEdge(entity_to_entities, na, nb);
         addEdge(entity_to_entities, nb, na);
       }
@@ -224,6 +230,107 @@ export function buildBipartiteEntityPassageGraph(opts: {
 
   for (const t of opts.allTopics || []) indexCatalogItem('t:', t);
   for (const g of opts.generalShards || []) indexCatalogItem('g:', g);
+
+  const extractShardEntities = (item: Record<string, unknown>): string[] => {
+    const out = new Set<string>();
+    const addRaw = (raw: unknown) => {
+      const s = String(raw || '').trim();
+      if (!s) return;
+      const ne = normTerm(s);
+      if (ne.length >= 2 && ne.length <= 64) out.add(ne);
+    };
+    const pushList = (arr: unknown) => {
+      if (!Array.isArray(arr)) return;
+      for (const v of arr.slice(0, 24)) addRaw(v);
+    };
+    pushList(item.keywords);
+    pushList(item.syllabus_nodes);
+    pushList(item.prompt_prf_entities);
+    pushList(item.entities);
+    if (item.syllabus_meta && typeof item.syllabus_meta === 'object') {
+      const sm = item.syllabus_meta as Record<string, unknown>;
+      pushList(sm.entities);
+      pushList(sm.syllabusNodes);
+    }
+    const textBlob = [item.title, item.summary, item.snippet, item.base_topic_key]
+      .filter(Boolean)
+      .join(' ');
+    for (const tok of textBlob.toLowerCase().match(/[a-z][a-z0-9-]{2,24}/g) || []) {
+      if (
+        tok === 'the' ||
+        tok === 'and' ||
+        tok === 'for' ||
+        tok === 'with' ||
+        tok === 'from' ||
+        tok === 'into' ||
+        tok === 'that' ||
+        tok === 'this' ||
+        tok === 'under' ||
+        tok === 'over' ||
+        tok === 'will' ||
+        tok === 'has' ||
+        tok === 'have' ||
+        tok === 'are'
+      ) {
+        continue;
+      }
+      out.add(tok);
+      if (out.size >= 36) break;
+    }
+    // Bridge known banking/economic synonyms for multi-hop recall
+    const lowBlob = textBlob.toLowerCase();
+    if (/\b(?:credit|lending|eblr|loan|floating)\b/.test(lowBlob)) {
+      out.add('credit');
+      out.add('repo rate');
+      out.add('repo-rate');
+    }
+    if (/\b(?:msme|micro\s+enterprise|priority\s+sector|psl)\b/.test(lowBlob)) {
+      out.add('msme');
+      out.add('psl');
+    }
+    if (/\b(?:rbi|monetary\s+policy|mpc|repo)\b/.test(lowBlob)) {
+      out.add('rbi');
+      out.add('repo-rate');
+    }
+    return Array.from(out);
+  };
+
+  for (const rawShard of opts.loadedShards || []) {
+    if (!rawShard || typeof rawShard !== 'object') continue;
+    const shardRec = rawShard as Record<string, unknown>;
+    const items = Array.isArray(shardRec.items) ? shardRec.items : [];
+    const shardId = String(shardRec.shard_id || '').trim();
+    for (const rawItem of items) {
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      const item = rawItem as Record<string, unknown>;
+      if (item.is_current === false) continue;
+      const docKey = String(item.doc_id || item.id || item.url || '').trim();
+      const pid = shardId ? `g:${shardId}` : docKey ? `w:${docKey}` : '';
+      const baseTopic = String(item.base_topic_key || '').trim();
+      const entities = extractShardEntities(item);
+      for (const ne of entities) {
+        if (pid) {
+          addEdge(entity_to_passages, ne, pid);
+          addEdge(passage_to_entities, pid, ne);
+        }
+        if (docKey && docKey !== pid) {
+          addEdge(entity_to_passages, ne, `w:${docKey}`);
+          addEdge(passage_to_entities, `w:${docKey}`, ne);
+        }
+        if (baseTopic) {
+          const tPid = baseTopic.startsWith('t:') ? baseTopic : `t:${baseTopic}`;
+          addEdge(entity_to_passages, ne, tPid);
+          addEdge(passage_to_entities, tPid, ne);
+        }
+      }
+      for (let i = 0; i < Math.min(entities.length, 8); i++) {
+        for (let j = i + 1; j < Math.min(entities.length, 8); j++) {
+          addEdge(entity_to_entities, entities[i], entities[j]);
+          addEdge(entity_to_entities, entities[j], entities[i]);
+        }
+      }
+    }
+  }
 
   if (opts.includeDefaultChains) {
     const chains: ReadonlyArray<ReadonlyArray<string>> = [

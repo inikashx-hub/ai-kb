@@ -45,6 +45,11 @@ import {
   getCodingToolDeclarations,
   isCodeDomainPack,
 } from '../../../web/lib/coding-session-core.mjs';
+import {
+  buildPyqCurrentAffairsPlan,
+  formatPyqCurrentAffairsDocument,
+  shouldAutoDeliverDailyCaDocument,
+} from '../../../web/lib/web-search-mcp-core.mjs';
 import { ROOT_REAL } from '../config/env.js';
 import { THINKING_LEVEL_MAP, raceWithAbort, sleepWithAbort } from '../services/ai-runtime.js';
 import {
@@ -122,6 +127,66 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
 
     let gatheredText = '';
     let result: any = { completed: false, pausedForApproval: false, approval: null, lastErr: null, meta: {} };
+    const latestUserPrompt =
+      [...(params.contents || [])].reverse().find((m: any) => m.role === 'user')?.parts?.[0]?.text || '';
+    if (shouldAutoDeliverDailyCaDocument(latestUserPrompt) && wsMcp?.executeTool) {
+      try {
+        const hdrTavily = String(req.headers['x-tavily-api-key'] || '').replace(/[\r\n]/g, '').trim().slice(0, 256);
+        const hdrExa = String(req.headers['x-exa-api-key'] || '').replace(/[\r\n]/g, '').trim().slice(0, 256);
+        const caCtrl = new AbortController();
+        activeAttemptController = caCtrl;
+        const rawCaRes: any = await wsMcp.executeTool(
+          'realtime-web-search',
+          'web_search_realtime',
+          { query: latestUserPrompt, mode: 'deep', scope: 'hybrid' },
+          {
+            signal: caCtrl.signal,
+            ...(hdrTavily ? { tavilyApiKey: hdrTavily } : {}),
+            ...(hdrExa ? { exaApiKey: hdrExa } : {}),
+          }
+        );
+        const sc = rawCaRes?.structuredContent || {};
+        const caHits = Array.isArray(sc.hits) ? sc.hits : [];
+        if (!rawCaRes?.isError && caHits.length > 0) {
+          const plan = buildPyqCurrentAffairsPlan(latestUserPrompt);
+          const doc = formatPyqCurrentAffairsDocument(
+            plan,
+            caHits,
+            sc.pyqCurrentAffairs?.coverage || null,
+            sc.costMeter || sc.pyqCurrentAffairs?.optimization?.costMeter || null
+          );
+          clearInterval(keepaliveTimer);
+          if (!aborted && !res.writableEnded) {
+            const webSources = caHits.map((h: any) => ({
+              id: h.citeKey || h.url,
+              citeKey: h.citeKey || '',
+              title: h.title || h.url,
+              url: h.url,
+              snippet: h.snippet || '',
+              domain: h.domain || '',
+              sourceKind: 'web',
+            }));
+            res.write(`data: ${JSON.stringify({ sourcesAppend: webSources })}\n\n`);
+            res.write(`data: ${JSON.stringify({ chunk: doc.wrappedArtifact })}\n\n`);
+            res.write(
+              `data: ${JSON.stringify({
+                meta: {
+                  model: 'pyq-ca-document',
+                  pyqDocumentDelivered: true,
+                  documentTitle: doc.title,
+                  costMeter: sc.costMeter || null,
+                },
+              })}\n\n`
+            );
+            res.write(`data: ${JSON.stringify({ done: true, paused: false, followupDrafts: [], inferences: [] })}\n\n`);
+            res.end();
+          }
+          return undefined;
+        }
+      } catch (caErr) {
+        console.warn('[project-chat] daily CA document fast-path fell back to cascade:', caErr);
+      }
+    }
     try {
       result = await ctx.runServerChatCascade({
         keys,

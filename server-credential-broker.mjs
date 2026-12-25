@@ -162,6 +162,19 @@ export function createBrokeredAiClient(brokerClient, slotIndex = 0, apiVersion =
           payload,
         }),
     },
+    interactions: {
+      create: async req => {
+        const safeReq = req && typeof req === 'object' ? { ...req } : {};
+        delete safeReq.signal;
+        delete safeReq.abortSignal;
+        return brokerClient.rpc('gemini.interactionsCreate', {
+          slotIndex,
+          apiVersion,
+          useVertex: Boolean(useVertex),
+          req: safeReq,
+        });
+      },
+    },
   };
 }
 

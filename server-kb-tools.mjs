@@ -1567,8 +1567,9 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
   const state = getRootState(rootDir);
   const baseCatalog = loadCatalog(state);
   const liveDesc = state.liveWebIndex?.shardDescriptor;
+  const liveDescCount = Number(liveDesc?.units_count ?? liveDesc?.doc_count ?? 0);
   const catalog =
-    liveDesc && liveDesc.units_count > 0
+    liveDesc && liveDescCount > 0
       ? {
           ...baseCatalog,
           general_shards: [
@@ -1597,7 +1598,7 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
   const filterShardBiTemporal = sh => filterShardItemsBiTemporal(sh, { effectiveAsOf, allowSuperseded });
 
   let effectiveCatalog = catalog;
-  if (name === 'search_kb_hybrid' && liveDesc && liveDesc.units_count > 0) {
+  if (name === 'search_kb_hybrid' && liveDesc && liveDescCount > 0) {
     const liveMat = filterShardBiTemporal(
       state.mvccRegistry.materializeShardSnapshot(LIVE_BANKING_WEB_SHARD_PATH, null, mvccSnap)
     );

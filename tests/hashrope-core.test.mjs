@@ -10,6 +10,7 @@ import {
   createRopeStore,
   exportRopeDelta,
   formatBytesCompact,
+  formatHash61Hex,
   fromArrayToRope,
   hydrateRopeFromSnapshot,
   ropeToArray,
@@ -302,3 +303,17 @@ test('project-core & study-chats-core: branching study chats share Hashrope pref
   };
   assert.notEqual(computeStudyChatHash(tA), computeStudyChatHash(tB));
 });
+
+test('hashrope-core: formatHash61Hex handles bigints, numbers, hex strings, decimal strings, and invalid inputs', () => {
+  assert.equal(formatHash61Hex(0n), '0000000000000000');
+  assert.equal(formatHash61Hex(42), '000000000000002a');
+  assert.equal(formatHash61Hex('42'), '000000000000002a');
+  assert.equal(formatHash61Hex('0x1a2b3c'), '00000000001a2b3c');
+  assert.equal(formatHash61Hex('1a2b3c4d5e6f7890'), '1a2b3c4d5e6f7890');
+  assert.equal(formatHash61Hex('0123456789012345'), '0123456789012345');
+  assert.equal(formatHash61Hex('deadbeef'), '00000000deadbeef');
+  assert.equal(formatHash61Hex(''), '0000000000000000');
+  assert.equal(formatHash61Hex('not-a-hash'), '0000000000000000');
+  assert.equal(formatHash61Hex(Number.NaN), '0000000000000000');
+});
+

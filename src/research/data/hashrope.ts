@@ -35,8 +35,24 @@ export function powBase61(exp = 0): bigint {
 }
 
 export function formatHash61Hex(h: bigint | number | string): string {
-  const bi = typeof h === 'bigint' ? (h & MOD61) : BigInt(h || 0) & MOD61;
-  return bi.toString(16).padStart(16, '0');
+  let bi = 0n;
+  if (typeof h === 'bigint') {
+    bi = h;
+  } else if (typeof h === 'number') {
+    bi = Number.isFinite(h) ? BigInt(Math.trunc(h)) : 0n;
+  } else if (typeof h === 'string') {
+    const s = h.trim();
+    if (!s) {
+      bi = 0n;
+    } else if (/^0x[0-9a-f]+$/i.test(s)) {
+      bi = BigInt(s);
+    } else if (/^[0-9a-f]{16}$/i.test(s) || (/^[0-9a-f]+$/i.test(s) && /[a-f]/i.test(s))) {
+      bi = BigInt(`0x${s}`);
+    } else if (/^-?[0-9]+$/.test(s)) {
+      bi = BigInt(s);
+    }
+  }
+  return (bi & MOD61).toString(16).padStart(16, '0');
 }
 
 export function canonicalStringify(value: any): string {

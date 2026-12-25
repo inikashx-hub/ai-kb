@@ -4,7 +4,7 @@ export declare const BUILTIN_WEB_SEARCH_ENDPOINT_PATH = "/api/mcp/web-search";
 export declare const WEB_SEARCH_STATUS_RESOURCE_URI = "websearch://status";
 export type WebSearchMode = "fast" | "balanced" | "deep";
 export type WebSearchScope = "web" | "hybrid" | "local";
-export type WebSearchProvider = "gemini_grounding" | "tavily" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "rbi_rss" | "sebi_rss" | "pib_rss" | "sbi_careers" | "ibps_notices" | "budget_releases" | "public_federated" | "direct_fetch" | "kb_hybrid" | "none";
+export type WebSearchProvider = "gemini_grounding" | "tavily" | "exa" | "tavily_exa" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "rbi_rss" | "sebi_rss" | "pib_rss" | "sbi_careers" | "ibps_notices" | "budget_releases" | "public_federated" | "direct_fetch" | "kb_hybrid" | "none";
 export type BankingSyllabusStage = "prelims" | "mains" | "descriptive" | "interview";
 export type BankingSyllabusSubject = "general-awareness" | "maths" | "reasoning" | "english" | "descriptive";
 export type BankingAuthorityKind = "central_bank" | "regulator" | "govt_press" | "exam_body" | "psb_official" | "budget_survey" | "secondary";
@@ -650,7 +650,15 @@ export declare function planPublicFallbackBackends({ query, domains, hasSearxng,
     domains?: string[];
     hasSearxng?: boolean;
 }): PublicFallbackBackend[];
-export declare function normalizeSerpSearchHits(provider: "tavily" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "rbi_rss" | "sebi_rss" | "pib_rss" | "sbi_careers" | "ibps_notices" | "budget_releases", rawJson?: any, { domains, limit, query }?: {
+export declare function formatExaDateBounds({ recencyDays, targetDateIso, nowMs, }?: {
+    recencyDays?: number;
+    targetDateIso?: string;
+    nowMs?: number;
+}): {
+    startPublishedDate?: string;
+    endPublishedDate?: string;
+};
+export declare function normalizeSerpSearchHits(provider: "tavily" | "exa" | "brave" | "searxng" | "arxiv" | "wikipedia" | "openalex" | "rbi_rss" | "sebi_rss" | "pib_rss" | "sbi_careers" | "ibps_notices" | "budget_releases", rawJson?: any, { domains, limit, query }?: {
     domains?: string[];
     limit?: number;
     query?: string;

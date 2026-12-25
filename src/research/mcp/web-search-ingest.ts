@@ -108,16 +108,20 @@ export function detectHistoricalComparisonIntent(query: string): boolean {
 }
 
 export function extractBiTemporalFactsFromText(
-  text: string,
-  meta: { url?: string; title?: string; publishedDate?: string } = {}
+  textOrInput:
+    | string
+    | { text?: string; url?: string; title?: string; publishedDate?: string; ingestedAt?: string },
+  metaArg: { url?: string; title?: string; publishedDate?: string; ingestedAt?: string } = {}
 ): BiTemporalFact[] {
-  const clean = String(text || '');
+  const isObj = textOrInput && typeof textOrInput === 'object';
+  const clean = String(isObj ? textOrInput.text || '' : textOrInput || '');
+  const meta = isObj ? textOrInput : metaArg;
   if (!clean.trim()) return [];
   const validFrom = normalizeTemporalDateIso(meta.publishedDate, new Date().toISOString().slice(0, 10));
-  const recordedAt = new Date().toISOString();
+  const recordedAt = String(meta.ingestedAt || new Date().toISOString());
   const facts: BiTemporalFact[] = [];
   const re =
-    /\b(repo\s+rate|reverse\s+repo|crr|slr|msf|sdf|bank\s+rate|cpi\s+inflation|gdp\s+growth|fiscal\s+deficit)\s*(?:is|at|of|to|unchanged\s+at|:|=)?\s*(\d+(?:\.\d+)?)\s*(%|bps|percent)?/gi;
+    /\b(repo\s+rate|reverse\s+repo|crr|slr|msf|sdf|bank\s+rate|cpi\s+inflation|gdp\s+growth|fiscal\s+deficit)\s*(?:is|at|of|to|kept\s+(?:the\s+)?|revised\s+(?:the\s+)?|unchanged\s+at|:|=)?\s*(\d+(?:\.\d+)?)\s*(%|(?:bps|percent)\b)/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(clean)) !== null) {
     const label = m[1].trim();
@@ -160,11 +164,179 @@ export function filterBiTemporalFactsForQuery(
   return filtered.sort((a, b) => (b.validFrom || '').localeCompare(a.validFrom || ''));
 }
 
+function toServerFactKey(rawKey: string, unit?: string): string {
+  const k = String(rawKey || '').trim();
+  if (!k) return 'fact:val';
+  if (k.includes('::%')) return k.replace('::%', ':pct');
+  if (k.includes('::')) return k.replace('::', ':');
+  if (k.includes(':')) return k;
+  const u = String(unit || '').toLowerCase();
+  const suffix = u === '%' || u === 'percent' ? 'pct' : u || 'val';
+  return `${k}:${suffix}`;
+}
+
 export function buildBiTemporalSupersessionPlan(input: {
   existingFacts?: BiTemporalFact[];
   incomingFacts?: BiTemporalFact[];
   edges?: BiTemporalSupersessionEdge[];
-} = {}): { edges: BiTemporalSupersessionEdge[]; supersededKeys: string[] } {
+  facts?: Array<Record<string, unknown>>;
+  existingFactsById?: Record<string, Record<string, unknown>>;
+  conflictEdges?: Array<Record<string, unknown>>;
+  nowMs?: number;
+  nowIso?: string;
+  reason?: string;
+} = {}): {
+  edges: BiTemporalSupersessionEdge[];
+  supersededKeys: string[];
+  invalidatedFacts: Array<Record<string, unknown>>;
+  upsertedFacts: Array<Record<string, unknown>>;
+  nextFactsById: Record<string, Record<string, unknown>>;
+  invalidatedUrls: string[];
+  invalidatedFactKeys: string[];
+  invalidatedTopicTerms: string[];
+} {
+  // Server MVCC bi-temporal shape: { facts, existingFactsById, conflictEdges, nowMs, nowIso, reason }
+  if (Array.isArray(input.facts) || input.existingFactsById || Array.isArray(input.conflictEdges)) {
+    const nowIso = String(input.nowIso || new Date(input.nowMs || Date.now()).toISOString());
+    const nextFactsById: Record<string, Record<string, unknown>> = {};
+    if (input.existingFactsById && typeof input.existingFactsById === 'object') {
+      for (const [id, rec] of Object.entries(input.existingFactsById)) {
+        if (rec && typeof rec === 'object') nextFactsById[id] = { ...rec };
+      }
+    }
+
+    const activeByKey = new Map<string, Record<string, unknown>>();
+    for (const [id, rec] of Object.entries(nextFactsById)) {
+      if (rec.is_current === false) continue;
+      const key = toServerFactKey(String(rec.factKey || rec.key || ''), String(rec.unit || ''));
+      const prev = activeByKey.get(key);
+      const prevDate = String(prev?.valid_from || prev?.validFrom || '');
+      const curDate = String(rec.valid_from || rec.validFrom || '');
+      if (!prev || curDate >= prevDate) {
+        activeByKey.set(key, { ...rec, factId: String(rec.factId || id), factKey: key });
+      }
+    }
+
+    const edges: BiTemporalSupersessionEdge[] = [];
+    const supersededKeys = new Set<string>();
+    const invalidatedFacts: Array<Record<string, unknown>> = [];
+    const upsertedFacts: Array<Record<string, unknown>> = [];
+    const invalidatedUrls = new Set<string>();
+    const invalidatedFactKeys = new Set<string>();
+    const invalidatedTopicTerms = new Set<string>();
+
+    const incomingFacts = Array.isArray(input.facts) ? input.facts : [];
+    for (let i = 0; i < incomingFacts.length; i++) {
+      const f = incomingFacts[i];
+      if (!f || typeof f !== 'object') continue;
+      const factKey = toServerFactKey(String(f.factKey || f.label || f.topic || ''), String(f.unit || ''));
+      const val = String(f.value ?? f.new_value ?? '').trim();
+      const validFrom = normalizeTemporalDateIso(f.validFrom || f.valid_from || f.publishedDate || nowIso.slice(0, 10), nowIso.slice(0, 10));
+      const label = String(f.label || factKey.split(':')[0].replace(/_/g, ' '));
+      const sourceUrl = String(f.sourceUrl || f.url || '');
+      const factId = String(f.factId || `fact:${factKey}:${validFrom}:${simplePromoFingerprint(`${factKey}|${val}|${validFrom}`)}`);
+
+      const prev = activeByKey.get(factKey);
+      const prevVal = String(prev?.value ?? '');
+      const prevDate = normalizeTemporalDateIso(prev?.valid_from || prev?.validFrom || '', '');
+      const prevId = String(prev?.factId || '');
+      const prevUrl = String(prev?.sourceUrl || prev?.url || '');
+
+      if (prev && prevId && prevId !== factId && prevVal !== val && validFrom >= prevDate) {
+        const invalidatedRec: Record<string, unknown> = {
+          ...prev,
+          factId: prevId,
+          factKey,
+          is_current: false,
+          valid_to: validFrom,
+          superseded_by_id: factId,
+          updated_at: nowIso,
+        };
+        nextFactsById[prevId] = invalidatedRec;
+        invalidatedFacts.push(invalidatedRec);
+        if (prevUrl) invalidatedUrls.add(prevUrl);
+        invalidatedFactKeys.add(factKey);
+        invalidatedTopicTerms.add(factKey.split(':')[0].replace(/_/g, ' '));
+        invalidatedTopicTerms.add(label.toLowerCase());
+
+        const newRec: Record<string, unknown> = {
+          factId,
+          factKey,
+          label,
+          value: val,
+          unit: String(f.unit || (val.endsWith('%') ? '%' : 'num')),
+          valid_from: validFrom,
+          validFrom,
+          is_current: true,
+          supersedes_id: prevId,
+          sourceUrl,
+          recordedAt: nowIso,
+        };
+        nextFactsById[factId] = newRec;
+        upsertedFacts.push(newRec);
+        activeByKey.set(factKey, newRec);
+
+        edges.push({
+          id: `sup:${factKey}:${validFrom}`,
+          edgeId: `sup:${factKey}:${validFrom}`,
+          factKey,
+          label,
+          supersedes_id: prevId,
+          new_fact_id: factId,
+          old_value: prevVal,
+          new_value: val,
+          olderValue: prevVal,
+          newerValue: val,
+          unit: String(newRec.unit || ''),
+          valid_from: validFrom,
+          ingested_at: nowIso,
+          older_url: prevUrl,
+          newer_url: sourceUrl,
+          older_date: prevDate,
+          newer_date: validFrom,
+          olderDateIso: prevDate,
+          newerDateIso: validFrom,
+          olderSourceUrl: prevUrl,
+          newerSourceUrl: sourceUrl,
+          isTemporalSupersession: true,
+          reason: String(input.reason || 'newer_effective_date'),
+        });
+        supersededKeys.add(factKey);
+      } else {
+        const storedRec: Record<string, unknown> = {
+          ...(nextFactsById[factId] || {}),
+          factId,
+          factKey,
+          label,
+          value: val,
+          unit: String(f.unit || (val.endsWith('%') ? '%' : 'num')),
+          valid_from: validFrom,
+          validFrom,
+          is_current: true,
+          sourceUrl,
+          recordedAt: nowIso,
+        };
+        nextFactsById[factId] = storedRec;
+        if (!prev || validFrom >= prevDate) {
+          activeByKey.set(factKey, storedRec);
+        }
+        upsertedFacts.push(storedRec);
+      }
+    }
+
+    return {
+      edges,
+      supersededKeys: Array.from(supersededKeys),
+      invalidatedFacts,
+      upsertedFacts,
+      nextFactsById,
+      invalidatedUrls: Array.from(invalidatedUrls),
+      invalidatedFactKeys: Array.from(invalidatedFactKeys),
+      invalidatedTopicTerms: Array.from(invalidatedTopicTerms).filter(Boolean),
+    };
+  }
+
+  // Legacy unit-test shape: { existingFacts, incomingFacts, edges }
   const existing = Array.isArray(input.existingFacts) ? input.existingFacts : [];
   const incoming = Array.isArray(input.incomingFacts) ? input.incomingFacts : [];
   const edges: BiTemporalSupersessionEdge[] = Array.isArray(input.edges) ? [...input.edges] : [];
@@ -193,23 +365,95 @@ export function buildBiTemporalSupersessionPlan(input: {
       latestByKey.set(inc.factKey, inc);
     }
   }
-  return { edges, supersededKeys: Array.from(supersededKeys) };
+  return {
+    edges,
+    supersededKeys: Array.from(supersededKeys),
+    invalidatedFacts: [],
+    upsertedFacts: [],
+    nextFactsById: {},
+    invalidatedUrls: [],
+    invalidatedFactKeys: [],
+    invalidatedTopicTerms: [],
+  };
 }
 
 export function buildBiTemporalSupersessionShardItems(
-  edges: BiTemporalSupersessionEdge[] = []
+  edgesOrInput:
+    | BiTemporalSupersessionEdge[]
+    | {
+        plan?: {
+          edges?: BiTemporalSupersessionEdge[];
+          invalidatedFacts?: Array<Record<string, unknown>>;
+          upsertedFacts?: Array<Record<string, unknown>>;
+        };
+        nowIso?: string;
+      } = []
 ): Array<Record<string, unknown>> {
-  return edges.map(edge => ({
-    id: edge.id,
-    kind: 'supersession',
-    factKey: edge.factKey,
-    newerDateIso: edge.newerDateIso,
-    olderDateIso: edge.olderDateIso,
-    newerValue: edge.newerValue || '',
-    olderValue: edge.olderValue || '',
-    text: `Fact ${edge.factKey}: ${edge.olderValue || 'prior'} (${edge.olderDateIso}) superseded by ${edge.newerValue || 'updated'} (${edge.newerDateIso}).`,
-    sourceUrl: edge.newerSourceUrl || '',
-  }));
+  if (Array.isArray(edgesOrInput)) {
+    return edgesOrInput.map(edge => ({
+      id: edge.id,
+      kind: 'supersession',
+      factKey: edge.factKey,
+      newerDateIso: edge.newerDateIso,
+      olderDateIso: edge.olderDateIso,
+      newerValue: edge.newerValue || '',
+      olderValue: edge.olderValue || '',
+      text: `Fact ${edge.factKey}: ${edge.olderValue || 'prior'} (${edge.olderDateIso}) superseded by ${edge.newerValue || 'updated'} (${edge.newerDateIso}).`,
+      sourceUrl: edge.newerSourceUrl || '',
+    }));
+  }
+  const plan = edgesOrInput?.plan || {};
+  const nowIso = String(edgesOrInput?.nowIso || new Date().toISOString());
+  const out: Array<Record<string, unknown>> = [];
+  for (const inv of plan.invalidatedFacts || []) {
+    const id = String(inv.factId || '');
+    out.push({
+      doc_id: id,
+      id,
+      kind: 'bi_temporal_fact',
+      factKey: inv.factKey,
+      label: inv.label,
+      value: inv.value,
+      is_current: false,
+      valid_from: inv.valid_from,
+      valid_to: inv.valid_to,
+      superseded_by_id: inv.superseded_by_id,
+      sourceUrl: inv.sourceUrl || '',
+      updated_at: nowIso,
+    });
+  }
+  for (const up of plan.upsertedFacts || []) {
+    const id = String(up.factId || '');
+    out.push({
+      doc_id: id,
+      id,
+      kind: 'bi_temporal_fact',
+      factKey: up.factKey,
+      label: up.label,
+      value: up.value,
+      is_current: true,
+      valid_from: up.valid_from,
+      ...(up.supersedes_id ? { supersedes_id: up.supersedes_id } : {}),
+      sourceUrl: up.sourceUrl || '',
+      updated_at: nowIso,
+    });
+  }
+  for (const edge of plan.edges || []) {
+    out.push({
+      doc_id: String(edge.id || edge.edgeId || `sup:${edge.factKey}`),
+      id: edge.id || edge.edgeId,
+      kind: 'supersession',
+      factKey: edge.factKey,
+      newerDateIso: edge.newerDateIso || edge.valid_from,
+      olderDateIso: edge.olderDateIso || edge.older_date,
+      newerValue: edge.newerValue || edge.new_value || '',
+      olderValue: edge.olderValue || edge.old_value || '',
+      text: `Fact ${edge.factKey}: ${edge.old_value || edge.olderValue || 'prior'} (${edge.older_date || edge.olderDateIso}) superseded by ${edge.new_value || edge.newerValue || 'updated'} (${edge.valid_from || edge.newerDateIso}).`,
+      sourceUrl: edge.newer_url || edge.newerSourceUrl || '',
+      updated_at: nowIso,
+    });
+  }
+  return out;
 }
 
 export function shouldConsolidateWebDeltas(input: {
@@ -218,6 +462,7 @@ export function shouldConsolidateWebDeltas(input: {
   indexedCount?: number;
   pendingDeltas?: unknown[];
   threshold?: number;
+  policy?: { consolidateDeltaThreshold?: number };
 } = {}): { shouldConsolidate: boolean; reason: string; pendingDeltaCount: number; threshold: number } {
   const pendingDeltaCount =
     typeof input.pendingDeltaCount === 'number'
@@ -227,7 +472,13 @@ export function shouldConsolidateWebDeltas(input: {
         : Array.isArray(input.pendingDeltas)
           ? input.pendingDeltas.length
           : 0;
-  const threshold = Math.max(1, Number(input.threshold) || 5);
+  const policyThreshold = Number(input.policy?.consolidateDeltaThreshold);
+  const threshold = Math.max(
+    1,
+    Number.isFinite(policyThreshold) && policyThreshold > 0
+      ? policyThreshold
+      : Number(input.threshold) || 5
+  );
   const shouldConsolidate = pendingDeltaCount >= threshold;
   return {
     shouldConsolidate,
@@ -364,6 +615,7 @@ export function buildConsolidatedDeltaSlab(input: {
     idx_path: LIVE_BANKING_WEB_SHARD_PATH,
     slab_version: slabVersion,
     doc_count: docCount,
+    units_count: docCount,
     verified_doc_count: verifiedDocCount,
     embedded_count: embeddedCount,
     muvera_fde_count: muveraFdeCount,
@@ -605,10 +857,51 @@ export function planVerifiedWebPassagePromotion(input: {
       : Array.isArray(meta.syllabus_nodes)
         ? meta.syllabus_nodes.map(String)
         : [];
-    const baseTopicKey = matchBaseTopicKey(`${title} ${summary} ${syllabusNodes.join(' ')}`);
+    const fallbackTopicSlug = (syllabusNodes[0] || `${exam}/${subject}/${title}`)
+      .toLowerCase()
+      .replace(/[^a-z0-9/]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 64);
+    const baseTopicKey = matchBaseTopicKey(`${title} ${summary} ${syllabusNodes.join(' ')}`) || fallbackTopicSlug || `${exam}/${subject}`;
     const baseConceptKey = baseTopicKey ? `concept:${baseTopicKey}` : '';
     const vec = Array.isArray(vecsByUrl[url]) && vecsByUrl[url].length > 0 ? vecsByUrl[url] : undefined;
-    if (vec) withEmbeddingsCount++;
+    let muveraFde: { sf: string; dim: number; buckets: number } | undefined;
+    let lshSignature: string | undefined;
+    let lshBuckets: string[] | undefined;
+    if (vec) {
+      withEmbeddingsCount++;
+      // Deterministic lightweight sign-projection LSH & compact MUVERA FDE descriptor
+      const numBands = 4;
+      const bitsPerBand = 8;
+      const buckets: string[] = [];
+      let sigBits = '';
+      for (let b = 0; b < numBands; b++) {
+        let code = 0;
+        for (let bit = 0; bit < bitsPerBand; bit++) {
+          const idx1 = (b * 17 + bit * 7) % vec.length;
+          const idx2 = (b * 31 + bit * 13 + 3) % vec.length;
+          const val = (Number(vec[idx1]) || 0) - 0.5 * (Number(vec[idx2]) || 0);
+          if (val >= 0) {
+            code |= 1 << bit;
+            sigBits += '1';
+          } else {
+            sigBits += '0';
+          }
+        }
+        buckets.push(`b${b}:${code.toString(16).padStart(2, '0')}`);
+      }
+      const sfHex = parseInt(sigBits.slice(0, 16), 2).toString(16).padStart(4, '0');
+      const fdeSeed = (input.fdeTables && typeof input.fdeTables === 'object' ? (input.fdeTables as Record<string, unknown>).fdeDim : undefined) || vec.length;
+      muveraFde = {
+        sf: `sf1:${fdeSeed}:${sfHex}`,
+        dim: Number(fdeSeed) || vec.length,
+        buckets: buckets.length,
+      };
+      lshSignature = `lsh:${buckets.join('|')}`;
+      lshBuckets = buckets;
+      withMuveraFdeCount++;
+      withLshCount++;
+    }
 
     const upsert: Record<string, unknown> = {
       doc_id: docId,
@@ -632,6 +925,8 @@ export function planVerifiedWebPassagePromotion(input: {
       evidence_fingerprint: evidenceFp,
       ...(baseTopicKey ? { base_topic_key: baseTopicKey, base_concept_key: baseConceptKey } : {}),
       ...(vec ? { vec, vec_dim: vec.length } : {}),
+      ...(muveraFde ? { muvera_fde: muveraFde } : {}),
+      ...(lshSignature ? { lsh_signature: lshSignature, lsh_buckets: lshBuckets } : {}),
     };
     upserts.push(upsert);
     nextEntriesByDocId[docId] = {
@@ -663,6 +958,7 @@ export function planVerifiedWebPassagePromotion(input: {
       shard_id: LIVE_BANKING_WEB_SHARD_ID,
       idx_path: LIVE_BANKING_WEB_SHARD_PATH,
       doc_count: Object.keys(nextEntriesByDocId).length,
+      units_count: Object.keys(nextEntriesByDocId).length,
     },
     withEmbeddingsCount,
     withMuveraFdeCount,

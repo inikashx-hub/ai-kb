@@ -397,6 +397,32 @@ async function main() {
         return scrubDeep(resp);
       }
 
+      case 'gemini.interactionsCreate': {
+        const client = getAiClientForSlot(params.slotIndex, params.apiVersion, Boolean(params.useVertex));
+        if (!client) throw new Error('Invalid Gemini key slot index in credential broker.');
+        if (typeof client?.interactions?.create !== 'function') {
+          throw new Error('Interactions API unavailable on Gemini SDK client in credential broker.');
+        }
+        const rawReq = params.req && typeof params.req === 'object' ? params.req : {};
+        const allowedKeys = [
+          'model',
+          'input',
+          'tools',
+          'store',
+          'system_instruction',
+          'generation_config',
+          'response_format',
+          'previous_interaction_id',
+          'background',
+        ];
+        const safeReq = {};
+        for (const k of allowedKeys) {
+          if (rawReq[k] !== undefined) safeReq[k] = rawReq[k];
+        }
+        const resp = await client.interactions.create(safeReq);
+        return scrubDeep(resp);
+      }
+
       case 'workspace.syncTokens': {
         const packId = String(params?.packId || 'default').trim() || 'default';
         const tokensMap = params?.tokensMap && typeof params.tokensMap === 'object' ? params.tokensMap : {};

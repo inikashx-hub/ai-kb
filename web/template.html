@@ -2316,6 +2316,57 @@
         </div>
         <div class="key-vault-list" id="browserKeysList"></div>
       </div>
+
+      <div class="card" id="searchProviderKeysCard">
+        <div class="keys-head-row" style="align-items:flex-start;">
+          <div style="flex:1;min-width:220px;">
+            <div class="title">Web Search Provider Keys (Tavily &amp; Exa)</div>
+            <div class="meta">
+              Powers daily PYQ-weighted current affairs in Chat (delivered as a document using 2 Exa + 2 Tavily basic credits + 4 free RSS feeds per day). Keys saved here stay strictly in browser <code class="inline-code">localStorage</code> and are sent per-request to override or supplement server env keys.
+            </div>
+          </div>
+          <div class="btns" style="align-items:center;">
+            <span class="meta-tag" id="tavilyStatusTag">Tavily: Checking…</span>
+            <span class="meta-tag" id="exaStatusTag">Exa: Checking…</span>
+          </div>
+        </div>
+
+        <div style="margin-top:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
+          <div>
+            <label class="meta" for="browserTavilyKeyInput"><strong>Tavily API Key</strong> (optional browser override)</label>
+            <input
+              type="password"
+              id="browserTavilyKeyInput"
+              class="key-vault-textarea"
+              style="min-height:auto;padding:8px 10px;margin-top:4px;"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="tvly-..."
+              aria-label="Tavily API Key"
+            />
+          </div>
+          <div>
+            <label class="meta" for="browserExaKeyInput"><strong>Exa API Key</strong> (optional browser override)</label>
+            <input
+              type="password"
+              id="browserExaKeyInput"
+              class="key-vault-textarea"
+              style="min-height:auto;padding:8px 10px;margin-top:4px;"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="exa-..."
+              aria-label="Exa API Key"
+            />
+          </div>
+        </div>
+
+        <div class="btns" style="margin-top:10px;">
+          <button type="button" class="good-btn" id="saveSearchKeysBtn">Save Search Keys</button>
+          <button type="button" class="batch-btn" id="toggleSearchKeysMaskBtn" aria-pressed="false">Show Search Keys</button>
+          <button type="button" class="rec-btn" id="clearSearchKeysBtn">Clear Search Keys</button>
+        </div>
+        <div class="meta" id="searchKeysStatusMsg" style="margin-top:8px;"></div>
+      </div>
     </section>
 
     <section id="view-mcp" class="hidden">

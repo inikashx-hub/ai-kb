@@ -52,7 +52,7 @@ import {
   recordInterventionFeedback,
 } from "../../lib/proactivity-core.mjs";
 import { selectAmbientInnerThoughtCue } from "../../lib/sleep-time-compute-core.mjs";
-import { getOrderedBrowserKeyEntries, loadBrowserKeyPool } from "./keys.js";
+import { getOrderedBrowserKeyEntries, loadBrowserKeyPool, searchProviderKeyHeaders } from "./keys.js";
 import { handleApprovalResolvedEvent, switchMode } from "./navigation.js";
 import {
   edgeAuthHeaders,
@@ -3500,7 +3500,7 @@ export async function executeThreadTurn(
     const resp = await fetch(resolveSiteUrl("api/project/chat"), {
       method: "POST",
       credentials: "same-origin",
-      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
+      headers: searchProviderKeyHeaders(edgeAuthHeaders({ "Content-Type": "application/json" })),
       body: JSON.stringify(body),
       signal: ctrl.signal,
     });
@@ -3889,6 +3889,29 @@ export function initTutorBindings(): void {
       if (dynSummary) {
         dynSummary.textContent = `/${slash.cmd} is part of the Code pack — switch Domain Pack to Code to use it.`;
       }
+      return;
+    }
+    if (slash?.cmd === "web") {
+      if (!slash.arg) {
+        if (inputBox) {
+          inputBox.value = "/web ";
+          inputBox.focus();
+        }
+        return;
+      }
+      if (inputBox) inputBox.value = "";
+      if (pendingAtts.length) {
+        appState.tutorPendingAttachments = [];
+        setTutorAttachNotice("");
+        renderTutorPendingAttachments();
+      }
+      const { activeId } = getTutorThreadsState();
+      await executeThreadTurn(activeId, {
+        displayUserText: raw,
+        prompt: `Use the real-time web search MCP tool (mcp__realtime-web-search__web_search_realtime — set mode: "deep" when multiple items or comprehensive coverage are requested, and scope: "hybrid" for PYQ/exam current affairs) to search the live web and answer thoroughly with verified citations ([W#] / [S#]):\n\n${slash.arg}`,
+        clarificationResolved: true,
+        attachments: pendingAtts,
+      });
       return;
     }
     if (slash?.cmd === "code") {

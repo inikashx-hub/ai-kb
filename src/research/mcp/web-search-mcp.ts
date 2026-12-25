@@ -55,6 +55,7 @@ export {
   isBankingStudyQuery,
   extractBankingSyllabusMetadata,
   planPublicFallbackBackends,
+  formatExaDateBounds,
   normalizeSerpSearchHits,
   filterHitsByDomains,
   filterSafePublicWebHits,
@@ -76,3 +77,4 @@ export * from "./web-search-evidence.js";
 export * from "./web-search-verify.js";
 export * from "./web-search-ingest.js";
 export * from "./web-search-layout.js";
+export * from "./pyq-current-affairs.js";

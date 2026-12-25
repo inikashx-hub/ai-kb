@@ -1,5 +1,7 @@
 import {
+  BROWSER_EXA_KEY_STORAGE_KEY,
   BROWSER_KEYS_STORAGE_KEY,
+  BROWSER_TAVILY_KEY_STORAGE_KEY,
   buildBrowserAttemptSequence,
   maskApiKey,
   parseBrowserApiKeys,
@@ -34,6 +36,33 @@ export function saveBrowserKeyPool(keys: string[]): string[] {
   }
   safeSet(BROWSER_KEYS_STORAGE_KEY, clean.join("\n"));
   return clean;
+}
+
+export function loadBrowserTavilyKey(): string {
+  return String(safeGet(BROWSER_TAVILY_KEY_STORAGE_KEY, "") || "").replace(/[\r\n]/g, "").trim();
+}
+
+export function loadBrowserExaKey(): string {
+  return String(safeGet(BROWSER_EXA_KEY_STORAGE_KEY, "") || "").replace(/[\r\n]/g, "").trim();
+}
+
+export function saveBrowserSearchKeys(tavilyKey: string, exaKey: string): { tavily: string; exa: string } {
+  const cleanTavily = String(tavilyKey || "").replace(/[\r\n]/g, "").trim().slice(0, 256);
+  const cleanExa = String(exaKey || "").replace(/[\r\n]/g, "").trim().slice(0, 256);
+  if (cleanTavily) safeSet(BROWSER_TAVILY_KEY_STORAGE_KEY, cleanTavily);
+  else safeDel(BROWSER_TAVILY_KEY_STORAGE_KEY);
+  if (cleanExa) safeSet(BROWSER_EXA_KEY_STORAGE_KEY, cleanExa);
+  else safeDel(BROWSER_EXA_KEY_STORAGE_KEY);
+  return { tavily: cleanTavily, exa: cleanExa };
+}
+
+export function searchProviderKeyHeaders(baseHeaders: Record<string, string> = {}): Record<string, string> {
+  const out: Record<string, string> = { ...(baseHeaders || {}) };
+  const tv = loadBrowserTavilyKey();
+  const ex = loadBrowserExaKey();
+  if (tv) out["X-Tavily-Api-Key"] = tv;
+  if (ex) out["X-Exa-Api-Key"] = ex;
+  return out;
 }
 
 export function getBrowserCooldownState(keys: string[] = loadBrowserKeyPool()): {
@@ -171,6 +200,39 @@ export function renderKeysTab(): void {
       });
     });
   }
+  renderSearchProviderKeysStatus();
+}
+
+function renderSearchProviderKeysStatus(): void {
+  const health = appState.serverProjectHealth || {};
+  const tvLocal = loadBrowserTavilyKey();
+  const exLocal = loadBrowserExaKey();
+  const tvTag = domEl("tavilyStatusTag");
+  const exTag = domEl("exaStatusTag");
+  const tvInput = domEl("browserTavilyKeyInput") as HTMLInputElement | null;
+  const exInput = domEl("browserExaKeyInput") as HTMLInputElement | null;
+
+  if (tvInput && document.activeElement !== tvInput) tvInput.value = tvLocal;
+  if (exInput && document.activeElement !== exInput) exInput.value = exLocal;
+
+  if (tvTag) {
+    const active = Boolean(tvLocal || health.tavilyConfigured);
+    tvTag.textContent = tvLocal
+      ? `Tavily: Browser (${maskApiKey(tvLocal)})`
+      : health.tavilyConfigured
+        ? "Tavily: Server ready"
+        : "Tavily: Not set";
+    tvTag.className = `meta-tag ${active ? "ok" : "warn"}`;
+  }
+  if (exTag) {
+    const active = Boolean(exLocal || health.exaConfigured);
+    exTag.textContent = exLocal
+      ? `Exa: Browser (${maskApiKey(exLocal)})`
+      : health.exaConfigured
+        ? "Exa: Server ready"
+        : "Exa: Not set";
+    exTag.className = `meta-tag ${active ? "ok" : "warn"}`;
+  }
 }
 
 export async function checkServerProjectHealth(): Promise<any> {
@@ -200,6 +262,7 @@ export async function checkServerProjectHealth(): Promise<any> {
         if (data.postgresEnabled) modeParts.push("Postgres synced");
         statusEl.textContent = modeParts.join(" · ");
       }
+      renderSearchProviderKeysStatus();
       return appState.serverProjectHealth;
     }
   } catch {}
@@ -276,6 +339,51 @@ export function initKeysUI(): void {
       const target = backNavState.keysBackTo || "audio";
       backNavState.keysBackTo = "";
       switchMode(target);
+    });
+  }
+
+  const saveSearchBtn = domEl("saveSearchKeysBtn");
+  const clearSearchBtn = domEl("clearSearchKeysBtn");
+  const maskSearchBtn = domEl("toggleSearchKeysMaskBtn");
+  const tvInput = domEl("browserTavilyKeyInput") as HTMLInputElement | null;
+  const exInput = domEl("browserExaKeyInput") as HTMLInputElement | null;
+  const searchStatusEl = domEl("searchKeysStatusMsg");
+  const setSearchMsg = (msg: string) => {
+    if (searchStatusEl) searchStatusEl.textContent = msg;
+  };
+  if (saveSearchBtn && !saveSearchBtn.dataset.bound) {
+    saveSearchBtn.dataset.bound = "1";
+    saveSearchBtn.addEventListener("click", () => {
+      const saved = saveBrowserSearchKeys(tvInput?.value || "", exInput?.value || "");
+      renderSearchProviderKeysStatus();
+      const parts: string[] = [];
+      if (saved.tavily) parts.push("Tavily");
+      if (saved.exa) parts.push("Exa");
+      setSearchMsg(
+        parts.length
+          ? `Saved ${parts.join(" + ")} key(s) in browser localStorage.`
+          : "No browser search keys saved (server env keys will be used if configured)."
+      );
+    });
+  }
+  if (clearSearchBtn && !clearSearchBtn.dataset.bound) {
+    clearSearchBtn.dataset.bound = "1";
+    clearSearchBtn.addEventListener("click", () => {
+      saveBrowserSearchKeys("", "");
+      if (tvInput) tvInput.value = "";
+      if (exInput) exInput.value = "";
+      renderSearchProviderKeysStatus();
+      setSearchMsg("Cleared browser Tavily and Exa keys.");
+    });
+  }
+  if (maskSearchBtn && !maskSearchBtn.dataset.bound) {
+    maskSearchBtn.dataset.bound = "1";
+    maskSearchBtn.addEventListener("click", () => {
+      const reveal = (tvInput?.type || "password") === "password";
+      if (tvInput) tvInput.type = reveal ? "text" : "password";
+      if (exInput) exInput.type = reveal ? "text" : "password";
+      maskSearchBtn.textContent = reveal ? "Hide Search Keys" : "Show Search Keys";
+      maskSearchBtn.setAttribute("aria-pressed", String(reveal));
     });
   }
   renderKeysTab();

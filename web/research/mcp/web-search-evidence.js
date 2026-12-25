@@ -977,6 +977,7 @@ const PRIMARY_AUTHORITY_DOMAINS = new Set([
     "pubmed.ncbi.nlm.nih.gov",
     "ncbi.nlm.nih.gov",
     "nist.gov",
+    "docs.python.org",
 ]);
 const OFFICIAL_REFERENCE_DOMAINS = new Set([
     "wikipedia.org",
@@ -1016,7 +1017,7 @@ function hostMatchesDomainSet(host, set) {
  * AuthGR-inspired (ACL 2026 Industry) heuristic source-authority & anti-SEO-spam scorer.
  */
 export function computeWebSourceAuthoritySignal({ url = "", domain = "", rawTitle = "", rawSnippet = "", rawPassage = "", focusedPassage = "", } = {}) {
-    const host = String(domain || extractDomainFromUrl(url) || "").toLowerCase().replace(/^www\./, "");
+    const host = String(extractDomainFromUrl(url) || domain || "").toLowerCase().replace(/^www\./, "");
     const combinedRaw = `${rawTitle} ${rawSnippet} ${String(rawPassage || "").slice(0, 2400)}`;
     const reasons = [];
     const isSeoText = SEO_SPAM_CLICKBAIT_RE.test(combinedRaw) || BANKING_COACHING_SEO_RE.test(combinedRaw);
@@ -1522,7 +1523,23 @@ export function rerankAndPruneWebHits({ query = "", hits = [], prefetchedPassage
                     ktMaxBoostFactor = ktRes.factor;
             }
         }
-        c.rrf = Number((Number(c.rrf || 0) * authFactor * ktFactor).toFixed(6));
+        let temporalFactor = 1.0;
+        const isTemporalQuery = policy.effectiveRecencyDays > 0 || /\b(?:202[4-9]|latest|current|recent|today|updated?)\b/i.test(query);
+        if (isTemporalQuery) {
+            const pubMs = c.hit?.publishedAt ? Date.parse(String(c.hit.publishedAt)) : NaN;
+            if (Number.isFinite(pubMs)) {
+                const ageDays = Math.max(0, (nowMs - pubMs) / 86_400_000);
+                if (ageDays <= 180)
+                    temporalFactor = 1.06;
+                else if (ageDays <= 365)
+                    temporalFactor = 1.02;
+                else if (ageDays >= 730)
+                    temporalFactor = 0.90;
+                else if (ageDays >= 450)
+                    temporalFactor = 0.96;
+            }
+        }
+        c.rrf = Number((Number(c.rrf || 0) * authFactor * ktFactor * temporalFactor).toFixed(6));
     }
     fused.sort((a, b) => Number(b.rrf || 0) - Number(a.rrf || 0) || Number(b.bm || 0) - Number(a.bm || 0));
     const effectiveMaxHits = ktProfile?.matched && ktProfile.extraMaxHits > 0
@@ -1567,7 +1584,8 @@ export function buildWebFilterCandidatePool(rerankedCandidates = [], maxPool = 6
     const cap = Math.max(1, maxPool);
     const sliced = (Array.isArray(rerankedCandidates) ? rerankedCandidates : []).slice(0, cap);
     let effectiveCap = sliced.length;
-    if (opts.adaptiveK !== false && sliced.length > 2) {
+    const hasHighRiskInPool = sliced.some(c => Number(c?.webRiskBump || 0) >= 0.25);
+    if (opts.adaptiveK !== false && sliced.length > 2 && !hasHighRiskInPool) {
         const scores = sliced
             .map(c => Number(c?.rrf ?? c?.score ?? c?.bm ?? 0))
             .sort((a, b) => b - a);
@@ -1598,7 +1616,7 @@ export function buildWebFilterCandidatePool(rerankedCandidates = [], maxPool = 6
         };
     });
 }
-export function applyWebAmbiguityFilterResults({ rerankedCandidates = [], rerankedHits = [], parsedVerdict = null, query = "", maxPool = 6, adaptiveK = true, minPool, }) {
+export function applyWebAmbiguityFilterResults({ rerankedCandidates = [], rerankedHits = [], parsedVerdict = null, query = "", maxPool = 6, maxHits, adaptiveK = true, minPool, }) {
     const candidates = Array.isArray(rerankedCandidates) ? rerankedCandidates : [];
     const hits = Array.isArray(rerankedHits) ? rerankedHits : [];
     if (!candidates.length || !parsedVerdict || typeof parsedVerdict !== "object") {
@@ -1666,7 +1684,12 @@ export function applyWebAmbiguityFilterResults({ rerankedCandidates = [], rerank
             : c;
     })
         .filter(c => Boolean(c?.hit?.url));
-    const nextHits = buildReassignedSearchHits(orderedHitModels, query);
+    const effectiveCap = typeof maxHits === "number" && maxHits > 0
+        ? Math.max(1, maxHits)
+        : hits.length > 0
+            ? hits.length
+            : orderedHitModels.length;
+    const nextHits = buildReassignedSearchHits(orderedHitModels.slice(0, effectiveCap), query);
     return {
         hits: nextHits,
         candidates: postCandidates,
@@ -1749,11 +1772,12 @@ export function assessWebSearchSaturation(rerankedCandidates = [], { query = "",
         probeK: 3,
         minSaturationScore: 0.25,
     });
-    // Escalate to dual-order filter if any top-6 candidate carries high SEO/injection risk and margin isn't decisive
+    // Escalate to dual-order filter if any top-6 candidate carries high SEO/injection risk and margin isn't decisive,
+    // or whenever explicit injection/spam risk (webRiskBump >= 0.3) is present in the candidate pool.
     const escalatePoolRisk = !filterApplied &&
         poolMaxRisk >= 0.32 &&
         !allClausesJointlyCoveredCleanly &&
-        dualGate.reason !== "decisive_top_match";
+        (dualGate.reason !== "decisive_top_match" || maxPoolWebRiskBump >= 0.3);
     const filterRequired = Boolean((finalSel.required && dualGate.runFilter) || escalatePoolRisk);
     const filterDualOrder = Boolean(dualGate.dualOrder || escalatePoolRisk);
     const filterThinkingLevel = filterDualOrder ? "HIGH" : String(dualGate.thinkingLevel || "LOW");

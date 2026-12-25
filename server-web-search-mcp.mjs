@@ -101,6 +101,7 @@ import {
   normalizePassageArgs,
   normalizeSearchArgs,
   normalizeSerpSearchHits,
+  formatExaDateBounds,
   normalizeVerifyArgs,
   normalizeWatchDeltaArgs,
   planParallelWebSearchQueries,
@@ -113,6 +114,14 @@ import {
   resolveWebSearchScope,
   sanitizeWebEvidenceField,
   selectRelevantCachedPassagesForClaims,
+  PYQ_DAILY_CA_EXCLUDED_DOMAINS,
+  annotateHitsWithPyqBlueprint,
+  buildPyqCurrentAffairsPlan,
+  buildPyqDailyCaCoverageReport,
+  filterAndDiversifyPyqDailyCaHits,
+  formatPyqCurrentAffairsSection,
+  isHitRelevantToPyqQuery,
+  isPyqDailyCaNoisyHit,
   shouldConsolidateWebDeltas,
   stripSearchOperatorsForPublicApis,
 } from "./web/lib/web-search-mcp-core.mjs";
@@ -289,6 +298,7 @@ export function createRealtimeWebSearchExecutor({
   enableAmbiguityFilter = true,
   enablePublicFallback = true,
   enableResidualSearch = true,
+  enableAuthorityFeedsInLiveSearch = fetchImpl === globalThis.fetch && enablePublicFallback && enableResidualSearch,
   enableKnowledgeTracing = true,
   knowledgeTracingRadarMarkdown = "",
   knowledgeTracingState = null,
@@ -1058,18 +1068,32 @@ export function createRealtimeWebSearchExecutor({
     return buildDefaultAiClient({ apiKey, useVertex });
   };
 
+  let geminiGroundingQuotaCooldownUntilMs = 0;
+
   async function runGeminiGroundedSearch({ prompt, domains = [], signal = null }) {
     const keys = resolveKeys();
     if (!keys.length) {
       return { ok: false, error: "Gemini API key not configured on server." };
     }
+    const hasSerpFallback = Boolean(
+      String(env?.TAVILY_API_KEY || "").trim() ||
+      String(env?.EXA_API_KEY || "").trim() ||
+      String(env?.BRAVE_SEARCH_API_KEY || "").trim()
+    );
+    if (hasSerpFallback && geminiGroundingQuotaCooldownUntilMs > nowFn()) {
+      return { ok: false, error: "Gemini Google Search grounding temporarily cooled down after quota/429; using SERP fallback." };
+    }
     const entries = resolveOrderedEntries(keys);
     const tracker = typeof getCooldownTracker === "function" ? getCooldownTracker() : null;
     let lastError = null;
+    let sawQuotaOrRateLimit = false;
 
     for (const entry of entries) {
       if (signal?.aborted) {
         return { ok: false, error: "Web search aborted." };
+      }
+      if (hasSerpFallback && tracker?.isPairCoolingDown?.(SEARCH_MODEL, entry.idx)) {
+        continue;
       }
       const vertexModes = isVertexExpressKey(entry.apiKey) ? [true, false] : [false];
       for (const useVertex of vertexModes) {
@@ -1094,6 +1118,7 @@ export function createRealtimeWebSearchExecutor({
               ])
             : await callPromise;
 
+          geminiGroundingQuotaCooldownUntilMs = 0;
           const extracted = extractGeminiInteractionSearchResult(interaction, { domains });
           return {
             ok: true,
@@ -1105,6 +1130,10 @@ export function createRealtimeWebSearchExecutor({
         } catch (err) {
           const cleanErr = unwrapGeminiError ? unwrapGeminiError(err) : err;
           lastError = cleanErr;
+          const errMsg = String(cleanErr?.message || cleanErr || "");
+          if (/\b(?:429|quota|resource_exhausted|rate[_\s-]?limit)\b/i.test(errMsg) || Number(cleanErr?.status) === 429) {
+            sawQuotaOrRateLimit = true;
+          }
           if (tracker && isKeyAuthOrDisabledError?.(cleanErr)) {
             tracker.markKeyDisabled?.(entry.idx);
           } else if (tracker && shouldRotateGeminiKey?.(cleanErr)) {
@@ -1113,6 +1142,10 @@ export function createRealtimeWebSearchExecutor({
           if (!useVertex) break;
         }
       }
+    }
+
+    if (hasSerpFallback && sawQuotaOrRateLimit) {
+      geminiGroundingQuotaCooldownUntilMs = nowFn() + 60_000;
     }
 
     return {
@@ -1176,43 +1209,84 @@ export function createRealtimeWebSearchExecutor({
     return null;
   }
 
-  async function runSerpFallback({ query, recencyDays = 0, domains = [], limit = 8, signal = null }) {
-    const tavilyKey = String(env?.TAVILY_API_KEY || "").trim();
+  async function runSerpFallback({
+    query,
+    recencyDays = 0,
+    domains = [],
+    excludeDomains = [],
+    limit = 8,
+    mode = "balanced",
+    targetDateIso = "",
+    exaDateBufferDays = 0,
+    combineSerpProviders = false,
+    preferredSerpProvider = "",
+    tavilyDepth = "",
+    tavilyIncludeAnswer = true,
+    useNewsTopic = false,
+    callMeter = null,
+    tavilyApiKeyOverride = "",
+    exaApiKeyOverride = "",
+    signal = null,
+  }) {
+    const tavilyKey = String(tavilyApiKeyOverride || env?.TAVILY_API_KEY || "").trim();
+    const exaKey = String(exaApiKeyOverride || env?.EXA_API_KEY || "").trim();
     const braveKey = String(env?.BRAVE_SEARCH_API_KEY || "").trim();
     const warnings = [];
-    const explicitExcludedHosts = [];
+    const explicitExcludedHosts = Array.isArray(excludeDomains)
+      ? excludeDomains.map(d => String(d || "").toLowerCase().replace(/^www\./, "").trim()).filter(Boolean)
+      : [];
     for (const m of String(query || "").matchAll(/(?:^|\s)-site:([^\s]+)/gi)) {
       const h = String(m[1] || "").toLowerCase().replace(/^www\./, "").trim();
       if (h && !explicitExcludedHosts.includes(h)) explicitExcludedHosts.push(h);
     }
+    const normalizedDomains = Array.isArray(domains)
+      ? domains.map(d => String(d || "").toLowerCase().replace(/^www\./, "").trim()).filter(Boolean)
+      : [];
+    const effectiveExcludedHosts = explicitExcludedHosts.filter(
+      ex => !normalizedDomains.some(d => d === ex || d.endsWith(`.${ex}`) || ex.endsWith(`.${d}`))
+    );
     const applyNegativeSiteFilter = hitList => {
-      if (!explicitExcludedHosts.length || !Array.isArray(hitList)) return hitList;
+      if (!effectiveExcludedHosts.length || !Array.isArray(hitList)) return hitList;
       return hitList.filter(h => {
         const dom = String(h?.domain || extractDomainFromUrl(h?.url || "") || "").toLowerCase().replace(/^www\./, "");
-        return !dom || !explicitExcludedHosts.some(ex => dom === ex || dom.endsWith(`.${ex}`));
+        return !dom || !effectiveExcludedHosts.some(ex => dom === ex || dom.endsWith(`.${ex}`));
       });
     };
 
-    if (tavilyKey && typeof fetchImpl === "function") {
+    const effectiveTavilyDepth = tavilyDepth === "basic" || tavilyDepth === "advanced"
+      ? tavilyDepth
+      : mode === "deep"
+        ? "advanced"
+        : "basic";
+
+    const runTavilyProvider = async () => {
+      if (!tavilyKey || typeof fetchImpl !== "function") return null;
       try {
         const body = {
           api_key: tavilyKey,
           query,
-          search_depth: "basic",
-          include_answer: true,
-          max_results: Math.max(1, Math.min(12, Number(limit) || 8)),
+          search_depth: effectiveTavilyDepth,
+          include_answer: Boolean(tavilyIncludeAnswer),
+          max_results: Math.max(1, Math.min(20, Number(limit) || 8)),
+          ...(useNewsTopic && !normalizedDomains.length && !/\bsite:/i.test(String(query || "")) ? { topic: "news" } : {}),
           ...(recencyDays > 0 ? { days: recencyDays } : {}),
           ...(domains.length ? { include_domains: domains } : {}),
+          ...(effectiveExcludedHosts.length ? { exclude_domains: effectiveExcludedHosts } : {}),
         };
+        if (callMeter) {
+          callMeter.tavilyCalls += 1;
+          callMeter.tavilyCredits += effectiveTavilyDepth === "advanced" ? 2 : 1;
+          callMeter.tavilyDepthCounts[effectiveTavilyDepth === "advanced" ? "advanced" : "basic"] += 1;
+        }
         const resp = await fetchImpl("https://api.tavily.com/search", {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify(body),
-          signal: signal || AbortSignal.timeout(10_000),
+          signal: signal || AbortSignal.timeout(mode === "deep" ? 18_000 : 10_000),
         });
         if (resp.ok) {
           const json = await resp.json();
-          const parsed = normalizeSerpSearchHits("tavily", json, { domains, limit });
+          const parsed = normalizeSerpSearchHits("tavily", json, { domains, limit, query });
           return {
             ok: true,
             backend: "tavily",
@@ -1225,6 +1299,111 @@ export function createRealtimeWebSearchExecutor({
       } catch (err) {
         warnings.push(`Tavily fallback error: ${String(err?.message || err).slice(0, 120)}`);
       }
+      return null;
+    };
+
+    const runExaProvider = async () => {
+      if (!exaKey || typeof fetchImpl !== "function") return null;
+      try {
+        const cleanExaQuery = stripSearchOperatorsForPublicApis(query) || query;
+        const exaRecencyDays = recencyDays > 0 ? recencyDays + Math.max(0, Number(exaDateBufferDays) || 0) : 0;
+        const exaBounds = formatExaDateBounds({
+          recencyDays: exaRecencyDays,
+          targetDateIso,
+          nowMs: nowFn(),
+        });
+        const body = {
+          query: String(cleanExaQuery).slice(0, 600),
+          type: "auto",
+          numResults: Math.max(1, Math.min(20, Number(limit) || 8)),
+          contents: {
+            highlights: { numSentences: 2, highlightsPerUrl: 2 },
+          },
+          ...(exaBounds.startPublishedDate ? { startPublishedDate: exaBounds.startPublishedDate } : {}),
+          ...(exaBounds.endPublishedDate ? { endPublishedDate: exaBounds.endPublishedDate } : {}),
+          ...(normalizedDomains.length ? { includeDomains: normalizedDomains } : {}),
+          ...(effectiveExcludedHosts.length ? { excludeDomains: effectiveExcludedHosts } : {}),
+        };
+        if (callMeter) {
+          callMeter.exaCalls += 1;
+          callMeter.estimatedExaUsd = Number((callMeter.exaCalls * 0.007).toFixed(4));
+        }
+        const resp = await fetchImpl("https://api.exa.ai/search", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            "x-api-key": exaKey,
+          },
+          body: JSON.stringify(body),
+          signal: signal || AbortSignal.timeout(mode === "deep" ? 18_000 : 10_000),
+        });
+        if (resp.ok) {
+          const json = await resp.json();
+          const parsed = normalizeSerpSearchHits("exa", json, { domains, limit, query });
+          return {
+            ok: true,
+            backend: "exa",
+            answerSummary: parsed.answerSummary,
+            hits: applyNegativeSiteFilter(parsed.hits),
+            warnings,
+          };
+        }
+        warnings.push(`Exa fallback returned HTTP ${resp.status}`);
+      } catch (err) {
+        warnings.push(`Exa fallback error: ${String(err?.message || err).slice(0, 120)}`);
+      }
+      return null;
+    };
+
+    if (preferredSerpProvider === "exa" && exaKey) {
+      const exRes = await runExaProvider();
+      if (exRes && exRes.hits.length > 0) return exRes;
+      if (tavilyKey) {
+        const tvRes = await runTavilyProvider();
+        if (tvRes) return tvRes;
+      }
+      if (exRes) return exRes;
+    } else if (preferredSerpProvider === "tavily" && tavilyKey) {
+      const tvRes = await runTavilyProvider();
+      if (tvRes && tvRes.hits.length > 0) return tvRes;
+      if (exaKey) {
+        const exRes = await runExaProvider();
+        if (exRes) return exRes;
+      }
+      if (tvRes) return tvRes;
+    } else if (tavilyKey && exaKey && combineSerpProviders && typeof fetchImpl === "function") {
+      const [tvSettled, exSettled] = await Promise.allSettled([runTavilyProvider(), runExaProvider()]);
+      const tvRes = tvSettled.status === "fulfilled" ? tvSettled.value : null;
+      const exRes = exSettled.status === "fulfilled" ? exSettled.value : null;
+      if (tvRes && exRes) {
+        const dualMerged = mergeParallelSearchResults(
+          [
+            { subQuery: query, ...tvRes },
+            { subQuery: query, ...exRes },
+          ],
+          { domains, limit: Math.max(10, Math.min(28, Number(limit) || 20)) }
+        );
+        return {
+          ok: true,
+          backend: "tavily_exa",
+          answerSummary: dualMerged.answerSummary || tvRes.answerSummary || exRes.answerSummary || "",
+          hits: applyNegativeSiteFilter(dualMerged.hits),
+          warnings,
+        };
+      }
+      if (tvRes) return tvRes;
+      if (exRes) return exRes;
+    } else if (tavilyKey) {
+      const tvRes = await runTavilyProvider();
+      if (tvRes) return tvRes;
+      if (exaKey) {
+        const exRes = await runExaProvider();
+        if (exRes) return exRes;
+      }
+    } else if (exaKey) {
+      const exRes = await runExaProvider();
+      if (exRes) return exRes;
     }
 
     if (braveKey && typeof fetchImpl === "function") {
@@ -1325,7 +1504,13 @@ export function createRealtimeWebSearchExecutor({
         }
       }
 
-      const plannedBackends = planPublicFallbackBackends({ query, domains, hasSearxng: false });
+      const rawPlannedBackends = planPublicFallbackBackends({ query, domains, hasSearxng: false });
+      const isExplicitAcademic = /\b(?:paper|arxiv|study|benchmark|theorem|survey|algorithm|doi|journal|dataset|preprint|citation)\b/i.test(query);
+      const hasBankingFeed = rawPlannedBackends.some(b => b === "rbi_rss" || b === "sebi_rss" || b === "pib_rss" || b === "budget_releases");
+      const plannedBackends =
+        hasBankingFeed && !isExplicitAcademic
+          ? rawPlannedBackends.filter(b => b !== "arxiv" && b !== "openalex")
+          : rawPlannedBackends;
       const perSourceLimit = Math.max(2, Math.min(8, Number(limit) || 6));
       const cleanPublicQuery = stripSearchOperatorsForPublicApis(query) || query;
       const runZeroKeyBackend = async provider => {
@@ -1380,7 +1565,9 @@ export function createRealtimeWebSearchExecutor({
               query: cleanPublicQuery,
             });
             if (!parsed.hits.length) return null;
-            return { subQuery: query, backend: provider, answerSummary: parsed.answerSummary, hits: parsed.hits };
+            const relevantHits = parsed.hits.filter(h => isHitRelevantToPyqQuery(h, cleanPublicQuery));
+            const filteredHits = relevantHits.length > 0 ? relevantHits : parsed.hits.slice(0, 2);
+            return { subQuery: query, backend: provider, answerSummary: parsed.answerSummary, hits: filteredHits };
           }
           if (provider === "arxiv") {
             const axUrl = new URL("https://export.arxiv.org/api/query");
@@ -1473,37 +1660,78 @@ export function createRealtimeWebSearchExecutor({
     };
   }
 
-  async function runSingleSubQuery({ subQuery, recencyDays, mode, domains, signal }) {
-    const prompt = buildGroundedSearchPrompt({
-      query: subQuery,
-      recencyDays,
-      mode,
-      domains,
-      todayIso: new Date(nowFn()).toISOString().slice(0, 10),
-    });
-    const geminiRes = await runGeminiGroundedSearch({ prompt, domains, signal });
-    if (geminiRes.ok && (geminiRes.hits.length > 0 || geminiRes.answerSummary)) {
-      return {
-        subQuery,
-        ok: true,
-        backend: "gemini_grounding",
-        answerSummary: geminiRes.answerSummary,
-        hits: geminiRes.hits,
-        searchQueries: geminiRes.searchQueries,
-        warnings: [],
-      };
+  async function runSingleSubQuery({
+    subQuery,
+    recencyDays,
+    mode,
+    domains,
+    excludeDomains = [],
+    targetDateIso = "",
+    exaDateBufferDays = 0,
+    combineSerpProviders = false,
+    preferredSerpProvider = "",
+    tavilyDepth = "",
+    tavilyIncludeAnswer = true,
+    serpLimit = 0,
+    skipGemini = false,
+    useNewsTopic = false,
+    callMeter = null,
+    tavilyApiKeyOverride = "",
+    exaApiKeyOverride = "",
+    signal,
+  }) {
+    const warnings = [];
+    let geminiRes = { ok: false, error: "" };
+    if (!skipGemini) {
+      const prompt = buildGroundedSearchPrompt({
+        query: subQuery,
+        recencyDays,
+        mode,
+        domains,
+        todayIso: new Date(nowFn()).toISOString().slice(0, 10),
+      });
+      geminiRes = await runGeminiGroundedSearch({ prompt, domains, signal });
+      if (geminiRes.ok && (geminiRes.hits.length > 0 || geminiRes.answerSummary)) {
+        return {
+          subQuery,
+          ok: true,
+          backend: "gemini_grounding",
+          answerSummary: geminiRes.answerSummary,
+          hits: geminiRes.hits,
+          searchQueries: geminiRes.searchQueries,
+          warnings: [],
+        };
+      }
+      if (geminiRes.error) {
+        warnings.push(`Primary Gemini grounding skipped/failed: ${geminiRes.error}`);
+      }
     }
 
-    const warnings = [];
-    if (geminiRes.error) {
-      warnings.push(`Primary Gemini grounding skipped/failed: ${geminiRes.error}`);
-    }
+    const effectiveSerpLimit = serpLimit > 0
+      ? Math.max(1, Math.min(20, Number(serpLimit)))
+      : mode === "deep"
+        ? 20
+        : mode === "fast"
+          ? 5
+          : 8;
 
     const serpRes = await runSerpFallback({
       query: subQuery,
       recencyDays,
       domains,
-      limit: mode === "deep" ? 12 : mode === "fast" ? 5 : 8,
+      excludeDomains,
+      limit: effectiveSerpLimit,
+      mode,
+      targetDateIso,
+      exaDateBufferDays,
+      combineSerpProviders,
+      preferredSerpProvider,
+      tavilyDepth,
+      tavilyIncludeAnswer,
+      useNewsTopic,
+      callMeter,
+      tavilyApiKeyOverride,
+      exaApiKeyOverride,
       signal,
     });
     if (serpRes.ok) {
@@ -1984,7 +2212,12 @@ export function createRealtimeWebSearchExecutor({
     return pageOut;
   }
 
-  async function executeRealtimeSearch(rawArgs = {}, { signal = null, bypassCache = false } = {}) {
+  async function executeRealtimeSearch(
+    rawArgs = {},
+    { signal = null, bypassCache = false, tavilyApiKey = "", exaApiKey = "" } = {}
+  ) {
+    const tavilyApiKeyOverride = String(tavilyApiKey || "").replace(/[\r\n]/g, "").trim().slice(0, 256);
+    const exaApiKeyOverride = String(exaApiKey || "").replace(/[\r\n]/g, "").trim().slice(0, 256);
     const parsed = normalizeSearchArgs(rawArgs);
     if (!parsed.ok) {
       return { isError: true, content: [{ type: "text", text: parsed.error }] };
@@ -2024,13 +2257,64 @@ export function createRealtimeWebSearchExecutor({
     const mode = ktEscalatedToDeep ? "deep" : requestedMode;
 
     const temporalPolicy = inferTemporalWebSearchPolicy({ query, recencyDays, nowMs });
-    const effectiveRecencyDays = recencyDays > 0 ? recencyDays : temporalPolicy.effectiveRecencyDays;
+    const pyqPlan = buildPyqCurrentAffairsPlan(query, {
+      recencyDays,
+      requestedScope,
+      enableKbHybrid,
+      domains,
+      nowIsoDate: new Date(nowMs).toISOString().slice(0, 10),
+    });
+    const effectiveRecencyDays =
+      recencyDays > 0
+        ? recencyDays
+        : pyqPlan.isDailyCurrentAffairs && pyqPlan.recommendedRecencyDays > 0
+          ? pyqPlan.recommendedRecencyDays
+          : temporalPolicy.effectiveRecencyDays;
     const curriculumFilterArgs = {
       ...(exam ? { exam } : {}),
       ...(stage ? { stage } : {}),
       ...(Array.isArray(stages) && stages.length ? { stages } : {}),
       ...(Array.isArray(syllabusNodes) && syllabusNodes.length ? { syllabusNodes } : {}),
       ...(curriculumStrict ? { curriculumStrict: true } : {}),
+    };
+
+    // Helper: safely load concise excerpts from matched local PYQ compendium pattern files
+    const loadLocalPyqPatternHits = () => {
+      if (!pyqPlan.isDailyCurrentAffairs && !/\b(?:pyq|previous\s+year\s+question|compendium)\b/i.test(query)) {
+        return [];
+      }
+      const kbDir = path.resolve(rootDir || process.cwd(), "distilled", "kb");
+      if (!fs.existsSync(kbDir)) return [];
+      const hitsOut = [];
+      for (const match of pyqPlan.matchedChapters.slice(0, 2)) {
+        const ch = match.chapter;
+        const safeName = path.basename(ch.patternFile);
+        const absFile = path.resolve(kbDir, safeName);
+        if (!absFile.startsWith(kbDir + path.sep) || !fs.existsSync(absFile)) continue;
+        try {
+          const raw = fs.readFileSync(absFile, "utf8");
+          const excerpt = raw
+            .replace(/<!--[\s\S]*?-->/g, "")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 460);
+          if (!excerpt) continue;
+          hitsOut.push({
+            id: `pyq:${ch.id}`,
+            citeKey: `S${hitsOut.length + 1}`,
+            title: `PYQ Compendium ${ch.id.toUpperCase()}: ${ch.title} (${ch.questionCount} Qs)`,
+            url: `distilled/kb/${safeName}`,
+            subject: "general awareness",
+            topicKey: `pyq/${ch.id}`,
+            snippet: `${excerpt} | Archetypes: ${ch.archetypes.slice(0, 3).join(", ")}`,
+            score: 0.92,
+            source: "local_kb",
+          });
+        } catch {
+          // Ignore unreadable pattern file
+        }
+      }
+      return hitsOut;
     };
 
     // Step 1: KB-Aware P-PRF catalog / entity_bridge expansion & scope routing ("web" | "hybrid" | "local")
@@ -2052,17 +2336,37 @@ export function createRealtimeWebSearchExecutor({
       enableKbHybrid,
       ...curriculumFilterArgs,
     });
-    const effectiveScope = scopeResolution.scope;
+    const effectiveScope =
+      requestedScope === "auto" && enableKbHybrid && pyqPlan.isDailyCurrentAffairs
+        ? "hybrid"
+        : scopeResolution.scope;
 
-    const searchCacheKey = JSON.stringify({
-      q: query.toLowerCase(),
-      mode,
-      scope: effectiveScope,
-      recencyDays: effectiveRecencyDays,
-      domains,
-      ...(ktProfile?.matched ? { kt: `${ktProfile.primaryTopic?.topicKey || ""}:${ktProfile.recommendedMode}:${ktProfile.hasHighConfMistake ? 1 : 0}` } : {}),
-      ...curriculumFilterArgs,
-    });
+    const todayIso = new Date(nowMs).toISOString().slice(0, 10);
+    const isBroadDailyCaDigest =
+      pyqPlan.isDailyCurrentAffairs &&
+      !pyqPlan.matchedChapters.some(m => Array.isArray(m.matchedTerms) && m.matchedTerms.length > 0);
+    const searchCacheTtlMs = pyqPlan.isDailyCurrentAffairs
+      ? pyqPlan.targetDateIso && pyqPlan.targetDateIso < todayIso
+        ? 24 * 60 * 60 * 1000
+        : 30 * 60 * 1000
+      : temporalPolicy.ttlMs;
+    const searchCacheKey = isBroadDailyCaDigest
+      ? JSON.stringify({
+          kind: "pyq_daily_ca",
+          date: pyqPlan.targetDateIso || todayIso,
+          mode,
+          scope: effectiveScope,
+          domains,
+        })
+      : JSON.stringify({
+          q: query.toLowerCase(),
+          mode,
+          scope: effectiveScope,
+          recencyDays: effectiveRecencyDays,
+          domains,
+          ...(ktProfile?.matched ? { kt: `${ktProfile.primaryTopic?.topicKey || ""}:${ktProfile.recommendedMode}:${ktProfile.hasHighConfMistake ? 1 : 0}` } : {}),
+          ...curriculumFilterArgs,
+        });
     if (enableCache && !bypassCache && !rawArgs?.bypassCache) {
       const cached = searchCache.get(searchCacheKey);
       if (cached) return cached;
@@ -2152,34 +2456,165 @@ export function createRealtimeWebSearchExecutor({
       effectiveScope === "hybrid" && kbPrfContext?.isShortOrUnderspecified && kbPrfContext?.expandedQuery
         ? kbPrfContext.expandedQuery
         : query;
+    const wantsComprehensiveDailyCa = pyqPlan.isDailyCurrentAffairs && mode === "deep";
+    const pyqExcludeDomains =
+      pyqPlan.isPyqGrounded && !domains.length ? [...PYQ_DAILY_CA_EXCLUDED_DOMAINS] : [];
+    const maxSubQueryCount = wantsComprehensiveDailyCa ? 4 : pyqPlan.isDailyCurrentAffairs ? 2 : 4;
     const plan = planParallelWebSearchQueries({ query: primaryExternalQuery, mode, domains });
-    const subQueries = plan.subQueries.length ? [...plan.subQueries] : [primaryExternalQuery];
-    if (
-      effectiveScope === "hybrid" &&
-      kbPrfContext?.expandedQuery &&
-      !subQueries.some(s => s.toLowerCase() === kbPrfContext.expandedQuery.toLowerCase()) &&
-      subQueries.length < 4
-    ) {
-      subQueries.push(kbPrfContext.expandedQuery);
-    }
-    if (mode !== "fast" && promptPrfContext?.anchorTerms?.length) {
-      const prfQuery = `${query} ${promptPrfContext.anchorTerms.slice(0, 2).join(" ")}`.replace(/\s+/g, " ").trim().slice(0, 600);
-      if (prfQuery && !subQueries.some(s => s.toLowerCase() === prfQuery.toLowerCase()) && subQueries.length < 4) {
-        subQueries.push(prfQuery);
+    let subQueries;
+    if (pyqPlan.isDailyCurrentAffairs && pyqPlan.expandedSubQueries.length > 0) {
+      // Replace verbose meta-prompts ("comprehensive 20 current affairs based on pyq compendium...")
+      // with crisp chapter-targeted queries to avoid wasting free-tier search credits.
+      subQueries = Array.from(new Set(pyqPlan.expandedSubQueries.filter(Boolean))).slice(0, maxSubQueryCount);
+    } else {
+      subQueries = plan.subQueries.length ? [...plan.subQueries] : [primaryExternalQuery];
+      if (
+        effectiveScope === "hybrid" &&
+        kbPrfContext?.expandedQuery &&
+        !subQueries.some(s => s.toLowerCase() === kbPrfContext.expandedQuery.toLowerCase()) &&
+        subQueries.length < maxSubQueryCount
+      ) {
+        subQueries.push(kbPrfContext.expandedQuery);
+      }
+      if (mode !== "fast" && promptPrfContext?.anchorTerms?.length) {
+        const prfQuery = `${query} ${promptPrfContext.anchorTerms.slice(0, 2).join(" ")}`.replace(/\s+/g, " ").trim().slice(0, 600);
+        if (prfQuery && !subQueries.some(s => s.toLowerCase() === prfQuery.toLowerCase()) && subQueries.length < maxSubQueryCount) {
+          subQueries.push(prfQuery);
+        }
       }
     }
 
+    const fetchPyqAuthorityFeedHits = async () => {
+      if (
+        !pyqPlan.isDailyCurrentAffairs ||
+        mode === "fast" ||
+        !enableAuthorityFeedsInLiveSearch ||
+        typeof fetchImpl !== "function" ||
+        signal?.aborted
+      ) {
+        return [];
+      }
+      const specs = [
+        { feedKey: "rbi_press_releases", provider: "rbi_rss", host: "rbi.org.in" },
+        { feedKey: "rbi_notifications", provider: "rbi_rss", host: "rbi.org.in" },
+        { feedKey: "pib_rss", provider: "pib_rss", host: "pib.gov.in" },
+      ];
+      if (Array.isArray(pyqPlan.recommendedFeeds) && pyqPlan.recommendedFeeds.includes("sebi_rss")) {
+        specs.push({ feedKey: "sebi_rss", provider: "sebi_rss", host: "sebi.gov.in" });
+      }
+      const explicitlyWantsBudget = /\b(?:union\s+budget|outcome\s+budget|economic\s+survey|finance\s+bill|budget\s+highlights?)\b/i.test(query);
+      if (explicitlyWantsBudget && Array.isArray(pyqPlan.recommendedFeeds) && pyqPlan.recommendedFeeds.includes("budget_releases")) {
+        specs.push({ feedKey: "budget_releases", provider: "budget_releases", host: "indiabudget.gov.in" });
+      }
+      const normDomains = Array.isArray(domains)
+        ? domains.map(d => String(d || "").toLowerCase().trim().replace(/^www\./, "")).filter(Boolean)
+        : [];
+      const activeSpecs = normDomains.length > 0
+        ? specs.filter(s => normDomains.some(d => s.host === d || s.host.endsWith(`.${d}`)))
+        : specs;
+      if (!activeSpecs.length) return [];
+
+      const cleanFeedQuery = stripSearchOperatorsForPublicApis(query) || query;
+      const settledFeeds = await Promise.allSettled(
+        activeSpecs.map(async spec => {
+          const feedUrl = BANKING_AUTHORITY_FEEDS[spec.feedKey];
+          if (!feedUrl) return null;
+          const urlCheck = validatePublicWebUrl(feedUrl, { allowLoopbackForTest });
+          if (!urlCheck.ok) return null;
+          const isHtmlListing = spec.provider === "budget_releases";
+          const timeoutSig = AbortSignal.timeout(4000);
+          const reqSig = signal ? AbortSignal.any([signal, timeoutSig]) : timeoutSig;
+          try {
+            callMeter.rssCalls += 1;
+            const resp = await fetchImpl(urlCheck.url, {
+              method: "GET",
+              headers: {
+                Accept: isHtmlListing
+                  ? "text/html, application/xhtml+xml, application/xml, */*"
+                  : "application/rss+xml, application/xml, text/xml, */*",
+              },
+              signal: reqSig,
+            });
+            if (!resp.ok) return null;
+            const body = await resp.text();
+            const parsed = normalizeSerpSearchHits(spec.provider, body, {
+              domains,
+              limit: 8,
+              query: cleanFeedQuery,
+            });
+            const cleanHits = (parsed.hits || [])
+              .filter(h => !isPyqDailyCaNoisyHit(h, { domains, targetIsoDate: pyqPlan.targetDateIso }))
+              .slice(0, 6)
+              .map((h, idx) => ({
+                ...h,
+                score: Number.isFinite(Number(h?.score))
+                  ? Number(h.score)
+                  : h?.publishedAt === pyqPlan.targetDateIso
+                    ? Math.max(0.86, 0.96 - idx * 0.02)
+                    : Math.max(0.76, 0.86 - idx * 0.02),
+              }));
+            if (!cleanHits.length) return null;
+            return {
+              subQuery: `${spec.feedKey}:${pyqPlan.targetDateHuman || "live"}`,
+              ok: true,
+              backend: spec.provider,
+              answerSummary: parsed.answerSummary || "",
+              hits: cleanHits,
+              searchQueries: [],
+              warnings: [],
+            };
+          } catch {
+            return null;
+          }
+        })
+      );
+      return settledFeeds
+        .filter(r => r.status === "fulfilled" && r.value && Array.isArray(r.value.hits) && r.value.hits.length > 0)
+        .map(r => r.value);
+    };
+
+    const callMeter = {
+      exaCalls: 0,
+      tavilyCalls: 0,
+      tavilyCredits: 0,
+      tavilyDepthCounts: { basic: 0, advanced: 0 },
+      rssCalls: 0,
+      estimatedExaUsd: 0,
+    };
+    const hasTavilyKey = Boolean(tavilyApiKeyOverride || String(env?.TAVILY_API_KEY || "").trim());
+    const hasExaKey = Boolean(exaApiKeyOverride || String(env?.EXA_API_KEY || "").trim());
+    const hasDualPaidSerp = hasTavilyKey && hasExaKey;
+    const useComplementaryRouting = pyqPlan.isDailyCurrentAffairs && mode !== "fast" && hasDualPaidSerp;
+    const dailyCaTavilyDepth = pyqPlan.isDailyCurrentAffairs ? "basic" : "";
+    const dailyCaTavilyAnswer = !pyqPlan.isDailyCurrentAffairs;
+    const dailyCaSerpLimit = pyqPlan.isDailyCurrentAffairs ? 10 : 0;
     const webSearchPromise = Promise.allSettled(
-      subQueries.map(subQ =>
+      subQueries.map((subQ, idx) =>
         runSingleSubQuery({
           subQuery: subQ,
           recencyDays: effectiveRecencyDays,
           mode,
           domains,
+          excludeDomains: pyqExcludeDomains,
+          targetDateIso: pyqPlan.targetDateIso || "",
+          exaDateBufferDays: pyqPlan.isDailyCurrentAffairs ? 2 : 0,
+          combineSerpProviders: false,
+          preferredSerpProvider: useComplementaryRouting ? (idx % 2 === 0 ? "exa" : "tavily") : "",
+          tavilyDepth: dailyCaTavilyDepth,
+          tavilyIncludeAnswer: dailyCaTavilyAnswer,
+          serpLimit: dailyCaSerpLimit,
+          // Skip Gemini grounding probe completely on dual-SERP daily CA runs (Tavily+Exa+RSS already cover all 4 slots cleanly with zero 429 warnings).
+          // On single-SERP daily CA, probe only sub-query 0 so a 429 triggers cooldown once instead of N concurrent 429s.
+          skipGemini: pyqPlan.isDailyCurrentAffairs && (hasDualPaidSerp || ((hasTavilyKey || hasExaKey) && idx > 0)),
+          useNewsTopic: pyqPlan.isDailyCurrentAffairs,
+          callMeter,
+          tavilyApiKeyOverride,
+          exaApiKeyOverride,
           signal,
         })
       )
     );
+    const authorityFeedPromise = fetchPyqAuthorityFeedHits();
     const localSearchPromise =
       effectiveScope === "hybrid"
         ? runLocalKbSearch({
@@ -2192,7 +2627,11 @@ export function createRealtimeWebSearchExecutor({
           })
         : Promise.resolve(null);
 
-    const [settledSub, localSettled] = await Promise.all([webSearchPromise, Promise.allSettled([localSearchPromise])]);
+    const [settledSub, authorityFeedResults, localSettled] = await Promise.all([
+      webSearchPromise,
+      authorityFeedPromise,
+      Promise.allSettled([localSearchPromise]),
+    ]);
     const localRes = localSettled[0];
     let localHits = [];
     const localWarnings = [];
@@ -2202,10 +2641,19 @@ export function createRealtimeWebSearchExecutor({
       } else if (localRes?.status === "rejected") {
         localWarnings.push(`Local KB hybrid search error: ${String(localRes.reason?.message || localRes.reason).slice(0, 140)}`);
       }
+      const pyqLocalHits = loadLocalPyqPatternHits();
+      if (pyqLocalHits.length > 0) {
+        const seenLocal = new Set(localHits.map(h => String(h?.url || "").toLowerCase()));
+        for (const ph of pyqLocalHits) {
+          if (!seenLocal.has(String(ph.url || "").toLowerCase())) {
+            localHits.push(ph);
+          }
+        }
+      }
     }
 
-    const subResults = settledSub.map((item, idx) =>
-      item.status === "fulfilled"
+    const baseSubResults = settledSub.map((item, idx) => {
+      const base = item.status === "fulfilled"
         ? item.value
         : {
             subQuery: subQueries[idx],
@@ -2214,17 +2662,45 @@ export function createRealtimeWebSearchExecutor({
             answerSummary: "",
             hits: [],
             error: String(item.reason?.message || item.reason || "Sub-query failed"),
-          }
-    );
+          };
+      if (!pyqPlan.isPyqGrounded || !Array.isArray(base?.hits)) return base;
+      return {
+        ...base,
+        hits: base.hits.filter(h =>
+          !isPyqDailyCaNoisyHit(h, {
+            domains,
+            targetIsoDate: pyqPlan.isDailyCurrentAffairs ? pyqPlan.targetDateIso : "",
+            isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs,
+          })
+        ),
+      };
+    });
+    const subResults =
+      Array.isArray(authorityFeedResults) && authorityFeedResults.length > 0
+        ? [...baseSubResults, ...authorityFeedResults]
+        : baseSubResults;
 
     const mergedRaw = mergeParallelSearchResults(subResults, {
       domains,
-      limit: mode === "deep" ? 14 : mode === "fast" ? 6 : 10,
+      limit: wantsComprehensiveDailyCa ? 48 : mode === "deep" ? 14 : mode === "fast" ? 6 : 10,
     });
     const safeMerged = filterSafePublicWebHits(mergedRaw.hits, { allowLoopbackForTest });
+    const pyqCleanedMergedHits = pyqPlan.isPyqGrounded
+      ? safeMerged.hits.filter(h =>
+          !isPyqDailyCaNoisyHit(h, {
+            domains,
+            targetIsoDate: pyqPlan.isDailyCurrentAffairs ? pyqPlan.targetDateIso : "",
+            isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs,
+          })
+        )
+      : safeMerged.hits;
+    const sawTavilyBackend = subResults.some(r => r?.ok && (r.backend === "tavily" || r.backend === "tavily_exa" || (Array.isArray(r.hits) && r.hits.some(h => h?.provider === "tavily"))));
+    const sawExaBackend = subResults.some(r => r?.ok && (r.backend === "exa" || r.backend === "tavily_exa" || (Array.isArray(r.hits) && r.hits.some(h => h?.provider === "exa"))));
+    const effectiveMergedBackend = sawTavilyBackend && sawExaBackend ? "tavily_exa" : mergedRaw.backend;
     const merged = {
       ...mergedRaw,
-      hits: safeMerged.hits,
+      backend: effectiveMergedBackend,
+      hits: pyqCleanedMergedHits.length > 0 ? pyqCleanedMergedHits : safeMerged.hits,
       warnings: [
         ...(mergedRaw.warnings || []),
         ...localWarnings,
@@ -2400,7 +2876,7 @@ export function createRealtimeWebSearchExecutor({
       chunkVecsByUrl,
       ...curriculumFilterArgs,
       knowledgeTracing: ktProfile?.matched ? ktProfile : ktState,
-      maxHits: mode === "deep" ? 12 : mode === "fast" ? 6 : 8,
+      maxHits: wantsComprehensiveDailyCa ? 20 : mode === "deep" ? 12 : mode === "fast" ? 6 : 8,
       nowMs: nowFn(),
     });
 
@@ -2426,9 +2902,12 @@ export function createRealtimeWebSearchExecutor({
       reason: saturation.filterDecision.reason || "skipped",
     };
 
+    const geminiCoolingDownForFilter =
+      (hasTavilyKey || hasExaKey) && geminiGroundingQuotaCooldownUntilMs > nowFn();
     if (
       enableAmbiguityFilter &&
       mode !== "fast" &&
+      !geminiCoolingDownForFilter &&
       saturation.filterDecision.required &&
       reranked.candidates.length >= 2 &&
       resolveKeys().length > 0 &&
@@ -2476,6 +2955,7 @@ export function createRealtimeWebSearchExecutor({
               : fwdVerdict || revVerdict,
             query,
             maxPool: pool.length,
+            maxHits: wantsComprehensiveDailyCa ? 20 : mode === "deep" ? 12 : 8,
           });
           finalHits = applied.hits;
           currentCandidates = applied.candidates;
@@ -2512,11 +2992,16 @@ export function createRealtimeWebSearchExecutor({
     }
 
     // Step 2: One-Round Self-Evaluative Residual Search (Seek + WebFilter + TutorLLM/CPF KT Round-2 escalation)
+    // Free-tier optimization: skip paid Round-2 residual queries on daily CA runs when Round-1 + always-on RSS already met the target hit count.
     let residualSearch;
     const forceKtRound2 = Boolean(qbatKtAllocation?.residualSearchBudget?.forceRound2);
+    const dailyCaTargetPoolCount = wantsComprehensiveDailyCa ? 20 : 10;
+    const dailyCaPoolAlreadyFilled =
+      pyqPlan.isDailyCurrentAffairs && merged.hits.length >= dailyCaTargetPoolCount;
     if (
       enableResidualSearch &&
       mode !== "fast" &&
+      !dailyCaPoolAlreadyFilled &&
       (saturation.saturationStatus !== "sufficient" || forceKtRound2) &&
       !signal?.aborted
     ) {
@@ -2563,18 +3048,31 @@ export function createRealtimeWebSearchExecutor({
 
       if (r2Queries.length > 0) {
         const settledR2 = await Promise.allSettled(
-          r2Queries.map(subQ =>
+          r2Queries.map((subQ, idx) =>
             runSingleSubQuery({
               subQuery: subQ,
               recencyDays: effectiveRecencyDays,
               mode,
               domains,
+              excludeDomains: pyqExcludeDomains,
+              targetDateIso: pyqPlan.targetDateIso || "",
+              exaDateBufferDays: pyqPlan.isDailyCurrentAffairs ? 2 : 0,
+              combineSerpProviders: false,
+              preferredSerpProvider: useComplementaryRouting ? (idx % 2 === 0 ? "tavily" : "exa") : "",
+              tavilyDepth: dailyCaTavilyDepth,
+              tavilyIncludeAnswer: dailyCaTavilyAnswer,
+              serpLimit: dailyCaSerpLimit,
+              skipGemini: pyqPlan.isDailyCurrentAffairs && (hasTavilyKey || hasExaKey),
+              useNewsTopic: pyqPlan.isDailyCurrentAffairs,
+              callMeter,
+              tavilyApiKeyOverride,
+              exaApiKeyOverride,
               signal,
             })
           )
         );
-        const r2SubResults = settledR2.map((item, idx) =>
-          item.status === "fulfilled"
+        const r2SubResults = settledR2.map((item, idx) => {
+          const base = item.status === "fulfilled"
             ? item.value
             : {
                 subQuery: r2Queries[idx],
@@ -2583,8 +3081,19 @@ export function createRealtimeWebSearchExecutor({
                 answerSummary: "",
                 hits: [],
                 error: String(item.reason?.message || item.reason || "Residual sub-query failed"),
-              }
-        );
+              };
+          if (!pyqPlan.isPyqGrounded || !Array.isArray(base?.hits)) return base;
+          return {
+            ...base,
+            hits: base.hits.filter(h =>
+              !isPyqDailyCaNoisyHit(h, {
+                domains,
+                targetIsoDate: pyqPlan.isDailyCurrentAffairs ? pyqPlan.targetDateIso : "",
+                isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs,
+              })
+            ),
+          };
+        });
         for (const rq of r2Queries) {
           if (!allSubQueries.includes(rq)) allSubQueries.push(rq);
         }
@@ -2596,7 +3105,7 @@ export function createRealtimeWebSearchExecutor({
         allSubResults = [...allSubResults, ...r2SubResults];
         const combinedRaw = mergeParallelSearchResults(allSubResults, {
           domains,
-          limit: mode === "deep" ? 16 : 12,
+          limit: wantsComprehensiveDailyCa ? 48 : mode === "deep" ? 16 : 12,
         });
         const safeCombined = filterSafePublicWebHits(combinedRaw.hits, { allowLoopbackForTest });
         totalBlockedUrlsCount = Math.max(totalBlockedUrlsCount, safeCombined.blockedUrls.length);
@@ -2604,7 +3113,18 @@ export function createRealtimeWebSearchExecutor({
         const combinedFilteredHits = safeCombined.hits
           .filter(h => {
             const canon = canonicalizeWebSearchUrl(h.url) || h.url;
-            return !droppedCanonUrls.has(canon);
+            if (droppedCanonUrls.has(canon)) return false;
+            if (
+              pyqPlan.isPyqGrounded &&
+              isPyqDailyCaNoisyHit(h, {
+                domains,
+                targetIsoDate: pyqPlan.isDailyCurrentAffairs ? pyqPlan.targetDateIso : "",
+                isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs,
+              })
+            ) {
+              return false;
+            }
+            return true;
           })
           .map(h => {
             const canon = canonicalizeWebSearchUrl(h.url) || h.url;
@@ -2765,7 +3285,7 @@ export function createRealtimeWebSearchExecutor({
             chunkVecsByUrl,
             ...curriculumFilterArgs,
             knowledgeTracing: ktProfile?.matched ? ktProfile : ktState,
-            maxHits: mode === "deep" ? 12 : 8,
+            maxHits: wantsComprehensiveDailyCa ? 20 : mode === "deep" ? 12 : 8,
             nowMs: nowFn(),
           });
           finalHits = reranked2.hits;
@@ -2802,6 +3322,30 @@ export function createRealtimeWebSearchExecutor({
           beforeSaturation,
           afterSaturation: saturation.saturationStatus,
         };
+      }
+    }
+
+    if (pyqPlan.isDailyCurrentAffairs && Array.isArray(finalHits) && finalHits.length > 0) {
+      const candidateHitPool =
+        wantsComprehensiveDailyCa && Array.isArray(currentCandidates) && currentCandidates.length > finalHits.length
+          ? currentCandidates
+              .filter(c => Boolean(c?.hit?.url))
+              .map(c => ({
+                ...c.hit,
+                ...(c.rrf !== undefined ? { rrfScore: Number(c.rrf) } : {}),
+                ...(c.quoteSpan ? { quoteSpan: c.quoteSpan } : {}),
+                ...(c.prefetched ? { prefetched: true } : {}),
+                ...(c.llmVerified ? { llmVerified: true } : {}),
+                ...(c.debiasedConsensus ? { debiasedConsensus: true } : {}),
+              }))
+          : finalHits;
+      const diversifiedHits = filterAndDiversifyPyqDailyCaHits(candidateHitPool, pyqPlan, {
+        domains,
+        maxHits: wantsComprehensiveDailyCa ? 20 : Math.min(20, Math.max(finalHits.length, 8)),
+        targetIsoDate: pyqPlan.targetDateIso,
+      });
+      if (diversifiedHits.length > 0) {
+        finalHits = assignWebCiteKeys(diversifiedHits);
       }
     }
 
@@ -2915,6 +3459,61 @@ export function createRealtimeWebSearchExecutor({
       allowLoopbackForTest,
       blockedUrlsCount: totalBlockedUrlsCount,
     });
+    if (pyqPlan.isPyqGrounded && out?.structuredContent) {
+      if (Array.isArray(out.structuredContent.hits) && out.structuredContent.hits.length > 0) {
+        out.structuredContent.hits = annotateHitsWithPyqBlueprint(
+          out.structuredContent.hits,
+          pyqPlan,
+          prefetchedPassagesByUrl
+        );
+      }
+      const pyqCoverage = pyqPlan.isDailyCurrentAffairs
+        ? buildPyqDailyCaCoverageReport(out.structuredContent.hits || [])
+        : null;
+      out.structuredContent.pyqCurrentAffairs = {
+        isDailyCurrentAffairs: pyqPlan.isDailyCurrentAffairs,
+        reason: pyqPlan.reason,
+        recommendedRecencyDays: pyqPlan.recommendedRecencyDays,
+        recommendedScope: pyqPlan.recommendedScope,
+        matchedChapters: pyqPlan.matchedChapters.map(m => ({
+          id: m.chapter.id,
+          title: m.chapter.title,
+          questionCount: m.chapter.questionCount,
+          patternFile: `distilled/kb/${m.chapter.patternFile}`,
+          archetypes: m.chapter.archetypes,
+          examinerTraps: m.chapter.examinerTraps,
+          preferredDomains: m.chapter.preferredDomains,
+          matchedTerms: m.matchedTerms,
+        })),
+        recommendedFeeds: pyqPlan.recommendedFeeds,
+        trapChecklist: pyqPlan.trapChecklist,
+        ...(pyqCoverage ? { coverage: pyqCoverage } : {}),
+        optimization: {
+          cacheKeyMode: isBroadDailyCaDigest ? "canonical_date" : "exact_query",
+          cacheTtlMs: searchCacheTtlMs,
+          tavilyDepth: dailyCaTavilyDepth || (mode === "deep" ? "advanced" : "basic"),
+          exaNumResults: dailyCaSerpLimit || (mode === "deep" ? 20 : mode === "fast" ? 5 : 8),
+          providerRouting: useComplementaryRouting ? "complementary_split" : "single_or_failover",
+          subQueriesExecuted: allSubQueries.length,
+          authorityFeedsUsed: Array.isArray(authorityFeedResults) ? authorityFeedResults.length : 0,
+          residualSkippedReason: dailyCaPoolAlreadyFilled ? "daily_ca_pool_saturated" : "",
+          costMeter: callMeter,
+        },
+      };
+      if (pyqPlan.isDailyCurrentAffairs && Array.isArray(out.content) && out.content[0]?.type === "text") {
+        const pyqSection = formatPyqCurrentAffairsSection(
+          pyqPlan,
+          out.structuredContent.hits || [],
+          pyqCoverage
+        );
+        if (pyqSection) {
+          out.content[0].text = `${out.content[0].text}\n\n${pyqSection}`;
+        }
+      }
+    }
+    if (out?.structuredContent) {
+      out.structuredContent.costMeter = callMeter;
+    }
     if (kbIndexDelta && out?.structuredContent) {
       out.structuredContent.kbIndexDelta = kbIndexDelta;
     }
@@ -2929,7 +3528,7 @@ export function createRealtimeWebSearchExecutor({
     }
 
     if (enableCache) {
-      searchCache.set(searchCacheKey, out, temporalPolicy.ttlMs);
+      searchCache.set(searchCacheKey, out, searchCacheTtlMs);
     }
     return out;
   }
@@ -3490,8 +4089,10 @@ export function createRealtimeWebSearchExecutor({
   async function executeTool(toolName, rawArgs = {}, execOpts = {}) {
     const signal = execOpts?.signal || null;
     const bypassCache = Boolean(execOpts?.bypassCache || rawArgs?.bypassCache);
+    const tavilyApiKey = String(execOpts?.tavilyApiKey || "").trim();
+    const exaApiKey = String(execOpts?.exaApiKey || "").trim();
     if (toolName === "web_search_realtime") {
-      return await executeRealtimeSearch(rawArgs, { signal, bypassCache });
+      return await executeRealtimeSearch(rawArgs, { signal, bypassCache, tavilyApiKey, exaApiKey });
     }
     if (toolName === "web_read_passage") {
       return await executeReadPassage(rawArgs, { signal, bypassCache });
@@ -3511,6 +4112,7 @@ export function createRealtimeWebSearchExecutor({
     }
     const geminiConfigured = resolveKeys().length > 0;
     const tavilyConfigured = Boolean(String(env?.TAVILY_API_KEY || "").trim());
+    const exaConfigured = Boolean(String(env?.EXA_API_KEY || "").trim());
     const braveConfigured = Boolean(String(env?.BRAVE_SEARCH_API_KEY || "").trim());
     const searxngConfigured = Boolean(String(env?.SEARXNG_URL || "").trim());
     const shadowStats = shadowRouteGraph?.getStats?.(workspaceId) || { total: 0 };
@@ -3523,10 +4125,13 @@ export function createRealtimeWebSearchExecutor({
       backends: {
         geminiGrounding: geminiConfigured,
         tavilyFallback: tavilyConfigured,
+        exaFallback: exaConfigured,
+        dualSerpFusion: Boolean(tavilyConfigured && exaConfigured),
         braveFallback: braveConfigured,
         searxngFallback: searxngConfigured,
         publicZeroKeyFallback: Boolean(enablePublicFallback),
         bankingAuthorityFeeds: Boolean(enablePublicFallback),
+        alwaysOnAuthorityFeeds: Boolean(enableAuthorityFeedsInLiveSearch),
       },
       pipelineCapabilities: {
         kbAwarePrfExpansion: Boolean(enableKbHybrid),
@@ -3574,6 +4179,7 @@ export function createRealtimeWebSearchExecutor({
         karlRetentionScheduling: Boolean(enableKnowledgeTracing),
         careKtEvidencePriority: Boolean(enableKnowledgeTracing),
         qbatKtBudgetEscalation: Boolean(enableKnowledgeTracing),
+        pyqCompendiumCurrentAffairs: true,
       },
       liveBankingIndex: (() => {
         try {

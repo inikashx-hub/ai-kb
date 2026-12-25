@@ -642,7 +642,10 @@ export async function executeKbToolCore(name, args = {}, ctx = {}, adapters = {}
                 const filtered = [];
                 for (let i = 0; i < pooledTop.length && filtered.length < effectiveTopK; i++) {
                     const c = pooledTop[i];
-                    if (i === 0 || c?.llmVerified || c?.viaResidualHop || c?.viaBridge || (c?.viaGraph && Number(c?.pprItemScore || 0) > 0) || getSc(c) >= topSc * minRel) {
+                    const isMultiHopPprMatch = Boolean(out.pprMeta?.active &&
+                        out.pprMeta?.mode === 'multi_hop' &&
+                        Number(c?.pprItemScore || 0) > 0);
+                    if (i === 0 || c?.llmVerified || c?.viaResidualHop || c?.viaBridge || (c?.viaGraph && Number(c?.pprItemScore || 0) > 0) || isMultiHopPprMatch || getSc(c) >= topSc * minRel) {
                         filtered.push(c);
                     }
                 }

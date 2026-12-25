@@ -66,10 +66,17 @@ export interface ConsolidatedDeltaSlab {
 export declare function normalizeFactKey(topic: string, unit?: string): string;
 export declare function normalizeTemporalDateIso(raw: unknown, fallback?: string): string;
 export declare function detectHistoricalComparisonIntent(query: string): boolean;
-export declare function extractBiTemporalFactsFromText(text: string, meta?: {
+export declare function extractBiTemporalFactsFromText(textOrInput: string | {
+    text?: string;
     url?: string;
     title?: string;
     publishedDate?: string;
+    ingestedAt?: string;
+}, metaArg?: {
+    url?: string;
+    title?: string;
+    publishedDate?: string;
+    ingestedAt?: string;
 }): BiTemporalFact[];
 export declare function filterBiTemporalFactsForQuery(facts?: BiTemporalFact[], query?: string, opts?: {
     asOfDate?: string;
@@ -79,17 +86,39 @@ export declare function buildBiTemporalSupersessionPlan(input?: {
     existingFacts?: BiTemporalFact[];
     incomingFacts?: BiTemporalFact[];
     edges?: BiTemporalSupersessionEdge[];
+    facts?: Array<Record<string, unknown>>;
+    existingFactsById?: Record<string, Record<string, unknown>>;
+    conflictEdges?: Array<Record<string, unknown>>;
+    nowMs?: number;
+    nowIso?: string;
+    reason?: string;
 }): {
     edges: BiTemporalSupersessionEdge[];
     supersededKeys: string[];
+    invalidatedFacts: Array<Record<string, unknown>>;
+    upsertedFacts: Array<Record<string, unknown>>;
+    nextFactsById: Record<string, Record<string, unknown>>;
+    invalidatedUrls: string[];
+    invalidatedFactKeys: string[];
+    invalidatedTopicTerms: string[];
 };
-export declare function buildBiTemporalSupersessionShardItems(edges?: BiTemporalSupersessionEdge[]): Array<Record<string, unknown>>;
+export declare function buildBiTemporalSupersessionShardItems(edgesOrInput?: BiTemporalSupersessionEdge[] | {
+    plan?: {
+        edges?: BiTemporalSupersessionEdge[];
+        invalidatedFacts?: Array<Record<string, unknown>>;
+        upsertedFacts?: Array<Record<string, unknown>>;
+    };
+    nowIso?: string;
+}): Array<Record<string, unknown>>;
 export declare function shouldConsolidateWebDeltas(input?: {
     deltaCount?: number;
     pendingDeltaCount?: number;
     indexedCount?: number;
     pendingDeltas?: unknown[];
     threshold?: number;
+    policy?: {
+        consolidateDeltaThreshold?: number;
+    };
 }): {
     shouldConsolidate: boolean;
     reason: string;

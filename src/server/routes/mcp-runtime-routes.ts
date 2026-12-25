@@ -289,8 +289,12 @@ export function registerMcpRuntimeRoutes(
         });
       }
       try {
+        const hdrTavily = String(req.headers['x-tavily-api-key'] || '').replace(/[\r\n]/g, '').trim().slice(0, 256);
+        const hdrExa = String(req.headers['x-exa-api-key'] || '').replace(/[\r\n]/g, '').trim().slice(0, 256);
         const rawRes = await wsMcp.executeTool(BUILTIN_WEB_SEARCH_CONNECTOR_ID, toolName, cleanArgs, {
           ...(existingSid ? { sessionId: existingSid.slice(0, 80) } : {}),
+          ...(hdrTavily ? { tavilyApiKey: hdrTavily } : {}),
+          ...(hdrExa ? { exaApiKey: hdrExa } : {}),
         });
         const blocks = Array.isArray(rawRes?.content) ? (rawRes.content as TextContentBlock[]) : [];
         const firstText = blocks.map(b => String(b?.text || '')).filter(Boolean).join('\n\n');

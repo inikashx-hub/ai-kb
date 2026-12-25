@@ -1,5 +1,7 @@
 import { DEFAULT_PRIMARY_TEXT_MODEL, DEFAULT_FALLBACK_TEXT_MODELS, isVertexExpressKey, resolveThinkingLevelForModel, unwrapGeminiError, formatGeminiError, isModelUnavailableError, isTransientModelError, isModelWideOverloadError, isKeyAuthOrDisabledError, shouldRotateGeminiKey, buildTextModelAttemptSequence, findNextCascadeIndex, } from '../agents/gemini-cascade.js';
 export const BROWSER_KEYS_STORAGE_KEY = 'ai_kb_browser_gemini_keys_v1';
+export const BROWSER_TAVILY_KEY_STORAGE_KEY = 'ai_kb_browser_tavily_key_v1';
+export const BROWSER_EXA_KEY_STORAGE_KEY = 'ai_kb_browser_exa_key_v1';
 export { DEFAULT_PRIMARY_TEXT_MODEL, DEFAULT_FALLBACK_TEXT_MODELS, isVertexExpressKey, resolveThinkingLevelForModel, unwrapGeminiError, formatGeminiError, isModelUnavailableError, isTransientModelError, isModelWideOverloadError, isKeyAuthOrDisabledError, shouldRotateGeminiKey, findNextCascadeIndex, };
 export function parseBrowserApiKeys(rawText) {
     const parts = String(rawText || '')

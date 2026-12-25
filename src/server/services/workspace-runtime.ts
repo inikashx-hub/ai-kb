@@ -547,6 +547,7 @@ export function createWorkspaceRuntime(deps: {
       env: process.env,
       rootDir: ROOT_REAL,
       workspaceId: cleanWs,
+      enableAuthorityFeedsInLiveSearch: true,
     });
     const reg = createMcpRegistry({
       rootDir: ROOT_REAL,
