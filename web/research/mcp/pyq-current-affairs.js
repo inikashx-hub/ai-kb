@@ -785,6 +785,19 @@ const PYQ_CH04_DIGITAL_PORTAL_RE = /\b(?:\d{1,2}-digit\s+(?:[A-Za-z][A-Za-z0-9-]
 const PYQ_CH04_HARD_ANCHOR_RE = /(?:(?:\bRs\.?|₹|\bINR|\bUSD)\s?\d[\d,]*(?:\.\d+)?\s*(?:crore|cr|lakh|billion|million)?|\b\d+(?:\.\d+)?%|\b(?:capped\s+at|maximum|minimum|guarantee|subsidy|withdrawal|subvention|moratorium|excluding|except|barred|effective\s+from|extended\s+till|phase\s*(?:ii|2)|2\.0)\b)/i;
 const PYQ_CH01_CORE_RULE_RE = /\b(?:SLR|CRR|SDF|MSF|LAF|MPC|CRAR|LCR|NOF|PSL|LRS|WMA|PRAVAAH|ULI|NDS-OM|e-Kuber|UDGAM|DEAF|CBDC|e-Rupee|Master\s+Direction|Amendment\s+Directions|penalty|PCA|Prompt\s+Corrective\s+Action|SCB|UCB|SFB|LAB|NBFC|D-SIB|ReBIT|FSDC|FEMA|PSS\s+Act|FREE-AI|SORR|RBI\s+Act|Section\s+\d+)\b/i;
 const PYQ_CH02_CORE_RULE_RE = /\b(?:SEBI|IRDAI|PFRDA|NPCI|CCIL|NABARD|SIDBI|NHB|EXIM|NaBFID|NARCL|SCORES|Dharohar|TReDS|DRT|SGB|G-Sec|G-Secs|DvP|T\+\d|When\s+Issued|Syndicated|MIGA|AIF|REIT|InvIT|ELSS|SLR|CAR|LCR|NOF|CKYCR|CERSAI|SARFAESI|PMLA|FEMA|BR\s+Act|NI\s+Act|EPFO|NPS|APY|PPF|SCSS|MuleHunter|Digital\s+Arrest|Tokenisation|Project\s+Nexus|D-SII|AIFI|UTR|UAN|Bima|Ombudsman)\b/i;
+const PYQ_CH03_CORE_RULE_RE = /\b(?:Union\s+Budget|Economic\s+Survey|GST\s+Council|GDP|GVA|CPI|WPI|IIP|ICI|core\s+sector|fiscal\s+deficit|revenue\s+deficit|primary\s+deficit|MSP|FRP|RoDTEP|PLI|UIDF|Urban\s+Challenge\s+Fund|disinvestment|FDI|BEE|Navratna|Base\s+Year|supplementary\s+demands)\b/i;
+const PYQ_CH05_CORE_RULE_RE = /\b(?:CJI|Chief\s+Justice|CEC|Election\s+Commissioner|Governor|CMD|MD\s*&\s*CEO|Chairperson|Secretary[- ]?General|Attorney\s+General|Solicitor\s+General|CAG|SEBI|RBI|NABARD|LIC|BSNL|UNGA|UNSC|World\s+Bank|IMF|ACC|Appointments\s+Committee|Minister\s+of\s+State|High\s+Commissioner|(?:Indian\s+)?Ambassador\s+(?:to|of))\b/i;
+const PYQ_CH06_CORE_RULE_RE = /\b(?:Nobel|Abel\s+Prize|Fields\s+Medal|Turing|Ramon\s+Magsaysay|Booker|Pulitzer|Bharat\s+Ratna|Padma|Rashtriya\s+Vigyan\s+Puraskar|Vigyan\s+Ratna|Kirti\s+Chakra|Ashok\s+Chakra|Shaurya\s+Chakra|Jnanpith|Sahitya\s+Akademi|Vyas\s+Samman|Saraswati\s+Samman|Dadasaheb\s+Phalke|Swarna\s+Kamal|IFFI|Cannes|Skytrax|Swachh\s+Survekshan)\b/i;
+const PYQ_CH07_CORE_RULE_RE = /\b(?:G20|G7|BRICS|SCO|COP\d+|BIMSTEC|ASEAN|QUAD|SAARC|WEF|Davos|UNGA|UNCCD|ISA|CDRI|Biofuels\s+Alliance|FinTech\s+Fest|Raisina|Aero\s+India|Ministerial|Troika|Summit|Declaration)\b/i;
+const PYQ_CH08_CORE_RULE_RE = /\b(?:WIPO|UNDP|WEF|IMF|World\s+Bank|NITI\s+Aayog|NABARD|FAO|RBI\s+FSR|Financial\s+Stability\s+Report|HDI|GII|Global\s+Innovation|Gender\s+Gap|Logistics\s+Performance|B-Ready|Swachh\s+Survekshan|Swachh\s+Vayu|NIRF|SDG\s+India|LFPR|NFHS|S&P|Moody|Fitch)\b/i;
+const PYQ_CH09_CORE_RULE_RE = /\b(?:World\s+Bank|ADB|AIIB|NDB|IFC|IREDA|REC|SIDBI|NaBFID|EXIM|SMILE|CEPA|ECTA|EFTA|KABIL|NIPL|NPCI|TASL|SBIFML|ISRO|GRSE|BHASHINI|VISTAAR|CCI|stake|acquisition|syndicated)\b/i;
+const PYQ_CH10_CORE_RULE_RE = /\b(?:ISRO|DRDO|DLRL|BEL|GRSE|MDL|CSL|HAL|TASL|NASA|CNES|IN-SPACe|NSIL|PSLV|SSLV|LVM3|Gaganyaan|Chandrayaan|Aditya|Kuaizhou|BeiDou|INS\s+[A-Z]|Pralay|Pinaka|BrahMos|Agni|Matsya\s+6000|NavIC|BHASHINI|AADIVANI|BHISHM|Kavach|electronic\s+warfare)\b/i;
+const PYQ_CH11_CORE_RULE_RE = /\b(?:Olympics|Paralympics|Asian\s+Games|Commonwealth\s+Games|LA\s+2028|Brisbane\s+2032|Ahmedabad\s+2030|FIFA|ICC|FIDE|Grand\s+Slam|Archery|Shooting|Athletics|Badminton|Hockey|Irani|Santosh|Subroto|Khel\s+Ratna|Laureus|medal\s+table)\b/i;
+const PYQ_CH14_CORE_RULE_RE = /\b(?:UNSC|UNGA|UNHRC|UN-Habitat|UNEP|UNFCCC|UNESCO|UNICEF|WHO|WTO|WIPO|ILO|FAO|IMF|World\s+Bank|IBRD|IDA|MIGA|IFC|ICSID|BIS|FATF|OECD|IAEA|INTERPOL|WADA|IOC|WEF|NDB|ADB|AIIB|BRICS|SCO|ASEAN|EAEU|BIMSTEC|IORA|G7|QUAD|NATO|ISA|FSAP|SDR)\b/i;
+const PYQ_CH15_CORE_RULE_RE = /\b(?:Article\s+\d+|Schedule|Constitution|Amendment|Bill|Act,\s*(?:19|20)\d{2}|Section\s+\d+|President\s+appoints|Solicitor\s+General|Attorney\s+General|Lok\s+Sabha|Rajya\s+Sabha|Supreme\s+Court|RTI|e-EPIC|EVM|Law\s+Commission|FCRA)\b/i;
+const PYQ_CH16_CORE_RULE_RE = /\b(?:Ramsar|Wetland|Sundarban|Vembanad|Blue\s+Flag|National\s+Park|Tiger\s+Reserve|Wildlife\s+Sanctuary|Biosphere\s+Reserve|Marine\s+Protected|Section\s+38V|Omkareshwar|Paradip|Chabahar|NW-1|ULPIN|Bhu-Aadhaar|GLOF|UNCLOS|Hormuz|ILP|Deccan\s+Traps)\b/i;
+const PYQ_CH17_CORE_RULE_RE = /\b(?:UNESCO|World\s+Heritage|Creative\s+Cit|Memory\s+of\s+the\s+World|WHIS|GI\s+tag|Geographical\s+Indication|Nagara|Dravida|Vesara|Dhamek|Shabdalok|Gyaan\s+Bharatam|Hemis|Hornbill|Dhanu\s+Jatra|Medaram|Bidesia|Fugdi|Bagurumba|Santoor|Sarod|Sitar|IFFI|postage\s+stamp)\b/i;
+const PYQ_CH18_CORE_RULE_RE = /\b(?:capital|currency|headquartered|AWBI|Ballabgarh|Oslo|Stockholm|Census\s+2011|AQI|IBCA|Postal\s+Circle|2nd[- ]largest|3rd[- ]largest|country\s+of\s+origin|KWD|BHD|OMR|GBP|Dirham)\b/i;
 export const PYQ_CHAPTER_SUB_WEIGHT_TEMPLATES = {
     ch01: {
         chapterId: 'ch01',
@@ -1050,6 +1063,792 @@ export const PYQ_CHAPTER_SUB_WEIGHT_TEMPLATES = {
             },
         ],
     },
+    ch03: {
+        chapterId: 'ch03',
+        templateId: 'ch03_economy_budget_156',
+        title: 'Indian Economy & Union Budget (156-Q Examiner Template)',
+        corpusCount: 156,
+        minMultiplier: 0.55,
+        maxMultiplier: 1.75,
+        checklistLabel: 'Economy & Union Budget Exam Check (ch03)',
+        checklistFields: [
+            'Budget & GST Precision: Track specific Fund/Scheme outlays (Urban Challenge Fund ₹1L cr, UIDF), 55th GST Council slab changes & windfall SAED',
+            'Incremental Deltas & Rankings: Separate YoY deltas (+21.38 LMT, +32.5%, MSP hikes) from totals + Top-5 FDI/Export/Core-sector weights',
+            'NOT-in-Top-5 & Policy Bodies: Check exclusions, RoDTEP/PLI/disinvestment deadlines & BEE/ICM/BUR-4/Navratna CPSE mappings',
+        ],
+        rules: [
+            {
+                id: 'econ_budget_outlay_or_corridor',
+                label: 'Union Budget fund/outlay, corridor, disinvestment % or PLI cap (28%)',
+                delta: 0.25,
+                fieldHint: 'Archetype 1: Budget Outlays, Corridors & Disinvestment',
+                test: hay => /\b(?:Union\s+Budget|Economic\s+Survey|Urban\s+Challenge\s+Fund|UIDF|SGB|VGF|supplementary\s+demands|high[- ]?speed\s+rail\s+corridor|disinvestment|strategic\s+sale|asset\s+monetisation|PLI\s+outlay)\b/i.test(hay),
+            },
+            {
+                id: 'econ_gst_tax_or_customs',
+                label: 'GST Council slab changes, windfall SAED or tax/customs revision (18%)',
+                delta: 0.24,
+                fieldHint: 'Archetype 2: GST Slabs, Windfall Tax & Customs',
+                test: hay => /\b(?:GST\s+Council|GST\s+slab|SAED|windfall\s+tax|customs\s+duty|basic\s+customs|tax\s+slab|standard\s+deduction|cess|STT|equalisation\s+levy|direct\s+tax)\b/i.test(hay),
+            },
+            {
+                id: 'econ_incremental_delta_or_macro',
+                label: 'Macro growth/deficit/core-sector (ICI/IIP/CPI/GDP) & base-year deltas (26%)',
+                delta: 0.24,
+                fieldHint: 'Archetype 3: Macro Indicators, Base Years & YoY Deltas',
+                test: (hay, facts) => Boolean(facts.revisionDeltas?.length) ||
+                    /\b(?:core\s+sector|core\s+industries|ICI|base\s+year|fiscal\s+deficit|revenue\s+deficit|primary\s+deficit|CAD|current\s+account\s+deficit|BoP|IIP|WPI|CPI|PMI|GVA|GDP\s+(?:growth|forecast|projection)|provisional\s+estimates|weightage|cumulative\s+growth|slows\s+to)\b/i.test(hay),
+            },
+            {
+                id: 'econ_trade_fdi_or_target',
+                label: 'Trade/FDI partner share, RoDTEP/FTP deadlines or NOT-in-Top-5 exclusions (15%)',
+                delta: 0.2,
+                fieldHint: 'Archetype 4: FDI/Trade Rankings & Deadline Targets',
+                test: (hay, facts) => Boolean(facts.exclusions?.length) ||
+                    /\b(?:FDI\s+(?:inflow|source|equity)|RoDTEP|Foreign\s+Trade\s+Policy|FTP|merchandise\s+exports?|trade\s+deficit|top\s+trading\s+partner|not\s+(?:in|among)\s+the\s+top|FY2[5-9]|FY30)\b/i.test(hay),
+            },
+            {
+                id: 'econ_agri_msp_carbon_or_cpse',
+                label: 'MSP/FRP hikes, BEE/ICM carbon rules, Navratna CPSEs & econ acronyms (13%)',
+                delta: 0.18,
+                fieldHint: 'Archetype 5: MSP/FRP, Carbon Market, CPSEs & Acronyms',
+                test: hay => /\b(?:MSP|Minimum\s+Support\s+Price|FRP|Fair\s+and\s+Remunerative|Swaminathan|BEE|Bureau\s+of\s+Energy\s+Efficiency|ICM|Indian\s+Carbon\s+Market|BUR-4|Navratna|Maharatna|Miniratna|CPSE|SEZ|NCAER|HAM|OPC|commodity\s+board|Coffee\s+Board|Spices\s+Board|Rubber\s+Board)\b/i.test(hay),
+            },
+            {
+                id: 'econ_routine_commodity_chatter',
+                label: 'Daily retail petrol/gold/sensex chatter without policy or macro anchor',
+                delta: -0.22,
+                fieldHint: 'Demoted: Routine daily market/commodity price chatter',
+                test: hay => /\b(?:petrol\s+(?:and\s+)?diesel\s+prices?\s+today|gold\s+rate\s+today|silver\s+rate\s+today|sensex\s+points?|nifty\s+closes?\s+at|intraday\s+trading)\b/i.test(hay) && !PYQ_CH03_CORE_RULE_RE.test(hay),
+            },
+        ],
+    },
+    ch05: {
+        chapterId: 'ch05',
+        templateId: 'ch05_appointments_139',
+        title: 'Appointments & Resignations (139-Q Examiner Template)',
+        corpusCount: 139,
+        minMultiplier: 0.55,
+        maxMultiplier: 1.75,
+        checklistLabel: 'Appointments & Resignations Exam Check (ch05)',
+        checklistFields: [
+            'From → To & Predecessor Check: Capture prior post (former country head/Governor/MD) & exact predecessor succeeded',
+            'Ordinal Rank, Tenure & First-Ever Tag: Verify CJI/CEC/Army Chief/PM ordinal #, term years & First Woman / Private-Sector tags',
+            'Exact Office Title & Portfolio: Distinguish CMD vs Chairman vs MD & CEO vs Caretaker, ACC approvals & MoS/Ambassador postings',
+        ],
+        rules: [
+            {
+                id: 'appt_prior_role_or_predecessor',
+                label: 'Prior designation ("From -> To") or explicit predecessor succeeded (25%)',
+                delta: 0.25,
+                fieldHint: 'Archetype 1: Prior Designation & Succession Mapping',
+                test: hay => /\b(?:former\s+[A-Za-z0-9\s,&.-]{3,36}|ex-[A-Za-z0-9-]+|succeeded|succeeds|succeeding|replaces|replacing|took\s+over\s+from|vice\s+[A-Z]|additional\s+charge\s+since)\b/i.test(hay),
+            },
+            {
+                id: 'appt_banking_regulatory_or_global_org',
+                label: 'Banking/regulator (RBI/SEBI/NABARD/LIC/PSB) or UN/World Bank/IMF head (30%)',
+                delta: 0.24,
+                fieldHint: 'Archetype 2: Financial Regulators, ACC & Global Orgs',
+                test: hay => /\b(?:Appointments\s+Committee\s+of\s+the\s+Cabinet|ACC\s+approved|NABARD|SEBI|IRDAI|PFRDA|LIC|CCI|TRAI|SIDBI|EXIM|NHB|NaBFID|BSNL|ONGC|NTPC|SAIL|UNGA|UNSC|UN(?:\s+caretaker)?\s+Secretary[- ]General|United\s+Nations|World\s+Bank|IMF|WIPO|ILO|WTO|WHO|UNESCO)\b/i.test(hay),
+            },
+            {
+                id: 'appt_ordinal_tenure_or_resolution',
+                label: 'Ordinal rank (47th CJI, 9th UNSG), tenure duration or statutory resolution (18%)',
+                delta: 0.22,
+                fieldHint: 'Archetype 3: Ordinal Rank, Term Length & Statutory Basis',
+                test: (hay, facts) => /\b(?:\d+(?:st|nd|rd|th)\s+(?:Chief\s+Justice|CJI|CEC|Army\s+Chief|PM|Prime\s+Minister|President|UN\s+Secretary[- ]General|UNSG)|(?:two-month|\d{1,2}-year)\s+(?:term|tenure)|tenure\s+of\s+\d+\s+(?:years?|months?)|Resolution\s+\d{3,5}|Article\s+\d{1,3}[A-Z]?)\b/i.test(hay) ||
+                    Boolean(facts.staticAnchors?.some(a => /^(?:Resolution|Article)/i.test(a))),
+            },
+            {
+                id: 'appt_first_ever_milestone',
+                label: 'First Woman / First Private-Sector Executive / Youngest / Indian-origin (15%)',
+                delta: 0.22,
+                fieldHint: 'Archetype 4: First-Ever & Historic Milestones',
+                test: (hay, facts) => Boolean(facts.staticAnchors?.some(a => /^Milestone:/i.test(a))) ||
+                    /\b(?:first\s+(?:woman|female|private[- ]sector(?:\s+executive)?|industry\s+executive|indian|youngest)|youngest\s+ever|indian[- ]origin)\b/i.test(hay),
+            },
+            {
+                id: 'appt_exact_office_or_portfolio',
+                label: 'Exact title distinction (CMD vs MD & CEO vs Caretaker, MoS, Envoy) (12%)',
+                delta: 0.14,
+                fieldHint: 'Archetype 5: Exact Title, MoS Portfolio & Envoy',
+                test: hay => /\b(?:Caretaker\s+(?:UN\s+)?Secretary[- ]General|CMD|Chairman\s+and\s+Managing\s+Director|MD\s*&\s*CEO|Managing\s+Director|Minister\s+of\s+State|High\s+Commissioner|Ambassador\s+to|Permanent\s+Representative|Chief\s+Economic\s+Adviser)\b/i.test(hay),
+            },
+            {
+                id: 'appt_minor_corporate_promo',
+                label: 'Routine private VP/marketing hire or commercial brand endorsement fluff',
+                delta: -0.22,
+                fieldHint: 'Demoted: Mid-level private hire without statutory/PSU/global anchor',
+                test: hay => /\b(?:vice\s+president\s+of\s+marketing|regional\s+sales\s+head|rop(?:e|ed|es)\s+in\s+as\s+brand\s+ambassador|brand\s+ambassador|joins\s+as\s+vp)\b/i.test(hay) && !PYQ_CH05_CORE_RULE_RE.test(hay),
+            },
+        ],
+    },
+    ch06: {
+        chapterId: 'ch06',
+        templateId: 'ch06_awards_honours_134',
+        title: 'Awards & Honours (134-Q Examiner Template)',
+        corpusCount: 134,
+        minMultiplier: 0.55,
+        maxMultiplier: 1.75,
+        checklistLabel: 'Awards & Honours Exam Check (ch06)',
+        checklistFields: [
+            'Citation, Work & Original Language: Lock Nobel discovery rationale, winning book/film, translator & original language (Booker/Int’l Booker)',
+            'National Awards & Rules: Verify Padma posthumous/foreign counts, Rashtriya Vigyan Puraskar tiers, Kirti/Ashok Chakra & Swarna Kamal directors',
+            'Non-Nobel Equivalents & Institutional Honours: Track Abel, Fields Medal, Ramon Magsaysay, foreign state orders & PSU/Bank global awards',
+        ],
+        rules: [
+            {
+                id: 'award_nobel_or_global_equivalent',
+                label: 'Nobel Prize, Abel, Fields Medal, Turing, Booker, Pulitzer or Magsaysay (26%)',
+                delta: 0.25,
+                fieldHint: 'Archetype 1: Nobel, Booker & Global Equivalents',
+                test: hay => /\b(?:Nobel\s+(?:Prize|Laureate)|Abel\s+Prize|Fields\s+Medal|Turing\s+Award|Ramon\s+Magsaysay|International\s+Booker|Booker\s+Prize|Pulitzer\s+Prize|ICC\s+Hall\s+of\s+Fame|Templeton\s+Prize|Pritzker)\b/i.test(hay),
+            },
+            {
+                id: 'award_national_civilian_science_gallantry',
+                label: 'Bharat Ratna, Padma, Rashtriya Vigyan Puraskar or Gallantry Chakras (24%)',
+                delta: 0.24,
+                fieldHint: 'Archetype 2: Padma, Vigyan Puraskar & Gallantry',
+                test: hay => /\b(?:Bharat\s+Ratna|Padma\s+(?:Vibhushan|Bhushan|Shri)|Rashtriya\s+Vigyan\s+Puraskar|Vigyan\s+(?:Ratna|Shri|Yuva|Team)|Kirti\s+Chakra|Ashok\s+Chakra|Shaurya\s+Chakra|Jeevan\s+Raksha|Bal\s+Puraskar|posthumous)\b/i.test(hay),
+            },
+            {
+                id: 'award_work_language_or_citation',
+                label: 'Citation rationale, original language, translator or cash prize purse (20%)',
+                delta: 0.22,
+                fieldHint: 'Archetype 3: Work Honoured, Language & Purse',
+                test: hay => /\b(?:translated\s+(?:by|from)|original\s+language|citation|for\s+discovering|for\s+research\s+on|£50,000|₹\s?\d+\s+lakh|Rs\.?\s?\d+\s+lakh|cash\s+prize|prize\s+money)\b/i.test(hay),
+            },
+            {
+                id: 'award_cinema_or_literary_honour',
+                label: 'Jnanpith, Sahitya Akademi, Vyas/Saraswati Samman or National Film/IFFI (16%)',
+                delta: 0.18,
+                fieldHint: 'Archetype 4: Literary Samman & Cinema Director/Venue',
+                test: hay => /\b(?:Jnanpith|Sahitya\s+Akademi|Vyas\s+Samman|Saraswati\s+Samman|Dadasaheb\s+Phalke|Swarna\s+Kamal|Golden\s+Peacock|IFFI|Cannes|National\s+Film\s+Award|directed\s+by)\b/i.test(hay),
+            },
+            {
+                id: 'award_banking_psu_or_state_order',
+                label: 'Global Finance Bank, Skytrax, Swachh, PSU or foreign State Honour (14%)',
+                delta: 0.16,
+                fieldHint: 'Archetype 5: Corporate/Bank Awards & State Orders',
+                test: hay => /\b(?:World['’]s\s+Best\s+Bank|Global\s+Finance|Skytrax|Swachh\s+Survekshan|Order\s+of\s+[A-Z][a-z]+|Legion\s+of\s+Honour|highest\s+civilian\s+honour|conferred\s+(?:the|with))\b/i.test(hay),
+            },
+            {
+                id: 'award_minor_entertainment_gossip',
+                label: 'Reality-TV, style gala or commercial sponsor award without national/literary depth',
+                delta: -0.22,
+                fieldHint: 'Demoted: Reality-show or lifestyle gala fluff',
+                test: hay => /\b(?:bigg\s+boss|style\s+icon\s+award|most\s+stylish|red\s+carpet\s+glam|reality\s+show\s+winner)\b/i.test(hay) && !PYQ_CH06_CORE_RULE_RE.test(hay),
+            },
+        ],
+    },
+    ch07: {
+        chapterId: 'ch07',
+        templateId: 'ch07_summits_conferences_88',
+        title: 'Summits, Conferences & Events (88-Q Examiner Template)',
+        corpusCount: 88,
+        minMultiplier: 0.55,
+        maxMultiplier: 1.65,
+        checklistLabel: 'Summits & Conferences Exam Check (ch07)',
+        checklistFields: [
+            'Host City + Country & Rotation: Pinpoint non-capital cities (Davos, Rio, Kazan, Rajgir) & Previous -> Current -> Next presidency',
+            'Main vs Sub-Summit & Inaugural Tag: Distinguish Ministerial/CHG/Youth tracks from main Summit & flag 1st-edition/inaugural events',
+            'Theme, India Alliances & Guests: Capture exact official theme, ISA/CDRI/Biofuels Alliance pacts, Chief Guests & Declarations',
+        ],
+        rules: [
+            {
+                id: 'summit_host_city_and_rotation',
+                label: 'Exact host city/country, presidency handover or rotating multilateral bloc (35%)',
+                delta: 0.25,
+                fieldHint: 'Archetype 1: Host City & Past/Current/Next Rotation',
+                test: (hay, facts) => /\b(?:G20|G7|BRICS|SCO|COP\s?\d+|COP\d+|BIMSTEC|ASEAN|QUAD|SAARC|WEF|Davos|Rio\s+de\s+Janeiro|Kazan|Baku|Belem|presidency|troika|next\s+host|host(?:ed)?\s+(?:in|by|at))\b/i.test(hay) ||
+                    Boolean(facts.staticAnchors?.some(a => /^Host:/i.test(a))),
+            },
+            {
+                id: 'summit_inaugural_or_edition_number',
+                label: 'Inaugural / 1st-edition summit or exact ordinal edition number (22%)',
+                delta: 0.2,
+                fieldHint: 'Archetype 2: Inaugural & Edition Precision',
+                test: hay => /\b(?:inaugural|first[- ]ever|1st\s+edition|\d+(?:st|nd|rd|th)\s+(?:edition|summit|conference|session))\b/i.test(hay),
+            },
+            {
+                id: 'summit_sub_track_or_ministerial',
+                label: 'Sub-summit track (Ministerial, CHG, Informal, 2+2, FinTech, Raisina) (22%)',
+                delta: 0.18,
+                fieldHint: 'Archetype 3: Sub-Summit vs Main Summit Split',
+                test: hay => /\b(?:Ministerial|Council\s+of\s+Heads\s+of\s+Government|CHG|2\+2\s+dialogue|Global\s+Fintech\s+Fest|Raisina\s+Dialogue|Aero\s+India|World\s+Food\s+India|Semicon\s+India|Cultural\s+Capital|Sherpa)\b/i.test(hay),
+            },
+            {
+                id: 'summit_theme_declaration_or_alliance',
+                label: 'Official summit theme, declaration, Chief Guest or India-led alliance (21%)',
+                delta: 0.18,
+                fieldHint: 'Archetype 4: Theme, Alliances & Declarations',
+                test: (hay, facts) => Boolean(facts.staticAnchors?.some(a => /^Theme:/i.test(a))) ||
+                    /\b(?:Chief\s+Guest|Declaration|Global\s+Biofuels\s+Alliance|ISA|International\s+Solar\s+Alliance|CDRI|UNCCD|jury\s+(?:head|chair))\b/i.test(hay),
+            },
+            {
+                id: 'summit_commercial_expo_promo',
+                label: 'Delegate-pass advertisement or commercial trade booth promo',
+                delta: -0.22,
+                fieldHint: 'Demoted: Commercial conference pass/ticket advertisement',
+                test: hay => /\b(?:book\s+your\s+pass|early\s+bird\s+tickets?|sponsor\s+booth|register\s+today\s+for\s+expo)\b/i.test(hay) && !PYQ_CH07_CORE_RULE_RE.test(hay),
+            },
+        ],
+    },
+    ch08: {
+        chapterId: 'ch08',
+        templateId: 'ch08_reports_indices_166',
+        title: 'Reports, Indices & Rankings (166-Q Examiner Template)',
+        corpusCount: 166,
+        minMultiplier: 0.55,
+        maxMultiplier: 1.75,
+        checklistLabel: 'Reports, Indices & Rankings Exam Check (ch08)',
+        checklistFields: [
+            'Publisher Lock: Match index to issuer (GII=WIPO not WHO; HDI=UNDP; WEO=IMF; B-Ready/GEP=WB; Gender Gap=WEF; GFRA=FAO)',
+            'India Rank, Top-3 & NOT-in-Top-5: Memorize exact India rank, top-3 leaders, BRICS peers & Performer/score bands',
+            'Domestic Brackets & Methodology: Track Swachh/SDG/LEADS/NIRF brackets (>10L, >100 ULBs), base years & pillar/parameter counts',
+        ],
+        rules: [
+            {
+                id: 'report_publisher_locked',
+                label: 'Authoritative index/report paired with exact publisher (WIPO/IMF/WEF/WB/UNDP/RBI) (28%)',
+                delta: 0.25,
+                fieldHint: 'Archetype 1: Issuer-to-Index Lock',
+                test: hay => /\b(?:WIPO|UNDP|WEF|World\s+Economic\s+Forum|IMF|World\s+Bank|NITI\s+Aayog|NABARD|FAO|Financial\s+Stability\s+Report|World\s+Economic\s+Outlook|GFSR|Global\s+Innovation\s+Index|HDI|Gender\s+Gap|B-Ready|LPI|Global\s+Risks|GFRA|NAFIS|Trend\s+&\s+Progress)\b/i.test(hay),
+            },
+            {
+                id: 'report_india_rank_or_top_list',
+                label: 'India exact rank, Top-3/Top-5 leaders, bottom rank or NOT-in-Top-5 (30%)',
+                delta: 0.24,
+                fieldHint: 'Archetype 2: India Rank & Top/Exclusion Check',
+                test: (hay, facts) => /\b(?:India\s+(?:rank(?:ed|s)?|stands\s+at|placed\s+at|slips?\s+to|jumps?\s+to)|#?\d{1,3}(?:st|nd|rd|th)\s+rank|rank(?:ed)?\s+#?\d{1,3}|topped\s+by|first\s+place|BRICS\s+rank|not\s+(?:in|among)\s+the\s+top\s+5)\b/i.test(hay) ||
+                    Boolean(facts.staticAnchors?.some(a => /^India Rank:/i.test(a))),
+            },
+            {
+                id: 'report_parameters_brackets_or_rating',
+                label: 'Pillar/parameter counts, population brackets (>10L), score bands or sovereign rating (22%)',
+                delta: 0.22,
+                fieldHint: 'Archetype 3: Methodology, Brackets & Sovereign Ratings',
+                test: hay => /\b(?:\d+\s+(?:pillars?|parameters?|indicators?|dimensions?)|>\s*10\s+lakh|3[-–]10\s+lakh|>\s*100\s+ULBs|Performer\s+category|Front[- ]Runner|Aspirant|S&P|Moody|Fitch|sovereign\s+rating|NFHS|LFPR|unemployment\s+rate|Daksh|Fortunes?\s+500|TIME100|Hurun)\b/i.test(hay),
+            },
+            {
+                id: 'report_domestic_national_index',
+                label: 'Domestic NITI/Ministry index (Swachh Survekshan/Vayu, SDG, MPI, LEADS, NIRF) (20%)',
+                delta: 0.16,
+                fieldHint: 'Archetype 4: Domestic Rankings & National Surveys',
+                test: hay => /\b(?:Swachh\s+Survekshan|Swachh\s+Vayu|SDG\s+India|Multidimensional\s+Poverty|MPI|LEADS|NIRF|Export\s+Preparedness|State\s+Startup|ASER|State\s+Energy)\b/i.test(hay),
+            },
+            {
+                id: 'report_generic_pr_survey',
+                label: 'Informal brand/lifestyle consumer poll without institutional publisher',
+                delta: -0.22,
+                fieldHint: 'Demoted: Informal consumer/PR poll without exam index body',
+                test: hay => /\b(?:most\s+attractive\s+celebs?|travel\s+magazine\s+poll|sexiest|best\s+restaurants?\s+list)\b/i.test(hay) && !PYQ_CH08_CORE_RULE_RE.test(hay),
+            },
+        ],
+    },
+    ch09: {
+        chapterId: 'ch09',
+        templateId: 'ch09_mous_partnerships_135',
+        title: 'MoUs, Partnerships & Acquisitions (135-Q Examiner Template)',
+        corpusCount: 135,
+        minMultiplier: 0.55,
+        maxMultiplier: 1.75,
+        checklistLabel: 'MoUs, Partnerships & Acquisitions Exam Check (ch09)',
+        checklistFields: [
+            'Lender Tier Split: World Bank (sovereign/SIDBI), ADB (SMILE/infra), IFC (private banks/HFCs like Axis/HDFC) — log USD/INR & tenure',
+            'Stakes, RBI Caps & Subsidiaries: Verify 9.99% RBI stake cap, CCI approvals, NIPL (global UPI) vs NPCI, TASL & SBIFML',
+            'FTAs, Minerals & Tech Portals: Separate UAE CEPA vs Australia ECTA, KABIL, ISRO-ESA, GRSE & IIT/Govt portals (BHASHINI/VISTAAR)',
+        ],
+        rules: [
+            {
+                id: 'mou_multilateral_or_psb_loan',
+                label: 'PSB/DFI/Multilateral loan pairing (World Bank/ADB/IFC vs IREDA/REC/SIDBI/NaBFID) (30%)',
+                delta: 0.25,
+                fieldHint: 'Archetype 1: Multilateral & DFI Loan Pairings',
+                test: hay => /\b(?:World\s+Bank|ADB|Asian\s+Development\s+Bank|AIIB|NDB|IFC|International\s+Finance\s+Corporation|EIB|KfW|JICA|MIGA|IREDA|REC|PFC|SIDBI|NaBFID|EXIM|SMILE|co-lending|line\s+of\s+credit|credit\s+line)\b/i.test(hay),
+            },
+            {
+                id: 'mou_equity_stake_or_cci_merger',
+                label: 'Equity stake acquisition, RBI 9.99% cap, CCI M&A or subsidiary split (25%)',
+                delta: 0.24,
+                fieldHint: 'Archetype 2: Stakes, Subsidiaries & CCI/RBI Approvals',
+                test: hay => /\b(?:9\.99%|acquired\s+\d+(?:\.\d+)?%|equity\s+stake|merger|amalgamation|joint\s+venture|JV|Competition\s+Commission\s+of\s+India|CCI\s+approv|NIPL|NPCI\s+International|SBIFML|TASL|wholly[- ]owned\s+subsidiary|sponsor\s+commitment)\b/i.test(hay),
+            },
+            {
+                id: 'mou_deal_value_and_tenure',
+                label: 'Explicit loan/JV corpus value (USD/Rs/JPY), tenure years or sub-program name (22%)',
+                delta: 0.22,
+                fieldHint: 'Archetype 3: Deal Value, Tenure & Sub-Program',
+                test: hay => /(?:(?:\bUSD|\$|\bRs\.?|₹|\bJPY)\s?\d[\d,]*(?:\.\d+)?\s*(?:million|billion|trillion|crore|lakh|cr)?|\b\d{1,2}[- ]year\s+(?:framework|guarantee|loan|tenure|MoU)\b)/i.test(hay),
+            },
+            {
+                id: 'mou_fta_minerals_or_gov_academia',
+                label: 'FTA (CEPA/ECTA), critical minerals (KABIL), space/defence JV or IIT portal (23%)',
+                delta: 0.18,
+                fieldHint: 'Archetype 4: FTAs, KABIL, Defence/Space & IIT Portals',
+                test: hay => /\b(?:CEPA|ECTA|EFTA|FTA|Free\s+Trade\s+Agreement|KABIL|critical\s+minerals|ISRO[-–]ESA|GRSE|BHASHINI|VISTAAR|GearShift|IIT\s+[A-Z][a-z]+|IISc)\b/i.test(hay),
+            },
+            {
+                id: 'mou_retail_promo_tieup',
+                label: 'Commercial loyalty/discount/sports sponsorship tie-up without policy or deal depth',
+                delta: -0.22,
+                fieldHint: 'Demoted: Commercial marketing/sponsorship tie-up',
+                test: hay => /\b(?:official\s+beverage\s+partner|jersey\s+sponsor|loyalty\s+rewards\s+tie-up|festive\s+shopping\s+partner)\b/i.test(hay) && !PYQ_CH09_CORE_RULE_RE.test(hay),
+            },
+        ],
+    },
+    ch10: {
+        chapterId: 'ch10',
+        templateId: 'ch10_science_tech_defence_216',
+        title: 'Science, Technology & Defence (216-Q Examiner Template)',
+        corpusCount: 216,
+        minMultiplier: 0.55,
+        maxMultiplier: 1.75,
+        checklistLabel: 'Science, Tech & Defence Exam Check (ch10)',
+        checklistFields: [
+            'Space Regulator vs Launchers: Separate IN-SPACe (regulator) vs NSIL (commercial), launch vehicles (PSLV/SSLV/LVM3/Kuaizhou) & private firms',
+            'Defence OEM vs Operator & Drills: Pair warship/EW/missile to builder (GRSE/MDL/CSL/BEL/DRDO/DLRL/TASL) & distinguish exercise host vs participant',
+            'Sovereign AI, Ocean & Rail Milestones: Track Bhashini/AADIVANI, Matsya 6000, NavIC/FLOPS/ISO-27001 & 1st vs 100% railway/infra markers',
+        ],
+        rules: [
+            {
+                id: 'std_space_mission_or_vehicle',
+                label: 'ISRO/global/private space launch, rocket variant, orbit or IN-SPACe/NSIL (28%)',
+                delta: 0.25,
+                fieldHint: 'Archetype 1: Space Missions, Launchers & Regulators',
+                test: hay => /\b(?:ISRO|IN-SPACe|NSIL|Antrix|PSLV|GSLV|SSLV|LVM3|Kuaizhou|Falcon\s+9|Gaganyaan|Chandrayaan|Aditya-L1|TRISHNA|NISAR|CNES|Skyroot|Agnibaan|Pixxel|BeiDou|Third\s+Launch\s+Pad|Low\s+Earth\s+Orbit|LEO|launch\s+vehicle|carrier\s+rocket)\b/i.test(hay),
+            },
+            {
+                id: 'std_defence_system_and_oem',
+                label: 'Warship, submarine, EW/missile platform & builder OEM/DRDO lab (26%)',
+                delta: 0.24,
+                fieldHint: 'Archetype 2: Defence Systems, Builders & DRDO Labs',
+                test: hay => /\b(?:DRDO|DLRL|BEL|Bharat\s+Electronics|GRSE|Mazagon\s+Dock|MDL|Cochin\s+Shipyard|CSL|HAL|TASL|INS\s+[A-Z][a-z]+|Shakti\s+Electronic\s+Warfare|Pralay|Pinaka|BrahMos|Agni|Akash|C-295|indigenous(?:ly)?\s+designed|stealth\s+frigate|destroyer)\b/i.test(hay),
+            },
+            {
+                id: 'std_bilateral_drill_or_rescue_op',
+                label: 'Joint military exercise host vs participant or named rescue Operation (20%)',
+                delta: 0.22,
+                fieldHint: 'Archetype 3: Defence Drills & Relief Operations',
+                test: hay => /\b(?:joint\s+(?:military|naval|air)\s+exercise|bilateral\s+exercise|multilateral\s+exercise|Zapad|Bright\s+Star|La\s+Perouse|Surya\s+Kiran|Yudh\s+Abhyas|Malabar|Varuna|Garuda|Shakti|Operation\s+[A-Z][a-z]+)\b/i.test(hay),
+            },
+            {
+                id: 'std_ai_biotech_deep_ocean_or_acronym',
+                label: 'Sovereign AI, deep-ocean, biotech, NavIC/FLOPS acronyms or 1st/100% rail infra (26%)',
+                delta: 0.18,
+                fieldHint: 'Archetype 4: Sovereign AI, Biotech, Ocean & Infra Firsts',
+                test: hay => /\b(?:AADIVANI|BHASHINI|BharatGen|Matsya\s+6000|Samudrayaan|BHISHM|NavIC|LIDAR|FLOPS|CAPTCHA|ISO\s+27001|Kavach|Pamban\s+Bridge|Mig\s+La|supercomputer|quantum\s+computing|semiconductor|genomic|CAR-T|100%\s+electrified)\b/i.test(hay),
+            },
+            {
+                id: 'std_consumer_gadget_review',
+                label: 'Consumer phone/laptop/gaming gadget launch without strategic R&D or sovereign tech',
+                delta: -0.25,
+                fieldHint: 'Demoted: Consumer electronics/smartphone launch',
+                test: hay => /\b(?:smartphone\s+launch|camera\s+megapixel|gaming\s+phone|smartwatch\s+priced\s+at|earbuds\s+launch)\b/i.test(hay) && !PYQ_CH10_CORE_RULE_RE.test(hay),
+            },
+        ],
+    },
+    ch11: {
+        chapterId: 'ch11',
+        templateId: 'ch11_sports_championships_159',
+        title: 'Sports & Championships (159-Q Examiner Template)',
+        corpusCount: 159,
+        minMultiplier: 0.55,
+        maxMultiplier: 1.75,
+        checklistLabel: 'Sports & Championships Exam Check (ch11)',
+        checklistFields: [
+            'Both Finalists, Weight Class & India Tally: Capture winner + runner-up ("defeated"), kg division & India Gold/Silver/Bronze + table rank',
+            'Current Venue vs Future Cycle Hosts: Note venue city (Sharjah/Rajgir) & multi-year hosts (LA 2028, Ahmedabad 2030 CWG, Brisbane 2032)',
+            'First-Ever, Exclusions & Trophies: Flag "First Indian/Woman", Olympic sport changes & Irani/Santosh/Subroto/Dhyan Chand/Laureus trophies',
+        ],
+        rules: [
+            {
+                id: 'sport_finalists_medal_tally_or_weight',
+                label: 'Winner + runner-up, India medal tally/rank or exact kg weight division (34%)',
+                delta: 0.25,
+                fieldHint: 'Archetype 1: Finalists, Medal Split & Weight Class',
+                test: hay => /\b(?:defeated|beat|runner[- ]up|runners[- ]up|tops?\s+(?:the\s+)?(?:overall\s+)?medal|medal\s+(?:table|tally|standings)|\d+\s+medals?|\d+\s+gold|\d{2,3}\s*kg\s+(?:category|class|division|weight)|10th\s+rank)\b/i.test(hay),
+            },
+            {
+                id: 'sport_host_edition_or_future_cycle',
+                label: 'Tournament host city, edition number or future Olympic/CWG cycle host (28%)',
+                delta: 0.22,
+                fieldHint: 'Archetype 2: Venue City, Edition & Future Hosts',
+                test: (hay, facts) => /\b(?:Milano\s+Cortina|LA\s+2028|Los\s+Angeles\s+2028|Ahmedabad\s+2030|Brisbane\s+2032|Sharjah|Rajgir|held\s+(?:at|in)|hosted\s+(?:by|at|in)|\d+(?:st|nd|rd|th)\s+edition)\b/i.test(hay) ||
+                    Boolean(facts.staticAnchors?.some(a => /^(?:Host:|\d+(?:st|nd|rd|th)\s+edition)/i.test(a))),
+            },
+            {
+                id: 'sport_first_ever_or_exclusion',
+                label: 'First Indian/Woman/for-the-first-time milestone or Games sport exclusion (20%)',
+                delta: 0.2,
+                fieldHint: 'Archetype 3: First-Ever Milestones & Sport Exclusions',
+                test: (hay, facts) => Boolean(facts.exclusions?.length) ||
+                    /\b(?:for\s+the\s+first\s+time|first\s+(?:indian|woman|female|time)|youngest|excluded\s+from|dropped\s+from|included\s+in\s+(?:LA\s+)?2028)\b/i.test(hay),
+            },
+            {
+                id: 'sport_olympic_para_chess_or_static_trophy',
+                label: 'Para-sports, Archery/Shooting/Chess, named static trophies or state sponsors (18%)',
+                delta: 0.16,
+                fieldHint: 'Archetype 4: Olympic/Para Disciplines & Trophies',
+                test: hay => /\b(?:Paralympic|Para[- ]Athletics|Archery|Shooting|FIDE|Grandmaster|Kho\s+Kho|Irani\s+Cup|Santosh\s+Trophy|Subroto\s+Cup|Sultan\s+of\s+Johor|Dhyan\s+Chand|Khel\s+Ratna|Laureus|Odisha\s+sponsored|800\s*gm)\b/i.test(hay),
+            },
+            {
+                id: 'sport_routine_league_gossip',
+                label: 'Routine franchise IPL auction rumour or bilateral match preview',
+                delta: -0.22,
+                fieldHint: 'Demoted: Routine franchise transfer rumour or fantasy preview',
+                test: hay => /\b(?:dream11|fantasy\s+xi|probable\s+playing\s+11|ipl\s+rumour|ipl\s+trade\s+talk|warm-up\s+match\s+preview)\b/i.test(hay) && !PYQ_CH11_CORE_RULE_RE.test(hay),
+            },
+        ],
+    },
+    ch12: {
+        chapterId: 'ch12',
+        templateId: 'ch12_books_authors_obituaries_74',
+        title: 'Books, Authors & Obituaries (74-Q Examiner Template)',
+        corpusCount: 74,
+        minMultiplier: 0.45,
+        maxMultiplier: 1.75,
+        checklistLabel: 'Books, Authors & High-Value Obituaries Check (ch12)',
+        checklistFields: [
+            'Booker / Int’l Booker Precision: Track winners, 6-book shortlist, translator name & original language',
+            'RBI Governors, Economists & Repeat Authors: Prioritize books by RBI Governors/economists, Ruskin Bond, Sudha Murty & Anupam Kher',
+            'Authored-By vs Released-By & Obituary Filter: Separate writer from book-launcher; keep obituaries ONLY for Padma/CJI/Economist/Space pioneers',
+        ],
+        rules: [
+            {
+                id: 'lit_booker_or_shortlist',
+                label: 'Booker / International Booker winner, 6-book shortlist or translated work',
+                delta: 0.35,
+                fieldHint: 'Archetype 1: Booker Shortlists & Translators',
+                test: hay => /\b(?:Booker\s+Prize|International\s+Booker|shortlist(?:ed)?|translated\s+(?:from|by)|original\s+language)\b/i.test(hay),
+            },
+            {
+                id: 'lit_rbi_economist_or_major_memoir',
+                label: 'Book by RBI Governor, economist, banker or major memoir/prolific author',
+                delta: 0.3,
+                fieldHint: 'Archetype 2: RBI/Economist & Major Author Works',
+                test: hay => /\b(?:Rangarajan|Urjit\s+Patel|Raghuram\s+Rajan|Amartya\s+Sen|Duvvuri\s+Subbarao|Tamal\s+Bandyopadhyay|Ruskin\s+Bond|Sudha\s+Murty|Anupam\s+Kher|autobiography|memoir|biography|economic\s+history)\b/i.test(hay),
+            },
+            {
+                id: 'lit_authored_vs_released',
+                label: 'Clear author attribution vs released-by / unveiled-by distinction',
+                delta: 0.15,
+                fieldHint: 'Trap Check: Authored-By vs Released-By',
+                test: hay => /\b(?:authored\s+by|written\s+by|co-authored\s+by|released\s+(?:the\s+)?book|penned\s+by)\b/i.test(hay),
+            },
+            {
+                id: 'obit_high_value_pioneer_exception',
+                label: 'High-value obituary exception (Padma/Nobel, CJI, Economist, ISRO or Corporate Founder)',
+                delta: 0.25,
+                fieldHint: 'Exception: Eminent Pioneer Obituary (3-Part Tag)',
+                test: hay => PYQ_OBITUARY_ONLY_RE.test(hay) &&
+                    /\b(?:Padma|Bharat\s+Ratna|Nobel|Chief\s+Justice|CJI|RBI\s+Governor|ISRO|Chief\s+Minister|Prime\s+Minister|President|founder\s+of|architect\s+of|economist|nuclear\s+scientist)\b/i.test(hay),
+            },
+            {
+                id: 'obit_low_value_local_demotion',
+                label: 'Ordinary obituary lacking national, constitutional, economic or scientific eminence',
+                delta: -0.25,
+                fieldHint: 'Demoted: Low-yield obituary without top national/institutional anchor',
+                test: hay => PYQ_OBITUARY_ONLY_RE.test(hay) &&
+                    !PYQ_BOOK_AUTHOR_RE.test(hay) &&
+                    !/\b(?:Padma|Bharat\s+Ratna|Nobel|Chief\s+Justice|CJI|RBI\s+Governor|ISRO|economist|nuclear\s+scientist)\b/i.test(hay),
+            },
+        ],
+    },
+    ch13: {
+        chapterId: 'ch13',
+        templateId: 'ch13_important_days_themes_77',
+        title: 'Important Days & Themes (77-Q Examiner Template)',
+        corpusCount: 77,
+        minMultiplier: 0.55,
+        maxMultiplier: 1.65,
+        checklistLabel: 'Important Days & Themes Exam Check (ch13)',
+        checklistFields: [
+            'Official Theme Verbatim: Capture UN/Ministry theme text (demote generic greeting dates with no theme or statutory basis)',
+            'Origin Year, Anniversary & Act Link: Record 1st observance year, landmark anniversary (e.g. 40 yrs of CPA 1986) & UN International Year',
+            'Date & Nat-vs-Int’l Collision Check: Separate Jan 12/Aug 12 Youth, Jul 1 Doctor/GST, Mar 22 Water/Bihar, Sep 5/Oct 5 Teacher',
+        ],
+        rules: [
+            {
+                id: 'day_official_theme',
+                label: 'Official UN or Ministry theme statement present (40%)',
+                delta: 0.28,
+                fieldHint: 'Archetype 1: Verbatim Official Theme',
+                test: (hay, facts) => Boolean(facts.staticAnchors?.some(a => /^Theme:/i.test(a))) ||
+                    (/\btheme\s*[:\-–]/i.test(hay) &&
+                        !/\b(?:apply\s+normal|grey\s+theme|dark\s+mode)\b/i.test(hay)),
+            },
+            {
+                id: 'day_origin_edition_or_act',
+                label: 'Origin year, 1st observance, milestone anniversary or enacting Act (32%)',
+                delta: 0.24,
+                fieldHint: 'Archetype 2: Origin Year, Edition & Statutory Act',
+                test: (hay, facts) => /\b(?:first[- ]ever|first\s+observance|started\s+in\s+(?:19|20)\d{2}|\d{2,3}\s+years?\s+of|anniversary\s+of|International\s+Year\s+of|enacted\s+(?:in|on)|Presidential\s+assent)\b/i.test(hay) ||
+                    Boolean(facts.staticAnchors?.some(a => /\bAct,\s*(?:19|20)\d{2}\b/.test(a))),
+            },
+            {
+                id: 'day_personality_or_date_collision',
+                label: 'Personality link, host/Chief Guest or National-vs-International date pair (28%)',
+                delta: 0.18,
+                fieldHint: 'Archetype 3: Personality Anchor & Date Collisions',
+                test: hay => /\b(?:Bharatiya\s+Grahak\s+Diwas|Good\s+Governance\s+Day|Pravasi\s+Bharatiya|Engineers\s+Day|Visvesvaraya|Swami\s+Vivekananda|Sardar\s+Patel|Vajpayee|Dr\.?\s*B\.?C\.?\s*Roy|birth\s+anniversary|commemorates)\b/i.test(hay),
+            },
+            {
+                id: 'day_generic_wishes_fluff',
+                label: 'Generic social greeting blurb without official theme, origin year or Act',
+                delta: -0.25,
+                fieldHint: 'Demoted: Greeting-only blurb lacking theme or origin facts',
+                test: (hay, facts) => /\b(?:wishes?\s+you|happy\s+[a-z\s]+day\s+quotes|status\s+and\s+images)\b/i.test(hay) &&
+                    !facts.staticAnchors?.length,
+            },
+        ],
+    },
+    ch14: {
+        chapterId: 'ch14',
+        templateId: 'ch14_international_orgs_146',
+        title: 'International Organisations & HQ (146-Q Examiner Template)',
+        corpusCount: 146,
+        minMultiplier: 0.55,
+        maxMultiplier: 1.75,
+        checklistLabel: 'International Organisations & HQ Exam Check (ch14)',
+        checklistFields: [
+            'Non-Geneva & Non-Capital HQs: Lock Lausanne (IOC), Basel (BIS), Bonn (UNFCCC), Songdo (GCF), Nairobi (UN-Habitat/UNEP), Lyon (INTERPOL)',
+            'Membership Counts & NOT-in-Bloc Lists: Track BRICS 10th+, SCO 10, ASEAN 11, EAEU 5, BIMSTEC 7 & G7/QUAD/UNSC exclusions',
+            'WB 5-Arm Split & UN Tenures: Distinguish IDA (interest-free) vs MIGA (political risk) vs IBRD vs IFC + UNHRC/UNSC terms & treaties',
+        ],
+        rules: [
+            {
+                id: 'intl_non_obvious_hq',
+                label: 'HQ location recall — especially non-capital/Swiss split (Lausanne/Basel/Bonn/Songdo/Nairobi) (26%)',
+                delta: 0.25,
+                fieldHint: 'Archetype 1 (26%): Headquarters & Swiss/Climate Clusters',
+                test: (hay, facts) => Boolean(facts.staticAnchors?.some(a => /^HQ:/i.test(a))) ||
+                    /\b(?:Lausanne|Basel|Bonn|Songdo|Incheon|Nairobi|Lyon|Montreal|Cologny|Davos|Madrid|Shanghai|Gurugram|Gandhinagar|Geneva|Vienna|Paris|headquartered\s+(?:in|at))\b/i.test(hay),
+            },
+            {
+                id: 'intl_bloc_expansion_or_exclusion',
+                label: 'Bloc expansion, total headcount, FATF list or NOT-a-member exclusion (25%)',
+                delta: 0.24,
+                fieldHint: 'Archetype 2 (25%): Blocs, Counts & Exclusion Lists',
+                test: (hay, facts) => Boolean(facts.exclusions?.length) ||
+                    /\b(?:BRICS|SCO|ASEAN|EAEU|BIMSTEC|IORA|G7|QUAD|NATO|UNSC|FATF|grey\s+list|black\s+list|permanent\s+members?|non-permanent|accession|withdrew\s+from|not\s+a\s+member)\b/i.test(hay),
+            },
+            {
+                id: 'intl_multilateral_bank_arm_or_loan',
+                label: 'World Bank 5-arm differentiation (IDA/IBRD/MIGA/IFC), FSAP/SDR or project loan (19%)',
+                delta: 0.22,
+                fieldHint: 'Archetype 3 (19%): Multilateral Banks, Arms & Loans',
+                test: hay => /\b(?:IDA|IBRD|MIGA|IFC|ICSID|FSAP|SDR|Special\s+Drawing\s+Rights|NDB|New\s+Development\s+Bank|concessional|interest[- ]free\s+loan|political\s+risk\s+guarantee)\b/i.test(hay),
+            },
+            {
+                id: 'intl_treaty_threshold_or_tenure',
+                label: 'Foundational treaty target (Paris 2C, Tax 15%, UNCLOS) or UN election tenure (30%)',
+                delta: 0.2,
+                fieldHint: 'Archetypes 4 & 5 (30%): Treaties, Thresholds & UN Tenures',
+                test: hay => /\b(?:Paris\s+Agreement|below\s+2°?C|15%\s+global\s+minimum|UNCLOS|Chicago\s+Convention|Washington\s+Treaty|UNHRC|Statistical\s+Commission|Resolution\s+\d{3,5}|4-year\s+term|2-year\s+term)\b/i.test(hay),
+            },
+            {
+                id: 'intl_diplomatic_courtesy_fluff',
+                label: 'Routine diplomatic greeting with no HQ, member count, loan or treaty fact',
+                delta: -0.22,
+                fieldHint: 'Demoted: Routine diplomatic courtesy statement',
+                test: hay => /\b(?:warm\s+greetings|condolence\s+message|courtesy\s+call|reaffirmed\s+warm\s+ties)\b/i.test(hay) && !PYQ_CH14_CORE_RULE_RE.test(hay),
+            },
+        ],
+    },
+    ch15: {
+        chapterId: 'ch15',
+        templateId: 'ch15_indian_polity_75',
+        title: 'Indian Polity & Constitution (75-Q Examiner Template)',
+        corpusCount: 75,
+        minMultiplier: 0.55,
+        maxMultiplier: 1.65,
+        checklistLabel: 'Indian Polity & Constitution Exam Check (ch15)',
+        checklistFields: [
+            'Articles, Schedules & Statutory Sections: Anchor Articles (19/21/22/45/76/112), Schedules (4th/7th/10th) & Act Sections (RTI 12(3))',
+            'Presidential vs Executive & Ministry Split: Separate AGI (President) vs Solicitor General (ACC); FCRA=MHA, OTT=I&B, DPIIT/NPC=Commerce',
+            'Electoral Tech, UTs & Committees: Track e-EPIC 10 digits, EVM 2,000 votes, 3 Assembly UTs, 47 ST seats & Kovind/Law panels',
+        ],
+        rules: [
+            {
+                id: 'polity_article_schedule_or_section',
+                label: 'Constitutional Article, Schedule, Amendment Bill/Act, Section or Constituent origin (26%)',
+                delta: 0.25,
+                fieldHint: 'Archetypes 4 & 5: Articles, Schedules, Acts & Sections',
+                test: (hay, facts) => Boolean(facts.staticAnchors?.some(a => /^(?:Article|.*Schedule|.*Act,)/i.test(a))) ||
+                    /\b(?:Article\s+\d{1,3}[A-Z]?|\d{1,2}(?:st|nd|rd|th)\s+Schedule|Section\s+\d+(?:\(\d+\))?|Amendment\s+Bill|Labour\s+Codes|Drafting\s+Committee|Prem\s+Behari)\b/i.test(hay),
+            },
+            {
+                id: 'polity_presidential_vs_ministry_jurisdiction',
+                label: 'Presidential vs ACC appointment trap, Ministry jurisdiction (FCRA/OTT/NPC) or RTI (35%)',
+                delta: 0.22,
+                fieldHint: 'Archetypes 2 & 3: Oaths, Ministry Mapping & RTI',
+                test: hay => /\b(?:appointed\s+by\s+(?:the\s+)?President|Solicitor\s+General|Attorney\s+General|administered\s+oath|FCRA|Ministry\s+of\s+Home|OTT|I&B|DPIIT|Transgender\s+Council|Consolidated\s+Fund|Right\s+to\s+Information|RTI\s+Act|30-day)\b/i.test(hay),
+            },
+            {
+                id: 'polity_electoral_parliament_or_panel',
+                label: 'EVM/e-EPIC specs, UTs/RS/ST seats, SC verdict or Kovind/Law Commission (39%)',
+                delta: 0.2,
+                fieldHint: 'Archetypes 1, 6 & 7: Electoral Tech, Seats & Verdicts',
+                test: hay => /\b(?:e-EPIC|EVM|2,000\s+votes|Legislative\s+Assembly|ST\s+seats|Rajya\s+Sabha|Lok\s+Sabha|One\s+Nation\s+One\s+Election|Kovind|Law\s+Commission|Constitution\s+Bench|Supreme\s+Court\s+verdict|Rohini)\b/i.test(hay),
+            },
+            {
+                id: 'polity_partisan_rally_noise',
+                label: 'Partisan political rally or speech war without constitutional or ECI rule',
+                delta: -0.25,
+                fieldHint: 'Demoted: Partisan political rally rhetoric',
+                test: hay => /\b(?:election\s+rally|slams\s+opposition|trading\s+charges|party\s+manifesto\s+jibe)\b/i.test(hay) && !PYQ_CH15_CORE_RULE_RE.test(hay),
+            },
+        ],
+    },
+    ch16: {
+        chapterId: 'ch16',
+        templateId: 'ch16_geography_parks_ramsar_148',
+        title: 'Geography, National Parks & Ramsar (148-Q Examiner Template)',
+        corpusCount: 148,
+        minMultiplier: 0.55,
+        maxMultiplier: 1.75,
+        checklistLabel: 'Geography, National Parks & Ramsar Check (ch16)',
+        checklistFields: [
+            'Ramsar & Wetland Rankings: Capture new site State/District, Sundarban (#1) vs Vembanad Kol (#2), Gujarat wetland area & Wetland Cities',
+            'Protected Areas & Name-Alike Traps: Separate Udaipur Jheel (Bihar) vs Udaipur (Raj), Salim Ali Bird (Goa) vs NP (J&K), NE/Pench states',
+            'Infra, Superlatives & Production: Track ports/floating solar/tunnels/14-digit ULPIN, 2nd/3rd ranks & Deccan/ILP state exclusions',
+        ],
+        rules: [
+            {
+                id: 'geo_ramsar_wetland_or_blue_flag',
+                label: 'Ramsar designation, Wetland City Accreditation, top wetland ranks or Blue Flag (10%)',
+                delta: 0.25,
+                fieldHint: 'Archetype 5: Ramsar Sites, Area Ranks & Blue Flag',
+                test: hay => /\b(?:Ramsar\s+(?:site|wetland|convention)|Wetland\s+City|Sundarban|Vembanad|Blue\s+Flag|mangrove|wetland\s+area|Udaipur\s+Jheel)\b/i.test(hay),
+            },
+            {
+                id: 'geo_protected_area_or_fossil',
+                label: 'National Park, Tiger Reserve, Marine PA, Sanctuary, Sec 38V or endemic fossil (31%)',
+                delta: 0.22,
+                fieldHint: 'Archetype 1: Protected Areas, Marine PAs & Species',
+                test: hay => /\b(?:National\s+Park|Tiger\s+Reserve|Wildlife\s+Sanctuary|Biosphere\s+Reserve|Marine\s+Protected|Bird\s+Sanctuary|Dark\s+Sky\s+Reserve|Section\s+38V|Project\s+Cheetah|fossil\s+species|Deccan\s+Traps|endemic)\b/i.test(hay),
+            },
+            {
+                id: 'geo_strategic_infra_or_energy',
+                label: 'Ports, NW-1, Floating Solar, dams, tunnels, nuclear plants or ULPIN (24%)',
+                delta: 0.2,
+                fieldHint: 'Archetype 3: Strategic Energy, Ports, Dams & ULPIN',
+                test: hay => /\b(?:Floating\s+Solar|Omkareshwar|Paradip|Chabahar|NW-1|National\s+Waterway|Atal\s+Tunnel|Bhu-Aadhaar|ULPIN|Kudankulam|Kaiga|Tapovan|Bhakra|hydro(?:power)?\s+project|airport\s+inaugurat)\b/i.test(hay),
+            },
+            {
+                id: 'geo_rank_2nd_3rd_climate_or_exclusion',
+                label: '2nd/3rd superlatives, top agri/mineral leaders, GLOF, UNCLOS 200 Nm or ILP (35%)',
+                delta: 0.18,
+                fieldHint: 'Archetypes 2 & 4: Superlatives, Production & Borders',
+                test: hay => /\b(?:(?:2nd|second|3rd|third|5th)[- ](?:largest|highest|tallest)|top\s+producing|palm\s+oil|GLOF|UNCLOS|200\s+Nm|Strait\s+of\s+Hormuz|Inner\s+Line\s+Permit|ILP|El\s+Ni(?:ñ|n)o|La\s+Ni(?:ñ|n)a|Cyclone\s+[A-Z]|volcano)\b/i.test(hay),
+            },
+            {
+                id: 'geo_routine_weather_bulletin',
+                label: 'Routine local rainfall/temperature bulletin without cyclone or protected area',
+                delta: -0.22,
+                fieldHint: 'Demoted: Routine daily weather bulletin',
+                test: hay => /\b(?:pleasant\s+weather|cloudy\s+skies\s+expected|minimum\s+temperature\s+settled\s+at|light\s+drizzle\s+in\s+city)\b/i.test(hay) && !PYQ_CH16_CORE_RULE_RE.test(hay),
+            },
+        ],
+    },
+    ch17: {
+        chapterId: 'ch17',
+        templateId: 'ch17_art_culture_heritage_88',
+        title: 'Art, Culture & Heritage (88-Q Examiner Template)',
+        corpusCount: 88,
+        minMultiplier: 0.55,
+        maxMultiplier: 1.65,
+        checklistLabel: 'Art, Culture & Heritage Exam Check (ch17)',
+        checklistFields: [
+            'UNESCO Count + Interior Static Fact: Track ordinal/count (45th Sarnath, 42nd Hoysalas), Creative Cities, Registers & Nagara/Dravida/monuments',
+            'GI Tag & State Separation: Match craft to exact State & separate Hemis (Ladakh) vs Kishtwar (J&K) + North-East festival pairs',
+            'New Museums, Manuscripts & Stamps: Track Shabdalok, Gyaan Bharatam, classical language cutoff & commemorative stamp specs',
+        ],
+        rules: [
+            {
+                id: 'culture_unesco_register_or_monument',
+                label: 'UNESCO site count/register, Creative City, WHIS or inner architectural style (30%)',
+                delta: 0.25,
+                fieldHint: 'Archetype 2: UNESCO Lists, WHIS & Temple Styles',
+                test: (hay, facts) => /\b(?:UNESCO|World\s+Heritage|Creative\s+Cit(?:y|ies)|Memory\s+of\s+the\s+World|WHIS|Sarnath|Hoysalas|Dhamek\s+Stupa|Nagara|Dravida|Vesara|45th\s+site|42nd\s+site)\b/i.test(hay) ||
+                    Boolean(facts.staticAnchors?.some(a => /UNESCO/i.test(a))),
+            },
+            {
+                id: 'culture_gi_tag_or_tribal_craft',
+                label: 'GI-tagged product, state craft or traditional handloom/pottery (14%)',
+                delta: 0.24,
+                fieldHint: 'Archetype 3: GI Tags & Tribal Handicrafts',
+                test: hay => /\b(?:GI[- ]?tag(?:ged)?|Geographical\s+Indication|Bidriware|Pochampalli|Kasuti|Patola|Arani\s+Silk|Longpi|Kishtwar\s+Saffron|Bhojpatra|handloom|handicraft)\b/i.test(hay),
+            },
+            {
+                id: 'culture_festival_dance_or_music',
+                label: 'State festival, folk dance (Hemis/Hornbill/Bidesia/Fugdi) or classical music (37%)',
+                delta: 0.18,
+                fieldHint: 'Archetype 1: Festivals, Dances & Classical Arts',
+                test: hay => /\b(?:Hemis|Hornbill|Dhanu\s+Jatra|Medaram\s+Jathara|Mahamaham|Bidesia|Fugdi|Bagurumba|Kuchipudi|Santoor|Sarod|Sitar|classical\s+(?:dance|music)|folk\s+dance)\b/i.test(hay),
+            },
+            {
+                id: 'culture_museum_manuscript_or_stamp',
+                label: 'New museum, manuscript mission (Gyaan Bharatam), language or commemorative stamp (19%)',
+                delta: 0.18,
+                fieldHint: 'Archetype 4: Museums, Manuscripts, Languages & Stamps',
+                test: hay => /\b(?:Shabdalok|Gyaan\s+Bharatam|National\s+Museum|Khuda\s+Bakhsh|classical\s+language|commemorative\s+postage\s+stamp|India\s+Post|Jataka\s+Tales|combined\s+denomination|manuscript\s+heritage)\b/i.test(hay),
+            },
+            {
+                id: 'culture_lifestyle_entertainment_fluff',
+                label: 'Commercial box-office collection or celebrity red-carpet fashion promo',
+                delta: -0.22,
+                fieldHint: 'Demoted: Commercial cinema/fashion lifestyle gossip',
+                test: hay => /\b(?:box\s+office\s+collection|fashion\s+week\s+runway|viral\s+airport\s+look|trailer\s+crosses\s+\d+\s+million)\b/i.test(hay) && !PYQ_CH17_CORE_RULE_RE.test(hay),
+            },
+        ],
+    },
+    ch18: {
+        chapterId: 'ch18',
+        templateId: 'ch18_countries_capitals_static_66',
+        title: 'Countries, Capitals & General Static GK (66-Q Examiner Template)',
+        corpusCount: 66,
+        minMultiplier: 0.5,
+        maxMultiplier: 1.55,
+        checklistLabel: 'Countries, Capitals & Static GK Check (ch18)',
+        checklistFields: [
+            'News-Linked Country/Brand Anchor: Lock Country + Capital + Currency for newly elected global leaders, MNC deals or landmarks',
+            'Relocated HQ & Oslo vs Stockholm Traps: Remember AWBI Ballabgarh (ex-Chennai), Peace Prize Oslo (not Stockholm) & Indian State Capitals',
+            'Top-2/3 Production, Census 2011 & Currency Value: Track #2/#3 global commodity ranks, Census minority/urban stats & GBP/KWD/BHD/OMR',
+        ],
+        rules: [
+            {
+                id: 'static_relocated_or_statutory_hq',
+                label: 'Relocated/statutory HQ (Ballabgarh/Dehradun/Pune) or Oslo vs Stockholm trap (25%)',
+                delta: 0.25,
+                fieldHint: 'Archetype 4 & Trap #1/#2: Relocated HQs & Prize Cities',
+                test: hay => /\b(?:Ballabgarh|Animal\s+Welfare\s+Board|AWBI|Oslo|Dehradun|Wildlife\s+Institute|Serum\s+Institute|Prasar\s+Bharati|established\s+in\s+(?:19|20)\d{2}|shifted\s+(?:its\s+)?headquarters?)\b/i.test(hay),
+            },
+            {
+                id: 'static_country_origin_or_capital',
+                label: 'News-linked country-of-origin, State capital or contextual currency/flag (46%)',
+                delta: 0.22,
+                fieldHint: 'Archetypes 1 & 2: Country-of-Origin, Capitals & Currencies',
+                test: (hay, facts) => /\b(?:capital\s+(?:city|is)|state\s+capital|Gangtok|Kohima|Amaravati|country\s+of\s+origin|highest[- ]valued\s+currency|Kuwaiti\s+Dinar|Bahraini\s+Dinar|Omani\s+Rial|Pound\s+Sterling|Dirham|non-quadrilateral\s+flag)\b/i.test(hay) ||
+                    Boolean(facts.staticAnchors?.some(a => /^(?:Capital|Currency):/i.test(a))),
+            },
+            {
+                id: 'static_census_top3_or_env_spec',
+                label: 'Census 2011, 2nd/3rd production leader, CPCB AQI band or IBCA/Postal Circle (29%)',
+                delta: 0.2,
+                fieldHint: 'Archetypes 3 & 6: Census 2011, Top-3 Crops & Policy Specs',
+                test: hay => /\b(?:Census\s+2011|smallest\s+minority|23\s+Postal\s+Circles|IBCA|Big\s+Cat\s+Alliance|CPCB\s+AQI|Pluto\s+(?:dwarf|reclassified)|(?:2nd|second|3rd|third)[- ]largest\s+(?:tea|wheat|tobacco|cement|country)|Diamond\s+City)\b/i.test(hay),
+            },
+            {
+                id: 'static_generic_travel_trivia',
+                label: 'Generic travelogue or bucket-list tourism blurb without capital/currency/Census fact',
+                delta: -0.22,
+                fieldHint: 'Demoted: Tourism/bucket-list trivia without GK anchor',
+                test: hay => /\b(?:must[- ]visit\s+destinations|hidden\s+gems\s+to\s+travel|best\s+hotels?\s+for\s+vacation|weekend\s+getaway\s+spots)\b/i.test(hay) && !PYQ_CH18_CORE_RULE_RE.test(hay),
+            },
+        ],
+    },
 };
 export function computePyqFactSubWeight(text = '', examFacts = {}, chapterId = '') {
     const hay = String(text || '');
@@ -1217,6 +2016,18 @@ export function extractPyqExamFacts(text = '') {
         !/\b(?:privacy|cookie|editorial|terms)\s+policy\b/i.test(regDirMatch[0])) {
         staticAnchors.push(regDirMatch[0].trim());
     }
+    const rankMatch = s.match(/\bIndia(?:'s)?\s+(?:ranks?|ranked|stands\s+at|placed\s+at)\s+#?\d{1,3}(?:st|nd|rd|th)?\b/i);
+    if (rankMatch)
+        staticAnchors.push(`India Rank: ${rankMatch[0].trim()}`);
+    const schedMatch = s.match(/\b\d{1,2}(?:st|nd|rd|th)\s+Schedule\b/i);
+    if (schedMatch)
+        staticAnchors.push(schedMatch[0].trim());
+    const unescoMatch = s.match(/\b(?:\d{1,3}(?:st|nd|rd|th)\s+)?UNESCO\s+(?:World\s+Heritage(?:\s+Site)?|Creative\s+Cit(?:y|ies)|Memory\s+of\s+the\s+World)\b/i);
+    if (unescoMatch)
+        staticAnchors.push(unescoMatch[0].trim());
+    const langMatch = s.match(/\b(?:translated\s+from|original(?:ly)?\s+(?:written\s+)?in)\s+[A-Z][a-z]{2,20}\b/i);
+    if (langMatch)
+        staticAnchors.push(langMatch[0].trim());
     const firstMatch = s.match(/\bfirst\s+(?:woman|female|industry\s+executive|private[- ]sector(?:\s+executive)?|indian|time\s+since\s+(?:19|20)\d{2})\b/i);
     if (firstMatch)
         staticAnchors.push(`Milestone: ${firstMatch[0].trim()}`);
@@ -1240,7 +2051,7 @@ export function extractPyqExamFacts(text = '') {
             acronymCollisions.push({ acronym: cp.acronym, warning: cp.warning });
         }
     }
-    const entityMatches = s.match(/\b(?:RBI|SEBI|IRDAI|PFRDA|NABARD|SIDBI|NaBFID|NHB|EXIM|NPCI|CCIL|DICGC|ECGC|NARCL|FSDC|SFIO|CERSAI|CKYCR|ReBIT|MIGA|EPFO|LIC|GIC\s+Re|PIB|MoCI|DPIIT|DFS|MNRE|MoHFW|MoD|MoHUA|MoMSME|MoRD|MoSJE|MoPNG|MoWCD|MoFPI|DRDO|BEL|DLRL|ISRO|NBCC|BSNL|UNGA|UNSC|UNDP|IMF|WTO|WHO|UNESCO|ADB|NITI Aayog|NeGD|IEPFA|REC|SFAC|NSIC|DGHS|CTCRD|UGC|Citi|HSBC|JPMorgan|MUFG|GIFT City|SCB|UCB|SFB|LAB|NBFC|D-SIB|D-SII|AIFI|PRAVAAH|ULI|NDS-OM|e-Kuber|UDGAM|DEAF|Daksh|PIDF|FREE-AI|SORR|MuleHunter\.AI|TReDS|SCORES|Dharohar|Project\s+Nexus|NPS\s+Vatsalya|PM-SGMBY|PMKSY|PMVVY|PMMVY|DAY-NRLM|DAY-NULM|VVP-II|NPRD|Jan\s?Samarth|ABHA|UDID|DigiLocker|Zoowin|BHASKAR|BeiDou|CPA|DvP|DVp)\b/g) || [];
+    const entityMatches = s.match(/\b(?:RBI|SEBI|IRDAI|PFRDA|NABARD|SIDBI|NaBFID|NHB|EXIM|NPCI|NIPL|CCIL|DICGC|ECGC|NARCL|FSDC|SFIO|CERSAI|CKYCR|ReBIT|MIGA|EPFO|LIC|GIC\s+Re|PIB|MoCI|DPIIT|DFS|MNRE|MoHFW|MoD|MoHUA|MoMSME|MoRD|MoSJE|MoPNG|MoWCD|MoFPI|MHA|MEA|DRDO|BEL|DLRL|ISRO|IN-SPACe|NSIL|GRSE|MDL|CSL|HAL|TASL|NBCC|BSNL|UNGA|UNSC|UNHRC|UNDP|UNEP|UN-Habitat|UNFCCC|IMF|World\s+Bank|IBRD|IDA|IFC|WTO|WHO|UNESCO|UNICEF|WIPO|ILO|FAO|FATF|BIS|OECD|IAEA|INTERPOL|WADA|IOC|WEF|ADB|AIIB|NDB|BRICS|SCO|ASEAN|BIMSTEC|EAEU|IORA|QUAD|NATO|ISA|KABIL|BEE|CCI|CPCB|IBCA|AWBI|NITI Aayog|NeGD|IEPFA|REC|SFAC|NSIC|DGHS|CTCRD|UGC|FIDE|FIFA|ICC|BCCI|Citi|HSBC|JPMorgan|MUFG|GIFT City|SCB|UCB|SFB|LAB|NBFC|D-SIB|D-SII|AIFI|PRAVAAH|ULI|NDS-OM|e-Kuber|UDGAM|DEAF|Daksh|PIDF|FREE-AI|SORR|MuleHunter\.AI|TReDS|SCORES|Dharohar|Project\s+Nexus|NPS\s+Vatsalya|PM-SGMBY|PMKSY|PMVVY|PMMVY|DAY-NRLM|DAY-NULM|VVP-II|NPRD|Jan\s?Samarth|ABHA|UDID|DigiLocker|Zoowin|BHASKAR|BHASHINI|BeiDou|CPA|DvP|DVp)\b/g) || [];
     const entities = Array.from(new Set(entityMatches.map(e => (e === 'DVp' ? 'DvP' : e)))).slice(0, 12);
     return {
         ...(numbers.length ? { numbers } : {}),
@@ -2001,7 +2812,13 @@ export function formatPyqCurrentAffairsDocument(plan, annotatedHits = [], covera
             const pub = h?.publishedAt ? ` _(${String(h.publishedAt).slice(0, 10)})_` : '';
             lines.push(`### ${cite}[${tier} w=${wEff}${subStr}] ${link}${pub}`);
             if (h?.snippet) {
-                lines.push(String(h.snippet).replace(/\s+/g, ' ').trim().slice(0, 360));
+                const cleanSnippet = String(h.snippet)
+                    .replace(/(?:^|\n)\s*#{1,6}\s+/g, ' ')
+                    .replace(/\s+/g, ' ')
+                    .trim()
+                    .slice(0, 360);
+                if (cleanSnippet)
+                    lines.push(cleanSnippet);
             }
             const facts = h?.pyqExamFacts || {};
             const bullets = [];
@@ -2037,7 +2854,8 @@ export function formatPyqCurrentAffairsDocument(plan, annotatedHits = [], covera
         }
     }
     const activeTemplates = [];
-    for (const chId of ['ch02', 'ch01', 'ch04']) {
+    for (const entry of buildPyqWeightedSearchIndex()) {
+        const chId = entry.chapterId;
         const tpl = PYQ_CHAPTER_SUB_WEIGHT_TEMPLATES[chId];
         if (!tpl)
             continue;
@@ -2053,11 +2871,12 @@ export function formatPyqCurrentAffairsDocument(plan, annotatedHits = [], covera
         for (const trap of (plan?.trapChecklist || []).slice(0, 5)) {
             lines.push(`- [ ] ${trap}`);
         }
-        for (const tpl of activeTemplates) {
+        for (const tpl of activeTemplates.slice(0, 8)) {
+            const fieldLimit = tpl.chapterId === 'ch02' || tpl.chapterId === 'ch01' || tpl.chapterId === 'ch04' ? 6 : 3;
             lines.push('');
             lines.push(`### ${tpl.checklistLabel}`);
             lines.push('');
-            for (const field of tpl.checklistFields) {
+            for (const field of tpl.checklistFields.slice(0, fieldLimit)) {
                 lines.push(`- [ ] ${field}`);
             }
         }
