@@ -213,7 +213,7 @@ export function registerMcpRuntimeRoutes(
         resources: conn?.resources || REALTIME_WEB_SEARCH_RESOURCES,
         customPrompts: conn?.prompts || [],
         source: 'automcp_builtin',
-      }) as DerivedPromptItem[];
+      }) as unknown as DerivedPromptItem[];
       const prompts = rawPrompts.map(({ template: _tpl, ...pubPrompt }) => pubPrompt);
       return res.json({
         jsonrpc: '2.0',
@@ -534,7 +534,7 @@ export function registerMcpRuntimeRoutes(
       serverName: 'AI-KB Express AutoMCP',
       tools: derived.tools,
       source: 'automcp_express',
-    }) as DerivedPromptItem[];
+    }) as unknown as DerivedPromptItem[];
     return {
       routes,
       ...derived,
@@ -719,7 +719,7 @@ export function registerMcpRuntimeRoutes(
         mimeType: MCP_APP_HTML_MIME,
         _meta: a._meta,
       }));
-      const uiResources = (DEFAULT_MCP_WEB_SURFACES as McpDeclarativeSurface[]).map(s => ({
+      const uiResources = (DEFAULT_MCP_WEB_SURFACES as unknown as McpDeclarativeSurface[]).map(s => ({
         uri: s.uiUri,
         name: s.title,
         description: s.description,
@@ -788,7 +788,7 @@ export function registerMcpRuntimeRoutes(
         };
         const studyArt = typeof studyReg.getStudyArtifact === 'function' ? studyReg.getStudyArtifact(uri) : null;
         if (studyArt) {
-          const html = renderStudyArtifactHtml(studyArt);
+          const html = renderStudyArtifactHtml(studyArt as unknown as Parameters<typeof renderStudyArtifactHtml>[0]);
           const securityReport = typeof studyReg.inspectStudyArtifactSecurity === 'function'
             ? studyReg.inspectStudyArtifactSecurity({ artifactId: studyArt.id, probeHtml: html })
             : null;
@@ -860,7 +860,6 @@ export function registerMcpRuntimeRoutes(
       const resolved = resolveMcpPromptGet({
         name: String(params.name || '').trim(),
         arguments: asRecord(params.arguments),
-        prompts: catalog.prompts,
         serverName: 'AI-KB Express AutoMCP',
       });
       if (!resolved.ok) {

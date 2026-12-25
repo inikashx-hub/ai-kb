@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Restored from compiled artifact: dist/research/studio/playground-dimsteer.js
 /**
  * DimSteer UX Adaptation — Diff-Backed Authoring Axis Sliders & PEEM Prompt Compiler.
@@ -82,14 +81,15 @@ export interface CompiledDimSteerPromptResult {
  *
  * Pure zero-dependency module: zero node:* imports, browser- and server-safe.
  */
-import { auditCiteGuardSentences, estimateTokens, evaluatePeemHeuristic, } from './playground-core.js';
-export const DEFAULT_DIMSTEER_AXES = {
+import { auditCiteGuardSentences, estimateTokens, evaluatePeemHeuristic } from './playground-core.js';
+import type { CiteGuardReport, EvidenceChunk, PeemReport } from './playground-core.js';
+export const DEFAULT_DIMSTEER_AXES: DimSteerAxisValues = {
     conciseness: 50,
     citationStrictness: 50,
     trapDepth: 50,
     formality: 50,
 };
-export const DIMSTEER_AXIS_SPECS = [
+export const DIMSTEER_AXIS_SPECS: DimSteerAxisSpec[] = [
     {
         id: 'conciseness',
         label: 'Conciseness',
@@ -191,8 +191,8 @@ const FORMAL_CUES = [
 ];
 const COMPACT_BLOCK_START = '[DimSteer Calibration]';
 const COMPACT_BLOCK_END = '[/DimSteer Calibration]';
-let cachedLexiconSets = null;
-function getLexiconSets() {
+let cachedLexiconSets: { trap: Set<string>; informal: Set<string>; formal: Set<string> } | null = null;
+function getLexiconSets(): { trap: Set<string>; informal: Set<string>; formal: Set<string> } {
     if (!cachedLexiconSets) {
         cachedLexiconSets = {
             trap: new Set(TRAP_LEXICON),
@@ -202,14 +202,14 @@ function getLexiconSets() {
     }
     return cachedLexiconSets;
 }
-function clampAxisValue(raw, fallback = 50) {
+function clampAxisValue(raw: unknown, fallback = 50): number {
     const num = Number(raw);
     if (!Number.isFinite(num))
         return fallback;
     return Math.max(0, Math.min(100, Math.round(num)));
 }
-export function normalizeDimSteerAxes(raw) {
-    const rec = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+export function normalizeDimSteerAxes(raw: Partial<DimSteerAxisValues> | Record<string, unknown> | null | undefined): DimSteerAxisValues {
+    const rec: Record<string, unknown> = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
     return {
         conciseness: clampAxisValue(rec.conciseness, DEFAULT_DIMSTEER_AXES.conciseness),
         citationStrictness: clampAxisValue(rec.citationStrictness, DEFAULT_DIMSTEER_AXES.citationStrictness),
@@ -217,7 +217,7 @@ export function normalizeDimSteerAxes(raw) {
         formality: clampAxisValue(rec.formality, DEFAULT_DIMSTEER_AXES.formality),
     };
 }
-export function describeAxisState(axisId, value) {
+export function describeAxisState(axisId: DimSteerAxisId, value: number): string {
     const v = clampAxisValue(value);
     const spec = DIMSTEER_AXIS_SPECS.find((s) => s.id === axisId);
     if (!spec)
@@ -232,16 +232,16 @@ export function describeAxisState(axisId, value) {
         return `Lean ${spec.rightPole}`;
     return `Strong ${spec.rightPole}`;
 }
-export function countActiveAxisSteers(axes) {
+export function countActiveAxisSteers(axes: Partial<DimSteerAxisValues> | Record<string, unknown> | null | undefined): number {
     const norm = normalizeDimSteerAxes(axes);
     let count = 0;
-    for (const key of ['conciseness', 'citationStrictness', 'trapDepth', 'formality']) {
+    for (const key of ['conciseness', 'citationStrictness', 'trapDepth', 'formality'] as const) {
         if (Math.abs(norm[key] - 50) >= 8)
             count += 1;
     }
     return count;
 }
-function splitWordsWithWhitespace(text) {
+function splitWordsWithWhitespace(text: string): string[] {
     const trimmed = String(text || '').trim();
     if (!trimmed)
         return [];
@@ -250,7 +250,7 @@ function splitWordsWithWhitespace(text) {
 /**
  * Deterministic axis measurement from text (no model activations required).
  */
-export function measureOutputAxes(outputText, chunks, precomputedCiteReport) {
+export function measureOutputAxes(outputText: string, chunks: EvidenceChunk[], precomputedCiteReport?: CiteGuardReport): DimSteerAxisValues {
     const text = String(outputText || '').trim();
     if (!text) {
         return { conciseness: 0, citationStrictness: 0, trapDepth: 0, formality: 0 };
@@ -293,7 +293,7 @@ export function measureOutputAxes(outputText, chunks, precomputedCiteReport) {
 /**
  * Computes compact token-level LCS diff between two texts, coalescing adjacent same/del/add spans.
  */
-export function diffWords(leftText, rightText, maxTokens = 160) {
+export function diffWords(leftText: string, rightText: string, maxTokens = 160): WordDiffSegment[] {
     const left = splitWordsWithWhitespace(leftText).slice(0, maxTokens);
     const right = splitWordsWithWhitespace(rightText).slice(0, maxTokens);
     if (left.length === 0 && right.length === 0)
@@ -304,7 +304,7 @@ export function diffWords(leftText, rightText, maxTokens = 160) {
         return [{ kind: 'del', text: left.join(' ') }];
     const m = left.length;
     const n = right.length;
-    const dp = [];
+    const dp: Uint16Array[] = [];
     for (let i = 0; i <= m; i += 1) {
         dp.push(new Uint16Array(n + 1));
     }
@@ -320,7 +320,7 @@ export function diffWords(leftText, rightText, maxTokens = 160) {
             }
         }
     }
-    const raw = [];
+    const raw: WordDiffSegment[] = [];
     let i = 0;
     let j = 0;
     while (i < m && j < n) {
@@ -346,7 +346,7 @@ export function diffWords(leftText, rightText, maxTokens = 160) {
         raw.push({ kind: 'add', text: right[j] });
         j += 1;
     }
-    const coalesced = [];
+    const coalesced: WordDiffSegment[] = [];
     for (const seg of raw) {
         const prev = coalesced[coalesced.length - 1];
         if (prev && prev.kind === seg.kind) {
@@ -358,7 +358,14 @@ export function diffWords(leftText, rightText, maxTokens = 160) {
     }
     return coalesced;
 }
-export function diffPlaygroundBranches(params) {
+export function diffPlaygroundBranches(params: {
+    prompt: string;
+    branchAText: string;
+    branchBText: string;
+    chunks: EvidenceChunk[];
+    systemInstruction?: string;
+    axes?: Partial<DimSteerAxisValues>;
+}): BranchDiffSummary {
     const aText = String(params.branchAText || '').trim();
     const bText = String(params.branchBText || '').trim();
     const identical = aText === bText;
@@ -407,7 +414,7 @@ export function diffPlaygroundBranches(params) {
         changedTokens,
     };
 }
-export function stripDimSteerBlock(prompt) {
+export function stripDimSteerBlock(prompt: string): string {
     const src = String(prompt || '');
     const startIdx = src.indexOf(COMPACT_BLOCK_START);
     if (startIdx === -1)
@@ -419,9 +426,9 @@ export function stripDimSteerBlock(prompt) {
     const after = src.slice(endIdx + COMPACT_BLOCK_END.length).trim();
     return [before, after].filter(Boolean).join('\n\n').trim();
 }
-export function buildDimSteerDirectives(axes, report) {
+export function buildDimSteerDirectives(axes: Partial<DimSteerAxisValues> | undefined, report?: PeemReport): string[] {
     const norm = normalizeDimSteerAxes(axes);
-    const directives = [];
+    const directives: string[] = [];
     if (norm.conciseness >= 65) {
         directives.push(`Conciseness (${norm.conciseness}/100): Limit output to crisp bullet triggers (<= 90 words, zero filler).`);
     }
@@ -464,7 +471,7 @@ export function buildDimSteerDirectives(axes, report) {
     }
     return directives;
 }
-export function buildDimSteerRewriteGuidance(axes) {
+export function buildDimSteerRewriteGuidance(axes: Partial<DimSteerAxisValues> | undefined): string {
     const norm = normalizeDimSteerAxes(axes);
     const directives = buildDimSteerDirectives(norm);
     return [
@@ -481,7 +488,13 @@ export function buildDimSteerRewriteGuidance(axes) {
  * Deterministically compiles the active prompt + DimSteer slider targets + PEEM 9-axis rubric
  * into an updated structured prompt in one click, along with a word-level prompt diff.
  */
-export function compileDimSteerPeemPrompt(params) {
+export function compileDimSteerPeemPrompt(params: {
+    prompt: string;
+    responseText: string;
+    evidence: EvidenceChunk[];
+    systemInstruction?: string;
+    axes?: Partial<DimSteerAxisValues>;
+}): CompiledDimSteerPromptResult {
     const originalPrompt = String(params.prompt || '').trim();
     const basePrompt = stripDimSteerBlock(originalPrompt);
     const report = evaluatePeemHeuristic(basePrompt || originalPrompt, params.responseText, params.evidence, params.systemInstruction);

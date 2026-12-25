@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Restored from compiled artifact: dist/research/data/search/knowledge-tracing.js
 export type KtScaffoldTier = "Scaffold" | "Drill" | "Verify" | "Maintain" | string;
 export type KtSearchMode = "fast" | "balanced" | "deep";
@@ -632,12 +631,28 @@ const DATE_PREFIX_RE = /^(\d{4})-(\d{2})-(\d{2})/;
 const PHRASE_CACHE_LIMIT = 512;
 const ALIAS_CACHE_LIMIT = 1024;
 const NORM_FAST_SKIP_RE = /^[a-z0-9%+.]+(?: [a-z0-9%+.]+)*$/;
-const phraseRegexCache = (() => new Map())();
-const canonicalAliasCache = (() => new Map())();
-const nodeTokensCache = new WeakMap();
-const nodeTopicPhraseCache = new WeakMap();
-const nodeAliasPhraseCache = new WeakMap();
-function getCachedPhraseRegex(pNorm) {
+interface CompiledAliasPattern {
+    raw: string;
+    pNorm: string;
+    isMultiWord: boolean;
+    hasPercent: boolean;
+    regex: RegExp | null;
+}
+interface CompiledCanonicalAlias {
+    canonicalKey: string;
+    subject: string;
+    label: string;
+    labelNorm: string;
+    patterns: CompiledAliasPattern[];
+    normalizedAliases: string[];
+    volatility: KtContentVolatility;
+}
+const phraseRegexCache = new Map<string, RegExp>();
+const canonicalAliasCache = new Map<string, CompiledCanonicalAlias | null>();
+const nodeTokensCache = new WeakMap<KtNodePriority, string[]>();
+const nodeTopicPhraseCache = new WeakMap<KtNodePriority, string>();
+const nodeAliasPhraseCache = new WeakMap<KtNodePriority, string[]>();
+function getCachedPhraseRegex(pNorm: string): RegExp {
     const existing = phraseRegexCache.get(pNorm);
     if (existing)
         return existing;
@@ -650,7 +665,7 @@ function getCachedPhraseRegex(pNorm) {
     phraseRegexCache.set(pNorm, compiled);
     return compiled;
 }
-function getCachedNodeTokens(node) {
+function getCachedNodeTokens(node: KtNodePriority): string[] {
     const cached = nodeTokensCache.get(node);
     if (cached)
         return cached;
@@ -658,7 +673,7 @@ function getCachedNodeTokens(node) {
     nodeTokensCache.set(node, toks);
     return toks;
 }
-function getCachedNodeTopicPhrase(node) {
+function getCachedNodeTopicPhrase(node: KtNodePriority): string {
     const cached = nodeTopicPhraseCache.get(node);
     if (cached !== undefined)
         return cached;
@@ -666,11 +681,11 @@ function getCachedNodeTopicPhrase(node) {
     nodeTopicPhraseCache.set(node, phr);
     return phr;
 }
-function getCachedNodeAliasPhrases(node) {
+function getCachedNodeAliasPhrases(node: KtNodePriority): string[] {
     const cached = nodeAliasPhraseCache.get(node);
     if (cached)
         return cached;
-    const list = [];
+    const list: string[] = [];
     for (const alias of node.aliases) {
         if (alias.length < 2)
             continue;
@@ -681,26 +696,26 @@ function getCachedNodeAliasPhrases(node) {
     nodeAliasPhraseCache.set(node, list);
     return list;
 }
-function clampNum(val, min, max) {
+function clampNum(val: number, min: number, max: number): number {
     if (!Number.isFinite(val))
         return min;
     return Math.max(min, Math.min(max, val));
 }
-function normText(raw) {
+function normText(raw: unknown): string {
     return String(raw || "")
         .toLowerCase()
         .replace(/[^a-z0-9%+/.\s-]+/g, " ")
         .replace(/\s+/g, " ")
         .trim();
 }
-function slugify(raw) {
+function slugify(raw: unknown): string {
     return String(raw || "")
         .toLowerCase()
         .replace(/%/g, "percent")
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "");
 }
-function normalizeSubject(raw) {
+function normalizeSubject(raw: unknown): string {
     const clean = normText(raw).replace(/-/g, " ");
     if (!clean)
         return "general-awareness";
@@ -729,7 +744,7 @@ function normalizeSubject(raw) {
     }
     return slugify(clean) || "general-awareness";
 }
-function normalizePhrase(raw) {
+function normalizePhrase(raw: unknown): string {
     const s = String(raw || "");
     if (!s)
         return "";
@@ -737,7 +752,7 @@ function normalizePhrase(raw) {
         return s;
     return normText(s).replace(/[-/]+/g, " ").replace(/\s+/g, " ").trim();
 }
-const COMPILED_CANONICAL_ALIASES = CANONICAL_TOPIC_ALIASES.map(def => {
+const COMPILED_CANONICAL_ALIASES: CompiledCanonicalAlias[] = CANONICAL_TOPIC_ALIASES.map(def => {
     const patterns = def.patterns.map(raw => {
         const pNorm = normalizePhrase(raw);
         const isMultiWord = pNorm.includes(" ");
@@ -747,7 +762,7 @@ const COMPILED_CANONICAL_ALIASES = CANONICAL_TOPIC_ALIASES.map(def => {
             : null;
         return { raw, pNorm, isMultiWord, hasPercent, regex };
     });
-    const aliasSet = new Set();
+    const aliasSet = new Set<string>();
     for (const p of def.patterns) {
         const norm = normText(p).replace(/[-/]+/g, " ").trim();
         if (norm)
@@ -760,11 +775,11 @@ const COMPILED_CANONICAL_ALIASES = CANONICAL_TOPIC_ALIASES.map(def => {
         labelNorm: normText(def.label),
         patterns,
         normalizedAliases: Array.from(aliasSet),
-        volatility: def.volatility,
+        volatility: def.volatility as KtContentVolatility,
     };
 });
-const CANONICAL_ALIAS_BY_KEY = (() => new Map(COMPILED_CANONICAL_ALIASES.map(def => [def.canonicalKey, def])))();
-function matchCompiledPattern(hayNorm, pat) {
+const CANONICAL_ALIAS_BY_KEY = new Map<string, CompiledCanonicalAlias>(COMPILED_CANONICAL_ALIASES.map(def => [def.canonicalKey, def]));
+function matchCompiledPattern(hayNorm: string, pat: CompiledAliasPattern): boolean {
     if (!pat.pNorm || hayNorm.length < pat.pNorm.length)
         return false;
     if (!hayNorm.includes(pat.pNorm))
@@ -773,7 +788,7 @@ function matchCompiledPattern(hayNorm, pat) {
         return true;
     return pat.regex ? pat.regex.test(hayNorm) : false;
 }
-function hasNormalizedPhrase(hayNorm, pNorm) {
+function hasNormalizedPhrase(hayNorm: string, pNorm: string): boolean {
     if (!pNorm || hayNorm.length < pNorm.length)
         return false;
     if (!hayNorm.includes(pNorm))
@@ -782,7 +797,7 @@ function hasNormalizedPhrase(hayNorm, pNorm) {
         return true;
     return getCachedPhraseRegex(pNorm).test(hayNorm);
 }
-function inferVolatility(subject, topic, preNormSubject) {
+function inferVolatility(subject: string, topic: string, preNormSubject?: string): KtContentVolatility {
     const normSubj = preNormSubject ?? normalizeSubject(subject);
     if (normSubj === "general-awareness") {
         return "volatile";
@@ -796,7 +811,7 @@ function inferVolatility(subject, topic, preNormSubject) {
     }
     return "procedural";
 }
-function findCanonicalAlias(subject, topic, preNormSubject) {
+function findCanonicalAlias(subject: string, topic: string, preNormSubject?: string): CompiledCanonicalAlias | null {
     const subj = preNormSubject ?? normalizeSubject(subject);
     const tNorm = normalizePhrase(topic);
     if (!tNorm)
@@ -805,7 +820,7 @@ function findCanonicalAlias(subject, topic, preNormSubject) {
     const cached = canonicalAliasCache.get(cacheKey);
     if (cached !== undefined)
         return cached;
-    let best = null;
+    let best: { def: CompiledCanonicalAlias; score: number } | null = null;
     const tLen = tNorm.length;
     for (const def of COMPILED_CANONICAL_ALIASES) {
         const subjMatch = def.subject === subj;
@@ -837,7 +852,7 @@ function findCanonicalAlias(subject, topic, preNormSubject) {
     canonicalAliasCache.set(cacheKey, resolved);
     return resolved;
 }
-export function canonicalizeKtTopicKey(subject, topic) {
+export function canonicalizeKtTopicKey(subject: string, topic: string): string {
     const s = normalizeSubject(subject);
     const alias = findCanonicalAlias(subject, topic, s);
     if (alias)
@@ -845,18 +860,18 @@ export function canonicalizeKtTopicKey(subject, topic) {
     const t = slugify(topic) || "general";
     return `${s}::${t}`;
 }
-function hasPhrase(hayNorm, phrase) {
+function hasPhrase(hayNorm: string, phrase: string): boolean {
     const p = normalizePhrase(phrase);
     if (!p)
         return false;
     return hasNormalizedPhrase(hayNorm, p);
 }
-function tokenizeSignificant(text) {
+function tokenizeSignificant(text: string): string[] {
     const raw = normText(text)
         .replace(/[/,.;:!?()]+/g, " ")
         .split(/\s+/);
-    const out = [];
-    const seen = new Set();
+    const out: string[] = [];
+    const seen = new Set<string>();
     for (const tok of raw) {
         if (!tok)
             continue;
@@ -871,7 +886,7 @@ function tokenizeSignificant(text) {
     }
     return out;
 }
-function parseDateMs(raw) {
+function parseDateMs(raw: unknown): number {
     const s = String(raw || "").trim();
     if (!s)
         return NaN;
@@ -880,7 +895,7 @@ function parseDateMs(raw) {
         return Date.parse(`${m[1]}-${m[2]}-${m[3]}T00:00:00Z`);
     return Date.parse(s);
 }
-function normalizeDateIso(raw) {
+function normalizeDateIso(raw: unknown): string {
     const s = String(raw || "").trim();
     if (!s)
         return "";
@@ -890,21 +905,21 @@ function normalizeDateIso(raw) {
     const ts = Date.parse(s);
     return Number.isFinite(ts) ? new Date(ts).toISOString().slice(0, 10) : "";
 }
-function computeAgeDays(dateIso, nowMs) {
+function computeAgeDays(dateIso: string, nowMs: number): number {
     const ts = parseDateMs(dateIso);
     if (!Number.isFinite(ts))
         return 14;
     return Math.max(0, Number(((nowMs - ts) / 86_400_000).toFixed(2)));
 }
-function isTemplatePlaceholder(val) {
+function isTemplatePlaceholder(val: unknown): boolean {
     const s = String(val || "").trim();
     if (!s)
         return true;
     return /^<[^>]+>$/.test(s) || s.includes("<Exact Topic>") || s.includes("<Specific 1-line");
 }
-function buildTopicAliases(subject, topic, confusablePair, resolvedAlias) {
+function buildTopicAliases(subject: string, topic: string, confusablePair: string, resolvedAlias?: CompiledCanonicalAlias | null): string[] {
     const aliasDef = resolvedAlias === undefined ? findCanonicalAlias(subject, topic) : resolvedAlias;
-    const set = new Set();
+    const set = new Set<string>();
     const tClean = normalizePhrase(topic);
     if (tClean)
         set.add(tClean);
@@ -921,7 +936,7 @@ function buildTopicAliases(subject, topic, confusablePair, resolvedAlias) {
     }
     return Array.from(set).filter(Boolean).slice(0, 12);
 }
-function mergeKtRecord(map, incoming) {
+function mergeKtRecord(map: Map<string, KtTopicRecord>, incoming: KtTopicRecord): void {
     const prev = map.get(incoming.topicKey);
     if (!prev) {
         map.set(incoming.topicKey, incoming);
@@ -957,14 +972,23 @@ function mergeKtRecord(map, incoming) {
     const aliasSet = new Set([...prev.aliases, ...incoming.aliases]);
     prev.aliases = Array.from(aliasSet).slice(0, 14);
 }
-function parseTrackTagsForKt(markdown, nowMs, fallbackDate) {
-    const out = [];
+interface KtTrackTally {
+    subj: string;
+    topic: string;
+    errCnt: number;
+    hcCnt: number;
+    latestDate: string;
+    action: string;
+    aliasDef: CompiledCanonicalAlias | null;
+}
+function parseTrackTagsForKt(markdown: string, nowMs: number, fallbackDate: string): KtTopicRecord[] {
+    const out: KtTopicRecord[] = [];
     const scan = String(markdown || "").replace(/```[\s\S]*?```/g, " ");
     const re = /\[TRACK\s*\|([^\]]+)\]/gi;
-    const counts = new Map();
-    let m;
+    const counts = new Map<string, KtTrackTally>();
+    let m: RegExpExecArray | null;
     while ((m = re.exec(scan)) !== null) {
-        const fields = {};
+        const fields: Record<string, string> = {};
         for (const seg of String(m[1] || "").split("|")) {
             const idx = seg.indexOf(":");
             if (idx === -1)
@@ -1023,18 +1047,18 @@ function parseTrackTagsForKt(markdown, nowMs, fallbackDate) {
  * Parse `core/Weak Areas & Mistake Radar.md` (distill.py format) plus optional
  * `mentor-profile.md` `[TRACK | ...]` tags into normalized KT topic records.
  */
-export function parseWeakAreasRadarMarkdown(markdown, options = {}) {
+export function parseWeakAreasRadarMarkdown(markdown: string, options: ParseWeakAreasRadarOptions = {}): { generatedDate: string; trackedMistakesCount: number; records: KtTopicRecord[] } {
     const nowMs = Number(options.nowMs || Date.now()) || Date.now();
     const raw = String(markdown || "");
     const headerDateMatch = raw.match(/Auto-generated on\s+`?(\d{4}-\d{2}-\d{2})`?/i);
     const generatedDate = headerDateMatch ? headerDateMatch[1] : "";
     const countMatch = raw.match(/Tracked Mistakes:\s*\*?\*?(\d+)\*?\*?/i);
     const trackedMistakesCount = countMatch ? Number(countMatch[1]) : 0;
-    const map = new Map();
+    const map = new Map<string, KtTopicRecord>();
     const lines = raw.split(/\r?\n/);
     let section = "none";
     // Keep per-topic log tallies separately so radar_log can enrich counts accurately
-    const logTallies = new Map();
+    const logTallies = new Map<string, KtTrackTally>();
     for (const rawLine of lines) {
         const line = rawLine.trim();
         if (!line)
@@ -1163,14 +1187,14 @@ export function parseWeakAreasRadarMarkdown(markdown, options = {}) {
  * Compute CPF (arXiv:2404.12127) + KARL (arXiv:2402.12291) personalized forgetting
  * and prerequisite propagation across the topic graph.
  */
-export function buildKnowledgeTracingState(input = {}) {
+export function buildKnowledgeTracingState(input: BuildKnowledgeTracingInput = {}): KnowledgeTracingState {
     const nowMs = Number(input.nowMs || Date.now()) || Date.now();
     const includeDefaults = input.includeDefaultPrereqs !== false;
-    const edges = [
+    const edges: KtPrerequisiteEdge[] = [
         ...(includeDefaults ? DEFAULT_SBI_PREREQUISITE_EDGES : []),
         ...(Array.isArray(input.prerequisiteEdges) ? input.prerequisiteEdges : []),
     ];
-    const mergedRecords = new Map();
+    const mergedRecords = new Map<string, KtTopicRecord>();
     let generatedDate = "";
     let trackedMistakesCount = 0;
     if (input.radarMarkdown || input.mentorMarkdown) {
@@ -1223,8 +1247,8 @@ export function buildKnowledgeTracingState(input = {}) {
     const countFromRecs = Array.from(mergedRecords.values()).reduce((acc, r) => acc + r.errorCount, 0);
     trackedMistakesCount = Math.max(trackedMistakesCount, countFromRecs);
     // Build adjacency lists for prerequisite propagation (cycle-safe)
-    const outgoing = new Map();
-    const incoming = new Map();
+    const outgoing = new Map<string, KtPrerequisiteEdge[]>();
+    const incoming = new Map<string, KtPrerequisiteEdge[]>();
     for (const e of edges) {
         if (!e.from || !e.to || e.from === e.to)
             continue;
@@ -1236,7 +1260,7 @@ export function buildKnowledgeTracingState(input = {}) {
         incoming.set(e.to, inList);
     }
     // First pass: direct mastery, stability, Ebbinghaus/CPF retention, direct urgency
-    const nodesByKey = new Map();
+    const nodesByKey = new Map<string, KtNodePriority>();
     for (const rec of mergedRecords.values()) {
         const errPenalty = Math.min(0.68, Math.log1p(rec.errorCount) * 0.24);
         const hcPenalty = Math.min(0.28, rec.highConfCount * 0.14);
@@ -1331,14 +1355,14 @@ export function buildKnowledgeTracingState(input = {}) {
     // Second pass: multi-hop CPF prerequisite decay propagation (2 iterations, bounded, cycle-safe)
     const allKeys = Array.from(nodesByKey.keys());
     for (let pass = 0; pass < 2; pass += 1) {
-        const penaltyDelta = new Map();
+        const penaltyDelta = new Map<string, { penalty: number; prereqs: Set<string> }>();
         for (const key of allKeys) {
             const node = nodesByKey.get(key);
             if (!node)
                 continue;
             const inEdges = incoming.get(key) || [];
             let totalPen = 0;
-            const prereqs = new Set();
+            const prereqs = new Set<string>();
             for (const e of inEdges) {
                 const pre = nodesByKey.get(e.from);
                 if (!pre)
@@ -1366,7 +1390,7 @@ export function buildKnowledgeTracingState(input = {}) {
         }
     }
     // Record downstream impact & CaRe-KT continuity score + recommended mode + refresh priority
-    const topics = [];
+    const topics: KtNodePriority[] = [];
     for (const key of allKeys) {
         const node = nodesByKey.get(key);
         if (!node)
@@ -1420,7 +1444,7 @@ export function buildKnowledgeTracingState(input = {}) {
     topics.sort((a, b) => b.effectiveUrgency - a.effectiveUrgency ||
         b.highConfCount - a.highConfCount ||
         b.refreshPriority - a.refreshPriority);
-    const byTopicKey = {};
+    const byTopicKey: Record<string, KtNodePriority> = {};
     for (const t of topics)
         byTopicKey[t.topicKey] = t;
     const dueTodayKeys = topics.filter(t => t.dueForRevision).map(t => t.topicKey);
@@ -1453,7 +1477,7 @@ export function buildKnowledgeTracingState(input = {}) {
         },
     };
 }
-function emptyQueryProfile(query) {
+function emptyQueryProfile(query: string): KtQueryProfile {
     return {
         matched: false,
         query,
@@ -1477,7 +1501,7 @@ function emptyQueryProfile(query) {
         reason: "no_matching_weak_topic",
     };
 }
-function toMatchedView(node, matchKind, matchScore) {
+function toMatchedView(node: KtNodePriority, matchKind: KtMatchedTopicView["matchKind"], matchScore: number): KtMatchedTopicView {
     return {
         topicKey: node.topicKey,
         subject: node.subject,
@@ -1501,17 +1525,17 @@ function toMatchedView(node, matchKind, matchScore) {
  * Evaluate how strongly a search query touches weak, decaying, high-confidence-error,
  * or prerequisite-penalized topics in the learner's Knowledge Tracing graph.
  */
-export function evaluateQueryKnowledgeTracing(ktState: unknown, query: string): KtQueryProfile {
+export function evaluateQueryKnowledgeTracing(ktState: KnowledgeTracingState | null | undefined, query: string): KtQueryProfile {
     const cleanQ = String(query || "").trim();
     if (!ktState || !ktState.topics.length || !cleanQ) {
         return emptyQueryProfile(cleanQ);
     }
     const qNorm = normalizePhrase(cleanQ);
     const qTokens = new Set(tokenizeSignificant(qNorm));
-    const matchedMap = new Map();
+    const matchedMap = new Map<string, KtMatchedTopicView>();
     for (const node of ktState.topics) {
         let score = 0;
-        let kind = "direct";
+        let kind: KtMatchedTopicView["matchKind"] = "direct";
         const topicPhrase = getCachedNodeTopicPhrase(node);
         if (topicPhrase && hasNormalizedPhrase(qNorm, topicPhrase)) {
             score = 4.0;
@@ -1583,7 +1607,7 @@ export function evaluateQueryKnowledgeTracing(ktState: unknown, query: string): 
     const triggeredByPrereqs = Array.from(new Set(matchedTopics.flatMap(t => t.triggeredByPrereqs)));
     const dependentTopicsAffected = Array.from(new Set(matchedTopics.flatMap(t => t.dependentTopicsAffected)));
     const continuityScore = Number(Math.max(...matchedTopics.map(t => ktState.byTopicKey[t.topicKey]?.continuityScore || 0)).toFixed(4));
-    let recommendedMode = "balanced";
+    let recommendedMode: KtSearchMode = "balanced";
     if (hasHighConfMistake || maxUrgency >= 0.62 || prerequisitePenalty >= 0.28) {
         recommendedMode = "deep";
     }
@@ -1598,14 +1622,14 @@ export function evaluateQueryKnowledgeTracing(ktState: unknown, query: string): 
         (hasHighConfMistake ? 0.12 : 0) +
         prerequisitePenalty * 0.10;
     const boostFactor = Number(clampNum(rawBoost, 1.0, 1.45).toFixed(4));
-    const drillKeywordSet = new Set();
+    const drillKeywordSet = new Set<string>();
     for (const t of matchedTopics.slice(0, 3)) {
         for (const tok of tokenizeSignificant(`${t.topic} ${t.confusablePair}`)) {
             drillKeywordSet.add(tok);
         }
     }
     const drillKeywords = Array.from(drillKeywordSet).slice(0, 10);
-    const reasons = [];
+    const reasons: string[] = [];
     if (hasHighConfMistake)
         reasons.push("high_conf_hypercorrection");
     if (prerequisitePenalty >= 0.16)
@@ -1644,8 +1668,12 @@ const DRILL_CONTENT_HINT_RE = /\b(practice|drill|worked example|solved|shortcut|
  * Compute bounded per-hit reranking boost factor for `rerankAndPruneWebHits`.
  * Untrusted SEO or injection-flagged hits are NEVER boosted.
  */
-export function scoreHitKnowledgeTracingBoost(hitText, ktStateOrProfile, options = {}) {
-    const neutral = {
+export function scoreHitKnowledgeTracingBoost(
+    hitText: string,
+    ktStateOrProfile: KnowledgeTracingState | KtQueryProfile | null | undefined,
+    options: { injectionFlagged?: boolean; seoSpamFlagged?: boolean; authorityTier?: string } = {}
+): KtHitBoostResult {
+    const neutral: KtHitBoostResult = {
         factor: 1.0,
         matchedTopicKey: "",
         matchedTopic: "",
@@ -1693,7 +1721,7 @@ export function scoreHitKnowledgeTracingBoost(hitText, ktStateOrProfile, options
     let bestHighConf = false;
     let bestPrereq = false;
     let bestDrill = false;
-    let bestReasons = [];
+    let bestReasons: string[] = [];
     const hasDrillCue = DRILL_CONTENT_HINT_RE.test(hayRaw);
     for (const t of candidateTopics) {
         const topicMatched = hasPhrase(hayNorm, t.topic) ||
@@ -1753,15 +1781,18 @@ export function scoreHitKnowledgeTracingBoost(hitText, ktStateOrProfile, options
  * Rank topics for proactive `web_watch_delta` refreshes using KARL retention decay,
  * `Conf: High` hypercorrection urgency, and CPF downstream prerequisite blast radius.
  */
-export function rankProactiveWatchDeltaQueue(ktState, options = {}) {
+export function rankProactiveWatchDeltaQueue(
+    ktState: KnowledgeTracingState | null | undefined,
+    options: { maxItems?: number; volatileOnly?: boolean } = {}
+): KtRefreshQueueItem[] {
     if (!ktState || !ktState.topics.length)
         return [];
     const maxItems = Math.max(1, Math.min(20, Number(options.maxItems) || 6));
     const candidates = options.volatileOnly
         ? ktState.topics.filter(t => t.volatility === "volatile")
         : ktState.topics;
-    const items = candidates.map(t => {
-        const reasons = [];
+    const items: KtRefreshQueueItem[] = candidates.map(t => {
+        const reasons: string[] = [];
         if (t.highConfCount > 0)
             reasons.push(`high_conf_error(${t.highConfCount})`);
         if (t.dueForRevision)

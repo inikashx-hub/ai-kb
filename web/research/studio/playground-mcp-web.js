@@ -14,7 +14,7 @@
  *
  * Pure zero-dependency module: browser- and server-safe.
  */
-import { ALLOWED_PATCH_PATHS, applyJsonPatchWithLog, cloneSnapshot, sanitizeJsonPatchOps, } from './playground-patch.js';
+import { ALLOWED_PATCH_PATHS, applyJsonPatchWithLog, cloneSnapshot, sanitizeJsonPatchOps } from './playground-patch.js';
 export const MCP_WEB_SINGLE_TOOL_NAME = 'playground_mcp_web';
 export const MCP_WEB_PROTOCOL_VERSION = '2025-11-25';
 export const MCP_WEB_ACTIONS = [
@@ -29,7 +29,7 @@ export const MCP_WEB_ACTIONS = [
 const MAX_DUET_SIGNALS = 24;
 const MAX_CUSTOM_MODULES = 6;
 const ALLOWED_TABS = ['peem', 'state', 'sted', 'cache', 'export', 'drive', 'papers'];
-const VALID_ACTIONS = (() => new Set(MCP_WEB_ACTIONS))();
+const VALID_ACTIONS = new Set(MCP_WEB_ACTIONS);
 const FOCUS_LABELS = {
     grounding: 'Grounding & Recall',
     cost_latency: 'Cost & Latency',
@@ -203,7 +203,7 @@ function truncateOutputPreview(text, includeOutputs) {
 }
 export function executeMcpWebToolCall(args, context) {
     const validated = validateMcpWebRequest(args);
-    if (!validated.ok || !validated.request) {
+    if (!validated.ok) {
         return {
             isError: true,
             content: [{ type: 'text', text: JSON.stringify({ ok: false, error: validated.error || 'Invalid request' }) }],
@@ -443,7 +443,7 @@ export function sanitizeDuetContextLoop(raw) {
                 continue;
             signals.push({
                 id: String(sig.id || `duet_${signals.length}`).slice(0, 64),
-                kind,
+                kind: kind,
                 actor: sig.actor === 'agent' ? 'agent' : 'human',
                 detail: String(sig.detail || kind).trim().slice(0, 110),
                 timestamp: typeof sig.timestamp === 'string' ? sig.timestamp.slice(0, 40) : new Date().toISOString(),
@@ -466,9 +466,9 @@ export function sanitizeDuetContextLoop(raw) {
             if (!mod || typeof mod !== 'object' || Array.isArray(mod))
                 continue;
             const m = mod;
-            const actionType = ['patch', 'queue_aikb', 'set_tab', 'toggle_split'].includes(String(m.actionType))
+            const actionType = (['patch', 'queue_aikb', 'set_tab', 'toggle_split'].includes(String(m.actionType))
                 ? String(m.actionType)
-                : 'set_tab';
+                : 'set_tab');
             let cleanOps;
             if (actionType === 'patch') {
                 const checked = sanitizeJsonPatchOps(m.patchOps);
@@ -479,9 +479,9 @@ export function sanitizeDuetContextLoop(raw) {
             nextLoop = registerMcpDuetModule(nextLoop, {
                 id: typeof m.id === 'string' ? m.id : undefined,
                 title: typeof m.title === 'string' ? m.title : undefined,
-                focus: ['grounding', 'cost_latency', 'structure', 'export_aikb', 'prompt_craft'].includes(String(m.focus))
+                focus: (['grounding', 'cost_latency', 'structure', 'export_aikb', 'prompt_craft'].includes(String(m.focus))
                     ? String(m.focus)
-                    : 'prompt_craft',
+                    : 'prompt_craft'),
                 rationale: typeof m.rationale === 'string' ? m.rationale : undefined,
                 ctaLabel: typeof m.ctaLabel === 'string' ? m.ctaLabel : undefined,
                 actionType,

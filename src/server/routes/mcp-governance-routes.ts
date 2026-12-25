@@ -479,7 +479,7 @@ export function registerMcpGovernanceRoutes(
         if (isStudyArtifactUri(cleanUri) && typeof studyReg.getStudyArtifact === 'function') {
           const studyArt = studyReg.getStudyArtifact(cleanUri);
           if (studyArt) {
-            const innerSrcdoc = renderStudyArtifactHtml(studyArt, { bridgeNonce });
+            const innerSrcdoc = renderStudyArtifactHtml(studyArt as unknown as Parameters<typeof renderStudyArtifactHtml>[0], { bridgeNonce });
             const securityReport = typeof studyReg.inspectStudyArtifactSecurity === 'function'
               ? studyReg.inspectStudyArtifactSecurity({ artifactId: studyArt.id, probeHtml: innerSrcdoc })
               : null;

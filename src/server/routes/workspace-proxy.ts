@@ -134,8 +134,8 @@ export function registerWorkspaceProxyRoutes(app: Express, ctx: ServerRuntimeCon
         {},
         { rootDir: ROOT_REAL, citedSources: [] }
       );
-      weakTopics = radarOut?.toolResult?.recurringWeakTopics || [];
-      recentMistakes = radarOut?.toolResult?.recentMistakes || [];
+      weakTopics = Array.isArray(radarOut?.toolResult?.recurringWeakTopics) ? radarOut.toolResult.recurringWeakTopics : [];
+      recentMistakes = Array.isArray(radarOut?.toolResult?.recentMistakes) ? radarOut.toolResult.recentMistakes : [];
     } catch {}
     try {
       const brief =
@@ -249,7 +249,7 @@ export function registerWorkspaceProxyRoutes(app: Express, ctx: ServerRuntimeCon
     const error = typeof req.query?.error === 'string' ? req.query.error : '';
     const code = typeof req.query?.code === 'string' ? req.query.code : '';
     const state = typeof req.query?.state === 'string' ? req.query.state : '';
-    const cookies = parseCookieHeader(req.headers.cookie);
+    const cookies = parseCookieHeader(req.headers.cookie || '');
     const stateNonce = cookies[OAUTH_STATE_COOKIE_NAME] || '';
 
     res.clearCookie(OAUTH_STATE_COOKIE_NAME, buildOAuthStateCookieOptions() as any);
@@ -269,7 +269,7 @@ export function registerWorkspaceProxyRoutes(app: Express, ctx: ServerRuntimeCon
     }
 
     const targetWs = sanitizeTenantId(
-      consumed.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID,
+      String(consumed.workspaceId || DEFAULT_PERSONAL_WORKSPACE_ID),
       DEFAULT_PERSONAL_WORKSPACE_ID
     );
     const wsCtx =

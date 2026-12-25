@@ -695,8 +695,6 @@ export async function captureTurnCheckpoint(thread: any, label: string): Promise
             ...record,
             checkpointId: remote.checkpointId,
             gitCommit: remote.gitCommit || "",
-            gitBranch: remote.gitBranch || "",
-            worktreeDirty: typeof remote.worktreeDirty === "boolean" ? remote.worktreeDirty : undefined,
             createdAt: remote.createdAt || record.createdAt,
           });
         }

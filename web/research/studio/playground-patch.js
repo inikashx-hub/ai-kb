@@ -84,6 +84,8 @@ export const ALLOWED_PATCH_PATHS = [
     '/branchB/outputText',
 ];
 export function cloneSnapshot(snapshot) {
+    const modelA = isValidModel(snapshot.branchA?.model) ? snapshot.branchA.model : 'gemini-helium';
+    const modelB = isValidModel(snapshot.branchB?.model) ? snapshot.branchB.model : 'gemini-helium';
     return {
         systemInstruction: String(snapshot.systemInstruction ?? ''),
         prompt: String(snapshot.prompt ?? ''),
@@ -101,13 +103,13 @@ export function cloneSnapshot(snapshot) {
             : [],
         dimSteerAxes: normalizeDimSteerAxes(snapshot.dimSteerAxes ?? DEFAULT_DIMSTEER_AXES),
         branchA: {
-            model: isValidModel(snapshot.branchA?.model) ? snapshot.branchA.model : 'gemini-helium',
-            thinkingLevel: normalizeThinking(isValidModel(snapshot.branchA?.model) ? snapshot.branchA.model : 'gemini-helium', snapshot.branchA?.thinkingLevel),
+            model: modelA,
+            thinkingLevel: normalizeThinking(modelA, snapshot.branchA?.thinkingLevel),
             outputText: String(snapshot.branchA?.outputText ?? ''),
         },
         branchB: {
-            model: isValidModel(snapshot.branchB?.model) ? snapshot.branchB.model : 'gemini-helium',
-            thinkingLevel: normalizeThinking(isValidModel(snapshot.branchB?.model) ? snapshot.branchB.model : 'gemini-helium', snapshot.branchB?.thinkingLevel),
+            model: modelB,
+            thinkingLevel: normalizeThinking(modelB, snapshot.branchB?.thinkingLevel),
             outputText: String(snapshot.branchB?.outputText ?? ''),
         },
     };

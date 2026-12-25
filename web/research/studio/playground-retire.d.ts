@@ -45,76 +45,48 @@ export interface RetireTelemetrySummary {
     inheritedPrefixHits: number;
     medianTtftMs: number;
 }
-export declare function createRetireState(): {
-    nextVersionId: number;
-    activeByBranch: {
-        A: null;
-        B: null;
-    };
-    lastValidPrefixByBranch: {
-        A: string;
-        B: string;
-    };
-    history: never[];
-    totalRevoked: number;
-    totalStaleDrops: number;
-    inheritedPrefixHits: number;
-};
+export interface ComputeCachePrefixParams {
+    systemInstruction?: string;
+    structuredOutput?: boolean;
+    jsonSchemaText?: string;
+    evidenceIds: string[];
+}
+export declare function createRetireState(): RetireState;
 /**
  * Deterministic 32-bit FNV-1a hex fingerprint of the static CacheWeaver prefix
  * (system instruction, structured JSON flag/schema, and ordered evidence IDs).
  * Volatile prompt suffix edits intentionally do NOT alter this key.
  */
-export declare function computeCachePrefixKey(params: any): string;
+export declare function computeCachePrefixKey(params: ComputeCachePrefixParams): string;
 /**
  * Issues a new monotonic execution version on `branchId`.
  * Any still-streaming prior version on that branch is immediately revoked.
  * If the static prefix matches the branch's last valid prefix, `prefixWarm` is true.
  */
-export declare function issueExecutionVersion(state: any, branchId: any, prefixKey: any, now?: number): {
-    version: {
-        branchId: any;
-        versionId: any;
-        status: string;
-        prefixKey: any;
-        prefixWarm: boolean;
-        startedAt: number;
-        staleDrops: number;
-        outputChars: number;
-    };
-    revokedPrior: any;
+export declare function issueExecutionVersion(state: RetireState, branchId: RetireBranchId, prefixKey: string, now?: number): {
+    version: BranchExecutionVersion;
+    revokedPrior: BranchExecutionVersion | null;
 };
 /**
  * Checks whether an incoming stream chunk holds valid write authority.
  * Stale/revoked chunks are rejected and counted in `staleDrops`.
  */
-export declare function authorizeChunkWrite(state: any, branchId: any, versionId: any, deltaChars: any, now?: number): {
-    allowed: boolean;
-    isFirstToken: boolean;
-    reason: string;
-} | {
-    reason?: undefined;
-    allowed: boolean;
-    isFirstToken: boolean;
-};
+export declare function authorizeChunkWrite(state: RetireState, branchId: RetireBranchId, versionId: number, deltaChars: number, now?: number): ChunkAuthDecision;
 /**
  * Revokes write authority for the active streaming version on `branchId`.
  * When `invalidatePrefix` is true (e.g., static prefix/evidence changed), the
  * cached prefix key for that branch is cleared so the next run marks cold.
  */
-export declare function revokeBranchVersion(state: any, branchId: any, reason: any, opts: any): any;
+export declare function revokeBranchVersion(state: RetireState, branchId: RetireBranchId, reason: string, opts?: {
+    invalidatePrefix?: boolean;
+    now?: number;
+}): BranchExecutionVersion | null;
 /**
  * Revokes all in-flight streams across Branch A and B when shared prompt or
  * static prefix inputs change mid-generation.
  */
-export declare function revokeStreamsOnRevision(state: any, reason: any, nextPrefixKey: any, now?: number): any[];
-export declare function completeExecutionVersion(state: any, branchId: any, versionId: any, now?: number): boolean;
-export declare function failExecutionVersion(state: any, branchId: any, versionId: any, errorReason: any, now?: number): boolean;
-export declare function summarizeRetireTelemetry(state: any): {
-    activeStreams: number;
-    totalRevoked: any;
-    totalStaleDrops: any;
-    inheritedPrefixHits: any;
-    medianTtftMs: number;
-};
+export declare function revokeStreamsOnRevision(state: RetireState, reason: string, nextPrefixKey?: string, now?: number): BranchExecutionVersion[];
+export declare function completeExecutionVersion(state: RetireState, branchId: RetireBranchId, versionId: number, now?: number): boolean;
+export declare function failExecutionVersion(state: RetireState, branchId: RetireBranchId, versionId: number, errorReason: string, now?: number): boolean;
+export declare function summarizeRetireTelemetry(state: RetireState): RetireTelemetrySummary;
 //# sourceMappingURL=playground-retire.d.ts.map

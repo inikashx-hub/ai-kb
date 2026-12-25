@@ -13,16 +13,22 @@ import {
   shardCache,
 } from "./state.js";
 
-export function domEl(id: string): any {
-  return typeof document !== "undefined" ? document.getElementById(id) : null;
+export function domEl<T extends HTMLElement = HTMLElement>(id: string): T | null {
+  return typeof document !== "undefined" ? (document.getElementById(id) as T | null) : null;
 }
 
-export function qs(selector: string, root: ParentNode | null = typeof document !== "undefined" ? document : null): any {
-  return root ? root.querySelector(selector) : null;
+export function qs<T extends Element = HTMLElement>(
+  selector: string,
+  root: ParentNode | null = typeof document !== "undefined" ? document : null
+): T | null {
+  return root ? root.querySelector<T>(selector) : null;
 }
 
-export function qsa(selector: string, root: ParentNode | null = typeof document !== "undefined" ? document : null): any[] {
-  return root ? Array.from(root.querySelectorAll(selector)) : [];
+export function qsa<T extends Element = HTMLElement>(
+  selector: string,
+  root: ParentNode | null = typeof document !== "undefined" ? document : null
+): T[] {
+  return root ? Array.from(root.querySelectorAll<T>(selector)) : [];
 }
 
 export function setBannerNotice(id: string, msg: string, tone: "info" | "ok" | "err" | string = "info"): void {
@@ -202,8 +208,16 @@ export function buildPackFetchUrls(
   return Array.from(new Set(candidates.filter(Boolean)));
 }
 
+export interface AudioTrackRef {
+  rel_path?: string;
+  pages_path?: string;
+  b2_url?: string;
+  raw_url?: string;
+  [key: string]: unknown;
+}
+
 export function resolveAudioTrackUrl(
-  tr: any,
+  tr: AudioTrackRef | null | undefined,
   opts: { b2BaseUrl?: string; hostname?: string; resolveSiteUrl?: (p: string) => string } = {}
 ): string {
   if (!tr || typeof tr !== "object") return "";
@@ -221,7 +235,7 @@ export function resolveAudioTrackUrl(
 }
 
 export function resolveAudioFallbackUrl(
-  tr: any,
+  tr: AudioTrackRef | null | undefined,
   primarySrc: string,
   resolver: (p: string) => string = resolveSiteUrl
 ): string {
@@ -263,7 +277,7 @@ export async function copyText(txt: string, btn?: HTMLElement | null): Promise<v
   flashBtn(btn || null, "Copied ✓");
 }
 
-export async function fetchJsonCached(relPath: string): Promise<any> {
+export async function fetchJsonCached(relPath: string): Promise<Record<string, unknown> | null> {
   if (!relPath) return null;
   if (shardCache[relPath]) return shardCache[relPath];
   const fullUrl = resolveSiteUrl(relPath);
@@ -307,7 +321,13 @@ export async function fetchJsonCached(relPath: string): Promise<any> {
   return null;
 }
 
-export function getGeneralShardList(): any[] {
+export interface GeneralShardDescriptor {
+  idx_path: string;
+  vecs_path?: string | null;
+  [key: string]: unknown;
+}
+
+export function getGeneralShardList(): GeneralShardDescriptor[] {
   if (Array.isArray(appState.catalogObj?.general_shards) && appState.catalogObj.general_shards.length) {
     return appState.catalogObj.general_shards;
   }
@@ -397,15 +417,15 @@ export async function loadVecSlabRanges(
             bytesTransferred: countedHere ? full.byteLength : 0,
           };
         }
-      } catch (err: any) {
-        if (err?.name === "AbortError" || signal?.aborted) throw err;
+      } catch (err: unknown) {
+        if ((err instanceof Error && err.name === "AbortError") || signal?.aborted) throw err;
       }
       return null;
     })
   );
 }
 
-export async function ensureFdeRouterLoaded(): Promise<any> {
+export async function ensureFdeRouterLoaded(): Promise<Record<string, unknown> | null> {
   if (!appState.catalogObj?.fde_router) return null;
   if (!appState.fdeRouterObj) {
     const slabPath = appState.catalogObj?.fde_router_slab || "";
@@ -494,19 +514,30 @@ export function highlightTermsHtml(text: string, toks: string[]): string {
     .join("");
 }
 
-export function getMuveraTables(): any {
+export function getMuveraTables(): ReturnType<typeof buildMuveraProjectionTables> {
   if (appState.muveraTables) return appState.muveraTables;
   appState.muveraTables = buildMuveraProjectionTables(appState.fdeRouterObj || {});
   return appState.muveraTables;
 }
 
-export function getDecodedFde(entry: any): any {
+export interface FdeEncodableEntry {
+  sf?: unknown;
+  si?: unknown;
+  sp_i?: unknown;
+  fv?: number;
+  b?: string;
+  s?: number;
+  _decoded?: Float32Array | number[] | unknown;
+  [key: string]: unknown;
+}
+
+export function getDecodedFde(entry: FdeEncodableEntry | null | undefined): unknown {
   if (!entry) return null;
   if (!entry._decoded) {
     if (entry.sf || entry.si || entry.sp_i || Number.isInteger(entry.fv)) {
       entry._decoded = decodeSparseFde(entry);
     } else if (entry.b) {
-      entry._decoded = decodeInt8B64(entry.b, entry.s);
+      entry._decoded = decodeInt8B64(entry.b, entry.s ?? 1);
     }
   }
   return entry._decoded;
@@ -517,7 +548,7 @@ export async function blobToBase64(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(ab);
   const chunks: string[] = [];
   for (let i = 0; i < bytes.length; i += 8192) {
-    chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 8192) as any));
+    chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
   }
   return btoa(chunks.join(""));
 }
@@ -539,6 +570,6 @@ export async function resizeImageToBase64(
     const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
     return { mime: "image/jpeg", b64: dataUrl.split(",")[1] };
   } catch {
-    return { mime: (file as any).type || "image/jpeg", b64: await blobToBase64(file) };
+    return { mime: file.type || "image/jpeg", b64: await blobToBase64(file) };
   }
 }

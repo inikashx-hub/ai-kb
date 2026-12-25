@@ -87,7 +87,7 @@ export function registerEdgeRelayRoutes(app: Express, ctx: ServerRuntimeContext)
           fwdHeaders.set('Content-Type', 'application/json');
         }
       }
-      const upstream = await fetch(check.url, fetchOpts);
+      const upstream = await fetch(String(check.url || ''), fetchOpts);
       const safeCt = sanitizeRelayContentType(upstream.headers.get('content-type'));
       const text = await upstream.text();
       res.status(upstream.status);

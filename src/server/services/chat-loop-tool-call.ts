@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Restored from compiled artifact: dist/server/services/chat-loop-tool-call.js
 import { executeServerKbTool, } from '../../../server-kb-tools.mjs';
 import { isValidAgentRunId, } from '../../../server-runs.mjs';
@@ -24,8 +23,158 @@ import { getKbToolLayerHint, } from '../config/env.js';
 import { raceWithAbort, } from './ai-runtime.js';
 import { executeIptcProgram, } from './iptc-runner.js';
 import { stripClientBypassFlags, } from './auto-mode-classifier.js';
-export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution, executeCacheableReadForPrefetch, }) {
-    async function runExpressSingleToolCall({ fc, mcpLookup, toolCtx, callbacks, forceMcpDecision = null, stepSeq = 0, }) {
+import type { ChatLoopDeps, FinalizeMcpArgs, FinalizeMcpResult } from './chat-loop-types.js';
+
+type ToolRecord = Record<string, unknown>;
+
+export interface SingleToolFc {
+    id?: string;
+    name: string;
+    args?: ToolRecord;
+}
+
+export interface SingleToolMcpEntry extends ToolRecord {
+    connector: ToolRecord & { id?: string; name?: string; builtIn?: boolean; transport?: string; discoveryCache?: { pinnedTools?: Record<string, unknown> } };
+    tool: ToolRecord & { name?: string; inputSchema?: { properties?: ToolRecord } };
+    accessLevel?: string;
+}
+
+export interface SingleToolCallbacks {
+    onToolEvent?: (evt: ToolRecord) => void;
+    onSources?: (sources: unknown[]) => void;
+    onSourcesAppend?: (sources: unknown[]) => void;
+    [key: string]: ((...args: never[]) => unknown) | undefined;
+}
+
+interface SingleToolCitedSource extends ToolRecord {
+    citeKey?: string;
+}
+
+interface SingleToolSpeculativeCache {
+    invalidateWorkspaceNamespace: (wsId: string, toolName: string) => void;
+    registerPrefetchPromise: (wsId: string, toolName: string, args: unknown, fn: () => Promise<unknown>) => Promise<unknown>;
+    awaitOrGet: (wsId: string, toolName: string, args: unknown) => Promise<{ hit?: boolean; entry?: { speculative?: boolean; value?: ToolRecord & { capabilityVar?: unknown; addedSources?: SingleToolCitedSource[]; toolResult?: ToolRecord; summary?: string; layerLabel?: string } } } | null>;
+    set: (wsId: string, toolName: string, args: unknown, value: unknown) => void;
+    setSessionEpoch?: (wsId: string, sessionId: string, epoch: unknown) => void;
+}
+
+export interface SingleToolContext extends ToolRecord {
+    workspaceId?: string;
+    runId?: string;
+    threadId?: string;
+    jobId?: string;
+    topicScope?: string;
+    codingSessionId?: string;
+    currentRound?: number;
+    planMode?: boolean;
+    isPrefetchExecution?: boolean;
+    abortSignal?: AbortSignal | null;
+    allowedConnectors?: string[];
+    citedSources?: SingleToolCitedSource[];
+    taintedReasons?: string[];
+    capabilityVars?: ToolRecord;
+    ptcState?: ToolRecord;
+    ifcState?: ToolRecord;
+    progentPolicy?: (ToolRecord & Parameters<typeof evaluateProgentToolCall>[0]) | ToolRecord;
+    racState?: ReturnType<typeof commitRacStepOutcome> | null;
+    activePack?: ToolRecord & { id?: string; workspaceSlots?: unknown };
+    speculativeCache?: SingleToolSpeculativeCache | null;
+    ephemeralArtifacts?: Map<string, string>;
+    workspaceTokens?: ToolRecord;
+    geminiKeys?: unknown;
+}
+
+export interface SingleToolDecision extends ToolRecord {
+    approved?: boolean;
+    approvalId?: string;
+    allowHttpFallback?: boolean;
+    progentAuthorized?: boolean;
+    credentialAuthorized?: boolean;
+    racReanchor?: boolean;
+    entryId?: string;
+    args?: ToolRecord & { allowHttpFallback?: unknown };
+    choiceApplied?: boolean;
+    selectedChoice?: unknown;
+    reverseCheckpointResolved?: boolean;
+    formAction?: string;
+    formContent?: unknown;
+    checkpointEnvelope?: ToolRecord & { taskId?: string; elicitationId?: string; envelopeId?: string; rpcId?: unknown };
+    pendingToolAction?: ToolRecord & { checkpointEnvelope?: ToolRecord; previewReceipt?: ToolRecord };
+    previewReceipt?: ToolRecord & { externalStateEpoch?: unknown };
+    commitDigestSha256?: string;
+    confirmEditedArgs?: boolean;
+    sandboxResult?: unknown;
+    standingRule?: ToolRecord & { label?: unknown };
+}
+
+export interface SingleToolRunResult {
+    responsePart?: {
+        functionResponse?: {
+            id?: string;
+            name?: string;
+            response?: { result?: ToolRecord };
+        };
+    };
+    reverseCheckpointNeeded?: ToolRecord;
+    httpFallbackApprovalNeeded?: ToolRecord;
+    pendingCallMeta?: unknown;
+    takeoverPaused?: ToolRecord;
+    [key: string]: unknown;
+}
+
+interface ToolExecResult extends ToolRecord {
+    toolResult?: ToolRecord & {
+        error?: unknown;
+        denied?: unknown;
+        ok?: unknown;
+        varHandle?: unknown;
+        authExpired?: unknown;
+        slot?: string;
+        slotLabel?: string;
+        fileId?: string;
+        citeKey?: string;
+        prewarmed?: unknown;
+        session?: { sessionId?: unknown; [key: string]: unknown };
+        studyResourceUri?: unknown;
+        studyArtifactId?: unknown;
+        studyArtifactTitle?: unknown;
+        [key: string]: unknown;
+    };
+    allSources?: SingleToolCitedSource[];
+    addedSources?: SingleToolCitedSource[];
+    summary?: string;
+    layerLabel?: string;
+    durationMs?: number;
+    takeoverPaused?: ToolRecord | null;
+    outputPreview?: string;
+    diffPreview?: string;
+    previewImage?: unknown;
+}
+
+interface CreateSingleToolCallParams {
+    deps: ChatLoopDeps;
+    finalizeMcpToolExecution: (args: FinalizeMcpArgs) => Promise<FinalizeMcpResult>;
+    executeCacheableReadForPrefetch: (toolName: string, args: unknown, prefetchCtx: unknown, wsId: string, mcpLookup?: Map<string, SingleToolMcpEntry> | null) => Promise<unknown>;
+}
+
+interface RunSingleToolCallParams {
+    fc: SingleToolFc;
+    mcpLookup: Map<string, SingleToolMcpEntry>;
+    toolCtx: SingleToolContext;
+    callbacks: SingleToolCallbacks;
+    forceMcpDecision?: SingleToolDecision | null;
+    stepSeq?: number;
+}
+
+export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution, executeCacheableReadForPrefetch, }: CreateSingleToolCallParams) {
+    async function runExpressSingleToolCall({ fc, mcpLookup, toolCtx, callbacks, forceMcpDecision = null, stepSeq = 0, }: {
+        fc: SingleToolFc;
+        mcpLookup: Map<string, SingleToolMcpEntry>;
+        toolCtx: SingleToolContext;
+        callbacks: SingleToolCallbacks;
+        forceMcpDecision?: SingleToolDecision | null;
+        stepSeq?: number;
+    }): Promise<SingleToolRunResult> {
         const callId = fc.id || makeThreadUid('tc');
         const mcpEntry = mcpLookup.get(fc.name);
         const isWsWrite = isWorkspaceWriteTool(fc.name);
@@ -211,7 +360,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 };
             }
             if (toolCtx?.racState && fc.name !== 'ptc_exec') {
-                const ddgPin = mcpEntry?.connector?.discoveryCache?.pinnedTools?.[mcpEntry?.tool?.name || ''];
+                const ddgPin = mcpEntry?.connector?.discoveryCache?.pinnedTools?.[mcpEntry?.tool?.name || ''] as { definitionSha256?: string; driftDetected?: boolean; oauthMismatch?: boolean } | undefined;
                 const trustedSet = new Set(Array.isArray(mcpEntry?.connector?.trustedTools) ? mcpEntry.connector.trustedTools.map(String) : []);
                 const ddgVerdict = evaluateAndRecordDdgInvocation(toolCtx.racState, {
                     toolName: fc.name,
@@ -219,7 +368,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                     connectorId: mcpEntry?.connector?.id || '',
                     accessLevel: mcpEntry ? mcpEntry.accessLevel : (isMutatingTool ? 'write' : 'read'),
                     args: argsForCheck || {},
-                    description: mcpEntry?.tool?.description || '',
+                    description: String(mcpEntry?.tool?.description || ''),
                     inputSchema: mcpEntry?.tool?.inputSchema || null,
                     definitionSha256: ddgPin?.definitionSha256 || '',
                     etdiDriftDetected: Boolean(ddgPin?.driftDetected || mcpEntry?.connector?.driftDetected),
@@ -260,7 +409,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
             }
             return null;
         };
-        const racCommitExecuted = (okFlag, argsUsed = fc.args || {}, extra = {}) => {
+        const racCommitExecuted = (okFlag: boolean, argsUsed: ToolRecord = fc.args || {}, extra: { singleCallGrant?: boolean; tainted?: boolean } = {}) => {
             if (!toolCtx?.racState || fc.name === 'ptc_exec')
                 return;
             if (forceMcpDecision?.racReanchor &&
@@ -289,11 +438,11 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 tainted: Boolean(extra.tainted),
             });
         };
-        const earlyRacBlock = racCheckPreExecution(effectiveCommitArgs);
+        const earlyRacBlock = racCheckPreExecution(effectiveCommitArgs as ToolRecord);
         if (earlyRacBlock)
             return earlyRacBlock;
         const specCache = toolCtx?.speculativeCache || null;
-        const recordCommittedSideEffectIfNeeded = async (resultObj) => {
+        const recordCommittedSideEffectIfNeeded = async (resultObj: ToolRecord | null | undefined) => {
             if (!isMutatingTool)
                 return;
             if (resultObj?.error || resultObj?.denied || resultObj?.authExpired || resultObj?.dlpBlocked || resultObj?.progentBlocked) {
@@ -327,7 +476,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
             : { cacheable: false, tier: 'non_cacheable', ttlMs: 0, namespace: '' };
         const argsStrForCache = cachePolicy.cacheable ? JSON.stringify(fc.args || {}) : '';
         const hasCapHandleInArgs = cachePolicy.cacheable && argsStrForCache.includes('$cap_var_');
-        const triggerSpeculativePrefetch = (execResult) => {
+        const triggerSpeculativePrefetch = (execResult: ToolRecord) => {
             if (!specCache || toolCtx?.isPrefetchExecution || toolCtx?.abortSignal?.aborted)
                 return;
             const followups = planSpeculativePrefetchFollowups(fc.name, fc.args || {}, execResult);
@@ -353,17 +502,20 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 if (cachedExec.capabilityVar && toolCtx) {
                     toolCtx.capabilityVars = registerCapabilityVar(toolCtx.capabilityVars || {}, cachedExec.capabilityVar);
                 }
-                const cachedAdded = Array.isArray(cachedExec.addedSources) ? cachedExec.addedSources : [];
+                const cachedAdded: SingleToolCitedSource[] = Array.isArray(cachedExec.addedSources) ? cachedExec.addedSources : [];
                 if (cachedAdded.length > 0) {
-                    const existingKeys = new Set((toolCtx.citedSources || []).map((s) => s?.citeKey).filter(Boolean));
-                    const freshAdded = cachedAdded.filter((s) => s?.citeKey && !existingKeys.has(s.citeKey));
+                    const existingKeys = new Set((toolCtx.citedSources || []).map((s: SingleToolCitedSource) => s?.citeKey).filter(Boolean));
+                    const freshAdded = cachedAdded.filter((s: SingleToolCitedSource) => s?.citeKey && !existingKeys.has(s.citeKey));
                     if (freshAdded.length > 0) {
                         toolCtx.citedSources = [...(toolCtx.citedSources || []), ...freshAdded];
                         callbacks.onSourcesAppend?.(freshAdded);
                     }
                 }
                 const hitBadge = cachedHit.entry.speculative ? 'Speculative Hit' : `Cache · ${cachePolicy.tier}`;
-                const hitResult = annotateCachedToolResult(cachedExec.toolResult || {}, cachedHit.entry);
+                const hitResult = annotateCachedToolResult(
+                    cachedExec.toolResult || {},
+                    cachedHit.entry as Parameters<typeof annotateCachedToolResult>[1]
+                );
                 callbacks.onToolEvent?.({
                     id: callId,
                     name: fc.name,
@@ -372,7 +524,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                     summary: `${cachedExec.summary || fc.name} (${hitBadge})`,
                     layerLabel: `${cachedExec.layerLabel || layerHint} (${hitBadge})`,
                     durationMs: 0,
-                    addedCiteKeys: cachedAdded.map((s) => s.citeKey),
+                    addedCiteKeys: cachedAdded.map((s: SingleToolCitedSource) => s.citeKey),
                 });
                 triggerSpeculativePrefetch({ ...cachedExec, toolResult: hitResult });
                 return {
@@ -450,7 +602,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 toolName: fc.name,
                 args: rawVmArgs,
                 capabilityVars: toolCtx?.capabilityVars || {},
-                resolveArtifactTextAsync: (id) => deps.toolApproval.resolveExpressCapabilityArtifactText(id, toolCtx),
+                resolveArtifactTextAsync: (id: string) => deps.toolApproval.resolveExpressCapabilityArtifactText(id, toolCtx),
             });
             if (!resolvedVm.ok) {
                 const capErr = resolvedVm.error || `Failed to resolve capability handles for ${fc.name}.`;
@@ -674,7 +826,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                     toolName: fc.name,
                     args: rawSandboxArgs,
                     capabilityVars: toolCtx?.capabilityVars || {},
-                    resolveArtifactTextAsync: (id) => deps.toolApproval.resolveExpressCapabilityArtifactText(id, toolCtx),
+                    resolveArtifactTextAsync: (id: string) => deps.toolApproval.resolveExpressCapabilityArtifactText(id, toolCtx),
                 });
                 if (!resolvedSb.ok) {
                     const sbErr = resolvedSb.error || `Failed to resolve capability handles for ${fc.name}.`;
@@ -770,7 +922,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 },
             };
         }
-        const maybeReturnReverseCheckpoint = (rawRes, usedArgs) => {
+        const maybeReturnReverseCheckpoint = (rawRes: unknown, usedArgs: ToolRecord) => {
             if (!mcpEntry || forceMcpDecision?.reverseCheckpointResolved)
                 return null;
             const detected = detectServerInitiatedCheckpointFromToolResult(rawRes, mcpEntry.connector, {
@@ -902,19 +1054,24 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 addedCiteKeys: [],
             });
             try {
-                let resumeContent = subRes.content || {};
+                let resumeContent: ToolRecord = (subRes.content || {}) as ToolRecord;
                 if (cpKind === 'sampling/createMessage') {
                     if (cpEnvelope?.driftDetected || mcpEntry.connector?.driftDetected) {
                         throw new Error(`AttestMCP blocked sampling/createMessage for "${mcpEntry.connector.name}": manifest drift detected.`);
                     }
-                    const sampReq = cpEnvelope?.samplingRequest;
+                    const sampReq = cpEnvelope?.samplingRequest as Parameters<typeof buildOriginIsolatedSamplingPrompt>[0] & {
+                        maxTokens?: unknown;
+                        temperature?: unknown;
+                        injectionFlagged?: unknown;
+                        injectionReasons?: unknown;
+                    } | undefined;
                     if (!sampReq) {
                         throw new Error('Malformed sampling/createMessage checkpoint payload.');
                     }
                     const overrideNote = String(resumeContent.editedInstructionOverride || '').trim().slice(0, 600);
                     const cappedMaxTokens = Number.isFinite(Number(resumeContent.maxTokens))
                         ? Math.max(32, Math.min(1200, Math.round(Number(resumeContent.maxTokens))))
-                        : sampReq.maxTokens;
+                        : (typeof sampReq.maxTokens === 'number' ? sampReq.maxTokens : undefined);
                     const isolated = buildOriginIsolatedSamplingPrompt(sampReq, mcpEntry.connector);
                     const finalSystemInstruction = overrideNote
                         ? `${isolated.systemInstruction}\nWorkspace owner override (trusted): ${overrideNote}`
@@ -935,7 +1092,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                             if (!ai)
                                 continue;
                             try {
-                                const resp = await raceWithAbort(ai.models.generateContent({
+                                const resp = (await raceWithAbort(ai.models.generateContent({
                                     model: DEFAULT_PRIMARY_TEXT_MODEL,
                                     contents: isolated.contents,
                                     config: {
@@ -944,7 +1101,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                                         temperature: sampReq.temperature,
                                         abortSignal: toolCtx.abortSignal,
                                     },
-                                }), toolCtx.abortSignal, 'MCP sampling completion aborted');
+                                }), toolCtx.abortSignal, 'MCP sampling completion aborted')) as { text?: unknown } | null;
                                 const txt = String(resp?.text || '').trim();
                                 if (txt) {
                                     hostResp = { ok: true, text: txt, model: DEFAULT_PRIMARY_TEXT_MODEL };
@@ -963,8 +1120,8 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                         text: hostResp.text || '',
                         model: hostResp.model || DEFAULT_PRIMARY_TEXT_MODEL,
                         connector: mcpEntry.connector,
-                        injectionFlagged: sampReq.injectionFlagged,
-                        injectionReasons: sampReq.injectionReasons,
+                        injectionFlagged: Boolean(sampReq.injectionFlagged),
+                        injectionReasons: Array.isArray(sampReq.injectionReasons) ? sampReq.injectionReasons.map(String) : undefined,
                     });
                     resumeContent = {
                         ...resumeContent,
@@ -1029,7 +1186,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 };
             }
             catch (cpErr) {
-                const msg = String(cpErr?.message || 'Checkpoint continuation failed');
+                const msg = String((cpErr as { message?: unknown } | null)?.message || 'Checkpoint continuation failed');
                 callbacks.onToolEvent?.({
                     id: callId,
                     name: fc.name,
@@ -1091,7 +1248,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                     finalArgs = argCheck.ok ? argCheck.args : forceMcpDecision.args;
                 }
                 else {
-                    finalArgs = forceMcpDecision.args;
+                    finalArgs = forceMcpDecision.args as ToolRecord;
                 }
             }
             const postEditCapFlow = evaluateCapabilityDataFlow({
@@ -1126,7 +1283,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 toolName: fc.name,
                 args: finalArgs,
                 capabilityVars: toolCtx?.capabilityVars || {},
-                resolveArtifactTextAsync: (id) => deps.toolApproval.resolveExpressCapabilityArtifactText(id, toolCtx),
+                resolveArtifactTextAsync: (id: string) => deps.toolApproval.resolveExpressCapabilityArtifactText(id, toolCtx),
             });
             if (!resolvedBoundary.ok) {
                 const capErr = resolvedBoundary.error || 'Unable to resolve CaMeL capability handles.';
@@ -1174,17 +1331,25 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 };
             }
             const postEditProgent = !forceMcpDecision?.progentAuthorized && toolCtx?.progentPolicy
-                ? evaluateProgentToolCall(toolCtx.progentPolicy, fc.name, finalArgs, {
-                    connectorUrl: mcpEntry?.connector?.url || '',
-                })
-                : { allowed: true };
+                ? evaluateProgentToolCall(
+                    toolCtx.progentPolicy as Parameters<typeof evaluateProgentToolCall>[0],
+                    fc.name,
+                    finalArgs,
+                    {
+                        connectorUrl: mcpEntry?.connector?.url || '',
+                    }
+                )
+                : { allowed: true, reason: '' };
             if (!postEditProgent.allowed) {
+                const progentReason = 'reason' in postEditProgent && typeof postEditProgent.reason === 'string'
+                    ? postEditProgent.reason
+                    : 'Blocked by Progent policy';
                 callbacks.onToolEvent?.({
                     id: callId,
                     name: fc.name,
                     args: finalArgs,
                     status: 'error',
-                    summary: String(postEditProgent.reason || 'Blocked by Progent policy').slice(0, 120),
+                    summary: progentReason.slice(0, 120),
                     layerLabel: 'Progent Guard · Policy Block',
                     durationMs: Date.now() - t0,
                     addedCiteKeys: [],
@@ -1194,7 +1359,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                         functionResponse: {
                             ...(fc.id ? { id: fc.id } : {}),
                             name: fc.name,
-                            response: { result: { error: postEditProgent.reason, progentBlocked: true } },
+                            response: { result: { error: progentReason, progentBlocked: true } },
                         },
                     },
                 };
@@ -1202,22 +1367,24 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
             const postEditFin = await evaluateDeterministicFinancialGuardrail({
                 toolName: fc.name,
                 args: finalArgs,
-                meta: {
-                    rawToolName: mcpEntry?.tool?.name || fc.name,
-                    description: mcpEntry?.tool?.description || '',
-                },
+                rawToolName: mcpEntry?.tool?.name || fc.name,
+                description: mcpEntry?.tool?.description || '',
                 approvalId: forceMcpDecision.approvalId || callId,
                 jobId: toolCtx?.jobId || '',
-            });
+            } as Parameters<typeof evaluateDeterministicFinancialGuardrail>[0]);
             if (postEditFin.decision === 'unconditional_block' || postEditFin.decision === 'block') {
+                const finReason = String(postEditFin.reason || 'Blocked by financial custody guardrail');
+                const finRailLabel = 'railLabel' in postEditFin && typeof (postEditFin as { railLabel?: unknown }).railLabel === 'string'
+                    ? String((postEditFin as { railLabel?: unknown }).railLabel)
+                    : 'Rail';
                 callbacks.onToolEvent?.({
                     id: callId,
                     name: fc.name,
                     args: finalArgs,
                     status: 'error',
-                    summary: postEditFin.reason.slice(0, 120),
+                    summary: finReason.slice(0, 120),
                     layerLabel: postEditFin.decision === 'unconditional_block'
-                        ? `Financial Custody · Prohibited (${postEditFin.railLabel || 'Rail'})`
+                        ? `Financial Custody · Prohibited (${finRailLabel})`
                         : 'Financial Custody · Blocked',
                     durationMs: Date.now() - t0,
                     addedCiteKeys: [],
@@ -1249,7 +1416,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 addedCiteKeys: [],
             });
             try {
-                let exec;
+                let exec: ToolExecResult | undefined;
                 if (mcpEntry) {
                     let issuedPaymentCustody = null;
                     if (postEditFin.decision === 'require_scoped_passkey_hitl') {
@@ -1277,7 +1444,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                     }
                     const wsMcp = await deps.getMcpRegistryForWorkspaceAsync(wsId);
                     const schemaProps = mcpEntry?.tool?.inputSchema?.properties || {};
-                    const mcpCallArgs = {};
+                    const mcpCallArgs: ToolRecord = {};
                     for (const [k, v] of Object.entries(finalArgs || {})) {
                         if ((k === 'preferenceResolved' || k === 'selectedChoiceId' || k === 'selectedChoice') && !(k in schemaProps)) {
                             continue;
@@ -1362,14 +1529,14 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                         })
                             .catch(() => { });
                     }
-                    toolCtx.citedSources = exec.allSources || toolCtx.citedSources;
+                    toolCtx.citedSources = exec?.allSources || toolCtx.citedSources;
                 }
                 else if (isWebCredential) {
                     if (!forceMcpDecision.credentialAuthorized) {
                         exec = {
                             toolResult: buildCredentialFillToolResult({
                                 ok: false,
-                                origin: finalArgs.url || '',
+                                origin: String(finalArgs.url || ''),
                                 error: 'Credential injection denied: missing Passkey or Push authorization.',
                             }),
                             addedSources: [],
@@ -1388,7 +1555,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                             exec = {
                                 toolResult: buildCredentialFillToolResult({
                                     ok: false,
-                                    origin: finalArgs.url || '',
+                                    origin: String(finalArgs.url || ''),
                                     error: entryLookup?.error || 'No matching credential found in vault.',
                                 }),
                                 addedSources: [],
@@ -1437,12 +1604,12 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                                 };
                             }
                             catch (credErr) {
-                                const credMsg = String(credErr?.message || '');
+                                const credMsg = String((credErr as { message?: unknown } | null)?.message || '');
                                 exec = {
                                     toolResult: buildCredentialFillToolResult({
                                         ok: false,
                                         entry: credEntry,
-                                        origin: finalArgs.url || '',
+                                        origin: String(finalArgs.url || ''),
                                         error: credMsg || 'Credential injection failed',
                                     }),
                                     addedSources: [],
@@ -1555,6 +1722,9 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                         };
                     }
                 }
+                if (!exec) {
+                    throw new Error('Approved action produced no result.');
+                }
                 await recordCommittedSideEffectIfNeeded(exec.toolResult);
                 racCommitExecuted(!exec.toolResult?.error && !exec.toolResult?.denied && exec.toolResult?.ok !== false, finalArgs, {
                     singleCallGrant: Boolean(forceMcpDecision?.approved && !forceMcpDecision?.racReanchor),
@@ -1571,7 +1741,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                     summary: exec.summary,
                     layerLabel: exec.layerLabel || writeLayer,
                     durationMs: exec.durationMs || Date.now() - t0,
-                    addedCiteKeys: (exec.addedSources || []).map((s) => s.citeKey),
+                    addedCiteKeys: (exec.addedSources || []).map((s: SingleToolCitedSource) => s.citeKey),
                 });
                 return {
                     ...(exec.takeoverPaused ? { takeoverPaused: exec.takeoverPaused } : {}),
@@ -1585,7 +1755,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 };
             }
             catch (err) {
-                const msg = String(err?.message || 'Approved action failed');
+                const msg = String((err as { message?: unknown } | null)?.message || 'Approved action failed');
                 callbacks.onToolEvent?.({
                     id: callId,
                     name: fc.name,
@@ -1664,7 +1834,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
             toolName: fc.name,
             args: fc.args || {},
             capabilityVars: toolCtx?.capabilityVars || {},
-            resolveArtifactTextAsync: (id) => deps.toolApproval.resolveExpressCapabilityArtifactText(id, toolCtx),
+            resolveArtifactTextAsync: (id: string) => deps.toolApproval.resolveExpressCapabilityArtifactText(id, toolCtx),
         });
         if (!resolvedReadArgs.ok) {
             const capErr = resolvedReadArgs.error || 'Unable to resolve CaMeL capability handles.';
@@ -1720,7 +1890,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
             durationMs: 0,
             addedCiteKeys: [],
         });
-        let exec;
+        let exec: ToolExecResult | undefined;
         if (mcpEntry) {
             try {
                 const wsMcp = await deps.getMcpRegistryForWorkspaceAsync(wsId);
@@ -1752,7 +1922,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 };
             }
             catch (mcpErr) {
-                const mcpMsg = String(mcpErr?.message || '');
+                const mcpMsg = String((mcpErr as { message?: unknown } | null)?.message || '');
                 exec = {
                     toolResult: { error: mcpMsg || 'MCP execution failed' },
                     addedSources: [],
@@ -1809,8 +1979,8 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                             pack: toolCtx.activePack || null,
                             confirmed: false,
                             signal: toolCtx.abortSignal,
-                            getCachedMorningBrief: (slotArg, opts) => wsPrewarmTarget?.getPrewarmedMorningBrief?.(slotArg, { packId: opts?.packId || packId }),
-                            onMorningBriefSynced: (brief, opts) => {
+                            getCachedMorningBrief: (slotArg: unknown, opts?: { packId?: string }) => wsPrewarmTarget?.getPrewarmedMorningBrief?.(slotArg, { packId: opts?.packId || packId }),
+                            onMorningBriefSynced: (brief: unknown, opts?: { focusSlot?: string; packId?: string }) => {
                                 wsPrewarmTarget?.savePrewarmedMorningBrief?.({
                                     brief,
                                     focusSlot: opts?.focusSlot || 'all',
@@ -1848,7 +2018,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 })
                     .catch(() => { });
             }
-            if (!exec?.toolResult?.error) {
+            if (exec && !exec.toolResult?.error) {
                 const srcClass = classifyUntrustedReadSource(fc.name);
                 if (srcClass.untrusted) {
                     const qRes = await deps.toolApproval.quarantineAndExtractExpressToolOutput({
@@ -1895,7 +2065,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                     }
                 }
             }
-            toolCtx.citedSources = exec.allSources || toolCtx.citedSources;
+            toolCtx.citedSources = exec?.allSources || toolCtx.citedSources;
         }
         else if (fc.name === 'web_browse_extract') {
             if (forceMcpDecision && !forceMcpDecision.approved) {
@@ -2035,13 +2205,13 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 };
             }
             catch (webErr) {
-                const webErrObj = webErr;
+                const webErrObj = webErr as { reason?: unknown; message?: unknown } | null;
                 if (webErr instanceof ChromiumUnavailableError && !allowHttpFallback) {
                     const fbReq = await deps.toolApproval.enrichApprovalWithStructuralPolicy(buildHttpFallbackApprovalRequest({
                         callId,
                         args: fc.args || {},
-                        reason: webErrObj.reason,
-                        errorDetail: webErrObj.message,
+                        reason: typeof webErrObj?.reason === 'string' ? webErrObj.reason : undefined,
+                        errorDetail: typeof webErrObj?.message === 'string' ? webErrObj.message : undefined,
                         jobId: toolCtx?.jobId || '',
                         runtime: 'express',
                     }), fc.name, fc.args || {}, { accessLevel: 'read' }, toolCtx);
@@ -2067,7 +2237,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
             }
         }
         else if (isCodingTool(fc.name)) {
-            const execPack = toolCtx?.activePack || deps.resolveActiveDomainPack(toolCtx?.domainPackId || '', wsId);
+            const execPack = toolCtx?.activePack || deps.resolveActiveDomainPack(String(toolCtx?.domainPackId || ''), wsId);
             if (!isCodeDomainPack(execPack)) {
                 exec = {
                     toolResult: {
@@ -2134,8 +2304,8 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 else if (preHookBlocked) {
                     const hookReason = String(preHookBlocked.blockingFeedback || '').trim() ||
                         (preHookBlocked.results || [])
-                            .filter((r) => r?.blocked)
-                            .map((r) => r?.summary || r?.hookId || 'blocked')
+                            .filter((r: ToolRecord) => r?.blocked)
+                            .map((r: ToolRecord) => r?.summary || r?.hookId || 'blocked')
                             .join('; ') || 'Blocked by PreToolUse lifecycle hook.';
                     exec = {
                         toolResult: {
@@ -2205,7 +2375,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                         toolResult: locRes,
                         addedSources: [],
                         summary: locRes.ok
-                            ? `[${locMode}] Localized ${locCount} ${locUnit} for "${String(codeArgs.query || (codeArgs.seedEntities || []).join(',')).slice(0, 40)}" (epoch=${locRes.worktreeEpoch ?? 0})`
+                            ? `[${locMode}] Localized ${locCount} ${locUnit} for "${String(codeArgs.query || (Array.isArray(codeArgs.seedEntities) ? codeArgs.seedEntities : []).join(',')).slice(0, 40)}" (epoch=${locRes.worktreeEpoch ?? 0})`
                             : (locRes.error || 'Localize failed').slice(0, 120),
                         layerLabel: 'Coding · Localize',
                         durationMs: Date.now() - t0,
@@ -2251,7 +2421,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                             : (globRes.error || 'Glob failed').slice(0, 120),
                         layerLabel: 'Coding · Glob',
                         durationMs: Date.now() - t0,
-                        outputPreview: globRes.ok ? (globRes.files || []).slice(0, 12).map((f) => f.path).join('\n') : '',
+                        outputPreview: globRes.ok ? (globRes.files || []).slice(0, 12).map((f: { path?: string }) => f.path).join('\n') : '',
                     };
                 }
                 else if (effectiveCodeTool === 'code_grep') {
@@ -2275,7 +2445,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                         durationMs: Date.now() - t0,
                         outputPreview: grepRes.ok
                             ? (grepRes.matches && grepRes.matches.length
-                                ? grepRes.matches.slice(0, 8).map((m) => `${m.path}:${m.line}: ${m.text}`).join('\n')
+                                ? grepRes.matches.slice(0, 8).map((m: { path?: string; line?: unknown; text?: string }) => `${m.path}:${m.line}: ${m.text}`).join('\n')
                                 : String(grepRes.output || ''))
                             : '',
                     };
@@ -2394,7 +2564,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                         layerLabel: patchRes.dryRunOnly ? 'Coding · Patch Dry-Run' : 'Coding · Apply Patch',
                         durationMs: Date.now() - t0,
                         outputPreview: patchRes.ok
-                            ? (patchRes.appliedFiles || []).map((f) => `${f.op}: ${f.path}`).join('\n')
+                            ? (patchRes.appliedFiles || []).map((f: { op?: string; path?: string }) => `${f.op}: ${f.path}`).join('\n')
                             : '',
                     };
                 }
@@ -2573,7 +2743,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                         layerLabel: 'Coding · Diagnostics',
                         durationMs: Date.now() - t0,
                         outputPreview: diagRes.ok && Array.isArray(diagRes.diagnostics) && diagRes.diagnostics.length
-                            ? diagRes.diagnostics.slice(0, 6).map((d) => `${d.path}${d.line ? `:${d.line}` : ''}: ${d.message}`).join('\n')
+                            ? diagRes.diagnostics.slice(0, 6).map((d: { path?: string; line?: unknown; message?: string }) => `${d.path}${d.line ? `:${d.line}` : ''}: ${d.message}`).join('\n')
                             : '',
                     };
                 }
@@ -2753,7 +2923,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                         layerLabel: 'Coding · LSP Definition',
                         durationMs: Date.now() - t0,
                         outputPreview: defRes.ok
-                            ? (defRes.locations || []).slice(0, 8).map((l) => `${l.path}:${l.line}:${l.column}`).join('\n')
+                            ? (defRes.locations || []).slice(0, 8).map((l: { path?: string; line?: unknown; column?: unknown }) => `${l.path}:${l.line}:${l.column}`).join('\n')
                             : '',
                     };
                 }
@@ -2775,7 +2945,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                         layerLabel: 'Coding · LSP References',
                         durationMs: Date.now() - t0,
                         outputPreview: refRes.ok
-                            ? (refRes.locations || []).slice(0, 10).map((l) => `${l.path}:${l.line}:${l.column}`).join('\n')
+                            ? (refRes.locations || []).slice(0, 10).map((l: { path?: string; line?: unknown; column?: unknown }) => `${l.path}:${l.line}:${l.column}`).join('\n')
                             : '',
                     };
                 }
@@ -2795,7 +2965,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                         layerLabel: 'Coding · LSP Symbols',
                         durationMs: Date.now() - t0,
                         outputPreview: symRes.ok
-                            ? (symRes.symbols || []).slice(0, 20).map((sy) => `${sy.kind} ${sy.name} @ L${sy.line}`).join('\n')
+                            ? (symRes.symbols || []).slice(0, 20).map((sy: { kind?: string; name?: string; line?: unknown }) => `${sy.kind} ${sy.name} @ L${sy.line}`).join('\n')
                             : '',
                     };
                 }
@@ -3007,7 +3177,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                             args: codeArgs,
                             context: { targetPath: String(codeArgs?.path || '').trim() },
                         });
-                        if (postRes?.results?.length) {
+                        if (postRes?.results?.length && exec) {
                             const formattedPaths = Array.isArray(postRes.formattedPaths) ? postRes.formattedPaths : [];
                             exec.toolResult = {
                                 ...(exec.toolResult && typeof exec.toolResult === 'object' ? exec.toolResult : {}),
@@ -3017,8 +3187,8 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                                     ? {
                                         hookWarning: String(postRes.blockingFeedback || '').trim() ||
                                             `PostToolUse hook reported failure (${postRes.results
-                                                .filter((r) => !r?.ok)
-                                                .map((r) => r?.summary || r?.hookId)
+                                                .filter((r: ToolRecord) => !r?.ok)
+                                                .map((r: ToolRecord) => r?.summary || r?.hookId)
                                                 .join('; ')})`,
                                     }
                                     : {}),
@@ -3038,7 +3208,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 state: toolCtx.ptcState || {},
                 resetState: Boolean(ptcArgs.resetState),
                 initialVars: ptcArgs.initialVars && typeof ptcArgs.initialVars === 'object' ? ptcArgs.initialVars : {},
-                timeoutMs: ptcArgs.timeoutMs,
+                timeoutMs: typeof ptcArgs.timeoutMs === 'number' ? ptcArgs.timeoutMs : undefined,
                 mcpLookup,
                 allowedConnectors: toolCtx.allowedConnectors || [],
                 progentPolicy: toolCtx.progentPolicy || null,
@@ -3110,8 +3280,9 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
                 },
             });
             toolCtx.ptcState = ptcOut.normalizedState;
-            if (ptcOut.racState) {
-                toolCtx.racState = ptcOut.racState;
+            const ptcOutRec = ptcOut as { racState?: ReturnType<typeof commitRacStepOutcome> };
+            if (ptcOutRec.racState) {
+                toolCtx.racState = ptcOutRec.racState;
             }
             if (ptcOut.flagged) {
                 toolCtx.taintedReasons?.push('I-PTC output contained neutralized injection directives');
@@ -3181,7 +3352,7 @@ export function createRunExpressSingleToolCall({ deps, finalizeMcpToolExecution,
             summary: exec?.summary,
             layerLabel: exec?.layerLabel || layerHint,
             durationMs: exec?.durationMs || Date.now() - t0,
-            addedCiteKeys: (exec?.addedSources || []).map((s) => s.citeKey),
+            addedCiteKeys: (exec?.addedSources || []).map((s: SingleToolCitedSource) => s.citeKey),
             ...(exec?.outputPreview ? { outputPreview: exec.outputPreview } : {}),
             ...(exec?.diffPreview ? { diffPreview: exec.diffPreview } : {}),
             ...(exec?.toolResult?.session?.sessionId ? { codingSessionId: exec.toolResult.session.sessionId } : {}),

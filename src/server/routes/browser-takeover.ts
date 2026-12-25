@@ -82,7 +82,7 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
         },
         { sessionRuntime: ctx.browserSessionRuntime }
       );
-      const scan = scanAndSanitizeInboundContent(out.textMarkdown || '', {
+      const scan = scanAndSanitizeInboundContent(String(out.textMarkdown || ''), {
         sourceKind: 'web',
         sourceName: out.url || body.url || '',
       });
@@ -185,7 +185,7 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
       if (out.chromiumUnavailable) {
         return res.status(503).json(out);
       }
-      if (out.screenshotDataUrl) ctx.cacheBrowserPreview(out.url, out.screenshotDataUrl);
+      if (out.screenshotDataUrl) ctx.cacheBrowserPreview(out.url || '', String(out.screenshotDataUrl));
       return res.json(out);
     } catch (err: unknown) {
       const errObj = err as { status?: number; message?: unknown };
@@ -224,12 +224,12 @@ export function registerBrowserTakeoverRoutes(app: Express, ctx: ServerRuntimeCo
         },
         { sessionRuntime: ctx.browserSessionRuntime }
       );
-      if (out.screenshotDataUrl) ctx.cacheBrowserPreview(out.url, out.screenshotDataUrl);
+      if (out.screenshotDataUrl) ctx.cacheBrowserPreview(out.url || url, String(out.screenshotDataUrl));
       if (out.ok && !out.loginWall?.detected && (body.saveBaseline === true || !baseline)) {
-        setVisualBaseline(tenant.workspaceId, out.url || url, {
-          screenshotHash: out.screenshotHash,
-          interactiveCount: out.interactiveCount,
-          title: out.title,
+        setVisualBaseline(tenant.workspaceId, String(out.url || url), {
+          screenshotHash: String(out.screenshotHash || ''),
+          interactiveCount: Number(out.interactiveCount || 0),
+          title: String(out.title || ''),
           loginWallDetected: false,
         });
       }

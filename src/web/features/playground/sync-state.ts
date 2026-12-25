@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { PLAYGROUND_ARXIV_PAPERS, PLAYGROUND_MODELS, PLAYGROUND_TEMPLATES, analyzeThinkingTrajectory, auditCiteGuardSentences, buildCacheSafeBlockLayout, computeStedSimilarity, estimateTokens, evaluateGroundedCacheGates, evaluatePeemHeuristic, exportInteractionsSdkCode, filterContextConformal, getModelSpec, normalizeThinkingLevelForModel, orderEvidenceCacheWeaver, validateJsonAgainstSimpleSchema, } from "../../../lib/playground-core.mjs";
 import { applyJsonPatchWithLog, cloneSnapshot, createSnapshotDiffOps, replayPatchLog, revertPatchEntry, summarizePatchOps, } from "../../../lib/playground-patch.mjs";
 import { authorizeChunkWrite, completeExecutionVersion, computeCachePrefixKey, createRetireState, failExecutionVersion, issueExecutionVersion, revokeBranchVersion, revokeStreamsOnRevision, summarizeRetireTelemetry, } from "../../../lib/playground-retire.mjs";
@@ -26,23 +25,35 @@ import {
   branchControllers,
   makeEl,
   pgBridge,
+  type PlaygroundBannerKind,
+  type PlaygroundBranchState,
+  type PlaygroundCacheWeaverResult,
+  type PlaygroundConformalResult,
+  type PlaygroundDuetModule,
+  type PlaygroundEvidenceItem,
+  type PlaygroundMcpWebRequest,
+  type PlaygroundPatchActor,
+  type PlaygroundPatchApplyResult,
+  type PlaygroundPatchLogEntry,
+  type PlaygroundPatchOp,
+  type PlaygroundSnapshot,
 } from "./state.js";
 
-let pendingTextCommitTimer = null;
+let pendingTextCommitTimer: number | null = null;
 let pendingTextCommitSummary = "Edited prompt text";
-let mcpWebSyncTimer = null;
-let mcpWebPollTimer = null;
+let mcpWebSyncTimer: number | null = null;
+let mcpWebPollTimer: number | null = null;
 let mcpWebSyncInFlight = false;
 let mcpWebResyncQueued = false;
 let mcpWebResyncForce = false;
 
-export function getSourceVersion() {
+export function getSourceVersion(): string {
     return String(DATA?.build_id || DATA?.built || "dev-v1");
 }
-export function buildAvailableEvidenceCatalog() {
-    const catalog = [];
+export function buildAvailableEvidenceCatalog(): PlaygroundEvidenceItem[] {
+    const catalog: PlaygroundEvidenceItem[] = [];
     const sv = getSourceVersion();
-    const audioTracks = Array.isArray(DATA?.audio?.tracks)
+    const audioTracks: Array<Record<string, unknown>> = Array.isArray(DATA?.audio?.tracks)
         ? DATA.audio.tracks
         : [];
     for (const track of audioTracks.slice(0, 4)) {
@@ -60,7 +71,7 @@ export function buildAvailableEvidenceCatalog() {
             tokensEst: estimateTokens(transcriptText.slice(0, 1200)),
         });
     }
-    const scenarios = Array.isArray(DATA?.interview_scenarios)
+    const scenarios: Array<Record<string, unknown>> = Array.isArray(DATA?.interview_scenarios)
         ? DATA.interview_scenarios
         : [];
     for (const sc of scenarios.slice(0, 4)) {
@@ -77,7 +88,7 @@ export function buildAvailableEvidenceCatalog() {
             tokensEst: estimateTokens(text),
         });
     }
-    const packs = Array.isArray(DATA?.packs) ? DATA.packs : [];
+    const packs: Array<Record<string, unknown>> = Array.isArray(DATA?.packs) ? DATA.packs : [];
     for (const pack of packs.slice(0, 48)) {
         const id = String(pack.name || "").trim();
         if (!id)
@@ -114,12 +125,12 @@ export function buildAvailableEvidenceCatalog() {
     }
     return catalog;
 }
-export function loadStoredJson(key, fallback) {
+export function loadStoredJson<T>(key: string, fallback: T): T {
     const raw = safeGet(key, "");
     if (!raw)
         return fallback;
     try {
-        return JSON.parse(raw);
+        return JSON.parse(raw) as T;
     }
     catch (err) {
         console.warn(`[playground] Failed to parse ${key}:`, err);
@@ -140,7 +151,7 @@ export function persistRecentSequences() {
 export function persistDuetLoop() {
     safeSet(PLAYGROUND_DUET_LOOP_KEY, JSON.stringify(state.duetLoop));
 }
-export function captureSnapshot() {
+export function captureSnapshot(): PlaygroundSnapshot {
     return cloneSnapshot({
         systemInstruction: state.systemInstruction,
         prompt: state.prompt,
@@ -198,8 +209,8 @@ export function buildLiveBidirectionalContext() {
         recentSignals,
     };
 }
-export function hydrateFromSnapshot(snap) {
-    const clean = cloneSnapshot(snap);
+export function hydrateFromSnapshot(snap: PlaygroundSnapshot): void {
+    const clean = cloneSnapshot(snap) as PlaygroundSnapshot;
     state.systemInstruction = clean.systemInstruction;
     state.prompt = clean.prompt;
     state.structuredOutput = clean.structuredOutput;
@@ -212,7 +223,7 @@ export function hydrateFromSnapshot(snap) {
     state.dimSteerAxes = normalizeDimSteerAxes(clean.dimSteerAxes);
     pgBridge.persistDimSteerAxes();
     const catalog = buildAvailableEvidenceCatalog();
-    const nextEvidence = [];
+    const nextEvidence: PlaygroundEvidenceItem[] = [];
     for (const id of clean.evidenceIds) {
         const existing = state.evidence.find((e) => e.id === id) ?? catalog.find((c) => c.id === id);
         if (existing) {
@@ -264,16 +275,16 @@ export function renderRevisionBadge() {
     const badge = domEl("pgRevBadge");
     if (badge)
         badge.textContent = `Rev ${state.patchRevision}`;
-    const undoBtn = domEl("pgUndoBtn");
+    const undoBtn = domEl<HTMLButtonElement>("pgUndoBtn");
     if (undoBtn) {
         undoBtn.disabled = !state.patchLog.some((e) => !e.undone);
     }
-    const redoBtn = domEl("pgRedoBtn");
+    const redoBtn = domEl<HTMLButtonElement>("pgRedoBtn");
     if (redoBtn) {
         redoBtn.disabled = state.redoStack.length === 0;
     }
 }
-export function commitStateDelta(actor, summary) {
+export function commitStateDelta(actor: PlaygroundPatchActor, summary: string): boolean {
     clearPendingTextCommit();
     if (!state.baselineSnapshot || !state.lastCommittedSnapshot) {
         const snap = captureSnapshot();
@@ -283,7 +294,7 @@ export function commitStateDelta(actor, summary) {
         return false;
     }
     const nextSnap = captureSnapshot();
-    const diffOps = createSnapshotDiffOps(state.lastCommittedSnapshot, nextSnap);
+    const diffOps = createSnapshotDiffOps(state.lastCommittedSnapshot as unknown as Parameters<typeof createSnapshotDiffOps>[0], nextSnap as unknown as Parameters<typeof createSnapshotDiffOps>[1]);
     if (diffOps.length === 0)
         return false;
     const res = applyJsonPatchWithLog({
@@ -311,16 +322,16 @@ export function commitStateDelta(actor, summary) {
     scheduleMcpWebSync(false);
     return true;
 }
-export function recordDuetEvent(kind, actor, detail) {
+export function recordDuetEvent(kind: string, actor: "human" | "agent", detail: string): void {
     state.duetLoop = recordDuetSignal(state.duetLoop, {
-        kind,
+        kind: kind as Parameters<typeof recordDuetSignal>[1]["kind"],
         actor,
         detail,
     });
     persistDuetLoop();
     scheduleMcpWebSync(false, 450);
 }
-export function recordDuetFromSummary(actor, summary) {
+export function recordDuetFromSummary(actor: "human" | "agent", summary: string): void {
     const s = summary.toLowerCase();
     let kind = "prompt_edit";
     if (s.includes("recall") || s.includes("citation strictness"))
@@ -339,7 +350,7 @@ export function recordDuetFromSummary(actor, summary) {
         kind = "drive_queue";
     recordDuetEvent(kind, actor, summary);
 }
-export function applyDuetTaskModule(mod) {
+export function applyDuetTaskModule(mod: PlaygroundDuetModule): void {
     if (mod.actionType === "patch" && Array.isArray(mod.patchOps) && mod.patchOps.length > 0) {
         const revokedBefore = retireState.totalRevoked;
         const res = applyExternalPatch(mod.patchOps, "agent", `DuetUI module: ${mod.title}`, state.patchRevision);
@@ -373,7 +384,7 @@ export function applyDuetTaskModule(mod) {
         pgBridge.renderDynamicPanels();
     }
 }
-export function applyMcpWebSingleToolRequest(req, sourceLabel = "MCP-Web bridge") {
+export function applyMcpWebSingleToolRequest(req: PlaygroundMcpWebRequest, sourceLabel = "MCP-Web bridge"): { ok: boolean; detail: string } {
     if (req.action === "read_state") {
         const res = executeMcpWebToolCall(req, {
             revision: state.patchRevision,
@@ -421,7 +432,7 @@ export function applyMcpWebSingleToolRequest(req, sourceLabel = "MCP-Web bridge"
         return { ok: true, detail: `set_tab (${req.tab})` };
     }
     if (req.action === "emit_duet_module" && req.module) {
-        state.duetLoop = registerMcpDuetModule(state.duetLoop, req.module);
+        state.duetLoop = registerMcpDuetModule(state.duetLoop, req.module as unknown as Parameters<typeof registerMcpDuetModule>[1]);
         persistDuetLoop();
         state.mcpWebLastResult = JSON.stringify({ ok: true, module: req.module.title });
         return { ok: true, detail: `emit_duet_module (${req.module.title})` };
@@ -452,7 +463,7 @@ export function startMcpWebPolling() {
         void syncAndPollMcpWebBridge({ silent: true });
     }, 6000);
 }
-export async function syncAndPollMcpWebBridge(opts) {
+export async function syncAndPollMcpWebBridge(opts?: { silent?: boolean; force?: boolean }): Promise<void> {
     const silent = Boolean(opts?.silent);
     if (mcpWebSyncInFlight) {
         mcpWebResyncQueued = true;
@@ -484,18 +495,18 @@ export async function syncAndPollMcpWebBridge(opts) {
                 force: Boolean(opts?.force),
             }),
         });
-        const data = (await resp.json().catch(() => ({})));
+        const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
         if (!resp.ok) {
             if (!silent) {
-                setBanner(data.error || `MCP-Web sync failed (${resp.status})`, "warn");
+                setBanner(String(data.error || `MCP-Web sync failed (${resp.status})`), "warn");
             }
             return;
         }
         state.mcpWebSyncedAt = String(data.lastSyncedAt || new Date().toISOString());
         if (Array.isArray(data.recentCalls)) {
-            state.mcpWebCallLog = data.recentCalls;
+            state.mcpWebCallLog = data.recentCalls as PlaygroundMcpWebRequest[] extends never ? never : typeof state.mcpWebCallLog;
         }
-        const commands = Array.isArray(data.commands) ? data.commands : [];
+        const commands = Array.isArray(data.commands) ? (data.commands as Array<{ request: PlaygroundMcpWebRequest }>) : [];
         const revokedBefore = retireState.totalRevoked;
         let appliedCount = 0;
         for (const cmd of commands) {
@@ -537,7 +548,7 @@ export async function syncAndPollMcpWebBridge(opts) {
         }
     }
 }
-export function scheduleTextCommit(summary) {
+export function scheduleTextCommit(summary: string): void {
     pendingTextCommitSummary = summary;
     clearPendingTextCommit();
     pendingTextCommitTimer = window.setTimeout(() => {
@@ -548,12 +559,12 @@ export function scheduleTextCommit(summary) {
         }
     }, 550);
 }
-export function flushPendingTextCommit() {
+export function flushPendingTextCommit(): void {
     if (pendingTextCommitTimer !== null) {
         commitStateDelta("user", pendingTextCommitSummary);
     }
 }
-export function revokeStreamsForSnapshotDiff(prev, next, reason) {
+export function revokeStreamsForSnapshotDiff(prev: PlaygroundSnapshot, next: PlaygroundSnapshot, reason: string): boolean {
     const before = retireState.totalRevoked;
     const evidenceChanged = prev.evidenceIds.length !== next.evidenceIds.length ||
         prev.evidenceIds.some((id, idx) => id !== next.evidenceIds[idx]);
@@ -576,7 +587,7 @@ export function revokeStreamsForSnapshotDiff(prev, next, reason) {
     }
     return retireState.totalRevoked > before;
 }
-export function applyExternalPatch(rawOps, actor, summary, baseRevision) {
+export function applyExternalPatch(rawOps: PlaygroundPatchOp[] | unknown, actor: PlaygroundPatchActor, summary: string, baseRevision?: number): PlaygroundPatchApplyResult {
     flushPendingTextCommit();
     const currentSnap = state.lastCommittedSnapshot ?? captureSnapshot();
     const res = applyJsonPatchWithLog({
@@ -673,7 +684,7 @@ export function redoNextPatch() {
         setBanner(`Redid rev ${entry.revision}: "${entry.summary}".`, "ok");
     }
 }
-export function replayToRevision(targetRevision) {
+export function replayToRevision(targetRevision: number): void {
     if (!state.baselineSnapshot)
         return;
     flushPendingTextCommit();
@@ -687,7 +698,7 @@ export function replayToRevision(targetRevision) {
     const revoked = revokeStreamsForSnapshotDiff(prevSnap, replay.snapshot, "patch_replayed");
     state.lastCommittedSnapshot = replay.snapshot;
     state.patchRevision = replay.revision;
-    const undoneEntries = [];
+    const undoneEntries: PlaygroundPatchLogEntry[] = [];
     for (const entry of state.patchLog) {
         if (entry.revision > targetRevision) {
             entry.undone = true;
@@ -707,9 +718,13 @@ export function replayToRevision(targetRevision) {
         setBanner(`Replayed ${replay.appliedCount} patch(es) deterministically to rev ${replay.revision}.`, "ok");
     }
 }
-export function getProcessedEvidence() {
-    const conformal = filterContextConformal(state.prompt, state.evidence, state.targetRecall);
-    const retainedChunks = conformal.retained.map((c) => ({
+export function getProcessedEvidence(): {
+    conformal: PlaygroundConformalResult;
+    cacheWeaver: PlaygroundCacheWeaverResult;
+    activeChunks: PlaygroundEvidenceItem[];
+} {
+    const conformal = filterContextConformal(state.prompt, state.evidence, state.targetRecall) as PlaygroundConformalResult;
+    const retainedChunks: PlaygroundEvidenceItem[] = conformal.retained.map((c) => ({
         id: c.id,
         title: c.title,
         subject: c.subject,
@@ -718,16 +733,16 @@ export function getProcessedEvidence() {
         sourceVersion: c.sourceVersion,
         tokensEst: c.tokensEst,
     }));
-    const cacheWeaver = state.useCacheWeaver
+    const cacheWeaver = (state.useCacheWeaver
         ? orderEvidenceCacheWeaver(retainedChunks, state.recentSequences)
-        : orderEvidenceCacheWeaver(retainedChunks, []);
+        : orderEvidenceCacheWeaver(retainedChunks, [])) as PlaygroundCacheWeaverResult;
     return {
         conformal,
         cacheWeaver,
         activeChunks: state.useCacheWeaver ? cacheWeaver.ordered : retainedChunks,
     };
 }
-export function buildRunConfig(branch, activeChunks) {
+export function buildRunConfig(branch: PlaygroundBranchState, activeChunks: PlaygroundEvidenceItem[]) {
     const seedNum = state.seedText.trim() ? Number(state.seedText.trim()) : undefined;
     return {
         id: `branch-${branch.id}`,
@@ -743,7 +758,7 @@ export function buildRunConfig(branch, activeChunks) {
         evidence: activeChunks,
     };
 }
-export function setBanner(text, kind = "info") {
+export function setBanner(text: string, kind: PlaygroundBannerKind = "info"): void {
     state.bannerText = text;
     state.bannerKind = kind;
     pgBridge.renderBanner();

@@ -465,8 +465,8 @@ const DATE_PREFIX_RE = /^(\d{4})-(\d{2})-(\d{2})/;
 const PHRASE_CACHE_LIMIT = 512;
 const ALIAS_CACHE_LIMIT = 1024;
 const NORM_FAST_SKIP_RE = /^[a-z0-9%+.]+(?: [a-z0-9%+.]+)*$/;
-const phraseRegexCache = (() => new Map())();
-const canonicalAliasCache = (() => new Map())();
+const phraseRegexCache = new Map();
+const canonicalAliasCache = new Map();
 const nodeTokensCache = new WeakMap();
 const nodeTopicPhraseCache = new WeakMap();
 const nodeAliasPhraseCache = new WeakMap();
@@ -596,7 +596,7 @@ const COMPILED_CANONICAL_ALIASES = CANONICAL_TOPIC_ALIASES.map(def => {
         volatility: def.volatility,
     };
 });
-const CANONICAL_ALIAS_BY_KEY = (() => new Map(COMPILED_CANONICAL_ALIASES.map(def => [def.canonicalKey, def])))();
+const CANONICAL_ALIAS_BY_KEY = new Map(COMPILED_CANONICAL_ALIASES.map(def => [def.canonicalKey, def]));
 function matchCompiledPattern(hayNorm, pat) {
     if (!pat.pNorm || hayNorm.length < pat.pNorm.length)
         return false;

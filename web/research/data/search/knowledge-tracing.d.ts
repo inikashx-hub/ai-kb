@@ -188,62 +188,41 @@ export declare const DEFAULT_SBI_PREREQUISITE_EDGES: {
     weight: number;
     reason: string;
 }[];
-export declare function canonicalizeKtTopicKey(subject: any, topic: any): any;
+export declare function canonicalizeKtTopicKey(subject: string, topic: string): string;
 /**
  * Parse `core/Weak Areas & Mistake Radar.md` (distill.py format) plus optional
  * `mentor-profile.md` `[TRACK | ...]` tags into normalized KT topic records.
  */
-export declare function parseWeakAreasRadarMarkdown(markdown: any, options?: {}): {
+export declare function parseWeakAreasRadarMarkdown(markdown: string, options?: ParseWeakAreasRadarOptions): {
     generatedDate: string;
     trackedMistakesCount: number;
-    records: any[];
+    records: KtTopicRecord[];
 };
 /**
  * Compute CPF (arXiv:2404.12127) + KARL (arXiv:2402.12291) personalized forgetting
  * and prerequisite propagation across the topic graph.
  */
-export declare function buildKnowledgeTracingState(input?: {}): {
-    version: number;
-    generatedDate: string;
-    trackedMistakesCount: number;
-    nowMs: number;
-    topics: any[];
-    byTopicKey: {};
-    edges: any[];
-    dueTodayKeys: any[];
-    highConfKeys: any[];
-    summary: {
-        topicCount: number;
-        dueTodayCount: number;
-        highConfTopicCount: number;
-        deepModeTopicCount: number;
-        prereqPenalizedCount: number;
-        avgRetention: number;
-        avgEffectiveMastery: number;
-        topPriorityTopics: any[];
-    };
-};
+export declare function buildKnowledgeTracingState(input?: BuildKnowledgeTracingInput): KnowledgeTracingState;
 /**
  * Evaluate how strongly a search query touches weak, decaying, high-confidence-error,
  * or prerequisite-penalized topics in the learner's Knowledge Tracing graph.
  */
-export declare function evaluateQueryKnowledgeTracing(ktState: unknown, query: string): KtQueryProfile;
+export declare function evaluateQueryKnowledgeTracing(ktState: KnowledgeTracingState | null | undefined, query: string): KtQueryProfile;
 /**
  * Compute bounded per-hit reranking boost factor for `rerankAndPruneWebHits`.
  * Untrusted SEO or injection-flagged hits are NEVER boosted.
  */
-export declare function scoreHitKnowledgeTracingBoost(hitText: any, ktStateOrProfile: any, options?: {}): {
-    factor: number;
-    matchedTopicKey: string;
-    matchedTopic: string;
-    highConfBoost: boolean;
-    prereqTriggered: boolean;
-    drillMatch: boolean;
-    reasons: any[];
-};
+export declare function scoreHitKnowledgeTracingBoost(hitText: string, ktStateOrProfile: KnowledgeTracingState | KtQueryProfile | null | undefined, options?: {
+    injectionFlagged?: boolean;
+    seoSpamFlagged?: boolean;
+    authorityTier?: string;
+}): KtHitBoostResult;
 /**
  * Rank topics for proactive `web_watch_delta` refreshes using KARL retention decay,
  * `Conf: High` hypercorrection urgency, and CPF downstream prerequisite blast radius.
  */
-export declare function rankProactiveWatchDeltaQueue(ktState: any, options?: {}): any;
+export declare function rankProactiveWatchDeltaQueue(ktState: KnowledgeTracingState | null | undefined, options?: {
+    maxItems?: number;
+    volatileOnly?: boolean;
+}): KtRefreshQueueItem[];
 //# sourceMappingURL=knowledge-tracing.d.ts.map

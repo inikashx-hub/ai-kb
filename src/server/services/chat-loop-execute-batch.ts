@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Tool-call batch executor extracted from chat-loop-managed-loop.ts.
 import { isValidAgentRunId } from '../../../server-runs.mjs';
 import { makeThreadUid } from '../../../web/lib/project-core.mjs';
@@ -19,11 +18,170 @@ import {
 } from '../../../web/lib/fides-ifc-core.mjs';
 import { guardQuarantinedArtifactRead } from '../../../web/lib/capability-isolation-core.mjs';
 
+type LooseRecord = Record<string, unknown>;
+
+interface BatchFunctionCall {
+  id?: string;
+  name: string;
+  args?: LooseRecord;
+}
+
+interface BatchCallEntry extends BatchFunctionCall {
+  fc?: BatchFunctionCall;
+  category?: string;
+  callId?: string;
+  checkpointEnvelope?: unknown;
+  pendingToolAction?: (LooseRecord & { checkpointEnvelope?: unknown; previewReceipt?: unknown }) | null;
+}
+
+interface BatchRepeatDetector {
+  getHistory: () => unknown;
+  exportState?: () => unknown;
+}
+
+interface BatchSingleToolCallResult {
+  reverseCheckpointNeeded?: LooseRecord & { question?: unknown; pendingToolAction?: LooseRecord & { callId?: string } };
+  httpFallbackApprovalNeeded?: LooseRecord & { question?: unknown; pendingToolAction?: LooseRecord & { callId?: string } };
+  pendingCallMeta?: unknown;
+  responsePart?: {
+    functionResponse?: {
+      id?: string;
+      name?: string;
+      response?: { result?: LooseRecord };
+    };
+  };
+  takeoverPaused?: LooseRecord;
+}
+
+interface BatchApprovalGate {
+  callId?: string;
+  blockedByDlp?: boolean;
+  racBlocked?: boolean;
+  racViolationKind?: Parameters<typeof commitRacStepOutcome>[1]['violationKind'];
+  racRuleId?: string;
+  autoModeBlocked?: boolean;
+  autoModeVerdict?: LooseRecord | null;
+  strippedBypassFlags?: string[];
+  dlp?: { blockReason?: string };
+  eventSummary?: string;
+  layerLabel?: string;
+  inlineClientDispatch?: boolean;
+  requiresApproval?: boolean;
+  autoApprovedByRule?: unknown;
+  pendingCallMeta?: unknown;
+  approval?: (LooseRecord & { pendingToolAction?: unknown }) | null;
+}
+
+interface BatchLoopVars {
+  lastMeta: { model?: string; thinkingLevel?: string; [key: string]: unknown };
+  lastUsedMcpTool: string;
+  activeAbortCtrl: AbortController | null;
+  latestCompactionSummary: string;
+  latestRecapGraph: unknown;
+  latestFocusState: unknown;
+  latestDtocState: unknown;
+  latestContextIndex: unknown;
+  latestSelfHealingState: unknown;
+  latestLegoRouting: LooseRecord;
+  pausedResult: { paused: boolean; pausedForApproval?: boolean; pausedForTakeover?: boolean; approval?: unknown } | null;
+}
+
+interface ExecuteCallBatchParams {
+  deps: {
+    toolApproval: {
+      resolveExpressCapabilityArtifactText: (artifactId: string, toolCtx: LooseRecord) => Promise<string | null | undefined>;
+      checkToolRequiresApproval: (fc: BatchFunctionCall, mcpBundle: LooseRecord, toolCtx: LooseRecord) => Promise<BatchApprovalGate>;
+    };
+  };
+  runExpressSingleToolCall: (params: {
+    fc: BatchFunctionCall;
+    mcpLookup: Map<string, LooseRecord>;
+    toolCtx: LooseRecord;
+    callbacks: LooseRecord;
+    forceMcpDecision?: LooseRecord | null;
+    stepSeq?: number;
+    [key: string]: unknown;
+  }) => Promise<BatchSingleToolCallResult>;
+  decision?: unknown;
+  workspaceTokens?: unknown;
+  callbacks: {
+    onToolEvent?: (evt: LooseRecord) => void;
+    onToolApproval?: (payload: LooseRecord) => Promise<unknown> | unknown;
+    onBrowserTakeoverPaused?: (payload: LooseRecord) => Promise<unknown> | unknown;
+  };
+  isAborted: () => boolean;
+  registerController: (ctrl: AbortController | null) => void;
+  localEdge?: { kgStore?: { queryEpisodicTimeline?: (params: LooseRecord) => Promise<LooseRecord> } | null } | null;
+  serverRunStore?: {
+    narrowRunProgentPolicy?: (runId: string, deltaArgs: LooseRecord, opts: LooseRecord) => LooseRecord & { ok?: boolean; error?: string; widenedAttempted?: boolean; rejectedWidenings?: unknown[]; policy?: LooseRecord & { revision?: number; policyDigestSha256?: string; allowedDomains?: string[] } };
+    appendStep: (runId: string, step: LooseRecord) => unknown;
+    getArtifact: (artifactId: unknown, opts: LooseRecord) => LooseRecord & { ok?: boolean; artifactId?: string; returnedChars?: number; totalBytes?: number; error?: string; content?: string; confidentiality?: string; integrity?: string };
+    getArtifactAsync?: (artifactId: unknown, opts: LooseRecord) => Promise<LooseRecord>;
+    updateRunState?: (runId: string, state: string, patch: LooseRecord) => unknown;
+    saveArtifact?: (artifact: LooseRecord) => unknown;
+  } | null;
+  serverEgressProxy?: { narrowRunAllowedDomains?: (runId: string, domains: string[]) => unknown } | null;
+  serverCredentialBroker?: {
+    isReady?: () => boolean;
+    declassifyIfcSummary?: (params: LooseRecord) => Promise<(LooseRecord & { ok?: boolean; error?: string; dlpReason?: string; redactedCategories?: string[]; redactionsCount?: number; safeSummary?: string; declassification?: LooseRecord }) | null>;
+  } | null;
+  src: LooseRecord & { loopGuardState?: { lowGainState?: unknown; loopRecoveryAttempted?: unknown } };
+  requestedPrimaryModel: string;
+  requestedLevel: string;
+  threadRole: string;
+  roleFallbackModels: string[];
+  systemInstruction: string;
+  workerOffset: number;
+  maxRounds: number;
+  turnTaintedReasons: string[];
+  wsId: string;
+  wsCtx?: { kgStore?: { queryEpisodicTimeline?: (params: LooseRecord) => Promise<LooseRecord> } | null } | null;
+  wsMcpRegistry: {
+    readSharedContext?: (uri: string, opts: LooseRecord) => LooseRecord & { ok?: boolean; versionedUri?: string; mode?: string; returnedChars?: number; error?: string; blocked?: boolean };
+    discoverToolsForRun: (params: LooseRecord) => Promise<{
+      scoringBackend?: string;
+      declarations: Array<BatchFunctionCall & LooseRecord>;
+      toolLookup: Map<string, LooseRecord & { connector?: { id?: string }; accessLevel?: string }>;
+      activatedTools: Array<{ qualifiedName?: string; rawName?: string; serverId?: string; accessLevel?: string; score?: number }>;
+      matchedResources: unknown[];
+    }>;
+    recordToolTransition: (params: LooseRecord) => unknown;
+  };
+  userIntentText: string;
+  activePack: { id: string };
+  visualArtifactsEnabled: boolean;
+  scopedTools: { scope: unknown };
+  mcpBundle: { toolLookup: Map<string, LooseRecord & { tool?: { name?: string }; connector?: { id?: string; builtIn?: boolean; transport?: string }; accessLevel?: string }> };
+  usedMcpTools: string[];
+  toolDecls: Array<LooseRecord & { name?: string }>;
+  toolCtx: LooseRecord & {
+    allowedConnectors: string[];
+    ephemeralArtifacts?: Map<string, string>;
+    ifcState?: { ambientLabel?: { confidentiality?: string; integrity?: string } } & LooseRecord;
+    dispatchClientTool?: ((approval: unknown) => Promise<{ approved?: boolean; sandboxResult?: unknown; error?: string } | null>) | null;
+  };
+  legoTrajectory: { recordToolStep: (step: LooseRecord) => unknown };
+  deriveLegoTestOutcome: (name: string, args: LooseRecord | null | undefined, res: LooseRecord | null | undefined) => unknown;
+  loopVars: BatchLoopVars;
+}
+
+interface ExecuteCallBatchRunArgs {
+  calls: BatchCallEntry[];
+  round: number;
+  isFirstResumed?: boolean;
+  completedResponseParts?: LooseRecord[];
+  forceDecision?: (LooseRecord & { approved?: boolean; approvalId?: string; progentAuthorized?: boolean; credentialAuthorized?: boolean; entryId?: string; args?: unknown; choiceApplied?: boolean; selectedChoice?: unknown; reverseCheckpointResolved?: boolean; formAction?: string; formContent?: unknown; previewReceipt?: unknown; commitDigestSha256?: string; confirmEditedArgs?: boolean; sandboxResult?: unknown }) | null;
+  activeContents: LooseRecord[];
+  compactionSummary?: string;
+  modelMeta?: { model?: string; thinkingLevel?: string; [key: string]: unknown } | null;
+  repeatDetector: BatchRepeatDetector;
+}
+
 export function createExecuteCallBatch({
   deps,
   runExpressSingleToolCall,
-  decision,
-  workspaceTokens,
+  decision: _decision,
+  workspaceTokens: _workspaceTokens,
   callbacks,
   isAborted,
   registerController,
@@ -54,8 +212,8 @@ export function createExecuteCallBatch({
   legoTrajectory,
   deriveLegoTestOutcome,
   loopVars,
-}) {
-  return async ({ calls, round: curRound, isFirstResumed, completedResponseParts: compParts, forceDecision: batchDecision, activeContents: batchContents, compactionSummary: batchSummary, modelMeta, repeatDetector, }) => {
+}: ExecuteCallBatchParams) {
+  return async ({ calls, round: curRound, isFirstResumed, completedResponseParts: compParts, forceDecision: batchDecision, activeContents: batchContents, compactionSummary: batchSummary, modelMeta, repeatDetector }: ExecuteCallBatchRunArgs) => {
                 toolCtx.currentRound = curRound;
                 if (modelMeta)
                     loopVars.lastMeta = modelMeta;
@@ -110,18 +268,25 @@ export function createExecuteCallBatch({
                             const cid = fc.id || makeThreadUid('tc');
                             const deltaArgs = fc.args && typeof fc.args === 'object' ? fc.args : {};
                             const reasonText = String(deltaArgs.reason || 'Agent-requested Progent monotonic narrowing').slice(0, 220);
-                            const runValid = isValidAgentRunId(toolCtx.runId);
+                            const runIdStr = typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined;
+                            const runValid = isValidAgentRunId(runIdStr);
                             const narrowOut = runValid && serverRunStore?.narrowRunProgentPolicy
-                                ? serverRunStore.narrowRunProgentPolicy(toolCtx.runId, deltaArgs, {
+                                ? serverRunStore.narrowRunProgentPolicy(String(runIdStr), deltaArgs, {
                                     actor: 'agent',
                                     reason: reasonText,
                                     round: curRound,
                                 })
-                                : narrowProgentPolicy(toolCtx.progentPolicy, deltaArgs, {
-                                    actor: 'agent',
-                                    reason: reasonText,
-                                    strictRejectWidening: true,
-                                });
+                                : narrowProgentPolicy(
+                                    toolCtx.progentPolicy && typeof toolCtx.progentPolicy === 'object'
+                                        ? (toolCtx.progentPolicy as Parameters<typeof narrowProgentPolicy>[0])
+                                        : null,
+                                    deltaArgs,
+                                    {
+                                        actor: 'agent',
+                                        reason: reasonText,
+                                        strictRejectWidening: true,
+                                    }
+                                );
                             if (!narrowOut?.ok) {
                                 callbacks.onToolEvent?.({
                                     id: cid,
@@ -149,18 +314,22 @@ export function createExecuteCallBatch({
                                 });
                                 continue;
                             }
-                            toolCtx.progentPolicy = narrowOut.policy;
+                            const narrowedPolicy = narrowOut.policy;
+                            if (!narrowedPolicy) {
+                                continue;
+                            }
+                            toolCtx.progentPolicy = narrowedPolicy;
                             if (toolCtx.runId &&
                                 serverEgressProxy?.narrowRunAllowedDomains &&
-                                Array.isArray(narrowOut.policy?.allowedDomains)) {
-                                serverEgressProxy.narrowRunAllowedDomains(toolCtx.runId, narrowOut.policy.allowedDomains);
+                                Array.isArray(narrowedPolicy.allowedDomains)) {
+                                serverEgressProxy.narrowRunAllowedDomains(String(toolCtx.runId), narrowedPolicy.allowedDomains);
                             }
                             callbacks.onToolEvent?.({
                                 id: cid,
                                 name: fc.name,
                                 args: deltaArgs,
                                 status: 'done',
-                                summary: `Narrowed Progent policy (rev ${narrowOut.policy.revision}): ${reasonText.slice(0, 90)}`,
+                                summary: `Narrowed Progent policy (rev ${narrowedPolicy.revision}): ${reasonText.slice(0, 90)}`,
                                 layerLabel: 'Progent Guard · Narrowed',
                                 durationMs: 1,
                                 addedCiteKeys: [],
@@ -172,9 +341,9 @@ export function createExecuteCallBatch({
                                     response: {
                                         result: {
                                             ok: true,
-                                            revision: narrowOut.policy.revision,
-                                            policyDigestSha256: narrowOut.policy.policyDigestSha256,
-                                            policy: narrowOut.policy,
+                                            revision: narrowedPolicy.revision,
+                                            policyDigestSha256: narrowedPolicy.policyDigestSha256,
+                                            policy: narrowedPolicy,
                                         },
                                     },
                                 },
@@ -186,7 +355,7 @@ export function createExecuteCallBatch({
                             const t0 = Date.now();
                             const args = fc.args && typeof fc.args === 'object' ? fc.args : {};
                             const kgStore = wsCtx?.kgStore || localEdge?.kgStore || null;
-                            let timelineRes;
+                            let timelineRes: LooseRecord & { ok: boolean; error?: string; timeline?: unknown[]; hopsExecuted?: number; trajectory?: { status?: string } };
                             if (!kgStore || typeof kgStore.queryEpisodicTimeline !== 'function') {
                                 timelineRes = { ok: false, error: 'Episodic knowledge graph store is not initialized.' };
                             }
@@ -218,8 +387,8 @@ export function createExecuteCallBatch({
                                 durationMs: Date.now() - t0,
                                 addedCiteKeys: [],
                             });
-                            if (isValidAgentRunId(toolCtx.runId)) {
-                                serverRunStore.appendStep(toolCtx.runId, {
+                            if (isValidAgentRunId(typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined) && serverRunStore) {
+                                serverRunStore.appendStep(String(toolCtx.runId), {
                                     round: curRound,
                                     kind: 'kg_timeline',
                                     toolName: fc.name,
@@ -241,7 +410,7 @@ export function createExecuteCallBatch({
                         if (fc.name === 'read_run_artifact') {
                             const cid = fc.id || makeThreadUid('tc');
                             const capGuard = guardQuarantinedArtifactRead({
-                                artifactId: fc.args?.artifactId,
+                                artifactId: typeof fc.args?.artifactId === 'string' ? fc.args.artifactId : undefined,
                                 capabilityVars: toolCtx.capabilityVars,
                             });
                             if (capGuard.blocked) {
@@ -264,11 +433,13 @@ export function createExecuteCallBatch({
                                 });
                                 continue;
                             }
-                            const artRes = serverRunStore.getArtifact(fc.args?.artifactId, {
-                                runId: toolCtx.runId,
-                                offsetChars: fc.args?.offsetChars,
-                                maxChars: fc.args?.maxChars,
-                            });
+                            const artRes = serverRunStore
+                                ? serverRunStore.getArtifact(fc.args?.artifactId, {
+                                    runId: toolCtx.runId,
+                                    offsetChars: fc.args?.offsetChars,
+                                    maxChars: fc.args?.maxChars,
+                                })
+                                : { ok: false, error: 'Run store unavailable.' };
                             callbacks.onToolEvent?.({
                                 id: cid,
                                 name: fc.name,
@@ -296,47 +467,50 @@ export function createExecuteCallBatch({
                             const res = await resolveDtocRestoration({
                                 dtocState: loopVars.latestDtocState,
                                 args: fc.args || {},
-                                fetchArtifactFn: (artId, opts) => serverRunStore?.getArtifactAsync
-                                    ? serverRunStore.getArtifactAsync(artId, opts)
-                                    : serverRunStore?.getArtifact?.(artId, opts),
+                                fetchArtifactFn: (artId: string, opts?: LooseRecord) => serverRunStore?.getArtifactAsync
+                                    ? serverRunStore.getArtifactAsync(artId, opts || {})
+                                    : serverRunStore?.getArtifact?.(artId, opts || {}),
                                 capabilityVars: toolCtx.capabilityVars,
-                                runId: toolCtx.runId,
+                                runId: typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined,
                                 currentRound: curRound,
                             });
                             loopVars.latestDtocState = normalizeDtocState(res.dtocState || loopVars.latestDtocState);
                             toolCtx.dtocState = loopVars.latestDtocState;
                             const { dtocState: _omitDtocState, ...pubRes } = res;
-                            if (pubRes.ok && toolCtx.ifcState && pubRes.ifcLabel) {
+                            const pubRec = pubRes as LooseRecord;
+                            const pubIfcLabel = typeof pubRec.ifcLabel === 'string' ? pubRec.ifcLabel : '';
+                            if (pubRes.ok && toolCtx.ifcState && pubIfcLabel) {
                                 toolCtx.ifcState = recordRunIfcEvent(toolCtx.ifcState, {
                                     round: curRound,
                                     role: 'tool',
                                     toolName: fc.name,
                                     callId: cid,
-                                    label: pubRes.ifcLabel,
+                                    label: pubIfcLabel,
                                 });
                             }
+                            const pubBlocked = Boolean(pubRec.blocked);
                             const summaryText = pubRes.ok
-                                ? `Restored ${pubRes.placeholderId || pubRes.artifactId} (${pubRes.mode}, ${pubRes.returnedChars} chars)`
-                                : String(pubRes.error || 'DTOC restoration blocked');
+                                ? `Restored ${String(pubRec.placeholderId || pubRec.artifactId || '')} (${String(pubRec.mode || '')}, ${String(pubRec.returnedChars ?? 0)} chars)`
+                                : String(pubRec.error || 'DTOC restoration blocked');
                             callbacks.onToolEvent?.({
                                 id: cid,
                                 name: fc.name,
                                 args: fc.args || {},
                                 status: pubRes.ok ? 'done' : 'error',
                                 summary: summaryText,
-                                layerLabel: pubRes.blocked ? 'CaMeL Guard · Quarantined Artifact' : 'DTOC · Restore Placeholder',
+                                layerLabel: pubBlocked ? 'CaMeL Guard · Quarantined Artifact' : 'DTOC · Restore Placeholder',
                                 durationMs: Date.now() - t0,
                                 addedCiteKeys: [],
                             });
-                            if (isValidAgentRunId(toolCtx.runId)) {
-                                serverRunStore.appendStep?.(toolCtx.runId, {
+                            if (isValidAgentRunId(typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined) && serverRunStore) {
+                                serverRunStore.appendStep?.(String(toolCtx.runId), {
                                     round: curRound,
                                     kind: 'dtoc_restore',
                                     toolName: fc.name,
-                                    status: pubRes.ok ? 'done' : (pubRes.blocked ? 'blocked' : 'error'),
+                                    status: pubRes.ok ? 'done' : (pubBlocked ? 'blocked' : 'error'),
                                     summary: summaryText.slice(0, 200),
                                 });
-                                serverRunStore.updateRunState?.(toolCtx.runId, 'running', {
+                                serverRunStore.updateRunState?.(String(toolCtx.runId), 'running', {
                                     dtocState: loopVars.latestDtocState,
                                 });
                             }
@@ -372,8 +546,8 @@ export function createExecuteCallBatch({
                                 durationMs: Date.now() - t0,
                                 addedCiteKeys: [],
                             });
-                            if (isValidAgentRunId(toolCtx.runId)) {
-                                serverRunStore.appendStep?.(toolCtx.runId, {
+                            if (isValidAgentRunId(typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined) && serverRunStore) {
+                                serverRunStore.appendStep?.(String(toolCtx.runId), {
                                     round: curRound,
                                     kind: 'scs_read',
                                     toolName: fc.name,
@@ -454,11 +628,12 @@ export function createExecuteCallBatch({
                                     .catch(() => null);
                             }
                             const localDecl = brokerDecl || redactTextForSafeDeclassification(textToRedact, { redactPii: true });
+                            const localDeclRec = localDecl as LooseRecord;
                             if (!localDecl.ok) {
                                 const blockErr = {
                                     ok: false,
                                     blocked: true,
-                                    error: localDecl.error || localDecl.dlpReason || 'Declassification blocked due to residual sensitive credentials.',
+                                    error: String(localDeclRec.error || localDecl.dlpReason || 'Declassification blocked due to residual sensitive credentials.'),
                                     redactedCategories: localDecl.redactedCategories || [],
                                 };
                                 callbacks.onToolEvent?.({
@@ -481,7 +656,7 @@ export function createExecuteCallBatch({
                                 continue;
                             }
                             const derivedId = `artdecl_${makeThreadUid('d').replace(/[^a-zA-Z0-9_-]/g, '')}`.slice(0, 64);
-                            const declRec = brokerDecl?.declassification
+                            const declRecRaw = brokerDecl?.declassification
                                 ? { ...brokerDecl.declassification, derivedArtifactId: derivedId, scope: 'safe_summary_context' }
                                 : buildIfcDeclassificationRecord({
                                     sourceArtifactId,
@@ -496,8 +671,12 @@ export function createExecuteCallBatch({
                                     reason: reasonText,
                                     redactionsCount: localDecl.redactionsCount || 0,
                                 });
+                            const declRec: LooseRecord = declRecRaw && typeof declRecRaw === 'object' ? (declRecRaw as LooseRecord) : {};
+                            const declToConf = String(declRec.toConfidentiality || targetConf);
+                            const declPreservedInteg = String(declRec.preservedIntegrity || sourceInteg);
+                            const declId = typeof declRec.declassificationId === 'string' ? declRec.declassificationId : '';
                             if (toolCtx.ephemeralArtifacts instanceof Map) {
-                                toolCtx.ephemeralArtifacts.set(derivedId, localDecl.safeSummary);
+                                toolCtx.ephemeralArtifacts.set(derivedId, String(localDecl.safeSummary || ''));
                             }
                             if (typeof serverRunStore?.saveArtifact === 'function') {
                                 try {
@@ -508,10 +687,10 @@ export function createExecuteCallBatch({
                                         toolName: 'declassify_run_artifact',
                                         round: curRound,
                                         content: localDecl.safeSummary,
-                                        confidentiality: declRec.toConfidentiality,
-                                        integrity: declRec.preservedIntegrity,
+                                        confidentiality: declToConf,
+                                        integrity: declPreservedInteg,
                                         ifcMeta: {
-                                            declassificationId: declRec.declassificationId,
+                                            declassificationId: declId,
                                             sourceArtifactId,
                                             declassifiedFrom: sourceConf,
                                             redactionsCount: localDecl.redactionsCount || 0,
@@ -523,14 +702,14 @@ export function createExecuteCallBatch({
                                     console.warn('[chat-loop] local declassification trace write failed:', err instanceof Error ? err.message : String(err));
                                 }
                             }
-                            toolCtx.ifcState = addIfcDeclassificationToState(toolCtx.ifcState, declRec);
-                            if (isValidAgentRunId(toolCtx.runId)) {
-                                serverRunStore.appendStep(toolCtx.runId, {
+                            toolCtx.ifcState = addIfcDeclassificationToState(toolCtx.ifcState, declRecRaw ? declRec : undefined);
+                            if (isValidAgentRunId(typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined) && serverRunStore) {
+                                serverRunStore.appendStep(String(toolCtx.runId), {
                                     round: curRound,
                                     kind: 'ifc_declassify',
                                     toolName: fc.name,
                                     status: 'done',
-                                    summary: `Declassified ${derivedId} -> ${declRec.toConfidentiality} (${localDecl.redactionsCount || 0} redaction(s))`,
+                                    summary: `Declassified ${derivedId} -> ${declToConf} (${localDecl.redactionsCount || 0} redaction(s))`,
                                 });
                             }
                             callbacks.onToolEvent?.({
@@ -538,7 +717,7 @@ export function createExecuteCallBatch({
                                 name: fc.name,
                                 args: fc.args || {},
                                 status: 'done',
-                                summary: `Declassified ${derivedId} (${localDecl.redactionsCount || 0} redacted) -> ${declRec.toConfidentiality}`,
+                                summary: `Declassified ${derivedId} (${localDecl.redactionsCount || 0} redacted) -> ${declToConf}`,
                                 layerLabel: 'Fides IFC · Declassified',
                                 durationMs: 2,
                                 addedCiteKeys: [],
@@ -551,9 +730,9 @@ export function createExecuteCallBatch({
                                         result: {
                                             ok: true,
                                             derivedArtifactId: derivedId,
-                                            declassificationId: declRec.declassificationId,
-                                            confidentiality: declRec.toConfidentiality,
-                                            integrity: declRec.preservedIntegrity,
+                                            declassificationId: declId,
+                                            confidentiality: declToConf,
+                                            integrity: declPreservedInteg,
                                             redactionsCount: localDecl.redactionsCount || 0,
                                             redactedCategories: localDecl.redactedCategories || [],
                                             safeSummary: localDecl.safeSummary,
@@ -651,7 +830,14 @@ export function createExecuteCallBatch({
                             });
                             continue;
                         }
-                        const pauseMidCallForApproval = async (approvalObj, pendingCallMetaObj, remainingCallsArr, eventCallId, eventFc, isCheckpoint) => {
+                        const pauseMidCallForApproval = async (
+                            approvalObj: LooseRecord & { question?: unknown; pendingToolAction?: LooseRecord & { callId?: string } },
+                            pendingCallMetaObj: unknown,
+                            remainingCallsArr: BatchFunctionCall[],
+                            eventCallId: string,
+                            eventFc: BatchFunctionCall,
+                            isCheckpoint: boolean,
+                        ) => {
                             const evtMsg = isCheckpoint
                                 ? String(approvalObj?.question || 'Server input checkpoint required')
                                 : `Chromium unavailable · Approve HTTP fallback for ${String(eventFc?.args?.url || '').slice(0, 64)}`;
@@ -723,7 +909,7 @@ export function createExecuteCallBatch({
                             loopVars.pausedResult = { paused: true, pausedForApproval: true, approval: approvalObj };
                             return loopVars.pausedResult;
                         };
-                        if (isFirstResumedCall) {
+                        if (isFirstResumedCall && batchDecision) {
                             const pendingCategory = rawEntry?.category || '';
                             const firstOut = await runExpressSingleToolCall({
                                 fc,
@@ -752,10 +938,11 @@ export function createExecuteCallBatch({
                                     sandboxResult: batchDecision.sandboxResult,
                                 },
                             });
-                            if (firstOut?.reverseCheckpointNeeded || firstOut?.httpFallbackApprovalNeeded) {
+                            const midApproval = firstOut?.reverseCheckpointNeeded || firstOut?.httpFallbackApprovalNeeded;
+                            if (midApproval) {
                                 const remainingOnResume = calls.slice(callIdx + 1).map((c) => (c?.fc ? c.fc : c));
                                 const resumeCallId = String(rawEntry?.callId || fc.id || makeThreadUid('tc'));
-                                return await pauseMidCallForApproval(firstOut.reverseCheckpointNeeded || firstOut.httpFallbackApprovalNeeded, firstOut.pendingCallMeta, remainingOnResume, resumeCallId, fc, Boolean(firstOut?.reverseCheckpointNeeded));
+                                return await pauseMidCallForApproval(midApproval, firstOut.pendingCallMeta, remainingOnResume, resumeCallId, fc, Boolean(firstOut?.reverseCheckpointNeeded));
                             }
                             if (firstOut?.responsePart)
                                 responseParts.push(firstOut.responsePart);
@@ -824,7 +1011,9 @@ export function createExecuteCallBatch({
                         if (approvalGate.blockedByDlp) {
                             if (approvalGate.racBlocked && toolCtx?.racState) {
                                 const blockedEntry = mcpBundle.toolLookup.get(fc.name);
-                                toolCtx.racState = commitRacStepOutcome(toolCtx.racState, {
+                                toolCtx.racState = commitRacStepOutcome(
+                                    toolCtx.racState as Parameters<typeof commitRacStepOutcome>[0],
+                                    {
                                     toolName: fc.name,
                                     rawToolName: blockedEntry?.tool?.name || fc.name,
                                     args: fc.args || {},
@@ -849,20 +1038,21 @@ export function createExecuteCallBatch({
                                 durationMs: 0,
                                 addedCiteKeys: [],
                             });
+                            const dlpReason = approvalGate.dlp?.blockReason || approvalGate.eventSummary || 'Blocked by security guard.';
                             const blockedResPayload = approvalGate.racBlocked
                                 ? {
-                                    error: approvalGate.dlp.blockReason,
+                                    error: dlpReason,
                                     racBlocked: true,
                                     racViolationKind: approvalGate.racViolationKind || '',
                                     racRuleId: approvalGate.racRuleId || '',
                                 }
                                 : approvalGate.autoModeBlocked
                                     ? {
-                                        error: approvalGate.dlp.blockReason,
+                                        error: dlpReason,
                                         autoModeBlocked: true,
                                         autoModeVerdict: approvalGate.autoModeVerdict || null,
                                     }
-                                    : { error: approvalGate.dlp.blockReason, dlpBlocked: true };
+                                    : { error: dlpReason, dlpBlocked: true };
                             legoTrajectory.recordToolStep({
                                 round: curRound,
                                 stepSeq: callStepSeq,
@@ -881,7 +1071,7 @@ export function createExecuteCallBatch({
                                         source: 'tool_approval',
                                         strippedBypassFlags: approvalGate.strippedBypassFlags || [],
                                     },
-                                routing: { ...latestLegoRouting, latencyMs: 0, ok: false },
+                                routing: { ...loopVars.latestLegoRouting, latencyMs: 0, ok: false },
                             });
                             responseParts.push({
                                 functionResponse: {
@@ -936,7 +1126,7 @@ export function createExecuteCallBatch({
                                             : null,
                                     testOutcome: deriveLegoTestOutcome(fc.name, fc.args, inlineResObj),
                                     routing: {
-                                        ...latestLegoRouting,
+                                        ...loopVars.latestLegoRouting,
                                         latencyMs: Math.max(0, Date.now() - inlineT0),
                                         ok: inlineResObj?.ok !== false,
                                     },
@@ -1027,8 +1217,9 @@ export function createExecuteCallBatch({
                                 ? { approved: true, standingRule: approvalGate.autoApprovedByRule }
                                 : null,
                         });
-                        if (execOut?.reverseCheckpointNeeded || execOut?.httpFallbackApprovalNeeded) {
-                            return await pauseMidCallForApproval(execOut.reverseCheckpointNeeded || execOut.httpFallbackApprovalNeeded, execOut.pendingCallMeta, remaining, callId, fc, Boolean(execOut?.reverseCheckpointNeeded));
+                        const execMidApproval = execOut?.reverseCheckpointNeeded || execOut?.httpFallbackApprovalNeeded;
+                        if (execMidApproval) {
+                            return await pauseMidCallForApproval(execMidApproval, execOut.pendingCallMeta, remaining, callId, fc, Boolean(execOut?.reverseCheckpointNeeded));
                         }
                         const stepResObj = execOut?.responsePart?.functionResponse?.response?.result;
                         legoTrajectory.recordToolStep({
@@ -1047,7 +1238,7 @@ export function createExecuteCallBatch({
                                     : null,
                             testOutcome: deriveLegoTestOutcome(fc.name, fc.args, stepResObj),
                             routing: {
-                                ...latestLegoRouting,
+                                ...loopVars.latestLegoRouting,
                                 latencyMs: Math.max(0, Date.now() - callT0),
                                 ok: stepResObj?.ok !== false,
                             },

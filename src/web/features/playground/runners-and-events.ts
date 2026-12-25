@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { PLAYGROUND_ARXIV_PAPERS, PLAYGROUND_MODELS, PLAYGROUND_TEMPLATES, analyzeThinkingTrajectory, auditCiteGuardSentences, buildCacheSafeBlockLayout, computeStedSimilarity, estimateTokens, evaluateGroundedCacheGates, evaluatePeemHeuristic, exportInteractionsSdkCode, filterContextConformal, getModelSpec, normalizeThinkingLevelForModel, orderEvidenceCacheWeaver, validateJsonAgainstSimpleSchema, } from "../../../lib/playground-core.mjs";
 import { applyJsonPatchWithLog, cloneSnapshot, createSnapshotDiffOps, replayPatchLog, revertPatchEntry, summarizePatchOps, } from "../../../lib/playground-patch.mjs";
 import { authorizeChunkWrite, completeExecutionVersion, computeCachePrefixKey, createRetireState, failExecutionVersion, issueExecutionVersion, revokeBranchVersion, revokeStreamsOnRevision, summarizeRetireTelemetry, } from "../../../lib/playground-retire.mjs";
@@ -26,6 +25,18 @@ import {
   branchControllers,
   makeEl,
   pgBridge,
+  type PlaygroundBranchId,
+  type PlaygroundCacheEntry,
+  type PlaygroundDimSteerAxes,
+  type PlaygroundDriveConfig,
+  type PlaygroundDriveLinkedDoc,
+  type PlaygroundDriveQueueEntry,
+  type PlaygroundEvidenceItem,
+  type PlaygroundInspectorTab,
+  type PlaygroundPatchLogEntry,
+  type PlaygroundPeemReport,
+  type PlaygroundPreset,
+  type PlaygroundSnapshot,
 } from "./state.js";
 import {
   getSourceVersion,
@@ -142,19 +153,19 @@ export async function runAgentPatch() {
                 bidirectionalContext: buildLiveBidirectionalContext(),
             }),
         });
-        const data = (await resp.json().catch(() => ({})));
+        const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
         if (!resp.ok) {
-            setBanner(data.error || `Agent patch failed (${resp.status})`, "error");
+            setBanner(String(data.error || `Agent patch failed (${resp.status})`), "error");
             return;
         }
         const ops = Array.isArray(data.ops) ? data.ops : [];
         if (ops.length === 0) {
-            state.lastAgentSummary = data.assistantMessage || "Model inspected state and made no changes.";
+            state.lastAgentSummary = String(data.assistantMessage || "Model inspected state and made no changes.");
             setBanner(state.lastAgentSummary, "info");
             return;
         }
         const revokedBefore = retireState.totalRevoked;
-        const applied = applyExternalPatch(ops, "agent", data.rationale || instruction, typeof data.baseRevision === "number" ? data.baseRevision : state.patchRevision);
+        const applied = applyExternalPatch(ops, "agent", String(data.rationale || instruction), typeof data.baseRevision === "number" ? data.baseRevision : state.patchRevision);
         if (applied.ok) {
             state.lastAgentSummary = `${data.assistantMessage || "Patched state."} (${ops.length} op(s) → Rev ${applied.nextRevision})`;
             state.agentInstructionDraft = "";
@@ -174,17 +185,17 @@ export async function runAgentPatch() {
         renderDynamicPanels();
     }
 }
-export async function consumeSseStream(resp, onEvent) {
+export async function consumeSseStream(resp: Response, onEvent: (eventName: string, data: Record<string, unknown>) => void): Promise<void> {
     if (!resp.body) {
         throw new Error("Streaming response body is unavailable.");
     }
     const reader = resp.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-    const processBlock = (block) => {
+    const processBlock = (block: string) => {
         const lines = block.split("\n");
         let eventName = "message";
-        const dataLines = [];
+        const dataLines: string[] = [];
         for (const rawLine of lines) {
             const line = rawLine.trimEnd();
             if (line.startsWith("event:"))
@@ -195,7 +206,7 @@ export async function consumeSseStream(resp, onEvent) {
         if (dataLines.length === 0)
             return;
         try {
-            const parsed = JSON.parse(dataLines.join("\n"));
+            const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
             onEvent(eventName, parsed);
         }
         catch (err) {
@@ -219,7 +230,7 @@ export async function consumeSseStream(resp, onEvent) {
     if (buffer.trim())
         processBlock(buffer);
 }
-export async function runBranch(label) {
+export async function runBranch(label: PlaygroundBranchId): Promise<void> {
     const branch = label === "A" ? state.branchA : state.branchB;
     if (!state.prompt.trim()) {
         setBanner("Enter a prompt before running the playground.", "warn");
@@ -268,7 +279,7 @@ export async function runBranch(label) {
             signal: controller.signal,
         });
         if (!resp.ok) {
-            const errData = (await resp.json().catch(() => ({})));
+            const errData = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
             const msg = String(errData.error || `Request failed (${resp.status})`);
             if (failExecutionVersion(retireState, label, versionId, msg)) {
                 setBanner(msg, "error");
@@ -292,7 +303,7 @@ export async function runBranch(label) {
                     return;
                 branch.outputText += chunk;
                 branch.outputTokensEst = estimateTokens(branch.outputText);
-                const outEl = domEl(`pgOutput${label}`);
+                const outEl = domEl<HTMLTextAreaElement>(`pgOutput${label}`);
                 if (outEl && document.activeElement !== outEl)
                     outEl.value = branch.outputText;
                 renderBranchMetrics(label, branch, activeChunks);
@@ -325,7 +336,7 @@ export async function runBranch(label) {
                     evidenceIds: activeChunks.map((c) => c.id),
                     sourceVersion: getSourceVersion(),
                     responseText: branch.outputText,
-                    model: branch.model,
+                    model: branch.model as PlaygroundCacheEntry["model"],
                     thinkingLevel: branch.thinkingLevel,
                     createdAt: new Date().toISOString(),
                 };
@@ -389,7 +400,7 @@ export async function runLivePeemJudge() {
                 evidence: activeChunks,
             }),
         });
-        const data = (await resp.json().catch(() => ({})));
+        const data = (await resp.json().catch(() => ({}))) as { error?: string; report?: PlaygroundPeemReport };
         if (!resp.ok) {
             setBanner(data.error || `Live PEEM judge failed (${resp.status})`, "error");
             return;
@@ -424,7 +435,7 @@ export async function runPeemRewrite() {
                 bidirectionalContext: buildLiveBidirectionalContext(),
             }),
         });
-        const data = (await resp.json().catch(() => ({})));
+        const data = (await resp.json().catch(() => ({}))) as { error?: string; rewrittenPrompt?: string; targetedAxes?: string[] };
         if (!resp.ok) {
             setBanner(data.error || `PEEM rewrite failed (${resp.status})`, "error");
             return;
@@ -444,17 +455,17 @@ export async function runPeemRewrite() {
 export function populateStaticSelectors() {
     const tplSelect = domEl("pgTemplateSelect");
     if (tplSelect) {
-        tplSelect.replaceChildren(...PLAYGROUND_TEMPLATES.map((t) => {
+        tplSelect.replaceChildren(...(PLAYGROUND_TEMPLATES as Array<{ id: string; title: string; category: string }>).map((t) => {
             const opt = makeEl("option", "", `${t.title} (${t.category})`);
             opt.value = t.id;
             return opt;
         }));
     }
-    for (const label of ["A", "B"]) {
+    for (const label of ["A", "B"] as const) {
         const modelSel = domEl(`pgModel${label}`);
         if (!modelSel)
             continue;
-        modelSel.replaceChildren(...PLAYGROUND_MODELS.map((m) => {
+        modelSel.replaceChildren(...(PLAYGROUND_MODELS as Array<{ id: string; label: string }>).map((m) => {
             const opt = makeEl("option", "", m.label);
             opt.value = m.id;
             return opt;
@@ -470,11 +481,11 @@ export function populateStaticSelectors() {
         }));
     }
 }
-export function loadMixIntoPlayground() {
+export function loadMixIntoPlayground(): void {
     if (!state.initialized)
         initPlayground();
     const catalog = buildAvailableEvidenceCatalog();
-    const picked = [];
+    const picked: PlaygroundEvidenceItem[] = [];
     for (const packName of selectedPacks) {
         const found = catalog.find((c) => c.id === packName);
         if (found)
@@ -507,39 +518,39 @@ export function bindEvents() {
     if (!root || root.dataset.bound === "1")
         return;
     root.dataset.bound = "1";
-    domEl("pgTemplateSelect")?.addEventListener("change", (evt) => {
-        const val = evt.target.value;
+    domEl("pgTemplateSelect")?.addEventListener("change", (evt: Event) => {
+        const val = (evt.target as HTMLSelectElement).value;
         applyTemplate(val);
     });
-    domEl("pgSystemInput")?.addEventListener("input", (evt) => {
-        state.systemInstruction = evt.target.value;
+    domEl("pgSystemInput")?.addEventListener("input", (evt: Event) => {
+        state.systemInstruction = (evt.target as HTMLTextAreaElement).value;
         revokeAllStreamsForEdit("system_instruction_changed", true);
         scheduleTextCommit("Edited system instruction");
         renderDynamicPanels();
     });
-    domEl("pgPromptInput")?.addEventListener("input", (evt) => {
-        state.prompt = evt.target.value;
+    domEl("pgPromptInput")?.addEventListener("input", (evt: Event) => {
+        state.prompt = (evt.target as HTMLTextAreaElement).value;
         // Volatile prompt edit revokes in-flight writes but keeps CacheWeaver static prefix warm!
         revokeAllStreamsForEdit("prompt_edited", false);
         scheduleTextCommit("Edited prompt task");
         renderDynamicPanels();
     });
-    domEl("pgStructuredToggle")?.addEventListener("change", (evt) => {
-        state.structuredOutput = evt.target.checked;
+    domEl("pgStructuredToggle")?.addEventListener("change", (evt: Event) => {
+        state.structuredOutput = (evt.target as HTMLInputElement).checked;
         revokeAllStreamsForEdit("schema_mode_changed", true);
         commitStateDelta("user", `${state.structuredOutput ? "Enabled" : "Disabled"} structured JSON output`);
         syncControlsToDom();
         renderDynamicPanels();
     });
-    domEl("pgSchemaInput")?.addEventListener("input", (evt) => {
-        state.jsonSchemaText = evt.target.value;
+    domEl("pgSchemaInput")?.addEventListener("input", (evt: Event) => {
+        state.jsonSchemaText = (evt.target as HTMLTextAreaElement).value;
         revokeAllStreamsForEdit("json_schema_changed", true);
         scheduleTextCommit("Edited JSON schema");
         renderDynamicPanels();
     });
-    domEl("pgRecallSlider")?.addEventListener("input", (evt) => {
+    domEl("pgRecallSlider")?.addEventListener("input", (evt: Event) => {
         const prevPrefixKey = getCurrentPrefixKey();
-        const pct = Number(evt.target.value || 90);
+        const pct = Number((evt.target as HTMLInputElement).value || 90);
         state.targetRecall = Math.max(0.5, Math.min(0.99, pct / 100));
         const valEl = domEl("pgRecallValue");
         if (valEl)
@@ -550,20 +561,20 @@ export function bindEvents() {
         scheduleTextCommit(`Set Conformal recall target to ${Math.round(state.targetRecall * 100)}%`);
         renderDynamicPanels();
     });
-    domEl("pgCacheWeaverToggle")?.addEventListener("change", (evt) => {
+    domEl("pgCacheWeaverToggle")?.addEventListener("change", (evt: Event) => {
         flushPendingTextCommit();
-        state.useCacheWeaver = evt.target.checked;
+        state.useCacheWeaver = (evt.target as HTMLInputElement).checked;
         revokeAllStreamsForEdit("cacheweaver_toggled", true);
         commitStateDelta("user", `${state.useCacheWeaver ? "Enabled" : "Disabled"} CacheWeaver prefix ordering`);
         renderDynamicPanels();
     });
-    domEl("pgSeedInput")?.addEventListener("input", (evt) => {
-        state.seedText = evt.target.value;
+    domEl("pgSeedInput")?.addEventListener("input", (evt: Event) => {
+        state.seedText = (evt.target as HTMLInputElement).value;
         scheduleTextCommit("Updated generation seed");
         renderDynamicPanels();
     });
     domEl("pgAddEvidenceBtn")?.addEventListener("click", () => {
-        const sel = domEl("pgAddEvidenceSelect");
+        const sel = domEl<HTMLSelectElement>("pgAddEvidenceSelect");
         if (!sel?.value)
             return;
         const catalog = buildAvailableEvidenceCatalog();
@@ -592,8 +603,8 @@ export function bindEvents() {
     domEl("pgRedoBtn")?.addEventListener("click", () => {
         redoNextPatch();
     });
-    root.addEventListener("keydown", (evt) => {
-        const target = evt.target;
+    root.addEventListener("keydown", (evt: KeyboardEvent) => {
+        const target = evt.target as HTMLElement | null;
         const tag = target?.tagName || "";
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT")
             return;
@@ -606,7 +617,7 @@ export function bindEvents() {
         }
     });
     domEl("pgSavePresetBtn")?.addEventListener("click", () => {
-        const nameInput = domEl("pgPresetNameInput");
+        const nameInput = domEl<HTMLInputElement>("pgPresetNameInput");
         const rawName = (nameInput?.value || "").trim();
         const fallbackName = state.prompt.slice(0, 32).trim() || "Saved Playground Preset";
         const name = rawName || fallbackName;
@@ -661,7 +672,7 @@ export function bindEvents() {
     domEl("pgCacheCheckBtn")?.addEventListener("click", () => {
         state.activeInspectorTab = "cache";
         const { activeChunks } = getProcessedEvidence();
-        const verdict = evaluateGroundedCacheGates(state.lastCacheEntry, state.prompt, activeChunks, getSourceVersion());
+        const verdict = evaluateGroundedCacheGates(state.lastCacheEntry as Parameters<typeof evaluateGroundedCacheGates>[0], state.prompt, activeChunks, getSourceVersion());
         setBanner(verdict.reason, verdict.safeToReuse ? "ok" : "warn");
         renderDynamicPanels();
     });
@@ -691,37 +702,37 @@ export function bindEvents() {
         renderDynamicPanels();
         setBanner("Cleared branch outputs.", "info");
     });
-    for (const label of ["A", "B"]) {
+    for (const label of ["A", "B"] as const) {
         const branch = label === "A" ? state.branchA : state.branchB;
         domEl(`pgStop${label}`)?.addEventListener("click", () => {
             stopBranchStream(label, "manual_stop", false);
             renderDynamicPanels();
         });
-        domEl(`pgModel${label}`)?.addEventListener("change", (evt) => {
+        domEl(`pgModel${label}`)?.addEventListener("change", (evt: Event) => {
             stopBranchStream(label, "model_changed", false);
-            branch.model = evt.target.value;
+            branch.model = (evt.target as HTMLSelectElement).value;
             branch.thinkingLevel = normalizeThinkingLevelForModel(branch.model, branch.thinkingLevel);
             commitStateDelta("user", `Branch ${label} model → ${branch.model}`);
             syncBranchControls(label, branch);
             renderDynamicPanels();
         });
-        domEl(`pgThink${label}`)?.addEventListener("change", (evt) => {
+        domEl(`pgThink${label}`)?.addEventListener("change", (evt: Event) => {
             stopBranchStream(label, "thinking_level_changed", false);
-            branch.thinkingLevel = evt.target.value;
+            branch.thinkingLevel = (evt.target as HTMLSelectElement).value;
             commitStateDelta("user", `Branch ${label} thinking → ${branch.thinkingLevel}`);
             renderDynamicPanels();
         });
-        domEl(`pgOutput${label}`)?.addEventListener("input", (evt) => {
-            branch.outputText = evt.target.value;
+        domEl(`pgOutput${label}`)?.addEventListener("input", (evt: Event) => {
+            branch.outputText = (evt.target as HTMLTextAreaElement).value;
             branch.outputTokensEst = estimateTokens(branch.outputText);
             branch.lastLivePeem = null;
             scheduleTextCommit(`Edited Branch ${label} output`);
             renderDynamicPanels();
         });
     }
-    document.querySelectorAll(".pg-tab-btn[data-pg-tab]").forEach((btn) => {
+    document.querySelectorAll<HTMLElement>(".pg-tab-btn[data-pg-tab]").forEach((btn) => {
         btn.addEventListener("click", () => {
-            const tab = (btn.dataset.pgTab || "peem");
+            const tab = (btn.dataset.pgTab || "peem") as PlaygroundInspectorTab;
             state.activeInspectorTab = tab;
             renderDynamicPanels();
         });
@@ -742,7 +753,7 @@ export function bindEvents() {
     domEl("pgDriveConfirmProceedBtn")?.addEventListener("click", () => {
         void confirmAndWriteDriveEntry();
     });
-    domEl("pgDriveConfirmModal")?.addEventListener("click", (evt) => {
+    domEl("pgDriveConfirmModal")?.addEventListener("click", (evt: Event) => {
         if (evt.target === domEl("pgDriveConfirmModal")) {
             closeDriveConfirmModal();
         }
@@ -754,17 +765,17 @@ export function initPlayground() {
         return;
     }
     state.initialized = true;
-    state.presets = loadStoredJson(PLAYGROUND_PRESETS_KEY, []);
-    state.recentSequences = loadStoredJson(PLAYGROUND_SEQ_KEY, [
+    state.presets = loadStoredJson<PlaygroundPreset[]>(PLAYGROUND_PRESETS_KEY, []);
+    state.recentSequences = loadStoredJson<string[][]>(PLAYGROUND_SEQ_KEY, [
         ["distilled-all", "sbi-po-oral-02"],
         ["distilled-all", "interview-drill-2026-12-20"],
     ]);
-    state.lastCacheEntry = loadStoredJson(PLAYGROUND_CACHE_KEY, null);
-    state.driveConfig = normalizeDriveBridgeConfig(loadStoredJson(PLAYGROUND_DRIVE_CFG_KEY, DEFAULT_DRIVE_BRIDGE_CONFIG));
-    state.driveQueue = loadStoredJson(PLAYGROUND_DRIVE_QUEUE_KEY, []);
-    state.driveLinkedDoc = loadStoredJson(PLAYGROUND_DRIVE_LINKED_KEY, null);
-    state.dimSteerAxes = normalizeDimSteerAxes(loadStoredJson(PLAYGROUND_DIMSTEER_KEY, DEFAULT_DIMSTEER_AXES));
-    state.duetLoop = sanitizeDuetContextLoop(loadStoredJson(PLAYGROUND_DUET_LOOP_KEY, null));
+    state.lastCacheEntry = loadStoredJson<PlaygroundCacheEntry | null>(PLAYGROUND_CACHE_KEY, null);
+    state.driveConfig = normalizeDriveBridgeConfig(loadStoredJson<Record<string, unknown>>(PLAYGROUND_DRIVE_CFG_KEY, DEFAULT_DRIVE_BRIDGE_CONFIG)) as PlaygroundDriveConfig;
+    state.driveQueue = loadStoredJson<PlaygroundDriveQueueEntry[]>(PLAYGROUND_DRIVE_QUEUE_KEY, []);
+    state.driveLinkedDoc = loadStoredJson<PlaygroundDriveLinkedDoc | null>(PLAYGROUND_DRIVE_LINKED_KEY, null);
+    state.dimSteerAxes = normalizeDimSteerAxes(loadStoredJson<Partial<PlaygroundDimSteerAxes>>(PLAYGROUND_DIMSTEER_KEY, DEFAULT_DIMSTEER_AXES)) as PlaygroundDimSteerAxes;
+    state.duetLoop = sanitizeDuetContextLoop(loadStoredJson<Record<string, unknown> | null>(PLAYGROUND_DUET_LOOP_KEY, null));
     subscribeWorkspaceAuthChanges(() => {
         if (state.activeInspectorTab === "drive") {
             renderDynamicPanels();
@@ -779,13 +790,13 @@ export function initPlayground() {
     ];
     const preferred = preferredIds
         .map((id) => catalog.find((c) => c.id === id))
-        .filter((c) => Boolean(c));
+        .filter((c): c is PlaygroundEvidenceItem => Boolean(c));
     state.evidence = preferred.length >= 2 ? preferred : catalog.slice(0, 4);
     populateStaticSelectors();
     bindEvents();
-    const storedLog = loadStoredJson(PLAYGROUND_PATCH_LOG_KEY, null);
+    const storedLog = loadStoredJson<{ baseline?: PlaygroundSnapshot; entries?: PlaygroundPatchLogEntry[]; conflictCount?: number } | null>(PLAYGROUND_PATCH_LOG_KEY, null);
     if (storedLog && storedLog.baseline && Array.isArray(storedLog.entries) && storedLog.entries.length > 0) {
-        state.baselineSnapshot = cloneSnapshot(storedLog.baseline);
+        state.baselineSnapshot = cloneSnapshot(storedLog.baseline) as PlaygroundSnapshot;
         state.patchLog = storedLog.entries.slice(-MAX_PATCH_LOG_ENTRIES);
         state.patchConflictCount = Number(storedLog.conflictCount || 0);
         const replayed = replayPatchLog(state.baselineSnapshot, state.patchLog);
@@ -793,17 +804,17 @@ export function initPlayground() {
             hydrateFromSnapshot(replayed.snapshot);
             const hasDimSteerOps = state.patchLog.some((e) => !e.undone && e.ops.some((op) => op.path.startsWith("/dimSteerAxes")));
             if (!hasDimSteerOps) {
-                const savedAxes = loadStoredJson(PLAYGROUND_DIMSTEER_KEY, null);
+                const savedAxes = loadStoredJson<Partial<PlaygroundDimSteerAxes> | null>(PLAYGROUND_DIMSTEER_KEY, null);
                 if (savedAxes) {
-                    state.dimSteerAxes = normalizeDimSteerAxes(savedAxes);
+                    state.dimSteerAxes = normalizeDimSteerAxes(savedAxes) as PlaygroundDimSteerAxes;
                     state.baselineSnapshot = cloneSnapshot({
                         ...state.baselineSnapshot,
                         dimSteerAxes: state.dimSteerAxes,
-                    });
+                    }) as PlaygroundSnapshot;
                     replayed.snapshot = cloneSnapshot({
                         ...replayed.snapshot,
                         dimSteerAxes: state.dimSteerAxes,
-                    });
+                    }) as unknown as typeof replayed.snapshot;
                 }
             }
             state.lastCommittedSnapshot = replayed.snapshot;

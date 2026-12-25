@@ -412,7 +412,15 @@ export function renderMcpAppsPane(): void {
           ? (activeStudyArtifact.pedagogyPlan as WorkbenchPedagogyPlan)
           : null;
       const consistency = checkSymbolLedgerConsistency({
-        symbolLedger: rawLedger,
+        symbolLedger: rawLedger.map((entry, idx) => ({
+          id: entry.id || `sym_${idx}`,
+          symbol: entry.symbol || "",
+          meaning: entry.meaning || "",
+          colorToken: (entry.colorToken || "slate") as "slate" | "blue" | "amber" | "green" | "teal" | "rose",
+          colorHex: entry.colorHex || "#64748b",
+          units: entry.units || "",
+          role: (entry.role || "variable") as "baseline" | "rate" | "intermediate" | "output" | "cross_term" | "parameter" | "variable",
+        })),
         concepts: Array.isArray(activeStudyArtifact.concepts) ? activeStudyArtifact.concepts : [],
         steps: Array.isArray(activeStudyArtifact.steps) ? activeStudyArtifact.steps : [],
         chartSeries: Array.isArray(activeStudyArtifact.chartSeries) ? activeStudyArtifact.chartSeries : [],

@@ -1,15 +1,115 @@
-// @ts-nocheck
-// Restored from compiled artifact: dist/server/routes/playground.js
+import type { Express, Request, Response } from 'express';
 import { formatGeminiError, unwrapGeminiError } from '../../../server-keys.mjs';
-import { auditCiteGuardSentences, buildCacheSafeBlockLayout, buildEvidenceContextBlock, buildPeemJudgeSchema, buildPromptRewriteInstruction, estimateTokens, evaluatePeemHeuristic, getModelSpec, normalizeThinkingLevelForModel, } from '../../research/studio/playground-core.js';
-import { ALLOWED_PATCH_PATHS, applyJsonPatchWithLog, buildTwoWayPatchTools, cloneSnapshot, } from '../../research/studio/playground-patch.js';
+import {
+    auditCiteGuardSentences,
+    buildCacheSafeBlockLayout,
+    buildEvidenceContextBlock,
+    buildPeemJudgeSchema,
+    buildPromptRewriteInstruction,
+    estimateTokens,
+    evaluatePeemHeuristic,
+    getModelSpec,
+    normalizeThinkingLevelForModel,
+    type PlaygroundEvidenceChunk,
+    type PlaygroundModelId,
+} from '../../research/studio/playground-core.js';
+import {
+    ALLOWED_PATCH_PATHS,
+    applyJsonPatchWithLog,
+    buildTwoWayPatchTools,
+    cloneSnapshot,
+    type JsonPatchOp,
+    type PatchConflict,
+    type PatchLogEntry,
+} from '../../research/studio/playground-patch.js';
 import { computeCachePrefixKey } from '../../research/studio/playground-retire.js';
-import { MCP_WEB_SINGLE_TOOL_NAME, buildBidirectionalContextBlock, buildMcpWebSingleToolSchema, handleMcpWebJsonRpc, sanitizeBidirectionalContext, sanitizeKnowledgePacks, } from '../../research/studio/playground-mcp-web.js';
-import { buildDimSteerRewriteGuidance, countActiveAxisSteers, normalizeDimSteerAxes, } from '../../research/studio/playground-dimsteer.js';
+import {
+    MCP_WEB_SINGLE_TOOL_NAME,
+    buildBidirectionalContextBlock,
+    buildMcpWebSingleToolSchema,
+    handleMcpWebJsonRpc,
+    sanitizeBidirectionalContext,
+    sanitizeKnowledgePacks,
+    type BidirectionalEditContext,
+    type DuetSteeringSummary,
+    type McpWebJsonRpcRequest,
+    type McpWebKnowledgePackItem,
+    type McpWebSnapshotLike,
+    type McpWebToolCallRequest,
+} from '../../research/studio/playground-mcp-web.js';
+import {
+    buildDimSteerRewriteGuidance,
+    countActiveAxisSteers,
+    normalizeDimSteerAxes,
+} from '../../research/studio/playground-dimsteer.js';
+import type { ServerRuntimeContext } from '../types.js';
+
+interface RelayCallLogEntry {
+    id: string;
+    method: string;
+    action: string;
+    ok: boolean;
+    timestamp: string;
+}
+
+interface RelayPendingCommand {
+    commandId: string;
+    request: McpWebToolCallRequest;
+    createdAt: string;
+}
+
+interface PlaygroundMcpWebRelayState {
+    revision: number;
+    snapshot: McpWebSnapshotLike;
+    history: PatchLogEntry[];
+    knowledgePacks: McpWebKnowledgePackItem[];
+    bidirectionalContext: BidirectionalEditContext | null;
+    activeStreams: number;
+    pendingDriveQueue: number;
+    steering: DuetSteeringSummary | undefined;
+    lastSyncedAt: string;
+    pendingCommands: RelayPendingCommand[];
+    callLog: RelayCallLogEntry[];
+}
+
+interface InteractionContentBlock {
+    type?: string;
+    text?: string;
+}
+
+interface InteractionStep {
+    type?: string;
+    summary?: InteractionContentBlock[];
+    name?: string;
+    id?: string;
+    arguments?: unknown;
+    call_id?: string;
+    result?: string;
+    content?: InteractionContentBlock[];
+}
+
+interface InteractionStreamEvent {
+    event_type?: string;
+    interaction?: { id?: string };
+    delta?: { type?: string; text?: string; summary?: InteractionContentBlock[] };
+}
+
+interface InteractionResponse {
+    id?: string;
+    output_text?: string;
+    steps?: InteractionStep[];
+}
+
+interface InteractionsClientLike {
+    interactions?: {
+        create?: (payload: Record<string, unknown>) => Promise<InteractionResponse | AsyncIterable<InteractionStreamEvent>>;
+    };
+}
+
 const MAX_RELAY_WORKSPACES = 32;
 const MAX_RELAY_COMMANDS = 16;
 const MAX_RELAY_LOG = 24;
-function resolveTurnBidirectionalContext(body, relay) {
+function resolveTurnBidirectionalContext(body: Record<string, unknown>, relay: PlaygroundMcpWebRelayState | null) {
     const fromBody = sanitizeBidirectionalContext(body.bidirectionalContext);
     const context = fromBody ?? relay?.bidirectionalContext ?? null;
     return {
@@ -17,7 +117,7 @@ function resolveTurnBidirectionalContext(body, relay) {
         block: buildBidirectionalContextBlock(context),
     };
 }
-function recordRelayCall(relay, method, action, ok) {
+function recordRelayCall(relay: PlaygroundMcpWebRelayState, method: string, action: string, ok: boolean): void {
     relay.callLog.unshift({
         id: `mcall_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
         method: method.slice(0, 48),
@@ -29,14 +129,14 @@ function recordRelayCall(relay, method, action, ok) {
         relay.callLog.length = MAX_RELAY_LOG;
     }
 }
-function sanitizeEvidence(raw) {
+function sanitizeEvidence(raw: unknown): PlaygroundEvidenceChunk[] {
     if (!Array.isArray(raw))
         return [];
-    const out = [];
+    const out: PlaygroundEvidenceChunk[] = [];
     for (const item of raw.slice(0, 12)) {
         if (!item || typeof item !== 'object')
             continue;
-        const rec = item;
+        const rec = item as Record<string, unknown>;
         const id = String(rec.id || '').trim().slice(0, 80);
         const title = String(rec.title || id || 'Source').trim().slice(0, 160);
         const subject = String(rec.subject || 'KB').trim().slice(0, 80);
@@ -55,25 +155,25 @@ function sanitizeEvidence(raw) {
     }
     return out;
 }
-function parseOptionalJsonSchema(raw) {
+function parseOptionalJsonSchema(raw: unknown): { ok: true; schema?: Record<string, unknown> } | { ok: false; error: string } {
     if (typeof raw !== 'string' || !raw.trim())
         return { ok: true };
     try {
-        const parsed = JSON.parse(raw);
+        const parsed = JSON.parse(raw) as unknown;
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
             return { ok: false, error: 'JSON schema must be an object with non-empty properties.' };
         }
-        return { ok: true, schema: parsed };
+        return { ok: true, schema: parsed as Record<string, unknown> };
     }
     catch (err) {
         return { ok: false, error: `Invalid JSON schema: ${err instanceof Error ? err.message : String(err)}` };
     }
 }
-function extractThoughtSummary(steps) {
+function extractThoughtSummary(steps: unknown): string {
     if (!Array.isArray(steps))
         return '';
-    const parts = [];
-    for (const step of steps) {
+    const parts: string[] = [];
+    for (const step of steps as InteractionStep[]) {
         if (step?.type !== 'thought' || !Array.isArray(step.summary))
             continue;
         const text = step.summary
@@ -85,17 +185,17 @@ function extractThoughtSummary(steps) {
     }
     return parts.join('\n\n').slice(0, 4000);
 }
-function resolveRequestedModel(rawModel) {
+function resolveRequestedModel(rawModel: unknown): PlaygroundModelId {
     return getModelSpec(String(rawModel || 'gemini-helium')).id;
 }
-function errorStatusCode(err) {
+function errorStatusCode(err: unknown): number {
     const info = unwrapGeminiError(err);
     const code = Number(info?.code || 0);
     if (code >= 400 && code < 600)
         return code;
     return 502;
 }
-function formatPlaygroundUpstreamError(err, model) {
+function formatPlaygroundUpstreamError(err: unknown, model: string): string {
     const info = unwrapGeminiError(err);
     const code = Number(info?.code || 0);
     if (code === 400 || code === 403) {
@@ -106,11 +206,11 @@ function formatPlaygroundUpstreamError(err, model) {
     }
     return formatGeminiError(err) || (err instanceof Error ? err.message : `Upstream error calling ${model}`);
 }
-export function registerPlaygroundRoutes(app, ctx) {
-    const mcpWebRelays = new Map();
-    const activeStreamVersions = new Map();
-    const streamVersionKey = (workspaceId, branchId) => `${workspaceId}:${branchId}`;
-    function getOrCreateRelay(workspaceId) {
+export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext): void {
+    const mcpWebRelays = new Map<string, PlaygroundMcpWebRelayState>();
+    const activeStreamVersions = new Map<string, number>();
+    const streamVersionKey = (workspaceId: string, branchId: string) => `${workspaceId}:${branchId}`;
+    function getOrCreateRelay(workspaceId: string): PlaygroundMcpWebRelayState {
         const existing = mcpWebRelays.get(workspaceId);
         if (existing)
             return existing;
@@ -119,7 +219,7 @@ export function registerPlaygroundRoutes(app, ctx) {
             if (oldestKey)
                 mcpWebRelays.delete(oldestKey);
         }
-        const created = {
+        const created: PlaygroundMcpWebRelayState = {
             revision: 0,
             snapshot: {},
             history: [],
@@ -152,7 +252,9 @@ export function registerPlaygroundRoutes(app, ctx) {
         const evidence = sanitizeEvidence(body.evidence);
         const seedRaw = body.seed;
         const seed = typeof seedRaw === 'number' && Number.isFinite(seedRaw) ? Math.trunc(seedRaw) : undefined;
-        const schemaCheck = structuredOutput ? parseOptionalJsonSchema(jsonSchemaText) : { ok: true };
+        const schemaCheck: { ok: true; schema?: Record<string, unknown> } | { ok: false; error: string } = structuredOutput
+            ? parseOptionalJsonSchema(jsonSchemaText)
+            : { ok: true };
         if (!schemaCheck.ok) {
             return res.status(400).json({ error: schemaCheck.error });
         }
@@ -221,13 +323,13 @@ export function registerPlaygroundRoutes(app, ctx) {
                 const client = (await ctx.getServerAiClient({
                     slotIndex: entry.idx,
                     apiKey: entry.apiKey,
-                }));
+                })) as InteractionsClientLike;
                 if (!client?.interactions?.create)
                     continue;
-                const genConfig = { thinking_level: thinkingLevel };
+                const genConfig: Record<string, unknown> = { thinking_level: thinkingLevel };
                 if (seed !== undefined)
                     genConfig.seed = seed;
-                const payload = {
+                const payload: Record<string, unknown> = {
                     model,
                     input: inputText,
                     generation_config: genConfig,
@@ -242,7 +344,7 @@ export function registerPlaygroundRoutes(app, ctx) {
                 }
                 const startedAt = Date.now();
                 try {
-                    const interaction = await client.interactions.create(payload);
+                    const interaction = (await client.interactions.create(payload)) as InteractionResponse;
                     if (versionId !== undefined && (activeStreamVersions.get(vKey) ?? 0) > versionId) {
                         return res.status(409).json({
                             ok: false,
@@ -339,11 +441,11 @@ export function registerPlaygroundRoutes(app, ctx) {
             const client = (await ctx.getServerAiClient({
                 slotIndex: entry.idx,
                 apiKey: entry.apiKey,
-            }));
+            })) as InteractionsClientLike;
             if (!client?.interactions?.create)
                 continue;
             try {
-                const interaction = await client.interactions.create({
+                const interaction = (await client.interactions.create({
                     model,
                     input: judgeInput,
                     generation_config: { thinking_level: 'low' },
@@ -353,10 +455,10 @@ export function registerPlaygroundRoutes(app, ctx) {
                         schema: buildPeemJudgeSchema(),
                     },
                     store: false,
-                });
+                })) as InteractionResponse;
                 const raw = String(interaction?.output_text ?? '').trim();
-                const parsed = JSON.parse(raw);
-                const axes = Array.isArray(parsed.axes) ? parsed.axes : [];
+                const parsed = JSON.parse(raw) as Record<string, unknown>;
+                const axes = Array.isArray(parsed.axes) ? (parsed.axes as Array<Record<string, unknown>>) : [];
                 const weakestAxes = [...axes].sort((a, b) => Number(a.score) - Number(b.score)).slice(0, 3);
                 const report = {
                     overallScore: Number(parsed.overall_score || 0),
@@ -420,17 +522,17 @@ export function registerPlaygroundRoutes(app, ctx) {
             const client = (await ctx.getServerAiClient({
                 slotIndex: entry.idx,
                 apiKey: entry.apiKey,
-            }));
+            })) as InteractionsClientLike;
             if (!client?.interactions?.create)
                 continue;
             try {
-                const interaction = await client.interactions.create({
+                const interaction = (await client.interactions.create({
                     model,
                     system_instruction: rewriteSystem,
                     input: biTurn.block ? `Original prompt:\n${prompt}\n\n${biTurn.block}` : `Original prompt:\n${prompt}`,
                     generation_config: { thinking_level: 'low' },
                     store: false,
-                });
+                })) as InteractionResponse;
                 const rewrittenPrompt = String(interaction?.output_text ?? '').trim();
                 tracker.markSuccess(entry.idx);
                 return res.json({
@@ -469,18 +571,18 @@ export function registerPlaygroundRoutes(app, ctx) {
             ? Math.max(0, Math.trunc(Number(body.revision)))
             : 0;
         const rawHistory = Array.isArray(body.history) ? body.history.slice(-30) : [];
-        const catalog = Array.isArray(body.evidenceCatalog)
+        const catalog: Array<{ id: string; title: string }> = Array.isArray(body.evidenceCatalog)
             ? body.evidenceCatalog
                 .slice(0, 24)
-                .map((item) => {
+                .map((item: unknown) => {
                 if (!item || typeof item !== 'object')
                     return null;
-                const rec = item;
+                const rec = item as Record<string, unknown>;
                 const id = String(rec.id || '').trim().slice(0, 80);
                 const title = String(rec.title || id).trim().slice(0, 120);
                 return id ? { id, title } : null;
             })
-                .filter((x) => Boolean(x))
+                .filter((x: { id: string; title: string } | null): x is { id: string; title: string } => Boolean(x))
             : [];
         const quota = await ctx.enforceTenantQuotaForRequest(tenant.workspaceId);
         if (!quota.allowed) {
@@ -514,15 +616,15 @@ export function registerPlaygroundRoutes(app, ctx) {
             const client = (await ctx.getServerAiClient({
                 slotIndex: entry.idx,
                 apiKey: entry.apiKey,
-            }));
+            })) as InteractionsClientLike;
             if (!client?.interactions?.create)
                 continue;
             let workingSnapshot = cloneSnapshot(snapshotStart);
             let workingRevision = initialRevision;
-            const appliedOps = [];
-            const reverseOps = [];
-            const allConflicts = [];
-            const toolCalls = [];
+            const appliedOps: JsonPatchOp[] = [];
+            const reverseOps: JsonPatchOp[] = [];
+            const allConflicts: PatchConflict[] = [];
+            const toolCalls: Array<{ name: string; ok: boolean; detail: string }> = [];
             let rationale = '';
             const userTurnParts = [
                 `Current revision: ${initialRevision}`,
@@ -532,7 +634,7 @@ export function registerPlaygroundRoutes(app, ctx) {
                 userTurnParts.push(biTurn.block);
             }
             userTurnParts.push(`User request: ${instruction}`);
-            const transcript = [
+            const transcript: InteractionStep[] = [
                 {
                     type: 'user_input',
                     content: [
@@ -546,14 +648,14 @@ export function registerPlaygroundRoutes(app, ctx) {
             try {
                 let finalText = '';
                 for (let turn = 0; turn < 3; turn += 1) {
-                    const interaction = await client.interactions.create({
+                    const interaction = (await client.interactions.create({
                         model,
                         system_instruction: systemInstruction,
-                        input: turn === 0 ? transcript[0].content[0].text : transcript,
+                        input: turn === 0 ? (transcript[0].content?.[0]?.text ?? '') : transcript,
                         tools,
                         generation_config: { thinking_level: 'low' },
                         store: false,
-                    });
+                    })) as InteractionResponse;
                     const steps = Array.isArray(interaction?.steps) ? interaction.steps : [];
                     for (const st of steps) {
                         transcript.push(st);
@@ -566,12 +668,15 @@ export function registerPlaygroundRoutes(app, ctx) {
                     for (const call of fnCalls) {
                         const name = String(call.name || '');
                         const callId = String(call.id || `call-${turn}-${toolCalls.length}`);
-                        const args = call.arguments && typeof call.arguments === 'object' && !Array.isArray(call.arguments)
-                            ? call.arguments
+                        const args: Record<string, unknown> = call.arguments && typeof call.arguments === 'object' && !Array.isArray(call.arguments)
+                            ? (call.arguments as Record<string, unknown>)
                             : typeof call.arguments === 'string'
                                 ? (() => {
                                     try {
-                                        return JSON.parse(call.arguments);
+                                        const parsedArgs = JSON.parse(call.arguments) as unknown;
+                                        return parsedArgs && typeof parsedArgs === 'object' && !Array.isArray(parsedArgs)
+                                            ? (parsedArgs as Record<string, unknown>)
+                                            : {};
                                     }
                                     catch (parseErr) {
                                         void parseErr;
@@ -579,7 +684,7 @@ export function registerPlaygroundRoutes(app, ctx) {
                                     }
                                 })()
                                 : {};
-                        let toolOutput;
+                        let toolOutput: Record<string, unknown>;
                         if (name === 'read_playground_state') {
                             const includeOutputs = Boolean(args.includeOutputs);
                             const snap = cloneSnapshot(workingSnapshot);
@@ -709,7 +814,9 @@ export function registerPlaygroundRoutes(app, ctx) {
         const evidence = sanitizeEvidence(body.evidence);
         const seedRaw = body.seed;
         const seed = typeof seedRaw === 'number' && Number.isFinite(seedRaw) ? Math.trunc(seedRaw) : undefined;
-        const schemaCheck = structuredOutput ? parseOptionalJsonSchema(jsonSchemaText) : { ok: true };
+        const schemaCheck: { ok: true; schema?: Record<string, unknown> } | { ok: false; error: string } = structuredOutput
+            ? parseOptionalJsonSchema(jsonSchemaText)
+            : { ok: true };
         if (!schemaCheck.ok) {
             res.status(400).json({ error: schemaCheck.error });
             return;
@@ -748,7 +855,7 @@ export function registerPlaygroundRoutes(app, ctx) {
         };
         req.on('close', onClose);
         res.on('close', onClose);
-        const writeEvent = (eventName, data) => {
+        const writeEvent = (eventName: string, data: Record<string, unknown>) => {
             if (clientClosed || res.writableEnded)
                 return;
             res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -810,13 +917,13 @@ export function registerPlaygroundRoutes(app, ctx) {
                 const client = (await ctx.getServerAiClient({
                     slotIndex: entry.idx,
                     apiKey: entry.apiKey,
-                }));
+                })) as InteractionsClientLike;
                 if (!client?.interactions?.create)
                     continue;
-                const genConfig = { thinking_level: thinkingLevel };
+                const genConfig: Record<string, unknown> = { thinking_level: thinkingLevel };
                 if (seed !== undefined)
                     genConfig.seed = seed;
-                const payload = {
+                const payload: Record<string, unknown> = {
                     model,
                     input: inputText,
                     generation_config: genConfig,
@@ -831,13 +938,13 @@ export function registerPlaygroundRoutes(app, ctx) {
                         : { type: 'text', mime_type: 'application/json' };
                 }
                 const startedAt = Date.now();
-                let firstTokenMs;
+                let firstTokenMs: number | undefined;
                 let interactionId = '';
                 let fullText = '';
                 let thoughtText = '';
                 try {
-                    const streamUnknown = (await client.interactions.create(payload));
-                    const streamIterable = streamUnknown;
+                    const streamUnknown = await client.interactions.create(payload);
+                    const streamIterable = streamUnknown as AsyncIterable<InteractionStreamEvent>;
                     if (!streamIterable || typeof streamIterable[Symbol.asyncIterator] !== 'function') {
                         throw new Error('Upstream Interactions API did not return an async stream.');
                     }
@@ -1020,7 +1127,7 @@ export function registerPlaygroundRoutes(app, ctx) {
             return;
         }
         const relay = getOrCreateRelay(tenant.workspaceId);
-        const payload = (req.body && typeof req.body === 'object' ? req.body : {});
+        const payload = (req.body && typeof req.body === 'object' ? req.body : {}) as McpWebJsonRpcRequest;
         const method = String(payload.method || '').trim();
         const rpcResp = handleMcpWebJsonRpc(payload, {
             revision: relay.revision,
@@ -1033,7 +1140,14 @@ export function registerPlaygroundRoutes(app, ctx) {
             recentEdits: relay.bidirectionalContext?.recentEdits,
         });
         if (method === 'tools/call') {
-            const result = rpcResp.result;
+            const result = rpcResp.result as {
+                action?: string;
+                isError?: boolean;
+                nextSnapshot?: McpWebSnapshotLike;
+                nextRevision?: number;
+                appliedEntry?: PatchLogEntry;
+                normalizedRequest?: McpWebToolCallRequest;
+            } | undefined;
             const action = result?.action || 'unknown';
             const ok = Boolean(rpcResp.result && !result?.isError);
             recordRelayCall(relay, method, action, ok);

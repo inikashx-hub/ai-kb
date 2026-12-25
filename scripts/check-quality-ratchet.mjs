@@ -25,6 +25,7 @@ export function measureQualityMetrics() {
     ({ rel }) => /\.(ts|mjs|js)$/.test(rel) && !/\.test\.(ts|mjs|js)$/.test(rel) && !rel.endsWith('.d.ts')
   );
   let anyCount = 0;
+  let tsNoCheck = 0;
   let emptyCatch = 0;
   let innerHtml = 0;
   let topSingletons = 0;
@@ -33,6 +34,9 @@ export function measureQualityMetrics() {
     const txt = fs.readFileSync(full, 'utf8');
     if (rel.endsWith('.ts')) {
       anyCount += (txt.match(/(?::\s*any\b|\bas\s+any\b|<any>)/g) || []).length;
+      if (/^\s*\/\/\s*@ts-nocheck\b/m.test(txt)) {
+        tsNoCheck += 1;
+      }
     }
     emptyCatch += (
       txt.match(
@@ -44,7 +48,7 @@ export function measureQualityMetrics() {
     topSingletons += (txt.match(/^(?:export\s+)?const\s+[A-Za-z0-9_]+\s*=\s*new\s+(?:Map|Set)\s*\(/gm) || []).length;
   }
 
-  return { fileCount: files.length, anyCount, emptyCatch, innerHtml, topSingletons };
+  return { fileCount: files.length, anyCount, tsNoCheck, emptyCatch, innerHtml, topSingletons };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -54,7 +58,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   const baseline = JSON.parse(fs.readFileSync(BASELINE_PATH, 'utf8'));
   const current = measureQualityMetrics();
-  const keys = ['anyCount', 'emptyCatch', 'innerHtml', 'topSingletons'];
+  const keys = ['anyCount', 'tsNoCheck', 'emptyCatch', 'innerHtml', 'topSingletons'];
   const regressions = [];
   const improvements = [];
 

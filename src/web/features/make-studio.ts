@@ -74,10 +74,8 @@ function setMakeNotice(msg: string, tone = "info"): void {
 
 function getAllDeliverablesCatalog(): any {
   const rawCatalog = buildMakeDeliverablesCatalog({
-    artifacts: getAllWorkspaceArtifacts(),
-    threads: loadProjectThreads(),
-    outbox: appState.edgeOutboxItems || [],
-    routines: appState.edgeRoutines || [],
+    customArtifacts: getAllWorkspaceArtifacts(),
+    outboxItems: appState.edgeOutboxItems || [],
   });
   return Array.isArray(rawCatalog) ? rawCatalog : rawCatalog?.items || [];
 }
@@ -125,7 +123,7 @@ function renderDeliverableComments(item: any): void {
   if (refineBtn) refineBtn.classList.toggle("hidden", openCount === 0);
 
   if (anchorSel) {
-    const blocks = extractDeliverableBlocks(item.content || "", item.type || "markdown");
+    const blocks = extractDeliverableBlocks(item);
     const opts = Array.isArray(blocks) && blocks.length ? blocks : [{ id: "all", label: "Entire Deliverable" }];
     anchorSel.innerHTML = opts
       .map((b: any) => `<option value="${escapeHtml(b.id || b.label)}">${escapeHtml(b.label || b.id)}</option>`)
@@ -698,7 +696,7 @@ export function initAndRenderMake(): void {
         setMakeNotice(built?.error || "Describe what to create first.", "err");
         return;
       }
-      void runMakePrompt({ prompt: built.prompt, title, format });
+      void runMakePrompt({ prompt: built.userText || "", title, format });
     });
 
     domEl("makeModePreviewBtn")?.addEventListener("click", () => {
@@ -744,15 +742,15 @@ export function initAndRenderMake(): void {
       const item = getSelectedDeliverable(getAllDeliverablesCatalog());
       if (!item) return;
       const comments = getArtifactState(item.id)?.comments || [];
-      const built = buildCommentGroundedRefinePrompt(item, comments);
-      if (built?.prompt) void runMakePrompt({ prompt: built.prompt, title: item.title, format: item.type });
+      const built = buildCommentGroundedRefinePrompt({ deliverable: item, comments });
+      if (built?.userText) void runMakePrompt({ prompt: built.userText, title: item.title, format: item.type });
     });
     domEl("makeRefineSubmitBtn")?.addEventListener("click", () => {
       const item = getSelectedDeliverable(getAllDeliverablesCatalog());
       const instruction = String((domEl("makeRefineInput") as HTMLInputElement | null)?.value || "").trim();
       if (!item || !instruction) return;
-      const built = buildMakeRefinementPrompt({ artifact: item, instruction });
-      if (built?.prompt) void runMakePrompt({ prompt: built.prompt, title: item.title, format: item.type });
+      const built = buildMakeRefinementPrompt({ deliverable: item, instruction });
+      if (built?.userText) void runMakePrompt({ prompt: built.userText, title: item.title, format: item.type });
     });
 
     domEl("makeViewerCopyBtn")?.addEventListener("click", (e: any) => {
@@ -766,13 +764,13 @@ export function initAndRenderMake(): void {
       downloadBinaryFile(
         info?.filename || `${item.title || "deliverable"}.txt`,
         new TextEncoder().encode(item.content || ""),
-        info?.mimeType || "text/plain"
+        info?.mime || "text/plain"
       );
     });
     domEl("makeViewerDocxBtn")?.addEventListener("click", () => {
       const item = getSelectedDeliverable(getAllDeliverablesCatalog());
       if (!item) return;
-      downloadBinaryFile(`${item.title || "brief"}.docx`, buildDocxBytes(item.content || "", item.title), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+      downloadBinaryFile(`${item.title || "brief"}.docx`, buildDocxBytes(item), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
     });
     domEl("makeViewerPptxBtn")?.addEventListener("click", () => {
       const item = getSelectedDeliverable(getAllDeliverablesCatalog());

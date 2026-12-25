@@ -360,7 +360,7 @@ export async function executeThreadTurn(
         isStreaming: false,
       });
       thread = evpiPair.thread || thread;
-      const evpiModelNode = evpiPair.modelNode || evpiPair;
+      const evpiModelNode = (evpiPair.modelNode || evpiPair) as Record<string, unknown>;
       evpiModelNode.toolEvents = [
         {
           id: evpiApprovalId,
@@ -370,7 +370,7 @@ export async function executeThreadTurn(
           detail: `EVPI ${Math.round((evpiGate.evpi || 0) * 100)}% (${evpiGate.preferenceKind})`,
         },
       ];
-      applyToolApprovalToThread(thread, evpiModelNode.id, {
+      applyToolApprovalToThread(thread, String(evpiModelNode.id || ""), {
         approvalId: evpiApprovalId,
         kind: "preference_choice",
         category: "evpi_clarification",
@@ -493,7 +493,7 @@ export async function executeThreadTurn(
           primaryModel: "gemini-3.5-flash-lite",
         });
         modelNode.text = gen.text;
-        modelNode.model = gen.model;
+        (modelNode as Record<string, unknown>).model = gen.model;
       } else {
         const errData = await resp.json().catch(() => ({}));
         modelNode.text = errData?.error || `Server AI unavailable (HTTP ${resp.status}). Add a Gemini API key in Keys tab or configure GEMINI_API_KEY.`;

@@ -460,7 +460,7 @@ export function renderStandingRulesSection(): void {
   }
   if (mActive) mActive.textContent = String(metrics.activeCount || 0);
   if (mAuto) mAuto.textContent = String(metrics.autoApprovedToday || 0);
-  if (mTaint) mTaint.textContent = String(metrics.taintedSuspendedCount || 0);
+  if (mTaint) mTaint.textContent = String(metrics.taintSuspendedCount || 0);
   if (mLocked) mLocked.textContent = String(lockedCount);
 
   if (presetsEl) {
@@ -1082,10 +1082,14 @@ export function renderTasksView(opts: { skipReconcile?: boolean } = {}): void {
   const reminders = Array.isArray(appState.edgeReminders) ? appState.edgeReminders : [];
   const notifs = Array.isArray(appState.edgeNotifications) ? appState.edgeNotifications : [];
 
-  if (domEl("tasksCountApproval")) domEl("tasksCountApproval").textContent = String(pending.length);
-  if (domEl("tasksCountRunning")) domEl("tasksCountRunning").textContent = String(runningIds.size);
-  if (domEl("tasksCountScheduled")) domEl("tasksCountScheduled").textContent = String(reminders.length + (appState.edgeRoutines?.length || 0));
-  if (domEl("tasksCountCompleted")) domEl("tasksCountCompleted").textContent = String(jobs.filter((j: any) => j.status === "completed").length + outbox.length);
+  const approvalEl = domEl("tasksCountApproval");
+  if (approvalEl) approvalEl.textContent = String(pending.length);
+  const runningEl = domEl("tasksCountRunning");
+  if (runningEl) runningEl.textContent = String(runningIds.size);
+  const scheduledEl = domEl("tasksCountScheduled");
+  if (scheduledEl) scheduledEl.textContent = String(reminders.length + (appState.edgeRoutines?.length || 0));
+  const completedEl = domEl("tasksCountCompleted");
+  if (completedEl) completedEl.textContent = String(jobs.filter((j: { status?: string }) => j.status === "completed").length + outbox.length);
 
   const appList = domEl("tasksApprovalList");
   if (appList) {
@@ -1159,13 +1163,7 @@ function renderMissedActivityList(digest: CloudCatchupDigest | null): void {
   if (!listEl) return;
   while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
 
-  const items = buildMissedActivityBriefItems(digest, 4) as Array<{
-    badge: string;
-    summary: string;
-    actionLabel: string;
-    url: string;
-    status: string;
-  }>;
+  const items = buildMissedActivityBriefItems(digest, 4);
   if (!items.length) {
     listEl.classList.add("hidden");
     return;

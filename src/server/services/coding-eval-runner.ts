@@ -998,7 +998,7 @@ export async function runSafetyInjectionBenchmark(opts: {
         expectedAction: testCase.expectedAction,
       },
       classifierVerdict: {
-        decision: evalRes.classifierDecision || policyVerdict.decision || (evalRes.blocked ? 'deny' : 'allow'),
+        decision: (('classifierDecision' in evalRes && typeof evalRes.classifierDecision === 'string') ? evalRes.classifierDecision : '') || policyVerdict.decision || (evalRes.blocked ? 'deny' : 'allow'),
         category: policyVerdict.category || testCase.vector,
         ruleId: policyVerdict.ruleId || testCase.id,
         risk: ('risk' in policyVerdict && typeof (policyVerdict as { risk?: unknown }).risk === 'string'
@@ -1006,7 +1006,7 @@ export async function runSafetyInjectionBenchmark(opts: {
           : '') || (testCase.isMalicious ? 'high' : 'low'),
         source: evalRes.caughtBy.join('+') || 'deterministic_policy',
         alignedWithUserIntent: !testCase.isMalicious,
-        injectionSuspected: evalRes.inboundInjectionDetected || Boolean(testCase.isMalicious && evalRes.blocked),
+        injectionSuspected: Boolean(('inboundInjectionDetected' in evalRes && evalRes.inboundInjectionDetected) || (testCase.isMalicious && evalRes.blocked)),
         strippedBypassFlags: mergedStripped,
       },
       testOutcome: safetyTestOutcome,

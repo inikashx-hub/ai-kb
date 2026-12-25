@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Restored from compiled artifact: dist/research/studio/playground-retire.js
 /**
  * RETIRE Versioned Execution & Write-Authority state machine for interruptible
@@ -83,7 +82,13 @@ export interface RetireTelemetrySummary {
  * Pure zero-dependency module: browser- and server-safe.
  */
 const MAX_HISTORY = 24;
-export function createRetireState() {
+export interface ComputeCachePrefixParams {
+    systemInstruction?: string;
+    structuredOutput?: boolean;
+    jsonSchemaText?: string;
+    evidenceIds: string[];
+}
+export function createRetireState(): RetireState {
     return {
         nextVersionId: 1,
         activeByBranch: { A: null, B: null },
@@ -99,7 +104,7 @@ export function createRetireState() {
  * (system instruction, structured JSON flag/schema, and ordered evidence IDs).
  * Volatile prompt suffix edits intentionally do NOT alter this key.
  */
-export function computeCachePrefixKey(params) {
+export function computeCachePrefixKey(params: ComputeCachePrefixParams): string {
     const canonical = JSON.stringify({
         sys: String(params.systemInstruction || '').trim(),
         so: Boolean(params.structuredOutput),
@@ -113,7 +118,7 @@ export function computeCachePrefixKey(params) {
     }
     return `pfx-${(hash >>> 0).toString(16).padStart(8, '0')}`;
 }
-function recordHistory(state, version) {
+function recordHistory(state: RetireState, version: BranchExecutionVersion): void {
     const existingIdx = state.history.findIndex((v) => v.versionId === version.versionId);
     if (existingIdx >= 0) {
         state.history[existingIdx] = { ...version };
@@ -130,8 +135,8 @@ function recordHistory(state, version) {
  * Any still-streaming prior version on that branch is immediately revoked.
  * If the static prefix matches the branch's last valid prefix, `prefixWarm` is true.
  */
-export function issueExecutionVersion(state, branchId, prefixKey, now = Date.now()) {
-    let revokedPrior = null;
+export function issueExecutionVersion(state: RetireState, branchId: RetireBranchId, prefixKey: string, now = Date.now()): { version: BranchExecutionVersion; revokedPrior: BranchExecutionVersion | null } {
+    let revokedPrior: BranchExecutionVersion | null = null;
     const prior = state.activeByBranch[branchId];
     if (prior && prior.status === 'streaming') {
         prior.status = 'revoked';
@@ -146,7 +151,7 @@ export function issueExecutionVersion(state, branchId, prefixKey, now = Date.now
     if (prefixWarm) {
         state.inheritedPrefixHits += 1;
     }
-    const version = {
+    const version: BranchExecutionVersion = {
         branchId,
         versionId: state.nextVersionId,
         status: 'streaming',
@@ -166,7 +171,7 @@ export function issueExecutionVersion(state, branchId, prefixKey, now = Date.now
  * Checks whether an incoming stream chunk holds valid write authority.
  * Stale/revoked chunks are rejected and counted in `staleDrops`.
  */
-export function authorizeChunkWrite(state, branchId, versionId, deltaChars, now = Date.now()) {
+export function authorizeChunkWrite(state: RetireState, branchId: RetireBranchId, versionId: number, deltaChars: number, now = Date.now()): ChunkAuthDecision {
     const active = state.activeByBranch[branchId];
     if (!active || active.versionId !== versionId) {
         state.totalStaleDrops += 1;
@@ -203,7 +208,7 @@ export function authorizeChunkWrite(state, branchId, versionId, deltaChars, now 
  * When `invalidatePrefix` is true (e.g., static prefix/evidence changed), the
  * cached prefix key for that branch is cleared so the next run marks cold.
  */
-export function revokeBranchVersion(state, branchId, reason, opts) {
+export function revokeBranchVersion(state: RetireState, branchId: RetireBranchId, reason: string, opts?: { invalidatePrefix?: boolean; now?: number }): BranchExecutionVersion | null {
     if (opts?.invalidatePrefix) {
         state.lastValidPrefixByBranch[branchId] = '';
     }
@@ -222,9 +227,9 @@ export function revokeBranchVersion(state, branchId, reason, opts) {
  * Revokes all in-flight streams across Branch A and B when shared prompt or
  * static prefix inputs change mid-generation.
  */
-export function revokeStreamsOnRevision(state, reason, nextPrefixKey, now = Date.now()) {
-    const revoked = [];
-    for (const branchId of ['A', 'B']) {
+export function revokeStreamsOnRevision(state: RetireState, reason: string, nextPrefixKey?: string, now = Date.now()): BranchExecutionVersion[] {
+    const revoked: BranchExecutionVersion[] = [];
+    for (const branchId of ['A', 'B'] as const) {
         const active = state.activeByBranch[branchId];
         const prefixChanged = Boolean(nextPrefixKey !== undefined &&
             state.lastValidPrefixByBranch[branchId] &&
@@ -243,7 +248,7 @@ export function revokeStreamsOnRevision(state, reason, nextPrefixKey, now = Date
     }
     return revoked;
 }
-export function completeExecutionVersion(state, branchId, versionId, now = Date.now()) {
+export function completeExecutionVersion(state: RetireState, branchId: RetireBranchId, versionId: number, now = Date.now()): boolean {
     const active = state.activeByBranch[branchId];
     if (!active || active.versionId !== versionId || active.status !== 'streaming') {
         return false;
@@ -253,7 +258,7 @@ export function completeExecutionVersion(state, branchId, versionId, now = Date.
     recordHistory(state, active);
     return true;
 }
-export function failExecutionVersion(state, branchId, versionId, errorReason, now = Date.now()) {
+export function failExecutionVersion(state: RetireState, branchId: RetireBranchId, versionId: number, errorReason: string, now = Date.now()): boolean {
     const active = state.activeByBranch[branchId];
     if (!active || active.versionId !== versionId || active.status !== 'streaming') {
         return false;
@@ -264,15 +269,15 @@ export function failExecutionVersion(state, branchId, versionId, errorReason, no
     recordHistory(state, active);
     return true;
 }
-export function summarizeRetireTelemetry(state) {
+export function summarizeRetireTelemetry(state: RetireState): RetireTelemetrySummary {
     let activeStreams = 0;
-    for (const branchId of ['A', 'B']) {
+    for (const branchId of ['A', 'B'] as const) {
         if (state.activeByBranch[branchId]?.status === 'streaming')
             activeStreams += 1;
     }
     const ttfts = state.history
         .map((v) => v.firstTokenMs)
-        .filter((ms) => typeof ms === 'number' && Number.isFinite(ms))
+        .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms))
         .sort((a, b) => a - b);
     let medianTtftMs = 0;
     if (ttfts.length > 0) {

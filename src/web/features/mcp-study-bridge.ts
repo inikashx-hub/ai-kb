@@ -202,9 +202,9 @@ export function createStudyUiBridgeHost(): StudyUiBridgeHostController {
 
       if ((!isUiEvent && !isToolsCall && !isResourcesRead) || (isUiEvent && !checked.eventType)) {
         opts.onSecurityBlocked?.(
-          `Blocked disallowed bridge method "${checked.method}".`,
+          `Blocked disallowed bridge method "${checked.method || ""}".`,
           "external",
-          checked.method,
+          checked.method || "",
           ""
         );
         return;
@@ -218,18 +218,19 @@ export function createStudyUiBridgeHost(): StudyUiBridgeHostController {
       const rawVisibility = Array.isArray(rawMeta?.visibility) ? (rawMeta.visibility as string[]) : undefined;
       const eventType = isUiEvent ? checked.eventType : undefined;
       const toolName = isToolsCall ? String(rawParams.name || "").trim() : undefined;
-      const actionLabel = eventType || toolName || checked.method;
+      const checkedMethod = checked.method || "";
+      const actionLabel = eventType || toolName || checkedMethod;
       const targetUri = isResourcesRead
         ? String(rawParams.uri || opts.resourceUri).trim()
         : opts.resourceUri;
       const policy = classifyBridgeActionTier({
-        method: checked.method,
+        method: checkedMethod,
         eventType,
         toolName,
         visibility: rawVisibility,
       });
       if (!policy.allowed) {
-        opts.onSecurityBlocked?.(policy.reason, policy.actionTier, checked.method, actionLabel);
+        opts.onSecurityBlocked?.(policy.reason, policy.actionTier, checkedMethod, actionLabel);
         opts.onStatus?.(`Security blocked "${actionLabel}": ${policy.reason}`);
         if (iframe.contentWindow) {
           iframe.contentWindow.postMessage(
@@ -249,7 +250,7 @@ export function createStudyUiBridgeHost(): StudyUiBridgeHostController {
       if (policy.requiresHostConfirmation && enforceGate) {
         if (typeof opts.onConfirmRequired !== "function") {
           const reason = `Host confirmation required for "${actionLabel}" (${policy.actionTier}), but no confirmation handler is registered.`;
-          opts.onSecurityBlocked?.(reason, policy.actionTier, checked.method, actionLabel);
+          opts.onSecurityBlocked?.(reason, policy.actionTier, checkedMethod, actionLabel);
           opts.onStatus?.(reason);
           if (iframe.contentWindow) {
             iframe.contentWindow.postMessage(
@@ -273,7 +274,7 @@ export function createStudyUiBridgeHost(): StudyUiBridgeHostController {
               : {};
         const approved = await opts.onConfirmRequired({
           id: `confirm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-          method: checked.method,
+          method: checkedMethod,
           eventType: actionLabel,
           actionTier: policy.actionTier,
           ...(toolName ? { toolName } : {}),
@@ -285,7 +286,7 @@ export function createStudyUiBridgeHost(): StudyUiBridgeHostController {
           opts.onSecurityBlocked?.(
             `Host denied "${actionLabel}" (${policy.actionTier}).`,
             policy.actionTier,
-            checked.method,
+            checkedMethod,
             actionLabel
           );
           opts.onStatus?.(`Denied "${actionLabel}" — action blocked by host confirmation gate.`);

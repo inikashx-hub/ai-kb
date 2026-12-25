@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { PLAYGROUND_ARXIV_PAPERS, PLAYGROUND_MODELS, PLAYGROUND_TEMPLATES, analyzeThinkingTrajectory, auditCiteGuardSentences, buildCacheSafeBlockLayout, computeStedSimilarity, estimateTokens, evaluateGroundedCacheGates, evaluatePeemHeuristic, exportInteractionsSdkCode, filterContextConformal, getModelSpec, normalizeThinkingLevelForModel, orderEvidenceCacheWeaver, validateJsonAgainstSimpleSchema, } from "../../../lib/playground-core.mjs";
 import { applyJsonPatchWithLog, cloneSnapshot, createSnapshotDiffOps, replayPatchLog, revertPatchEntry, summarizePatchOps, } from "../../../lib/playground-patch.mjs";
 import { authorizeChunkWrite, completeExecutionVersion, computeCachePrefixKey, createRetireState, failExecutionVersion, issueExecutionVersion, revokeBranchVersion, revokeStreamsOnRevision, summarizeRetireTelemetry, } from "../../../lib/playground-retire.mjs";
@@ -26,6 +25,15 @@ import {
   branchControllers,
   makeEl,
   pgBridge,
+  type PlaygroundBranchId,
+  type PlaygroundBranchState,
+  type PlaygroundCacheWeaverResult,
+  type PlaygroundConformalResult,
+  type PlaygroundDimSteerAxisId,
+  type PlaygroundDuetModule,
+  type PlaygroundEvidenceItem,
+  type PlaygroundExportLang,
+  type PlaygroundPeemReport,
 } from "./state.js";
 import {
   getSourceVersion,
@@ -63,34 +71,34 @@ import {
 } from "./sync-state.js";
 import { renderInspectorDrive } from "./drive-bridge.js";
 
-export function applyTemplate(templateId) {
+export function applyTemplate(templateId: string): void {
     flushPendingTextCommit();
     const prevSnap = captureSnapshot();
     const templates = PLAYGROUND_TEMPLATES;
     const tpl = templates.find((t) => t.id === templateId) ?? templates[0];
-    state.activeTemplateId = tpl.id;
-    state.systemInstruction = tpl.systemInstruction;
-    state.prompt = tpl.prompt;
-    state.structuredOutput = tpl.structuredOutput;
-    state.jsonSchemaText = tpl.jsonSchemaText;
-    state.branchA.model = tpl.model;
-    state.branchA.thinkingLevel = normalizeThinkingLevelForModel(tpl.model, tpl.thinkingLevel);
-    state.branchA.outputText = tpl.sampleOutput;
-    state.branchA.outputTokensEst = estimateTokens(tpl.sampleOutput);
+    state.activeTemplateId = String(tpl.id);
+    state.systemInstruction = String(tpl.systemInstruction);
+    state.prompt = String(tpl.prompt);
+    state.structuredOutput = Boolean(tpl.structuredOutput);
+    state.jsonSchemaText = String(tpl.jsonSchemaText);
+    state.branchA.model = String(tpl.model);
+    state.branchA.thinkingLevel = normalizeThinkingLevelForModel(String(tpl.model), String(tpl.thinkingLevel));
+    state.branchA.outputText = String(tpl.sampleOutput);
+    state.branchA.outputTokensEst = estimateTokens(String(tpl.sampleOutput));
     state.branchA.thoughts = "";
     state.branchA.lastLivePeem = null;
-    state.branchB.model = tpl.model;
-    state.branchB.thinkingLevel = normalizeThinkingLevelForModel(tpl.model, tpl.branchBThinkingLevel);
-    state.branchB.outputText = tpl.branchBSampleOutput;
-    state.branchB.outputTokensEst = estimateTokens(tpl.branchBSampleOutput);
+    state.branchB.model = String(tpl.model);
+    state.branchB.thinkingLevel = normalizeThinkingLevelForModel(String(tpl.model), String(tpl.branchBThinkingLevel));
+    state.branchB.outputText = String(tpl.branchBSampleOutput);
+    state.branchB.outputTokensEst = estimateTokens(String(tpl.branchBSampleOutput));
     state.branchB.thoughts = "";
     state.branchB.lastLivePeem = null;
     state.lastCacheEntry = {
-        key: `tpl-${tpl.id}`,
-        query: tpl.prompt,
+        key: `tpl-${String(tpl.id)}`,
+        query: String(tpl.prompt),
         evidenceIds: state.evidence.map((e) => e.id),
         sourceVersion: getSourceVersion(),
-        responseText: tpl.sampleOutput,
+        responseText: String(tpl.sampleOutput),
         model: tpl.model,
         thinkingLevel: state.branchA.thinkingLevel,
         createdAt: new Date().toISOString(),
@@ -100,42 +108,42 @@ export function applyTemplate(templateId) {
         revoked = revokeStreamsForSnapshotDiff(prevSnap, captureSnapshot(), "template_loaded");
     }
     if (!revoked) {
-        setBanner(`Loaded template "${tpl.title}". Edit controls freely or run live Gemini Interactions API calls.`, "info");
+        setBanner(`Loaded template "${String(tpl.title)}". Edit controls freely or run live Gemini Interactions API calls.`, "info");
     }
     syncControlsToDom();
     if (state.baselineSnapshot)
-        commitStateDelta("user", `Loaded template "${tpl.title}"`);
+        commitStateDelta("user", `Loaded template "${String(tpl.title)}"`);
     renderDynamicPanels();
 }
 export function syncControlsToDom() {
-    const tplSelect = domEl("pgTemplateSelect");
+    const tplSelect = domEl<HTMLSelectElement>("pgTemplateSelect");
     if (tplSelect)
         tplSelect.value = state.activeTemplateId;
-    const sysEl = domEl("pgSystemInput");
+    const sysEl = domEl<HTMLTextAreaElement>("pgSystemInput");
     if (sysEl && document.activeElement !== sysEl)
         sysEl.value = state.systemInstruction;
-    const promptEl = domEl("pgPromptInput");
+    const promptEl = domEl<HTMLTextAreaElement>("pgPromptInput");
     if (promptEl && document.activeElement !== promptEl)
         promptEl.value = state.prompt;
-    const structCheck = domEl("pgStructuredToggle");
+    const structCheck = domEl<HTMLInputElement>("pgStructuredToggle");
     if (structCheck)
         structCheck.checked = state.structuredOutput;
     const schemaWrap = domEl("pgSchemaWrap");
     if (schemaWrap)
         schemaWrap.classList.toggle("hidden", !state.structuredOutput);
-    const schemaEl = domEl("pgSchemaInput");
+    const schemaEl = domEl<HTMLTextAreaElement>("pgSchemaInput");
     if (schemaEl && document.activeElement !== schemaEl)
         schemaEl.value = state.jsonSchemaText;
-    const recallSlider = domEl("pgRecallSlider");
+    const recallSlider = domEl<HTMLInputElement>("pgRecallSlider");
     if (recallSlider)
         recallSlider.value = String(Math.round(state.targetRecall * 100));
     const recallVal = domEl("pgRecallValue");
     if (recallVal)
         recallVal.textContent = `${Math.round(state.targetRecall * 100)}%`;
-    const cwCheck = domEl("pgCacheWeaverToggle");
+    const cwCheck = domEl<HTMLInputElement>("pgCacheWeaverToggle");
     if (cwCheck)
         cwCheck.checked = state.useCacheWeaver;
-    const seedEl = domEl("pgSeedInput");
+    const seedEl = domEl<HTMLInputElement>("pgSeedInput");
     if (seedEl && document.activeElement !== seedEl)
         seedEl.value = state.seedText;
     const branchesWrap = domEl("pgBranchesWrap");
@@ -148,8 +156,9 @@ export function syncControlsToDom() {
     if (forkBtn)
         forkBtn.textContent = state.splitEnabled ? "Hide Branch B" : "Fork Branch B";
     for (const spec of DIMSTEER_AXIS_SPECS) {
-        const val = state.dimSteerAxes[spec.id];
-        const slider = domEl(`pgAxisSlider_${spec.id}`);
+        const axisId = spec.id as PlaygroundDimSteerAxisId;
+        const val = state.dimSteerAxes[axisId];
+        const slider = domEl<HTMLInputElement>(`pgAxisSlider_${spec.id}`);
         if (slider && document.activeElement !== slider)
             slider.value = String(val);
         const valSpan = domEl(`pgAxisVal_${spec.id}`);
@@ -159,14 +168,14 @@ export function syncControlsToDom() {
     syncBranchControls("A", state.branchA);
     syncBranchControls("B", state.branchB);
 }
-export function syncBranchControls(label, branch) {
-    const modelSel = domEl(`pgModel${label}`);
+export function syncBranchControls(label: PlaygroundBranchId, branch: PlaygroundBranchState): void {
+    const modelSel = domEl<HTMLSelectElement>(`pgModel${label}`);
     if (modelSel)
         modelSel.value = branch.model;
-    const thinkSel = domEl(`pgThink${label}`);
+    const thinkSel = domEl<HTMLSelectElement>(`pgThink${label}`);
     if (thinkSel) {
         const spec = getModelSpec(branch.model);
-        const opts = spec.supportedThinkingLevels.map((lvl) => {
+        const opts = (spec.supportedThinkingLevels as string[]).map((lvl) => {
             const opt = makeEl("option", "", lvl.toUpperCase());
             opt.value = lvl;
             return opt;
@@ -175,10 +184,10 @@ export function syncBranchControls(label, branch) {
         branch.thinkingLevel = normalizeThinkingLevelForModel(branch.model, branch.thinkingLevel);
         thinkSel.value = branch.thinkingLevel;
     }
-    const outEl = domEl(`pgOutput${label}`);
+    const outEl = domEl<HTMLTextAreaElement>(`pgOutput${label}`);
     if (outEl && document.activeElement !== outEl)
         outEl.value = branch.outputText;
-    const runBtn = domEl(`pgRun${label}Btn`);
+    const runBtn = domEl<HTMLButtonElement>(`pgRun${label}Btn`);
     if (runBtn) {
         runBtn.disabled = false;
         runBtn.textContent = branch.running ? `Supersede ${label}` : `Run Branch ${label}`;
@@ -208,7 +217,7 @@ export function syncBranchControls(label, branch) {
         thoughtsEl.textContent = branch.thoughts ? `Thought summary: ${branch.thoughts}` : "";
     }
 }
-export function getCurrentPrefixKey(chunks) {
+export function getCurrentPrefixKey(chunks?: PlaygroundEvidenceItem[]): string {
     const activeChunks = chunks ?? getProcessedEvidence().activeChunks;
     return computeCachePrefixKey({
         systemInstruction: state.systemInstruction,
@@ -217,7 +226,7 @@ export function getCurrentPrefixKey(chunks) {
         evidenceIds: activeChunks.map((c) => c.id),
     });
 }
-export function stopBranchStream(label, reason, invalidatePrefix = false) {
+export function stopBranchStream(label: PlaygroundBranchId, reason: string, invalidatePrefix = false): void {
     const ctrl = branchControllers[label];
     if (ctrl) {
         branchControllers[label] = null;
@@ -236,9 +245,9 @@ export function stopBranchStream(label, reason, invalidatePrefix = false) {
         }
     }
 }
-export function revokeAllStreamsForEdit(reason, isStaticPrefixEdit) {
+export function revokeAllStreamsForEdit(reason: string, isStaticPrefixEdit: boolean): void {
     const nextPrefixKey = getCurrentPrefixKey();
-    const revoked = revokeStreamsOnRevision(retireState, reason, isStaticPrefixEdit ? nextPrefixKey : undefined);
+    const revoked = revokeStreamsOnRevision(retireState, reason, isStaticPrefixEdit ? nextPrefixKey : undefined) as Array<{ branchId: PlaygroundBranchId; versionId: number }>;
     if (revoked.length === 0)
         return;
     for (const r of revoked) {
@@ -273,7 +282,7 @@ export function renderBanner() {
         el.classList.add("pg-banner-warn");
     el.textContent = state.bannerText;
 }
-export function renderEvidenceList(conformal, cacheWeaver) {
+export function renderEvidenceList(conformal: PlaygroundConformalResult, cacheWeaver: PlaygroundCacheWeaverResult): void {
     const listEl = domEl("pgEvidenceList");
     const metaEl = domEl("pgContextSummaryMeta");
     if (metaEl) {
@@ -287,7 +296,7 @@ export function renderEvidenceList(conformal, cacheWeaver) {
         listEl.replaceChildren(makeEl("div", "meta", "No KB chunks attached yet. Pick a pack or scenario below."));
         return;
     }
-    const orderIndex = new Map();
+    const orderIndex = new Map<string, number>();
     cacheWeaver.ordered.forEach((c, idx) => orderIndex.set(c.id, idx + 1));
     const nodes = allScored.map((chunk) => {
         const card = makeEl("div", `pg-evidence-item${chunk.retained ? "" : " is-dropped"}`);
@@ -361,7 +370,7 @@ export function renderPresetsList() {
     });
     listEl.replaceChildren(...rows);
 }
-export function renderBranchMetrics(label, branch, activeChunks) {
+export function renderBranchMetrics(label: PlaygroundBranchId, branch: PlaygroundBranchState, activeChunks: PlaygroundEvidenceItem[]): void {
     const el = domEl(`pgMetrics${label}`);
     if (!el)
         return;
@@ -371,11 +380,11 @@ export function renderBranchMetrics(label, branch, activeChunks) {
     const lat = branch.latencyMs > 0 ? `${branch.latencyMs}ms` : "local";
     el.textContent = `PEEM ${peem.overallScore}/5 · CiteGuard ${cite.groundedPct}% · ~${tok} tok · ${lat}`;
 }
-export function persistDimSteerAxes() {
+export function persistDimSteerAxes(): void {
     safeSet(PLAYGROUND_DIMSTEER_KEY, JSON.stringify(state.dimSteerAxes));
 }
-export function renderDiffSegmentsInto(streamEl, segments) {
-    const nodes = [];
+export function renderDiffSegmentsInto(streamEl: HTMLElement, segments: Array<{ kind: string; text: string }>): void {
+    const nodes: Node[] = [];
     for (let i = 0; i < segments.length; i += 1) {
         const seg = segments[i];
         if (i > 0)
@@ -392,10 +401,10 @@ export function renderDiffSegmentsInto(streamEl, segments) {
     }
     streamEl.replaceChildren(...nodes);
 }
-export function formatSignedNumber(n) {
+export function formatSignedNumber(n: number): string {
     return n > 0 ? `+${n}` : String(n);
 }
-export function renderDimSteerPanel(activeChunks) {
+export function renderDimSteerPanel(activeChunks: PlaygroundEvidenceItem[]): void {
     const grid = domEl("pgAxisSlidersGrid");
     const summaryEl = domEl("pgDimSteerDiffSummary");
     const streamEl = domEl("pgDimSteerDiffStream");
@@ -413,7 +422,7 @@ export function renderDimSteerPanel(activeChunks) {
     const specs = DIMSTEER_AXIS_SPECS;
     if (grid.dataset.mounted !== "1") {
         grid.dataset.mounted = "1";
-        const cells = specs.map((spec) => {
+        const cells = (specs as Array<{ id: PlaygroundDimSteerAxisId; label: string; description: string; leftPole: string; rightPole: string }>).map((spec) => {
             const cell = makeEl("div", "pg-axis-cell");
             const head = makeEl("div", "pg-axis-cell-head");
             const lbl = makeEl("label", "pg-axis-cell-label", spec.label);
@@ -465,9 +474,9 @@ export function renderDimSteerPanel(activeChunks) {
         });
         grid.replaceChildren(...cells);
     }
-    for (const spec of specs) {
+    for (const spec of specs as Array<{ id: PlaygroundDimSteerAxisId; label: string }>) {
         const val = state.dimSteerAxes[spec.id];
-        const slider = domEl(`pgAxisSlider_${spec.id}`);
+        const slider = domEl<HTMLInputElement>(`pgAxisSlider_${spec.id}`);
         if (slider && document.activeElement !== slider) {
             slider.value = String(val);
         }
@@ -475,7 +484,7 @@ export function renderDimSteerPanel(activeChunks) {
         if (valSpan) {
             valSpan.textContent = `${val} · ${describeAxisState(spec.id, val)}`;
         }
-        const metric = branchDiff.axisDiffs.find((d) => d.id === spec.id);
+        const metric = (branchDiff.axisDiffs as Array<{ id: string; aScore: number; bScore: number }>).find((d) => d.id === spec.id);
         const measuredSpan = domEl(`pgAxisMeasured_${spec.id}`);
         if (measuredSpan && metric) {
             measuredSpan.textContent = `A:${metric.aScore} · B:${metric.bScore}`;
@@ -546,15 +555,15 @@ export function compileAxisSlidersToPrompt() {
         setBanner(`Compiled PEEM prompt with ${compiled.activeDirectives.length} DimSteer rule(s) targeting ${compiled.targetedPeemAxes.join(", ") || "clarity & grounding"}.`, "ok");
     }
 }
-export function statusClassForScore(val, okMin, warnMin) {
+export function statusClassForScore(val: number, okMin: number, warnMin: number): string {
     if (val >= okMin)
         return "is-ok";
     if (val >= warnMin)
         return "is-warn";
     return "is-danger";
 }
-export function renderInspectorPeem(container, activeChunks) {
-    const peemA = state.branchA.lastLivePeem ?? evaluatePeemHeuristic(state.prompt, state.branchA.outputText, activeChunks, state.systemInstruction);
+export function renderInspectorPeem(container: HTMLElement, activeChunks: PlaygroundEvidenceItem[]): void {
+    const peemA = (state.branchA.lastLivePeem ?? evaluatePeemHeuristic(state.prompt, state.branchA.outputText, activeChunks, state.systemInstruction)) as PlaygroundPeemReport;
     const citeA = auditCiteGuardSentences(state.branchA.outputText, activeChunks);
     const kpiRow = makeEl("div", "pg-score-summary");
     const kpis = [
@@ -612,7 +621,7 @@ export function renderInspectorPeem(container, activeChunks) {
     }
     citeSection.appendChild(auditList);
     // Overthinking Flip-Event Tracker (arXiv:2604.10739)
-    const points = [];
+    const points: Array<Record<string, unknown>> = [];
     if (state.branchA.outputText.trim()) {
         points.push({
             runId: "A",
@@ -639,7 +648,7 @@ export function renderInspectorPeem(container, activeChunks) {
             latencyMs: state.branchB.latencyMs,
         });
     }
-    const traj = analyzeThinkingTrajectory(points);
+    const traj = analyzeThinkingTrajectory(points as unknown as Parameters<typeof analyzeThinkingTrajectory>[0]);
     const flipSection = makeEl("div", "pg-section");
     const flipHead = makeEl("div", "pg-section-head");
     flipHead.appendChild(makeEl("span", "pg-section-title", "Overthinking & Flip Tracker"));
@@ -654,7 +663,7 @@ export function renderInspectorPeem(container, activeChunks) {
     }
     container.replaceChildren(headRow, kpiRow, axisList, citeSection, flipSection);
 }
-export function renderInspectorSted(container) {
+export function renderInspectorSted(container: HTMLElement): void {
     const sted = computeStedSimilarity(state.branchA.outputText, state.branchB.outputText);
     const schemaA = validateJsonAgainstSimpleSchema(state.branchA.outputText, state.jsonSchemaText);
     const schemaB = validateJsonAgainstSimpleSchema(state.branchB.outputText, state.jsonSchemaText);
@@ -699,7 +708,7 @@ export function renderInspectorSted(container) {
     }
     container.replaceChildren(head, kpiRow, summary, diffList);
 }
-export function renderInspectorCache(container, cacheWeaver, activeChunks) {
+export function renderInspectorCache(container: HTMLElement, cacheWeaver: PlaygroundCacheWeaverResult, activeChunks: PlaygroundEvidenceItem[]): void {
     const layout = buildCacheSafeBlockLayout({
         systemInstruction: state.systemInstruction,
         structuredOutput: state.structuredOutput,
@@ -746,7 +755,7 @@ export function renderInspectorCache(container, cacheWeaver, activeChunks) {
         wc.appendChild(makeEl("div", "", warn));
         blockList.appendChild(wc);
     }
-    const verdict = evaluateGroundedCacheGates(state.lastCacheEntry, state.prompt, activeChunks, getSourceVersion());
+    const verdict = evaluateGroundedCacheGates(state.lastCacheEntry as Parameters<typeof evaluateGroundedCacheGates>[0], state.prompt, activeChunks, getSourceVersion());
     const gcSection = makeEl("div", "pg-section");
     const gcHead = makeEl("div", "pg-section-head");
     gcHead.appendChild(makeEl("span", "pg-section-title", "GroundedCache 4-Gate Router"));
@@ -814,13 +823,13 @@ export function renderInspectorCache(container, cacheWeaver, activeChunks) {
     retireSection.appendChild(retireList);
     container.replaceChildren(head, kpiRow, barWrap, blockList, gcSection, retireSection);
 }
-export function renderInspectorExport(container, activeChunks) {
+export function renderInspectorExport(container: HTMLElement, activeChunks: PlaygroundEvidenceItem[]): void {
     const cfg = buildRunConfig(state.branchA, activeChunks);
-    const code = exportInteractionsSdkCode(cfg, state.exportLang);
+    const code = exportInteractionsSdkCode(cfg as Parameters<typeof exportInteractionsSdkCode>[0], state.exportLang);
     const head = makeEl("div", "pg-section-head");
     head.appendChild(makeEl("span", "pg-section-title", "Interactions API SDK Export"));
     const langGroup = makeEl("div", "pg-btn-group");
-    const langs = ["typescript", "python", "curl"];
+    const langs: PlaygroundExportLang[] = ["typescript", "python", "curl"];
     for (const lang of langs) {
         const btn = makeEl("button", `pg-mini-btn${state.exportLang === lang ? " active" : ""}`, lang.toUpperCase());
         btn.type = "button";
@@ -839,7 +848,7 @@ export function renderInspectorExport(container, activeChunks) {
     const pre = makeEl("pre", "pg-code-pre", code);
     container.replaceChildren(head, langGroup, meta, copyBtn, pre);
 }
-export function renderInspectorPapers(container) {
+export function renderInspectorPapers(container: HTMLElement): void {
     const head = makeEl("div", "pg-section-head");
     head.appendChild(makeEl("span", "pg-section-title", "8 Verified arXiv Papers Integrated"));
     const list = makeEl("div", "pg-paper-list");
@@ -859,7 +868,7 @@ export function renderInspectorPapers(container) {
     }
     container.replaceChildren(head, list);
 }
-export function renderInspectorState(container) {
+export function renderInspectorState(container: HTMLElement): void {
     const activeCount = state.patchLog.filter((e) => !e.undone).length;
     const kpiRow = makeEl("div", "pg-score-summary");
     const kpis = [
@@ -1076,7 +1085,7 @@ export function renderInspectorState(container) {
         activeStreams: Number(Boolean(retireState.activeByBranch.A)) + Number(Boolean(retireState.activeByBranch.B)),
         pendingDriveQueue: state.driveQueue.filter((q) => q.status === "pending").length,
         loop: state.duetLoop,
-    });
+    }) as PlaygroundDuetModule[];
     if (duetMods.length === 0) {
         duetSection.appendChild(makeEl("div", "meta", "No pending micro-modules. Edit Playground controls to generate contextual suggestions."));
     }
@@ -1184,7 +1193,7 @@ export function renderInspectorState(container) {
             renderDynamicPanels();
             return;
         }
-        const outcome = applyMcpWebSingleToolRequest(execRes.normalizedRequest, "MCP-Web local");
+        const outcome = applyMcpWebSingleToolRequest(execRes.normalizedRequest as unknown as Parameters<typeof applyMcpWebSingleToolRequest>[0], "MCP-Web local");
         state.mcpWebCallLog = [
             {
                 id: `local_${Date.now().toString(36)}`,
@@ -1226,7 +1235,10 @@ export function renderInspectorState(container) {
                         },
                     }),
                 });
-                const rpc = (await resp.json().catch(() => ({})));
+                const rpc = (await resp.json().catch(() => ({}))) as {
+                    error?: { message?: string };
+                    result?: { isError?: boolean; content?: Array<{ text?: string }> };
+                };
                 if (!resp.ok || rpc.error || rpc.result?.isError) {
                     state.mcpWebLastResult = rpc.result?.content?.[0]?.text || JSON.stringify(rpc, null, 2);
                     setBanner(rpc.error?.message || "Server JSON-RPC tool call rejected.", "error");
@@ -1284,7 +1296,7 @@ export function renderDynamicPanels() {
     renderBranchMetrics("B", state.branchB, activeChunks);
     renderDimSteerPanel(activeChunks);
     renderPresetsList();
-    const tabs = document.querySelectorAll(".pg-tab-btn[data-pg-tab]");
+    const tabs = document.querySelectorAll<HTMLElement>(".pg-tab-btn[data-pg-tab]");
     tabs.forEach((btn) => {
         const isActive = btn.dataset.pgTab === state.activeInspectorTab;
         btn.classList.toggle("active", isActive);

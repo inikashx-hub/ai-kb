@@ -275,7 +275,7 @@ export function initSearchUI(): void {
   domEl("aiStudioRouteBtn")?.addEventListener("click", (e: any) => {
     const q = String((domEl("docSearchBox") as HTMLInputElement | null)?.value || appState.activeDocQuery || "").trim();
     const urls = (appState.lastSearchCandidates || []).map((c: any) => c.url).filter(Boolean).slice(0, 10);
-    const out = buildAiStudioPromptExport(urls, q || "Summarize key exam traps");
+    const out = buildAiStudioPromptExport({ urls, question: q || "Summarize key exam traps" });
     void copyText(out, e.currentTarget);
   });
   const photoBtn = domEl("photoSearchBtn");

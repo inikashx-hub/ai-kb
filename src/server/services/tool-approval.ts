@@ -692,7 +692,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         progentReauth: requiresProgentReauth,
         progentViolation: pa.progentViolation || pol.progentViolation || meta?.progentVerdict?.violationKind || '',
         progentPolicyDigest: pa.progentPolicyDigest || pol.progentPolicyDigest || '',
-        progentMatchedRule: pa.progentMatchedRule || pol.progentVerdict?.matchedRule || meta?.progentVerdict?.matchedRule || '',
+        progentMatchedRule: pa.progentMatchedRule || (pol.progentVerdict && 'matchedRule' in pol.progentVerdict ? String((pol.progentVerdict as { matchedRule?: unknown }).matchedRule || '') : '') || meta?.progentVerdict?.matchedRule || '',
         requiresStrictReview: Boolean(pol.requiresStrictReview),
         networkPolicy: pol.networkPolicy,
         argDigestSha256: pol.argDigestSha256,
@@ -1359,7 +1359,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
           racVerdict,
         });
         prefStanding = stGate.standing;
-        if (stGate.autoApproveAllowed && !(autoModeVerdict && autoModeVerdict.decision !== 'allow')) {
+        if (stGate.autoApproveAllowed && stGate.standing && !(autoModeVerdict && autoModeVerdict.decision !== 'allow')) {
           await wsCtx?.recordStandingRuleDecision?.({
             decision: 'auto_approved',
             ruleId: stGate.standing.matchedRule.id,
@@ -1490,7 +1490,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         racVerdict,
       });
       const mcpAutoModeHitl = Boolean(autoModeVerdict && autoModeVerdict.decision === 'require_hitl');
-      if (autoApproveAllowed && !mcpAutoModeHitl) {
+      if (autoApproveAllowed && standing && !mcpAutoModeHitl) {
         await wsCtx?.recordStandingRuleDecision?.({
           decision: 'auto_approved',
           ruleId: standing.matchedRule.id,
@@ -1587,7 +1587,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
         racVerdict,
       });
-      if (autoApproveAllowed) {
+      if (autoApproveAllowed && standing) {
         await wsCtx?.recordStandingRuleDecision?.({
           decision: 'auto_approved',
           ruleId: standing.matchedRule.id,
@@ -1707,7 +1707,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         workspaceTainted: Boolean(workspaceTaint?.workspaceTainted),
         racVerdict,
       });
-      if (autoApproveAllowed) {
+      if (autoApproveAllowed && standing) {
         await wsCtx?.recordStandingRuleDecision?.({
           decision: 'auto_approved',
           ruleId: standing.matchedRule.id,
@@ -1775,7 +1775,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
           buildHttpFallbackApprovalRequest({
             callId,
             args: fc.args || {},
-            reason: cap.reason,
+            reason: String(cap.reason || ''),
             errorDetail: `Headless Chromium is unavailable (${cap.reason}). Approve HTTP fallback to fetch static HTML instead.`,
             jobId: toolCtx?.jobId || '',
             runtime: 'express',
@@ -2140,24 +2140,24 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         toolCtx
       );
       const pa = approval.pendingToolAction;
-      if (!gate.requireHitl && !capabilityFlow.requireHitl && !capCheck.tainted && !capCheck.requiresEndorsement && !capCheck.requiresDeclassification && (toolCtx?.sandboxAutoRun || standingAuto) && typeof toolCtx?.dispatchClientTool === 'function') {
+      if (!gate.requireHitl && !capabilityFlow.requireHitl && !capCheck.tainted && !capCheck.requiresEndorsement && !capCheck.requiresDeclassification && (toolCtx?.sandboxAutoRun || (standingAuto && standing)) && typeof toolCtx?.dispatchClientTool === 'function') {
         return {
           requiresApproval: false,
           inlineClientDispatch: true,
-          autoApprovedByRule: standingAuto ? standing.matchedRule : null,
+          autoApprovedByRule: standingAuto && standing ? standing.matchedRule : null,
           approval,
           callId,
-          eventSummary: standingAuto
+          eventSummary: standingAuto && standing
             ? `Auto-Approved (${standing.matchedRule.label}): ${lang === 'python' ? 'Python (WASM)' : 'JS (Worker)'}`
             : `Running ${lang === 'python' ? 'Python (WASM)' : 'JS (Worker)'} in browser Tier-0...`,
-          layerLabel: standingAuto
+          layerLabel: standingAuto && standing
             ? 'Standing Rule · Auto-Approved'
             : lang === 'python' ? 'WASM · Python' : 'Worker · JavaScript',
           mcpEntry,
           dlp,
         };
       }
-      if (standingAuto) {
+      if (standingAuto && standing) {
         return {
           requiresApproval: false,
           autoApprovedByRule: standing.matchedRule,

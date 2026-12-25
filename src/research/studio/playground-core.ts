@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Restored from compiled artifact: dist/research/studio/playground-core.js
 /**
  * Pure zero-dependency Google AI Studio Playground research engine.
@@ -34,6 +33,7 @@ export interface PlaygroundEvidenceChunk {
     sourceVersion?: string;
     tokensEst?: number;
 }
+export type EvidenceChunk = PlaygroundEvidenceChunk;
 export interface ConformalScoredChunk extends PlaygroundEvidenceChunk {
     score: number;
     nonconformity: number;
@@ -257,7 +257,7 @@ export interface PlaygroundTemplate {
  * Synthesizes 8 verified arXiv (2025-2026) mechanisms into deterministic,
  * browser- and server-shared algorithms with strict TypeScript types.
  */
-export const PLAYGROUND_ARXIV_PAPERS = [
+export const PLAYGROUND_ARXIV_PAPERS: ArxivPaperRef[] = [
     {
         id: 'arXiv:2603.10477',
         shortTitle: 'PEEM (Mar 2026)',
@@ -331,7 +331,7 @@ export const PLAYGROUND_ARXIV_PAPERS = [
         keyInsight: 'Pins static system/schema/evidence prefixes before volatile user turns to preserve 41–80% prompt-cache savings.',
     },
 ];
-export const PLAYGROUND_MODELS = [
+export const PLAYGROUND_MODELS: PlaygroundModelSpec[] = [
     {
         id: 'gemini-helium',
         label: 'Gemini Helium (Default)',
@@ -381,14 +381,14 @@ export const PLAYGROUND_MODELS = [
         summary: 'Balanced frontier reasoning tier (paid key).',
     },
 ];
-export const THINKING_LEVEL_RANK = {
+export const THINKING_LEVEL_RANK: Record<PlaygroundThinkingLevel, number> = {
     minimal: 0,
     low: 1,
     medium: 2,
     high: 3,
     xhigh: 4,
 };
-export const PLAYGROUND_TEMPLATES = [
+export const PLAYGROUND_TEMPLATES: PlaygroundTemplate[] = [
     {
         id: 'grounded-qa',
         title: 'Evidence-Grounded KB Answer',
@@ -494,13 +494,13 @@ const STOP_WORDS = [
     'over', 'under', 'does', 'not', 'are', 'but', 'can', 'has', 'had', 'its',
     'you', 'all', 'any', 'our', 'out', 'per', 'via',
 ];
-export function estimateTokens(text) {
+export function estimateTokens(text: string): number {
     const clean = String(text || '').trim();
     if (!clean)
         return 0;
     return Math.max(1, Math.ceil(clean.length / 4));
 }
-export function tokenizeContent(text) {
+export function tokenizeContent(text: string): string[] {
     const stop = new Set(STOP_WORDS);
     const raw = String(text || '')
         .toLowerCase()
@@ -508,7 +508,7 @@ export function tokenizeContent(text) {
         .trim();
     if (!raw)
         return [];
-    const out = [];
+    const out: string[] = [];
     for (const tok of raw.split(/\s+/)) {
         if (tok.length < 2)
             continue;
@@ -518,7 +518,7 @@ export function tokenizeContent(text) {
     }
     return out;
 }
-export function jaccardSimilarity(a, b) {
+export function jaccardSimilarity(a: readonly string[], b: readonly string[]): number {
     const setA = new Set(a);
     const setB = new Set(b);
     if (setA.size === 0 && setB.size === 0)
@@ -533,7 +533,7 @@ export function jaccardSimilarity(a, b) {
     const union = setA.size + setB.size - overlap;
     return union > 0 ? overlap / union : 0;
 }
-function tokenCoverage(needleTokens, haystackSet) {
+function tokenCoverage(needleTokens: readonly string[], haystackSet: ReadonlySet<string>): number {
     if (needleTokens.length === 0)
         return 0;
     const unique = new Set(needleTokens);
@@ -544,12 +544,12 @@ function tokenCoverage(needleTokens, haystackSet) {
     }
     return hit / unique.size;
 }
-export function getModelSpec(modelId) {
+export function getModelSpec(modelId: string): PlaygroundModelSpec {
     return PLAYGROUND_MODELS.find((m) => m.id === modelId) ?? PLAYGROUND_MODELS[0];
 }
-export function normalizeThinkingLevelForModel(modelId, level) {
+export function normalizeThinkingLevelForModel(modelId: string, level: string | undefined): PlaygroundThinkingLevel {
     const spec = getModelSpec(modelId);
-    const candidate = String(level || '').toLowerCase();
+    const candidate = String(level || '').toLowerCase() as PlaygroundThinkingLevel;
     if (spec.supportedThinkingLevels.includes(candidate)) {
         return candidate;
     }
@@ -560,7 +560,7 @@ export function normalizeThinkingLevelForModel(modelId, level) {
  * Scores candidate KB chunks against the query and selects the smallest
  * retained subset satisfying the user-chosen target recall (1 - alpha).
  */
-export function filterContextConformal(query, chunks, targetRecall = 0.9) {
+export function filterContextConformal(query: string, chunks: readonly PlaygroundEvidenceChunk[], targetRecall = 0.9): ConformalFilterResult {
     const clampedRecall = Math.max(0.5, Math.min(0.99, Number.isFinite(targetRecall) ? targetRecall : 0.9));
     const alpha = Number((1 - clampedRecall).toFixed(2));
     const qTokens = tokenizeContent(query);
@@ -591,8 +591,8 @@ export function filterContextConformal(query, chunks, targetRecall = 0.9) {
         c.rank = idx + 1;
     });
     const totalMass = scored.reduce((acc, c) => acc + Math.max(0.02, c.score), 0);
-    const retained = [];
-    const dropped = [];
+    const retained: ConformalScoredChunk[] = [];
+    const dropped: ConformalScoredChunk[] = [];
     let cumulativeMass = 0;
     let threshold = 0;
     for (const item of scored) {
@@ -627,7 +627,7 @@ export function filterContextConformal(query, chunks, targetRecall = 0.9) {
  * Orders attached evidence blocks so the longest prefix shared with recently
  * served prompt sequences stays pinned at the front for KV/prefix cache reuse.
  */
-export function orderEvidenceCacheWeaver(chunks, recentSequences = []) {
+export function orderEvidenceCacheWeaver(chunks: readonly PlaygroundEvidenceChunk[], recentSequences: readonly (readonly string[])[] = []): CacheWeaverResult {
     if (chunks.length <= 1) {
         const only = chunks.map((c) => ({ ...c }));
         return {
@@ -639,15 +639,15 @@ export function orderEvidenceCacheWeaver(chunks, recentSequences = []) {
             reordered: false,
         };
     }
-    const pool = new Map();
+    const pool = new Map<string, PlaygroundEvidenceChunk>();
     for (const c of chunks)
         pool.set(c.id, { ...c });
-    const ordered = [];
+    const ordered: PlaygroundEvidenceChunk[] = [];
     let activePaths = recentSequences.filter((seq) => seq.length > 0);
     let sharedPrefixCount = 0;
     let pos = 0;
     while (pool.size > 0 && activePaths.length > 0) {
-        const counts = new Map();
+        const counts = new Map<string, number>();
         for (const seq of activePaths) {
             const candidateId = seq[pos];
             if (candidateId && pool.has(candidateId)) {
@@ -696,9 +696,9 @@ export function orderEvidenceCacheWeaver(chunks, recentSequences = []) {
 /**
  * GroundedCache 4-gate safe reuse router (arXiv:2605.27494).
  */
-export function evaluateGroundedCacheGates(entry, query, evidence, sourceVersion) {
+export function evaluateGroundedCacheGates(entry: GroundedCacheEntry | null | undefined, query: string, evidence: readonly PlaygroundEvidenceChunk[], sourceVersion: string): GroundedCacheVerdict {
     if (!entry) {
-        const emptyGates = [
+        const emptyGates: GroundedCacheGate[] = [
             { gate: 'query_similarity', label: 'Query Similarity', passed: false, score: 0, threshold: 0.72, detail: 'No cached entry found.' },
             { gate: 'evidence_overlap', label: 'Evidence Overlap', passed: false, score: 0, threshold: 0.8, detail: 'No cached evidence set.' },
             { gate: 'source_version', label: 'Source Version', passed: false, score: 0, threshold: 1, detail: 'No cached version hash.' },
@@ -718,7 +718,7 @@ export function evaluateGroundedCacheGates(entry, query, evidence, sourceVersion
     const evidenceLexicon = new Set(tokenizeContent(evidence.map((e) => `${e.title} ${e.text}`).join(' ')));
     const responseTokens = tokenizeContent(entry.responseText);
     const lexicalSupport = evidence.length === 0 ? 0.5 : tokenCoverage(responseTokens, evidenceLexicon);
-    const gates = [
+    const gates: GroundedCacheGate[] = [
         {
             gate: 'query_similarity',
             label: 'Query Similarity',
@@ -767,7 +767,7 @@ export function evaluateGroundedCacheGates(entry, query, evidence, sourceVersion
 /**
  * CiteGuard-RAG sentence-level grounding & abstention auditor (arXiv:2609.15830).
  */
-export function auditCiteGuardSentences(responseText, evidence) {
+export function auditCiteGuardSentences(responseText: string, evidence: readonly PlaygroundEvidenceChunk[]): CiteGuardReport {
     const clean = String(responseText || '').trim();
     if (!clean) {
         return {
@@ -790,7 +790,7 @@ export function auditCiteGuardSentences(responseText, evidence) {
         chunk: c,
         tokens: new Set(tokenizeContent(`${c.id} ${c.title} ${c.subject} ${c.text}`)),
     }));
-    const sentences = rawSentences.map((sentence, idx) => {
+    const sentences: CiteGuardSentence[] = rawSentences.map((sentence, idx) => {
         const hasCitationMarker = /\[[^\]]{2,48}\]/.test(sentence);
         const sTokens = tokenizeContent(sentence);
         let bestScore = 0;
@@ -812,7 +812,7 @@ export function auditCiteGuardSentences(responseText, evidence) {
             lower.includes('insufficient evidence') ||
             lower.includes('cannot confirm') ||
             lower.includes('omitted');
-        let status;
+        let status: CiteGuardSentence['status'];
         if (isExplicitAbstain || (chunkIndexes.length > 0 && rounded >= 0.42)) {
             status = 'grounded';
         }
@@ -836,7 +836,7 @@ export function auditCiteGuardSentences(responseText, evidence) {
     const weakCount = sentences.filter((s) => s.status === 'weak').length;
     const abstainCount = sentences.filter((s) => s.status === 'abstain').length;
     const groundedPct = sentences.length > 0 ? Math.round((groundedCount / sentences.length) * 100) : 0;
-    let action = 'accept';
+    let action: CiteGuardReport['action'] = 'accept';
     let recommendation = 'Grounding checks pass. Safe to promote or save as a preset.';
     if (evidence.length === 0) {
         action = 'regenerate';
@@ -860,7 +860,7 @@ export function auditCiteGuardSentences(responseText, evidence) {
         recommendation,
     };
 }
-function clamp1to5(val) {
+function clamp1to5(val: number): number {
     return Math.max(1, Math.min(5, Number(val.toFixed(1))));
 }
 /**
@@ -868,7 +868,7 @@ function clamp1to5(val) {
  * Instant deterministic heuristic preview; server route upgrades this with a
  * live structured-JSON Gemini Interactions API judge.
  */
-export function evaluatePeemHeuristic(prompt, response, evidence = [], systemInstruction = '', precomputedCiteReport) {
+export function evaluatePeemHeuristic(prompt: string, response: string, evidence: readonly PlaygroundEvidenceChunk[] = [], systemInstruction = '', precomputedCiteReport?: CiteGuardReport): PeemReport {
     const p = String(prompt || '').trim();
     const r = String(response || '').trim();
     const sys = String(systemInstruction || '').trim();
@@ -891,7 +891,7 @@ export function evaluatePeemHeuristic(prompt, response, evidence = [], systemIns
     const objectivityScore = clamp1to5(hasOutput ? (hasHedgingHype ? 2.8 : 4.4) : 1);
     const respClarityScore = clamp1to5(hasOutput ? 2.8 + (wordsR >= 15 && wordsR <= 260 ? 1.4 : 0.5) + (hasStructuredResponse ? 0.6 : 0) : 1);
     const concisenessScore = clamp1to5(hasOutput ? (wordsR <= 180 ? 4.5 : wordsR <= 320 ? 3.8 : 2.8) : 1);
-    const axes = [
+    const axes: PeemAxisScore[] = [
         {
             axis: 'Clarity & Structure',
             group: 'prompt',
@@ -1008,7 +1008,7 @@ export function buildPeemJudgeSchema() {
         required: ['overall_score', 'prompt_mean', 'response_mean', 'axes'],
     };
 }
-export function buildPromptRewriteInstruction(report) {
+export function buildPromptRewriteInstruction(report: PeemReport): string {
     const weaknesses = report.weakestAxes
         .map((w) => `- ${w.axis} (${w.score}/5): ${w.rationale}`)
         .join('\n');
@@ -1019,13 +1019,13 @@ export function buildPromptRewriteInstruction(report) {
         weaknesses,
     ].join('\n');
 }
-function normalizeScalarString(value) {
+function normalizeScalarString(value: unknown): string {
     return String(value ?? '')
         .trim()
         .toLowerCase()
         .replace(/\s+/g, ' ');
 }
-function compareLeafValues(path, left, right, diffs) {
+function compareLeafValues(path: string, left: unknown, right: unknown, diffs: StedDiffEntry[]): number {
     if (typeof left === typeof right) {
         if (left === right) {
             diffs.push({ path, kind: 'match', leftValue: String(left), rightValue: String(right), similarity: 1 });
@@ -1066,7 +1066,7 @@ function compareLeafValues(path, left, right, diffs) {
     });
     return 0;
 }
-function compareTrees(path, left, right, diffs) {
+function compareTrees(path: string, left: unknown, right: unknown, diffs: StedDiffEntry[]): { sum: number; total: number } {
     const isArrL = Array.isArray(left);
     const isArrR = Array.isArray(right);
     if (isArrL && isArrR) {
@@ -1096,8 +1096,8 @@ function compareTrees(path, left, right, diffs) {
     const isObjL = left !== null && typeof left === 'object' && !isArrL;
     const isObjR = right !== null && typeof right === 'object' && !isArrR;
     if (isObjL && isObjR) {
-        const recL = left;
-        const recR = right;
+        const recL = left as Record<string, unknown>;
+        const recR = right as Record<string, unknown>;
         const keys = [...new Set([...Object.keys(recL), ...Object.keys(recR)])].sort();
         if (keys.length === 0)
             return { sum: 1, total: 1 };
@@ -1135,7 +1135,7 @@ function compareTrees(path, left, right, diffs) {
     }
     return { sum: compareLeafValues(path, left, right, diffs), total: 1 };
 }
-function tryParseJson(raw) {
+function tryParseJson(raw: string): { ok: true; value: unknown } | { ok: false; value: null } {
     const clean = String(raw || '').trim();
     if (!clean)
         return { ok: false, value: null };
@@ -1152,7 +1152,7 @@ function tryParseJson(raw) {
  * STED — Semantic Tree Edit Distance & Consistency Score (arXiv:2512.23712).
  * Key-order invariant, type-aware hierarchical JSON similarity.
  */
-export function computeStedSimilarity(leftRaw, rightRaw) {
+export function computeStedSimilarity(leftRaw: string, rightRaw: string): StedResult {
     const left = tryParseJson(leftRaw);
     const right = tryParseJson(rightRaw);
     if (!left.ok || !right.ok) {
@@ -1171,7 +1171,7 @@ export function computeStedSimilarity(leftRaw, rightRaw) {
                     : 'Branch B output is not valid JSON.',
         };
     }
-    const diffs = [];
+    const diffs: StedDiffEntry[] = [];
     const { sum, total } = compareTrees('$', left.value, right.value, diffs);
     const score = total > 0 ? Number((sum / total).toFixed(3)) : 1;
     const consistencyPct = Math.round(score * 100);
@@ -1191,14 +1191,14 @@ export function computeStedSimilarity(leftRaw, rightRaw) {
                 : `Low structural consistency (${consistencyPct}%) — tighten schema or thinking level.`,
     };
 }
-function validateSchemaNode(path, value, schema, issues) {
+function validateSchemaNode(path: string, value: unknown, schema: Record<string, unknown>, issues: SchemaCheckIssue[]): void {
     const expectedType = typeof schema.type === 'string' ? schema.type : '';
     if (expectedType === 'object') {
         if (value === null || typeof value !== 'object' || Array.isArray(value)) {
             issues.push({ path, message: `Expected object, received ${Array.isArray(value) ? 'array' : typeof value}.` });
             return;
         }
-        const rec = value;
+        const rec = value as Record<string, unknown>;
         const req = Array.isArray(schema.required) ? schema.required : [];
         for (const r of req) {
             if (typeof r === 'string' && !Object.prototype.hasOwnProperty.call(rec, r)) {
@@ -1206,11 +1206,11 @@ function validateSchemaNode(path, value, schema, issues) {
             }
         }
         const props = schema.properties && typeof schema.properties === 'object'
-            ? schema.properties
+            ? schema.properties as Record<string, unknown>
             : {};
         for (const [k, subSchema] of Object.entries(props)) {
             if (Object.prototype.hasOwnProperty.call(rec, k) && subSchema && typeof subSchema === 'object') {
-                validateSchemaNode(`${path}.${k}`, rec[k], subSchema, issues);
+                validateSchemaNode(`${path}.${k}`, rec[k], subSchema as Record<string, unknown>, issues);
             }
         }
     }
@@ -1220,7 +1220,7 @@ function validateSchemaNode(path, value, schema, issues) {
             return;
         }
         if (schema.items && typeof schema.items === 'object') {
-            const itemSchema = schema.items;
+            const itemSchema = schema.items as Record<string, unknown>;
             value.forEach((item, idx) => validateSchemaNode(`${path}[${idx}]`, item, itemSchema, issues));
         }
     }
@@ -1237,10 +1237,10 @@ function validateSchemaNode(path, value, schema, issues) {
         issues.push({ path, message: `Expected boolean, received ${typeof value}.` });
     }
 }
-export function validateJsonAgainstSimpleSchema(rawJson, schemaRaw) {
+export function validateJsonAgainstSimpleSchema(rawJson: string, schemaRaw: string): SchemaCheckResult {
     const data = tryParseJson(rawJson);
     const schema = tryParseJson(schemaRaw);
-    const issues = [];
+    const issues: SchemaCheckIssue[] = [];
     if (!data.ok) {
         return {
             validJson: false,
@@ -1257,7 +1257,7 @@ export function validateJsonAgainstSimpleSchema(rawJson, schemaRaw) {
             issues: [],
         };
     }
-    validateSchemaNode('$', data.value, schema.value, issues);
+    validateSchemaNode('$', data.value, schema.value as Record<string, unknown>, issues);
     return {
         validJson: true,
         schemaValid: issues.length === 0,
@@ -1270,7 +1270,7 @@ export function validateJsonAgainstSimpleSchema(rawJson, schemaRaw) {
  * Compares runs ordered by thinking level to spot negative flips and
  * diminishing marginal returns.
  */
-export function analyzeThinkingTrajectory(runs) {
+export function analyzeThinkingTrajectory(runs: readonly ThinkingBudgetPoint[]): ThinkingTrajectoryReport {
     const ordered = [...runs].sort((a, b) => THINKING_LEVEL_RANK[a.thinkingLevel] - THINKING_LEVEL_RANK[b.thinkingLevel]);
     if (ordered.length === 0) {
         return {
@@ -1281,7 +1281,7 @@ export function analyzeThinkingTrajectory(runs) {
             summary: 'Run Branch A and Branch B across different thinking levels to track flip events.',
         };
     }
-    const flips = [];
+    const flips: ThinkingFlipEvent[] = [];
     let overthinkingDetected = false;
     for (let i = 1; i < ordered.length; i += 1) {
         const prev = ordered[i - 1];
@@ -1289,7 +1289,7 @@ export function analyzeThinkingTrajectory(runs) {
         const qualityDelta = Number((curr.peemScore - prev.peemScore).toFixed(2));
         const tokenDelta = curr.outputTokensEst - prev.outputTokensEst;
         const marginalUtility = tokenDelta > 0 ? Number(((qualityDelta / tokenDelta) * 100).toFixed(2)) : qualityDelta;
-        let kind = 'neutral';
+        let kind: ThinkingFlipEvent['kind'] = 'neutral';
         let note = 'Stable quality across budget step.';
         if (qualityDelta >= 0.15) {
             kind = 'positive';
@@ -1342,8 +1342,14 @@ export function analyzeThinkingTrajectory(runs) {
  * Don't Break the Cache block layout analyzer (arXiv:2601.06007).
  * Ensures static prefixes stay ahead of volatile user suffixes.
  */
-export function buildCacheSafeBlockLayout(config) {
-    const blocks = [];
+export function buildCacheSafeBlockLayout(config: {
+    systemInstruction: string;
+    prompt: string;
+    structuredOutput: boolean;
+    jsonSchemaText: string;
+    evidence: readonly PlaygroundEvidenceChunk[];
+}): CacheBlockLayout {
+    const blocks: CacheSafeBlock[] = [];
     let order = 1;
     const sysTokens = estimateTokens(config.systemInstruction);
     if (sysTokens > 0) {
@@ -1395,7 +1401,7 @@ export function buildCacheSafeBlockLayout(config) {
         .reduce((acc, b) => acc + b.tokensEst, 0);
     const total = Math.max(1, staticPrefixTokens + volatileSuffixTokens);
     const cacheablePct = Math.round((staticPrefixTokens / total) * 100);
-    const warnings = [];
+    const warnings: string[] = [];
     if (/\b(today|current time|timestamp|random seed)\b/i.test(config.systemInstruction)) {
         warnings.push('Dynamic phrase detected in system_instruction — move timestamps to user_suffix to avoid breaking prefix cache.');
     }
@@ -1412,7 +1418,7 @@ export function buildCacheSafeBlockLayout(config) {
         warnings,
     };
 }
-export function buildEvidenceContextBlock(evidence) {
+export function buildEvidenceContextBlock(evidence: readonly PlaygroundEvidenceChunk[]): string {
     if (evidence.length === 0)
         return '';
     return [
@@ -1425,7 +1431,7 @@ export function buildEvidenceContextBlock(evidence) {
  * strictly following @google/genai v3 patterns (store: false, thinking_level,
  * response_format, no deprecated sampling params).
  */
-export function exportInteractionsSdkCode(config, lang = 'typescript') {
+export function exportInteractionsSdkCode(config: PlaygroundRunConfig, lang: ExportLanguage = 'typescript'): string {
     const safeLevel = normalizeThinkingLevelForModel(config.model, config.thinkingLevel);
     const evidenceBlock = buildEvidenceContextBlock(config.evidence);
     const combinedInput = evidenceBlock ? `${evidenceBlock}\n\nUser Task:\n${config.prompt}` : config.prompt;
@@ -1451,7 +1457,7 @@ export function exportInteractionsSdkCode(config, lang = 'typescript') {
         ].join('\n');
     }
     if (lang === 'curl') {
-        const payload = {
+        const payload: Record<string, unknown> = {
             model: config.model,
             system_instruction: config.systemInstruction,
             input: combinedInput,

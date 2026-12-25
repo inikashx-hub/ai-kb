@@ -104,7 +104,7 @@ export function getFullLibraryCatalog(): any[] {
     customNotes: loadCustomLibraryNotes(),
     b2BaseUrl: DATA.b2_base_url || "",
   });
-  return Array.isArray(catalog) ? catalog : catalog?.items || [];
+  return Array.isArray(catalog) ? catalog : [];
 }
 
 export async function toggleKbResultPinInProject(
@@ -862,8 +862,8 @@ export function renderTutorConversation(): void {
     const starterButtons = Array.isArray(chromeCopy?.starterButtons) ? chromeCopy.starterButtons : [];
     const starterBtnsHtml = starterButtons
       .map(
-        (b: { label: string; starter: string }) =>
-          `<button type="button" class="tutor-starter-btn" data-starter="${escapeHtml(b.starter)}">${escapeHtml(b.label)}</button>`
+        (b: { label: string; prompt: string }) =>
+          `<button type="button" class="tutor-starter-btn" data-starter="${escapeHtml(b.prompt)}">${escapeHtml(b.label)}</button>`
       )
       .join("\n          ");
     msgBox.innerHTML = `
@@ -969,19 +969,13 @@ export function renderTutorConversation(): void {
       const toolTimelineHtml = isUser ? "" : renderToolEventsTimelineHtml(n.toolEvents || [], Boolean(n.isStreaming));
       const rawParsedPlan = isUser ? null : parsePlanDraftFromResponse(n.text || "");
       const parsedPlan = isUser
-        ? { cleanText: n.text || "", plans: [] as any[] }
+        ? { cleanText: n.text || "", plans: [] as Array<{ id: string; title: string; body: string }> }
         : {
             cleanText:
               typeof rawParsedPlan?.cleanText === "string"
                 ? rawParsedPlan.cleanText
-                : rawParsedPlan?.raw
-                  ? ""
-                  : String(n.text || ""),
-            plans: Array.isArray(rawParsedPlan?.plans)
-              ? rawParsedPlan.plans
-              : rawParsedPlan?.raw
-                ? [{ id: "plan-0", title: rawParsedPlan.title || "Implementation Plan", body: rawParsedPlan.raw }]
-                : [],
+                : String(n.text || ""),
+            plans: Array.isArray(rawParsedPlan?.plans) ? rawParsedPlan.plans : [],
           };
       const bodySourceText = isUser
         ? n.text || ""
@@ -1175,13 +1169,14 @@ export function renderTutorBatchProgressBar(): void {
   if (!bar) return;
   const { threads } = getTutorThreadsState();
   const prog = summarizeBatchProgress(threads, getRunningThreadIdSet(threads));
-  const activeWorkers = prog?.activeWorkers || 0;
-  if (!activeWorkers && !prog?.completedWorkers) {
+  const activeWorkers = prog?.running || 0;
+  const completedWorkers = prog?.resolved || 0;
+  if (!activeWorkers && !completedWorkers) {
     bar.classList.add("hidden");
     return;
   }
   bar.classList.remove("hidden");
-  bar.innerHTML = `<span class="tutor-batch-summary tabular">Workers: ${activeWorkers} running · ${prog?.completedWorkers || 0} done</span>`;
+  bar.innerHTML = `<span class="tutor-batch-summary tabular">Workers: ${activeWorkers} running · ${completedWorkers} done</span>`;
 }
 
 export function renderTutorSplitPane(): void {

@@ -1251,7 +1251,7 @@ export function createWorkspaceRuntime(deps: {
                 codeEvent || null,
                 {
                   sessionId: codingSessionId,
-                  branch: created.session.branch || branchName,
+                  branch: String(created.session.branch || branchName),
                   baseRef,
                   worktreeEpoch: Number(created.session.worktreeEpoch || 0),
                   draftPr: codeLoopConfig?.draftPr !== false,

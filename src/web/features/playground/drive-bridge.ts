@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { PLAYGROUND_ARXIV_PAPERS, PLAYGROUND_MODELS, PLAYGROUND_TEMPLATES, analyzeThinkingTrajectory, auditCiteGuardSentences, buildCacheSafeBlockLayout, computeStedSimilarity, estimateTokens, evaluateGroundedCacheGates, evaluatePeemHeuristic, exportInteractionsSdkCode, filterContextConformal, getModelSpec, normalizeThinkingLevelForModel, orderEvidenceCacheWeaver, validateJsonAgainstSimpleSchema, } from "../../../lib/playground-core.mjs";
 import { applyJsonPatchWithLog, cloneSnapshot, createSnapshotDiffOps, replayPatchLog, revertPatchEntry, summarizePatchOps, } from "../../../lib/playground-patch.mjs";
 import { authorizeChunkWrite, completeExecutionVersion, computeCachePrefixKey, createRetireState, failExecutionVersion, issueExecutionVersion, revokeBranchVersion, revokeStreamsOnRevision, summarizeRetireTelemetry, } from "../../../lib/playground-retire.mjs";
@@ -26,7 +25,23 @@ import {
   branchControllers,
   makeEl,
   pgBridge,
+  type PlaygroundBranchId,
+  type PlaygroundDriveConfirmMode,
+  type PlaygroundDriveFilter,
+  type PlaygroundDriveItem,
+  type PlaygroundDriveLinkedDoc,
+  type PlaygroundDriveMergeResult,
+  type PlaygroundDriveQueueEntry,
+  type PlaygroundDriveReplayMeta,
+  type PlaygroundDriveSections,
 } from "./state.js";
+
+interface WorkspaceSlotStatus {
+    slot: string;
+    label?: string;
+    email?: string;
+    connected: boolean;
+}
 import {
   getSourceVersion,
   buildAvailableEvidenceCatalog,
@@ -71,10 +86,10 @@ export function persistDriveQueue() {
 export function persistDriveLinked() {
     safeSet(PLAYGROUND_DRIVE_LINKED_KEY, JSON.stringify(state.driveLinkedDoc));
 }
-export function getDriveSlotStatuses() {
-    return getWorkspaceSlotStatuses() || [];
+export function getDriveSlotStatuses(): WorkspaceSlotStatus[] {
+    return (getWorkspaceSlotStatuses() || []) as WorkspaceSlotStatus[];
 }
-export function getResolvedDriveSlot() {
+export function getResolvedDriveSlot(): WorkspaceSlotStatus | null {
     const slots = getDriveSlotStatuses();
     if (slots.length === 0)
         return null;
@@ -85,14 +100,14 @@ export function getResolvedDriveSlot() {
     }
     return slots.find((s) => s.connected) || slots[0];
 }
-export function buildDriveProxyHeaders() {
+export function buildDriveProxyHeaders(): Record<string, string> {
     return {
         "Content-Type": "application/json",
         ...edgeAuthHeaders(),
         ...buildWorkspaceTokenHeader(),
     };
 }
-export function formatRelativeDriveTime(iso) {
+export function formatRelativeDriveTime(iso: string): string {
     if (!iso)
         return "";
     const ms = Date.parse(iso);
@@ -141,7 +156,7 @@ export function createGoogleIconSvg() {
     }
     return svg;
 }
-export async function callDriveProxy(action, args, confirmed = false) {
+export async function callDriveProxy(action: string, args: Record<string, unknown>, confirmed = false): Promise<{ ok: boolean; status: number; data: Record<string, unknown>; error: string }> {
     const slot = getResolvedDriveSlot();
     const resp = await fetch("/api/workspace/proxy", {
         method: "POST",
@@ -153,7 +168,7 @@ export async function callDriveProxy(action, args, confirmed = false) {
             confirmed,
         }),
     });
-    const data = (await resp.json().catch(() => ({})));
+    const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
     if (!resp.ok) {
         if (resp.status === 401 && slot?.slot) {
             markLocalSlotExpired(slot.slot, { reason: String(data.error || "Google Drive session expired.") });
@@ -209,8 +224,8 @@ export async function refreshDriveFolders() {
             return;
         }
         const rawFolders = Array.isArray(res.data.folders) ? res.data.folders : [];
-        state.driveFolders = rawFolders.map((f) => {
-            const obj = f;
+        state.driveFolders = rawFolders.map((f: unknown) => {
+            const obj = (f && typeof f === "object" ? f : {}) as Record<string, unknown>;
             return {
                 id: String(obj.id || ""),
                 name: String(obj.name || "Untitled Folder"),
@@ -247,7 +262,7 @@ export async function refreshDriveInbox() {
             return;
         }
         const rawFiles = Array.isArray(res.data.files) ? res.data.files : [];
-        state.driveItems = rawFiles.map((f) => classifyDriveItem(f, state.driveConfig, state.driveConfig.inboxFolderName));
+        state.driveItems = rawFiles.map((f: unknown) => classifyDriveItem(f, state.driveConfig, state.driveConfig.inboxFolderName) as PlaygroundDriveItem);
         if (state.driveLinkedDoc) {
             const match = state.driveItems.find((item) => item.fileId === state.driveLinkedDoc?.fileId);
             if (match) {
@@ -269,7 +284,7 @@ export async function refreshDriveInbox() {
         pgBridge.renderDynamicPanels();
     }
 }
-export async function readDriveItemContent(item) {
+export async function readDriveItemContent(item: PlaygroundDriveItem): Promise<string | null> {
     const res = await callDriveProxy("drive_read_file", {
         fileId: item.fileId,
         mimeType: item.mimeType,
@@ -282,14 +297,14 @@ export async function readDriveItemContent(item) {
     }
     return String(res.data.content || "");
 }
-export function getLocalDriveSections(branchId) {
+export function getLocalDriveSections(branchId: PlaygroundBranchId): PlaygroundDriveSections {
     return {
         systemInstruction: state.systemInstruction,
         prompt: state.prompt,
         output: branchId === "B" ? state.branchB.outputText : state.branchA.outputText,
     };
 }
-export function buildFallbackDriveItem(linked) {
+export function buildFallbackDriveItem(linked: PlaygroundDriveLinkedDoc): PlaygroundDriveItem {
     return {
         fileId: linked.fileId,
         name: linked.name,
@@ -304,20 +319,20 @@ export function buildFallbackDriveItem(linked) {
         contentHash: linked.contentHash,
     };
 }
-export async function fetchLinkedDriveMeta(linked) {
+export async function fetchLinkedDriveMeta(linked: PlaygroundDriveLinkedDoc): Promise<PlaygroundDriveItem | null> {
     const metaRes = await callDriveProxy("drive_get_file_meta", {
         fileId: linked.fileId,
     });
     if (!metaRes.ok || !metaRes.data.file) {
         return state.driveItems.find((item) => item.fileId === linked.fileId) || null;
     }
-    return classifyDriveItem(metaRes.data.file, state.driveConfig, state.driveConfig.inboxFolderName);
+    return classifyDriveItem(metaRes.data.file, state.driveConfig, state.driveConfig.inboxFolderName) as PlaygroundDriveItem;
 }
-export async function reloadLinkedDocFromDrive(linked) {
+export async function reloadLinkedDocFromDrive(linked: PlaygroundDriveLinkedDoc): Promise<void> {
     const freshMeta = (await fetchLinkedDriveMeta(linked)) || buildFallbackDriveItem(linked);
     await loadDriveItemIntoPlayground(freshMeta, linked.branchId || "A");
 }
-export function applyDriveSectionsPatch(sections, branchId, summary, extraMeta) {
+export function applyDriveSectionsPatch(sections: PlaygroundDriveSections, branchId: PlaygroundBranchId, summary: string, extraMeta?: PlaygroundDriveReplayMeta | null): boolean {
     flushPendingTextCommit();
     const baseSnap = captureSnapshot();
     const ops = buildDriveBridgeSnapshotOps({
@@ -355,7 +370,7 @@ export function applyDriveSectionsPatch(sections, branchId, summary, extraMeta) 
     recordDuetEvent("drive_queue", "human", summary);
     return revoked;
 }
-export async function inspectLinkedDriveDiff(opts = {}) {
+export async function inspectLinkedDriveDiff(opts: { silent?: boolean } = {}): Promise<PlaygroundDriveMergeResult | null> {
     const linked = state.driveLinkedDoc;
     if (!linked)
         return null;
@@ -416,7 +431,7 @@ export async function inspectLinkedDriveDiff(opts = {}) {
         pgBridge.renderDynamicPanels();
     }
 }
-export function resolveDriveMergeSection(field, choice) {
+export function resolveDriveMergeSection(field: keyof PlaygroundDriveSections, choice: "local" | "remote"): void {
     const merge = state.driveConflictMerge;
     const linked = state.driveLinkedDoc;
     if (!merge || !linked)
@@ -426,9 +441,11 @@ export function resolveDriveMergeSection(field, choice) {
         if (sec.field !== field)
             return sec;
         const chosen = choice === "local" ? sec.local : sec.remote;
+        const status: PlaygroundDriveMergeResult["sections"][number]["status"] =
+            choice === "local" ? "local_only" : "remote_only";
         return {
             ...sec,
-            status: choice === "local" ? "local_only" : "remote_only",
+            status,
             merged: chosen,
             diffLines: diffMarkdownLines(sec.local, sec.remote),
         };
@@ -489,7 +506,7 @@ export function applyDriveAutoMerge() {
     }
     pgBridge.renderDynamicPanels();
 }
-export async function previewDriveItem(item) {
+export async function previewDriveItem(item: PlaygroundDriveItem): Promise<void> {
     if (state.drivePreviewFileId === item.fileId) {
         state.drivePreviewFileId = null;
         state.drivePreviewText = "";
@@ -504,14 +521,14 @@ export async function previewDriveItem(item) {
     state.drivePreviewText = parsed.cleanMarkdown;
     pgBridge.renderDynamicPanels();
 }
-export async function loadDriveItemIntoPlayground(item, branchId = "A") {
+export async function loadDriveItemIntoPlayground(item: PlaygroundDriveItem, branchId: PlaygroundBranchId = "A"): Promise<void> {
     const text = await readDriveItemContent(item);
     if (text === null)
         return;
     const parsed = parseDriveMarkdownToPlayground(text, item.name);
     const ops = buildDriveBridgeSnapshotOps({ branchId, parsed });
     if (parsed.replayMeta?.model) {
-        const validModel = PLAYGROUND_MODELS.some((m) => m.id === parsed.replayMeta?.model);
+        const validModel = (PLAYGROUND_MODELS as Array<{ id: string }>).some((m) => m.id === parsed.replayMeta?.model);
         if (validModel) {
             ops.push({
                 op: "replace",
@@ -521,8 +538,8 @@ export async function loadDriveItemIntoPlayground(item, branchId = "A") {
         }
     }
     if (parsed.replayMeta?.thinkingLevel) {
-        const modelForBranch = (parsed.replayMeta.model || (branchId === "A" ? state.branchA.model : state.branchB.model));
-        const normThink = normalizeThinkingLevelForModel(modelForBranch, parsed.replayMeta.thinkingLevel);
+        const modelForBranch = String(parsed.replayMeta.model || (branchId === "A" ? state.branchA.model : state.branchB.model));
+        const normThink = normalizeThinkingLevelForModel(modelForBranch, String(parsed.replayMeta.thinkingLevel));
         ops.push({
             op: "replace",
             path: `/branch${branchId}/thinkingLevel`,
@@ -581,7 +598,7 @@ export async function loadDriveItemIntoPlayground(item, branchId = "A") {
     }
     pgBridge.renderDynamicPanels();
 }
-export function queueBranchForAiKb(branchId) {
+export function queueBranchForAiKb(branchId: PlaygroundBranchId): void {
     const branch = branchId === "A" ? state.branchA : state.branchB;
     const activeChunks = getProcessedEvidence().activeChunks;
     const promptText = state.prompt.trim();
@@ -636,7 +653,7 @@ export function queueBranchForAiKb(branchId) {
         config: state.driveConfig,
     });
     const linked = state.driveLinkedDoc;
-    const entry = {
+    const entry: PlaygroundDriveQueueEntry = {
         queueId: `drvq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
         branchId,
         title,
@@ -664,7 +681,7 @@ export function queueBranchForAiKb(branchId) {
         setBanner(`Queued Branch ${branchId} markdown for ai-kb. Review and confirm in Drive tab to write.`, "info");
     }
 }
-export function openDriveConfirmModal(queueId, mode) {
+export function openDriveConfirmModal(queueId: string, mode: PlaygroundDriveConfirmMode): void {
     const entry = state.driveQueue.find((q) => q.queueId === queueId);
     const modal = domEl("pgDriveConfirmModal");
     if (!entry || !modal)
@@ -699,7 +716,7 @@ export function openDriveConfirmModal(queueId, mode) {
             ["Content Hash", entry.contentHash],
             ["Source", `Branch ${entry.branchId} · Rev ${entry.sourceRevision}`],
         ];
-        const nodes = [];
+        const nodes: HTMLElement[] = [];
         for (const [label, value] of rows) {
             nodes.push(makeEl("strong", "", label));
             nodes.push(makeEl("span", "", value));
@@ -720,7 +737,7 @@ export function openDriveConfirmModal(queueId, mode) {
     const preview = domEl("pgDriveConfirmPreview");
     if (preview)
         preview.textContent = entry.markdownBody;
-    const proceedBtn = domEl("pgDriveConfirmProceedBtn");
+    const proceedBtn = domEl<HTMLButtonElement>("pgDriveConfirmProceedBtn");
     if (proceedBtn) {
         proceedBtn.disabled = state.driveWriting;
         proceedBtn.textContent =
@@ -743,7 +760,7 @@ export async function confirmAndWriteDriveEntry() {
     }
     state.driveWriting = true;
     state.driveQueue = updateQueueEntry(state.driveQueue, queueId, { status: "writing", errorMessage: "" });
-    const proceedBtn = domEl("pgDriveConfirmProceedBtn");
+    const proceedBtn = domEl<HTMLButtonElement>("pgDriveConfirmProceedBtn");
     if (proceedBtn) {
         proceedBtn.disabled = true;
         proceedBtn.textContent = "Checking & Writing...";
@@ -806,7 +823,7 @@ export async function confirmAndWriteDriveEntry() {
             pgBridge.renderDynamicPanels();
             return;
         }
-        const fileObj = (res.data.file || {});
+        const fileObj = ((res.data.file && typeof res.data.file === "object" ? res.data.file : {}) as Record<string, unknown>);
         const savedId = String(fileObj.id || entry.linkedFileId || "");
         const savedName = String(fileObj.name || entry.targetFileName);
         const savedTime = String(fileObj.modifiedTime || new Date().toISOString());
@@ -862,7 +879,7 @@ export async function confirmAndWriteDriveEntry() {
         pgBridge.renderDynamicPanels();
     }
 }
-export function renderInspectorDrive(container) {
+export function renderInspectorDrive(container: HTMLElement): void {
     const stack = makeEl("div", "pg-drive-stack");
     const slots = getDriveSlotStatuses();
     const activeSlot = getResolvedDriveSlot();
@@ -948,7 +965,7 @@ export function renderInspectorDrive(container) {
     markerLabel.appendChild(markerInput);
     convCard.appendChild(markerLabel);
     const modeRow = makeEl("div", "pg-drive-filter-row");
-    for (const mode of ["filename", "folder"]) {
+    for (const mode of ["filename", "folder"] as const) {
         const btn = makeEl("button", `pg-mini-btn${state.driveConfig.triggerMode === mode ? " active" : ""}`, mode === "filename" ? "Filename Marker" : "Folder Marker");
         btn.type = "button";
         btn.addEventListener("click", () => {
@@ -1308,7 +1325,7 @@ export function renderInspectorDrive(container) {
         });
         stack.appendChild(searchInput);
         const filterRow = makeEl("div", "pg-drive-filter-row");
-        const filters = [
+        const filters: Array<{ id: PlaygroundDriveFilter; label: string }> = [
             { id: "all", label: "All" },
             { id: "triggered", label: "Marked" },
             { id: "drafts", label: "App Drafts" },

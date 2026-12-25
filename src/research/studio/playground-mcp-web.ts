@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Restored from compiled artifact: dist/research/studio/playground-mcp-web.js
 /**
  * MCP-Web Single-Tool Bridge (arXiv:2612.19621 — Lekschas & Reif, Dec 2026)
@@ -181,7 +180,8 @@ export interface McpWebToolSchema {
  *
  * Pure zero-dependency module: browser- and server-safe.
  */
-import { ALLOWED_PATCH_PATHS, applyJsonPatchWithLog, cloneSnapshot, sanitizeJsonPatchOps, } from './playground-patch.js';
+import { ALLOWED_PATCH_PATHS, applyJsonPatchWithLog, cloneSnapshot, sanitizeJsonPatchOps } from './playground-patch.js';
+import type { JsonPatchOpKind, PatchConflict, PatchLogEntry, PlaygroundSharedSnapshot } from './playground-patch.js';
 export const MCP_WEB_SINGLE_TOOL_NAME = 'playground_mcp_web';
 export const MCP_WEB_PROTOCOL_VERSION = '2025-11-25';
 export const MCP_WEB_ACTIONS = [
@@ -192,19 +192,19 @@ export const MCP_WEB_ACTIONS = [
     'stop_stream',
     'set_tab',
     'emit_duet_module',
-];
+] as const;
 const MAX_DUET_SIGNALS = 24;
 const MAX_CUSTOM_MODULES = 6;
 const ALLOWED_TABS = ['peem', 'state', 'sted', 'cache', 'export', 'drive', 'papers'];
-const VALID_ACTIONS = (() => new Set(MCP_WEB_ACTIONS))();
-const FOCUS_LABELS = {
+const VALID_ACTIONS = new Set<string>(MCP_WEB_ACTIONS);
+const FOCUS_LABELS: Record<DuetFocusArea, string> = {
     grounding: 'Grounding & Recall',
     cost_latency: 'Cost & Latency',
     structure: 'Structured Output',
     export_aikb: 'Drive & ai-kb',
     prompt_craft: 'Prompt Craft',
 };
-export function buildMcpWebSingleToolSchema() {
+export function buildMcpWebSingleToolSchema(): McpWebToolSchema {
     return {
         name: MCP_WEB_SINGLE_TOOL_NAME,
         description: 'Unified MCP-Web single-tool bridge (arXiv:2612.19621) over the live Playground reactive state, Knowledge Packs, RFC 6902 patch actions, Drive append queue, RETIRE stream controls, and DuetUI task modules (arXiv:2509.13444).',
@@ -262,11 +262,11 @@ export function buildMcpWebSingleToolSchema() {
         },
     };
 }
-export function validateMcpWebRequest(raw) {
+export function validateMcpWebRequest(raw: unknown): { ok: true; request: McpWebToolCallRequest } | { ok: false; error: string } {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
         return { ok: false, error: 'Arguments must be a JSON object.' };
     }
-    const obj = raw;
+    const obj = raw as Record<string, unknown>;
     const action = String(obj.action || '').trim();
     if (!VALID_ACTIONS.has(action)) {
         return {
@@ -274,8 +274,8 @@ export function validateMcpWebRequest(raw) {
             error: `Unsupported action "${action || '(empty)'}". Expected one of: ${MCP_WEB_ACTIONS.join(', ')}.`,
         };
     }
-    const typedAction = action;
-    const req = { action: typedAction };
+    const typedAction = action as McpWebAction;
+    const req: McpWebToolCallRequest = { action: typedAction };
     if (obj.summary !== undefined) {
         req.summary = String(obj.summary || '').trim().slice(0, 180);
     }
@@ -294,12 +294,12 @@ export function validateMcpWebRequest(raw) {
         if (!Array.isArray(obj.ops) || obj.ops.length === 0 || obj.ops.length > 20) {
             return { ok: false, error: 'patch_state requires between 1 and 20 RFC 6902 ops.' };
         }
-        const cleanOps = [];
+        const cleanOps: DuetPatchOp[] = [];
         for (const rawOp of obj.ops) {
             if (!rawOp || typeof rawOp !== 'object' || Array.isArray(rawOp)) {
                 return { ok: false, error: 'Each patch op must be an object with op and path.' };
             }
-            const o = rawOp;
+            const o = rawOp as Record<string, unknown>;
             const kind = String(o.op || '').trim();
             const path = String(o.path || '').trim();
             if ((kind !== 'replace' && kind !== 'add' && kind !== 'remove' && kind !== 'test') || !path.startsWith('/')) {
@@ -307,7 +307,7 @@ export function validateMcpWebRequest(raw) {
             }
             cleanOps.push(kind === 'remove'
                 ? { op: 'remove', path }
-                : { op: kind, path, value: o.value });
+                : { op: kind as JsonPatchOpKind, path, value: o.value });
         }
         req.baseRevision = obj.baseRevision;
         req.ops = cleanOps;
@@ -329,7 +329,7 @@ export function validateMcpWebRequest(raw) {
         if (!obj.module || typeof obj.module !== 'object' || Array.isArray(obj.module)) {
             return { ok: false, error: 'emit_duet_module requires a module object with title and ctaLabel.' };
         }
-        const m = obj.module;
+        const m = obj.module as Record<string, unknown>;
         const title = String(m.title || '').trim().slice(0, 72);
         const ctaLabel = String(m.ctaLabel || 'Apply').trim().slice(0, 32);
         if (!title) {
@@ -337,8 +337,8 @@ export function validateMcpWebRequest(raw) {
         }
         const actionType = (['patch', 'queue_aikb', 'set_tab', 'toggle_split'].includes(String(m.actionType))
             ? String(m.actionType)
-            : 'set_tab');
-        let validatedPatchOps;
+            : 'set_tab') as DuetTaskModule['actionType'];
+        let validatedPatchOps: DuetPatchOp[] | undefined;
         if (actionType === 'patch' || m.patchOps !== undefined) {
             const checked = sanitizeJsonPatchOps(m.patchOps);
             if (!checked.ok) {
@@ -351,7 +351,7 @@ export function validateMcpWebRequest(raw) {
             title,
             focus: (['grounding', 'cost_latency', 'structure', 'export_aikb', 'prompt_craft'].includes(String(m.focus))
                 ? String(m.focus)
-                : 'prompt_craft'),
+                : 'prompt_craft') as DuetFocusArea,
             rationale: String(m.rationale || 'Proposed via MCP-Web bridge.').trim().slice(0, 180),
             ctaLabel,
             actionType,
@@ -363,14 +363,14 @@ export function validateMcpWebRequest(raw) {
     }
     return { ok: true, request: req };
 }
-function truncateOutputPreview(text, includeOutputs) {
+function truncateOutputPreview(text: string, includeOutputs: boolean): string {
     if (includeOutputs || text.length <= 600)
         return text;
     return `${text.slice(0, 480)}\n...[truncated ${text.length - 480} chars; pass includeOutputs: true for full text]`;
 }
-export function executeMcpWebToolCall(args, context) {
+export function executeMcpWebToolCall(args: unknown, context: McpWebExecutionContext): McpWebToolCallResult {
     const validated = validateMcpWebRequest(args);
-    if (!validated.ok || !validated.request) {
+    if (!validated.ok) {
         return {
             isError: true,
             content: [{ type: 'text', text: JSON.stringify({ ok: false, error: validated.error || 'Invalid request' }) }],
@@ -523,7 +523,7 @@ export function executeMcpWebToolCall(args, context) {
         ],
     };
 }
-export function handleMcpWebJsonRpc(payload, context) {
+export function handleMcpWebJsonRpc(payload: McpWebJsonRpcRequest | null | undefined, context: McpWebExecutionContext): McpWebJsonRpcResponse {
     const id = payload?.id !== undefined ? payload.id : null;
     const method = String(payload?.method || '').trim();
     if (method === 'ping' || method === 'notifications/initialized') {
@@ -558,7 +558,7 @@ export function handleMcpWebJsonRpc(payload, context) {
         };
     }
     if (method === 'tools/call') {
-        const params = payload?.params && typeof payload.params === 'object' ? payload.params : {};
+        const params: Record<string, unknown> = payload?.params && typeof payload.params === 'object' ? payload.params : {};
         const toolName = String(params.name || '').trim();
         if (toolName !== MCP_WEB_SINGLE_TOOL_NAME) {
             return {
@@ -586,7 +586,7 @@ export function handleMcpWebJsonRpc(payload, context) {
         },
     };
 }
-export function createDuetContextLoop() {
+export function createDuetContextLoop(): DuetContextLoopState {
     return {
         signals: [],
         dismissedModuleIds: [],
@@ -594,23 +594,23 @@ export function createDuetContextLoop() {
         customModules: [],
     };
 }
-export function sanitizeDuetContextLoop(raw) {
+export function sanitizeDuetContextLoop(raw: unknown): DuetContextLoopState {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
         return createDuetContextLoop();
     }
-    const obj = raw;
-    const signals = [];
+    const obj = raw as Record<string, unknown>;
+    const signals: DuetContextSignal[] = [];
     if (Array.isArray(obj.signals)) {
         for (const item of obj.signals.slice(0, MAX_DUET_SIGNALS)) {
             if (!item || typeof item !== 'object' || Array.isArray(item))
                 continue;
-            const sig = item;
+            const sig = item as Record<string, unknown>;
             const kind = String(sig.kind || '').trim();
-            if (!VALID_SIGNAL_KINDS.includes(kind))
+            if (!(VALID_SIGNAL_KINDS as readonly string[]).includes(kind))
                 continue;
             signals.push({
                 id: String(sig.id || `duet_${signals.length}`).slice(0, 64),
-                kind,
+                kind: kind as DuetSignalKind,
                 actor: sig.actor === 'agent' ? 'agent' : 'human',
                 detail: String(sig.detail || kind).trim().slice(0, 110),
                 timestamp: typeof sig.timestamp === 'string' ? sig.timestamp.slice(0, 40) : new Date().toISOString(),
@@ -622,7 +622,7 @@ export function sanitizeDuetContextLoop(raw) {
         : [];
     const acceptedRaw = Number(obj.acceptedCount);
     const acceptedCount = Number.isInteger(acceptedRaw) && acceptedRaw >= 0 ? acceptedRaw : 0;
-    let nextLoop = {
+    let nextLoop: DuetContextLoopState = {
         signals,
         dismissedModuleIds,
         acceptedCount,
@@ -632,11 +632,11 @@ export function sanitizeDuetContextLoop(raw) {
         for (const mod of obj.customModules.slice(0, MAX_CUSTOM_MODULES).reverse()) {
             if (!mod || typeof mod !== 'object' || Array.isArray(mod))
                 continue;
-            const m = mod;
-            const actionType = ['patch', 'queue_aikb', 'set_tab', 'toggle_split'].includes(String(m.actionType))
+            const m = mod as Record<string, unknown>;
+            const actionType = (['patch', 'queue_aikb', 'set_tab', 'toggle_split'].includes(String(m.actionType))
                 ? String(m.actionType)
-                : 'set_tab';
-            let cleanOps;
+                : 'set_tab') as DuetTaskModule['actionType'];
+            let cleanOps: DuetPatchOp[] | undefined;
             if (actionType === 'patch') {
                 const checked = sanitizeJsonPatchOps(m.patchOps);
                 if (!checked.ok)
@@ -646,9 +646,9 @@ export function sanitizeDuetContextLoop(raw) {
             nextLoop = registerMcpDuetModule(nextLoop, {
                 id: typeof m.id === 'string' ? m.id : undefined,
                 title: typeof m.title === 'string' ? m.title : undefined,
-                focus: ['grounding', 'cost_latency', 'structure', 'export_aikb', 'prompt_craft'].includes(String(m.focus))
+                focus: (['grounding', 'cost_latency', 'structure', 'export_aikb', 'prompt_craft'].includes(String(m.focus))
                     ? String(m.focus)
-                    : 'prompt_craft',
+                    : 'prompt_craft') as DuetFocusArea,
                 rationale: typeof m.rationale === 'string' ? m.rationale : undefined,
                 ctaLabel: typeof m.ctaLabel === 'string' ? m.ctaLabel : undefined,
                 actionType,
@@ -661,8 +661,8 @@ export function sanitizeDuetContextLoop(raw) {
     }
     return nextLoop;
 }
-export function recordDuetSignal(loop, signal) {
-    const entry = {
+export function recordDuetSignal(loop: DuetContextLoopState, signal: Partial<DuetContextSignal> & { kind: DuetSignalKind; actor: 'human' | 'agent' }): DuetContextLoopState {
+    const entry: DuetContextSignal = {
         id: signal.id || `duet_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
         kind: signal.kind,
         actor: signal.actor,
@@ -676,7 +676,7 @@ export function recordDuetSignal(loop, signal) {
         signals: [entry, ...loop.signals].slice(0, MAX_DUET_SIGNALS),
     };
 }
-export function dismissDuetModule(loop, moduleId) {
+export function dismissDuetModule(loop: DuetContextLoopState, moduleId: string): DuetContextLoopState {
     const id = String(moduleId || '').trim();
     if (!id)
         return loop;
@@ -686,11 +686,11 @@ export function dismissDuetModule(loop, moduleId) {
     const customModules = loop.customModules.filter((m) => m.id !== id);
     return recordDuetSignal({ ...loop, dismissedModuleIds: dismissed, customModules }, { kind: 'agent_dismiss', actor: 'human', detail: `Dismissed module: ${id}` });
 }
-export function registerMcpDuetModule(loop, module) {
+export function registerMcpDuetModule(loop: DuetContextLoopState, module: Partial<DuetTaskModule>): DuetContextLoopState {
     if (!module.title)
         return loop;
     const id = String(module.id || `mcp_${Date.now().toString(36)}`).slice(0, 64);
-    const normalized = {
+    const normalized: DuetTaskModule = {
         id,
         title: String(module.title).slice(0, 72),
         focus: module.focus || 'prompt_craft',
@@ -708,7 +708,7 @@ export function registerMcpDuetModule(loop, module) {
         customModules: [normalized, ...loop.customModules.filter((m) => m.id !== id)].slice(0, MAX_CUSTOM_MODULES),
     };
 }
-function classifySignalFocus(kind) {
+function classifySignalFocus(kind: DuetSignalKind): DuetFocusArea {
     if (kind === 'recall_tune' || kind === 'prefix_edit')
         return 'grounding';
     if (kind === 'thinking_change' || kind === 'model_switch' || kind === 'stream_revoke')
@@ -719,10 +719,10 @@ function classifySignalFocus(kind) {
         return 'export_aikb';
     return 'prompt_craft';
 }
-export function computeDuetSteeringSummary(loop) {
+export function computeDuetSteeringSummary(loop: DuetContextLoopState): DuetSteeringSummary {
     let humanSignals = 0;
     let agentSignals = 0;
-    const counts = {
+    const counts: Record<DuetFocusArea, number> = {
         grounding: 0,
         cost_latency: 0,
         structure: 0,
@@ -739,9 +739,9 @@ export function computeDuetSteeringSummary(loop) {
             counts[f] += 1;
         }
     }
-    let dominantFocus = 'prompt_craft';
+    let dominantFocus: DuetFocusArea = 'prompt_craft';
     let bestCount = 0;
-    for (const [focus, count] of Object.entries(counts)) {
+    for (const [focus, count] of Object.entries(counts) as [DuetFocusArea, number][]) {
         if (count > bestCount) {
             bestCount = count;
             dominantFocus = focus;
@@ -756,10 +756,10 @@ export function computeDuetSteeringSummary(loop) {
         lastSignalDetail: loop.signals[0]?.detail || 'No manual edits captured yet',
     };
 }
-export function synthesizeDuetModules(params) {
+export function synthesizeDuetModules(params: { snapshot: McpWebSnapshotLike; loop: DuetContextLoopState; pendingDriveQueue?: number; activeStreams?: number }): DuetTaskModule[] {
     const { snapshot, loop } = params;
     const dismissed = new Set(loop.dismissedModuleIds);
-    const candidates = [...loop.customModules];
+    const candidates: DuetTaskModule[] = [...loop.customModules];
     const recall = typeof snapshot.targetRecall === 'number' ? snapshot.targetRecall : 0.9;
     const hasOutputA = Boolean(snapshot.branchA?.outputText?.trim());
     const thinkA = snapshot.branchA?.thinkingLevel || 'medium';
@@ -842,8 +842,8 @@ export function synthesizeDuetModules(params) {
             source: 'synthesized',
         });
     }
-    const deduped = [];
-    const seen = new Set();
+    const deduped: DuetTaskModule[] = [];
+    const seen = new Set<string>();
     for (const mod of candidates) {
         if (seen.has(mod.id) || dismissed.has(mod.id))
             continue;
@@ -854,14 +854,14 @@ export function synthesizeDuetModules(params) {
     }
     return deduped;
 }
-export function sanitizeKnowledgePacks(raw) {
+export function sanitizeKnowledgePacks(raw: unknown): McpWebKnowledgePackItem[] {
     if (!Array.isArray(raw))
         return [];
-    const out = [];
+    const out: McpWebKnowledgePackItem[] = [];
     for (const item of raw.slice(0, 64)) {
         if (!item || typeof item !== 'object' || Array.isArray(item))
             continue;
-        const rec = item;
+        const rec = item as Record<string, unknown>;
         const id = String(rec.id || '').trim().slice(0, 80);
         if (!id)
             continue;
@@ -874,7 +874,7 @@ export function sanitizeKnowledgePacks(raw) {
     }
     return out;
 }
-const VALID_SIGNAL_KINDS = [
+const VALID_SIGNAL_KINDS: readonly DuetSignalKind[] = [
     'prompt_edit',
     'prefix_edit',
     'model_switch',
@@ -888,19 +888,19 @@ const VALID_SIGNAL_KINDS = [
     'agent_accept',
     'agent_dismiss',
 ];
-export function sanitizeBidirectionalContext(raw) {
+export function sanitizeBidirectionalContext(raw: unknown): BidirectionalEditContext | null {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw))
         return null;
-    const obj = raw;
+    const obj = raw as Record<string, unknown>;
     const revisionRaw = Number(obj.revision);
     const revision = Number.isInteger(revisionRaw) && revisionRaw >= 0 ? revisionRaw : undefined;
-    let steering = null;
+    let steering: DuetSteeringSummary | null = null;
     if (obj.steering && typeof obj.steering === 'object' && !Array.isArray(obj.steering)) {
-        const s = obj.steering;
+        const s = obj.steering as Record<string, unknown>;
         const rawFocus = String(s.dominantFocus || 'prompt_craft');
         const dominantFocus = (['grounding', 'cost_latency', 'structure', 'export_aikb', 'prompt_craft'].includes(rawFocus)
             ? rawFocus
-            : 'prompt_craft');
+            : 'prompt_craft') as DuetFocusArea;
         steering = {
             humanSignals: Math.max(0, Math.trunc(Number(s.humanSignals || 0))),
             agentSignals: Math.max(0, Math.trunc(Number(s.agentSignals || 0))),
@@ -910,12 +910,12 @@ export function sanitizeBidirectionalContext(raw) {
             lastSignalDetail: String(s.lastSignalDetail || '').trim().slice(0, 120),
         };
     }
-    const recentEdits = [];
+    const recentEdits: BidirectionalRecentEdit[] = [];
     if (Array.isArray(obj.recentEdits)) {
         for (const item of obj.recentEdits.slice(0, 6)) {
             if (!item || typeof item !== 'object' || Array.isArray(item))
                 continue;
-            const e = item;
+            const e = item as Record<string, unknown>;
             const summary = String(e.summary || '').trim().slice(0, 140);
             if (!summary)
                 continue;
@@ -927,18 +927,18 @@ export function sanitizeBidirectionalContext(raw) {
             recentEdits.push({ revision: rev, actor, summary, paths });
         }
     }
-    const recentSignals = [];
+    const recentSignals: Array<{ kind: DuetSignalKind; actor: 'human' | 'agent'; detail: string }> = [];
     if (Array.isArray(obj.recentSignals)) {
         for (const item of obj.recentSignals.slice(0, 6)) {
             if (!item || typeof item !== 'object' || Array.isArray(item))
                 continue;
-            const sig = item;
+            const sig = item as Record<string, unknown>;
             const kindRaw = String(sig.kind || '').trim();
-            if (!VALID_SIGNAL_KINDS.includes(kindRaw))
+            if (!(VALID_SIGNAL_KINDS as readonly string[]).includes(kindRaw))
                 continue;
             const actor = sig.actor === 'agent' ? 'agent' : 'human';
             const detail = String(sig.detail || kindRaw).trim().slice(0, 110);
-            recentSignals.push({ kind: kindRaw, actor, detail });
+            recentSignals.push({ kind: kindRaw as DuetSignalKind, actor, detail });
         }
     }
     if (!steering && recentEdits.length === 0 && recentSignals.length === 0 && revision === undefined) {
@@ -955,7 +955,7 @@ export function sanitizeBidirectionalContext(raw) {
  * Formats recent direct UI edits and DuetUI steering focus into a bounded,
  * cache-safe volatile suffix block injected on the next Gemini API turn.
  */
-export function buildBidirectionalContextBlock(ctx) {
+export function buildBidirectionalContextBlock(ctx: BidirectionalEditContext | null | undefined): string {
     if (!ctx)
         return '';
     const edits = Array.isArray(ctx.recentEdits) ? ctx.recentEdits : [];
@@ -966,7 +966,7 @@ export function buildBidirectionalContextBlock(ctx) {
         return '';
     }
     const lines = ['[Bidirectional Context Loop — Latest Direct User Edits]'];
-    const headerParts = [];
+    const headerParts: string[] = [];
     if (typeof ctx.revision === 'number')
         headerParts.push(`Active Revision: Rev ${ctx.revision}`);
     if (ctx.steering?.focusLabel)
@@ -989,10 +989,10 @@ export function buildBidirectionalContextBlock(ctx) {
     lines.push('[/Bidirectional Context Loop]');
     return lines.join('\n').slice(0, 1200);
 }
-export function mapDimSteerAxisToDuetKind(axisId) {
+export function mapDimSteerAxisToDuetKind(axisId: string): DuetSignalKind {
     return axisId === 'citationStrictness' ? 'recall_tune' : 'prompt_edit';
 }
-export function buildMcpWebBridgeSnippet(endpointUrl) {
+export function buildMcpWebBridgeSnippet(endpointUrl: string): string {
     return JSON.stringify({
         mcpServers: {
             'ai-kb-playground': {

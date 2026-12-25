@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Isolated subagent spawner extracted from chat-loop-managed-loop.ts.
 import { extractGeminiFunctionCalls, makeThreadUid } from '../../../web/lib/project-core.mjs';
 import {
@@ -11,6 +10,110 @@ import { runManagedToolLoop } from '../../../web/lib/managed-agent-harness.mjs';
 import { iterateStreamWithAbort, sleepWithAbort } from './ai-runtime.js';
 import { extractSubagentJsonSummary, pickSubagentModelForTier } from './chat-loop-helpers.js';
 
+interface SubagentToolDecl {
+    name?: string;
+    [key: string]: unknown;
+}
+
+interface SubagentArgs {
+    sessionId?: string;
+    task?: string;
+    name?: string;
+    model?: string;
+    maxRounds?: number;
+    isolation?: string;
+    acquireLeasePath?: string;
+    acquireLeaseSymbol?: string;
+}
+
+interface SubagentDefinition {
+    name: string;
+    description?: string;
+    tools?: string[];
+    disallowedTools?: string[];
+    model?: string;
+    modelTier?: string;
+    isolation?: string;
+    maxRounds?: number;
+    instructions?: string;
+}
+
+interface SubagentHookResult {
+    blocked?: boolean;
+    blockingFeedback?: string;
+    results?: unknown[];
+}
+
+interface SubagentCodingManager {
+    getSessionSummary?: (wsId: string, sessionId: string) => { ok?: boolean; session?: { branch?: string; sessionId?: string } } | null;
+    resolveSubagentDefinition?: (params: Record<string, unknown>) => { ok?: boolean; status?: number; error?: string; subagent?: SubagentDefinition } | null;
+    startSession?: (params: Record<string, unknown>) => Promise<{ ok?: boolean; status?: number; error?: string; session?: { sessionId: string; branch?: string } } | null>;
+    acquireTeamLease?: (params: Record<string, unknown>) => { ok?: boolean; status?: number; leaseConflict?: boolean; error?: string; lease?: { id?: string } } | null;
+    releaseTeamLease?: (params: Record<string, unknown>) => unknown;
+    getDiff?: (params: Record<string, unknown>) => Promise<{ ok?: boolean; files?: Array<{ path?: string }> } | null>;
+    runLifecycleHooks?: (params: Record<string, unknown>) => Promise<SubagentHookResult | null>;
+}
+
+interface SubagentSpawnParams {
+    deps: { readQuotaTodaySnapshot: () => unknown };
+    summarizeExpressLoopHistory: (params?: { prompt?: string; models?: string[]; keys?: string[]; isAborted?: () => boolean }) => Promise<unknown>;
+    runExpressSingleToolCall: (params: {
+        fc: { id?: string; name: string; args?: Record<string, unknown> };
+        mcpLookup: Map<string, Record<string, unknown>>;
+        toolCtx: Record<string, unknown>;
+        callbacks: Record<string, unknown>;
+        forceMcpDecision?: Record<string, unknown> | null;
+        stepSeq?: number;
+        [key: string]: unknown;
+    }) => Promise<{
+        responsePart?: { functionResponse?: { response?: { result?: Record<string, unknown> } } };
+        approval?: unknown;
+        takeover?: unknown;
+    } | null>;
+    keys: string[];
+    callbacks: { onToolEvent?: (ev: Record<string, unknown>) => void };
+    isAborted: () => boolean;
+    localEdge: { getQuotaSummary?: () => unknown } | null;
+    primaryModel: string;
+    requestedLevel: string;
+    threadRole: string;
+    roleFallbackModels: string[];
+    systemInstruction: string;
+    workerOffset: number;
+    maxRounds: number;
+    wsId: string;
+    wsCtx: { getQuotaSummary?: () => unknown } | null;
+    wsCooldownTracker: unknown;
+    wsPilotRouter: unknown;
+    wsCscrRouter: unknown;
+    wsThunkPool: unknown;
+    chargeCompactionQuotaOnce: (params: { creditKey: string; model?: string }) => void;
+    sharedStepBudget: { canConsume: (n: number) => boolean; remaining: () => number };
+    mcpBundle: { toolLookup: Map<string, Record<string, unknown>> };
+    toolDecls: SubagentToolDecl[];
+    toolCtx: Record<string, unknown>;
+    compactionMode: string;
+    invokeWithClientFallback: (params: {
+        step: { idx?: number; apiKey?: string; model?: string; provider?: string; baseUrl?: string; isFallbackModel?: boolean };
+        hasMoreModels: boolean;
+        primaryTimeoutCount: number;
+        effectiveLevel: string;
+        fn: (
+            client: {
+                models: {
+                    generateContent: (req: Record<string, unknown>) => Promise<Record<string, unknown>>;
+                    generateContentStream: (req: Record<string, unknown>) => Promise<AsyncIterable<Record<string, unknown>>>;
+                };
+            },
+            thinkingLevelEnum: unknown,
+            sig: AbortSignal,
+            bumpTimer: () => void,
+        ) => Promise<unknown>;
+    }) => Promise<unknown>;
+    codingMgrForSubagents: SubagentCodingManager | null;
+    createWorkspaceStateEpochResolver: (getSessionId: () => string, opts?: { includeSandbox?: boolean }) => ((opts?: { refresh?: boolean }) => unknown) | null;
+}
+
 export function createSpawnSubagent({
   deps,
   summarizeExpressLoopHistory,
@@ -21,11 +124,11 @@ export function createSpawnSubagent({
   localEdge,
   primaryModel,
   requestedLevel,
-  threadRole,
+  threadRole: _threadRole,
   roleFallbackModels,
-  systemInstruction,
+  systemInstruction: _systemInstruction,
   workerOffset,
-  maxRounds,
+  maxRounds: _maxRounds,
   wsId,
   wsCtx,
   wsCooldownTracker,
@@ -41,8 +144,8 @@ export function createSpawnSubagent({
   invokeWithClientFallback,
   codingMgrForSubagents,
   createWorkspaceStateEpochResolver,
-}) {
-  return             toolCtx.spawnSubagent = async (subArgs = {}) => {
+}: SubagentSpawnParams) {
+  return             toolCtx.spawnSubagent = async (subArgs: SubagentArgs = {}) => {
                 const curDepth = Number(toolCtx.subagentDepth || 0);
                 if (curDepth >= 2) {
                     return {
@@ -67,7 +170,7 @@ export function createSpawnSubagent({
                         error: 'code_spawn_subagent requires both sessionId and task.',
                     };
                 }
-                const parentSum = codingMgrForSubagents.getSessionSummary?.(wsId, parentSessionId);
+                const parentSum = codingMgrForSubagents?.getSessionSummary?.(wsId, parentSessionId);
                 if (!parentSum?.ok || !parentSum.session) {
                     return {
                         ok: false,
@@ -77,9 +180,9 @@ export function createSpawnSubagent({
                 }
                 const parentAvailNames = toolDecls.map((d) => String(d?.name || '')).filter(Boolean);
                 const requestedName = String(subArgs.name || '').trim();
-                let def = null;
+                let def: SubagentDefinition | null = null;
                 if (requestedName) {
-                    const resolvedDef = codingMgrForSubagents.resolveSubagentDefinition?.({
+                    const resolvedDef = codingMgrForSubagents?.resolveSubagentDefinition?.({
                         workspaceId: wsId,
                         sessionId: parentSessionId,
                         name: requestedName,
@@ -119,7 +222,7 @@ export function createSpawnSubagent({
                         instructions: 'Inspect thoroughly and return concise verified findings without unrelated edits.',
                     };
                 }
-                const effectiveToolNames = resolveSubagentToolAllowlist(def, parentAvailNames, { allowHitlTools: false }).filter((name) => !(curDepth + 1 >= 2 && name === 'code_spawn_subagent'));
+                const effectiveToolNames = (resolveSubagentToolAllowlist(def as Parameters<typeof resolveSubagentToolAllowlist>[0], parentAvailNames, { allowHitlTools: false }) as string[]).filter((name) => !(curDepth + 1 >= 2 && name === 'code_spawn_subagent'));
                 const allowedToolSet = new Set(effectiveToolNames);
                 const childToolDecls = toolDecls.filter((d) => allowedToolSet.has(String(d?.name || '')));
                 const tier = resolveSubagentModelTier(subArgs.model || def.model || def.modelTier);
@@ -136,7 +239,7 @@ export function createSpawnSubagent({
                 let childBranch = String(parentSum.session.branch || '');
                 if (isolation === 'worktree') {
                     const branchSlug = `${safeSlug}-${Date.now().toString(36).slice(-5)}`;
-                    const childStart = await codingMgrForSubagents.startSession?.({
+                    const childStart = await codingMgrForSubagents?.startSession?.({
                         workspaceId: wsId,
                         title: `Subagent [${safeSlug}]: ${taskPrompt.slice(0, 60)}`,
                         branchName: `sub/${branchSlug}`,
@@ -154,7 +257,7 @@ export function createSpawnSubagent({
                 }
                 let acquiredLeaseId = '';
                 if (subArgs.acquireLeasePath) {
-                    const acq = codingMgrForSubagents.acquireTeamLease?.({
+                    const acq = codingMgrForSubagents?.acquireTeamLease?.({
                         workspaceId: wsId,
                         owner: actorOwner,
                         sessionId: childSessionId,
@@ -173,13 +276,13 @@ export function createSpawnSubagent({
                     }
                     acquiredLeaseId = String(acq.lease?.id || '');
                 }
-                const childChangedSet = new Set();
-                const childChecksRun = [];
+                const childChangedSet = new Set<string>();
+                const childChecksRun: string[] = [];
                 let childVerificationPassed = true;
                 let childVerificationRan = false;
                 let childRoundsUsed = 0;
                 let childFinalText = '';
-                const childToolCtx = {
+                const childToolCtx: Record<string, unknown> = {
                     ...toolCtx,
                     codingSessionId: childSessionId,
                     agentName: actorOwner,
@@ -260,9 +363,9 @@ export function createSpawnSubagent({
                         resolveWorkspaceStateEpoch: createWorkspaceStateEpochResolver(() => String(childSessionId || '')),
                         onQuotaCharge: chargeCompactionQuotaOnce,
                         beforeCompact: typeof codingMgrForSubagents?.runLifecycleHooks === 'function'
-                            ? async ({ stage, round, turnCount }) => {
+                            ? async ({ stage, round, turnCount }: { stage: string; round: number; turnCount: number }) => {
                                 try {
-                                    const pcRes = await codingMgrForSubagents.runLifecycleHooks({
+                                    const pcRes = await codingMgrForSubagents.runLifecycleHooks?.({
                                         workspaceId: wsId,
                                         sessionId: childSessionId,
                                         event: 'PreCompact',
@@ -280,10 +383,18 @@ export function createSpawnSubagent({
                                 return { blocked: false };
                             }
                             : null,
-                        summarizeHistory: ({ prompt, models }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
+                        summarizeHistory: ({ prompt, models }: { prompt: string; models: string[] }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
                         isAborted,
                         sleepFn: sleepWithAbort,
-                        generateRound: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, toolDeclarations: decls, }) => {
+                        generateRound: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, toolDeclarations: decls, }: {
+                            step: { model: string; [key: string]: unknown };
+                            hasMoreModels: boolean;
+                            primaryTimeoutCount: number;
+                            effectiveLevel: string;
+                            contents: unknown;
+                            systemInstruction: string;
+                            toolDeclarations: unknown[];
+                        }) => {
                             childRoundsUsed += 1;
                             return invokeWithClientFallback({
                                 step,
@@ -313,7 +424,14 @@ export function createSpawnSubagent({
                                 },
                             });
                         },
-                        streamFinalAnswer: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, }) => invokeWithClientFallback({
+                        streamFinalAnswer: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, }: {
+                            step: { model: string; [key: string]: unknown };
+                            hasMoreModels: boolean;
+                            primaryTimeoutCount: number;
+                            effectiveLevel: string;
+                            contents: unknown;
+                            systemInstruction: string;
+                        }) => invokeWithClientFallback({
                             step,
                             hasMoreModels,
                             primaryTimeoutCount,
@@ -341,9 +459,9 @@ export function createSpawnSubagent({
                                 return full;
                             },
                         }),
-                        executeCallBatch: async ({ calls, round: curRound }) => {
+                        executeCallBatch: async ({ calls, round: curRound }: { calls: Array<{ id?: string; name?: string; args?: Record<string, unknown>; fc?: { id?: string; name?: string; args?: Record<string, unknown> } }>; round: number }) => {
                             childToolCtx.currentRound = curRound;
-                            const responseParts = [];
+                            const responseParts: Array<Record<string, unknown>> = [];
                             for (let i = 0; i < calls.length; i++) {
                                 if (isAborted())
                                     break;
@@ -360,13 +478,13 @@ export function createSpawnSubagent({
                                     continue;
                                 }
                                 const singleOut = await runExpressSingleToolCall({
-                                    fc,
+                                    fc: { ...fc, name: String(fc?.name || '') },
                                     mcpLookup: mcpBundle.toolLookup,
                                     toolCtx: childToolCtx,
                                     callbacks: {
-                                        onToolEvent: (ev) => callbacks.onToolEvent?.({
+                                        onToolEvent: (ev: Record<string, unknown>) => callbacks.onToolEvent?.({
                                             ...ev,
-                                            layerLabel: `Subagent(${safeSlug}) · ${ev.layerLabel || ev.name}`,
+                                            layerLabel: `Subagent(${safeSlug}) · ${String(ev.layerLabel || ev.name || '')}`,
                                         }),
                                     },
                                     stepSeq: Math.max(0, Number(curRound || 0) * 1000 + i),
@@ -428,7 +546,7 @@ export function createSpawnSubagent({
                     });
                     if (isolation === 'worktree') {
                         try {
-                            const diffOut = await codingMgrForSubagents.getDiff?.({ workspaceId: wsId, sessionId: childSessionId });
+                            const diffOut = await codingMgrForSubagents?.getDiff?.({ workspaceId: wsId, sessionId: childSessionId });
                             if (diffOut?.ok && Array.isArray(diffOut.files)) {
                                 for (const df of diffOut.files) {
                                     if (df?.path)
@@ -468,7 +586,7 @@ export function createSpawnSubagent({
                         },
                         confidence: parsedJson?.confidence,
                     });
-                    let subagentStopHooks = null;
+                    let subagentStopHooks: SubagentHookResult | null = null;
                     if (typeof codingMgrForSubagents?.runLifecycleHooks === 'function') {
                         try {
                             subagentStopHooks = await codingMgrForSubagents.runLifecycleHooks({
@@ -517,10 +635,10 @@ export function createSpawnSubagent({
                         modelTier: tier,
                         model: childPrimaryModel,
                         roundsUsed: childRoundsUsed,
-                        error: String(err?.message || err || 'Subagent execution failed').slice(0, 300),
+                        error: String((err instanceof Error ? err.message : err) || 'Subagent execution failed').slice(0, 300),
                         summary: normalizeSubagentSummary({
                             status: 'failed',
-                            findings: [String(err?.message || err || 'Subagent execution failed').slice(0, 300)],
+                            findings: [String((err instanceof Error ? err.message : err) || 'Subagent execution failed').slice(0, 300)],
                             changedFiles: Array.from(childChangedSet),
                             branch: childBranch,
                             verification: { passed: false, summary: 'Subagent aborted on error', checksRun: childChecksRun },
@@ -531,7 +649,7 @@ export function createSpawnSubagent({
                 finally {
                     if (acquiredLeaseId) {
                         try {
-                            codingMgrForSubagents.releaseTeamLease?.({
+                            codingMgrForSubagents?.releaseTeamLease?.({
                                 workspaceId: wsId,
                                 leaseId: acquiredLeaseId,
                                 owner: actorOwner,

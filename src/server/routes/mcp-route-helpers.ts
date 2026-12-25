@@ -183,7 +183,7 @@ export function createSamplingHostFn(workspaceId: string, ctx: ServerRuntimeCont
 
 export function createMcpSurfaceRegistry(): McpSurfaceRegistry {
   const mcpWebSurfaceStatesByWorkspace = new Map<string, Map<string, JsonRecord>>();
-  const defaultSurfaces = DEFAULT_MCP_WEB_SURFACES as McpDeclarativeSurface[];
+  const defaultSurfaces = DEFAULT_MCP_WEB_SURFACES as unknown as McpDeclarativeSurface[];
 
   const getWorkspaceSurfaceStateMap = (workspaceId: string): Map<string, JsonRecord> => {
     const key = String(workspaceId || 'default');

@@ -16,7 +16,7 @@
  *
  * Pure zero-dependency module: zero node:* imports, browser- and server-safe.
  */
-import { auditCiteGuardSentences, estimateTokens, evaluatePeemHeuristic, } from './playground-core.js';
+import { auditCiteGuardSentences, estimateTokens, evaluatePeemHeuristic } from './playground-core.js';
 export const DEFAULT_DIMSTEER_AXES = {
     conciseness: 50,
     citationStrictness: 50,

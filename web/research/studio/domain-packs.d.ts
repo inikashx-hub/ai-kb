@@ -271,6 +271,13 @@ export declare function getDomainPackChromeCopy(packOrId: any): {
     briefTertiaryBtn: string;
     briefAccountsBtn: string;
     briefPrimaryPrompt: string;
+    briefIdleHeadline: string;
+    briefIdleSubtitle: string;
+    briefLocalHeadline: string;
+    statusReadyLabel: string;
+    statusOfflineLabel: string;
+    workerFallbackTitle: string;
+    emptySubtitle: string;
     keyModalTitle: string;
     starterButtons: {
         label: string;

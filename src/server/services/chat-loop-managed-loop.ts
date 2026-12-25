@@ -1,5 +1,4 @@
-// @ts-nocheck
-// Restored from compiled artifact: dist/server/services/chat-loop-managed-loop.js
+import type { ToolDeclarationLike } from '../../research/agents/provider-escalation.js';
 import { ThinkingLevel, } from '@google/genai';
 import { DEFAULT_PRIMARY_TEXT_MODEL, isKeyAuthOrDisabledError, isVertexExpressKey, resolveThinkingLevelForModel, unwrapGeminiError, } from '../../../server-keys.mjs';
 import { isValidAgentRunId, } from '../../../server-runs.mjs';
@@ -34,12 +33,184 @@ import { getSharedProviderEscalationRuntime, } from './provider-escalation-runti
 import { extractSubagentJsonSummary, pickSubagentModelForTier, } from './chat-loop-helpers.js';
 import { runCodingAgentLoop, } from './coding-agent-loop.js';
 import { compactGeminiContentsAppendOnly, } from './append-only-compaction.js';
-import { buildCriticPrompt, createCodingTurnRouter, evaluateFinalDiffCriticGate, extractLastRoundToolActivity, parseCriticVerdict, } from './coding-model-router.js';
+import { buildCriticPrompt, createCodingTurnRouter, evaluateFinalDiffCriticGate, extractLastRoundToolActivity, parseCriticVerdict, type CodingModelTierConfig, } from './coding-model-router.js';
 import { createSpawnSubagent } from './chat-loop-subagent.js';
 import { createExecuteCallBatch } from './chat-loop-execute-batch.js';
 import { createRunLeanCodingLoopAdapter } from './chat-loop-lean-adapter.js';
-export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summarizeExpressLoopHistory, executeCacheableReadForPrefetch, runExpressSingleToolCall, }) {
-    async function runExpressManagedLoop({ keys, params = null, pausedState = null, decision = null, workspaceTokens = {}, callbacks = {}, isAborted = () => false, registerController = (_ctrl: AbortController | null) => { }, }) {
+import type { ChatLoopDeps } from './chat-loop-types.js';
+
+type LooseRecord = Record<string, unknown>;
+type AsyncLooseFn = (...args: never[]) => unknown;
+
+interface GeminiClientLike {
+    models: {
+        generateContent: (params: LooseRecord) => Promise<LooseRecord>;
+        generateContentStream: (params: LooseRecord) => Promise<AsyncIterable<LooseRecord>>;
+    };
+}
+
+interface LoopStepArg {
+    idx?: number;
+    apiKey?: string;
+    model?: string;
+    provider?: string;
+    baseUrl?: string;
+    isFallbackModel?: boolean;
+}
+
+interface GenerateRoundArg {
+    step: LoopStepArg;
+    hasMoreModels: boolean;
+    primaryTimeoutCount: number;
+    effectiveLevel: string;
+    contents: LooseRecord[];
+    systemInstruction: string;
+    toolDeclarations: ToolDeclarationLike[];
+}
+
+interface StreamFinalArg {
+    step: LoopStepArg;
+    hasMoreModels: boolean;
+    primaryTimeoutCount: number;
+    effectiveLevel: string;
+    contents: LooseRecord[];
+    systemInstruction: string;
+    onChunk?: (text: string) => void;
+}
+
+interface SleepComputeMatchLike {
+    hit?: boolean;
+    draftHit?: boolean;
+    canDirectServe?: boolean;
+    bestFollowupDraft?: { text?: string; [key: string]: unknown } | null;
+    relevantInferences?: unknown[];
+}
+
+interface ManagedLoopSrc extends LooseRecord {
+    model?: string;
+    requestedPrimaryModel?: string;
+    requestedLevel?: string;
+    thinkingLevel?: string;
+    threadRole?: string;
+    systemInstruction?: string;
+    workspaceId?: string;
+    maxTotalRunSteps?: number;
+    allowedConnectors?: string[];
+    enabledMcpConnectors?: Array<{ url?: string; endpoint?: string; [key: string]: unknown }>;
+    progentOnViolation?: string;
+    topicScope?: string;
+    codingSessionId?: string;
+    isAutonomous?: boolean;
+    isBackground?: boolean;
+    routineId?: string;
+    domainPackId?: string;
+    visualArtifacts?: boolean;
+    toolsEnabled?: boolean;
+    planMode?: boolean;
+    enableIptc?: boolean;
+    enableSharedContextStore?: boolean;
+    enableCheckpointElision?: boolean;
+    enableSelfHealing?: boolean;
+    enableObservationMasking?: boolean;
+    enableSpeculativeCache?: boolean;
+    enableTurnRouting?: boolean;
+    autonomousToolAllowlist?: string[];
+    fastModel?: string;
+    frontierModel?: string;
+    sleepComputeMatch?: SleepComputeMatchLike | null;
+    qbatInfo?: { features?: unknown } | null;
+}
+
+interface ManagedLoopToolCtx extends LooseRecord {
+    allowedConnectors: string[];
+    ephemeralArtifacts: Map<string, string>;
+    ifcState?: { ambientLabel?: { confidentiality?: string; integrity?: string } } & LooseRecord;
+    racState?: ReturnType<typeof normalizeRacState> | null;
+    qbatInfo?: { features?: unknown } | null;
+    codingTurnRouter?: {
+        config?: CodingModelTierConfig;
+        getSummary?: () => { escalations?: number; [key: string]: unknown } | object;
+    } | null;
+    dispatchClientTool?: ((approval: unknown, timeoutMs?: number) => Promise<{ approved?: boolean; sandboxResult?: unknown; error?: string } | null>) | null;
+}
+
+interface PausedResultLike {
+    paused: boolean;
+    pausedForApproval?: boolean;
+    pausedForTakeover?: boolean;
+    approval?: unknown;
+}
+
+interface ManagedLoopCallbacks {
+    onChunk?: (text: string) => void;
+    onThought?: (text: string) => void;
+    onToolEvent?: (evt: LooseRecord) => void;
+    onToolApproval?: (payload: LooseRecord) => Promise<unknown> | unknown;
+    onBrowserTakeoverPaused?: (payload: LooseRecord) => Promise<unknown> | unknown;
+    onMeta?: (meta: LooseRecord) => void;
+    onSources?: (sources: unknown[]) => void;
+    onStatus?: (status: unknown) => void;
+    onModelRouted?: (info: LooseRecord) => void;
+    onModelFallback?: (info: LooseRecord) => void;
+    onContextCompacted?: (info: LooseRecord) => void;
+    onRoundCheckpoint?: (info: LooseRecord) => void;
+    onPlan?: (info: unknown) => void;
+    onProgress?: (info: unknown) => void;
+    onSubagent?: (info: unknown) => void;
+    onArtifact?: (art: unknown) => void;
+    onCheckpoint?: (info: unknown) => void;
+    onFocus?: (info: unknown) => void;
+    onVerification?: (info: unknown) => void;
+    onError?: (err: unknown) => void;
+    onDone?: (info: unknown) => void;
+    onSleepHit?: (info: unknown) => void;
+    onPlanCacheHit?: (info: unknown) => void;
+    onEvpiClarify?: (info: unknown) => void;
+    onLoopRecovery?: (info: unknown) => void;
+    onCodingTurnRouted?: (info: unknown) => void;
+    onCodingVerification?: (info: unknown) => void;
+    onCodingCritic?: (info: unknown) => void;
+    onEarlyStop?: (info: unknown) => void;
+    onSharedBudget?: (info: unknown) => void;
+}
+
+interface ManagedLoopFactoryParams {
+    deps: ChatLoopDeps;
+    parseChatRequestParams: AsyncLooseFn;
+    summarizeExpressLoopHistory: (params?: { prompt?: string; models?: string[]; keys?: string[]; isAborted?: () => boolean }) => Promise<unknown>;
+    executeCacheableReadForPrefetch: (toolName: string, args: unknown, prefetchCtx: unknown, wsId: string, mcpLookup?: Map<string, unknown> | null) => Promise<unknown>;
+    runExpressSingleToolCall(params: {
+        fc: { id?: string; name: string; args?: LooseRecord };
+        mcpLookup: Map<string, LooseRecord>;
+        toolCtx: LooseRecord;
+        callbacks: LooseRecord;
+        forceMcpDecision?: LooseRecord | null;
+        stepSeq?: number;
+        [key: string]: unknown;
+    }): Promise<LooseRecord>;
+}
+
+export interface ManagedLoopRunParams {
+    keys: string[];
+    params?: LooseRecord | null;
+    pausedState?: LooseRecord | null;
+    decision?: LooseRecord | null;
+    workspaceTokens?: LooseRecord;
+    callbacks?: ManagedLoopCallbacks;
+    isAborted?: () => boolean;
+    registerController?: (ctrl: AbortController | null) => void;
+}
+
+interface SharedBudgetLike {
+    limit: number;
+    consume: (n: number) => { allowed: boolean; [key: string]: unknown };
+    canConsume: (n?: number) => boolean;
+    remaining: () => number;
+    snapshot: () => LooseRecord;
+}
+
+export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _parseChatRequestParams, summarizeExpressLoopHistory, executeCacheableReadForPrefetch: _executeCacheableReadForPrefetch, runExpressSingleToolCall, }: ManagedLoopFactoryParams) {
+    async function runExpressManagedLoop({ keys, params = null, pausedState = null, decision = null, workspaceTokens = {}, callbacks = {}, isAborted = () => false, registerController = (_ctrl: AbortController | null) => { }, }: ManagedLoopRunParams) {
         const localEdge = deps.getLocalEdge();
         const serverRunStore = deps.getServerRunStore();
         const serverEgressProxy = deps.getServerEgressProxy();
@@ -47,11 +218,11 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
         const serverCredentialBroker = deps.getCredentialBroker();
         const connectedBrowserClientWs = deps.getConnectedBrowserClientWs();
         const isResume = Boolean(pausedState);
-        const src = pausedState || params || {};
-        const requestedPrimaryModel = src.requestedPrimaryModel || src.model || DEFAULT_PRIMARY_TEXT_MODEL;
-        const primaryModel = isResume ? src.model || requestedPrimaryModel : requestedPrimaryModel;
-        const requestedLevel = src.requestedLevel || src.thinkingLevel || 'HIGH';
-        const threadRole = src.threadRole || 'worker';
+        const src: ManagedLoopSrc = (pausedState || params || {}) as ManagedLoopSrc;
+        const requestedPrimaryModel: string = String(src.requestedPrimaryModel || src.model || DEFAULT_PRIMARY_TEXT_MODEL);
+        const primaryModel: string = String(isResume ? src.model || requestedPrimaryModel : requestedPrimaryModel);
+        const requestedLevel: string = String(src.requestedLevel || src.thinkingLevel || 'HIGH');
+        const threadRole: string = String(src.threadRole || 'worker');
         const roleFallbackModels = Array.isArray(src.roleFallbackModels) && src.roleFallbackModels.length
             ? src.roleFallbackModels
             : Array.isArray(src.fallbackModels) && src.fallbackModels.length
@@ -88,7 +259,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
         const wsCscrRouter = deps.getCscrRouterForWorkspace(wsId);
         const wsThunkPool = deps.getThunkPoolForWorkspace(wsId);
         const wsPlanCache = deps.getPlanCacheForWorkspace?.(wsId) || null;
-        const chargeCompactionQuotaOnce = ({ creditKey, model }) => {
+        const chargeCompactionQuotaOnce = ({ creditKey, model }: { creditKey: string; model?: string }) => {
             try {
                 (wsCtx?.recordQuotaUsage || localEdge?.recordQuotaUsage)?.({
                     kind: src.isAutonomous ? 'autonomous' : 'interactive',
@@ -117,7 +288,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             ? [...initialContents].reverse().find((c) => c?.role === 'user')
             : null;
         const userIntentText = Array.isArray(lastUserMsg?.parts)
-            ? lastUserMsg.parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join(' ').slice(0, 1000)
+            ? lastUserMsg.parts.map((p: LooseRecord) => (typeof p?.text === 'string' ? p.text : '')).join(' ').slice(0, 1000)
             : '';
         const routingCfg = wsMcpRegistry.getRoutingConfig();
         const routingCtx = threadRole === 'side'
@@ -135,12 +306,13 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             transitionEdges: routingCtx.transitionEdges,
             includeDiscoveryMetaTool: routingCfg.discoverMetaTool !== false,
         });
-        const activePack = src.activePack || wsCtx?.getActiveDomainPack?.(src.domainPackId || '') || deps.resolveActiveDomainPack(src.domainPackId || '');
+        const activePack = src.activePack || wsCtx?.getActiveDomainPack?.(String(src.domainPackId || '')) || deps.resolveActiveDomainPack(String(src.domainPackId || ''));
         const isCodePackForRun = isCodeDomainPack(activePack);
-        const sharedStepBudget = src.sharedStepBudget &&
-            typeof src.sharedStepBudget.consume === 'function' &&
-            typeof src.sharedStepBudget.snapshot === 'function'
-            ? src.sharedStepBudget
+        const rawBudget = src.sharedStepBudget as Partial<SharedBudgetLike> | undefined;
+        const sharedStepBudget: SharedBudgetLike = rawBudget &&
+            typeof rawBudget.consume === 'function' &&
+            typeof rawBudget.snapshot === 'function'
+            ? (rawBudget as SharedBudgetLike)
             : createSharedRunStepBudget(src.maxTotalRunSteps ??
                 (isCodePackForRun
                     ? Math.min(256, maxRounds + Math.max(12, Math.min(32, maxRounds)))
@@ -162,10 +334,10 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             : {
                 ...rawScopedTools,
                 mcpBundle: filteredMcpBundle,
-                allDeclarations: rawScopedTools.allDeclarations.filter((d) => !isStudyArtifactWidgetToolName(String(d?.name || ''), rawScopedTools.mcpBundle?.toolLookup?.get(String(d?.name || '')) || null)),
+                allDeclarations: rawScopedTools.allDeclarations.filter((d: LooseRecord) => !isStudyArtifactWidgetToolName(String(d?.name || ''), rawScopedTools.mcpBundle?.toolLookup?.get(String(d?.name || '')) || null)),
             };
         const mcpBundle = scopedTools.mcpBundle;
-        const usedMcpTools = [];
+        const usedMcpTools: string[] = [];
         let lastUsedMcpTool = '';
         const toolsEnabled = src.toolsEnabled !== false;
         const planModeActive = isCodePackForRun && Boolean(src.planMode);
@@ -192,11 +364,11 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 : rawToolDecls;
         let hydratedIfcState = normalizeRunIfcState(src.ifcState || hydratedInitial?.ifcState || null);
         if (isResume && decision?.approved) {
-            if (decision.ifcEndorsement) {
-                hydratedIfcState = addIfcEndorsementToState(hydratedIfcState, decision.ifcEndorsement);
+            if (decision.ifcEndorsement && typeof decision.ifcEndorsement === 'object') {
+                hydratedIfcState = addIfcEndorsementToState(hydratedIfcState, decision.ifcEndorsement as Record<string, unknown>);
             }
-            if (decision.ifcDeclassification) {
-                hydratedIfcState = addIfcDeclassificationToState(hydratedIfcState, decision.ifcDeclassification);
+            if (decision.ifcDeclassification && typeof decision.ifcDeclassification === 'object') {
+                hydratedIfcState = addIfcDeclassificationToState(hydratedIfcState, decision.ifcDeclassification as Record<string, unknown>);
             }
         }
         const resolvedRunId = String(src.runId || '');
@@ -228,7 +400,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 round: startRound,
             });
         }
-        if (userIntentText && !(hydratedRacState.decisionGraph?.nodes || []).some((n) => n.kind === 'user_intent')) {
+        if (userIntentText && !(hydratedRacState.decisionGraph?.nodes || []).some((n: { kind?: string }) => n.kind === 'user_intent')) {
             hydratedRacState = recordDdgObservation(hydratedRacState, {
                 kind: 'user_intent',
                 toolName: 'user_prompt',
@@ -238,8 +410,8 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 round: startRound,
             }).state;
         }
-        let activeAbortCtrl = null;
-        const toolCtx = {
+        let activeAbortCtrl: AbortController | null = null;
+        const toolCtx: ManagedLoopToolCtx = {
             rootDir: ROOT_REAL,
             activePack,
             topicScope: String(src.topicScope || ''),
@@ -264,7 +436,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             codingSessionId: String(src.codingSessionId || '').trim().slice(0, 64),
             planMode: planModeActive,
             dispatchClientTool: connectedBrowserClientWs.size > 0
-                ? (approval, timeoutMs) => deps.dispatchBrowserClientToolOverWs(approval, timeoutMs, wsId)
+                ? (approval: unknown, timeoutMs?: number) => deps.dispatchBrowserClientToolOverWs(approval, timeoutMs, wsId)
                 : null,
             allowedConnectors: scopedTools.scope,
             taintedReasons: turnTaintedReasons,
@@ -274,7 +446,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             ifcState: hydratedIfcState,
             progentPolicy: activeProgentPolicy,
             racState: hydratedRacState,
-            ephemeralArtifacts: new Map(),
+            ephemeralArtifacts: new Map<string, string>(),
             speculativeCache: src.enableSpeculativeCache === true
                 ? deps.getSpeculativeCacheForWorkspace?.(wsId) || createSpeculativeToolCache({ maxEntries: 160 })
                 : null,
@@ -284,32 +456,38 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 return activeAbortCtrl?.signal;
             },
             citedSources: initialSources.map((s) => ({ ...s })),
-            embedClauses: (clauses) => deps.embedClausesServer(clauses),
-            filterCandidates: (payload) => deps.filterCandidatesServer({
+            embedClauses: (clauses: string[]) => deps.embedClausesServer(clauses),
+            filterCandidates: (payload: LooseRecord) => deps.filterCandidatesServer({
                 ...payload,
                 isAborted: () => Boolean(isAborted() || activeAbortCtrl?.signal?.aborted),
             }),
         };
-        let lastMeta = {
+        let lastMeta: LooseRecord & { model: string; fallbackFrom: string; thinkingLevel: string; requestedThinkingLevel: string } = {
             model: primaryModel,
             fallbackFrom: primaryModel !== requestedPrimaryModel ? requestedPrimaryModel : '',
             thinkingLevel: resolveThinkingLevelForModel(requestedLevel, primaryModel),
-            requestedThinkingLevel: requestedLevel,
+            requestedThinkingLevel: String(requestedLevel),
         };
         let latestCompactionSummary = initialCompactionSummary;
-        let latestCompactionState = src.compactionState || hydratedInitial?.compactionState || null;
-        let latestCacheMetrics = null;
-        let latestRecapGraph = src.recapGraph || hydratedInitial?.recapGraph || null;
-        let latestFocusState = src.focusState || hydratedInitial?.focusState || null;
-        let latestDtocState = toolCtx.dtocState;
+        let latestCompactionState: LooseRecord | null = (src.compactionState || hydratedInitial?.compactionState || null) as LooseRecord | null;
+        let latestCacheMetrics: LooseRecord | null = null;
+        let latestRecapGraph: unknown = src.recapGraph || hydratedInitial?.recapGraph || null;
+        let latestFocusState: unknown = src.focusState || hydratedInitial?.focusState || null;
+        let latestDtocState: unknown = toolCtx.dtocState;
         let latestContextIndex = normalizeContextPilotIndex(src.contextIndex || hydratedInitial?.contextIndex || null);
-        let latestSelfHealingState = src.selfHealingState || hydratedInitial?.selfHealingState
+        let latestSelfHealingState: ReturnType<typeof normalizeSelfHealingState> | null = src.selfHealingState || hydratedInitial?.selfHealingState
             ? normalizeSelfHealingState(src.selfHealingState || hydratedInitial?.selfHealingState)
             : null;
         const compactionMode = String(src.compactionMode || (isCodePackForRun ? 'append_only_watermark' : 'recap_hybrid'));
-        let pausedResult = null;
-        const invokeWithClientFallback = async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, fn }) => {
-            const effectiveThinkingLevel = THINKING_LEVEL_MAP[effectiveLevel] || ThinkingLevel.HIGH;
+        let pausedResult: PausedResultLike | null = null;
+        const invokeWithClientFallback = async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, fn }: {
+            step: LoopStepArg;
+            hasMoreModels: boolean;
+            primaryTimeoutCount: number;
+            effectiveLevel: string;
+            fn: (client: GeminiClientLike, thinkingLevelEnum: unknown, sig: AbortSignal, bumpTimer: () => void) => Promise<unknown>;
+        }) => {
+            const effectiveThinkingLevel = (THINKING_LEVEL_MAP as Record<string, ThinkingLevel>)[effectiveLevel] || ThinkingLevel.HIGH;
             let firstChunkTimeoutMs;
             if (!hasMoreModels) {
                 firstChunkTimeoutMs = effectiveLevel === 'XHIGH' ? 70000 : effectiveLevel === 'HIGH' ? 55000 : 38000;
@@ -350,7 +528,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     const { code: primaryCode } = unwrapGeminiError(primaryErr);
                     const canFallbackVertex = !isAborted() &&
                         !timedOut &&
-                        isVertexExpressKey(step.apiKey) &&
+                        isVertexExpressKey(String(step.apiKey || '')) &&
                         [400, 401, 403, 404].includes(primaryCode);
                     if (!canFallbackVertex)
                         throw primaryErr;
@@ -380,7 +558,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 registerController(null);
             }
         };
-        const inferLegoTier = (mName) => {
+        const inferLegoTier = (mName: unknown) => {
             const low = String(mName || '').toLowerCase();
             if (low.includes('hydrogen') || low.includes('pro') || low.includes('opus'))
                 return 'frontier';
@@ -390,7 +568,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
         };
         const legoTrajectory = createLegoRlTrajectoryBuilder({
             runId: resolvedRunId,
-            sessionId: toolCtx.codingSessionId || '',
+            sessionId: String(toolCtx.codingSessionId || ''),
             workspaceId: wsId,
             domainPackId: activePack?.id || 'general',
             harnessVersion: 'code-pack-2026.12',
@@ -398,20 +576,26 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             promptText: userIntentText,
             primaryModel,
         });
-        let latestLegoRouting = {
+        let latestLegoRouting: { model: string; tier: string; stepRole: string; decisionReason: string; hardnessScore: number | null } = {
             model: primaryModel,
             tier: inferLegoTier(primaryModel),
             stepRole: 'general_reasoning',
             decisionReason: 'primary',
             hardnessScore: null,
         };
-        const deriveLegoTestOutcome = (tName, tArgs, tRes) => {
+        const deriveLegoTestOutcome = (tName: string, tArgs: LooseRecord | null | undefined, tRes: LooseRecord | null | undefined) => {
             if (!tRes || typeof tRes !== 'object')
                 return null;
             if (tName === 'code_verify_patch') {
-                const diagPassed = tRes?.deterministic?.diagnostics?.passed ?? tRes?.deterministic?.diagnostics?.ok ?? null;
-                const secPassed = tRes?.deterministic?.security?.passed ?? null;
-                const testsPassed = tRes?.deterministic?.tests?.passed ?? tRes?.deterministic?.tests?.ok;
+                const det = (tRes?.deterministic && typeof tRes.deterministic === 'object' ? tRes.deterministic : {}) as {
+                    diagnostics?: { passed?: unknown; ok?: unknown };
+                    security?: { passed?: unknown };
+                    tests?: { passed?: unknown; ok?: unknown };
+                };
+                const dra = (tRes?.dra && typeof tRes.dra === 'object' ? tRes.dra : {}) as { flaggedCount?: unknown };
+                const diagPassed = det.diagnostics?.passed ?? det.diagnostics?.ok ?? null;
+                const secPassed = det.security?.passed ?? null;
+                const testsPassed = det.tests?.passed ?? det.tests?.ok;
                 const passed = typeof tRes?.passed === 'boolean'
                     ? tRes.passed
                     : Boolean(tRes?.ok && diagPassed !== false && secPassed !== false && testsPassed !== false);
@@ -421,12 +605,16 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     exitCode: passed ? 0 : 1,
                     diagnosticsPassed: typeof diagPassed === 'boolean' ? diagPassed : null,
                     securityPassed: typeof secPassed === 'boolean' ? secPassed : null,
-                    draFlaggedHunks: typeof tRes?.dra?.flaggedCount === 'number' ? tRes.dra.flaggedCount : null,
+                    draFlaggedHunks: typeof dra.flaggedCount === 'number' ? dra.flaggedCount : null,
                 };
             }
             if (tName === 'code_ship_check') {
-                const diagPassed = tRes?.checks?.diagnostics?.passed ?? null;
-                const secPassed = tRes?.checks?.security?.passed ?? null;
+                const checks = (tRes?.checks && typeof tRes.checks === 'object' ? tRes.checks : {}) as {
+                    diagnostics?: { passed?: unknown };
+                    security?: { passed?: unknown };
+                };
+                const diagPassed = checks.diagnostics?.passed ?? null;
+                const secPassed = checks.security?.passed ?? null;
                 const passed = Boolean(tRes?.ok && tRes?.shipReady !== false);
                 return {
                     status: passed ? 'passed' : 'failed',
@@ -469,12 +657,12 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             return null;
         };
         const codingMgrForSubagents = isCodePackForRun ? deps.getCodingManager?.() : null;
-        const createWorkspaceStateEpochResolver = (getSessionId, { includeSandbox = true } = {}) => {
+        const createWorkspaceStateEpochResolver = (getSessionId: () => string, { includeSandbox = true }: { includeSandbox?: boolean } = {}) => {
             const canReadSandbox = includeSandbox && typeof serverSandbox?.getWorkspaceStateEpoch === 'function';
             const canReadWorktree = typeof codingMgrForSubagents?.getWorktreeEpoch === 'function';
             if (!canReadSandbox && !canReadWorktree)
                 return null;
-            return ({ refresh } = {}) => {
+            return ({ refresh }: { refresh?: boolean } = {}) => {
                 const baseState = canReadSandbox
                     ? serverSandbox.getWorkspaceStateEpoch(wsId, { refresh: refresh !== false })
                     : null;
@@ -495,19 +683,24 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             toolCtx.subagentDepth = Number(src.subagentDepth || 0);
             toolCtx.agentName = String(src.agentName || '').trim().slice(0, 64);
             toolCtx.userIntentText = userIntentText;
-            toolCtx.runBlindVerifier = async ({ prompt } = {}) => {
+            toolCtx.runBlindVerifier = async ({ prompt }: { prompt?: string } = {}) => {
                 if (!prompt)
                     return '';
-                const out = await summarizeExpressLoopHistory({ prompt, keys, isAborted });
+                const out = (await summarizeExpressLoopHistory({ prompt, keys, isAborted })) as string | { text?: unknown; summary?: unknown } | null;
                 return typeof out === 'string' ? out : String(out?.text || out?.summary || '');
             };
-            toolCtx.runUltracodeJudge = async ({ prompt } = {}) => {
+            toolCtx.runUltracodeJudge = async ({ prompt }: { prompt?: string } = {}) => {
                 if (!prompt)
                     return '';
-                const out = await summarizeExpressLoopHistory({ prompt, keys, isAborted });
+                const out = (await summarizeExpressLoopHistory({ prompt, keys, isAborted })) as string | { text?: unknown; summary?: unknown } | null;
                 return typeof out === 'string' ? out : String(out?.text || out?.summary || '');
             };
-            toolCtx.runUltracodeCandidate = async ({ spec, candidateSession, baseCommit, pdrPrompt, }) => {
+            toolCtx.runUltracodeCandidate = async ({ spec, candidateSession, baseCommit, pdrPrompt }: {
+                spec?: LooseRecord & { candidateId?: unknown; focusFiles?: unknown; strategyLabel?: unknown; strategy?: unknown; approachHint?: unknown };
+                candidateSession?: LooseRecord & { sessionId?: unknown; branch?: unknown };
+                baseCommit?: unknown;
+                pdrPrompt?: string;
+            }) => {
                 const candSid = String(candidateSession?.sessionId || '').trim();
                 if (!candSid)
                     return { ok: false, error: 'Missing candidate sessionId.' };
@@ -534,8 +727,8 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     'code_lsp_symbols',
                     'code_lsp_rename',
                 ]);
-                const candToolDecls = toolDecls.filter((d) => candAllowedSet.has(String(d?.name || '')));
-                const candToolCtx = {
+                const candToolDecls = toolDecls.filter((d: LooseRecord) => candAllowedSet.has(String(d?.name || '')));
+                const candToolCtx: LooseRecord = {
                     ...toolCtx,
                     codingSessionId: candSid,
                     agentName: `ultracode:${String(spec?.candidateId || 'cand')}`,
@@ -569,7 +762,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 await runManagedToolLoop({
                     keys,
                     primaryModel,
-                    fallbackModels: roleFallbackModels.filter((m) => m !== primaryModel),
+                    fallbackModels: roleFallbackModels.filter((m: string) => m !== primaryModel),
                     requestedLevel,
                     workerOffset,
                     cooldownTracker: wsCooldownTracker,
@@ -601,15 +794,15 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                         includeSandbox: false,
                     }),
                     onQuotaCharge: chargeCompactionQuotaOnce,
-                    summarizeHistory: ({ prompt, models }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
+                    summarizeHistory: ({ prompt, models }: { prompt?: string; models?: string[] }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
                     isAborted,
                     sleepFn: sleepWithAbort,
-                    generateRound: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, toolDeclarations: decls, }) => invokeWithClientFallback({
+                    generateRound: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, toolDeclarations: decls }: GenerateRoundArg) => invokeWithClientFallback({
                         step,
                         hasMoreModels,
                         primaryTimeoutCount,
                         effectiveLevel,
-                        fn: async (client, thinkingLevelEnum, sig, bumpTimer) => {
+                        fn: async (client: GeminiClientLike, thinkingLevelEnum: unknown, sig: AbortSignal, bumpTimer: () => void) => {
                             const response = await client.models.generateContent({
                                 model: step.model,
                                 contents: activeContents,
@@ -631,12 +824,12 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                             };
                         },
                     }),
-                    streamFinalAnswer: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, }) => invokeWithClientFallback({
+                    streamFinalAnswer: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst }: StreamFinalArg) => invokeWithClientFallback({
                         step,
                         hasMoreModels,
                         primaryTimeoutCount,
                         effectiveLevel,
-                        fn: async (client, thinkingLevelEnum, sig, bumpTimer) => {
+                        fn: async (client: GeminiClientLike, thinkingLevelEnum: unknown, sig: AbortSignal, bumpTimer: () => void) => {
                             const finalStream = await client.models.generateContentStream({
                                 model: step.model,
                                 contents: activeContents,
@@ -659,7 +852,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                             return full;
                         },
                     }),
-                    executeCallBatch: async ({ calls, round: curRound }) => {
+                    executeCallBatch: async ({ calls, round: curRound }: { calls: Array<LooseRecord & { fc?: LooseRecord; id?: string; name?: string }>; round: number }) => {
                         candToolCtx.currentRound = curRound;
                         const responseParts = [];
                         for (let i = 0; i < calls.length; i++) {
@@ -678,11 +871,11 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                                 continue;
                             }
                             const singleOut = await runExpressSingleToolCall({
-                                fc,
+                                fc: { ...fc, name: String(fc?.name || '') },
                                 mcpLookup: mcpBundle.toolLookup,
                                 toolCtx: candToolCtx,
                                 callbacks: {
-                                    onToolEvent: (ev) => callbacks.onToolEvent?.({
+                                    onToolEvent: (ev: LooseRecord) => callbacks.onToolEvent?.({
                                         ...ev,
                                         layerLabel: `Ultracode(${spec?.candidateId || 'cand'}) · ${ev.layerLabel || ev.name}`,
                                     }),
@@ -722,11 +915,11 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             isAborted,
             localEdge,
             primaryModel,
-            requestedLevel,
-            threadRole,
+            requestedLevel: String(requestedLevel),
+            threadRole: String(threadRole),
             roleFallbackModels,
-            systemInstruction,
-            workerOffset,
+            systemInstruction: String(systemInstruction),
+            workerOffset: Number(workerOffset),
             maxRounds,
             wsId,
             wsCtx,
@@ -773,7 +966,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 durationMs: 1,
                 addedCiteKeys: [],
             });
-            callbacks.onChunk?.(draft.draftAnswer);
+            callbacks.onChunk?.(String(draft.draftAnswer || ''));
             return {
                 completed: true,
                 pausedForApproval: false,
@@ -815,10 +1008,10 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             }
             const evpiApplied = applyEvpiChoiceToTurnParams({
                 choice: decision?.selectedChoice || null,
-                choiceId: decision?.selectedChoice?.id || '',
+                choiceId: (decision?.selectedChoice as { id?: string } | undefined)?.id || '',
                 pendingAction: pausedState?.pendingToolAction || null,
                 promptText: userIntentText,
-                topicScope: toolCtx.topicScope || src.topicScope || '',
+                topicScope: String(toolCtx.topicScope || src.topicScope || ''),
                 preferArtifact: Boolean(src.preferArtifact),
             });
             if (evpiApplied.topicScope)
@@ -855,11 +1048,11 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             const priorMsgs = Array.isArray(initialContents) ? initialContents.slice(0, -1) : [];
             const prevAssistant = [...priorMsgs].reverse().find((m) => m?.role === 'model');
             const prevAssistantText = Array.isArray(prevAssistant?.parts)
-                ? prevAssistant.parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join(' ').trim()
+                ? prevAssistant.parts.map((p: LooseRecord) => (typeof p?.text === 'string' ? p.text : '')).join(' ').trim()
                 : '';
             const evpiGate = assessQueryClarificationEvpi({
                 queryText: userIntentText,
-                topicScope: toolCtx.topicScope || src.topicScope || '',
+                topicScope: String(toolCtx.topicScope || src.topicScope || ''),
                 domainPack: activePack,
                 toolsEnabled,
                 threadRole,
@@ -879,7 +1072,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     category: 'evpi_clarification',
                     question: evpiGate.question,
                     detail: evpiGate.detail,
-                    options: evpiGate.choiceOptions.map((o) => o.label),
+                    options: evpiGate.choiceOptions.map((o: { label: string }) => o.label),
                     choiceOptions: evpiGate.choiceOptions,
                     requiresInput: false,
                     pendingToolAction: {
@@ -1010,17 +1203,17 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 workspaceId: wsId,
                 thunkPool: wsThunkPool,
                 onQuotaCharge: chargeCompactionQuotaOnce,
-                saveArtifact: toolCtx.runId ? (art) => serverRunStore.saveArtifact({ ...art, runId: toolCtx.runId }) : null,
-                summarizeHistory: ({ prompt, models }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
+                saveArtifact: toolCtx.runId ? (art: LooseRecord) => serverRunStore.saveArtifact({ ...art, runId: toolCtx.runId }) : null,
+                summarizeHistory: ({ prompt, models }: { prompt?: string; models?: string[] }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
                 isAborted,
                 sleepFn: sleepWithAbort,
                 generateRound: async () => ({ functionCalls: [], text: '' }),
-                streamFinalAnswer: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, onChunk, }) => invokeWithClientFallback({
+                streamFinalAnswer: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, onChunk }: StreamFinalArg) => invokeWithClientFallback({
                     step,
                     hasMoreModels,
                     primaryTimeoutCount,
                     effectiveLevel,
-                    fn: async (client, thinkingLevelEnum, sig, bumpTimer) => {
+                    fn: async (client: GeminiClientLike, thinkingLevelEnum: unknown, sig: AbortSignal, bumpTimer: () => void) => {
                         const stream = await client.models.generateContentStream({
                             model: step.model,
                             contents: activeContents,
@@ -1035,7 +1228,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                             if (isAborted())
                                 break;
                             bumpTimer();
-                            const text = chunk?.text;
+                            const text = typeof chunk?.text === 'string' ? chunk.text : '';
                             if (text) {
                                 full += text;
                                 onChunk?.(text);
@@ -1045,15 +1238,15 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     },
                 }),
                 executeCallBatch: async () => ({ paused: false, responseParts: [] }),
-                onMeta: (m) => {
-                    lastMeta = m;
+                onMeta: (m: LooseRecord & { model?: string; fallbackFrom?: string; thinkingLevel?: string; requestedThinkingLevel?: string }) => {
+                    lastMeta = { ...lastMeta, ...m };
                     callbacks.onMeta?.(m);
                 },
                 onChunk: callbacks.onChunk,
-                onModelFallback: (info) => {
+                onModelFallback: (info: LooseRecord) => {
                     callbacks.onModelFallback?.(info);
-                    if (isValidAgentRunId(toolCtx.runId)) {
-                        serverRunStore.appendStep(toolCtx.runId, {
+                    if (isValidAgentRunId(typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined)) {
+                        serverRunStore.appendStep(String(toolCtx.runId), {
                             round: Number(info.round || 0),
                             kind: 'model_fallback',
                             toolName: String(info.toModel || ''),
@@ -1063,7 +1256,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                         });
                     }
                 },
-                onContextCompacted: (info) => {
+                onContextCompacted: (info: LooseRecord) => {
                     latestCompactionSummary = String(info.compactionSummary || '');
                     if (info.recapGraph)
                         latestRecapGraph = info.recapGraph;
@@ -1121,6 +1314,8 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             set latestContextIndex(v) { latestContextIndex = v; },
             get latestSelfHealingState() { return latestSelfHealingState; },
             set latestSelfHealingState(v) { latestSelfHealingState = v; },
+            get latestLegoRouting() { return latestLegoRouting; },
+            set latestLegoRouting(v) { latestLegoRouting = v; },
             get pausedResult() { return pausedResult; },
             set pausedResult(v) { pausedResult = v; },
         };
@@ -1213,7 +1408,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     });
                     toolCtx.codingTurnRouter = router;
                     return {
-                        routeTurn: ({ round, activeContents }) => {
+                        routeTurn: ({ round, activeContents }: { round: number; activeContents: LooseRecord[] }) => {
                             const activity = extractLastRoundToolActivity(Array.isArray(activeContents) ? activeContents : []);
                             return router.routeTurn({
                                 round,
@@ -1225,9 +1420,9 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     };
                 })()
                 : null,
-            onCodingTurnRouted: (info) => {
-                if (isValidAgentRunId(toolCtx.runId)) {
-                    serverRunStore.appendStep(toolCtx.runId, {
+            onCodingTurnRouted: (info: LooseRecord) => {
+                if (isValidAgentRunId(typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined)) {
+                    serverRunStore.appendStep(String(toolCtx.runId), {
                         round: Number(info?.round || 0),
                         kind: 'model_route',
                         toolName: `${info?.tier || 'fast'}:${info?.toModel || ''}`,
@@ -1237,19 +1432,19 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     });
                 }
             },
-            onModelEscalated: (info) => {
-                if (isValidAgentRunId(toolCtx.runId)) {
-                    serverRunStore.appendStep(toolCtx.runId, {
+            onModelEscalated: (info: LooseRecord) => {
+                if (isValidAgentRunId(typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined)) {
+                    serverRunStore.appendStep(String(toolCtx.runId), {
                         round: Number(info?.round || 0),
                         kind: 'model_escalation',
                         toolName: `${info?.provider || 'external'}:${info?.toModel || ''}`,
                         status: 'done',
-                        summary: `Escalated ${info?.fromModel} -> ${info?.provider}:${info?.toModel} (${(info?.reasons || []).join(', ') || 'trajectory_signal'})`,
+                        summary: `Escalated ${info?.fromModel} -> ${info?.provider}:${info?.toModel} (${(Array.isArray(info?.reasons) ? info.reasons : []).join(', ') || 'trajectory_signal'})`,
                         eventType: RUN_EVENT_TYPES.MODEL_FALLBACK,
                     });
                 }
             },
-            resolveToolAccessLevel: (toolName) => {
+            resolveToolAccessLevel: (toolName: string) => {
                 const entry = mcpBundle.toolLookup.get(toolName);
                 if (entry)
                     return entry.accessLevel === 'write' ? 'write' : 'read';
@@ -1264,7 +1459,9 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 }
                 return 'read';
             },
-            refreshDriftedToolSchema: async ({ toolName } = {}) => {
+            refreshDriftedToolSchema: async ({ toolName }: { toolName?: string } = {}) => {
+                if (!toolName)
+                    return null;
                 const entry = mcpBundle.toolLookup.get(toolName);
                 if (!entry?.connector?.id || entry.connector.builtIn)
                     return null;
@@ -1277,11 +1474,11 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                             includeDiscoveryMetaTool: false,
                         });
                         const refreshedEntry = updatedBundle?.toolLookup?.get(toolName);
-                        const refreshedDecl = (updatedBundle?.declarations || []).find((d) => d?.name === toolName);
+                        const refreshedDecl = (updatedBundle?.declarations || []).find((d: LooseRecord) => d?.name === toolName);
                         if (refreshedEntry)
                             mcpBundle.toolLookup.set(toolName, refreshedEntry);
                         if (refreshedDecl) {
-                            const idx = toolDecls.findIndex((d) => d?.name === toolName);
+                            const idx = toolDecls.findIndex((d: LooseRecord) => d?.name === toolName);
                             if (idx >= 0)
                                 toolDecls[idx] = refreshedDecl;
                             else
@@ -1295,13 +1492,13 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 }
                 return null;
             },
-            onSelfHealingEvent: (evt) => {
+            onSelfHealingEvent: (evt: LooseRecord | null | undefined) => {
                 if (!evt)
                     return;
                 const st = String(evt.state || '');
                 if (st === 'healed' || st === 'exhausted' || st === 'blocked') {
                     const summaryMsg = st === 'healed'
-                        ? `Self-healed ${evt.toolName} (${evt.category}) in ${evt.attempts || 1} attempt(s): ${(evt.repairChanges || []).slice(0, 3).join(', ')}`
+                        ? `Self-healed ${evt.toolName} (${evt.category}) in ${evt.attempts || 1} attempt(s): ${(Array.isArray(evt.repairChanges) ? evt.repairChanges : []).slice(0, 3).join(', ')}`
                         : st === 'blocked'
                             ? `Self-healing halted ${evt.toolName}: ${evt.reason || 'security_blocked'}`
                             : `Self-healing exhausted ${evt.toolName} (${evt.category}): ${evt.reason || 'budget_cap'}`;
@@ -1315,8 +1512,8 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                         durationMs: 0,
                         addedCiteKeys: [],
                     });
-                    if (isValidAgentRunId(toolCtx.runId)) {
-                        serverRunStore.appendStep(toolCtx.runId, {
+                    if (isValidAgentRunId(typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined)) {
+                        serverRunStore.appendStep(String(toolCtx.runId), {
                             round: Number(evt.round || 0),
                             kind: 'self_healing',
                             toolName: String(evt.toolName || ''),
@@ -1326,19 +1523,19 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     }
                 }
             },
-            bindPlanSlots: ({ template, taskQuery: tq, topicScope: ts, keys: kList, cooldownTracker: tr, workerOffset: wOff }) => bindPlanTemplateSlotsWithCascade({
+            bindPlanSlots: ({ template, taskQuery: tq, topicScope: ts, keys: kList, cooldownTracker: tr, workerOffset: wOff }: Parameters<typeof bindPlanTemplateSlotsWithCascade>[0]) => bindPlanTemplateSlotsWithCascade({
                 template,
                 taskQuery: tq,
                 topicScope: ts,
                 keys: kList,
                 cooldownTracker: tr,
                 workerOffset: wOff,
-                callGeminiJson: async ({ step, model, thinkingLevel, prompt, responseSchema }) => invokeWithClientFallback({
+                callGeminiJson: async ({ step, model, thinkingLevel, prompt, responseSchema }: { step: LoopStepArg; model: string; thinkingLevel: string; prompt: string; responseSchema: unknown }) => invokeWithClientFallback({
                     step,
                     hasMoreModels: true,
                     primaryTimeoutCount: 0,
                     effectiveLevel: thinkingLevel,
-                    fn: async (client, thinkingLevelEnum, sig, bumpTimer) => {
+                    fn: async (client: GeminiClientLike, thinkingLevelEnum: unknown, sig: AbortSignal, bumpTimer: () => void) => {
                         const resp = await client.models.generateContent({
                             model,
                             contents: [{ role: 'user', parts: [{ text: prompt }] }],
@@ -1355,7 +1552,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     },
                 }),
             }),
-            onPlanCacheHit: (hitInfo) => {
+            onPlanCacheHit: (hitInfo: LooseRecord) => {
                 callbacks.onToolEvent?.({
                     id: makeThreadUid('apc'),
                     name: 'agentic_plan_cache',
@@ -1366,8 +1563,8 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     durationMs: 1,
                     addedCiteKeys: [],
                 });
-                if (isValidAgentRunId(toolCtx.runId)) {
-                    serverRunStore.appendStep(toolCtx.runId, {
+                if (isValidAgentRunId(typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined)) {
+                    serverRunStore.appendStep(String(toolCtx.runId), {
                         round: 0,
                         kind: 'apc_plan_hit',
                         toolName: String(hitInfo?.templateId || 'apc'),
@@ -1376,9 +1573,9 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     });
                 }
             },
-            onPlanTemplateExtracted: (extInfo) => {
-                if (isValidAgentRunId(toolCtx.runId) && extInfo?.template) {
-                    serverRunStore.appendStep(toolCtx.runId, {
+            onPlanTemplateExtracted: (extInfo: LooseRecord & { template?: { id?: unknown; steps?: unknown[]; slots?: unknown[] } }) => {
+                if (isValidAgentRunId(typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined) && extInfo?.template) {
+                    serverRunStore.appendStep(String(toolCtx.runId), {
                         round: 0,
                         kind: 'apc_template_extracted',
                         toolName: String(extInfo.template.id || 'apc'),
@@ -1389,11 +1586,11 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             },
             resolveWorkspaceStateEpoch: createWorkspaceStateEpochResolver(() => String(toolCtx.codingSessionId || '')),
             onWorkspaceDeltaSync: serverSandbox?.snapshot
-                ? async ({ round } = {}) => serverSandbox.snapshot(wsId, { reason: 'crab_overlapped_turn_sync', round })
+                ? async ({ round }: { round?: number } = {}) => serverSandbox.snapshot(wsId, { reason: 'crab_overlapped_turn_sync', round })
                 : null,
-            saveArtifact: toolCtx.runId ? (art) => serverRunStore.saveArtifact({ ...art, runId: toolCtx.runId }) : null,
+            saveArtifact: toolCtx.runId ? (art: LooseRecord) => serverRunStore.saveArtifact({ ...art, runId: toolCtx.runId }) : null,
             beforeCompact: toolCtx.codingSessionId && typeof codingMgrForSubagents?.runLifecycleHooks === 'function'
-                ? async ({ stage, round, turnCount }) => {
+                ? async ({ stage, round, turnCount }: { stage?: unknown; round?: unknown; turnCount?: unknown }) => {
                     try {
                         const pcRes = await codingMgrForSubagents.runLifecycleHooks({
                             workspaceId: wsId,
@@ -1413,10 +1610,10 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     return { blocked: false };
                 }
                 : null,
-            summarizeHistory: ({ prompt, models }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
+            summarizeHistory: ({ prompt, models }: { prompt?: string; models?: string[] }) => summarizeExpressLoopHistory({ prompt, models, keys, isAborted }),
             isAborted,
             sleepFn: sleepWithAbort,
-            generateRound: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, toolDeclarations: decls, }) => {
+            generateRound: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, toolDeclarations: decls }: GenerateRoundArg) => {
                 if (step?.provider === 'anthropic' || step?.provider === 'openai') {
                     const escRuntime = getSharedProviderEscalationRuntime();
                     const ctrl = new AbortController();
@@ -1425,7 +1622,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     try {
                         const out = await escRuntime.invokeProvider({
                             provider: step.provider,
-                            model: step.model,
+                            model: step.model || primaryModel,
                             baseUrl: step.baseUrl,
                             contents: activeContents,
                             systemInstruction: sysInst,
@@ -1449,7 +1646,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     hasMoreModels,
                     primaryTimeoutCount,
                     effectiveLevel,
-                    fn: async (client, thinkingLevelEnum, sig, bumpTimer) => {
+                    fn: async (client: GeminiClientLike, thinkingLevelEnum: unknown, sig: AbortSignal, bumpTimer: () => void) => {
                         const response = await client.models.generateContent({
                             model: step.model,
                             contents: activeContents,
@@ -1472,7 +1669,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     },
                 });
             },
-            streamFinalAnswer: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, onChunk, }) => {
+            streamFinalAnswer: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, onChunk }: StreamFinalArg) => {
                 if (step?.provider === 'anthropic' || step?.provider === 'openai') {
                     const escRuntime = getSharedProviderEscalationRuntime();
                     const ctrl = new AbortController();
@@ -1481,7 +1678,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     try {
                         const out = await escRuntime.invokeProvider({
                             provider: step.provider,
-                            model: step.model,
+                            model: step.model || primaryModel,
                             baseUrl: step.baseUrl,
                             contents: activeContents,
                             systemInstruction: sysInst,
@@ -1503,7 +1700,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     hasMoreModels,
                     primaryTimeoutCount,
                     effectiveLevel,
-                    fn: async (client, thinkingLevelEnum, sig, bumpTimer) => {
+                    fn: async (client: GeminiClientLike, thinkingLevelEnum: unknown, sig: AbortSignal, bumpTimer: () => void) => {
                         const finalStream = await client.models.generateContentStream({
                             model: step.model,
                             contents: activeContents,
@@ -1518,7 +1715,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                             if (isAborted())
                                 break;
                             bumpTimer();
-                            const text = chunk?.text;
+                            const text = typeof chunk?.text === 'string' ? chunk.text : '';
                             if (text) {
                                 full += text;
                                 onChunk?.(text);
@@ -1541,12 +1738,12 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 serverEgressProxy,
                 serverCredentialBroker,
                 src,
-                requestedPrimaryModel,
-                requestedLevel,
-                threadRole,
+                requestedPrimaryModel: String(requestedPrimaryModel),
+                requestedLevel: String(requestedLevel),
+                threadRole: String(threadRole),
                 roleFallbackModels,
-                systemInstruction,
-                workerOffset,
+                systemInstruction: String(systemInstruction),
+                workerOffset: Number(workerOffset),
                 maxRounds,
                 turnTaintedReasons,
                 wsId,
@@ -1560,12 +1757,14 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 usedMcpTools,
                 toolDecls,
                 toolCtx,
-                legoTrajectory,
+                legoTrajectory: {
+                    recordToolStep: (step: LooseRecord) => legoTrajectory.recordToolStep(step as Parameters<typeof legoTrajectory.recordToolStep>[0]),
+                },
                 deriveLegoTestOutcome,
                 loopVars,
             }),
-            onMeta: (m) => {
-                lastMeta = m;
+            onMeta: (m: LooseRecord & { model?: string; fallbackFrom?: string; thinkingLevel?: string; requestedThinkingLevel?: string }) => {
+                lastMeta = { ...lastMeta, ...m };
                 const mModel = String(m?.model || latestLegoRouting.model || primaryModel);
                 latestLegoRouting = {
                     model: mModel,
@@ -1576,7 +1775,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 };
                 callbacks.onMeta?.(m);
             },
-            onModelRouted: (info) => {
+            onModelRouted: (info: LooseRecord & { decision?: { decisionReason?: unknown; hardnessScore?: unknown; switchedFromPrimary?: unknown }; cscrDecision?: { decisionReason?: unknown } }) => {
                 if (info?.toModel) {
                     const routedModel = String(info.toModel);
                     latestLegoRouting = {
@@ -1587,9 +1786,9 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                         hardnessScore: typeof info?.decision?.hardnessScore === 'number' ? info.decision.hardnessScore : latestLegoRouting.hardnessScore,
                     };
                 }
-                if (isValidAgentRunId(toolCtx.runId) && (info?.decision?.switchedFromPrimary || info?.fromModel !== info?.toModel)) {
+                if (isValidAgentRunId(typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined) && (info?.decision?.switchedFromPrimary || info?.fromModel !== info?.toModel)) {
                     const roleTag = info?.stepRole ? ` [${info.stepRole}]` : '';
-                    serverRunStore.appendStep(toolCtx.runId, {
+                    serverRunStore.appendStep(String(toolCtx.runId), {
                         round: Number(info.round || 0),
                         kind: 'model_routed',
                         toolName: String(info.toModel || ''),
@@ -1599,10 +1798,10 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 }
             },
             onChunk: callbacks.onChunk,
-            onModelFallback: (info) => {
+            onModelFallback: (info: LooseRecord) => {
                 callbacks.onModelFallback?.(info);
-                if (isValidAgentRunId(toolCtx.runId)) {
-                    serverRunStore.appendStep(toolCtx.runId, {
+                if (isValidAgentRunId(typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined)) {
+                    serverRunStore.appendStep(String(toolCtx.runId), {
                         round: Number(info.round || 0),
                         kind: 'model_fallback',
                         toolName: String(info.toModel || ''),
@@ -1612,7 +1811,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     });
                 }
             },
-            onFocusConsolidated: (info) => {
+            onFocusConsolidated: (info: LooseRecord & { knowledgeBlock?: { phaseLabel?: unknown } }) => {
                 if (info?.focusState)
                     latestFocusState = info.focusState;
                 callbacks.onToolEvent?.({
@@ -1625,26 +1824,26 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     durationMs: 1,
                     addedCiteKeys: [],
                 });
-                if (isValidAgentRunId(toolCtx.runId)) {
-                    serverRunStore.appendStep(toolCtx.runId, {
+                if (isValidAgentRunId(typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined)) {
+                    serverRunStore.appendStep(String(toolCtx.runId), {
                         round: Number(info?.round || 0),
                         kind: 'focus_consolidate',
                         toolName: String(info?.toolName || 'checkpoint_focus'),
                         status: 'done',
                         summary: `Focus "${info?.knowledgeBlock?.phaseLabel || 'phase'}" pruned ${Number(info?.prunedTurns || 0)} turns`,
                     });
-                    serverRunStore.updateRunState?.(toolCtx.runId, 'running', {
+                    serverRunStore.updateRunState?.(String(toolCtx.runId), 'running', {
                         focusState: latestFocusState,
                     });
                 }
             },
-            onContextCompacted: (info) => {
+            onContextCompacted: (info: LooseRecord) => {
                 latestCompactionSummary = String(info.compactionSummary || '');
                 if (info.compactionState && typeof info.compactionState === 'object') {
-                    latestCompactionState = info.compactionState;
+                    latestCompactionState = info.compactionState as LooseRecord;
                 }
-                if (info.cacheMetrics) {
-                    latestCacheMetrics = info.cacheMetrics;
+                if (info.cacheMetrics && typeof info.cacheMetrics === 'object') {
+                    latestCacheMetrics = info.cacheMetrics as LooseRecord;
                 }
                 if (info.recapGraph)
                     latestRecapGraph = info.recapGraph;
@@ -1655,10 +1854,10 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     toolCtx.dtocState = latestDtocState;
                 }
                 if (info.contextIndex)
-                    latestContextIndex = info.contextIndex;
+                    latestContextIndex = normalizeContextPilotIndex(info.contextIndex);
                 legoTrajectory.recordCompaction(info);
                 callbacks.onContextCompacted?.(info);
-                if (isValidAgentRunId(toolCtx.runId)) {
+                if (isValidAgentRunId(typeof toolCtx.runId === 'string' ? toolCtx.runId : undefined)) {
                     const recapTag = info.stage === 'focus_phase'
                         ? 'Focus active phase pruning'
                         : info.llmFallbackToRecap
@@ -1671,7 +1870,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     const msg = info.compacted
                         ? `Compacted ${info.foldedTurnCount} turns (${recapTag})`
                         : `Offloaded ${info.offloadedCount} large tool outputs (${info.savedBytes}B saved)`;
-                    serverRunStore.appendStep(toolCtx.runId, {
+                    serverRunStore.appendStep(String(toolCtx.runId), {
                         round: Number(info.round || 0),
                         kind: 'compaction',
                         toolName: info.compacted ? info.compactorModel || 'recap-context-graph' : 'offload',
@@ -1680,20 +1879,20 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                         eventType: RUN_EVENT_TYPES.CONTEXT_COMPACTED,
                     });
                     if (info.dtocState) {
-                        serverRunStore.updateRunState?.(toolCtx.runId, 'running', {
+                        serverRunStore.updateRunState?.(String(toolCtx.runId), 'running', {
                             dtocState: latestDtocState,
                         });
                     }
                 }
             },
-            onRoundCheckpoint: (info) => {
-                const meta = info.meta || lastMeta;
+            onRoundCheckpoint: (info: LooseRecord) => {
+                const meta = (info.meta as typeof lastMeta | undefined) || lastMeta;
                 latestCompactionSummary = String(info.compactionSummary || latestCompactionSummary);
                 if (info.compactionState && typeof info.compactionState === 'object') {
-                    latestCompactionState = info.compactionState;
+                    latestCompactionState = info.compactionState as LooseRecord;
                 }
-                if (info.cacheMetrics) {
-                    latestCacheMetrics = info.cacheMetrics;
+                if (info.cacheMetrics && typeof info.cacheMetrics === 'object') {
+                    latestCacheMetrics = info.cacheMetrics as LooseRecord;
                 }
                 if (info.recapGraph)
                     latestRecapGraph = info.recapGraph;
@@ -1704,7 +1903,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     toolCtx.dtocState = latestDtocState;
                 }
                 if (info.contextIndex)
-                    latestContextIndex = info.contextIndex;
+                    latestContextIndex = normalizeContextPilotIndex(info.contextIndex);
                 if (info.selfHealingState)
                     latestSelfHealingState = normalizeSelfHealingState(info.selfHealingState);
                 const cp = buildLoopCheckpoint({
@@ -1761,7 +1960,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                     ...(info.checkpointElision ? { checkpointElision: info.checkpointElision } : {}),
                 });
             },
-            onLoopGuardStop: ({ verdict, loopMsg }) => {
+            onLoopGuardStop: ({ verdict, loopMsg }: { verdict: { toolName: string; promptMessage: string }; loopMsg: string }) => {
                 callbacks.onToolEvent?.({
                     id: makeThreadUid('loop'),
                     name: verdict.toolName,
@@ -1785,13 +1984,13 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             callbacks,
             isAborted,
             src,
-            requestedPrimaryModel,
+            requestedPrimaryModel: String(requestedPrimaryModel),
             primaryModel,
-            requestedLevel,
+            requestedLevel: String(requestedLevel),
             roleFallbackModels,
             initialContents,
-            systemInstruction,
-            workerOffset,
+            systemInstruction: String(systemInstruction),
+            workerOffset: Number(workerOffset),
             maxRounds,
             wsCooldownTracker,
             userIntentText,
@@ -1800,7 +1999,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
             planModeActive,
             toolDecls,
             toolCtx,
-            loopSystemInstruction,
+            loopSystemInstruction: String(loopSystemInstruction),
             baseLoopParams,
             loopVars,
         });
@@ -1813,7 +2012,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
         let stopHookRetries = 0;
         while (!activeLoopRes.pausedForApproval &&
             !activeLoopRes.pausedForTakeover &&
-            !pausedResult?.paused &&
+            !loopVars.pausedResult?.paused &&
             toolCtx.codingSessionId &&
             typeof codingMgrForSubagents?.runLifecycleHooks === 'function') {
             try {
@@ -1867,7 +2066,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 enablePlanCache: false,
             });
         }
-        if (resolvedRunId && !activeLoopRes.pausedForApproval && !activeLoopRes.pausedForTakeover && !pausedResult?.paused) {
+        if (resolvedRunId && !activeLoopRes.pausedForApproval && !activeLoopRes.pausedForTakeover && !loopVars.pausedResult?.paused) {
             serverEgressProxy?.closeRunEgressScope?.(resolvedRunId);
         }
         const resolvedMeta = activeLoopRes.meta || lastMeta;
@@ -1878,7 +2077,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
         if ((isCodePackForRun || toolCtx.codingSessionId) &&
             !activeLoopRes.pausedForApproval &&
             !activeLoopRes.pausedForTakeover &&
-            !pausedResult?.paused) {
+            !loopVars.pausedResult?.paused) {
             try {
                 const trajCodingMgr = codingMgrForSubagents || deps.getCodingManager?.();
                 if (toolCtx.codingSessionId && typeof trajCodingMgr?.getDiff === 'function') {
@@ -1895,20 +2094,21 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                         });
                     }
                 }
+                const escCount = Number((codingRoutingSummary as { escalations?: unknown } | null)?.escalations || 0);
                 if (src.enableDiffCritic !== false &&
                     toolCtx.codingTurnRouter?.config &&
                     finalDiffOut?.ok &&
                     activeLoopRes.completed) {
                     const filesChanged = Array.isArray(finalDiffOut.files)
-                        ? finalDiffOut.files.map(f => String(typeof f === 'string' ? f : f?.path || '')).filter(Boolean)
+                        ? finalDiffOut.files.map((f: string | { path?: unknown }) => String(typeof f === 'string' ? f : f?.path || '')).filter(Boolean)
                         : [];
                     const gate = evaluateFinalDiffCriticGate({
                         patch: String(finalDiffOut.patch || ''),
                         filesChanged,
                         additions: Number(finalDiffOut.stats?.additions || 0),
                         deletions: Number(finalDiffOut.stats?.deletions || 0),
-                        hadFailures: Boolean(stopHookRetries > 0 || (codingRoutingSummary?.escalations || 0) > 0),
-                    }, toolCtx.codingTurnRouter.config, resolvedMeta?.model || primaryModel);
+                        hadFailures: Boolean(stopHookRetries > 0 || escCount > 0),
+                    }, toolCtx.codingTurnRouter.config, String((resolvedMeta as LooseRecord | undefined)?.model || primaryModel));
                     if (gate.shouldRun && gate.criticTarget && (gate.criticTarget.provider === 'anthropic' || gate.criticTarget.provider === 'openai')) {
                         try {
                             const criticPrompt = buildCriticPrompt({
@@ -1916,7 +2116,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                                 filesChanged,
                                 patch: String(finalDiffOut.patch || ''),
                                 riskReasons: gate.riskReasons,
-                                hadFailures: Boolean(stopHookRetries > 0 || (codingRoutingSummary?.escalations || 0) > 0),
+                                hadFailures: Boolean(stopHookRetries > 0 || escCount > 0),
                             });
                             const escRuntime = getSharedProviderEscalationRuntime();
                             const out = await escRuntime.invokeProvider({
@@ -1968,7 +2168,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 }
                 const finalizedTraj = legoTrajectory.finalize({
                     completed: Boolean(activeLoopRes.completed),
-                    primaryModel: resolvedMeta?.model || primaryModel,
+                    primaryModel: String((resolvedMeta as LooseRecord | undefined)?.model || primaryModel),
                 });
                 if (typeof trajCodingMgr?.recordLegoRlTrajectory === 'function') {
                     trajCodingMgr.recordLegoRlTrajectory(finalizedTraj, {
@@ -1988,11 +2188,14 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 console.warn('[chat-loop] trajectory finalization failed:', err instanceof Error ? err.message : String(err));
             }
         }
+        const activeLoopRec = activeLoopRes as LooseRecord;
+        const loopResRec = loopRes as LooseRecord;
+        const dtocObj = (activeLoopRes.dtocState || latestDtocState) as LooseRecord | null | undefined;
         return {
             completed: activeLoopRes.completed,
-            pausedForApproval: Boolean(activeLoopRes.pausedForApproval || pausedResult?.pausedForApproval),
-            pausedForTakeover: Boolean(activeLoopRes.pausedForTakeover || pausedResult?.pausedForTakeover),
-            approval: activeLoopRes.approval || pausedResult?.approval || null,
+            pausedForApproval: Boolean(activeLoopRes.pausedForApproval || loopVars.pausedResult?.pausedForApproval),
+            pausedForTakeover: Boolean(activeLoopRes.pausedForTakeover || loopVars.pausedResult?.pausedForTakeover),
+            approval: activeLoopRes.approval || loopVars.pausedResult?.approval || null,
             lastErr: activeLoopRes.lastErr,
             compactionSummary: activeLoopRes.compactionSummary || latestCompactionSummary,
             compactionState: activeLoopRes.compactionState || latestCompactionState,
@@ -2001,22 +2204,22 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 : {}),
             focusState: activeLoopRes.focusState || latestFocusState,
             dtocState: activeLoopRes.dtocState || latestDtocState,
-            dtocStats: (activeLoopRes.dtocState || latestDtocState)?.stats || null,
+            dtocStats: dtocObj?.stats || null,
             contextIndex: activeLoopRes.contextIndex || latestContextIndex,
-            contextPilotStats: activeLoopRes.contextPilotStats || latestContextIndex?.stats || null,
-            checkpointElisionStats: activeLoopRes.checkpointElisionStats || null,
-            apcStats: activeLoopRes.apcStats || null,
-            apcResult: activeLoopRes.apcResult || null,
+            contextPilotStats: activeLoopRec.contextPilotStats || latestContextIndex?.stats || null,
+            checkpointElisionStats: activeLoopRec.checkpointElisionStats || null,
+            apcStats: activeLoopRec.apcStats || null,
+            apcResult: activeLoopRec.apcResult || null,
             racState: toolCtx.racState || null,
             racStats: toolCtx.racState?.stats || null,
             selfHealingState: activeLoopRes.selfHealingState || latestSelfHealingState || null,
-            selfHealingStats: activeLoopRes.selfHealingStats || latestSelfHealingState?.stats || null,
+            selfHealingStats: activeLoopRec.selfHealingStats || latestSelfHealingState?.stats || null,
             scsStats: wsMcpRegistry?.getSharedContextSummary?.()?.stats || null,
             sharedBudgetStats: activeLoopRes.sharedBudgetStats || sharedStepBudget.snapshot(),
             ...(activeLoopRes.earlyStopReason ? { earlyStopReason: activeLoopRes.earlyStopReason } : {}),
-            ...(activeLoopRes.loopRecoveryAttempted ? { loopRecoveryAttempted: true } : {}),
+            ...(activeLoopRec.loopRecoveryAttempted ? { loopRecoveryAttempted: true } : {}),
             ...(activeLoopRes.lastPassingVerification ? { lastPassingVerification: activeLoopRes.lastPassingVerification } : {}),
-            ...(activeLoopRes.groundedProgress ? { groundedProgress: activeLoopRes.groundedProgress } : {}),
+            ...(activeLoopRec.groundedProgress ? { groundedProgress: activeLoopRec.groundedProgress } : {}),
             meta: {
                 ...resolvedMeta,
                 ...(codingRoutingSummary ? { codingRoutingSummary } : {}),
@@ -2038,13 +2241,13 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams, summ
                 taintReason: Array.from(new Set(turnTaintedReasons)).join('; ').slice(0, 180),
                 ...(toolCtx.progentPolicy ? { progentPolicy: toolCtx.progentPolicy } : {}),
                 ...(toolCtx.racState ? { racState: toolCtx.racState } : {}),
-                ...(loopRes.checkpointElisionStats ? { checkpointElisionStats: loopRes.checkpointElisionStats } : {}),
-                ...(loopRes.selfHealingStats ? { selfHealingStats: loopRes.selfHealingStats } : {}),
-                ...(loopRes.apcResult ? { apcResult: loopRes.apcResult } : {}),
+                ...(loopResRec.checkpointElisionStats ? { checkpointElisionStats: loopResRec.checkpointElisionStats } : {}),
+                ...(loopResRec.selfHealingStats ? { selfHealingStats: loopResRec.selfHealingStats } : {}),
+                ...(loopResRec.apcResult ? { apcResult: loopResRec.apcResult } : {}),
                 ...(activeLoopRes.earlyStopReason ? { earlyStopReason: activeLoopRes.earlyStopReason } : {}),
-                ...(activeLoopRes.loopRecoveryAttempted ? { loopRecoveryAttempted: true } : {}),
+                ...(activeLoopRec.loopRecoveryAttempted ? { loopRecoveryAttempted: true } : {}),
                 ...(activeLoopRes.lastPassingVerification ? { lastPassingVerification: activeLoopRes.lastPassingVerification } : {}),
-                ...(activeLoopRes.groundedProgress ? { groundedProgress: activeLoopRes.groundedProgress } : {}),
+                ...(activeLoopRec.groundedProgress ? { groundedProgress: activeLoopRec.groundedProgress } : {}),
                 ...(wsMcpRegistry?.getSharedContextSummary ? { scsStats: wsMcpRegistry.getSharedContextSummary().stats } : {}),
                 ...(src.sleepComputeMatch?.hit
                     ? {

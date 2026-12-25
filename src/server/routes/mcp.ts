@@ -251,7 +251,7 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
   ): { ok: true; securityReport: JsonRecord | null; rendered: JsonRecord } | { ok: false; securityReport: JsonRecord } => {
     const allowlistScriptOrigins = Array.isArray(options.allowlistScriptOrigins) ? options.allowlistScriptOrigins : [];
     const allowlistConnectOrigins = Array.isArray(options.allowlistConnectOrigins) ? options.allowlistConnectOrigins : [];
-    const innerSrcdoc = renderStudyArtifactHtml(artifact, {
+    const innerSrcdoc = renderStudyArtifactHtml(artifact as unknown as Parameters<typeof renderStudyArtifactHtml>[0], {
       bridgeNonce: options.bridgeNonce,
       allowlistScriptOrigins,
       allowlistConnectOrigins,
@@ -310,8 +310,8 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
     const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(tenant.workspaceId);
     const studyReg = wsMcp as unknown as StudyMcpRegistryBridge;
     const activeSurfaces = getWorkspaceSurfacesWithState(tenant.workspaceId);
-    const compiledFull = compileMcpWebSurfaceTools(activeSurfaces);
-    const compiledCompact = compileMcpWebSurfaceTools(activeSurfaces, { forceCompactIndex: true });
+    const compiledFull = compileMcpWebSurfaceTools(activeSurfaces as unknown as Parameters<typeof compileMcpWebSurfaceTools>[0]);
+    const compiledCompact = compileMcpWebSurfaceTools(activeSurfaces as unknown as Parameters<typeof compileMcpWebSurfaceTools>[0], { forceCompactIndex: true });
     const studyArtifacts = typeof studyReg.listStudyArtifacts === 'function' ? studyReg.listStudyArtifacts() : [];
     const studyEvents = typeof studyReg.getStudyArtifactEvents === 'function' ? studyReg.getStudyArtifactEvents() : [];
     const studyMemory = typeof studyReg.getStudyMemorySnapshot === 'function' ? studyReg.getStudyMemorySnapshot() : null;
@@ -399,7 +399,7 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
       allowlistConnectOrigins,
       ravReport,
       provenance: initialProv || null,
-      mcpContext: initialCtx,
+      mcpContext: initialCtx as unknown as JsonRecord | null,
       reason: 'Study artifact ui:// resource verified and ready for bidirectional JSON-RPC sandbox.',
     });
     if (!hardened.ok) {
@@ -1332,7 +1332,7 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
           allowlistConnectOrigins,
           ravReport,
           provenance: activeProv || null,
-          mcpContext: activeCtx,
+          mcpContext: activeCtx as unknown as JsonRecord | null,
           reason: 'Study artifact ui:// resource verified inside double-isolated sandbox with strict CSP.',
         });
         if (!hardened.ok) {
@@ -1426,11 +1426,11 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
     }
     const wsMap = getWorkspaceSurfaceStateMap(tenant.workspaceId);
     const curState = wsMap.get(surface.surfaceId) || surface.defaultState || {};
-    const outcome = applyDeclarativeUiAction(surface, actionName, args, curState);
+    const outcome = applyDeclarativeUiAction(surface as unknown as Parameters<typeof applyDeclarativeUiAction>[0], actionName, args, curState);
     if (!outcome.ok) {
       return res.status(400).json({ ok: false, error: outcome.error || 'Invalid declarative UI action.' });
     }
-    wsMap.set(surface.surfaceId, outcome.state);
+    wsMap.set(surface.surfaceId, (outcome.state || {}) as JsonRecord);
     const bridgeNonce = String(body.bridgeNonce || crypto.randomBytes(12).toString('hex')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
     const rendered = renderMcpUiResourceToSrcdoc(surface, {
       bridgeNonce,

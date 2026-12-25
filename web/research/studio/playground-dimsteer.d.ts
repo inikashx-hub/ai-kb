@@ -61,107 +61,40 @@ export interface CompiledDimSteerPromptResult {
     activeDirectives: string[];
     promptDiff: WordDiffSegment[];
 }
-export declare const DEFAULT_DIMSTEER_AXES: {
-    conciseness: number;
-    citationStrictness: number;
-    trapDepth: number;
-    formality: number;
-};
-export declare const DIMSTEER_AXIS_SPECS: {
-    id: string;
-    label: string;
-    leftPole: string;
-    centerLabel: string;
-    rightPole: string;
-    description: string;
-}[];
-export declare function normalizeDimSteerAxes(raw: any): {
-    conciseness: number;
-    citationStrictness: number;
-    trapDepth: number;
-    formality: number;
-};
-export declare function describeAxisState(axisId: any, value: any): string;
-export declare function countActiveAxisSteers(axes: any): number;
+import type { CiteGuardReport, EvidenceChunk, PeemReport } from './playground-core.js';
+export declare const DEFAULT_DIMSTEER_AXES: DimSteerAxisValues;
+export declare const DIMSTEER_AXIS_SPECS: DimSteerAxisSpec[];
+export declare function normalizeDimSteerAxes(raw: Partial<DimSteerAxisValues> | Record<string, unknown> | null | undefined): DimSteerAxisValues;
+export declare function describeAxisState(axisId: DimSteerAxisId, value: number): string;
+export declare function countActiveAxisSteers(axes: Partial<DimSteerAxisValues> | Record<string, unknown> | null | undefined): number;
 /**
  * Deterministic axis measurement from text (no model activations required).
  */
-export declare function measureOutputAxes(outputText: any, chunks: any, precomputedCiteReport: any): {
-    conciseness: number;
-    citationStrictness: number;
-    trapDepth: number;
-    formality: number;
-};
+export declare function measureOutputAxes(outputText: string, chunks: EvidenceChunk[], precomputedCiteReport?: CiteGuardReport): DimSteerAxisValues;
 /**
  * Computes compact token-level LCS diff between two texts, coalescing adjacent same/del/add spans.
  */
-export declare function diffWords(leftText: any, rightText: any, maxTokens?: number): {
-    kind: string;
-    text: string;
-}[];
-export declare function diffPlaygroundBranches(params: any): {
-    segments: {
-        kind: string;
-        text: string;
-    }[];
-    identical: boolean;
-    hasBoth: boolean;
-    wordsA: number;
-    wordsB: number;
-    deltaWords: number;
-    tokensA: number;
-    tokensB: number;
-    deltaTokens: number;
-    groundedA: number;
-    groundedB: number;
-    deltaGroundedPct: number;
-    peemA: number;
-    peemB: number;
-    deltaPeem: number;
-    axisDiffs: {
-        id: string;
-        label: string;
-        aScore: any;
-        bScore: any;
-        delta: number;
-        target: any;
-    }[];
-    changedTokens: number;
-};
-export declare function stripDimSteerBlock(prompt: any): string;
-export declare function buildDimSteerDirectives(axes: any, report: any): string[];
-export declare function buildDimSteerRewriteGuidance(axes: any): string;
+export declare function diffWords(leftText: string, rightText: string, maxTokens?: number): WordDiffSegment[];
+export declare function diffPlaygroundBranches(params: {
+    prompt: string;
+    branchAText: string;
+    branchBText: string;
+    chunks: EvidenceChunk[];
+    systemInstruction?: string;
+    axes?: Partial<DimSteerAxisValues>;
+}): BranchDiffSummary;
+export declare function stripDimSteerBlock(prompt: string): string;
+export declare function buildDimSteerDirectives(axes: Partial<DimSteerAxisValues> | undefined, report?: PeemReport): string[];
+export declare function buildDimSteerRewriteGuidance(axes: Partial<DimSteerAxisValues> | undefined): string;
 /**
  * Deterministically compiles the active prompt + DimSteer slider targets + PEEM 9-axis rubric
  * into an updated structured prompt in one click, along with a word-level prompt diff.
  */
-export declare function compileDimSteerPeemPrompt(params: any): {
-    originalPrompt: string;
-    compiledPrompt: string;
-    changed: boolean;
-    peemReport: {
-        overallScore: number;
-        promptMean: number;
-        responseMean: number;
-        axes: {
-            axis: string;
-            group: string;
-            score: number;
-            rationale: string;
-        }[];
-        weakestAxes: {
-            axis: string;
-            group: string;
-            score: number;
-            rationale: string;
-        }[];
-        mode: string;
-    };
-    targetedPeemAxes: string[];
-    activeDirectives: string[];
-    promptDiff: {
-        kind: string;
-        text: string;
-    }[];
-};
+export declare function compileDimSteerPeemPrompt(params: {
+    prompt: string;
+    responseText: string;
+    evidence: EvidenceChunk[];
+    systemInstruction?: string;
+    axes?: Partial<DimSteerAxisValues>;
+}): CompiledDimSteerPromptResult;
 //# sourceMappingURL=playground-dimsteer.d.ts.map

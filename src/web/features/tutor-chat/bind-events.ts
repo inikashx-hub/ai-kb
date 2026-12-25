@@ -226,7 +226,17 @@ export function initTutorBindings(): void {
       const applied = applyEvpiChoiceToTurnParams({
         choice: res.choice,
         choiceId: res.selectedChoiceId,
-        pendingAction: { choiceOptions: desc.choiceOptions },
+        pendingAction: {
+          choiceOptions: Array.isArray(desc.choiceOptions)
+            ? desc.choiceOptions.map((c) => ({
+                id: c.id,
+                label: c.label,
+                description: c.description,
+                isDefault: Boolean(c.isDefault),
+                argsPatch: c.argsPatch || {},
+              }))
+            : [],
+        },
         promptText: originalPrompt,
         topicScope: origTopicScope,
         preferArtifact: origPreferArtifact,
@@ -399,7 +409,7 @@ export function initTutorBindings(): void {
         isStreaming: false,
       });
       thread = pair.thread || thread;
-      const modelNode = pair.modelNode || pair;
+      const modelNode = (pair.modelNode || pair) as Record<string, unknown>;
       const srcModel = String(draft.sourceModel || "").trim();
       modelNode.model =
         srcModel && srcModel !== "deterministic" ? `sleep-time-compute (${srcModel})` : "sleep-time-compute";
@@ -500,7 +510,7 @@ export function initTutorBindings(): void {
     const activePackForSlash = getActiveDomainPack();
     const activeManifestForSlash = resolvePackManifestById(activePackForSlash?.id);
     const allowCodeSlash = activeManifestForSlash
-      ? activeManifestForSlash.capabilities.showCodeSlashTools
+      ? activeManifestForSlash.capabilities.showCodingTools
       : getPackFunctionScope(activePackForSlash).showCodeSlashTools;
     if (slash?.cmd && isCodeOnlySlashCommand(slash.cmd) && !allowCodeSlash) {
       if (inputBox) inputBox.value = "";

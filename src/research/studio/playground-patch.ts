@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Restored from compiled artifact: dist/research/studio/playground-patch.js
 /**
  * Unified Two-Way State & RFC 6902 JSON Patch engine for the AI Studio Playground.
@@ -9,6 +8,7 @@
  * Pure zero-dependency module: zero node:* imports, browser- and server-safe.
  */
 import type { DimSteerAxisId, DimSteerAxisValues } from './playground-dimsteer.js';
+import type { PlaygroundModelId, PlaygroundThinkingLevel } from './playground-core.js';
 export type JsonPatchOpKind = 'add' | 'replace' | 'remove' | 'test';
 export type PatchActor = 'user' | 'agent' | 'system' | 'patch';
 export interface JsonPatchOp {
@@ -96,7 +96,7 @@ export interface PatchApplyResult {
  * Pure zero-dependency module: zero node:* imports, browser- and server-safe.
  */
 import { DEFAULT_DIMSTEER_AXES, normalizeDimSteerAxes, } from './playground-dimsteer.js';
-const VALID_MODELS = [
+const VALID_MODELS: readonly PlaygroundModelId[] = [
     'gemini-helium',
     'gemini-3.5-flash-lite',
     'gemini-4-hydrogen',
@@ -104,7 +104,7 @@ const VALID_MODELS = [
     'gemini-4-carbon',
     'gemini-4-argon',
 ];
-const THINKING_BY_MODEL = {
+const THINKING_BY_MODEL: Record<PlaygroundModelId, readonly PlaygroundThinkingLevel[]> = {
     'gemini-helium': ['minimal', 'low', 'medium', 'high', 'xhigh'],
     'gemini-3.5-flash-lite': ['minimal', 'low', 'medium', 'high'],
     'gemini-4-hydrogen': ['low', 'medium', 'high', 'xhigh'],
@@ -112,7 +112,7 @@ const THINKING_BY_MODEL = {
     'gemini-4-carbon': ['low', 'medium', 'high'],
     'gemini-4-argon': ['low', 'medium', 'high'],
 };
-const DEFAULT_THINKING_BY_MODEL = {
+const DEFAULT_THINKING_BY_MODEL: Record<PlaygroundModelId, PlaygroundThinkingLevel> = {
     'gemini-helium': 'medium',
     'gemini-3.5-flash-lite': 'minimal',
     'gemini-4-hydrogen': 'high',
@@ -149,7 +149,24 @@ export const ALLOWED_PATCH_PATHS = [
     '/branchB/thinkingLevel',
     '/branchB/outputText',
 ];
-export function cloneSnapshot(snapshot) {
+export interface PlaygroundSnapshotInput {
+    systemInstruction?: string;
+    prompt?: string;
+    structuredOutput?: boolean;
+    jsonSchemaText?: string;
+    targetRecall?: number;
+    useCacheWeaver?: boolean;
+    seedText?: string;
+    splitEnabled?: boolean;
+    evidenceIds?: readonly string[];
+    rubricFocus?: readonly string[];
+    dimSteerAxes?: Partial<DimSteerAxisValues>;
+    branchA?: { model?: string; thinkingLevel?: string; outputText?: string };
+    branchB?: { model?: string; thinkingLevel?: string; outputText?: string };
+}
+export function cloneSnapshot(snapshot: PlaygroundSnapshotInput): PlaygroundSharedSnapshot {
+    const modelA: PlaygroundModelId = isValidModel(snapshot.branchA?.model) ? snapshot.branchA.model : 'gemini-helium';
+    const modelB: PlaygroundModelId = isValidModel(snapshot.branchB?.model) ? snapshot.branchB.model : 'gemini-helium';
     return {
         systemInstruction: String(snapshot.systemInstruction ?? ''),
         prompt: String(snapshot.prompt ?? ''),
@@ -167,37 +184,37 @@ export function cloneSnapshot(snapshot) {
             : [],
         dimSteerAxes: normalizeDimSteerAxes(snapshot.dimSteerAxes ?? DEFAULT_DIMSTEER_AXES),
         branchA: {
-            model: isValidModel(snapshot.branchA?.model) ? snapshot.branchA.model : 'gemini-helium',
-            thinkingLevel: normalizeThinking(isValidModel(snapshot.branchA?.model) ? snapshot.branchA.model : 'gemini-helium', snapshot.branchA?.thinkingLevel),
+            model: modelA,
+            thinkingLevel: normalizeThinking(modelA, snapshot.branchA?.thinkingLevel),
             outputText: String(snapshot.branchA?.outputText ?? ''),
         },
         branchB: {
-            model: isValidModel(snapshot.branchB?.model) ? snapshot.branchB.model : 'gemini-helium',
-            thinkingLevel: normalizeThinking(isValidModel(snapshot.branchB?.model) ? snapshot.branchB.model : 'gemini-helium', snapshot.branchB?.thinkingLevel),
+            model: modelB,
+            thinkingLevel: normalizeThinking(modelB, snapshot.branchB?.thinkingLevel),
             outputText: String(snapshot.branchB?.outputText ?? ''),
         },
     };
 }
-function clampRecall(raw) {
+function clampRecall(raw: unknown): number {
     const num = Number(raw);
     if (!Number.isFinite(num))
         return 0.9;
     return Number(Math.max(0.5, Math.min(0.99, num)).toFixed(2));
 }
-function isValidModel(raw) {
-    return typeof raw === 'string' && VALID_MODELS.includes(raw);
+function isValidModel(raw: unknown): raw is PlaygroundModelId {
+    return typeof raw === 'string' && (VALID_MODELS as readonly string[]).includes(raw);
 }
-function normalizeThinking(model, raw) {
+function normalizeThinking(model: PlaygroundModelId, raw: unknown): PlaygroundThinkingLevel {
     const allowed = THINKING_BY_MODEL[model];
-    if (typeof raw === 'string' && allowed.includes(raw)) {
-        return raw;
+    if (typeof raw === 'string' && (allowed as readonly string[]).includes(raw)) {
+        return raw as PlaygroundThinkingLevel;
     }
     return DEFAULT_THINKING_BY_MODEL[model];
 }
-function decodePointerSegment(seg) {
+function decodePointerSegment(seg: string): string {
     return seg.replace(/~1/g, '/').replace(/~0/g, '~');
 }
-function isIndexPath(path, prefix) {
+function isIndexPath(path: string, prefix: string): number | null {
     if (!path.startsWith(prefix))
         return null;
     const tail = path.slice(prefix.length);
@@ -208,7 +225,7 @@ function isIndexPath(path, prefix) {
         return null;
     return idx;
 }
-export function isAllowedPatchPath(path) {
+export function isAllowedPatchPath(path: unknown): path is string {
     if (typeof path !== 'string' || !path.startsWith('/'))
         return false;
     const segments = path.slice(1).split('/').map(decodePointerSegment);
@@ -224,7 +241,7 @@ export function isAllowedPatchPath(path) {
         return true;
     return false;
 }
-function deepEqual(a, b) {
+function deepEqual(a: unknown, b: unknown): boolean {
     if (a === b)
         return true;
     if (Array.isArray(a) && Array.isArray(b)) {
@@ -242,8 +259,8 @@ function deepEqual(a, b) {
         typeof b === 'object' &&
         !Array.isArray(a) &&
         !Array.isArray(b)) {
-        const recA = a;
-        const recB = b;
+        const recA = a as Record<string, unknown>;
+        const recB = b as Record<string, unknown>;
         const keysA = Object.keys(recA);
         const keysB = Object.keys(recB);
         if (keysA.length !== keysB.length)
@@ -257,7 +274,7 @@ function deepEqual(a, b) {
     }
     return false;
 }
-function readValueAtPath(snapshot, path) {
+function readValueAtPath(snapshot: PlaygroundSharedSnapshot, path: string): { exists: boolean; value: unknown } {
     switch (path) {
         case '/systemInstruction':
             return { exists: true, value: snapshot.systemInstruction };
@@ -318,11 +335,11 @@ function readValueAtPath(snapshot, path) {
         }
     }
 }
-export function validateJsonPatchOp(raw) {
+export function validateJsonPatchOp(raw: unknown): { ok: true; op: JsonPatchOp } | { ok: false; error: string } {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
         return { ok: false, error: 'Patch operation must be a JSON object.' };
     }
-    const rec = raw;
+    const rec = raw as Record<string, unknown>;
     const kind = String(rec.op || '');
     if (kind !== 'add' && kind !== 'replace' && kind !== 'remove' && kind !== 'test') {
         return { ok: false, error: `Unsupported op "${kind}". Allowed: add, replace, remove, test.` };
@@ -344,7 +361,7 @@ export function validateJsonPatchOp(raw) {
     }
     return { ok: true, op: { op: kind, path, value: rec.value } };
 }
-export function sanitizeJsonPatchOps(rawOps) {
+export function sanitizeJsonPatchOps(rawOps: unknown): { ok: true; ops: JsonPatchOp[] } | { ok: false; error: string } {
     if (!Array.isArray(rawOps)) {
         return { ok: false, error: 'Patch payload must be an array of RFC 6902 operations.' };
     }
@@ -354,7 +371,7 @@ export function sanitizeJsonPatchOps(rawOps) {
     if (rawOps.length > MAX_BATCH_OPS) {
         return { ok: false, error: `Patch batch exceeds limit of ${MAX_BATCH_OPS} operations.` };
     }
-    const ops = [];
+    const ops: JsonPatchOp[] = [];
     for (let i = 0; i < rawOps.length; i += 1) {
         const check = validateJsonPatchOp(rawOps[i]);
         if (!check.ok)
@@ -363,7 +380,7 @@ export function sanitizeJsonPatchOps(rawOps) {
     }
     return { ok: true, ops };
 }
-function validateAndCoerceFieldValue(snapshot, path, value) {
+function validateAndCoerceFieldValue(snapshot: PlaygroundSharedSnapshot, path: string, value: unknown): { ok: true; value: unknown } | { ok: false; error: string } {
     switch (path) {
         case '/systemInstruction':
         case '/prompt':
@@ -431,10 +448,10 @@ function validateAndCoerceFieldValue(snapshot, path, value) {
             if (!value || typeof value !== 'object' || Array.isArray(value)) {
                 return { ok: false, error: '/dimSteerAxes must be an object with numeric axis values (0-100).' };
             }
-            const rec = value;
-            const validKeys = ['conciseness', 'citationStrictness', 'trapDepth', 'formality'];
+            const rec = value as Record<string, unknown>;
+            const validKeys: readonly DimSteerAxisId[] = ['conciseness', 'citationStrictness', 'trapDepth', 'formality'];
             for (const key of Object.keys(rec)) {
-                if (!validKeys.includes(key)) {
+                if (!(validKeys as readonly string[]).includes(key)) {
                     return { ok: false, error: `/dimSteerAxes contains unknown axis "${key}".` };
                 }
                 const rawAxis = rec[key];
@@ -465,7 +482,7 @@ function validateAndCoerceFieldValue(snapshot, path, value) {
         }
         case '/branchA/thinkingLevel': {
             const allowed = THINKING_BY_MODEL[snapshot.branchA.model];
-            if (typeof value !== 'string' || !allowed.includes(value)) {
+            if (typeof value !== 'string' || !(allowed as readonly string[]).includes(value)) {
                 return {
                     ok: false,
                     error: `/branchA/thinkingLevel "${String(value)}" is unsupported for ${snapshot.branchA.model} (allowed: ${allowed.join(', ')}).`,
@@ -475,7 +492,7 @@ function validateAndCoerceFieldValue(snapshot, path, value) {
         }
         case '/branchB/thinkingLevel': {
             const allowed = THINKING_BY_MODEL[snapshot.branchB.model];
-            if (typeof value !== 'string' || !allowed.includes(value)) {
+            if (typeof value !== 'string' || !(allowed as readonly string[]).includes(value)) {
                 return {
                     ok: false,
                     error: `/branchB/thinkingLevel "${String(value)}" is unsupported for ${snapshot.branchB.model} (allowed: ${allowed.join(', ')}).`,
@@ -494,7 +511,7 @@ function validateAndCoerceFieldValue(snapshot, path, value) {
         }
     }
 }
-function writeValueAtPath(target, op, coercedValue) {
+function writeValueAtPath(target: PlaygroundSharedSnapshot, op: JsonPatchOp, coercedValue: unknown): { ok: true; reverseOp: JsonPatchOp } | { ok: false; error: string } {
     const { path } = op;
     if (op.op === 'remove') {
         const evIdx = isIndexPath(path, '/evidenceIds/');
@@ -522,7 +539,7 @@ function writeValueAtPath(target, op, coercedValue) {
             return { ok: false, error: `/evidenceIds is full (max ${MAX_ARRAY_LEN}).` };
         }
         const idx = target.evidenceIds.length;
-        target.evidenceIds.push(coercedValue);
+        target.evidenceIds.push(coercedValue as string);
         return { ok: true, reverseOp: { op: 'remove', path: `/evidenceIds/${idx}` } };
     }
     if (path === '/rubricFocus/-') {
@@ -530,7 +547,7 @@ function writeValueAtPath(target, op, coercedValue) {
             return { ok: false, error: `/rubricFocus is full (max ${MAX_ARRAY_LEN}).` };
         }
         const idx = target.rubricFocus.length;
-        target.rubricFocus.push(coercedValue);
+        target.rubricFocus.push(coercedValue as string);
         return { ok: true, reverseOp: { op: 'remove', path: `/rubricFocus/${idx}` } };
     }
     const evIdx = isIndexPath(path, '/evidenceIds/');
@@ -539,14 +556,14 @@ function writeValueAtPath(target, op, coercedValue) {
             if (evIdx > target.evidenceIds.length || target.evidenceIds.length >= MAX_ARRAY_LEN) {
                 return { ok: false, error: `Invalid add index ${evIdx} for /evidenceIds.` };
             }
-            target.evidenceIds.splice(evIdx, 0, coercedValue);
+            target.evidenceIds.splice(evIdx, 0, coercedValue as string);
             return { ok: true, reverseOp: { op: 'remove', path } };
         }
         if (evIdx >= target.evidenceIds.length) {
             return { ok: false, error: `Index ${evIdx} out of bounds for /evidenceIds.` };
         }
         const prev = target.evidenceIds[evIdx];
-        target.evidenceIds[evIdx] = coercedValue;
+        target.evidenceIds[evIdx] = coercedValue as string;
         return { ok: true, reverseOp: { op: 'replace', path, value: prev } };
     }
     const rbIdx = isIndexPath(path, '/rubricFocus/');
@@ -555,98 +572,98 @@ function writeValueAtPath(target, op, coercedValue) {
             if (rbIdx > target.rubricFocus.length || target.rubricFocus.length >= MAX_ARRAY_LEN) {
                 return { ok: false, error: `Invalid add index ${rbIdx} for /rubricFocus.` };
             }
-            target.rubricFocus.splice(rbIdx, 0, coercedValue);
+            target.rubricFocus.splice(rbIdx, 0, coercedValue as string);
             return { ok: true, reverseOp: { op: 'remove', path } };
         }
         if (rbIdx >= target.rubricFocus.length) {
             return { ok: false, error: `Index ${rbIdx} out of bounds for /rubricFocus.` };
         }
         const prev = target.rubricFocus[rbIdx];
-        target.rubricFocus[rbIdx] = coercedValue;
+        target.rubricFocus[rbIdx] = coercedValue as string;
         return { ok: true, reverseOp: { op: 'replace', path, value: prev } };
     }
     const prevRead = readValueAtPath(target, path);
     switch (path) {
         case '/systemInstruction':
-            target.systemInstruction = coercedValue;
+            target.systemInstruction = coercedValue as string;
             break;
         case '/prompt':
-            target.prompt = coercedValue;
+            target.prompt = coercedValue as string;
             break;
         case '/structuredOutput':
-            target.structuredOutput = coercedValue;
+            target.structuredOutput = coercedValue as boolean;
             break;
         case '/jsonSchemaText':
-            target.jsonSchemaText = coercedValue;
+            target.jsonSchemaText = coercedValue as string;
             break;
         case '/targetRecall':
-            target.targetRecall = coercedValue;
+            target.targetRecall = coercedValue as number;
             break;
         case '/useCacheWeaver':
-            target.useCacheWeaver = coercedValue;
+            target.useCacheWeaver = coercedValue as boolean;
             break;
         case '/seedText':
-            target.seedText = coercedValue;
+            target.seedText = coercedValue as string;
             break;
         case '/splitEnabled':
-            target.splitEnabled = coercedValue;
+            target.splitEnabled = coercedValue as boolean;
             break;
         case '/evidenceIds':
-            target.evidenceIds = [...coercedValue];
+            target.evidenceIds = [...(coercedValue as string[])];
             break;
         case '/rubricFocus':
-            target.rubricFocus = [...coercedValue];
+            target.rubricFocus = [...(coercedValue as string[])];
             break;
         case '/dimSteerAxes':
-            target.dimSteerAxes = { ...coercedValue };
+            target.dimSteerAxes = { ...(coercedValue as DimSteerAxisValues) };
             break;
         case '/dimSteerAxes/conciseness':
-            target.dimSteerAxes.conciseness = coercedValue;
+            target.dimSteerAxes.conciseness = coercedValue as number;
             break;
         case '/dimSteerAxes/citationStrictness':
-            target.dimSteerAxes.citationStrictness = coercedValue;
+            target.dimSteerAxes.citationStrictness = coercedValue as number;
             break;
         case '/dimSteerAxes/trapDepth':
-            target.dimSteerAxes.trapDepth = coercedValue;
+            target.dimSteerAxes.trapDepth = coercedValue as number;
             break;
         case '/dimSteerAxes/formality':
-            target.dimSteerAxes.formality = coercedValue;
+            target.dimSteerAxes.formality = coercedValue as number;
             break;
         case '/branchA/model': {
-            target.branchA.model = coercedValue;
+            target.branchA.model = coercedValue as PlaygroundModelId;
             target.branchA.thinkingLevel = normalizeThinking(target.branchA.model, target.branchA.thinkingLevel);
             break;
         }
         case '/branchA/thinkingLevel':
-            target.branchA.thinkingLevel = coercedValue;
+            target.branchA.thinkingLevel = coercedValue as PlaygroundThinkingLevel;
             break;
         case '/branchA/outputText':
-            target.branchA.outputText = coercedValue;
+            target.branchA.outputText = coercedValue as string;
             break;
         case '/branchB/model': {
-            target.branchB.model = coercedValue;
+            target.branchB.model = coercedValue as PlaygroundModelId;
             target.branchB.thinkingLevel = normalizeThinking(target.branchB.model, target.branchB.thinkingLevel);
             break;
         }
         case '/branchB/thinkingLevel':
-            target.branchB.thinkingLevel = coercedValue;
+            target.branchB.thinkingLevel = coercedValue as PlaygroundThinkingLevel;
             break;
         case '/branchB/outputText':
-            target.branchB.outputText = coercedValue;
+            target.branchB.outputText = coercedValue as string;
             break;
         default:
             return { ok: false, error: `Unsupported path "${path}".` };
     }
     return { ok: true, reverseOp: { op: 'replace', path, value: prevRead.value } };
 }
-function normalizeConflictRoot(path) {
+function normalizeConflictRoot(path: string): string {
     if (path.startsWith('/evidenceIds'))
         return '/evidenceIds';
     if (path.startsWith('/rubricFocus'))
         return '/rubricFocus';
     return path;
 }
-function conflictPathsOverlap(rootA, rootB) {
+function conflictPathsOverlap(rootA: string, rootB: string): boolean {
     if (rootA === rootB)
         return true;
     if (rootA === '/dimSteerAxes' && rootB.startsWith('/dimSteerAxes/'))
@@ -658,7 +675,7 @@ function conflictPathsOverlap(rootA, rootB) {
 /**
  * Checks whether proposed ops touch paths already modified after `baseRevision`.
  */
-export function detectPatchConflicts(ops, baseRevision, currentRevision, history) {
+export function detectPatchConflicts(ops: readonly JsonPatchOp[], baseRevision: number, currentRevision: number, history: readonly PatchLogEntry[]): PatchConflict[] {
     if (baseRevision === currentRevision)
         return [];
     if (baseRevision < 0 || baseRevision > currentRevision) {
@@ -671,7 +688,7 @@ export function detectPatchConflicts(ops, baseRevision, currentRevision, history
             },
         ];
     }
-    const touchedSince = new Set();
+    const touchedSince = new Set<string>();
     for (const entry of history) {
         if (entry.undone)
             continue;
@@ -681,8 +698,8 @@ export function detectPatchConflicts(ops, baseRevision, currentRevision, history
             }
         }
     }
-    const conflicts = [];
-    const seen = new Set();
+    const conflicts: PatchConflict[] = [];
+    const seen = new Set<string>();
     for (const op of ops) {
         const root = normalizeConflictRoot(op.path);
         const conflictingRoot = [...touchedSince].find((touched) => conflictPathsOverlap(root, touched));
@@ -702,7 +719,17 @@ export function detectPatchConflicts(ops, baseRevision, currentRevision, history
  * Atomically validates and applies an RFC 6902 patch batch with optional
  * optimistic-concurrency baseRevision conflict detection and inverse-op capture.
  */
-export function applyJsonPatchWithLog(params) {
+export function applyJsonPatchWithLog(params: {
+    snapshot: PlaygroundSnapshotInput;
+    currentRevision: number;
+    baseRevision?: number;
+    rawOps: unknown;
+    actor: PatchActor;
+    summary?: string;
+    history?: readonly PatchLogEntry[];
+    entryId?: string;
+    timestamp?: string;
+}): PatchApplyResult {
     const { snapshot, currentRevision, rawOps, actor, summary } = params;
     const baseRevision = params.baseRevision ?? currentRevision;
     const history = params.history ?? [];
@@ -731,8 +758,8 @@ export function applyJsonPatchWithLog(params) {
         };
     }
     const working = cloneSnapshot(snapshot);
-    const appliedOps = [];
-    const reverseOps = [];
+    const appliedOps: JsonPatchOp[] = [];
+    const reverseOps: JsonPatchOp[] = [];
     for (const op of sanitized.ops) {
         if (op.op === 'test') {
             const current = readValueAtPath(working, op.path);
@@ -757,7 +784,7 @@ export function applyJsonPatchWithLog(params) {
             appliedOps.push(op);
             continue;
         }
-        let coercedValue = undefined;
+        let coercedValue: unknown = undefined;
         if (op.op !== 'remove') {
             const check = validateAndCoerceFieldValue(working, op.path, op.value);
             if (!check.ok) {
@@ -798,7 +825,7 @@ export function applyJsonPatchWithLog(params) {
         reverseOps.unshift(writeRes.reverseOp);
     }
     const nextRevision = currentRevision + 1;
-    const entry = {
+    const entry: PatchLogEntry = {
         id: params.entryId || `patch-${nextRevision}-${Date.now()}`,
         revision: nextRevision,
         baseRevision,
@@ -822,8 +849,8 @@ export function applyJsonPatchWithLog(params) {
  * Generates minimal RFC 6902 diff operations between two snapshots so UI
  * edits and model tool-call edits share one identical edit language.
  */
-export function createSnapshotDiffOps(prev, next) {
-    const ops = [];
+export function createSnapshotDiffOps(prev: PlaygroundSharedSnapshot, next: PlaygroundSharedSnapshot): JsonPatchOp[] {
+    const ops: JsonPatchOp[] = [];
     const scalarPaths = [
         'systemInstruction',
         'prompt',
@@ -833,7 +860,7 @@ export function createSnapshotDiffOps(prev, next) {
         'useCacheWeaver',
         'seedText',
         'splitEnabled',
-    ];
+    ] as const;
     for (const key of scalarPaths) {
         if (!deepEqual(prev[key], next[key])) {
             ops.push({ op: 'replace', path: `/${key}`, value: next[key] });
@@ -847,13 +874,13 @@ export function createSnapshotDiffOps(prev, next) {
     }
     const prevAxes = normalizeDimSteerAxes(prev.dimSteerAxes ?? DEFAULT_DIMSTEER_AXES);
     const nextAxes = normalizeDimSteerAxes(next.dimSteerAxes ?? DEFAULT_DIMSTEER_AXES);
-    const axisKeys = ['conciseness', 'citationStrictness', 'trapDepth', 'formality'];
+    const axisKeys: readonly DimSteerAxisId[] = ['conciseness', 'citationStrictness', 'trapDepth', 'formality'];
     for (const axisKey of axisKeys) {
         if (prevAxes[axisKey] !== nextAxes[axisKey]) {
             ops.push({ op: 'replace', path: `/dimSteerAxes/${axisKey}`, value: nextAxes[axisKey] });
         }
     }
-    const branchKeys = ['model', 'thinkingLevel', 'outputText'];
+    const branchKeys = ['model', 'thinkingLevel', 'outputText'] as const;
     for (const key of branchKeys) {
         if (!deepEqual(prev.branchA[key], next.branchA[key])) {
             ops.push({ op: 'replace', path: `/branchA/${key}`, value: next.branchA[key] });
@@ -864,7 +891,7 @@ export function createSnapshotDiffOps(prev, next) {
     }
     return ops;
 }
-function rollbackUndoOpsInPlace(working, undoOps) {
+function rollbackUndoOpsInPlace(working: PlaygroundSharedSnapshot, undoOps: readonly JsonPatchOp[]): void {
     for (let i = 0; i < undoOps.length; i += 1) {
         const undoOp = undoOps[i];
         writeValueAtPath(working, undoOp, undoOp.value);
@@ -875,12 +902,12 @@ function rollbackUndoOpsInPlace(working, undoOps) {
  * Clones `baseline` once and mutates the working copy in place with atomic LIFO
  * rollback on mid-entry failure, avoiding O(H · snapshotSize) full re-cloning.
  */
-export function replayPatchLog(baseline, entries, targetRevision) {
+export function replayPatchLog(baseline: PlaygroundSnapshotInput, entries: readonly PatchLogEntry[], targetRevision?: number): { snapshot: PlaygroundSharedSnapshot; revision: number; appliedCount: number; error?: string } {
     const working = cloneSnapshot(baseline);
     let revision = 0;
     let appliedCount = 0;
     const maxRev = targetRevision ?? Number.POSITIVE_INFINITY;
-    const sorted = [];
+    const sorted: PatchLogEntry[] = [];
     for (let i = 0; i < entries.length; i += 1) {
         const entry = entries[i];
         if (!entry.undone && entry.revision <= maxRev) {
@@ -901,7 +928,7 @@ export function replayPatchLog(baseline, entries, targetRevision) {
         }
         const ops = sanitized.ops;
         const trackUndo = ops.length > 1;
-        const undoOps = [];
+        const undoOps: JsonPatchOp[] = [];
         for (let oIdx = 0; oIdx < ops.length; oIdx += 1) {
             const op = ops[oIdx];
             if (op.op === 'test') {
@@ -918,7 +945,7 @@ export function replayPatchLog(baseline, entries, targetRevision) {
                 }
                 continue;
             }
-            let coercedValue = undefined;
+            let coercedValue: unknown = undefined;
             if (op.op !== 'remove') {
                 const check = validateAndCoerceFieldValue(working, op.path, op.value);
                 if (!check.ok) {
@@ -964,7 +991,7 @@ export function replayPatchLog(baseline, entries, targetRevision) {
 /**
  * Applies the inverse operations of a patch entry to perform exact Undo.
  */
-export function revertPatchEntry(snapshot, entry) {
+export function revertPatchEntry(snapshot: PlaygroundSnapshotInput, entry: PatchLogEntry): { ok: boolean; snapshot: PlaygroundSharedSnapshot; error?: string } {
     if (entry.reverseOps.length === 0) {
         return { ok: true, snapshot: cloneSnapshot(snapshot) };
     }
@@ -1036,7 +1063,7 @@ export function buildTwoWayPatchTools() {
         },
     ];
 }
-export function summarizePatchOps(ops) {
+export function summarizePatchOps(ops: readonly JsonPatchOp[]): string {
     if (ops.length === 0)
         return 'no-op';
     const labels = ops.slice(0, 3).map((o) => `${o.op} ${o.path}`);
