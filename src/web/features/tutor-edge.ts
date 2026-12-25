@@ -438,7 +438,7 @@ export function connectEdgeWs(): void {
             );
             if (target) {
               const isErr = msg.type === "job_failed" || msg.type === "job_error";
-              target.status = isErr ? "error" : "idle";
+              target.status = isErr ? "waiting" : "idle";
               if (msg.type !== "job_cancelled") {
                 target.bgJobId = "";
               }
@@ -484,13 +484,13 @@ export async function syncEdgeWorkspaceState(opts: { pullOnly?: boolean; quiet?:
         const merged = mergeCloudAndLocalWorkspaceState(
           {
             instructions: loadProjectInstructions(),
-            memory: loadProjectMemory(),
+            projectMemory: loadProjectMemory(),
             threads: filterPersistableThreads(allLocal),
           },
           remote
         );
         if (merged?.instructions) saveProjectInstructions(merged.instructions);
-        if (merged?.memory) saveProjectMemory(merged.memory);
+        if (merged?.projectMemory) saveProjectMemory(merged.projectMemory);
         if (Array.isArray(merged?.threads) && merged.threads.length) {
           saveProjectThreads([...merged.threads, ...inMemTemps], appState.activeThreadId);
         }
@@ -504,7 +504,7 @@ export async function syncEdgeWorkspaceState(opts: { pullOnly?: boolean; quiet?:
 
     const payload = {
       instructions: loadProjectInstructions(),
-      memory: loadProjectMemory(),
+      projectMemory: loadProjectMemory(),
       threads: filterPersistableThreads(loadProjectThreads()),
       clientId: edgeClientId,
       baseRevision: appState.edgeRevision || 0,
@@ -565,10 +565,6 @@ export async function lockEdgeWorkspaceSession(): Promise<void> {
 export async function refreshEdgeAuthStatus(): Promise<any> {
   const endpoints = getUnifiedEdgeEndpoints();
   try {
-    const cachedToken = safeGet(WORKSPACE_TOKEN_CACHE_KEY, "");
-    if (cachedToken && !appState.edgeWorkspaceToken) {
-      appState.edgeWorkspaceToken = cachedToken;
-    }
     const resp = await edgeRelayAwareFetch(endpoints.authStatusUrl, { headers: edgeAuthHeaders() });
     if (resp.ok) {
       const data = await resp.json().catch(() => ({}));

@@ -49,13 +49,13 @@ export function extractLayoutAwareHtmlDocument(rawHtml = '', baseUrl = '', maxCh
     const cleanHtml = String(rawHtml || '')
         .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
         .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
-        .replace(/<!--[\s\S]*?-->/g, ' ');
+        .replace(/<!--(?!\s*page[-_]break\s*-->)[\s\S]*?-->/gi, ' ');
     const titleMatch = cleanHtml.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
     const title = titleMatch ? stripTags(titleMatch[1]) : baseUrl || 'Document';
     const dateMatch = cleanHtml.match(/<meta\b[^>]*(?:published|date)[^>]*content=["']([^"']+)["']/i) ||
         cleanHtml.match(/<time\b[^>]*datetime=["']([^"']+)["']/i);
     const publishedDate = dateMatch ? dateMatch[1].trim() : undefined;
-    const pageSplits = cleanHtml.split(/(?:<div\b[^>]*class=["'][^"']*page-break[^"']*["'][^>]*>[\s\S]*?<\/div>|<hr\b[^>]*class=["'][^"']*page-break[^"']*["'][^>]*\/?>|<!--\s*page-break\s*-->)/i);
+    const pageSplits = cleanHtml.split(/(?:<div\b[^>]*class=["'][^"']*page-break[^"']*["'][^>]*>[\s\S]*?<\/div>|<hr\b[^>]*class=["'][^"']*page-break[^"']*["'][^>]*\/?>|<!--\s*page[-_]break\s*-->)/i);
     const pageCount = Math.max(1, pageSplits.length);
     const headings = [];
     const links = [];
@@ -102,6 +102,7 @@ export function extractLayoutAwareHtmlDocument(rawHtml = '', baseUrl = '', maxCh
                 excerpt: label,
                 chartId,
             });
+            mdParts.push(`### [DI Chart ${chartId}] ${label}`);
         }
         // Extract atomic data tables (skip layout wrappers)
         const tableMatches = pageHtml.match(/<table\b[^>]*>[\s\S]*?<\/table>/gi) || [];
@@ -198,7 +199,7 @@ export function extractLayoutAwareHtmlDocument(rawHtml = '', baseUrl = '', maxCh
         const headerLine = `| ${tbl.headers.join(' | ')} |`;
         const sepLine = `| ${tbl.headers.map(() => '---').join(' | ')} |`;
         const rowLines = tbl.rows.map(r => `| ${r.join(' | ')} |`);
-        mdParts.push(`**[Table ${tbl.tableId}${tbl.caption ? ` — ${tbl.caption}` : ''} | Pages ${tbl.consolidatedFromPages.join(',')}]**\n${headerLine}\n${sepLine}\n${rowLines.join('\n')}`);
+        mdParts.push(`**[Table ${tbl.tableId}${tbl.caption ? `: ${tbl.caption}` : ''} | pages: ${tbl.consolidatedFromPages.join(',')}]**\n${headerLine}\n${sepLine}\n${rowLines.join('\n')}`);
     }
     const textMarkdown = mdParts.join('\n\n').slice(0, Math.max(256, maxChars));
     const layoutGraph = { nodes, edges };

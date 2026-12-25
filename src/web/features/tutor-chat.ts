@@ -3245,19 +3245,26 @@ export async function pollBackgroundJob(
       job?.status === "waiting_approval" ||
       job?.status === "paused_browser_takeover" ||
       job?.status === "paused_resumable";
+    const isTerminal =
+      job?.status === "done" ||
+      job?.status === "completed" ||
+      job?.status === "error" ||
+      job?.status === "failed" ||
+      job?.status === "cancelled";
     if (isWaiting || job?.pendingApproval || job?.pendingToolAction || job?.clarification) {
       applyToolApprovalToThread(th, node?.id || "", job?.pendingApproval || job?.pendingToolAction || job?.clarification, {
         clarification: job?.clarification,
         jobId: job?.id || jobId,
       });
       handleApprovalResolvedEvent({ threadId, jobId, pendingApproval: th.pendingApproval });
-    } else if (job?.status === "running" || job?.status === "completed" || job?.status === "failed" || job?.status === "cancelled") {
+    } else if (job?.status === "running" || isTerminal) {
       th.pendingApproval = null;
       th.clarification = null;
       th.bgJobStatus = job.status;
     }
-    if (job?.status === "completed" || job?.status === "failed" || job?.status === "cancelled") {
+    if (isTerminal) {
       th.bgJobId = "";
+      th.bgJobStatus = "";
       if (node) ingestModelOutputs(th, node, { finalizeStatus: true });
     }
     replaceThreadInCache(th);
@@ -3277,8 +3284,12 @@ export async function cancelBackgroundJob(jobId: string, base = ""): Promise<voi
 export async function resumePendingBackgroundJobs(opts: { forcePollNow?: boolean } = {}): Promise<void> {
   const threads = loadProjectThreads();
   for (const th of threads) {
-    if (th.pendingJobId && opts.forcePollNow) {
-      await pollBackgroundJob(th.id, th.pendingNodeId || "", th.pendingJobId, th.bgJobEndpoint || "");
+    const activeNodes = Array.isArray(th.nodes) ? th.nodes : [];
+    const bgNode = activeNodes.find((n: any) => n?.bgJobId) || activeNodes[activeNodes.length - 1];
+    const jobId = String(th.bgJobId || th.pendingJobId || bgNode?.bgJobId || "").trim();
+    const nodeId = String(bgNode?.id || th.pendingNodeId || "");
+    if (jobId && opts.forcePollNow) {
+      await pollBackgroundJob(th.id, nodeId, jobId, th.bgJobEndpoint || "");
     }
   }
 }

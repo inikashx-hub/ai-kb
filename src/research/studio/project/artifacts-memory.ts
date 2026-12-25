@@ -971,16 +971,24 @@ export function resolveQuarantinedMemoryEntry({
           actualContent: target.text,
         }
       );
-      if (endRes.ok && endRes.provenance) {
-        endorsedFields = {
-          trustRole: endRes.provenance.trustRole,
-          maxTrustRole: endRes.provenance.maxTrustRole,
-          provenanceHash: endRes.provenance.provenanceHash,
-          endorsed: true,
-          endorsedBy: endRes.provenance.endorsedBy,
-          endorsedAt: endRes.provenance.endorsedAt,
+      if (!endRes.ok || !endRes.provenance) {
+        return {
+          ok: false,
+          tampered: Boolean(endRes.tampered),
+          error: endRes.error || 'Endorsement verification failed.',
+          projectMemory: String(existingMemory || ''),
+          memoryEntries: entries,
+          resolvedEntry: null,
         };
       }
+      endorsedFields = {
+        trustRole: endRes.provenance.trustRole,
+        maxTrustRole: endRes.provenance.maxTrustRole,
+        provenanceHash: endRes.provenance.provenanceHash,
+        endorsed: true,
+        endorsedBy: endRes.provenance.endorsedBy,
+        endorsedAt: endRes.provenance.endorsedAt,
+      };
     } else {
       endorsedFields = {
         trustRole: 'user_endorsed',
@@ -1335,7 +1343,7 @@ export function getArtifactDownloadInfo(artifact: any) {
 }
 
 export const ARTIFACT_SANDBOX_CSP =
-  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
+  "default-src 'none'; base-uri 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
 
 export function mergeVersionedArtifacts(
   existingList: any[] = [],
@@ -1510,9 +1518,9 @@ export function buildSandboxedArtifactSrcdoc(
 
   if (/<html[\s>]/i.test(raw)) {
     if (/<head[\s>]/i.test(raw)) {
-      return raw.replace(/<head([^>]*)>/i, `<head$1>${themeAndBridgeHead}`);
+      return raw.replace(/<head([^>]*)>/i, (_match, attrs) => `<head${attrs}>${themeAndBridgeHead}`);
     }
-    return raw.replace(/<html([^>]*)>/i, `<html$1><head>${themeAndBridgeHead}</head>`);
+    return raw.replace(/<html([^>]*)>/i, (_match, attrs) => `<html${attrs}><head>${themeAndBridgeHead}</head>`);
   }
   return `<!DOCTYPE html><html lang="en"><head>${themeAndBridgeHead}</head><body>${raw}</body></html>`;
 }

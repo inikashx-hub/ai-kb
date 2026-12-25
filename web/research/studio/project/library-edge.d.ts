@@ -195,7 +195,9 @@ export declare function parseReminderPresetMs(presetKey?: string, nowMs?: number
 };
 export declare function sortNotificationsNewestFirst(list?: any[]): any[];
 export declare function formatNotificationTimeLabel(isoStr?: string, nowMs?: number): string;
-export declare function validateEdgeRelayTargetUrl(rawUrl?: string): {
+export declare function validateEdgeRelayTargetUrl(rawUrl?: string, opts?: {
+    allowedOrigins?: string[];
+}): {
     ok: boolean;
     error: string;
     url?: undefined;

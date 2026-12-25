@@ -862,6 +862,8 @@ export function createOrchestrationService({
     app.post('/api/project/jobs', async (req, res) => {
       const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
       if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const originCheck = verifyExpressSameOrigin(req);
+      if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site job creation rejected.' });
       const quotaCheck = await enforceTenantQuotaForRequest(tenant.workspaceId);
       if (!quotaCheck.allowed) {
         return res.status(quotaCheck.status).json({ error: quotaCheck.message, code: quotaCheck.code });
@@ -958,26 +960,33 @@ export function createOrchestrationService({
         return;
       }
 
+      let pollInFlight = false;
       const pollTimer = setInterval(async () => {
-        if (closed || res.writableEnded) return;
-        const latest = await (jobStore.getJobAsync
-          ? jobStore.getJobAsync(req.params.jobId)
-          : Promise.resolve(jobStore.getJob(req.params.jobId))).catch(() => null);
-        if (!latest) {
-          clearInterval(pollTimer);
-          if (!res.writableEnded) res.end();
-          return;
-        }
-        const sig = `${latest.status}:${latest.text.length}:${latest.toolCalls.length}:${latest.updatedAt}`;
-        if (sig !== prevSig) {
-          prevSig = sig;
-          res.write(`data: ${JSON.stringify({ type: 'job', job: latest })}\n\n`);
-        } else {
-          res.write(': keepalive\n\n');
-        }
-        if (isTerminalJob(latest.status)) {
-          clearInterval(pollTimer);
-          if (!res.writableEnded) res.end();
+        if (closed || res.writableEnded || pollInFlight) return;
+        pollInFlight = true;
+        try {
+          const latest = await (jobStore.getJobAsync
+            ? jobStore.getJobAsync(req.params.jobId)
+            : Promise.resolve(jobStore.getJob(req.params.jobId))).catch(() => null);
+          if (closed || res.writableEnded) return;
+          if (!latest) {
+            clearInterval(pollTimer);
+            if (!res.writableEnded) res.end();
+            return;
+          }
+          const sig = `${latest.status}:${latest.text.length}:${latest.toolCalls.length}:${latest.updatedAt}`;
+          if (sig !== prevSig) {
+            prevSig = sig;
+            res.write(`data: ${JSON.stringify({ type: 'job', job: latest })}\n\n`);
+          } else {
+            res.write(': keepalive\n\n');
+          }
+          if (isTerminalJob(latest.status)) {
+            clearInterval(pollTimer);
+            if (!res.writableEnded) res.end();
+          }
+        } finally {
+          pollInFlight = false;
         }
       }, 650);
 
@@ -1025,9 +1034,13 @@ export function createOrchestrationService({
       }
 
       const wsMcp = await getMcpRegistryForWorkspaceAsync(wsId);
+      const peekApprovalFn = wsMcp?.peekPendingApprovalAsync || wsMcp?.peekPendingApproval;
       const consumeApprovalFn = wsMcp?.consumePendingApprovalAsync || wsMcp?.consumePendingApproval;
       const saveApprovalFn = wsMcp?.savePendingApprovalAsync || wsMcp?.savePendingApproval;
-      const pausedState = expectedApprovalId && consumeApprovalFn ? await consumeApprovalFn(expectedApprovalId) : null;
+      const peekedState = expectedApprovalId && peekApprovalFn ? await peekApprovalFn(expectedApprovalId) : null;
+      const pausedState =
+        peekedState ||
+        (expectedApprovalId && !peekApprovalFn && consumeApprovalFn ? await consumeApprovalFn(expectedApprovalId) : null);
 
       const isCredentialPause = Boolean(
         pendingAct?.kind === 'credential_injection' ||
@@ -1088,10 +1101,28 @@ export function createOrchestrationService({
       });
 
       if (!authGate.ok) {
-        if (pausedState && expectedApprovalId && saveApprovalFn) {
+        if (!peekedState && pausedState && expectedApprovalId && saveApprovalFn) {
           await saveApprovalFn(expectedApprovalId, pausedState).catch(() => {});
         }
         return res.status(authGate.status).json(authGate.body);
+      }
+
+      const { keys } = await resolveEffectiveGeminiKeysForWorkspace(wsId);
+      if (!keys.length) {
+        if (!peekedState && pausedState && expectedApprovalId && saveApprovalFn) {
+          await saveApprovalFn(expectedApprovalId, pausedState).catch(() => {});
+        }
+        return res.status(503).json({
+          ok: false,
+          error: 'Server GEMINI_API_KEY is not configured to resume background job.',
+        });
+      }
+
+      if (peekedState && expectedApprovalId && consumeApprovalFn) {
+        const consumed = await consumeApprovalFn(expectedApprovalId);
+        if (!consumed) {
+          return res.status(409).json({ error: 'Pending tool approval was already resolved.' });
+        }
       }
 
       const effectiveResolvedArgs = authGate.choiceApplied ? authGate.resolvedArgs : (body.args || authGate.resolvedArgs);
@@ -1102,6 +1133,13 @@ export function createOrchestrationService({
       const resumed = await (jobStore.resumeJobFromPauseAsync
         ? jobStore.resumeJobFromPauseAsync(jobId)
         : jobStore.resumeJobFromPause(jobId));
+      const finalPaused = pausedState || (resumed?.pausedLoopState ? { ...resumed.pausedLoopState, workspaceId: wsId } : null);
+      if (!finalPaused) {
+        return res.status(409).json({
+          ok: false,
+          error: 'Paused job state expired or could not be restored.',
+        });
+      }
       const runId = `run-${jobId}`.slice(0, 64);
       const runStore = getServerRunStore();
       if (runStore) {
@@ -1128,11 +1166,8 @@ export function createOrchestrationService({
         void getCoordinator().publish('edge:broadcast', resolvedEvt).catch(() => {});
       }
 
-      const { keys } = await resolveEffectiveGeminiKeysForWorkspace(wsId);
-      const resumePack = await resolveActiveDomainPackAsync(pausedState?.domainPackId || '', wsId);
+      const resumePack = await resolveActiveDomainPackAsync(finalPaused?.domainPackId || '', wsId);
       const workspaceTokens = await resolveMergedWorkspaceTokens(req, resumePack, null, wsId);
-
-      const finalPaused = pausedState || (resumed?.pausedLoopState ? { ...resumed.pausedLoopState, workspaceId: wsId } : null);
       let ifcEndorsement = null;
       let ifcDeclassification = null;
       if (approved && (requiresEndorsement || requiresDeclassification)) {
@@ -1289,7 +1324,7 @@ export function createOrchestrationService({
             racReanchor: Boolean(approved && (body.racReanchor === true || pendingAct?.racReanchor === true)),
             credentialAuthorized: Boolean(isCredentialPause && approved),
             entryId: String(body.entryId || body.args?.entryId || finalPaused?.pendingCall?.fc?.args?.entryId || ''),
-            args: body.args,
+            args: effectiveResolvedArgs,
             sandboxResult: body.sandboxResult,
             choiceApplied: Boolean(authGate.choiceApplied),
             selectedChoice: authGate.selectedChoice || null,
@@ -1341,6 +1376,8 @@ export function createOrchestrationService({
     app.post('/api/project/jobs/:jobId/cancel', async (req, res) => {
       const tenant = await resolveExpressTenantAuth(req, { minRole: 'member' });
       if (!tenant.ok) return res.status(tenant.status).json({ error: tenant.error });
+      const originCheck = verifyExpressSameOrigin(req);
+      if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site cancel rejected.' });
       const jobStore = getServerJobStore();
       const existing = await (jobStore.getJobAsync ? jobStore.getJobAsync(req.params.jobId) : jobStore.getJob(req.params.jobId));
       if (!existing) return res.status(404).json({ error: 'Background job not found' });

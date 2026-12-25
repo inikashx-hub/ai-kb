@@ -114,17 +114,31 @@ export function registerHealthDeployRoutes(app: Express, ctx: ServerRuntimeConte
     const redisEnabled = Boolean(
       ctx.coordinator?.isRemoteEnabled?.() || ctx.coordinator?.isClustered || ctx.coordinator?.isDistributed
     );
-    res.json({
+    const isAuthenticated = tenant.ok && tenant.mode !== 'unbootstrapped_default';
+    const baseHealth = {
       ok: true,
       serverAiAvailable: keys.length > 0,
       backgroundJobsAvailable: keys.length > 0,
       mcpAvailable: true,
-      hasByok,
-      workspaceId: wsId,
+      hasByok: isAuthenticated ? hasByok : false,
       role: tenant.ok ? tenant.role : null,
-      userId: tenant.ok ? tenant.userId : null,
-      authenticated: tenant.ok && tenant.mode !== 'unbootstrapped_default',
+      userId: isAuthenticated ? tenant.userId : null,
+      authenticated: isAuthenticated,
       needsBootstrap: Boolean(needsBootstrap),
+      workspaceOAuthConfigured: Boolean(fbCfg?.apiKey && fbCfg?.authDomain),
+      activeDomainPackId: activePack?.id || DEFAULT_DOMAIN_PACK_ID,
+      workspaceSlots: packSlots.map((s: any) => ({ id: s.id, label: s.label, shortLabel: s.shortLabel })),
+      workspaceVaultConnectedCount: isAuthenticated ? vaultStatuses.filter((s: any) => s.connected).length : 0,
+      workspaceScopes: WORKSPACE_OAUTH_SCOPES,
+      model: 'gemini-4-hydrogen',
+      postgresEnabled,
+    };
+    if (!isAuthenticated) {
+      return res.json(baseHealth);
+    }
+    return res.json({
+      ...baseHealth,
+      workspaceId: wsId,
       browserRunner: readiness.browserRunner,
       chromiumReady: readiness.chromiumReady,
       browserPool: readiness.browserPool,
@@ -147,19 +161,12 @@ export function registerHealthDeployRoutes(app: Express, ctx: ServerRuntimeConte
       companionOptional: Boolean(readiness.companionOptional),
       workerSchedulerActive: readiness.workerSchedulerActive,
       dataDir: readiness.dataDir,
-      postgresEnabled,
       postgresMode: postgresEnabled ? 'postgres' : 'sqlite',
       redisEnabled,
       redisMode: ctx.coordinator?.isClustered ? ctx.coordinator?.clusterMode || 'single' : 'memory',
       objectStoreMode: String(ctx.tenantObjectStore?.mode || 'local_disk'),
       replicaId: String(ctx.coordinator?.replicaId || ''),
-      workspaceOAuthConfigured: Boolean(fbCfg?.apiKey && fbCfg?.authDomain),
-      activeDomainPackId: activePack?.id || DEFAULT_DOMAIN_PACK_ID,
-      workspaceSlots: packSlots.map((s: any) => ({ id: s.id, label: s.label, shortLabel: s.shortLabel })),
-      workspaceVaultConnectedCount: vaultStatuses.filter((s: any) => s.connected).length,
-      workspaceScopes: WORKSPACE_OAUTH_SCOPES,
       keyCount: keys.length,
-      model: 'gemini-4-hydrogen',
       quota: quotaSummary,
       activeConcurrentRuns,
     });

@@ -8,7 +8,7 @@ export function makeThreadUid(prefix = 'id') {
 export function normalizeMemoryEntries(entries = [], maxEntries = 80) {
     const arr = Array.isArray(entries) ? entries : [];
     const out = [];
-    const seenKey = new Set();
+    const seenIdx = new Map();
     for (const raw of arr) {
         if (!raw || typeof raw !== 'object')
             continue;
@@ -18,17 +18,14 @@ export function normalizeMemoryEntries(entries = [], maxEntries = 80) {
         const status = ['approved', 'quarantined'].includes(String(raw.status || ''))
             ? String(raw.status)
             : 'approved';
-        const key = `${status}:${text.toLowerCase()}`;
-        if (seenKey.has(key))
-            continue;
-        seenKey.add(key);
+        const key = text.toLowerCase();
         const id = String(raw.id || makeThreadUid('mem')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || makeThreadUid('mem');
         const authorRole = normalizeTrustRole(raw.authorRole || raw.sourceRole || 'worker', 'worker');
         const selfAuthored = raw.selfAuthored !== false;
         const endorsed = Boolean(raw.endorsed || raw.endorsedBy);
         const maxTrustRole = normalizeTrustRole(raw.maxTrustRole || (raw.taintedByExternalTool || authorRole === 'external_untrusted' ? (endorsed ? 'user_endorsed' : 'external_untrusted') : (endorsed ? 'user_endorsed' : 'self_authored')), 'self_authored');
         const trustRole = normalizeTrustRole(raw.trustRole || maxTrustRole, maxTrustRole);
-        out.push({
+        const nextEntry = {
             id,
             text,
             sourceThreadId: String(raw.sourceThreadId || '').slice(0, 80),
@@ -54,9 +51,21 @@ export function normalizeMemoryEntries(entries = [], maxEntries = 80) {
                 ? { salience: Number(Math.max(0, Math.min(1, Number(raw.salience))).toFixed(4)) }
                 : {}),
             createdAt: String(raw.createdAt || new Date().toISOString()),
-        });
+        };
+        const existingPos = seenIdx.get(key);
+        if (existingPos !== undefined) {
+            const existing = out[existingPos];
+            const replaceWithQuarantined = nextEntry.status === 'quarantined' && existing.status === 'approved' && !existing.endorsed;
+            const replaceWithEndorsed = nextEntry.status === 'approved' && nextEntry.endorsed && existing.status === 'quarantined';
+            if (replaceWithQuarantined || replaceWithEndorsed) {
+                out[existingPos] = nextEntry;
+            }
+            continue;
+        }
         if (out.length >= maxEntries)
-            break;
+            continue;
+        seenIdx.set(key, out.length);
+        out.push(nextEntry);
     }
     return out;
 }

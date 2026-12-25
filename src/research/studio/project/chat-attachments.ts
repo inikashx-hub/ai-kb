@@ -29,7 +29,7 @@ const TEXT_EXTENSIONS = [
   'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'js', 'mjs', 'cjs',
   'ts', 'tsx', 'jsx', 'py', 'rb', 'go', 'rs', 'java', 'c', 'h', 'cpp', 'hpp',
   'cs', 'php', 'sh', 'bash', 'zsh', 'html', 'htm', 'css', 'scss', 'less',
-  'xml', 'svg', 'yaml', 'yml', 'toml', 'ini', 'env', 'sql', 'log', 'tex', 'r',
+  'xml', 'svg', 'yaml', 'yml', 'toml', 'ini', 'sql', 'log', 'tex', 'r',
 ];
 
 const BINARY_IMAGE_MIMES = [
@@ -67,6 +67,19 @@ export function classifyChatAttachmentFile({
   | { ok: true; kind: ChatAttachmentKind; normalizedMime: string; badge: string }
   | { ok: false; error: string } {
   const cleanName = String(name || 'file').trim() || 'file';
+  const baseName = cleanName.split(/[/\\]/).pop()?.toLowerCase() || '';
+  if (
+    baseName === '.env' ||
+    baseName.startsWith('.env.') ||
+    baseName.endsWith('.env') ||
+    baseName === 'credentials.json' ||
+    /\.(?:pem|key|p12|pfx)$/i.test(baseName)
+  ) {
+    return {
+      ok: false,
+      error: `"${cleanName}" looks like a secrets or key file and cannot be attached to chat prompts.`,
+    };
+  }
   const rawMime = String(mimeType || '').split(';')[0].trim().toLowerCase();
   const ext = getFileExtension(cleanName);
   const bytes = Math.max(0, Number(sizeBytes) || 0);
@@ -78,10 +91,24 @@ export function classifyChatAttachmentFile({
         error: `"${cleanName}" exceeds the ${formatAttachmentSize(MAX_BINARY_ATTACHMENT_BYTES)} image limit.`,
       };
     }
+    const fallbackImgMime =
+      ext === 'png'
+        ? 'image/png'
+        : ext === 'webp'
+          ? 'image/webp'
+          : ext === 'gif'
+            ? 'image/gif'
+            : ext === 'heic'
+              ? 'image/heic'
+              : ext === 'heif'
+                ? 'image/heif'
+                : 'image/jpeg';
     const normMime =
       rawMime === 'image/jpg'
         ? 'image/jpeg'
-        : rawMime || (ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg');
+        : BINARY_IMAGE_MIMES.includes(rawMime)
+          ? rawMime
+          : fallbackImgMime;
     return { ok: true, kind: 'image', normalizedMime: normMime, badge: 'IMG' };
   }
 
@@ -102,7 +129,21 @@ export function classifyChatAttachmentFile({
         error: `"${cleanName}" exceeds the ${formatAttachmentSize(MAX_BINARY_ATTACHMENT_BYTES)} audio limit.`,
       };
     }
-    const normMime = rawMime || (ext === 'mp3' ? 'audio/mpeg' : ext === 'wav' ? 'audio/wav' : 'audio/mpeg');
+    const fallbackAudioMime =
+      ext === 'wav'
+        ? 'audio/wav'
+        : ext === 'ogg'
+          ? 'audio/ogg'
+          : ext === 'm4a'
+            ? 'audio/mp4'
+            : ext === 'aac'
+              ? 'audio/aac'
+              : ext === 'flac'
+                ? 'audio/flac'
+                : ext === 'webm'
+                  ? 'audio/webm'
+                  : 'audio/mpeg';
+    const normMime = rawMime.startsWith('audio/') ? rawMime : fallbackAudioMime;
     return { ok: true, kind: 'audio', normalizedMime: normMime, badge: 'AUD' };
   }
 
@@ -198,8 +239,11 @@ export function buildChatTurnAttachmentEnvelope({
         rawTxt.length > MAX_TEXT_ATTACHMENT_CHARS
           ? `${rawTxt.slice(0, MAX_TEXT_ATTACHMENT_CHARS)}\n... [truncated]`
           : rawTxt;
+      const safeName = String(att.name || 'file').replace(/["<>]/g, "'").replace(/[\r\n]/g, ' ');
+      const safeMime = String(att.mimeType || 'text/plain').replace(/["<>]/g, '');
+      const safeClipped = clipped.replace(/<\/?\s*attached_file\b[^>]*>/gi, '[attached_file_tag]');
       textBlocks.push(
-        `<attached_file name="${att.name.replace(/"/g, "'")}" mime="${att.mimeType}" size="${formatAttachmentSize(att.sizeBytes)}">\n${clipped}\n</attached_file>`
+        `<attached_file name="${safeName}" mime="${safeMime}" size="${formatAttachmentSize(att.sizeBytes)}">\n${safeClipped}\n</attached_file>`
       );
     } else if (att.base64Data) {
       inlineParts.push({

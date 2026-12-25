@@ -22,9 +22,32 @@ export function registerEdgeRelayRoutes(app: Express, ctx: ServerRuntimeContext)
     return ctx.localEdge.router(req, res, next);
   });
 
+  const DEFAULT_EDGE_RELAY_ALLOWED_ORIGINS = ['https://ai-kb.inikashx.workers.dev'];
+  const getAllowedEdgeRelayOrigins = (): string[] => {
+    const raw = String(process.env.AIKB_EDGE_RELAY_ALLOWED_ORIGINS || process.env.EDGE_RELAY_ALLOWED_ORIGINS || '').trim();
+    if (!raw) return DEFAULT_EDGE_RELAY_ALLOWED_ORIGINS;
+    const list = raw
+      .split(',')
+      .map((item) => item.trim().toLowerCase().replace(/\/+$/, ''))
+      .filter((item) => item.startsWith('https://'));
+    return list.length ? list : DEFAULT_EDGE_RELAY_ALLOWED_ORIGINS;
+  };
+  const sanitizeRelayContentType = (rawCt: string | null): string => {
+    const base = String(rawCt || '').split(';')[0].trim().toLowerCase();
+    if (base === 'application/json') return 'application/json; charset=utf-8';
+    if (base === 'text/event-stream') return 'text/event-stream; charset=utf-8';
+    if (base === 'text/plain') return 'text/plain; charset=utf-8';
+    return 'text/plain; charset=utf-8';
+  };
+
   app.post('/api/edge-relay', async (req: Request, res: Response) => {
+    const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
+    if (!tenant.ok) return res.status(tenant.status || 401).json({ error: tenant.error });
+    const originCheck = ctx.verifyExpressSameOrigin(req);
+    if (!originCheck.ok) return res.status(403).json({ error: 'Cross-site edge relay rejected.' });
+
     const { url, method = 'GET', headers = {}, body = null } = req.body || {};
-    const check = validateEdgeRelayTargetUrl(url);
+    const check = validateEdgeRelayTargetUrl(url, { allowedOrigins: getAllowedEdgeRelayOrigins() });
     if (!check.ok) {
       return res.status(400).json({ error: check.error });
     }
@@ -65,10 +88,11 @@ export function registerEdgeRelayRoutes(app: Express, ctx: ServerRuntimeContext)
         }
       }
       const upstream = await fetch(check.url, fetchOpts);
-      const ct = upstream.headers.get('content-type') || 'application/json; charset=utf-8';
+      const safeCt = sanitizeRelayContentType(upstream.headers.get('content-type'));
       const text = await upstream.text();
       res.status(upstream.status);
-      res.setHeader('Content-Type', ct);
+      res.setHeader('Content-Type', safeCt);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cache-Control', 'no-store');
       return res.send(text);
     } catch (err: any) {

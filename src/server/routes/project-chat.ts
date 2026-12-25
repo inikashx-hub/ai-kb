@@ -278,14 +278,22 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
     const wsMcp = await ctx.getMcpRegistryForWorkspaceAsync(wsId);
     const body = req.body || {};
     const approvalId = String(body.approvalId || '').trim();
+    const peekApprovalFn = wsMcp.peekPendingApprovalAsync || wsMcp.peekPendingApproval;
     const consumeApprovalFn = wsMcp.consumePendingApprovalAsync || wsMcp.consumePendingApproval;
     const saveApprovalFn = wsMcp.savePendingApprovalAsync || wsMcp.savePendingApproval;
-    const pausedState = await consumeApprovalFn(approvalId);
+    const peekedState = peekApprovalFn ? await peekApprovalFn(approvalId) : null;
+    if (!peekedState && peekApprovalFn) {
+      return res.status(404).json({ error: 'Pending tool approval session expired or was already resolved.' });
+    }
+    if (peekedState?.workspaceId && sanitizeTenantId(peekedState.workspaceId, wsId) !== wsId) {
+      return res.status(403).json({ error: 'Pending approval belongs to another workspace.' });
+    }
+    const pausedState = peekedState || (await consumeApprovalFn(approvalId));
     if (!pausedState) {
       return res.status(404).json({ error: 'Pending tool approval session expired or was already resolved.' });
     }
     if (pausedState.workspaceId && sanitizeTenantId(pausedState.workspaceId, wsId) !== wsId) {
-      await saveApprovalFn(approvalId, pausedState);
+      if (!peekedState) await saveApprovalFn(approvalId, pausedState);
       return res.status(403).json({ error: 'Pending approval belongs to another workspace.' });
     }
 
@@ -357,8 +365,14 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       hasOriginOrReferer: Boolean(req.headers.origin || req.headers.referer),
     });
     if (!authVal.ok) {
-      await saveApprovalFn(approvalId, pausedState);
+      if (!peekedState) await saveApprovalFn(approvalId, pausedState);
       return res.status(authVal.status).json(authVal.body);
+    }
+    if (peekedState) {
+      const consumed = await consumeApprovalFn(approvalId);
+      if (!consumed) {
+        return res.status(409).json({ error: 'Pending tool approval session expired or was already resolved.' });
+      }
     }
     const effectiveResolvedArgs = authVal.choiceApplied
       ? authVal.resolvedArgs
@@ -615,19 +629,19 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
     const workspaceId = tenant.workspaceId;
     const wsCooldownTracker = ctx.getCooldownTrackerForWorkspace(workspaceId);
     const wsCtx = ctx.localEdge?.getWorkspaceContext?.(workspaceId) || ctx.localEdge;
-    try {
-      wsCtx?.recordQuotaUsage?.({
-        kind: 'interactive',
-        model: normalizeRoutableModelId(req.body?.primaryModel || req.body?.model, DEFAULT_PRIMARY_TEXT_MODEL),
-        role: 'coordinator',
-      });
-    } catch {}
 
     const body = req.body || {};
     const goal = String(body.goal || '').trim().slice(0, 4000);
     if (!goal) {
       return res.status(400).json({ error: 'goal string is required' });
     }
+    try {
+      wsCtx?.recordQuotaUsage?.({
+        kind: 'interactive',
+        model: normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL),
+        role: 'coordinator',
+      });
+    } catch {}
 
     const availableTopics = (Array.isArray(body.availableTopics) ? body.availableTopics : [])
       .slice(0, 40)
@@ -660,9 +674,9 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
         executeServerKbTool(
           'search_kb_hybrid',
           { query: goal.slice(0, 360), topicKey: String(body.topicScope || '').trim(), intent: 'tutor', topK: 6 },
-          { rootDir: ROOT_REAL, citedSources: [], filterEnabled: false }
+          { rootDir: ROOT_REAL, workspaceId, citedSources: [], filterEnabled: false }
         ),
-        executeServerKbTool('get_weak_radar_and_clusters', {}, { rootDir: ROOT_REAL, citedSources: [] }),
+        executeServerKbTool('get_weak_radar_and_clusters', {}, { rootDir: ROOT_REAL, workspaceId, citedSources: [] }),
       ]);
       const sRes: any = searchOut?.toolResult || {};
       const rRes: any = radarOut?.toolResult || {};
@@ -1251,7 +1265,15 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       mode = 'deterministic';
     }
 
-    const tailTokens = keptTail.reduce((sum: number, m: any) => sum + estimateTextTokens(String(m?.text || '')), 0);
+    const tailTokens = keptTail.reduce((sum: number, m: any) => {
+      const txt =
+        typeof m?.text === 'string'
+          ? m.text
+          : Array.isArray(m?.parts)
+            ? m.parts.map((p: any) => String(p?.text || '')).join('\n')
+            : '';
+      return sum + estimateTextTokens(txt);
+    }, 0);
     const afterTokens = estimateTextTokens(summary) + tailTokens;
     const savedTokens = Math.max(0, beforeTokens - afterTokens);
     const savedPct = beforeTokens > 0 ? Math.round((savedTokens / beforeTokens) * 100) : 0;

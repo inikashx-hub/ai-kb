@@ -46,11 +46,22 @@ export function ensureThreadSchema(rawThread, opts = {}) {
     const rawStatus = THREAD_STATUS_ORDER.includes(th.status) ? th.status : 'idle';
     const normalizeInterrupted = Boolean(opts.normalizeInterrupted);
     const validBgJobId = isValidJobId(th.bgJobId) ? String(th.bgJobId).trim() : '';
-    const validBgJobStatus = ['running', 'waiting_approval', 'done', 'error', 'cancelled'].includes(th.bgJobStatus)
+    const validBgJobStatus = [
+        'running',
+        'waiting_approval',
+        'paused_browser_takeover',
+        'paused_resumable',
+        'done',
+        'error',
+        'cancelled',
+    ].includes(th.bgJobStatus)
         ? th.bgJobStatus
         : '';
     const hasRecoverableBgJob = Boolean(validBgJobId && validBgJobStatus === 'running');
-    const hasWaitingApprovalBgJob = Boolean(validBgJobId && validBgJobStatus === 'waiting_approval');
+    const hasWaitingApprovalBgJob = Boolean(validBgJobId &&
+        (validBgJobStatus === 'waiting_approval' ||
+            validBgJobStatus === 'paused_browser_takeover' ||
+            validBgJobStatus === 'paused_resumable'));
     const status = normalizeInterrupted && !hasRecoverableBgJob && rawStatus === 'running'
         ? 'idle'
         : hasRecoverableBgJob
@@ -1542,6 +1553,7 @@ export function applyBackgroundJobToThread(rawThread, targetNodeId, jobSnap, opt
     thread.bgJobId = '';
     thread.bgJobStatus = '';
     thread.bgJobEndpoint = '';
+    thread.pendingApproval = null;
     delete modelNode.bgJobId;
     modelNode.isStreaming = false;
     if (snapStatus === 'done') {

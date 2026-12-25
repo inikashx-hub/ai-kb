@@ -595,14 +595,19 @@ export function expandStage1GraphHops({
     .slice(0, maxHopGeneral);
 
   for (const h of [...hopTopics, ...hopGeneral]) {
+    const pprReasonText =
+      h.pprTrace?.reason ||
+      (h.pprTrace
+        ? `PPR ${h.pprTrace.hopDepth}-hop via ${(h.pprTrace.viaEntities || []).slice(0, 2).join(", ") || h.via || "entities"} (PPR=${h.pprScore.toFixed(3)})`
+        : "");
     if (h.pprOnly && h.pprTrace) {
-      graphEdgeReasons[h.targetId] = h.pprTrace.reason;
+      graphEdgeReasons[h.targetId] = pprReasonText;
     } else if (h.supportCount > 1 || h.sharedTriangles > 0 || h.truss >= 3) {
       const viaJoined = h.vias.slice(0, 2).join(" + ") || h.via;
-      const pprTag = h.pprScore > 0 ? ` · ${h.pprTrace?.reason || `PPR=${h.pprScore.toFixed(3)}`}` : "";
+      const pprTag = h.pprScore > 0 ? ` · ${pprReasonText}` : "";
       graphEdgeReasons[h.targetId] = `1-hop ${h.truss}-truss (${h.supportCount} seeds, ${h.sharedTriangles} tri) via ${viaJoined}${pprTag}`;
     } else if (h.pprTrace && h.pprScore > 0) {
-      graphEdgeReasons[h.targetId] = `1-hop graph via ${h.via} · ${h.pprTrace.reason}`;
+      graphEdgeReasons[h.targetId] = `1-hop graph via ${h.via} · ${pprReasonText}`;
     } else {
       graphEdgeReasons[h.targetId] = `1-hop graph via ${h.via}`;
     }

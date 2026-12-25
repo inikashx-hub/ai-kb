@@ -5116,6 +5116,50 @@ export function createMcpRegistry({
     }
   };
 
+  const peekPendingApproval = approvalId => {
+    prunePendingApprovals();
+    const id = String(approvalId || "").trim();
+    if (!id) return null;
+    if (pendingApprovals.has(id)) {
+      return pendingApprovals.get(id) || null;
+    }
+    if (!hasPg && approvalDb) {
+      try {
+        const row = approvalDb.prepare("SELECT state_json FROM pending_tool_approvals WHERE approval_id = ?").get(id);
+        if (row?.state_json) {
+          return JSON.parse(String(row.state_json));
+        }
+      } catch (err) {
+        console.warn(`[server-mcp] Failed peeking pending approval ${id}:`, String(err?.message || err));
+      }
+    }
+    return null;
+  };
+
+  const peekPendingApprovalAsync = async approvalId => {
+    const id = String(approvalId || "").trim();
+    if (!id) return null;
+    if (!hasPg) {
+      return peekPendingApproval(id);
+    }
+    await flushPendingWrites();
+    if (pendingApprovals.has(id)) {
+      return pendingApprovals.get(id) || null;
+    }
+    const cutoff = Date.now() - approvalTtlMs;
+    const rows = await pgQuery(
+      "SELECT state_json FROM mcp_pending_approvals WHERE workspace_id = ? AND approval_id = ? AND created_at_ms >= ?",
+      [cleanWs, id, cutoff]
+    );
+    const raw = rows[0]?.state_json;
+    if (!raw) return null;
+    try {
+      return JSON.parse(String(raw));
+    } catch {
+      return null;
+    }
+  };
+
   const runReliabilityBenchmark = async (serverId, { suites = ["all"] } = {}) => {
     const conn = connectors.get(sanitizeMcpServerId(serverId));
     if (!conn) throw new Error(`MCP connector "${serverId}" not found.`);
@@ -5576,6 +5620,8 @@ export function createMcpRegistry({
     runReliabilityBenchmark,
     savePendingApproval,
     savePendingApprovalAsync,
+    peekPendingApproval,
+    peekPendingApprovalAsync,
     consumePendingApproval,
     consumePendingApprovalAsync,
     hydrateFromDb,

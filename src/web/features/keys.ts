@@ -192,7 +192,9 @@ export async function checkServerProjectHealth(): Promise<any> {
         const modeParts: string[] = [];
         modeParts.push(
           data.serverAiAvailable
-            ? `Server AI ready (${data.keyCount || 1} ${(data.keyCount || 1) === 1 ? "key" : "keys"})`
+            ? data.keyCount
+              ? `Server AI ready (${data.keyCount} ${data.keyCount === 1 ? "key" : "keys"})`
+              : "Server AI ready"
             : copy.statusReadyLabel
         );
         if (data.postgresEnabled) modeParts.push("Postgres synced");

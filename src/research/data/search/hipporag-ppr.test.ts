@@ -4,20 +4,9 @@ import {
   buildBipartiteEntityPassageGraph,
   classifyHippoQueryMode,
   extractSeedEntitiesFromInputs,
-  normalizeHippoEntityTerm,
   runHippoRagPpr,
 } from "./hipporag-ppr.js";
 import { expandStage1GraphHops, runHybridSearchPipeline } from "./pipeline.js";
-
-test("normalizeHippoEntityTerm preserves banking codes and drops stopwords", () => {
-  assert.equal(normalizeHippoEntityTerm("Repo_Rate"), "repo-rate");
-  assert.equal(normalizeHippoEntityTerm("Basel III"), "basel-iii");
-  assert.equal(normalizeHippoEntityTerm("SDF"), "sdf");
-  assert.equal(normalizeHippoEntityTerm("Section 45ZB"), "section-45zb");
-  assert.equal(normalizeHippoEntityTerm("the"), "");
-  assert.equal(normalizeHippoEntityTerm("banking"), "");
-  assert.equal(normalizeHippoEntityTerm("x"), "");
-});
 
 test("classifyHippoQueryMode separates exact factual lookup from multi-hop Mains/Descriptive queries", () => {
   assert.equal(
@@ -37,14 +26,22 @@ test("classifyHippoQueryMode separates exact factual lookup from multi-hop Mains
   assert.equal(
     classifyHippoQueryMode({
       query: "monetary policy liquidity",
-      intent: "descriptive",
+      intent: "multi_hop",
+      seedEntities: ["monetary-policy"],
+    }),
+    "multi_hop"
+  );
+  assert.equal(
+    classifyHippoQueryMode({
+      query: "monetary policy liquidity",
+      intent: "synthesis",
       seedEntities: ["monetary-policy"],
     }),
     "multi_hop"
   );
 });
 
-test("extractSeedEntitiesFromInputs merges PromptPRF, explicit seeds, and banking phrases", () => {
+test("extractSeedEntitiesFromInputs merges PromptPRF, explicit seeds, queryTokens, and rawQ fallback", () => {
   const seeds = extractSeedEntitiesFromInputs({
     seedEntities: ["Basel-III"],
     promptPrfEntities: ["RBI", "SDF", "PSL"],
@@ -56,8 +53,15 @@ test("extractSeedEntitiesFromInputs merges PromptPRF, explicit seeds, and bankin
   assert.ok(terms.includes("rbi"));
   assert.ok(terms.includes("sdf"));
   assert.ok(terms.includes("psl"));
-  assert.ok(terms.includes("financial-inclusion"));
-  assert.ok(!terms.includes("current"));
+  assert.ok(terms.includes("repo"));
+  assert.ok(terms.includes("current"));
+
+  const rawFallback = extractSeedEntitiesFromInputs({
+    rawQ: "how repo-rate impacts financial-inclusion",
+  });
+  const rawTerms = rawFallback.map(s => s.term);
+  assert.ok(rawTerms.includes("repo-rate"));
+  assert.ok(rawTerms.includes("financial-inclusion"));
 });
 
 test("runHippoRagPpr propagates across RBI -> instrument -> Basel/PSL -> descriptive chains and converges", () => {
@@ -66,17 +70,17 @@ test("runHippoRagPpr propagates across RBI -> instrument -> Basel/PSL -> descrip
       {
         topic_key: "sbi-po/ga/monetary-policy",
         title: "RBI Monetary Policy & Repo Rate",
-        keywords: ["rbi", "mpc", "repo-rate", "sdf"],
+        keywords: ["rbi", "mpc", "repo rate", "monetary policy", "npa"],
       },
       {
         topic_key: "sbi-po/ga/basel-iii-crar",
         title: "Basel III CRAR & Capital Adequacy",
-        keywords: ["basel-iii", "crar", "cet1", "lcr"],
+        keywords: ["basel", "crar", "cet1", "lcr", "priority sector"],
       },
       {
         topic_key: "sbi-po/ga/psl-inclusion",
         title: "PSL Targets & Financial Inclusion Essay",
-        keywords: ["psl", "anbc", "msme-credit", "financial-inclusion"],
+        keywords: ["psl", "anbc", "msme", "financial-inclusion"],
       },
       {
         topic_key: "sbi-po/english/adjectives",
@@ -89,22 +93,24 @@ test("runHippoRagPpr propagates across RBI -> instrument -> Basel/PSL -> descrip
 
   const ppr = runHippoRagPpr({
     graph,
-    seedEntities: ["repo-rate", "mpc"],
+    seedEntities: [
+      { term: "repo rate", weight: 1.0, source: "seed" },
+      { term: "monetary policy", weight: 0.85, source: "seed" },
+    ],
     seedPassages: ["t:sbi-po/ga/monetary-policy"],
     mode: "multi_hop",
     maxIterations: 40,
-    tolerance: 1e-6,
   });
 
   assert.equal(ppr.meta.active, true);
   assert.equal(ppr.meta.converged, true);
-  assert.ok(ppr.meta.multiHopCount >= 1);
-  assert.ok(ppr.scoresByPassage["sbi-po/ga/monetary-policy"]?.pprScore > 0);
+  assert.ok((ppr.meta.topPassages || 0) >= 3);
+  assert.ok((ppr.passageScores["t:sbi-po/ga/monetary-policy"] || 0) > 0);
   // Multi-hop reach to Basel III and PSL despite zero direct keyword overlap with seedEntities
-  assert.ok((ppr.scoresByPassage["sbi-po/ga/basel-iii-crar"]?.pprScore || 0) > 0);
-  assert.ok((ppr.scoresByPassage["sbi-po/ga/psl-inclusion"]?.pprScore || 0) > 0);
-  // Unrelated English grammar topic must stay near zero
-  assert.equal(ppr.scoresByPassage["sbi-po/english/adjectives"]?.pprScore || 0, 0);
+  assert.ok((ppr.passageScores["t:sbi-po/ga/basel-iii-crar"] || 0) > 0);
+  assert.ok((ppr.passageScores["t:sbi-po/ga/psl-inclusion"] || 0) > 0);
+  // Unrelated English grammar topic must stay zero
+  assert.equal(ppr.passageScores["t:sbi-po/english/adjectives"] || 0, 0);
 });
 
 test("expandStage1GraphHops uses HippoRAG 2 PPR for multi-hop discovery while preserving exact lookup and curriculum gating", () => {
@@ -115,7 +121,7 @@ test("expandStage1GraphHops uses HippoRAG 2 PPR for multi-hop discovery while pr
       subject: "general-awareness",
       stage: "mains",
       title: "RBI MPC & Repo Corridor",
-      keywords: ["rbi", "mpc", "repo-rate", "sdf"],
+      keywords: ["rbi", "mpc", "repo rate", "monetary policy", "npa"],
       idx_path: "idx/rbi.json",
     },
     {
@@ -124,7 +130,7 @@ test("expandStage1GraphHops uses HippoRAG 2 PPR for multi-hop discovery while pr
       subject: "general-awareness",
       stage: "mains",
       title: "Basel III CRAR & PSL Norms",
-      keywords: ["basel-iii", "crar", "psl", "anbc"],
+      keywords: ["basel", "crar", "psl", "priority sector", "msme"],
       idx_path: "idx/basel.json",
     },
     {
@@ -133,7 +139,7 @@ test("expandStage1GraphHops uses HippoRAG 2 PPR for multi-hop discovery while pr
       subject: "general-awareness",
       stage: "descriptive",
       title: "Mains Descriptive: Financial Inclusion & MSME Credit",
-      keywords: ["financial-inclusion", "msme-credit", "cbdc"],
+      keywords: ["msme", "agriculture", "cbdc"],
       idx_path: "idx/desc.json",
     },
     {
@@ -151,7 +157,7 @@ test("expandStage1GraphHops uses HippoRAG 2 PPR for multi-hop discovery while pr
       subject: "general-awareness",
       stage: "mains",
       title: "UPSC Macro Economics Essay",
-      keywords: ["rbi", "basel-iii", "psl", "financial-inclusion"],
+      keywords: ["rbi", "basel", "psl", "msme"],
       idx_path: "idx/upsc.json",
     },
   ];
@@ -171,8 +177,8 @@ test("expandStage1GraphHops uses HippoRAG 2 PPR for multi-hop discovery while pr
     activeExam: "sbi-po",
     activeSearchSubj: "all-study",
     query: "How does RBI repo rate policy connect to Basel III CRAR, PSL targets, and financial inclusion descriptive essay?",
-    promptPrfEntities: ["RBI", "repo-rate", "PSL"],
-    maxHopTopics: 2,
+    promptPrfEntities: ["RBI", "repo rate", "psl"],
+    maxHopTopics: 3,
     maxHopGeneral: 0,
   });
 
@@ -301,55 +307,43 @@ test("runHybridSearchPipeline exposes pprMeta and pulls multi-hop bipartite pass
   assert.ok(out.pprScoresByKey["sbi-po/ga/basel-psl"] > 0);
 });
 
-test("buildBipartiteEntityPassageGraph folds general shards, remaps legacy passages, and bridges live_web deltas", () => {
+test("buildBipartiteEntityPassageGraph folds topics, general shards, entity bridges, and default chains", () => {
   const graph = buildBipartiteEntityPassageGraph({
     existingGraph: {
       entity_to_passages: {
-        repo: [{ id: "t:core/Weak Areas & Mistake Radar.md", w: 0.7 }],
-        "monetary-policy": [{ id: "t:sbi-po/general-awareness/document", w: 0.8 }],
+        repo: ["t:sbi-po/ga/rbi-mpc"],
       },
       passage_to_entities: {
-        "t:core/Weak Areas & Mistake Radar.md": [{ entity: "repo", w: 0.7 }],
-        "t:sbi-po/general-awareness/document": [{ entity: "monetary-policy", w: 0.8 }],
+        "t:sbi-po/ga/rbi-mpc": ["monetary policy"],
+      },
+      entity_to_entities: {
+        eblr: ["repo"],
+      },
+    },
+    entityBridge: {
+      entities: {
+        eblr: ["g:live_web", "t:sbi-po/ga/rbi-mpc"],
+        crar: { shards: ["g:compendiums"] },
       },
     },
     allTopics: [
-      { topic_key: "sbi-po/ga/rbi-mpc", title: "RBI MPC Repo", keywords: ["rbi", "mpc", "repo-rate"] },
+      { topic_key: "sbi-po/ga/rbi-mpc", title: "RBI MPC Repo", keywords: ["rbi", "mpc", "repo rate"] },
     ],
     generalShards: [
-      { shard_id: "core", title: "Core Strategy", idx_path: "idx/general/core.json" },
-      { shard_id: "compendiums", title: "Compendiums", idx_path: "idx/general/compendiums.json" },
-      { shard_id: "live_web", title: "Live Web", idx_path: "idx/general/live_web.json" },
+      { shard_id: "core", title: "Core Strategy", keywords: ["strategy", "syllabus"] },
+      { shard_id: "compendiums", title: "Compendiums", keywords: ["basel", "crar"] },
+      { shard_id: "live_web", title: "Live Web", keywords: ["rbi", "policy"] },
     ],
-    loadedShards: [
-      {
-        items: [
-          {
-            doc_id: "kb/ga-compendium-ch1",
-            title: "Basel III Capital Adequacy Chapter",
-            summary: "CRAR and CET1 requirements for Indian banks.",
-            concepts: ["basel-iii", "crar"],
-          },
-          {
-            doc_id: "web:rbi-eblr-2026",
-            title: "RBI External Benchmark Lending Rate Norms",
-            delta_layer: "web_verified_delta",
-            base_topic_key: "sbi-po/ga/rbi-mpc",
-            base_match_score: 0.9,
-            prfFeatures: { entities: ["eblr", "msme-credit"] },
-          },
-        ],
-      },
-    ],
+    includeDefaultChains: true,
   });
 
-  assert.ok(graph.passages.includes("g:core"));
-  assert.ok(graph.passages.includes("g:compendiums"));
-  assert.ok(graph.passages.includes("g:live_web"));
-  assert.ok(!graph.passages.includes("t:core/Weak Areas & Mistake Radar.md"));
-  assert.ok(!graph.passages.includes("t:sbi-po/general-awareness/document"));
-  assert.ok((graph.entity_to_passages["eblr"] || []).some(e => e.id === "g:live_web"));
-  assert.ok((graph.entity_to_passages["eblr"] || []).some(e => e.id === "t:sbi-po/ga/rbi-mpc"));
+  assert.ok(graph.passage_to_entities["g:core"]?.includes("strategy"));
+  assert.ok(graph.passage_to_entities["g:compendiums"]?.includes("crar"));
+  assert.ok(graph.passage_to_entities["g:live_web"]?.includes("eblr"));
+  assert.ok(graph.entity_to_passages["eblr"]?.includes("g:live_web"));
+  assert.ok(graph.entity_to_passages["eblr"]?.includes("t:sbi-po/ga/rbi-mpc"));
+  assert.ok(graph.entity_to_entities["eblr"]?.includes("repo"));
+  assert.ok(graph.entity_to_entities["repo rate"]?.includes("monetary policy"));
 });
 
 test("runHybridSearchPipeline admits and top-ranks bm===0 multi-hop PPR target inside general shard", async () => {

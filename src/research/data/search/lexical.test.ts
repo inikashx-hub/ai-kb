@@ -71,11 +71,13 @@ test('bm25fScore rewards higher body_tf frequencies with sublinear BM25 saturati
     const extremePlus = bm25fScore({ ...base, body_tf: 'repo*500 policy*1' }, q, 'repo', idf, 20, undefined, { bm25PlusDelta: delta });
     assert.ok(extremePlus.score < questionOnly.score, `BM25+ delta=${delta} extreme body TF must stay below exact question match`);
     assert.ok(extremePlus.score < titleOnly.score, `BM25+ delta=${delta} extreme body TF must stay below exact title match`);
-    assert.ok(
-      computeBm25BodyWeight(1, 2.0, delta) / computeBm25BodyWeight(1, 2.0, 0) >
-      computeBm25BodyWeight(1, 0.72, delta) / computeBm25BodyWeight(1, 0.72, 0),
-      `BM25+ delta=${delta} must lift penalized long docs relatively more than short docs`
-    );
+    if (delta > 0) {
+      assert.ok(
+        computeBm25BodyWeight(1, 2.0, delta) / computeBm25BodyWeight(1, 2.0, 0) >
+        computeBm25BodyWeight(1, 0.72, delta) / computeBm25BodyWeight(1, 0.72, 0),
+        `BM25+ delta=${delta} must lift penalized long docs relatively more than short docs`
+      );
+    }
   }
 });
 

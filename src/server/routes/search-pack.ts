@@ -26,6 +26,9 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
 
     const { clauses, photo } = req.body || {};
     const isPhoto = Boolean(photo && typeof photo.b64 === 'string' && photo.b64.length > 0);
+    if (isPhoto && photo.b64.length > 12 * 1024 * 1024) {
+      return res.status(413).json({ error: 'photo payload exceeds maximum allowed size' });
+    }
     const cleanClauses = !isPhoto
       ? (Array.isArray(clauses) ? clauses : [])
           .map((c: any) => String(c || '').trim().slice(0, 600))
@@ -37,10 +40,19 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
       return res.status(400).json({ error: 'clauses or photo is required' });
     }
 
-    const mimeType =
-      isPhoto && typeof photo.mime === 'string' && /^image\/[a-zA-Z0-9+.-]+$/.test(photo.mime)
-        ? photo.mime
-        : 'image/jpeg';
+    const ALLOWED_EMBED_IMAGE_MIMES = new Set([
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+      'image/gif',
+      'image/heic',
+      'image/heif',
+    ]);
+    const rawPhotoMime = typeof photo?.mime === 'string' ? photo.mime.split(';')[0].trim().toLowerCase() : '';
+    if (isPhoto && rawPhotoMime && !ALLOWED_EMBED_IMAGE_MIMES.has(rawPhotoMime)) {
+      return res.status(400).json({ error: 'Unsupported photo MIME type. Use JPEG, PNG, WebP, GIF, HEIC, or HEIF.' });
+    }
+    const mimeType = isPhoto && rawPhotoMime ? rawPhotoMime : 'image/jpeg';
 
     let clientClosed = false;
     const routeAbortCtrl = new AbortController();
@@ -266,6 +278,7 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
         includeRadar
           ? executeServerKbTool('get_weak_radar_and_clusters', { subject }, {
               rootDir: ROOT_REAL,
+              workspaceId: tenant.workspaceId,
               abortSignal: ac.signal,
               citedSources: [],
             })
@@ -318,7 +331,7 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
           ? await executeServerKbTool(
               'read_topic_mastery',
               { topicKey, query },
-              { rootDir: ROOT_REAL, abortSignal: ac.signal, citedSources: [] }
+              { rootDir: ROOT_REAL, workspaceId: tenant.workspaceId, abortSignal: ac.signal, citedSources: [] }
             )
           : await executeServerKbTool(
               'read_pack_section',
@@ -328,7 +341,7 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
                 maxChars: Number(body.maxChars) || 4800,
                 includeSiblings: body.includeSiblings !== false,
               },
-              { rootDir: ROOT_REAL, abortSignal: ac.signal, citedSources: [] }
+              { rootDir: ROOT_REAL, workspaceId: tenant.workspaceId, abortSignal: ac.signal, citedSources: [] }
             );
 
       if (clientClosed || res.writableEnded) return undefined;
@@ -374,10 +387,18 @@ export function registerSearchPackRoutes(app: Express, ctx: ServerRuntimeContext
     });
 
     try {
+      const clientPolicy =
+        body.policy && typeof body.policy === 'object' && !Array.isArray(body.policy)
+          ? (body.policy as Record<string, unknown>)
+          : {};
       const toolCtx = {
         rootDir: ROOT_REAL,
         workspaceId: tenant.workspaceId,
-        policy: body.policy && typeof body.policy === 'object' ? body.policy : { tenantId: tenant.workspaceId },
+        policy: {
+          ...clientPolicy,
+          tenantId: tenant.workspaceId,
+          workspaceId: tenant.workspaceId,
+        },
         abortSignal: ac.signal,
         citedSources: [] as any[],
       };

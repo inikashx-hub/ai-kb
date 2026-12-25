@@ -640,7 +640,7 @@ export function mergeCloudAndLocalWorkspaceState(localState = {}, cloudState = {
         const cNodes = Array.isArray(cth.nodes) ? cth.nodes.length : 0;
         const lUpdated = String(lth.updatedAt || '');
         const cUpdated = String(cth.updatedAt || '');
-        if (lNodes > cNodes || (lNodes === cNodes && lUpdated > cUpdated)) {
+        if (lUpdated > cUpdated || (lUpdated === cUpdated && lNodes > cNodes)) {
             mergedById.set(lth.id, lth);
         }
         else if (lNodes === cNodes && lUpdated === cUpdated) {
@@ -771,10 +771,13 @@ export function formatNotificationTimeLabel(isoStr = '', nowMs = Date.now()) {
 }
 const VALID_WORKERS_DEV_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.workers\.dev$/i;
 const VALID_EDGE_RELAY_PATH_RE = /^\/api\/(?:edge\/|project\/jobs(?:\/[a-zA-Z0-9_-]{4,64}(?:\/(?:cancel|resolve-tool))?)?$|project\/health$)/;
-export function validateEdgeRelayTargetUrl(rawUrl = '') {
+export function validateEdgeRelayTargetUrl(rawUrl = '', opts = {}) {
     const s = String(rawUrl || '').trim();
     if (!s)
         return { ok: false, error: 'Target URL is required.' };
+    if (/[\0\r\n\\]/.test(s) || /%(?:2e|2f|5c|00)/i.test(s)) {
+        return { ok: false, error: 'Encoded path traversal or invalid characters are not allowed.' };
+    }
     let parsed;
     try {
         parsed = new URL(s);
@@ -795,9 +798,16 @@ export function validateEdgeRelayTargetUrl(rawUrl = '') {
     if (!VALID_WORKERS_DEV_HOST_RE.test(host)) {
         return { ok: false, error: 'Edge relay only permits *.workers.dev destinations.' };
     }
-    if (!VALID_EDGE_RELAY_PATH_RE.test(parsed.pathname || '')) {
+    const allowedOrigins = Array.isArray(opts.allowedOrigins)
+        ? opts.allowedOrigins.map(o => String(o || '').trim().toLowerCase().replace(/\/+$/, '')).filter(Boolean)
+        : [];
+    if (allowedOrigins.length > 0 && !allowedOrigins.includes(parsed.origin.toLowerCase())) {
+        return { ok: false, error: 'Destination origin is not on the configured Edge relay allowlist.' };
+    }
+    const rawPath = parsed.pathname || '';
+    if (rawPath.includes('..') || rawPath.includes('//') || !VALID_EDGE_RELAY_PATH_RE.test(rawPath)) {
         return { ok: false, error: 'Target path must be an Edge Workspace or Background Jobs API route.' };
     }
-    return { ok: true, url: parsed.toString(), origin: parsed.origin, pathname: parsed.pathname };
+    return { ok: true, url: parsed.toString(), origin: parsed.origin, pathname: rawPath };
 }
 //# sourceMappingURL=library-edge.js.map

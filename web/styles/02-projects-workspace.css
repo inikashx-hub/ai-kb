@@ -38,6 +38,34 @@
   cursor: pointer;
 }
 
+.tutor-hashrope-popover {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+
+.tutor-hashrope-popover .tutor-routing-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.tutor-hashrope-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tutor-hashrope-grid .stat-card {
+  padding: 10px 12px;
+  margin: 0;
+}
+
 .home-brief-strip,
 .home-approvals-feed {
   background: var(--bg-elevated);
@@ -949,11 +977,14 @@
 
   .tutor-routing-grid,
   .tutor-library-grid,
-  .tutor-hashrope-grid,
   .tutor-notif-list,
   .tutor-remind-list {
     display: grid;
     gap: 8px;
+  }
+
+  .tutor-hashrope-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .tutor-routing-row {

@@ -161,7 +161,7 @@ export declare function getArtifactDownloadInfo(artifact: any): {
     mime: string;
     content: string;
 };
-export declare const ARTIFACT_SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
+export declare const ARTIFACT_SANDBOX_CSP = "default-src 'none'; base-uri 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
 export declare function mergeVersionedArtifacts(existingList?: any[], incomingList?: any[], { sourceLabel, createdAt }?: {
     sourceLabel?: string;
     createdAt?: string;

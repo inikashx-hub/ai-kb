@@ -41,7 +41,6 @@ import { summarizeVaultSlotStatuses } from "../../lib/workspace-vault-core.mjs";
 import { formatBytesCompact, formatHash61Hex } from "../../lib/hashrope-core.mjs";
 
 const PROJECT_ACTIVE_THREAD_KEY = "ai_kb_project_active_thread_v1";
-const WORKSPACE_TOKEN_CACHE_KEY = "ai_kb_edge_workspace_token_v1";
 
 export function loadEdgeRelayUrl(): string {
   return normalizeEdgeRelayUrl(safeGet(PROJECT_EDGE_RELAY_KEY, ""));
@@ -186,7 +185,7 @@ export function resolveWorkspaceApiUrl(subPath = ""): string {
 
 export function edgeAuthHeaders(baseHeaders: Record<string, string> = {}): Record<string, string> {
   const out: Record<string, string> = { ...(baseHeaders || {}) };
-  const token = String(appState.edgeWorkspaceToken || safeGet(WORKSPACE_TOKEN_CACHE_KEY, "") || "").trim();
+  const token = String(appState.edgeWorkspaceToken || "").trim();
   if (token) {
     out.Authorization = `Bearer ${token}`;
   }
@@ -214,23 +213,24 @@ export function edgeWorkspaceHeaders(baseHeaders: Record<string, string> = {}): 
 export async function edgeRelayAwareFetch(urlOrPath: string, init: RequestInit = {}): Promise<Response> {
   const raw = String(urlOrPath || "").trim();
   const locOrigin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
-  const mergedHeaders = {
-    ...edgeAuthHeaders(),
-    ...((init.headers as Record<string, string>) || {}),
-  };
-
   let isCrossOrigin = false;
   try {
     const parsed = new URL(raw, locOrigin);
     isCrossOrigin = parsed.origin !== locOrigin && /^https?:/i.test(raw);
   } catch {}
+  const mergedHeaders = isCrossOrigin
+    ? { ...((init.headers as Record<string, string>) || {}) }
+    : {
+        ...edgeAuthHeaders(),
+        ...((init.headers as Record<string, string>) || {}),
+      };
 
   if (isCrossOrigin) {
     const method = String(init.method || "GET").toUpperCase();
     return fetch(resolveSiteUrl("api/edge-relay"), {
       method: "POST",
       credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
+      headers: edgeAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         url: raw,
         method,
@@ -347,7 +347,11 @@ export function getRunningThreadIdSet(threads?: any[]): Set<string> {
   for (const th of list) {
     if (!th?.id) continue;
     const activeNodes = getActiveThreadNodes(th);
-    if (th.isStreaming || activeNodes.some((n: any) => n?.isStreaming || n?.pendingJobId)) {
+    if (
+      th.isStreaming ||
+      (th.bgJobId && th.bgJobStatus === "running") ||
+      activeNodes.some((n: any) => n?.isStreaming || n?.pendingJobId || n?.bgJobId)
+    ) {
       running.add(String(th.id));
     }
   }
@@ -567,19 +571,23 @@ export function renderTutorHashropeMeta(): void {
   if (!active) return;
   const stats = getThreadHashropeStats(active, threads);
   const activeNodes = getActiveThreadNodes(active);
-  const hashLabel = stats?.rootHash ? formatHash61Hex(stats.rootHash).slice(0, 10) : "new";
+  const rawHash = stats?.subtreeHash || stats?.prefixHash || "";
+  const hashLabel = rawHash && rawHash !== "0000000000000000" && rawHash !== "00000000" ? formatHash61Hex(rawHash).slice(0, 10) : "new";
+  const byteLen = Number(stats?.byteLength ?? 0);
+  const dedupSaved = Number(stats?.dedupedBytes ?? 0);
+  const sharedPrefix = Number(stats?.sharedPrefixTurns ?? stats?.sharedNodes ?? 0);
   if (metaBtn) {
-    metaBtn.textContent = `${hashLabel} · ${activeNodes.length} turns · ${formatBytesCompact(stats?.logicalBytes || 0)}`;
+    metaBtn.textContent = `${hashLabel} · ${activeNodes.length} turns · ${formatBytesCompact(byteLen)}`;
   }
   if (sub) {
-    sub.textContent = `61-bit Mersenne Hashrope · ${stats?.uniqueNodes || 0} rope nodes · Deduped ${formatBytesCompact(stats?.dedupSavedBytes || 0)}`;
+    sub.textContent = `61-bit Mersenne Hashrope · ${stats?.uniqueNodes || 0} rope nodes · Deduped ${formatBytesCompact(dedupSaved)}`;
   }
   if (grid) {
     grid.innerHTML = `
       <div class="stat-card"><div class="stat-label">Subtree Hash</div><div class="stat-num tabular" style="font-size:0.95rem;">${escapeHtml(hashLabel)}</div></div>
       <div class="stat-card"><div class="stat-label">Rope Nodes</div><div class="stat-num tabular">${stats?.uniqueNodes || 0}</div></div>
-      <div class="stat-card"><div class="stat-label">Dedup Saved</div><div class="stat-num tabular">${escapeHtml(formatBytesCompact(stats?.dedupSavedBytes || 0))}</div></div>
-      <div class="stat-card"><div class="stat-label">Shared Prefix</div><div class="stat-num tabular">${stats?.sharedPrefixCount || 0} nodes</div></div>
+      <div class="stat-card"><div class="stat-label">Dedup Saved</div><div class="stat-num tabular">${escapeHtml(formatBytesCompact(dedupSaved))}</div></div>
+      <div class="stat-card"><div class="stat-label">Shared Prefix</div><div class="stat-num tabular">${sharedPrefix} turns</div></div>
     `;
   }
 }
