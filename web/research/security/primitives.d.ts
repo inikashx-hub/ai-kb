@@ -13,4 +13,8 @@ export declare function sha256HexSync(str?: string): string;
 export declare function canonicalizeJson(value: unknown): string;
 export declare function canonicalCavJson(val: unknown): string;
 export declare function sha256HexAsync(input?: string): Promise<string>;
+/**
+ * Runtime-agnostic CSPRNG hex token helper for non-deterministic identifiers.
+ */
+export declare function randomHexToken(byteLen?: number): string;
 //# sourceMappingURL=primitives.d.ts.map

@@ -30,3 +30,10 @@ crons = ["30 0 * * *"]
 # - WORKSPACE_AUTH_SECRET (Bearer token used by your browser client to unlock workspace sync/jobs)
 # - VAULT_SECRET          (Must match Worker 2's VAULT_SECRET)
 # - GEMINI_API_KEY        (plus optional GEMINI_API_KEY_1..8 or GEMINI_API_KEYS)
+# - TURNSTILE_SECRET_KEY  (Optional: enables Cloudflare Turnstile check on /api/edge/auth/login & /bootstrap)
+#
+# Optional Cloudflare Rate Limiting binding (free tier) to replace per-isolate fallback:
+# [[ratelimits]]
+# name = "AUTH_RATE_LIMITER"
+# namespace_id = "1001"
+# simple = { limit = 15, period = 60 }

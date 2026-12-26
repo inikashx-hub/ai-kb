@@ -2,6 +2,8 @@
  * Pure runtime-agnostic Multi-Tenant RBAC, Tenant ID Sanitization, Quota & Seal Key Derivation.
  * Zero Node/DOM globals — shared across Browser UI, Workers, and Express backend.
  */
+import { sha256HexSync } from './primitives.js';
+import { logSwallowed } from '../error-log.js';
 export const DEFAULT_OWNER_USER_ID = 'owner';
 export const DEFAULT_PERSONAL_WORKSPACE_ID = 'default';
 const ROLE_WEIGHT = {
@@ -58,27 +60,13 @@ export function evaluateTenantQuota({ usageSummary = null, quotaPolicy = {}, has
     }
     return { allowed: true, reason: 'within_quota', message: '' };
 }
-function fnvMixHex(str = '', seed = 0x811c9dc5) {
-    let h1 = seed >>> 0;
-    let h2 = (seed ^ 0x9e3779b9) >>> 0;
-    for (let i = 0; i < str.length; i += 1) {
-        const ch = str.charCodeAt(i);
-        h1 ^= ch;
-        h1 = Math.imul(h1, 0x01000193) >>> 0;
-        h2 ^= (ch + i * 17) & 0xffff;
-        h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
-    }
-    return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
-}
 export function deriveWorkspaceSealKeyHex(masterSecret = '', workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
     const secret = String(masterSecret || '');
     const ws = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
-    const material = `aikb:ws-seal:v1:${ws}:${secret}`;
-    let out = '';
-    for (let round = 0; round < 4; round += 1) {
-        out += fnvMixHex(`${round}:${material}:${out}`, 0x811c9dc5 + round * 0x1337);
-    }
-    return out.slice(0, 64);
+    // Two-step domain-separated SHA-256 with unambiguous length prefixing prevents
+    // boundary collisions between workspaceId and masterSecret (replaces FNV-1a).
+    const inner = sha256HexSync(`aikb:ws-seal:v2:inner:${ws.length}:${ws}:${secret.length}:${secret}`);
+    return sha256HexSync(`aikb:ws-seal:v2:outer:${ws.length}:${ws}:${inner}`);
 }
 export function resolveCloudflareWorkspaceId(req = null) {
     if (!req)
@@ -100,7 +88,9 @@ export function resolveCloudflareWorkspaceId(req = null) {
                 return sanitizeTenantId(q, DEFAULT_PERSONAL_WORKSPACE_ID);
         }
     }
-    catch { }
+    catch (err) {
+        logSwallowed('tenancy:resolveCloudflareWorkspaceId', err);
+    }
     return DEFAULT_PERSONAL_WORKSPACE_ID;
 }
 //# sourceMappingURL=tenancy.js.map

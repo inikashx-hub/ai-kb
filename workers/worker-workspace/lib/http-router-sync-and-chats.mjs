@@ -17,6 +17,7 @@ import {
 import {
   evaluateQbatSketchWindowCorrelation,
 } from "../../../web/lib/qbat-core.mjs";
+import { logSwallowed } from "./error-log.mjs";
 
 export function createSyncAndChatRouteHandler({
   ARTIFACT_OFFLOAD_THRESHOLD_BYTES,
@@ -71,14 +72,19 @@ export function createSyncAndChatRouteHandler({
 
       if (Array.isArray(body.customNotes)) {
         const cleanNotes = body.customNotes.slice(0, 40);
-        this.setMeta("customNotes", JSON.stringify(cleanNotes), nowIso);
-        const notesPut = callB2Vault(this.env, this.getTenantB2Key("workspace/notes.json"), {
-          method: "PUT",
-          body: JSON.stringify({ updatedAt: nowIso, notes: cleanNotes }),
-          contentType: "application/json; charset=utf-8",
-        }).catch(() => {});
-        if (typeof this.ctx.waitUntil === "function") {
-          this.ctx.waitUntil(notesPut);
+        const notesJson = JSON.stringify(cleanNotes);
+        this.setMeta("customNotes", notesJson, nowIso);
+        const notesHash = await this.sha256Hex(notesJson);
+        if (notesHash !== this.getMeta("syncHash:notes", "")) {
+          this.setMeta("syncHash:notes", notesHash, nowIso);
+          const notesPut = callB2Vault(this.env, this.getTenantB2Key("workspace/notes.json"), {
+            method: "PUT",
+            body: JSON.stringify({ updatedAt: nowIso, notes: cleanNotes }),
+            contentType: "application/json; charset=utf-8",
+          }).catch(() => {});
+          if (typeof this.ctx.waitUntil === "function") {
+            this.ctx.waitUntil(notesPut);
+          }
         }
       }
 
@@ -121,22 +127,37 @@ export function createSyncAndChatRouteHandler({
         this.syncThreadsToStudyChatIndex(body.studyChats, nowIso);
       }
 
-      // Offload large artifacts (>10 KB) to Worker 2 B2+KV asynchronously
+      // Offload large artifacts (>=10 KB) to Worker 2 B2+KV asynchronously, hash-deduped to save KV write quota
       if (Array.isArray(body.artifacts)) {
+        let artHashes = {};
+        try {
+          const parsed = JSON.parse(this.getMeta("syncHash:artifacts", "{}"));
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) artHashes = parsed;
+        } catch (_err) { logSwallowed("http-router-sync-and-chats:L136", _err); }
+        let artHashesDirty = false;
         for (const art of body.artifacts.slice(0, 20)) {
           if (!art?.id || typeof art.content !== "string") continue;
           if (enc.encode(art.content).byteLength >= ARTIFACT_OFFLOAD_THRESHOLD_BYTES) {
             const safeId = String(art.id).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 64);
             const ext = art.type === "html" ? "html" : "md";
             const ct = ext === "html" ? "text/html; charset=utf-8" : "text/markdown; charset=utf-8";
+            const hashKey = `${safeId}.${ext}`;
+            const digest = await this.sha256Hex(art.content);
+            if (artHashes[hashKey] === digest) continue;
+            artHashes[hashKey] = digest;
+            artHashesDirty = true;
             this.ctx.waitUntil?.(
-              callB2Vault(this.env, this.getTenantB2Key(`workspace/artifacts/${safeId}.${ext}`), {
+              callB2Vault(this.env, this.getTenantB2Key(`workspace/artifacts/${hashKey}`), {
                 method: "PUT",
                 body: art.content,
                 contentType: ct,
               }).catch(() => {})
             );
           }
+        }
+        if (artHashesDirty) {
+          const entries = Object.entries(artHashes).slice(-100);
+          this.setMeta("syncHash:artifacts", JSON.stringify(Object.fromEntries(entries)), nowIso);
         }
       }
 

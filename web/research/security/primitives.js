@@ -102,23 +102,8 @@ function sortPlainValue(val, depth = 0) {
 export function canonicalizeJson(value) {
     return JSON.stringify(sortPlainValue(value));
 }
-function stableSortCavVal(v) {
-    if (v === null || v === undefined)
-        return null;
-    if (typeof v !== 'object')
-        return v;
-    if (Array.isArray(v))
-        return v.map(stableSortCavVal);
-    const out = {};
-    const record = v;
-    for (const k of Object.keys(record).sort()) {
-        if (record[k] !== undefined)
-            out[k] = stableSortCavVal(record[k]);
-    }
-    return out;
-}
 export function canonicalCavJson(val) {
-    return JSON.stringify(stableSortCavVal(val));
+    return canonicalizeJson(val);
 }
 export async function sha256HexAsync(input = '') {
     const bytes = TEXT_ENCODER.encode(String(input ?? ''));
@@ -127,6 +112,19 @@ export async function sha256HexAsync(input = '') {
     let hex = '';
     for (let i = 0; i < view.length; i += 1) {
         hex += view[i].toString(16).padStart(2, '0');
+    }
+    return hex;
+}
+/**
+ * Runtime-agnostic CSPRNG hex token helper for non-deterministic identifiers.
+ */
+export function randomHexToken(byteLen = 5) {
+    const len = Math.max(1, Math.min(64, Math.floor(Number(byteLen) || 5)));
+    const buf = new Uint8Array(len);
+    globalThis.crypto.getRandomValues(buf);
+    let hex = '';
+    for (let i = 0; i < buf.length; i += 1) {
+        hex += buf[i].toString(16).padStart(2, '0');
     }
     return hex;
 }

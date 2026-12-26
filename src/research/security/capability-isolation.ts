@@ -10,7 +10,8 @@
  *   6. Quarantined artifact read-back guard (`read_run_artifact` bypass prevention)
  */
 
-import { canonicalizeJson, sha256HexAsync } from './primitives.js';
+import { canonicalizeJson, randomHexToken, sha256HexAsync } from './primitives.js';
+import { logSwallowed } from '../error-log.js';
 import { inspectOutboundPayloadDlp, scanAndSanitizeInboundContent, scrubSecretsFromText } from './security-core.js';
 import {
   evaluateIfcToolFlow,
@@ -33,6 +34,7 @@ export const CAPABILITY_INTEGRITY_LEVELS = Object.freeze({
 });
 
 const EXECUTABLE_FILE_EXT_RE = /\.(?:py|js|mjs|cjs|ts|mts|jsx|tsx|sh|bash|zsh|rb|pl|php|ps1|bat|cmd|exe)$/i;
+const SKILL_FILE_PATH_RE = /(?:^|\/)(?:skills|\.aikb\/skills|agent_skills|\.claude\/skills)\/|(?:^|\/)skill\.md$/i;
 const SENSITIVE_SYSTEM_FILENAME_RE = /(?:^|\/)(?:\.env(?:\.[^/]*)?|\.bashrc|\.zshrc|\.profile|package\.json|Makefile|Dockerfile)$/i;
 const SAFE_DATA_FILE_EXT_RE = /\.(?:txt|md|markdown|json|jsonl|csv|tsv|yaml|yml|xml|log)$/i;
 
@@ -57,11 +59,12 @@ const DRIVE_UNTRUSTED_READ_TOOLS = new Set([
 ]);
 
 function clampStr(val: any, maxLen = 400) {
+  const cap = Number.isFinite(Number(maxLen)) ? Math.max(0, Math.trunc(Number(maxLen))) : 400;
   return String(val ?? '')
     .replace(CTRL_CHARS_RE, '')
     .replace(ZERO_WIDTH_BIDI_RE, '')
     .trim()
-    .slice(0, maxLen);
+    .slice(0, cap);
 }
 
 function isValidHttpUrl(raw: any) {
@@ -70,7 +73,8 @@ function isValidHttpUrl(raw: any) {
   try {
     const u = new URL(s);
     return u.protocol === 'http:' || u.protocol === 'https:';
-  } catch {
+  } catch (err) {
+    logSwallowed('capability-isolation:isValidHttpUrl', err);
     return false;
   }
 }
@@ -157,7 +161,7 @@ export function makeCapabilityArtifactId({ runId = '', digestHex = '' }: { runId
   const shortDigest = String(digestHex || '')
     .toLowerCase()
     .replace(/[^a-f0-9]/g, '')
-    .slice(0, 10) || Math.random().toString(36).slice(2, 10);
+    .slice(0, 10) || randomHexToken(5);
   return `${CAPABILITY_ARTIFACT_PREFIX}${cleanRun}_${shortDigest}`;
 }
 
@@ -451,6 +455,7 @@ function sanitizeExtractedLeaf(
 ) {
   const initial = clampStr(rawVal, maxLen);
   if (!initial) return '';
+  SPOOF_MARKER_RE.lastIndex = 0;
   const hadSpoof = SPOOF_MARKER_RE.test(initial);
   SPOOF_MARKER_RE.lastIndex = 0;
   const stripped = initial.replace(SPOOF_MARKER_RE, '[FILTERED_TAG]').trim();
@@ -480,7 +485,8 @@ export function validateAndSanitizeExtractedPayload(rawInput: any, sourceKind = 
     }
     try {
       parsed = JSON.parse(cleaned);
-    } catch {
+    } catch (err) {
+      logSwallowed('capability-isolation:validateAndSanitizeExtractedPayload:json', err);
       return { ok: false, reason: 'invalid_json', typedPayload: null, suspiciousDirectivesDetected: true, suspiciousReason: 'Malformed extractor JSON' };
     }
   }
@@ -750,7 +756,12 @@ export interface HandleMatch {
 /**
  * Recursively scan tool arguments for symbolic `$cap_var_*` capability handles.
  */
-export function extractCapabilityHandlesFromArgs(args: any = {}, depth = 0, prefixPath = ''): { handles: string[]; matches: HandleMatch[] } {
+export function extractCapabilityHandlesFromArgs(
+  args: any = {},
+  depth = 0,
+  prefixPath = '',
+  seen: WeakSet<object> = new WeakSet()
+): { handles: string[]; matches: HandleMatch[] } {
   const handles = new Set<string>();
   const matches: HandleMatch[] = [];
   if (depth > 10 || args === null || args === undefined) {
@@ -771,24 +782,45 @@ export function extractCapabilityHandlesFromArgs(args: any = {}, depth = 0, pref
     }
     return { handles: Array.from(handles), matches };
   }
-  if (Array.isArray(args)) {
-    for (let i = 0; i < args.length; i += 1) {
-      const sub = extractCapabilityHandlesFromArgs(args[i], depth + 1, `${prefixPath}[${i}]`);
-      for (const h of sub.handles) handles.add(h);
-      matches.push(...sub.matches);
-    }
-    return { handles: Array.from(handles), matches };
-  }
   if (typeof args === 'object') {
-    for (const [k, v] of Object.entries(args)) {
-      const subPath = prefixPath ? `${prefixPath}.${k}` : k;
-      const sub = extractCapabilityHandlesFromArgs(v, depth + 1, subPath);
-      for (const h of sub.handles) handles.add(h);
-      matches.push(...sub.matches);
+    if (seen.has(args)) return { handles: [], matches: [] };
+    seen.add(args);
+    try {
+      if (Array.isArray(args)) {
+        for (let i = 0; i < args.length; i += 1) {
+          const sub = extractCapabilityHandlesFromArgs(args[i], depth + 1, `${prefixPath}[${i}]`, seen);
+          for (const h of sub.handles) handles.add(h);
+          matches.push(...sub.matches);
+        }
+        return { handles: Array.from(handles), matches };
+      }
+      for (const [k, v] of Object.entries(args)) {
+        const subPath = prefixPath ? `${prefixPath}.${k}` : k;
+        const sub = extractCapabilityHandlesFromArgs(v, depth + 1, subPath, seen);
+        for (const h of sub.handles) handles.add(h);
+        matches.push(...sub.matches);
+      }
+      return { handles: Array.from(handles), matches };
+    } finally {
+      seen.delete(args);
     }
-    return { handles: Array.from(handles), matches };
   }
   return { handles: [], matches: [] };
+}
+
+function normalizeSinkPath(raw = ''): string {
+  const unix = String(raw || '').trim().replace(/\\/g, '/');
+  if (!unix) return '';
+  const stack: string[] = [];
+  for (const seg of unix.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (stack.length > 0) stack.pop();
+      continue;
+    }
+    stack.push(seg);
+  }
+  return stack.join('/');
 }
 
 function classifyArgSink(toolName = '', argPath = '', args: any = {}, meta: any = {}) {
@@ -803,11 +835,15 @@ function classifyArgSink(toolName = '', argPath = '', args: any = {}, meta: any 
     return { sinkKind: 'script_code', isControl: true };
   }
   if (cleanTool === 'vm_write_file' || cleanTool === 'vm_edit_file') {
-    const targetPath = String(meta?.targetPath || safeArgs.path || '').trim();
+    const targetPath = normalizeSinkPath(String(meta?.targetPath || safeArgs.path || ''));
     if (p === 'path' || p.startsWith('path.') || p.startsWith('path[')) {
       return { sinkKind: 'executable_file_write', isControl: true };
     }
-    if (EXECUTABLE_FILE_EXT_RE.test(targetPath) || SENSITIVE_SYSTEM_FILENAME_RE.test(targetPath)) {
+    if (
+      SKILL_FILE_PATH_RE.test(targetPath) ||
+      EXECUTABLE_FILE_EXT_RE.test(targetPath) ||
+      SENSITIVE_SYSTEM_FILENAME_RE.test(targetPath)
+    ) {
       return { sinkKind: 'executable_file_write', isControl: true };
     }
     if (SAFE_DATA_FILE_EXT_RE.test(targetPath)) {
@@ -1163,6 +1199,7 @@ export async function resolveCapabilityHandlesInArgs({
   }
 
   const missingHandles: string[] = [];
+  const resolveErrors: Record<string, string> = {};
   const rawTextCache = new Map<string, string>();
   const scrubbedTextCache = new Map<string, string>();
   let totalLoadedChars = 0;
@@ -1178,7 +1215,10 @@ export async function resolveCapabilityHandlesInArgs({
       try {
         const fetched = await resolveArtifactTextAsync(rec.rawArtifactId, rec);
         if (typeof fetched === 'string') resolvedText = fetched;
-      } catch {}
+      } catch (err: unknown) {
+        const detail = err instanceof Error ? err.message : String(err || 'artifact fetch failed');
+        resolveErrors[h] = detail.slice(0, 200);
+      }
     }
     if (!resolvedText && rec.typedPayload) {
       resolvedText = canonicalizeJson(rec.typedPayload);
@@ -1197,6 +1237,7 @@ export async function resolveCapabilityHandlesInArgs({
         resolvedHandles: handles,
         varDigests: [],
         missingHandles: [],
+        resolveErrors,
         error: `Resolved capability payloads exceed ${maxResolvedTotalChars} character limit.`,
       };
     }
@@ -1205,6 +1246,10 @@ export async function resolveCapabilityHandlesInArgs({
   }
 
   if (missingHandles.length > 0) {
+    const errorDetails = missingHandles
+      .filter(h => Boolean(resolveErrors[h]))
+      .map(h => `${h}: ${resolveErrors[h]}`);
+    const suffix = errorDetails.length ? ` (${errorDetails.join('; ')})` : '';
     return {
       ok: false,
       hadHandles: true,
@@ -1213,11 +1258,18 @@ export async function resolveCapabilityHandlesInArgs({
       resolvedHandles: handles,
       varDigests: [],
       missingHandles,
-      error: `Unable to resolve capability handle(s): ${missingHandles.join(', ')}.`,
+      resolveErrors,
+      error: `Unable to resolve capability handle(s): ${missingHandles.join(', ')}.${suffix}`,
     };
   }
 
-  const substituteValue = (val: any, cache: Map<string, string>, depth = 0, maskForPreview = false): any => {
+  const substituteValue = (
+    val: any,
+    cache: Map<string, string>,
+    depth = 0,
+    maskForPreview = false,
+    seen: WeakSet<object> = new WeakSet()
+  ): any => {
     if (depth > 10 || val === null || val === undefined) return val;
     if (typeof val === 'string') {
       return val.replace(CAPABILITY_HANDLE_REGEX, match => {
@@ -1226,13 +1278,19 @@ export async function resolveCapabilityHandlesInArgs({
         return raw.length > 320 ? `${raw.slice(0, 320)}… [${raw.length} chars]` : raw;
       });
     }
-    if (Array.isArray(val)) return val.map(item => substituteValue(item, cache, depth + 1, maskForPreview));
     if (typeof val === 'object') {
-      const copy: Record<string, any> = {};
-      for (const [k, v] of Object.entries(val)) {
-        copy[k] = substituteValue(v, cache, depth + 1, maskForPreview);
+      if (seen.has(val)) return '[Circular]';
+      seen.add(val);
+      try {
+        if (Array.isArray(val)) return val.map(item => substituteValue(item, cache, depth + 1, maskForPreview, seen));
+        const copy: Record<string, any> = {};
+        for (const [k, v] of Object.entries(val)) {
+          copy[k] = substituteValue(v, cache, depth + 1, maskForPreview, seen);
+        }
+        return copy;
+      } finally {
+        seen.delete(val);
       }
-      return copy;
     }
     return val;
   };
@@ -1253,6 +1311,7 @@ export async function resolveCapabilityHandlesInArgs({
       previewArgs,
       resolvedHandles: handles,
       varDigests,
+      resolveErrors,
       dlpBlocked: true,
       dlpReason: dlp.blockReason,
       error: dlp.blockReason,
@@ -1266,6 +1325,7 @@ export async function resolveCapabilityHandlesInArgs({
     previewArgs,
     resolvedHandles: handles,
     varDigests,
+    resolveErrors,
     dlpBlocked: false,
     dlpReason: '',
   };

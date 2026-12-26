@@ -535,9 +535,22 @@ export declare function resolveCapabilityHandlesInArgs({ toolName, args, capabil
     hadHandles: boolean;
     resolvedArgs: any;
     previewArgs: any;
+    resolvedHandles: never[];
+    varDigests: never[];
+    dlpBlocked: boolean;
+    dlpReason: string;
+    missingHandles?: undefined;
+    error?: undefined;
+    resolveErrors?: undefined;
+} | {
+    ok: boolean;
+    hadHandles: boolean;
+    resolvedArgs: any;
+    previewArgs: any;
     resolvedHandles: string[];
     varDigests: never[];
     missingHandles: string[];
+    resolveErrors: Record<string, string>;
     error: string;
     dlpBlocked?: undefined;
     dlpReason?: undefined;
@@ -549,6 +562,7 @@ export declare function resolveCapabilityHandlesInArgs({ toolName, args, capabil
     previewArgs: any;
     resolvedHandles: string[];
     varDigests: string[];
+    resolveErrors: Record<string, string>;
     dlpBlocked: boolean;
     dlpReason: string;
     error: string;
@@ -561,6 +575,7 @@ export declare function resolveCapabilityHandlesInArgs({ toolName, args, capabil
     previewArgs: any;
     resolvedHandles: string[];
     varDigests: string[];
+    resolveErrors: Record<string, string>;
     dlpBlocked: boolean;
     dlpReason: string;
 }>;

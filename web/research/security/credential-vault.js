@@ -3,6 +3,8 @@
  * strict origin matcher, and 1Password Connect REST helpers shared across Browser UI,
  * Express (Node.js), and Cloudflare Worker.
  */
+import { logSwallowed } from '../error-log.js';
+import { randomHexToken } from './primitives.js';
 export const CREDENTIAL_VAULT_META_KEY = 'credentialVaultEnc';
 export const CREDENTIAL_PROVIDERS = new Set(['builtin', 'onepassword']);
 export const CREDENTIAL_FIELD_TYPES = new Set(['username', 'password', 'totp']);
@@ -20,7 +22,8 @@ export function extractOriginSafe(rawUrl = '') {
             return '';
         return parsed.origin.toLowerCase();
     }
-    catch {
+    catch (err) {
+        logSwallowed('credential-vault:extractOriginSafe', err);
         return '';
     }
 }
@@ -142,7 +145,7 @@ export function parseOpReference(raw = '') {
     };
 }
 function makeCredId(prefix = 'cred') {
-    return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    return `${prefix}-${Date.now().toString(36)}-${randomHexToken(4)}`;
 }
 export function createEmptyCredentialVault(nowMs = Date.now()) {
     return {
@@ -362,7 +365,9 @@ export function parseOnePasswordConnectConfig(env = {}) {
                 validHost = u.origin;
             }
         }
-        catch { }
+        catch (err) {
+            logSwallowed('credential-vault:parseOnePasswordConnectConfig', err);
+        }
     }
     return {
         serviceAccountConfigured: Boolean(saToken),
@@ -383,12 +388,16 @@ async function connectApiFetchJson(host, token, apiPath, { fetchImpl = fetch, ti
         },
         signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined,
     });
-    const text = await resp.text().catch(() => '');
+    const text = await resp.text().catch((err) => {
+        logSwallowed('credential-vault:opConnectFetchJson:text', err);
+        return '';
+    });
     let data = null;
     try {
         data = JSON.parse(text || 'null');
     }
-    catch {
+    catch (err) {
+        logSwallowed('credential-vault:opConnectFetchJson:json', err);
         data = null;
     }
     if (!resp.ok) {
@@ -463,7 +472,9 @@ export function extractCredentialsFromConnectItem(item = {}) {
                     if (s)
                         totpSecret = s;
                 }
-                catch { }
+                catch (err) {
+                    logSwallowed('credential-vault:extractCredentialsFromConnectItem:otpauth', err);
+                }
             }
             else if (isValidBase32TotpSeed(val)) {
                 totpSecret = val;

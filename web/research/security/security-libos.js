@@ -512,12 +512,23 @@ export function normalizeWorkspaceProvenanceManifest(raw = null) {
     const rawArtifacts = src.artifacts && typeof src.artifacts === 'object' && !Array.isArray(src.artifacts)
         ? src.artifacts
         : (src.files && typeof src.files === 'object' && !Array.isArray(src.files) ? src.files : {});
-    const artifacts = {};
-    for (const [k, v] of Object.entries(rawArtifacts).slice(-300)) {
+    const normalized = [];
+    let idx = 0;
+    for (const [k, v] of Object.entries(rawArtifacts)) {
         const val = v && typeof v === 'object' && !Array.isArray(v) ? v : null;
         const norm = normalizeArtifactProvenanceRecord(val ? { ...val, artifactKey: val.artifactKey || k } : null);
         if (norm)
-            artifacts[norm.artifactKey] = norm;
+            normalized.push({ rec: norm, idx });
+        idx += 1;
+    }
+    normalized.sort((a, b) => {
+        const cmp = a.rec.createdAt.localeCompare(b.rec.createdAt);
+        return cmp !== 0 ? cmp : a.idx - b.idx;
+    });
+    const kept = normalized.length > 300 ? normalized.slice(-300) : normalized;
+    const artifacts = {};
+    for (const { rec } of kept) {
+        artifacts[rec.artifactKey] = rec;
     }
     return {
         version: LIBOS_SUBSTRATE_VERSION,

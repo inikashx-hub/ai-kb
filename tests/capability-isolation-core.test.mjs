@@ -419,6 +419,37 @@ test('capability-isolation-core: resolveCapabilityHandlesInArgs substitutes blob
   });
   assert.equal(tooLarge.ok, false);
   assert.match(tooLarge.error, /exceed/i);
+
+  // Artifact fetch errors are surfaced (not silently swallowed)
+  const fetchErrWithFallback = await resolveCapabilityHandlesInArgs({
+    toolName: 'vm_write_file',
+    args: { path: 'fb.md', content: '$cap_var_1_c1ea0001' },
+    capabilityVars: registry,
+    resolveArtifactTextAsync: async () => {
+      throw new Error('storage timeout');
+    },
+  });
+  assert.equal(fetchErrWithFallback.ok, true);
+  assert.equal(fetchErrWithFallback.resolveErrors.$cap_var_1_c1ea0001, 'storage timeout');
+
+  const noFallbackRegistry = normalizeCapabilityVarMap({
+    $cap_var_3_nofall01: {
+      ...cleanVar,
+      varId: '$cap_var_3_nofall01',
+      typedPayload: null,
+    },
+  });
+  const fetchErrNoFallback = await resolveCapabilityHandlesInArgs({
+    toolName: 'vm_write_file',
+    args: { path: 'nf.md', content: '$cap_var_3_nofall01' },
+    capabilityVars: noFallbackRegistry,
+    resolveArtifactTextAsync: async () => {
+      throw new Error('artifact missing');
+    },
+  });
+  assert.equal(fetchErrNoFallback.ok, false);
+  assert.match(fetchErrNoFallback.error, /artifact missing/);
+  assert.equal(fetchErrNoFallback.resolveErrors.$cap_var_3_nofall01, 'artifact missing');
 });
 
 test('capability-isolation-core: guardQuarantinedArtifactRead blocks capart_* but permits normal offload artifacts', () => {

@@ -323,17 +323,29 @@ export function createWorkerJobExecution({
       const rawInput = String(rawUrlOrRel || "").trim();
       if (!rawInput) return "";
       const cache = this.kbRuntimeCache;
-      if (cache.packs.has(rawInput)) return cache.packs.get(rawInput);
-  
+      if (cache.packs.has(rawInput)) {
+        const hit = cache.packs.get(rawInput);
+        cache.packs.delete(rawInput);
+        cache.packs.set(rawInput, hit);
+        return hit;
+      }
+
       const b2BaseUrl = String(this.env.B2_PUBLIC_URL || "").trim().replace(/\/+$/, "");
       const cleanRel = extractRelPathFromUrl(rawInput, b2BaseUrl);
       const pagesBase = String(this.env.PAGES_ORIGIN || DEFAULT_PAGES_ORIGIN).replace(/\/+$/, "");
       const pagesFetcher = typeof this.env.__FETCH_PAGES === "function" ? this.env.__FETCH_PAGES : fetch;
-  
+
+      const MAX_KB_PACKS_ENTRIES = 24;
+      const MAX_KB_PACKS_CHARS = 4 * 1024 * 1024;
       const saveCache = (txt) => {
-        if (cache.packs.size >= 48) {
+        if (!txt || txt.length > MAX_KB_PACKS_CHARS) return txt;
+        let totalChars = 0;
+        for (const v of cache.packs.values()) totalChars += String(v || "").length;
+        while (cache.packs.size > 0 && (cache.packs.size >= MAX_KB_PACKS_ENTRIES || totalChars + txt.length > MAX_KB_PACKS_CHARS)) {
           const firstKey = cache.packs.keys().next().value;
-          if (firstKey !== undefined) cache.packs.delete(firstKey);
+          if (firstKey === undefined) break;
+          totalChars -= String(cache.packs.get(firstKey) || "").length;
+          cache.packs.delete(firstKey);
         }
         cache.packs.set(rawInput, txt);
         return txt;
@@ -342,12 +354,26 @@ export function createWorkerJobExecution({
       if (cleanRel) {
         if (this.env.ASSETS && typeof this.env.ASSETS.fetch === "function") {
           try {
-            const resp = await this.env.ASSETS.fetch(new Request(`https://assets.internal/${cleanRel}`), { signal });
+            const reqInit = signal ? { signal } : undefined;
+            const resp = await this.env.ASSETS.fetch(new Request(`https://assets.internal/${cleanRel}`, reqInit));
             if (resp?.ok) {
               const txt = await resp.text();
               if (txt) return saveCache(txt);
             }
           } catch (_err) { logSwallowed('job-execution:L349', _err); }
+        }
+        const isVaultPublicKey =
+          cleanRel.startsWith("_ai_bundles/") ||
+          cleanRel.startsWith("core/") ||
+          cleanRel.startsWith("distilled/");
+        if (isVaultPublicKey && (this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT)) {
+          try {
+            const resp = await callB2Vault(this.env, cleanRel, { method: "GET" });
+            if (resp?.ok) {
+              const txt = await resp.text();
+              if (txt) return saveCache(txt);
+            }
+          } catch (_err) { logSwallowed('job-execution:L369', _err); }
         }
         if (pagesBase) {
           try {
@@ -359,15 +385,6 @@ export function createWorkerJobExecution({
           } catch (err) {
             if (err?.name === "AbortError" || signal?.aborted) throw err;
           }
-        }
-        if (cleanRel.startsWith("_ai_bundles/") && (this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT)) {
-          try {
-            const resp = await callB2Vault(this.env, cleanRel, { method: "GET" });
-            if (resp?.ok) {
-              const txt = await resp.text();
-              if (txt) return saveCache(txt);
-            }
-          } catch (_err) { logSwallowed('job-execution:L369', _err); }
         }
       }
   
@@ -417,15 +434,19 @@ export function createWorkerJobExecution({
         return null;
       }
   
+      const MAX_SLAB_BUFFERS = 4;
+      const MAX_SLAB_TOTAL_BYTES = 12 * 1024 * 1024;
       if (cache.slabFullBuffers.has(cleanRel)) {
         const full = cache.slabFullBuffers.get(cleanRel);
+        cache.slabFullBuffers.delete(cleanRel);
+        cache.slabFullBuffers.set(cleanRel, full);
         return { start, end, bytes: full.subarray(start, end), bytesTransferred: 0 };
       }
-  
+
       const pagesBase = String(this.env.PAGES_ORIGIN || DEFAULT_PAGES_ORIGIN).replace(/\/+$/, "");
       const pagesFetcher = typeof this.env.__FETCH_PAGES === "function" ? this.env.__FETCH_PAGES : fetch;
       const rangeHdr = `bytes=${start}-${end - 1}`;
-  
+
       const handleResp = async (resp) => {
         if (!resp) return null;
         if (resp.status === 206) {
@@ -439,11 +460,20 @@ export function createWorkerJobExecution({
         }
         if (resp.status === 200) {
           const full = new Uint8Array(await resp.arrayBuffer());
-          if (cache.slabFullBuffers.size >= 16) {
-            const oldest = cache.slabFullBuffers.keys().next().value;
-            if (oldest !== undefined) cache.slabFullBuffers.delete(oldest);
+          if (full.byteLength <= MAX_SLAB_TOTAL_BYTES) {
+            let totalBytes = 0;
+            for (const buf of cache.slabFullBuffers.values()) totalBytes += buf.byteLength;
+            while (
+              cache.slabFullBuffers.size > 0 &&
+              (cache.slabFullBuffers.size >= MAX_SLAB_BUFFERS || totalBytes + full.byteLength > MAX_SLAB_TOTAL_BYTES)
+            ) {
+              const oldest = cache.slabFullBuffers.keys().next().value;
+              if (oldest === undefined) break;
+              totalBytes -= cache.slabFullBuffers.get(oldest)?.byteLength || 0;
+              cache.slabFullBuffers.delete(oldest);
+            }
+            cache.slabFullBuffers.set(cleanRel, full);
           }
-          cache.slabFullBuffers.set(cleanRel, full);
           return {
             start,
             end,
@@ -456,22 +486,8 @@ export function createWorkerJobExecution({
   
       if (this.env.ASSETS && typeof this.env.ASSETS.fetch === "function") {
         try {
-          const resp = await this.env.ASSETS.fetch(
-            new Request(`https://assets.internal/${cleanRel}`, { headers: { Range: rangeHdr } }),
-            { signal }
-          );
-          const out = await handleResp(resp);
-          if (out) return out;
-        } catch (err) {
-          if (err?.name === "AbortError" || signal?.aborted) throw err;
-        }
-      }
-  
-      if (pagesBase) {
-        try {
-          const init = { headers: { Range: rangeHdr } };
-          if (signal) init.signal = signal;
-          const resp = await pagesFetcher(`${pagesBase}/${cleanRel}`, init);
+          const reqInit = { headers: { Range: rangeHdr }, ...(signal ? { signal } : {}) };
+          const resp = await this.env.ASSETS.fetch(new Request(`https://assets.internal/${cleanRel}`, reqInit));
           const out = await handleResp(resp);
           if (out) return out;
         } catch (err) {
@@ -485,6 +501,18 @@ export function createWorkerJobExecution({
             method: "GET",
             headers: { Range: rangeHdr },
           });
+          const out = await handleResp(resp);
+          if (out) return out;
+        } catch (err) {
+          if (err?.name === "AbortError" || signal?.aborted) throw err;
+        }
+      }
+
+      if (pagesBase) {
+        try {
+          const init = { headers: { Range: rangeHdr } };
+          if (signal) init.signal = signal;
+          const resp = await pagesFetcher(`${pagesBase}/${cleanRel}`, init);
           const out = await handleResp(resp);
           if (out) return out;
         } catch (err) {
@@ -639,21 +667,43 @@ export function createWorkerJobExecution({
         return cache.catalog;
       };
   
+      const MAX_KB_SHARDS = 32;
+      const MAX_KB_VEC_SHARDS = 24;
+      const setLruMap = (map, key, val, maxEntries) => {
+        if (map.has(key)) map.delete(key);
+        while (map.size >= maxEntries) {
+          const oldest = map.keys().next().value;
+          if (oldest === undefined) break;
+          map.delete(oldest);
+        }
+        map.set(key, val);
+      };
+
       const loadShard = async (relPath, sig) => {
         const clean = String(relPath || "").replace(/^\/+/, "");
         if (!clean) return null;
-        if (cache.shards.has(clean)) return cache.shards.get(clean);
+        if (cache.shards.has(clean)) {
+          const hit = cache.shards.get(clean);
+          cache.shards.delete(clean);
+          cache.shards.set(clean, hit);
+          return hit;
+        }
         const parsed = await this.fetchWorkerKbJson(clean, sig);
-        if (parsed) cache.shards.set(clean, parsed);
+        if (parsed) setLruMap(cache.shards, clean, parsed, MAX_KB_SHARDS);
         return parsed;
       };
-  
+
       const loadVecShard = async (relPath, sig) => {
         const clean = String(relPath || "").replace(/^\/+/, "");
         if (!clean) return null;
-        if (cache.vecShards.has(clean)) return cache.vecShards.get(clean);
+        if (cache.vecShards.has(clean)) {
+          const hit = cache.vecShards.get(clean);
+          cache.vecShards.delete(clean);
+          cache.vecShards.set(clean, hit);
+          return hit;
+        }
         const parsed = await this.fetchWorkerKbJson(clean, sig);
-        if (parsed) cache.vecShards.set(clean, parsed);
+        if (parsed) setLruMap(cache.vecShards, clean, parsed, MAX_KB_VEC_SHARDS);
         return parsed;
       };
   
@@ -2239,12 +2289,10 @@ export function createWorkerJobExecution({
         }
       } catch (_err) { logSwallowed('job-execution:L2241', _err); }
   
-      const pagesBase = String(this.env.PAGES_ORIGIN || DEFAULT_PAGES_ORIGIN).replace(/\/+$/, "");
-      const fetcher = typeof this.env.__FETCH_PAGES === "function" ? this.env.__FETCH_PAGES : fetch;
       try {
-        const hc = await fetcher(`${pagesBase}/_ai_bundles/hot-core.md`);
-        if (hc.ok) {
-          hotCoreExcerpt = (await hc.text()).slice(0, 8000);
+        const hcText = await this.fetchWorkerKbText("_ai_bundles/hot-core.md");
+        if (hcText) {
+          hotCoreExcerpt = hcText.slice(0, 8000);
         }
       } catch (_err) { logSwallowed('job-execution:L2250', _err); }
   

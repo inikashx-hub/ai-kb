@@ -88,6 +88,18 @@ test("Worker 2: normalizeAndValidateKey enforces strict traversal and scope allo
   assert.equal(browserProf.scope, "private_workspace");
   assert.equal(browserProf.writable, true);
 
+  const tokenVault = normalizeAndValidateKey("/workspace/token_vault.enc.json");
+  assert.equal(tokenVault.status, "ok");
+  assert.equal(tokenVault.scope, "private_workspace");
+  assert.equal(tokenVault.workspaceId, "default");
+  assert.equal(tokenVault.writable, true);
+
+  const tenantTokenVault = normalizeAndValidateKey("/tenants/team-a/token_vault.enc.json");
+  assert.equal(tenantTokenVault.status, "ok");
+  assert.equal(tenantTokenVault.scope, "private_workspace");
+  assert.equal(tenantTokenVault.workspaceId, "team-a");
+  assert.equal(tenantTokenVault.writable, true);
+
   assert.equal(normalizeAndValidateKey("/workspace/vm-snapshots/ws-main.exe").status, "forbidden");
   assert.equal(normalizeAndValidateKey("/workspace/browser-profiles/default.sqlite").status, "forbidden");
 });
@@ -345,3 +357,212 @@ test("Worker 2: private workspace & writes fail closed on auth, enforce strict C
   );
   assert.equal(afterDel.status, 404);
 });
+
+test("Worker 2 P1: skips KV on HEAD and vm-snapshots, forwards Range directly on cache miss, and handles BYPASS 304", async () => {
+  let kvGets = 0;
+  let kvPuts = 0;
+  const b2Calls = [];
+  const baseKv = createMockKv();
+  const env = createBaseEnv({
+    KB_CACHE: {
+      store: baseKv.store,
+      async getWithMetadata(k) {
+        kvGets++;
+        return baseKv.getWithMetadata(k);
+      },
+      async put(k, v, o) {
+        kvPuts++;
+        return baseKv.put(k, v, o);
+      },
+      async delete(k) {
+        return baseKv.delete(k);
+      },
+    },
+    __FETCH_B2: async (url, init) => {
+      b2Calls.push({ url, method: init.method, range: init.headers.get("range") });
+      if (init.method === "PUT") {
+        return new Response(null, { status: 200, headers: { ETag: "\"snap-1\"" } });
+      }
+      if (init.method === "HEAD") {
+        return new Response(null, {
+          status: 200,
+          headers: { "Content-Length": "1024", ETag: "\"head-1\"", "Content-Type": "audio/mpeg" },
+        });
+      }
+      if (init.headers.get("range")) {
+        return new Response(new Uint8Array([0xaa, 0xbb]), {
+          status: 206,
+          headers: { "Content-Range": "bytes 10-11/100", ETag: "\"rng-1\"" },
+        });
+      }
+      return new Response(new Uint8Array(21 * 1024 * 1024), {
+        status: 200,
+        headers: { "Content-Length": String(21 * 1024 * 1024), ETag: "\"big-1\"", "Content-Type": "application/octet-stream" },
+      });
+    },
+  });
+
+  // 1. vm-snapshot PUT must skip KV write
+  const snapPut = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/workspace/vm-snapshots/default.tar.gz.enc", {
+      method: "PUT",
+      headers: { "X-Vault-Token": "vault-secret-123456" },
+      body: new Uint8Array([1, 2, 3, 4]),
+    }),
+    env
+  );
+  assert.equal(snapPut.status, 200);
+  assert.equal((await snapPut.json()).kvCached, false);
+  assert.equal(kvPuts, 0);
+
+  // 2. HEAD must not call KV getWithMetadata
+  const headResp = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/_ai_bundles/audio/head-test.mp3", { method: "HEAD" }),
+    env
+  );
+  assert.equal(headResp.status, 200);
+  assert.equal(kvGets, 0);
+
+  // 3. Uncached Range GET must send Range directly to B2 in a single fetch
+  const rangeResp = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/_ai_bundles/vecs/general/uncached.bin", {
+      headers: { Range: "bytes=10-11" },
+    }),
+    env
+  );
+  assert.equal(rangeResp.status, 206);
+  assert.equal(rangeResp.headers.get("X-KB-Cache"), "BYPASS");
+  assert.equal(b2Calls.at(-1)?.range, "bytes=10-11");
+
+  // 4. BYPASS If-None-Match returns 304
+  const notMod = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/_ai_bundles/vecs/general/huge.bin", {
+      headers: { "If-None-Match": "\"big-1\"" },
+    }),
+    env
+  );
+  assert.equal(notMod.status, 304);
+});
+
+test("worker-b2 P2: flags placeholder B2_BUCKET with 503 and caches/invalidates public responses in caches.default", async () => {
+  // 1. Placeholder B2_BUCKET returns b2Configured: false on / and 503 on object GET
+  let placeholderB2Calls = 0;
+  const placeholderEnv = createBaseEnv({
+    B2_BUCKET: "your-private-b2-bucket",
+    __FETCH_B2: async () => {
+      placeholderB2Calls += 1;
+      return new Response("should not run", { status: 200 });
+    },
+  });
+  const rootJson = await (await worker.fetch(new Request("https://ai-kb-b2.workers.dev/"), placeholderEnv)).json();
+  assert.equal(rootJson.b2Configured, false);
+  const blocked = await worker.fetch(new Request("https://ai-kb-b2.workers.dev/core/test.md"), placeholderEnv);
+  assert.equal(blocked.status, 503);
+  assert.equal(placeholderB2Calls, 0);
+
+  // 2. caches.default edge cache serves public GET with EDGE-HIT and 0 KV/B2 reads, supports 304, invalidates on PUT/DELETE, skips private
+  const edgeStore = new Map();
+  const mockEdgeCache = {
+    async match(req) {
+      const hit = edgeStore.get(req.url);
+      return hit ? hit.clone() : undefined;
+    },
+    async put(req, resp) {
+      edgeStore.set(req.url, resp.clone());
+    },
+    async delete(req) {
+      return edgeStore.delete(req.url);
+    },
+  };
+  let b2Gets = 0;
+  let kvGets = 0;
+  const pending = [];
+  const ctx = { waitUntil: (p) => pending.push(Promise.resolve(p)) };
+  const flush = async () => {
+    await Promise.all(pending.splice(0));
+  };
+  const baseKv = createMockKv();
+  const env = createBaseEnv({
+    __CACHE: mockEdgeCache,
+    KB_CACHE: {
+      store: baseKv.store,
+      async getWithMetadata(k) {
+        kvGets += 1;
+        return baseKv.getWithMetadata(k);
+      },
+      async put(k, v, o) {
+        return baseKv.put(k, v, o);
+      },
+      async delete(k) {
+        return baseKv.delete(k);
+      },
+    },
+    __FETCH_B2: async (url, init) => {
+      if (init.method === "PUT") return new Response(null, { status: 200, headers: { ETag: "\"sh-2\"" } });
+      if (init.method === "DELETE") return new Response(null, { status: 204 });
+      b2Gets += 1;
+      if (url.includes("workspace/")) {
+        return new Response("{\"private\":true}", {
+          status: 200,
+          headers: { "Content-Type": "application/json", "Content-Length": "16", ETag: "\"priv-1\"" },
+        });
+      }
+      return new Response("hello edge", {
+        status: 200,
+        headers: { "Content-Type": "text/markdown", "Content-Length": "10", ETag: "\"edge-1\"" },
+      });
+    },
+  });
+
+  const first = await worker.fetch(new Request("https://ai-kb-b2.workers.dev/_ai_bundles/cold/p2.md"), env, ctx);
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("X-KB-Cache"), "MISS");
+  await flush();
+  assert.equal(b2Gets, 1);
+  assert.equal(kvGets, 1);
+
+  const second = await worker.fetch(new Request("https://ai-kb-b2.workers.dev/_ai_bundles/cold/p2.md"), env, ctx);
+  assert.equal(second.status, 200);
+  assert.equal(second.headers.get("X-KB-Cache"), "EDGE-HIT");
+  assert.equal(await second.text(), "hello edge");
+  assert.equal(b2Gets, 1);
+  assert.equal(kvGets, 1);
+
+  const notMod = await worker.fetch(
+    new Request("https://ai-kb-b2.workers.dev/_ai_bundles/cold/p2.md", {
+      headers: { "If-None-Match": "\"edge-1\"" },
+    }),
+    env,
+    ctx
+  );
+  assert.equal(notMod.status, 304);
+
+  // Share key populated on GET then invalidated on PUT
+  const shareUrl = "https://ai-kb-b2.workers.dev/shares/p2share1.json";
+  await worker.fetch(new Request(shareUrl), env, ctx);
+  await flush();
+  assert.equal(edgeStore.has(shareUrl), true);
+  await worker.fetch(
+    new Request(shareUrl, {
+      method: "PUT",
+      headers: { "X-Vault-Token": "vault-secret-123456" },
+      body: JSON.stringify({ updated: true }),
+    }),
+    env,
+    ctx
+  );
+  assert.equal(edgeStore.has(shareUrl), false);
+
+  // Private workspace reads must never enter edge cache
+  const privUrl = "https://ai-kb-b2.workers.dev/workspace/notes.json";
+  const privResp = await worker.fetch(
+    new Request(privUrl, { headers: { "X-Vault-Token": "vault-secret-123456" } }),
+    env,
+    ctx
+  );
+  assert.equal(privResp.status, 200);
+  await flush();
+  assert.equal(edgeStore.has(privUrl), false);
+});
+
+

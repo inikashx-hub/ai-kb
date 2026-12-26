@@ -79,25 +79,47 @@ export function sha256HexSync(str = ''): string {
   return out;
 }
 
-function sortPlainValue(val: unknown, depth = 0): unknown {
+const MAX_CANONICAL_STEPS = 50_000;
+
+function sortPlainValue(
+  val: unknown,
+  depth = 0,
+  seen: WeakSet<object> = new WeakSet(),
+  budget: { steps: number } = { steps: 0 }
+): unknown {
+  if (budget.steps >= MAX_CANONICAL_STEPS) return '[Truncated]';
+  budget.steps += 1;
   if (depth > 24 || val === null || val === undefined) return null;
   if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
     return val;
   }
-  if (Array.isArray(val)) {
-    return val.map(item => sortPlainValue(item, depth + 1));
+  if (val instanceof Date) {
+    return Number.isNaN(val.getTime()) ? null : val.toISOString();
   }
   if (typeof val === 'object') {
-    const out: Record<string, unknown> = {};
-    const record = val as Record<string, unknown>;
-    const keys = Object.keys(record).sort();
-    for (const k of keys) {
-      if (record[k] === undefined || typeof record[k] === 'function' || typeof record[k] === 'symbol') {
-        continue;
+    if (seen.has(val)) return '[Circular]';
+    seen.add(val);
+    try {
+      if (Array.isArray(val)) {
+        const arrOut: unknown[] = new Array(val.length);
+        for (let i = 0; i < val.length; i += 1) {
+          arrOut[i] = sortPlainValue(val[i], depth + 1, seen, budget);
+        }
+        return arrOut;
       }
-      out[k] = sortPlainValue(record[k], depth + 1);
+      const out: Record<string, unknown> = {};
+      const record = val as Record<string, unknown>;
+      const keys = Object.keys(record).sort();
+      for (const k of keys) {
+        if (record[k] === undefined || typeof record[k] === 'function' || typeof record[k] === 'symbol') {
+          continue;
+        }
+        out[k] = sortPlainValue(record[k], depth + 1, seen, budget);
+      }
+      return out;
+    } finally {
+      seen.delete(val);
     }
-    return out;
   }
   return String(val);
 }
@@ -109,20 +131,8 @@ export function canonicalizeJson(value: unknown): string {
   return JSON.stringify(sortPlainValue(value));
 }
 
-function stableSortCavVal(v: unknown): unknown {
-  if (v === null || v === undefined) return null;
-  if (typeof v !== 'object') return v;
-  if (Array.isArray(v)) return v.map(stableSortCavVal);
-  const out: Record<string, unknown> = {};
-  const record = v as Record<string, unknown>;
-  for (const k of Object.keys(record).sort()) {
-    if (record[k] !== undefined) out[k] = stableSortCavVal(record[k]);
-  }
-  return out;
-}
-
 export function canonicalCavJson(val: unknown): string {
-  return JSON.stringify(stableSortCavVal(val));
+  return canonicalizeJson(val);
 }
 
 export async function sha256HexAsync(input = ''): Promise<string> {
@@ -135,3 +145,19 @@ export async function sha256HexAsync(input = ''): Promise<string> {
   }
   return hex;
 }
+
+/**
+ * Runtime-agnostic CSPRNG hex token helper for non-deterministic identifiers.
+ */
+export function randomHexToken(byteLen = 5): string {
+  const rawLen = Number(byteLen);
+  const len = Math.max(1, Math.min(64, Math.floor(Number.isFinite(rawLen) ? rawLen : 5)));
+  const buf = new Uint8Array(len);
+  globalThis.crypto.getRandomValues(buf);
+  let hex = '';
+  for (let i = 0; i < buf.length; i += 1) {
+    hex += buf[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+

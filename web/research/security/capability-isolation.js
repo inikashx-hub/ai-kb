@@ -9,7 +9,8 @@
  *   5. Control-sink vs. data-sink Data-Flow Gate & execution-boundary handle substitution
  *   6. Quarantined artifact read-back guard (`read_run_artifact` bypass prevention)
  */
-import { canonicalizeJson, sha256HexAsync } from './primitives.js';
+import { canonicalizeJson, randomHexToken, sha256HexAsync } from './primitives.js';
+import { logSwallowed } from '../error-log.js';
 import { inspectOutboundPayloadDlp, scanAndSanitizeInboundContent, scrubSecretsFromText } from './security-core.js';
 import { evaluateIfcToolFlow, IFC_CONFIDENTIALITY_LEVELS, IFC_INTEGRITY_LEVELS, normalizeConfidentiality, } from './security-core.js';
 import { enforceComaBudgetOnQuarantineRequest } from './coma-budget.js';
@@ -56,7 +57,8 @@ function isValidHttpUrl(raw) {
         const u = new URL(s);
         return u.protocol === 'http:' || u.protocol === 'https:';
     }
-    catch {
+    catch (err) {
+        logSwallowed('capability-isolation:isValidHttpUrl', err);
         return false;
     }
 }
@@ -140,7 +142,7 @@ export function makeCapabilityArtifactId({ runId = '', digestHex = '' } = {}) {
     const shortDigest = String(digestHex || '')
         .toLowerCase()
         .replace(/[^a-f0-9]/g, '')
-        .slice(0, 10) || Math.random().toString(36).slice(2, 10);
+        .slice(0, 10) || randomHexToken(5);
     return `${CAPABILITY_ARTIFACT_PREFIX}${cleanRun}_${shortDigest}`;
 }
 export function normalizeCapabilityVarRecord(rec = null) {
@@ -999,6 +1001,7 @@ export async function resolveCapabilityHandlesInArgs({ toolName = '', args = {},
         };
     }
     const missingHandles = [];
+    const resolveErrors = {};
     const rawTextCache = new Map();
     const scrubbedTextCache = new Map();
     let totalLoadedChars = 0;
@@ -1015,7 +1018,10 @@ export async function resolveCapabilityHandlesInArgs({ toolName = '', args = {},
                 if (typeof fetched === 'string')
                     resolvedText = fetched;
             }
-            catch { }
+            catch (err) {
+                const detail = err instanceof Error ? err.message : String(err || 'artifact fetch failed');
+                resolveErrors[h] = detail.slice(0, 200);
+            }
         }
         if (!resolvedText && rec.typedPayload) {
             resolvedText = canonicalizeJson(rec.typedPayload);
@@ -1034,6 +1040,7 @@ export async function resolveCapabilityHandlesInArgs({ toolName = '', args = {},
                 resolvedHandles: handles,
                 varDigests: [],
                 missingHandles: [],
+                resolveErrors,
                 error: `Resolved capability payloads exceed ${maxResolvedTotalChars} character limit.`,
             };
         }
@@ -1041,6 +1048,10 @@ export async function resolveCapabilityHandlesInArgs({ toolName = '', args = {},
         scrubbedTextCache.set(h, scrubSecretsFromText(resolvedText, knownSecrets));
     }
     if (missingHandles.length > 0) {
+        const errorDetails = missingHandles
+            .filter(h => Boolean(resolveErrors[h]))
+            .map(h => `${h}: ${resolveErrors[h]}`);
+        const suffix = errorDetails.length ? ` (${errorDetails.join('; ')})` : '';
         return {
             ok: false,
             hadHandles: true,
@@ -1049,7 +1060,8 @@ export async function resolveCapabilityHandlesInArgs({ toolName = '', args = {},
             resolvedHandles: handles,
             varDigests: [],
             missingHandles,
-            error: `Unable to resolve capability handle(s): ${missingHandles.join(', ')}.`,
+            resolveErrors,
+            error: `Unable to resolve capability handle(s): ${missingHandles.join(', ')}.${suffix}`,
         };
     }
     const substituteValue = (val, cache, depth = 0, maskForPreview = false) => {
@@ -1087,6 +1099,7 @@ export async function resolveCapabilityHandlesInArgs({ toolName = '', args = {},
             previewArgs,
             resolvedHandles: handles,
             varDigests,
+            resolveErrors,
             dlpBlocked: true,
             dlpReason: dlp.blockReason,
             error: dlp.blockReason,
@@ -1099,6 +1112,7 @@ export async function resolveCapabilityHandlesInArgs({ toolName = '', args = {},
         previewArgs,
         resolvedHandles: handles,
         varDigests,
+        resolveErrors,
         dlpBlocked: false,
         dlpReason: '',
     };

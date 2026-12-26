@@ -5,8 +5,7 @@
 import { escapeHtml, formatStudyRichText, stripHtmlComments } from '../studio-core.js';
 import { evaluateNemoriPredictionError } from '../../data/remem-episodic.js';
 import { detectCrossSourceContradictions, sliceAnchorBlock } from '../../data/search/index.js';
-import { assessMemoryPoisoningRisk } from '../../security/security-core.js';
-import { LIBOS_GENESIS_EVIDENCE_HASH, bindMemoryProvenanceSync, endorseLibOsArtifact, isPrivilegedTrustRole, verifyArtifactProvenanceSync, } from '../../security/agent-libos.js';
+import { LIBOS_GENESIS_EVIDENCE_HASH, assessMemoryPoisoningRisk, bindMemoryProvenanceSync, endorseLibOsArtifact, isPrivilegedTrustRole, verifyArtifactProvenanceSync, } from '../../security/security-core.js';
 import { formatProjectSourcePromptHeader, makeThreadUid, normalizeMemoryEntries, parseTagAttrs, } from '../project-helpers.js';
 export const DEFAULT_MENTOR_FALLBACK = `# Banking Exam Mentor Profile (SBI PO 2027)
 1. Teach step-by-step at SBI PO Mains depth first, then show the fastest Prelims shortcut/elimination method.

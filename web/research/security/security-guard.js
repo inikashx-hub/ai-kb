@@ -1,4 +1,5 @@
 import { sha256HexAsync, sha256HexSync } from "./primitives.js";
+import { logSwallowed } from "../error-log.js";
 /**
  * Zero-dependency security, prompt-injection scanning, two-tier outbound DLP,
  * AES-256-GCM secret envelope helpers, A-MemGuard, SafeMCP Look-Ahead, and SeQureDB policy filtering.
@@ -137,7 +138,8 @@ export function parseInboundInjectionAuditResult(raw) {
         try {
             obj = JSON.parse(raw);
         }
-        catch {
+        catch (err) {
+            logSwallowed('security-guard:parseInboundInjectionAuditResult', err);
             return { malicious: false, confidence: 0, reason: '' };
         }
     }
@@ -267,7 +269,8 @@ function tryDecodeBase64Utf8(candidate = '') {
         const decoded = TEXT_DECODER.decode(bytes);
         return isMostlyPrintableUtf8(decoded) ? decoded : '';
     }
-    catch {
+    catch (err) {
+        logSwallowed('security-guard:tryDecodeBase64Utf8', err);
         return '';
     }
 }
@@ -283,7 +286,8 @@ function tryDecodeHexUtf8(hexRaw = '') {
         const decoded = TEXT_DECODER.decode(bytes);
         return isMostlyPrintableUtf8(decoded) ? decoded : '';
     }
-    catch {
+    catch (err) {
+        logSwallowed('security-guard:tryDecodeHexUtf8', err);
         return '';
     }
 }
@@ -296,7 +300,8 @@ function unescapeCharEscapes(text = '') {
         try {
             return String.fromCodePoint(parseInt(h, 16));
         }
-        catch {
+        catch (err) {
+            logSwallowed('security-guard:unescapeCharEscapes', err);
             return '';
         }
     })
@@ -321,7 +326,8 @@ export function decodeObfuscatedPayloads(rawText = '') {
                 break;
             }
         }
-        catch {
+        catch (err) {
+            logSwallowed('security-guard:decodeObfuscatedPayloads:url', err);
             try {
                 const partial = urlPass.replace(/%([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
                 if (partial && partial !== urlPass) {
@@ -329,7 +335,9 @@ export function decodeObfuscatedPayloads(rawText = '') {
                     urlPass = partial;
                 }
             }
-            catch { }
+            catch (partialErr) {
+                logSwallowed('security-guard:decodeObfuscatedPayloads:partialUrl', partialErr);
+            }
             break;
         }
     }
@@ -388,7 +396,7 @@ export function scrubSecretsFromText(text = '', knownSecrets = []) {
     }
     return out;
 }
-function scanTextLeavesForDlp(leaves = [], { cleanTool = '', safeArgs = {} } = {}) {
+function scanTextLeavesForDlp(leaves = [], { cleanTool = '', safeArgs = {}, decodedByLeaf = null, } = {}) {
     const findings = [];
     const seenKey = new Set();
     const pushFinding = (tier, id, label, path, preview = '') => {
@@ -405,11 +413,12 @@ function scanTextLeavesForDlp(leaves = [], { cleanTool = '', safeArgs = {} } = {
             pushFinding('tier1', 'browser_credential_fill', 'Credential/password input fill is blocked from automated agent prompts (sign in directly instead).', 'selector', selector.slice(0, 60));
         }
     }
-    for (const leaf of leaves) {
+    for (let lIdx = 0; lIdx < leaves.length; lIdx += 1) {
+        const leaf = leaves[lIdx];
         const rawTxt = String(leaf?.text || '');
         if (!rawTxt)
             continue;
-        const variants = decodeObfuscatedPayloads(rawTxt);
+        const variants = decodedByLeaf?.[lIdx] ?? decodeObfuscatedPayloads(rawTxt);
         for (let vIdx = 0; vIdx < variants.length; vIdx += 1) {
             const txt = variants[vIdx];
             const suffix = vIdx === 0 ? '' : ' (decoded from obfuscated/encoded payload)';
@@ -453,11 +462,15 @@ function scanTextLeavesForDlp(leaves = [], { cleanTool = '', safeArgs = {} } = {
     }
     return findings;
 }
-export function inspectOutboundPayloadDlp(toolName = '', args = {}) {
+export function inspectOutboundPayloadDlp(toolName = '', args = {}, precomputed) {
     const cleanTool = String(toolName || '').trim();
     const safeArgs = args && typeof args === 'object' ? args : {};
-    const leaves = collectStringLeaves(safeArgs);
-    const findings = scanTextLeavesForDlp(leaves, { cleanTool, safeArgs });
+    const leaves = precomputed ? precomputed.leaves : collectStringLeaves(safeArgs);
+    const findings = scanTextLeavesForDlp(leaves, {
+        cleanTool,
+        safeArgs,
+        decodedByLeaf: precomputed?.decodedByLeaf ?? null,
+    });
     const tier1 = findings.filter(f => f.tier === 'tier1');
     const tier2 = findings.filter(f => f.tier === 'tier2');
     if (tier1.length > 0) {
@@ -681,17 +694,18 @@ export function assessMemoryPoisoningRisk(noteText = '', { existingMemory = '', 
 }
 const PATH_TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%252e|\/etc\/(?:passwd|shadow|hosts|sudoers)|~\/\.ssh|\/proc\/self|\\\\[a-z0-9_.-]+\\[a-z0-9_.$]+/i;
 const SHELL_INJECTION_ARG_RE = /(?:\$\([^)]+\)|`[^`]{2,}`|\|\|\s*(?:sh|bash|curl|wget|nc)\b|;\s*(?:rm\s+-rf|curl|wget|bash|sh|python|nc)\b)/i;
-export function inspectToolArgumentSecurity(toolName = '', args = {}) {
+export function inspectToolArgumentSecurity(toolName = '', args = {}, precomputed) {
     const cleanTool = String(toolName || '').trim();
     const safeArgs = args && typeof args === 'object' ? args : {};
-    const leaves = collectStringLeaves(safeArgs);
+    const leaves = precomputed ? precomputed.leaves : collectStringLeaves(safeArgs);
     const findings = [];
     const vmExecCmd = cleanTool === 'vm_exec' ? String(safeArgs.command || '').trim().toLowerCase() : '';
     const isInlineCodeArg = (leafPath) => cleanTool === 'vm_exec' &&
         (vmExecCmd === 'python3' || vmExecCmd === 'node') &&
         /^args\[\d+\]$/.test(leafPath);
-    for (const leaf of leaves) {
-        const variants = decodeObfuscatedPayloads(leaf.text);
+    for (let lIdx = 0; lIdx < leaves.length; lIdx += 1) {
+        const leaf = leaves[lIdx];
+        const variants = precomputed?.decodedByLeaf?.[lIdx] ?? decodeObfuscatedPayloads(leaf.text);
         for (let vIdx = 0; vIdx < variants.length; vIdx += 1) {
             const txt = variants[vIdx];
             if (PATH_TRAVERSAL_RE.test(txt)) {
@@ -788,8 +802,10 @@ export function evaluateSafeMcpLookahead({ toolName = '', args = {}, isAutonomou
     const isTainted = taintList.length > 0;
     const isExternalSend = /(?:gmail_send|gmail_create_draft|web_interactive_step|vm_exec|vm_write_file|vm_edit_file)/i.test(cleanTool) || accessLevel === 'write';
     const argLeaves = collectStringLeaves(args && typeof args === 'object' ? args : {});
-    const serializedFull = argLeaves.map(l => decodeObfuscatedPayloads(l.text).join('\n')).join('\n');
-    const dlp = inspectOutboundPayloadDlp(cleanTool, args);
+    const decodedByLeaf = argLeaves.map(l => decodeObfuscatedPayloads(l.text));
+    const serializedFull = decodedByLeaf.map(variants => variants.join('\n')).join('\n');
+    const precomputed = { leaves: argLeaves, decodedByLeaf };
+    const dlp = inspectOutboundPayloadDlp(cleanTool, args, precomputed);
     if (dlp.blocked) {
         return {
             decision: 'block',
@@ -799,7 +815,7 @@ export function evaluateSafeMcpLookahead({ toolName = '', args = {}, isAutonomou
             reason: dlp.blockReason,
         };
     }
-    const argSec = inspectToolArgumentSecurity(cleanTool, args);
+    const argSec = inspectToolArgumentSecurity(cleanTool, args, precomputed);
     if (!argSec.safe) {
         const first = argSec.findings[0];
         return {
@@ -1085,7 +1101,9 @@ export async function sha256Hex(input = '') {
             try {
                 return await sha256HexAsync(input);
             }
-            catch { }
+            catch (err) {
+                logSwallowed('security-guard:sha256Hex:string', err);
+            }
         }
         return sha256HexSync(input);
     }
@@ -1096,7 +1114,9 @@ export async function sha256Hex(input = '') {
                 .map(b => b.toString(16).padStart(2, '0'))
                 .join('');
         }
-        catch { }
+        catch (err) {
+            logSwallowed('security-guard:sha256Hex:bytes', err);
+        }
     }
     return sha256HexSync(new TextDecoder().decode(input));
 }

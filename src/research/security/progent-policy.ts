@@ -1,4 +1,5 @@
-import { canonicalizeJson, sha256HexAsync, sha256HexSync } from "./primitives.js";
+import { canonicalizeJson, randomHexToken, sha256HexAsync, sha256HexSync } from "./primitives.js";
+import { logSwallowed } from "../error-log.js";
 
 /**
  * progent-policy.ts
@@ -886,7 +887,9 @@ export function evaluateProgentToolCall(
             if (!new RegExp(pattern).test(String(val))) {
               return fail('arg_regex_mismatch', `Tool "${cleanTool}" argument "${k}" failed Progent pattern predicate.`);
             }
-          } catch {}
+          } catch (err) {
+            logSwallowed('progent-policy:argRegex', err);
+          }
         }
       }
     }
@@ -1041,9 +1044,63 @@ function normalizeOrigin(raw = ''): string {
     const u = new URL(s);
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
     return u.origin;
-  } catch {
+  } catch (err) {
+    logSwallowed('progent-policy:normalizeOrigin', err);
     return '';
   }
+}
+
+const FINANCIAL_PRIORITY_KEY_RE =
+  /^(?:paymentintent|method|rail|token|asset|chain|mode|currency|type|action|destination|routing(?:_?number)?|iban|swift|bic|wallet|address|network|channel|scheme|transfer|wire|payout|provider|merchant(?:origin|url)?|origin|url)$/i;
+
+function collectFinancialHaystackTokens(
+  val: unknown,
+  depth = 0,
+  out: string[] = [],
+  seen = new WeakSet<object>(),
+  budget = { chars: 0 }
+): string[] {
+  const MAX_TOKENS = 192;
+  const MAX_CHARS = 16_384;
+  if (depth > 8 || out.length >= MAX_TOKENS || budget.chars >= MAX_CHARS || val === null || val === undefined) {
+    return out;
+  }
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+    const s = String(val).trim().slice(0, 256);
+    if (s) {
+      out.push(s);
+      budget.chars += s.length;
+    }
+    return out;
+  }
+  if (typeof val !== 'object') return out;
+  if (seen.has(val)) return out;
+  seen.add(val);
+
+  if (Array.isArray(val)) {
+    for (let i = 0; i < Math.min(val.length, 64); i += 1) {
+      if (out.length >= MAX_TOKENS || budget.chars >= MAX_CHARS) break;
+      collectFinancialHaystackTokens(val[i], depth + 1, out, seen, budget);
+    }
+    return out;
+  }
+
+  const entries = Object.entries(val as Record<string, unknown>);
+  entries.sort((a, b) => {
+    const ap = FINANCIAL_PRIORITY_KEY_RE.test(a[0]) ? 0 : 1;
+    const bp = FINANCIAL_PRIORITY_KEY_RE.test(b[0]) ? 0 : 1;
+    return ap - bp;
+  });
+  for (const [k, v] of entries.slice(0, 64)) {
+    if (out.length >= MAX_TOKENS || budget.chars >= MAX_CHARS) break;
+    if (k) {
+      const cleanKey = k.slice(0, 128);
+      out.push(cleanKey);
+      budget.chars += cleanKey.length;
+    }
+    collectFinancialHaystackTokens(v, depth + 1, out, seen, budget);
+  }
+  return out;
 }
 
 export function normalizeScopedPaymentIntent(
@@ -1064,8 +1121,15 @@ export function normalizeScopedPaymentIntent(
     }
   }
 
-  let amountCents = Number(src.amountCents);
-  if (!Number.isFinite(amountCents) && Number.isFinite(Number(src.amount))) {
+  const hasAmountCents = src.amountCents !== undefined && src.amountCents !== null && src.amountCents !== '';
+  let amountCents = hasAmountCents ? Number(src.amountCents) : Number.NaN;
+  if (
+    !Number.isFinite(amountCents) &&
+    src.amount !== undefined &&
+    src.amount !== null &&
+    src.amount !== '' &&
+    Number.isFinite(Number(src.amount))
+  ) {
     amountCents = Math.round(Number(src.amount) * 100);
   }
   amountCents = Math.trunc(amountCents || 0);
@@ -1073,7 +1137,19 @@ export function normalizeScopedPaymentIntent(
     return { ok: false, error: 'Payment amountCents must be greater than zero.' };
   }
 
-  const effectiveMaxCap = Math.max(100, Math.trunc(Number(src.maxCapCents ?? maxCapCents) || 25_000));
+  const rawPolicyCap = Number(maxCapCents);
+  const policyMaxCap = Number.isFinite(rawPolicyCap)
+    ? Math.max(0, Math.trunc(rawPolicyCap))
+    : 25_000;
+  const hasRequestedCap =
+    src.maxCapCents !== undefined &&
+    src.maxCapCents !== null &&
+    src.maxCapCents !== '' &&
+    Number.isFinite(Number(src.maxCapCents));
+  const requestedCap = hasRequestedCap
+    ? Math.max(0, Math.trunc(Number(src.maxCapCents)))
+    : policyMaxCap;
+  const effectiveMaxCap = Math.min(policyMaxCap, requestedCap);
   if (amountCents > effectiveMaxCap) {
     return {
       ok: false,
@@ -1083,9 +1159,10 @@ export function normalizeScopedPaymentIntent(
   }
 
   const currency = String(src.currency || 'USD').trim().toUpperCase().slice(0, 6) || 'USD';
-  const ttlMs = Math.max(60_000, Math.min(3_600_000, Number(src.ttlMs) || 10 * 60_000));
+  const rawTtl = Number(src.ttlMs);
+  const ttlMs = Math.max(60_000, Math.min(3_600_000, Number.isFinite(rawTtl) ? rawTtl : 10 * 60_000));
   const expiresAtIso = String(src.expiresAtIso || new Date(Date.now() + ttlMs).toISOString());
-  const intentId = String(src.intentId || `pi_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`).slice(0, 80);
+  const intentId = String(src.intentId || `pi_${Date.now().toString(36)}_${randomHexToken(4)}`).slice(0, 80);
 
   return {
     ok: true,
@@ -1117,7 +1194,7 @@ export async function evaluateDeterministicFinancialGuardrail({
 } = {}): Promise<FinancialGuardrailEvaluation> {
   const safeName = String(toolName || '').trim();
   const safeArgs = args && typeof args === 'object' ? args : {};
-  const haystack = `${safeName} ${Object.keys(safeArgs).join(' ')} ${String(safeArgs.rail || '')} ${String(safeArgs.action || '')}`;
+  const haystack = [safeName, ...collectFinancialHaystackTokens(safeArgs)].join(' ');
 
   for (const rail of PROHIBITED_RAIL_PATTERNS) {
     if (rail.re.test(haystack)) {
@@ -1133,7 +1210,12 @@ export async function evaluateDeterministicFinancialGuardrail({
 
   const isCommerce =
     COMMERCE_HINT_RE.test(safeName) ||
-    Boolean(safeArgs.merchantOrigin || safeArgs.amountCents !== undefined || safeArgs.paymentIntent);
+    Boolean(
+      safeArgs.merchantOrigin ||
+      safeArgs.amountCents !== undefined ||
+      safeArgs.paymentIntent ||
+      (safeArgs.amount !== undefined && Boolean(safeArgs.url || safeArgs.origin || safeArgs.currency))
+    );
 
   if (!isCommerce) {
     return {
@@ -1148,7 +1230,8 @@ export async function evaluateDeterministicFinancialGuardrail({
     ? safeArgs.paymentIntent
     : {
         merchantOrigin: safeArgs.merchantOrigin || safeArgs.url || safeArgs.origin || '',
-        amountCents: safeArgs.amountCents ?? safeArgs.amount,
+        amountCents: safeArgs.amountCents,
+        amount: safeArgs.amount,
         currency: safeArgs.currency || 'USD',
         description: safeArgs.description || safeArgs.item || safeName,
         maxCapCents,

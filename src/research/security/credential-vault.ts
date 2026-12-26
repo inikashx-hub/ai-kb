@@ -4,6 +4,9 @@
  * Express (Node.js), and Cloudflare Worker.
  */
 
+import { logSwallowed } from '../error-log.js';
+import { randomHexToken } from './primitives.js';
+
 export const CREDENTIAL_VAULT_META_KEY = 'credentialVaultEnc';
 export const CREDENTIAL_PROVIDERS = new Set(['builtin', 'onepassword']);
 export const CREDENTIAL_FIELD_TYPES = new Set(['username', 'password', 'totp']);
@@ -71,7 +74,8 @@ export function extractOriginSafe(rawUrl = ''): string {
     if (proto !== 'https:' && proto !== 'http:') return '';
     if (parsed.username || parsed.password) return '';
     return parsed.origin.toLowerCase();
-  } catch {
+  } catch (err) {
+    logSwallowed('credential-vault:extractOriginSafe', err);
     return '';
   }
 }
@@ -107,7 +111,7 @@ export function maskUsernameHint(rawUsername = ''): string {
   const clean = String(rawUsername || '').replace(/[\r\n\x00-\x1f]/g, '').trim();
   if (!clean) return '';
   const atIdx = clean.indexOf('@');
-  if (atIdx > 0) {
+  if (atIdx > 0 && atIdx < clean.length - 1) {
     const local = clean.slice(0, atIdx);
     const domain = clean.slice(atIdx + 1);
     const prefix = local.slice(0, Math.min(2, local.length));
@@ -152,9 +156,13 @@ export async function generateTotpCode(
   if (!secretBytes) {
     throw new Error('Invalid Base32 TOTP seed.');
   }
-  const stepSec = Math.max(10, Math.min(120, Math.trunc(Number(periodSec || 30))));
-  const outDigits = Math.max(6, Math.min(8, Math.trunc(Number(digits || 6))));
-  const epochSec = Math.floor(Number(nowMs) / 1000);
+  const rawPeriod = Number(periodSec);
+  const stepSec = Math.max(10, Math.min(120, Math.trunc(Number.isFinite(rawPeriod) && rawPeriod > 0 ? rawPeriod : 30)));
+  const rawDigits = Number(digits);
+  const outDigits = Math.max(6, Math.min(8, Math.trunc(Number.isFinite(rawDigits) && rawDigits > 0 ? rawDigits : 6)));
+  const rawNow = Number(nowMs);
+  const safeNowMs = Number.isFinite(rawNow) && rawNow >= 0 ? rawNow : Date.now();
+  const epochSec = Math.floor(safeNowMs / 1000);
   const counter = Math.floor(epochSec / stepSec);
   const validForSec = stepSec - (epochSec % stepSec);
 
@@ -206,13 +214,18 @@ export function parseOpReference(raw = ''): ParsedOpReference {
 }
 
 function makeCredId(prefix = 'cred'): string {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return `${prefix}-${Date.now().toString(36)}-${randomHexToken(4)}`;
+}
+
+function safeIsoString(ms: unknown): string {
+  const raw = Number(ms);
+  return new Date(Number.isFinite(raw) ? raw : Date.now()).toISOString();
 }
 
 export function createEmptyCredentialVault(nowMs = Date.now()): CredentialVaultStore {
   return {
     version: 1,
-    updatedAt: new Date(nowMs).toISOString(),
+    updatedAt: safeIsoString(nowMs),
     entries: [],
   };
 }
@@ -242,7 +255,7 @@ export function normalizeCredentialEntryInput(
       .trim()
       .replace(/[^a-zA-Z0-9_-]/g, '')
       .slice(0, 64) || makeCredId();
-  const nowIso = new Date(nowMs).toISOString();
+  const nowIso = safeIsoString(nowMs);
 
   if (provider === 'onepassword') {
     const opVaultId = String(input.opVaultId ?? existing?.opVaultId ?? '').trim().slice(0, 128);
@@ -395,7 +408,7 @@ export function upsertCredentialEntryInVault(
   } else {
     vault.entries.unshift(res.entry);
   }
-  vault.updatedAt = new Date(nowMs).toISOString();
+  vault.updatedAt = safeIsoString(nowMs);
   return {
     ok: true,
     entry: res.entry,
@@ -415,7 +428,7 @@ export function deleteCredentialEntryFromVault(
   vault.entries = vault.entries.filter(e => e.id !== cleanId);
   const removed = vault.entries.length < prevLen;
   if (removed) {
-    vault.updatedAt = new Date(nowMs).toISOString();
+    vault.updatedAt = safeIsoString(nowMs);
   }
   return { ok: true, removed, vault };
 }
@@ -472,7 +485,9 @@ export function parseOnePasswordConnectConfig(env: Record<string, any> = {}) {
       if (u.protocol === 'https:' || (u.protocol === 'http:' && isLocal)) {
         validHost = u.origin;
       }
-    } catch {}
+    } catch (err) {
+      logSwallowed('credential-vault:parseOnePasswordConnectConfig', err);
+    }
   }
   return {
     serviceAccountConfigured: Boolean(saToken),
@@ -491,19 +506,28 @@ async function connectApiFetchJson(
   if (!host || !token) {
     throw new Error('1Password Connect server (OP_CONNECT_HOST / OP_CONNECT_TOKEN) is not configured.');
   }
+  const rawTimeout = Number(timeoutMs);
+  const safeTimeoutMs =
+    Number.isFinite(rawTimeout) && rawTimeout > 0
+      ? Math.max(100, Math.min(60_000, Math.trunc(rawTimeout)))
+      : 10_000;
   const resp = await fetchImpl(`${host}${apiPath}`, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/json',
     },
-    signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined,
+    signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(safeTimeoutMs) : undefined,
   });
-  const text = await resp.text().catch(() => '');
+  const text = await resp.text().catch((err) => {
+    logSwallowed('credential-vault:opConnectFetchJson:text', err);
+    return '';
+  });
   let data: any = null;
   try {
     data = JSON.parse(text || 'null');
-  } catch {
+  } catch (err) {
+    logSwallowed('credential-vault:opConnectFetchJson:json', err);
     data = null;
   }
   if (!resp.ok) {
@@ -529,8 +553,11 @@ export async function listConnectItems({
   host = '',
   token = '',
   vaultId = '',
+  maxItems = 120,
   fetchImpl = fetch,
-}: { host?: string; token?: string; vaultId?: string; fetchImpl?: typeof fetch } = {}) {
+}: { host?: string; token?: string; vaultId?: string; maxItems?: number; fetchImpl?: typeof fetch } = {}) {
+  const rawLimit = Number(maxItems);
+  const itemLimit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(10_000, Math.trunc(rawLimit)) : 120;
   const vaults = vaultId
     ? [{ id: String(vaultId).trim(), name: String(vaultId).trim() }]
     : await listConnectVaults({ host, token, fetchImpl });
@@ -542,7 +569,7 @@ export async function listConnectItems({
     vaultName: string;
     allowedOrigins: string[];
   }> = [];
-  for (const v of vaults.slice(0, 8)) {
+  for (const v of vaults.slice(0, 16)) {
     if (!v.id) continue;
     const rows = await connectApiFetchJson(host, token, `/v1/vaults/${encodeURIComponent(v.id)}/items`, { fetchImpl });
     for (const item of Array.isArray(rows) ? rows : []) {
@@ -557,9 +584,9 @@ export async function listConnectItems({
         vaultName: v.name,
         allowedOrigins: [...new Set(urls)],
       });
-      if (itemsOut.length >= 120) break;
+      if (itemsOut.length >= itemLimit) break;
     }
-    if (itemsOut.length >= 120) break;
+    if (itemsOut.length >= itemLimit) break;
   }
   return itemsOut;
 }
@@ -590,7 +617,9 @@ export function extractCredentialsFromConnectItem(item: Record<string, any> = {}
           const parsed = new URL(val);
           const s = parsed.searchParams.get('secret') || '';
           if (s) totpSecret = s;
-        } catch {}
+        } catch (err) {
+          logSwallowed('credential-vault:extractCredentialsFromConnectItem:otpauth', err);
+        }
       } else if (isValidBase32TotpSeed(val)) {
         totpSecret = val;
       }
@@ -624,7 +653,7 @@ export async function resolveConnectItemCredentials({
     const matchedVault = vaults.find(v => v.id === parsedRef.vault || v.name.toLowerCase() === parsedRef.vault.toLowerCase());
     if (!matchedVault) throw new Error(`1Password vault "${parsedRef.vault}" not found.`);
     targetVault = matchedVault.id;
-    const items = await listConnectItems({ host, token, vaultId: targetVault, fetchImpl });
+    const items = await listConnectItems({ host, token, vaultId: targetVault, maxItems: 5000, fetchImpl });
     const matchedItem = items.find(i => i.id === parsedRef.item || i.title.toLowerCase() === parsedRef.item.toLowerCase());
     if (!matchedItem) throw new Error(`1Password item "${parsedRef.item}" not found in vault.`);
     targetItem = matchedItem.id;

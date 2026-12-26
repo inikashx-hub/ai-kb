@@ -97,7 +97,8 @@ export function normalizeAndValidateKey(pathname) {
     /^workspace\/audio-notes\/[a-zA-Z0-9._-]+\.(mp3|webm|wav|json)$/i.test(key) ||
     /^workspace\/vm-snapshots\/[a-zA-Z0-9._-]+\.(tar\.gz\.enc|tar\.zst\.enc|json)$/i.test(key) ||
     /^workspace\/browser-profiles\/[a-zA-Z0-9._-]+\.(tar\.gz\.enc|tar\.zst\.enc|json)$/i.test(key) ||
-    /^workspace\/(notes|tracks|state-backup|schedule_digest)\.json$/i.test(key);
+    /^workspace\/(notes|tracks|state-backup|schedule_digest)\.json$/i.test(key) ||
+    /^workspace\/token_vault\.enc\.json$/i.test(key);
 
   if (isPrivateWorkspace) {
     return { status: "ok", scope: "private_workspace", workspaceId: "default", writable: true, key, segs: decodedSegs };
@@ -114,7 +115,8 @@ export function normalizeAndValidateKey(pathname) {
       /^audio-notes\/[a-zA-Z0-9._-]+\.(mp3|webm|wav|json)$/i.test(subKey) ||
       /^vm-snapshots\/[a-zA-Z0-9._-]+\.(tar\.gz\.enc|tar\.zst\.enc|json)$/i.test(subKey) ||
       /^browser-profiles\/[a-zA-Z0-9._-]+\.(tar\.gz\.enc|tar\.zst\.enc|json)$/i.test(subKey) ||
-      /^(notes|tracks|state-backup|schedule_digest)\.json$/i.test(subKey);
+      /^(notes|tracks|state-backup|schedule_digest)\.json$/i.test(subKey) ||
+      /^token_vault\.enc\.json$/i.test(subKey);
     if (isTenantPrivate) {
       return { status: "ok", scope: "private_workspace", workspaceId, writable: true, key, segs: decodedSegs };
     }
@@ -166,6 +168,43 @@ function kvTtlFor(key, scope) {
     return 604800; // 7 days
   }
   return 3600; // 1 hour
+}
+
+function shouldCacheInKv(key) {
+  const low = key.toLowerCase();
+  if (
+    low.startsWith("workspace/vm-snapshots/") ||
+    low.startsWith("workspace/browser-profiles/") ||
+    /^tenants\/[^/]+\/(vm-snapshots|browser-profiles)\//.test(low)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function getEdgeCache(env) {
+  const c = env?.__CACHE || globalThis.caches?.default;
+  if (c && typeof c.match === "function" && typeof c.put === "function") return c;
+  return null;
+}
+
+function buildEdgeCacheKey(url) {
+  return new Request(`${url.origin}${url.pathname}`, { method: "GET" });
+}
+
+function isPlaceholderBucket(bucket) {
+  const b = String(bucket || "").trim();
+  return !b || /^your-/i.test(b);
+}
+
+function isPublicEdgeCacheable(scope) {
+  return scope === "public_bundle" || scope === "share";
+}
+
+function logEdgeError(scope, err) {
+  if (globalThis.__AIKB_DEBUG_ERRORS === true && typeof console !== "undefined" && typeof console.debug === "function") {
+    console.debug(`[worker-b2:${scope}]`, err instanceof Error ? err.message : String(err));
+  }
 }
 
 function buildCorsHeaders(request, env, isPrivateOrWrite) {
@@ -355,6 +394,7 @@ export default {
           ok: true,
           service: "ai-kb-b2",
           kvEnabled: Boolean(env.KB_CACHE),
+          b2Configured: Boolean(env.B2_ENDPOINT && env.B2_KEY_ID && env.B2_APP_KEY && !isPlaceholderBucket(env.B2_BUCKET)),
           vaultAuthConfigured: Boolean(String(env.VAULT_SECRET || "").trim()),
         },
         200,
@@ -370,6 +410,13 @@ export default {
 
     if (!env.B2_ENDPOINT || !env.B2_BUCKET || !env.B2_KEY_ID || !env.B2_APP_KEY) {
       return new Response("Missing B2 environment variables", { status: 500, headers: corsHeaders });
+    }
+    if (isPlaceholderBucket(env.B2_BUCKET)) {
+      return jsonResponse(
+        { error: "B2_BUCKET is still set to a placeholder in workers/worker-b2/wrangler.toml" },
+        503,
+        corsHeaders
+      );
     }
 
     const { key, segs, scope, writable } = parsed;
@@ -389,7 +436,24 @@ export default {
     }
 
     const kvKey = `b2:${key}`;
-    const canKv = Boolean(env.KB_CACHE) && kvKey.length <= 512;
+    const canKv = Boolean(env.KB_CACHE) && kvKey.length <= 512 && shouldCacheInKv(key);
+    const edgeCache = isPublicEdgeCacheable(scope) ? getEdgeCache(env) : null;
+    const edgeCacheKey = edgeCache ? buildEdgeCacheKey(url) : null;
+    const storeInEdgeCache = (buf, meta) => {
+      if (!edgeCache || !edgeCacheKey || !isPublicEdgeCacheable(scope)) return;
+      const cacheHeaders = new Headers({
+        ...corsHeaders,
+        "Content-Type": meta.contentType,
+        "Accept-Ranges": "bytes",
+        "Cache-Control": cacheControlFor(key, scope),
+        "Content-Length": String(buf.byteLength),
+      });
+      if (meta.etag) cacheHeaders.set("ETag", meta.etag);
+      const cacheResp = new Response(buf.slice(0), { status: 200, headers: cacheHeaders });
+      ctx.waitUntil(
+        Promise.resolve(edgeCache.put(edgeCacheKey, cacheResp)).catch((err) => logEdgeError("edge_put", err))
+      );
+    };
 
     if (request.method === "PUT") {
       const contentLenHdr = Number(request.headers.get("Content-Length") || 0);
@@ -422,7 +486,16 @@ export default {
             metadata: { contentType, etag },
           });
           kvCached = true;
-        } catch {}
+        } catch (err) {
+          logEdgeError("kv_put", err);
+        }
+      }
+      if (edgeCache && edgeCacheKey && typeof edgeCache.delete === "function") {
+        try {
+          await edgeCache.delete(edgeCacheKey);
+        } catch (err) {
+          logEdgeError("edge_delete", err);
+        }
       }
 
       return jsonResponse(
@@ -453,28 +526,64 @@ export default {
       if (canKv) {
         try {
           await env.KB_CACHE.delete(kvKey);
-        } catch {}
+        } catch (err) {
+          logEdgeError("kv_delete", err);
+        }
+      }
+      if (edgeCache && edgeCacheKey && typeof edgeCache.delete === "function") {
+        try {
+          await edgeCache.delete(edgeCacheKey);
+        } catch (err) {
+          logEdgeError("edge_delete", err);
+        }
       }
       return jsonResponse({ ok: true, key, deleted: true }, 200, corsHeaders);
     }
 
-    // GET / HEAD read path with KV read-through cache
-    if (canKv) {
+    const rangeHeader = request.headers.get("Range");
+
+    // Check Cloudflare Edge Cache (caches.default) for public full GETs before consuming KV read quota
+    if (edgeCache && edgeCacheKey && request.method === "GET" && !rangeHeader) {
+      try {
+        const edgeHit = await edgeCache.match(edgeCacheKey);
+        if (edgeHit) {
+          const hitHeaders = new Headers(edgeHit.headers);
+          for (const [k, v] of Object.entries(corsHeaders)) hitHeaders.set(k, v);
+          if (!hitHeaders.get("Cache-Control")) hitHeaders.set("Cache-Control", cacheControlFor(key, scope));
+          hitHeaders.set("X-KB-Cache", "EDGE-HIT");
+          const etag = hitHeaders.get("ETag") || "";
+          const inm = request.headers.get("If-None-Match");
+          if (inm && etag && inm === etag) {
+            edgeHit.body?.cancel?.().catch?.(() => {});
+            return new Response(null, { status: 304, headers: hitHeaders });
+          }
+          return new Response(edgeHit.body, { status: 200, headers: hitHeaders });
+        }
+      } catch (err) {
+        logEdgeError("edge_match", err);
+      }
+    }
+
+    // GET read path with KV read-through cache (skip full-buffer KV reads for HEAD to save RAM/CPU)
+    if (canKv && request.method === "GET") {
       try {
         const cached = await env.KB_CACHE.getWithMetadata(kvKey, { type: "arrayBuffer" });
         if (cached && cached.value && cached.metadata) {
+          if (!rangeHeader) storeInEdgeCache(cached.value, cached.metadata);
           return serveFromBuffer(cached.value, cached.metadata, request, key, scope, "HIT", corsHeaders);
         }
-      } catch {}
+      } catch (err) {
+        logEdgeError("kv_get", err);
+      }
     }
 
-    const rangeHeader = request.headers.get("Range");
-    const fetchFullForKv = canKv && request.method === "GET";
-    let b2Resp = await fetchB2(request.method, segs, env, {
+    // Forward Range directly to B2 on cache miss to avoid double-fetching >20 MiB files or buffering full blobs
+    const fetchFullForKv = canKv && request.method === "GET" && !rangeHeader;
+    const b2Resp = await fetchB2(request.method, segs, env, {
       rangeHeader: fetchFullForKv ? null : rangeHeader,
     });
 
-    if (b2Resp.ok && fetchFullForKv) {
+    if (b2Resp.status === 200 && canKv && request.method === "GET") {
       const contentLen = Number(b2Resp.headers.get("Content-Length") || 0);
       if (contentLen > 0 && contentLen <= MAX_KV_BYTES) {
         const buf = await b2Resp.arrayBuffer();
@@ -485,11 +594,8 @@ export default {
         ctx.waitUntil(
           env.KB_CACHE.put(kvKey, buf, { expirationTtl: kvTtlFor(key, scope), metadata: meta }).catch(() => {})
         );
+        if (!rangeHeader) storeInEdgeCache(buf, meta);
         return serveFromBuffer(buf, meta, request, key, scope, "MISS", corsHeaders);
-      }
-      if (rangeHeader) {
-        b2Resp.body?.cancel?.().catch?.(() => {});
-        b2Resp = await fetchB2("GET", segs, env, { rangeHeader });
       }
     }
 
@@ -497,7 +603,23 @@ export default {
     for (const [k, v] of Object.entries(corsHeaders)) respHeaders.set(k, v);
     respHeaders.set("Content-Type", inferContentType(key, b2Resp.headers.get("Content-Type")));
     respHeaders.set("X-KB-Cache", "BYPASS");
-    if (b2Resp.ok) respHeaders.set("Cache-Control", cacheControlFor(key, scope));
+    if (b2Resp.ok) {
+      respHeaders.set("Cache-Control", cacheControlFor(key, scope));
+      const etag = b2Resp.headers.get("ETag") || "";
+      const inm = request.headers.get("If-None-Match");
+      if (inm && etag && inm === etag && b2Resp.status === 200) {
+        b2Resp.body?.cancel?.().catch?.(() => {});
+        return new Response(null, { status: 304, headers: respHeaders });
+      }
+      const bypassLen = Number(b2Resp.headers.get("Content-Length") || 0);
+      if (edgeCache && edgeCacheKey && request.method === "GET" && b2Resp.status === 200 && !rangeHeader && bypassLen > 0 && bypassLen <= MAX_KV_BYTES) {
+        const cacheCopy = new Response(b2Resp.body, { status: 200, headers: respHeaders });
+        ctx.waitUntil(
+          Promise.resolve(edgeCache.put(edgeCacheKey, cacheCopy.clone())).catch((err) => logEdgeError("edge_put_bypass", err))
+        );
+        return cacheCopy;
+      }
+    }
 
     return new Response(b2Resp.body, { status: b2Resp.status, statusText: b2Resp.statusText, headers: respHeaders });
   },

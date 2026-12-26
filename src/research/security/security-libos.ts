@@ -55,8 +55,23 @@ export function isPrivilegedTrustRole(role = ''): boolean {
   return LIBOS_PRIVILEGED_REPLAY_ROLES.has(normalizeTrustRole(role, 'self_authored'));
 }
 
+function normalizeRelWorkspacePath(raw = ''): string {
+  const unix = String(raw || '').replace(/\x00/g, '').trim().replace(/\\/g, '/');
+  if (!unix) return '';
+  const stack: string[] = [];
+  for (const seg of unix.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (stack.length > 0) stack.pop();
+      continue;
+    }
+    stack.push(seg);
+  }
+  return stack.join('/');
+}
+
 export function classifyWorkspaceArtifactKind(relPath = ''): 'workspace_file' | 'workspace_skill' | 'workspace_script' {
-  const norm = String(relPath || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  const norm = normalizeRelWorkspacePath(relPath);
   if (!norm) return 'workspace_file';
   if (SKILL_PATH_RE.test(norm)) return 'workspace_skill';
   if (EXECUTABLE_SCRIPT_PATH_RE.test(norm)) return 'workspace_script';
@@ -89,8 +104,10 @@ export function computeEvidenceHashSync(entryPayload: Record<string, unknown> = 
 export function normalizeEvidenceEntry(raw: unknown = {}, prevEvidenceHashFallback = LIBOS_GENESIS_EVIDENCE_HASH) {
   const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const runId = clampCleanStr(src.runId || '', 64);
-  const seq = Math.max(1, Number.parseInt(String(src.seq ?? 1), 10) || 1);
-  const round = Math.max(0, Number.parseInt(String(src.round ?? 0), 10) || 0);
+  const rawSeq = Number(src.seq);
+  const seq = Number.isFinite(rawSeq) ? Math.max(1, Math.trunc(rawSeq)) : 1;
+  const rawRound = Number(src.round);
+  const round = Number.isFinite(rawRound) ? Math.max(0, Math.trunc(rawRound)) : 0;
   const plane = clampCleanStr(src.plane || 'evidence', 32) || 'evidence';
   const eventKind = clampCleanStr(src.eventKind || src.kind || 'step', 48) || 'step';
   const toolName = clampCleanStr(src.toolName || '', 120);
@@ -352,10 +369,16 @@ export function createArtifactProvenanceRecord({
   endorsedAt = '',
   createdAt = '',
 }: LibOsArtifactProvenanceInput = {}) {
-  const cleanKey = clampCleanStr(artifactKey, 240);
-  const resolvedKind = artifactKind
-    ? clampCleanStr(artifactKind, 48)
-    : classifyWorkspaceArtifactKind(cleanKey);
+  const rawKey = clampCleanStr(artifactKey, 240);
+  const cleanKey = normalizeRelWorkspacePath(rawKey) || rawKey;
+  const pathKind = classifyWorkspaceArtifactKind(cleanKey);
+  const requestedKind = artifactKind ? clampCleanStr(artifactKind, 48) : '';
+  const resolvedKind =
+    pathKind === 'workspace_skill'
+      ? 'workspace_skill'
+      : pathKind === 'workspace_script' && (!requestedKind || requestedKind === 'workspace_file')
+        ? 'workspace_script'
+        : requestedKind || pathKind;
   const normAuthor = normalizeTrustRole(authorRole, 'worker');
   const isEndorsed = Boolean(endorsed && (endorsementId || endorsedBy));
   const isSelfAuthored = selfAuthored !== false;
@@ -482,12 +505,14 @@ export function normalizeArtifactProvenanceRecord(rawInput: unknown = null) {
     createdAt: clampCleanStr(raw.createdAt || '', 48),
   };
   const expectedProvenanceHash = sha256HexSync(canonicalizeJson(buildProvenanceHashSeed(base)));
+  const rawHadStoredFlag = typeof raw.hasStoredProvenanceHash === 'boolean' ? raw.hasStoredProvenanceHash : true;
   const storedProvenanceHash = normalizeSha256Hex(String(raw.provenanceHash || ''), '');
+  const hasStoredProvenanceHash = rawHadStoredFlag && Boolean(storedProvenanceHash);
   return {
     ...base,
     provenanceHash: storedProvenanceHash || expectedProvenanceHash,
     expectedProvenanceHash,
-    hasStoredProvenanceHash: Boolean(storedProvenanceHash),
+    hasStoredProvenanceHash,
   };
 }
 
@@ -514,14 +539,16 @@ export function verifyArtifactProvenanceSync(rawRecord: unknown = null, {
     };
   }
 
-  if (norm.hasStoredProvenanceHash && norm.provenanceHash !== norm.expectedProvenanceHash) {
+  if (!norm.hasStoredProvenanceHash || norm.provenanceHash !== norm.expectedProvenanceHash) {
     return {
       ok: false,
       valid: false,
       tampered: true,
       missing: false,
       privilegeEscalationDetected: false,
-      reason: `Provenance hash mismatch for "${norm.artifactKey}" (manifest tampered).`,
+      reason: norm.hasStoredProvenanceHash
+        ? `Provenance hash mismatch for "${norm.artifactKey}" (manifest tampered).`
+        : `Missing provenance hash for "${norm.artifactKey}" (unverified or tampered manifest).`,
       record: norm,
     };
   }
@@ -644,11 +671,23 @@ export function normalizeWorkspaceProvenanceManifest(raw: unknown = null) {
   const rawArtifacts = src.artifacts && typeof src.artifacts === 'object' && !Array.isArray(src.artifacts)
     ? (src.artifacts as Record<string, unknown>)
     : (src.files && typeof src.files === 'object' && !Array.isArray(src.files) ? (src.files as Record<string, unknown>) : {});
-  const artifacts: Record<string, NormalizedArtifactProvenanceRecord> = {};
-  for (const [k, v] of Object.entries(rawArtifacts).slice(-300)) {
+  const normalized: Array<{ rec: NormalizedArtifactProvenanceRecord; idx: number }> = [];
+  let idx = 0;
+  for (const [k, v] of Object.entries(rawArtifacts)) {
     const val = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
     const norm = normalizeArtifactProvenanceRecord(val ? { ...val, artifactKey: val.artifactKey || k } : null);
-    if (norm) artifacts[norm.artifactKey] = norm;
+    if (norm) normalized.push({ rec: norm, idx });
+    idx += 1;
+  }
+  normalized.sort((a, b) => {
+    if (a.rec.createdAt < b.rec.createdAt) return -1;
+    if (a.rec.createdAt > b.rec.createdAt) return 1;
+    return a.idx - b.idx;
+  });
+  const kept = normalized.length > 300 ? normalized.slice(-300) : normalized;
+  const artifacts: Record<string, NormalizedArtifactProvenanceRecord> = {};
+  for (const { rec } of kept) {
+    artifacts[rec.artifactKey] = rec;
   }
   return {
     version: LIBOS_SUBSTRATE_VERSION,
@@ -659,7 +698,9 @@ export function normalizeWorkspaceProvenanceManifest(raw: unknown = null) {
 
 export function upsertWorkspaceArtifactProvenance(manifest: unknown = null, recordInput: LibOsArtifactProvenanceInput = {}) {
   const normManifest = normalizeWorkspaceProvenanceManifest(manifest);
-  const existing = normManifest.artifacts[clampCleanStr(recordInput.artifactKey || recordInput.path || '', 240)];
+  const rawLookupKey = clampCleanStr(recordInput.artifactKey || recordInput.path || '', 240);
+  const normLookupKey = normalizeRelWorkspacePath(rawLookupKey) || rawLookupKey;
+  const existing = normManifest.artifacts[normLookupKey] || normManifest.artifacts[rawLookupKey];
   const rec = createArtifactProvenanceRecord({
     ...recordInput,
     tainted: Boolean(recordInput.tainted || (existing?.tainted && !recordInput.endorsed)),
@@ -743,20 +784,54 @@ export function bindMemoryProvenanceSync({
   });
 }
 
+function collectCommandPathTargets(rawCmd: unknown, seenTargets: Set<string>, forceTokenize = false) {
+  const text = String(rawCmd ?? '').trim();
+  if (!text) return;
+  const shouldTokenize = forceTokenize || /[\s;|&()<>'"\n\r\t]/.test(text);
+  const rawTokens = shouldTokenize ? text.split(/[\s;|&()<>'"`\n\r\t]+/) : [text];
+  for (const tok of rawTokens) {
+    let clean = tok.replace(/^['"]+|['"]+$/g, '').trim();
+    if (!clean) continue;
+    if (clean.startsWith('-')) {
+      const eqIdx = clean.indexOf('=');
+      if (eqIdx > 0 && eqIdx < clean.length - 1) {
+        clean = clean.slice(eqIdx + 1).replace(/^['"]+|['"]+$/g, '').trim();
+      } else {
+        continue;
+      }
+    }
+    const norm = normalizeRelWorkspacePath(clean);
+    if (norm) seenTargets.add(norm);
+  }
+}
+
 function extractScriptTargetsFromArgs(toolName = '', args: Record<string, unknown> = {}): string[] {
-  const targets: string[] = [];
+  const seenTargets = new Set<string>();
   if (toolName === 'vm_write_file' || toolName === 'vm_edit_file' || toolName === 'vm_read_file') {
-    const p = String(args?.path || '').trim().replace(/^\.\//, '').replace(/\\/g, '/');
-    if (p) targets.push(p);
-  } else if (toolName === 'vm_exec') {
+    const p = normalizeRelWorkspacePath(String(args?.path || ''));
+    if (p) seenTargets.add(p);
+  } else if (toolName === 'load_workspace_skill' || toolName === 'replay_workspace_script') {
+    for (const candidate of [args?.path, args?.skillPath, args?.scriptPath, args?.file, args?.target]) {
+      const p = normalizeRelWorkspacePath(String(candidate || ''));
+      if (p) seenTargets.add(p);
+    }
+  } else if (toolName === 'vm_exec' || toolName === 'bash') {
+    collectCommandPathTargets(args?.command, seenTargets);
+    collectCommandPathTargets(args?.script, seenTargets, true);
     const rawArgs = Array.isArray(args?.args) ? args.args : [];
+    let nextIsShellPayload = false;
     for (const item of rawArgs) {
-      const s = String(item || '').trim().replace(/^\.\//, '').replace(/\\/g, '/');
-      if (!s || s.startsWith('-')) continue;
-      targets.push(s);
+      const s = String(item || '').trim();
+      if (!s) continue;
+      if (s === '-c' || s === '-lc' || s === '-ic' || s === '-xc' || s === '--command') {
+        nextIsShellPayload = true;
+        continue;
+      }
+      collectCommandPathTargets(s, seenTargets, nextIsShellPayload);
+      nextIsShellPayload = false;
     }
   }
-  return targets;
+  return Array.from(seenTargets);
 }
 
 export interface LibOsAdmissionInput {
@@ -813,6 +888,28 @@ export function evaluateLibOsOperationAdmission({
     }
   }
 
+  const manifestByNormKey = new Map<string, NormalizedArtifactProvenanceRecord>();
+  if (manifest) {
+    for (const [k, rec] of Object.entries(manifest.artifacts)) {
+      manifestByNormKey.set(k, rec);
+      const nk = normalizeRelWorkspacePath(k);
+      if (nk && !manifestByNormKey.has(nk)) {
+        manifestByNormKey.set(nk, rec);
+      }
+    }
+  }
+
+  const contentsByNormKey = new Map<string, unknown>();
+  if (targetContentsByPath && typeof targetContentsByPath === 'object') {
+    for (const [k, v] of Object.entries(targetContentsByPath)) {
+      contentsByNormKey.set(k, v);
+      const nk = normalizeRelWorkspacePath(k);
+      if (nk && !contentsByNormKey.has(nk)) {
+        contentsByNormKey.set(nk, v);
+      }
+    }
+  }
+
   const ifcFlow = (ifcState || meta?.ifcState)
     ? evaluateIfcToolFlow({ toolName: cleanTool, args: safeArgs, effectClasses, meta, ifcState })
     : null;
@@ -821,7 +918,7 @@ export function evaluateLibOsOperationAdmission({
     const relPath = targets[0] || '';
     const artKind = classifyWorkspaceArtifactKind(relPath);
     const existing = (targetArtifactProvenance ? normalizeArtifactProvenanceRecord(targetArtifactProvenance) : null)
-      || (manifest && relPath ? manifest.artifacts[relPath] ?? null : null);
+      || (relPath ? manifestByNormKey.get(relPath) ?? null : null);
     if (existing && claimedTrustRole && isPrivilegedTrustRole(claimedTrustRole) && !existing.endorsed && !confirmed) {
       return {
         decision: 'block',
@@ -847,26 +944,40 @@ export function evaluateLibOsOperationAdmission({
     cleanTool === 'replay_workspace_script';
   const isPrivilegedSkillRead = Boolean(
     cleanTool === 'vm_read_file' &&
-    (claimedTrustRole || (manifest && targets.some(p => manifest.artifacts[p]?.artifactKind === 'workspace_skill' || classifyWorkspaceArtifactKind(p) === 'workspace_skill')))
+    (claimedTrustRole || (manifest && targets.some(p => {
+      const rec = manifestByNormKey.get(p);
+      return rec?.artifactKind === 'workspace_skill' || classifyWorkspaceArtifactKind(p) === 'workspace_skill';
+    })))
   );
 
   if (isExecTool || isPrivilegedSkillRead) {
-    const provenanceRecords: Array<NonNullable<ReturnType<typeof normalizeArtifactProvenanceRecord>>> = [];
+    const provenanceRecords: NormalizedArtifactProvenanceRecord[] = [];
+    const seenRecKeys = new Set<string>();
     if (targetArtifactProvenance) {
       const n = normalizeArtifactProvenanceRecord(targetArtifactProvenance);
-      if (n) provenanceRecords.push(n);
+      if (n) {
+        provenanceRecords.push(n);
+        seenRecKeys.add(normalizeRelWorkspacePath(n.artifactKey) || n.artifactKey);
+      }
     }
     if (manifest) {
       for (const p of targets) {
-        if (manifest.artifacts[p]) provenanceRecords.push(manifest.artifacts[p]);
+        const matched = manifestByNormKey.get(p);
+        if (matched) {
+          const mk = normalizeRelWorkspacePath(matched.artifactKey) || matched.artifactKey;
+          if (!seenRecKeys.has(mk)) {
+            provenanceRecords.push(matched);
+            seenRecKeys.add(mk);
+          }
+        }
       }
     }
 
     for (const rec of provenanceRecords) {
-      const actualContent =
-        targetContentsByPath && typeof targetContentsByPath === 'object' && targetContentsByPath[rec.artifactKey] !== undefined
-          ? targetContentsByPath[rec.artifactKey]
-          : undefined;
+      const normKey = normalizeRelWorkspacePath(rec.artifactKey);
+      const actualContent = contentsByNormKey.has(rec.artifactKey)
+        ? contentsByNormKey.get(rec.artifactKey)
+        : (normKey && contentsByNormKey.has(normKey) ? contentsByNormKey.get(normKey) : undefined);
       const ver = verifyArtifactProvenanceSync(rec, {
         actualContent,
         claimedTrustRole,
@@ -902,7 +1013,10 @@ export function evaluateLibOsOperationAdmission({
         };
       }
 
-      if (!isExecTool) continue;
+      const isSkillConfinedRead =
+        isPrivilegedSkillRead &&
+        (rec.artifactKind === 'workspace_skill' || classifyWorkspaceArtifactKind(rec.artifactKey) === 'workspace_skill');
+      if (!isExecTool && !isSkillConfinedRead) continue;
 
       const isCrossRunReplay = Boolean(
         rec.selfAuthored &&

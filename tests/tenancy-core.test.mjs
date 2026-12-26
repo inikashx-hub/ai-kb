@@ -79,10 +79,15 @@ test('tenancy-core: tenant sanitization, workspace seal key isolation, and Cloud
   const keyA = deriveWorkspaceSealKeyHex('master-secret', 'ws-a');
   const keyA2 = deriveWorkspaceSealKeyHex('master-secret', 'ws-a');
   const keyB = deriveWorkspaceSealKeyHex('master-secret', 'ws-b');
+  const keyOtherSecret = deriveWorkspaceSealKeyHex('other-secret', 'ws-a');
+  const keyAmb1 = deriveWorkspaceSealKeyHex('c', 'a_b');
+  const keyAmb2 = deriveWorkspaceSealKeyHex('b_c', 'a');
   assert.equal(keyA.length, 64);
   assert.match(keyA, /^[0-9a-f]{64}$/);
   assert.equal(keyA, keyA2);
   assert.notEqual(keyA, keyB);
+  assert.notEqual(keyA, keyOtherSecret);
+  assert.notEqual(keyAmb1, keyAmb2);
 
   assert.equal(
     resolveCloudflareWorkspaceId({

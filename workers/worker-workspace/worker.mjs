@@ -489,6 +489,14 @@ import {
   validateAndSanitizeExtractedPayload,
 } from "../../web/lib/capability-isolation-core.mjs";
 import { logSwallowed } from './lib/error-log.mjs';
+import {
+  checkEdgeRateLimit,
+  classifyEdgeGuardPolicy,
+  createEdgeRateLimiter,
+  extractTurnstileToken,
+  getClientIp,
+  verifyTurnstileToken,
+} from './lib/edge-guards.mjs';
 
 const VALID_JOB_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const VALID_RUN_ID_RE = /^[a-zA-Z0-9_-]{6,80}$/;
@@ -501,11 +509,12 @@ const DEFAULT_PAGES_ORIGIN = "https://inikashx-hub.github.io/ai-kb";
 const DEFAULT_ALLOWED_ORIGINS = [
   "https://ai-kb.inikashx.workers.dev",
   "https://inikashx-hub.github.io",
-  "https://ais-dev-nbddc6zhmgy4wgpz4h64oj-459884315710.asia-northeast1.run.app",
-  "https://ais-pre-nbddc6zhmgy4wgpz4h64oj-459884315710.asia-northeast1.run.app",
+  "https://ais-dev-wwbkparw2bi6cyylrz7eys-136972192150.asia-southeast1.run.app",
+  "https://ais-pre-wwbkparw2bi6cyylrz7eys-136972192150.asia-southeast1.run.app",
   "http://localhost:3000",
   "http://127.0.0.1:3000",
 ];
+const edgeRateLimiter = createEdgeRateLimiter({ maxEntries: 2048 });
 const MAX_JOB_TEXT_CHARS = 240_000;
 const ARTIFACT_OFFLOAD_THRESHOLD_BYTES = 10 * 1024;
 const EDGE_BUILTIN_MCP_ID = "edge-study-vault";
@@ -661,6 +670,15 @@ async function verifyWorkspaceAuth(request, env) {
 
   const secret = String(env.WORKSPACE_AUTH_SECRET || "").trim();
   if (!provided && sessionCookie) {
+    const dot = sessionCookie.indexOf(".");
+    if (dot <= 0 || dot >= sessionCookie.length - 1 || sessionCookie.indexOf(".", dot + 1) !== -1) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    const signingSecret = String(env.SESSION_SIGNING_SECRET || env.WORKSPACE_AUTH_SECRET || "").trim();
+    if (signingSecret) {
+      const ver = await verifySignedSessionToken(sessionCookie, signingSecret);
+      if (!ver.ok) return { ok: false, reason: "unauthorized" };
+    }
     return { ok: true, mode: "cookie", cookieToken: sessionCookie };
   }
   if (!secret) return { ok: false, reason: "missing_secret" };
@@ -669,9 +687,9 @@ async function verifyWorkspaceAuth(request, env) {
   return { ok, mode: "bearer", reason: ok ? "ok" : "unauthorized" };
 }
 
-async function callB2Vault(env, keyPath, { method = "GET", body = null, contentType = "" } = {}) {
+async function callB2Vault(env, keyPath, { method = "GET", body = null, contentType = "", headers: extraHeaders = null } = {}) {
   const cleanKey = String(keyPath || "").replace(/^\/+/, "");
-  const headers = new Headers();
+  const headers = new Headers(extraHeaders || undefined);
   if (env.VAULT_SECRET) headers.set("X-Vault-Token", String(env.VAULT_SECRET));
   if (contentType) headers.set("Content-Type", contentType);
 
@@ -3207,7 +3225,7 @@ export class WorkspaceDO {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx = { waitUntil: () => {} }) {
     const url = new URL(request.url);
     const pathname = url.pathname;
     const corsHeaders = buildCorsHeaders(request, env);
@@ -3234,6 +3252,7 @@ export default {
           workspaceSlots: WORKSPACE_SLOTS.map((s) => ({ id: s.id, label: s.label, shortLabel: s.shortLabel })),
           workspaceScopes: WORKSPACE_OAUTH_SCOPES,
           vaultConfigured: Boolean(env.B2_VAULT || env.B2_VAULT_URL || env.__FETCH_VAULT),
+          turnstileEnabled: Boolean(String(env.TURNSTILE_SECRET_KEY || "").trim()),
           geminiConfigured: collectGeminiKeys(env).length > 0,
           defaultModel: DEFAULT_PRIMARY_TEXT_MODEL,
         },
@@ -3242,10 +3261,28 @@ export default {
       );
     }
 
-    // Public read-only share route (/s/<token>)
+    // Public read-only share route (/s/<token>) with optional caches.default edge caching
     const sharePageMatch = pathname.match(/^\/s\/([a-zA-Z0-9_-]{8,64})$/);
     if (sharePageMatch && (request.method === "GET" || request.method === "HEAD")) {
       const token = sharePageMatch[1];
+      const wantsJson = url.searchParams.get("format") === "json";
+      const shareCache = env?.__CACHE || globalThis.caches?.default;
+      const canEdgeCache = shareCache && typeof shareCache.match === "function" && typeof shareCache.put === "function" && request.method === "GET";
+      const shareCacheKey = canEdgeCache
+        ? new Request(`${url.origin}${pathname}${wantsJson ? "?format=json" : ""}`, { method: "GET" })
+        : null;
+      if (canEdgeCache && shareCacheKey) {
+        try {
+          const hit = await shareCache.match(shareCacheKey);
+          if (hit) {
+            const hitHeaders = new Headers(hit.headers);
+            hitHeaders.set("X-Share-Cache", "EDGE-HIT");
+            return new Response(hit.body, { status: 200, headers: hitHeaders });
+          }
+        } catch (err) {
+          logSwallowed("worker:share_cache_match", err);
+        }
+      }
       const resp = await callB2Vault(env, `shares/${token}.json`, { method: "GET" });
       if (!resp || resp.status === 404) {
         return new Response("Shared snapshot not found or expired.", { status: 404 });
@@ -3256,23 +3293,31 @@ export default {
       const snapshot = await resp.json().catch(() => null);
       if (!snapshot) return new Response("Invalid share snapshot.", { status: 502 });
 
-      if (url.searchParams.get("format") === "json") {
-        return new Response(JSON.stringify(snapshot), {
-          status: 200,
-          headers: {
-            "Content-Type": "application/json; charset=utf-8",
-            "Cache-Control": "public, max-age=3600",
-          },
-        });
+      const shareResp = wantsJson
+        ? new Response(JSON.stringify(snapshot), {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Cache-Control": "public, max-age=3600",
+              "X-Share-Cache": "MISS",
+            },
+          })
+        : new Response(renderShareHtml(snapshot), {
+            status: 200,
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Cache-Control": "public, max-age=3600",
+              "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'; form-action 'none'",
+              "X-Share-Cache": "MISS",
+            },
+          });
+      if (canEdgeCache && shareCacheKey) {
+        const putPromise = Promise.resolve(shareCache.put(shareCacheKey, shareResp.clone())).catch((err) =>
+          logSwallowed("worker:share_cache_put", err)
+        );
+        if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(putPromise);
       }
-      return new Response(renderShareHtml(snapshot), {
-        status: 200,
-        headers: {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "public, max-age=3600",
-          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; base-uri 'none'; form-action 'none'",
-        },
-      });
+      return shareResp;
     }
 
     // Edge API, browser proxy & durable background jobs routes
@@ -3283,6 +3328,44 @@ export default {
     if (isEdgeApi) {
       if (request.method === "OPTIONS") {
         return new Response(null, { status: 204, headers: corsHeaders });
+      }
+
+      // Edge rate limit & optional Turnstile bot guard on public auth/webhook endpoints before waking WorkspaceDO
+      const guardPolicy = classifyEdgeGuardPolicy(pathname, request.method);
+      if (guardPolicy) {
+        const clientIp = getClientIp(request);
+        const rlKey = `${guardPolicy.bucket}:${clientIp}`;
+        const rl = await checkEdgeRateLimit(env, rlKey, guardPolicy, env.__RATE_LIMITER || edgeRateLimiter);
+        if (!rl.allowed) {
+          return new Response(
+            JSON.stringify({ error: "Too many requests. Please wait before retrying.", retryAfterSec: rl.retryAfterSec }),
+            {
+              status: 429,
+              headers: {
+                ...corsHeaders,
+                "Content-Type": "application/json; charset=utf-8",
+                "Cache-Control": "no-store",
+                "Retry-After": String(rl.retryAfterSec || 60),
+              },
+            }
+          );
+        }
+        const turnstileSecret = String(env.TURNSTILE_SECRET_KEY || "").trim();
+        if (guardPolicy.requireTurnstile && turnstileSecret) {
+          const tsToken = await extractTurnstileToken(request);
+          const tsResult = await verifyTurnstileToken(tsToken, {
+            secret: turnstileSecret,
+            remoteIp: clientIp,
+            fetcher: typeof env.__FETCH_TURNSTILE === "function" ? env.__FETCH_TURNSTILE : fetch,
+          });
+          if (!tsResult.ok) {
+            return jsonRes(
+              { error: "Turnstile verification failed.", turnstileReason: tsResult.reason },
+              403,
+              corsHeaders
+            );
+          }
+        }
       }
 
       const publicAuthEndpoints = new Set([

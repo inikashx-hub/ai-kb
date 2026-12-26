@@ -134,14 +134,77 @@ export function createWorkerStandingRules() {
       const beforeRow = this.sql.exec("SELECT COUNT(*) AS cnt FROM ingested_events").toArray()[0];
       this.sql.exec(
         `DELETE FROM ingested_events
-         WHERE created_at_ms < ?
+         WHERE ingested_at_ms < ?
            AND decision IN ('ignore', 'outbox_only', 'completed', 'abstained', 'silent')
-           AND id NOT IN (SELECT id FROM ingested_events ORDER BY created_at_ms DESC LIMIT 200)`,
+           AND id NOT IN (SELECT id FROM ingested_events ORDER BY ingested_at_ms DESC LIMIT 200)`,
         cutoffMs
       );
       const afterRow = this.sql.exec("SELECT COUNT(*) AS cnt FROM ingested_events").toArray()[0];
       prunedEventsCount = Math.max(0, Number(beforeRow?.cnt || 0) - Number(afterRow?.cnt || 0));
     } catch (_err) { logSwallowed('standing-rules:L147', _err); }
+
+    let prunedRunEventsCount = 0;
+    let prunedRunStepsCount = 0;
+    let clearedArtifactBlobsCount = 0;
+    let prunedRunArtifactsCount = 0;
+    let prunedDocRevisionsCount = 0;
+    try {
+      const runCutoffMs = nowMs - 30 * 86_400_000;
+      const blobCutoffIso = new Date(nowMs - 14 * 86_400_000).toISOString();
+      const staleRunClause = `run_id IN (
+        SELECT run_id FROM agent_runs
+        WHERE status NOT IN ('running','queued','waiting_approval','paused_resumable','paused_browser_takeover')
+          AND updated_at_ms > 0 AND updated_at_ms < ?
+          AND run_id NOT IN (SELECT run_id FROM agent_runs ORDER BY updated_at_ms DESC LIMIT 60)
+      )`;
+
+      const evBefore = Number(this.sql.exec("SELECT COUNT(*) AS cnt FROM agent_run_events").toArray()[0]?.cnt || 0);
+      this.sql.exec(`DELETE FROM agent_run_events WHERE ${staleRunClause}`, runCutoffMs);
+      const evAfter = Number(this.sql.exec("SELECT COUNT(*) AS cnt FROM agent_run_events").toArray()[0]?.cnt || 0);
+      prunedRunEventsCount = Math.max(0, evBefore - evAfter);
+
+      const stBefore = Number(this.sql.exec("SELECT COUNT(*) AS cnt FROM agent_run_steps").toArray()[0]?.cnt || 0);
+      this.sql.exec(`DELETE FROM agent_run_steps WHERE ${staleRunClause}`, runCutoffMs);
+      const stAfter = Number(this.sql.exec("SELECT COUNT(*) AS cnt FROM agent_run_steps").toArray()[0]?.cnt || 0);
+      prunedRunStepsCount = Math.max(0, stBefore - stAfter);
+
+      const hasVault = Boolean(this.env?.B2_VAULT || this.env?.B2_VAULT_URL || this.env?.__FETCH_VAULT);
+      if (hasVault) {
+        const blobBefore = Number(
+          this.sql.exec("SELECT COUNT(*) AS cnt FROM run_artifacts WHERE bytes > 65536 AND content != ''").toArray()[0]?.cnt || 0
+        );
+        this.sql.exec(
+          `UPDATE run_artifacts SET content = ''
+           WHERE bytes > 65536 AND content != '' AND created_at < ?
+             AND run_id IN (
+               SELECT run_id FROM agent_runs
+               WHERE status NOT IN ('running','queued','waiting_approval','paused_resumable','paused_browser_takeover')
+             )`,
+          blobCutoffIso
+        );
+        const blobAfter = Number(
+          this.sql.exec("SELECT COUNT(*) AS cnt FROM run_artifacts WHERE bytes > 65536 AND content != ''").toArray()[0]?.cnt || 0
+        );
+        clearedArtifactBlobsCount = Math.max(0, blobBefore - blobAfter);
+      }
+
+      const artBefore = Number(this.sql.exec("SELECT COUNT(*) AS cnt FROM run_artifacts").toArray()[0]?.cnt || 0);
+      this.sql.exec(`DELETE FROM run_artifacts WHERE ${staleRunClause}`, runCutoffMs);
+      const artAfter = Number(this.sql.exec("SELECT COUNT(*) AS cnt FROM run_artifacts").toArray()[0]?.cnt || 0);
+      prunedRunArtifactsCount = Math.max(0, artBefore - artAfter);
+
+      const revBefore = Number(this.sql.exec("SELECT COUNT(*) AS cnt FROM workspace_doc_revisions").toArray()[0]?.cnt || 0);
+      this.sql.exec(
+        `DELETE FROM workspace_doc_revisions
+         WHERE version < COALESCE((
+           SELECT r2.version FROM workspace_doc_revisions r2
+           WHERE r2.doc_key = workspace_doc_revisions.doc_key
+           ORDER BY r2.version DESC LIMIT 1 OFFSET 19
+         ), 0)`
+      );
+      const revAfter = Number(this.sql.exec("SELECT COUNT(*) AS cnt FROM workspace_doc_revisions").toArray()[0]?.cnt || 0);
+      prunedDocRevisionsCount = Math.max(0, revBefore - revAfter);
+    } catch (_err) { logSwallowed('standing-rules:L195', _err); }
 
     return {
       ok: true,
@@ -153,6 +216,11 @@ export function createWorkerStandingRules() {
       nemoriSkippedEntriesCount: entryFilter.nemoriSkippedCount,
       forgottenMemoryEntriesCount: entryFilter.forgottenEntriesCount,
       prunedIngestedEventsCount: prunedEventsCount,
+      prunedRunEventsCount,
+      prunedRunStepsCount,
+      clearedArtifactBlobsCount,
+      prunedRunArtifactsCount,
+      prunedDocRevisionsCount,
       lightMem: kgSleep?.lightMem || null,
       snapshotSeq: kgSleep?.snapshotSeq || this.kgStore.getSnapshotSeq(),
     };

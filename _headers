@@ -1,0 +1,38 @@
+# Cloudflare Workers Static Assets cache & security headers
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), geolocation=(), payment=()
+
+/sw.js
+  Cache-Control: no-cache, must-revalidate
+
+/
+  Cache-Control: public, max-age=300, must-revalidate
+
+/index.html
+  Cache-Control: public, max-age=300, must-revalidate
+
+/code/
+  Cache-Control: public, max-age=300, must-revalidate
+
+/code/index.html
+  Cache-Control: public, max-age=300, must-revalidate
+
+/manifest.webmanifest
+  Cache-Control: public, max-age=300, must-revalidate
+
+/web/icons/*
+  Cache-Control: public, max-age=604800, immutable
+
+/web/*
+  Cache-Control: public, max-age=300, must-revalidate
+
+/_ai_bundles/*
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
+/core/*
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
+/distilled/*
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400

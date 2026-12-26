@@ -301,13 +301,38 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
         try {
             const cutoffMs = nowMs - 14 * 86_400_000;
             const evDel = sql.run(`DELETE FROM ingested_events
-         WHERE created_at_ms < ?
+         WHERE ingested_at_ms < ?
            AND decision IN ('ignore', 'outbox_only', 'completed', 'abstained', 'silent')
-           AND id NOT IN (SELECT id FROM ingested_events ORDER BY created_at_ms DESC LIMIT 200)`, cutoffMs);
+           AND id NOT IN (SELECT id FROM ingested_events ORDER BY ingested_at_ms DESC LIMIT 200)`, cutoffMs);
             prunedEventsCount = Number(evDel?.changes || 0);
         }
         catch (_err) {
             logSwallowed('edge-state:L451', _err);
+        }
+        let prunedRunEventsCount = 0;
+        let prunedRunStepsCount = 0;
+        let prunedRunArtifactsCount = 0;
+        let prunedDocRevisionsCount = 0;
+        try {
+            const runCutoffMs = nowMs - 30 * 86_400_000;
+            const staleRunClause = `run_id IN (
+        SELECT run_id FROM agent_runs
+        WHERE status NOT IN ('running','queued','waiting_approval','paused_resumable','paused_browser_takeover')
+          AND updated_at_ms > 0 AND updated_at_ms < ?
+          AND run_id NOT IN (SELECT run_id FROM agent_runs ORDER BY updated_at_ms DESC LIMIT 60)
+      )`;
+            prunedRunEventsCount = Number(sql.run(`DELETE FROM agent_run_events WHERE ${staleRunClause}`, runCutoffMs)?.changes || 0);
+            prunedRunStepsCount = Number(sql.run(`DELETE FROM agent_run_steps WHERE ${staleRunClause}`, runCutoffMs)?.changes || 0);
+            prunedRunArtifactsCount = Number(sql.run(`DELETE FROM run_artifacts WHERE ${staleRunClause}`, runCutoffMs)?.changes || 0);
+            prunedDocRevisionsCount = Number(sql.run(`DELETE FROM workspace_doc_revisions
+           WHERE version < COALESCE((
+             SELECT r2.version FROM workspace_doc_revisions r2
+             WHERE r2.doc_key = workspace_doc_revisions.doc_key
+             ORDER BY r2.version DESC LIMIT 1 OFFSET 19
+           ), 0)`)?.changes || 0);
+        }
+        catch (_err) {
+            logSwallowed('edge-state:L472', _err);
         }
         return {
             ok: true,
@@ -319,6 +344,10 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
             nemoriSkippedEntriesCount: entryFilter.nemoriSkippedCount,
             forgottenMemoryEntriesCount: entryFilter.forgottenEntriesCount,
             prunedIngestedEventsCount: prunedEventsCount,
+            prunedRunEventsCount,
+            prunedRunStepsCount,
+            prunedRunArtifactsCount,
+            prunedDocRevisionsCount,
             lightMem: kgSleep?.lightMem || null,
             snapshotSeq: kgSleep?.snapshotSeq || kgStore.getSnapshotSeq(),
         };

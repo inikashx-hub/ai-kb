@@ -1,4 +1,5 @@
 import { canonicalizeJson, sha256HexAsync, sha256HexSync } from "./primitives.js";
+import { logSwallowed } from "../error-log.js";
 
 /**
  * Zero-dependency security, prompt-injection scanning, two-tier outbound DLP,
@@ -107,7 +108,8 @@ export function scanAndSanitizeInboundContent(
   { sourceKind = 'external', sourceName = '', maxChars = 12000 }: { sourceKind?: string; sourceName?: string; maxChars?: number } = {}
 ): InboundScanResult {
   const input = String(rawText ?? '');
-  const limit = Math.max(200, Number(maxChars) || 12000);
+  const rawMax = Number(maxChars);
+  const limit = Math.max(200, Number.isFinite(rawMax) ? Math.round(rawMax) : 12000);
 
   let hiddenCharsStripped = 0;
   let cleaned = input
@@ -213,7 +215,8 @@ export function parseInboundInjectionAuditResult(raw: any): { malicious: boolean
   if (typeof raw === 'string') {
     try {
       obj = JSON.parse(raw);
-    } catch {
+    } catch (err) {
+      logSwallowed('security-guard:parseInboundInjectionAuditResult', err);
       return { malicious: false, confidence: 0, reason: '' };
     }
   }
@@ -286,47 +289,82 @@ function collectStringLeaves(
   prefix = '',
   out: TextLeaf[] = [],
   depth = 0,
-  stats = { totalChars: 0 }
+  stats = { totalChars: 0, emergencyCount: 0 },
+  seen: WeakSet<object> = new WeakSet()
 ): TextLeaf[] {
   const MAX_DEPTH = 12;
   const MAX_LEAVES = 400;
   const MAX_TOTAL_CHARS = 524_288;
+  const MAX_SINGLE_LEAF_CHARS = 262_144;
+  const EMERGENCY_SMALL_LEAVES = 64;
+  const EMERGENCY_LEAF_MAX_CHARS = 4096;
   const CHUNK_SIZE = 32_768;
   const CHUNK_OVERLAP = 256;
 
-  if (depth > MAX_DEPTH || out.length >= MAX_LEAVES || stats.totalChars >= MAX_TOTAL_CHARS) {
+  if (
+    depth > MAX_DEPTH ||
+    out.length >= MAX_LEAVES ||
+    (stats.totalChars >= MAX_TOTAL_CHARS && stats.emergencyCount >= EMERGENCY_SMALL_LEAVES)
+  ) {
     return out;
   }
   if (typeof val === 'string') {
     if (val) {
-      const remaining = MAX_TOTAL_CHARS - stats.totalChars;
-      const bounded = val.slice(0, Math.max(0, remaining));
-      stats.totalChars += bounded.length;
-      if (bounded.length <= CHUNK_SIZE) {
-        out.push({ path: prefix || 'value', text: bounded });
-      } else {
-        for (let offset = 0, part = 0; offset < bounded.length && out.length < MAX_LEAVES; offset += (CHUNK_SIZE - CHUNK_OVERLAP), part += 1) {
-          out.push({
-            path: `${prefix || 'value'}[chunk:${part}]`,
-            text: bounded.slice(offset, offset + CHUNK_SIZE),
-          });
+      if (stats.totalChars < MAX_TOTAL_CHARS) {
+        const remaining = MAX_TOTAL_CHARS - stats.totalChars;
+        const bounded = val.slice(0, Math.min(MAX_SINGLE_LEAF_CHARS, Math.max(0, remaining)));
+        stats.totalChars += bounded.length;
+        if (bounded.length <= CHUNK_SIZE) {
+          out.push({ path: prefix || 'value', text: bounded });
+        } else {
+          for (
+            let offset = 0, part = 0;
+            offset < bounded.length && out.length < MAX_LEAVES;
+            offset += CHUNK_SIZE - CHUNK_OVERLAP, part += 1
+          ) {
+            out.push({
+              path: `${prefix || 'value'}[chunk:${part}]`,
+              text: bounded.slice(offset, offset + CHUNK_SIZE),
+            });
+          }
         }
+      } else if (stats.emergencyCount < EMERGENCY_SMALL_LEAVES) {
+        const snippet = val.slice(0, EMERGENCY_LEAF_MAX_CHARS);
+        stats.emergencyCount += 1;
+        out.push({ path: prefix || 'value', text: snippet });
       }
     }
     return out;
   }
-  if (Array.isArray(val)) {
-    const maxItems = Math.min(val.length, 100);
-    for (let idx = 0; idx < maxItems && out.length < MAX_LEAVES && stats.totalChars < MAX_TOTAL_CHARS; idx += 1) {
-      collectStringLeaves(val[idx], `${prefix}[${idx}]`, out, depth + 1, stats);
-    }
-    return out;
-  }
   if (val && typeof val === 'object') {
-    const entries = Object.entries(val).slice(0, 100);
-    for (const [k, v] of entries) {
-      if (out.length >= MAX_LEAVES || stats.totalChars >= MAX_TOTAL_CHARS) break;
-      collectStringLeaves(v, prefix ? `${prefix}.${k}` : k, out, depth + 1, stats);
+    if (seen.has(val)) return out;
+    seen.add(val);
+    try {
+      if (Array.isArray(val)) {
+        const maxItems = Math.min(val.length, 100);
+        for (
+          let idx = 0;
+          idx < maxItems &&
+          out.length < MAX_LEAVES &&
+          (stats.totalChars < MAX_TOTAL_CHARS || stats.emergencyCount < EMERGENCY_SMALL_LEAVES);
+          idx += 1
+        ) {
+          collectStringLeaves(val[idx], `${prefix}[${idx}]`, out, depth + 1, stats, seen);
+        }
+        return out;
+      }
+      const entries = Object.entries(val).slice(0, 100);
+      for (const [k, v] of entries) {
+        if (
+          out.length >= MAX_LEAVES ||
+          (stats.totalChars >= MAX_TOTAL_CHARS && stats.emergencyCount >= EMERGENCY_SMALL_LEAVES)
+        ) {
+          break;
+        }
+        collectStringLeaves(v, prefix ? `${prefix}.${k}` : k, out, depth + 1, stats, seen);
+      }
+    } finally {
+      seen.delete(val);
     }
   }
   return out;
@@ -353,7 +391,8 @@ function tryDecodeBase64Utf8(candidate = ''): string {
     if (!bytes || bytes.length < 8) return '';
     const decoded = TEXT_DECODER.decode(bytes);
     return isMostlyPrintableUtf8(decoded) ? decoded : '';
-  } catch {
+  } catch (err) {
+    logSwallowed('security-guard:tryDecodeBase64Utf8', err);
     return '';
   }
 }
@@ -368,7 +407,8 @@ function tryDecodeHexUtf8(hexRaw = ''): string {
     }
     const decoded = TEXT_DECODER.decode(bytes);
     return isMostlyPrintableUtf8(decoded) ? decoded : '';
-  } catch {
+  } catch (err) {
+    logSwallowed('security-guard:tryDecodeHexUtf8', err);
     return '';
   }
 }
@@ -380,7 +420,8 @@ function unescapeCharEscapes(text = ''): string {
     .replace(/\\u\{([0-9a-fA-F]{1,6})\}/g, (_, h) => {
       try {
         return String.fromCodePoint(parseInt(h, 16));
-      } catch {
+      } catch (err) {
+        logSwallowed('security-guard:unescapeCharEscapes', err);
         return '';
       }
     })
@@ -403,14 +444,17 @@ export function decodeObfuscatedPayloads(rawText = ''): string[] {
       } else {
         break;
       }
-    } catch {
+    } catch (err) {
+      logSwallowed('security-guard:decodeObfuscatedPayloads:url', err);
       try {
         const partial = urlPass.replace(/%([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
         if (partial && partial !== urlPass) {
           variants.add(partial);
           urlPass = partial;
         }
-      } catch {}
+      } catch (partialErr) {
+        logSwallowed('security-guard:decodeObfuscatedPayloads:partialUrl', partialErr);
+      }
       break;
     }
   }
@@ -440,6 +484,11 @@ export function decodeObfuscatedPayloads(rawText = ''): string[] {
   return Array.from(variants);
 }
 
+const PEM_PRIVATE_KEY_BLOCK_RE =
+  /-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[\s\S]*?-----END \1-----/g;
+const PEM_PRIVATE_KEY_ARMOR_RE =
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\s+[A-Za-z0-9+/=_-]{16,})*/g;
+
 export function scrubSecretsFromText(text = '', knownSecrets: string[] = []): string {
   let out = String(text ?? '');
   if (!out) return '';
@@ -462,16 +511,22 @@ export function scrubSecretsFromText(text = '', knownSecrets: string[] = []): st
       }
     }
   }
+  out = out.replace(PEM_PRIVATE_KEY_BLOCK_RE, '[REDACTED]');
+  out = out.replace(PEM_PRIVATE_KEY_ARMOR_RE, '[REDACTED]');
   for (const rule of TIER1_TOKEN_RULES) {
-    const cloned = new RegExp(rule.regex.source, rule.regex.flags);
-    out = out.replace(cloned, '[REDACTED]');
+    rule.regex.lastIndex = 0;
+    out = out.replace(rule.regex, '[REDACTED]');
   }
   return out;
 }
 
 function scanTextLeavesForDlp(
   leaves: TextLeaf[] = [],
-  { cleanTool = '', safeArgs = {} }: { cleanTool?: string; safeArgs?: Record<string, any> } = {}
+  {
+    cleanTool = '',
+    safeArgs = {},
+    decodedByLeaf = null,
+  }: { cleanTool?: string; safeArgs?: Record<string, any>; decodedByLeaf?: string[][] | null } = {}
 ): DlpFinding[] {
   const findings: DlpFinding[] = [];
   const seenKey = new Set<string>();
@@ -497,53 +552,69 @@ function scanTextLeavesForDlp(
     }
   }
 
-  for (const leaf of leaves) {
+  for (let lIdx = 0; lIdx < leaves.length; lIdx += 1) {
+    const leaf = leaves[lIdx];
     const rawTxt = String(leaf?.text || '');
     if (!rawTxt) continue;
-    const variants = decodeObfuscatedPayloads(rawTxt);
+    const variants = decodedByLeaf?.[lIdx] ?? decodeObfuscatedPayloads(rawTxt);
+
+    const rawMatchedRules = new Set<string>();
+    const isUrlFieldPath = /(?:url|uri|href|endpoint|query)(?:\[\d+\]|\[chunk:\d+\])?$/i.test(leaf.path);
 
     for (let vIdx = 0; vIdx < variants.length; vIdx += 1) {
       const txt = variants[vIdx];
       const suffix = vIdx === 0 ? '' : ' (decoded from obfuscated/encoded payload)';
       const leafPath = vIdx === 0 ? leaf.path : `${leaf.path}[decoded:${vIdx}]`;
 
-      if (/url$/i.test(leaf.path) || /^https?:\/\//i.test(txt.trim()) || txt.includes('?')) {
+      if (isUrlFieldPath || /^https?:\/\//i.test(txt.trim()) || txt.includes('?')) {
         URL_SECRET_PARAM_RE.lastIndex = 0;
         let um: RegExpExecArray | null;
         while ((um = URL_SECRET_PARAM_RE.exec(txt)) !== null) {
+          if (vIdx > 0 && rawMatchedRules.has(`tier1:url_credential_param:${um[1].toLowerCase()}`)) {
+            continue;
+          }
+          if (vIdx === 0) rawMatchedRules.add(`tier1:url_credential_param:${um[1].toLowerCase()}`);
           pushFinding('tier1', 'url_credential_param', `Sensitive URL query parameter "${um[1]}"${suffix}`, leafPath, maskMatch(um[2]));
         }
       }
 
       for (const rule of TIER1_TOKEN_RULES) {
+        if (vIdx > 0 && rawMatchedRules.has(`tier1:${rule.id}`)) continue;
         rule.regex.lastIndex = 0;
         const m = rule.regex.exec(txt);
         if (m) {
+          if (vIdx === 0) rawMatchedRules.add(`tier1:${rule.id}`);
           pushFinding('tier1', rule.id, `${rule.label}${suffix}`, leafPath, maskMatch(m[0]));
         }
       }
 
-      const cardCandidates = txt.match(/\b(?:\d[\s-]?){12,18}\d\b/g) || [];
-      for (const cand of cardCandidates) {
-        const digits = cand.replace(/[\s-]/g, '');
-        if (isValidLuhnCard(digits)) {
-          pushFinding('tier1', 'payment_card_number', `Payment card number${suffix}`, leafPath, maskMatch(digits));
-          break;
+      if (!(vIdx > 0 && rawMatchedRules.has('tier1:payment_card_number'))) {
+        const cardCandidates = txt.match(/\b(?:\d[\s-]?){12,18}\d\b/g) || [];
+        for (const cand of cardCandidates) {
+          const digits = cand.replace(/[\s-]/g, '');
+          if (isValidLuhnCard(digits)) {
+            if (vIdx === 0) rawMatchedRules.add('tier1:payment_card_number');
+            pushFinding('tier1', 'payment_card_number', `Payment card number${suffix}`, leafPath, maskMatch(digits));
+            break;
+          }
         }
       }
 
-      if (vIdx === 0) {
-        for (const rule of TIER2_SENSITIVE_RULES) {
-          rule.regex.lastIndex = 0;
-          const m = rule.regex.exec(txt);
-          if (m) {
-            pushFinding('tier2', rule.id, rule.label, leaf.path, maskMatch(m[0]));
-          }
+      for (const rule of TIER2_SENSITIVE_RULES) {
+        if (vIdx > 0 && rawMatchedRules.has(`tier2:${rule.id}`)) continue;
+        rule.regex.lastIndex = 0;
+        const m = rule.regex.exec(txt);
+        if (m) {
+          if (vIdx === 0) rawMatchedRules.add(`tier2:${rule.id}`);
+          pushFinding('tier2', rule.id, `${rule.label}${suffix}`, leafPath, maskMatch(m[0]));
         }
+      }
 
+      if (!(vIdx > 0 && rawMatchedRules.has('tier2:bulk_personal_emails'))) {
         const emails = Array.from(new Set((txt.match(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g) || []).map(e => e.toLowerCase())));
         if (emails.length >= 3) {
-          pushFinding('tier2', 'bulk_personal_emails', `Multiple email addresses (${emails.length}) in outbound payload`, leaf.path, emails.slice(0, 2).join(', '));
+          if (vIdx === 0) rawMatchedRules.add('tier2:bulk_personal_emails');
+          pushFinding('tier2', 'bulk_personal_emails', `Multiple email addresses (${emails.length}) in outbound payload${suffix}`, leafPath, emails.slice(0, 2).join(', '));
         }
       }
     }
@@ -552,11 +623,19 @@ function scanTextLeavesForDlp(
   return findings;
 }
 
-export function inspectOutboundPayloadDlp(toolName = '', args: Record<string, any> = {}): OutboundDlpResult {
+export function inspectOutboundPayloadDlp(
+  toolName = '',
+  args: Record<string, any> = {},
+  precomputed?: { leaves: TextLeaf[]; decodedByLeaf: string[][] }
+): OutboundDlpResult {
   const cleanTool = String(toolName || '').trim();
   const safeArgs = args && typeof args === 'object' ? args : {};
-  const leaves = collectStringLeaves(safeArgs);
-  const findings = scanTextLeavesForDlp(leaves, { cleanTool, safeArgs });
+  const leaves = precomputed ? precomputed.leaves : collectStringLeaves(safeArgs);
+  const findings = scanTextLeavesForDlp(leaves, {
+    cleanTool,
+    safeArgs,
+    decodedByLeaf: precomputed?.decodedByLeaf ?? null,
+  });
 
   const tier1 = findings.filter(f => f.tier === 'tier1');
   const tier2 = findings.filter(f => f.tier === 'tier2');
@@ -621,7 +700,19 @@ export function inspectStreamingPayloadDlp({
 
   if (allowlist.length > 0 && cleanUrl) {
     try {
-      const host = new URL(cleanUrl).hostname.toLowerCase();
+      const parsed = new URL(cleanUrl);
+      const proto = parsed.protocol.toLowerCase();
+      if (proto !== 'https:' && proto !== 'http:') {
+        return {
+          ok: false,
+          blocked: true,
+          reasonCode: 'domain_allowlist',
+          tier: 'domain_allowlist',
+          blockReason: `Unsupported URL protocol "${proto}" blocked by domain allowlist.`,
+          findings: [{ tier: 'tier1' as const, id: 'domain_allowlist', label: `Protocol "${proto}" disallowed`, path: 'url', preview: proto }],
+        };
+      }
+      const host = parsed.hostname.toLowerCase();
       const allowed = allowlist.some(dom => host === dom || host.endsWith(`.${dom}`));
       if (!allowed) {
         return {
@@ -633,7 +724,8 @@ export function inspectStreamingPayloadDlp({
           findings: [{ tier: 'tier1' as const, id: 'domain_allowlist', label: `Domain "${host}" disallowed`, path: 'url', preview: host }],
         };
       }
-    } catch {
+    } catch (err) {
+      logSwallowed('security-guard:inspectStreamingPayloadDlp:url', err);
       return {
         ok: false,
         blocked: true,
@@ -730,11 +822,21 @@ export async function decryptSecretPayloadAsync<T = any>(sealed: string, secret:
   }
   const parts = sealed.split(':');
   if (parts.length !== 4) return null;
-  const iv = base64ToBytes(parts[2]);
-  const cipherBytes = base64ToBytes(parts[3]);
-  const key = await deriveAesGcmKey(secret);
-  const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv as Uint8Array<ArrayBuffer> }, key, cipherBytes as Uint8Array<ArrayBuffer>);
-  return JSON.parse(TEXT_DECODER.decode(new Uint8Array(plainBuf)));
+  try {
+    const iv = base64ToBytes(parts[2]);
+    const cipherBytes = base64ToBytes(parts[3]);
+    if (!iv.length || !cipherBytes.length) return null;
+    const key = await deriveAesGcmKey(secret);
+    const plainBuf = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: iv as Uint8Array<ArrayBuffer> },
+      key,
+      cipherBytes as Uint8Array<ArrayBuffer>
+    );
+    return JSON.parse(TEXT_DECODER.decode(new Uint8Array(plainBuf)));
+  } catch (err) {
+    logSwallowed('security-guard:decryptSecretPayloadAsync', err);
+    return null;
+  }
 }
 
 const SAFE_PREVIEW_DATA_URL_RE = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]{16,420000}$/;
@@ -813,10 +915,14 @@ export function assessMemoryPoisoningRisk(
 const PATH_TRAVERSAL_RE = /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%252e|\/etc\/(?:passwd|shadow|hosts|sudoers)|~\/\.ssh|\/proc\/self|\\\\[a-z0-9_.-]+\\[a-z0-9_.$]+/i;
 const SHELL_INJECTION_ARG_RE = /(?:\$\([^)]+\)|`[^`]{2,}`|\|\|\s*(?:sh|bash|curl|wget|nc)\b|;\s*(?:rm\s+-rf|curl|wget|bash|sh|python|nc)\b)/i;
 
-export function inspectToolArgumentSecurity(toolName = '', args: Record<string, any> = {}) {
+export function inspectToolArgumentSecurity(
+  toolName = '',
+  args: Record<string, any> = {},
+  precomputed?: { leaves: TextLeaf[]; decodedByLeaf: string[][] }
+) {
   const cleanTool = String(toolName || '').trim();
   const safeArgs = args && typeof args === 'object' ? args : {};
-  const leaves = collectStringLeaves(safeArgs);
+  const leaves = precomputed ? precomputed.leaves : collectStringLeaves(safeArgs);
   const findings: Array<{ id: string; severity: 'critical'; label: string; path: string; preview: string }> = [];
   const vmExecCmd = cleanTool === 'vm_exec' ? String(safeArgs.command || '').trim().toLowerCase() : '';
   const isInlineCodeArg = (leafPath: string) =>
@@ -824,8 +930,9 @@ export function inspectToolArgumentSecurity(toolName = '', args: Record<string, 
     (vmExecCmd === 'python3' || vmExecCmd === 'node') &&
     /^args\[\d+\]$/.test(leafPath);
 
-  for (const leaf of leaves) {
-    const variants = decodeObfuscatedPayloads(leaf.text);
+  for (let lIdx = 0; lIdx < leaves.length; lIdx += 1) {
+    const leaf = leaves[lIdx];
+    const variants = precomputed?.decodedByLeaf?.[lIdx] ?? decodeObfuscatedPayloads(leaf.text);
     for (let vIdx = 0; vIdx < variants.length; vIdx += 1) {
       const txt = variants[vIdx];
       if (PATH_TRAVERSAL_RE.test(txt)) {
@@ -914,7 +1021,7 @@ export function evaluateIntentBoundToolAuth({
     mismatchReason = 'Shell or interactive browser execution was not requested in the user turn intent';
   } else if (cleanTool.startsWith('mcp__') && accessLevel === 'write') {
     const toolShort = cleanTool.split('__').slice(2).join(' ').replace(/[_-]+/g, ' ');
-    const serializedArgs = JSON.stringify(args || {}).toLowerCase();
+    const serializedArgs = canonicalizeJson(args || {}).toLowerCase();
     const hasIntentOverlap =
       intentExpectsDriveOrLog ||
       intentExpectsCalendarOrTask ||
@@ -960,9 +1067,11 @@ export function evaluateSafeMcpLookahead({
   const isExternalSend = /(?:gmail_send|gmail_create_draft|web_interactive_step|vm_exec|vm_write_file|vm_edit_file)/i.test(cleanTool) || accessLevel === 'write';
 
   const argLeaves = collectStringLeaves(args && typeof args === 'object' ? args : {});
-  const serializedFull = argLeaves.map(l => decodeObfuscatedPayloads(l.text).join('\n')).join('\n');
+  const decodedByLeaf = argLeaves.map(l => decodeObfuscatedPayloads(l.text));
+  const serializedFull = decodedByLeaf.map(variants => variants.join('\n')).join('\n');
+  const precomputed = { leaves: argLeaves, decodedByLeaf };
 
-  const dlp = inspectOutboundPayloadDlp(cleanTool, args);
+  const dlp = inspectOutboundPayloadDlp(cleanTool, args, precomputed);
   if (dlp.blocked) {
     return {
       decision: 'block',
@@ -973,7 +1082,7 @@ export function evaluateSafeMcpLookahead({
     };
   }
 
-  const argSec = inspectToolArgumentSecurity(cleanTool, args);
+  const argSec = inspectToolArgumentSecurity(cleanTool, args, precomputed);
   if (!argSec.safe) {
     const first = argSec.findings[0];
     return {
@@ -1301,7 +1410,9 @@ export async function sha256Hex(input: string | Uint8Array = ''): Promise<string
     if (typeof globalThis?.crypto?.subtle?.digest === 'function') {
       try {
         return await sha256HexAsync(input);
-      } catch {}
+      } catch (err) {
+        logSwallowed('security-guard:sha256Hex:string', err);
+      }
     }
     return sha256HexSync(input);
   }
@@ -1311,7 +1422,9 @@ export async function sha256Hex(input: string | Uint8Array = ''): Promise<string
       return Array.from(new Uint8Array(digest))
         .map(b => b.toString(16).padStart(2, '0'))
         .join('');
-    } catch {}
+    } catch (err) {
+      logSwallowed('security-guard:sha256Hex:bytes', err);
+    }
   }
   return sha256HexSync(new TextDecoder().decode(input));
 }

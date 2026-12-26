@@ -4199,7 +4199,305 @@ test("Worker 1 DO: Nemori prediction-error distillation, LightMem sleep consolid
   assert.equal(consJson.episodes.some((e) => e.id === "ep-do-q2"), true);
 });
 
+test("Worker 1 P0: callB2Vault forwards Range, ASSETS.fetch receives Request.signal, and sleep consolidation prunes ingested_events via ingested_at_ms", async () => {
+  const seenAssets = [];
+  const seenVaultHeaders = [];
+  const { env, doInstance } = createTestHarness({
+    pagesHandler: async () => new Response("Not Found", { status: 404 }),
+  });
 
+  env.ASSETS = {
+    fetch: async (req, secondArg) => {
+      seenAssets.push({
+        url: req.url,
+        hasRequestSignal: Boolean(req.signal),
+        hasSecondArg: secondArg !== undefined,
+        range: req.headers.get("Range"),
+      });
+      return new Response("Not Found", { status: 404 });
+    },
+  };
+  env.__FETCH_VAULT = async (url, init) => {
+    const h = new Headers(init?.headers || undefined);
+    seenVaultHeaders.push({ url, range: h.get("Range"), token: h.get("X-Vault-Token") });
+    if (!url.endsWith("/p0.bin")) {
+      return new Response("Not Found", { status: 404 });
+    }
+    return new Response(new Uint8Array([0x11, 0x22, 0x33, 0x44]), {
+      status: 206,
+      headers: { "Content-Range": "bytes 4-7/16" },
+    });
+  };
+
+  const ac = new AbortController();
+  const txt = await doInstance.fetchWorkerKbText("_ai_bundles/hot-core.md", ac.signal);
+  assert.equal(txt, "");
+  assert.equal(seenAssets[0].hasRequestSignal, true);
+  assert.equal(seenAssets[0].hasSecondArg, false);
+
+  const rangeRes = await doInstance.fetchWorkerKbBytesRange("_ai_bundles/vecs/general/p0.bin", 4, 8, ac.signal);
+  assert.equal(seenAssets[1].hasRequestSignal, true);
+  assert.equal(seenAssets[1].hasSecondArg, false);
+  assert.equal(seenAssets[1].range, "bytes=4-7");
+  assert.equal(seenVaultHeaders.at(-1)?.range, "bytes=4-7");
+  assert.equal(seenVaultHeaders.at(-1)?.token, env.VAULT_SECRET);
+  assert.equal(rangeRes?.bytesTransferred, 4);
+
+  const now = 1_750_000_000_000;
+  doInstance.ensureSchema();
+  doInstance.sql.exec(
+    `INSERT INTO ingested_events (id, dedup_hash, source_kind, source_id, slot_id, subject, title, summary, urgency, expected_utility, payload_json, decision, occurred_at, ingested_at_ms, processed_at_ms)
+     VALUES (?, ?, 'webhook', 'src-1', 'default', 'test', 'Old event', 'old', 'normal', 0.2, '{}', 'ignore', ?, ?, ?)`,
+    "evt-old-p0",
+    "hash-old-p0",
+    new Date(now - 30 * 86_400_000).toISOString(),
+    now - 30 * 86_400_000,
+    now - 30 * 86_400_000
+  );
+  for (let i = 0; i < 200; i += 1) {
+    doInstance.sql.exec(
+      `INSERT INTO ingested_events (id, dedup_hash, source_kind, source_id, slot_id, subject, title, summary, urgency, expected_utility, payload_json, decision, occurred_at, ingested_at_ms, processed_at_ms)
+       VALUES (?, ?, 'webhook', 'src-1', 'default', 'test', 'Fresh event', 'fresh', 'normal', 0.5, '{}', 'ignore', ?, ?, ?)`,
+      `evt-fresh-p0-${i}`,
+      `hash-fresh-p0-${i}`,
+      new Date(now - 60_000 - i).toISOString(),
+      now - 60_000 - i,
+      now - 60_000 - i
+    );
+  }
+
+  const sleepOut = doInstance.runMemorySleepConsolidation({ nowMs: now });
+  assert.equal(sleepOut.prunedIngestedEventsCount, 1);
+  const oldStillExists = doInstance.sql.exec("SELECT id FROM ingested_events WHERE id = 'evt-old-p0'").toArray();
+  assert.equal(oldStillExists.length, 0);
+  const totalRemaining = doInstance.sql.exec("SELECT COUNT(*) AS cnt FROM ingested_events").toArray()[0].cnt;
+  assert.equal(totalRemaining, 200);
+});
+
+test("Worker 1 P1: sync hash-dedupes notes/artifacts, prefers B2_VAULT before PAGES_ORIGIN, rejects forged cookies at outer Worker, and prunes SQLite history", async () => {
+  const vaultPuts = [];
+  const fetchOrder = [];
+  let doGetCalls = 0;
+  const { env, doInstance } = createTestHarness({
+    pagesHandler: async (url) => {
+      fetchOrder.push(`pages:${url}`);
+      return new Response("from-pages", { status: 200 });
+    },
+  });
+  const origDoGet = env.WORKSPACE_DO.get.bind(env.WORKSPACE_DO);
+  env.WORKSPACE_DO.get = (id) => {
+    doGetCalls += 1;
+    return origDoGet(id);
+  };
+  env.ASSETS = {
+    fetch: async () => new Response("Not Found", { status: 404 }),
+  };
+  env.__FETCH_VAULT = async (url, init) => {
+    if (init?.method === "PUT") {
+      vaultPuts.push(url);
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    fetchOrder.push(`vault:${url}`);
+    return new Response("from-vault", { status: 200 });
+  };
+
+  // 1. Forged/malformed session cookies must fail 401 before waking DO
+  const badCookie1 = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", {
+      headers: { Cookie: "aikb_session=not-a-signed-token" },
+    }),
+    env
+  );
+  assert.equal(badCookie1.status, 401);
+  const badCookie2 = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/state", {
+      headers: { Cookie: "aikb_session=abc.def" },
+    }),
+    env
+  );
+  assert.equal(badCookie2.status, 401);
+  assert.equal(doGetCalls, 0);
+
+  // 2. B2_VAULT must be checked before PAGES_ORIGIN (including core/)
+  const coreText = await doInstance.fetchWorkerKbText("core/notes.md");
+  assert.equal(coreText, "from-vault");
+  assert.deepEqual(fetchOrder, ["vault:https://b2-vault.internal/core/notes.md"]);
+
+  // 3. Repeated /api/edge/sync with identical notes & >=10KB artifact must only PUT once
+  const authHdr = { Authorization: "Bearer ws-secret-9999", "Content-Type": "application/json" };
+  const bigArt = "A".repeat(12 * 1024);
+  const payload = JSON.stringify({
+    force: true,
+    customNotes: [{ id: "n1", title: "T1", content: "Body" }],
+    artifacts: [{ id: "art-dedupe-1", type: "md", content: bigArt }],
+  });
+  const sync1 = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync", { method: "POST", headers: authHdr, body: payload }),
+    env
+  );
+  assert.equal(sync1.status, 200);
+  assert.equal(vaultPuts.length, 2);
+
+  const sync2 = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/sync", { method: "POST", headers: authHdr, body: payload }),
+    env
+  );
+  assert.equal(sync2.status, 200);
+  assert.equal(vaultPuts.length, 2);
+
+  // 4. SQLite retention prunes workspace_doc_revisions >20 and blanks B2-offloaded run_artifacts >64KB >14d
+  const now = 1_750_000_000_000;
+  doInstance.ensureSchema();
+  for (let v = 1; v <= 25; v += 1) {
+    doInstance.sql.exec(
+      "INSERT INTO workspace_doc_revisions (doc_key, version, updated_at) VALUES ('doc-1', ?, ?)",
+      v,
+      new Date(now - (30 - v) * 1000).toISOString()
+    );
+  }
+  doInstance.sql.exec(
+    "INSERT INTO agent_runs (run_id, status, created_at, updated_at, updated_at_ms) VALUES ('run-old-p1', 'completed', ?, ?, ?)",
+    new Date(now - 20 * 86_400_000).toISOString(),
+    new Date(now - 20 * 86_400_000).toISOString(),
+    now - 20 * 86_400_000
+  );
+  doInstance.sql.exec(
+    "INSERT INTO run_artifacts (artifact_id, run_id, tool_name, content, bytes, summary_preview, created_at) VALUES ('art-old-p1', 'run-old-p1', 'vm_read_file', ?, ?, 'preview', ?)",
+    "X".repeat(70_000),
+    70_000,
+    new Date(now - 20 * 86_400_000).toISOString()
+  );
+
+  const sleepOut = doInstance.runMemorySleepConsolidation({ nowMs: now });
+  assert.equal(sleepOut.prunedDocRevisionsCount, 5);
+  assert.equal(sleepOut.clearedArtifactBlobsCount, 1);
+  const artContent = doInstance.sql.exec("SELECT content FROM run_artifacts WHERE artifact_id = 'art-old-p1'").toArray()[0].content;
+  assert.equal(artContent, "");
+  const revCount = doInstance.sql.exec("SELECT COUNT(*) AS cnt FROM workspace_doc_revisions WHERE doc_key = 'doc-1'").toArray()[0].cnt;
+  assert.equal(revCount, 20);
+});
+
+test("Worker 1 P2: caches /s/<token>, rate-limits and Turnstile-guards auth before waking DO, and caps kbRuntimeCache memory", async () => {
+  const edgeStore = new Map();
+  const mockEdgeCache = {
+    async match(req) {
+      const hit = edgeStore.get(req.url);
+      return hit ? hit.clone() : undefined;
+    },
+    async put(req, resp) {
+      edgeStore.set(req.url, resp.clone());
+    },
+  };
+  let vaultShareGets = 0;
+  let doGetCalls = 0;
+  const pendingWaitUntil = [];
+  const ctx = { waitUntil: (p) => pendingWaitUntil.push(Promise.resolve(p)) };
+
+  const { env, doInstance } = createTestHarness({
+    pagesHandler: async () => new Response("pack-content", { status: 200 }),
+  });
+  const origDoGet = env.WORKSPACE_DO.get.bind(env.WORKSPACE_DO);
+  env.WORKSPACE_DO.get = (id) => {
+    doGetCalls += 1;
+    return origDoGet(id);
+  };
+  env.__CACHE = mockEdgeCache;
+  env.__FETCH_VAULT = async () => {
+    vaultShareGets += 1;
+    return new Response(JSON.stringify({ title: "Cached Share", body: "Hello" }), { status: 200 });
+  };
+
+  // 1. Public /s/<token> caches in caches.default (second hit skips B2 vault)
+  const s1 = await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/s/p2sharetok1"), env, ctx);
+  assert.equal(s1.status, 200);
+  assert.equal(s1.headers.get("X-Share-Cache"), "MISS");
+  await Promise.all(pendingWaitUntil);
+  assert.equal(vaultShareGets, 1);
+
+  const s2 = await worker.fetch(new Request("https://ai-kb.inikashx.workers.dev/s/p2sharetok1"), env, ctx);
+  assert.equal(s2.status, 200);
+  assert.equal(s2.headers.get("X-Share-Cache"), "EDGE-HIT");
+  assert.equal(vaultShareGets, 1);
+
+  // 2. Native rate limit binding blocks auth login with 429 before waking DO
+  env.AUTH_RATE_LIMITER = {
+    async limit() {
+      return { success: false };
+    },
+  };
+  const rlResp = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.7" },
+      body: JSON.stringify({ passcode: "secret123" }),
+    }),
+    env,
+    ctx
+  );
+  assert.equal(rlResp.status, 429);
+  assert.ok(Number(rlResp.headers.get("Retry-After")) >= 1);
+  assert.equal(doGetCalls, 0);
+
+  // 3. Optional Turnstile verification rejects missing/invalid tokens with 403 before waking DO, allows valid tokens
+  delete env.AUTH_RATE_LIMITER;
+  env.TURNSTILE_SECRET_KEY = "ts-secret-test";
+  env.__FETCH_TURNSTILE = async (_url, init) => {
+    const params = new URLSearchParams(String(init?.body || ""));
+    return new Response(JSON.stringify({ success: params.get("response") === "good-token" }), { status: 200 });
+  };
+  const tsMissing = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.8" },
+      body: JSON.stringify({ passcode: "wrong" }),
+    }),
+    env,
+    ctx
+  );
+  assert.equal(tsMissing.status, 403);
+  const tsBad = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.8" },
+      body: JSON.stringify({ passcode: "wrong", turnstileToken: "bad-token" }),
+    }),
+    env,
+    ctx
+  );
+  assert.equal(tsBad.status, 403);
+  assert.equal(doGetCalls, 0);
+
+  const tsGood = await worker.fetch(
+    new Request("https://ai-kb.inikashx.workers.dev/api/edge/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.8", "X-Turnstile-Token": "good-token" },
+      body: JSON.stringify({ passcode: "ws-secret-9999" }),
+    }),
+    env,
+    ctx
+  );
+  assert.equal(tsGood.status, 200);
+  assert.equal(doGetCalls, 1);
+
+  // 4. kbRuntimeCache enforces tighter LRU caps (packs <= 24, slabFullBuffers <= 4)
+  delete env.TURNSTILE_SECRET_KEY;
+  env.ASSETS = { fetch: async () => new Response("Not Found", { status: 404 }) };
+  delete env.__FETCH_VAULT;
+  for (let i = 0; i < 30; i += 1) {
+    await doInstance.fetchWorkerKbText(`core/pack-${i}.md`);
+  }
+  assert.equal(doInstance.kbRuntimeCache.packs.size, 24);
+  assert.equal(doInstance.kbRuntimeCache.packs.has("core/pack-0.md"), false);
+  assert.equal(doInstance.kbRuntimeCache.packs.has("core/pack-29.md"), true);
+
+  env.__FETCH_PAGES = async () => new Response(new Uint8Array(64), { status: 200 });
+  for (let i = 0; i < 6; i += 1) {
+    await doInstance.fetchWorkerKbBytesRange(`_ai_bundles/vecs/slab-${i}.bin`, 0, 8);
+  }
+  assert.equal(doInstance.kbRuntimeCache.slabFullBuffers.size, 4);
+  assert.equal(doInstance.kbRuntimeCache.slabFullBuffers.has("_ai_bundles/vecs/slab-0.bin"), false);
+  assert.equal(doInstance.kbRuntimeCache.slabFullBuffers.has("_ai_bundles/vecs/slab-5.bin"), true);
+});
 
 
 

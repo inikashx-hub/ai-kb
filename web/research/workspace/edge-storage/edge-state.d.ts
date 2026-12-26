@@ -91,6 +91,10 @@ export declare function createEdgeStateCore({ sql, getEnv, fetchImpl, waitUntil,
         nemoriSkippedEntriesCount: number;
         forgottenMemoryEntriesCount: number;
         prunedIngestedEventsCount: number;
+        prunedRunEventsCount: number;
+        prunedRunStepsCount: number;
+        prunedRunArtifactsCount: number;
+        prunedDocRevisionsCount: number;
         lightMem: {
             summaryText: string;
             recentEvents: string[];
