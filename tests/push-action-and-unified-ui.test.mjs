@@ -62,6 +62,20 @@ test('duet-core: scoped push action token creation, verification, expiry & misma
   });
   assert.equal(badSig.ok, false);
   assert.equal(badSig.reason, 'invalid_signature');
+
+  const nanNow = await verifyPushActionToken(token, secret, {
+    expectedJobId: 'job-101',
+    nowMs: Number.NaN,
+  });
+  assert.equal(nanNow.ok, false);
+  assert.equal(nanNow.reason, 'expired');
+
+  const infNow = await verifyPushActionToken(token, secret, {
+    expectedJobId: 'job-101',
+    nowMs: Number.POSITIVE_INFINITY,
+  });
+  assert.equal(infNow.ok, false);
+  assert.equal(infNow.reason, 'expired');
 });
 
 test('duet-core: doesApprovalRequireInput & buildApprovalPushPayload', () => {

@@ -87,13 +87,14 @@ export function buildUstarTar(
     maxTotalBytes = MAX_TAR_TOTAL_UNCOMPRESSED_BYTES,
   }: TarLimits = {}
 ): Uint8Array {
-  const list: Array<{ relPath: string; bytes: Uint8Array; mode: number; mtimeSec: number }> = [];
+  const deduped = new Map<string, { relPath: string; bytes: Uint8Array; mode: number; mtimeSec: number }>();
   let totalBytes = 0;
 
   for (const entry of Array.isArray(entries) ? entries : []) {
-    if (list.length >= maxFiles) break;
     const relPath = normalizeArchiveEntryPath(entry?.path || '');
     if (!relPath) continue;
+    const isUpdate = deduped.has(relPath);
+    if (!isUpdate && deduped.size >= maxFiles) break;
 
     let bytes: Uint8Array;
     if (entry?.data instanceof Uint8Array) {
@@ -105,18 +106,25 @@ export function buildUstarTar(
     }
 
     if (bytes.byteLength > maxSingleFileBytes) continue;
-    if (totalBytes + bytes.byteLength > maxTotalBytes) break;
+    const prevBytes = isUpdate ? deduped.get(relPath)!.bytes.byteLength : 0;
+    const nextTotal = totalBytes - prevBytes + bytes.byteLength;
+    if (nextTotal > maxTotalBytes) break;
 
-    totalBytes += bytes.byteLength;
-    list.push({
+    totalBytes = nextTotal;
+    const rawMtime = entry?.mtimeMs;
+    const parsedMtime = rawMtime === undefined || rawMtime === null ? NaN : Number(rawMtime);
+    const ms = Number.isFinite(parsedMtime) && parsedMtime >= 0 ? parsedMtime : Date.now();
+    deduped.set(relPath, {
       relPath,
       bytes,
       mode: Number.isFinite(Number(entry?.mode)) ? (Number(entry.mode) & 0o777) : 0o644,
-      mtimeSec: Math.floor((Number(entry?.mtimeMs) || Date.now()) / 1000),
+      mtimeSec: Math.floor(ms / 1000),
     });
   }
 
-  list.sort((a, b) => a.relPath.localeCompare(b.relPath));
+  const list = Array.from(deduped.values()).sort((a, b) =>
+    a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0
+  );
 
   const chunks: Uint8Array[] = [];
   let outputLen = 0;
@@ -183,6 +191,7 @@ function readAsciiField(buf: Uint8Array, offset: number, length: number): string
 function readOctalField(buf: Uint8Array, offset: number, length: number): number {
   const raw = readAsciiField(buf, offset, length).replace(/\0/g, '').trim();
   if (!raw) return 0;
+  if (!/^[0-7]+$/.test(raw)) return NaN;
   const parsed = parseInt(raw, 8);
   return Number.isFinite(parsed) ? parsed : NaN;
 }

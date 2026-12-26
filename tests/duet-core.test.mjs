@@ -25,6 +25,7 @@ import {
   bytesToBase64Url,
   computeNextRoutineRunMs,
   concatBytes,
+  coseKeyToSpkiBase64,
   createSignedSessionToken,
   decodeCbor,
   derEcdsaToP1363,
@@ -34,12 +35,15 @@ import {
   generateVapidKeyPair,
   getPackRoutineRoles,
   hashPasscode,
+  importHmacKey,
+  importVapidPrivateKey,
   isToolAllowedByConnectors,
   normalizeAllowedConnectors,
   normalizeQuotaLog,
   normalizeRoutineRecord,
   parseCookieHeader,
   parseNaturalLanguageSchedule,
+  randomTokenBase64Url,
   recordQuotaEventToLog,
   resolveQuotaAdaptiveThinking,
   sha256Bytes,
@@ -1145,3 +1149,267 @@ test('Phase-3 P3: parseCookieHeader drops malformed percent-encoding and prototy
   assert.equal(Object.prototype.hasOwnProperty.call(parsed, 'constructor'), false);
   assert.equal(({}).polluted, undefined);
 });
+
+test('Phase-3 P1 audit: verifyCookieRequestOrigin ignores untrusted X-Forwarded-Host by default', () => {
+  const spoofed = {
+    origin: 'https://evil.example',
+    host: 'app.internal:3000',
+    'x-forwarded-host': 'evil.example',
+  };
+  assert.equal(verifyCookieRequestOrigin(spoofed, ['https://app.example']).ok, false);
+  assert.equal(
+    verifyCookieRequestOrigin(spoofed, ['https://app.example'], { trustForwardedHost: true }).ok,
+    true
+  );
+  assert.equal(
+    verifyCookieRequestOrigin(
+      { origin: 'https://app.example', host: 'app.internal:3000', 'x-forwarded-host': 'evil.example' },
+      ['https://app.example']
+    ).ok,
+    true
+  );
+});
+
+test('Phase-3 P1 audit: decodeCbor strips prototype keys, coseKeyToSpkiBase64 validates alg/key size, and assertion rejects unknown alg', async () => {
+  // CBOR map(3): "__proto__": 1, "constructor": 2, "safe": 3
+  const cborBytes = Uint8Array.of(
+    0xa3,
+    0x69, ...utf8ToBytes('__proto__'), 0x01,
+    0x6b, ...utf8ToBytes('constructor'), 0x02,
+    0x64, ...utf8ToBytes('safe'), 0x03
+  );
+  const decoded = decodeCbor(cborBytes);
+  assert.deepEqual(decoded, { safe: 3 });
+  assert.equal(Object.prototype.hasOwnProperty.call(decoded, 'constructor'), false);
+  assert.equal(Object.getPrototypeOf(decoded), Object.prototype);
+
+  // Reject unsupported EC2 / RSA algorithms and weak RSA keys
+  assert.throws(
+    () => coseKeyToSpkiBase64({ 1: 2, 3: -8, '-1': 1, '-2': new Uint8Array(32), '-3': new Uint8Array(32) }),
+    /Unsupported EC2 COSE algorithm/
+  );
+  assert.throws(
+    () => coseKeyToSpkiBase64({ 1: 3, 3: -37, '-1': new Uint8Array(256).fill(1), '-2': Uint8Array.of(1, 0, 1) }),
+    /Unsupported RSA COSE algorithm/
+  );
+  assert.throws(
+    () => coseKeyToSpkiBase64({ 1: 3, 3: -257, '-1': new Uint8Array(128).fill(1), '-2': Uint8Array.of(1, 0, 1) }),
+    /2048 bits/
+  );
+
+  // Unsupported algorithm in assertion verifier must fail explicitly instead of falling back to ECDSA
+  const rpIdHash = await sha256Bytes('localhost');
+  const clientData = bytesToBase64Url(
+    utf8ToBytes(JSON.stringify({ type: 'webauthn.get', challenge: 'ch-alg', origin: 'http://localhost:3000' }))
+  );
+  const authData = bytesToBase64Url(concatBytes(rpIdHash, Uint8Array.of(0x01), Uint8Array.of(0, 0, 0, 1)));
+  const res = await verifyPasskeyAssertionResponse({
+    clientDataJSONB64U: clientData,
+    authenticatorDataB64U: authData,
+    signatureB64U: bytesToBase64Url(new Uint8Array(64)),
+    expectedChallenge: 'ch-alg',
+    expectedOrigins: ['http://localhost:3000'],
+    expectedRpIds: ['localhost'],
+    publicKeySpki: '',
+    algorithm: -8,
+  });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /Unsupported passkey algorithm/i);
+});
+
+test('Phase-3 P1 audit: encryptWebPushPayload chunks payloads > 4079 bytes into valid RFC 8188 records', async () => {
+  const uaKp = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDH', namedCurve: 'P-256' },
+    true,
+    ['deriveBits']
+  );
+  const uaJwk = await globalThis.crypto.subtle.exportKey('jwk', uaKp.privateKey);
+  const uaPubRaw = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', uaKp.publicKey));
+  const authSecret = crypto.randomBytes(16);
+  const largePayload = JSON.stringify({ title: 'Big Push', body: 'X'.repeat(9000) });
+
+  const encrypted = await encryptWebPushPayload(
+    { keys: { p256dh: bytesToBase64Url(uaPubRaw), auth: bytesToBase64Url(authSecret) } },
+    largePayload
+  );
+
+  // Decrypt all RFC 8188 aes128gcm records independently
+  const salt = encrypted.slice(0, 16);
+  const rs = new DataView(encrypted.buffer, encrypted.byteOffset + 16, 4).getUint32(0, false);
+  assert.equal(rs, 4096);
+  const idLen = encrypted[20];
+  const asPubRaw = encrypted.slice(21, 21 + idLen);
+  const body = encrypted.slice(21 + idLen);
+
+  const ecdh = crypto.createECDH('prime256v1');
+  ecdh.setPrivateKey(base64UrlToBytes(uaJwk.d));
+  const shared = ecdh.computeSecret(asPubRaw);
+  const prkKey = crypto.createHmac('sha256', authSecret).update(shared).digest();
+  const info = concatBytes(utf8ToBytes('WebPush: info\x00'), uaPubRaw, asPubRaw, Uint8Array.of(1));
+  const ikm = crypto.createHmac('sha256', prkKey).update(info).digest();
+  const prk = crypto.createHmac('sha256', salt).update(ikm).digest();
+  const cek = crypto.createHmac('sha256', prk).update(concatBytes(utf8ToBytes('Content-Encoding: aes128gcm\x00'), Uint8Array.of(1))).digest().slice(0, 16);
+  const baseNonce = crypto.createHmac('sha256', prk).update(concatBytes(utf8ToBytes('Content-Encoding: nonce\x00'), Uint8Array.of(1))).digest().slice(0, 12);
+
+  const plaintextParts = [];
+  let recordCount = 0;
+  for (let off = 0; off < body.length; off += rs) {
+    const rec = body.slice(off, Math.min(body.length, off + rs));
+    const ct = rec.slice(0, rec.length - 16);
+    const tag = rec.slice(rec.length - 16);
+    const iv = new Uint8Array(baseNonce);
+    let seqRem = recordCount;
+    for (let i = iv.length - 1; i >= 0 && seqRem > 0; i -= 1) {
+      iv[i] ^= seqRem & 0xff;
+      seqRem = Math.floor(seqRem / 256);
+    }
+    const decipher = crypto.createDecipheriv('aes-128-gcm', cek, iv);
+    decipher.setAuthTag(tag);
+    const dec = Buffer.concat([decipher.update(ct), decipher.final()]);
+    const delim = dec[dec.length - 1];
+    const isLast = off + rs >= body.length;
+    assert.equal(delim, isLast ? 0x02 : 0x01);
+    plaintextParts.push(dec.slice(0, dec.length - 1));
+    recordCount += 1;
+  }
+  assert.ok(recordCount >= 3, `expected >= 3 RFC 8188 records, got ${recordCount}`);
+  assert.equal(Buffer.concat(plaintextParts).toString('utf8'), largePayload);
+});
+
+test('Phase-3 P1 audit: connector scope fails closed on sanitized-empty or strict-empty scopes', () => {
+  assert.equal(isToolAllowedByConnectors('ws_gmail_send', ['!!!']), false);
+  assert.equal(isToolAllowedByConnectors('search_kb_hybrid', '   !@#   '), false);
+  assert.equal(isToolAllowedByConnectors('ws_gmail_send', [], null, { allowEmptyAsUnrestricted: false }), false);
+
+  const normInvalid = normalizeRoutineRecord({ title: 'Bad Scope', allowedConnectors: ['!!!'] });
+  assert.equal(isToolAllowedByConnectors('ws_gmail_send', normInvalid.allowedConnectors), false);
+
+  const scopedInvalid = filterToolDeclarationsByScope({
+    allowedConnectors: ['!!!'],
+    isCodePack: true,
+    kbDeclarations: [{ name: 'search_kb_hybrid' }],
+    workspaceDeclarations: [{ name: 'ws_gmail_send' }],
+  });
+  assert.equal(scopedInvalid.unrestricted, false);
+  assert.equal(scopedInvalid.allDeclarations.length, 0);
+
+  const scopedStrict = filterToolDeclarationsByScope({
+    allowedConnectors: [],
+    allowEmptyAsUnrestricted: false,
+    isCodePack: true,
+    kbDeclarations: [{ name: 'search_kb_hybrid' }],
+  });
+  assert.equal(scopedStrict.unrestricted, false);
+  assert.equal(scopedStrict.allDeclarations.length, 0);
+});
+
+test('Phase-3 P2 audit: cookie flags, PBKDF2 bounds, DER 0x30 validation, signCount rollback, and command guards', async () => {
+  // formatSessionCookieHeader uses SameSite=Lax and omits Partitioned when insecure
+  const insecureHdr = formatSessionCookieHeader('tok-local', { maxAgeSec: 600, isSecure: false });
+  assert.match(insecureHdr, /SameSite=Lax/);
+  assert.equal(insecureHdr.includes('Partitioned'), false);
+  assert.equal(insecureHdr.includes('Secure'), false);
+
+  // verifyPasscodeHash rejects short salt or wrong digest length
+  const shortSalt = bytesToBase64Url(new Uint8Array(8).fill(1));
+  const fullSalt = bytesToBase64Url(new Uint8Array(16).fill(2));
+  const goodDigest = bytesToBase64Url(new Uint8Array(32).fill(3));
+  const shortDigest = bytesToBase64Url(new Uint8Array(16).fill(4));
+  assert.equal(await verifyPasscodeHash('secret123', `pbkdf2_sha256$100000$${shortSalt}$${goodDigest}`), false);
+  assert.equal(await verifyPasscodeHash('secret123', `pbkdf2_sha256$100000$${fullSalt}$${shortDigest}`), false);
+
+  // derEcdsaToP1363 rejects malformed 64-byte input starting with DER SEQUENCE tag 0x30
+  const fakeDer64 = new Uint8Array(64).fill(7);
+  fakeDer64[0] = 0x30;
+  fakeDer64[1] = 0x10;
+  assert.throws(() => derEcdsaToP1363(fakeDer64, 32), /Truncated|trailing|Invalid DER/i);
+
+  // verifyPasskeyAssertionResponse rejects signCount rollback to 0
+  const kp = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const spkiB64 = bytesToBase64(new Uint8Array(await globalThis.crypto.subtle.exportKey('spki', kp.publicKey)));
+  const rpIdHash = await sha256Bytes('localhost');
+  const clientData = bytesToBase64Url(
+    utf8ToBytes(JSON.stringify({ type: 'webauthn.get', challenge: 'ch-sc0', origin: 'http://localhost:3000' }))
+  );
+  const authDataZero = concatBytes(rpIdHash, Uint8Array.of(0x01), Uint8Array.of(0, 0, 0, 0));
+  const sigZero = new Uint8Array(
+    await globalThis.crypto.subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      kp.privateKey,
+      concatBytes(authDataZero, await sha256Bytes(base64UrlToBytes(clientData)))
+    )
+  );
+  const rollbackRes = await verifyPasskeyAssertionResponse({
+    clientDataJSONB64U: clientData,
+    authenticatorDataB64U: bytesToBase64Url(authDataZero),
+    signatureB64U: bytesToBase64Url(sigZero),
+    expectedChallenge: 'ch-sc0',
+    expectedOrigins: ['http://localhost:3000'],
+    expectedRpIds: ['localhost'],
+    publicKeySpki: spkiB64,
+    algorithm: -7,
+    previousSignCount: 5,
+  });
+  assert.equal(rollbackRes.ok, false);
+  assert.match(rollbackRes.error, /signCount/i);
+
+  // validateLocalNodeCommand blocks shell metacharacters and inline eval/config flags
+  for (const badCmd of [
+    'ls; id',
+    'echo hi && cat /etc/passwd',
+    'echo $(whoami)',
+    'echo `id`',
+    'echo hi > /tmp/x',
+    'echo hi\nid',
+    'node -e "process.exit(1)"',
+    'node --require=./evil.js app.js',
+    'git -c core.pager=sh status',
+    'git --upload-pack=/tmp/evil fetch',
+  ]) {
+    const res = validateLocalNodeCommand(badCmd);
+    assert.equal(res.allowed, false, `expected blocked command: ${badCmd}`);
+    assert.equal(res.requiresApproval, true, `expected approval required: ${badCmd}`);
+  }
+  assert.equal(validateLocalNodeCommand('node --version').allowed, true);
+  assert.equal(validateLocalNodeCommand('git status').allowed, true);
+});
+
+test('Phase-3 P3 audit: randomTokenBase64Url bounds, crypto key caching, fork-bomb whitespace, and daily HH:MM validation', async () => {
+  // randomTokenBase64Url rejects NaN, <= 0, Infinity
+  assert.throws(() => randomTokenBase64Url(Number.NaN), RangeError);
+  assert.throws(() => randomTokenBase64Url(0), RangeError);
+  assert.throws(() => randomTokenBase64Url(-8), RangeError);
+  assert.throws(() => randomTokenBase64Url(Number.POSITIVE_INFINITY), RangeError);
+  assert.ok(randomTokenBase64Url(16).length >= 21);
+
+  // HMAC key cache returns identical CryptoKey instance for the same secret
+  const k1 = await importHmacKey('p3-cache-test-secret');
+  const k2 = await importHmacKey('p3-cache-test-secret');
+  assert.equal(k1, k2);
+  const k3 = await importHmacKey('p3-different-secret');
+  assert.notEqual(k1, k3);
+
+  // VAPID key cache returns identical CryptoKey instance for the same keypair
+  const vapid = await generateVapidKeyPair();
+  const vk1 = await importVapidPrivateKey(vapid.privateKey, vapid.publicKey);
+  const vk2 = await importVapidPrivateKey(vapid.privateKey, vapid.publicKey);
+  assert.equal(vk1, vk2);
+
+  // Fork-bomb regex catches spaced variants
+  const fb = validateLocalNodeCommand(': ( ) { : | : & } ; :');
+  assert.equal(fb.isDangerous, true);
+  assert.equal(fb.allowed, false);
+
+  // Daily routine schedule validation rejects out-of-range times and zero-pads valid single-digit hours
+  assert.equal(normalizeRoutineRecord({ title: 'Bad1', scheduleKind: 'daily', scheduleValue: '25:99' }).scheduleValue, '08:00');
+  assert.equal(normalizeRoutineRecord({ title: 'Bad2', scheduleKind: 'daily', scheduleValue: '24:00' }).scheduleValue, '08:00');
+  assert.equal(normalizeRoutineRecord({ title: 'Bad3', scheduleKind: 'daily', scheduleValue: '12:60' }).scheduleValue, '08:00');
+  assert.equal(normalizeRoutineRecord({ title: 'Good1', scheduleKind: 'daily', scheduleValue: '7:05' }).scheduleValue, '07:05');
+  assert.equal(normalizeRoutineRecord({ title: 'Good2', scheduleKind: 'daily', scheduleValue: '23:59' }).scheduleValue, '23:59');
+});
+
+

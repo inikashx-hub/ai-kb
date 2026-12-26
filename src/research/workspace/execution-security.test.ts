@@ -12,7 +12,7 @@ import {
   sanitizeSandboxEnv,
   validateTeleportSessionBundle,
 } from './execution-security';
-import { timingSafeEqualStrings } from './crypto-utils';
+import { randomHex, timingSafeEqualStrings } from './crypto-utils';
 
 test('permission evaluation enforces hard-block > deny > ask > allow > mode precedence', () => {
   // Hard-block even in auto mode
@@ -342,4 +342,160 @@ test('Phase-3 P3: timingSafeEqualStrings handles equal, mismatched lengths, and 
   assert.equal(timingSafeEqualStrings('abcdef', 'abc'), false);
   assert.equal(timingSafeEqualStrings('abc', null as unknown as string), false);
 });
+
+test('Phase-3 P1 audit: SAFE_AUTO_EXEC_RE rejects shell control operators, normalizePermissionMode fails closed, and sandbox-exec denies file-write* globally', () => {
+  // Shell chaining / redirection / command substitution must NOT auto-allow
+  for (const cmd of [
+    'git status && node -e "1"',
+    'git status; whoami',
+    'echo payload > ~/.bashrc',
+    'echo $(whoami)',
+    'echo `whoami`',
+    'git log | head -n 1',
+    'git status\nwhoami',
+  ]) {
+    const res = evaluateExecutionPermission(
+      { mode: 'auto', allowRules: [], askRules: [], denyRules: [] },
+      { toolName: 'code_exec', subject: cmd, commandLine: cmd }
+    );
+    assert.equal(res.decision, 'ask', `Expected ask for chained command: ${cmd}`);
+    const ro = evaluateExecutionPermission(
+      { mode: 'read_only', allowRules: [], askRules: [], denyRules: [] },
+      { toolName: 'code_exec', subject: cmd, commandLine: cmd }
+    );
+    assert.equal(ro.decision, 'ask', `Expected ask in read_only for: ${cmd}`);
+  }
+
+  // Clean commands and quoted literal separators still work
+  assert.equal(
+    evaluateExecutionPermission(
+      { mode: 'auto', allowRules: [], askRules: [], denyRules: [] },
+      { toolName: 'code_exec', subject: 'git status', commandLine: 'git status' }
+    ).decision,
+    'allow'
+  );
+  assert.equal(
+    evaluateExecutionPermission(
+      { mode: 'auto', allowRules: [], askRules: [], denyRules: [] },
+      { toolName: 'code_exec', subject: 'echo "a;b"', commandLine: 'echo "a;b"' }
+    ).decision,
+    'allow'
+  );
+
+  // Unknown non-empty modes fail closed to manual
+  assert.equal(normalizePermissionMode('strict'), 'manual');
+  assert.equal(normalizePermissionMode('confirm'), 'manual');
+  assert.equal(normalizePermissionMode(''), 'auto');
+  assert.equal(normalizePermissionMode(undefined), 'auto');
+
+  // Seatbelt profile emits (deny file-write*) before (allow file-write* ...) and keeps credential deny rules last
+  const mac = buildSandboxedSpawnSpec({
+    backend: 'sandbox-exec',
+    worktreeDir: '/tmp/wt',
+    execCwd: '/tmp/wt',
+    command: 'node',
+    args: ['-v'],
+    networkIsolated: true,
+    existingCredPaths: ['/tmp/wt/.env'],
+  });
+  const profile = mac.spawnArgs[1];
+  const denyWriteIdx = profile.indexOf('(deny file-write*)');
+  const allowWriteIdx = profile.indexOf('(allow file-write*');
+  const credDenyIdx = profile.indexOf('(deny file-read* file-write* (subpath "/tmp/wt/.env"))');
+  assert.ok(denyWriteIdx > -1, 'expected (deny file-write*)');
+  assert.ok(allowWriteIdx > denyWriteIdx, 'expected (allow file-write*) after (deny file-write*)');
+  assert.ok(credDenyIdx > allowWriteIdx, 'expected credential deny rules after (allow file-write*)');
+});
+
+test('Phase-3 P2 audit: bwrap masks cred files with /dev/null, teleport expiry fails closed, glob matching handles **', () => {
+  const bwrap = buildSandboxedSpawnSpec({
+    backend: 'bwrap',
+    worktreeDir: '/tmp/wt',
+    execCwd: '/tmp/wt',
+    command: 'node',
+    args: ['-v'],
+    networkIsolated: true,
+    existingCredPaths: ['/home/dev/.ssh', '/tmp/wt/.env', '/home/dev/.docker/config.json', '/home/dev/id_rsa'],
+  });
+  const args = bwrap.spawnArgs;
+  const sshIdx = args.indexOf('/home/dev/.ssh');
+  assert.equal(args[sshIdx - 1], '--tmpfs');
+  for (const credFile of ['/tmp/wt/.env', '/home/dev/.docker/config.json', '/home/dev/id_rsa']) {
+    const idx = args.indexOf(credFile);
+    assert.ok(idx >= 2, `expected ${credFile} in bwrap args`);
+    assert.equal(args[idx - 2], '--ro-bind');
+    assert.equal(args[idx - 1], '/dev/null');
+  }
+
+  // Teleport bundle with missing or malformed expiresAt fails closed
+  const validBundle = buildTeleportSessionBundle({
+    workspaceId: 'ws-p2',
+    repoName: 'acme/web',
+    branch: 'main',
+    nowMs: 1_760_000_000_000,
+    ttlMs: 60_000,
+  });
+  const badExpiry = { ...validBundle, expiresAt: 'not-a-date' };
+  badExpiry.digest = computePortableBundleDigest(badExpiry);
+  assert.equal(validateTeleportSessionBundle(badExpiry, { nowMs: 1_760_000_001_000 }).ok, false);
+  const missingExpiry = { ...validBundle, expiresAt: '' };
+  missingExpiry.digest = computePortableBundleDigest(missingExpiry);
+  assert.equal(validateTeleportSessionBundle(missingExpiry, { nowMs: 1_760_000_001_000 }).ok, false);
+
+  // Rolling-row glob matching via permission policy (exercises matchGlobLinear with **/ and * and >2 wildcards)
+  const globPolicy = {
+    mode: 'manual' as const,
+    allowRules: [],
+    askRules: [],
+    denyRules: ['Read(**/secrets/*/*.env)'],
+  };
+  assert.equal(
+    evaluateExecutionPermission(globPolicy, { toolName: 'code_read_file', subject: 'a/b/secrets/prod/app.env' }).decision,
+    'deny'
+  );
+  assert.equal(
+    evaluateExecutionPermission(globPolicy, { toolName: 'code_read_file', subject: 'a/b/secrets/prod/sub/app.env' }).decision,
+    'allow'
+  );
+});
+
+test('Phase-3 P3 audit: randomHex rejects invalid lengths and allow rules reject chained commands and substring matches', () => {
+  assert.throws(() => randomHex(Number.NaN), RangeError);
+  assert.throws(() => randomHex(Number.POSITIVE_INFINITY), RangeError);
+  assert.throws(() => randomHex(-1), RangeError);
+  assert.equal(randomHex(0), '');
+  assert.equal(randomHex(4).length, 8);
+
+  const policy = {
+    mode: 'manual' as const,
+    allowRules: ['bash:git status:*', 'bash:echo'],
+    askRules: [],
+    denyRules: ['bash:npm publish:*'],
+  };
+  assert.equal(
+    evaluateExecutionPermission(policy, { toolName: 'code_exec', subject: 'git status --short', commandLine: 'git status --short' }).decision,
+    'allow'
+  );
+  // Chained command must NOT bypass manual mode via allow rule
+  assert.equal(
+    evaluateExecutionPermission(policy, { toolName: 'code_exec', subject: 'git status && whoami', commandLine: 'git status && whoami' }).decision,
+    'ask'
+  );
+  // Substring must NOT match allow rule
+  assert.equal(
+    evaluateExecutionPermission(policy, { toolName: 'code_exec', subject: 're-echo hi', commandLine: 're-echo hi' }).decision,
+    'ask'
+  );
+  assert.equal(
+    evaluateExecutionPermission(policy, { toolName: 'code_exec', subject: 'echo hi', commandLine: 'echo hi' }).decision,
+    'allow'
+  );
+  // Deny rule still catches prefixed/chained dangerous commands
+  assert.equal(
+    evaluateExecutionPermission(policy, { toolName: 'code_exec', subject: 'npm publish && echo done', commandLine: 'npm publish && echo done' }).decision,
+    'deny'
+  );
+});
+
+
 

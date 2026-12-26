@@ -784,7 +784,13 @@ export function normalizeRoutineRecord(input: any, nowMs = Date.now(), opts: any
   if (scheduleKind === 'interval') {
     scheduleValue = String(Math.max(5, Math.min(MAX_ROUTINE_INTERVAL_MINUTES, Number.parseInt(input?.scheduleValue || '60', 10) || 60)));
   } else if (scheduleKind === 'daily') {
-    scheduleValue = /^\d{1,2}:\d{2}$/.test(String(input?.scheduleValue || '')) ? String(input.scheduleValue) : '08:00';
+    const rawDaily = String(input?.scheduleValue || '').trim();
+    const dailyMatch = rawDaily.match(/^(\d{1,2}):(\d{2})$/);
+    const dailyH = dailyMatch ? Number(dailyMatch[1]) : -1;
+    const dailyM = dailyMatch ? Number(dailyMatch[2]) : -1;
+    scheduleValue = dailyMatch && dailyH >= 0 && dailyH <= 23 && dailyM >= 0 && dailyM <= 59
+      ? `${String(dailyH).padStart(2, '0')}:${String(dailyM).padStart(2, '0')}`
+      : '08:00';
   } else if (scheduleKind === 'weekly') {
     scheduleValue = parseWeeklyScheduleValue(input?.scheduleValue || 'mon@09:00').formatted;
   } else if (scheduleKind === 'monthly') {
@@ -804,7 +810,15 @@ export function normalizeRoutineRecord(input: any, nowMs = Date.now(), opts: any
   )
     ? String(input.notifyMode).toLowerCase()
     : 'always';
-  const allowedConnectors = normalizeAllowedConnectors(input?.allowedConnectors);
+  const rawConnectorsProvided = Array.isArray(input?.allowedConnectors)
+    ? input.allowedConnectors.length > 0
+    : typeof input?.allowedConnectors === 'string'
+      ? input.allowedConnectors.trim().length > 0
+      : false;
+  const normalizedConnectors = normalizeAllowedConnectors(input?.allowedConnectors);
+  const allowedConnectors = rawConnectorsProvided && normalizedConnectors.length === 0
+    ? ['__deny_all__']
+    : normalizedConnectors;
   const defaultScope = String(opts?.defaultTopicScope || 'General').trim().slice(0, 120) || 'General';
   const mergedEventInput = {
     ...(input?.eventSource && typeof input.eventSource === 'object' ? input.eventSource : {}),
@@ -990,7 +1004,7 @@ export const DEFAULT_CONNECTOR_SCOPES = [
   { id: 'mcp', label: 'MCP Connectors', description: 'Connected external MCP tools' },
 ];
 
-export function normalizeAllowedConnectors(raw: any): string[] {
+export function normalizeAllowedConnectors(raw: unknown): string[] {
   const arr = Array.isArray(raw)
     ? raw
     : typeof raw === 'string'
@@ -1012,15 +1026,49 @@ export function normalizeAllowedConnectors(raw: any): string[] {
   return out.includes('*') ? ['*'] : out;
 }
 
+function resolveConnectorScopeState(
+  allowedConnectors: unknown,
+  { allowEmptyAsUnrestricted = true }: { allowEmptyAsUnrestricted?: boolean } = {}
+): { scope: string[]; unrestricted: boolean; denyAll: boolean } {
+  const scope = normalizeAllowedConnectors(allowedConnectors);
+  const rawProvided = Array.isArray(allowedConnectors)
+    ? allowedConnectors.length > 0
+    : typeof allowedConnectors === 'string'
+      ? allowedConnectors.trim().length > 0
+      : false;
+  if (rawProvided && scope.length === 0) {
+    return { scope: [], unrestricted: false, denyAll: true };
+  }
+  if (scope.includes('__deny_all__')) {
+    return { scope: scope.filter(s => s !== '__deny_all__'), unrestricted: false, denyAll: true };
+  }
+  if (!scope.length) {
+    return {
+      scope,
+      unrestricted: allowEmptyAsUnrestricted,
+      denyAll: !allowEmptyAsUnrestricted,
+    };
+  }
+  return { scope, unrestricted: scope.includes('*'), denyAll: false };
+}
+
+type McpBundleLike = {
+  toolLookup?: {
+    get?: (name: string) => { connector?: { id?: string }; connectorRow?: { id?: string } } | undefined;
+  };
+} | null;
+
 export function isToolAllowedByConnectors(
   toolName = '',
-  allowedConnectors: any = [],
-  mcpBundle: any = null
+  allowedConnectors: unknown = [],
+  mcpBundle: McpBundleLike = null,
+  options: { allowEmptyAsUnrestricted?: boolean } = {}
 ): boolean {
   const cleanName = String(toolName || '').trim();
   if (!cleanName) return false;
-  const scope = normalizeAllowedConnectors(allowedConnectors);
-  if (!scope.length || scope.includes('*')) return true;
+  const { scope, unrestricted, denyAll } = resolveConnectorScopeState(allowedConnectors, options);
+  if (denyAll) return false;
+  if (unrestricted) return true;
 
   const scopeSet = new Set(scope);
   if (scopeSet.has(cleanName.toLowerCase())) return true;
@@ -1058,6 +1106,7 @@ export function isToolAllowedByConnectors(
 export function filterToolDeclarationsByScope({
   allowedConnectors = [],
   isCodePack = true,
+  allowEmptyAsUnrestricted = true,
   kbDeclarations = [],
   workspaceDeclarations = [],
   webDeclarations = [],
@@ -1067,6 +1116,7 @@ export function filterToolDeclarationsByScope({
 }: {
   allowedConnectors?: any;
   isCodePack?: boolean;
+  allowEmptyAsUnrestricted?: boolean;
   kbDeclarations?: any[];
   workspaceDeclarations?: any[];
   webDeclarations?: any[];
@@ -1074,8 +1124,20 @@ export function filterToolDeclarationsByScope({
   codingDeclarations?: any[];
   mcpBundle?: any;
 } = {}) {
-  const scope = normalizeAllowedConnectors(allowedConnectors);
-  const unrestricted = !scope.length || scope.includes('*');
+  const { scope, unrestricted, denyAll } = resolveConnectorScopeState(allowedConnectors, { allowEmptyAsUnrestricted });
+  if (denyAll) {
+    return {
+      scope,
+      unrestricted: false,
+      kbDeclarations: [],
+      workspaceDeclarations: [],
+      webDeclarations: [],
+      sandboxDeclarations: [],
+      codingDeclarations: [],
+      mcpBundle: { declarations: [], toolLookup: new Map() },
+      allDeclarations: [],
+    };
+  }
   const effectiveCoding = isCodePack === false
     ? []
     : (Array.isArray(codingDeclarations) ? codingDeclarations : []);
@@ -2186,8 +2248,26 @@ function wildcardMatchSimple(pattern: string, value: string): boolean {
   const v = String(value || '').trim().toLowerCase();
   if (!p || p === '*') return true;
   if (!p.includes('*')) return p === v;
-  const escaped = p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
-  return new RegExp(`^${escaped}$`).test(v);
+  let pi = 0;
+  let vi = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+  while (vi < v.length) {
+    if (pi < p.length && p[pi] === v[vi]) {
+      pi++;
+      vi++;
+    } else if (pi < p.length && p[pi] === '*') {
+      starIdx = pi++;
+      matchIdx = vi;
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1;
+      vi = ++matchIdx;
+    } else {
+      return false;
+    }
+  }
+  while (pi < p.length && p[pi] === '*') pi++;
+  return pi === p.length;
 }
 
 function readHeaderLower(headers: Record<string, any> | undefined, name: string): string {
@@ -2343,7 +2423,7 @@ export function parseCodeRoutineWebhookEvent({
     };
   }
 
-  if (ghEvent === 'regression_recurrence' || ghEvent === 'regression' || payload.signature || payload.errorSignature) {
+  if (ghEvent === 'regression_recurrence' || ghEvent === 'regression' || (!ghEvent && Boolean(payload.errorSignature))) {
     const recurrenceCount = Math.max(1, Math.min(1000, Math.trunc(Number(payload.count ?? payload.recurrenceCount ?? 1) || 1)));
     const sig = sanitizeErrorSignature(payload.errorSignature || payload.signature || 'regression');
     return {
@@ -2421,7 +2501,7 @@ export function matchesCodeRoutineTrigger(routine: any, event: Partial<CodeRouti
   // Only match failure outcomes for CI workflow/check events unless explicitly requested
   if (['workflow_run', 'check_run', 'check_suite'].includes(evType)) {
     const allowsAllConclusions = allowedTypes.includes(`${evType}:all`) || allowedTypes.includes('*');
-    if (!allowsAllConclusions && event.conclusion && !event.isFailure) {
+    if (!allowsAllConclusions && !event.isFailure) {
       return false;
     }
   }

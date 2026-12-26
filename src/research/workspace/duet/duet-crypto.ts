@@ -81,7 +81,10 @@ export function constantTimeEqual(a: string | Uint8Array | ArrayLike<number> | A
 }
 
 export function randomTokenBase64Url(byteLength = 32): string {
-  const buf = new Uint8Array(byteLength);
+  if (!Number.isFinite(byteLength) || byteLength <= 0) {
+    throw new RangeError('byteLength must be a positive finite number.');
+  }
+  const buf = new Uint8Array(Math.floor(byteLength));
   globalThis.crypto.getRandomValues(buf);
   return bytesToBase64Url(buf);
 }
@@ -92,19 +95,55 @@ export async function sha256Bytes(input: string | Uint8Array | ArrayBuffer): Pro
   return new Uint8Array(digest);
 }
 
+export function createBoundedLruCache<V>(maxEntries: number) {
+  const cap = Math.max(1, Math.floor(maxEntries));
+  const store = new Map<string, V>();
+  return {
+    get(key: string): V | undefined {
+      const val = store.get(key);
+      if (val === undefined) return undefined;
+      store.delete(key);
+      store.set(key, val);
+      return val;
+    },
+    set(key: string, value: V): void {
+      if (store.has(key)) store.delete(key);
+      store.set(key, value);
+      if (store.size > cap) {
+        const oldestKey = store.keys().next().value;
+        if (oldestKey !== undefined) store.delete(oldestKey);
+      }
+    },
+    delete(key: string, expected?: V): void {
+      if (expected !== undefined && store.get(key) !== expected) return;
+      store.delete(key);
+    },
+  };
+}
+
+const hmacKeyCache = createBoundedLruCache<Promise<CryptoKey>>(16);
+
 export async function importHmacKey(secretInput: string | Uint8Array): Promise<CryptoKey> {
   const raw =
     secretInput instanceof Uint8Array
       ? secretInput
       : utf8ToBytes(String(secretInput || ''));
   if (!raw.length) throw new Error('Signing secret cannot be empty.');
-  return globalThis.crypto.subtle.importKey(
+  const cacheKey = bytesToBase64Url(await sha256Bytes(raw));
+  const cached = hmacKeyCache.get(cacheKey);
+  if (cached) return cached;
+  const promise = globalThis.crypto.subtle.importKey(
     'raw',
     raw as BufferSource,
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     ['sign', 'verify']
   );
+  hmacKeyCache.set(cacheKey, promise);
+  return promise.catch(err => {
+    hmacKeyCache.delete(cacheKey, promise);
+    throw err;
+  });
 }
 
 export interface SignedSessionPayload {
@@ -207,31 +246,31 @@ export function formatSessionCookieHeader(
     `${name}=${clear ? '' : encodeURIComponent(String(token || ''))}`,
     'Path=/',
     'HttpOnly',
-    'SameSite=None',
-    'Partitioned',
+    isSecure ? 'SameSite=None' : 'SameSite=Lax',
+    ...(isSecure ? ['Secure', 'Partitioned'] : []),
     `Max-Age=${maxAgeSec}`,
   ];
-  if (isSecure) {
-    parts.splice(4, 0, 'Secure');
-  }
   return parts.join('; ');
 }
 
 export function verifyCookieRequestOrigin(
-  headers: any,
-  allowedOrigins: string[] = []
+  headers: { get?: (name: string) => string | null | undefined } | Record<string, unknown> | null | undefined,
+  allowedOrigins: string[] = [],
+  options: { trustForwardedHost?: boolean } = {}
 ): { ok: boolean; reason?: string; origin?: string } {
   const h =
-    headers && typeof headers.get === 'function'
-      ? (name: string) => headers.get(name) || ''
+    headers && typeof (headers as { get?: unknown }).get === 'function'
+      ? (name: string) => (headers as { get: (n: string) => string | null | undefined }).get(name) || ''
       : (name: string) => {
           if (!headers || typeof headers !== 'object') return '';
-          return headers[name] || headers[name.toLowerCase()] || '';
+          const rec = headers as Record<string, unknown>;
+          return String(rec[name] || rec[name.toLowerCase()] || '');
         };
 
   const originHeader = String(h('origin') || '').trim();
   const refererHeader = String(h('referer') || '').trim();
-  const hostHeader = String(h('x-forwarded-host') || h('host') || '').trim().toLowerCase();
+  const trustForwarded = options?.trustForwardedHost === true;
+  const hostHeader = String((trustForwarded ? h('x-forwarded-host') : '') || h('host') || '').trim().toLowerCase();
 
   let requestOrigin = '';
   if (originHeader && originHeader !== 'null') {
@@ -310,6 +349,9 @@ export async function verifyPasscodeHash(passcode: string, storedHash: string): 
   try {
     const salt = base64UrlToBytes(parts[2]);
     const expected = base64UrlToBytes(parts[3]);
+    if (salt.length < 16 || expected.length !== 32) {
+      return false;
+    }
     const keyMaterial = await globalThis.crypto.subtle.importKey(
       'raw',
       utf8ToBytes(String(passcode || '')) as BufferSource,

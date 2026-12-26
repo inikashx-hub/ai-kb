@@ -15,6 +15,7 @@ import {
   sanitizeScratchThreadId,
   validateSandboxArgs,
 } from './sandbox-core.js';
+import { logSwallowed } from '../error-log.js';
 
 export interface SandboxClientState {
   status: 'uninitialized' | 'loading' | 'ready' | 'running' | 'error';
@@ -49,7 +50,9 @@ function emitStateUpdate(): void {
   for (const fn of stateListeners) {
     try {
       fn(getSandboxClientState());
-    } catch {}
+    } catch (_err) {
+      logSwallowed('sandbox-client:emitStateUpdate', _err);
+    }
   }
 }
 
@@ -80,7 +83,9 @@ export function saveSandboxAutoRun(autoRun: boolean): boolean {
   const enabled = Boolean(autoRun);
   try {
     globalThis.localStorage?.setItem(SANDBOX_AUTO_RUN_STORAGE_KEY, enabled ? '1' : '0');
-  } catch {}
+  } catch (_err) {
+    logSwallowed('sandbox-client:saveSandboxAutoRun', _err);
+  }
   emitStateUpdate();
   return enabled;
 }
@@ -90,23 +95,30 @@ function nextRunId(prefix = 'sbx'): string {
   return `${prefix}-${Date.now().toString(36)}-${runSeq}`;
 }
 
-function terminateWorkerInternal(reason = 'Execution stopped.'): void {
+function terminateWorkerInternal(
+  reason = 'Execution stopped.',
+  finalStatus: SandboxClientState['status'] = 'uninitialized',
+  { emit = true }: { emit?: boolean } = {}
+): void {
   if (activeExec?.timerId) clearTimeout(activeExec.timerId);
-  for (const [rid, pending] of pendingRequests.entries()) {
-    if (pending.timerId) clearTimeout(pending.timerId);
-    pending.reject(new Error(reason));
-    pendingRequests.delete(rid);
-  }
+  const toReject = Array.from(pendingRequests.values());
+  pendingRequests.clear();
   activeExec = null;
   if (sandboxWorker) {
     try {
       sandboxWorker.terminate();
-    } catch {}
+    } catch (_err) {
+      logSwallowed('sandbox-client:terminateWorker', _err);
+    }
     sandboxWorker = null;
   }
-  sandboxState.status = 'uninitialized';
+  for (const pending of toReject) {
+    if (pending.timerId) clearTimeout(pending.timerId);
+    pending.reject(new Error(reason));
+  }
+  sandboxState.status = finalStatus;
   sandboxState.statusText = reason;
-  emitStateUpdate();
+  if (emit) emitStateUpdate();
 }
 
 function ensureWorker(): Worker {
@@ -166,10 +178,7 @@ function ensureWorker(): Worker {
 
   sandboxWorker.onerror = (err: ErrorEvent) => {
     const msg = String(err?.message || 'Sandbox Worker crashed');
-    terminateWorkerInternal(msg);
-    sandboxState.status = 'error';
-    sandboxState.statusText = msg;
-    emitStateUpdate();
+    terminateWorkerInternal(msg, 'error');
   };
 
   return sandboxWorker;
@@ -222,9 +231,7 @@ export async function executeSandboxCode({
         },
         { language: lang }
       );
-      terminateWorkerInternal(msg);
-      sandboxState.status = 'error';
-      sandboxState.statusText = msg;
+      terminateWorkerInternal(msg, 'error', { emit: false });
       sandboxState.lastResult = sanitizedTimeout;
       emitStateUpdate();
       resolve(sanitizedTimeout);
@@ -254,15 +261,32 @@ export async function executeSandboxCode({
     });
     activeExec = { runId, timerId, language: lang };
 
-    worker.postMessage({
-      type: 'exec',
-      runId,
-      language: lang,
-      code: String(code || ''),
-      threadId: tid,
-      inputFiles,
-      timeoutMs: timeout,
-    });
+    try {
+      worker.postMessage({
+        type: 'exec',
+        runId,
+        language: lang,
+        code: String(code || ''),
+        threadId: tid,
+        inputFiles,
+        timeoutMs: timeout,
+      });
+    } catch (postErr: unknown) {
+      logSwallowed('sandbox-client:postMessage', postErr);
+      clearTimeout(timerId);
+      pendingRequests.delete(runId);
+      if (activeExec?.runId === runId) activeExec = null;
+      const errMsg = postErr instanceof Error ? postErr.message : 'Failed to dispatch sandbox worker message.';
+      const sanitizedErr = sanitizeSandboxResult(
+        { ok: false, language: lang, stdout: '', stderr: errMsg, durationMs: 0, error: errMsg },
+        { language: lang }
+      );
+      sandboxState.status = 'error';
+      sandboxState.statusText = errMsg;
+      sandboxState.lastResult = sanitizedErr;
+      emitStateUpdate();
+      resolve(sanitizedErr);
+    }
   });
 }
 
@@ -321,7 +345,9 @@ export async function removeThreadScratchDirs(threadIds: string | string[] = [])
           }
         }
       }
-    } catch {}
+    } catch (_err) {
+      logSwallowed('sandbox-client:removeThreadScratchDirs', _err);
+    }
     return;
   }
   const runId = nextRunId('rm');
@@ -341,6 +367,7 @@ export async function removeThreadScratchDirs(threadIds: string | string[] = [])
 }
 
 export async function writeThreadScratchFile(threadId = '', filename = '', content = ''): Promise<{ storageMode: string; files: any[] }> {
+  if (typeof Worker !== 'function') return { storageMode: 'memory', files: [] };
   const worker = ensureWorker();
   const tid = sanitizeScratchThreadId(threadId);
   const runId = nextRunId('write');
@@ -360,6 +387,7 @@ export async function writeThreadScratchFile(threadId = '', filename = '', conte
 }
 
 export async function readThreadScratchFile(threadId = '', filename = ''): Promise<string | null> {
+  if (typeof Worker !== 'function') return null;
   const worker = ensureWorker();
   const tid = sanitizeScratchThreadId(threadId);
   const runId = nextRunId('read');

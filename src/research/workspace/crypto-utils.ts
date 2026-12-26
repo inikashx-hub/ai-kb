@@ -1,5 +1,8 @@
 export function randomHex(byteLength: number): string {
-  const bytes = new Uint8Array(Math.max(0, Math.floor(byteLength)));
+  if (!Number.isFinite(byteLength) || byteLength < 0) {
+    throw new RangeError('byteLength must be a finite non-negative number.');
+  }
+  const bytes = new Uint8Array(Math.floor(byteLength));
   globalThis.crypto.getRandomValues(bytes);
   let out = '';
   for (let i = 0; i < bytes.length; i += 1) {

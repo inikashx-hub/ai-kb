@@ -74,6 +74,20 @@ function sanitizeScopes(rawScopes: any): string[] {
   return clean.length ? clean : [...WORKSPACE_OAUTH_SCOPES];
 }
 
+function sanitizeProfileField(raw: unknown, maxLen: number): string {
+  return String(raw || '').replace(/[\r\n\x00-\x1f]/g, '').trim().slice(0, maxLen);
+}
+
+function resolveVaultAuthMode(
+  refreshToken: string,
+  source: string,
+  authModeHint: unknown
+): 'google_offline' | 'firebase_popup' {
+  return refreshToken || source === 'google_oauth_offline' || authModeHint === 'google_offline'
+    ? 'google_offline'
+    : 'firebase_popup';
+}
+
 export function createEmptyWorkspaceVault(nowMs = Date.now()): WorkspaceVaultStore {
   return {
     version: 1,
@@ -115,13 +129,10 @@ export function normalizeWorkspaceTokenEntry(
   const nowIso = new Date(nowMs).toISOString();
   const connectedAt = String(input.connectedAt || nowIso).slice(0, 48);
   const updatedAt = String(input.updatedAt || nowIso).slice(0, 48);
-  const email = String(input.email || '').replace(/[\r\n\x00-\x1f]/g, '').trim().slice(0, 160);
-  const displayName = String(input.displayName || email || '').replace(/[\r\n\x00-\x1f]/g, '').trim().slice(0, 120);
-  const source = String(input.source || (refreshToken ? 'google_oauth_offline' : 'firebase_popup')).slice(0, 32);
-  const authMode: 'google_offline' | 'firebase_popup' =
-    refreshToken || source === 'google_oauth_offline' || input.authMode === 'google_offline'
-      ? 'google_offline'
-      : 'firebase_popup';
+  const email = sanitizeProfileField(input.email, 160);
+  const displayName = sanitizeProfileField(input.displayName || email, 120);
+  const source = sanitizeProfileField(input.source || (refreshToken ? 'google_oauth_offline' : 'firebase_popup'), 32);
+  const authMode = resolveVaultAuthMode(refreshToken, source, input.authMode);
 
   return {
     packId: cleanPackId,
@@ -155,13 +166,10 @@ function normalizeVaultPackMap(cleanPackId: string, slotMap: any): Record<string
     const token = sanitizeAccessToken(rawRec.accessToken || '');
     const refreshToken = sanitizeRefreshToken(rawRec.refreshToken || '');
     const status = String(rawRec.status || '').trim().toLowerCase();
-    const email = String(rawRec.email || '').trim().slice(0, 160);
+    const email = sanitizeProfileField(rawRec.email, 160);
     if (!token && !refreshToken && status !== 'expired' && status !== 'revoked' && !email) continue;
-    const source = String(rawRec.source || (refreshToken ? 'google_oauth_offline' : 'firebase_popup')).slice(0, 32);
-    const authMode: 'google_offline' | 'firebase_popup' =
-      refreshToken || rawRec.authMode === 'google_offline' || source === 'google_oauth_offline'
-        ? 'google_offline'
-        : 'firebase_popup';
+    const source = sanitizeProfileField(rawRec.source || (refreshToken ? 'google_oauth_offline' : 'firebase_popup'), 32);
+    const authMode = resolveVaultAuthMode(refreshToken, source, rawRec.authMode);
     normalizedPack[cleanSlotKey] = {
       packId: cleanPackId,
       slot: cleanSlotKey,
@@ -172,7 +180,7 @@ function normalizeVaultPackMap(cleanPackId: string, slotMap: any): Record<string
       lastRefreshedAtMs: Number(rawRec.lastRefreshedAtMs || 0) || 0,
       refreshError: String(rawRec.refreshError || '').slice(0, 200),
       email,
-      displayName: String(rawRec.displayName || email || '').slice(0, 120),
+      displayName: sanitizeProfileField(rawRec.displayName || email, 120),
       scopes: sanitizeScopes(rawRec.scopes),
       connectedAt: String(rawRec.connectedAt || '').slice(0, 48),
       updatedAt: String(rawRec.updatedAt || '').slice(0, 48),
@@ -381,12 +389,16 @@ export async function refreshGoogleOAuthAccessToken({
   clientSecret = '',
   fetchImpl = globalThis.fetch,
   nowMs = Date.now(),
+  timeoutMs = 10_000,
+  signal,
 }: {
   refreshToken?: string;
   clientId?: string;
   clientSecret?: string;
   fetchImpl?: typeof globalThis.fetch;
   nowMs?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
 } = {}) {
   const cleanRefresh = sanitizeRefreshToken(refreshToken);
   const cleanId = String(clientId || '').trim();
@@ -401,7 +413,22 @@ export async function refreshGoogleOAuthAccessToken({
     return { ok: false, revoked: false, error: 'Fetch client unavailable for Google token refresh.' };
   }
 
+  const effectiveTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, 60_000) : 10_000;
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) {
+      controller.abort(signal.reason);
+    } else {
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => {
+    controller.abort(new Error('Google OAuth token refresh timed out.'));
+  }, effectiveTimeoutMs);
+
   let resp: Response;
+  let rawText = '';
   try {
     resp = await fetchImpl('https://oauth2.googleapis.com/token', {
       method: 'POST',
@@ -415,32 +442,42 @@ export async function refreshGoogleOAuthAccessToken({
         client_secret: cleanSecret,
         refresh_token: cleanRefresh,
       }).toString(),
+      signal: controller.signal,
     });
-  } catch (err: any) {
-    return { ok: false, revoked: false, error: String(err?.message || 'Network error refreshing Google OAuth token.') };
+    rawText = await resp.text().catch(() => '');
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err || 'Network error refreshing Google OAuth token.');
+    return { ok: false, revoked: false, error: msg };
+  } finally {
+    clearTimeout(timer);
+    if (signal) {
+      signal.removeEventListener('abort', onExternalAbort);
+    }
   }
 
-  const rawText = await resp.text().catch(() => '');
-  let data: any = {};
+  let data: Record<string, unknown> = {};
   try {
-    data = JSON.parse(rawText || '{}');
+    const parsed: unknown = JSON.parse(rawText || '{}');
+    data = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
   } catch {
     return { ok: false, revoked: false, error: `Google token endpoint returned invalid JSON (HTTP ${resp.status}).` };
   }
 
   const errCode = String(data?.error || '').trim().toLowerCase();
   if (!resp.ok || errCode) {
-    const revoked = errCode === 'invalid_grant' || resp.status === 400 || resp.status === 401;
+    const revoked = errCode === 'invalid_grant' || errCode === 'unauthorized_client';
     const msg = String(data?.error_description || data?.error || `Google token refresh failed (HTTP ${resp.status})`).slice(0, 200);
     return { ok: false, revoked, error: msg };
   }
 
-  const accessToken = sanitizeAccessToken(data?.access_token || '');
+  const accessToken = sanitizeAccessToken(typeof data?.access_token === 'string' ? data.access_token : '');
   if (!accessToken) {
     return { ok: false, revoked: false, error: 'Google refresh response omitted access_token.' };
   }
   const expiresInSec = Math.max(120, Math.min(86_400, Number(data?.expires_in || WORKSPACE_TOKEN_DEFAULT_TTL_SEC) || WORKSPACE_TOKEN_DEFAULT_TTL_SEC));
-  const rotatedRefresh = sanitizeRefreshToken(data?.refresh_token || '');
+  const rotatedRefresh = sanitizeRefreshToken(typeof data?.refresh_token === 'string' ? data.refresh_token : '');
   return {
     ok: true,
     revoked: false,

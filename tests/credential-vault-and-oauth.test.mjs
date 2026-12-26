@@ -25,6 +25,7 @@ import {
   WORKSPACE_TOKEN_AUTO_REFRESH_WINDOW_MS,
   createEmptyWorkspaceVault,
   needsVaultTokenRefresh,
+  normalizeWorkspaceVaultStore,
   refreshGoogleOAuthAccessToken,
   summarizeVaultSlotStatuses,
   upsertVaultSlotRecords,
@@ -551,3 +552,46 @@ test("server-edge & server-browser: /credentials CRUD, single-use Passkey challe
   const listJson = await listAfter.json();
   assert.equal(listJson.entries.length, 0);
 });
+
+test("Phase-3 P2 audit: vault normalization strips control chars, refresh enforces timeout and narrows revoked check", async () => {
+  const norm = normalizeWorkspaceVaultStore({
+    packs: {
+      "sbi-po-2027": {
+        maths: {
+          email: "user\r\n@example.com\x00",
+          displayName: "Alice\nBob\x07",
+          status: "expired",
+        },
+      },
+    },
+  });
+  assert.equal(norm.packs["sbi-po-2027"].maths.email, "user@example.com");
+  assert.equal(norm.packs["sbi-po-2027"].maths.displayName, "AliceBob");
+
+  // Transient HTTP 400 invalid_request must NOT mark refresh token revoked
+  const nonRevoked = await refreshGoogleOAuthAccessToken({
+    refreshToken: "1//0valid-refresh-token-should-stay",
+    clientId: "cid",
+    clientSecret: "csec",
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ error: "invalid_request", error_description: "Malformed request" }), { status: 400 }),
+  });
+  assert.equal(nonRevoked.ok, false);
+  assert.equal(nonRevoked.revoked, false);
+
+  // Timeout aborts hanging fetch
+  const timedOut = await refreshGoogleOAuthAccessToken({
+    refreshToken: "1//0valid-refresh-token-timeout-test",
+    clientId: "cid",
+    clientSecret: "csec",
+    timeoutMs: 25,
+    fetchImpl: async (_url, opts) =>
+      new Promise((_resolve, reject) => {
+        opts?.signal?.addEventListener("abort", () => reject(opts.signal.reason || new Error("aborted")));
+      }),
+  });
+  assert.equal(timedOut.ok, false);
+  assert.equal(timedOut.revoked, false);
+  assert.match(timedOut.error, /timed out|abort/i);
+});
+

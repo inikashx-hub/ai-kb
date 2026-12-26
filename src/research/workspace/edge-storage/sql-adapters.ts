@@ -96,8 +96,15 @@ export function wrapDoSqlite(sqlStorage: any, storageCtx: any = null): SqlAdapte
       return rows.length ? rows[0] : null;
     },
     run(sql, ...params) {
-      sqlStorage.exec(sql, ...params);
-      return { changes: 1 };
+      const cursor = sqlStorage.exec(sql, ...params);
+      const rawCount =
+        cursor && typeof cursor.rowsWritten === 'number'
+          ? cursor.rowsWritten
+          : cursor && typeof cursor.changes === 'number'
+            ? cursor.changes
+            : 0;
+      const changes = Number.isFinite(rawCount) ? Math.max(0, rawCount) : 0;
+      return { changes };
     },
     exec(sql) {
       sqlStorage.exec(sql);
@@ -192,24 +199,34 @@ export function planSchedulerTick({
   consolidateMaxDelayMs = 1_800_000,
   prewarmIntervalMs = 180_000,
 } = {}) {
-  const runDueTimers = nowMs - lastDueCheckMs >= Math.max(5_000, Number(dueCheckIntervalMs) || 15_000);
-  const runEventIngestion = nowMs - lastIngestMs >= Math.max(30_000, Number(ingestIntervalMs) || 120_000);
-  const sinceConsolidate = nowMs - lastConsolidateMs;
+  const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const safeLastDue = Number.isFinite(Number(lastDueCheckMs)) ? Number(lastDueCheckMs) : 0;
+  const safeLastIngest = Number.isFinite(Number(lastIngestMs)) ? Number(lastIngestMs) : 0;
+  const safeLastConsolidate = Number.isFinite(Number(lastConsolidateMs)) ? Number(lastConsolidateMs) : 0;
+  const safeLastPrewarm = Number.isFinite(Number(lastPrewarmMs)) ? Number(lastPrewarmMs) : 0;
+  const safeLastActivity = Number.isFinite(Number(lastUserActivityMs)) ? Number(lastUserActivityMs) : 0;
+  const safeActiveRuns = Number.isFinite(Number(activeRunsCount)) ? Number(activeRunsCount) : 0;
+  const safeDueInterval = Math.max(5_000, Number(dueCheckIntervalMs) || 15_000);
+  const safeIngestInterval = Math.max(30_000, Number(ingestIntervalMs) || 120_000);
+
+  const runDueTimers = safeNow - safeLastDue >= safeDueInterval;
+  const runEventIngestion = safeNow - safeLastIngest >= safeIngestInterval;
+  const sinceConsolidate = safeNow - safeLastConsolidate;
   const consolidateDue = sinceConsolidate >= Math.max(60_000, Number(consolidateIntervalMs) || 300_000);
   const isOffPeakIdle =
-    Number(activeRunsCount || 0) === 0 &&
-    (Number(lastUserActivityMs || 0) <= 0 || nowMs - Number(lastUserActivityMs || 0) >= Math.max(15_000, Number(consolidateIdleGapMs) || 120_000));
+    safeActiveRuns === 0 &&
+    (safeLastActivity <= 0 || safeNow - safeLastActivity >= Math.max(15_000, Number(consolidateIdleGapMs) || 120_000));
   const consolidateForceOverdue =
-    lastConsolidateMs > 0 && sinceConsolidate >= Math.max(300_000, Number(consolidateMaxDelayMs) || 1_800_000);
+    safeLastConsolidate > 0 && sinceConsolidate >= Math.max(300_000, Number(consolidateMaxDelayMs) || 1_800_000);
   const runKgConsolidation = consolidateDue && (isOffPeakIdle || consolidateForceOverdue);
-  const runIdlePrewarm = nowMs - lastPrewarmMs >= Math.max(30_000, Number(prewarmIntervalMs) || 180_000);
+  const runIdlePrewarm = safeNow - safeLastPrewarm >= Math.max(30_000, Number(prewarmIntervalMs) || 180_000);
   return {
     runDueTimers,
     runEventIngestion,
     runKgConsolidation,
     isOffPeakIdle,
     runIdlePrewarm,
-    nextIntervalMs: Math.min(dueCheckIntervalMs, ingestIntervalMs),
+    nextIntervalMs: Math.min(safeDueInterval, safeIngestInterval),
   };
 }
 
@@ -225,8 +242,12 @@ export function computeNextWorkflowDeadlineMs({
   maxSleepMs = 60_000,
   minSleepMs = 50,
 } = {}) {
+  const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const safeLastIngest = Number.isFinite(Number(lastIngestMs)) ? Number(lastIngestMs) : 0;
+  const safeLastConsolidate = Number.isFinite(Number(lastConsolidateMs)) ? Number(lastConsolidateMs) : 0;
   const safeMaxSleep = Math.max(1000, Number(maxSleepMs) || 60_000);
-  const safeMinSleep = Math.max(0, Number(minSleepMs) || 50);
+  const rawMinSleep = Number(minSleepMs);
+  const safeMinSleep = Number.isFinite(rawMinSleep) ? Math.max(0, rawMinSleep) : 50;
   const ingestStep = Math.max(30_000, Number(ingestIntervalMs) || 120_000);
   const consolidateStep = Math.max(60_000, Number(consolidateIntervalMs) || 300_000);
 
@@ -242,21 +263,21 @@ export function computeNextWorkflowDeadlineMs({
   }
   candidates.push({
     reason: 'ingest',
-    atMs: lastIngestMs > 0 ? Number(lastIngestMs) + ingestStep : nowMs + ingestStep,
+    atMs: safeLastIngest > 0 ? safeLastIngest + ingestStep : safeNow + ingestStep,
   });
   candidates.push({
     reason: 'consolidate',
-    atMs: lastConsolidateMs > 0 ? Number(lastConsolidateMs) + consolidateStep : nowMs + consolidateStep,
+    atMs: safeLastConsolidate > 0 ? safeLastConsolidate + consolidateStep : safeNow + consolidateStep,
   });
 
   candidates.sort((a, b) => a.atMs - b.atMs);
-  const earliest = candidates[0] || { reason: 'idle', atMs: nowMs + safeMaxSleep };
-  const rawDelay = earliest.atMs - nowMs;
+  const earliest = candidates[0] || { reason: 'idle', atMs: safeNow + safeMaxSleep };
+  const rawDelay = earliest.atMs - safeNow;
   const delayMs = rawDelay <= safeMinSleep ? safeMinSleep : Math.min(safeMaxSleep, Math.round(rawDelay));
   return {
     reason: earliest.reason,
     targetAtMs: earliest.atMs,
     delayMs,
-    wakeAtMs: nowMs + delayMs,
+    wakeAtMs: safeNow + delayMs,
   };
 }

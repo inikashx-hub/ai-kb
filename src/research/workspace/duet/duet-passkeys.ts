@@ -10,6 +10,7 @@ import {
   bytesToUtf8,
   concatBytes,
   constantTimeEqual,
+  createBoundedLruCache,
   sha256Bytes,
 } from './duet-crypto.js';
 
@@ -105,8 +106,10 @@ export function decodeCbor(bytes: Uint8Array | ArrayLike<number> | ArrayBuffer):
       }
       const obj: Record<string, any> = {};
       for (let i = 0; i < len; i++) {
-        const key = readItem(depth + 1);
-        obj[String(key)] = readItem(depth + 1);
+        const key = String(readItem(depth + 1));
+        const val = readItem(depth + 1);
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+        obj[key] = val;
       }
       return obj;
     }
@@ -213,6 +216,9 @@ export function coseKeyToSpkiBase64(coseKey: Record<string, any>): {
   const kty = Number(coseKey['1']);
   const alg = Number(coseKey['3']);
   if (kty === 2) {
+    if (alg !== -7) {
+      throw new Error(`Unsupported EC2 COSE algorithm: ${coseKey['3']}`);
+    }
     const crv = Number(coseKey['-1']);
     const x = coseKey['-2'];
     const y = coseKey['-3'];
@@ -220,13 +226,21 @@ export function coseKeyToSpkiBase64(coseKey: Record<string, any>): {
       throw new Error('Only P-256 EC2 passkeys are supported.');
     }
     const spki = concatBytes(P256_SPKI_PREFIX, x, y);
-    return { spkiBase64: bytesToBase64(spki), algorithm: alg || -7, kty: 2 };
+    return { spkiBase64: bytesToBase64(spki), algorithm: -7, kty: 2 };
   }
   if (kty === 3) {
+    if (alg !== -257) {
+      throw new Error(`Unsupported RSA COSE algorithm: ${coseKey['3']}`);
+    }
     const n = coseKey['-1'];
     const e = coseKey['-2'];
     if (!(n instanceof Uint8Array) || !(e instanceof Uint8Array)) {
       throw new Error('Invalid RSA COSE key.');
+    }
+    let nStart = 0;
+    while (nStart < n.length && n[nStart] === 0) nStart++;
+    if (n.length - nStart < 256) {
+      throw new Error('RSA passkey modulus must be at least 2048 bits.');
     }
     const rsaSeq = wrapDerTag(0x30, concatBytes(encodeDerUnsignedInteger(n), encodeDerUnsignedInteger(e)));
     const rsaOid = new Uint8Array([
@@ -235,14 +249,14 @@ export function coseKeyToSpkiBase64(coseKey: Record<string, any>): {
     ]);
     const bitString = wrapDerTag(0x03, concatBytes(new Uint8Array([0x00]), rsaSeq));
     const spki = wrapDerTag(0x30, concatBytes(rsaOid, bitString));
-    return { spkiBase64: bytesToBase64(spki), algorithm: alg || -257, kty: 3 };
+    return { spkiBase64: bytesToBase64(spki), algorithm: -257, kty: 3 };
   }
   throw new Error(`Unsupported COSE key type: ${kty}`);
 }
 
 export function derEcdsaToP1363(derSig: Uint8Array | ArrayLike<number>, coordinateLength = 32): Uint8Array {
   const u8 = derSig instanceof Uint8Array ? derSig : Uint8Array.from(derSig);
-  if (u8.length === coordinateLength * 2) return u8;
+  if (u8.length === coordinateLength * 2 && u8[0] !== 0x30) return u8;
   if (u8.length < 6) throw new Error('DER ECDSA signature is too short.');
   let pos = 0;
   if (u8[pos++] !== 0x30) throw new Error('Invalid DER ECDSA sequence.');
@@ -280,6 +294,31 @@ export function derEcdsaToP1363(derSig: Uint8Array | ArrayLike<number>, coordina
   const s = readIntFixed();
   if (pos !== seqEnd) throw new Error('Unexpected trailing bytes inside DER ECDSA sequence.');
   return concatBytes(r, s);
+}
+
+const normalizedOriginCache = createBoundedLruCache<string>(64);
+const rpIdHashCache = createBoundedLruCache<Uint8Array>(64);
+
+function getNormalizedOriginCached(rawOrigin: unknown): string {
+  const key = String(rawOrigin || '');
+  const hit = normalizedOriginCache.get(key);
+  if (hit !== undefined) return hit;
+  let normalized = '';
+  try {
+    normalized = new URL(key).origin.toLowerCase();
+  } catch {
+    normalized = '';
+  }
+  normalizedOriginCache.set(key, normalized);
+  return normalized;
+}
+
+async function getRpIdHashCached(rpId: string): Promise<Uint8Array> {
+  const hit = rpIdHashCache.get(rpId);
+  if (hit) return hit;
+  const hash = await sha256Bytes(rpId);
+  rpIdHashCache.set(rpId, hash);
+  return hash;
 }
 
 async function verifyWebAuthnClientDataAndRp({
@@ -320,13 +359,7 @@ async function verifyWebAuthnClientDataAndRp({
   const origin = String(clientData.origin || '').toLowerCase();
   const allowedOriginSet = new Set(
     (Array.isArray(expectedOrigins) ? expectedOrigins : [])
-      .map(o => {
-        try {
-          return new URL(String(o)).origin.toLowerCase();
-        } catch {
-          return '';
-        }
-      })
+      .map(getNormalizedOriginCached)
       .filter(Boolean)
   );
   if (allowedOriginSet.size === 0) {
@@ -338,7 +371,7 @@ async function verifyWebAuthnClientDataAndRp({
   const rpList = (Array.isArray(expectedRpIds) ? expectedRpIds : []).filter(Boolean);
   let matchedRpId = '';
   for (const rpId of rpList) {
-    const expectedHash = await sha256Bytes(rpId);
+    const expectedHash = await getRpIdHashCached(rpId);
     if (constantTimeEqual(rpIdHash, expectedHash)) {
       matchedRpId = rpId;
       break;
@@ -496,7 +529,7 @@ export async function verifyPasskeyAssertionResponse({
   if (!check.ok) return { ok: false, error: (check as { error: string }).error };
 
   const prev = Number(previousSignCount || 0);
-  if (prev > 0 && parsedAuth.signCount > 0 && parsedAuth.signCount <= prev) {
+  if (prev > 0 && parsedAuth.signCount <= prev) {
     return { ok: false, error: 'Passkey signCount did not advance.' };
   }
 
@@ -506,7 +539,8 @@ export async function verifyPasskeyAssertionResponse({
   const spkiBytes = base64ToBytes(publicKeySpki);
 
   let verified = false;
-  if (Number(algorithm) === -257) {
+  const alg = Number(algorithm);
+  if (alg === -257) {
     const key = await globalThis.crypto.subtle.importKey(
       'spki',
       spkiBytes as BufferSource,
@@ -520,7 +554,7 @@ export async function verifyPasskeyAssertionResponse({
       rawSig as BufferSource,
       signedBytes as BufferSource
     );
-  } else {
+  } else if (alg === -7) {
     let p1363Sig: Uint8Array;
     try {
       p1363Sig = derEcdsaToP1363(rawSig, 32);
@@ -540,6 +574,8 @@ export async function verifyPasskeyAssertionResponse({
       p1363Sig as BufferSource,
       signedBytes as BufferSource
     );
+  } else {
+    return { ok: false, error: `Unsupported passkey algorithm: ${algorithm}` };
   }
 
   if (!verified) {

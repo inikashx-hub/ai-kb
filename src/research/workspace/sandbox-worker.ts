@@ -27,6 +27,7 @@ const PYODIDE_INDEX_URL = 'https://cdn.jsdelivr.net/pyodide/v0.27.5/full/';
 const PYODIDE_MODULE_URL = `${PYODIDE_INDEX_URL}pyodide.mjs`;
 const SCRATCH_ROOT_DIR = 'aikb-scratch';
 const META_FILENAME = '.aikb-meta.json';
+const textEncoder = new TextEncoder();
 
 let pyodideInstance: any = null;
 let pyodideLoadPromise: Promise<any> | null = null;
@@ -82,7 +83,7 @@ async function listScratchFilesInternal(threadId: string): Promise<{ storageMode
     const mem = getMemoryThreadMap(tid);
     const out: { name: string; bytes: number }[] = [];
     for (const [name, content] of mem.entries()) {
-      out.push({ name, bytes: new TextEncoder().encode(String(content)).byteLength });
+      out.push({ name, bytes: textEncoder.encode(String(content)).byteLength });
     }
     return { storageMode: 'memory', files: out.sort((a, b) => a.name.localeCompare(b.name)) };
   }
@@ -116,13 +117,26 @@ async function writeScratchFileInternal(threadId: string, rawName: string, rawCo
       throw new Error(`Scratch limit reached (${SANDBOX_MAX_FILES} files max).`);
     }
     mem.set(safeName, text);
-    return { name: safeName, bytes: new TextEncoder().encode(text).byteLength };
+    return { name: safeName, bytes: textEncoder.encode(text).byteLength };
+  }
+  let fileExists = false;
+  let fileCount = 0;
+  for await (const [name, handle] of dir.entries()) {
+    if (name === META_FILENAME || handle.kind !== 'file') continue;
+    if (name === safeName) {
+      fileExists = true;
+      break;
+    }
+    fileCount += 1;
+  }
+  if (!fileExists && fileCount >= SANDBOX_MAX_FILES) {
+    throw new Error(`Scratch limit reached (${SANDBOX_MAX_FILES} files max).`);
   }
   const fh = await dir.getFileHandle(safeName, { create: true });
   const writable = await fh.createWritable();
   await writable.write(text);
   await writable.close();
-  return { name: safeName, bytes: new TextEncoder().encode(text).byteLength };
+  return { name: safeName, bytes: textEncoder.encode(text).byteLength };
 }
 
 async function readScratchFileInternal(threadId: string, rawName: string): Promise<string | null> {
@@ -175,7 +189,7 @@ async function enforceScratchLruEviction(activeThreadId: string): Promise<void> 
     const entries: { threadId: string; lastUsedMs: number; bytes: number }[] = [];
     for (const [k, mem] of memoryScratchStore.entries()) {
       let bytes = 0;
-      for (const v of mem.values()) bytes += String(v || '').length;
+      for (const v of mem.values()) bytes += textEncoder.encode(String(v || '')).byteLength;
       entries.push({ threadId: k, lastUsedMs: threadLastUsedMap.get(k) || 0, bytes });
     }
     const victims = planOpfsScratchEviction(entries, {
@@ -253,7 +267,7 @@ async function runIsolatedJavascript({ runId: _runId, code, threadId, inputFiles
   for (const [k, v] of Object.entries(inputFiles || {})) {
     const safeName = sanitizeScratchFilename(k);
     if (!safeName) continue;
-    const val = String(v ?? '');
+    const val = String(v ?? '').slice(0, 2_000_000);
     scratchSnapshot.set(safeName, val);
     await writeScratchFileInternal(tid, safeName, val);
   }
@@ -314,7 +328,9 @@ async function runIsolatedJavascript({ runId: _runId, code, threadId, inputFiles
     return Boolean(clean);
   };
 
-  // Shadow network & host Worker APIs inside user script closure
+  // Defense-in-depth shadowing of network & host Worker APIs inside user script closure.
+  // True isolation and CPU-loop preemption rely on the dedicated Worker + main-thread
+  // `worker.terminate()` watchdog in sandbox-client.ts, not parameter shadowing alone.
   const blockedGlobal = (name: string) => () => {
     throw new SecurityErrorLike(`${name} is disabled inside the browser WASM sandbox.`);
   };
@@ -350,7 +366,7 @@ async function runIsolatedJavascript({ runId: _runId, code, threadId, inputFiles
   ];
 
   // Auto-return final expression cleanly when user omits explicit return
-  const srcTrimmed = String(code || '').trim();
+  const srcTrimmed = String(code || '').replace(/\r\n?/g, '\n').trim();
   const bodyLines = srcTrimmed.split('\n');
   let wrappedBody = `"use strict";\n${srcTrimmed}`;
   if (
@@ -403,24 +419,36 @@ async function runIsolatedJavascript({ runId: _runId, code, threadId, inputFiles
       undefined
     );
     const guardMs = clampSandboxTimeout(timeoutMs);
-    returnVal = await Promise.race([
-      execPromise,
-      new Promise((_, reject) =>
-        setTimeout(() => reject(new Error(`Execution timed out after ${guardMs}ms`)), guardMs)
-      ),
-    ]);
+    let raceTimerId: ReturnType<typeof setTimeout> | undefined;
+    try {
+      returnVal = await Promise.race([
+        execPromise,
+        new Promise((_, reject) => {
+          raceTimerId = setTimeout(() => reject(new Error(`Execution timed out after ${guardMs}ms`)), guardMs);
+        }),
+      ]);
+    } finally {
+      if (raceTimerId !== undefined) clearTimeout(raceTimerId);
+    }
   } catch (err) {
     execErr = err;
   }
 
   // Persist scratch writes/deletes back to OPFS/memory
   for (const name of deletedFiles) {
-    await deleteScratchFileInternal(tid, name);
+    try {
+      await deleteScratchFileInternal(tid, name);
+    } catch (_err) { logSwallowed('sandbox-worker:deleteScratch', _err); }
   }
   const filesCreated: string[] = [];
   for (const [name, text] of dirtyWrites.entries()) {
-    await writeScratchFileInternal(tid, name, text);
-    filesCreated.push(name);
+    try {
+      await writeScratchFileInternal(tid, name, text);
+      filesCreated.push(name);
+    } catch (err: unknown) {
+      logSwallowed('sandbox-worker:writeScratch', err);
+      stderrLines.push(`Failed to persist "${name}": ${err instanceof Error ? err.message : String(err || 'write error')}`);
+    }
   }
   for (const name of Object.keys(inputFiles || {})) {
     const safe = sanitizeScratchFilename(name);
@@ -630,6 +658,10 @@ json.dumps({
       svgRaw: '',
       hasError: true,
     };
+  } finally {
+    try {
+      py.globals.delete('__aikb_user_code__');
+    } catch (_err) { logSwallowed('sandbox-worker:deleteUserCode', _err); }
   }
 
   // Flush modified/created files in /scratch back to OPFS
@@ -704,7 +736,7 @@ workerGlobal.onmessage = async (event: MessageEvent) => {
     }
 
     if (type === 'remove_threads') {
-      const ids = Array.isArray(msg.threadIds) ? msg.threadIds : [];
+      const ids = Array.isArray(msg.threadIds) ? msg.threadIds.slice(0, 100) : [];
       for (const id of ids) {
         await resetThreadScratchInternal(id);
       }

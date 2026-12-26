@@ -176,11 +176,26 @@ export declare const DEFAULT_CONNECTOR_SCOPES: {
     label: string;
     description: string;
 }[];
-export declare function normalizeAllowedConnectors(raw: any): string[];
-export declare function isToolAllowedByConnectors(toolName?: string, allowedConnectors?: any, mcpBundle?: any): boolean;
-export declare function filterToolDeclarationsByScope({ allowedConnectors, isCodePack, kbDeclarations, workspaceDeclarations, webDeclarations, sandboxDeclarations, codingDeclarations, mcpBundle, }?: {
+export declare function normalizeAllowedConnectors(raw: unknown): string[];
+type McpBundleLike = {
+    toolLookup?: {
+        get?: (name: string) => {
+            connector?: {
+                id?: string;
+            };
+            connectorRow?: {
+                id?: string;
+            };
+        } | undefined;
+    };
+} | null;
+export declare function isToolAllowedByConnectors(toolName?: string, allowedConnectors?: unknown, mcpBundle?: McpBundleLike, options?: {
+    allowEmptyAsUnrestricted?: boolean;
+}): boolean;
+export declare function filterToolDeclarationsByScope({ allowedConnectors, isCodePack, allowEmptyAsUnrestricted, kbDeclarations, workspaceDeclarations, webDeclarations, sandboxDeclarations, codingDeclarations, mcpBundle, }?: {
     allowedConnectors?: any;
     isCodePack?: boolean;
+    allowEmptyAsUnrestricted?: boolean;
     kbDeclarations?: any[];
     workspaceDeclarations?: any[];
     webDeclarations?: any[];
@@ -490,4 +505,5 @@ export declare function buildCodeRoutineWorktreePrompt(routine: any, event?: Par
     worktreeEpoch?: number;
     draftPr?: boolean;
 }): string;
+export {};
 //# sourceMappingURL=duet-routines.d.ts.map

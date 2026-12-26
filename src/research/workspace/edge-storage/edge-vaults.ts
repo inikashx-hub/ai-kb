@@ -33,6 +33,7 @@ import {
 import type { createKnowledgeGraphStore } from '../../data/knowledge-graph.js';
 import type { createSqlFeavlDocRevisionStore } from '../../data/hashrope.js';
 import type { SqlAdapter } from './sql-adapters.js';
+import { logSwallowed } from '../../error-log.js';
 
 export const WORKSPACE_TOKEN_VAULT_META_KEY = 'workspaceTokenVaultEnc';
 export const DEFAULT_AUTO_DIGEST_STALE_MS = 15 * 60_000;
@@ -97,6 +98,7 @@ export function createEdgeVaultSlice(deps: EdgeVaultSliceDeps) {
 
   let cachedWorkspaceVault = createEmptyWorkspaceVault();
   let workspaceVaultLoaded = false;
+  let workspaceVaultDecryptFailed = false;
   let workspaceVaultLoadPromise: Promise<ReturnType<typeof createEmptyWorkspaceVault>> | null = null;
   let lastAutoDigestAttemptMs = 0;
   let autoDigestRefreshPromise: Promise<{ ok?: boolean; refreshed?: boolean; [key: string]: unknown } | null> | null = null;
@@ -122,7 +124,10 @@ export function createEdgeVaultSlice(deps: EdgeVaultSliceDeps) {
     workspaceVaultLoadPromise = (async () => {
       let sealed = getMeta(WORKSPACE_TOKEN_VAULT_META_KEY, '');
       if (!sealed && typeof loadExtraVaultEncAsync === 'function') {
-        const extra = await loadExtraVaultEncAsync().catch(() => '');
+        const extra = await loadExtraVaultEncAsync().catch((err: unknown) => {
+          logSwallowed('edge-vaults:loadExtraVaultEnc', err);
+          return '';
+        });
         if (extra && isEncryptedSecretEnvelope(extra)) {
           sealed = extra;
           setMeta(WORKSPACE_TOKEN_VAULT_META_KEY, sealed);
@@ -134,19 +139,34 @@ export function createEdgeVaultSlice(deps: EdgeVaultSliceDeps) {
           : Array.isArray(fallbackSealKeys)
             ? fallbackSealKeys
             : [];
-        const candidates = [await resolveVaultSealKey(), ...extraKeys].filter(Boolean);
+        const candidates = Array.from(new Set(
+          [await resolveVaultSealKey(), ...extraKeys].map(k => String(k || '').trim()).filter(Boolean)
+        ));
         let decoded: any = null;
+        let lastErr: unknown = null;
         for (const k of candidates) {
           try {
             decoded = await decryptSecretPayloadAsync(sealed, k);
-            break;
-          } catch {}
+            if (decoded) break;
+          } catch (err) {
+            lastErr = err;
+          }
         }
-        cachedWorkspaceVault = decoded ? normalizeWorkspaceVaultStore(decoded) : createEmptyWorkspaceVault();
+        if (decoded) {
+          cachedWorkspaceVault = normalizeWorkspaceVaultStore(decoded);
+          workspaceVaultDecryptFailed = false;
+          workspaceVaultLoaded = true;
+        } else {
+          logSwallowed('edge-vaults:loadWorkspaceVaultAsync:decryptFailed', lastErr ?? new Error('No seal key decrypted workspace vault'));
+          cachedWorkspaceVault = createEmptyWorkspaceVault();
+          workspaceVaultDecryptFailed = true;
+          workspaceVaultLoaded = false;
+        }
       } else {
         cachedWorkspaceVault = createEmptyWorkspaceVault();
+        workspaceVaultDecryptFailed = false;
+        workspaceVaultLoaded = true;
       }
-      workspaceVaultLoaded = true;
       return cachedWorkspaceVault;
     })().finally(() => {
       workspaceVaultLoadPromise = null;
@@ -155,13 +175,18 @@ export function createEdgeVaultSlice(deps: EdgeVaultSliceDeps) {
   };
 
   const saveWorkspaceVaultAsync = async (nextVault: any, nowIso = new Date().toISOString()) => {
+    if (workspaceVaultDecryptFailed) {
+      throw new Error('Workspace vault failed to decrypt with available seal keys; refusing to overwrite encrypted vault data.');
+    }
     const normalized = normalizeWorkspaceVaultStore(nextVault);
-    cachedWorkspaceVault = normalized;
-    workspaceVaultLoaded = true;
     const sealed = await encryptSecretPayloadAsync(normalized, await resolveVaultSealKey());
     setMeta(WORKSPACE_TOKEN_VAULT_META_KEY, sealed, nowIso);
+    cachedWorkspaceVault = normalized;
+    workspaceVaultLoaded = true;
     if (typeof saveExtraVaultEncAsync === 'function') {
-      const p = Promise.resolve(saveExtraVaultEncAsync(sealed, nowIso)).catch(() => {});
+      const p = Promise.resolve(saveExtraVaultEncAsync(sealed, nowIso)).catch((err: unknown) => {
+        logSwallowed('edge-vaults:saveExtraVaultEnc', err);
+      });
       scheduleBg(p);
     }
     return normalized;
@@ -367,7 +392,19 @@ export function createEdgeVaultSlice(deps: EdgeVaultSliceDeps) {
             });
           }
         } else if (refRes?.error && vault.packs[pack.id]?.[cand.slot]) {
-          vault.packs[pack.id][cand.slot].refreshError = String(refRes.error).slice(0, 200);
+          vault = {
+            ...vault,
+            packs: {
+              ...vault.packs,
+              [pack.id]: {
+                ...vault.packs[pack.id],
+                [cand.slot]: {
+                  ...vault.packs[pack.id][cand.slot],
+                  refreshError: String(refRes.error).slice(0, 200),
+                },
+              },
+            },
+          };
           vaultDirty = true;
         }
       }
@@ -425,6 +462,7 @@ export function createEdgeVaultSlice(deps: EdgeVaultSliceDeps) {
 
   let cachedCredentialVault = createEmptyCredentialVault();
   let credentialVaultLoaded = false;
+  let credentialVaultDecryptFailed = false;
   let credentialVaultLoadPromise: Promise<any> | null = null;
 
   const loadCredentialVaultAsync = async (force = false) => {
@@ -438,19 +476,34 @@ export function createEdgeVaultSlice(deps: EdgeVaultSliceDeps) {
           : Array.isArray(fallbackSealKeys)
             ? fallbackSealKeys
             : [];
-        const candidates = [await resolveVaultSealKey(), ...extraKeys].filter(Boolean);
+        const candidates = Array.from(new Set(
+          [await resolveVaultSealKey(), ...extraKeys].map(k => String(k || '').trim()).filter(Boolean)
+        ));
         let decoded: any = null;
+        let lastErr: unknown = null;
         for (const k of candidates) {
           try {
             decoded = await decryptSecretPayloadAsync(sealed, k);
-            break;
-          } catch {}
+            if (decoded) break;
+          } catch (err) {
+            lastErr = err;
+          }
         }
-        cachedCredentialVault = decoded ? normalizeCredentialVaultStore(decoded) : createEmptyCredentialVault();
+        if (decoded) {
+          cachedCredentialVault = normalizeCredentialVaultStore(decoded);
+          credentialVaultDecryptFailed = false;
+          credentialVaultLoaded = true;
+        } else {
+          logSwallowed('edge-vaults:loadCredentialVaultAsync:decryptFailed', lastErr ?? new Error('No seal key decrypted credential vault'));
+          cachedCredentialVault = createEmptyCredentialVault();
+          credentialVaultDecryptFailed = true;
+          credentialVaultLoaded = false;
+        }
       } else {
         cachedCredentialVault = createEmptyCredentialVault();
+        credentialVaultDecryptFailed = false;
+        credentialVaultLoaded = true;
       }
-      credentialVaultLoaded = true;
       return cachedCredentialVault;
     })().finally(() => {
       credentialVaultLoadPromise = null;
@@ -459,11 +512,14 @@ export function createEdgeVaultSlice(deps: EdgeVaultSliceDeps) {
   };
 
   const saveCredentialVaultAsync = async (nextVault: any, nowIso = new Date().toISOString()) => {
+    if (credentialVaultDecryptFailed) {
+      throw new Error('Credential vault failed to decrypt with available seal keys; refusing to overwrite encrypted vault data.');
+    }
     const normalized = normalizeCredentialVaultStore(nextVault);
-    cachedCredentialVault = normalized;
-    credentialVaultLoaded = true;
     const sealed = await encryptSecretPayloadAsync(normalized, await resolveVaultSealKey());
     setMeta(CREDENTIAL_VAULT_META_KEY, sealed, nowIso);
+    cachedCredentialVault = normalized;
+    credentialVaultLoaded = true;
     bumpRevision(nowIso);
     return normalized;
   };
@@ -504,10 +560,11 @@ export function createEdgeVaultSlice(deps: EdgeVaultSliceDeps) {
 
   const getCredentialEntryForServerAsync = async ({ entryId = '', targetUrl = '' } = {}) => {
     const vault = await loadCredentialVaultAsync();
+    const list = Array.isArray(vault?.entries) ? vault.entries : [];
     const cleanId = String(entryId || '').trim();
     const candidates = cleanId
-      ? vault.entries.filter((e: { id?: string; allowedOrigins?: string[] }) => e.id === cleanId)
-      : vault.entries.filter((e: { id?: string; allowedOrigins?: string[] }) => !targetUrl || isOriginAllowedForCredential(targetUrl, e.allowedOrigins));
+      ? list.filter((e: { id?: string; allowedOrigins?: string[] }) => e.id === cleanId)
+      : list.filter((e: { id?: string; allowedOrigins?: string[] }) => !targetUrl || isOriginAllowedForCredential(targetUrl, e.allowedOrigins));
     const entry = candidates[0] || null;
     if (!entry) {
       return { ok: false, error: cleanId ? 'Credential entry not found.' : 'No credential entry matches the target origin.' };
@@ -555,7 +612,7 @@ export function createEdgeVaultSlice(deps: EdgeVaultSliceDeps) {
         updatedAt: nowIso,
         updateWorkspaceDocs: false,
       });
-    } catch {}
+    } catch (_err) { logSwallowed('edge-vaults:docHistory', _err); }
     try {
       const nowMs = Date.parse(nowIso) || Date.now();
       const diff = kgStore.computeAndRecordSourceDiff({
@@ -577,7 +634,7 @@ export function createEdgeVaultSlice(deps: EdgeVaultSliceDeps) {
         });
         kgStore.upsertGraphUpdates({ ...updates, nowMs });
       }
-    } catch {}
+    } catch (_err) { logSwallowed('edge-vaults:kgDiff', _err); }
     emitBroadcast({ type: 'schedule_digest_updated', updatedAt: nowIso });
     return safeDigest;
   };
@@ -618,7 +675,7 @@ export function createEdgeVaultSlice(deps: EdgeVaultSliceDeps) {
           const radar = await getWeakRadar();
           weakTopics = radar?.topTopics || [];
           recentMistakes = radar?.mistakes || [];
-        } catch {}
+        } catch (_err) { logSwallowed('edge-vaults:getWeakRadar', _err); }
       }
       const statuses = getWorkspaceVaultStatusesSync({ packId: pack.id, slotDefs: pack.workspaceSlots, nowMs });
       const connectedSlotProfiles = Object.fromEntries(

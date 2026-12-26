@@ -82,12 +82,14 @@ export declare function removeVaultSlotRecord(rawVault?: any, { packId, slot, no
     removed: boolean;
 };
 export declare function needsVaultTokenRefresh(rec?: any, { nowMs, refreshWindowMs }?: any): boolean;
-export declare function refreshGoogleOAuthAccessToken({ refreshToken, clientId, clientSecret, fetchImpl, nowMs, }?: {
+export declare function refreshGoogleOAuthAccessToken({ refreshToken, clientId, clientSecret, fetchImpl, nowMs, timeoutMs, signal, }?: {
     refreshToken?: string;
     clientId?: string;
     clientSecret?: string;
     fetchImpl?: typeof globalThis.fetch;
     nowMs?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
 }): Promise<{
     ok: boolean;
     revoked: boolean;

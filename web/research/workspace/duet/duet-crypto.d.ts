@@ -15,6 +15,11 @@ export declare function concatBytes(...arrays: Uint8Array[]): Uint8Array;
 export declare function constantTimeEqual(a: string | Uint8Array | ArrayLike<number> | ArrayBuffer, b: string | Uint8Array | ArrayLike<number> | ArrayBuffer): boolean;
 export declare function randomTokenBase64Url(byteLength?: number): string;
 export declare function sha256Bytes(input: string | Uint8Array | ArrayBuffer): Promise<Uint8Array>;
+export declare function createBoundedLruCache<V>(maxEntries: number): {
+    get(key: string): V | undefined;
+    set(key: string, value: V): void;
+    delete(key: string, expected?: V): void;
+};
 export declare function importHmacKey(secretInput: string | Uint8Array): Promise<CryptoKey>;
 export interface SignedSessionPayload {
     sid: string;
@@ -39,7 +44,11 @@ export declare function formatSessionCookieHeader(token: string, options?: {
     isSecure?: boolean;
     maxAgeSec?: number;
 }): string;
-export declare function verifyCookieRequestOrigin(headers: any, allowedOrigins?: string[]): {
+export declare function verifyCookieRequestOrigin(headers: {
+    get?: (name: string) => string | null | undefined;
+} | Record<string, unknown> | null | undefined, allowedOrigins?: string[], options?: {
+    trustForwardedHost?: boolean;
+}): {
     ok: boolean;
     reason?: string;
     origin?: string;

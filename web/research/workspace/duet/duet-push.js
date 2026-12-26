@@ -2,7 +2,7 @@
  * RFC 8291 Web Push encryption + VAPID JWT signing, async Outbox queue,
  * follow-up timers, companion node leases, and scoped push approval action tokens.
  */
-import { base64UrlToBytes, bytesToBase64Url, bytesToUtf8, concatBytes, importHmacKey, randomTokenBase64Url, utf8ToBytes, } from './duet-crypto.js';
+import { base64UrlToBytes, bytesToBase64Url, bytesToUtf8, concatBytes, createBoundedLruCache, importHmacKey, randomTokenBase64Url, sha256Bytes, utf8ToBytes, } from './duet-crypto.js';
 function rawP1363FromEcPrivateKeyJwk(jwk) {
     return base64UrlToBytes(jwk.d || '');
 }
@@ -16,12 +16,17 @@ export async function generateVapidKeyPair() {
         privateKey: bytesToBase64Url(rawP1363FromEcPrivateKeyJwk(jwk)),
     };
 }
+const vapidKeyCache = createBoundedLruCache(8);
 export async function importVapidPrivateKey(privateKeyB64U, publicKeyB64U) {
     const dBytes = base64UrlToBytes(privateKeyB64U);
     const pubBytes = base64UrlToBytes(publicKeyB64U);
     if (pubBytes.length !== 65 || pubBytes[0] !== 0x04 || dBytes.length !== 32) {
         throw new Error('Invalid VAPID P-256 keypair format.');
     }
+    const cacheKey = bytesToBase64Url(await sha256Bytes(concatBytes(dBytes, pubBytes)));
+    const cached = vapidKeyCache.get(cacheKey);
+    if (cached)
+        return cached;
     const jwk = {
         kty: 'EC',
         crv: 'P-256',
@@ -30,7 +35,12 @@ export async function importVapidPrivateKey(privateKeyB64U, publicKeyB64U) {
         d: bytesToBase64Url(dBytes),
         ext: true,
     };
-    return globalThis.crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+    const promise = globalThis.crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+    vapidKeyCache.set(cacheKey, promise);
+    return promise.catch(err => {
+        vapidKeyCache.delete(cacheKey, promise);
+        throw err;
+    });
 }
 export async function buildVapidAuthHeader({ endpoint, subject = 'mailto:study@localhost', publicKey, privateKey, ttlSec = 12 * 60 * 60, nowSec = Math.floor(Date.now() / 1000), }) {
     const parsed = new URL(endpoint);
@@ -80,12 +90,32 @@ export async function encryptWebPushPayload(subscription, payloadInput) {
     const cek = await hkdfExpand(prk, utf8ToBytes('Content-Encoding: aes128gcm\x00'), 16);
     const nonce = await hkdfExpand(prk, utf8ToBytes('Content-Encoding: nonce\x00'), 12);
     const aesKey = await globalThis.crypto.subtle.importKey('raw', cek, { name: 'AES-GCM' }, false, ['encrypt']);
-    const paddedRecord = concatBytes(plaintext, new Uint8Array([0x02]));
-    const ciphertext = new Uint8Array(await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, aesKey, paddedRecord));
+    const recordSize = 4096;
+    const maxPlainPerRecord = recordSize - 17; // 1-byte delimiter + 16-byte AES-GCM tag
+    const recordChunks = [];
+    const totalLen = plaintext.length;
+    let offset = 0;
+    let seq = 0;
+    do {
+        const end = Math.min(totalLen, offset + maxPlainPerRecord);
+        const isFinal = end >= totalLen;
+        const chunk = plaintext.subarray(offset, end);
+        const paddedRecord = concatBytes(chunk, new Uint8Array([isFinal ? 0x02 : 0x01]));
+        const iv = new Uint8Array(nonce);
+        let seqRem = seq;
+        for (let i = iv.length - 1; i >= 0 && seqRem > 0; i -= 1) {
+            iv[i] ^= seqRem & 0xff;
+            seqRem = Math.floor(seqRem / 256);
+        }
+        const ct = new Uint8Array(await globalThis.crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv }, aesKey, paddedRecord));
+        recordChunks.push(ct);
+        offset = end;
+        seq += 1;
+    } while (offset < totalLen);
     const rs = new Uint8Array(4);
-    new DataView(rs.buffer).setUint32(0, 4096, false);
+    new DataView(rs.buffer).setUint32(0, recordSize, false);
     const header = concatBytes(salt, rs, new Uint8Array([asPublicBytes.length]), asPublicBytes);
-    return concatBytes(header, ciphertext);
+    return concatBytes(header, ...recordChunks);
 }
 export const DEFAULT_OUTBOX_LIMIT = 50;
 export function normalizeOutboxItem(raw = {}, nowIso = new Date().toISOString()) {
@@ -205,7 +235,7 @@ const DANGEROUS_COMMAND_PATTERNS = [
     /\brm\s+-[rf]{1,2}\s+[/~]/i,
     /\bcurl\b.{0,60}\|\s*(?:bash|sh|zsh)/i,
     /\bwget\b.{0,60}\|\s*(?:bash|sh|zsh)/i,
-    /:()\{\s*:\|:&\s*\};:/,
+    /:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/,
     /\bdd\s+if=.*of=\/dev\/(?:sd|hd|nvme)/i,
     /\bmkfs\b/i,
     /\bchmod\s+-[R\s]*777\s+[/~]/i,
@@ -271,6 +301,15 @@ export function validateLocalNodeCommand(commandInput = '', _opts = {}) {
     }
     const parts = cmd.split(/\s+/);
     const binary = parts[0]?.replace(/^.*[/\\]/, '').toLowerCase() || '';
+    if (/[;&|`<>]|\$\(|\r|\n/.test(cmd)) {
+        return {
+            safe: false,
+            allowed: false,
+            binary,
+            requiresApproval: true,
+            reason: 'Shell control operators or redirection require human confirmation.',
+        };
+    }
     if (!LOCAL_NODE_COMMAND_ALLOWLIST.has(binary)) {
         return {
             safe: false,
@@ -278,6 +317,25 @@ export function validateLocalNodeCommand(commandInput = '', _opts = {}) {
             binary,
             requiresApproval: true,
             reason: `Command binary "${binary}" is outside default companion allowlist. Human confirmation required.`,
+        };
+    }
+    const args = parts.slice(1);
+    if (binary === 'node' && args.some(arg => /^(?:-e|--eval|-p|--print|-r|--require|--import|--loader)(?:=|$)/.test(arg))) {
+        return {
+            safe: false,
+            allowed: false,
+            binary,
+            requiresApproval: true,
+            reason: 'Inline Node.js evaluation or loader flags require human confirmation.',
+        };
+    }
+    if (binary === 'git' && args.some(arg => /^(?:-c|--config-env|--exec-path|--upload-pack|--receive-pack)(?:=|$)/.test(arg))) {
+        return {
+            safe: false,
+            allowed: false,
+            binary,
+            requiresApproval: true,
+            reason: 'Git config or command override flags require human confirmation.',
         };
     }
     return {
@@ -329,7 +387,8 @@ export async function verifyPushActionToken(token, secretInput, { expectedJobId 
         if (!parsed || typeof parsed !== 'object' || parsed.kind !== 'push_action' || !parsed.jti || !parsed.jobId) {
             return { ok: false, reason: 'invalid_payload' };
         }
-        if (!Number.isFinite(parsed.exp) || parsed.exp <= Number(nowMs)) {
+        const now = Number(nowMs);
+        if (!Number.isFinite(now) || !Number.isFinite(parsed.exp) || parsed.exp <= now) {
             return { ok: false, reason: 'expired' };
         }
         const cleanExpJob = String(expectedJobId || '').trim();

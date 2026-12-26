@@ -82,6 +82,7 @@ function isPrivateOrBlockedHostname(rawHost = '', { allowLoopbackForTest = false
     if (a === 172 && b >= 16 && b <= 31) return `Blocked private IPv4 (172.16/12): ${host}`;
     if (a === 192 && b === 168) return `Blocked private IPv4 (192.168/16): ${host}`;
     if (a === 100 && b >= 64 && b <= 127) return `Blocked carrier-grade NAT IPv4: ${host}`;
+    if (a === 198 && (b === 18 || b === 19)) return `Blocked benchmark/reserved IPv4 (198.18/15): ${host}`;
     if (a >= 224) return `Blocked multicast/reserved IPv4: ${host}`;
     return '';
   }
@@ -94,7 +95,7 @@ function isPrivateOrBlockedHostname(rawHost = '', { allowLoopbackForTest = false
       }
       return `Blocked IPv4-mapped IPv6 address: ${host}`;
     }
-    if (/^(?:fc|fd|fe[89ab]|ff)[0-9a-f]{0,2}:/i.test(host) || /^::0*$/i.test(host)) {
+    if (/^(?:fc|fd|fe[89ab]|ff)[0-9a-f]{0,2}:/i.test(host) || /^64:ff9b::/i.test(host) || /^::0*$/i.test(host)) {
       return `Blocked non-public IPv6 address: ${host}`;
     }
     if (!allowLoopbackForTest && /^::1$/i.test(host)) {
@@ -136,14 +137,159 @@ export function validatePublicWebUrl(rawUrl = '', { allowLoopbackForTest = false
   };
 }
 
+function decodeBasicHtmlEntities(raw = ''): string {
+  return String(raw || '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&colon;/gi, ':')
+    .replace(/&(tab|newline);/gi, ' ')
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#(\d+);/g, (_m, n) => {
+      const cp = Number(n);
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function resolveLinkUrl(rawHref = '', baseUrl = ''): string {
+  const href = decodeBasicHtmlEntities(rawHref);
+  const compact = href.replace(/[\x00-\x20]+/g, '');
+  if (!href || /^(?:javascript|vbscript|data):/i.test(compact)) return '';
+  try {
+    return baseUrl ? new URL(href, baseUrl).toString() : new URL(href).toString();
+  } catch {
+    return href;
+  }
+}
+
+function parseHtmlTagAttrs(rawAttrs = ''): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const re = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(rawAttrs)) !== null) {
+    const key = m[1].toLowerCase();
+    const val = m[2] ?? m[3] ?? m[4] ?? '';
+    attrs[key] = decodeBasicHtmlEntities(val);
+  }
+  return attrs;
+}
+
+function escapeCssAttrValue(raw = ''): string {
+  return String(raw || '').replace(/[\r\n]+/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function buildHtmlElementSelector(tag: string, attrs: Record<string, string>): string {
+  const id = String(attrs.id || '').trim();
+  if (/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(id)) return `#${id}`;
+  const name = String(attrs.name || '').trim();
+  if (name) return `${tag}[name="${escapeCssAttrValue(name)}"]`;
+  if (tag === 'a' && attrs.href) return `a[href="${escapeCssAttrValue(attrs.href)}"]`;
+  if (attrs.type) return `${tag}[type="${escapeCssAttrValue(attrs.type.toLowerCase())}"]`;
+  return tag;
+}
+
+export interface ReadableHtmlLink {
+  text: string;
+  href: string;
+  url: string;
+}
+
+export interface ReadableHtmlInteractiveElement {
+  tag: string;
+  label: string;
+  selector: string;
+  name?: string;
+  type?: string;
+  href?: string;
+  url?: string;
+}
+
+function extractHtmlInteractiveControls(
+  rawHtml = '',
+  baseUrl = '',
+  maxElements = 48
+): ReadableHtmlInteractiveElement[] {
+  const cleanHtml = String(rawHtml || '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ');
+
+  const out: ReadableHtmlInteractiveElement[] = [];
+  const seenSelectors = new Set<string>();
+  const controlRe = /<(input|button|select|textarea|a)\b([^>]*)>(?:([\s\S]*?)<\/\1>)?/gi;
+  let m: RegExpExecArray | null;
+
+  while ((m = controlRe.exec(cleanHtml)) !== null && out.length < maxElements) {
+    const tag = m[1].toLowerCase();
+    const attrs = parseHtmlTagAttrs(m[2] || '');
+    const innerText = decodeBasicHtmlEntities(String(m[3] || '').replace(/<[^>]+>/g, ' '));
+    const type = String(attrs.type || (tag === 'a' ? 'link' : tag)).toLowerCase();
+
+    if (tag === 'input' && type === 'hidden') continue;
+    let url = '';
+    if (tag === 'a') {
+      url = resolveLinkUrl(attrs.href || '', baseUrl);
+      if (!url) continue;
+    }
+
+    const selector = buildHtmlElementSelector(tag, attrs);
+    if (seenSelectors.has(selector)) continue;
+    seenSelectors.add(selector);
+
+    const isPassword = type === 'password';
+    const label = (
+      attrs['aria-label'] ||
+      innerText ||
+      attrs.placeholder ||
+      attrs.title ||
+      attrs.name ||
+      (isPassword ? 'Password input' : tag)
+    ).slice(0, 120);
+
+    out.push({
+      tag,
+      label,
+      selector,
+      ...(attrs.name ? { name: attrs.name } : {}),
+      ...(type ? { type } : {}),
+      ...(tag === 'a' && attrs.href ? { href: attrs.href, url } : {}),
+    });
+  }
+
+  return out;
+}
+
 export function extractReadableHtmlDocument(rawHtml = '', baseUrl = '', maxChars = 12000) {
   const layout = extractLayoutAwareHtmlDocument(rawHtml, baseUrl, maxChars);
+  const links: ReadableHtmlLink[] = (Array.isArray(layout.links) ? layout.links : [])
+    .map(l => {
+      const href = String(l?.href || '').trim();
+      const url = resolveLinkUrl(href, baseUrl);
+      if (!url) return null;
+      return {
+        text: String(l?.text || '').trim(),
+        href: href || url,
+        url,
+      };
+    })
+    .filter((l): l is ReadableHtmlLink => Boolean(l));
+
+  const interactiveElements = extractHtmlInteractiveControls(rawHtml, baseUrl, 48);
+
   return {
     title: layout.title,
     textMarkdown: layout.textMarkdown,
     headings: layout.headings,
-    links: layout.links,
-    interactiveElements: layout.interactiveElements,
+    links,
+    interactiveElements,
     tables: layout.tables,
     layoutGraph: layout.layoutGraph,
     layoutGraphSummary: layout.layoutGraphSummary,
@@ -323,9 +469,14 @@ export function detectLoginOr2faWall({
   const bodyStr = String(textMarkdown || '').slice(0, 4000).toLowerCase();
   const els = Array.isArray(interactiveElements) ? interactiveElements : [];
 
-  const hasPasswordField = els.some(
-    el => String(el?.type || '').toLowerCase() === 'password' || /password/i.test(String(el?.label || el?.selector || ''))
-  );
+  const hasPasswordField = els.some(el => {
+    const elType = String(el?.type || '').toLowerCase();
+    const elTag = String(el?.tag || '').toLowerCase();
+    const elRole = String(el?.role || '').toLowerCase();
+    if (elType === 'password') return true;
+    const isInputLike = elTag === 'input' || elRole === 'textbox' || elRole === 'searchbox' || elType === 'text';
+    return isInputLike && /password/i.test(String(el?.label || el?.selector || ''));
+  });
   const urlLooksAuth = /\/(?:login|signin|sign-in|auth|oauth|sso|verify|otp|2fa|challenge)\b|accounts\.google\.com/i.test(urlStr);
   const textLooks2fa = /(?:two-factor|2fa|verification code|enter otp|one-time password|authenticator app|confirm your identity|security check|captcha)/i.test(
     `${titleStr}\n${bodyStr}`

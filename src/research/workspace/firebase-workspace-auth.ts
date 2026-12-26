@@ -71,6 +71,28 @@ let cachedFirebaseConfig: any = null;
 let firebaseModulesPromise: Promise<any[]> | null = null;
 let firebaseAppInstance: any = null;
 const changeListeners = new Set<(statuses: WorkspaceSlotStatus[]) => void>();
+let cachedMetaRawV2: string | null = null;
+let cachedMetaRawV1: string | null = null;
+let cachedAllPackMeta: Record<string, unknown> | null = null;
+let storageListenerAttached = false;
+
+function invalidateMetadataCache(): void {
+  cachedMetaRawV2 = null;
+  cachedMetaRawV1 = null;
+  cachedAllPackMeta = null;
+}
+
+function ensureStorageListener(): void {
+  if (storageListenerAttached) return;
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  storageListenerAttached = true;
+  window.addEventListener('storage', (ev: StorageEvent) => {
+    if (ev.key === null || ev.key === META_STORAGE_KEY || ev.key === LEGACY_META_STORAGE_KEY) {
+      invalidateMetadataCache();
+      notifyListeners();
+    }
+  });
+}
 
 function resolvePackContext(opts: any = {}): WorkspacePackContext {
   const pack = opts?.pack && typeof opts.pack === 'object' ? opts.pack : null;
@@ -101,26 +123,34 @@ export function subscribeWorkspaceAuthChanges(listener: (statuses: WorkspaceSlot
   return () => changeListeners.delete(listener);
 }
 
-function readAllPackMetadataMap(): Record<string, any> {
+function readAllPackMetadataMap(): Record<string, unknown> {
   if (typeof localStorage === 'undefined') return {};
+  ensureStorageListener();
   try {
     const rawV2 = localStorage.getItem(META_STORAGE_KEY);
+    const rawV1 = rawV2 ? null : localStorage.getItem(LEGACY_META_STORAGE_KEY);
+    if (cachedAllPackMeta && cachedMetaRawV2 === rawV2 && cachedMetaRawV1 === rawV1) {
+      return cachedAllPackMeta;
+    }
+    let next: Record<string, unknown> = {};
     if (rawV2) {
-      const parsed = JSON.parse(rawV2);
+      const parsed: unknown = JSON.parse(rawV2);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed;
+        next = parsed as Record<string, unknown>;
       }
-    }
-    const rawV1 = localStorage.getItem(LEGACY_META_STORAGE_KEY);
-    if (rawV1) {
-      const parsedV1 = JSON.parse(rawV1);
+    } else if (rawV1) {
+      const parsedV1: unknown = JSON.parse(rawV1);
       if (parsedV1 && typeof parsedV1 === 'object' && !Array.isArray(parsedV1)) {
-        return { [DEFAULT_DOMAIN_PACK_ID]: parsedV1 };
+        next = { [DEFAULT_DOMAIN_PACK_ID]: parsedV1 };
       }
     }
-    return {};
+    cachedMetaRawV2 = rawV2;
+    cachedMetaRawV1 = rawV1;
+    cachedAllPackMeta = next;
+    return next;
   } catch (err) {
     console.warn('[workspace-auth] failed to parse slot metadata:', err);
+    invalidateMetadataCache();
     return {};
   }
 }
@@ -128,7 +158,7 @@ function readAllPackMetadataMap(): Record<string, any> {
 function readSlotMetadataMap(opts: any = {}): Record<string, WorkspaceSlotMetadata> {
   const { packId, slots } = resolvePackContext(opts);
   const allPacks = readAllPackMetadataMap();
-  const parsed = allPacks?.[packId];
+  const parsed = allPacks?.[packId] as Record<string, Record<string, unknown>> | undefined;
   if (!parsed || typeof parsed !== 'object') return {};
   const out: Record<string, WorkspaceSlotMetadata> = {};
   for (const def of slots) {
@@ -148,7 +178,7 @@ function writeSlotMetadataMap(mapObj: Record<string, WorkspaceSlotMetadata>, opt
   if (typeof localStorage === 'undefined') return;
   const { packId, slots } = resolvePackContext(opts);
   try {
-    const allPacks = readAllPackMetadataMap();
+    const allPacks = { ...readAllPackMetadataMap() };
     const safe: Record<string, WorkspaceSlotMetadata> = {};
     for (const def of slots) {
       const entry = mapObj?.[def.id];
@@ -160,9 +190,14 @@ function writeSlotMetadataMap(mapObj: Record<string, WorkspaceSlotMetadata>, opt
       };
     }
     allPacks[packId] = safe;
-    localStorage.setItem(META_STORAGE_KEY, JSON.stringify(allPacks));
+    const serialized = JSON.stringify(allPacks);
+    localStorage.setItem(META_STORAGE_KEY, serialized);
+    cachedMetaRawV2 = serialized;
+    cachedMetaRawV1 = null;
+    cachedAllPackMeta = allPacks;
   } catch (err) {
     console.warn('[workspace-auth] failed to persist slot metadata:', err);
+    invalidateMetadataCache();
   }
 }
 
@@ -286,7 +321,10 @@ async function ensureFirebaseAuthSdk(): Promise<any> {
     firebaseModulesPromise = Promise.all([
       import(`https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-app.js`),
       import(`https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-auth.js`),
-    ]);
+    ]).catch((err) => {
+      firebaseModulesPromise = null;
+      throw err;
+    });
   }
   const [appMod, authMod] = await firebaseModulesPromise;
   const existing = appMod.getApps().find((a: any) => a.name === 'ai-kb-workspace');
@@ -371,7 +409,6 @@ export async function connectWorkspaceSlot(
   const status = getWorkspaceSlotStatuses(ctx).find(s => s.slot === slot);
   return {
     ...status,
-    accessToken,
     expiresInSec: 3500,
     expiresAtMs: status?.expiresAt || (Date.now() + 3500_000),
     packId: ctx.packId,

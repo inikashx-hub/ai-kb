@@ -91,8 +91,48 @@ const ASK_PATTERNS = [
 ];
 const SAFE_AUTO_EXEC_RE = /^(?:git\s+(?:status|diff|log|show|branch|rev-parse|ls-files|check-ignore)\b|node\s+(?:--test|--check|-v|--version)\b|npm\s+(?:test|run\s+(?:test|lint|build|typecheck|check))\b|npx\s+(?:tsc|tsx\s+--test|vitest|jest|eslint|prettier\s+--check)\b|tsx\s+--test\b|pytest\b|python3?\s+-m\s+(?:pytest|unittest|py_compile)\b|cargo\s+(?:test|check|clippy)\b|go\s+(?:test|vet)\b|tsc\b|ls\b|pwd\b|echo\b|wc\b)/i;
 const SECRET_ENV_KEY_RE = /(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|CREDENTIAL|AUTH_KEY|SESSION_KEY|DATABASE_URL|REDIS_URL|POSTGRES_URL|OPENAI|ANTHROPIC|GEMINI|GOOGLE_API|AWS_SECRET|AWS_SESSION|GITHUB_TOKEN|GITLAB_TOKEN|SLACK_TOKEN|STRIPE_KEY|STRIPE_ISSUING|TWILIO|SENDGRID|CLOUDFLARE|OP_SERVICE_ACCOUNT|OP_CONNECT|GIT_ASKPASS|AIKB_GIT_TOKEN|AIKB_BROKER|AIKB_VAULT|AIKB_TELEPORT|AIKB_APPROVAL|AIKB_SANDBOX_SECRET|SANDBOX_WORKER_SECRET|MCP_ENCRYPTION_SECRET|WORKSPACE_AUTH_SECRET|SESSION_SIGNING_SECRET)/i;
+function hasShellControlOperators(commandLine) {
+    let inSingle = false;
+    let inDouble = false;
+    for (let i = 0; i < commandLine.length; i += 1) {
+        const ch = commandLine[i];
+        if (ch === '\\' && !inSingle) {
+            i += 1;
+            continue;
+        }
+        if (ch === "'" && !inDouble) {
+            inSingle = !inSingle;
+            continue;
+        }
+        if (ch === '"' && !inSingle) {
+            inDouble = !inDouble;
+            continue;
+        }
+        if (ch === '\r' || ch === '\n')
+            return true;
+        if (!inSingle) {
+            if (ch === '`')
+                return true;
+            if (ch === '$' && commandLine[i + 1] === '(')
+                return true;
+        }
+        if (!inSingle && !inDouble) {
+            if (ch === ';' || ch === '&' || ch === '|' || ch === '>' || ch === '<')
+                return true;
+        }
+    }
+    return false;
+}
+function isSafeAutoExecCommand(commandLine) {
+    const cmd = String(commandLine ?? '').trim();
+    if (!cmd || hasShellControlOperators(cmd))
+        return false;
+    return SAFE_AUTO_EXEC_RE.test(cmd);
+}
 export function normalizePermissionMode(raw) {
     const s = String(raw ?? '').trim();
+    if (!s)
+        return 'auto';
     const lower = s.toLowerCase();
     if (lower === 'auto')
         return 'auto';
@@ -106,11 +146,8 @@ export function normalizePermissionMode(raw) {
         return 'acceptEdits';
     if (lower === 'read_only' || lower === 'readonly' || lower === 'read-only')
         return 'read_only';
-    // Never allow bypass/yolo/skip modes; fail safe to manual.
-    if (lower.includes('bypass') || lower.includes('yolo') || lower.includes('skip') || lower.includes('unsafe')) {
-        return 'manual';
-    }
-    return 'auto';
+    // Fail closed to manual for bypass/yolo/skip/unsafe and any unrecognized mode string.
+    return 'manual';
 }
 export function normalizePortableSurface(raw) {
     const lower = String(raw ?? '').trim().toLowerCase();
@@ -238,59 +275,67 @@ function matchGlobPattern(glob, text) {
 function matchGlobLinear(glob, text) {
     const p = glob.toLowerCase();
     const s = text.toLowerCase();
-    const dp = new Uint8Array((p.length + 1) * (s.length + 1));
     const cols = s.length + 1;
-    dp[0] = 1;
+    let prev = new Uint8Array(cols);
+    let curr = new Uint8Array(cols);
+    prev[0] = 1;
     let pi = 0;
     while (pi < p.length) {
+        curr.fill(0);
         if (p.startsWith('**/', pi)) {
-            const next = pi + 3;
             let seen = 0;
-            for (let j = 0; j <= s.length; j++) {
-                if (dp[pi * cols + j]) {
-                    dp[next * cols + j] = 1;
+            for (let j = 0; j < cols; j++) {
+                if (prev[j]) {
+                    curr[j] = 1;
                     seen = 1;
                 }
                 else if (seen && j > 0 && s[j - 1] === '/') {
-                    dp[next * cols + j] = 1;
+                    curr[j] = 1;
                 }
             }
-            pi = next;
+            pi += 3;
+            const tmp = prev;
+            prev = curr;
+            curr = tmp;
             continue;
         }
         if (p.startsWith('**', pi)) {
-            const next = pi + 2;
             let seen = 0;
-            for (let j = 0; j <= s.length; j++) {
-                if (dp[pi * cols + j])
+            for (let j = 0; j < cols; j++) {
+                if (prev[j])
                     seen = 1;
-                dp[next * cols + j] = seen;
+                curr[j] = seen;
             }
-            pi = next;
+            pi += 2;
+            const tmp = prev;
+            prev = curr;
+            curr = tmp;
             continue;
         }
         const ch = p[pi];
-        const next = pi + 1;
         if (ch === '*') {
-            for (let j = 0; j <= s.length; j++) {
-                if (dp[pi * cols + j]) {
-                    dp[next * cols + j] = 1;
+            for (let j = 0; j < cols; j++) {
+                if (prev[j]) {
+                    curr[j] = 1;
                 }
-                else if (j > 0 && s[j - 1] !== '/' && dp[next * cols + j - 1]) {
-                    dp[next * cols + j] = 1;
+                else if (j > 0 && s[j - 1] !== '/' && curr[j - 1]) {
+                    curr[j] = 1;
                 }
             }
         }
         else {
-            for (let j = 1; j <= s.length; j++) {
-                if (dp[pi * cols + j - 1] && (ch === '?' || ch === s[j - 1])) {
-                    dp[next * cols + j] = 1;
+            for (let j = 1; j < cols; j++) {
+                if (prev[j - 1] && (ch === '?' || ch === s[j - 1])) {
+                    curr[j] = 1;
                 }
             }
         }
-        pi = next;
+        pi += 1;
+        const tmp = prev;
+        prev = curr;
+        curr = tmp;
     }
-    return dp[p.length * cols + s.length] === 1;
+    return prev[s.length] === 1;
 }
 function matchBashPattern(pattern, text) {
     const normalized = pattern.replace(/\*+/g, '*');
@@ -307,7 +352,7 @@ function matchBashPattern(pattern, text) {
     });
     return re.test(text);
 }
-function ruleMatches(rule, toolName, subject, isRead, isEdit) {
+function ruleMatches(rule, toolName, subject, isRead, isEdit, isAllowRule = false) {
     const trimmed = rule.trim();
     if (!trimmed)
         return false;
@@ -343,6 +388,9 @@ function ruleMatches(rule, toolName, subject, isRead, isEdit) {
     if (prefix === 'bash' || prefix === 'sh' || prefix === 'shell' || lowerTool === 'code_exec') {
         if (!pattern)
             return false;
+        if (isAllowRule && hasShellControlOperators(cleanSubj)) {
+            return false;
+        }
         if (pattern === '*')
             return true;
         if (pattern.endsWith(':*')) {
@@ -357,6 +405,11 @@ function ruleMatches(rule, toolName, subject, isRead, isEdit) {
         }
         if (pattern.includes('*') || pattern.includes('?')) {
             return matchBashPattern(pattern, cleanSubj);
+        }
+        if (isAllowRule) {
+            const ls = cleanSubj.toLowerCase();
+            const lp = pattern.toLowerCase();
+            return ls === lp || ls.startsWith(`${lp} `);
         }
         return cleanSubj.toLowerCase().includes(pattern.toLowerCase());
     }
@@ -435,7 +488,7 @@ export function evaluateExecutionPermission(policyRaw, input = {}) {
                 hardBlocked: false,
             };
         }
-        if (toolName === 'code_exec' && !SAFE_AUTO_EXEC_RE.test(cmdLine)) {
+        if (toolName === 'code_exec' && !isSafeAutoExecCommand(cmdLine)) {
             return {
                 decision: 'ask',
                 mode: policy.mode,
@@ -461,7 +514,7 @@ export function evaluateExecutionPermission(policyRaw, input = {}) {
     }
     // Explicit allow rules.
     for (const r of policy.allowRules) {
-        if (ruleMatches(r, toolName, subject, isRead, isEdit)) {
+        if (ruleMatches(r, toolName, subject, isRead, isEdit, true)) {
             return {
                 decision: 'allow',
                 mode: policy.mode,
@@ -481,7 +534,7 @@ export function evaluateExecutionPermission(policyRaw, input = {}) {
         return { decision: 'ask', mode: policy.mode, matchedRule: 'MANUAL_EDIT', reason: 'File edit requires approval in manual mode.', hardBlocked: false };
     }
     if (toolName === 'code_exec') {
-        if (policy.mode === 'auto' && SAFE_AUTO_EXEC_RE.test(cmdLine)) {
+        if (policy.mode === 'auto' && isSafeAutoExecCommand(cmdLine)) {
             return { decision: 'allow', mode: policy.mode, matchedRule: 'AUTO_SAFE_EXEC', reason: 'Routine command approved in auto mode.', hardBlocked: false };
         }
         return { decision: 'ask', mode: policy.mode, matchedRule: 'EXEC_CONFIRM', reason: 'Command requires explicit confirmation.', hardBlocked: false };
@@ -682,7 +735,28 @@ export function buildSandboxedSpawnSpec(opts) {
             bwrapArgs.push('--unshare-net');
         }
         for (const p of existingCredPaths) {
-            bwrapArgs.push('--tmpfs', p);
+            const normalized = String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
+            const base = normalized.slice(normalized.lastIndexOf('/') + 1).toLowerCase();
+            const isCredFile = base === '.env' ||
+                base.startsWith('.env.') ||
+                base === '.npmrc' ||
+                base === '.pypirc' ||
+                base === '.netrc' ||
+                base === '.git-credentials' ||
+                base === 'credentials.json' ||
+                base === 'application_default_credentials.json' ||
+                base === 'id_rsa' ||
+                base === 'id_ed25519' ||
+                base === 'id_ecdsa' ||
+                base === 'id_dsa' ||
+                (base === 'config.json' && normalized.toLowerCase().includes('/.docker/')) ||
+                /\.(?:pem|key|p12|pfx|jks|keystore)$/.test(base);
+            if (isCredFile) {
+                bwrapArgs.push('--ro-bind', '/dev/null', p);
+            }
+            else {
+                bwrapArgs.push('--tmpfs', p);
+            }
         }
         bwrapArgs.push('--', targetCommand, ...targetArgs);
         return {
@@ -753,9 +827,10 @@ export function buildSandboxedSpawnSpec(opts) {
         const profile = [
             '(version 1)',
             '(allow default)',
+            '(deny file-write*)',
             netRule,
-            denyLines,
             `(allow file-write* (subpath "${esc(worktreeDir)}") (subpath "/tmp") (subpath "/private/tmp"))`,
+            denyLines,
         ]
             .filter(Boolean)
             .join('\n');
@@ -855,7 +930,7 @@ export function validateTeleportSessionBundle(raw, opts = {}) {
     }
     const nowMs = Number.isFinite(opts?.nowMs) ? Number(opts.nowMs) : Date.now();
     const expMs = Date.parse(String(obj.expiresAt || ''));
-    if (Number.isFinite(expMs) && expMs < nowMs) {
+    if (!Number.isFinite(expMs) || expMs < nowMs) {
         return { ok: false, error: 'Teleport bundle has expired.' };
     }
     const base = canonicalTeleportDigestPayload(obj);

@@ -321,7 +321,7 @@ export function sanitizeScratchFilename(rawName = ''): string {
 
 export function normalizeWorkspaceRelPath(rawPath = '', { allowEmpty = false } = {}): string | null {
   const raw = String(rawPath ?? '').trim();
-  if (!raw) return allowEmpty ? '' : '';
+  if (!raw) return allowEmpty ? '' : null;
   if (raw.length > 200 || raw.includes('\\') || /[\x00-\x1f\x7f]/.test(raw)) return null;
   if (raw.startsWith('/')) return null;
   const parts = raw.split('/').filter(Boolean);
@@ -668,8 +668,11 @@ export function sanitizeSvgMarkup(rawSvg = ''): string {
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
     .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
+    .replace(/<object[\s\S]*?<\/object>/gi, '')
+    .replace(/<embed\b[^>]*\/?>/gi, '')
+    .replace(/<(?:base|meta)\b[^>]*\/?>/gi, '')
     .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(?:xlink:)?href\s*=\s*(?:"\s*(?:javascript|data:text\/html)[^"]*"|'\s*(?:javascript|data:text\/html)[^']*')/gi, '');
+    .replace(/(?:xlink:)?href\s*=\s*(?:"\s*(?:javascript|vbscript|data:(?:text\/html|image\/svg\+xml))[^"]*"|'\s*(?:javascript|vbscript|data:(?:text\/html|image\/svg\+xml))[^']*')/gi, '');
   const match = cleaned.match(/<svg[\s\S]*?<\/svg>/i);
   return match ? match[0] : '';
 }
@@ -766,10 +769,13 @@ export function sanitizeSandboxResult(
   const svgOutput = sanitizeSvgMarkup(res.svgOutput || '');
 
   const filesCreated = Array.isArray(res.filesCreated)
-    ? res.filesCreated
-        .map((f: any) => sanitizeScratchFilename(typeof f === 'string' ? f : f?.name))
-        .filter(Boolean)
-        .slice(0, SANDBOX_MAX_FILES)
+    ? Array.from(
+        new Set(
+          res.filesCreated
+            .map((f: any) => sanitizeScratchFilename(typeof f === 'string' ? f : f?.name))
+            .filter(Boolean)
+        )
+      ).slice(0, SANDBOX_MAX_FILES)
     : [];
 
   const durationMs = Number.isFinite(Number(res.durationMs))
@@ -804,13 +810,19 @@ export function planOpfsScratchEviction(
   }: { activeThreadId?: string; maxThreads?: number; maxTotalBytes?: number } = {}
 ): string[] {
   const cleanActive = activeThreadId ? sanitizeScratchThreadId(activeThreadId) : '';
+  const safeMaxThreads = Number.isFinite(Number(maxThreads)) ? Math.max(0, Math.floor(Number(maxThreads))) : SANDBOX_MAX_THREAD_DIRS;
+  const safeMaxBytes = Number.isFinite(Number(maxTotalBytes)) ? Math.max(0, Number(maxTotalBytes)) : SANDBOX_MAX_SCRATCH_BYTES;
   const normalized = (Array.isArray(entries) ? entries : [])
     .filter(e => e && typeof e.threadId === 'string' && e.threadId.trim())
-    .map(e => ({
-      threadId: e.threadId!.trim(),
-      lastUsedMs: Number(e.lastUsedMs || 0),
-      bytes: Math.max(0, Number(e.bytes || 0)),
-    }))
+    .map(e => {
+      const rawLast = Number(e.lastUsedMs);
+      const rawBytes = Number(e.bytes);
+      return {
+        threadId: e.threadId!.trim(),
+        lastUsedMs: Number.isFinite(rawLast) ? rawLast : 0,
+        bytes: Number.isFinite(rawBytes) ? Math.max(0, rawBytes) : 0,
+      };
+    })
     .sort((a, b) => {
       if (a.threadId === cleanActive && b.threadId !== cleanActive) return 1;
       if (b.threadId === cleanActive && a.threadId !== cleanActive) return -1;
@@ -821,7 +833,7 @@ export function planOpfsScratchEviction(
   let totalBytes = normalized.reduce((acc, item) => acc + item.bytes, 0);
   const remaining = [...normalized];
 
-  while (remaining.length > maxThreads || (totalBytes > maxTotalBytes && remaining.length > 1)) {
+  while (remaining.length > safeMaxThreads || (totalBytes > safeMaxBytes && remaining.length > 1)) {
     const victimIdx = remaining.findIndex(item => item.threadId !== cleanActive);
     const idx = victimIdx >= 0 ? victimIdx : 0;
     const [victim] = remaining.splice(idx, 1);
@@ -865,7 +877,9 @@ export function buildSavedSandboxArtifact({
       const cols = result.tableData.columns;
       const head = `| ${cols.join(' | ')} |`;
       const sep = `| ${cols.map(() => '---').join(' | ')} |`;
-      const body = result.tableData.rows.map((r: any[]) => `| ${r.map(c => String(c ?? '').replace(/\|/g, '\\|')).join(' | ')} |`);
+      const body = result.tableData.rows.map((r: any[]) =>
+        `| ${r.map(c => String(c ?? '').replace(/[\r\n]+/g, ' ').replace(/\|/g, '\\|')).join(' | ')} |`
+      );
       sections.push('', '**Table Output:**', head, sep, ...body);
     }
     if (result.stderr) {

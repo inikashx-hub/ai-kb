@@ -175,7 +175,8 @@ export function createEdgeStateCore({
   };
 
   const recordUserActivity = (nowMs = Date.now(), _source = 'interactive') => {
-    const ts = Math.max(0, Math.trunc(Number(nowMs) || Date.now()));
+    const raw = Number(nowMs);
+    const ts = Number.isFinite(raw) ? Math.max(0, Math.trunc(raw)) : Date.now();
     if (ts > lastUserActivityMemMs) {
       lastUserActivityMemMs = ts;
     }
@@ -202,13 +203,14 @@ export function createEdgeStateCore({
     { maxAgeMs = DEFAULT_PREWARM_POLICY.briefCacheTtlMs, nowMs = Date.now(), packId = '' }: any = {}
   ) => {
     const rec = getPrewarmBriefRecord();
-    if (!rec?.brief || !Number(rec.warmedAtMs)) return null;
+    if (!rec?.brief || !Number.isFinite(Number(rec.warmedAtMs)) || Number(rec.warmedAtMs) <= 0) return null;
+    const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
     const cleanFocus = String(focusSlot || 'all').trim().toLowerCase() || 'all';
     const recFocus = String(rec.focusSlot || 'all').trim().toLowerCase() || 'all';
     if (recFocus !== 'all' && recFocus !== cleanFocus) return null;
     if (cleanFocus !== 'all' && recFocus !== cleanFocus) return null;
     if (packId && rec.packId && String(rec.packId) !== String(packId)) return null;
-    const ageMs = Math.max(0, Number(nowMs) - Number(rec.warmedAtMs));
+    const ageMs = Math.max(0, safeNow - Number(rec.warmedAtMs));
     if (ageMs > Math.max(1000, Number(maxAgeMs) || DEFAULT_PREWARM_POLICY.briefCacheTtlMs)) {
       return null;
     }
@@ -232,7 +234,8 @@ export function createEdgeStateCore({
     source = 'idle_prewarm',
   }: any = {}) => {
     if (!brief || typeof brief !== 'object') return null;
-    const ts = Math.trunc(Number(warmedAtMs) || Date.now());
+    const rawTs = Number(warmedAtMs);
+    const ts = Number.isFinite(rawTs) && rawTs > 0 ? Math.trunc(rawTs) : Date.now();
     const record = {
       focusSlot: String(focusSlot || 'all').trim().toLowerCase() || 'all',
       packId: String(packId || '').trim(),
@@ -246,48 +249,51 @@ export function createEdgeStateCore({
   };
 
   const getPrewarmState = (nowMs = Date.now()) => {
+    const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
     let raw: any = {};
     try {
       raw = JSON.parse(getMeta('prewarmEvidenceStateJson', '{}') || '{}') || {};
-    } catch {
+    } catch (_err) {
+      logSwallowed('edge-state:getPrewarmState', _err);
       raw = {};
     }
     const entries = normalizePrewarmCacheEntries(
       Array.isArray(raw.entries) ? raw.entries : [],
-      nowMs,
+      safeNow,
       DEFAULT_PREWARM_POLICY.maxCacheEntries,
       DEFAULT_PREWARM_POLICY.evidenceTtlMs
     );
-    const hits = Number(raw?.stats?.cacheHits ?? raw?.stats?.hits ?? 0);
-    const misses = Number(raw?.stats?.cacheMisses ?? raw?.stats?.misses ?? 0);
+    const hits = Math.max(0, Number(raw?.stats?.cacheHits ?? raw?.stats?.hits ?? 0) || 0);
+    const misses = Math.max(0, Number(raw?.stats?.cacheMisses ?? raw?.stats?.misses ?? 0) || 0);
     return {
       entries,
       entriesByKey: Object.fromEntries(entries.map(e => [e.candidateKey, e])),
       stats: {
-        lastRunAtMs: Number(raw?.stats?.lastRunAtMs || 0),
+        lastRunAtMs: Math.max(0, Number(raw?.stats?.lastRunAtMs || 0) || 0),
         lastDecision: String(raw?.stats?.lastDecision || 'idle'),
         lastReason: String(raw?.stats?.lastReason || ''),
         budgetTier: String(raw?.stats?.budgetTier || 'nominal'),
-        warmedCount: Number(raw?.stats?.warmedCount || 0),
+        warmedCount: Math.max(0, Number(raw?.stats?.warmedCount || 0) || 0),
         lastAcquiredKeys: Array.isArray(raw?.stats?.lastAcquiredKeys) ? raw.stats.lastAcquiredKeys : [],
         hits,
         cacheHits: hits,
         misses,
         cacheMisses: misses,
-        briefHits: Number(raw?.stats?.briefHits || 0),
-        briefMisses: Number(raw?.stats?.briefMisses || 0),
-        budgetSkipped: Number(raw?.stats?.budgetSkipped || 0),
+        briefHits: Math.max(0, Number(raw?.stats?.briefHits || 0) || 0),
+        briefMisses: Math.max(0, Number(raw?.stats?.briefMisses || 0) || 0),
+        budgetSkipped: Math.max(0, Number(raw?.stats?.budgetSkipped || 0) || 0),
       },
     };
   };
 
   const savePrewarmState = (
-    { entries, statsPatch }: { entries?: any[]; statsPatch?: Record<string, any> } = {},
+    { entries, statsPatch, baseState }: { entries?: any[]; statsPatch?: Record<string, any>; baseState?: ReturnType<typeof getPrewarmState> } = {},
     nowMs = Date.now()
   ) => {
-    const cur = getPrewarmState(nowMs);
+    const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+    const cur = baseState ?? getPrewarmState(safeNow);
     const nextEntries = Array.isArray(entries)
-      ? mergePrewarmCacheEntries([], entries, nowMs, DEFAULT_PREWARM_POLICY.maxCacheEntries, DEFAULT_PREWARM_POLICY.evidenceTtlMs)
+      ? mergePrewarmCacheEntries([], entries, safeNow, DEFAULT_PREWARM_POLICY.maxCacheEntries, DEFAULT_PREWARM_POLICY.evidenceTtlMs)
       : cur.entries;
     const nextState = {
       entries: nextEntries,
@@ -296,12 +302,13 @@ export function createEdgeStateCore({
         ...(statsPatch || {}),
       },
     };
-    setMeta('prewarmEvidenceStateJson', JSON.stringify(nextState), new Date(nowMs).toISOString());
+    setMeta('prewarmEvidenceStateJson', JSON.stringify(nextState), new Date(safeNow).toISOString());
     return nextState;
   };
 
   const recordPrewarmCacheHit = (matchedKeys: string[] = [], kind = 'query', nowMs = Date.now()) => {
-    const cur = getPrewarmState(nowMs);
+    const safeNow = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+    const cur = getPrewarmState(safeNow);
     const keySet = new Set((Array.isArray(matchedKeys) ? matchedKeys : []).map(k => String(k || '')).filter(Boolean));
     const s = { ...cur.stats };
     if (kind === 'morning_brief') {
@@ -322,11 +329,11 @@ export function createEdgeStateCore({
     const updatedEntries = keySet.size > 0
       ? cur.entries.map(e =>
           keySet.has(e.candidateKey)
-            ? { ...e, hitCount: Number(e.hitCount || 0) + 1, lastHitAtMs: nowMs }
+            ? { ...e, hitCount: Number(e.hitCount || 0) + 1, lastHitAtMs: safeNow }
             : e
         )
       : cur.entries;
-    return savePrewarmState({ entries: updatedEntries, statsPatch: s }, nowMs);
+    return savePrewarmState({ entries: updatedEntries, statsPatch: s, baseState: cur }, safeNow);
   };
 
   const invalidatePrewarmCaches = (_reason = 'mutation', nowMs = Date.now()) => {
@@ -815,17 +822,26 @@ export function createEdgeStateCore({
     );
     if (!ver.ok) return ver;
     const nowMs = Date.now();
-    sql.run('DELETE FROM consumed_push_tokens WHERE expires_at_ms < ?', nowMs);
     const jti = String(ver.payload.jti || '').trim();
-    const existing = sql.get('SELECT jti FROM consumed_push_tokens WHERE jti = ?', jti);
-    if (existing) {
+    const runConsume = () => {
+      sql.run('DELETE FROM consumed_push_tokens WHERE expires_at_ms < ?', nowMs);
+      const existing = sql.get('SELECT jti FROM consumed_push_tokens WHERE jti = ?', jti);
+      if (existing) {
+        return false;
+      }
+      const res = sql.run(
+        'INSERT OR IGNORE INTO consumed_push_tokens (jti, expires_at_ms) VALUES (?, ?)',
+        jti,
+        Number(ver.payload.exp || nowMs + 900_000)
+      );
+      return Number(res?.changes || 0) > 0;
+    };
+    const consumed = typeof sql.transaction === 'function'
+      ? sql.transaction(runConsume)
+      : runConsume();
+    if (!consumed) {
       return { ok: false, reason: 'already_used' };
     }
-    sql.run(
-      'INSERT OR IGNORE INTO consumed_push_tokens (jti, expires_at_ms) VALUES (?, ?)',
-      jti,
-      Number(ver.payload.exp || nowMs + 900_000)
-    );
     return ver;
   };
 
@@ -963,7 +979,9 @@ export function createEdgeStateCore({
           url: targetUrl,
           ...(extraPush && typeof extraPush === 'object' ? extraPush : {}),
         });
-      })().catch(() => {});
+      })().catch((_err) => {
+        logSwallowed('edge-state:addNotification:push', _err);
+      });
       scheduleBg(pushPromise);
     }
     if (typeof onNotificationCreated === 'function') {
@@ -975,13 +993,14 @@ export function createEdgeStateCore({
   };
 
   const listOutboxItems = ({ status = 'active', limit = DEFAULT_OUTBOX_LIMIT } = {}) => {
+    const safeLimit = Math.max(1, Math.min(500, Math.trunc(Number(limit) || DEFAULT_OUTBOX_LIMIT)));
     let rows: any[];
     if (status === 'unread' || status === 'read' || status === 'dismissed') {
-      rows = sql.all('SELECT * FROM outbox_items WHERE status = ? ORDER BY created_at DESC LIMIT ?', status, limit);
+      rows = sql.all('SELECT * FROM outbox_items WHERE status = ? ORDER BY created_at DESC LIMIT ?', status, safeLimit);
     } else if (status === 'all') {
-      rows = sql.all('SELECT * FROM outbox_items ORDER BY created_at DESC LIMIT ?', limit);
+      rows = sql.all('SELECT * FROM outbox_items ORDER BY created_at DESC LIMIT ?', safeLimit);
     } else {
-      rows = sql.all("SELECT * FROM outbox_items WHERE status != 'dismissed' ORDER BY created_at DESC LIMIT ?", limit);
+      rows = sql.all("SELECT * FROM outbox_items WHERE status != 'dismissed' ORDER BY created_at DESC LIMIT ?", safeLimit);
     }
     return rows.map(r => {
       let artifacts: any[] = [];

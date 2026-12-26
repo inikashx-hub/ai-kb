@@ -418,3 +418,75 @@ test("code-routines: GitHub HMAC-SHA256 webhook verification, event filtering, a
     await ctx.close();
   }
 });
+
+test("Phase-3 P2 audit: CI conclusion fails closed, GitHub signature field is not regression, and wildcard matching handles repeated stars", () => {
+  const ciRoutine = {
+    enabled: true,
+    allowedConnectors: ["coding"],
+    eventSource: {
+      provider: "github",
+      eventTypes: ["workflow_run"],
+      repo: "acme/web",
+      branches: ["release/*/*-hotfix"],
+      workflowNames: ["CI*Tests*End"],
+    },
+  };
+  assert.equal(
+    matchesCodeRoutineTrigger(ciRoutine, {
+      provider: "github",
+      eventType: "workflow_run",
+      repo: "acme/web",
+      branch: "release/v1/2-hotfix",
+      workflowName: "CI Unit Tests End",
+      conclusion: "",
+      isFailure: false,
+    }),
+    false
+  );
+  assert.equal(
+    matchesCodeRoutineTrigger(ciRoutine, {
+      provider: "github",
+      eventType: "workflow_run",
+      repo: "acme/web",
+      branch: "release/v1/2-hotfix",
+      workflowName: "CI Unit Tests End",
+      conclusion: "failure",
+      isFailure: true,
+    }),
+    true
+  );
+
+  // GitHub event with payload.signature must stay on the webhook/ci path, not regression_recurrence
+  const ghCustom = parseCodeRoutineWebhookEvent({
+    headers: { "x-github-event": "deployment" },
+    body: {
+      repository: { full_name: "acme/web" },
+      signature: "opaque-webhook-field",
+      conclusion: "success",
+    },
+  });
+  assert.notEqual(ghCustom.eventType, "regression_recurrence");
+  assert.equal(ghCustom.isFailure, false);
+
+  // Wildcard matching handles adversarial repeated stars quickly without backtracking
+  const longMismatch = {
+    provider: "github",
+    eventType: "workflow_run",
+    repo: "acme/web",
+    branch: "a".repeat(200) + "b",
+    workflowName: "CI",
+    conclusion: "failure",
+    isFailure: true,
+  };
+  const starRoutine = {
+    enabled: true,
+    eventSource: {
+      provider: "github",
+      eventTypes: ["workflow_run"],
+      repo: "acme/web",
+      branches: ["a*a*a*a*a*a*a*a*c"],
+    },
+  };
+  assert.equal(matchesCodeRoutineTrigger(starRoutine, longMismatch), false);
+});
+

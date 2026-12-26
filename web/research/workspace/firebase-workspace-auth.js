@@ -22,6 +22,28 @@ let cachedFirebaseConfig = null;
 let firebaseModulesPromise = null;
 let firebaseAppInstance = null;
 const changeListeners = new Set();
+let cachedMetaRawV2 = null;
+let cachedMetaRawV1 = null;
+let cachedAllPackMeta = null;
+let storageListenerAttached = false;
+function invalidateMetadataCache() {
+    cachedMetaRawV2 = null;
+    cachedMetaRawV1 = null;
+    cachedAllPackMeta = null;
+}
+function ensureStorageListener() {
+    if (storageListenerAttached)
+        return;
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function')
+        return;
+    storageListenerAttached = true;
+    window.addEventListener('storage', (ev) => {
+        if (ev.key === null || ev.key === META_STORAGE_KEY || ev.key === LEGACY_META_STORAGE_KEY) {
+            invalidateMetadataCache();
+            notifyListeners();
+        }
+    });
+}
 function resolvePackContext(opts = {}) {
     const pack = opts?.pack && typeof opts.pack === 'object' ? opts.pack : null;
     const packId = sanitizeVaultPackId(opts?.packId || pack?.id || DEFAULT_DOMAIN_PACK_ID);
@@ -53,25 +75,34 @@ export function subscribeWorkspaceAuthChanges(listener) {
 function readAllPackMetadataMap() {
     if (typeof localStorage === 'undefined')
         return {};
+    ensureStorageListener();
     try {
         const rawV2 = localStorage.getItem(META_STORAGE_KEY);
+        const rawV1 = rawV2 ? null : localStorage.getItem(LEGACY_META_STORAGE_KEY);
+        if (cachedAllPackMeta && cachedMetaRawV2 === rawV2 && cachedMetaRawV1 === rawV1) {
+            return cachedAllPackMeta;
+        }
+        let next = {};
         if (rawV2) {
             const parsed = JSON.parse(rawV2);
             if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                return parsed;
+                next = parsed;
             }
         }
-        const rawV1 = localStorage.getItem(LEGACY_META_STORAGE_KEY);
-        if (rawV1) {
+        else if (rawV1) {
             const parsedV1 = JSON.parse(rawV1);
             if (parsedV1 && typeof parsedV1 === 'object' && !Array.isArray(parsedV1)) {
-                return { [DEFAULT_DOMAIN_PACK_ID]: parsedV1 };
+                next = { [DEFAULT_DOMAIN_PACK_ID]: parsedV1 };
             }
         }
-        return {};
+        cachedMetaRawV2 = rawV2;
+        cachedMetaRawV1 = rawV1;
+        cachedAllPackMeta = next;
+        return next;
     }
     catch (err) {
         console.warn('[workspace-auth] failed to parse slot metadata:', err);
+        invalidateMetadataCache();
         return {};
     }
 }
@@ -100,7 +131,7 @@ function writeSlotMetadataMap(mapObj, opts = {}) {
         return;
     const { packId, slots } = resolvePackContext(opts);
     try {
-        const allPacks = readAllPackMetadataMap();
+        const allPacks = { ...readAllPackMetadataMap() };
         const safe = {};
         for (const def of slots) {
             const entry = mapObj?.[def.id];
@@ -113,10 +144,15 @@ function writeSlotMetadataMap(mapObj, opts = {}) {
             };
         }
         allPacks[packId] = safe;
-        localStorage.setItem(META_STORAGE_KEY, JSON.stringify(allPacks));
+        const serialized = JSON.stringify(allPacks);
+        localStorage.setItem(META_STORAGE_KEY, serialized);
+        cachedMetaRawV2 = serialized;
+        cachedMetaRawV1 = null;
+        cachedAllPackMeta = allPacks;
     }
     catch (err) {
         console.warn('[workspace-auth] failed to persist slot metadata:', err);
+        invalidateMetadataCache();
     }
 }
 export function setServerWorkspaceVaultStatuses(packIdOrOpts = '', statuses = []) {
@@ -234,7 +270,10 @@ async function ensureFirebaseAuthSdk() {
         firebaseModulesPromise = Promise.all([
             import(`https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-app.js`),
             import(`https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VERSION}/firebase-auth.js`),
-        ]);
+        ]).catch((err) => {
+            firebaseModulesPromise = null;
+            throw err;
+        });
     }
     const [appMod, authMod] = await firebaseModulesPromise;
     const existing = appMod.getApps().find((a) => a.name === 'ai-kb-workspace');
@@ -308,7 +347,6 @@ export async function connectWorkspaceSlot(slotId, { loginHint = '', packId = ''
     const status = getWorkspaceSlotStatuses(ctx).find(s => s.slot === slot);
     return {
         ...status,
-        accessToken,
         expiresInSec: 3500,
         expiresAtMs: status?.expiresAt || (Date.now() + 3500_000),
         packId: ctx.packId,

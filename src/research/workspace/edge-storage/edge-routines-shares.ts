@@ -55,23 +55,23 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
   let routineEventColEnsured = false;
   const ensureRoutineEventCol = () => {
     if (routineEventColEnsured) return;
-    routineEventColEnsured = true;
     try {
       const cols = sql.all('PRAGMA table_info(routines)');
       if (Array.isArray(cols) && !cols.some(c => c?.name === 'event_source_json')) {
         sql.exec("ALTER TABLE routines ADD COLUMN event_source_json TEXT NOT NULL DEFAULT '{}'");
       }
+      routineEventColEnsured = true;
     } catch (_err) { logSchemaMigrationError('edge-routines-shares:L63', _err); }
   };
 
   let sharesTableEnsured = false;
   const ensureSharesTable = () => {
     if (sharesTableEnsured) return;
-    sharesTableEnsured = true;
     try {
       sql.exec(
         "CREATE TABLE IF NOT EXISTS shares (token TEXT PRIMARY KEY, title TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'worker', data_json TEXT NOT NULL, created_at TEXT NOT NULL)"
       );
+      sharesTableEnsured = true;
     } catch (_err) { logSwallowed('edge-routines-shares:L74', _err); }
   };
 
@@ -161,6 +161,7 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
 
   const revealRoutineWebhookSecret = (routineId: string) => {
     const cleanId = String(routineId || '').trim();
+    if (!cleanId) return null;
     const row = sql.get('SELECT id, webhook_secret FROM routines WHERE id = ?', cleanId);
     if (!row) return null;
     let secret = String(row.webhook_secret || '').trim();
@@ -173,6 +174,7 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
 
   const rotateRoutineWebhookSecret = (routineId: string) => {
     const cleanId = String(routineId || '').trim();
+    if (!cleanId) return null;
     const row = sql.get('SELECT id FROM routines WHERE id = ?', cleanId);
     if (!row) return null;
     const nextSecret = randomTokenBase64Url(18);
@@ -185,7 +187,6 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
   let routineRunsTableEnsured = false;
   const ensureRoutineRunsTable = () => {
     if (routineRunsTableEnsured) return;
-    routineRunsTableEnsured = true;
     try {
       sql.exec(`
         CREATE TABLE IF NOT EXISTS routine_runs (
@@ -210,6 +211,7 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
           error TEXT NOT NULL DEFAULT ''
         )
       `);
+      routineRunsTableEnsured = true;
     } catch (_err) { logSwallowed('edge-routines-shares:L212', _err); }
   };
 
@@ -263,8 +265,10 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
     if (!cleanId) return null;
     const existing = sql.get('SELECT * FROM routine_runs WHERE run_id = ?', cleanId);
     if (!existing) return null;
-    const finishedAtMs = Number(patch.finishedAtMs) || nowMs;
-    const startedAtMs = Number(existing.started_at_ms) || Date.parse(existing.started_at || '') || nowMs;
+    const safeNow = Number.isFinite(Number(nowMs)) && Number(nowMs) > 0 ? Math.trunc(Number(nowMs)) : Date.now();
+    const rawFinished = Number(patch.finishedAtMs);
+    const finishedAtMs = Number.isFinite(rawFinished) && rawFinished > 0 ? Math.trunc(rawFinished) : safeNow;
+    const startedAtMs = Number(existing.started_at_ms) || Date.parse(existing.started_at || '') || safeNow;
     const durationMs = Math.max(0, finishedAtMs - startedAtMs);
     const outputText = String(patch.outputText ?? existing.output_text ?? '').slice(0, 48_000);
     const summary = String(patch.summary || outputText.slice(0, 260) || existing.summary || '')
@@ -396,9 +400,10 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
     return { id, threadId, message, fireAtMs: targetMs, status: 'pending', createdAt };
   };
 
-  const listReminders = (limit = 50) =>
-    sql
-      .all('SELECT id, thread_id, message, fire_at_ms, status, created_at FROM reminders ORDER BY fire_at_ms ASC LIMIT ?', limit)
+  const listReminders = (limit = 50) => {
+    const safeLimit = Math.max(1, Math.min(200, Math.trunc(Number(limit) || 50)));
+    return sql
+      .all('SELECT id, thread_id, message, fire_at_ms, status, created_at FROM reminders ORDER BY fire_at_ms ASC LIMIT ?', safeLimit)
       .map(r => ({
         id: r.id,
         threadId: r.thread_id,
@@ -407,12 +412,14 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
         status: r.status,
         createdAt: r.created_at,
       }));
+  };
 
   const listFollowups = ({ status = 'pending', limit = 50 } = {}) => {
+    const safeLimit = Math.max(1, Math.min(200, Math.trunc(Number(limit) || 50)));
     const rows =
       status && status !== 'all'
-        ? sql.all('SELECT * FROM followups WHERE status = ? ORDER BY due_at_ms ASC LIMIT ?', status, limit)
-        : sql.all('SELECT * FROM followups ORDER BY due_at_ms ASC LIMIT ?', limit);
+        ? sql.all('SELECT * FROM followups WHERE status = ? ORDER BY due_at_ms ASC LIMIT ?', status, safeLimit)
+        : sql.all('SELECT * FROM followups ORDER BY due_at_ms ASC LIMIT ?', safeLimit);
     return rows.map(r => ({
       id: r.id,
       threadId: r.thread_id,
@@ -483,36 +490,46 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
         packId: activePack.id,
         slotDefs: activePack.workspaceSlots,
         nowMs,
-      }).catch(() => ({}));
-      const out = await dispatchFollowupTurn({
-        followup: fu,
-        threadId,
-        role,
-        activePack,
-        workspaceTokens,
-        onSettled: ({ fullText = '', error = '' }: { fullText?: string; error?: string }) => {
-          const settledStatus = error ? 'failed' : 'completed';
-          sql.run('UPDATE followups SET status = ? WHERE id = ?', settledStatus, fu.id);
-          emitBroadcast({ type: 'followup_updated', id: fu.id, status: settledStatus });
-          if (!error && fullText.trim()) {
-            addOutboxItem({
-              kind: 'followup',
-              title: `Follow-Up: ${fu.reason || 'Check-In'}`,
-              summary: fullText.slice(0, 240).replace(/\s+/g, ' ') || 'Follow-up deliverable complete.',
-              threadId,
-              contentPreview: fullText.slice(0, 360),
-              status: 'unread',
-              priority: 'normal',
-            });
-            addNotification({
-              kind: 'routine',
-              threadId,
-              title: `Follow-Up Delivered · ${fu.reason || 'Study Check-In'}`,
-              body: fullText.slice(0, 140).replace(/\s+/g, ' ') || 'Proactive follow-up delivered to outbox.',
-            });
-          }
-        },
+      }).catch((_err) => {
+        logSwallowed('edge-routines-shares:triggerFollowup:resolveTokens', _err);
+        return {};
       });
+      let out: unknown;
+      try {
+        out = await dispatchFollowupTurn({
+          followup: fu,
+          threadId,
+          role,
+          activePack,
+          workspaceTokens,
+          onSettled: ({ fullText = '', error = '' }: { fullText?: string; error?: string }) => {
+            const settledStatus = error ? 'failed' : 'completed';
+            sql.run('UPDATE followups SET status = ? WHERE id = ?', settledStatus, fu.id);
+            emitBroadcast({ type: 'followup_updated', id: fu.id, status: settledStatus });
+            if (!error && fullText.trim()) {
+              addOutboxItem({
+                kind: 'followup',
+                title: `Follow-Up: ${fu.reason || 'Check-In'}`,
+                summary: fullText.slice(0, 240).replace(/\s+/g, ' ') || 'Follow-up deliverable complete.',
+                threadId,
+                contentPreview: fullText.slice(0, 360),
+                status: 'unread',
+                priority: 'normal',
+              });
+              addNotification({
+                kind: 'routine',
+                threadId,
+                title: `Follow-Up Delivered · ${fu.reason || 'Study Check-In'}`,
+                body: fullText.slice(0, 140).replace(/\s+/g, ' ') || 'Proactive follow-up delivered to outbox.',
+              });
+            }
+          },
+        });
+      } catch (err) {
+        sql.run("UPDATE followups SET status = 'failed' WHERE id = ?", fu.id);
+        emitBroadcast({ type: 'followup_updated', id: fu.id, status: 'failed' });
+        throw err;
+      }
       return { ok: true, followupId: fu.id, status: 'running', ...(out && typeof out === 'object' ? out : {}) };
     }
     sql.run("UPDATE followups SET status = 'completed' WHERE id = ?", fu.id);
@@ -575,6 +592,7 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
   };
 
   const renewLocalNodeLease = (nodeId = '', leaseMs = LOCAL_NODE_DEFAULT_LEASE_MS, nowMs = Date.now()) => {
+    const safeNow = Number.isFinite(Number(nowMs)) && Number(nowMs) > 0 ? Math.trunc(Number(nowMs)) : Date.now();
     const row = nodeId
       ? sql.get('SELECT * FROM local_nodes WHERE node_id = ?', nodeId)
       : sql.get('SELECT * FROM local_nodes ORDER BY paired_at DESC LIMIT 1');
@@ -584,8 +602,12 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
     if (row.status === 'revoked') {
       return { ok: false, error: 'Cannot renew a revoked companion node lease. Re-pairing required.' };
     }
-    const newExpiresAtMs = nowMs + Math.max(60_000, Number(leaseMs) || LOCAL_NODE_DEFAULT_LEASE_MS);
-    const nowIso = new Date(nowMs).toISOString();
+    const rawLease = Number(leaseMs);
+    const boundedLeaseMs = Number.isFinite(rawLease)
+      ? Math.max(60_000, Math.min(365 * 86_400_000, rawLease))
+      : LOCAL_NODE_DEFAULT_LEASE_MS;
+    const newExpiresAtMs = safeNow + boundedLeaseMs;
+    const nowIso = new Date(safeNow).toISOString();
     sql.run(
       "UPDATE local_nodes SET lease_expires_at_ms = ?, status = 'active', last_heartbeat_at = ? WHERE node_id = ?",
       newExpiresAtMs,
@@ -594,17 +616,18 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
     );
     bumpRevision(nowIso);
     emitBroadcast({ type: 'node_updated' });
-    return { ok: true, ...getLocalNodeStatus(nowMs) };
+    return { ok: true, ...getLocalNodeStatus(safeNow) };
   };
 
   const revokeLocalNode = (nodeId = '', nowMs = Date.now()) => {
+    const safeNow = Number.isFinite(Number(nowMs)) && Number(nowMs) > 0 ? Math.trunc(Number(nowMs)) : Date.now();
     const row = nodeId
       ? sql.get('SELECT * FROM local_nodes WHERE node_id = ?', nodeId)
       : sql.get('SELECT * FROM local_nodes ORDER BY paired_at DESC LIMIT 1');
     if (!row) {
       return { ok: false, error: 'No companion node found to revoke.' };
     }
-    const nowIso = new Date(nowMs).toISOString();
+    const nowIso = new Date(safeNow).toISOString();
     sql.run(
       "UPDATE local_nodes SET status = 'revoked', last_heartbeat_at = ? WHERE node_id = ?",
       nowIso,
@@ -616,17 +639,18 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
   };
 
   const recordLocalNodeHeartbeat = (nodeId = '', nowMs = Date.now()) => {
+    const safeNow = Number.isFinite(Number(nowMs)) && Number(nowMs) > 0 ? Math.trunc(Number(nowMs)) : Date.now();
     const row = nodeId
       ? sql.get('SELECT node_id, status FROM local_nodes WHERE node_id = ?', String(nodeId))
       : sql.get('SELECT node_id, status FROM local_nodes ORDER BY paired_at DESC LIMIT 1');
-    if (!row || row.status === 'revoked') return false;
-    const nowIso = new Date(nowMs).toISOString();
-    sql.run(
-      "UPDATE local_nodes SET last_heartbeat_at = ?, status = 'active' WHERE node_id = ? AND status != 'revoked'",
+    if (!row || row.status !== 'active') return false;
+    const nowIso = new Date(safeNow).toISOString();
+    const res = sql.run(
+      "UPDATE local_nodes SET last_heartbeat_at = ? WHERE node_id = ? AND status = 'active'",
       nowIso,
       row.node_id
     );
-    return true;
+    return Number(res?.changes || 0) > 0;
   };
 
   const buildRoutineScheduleEnrichment = (readDigestFn: (() => any) | null = null) => {
