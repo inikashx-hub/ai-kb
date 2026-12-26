@@ -1,9 +1,9 @@
 # SBI PO Preparation Timeline
 
-- **Current Date (Asia/Kolkata):** 2026-12-25
+- **Current Date (Asia/Kolkata):** 2026-12-26
 - **Active Exams:** sbi-po
-- **Days to Prelims (2027-08-15):** **233 days**
-- **Days to Mains (2027-09-20):** **269 days**
+- **Days to Prelims (2027-08-15):** **232 days**
+- **Days to Mains (2027-09-20):** **268 days**
 - **Active Phase:** Phase 1: Foundation, Concept Depth & Mains-Level Puzzles/DI
 - **Total Study Distilled Chats:** 1
 

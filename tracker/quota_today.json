@@ -2,11 +2,12 @@
   "pacific_date": "2026-12-25",
   "counts": {
     "gemini-3.8-flash": 1,
-    "gemini-3.6-flash": 2,
-    "gemini-3.8-flash-tts": 2
+    "gemini-3.6-flash": 4,
+    "gemini-3.8-flash-tts": 4,
+    "gemini-4-hydrogen": 1
   },
   "exhausted": {},
   "key_count": 6,
-  "updated_at": "2026-12-25T14:26:50Z",
+  "updated_at": "2026-12-26T04:40:50Z",
   "rpm_429s": {}
 }

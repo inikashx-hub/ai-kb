@@ -1,294 +1,211 @@
-# Daily Think-First Practice Brief (2026-12-25)
+# Daily Think-First Practice Brief (2026-12-26)
+
+> **Phase 1 Diagnostic Mode:** Zero logged traps on Radar (`232 days to Prelims | 268 days to Mains`). Attempt Sections 1 & 2 cold with a timer, jot down your exact reasoning step before checking Section 3, and tag any miss with `[TRACK | ...]` + confidence level.
 
 ---
 
 ## 1. 5 Targeted Trap Drills (Attempt & write your thought process first)
 
----
+### Drill 1 — Quant: Interest Compounding & Difference
+*Scaffold:* `[Prelims Cold Sprint]` *(Target: 45 sec | No hints)*
+*LECTOR Pair:* Simple Interest vs. Compound Interest (Half-Yearly Compounding)
 
-### Drill 1: Reasoning — Syllogism Boundary Conditions
-*Scaffold:* [Worked + Faded Step]  
-*LECTOR Pair:* "Only A are B" vs. "Only a few A are B"
-
-> **Worked Step (Baseline Anchor):**  
-> *"Only Cats are Dogs"* converts strictly to *"All Dogs are Cats"* with the absolute exclusivity constraint: **No entity other than Cats can ever be Dogs** ($Dog \cap Non\text{-}Cat = \emptyset$).  
-> *"Only a few A are B"* converts to two simultaneous conditions: **Some A are B AND Some A are not B**.
-
-**Your Faded Turn:**  
-**Statements:**  
-1. Only a few Laptops are Mobiles.  
-2. Only Mobiles are Tablets.  
-3. Some Mobiles are Chargers.  
-
-**Conclusions:**  
-I. Some Laptops being Tablets is a possibility.  
-II. All Mobiles being Laptops is a possibility.  
-III. No Tablet is a Charger.  
-
-**Options:**  
-A) Only Conclusion I follows  
-B) Only Conclusion III follows  
-C) Both Conclusions II and III follow  
-D) Both Conclusions I and II follow  
-E) All Conclusions I, II, and III follow  
+A sum of ₹8,000 is invested at 20% per annum for 1.5 years. What is the difference between the Compound Interest compounded half-yearly and the Simple Interest earned on the same sum at the same rate and duration?
+- (A) ₹80
+- (B) ₹160
+- (C) ₹240
+- (D) ₹248
+- (E) ₹320
 
 ---
 
-### Drill 2: Quant — Mains CI-SI Multi-Period Compounding
-*Scaffold:* [50–80% | Mains Trap + Hint Cue]  
-*LECTOR Pair:* Semi-Annual Effective Rate Compounding vs. Annual SI Linear Growth  
-*Hint Cue:* Establish the effective multi-period compounding rate ($r = R/2, n = 2t$) before taking the difference; do not apply the standard 3-year annual shortcut formula $\Delta = P(R/100)^2(3 + R/100)$.
+### Drill 2 — Reasoning: Syllogism Quantifiers
+*Scaffold:* `[Prelims Cold Sprint]` *(Target: 45 sec | No hints)*
+*LECTOR Pair:* 'Only a few' vs. 'Only' (Syllogism Quantifier Traps)
 
-A capital sum $P$ is invested for $1.5$ years. Scheme A offers Compound Interest at $20\%$ per annum, compounded semi-annually. Scheme B offers Simple Interest at the identical annual nominal rate for the exact same tenure. If the numerical difference between the interest accrued from Scheme A and Scheme B is ₹465, determine the principal sum $P$.
+**Statements:**
+1. Only a few Loans are Secured.
+2. Only Secured are Mortgages.
+3. No Loan is Unregulated.
 
-**Options:**  
-A) ₹23,250  
-B) ₹15,000  
-C) ₹18,500  
-D) ₹46,500  
-E) ₹12,000  
+**Conclusions:**
+I. Some Mortgages can be Loans.
+II. All Loans being Secured is a possibility.
+III. No Mortgage is Unregulated.
 
----
-
-### Drill 3: English — Participial Adjective Spotting
-*Scaffold:* [>80% | Prelims Cold Sprint]  
-*LECTOR Pair:* Participial Adjectives: `-ing` (Active/Agent) vs. `-ed` (Passive/Experiencer)
-
-*Directions: Identify the grammatical error among the bracketed segments (A, B, C, D) or mark (E) for No Error. Pacing benchmark: $\le 30$ seconds.*
-
-The forensic audit panel found the financial statements (A) [completely bored and opaque], failing to deduce (B) [that the underlying derivative exposures presented] (C) [a genuinely frightening liquidity hazard] (D) [for the regional rural bank]. (E) [No error]
+- (A) Only I follows
+- (B) Only II follows
+- (C) Only III follows
+- (D) Both I and III follow
+- (E) None follows
 
 ---
 
-### Drill 4: Quant — Asymmetric Mixture Replacement Trap
-*Scaffold:* [50–80% | Mains Trap + Hint Cue]  
-*LECTOR Pair:* Multi-Stage Liquid Displacement vs. Equal Dilution Formula  
-*Hint Cue:* Note the replacement fluid in the final operation—it reintroduces the initial solute rather than solvent.
+### Drill 3 — English: Error Spotting (Verb Complements & Modifiers)
+*Scaffold:* `[Prelims Cold Sprint]` *(Target: 35 sec | No hints)*
+*LECTOR Pair:* Adjective vs. Adverb (Copular Verbs & -ly Adjectives)
 
-A barrel holds $120\text{ litres}$ of pure whole milk. First, $24\text{ litres}$ of milk is drawn out and replaced completely with water. Second, $30\text{ litres}$ of this uniform mixture is drawn out and replaced completely with water. In the third operation, $40\text{ litres}$ of the resulting mixture is drawn out and replaced completely with **pure whole milk**. What is the final volume of water remaining inside the barrel?
+Identify the segment containing a grammatical error. If there is no error, choose (E).
 
-**Options:**  
-A) $48\text{ litres}$  
-B) $32\text{ litres}$  
-C) $72\text{ litres}$  
-D) $36\text{ litres}$  
-E) $28\text{ litres}$  
+Although the quarterly provisioning looked harsh on paper, (A) / the risk committee remained calmly and responded (B) / in a timely manner to the external auditors' queries (C) / regarding restructured MSME accounts. (D) / No error (E)
 
 ---
 
-### Drill 5: Critical Reasoning — Underlying Operational Assumption
-*Scaffold:* [50–80% | Mains Trap + Hint Cue]  
-*LECTOR Pair:* Necessary Assumption (Negation Breaks Argument) vs. Plausible Inference  
-*Hint Cue:* Apply the Negation Test: If negating an option leaves the rating agencies' projection intact, that option is merely supplementary context, not a necessary assumption.
+### Drill 4 — English: Phrase Replacement (Quantifiers in Context)
+*Scaffold:* `[Prelims Cold Sprint]` *(Target: 40 sec | No hints)*
+*LECTOR Pair:* Quantifiers & Determiners (`few` vs. `a few` / `fewer` vs. `less`)
 
-**Passage:**  
-To alleviate credit constraints across small manufacturing clusters, the regulatory authority mandated that commercial lenders disburse a minimum of $15\%$ of their incremental loan portfolio to micro, small, and medium enterprises (MSMEs). However, institutional credit rating agencies have argued that this mandatory lending quota will inevitably push up the gross non-performing asset (GNPA) ratios of public sector lenders over the next two fiscal years.
+Which phrase should replace the **bold** segment to make the sentence grammatically and contextually accurate?
 
-**Question:** Which of the following statements represents an unstated assumption required by the credit rating agencies' assertion?
+Because the upgraded onboarding app **had less glitches than the legacy portal, a few** customers abandoned their applications mid-way, boosting conversion by 18%.
+- (A) had fewer glitches than the legacy portal, few
+- (B) had lesser glitches than the legacy portal, few
+- (C) had less glitches than the legacy portal, few
+- (D) had fewer glitches than the legacy portal, a few
+- (E) No correction required
 
-**Options:**  
-A) Public sector banks operate with significantly less automated credit appraisal systems for MSMEs than private sector scheduled commercial banks.  
-B) A material fraction of the incremental credit allocated to meet the $15\%$ mandate will flow to MSME borrowers whose default probability exceeds the bank's average portfolio risk and cannot be fully mitigated.  
-C) Commercial lenders will face financial penalties from the banking supervisor if they fall short of the $15\%$ lending mandate within the fiscal year.  
-D) Gross advances disbursed to large corporate conglomerates will drop markedly over the corresponding two-year timeline.  
-E) Micro enterprises invariably demand lower lending rates than retail personal loan applicants, causing lender net interest margins to deteriorate.
+---
+
+### Drill 5 — Quant: Percentage Base-Shift & Growth Comparison
+*Scaffold:* `[Prelims Cold Sprint]` *(Target: 50 sec | No hints)*
+*LECTOR Pair:* `% more than` vs. `% less than` (Base-Shift Trap)
+
+In Q1, Bank X's Retail Loan book was 20% more than its Corporate Loan book. In Q2, the Retail book grew by 25%, while the Corporate book grew by 60%. In Q2, the Retail book is what percent **less than** the Corporate book?
+- (A) 6.67%
+- (B) 6.25%
+- (C) 10.00%
+- (D) 15.00%
+- (E) 93.75%
 
 ---
 
 ## 2. 3 PYQ-Pattern GA / Banking Questions
 
----
+### GA 1 — RBI Liquidity Framework
+*LECTOR Pair:* SDF vs. Reverse Repo (Collateral & LAF Floor Mechanics)
 
-### Question 1: Monetary Policy Liquidity Management Corridor
-*LECTOR Pair:* Standing Deposit Facility (SDF) vs. Reverse Repo Facility
+With reference to the Reserve Bank of India's Liquidity Adjustment Facility (LAF), consider the following statements regarding the Standing Deposit Facility (SDF) and Fixed Rate Reverse Repo (FRRR):
+1. Unlike Reverse Repo operations, SDF allows the RBI to absorb excess liquidity without providing government securities as collateral.
+2. Under the current LAF corridor, the SDF rate acts as the floor of the corridor, replacing the Fixed Rate Reverse Repo in that role.
+3. Deposits placed by banks under the SDF are eligible for Cash Reserve Ratio (CRR) maintenance, not for Statutory Liquidity Ratio (SLR).
 
-Under the Reserve Bank of India’s operating framework of monetary policy, examine the following assertions concerning the Standing Deposit Facility (SDF):
-
-I. The SDF allows eligible commercial banks to deposit overnight surplus liquidity without requiring the Reserve Bank to pledge Government Securities as collateral.  
-II. The SDF rate serves as the operational floor of the LAF corridor, set precisely 25 basis points below the prevailing Policy Repo Rate.  
-III. The legislative foundation empowering the RBI to deploy the uncollateralized SDF was established by amending Section 17 of the Banking Regulation Act, 1949.
-
-**Which of the statements given above is/are correct?**  
-A) Only I  
-B) Only I and II  
-C) Only II and III  
-D) Only I and III  
-E) All I, II, and III  
+Which of the statements given above is/are correct?
+- (A) Only 1
+- (B) Only 1 and 2
+- (C) Only 2 and 3
+- (D) Only 1 and 3
+- (E) All 1, 2, and 3
 
 ---
 
-### Question 2: Priority Sector Lending (PSL) Target Allocation
-*LECTOR Pair:* Small & Marginal Farmers (SMF) Sub-target vs. Weaker Sections Sub-target
+### GA 2 — Priority Sector Lending (PSL) Sub-Targets
+*LECTOR Pair:* SMF 10% vs. Weaker Sections 12% (PSL Sub-Target Structure)
 
-Under the extant Priority Sector Lending (PSL) norms prescribed by the RBI for Domestic Scheduled Commercial Banks (excluding RRBs and SFBs), what are the mandated sub-targets for **Small and Marginal Farmers (SMF)** and **Weaker Sections**, calculated as a percentage of Adjusted Net Bank Credit (ANBC) or Credit Equivalent Amount of Off-Balance Sheet Exposure (CEOBE), whichever is higher?
-
-**Options:**  
-A) SMF: $8.0\%$; Weaker Sections: $10.0\%$  
-B) SMF: $10.0\%$; Weaker Sections: $12.0\%$  
-C) SMF: $12.0\%$ ; Weaker Sections: $10.0\%$  
-D) SMF: $7.5\%$; Weaker Sections: $12.0\%$  
-E) SMF: $10.0\%$; Weaker Sections: $15.0\%$  
+For Domestic Scheduled Commercial Banks (excluding RRBs and SFBs) under RBI's Master Directions on Priority Sector Lending, what are the mandatory sub-targets as a percentage of Adjusted Net Bank Credit (ANBC) or Credit Equivalent of Off-Balance Sheet Exposure (CEOBE), whichever is higher?
+- (A) Small and Marginal Farmers (SMF): 12%; Weaker Sections: 10%
+- (B) Small and Marginal Farmers (SMF): 10%; Weaker Sections: 12%
+- (C) Small and Marginal Farmers (SMF): 8%; Weaker Sections: 10%
+- (D) Small and Marginal Farmers (SMF): 10%; Weaker Sections: 10%
+- (E) Small and Marginal Farmers (SMF): 12%; Weaker Sections: 12%
 
 ---
 
-### Question 3: Statutory Liquidity & Reserve Mechanics
-*LECTOR Pair:* Cash Reserve Ratio (CRR) vs. Statutory Liquidity Ratio (SLR)
+### GA 3 — RBI Policy Rates & Reserve Mechanics
+*LECTOR Pair:* Repo Rate vs. Bank Rate (Penal & Collateral Mechanics)
 
-Evaluate the following operational and statutory differences between CRR and SLR:
-
-1. CRR is statutory under Section 42 of the Reserve Bank of India Act, 1934, whereas SLR is mandated under Section 24 of the Banking Regulation Act, 1949.  
-2. While CRR balances held with the RBI earn zero interest, commercial banks earn coupon yields on the approved government securities held to satisfy SLR obligations.  
-3. Under standard daily Liquidity Adjustment Facility (LAF) overnight Repo operations, a commercial bank is legally authorized to pledge securities designated within its mandatory minimum SLR bracket without paying penal rates.
-
-**Which of the above statements are correct?**  
-A) Only 1 and 2  
-B) Only 2 and 3  
-C) Only 1 and 3  
-D) Only 1  
-E) All 1, 2, and 3  
+Which of the following accurately distinguishes the **Bank Rate** from the **Repo Rate** in Indian banking operations?
+- (A) Repo Rate applies to unsecured overnight lending by RBI, whereas Bank Rate applies exclusively to G-Sec repurchase agreements.
+- (B) Bank Rate is aligned with the Marginal Standing Facility (MSF) rate and serves as the penal rate for CRR/SLR shortfalls, whereas Repo Rate is the policy rate for collateralized short-term liquidity injection under LAF.
+- (C) Both Repo Rate and Bank Rate require a simultaneous repurchase agreement of SLR securities, differing only in tenure above 90 days.
+- (D) Repo Rate is defined under Section 49 of the RBI Act, 1934, whereas Bank Rate is fixed independently by commercial banks for retail lending.
+- (E) Changes in Bank Rate directly alter a bank's Cash Reserve Ratio (CRR) requirement, whereas Repo Rate changes alter SLR.
 
 ---
 
 ## 3. Verification & Optimal 5-Second Triggers
 
----
+### Section 1 Solutions
 
-### Drill 1 Verification & Solutions
-* **Correct Answer:** **B (Only Conclusion III follows)**
-* **Step-by-Step Derivation:**
-  * Statement 1: "Only a few Laptops are Mobiles" $\implies$ Some Laptops are Mobiles **AND** Some Laptops are NOT Mobiles.
-  * Statement 2: "Only Mobiles are Tablets" $\implies$ **All Tablets are Mobiles**, with the absolute boundary condition that **Tablets can intersect with NO entity other than Mobiles**.
-  * Statement 3: "Some Mobiles are Chargers" $\implies$ Mobiles and Chargers have a non-empty intersection.
-  * *Evaluating Conclusion I:* "Some Laptops being Tablets is a possibility." Because Tablets can strictly belong only to Mobiles, any overlap with Laptops is logically impossible. $\implies$ **False**.
-  * *Evaluating Conclusion II:* "All Mobiles being Laptops is a possibility." Statement 1 dictates that only a few Laptops are Mobiles; while all Laptops cannot be Mobiles, could all Mobiles be Laptops? Normally yes, **BUT** here Mobiles contain Tablets, and Tablets can never be inside Laptops. Thus, Mobiles can never fully enter Laptops without dragging Tablets along. $\implies$ **False**.
-  * *Evaluating Conclusion III:* "No Tablet is a Charger." Because Tablets are exclusive to Mobiles, they can have no intersection with Chargers. $\implies$ **Definite True**.
-* **LookAlike Distractors:**
-  - **Trap (A):** Overlooking the exclusivity of the "Only" operator, treating it as an ordinary "All".
-  - **Trap (C):** Missing the container entrapment where Tablets prevent Mobiles from being subsumed by Laptops.
-  - **Trap (D):** Double-positive bias confusing "possibility" with unchecked universal sets.
-  - **Trap (E):** Surface-level inspection failing both boundary locks.
-* **5-Second Trigger:** `"Only X are Y" = Lock Y in a vault. Nothing else can ever touch Y.`
+#### Drill 1 — Answer: **(D) ₹248**
+- **Mains Depth:** Half-yearly rate $r = 20\% / 2 = 10\%$ per half-year; periods $n = 1.5 \times 2 = 3$.
+  - $\text{CI} = P\left[(1.1)^3 - 1\right] = 8000 \times 0.331 = ₹2,648$.
+  - $\text{SI} = 8000 \times 20\% \times 1.5 = 8000 \times 0.30 = ₹2,400$.
+  - Difference $= 2648 - 2400 = ₹248$.
+- **Prelims Shortcut:** Effective CI% $= 33.1\%$, SI% $= 30\% \implies \text{Gap} = 3.1\%$ of $8000 = ₹248$.
+- **Trap (A):** Applies the 2-period formula $Pr^2$ with $r=10\%$ ($8000 \times 0.01 = 80$), ignoring the 3rd half-year.
+- **Trap (B):** Computes hybrid annual compounding $(1.2 \times 1.1 - 1) = 32\%$ instead of true half-yearly compounding ($33.1\%$).
+- **Trap (C):** Uses the 3-period shortcut $3Pr^2$ ($3 \times 8000 \times 0.01 = 240$) while dropping the $+Pr^3$ term.
+- **Trap (E):** Plugs annual $R=20\%$ directly into the 2-year formula $P(R/100)^2$ ($8000 \times 0.04 = 320$).
+- **5-Second Trigger:** *"Half-yearly = halve the rate, double the time; 3 cycles at 10% always locks 33.1% vs. 30% = 3.1%."*
 
----
+#### Drill 2 — Answer: **(C) Only III follows**
+- **Mains Depth:**
+  - *"Only Secured are Mortgages"* $\implies$ All Mortgages are Secured, AND **Mortgages are exclusively restricted to Secured** (zero overlap permitted with any other set).
+  - *Conclusion I:* False — Mortgages cannot overlap with Loans.
+  - *Conclusion II:* False — *"Only a few Loans are Secured"* proves *"Some Loans are not Secured"*, killing *"All Loans being Secured"*.
+  - *Conclusion III:* True — Because Mortgages cannot touch any set outside Secured, *No Mortgage is Unregulated* is definitely true.
+- **Trap (A):** Misreads *"Only Secured are Mortgages"* as *"All Secured are Mortgages"* and allows Mortgages to overlap with Loans.
+- **Trap (B):** Treats *"Only a few"* as plain *"Some"*, forgetting the built-in *"Some not"* restriction.
+- **Trap (D):** Applies exclusivity to III correctly, but violates it in I by allowing a possibility overlap with Loans.
+- **Trap (E):** Misses that *"Only A are B"* automatically forces *"No B is C"* for any external variable C.
+- **5-Second Trigger:** *"'Only A are B' locks B inside A (no external touch); 'Only a few' bans 'All' possibility."*
 
-### Drill 2 Verification & Solutions
-* **Correct Answer:** **B (₹15,000)**
-* **Step-by-Step Derivation:**
-  * Nominal Rate $= 20\%$ p.a., Time $= 1.5\text{ years}$.
-  * **Scheme B (Simple Interest):**  
-    $\text{Rate}_{\text{effective}} = 20\% \times 1.5 = 30\%$.  
-    $SI = 0.30 P$.
-  * **Scheme A (Compound Interest, Semi-Annual):**  
-    Compounding periods $n = 1.5 \times 2 = 3$.  
-    Semi-annual rate $r = 20\% / 2 = 10\%$.  
-    $\text{Multiplier} = (1 + 0.10)^3 = 1.331$.  
-    $CI = 1.331 P - P = 0.331 P = 33.1\% \text{ of } P$.
-  * **Differential:**  
-    $CI - SI = 0.331 P - 0.30 P = 0.031 P$.  
-    $0.031 P = 465 \implies P = \frac{465}{0.031} = \frac{465,000}{31} = ₹15,000$.
-* **LookAlike Distractors:**
-  - **Trap (A):** Applying annual compounding with broken fractional exponents: $P[(1.2)^{1.5} - 1] \approx 0.32 P \implies \Delta = 0.02 P = 465 \implies P = ₹23,250$.
-  - **Trap (C):** Approximate rounding error during long division of $465 / 2.5\%$.
-  - **Trap (D):** Applying 2-period differential $\Delta = P(r/100)^2 = 0.01 P \implies P = ₹46,500$.
-  - **Trap (E):** Subtracting effective interest from base total amount ($1.331 - 1.30 = 0.031$) but multiplying by an inverted tax ratio.
-* **5-Second Trigger:** `Semi-annual CI for 1.5 yrs = 3 periods at 10% (33.1%). SI = 30%. Difference is always 3.1%.`
+#### Drill 3 — Answer: **(B)**
+- **Mains Depth:** `remained` is a copular (linking) verb describing the committee's state of mind, so it requires the predicate adjective **`calm`**, not the adverb `calmly`. Meanwhile, `looked harsh` (copular verb + adjective) and `in a timely manner` (`timely` is an `-ly` adjective inside a prepositional adverbial phrase) are both grammatically sound.
+- **Trap (A):** Falsely treats the linking verb `looked` as an action verb needing `harshly`.
+- **Trap (C):** Mistakes the `-ly` adjective `timely` for an adverb and flags `in a timely manner` wrongly.
+- **Trap (D):** Misreads the participial modifier `restructured` as an error.
+- **Trap (E):** Skips the verb-complement check on `remained`.
+- **5-Second Trigger:** *"Copular verbs (`look, remain, feel, seem`) take adjectives, never `-ly` adverbs; `-ly` words like `timely/friendly` are adjectives."*
 
----
+#### Drill 4 — Answer: **(A) had fewer glitches than the legacy portal, few**
+- **Mains Depth:** `glitches` is a plural countable noun, requiring **`fewer`**, not `less`. Furthermore, *"boosting conversion by 18%"* implies almost zero abandonment, requiring the negative quantifier **`few`** (hardly any), rather than `a few` (some).
+- **Trap (B):** Uses `lesser` (denoting lower rank/importance) instead of countable comparative `fewer`.
+- **Trap (C):** Fixes `a few` $\to$ `few`, but overlooks uncountable `less` before countable `glitches`.
+- **Trap (D):** Fixes `less` $\to$ `fewer`, but retains `a few`, contradicting the positive 18% conversion surge.
+- **Trap (E):** Overlooks both the countable quantifier mismatch and the polarity flip.
+- **5-Second Trigger:** *"Countable plural = `fewer`; positive result from low dropouts = `few` (almost none), not `a few`."*
 
-### Drill 3 Verification & Solutions
-* **Correct Answer:** **A (financial statements completely bored and opaque)**
-* **Grammatical Parsing:**
-  * Participial adjectives ending in `-ed` characterize the **recipient/experiencer** of an emotion or mental state (e.g., *the bored analyst*).
-  * Participial adjectives ending in `-ing` characterize the **source/cause** of the emotion or property (e.g., *the boring report*).
-  * Financial statements cannot experience boredom; they generate boredom. The required adjective is **boring**.
-  * Corrected segment: *"The forensic audit panel found the financial statements completely boring and opaque..."*
-* **LookAlike Distractors:**
-  - **Trap (B):** Misidentifying "failing to deduce" as an unparallel participle.
-  - **Trap (C):** Assuming "underlying" requires an adverbial modifier ("underlyingly").
-  - **Trap (D):** Flagging "genuinely frightening" as redundant modifier stacking.
-  - **Trap (E):** Overlooking passive/active participial reversal due to sentence length.
-* **5-Second Trigger:** `Inanimate objects cannot be "-ed" (bored/exhausted/interested); they are "-ing" (boring/exhausting/interesting).`
+#### Drill 5 — Answer: **(B) 6.25%**
+- **Mains Depth:** Let Q1 Corporate $= 100 \implies$ Q1 Retail $= 120$.
+  - Q2 Retail $= 120 \times 1.25 = 150$.
+  - Q2 Corporate $= 100 \times 1.60 = 160$.
+  - % less than Corporate $= \frac{160 - 150}{160} \times 100 = \frac{1}{16} \times 100 = 6.25\%$.
+- **Prelims Shortcut:** Ratio Q1 $(R:C) = 6:5 \xrightarrow{\times 1.25, \times 1.6} 7.5 : 8 = 15 : 16 \implies \frac{1}{16} = 6.25\%$.
+- **Trap (A):** Reverses the denominator base to Retail ($\frac{10}{150} = 6.67\%$).
+- **Trap (C):** Reads the raw gap ($160 - 150 = 10$) as 10% directly.
+- **Trap (D):** Adds/subtracts raw percentages $(20\% + 25\%) - 60\% = 15\%$ without base scaling.
+- **Trap (E):** Computes *"what % of"* ($\frac{150}{160} = 93.75\%$) instead of *"what % less than"*.
+- **5-Second Trigger:** *"The word after `than` goes straight into the denominator (`than Corporate` $\implies \div 160$)."*
 
 ---
 
-### Drill 4 Verification & Solutions
-* **Correct Answer:** **B (32 litres)**
-* **Step-by-Step Derivation:**
-  * Total Capacity $= 120\text{ L}$.
-  * **Initial State:** $\text{Milk} = 120\text{ L}, \text{Water} = 0\text{ L}$.
-  * **Step 1:** Withdraw $24\text{ L}$ pure milk, add $24\text{ L}$ water.  
-    $\text{Milk} = 120 - 24 = 96\text{ L}$.  
-    $\text{Water} = 24\text{ L}$.  
-    Ratio $\text{Milk} : \text{Water} = 96 : 24 = 4 : 1$.
-  * **Step 2:** Withdraw $30\text{ L}$ mixture.  
-    $\text{Milk drawn} = 30 \times \frac{4}{5} = 24\text{ L} \implies \text{Remaining Milk} = 96 - 24 = 72\text{ L}$.  
-    $\text{Water drawn} = 30 \times \frac{1}{5} = 6\text{ L} \implies \text{Remaining Water} = 24 - 6 = 18\text{ L}$.  
-    Add $30\text{ L}$ water $\implies \text{Water} = 18 + 30 = 48\text{ L}$.  
-    Ratio $\text{Milk} : \text{Water} = 72 : 48 = 3 : 2$.
-  * **Step 3:** Withdraw $40\text{ L}$ mixture.  
-    $\text{Water drawn} = 40 \times \frac{2}{5} = 16\text{ L} \implies \text{Remaining Water} = 48 - 16 = 32\text{ L}$.  
-    $\text{Milk drawn} = 40 \times \frac{3}{5} = 24\text{ L} \implies \text{Remaining Milk} = 72 - 24 = 48\text{ L}$.  
-    Add $40\text{ L}$ **pure milk** $\implies \text{Milk} = 48 + 40 = 88\text{ L}$.  
-    $\text{Final Water} = \mathbf{32\text{ L}}$.
-* **LookAlike Distractors:**
-  - **Trap (A):** Finding the final milk volume before the final replacement ($48\text{ L}$) or answering milk instead of water.
-  - **Trap (C):** Applying standard dilution formula blindly assuming water was added in Step 3 ($120 - 48 = 72\text{ L}$).
-  - **Trap (D):** Arithmetic slip in Step 2 water deduction ($24 - 12 = 12 + 30 = 42 \implies 36\text{ L}$).
-  - **Trap (E):** Subtracting the gross withdrawal from water without multiplying by the volumetric fraction.
-* **5-Second Trigger:** `Track ONLY water in Step 3: (48 L water) - (40 × 2/5 water out) + (0 water in) = 32 L.`
+### Section 2 Solutions
+
+#### GA 1 — Answer: **(B) Only 1 and 2**
+- **Verification:** SDF is uncollateralized (unlike Reverse Repo, which requires RBI to pledge G-Secs) and replaced Fixed Rate Reverse Repo as the LAF corridor floor in April 2022. Statement 3 is false because balances under SDF are eligible for **SLR** maintenance, **not CRR**.
+- **Trap (A):** Forgets that SDF took over the LAF corridor floor role from Fixed Rate Reverse Repo.
+- **Trap (C):** Confuses Reverse Repo's collateral rule with SDF and accepts the inverted CRR/SLR claim.
+- **Trap (D):** Denies SDF's floor role while accepting the CRR/SLR swap.
+- **Trap (E):** Assumes SDF balances count toward CRR rather than SLR.
+- **5-Second Trigger:** *"SDF = Uncollateralized Floor + SLR-eligible (never CRR)."*
+
+#### GA 2 — Answer: **(B) Small and Marginal Farmers (SMF): 10%; Weaker Sections: 12%**
+- **Verification:** Under RBI's phased PSL targets for Domestic SCBs, SMF stands at **10%** (within the 18% Agriculture target) and Weaker Sections stands at **12%** of ANBC/CEOBE.
+- **Trap (A):** Swaps the two statutory figures (10% SMF vs. 12% Weaker Sections).
+- **Trap (C):** Uses outdated pre-revision baselines (8% SMF and 10% Weaker Sections).
+- **Trap (D):** Collapses both sub-targets to 10%.
+- **Trap (E):** Collapses both sub-targets to 12%.
+- **5-Second Trigger:** *"SMF = 10% (subset of 18% Agri); Weaker Sections = 12% (broader social net)."*
+
+#### GA 3 — Answer: **(B)**
+- **Verification:** Bank Rate (Section 49, RBI Act 1934) is aligned with the MSF rate and functions as the penal rate for CRR/SLR shortfalls (no repo contract involved). Repo Rate is the policy rate for collateralized short-term liquidity injection under LAF.
+- **Trap (A):** Swaps the collateral nature of Repo Rate and Bank Rate.
+- **Trap (C):** Incorrectly assumes Bank Rate also uses a G-Sec repurchase contract.
+- **Trap (D):** Misassigns Section 49 to Repo Rate and confuses Bank Rate with commercial banks' lending benchmarks.
+- **Trap (E):** Confuses price-based interest tools (Repo/Bank Rate) with statutory reserve ratios (CRR/SLR).
+- **5-Second Trigger:** *"Repo = LAF collateralized policy rate; Bank Rate = Sec 49 penal rate aligned to MSF."*
 
 ---
 
-### Drill 5 Verification & Solutions
-* **Correct Answer:** **B**
-* **Step-by-Step Derivation:**
-  * **Premise:** Central bank mandates $15\%$ incremental advances to MSMEs.
-  * **Conclusion (Agencies):** This specific policy will elevate GNPA ratios of PSBs over 2 years.
-  * **Gap:** Why must mandatory MSME lending inherently increase *bad* loans? It only does so if the new MSME loans carry higher-than-average risk that cannot be covered.
-  * **Negation Test on B:** "The incremental credit will NOT flow to borrowers with default risk exceeding average portfolio risk." If new MSME loans are safe, GNPA ratios will **not** rise. The argument completely collapses. Hence, B is an indispensable assumption.
-* **LookAlike Distractors:**
-  - **Trap (A):** Irrelevant comparison between PSB and private sector systems; the claim concerns PSBs' own internal GNPA trend.
-  - **Trap (C):** Penalties impact bank profits or compliance, not the loan default rate (asset quality).
-  - **Trap (D):** Trends in large corporate loans are extraneous to whether MSME advances worsen the ratio.
-  - **Trap (E):** Compresses Net Interest Margin (NIM / profitability), confusing income statement metrics with asset classification (GNPA).
-* **5-Second Trigger:** `Asset quality (GNPA) depends on default probability, NOT lending margins or procedural penalties.`
-
----
-
-### GA Question 1 Solutions
-* **Correct Answer:** **B (Only I and II)**
-* **Verification:**  
-  * Statement I is correct: SDF is an uncollateralized liquidity absorption instrument.  
-  * Statement II is correct: SDF replaced the fixed reverse repo as the floor of the LAF corridor at $\text{Repo Rate} - 25\text{ bps}$.  
-  * Statement III is incorrect: The RBI Act, 1934 was amended via Section 17 (Finance Act 2018), **not** the Banking Regulation Act, 1949.
-* **LookAlike Distractors:**
-  - **Trap (E):** Missing the statutory parent Act switch (RBI Act, 1934 vs. BR Act, 1949).
-  - **Trap (A):** Believing the SDF corridor margin is 50 bps rather than 25 bps.
-
----
-
-### GA Question 2 Solutions
-* **Correct Answer:** **B (SMF: 10.0%; Weaker Sections: 12.0%)**
-* **Verification:**  
-  * Under revised PSL guidelines, the sub-target for Small and Marginal Farmers (SMF) was phased up to reach **$10\%$**.  
-  * The sub-target for Weaker Sections was phased up to reach **$12\%$**.  
-* **LookAlike Distractors:**
-  - **Trap (A):** Confusing current targets with older legacy targets ($8\%$ SMF and $10\%$ Weaker Sections).
-  - **Trap (C):** Inversion trap swapping the two sub-targets.
-  - **Trap (D):** Injecting the Micro Enterprises sub-target ($7.5\%$) in place of SMF.
-
----
-
-### GA Question 3 Solutions
-* **Correct Answer:** **A (Only 1 and 2)**
-* **Verification:**  
-  * Statement 1 is factually sound: CRR $\to$ Section 42, RBI Act 1934; SLR $\to$ Section 24, BR Act 1949.  
-  * Statement 2 is factually sound: CRR balances earn zero interest (amendment to RBI Act in 2006 removed statutory floor/interest provisions); SLR securities earn their regular coupon.  
-  * Statement 3 is incorrect: SLR-designated securities **cannot** be pledged under normal LAF Repo. To borrow against SLR securities, banks must utilize the **Marginal Standing Facility (MSF)** under the permitted SLR-dip window at a penal interest spread.
-* **LookAlike Distractors:**
-  - **Trap (E):** Believing banks can double-count SLR paper for everyday regular repo liquidity borrowing.
-  - **Trap (D):** Overlooking that CRR interest disallowance is a statutory reality.
-
----
-
-> Generated on `2026-12-25` via `gemini-3.8-flash:high`
+> Generated on `2026-12-26` via `gemini-4-hydrogen:high`

@@ -1,6 +1,72 @@
 {
-  "last_generated_date": "2026-12-25",
+  "last_generated_date": "2026-12-26",
   "tracks": [
+    {
+      "id": "interview-drill-2026-12-26",
+      "kind": "interview",
+      "label": "SBI PO Initiation & Interview Drill",
+      "title": "SBI PO GE and Interview Conversation Initiation Audio Drill",
+      "date": "2026-12-26",
+      "topics": [
+        "Group Exercise Openers",
+        "O-B-Q Framework",
+        "P-R-E-P Framework",
+        "MSME Lending and Risk Provisioning",
+        "Digital Rupee vs UPI"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/interview-drill-2026-12-26.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2026-12-26.mp3",
+      "transcript": [
+        "Panelist: Welcome candidates. Today we are mastering conversation initiation for the Group Exercise and Interview phase. We will test two structured frameworks, Observation-Bridge-Question and Point-Reason-Example-Point, using active banking topics.",
+        "Coach: That is right. Listeners, when the Panelist presents a scenario, hit pause, deliver your two-sentence opening aloud, and then unpause to hear our recommended response.",
+        "Panelist: Here is your first prompt for a Group Exercise. Topic: Has rapid digital onboarding compromised risk provisioning and credit quality in MSME lending? Pause now and give your opening statement.",
+        "Coach: Here is a model two-sentence Observation-Bridge-Question opener. While digital onboarding accelerates credit flow to MSMEs, aggressive customer acquisition without robust early-warning systems can elevate non-performing assets. How can public sector banks balance speed with prudential provisioning?",
+        "Panelist: Excellent structure. Notice how that opener frames the core trade-off between growth and risk management while handing an engaging question back to the group.",
+        "Coach: Precisely. It shows deep domain awareness of bank balance sheets without sounding argumentative, which immediately establishes your leadership in a group discussion.",
+        "Panelist: Now for prompt two. Topic: Will the Digital Rupee replace UPI or co-exist alongside retail payment networks? Pause the audio, apply the Point-Reason-Example-Point framework, and take the lead.",
+        "Coach: Here is the model P-R-E-P opener. Central Bank Digital Currency will co-exist with UPI because it serves as sovereign legal tender rather than a payment intermediary. For instance, sovereign e-rupee enables offline cross-border settlement without commercial bank clearing risk.",
+        "Panelist: That directly highlights key banking concepts like settlement finality and offline accessibility. It signals to the interview panel that you understand retail monetary architecture.",
+        "Coach: Remember, strong starters speak within the first thirty seconds, maintain steady vocal pacing, and state clear framework-backed assertions. Practice both prompts again to build instant fluency."
+      ],
+      "size_kb": 769.4,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/interview-drill-2026-12-26.mp3"
+    },
+    {
+      "id": "daily-briefing-2026-12-26",
+      "kind": "briefing",
+      "label": "Daily Study & Mistake Briefing",
+      "title": "SBI PO 2027 Diagnostic Sprint and 5-Second Trigger Mastery",
+      "date": "2026-12-26",
+      "topics": [
+        "Interest Difference Half-Yearly Compounding",
+        "Syllogisms Only vs Only A Few",
+        "English Copular Verbs and Comparison Rules"
+      ],
+      "script_model": "gemini-3.6-flash:high",
+      "tts_model": "gemini-3.8-flash-tts",
+      "rel_path": "_ai_bundles/audio/daily-briefing-2026-12-26.mp3",
+      "pages_path": "",
+      "raw_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-26.mp3",
+      "transcript": [
+        "Host: Welcome back to our SBI PO sprint. With two hundred thirty-two days until Prelims, today we are breaking down our high-signal diagnostic drills. What is the main objective for our session today?",
+        "Mentor: Our goal is converting passive habits into instant five-second triggers. In Phase One, we target hidden cognitive traps across Quant, Reasoning, and English to build zero-error speed.",
+        "Host: Let us start with the Quant drill on interest differences. Why do aspirants frequently stumble on half-yearly compounding over one point five years?",
+        "Mentor: They miscalculate periods. Twenty percent per year becomes ten percent across three half-year cycles. Compound interest yields thirty-three point one percent versus thirty percent simple interest, giving a difference of two hundred forty-eight rupees on eight thousand.",
+        "Host: That effective percentage shortcut is powerful. What about the Reasoning trap involving Only versus Only a Few?",
+        "Mentor: The statement Only Secured are Mortgages means all Mortgages are strictly inside Secured and cannot touch any other element. So Mortgages can never intersect with Loans, making conclusion three completely valid.",
+        "Host: That exclusive property of Only is such a classic trap. Moving to English error spotting, why was remained calmly incorrect?",
+        "Mentor: Copular verbs like remained or felt demand predicate adjectives, not adverbs. It must be remained calm. Also remember to compare like with like using phrasing such as that of or any other.",
+        "Host: These precise shifts turn complex grammar and reasoning rules into immediate execution triggers during cold test sprints.",
+        "Mentor: Spot on. Document your reasoning steps, review every single miss, and keep refining your Mains-level accuracy every single day."
+      ],
+      "size_kb": 591.1,
+      "storage": "b2",
+      "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-26.mp3"
+    },
     {
       "id": "interview-drill-2026-12-25",
       "kind": "interview",
@@ -604,5 +670,5 @@
       "b2_url": "https://ai-kb-b2.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-10.mp3"
     }
   ],
-  "updated_at": "2026-12-25T14:26:50Z"
+  "updated_at": "2026-12-26T04:40:50Z"
 }
