@@ -25,6 +25,7 @@ export const CAPABILITY_INTEGRITY_LEVELS = Object.freeze({
     UNTRUSTED_RAW: 'untrusted_raw',
 });
 const EXECUTABLE_FILE_EXT_RE = /\.(?:py|js|mjs|cjs|ts|mts|jsx|tsx|sh|bash|zsh|rb|pl|php|ps1|bat|cmd|exe)$/i;
+const SKILL_FILE_PATH_RE = /(?:^|\/)(?:skills|\.aikb\/skills|agent_skills|\.claude\/skills)\/|(?:^|\/)skill\.md$/i;
 const SENSITIVE_SYSTEM_FILENAME_RE = /(?:^|\/)(?:\.env(?:\.[^/]*)?|\.bashrc|\.zshrc|\.profile|package\.json|Makefile|Dockerfile)$/i;
 const SAFE_DATA_FILE_EXT_RE = /\.(?:txt|md|markdown|json|jsonl|csv|tsv|yaml|yml|xml|log)$/i;
 const SPOOF_MARKER_RE = /<\s*\/?\s*(?:kb-memory|kb-wait|kb-artifact|artifact|system|developer|assistant|tool_call|function_call)\b[^>]*>|\[TRACK\s*\|[^\]]*\]/gi;
@@ -43,11 +44,12 @@ const DRIVE_UNTRUSTED_READ_TOOLS = new Set([
     'ws_drive_read_file',
 ]);
 function clampStr(val, maxLen = 400) {
+    const cap = Number.isFinite(Number(maxLen)) ? Math.max(0, Math.trunc(Number(maxLen))) : 400;
     return String(val ?? '')
         .replace(CTRL_CHARS_RE, '')
         .replace(ZERO_WIDTH_BIDI_RE, '')
         .trim()
-        .slice(0, maxLen);
+        .slice(0, cap);
 }
 function isValidHttpUrl(raw) {
     const s = clampStr(raw, 1024);
@@ -387,6 +389,7 @@ function sanitizeExtractedLeaf(rawVal, maxLen, tracker, { fieldName = '' } = {})
     const initial = clampStr(rawVal, maxLen);
     if (!initial)
         return '';
+    SPOOF_MARKER_RE.lastIndex = 0;
     const hadSpoof = SPOOF_MARKER_RE.test(initial);
     SPOOF_MARKER_RE.lastIndex = 0;
     const stripped = initial.replace(SPOOF_MARKER_RE, '[FILTERED_TAG]').trim();
@@ -418,7 +421,8 @@ export function validateAndSanitizeExtractedPayload(rawInput, sourceKind = 'web'
         try {
             parsed = JSON.parse(cleaned);
         }
-        catch {
+        catch (err) {
+            logSwallowed('capability-isolation:validateAndSanitizeExtractedPayload:json', err);
             return { ok: false, reason: 'invalid_json', typedPayload: null, suspiciousDirectivesDetected: true, suspiciousReason: 'Malformed extractor JSON' };
         }
     }
@@ -636,7 +640,7 @@ extractorReason = '', blockedByAudit = false, auditReason = '', suspiciousDirect
 /**
  * Recursively scan tool arguments for symbolic `$cap_var_*` capability handles.
  */
-export function extractCapabilityHandlesFromArgs(args = {}, depth = 0, prefixPath = '') {
+export function extractCapabilityHandlesFromArgs(args = {}, depth = 0, prefixPath = '', seen = new WeakSet()) {
     const handles = new Set();
     const matches = [];
     if (depth > 10 || args === null || args === undefined) {
@@ -657,26 +661,51 @@ export function extractCapabilityHandlesFromArgs(args = {}, depth = 0, prefixPat
         }
         return { handles: Array.from(handles), matches };
     }
-    if (Array.isArray(args)) {
-        for (let i = 0; i < args.length; i += 1) {
-            const sub = extractCapabilityHandlesFromArgs(args[i], depth + 1, `${prefixPath}[${i}]`);
-            for (const h of sub.handles)
-                handles.add(h);
-            matches.push(...sub.matches);
-        }
-        return { handles: Array.from(handles), matches };
-    }
     if (typeof args === 'object') {
-        for (const [k, v] of Object.entries(args)) {
-            const subPath = prefixPath ? `${prefixPath}.${k}` : k;
-            const sub = extractCapabilityHandlesFromArgs(v, depth + 1, subPath);
-            for (const h of sub.handles)
-                handles.add(h);
-            matches.push(...sub.matches);
+        if (seen.has(args))
+            return { handles: [], matches: [] };
+        seen.add(args);
+        try {
+            if (Array.isArray(args)) {
+                for (let i = 0; i < args.length; i += 1) {
+                    const sub = extractCapabilityHandlesFromArgs(args[i], depth + 1, `${prefixPath}[${i}]`, seen);
+                    for (const h of sub.handles)
+                        handles.add(h);
+                    matches.push(...sub.matches);
+                }
+                return { handles: Array.from(handles), matches };
+            }
+            for (const [k, v] of Object.entries(args)) {
+                const subPath = prefixPath ? `${prefixPath}.${k}` : k;
+                const sub = extractCapabilityHandlesFromArgs(v, depth + 1, subPath, seen);
+                for (const h of sub.handles)
+                    handles.add(h);
+                matches.push(...sub.matches);
+            }
+            return { handles: Array.from(handles), matches };
         }
-        return { handles: Array.from(handles), matches };
+        finally {
+            seen.delete(args);
+        }
     }
     return { handles: [], matches: [] };
+}
+function normalizeSinkPath(raw = '') {
+    const unix = String(raw || '').trim().replace(/\\/g, '/');
+    if (!unix)
+        return '';
+    const stack = [];
+    for (const seg of unix.split('/')) {
+        if (!seg || seg === '.')
+            continue;
+        if (seg === '..') {
+            if (stack.length > 0)
+                stack.pop();
+            continue;
+        }
+        stack.push(seg);
+    }
+    return stack.join('/');
 }
 function classifyArgSink(toolName = '', argPath = '', args = {}, meta = {}) {
     const cleanTool = String(toolName || '').trim();
@@ -689,11 +718,13 @@ function classifyArgSink(toolName = '', argPath = '', args = {}, meta = {}) {
         return { sinkKind: 'script_code', isControl: true };
     }
     if (cleanTool === 'vm_write_file' || cleanTool === 'vm_edit_file') {
-        const targetPath = String(meta?.targetPath || safeArgs.path || '').trim();
+        const targetPath = normalizeSinkPath(String(meta?.targetPath || safeArgs.path || ''));
         if (p === 'path' || p.startsWith('path.') || p.startsWith('path[')) {
             return { sinkKind: 'executable_file_write', isControl: true };
         }
-        if (EXECUTABLE_FILE_EXT_RE.test(targetPath) || SENSITIVE_SYSTEM_FILENAME_RE.test(targetPath)) {
+        if (SKILL_FILE_PATH_RE.test(targetPath) ||
+            EXECUTABLE_FILE_EXT_RE.test(targetPath) ||
+            SENSITIVE_SYSTEM_FILENAME_RE.test(targetPath)) {
             return { sinkKind: 'executable_file_write', isControl: true };
         }
         if (SAFE_DATA_FILE_EXT_RE.test(targetPath)) {
@@ -1064,7 +1095,7 @@ export async function resolveCapabilityHandlesInArgs({ toolName = '', args = {},
             error: `Unable to resolve capability handle(s): ${missingHandles.join(', ')}.${suffix}`,
         };
     }
-    const substituteValue = (val, cache, depth = 0, maskForPreview = false) => {
+    const substituteValue = (val, cache, depth = 0, maskForPreview = false, seen = new WeakSet()) => {
         if (depth > 10 || val === null || val === undefined)
             return val;
         if (typeof val === 'string') {
@@ -1075,14 +1106,22 @@ export async function resolveCapabilityHandlesInArgs({ toolName = '', args = {},
                 return raw.length > 320 ? `${raw.slice(0, 320)}… [${raw.length} chars]` : raw;
             });
         }
-        if (Array.isArray(val))
-            return val.map(item => substituteValue(item, cache, depth + 1, maskForPreview));
         if (typeof val === 'object') {
-            const copy = {};
-            for (const [k, v] of Object.entries(val)) {
-                copy[k] = substituteValue(v, cache, depth + 1, maskForPreview);
+            if (seen.has(val))
+                return '[Circular]';
+            seen.add(val);
+            try {
+                if (Array.isArray(val))
+                    return val.map(item => substituteValue(item, cache, depth + 1, maskForPreview, seen));
+                const copy = {};
+                for (const [k, v] of Object.entries(val)) {
+                    copy[k] = substituteValue(v, cache, depth + 1, maskForPreview, seen);
+                }
+                return copy;
             }
-            return copy;
+            finally {
+                seen.delete(val);
+            }
         }
         return val;
     };

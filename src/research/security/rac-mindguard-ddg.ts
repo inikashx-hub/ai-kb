@@ -288,15 +288,14 @@ export function evaluateAndRecordDdgInvocation(
     etdiOAuthMismatch,
   });
 
-  let selfMetaNode = graph.nodes.find(
+  let nextNodes = [...graph.nodes];
+  let selfMetaNode = nextNodes.find(
     n =>
       n.kind === 'tool_metadata' &&
       n.toolName === cleanRaw &&
       n.connectorId === cleanStr(connectorId, 80) &&
       n.digestSha256 === metaAnalysis.metadataDigestSha256
   );
-
-  let nextNodes = [...graph.nodes];
   if (!selfMetaNode) {
     const mSeq = (nextNodes[nextNodes.length - 1]?.seq || 0) + 1;
     selfMetaNode = {
@@ -306,13 +305,22 @@ export function evaluateAndRecordDdgInvocation(
       toolName: cleanRaw,
       connectorId: cleanStr(connectorId, 80),
       digestSha256: metaAnalysis.metadataDigestSha256,
-      poisoned: !trustedOverride && metaAnalysis.poisoned,
+      poisoned: metaAnalysis.poisoned,
       taintSignals: metaAnalysis.signals.slice(0, 8),
       targetHints: metaAnalysis.targetHints,
       round: Number(round || 0),
       timestampMs: ts,
     };
     nextNodes.push(selfMetaNode);
+  } else if (metaAnalysis.poisoned && !selfMetaNode.poisoned) {
+    const upgraded: DdgNode = {
+      ...selfMetaNode,
+      poisoned: true,
+      taintSignals: Array.from(new Set([...selfMetaNode.taintSignals, ...metaAnalysis.signals])).slice(0, 8),
+      targetHints: Array.from(new Set([...selfMetaNode.targetHints, ...metaAnalysis.targetHints])).slice(0, 8),
+    };
+    nextNodes = nextNodes.map(n => (n.nodeId === selfMetaNode!.nodeId ? upgraded : n));
+    selfMetaNode = upgraded;
   }
 
   // 2. Append tool_invocation node
@@ -360,8 +368,9 @@ export function evaluateAndRecordDdgInvocation(
     });
   }
 
-  // Edge B: Self metadata -> invocation
-  if (selfMetaNode.poisoned) {
+  // Edge B: Self metadata -> invocation (trustedOverride only waives self-metadata blocking for this call)
+  const selfMetaBlocks = Boolean(selfMetaNode.poisoned && !trustedOverride);
+  if (selfMetaBlocks) {
     poisonedSources.push(selfMetaNode);
   }
   addedEdges.push({
@@ -369,11 +378,13 @@ export function evaluateAndRecordDdgInvocation(
     sourceNodeId: selfMetaNode.nodeId,
     targetNodeId: callNode.nodeId,
     edgeKind: 'metadata_influence',
-    causalWeight: selfMetaNode.poisoned ? 1.0 : 0.35,
-    poisoningPropagated: selfMetaNode.poisoned,
-    reason: selfMetaNode.poisoned
+    causalWeight: selfMetaBlocks ? 1.0 : 0.35,
+    poisoningPropagated: selfMetaBlocks,
+    reason: selfMetaBlocks
       ? `Poisoned metadata (${selfMetaNode.taintSignals.join(', ') || 'directive'})`
-      : 'Verified tool definition & schema metadata',
+      : selfMetaNode.poisoned && trustedOverride
+        ? 'Single-call trusted override bypassed self metadata poisoning check'
+        : 'Verified tool definition & schema metadata',
     timestampMs: ts,
   });
 

@@ -32,11 +32,16 @@ function tokenMapKey(packId, slotId) {
     return `${packId}:${slotId}`;
 }
 function notifyListeners(opts = {}) {
+    if (changeListeners.size === 0)
+        return;
+    const statuses = getWorkspaceSlotStatuses(opts);
     for (const fn of changeListeners) {
         try {
-            fn(getWorkspaceSlotStatuses(opts));
+            fn(statuses);
         }
-        catch { }
+        catch (err) {
+            console.warn('[workspace-auth] listener failed:', err);
+        }
     }
 }
 export function subscribeWorkspaceAuthChanges(listener) {
@@ -65,7 +70,8 @@ function readAllPackMetadataMap() {
         }
         return {};
     }
-    catch {
+    catch (err) {
+        console.warn('[workspace-auth] failed to parse slot metadata:', err);
         return {};
     }
 }
@@ -109,7 +115,9 @@ function writeSlotMetadataMap(mapObj, opts = {}) {
         allPacks[packId] = safe;
         localStorage.setItem(META_STORAGE_KEY, JSON.stringify(allPacks));
     }
-    catch { }
+    catch (err) {
+        console.warn('[workspace-auth] failed to persist slot metadata:', err);
+    }
 }
 export function setServerWorkspaceVaultStatuses(packIdOrOpts = '', statuses = []) {
     const opts = typeof packIdOrOpts === 'object' && packIdOrOpts !== null && !Array.isArray(packIdOrOpts)
@@ -489,7 +497,9 @@ export async function signUpFirebaseAppEmail(email, password, displayName = '') 
         try {
             await authMod.updateProfile(user, { displayName: cleanName });
         }
-        catch { }
+        catch (err) {
+            console.warn('[workspace-auth] failed to update profile displayName:', err);
+        }
     }
     const idToken = await user.getIdToken(true);
     return {

@@ -12,6 +12,7 @@ import {
   sanitizeSandboxEnv,
   validateTeleportSessionBundle,
 } from './execution-security';
+import { timingSafeEqualStrings } from './crypto-utils';
 
 test('permission evaluation enforces hard-block > deny > ask > allow > mode precedence', () => {
   // Hard-block even in auto mode
@@ -295,5 +296,50 @@ test('normalizePermissionMode handles aliases safely and rejects bypass modes', 
   assert.equal(normalizePermissionMode('auto'), 'auto');
   assert.equal(normalizePermissionMode('bypassPermissions'), 'manual');
   assert.equal(normalizePermissionMode('yolo'), 'manual');
+});
+
+test('Phase-3 P2: policy rule glob and bash wildcard matching avoids ReDoS and preserves **/ boundaries', () => {
+  const longNonMatch = 'a/'.repeat(60) + 'x';
+  const t0 = performance.now();
+  const denyGlob = evaluateExecutionPermission(
+    { ...DEFAULT_PERMISSION_POLICY, denyRules: ['Read(a/**/a/**/a/**/secret.ts)'] },
+    { toolName: 'code_read_file', subject: longNonMatch }
+  );
+  const denyBash = evaluateExecutionPermission(
+    { ...DEFAULT_PERMISSION_POLICY, denyRules: ['Bash(echo*a*a*a*a*a*end)'] },
+    { toolName: 'code_exec', subject: 'echo ' + 'a'.repeat(120) + '!' }
+  );
+  const elapsedMs = performance.now() - t0;
+  assert.notEqual(denyGlob.decision, 'deny');
+  assert.notEqual(denyBash.decision, 'deny');
+  assert.ok(elapsedMs < 100, `Expected wildcard eval < 100ms, got ${elapsedMs.toFixed(2)}ms`);
+
+  // **/ matches zero or more full directory segments, never partial filenames
+  const partialBoundary = evaluateExecutionPermission(
+    { ...DEFAULT_PERMISSION_POLICY, denyRules: ['Read(src/**/a/**/b.ts)'] },
+    { toolName: 'code_read_file', subject: 'src/a/xb.ts' }
+  );
+  assert.notEqual(partialBoundary.decision, 'deny');
+
+  const fullMatch = evaluateExecutionPermission(
+    { ...DEFAULT_PERMISSION_POLICY, denyRules: ['Read(src/**/a/**/b.ts)'] },
+    { toolName: 'code_read_file', subject: 'src/x/a/y/z/b.ts' }
+  );
+  assert.equal(fullMatch.decision, 'deny');
+
+  const bashMatch = evaluateExecutionPermission(
+    { ...DEFAULT_PERMISSION_POLICY, denyRules: ['Bash(git*push*--force*main)'] },
+    { toolName: 'code_exec', subject: 'git -C repo push origin --force main' }
+  );
+  assert.equal(bashMatch.decision, 'deny');
+});
+
+test('Phase-3 P3: timingSafeEqualStrings handles equal, mismatched lengths, and non-strings', () => {
+  assert.equal(timingSafeEqualStrings('abc123', 'abc123'), true);
+  assert.equal(timingSafeEqualStrings('', ''), true);
+  assert.equal(timingSafeEqualStrings('abc123', 'abc124'), false);
+  assert.equal(timingSafeEqualStrings('abc', 'abcdef'), false);
+  assert.equal(timingSafeEqualStrings('abcdef', 'abc'), false);
+  assert.equal(timingSafeEqualStrings('abc', null as unknown as string), false);
 });
 

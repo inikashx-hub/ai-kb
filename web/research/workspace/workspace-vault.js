@@ -97,6 +97,60 @@ export function normalizeWorkspaceTokenEntry(input = {}, { packId = '', slotDefs
         source,
     };
 }
+function normalizeVaultPackMap(cleanPackId, slotMap) {
+    const normalizedPack = {};
+    if (!slotMap || typeof slotMap !== 'object' || Array.isArray(slotMap))
+        return normalizedPack;
+    for (const [rawSlotKey, rawRec] of Object.entries(slotMap)) {
+        const cleanSlotKey = String(rawSlotKey || '').trim().toLowerCase().slice(0, 32);
+        if (!cleanSlotKey || !rawRec || typeof rawRec !== 'object')
+            continue;
+        const token = sanitizeAccessToken(rawRec.accessToken || '');
+        const refreshToken = sanitizeRefreshToken(rawRec.refreshToken || '');
+        const status = String(rawRec.status || '').trim().toLowerCase();
+        const email = String(rawRec.email || '').trim().slice(0, 160);
+        if (!token && !refreshToken && status !== 'expired' && status !== 'revoked' && !email)
+            continue;
+        const source = String(rawRec.source || (refreshToken ? 'google_oauth_offline' : 'firebase_popup')).slice(0, 32);
+        const authMode = refreshToken || rawRec.authMode === 'google_offline' || source === 'google_oauth_offline'
+            ? 'google_offline'
+            : 'firebase_popup';
+        normalizedPack[cleanSlotKey] = {
+            packId: cleanPackId,
+            slot: cleanSlotKey,
+            accessToken: token,
+            refreshToken,
+            authMode,
+            expiresAtMs: Number(rawRec.expiresAtMs || 0) || 0,
+            lastRefreshedAtMs: Number(rawRec.lastRefreshedAtMs || 0) || 0,
+            refreshError: String(rawRec.refreshError || '').slice(0, 200),
+            email,
+            displayName: String(rawRec.displayName || email || '').slice(0, 120),
+            scopes: sanitizeScopes(rawRec.scopes),
+            connectedAt: String(rawRec.connectedAt || '').slice(0, 48),
+            updatedAt: String(rawRec.updatedAt || '').slice(0, 48),
+            status: status === 'revoked' ? 'revoked' : (token ? 'connected' : 'expired'),
+            expiredAtMs: Number(rawRec.expiredAtMs || 0) || 0,
+            expiredReason: String(rawRec.expiredReason || '').slice(0, 200),
+            lastExpiredNotifiedMs: Number(rawRec.lastExpiredNotifiedMs || 0) || 0,
+            lastExpiringNotifiedMs: Number(rawRec.lastExpiringNotifiedMs || 0) || 0,
+            source,
+        };
+    }
+    return normalizedPack;
+}
+function cloneVaultRootShallow(rawVault, nowMs) {
+    const base = createEmptyWorkspaceVault(nowMs);
+    if (!rawVault || typeof rawVault !== 'object' || Array.isArray(rawVault))
+        return base;
+    if (rawVault.updatedAt)
+        base.updatedAt = String(rawVault.updatedAt).slice(0, 48);
+    const rawPacks = rawVault.packs && typeof rawVault.packs === 'object' && !Array.isArray(rawVault.packs)
+        ? rawVault.packs
+        : {};
+    base.packs = { ...rawPacks };
+    return base;
+}
 export function normalizeWorkspaceVaultStore(rawVault = null, { nowMs = Date.now() } = {}) {
     const base = createEmptyWorkspaceVault(nowMs);
     if (!rawVault || typeof rawVault !== 'object' || Array.isArray(rawVault)) {
@@ -110,45 +164,7 @@ export function normalizeWorkspaceVaultStore(rawVault = null, { nowMs = Date.now
         : {};
     for (const [rawPackId, slotMap] of Object.entries(rawPacks)) {
         const cleanPackId = sanitizeVaultPackId(rawPackId);
-        if (!slotMap || typeof slotMap !== 'object' || Array.isArray(slotMap))
-            continue;
-        const normalizedPack = {};
-        for (const [rawSlotKey, rawRec] of Object.entries(slotMap)) {
-            const cleanSlotKey = String(rawSlotKey || '').trim().toLowerCase().slice(0, 32);
-            if (!cleanSlotKey || !rawRec || typeof rawRec !== 'object')
-                continue;
-            const token = sanitizeAccessToken(rawRec.accessToken || '');
-            const refreshToken = sanitizeRefreshToken(rawRec.refreshToken || '');
-            const status = String(rawRec.status || '').trim().toLowerCase();
-            const email = String(rawRec.email || '').trim().slice(0, 160);
-            if (!token && !refreshToken && status !== 'expired' && status !== 'revoked' && !email)
-                continue;
-            const source = String(rawRec.source || (refreshToken ? 'google_oauth_offline' : 'firebase_popup')).slice(0, 32);
-            const authMode = refreshToken || rawRec.authMode === 'google_offline' || source === 'google_oauth_offline'
-                ? 'google_offline'
-                : 'firebase_popup';
-            normalizedPack[cleanSlotKey] = {
-                packId: cleanPackId,
-                slot: cleanSlotKey,
-                accessToken: token,
-                refreshToken,
-                authMode,
-                expiresAtMs: Number(rawRec.expiresAtMs || 0) || 0,
-                lastRefreshedAtMs: Number(rawRec.lastRefreshedAtMs || 0) || 0,
-                refreshError: String(rawRec.refreshError || '').slice(0, 200),
-                email,
-                displayName: String(rawRec.displayName || email || '').slice(0, 120),
-                scopes: sanitizeScopes(rawRec.scopes),
-                connectedAt: String(rawRec.connectedAt || '').slice(0, 48),
-                updatedAt: String(rawRec.updatedAt || '').slice(0, 48),
-                status: status === 'revoked' ? 'revoked' : (token ? 'connected' : 'expired'),
-                expiredAtMs: Number(rawRec.expiredAtMs || 0) || 0,
-                expiredReason: String(rawRec.expiredReason || '').slice(0, 200),
-                lastExpiredNotifiedMs: Number(rawRec.lastExpiredNotifiedMs || 0) || 0,
-                lastExpiringNotifiedMs: Number(rawRec.lastExpiringNotifiedMs || 0) || 0,
-                source,
-            };
-        }
+        const normalizedPack = normalizeVaultPackMap(cleanPackId, slotMap);
         if (Object.keys(normalizedPack).length > 0) {
             base.packs[cleanPackId] = normalizedPack;
         }
@@ -156,10 +172,11 @@ export function normalizeWorkspaceVaultStore(rawVault = null, { nowMs = Date.now
     return base;
 }
 export function upsertVaultSlotRecords(rawVault = null, entries = [], { packId = '', slotDefs = null, nowMs = Date.now() } = {}) {
-    const vault = normalizeWorkspaceVaultStore(rawVault, { nowMs });
+    const vault = cloneVaultRootShallow(rawVault, nowMs);
     const list = Array.isArray(entries) ? entries : [entries];
     const updatedSlots = [];
     const cleanPackId = sanitizeVaultPackId(packId);
+    const clonedPackIds = new Set();
     for (const item of list) {
         const norm = normalizeWorkspaceTokenEntry(item, {
             packId: item?.packId || cleanPackId,
@@ -169,8 +186,10 @@ export function upsertVaultSlotRecords(rawVault = null, entries = [], { packId =
         });
         if (!norm)
             continue;
-        if (!vault.packs[norm.packId])
-            vault.packs[norm.packId] = {};
+        if (!clonedPackIds.has(norm.packId)) {
+            vault.packs[norm.packId] = normalizeVaultPackMap(norm.packId, vault.packs[norm.packId]);
+            clonedPackIds.add(norm.packId);
+        }
         const prev = vault.packs[norm.packId][norm.slot];
         const clearRefresh = item?.clearRefreshToken === true;
         const effectiveRefreshToken = norm.refreshToken || (clearRefresh ? '' : String(prev?.refreshToken || ''));
@@ -197,10 +216,14 @@ export function upsertVaultSlotRecords(rawVault = null, entries = [], { packId =
     return { vault, updatedSlots };
 }
 export function markVaultSlotExpired(rawVault = null, { packId = DEFAULT_DOMAIN_PACK_ID, slot = '', reason = 'OAuth access token expired', revoked = false, nowMs = Date.now(), cooldownMs = WORKSPACE_EXPIRED_NOTIFY_COOLDOWN_MS, } = {}) {
-    const vault = normalizeWorkspaceVaultStore(rawVault, { nowMs });
+    const vault = cloneVaultRootShallow(rawVault, nowMs);
     const cleanPackId = sanitizeVaultPackId(packId);
     const cleanSlot = String(slot || '').trim().toLowerCase();
     if (!cleanSlot || !vault.packs[cleanPackId]?.[cleanSlot]) {
+        return { vault, changed: false, shouldNotify: false };
+    }
+    vault.packs[cleanPackId] = normalizeVaultPackMap(cleanPackId, vault.packs[cleanPackId]);
+    if (!vault.packs[cleanPackId][cleanSlot]) {
         return { vault, changed: false, shouldNotify: false };
     }
     const prev = vault.packs[cleanPackId][cleanSlot];
@@ -222,9 +245,13 @@ export function markVaultSlotExpired(rawVault = null, { packId = DEFAULT_DOMAIN_
     return { vault, changed: hadLiveToken || shouldNotify || revoked, shouldNotify, record: vault.packs[cleanPackId][cleanSlot] };
 }
 export function markVaultSlotExpiringNotified(rawVault = null, { packId = DEFAULT_DOMAIN_PACK_ID, slot = '', nowMs = Date.now(), cooldownMs = WORKSPACE_EXPIRING_NOTIFY_COOLDOWN_MS, } = {}) {
-    const vault = normalizeWorkspaceVaultStore(rawVault, { nowMs });
+    const vault = cloneVaultRootShallow(rawVault, nowMs);
     const cleanPackId = sanitizeVaultPackId(packId);
     const cleanSlot = String(slot || '').trim().toLowerCase();
+    if (!cleanSlot || !vault.packs[cleanPackId]?.[cleanSlot]) {
+        return { vault, changed: false, shouldNotify: false };
+    }
+    vault.packs[cleanPackId] = normalizeVaultPackMap(cleanPackId, vault.packs[cleanPackId]);
     const prev = vault.packs[cleanPackId]?.[cleanSlot];
     if (!prev || !prev.accessToken)
         return { vault, changed: false, shouldNotify: false };
@@ -240,12 +267,13 @@ export function markVaultSlotExpiringNotified(rawVault = null, { packId = DEFAUL
     return { vault, changed: true, shouldNotify: true, record: vault.packs[cleanPackId][cleanSlot] };
 }
 export function removeVaultSlotRecord(rawVault = null, { packId = DEFAULT_DOMAIN_PACK_ID, slot = '', nowMs = Date.now() } = {}) {
-    const vault = normalizeWorkspaceVaultStore(rawVault, { nowMs });
+    const vault = cloneVaultRootShallow(rawVault, nowMs);
     const cleanPackId = sanitizeVaultPackId(packId);
     const cleanSlot = String(slot || '').trim().toLowerCase();
     if (!cleanSlot || !vault.packs[cleanPackId] || !(cleanSlot in vault.packs[cleanPackId])) {
         return { vault, removed: false };
     }
+    vault.packs[cleanPackId] = { ...vault.packs[cleanPackId] };
     delete vault.packs[cleanPackId][cleanSlot];
     if (Object.keys(vault.packs[cleanPackId]).length === 0) {
         delete vault.packs[cleanPackId];
@@ -370,10 +398,12 @@ export function evaluateVaultSlotLifecycle(rec = null, { nowMs = Date.now(), ske
     };
 }
 export function resolveActiveVaultTokensForPack(rawVault = null, { packId = DEFAULT_DOMAIN_PACK_ID, slotDefs = null, nowMs = Date.now(), skewMs = WORKSPACE_TOKEN_REFRESH_SKEW_MS, } = {}) {
-    const vault = normalizeWorkspaceVaultStore(rawVault, { nowMs });
     const cleanPackId = sanitizeVaultPackId(packId);
     const slots = resolveWorkspaceSlots(slotDefs);
-    const packMap = vault.packs[cleanPackId] || {};
+    const rawPacks = rawVault && typeof rawVault === 'object' && !Array.isArray(rawVault) && rawVault.packs && typeof rawVault.packs === 'object' && !Array.isArray(rawVault.packs)
+        ? rawVault.packs
+        : {};
+    const packMap = normalizeVaultPackMap(cleanPackId, rawPacks[cleanPackId]);
     const tokens = {};
     const expiredSlots = [];
     const expiringSoonSlots = [];
@@ -404,10 +434,12 @@ export function resolveActiveVaultTokensForPack(rawVault = null, { packId = DEFA
     return { tokens, expiredSlots, expiringSoonSlots, refreshCandidates };
 }
 export function summarizeVaultSlotStatuses(rawVault = null, { packId = DEFAULT_DOMAIN_PACK_ID, slotDefs = null, nowMs = Date.now(), skewMs = WORKSPACE_TOKEN_REFRESH_SKEW_MS, } = {}) {
-    const vault = normalizeWorkspaceVaultStore(rawVault, { nowMs });
     const cleanPackId = sanitizeVaultPackId(packId);
     const slots = resolveWorkspaceSlots(slotDefs);
-    const packMap = vault.packs[cleanPackId] || {};
+    const rawPacks = rawVault && typeof rawVault === 'object' && !Array.isArray(rawVault) && rawVault.packs && typeof rawVault.packs === 'object' && !Array.isArray(rawVault.packs)
+        ? rawVault.packs
+        : {};
+    const packMap = normalizeVaultPackMap(cleanPackId, rawPacks[cleanPackId]);
     return slots.map(def => {
         const rec = packMap[def.id] || null;
         const life = evaluateVaultSlotLifecycle(rec, { nowMs, skewMs });

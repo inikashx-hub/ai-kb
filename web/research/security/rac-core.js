@@ -96,8 +96,26 @@ export function createEmptyDecisionGraph() {
         },
     };
 }
+function capDdgNodesPreservingPoisoned(rawNodes) {
+    if (!Array.isArray(rawNodes))
+        return [];
+    if (rawNodes.length <= MAX_DDG_NODES)
+        return rawNodes;
+    const poisoned = [];
+    const clean = [];
+    for (const node of rawNodes) {
+        if (node?.poisoned)
+            poisoned.push(node);
+        else
+            clean.push(node);
+    }
+    const keptPoisoned = poisoned.slice(-MAX_DDG_NODES);
+    const cleanBudget = Math.max(0, MAX_DDG_NODES - keptPoisoned.length);
+    const keptClean = cleanBudget > 0 ? clean.slice(-cleanBudget) : [];
+    return [...keptPoisoned, ...keptClean].sort((a, b) => a.seq - b.seq);
+}
 export function recomputeDdgStats(graph, latencyUs = graph.stats?.lastCheckLatencyUs || 0) {
-    const nodes = Array.isArray(graph.nodes) ? graph.nodes.slice(-MAX_DDG_NODES) : [];
+    const nodes = capDdgNodesPreservingPoisoned(Array.isArray(graph.nodes) ? graph.nodes : []);
     const edges = Array.isArray(graph.edges) ? graph.edges.slice(-MAX_DDG_EDGES) : [];
     const blockedEdges = Array.isArray(graph.blockedEdges) ? graph.blockedEdges.slice(-MAX_DDG_BLOCKED_EDGES) : [];
     const poisonedNodeIds = Array.from(new Set(nodes.filter(n => n.poisoned).map(n => n.nodeId)));
@@ -128,7 +146,7 @@ export function normalizeDecisionGraph(raw) {
     const rawEdges = Array.isArray(src.edges) ? src.edges : [];
     const rawBlocked = Array.isArray(src.blockedEdges) ? src.blockedEdges : [];
     const rawStats = src.stats && typeof src.stats === 'object' ? src.stats : null;
-    const nodes = rawNodes.slice(-MAX_DDG_NODES).map((item, idx) => {
+    const allNodes = rawNodes.map((item, idx) => {
         const n = item && typeof item === 'object' ? item : {};
         return {
             seq: Number(n.seq || idx + 1),
@@ -146,6 +164,7 @@ export function normalizeDecisionGraph(raw) {
             timestampMs: Number(n.timestampMs || 0),
         };
     });
+    const nodes = capDdgNodesPreservingPoisoned(allNodes);
     const edges = rawEdges.slice(-MAX_DDG_EDGES).map((item, idx) => {
         const e = item && typeof item === 'object' ? item : {};
         return {
@@ -278,7 +297,7 @@ export function normalizePrivilegeTier(tier, fallback = 0) {
 export function normalizeRacPolicyConfig(raw = {}) {
     const r = raw && typeof raw === 'object' ? raw : {};
     return {
-        maxLineageDepth: clampInt(r.maxLineageDepth, 48, 2, 240),
+        maxLineageDepth: clampInt(r.maxLineageDepth, 48, 2, MAX_RETAINED_NODES),
         maxDistinctConnectors: clampInt(r.maxDistinctConnectors, 6, 1, 32),
         allowSameConnectorReadsAfterUntrusted: r.allowSameConnectorReadsAfterUntrusted !== false,
         allowCrossConnectorReads: r.allowCrossConnectorReads === true,
@@ -1004,6 +1023,9 @@ export function evaluateRacStepAuthorization(rawState, req) {
 }
 export function commitRacStepOutcome(rawState, commitReq) {
     const integrity = verifyRacStateIntegrity(rawState ?? null);
+    if (rawState !== null && rawState !== undefined && !integrity.ok) {
+        throw new Error(integrity.reason || 'RAC fail-closed: cannot commit step onto tampered or invalid lineage state.');
+    }
     const prev = integrity.state;
     const classification = classifyRacToolNode(commitReq?.toolName || '', {
         rawToolName: commitReq?.rawToolName,
@@ -1161,6 +1183,9 @@ export function commitRacStepOutcome(rawState, commitReq) {
 }
 export function reanchorRacLineage(rawState, { approvalId = '', authorizedBy = 'human_hitl', reason = 'Interactive human root re-anchor', round = 0, targetCeiling, } = {}) {
     const integrity = verifyRacStateIntegrity(rawState ?? null);
+    if (rawState !== null && rawState !== undefined && !integrity.ok) {
+        throw new Error(integrity.reason || 'RAC fail-closed: cannot re-anchor tampered or invalid lineage state.');
+    }
     const prev = integrity.state;
     const seq = prev.stats.totalSteps + 1;
     const ts = Date.now();

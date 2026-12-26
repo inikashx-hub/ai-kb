@@ -249,7 +249,7 @@ export function normalizeWorkspaceTaintMap(raw = null) {
     const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     const rawFiles = obj.files && typeof obj.files === 'object' && !Array.isArray(obj.files) ? obj.files : {};
     const files = {};
-    for (const [k, v] of Object.entries(rawFiles).slice(0, 400)) {
+    for (const [k, v] of Object.entries(rawFiles).slice(-400)) {
         const cleanPath = String(k || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
         if (!cleanPath || !v || typeof v !== 'object')
             continue;
@@ -262,7 +262,7 @@ export function normalizeWorkspaceTaintMap(raw = null) {
         };
     }
     const extraReasons = Array.isArray(obj.taintReasons)
-        ? Array.from(new Set(obj.taintReasons.map((r) => String(r || '').trim().slice(0, 180)).filter(Boolean))).slice(0, 20)
+        ? Array.from(new Set(obj.taintReasons.map((r) => String(r || '').trim().slice(0, 180)).filter(Boolean))).slice(-20)
         : [];
     const fileCount = Object.keys(files).length;
     return {
@@ -289,7 +289,7 @@ export function markWorkspaceFileTainted(rawState = null, filePath = '', meta = 
         };
     }
     if (reason && !state.taintReasons.includes(reason)) {
-        state.taintReasons = [...state.taintReasons, reason].slice(0, 20);
+        state.taintReasons = [...state.taintReasons, reason].slice(-20);
     }
     state.fileCount = Object.keys(state.files).length;
     state.workspaceTainted = state.fileCount > 0 || state.taintReasons.length > 0;
@@ -314,12 +314,13 @@ const JS_DYNAMIC_REFLECTION_RE = /\b(?:globalThis|window|self|process|require|mo
 const PY_DYNAMIC_REFLECTION_RE = /\b(?:getattr|setattr|delattr|__import__|globals|locals|vars)\s*\(|\bimportlib(?:\.import_module)?\b|\b__(?:builtins|subclasses|globals|code|mro|loader|spec)__\b|\bctypes\b|\bcompile\s*\(/i;
 const CONCAT_SENSITIVE_TOKEN_RE = /(?:['"`][a-zA-Z0-9_.-]{1,12}['"`]\s*\+\s*['"`][a-zA-Z0-9_.-]{1,12}['"`])/;
 function foldAdjacentStringConcat(text = '') {
-    // Collapse simple `'a' + 'b'` or `"a" + "b"` literals for inspection
+    // Collapse simple `'a' + 'b'` or `"a" + "b"` literals for inspection with a bounded fixed-point loop
     let prev = String(text || '');
-    for (let i = 0; i < 6; i += 1) {
+    const MAX_FOLD_PASSES = 16;
+    for (let i = 0; i < MAX_FOLD_PASSES; i += 1) {
         const next = prev
-            .replace(/'([^'\\]{1,40})'\s*\+\s*'([^'\\]{1,40})'/g, "'$1$2'")
-            .replace(/"([^"\\]{1,40})"\s*\+\s*"([^"\\]{1,40})"/g, '"$1$2"');
+            .replace(/'([^'\\]{1,120})'\s*\+\s*'([^'\\]{1,120})'/g, "'$1$2'")
+            .replace(/"([^"\\]{1,120})"\s*\+\s*"([^"\\]{1,120})"/g, '"$1$2"');
         if (next === prev)
             break;
         prev = next;
@@ -718,6 +719,26 @@ export async function evaluateStructuralApprovalPolicy({ toolName = '', args = {
         approvalBindingDigestSha256,
     };
 }
+const RECEIPT_TEXT_ENCODER = new TextEncoder();
+async function computeReceiptHmacHexAsync(secret, message) {
+    const key = await globalThis.crypto.subtle.importKey('raw', RECEIPT_TEXT_ENCODER.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const sig = await globalThis.crypto.subtle.sign('HMAC', key, RECEIPT_TEXT_ENCODER.encode(message));
+    const bytes = new Uint8Array(sig);
+    let hex = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+        hex += bytes[i].toString(16).padStart(2, '0');
+    }
+    return hex;
+}
+function timingSafeHexEqual(a, b) {
+    if (!a || !b || a.length !== b.length)
+        return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i += 1) {
+        diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    }
+    return diff === 0;
+}
 function summarizeMutationTargetAndDiff(toolName = '', rawArgs = {}, resolvedPreviewArgs = null) {
     const args = resolvedPreviewArgs && typeof resolvedPreviewArgs === 'object' && !Array.isArray(resolvedPreviewArgs)
         ? resolvedPreviewArgs
@@ -781,7 +802,7 @@ function summarizeMutationTargetAndDiff(toolName = '', rawArgs = {}, resolvedPre
         previewArgs: args,
     };
 }
-export async function buildMutatingToolPreviewReceipt({ receiptId = '', jobId = '', runId = '', approvalId = '', toolName = '', rawToolName = '', args = {}, resolvedPreviewArgs = null, capabilityVars = null, policy = null, capabilityFlow = null, dlp = null, finGuard = null, libosAdmission = null, standingEligible = false, externalStateEpoch = '', nowMs = Date.now(), } = {}) {
+export async function buildMutatingToolPreviewReceipt({ receiptId = '', jobId = '', runId = '', approvalId = '', toolName = '', rawToolName = '', args = {}, resolvedPreviewArgs = null, capabilityVars = null, policy = null, capabilityFlow = null, dlp = null, finGuard = null, libosAdmission = null, standingEligible = false, externalStateEpoch = '', hmacSecret = '', nowMs = Date.now(), } = {}) {
     const cleanTool = String(toolName || '').trim();
     const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
     let effectivePreviewArgs = resolvedPreviewArgs && typeof resolvedPreviewArgs === 'object' ? resolvedPreviewArgs : null;
@@ -821,6 +842,10 @@ export async function buildMutatingToolPreviewReceipt({ receiptId = '', jobId = 
     const requiresPasskey = Boolean(pol.requiresPasskey);
     const hardBlocked = Boolean(pol.hardBlocked);
     const summary = summarizeMutationTargetAndDiff(cleanTool, safeArgs, effectivePreviewArgs);
+    const previewContentDigestSha256 = await sha256HexAsync(canonicalizeJson({
+        diffSummary: summary.diffSummary,
+        previewArgs: summary.previewArgs,
+    }));
     const commitCanonical = canonicalizeJson({
         jobId: String(jobId || ''),
         runId: String(runId || ''),
@@ -835,11 +860,14 @@ export async function buildMutatingToolPreviewReceipt({ receiptId = '', jobId = 
         recipients: summary.recipients,
         requiresPasskey,
         hardBlocked,
+        previewContentDigestSha256,
     });
     const commitDigestSha256 = await sha256HexAsync(commitCanonical);
+    const cleanSecret = String(hmacSecret || '');
+    const commitSignature = cleanSecret ? await computeReceiptHmacHexAsync(cleanSecret, commitDigestSha256) : '';
     const cleanReceiptId = String(receiptId || '').trim() || `rcpt_${commitDigestSha256.slice(0, 16)}`;
     return {
-        version: 1,
+        version: 2,
         receiptId: cleanReceiptId,
         jobId: String(jobId || ''),
         runId: String(runId || ''),
@@ -855,7 +883,9 @@ export async function buildMutatingToolPreviewReceipt({ receiptId = '', jobId = 
         argDigestSha256,
         approvalBindingDigestSha256,
         externalStateEpoch: cleanEpoch,
+        previewContentDigestSha256,
         commitDigestSha256,
+        ...(commitSignature ? { commitSignature } : {}),
         verdicts: {
             camel: {
                 hasHandles: Boolean(capabilityFlow?.hasCapabilityVars),
@@ -898,7 +928,7 @@ export async function buildMutatingToolPreviewReceipt({ receiptId = '', jobId = 
         createdAt: new Date(Number(nowMs) || Date.now()).toISOString(),
     };
 }
-export async function verifyMutatingToolCommitReceipt({ receipt = null, jobId = '', runId = '', approvalId = '', toolName = '', args = null, submittedArgDigestSha256 = '', submittedCommitDigest = '', externalStateEpoch = '', allowEditedArgs = false, } = {}) {
+export async function verifyMutatingToolCommitReceipt({ receipt = null, jobId = '', runId = '', approvalId = '', toolName = '', args = null, submittedArgDigestSha256 = '', submittedCommitDigest = '', externalStateEpoch = '', allowEditedArgs = false, hmacSecret = '', requireSignature = false, } = {}) {
     if (!receipt || typeof receipt !== 'object' || !receipt.commitDigestSha256) {
         return { ok: false, status: 400, code: 'missing_preview_receipt', reason: 'Missing PREVIEW -> COMMIT receipt.' };
     }
@@ -914,7 +944,24 @@ export async function verifyMutatingToolCommitReceipt({ receipt = null, jobId = 
     const effectiveJobId = String(jobId || receipt.jobId || '');
     const effectiveRunId = String(runId || receipt.runId || '');
     const effectiveApprovalId = String(approvalId || receipt.approvalId || '');
-    const recomputedCommit = await sha256HexAsync(canonicalizeJson({
+    const isV2Receipt = Number(receipt.version || 1) >= 2 || Boolean(receipt.previewContentDigestSha256);
+    const recomputedPreviewDigest = isV2Receipt
+        ? await sha256HexAsync(canonicalizeJson({
+            diffSummary: String(receipt.diffSummary || ''),
+            previewArgs: receipt.previewArgs && typeof receipt.previewArgs === 'object' ? receipt.previewArgs : {},
+        }))
+        : '';
+    if (isV2Receipt &&
+        receipt.previewContentDigestSha256 &&
+        !timingSafeHexEqual(recomputedPreviewDigest, String(receipt.previewContentDigestSha256).toLowerCase())) {
+        return {
+            ok: false,
+            status: 409,
+            code: 'receipt_preview_tampered',
+            reason: 'Preview arguments or diff summary diverged from the receipt digest.',
+        };
+    }
+    const commitPayload = {
         jobId: effectiveJobId,
         runId: effectiveRunId,
         approvalId: effectiveApprovalId,
@@ -928,8 +975,10 @@ export async function verifyMutatingToolCommitReceipt({ receipt = null, jobId = 
         recipients: Array.isArray(receipt.recipients) ? receipt.recipients : [],
         requiresPasskey: Boolean(receipt.requiresPasskey),
         hardBlocked: Boolean(receipt.hardBlocked),
-    }));
-    if (recomputedCommit !== String(receipt.commitDigestSha256 || '').toLowerCase()) {
+        ...(isV2Receipt ? { previewContentDigestSha256: String(receipt.previewContentDigestSha256 || recomputedPreviewDigest).toLowerCase() } : {}),
+    };
+    const recomputedCommit = await sha256HexAsync(canonicalizeJson(commitPayload));
+    if (!timingSafeHexEqual(recomputedCommit, String(receipt.commitDigestSha256 || '').toLowerCase())) {
         return {
             ok: false,
             status: 409,
@@ -937,8 +986,37 @@ export async function verifyMutatingToolCommitReceipt({ receipt = null, jobId = 
             reason: 'Preview-to-commit receipt integrity check failed.',
         };
     }
+    const cleanSecret = String(hmacSecret || '');
+    const actualSig = String(receipt.commitSignature || '').trim().toLowerCase();
+    if (requireSignature && (!cleanSecret || !actualSig)) {
+        return {
+            ok: false,
+            status: 409,
+            code: 'missing_receipt_signature',
+            reason: 'Preview-to-commit receipt requires a verified HMAC signature.',
+        };
+    }
+    if (cleanSecret) {
+        if (!actualSig) {
+            return {
+                ok: false,
+                status: 409,
+                code: 'missing_receipt_signature',
+                reason: 'Preview-to-commit receipt is missing required HMAC signature.',
+            };
+        }
+        const expectedSig = await computeReceiptHmacHexAsync(cleanSecret, recomputedCommit);
+        if (!timingSafeHexEqual(expectedSig, actualSig)) {
+            return {
+                ok: false,
+                status: 409,
+                code: 'invalid_receipt_signature',
+                reason: 'Preview-to-commit receipt HMAC signature verification failed.',
+            };
+        }
+    }
     const cleanSubmittedCommit = String(submittedCommitDigest || '').trim().toLowerCase();
-    if (cleanSubmittedCommit && cleanSubmittedCommit !== String(receipt.commitDigestSha256).toLowerCase()) {
+    if (cleanSubmittedCommit && !timingSafeHexEqual(cleanSubmittedCommit, String(receipt.commitDigestSha256).toLowerCase())) {
         return {
             ok: false,
             status: 409,

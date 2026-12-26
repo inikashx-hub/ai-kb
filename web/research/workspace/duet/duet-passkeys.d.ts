@@ -19,12 +19,13 @@ export declare function coseKeyToSpkiBase64(coseKey: Record<string, any>): {
     kty: number;
 };
 export declare function derEcdsaToP1363(derSig: Uint8Array | ArrayLike<number>, coordinateLength?: number): Uint8Array;
-export declare function verifyPasskeyRegistrationResponse({ clientDataJSONB64U, attestationObjectB64U, expectedChallenge, expectedOrigins, expectedRpIds, }: {
+export declare function verifyPasskeyRegistrationResponse({ clientDataJSONB64U, attestationObjectB64U, expectedChallenge, expectedOrigins, expectedRpIds, requireUserVerification, }: {
     clientDataJSONB64U: string;
     attestationObjectB64U: string;
     expectedChallenge: string;
     expectedOrigins: string[];
     expectedRpIds: string[];
+    requireUserVerification?: boolean;
 }): Promise<{
     ok: true;
     credentialId: string;
@@ -32,11 +33,12 @@ export declare function verifyPasskeyRegistrationResponse({ clientDataJSONB64U, 
     algorithm: number;
     signCount: number;
     rpId: string;
+    userVerified: boolean;
 } | {
     ok: false;
     error: string;
 }>;
-export declare function verifyPasskeyAssertionResponse({ clientDataJSONB64U, authenticatorDataB64U, signatureB64U, expectedChallenge, expectedOrigins, expectedRpIds, publicKeySpki, algorithm, previousSignCount, }: {
+export declare function verifyPasskeyAssertionResponse({ clientDataJSONB64U, authenticatorDataB64U, signatureB64U, expectedChallenge, expectedOrigins, expectedRpIds, publicKeySpki, algorithm, previousSignCount, requireUserVerification, }: {
     clientDataJSONB64U: string;
     authenticatorDataB64U: string;
     signatureB64U: string;
@@ -46,10 +48,12 @@ export declare function verifyPasskeyAssertionResponse({ clientDataJSONB64U, aut
     publicKeySpki: string;
     algorithm?: number;
     previousSignCount?: number;
+    requireUserVerification?: boolean;
 }): Promise<{
     ok: true;
     signCount: number;
     rpId: string;
+    userVerified: boolean;
 } | {
     ok: false;
     error: string;

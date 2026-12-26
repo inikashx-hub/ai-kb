@@ -1,4 +1,5 @@
-import { canonicalizeJson, sha256HexAsync, sha256HexSync } from "./primitives.js";
+import { canonicalizeJson, randomHexToken, sha256HexAsync, sha256HexSync } from "./primitives.js";
+import { logSwallowed } from "../error-log.js";
 /**
  * progent-policy.ts
  *
@@ -148,32 +149,69 @@ export function isUrlPrefixCovered(url, allowedPrefixes) {
     }
     return false;
 }
-export function normalizePathPrefix(val) {
-    const raw = String(val ?? '').trim().replace(/\\/g, '/');
+function canonicalizeRelativePath(val) {
+    const raw = String(val ?? '').trim();
     if (!raw)
+        return { path: '', invalid: false };
+    if (raw.includes('\0'))
+        return { path: '', invalid: true };
+    let decoded = raw;
+    try {
+        decoded = decodeURIComponent(raw);
+    }
+    catch {
+        decoded = raw;
+    }
+    if (decoded.includes('\0'))
+        return { path: '', invalid: true };
+    const slashNorm = raw.replace(/\\/g, '/');
+    const hadTrailingSlash = slashNorm.endsWith('/');
+    const rawSegments = slashNorm.split('/');
+    const parts = [];
+    for (const seg of rawSegments) {
+        if (!seg || seg === '.')
+            continue;
+        const lowerSeg = seg.toLowerCase();
+        if (seg === '..' || lowerSeg === '%2e%2e' || lowerSeg === '.%2e' || lowerSeg === '%2e.') {
+            if (parts.length === 0)
+                return { path: '', invalid: true };
+            parts.pop();
+            continue;
+        }
+        if (lowerSeg.includes('%2f') || lowerSeg.includes('%5c')) {
+            return { path: '', invalid: true };
+        }
+        parts.push(seg);
+    }
+    if (parts.length === 0)
+        return { path: '', invalid: false };
+    return { path: `${parts.join('/')}${hadTrailingSlash ? '/' : ''}`, invalid: false };
+}
+export function normalizePathPrefix(val) {
+    const canon = canonicalizeRelativePath(val);
+    if (canon.invalid || !canon.path)
         return '';
-    const stripped = raw.replace(/^\.\//, '').replace(/^\/+/, '').replace(/\/{2,}/g, '/');
-    if (!stripped || stripped === '.')
-        return '';
-    return stripped;
+    return canon.path;
 }
 export function isPathCoveredByPrefix(targetPath, prefix) {
-    const normTarget = normalizePathPrefix(targetPath);
-    const normPrefix = normalizePathPrefix(prefix);
-    if (!normPrefix)
-        return true;
-    if (!normTarget)
+    const target = canonicalizeRelativePath(targetPath);
+    const pref = canonicalizeRelativePath(prefix);
+    if (target.invalid || pref.invalid)
         return false;
-    if (normPrefix.endsWith('/')) {
-        return normTarget.startsWith(normPrefix) || `${normTarget}/` === normPrefix;
+    if (!pref.path)
+        return true;
+    if (!target.path)
+        return false;
+    if (pref.path.endsWith('/')) {
+        return target.path.startsWith(pref.path) || `${target.path}/` === pref.path;
     }
-    return normTarget === normPrefix || normTarget.startsWith(`${normPrefix}/`);
+    return target.path === pref.path || target.path.startsWith(`${pref.path}/`);
 }
 export function isPathPrefixSubsumed(candidatePrefix, parentPrefixes) {
-    const normCandidate = normalizePathPrefix(candidatePrefix);
-    if (!normCandidate || !Array.isArray(parentPrefixes) || parentPrefixes.length === 0)
+    const cand = canonicalizeRelativePath(candidatePrefix);
+    if (cand.invalid || !cand.path || !Array.isArray(parentPrefixes) || parentPrefixes.length === 0)
         return false;
-    return parentPrefixes.some(parent => isPathCoveredByPrefix(normCandidate, parent));
+    return parentPrefixes.some(parent => isPathCoveredByPrefix(cand.path, parent));
 }
 export function extractScopedHintsFromPrompt(prompt = '') {
     const text = String(prompt || '');
@@ -297,9 +335,11 @@ function normalizeProgentPolicyWithoutDigest(raw, runIdFallback = '') {
     const maxTimeoutMs = maxTimeoutNum !== null && Number.isFinite(maxTimeoutNum) && maxTimeoutNum > 0
         ? Math.floor(maxTimeoutNum)
         : null;
+    const MAX_PROGENT_REAUTH_GRANTS = 64;
     const grants = Array.isArray(src.reauthorizationGrants)
         ? src.reauthorizationGrants
             .filter((g) => g && typeof g === 'object')
+            .slice(-MAX_PROGENT_REAUTH_GRANTS)
             .map((g) => ({
             grantId: String(g.grantId || ''),
             approvalId: String(g.approvalId || ''),
@@ -735,7 +775,10 @@ export function evaluateProgentToolCall(rawPolicy, toolName = '', args = {}, met
                             return fail('arg_regex_mismatch', `Tool "${cleanTool}" argument "${k}" failed Progent pattern predicate.`);
                         }
                     }
-                    catch { }
+                    catch (err) {
+                        logSwallowed('progent-policy:argRegex', err);
+                        return fail('arg_regex_invalid', `Tool "${cleanTool}" has an invalid Progent pattern predicate for argument "${k}".`);
+                    }
                 }
             }
         }
@@ -759,15 +802,19 @@ export function evaluateProgentToolCall(rawPolicy, toolName = '', args = {}, met
         }
     }
     if (WRITE_PATH_TOOLS.has(cleanTool) && Array.isArray(policy.allowedWritePathPrefixes)) {
-        const p = normalizePathPrefix(safeArgs.path || safeArgs.filePath || safeArgs.targetPath || '');
-        if (!p || !isPathPrefixSubsumed(p, policy.allowedWritePathPrefixes)) {
-            return fail('write_path_outside_scope', `Write path "${p || '(empty)'}" is outside Progent allowedWritePathPrefixes.`);
+        const rawPath = safeArgs.path || safeArgs.filePath || safeArgs.targetPath || '';
+        const canon = canonicalizeRelativePath(rawPath);
+        if (canon.invalid || !canon.path || !isPathPrefixSubsumed(canon.path, policy.allowedWritePathPrefixes)) {
+            return fail('write_path_outside_scope', `Write path "${String(rawPath).trim() || '(empty)'}" is outside Progent allowedWritePathPrefixes.`);
         }
     }
     if (READ_PATH_TOOLS.includes(cleanTool) && Array.isArray(policy.allowedReadPathPrefixes)) {
-        const p = normalizePathPrefix(safeArgs.path || safeArgs.filePath || safeArgs.targetPath || '');
-        if (p && !isPathPrefixSubsumed(p, policy.allowedReadPathPrefixes)) {
-            return fail('read_path_outside_scope', `Read path "${p}" is outside Progent allowedReadPathPrefixes.`);
+        const rawPath = safeArgs.path || safeArgs.filePath || safeArgs.targetPath || '';
+        if (String(rawPath).trim()) {
+            const canon = canonicalizeRelativePath(rawPath);
+            if (canon.invalid || !canon.path || !isPathPrefixSubsumed(canon.path, policy.allowedReadPathPrefixes)) {
+                return fail('read_path_outside_scope', `Read path "${String(rawPath).trim()}" is outside Progent allowedReadPathPrefixes.`);
+            }
         }
     }
     const urls = collectToolUrls(safeArgs, meta);
@@ -840,9 +887,56 @@ function normalizeOrigin(raw = '') {
             return '';
         return u.origin;
     }
-    catch {
+    catch (err) {
+        logSwallowed('progent-policy:normalizeOrigin', err);
         return '';
     }
+}
+const FINANCIAL_PRIORITY_KEY_RE = /^(?:paymentintent|method|rail|token|asset|chain|mode|currency|type|action|destination|routing(?:_?number)?|iban|swift|bic|wallet|address|network|channel|scheme|transfer|wire|payout|provider|merchant(?:origin|url)?|origin|url)$/i;
+function collectFinancialHaystackTokens(val, depth = 0, out = [], seen = new WeakSet(), budget = { chars: 0 }) {
+    const MAX_TOKENS = 192;
+    const MAX_CHARS = 16_384;
+    if (depth > 8 || out.length >= MAX_TOKENS || budget.chars >= MAX_CHARS || val === null || val === undefined) {
+        return out;
+    }
+    if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+        const s = String(val).trim().slice(0, 256);
+        if (s) {
+            out.push(s);
+            budget.chars += s.length;
+        }
+        return out;
+    }
+    if (typeof val !== 'object')
+        return out;
+    if (seen.has(val))
+        return out;
+    seen.add(val);
+    if (Array.isArray(val)) {
+        for (let i = 0; i < Math.min(val.length, 64); i += 1) {
+            if (out.length >= MAX_TOKENS || budget.chars >= MAX_CHARS)
+                break;
+            collectFinancialHaystackTokens(val[i], depth + 1, out, seen, budget);
+        }
+        return out;
+    }
+    const entries = Object.entries(val);
+    entries.sort((a, b) => {
+        const ap = FINANCIAL_PRIORITY_KEY_RE.test(a[0]) ? 0 : 1;
+        const bp = FINANCIAL_PRIORITY_KEY_RE.test(b[0]) ? 0 : 1;
+        return ap - bp;
+    });
+    for (const [k, v] of entries.slice(0, 64)) {
+        if (out.length >= MAX_TOKENS || budget.chars >= MAX_CHARS)
+            break;
+        if (k) {
+            const cleanKey = k.slice(0, 128);
+            out.push(cleanKey);
+            budget.chars += cleanKey.length;
+        }
+        collectFinancialHaystackTokens(v, depth + 1, out, seen, budget);
+    }
+    return out;
 }
 export function normalizeScopedPaymentIntent(raw = {}, { allowedMerchants = [], maxCapCents = 25_000 } = {}) {
     const src = raw && typeof raw === 'object' ? raw : {};
@@ -856,15 +950,31 @@ export function normalizeScopedPaymentIntent(raw = {}, { allowedMerchants = [], 
             return { ok: false, error: `Merchant origin "${merchantOrigin}" is not allowlisted.` };
         }
     }
-    let amountCents = Number(src.amountCents);
-    if (!Number.isFinite(amountCents) && Number.isFinite(Number(src.amount))) {
+    const hasAmountCents = src.amountCents !== undefined && src.amountCents !== null && src.amountCents !== '';
+    let amountCents = hasAmountCents ? Number(src.amountCents) : Number.NaN;
+    if (!Number.isFinite(amountCents) &&
+        src.amount !== undefined &&
+        src.amount !== null &&
+        src.amount !== '' &&
+        Number.isFinite(Number(src.amount))) {
         amountCents = Math.round(Number(src.amount) * 100);
     }
     amountCents = Math.trunc(amountCents || 0);
     if (amountCents <= 0) {
         return { ok: false, error: 'Payment amountCents must be greater than zero.' };
     }
-    const effectiveMaxCap = Math.max(100, Math.trunc(Number(src.maxCapCents ?? maxCapCents) || 25_000));
+    const rawPolicyCap = Number(maxCapCents);
+    const policyMaxCap = Number.isFinite(rawPolicyCap)
+        ? Math.max(0, Math.trunc(rawPolicyCap))
+        : 25_000;
+    const hasRequestedCap = src.maxCapCents !== undefined &&
+        src.maxCapCents !== null &&
+        src.maxCapCents !== '' &&
+        Number.isFinite(Number(src.maxCapCents));
+    const requestedCap = hasRequestedCap
+        ? Math.max(0, Math.trunc(Number(src.maxCapCents)))
+        : policyMaxCap;
+    const effectiveMaxCap = Math.min(policyMaxCap, requestedCap);
     if (amountCents > effectiveMaxCap) {
         return {
             ok: false,
@@ -873,9 +983,10 @@ export function normalizeScopedPaymentIntent(raw = {}, { allowedMerchants = [], 
         };
     }
     const currency = String(src.currency || 'USD').trim().toUpperCase().slice(0, 6) || 'USD';
-    const ttlMs = Math.max(60_000, Math.min(3_600_000, Number(src.ttlMs) || 10 * 60_000));
+    const rawTtl = Number(src.ttlMs);
+    const ttlMs = Math.max(60_000, Math.min(3_600_000, Number.isFinite(rawTtl) ? rawTtl : 10 * 60_000));
     const expiresAtIso = String(src.expiresAtIso || new Date(Date.now() + ttlMs).toISOString());
-    const intentId = String(src.intentId || `pi_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`).slice(0, 80);
+    const intentId = String(src.intentId || `pi_${Date.now().toString(36)}_${randomHexToken(4)}`).slice(0, 80);
     return {
         ok: true,
         intent: {
@@ -893,7 +1004,7 @@ export function normalizeScopedPaymentIntent(raw = {}, { allowedMerchants = [], 
 export async function evaluateDeterministicFinancialGuardrail({ toolName = '', args = {}, workspacePolicy = {}, approvalId = '', jobId = '', } = {}) {
     const safeName = String(toolName || '').trim();
     const safeArgs = args && typeof args === 'object' ? args : {};
-    const haystack = `${safeName} ${Object.keys(safeArgs).join(' ')} ${String(safeArgs.rail || '')} ${String(safeArgs.action || '')}`;
+    const haystack = [safeName, ...collectFinancialHaystackTokens(safeArgs)].join(' ');
     for (const rail of PROHIBITED_RAIL_PATTERNS) {
         if (rail.re.test(haystack)) {
             return {
@@ -906,7 +1017,10 @@ export async function evaluateDeterministicFinancialGuardrail({ toolName = '', a
         }
     }
     const isCommerce = COMMERCE_HINT_RE.test(safeName) ||
-        Boolean(safeArgs.merchantOrigin || safeArgs.amountCents !== undefined || safeArgs.paymentIntent);
+        Boolean(safeArgs.merchantOrigin ||
+            safeArgs.amountCents !== undefined ||
+            safeArgs.paymentIntent ||
+            (safeArgs.amount !== undefined && Boolean(safeArgs.url || safeArgs.origin || safeArgs.currency)));
     if (!isCommerce) {
         return {
             decision: 'allow',
@@ -919,7 +1033,8 @@ export async function evaluateDeterministicFinancialGuardrail({ toolName = '', a
         ? safeArgs.paymentIntent
         : {
             merchantOrigin: safeArgs.merchantOrigin || safeArgs.url || safeArgs.origin || '',
-            amountCents: safeArgs.amountCents ?? safeArgs.amount,
+            amountCents: safeArgs.amountCents,
+            amount: safeArgs.amount,
             currency: safeArgs.currency || 'USD',
             description: safeArgs.description || safeArgs.item || safeName,
             maxCapCents,

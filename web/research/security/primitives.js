@@ -73,26 +73,45 @@ export function sha256HexSync(str = '') {
         out += H[i].toString(16).padStart(8, '0');
     return out;
 }
-function sortPlainValue(val, depth = 0) {
+const MAX_CANONICAL_STEPS = 50_000;
+function sortPlainValue(val, depth = 0, seen = new WeakSet(), budget = { steps: 0 }) {
+    if (budget.steps >= MAX_CANONICAL_STEPS)
+        return '[Truncated]';
+    budget.steps += 1;
     if (depth > 24 || val === null || val === undefined)
         return null;
     if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
         return val;
     }
-    if (Array.isArray(val)) {
-        return val.map(item => sortPlainValue(item, depth + 1));
+    if (val instanceof Date) {
+        return Number.isNaN(val.getTime()) ? null : val.toISOString();
     }
     if (typeof val === 'object') {
-        const out = {};
-        const record = val;
-        const keys = Object.keys(record).sort();
-        for (const k of keys) {
-            if (record[k] === undefined || typeof record[k] === 'function' || typeof record[k] === 'symbol') {
-                continue;
+        if (seen.has(val))
+            return '[Circular]';
+        seen.add(val);
+        try {
+            if (Array.isArray(val)) {
+                const arrOut = new Array(val.length);
+                for (let i = 0; i < val.length; i += 1) {
+                    arrOut[i] = sortPlainValue(val[i], depth + 1, seen, budget);
+                }
+                return arrOut;
             }
-            out[k] = sortPlainValue(record[k], depth + 1);
+            const out = {};
+            const record = val;
+            const keys = Object.keys(record).sort();
+            for (const k of keys) {
+                if (record[k] === undefined || typeof record[k] === 'function' || typeof record[k] === 'symbol') {
+                    continue;
+                }
+                out[k] = sortPlainValue(record[k], depth + 1, seen, budget);
+            }
+            return out;
         }
-        return out;
+        finally {
+            seen.delete(val);
+        }
     }
     return String(val);
 }
@@ -119,7 +138,8 @@ export async function sha256HexAsync(input = '') {
  * Runtime-agnostic CSPRNG hex token helper for non-deterministic identifiers.
  */
 export function randomHexToken(byteLen = 5) {
-    const len = Math.max(1, Math.min(64, Math.floor(Number(byteLen) || 5)));
+    const rawLen = Number(byteLen);
+    const len = Math.max(1, Math.min(64, Math.floor(Number.isFinite(rawLen) ? rawLen : 5)));
     const buf = new Uint8Array(len);
     globalThis.crypto.getRandomValues(buf);
     let hex = '';

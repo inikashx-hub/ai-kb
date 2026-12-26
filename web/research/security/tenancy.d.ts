@@ -11,8 +11,11 @@ export interface TenantQuotaSummary {
     max24hTotal?: number;
     used24hTotal?: number;
 }
+export declare const DEFAULT_MAX_CONCURRENT_RUNS = 8;
+export declare const DEFAULT_BYOK_MAX_CONCURRENT_RUNS = 32;
 export interface TenantQuotaPolicy {
     maxConcurrentRuns?: number;
+    maxByokConcurrentRuns?: number;
     max5hTotal?: number;
     max24hTotal?: number;
 }

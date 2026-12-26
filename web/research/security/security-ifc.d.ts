@@ -453,7 +453,9 @@ export declare function addIfcDeclassificationToState(rawState?: unknown, declas
         brokerSignature: string;
     }[];
 };
-export declare function extractArtifactIdsFromArgs(args?: unknown, depth?: number): string[];
+export declare function extractArtifactIdsFromArgs(args?: unknown, depth?: number, seen?: WeakSet<object>, budget?: {
+    steps: number;
+}): string[];
 export declare function evaluateIfcToolFlow({ toolName, args, effectClasses, meta, resolvedVarTags, ifcState, }?: {
     toolName?: string;
     args?: Record<string, unknown>;

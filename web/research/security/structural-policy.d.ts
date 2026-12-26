@@ -616,6 +616,8 @@ export interface MutatingToolPreviewReceipt {
     approvalBindingDigestSha256: string;
     externalStateEpoch: string;
     commitDigestSha256: string;
+    previewContentDigestSha256?: string;
+    commitSignature?: string;
     verdicts: {
         camel: {
             hasHandles: boolean;
@@ -657,8 +659,8 @@ export interface MutatingToolPreviewReceipt {
     hardBlocked: boolean;
     createdAt: string;
 }
-export declare function buildMutatingToolPreviewReceipt({ receiptId, jobId, runId, approvalId, toolName, rawToolName, args, resolvedPreviewArgs, capabilityVars, policy, capabilityFlow, dlp, finGuard, libosAdmission, standingEligible, externalStateEpoch, nowMs, }?: Record<string, any>): Promise<MutatingToolPreviewReceipt>;
-export declare function verifyMutatingToolCommitReceipt({ receipt, jobId, runId, approvalId, toolName, args, submittedArgDigestSha256, submittedCommitDigest, externalStateEpoch, allowEditedArgs, }?: {
+export declare function buildMutatingToolPreviewReceipt({ receiptId, jobId, runId, approvalId, toolName, rawToolName, args, resolvedPreviewArgs, capabilityVars, policy, capabilityFlow, dlp, finGuard, libosAdmission, standingEligible, externalStateEpoch, hmacSecret, nowMs, }?: Record<string, any>): Promise<MutatingToolPreviewReceipt>;
+export declare function verifyMutatingToolCommitReceipt({ receipt, jobId, runId, approvalId, toolName, args, submittedArgDigestSha256, submittedCommitDigest, externalStateEpoch, allowEditedArgs, hmacSecret, requireSignature, }?: {
     receipt?: MutatingToolPreviewReceipt | any;
     jobId?: string;
     runId?: string;
@@ -669,6 +671,8 @@ export declare function verifyMutatingToolCommitReceipt({ receipt, jobId, runId,
     submittedCommitDigest?: string;
     externalStateEpoch?: string;
     allowEditedArgs?: boolean;
+    hmacSecret?: string;
+    requireSignature?: boolean;
 }): Promise<{
     ok: boolean;
     status: number;

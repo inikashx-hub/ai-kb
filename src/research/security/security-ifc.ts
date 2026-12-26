@@ -732,13 +732,17 @@ export function addIfcDeclassificationToState(rawState: unknown = null, declassi
 
 const ARTIFACT_ID_IN_TEXT_RE = /\b(?:capart_[a-zA-Z0-9_-]{4,80}|art[a-z0-9_-]{3,80}|artca_[a-zA-Z0-9_-]{4,80}|artdecl_[a-zA-Z0-9_-]{4,80})\b/g;
 
+const MAX_ARTIFACT_SCAN_STEPS = 512;
+
 export function extractArtifactIdsFromArgs(
   args: unknown = {},
   depth = 0,
-  seen: WeakSet<object> = new WeakSet()
+  seen: WeakSet<object> = new WeakSet(),
+  budget: { steps: number } = { steps: 0 }
 ): string[] {
   const out = new Set<string>();
-  if (depth > 8 || args === null || args === undefined) return [];
+  if (depth > 8 || budget.steps >= MAX_ARTIFACT_SCAN_STEPS || args === null || args === undefined) return [];
+  budget.steps += 1;
   if (typeof args === 'string') {
     const matches = args.match(ARTIFACT_ID_IN_TEXT_RE);
     if (matches) {
@@ -752,12 +756,14 @@ export function extractArtifactIdsFromArgs(
     try {
       if (Array.isArray(args)) {
         for (const item of args) {
-          for (const m of extractArtifactIdsFromArgs(item, depth + 1, seen)) out.add(m);
+          if (budget.steps >= MAX_ARTIFACT_SCAN_STEPS) break;
+          for (const m of extractArtifactIdsFromArgs(item, depth + 1, seen, budget)) out.add(m);
         }
         return Array.from(out);
       }
       for (const val of Object.values(args)) {
-        for (const m of extractArtifactIdsFromArgs(val, depth + 1, seen)) out.add(m);
+        if (budget.steps >= MAX_ARTIFACT_SCAN_STEPS) break;
+        for (const m of extractArtifactIdsFromArgs(val, depth + 1, seen, budget)) out.add(m);
       }
       return Array.from(out);
     } finally {

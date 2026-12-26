@@ -78,9 +78,16 @@ export declare function parseInboundInjectionAuditResult(raw: any): {
     confidence: number;
     reason: string;
 };
+interface TextLeaf {
+    path: string;
+    text: string;
+}
 export declare function decodeObfuscatedPayloads(rawText?: string): string[];
 export declare function scrubSecretsFromText(text?: string, knownSecrets?: string[]): string;
-export declare function inspectOutboundPayloadDlp(toolName?: string, args?: Record<string, any>): OutboundDlpResult;
+export declare function inspectOutboundPayloadDlp(toolName?: string, args?: Record<string, any>, precomputed?: {
+    leaves: TextLeaf[];
+    decodedByLeaf: string[][];
+}): OutboundDlpResult;
 export declare function inspectStreamingPayloadDlp({ method, url, headers, bodyText, allowedDomains, }?: {
     method?: string;
     url?: string;
@@ -109,7 +116,10 @@ export declare function assessMemoryPoisoningRisk(noteText?: string, { existingM
     riskScore: number;
     reasons: string[];
 };
-export declare function inspectToolArgumentSecurity(toolName?: string, args?: Record<string, any>): {
+export declare function inspectToolArgumentSecurity(toolName?: string, args?: Record<string, any>, precomputed?: {
+    leaves: TextLeaf[];
+    decodedByLeaf: string[][];
+}): {
     safe: boolean;
     findings: {
         id: string;

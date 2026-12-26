@@ -220,29 +220,60 @@ export function isUrlPrefixCovered(url: unknown, allowedPrefixes: unknown[]): bo
   return false;
 }
 
+function canonicalizeRelativePath(val: unknown): { path: string; invalid: boolean } {
+  const raw = String(val ?? '').trim();
+  if (!raw) return { path: '', invalid: false };
+  if (raw.includes('\0')) return { path: '', invalid: true };
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    decoded = raw;
+  }
+  if (decoded.includes('\0')) return { path: '', invalid: true };
+  const slashNorm = raw.replace(/\\/g, '/');
+  const hadTrailingSlash = slashNorm.endsWith('/');
+  const rawSegments = slashNorm.split('/');
+  const parts: string[] = [];
+  for (const seg of rawSegments) {
+    if (!seg || seg === '.') continue;
+    const lowerSeg = seg.toLowerCase();
+    if (seg === '..' || lowerSeg === '%2e%2e' || lowerSeg === '.%2e' || lowerSeg === '%2e.') {
+      if (parts.length === 0) return { path: '', invalid: true };
+      parts.pop();
+      continue;
+    }
+    if (lowerSeg.includes('%2f') || lowerSeg.includes('%5c')) {
+      return { path: '', invalid: true };
+    }
+    parts.push(seg);
+  }
+  if (parts.length === 0) return { path: '', invalid: false };
+  return { path: `${parts.join('/')}${hadTrailingSlash ? '/' : ''}`, invalid: false };
+}
+
 export function normalizePathPrefix(val: unknown): string {
-  const raw = String(val ?? '').trim().replace(/\\/g, '/');
-  if (!raw) return '';
-  const stripped = raw.replace(/^\.\//, '').replace(/^\/+/, '').replace(/\/{2,}/g, '/');
-  if (!stripped || stripped === '.') return '';
-  return stripped;
+  const canon = canonicalizeRelativePath(val);
+  if (canon.invalid || !canon.path) return '';
+  return canon.path;
 }
 
 export function isPathCoveredByPrefix(targetPath: unknown, prefix: unknown): boolean {
-  const normTarget = normalizePathPrefix(targetPath);
-  const normPrefix = normalizePathPrefix(prefix);
-  if (!normPrefix) return true;
-  if (!normTarget) return false;
-  if (normPrefix.endsWith('/')) {
-    return normTarget.startsWith(normPrefix) || `${normTarget}/` === normPrefix;
+  const target = canonicalizeRelativePath(targetPath);
+  const pref = canonicalizeRelativePath(prefix);
+  if (target.invalid || pref.invalid) return false;
+  if (!pref.path) return true;
+  if (!target.path) return false;
+  if (pref.path.endsWith('/')) {
+    return target.path.startsWith(pref.path) || `${target.path}/` === pref.path;
   }
-  return normTarget === normPrefix || normTarget.startsWith(`${normPrefix}/`);
+  return target.path === pref.path || target.path.startsWith(`${pref.path}/`);
 }
 
 export function isPathPrefixSubsumed(candidatePrefix: unknown, parentPrefixes: unknown[]): boolean {
-  const normCandidate = normalizePathPrefix(candidatePrefix);
-  if (!normCandidate || !Array.isArray(parentPrefixes) || parentPrefixes.length === 0) return false;
-  return parentPrefixes.some(parent => isPathCoveredByPrefix(normCandidate, parent));
+  const cand = canonicalizeRelativePath(candidatePrefix);
+  if (cand.invalid || !cand.path || !Array.isArray(parentPrefixes) || parentPrefixes.length === 0) return false;
+  return parentPrefixes.some(parent => isPathCoveredByPrefix(cand.path, parent));
 }
 
 export function extractScopedHintsFromPrompt(prompt = ''): {
@@ -375,9 +406,11 @@ function normalizeProgentPolicyWithoutDigest(
       ? Math.floor(maxTimeoutNum)
       : null;
 
+  const MAX_PROGENT_REAUTH_GRANTS = 64;
   const grants: ProgentReauthGrant[] = Array.isArray(src.reauthorizationGrants)
     ? src.reauthorizationGrants
         .filter((g: any) => g && typeof g === 'object')
+        .slice(-MAX_PROGENT_REAUTH_GRANTS)
         .map((g: any) => ({
           grantId: String(g.grantId || ''),
           approvalId: String(g.approvalId || ''),
@@ -889,6 +922,7 @@ export function evaluateProgentToolCall(
             }
           } catch (err) {
             logSwallowed('progent-policy:argRegex', err);
+            return fail('arg_regex_invalid', `Tool "${cleanTool}" has an invalid Progent pattern predicate for argument "${k}".`);
           }
         }
       }
@@ -915,16 +949,23 @@ export function evaluateProgentToolCall(
   }
 
   if (WRITE_PATH_TOOLS.has(cleanTool) && Array.isArray(policy.allowedWritePathPrefixes)) {
-    const p = normalizePathPrefix(safeArgs.path || safeArgs.filePath || safeArgs.targetPath || '');
-    if (!p || !isPathPrefixSubsumed(p, policy.allowedWritePathPrefixes)) {
-      return fail('write_path_outside_scope', `Write path "${p || '(empty)'}" is outside Progent allowedWritePathPrefixes.`);
+    const rawPath = safeArgs.path || safeArgs.filePath || safeArgs.targetPath || '';
+    const canon = canonicalizeRelativePath(rawPath);
+    if (canon.invalid || !canon.path || !isPathPrefixSubsumed(canon.path, policy.allowedWritePathPrefixes)) {
+      return fail(
+        'write_path_outside_scope',
+        `Write path "${String(rawPath).trim() || '(empty)'}" is outside Progent allowedWritePathPrefixes.`
+      );
     }
   }
 
   if (READ_PATH_TOOLS.includes(cleanTool) && Array.isArray(policy.allowedReadPathPrefixes)) {
-    const p = normalizePathPrefix(safeArgs.path || safeArgs.filePath || safeArgs.targetPath || '');
-    if (p && !isPathPrefixSubsumed(p, policy.allowedReadPathPrefixes)) {
-      return fail('read_path_outside_scope', `Read path "${p}" is outside Progent allowedReadPathPrefixes.`);
+    const rawPath = safeArgs.path || safeArgs.filePath || safeArgs.targetPath || '';
+    if (String(rawPath).trim()) {
+      const canon = canonicalizeRelativePath(rawPath);
+      if (canon.invalid || !canon.path || !isPathPrefixSubsumed(canon.path, policy.allowedReadPathPrefixes)) {
+        return fail('read_path_outside_scope', `Read path "${String(rawPath).trim()}" is outside Progent allowedReadPathPrefixes.`);
+      }
     }
   }
 

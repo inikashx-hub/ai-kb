@@ -612,26 +612,70 @@ export function computeNextRoutineRunMs(routine: any, nowMs = Date.now()): numbe
   if (kind === 'cron') {
     const parsed = parseCronExpression(val);
     if (!parsed) return 0;
-    const baseYear = localNow.getUTCFullYear();
-    const baseMonth = localNow.getUTCMonth();
-    const baseDate = localNow.getUTCDate();
     const sortedHours = Array.from(parsed.hour.set).sort((a, b) => a - b);
     const sortedMins = Array.from(parsed.minute.set).sort((a, b) => a - b);
-    for (let dayOffset = 0; dayOffset <= 366; dayOffset++) {
-      const d = new Date(Date.UTC(baseYear, baseMonth, baseDate + dayOffset, 0, 0, 0, 0));
-      const month1 = d.getUTCMonth() + 1;
-      if (!parsed.month.set.has(month1)) continue;
-      const dom = d.getUTCDate();
-      const dow = d.getUTCDay();
-      const domOk = parsed.dom.set.has(dom);
-      const dowOk = parsed.dow.set.has(dow);
-      const dayMatches = (!parsed.dom.any && !parsed.dow.any) ? (domOk || dowOk) : (domOk && dowOk);
-      if (!dayMatches) continue;
-      for (const h of sortedHours) {
-        for (const m of sortedMins) {
-          const candidateUtcMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), dom, h, m, 0, 0) - offsetMs;
-          if (candidateUtcMs > nowMs + 5_000) return candidateUtcMs;
+    if (sortedHours.length === 0 || sortedMins.length === 0 || parsed.month.set.size === 0) {
+      return 0;
+    }
+
+    const MAX_DAYS_BY_MONTH = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if (parsed.dow.any) {
+      let hasValidDate = false;
+      for (const m1 of parsed.month.set) {
+        const maxD = MAX_DAYS_BY_MONTH[m1] || 0;
+        for (const dom of parsed.dom.set) {
+          if (dom >= 1 && dom <= maxD) {
+            hasValidDate = true;
+            break;
+          }
         }
+        if (hasValidDate) break;
+      }
+      if (!hasValidDate) return 0;
+    }
+
+    const startYear = localNow.getUTCFullYear();
+    const startMonth = localNow.getUTCMonth();
+    const startDate = localNow.getUTCDate();
+    const startHour = localNow.getUTCHours();
+    const startMin = localNow.getUTCMinutes();
+    const minCandidateUtcMs = nowMs + 5_000;
+
+    let y = startYear;
+    let m = startMonth;
+    for (let monthStep = 0; monthStep <= 48; monthStep++) {
+      const month1 = m + 1;
+      if (!parsed.month.set.has(month1)) {
+        m++;
+        if (m >= 12) {
+          m = 0;
+          y++;
+        }
+        continue;
+      }
+      const daysInMonth = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+      const firstDom = monthStep === 0 ? startDate : 1;
+      for (let dom = firstDom; dom <= daysInMonth; dom++) {
+        const dow = new Date(Date.UTC(y, m, dom)).getUTCDay();
+        const domOk = parsed.dom.set.has(dom);
+        const dowOk = parsed.dow.set.has(dow);
+        const dayMatches = (!parsed.dom.any && !parsed.dow.any) ? (domOk || dowOk) : (domOk && dowOk);
+        if (!dayMatches) continue;
+        const isToday = monthStep === 0 && dom === startDate;
+        for (const h of sortedHours) {
+          if (isToday && h < startHour) continue;
+          const minFloor = isToday && h === startHour ? startMin : 0;
+          for (const min of sortedMins) {
+            if (min < minFloor) continue;
+            const candidateUtcMs = Date.UTC(y, m, dom, h, min, 0, 0) - offsetMs;
+            if (candidateUtcMs > minCandidateUtcMs) return candidateUtcMs;
+          }
+        }
+      }
+      m++;
+      if (m >= 12) {
+        m = 0;
+        y++;
       }
     }
     return 0;
@@ -700,9 +744,9 @@ export function normalizeRoutineRunRecord(raw: any = {}, nowMs = Date.now()) {
   if (Array.isArray(src.toolCalls)) {
     toolCalls = src.toolCalls;
   } else if (typeof src.toolCallsJson === 'string' && src.toolCallsJson.trim()) {
-    try { toolCalls = JSON.parse(src.toolCallsJson); } catch {}
+    try { toolCalls = JSON.parse(src.toolCallsJson); } catch (err) { console.warn('[duet-routines] invalid toolCallsJson:', err); }
   } else if (typeof src.tool_calls_json === 'string' && src.tool_calls_json.trim()) {
-    try { toolCalls = JSON.parse(src.tool_calls_json); } catch {}
+    try { toolCalls = JSON.parse(src.tool_calls_json); } catch (err) { console.warn('[duet-routines] invalid tool_calls_json:', err); }
   }
   const outputText = String(src.outputText ?? src.output_text ?? '').slice(0, 48_000);
   return {
@@ -1144,15 +1188,25 @@ export function recordQuotaEventToLog(rawEvents: any[] = [], evt: any = {}, nowM
   if (creditKey && list.some(existing => existing.creditKey === creditKey)) {
     return list;
   }
-  list.push({
-    ts: Math.trunc(Number(evt?.ts || nowMs)),
+  const cutoff = Number(nowMs) - DEFAULT_QUOTA_POLICY.window24hMs;
+  const ts = Math.trunc(Number(evt?.ts || nowMs));
+  if (!Number.isFinite(ts) || ts < cutoff || ts > Number(nowMs) + 60_000) {
+    return list;
+  }
+  const entry: QuotaLogEvent = {
+    ts,
     kind: evt?.kind === 'autonomous' ? 'autonomous' : 'interactive',
     model: String(evt?.model || '').slice(0, 64),
     routineId: String(evt?.routineId || '').slice(0, 48),
     role: String(evt?.role || '').slice(0, 24),
     ...(creditKey ? { creditKey } : {}),
-  });
-  return normalizeQuotaLog(list, nowMs);
+  };
+  let insertIdx = list.length;
+  while (insertIdx > 0 && list[insertIdx - 1].ts > entry.ts) {
+    insertIdx -= 1;
+  }
+  list.splice(insertIdx, 0, entry);
+  return list.length > 600 ? list.slice(-600) : list;
 }
 
 export function summarizeQuotaUsage(rawEvents: any[] = [], policyInput: any = {}, nowMs = Date.now()) {
@@ -2161,7 +2215,7 @@ export function isCodePackRoutine(routine: any): boolean {
   let ev: any = {};
   if (rawEv && typeof rawEv === 'object') ev = rawEv;
   else if (typeof rawEv === 'string' && rawEv.trim()) {
-    try { ev = JSON.parse(rawEv); } catch {}
+    try { ev = JSON.parse(rawEv); } catch (err) { console.warn('[duet-routines] invalid event_source_json:', err); }
   }
   const provider = String(ev?.provider || '').toLowerCase();
   return provider === 'github' || provider === 'ci' || provider === 'regression';
@@ -2341,7 +2395,7 @@ export function matchesCodeRoutineTrigger(routine: any, event: Partial<CodeRouti
   let src: any = {};
   if (rawEv && typeof rawEv === 'object') src = rawEv;
   else if (typeof rawEv === 'string' && rawEv.trim()) {
-    try { src = JSON.parse(rawEv); } catch {}
+    try { src = JSON.parse(rawEv); } catch (err) { console.warn('[duet-routines] invalid event_source_json:', err); }
   }
   const evSrc = normalizeRoutineEventSource(src);
   const evProvider = String(event.provider || '').toLowerCase();

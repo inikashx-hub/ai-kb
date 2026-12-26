@@ -1,4 +1,4 @@
 // Barrel module preserving full Workflow-Lineage Authorization Consistency (RAC) + MindGuard DDG API.
 export { RAC_VERSION, RAC_GENESIS_DIGEST, RAC_TRUST_ZONES, RAC_PRIVILEGE_TIERS, createEmptyDecisionGraph, normalizeRacTrustZone, minRacTrustZone, normalizePrivilegeTier, normalizeRacPolicyConfig, createInitialRacState, normalizeRacState, verifyRacStateIntegrity, classifyRacToolNode, evaluateRacStepAuthorization, commitRacStepOutcome, reanchorRacLineage, renderRacLineageSummary, buildRacInspectionReport, } from "./rac-core.js";
-export * from "./rac-mindguard-ddg.js";
+export { analyzeMetadataForDdgPoisoning, analyzeTextForDdgPoisoning, recordDdgObservation, evaluateAndRecordDdgInvocation, } from "./rac-mindguard-ddg.js";
 //# sourceMappingURL=rac-lineage.js.map

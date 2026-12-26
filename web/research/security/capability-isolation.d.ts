@@ -410,7 +410,7 @@ export interface HandleMatch {
 /**
  * Recursively scan tool arguments for symbolic `$cap_var_*` capability handles.
  */
-export declare function extractCapabilityHandlesFromArgs(args?: any, depth?: number, prefixPath?: string): {
+export declare function extractCapabilityHandlesFromArgs(args?: any, depth?: number, prefixPath?: string, seen?: WeakSet<object>): {
     handles: string[];
     matches: HandleMatch[];
 };

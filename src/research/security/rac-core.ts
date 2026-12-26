@@ -338,11 +338,26 @@ export function createEmptyDecisionGraph(): DecisionDependenceGraph {
   };
 }
 
+function capDdgNodesPreservingPoisoned(rawNodes: DdgNode[]): DdgNode[] {
+  if (!Array.isArray(rawNodes)) return [];
+  if (rawNodes.length <= MAX_DDG_NODES) return rawNodes;
+  const poisoned: DdgNode[] = [];
+  const clean: DdgNode[] = [];
+  for (const node of rawNodes) {
+    if (node?.poisoned) poisoned.push(node);
+    else clean.push(node);
+  }
+  const keptPoisoned = poisoned.slice(-MAX_DDG_NODES);
+  const cleanBudget = Math.max(0, MAX_DDG_NODES - keptPoisoned.length);
+  const keptClean = cleanBudget > 0 ? clean.slice(-cleanBudget) : [];
+  return [...keptPoisoned, ...keptClean].sort((a, b) => a.seq - b.seq);
+}
+
 export function recomputeDdgStats(
   graph: DecisionDependenceGraph,
   latencyUs = graph.stats?.lastCheckLatencyUs || 0
 ): DecisionDependenceGraph {
-  const nodes = Array.isArray(graph.nodes) ? graph.nodes.slice(-MAX_DDG_NODES) : [];
+  const nodes = capDdgNodesPreservingPoisoned(Array.isArray(graph.nodes) ? graph.nodes : []);
   const edges = Array.isArray(graph.edges) ? graph.edges.slice(-MAX_DDG_EDGES) : [];
   const blockedEdges = Array.isArray(graph.blockedEdges) ? graph.blockedEdges.slice(-MAX_DDG_BLOCKED_EDGES) : [];
   const poisonedNodeIds = Array.from(
@@ -376,7 +391,7 @@ export function normalizeDecisionGraph(raw: unknown): DecisionDependenceGraph {
   const rawEdges = Array.isArray(src.edges) ? src.edges : [];
   const rawBlocked = Array.isArray(src.blockedEdges) ? src.blockedEdges : [];
   const rawStats = src.stats && typeof src.stats === 'object' ? (src.stats as Record<string, unknown>) : null;
-  const nodes: DdgNode[] = rawNodes.slice(-MAX_DDG_NODES).map((item: unknown, idx: number) => {
+  const allNodes: DdgNode[] = rawNodes.map((item: unknown, idx: number) => {
     const n = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
     return {
       seq: Number(n.seq || idx + 1),
@@ -395,6 +410,7 @@ export function normalizeDecisionGraph(raw: unknown): DecisionDependenceGraph {
       timestampMs: Number(n.timestampMs || 0),
     };
   });
+  const nodes = capDdgNodesPreservingPoisoned(allNodes);
   const edges: DdgEdge[] = rawEdges.slice(-MAX_DDG_EDGES).map((item: unknown, idx: number) => {
     const e = item && typeof item === 'object' ? (item as Record<string, unknown>) : {};
     return {
@@ -541,7 +557,7 @@ export function normalizePrivilegeTier(tier: unknown, fallback: RacPrivilegeTier
 export function normalizeRacPolicyConfig(raw: unknown = {}): RacPolicyConfig {
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   return {
-    maxLineageDepth: clampInt(r.maxLineageDepth, 48, 2, 240),
+    maxLineageDepth: clampInt(r.maxLineageDepth, 48, 2, MAX_RETAINED_NODES),
     maxDistinctConnectors: clampInt(r.maxDistinctConnectors, 6, 1, 32),
     allowSameConnectorReadsAfterUntrusted: r.allowSameConnectorReadsAfterUntrusted !== false,
     allowCrossConnectorReads: r.allowCrossConnectorReads === true,
@@ -1426,6 +1442,9 @@ export function commitRacStepOutcome(
   commitReq: RacCommitRequest
 ): RacLineageState {
   const integrity = verifyRacStateIntegrity(rawState ?? null);
+  if (rawState !== null && rawState !== undefined && !integrity.ok) {
+    throw new Error(integrity.reason || 'RAC fail-closed: cannot commit step onto tampered or invalid lineage state.');
+  }
   const prev = integrity.state;
 
   const classification = classifyRacToolNode(commitReq?.toolName || '', {
@@ -1611,6 +1630,9 @@ export function reanchorRacLineage(
   } = {}
 ): RacLineageState {
   const integrity = verifyRacStateIntegrity(rawState ?? null);
+  if (rawState !== null && rawState !== undefined && !integrity.ok) {
+    throw new Error(integrity.reason || 'RAC fail-closed: cannot re-anchor tampered or invalid lineage state.');
+  }
   const prev = integrity.state;
   const seq = prev.stats.totalSteps + 1;
   const ts = Date.now();

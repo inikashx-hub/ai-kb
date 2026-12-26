@@ -149,10 +149,11 @@ export declare function listConnectVaults({ host, token, fetchImpl, }?: {
     id: string;
     name: string;
 }[]>;
-export declare function listConnectItems({ host, token, vaultId, fetchImpl, }?: {
+export declare function listConnectItems({ host, token, vaultId, maxItems, fetchImpl, }?: {
     host?: string;
     token?: string;
     vaultId?: string;
+    maxItems?: number;
     fetchImpl?: typeof fetch;
 }): Promise<{
     id: string;

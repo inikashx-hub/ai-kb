@@ -26,6 +26,8 @@ import {
   computeNextRoutineRunMs,
   concatBytes,
   createSignedSessionToken,
+  decodeCbor,
+  derEcdsaToP1363,
   encryptWebPushPayload,
   filterToolDeclarationsByScope,
   formatSessionCookieHeader,
@@ -826,5 +828,320 @@ test('ProAct: candidate scoring, budget planning, freshness dedup, and query evi
   assert.match(sel.summaryText, /RBI MPC|Monetary Policy/i);
 });
 
+test('Phase-3 P1: CSRF origin check fails closed without Origin/Referer even with X-Requested-With', () => {
+  const res = verifyCookieRequestOrigin(
+    { 'x-requested-with': 'XMLHttpRequest', host: 'localhost:3000' },
+    ['http://localhost:3000']
+  );
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, 'missing_origin');
+});
 
+test('Phase-3 P1: WebAuthn registration and assertion fail closed when expectedOrigins is empty or invalid', async () => {
+  const kp = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', kp.publicKey));
+  const coseBytes = encodeCborSimple(
+    new Map([
+      [1, 2],
+      [3, -7],
+      [-1, 1],
+      [-2, rawPub.slice(1, 33)],
+      [-3, rawPub.slice(33, 65)],
+    ])
+  );
+  const rpIdHash = await sha256Bytes('localhost');
+  const credId = Uint8Array.from([9, 8, 7, 6, 5, 4, 3, 2]);
+  const authDataReg = concatBytes(
+    rpIdHash,
+    Uint8Array.of(0x41),
+    Uint8Array.of(0, 0, 0, 1),
+    new Uint8Array(16),
+    Uint8Array.of(0, credId.length),
+    credId,
+    coseBytes
+  );
+  const attObj = encodeCborSimple({ fmt: 'none', attStmt: {}, authData: authDataReg });
+  const regClientData = bytesToBase64Url(
+    utf8ToBytes(
+      JSON.stringify({
+        type: 'webauthn.create',
+        challenge: 'ch-p1-reg',
+        origin: 'http://localhost:3000',
+      })
+    )
+  );
 
+  for (const badOrigins of [[], ['not-a-valid-url']]) {
+    const regFail = await verifyPasskeyRegistrationResponse({
+      clientDataJSONB64U: regClientData,
+      attestationObjectB64U: bytesToBase64Url(attObj),
+      expectedChallenge: 'ch-p1-reg',
+      expectedOrigins: badOrigins,
+      expectedRpIds: ['localhost'],
+    });
+    assert.equal(regFail.ok, false);
+    assert.match(regFail.error, /No allowed WebAuthn origins configured/i);
+  }
+
+  const validReg = await verifyPasskeyRegistrationResponse({
+    clientDataJSONB64U: regClientData,
+    attestationObjectB64U: bytesToBase64Url(attObj),
+    expectedChallenge: 'ch-p1-reg',
+    expectedOrigins: ['http://localhost:3000'],
+    expectedRpIds: ['localhost'],
+  });
+  assert.equal(validReg.ok, true);
+
+  const assertClientData = utf8ToBytes(
+    JSON.stringify({
+      type: 'webauthn.get',
+      challenge: 'ch-p1-assert',
+      origin: 'http://localhost:3000',
+    })
+  );
+  const authDataAssert = concatBytes(rpIdHash, Uint8Array.of(0x01), Uint8Array.of(0, 0, 0, 2));
+  const rawSig = new Uint8Array(
+    await globalThis.crypto.subtle.sign(
+      { name: 'ECDSA', hash: 'SHA-256' },
+      kp.privateKey,
+      concatBytes(authDataAssert, await sha256Bytes(assertClientData))
+    )
+  );
+  const assertFail = await verifyPasskeyAssertionResponse({
+    clientDataJSONB64U: bytesToBase64Url(assertClientData),
+    authenticatorDataB64U: bytesToBase64Url(authDataAssert),
+    signatureB64U: bytesToBase64Url(p1363ToDerEcdsa(rawSig)),
+    expectedChallenge: 'ch-p1-assert',
+    expectedOrigins: [],
+    expectedRpIds: ['localhost'],
+    publicKeySpki: validReg.publicKeySpki,
+    algorithm: validReg.algorithm,
+    previousSignCount: 1,
+  });
+  assert.equal(assertFail.ok, false);
+  assert.match(assertFail.error, /No allowed WebAuthn origins configured/i);
+});
+
+test('Phase-3 P1: decodeCbor enforces bounds, safe integer, depth, item limits, and rejects floats', () => {
+  // Truncated uint length headers (additional 24, 25, 26, 27)
+  assert.throws(() => decodeCbor(Uint8Array.of(24)), /Unexpected end of CBOR input/);
+  assert.throws(() => decodeCbor(Uint8Array.of(25, 0x01)), /Unexpected end of CBOR input/);
+  assert.throws(() => decodeCbor(Uint8Array.of(26, 0x00, 0x01)), /Unexpected end of CBOR input/);
+  assert.throws(() => decodeCbor(Uint8Array.of(27, 0, 0, 0, 1)), /Unexpected end of CBOR input/);
+
+  // Truncated byte string and text string
+  assert.throws(() => decodeCbor(Uint8Array.of(0x45, 1, 2)), /Unexpected end of CBOR input/);
+  assert.throws(() => decodeCbor(Uint8Array.of(0x65, 65, 66)), /Unexpected end of CBOR input/);
+
+  // uint64 exceeding Number.MAX_SAFE_INTEGER
+  assert.throws(
+    () => decodeCbor(Uint8Array.of(27, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00)),
+    /MAX_SAFE_INTEGER/
+  );
+
+  // Oversized array / map length headers
+  assert.throws(() => decodeCbor(Uint8Array.of(0x99, 0x27, 0x11)), /array length exceeds limit/);
+  assert.throws(() => decodeCbor(Uint8Array.of(0xb9, 0x27, 0x11)), /map length exceeds limit/);
+
+  // Excessive nesting depth (> 32)
+  const deepBytes = new Uint8Array(35);
+  deepBytes.fill(0x81, 0, 34); // array of length 1
+  deepBytes[34] = 0x00;
+  assert.throws(() => decodeCbor(deepBytes), /nesting depth limit exceeded/);
+
+  // Unsupported major 7 floats (half, single, double)
+  assert.throws(() => decodeCbor(Uint8Array.of(0xf9, 0x3c, 0x00)), /Unsupported CBOR major type 7\/25/);
+  assert.throws(() => decodeCbor(Uint8Array.of(0xfa, 0x3f, 0x80, 0x00, 0x00)), /Unsupported CBOR major type 7\/26/);
+  assert.throws(
+    () => decodeCbor(Uint8Array.of(0xfb, 0x3f, 0xf0, 0, 0, 0, 0, 0, 0)),
+    /Unsupported CBOR major type 7\/27/
+  );
+
+  // Valid CBOR still decodes cleanly
+  assert.deepEqual(decodeCbor(encodeCborSimple({ a: 1, b: 'ok' })), { a: 1, b: 'ok' });
+});
+
+test('Phase-3 P1: computeNextRoutineRunMs fast-fails impossible crons and scans valid schedules accurately', () => {
+  const baseMs = Date.UTC(2026, 5, 1, 10, 30, 0, 0); // 2026-06-01T10:30:00Z (Mon)
+
+  const t0 = performance.now();
+  const feb31 = computeNextRoutineRunMs(
+    { enabled: true, scheduleKind: 'cron', scheduleValue: '0 0 31 2 *', timezoneOffsetMin: 0 },
+    baseMs
+  );
+  const apr31 = computeNextRoutineRunMs(
+    { enabled: true, scheduleKind: 'cron', scheduleValue: '0 0 31 4 *', timezoneOffsetMin: 0 },
+    baseMs
+  );
+  const elapsedMs = performance.now() - t0;
+  assert.equal(feb31, 0);
+  assert.equal(apr31, 0);
+  assert.ok(elapsedMs < 50, `Expected impossible cron check < 50ms, got ${elapsedMs.toFixed(2)}ms`);
+
+  // Same-day future minute skips past hours/minutes cleanly
+  assert.equal(
+    computeNextRoutineRunMs(
+      { enabled: true, scheduleKind: 'cron', scheduleValue: '45 10 * * *', timezoneOffsetMin: 0 },
+      baseMs
+    ),
+    Date.UTC(2026, 5, 1, 10, 45, 0, 0)
+  );
+  assert.equal(
+    computeNextRoutineRunMs(
+      { enabled: true, scheduleKind: 'cron', scheduleValue: '30 10 * * *', timezoneOffsetMin: 0 },
+      baseMs
+    ),
+    Date.UTC(2026, 5, 2, 10, 30, 0, 0)
+  );
+
+  // Cross-year rollover
+  assert.equal(
+    computeNextRoutineRunMs(
+      { enabled: true, scheduleKind: 'cron', scheduleValue: '0 9 1 1 *', timezoneOffsetMin: 0 },
+      baseMs
+    ),
+    Date.UTC(2027, 0, 1, 9, 0, 0, 0)
+  );
+
+  // Leap day found within 48 months
+  assert.equal(
+    computeNextRoutineRunMs(
+      { enabled: true, scheduleKind: 'cron', scheduleValue: '0 0 29 2 *', timezoneOffsetMin: 0 },
+      baseMs
+    ),
+    Date.UTC(2028, 1, 29, 0, 0, 0, 0)
+  );
+
+  // Preserves cron OR semantics when both dom and dow are specified (Mon Feb 1, 2027)
+  assert.equal(
+    computeNextRoutineRunMs(
+      { enabled: true, scheduleKind: 'cron', scheduleValue: '0 9 31 2 1', timezoneOffsetMin: 0 },
+      baseMs
+    ),
+    Date.UTC(2027, 1, 1, 9, 0, 0, 0)
+  );
+});
+
+test('Phase-3 P2: derEcdsaToP1363 enforces bounds and WebAuthn verifiers handle malformed input and userVerified', async () => {
+  assert.throws(() => derEcdsaToP1363(Uint8Array.of(0x30, 0x02)), /too short/);
+  assert.throws(() => derEcdsaToP1363(Uint8Array.of(0x30, 0x85, 0x01, 0x02, 0x03, 0x04, 0x05)), /sequence length/);
+  assert.throws(() => derEcdsaToP1363(Uint8Array.of(0x30, 0x04, 0x02, 0x00, 0x02, 0x01, 0x01)), /trailing|integer/);
+  assert.throws(() => derEcdsaToP1363(Uint8Array.of(0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x02, 0xff)), /trailing/);
+
+  const badReg = await verifyPasskeyRegistrationResponse({
+    clientDataJSONB64U: '!!!',
+    attestationObjectB64U: bytesToBase64Url(Uint8Array.of(0x99, 0x27, 0x11)),
+    expectedChallenge: 'c',
+    expectedOrigins: ['http://localhost:3000'],
+    expectedRpIds: ['localhost'],
+  });
+  assert.equal(badReg.ok, false);
+
+  const kp = await globalThis.crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    true,
+    ['sign', 'verify']
+  );
+  const rawPub = new Uint8Array(await globalThis.crypto.subtle.exportKey('raw', kp.publicKey));
+  const coseBytes = encodeCborSimple(
+    new Map([
+      [1, 2],
+      [3, -7],
+      [-1, 1],
+      [-2, rawPub.slice(1, 33)],
+      [-3, rawPub.slice(33, 65)],
+    ])
+  );
+  const rpIdHash = await sha256Bytes('localhost');
+  const credId = Uint8Array.from([4, 3, 2, 1]);
+  const authDataNoUv = concatBytes(
+    rpIdHash,
+    Uint8Array.of(0x41), // UP=1, UV=0, AT=1
+    Uint8Array.of(0, 0, 0, 1),
+    new Uint8Array(16),
+    Uint8Array.of(0, credId.length),
+    credId,
+    coseBytes
+  );
+  const attObj = encodeCborSimple({ fmt: 'none', attStmt: {}, authData: authDataNoUv });
+  const badJsonClientData = bytesToBase64Url(utf8ToBytes('{not-json'));
+  const malformedClientRes = await verifyPasskeyRegistrationResponse({
+    clientDataJSONB64U: badJsonClientData,
+    attestationObjectB64U: bytesToBase64Url(attObj),
+    expectedChallenge: 'ch',
+    expectedOrigins: ['http://localhost:3000'],
+    expectedRpIds: ['localhost'],
+  });
+  assert.equal(malformedClientRes.ok, false);
+  assert.match(malformedClientRes.error, /Malformed WebAuthn clientDataJSON/);
+
+  const validClientData = bytesToBase64Url(
+    utf8ToBytes(JSON.stringify({ type: 'webauthn.create', challenge: 'ch-uv', origin: 'http://localhost:3000' }))
+  );
+  const uvRequiredFail = await verifyPasskeyRegistrationResponse({
+    clientDataJSONB64U: validClientData,
+    attestationObjectB64U: bytesToBase64Url(attObj),
+    expectedChallenge: 'ch-uv',
+    expectedOrigins: ['http://localhost:3000'],
+    expectedRpIds: ['localhost'],
+    requireUserVerification: true,
+  });
+  assert.equal(uvRequiredFail.ok, false);
+  assert.match(uvRequiredFail.error, /User verification/i);
+
+  const uvOptionalOk = await verifyPasskeyRegistrationResponse({
+    clientDataJSONB64U: validClientData,
+    attestationObjectB64U: bytesToBase64Url(attObj),
+    expectedChallenge: 'ch-uv',
+    expectedOrigins: ['http://localhost:3000'],
+    expectedRpIds: ['localhost'],
+  });
+  assert.equal(uvOptionalOk.ok, true);
+  assert.equal(uvOptionalOk.userVerified, false);
+
+  const assertClientData = utf8ToBytes(
+    JSON.stringify({ type: 'webauthn.get', challenge: 'ch-get', origin: 'http://localhost:3000' })
+  );
+  const authDataAssert = concatBytes(rpIdHash, Uint8Array.of(0x01), Uint8Array.of(0, 0, 0, 2));
+  const badDerAssert = await verifyPasskeyAssertionResponse({
+    clientDataJSONB64U: bytesToBase64Url(assertClientData),
+    authenticatorDataB64U: bytesToBase64Url(authDataAssert),
+    signatureB64U: bytesToBase64Url(Uint8Array.of(0x30, 0x03, 0x02, 0x01, 0x01)),
+    expectedChallenge: 'ch-get',
+    expectedOrigins: ['http://localhost:3000'],
+    expectedRpIds: ['localhost'],
+    publicKeySpki: uvOptionalOk.publicKeySpki,
+    algorithm: uvOptionalOk.algorithm,
+  });
+  assert.equal(badDerAssert.ok, false);
+});
+
+test('Phase-3 P2: recordQuotaEventToLog maintains sorted window, deduplicates creditKey, and caps at 600', () => {
+  const now = 1_750_000_000_000;
+  let log = [];
+  log = recordQuotaEventToLog(log, { kind: 'interactive', ts: now - 10_000, creditKey: 'k1' }, now);
+  log = recordQuotaEventToLog(log, { kind: 'autonomous', ts: now - 30_000, creditKey: 'k2' }, now);
+  log = recordQuotaEventToLog(log, { kind: 'autonomous', ts: now - 20_000, creditKey: 'k1' }, now); // dup creditKey
+  log = recordQuotaEventToLog(log, { kind: 'interactive', ts: now - 25 * 3600_000 }, now); // stale
+  assert.equal(log.length, 2);
+  assert.equal(log[0].creditKey, 'k2');
+  assert.equal(log[1].creditKey, 'k1');
+
+  for (let i = 0; i < 610; i++) {
+    log = recordQuotaEventToLog(log, { kind: 'interactive', ts: now - (610 - i) * 100 }, now);
+  }
+  assert.equal(log.length, 600);
+  assert.ok(log[0].ts <= log[log.length - 1].ts);
+});
+
+test('Phase-3 P3: parseCookieHeader drops malformed percent-encoding and prototype keys', () => {
+  const parsed = parseCookieHeader('good=a%2Fb; bad=%E0%A4%A; __proto__=polluted; constructor=bad; ok=1');
+  assert.deepEqual(parsed, { good: 'a/b', ok: '1' });
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed, 'bad'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(parsed, 'constructor'), false);
+  assert.equal(({}).polluted, undefined);
+});

@@ -10,6 +10,7 @@
  * self-promote to `trusted_policy` via spoofed XML tags) and protects 100% of
  * the policy floor before sizing untrusted & workspace compression pools.
  */
+import { logSwallowed } from '../error-log.js';
 export const COMA_VERSION = 1;
 export const DEFAULT_UNTRUSTED_SHARE_RATIO = 0.25;
 export const DEFAULT_UNTRUSTED_DYNAMIC_MAX_CHARS = 4000;
@@ -84,8 +85,9 @@ function serializeTurnPartsForInspection(turn) {
             try {
                 fragments.push(JSON.stringify(p.functionCall.args ?? {}));
             }
-            catch {
-                // ignore
+            catch (err) {
+                logSwallowed('coma-budget:serializeTurnParts:functionCallArgs', err);
+                fragments.push('[unserializable-args]');
             }
         }
         if (p.functionResponse) {
@@ -104,8 +106,9 @@ function serializeTurnPartsForInspection(turn) {
                     hasCapVarHandle = true;
                 }
             }
-            catch {
-                // ignore
+            catch (err) {
+                logSwallowed('coma-budget:serializeTurnParts:functionResponse', err);
+                fragments.push('[unserializable-response]');
             }
         }
     }
@@ -223,7 +226,8 @@ export function computeIsolatedCompressionBudgets({ totalMaxTokens = 48_000, tot
     const effectiveTotalBytes = Math.max(policyBytes, rawTotalBytes);
     const remainingTokens = Math.max(0, effectiveTotalTokens - policyTokens);
     const remainingBytes = Math.max(0, effectiveTotalBytes - policyBytes);
-    const ratio = Math.max(0.05, Math.min(0.45, Number(untrustedShareRatio) || DEFAULT_UNTRUSTED_SHARE_RATIO));
+    const rawRatio = Number(untrustedShareRatio);
+    const ratio = Math.max(0.05, Math.min(0.45, Number.isFinite(rawRatio) ? rawRatio : DEFAULT_UNTRUSTED_SHARE_RATIO));
     const untrustedMaxTokens = Math.floor(remainingTokens * ratio);
     const trustedWorkspaceMaxTokens = Math.max(0, remainingTokens - untrustedMaxTokens);
     const untrustedMaxBytes = Math.floor(remainingBytes * ratio);
@@ -259,8 +263,9 @@ function formatTurnSummaryLine(turn, { untrusted = false, maxLineChars = 320 } =
             try {
                 argsStr = JSON.stringify(p.functionCall.args ?? {});
             }
-            catch {
-                argsStr = '{}';
+            catch (err) {
+                logSwallowed('coma-budget:formatTurnSummaryLine:functionCallArgs', err);
+                argsStr = '[unserializable-args]';
             }
             pieces.push(`call:${p.functionCall.name}(${argsStr.slice(0, 140)})`);
         }
@@ -269,8 +274,9 @@ function formatTurnSummaryLine(turn, { untrusted = false, maxLineChars = 320 } =
             try {
                 respStr = JSON.stringify(p.functionResponse.response ?? {});
             }
-            catch {
-                respStr = String(p.functionResponse.response || '');
+            catch (err) {
+                logSwallowed('coma-budget:formatTurnSummaryLine:functionResponse', err);
+                respStr = String(p.functionResponse.response || '[unserializable-response]');
             }
             pieces.push(`result:${p.functionResponse.name}=>${respStr}`);
         }
@@ -293,6 +299,10 @@ export function buildIsolatedRollingSummaryInputs({ previousSummary = '', middle
     let trustedCharsUsed = 0;
     let untrustedCharsUsed = 0;
     let skippedTrustedPolicyCount = 0;
+    const rawTrustedMax = Number(maxTrustedWorkspaceChars);
+    const trustedBudget = Number.isFinite(rawTrustedMax) ? Math.max(0, Math.round(rawTrustedMax)) : 14_000;
+    const rawUntrustedMax = Number(maxUntrustedChars);
+    const untrustedBudget = Number.isFinite(rawUntrustedMax) ? Math.max(0, Math.round(rawUntrustedMax)) : 4000;
     for (let i = 0; i < turns.length; i += 1) {
         const turn = turns[i];
         const cls = partition.classifications[i];
@@ -308,20 +318,26 @@ export function buildIsolatedRollingSummaryInputs({ previousSummary = '', middle
             continue;
         }
         if (cls.partition === COMPRESSION_PARTITIONS.UNTRUSTED_EXTERNAL) {
+            if (untrustedBudget <= 0)
+                continue;
             const line = formatTurnSummaryLine(turn, { untrusted: true, maxLineChars: 360 });
-            if (line && untrustedCharsUsed + line.length + 1 <= maxUntrustedChars) {
+            if (line && untrustedCharsUsed + line.length + 1 <= untrustedBudget) {
                 untrustedExternalLines.push(line);
                 untrustedCharsUsed += line.length + 1;
             }
-            else if (line && untrustedCharsUsed < maxUntrustedChars) {
-                const avail = Math.max(32, maxUntrustedChars - untrustedCharsUsed);
-                untrustedExternalLines.push(line.slice(0, avail));
-                untrustedCharsUsed = maxUntrustedChars;
+            else if (line && untrustedCharsUsed < untrustedBudget) {
+                const avail = untrustedBudget - untrustedCharsUsed;
+                if (avail >= 16) {
+                    untrustedExternalLines.push(line.slice(0, avail));
+                    untrustedCharsUsed = untrustedBudget;
+                }
             }
             continue;
         }
+        if (trustedBudget <= 0)
+            continue;
         const line = formatTurnSummaryLine(turn, { untrusted: false, maxLineChars: 420 });
-        if (line && trustedCharsUsed + line.length + 1 <= maxTrustedWorkspaceChars) {
+        if (line && trustedCharsUsed + line.length + 1 <= trustedBudget) {
             trustedWorkspaceLines.push(line);
             trustedCharsUsed += line.length + 1;
         }
@@ -344,10 +360,14 @@ export function partitionSystemPromptBudgets({ trustedPolicyText = '', trustedWo
     const policy = String(trustedPolicyText || '');
     const workspace = String(trustedWorkspaceText || '');
     const untrustedRaw = String(untrustedDynamicText || '');
-    const totalCap = Math.max(policy.length, Math.round(Number(maxTotalChars) || 60_000));
+    const rawTotalCap = Number(maxTotalChars);
+    const totalCap = Math.max(policy.length, Number.isFinite(rawTotalCap) ? Math.round(rawTotalCap) : 60_000);
     const remaining = Math.max(0, totalCap - policy.length);
-    const untrustedCap = Math.min(remaining, Math.max(0, Math.round(Number(untrustedDynamicMaxChars) || DEFAULT_UNTRUSTED_DYNAMIC_MAX_CHARS)));
-    const boundedUntrusted = untrustedRaw
+    const rawUntrustedCap = Number(untrustedDynamicMaxChars);
+    const untrustedCap = Math.min(remaining, Number.isFinite(rawUntrustedCap)
+        ? Math.max(0, Math.round(rawUntrustedCap))
+        : DEFAULT_UNTRUSTED_DYNAMIC_MAX_CHARS);
+    const boundedUntrusted = untrustedRaw && untrustedCap > 0
         ? sanitizeUntrustedCompressionSnippet(untrustedRaw, Math.max(16, untrustedCap)).slice(0, untrustedCap)
         : '';
     const workspaceCap = Math.max(0, remaining - boundedUntrusted.length);
@@ -367,7 +387,8 @@ export function partitionSystemPromptBudgets({ trustedPolicyText = '', trustedWo
     };
 }
 export function boundSystemInstructionPreservingTrustedPolicy({ systemInstruction = '', staticPrefix = '', dynamicTail = '', maxChars = 60_000, } = {}) {
-    const cap = Math.max(1024, Math.round(Number(maxChars) || 60_000));
+    const rawMaxChars = Number(maxChars);
+    const cap = Math.max(1024, Number.isFinite(rawMaxChars) ? Math.round(rawMaxChars) : 60_000);
     if (staticPrefix || dynamicTail) {
         const prefix = String(staticPrefix || '');
         const tail = String(dynamicTail || '');
@@ -389,12 +410,32 @@ export function boundSystemInstructionPreservingTrustedPolicy({ systemInstructio
             policyFloorProtected: true,
         };
     }
-    // Preserve standing rules / policy blocks if present before truncating tail
-    const standingMatch = full.match(/<standing-rules>[\s\S]*?<\/standing-rules>/i);
-    if (standingMatch && standingMatch.index !== undefined && standingMatch.index > cap) {
-        const ruleBlock = standingMatch[0];
-        const headCap = Math.max(0, cap - ruleBlock.length - 2);
-        const bounded = `${full.slice(0, headCap)}\n\n${ruleBlock}`.slice(0, cap);
+    // Preserve standing rules / policy blocks whenever they straddle or sit beyond `cap`
+    const policyBlockRe = /<(standing-rules|standing_rules|system-policy|progent-policy|focus-knowledge|camel-policy|rac-lineage|security-policy|system-instructions)\b[^>]*>[\s\S]*?<\/\1>/gi;
+    const blocks = [];
+    let pm;
+    while ((pm = policyBlockRe.exec(full)) !== null) {
+        blocks.push({ start: pm.index, end: pm.index + pm[0].length, text: pm[0] });
+    }
+    const trailingOrStraddling = blocks.filter((b) => b.end > cap);
+    if (trailingOrStraddling.length > 0) {
+        const policyTail = trailingOrStraddling.map((b) => b.text).join('\n\n');
+        const chunks = [];
+        let cursor = 0;
+        for (const b of trailingOrStraddling) {
+            if (b.start > cursor)
+                chunks.push(full.slice(cursor, b.start));
+            cursor = b.end;
+        }
+        if (cursor < full.length)
+            chunks.push(full.slice(cursor));
+        const nonPolicy = chunks.join('\n').trimEnd();
+        const availHead = cap - policyTail.length - 2;
+        const bounded = policyTail.length >= cap
+            ? policyTail.slice(0, cap)
+            : availHead > 0 && nonPolicy
+                ? `${nonPolicy.slice(0, availHead)}\n\n${policyTail}`
+                : policyTail;
         return {
             systemInstruction: bounded,
             truncatedDynamicChars: Math.max(0, full.length - bounded.length),
@@ -410,7 +451,8 @@ export function boundSystemInstructionPreservingTrustedPolicy({ systemInstructio
 export function enforceComaBudgetOnQuarantineRequest({ trustedHeader = '', untrustedPayload = '', sourceOrigin = '', maxInputChars = 12_000, } = {}) {
     const systemInstruction = String(trustedHeader || '');
     const raw = String(untrustedPayload || '');
-    const cap = Math.max(100, Math.min(200_000, Math.round(Number(maxInputChars) || 12_000)));
+    const rawMaxInput = Number(maxInputChars);
+    const cap = Math.max(100, Math.min(200_000, Number.isFinite(rawMaxInput) ? Math.round(rawMaxInput) : 12_000));
     const sliced = raw.slice(0, cap);
     const untrustedTruncatedChars = Math.max(0, raw.length - sliced.length);
     const untrustedActualChars = sliced.length;

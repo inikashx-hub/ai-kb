@@ -84,10 +84,14 @@ function tokenMapKey(packId: string, slotId: string): string {
 }
 
 function notifyListeners(opts: any = {}): void {
+  if (changeListeners.size === 0) return;
+  const statuses = getWorkspaceSlotStatuses(opts);
   for (const fn of changeListeners) {
     try {
-      fn(getWorkspaceSlotStatuses(opts));
-    } catch {}
+      fn(statuses);
+    } catch (err) {
+      console.warn('[workspace-auth] listener failed:', err);
+    }
   }
 }
 
@@ -115,7 +119,8 @@ function readAllPackMetadataMap(): Record<string, any> {
       }
     }
     return {};
-  } catch {
+  } catch (err) {
+    console.warn('[workspace-auth] failed to parse slot metadata:', err);
     return {};
   }
 }
@@ -156,7 +161,9 @@ function writeSlotMetadataMap(mapObj: Record<string, WorkspaceSlotMetadata>, opt
     }
     allPacks[packId] = safe;
     localStorage.setItem(META_STORAGE_KEY, JSON.stringify(allPacks));
-  } catch {}
+  } catch (err) {
+    console.warn('[workspace-auth] failed to persist slot metadata:', err);
+  }
 }
 
 export function setServerWorkspaceVaultStatuses(packIdOrOpts: any = '', statuses: any[] = []): void {
@@ -570,7 +577,9 @@ export async function signUpFirebaseAppEmail(
   if (cleanName && typeof authMod.updateProfile === 'function') {
     try {
       await authMod.updateProfile(user, { displayName: cleanName });
-    } catch {}
+    } catch (err) {
+      console.warn('[workspace-auth] failed to update profile displayName:', err);
+    }
   }
   const idToken = await user.getIdToken(true);
   return {

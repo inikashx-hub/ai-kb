@@ -8,11 +8,14 @@ export function randomHex(byteLength) {
     return out;
 }
 export function timingSafeEqualStrings(a, b) {
-    if (a.length !== b.length)
+    if (typeof a !== 'string' || typeof b !== 'string')
         return false;
-    let diff = 0;
-    for (let i = 0; i < a.length; i += 1) {
-        diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    const maxLen = Math.max(a.length, b.length);
+    let diff = a.length ^ b.length;
+    for (let i = 0; i < maxLen; i += 1) {
+        const ca = i < a.length ? a.charCodeAt(i) : 0;
+        const cb = i < b.length ? b.charCodeAt(i) : 0;
+        diff |= ca ^ cb;
     }
     return diff === 0;
 }

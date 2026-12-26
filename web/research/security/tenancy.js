@@ -6,6 +6,8 @@ import { sha256HexSync } from './primitives.js';
 import { logSwallowed } from '../error-log.js';
 export const DEFAULT_OWNER_USER_ID = 'owner';
 export const DEFAULT_PERSONAL_WORKSPACE_ID = 'default';
+export const DEFAULT_MAX_CONCURRENT_RUNS = 8;
+export const DEFAULT_BYOK_MAX_CONCURRENT_RUNS = 32;
 const ROLE_WEIGHT = {
     viewer: 1,
     member: 2,
@@ -17,41 +19,69 @@ export function hasMinimumRole(role = '', minRole = 'viewer') {
     const required = ROLE_WEIGHT[String(minRole || 'viewer').trim().toLowerCase()] || 1;
     return actual >= required;
 }
-export function sanitizeTenantId(raw = '', fallback = DEFAULT_PERSONAL_WORKSPACE_ID) {
-    const cleaned = String(raw ?? '')
+function normalizeTenantSegment(raw) {
+    return String(raw ?? '')
         .trim()
         .toLowerCase()
         .replace(/[^a-z0-9_-]+/g, '_')
         .replace(/^_+|_+$/g, '')
         .slice(0, 48);
-    return cleaned || String(fallback ?? DEFAULT_PERSONAL_WORKSPACE_ID);
+}
+export function sanitizeTenantId(raw = '', fallback = DEFAULT_PERSONAL_WORKSPACE_ID) {
+    const cleaned = normalizeTenantSegment(raw);
+    if (cleaned)
+        return cleaned;
+    const cleanFallback = normalizeTenantSegment(fallback);
+    return cleanFallback || DEFAULT_PERSONAL_WORKSPACE_ID;
 }
 export function evaluateTenantQuota({ usageSummary = null, quotaPolicy = {}, hasByok = false, activeRunsCount = 0, } = {}) {
-    if (hasByok) {
-        return { allowed: true, reason: 'byok_bypass', message: '' };
-    }
     const summary = usageSummary && typeof usageSummary === 'object' ? usageSummary : {};
     const policy = quotaPolicy && typeof quotaPolicy === 'object' ? quotaPolicy : {};
-    const maxConcurrentRuns = Number(policy.maxConcurrentRuns ?? 8);
-    if (Number.isFinite(maxConcurrentRuns) && maxConcurrentRuns > 0 && Number(activeRunsCount || 0) >= maxConcurrentRuns) {
+    const rawMaxConcurrent = policy.maxConcurrentRuns === undefined ? DEFAULT_MAX_CONCURRENT_RUNS : Number(policy.maxConcurrentRuns);
+    const maxConcurrentRuns = Number.isFinite(rawMaxConcurrent)
+        ? Math.max(0, Math.trunc(rawMaxConcurrent))
+        : DEFAULT_MAX_CONCURRENT_RUNS;
+    const rawActiveRuns = Number(activeRunsCount);
+    const activeRuns = Number.isFinite(rawActiveRuns) ? Math.max(0, Math.trunc(rawActiveRuns)) : 0;
+    if (hasByok) {
+        const rawByokCap = policy.maxByokConcurrentRuns === undefined
+            ? Math.max(maxConcurrentRuns, DEFAULT_BYOK_MAX_CONCURRENT_RUNS)
+            : Number(policy.maxByokConcurrentRuns);
+        const byokCap = Number.isFinite(rawByokCap)
+            ? Math.max(0, Math.trunc(rawByokCap))
+            : DEFAULT_BYOK_MAX_CONCURRENT_RUNS;
+        if (maxConcurrentRuns === 0 || activeRuns >= byokCap) {
+            return {
+                allowed: false,
+                reason: 'concurrent_runs_limit',
+                message: `Concurrent background run limit reached (${activeRuns}/${maxConcurrentRuns === 0 ? 0 : byokCap}). Wait for an active run to finish.`,
+            };
+        }
+        return { allowed: true, reason: 'byok_bypass', message: '' };
+    }
+    if (activeRuns >= maxConcurrentRuns) {
         return {
             allowed: false,
             reason: 'concurrent_runs_limit',
-            message: `Concurrent background run limit reached (${activeRunsCount}/${maxConcurrentRuns}). Wait for an active run to finish or configure BYOK.`,
+            message: `Concurrent background run limit reached (${activeRuns}/${maxConcurrentRuns}). Wait for an active run to finish or configure BYOK.`,
         };
     }
-    const max5hTotal = Number(policy.max5hTotal ?? summary.max5hTotal ?? 0);
-    const used5hTotal = Number(summary.used5hTotal ?? 0);
-    if (max5hTotal > 0 && used5hTotal >= max5hTotal) {
+    const rawMax5h = Number(policy.max5hTotal ?? summary.max5hTotal ?? 0);
+    const max5hTotal = Number.isFinite(rawMax5h) ? rawMax5h : 0;
+    const rawUsed5h = Number(summary.used5hTotal ?? 0);
+    const used5hTotal = Number.isFinite(rawUsed5h) ? Math.max(0, rawUsed5h) : 0;
+    if (max5hTotal < 0 || (max5hTotal > 0 && used5hTotal >= max5hTotal)) {
         return {
             allowed: false,
             reason: 'quota_5h_exhausted',
             message: `Workspace 5h request quota exhausted (${used5hTotal}/${max5hTotal}). Add a workspace Gemini BYOK key or wait for quota reset.`,
         };
     }
-    const max24hTotal = Number(policy.max24hTotal ?? summary.max24hTotal ?? 0);
-    const used24hTotal = Number(summary.used24hTotal ?? 0);
-    if (max24hTotal > 0 && used24hTotal >= max24hTotal) {
+    const rawMax24h = Number(policy.max24hTotal ?? summary.max24hTotal ?? 0);
+    const max24hTotal = Number.isFinite(rawMax24h) ? rawMax24h : 0;
+    const rawUsed24h = Number(summary.used24hTotal ?? 0);
+    const used24hTotal = Number.isFinite(rawUsed24h) ? Math.max(0, rawUsed24h) : 0;
+    if (max24hTotal < 0 || (max24hTotal > 0 && used24hTotal >= max24hTotal)) {
         return {
             allowed: false,
             reason: 'quota_24h_exhausted',
@@ -74,10 +104,15 @@ export function resolveCloudflareWorkspaceId(req = null) {
     try {
         let rawHdr = '';
         if (req.headers && typeof req.headers.get === 'function') {
-            rawHdr = req.headers.get('x-workspace-id') || '';
+            rawHdr = String(req.headers.get('x-workspace-id') || '').trim();
         }
         else if (req.headers && typeof req.headers === 'object') {
-            rawHdr = req.headers['x-workspace-id'] || req.headers['X-Workspace-Id'] || '';
+            for (const [k, v] of Object.entries(req.headers)) {
+                if (k.toLowerCase() === 'x-workspace-id' && typeof v === 'string' && v.trim()) {
+                    rawHdr = v;
+                    break;
+                }
+            }
         }
         if (rawHdr)
             return sanitizeTenantId(rawHdr, DEFAULT_PERSONAL_WORKSPACE_ID);

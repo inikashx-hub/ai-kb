@@ -60,7 +60,7 @@ export function maskUsernameHint(rawUsername = '') {
     if (!clean)
         return '';
     const atIdx = clean.indexOf('@');
-    if (atIdx > 0) {
+    if (atIdx > 0 && atIdx < clean.length - 1) {
         const local = clean.slice(0, atIdx);
         const domain = clean.slice(atIdx + 1);
         const prefix = local.slice(0, Math.min(2, local.length));
@@ -102,9 +102,13 @@ export async function generateTotpCode(base32Secret = '', { nowMs = Date.now(), 
     if (!secretBytes) {
         throw new Error('Invalid Base32 TOTP seed.');
     }
-    const stepSec = Math.max(10, Math.min(120, Math.trunc(Number(periodSec || 30))));
-    const outDigits = Math.max(6, Math.min(8, Math.trunc(Number(digits || 6))));
-    const epochSec = Math.floor(Number(nowMs) / 1000);
+    const rawPeriod = Number(periodSec);
+    const stepSec = Math.max(10, Math.min(120, Math.trunc(Number.isFinite(rawPeriod) && rawPeriod > 0 ? rawPeriod : 30)));
+    const rawDigits = Number(digits);
+    const outDigits = Math.max(6, Math.min(8, Math.trunc(Number.isFinite(rawDigits) && rawDigits > 0 ? rawDigits : 6)));
+    const rawNow = Number(nowMs);
+    const safeNowMs = Number.isFinite(rawNow) && rawNow >= 0 ? rawNow : Date.now();
+    const epochSec = Math.floor(safeNowMs / 1000);
     const counter = Math.floor(epochSec / stepSec);
     const validForSec = stepSec - (epochSec % stepSec);
     const counterBuf = new ArrayBuffer(8);
@@ -147,10 +151,14 @@ export function parseOpReference(raw = '') {
 function makeCredId(prefix = 'cred') {
     return `${prefix}-${Date.now().toString(36)}-${randomHexToken(4)}`;
 }
+function safeIsoString(ms) {
+    const raw = Number(ms);
+    return new Date(Number.isFinite(raw) ? raw : Date.now()).toISOString();
+}
 export function createEmptyCredentialVault(nowMs = Date.now()) {
     return {
         version: 1,
-        updatedAt: new Date(nowMs).toISOString(),
+        updatedAt: safeIsoString(nowMs),
         entries: [],
     };
 }
@@ -172,7 +180,7 @@ export function normalizeCredentialEntryInput(input = {}, { existing = null, now
         .trim()
         .replace(/[^a-zA-Z0-9_-]/g, '')
         .slice(0, 64) || makeCredId();
-    const nowIso = new Date(nowMs).toISOString();
+    const nowIso = safeIsoString(nowMs);
     if (provider === 'onepassword') {
         const opVaultId = String(input.opVaultId ?? existing?.opVaultId ?? '').trim().slice(0, 128);
         const opItemId = String(input.opItemId ?? existing?.opItemId ?? '').trim().slice(0, 128);
@@ -308,7 +316,7 @@ export function upsertCredentialEntryInVault(rawVault = null, input = {}, { nowM
     else {
         vault.entries.unshift(res.entry);
     }
-    vault.updatedAt = new Date(nowMs).toISOString();
+    vault.updatedAt = safeIsoString(nowMs);
     return {
         ok: true,
         entry: res.entry,
@@ -323,7 +331,7 @@ export function deleteCredentialEntryFromVault(rawVault = null, entryId = '', { 
     vault.entries = vault.entries.filter(e => e.id !== cleanId);
     const removed = vault.entries.length < prevLen;
     if (removed) {
-        vault.updatedAt = new Date(nowMs).toISOString();
+        vault.updatedAt = safeIsoString(nowMs);
     }
     return { ok: true, removed, vault };
 }
@@ -380,13 +388,17 @@ async function connectApiFetchJson(host, token, apiPath, { fetchImpl = fetch, ti
     if (!host || !token) {
         throw new Error('1Password Connect server (OP_CONNECT_HOST / OP_CONNECT_TOKEN) is not configured.');
     }
+    const rawTimeout = Number(timeoutMs);
+    const safeTimeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0
+        ? Math.max(100, Math.min(60_000, Math.trunc(rawTimeout)))
+        : 10_000;
     const resp = await fetchImpl(`${host}${apiPath}`, {
         method: 'GET',
         headers: {
             Authorization: `Bearer ${token}`,
             Accept: 'application/json',
         },
-        signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(timeoutMs) : undefined,
+        signal: typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(safeTimeoutMs) : undefined,
     });
     const text = await resp.text().catch((err) => {
         logSwallowed('credential-vault:opConnectFetchJson:text', err);
@@ -413,12 +425,14 @@ export async function listConnectVaults({ host = '', token = '', fetchImpl = fet
         name: String(v?.name || v?.id || 'Vault'),
     }));
 }
-export async function listConnectItems({ host = '', token = '', vaultId = '', fetchImpl = fetch, } = {}) {
+export async function listConnectItems({ host = '', token = '', vaultId = '', maxItems = 120, fetchImpl = fetch, } = {}) {
+    const rawLimit = Number(maxItems);
+    const itemLimit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(10_000, Math.trunc(rawLimit)) : 120;
     const vaults = vaultId
         ? [{ id: String(vaultId).trim(), name: String(vaultId).trim() }]
         : await listConnectVaults({ host, token, fetchImpl });
     const itemsOut = [];
-    for (const v of vaults.slice(0, 8)) {
+    for (const v of vaults.slice(0, 16)) {
         if (!v.id)
             continue;
         const rows = await connectApiFetchJson(host, token, `/v1/vaults/${encodeURIComponent(v.id)}/items`, { fetchImpl });
@@ -434,10 +448,10 @@ export async function listConnectItems({ host = '', token = '', vaultId = '', fe
                 vaultName: v.name,
                 allowedOrigins: [...new Set(urls)],
             });
-            if (itemsOut.length >= 120)
+            if (itemsOut.length >= itemLimit)
                 break;
         }
-        if (itemsOut.length >= 120)
+        if (itemsOut.length >= itemLimit)
             break;
     }
     return itemsOut;
@@ -495,7 +509,7 @@ export async function resolveConnectItemCredentials({ host = '', token = '', vau
         if (!matchedVault)
             throw new Error(`1Password vault "${parsedRef.vault}" not found.`);
         targetVault = matchedVault.id;
-        const items = await listConnectItems({ host, token, vaultId: targetVault, fetchImpl });
+        const items = await listConnectItems({ host, token, vaultId: targetVault, maxItems: 5000, fetchImpl });
         const matchedItem = items.find(i => i.id === parsedRef.item || i.title.toLowerCase() === parsedRef.item.toLowerCase());
         if (!matchedItem)
             throw new Error(`1Password item "${parsedRef.item}" not found in vault.`);

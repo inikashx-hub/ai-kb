@@ -6,7 +6,8 @@
  * - One-click HITL approval promotion drafts & bounded audit log helpers
  * Shared across Browser UI, Express server, Cloudflare Worker, and unit tests.
  */
-import { canonicalCavJson, sha256HexSync } from './primitives.js';
+import { canonicalCavJson, randomHexToken, sha256HexSync } from './primitives.js';
+import { logSwallowed } from '../error-log.js';
 export const HARD_BLOCK_CATEGORIES = [
     {
         id: 'financial',
@@ -88,8 +89,7 @@ const CREDENTIAL_ARG_KEY_RE = /^(?:password|passwd|pwd|secret|api_?key|access_?t
 const EXTERNAL_SEND_TOOL_RE = /(?:^|[_.:-])(send|email|mail|post|publish|reply|forward|broadcast|webhook|tweet|dm|notify_external|send_sms|send_message|post_message)(?:$|[_.:-])/i;
 const EXTERNAL_SEND_EXCLUDE_RE = /(?:create_draft|draft|list|search|read|get|fetch|extract)/i;
 function makeRuleId(prefix = 'sr') {
-    const rand = Math.random().toString(36).slice(2, 8);
-    return `${prefix}_${Date.now().toString(36)}_${rand}`;
+    return `${prefix}_${Date.now().toString(36)}_${randomHexToken(4)}`;
 }
 function collectArgEntries(val, prefix = '', out = [], depth = 0) {
     if (depth > 10 || out.length >= 240)
@@ -251,6 +251,44 @@ function normalizeStringMap(rawMap, maxEntries = 8, maxValLen = 160) {
     }
     return out;
 }
+function canonicalizeStandingPath(val) {
+    const raw = String(val ?? '').trim();
+    if (!raw)
+        return { path: '', invalid: false };
+    if (raw.includes('\0'))
+        return { path: '', invalid: true };
+    let decoded = raw;
+    try {
+        decoded = decodeURIComponent(raw);
+    }
+    catch (err) {
+        logSwallowed('standing-rules:decodeURIComponent', err);
+        decoded = raw;
+    }
+    if (decoded.includes('\0'))
+        return { path: '', invalid: true };
+    const slashNorm = raw.replace(/\\/g, '/');
+    const hadTrailingSlash = slashNorm.endsWith('/');
+    const parts = [];
+    for (const seg of slashNorm.split('/')) {
+        if (!seg || seg === '.')
+            continue;
+        const lowerSeg = seg.toLowerCase();
+        if (seg === '..' || lowerSeg === '%2e%2e' || lowerSeg === '.%2e' || lowerSeg === '%2e.') {
+            if (parts.length === 0)
+                return { path: '', invalid: true };
+            parts.pop();
+            continue;
+        }
+        if (lowerSeg.includes('%2f') || lowerSeg.includes('%5c')) {
+            return { path: '', invalid: true };
+        }
+        parts.push(seg);
+    }
+    if (parts.length === 0)
+        return { path: '', invalid: false };
+    return { path: `${parts.join('/')}${hadTrailingSlash ? '/' : ''}`, invalid: false };
+}
 export function normalizeStandingPredicates(raw = {}) {
     const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     const out = {};
@@ -261,7 +299,9 @@ export function normalizeStandingPredicates(raw = {}) {
                 out.urlOrigin = u.origin.toLowerCase();
             }
         }
-        catch { }
+        catch (err) {
+            logSwallowed('standing-rules:urlOrigin', err);
+        }
     }
     if (Array.isArray(src.allowedDomains) && src.allowedDomains.length) {
         const domains = Array.from(new Set(src.allowedDomains
@@ -271,13 +311,9 @@ export function normalizeStandingPredicates(raw = {}) {
             out.allowedDomains = domains;
     }
     if (typeof src.pathPrefix === 'string' && src.pathPrefix.trim()) {
-        const cleanPath = src.pathPrefix
-            .trim()
-            .replace(/\\/g, '/')
-            .replace(/^\/+/, '')
-            .replace(/\.\.+/g, '');
-        if (cleanPath && cleanPath !== '*') {
-            out.pathPrefix = cleanPath.slice(0, 160);
+        const canon = canonicalizeStandingPath(src.pathPrefix);
+        if (!canon.invalid && canon.path && canon.path !== '*') {
+            out.pathPrefix = canon.path.slice(0, 160);
         }
     }
     if (Array.isArray(src.actionAllowlist) && src.actionAllowlist.length) {
@@ -664,8 +700,17 @@ export function doesStandingRuleMatch(rule, { toolName = '', args = {}, connecto
         }
     }
     if (p.pathPrefix) {
-        const rawPath = String(safeArgs.path || safeArgs.filePath || safeArgs.file || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
-        if (!rawPath || !rawPath.toLowerCase().startsWith(p.pathPrefix.toLowerCase()))
+        const rawPath = String(safeArgs.path || safeArgs.filePath || safeArgs.file || '').trim();
+        const target = canonicalizeStandingPath(rawPath);
+        const pref = canonicalizeStandingPath(p.pathPrefix);
+        if (target.invalid || pref.invalid || !target.path || !pref.path)
+            return false;
+        const targetLower = target.path.toLowerCase();
+        const prefLower = pref.path.toLowerCase();
+        const covered = prefLower.endsWith('/')
+            ? targetLower.startsWith(prefLower) || `${targetLower}/` === prefLower
+            : targetLower === prefLower || targetLower.startsWith(`${prefLower}/`);
+        if (!covered)
             return false;
     }
     if (Array.isArray(p.actionAllowlist) && p.actionAllowlist.length) {

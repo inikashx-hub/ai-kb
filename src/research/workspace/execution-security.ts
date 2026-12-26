@@ -197,24 +197,136 @@ export function normalizePermissionPolicy(raw: any = {}): PermissionPolicy {
   };
 }
 
-function globToRegExp(glob: string): RegExp {
-  const escaped = glob
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*\*\//g, '___DOUBLE_STAR_SLASH___')
-    .replace(/\*\*/g, '___DOUBLE_STAR___')
-    .replace(/\*/g, '[^/]*')
-    .replace(/___DOUBLE_STAR_SLASH___/g, '(?:.*/)?')
-    .replace(/___DOUBLE_STAR___/g, '.*')
-    .replace(/\?/g, '.');
-  return new RegExp(`^${escaped}$`, 'i');
+function createRuleRegexCache(maxEntries = 256): (cacheKey: string, factory: () => RegExp) => RegExp {
+  const cache = new Map<string, RegExp>();
+  return (cacheKey: string, factory: () => RegExp): RegExp => {
+    const hit = cache.get(cacheKey);
+    if (hit) return hit;
+    const compiled = factory();
+    if (cache.size >= maxEntries) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) cache.delete(oldestKey);
+    }
+    cache.set(cacheKey, compiled);
+    return compiled;
+  };
 }
 
-function bashPatternToRegExp(pattern: string): RegExp {
-  const escaped = pattern
-    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-    .replace(/\*+/g, '.*')
-    .replace(/\?/g, '.');
-  return new RegExp(`^${escaped}$`, 'i');
+const getCachedRuleRegex = createRuleRegexCache(256);
+
+function matchWildcardLinear(pattern: string, text: string): boolean {
+  const p = pattern.toLowerCase();
+  const s = text.toLowerCase();
+  let pi = 0;
+  let si = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+  while (si < s.length) {
+    if (pi < p.length && (p[pi] === '?' || p[pi] === s[si])) {
+      pi++;
+      si++;
+    } else if (pi < p.length && p[pi] === '*') {
+      starIdx = pi++;
+      matchIdx = si;
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1;
+      si = ++matchIdx;
+    } else {
+      return false;
+    }
+  }
+  while (pi < p.length && p[pi] === '*') pi++;
+  return pi === p.length;
+}
+
+function matchGlobPattern(glob: string, text: string): boolean {
+  const normalized = glob.replace(/\*{3,}/g, '**').replace(/(?:\*\*\/){2,}/g, '**/');
+  const wildcardGroups = (normalized.match(/\*{1,2}/g) || []).length;
+  if (normalized.length > 256 || wildcardGroups > 2) {
+    return matchGlobLinear(normalized, text);
+  }
+  const re = getCachedRuleRegex(`glob:${normalized}`, () => {
+    const escaped = normalized
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\?/g, '.')
+      .replace(/\*\*\//g, '___DOUBLE_STAR_SLASH___')
+      .replace(/\*\*/g, '___DOUBLE_STAR___')
+      .replace(/\*/g, '[^/]*')
+      .replace(/___DOUBLE_STAR_SLASH___/g, '(?:.*/)?')
+      .replace(/___DOUBLE_STAR___/g, '.*');
+    return new RegExp(`^${escaped}$`, 'i');
+  });
+  return re.test(text);
+}
+
+function matchGlobLinear(glob: string, text: string): boolean {
+  const p = glob.toLowerCase();
+  const s = text.toLowerCase();
+  const dp = new Uint8Array((p.length + 1) * (s.length + 1));
+  const cols = s.length + 1;
+  dp[0] = 1;
+  let pi = 0;
+  while (pi < p.length) {
+    if (p.startsWith('**/', pi)) {
+      const next = pi + 3;
+      let seen = 0;
+      for (let j = 0; j <= s.length; j++) {
+        if (dp[pi * cols + j]) {
+          dp[next * cols + j] = 1;
+          seen = 1;
+        } else if (seen && j > 0 && s[j - 1] === '/') {
+          dp[next * cols + j] = 1;
+        }
+      }
+      pi = next;
+      continue;
+    }
+    if (p.startsWith('**', pi)) {
+      const next = pi + 2;
+      let seen = 0;
+      for (let j = 0; j <= s.length; j++) {
+        if (dp[pi * cols + j]) seen = 1;
+        dp[next * cols + j] = seen;
+      }
+      pi = next;
+      continue;
+    }
+    const ch = p[pi];
+    const next = pi + 1;
+    if (ch === '*') {
+      for (let j = 0; j <= s.length; j++) {
+        if (dp[pi * cols + j]) {
+          dp[next * cols + j] = 1;
+        } else if (j > 0 && s[j - 1] !== '/' && dp[next * cols + j - 1]) {
+          dp[next * cols + j] = 1;
+        }
+      }
+    } else {
+      for (let j = 1; j <= s.length; j++) {
+        if (dp[pi * cols + j - 1] && (ch === '?' || ch === s[j - 1])) {
+          dp[next * cols + j] = 1;
+        }
+      }
+    }
+    pi = next;
+  }
+  return dp[p.length * cols + s.length] === 1;
+}
+
+function matchBashPattern(pattern: string, text: string): boolean {
+  const normalized = pattern.replace(/\*+/g, '*');
+  const wildcardCount = (normalized.match(/\*/g) || []).length;
+  if (normalized.length > 256 || wildcardCount > 2) {
+    return matchWildcardLinear(normalized, text);
+  }
+  const re = getCachedRuleRegex(`bash:${normalized}`, () => {
+    const escaped = normalized
+      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+      .replace(/\*+/g, '.*')
+      .replace(/\?/g, '.');
+    return new RegExp(`^${escaped}$`, 'i');
+  });
+  return re.test(text);
 }
 
 function ruleMatches(rule: string, toolName: string, subject: string, isRead: boolean, isEdit: boolean): boolean {
@@ -255,17 +367,20 @@ function ruleMatches(rule: string, toolName: string, subject: string, isRead: bo
     if (pattern.endsWith(':*')) {
       const base = pattern.slice(0, -2).trim();
       if (!base) return true;
-      const escapedBase = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      return new RegExp(`^${escapedBase}(?:\\s+.*)?$`, 'i').test(cleanSubj);
+      const re = getCachedRuleRegex(`prefix:${base.toLowerCase()}`, () => {
+        const escapedBase = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`^${escapedBase}(?:\\s+.*)?$`, 'i');
+      });
+      return re.test(cleanSubj);
     }
     if (pattern.includes('*') || pattern.includes('?')) {
-      return bashPatternToRegExp(pattern).test(cleanSubj);
+      return matchBashPattern(pattern, cleanSubj);
     }
     return cleanSubj.toLowerCase().includes(pattern.toLowerCase());
   }
 
   if (pattern.includes('*') || pattern.includes('?')) {
-    return globToRegExp(pattern).test(cleanSubj);
+    return matchGlobPattern(pattern, cleanSubj);
   }
   return cleanSubj === pattern || cleanSubj.endsWith(`/${pattern}`);
 }

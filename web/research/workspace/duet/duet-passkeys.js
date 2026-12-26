@@ -2,38 +2,58 @@
  * Minimal zero-dependency CBOR decoder + WebAuthn Passkey registration and assertion verifier.
  */
 import { base64ToBytes, base64UrlToBytes, bytesToBase64, bytesToBase64Url, bytesToUtf8, concatBytes, constantTimeEqual, sha256Bytes, } from './duet-crypto.js';
+const MAX_CBOR_DEPTH = 32;
+const MAX_CBOR_ITEMS = 10_000;
 export function decodeCbor(bytes) {
     const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     let pos = 0;
+    let totalItems = 0;
+    function requireBytes(count) {
+        if (!Number.isSafeInteger(count) || count < 0 || pos + count > u8.length) {
+            throw new Error('Unexpected end of CBOR input.');
+        }
+    }
     function readUint(additional) {
         if (additional < 24)
             return additional;
         if (additional === 24) {
+            requireBytes(1);
             return u8[pos++];
         }
         if (additional === 25) {
+            requireBytes(2);
             const val = (u8[pos] << 8) | u8[pos + 1];
             pos += 2;
             return val;
         }
         if (additional === 26) {
+            requireBytes(4);
             const val = ((u8[pos] << 24) >>> 0) + (u8[pos + 1] << 16) + (u8[pos + 2] << 8) + u8[pos + 3];
             pos += 4;
             return val;
         }
         if (additional === 27) {
+            requireBytes(8);
             let val = 0n;
             for (let i = 0; i < 8; i++) {
                 val = (val << 8n) | BigInt(u8[pos + i]);
+            }
+            if (val > BigInt(Number.MAX_SAFE_INTEGER)) {
+                throw new Error('CBOR integer exceeds MAX_SAFE_INTEGER.');
             }
             pos += 8;
             return Number(val);
         }
         throw new Error(`Unsupported CBOR length info: ${additional}`);
     }
-    function readItem() {
-        if (pos >= u8.length)
-            throw new Error('Unexpected end of CBOR input.');
+    function readItem(depth) {
+        if (depth > MAX_CBOR_DEPTH) {
+            throw new Error('CBOR nesting depth limit exceeded.');
+        }
+        if (++totalItems > MAX_CBOR_ITEMS) {
+            throw new Error('CBOR item count limit exceeded.');
+        }
+        requireBytes(1);
         const initial = u8[pos++];
         const major = initial >> 5;
         const additional = initial & 0x1f;
@@ -43,35 +63,43 @@ export function decodeCbor(bytes) {
             return -1 - readUint(additional);
         if (major === 2) {
             const len = readUint(additional);
+            requireBytes(len);
             const slice = u8.slice(pos, pos + len);
             pos += len;
             return slice;
         }
         if (major === 3) {
             const len = readUint(additional);
+            requireBytes(len);
             const slice = u8.slice(pos, pos + len);
             pos += len;
             return bytesToUtf8(slice);
         }
         if (major === 4) {
             const len = readUint(additional);
+            if (len > MAX_CBOR_ITEMS) {
+                throw new Error('CBOR array length exceeds limit.');
+            }
             const arr = [];
             for (let i = 0; i < len; i++)
-                arr.push(readItem());
+                arr.push(readItem(depth + 1));
             return arr;
         }
         if (major === 5) {
             const len = readUint(additional);
+            if (len > MAX_CBOR_ITEMS) {
+                throw new Error('CBOR map length exceeds limit.');
+            }
             const obj = {};
             for (let i = 0; i < len; i++) {
-                const key = readItem();
-                obj[String(key)] = readItem();
+                const key = readItem(depth + 1);
+                obj[String(key)] = readItem(depth + 1);
             }
             return obj;
         }
         if (major === 6) {
             readUint(additional);
-            return readItem();
+            return readItem(depth + 1);
         }
         if (major === 7) {
             if (additional === 20)
@@ -82,14 +110,10 @@ export function decodeCbor(bytes) {
                 return null;
             if (additional === 23)
                 return undefined;
-            if (additional === 25 || additional === 26 || additional === 27) {
-                pos += additional === 25 ? 2 : additional === 26 ? 4 : 8;
-                return 0;
-            }
         }
         throw new Error(`Unsupported CBOR major type ${major}/${additional}`);
     }
-    return readItem();
+    return readItem(0);
 }
 export function parseAuthenticatorData(authDataInput) {
     const bytes = authDataInput instanceof Uint8Array
@@ -189,20 +213,33 @@ export function derEcdsaToP1363(derSig, coordinateLength = 32) {
     const u8 = derSig instanceof Uint8Array ? derSig : Uint8Array.from(derSig);
     if (u8.length === coordinateLength * 2)
         return u8;
+    if (u8.length < 6)
+        throw new Error('DER ECDSA signature is too short.');
     let pos = 0;
     if (u8[pos++] !== 0x30)
         throw new Error('Invalid DER ECDSA sequence.');
     let seqLen = u8[pos++];
     if (seqLen & 0x80) {
         const lenBytes = seqLen & 0x7f;
+        if (lenBytes === 0 || lenBytes > 4 || pos + lenBytes > u8.length) {
+            throw new Error('Invalid DER ECDSA sequence length.');
+        }
         seqLen = 0;
         for (let i = 0; i < lenBytes; i++)
             seqLen = (seqLen << 8) | u8[pos++];
     }
+    const seqEnd = pos + seqLen;
+    if (seqEnd > u8.length || seqEnd !== u8.length) {
+        throw new Error('Truncated or trailing bytes in DER ECDSA signature.');
+    }
     function readIntFixed() {
+        if (pos + 2 > seqEnd)
+            throw new Error('Truncated DER ECDSA integer header.');
         if (u8[pos++] !== 0x02)
             throw new Error('Invalid DER ECDSA integer.');
         const len = u8[pos++];
+        if (len === 0 || pos + len > seqEnd)
+            throw new Error('Truncated DER ECDSA integer body.');
         const slice = u8.slice(pos, pos + len);
         pos += len;
         const out = new Uint8Array(coordinateLength);
@@ -218,11 +255,23 @@ export function derEcdsaToP1363(derSig, coordinateLength = 32) {
     }
     const r = readIntFixed();
     const s = readIntFixed();
+    if (pos !== seqEnd)
+        throw new Error('Unexpected trailing bytes inside DER ECDSA sequence.');
     return concatBytes(r, s);
 }
 async function verifyWebAuthnClientDataAndRp({ clientDataJSONB64U, expectedType, expectedChallenge, expectedOrigins, expectedRpIds, rpIdHash, }) {
-    const clientDataBytes = base64UrlToBytes(clientDataJSONB64U);
-    const clientData = JSON.parse(bytesToUtf8(clientDataBytes));
+    let clientDataBytes;
+    let clientData;
+    try {
+        clientDataBytes = base64UrlToBytes(clientDataJSONB64U);
+        clientData = JSON.parse(bytesToUtf8(clientDataBytes));
+    }
+    catch {
+        return { ok: false, error: 'Malformed WebAuthn clientDataJSON.' };
+    }
+    if (!clientData || typeof clientData !== 'object' || Array.isArray(clientData)) {
+        return { ok: false, error: 'Malformed WebAuthn clientDataJSON.' };
+    }
     if (clientData.type !== expectedType) {
         return { ok: false, error: `Unexpected WebAuthn type: ${clientData.type}` };
     }
@@ -240,7 +289,10 @@ async function verifyWebAuthnClientDataAndRp({ clientDataJSONB64U, expectedType,
         }
     })
         .filter(Boolean));
-    if (allowedOriginSet.size > 0 && !allowedOriginSet.has(origin)) {
+    if (allowedOriginSet.size === 0) {
+        return { ok: false, error: 'No allowed WebAuthn origins configured.' };
+    }
+    if (!allowedOriginSet.has(origin)) {
         return { ok: false, error: `Unexpected WebAuthn origin: ${origin}` };
     }
     const rpList = (Array.isArray(expectedRpIds) ? expectedRpIds : []).filter(Boolean);
@@ -257,16 +309,26 @@ async function verifyWebAuthnClientDataAndRp({ clientDataJSONB64U, expectedType,
     }
     return { ok: true, clientDataBytes, clientData, matchedRpId };
 }
-export async function verifyPasskeyRegistrationResponse({ clientDataJSONB64U, attestationObjectB64U, expectedChallenge, expectedOrigins, expectedRpIds, }) {
-    const attBytes = base64UrlToBytes(attestationObjectB64U);
-    const att = decodeCbor(attBytes);
-    const authDataBytes = att?.authData;
-    if (!(authDataBytes instanceof Uint8Array)) {
-        return { ok: false, error: 'Missing authData in attestationObject.' };
+export async function verifyPasskeyRegistrationResponse({ clientDataJSONB64U, attestationObjectB64U, expectedChallenge, expectedOrigins, expectedRpIds, requireUserVerification = false, }) {
+    let att;
+    let parsedAuth;
+    try {
+        const attBytes = base64UrlToBytes(attestationObjectB64U);
+        att = decodeCbor(attBytes);
+        const authDataBytes = att?.authData;
+        if (!(authDataBytes instanceof Uint8Array)) {
+            return { ok: false, error: 'Missing authData in attestationObject.' };
+        }
+        parsedAuth = parseAuthenticatorData(authDataBytes);
     }
-    const parsedAuth = parseAuthenticatorData(authDataBytes);
+    catch (err) {
+        return { ok: false, error: String(err?.message || 'Malformed attestationObject.') };
+    }
     if (!parsedAuth.userPresent) {
         return { ok: false, error: 'User presence flag was not set.' };
+    }
+    if (requireUserVerification && !parsedAuth.userVerified) {
+        return { ok: false, error: 'User verification flag was not set.' };
     }
     if (!parsedAuth.hasAttestedCredentialData || !parsedAuth.credentialId || !parsedAuth.cosePublicKey) {
         return { ok: false, error: 'Missing attested credential data.' };
@@ -281,7 +343,15 @@ export async function verifyPasskeyRegistrationResponse({ clientDataJSONB64U, at
     });
     if (!check.ok)
         return { ok: false, error: check.error };
-    const { spkiBase64, algorithm, kty } = coseKeyToSpkiBase64(parsedAuth.cosePublicKey);
+    let spkiBase64;
+    let algorithm;
+    let kty;
+    try {
+        ({ spkiBase64, algorithm, kty } = coseKeyToSpkiBase64(parsedAuth.cosePublicKey));
+    }
+    catch (err) {
+        return { ok: false, error: String(err?.message || 'Invalid COSE public key.') };
+    }
     const spkiBytes = base64ToBytes(spkiBase64);
     if (kty === 2) {
         await globalThis.crypto.subtle.importKey('spki', spkiBytes, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
@@ -296,13 +366,24 @@ export async function verifyPasskeyRegistrationResponse({ clientDataJSONB64U, at
         algorithm,
         signCount: parsedAuth.signCount,
         rpId: check.matchedRpId,
+        userVerified: parsedAuth.userVerified,
     };
 }
-export async function verifyPasskeyAssertionResponse({ clientDataJSONB64U, authenticatorDataB64U, signatureB64U, expectedChallenge, expectedOrigins, expectedRpIds, publicKeySpki, algorithm = -7, previousSignCount = 0, }) {
-    const authDataBytes = base64UrlToBytes(authenticatorDataB64U);
-    const parsedAuth = parseAuthenticatorData(authDataBytes);
+export async function verifyPasskeyAssertionResponse({ clientDataJSONB64U, authenticatorDataB64U, signatureB64U, expectedChallenge, expectedOrigins, expectedRpIds, publicKeySpki, algorithm = -7, previousSignCount = 0, requireUserVerification = false, }) {
+    let authDataBytes;
+    let parsedAuth;
+    try {
+        authDataBytes = base64UrlToBytes(authenticatorDataB64U);
+        parsedAuth = parseAuthenticatorData(authDataBytes);
+    }
+    catch (err) {
+        return { ok: false, error: String(err?.message || 'Malformed authenticatorData.') };
+    }
     if (!parsedAuth.userPresent) {
         return { ok: false, error: 'User presence flag was not set.' };
+    }
+    if (requireUserVerification && !parsedAuth.userVerified) {
+        return { ok: false, error: 'User verification flag was not set.' };
     }
     const check = await verifyWebAuthnClientDataAndRp({
         clientDataJSONB64U,
@@ -328,8 +409,14 @@ export async function verifyPasskeyAssertionResponse({ clientDataJSONB64U, authe
         verified = await globalThis.crypto.subtle.verify({ name: 'RSASSA-PKCS1-v1_5' }, key, rawSig, signedBytes);
     }
     else {
+        let p1363Sig;
+        try {
+            p1363Sig = derEcdsaToP1363(rawSig, 32);
+        }
+        catch (err) {
+            return { ok: false, error: String(err?.message || 'Malformed ECDSA signature.') };
+        }
         const key = await globalThis.crypto.subtle.importKey('spki', spkiBytes, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-        const p1363Sig = derEcdsaToP1363(rawSig, 32);
         verified = await globalThis.crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, p1363Sig, signedBytes);
     }
     if (!verified) {
@@ -339,6 +426,7 @@ export async function verifyPasskeyAssertionResponse({ clientDataJSONB64U, authe
         ok: true,
         signCount: parsedAuth.signCount,
         rpId: check.matchedRpId,
+        userVerified: parsedAuth.userVerified,
     };
 }
 //# sourceMappingURL=duet-passkeys.js.map

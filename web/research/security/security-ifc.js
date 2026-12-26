@@ -1,5 +1,5 @@
 // Dynamic Information-Flow Control (IFC) implementing the Fides model (arXiv:2505.23643).
-import { canonicalizeJson, sha256HexAsync } from "./primitives.js";
+import { canonicalizeJson, randomHexToken, sha256HexAsync } from "./primitives.js";
 import { inspectOutboundPayloadDlp, scrubSecretsFromText } from "./security-guard.js";
 const TEXT_ENCODER = new TextEncoder();
 /**
@@ -346,10 +346,16 @@ export function normalizeIfcEndorsementRecord(raw = null) {
         return null;
     const rec = raw;
     const now = Date.now();
-    const expiresAtMs = Number(rec.expiresAtMs || (rec.expiresAt ? Date.parse(String(rec.expiresAt)) : now + 15 * 60 * 1000)) || (now + 15 * 60 * 1000);
+    const hasExpMs = rec.expiresAtMs !== undefined && rec.expiresAtMs !== null && rec.expiresAtMs !== '';
+    const rawExpMs = hasExpMs
+        ? Number(rec.expiresAtMs)
+        : rec.expiresAt
+            ? Date.parse(String(rec.expiresAt))
+            : now + 15 * 60 * 1000;
+    const expiresAtMs = Number.isFinite(rawExpMs) ? rawExpMs : now + 15 * 60 * 1000;
     return {
         kind: 'endorsement',
-        endorsementId: String(rec.endorsementId || `end_${Math.random().toString(36).slice(2, 10)}`).slice(0, 80),
+        endorsementId: String(rec.endorsementId || `end_${randomHexToken(4)}`).slice(0, 80),
         targetKind: String(rec.targetKind || 'tool_call').slice(0, 40),
         toolName: String(rec.toolName || '').trim().slice(0, 120),
         argDigestSha256: String(rec.argDigestSha256 || '').trim().toLowerCase().slice(0, 64),
@@ -373,10 +379,16 @@ export function normalizeIfcDeclassificationRecord(raw = null) {
         return null;
     const rec = raw;
     const now = Date.now();
-    const expiresAtMs = Number(rec.expiresAtMs || (rec.expiresAt ? Date.parse(String(rec.expiresAt)) : now + 15 * 60 * 1000)) || (now + 15 * 60 * 1000);
+    const hasExpMs = rec.expiresAtMs !== undefined && rec.expiresAtMs !== null && rec.expiresAtMs !== '';
+    const rawExpMs = hasExpMs
+        ? Number(rec.expiresAtMs)
+        : rec.expiresAt
+            ? Date.parse(String(rec.expiresAt))
+            : now + 15 * 60 * 1000;
+    const expiresAtMs = Number.isFinite(rawExpMs) ? rawExpMs : now + 15 * 60 * 1000;
     return {
         kind: 'declassification',
-        declassificationId: String(rec.declassificationId || `dec_${Math.random().toString(36).slice(2, 10)}`).slice(0, 80),
+        declassificationId: String(rec.declassificationId || `dec_${randomHexToken(4)}`).slice(0, 80),
         sourceArtifactId: String(rec.sourceArtifactId || '').trim().slice(0, 120),
         derivedArtifactId: String(rec.derivedArtifactId || '').trim().slice(0, 120),
         sourceDigestSha256: String(rec.sourceDigestSha256 || '').trim().toLowerCase().slice(0, 64),
@@ -392,7 +404,9 @@ export function normalizeIfcDeclassificationRecord(raw = null) {
         jobId: String(rec.jobId || '').trim().slice(0, 80),
         runId: String(rec.runId || '').trim().slice(0, 80),
         reason: String(rec.reason || 'Explicit safe-summary declassification').slice(0, 240),
-        redactionsCount: Math.max(0, Number(rec.redactionsCount) || 0),
+        redactionsCount: Number.isFinite(Number(rec.redactionsCount))
+            ? Math.max(0, Math.trunc(Number(rec.redactionsCount)))
+            : 0,
         issuedAt: String(rec.issuedAt || new Date(now).toISOString()),
         expiresAtMs,
         brokerSignature: String(rec.brokerSignature || '').slice(0, 128),
@@ -404,7 +418,7 @@ export function buildIfcEndorsementRecord(opts = {}) {
     return normalizeIfcEndorsementRecord({
         ...opts,
         issuedAt: opts.issuedAt || new Date(now).toISOString(),
-        expiresAtMs: opts.expiresAtMs || now + ttlMs,
+        expiresAtMs: opts.expiresAtMs !== undefined ? opts.expiresAtMs : opts.expiresAt ? opts.expiresAt : now + ttlMs,
     });
 }
 export function buildIfcDeclassificationRecord(opts = {}) {
@@ -413,7 +427,7 @@ export function buildIfcDeclassificationRecord(opts = {}) {
     return normalizeIfcDeclassificationRecord({
         ...opts,
         issuedAt: opts.issuedAt || new Date(now).toISOString(),
-        expiresAtMs: opts.expiresAtMs || now + ttlMs,
+        expiresAtMs: opts.expiresAtMs !== undefined ? opts.expiresAtMs : opts.expiresAt ? opts.expiresAt : now + ttlMs,
     });
 }
 export async function computeIfcAttestationHmacAsync(secret = '', payload = {}) {
@@ -445,7 +459,9 @@ export function doesEndorsementMatchFlow(endorsement, target = {}) {
     const rec = normalizeIfcEndorsementRecord(endorsement);
     if (!rec)
         return false;
-    const nowMs = Number(target.nowMs || Date.now());
+    const nowMs = target.nowMs !== undefined && target.nowMs !== null && Number.isFinite(Number(target.nowMs))
+        ? Number(target.nowMs)
+        : Date.now();
     if (rec.expiresAtMs <= nowMs)
         return false;
     const reqInteg = normalizeIntegrity(target.requiredIntegrity || 'trusted_internal', 'trusted_internal');
@@ -471,7 +487,9 @@ export function doesDeclassificationMatchFlow(declassification, target = {}) {
     const rec = normalizeIfcDeclassificationRecord(declassification);
     if (!rec)
         return false;
-    const nowMs = Number(target.nowMs || Date.now());
+    const nowMs = target.nowMs !== undefined && target.nowMs !== null && Number.isFinite(Number(target.nowMs))
+        ? Number(target.nowMs)
+        : Date.now();
     if (rec.expiresAtMs <= nowMs)
         return false;
     const maxConf = normalizeConfidentiality(target.maxConfidentiality || 'external_connector', 'external_connector');
@@ -599,10 +617,12 @@ export function addIfcDeclassificationToState(rawState = null, declassification 
     return state;
 }
 const ARTIFACT_ID_IN_TEXT_RE = /\b(?:capart_[a-zA-Z0-9_-]{4,80}|art[a-z0-9_-]{3,80}|artca_[a-zA-Z0-9_-]{4,80}|artdecl_[a-zA-Z0-9_-]{4,80})\b/g;
-export function extractArtifactIdsFromArgs(args = {}, depth = 0) {
+const MAX_ARTIFACT_SCAN_STEPS = 512;
+export function extractArtifactIdsFromArgs(args = {}, depth = 0, seen = new WeakSet(), budget = { steps: 0 }) {
     const out = new Set();
-    if (depth > 8 || args === null || args === undefined)
+    if (depth > 8 || budget.steps >= MAX_ARTIFACT_SCAN_STEPS || args === null || args === undefined)
         return [];
+    budget.steps += 1;
     if (typeof args === 'string') {
         const matches = args.match(ARTIFACT_ID_IN_TEXT_RE);
         if (matches) {
@@ -611,19 +631,31 @@ export function extractArtifactIdsFromArgs(args = {}, depth = 0) {
         }
         return Array.from(out);
     }
-    if (Array.isArray(args)) {
-        for (const item of args) {
-            for (const m of extractArtifactIdsFromArgs(item, depth + 1))
-                out.add(m);
-        }
-        return Array.from(out);
-    }
     if (typeof args === 'object') {
-        for (const val of Object.values(args)) {
-            for (const m of extractArtifactIdsFromArgs(val, depth + 1))
-                out.add(m);
+        if (seen.has(args))
+            return [];
+        seen.add(args);
+        try {
+            if (Array.isArray(args)) {
+                for (const item of args) {
+                    if (budget.steps >= MAX_ARTIFACT_SCAN_STEPS)
+                        break;
+                    for (const m of extractArtifactIdsFromArgs(item, depth + 1, seen, budget))
+                        out.add(m);
+                }
+                return Array.from(out);
+            }
+            for (const val of Object.values(args)) {
+                if (budget.steps >= MAX_ARTIFACT_SCAN_STEPS)
+                    break;
+                for (const m of extractArtifactIdsFromArgs(val, depth + 1, seen, budget))
+                    out.add(m);
+            }
+            return Array.from(out);
         }
-        return Array.from(out);
+        finally {
+            seen.delete(args);
+        }
     }
     return [];
 }
@@ -720,6 +752,7 @@ export function evaluateIfcToolFlow({ toolName = '', args = {}, effectClasses = 
         requiredIntegrity: sinkPolicy.requiredIntegrity,
         maxConfidentiality: sinkPolicy.maxConfidentiality,
         hasExplicitConfidentialArg,
+        ...(typeof meta?.nowMs === 'number' && Number.isFinite(meta.nowMs) ? { nowMs: meta.nowMs } : {}),
     };
     let matchedEndorsement = null;
     let matchedDeclassification = null;

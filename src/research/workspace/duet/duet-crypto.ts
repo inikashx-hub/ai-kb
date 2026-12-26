@@ -183,11 +183,11 @@ export function parseCookieHeader(headerValue: string): Record<string, string> {
     if (eq <= 0) continue;
     const key = part.slice(0, eq).trim();
     const val = part.slice(eq + 1).trim();
-    if (!key) continue;
+    if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
     try {
       out[key] = decodeURIComponent(val);
     } catch {
-      out[key] = val;
+      continue;
     }
   }
   return out;
@@ -247,7 +247,6 @@ export function verifyCookieRequestOrigin(
       return { ok: false, reason: 'invalid_referer' };
     }
   } else {
-    if (String(h('x-requested-with') || '').trim()) return { ok: true };
     return { ok: false, reason: 'missing_origin' };
   }
 

@@ -39,4 +39,9 @@ export {
   renderRacLineageSummary,
   buildRacInspectionReport,
 } from "./rac-core.js";
-export * from "./rac-mindguard-ddg.js";
+export {
+  analyzeMetadataForDdgPoisoning,
+  analyzeTextForDdgPoisoning,
+  recordDdgObservation,
+  evaluateAndRecordDdgInvocation,
+} from "./rac-mindguard-ddg.js";
