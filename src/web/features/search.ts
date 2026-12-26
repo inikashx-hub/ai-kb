@@ -1,7 +1,7 @@
 import { DATA, appState } from "../core/state.js";
 import { copyText, domEl, ensureSearchBootstrap, highlightTermsHtml, refreshAllHorizontalScrollFades, resolveSiteUrl } from "../core/helpers.js";
-import { buildAiStudioPromptExport, tokenizeQuery } from "../../lib/search-core.mjs";
-import { escapeHtml, subjectLabel } from "../../lib/studio-core.mjs";
+import { buildAiStudioPromptExport, tokenizeQuery } from "../../research/data/search/index.js";
+import { escapeHtml, subjectLabel } from "../../research/studio/studio-core.js";
 import { loadBrowserKeyPool } from "./keys.js";
 import { switchMode } from "./navigation.js";
 import { getTutorThreadsState, renderTutorConversation, renderTutorSidebar } from "./tutor-coding.js";
@@ -39,7 +39,7 @@ function renderSearchTopicTabs(): void {
   const subj = appState.activeSearchSubj || "all-study";
   const topics = (DATA.topics || []).filter((t: any) => subj === "all-study" || t.subject === subj);
   if (!topics.length) {
-    root.innerHTML = "";
+    root.replaceChildren();
     return;
   }
   root.innerHTML = [

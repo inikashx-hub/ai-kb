@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import logging
 import math
 import os
 import random
@@ -12,6 +13,8 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timezone
 from fnmatch import fnmatch
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 from kb_parse import (
     SEMANTIC_HEADER_END,
@@ -120,8 +123,8 @@ def load_json_safe(p: Path, default):
             if isinstance(default, list) and not isinstance(data, list):
                 return default
             return data
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.debug("build-kb:load_json failed: %s", exc)
     return default
 
 
@@ -163,14 +166,14 @@ def get_git_created_timestamps() -> dict[Path, float]:
             if line.startswith("__TS__:"):
                 try:
                     cur_ts = float(line[7:])
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    logger.debug("build-kb:invalid git timestamp %r: %s", line[7:], exc)
             else:
                 p = Path(line)
                 if p not in created and cur_ts > 0:
                     created[p] = cur_ts
-    except Exception:
-        pass
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.debug("build-kb:git created-time scan failed: %s", exc)
     return created
 
 
@@ -196,8 +199,8 @@ def get_git_recent_dates(days: int) -> dict[Path, date]:
                 p = Path(line)
                 if p not in recent_map:
                     recent_map[p] = cur_date
-    except Exception:
-        pass
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.debug("build-kb:git recent-date scan failed: %s", exc)
     return recent_map
 
 

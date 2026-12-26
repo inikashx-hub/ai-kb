@@ -24,5 +24,8 @@
   ],
   "exclude": [
     "src/**/*.test.ts"
+  ],
+  "references": [
+    { "path": "./tsconfig.research.json" }
   ]
 }

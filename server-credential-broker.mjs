@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { logSwallowed } from './lib/error-log.mjs';
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const BROKER_SCRIPT = path.resolve(MODULE_DIR, 'bin', 'credential-broker.mjs');
@@ -188,7 +189,7 @@ export async function startCredentialBroker({
     ? path.resolve(runtimeDir)
     : fs.mkdtempSync(path.join(os.tmpdir(), 'aikb-broker-'));
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try { fs.chmodSync(dir, 0o700); } catch {}
+  try { fs.chmodSync(dir, 0o700); } catch (_err) { logSwallowed('server-credential-broker:L191', _err); }
 
   const socketPath = path.join(dir, 'broker.sock');
   const sharedSecret = crypto.randomBytes(32).toString('hex');
@@ -202,7 +203,7 @@ export async function startCredentialBroker({
   const brokerGid = Number(env?.AIKB_BROKER_GID);
   if (Number.isInteger(brokerUid) && brokerUid > 0) {
     spawnOpts.uid = brokerUid;
-    try { fs.chownSync(dir, brokerUid, Number.isInteger(brokerGid) && brokerGid > 0 ? brokerGid : -1); } catch {}
+    try { fs.chownSync(dir, brokerUid, Number.isInteger(brokerGid) && brokerGid > 0 ? brokerGid : -1); } catch (_err) { logSwallowed('server-credential-broker:L205', _err); }
   }
   if (Number.isInteger(brokerGid) && brokerGid > 0) {
     spawnOpts.gid = brokerGid;
@@ -231,7 +232,7 @@ export async function startCredentialBroker({
             child.stdout.off('data', onStdout);
             resolve(parsed);
           }
-        } catch {}
+        } catch (_err) { logSwallowed('server-credential-broker:L234', _err); }
       }
     };
     child.stdout.on('data', onStdout);
@@ -263,7 +264,7 @@ export async function startCredentialBroker({
       const finish = (err, res) => {
         if (settled) return;
         settled = true;
-        try { sock.destroy(); } catch {}
+        try { sock.destroy(); } catch (_err) { logSwallowed('server-credential-broker:L266', _err); }
         if (err) reject(err);
         else resolve(res);
       };
@@ -289,7 +290,7 @@ export async function startCredentialBroker({
           if (msg?.id && msg.id !== id) continue;
           if (msg?.streamChunk !== undefined) {
             if (typeof onStreamChunk === 'function') {
-              try { onStreamChunk(msg.streamChunk); } catch {}
+              try { onStreamChunk(msg.streamChunk); } catch (_err) { logSwallowed('server-credential-broker:L292', _err); }
             }
             continue;
           }
@@ -309,10 +310,10 @@ export async function startCredentialBroker({
   const close = async () => {
     if (closed) return;
     closed = true;
-    try { child.stdin.end(); } catch {}
+    try { child.stdin.end(); } catch (_err) { logSwallowed('server-credential-broker:L312', _err); }
     await new Promise(resolve => {
       const timer = setTimeout(() => {
-        try { child.kill('SIGKILL'); } catch {}
+        try { child.kill('SIGKILL'); } catch (_err) { logSwallowed('server-credential-broker:L315', _err); }
         resolve();
       }, 1500);
       child.once('exit', () => {
@@ -326,10 +327,10 @@ export async function startCredentialBroker({
     });
     try {
       if (fs.existsSync(socketPath)) fs.unlinkSync(socketPath);
-    } catch {}
+    } catch (_err) { logSwallowed('server-credential-broker:L329', _err); }
     try {
       if (!runtimeDir && fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true });
-    } catch {}
+    } catch (_err) { logSwallowed('server-credential-broker:L332', _err); }
   };
 
   return {

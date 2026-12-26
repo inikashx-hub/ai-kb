@@ -45,6 +45,7 @@ import {
   verifyIfcAttestationHmacAsync,
 } from '../web/lib/fides-ifc-core.mjs';
 import { resolveOnePasswordCredential } from '../server-onepassword.mjs';
+import { logSwallowed } from '../lib/error-log.mjs';
 
 const args = process.argv.slice(2);
 let socketPath = '';
@@ -104,10 +105,10 @@ async function main() {
 
   const sockDir = path.dirname(resolvedSocketPath);
   fs.mkdirSync(sockDir, { recursive: true, mode: 0o700 });
-  try { fs.chmodSync(sockDir, 0o700); } catch {}
+  try { fs.chmodSync(sockDir, 0o700); } catch (_err) { logSwallowed('credential-broker:L107', _err); }
   try {
     if (fs.existsSync(resolvedSocketPath)) fs.unlinkSync(resolvedSocketPath);
-  } catch {}
+  } catch (_err) { logSwallowed('credential-broker:L110', _err); }
 
   const knownSecrets = new Set();
   const geminiKeys = collectGeminiApiKeys(process.env);
@@ -179,9 +180,7 @@ async function main() {
       if (u.protocol !== 'ws:' && u.protocol !== 'wss:') return false;
       const h = u.hostname.toLowerCase();
       return h === '127.0.0.1' || h === 'localhost' || h === '::1';
-    } catch {
-      return false;
-    }
+    } catch (_err) { logSwallowed('credential-broker:L182', _err); return false; }
   }
 
   async function openBrokerCdpConnection(wsUrl, timeoutMs = 8000) {
@@ -226,7 +225,7 @@ async function main() {
         ws.send(JSON.stringify(payload));
       });
     const close = () => {
-      try { ws.close(); } catch {}
+      try { ws.close(); } catch (_err) { logSwallowed('credential-broker:L229', _err); }
     };
     return { send, close };
   }
@@ -650,7 +649,7 @@ async function main() {
           try {
             const baseU = new URL(stored.apiBaseUrl);
             if (baseU.protocol === 'https:') allowedHosts.add(baseU.hostname.toLowerCase());
-          } catch {}
+          } catch (_err) { logSwallowed('credential-broker:L653', _err); }
         }
         if (!allowedHosts.has(parsed.hostname.toLowerCase())) {
           throw new Error(`Host "${parsed.hostname}" is not allowlisted for coding connector "${stored.slotId}".`);
@@ -1004,7 +1003,7 @@ async function main() {
             const writeStreamChunk = chunkPayload => {
               try {
                 socket.write(JSON.stringify({ id: reqId, streamChunk: chunkPayload }) + '\n');
-              } catch {}
+              } catch (_err) { logSwallowed('credential-broker:L1007', _err); }
             };
             const result = await handleRpc(msg?.method, msg?.params || {}, writeStreamChunk);
             socket.write(JSON.stringify({ id: reqId, ok: true, result }) + '\n');
@@ -1013,7 +1012,7 @@ async function main() {
             const status = Number(err?.httpStatus || err?.status || 0);
             try {
               socket.write(JSON.stringify({ id: reqId, ok: false, error: safeMsg, ...(status ? { status } : {}) }) + '\n');
-            } catch {}
+            } catch (_err) { logSwallowed('credential-broker:L1016', _err); }
           }
         })();
       }
@@ -1025,7 +1024,7 @@ async function main() {
     server.once('error', reject);
     server.listen(resolvedSocketPath, () => {
       server.removeListener('error', reject);
-      try { fs.chmodSync(resolvedSocketPath, 0o600); } catch {}
+      try { fs.chmodSync(resolvedSocketPath, 0o600); } catch (_err) { logSwallowed('credential-broker:L1028', _err); }
       resolve();
     });
   });
@@ -1036,10 +1035,10 @@ async function main() {
     workspaceHandles.clear();
     mcpHandles.clear();
     knownSecrets.clear();
-    try { server.close(); } catch {}
+    try { server.close(); } catch (_err) { logSwallowed('credential-broker:L1039', _err); }
     try {
       if (fs.existsSync(resolvedSocketPath)) fs.unlinkSync(resolvedSocketPath);
-    } catch {}
+    } catch (_err) { logSwallowed('credential-broker:L1042', _err); }
     process.exit(code);
   };
 

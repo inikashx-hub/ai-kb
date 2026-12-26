@@ -8,6 +8,7 @@ import { annotateCachedToolResult, classifyToolCachePolicy, planSpeculativePrefe
 import { SELF_HEALING_VERSION, buildSchemaFirstDiagnosticEnvelope, classifyToolFailureDiagnostic, createSelfHealingController, estimateDiagnosticTokens, isToolFailureResult, repairToolArgumentsFromSchema, } from "./self-healing.js";
 import { isPersistentSequence, isTransientSequence } from "../data/transient-seq.js";
 import { resolveThinkingLevelForModel } from "./gemini-cascade.js";
+import { logSwallowed } from '../error-log.js';
 function hasCapabilityVarHandleInArgs(args) {
     if (!args || typeof args !== 'object')
         return false;
@@ -68,7 +69,8 @@ function stableJsonEqual(a, b) {
     try {
         return JSON.stringify(a) === JSON.stringify(b);
     }
-    catch {
+    catch (_err) {
+        logSwallowed('harness-wrappers:L91', _err);
         return false;
     }
 }
@@ -96,8 +98,9 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     rawList = dyn;
                 }
             }
-            catch {
+            catch (_err) {
                 // Fall back to static declarations
+                logSwallowed('harness-wrappers:L143', _err);
             }
         }
         const map = new Map();
@@ -206,7 +209,9 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
             try {
                 await onSelfHealingEvent?.(detectEvent);
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('harness-wrappers:L260', _err);
+            }
             if (diagnostic.category === 'security_blocked' || !diagnostic.healable) {
                 activeController.recordExhausted({
                     toolName,
@@ -251,7 +256,9 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                 try {
                     await onSelfHealingEvent?.(termEvt);
                 }
-                catch { }
+                catch (_err) {
+                    logSwallowed('harness-wrappers:L305', _err);
+                }
                 continue;
             }
             let attemptsUsed = 0;
@@ -315,7 +322,9 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     try {
                         await onSelfHealingEvent?.(exhaustEvt);
                     }
-                    catch { }
+                    catch (_err) {
+                        logSwallowed('harness-wrappers:L371', _err);
+                    }
                     break;
                 }
                 let nextArgs = currentArgs && typeof currentArgs === 'object' && !Array.isArray(currentArgs)
@@ -334,7 +343,9 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                             callKey,
                         });
                     }
-                    catch { }
+                    catch (_err) {
+                        logSwallowed('harness-wrappers:L392', _err);
+                    }
                     if (typeof refreshDriftedSchemaFn === 'function') {
                         try {
                             const refreshed = await refreshDriftedSchemaFn({
@@ -349,7 +360,9 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                                 repairChanges.push('refreshed_connector_schema');
                             }
                         }
-                        catch { }
+                        catch (_err) {
+                            logSwallowed('harness-wrappers:L407', _err);
+                        }
                     }
                     lastRepairResult = repairToolArgumentsFromSchema({
                         toolName,
@@ -377,7 +390,9 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                                 repairChanges.push('model_schema_drift_repair');
                             }
                         }
-                        catch { }
+                        catch (_err) {
+                            logSwallowed('harness-wrappers:L434', _err);
+                        }
                     }
                     if (!schemaRefreshed && stableJsonEqual(nextArgs, currentArgs)) {
                         activeController.recordExhausted({
@@ -423,7 +438,9 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                         try {
                             await onSelfHealingEvent?.(driftExhaustEvt);
                         }
-                        catch { }
+                        catch (_err) {
+                            logSwallowed('harness-wrappers:L480', _err);
+                        }
                         break;
                     }
                 }
@@ -454,7 +471,9 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                                 repairChanges.push('model_arg_repair');
                             }
                         }
-                        catch { }
+                        catch (_err) {
+                            logSwallowed('harness-wrappers:L508', _err);
+                        }
                     }
                     if (stableJsonEqual(nextArgs, currentArgs)) {
                         activeController.recordExhausted({
@@ -500,7 +519,9 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                         try {
                             await onSelfHealingEvent?.(unrepEvt);
                         }
-                        catch { }
+                        catch (_err) {
+                            logSwallowed('harness-wrappers:L554', _err);
+                        }
                         break;
                     }
                 }
@@ -526,7 +547,9 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                 try {
                     await onSelfHealingEvent?.(repairEvt);
                 }
-                catch { }
+                catch (_err) {
+                    logSwallowed('harness-wrappers:L578', _err);
+                }
                 const repairedCall = rawEntry?.fc
                     ? { ...rawEntry, fc: { ...fc, args: nextArgs } }
                     : { ...fc, args: nextArgs };
@@ -611,7 +634,9 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     try {
                         await onSelfHealingEvent?.(healedEvt);
                     }
-                    catch { }
+                    catch (_err) {
+                        logSwallowed('harness-wrappers:L668', _err);
+                    }
                     break;
                 }
                 currentArgs = nextArgs;
@@ -670,7 +695,9 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     try {
                         await onSelfHealingEvent?.(postTermEvt);
                     }
-                    catch { }
+                    catch (_err) {
+                        logSwallowed('harness-wrappers:L727', _err);
+                    }
                     break;
                 }
             }
@@ -720,7 +747,9 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
                 try {
                     onSpeculativePrefetch?.({ ...step, workspaceId: cleanWs, round, parentToolName: toolName });
                 }
-                catch { }
+                catch (_err) {
+                    logSwallowed('harness-wrappers:L792', _err);
+                }
             }
         }
     };

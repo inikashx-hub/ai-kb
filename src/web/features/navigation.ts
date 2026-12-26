@@ -1,5 +1,5 @@
 import { appState, getActiveDomainPack } from "../core/state.js";
-import { getPackFunctionScope } from "../../lib/coding-session-core.mjs";
+import { getPackFunctionScope } from "../../research/studio/domain-packs.js";
 import { domEl, qs, qsa, refreshAllHorizontalScrollFades, syncTutorSheetChrome } from "../core/helpers.js";
 import { getFeatureHooks } from "../core/feature-hooks.js";
 

@@ -66,6 +66,7 @@ import {
   createInitialRacState,
 } from './web/lib/rac-lineage-core.mjs';
 import { convertQuestionPlaceholdersToDollar } from './server-postgres.mjs';
+import { logSwallowed } from './lib/error-log.mjs';
 
 const VALID_RUN_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const VALID_ARTIFACT_ID_RE = /^[a-zA-Z0-9_-]{4,80}$/;
@@ -352,12 +353,12 @@ export function createAgentRunStore({
         afterCommitCallbacks = [];
         sqliteTxDepth = 0;
         for (const cb of cbs) {
-          try { cb(); } catch {}
+          try { cb(); } catch (_err) { logSwallowed('server-runs:L355', _err); }
         }
         return res;
       } catch (err) {
         afterCommitCallbacks = [];
-        try { sqliteDb.exec('ROLLBACK'); } catch {}
+        try { sqliteDb.exec('ROLLBACK'); } catch (_err) { logSwallowed('server-runs:L360', _err); }
         sqliteTxDepth = 0;
         throw err;
       }
@@ -373,8 +374,8 @@ export function createAgentRunStore({
       return res;
     } catch (err) {
       afterCommitCallbacks.length = savedLen;
-      try { sqliteDb.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch {}
-      try { sqliteDb.exec(`RELEASE SAVEPOINT ${sp}`); } catch {}
+      try { sqliteDb.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch (_err) { logSwallowed('server-runs:L376', _err); }
+      try { sqliteDb.exec(`RELEASE SAVEPOINT ${sp}`); } catch (_err) { logSwallowed('server-runs:L377', _err); }
       sqliteTxDepth -= 1;
       throw err;
     }
@@ -503,7 +504,7 @@ export function createAgentRunStore({
                   sqliteDb
                     .prepare('UPDATE pg_sync_outbox SET attempts = attempts + 1, last_error = ? WHERE outbox_id = ?')
                     .run(lastError, row.outbox_id);
-                } catch {}
+                } catch (_err) { logSwallowed('server-runs:L506', _err); }
                 hitError = true;
                 break;
               }
@@ -562,18 +563,14 @@ export function createAgentRunStore({
     if (!entityKey || !sqliteDb) return false;
     try {
       return Boolean(sqliteDb.prepare('SELECT 1 FROM pg_sync_outbox WHERE entity_key = ? LIMIT 1').get(String(entityKey)));
-    } catch {
-      return false;
-    }
+    } catch (_err) { logSwallowed('server-runs:L565', _err); return false; }
   };
 
   const hasAnyPendingOutbox = () => {
     if (!sqliteDb) return false;
     try {
       return Boolean(sqliteDb.prepare('SELECT 1 FROM pg_sync_outbox LIMIT 1').get());
-    } catch {
-      return false;
-    }
+    } catch (_err) { logSwallowed('server-runs:L574', _err); return false; }
   };
 
   const getPendingOutboxEntitySet = () => {
@@ -753,7 +750,7 @@ export function createAgentRunStore({
           row.updated_at || '',
           Number(row.updated_at_ms || 0)
         );
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L756', _err); }
   };
 
   const emitEvent = (runId, evt) => {
@@ -762,7 +759,7 @@ export function createAgentRunStore({
       for (const cb of subs) {
         try {
           cb(evt);
-        } catch {}
+        } catch (_err) { logSwallowed('server-runs:L765', _err); }
       }
     }
     if (coordinator && typeof coordinator.publish === 'function') {
@@ -852,7 +849,7 @@ export function createAgentRunStore({
       sqliteDb
         .prepare('INSERT INTO agent_run_events (run_id, seq, event_type, payload_json, created_at) VALUES (?, ?, ?, ?, ?)')
         .run(id, nextSeq, cleanType, JSON.stringify(eventObj), iso);
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L855', _err); }
     emitEvent(id, eventObj);
     return { ...eventObj, seq: nextSeq };
   };
@@ -900,7 +897,7 @@ export function createAgentRunStore({
         }
       });
       onAfterCommit(() => scheduleOutboxDrain());
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L903', _err); }
   };
 
   const buildRunInsertTuple = ({
@@ -1491,7 +1488,7 @@ export function createAgentRunStore({
             norm.createdAt
           );
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L1494', _err); }
     const stepWithEv = {
       ...norm,
       evidenceHash: evFields.evidenceHash,
@@ -1645,7 +1642,7 @@ export function createAgentRunStore({
       if (!hasPendingOutboxForEntity(id)) {
         sqliteDb.prepare(UPDATE_RUN_SQL).run(...comp.params, id);
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L1648', _err); }
     const updated = await getRunAsync(id);
     await appendRunEventAsync(
       id,
@@ -1757,7 +1754,7 @@ export function createAgentRunStore({
       if (!hasPendingOutboxForEntity(id)) {
         sqliteDb.prepare(UPDATE_PROGENT_POLICY_SQL).run(json, iso, nowMs, id);
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L1760', _err); }
     await appendStepAsync(id, {
       round: Number(opts.round || row.current_round || 0),
       kind: 'progent_narrow',
@@ -1850,7 +1847,7 @@ export function createAgentRunStore({
       if (!hasPendingOutboxForEntity(id)) {
         sqliteDb.prepare(UPDATE_PROGENT_POLICY_SQL).run(json, iso, nowMs, id);
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L1853', _err); }
     await appendStepAsync(id, {
       round: Number(opts.round || row.current_round || 0),
       kind: 'progent_widen',
@@ -1893,7 +1890,7 @@ export function createAgentRunStore({
         }
       });
       onAfterCommit(() => scheduleOutboxDrain());
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L1896', _err); }
   };
 
   const countActiveRunningRuns = ({ workspaceId = '' } = {}) => {
@@ -1903,9 +1900,7 @@ export function createAgentRunStore({
         ? sqliteDb.prepare("SELECT COUNT(*) AS cnt FROM agent_runs WHERE workspace_id = ? AND status = 'running'").get(cleanWs)
         : sqliteDb.prepare("SELECT COUNT(*) AS cnt FROM agent_runs WHERE status = 'running'").get();
       return Number(row?.cnt || 0);
-    } catch {
-      return 0;
-    }
+    } catch (_err) { logSwallowed('server-runs:L1906', _err); return 0; }
   };
 
   const countActiveRunningRunsAsync = async ({ workspaceId = '' } = {}) => {
@@ -1916,9 +1911,7 @@ export function createAgentRunStore({
         ? await pgQuery("SELECT COUNT(*) AS cnt FROM agent_runs WHERE workspace_id = ? AND status = 'running'", [cleanWs])
         : await pgQuery("SELECT COUNT(*) AS cnt FROM agent_runs WHERE status = 'running'");
       return Number(rows?.[0]?.cnt || 0);
-    } catch {
-      return 0;
-    }
+    } catch (_err) { logSwallowed('server-runs:L1919', _err); return 0; }
   };
 
   const hasValidCheckpointShape = cp =>
@@ -1953,7 +1946,7 @@ export function createAgentRunStore({
             cp = fallbackCp;
             usedFallback = true;
           }
-        } catch {}
+        } catch (_err) { logSwallowed('server-runs:L1956', _err); }
       }
       if (hasValidCheckpointShape(cp)) {
         appendStep(row.run_id, {
@@ -2025,7 +2018,7 @@ export function createAgentRunStore({
             cp = fallbackCp;
             usedFallback = true;
           }
-        } catch {}
+        } catch (_err) { logSwallowed('server-runs:L2028', _err); }
       }
       if (hasValidCheckpointShape(cp)) {
         const stepData = {
@@ -2361,7 +2354,7 @@ export function createAgentRunStore({
           iso,
           nowMs
         );
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L2364', _err); }
     return {
       ok: true,
       artifactId: id,
@@ -2584,7 +2577,7 @@ export function createAgentRunStore({
     if (!res.ok || !hasPg) return res;
     try {
       await ensureOutboxDrainedForAsync({ retryFailed: false });
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L2587', _err); }
     return res;
   };
 
@@ -3059,9 +3052,7 @@ export function createAgentRunStore({
     try {
       const row = sqliteDb.prepare('SELECT value_json FROM runtime_kv_state WHERE kv_key = ?').get(key);
       return row?.value_json ? safeParseJson(row.value_json, null) : null;
-    } catch {
-      return null;
-    }
+    } catch (_err) { logSwallowed('server-runs:L3062', _err); return null; }
   };
 
   const getRuntimeKvAsync = async kvKey => {
@@ -3100,7 +3091,7 @@ export function createAgentRunStore({
         }
       });
       onAfterCommit(() => scheduleOutboxDrain());
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L3103', _err); }
   };
 
   const setRuntimeKvAsync = async (kvKey, valueObj) => {
@@ -3118,7 +3109,7 @@ export function createAgentRunStore({
              updated_at_ms = excluded.updated_at_ms`
         )
         .run(key, json, ts);
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L3121', _err); }
     if (hasPg) {
       await pgExec(
         `INSERT INTO runtime_kv_state (kv_key, value_json, updated_at_ms)
@@ -3285,7 +3276,7 @@ export function createAgentRunStore({
         coordinator.subscribe(`run:${id}:events`, evt => {
           if (disposed || !evt || typeof evt !== 'object') return;
           if (evt.originReplicaId && coordinator.replicaId && evt.originReplicaId === coordinator.replicaId) return;
-          try { listener(evt); } catch {}
+          try { listener(evt); } catch (_err) { logSwallowed('server-runs:L3288', _err); }
         })
       )
         .then(fn => {
@@ -3336,7 +3327,7 @@ export function createAgentRunStore({
                  updated_at_ms = excluded.updated_at_ms`
             )
             .run(r.kv_key, r.value_json, Number(r.updated_at_ms || 0));
-        } catch {}
+        } catch (_err) { logSwallowed('server-runs:L3339', _err); }
       }
       const recentRuns = await pgQuery('SELECT * FROM agent_runs ORDER BY updated_at_ms DESC LIMIT ?', [Math.min(200, effectiveMaxRuns)]);
       for (const r of recentRuns) {
@@ -3346,7 +3337,7 @@ export function createAgentRunStore({
         if (hasPendingRun) continue;
         mirrorRunRowToSqlite(r);
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L3349', _err); }
   };
 
   const normalizeSideEffectRow = r => {
@@ -3380,9 +3371,7 @@ export function createAgentRunStore({
         )
         .get(id, seq, digest);
       return normalizeSideEffectRow(row);
-    } catch {
-      return null;
-    }
+    } catch (_err) { logSwallowed('server-runs:L3383', _err); return null; }
   };
 
   const getCommittedSideEffectAsync = async (runId, stepSeq, argDigestSha256) => {
@@ -3421,10 +3410,10 @@ export function createAgentRunStore({
               Number(rows[0].committed_at_ms || 0),
               rows[0].created_at || new Date().toISOString()
             );
-        } catch {}
+        } catch (_err) { logSwallowed('server-runs:L3424', _err); }
         return normalizeSideEffectRow(rows[0]);
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L3427', _err); }
     return null;
   };
 
@@ -3495,7 +3484,7 @@ export function createAgentRunStore({
     if (!local || !hasPg) return local;
     try {
       await ensureOutboxDrainedForAsync({ retryFailed: false });
-    } catch {}
+    } catch (_err) { logSwallowed('server-runs:L3498', _err); }
     return local;
   };
 
@@ -3541,7 +3530,7 @@ export function createAgentRunStore({
   const close = () => {
     storeClosed = true;
     if (!db && sqliteDb) {
-      try { sqliteDb.close(); } catch {}
+      try { sqliteDb.close(); } catch (_err) { logSwallowed('server-runs:L3544', _err); }
     }
   };
 

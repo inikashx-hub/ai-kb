@@ -5,16 +5,10 @@ import {
   safeGet,
   safeSet,
 } from "../core/state.js";
-import { domEl, resolveSiteUrl, setBannerNotice } from "../core/helpers.js";
-import { escapeHtml } from "../../lib/studio-core.mjs";
-import { resolveWorkspaceSlots } from "../../lib/workspace-core.mjs";
-import {
-  DEFAULT_CODE_SLOT_BINDINGS,
-  PROVIDER_LABELS,
-  SLOT_CONNECTOR_PROVIDERS,
-  getDomainPackChromeCopy,
-  isCodeDomainPack,
-} from "../../lib/coding-session-core.mjs";
+import { domEl, resolveSiteUrl, sanitizeSafeUrl, setBannerNotice } from "../core/helpers.js";
+import { escapeHtml } from "../../research/studio/studio-core.js";
+import { resolveWorkspaceSlots } from "../../research/workspace/workspace-core.js";
+import { DEFAULT_CODE_SLOT_BINDINGS, PROVIDER_LABELS, SLOT_CONNECTOR_PROVIDERS, getDomainPackChromeCopy, isCodeDomainPack } from "../../research/studio/domain-packs.js";
 import {
   edgeAuthHeaders,
   edgeRelayAwareFetch,
@@ -522,7 +516,12 @@ export function renderWorkspaceAccountsPanel(): void {
           setWsNotice(data?.error || "Configure Google OAuth Client ID/Secret on server to link Workspace slots.", "err");
           return;
         }
-        window.location.href = data.url;
+        const safeUrl = sanitizeSafeUrl(data.url);
+        if (!safeUrl) {
+          setWsNotice("Server returned an invalid OAuth redirect URL.", "err");
+          return;
+        }
+        window.location.href = safeUrl;
       } catch (err: unknown) {
         setWsNotice(err instanceof Error ? err.message : "Unable to start Google Workspace OAuth.", "err");
       }

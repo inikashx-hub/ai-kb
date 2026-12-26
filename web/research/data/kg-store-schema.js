@@ -5,6 +5,7 @@ import { TigerTemporalGraphIndex } from "./tiger-graph.js";
 import { executeSqlBatchTx } from "./kdb-flintkv.js";
 import { buildTemporalCausalLinksForEpisodes, buildTimeAwareEpisodeGist, extractAtomicFactsFromEpisode, } from "./remem-episodic.js";
 import { KG_EPISODE_VEC_DIM, computeLocalEpisodeEmbedding256, createKgHash, quantizeEpisodeVec256, } from "./kg-extractors.js";
+import { logSwallowed } from '../error-log.js';
 export function createKgStoreInfra(sql) {
     let schemaReady = false;
     let tigerReady = false;
@@ -85,7 +86,9 @@ export function createKgStoreInfra(sql) {
         try {
             entityKeys = JSON.parse(String(r.entity_keys_json || '[]'));
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('kg-store-schema:L123', _err);
+        }
         const occurredAtMs = Math.max(0, Number(r.occurred_at_ms) || 0);
         const ver = verifyKgEpisodeRowProvenance(r);
         const effectiveTaint = (!ver.ok || r.taint_status === 'quarantined') ? 'quarantined' : 'approved';
@@ -143,7 +146,8 @@ export function createKgStoreInfra(sql) {
         try {
             return Number(sql.get('SELECT commit_seq FROM kg_tx_meta WHERE id = 1')?.commit_seq || 0);
         }
-        catch {
+        catch (_err) {
+            logSwallowed('kg-store-schema:L189', _err);
             return 0;
         }
     };
@@ -153,7 +157,8 @@ export function createKgStoreInfra(sql) {
             sql.run('UPDATE kg_tx_meta SET commit_seq = commit_seq + 1, updated_at_ms = ? WHERE id = 1', Number(tsMs) || Date.now());
             return Number(sql.get('SELECT commit_seq FROM kg_tx_meta WHERE id = 1')?.commit_seq || 0);
         }
-        catch {
+        catch (_err) {
+            logSwallowed('kg-store-schema:L199', _err);
             return 0;
         }
     };
@@ -322,14 +327,18 @@ export function createKgStoreInfra(sql) {
             try {
                 existingCols = sql.all(`PRAGMA table_info(${table})`).map(c => String(c?.name || '').toLowerCase());
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('kg-store-schema:L368', _err);
+            }
             const colSet = new Set(existingCols);
             for (const [col, ddl] of cols) {
                 if (!colSet.has(col)) {
                     try {
                         sql.exec(ddl);
                     }
-                    catch { }
+                    catch (_err) {
+                        logSwallowed('kg-store-schema:L372', _err);
+                    }
                 }
             }
         };
@@ -398,7 +407,9 @@ export function createKgStoreInfra(sql) {
                     try {
                         eKeys = JSON.parse(String(r.entity_keys_json || '[]'));
                     }
-                    catch { }
+                    catch (_err) {
+                        logSwallowed('kg-store-schema:L469', _err);
+                    }
                     const qv = quantizeEpisodeVec256(computeLocalEpisodeEmbedding256(`${r.title || ''} ${r.summary || ''} ${eKeys.join(' ')}`));
                     if (qv.vecB1 && qv.vecI8) {
                         sql.run("UPDATE kg_episodes SET vec_b1 = ?, vec_i8 = ?, vec_scale = ?, vec_kind = 'local', vec_dim = ? WHERE episode_id = ?", qv.vecB1, qv.vecI8, qv.vecScale, qv.vecDim, r.episode_id);
@@ -416,7 +427,9 @@ export function createKgStoreInfra(sql) {
                 }
             });
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('kg-store-schema:L507', _err);
+        }
         schemaReady = true;
     };
     function syncEpisodeRememArtifactsTx(row, { entityMap = null, edges = [] } = {}) {
@@ -426,7 +439,9 @@ export function createKgStoreInfra(sql) {
         try {
             entityKeys = JSON.parse(String(row.entity_keys_json || '[]'));
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('kg-store-schema:L515', _err);
+        }
         const provCheck = verifyKgEpisodeRowProvenance(row);
         const effectiveTaint = (!provCheck.ok || row.taint_status === 'quarantined') ? 'quarantined' : 'approved';
         const gist = buildTimeAwareEpisodeGist(row);
@@ -475,7 +490,9 @@ export function createKgStoreInfra(sql) {
             try {
                 entityKeys = JSON.parse(String(r.entity_keys_json || '[]'));
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('kg-store-schema:L590', _err);
+            }
             eligible.push({
                 id: r.episode_id,
                 sourceKind: r.source_kind,

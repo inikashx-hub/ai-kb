@@ -9,6 +9,7 @@ import { HARD_BLOCK_CATEGORIES, appendStandingRuleAuditEntry, evaluateStandingRu
 import { DEFAULT_DOMAIN_PACK_ID, getBuiltInDomainPack, isBuiltInDomainPackId, mergeDomainPacksRegistry, parseDomainPackImport, validateDomainPackCandidate, } from '../../studio/domain-packs.js';
 import { WORKSPACE_TOKEN_VAULT_META_KEY, DEFAULT_AUTO_DIGEST_STALE_MS, createEdgeVaultSlice, } from "./edge-vaults.js";
 import { createEdgeRoutinesSharesSlice } from "./edge-routines-shares.js";
+import { logSwallowed } from '../../error-log.js';
 export { WORKSPACE_TOKEN_VAULT_META_KEY, DEFAULT_AUTO_DIGEST_STALE_MS };
 export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...args) => globalThis.fetch(...args), waitUntil = null, quotaPolicy = null, emitBroadcast = () => { }, makeUid = makeThreadUid, getSigningSecret = () => '', getSealKey = null, fallbackSealKeys = [], loadExtraVaultEncAsync = null, saveExtraVaultEncAsync = null, readScheduleDigestTimestampMs = null, saveScheduleDigestDoc = null, getWeakRadar = null, onDomainPacksMerged = null, onFollowupChanged = null, onScheduleMutated = null, onNotificationCreated = null, reverseStandingRuleAuditInSnapshot = false, dispatchFollowupTurn = null, hasGeminiKeys = () => false, autoDigestStaleMs = DEFAULT_AUTO_DIGEST_STALE_MS, } = {}) {
     if (!sql || typeof sql.all !== 'function' || typeof sql.get !== 'function' || typeof sql.run !== 'function') {
@@ -27,7 +28,9 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
             try {
                 waitUntil(promise);
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('edge-state:L134', _err);
+            }
         }
     };
     const readEnv = (name) => {
@@ -68,7 +71,9 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
             try {
                 setMeta('lastUserActivityMs', String(lastUserActivityMemMs), new Date(ts).toISOString());
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('edge-state:L185', _err);
+            }
         }
         return lastUserActivityMemMs;
     };
@@ -80,7 +85,8 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
             const parsed = JSON.parse(raw);
             return parsed && typeof parsed === 'object' ? parsed : null;
         }
-        catch {
+        catch (_err) {
+            logSwallowed('edge-state:L196', _err);
             return null;
         }
     };
@@ -228,7 +234,8 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
         try {
             return normalizeQuotaLog(JSON.parse(getMeta('quotaLogJson', '[]')));
         }
-        catch {
+        catch (_err) {
+            logSwallowed('edge-state:L362', _err);
             return [];
         }
     };
@@ -246,14 +253,17 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
                 topic: String(evt?.role || '').slice(0, 40),
             }, { streamKey: 'global', tsMs: nowMs });
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('edge-state:L385', _err);
+        }
         return summary;
     };
     const getMemoryEntries = () => {
         try {
             return normalizeMemoryEntries(JSON.parse(getMeta('memoryEntriesJson', '[]')), 80);
         }
-        catch {
+        catch (_err) {
+            logSwallowed('edge-state:L392', _err);
             return [];
         }
     };
@@ -296,7 +306,9 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
            AND id NOT IN (SELECT id FROM ingested_events ORDER BY created_at_ms DESC LIMIT 200)`, cutoffMs);
             prunedEventsCount = Number(evDel?.changes || 0);
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('edge-state:L451', _err);
+        }
         return {
             ok: true,
             projectMemory: getMeta('projectMemory', ''),
@@ -321,7 +333,8 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
                 .filter(r => validateStandingRuleCandidate(r).ok)
                 .slice(0, 80);
         }
-        catch {
+        catch (_err) {
+            logSwallowed('edge-state:L476', _err);
             return [];
         }
     };
@@ -336,14 +349,17 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
         try {
             cavIndex.recordStandingRulesAndAudit({ rules: clean, nowMs });
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('edge-state:L491', _err);
+        }
         return clean;
     };
     const getStandingRuleAuditLog = () => {
         try {
             return normalizeStandingRuleAuditLog(JSON.parse(getMeta('standingRuleAuditJson', '[]')));
         }
-        catch {
+        catch (_err) {
+            logSwallowed('edge-state:L498', _err);
             return [];
         }
     };
@@ -474,7 +490,9 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
         try {
             cavIndex.recordStandingRulesAndAudit({ auditLog: nextAudit, nowMs });
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('edge-state:L631', _err);
+        }
         emitBroadcast({ type: 'standing_rules_updated' });
         return nextAudit;
     };
@@ -503,7 +521,9 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
                     stored.push({ ...parsed, id: r.id, updatedAt: r.updated_at });
                 }
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('edge-state:L668', _err);
+            }
         }
         const activePackId = getMeta('activeDomainPackId', DEFAULT_DOMAIN_PACK_ID) || DEFAULT_DOMAIN_PACK_ID;
         const merged = mergeDomainPacksRegistry(stored, activePackId);
@@ -634,7 +654,8 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
             const row = sql.get('SELECT COUNT(*) AS cnt FROM push_subscriptions');
             return Math.max(0, Number(row?.cnt || 0));
         }
-        catch {
+        catch (_err) {
+            logSwallowed('edge-state:L831', _err);
             return 0;
         }
     };
@@ -673,7 +694,9 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
                     sent += 1;
                 }
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('edge-state:L868', _err);
+            }
         }
         return { sent, removed };
     };
@@ -745,7 +768,9 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
             try {
                 onNotificationCreated(notif);
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('edge-state:L952', _err);
+            }
         }
         return notif;
     };
@@ -765,7 +790,9 @@ export function createEdgeStateCore({ sql, getEnv = () => ({}), fetchImpl = (...
             try {
                 artifacts = JSON.parse(r.artifacts_json || '[]');
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('edge-state:L968', _err);
+            }
             return {
                 id: r.id,
                 kind: r.kind,

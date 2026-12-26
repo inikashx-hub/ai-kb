@@ -18,6 +18,7 @@ import {
   hasMinimumRole,
   sanitizeTenantId,
 } from './web/lib/tenancy-core.mjs';
+import { logSwallowed } from './lib/error-log.mjs';
 
 const GOOGLE_CERT_URL = 'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 let cachedGoogleCerts = { certs: null, expiresAtMs: 0 };
@@ -28,9 +29,7 @@ export function loadDefaultFirebaseProjectId(rootDir = process.cwd()) {
     if (!fs.existsSync(p)) return '';
     const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
     return String(parsed?.projectId || '').trim();
-  } catch {
-    return '';
-  }
+  } catch (_err) { logSwallowed('server-auth:L31', _err); return ''; }
 }
 
 async function verifyFirebaseIdTokenDefault(idToken, { projectId = '', fetchImpl = globalThis.fetch } = {}) {
@@ -264,7 +263,7 @@ export function createTenantAuthService({
             "UPDATE workspace_invites SET created_by = invited_by WHERE COALESCE(created_by, '') = '' AND COALESCE(invited_by, '') <> ''"
           );
         }
-      } catch {}
+      } catch (_err) { logSwallowed('server-auth:L267', _err); }
     }
     schemaReady = true;
 
@@ -337,9 +336,7 @@ export function createTenantAuthService({
       const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
       decipher.setAuthTag(tag);
       return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8');
-    } catch {
-      return '';
-    }
+    } catch (_err) { logSwallowed('server-auth:L340', _err); return ''; }
   };
 
   const formatUser = row => {
@@ -356,7 +353,7 @@ export function createTenantAuthService({
   const formatWorkspace = (row, role = '') => {
     if (!row) return null;
     let quotaPolicy = {};
-    try { quotaPolicy = JSON.parse(row.quota_policy_json || '{}'); } catch {}
+    try { quotaPolicy = JSON.parse(row.quota_policy_json || '{}'); } catch (_err) { logSwallowed('server-auth:L359', _err); }
     return {
       workspaceId: row.workspace_id,
       name: row.name || row.workspace_id,
@@ -382,7 +379,7 @@ export function createTenantAuthService({
       try {
         const pk = sqliteDb.prepare('SELECT COUNT(*) AS cnt FROM passkeys').get();
         if (Number(pk?.cnt || 0) > 0) return false;
-      } catch {}
+      } catch (_err) { logSwallowed('server-auth:L385', _err); }
     }
     return true;
   };
@@ -395,7 +392,7 @@ export function createTenantAuthService({
       try {
         const pk = sqliteDb.prepare('SELECT COUNT(*) AS cnt FROM passkeys').get();
         legacyCount = Number(pk?.cnt || 0);
-      } catch {}
+      } catch (_err) { logSwallowed('server-auth:L398', _err); }
     }
     return Math.max(Number(idRow?.cnt || 0), legacyCount);
   };
@@ -464,7 +461,7 @@ export function createTenantAuthService({
         sqliteDb.prepare(
           'INSERT OR REPLACE INTO sessions (id, method, label, expires_at_ms, created_at) VALUES (?, ?, ?, ?, ?)'
         ).run(sid, String(method || 'passcode').slice(0, 32), String(label || '').slice(0, 80), expiresAtMs, createdAt);
-      } catch {}
+      } catch (_err) { logSwallowed('server-auth:L467', _err); }
     }
 
     const token = await createSignedSessionToken(
@@ -682,7 +679,7 @@ export function createTenantAuthService({
     if (!payload?.sid) return { ok: true, revoked: false };
     await qExec('DELETE FROM workspace_sessions WHERE session_id = ?', [payload.sid]);
     if (!isPg && sqliteDb) {
-      try { sqliteDb.prepare('DELETE FROM sessions WHERE id = ?').run(payload.sid); } catch {}
+      try { sqliteDb.prepare('DELETE FROM sessions WHERE id = ?').run(payload.sid); } catch (_err) { logSwallowed('server-auth:L685', _err); }
     }
     return { ok: true, revoked: true };
   };
@@ -710,7 +707,7 @@ export function createTenantAuthService({
     );
     const out = rows.map(r => {
       let cred = {};
-      try { cred = typeof r.credential_json === 'object' ? r.credential_json : JSON.parse(r.credential_json || '{}'); } catch {}
+      try { cred = typeof r.credential_json === 'object' ? r.credential_json : JSON.parse(r.credential_json || '{}'); } catch (_err) { logSwallowed('server-auth:L713', _err); }
       return {
         id: r.subject,
         identityId: r.identity_id,
@@ -724,7 +721,7 @@ export function createTenantAuthService({
         const legacy = sqliteDb.prepare('SELECT * FROM passkeys').all();
         for (const l of legacy) {
           let transports = [];
-          try { transports = JSON.parse(l.transports_json || '[]'); } catch {}
+          try { transports = JSON.parse(l.transports_json || '[]'); } catch (_err) { logSwallowed('server-auth:L727', _err); }
           out.push({
             id: l.credential_id,
             label: l.label || 'Passkey Device',
@@ -732,7 +729,7 @@ export function createTenantAuthService({
             createdAt: l.created_at,
           });
         }
-      } catch {}
+      } catch (_err) { logSwallowed('server-auth:L735', _err); }
     }
     return out;
   };
@@ -754,7 +751,7 @@ export function createTenantAuthService({
     }
     return rows.map(r => {
       let cred = {};
-      try { cred = typeof r.credential_json === 'object' ? r.credential_json : JSON.parse(r.credential_json || '{}'); } catch {}
+      try { cred = typeof r.credential_json === 'object' ? r.credential_json : JSON.parse(r.credential_json || '{}'); } catch (_err) { logSwallowed('server-auth:L757', _err); }
       const transports = Array.isArray(cred.transports) ? cred.transports.filter(Boolean) : [];
       return {
         id: r.subject,
@@ -815,7 +812,7 @@ export function createTenantAuthService({
           JSON.stringify(transports),
           nowIso
         );
-      } catch {}
+      } catch (_err) { logSwallowed('server-auth:L818', _err); }
     }
     return {
       ok: true,
@@ -836,7 +833,7 @@ export function createTenantAuthService({
       [String(userId || DEFAULT_OWNER_USER_ID), cleanId]
     );
     if (!isPg && sqliteDb) {
-      try { sqliteDb.prepare('DELETE FROM passkeys WHERE credential_id = ?').run(cleanId); } catch {}
+      try { sqliteDb.prepare('DELETE FROM passkeys WHERE credential_id = ?').run(cleanId); } catch (_err) { logSwallowed('server-auth:L839', _err); }
     }
     return { ok: true, deleted: Number(res?.changes || 0) > 0 };
   };
@@ -857,7 +854,7 @@ export function createTenantAuthService({
     );
     if (!ident) return { ok: false, status: 401, error: 'Passkey credential not recognized.' };
     let cred = {};
-    try { cred = typeof ident.credential_json === 'object' ? ident.credential_json : JSON.parse(ident.credential_json || '{}'); } catch {}
+    try { cred = typeof ident.credential_json === 'object' ? ident.credential_json : JSON.parse(ident.credential_json || '{}'); } catch (_err) { logSwallowed('server-auth:L860', _err); }
     const ver = await verifyPasskeyAssertionResponse({
       clientDataJSONB64U: response?.clientDataJSON,
       authenticatorDataB64U: response?.authenticatorData,

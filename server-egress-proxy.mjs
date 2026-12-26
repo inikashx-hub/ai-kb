@@ -24,6 +24,7 @@ import {
   normalizeProgentPolicy,
   widenProgentPolicyWithAuthorization,
 } from './web/lib/progent-policy-core.mjs';
+import { logSwallowed } from './lib/error-log.mjs';
 
 export function isPrivateOrBlockedIpAddress(rawIp = '', { allowLoopbackForTest = false } = {}) {
   const ip = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -730,10 +731,10 @@ function buildSsrfProxyHttpServer({
         targetIp: dnsCheck.addresses[0],
       });
       tlsSocket.on('error', () => {
-        try { tlsSocket.destroy(); } catch {}
+        try { tlsSocket.destroy(); } catch (_err) { logSwallowed('server-egress-proxy:L733', _err); }
       });
       clientSocket.on('error', () => {
-        try { tlsSocket.destroy(); } catch {}
+        try { tlsSocket.destroy(); } catch (_err) { logSwallowed('server-egress-proxy:L736', _err); }
       });
       tlsMitmHttpServer.emit('connection', tlsSocket);
       return;
@@ -755,8 +756,8 @@ function buildSsrfProxyHttpServer({
     });
 
     const abortSockets = () => {
-      try { upstream.destroy(); } catch {}
-      try { clientSocket.destroy(); } catch {}
+      try { upstream.destroy(); } catch (_err) { logSwallowed('server-egress-proxy:L758', _err); }
+      try { clientSocket.destroy(); } catch (_err) { logSwallowed('server-egress-proxy:L759', _err); }
     };
     upstream.on('error', abortSockets);
     upstream.on('timeout', abortSockets);
@@ -835,7 +836,7 @@ export async function createOutboundEgressProxy({
     fs.mkdirSync(path.dirname(absSock), { recursive: true });
     try {
       if (fs.existsSync(absSock)) fs.unlinkSync(absSock);
-    } catch {}
+    } catch (_err) { logSwallowed('server-egress-proxy:L838', _err); }
 
     const bridgeServer = buildSsrfProxyHttpServer({
       allowLoopbackForTest,
@@ -857,7 +858,7 @@ export async function createOutboundEgressProxy({
       bridgeServer.listen(absSock, () => {
         bridgeServer.removeListener('error', reject);
         bridgeServer.unref?.();
-        try { fs.chmodSync(absSock, 0o666); } catch {}
+        try { fs.chmodSync(absSock, 0o666); } catch (_err) { logSwallowed('server-egress-proxy:L860', _err); }
         resolve();
       });
     });
@@ -871,7 +872,7 @@ export async function createOutboundEgressProxy({
             bridgeServer.close(() => {
               try {
                 if (fs.existsSync(absSock)) fs.unlinkSync(absSock);
-              } catch {}
+              } catch (_err) { logSwallowed('server-egress-proxy:L874', _err); }
               resolve();
             });
           } catch {
@@ -1080,7 +1081,7 @@ export async function createOutboundEgressProxy({
         for (const b of Array.from(scopeUnixBridges.values())) {
           await b.close();
         }
-        try { scopeServer.closeAllConnections?.(); } catch {}
+        try { scopeServer.closeAllConnections?.(); } catch (_err) { logSwallowed('server-egress-proxy:L1083', _err); }
         await new Promise(resolve => {
           try {
             scopeServer.close(() => resolve());
@@ -1157,7 +1158,7 @@ export async function createOutboundEgressProxy({
       for (const b of Array.from(unixBridges.values())) {
         await b.close();
       }
-      try { server.closeAllConnections?.(); } catch {}
+      try { server.closeAllConnections?.(); } catch (_err) { logSwallowed('server-egress-proxy:L1160', _err); }
       await new Promise(resolve => {
         try {
           server.close(() => resolve());

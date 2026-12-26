@@ -3,25 +3,25 @@ import {
   buildTwinDrillKey,
   parseDailyBriefMarkdown,
   buildFlashcardDeck,
-} from "../../lib/studio-core.mjs";
-import { normalizeCalcStore } from "../../lib/calc-core.mjs";
-import { AI_STUDIO_ANSWER_PROMPT, AI_STUDIO_SIDX_PROMPT } from "../../lib/search-core.mjs";
+} from "../../research/studio/studio-core.js";
+import { normalizeCalcStore } from "../../research/studio/calc-core.js";
+import { AI_STUDIO_ANSWER_PROMPT, AI_STUDIO_SIDX_PROMPT } from "../../research/data/search/index.js";
 import {
   cleanMentorProfileInstructions,
   buildSeedArtifacts,
   makeThreadUid,
-} from "../../lib/project-core.mjs";
-import { buildCuratedDirectoryStatusList } from "../../lib/mcp-directory-core.mjs";
-import { normalizeEcosystemRoutingConfig } from "../../lib/mcp-routing-core.mjs";
-import { normalizeSandboxMode, DEFAULT_SANDBOX_MODE } from "../../lib/run-state-core.mjs";
-import { getPackSandboxSnippets } from "../../lib/sandbox-core.mjs";
+} from "../../research/studio/project-core.js";
+import { buildCuratedDirectoryStatusList } from "../../research/mcp/mcp-directory.js";
+import { normalizeEcosystemRoutingConfig } from "../../research/mcp/mcp-core.js";
+import { normalizeSandboxMode, DEFAULT_SANDBOX_MODE } from "../../research/agents/run-state.js";
+import { getPackSandboxSnippets } from "../../research/workspace/sandbox-core.js";
 import {
   BUILTIN_DOMAIN_PACKS,
   DEFAULT_DOMAIN_PACK_ID,
   getBuiltInDomainPack,
   mergeDomainPacksRegistry,
-} from "../../lib/domain-packs-core.mjs";
-import { buildDeploymentTemplates } from "../../lib/deploy-core.mjs";
+} from "../../research/studio/domain-packs.js";
+import { buildDeploymentTemplates } from "../../research/workspace/deploy.js";
 import type { CalcSession, DomainPack, QuizState, WebAppState } from "./types.js";
 
 export const DATA: any = (() => {

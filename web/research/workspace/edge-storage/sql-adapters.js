@@ -1,7 +1,4 @@
-/**
- * Universal SQLite adapters (Node node:sqlite DatabaseSync & Cloudflare DO ctx.storage.sql)
- * plus workflow scheduler tick & alarm deadline planners.
- */
+import { logSwallowed } from '../../error-log.js';
 export function wrapNodeSqlite(db) {
     let txDepth = 0;
     let readDepth = 0;
@@ -33,7 +30,9 @@ export function wrapNodeSqlite(db) {
                     try {
                         db.exec('ROLLBACK');
                     }
-                    catch { }
+                    catch (_err) {
+                        logSwallowed('sql-adapters:L42', _err);
+                    }
                     throw err;
                 }
                 finally {
@@ -52,11 +51,15 @@ export function wrapNodeSqlite(db) {
                 try {
                     db.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
                 }
-                catch { }
+                catch (_err) {
+                    logSwallowed('sql-adapters:L56', _err);
+                }
                 try {
                     db.exec(`RELEASE SAVEPOINT ${sp}`);
                 }
-                catch { }
+                catch (_err) {
+                    logSwallowed('sql-adapters:L57', _err);
+                }
                 throw err;
             }
             finally {
@@ -73,14 +76,18 @@ export function wrapNodeSqlite(db) {
                 try {
                     db.exec('COMMIT');
                 }
-                catch { }
+                catch (_err) {
+                    logSwallowed('sql-adapters:L69', _err);
+                }
                 return out;
             }
             catch (err) {
                 try {
                     db.exec('ROLLBACK');
                 }
-                catch { }
+                catch (_err) {
+                    logSwallowed('sql-adapters:L72', _err);
+                }
                 throw err;
             }
             finally {
@@ -143,7 +150,9 @@ export function wrapDoSqlite(sqlStorage, storageCtx = null) {
                     try {
                         sqlStorage.exec('ROLLBACK');
                     }
-                    catch { }
+                    catch (_err) {
+                        logSwallowed('sql-adapters:L127', _err);
+                    }
                     throw err;
                 }
                 finally {
@@ -169,11 +178,15 @@ export function wrapDoSqlite(sqlStorage, storageCtx = null) {
                 try {
                     sqlStorage.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
                 }
-                catch { }
+                catch (_err) {
+                    logSwallowed('sql-adapters:L146', _err);
+                }
                 try {
                     sqlStorage.exec(`RELEASE SAVEPOINT ${sp}`);
                 }
-                catch { }
+                catch (_err) {
+                    logSwallowed('sql-adapters:L147', _err);
+                }
                 throw err;
             }
             finally {
@@ -200,14 +213,18 @@ export function wrapDoSqlite(sqlStorage, storageCtx = null) {
                 try {
                     sqlStorage.exec('COMMIT');
                 }
-                catch { }
+                catch (_err) {
+                    logSwallowed('sql-adapters:L167', _err);
+                }
                 return out;
             }
             catch (err) {
                 try {
                     sqlStorage.exec('ROLLBACK');
                 }
-                catch { }
+                catch (_err) {
+                    logSwallowed('sql-adapters:L170', _err);
+                }
                 throw err;
             }
             finally {

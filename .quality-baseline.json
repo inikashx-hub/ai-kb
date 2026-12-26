@@ -1,7 +1,13 @@
 {
   "anyCount": 4303,
   "tsNoCheck": 0,
-  "emptyCatch": 771,
-  "innerHtml": 262,
-  "topSingletons": 110
+  "emptyCatch": 269,
+  "silentReturnCatch": 64,
+  "pyExceptPass": 0,
+  "pyBareExcept": 0,
+  "pySilentExcept": 7,
+  "innerHtml": 245,
+  "topSingletons": 108,
+  "mutableTopSingletons": 20,
+  "globalThisMutations": 5
 }

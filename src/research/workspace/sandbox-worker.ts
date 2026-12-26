@@ -19,6 +19,7 @@ import {
   sanitizeScratchThreadId,
   sanitizeSvgMarkup,
 } from './sandbox-core.js';
+import { logSwallowed } from '../error-log.js';
 
 const workerGlobal = self as any;
 
@@ -35,7 +36,7 @@ const threadLastUsedMap = new Map<string, number>();
 function postStatus(runId: string, stage: string, message: string): void {
   try {
     workerGlobal.postMessage({ type: 'status', runId, stage, message });
-  } catch {}
+  } catch (_err) { logSwallowed('sandbox-worker:L38', _err); }
 }
 
 function getMemoryThreadMap(threadId: string): Map<string, string> {
@@ -52,9 +53,7 @@ async function getOpfsRoot(): Promise<any> {
     if (!workerGlobal.navigator?.storage?.getDirectory) return null;
     const root = await workerGlobal.navigator.storage.getDirectory();
     return await root.getDirectoryHandle(SCRATCH_ROOT_DIR, { create: true });
-  } catch {
-    return null;
-  }
+  } catch (_err) { logSwallowed('sandbox-worker:L55', _err); return null; }
 }
 
 async function getOpfsThreadDir(threadId: string, { create = true } = {}): Promise<{ scratchRoot: any; dir: any; threadId: string }> {
@@ -69,7 +68,7 @@ async function getOpfsThreadDir(threadId: string, { create = true } = {}): Promi
       const w = await fh.createWritable();
       await w.write(JSON.stringify({ threadId: tid, lastUsedMs: Date.now() }));
       await w.close();
-    } catch {}
+    } catch (_err) { logSwallowed('sandbox-worker:L72', _err); }
     return { scratchRoot, dir, threadId: tid };
   } catch {
     return { scratchRoot, dir: null, threadId: tid };
@@ -139,9 +138,7 @@ async function readScratchFileInternal(threadId: string, rawName: string): Promi
     const fh = await dir.getFileHandle(safeName, { create: false });
     const file = await fh.getFile();
     return await file.text();
-  } catch {
-    return null;
-  }
+  } catch (_err) { logSwallowed('sandbox-worker:L142', _err); return null; }
 }
 
 async function deleteScratchFileInternal(threadId: string, rawName: string): Promise<boolean> {
@@ -155,9 +152,7 @@ async function deleteScratchFileInternal(threadId: string, rawName: string): Pro
   try {
     await dir.removeEntry(safeName);
     return true;
-  } catch {
-    return false;
-  }
+  } catch (_err) { logSwallowed('sandbox-worker:L158', _err); return false; }
 }
 
 async function resetThreadScratchInternal(threadId: string): Promise<boolean> {
@@ -168,7 +163,7 @@ async function resetThreadScratchInternal(threadId: string): Promise<boolean> {
   if (scratchRoot) {
     try {
       await scratchRoot.removeEntry(tid, { recursive: true });
-    } catch {}
+    } catch (_err) { logSwallowed('sandbox-worker:L171', _err); }
   }
   return true;
 }
@@ -209,12 +204,12 @@ async function enforceScratchLruEviction(activeThreadId: string): Promise<void> 
             try {
               const meta = JSON.parse(await file.text());
               if (meta?.lastUsedMs) lastUsedMs = Number(meta.lastUsedMs);
-            } catch {}
+            } catch (_err) { logSwallowed('sandbox-worker:L212', _err); }
           } else {
             bytes += Number(file.size || 0);
           }
         }
-      } catch {}
+      } catch (_err) { logSwallowed('sandbox-worker:L217', _err); }
       entries.push({ threadId: dirName, lastUsedMs, bytes });
     }
     const victims = planOpfsScratchEviction(entries, {
@@ -225,11 +220,11 @@ async function enforceScratchLruEviction(activeThreadId: string): Promise<void> 
     for (const v of victims) {
       try {
         await scratchRoot.removeEntry(v, { recursive: true });
-      } catch {}
+      } catch (_err) { logSwallowed('sandbox-worker:L228', _err); }
       memoryScratchStore.delete(v);
       threadLastUsedMap.delete(v);
     }
-  } catch {}
+  } catch (_err) { logSwallowed('sandbox-worker:L232', _err); }
 }
 
 function formatJsVal(v: any): string {
@@ -468,10 +463,10 @@ async function cachedPyodideFetch(input: RequestInfo | URL, init?: RequestInit):
       if (net && net.ok) {
         try {
           await cache.put(req, net.clone());
-        } catch {}
+        } catch (_err) { logSwallowed('sandbox-worker:L471', _err); }
       }
       return net;
-    } catch {}
+    } catch (_err) { logSwallowed('sandbox-worker:L474', _err); }
   }
   return fetch(input, init);
 }
@@ -539,15 +534,15 @@ async function runIsolatedPython({ runId, code, threadId, inputFiles = {} }: any
   // Mount thread scratch files into MEMFS /scratch
   try {
     py.FS.mkdirTree('/scratch');
-  } catch {}
+  } catch (_err) { logSwallowed('sandbox-worker:L542', _err); }
   try {
     for (const entry of py.FS.readdir('/scratch')) {
       if (entry === '.' || entry === '..') continue;
       try {
         py.FS.unlink(`/scratch/${entry}`);
-      } catch {}
+      } catch (_err) { logSwallowed('sandbox-worker:L548', _err); }
     }
-  } catch {}
+  } catch (_err) { logSwallowed('sandbox-worker:L550', _err); }
 
   const existing = await listScratchFilesInternal(tid);
   for (const f of existing.files) {
@@ -651,9 +646,9 @@ json.dumps({
           await writeScratchFileInternal(tid, safeName, content);
           if (!filesCreated.includes(safeName)) filesCreated.push(safeName);
         }
-      } catch {}
+      } catch (_err) { logSwallowed('sandbox-worker:L654', _err); }
     }
-  } catch {}
+  } catch (_err) { logSwallowed('sandbox-worker:L656', _err); }
 
   const durationMs = Math.max(1, Math.round(performance.now() - t0));
   const tableData =

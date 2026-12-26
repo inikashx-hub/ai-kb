@@ -14,6 +14,7 @@ const {
   resolveAudioFallbackUrl,
   resolveAudioTrackUrl,
   resolveSiteUrl,
+  sanitizeSafeUrl,
   setBannerNotice,
   syncHorizontalScrollFade,
   syncTutorSheetChrome,
@@ -168,4 +169,27 @@ test("computeHorizontalScrollEdges detects left and right overflow accurately", 
     { left: true, right: false }
   );
   assert.deepEqual(syncHorizontalScrollFade(null), { left: false, right: false });
+});
+
+test("sanitizeSafeUrl permits safe schemes/relative URLs and blocks unsafe schemes", () => {
+  assert.equal(sanitizeSafeUrl("https://example.com/path?a=1"), "https://example.com/path?a=1");
+  assert.equal(sanitizeSafeUrl("http://localhost:3000/api"), "http://localhost:3000/api");
+  assert.equal(sanitizeSafeUrl("/api/oauth/callback"), "/api/oauth/callback");
+  assert.equal(sanitizeSafeUrl("./audio/track.mp3"), "./audio/track.mp3");
+  assert.equal(sanitizeSafeUrl("#section"), "#section");
+  assert.equal(sanitizeSafeUrl("javascript:alert(1)"), "");
+  assert.equal(sanitizeSafeUrl("  JaVa\tScRiPt:alert(1)"), "");
+  assert.equal(sanitizeSafeUrl("vbscript:msgbox(1)"), "");
+  assert.equal(sanitizeSafeUrl("//evil.example/path"), "");
+  assert.equal(sanitizeSafeUrl("data:text/html,<script>alert(1)</script>"), "");
+  assert.equal(sanitizeSafeUrl("data:image/svg+xml;base64,PHN2Zz4=", { allowDataImage: true }), "");
+  assert.equal(
+    sanitizeSafeUrl("data:image/png;base64,iVBORw0KGgo=", { allowDataImage: true }),
+    "data:image/png;base64,iVBORw0KGgo="
+  );
+  assert.equal(sanitizeSafeUrl("blob:https://example.com/id"), "");
+  assert.equal(
+    sanitizeSafeUrl("blob:https://example.com/id", { allowBlob: true }),
+    "blob:https://example.com/id"
+  );
 });

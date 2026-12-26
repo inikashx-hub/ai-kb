@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import os
 import re
 import tempfile
@@ -10,6 +11,8 @@ import urllib.request
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
+
+logger = logging.getLogger(__name__)
 
 from kb_parse import (
     build_confusable_pairs_summary,
@@ -185,8 +188,8 @@ def pacific_today_str() -> str:
     if ZoneInfo is not None:
         try:
             return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("precache:pacific_today_str fallback: %s", exc)
     now_utc = datetime.now(timezone.utc)
     return now_utc.astimezone(timezone(_approx_us_pacific_offset(now_utc))).date().isoformat()
 
@@ -195,8 +198,8 @@ def ist_today_str() -> str:
     if ZoneInfo is not None:
         try:
             return datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("precache:ist_today_str fallback: %s", exc)
     return datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat()
 
 
@@ -500,8 +503,8 @@ def is_daily_quota_error(full_err_txt: str) -> bool:
                 return True
             if has_min:
                 return False
-    except Exception:
-        pass
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        logger.debug("precache:quota error payload parse failed: %s", exc)
 
     low = full_err_txt.lower()
     if any(tok in low for tok in ("perminute", "requestsperminute", "tokensperminute")):
@@ -715,8 +718,8 @@ def call_gemini_text(
                             if retry_after_raw:
                                 try:
                                     wait_s = min(65.0, max(5.0, float(retry_after_raw)))
-                                except ValueError:
-                                    pass
+                                except ValueError as exc:
+                                    logger.debug("precache:invalid Retry-After %r: %s", retry_after_raw, exc)
                             time.sleep(wait_s)
                             skip_pace_sleep = True
                             continue

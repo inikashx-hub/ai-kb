@@ -1,6 +1,7 @@
 import base64
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -25,6 +26,8 @@ from gemini_keys import (
     is_model_overload_error,
     is_vertex_express_key,
 )
+
+logger = logging.getLogger(__name__)
 
 OUT_AUDIO_DIR = Path("_ai_bundles") / "audio"
 TRACKER_DIR = Path("tracker")
@@ -99,8 +102,8 @@ def pacific_today_str() -> str:
     if ZoneInfo is not None:
         try:
             return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("audio:pacific_today_str fallback to fixed UTC-8: %s", exc)
     return datetime.now(timezone(timedelta(hours=-8))).date().isoformat()
 
 
@@ -108,8 +111,8 @@ def load_json_safe(p: Path, default):
     if p.exists():
         try:
             return json.loads(p.read_text(encoding="utf-8", errors="ignore"))
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.debug("audio:load_json_safe failed for %s: %s", p, exc)
     return default
 
 

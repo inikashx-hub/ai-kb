@@ -10,15 +10,15 @@ import {
   todayIso,
 } from "../core/state.js";
 import { domEl } from "../core/helpers.js";
-import { getPackFunctionScope } from "../../lib/coding-session-core.mjs";
-import { computeDeckStats, escapeHtml } from "../../lib/studio-core.mjs";
+import { getPackFunctionScope } from "../../research/studio/domain-packs.js";
+import { computeDeckStats, escapeHtml } from "../../research/studio/studio-core.js";
 import {
   HARD_BLOCK_CATEGORIES,
   getPackStandingRulePresets,
   normalizeStandingRule,
   normalizeStandingRuleAuditLog,
   summarizeStandingRulesMetrics,
-} from "../../lib/standing-rules-core.mjs";
+} from "../../research/security/standing-rules.js";
 import {
   buildLocalStudyStateSnapshot,
   computeProactiveQueueStateHash,
@@ -31,7 +31,7 @@ import {
   pruneStaleProactiveQueueItems,
   recordInterventionFeedback,
   resolveCurrentFocusState,
-} from "../../lib/proactivity-core.mjs";
+} from "../../research/agents/proactivity.js";
 import { getFeatureHooks } from "../core/feature-hooks.js";
 import { switchMode } from "./navigation.js";
 import { renderMorningBriefCard } from "./google-workspace.js";
@@ -58,7 +58,8 @@ import {
 import {
   buildMissedActivityBriefItems,
   formatRelativeDurationShort,
-} from "../../lib/phone-off-cloud-core.mjs";
+} from "../../research/workspace/phone-off-cloud.js";
+import { logSwallowed } from '../core/error-log.js';
 
 const STANDING_RULES_KEY = "ai_kb_standing_rules_v1";
 const STANDING_AUDIT_KEY = "ai_kb_standing_rules_audit_v1";
@@ -75,10 +76,26 @@ let kgDateFrom = "";
 let kgDateTo = "";
 let kgSearchQuery = "";
 
+const MAX_ROUTINE_RUNS_CACHE = 100;
+const MAX_AUTO_PRUNED_IDS = 500;
 export const tutorRoutineRunsCache = new Map<string, any[]>();
 let telemetrySyncTimer: any = null;
 let boundaryCheckTimer: any = null;
 const autoPrunedQueueIds = new Set<string>();
+
+function rememberAutoPrunedQueueId(key: string): void {
+  if (!key) return;
+  if (autoPrunedQueueIds.size >= MAX_AUTO_PRUNED_IDS) {
+    const oldest = autoPrunedQueueIds.values().next().value;
+    if (oldest !== undefined) autoPrunedQueueIds.delete(oldest);
+  }
+  autoPrunedQueueIds.add(key);
+}
+
+export function resetTasksRuntimeCaches(): void {
+  tutorRoutineRunsCache.clear();
+  autoPrunedQueueIds.clear();
+}
 
 export function formatSpecialistRoleLabel(role: string, fallback = "Coordinator"): string {
   const clean = String(role || "").trim().toLowerCase();
@@ -115,10 +132,16 @@ export async function fetchRoutineRunsForThread(
     if (resp.ok) {
       const data = await resp.json().catch(() => ({}));
       const runs = Array.isArray(data?.runs) ? data.runs : [];
+      if (tutorRoutineRunsCache.has(clean)) {
+        tutorRoutineRunsCache.delete(clean);
+      } else if (tutorRoutineRunsCache.size >= MAX_ROUTINE_RUNS_CACHE) {
+        const oldest = tutorRoutineRunsCache.keys().next().value;
+        if (oldest !== undefined) tutorRoutineRunsCache.delete(oldest);
+      }
       tutorRoutineRunsCache.set(clean, runs);
       return runs;
     }
-  } catch {}
+  } catch (_err) { logSwallowed('tasks:L121', _err); }
   return [];
 }
 
@@ -126,9 +149,7 @@ export function loadLocalStandingRules(): any[] {
   try {
     const raw = JSON.parse(safeGet(STANDING_RULES_KEY, "[]"));
     return (Array.isArray(raw) ? raw : []).map((r: any) => normalizeStandingRule(r)).filter(Boolean);
-  } catch {
-    return [];
-  }
+  } catch (_err) { logSwallowed('tasks:L129', _err); return []; }
 }
 
 export function saveLocalStandingRules(rules: any[]): any[] {
@@ -140,9 +161,7 @@ export function saveLocalStandingRules(rules: any[]): any[] {
 export function loadLocalStandingRuleAudit(): any[] {
   try {
     return normalizeStandingRuleAuditLog(JSON.parse(safeGet(STANDING_AUDIT_KEY, "[]")));
-  } catch {
-    return [];
-  }
+  } catch (_err) { logSwallowed('tasks:L143', _err); return []; }
 }
 
 export function saveLocalStandingRuleAudit(entries: any[]): any[] {
@@ -155,9 +174,7 @@ export function loadLocalProactiveAudit(): any[] {
   try {
     const raw = JSON.parse(safeGet(PROACTIVE_AUDIT_KEY, "[]"));
     return (Array.isArray(raw) ? raw : []).map((e: any) => normalizeAuditDecisionEntry(e)).slice(0, 60);
-  } catch {
-    return [];
-  }
+  } catch (_err) { logSwallowed('tasks:L158', _err); return []; }
 }
 
 export function saveLocalProactiveAudit(entriesOrEntry: any): any[] {
@@ -187,7 +204,7 @@ export function loadLocalProspectiveIntentions(): any[] {
     if (Array.isArray(raw) && raw.length) {
       return raw.map((i: any) => normalizeProspectiveIntention(i)).filter(Boolean);
     }
-  } catch {}
+  } catch (_err) { logSwallowed('tasks:L190', _err); }
   return getPackProspectiveIntentions(getActiveDomainPack());
 }
 
@@ -204,7 +221,7 @@ export function markTopicPracticedNow(topicKey: string): void {
     const map = JSON.parse(safeGet(TOPIC_PRACTICED_KEY, "{}"));
     map[clean.toLowerCase()] = Date.now();
     safeSet(TOPIC_PRACTICED_KEY, JSON.stringify(map));
-  } catch {}
+  } catch (_err) { logSwallowed('tasks:L207', _err); }
   reconcileAndPruneProactiveQueues();
   scheduleProactiveTelemetrySync();
 }
@@ -252,7 +269,7 @@ export async function syncProactiveTelemetryToEdge(): Promise<void> {
         studyState,
       }),
     });
-  } catch {}
+  } catch (_err) { logSwallowed('tasks:L255', _err); }
 }
 
 export function renderIngestSummaryAndLists(): void {
@@ -334,7 +351,7 @@ export async function refreshIngestStatus(): Promise<void> {
         telemetrySummary: data?.telemetry || null,
       };
     }
-  } catch {}
+  } catch (_err) { logSwallowed('tasks:L337', _err); }
   renderIngestSummaryAndLists();
 }
 
@@ -372,7 +389,7 @@ export async function refreshKnowledgeGraphState(_opts: { quiet?: boolean } = {}
         meta.textContent = `Entities: ${entities} · Relations: ${relations} · Episodes: ${episodes}`;
       }
     }
-  } catch {}
+  } catch (_err) { logSwallowed('tasks:L375', _err); }
 }
 
 export function renderProactivePolicySection(): void {
@@ -434,7 +451,7 @@ export async function refreshProactiveState(): Promise<void> {
         if (Array.isArray(data?.intentions)) saveLocalProspectiveIntentions(data.intentions);
         if (Array.isArray(data?.audits)) saveLocalProactiveAudit(data.audits);
       }
-    } catch {}
+    } catch (_err) { logSwallowed('tasks:L437', _err); }
   }
   renderProactivePolicySection();
 }
@@ -537,7 +554,7 @@ export async function refreshStandingRulesState(): Promise<void> {
         if (Array.isArray(data?.rules)) saveLocalStandingRules(data.rules);
         if (Array.isArray(data?.audit)) saveLocalStandingRuleAudit(data.audit);
       }
-    } catch {}
+    } catch (_err) { logSwallowed('tasks:L540', _err); }
   }
   renderStandingRulesSection();
 }
@@ -594,7 +611,7 @@ export function reconcileAndPruneProactiveQueues(opts: { suppressRender?: boolea
     const cand = rawNudge?.candidate || {};
     const nudKey = `nudge:${cand.id || rawNudge?.intention?.id || ""}:${pruned.nudgeStaleReason}`;
     if (!autoPrunedQueueIds.has(nudKey)) {
-      autoPrunedQueueIds.add(nudKey);
+      rememberAutoPrunedQueueId(nudKey);
       saveLocalProactiveAudit(
         normalizeAuditDecisionEntry({
           candidateId: cand.id || rawNudge?.intention?.id || "",
@@ -614,7 +631,7 @@ export function reconcileAndPruneProactiveQueues(opts: { suppressRender?: boolea
   for (const entry of pruned.staleOutboxItems) {
     const dedupKey = `outbox:${entry.id}`;
     if (entry.id && !autoPrunedQueueIds.has(dedupKey)) {
-      autoPrunedQueueIds.add(dedupKey);
+      rememberAutoPrunedQueueId(dedupKey);
       saveLocalProactiveAudit(
         normalizeAuditDecisionEntry({
           candidateId: entry.id,
@@ -638,7 +655,7 @@ export function reconcileAndPruneProactiveQueues(opts: { suppressRender?: boolea
   for (const entry of pruned.staleFollowups) {
     const dedupKey = `followup:${entry.id}`;
     if (entry.id && !autoPrunedQueueIds.has(dedupKey)) {
-      autoPrunedQueueIds.add(dedupKey);
+      rememberAutoPrunedQueueId(dedupKey);
       saveLocalProactiveAudit(
         normalizeAuditDecisionEntry({
           candidateId: entry.id,
@@ -684,7 +701,7 @@ export async function refreshTasksOutbox(): Promise<void> {
             ? data.outbox
             : [];
       }
-    } catch {}
+    } catch (_err) { logSwallowed('tasks:L687', _err); }
   }
   renderTasksView();
 }
@@ -702,7 +719,7 @@ export async function refreshTasksFollowups(): Promise<void> {
             ? data.followups
             : [];
       }
-    } catch {}
+    } catch (_err) { logSwallowed('tasks:L705', _err); }
   }
   renderTasksView();
 }
@@ -769,9 +786,7 @@ export function loadRecentPracticedTopicsMap(): Record<string, number> {
   try {
     const raw = JSON.parse(safeGet(TOPIC_PRACTICED_KEY, "{}"));
     return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  } catch {
-    return {};
-  }
+  } catch (_err) { logSwallowed('tasks:L772', _err); return {}; }
 }
 
 function getCombinedDueCardCount(): number {
@@ -786,9 +801,7 @@ function getCombinedDueCardCount(): number {
       combined.push(c);
     }
     return computeDeckStats(combined, loadSm2Progress(), todayIso()).due || 0;
-  } catch {
-    return 0;
-  }
+  } catch (_err) { logSwallowed('tasks:L789', _err); return 0; }
 }
 
 export function getClientFocusState(overrides: Record<string, any> = {}): string {
@@ -819,7 +832,7 @@ export async function syncProactiveFeedbackToEdge(outcome: string, auditEntry?: 
         ...(auditEntry ? { auditEntry } : {}),
       }),
     });
-  } catch {}
+  } catch (_err) { logSwallowed('tasks:L822', _err); }
 }
 
 export function clearActiveProactiveNudge({ cancelTimer = true }: { cancelTimer?: boolean } = {}): void {
@@ -931,7 +944,7 @@ export function renderBoundaryProactiveNudge(opts: { skipReconcile?: boolean } =
     if (!el) continue;
     el.classList.toggle("hidden", !visible);
     if (!visible) {
-      el.innerHTML = "";
+      el.replaceChildren();
       continue;
     }
     el.innerHTML = buildNudgeCardHtml(nudge);
@@ -1737,7 +1750,7 @@ export function initInspectorToggleBindings(): void {
   try {
     const raw = JSON.parse(safeGet(PROJECT_QBAT_CONFIG_KEY, "{}"));
     if (raw?.mode) savedQbatMode = String(raw.mode);
-  } catch {}
+  } catch (_err) { logSwallowed('tasks:L1740', _err); }
   syncQbatModeUi(savedQbatMode);
 
   document.querySelectorAll("button[data-qbat-mode]").forEach((btn: any) => {
@@ -1748,7 +1761,7 @@ export function initInspectorToggleBindings(): void {
       let cfg: any = {};
       try {
         cfg = JSON.parse(safeGet(PROJECT_QBAT_CONFIG_KEY, "{}")) || {};
-      } catch {}
+      } catch (_err) { logSwallowed('tasks:L1751', _err); }
       cfg.mode = mode;
       safeSet(PROJECT_QBAT_CONFIG_KEY, JSON.stringify(cfg));
       syncQbatModeUi(mode);

@@ -10,8 +10,8 @@ import {
   serializeDomainPackToJson,
   serializeDomainPackToMarkdown,
   validateDomainPackCandidate,
-} from "../../lib/domain-packs-core.mjs";
-import { escapeHtml } from "../../lib/studio-core.mjs";
+} from "../../research/studio/domain-packs.js";
+import { escapeHtml } from "../../research/studio/studio-core.js";
 import {
   appState,
   getActiveDomainPack,
@@ -26,8 +26,8 @@ import {
   refreshWorkspaceMorningBrief,
 } from "./google-workspace.js";
 import { renderSubInfo } from "./studio-flashcards.js";
-import { getDomainPackChromeCopy, getPackFunctionScope } from "../../lib/coding-session-core.mjs";
-import { resolvePackManifestById } from "../../lib/packs-core.mjs";
+import { getDomainPackChromeCopy, getPackFunctionScope } from "../../research/studio/domain-packs.js";
+import { resolvePackManifestById } from "../../research/studio/packs-core.js";
 import {
   edgeAuthHeaders,
   edgeRelayAwareFetch,
@@ -55,7 +55,7 @@ function setBuilderError(errors: string[] = []): void {
   const box = domEl("dpBuilderErrorBox");
   if (!box) return;
   if (!errors.length) {
-    box.innerHTML = "";
+    box.replaceChildren();
     box.classList.add("hidden");
     return;
   }
@@ -86,7 +86,7 @@ export function renderActiveDomainPackChrome(): void {
   if (quickBar) {
     if (!milestones.length) {
       quickBar.classList.add("hidden");
-      quickBar.innerHTML = "";
+      quickBar.replaceChildren();
     } else {
       quickBar.classList.remove("hidden");
       quickBar.innerHTML = milestones

@@ -1,7 +1,7 @@
 import { appState, getActiveDomainPack } from "./core/state.js";
 import { domEl } from "./core/helpers.js";
 import { registerFeatureHooks } from "./core/feature-hooks.js";
-import { getPackFunctionScope } from "../lib/coding-session-core.mjs";
+import { getPackFunctionScope } from "../research/studio/domain-packs.js";
 import { initAudioAndSpeakingUI, refreshLiveCoachVisibility } from "./features/audio-companion.js";
 import { renderJourney, renderSemantic } from "./features/clusters.js";
 import { initDomainPackUi } from "./features/domain-packs.js";

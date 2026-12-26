@@ -12,8 +12,8 @@ import {
   tutorThreadAbortMap,
 } from "../../core/state.js";
 import { copyText, domEl, formatComposerToolsSummary, resolveSiteUrl, setBannerNotice, syncTutorSheetChrome } from "../../core/helpers.js";
-import { escapeHtml } from "../../../lib/studio-core.mjs";
-import { isStudyArtifactUri } from "../../../lib/mcp-protocol-core.mjs";
+import { escapeHtml } from "../../../research/studio/studio-core.js";
+import { isStudyArtifactUri } from "../../../research/mcp/mcp-protocol.js";
 import {
   MAX_CHAT_ATTACHMENTS,
   MAX_TOTAL_ATTACHMENTS_BYTES,
@@ -27,31 +27,20 @@ import {
   makeThreadUid,
   parseArtifactsFromResponse,
   parseSlashCommand,
-} from "../../../lib/project-core.mjs";
+} from "../../../research/studio/project-core.js";
 import type { StagedChatAttachment } from "../../core/types.js";
-import {
-  buildDeterministicCompactionSummary,
-  buildTurnCheckpointRecord,
-  computeContextBreakdown,
-  computeRewindPreview,
-  createClearUndoBuffer,
-  evaluateGoalExitCondition,
-  getPackFunctionScope,
-  isCodeOnlySlashCommand,
-  parseGoalCommandArg,
-  parseLoopIntervalMs,
-  restoreClearedThread,
-  splitCodingShellCommand,
-} from "../../../lib/coding-session-core.mjs";
-import { resolvePackManifestById } from "../../../lib/packs-core.mjs";
+import { getPackFunctionScope } from "../../../research/studio/domain-packs.js";
+import { isCodeOnlySlashCommand, splitCodingShellCommand } from "../../../research/workspace/coding-session.js";
+import { buildDeterministicCompactionSummary, buildTurnCheckpointRecord, computeContextBreakdown, computeRewindPreview, createClearUndoBuffer, evaluateGoalExitCondition, parseGoalCommandArg, parseLoopIntervalMs, restoreClearedThread } from "../../../research/workspace/repo-memory.js";
+import { resolvePackManifestById } from "../../../research/studio/packs-core.js";
 import {
   applyEvpiChoiceToTurnParams,
   assessQueryClarificationEvpi,
   buildLocalStudyStateSnapshot,
   normalizeAuditDecisionEntry,
   recordInterventionFeedback,
-} from "../../../lib/proactivity-core.mjs";
-import { selectAmbientInnerThoughtCue } from "../../../lib/sleep-time-compute-core.mjs";
+} from "../../../research/agents/proactivity.js";
+import { selectAmbientInnerThoughtCue } from "../../../research/agents/sleep-time-compute.js";
 import { getOrderedBrowserKeyEntries, loadBrowserKeyPool, searchProviderKeyHeaders } from "../keys.js";
 import { handleApprovalResolvedEvent, switchMode } from "../navigation.js";
 import {
@@ -355,7 +344,7 @@ export function renderAmbientInnerThoughtBar(): void {
     appState.activeAmbientInsightCue = null;
     barEl.classList.add("hidden");
     barEl.setAttribute("data-inference-id", "");
-    barEl.innerHTML = "";
+    barEl.replaceChildren();
     return;
   }
 
@@ -374,7 +363,7 @@ export function renderAmbientInnerThoughtBar(): void {
     appState.activeAmbientInsightCue = null;
     barEl.classList.add("hidden");
     barEl.setAttribute("data-inference-id", "");
-    barEl.innerHTML = "";
+    barEl.replaceChildren();
     return;
   }
 
@@ -421,7 +410,7 @@ export function renderAmbientInnerThoughtBar(): void {
     appState.activeAmbientInsightCue = null;
     barEl.classList.add("hidden");
     barEl.setAttribute("data-inference-id", "");
-    barEl.innerHTML = "";
+    barEl.replaceChildren();
     return;
   }
 

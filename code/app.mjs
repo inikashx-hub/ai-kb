@@ -18,7 +18,7 @@ async function refreshSessions() {
     statusEl.textContent = sessions.length
       ? `${sessions.length} active session(s)`
       : 'No active coding sessions yet.';
-    listEl.innerHTML = '';
+    listEl.replaceChildren();
     for (const s of sessions) {
       const li = document.createElement('li');
       li.className = 'session-item';

@@ -34,6 +34,7 @@ import {
   buildCredentialFillToolResult,
   isOriginAllowedForCredential,
 } from './web/lib/credential-vault-core.mjs';
+import { logSwallowed } from './lib/error-log.mjs';
 export { isOriginAllowedForCredential };
 import {
   createOutboundEgressProxy,
@@ -86,9 +87,9 @@ export function pruneStaleBrowserProfiles(
           fs.rmSync(fullPath, { recursive: true, force: true });
           removed.push(fullPath);
         }
-      } catch {}
+      } catch (_err) { logSwallowed('server-browser:L89', _err); }
     }
-  } catch {}
+  } catch (_err) { logSwallowed('server-browser:L91', _err); }
   return removed;
 }
 
@@ -119,7 +120,7 @@ export function resolveChromeExecutablePath() {
         fs.accessSync(candidate, fs.constants.X_OK);
         return candidate;
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-browser:L122', _err); }
   }
   return '';
 }
@@ -135,7 +136,7 @@ export function resolveBrowserProfilesRoot() {
     fs.mkdirSync(sysPath, { recursive: true, mode: 0o700 });
     fs.accessSync(sysPath, fs.constants.W_OK);
     return sysPath;
-  } catch {}
+  } catch (_err) { logSwallowed('server-browser:L138', _err); }
   const isolatedTmp = path.join(os.tmpdir(), 'aikb-browser-profiles');
   fs.mkdirSync(isolatedTmp, { recursive: true, mode: 0o700 });
   return isolatedTmp;
@@ -277,7 +278,7 @@ function persistShadowRouteGraphSnapshot() {
   try {
     const snap = sharedShadowRouteGraph.exportSnapshot();
     shadowMetaStore.setMeta('shadow_api_routes_v1', JSON.stringify(snap));
-  } catch {}
+  } catch (_err) { logSwallowed('server-browser:L280', _err); }
 }
 
 export function getShadowRouteGraphStatus(workspaceId = '') {
@@ -654,7 +655,7 @@ async function openCdpBrowser(
       for (const listener of eventListeners) {
         try {
           listener(msg);
-        } catch {}
+        } catch (_err) { logSwallowed('server-browser:L657', _err); }
       }
     }
   });
@@ -691,7 +692,7 @@ async function openCdpBrowser(
         downloadPath: downloadsDir,
         eventsEnabled: true,
       });
-    } catch {}
+    } catch (_err) { logSwallowed('server-browser:L694', _err); }
   }
 
   const isAlive = () => proc.exitCode === null && ws.readyState === WebSocket.OPEN;
@@ -700,7 +701,7 @@ async function openCdpBrowser(
     rejectAllPending('CDP browser closed');
     try {
       ws.close();
-    } catch {}
+    } catch (_err) { logSwallowed('server-browser:L703', _err); }
     if (proc.exitCode === null) {
       await new Promise(resolve => {
         const t = setTimeout(resolve, 600);
@@ -717,7 +718,7 @@ async function openCdpBrowser(
         } catch {
           try {
             proc.kill('SIGKILL');
-          } catch {}
+          } catch (_err) { logSwallowed('server-browser:L720', _err); }
           clearTimeout(t);
           resolve();
         }
@@ -726,7 +727,7 @@ async function openCdpBrowser(
     if (!persistent) {
       try {
         fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-      } catch {}
+      } catch (_err) { logSwallowed('server-browser:L729', _err); }
     }
   };
 
@@ -824,7 +825,7 @@ export function createWarmBrowserPool({ idleTtlMs = WARM_POOL_IDLE_TTL_MS } = {}
             browserContextId: browserContextId || undefined,
             eventsEnabled: true,
           });
-        } catch {}
+        } catch (_err) { logSwallowed('server-browser:L827', _err); }
       }
       const created = await cdp.send('Target.createTarget', {
         url: 'about:blank',
@@ -970,7 +971,7 @@ async function waitForPageSettled(
 
   try {
     await cdp.send('Network.enable', {}, sessionId);
-  } catch {}
+  } catch (_err) { logSwallowed('server-browser:L973', _err); }
 
   const onEvent = msg => {
     if (msg.sessionId !== sessionId) return;
@@ -1047,7 +1048,7 @@ async function navigatePageWithEgressGuard(
   try {
     await cdp.send('DOM.enable', {}, sessionId);
     await cdp.send('Accessibility.enable', {}, sessionId);
-  } catch {}
+  } catch (_err) { logSwallowed('server-browser:L1050', _err); }
 
   let loadResolve = null;
   let redirectSsrfError = '';
@@ -1124,7 +1125,7 @@ async function redactPasswordInputsInDom(cdp, sessionId) {
         return masked.length;
       })()`
     );
-  } catch {}
+  } catch (_err) { logSwallowed('server-browser:L1127', _err); }
 }
 
 async function restoreRedactedPasswordInputsInDom(cdp, sessionId) {
@@ -1145,7 +1146,7 @@ async function restoreRedactedPasswordInputsInDom(cdp, sessionId) {
         }
       })()`
     );
-  } catch {}
+  } catch (_err) { logSwallowed('server-browser:L1148', _err); }
 }
 
 async function collectAxElementsAndAnnotateSom(cdp, sessionId, { includeSomOverlays = false } = {}) {
@@ -1153,7 +1154,7 @@ async function collectAxElementsAndAnnotateSom(cdp, sessionId, { includeSomOverl
   try {
     const axTree = await cdp.send('Accessibility.getFullAXTree', { depth: 6 }, sessionId);
     axElements = extractAxTreeInteractiveElements(axTree?.nodes || []).elements;
-  } catch {}
+  } catch (_err) { logSwallowed('server-browser:L1156', _err); }
 
   if (!axElements.length) {
     return axElements;
@@ -1215,7 +1216,7 @@ async function collectAxElementsAndAnnotateSom(cdp, sessionId, { includeSomOverl
           if (v?.idSelector) item.selector = v.idSelector;
           if (v?.tag) item.tag = v.tag;
           if (v?.bounds) item.bounds = v.bounds;
-        } catch {}
+        } catch (_err) { logSwallowed('server-browser:L1218', _err); }
       })
     );
   }
@@ -1250,7 +1251,7 @@ async function clearSomOverlays(cdp, sessionId) {
       sessionId,
       `(() => { document.getElementById('__aikb_som_overlay_root__')?.remove(); })()`
     );
-  } catch {}
+  } catch (_err) { logSwallowed('server-browser:L1253', _err); }
 }
 
 async function captureCdpViewportPreview(cdp, sessionId, { redactPasswords = true } = {}) {
@@ -1260,7 +1261,7 @@ async function captureCdpViewportPreview(cdp, sessionId, { redactPasswords = tru
       { width: TAKEOVER_VIEWPORT_WIDTH, height: TAKEOVER_VIEWPORT_HEIGHT, deviceScaleFactor: 1, mobile: false },
       sessionId
     );
-  } catch {}
+  } catch (_err) { logSwallowed('server-browser:L1263', _err); }
   if (redactPasswords) {
     await redactPasswordInputsInDom(cdp, sessionId);
   }
@@ -1272,9 +1273,7 @@ async function captureCdpViewportPreview(cdp, sessionId, { redactPasswords = tru
         if (b64 && b64.length <= 280_000 && /^[A-Za-z0-9+/=]+$/.test(b64)) {
           return `data:image/jpeg;base64,${b64}`;
         }
-      } catch {
-        return '';
-      }
+      } catch (_err) { logSwallowed('server-browser:L1275', _err); return ''; }
     }
   } finally {
     if (redactPasswords) {
@@ -1725,7 +1724,7 @@ export function buildOutOfBandCredentialPrompt({
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
       derivedOrigin = parsed.origin;
     }
-  } catch {}
+  } catch (_err) { logSwallowed('server-browser:L1728', _err); }
   const cleanOrigins = Array.from(
     new Set(
       (Array.isArray(allowedOrigins) ? allowedOrigins : [])
@@ -1733,9 +1732,7 @@ export function buildOutOfBandCredentialPrompt({
           try {
             const p = new URL(String(o || '').trim());
             return p.protocol === 'https:' || p.protocol === 'http:' ? p.origin : '';
-          } catch {
-            return '';
-          }
+          } catch (_err) { logSwallowed('server-browser:L1736', _err); return ''; }
         })
         .filter(Boolean)
     )
@@ -2269,7 +2266,7 @@ export async function runWebInteractiveStep(
       const currentHref = await evaluateInSession(cdp, cdpSessionId, 'location.href').catch(() => acquired.session.url || '');
       const hasLiveDom = Boolean(currentHref && currentHref !== 'about:blank');
       const sameOrigin = (() => {
-        try { return new URL(currentHref).origin === new URL(urlCheck.url).origin; } catch { return false; }
+        try { return new URL(currentHref).origin === new URL(urlCheck.url).origin; } catch (_err) { logSwallowed('server-browser:L2272', _err); return false; }
       })();
       if (hasLiveDom && (navigate === false || normalizeComparableUrl(currentHref) === normalizeComparableUrl(urlCheck.url) || (sameOrigin && navigate !== true))) {
         reusedLivePage = true;
@@ -2396,16 +2393,14 @@ export function createBrowserSessionRuntime({
   const effectiveProfilesRoot = profilesRoot || resolveBrowserProfilesRoot();
   try {
     fs.mkdirSync(effectiveProfilesRoot, { recursive: true, mode: 0o700 });
-  } catch {}
+  } catch (_err) { logSwallowed('server-browser:L2399', _err); }
   const resolvedIdleTtlMs = Math.max(15_000, Number(idleTtlMs) || TAKEOVER_SESSION_IDLE_TTL_MS);
   const resolvedProfileMaxAgeMs = Math.max(60_000, Number(profileMaxAgeMs) || BROWSER_PROFILE_PRUNE_AGE_MS);
 
   const resolveDownloadsDir = workspaceId => {
     try {
       return sandboxRuntime?.getHandoffDirs?.(workspaceId)?.downloadsDir || '';
-    } catch {
-      return '';
-    }
+    } catch (_err) { logSwallowed('server-browser:L2406', _err); return ''; }
   };
 
   const persistSessionRecord = s => {
@@ -2430,7 +2425,7 @@ export function createBrowserSessionRuntime({
         updatedAt: s.updatedAt,
         expiresAtMs: Date.now() + resolvedProfileMaxAgeMs,
       });
-    } catch {}
+    } catch (_err) { logSwallowed('server-browser:L2433', _err); }
   };
 
   const hydrateFromStore = () => {
@@ -2463,9 +2458,7 @@ export function createBrowserSessionRuntime({
       const activeDirs = new Set(Array.from(sessions.values()).map(s => s.profileDir).filter(Boolean));
       pruneStaleBrowserProfiles(effectiveProfilesRoot, resolvedProfileMaxAgeMs, activeDirs);
       return count;
-    } catch {
-      return 0;
-    }
+    } catch (_err) { logSwallowed('server-browser:L2466', _err); return 0; }
   };
 
   const attachSessionStore = store => {
@@ -2477,7 +2470,7 @@ export function createBrowserSessionRuntime({
         const parsed = JSON.parse(rawShadow);
         if (Array.isArray(parsed)) sharedShadowRouteGraph.hydrateSnapshot(parsed);
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-browser:L2480', _err); }
     return hydrateFromStore();
   };
 
@@ -2548,7 +2541,7 @@ export function createBrowserSessionRuntime({
     if (ws && ws.readyState === WebSocket.OPEN) {
       try {
         ws.send(JSON.stringify(payload));
-      } catch {}
+      } catch (_err) { logSwallowed('server-browser:L2551', _err); }
     }
   };
 
@@ -2559,7 +2552,7 @@ export function createBrowserSessionRuntime({
       if (ws && ws.readyState === WebSocket.OPEN) {
         try {
           ws.send(raw);
-        } catch {}
+        } catch (_err) { logSwallowed('server-browser:L2562', _err); }
       }
     }
   };
@@ -2587,9 +2580,7 @@ export function createBrowserSessionRuntime({
       const sensitive = isSensitiveBrowserField(meta || {});
       s.sensitiveFocused = sensitive;
       return sensitive;
-    } catch {
-      return false;
-    }
+    } catch (_err) { logSwallowed('server-browser:L2590', _err); return false; }
   };
 
   const isCdpAlive = cdp => Boolean(cdp && (typeof cdp.isAlive !== 'function' || cdp.isAlive()));
@@ -3195,7 +3186,7 @@ export function createBrowserSessionRuntime({
     if (s.subscribers) {
       for (const ws of s.subscribers) {
         sendWsPayload(ws, { type: 'closed', sessionId: cleanId });
-        try { ws.close(); } catch {}
+        try { ws.close(); } catch (_err) { logSwallowed('server-browser:L3198', _err); }
       }
       s.subscribers.clear();
     }
@@ -3203,7 +3194,7 @@ export function createBrowserSessionRuntime({
     activeStore?.deleteBrowserSession?.(cleanId);
     if (s.cdp) await s.cdp.close().catch(() => {});
     if (s.profileDir && fs.existsSync(s.profileDir) && s.profileDir.startsWith(effectiveProfilesRoot)) {
-      try { fs.rmSync(s.profileDir, { recursive: true, force: true }); } catch {}
+      try { fs.rmSync(s.profileDir, { recursive: true, force: true }); } catch (_err) { logSwallowed('server-browser:L3206', _err); }
     }
     return { ok: true, sessionId: cleanId };
   };

@@ -4,22 +4,22 @@ import { buildToolArgsTemplate } from "../mcp-helpers.js";
 import { dispatchMcpAppsAction, renderMcpAppsPane } from "./render-apps-pane.js";
 import { appState } from "../../core/state.js";
 import { domEl } from "../../core/helpers.js";
-import { escapeHtml } from "../../../lib/studio-core.mjs";
+import { escapeHtml } from "../../../research/studio/studio-core.js";
 import {
   auditMcpConnectorSecurity,
   classifyMcpToolAccess,
-} from "../../../lib/mcp-core.mjs";
+} from "../../../research/mcp/mcp-core.js";
 import {
   MCP_EVAL_SUITES,
   MCP_FAULT_PROFILES,
-} from "../../../lib/mcp-eval-core.mjs";
-import { MCP_INTERFACE_PROFILES } from "../../../lib/mcp-design-core.mjs";
+} from "../../../research/mcp/mcp-eval.js";
+import { MCP_INTERFACE_PROFILES } from "../../../research/mcp/mcp-design.js";
 import {
   MCP_ROUTING_MODES,
   normalizeEcosystemRoutingConfig,
-} from "../../../lib/mcp-routing-core.mjs";
-import { normalizeGatewayAuthPolicy } from "../../../lib/mcp-identity-gateway-core.mjs";
-import { DEFAULT_MCP_WEB_SURFACES } from "../../../lib/mcp-protocol-core.mjs";
+} from "../../../research/mcp/mcp-core.js";
+import { normalizeGatewayAuthPolicy } from "../../../research/mcp/mcp-identity-gateway.js";
+import { DEFAULT_MCP_WEB_SURFACES } from "../../../research/mcp/mcp-protocol.js";
 import { wb } from "./state.js";
 import {
   getMcpBaseUrl,
@@ -303,8 +303,8 @@ export function renderSecurityPane(): void {
   if (!conn) {
     if (titleEl) titleEl.textContent = "Connector Security Audit";
     if (metaEl) metaEl.textContent = "No connectors loaded.";
-    if (findingsEl) findingsEl.innerHTML = "";
-    if (toolsEl) toolsEl.innerHTML = "";
+    if (findingsEl) findingsEl.replaceChildren();
+    if (toolsEl) toolsEl.replaceChildren();
     attestBtn?.classList.add("hidden");
     trustAllBtn?.classList.add("hidden");
     renderIdentityGatewayPane();

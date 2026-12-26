@@ -11,7 +11,7 @@
 import {
   classifyBridgeActionTier,
   validateStudyBridgeJsonRpcMessage,
-} from "../../lib/mcp-protocol-core.mjs";
+} from "../../research/mcp/mcp-protocol.js";
 
 export type StudyBridgeEventType =
   | "answer_submitted"

@@ -1,6 +1,6 @@
-import { escapeHtml } from "../../lib/studio-core.mjs";
+import { escapeHtml } from "../../research/studio/studio-core.js";
 import { appState } from "../core/state.js";
-import { domEl, resolveSiteUrl, setBannerNotice } from "../core/helpers.js";
+import { domEl, resolveSiteUrl, sanitizeSafeUrl, setBannerNotice } from "../core/helpers.js";
 import {
   edgeAuthHeaders,
   edgeRelayAwareFetch,
@@ -488,8 +488,9 @@ export async function refreshBrowserTakeoverState(sessionId?: string): Promise<v
     if (metaEl) metaEl.textContent = `Session ${activeTakeoverSessionId} · Controller: ${session.controller || "human"}`;
     if (urlEl) urlEl.textContent = session.url || "about:blank";
     if (badgeEl) badgeEl.textContent = session.status === "paused" || session.controller === "human" ? "LIVE CONTROL" : "ACTIVE";
-    if (imgEl && session.screenshotDataUrl) {
-      imgEl.src = session.screenshotDataUrl;
+    const safeShotUrl = sanitizeSafeUrl(session.screenshotDataUrl, { allowDataImage: true });
+    if (imgEl && safeShotUrl) {
+      imgEl.src = safeShotUrl;
       imgEl.classList.remove("hidden");
       emptyEl?.classList.add("hidden");
     }

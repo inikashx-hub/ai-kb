@@ -24,6 +24,7 @@ import {
 } from './web/lib/mcp-identity-gateway-core.mjs';
 import { verifyCookieRequestOrigin } from './web/lib/duet-core.mjs';
 import { WORKSPACE_OAUTH_SCOPES } from './web/lib/workspace-core.mjs';
+import { logSwallowed } from './lib/error-log.mjs';
 
 export const OAUTH_STATE_COOKIE_NAME = 'oauth_state_nonce';
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -76,7 +77,7 @@ export function isAllowedOAuthMutationOrigin(req, env = process.env) {
   let expectedOrigin = '';
   try {
     expectedOrigin = new URL(appUrl).origin;
-  } catch {}
+  } catch (_err) { logSwallowed('server-oauth-mcp:L79', _err); }
   const host = String(req.get?.('x-forwarded-host') || req.get?.('host') || 'localhost:3000');
   const proto = req.secure || req.get?.('x-forwarded-proto') === 'https' ? 'https' : 'http';
   const allowed = [
@@ -132,7 +133,7 @@ export async function createOAuthStateEntryAsync(
     try {
       await coordinator.setEx(`oauth_state:${state}`, JSON.stringify(record), OAUTH_STATE_TTL_MS);
       persistedRemotely = true;
-    } catch {}
+    } catch (_err) { logSwallowed('server-oauth-mcp:L135', _err); }
   }
   if (usePg) {
     try {
@@ -155,7 +156,7 @@ export async function createOAuthStateEntryAsync(
         ]
       );
       persistedRemotely = true;
-    } catch {}
+    } catch (_err) { logSwallowed('server-oauth-mcp:L158', _err); }
   }
   if (persistedRemotely) {
     pendingOAuthStates.delete(state);
@@ -233,11 +234,11 @@ export async function consumeOAuthStateAsync(
       if (raw) {
         entry = JSON.parse(raw);
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-oauth-mcp:L236', _err); }
     if (entry && usePg) {
       try {
         await tenantDb.exec('DELETE FROM oauth_states WHERE state = ?', [cleanState]);
-      } catch {}
+      } catch (_err) { logSwallowed('server-oauth-mcp:L240', _err); }
     }
   }
 
@@ -255,7 +256,7 @@ export async function consumeOAuthStateAsync(
           entry = null;
         }
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-oauth-mcp:L258', _err); }
   }
 
   if (!entry && !useRedis && !usePg) {
@@ -466,7 +467,7 @@ export async function exchangeGoogleWorkspaceOAuthCode({
       if (uJson?.email) email = String(uJson.email).trim();
       if (uJson?.name) displayName = String(uJson.name).trim();
     }
-  } catch {}
+  } catch (_err) { logSwallowed('server-oauth-mcp:L469', _err); }
 
   return {
     accessToken,
@@ -1395,8 +1396,9 @@ export async function discoverRemoteMcpOAuth(
     if (probe.status === 401 || probe.status === 403) {
       authRequired = true;
     }
-  } catch {
+  } catch (_err) {
     // Endpoint probe may time out or reject unauthenticated POST; proceed with well-known checks
+    logSwallowed('server-oauth-mcp:L1398', _err);
   }
 
   let protectedResource = null;
@@ -1418,7 +1420,7 @@ export async function discoverRemoteMcpOAuth(
         reachable = true;
         break;
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-oauth-mcp:L1421', _err); }
   }
 
   if (!protectedResource) {
@@ -1449,7 +1451,7 @@ export async function discoverRemoteMcpOAuth(
           reachable = true;
           break;
         }
-      } catch {}
+      } catch (_err) { logSwallowed('server-oauth-mcp:L1452', _err); }
     }
     if (authorizationServer) break;
   }
@@ -1494,7 +1496,7 @@ async function loadStoredDcrClient({ workspaceId = 'default', issuer = '', resou
       const row = rows?.[0];
       if (row && (!row.expires_at_ms || Number(row.expires_at_ms) > Date.now())) {
         let reg = {};
-        try { reg = JSON.parse(String(row.registration_json || '{}')); } catch {}
+        try { reg = JSON.parse(String(row.registration_json || '{}')); } catch (_err) { logSwallowed('server-oauth-mcp:L1497', _err); }
         const rec = {
           clientId: String(row.client_id || ''),
           clientSecret: String(row.client_secret_enc || ''),
@@ -1507,7 +1509,7 @@ async function loadStoredDcrClient({ workspaceId = 'default', issuer = '', resou
           return rec;
         }
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-oauth-mcp:L1510', _err); }
   }
   return null;
 }
@@ -1558,7 +1560,7 @@ async function saveStoredDcrClient({
           Date.now(),
         ]
       );
-    } catch {}
+    } catch (_err) { logSwallowed('server-oauth-mcp:L1561', _err); }
   }
   return rec;
 }

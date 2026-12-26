@@ -11,6 +11,7 @@ import {
   resolveRoutineTargetRole,
 } from '../duet-core.js';
 import type { SqlAdapter } from './sql-adapters.js';
+import { logSwallowed, logSchemaMigrationError } from '../../error-log.js';
 
 export interface EdgeRoutinesSharesDeps {
   sql: SqlAdapter;
@@ -60,7 +61,7 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
       if (Array.isArray(cols) && !cols.some(c => c?.name === 'event_source_json')) {
         sql.exec("ALTER TABLE routines ADD COLUMN event_source_json TEXT NOT NULL DEFAULT '{}'");
       }
-    } catch {}
+    } catch (_err) { logSchemaMigrationError('edge-routines-shares:L63', _err); }
   };
 
   let sharesTableEnsured = false;
@@ -71,7 +72,7 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
       sql.exec(
         "CREATE TABLE IF NOT EXISTS shares (token TEXT PRIMARY KEY, title TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'worker', data_json TEXT NOT NULL, created_at TEXT NOT NULL)"
       );
-    } catch {}
+    } catch (_err) { logSwallowed('edge-routines-shares:L74', _err); }
   };
 
   const listRoutines = () => {
@@ -80,9 +81,9 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
       .all('SELECT * FROM routines ORDER BY updated_at DESC')
       .map(r => {
         let allowedConnectors: any[] = [];
-        try { allowedConnectors = JSON.parse(r.allowed_connectors_json || '[]'); } catch {}
+        try { allowedConnectors = JSON.parse(r.allowed_connectors_json || '[]'); } catch (_err) { logSwallowed('edge-routines-shares:L83', _err); }
         let rawEventSource: any = {};
-        try { rawEventSource = JSON.parse(r.event_source_json || '{}'); } catch {}
+        try { rawEventSource = JSON.parse(r.event_source_json || '{}'); } catch (_err) { logSwallowed('edge-routines-shares:L85', _err); }
         const normEventSource = normalizeRoutineEventSource(rawEventSource);
         const normConnectors = normalizeAllowedConnectors(allowedConnectors);
         const codeLoopEnabled =
@@ -153,7 +154,7 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
     );
     const saved = listRoutines().find(r => r.id === norm.id);
     if (typeof onScheduleMutated === 'function') {
-      try { onScheduleMutated({ kind: 'routine', id: norm.id, nextRunMs: norm.nextRunMs }); } catch {}
+      try { onScheduleMutated({ kind: 'routine', id: norm.id, nextRunMs: norm.nextRunMs }); } catch (_err) { logSwallowed('edge-routines-shares:L156', _err); }
     }
     return { ...saved, webhookSecret: norm.webhookSecret };
   };
@@ -209,7 +210,7 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
           error TEXT NOT NULL DEFAULT ''
         )
       `);
-    } catch {}
+    } catch (_err) { logSwallowed('edge-routines-shares:L212', _err); }
   };
 
   const createRoutineRunEntry = (raw: any = {}, nowMs = Date.now()) => {
@@ -363,9 +364,7 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
     if (!row) return null;
     try {
       return JSON.parse(row.data_json);
-    } catch {
-      return null;
-    }
+    } catch (_err) { logSwallowed('edge-routines-shares:L366', _err); return null; }
   };
 
   const deleteShareRecord = (token: string) => {
@@ -392,7 +391,7 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
       createdAt
     );
     if (typeof onScheduleMutated === 'function') {
-      try { onScheduleMutated({ kind: 'reminder', id, fireAtMs: targetMs }); } catch {}
+      try { onScheduleMutated({ kind: 'reminder', id, fireAtMs: targetMs }); } catch (_err) { logSwallowed('edge-routines-shares:L395', _err); }
     }
     return { id, threadId, message, fireAtMs: targetMs, status: 'pending', createdAt };
   };
@@ -447,12 +446,12 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
     if (typeof onFollowupChanged === 'function') {
       try {
         onFollowupChanged(norm);
-      } catch {}
+      } catch (_err) { logSwallowed('edge-routines-shares:L450', _err); }
     }
     if (typeof onScheduleMutated === 'function') {
       try {
         onScheduleMutated({ kind: 'followup', id: norm.id, dueAtMs: norm.dueAtMs });
-      } catch {}
+      } catch (_err) { logSwallowed('edge-routines-shares:L455', _err); }
     }
     return norm;
   };
@@ -464,7 +463,7 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
     if (typeof onFollowupChanged === 'function') {
       try {
         onFollowupChanged({ id, status: 'cancelled' });
-      } catch {}
+      } catch (_err) { logSwallowed('edge-routines-shares:L467', _err); }
     }
     return { ok: true, id, status: 'cancelled' };
   };
@@ -530,7 +529,7 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
       };
     }
     let capabilities: any[] = [];
-    try { capabilities = JSON.parse(row.capabilities_json || '[]'); } catch {}
+    try { capabilities = JSON.parse(row.capabilities_json || '[]'); } catch (_err) { logSwallowed('edge-routines-shares:L533', _err); }
     const node = {
       nodeId: row.node_id,
       nodeName: row.node_name,
@@ -650,9 +649,7 @@ export function createEdgeRoutinesSharesSlice(deps: EdgeRoutinesSharesDeps) {
         (taskLines.length ? `Due Tasks:\n${taskLines.join('\n')}\n` : '') +
         (alertLines.length ? `Exam Alerts:\n${alertLines.join('\n')}\n` : '')
       );
-    } catch {
-      return '';
-    }
+    } catch (_err) { logSwallowed('edge-routines-shares:L653', _err); return ''; }
   };
 
   return {

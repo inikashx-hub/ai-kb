@@ -1,3 +1,4 @@
+import { logSwallowed } from '../../error-log.js';
 /**
  * Universal SQLite adapters (Node node:sqlite DatabaseSync & Cloudflare DO ctx.storage.sql)
  * plus workflow scheduler tick & alarm deadline planners.
@@ -39,7 +40,7 @@ export function wrapNodeSqlite(db: any): SqlAdapter {
           db.exec('COMMIT');
           return out;
         } catch (err) {
-          try { db.exec('ROLLBACK'); } catch {}
+          try { db.exec('ROLLBACK'); } catch (_err) { logSwallowed('sql-adapters:L42', _err); }
           throw err;
         } finally {
           txDepth = 0;
@@ -53,8 +54,8 @@ export function wrapNodeSqlite(db: any): SqlAdapter {
         db.exec(`RELEASE SAVEPOINT ${sp}`);
         return out;
       } catch (err) {
-        try { db.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch {}
-        try { db.exec(`RELEASE SAVEPOINT ${sp}`); } catch {}
+        try { db.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch (_err) { logSwallowed('sql-adapters:L56', _err); }
+        try { db.exec(`RELEASE SAVEPOINT ${sp}`); } catch (_err) { logSwallowed('sql-adapters:L57', _err); }
         throw err;
       } finally {
         txDepth -= 1;
@@ -66,10 +67,10 @@ export function wrapNodeSqlite(db: any): SqlAdapter {
       readDepth = 1;
       try {
         const out = fn();
-        try { db.exec('COMMIT'); } catch {}
+        try { db.exec('COMMIT'); } catch (_err) { logSwallowed('sql-adapters:L69', _err); }
         return out;
       } catch (err) {
-        try { db.exec('ROLLBACK'); } catch {}
+        try { db.exec('ROLLBACK'); } catch (_err) { logSwallowed('sql-adapters:L72', _err); }
         throw err;
       } finally {
         readDepth = 0;
@@ -124,7 +125,7 @@ export function wrapDoSqlite(sqlStorage: any, storageCtx: any = null): SqlAdapte
           sqlStorage.exec('COMMIT');
           return out;
         } catch (err) {
-          try { sqlStorage.exec('ROLLBACK'); } catch {}
+          try { sqlStorage.exec('ROLLBACK'); } catch (_err) { logSwallowed('sql-adapters:L127', _err); }
           throw err;
         } finally {
           txDepth = 0;
@@ -143,8 +144,8 @@ export function wrapDoSqlite(sqlStorage: any, storageCtx: any = null): SqlAdapte
         sqlStorage.exec(`RELEASE SAVEPOINT ${sp}`);
         return out;
       } catch (err) {
-        try { sqlStorage.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch {}
-        try { sqlStorage.exec(`RELEASE SAVEPOINT ${sp}`); } catch {}
+        try { sqlStorage.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch (_err) { logSwallowed('sql-adapters:L146', _err); }
+        try { sqlStorage.exec(`RELEASE SAVEPOINT ${sp}`); } catch (_err) { logSwallowed('sql-adapters:L147', _err); }
         throw err;
       } finally {
         txDepth -= 1;
@@ -164,10 +165,10 @@ export function wrapDoSqlite(sqlStorage: any, storageCtx: any = null): SqlAdapte
       readDepth = 1;
       try {
         const out = fn();
-        try { sqlStorage.exec('COMMIT'); } catch {}
+        try { sqlStorage.exec('COMMIT'); } catch (_err) { logSwallowed('sql-adapters:L167', _err); }
         return out;
       } catch (err) {
-        try { sqlStorage.exec('ROLLBACK'); } catch {}
+        try { sqlStorage.exec('ROLLBACK'); } catch (_err) { logSwallowed('sql-adapters:L170', _err); }
         throw err;
       } finally {
         readDepth = 0;

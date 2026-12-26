@@ -8,6 +8,7 @@ import { FINAL_FILTER_LEVEL, FINAL_FILTER_MODEL, bm25fScore, buildDualOrderFilte
 import { addMod61, canonicalStringify, createRopeStore, formatHash61Hex, fromArrayToRope, hashString61, mulMod61, powBase61, } from '../data/hashrope.js';
 import { createSnapshotIterator, snapshotThreadNodes } from '../data/transient-seq.js';
 import { PermArtTree } from '../data/permart-contree.js';
+import { logSwallowed } from '../error-log.js';
 export const STUDY_CHAT_VEC_DIM = 256;
 export const STUDY_CHAT_MAX_CHUNKS_PER_THREAD = 48;
 export const STUDY_CHAT_CHUNK_MAX_CHARS = 1800;
@@ -1070,12 +1071,16 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
         try {
             threadObj = JSON.parse(row.data_json);
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('study-chats:L1191', _err);
+        }
         let curTags = [];
         try {
             curTags = JSON.parse(row.tags_json || '[]');
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('study-chats:L1195', _err);
+        }
         const nextOrg = normalizeChatOrganization({
             subject: patch.subject !== undefined ? patch.subject : row.subject,
             folder: patch.folder !== undefined ? patch.folder : row.folder,
@@ -1107,7 +1112,9 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
                 sql.run('UPDATE threads SET pinned = ?, updated_at = ?, data_json = ? WHERE id = ?', nextOrg.pinned ? 1 : 0, nowIso, serialized, id);
             }
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('study-chats:L1247', _err);
+        }
         writeChunksAndFts(updatedThread, nextOrg, nowIso);
         return {
             threadId: id,
@@ -1138,7 +1145,9 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
             try {
                 tags = JSON.parse(r.tags_json || '[]');
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('study-chats:L1291', _err);
+            }
             const isArchived = Boolean(r.archived);
             const isPinned = Boolean(r.pinned);
             if (isArchived)
@@ -1205,11 +1214,15 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
         try {
             thread = JSON.parse(row.data_json);
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('study-chats:L1349', _err);
+        }
         try {
             tags = JSON.parse(row.tags_json || '[]');
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('study-chats:L1352', _err);
+        }
         return {
             threadId: row.thread_id,
             title: row.title,
@@ -1240,7 +1253,9 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
             try {
                 sql.run('DELETE FROM study_chat_fts WHERE thread_id = ?', id);
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('study-chats:L1382', _err);
+            }
         }
         if (oldRows.length) {
             const muts = oldRows.map((r) => ({ op: 'delete', key: makeArtChunkKey(id, r.chunk_id) }));
@@ -1323,7 +1338,9 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
            LIMIT ?`, ftsExpr, Math.max(20, Math.min(300, Number(ftsLimit) || 120)));
                 addRows(ftsRows);
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('study-chats:L1475', _err);
+            }
         }
         const recentRows = sql.all(`SELECT * FROM study_chat_chunks
        ORDER BY (CASE WHEN vec_f32 IS NOT NULL THEN 0 ELSE 1 END), updated_at DESC
@@ -1397,7 +1414,9 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true } = {}) {
             sql.run(`DELETE FROM study_chat_delta_log
          WHERE seq NOT IN (SELECT seq FROM study_chat_delta_log ORDER BY seq DESC LIMIT ?)`, keepN);
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('study-chats:L1571', _err);
+        }
         const logRow = sql.get('SELECT COUNT(*) AS n FROM study_chat_delta_log');
         return {
             ...treeRes,

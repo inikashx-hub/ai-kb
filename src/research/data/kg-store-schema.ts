@@ -20,6 +20,7 @@ import {
   createKgHash,
   quantizeEpisodeVec256,
 } from "./kg-extractors.js";
+import { logSwallowed } from '../error-log.js';
 
 export type KgSqlRow = Record<string, unknown>;
 
@@ -120,7 +121,7 @@ export function createKgStoreInfra(sql: KgSqlAdapter) {
 
   const rowToTigerNode = (r: KgSqlRow) => {
     let entityKeys: string[] = [];
-    try { entityKeys = JSON.parse(String(r.entity_keys_json || '[]')); } catch {}
+    try { entityKeys = JSON.parse(String(r.entity_keys_json || '[]')); } catch (_err) { logSwallowed('kg-store-schema:L123', _err); }
     const occurredAtMs = Math.max(0, Number(r.occurred_at_ms) || 0);
     const ver = verifyKgEpisodeRowProvenance(r);
     const effectiveTaint = (!ver.ok || r.taint_status === 'quarantined') ? 'quarantined' : 'approved';
@@ -186,9 +187,7 @@ export function createKgStoreInfra(sql: KgSqlAdapter) {
   const getSnapshotSeq = (): number => {
     try {
       return Number(sql.get('SELECT commit_seq FROM kg_tx_meta WHERE id = 1')?.commit_seq || 0);
-    } catch {
-      return 0;
-    }
+    } catch (_err) { logSwallowed('kg-store-schema:L189', _err); return 0; }
   };
 
   const bumpSnapshotSeq = (tsMs = Date.now()): number => {
@@ -196,9 +195,7 @@ export function createKgStoreInfra(sql: KgSqlAdapter) {
       sql.run('INSERT OR IGNORE INTO kg_tx_meta (id, commit_seq, updated_at_ms) VALUES (1, 0, ?)', Number(tsMs) || Date.now());
       sql.run('UPDATE kg_tx_meta SET commit_seq = commit_seq + 1, updated_at_ms = ? WHERE id = 1', Number(tsMs) || Date.now());
       return Number(sql.get('SELECT commit_seq FROM kg_tx_meta WHERE id = 1')?.commit_seq || 0);
-    } catch {
-      return 0;
-    }
+    } catch (_err) { logSwallowed('kg-store-schema:L199', _err); return 0; }
   };
 
   const runKgMutationTx = <T>(fn: () => T): T => {
@@ -365,11 +362,11 @@ export function createKgStoreInfra(sql: KgSqlAdapter) {
       let existingCols: string[] = [];
       try {
         existingCols = sql.all(`PRAGMA table_info(${table})`).map(c => String(c?.name || '').toLowerCase());
-      } catch {}
+      } catch (_err) { logSwallowed('kg-store-schema:L368', _err); }
       const colSet = new Set(existingCols);
       for (const [col, ddl] of cols) {
         if (!colSet.has(col)) {
-          try { sql.exec(ddl); } catch {}
+          try { sql.exec(ddl); } catch (_err) { logSwallowed('kg-store-schema:L372', _err); }
         }
       }
     };
@@ -466,7 +463,7 @@ export function createKgStoreInfra(sql: KgSqlAdapter) {
         );
         for (const r of legacyRows) {
           let eKeys: string[] = [];
-          try { eKeys = JSON.parse(String(r.entity_keys_json || '[]')); } catch {}
+          try { eKeys = JSON.parse(String(r.entity_keys_json || '[]')); } catch (_err) { logSwallowed('kg-store-schema:L469', _err); }
           const qv = quantizeEpisodeVec256(
             computeLocalEpisodeEmbedding256(`${r.title || ''} ${r.summary || ''} ${eKeys.join(' ')}`)
           );
@@ -504,7 +501,7 @@ export function createKgStoreInfra(sql: KgSqlAdapter) {
           syncRememIndexingForStoreTx({ maxEpisodes: 250 });
         }
       });
-    } catch {}
+    } catch (_err) { logSwallowed('kg-store-schema:L507', _err); }
 
     schemaReady = true;
   };
@@ -512,7 +509,7 @@ export function createKgStoreInfra(sql: KgSqlAdapter) {
   function syncEpisodeRememArtifactsTx(row: KgSqlRow, { entityMap = null, edges = [] }: { entityMap?: Map<string, KgEntityRef> | null; edges?: KgEdgeRef[] } = {}) {
     if (!row || !row.episode_id) return 0;
     let entityKeys: string[] = [];
-    try { entityKeys = JSON.parse(String(row.entity_keys_json || '[]')); } catch {}
+    try { entityKeys = JSON.parse(String(row.entity_keys_json || '[]')); } catch (_err) { logSwallowed('kg-store-schema:L515', _err); }
     const provCheck = verifyKgEpisodeRowProvenance(row);
     const effectiveTaint = (!provCheck.ok || row.taint_status === 'quarantined') ? 'quarantined' : 'approved';
     const gist = buildTimeAwareEpisodeGist(row);
@@ -587,7 +584,7 @@ export function createKgStoreInfra(sql: KgSqlAdapter) {
       if (r.taint_status === 'quarantined') continue;
       if (!verifyKgEpisodeRowProvenance(r).ok) continue;
       let entityKeys: string[] = [];
-      try { entityKeys = JSON.parse(String(r.entity_keys_json || '[]')); } catch {}
+      try { entityKeys = JSON.parse(String(r.entity_keys_json || '[]')); } catch (_err) { logSwallowed('kg-store-schema:L590', _err); }
       eligible.push({
         id: r.episode_id,
         sourceKind: r.source_kind,

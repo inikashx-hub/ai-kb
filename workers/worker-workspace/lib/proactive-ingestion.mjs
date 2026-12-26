@@ -52,6 +52,7 @@ import {
   extractGraphUpdatesFromIngestedEvent,
   extractGraphUpdatesFromTrackerState,
 } from "../../../web/lib/knowledge-graph-core.mjs";
+import { logSwallowed } from './error-log.mjs';
 
 export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = {}) {
   function getProactiveCalibration() {
@@ -92,9 +93,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
     try {
       const parsed = JSON.parse(this.getMeta("proactiveAuditLogJson", "[]"));
       return Array.isArray(parsed) ? parsed.map((e) => normalizeAuditDecisionEntry(e)).slice(0, 40) : [];
-    } catch {
-      return [];
-    }
+    } catch (_err) { logSwallowed('proactive-ingestion:L95', _err); return []; }
   }
 
   function appendProactiveAudit(entry, nowIso = new Date().toISOString()) {
@@ -145,7 +144,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
         }),
         { streamKey: "global", tsMs: nowMs }
       );
-    } catch {}
+    } catch (_err) { logSwallowed('proactive-ingestion:L148', _err); }
     return norm;
   }
 
@@ -157,7 +156,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
       .toArray();
     return rows.map((r) => {
       let payloadMeta = {};
-      try { payloadMeta = JSON.parse(r.payload_json || "{}"); } catch {}
+      try { payloadMeta = JSON.parse(r.payload_json || "{}"); } catch (_err) { logSwallowed('proactive-ingestion:L160', _err); }
       return {
         id: r.id,
         dedupHash: r.dedup_hash,
@@ -215,7 +214,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
       .toArray()
       .map((r) => {
         let topicTags = [];
-        try { topicTags = JSON.parse(r.topic_tags_json || "[]"); } catch {}
+        try { topicTags = JSON.parse(r.topic_tags_json || "[]"); } catch (_err) { logSwallowed('proactive-ingestion:L218', _err); }
         return normalizeWebhookSourceRecord({
           id: r.id,
           label: r.label,
@@ -312,12 +311,12 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
         topTopics: rOut?.toolResult?.recurringWeakTopics || [],
         mistakes: rOut?.toolResult?.recentMistakes || [],
       };
-    } catch {}
+    } catch (_err) { logSwallowed('proactive-ingestion:L315', _err); }
     let scheduleDigest = null;
     try {
       const raw = this.getMeta("scheduleDigestJson", "");
       if (raw) scheduleDigest = JSON.parse(raw);
-    } catch {}
+    } catch (_err) { logSwallowed('proactive-ingestion:L320', _err); }
     const ingestedEvents = this.listRecentIngestedEvents({ limit: 40, maxAgeMs: 48 * 3_600_000 });
     const baseState = mergeServerStudyState({
       telemetry,
@@ -382,7 +381,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
     ) {
       try {
         routineRun = await this.triggerRoutineById(targetRoutineId, "event_ingest");
-      } catch {}
+      } catch (_err) { logSwallowed('proactive-ingestion:L385', _err); }
     }
 
     return { outboxItem, routineRun };
@@ -449,7 +448,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
     let evRoutines = [];
     try {
       evRoutines = this.sql.exec("SELECT id, event_source_json FROM routines WHERE enabled = 1 AND schedule_kind = 'event'").toArray();
-    } catch {}
+    } catch (_err) { logSwallowed('proactive-ingestion:L452', _err); }
 
     let kgAnchors = null;
     try {
@@ -459,7 +458,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
         limitEntities: 10,
         limitEpisodes: 4,
       });
-    } catch {}
+    } catch (_err) { logSwallowed('proactive-ingestion:L462', _err); }
 
     const signalAtom = encodeEventSignalAtom(norm, { nowMs });
     const wakeGate = evaluateZeroLlmWakeGate({
@@ -528,7 +527,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
         for (const er of evRoutines) {
           if (resolvedRoutineId && er.id === resolvedRoutineId && shouldAutoTriage) continue;
           let parsedEvSrc = {};
-          try { parsedEvSrc = JSON.parse(er.event_source_json || "{}"); } catch {}
+          try { parsedEvSrc = JSON.parse(er.event_source_json || "{}"); } catch (_err) { logSwallowed('proactive-ingestion:L531', _err); }
           const src = normalizeRoutineEventSource(parsedEvSrc);
           const providerOk =
             src.provider === "all" ||
@@ -546,7 +545,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
           if (!delivered.routineRun && runOut) delivered.routineRun = runOut;
         }
       }
-    } catch {}
+    } catch (_err) { logSwallowed('proactive-ingestion:L549', _err); }
 
     if (!tier1Verdict?.skipKgProjection) {
       try {
@@ -563,7 +562,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
             body: `External ${norm.sourceKind} episode quarantined pending review before permanent memory projection.`,
           });
         }
-      } catch {}
+      } catch (_err) { logSwallowed('proactive-ingestion:L566', _err); }
     }
 
     this.sql.exec(
@@ -788,7 +787,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
             const evt = evaluateGmailAlertEvent(normMsg, { slot: slotId, pack });
             const ing = await this.ingestCanonicalEventAsync(evt);
             if (!ing.duplicate) ingestedCount += 1;
-          } catch {}
+          } catch (_err) { logSwallowed('proactive-ingestion:L791', _err); }
         }
         this.upsertIngestionCursor({
           sourceKey,
@@ -819,7 +818,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
             watchChannelId: "pubsub",
             watchExpiresAtMs: Number(watchRes?.expiration) || nowMs + 6 * 86_400_000,
           });
-        } catch {}
+        } catch (_err) { logSwallowed('proactive-ingestion:L822', _err); }
       }
 
       return { ok: true, slotId, provider: "gmail", ingestedCount };
@@ -948,7 +947,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
             watchTokenHash: await this.sha256Hex(channelToken),
             watchExpiresAtMs: Number(watchRes?.expiration) || nowMs + DEFAULT_CALENDAR_WATCH_TTL_SEC * 1000,
           });
-        } catch {}
+        } catch (_err) { logSwallowed('proactive-ingestion:L951', _err); }
       }
 
       return { ok: true, slotId, provider: "calendar", ingestedCount };
@@ -1033,7 +1032,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
       return { skipped: true, reason: overlap.reason, activeRunId: overlap.activeRunId, routineId: r.id, nextRunMs: deferredMs, triggerSource };
     }
     let parsedAllowed = [];
-    try { parsedAllowed = JSON.parse(r.allowed_connectors_json || "[]"); } catch {}
+    try { parsedAllowed = JSON.parse(r.allowed_connectors_json || "[]"); } catch (_err) { logSwallowed('proactive-ingestion:L1036', _err); }
     const allowedConnectors = normalizeAllowedConnectors(parsedAllowed);
     const role = resolveRoutineTargetRole(r.target_role, { defaultRole: "worker" });
 
@@ -1077,7 +1076,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
             (alLines.length ? `Exam Alerts:\n${alLines.length ? alLines.join("\n") : ""}\n` : "");
         }
       }
-    } catch {}
+    } catch (_err) { logSwallowed('proactive-ingestion:L1080', _err); }
     try {
       const kgCtx = this.kgStore.queryRelevantGraphContext({
         query: r.goal_prompt || r.title,
@@ -1088,7 +1087,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
       if (kgCtx?.contextText) {
         enrichedPrompt += `\n\n### Unified Cross-Session Knowledge Graph\n${kgCtx.contextText}`;
       }
-    } catch {}
+    } catch (_err) { logSwallowed('proactive-ingestion:L1091', _err); }
     try {
       const prewarmSel = this.selectPrewarmedEvidence({
         queryText: `${r.title || ""} ${r.goal_prompt || ""}`,
@@ -1102,7 +1101,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
       } else {
         this.recordPrewarmCacheHit([], `routine:${r.id}`, nowMs);
       }
-    } catch {}
+    } catch (_err) { logSwallowed('proactive-ingestion:L1105', _err); }
 
     this.createRoutineRunEntry({
       runId: routineRunId,
@@ -1236,7 +1235,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
         const parsed = JSON.parse(row.data_json);
         parsed.pinned = Boolean(row.pinned);
         threads.push(parsed);
-      } catch {}
+      } catch (_err) { logSwallowed('proactive-ingestion:L1239', _err); }
     }
 
     const notifications = this.sql
@@ -1267,9 +1266,9 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
     let pinnedIds = [];
     let roleRouting = null;
     let customNotes = [];
-    try { pinnedIds = JSON.parse(this.getMeta("pinnedIds", "[]")); } catch {}
-    try { const rr = this.getMeta("roleRouting", ""); roleRouting = rr ? JSON.parse(rr) : null; } catch {}
-    try { customNotes = JSON.parse(this.getMeta("customNotes", "[]")); } catch {}
+    try { pinnedIds = JSON.parse(this.getMeta("pinnedIds", "[]")); } catch (_err) { logSwallowed('proactive-ingestion:L1270', _err); }
+    try { const rr = this.getMeta("roleRouting", ""); roleRouting = rr ? JSON.parse(rr) : null; } catch (_err) { logSwallowed('proactive-ingestion:L1271', _err); }
+    try { customNotes = JSON.parse(this.getMeta("customNotes", "[]")); } catch (_err) { logSwallowed('proactive-ingestion:L1272', _err); }
 
     return {
       ok: true,
@@ -1311,9 +1310,7 @@ export function createWorkerProactiveIngestion({ makeUid, collectGeminiKeys } = 
       cavMerkle: (() => {
         try {
           return this.cavIndex.getMerkleState();
-        } catch {
-          return null;
-        }
+        } catch (_err) { logSwallowed('proactive-ingestion:L1314', _err); return null; }
       })(),
       workspaceVault: this.getWorkspaceVaultStatusesSync(),
       vaultConnected: Boolean(this.env.B2_VAULT || this.env.B2_VAULT_URL || this.env.__FETCH_VAULT),

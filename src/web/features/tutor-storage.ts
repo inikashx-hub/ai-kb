@@ -20,7 +20,7 @@ import {
   todayIso,
 } from "../core/state.js";
 import { domEl, resolveSiteUrl, setBannerNotice } from "../core/helpers.js";
-import { escapeHtml } from "../../lib/studio-core.mjs";
+import { escapeHtml } from "../../research/studio/studio-core.js";
 import {
   buildRoleFallbackModels,
   buildSeedArtifacts,
@@ -36,9 +36,10 @@ import {
   normalizeRoleRouting,
   resolveEdgeApiEndpoints,
   validateEdgeRelayTargetUrl,
-} from "../../lib/project-core.mjs";
-import { summarizeVaultSlotStatuses } from "../../lib/workspace-vault-core.mjs";
-import { formatBytesCompact, formatHash61Hex } from "../../lib/hashrope-core.mjs";
+} from "../../research/studio/project-core.js";
+import { summarizeVaultSlotStatuses } from "../../research/workspace/workspace-vault.js";
+import { formatBytesCompact, formatHash61Hex } from "../../research/data/hashrope.js";
+import { logSwallowed } from '../core/error-log.js';
 
 const PROJECT_ACTIVE_THREAD_KEY = "ai_kb_project_active_thread_v1";
 
@@ -206,7 +207,7 @@ export function edgeWorkspaceHeaders(baseHeaders: Record<string, string> = {}): 
     if (rawWs && typeof rawWs === "object" && Object.keys(rawWs).length > 0) {
       out["X-Google-Workspace-Tokens"] = JSON.stringify(rawWs);
     }
-  } catch {}
+  } catch (_err) { logSwallowed('tutor-storage:L209', _err); }
   return out;
 }
 
@@ -217,7 +218,7 @@ export async function edgeRelayAwareFetch(urlOrPath: string, init: RequestInit =
   try {
     const parsed = new URL(raw, locOrigin);
     isCrossOrigin = parsed.origin !== locOrigin && /^https?:/i.test(raw);
-  } catch {}
+  } catch (_err) { logSwallowed('tutor-storage:L220', _err); }
   const mergedHeaders = isCrossOrigin
     ? { ...((init.headers as Record<string, string>) || {}) }
     : {
@@ -337,7 +338,7 @@ export async function syncWorkspaceTokensToEdgeVault(
       else void summarizeVaultSlotStatuses;
       return true;
     }
-  } catch {}
+  } catch (_err) { logSwallowed('tutor-storage:L340', _err); }
   return false;
 }
 
@@ -434,9 +435,7 @@ export function loadProjectMemoryEntries(): any[] {
   try {
     const raw = JSON.parse(safeGet(PROJECT_MEMORY_ENTRIES_KEY, "[]"));
     return normalizeMemoryEntries(Array.isArray(raw) ? raw : []);
-  } catch {
-    return [];
-  }
+  } catch (_err) { logSwallowed('tutor-storage:L437', _err); return []; }
 }
 
 export function saveProjectMemoryEntries(entries: any[]): any[] {
@@ -474,9 +473,7 @@ export function loadCustomLibraryNotes(): any[] {
   try {
     const raw = JSON.parse(safeGet(PROJECT_CUSTOM_NOTES_KEY, "[]"));
     return (Array.isArray(raw) ? raw : []).map((n: any) => normalizeCustomLibraryNote(n)).filter(Boolean);
-  } catch {
-    return [];
-  }
+  } catch (_err) { logSwallowed('tutor-storage:L477', _err); return []; }
 }
 
 export function saveCustomLibraryNotes(notes: any[]): any[] {
@@ -496,9 +493,7 @@ export function loadCustomArtifacts(): any[] {
         type: normalizeArtifactType(a.type, a.content || ""),
         isCustom: a.isCustom !== false,
       }));
-  } catch {
-    return [];
-  }
+  } catch (_err) { logSwallowed('tutor-storage:L499', _err); return []; }
 }
 
 export function saveCustomArtifacts(artifacts: any[]): void {
@@ -518,9 +513,7 @@ export function loadArtifactStates(): Record<string, any> {
   try {
     const raw = JSON.parse(safeGet(PROJECT_ARTIFACT_STATES_KEY, "{}"));
     return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  } catch {
-    return {};
-  }
+  } catch (_err) { logSwallowed('tutor-storage:L521', _err); return {}; }
 }
 
 export function getArtifactState(id: string): any {
@@ -622,9 +615,7 @@ export function loadStudyChatArchiveMap(): Record<string, any> {
   try {
     const raw = JSON.parse(safeGet(PROJECT_STUDY_CHAT_ARCHIVE_KEY, "{}"));
     return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  } catch {
-    return {};
-  }
+  } catch (_err) { logSwallowed('tutor-storage:L625', _err); return {}; }
 }
 
 export function saveStudyChatArchiveMap(map: Record<string, any>): void {

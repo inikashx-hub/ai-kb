@@ -5,8 +5,8 @@ import {
   buildBrowserAttemptSequence,
   maskApiKey,
   parseBrowserApiKeys,
-} from "../../lib/browser-keys.mjs";
-import { escapeHtml } from "../../lib/studio-core.mjs";
+} from "../../research/studio/browser-keys.js";
+import { escapeHtml } from "../../research/studio/studio-core.js";
 import {
   appState,
   browserDisabledKeyCooldowns,
@@ -18,7 +18,7 @@ import {
   safeGet,
   safeSet,
 } from "../core/state.js";
-import { getDomainPackChromeCopy } from "../../lib/coding-session-core.mjs";
+import { getDomainPackChromeCopy } from "../../research/studio/domain-packs.js";
 import { domEl, resolveSiteUrl } from "../core/helpers.js";
 import { backNavState, switchMode } from "./navigation.js";
 import { edgeAuthHeaders } from "./tutor-storage.js";

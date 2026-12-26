@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import math
 import os
 import random
@@ -10,6 +11,8 @@ import re
 import struct
 from collections import Counter, defaultdict
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 from kb_parse import (
     build_compact_qmap,
@@ -63,8 +66,8 @@ def _load_json_safe_local(p: Path, default):
             if isinstance(default, list) and not isinstance(data, list):
                 return default
             return data
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.debug("kb_build.vectors:load_json failed: %s", exc)
     return default
 
 def decode_f16_to_mrl256(b64: str) -> list[float] | None:

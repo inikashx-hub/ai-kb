@@ -98,6 +98,7 @@ import {
 import {
   normalizeCapabilityVarMap,
 } from "../../../web/lib/capability-isolation-core.mjs";
+import { logSwallowed } from './error-log.mjs';
 
 export function createWorkerJobExecution({
   DEFAULT_PAGES_ORIGIN,
@@ -172,7 +173,7 @@ export function createWorkerJobExecution({
           const content = String(args?.content || "").trim().slice(0, 8000);
           if (!content) return { isError: true, content: [{ type: "text", text: "Note content is required." }] };
           let notes = [];
-          try { notes = JSON.parse(this.getMeta("customNotes", "[]")); } catch {}
+          try { notes = JSON.parse(this.getMeta("customNotes", "[]")); } catch (_err) { logSwallowed('job-execution:L175', _err); }
           if (!Array.isArray(notes)) notes = [];
           const note = { id: makeUid("note"), title, subject, content, updatedAt: nowIso };
           notes.unshift(note);
@@ -346,7 +347,7 @@ export function createWorkerJobExecution({
               const txt = await resp.text();
               if (txt) return saveCache(txt);
             }
-          } catch {}
+          } catch (_err) { logSwallowed('job-execution:L349', _err); }
         }
         if (pagesBase) {
           try {
@@ -366,7 +367,7 @@ export function createWorkerJobExecution({
               const txt = await resp.text();
               if (txt) return saveCache(txt);
             }
-          } catch {}
+          } catch (_err) { logSwallowed('job-execution:L369', _err); }
         }
       }
   
@@ -396,9 +397,7 @@ export function createWorkerJobExecution({
       if (!raw) return null;
       try {
         return JSON.parse(raw);
-      } catch {
-        return null;
-      }
+      } catch (_err) { logSwallowed('job-execution:L399', _err); return null; }
     },
 
     async fetchWorkerKbBytesRange(rawUrlOrRel, startByte, endByteExclusive, signal = null) {
@@ -936,7 +935,7 @@ export function createWorkerJobExecution({
                 texts.push(p.text);
               }
             }
-          } catch {}
+          } catch (_err) { logSwallowed('job-execution:L939', _err); }
         }
         candidateContent = allParts.length ? { role: "model", parts: allParts } : null;
       } else {
@@ -1103,7 +1102,7 @@ export function createWorkerJobExecution({
           const parsedPre = JSON.parse(tRowsPre[0].data_json);
           threadMetaTitle = parsedPre.title || threadMetaTitle;
           threadMetaRole = parsedPre.role || threadMetaRole;
-        } catch {}
+        } catch (_err) { logSwallowed('job-execution:L1106', _err); }
       }
   
       const settlementRunRow = this.sql.exec("SELECT run_id, current_step FROM agent_runs WHERE job_id = ? ORDER BY updated_at_ms DESC LIMIT 1", jobId).toArray()[0] || null;
@@ -1155,14 +1154,14 @@ export function createWorkerJobExecution({
             nowMs: now,
           });
           this.kgStore.upsertGraphUpdates({ ...kgTrack, nowMs: now });
-        } catch {}
+        } catch (_err) { logSwallowed('job-execution:L1158', _err); }
       }
   
       const jobRows = this.sql.exec("SELECT routine_id, tool_calls_json FROM jobs WHERE job_id = ?", jobId).toArray();
       const routineId = jobRows[0]?.routine_id || "";
       let notifyMode = "always";
       let toolCalls = [];
-      try { toolCalls = JSON.parse(jobRows[0]?.tool_calls_json || "[]"); } catch {}
+      try { toolCalls = JSON.parse(jobRows[0]?.tool_calls_json || "[]"); } catch (_err) { logSwallowed('job-execution:L1165', _err); }
   
       let lastUserTurnText = "";
       let threadTopicScope = "";
@@ -1210,7 +1209,7 @@ export function createWorkerJobExecution({
             threadId
           );
           this.syncThreadsToStudyChatIndex([th], nowIso);
-        } catch {}
+        } catch (_err) { logSwallowed('job-execution:L1213', _err); }
       }
   
       if (fullText && fullText.trim()) {
@@ -1228,7 +1227,7 @@ export function createWorkerJobExecution({
             nowMs: now,
           });
           this.kgStore.upsertGraphUpdates({ ...kgChat, nowMs: now });
-        } catch {}
+        } catch (_err) { logSwallowed('job-execution:L1231', _err); }
       }
   
       if (routineId) {
@@ -1481,7 +1480,7 @@ export function createWorkerJobExecution({
               JSON.stringify(th),
               threadId
             );
-          } catch {}
+          } catch (_err) { logSwallowed('job-execution:L1484', _err); }
         }
       }
   
@@ -1579,7 +1578,7 @@ export function createWorkerJobExecution({
               JSON.stringify(th),
               threadId
             );
-          } catch {}
+          } catch (_err) { logSwallowed('job-execution:L1582', _err); }
         }
       }
       const sessId = takeover?.session?.sessionId || "";
@@ -1650,7 +1649,7 @@ export function createWorkerJobExecution({
             th.clarification = null;
             th.browserTakeover = null;
             this.sql.exec("UPDATE threads SET status = 'running', updated_at = ?, data_json = ? WHERE id = ?", nowIso, JSON.stringify(th), threadId);
-          } catch {}
+          } catch (_err) { logSwallowed('job-execution:L1653', _err); }
         }
       }
       const resumeRunId = state.runId || resumeRunIdPre;
@@ -1779,7 +1778,7 @@ export function createWorkerJobExecution({
           routineId: String(body.routineId || ""),
           role: threadRole,
         });
-      } catch {}
+      } catch (_err) { logSwallowed('job-execution:L1782', _err); }
   
       const activePack = this.getActiveDomainPack(body.domainPackId || "");
       let knowledgeGraphContext = "";
@@ -1788,7 +1787,7 @@ export function createWorkerJobExecution({
       let initialContextIndex = normalizeContextPilotIndex(body.contextIndex || null);
       let workerSleepMatch = null;
       if (body.bypassSleepCache !== true && !isAutonomous && this.sleepCompute?.cancelScheduled) {
-        try { this.sleepCompute.cancelScheduled(); } catch {}
+        try { this.sleepCompute.cancelScheduled(); } catch (_err) { logSwallowed('job-execution:L1791', _err); }
       }
       if (kind === "synthesize") {
         const promptText = String(body.promptText || "").trim().slice(0, 40000);
@@ -1796,7 +1795,7 @@ export function createWorkerJobExecution({
         try {
           const kgCtx = this.kgStore.queryRelevantGraphContext({ query: promptText.slice(0, 300), topicScope, limitEntities: 8, limitEpisodes: 5 });
           knowledgeGraphContext = kgCtx?.contextText || "";
-        } catch {}
+        } catch (_err) { logSwallowed('job-execution:L1799', _err); }
         try {
           const pw = this.selectPrewarmedEvidence({ queryText: promptText.slice(0, 300), topicScope, maxItems: 4 });
           if (pw?.summaryText) {
@@ -1805,7 +1804,7 @@ export function createWorkerJobExecution({
               .join("\n\n");
             this.recordPrewarmCacheHit(pw.matchedKeys || [], "worker_synth_job");
           }
-        } catch {}
+        } catch (_err) { logSwallowed('job-execution:L1808', _err); }
         try {
           if (body.bypassSleepCache !== true && this.sleepCompute) {
             workerSleepMatch = this.sleepCompute.lookupForLiveQuery({
@@ -1822,7 +1821,7 @@ export function createWorkerJobExecution({
                 .join("\n\n");
             }
           }
-        } catch {}
+        } catch (_err) { logSwallowed('job-execution:L1825', _err); }
         systemInstruction = [
           `You are the ${activePack.persona?.coordinatorRoleLabel || "Chief-of-Staff Project Coordinator"} for a ${activePack.name || "curated knowledge"} workspace.`,
           "Synthesize worker outputs into one structured executive brief with prioritized next actions.",
@@ -1851,7 +1850,7 @@ export function createWorkerJobExecution({
         try {
           const kgCtx = this.kgStore.queryRelevantGraphContext({ query: lastUserText || topicScope, topicScope, limitEntities: 6, limitEpisodes: 5 });
           knowledgeGraphContext = kgCtx?.contextText || "";
-        } catch {}
+        } catch (_err) { logSwallowed('job-execution:L1854', _err); }
         try {
           const pw = this.selectPrewarmedEvidence({ queryText: lastUserText || topicScope, topicScope, maxItems: 4 });
           if (pw?.summaryText) {
@@ -1860,7 +1859,7 @@ export function createWorkerJobExecution({
               .join("\n\n");
             this.recordPrewarmCacheHit(pw.matchedKeys || [], "worker_chat_job");
           }
-        } catch {}
+        } catch (_err) { logSwallowed('job-execution:L1863', _err); }
         try {
           if (body.bypassSleepCache !== true && this.sleepCompute) {
             workerSleepMatch = this.sleepCompute.lookupForLiveQuery({
@@ -1877,7 +1876,7 @@ export function createWorkerJobExecution({
                 .join("\n\n");
             }
           }
-        } catch {}
+        } catch (_err) { logSwallowed('job-execution:L1880', _err); }
         if (
           body.bypassSleepCache !== true &&
           !isAutonomous &&
@@ -2177,7 +2176,7 @@ export function createWorkerJobExecution({
           body: payload,
           contentType: "application/json; charset=utf-8",
         });
-      } catch {}
+      } catch (_err) { logSwallowed('job-execution:L2180', _err); }
     },
 
     async runCronDailyBrief() {
@@ -2196,7 +2195,7 @@ export function createWorkerJobExecution({
             tracksSummary = data.tracks.slice(0, 12).map((t) => t.tag).join("\n");
           }
         }
-      } catch {}
+      } catch (_err) { logSwallowed('job-execution:L2199', _err); }
   
       try {
         const ntResp = await callB2Vault(this.env, this.getTenantB2Key("workspace/notes.json"), { method: "GET" });
@@ -2209,7 +2208,7 @@ export function createWorkerJobExecution({
               .join("\n");
           }
         }
-      } catch {}
+      } catch (_err) { logSwallowed('job-execution:L2212', _err); }
   
       const warmCronBrief = this.getPrewarmedMorningBrief("all");
       if (!warmCronBrief?.brief) {
@@ -2226,7 +2225,7 @@ export function createWorkerJobExecution({
             scheduleDigestSummary = JSON.stringify(sd).slice(0, 2400);
           }
         }
-      } catch {}
+      } catch (_err) { logSwallowed('job-execution:L2229', _err); }
       if (!scheduleDigestSummary) {
         const metaDigest = this.getMeta("scheduleDigestJson", "");
         if (metaDigest) scheduleDigestSummary = metaDigest.slice(0, 2400);
@@ -2238,7 +2237,7 @@ export function createWorkerJobExecution({
           prewarmEvidenceBlock = pwSel.summaryText;
           this.recordPrewarmCacheHit(pwSel.matchedKeys || [], "cron_daily_brief");
         }
-      } catch {}
+      } catch (_err) { logSwallowed('job-execution:L2241', _err); }
   
       const pagesBase = String(this.env.PAGES_ORIGIN || DEFAULT_PAGES_ORIGIN).replace(/\/+$/, "");
       const fetcher = typeof this.env.__FETCH_PAGES === "function" ? this.env.__FETCH_PAGES : fetch;
@@ -2247,7 +2246,7 @@ export function createWorkerJobExecution({
         if (hc.ok) {
           hotCoreExcerpt = (await hc.text()).slice(0, 8000);
         }
-      } catch {}
+      } catch (_err) { logSwallowed('job-execution:L2250', _err); }
   
       const promptText = [
         `Generate a concise Scheduled Daily Study Brief for ${today} (SBI PO 2027).`,

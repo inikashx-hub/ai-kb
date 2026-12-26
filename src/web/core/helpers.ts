@@ -1,10 +1,10 @@
-import { escapeHtml } from "../../lib/studio-core.mjs";
+import { escapeHtml } from "../../research/studio/studio-core.js";
 import {
   buildMuveraProjectionTables,
   decodeInt8B64,
   decodeSparseFde,
   hydrateFdeRouterBinarySlab,
-} from "../../lib/search-core.mjs";
+} from "../../research/data/search/index.js";
 import {
   ACTIVE_CACHE_NAME,
   DATA,
@@ -162,6 +162,33 @@ export function resolveSiteUrl(relPath: string): string {
   } catch {
     return SITE_ROOT + relPath.replace(/^\/+/, "");
   }
+}
+
+export function sanitizeSafeUrl(
+  raw: unknown,
+  opts: { allowDataImage?: boolean; allowBlob?: boolean } = {}
+): string {
+  const value = String(raw ?? "").trim();
+  if (!value) return "";
+  // Strip ASCII control characters and whitespace when sniffing the URL scheme.
+  const schemeProbe = value.replace(/[\u0000-\u0020\u007f]+/g, "");
+  if (!schemeProbe) return "";
+  if (opts.allowDataImage && /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(schemeProbe)) {
+    return value;
+  }
+  if (opts.allowBlob && /^blob:/i.test(schemeProbe)) {
+    return value;
+  }
+  if (/^\/\/(?!\/)/.test(schemeProbe)) {
+    return "";
+  }
+  const colonIdx = schemeProbe.indexOf(":");
+  const slashIdx = schemeProbe.search(/[/?#]/);
+  if (colonIdx !== -1 && (slashIdx === -1 || colonIdx < slashIdx)) {
+    const scheme = schemeProbe.slice(0, colonIdx).toLowerCase();
+    return scheme === "http" || scheme === "https" ? value : "";
+  }
+  return value;
 }
 
 export function extractRepoRelPath(rawUrl: string, b2BaseUrl = ""): string {
@@ -339,6 +366,11 @@ export function getGeneralShardList(): GeneralShardDescriptor[] {
 
 const slabFullBufferCache = new Map<string, Uint8Array>();
 const slabFullInflight = new Map<string, Promise<Uint8Array>>();
+
+export function clearSlabCaches(): void {
+  slabFullBufferCache.clear();
+  slabFullInflight.clear();
+}
 
 export async function loadVecSlabRanges(
   slabPath: string,

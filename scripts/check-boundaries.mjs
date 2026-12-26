@@ -1,19 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-function walkTs(dir, out = []) {
+function walkFiles(dir, predicate, out = []) {
   if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.posix.join(dir, entry.name);
-    if (entry.isDirectory()) walkTs(full, out);
-    else if (entry.isFile() && entry.name.endsWith('.ts') && !entry.name.endsWith('.test.ts')) {
-      out.push(full);
-    }
+    if (entry.isDirectory()) walkFiles(full, predicate, out);
+    else if (entry.isFile() && predicate(full)) out.push(full);
   }
   return out.sort();
 }
 
-function findSccs(files) {
+function walkTs(dir, out = []) {
+  return walkFiles(dir, (f) => f.endsWith('.ts') && !f.endsWith('.test.ts'), out);
+}
+
+function findSccs(files, { includeMjs = false } = {}) {
   const fileSet = new Set(files.map((f) => path.posix.normalize(f)));
   const edges = new Map();
   for (const f of fileSet) edges.set(f, []);
@@ -27,7 +29,9 @@ function findSccs(files) {
       const spec = m[1] || m[2];
       if (!spec || !spec.startsWith('.')) continue;
       const base = path.posix.normalize(path.posix.join(path.posix.dirname(f), spec));
-      const cands = [base, base.replace(/\.js$/, '.ts'), `${base}.ts`, path.posix.join(base, 'index.ts')];
+      const cands = includeMjs
+        ? [base, `${base}.mjs`, `${base}.js`, base.replace(/\.js$/, '.ts'), `${base}.ts`, path.posix.join(base, 'index.ts')]
+        : [base, base.replace(/\.js$/, '.ts'), `${base}.ts`, path.posix.join(base, 'index.ts')];
       const tgt = cands.find((c) => fileSet.has(c));
       if (tgt && tgt !== f && !seen.has(tgt)) {
         seen.add(tgt);
@@ -85,38 +89,73 @@ for (const layer of ['src/web', 'src/server', 'src/research']) {
   }
 }
 
+// 1b. Disallow circular dependencies across Node/Worker/code runtime modules (server*.mjs, lib/, bin/, workers/, code/)
+const runtimeMjsFiles = [
+  ...fs.readdirSync('.').filter((n) => /^server.*\.m?js$/.test(n)).sort(),
+  ...walkFiles('lib', (f) => f.endsWith('.mjs') && !f.endsWith('.test.mjs')),
+  ...walkFiles('bin', (f) => f.endsWith('.mjs')),
+  ...walkFiles('workers', (f) => f.endsWith('.mjs')),
+  ...walkFiles('code', (f) => f.endsWith('.mjs')),
+];
+for (const scc of findSccs(runtimeMjsFiles, { includeMjs: true })) {
+  errors.push(`Circular dependency in JS/MJS runtime (${scc.length} files): ${scc.join(' <-> ')}`);
+}
+
 // 2. Disallow src/server importing compiled artifacts from web/research/ or web/dist/
-const impRe = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g;
+const impRe = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)/g;
 for (const f of walkTs('src/server')) {
   const txt = fs.readFileSync(f, 'utf8');
   let m;
   while ((m = impRe.exec(txt)) !== null) {
-    const spec = m[1];
+    const spec = m[1] || m[2];
     if (spec && (spec.includes('web/research/') || spec.includes('web/dist/'))) {
       errors.push(`Forbidden compiled-artifact import: ${f} -> ${spec}`);
     }
   }
 }
 
-// 3. Disallow node:* built-in imports inside browser-shared layers (src/research, src/web, web/lib)
-const nodeImpRe = /^\s*(?:import|export)\s+(?:type\s+)?(?:[A-Za-z0-9_*,{}\s]+?\s+from\s+)?["'](node:[^"']+)["'];/gm;
-for (const layer of ['src/research', 'src/web']) {
-  for (const f of walkTs(layer)) {
-    const txt = fs.readFileSync(f, 'utf8');
-    let m;
-    while ((m = nodeImpRe.exec(txt)) !== null) {
-      errors.push(`Node-only import in shared/browser module: ${f} -> ${m[1]}`);
-    }
+// 3. Disallow node:* built-in imports inside browser-shared layers (including semicolon-less & multi-line)
+const nodeImpRe = /^\s*(?:import|export)\s+(?:type\s+)?(?:[A-Za-z0-9_*,{}\s]+?\s+from\s+)?["'](node:[^"']+)["']/gm;
+const nodeDynImpRe = /(?<!["'`])\bimport\s*\(\s*["'](node:[^"']+)["']\s*\)/g;
+function checkNoNodeImports(filePath, label) {
+  const txt = fs.readFileSync(filePath, 'utf8');
+  let m;
+  while ((m = nodeImpRe.exec(txt)) !== null) {
+    errors.push(`Node-only import in ${label}: ${filePath} -> ${m[1]}`);
+  }
+  while ((m = nodeDynImpRe.exec(txt)) !== null) {
+    errors.push(`Dynamic node-only import in ${label}: ${filePath} -> ${m[1]}`);
   }
 }
-if (fs.existsSync('web/lib')) {
-  for (const entry of fs.readdirSync('web/lib', { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith('.mjs')) continue;
-    const f = path.posix.join('web/lib', entry.name);
-    const txt = fs.readFileSync(f, 'utf8');
-    let m;
-    while ((m = nodeImpRe.exec(txt)) !== null) {
-      errors.push(`Node-only import in browser core module: ${f} -> ${m[1]}`);
+for (const layer of ['src/research', 'src/web']) {
+  for (const f of walkTs(layer)) checkNoNodeImports(f, 'shared/browser module');
+}
+for (const f of walkFiles('web/lib', (p) => p.endsWith('.mjs'))) {
+  checkNoNodeImports(f, 'browser core module');
+}
+
+// 4. Disallow new phantom relative imports in src/web (all except documented pre-existing API mismatch)
+const PHANTOM_ALLOWLIST = [
+  // Pre-existing API mismatch noted in src/types/legacy-modules.d.ts
+  'src/web/features/playground/drive-bridge.ts -> ../../../lib/playground-drive-bridge.mjs',
+  'src/web/features/playground/runners-and-events.ts -> ../../../lib/playground-drive-bridge.mjs',
+  'src/web/features/playground/state.ts -> ../../../lib/playground-drive-bridge.mjs',
+];
+const seenPhantom = [];
+for (const f of walkTs('src/web')) {
+  const txt = fs.readFileSync(f, 'utf8');
+  let m;
+  while ((m = impRe.exec(txt)) !== null) {
+    const spec = m[1] || m[2];
+    if (!spec || !spec.startsWith('.')) continue;
+    const base = path.posix.normalize(path.posix.join(path.posix.dirname(f), spec));
+    const cands = [base, base.replace(/\.js$/, '.ts'), `${base}.ts`, path.posix.join(base, 'index.ts')];
+    if (!cands.some((c) => fs.existsSync(c))) {
+      const key = `${f} -> ${spec}`;
+      if (!seenPhantom.includes(key)) seenPhantom.push(key);
+      if (!PHANTOM_ALLOWLIST.includes(key)) {
+        errors.push(`Phantom relative import in src/web (resolve via src/research/*.js): ${key}`);
+      }
     }
   }
 }
@@ -127,4 +166,6 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log('Boundaries verified (0 cycles; 0 compiled-artifact imports from src/server; 0 node:* imports in src/research, src/web, or web/lib).');
+console.log(
+  `Boundaries verified (0 TS/MJS cycles; ${runtimeMjsFiles.length} runtime modules; 0 compiled-artifact imports from src/server; 0 node:* imports in src/research, src/web, or web/lib; ${seenPhantom.length}/${PHANTOM_ALLOWLIST.length} allowlisted legacy phantom imports in src/web).`
+);

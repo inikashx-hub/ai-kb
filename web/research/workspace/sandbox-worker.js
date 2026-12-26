@@ -7,6 +7,7 @@
  *   with automatic in-memory Map fallback when OPFS is unavailable
  */
 import { SANDBOX_CACHE_NAME, SANDBOX_MAX_FILES, SANDBOX_MAX_SCRATCH_BYTES, SANDBOX_MAX_THREAD_DIRS, clampSandboxTimeout, parseSandboxTableData, planOpfsScratchEviction, sanitizeScratchFilename, sanitizeScratchThreadId, sanitizeSvgMarkup, } from './sandbox-core.js';
+import { logSwallowed } from '../error-log.js';
 const workerGlobal = self;
 const PYODIDE_INDEX_URL = 'https://cdn.jsdelivr.net/pyodide/v0.27.5/full/';
 const PYODIDE_MODULE_URL = `${PYODIDE_INDEX_URL}pyodide.mjs`;
@@ -20,7 +21,9 @@ function postStatus(runId, stage, message) {
     try {
         workerGlobal.postMessage({ type: 'status', runId, stage, message });
     }
-    catch { }
+    catch (_err) {
+        logSwallowed('sandbox-worker:L38', _err);
+    }
 }
 function getMemoryThreadMap(threadId) {
     const tid = sanitizeScratchThreadId(threadId);
@@ -37,7 +40,8 @@ async function getOpfsRoot() {
         const root = await workerGlobal.navigator.storage.getDirectory();
         return await root.getDirectoryHandle(SCRATCH_ROOT_DIR, { create: true });
     }
-    catch {
+    catch (_err) {
+        logSwallowed('sandbox-worker:L55', _err);
         return null;
     }
 }
@@ -55,7 +59,9 @@ async function getOpfsThreadDir(threadId, { create = true } = {}) {
             await w.write(JSON.stringify({ threadId: tid, lastUsedMs: Date.now() }));
             await w.close();
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('sandbox-worker:L72', _err);
+        }
         return { scratchRoot, dir, threadId: tid };
     }
     catch {
@@ -127,7 +133,8 @@ async function readScratchFileInternal(threadId, rawName) {
         const file = await fh.getFile();
         return await file.text();
     }
-    catch {
+    catch (_err) {
+        logSwallowed('sandbox-worker:L142', _err);
         return null;
     }
 }
@@ -144,7 +151,8 @@ async function deleteScratchFileInternal(threadId, rawName) {
         await dir.removeEntry(safeName);
         return true;
     }
-    catch {
+    catch (_err) {
+        logSwallowed('sandbox-worker:L158', _err);
         return false;
     }
 }
@@ -157,7 +165,9 @@ async function resetThreadScratchInternal(threadId) {
         try {
             await scratchRoot.removeEntry(tid, { recursive: true });
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('sandbox-worker:L171', _err);
+        }
     }
     return true;
 }
@@ -201,14 +211,18 @@ async function enforceScratchLruEviction(activeThreadId) {
                             if (meta?.lastUsedMs)
                                 lastUsedMs = Number(meta.lastUsedMs);
                         }
-                        catch { }
+                        catch (_err) {
+                            logSwallowed('sandbox-worker:L212', _err);
+                        }
                     }
                     else {
                         bytes += Number(file.size || 0);
                     }
                 }
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('sandbox-worker:L217', _err);
+            }
             entries.push({ threadId: dirName, lastUsedMs, bytes });
         }
         const victims = planOpfsScratchEviction(entries, {
@@ -220,12 +234,16 @@ async function enforceScratchLruEviction(activeThreadId) {
             try {
                 await scratchRoot.removeEntry(v, { recursive: true });
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('sandbox-worker:L228', _err);
+            }
             memoryScratchStore.delete(v);
             threadLastUsedMap.delete(v);
         }
     }
-    catch { }
+    catch (_err) {
+        logSwallowed('sandbox-worker:L232', _err);
+    }
 }
 function formatJsVal(v) {
     if (v === undefined)
@@ -440,11 +458,15 @@ async function cachedPyodideFetch(input, init) {
                 try {
                     await cache.put(req, net.clone());
                 }
-                catch { }
+                catch (_err) {
+                    logSwallowed('sandbox-worker:L471', _err);
+                }
             }
             return net;
         }
-        catch { }
+        catch (_err) {
+            logSwallowed('sandbox-worker:L474', _err);
+        }
     }
     return fetch(input, init);
 }
@@ -512,7 +534,9 @@ async function runIsolatedPython({ runId, code, threadId, inputFiles = {} }) {
     try {
         py.FS.mkdirTree('/scratch');
     }
-    catch { }
+    catch (_err) {
+        logSwallowed('sandbox-worker:L542', _err);
+    }
     try {
         for (const entry of py.FS.readdir('/scratch')) {
             if (entry === '.' || entry === '..')
@@ -520,10 +544,14 @@ async function runIsolatedPython({ runId, code, threadId, inputFiles = {} }) {
             try {
                 py.FS.unlink(`/scratch/${entry}`);
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('sandbox-worker:L548', _err);
+            }
         }
     }
-    catch { }
+    catch (_err) {
+        logSwallowed('sandbox-worker:L550', _err);
+    }
     const existing = await listScratchFilesInternal(tid);
     for (const f of existing.files) {
         const txt = await readScratchFileInternal(tid, f.name);
@@ -629,10 +657,14 @@ json.dumps({
                         filesCreated.push(safeName);
                 }
             }
-            catch { }
+            catch (_err) {
+                logSwallowed('sandbox-worker:L654', _err);
+            }
         }
     }
-    catch { }
+    catch (_err) {
+        logSwallowed('sandbox-worker:L656', _err);
+    }
     const durationMs = Math.max(1, Math.round(performance.now() - t0));
     const tableData = parseSandboxTableData(payload.tableRaw) ||
         parseSandboxTableData(payload.returnValue) ||

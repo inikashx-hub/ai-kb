@@ -6,7 +6,7 @@ import {
   selectedPacks,
 } from "../core/state.js";
 import { copyText, domEl, pluralize, refreshAllHorizontalScrollFades } from "../core/helpers.js";
-import { escapeHtml, subjectLabel } from "../../lib/studio-core.mjs";
+import { escapeHtml, subjectLabel } from "../../research/studio/studio-core.js";
 import { switchMode } from "./navigation.js";
 import { loadMixIntoPlayground } from "./playground.js";
 

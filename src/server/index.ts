@@ -25,6 +25,7 @@ import { registerSandboxCodingRoutes } from './routes/sandbox-coding.js';
 import { registerShareRoutes } from './routes/shares.js';
 import { registerPlaygroundRoutes } from './routes/playground.js';
 import type { ServerRuntimeContext } from './types.js';
+import { logSwallowed } from './services/error-log.js';
 
 export function startServer() {
   const app = express();
@@ -342,29 +343,29 @@ export function startServer() {
       }
       try {
         wsGateway?.close?.();
-      } catch {}
+      } catch (_err) { logSwallowed('index:L345', _err); }
       try {
         server.closeAllConnections?.();
-      } catch {}
+      } catch (_err) { logSwallowed('index:L348', _err); }
       try {
         server.close();
-      } catch {}
+      } catch (_err) { logSwallowed('index:L351', _err); }
       try {
         await wsRuntime.getServerJobStore()?.flushPendingWrites?.();
-      } catch {}
+      } catch (_err) { logSwallowed('index:L354', _err); }
       try {
         await wsRuntime.getServerRunStore()?.flushPendingWrites?.();
-      } catch {}
+      } catch (_err) { logSwallowed('index:L357', _err); }
       try {
         await wsRuntime.getLocalEdge()?.flushPendingWrites?.();
-      } catch {}
+      } catch (_err) { logSwallowed('index:L360', _err); }
       for (const reg of wsRuntime.mcpRegistriesByWorkspace.values()) {
         try {
           await reg?.flushPendingWrites?.();
-        } catch {}
+        } catch (_err) { logSwallowed('index:L364', _err); }
         try {
           reg?.close?.();
-        } catch {}
+        } catch (_err) { logSwallowed('index:L367', _err); }
       }
       await Promise.allSettled([
         Promise.resolve(wsRuntime.codingManager?.dispose?.()),

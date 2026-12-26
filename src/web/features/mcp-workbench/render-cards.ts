@@ -3,8 +3,8 @@ import { domEl } from "../../core/helpers.js";
 import { normalizeMcpSubTab, summarizeMcpWorkspaceMetrics } from "../mcp-helpers.js";
 import { buildJsonSchemaFormFieldsHtml, collectJsonSchemaFormValues } from "../tool-approval-ui.js";
 import { edgeAuthHeaders, edgeRelayAwareFetch } from "../tutor-storage.js";
-import { escapeHtml } from "../../../lib/studio-core.mjs";
-import { summarizeReversePrimitivesOverview } from "../../../lib/mcp-reverse-primitives-core.mjs";
+import { escapeHtml } from "../../../research/studio/studio-core.js";
+import { summarizeReversePrimitivesOverview } from "../../../research/mcp/mcp-reverse-primitives.js";
 import {
   SCOPED_SUB_TABS,
   twoWayOneTimeSecrets,

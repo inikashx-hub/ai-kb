@@ -179,6 +179,7 @@ import {
   hasMinimumRole,
   sanitizeTenantId,
 } from './web/lib/tenancy-core.mjs';
+import { logSwallowed, logSchemaMigrationError } from './lib/error-log.mjs';
 
 const EPHEMERAL_SESSION_KEY = crypto.randomBytes(32);
 
@@ -223,7 +224,7 @@ export function createLocalEdgeRouter({
     if (typeof onBroadcast === 'function' && evt && typeof evt === 'object') {
       try {
         onBroadcast(evt);
-      } catch {}
+      } catch (_err) { logSwallowed('server-edge:L226', _err); }
     }
   };
   let wakeWorkflowSchedulerFn = () => {};
@@ -538,7 +539,7 @@ export function createLocalEdgeRouter({
     "target_role TEXT NOT NULL DEFAULT ''",
     "diff_status TEXT NOT NULL DEFAULT ''",
   ]) {
-    try { db.exec(`ALTER TABLE ingested_events ADD COLUMN ${colDef}`); } catch {}
+    try { db.exec(`ALTER TABLE ingested_events ADD COLUMN ${colDef}`); } catch (_err) { logSchemaMigrationError('server-edge:L541', _err); }
   }
 
   for (const colDef of [
@@ -546,7 +547,7 @@ export function createLocalEdgeRouter({
     "workspace_id TEXT NOT NULL DEFAULT 'default'",
     "role TEXT NOT NULL DEFAULT 'owner'",
   ]) {
-    try { db.exec(`ALTER TABLE ws_tickets ADD COLUMN ${colDef}`); } catch {}
+    try { db.exec(`ALTER TABLE ws_tickets ADD COLUMN ${colDef}`); } catch (_err) { logSchemaMigrationError('server-edge:L549', _err); }
   }
 
   let cachedMentorProfile = null;
@@ -730,10 +731,10 @@ export function createLocalEdgeRouter({
       const scStats = studyChats.getStats();
       if (scStats.totalChats === 0) {
         const existingThreads = rawWsDb.prepare('SELECT data_json FROM threads ORDER BY updated_at DESC').all();
-        const parsed = existingThreads.map(r => { try { return JSON.parse(r.data_json); } catch { return null; } }).filter(Boolean);
+        const parsed = existingThreads.map(r => { try { return JSON.parse(r.data_json); } catch (_err) { logSwallowed('server-edge:L733', _err); return null; } }).filter(Boolean);
         if (parsed.length) studyChats.upsertThreads(parsed);
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-edge:L736', _err); }
 
     const edgeCore = createEdgeStateCore({
       sql: sqlAdapter,
@@ -889,7 +890,7 @@ export function createLocalEdgeRouter({
       .all()
       .map(r => {
         let parsed = {};
-        try { parsed = JSON.parse(r.data_json || '{}'); } catch {}
+        try { parsed = JSON.parse(r.data_json || '{}'); } catch (_err) { logSwallowed('server-edge:L892', _err); }
         return {
           ...parsed,
           id: r.id,
@@ -949,11 +950,11 @@ export function createLocalEdgeRouter({
   };
 
   let savedTriageCooldown = null;
-  try { savedTriageCooldown = JSON.parse(getMeta('tier1CooldownJson', 'null')); } catch {}
+  try { savedTriageCooldown = JSON.parse(getMeta('tier1CooldownJson', 'null')); } catch (_err) { logSwallowed('server-edge:L952', _err); }
   const edgeTriageCooldownTracker = createCooldownTracker({
     initialState: savedTriageCooldown,
     persistFn: state => {
-      try { setMeta('tier1CooldownJson', JSON.stringify(state)); } catch {}
+      try { setMeta('tier1CooldownJson', JSON.stringify(state)); } catch (_err) { logSwallowed('server-edge:L956', _err); }
     },
   });
 
@@ -998,9 +999,7 @@ export function createLocalEdgeRouter({
     try {
       const parsed = JSON.parse(getMeta('proactiveAuditLogJson', '[]'));
       return Array.isArray(parsed) ? parsed.map(e => normalizeAuditDecisionEntry(e)).slice(0, 40) : [];
-    } catch {
-      return [];
-    }
+    } catch (_err) { logSwallowed('server-edge:L1001', _err); return []; }
   };
 
   const appendProactiveAudit = (entry, nowIso = new Date().toISOString()) => {
@@ -1057,7 +1056,7 @@ export function createLocalEdgeRouter({
         }),
         { streamKey: 'global', tsMs: nowMs }
       );
-    } catch {}
+    } catch (_err) { logSwallowed('server-edge:L1060', _err); }
     return norm;
   };
 
@@ -1068,7 +1067,7 @@ export function createLocalEdgeRouter({
         .all(cutoffMs, Math.max(1, Math.min(100, Number(limit) || 30)));
       return rows.map(r => {
         let payloadMeta = {};
-        try { payloadMeta = JSON.parse(r.payload_json || '{}'); } catch {}
+        try { payloadMeta = JSON.parse(r.payload_json || '{}'); } catch (_err) { logSwallowed('server-edge:L1071', _err); }
         return {
           id: r.id,
           dedupHash: r.dedup_hash,
@@ -1125,7 +1124,7 @@ export function createLocalEdgeRouter({
       .all()
       .map(r => {
         let topicTags = [];
-        try { topicTags = JSON.parse(r.topic_tags_json || '[]'); } catch {}
+        try { topicTags = JSON.parse(r.topic_tags_json || '[]'); } catch (_err) { logSwallowed('server-edge:L1128', _err); }
         return normalizeWebhookSourceRecord({
           id: r.id,
           label: r.label,
@@ -1167,13 +1166,13 @@ export function createLocalEdgeRouter({
     if (typeof getWeakRadar === 'function') {
       try {
         trackerRadar = (await getWeakRadar()) || { topTopics: [], mistakes: [] };
-      } catch {}
+      } catch (_err) { logSwallowed('server-edge:L1170', _err); }
     }
     let scheduleDigest = null;
     try {
       const dRow = wsDb.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
       if (dRow?.content) scheduleDigest = JSON.parse(dRow.content);
-    } catch {}
+    } catch (_err) { logSwallowed('server-edge:L1176', _err); }
     const ingestedEvents = listRecentIngestedEvents({ limit: 40, maxAgeMs: 48 * 3_600_000 });
     const baseState = mergeServerStudyState({
       telemetry,
@@ -1246,9 +1245,9 @@ export function createLocalEdgeRouter({
     let allowedConnectors = [];
     try {
       allowedConnectors = normalizeAllowedConnectors(JSON.parse(r.allowed_connectors_json || '[]'));
-    } catch {}
+    } catch (_err) { logSwallowed('server-edge:L1249', _err); }
     let parsedEventSource = {};
-    try { parsedEventSource = normalizeRoutineEventSource(JSON.parse(r.event_source_json || '{}')); } catch {}
+    try { parsedEventSource = normalizeRoutineEventSource(JSON.parse(r.event_source_json || '{}')); } catch (_err) { logSwallowed('server-edge:L1251', _err); }
     const routineIsCodePack = isCodePackRoutine({
       allowedConnectors,
       eventSource: parsedEventSource,
@@ -1281,7 +1280,7 @@ export function createLocalEdgeRouter({
       if (kgCtx?.contextText) {
         kgContextBlock = `\n\n### Unified Cross-Session Knowledge Graph\n${kgCtx.contextText}`;
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-edge:L1284', _err); }
 
     let enrichedGoalPrompt = String(r.goal_prompt || '') + buildRoutineScheduleEnrichment() + kgContextBlock;
     try {
@@ -1294,7 +1293,7 @@ export function createLocalEdgeRouter({
       if (prewarmSel?.summaryText) {
         enrichedGoalPrompt += `\n\n### Pre-Warmed & Verified Evidence (ProAct)\n${prewarmSel.summaryText}`;
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-edge:L1297', _err); }
 
     if (routineIsCodePack) {
       const codePrompt = buildCodeRoutineWorktreePrompt(
@@ -1422,7 +1421,7 @@ export function createLocalEdgeRouter({
                   nowMs: settledMs,
                 });
                 kgStore.upsertGraphUpdates({ ...kgUp, nowMs: settledMs });
-              } catch {}
+              } catch (_err) { logSwallowed('server-edge:L1425', _err); }
             }
 
             if (deliver && fullText) {
@@ -1593,7 +1592,7 @@ export function createLocalEdgeRouter({
       wsDb.prepare(
         'INSERT INTO threads (id, role, status, pinned, sort_order, updated_at, data_json) VALUES (?, ?, ?, 1, 0, ?, ?) ON CONFLICT(id) DO UPDATE SET role=excluded.role, status=excluded.status, updated_at=excluded.updated_at, data_json=excluded.data_json'
       ).run(threadId, role, threadStatus, nowIso, JSON.stringify(threadObj));
-      try { studyChats.upsertThreads([threadObj], { nowIso }); } catch {}
+      try { studyChats.upsertThreads([threadObj], { nowIso }); } catch (_err) { logSwallowed('server-edge:L1596', _err); }
       bumpRevision(nowIso);
       return { jobId, runId: routineRunId, threadId, targetRole: role, routineId: r.id, nextRunMs: finalNextRunMs, triggerSource, allowedConnectors };
     }
@@ -1657,7 +1656,7 @@ export function createLocalEdgeRouter({
     ) {
       try {
         routineRun = await triggerRoutineById(targetRoutineId, 'event_ingest');
-      } catch {}
+      } catch (_err) { logSwallowed('server-edge:L1660', _err); }
     }
 
     return { outboxItem, routineRun };
@@ -1728,7 +1727,7 @@ export function createLocalEdgeRouter({
     let evRoutines = [];
     try {
       evRoutines = wsDb.prepare("SELECT id, event_source_json FROM routines WHERE enabled = 1 AND schedule_kind = 'event'").all();
-    } catch {}
+    } catch (_err) { logSwallowed('server-edge:L1731', _err); }
 
     let kgAnchors = null;
     try {
@@ -1738,7 +1737,7 @@ export function createLocalEdgeRouter({
         limitEntities: 10,
         limitEpisodes: 4,
       });
-    } catch {}
+    } catch (_err) { logSwallowed('server-edge:L1741', _err); }
 
     const signalAtom = encodeEventSignalAtom(norm, { nowMs });
     const wakeGate = evaluateZeroLlmWakeGate({
@@ -1813,7 +1812,7 @@ export function createLocalEdgeRouter({
         for (const er of evRoutines) {
           if (resolvedRoutineId && er.id === resolvedRoutineId && shouldAutoTriage) continue;
           let parsedEvSrc = {};
-          try { parsedEvSrc = JSON.parse(er.event_source_json || '{}'); } catch {}
+          try { parsedEvSrc = JSON.parse(er.event_source_json || '{}'); } catch (_err) { logSwallowed('server-edge:L1816', _err); }
           const src = normalizeRoutineEventSource(parsedEvSrc);
           const providerOk =
             src.provider === 'all' ||
@@ -1831,7 +1830,7 @@ export function createLocalEdgeRouter({
           if (!delivered.routineRun && runOut) delivered.routineRun = runOut;
         }
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-edge:L1834', _err); }
 
     if (!tier1Verdict?.skipKgProjection) {
       try {
@@ -1848,7 +1847,7 @@ export function createLocalEdgeRouter({
             body: `External ${norm.sourceKind} episode quarantined pending review before permanent memory projection.`,
           });
         }
-      } catch {}
+      } catch (_err) { logSwallowed('server-edge:L1851', _err); }
     }
 
     wsDb.prepare(
@@ -1923,7 +1922,7 @@ export function createLocalEdgeRouter({
             evalRes,
           })
         ).catch(() => {});
-      } catch {}
+      } catch (_err) { logSwallowed('server-edge:L1926', _err); }
     }
 
     return {
@@ -2195,7 +2194,7 @@ export function createLocalEdgeRouter({
             const evt = evaluateGmailAlertEvent(normMsg, { slot: slotId, pack });
             const ing = await ingestCanonicalEventAsync(evt);
             if (!ing.duplicate) ingestedCount += 1;
-          } catch {}
+          } catch (_err) { logSwallowed('server-edge:L2198', _err); }
         }
         upsertIngestionCursor({
           sourceKey,
@@ -2225,7 +2224,7 @@ export function createLocalEdgeRouter({
             watchChannelId: 'pubsub',
             watchExpiresAtMs: Number(watchRes?.expiration) || nowMs + 6 * 86_400_000,
           });
-        } catch {}
+        } catch (_err) { logSwallowed('server-edge:L2228', _err); }
       }
 
       return { ok: true, slotId, provider: 'gmail', ingestedCount };
@@ -2352,7 +2351,7 @@ export function createLocalEdgeRouter({
             watchTokenHash: sha256Hex(channelToken),
             watchExpiresAtMs: Number(watchRes?.expiration) || nowMs + DEFAULT_CALENDAR_WATCH_TTL_SEC * 1000,
           });
-        } catch {}
+        } catch (_err) { logSwallowed('server-edge:L2355', _err); }
       }
 
       return { ok: true, slotId, provider: 'calendar', ingestedCount };
@@ -2475,14 +2474,14 @@ export function createLocalEdgeRouter({
       if (typeof getWeakRadar === 'function') {
         try {
           weakRadar = (await getWeakRadar()) || { topTopics: [], mistakes: [] };
-        } catch {}
+        } catch (_err) { logSwallowed('server-edge:L2478', _err); }
       }
 
       let scheduleDigest = null;
       try {
         const dRow = wsDb.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
         if (dRow?.content) scheduleDigest = JSON.parse(dRow.content);
-      } catch {}
+      } catch (_err) { logSwallowed('server-edge:L2485', _err); }
 
       const routines = edgeCore.listRoutines();
       const followups = edgeCore.listFollowups({ status: 'pending', limit: 25 });
@@ -2557,7 +2556,7 @@ export function createLocalEdgeRouter({
                 netValue: item.netValue,
               });
             }
-          } catch {}
+          } catch (_err) { logSwallowed('server-edge:L2560', _err); }
           continue;
         }
 
@@ -2575,7 +2574,7 @@ export function createLocalEdgeRouter({
             snippets.push(String(kgCtx.contextText).replace(/\s+/g, ' ').trim().slice(0, 320));
             sources.push('knowledge_graph');
           }
-        } catch {}
+        } catch (_err) { logSwallowed('server-edge:L2578', _err); }
 
         try {
           const kbOut =
@@ -2595,7 +2594,7 @@ export function createLocalEdgeRouter({
               if (h?.relPath || title) sources.push(String(h?.relPath || title));
             }
           }
-        } catch {}
+        } catch (_err) { logSwallowed('server-edge:L2598', _err); }
 
         try {
           const sc = studyChats.getCandidateChunksForSearch({
@@ -2611,7 +2610,7 @@ export function createLocalEdgeRouter({
               sources.push(`study_chat:${ch?.threadId || ch?.id || 'chunk'}`);
             }
           }
-        } catch {}
+        } catch (_err) { logSwallowed('server-edge:L2614', _err); }
 
         if (snippets.length > 0 || item.topicKey || item.title) {
           const summary = snippets.length > 0
@@ -2711,7 +2710,7 @@ export function createLocalEdgeRouter({
         const parsed = JSON.parse(row.data_json);
         parsed.pinned = Boolean(row.pinned);
         threads.push(parsed);
-      } catch {}
+      } catch (_err) { logSwallowed('server-edge:L2714', _err); }
     }
 
     const notifications = wsDb
@@ -2742,9 +2741,9 @@ export function createLocalEdgeRouter({
     let pinnedIds = [];
     let roleRouting = null;
     let customNotes = [];
-    try { pinnedIds = JSON.parse(getMeta('pinnedIds', '[]')); } catch {}
-    try { const rr = getMeta('roleRouting', ''); roleRouting = rr ? JSON.parse(rr) : null; } catch {}
-    try { customNotes = JSON.parse(getMeta('customNotes', '[]')); } catch {}
+    try { pinnedIds = JSON.parse(getMeta('pinnedIds', '[]')); } catch (_err) { logSwallowed('server-edge:L2745', _err); }
+    try { const rr = getMeta('roleRouting', ''); roleRouting = rr ? JSON.parse(rr) : null; } catch (_err) { logSwallowed('server-edge:L2746', _err); }
+    try { customNotes = JSON.parse(getMeta('customNotes', '[]')); } catch (_err) { logSwallowed('server-edge:L2747', _err); }
     const memoryEntries = getMemoryEntries();
 
     return {
@@ -2790,9 +2789,7 @@ export function createLocalEdgeRouter({
       cavMerkle: (() => {
         try {
           return cavIndex.getMerkleState();
-        } catch {
-          return null;
-        }
+        } catch (_err) { logSwallowed('server-edge:L2793', _err); return null; }
       })(),
     };
   };
@@ -3084,7 +3081,7 @@ export function createLocalEdgeRouter({
             const parsed = JSON.parse(row.value);
             if (Array.isArray(parsed)) history = parsed;
           }
-        } catch {}
+        } catch (_err) { logSwallowed('server-edge:L3087', _err); }
         history.push({ signature: event.errorSignature, tsMs: nowMs, triggered: false });
         const cutoff = nowMs - 30 * 24 * 60 * 60_000;
         history = history.filter(h => h && Number(h.tsMs || 0) >= cutoff).slice(-200);
@@ -3135,7 +3132,7 @@ export function createLocalEdgeRouter({
       searchStudyChatsWithPipeline,
       getScheduleDigest: () => {
         const row = wsDb.prepare('SELECT content FROM workspace_docs WHERE key_path = ?').get('workspace/schedule_digest.json');
-        try { return row ? JSON.parse(row.content) : null; } catch { return null; }
+        try { return row ? JSON.parse(row.content) : null; } catch (_err) { logSwallowed('server-edge:L3138', _err); return null; }
       },
       seedCoreDocsToFeavl: () => {
         const coreDir = path.join(realRoot, 'core');
@@ -3175,7 +3172,7 @@ export function createLocalEdgeRouter({
               deduplicated: Boolean(committed.deduplicated),
               hash61: committed.hash61,
             });
-          } catch {}
+          } catch (_err) { logSwallowed('server-edge:L3178', _err); }
         }
         return { ok: true, seeded, stats: docHistory.getStats() };
       },
@@ -3230,7 +3227,7 @@ export function createLocalEdgeRouter({
           }
         }
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-edge:L3233', _err); }
   }
 
   const defaultCtx = getWorkspaceContext(DEFAULT_PERSONAL_WORKSPACE_ID);
@@ -3402,7 +3399,7 @@ export function createLocalEdgeRouter({
           if (parsed && Number(parsed.expiresAtMs || 0) >= now && (!kinds.length || kinds.includes(parsed.kind))) {
             return { challenge: cleanChallenge, kind: parsed.kind, meta_json: parsed.metaJson || '{}' };
           }
-        } catch {}
+        } catch (_err) { logSwallowed('server-edge:L3405', _err); }
       }
     }
     const kindSql = kinds.length > 0 ? `AND kind IN (${kinds.map(() => '?').join(', ')})` : '';
@@ -3520,7 +3517,7 @@ export function createLocalEdgeRouter({
             if (isPg) {
               void tenantDb.exec('DELETE FROM ws_tickets WHERE ticket = ?', [clean]).catch(() => {});
             } else {
-              try { db.prepare('DELETE FROM ws_tickets WHERE ticket = ?').run(clean); } catch {}
+              try { db.prepare('DELETE FROM ws_tickets WHERE ticket = ?').run(clean); } catch (_err) { logSwallowed('server-edge:L3523', _err); }
             }
             return {
               ok: true,
@@ -3529,7 +3526,7 @@ export function createLocalEdgeRouter({
               role: parsed.role || 'owner',
             };
           }
-        } catch {}
+        } catch (_err) { logSwallowed('server-edge:L3532', _err); }
       }
     }
     if (isPg) {
@@ -3559,7 +3556,7 @@ export function createLocalEdgeRouter({
     try {
       const u = new URL(request?.url || '/', 'http://localhost');
       requestedWs = String(u.searchParams.get('workspaceId') || '').trim();
-    } catch {}
+    } catch (_err) { logSwallowed('server-edge:L3562', _err); }
     const res = await authService.resolveCookieSession(tok, requestedWs);
     return res.ok ? res : null;
   };
@@ -3674,7 +3671,7 @@ export function createLocalEdgeRouter({
         const kgUp = extractGraphUpdatesFromBrowserSession({ session: norm, nowMs: sessMs });
         ctx.kgStore.upsertGraphUpdates({ ...kgUp, nowMs: sessMs });
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-edge:L3677', _err); }
     return norm;
   };
 
@@ -3868,20 +3865,20 @@ export function createLocalEdgeRouter({
         for (const r of ctx.wsDb.prepare('SELECT id FROM threads').all()) {
           if (!keepSet.has(r.id)) {
             ctx.wsDb.prepare('DELETE FROM threads WHERE id = ?').run(r.id);
-            try { ctx.cavIndex.removeEntry('threads', r.id, { nowIso }); } catch {}
+            try { ctx.cavIndex.removeEntry('threads', r.id, { nowIso }); } catch (_err) { logSwallowed('server-edge:L3871', _err); }
           }
         }
       }
       const archiveList = Array.isArray(body.studyChats) ? body.studyChats : [];
-      try { ctx.studyChats.upsertThreads([...incoming, ...archiveList], { nowIso }); } catch {}
+      try { ctx.studyChats.upsertThreads([...incoming, ...archiveList], { nowIso }); } catch (_err) { logSwallowed('server-edge:L3876', _err); }
       try {
         ctx.cavIndex.syncFromLiveState({
           threads: ctx.collectLiveThreadsForCav(),
           nowMs: Date.parse(nowIso) || Date.now(),
         });
-      } catch {}
+      } catch (_err) { logSwallowed('server-edge:L3882', _err); }
     } else if (Array.isArray(body.studyChats) && body.studyChats.length) {
-      try { ctx.studyChats.upsertThreads(body.studyChats, { nowIso }); } catch {}
+      try { ctx.studyChats.upsertThreads(body.studyChats, { nowIso }); } catch (_err) { logSwallowed('server-edge:L3884', _err); }
     }
     const revision = ctx.bumpRevision(nowIso);
     emitBroadcast({
@@ -3916,13 +3913,13 @@ export function createLocalEdgeRouter({
       JSON.stringify(parsed),
       threadId
     );
-    try { ctx.studyChats.organizeChat(threadId, { pinned: Boolean(nextPinned) }, { nowIso }); } catch {}
+    try { ctx.studyChats.organizeChat(threadId, { pinned: Boolean(nextPinned) }, { nowIso }); } catch (_err) { logSwallowed('server-edge:L3919', _err); }
     try {
       ctx.cavIndex.syncFromLiveState({
         threads: ctx.collectLiveThreadsForCav().filter(t => t.id === threadId),
         nowMs: Date.parse(nowIso) || Date.now(),
       });
-    } catch {}
+    } catch (_err) { logSwallowed('server-edge:L3925', _err); }
     const revision = ctx.bumpRevision(nowIso);
     emitBroadcast({ type: 'thread_pinned', workspaceId: ctx.workspaceId, threadId, pinned: Boolean(nextPinned), revision });
     res.json({ ok: true, threadId, pinned: Boolean(nextPinned), revision });
@@ -3979,7 +3976,7 @@ export function createLocalEdgeRouter({
     const legacyCreds = !allowIds.length && (!req.edgeAuth?.userId || req.edgeAuth?.userId === DEFAULT_OWNER_USER_ID)
       ? db.prepare('SELECT credential_id, transports_json FROM passkeys').all().map(c => {
           let transports = [];
-          try { transports = JSON.parse(c.transports_json || '[]'); } catch {}
+          try { transports = JSON.parse(c.transports_json || '[]'); } catch (_err) { logSwallowed('server-edge:L3982', _err); }
           return { id: c.credential_id, type: 'public-key', transports };
         })
       : allowIds;
@@ -4040,7 +4037,7 @@ export function createLocalEdgeRouter({
       return { ok: false, status: 401, code: 'challenge_invalid', error: 'Expired or invalid authorization challenge.' };
     }
     let chMeta = {};
-    try { chMeta = JSON.parse(String(chRow.meta_json || '{}')); } catch {}
+    try { chMeta = JSON.parse(String(chRow.meta_json || '{}')); } catch (_err) { logSwallowed('server-edge:L4043', _err); }
 
     const expectedDigest = String(expectedMeta?.expectedArgDigestSha256 || '').trim();
     const challengeDigest = String(chMeta?.argDigestSha256 || '').trim();
@@ -4091,7 +4088,7 @@ export function createLocalEdgeRouter({
           typeof identRow.credential_json === 'object' && identRow.credential_json !== null
             ? identRow.credential_json
             : JSON.parse(identRow.credential_json || '{}');
-      } catch {}
+      } catch (_err) { logSwallowed('server-edge:L4094', _err); }
       publicKeySpki = cred.publicKeySpki || '';
       algorithm = Number(cred.algorithm || -7);
       previousSignCount = Number(cred.signCount || 0);
@@ -4129,7 +4126,7 @@ export function createLocalEdgeRouter({
           typeof identRow.credential_json === 'object' && identRow.credential_json !== null
             ? identRow.credential_json
             : JSON.parse(identRow.credential_json || '{}');
-      } catch {}
+      } catch (_err) { logSwallowed('server-edge:L4132', _err); }
       cred.signCount = ver.signCount;
       if (isPg) {
         await tenantDb.exec('UPDATE user_identities SET credential_json = ? WHERE identity_id = ?', [
@@ -4220,7 +4217,7 @@ export function createLocalEdgeRouter({
           .prepare("SELECT MIN(due_at_ms) AS m FROM followups WHERE status = 'pending' AND due_at_ms > 0")
           .get();
         minFollowupMs = consider(minFollowupMs, fuRow?.m);
-      } catch {}
+      } catch (_err) { logSwallowed('server-edge:L4223', _err); }
     }
     return { minReminderMs, minRoutineMs, minFollowupMs };
   };
@@ -4430,7 +4427,7 @@ export function createLocalEdgeRouter({
               }
               ctx.kgStore.pruneOldRecords();
             }
-          } catch {}
+          } catch (_err) { logSwallowed('server-edge:L4433', _err); }
         }
       }
       if (pgSync.enabled) {
@@ -4451,7 +4448,7 @@ export function createLocalEdgeRouter({
       lastSchedulerErrorAtMs = Date.now();
       return { ok: false, error: lastSchedulerError };
     } finally {
-      try { await lock?.release?.(); } catch {}
+      try { await lock?.release?.(); } catch (_err) { logSwallowed('server-edge:L4454', _err); }
       schedulerTickInFlight = false;
       scheduleNextWorkflowWake(Date.now());
     }
@@ -4522,7 +4519,7 @@ export function createLocalEdgeRouter({
               pgSessionSigningSecret = String(JSON.parse(verifyRow.value_json) || pgSessionSigningSecret);
             }
           }
-        } catch {}
+        } catch (_err) { logSwallowed('server-edge:L4525', _err); }
       }
       const remoteWsIds = await pgSync.listAllWorkspaceIdsForScheduler(Date.now()).catch(() => []);
       const allWsIds = Array.from(new Set([DEFAULT_PERSONAL_WORKSPACE_ID, ...remoteWsIds]));
@@ -4538,7 +4535,7 @@ export function createLocalEdgeRouter({
         for (const r of bRows) {
           upsertBrowserSession(r, { skipPgWrite: true });
         }
-      } catch {}
+      } catch (_err) { logSwallowed('server-edge:L4541', _err); }
     } else {
       await authService.ensureTenantSchema().catch(() => {});
     }
@@ -4568,9 +4565,7 @@ export function createLocalEdgeRouter({
     if (!row?.data_json) return getShareRecord(clean);
     try {
       return JSON.parse(String(row.data_json));
-    } catch {
-      return null;
-    }
+    } catch (_err) { logSwallowed('server-edge:L4571', _err); return null; }
   };
 
   return {
@@ -4595,18 +4590,18 @@ export function createLocalEdgeRouter({
         clearTimeout(schedulerTimer);
         schedulerTimer = null;
       }
-      try { unsubscribeWsSync?.(); } catch {}
-      try { unsubscribeWorkflowWake?.(); } catch {}
+      try { unsubscribeWsSync?.(); } catch (_err) { logSwallowed('server-edge:L4598', _err); }
+      try { unsubscribeWorkflowWake?.(); } catch (_err) { logSwallowed('server-edge:L4599', _err); }
       for (const ctx of contextsByWorkspace.values()) {
         const targetDb = ctx.rawWsDb || ctx.wsDb;
         if (targetDb && targetDb !== db) {
-          try { targetDb.close(); } catch {}
+          try { targetDb.close(); } catch (_err) { logSwallowed('server-edge:L4603', _err); }
         }
       }
       contextsByWorkspace.clear();
-      try { db.close(); } catch {}
+      try { db.close(); } catch (_err) { logSwallowed('server-edge:L4607', _err); }
       if (ownsCoordinator) {
-        try { void activeCoordinator.close?.(); } catch {}
+        try { void activeCoordinator.close?.(); } catch (_err) { logSwallowed('server-edge:L4609', _err); }
       }
     },
     addNotification: (...args) => defaultCtx.addNotification(...args),

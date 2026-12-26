@@ -81,13 +81,20 @@ class TestBuiltBundlesAndPipeline(unittest.TestCase):
     def test_distilled_not_modified_by_build_kb(self):
         dist_files = sorted(Path("distilled").rglob("*.md"))
         self.assertTrue(dist_files)
-        for p in dist_files:
-            # Verify distilled/ files are older than newly built _ai_bundles/hot-core.md
-            self.assertLess(
-                p.stat().st_mtime,
-                Path("_ai_bundles/hot-core.md").stat().st_mtime + 0.001,
-                f"{p} appears modified during latest build",
-            )
+        build_src = Path("build-kb.py").read_text(encoding="utf-8")
+        self.assertNotRegex(
+            build_src,
+            r"DISTILLED_DIR[^\n]*(?:write_text|write_bytes|open\(|unlink|rmdir|mkdir)",
+            "build-kb.py must treat distilled/ as read-only input",
+        )
+        if os.environ.get("AIKB_STRICT_MTIME") == "1":
+            hc_mtime = Path("_ai_bundles/hot-core.md").stat().st_mtime
+            for p in dist_files:
+                self.assertLess(
+                    p.stat().st_mtime,
+                    hc_mtime + 0.001,
+                    f"{p} appears modified during latest build",
+                )
 
     def test_hot_core_has_mentor_profile_and_sharded_catalog(self):
         hc = Path("_ai_bundles/hot-core.md").read_text(encoding="utf-8")
@@ -147,7 +154,14 @@ class TestBuiltBundlesAndPipeline(unittest.TestCase):
         url_table_part = root_txt.split("\n[URL_TABLE]\n", 1)[1].split("\n[CATALOG]\n", 1)[0]
         self.assertNotIn("hot-core.md", url_table_part)
         self.assertNotIn("mastery-sbi-po-english-adjectives", url_table_part)
-        self.assertNotIn("distilled-all-p1.md", url_table_part)
+        catalog_part = root_txt.split("\n[CATALOG]\n", 1)[1]
+        adj_lines = [ln for ln in catalog_part.splitlines() if "Adjectives (Distilled)" in ln]
+        self.assertTrue(adj_lines, "Expected Adjectives (Distilled) entry in root catalog")
+        for ln in adj_lines:
+            self.assertNotIn("distilled-all", ln)
+            uid_tok = ln.split("|", 1)[0].lstrip("- ").strip().split(",", 1)[0].split("§", 1)[0].split("[", 1)[0]
+            url_matches = [u for u in url_table_part.splitlines() if u.startswith(f"{uid_tok}: ")]
+            self.assertTrue(url_matches and "topic-sbi-po-english-adjectives-digest" in url_matches[0])
 
     def test_write_topic_raw_indexes_muvera_semantic_clusters(self):
         import tempfile

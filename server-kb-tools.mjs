@@ -40,11 +40,13 @@ import {
   evaluateConsolidationRegressionGate,
   evaluateConsolidationRegressionGateAsync,
 } from './web/lib/kb-eval-core.mjs';
+import { logSwallowed } from './lib/error-log.mjs';
 
 const DUAL_HYPERGRAPH_WEB_TRAPS_REL = 'tracker/dual_hypergraph_web_traps.json';
 const LIVE_WEB_INDEX_STATE_REL = 'tracker/live_web_index_state.json';
 const LIVE_WEB_INDEX_MAX_BYTES = 16_000_000;
 
+const MAX_KB_ROOT_CACHE_ENTRIES = 16;
 const kbCacheByRoot = new Map();
 
 function createEmptyLiveWebIndex() {
@@ -245,6 +247,10 @@ function getRootState(rootDir) {
       liveWebIndex: createEmptyLiveWebIndex(),
     };
     hydrateLiveWebIndexState(state);
+    if (kbCacheByRoot.size >= MAX_KB_ROOT_CACHE_ENTRIES) {
+      const oldest = kbCacheByRoot.keys().next().value;
+      if (oldest !== undefined) kbCacheByRoot.delete(oldest);
+    }
     kbCacheByRoot.set(realRoot, state);
   }
   return kbCacheByRoot.get(realRoot);
@@ -822,9 +828,7 @@ function loadPersistedDualHypergraphWebTraps(realRoot) {
           ? parsed.webTraps
           : [];
     return arr.map(normalizePersistedWebTrapForNode).filter(Boolean);
-  } catch {
-    return [];
-  }
+  } catch (_err) { logSwallowed('server-kb-tools:L825', _err); return []; }
 }
 
 function persistDualHypergraphWebTraps(realRoot, dualHypergraph) {
@@ -1330,9 +1334,7 @@ function readAllowedFile(realRoot, relPath) {
   let realTarget;
   try {
     realTarget = fs.realpathSync(resolved);
-  } catch {
-    return '';
-  }
+  } catch (_err) { logSwallowed('server-kb-tools:L1333', _err); return ''; }
   const allowedDirs = ['_ai_bundles', 'core', 'distilled', 'tracker'].map(d =>
     path.resolve(realRoot, d)
   );
@@ -1344,9 +1346,7 @@ function readAllowedFile(realRoot, relPath) {
     const maxBytes = realTarget.endsWith('.json') ? 6_000_000 : 1_500_000;
     if (!st.isFile() || st.size > maxBytes) return '';
     return fs.readFileSync(realTarget, 'utf8');
-  } catch {
-    return '';
-  }
+  } catch (_err) { logSwallowed('server-kb-tools:L1347', _err); return ''; }
 }
 
 export function readVecSlabRanges(realRoot, relPath, ranges = []) {
@@ -1360,9 +1360,7 @@ export function readVecSlabRanges(realRoot, relPath, ranges = []) {
   let realTarget;
   try {
     realTarget = fs.realpathSync(resolved);
-  } catch {
-    return [];
-  }
+  } catch (_err) { logSwallowed('server-kb-tools:L1363', _err); return []; }
   const vecsDir = path.resolve(realRoot, '_ai_bundles', 'vecs');
   if (!realTarget.startsWith(vecsDir + path.sep)) return [];
   let fd = null;
@@ -1385,11 +1383,9 @@ export function readVecSlabRanges(realRoot, relPath, ranges = []) {
       out.push({ start, end: start + bytesRead, bytes: slice, bytesTransferred: bytesRead });
     }
     return out;
-  } catch {
-    return [];
-  } finally {
+  } catch (_err) { logSwallowed('server-kb-tools:L1388', _err); return []; } finally {
     if (fd !== null) {
-      try { fs.closeSync(fd); } catch {}
+      try { fs.closeSync(fd); } catch (_err) { logSwallowed('server-kb-tools:L1392', _err); }
     }
   }
 }
@@ -1406,7 +1402,7 @@ function loadEmbeddedKbData(state) {
         return state.dataJson;
       }
     }
-  } catch {}
+  } catch (_err) { logSwallowed('server-kb-tools:L1409', _err); }
   state.dataJson = {};
   return state.dataJson;
 }
@@ -1418,7 +1414,7 @@ function loadCatalog(state) {
     try {
       state.catalog = JSON.parse(raw);
       return state.catalog;
-    } catch {}
+    } catch (_err) { logSwallowed('server-kb-tools:L1421', _err); }
   }
   state.catalog = { topics: [], general_shards: [], global_df: {}, total_units: 0 };
   return state.catalog;
@@ -1434,9 +1430,7 @@ function loadShard(state, relPath) {
     const parsed = JSON.parse(raw);
     state.shards.set(clean, parsed);
     return parsed;
-  } catch {
-    return null;
-  }
+  } catch (_err) { logSwallowed('server-kb-tools:L1437', _err); return null; }
 }
 
 function loadFdeRouter(state, catalog) {
@@ -1477,9 +1471,7 @@ function loadVecShard(state, relPath) {
     const parsed = JSON.parse(raw);
     state.vecShards.set(clean, parsed);
     return parsed;
-  } catch {
-    return null;
-  }
+  } catch (_err) { logSwallowed('server-kb-tools:L1480', _err); return null; }
 }
 
 async function embedQueryClausesServer(state, query, ctx, signal = null) {
@@ -1507,7 +1499,7 @@ async function embedQueryClausesServer(state, query, ctx, signal = null) {
       state.queryVecCache.set(cacheKey, carved);
       return carved;
     }
-  } catch {}
+  } catch (_err) { logSwallowed('server-kb-tools:L1510', _err); }
   return null;
 }
 
@@ -1753,7 +1745,7 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
       try {
         if (typeof ctx?.onAeroObservation === 'function') ctx.onAeroObservation(obs);
         else if (typeof ctx?.aeroSketch?.record === 'function') ctx.aeroSketch.record(obs, { streamKey: 'global' });
-      } catch {}
+      } catch (_err) { logSwallowed('server-kb-tools:L1756', _err); }
     }
     return out;
   } finally {

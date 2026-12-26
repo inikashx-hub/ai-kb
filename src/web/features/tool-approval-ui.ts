@@ -1,8 +1,8 @@
-import { escapeHtml } from "../../lib/studio-core.mjs";
+import { escapeHtml } from "../../research/studio/studio-core.js";
 import {
   coerceFieldsToJsonSchema,
   validateElicitationResponseContent,
-} from "../../lib/mcp-reverse-primitives-core.mjs";
+} from "../../research/mcp/mcp-reverse-primitives.js";
 import { edgeAuthHeaders, edgeRelayAwareFetch, getUnifiedEdgeEndpoints } from "./tutor-storage.js";
 
 export interface ApprovalUiTransientState {
@@ -85,7 +85,12 @@ export interface NormalizedApprovalDescriptor {
   url: string;
 }
 
+const MAX_TRANSIENT_APPROVAL_STATES = 200;
 const transientApprovalState = new Map<string, ApprovalUiTransientState>();
+
+export function clearTransientApprovalState(): void {
+  transientApprovalState.clear();
+}
 
 export function getApprovalTransientKey(threadId: string, approvalId = ""): string {
   return `${String(threadId || "")}::${String(approvalId || "pending")}`;
@@ -107,6 +112,12 @@ export function setApprovalTransientState(
     return;
   }
   const prev = transientApprovalState.get(key) || {};
+  if (transientApprovalState.has(key)) {
+    transientApprovalState.delete(key);
+  } else if (transientApprovalState.size >= MAX_TRANSIENT_APPROVAL_STATES) {
+    const oldest = transientApprovalState.keys().next().value;
+    if (oldest !== undefined) transientApprovalState.delete(oldest);
+  }
   transientApprovalState.set(key, { ...prev, ...patch });
 }
 

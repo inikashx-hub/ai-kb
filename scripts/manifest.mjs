@@ -59,12 +59,26 @@ export function collectSyntaxTargets(rootDir = '.') {
   return [...new Set(targets)].sort();
 }
 
+export function collectPythonSyntaxTargets(rootDir = '.') {
+  const rel = (p) => path.posix.join(rootDir === '.' ? '' : rootDir, p);
+  const rootPy = listMatchingFiles(rootDir, (name) => name.endsWith('.py'));
+  const testPy = listMatchingFiles(rel('tests'), (name) => name.startsWith('test_') && name.endsWith('.py'));
+  const targets = [
+    ...rootPy,
+    ...listMatchingFiles(rel('kb_build'), (name) => name.endsWith('.py')),
+    ...listMatchingFiles(rel('kb_semantic'), (name) => name.endsWith('.py')),
+    ...testPy,
+  ];
+  return [...new Set(targets)].sort();
+}
+
 export function collectRequiredBuildFiles() {
   const staticAssets = [
     'index.html',
     'code/index.html',
     'code/styles.css',
     'web/template.html',
+    'web/kb-template.html',
     'web/styles.css',
     'web/dist/core/state.js',
     'web/dist/core/helpers.js',

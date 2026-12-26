@@ -47,6 +47,7 @@ import {
   normalizeArtifactProvenanceRecord,
   verifyEvidenceChainSync,
 } from "../../../web/lib/agent-libos-core.mjs";
+import { logSwallowed } from './error-log.mjs';
 
 export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, makeUid, callB2Vault } = {}) {
   function getRuntimeKv(key, fallback = null) {
@@ -70,7 +71,7 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
         JSON.stringify(value ?? null),
         Date.now()
       );
-    } catch {}
+    } catch (_err) { logSwallowed('durable-runs:L73', _err); }
   }
 
   async function saveRunArtifact(art = {}) {
@@ -151,7 +152,7 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
     let prevMeta = {};
     try {
       prevMeta = existing.ifc_meta_json ? JSON.parse(existing.ifc_meta_json) : {};
-    } catch {}
+    } catch (_err) { logSwallowed('durable-runs:L154', _err); }
     const mergedMeta = ifcMetaPatch && typeof ifcMetaPatch === "object" ? { ...prevMeta, ...ifcMetaPatch } : prevMeta;
     this.sql.exec(
       "UPDATE run_artifacts SET confidentiality = ?, integrity = ?, ifc_meta_json = ? WHERE artifact_id = ?",
@@ -193,7 +194,7 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
     let ifcMeta = {};
     try {
       ifcMeta = r.ifc_meta_json ? JSON.parse(r.ifc_meta_json) : {};
-    } catch {}
+    } catch (_err) { logSwallowed('durable-runs:L196', _err); }
     return {
       ok: true,
       artifactId: r.artifact_id,
@@ -222,7 +223,7 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
         let ifcMeta = {};
         try {
           ifcMeta = r.ifc_meta_json ? JSON.parse(r.ifc_meta_json) : {};
-        } catch {}
+        } catch (_err) { logSwallowed('durable-runs:L225', _err); }
         return {
           artifactId: r.artifact_id,
           runId: r.run_id,
@@ -257,7 +258,7 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
     const listeners = this.runEventListeners.get(runId);
     if (listeners && listeners.size > 0) {
       for (const cb of listeners) {
-        try { cb(fullPayload); } catch {}
+        try { cb(fullPayload); } catch (_err) { logSwallowed('durable-runs:L260', _err); }
       }
     }
     return fullPayload;
@@ -589,7 +590,7 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
     if (!rows.length) return { ok: false, error: "Run not found." };
     const row = rows[0];
     let existing = null;
-    try { existing = row.progent_policy_json ? JSON.parse(row.progent_policy_json) : null; } catch {}
+    try { existing = row.progent_policy_json ? JSON.parse(row.progent_policy_json) : null; } catch (_err) { logSwallowed('durable-runs:L592', _err); }
     const curPolicy = existing ? normalizeProgentPolicy(existing, runId) : normalizeProgentPolicy({ runId }, runId);
     const narrowRes = narrowProgentPolicy(curPolicy, delta, {
       actor,
@@ -638,7 +639,7 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
     if (!rows.length) return { ok: false, error: "Run not found." };
     const row = rows[0];
     let existing = null;
-    try { existing = row.progent_policy_json ? JSON.parse(row.progent_policy_json) : null; } catch {}
+    try { existing = row.progent_policy_json ? JSON.parse(row.progent_policy_json) : null; } catch (_err) { logSwallowed('durable-runs:L641', _err); }
     const curPolicy = existing ? normalizeProgentPolicy(existing, runId) : normalizeProgentPolicy({ runId }, runId);
     const widenRes = widenProgentPolicyWithAuthorization(curPolicy, opts);
     if (!widenRes.ok) return widenRes;
@@ -684,15 +685,15 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
     let dtocState = null;
     let contextIndex = null;
     let racState = null;
-    try { toolCalls = JSON.parse(r.tool_calls_json || "[]"); } catch {}
-    try { addedSources = JSON.parse(r.added_sources_json || "[]"); } catch {}
-    try { pendingToolAction = r.pending_tool_json ? JSON.parse(r.pending_tool_json) : null; } catch {}
-    try { progentPolicy = r.progent_policy_json ? JSON.parse(r.progent_policy_json) : null; } catch {}
-    try { recapGraph = r.recap_graph_json ? JSON.parse(r.recap_graph_json) : null; } catch {}
-    try { focusState = r.focus_state_json ? JSON.parse(r.focus_state_json) : null; } catch {}
-    try { dtocState = r.dtoc_state_json ? JSON.parse(r.dtoc_state_json) : null; } catch {}
-    try { contextIndex = r.context_pilot_json ? JSON.parse(r.context_pilot_json) : null; } catch {}
-    try { racState = r.rac_state_json ? JSON.parse(r.rac_state_json) : null; } catch {}
+    try { toolCalls = JSON.parse(r.tool_calls_json || "[]"); } catch (_err) { logSwallowed('durable-runs:L687', _err); }
+    try { addedSources = JSON.parse(r.added_sources_json || "[]"); } catch (_err) { logSwallowed('durable-runs:L688', _err); }
+    try { pendingToolAction = r.pending_tool_json ? JSON.parse(r.pending_tool_json) : null; } catch (_err) { logSwallowed('durable-runs:L689', _err); }
+    try { progentPolicy = r.progent_policy_json ? JSON.parse(r.progent_policy_json) : null; } catch (_err) { logSwallowed('durable-runs:L690', _err); }
+    try { recapGraph = r.recap_graph_json ? JSON.parse(r.recap_graph_json) : null; } catch (_err) { logSwallowed('durable-runs:L691', _err); }
+    try { focusState = r.focus_state_json ? JSON.parse(r.focus_state_json) : null; } catch (_err) { logSwallowed('durable-runs:L692', _err); }
+    try { dtocState = r.dtoc_state_json ? JSON.parse(r.dtoc_state_json) : null; } catch (_err) { logSwallowed('durable-runs:L693', _err); }
+    try { contextIndex = r.context_pilot_json ? JSON.parse(r.context_pilot_json) : null; } catch (_err) { logSwallowed('durable-runs:L694', _err); }
+    try { racState = r.rac_state_json ? JSON.parse(r.rac_state_json) : null; } catch (_err) { logSwallowed('durable-runs:L695', _err); }
     const out = {
       runId: r.run_id,
       jobId: r.job_id || "",
@@ -734,7 +735,7 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
         .toArray();
       out.steps = steps.map((s) => {
         let libos = null;
-        try { libos = s.libos_meta_json ? JSON.parse(s.libos_meta_json) : null; } catch {}
+        try { libos = s.libos_meta_json ? JSON.parse(s.libos_meta_json) : null; } catch (_err) { logSwallowed('durable-runs:L737', _err); }
         return {
           seq: Number(s.seq),
           round: Number(s.round),
@@ -763,9 +764,9 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
     const row = rows[0];
     const run = this.serializeDurableRunRow(row, { includeSteps: true });
     let cp = null;
-    try { cp = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null; } catch {}
+    try { cp = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null; } catch (_err) { logSwallowed('durable-runs:L766', _err); }
     if (!cp && row.paused_slice_json) {
-      try { cp = JSON.parse(row.paused_slice_json); } catch {}
+      try { cp = JSON.parse(row.paused_slice_json); } catch (_err) { logSwallowed('durable-runs:L768', _err); }
     }
     const stored = run.recapGraph || cp?.recapGraph || null;
     if (stored && Array.isArray(stored.nodes) && stored.nodes.length > 0) {
@@ -804,9 +805,9 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
     const row = rows[0];
     const run = this.serializeDurableRunRow(row, { includeSteps: false });
     let cp = null;
-    try { cp = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null; } catch {}
+    try { cp = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null; } catch (_err) { logSwallowed('durable-runs:L807', _err); }
     if (!cp && row.paused_slice_json) {
-      try { cp = JSON.parse(row.paused_slice_json); } catch {}
+      try { cp = JSON.parse(row.paused_slice_json); } catch (_err) { logSwallowed('durable-runs:L809', _err); }
     }
     const stored = run.focusState || cp?.focusState || null;
     const focusState = normalizeFocusState(stored);
@@ -828,9 +829,9 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
     const row = rows[0];
     const run = this.serializeDurableRunRow(row, { includeSteps: false });
     let cp = null;
-    try { cp = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null; } catch {}
+    try { cp = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null; } catch (_err) { logSwallowed('durable-runs:L831', _err); }
     if (!cp && row.paused_slice_json) {
-      try { cp = JSON.parse(row.paused_slice_json); } catch {}
+      try { cp = JSON.parse(row.paused_slice_json); } catch (_err) { logSwallowed('durable-runs:L833', _err); }
     }
     const stored = run.dtocState || cp?.dtocState || null;
     const dtocState = normalizeDtocState(stored);
@@ -853,9 +854,9 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
     const row = rows[0];
     const run = this.serializeDurableRunRow(row, { includeSteps: false });
     let cp = null;
-    try { cp = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null; } catch {}
+    try { cp = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null; } catch (_err) { logSwallowed('durable-runs:L856', _err); }
     if (!cp && row.paused_slice_json) {
-      try { cp = JSON.parse(row.paused_slice_json); } catch {}
+      try { cp = JSON.parse(row.paused_slice_json); } catch (_err) { logSwallowed('durable-runs:L858', _err); }
     }
     const stored = run.contextIndex || cp?.contextIndex || null;
     const contextIndex = normalizeContextPilotIndex(stored);
@@ -877,9 +878,9 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
     const row = rows[0];
     const run = this.serializeDurableRunRow(row, { includeSteps: false });
     let cp = null;
-    try { cp = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null; } catch {}
+    try { cp = row.checkpoint_json ? JSON.parse(row.checkpoint_json) : null; } catch (_err) { logSwallowed('durable-runs:L880', _err); }
     if (!cp && row.paused_slice_json) {
-      try { cp = JSON.parse(row.paused_slice_json); } catch {}
+      try { cp = JSON.parse(row.paused_slice_json); } catch (_err) { logSwallowed('durable-runs:L882', _err); }
     }
     const stored = run.racState || cp?.racState || null;
     const report = buildRacInspectionReport(
@@ -900,7 +901,7 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
     ).toArray();
     const steps = rows.map((s) => {
       let libos = {};
-      try { libos = s.libos_meta_json ? JSON.parse(s.libos_meta_json) : {}; } catch {}
+      try { libos = s.libos_meta_json ? JSON.parse(s.libos_meta_json) : {}; } catch (_err) { logSwallowed('durable-runs:L903', _err); }
       return {
         runId: String(runId || ""),
         seq: Number(s.seq),
@@ -924,7 +925,7 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
     const provRows = this.sql.exec("SELECT * FROM workspace_provenance WHERE run_id = ? ORDER BY updated_at DESC", String(runId || "")).toArray();
     const artifacts = provRows.map((p) => {
       if (p.record_json) {
-        try { return normalizeArtifactProvenanceRecord(JSON.parse(p.record_json)); } catch {}
+        try { return normalizeArtifactProvenanceRecord(JSON.parse(p.record_json)); } catch (_err) { logSwallowed('durable-runs:L927', _err); }
       }
       return null;
     }).filter(Boolean);
@@ -1084,7 +1085,7 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
       const jobRows = candJobId ? this.sql.exec("SELECT * FROM jobs WHERE job_id = ?", candJobId).toArray() : [];
       const rawCp = String(candidate.checkpoint_json || jobRows[0]?.checkpoint_json || jobRows[0]?.paused_state_json || "").trim();
       let payload = null;
-      try { payload = candidate.queued_payload_json ? JSON.parse(candidate.queued_payload_json) : null; } catch {}
+      try { payload = candidate.queued_payload_json ? JSON.parse(candidate.queued_payload_json) : null; } catch (_err) { logSwallowed('durable-runs:L1087', _err); }
 
       if (rawCp) {
         if (!launchDrained) continue;
@@ -1155,7 +1156,7 @@ export function createWorkerDurableRuns({ VALID_JOB_ID_RE, MAX_JOB_TEXT_CHARS, m
     if (!body.isAutonomous && !routineId && triggerSource === "manual") {
       try {
         this.recordUserActivity(nowMs, "worker_job");
-      } catch {}
+      } catch (_err) { logSwallowed('durable-runs:L1158', _err); }
     }
     const maxRounds = clampMaxRunSteps(body.maxRounds ?? (body.isAutonomous || routineId ? 16 : 12));
     const sliceRounds = clampSliceRounds(body.sliceRounds ?? DEFAULT_RUN_SLICE_ROUNDS);

@@ -10,22 +10,12 @@ import {
   PROJECT_CUSTOM_NOTES_KEY,
   todayIso,
 } from "../core/state.js";
-import { copyText, domEl, resolveSiteUrl, syncTutorSheetChrome } from "../core/helpers.js";
-import { buildTwinDrillPrompt, escapeHtml, isTwinDrillSubject } from "../../lib/studio-core.mjs";
-import { resolveAutonomousCodingProfile } from "../../lib/domain-packs-core.mjs";
-import {
-  buildConsoleDecisionsView,
-  buildConsoleDraOverlay,
-  buildConsoleStratumView,
-  buildConsoleSubagentView,
-  buildConsoleTaskDagView,
-  computeConsoleActionState,
-  getDomainPackChromeCopy,
-  getPackFunctionScope,
-  parsePlanDraftFromResponse,
-  parseUnifiedDiffFiles,
-  splitCodingShellCommand,
-} from "../../lib/coding-session-core.mjs";
+import { copyText, domEl, resolveSiteUrl, sanitizeSafeUrl, syncTutorSheetChrome } from "../core/helpers.js";
+import { buildTwinDrillPrompt, escapeHtml, isTwinDrillSubject } from "../../research/studio/studio-core.js";
+import { resolveAutonomousCodingProfile } from "../../research/studio/domain-packs.js";
+import { getDomainPackChromeCopy, getPackFunctionScope } from "../../research/studio/domain-packs.js";
+import { buildConsoleDecisionsView, buildConsoleDraOverlay, buildConsoleStratumView, buildConsoleSubagentView, buildConsoleTaskDagView, computeConsoleActionState } from "../../research/workspace/coding-console.js";
+import { parsePlanDraftFromResponse, parseUnifiedDiffFiles, splitCodingShellCommand } from "../../research/workspace/coding-session.js";
 import {
   buildSandboxedArtifactSrcdoc,
   buildUnifiedLibraryCatalog,
@@ -44,10 +34,10 @@ import {
   sortNotificationsNewestFirst,
   summarizeBatchProgress,
   validateArtifactBridgeMessage,
-} from "../../lib/project-core.mjs";
-import { isStudyArtifactUri } from "../../lib/mcp-protocol-core.mjs";
+} from "../../research/studio/project-core.js";
+import { isStudyArtifactUri } from "../../research/mcp/mcp-protocol.js";
 import { createStudyUiBridgeHost } from "./mcp-study-bridge.js";
-import { selectFollowupChipsForTurn } from "../../lib/sleep-time-compute-core.mjs";
+import { selectFollowupChipsForTurn } from "../../research/agents/sleep-time-compute.js";
 import { getFeatureHooks } from "../core/feature-hooks.js";
 import { switchMode } from "./navigation.js";
 import {
@@ -65,6 +55,7 @@ import {
   saveProjectThreads,
 } from "./tutor-storage.js";
 import { bindApprovalContainerEvents, buildToolApprovalCardHtml } from "./tool-approval-ui.js";
+import { logSwallowed } from '../core/error-log.js';
 
 export function stopArtifactQuizTimer(): void {
   if (appState.artifactQuizTimerHandle) {
@@ -135,7 +126,7 @@ export function unmountSandboxedSrcdocIframe(container: HTMLElement | null): voi
   if (prevCleanup) {
     try {
       prevCleanup();
-    } catch {}
+    } catch (_err) { logSwallowed('tutor-coding:L138', _err); }
     sandboxBridgeCleanupMap.delete(container);
   }
 }
@@ -173,7 +164,7 @@ export function mountSandboxedSrcdocIframe(
   iframe.title = String(opts.title || "Sandboxed View");
   iframe.srcdoc = srcdoc;
 
-  container.innerHTML = "";
+  container.replaceChildren();
   container.appendChild(iframe);
 
   const onMessage = (ev: MessageEvent) => {
@@ -846,7 +837,7 @@ export function renderTutorConversation(): void {
         },
       });
     } else {
-      waitBanner.innerHTML = "";
+      waitBanner.replaceChildren();
       waitBanner.classList.add("hidden");
       waitBanner.classList.remove("waiting");
     }
@@ -1311,10 +1302,11 @@ export function renderTutorSharePopover(): void {
   if (pop) pop.classList.toggle("hidden", !appState.tutorShareOpen);
   syncTutorSheetChrome(appState.tutorShareOpen ? "tutorSharePopover" : "");
   domEl("tutorShareBtn")?.setAttribute("aria-expanded", String(Boolean(appState.tutorShareOpen)));
-  if (appState.edgeLastShare?.url && resEl && anchor) {
+  const safeShareUrl = sanitizeSafeUrl(appState.edgeLastShare?.url);
+  if (safeShareUrl && resEl && anchor) {
     resEl.classList.remove("hidden");
-    anchor.href = appState.edgeLastShare.url;
-    anchor.textContent = appState.edgeLastShare.url;
+    anchor.href = safeShareUrl;
+    anchor.textContent = safeShareUrl;
   }
 }
 
@@ -1327,7 +1319,7 @@ export async function refreshCloudStudyChatsList(_opts: { quiet?: boolean } = {}
       const data = await resp.json().catch(() => ({}));
       if (Array.isArray(data?.chats)) appState.tutorCloudStudyChatsCache = data.chats;
     }
-  } catch {}
+  } catch (_err) { logSwallowed('tutor-coding:L1330', _err); }
 }
 
 let codingSessionsBootstrapped = false;
@@ -1595,7 +1587,7 @@ export async function connectCodingSessionWs(sessionId = appState.codingActiveSe
   }
   try {
     appState.codingWs?.close?.();
-  } catch {}
+  } catch (_err) { logSwallowed('tutor-coding:L1598', _err); }
   appState.codingWs = null;
   appState.codingWsConnectedId = "";
 
@@ -1612,7 +1604,7 @@ export async function connectCodingSessionWs(sessionId = appState.codingActiveSe
         const td = await tResp.json().catch(() => ({}));
         ticket = String(td?.ticket || "");
       }
-    } catch {}
+    } catch (_err) { logSwallowed('tutor-coding:L1615', _err); }
   }
 
   const proto = typeof window !== "undefined" && window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -1658,9 +1650,9 @@ export async function connectCodingSessionWs(sessionId = appState.codingActiveSe
           void refreshCodingDiff();
           if (appState.codingActiveSubTab === "console") void refreshCodingConsole({ quiet: true });
         }
-      } catch {}
+      } catch (_err) { logSwallowed('tutor-coding:L1661', _err); }
     });
-  } catch {}
+  } catch (_err) { logSwallowed('tutor-coding:L1663', _err); }
 }
 
 export async function loadCodingFiles(opts: { pattern?: string; quiet?: boolean } = {}): Promise<void> {
@@ -1793,7 +1785,7 @@ function renderCodingExecApprovalBar(): void {
   if (!bar) return;
   const pending = appState.codingPendingExec;
   if (!pending) {
-    bar.innerHTML = "";
+    bar.replaceChildren();
     bar.className = "coding-notice hidden";
     return;
   }
@@ -2518,7 +2510,7 @@ export function renderAutonomousModeUi(): void {
   if (!banner) return;
   if (!active || !profile) {
     banner.classList.add("hidden");
-    banner.innerHTML = "";
+    banner.replaceChildren();
     return;
   }
 
@@ -2841,7 +2833,7 @@ export function initCodingWorkbenchBindings(): void {
         headers: edgeAuthHeaders(),
       }).catch(() => null);
       if (resp?.ok) {
-        try { appState.codingWs?.close?.(); } catch {}
+        try { appState.codingWs?.close?.(); } catch (_err) { logSwallowed('tutor-coding:L2844', _err); }
         appState.codingWs = null;
         appState.codingWsConnectedId = "";
         appState.codingActiveSessionId = "";
@@ -3150,7 +3142,7 @@ export function postToEmbeddedCodeIde(type: string, payload: Record<string, any>
       { source: "aikb-parent-workspace", type, payload },
       window.location.origin
     );
-  } catch {}
+  } catch (_err) { logSwallowed('tutor-coding:L3153', _err); }
 }
 
 export function buildEmbeddedIdePromptContext(): string {

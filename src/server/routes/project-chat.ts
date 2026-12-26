@@ -57,6 +57,7 @@ import {
   loadCodingRepoInstructions,
 } from '../services/coding-agent-loop.js';
 import type { ServerRuntimeContext } from '../types.js';
+import { logSwallowed } from '../services/error-log.js';
 
 export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContext): void {
   app.post('/api/project/chat', async (req: Request, res: Response) => {
@@ -121,7 +122,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       if (!aborted && !res.writableEnded) {
         try {
           res.write(': keepalive\n\n');
-        } catch {}
+        } catch (_err) { logSwallowed('project-chat:L124', _err); }
       }
     }, 4000);
 
@@ -261,7 +262,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
               existingMemoryText: wsCtx.getMeta?.('projectMemory', '') || '',
               nowMs: Date.now(),
             });
-          } catch {}
+          } catch (_err) { logSwallowed('project-chat:L264', _err); }
         }
         const shouldScheduleSleep =
           !params.isTemporary &&
@@ -286,7 +287,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
                   }),
               });
             }
-          } catch {}
+          } catch (_err) { logSwallowed('project-chat:L289', _err); }
         }
         let followupDrafts: any[] = [];
         let sleepInferences: any[] = [];
@@ -313,7 +314,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
                 .filter((inf: any) => inf && !inf.tainted && (!inf.expiresAtMs || Number(inf.expiresAtMs) > nowMs))
                 .slice(0, 8);
             }
-          } catch {}
+          } catch (_err) { logSwallowed('project-chat:L316', _err); }
         }
         res.write(`data: ${JSON.stringify({ meta: result.meta })}\n\n`);
         res.write(
@@ -395,7 +396,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
     try {
       chatScheduleUpdatedAt =
         chatWsCtx?.getMeta?.('updatedAt', '') || chatWsCtx?.getMeta?.('scheduleDigestUpdatedAt', '') || '';
-    } catch {}
+    } catch (_err) { logSwallowed('project-chat:L398', _err); }
     const currentExternalStateEpoch = computeExternalStateEpoch({
       wsRevision: chatWsCtx?.getRevision?.() ?? 0,
       kgSnapshotSeq: chatWsCtx?.kgStore?.getSnapshotSeq?.() ?? 0,
@@ -462,7 +463,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       if (!aborted && !res.writableEnded) {
         try {
           res.write(': keepalive\n\n');
-        } catch {}
+        } catch (_err) { logSwallowed('project-chat:L465', _err); }
       }
     }, 4000);
 
@@ -596,13 +597,13 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
             endorsementId: endId,
             endorsedBy: endBy,
           });
-        } catch {}
+        } catch (_err) { logSwallowed('project-chat:L599', _err); }
         try {
           ctx.serverRunStore?.endorseArtifactProvenance?.(wsId, chatLibosArtKey, {
             endorsementId: endId,
             endorsedBy: endBy,
           });
-        } catch {}
+        } catch (_err) { logSwallowed('project-chat:L605', _err); }
       }
       result = await ctx.resumeServerChatAfterApproval({
         keys,
@@ -706,7 +707,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
         model: normalizeRoutableModelId(body.primaryModel || body.model, DEFAULT_PRIMARY_TEXT_MODEL),
         role: 'coordinator',
       });
-    } catch {}
+    } catch (_err) { logSwallowed('project-chat:L709', _err); }
 
     const availableTopics = (Array.isArray(body.availableTopics) ? body.availableTopics : [])
       .slice(0, 40)
@@ -1077,7 +1078,7 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
       if (!aborted && !res.writableEnded) {
         try {
           res.write(': keepalive\n\n');
-        } catch {}
+        } catch (_err) { logSwallowed('project-chat:L1080', _err); }
       }
     }, 4000);
 
@@ -1321,9 +1322,10 @@ export function registerProjectChatRoutes(app: Express, ctx: ServerRuntimeContex
           }
         }
       }
-    } catch {
-      // Fall back to deterministic compaction cleanly
-    }
+    } catch (_err) {
+  // Fall back to deterministic compaction cleanly
+  logSwallowed('project-chat:L1324', _err);
+}
 
     if (!summary) {
       summary = buildDeterministicCompactionSummary(toCompact, focus);

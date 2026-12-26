@@ -1,9 +1,9 @@
 import { getUnifiedEdgeEndpoints } from "../tutor-storage.js";
 import { appState } from "../../core/state.js";
-import { escapeHtml } from "../../../lib/studio-core.mjs";
-import { summarizeGatewayAuthPosture } from "../../../lib/mcp-identity-gateway-core.mjs";
-import { summarizeTwoWayBridgeOverview } from "../../../lib/mcp-bidirectional-bridge-core.mjs";
-import { summarizeCrossSiteTrustPosture } from "../../../lib/mcp-cross-site-trust-core.mjs";
+import { escapeHtml } from "../../../research/studio/studio-core.js";
+import { summarizeGatewayAuthPosture } from "../../../research/mcp/mcp-identity-gateway.js";
+import { summarizeTwoWayBridgeOverview } from "../../../research/mcp/mcp-bidirectional-bridge.js";
+import { summarizeCrossSiteTrustPosture } from "../../../research/mcp/mcp-core.js";
 
 export function getMcpBaseUrl(): string {
   const endpoints = getUnifiedEdgeEndpoints();

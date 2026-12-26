@@ -15,28 +15,61 @@ function walkTests(dir, suffix, out = []) {
   return out.sort();
 }
 
-function runSuite(command, args, label) {
-  console.log(`Running ${label} (${args.length - 1} files)...`);
+let failedExitCode = 0;
+
+function runSuite(command, args, label, fileCount) {
+  console.log(`Running ${label} (${fileCount} files)...`);
   const result = spawnSync(command, args, { stdio: 'inherit' });
   if (result.error) {
     console.error(`Failed to launch ${label}:`, result.error.message);
-    process.exit(1);
+    failedExitCode = failedExitCode || 1;
+    return;
   }
   if (result.status !== 0) {
-    process.exit(result.status ?? 1);
+    failedExitCode = failedExitCode || result.status || 1;
   }
 }
 
-const tsTests = walkTests('src', '.test.ts');
+function resolvePythonBin() {
+  for (const candidate of ['python3', 'python']) {
+    const probe = spawnSync(candidate, ['--version'], { stdio: 'ignore' });
+    if (!probe.error && probe.status === 0) return candidate;
+  }
+  return null;
+}
+
+const tsTests = [
+  ...walkTests('src', '.test.ts'),
+  ...walkTests('scripts', '.test.ts'),
+];
 const mjsTests = [
   ...walkTests('tests', '.test.mjs'),
   ...walkTests('lib', '.test.mjs'),
 ];
+const pyTests = walkTests('tests', '.py').filter((f) => path.posix.basename(f).startsWith('test_'));
 
 const tsxBin = fs.existsSync('node_modules/.bin/tsx') ? 'node_modules/.bin/tsx' : 'tsx';
 if (tsTests.length > 0) {
-  runSuite(tsxBin, ['--test', ...tsTests], 'TypeScript unit tests');
+  runSuite(tsxBin, ['--test', ...tsTests], 'TypeScript unit tests', tsTests.length);
 }
 if (mjsTests.length > 0) {
-  runSuite(process.execPath, ['--test', ...mjsTests], 'JavaScript/MJS tests');
+  runSuite(process.execPath, ['--test', ...mjsTests], 'JavaScript/MJS tests', mjsTests.length);
+}
+if (pyTests.length > 0) {
+  const pythonBin = resolvePythonBin();
+  if (!pythonBin) {
+    console.error(`Python interpreter not found; required to run ${pyTests.length} Python test suite(s).`);
+    failedExitCode = failedExitCode || 1;
+  } else {
+    runSuite(
+      pythonBin,
+      ['-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_*.py'],
+      'Python unit tests',
+      pyTests.length
+    );
+  }
+}
+
+if (failedExitCode !== 0) {
+  process.exit(failedExitCode);
 }

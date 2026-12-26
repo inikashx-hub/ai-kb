@@ -21,10 +21,11 @@ import {
   resolveAudioFallbackUrl,
   resolveAudioTrackUrl,
   resolveSiteUrl,
+  sanitizeSafeUrl,
   speakLocal,
 } from "../core/helpers.js";
-import { escapeHtml, formatTrackLog, subjectLabel } from "../../lib/studio-core.mjs";
-import { parseSseLines } from "../../lib/browser-stream-core.mjs";
+import { escapeHtml, formatTrackLog, subjectLabel } from "../../research/studio/studio-core.js";
+import { parseSseLines } from "../../research/workspace/browser-stream.js";
 import { loadBrowserKeyPool } from "./keys.js";
 import { switchMode } from "./navigation.js";
 import { edgeAuthHeaders } from "./tutor-storage.js";
@@ -110,8 +111,8 @@ function renderAudioTracks(): void {
   const host = typeof window !== "undefined" ? window.location.hostname : "";
   root.innerHTML = tracks
     .map((tr: any, i: number) => {
-      const src = resolveAudioTrackUrl(tr, { b2BaseUrl: DATA.b2_base_url || "", hostname: host });
-      const fallback = resolveAudioFallbackUrl(tr, src);
+      const src = sanitizeSafeUrl(resolveAudioTrackUrl(tr, { b2BaseUrl: DATA.b2_base_url || "", hostname: host }));
+      const fallback = sanitizeSafeUrl(resolveAudioFallbackUrl(tr, src));
       return `
         <div class="card">
           <div class="row">
@@ -128,7 +129,7 @@ function renderAudioTracks(): void {
 
   root.querySelectorAll("audio[data-fallback-src]").forEach((aud: any) => {
     aud.addEventListener("error", () => {
-      const fb = aud.dataset.fallbackSrc;
+      const fb = sanitizeSafeUrl(aud.dataset.fallbackSrc);
       if (fb && aud.src !== fb) {
         aud.dataset.fallbackSrc = "";
         aud.src = fb;

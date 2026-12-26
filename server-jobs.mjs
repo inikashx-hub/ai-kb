@@ -6,6 +6,7 @@ import { appendTraceStep } from "./web/lib/web-runner-core.mjs";
 import { sanitizeCheckpointTokens } from "./web/lib/agent-runtime-core.mjs";
 import { hydrateCheckpointLoopContents } from "./web/lib/agent-loop-core.mjs";
 import { convertQuestionPlaceholdersToDollar } from "./server-postgres.mjs";
+import { logSwallowed } from './lib/error-log.mjs';
 
 const VALID_JOB_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 const MAX_JOB_TEXT_CHARS = 240_000;
@@ -223,12 +224,12 @@ export function createBackgroundJobStore({
         afterCommitCallbacks = [];
         sqliteTxDepth = 0;
         for (const cb of cbs) {
-          try { cb(); } catch {}
+          try { cb(); } catch (_err) { logSwallowed('server-jobs:L226', _err); }
         }
         return res;
       } catch (err) {
         afterCommitCallbacks = [];
-        try { sqliteDb.exec("ROLLBACK"); } catch {}
+        try { sqliteDb.exec("ROLLBACK"); } catch (_err) { logSwallowed('server-jobs:L231', _err); }
         sqliteTxDepth = 0;
         throw err;
       }
@@ -244,8 +245,8 @@ export function createBackgroundJobStore({
       return res;
     } catch (err) {
       afterCommitCallbacks.length = savedLen;
-      try { sqliteDb.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch {}
-      try { sqliteDb.exec(`RELEASE SAVEPOINT ${sp}`); } catch {}
+      try { sqliteDb.exec(`ROLLBACK TO SAVEPOINT ${sp}`); } catch (_err) { logSwallowed('server-jobs:L247', _err); }
+      try { sqliteDb.exec(`RELEASE SAVEPOINT ${sp}`); } catch (_err) { logSwallowed('server-jobs:L248', _err); }
       sqliteTxDepth -= 1;
       throw err;
     }
@@ -321,7 +322,7 @@ export function createBackgroundJobStore({
                   sqliteDb
                     .prepare("UPDATE pg_sync_outbox SET attempts = attempts + 1, last_error = ? WHERE outbox_id = ?")
                     .run(lastError, row.outbox_id);
-                } catch {}
+                } catch (_err) { logSwallowed('server-jobs:L324', _err); }
                 hitError = true;
                 break;
               }
@@ -401,9 +402,7 @@ export function createBackgroundJobStore({
     if (!sqliteDb || !entityKey) return false;
     try {
       return Boolean(sqliteDb.prepare("SELECT 1 FROM pg_sync_outbox WHERE entity_key = ? LIMIT 1").get(String(entityKey)));
-    } catch {
-      return false;
-    }
+    } catch (_err) { logSwallowed('server-jobs:L404', _err); return false; }
   };
 
   const getPendingOutboxEntitySet = () => {
@@ -505,7 +504,7 @@ export function createBackgroundJobStore({
           }
         });
         onAfterCommit(() => scheduleOutboxDrain());
-      } catch {}
+      } catch (_err) { logSwallowed('server-jobs:L508', _err); }
     } else if (isPg) {
       void enqueueMemoryPgWrite(job.jobId, () => pgExec(PG_UPSERT_SQL, tuple)).catch(() => {});
     }
@@ -517,7 +516,7 @@ export function createBackgroundJobStore({
     if (stmtUpsert) {
       try {
         stmtUpsert.run(...tuple);
-      } catch {}
+      } catch (_err) { logSwallowed('server-jobs:L520', _err); }
     }
     if (isPg) {
       await pgExec(PG_UPSERT_SQL, tuple);
@@ -540,7 +539,7 @@ export function createBackgroundJobStore({
           }
         });
         onAfterCommit(() => scheduleOutboxDrain());
-      } catch {}
+      } catch (_err) { logSwallowed('server-jobs:L543', _err); }
     } else if (isPg) {
       void enqueueMemoryPgWrite(jobId, () => pgExec("DELETE FROM background_jobs WHERE job_id = ?", [jobId])).catch(() => {});
     }
@@ -647,7 +646,7 @@ export function createBackgroundJobStore({
           persistJob(res.job);
         }
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-jobs:L650', _err); }
   };
 
   hydrateFromDb();
@@ -669,7 +668,7 @@ export function createBackgroundJobStore({
             job.toolCalls = job.toolCalls.map(t =>
               t.status === "running" || t.status === "waiting_approval" ? { ...t, status: "error" } : t
             );
-            try { job.abortController?.abort(new Error("Cancelled by user")); } catch {}
+            try { job.abortController?.abort(new Error("Cancelled by user")); } catch (_err) { logSwallowed('server-jobs:L672', _err); }
           }
         }
       })
@@ -701,13 +700,13 @@ export function createBackgroundJobStore({
         }
         jobs.set(res.job.jobId, res.job);
         if (stmtUpsert) {
-          try { stmtUpsert.run(...jobToTuple(res.job)); } catch {}
+          try { stmtUpsert.run(...jobToTuple(res.job)); } catch (_err) { logSwallowed('server-jobs:L704', _err); }
         }
         if (res.recovered) {
           await persistJobAsync(res.job).catch(() => {});
         }
       }
-    } catch {}
+    } catch (_err) { logSwallowed('server-jobs:L710', _err); }
   };
 
   const isActiveStatus = status =>
@@ -1218,7 +1217,7 @@ export function createBackgroundJobStore({
       job.toolCalls = job.toolCalls.map(t => (t.status === "running" || t.status === "waiting_approval" ? { ...t, status: "error" } : t));
       try {
         job.abortController?.abort(new Error("Cancelled by user"));
-      } catch {}
+      } catch (_err) { logSwallowed('server-jobs:L1221', _err); }
       touch(job);
       persistJob(job);
       if (coordinator && (coordinator.isDistributed || coordinator.isRemoteEnabled?.()) && typeof coordinator.publish === "function") {
@@ -1284,10 +1283,10 @@ export function createBackgroundJobStore({
   const close = () => {
     storeClosed = true;
     if (typeof unsubControl === "function") {
-      try { void unsubControl(); } catch {}
+      try { void unsubControl(); } catch (_err) { logSwallowed('server-jobs:L1287', _err); }
     }
     if (sqliteDb && !db) {
-      try { sqliteDb.close(); } catch {}
+      try { sqliteDb.close(); } catch (_err) { logSwallowed('server-jobs:L1290', _err); }
     }
   };
 

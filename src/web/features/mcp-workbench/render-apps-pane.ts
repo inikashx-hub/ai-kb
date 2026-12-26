@@ -1,8 +1,8 @@
 import { mountSandboxedSrcdocIframe, unmountSandboxedSrcdocIframe } from "../tutor-coding.js";
 import { edgeAuthHeaders, edgeRelayAwareFetch } from "../tutor-storage.js";
 import { appState } from "../../core/state.js";
-import { domEl } from "../../core/helpers.js";
-import { escapeHtml } from "../../../lib/studio-core.mjs";
+import { domEl, sanitizeSafeUrl } from "../../core/helpers.js";
+import { escapeHtml } from "../../../research/studio/studio-core.js";
 import {
   DEFAULT_MCP_WEB_SURFACES,
   STUDY_MISCONCEPTION_LABELS,
@@ -12,7 +12,7 @@ import {
   compileMcpWebSurfaceTools,
   isMcpAppsUiContent,
   isMcpUiResourceUri,
-} from "../../../lib/mcp-protocol-core.mjs";
+} from "../../../research/mcp/mcp-protocol.js";
 import {
   type WorkbenchLedgerEntry,
   type WorkbenchPedagogyPlan,
@@ -692,11 +692,12 @@ export function renderMcpAppsPane(): void {
             const ovl = Array.isArray(cap.domDiagnostics?.overlappingPairs) ? cap.domDiagnostics.overlappingPairs.length : 0;
             metaLine.textContent = `View: ${String(cap.activeView || "map")} · Changed: ${cap.stateChanged ? "yes" : "initial"} · Overflow: ${ov}px · Overlaps: ${ovl}`;
             card.appendChild(metaLine);
-            if (cap.screenshotDataUrl) {
+            const safeShotUrl = sanitizeSafeUrl(cap.screenshotDataUrl, { allowDataImage: true });
+            if (safeShotUrl) {
               const img = document.createElement("img");
               img.className = "mcp-study-rav-cap-img";
               img.alt = `Temporal capture: ${String(cap.label || cap.stage || "stage")}`;
-              img.src = String(cap.screenshotDataUrl);
+              img.src = safeShotUrl;
               card.appendChild(img);
             }
             ravCapturesEl.appendChild(card);

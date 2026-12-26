@@ -1,12 +1,12 @@
-import { PLAYGROUND_ARXIV_PAPERS, PLAYGROUND_MODELS, PLAYGROUND_TEMPLATES, analyzeThinkingTrajectory, auditCiteGuardSentences, buildCacheSafeBlockLayout, computeStedSimilarity, estimateTokens, evaluateGroundedCacheGates, evaluatePeemHeuristic, exportInteractionsSdkCode, filterContextConformal, getModelSpec, normalizeThinkingLevelForModel, orderEvidenceCacheWeaver, validateJsonAgainstSimpleSchema, } from "../../../lib/playground-core.mjs";
-import { applyJsonPatchWithLog, cloneSnapshot, createSnapshotDiffOps, replayPatchLog, revertPatchEntry, summarizePatchOps, } from "../../../lib/playground-patch.mjs";
-import { authorizeChunkWrite, completeExecutionVersion, computeCachePrefixKey, createRetireState, failExecutionVersion, issueExecutionVersion, revokeBranchVersion, revokeStreamsOnRevision, summarizeRetireTelemetry, } from "../../../lib/playground-retire.mjs";
+import { PLAYGROUND_ARXIV_PAPERS, PLAYGROUND_MODELS, PLAYGROUND_TEMPLATES, analyzeThinkingTrajectory, auditCiteGuardSentences, buildCacheSafeBlockLayout, computeStedSimilarity, estimateTokens, evaluateGroundedCacheGates, evaluatePeemHeuristic, exportInteractionsSdkCode, filterContextConformal, getModelSpec, normalizeThinkingLevelForModel, orderEvidenceCacheWeaver, validateJsonAgainstSimpleSchema, } from "../../../research/studio/playground-core.js";
+import { applyJsonPatchWithLog, cloneSnapshot, createSnapshotDiffOps, replayPatchLog, revertPatchEntry, summarizePatchOps, } from "../../../research/studio/playground-patch.js";
+import { authorizeChunkWrite, completeExecutionVersion, computeCachePrefixKey, createRetireState, failExecutionVersion, issueExecutionVersion, revokeBranchVersion, revokeStreamsOnRevision, summarizeRetireTelemetry, } from "../../../research/studio/playground-retire.js";
 import { DEFAULT_DRIVE_BRIDGE_CONFIG, buildBridgeFilename, buildDriveBridgeSnapshotOps, checkDuplicateDraft, classifyDriveItem, computeNormalizedContentHash, detectDriveConflict, diffMarkdownLines, enqueueDraftEntry, mergeDriveMarkdownThreeWay, normalizeDriveBridgeConfig, parseDriveMarkdownToPlayground, removeQueueEntry, serializePlaygroundRunToMarkdown, updateQueueEntry, } from "../../../lib/playground-drive-bridge.mjs";
-import { buildWorkspaceTokenHeader, connectWorkspaceSlot, getWorkspaceSlotStatuses, markLocalSlotExpired, subscribeWorkspaceAuthChanges, } from "../../../lib/firebase-workspace-auth.mjs";
-import { MCP_WEB_SINGLE_TOOL_NAME, buildBidirectionalContextBlock, buildMcpWebBridgeSnippet, computeDuetSteeringSummary, createDuetContextLoop, dismissDuetModule, executeMcpWebToolCall, mapDimSteerAxisToDuetKind, recordDuetSignal, registerMcpDuetModule, sanitizeDuetContextLoop, synthesizeDuetModules, } from "../../../lib/playground-mcp-web.mjs";
-import { DEFAULT_DIMSTEER_AXES, DIMSTEER_AXIS_SPECS, compileDimSteerPeemPrompt, countActiveAxisSteers, describeAxisState, diffPlaygroundBranches, normalizeDimSteerAxes, } from "../../../lib/playground-dimsteer.mjs";
+import { buildWorkspaceTokenHeader, connectWorkspaceSlot, getWorkspaceSlotStatuses, markLocalSlotExpired, subscribeWorkspaceAuthChanges, } from "../../../research/workspace/firebase-workspace-auth.js";
+import { MCP_WEB_SINGLE_TOOL_NAME, buildBidirectionalContextBlock, buildMcpWebBridgeSnippet, computeDuetSteeringSummary, createDuetContextLoop, dismissDuetModule, executeMcpWebToolCall, mapDimSteerAxisToDuetKind, recordDuetSignal, registerMcpDuetModule, sanitizeDuetContextLoop, synthesizeDuetModules, } from "../../../research/studio/playground-mcp-web.js";
+import { DEFAULT_DIMSTEER_AXES, DIMSTEER_AXIS_SPECS, compileDimSteerPeemPrompt, countActiveAxisSteers, describeAxisState, diffPlaygroundBranches, normalizeDimSteerAxes, } from "../../../research/studio/playground-dimsteer.js";
 import { DATA, safeGet, safeSet, selectedExtraUrls, selectedPacks } from "../../core/state.js";
-import { copyText, domEl, refreshAllHorizontalScrollFades } from "../../core/helpers.js";
+import { copyText, domEl, refreshAllHorizontalScrollFades, sanitizeSafeUrl } from "../../core/helpers.js";
 import { getFeatureHooks } from "../../core/feature-hooks.js";
 import { edgeAuthHeaders } from "../tutor-storage.js";
 import {
@@ -1108,9 +1108,10 @@ export function renderInspectorDrive(container: HTMLElement): void {
             pgBridge.renderDynamicPanels();
         });
         linkActions.append(compareBtn, queueLinkedBtn, unlinkBtn);
-        if (linked.webViewLink) {
+        const safeLinkedUrl = sanitizeSafeUrl(linked.webViewLink);
+        if (safeLinkedUrl) {
             const openExt = makeEl("a", "pg-drive-link", "Drive ↗");
-            openExt.href = linked.webViewLink;
+            openExt.href = safeLinkedUrl;
             openExt.target = "_blank";
             openExt.rel = "noopener noreferrer";
             linkActions.appendChild(openExt);
@@ -1291,11 +1292,14 @@ export function renderInspectorDrive(container: HTMLElement): void {
                 }
             }
             else if (entry.writtenWebViewLink) {
-                const link = makeEl("a", "pg-drive-link", "Open in Google Drive");
-                link.href = entry.writtenWebViewLink;
-                link.target = "_blank";
-                link.rel = "noopener noreferrer";
-                actions.appendChild(link);
+                const safeWrittenUrl = sanitizeSafeUrl(entry.writtenWebViewLink);
+                if (safeWrittenUrl) {
+                    const link = makeEl("a", "pg-drive-link", "Open in Google Drive");
+                    link.href = safeWrittenUrl;
+                    link.target = "_blank";
+                    link.rel = "noopener noreferrer";
+                    actions.appendChild(link);
+                }
             }
             const removeBtn = makeEl("button", "pg-mini-btn", "Discard");
             removeBtn.type = "button";
@@ -1389,9 +1393,10 @@ export function renderInspectorDrive(container: HTMLElement): void {
                         void loadDriveItemIntoPlayground(item, "B");
                     });
                     actions.append(prevBtn, loadABtn, loadBBtn);
-                    if (item.webViewLink) {
+                    const safeItemUrl = sanitizeSafeUrl(item.webViewLink);
+                    if (safeItemUrl) {
                         const extLink = makeEl("a", "pg-drive-link", "Drive ↗");
-                        extLink.href = item.webViewLink;
+                        extLink.href = safeItemUrl;
                         extLink.target = "_blank";
                         extLink.rel = "noopener noreferrer";
                         actions.appendChild(extLink);

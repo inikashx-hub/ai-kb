@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -12,6 +13,8 @@ import urllib.request
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 from kb_parse import (
     extract_toc_chapters,
@@ -140,8 +143,8 @@ def atomic_write_text(p: Path, text: str) -> None:
         try:
             if tmp_path.exists():
                 tmp_path.unlink()
-        except Exception:
-            pass
+        except OSError as exc:
+            logger.debug("semantic:tmp_path cleanup failed for %s: %s", tmp_path, exc)
         raise
 
 
@@ -165,8 +168,8 @@ def pacific_today_str() -> str:
     if ZoneInfo is not None:
         try:
             return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("semantic:pacific_today_str fallback: %s", exc)
     now_utc = datetime.now(timezone.utc)
     return now_utc.astimezone(_us_pacific_offset(now_utc)).date().isoformat()
 
@@ -1160,8 +1163,8 @@ def _parse_retry_delay(err_txt: str, headers=None, default: float = 35.0) -> flo
         if ra:
             try:
                 return max(5.0, min(90.0, float(ra)))
-            except ValueError:
-                pass
+            except ValueError as exc:
+                logger.debug("semantic:invalid Retry-After %r: %s", ra, exc)
     m = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', err_txt)
     if m:
         return max(5.0, min(90.0, float(m.group(1)) + 1.0))
@@ -1354,8 +1357,8 @@ def refresh_embeddings(
                     vec = decode_f16_b64(rec["vec_f16"])
                     if len(vec) == EMBED_DIMS:
                         dense_vecs[u["unit_id"]] = vec
-            except Exception:
-                pass
+            except (KeyError, TypeError, ValueError) as exc:
+                logger.debug("semantic:embedding decode failed for %s: %s", u.get("unit_id"), exc)
 
     return dense_vecs, state["api_batches"]
 

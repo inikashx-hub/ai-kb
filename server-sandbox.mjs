@@ -57,6 +57,7 @@ import {
   isEphemeralWorkspacePath,
   normalizeManifestPath,
 } from './web/lib/checkpoint-elision-core.mjs';
+import { logSwallowed } from './lib/error-log.mjs';
 
 const TABLE_SENTINEL = '__AIKB_TABLE_JSON__:';
 const DEFAULT_WORKSPACE_ID = 'default';
@@ -169,7 +170,7 @@ function detectNodePermissionFlag(nodeBin = process.execPath || 'node') {
       timeout: 3000,
     });
     if (res.status === 0) return '--permission';
-  } catch {}
+  } catch (_err) { logSwallowed('server-sandbox:L172', _err); }
   try {
     const res = spawnSync(nodeBin, ['--experimental-permission', '--allow-fs-read=.', '-e', 'process.exit(0)'], {
       stdio: 'ignore',
@@ -177,7 +178,7 @@ function detectNodePermissionFlag(nodeBin = process.execPath || 'node') {
       timeout: 3000,
     });
     if (res.status === 0) return '--experimental-permission';
-  } catch {}
+  } catch (_err) { logSwallowed('server-sandbox:L180', _err); }
   return '';
 }
 
@@ -307,7 +308,7 @@ function listFilesRecursive(baseReal, currentDir = baseReal, relPrefix = '', out
           updatedAt: new Date(st.mtimeMs).toISOString(),
           mtimeMs: Math.round(st.mtimeMs),
         });
-      } catch {}
+      } catch (_err) { logSwallowed('server-sandbox:L310', _err); }
     }
   }
   return out;
@@ -332,7 +333,7 @@ function runSubprocess({ command, args, cwd, env, timeoutMs, spawnImpl = spawn }
       timedOut = true;
       try {
         child.kill('SIGKILL');
-      } catch {}
+      } catch (_err) { logSwallowed('server-sandbox:L335', _err); }
     }, timeoutMs);
 
     child.stdout?.on('data', chunk => {
@@ -385,7 +386,7 @@ function extractTableMarkers(rawStdout = '') {
     if (line.startsWith(TABLE_SENTINEL)) {
       try {
         tableData = JSON.parse(line.slice(TABLE_SENTINEL.length));
-      } catch {}
+      } catch (_err) { logSwallowed('server-sandbox:L388', _err); }
     } else {
       kept.push(line);
     }
@@ -734,7 +735,7 @@ export function createExpressSandboxRuntime({
         const parsed = normalizeWorkspaceTaintMap(JSON.parse(fs.readFileSync(taintFile, 'utf8')));
         taintStates.set(id, parsed);
         return parsed;
-      } catch {}
+      } catch (_err) { logSwallowed('server-sandbox:L737', _err); }
     }
     const existing = taintStates.get(id);
     if (existing) return existing;
@@ -748,7 +749,7 @@ export function createExpressSandboxRuntime({
     taintStates.set(id, norm);
     try {
       fs.writeFileSync(path.join(rootReal, '.aikb-taint.json'), JSON.stringify(norm, null, 2), 'utf8');
-    } catch {}
+    } catch (_err) { logSwallowed('server-sandbox:L751', _err); }
     if (norm.workspaceTainted) {
       networkPolicies.set(id, 'offline');
     }
@@ -779,7 +780,7 @@ export function createExpressSandboxRuntime({
     try {
       const p = path.join(rootReal, '.aikb-taint.json');
       if (fs.existsSync(p)) fs.unlinkSync(p);
-    } catch {}
+    } catch (_err) { logSwallowed('server-sandbox:L782', _err); }
     return clean;
   };
 
@@ -792,7 +793,7 @@ export function createExpressSandboxRuntime({
         const parsed = normalizeWorkspaceProvenanceManifest(JSON.parse(fs.readFileSync(provFile, 'utf8')));
         provenanceStates.set(id, parsed);
         return parsed;
-      } catch {}
+      } catch (_err) { logSwallowed('server-sandbox:L795', _err); }
     }
     const existing = provenanceStates.get(id);
     if (existing) return existing;
@@ -806,7 +807,7 @@ export function createExpressSandboxRuntime({
     provenanceStates.set(id, norm);
     try {
       fs.writeFileSync(path.join(rootReal, '.aikb-provenance.json'), JSON.stringify(norm, null, 2), 'utf8');
-    } catch {}
+    } catch (_err) { logSwallowed('server-sandbox:L809', _err); }
     return norm;
   };
 
@@ -877,9 +878,7 @@ export function createExpressSandboxRuntime({
         fs.writeFileSync(caPath, caPem, { encoding: 'utf8', mode: 0o644 });
       }
       return caPath;
-    } catch {
-      return '';
-    }
+    } catch (_err) { logSwallowed('server-sandbox:L880', _err); return ''; }
   };
 
   const ensureWorkspaceUnixEgressBridge = async (id, rootReal, runId = '') => {
@@ -957,7 +956,7 @@ export function createExpressSandboxRuntime({
           sha256,
           binary: !isLikelyUtf8TextBytes(data),
         };
-      } catch {}
+      } catch (_err) { logSwallowed('server-sandbox:L960', _err); }
     }
 
     const taintDigest = getWorkspaceTaintDigest(readWorkspaceTaintFile(id, rootReal));
@@ -1166,7 +1165,7 @@ export function createExpressSandboxRuntime({
             appliedDeletes += 1;
           }
         }
-      } catch {}
+      } catch (_err) { logSwallowed('server-sandbox:L1169', _err); }
     }
 
     for (const item of upserts) {
@@ -1185,10 +1184,10 @@ export function createExpressSandboxRuntime({
         if (parentReal !== rootReal && !parentReal.startsWith(rootReal + path.sep)) continue;
         fs.writeFileSync(absPath, data);
         if (item.mode && (item.mode & 0o111)) {
-          try { fs.chmodSync(absPath, item.mode); } catch {}
+          try { fs.chmodSync(absPath, item.mode); } catch (_err) { logSwallowed('server-sandbox:L1188', _err); }
         }
         appliedUpserts += 1;
-      } catch {}
+      } catch (_err) { logSwallowed('server-sandbox:L1191', _err); }
     }
 
     if (delta?.taintState?.workspaceTainted) {
@@ -1400,7 +1399,7 @@ export function createExpressSandboxRuntime({
         if (isTextWrite && !hist.hasDoc(norm) && isLikelyUtf8TextBytes(prevBuf)) {
           hist.commitVersion(norm, prevBuf.toString('utf8'), { source: 'sandbox_base' });
         }
-      } catch {}
+      } catch (_err) { logSwallowed('server-sandbox:L1403', _err); }
     }
     if (!unchangedBytes) {
       fs.writeFileSync(absPath, dataBuf);
@@ -1670,7 +1669,7 @@ export function createExpressSandboxRuntime({
           targetContentsByPath[normTarget || cleanArgPath] = fullText;
           targetFileContent += '\n' + fullText.slice(0, 65_536);
         }
-      } catch {}
+      } catch (_err) { logSwallowed('server-sandbox:L1673', _err); }
     }
 
     const scriptGate = evaluateWorkspaceScriptAndExecGate({
@@ -1962,7 +1961,7 @@ export function createExpressSandboxRuntime({
               stepEvidenceHash: String(rawArgs?.stepEvidenceHash || ''),
             });
             updatedManifest = up.manifest;
-          } catch {}
+          } catch (_err) { logSwallowed('server-sandbox:L1965', _err); }
         }
         writeWorkspaceProvenanceFile(id, rootReal, updatedManifest);
       }
@@ -2002,7 +2001,7 @@ export function createExpressSandboxRuntime({
     } finally {
       try {
         if (fs.existsSync(hostRunnerPath)) fs.unlinkSync(hostRunnerPath);
-      } catch {}
+      } catch (_err) { logSwallowed('server-sandbox:L2005', _err); }
     }
   };
 
@@ -2030,7 +2029,7 @@ export function createExpressSandboxRuntime({
           mode: lstat.mode & 0o777,
           mtimeMs: lstat.mtimeMs,
         });
-      } catch {}
+      } catch (_err) { logSwallowed('server-sandbox:L2033', _err); }
     }
 
     const tarBytes = buildUstarTar(entries);
@@ -2178,7 +2177,7 @@ export function createExpressSandboxRuntime({
       }
       fs.writeFileSync(absPath, entry.data);
       if (entry.mode && (entry.mode & 0o111)) {
-        try { fs.chmodSync(absPath, entry.mode); } catch {}
+        try { fs.chmodSync(absPath, entry.mode); } catch (_err) { logSwallowed('server-sandbox:L2181', _err); }
       }
       if (!isLikelyUtf8TextBytes(entry.data)) binaryFileCount += 1;
       restored += 1;
@@ -2227,7 +2226,7 @@ export function createExpressSandboxRuntime({
           if (snapMeta?.provenanceManifest) {
             writeWorkspaceProvenanceFile(id, rootReal, snapMeta.provenanceManifest);
           }
-        } catch {}
+        } catch (_err) { logSwallowed('server-sandbox:L2230', _err); }
       }
       return restored;
     }
@@ -2273,7 +2272,7 @@ export function createExpressSandboxRuntime({
     const { rootReal } = resolveWorkspaceRoot(id);
     try {
       fs.rmSync(rootReal, { recursive: true, force: true });
-    } catch {}
+    } catch (_err) { logSwallowed('server-sandbox:L2276', _err); }
     workspaceManifestStates.delete(id);
     const prev = leases.get(id) || touchLease(id, 'hibernated');
     prev.status = 'hibernated';

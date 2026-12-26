@@ -15,6 +15,7 @@ import {
   validateStandingRuleCandidate,
 } from "../../../web/lib/standing-rules-core.mjs";
 import { filterMemoryEntriesWithNemori } from "../../../web/lib/remem-episodic-core.mjs";
+import { logSwallowed } from './error-log.mjs';
 
 export function createWorkerStandingRules() {
   function getMeta(key, fallback = "") {
@@ -59,9 +60,7 @@ export function createWorkerStandingRules() {
   function getQuotaLog() {
     try {
       return normalizeQuotaLog(JSON.parse(this.getMeta("quotaLogJson", "[]")));
-    } catch {
-      return [];
-    }
+    } catch (_err) { logSwallowed('standing-rules:L62', _err); return []; }
   }
 
   function getQuotaSummary(nowMs = Date.now()) {
@@ -83,16 +82,14 @@ export function createWorkerStandingRules() {
         },
         { streamKey: "global", tsMs: nowMs }
       );
-    } catch {}
+    } catch (_err) { logSwallowed('standing-rules:L86', _err); }
     return summary;
   }
 
   function getMemoryEntries() {
     try {
       return normalizeMemoryEntries(JSON.parse(this.getMeta("memoryEntriesJson", "[]")), 80);
-    } catch {
-      return [];
-    }
+    } catch (_err) { logSwallowed('standing-rules:L93', _err); return []; }
   }
 
   function saveMemoryEntries(entries, nowIso = new Date().toISOString()) {
@@ -144,7 +141,7 @@ export function createWorkerStandingRules() {
       );
       const afterRow = this.sql.exec("SELECT COUNT(*) AS cnt FROM ingested_events").toArray()[0];
       prunedEventsCount = Math.max(0, Number(beforeRow?.cnt || 0) - Number(afterRow?.cnt || 0));
-    } catch {}
+    } catch (_err) { logSwallowed('standing-rules:L147', _err); }
 
     return {
       ok: true,
@@ -166,9 +163,7 @@ export function createWorkerStandingRules() {
       const parsed = JSON.parse(this.getMeta("standingRulesJson", "[]"));
       if (!Array.isArray(parsed)) return [];
       return parsed.map((r) => normalizeStandingRule(r)).slice(0, 80);
-    } catch {
-      return [];
-    }
+    } catch (_err) { logSwallowed('standing-rules:L169', _err); return []; }
   }
 
   function saveStandingRules(rules = [], nowIso = new Date().toISOString()) {
@@ -183,16 +178,14 @@ export function createWorkerStandingRules() {
     this.setMeta("standingRulesJson", JSON.stringify(normalized), nowIso);
     try {
       this.cavIndex.recordStandingRulesAndAudit({ rules: normalized, nowMs });
-    } catch {}
+    } catch (_err) { logSwallowed('standing-rules:L186', _err); }
     return normalized;
   }
 
   function getStandingRuleAuditLog() {
     try {
       return normalizeStandingRuleAuditLog(JSON.parse(this.getMeta("standingRuleAuditJson", "[]")));
-    } catch {
-      return [];
-    }
+    } catch (_err) { logSwallowed('standing-rules:L193', _err); return []; }
   }
 
   function getStandingRulesSnapshot(nowMs = Date.now()) {
@@ -322,7 +315,7 @@ export function createWorkerStandingRules() {
     this.setMeta("standingRuleAuditJson", JSON.stringify(nextAudit), nowIso);
     try {
       this.cavIndex.recordStandingRulesAndAudit({ auditLog: nextAudit, nowMs });
-    } catch {}
+    } catch (_err) { logSwallowed('standing-rules:L325', _err); }
     this.broadcast({ type: "standing_rules_updated" });
     return nextAudit;
   }

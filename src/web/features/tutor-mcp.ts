@@ -1,11 +1,11 @@
 import { appState } from "../core/state.js";
-import { copyText, domEl, setBannerNotice } from "../core/helpers.js";
-import { escapeHtml } from "../../lib/studio-core.mjs";
-import { buildCuratedDirectoryStatusList } from "../../lib/mcp-directory-core.mjs";
+import { copyText, domEl, sanitizeSafeUrl, setBannerNotice } from "../core/helpers.js";
+import { escapeHtml } from "../../research/studio/studio-core.js";
+import { buildCuratedDirectoryStatusList } from "../../research/mcp/mcp-directory.js";
 import {
   MCP_MARKETPLACE_CATALOG,
   mergeMcpMarketplaceWithRegistry,
-} from "../../lib/mcp-oauth-dcr-core.mjs";
+} from "../../research/mcp/mcp-directory.js";
 import { normalizeMcpSubTab, resolveMarketplaceConnectStrategy } from "./mcp-helpers.js";
 import {
   bindMcpWorkbenchEvents,
@@ -92,8 +92,11 @@ async function handleOneClickConnect(item: any, btn?: HTMLButtonElement | null):
       });
       const data = await resp.json().catch(() => ({}));
       if (resp.ok && data?.url) {
-        window.location.href = data.url;
-        return;
+        const safeUrl = sanitizeSafeUrl(data.url);
+        if (safeUrl) {
+          window.location.href = safeUrl;
+          return;
+        }
       }
       openTokenDrawerForItem(item, data?.error || "OAuth app credentials are not configured on this server — connect via personal access token.");
       return;
@@ -121,8 +124,11 @@ async function handleOneClickConnect(item: any, btn?: HTMLButtonElement | null):
     });
     const data = await resp.json().catch(() => ({}));
     if (data?.action === "oauth_redirect" && data?.url) {
-      window.location.href = data.url;
-      return;
+      const safeUrl = sanitizeSafeUrl(data.url);
+      if (safeUrl) {
+        window.location.href = safeUrl;
+        return;
+      }
     }
     if (data?.action === "needs_token") {
       openTokenDrawerForItem(item, data?.message || "");
@@ -625,8 +631,9 @@ export function bindMcpUiEvents(): void {
         body: JSON.stringify({ name, endpoint }),
       }).catch(() => null);
       const data = await resp?.json().catch(() => ({}));
-      if (resp?.ok && data?.url) {
-        window.location.href = data.url;
+      const safeRedirect = resp?.ok ? sanitizeSafeUrl(data?.url) : "";
+      if (safeRedirect) {
+        window.location.href = safeRedirect;
       } else {
         setMcpFormNotice(data?.error || "Could not start OAuth flow.", "err");
       }
@@ -674,8 +681,11 @@ export function bindMcpUiEvents(): void {
         }).catch(() => null);
         const data = await resp?.json().catch(() => ({}));
         if (data?.action === "oauth_redirect" && data?.url) {
-          window.location.href = data.url;
-          return;
+          const safeUrl = sanitizeSafeUrl(data.url);
+          if (safeUrl) {
+            window.location.href = safeUrl;
+            return;
+          }
         }
         if (resp?.ok && data?.action === "connected") {
           appState.mcpAddOpen = false;

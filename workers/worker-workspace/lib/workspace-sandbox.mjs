@@ -15,6 +15,7 @@ import {
   evaluateLibOsOperationAdmission,
   normalizeWorkspaceProvenanceManifest,
 } from "../../../web/lib/agent-libos-core.mjs";
+import { logSwallowed } from './error-log.mjs';
 
 export function createWorkerWorkspaceSandbox({ WORKSPACE_SNAPSHOT_VAULT_KEY, WORKSPACE_ARCHIVE_VAULT_KEY, MAX_WORKER_VM_FILE_BYTES, MAX_WORKER_VM_BINARY_BYTES, enc, callB2Vault } = {}) {
   function resolveSafeWorkerPath(rawPath = "", { allowRoot = false } = {}) {
@@ -85,7 +86,7 @@ export function createWorkerWorkspaceSandbox({ WORKSPACE_SNAPSHOT_VAULT_KEY, WOR
           data: this.base64ToBytes(b.data_b64),
           mtimeMs: Date.parse(b.updated_at || "") || Date.now(),
         });
-      } catch {}
+      } catch (_err) { logSwallowed('workspace-sandbox:L88', _err); }
     }
     const tar = buildUstarTar(entries);
     return this.gzipBytes(tar);
@@ -147,7 +148,7 @@ export function createWorkerWorkspaceSandbox({ WORKSPACE_SNAPSHOT_VAULT_KEY, WOR
             return { ok: true, format: "tar.gz", ...out };
           }
         }
-      } catch {}
+      } catch (_err) { logSwallowed('workspace-sandbox:L150', _err); }
     }
 
     const resp = await callB2Vault(this.env, this.getTenantB2Key(WORKSPACE_SNAPSHOT_VAULT_KEY), { method: "GET" }).catch(() => null);
@@ -179,7 +180,7 @@ export function createWorkerWorkspaceSandbox({ WORKSPACE_SNAPSHOT_VAULT_KEY, WOR
       for (const rec of Object.values(normManifest.artifacts || {})) {
         try {
           this.recordWorkspaceArtifactProvenanceSync(rec);
-        } catch {}
+        } catch (_err) { logSwallowed('workspace-sandbox:L182', _err); }
       }
     }
     if (restoredCount > 0) this.setMeta("vmLastHydratedAt", nowIso, nowIso);
@@ -194,7 +195,7 @@ export function createWorkerWorkspaceSandbox({ WORKSPACE_SNAPSHOT_VAULT_KEY, WOR
     let gzBytes = null;
     try {
       gzBytes = await this.packWorkspaceTarGz();
-    } catch {}
+    } catch (_err) { logSwallowed('workspace-sandbox:L197', _err); }
 
     const archiveKey = this.getTenantB2Key(WORKSPACE_ARCHIVE_VAULT_KEY);
     const snapshotKey = this.getTenantB2Key(WORKSPACE_SNAPSHOT_VAULT_KEY);
@@ -387,7 +388,7 @@ export function createWorkerWorkspaceSandbox({ WORKSPACE_SNAPSHOT_VAULT_KEY, WOR
         createdAt: nowIso,
       });
       provenance = provRes?.record || null;
-    } catch {}
+    } catch (_err) { logSwallowed('workspace-sandbox:L390', _err); }
     let feavl = null;
     try {
       const committed = this.docHistory.commitDoc({
@@ -404,10 +405,10 @@ export function createWorkerWorkspaceSandbox({ WORKSPACE_SNAPSHOT_VAULT_KEY, WOR
         hash61: committed.hash61,
         deduplicated: committed.deduplicated,
       };
-    } catch {}
+    } catch (_err) { logSwallowed('workspace-sandbox:L407', _err); }
     try {
       this.speculativeCache?.invalidateWorkspaceNamespace?.("default", "vm_write_file");
-    } catch {}
+    } catch (_err) { logSwallowed('workspace-sandbox:L410', _err); }
     return {
       ok: true,
       workspaceId: "default",
@@ -631,7 +632,7 @@ export function createWorkerWorkspaceSandbox({ WORKSPACE_SNAPSHOT_VAULT_KEY, WOR
       let workspaceSnapshotB64 = "";
       try {
         workspaceSnapshotB64 = this.bytesToBase64(await this.packWorkspaceTarGz());
-      } catch {}
+      } catch (_err) { logSwallowed('workspace-sandbox:L634', _err); }
       const remote = await this.delegateToRemoteWorkerSandbox(
         {
           type: "exec",
@@ -758,7 +759,7 @@ export function createWorkerWorkspaceSandbox({ WORKSPACE_SNAPSHOT_VAULT_KEY, WOR
     let workspaceSnapshotB64 = "";
     try {
       workspaceSnapshotB64 = this.bytesToBase64(await this.packWorkspaceTarGz());
-    } catch {}
+    } catch (_err) { logSwallowed('workspace-sandbox:L761', _err); }
     const remote = await this.delegateToRemoteWorkerSandbox(
       {
         type: "code",
@@ -807,7 +808,7 @@ export function createWorkerWorkspaceSandbox({ WORKSPACE_SNAPSHOT_VAULT_KEY, WOR
               tainted: Boolean(opts.tainted),
               taintReason: String(opts.taintReason || ""),
             });
-          } catch {}
+          } catch (_err) { logSwallowed('workspace-sandbox:L810', _err); }
         }
       }
       return { ...sanitized, runtime: remote.runtime || "cloudflare_container" };

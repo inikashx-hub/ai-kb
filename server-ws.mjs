@@ -23,20 +23,19 @@ import {
 import {
   buildToolInstructionsSection,
 } from './web/lib/project-core.mjs';
+import { logSwallowed } from './lib/error-log.mjs';
 
 function rejectUpgrade(socket, statusCode = 401, message = 'Unauthorized') {
   try {
     socket.write(`HTTP/1.1 ${statusCode} ${message}\r\nConnection: close\r\nContent-Type: text/plain\r\n\r\n${message}`);
-  } catch {}
-  try { socket.destroy(); } catch {}
+  } catch (_err) { logSwallowed('server-ws:L30', _err); }
+  try { socket.destroy(); } catch (_err) { logSwallowed('server-ws:L31', _err); }
 }
 
 function safeJsonParse(raw) {
   try {
     return JSON.parse(typeof raw === 'string' ? raw : raw.toString('utf8'));
-  } catch {
-    return null;
-  }
+  } catch (_err) { logSwallowed('server-ws:L37', _err); return null; }
 }
 
 export function attachWebSocketGateway({
@@ -143,7 +142,7 @@ export function attachWebSocketGateway({
       if (targetWs && ws.workspaceId && ws.workspaceId !== targetWs) continue;
       try {
         ws.send(json);
-      } catch {}
+      } catch (_err) { logSwallowed('server-ws:L146', _err); }
     }
   };
 
@@ -197,13 +196,13 @@ export function attachWebSocketGateway({
     }
     try {
       ws.send(JSON.stringify({ type: 'edge_ready', workspaceId: auth.workspaceId }));
-    } catch {}
+    } catch (_err) { logSwallowed('server-ws:L200', _err); }
 
     ws.on('message', raw => {
       const msg = safeJsonParse(raw);
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'ping') {
-        try { ws.send(JSON.stringify({ type: 'pong', ts: Date.now() })); } catch {}
+        try { ws.send(JSON.stringify({ type: 'pong', ts: Date.now() })); } catch (_err) { logSwallowed('server-ws:L206', _err); }
         return;
       }
       if (msg.type === 'client_tool_response' && msg.rpcId) {
@@ -224,22 +223,22 @@ export function attachWebSocketGateway({
   const handleCodingWs = (ws, parsedUrl, auth) => {
     const sessionId = String(parsedUrl.searchParams.get('sessionId') || '').trim();
     if (!sessionId || !codingManager) {
-      try { ws.send(JSON.stringify({ type: 'coding_error', error: 'sessionId is required' })); } catch {}
+      try { ws.send(JSON.stringify({ type: 'coding_error', error: 'sessionId is required' })); } catch (_err) { logSwallowed('server-ws:L227', _err); }
       ws.close(1008, 'sessionId required');
       return;
     }
     const existing = codingManager.listSessions(auth.workspaceId).find(s => s.sessionId === sessionId);
     if (!existing) {
-      try { ws.send(JSON.stringify({ type: 'coding_error', error: 'Coding session not found for workspace' })); } catch {}
+      try { ws.send(JSON.stringify({ type: 'coding_error', error: 'Coding session not found for workspace' })); } catch (_err) { logSwallowed('server-ws:L233', _err); }
       ws.close(1008, 'Coding session not found');
       return;
     }
     try {
       ws.send(JSON.stringify({ type: 'coding_ready', sessionId, session: existing }));
-    } catch {}
+    } catch (_err) { logSwallowed('server-ws:L239', _err); }
     const unsub = codingManager.subscribeSession(sessionId, evt => {
       if (ws.readyState !== WebSocket.OPEN) return;
-      try { ws.send(JSON.stringify(evt)); } catch {}
+      try { ws.send(JSON.stringify(evt)); } catch (_err) { logSwallowed('server-ws:L242', _err); }
     });
     ws.on('close', () => {
       unsub();
@@ -255,12 +254,12 @@ export function attachWebSocketGateway({
       ? await browserSessionRuntime.getSessionPublicStateAsync(sessionId)
       : browserSessionRuntime.getSessionPublicState(sessionId);
     if (!pub) {
-      try { ws.send(JSON.stringify({ type: 'error', error: 'Browser takeover session not found.' })); } catch {}
+      try { ws.send(JSON.stringify({ type: 'error', error: 'Browser takeover session not found.' })); } catch (_err) { logSwallowed('server-ws:L258', _err); }
       ws.close(1008, 'Session not found');
       return;
     }
     if (sanitizeTenantId(pub.workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID) !== auth.workspaceId) {
-      try { ws.send(JSON.stringify({ type: 'error', error: 'Session belongs to another workspace.' })); } catch {}
+      try { ws.send(JSON.stringify({ type: 'error', error: 'Session belongs to another workspace.' })); } catch (_err) { logSwallowed('server-ws:L263', _err); }
       ws.close(1008, 'Forbidden');
       return;
     }
@@ -271,9 +270,9 @@ export function attachWebSocketGateway({
       if (!msg) return;
       const out = await browserSessionRuntime.dispatchLiveInput(sessionId, msg);
       if (out && out.type === 'pong') {
-        try { ws.send(JSON.stringify(out)); } catch {}
+        try { ws.send(JSON.stringify(out)); } catch (_err) { logSwallowed('server-ws:L274', _err); }
       } else if (out && out.ok === false && out.error) {
-        try { ws.send(JSON.stringify({ type: 'error', error: out.error })); } catch {}
+        try { ws.send(JSON.stringify({ type: 'error', error: out.error })); } catch (_err) { logSwallowed('server-ws:L276', _err); }
       }
     });
     ws.on('close', () => {
@@ -287,13 +286,13 @@ export function attachWebSocketGateway({
     let toolAbortCtrl = null;
     const sendJson = obj => {
       if (ws.readyState === WebSocket.OPEN) {
-        try { ws.send(JSON.stringify(obj)); } catch {}
+        try { ws.send(JSON.stringify(obj)); } catch (_err) { logSwallowed('server-ws:L290', _err); }
       }
     };
 
     const closeLive = () => {
-      try { toolAbortCtrl?.abort?.(); } catch {}
-      try { liveSession?.close?.(); } catch {}
+      try { toolAbortCtrl?.abort?.(); } catch (_err) { logSwallowed('server-ws:L295', _err); }
+      try { liveSession?.close?.(); } catch (_err) { logSwallowed('server-ws:L296', _err); }
       liveSession = null;
     };
 
@@ -393,7 +392,7 @@ export function attachWebSocketGateway({
                     }
                     try {
                       await liveSession?.sendToolResponse?.({ functionResponses: responses });
-                    } catch {}
+                    } catch (_err) { logSwallowed('server-ws:L396', _err); }
                   }
                 },
                 onerror: e => {
@@ -428,16 +427,16 @@ export function attachWebSocketGateway({
           await liveSession.sendRealtimeInput({
             media: { data: String(msg.data), mimeType: String(msg.mimeType || 'audio/pcm;rate=16000') },
           });
-        } catch {}
+        } catch (_err) { logSwallowed('server-ws:L431', _err); }
       } else if (msg.type === 'audioEnd') {
-        try { await liveSession.sendRealtimeInput({ audioStreamEnd: true }); } catch {}
+        try { await liveSession.sendRealtimeInput({ audioStreamEnd: true }); } catch (_err) { logSwallowed('server-ws:L433', _err); }
       } else if (msg.type === 'text' && msg.text) {
         try {
           await liveSession.sendClientContent({
             turns: [{ role: 'user', parts: [{ text: String(msg.text) }] }],
             turnComplete: true,
           });
-        } catch {}
+        } catch (_err) { logSwallowed('server-ws:L440', _err); }
       } else if (msg.type === 'stop') {
         closeLive();
       }
@@ -528,12 +527,12 @@ export function attachWebSocketGateway({
 
   const close = () => {
     if (typeof unsubCoordinatorBroadcast === 'function') {
-      try { void unsubCoordinatorBroadcast(); } catch {}
+      try { void unsubCoordinatorBroadcast(); } catch (_err) { logSwallowed('server-ws:L531', _err); }
     }
     if (server && typeof server.off === 'function') {
       server.off('upgrade', onUpgrade);
     }
-    try { wss.close(); } catch {}
+    try { wss.close(); } catch (_err) { logSwallowed('server-ws:L536', _err); }
   };
 
   return {

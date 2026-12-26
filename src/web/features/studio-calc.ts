@@ -8,8 +8,8 @@ import {
   normalizeCalcStore,
   summarizeCalcSession,
   updateCalcStoreAfterSession,
-} from "../../lib/calc-core.mjs";
-import { escapeHtml } from "../../lib/studio-core.mjs";
+} from "../../research/studio/calc-core.js";
+import { escapeHtml } from "../../research/studio/studio-core.js";
 import { appState, createIdleCalcSession } from "../core/state.js";
 import { copyText, domEl } from "../core/helpers.js";
 import { saveCalcStore } from "./studio-flashcards.js";

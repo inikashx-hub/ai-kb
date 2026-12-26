@@ -46,6 +46,7 @@ import {
   computeNextScheduledWakeMs,
   parseSinceTimestampMs,
 } from './web/lib/phone-off-cloud-core.mjs';
+import { logSwallowed } from './lib/error-log.mjs';
 
 export function createOrchestrationService({
   defaultPrimaryModel = 'gemini-2.5-flash',
@@ -93,7 +94,7 @@ export function createOrchestrationService({
     let scheduleUpdatedAt = '';
     try {
       scheduleUpdatedAt = wsCtx?.getMeta?.('updatedAt', '') || wsCtx?.getMeta?.('scheduleDigestUpdatedAt', '') || '';
-    } catch {}
+    } catch (_err) { logSwallowed('server-orchestrator:L96', _err); }
     return computeExternalStateEpoch({
       wsRevision: wsCtx?.getRevision?.() ?? 0,
       kgSnapshotSeq: wsCtx?.kgStore?.getSnapshotSeq?.() ?? 0,
@@ -112,7 +113,7 @@ export function createOrchestrationService({
     const emitEdge = evt => {
       try {
         edge?.broadcastEvent?.(evt);
-      } catch {}
+      } catch (_err) { logSwallowed('server-orchestrator:L115', _err); }
     };
     const maybeTouchHeartbeat = () => {
       const now = Date.now();
@@ -321,7 +322,7 @@ export function createOrchestrationService({
         }).catch(() => {});
       }
       if (typeof onSettled === 'function') {
-        try { await onSettled(doneJob); } catch {}
+        try { await onSettled(doneJob); } catch (_err) { logSwallowed('server-orchestrator:L324', _err); }
       }
       if (edge?.recordNotification && doneJob) {
         try {
@@ -357,7 +358,7 @@ export function createOrchestrationService({
         }).catch(() => {});
       }
       if (typeof onSettled === 'function') {
-        try { await onSettled(errJob); } catch {}
+        try { await onSettled(errJob); } catch (_err) { logSwallowed('server-orchestrator:L360', _err); }
       }
       if (edge?.recordNotification) {
         try {
@@ -407,7 +408,7 @@ export function createOrchestrationService({
     const abortSignal = jobStore?.getAbortSignal?.(jobId);
     let activeAttemptController = null;
     const abortHandler = () => {
-      try { activeAttemptController?.abort(new Error('Job cancelled')); } catch {}
+      try { activeAttemptController?.abort(new Error('Job cancelled')); } catch (_err) { logSwallowed('server-orchestrator:L410', _err); }
     };
     abortSignal?.addEventListener?.('abort', abortHandler, { once: true });
 
@@ -1257,13 +1258,13 @@ export function createOrchestrationService({
             endorsementId: endId,
             endorsedBy: endBy,
           });
-        } catch {}
+        } catch (_err) { logSwallowed('server-orchestrator:L1260', _err); }
         try {
           runStore?.endorseArtifactProvenance?.(wsId, libosArtKey, {
             endorsementId: endId,
             endorsedBy: endBy,
           });
-        } catch {}
+        } catch (_err) { logSwallowed('server-orchestrator:L1266', _err); }
       }
       let widenedProgentPolicy = null;
       if (approved && requiresProgentReauth) {
@@ -1507,7 +1508,7 @@ export function createOrchestrationService({
 
       const keepalive = setInterval(() => {
         if (!res.writableEnded) {
-          try { res.write(': keepalive\n\n'); } catch {}
+          try { res.write(': keepalive\n\n'); } catch (_err) { logSwallowed('server-orchestrator:L1510', _err); }
         }
       }, 4000);
       res.on('close', () => {

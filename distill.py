@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -29,6 +30,9 @@ from kb_parse import (
     load_radar_and_mentor_tracks as _kb_load_radar_and_mentor_tracks,
     pick_confusable_neighbor as _kb_pick_confusable_neighbor,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 def env_str(name: str, default: str = "") -> str:
@@ -428,8 +432,8 @@ def pacific_today_str() -> str:
     if ZoneInfo is not None:
         try:
             return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("distill:pacific_today_str fallback: %s", exc)
     now_utc = datetime.now(timezone.utc)
     y = now_utc.year
     # US DST: 2nd Sunday in March 10:00 UTC to 1st Sunday in November 09:00 UTC
@@ -443,8 +447,8 @@ def study_today() -> date:
     if ZoneInfo is not None:
         try:
             return datetime.now(ZoneInfo(LOCAL_TZ_NAME)).date()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("distill:study_today fallback: %s", exc)
     return datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
 
 
@@ -574,8 +578,8 @@ def extract_json_payload(raw_text: str):
     cleaned = strip_fence(raw_text)
     try:
         return json.loads(cleaned)
-    except json.JSONDecodeError:
-        pass
+    except json.JSONDecodeError as exc:
+        logger.debug("distill:extract_json_payload direct parse failed: %s", exc)
     for opener, closer in (("{", "}"), ("[", "]")):
         start = cleaned.find(opener)
         end = cleaned.rfind(closer)
@@ -696,12 +700,12 @@ def get_git_commit_timestamps() -> dict[str, tuple[float, str]]:
                     try:
                         cur_ts = float(parts[1])
                         cur_date = parts[2]
-                    except ValueError:
-                        pass
+                    except ValueError as exc:
+                        logger.debug("distill:invalid git ts %r: %s", parts[1], exc)
             elif ln not in result and cur_date:
                 result[ln] = (cur_ts, cur_date)
-    except Exception:
-        pass
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.debug("distill:git history scan failed: %s", exc)
     return result
 
 
@@ -723,8 +727,8 @@ def resolve_timestamp_and_date(
             try:
                 dt = datetime.strptime(f"{d_str} {hm}", "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
                 return dt.timestamp(), d_str
-            except ValueError:
-                pass
+            except ValueError as exc:
+                logger.debug("distill:invalid frontmatter date %r: %s", f"{d_str} {hm}", exc)
 
     probe = text[:3000] if len(text) <= 4500 else (text[:3000] + "\n" + text[-1500:])
     m = UPDATED_RE.search(probe)
@@ -734,8 +738,8 @@ def resolve_timestamp_and_date(
         try:
             dt = datetime.strptime(f"{d_str} {hm}", "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
             return dt.timestamp(), d_str
-        except ValueError:
-            pass
+        except ValueError as exc:
+            logger.debug("distill:invalid fallback date %r: %s", f"{d_str} {hm}", exc)
 
     if rel_path in git_dates and not shallow_git:
         return git_dates[rel_path]
@@ -1234,8 +1238,8 @@ def classify_429_error(full_err_txt: str) -> tuple[bool, float]:
                     quota_flag = True
                 elif ("PerMinute" in ids or "PerSecond" in ids) and quota_flag is None:
                     quota_flag = False
-    except Exception:
-        pass
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        logger.debug("distill:quota error payload parse failed: %s", exc)
 
     if quota_flag is not None:
         return quota_flag, retry_sec

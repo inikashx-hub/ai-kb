@@ -4,7 +4,7 @@ import {
   getActiveDomainPack,
   safeSet,
 } from "../core/state.js";
-import { copyText, domEl, resolveSiteUrl, setBannerNotice } from "../core/helpers.js";
+import { copyText, domEl, resolveSiteUrl, sanitizeSafeUrl, setBannerNotice } from "../core/helpers.js";
 import {
   MAKE_DELIVERABLE_CATEGORIES,
   MAKE_FORMAT_STARTERS,
@@ -30,19 +30,19 @@ import {
   parseSlideDeck,
   sheetToCsv,
   toggleResolveDeliverableComment,
-} from "../../lib/make-studio-core.mjs";
+} from "../../research/studio/make-studio.js";
 import {
   getArtifactDownloadInfo,
   makeThreadUid,
   parseArtifactsFromResponse,
   renderMarkdownSafe,
-} from "../../lib/project-core.mjs";
-import { escapeHtml } from "../../lib/studio-core.mjs";
+} from "../../research/studio/project-core.js";
+import { escapeHtml } from "../../research/studio/studio-core.js";
 import {
   getPackRoutineTemplates,
   normalizeRoutineRecord,
   parseNaturalLanguageSchedule,
-} from "../../lib/duet-core.mjs";
+} from "../../research/workspace/duet-core.js";
 import { loadBrowserKeyPool } from "./keys.js";
 import { switchMode } from "./navigation.js";
 import { openBrowserTakeoverModal } from "./takeover-nodes.js";
@@ -813,10 +813,11 @@ export function initAndRenderMake(): void {
           makeShareToken = data.token || "";
           const bar = domEl("makeShareResultBar");
           const link = domEl("makeShareResultLink") as HTMLAnchorElement | null;
-          if (bar && link) {
+          const safeUrl = sanitizeSafeUrl(data.url);
+          if (bar && link && safeUrl) {
             bar.classList.remove("hidden");
-            link.href = data.url;
-            link.textContent = data.url;
+            link.href = safeUrl;
+            link.textContent = safeUrl;
           }
         }
       } catch {}

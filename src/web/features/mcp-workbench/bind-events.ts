@@ -12,12 +12,12 @@ import {
 import { switchMode } from "../navigation.js";
 import { mountSandboxedSrcdocIframe, unmountSandboxedSrcdocIframe } from "../tutor-coding.js";
 import { edgeAuthHeaders, edgeRelayAwareFetch, getUnifiedEdgeEndpoints } from "../tutor-storage.js";
-import { classifyMcpToolAccess } from "../../../lib/mcp-core.mjs";
-import { parseGatewayScopes } from "../../../lib/mcp-identity-gateway-core.mjs";
+import { classifyMcpToolAccess } from "../../../research/mcp/mcp-core.js";
+import { parseGatewayScopes } from "../../../research/mcp/mcp-identity-gateway.js";
 import {
   STUDY_SCAFFOLDING_STAGE_LABELS,
   buildStudyPatchPresets,
-} from "../../../lib/mcp-protocol-core.mjs";
+} from "../../../research/mcp/mcp-protocol.js";
 import {
   type WorkbenchScaffoldingState,
   type WorkbenchRavReport,

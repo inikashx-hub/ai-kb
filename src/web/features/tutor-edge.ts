@@ -1,10 +1,10 @@
 import { appState, edgeClientId, memStore, safeDel, safeGet, safeSet } from "../core/state.js";
 import { domEl } from "../core/helpers.js";
-import { filterPersistableThreads, mergeCloudAndLocalWorkspaceState } from "../../lib/project-core.mjs";
+import { filterPersistableThreads, mergeCloudAndLocalWorkspaceState } from "../../research/studio/project-core.js";
 import {
   computeReconnectBackoffMs,
   shouldTriggerWakeCatchup,
-} from "../../lib/phone-off-cloud-core.mjs";
+} from "../../research/workspace/phone-off-cloud.js";
 import {
   edgeAuthHeaders,
   edgeRelayAwareFetch,

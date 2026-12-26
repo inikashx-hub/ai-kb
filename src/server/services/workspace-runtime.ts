@@ -63,6 +63,7 @@ import {
 import { createAiRuntime } from './ai-runtime.js';
 import { runClosedLoopStudyRavVerification } from './study-rav-runner.js';
 import type { TenantAuthResult } from '../types.js';
+import { logSwallowed } from './error-log.js';
 
 export function createWorkspaceRuntime(deps: {
   getOrchestrator: () => any;
@@ -201,7 +202,7 @@ export function createWorkspaceRuntime(deps: {
         cachedQuotaToday = { tsMs: now, data: parsed && typeof parsed === 'object' ? parsed : null };
         return cachedQuotaToday.data;
       }
-    } catch {}
+    } catch (_err) { logSwallowed('workspace-runtime:L204', _err); }
     cachedQuotaToday = { tsMs: now, data: null };
     return null;
   }
@@ -324,19 +325,19 @@ export function createWorkspaceRuntime(deps: {
         topTopics: rOut?.toolResult?.recurringWeakTopics || [],
         mistakes: rOut?.toolResult?.recentMistakes || [],
       };
-    } catch {}
+    } catch (_err) { logSwallowed('workspace-runtime:L327', _err); }
 
     let ingestedEvents: any[] = Array.isArray(opts.ingestedEvents) ? opts.ingestedEvents : [];
     if (!ingestedEvents.length) {
       try {
         ingestedEvents = wsCtx?.listRecentIngestedEvents?.({ limit: 12, maxAgeMs: 24 * 3_600_000 }) || [];
-      } catch {}
+      } catch (_err) { logSwallowed('workspace-runtime:L333', _err); }
     }
 
     let scheduleDigest: any = null;
     try {
       scheduleDigest = wsCtx?.getScheduleDigest?.() || null;
-    } catch {}
+    } catch (_err) { logSwallowed('workspace-runtime:L339', _err); }
 
     let kgContext = '';
     const effTopic = String(opts.topicScope || cachedTurn?.topicScope || '').trim();
@@ -348,7 +349,7 @@ export function createWorkspaceRuntime(deps: {
           limitEntities: 8,
           limitEpisodes: 6,
         })?.contextText || '';
-    } catch {}
+    } catch (_err) { logSwallowed('workspace-runtime:L351', _err); }
 
     let routines: any[] = [];
     let pendingFollowups: any[] = [];
@@ -359,7 +360,7 @@ export function createWorkspaceRuntime(deps: {
       pendingFollowups = wsCtx?.listFollowups?.({ status: 'pending', limit: 6 }) || [];
       reminders = wsCtx?.listReminders?.({ status: 'pending', limit: 6 }) || [];
       projectMemory = String(wsCtx?.getMeta?.('projectMemory', '') || '');
-    } catch {}
+    } catch (_err) { logSwallowed('workspace-runtime:L362', _err); }
 
     const cal = wsCtx?.getProactiveCalibration?.() || {};
     const focusState = cal?.dndEnabled ? 'dnd' : 'idle';
@@ -731,7 +732,7 @@ export function createWorkspaceRuntime(deps: {
         if (synced?.ok && synced.handles) {
           return synced.handles;
         }
-      } catch {}
+      } catch (_err) { logSwallowed('workspace-runtime:L734', _err); }
     }
     return rawTokens;
   }
@@ -780,7 +781,7 @@ export function createWorkspaceRuntime(deps: {
     let byokKey = '';
     try {
       byokKey = String((await localEdge?.authService?.getWorkspaceByokKey?.(cleanWs)) || '').trim();
-    } catch {}
+    } catch (_err) { logSwallowed('workspace-runtime:L783', _err); }
     if (!byokKey) {
       return { keys: poolKeys, hasByok: false, byokKey: '' };
     }
@@ -813,7 +814,7 @@ export function createWorkspaceRuntime(deps: {
     let wsRecord: any = null;
     try {
       wsRecord = await localEdge?.authService?.getWorkspaceRecord?.(cleanWs);
-    } catch {}
+    } catch (_err) { logSwallowed('workspace-runtime:L816', _err); }
     const activeRunsCount = serverRunStore?.countActiveRunningRunsAsync
       ? await serverRunStore.countActiveRunningRunsAsync({ workspaceId: cleanWs })
       : serverRunStore?.countActiveRunningRuns?.({ workspaceId: cleanWs }) || 0;
@@ -1054,7 +1055,7 @@ export function createWorkspaceRuntime(deps: {
             timeoutMs
           );
         }
-      } catch {}
+      } catch (_err) { logSwallowed('workspace-runtime:L1057', _err); }
     }
     return null;
   }
@@ -1079,7 +1080,7 @@ export function createWorkspaceRuntime(deps: {
       fs.mkdirSync(DEPLOY_PATHS.dataDir, { recursive: true });
       fs.accessSync(DEPLOY_PATHS.dataDir, fs.constants.W_OK);
       dataDirWritable = true;
-    } catch {}
+    } catch (_err) { logSwallowed('workspace-runtime:L1082', _err); }
     const activeAdapter = getActiveServerSandboxAdapter();
     return buildRuntimeReadinessSummary({
       browserCap,
@@ -1258,7 +1259,7 @@ export function createWorkspaceRuntime(deps: {
                 }
               );
             }
-          } catch {}
+          } catch (_err) { logSwallowed('workspace-runtime:L1261', _err); }
         }
         const out = await deps.getOrchestrator().startBackgroundJob(
           {
@@ -1345,7 +1346,7 @@ export function createWorkspaceRuntime(deps: {
               actorUserId: evt.actorUserId || DEFAULT_OWNER_USER_ID,
             }
           );
-        } catch {}
+        } catch (_err) { logSwallowed('workspace-runtime:L1348', _err); }
       },
     });
     configureOAuthStateStore({ coordinator, tenantDb });

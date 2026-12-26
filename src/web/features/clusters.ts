@@ -5,7 +5,7 @@ import {
   isTwinDrillSubject,
   normalizeConfidence,
   verifyTwinDrillAnswer,
-} from "../../lib/studio-core.mjs";
+} from "../../research/studio/studio-core.js";
 import { DATA, SAVED_TRACKS_KEY, appState, isTwinDrillCleared, recordTwinDrillPending, safeGet } from "../core/state.js";
 import { domEl } from "../core/helpers.js";
 import { openKbSearchWithQuery, openProjectTutorWithSeed } from "./search.js";

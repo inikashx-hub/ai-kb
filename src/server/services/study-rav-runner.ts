@@ -83,10 +83,32 @@ interface CachedRavEntry {
   report: StudyRavReport;
 }
 
+const MAX_RAV_CACHE_ENTRIES = 200;
 const ravVerificationCache = new Map<string, CachedRavEntry>();
+
+function setRavCacheEntry(key: string, entry: CachedRavEntry): void {
+  if (ravVerificationCache.has(key)) {
+    ravVerificationCache.delete(key);
+  } else if (ravVerificationCache.size >= MAX_RAV_CACHE_ENTRIES) {
+    const oldest = ravVerificationCache.keys().next().value;
+    if (oldest !== undefined) ravVerificationCache.delete(oldest);
+  }
+  ravVerificationCache.set(key, entry);
+}
 
 export function invalidateRavCache(workspaceId: string, artifactId: string): void {
   ravVerificationCache.delete(`${workspaceId}:${artifactId}`);
+}
+
+export function clearRavCache(workspaceId = ''): void {
+  if (!workspaceId) {
+    ravVerificationCache.clear();
+    return;
+  }
+  const prefix = `${workspaceId}:`;
+  for (const key of ravVerificationCache.keys()) {
+    if (key.startsWith(prefix)) ravVerificationCache.delete(key);
+  }
 }
 
 function getCachedRavReport(workspaceId: string, artifact: StudyArtifactSpec, useVlm: boolean): StudyRavReport | null {
@@ -481,7 +503,7 @@ export async function runClosedLoopStudyRavVerification(opts: {
       maxRevisions: maxRevs,
     });
     if (staticReport.artifact && !simDefect) {
-      ravVerificationCache.set(`${opts.workspaceId}:${staticReport.artifact.id}`, {
+      setRavCacheEntry(`${opts.workspaceId}:${staticReport.artifact.id}`, {
         version: Number(staticReport.artifact.version || 1),
         useVlm: false,
         report: staticReport,
@@ -758,7 +780,7 @@ export async function runClosedLoopStudyRavVerification(opts: {
   };
 
   if (!simDefect) {
-    ravVerificationCache.set(`${opts.workspaceId}:${updatedArtifact.id}`, {
+    setRavCacheEntry(`${opts.workspaceId}:${updatedArtifact.id}`, {
       version: Number(updatedArtifact.version || 1),
       useVlm: Boolean(vlmReview?.used),
       report: finalReport,

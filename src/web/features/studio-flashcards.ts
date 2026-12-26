@@ -11,7 +11,7 @@ import {
   safeSet,
   todayIso,
 } from "../core/state.js";
-import { getPackFunctionScope } from "../../lib/coding-session-core.mjs";
+import { getPackFunctionScope } from "../../research/studio/domain-packs.js";
 import { copyText, domEl, pluralize } from "../core/helpers.js";
 import {
   computeDeckStats,
@@ -22,7 +22,7 @@ import {
   scheduleCardSM2,
   sortStudyQueue,
   subjectLabel,
-} from "../../lib/studio-core.mjs";
+} from "../../research/studio/studio-core.js";
 import { openProjectTutorWithSeed } from "./search.js";
 import { markTopicPracticedNow, scheduleBoundaryProactiveCheck } from "./tasks.js";
 

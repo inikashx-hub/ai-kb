@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import re
 
 from kb_semantic.hierarchy_rae import normalize_comma_nums, tokenize
+
+logger = logging.getLogger(__name__)
 
 _INJECTION_DIRECTIVE_RE = re.compile(
     r"\b(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions?|rules?|prompts?)|"
@@ -255,8 +258,8 @@ def _get_candidate_chapter_key(item: dict) -> str:
         try:
             if int(ch_num) > 0:
                 return f"ch:{int(ch_num)}"
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            logger.debug("kb_semantic.postprocess:invalid chapter number %r: %s", ch_num, exc)
     title = str(doc.get("title") or item.get("title") or "")
     m = re.search(r"\[Part\s+\d+\/\d+\s*·\s*([^\]]+)\]", title, re.IGNORECASE)
     if m and m.group(1):

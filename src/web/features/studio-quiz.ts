@@ -15,7 +15,7 @@ import {
   formatStudyRichText,
   isTwinDrillSubject,
   subjectLabel,
-} from "../../lib/studio-core.mjs";
+} from "../../research/studio/studio-core.js";
 import { openProjectTutorWithSeed } from "./search.js";
 import { stopStudioTimers } from "./navigation.js";
 import {
@@ -173,7 +173,7 @@ export function renderQuizPane(): void {
   const items = getFilteredQuizItems();
   if (!items.length) {
     stage.innerHTML = `<div class="card"><div class="meta">No Daily Brief items available for this filter.</div></div>`;
-    if (sidebar) sidebar.innerHTML = "";
+    if (sidebar) sidebar.replaceChildren();
     renderQuizSummaryBox([]);
     return;
   }
