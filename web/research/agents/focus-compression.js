@@ -182,8 +182,18 @@ export function isFocusKnowledgeTurn(turn = {}) {
     if (cls.isUntrustedExternal)
         return false;
     const parts = Array.isArray(turn?.parts) ? turn.parts : [];
-    return parts.some((p) => typeof p?.text === 'string' &&
-        (p.text.includes('<focus-knowledge>') || p.text === 'Continuing task with consolidated focus memory.'));
+    let hasFocusTag = false;
+    for (const p of parts) {
+        if (typeof p?.text !== 'string')
+            continue;
+        if (/<\s*\/?\s*(?:untrusted[-_]external|untrusted[-_]workspace[-_]signal)/i.test(p.text)) {
+            return false;
+        }
+        if (p.text.includes('<focus-knowledge>') || p.text === 'Continuing task with consolidated focus memory.') {
+            hasFocusTag = true;
+        }
+    }
+    return hasFocusTag;
 }
 function isSummaryBridgeOrAnchor(turn = {}) {
     const parts = Array.isArray(turn?.parts) ? turn.parts : [];
@@ -212,6 +222,13 @@ function normalizeActivePhase(raw) {
         startedAt: clampStr(raw.startedAt || '', 64) || new Date().toISOString(),
     };
 }
+function normalizeFocusOutcome(raw) {
+    const value = String(raw || '').trim().toLowerCase();
+    if (value === 'succeeded' || value === 'partial' || value === 'blocked' || value === 'failed') {
+        return value;
+    }
+    return value ? 'partial' : 'succeeded';
+}
 function normalizeKnowledgeBlock(raw, idx = 0) {
     if (!raw || typeof raw !== 'object')
         return null;
@@ -228,9 +245,7 @@ function normalizeKnowledgeBlock(raw, idx = 0) {
         verifiedFacts: sanitizeStringList(raw.verifiedFacts, { maxItems: 12, maxItemLen: 240 }),
         fileRefs: sanitizeStringList(raw.fileRefs, { maxItems: 16, maxItemLen: 180 }),
         artifactIds: sanitizeStringList(raw.artifactIds, { maxItems: 12, maxItemLen: 80 }),
-        outcome: ['succeeded', 'partial', 'blocked'].includes(String(raw.outcome || '').toLowerCase())
-            ? String(raw.outcome).toLowerCase()
-            : 'succeeded',
+        outcome: normalizeFocusOutcome(raw.outcome),
         startedRound: Math.max(0, Math.round(Number(raw.startedRound) || 0)),
         completedRound: Math.max(0, Math.round(Number(raw.completedRound) || 0)),
         prunedTurnCount: Math.max(0, Math.round(Number(raw.prunedTurnCount) || 0)),
@@ -311,7 +326,16 @@ export function renderFocusKnowledgeBlockMarkdown(knowledgeBlocks = [], activePh
                 break;
         }
     }
-    return text.slice(0, maxChars);
+    const closeTag = '</focus-knowledge>';
+    if (text.length <= maxChars)
+        return text;
+    if (maxChars <= closeTag.length)
+        return closeTag.slice(0, Math.max(0, maxChars));
+    const suffix = `\n${closeTag}`;
+    if (maxChars <= suffix.length)
+        return closeTag;
+    const bodyBudget = maxChars - suffix.length;
+    return `${text.slice(0, bodyBudget).replace(/\s+$/, '')}${suffix}`;
 }
 /**
  * Start a bracketed Focus exploration phase.
@@ -438,9 +462,7 @@ export function consolidateFocusPhase({ focusState = null, toolName = 'complete_
     const verifiedFacts = sanitizeStringList(args?.verifiedFacts, { maxItems: 12, maxItemLen: 240 });
     const fileRefs = sanitizeStringList([...(active?.targetScope || []), ...(Array.isArray(args?.fileRefs) ? args.fileRefs : [])], { maxItems: 16, maxItemLen: 180 });
     const artifactIds = sanitizeStringList(args?.artifactIds, { maxItems: 12, maxItemLen: 80 });
-    const outcome = ['succeeded', 'partial', 'blocked'].includes(String(args?.outcome || '').toLowerCase())
-        ? String(args.outcome).toLowerCase()
-        : 'succeeded';
+    const outcome = normalizeFocusOutcome(args?.outcome);
     const pruneRawLogs = args?.pruneRawLogs !== false;
     const recentKeep = Math.max(0, Math.min(12, Math.round(Number(args?.keepRecentTurns ?? keepRecentTurns) || 0)));
     const tailGuard = Math.max(0, Math.min(msgs.length, Number(protectedTailCount) || 0));

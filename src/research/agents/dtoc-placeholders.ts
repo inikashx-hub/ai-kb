@@ -640,6 +640,13 @@ export function compressToolOutputsToPlaceholdersSync(
           serialized = String(resp || '');
         }
         if (serialized.includes('[[OFFLOAD:') || serialized.includes('[[DTOC:')) return part;
+        if (
+          resp &&
+          typeof resp === 'object' &&
+          (resp._masked === true || (resp.result && typeof resp.result === 'object' && resp.result.masked === true))
+        ) {
+          return part;
+        }
         if (serialized.length <= capBytes) return part;
 
         const toolName = String(part.functionResponse.name || 'tool');
@@ -676,8 +683,10 @@ export function compressToolOutputsToPlaceholdersSync(
             turnIdx,
           });
 
-        const head = serialized.slice(0, 800);
-        const tail = serialized.slice(-400);
+        const maxHead = serialized.length < 2800 ? Math.max(40, Math.floor(serialized.length * 0.14)) : 800;
+        const maxTail = serialized.length < 2800 ? Math.max(24, Math.floor(serialized.length * 0.08)) : 400;
+        const head = serialized.slice(0, Math.min(800, maxHead));
+        const tail = serialized.slice(-Math.min(400, maxTail));
         const marker = formatDtocPlaceholderMarker({
           placeholderId,
           artifactId,
@@ -696,6 +705,24 @@ export function compressToolOutputsToPlaceholdersSync(
           for (const k of ['ok', 'error', 'url', 'title', 'language', 'durationMs', 'path', 'runtime', 'denied']) {
             if (existingResult[k] !== undefined) compactMeta[k] = existingResult[k];
           }
+        }
+        const replacementResponse = {
+          result: {
+            ...compactMeta,
+            offloaded: true,
+            reversiblePlaceholder: true,
+            placeholderId,
+            artifactId,
+            contentHash,
+            bytes: serialized.length,
+            lineCount: structure.lineCount,
+            shapeSummary: structure.shapeSummary,
+            preview,
+          },
+        };
+        const replacementLen = JSON.stringify(replacementResponse).length;
+        if (replacementLen >= serialized.length) {
+          return part;
         }
         const ifcLbl = classifySourceIfcLabel(toolName);
         if (knownArtifactIds.has(artifactId)) {
@@ -750,26 +777,13 @@ export function compressToolOutputsToPlaceholdersSync(
         placeholderIds.push(placeholderId);
 
         offloadedCount += 1;
-        savedBytes += Math.max(0, serialized.length - preview.length);
+        savedBytes += Math.max(0, serialized.length - replacementLen);
         turnMutated = true;
         return {
           ...part,
           functionResponse: {
             ...part.functionResponse,
-            response: {
-              result: {
-                ...compactMeta,
-                offloaded: true,
-                reversiblePlaceholder: true,
-                placeholderId,
-                artifactId,
-                contentHash,
-                bytes: serialized.length,
-                lineCount: structure.lineCount,
-                shapeSummary: structure.shapeSummary,
-                preview,
-              },
-            },
+            response: replacementResponse,
           },
         };
       }
@@ -1296,9 +1310,18 @@ export function extractJsonPathValue(input: any, jsonPath = ''): { ok: boolean; 
       if (typeof cur !== 'object') {
         return { ok: false, error: `Cannot access property "${seg.key}" on primitive value.` };
       }
-      if (!(seg.key in cur)) {
+      if (seg.key === '__proto__' || seg.key === 'constructor' || seg.key === 'prototype') {
+        return { ok: false, error: `Forbidden prototype property "${seg.key}" at path "${pathStr}".` };
+      }
+      if (!Object.prototype.hasOwnProperty.call(cur, seg.key)) {
         // Convenience unwrap: if artifact wraps payload in `{ result: ... }`, fall through automatically on first prop
-        if (si === 0 && cur.result && typeof cur.result === 'object' && seg.key in cur.result) {
+        if (
+          si === 0 &&
+          Object.prototype.hasOwnProperty.call(cur, 'result') &&
+          cur.result &&
+          typeof cur.result === 'object' &&
+          Object.prototype.hasOwnProperty.call(cur.result, seg.key)
+        ) {
           cur = cur.result[seg.key];
           continue;
         }
@@ -1330,11 +1353,19 @@ export function sliceLinesWithRange(
   startLine?: number,
   endLine?: number
 ): { content: string; startLine: number; endLine: number; totalLines: number } {
-  const lines = String(text || '').split('\n');
+  const raw = String(text ?? '');
+  if (!raw.length) {
+    return { content: '', startLine: 0, endLine: 0, totalLines: 0 };
+  }
+  const lines = raw.split('\n');
   const totalLines = lines.length;
-  const start = Math.max(1, Math.min(totalLines || 1, Math.round(Number(startLine) || 1)));
+  const start = Math.max(1, Math.min(totalLines, Math.round(Number(startLine) || 1)));
+  const hasExplicitEnd = endLine !== undefined && endLine !== null && Number.isFinite(Number(endLine));
+  if (hasExplicitEnd && Number(endLine) <= 0) {
+    return { content: '', startLine: start, endLine: 0, totalLines };
+  }
   const defaultEnd = Math.min(totalLines, start + 199);
-  const end = Math.max(start, Math.min(totalLines, Math.round(Number(endLine) || defaultEnd)));
+  const end = Math.max(start, Math.min(totalLines, Math.round(hasExplicitEnd ? Number(endLine) : defaultEnd)));
   const sliced = lines.slice(start - 1, end);
   return {
     content: sliced.join('\n'),
@@ -1342,6 +1373,103 @@ export function sliceLinesWithRange(
     endLine: end,
     totalLines,
   };
+}
+
+function isSafeRegexPattern(source: string): boolean {
+  if (!source || source.length > 120) return false;
+  // Reject backreferences and lookarounds which enable exponential backtracking.
+  if (/\\[1-9]|\\k<|\(\?[=!<]/.test(source)) return false;
+
+  const readRepeatingQuantifier = (idx: number): { isRepeat: boolean; nextIdx: number } => {
+    const ch = source[idx];
+    if (ch === '+' || ch === '*') {
+      let nextIdx = idx + 1;
+      if (source[nextIdx] === '?' || source[nextIdx] === '+') nextIdx += 1;
+      return { isRepeat: true, nextIdx };
+    }
+    if (ch === '{') {
+      const m = source.slice(idx).match(/^\{(\d+)(?:,(\d*))?\}/);
+      if (m) {
+        const min = Number(m[1]);
+        const hasComma = m[2] !== undefined;
+        const max = m[2] === '' ? Infinity : hasComma ? Number(m[2]) : min;
+        let nextIdx = idx + m[0].length;
+        if (source[nextIdx] === '?' || source[nextIdx] === '+') nextIdx += 1;
+        return { isRepeat: max > 1 || min > 1, nextIdx };
+      }
+    }
+    return { isRepeat: false, nextIdx: idx };
+  };
+
+  interface GroupFrame {
+    hasRepeatQuantifier: boolean;
+    hasAlternation: boolean;
+  }
+  const stack: GroupFrame[] = [{ hasRepeatQuantifier: false, hasAlternation: false }];
+  let inCharClass = false;
+  let wildcardRepeatCount = 0;
+
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (inCharClass) {
+      if (ch === ']') inCharClass = false;
+      continue;
+    }
+    if (ch === '[') {
+      inCharClass = true;
+      continue;
+    }
+    if (ch === '(') {
+      stack.push({ hasRepeatQuantifier: false, hasAlternation: false });
+      continue;
+    }
+    if (ch === ')') {
+      if (stack.length <= 1) return false;
+      const frame = stack.pop()!;
+      const quant = readRepeatingQuantifier(i + 1);
+      if (quant.isRepeat) {
+        if (frame.hasRepeatQuantifier || frame.hasAlternation) return false;
+        const parent = stack[stack.length - 1];
+        parent.hasRepeatQuantifier = true;
+        i = quant.nextIdx - 1;
+      } else if (frame.hasRepeatQuantifier) {
+        stack[stack.length - 1].hasRepeatQuantifier = true;
+      }
+      continue;
+    }
+    if (ch === '|') {
+      stack[stack.length - 1].hasAlternation = true;
+      continue;
+    }
+    if (ch === '.') {
+      const quant = readRepeatingQuantifier(i + 1);
+      if (quant.isRepeat) {
+        wildcardRepeatCount += 1;
+        if (wildcardRepeatCount > 2) return false;
+        stack[stack.length - 1].hasRepeatQuantifier = true;
+        i = quant.nextIdx - 1;
+      }
+      continue;
+    }
+    if (ch === '+' || ch === '*' || ch === '{') {
+      const quant = readRepeatingQuantifier(i);
+      if (quant.nextIdx > i) {
+        // Reject stacked quantifiers directly on the same atom (e.g. a++, a*+, a**).
+        const after = source[quant.nextIdx];
+        if (after === '+' || after === '*' || after === '{') return false;
+        if (quant.isRepeat) {
+          stack[stack.length - 1].hasRepeatQuantifier = true;
+        }
+        i = quant.nextIdx - 1;
+      }
+    }
+  }
+
+  return !inCharClass && stack.length === 1;
 }
 
 export function filterLinesByPattern(
@@ -1358,7 +1486,7 @@ export function filterLinesByPattern(
 
   let matcher: (line: string) => boolean;
   const regexMatch = rawPat.match(/^\/(.+)\/([gimsuy]*)$/);
-  if (regexMatch) {
+  if (regexMatch && isSafeRegexPattern(regexMatch[1])) {
     try {
       const flags = regexMatch[2].replace(/[gy]/g, '');
       const re = new RegExp(regexMatch[1], flags || 'i');

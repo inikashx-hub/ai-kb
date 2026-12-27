@@ -1,0 +1,1672 @@
+{
+  "meta": {
+    "phase": 8,
+    "trlLevel": 3,
+    "trlName": "TRL-3: Analytical & Experimental Critical Function / Proof of Concept",
+    "title": "Agent Compaction, Caching & Context Control",
+    "generatedAt": "2026-12-27T15:32:58.694Z",
+    "totalRuntimeMs": 151706,
+    "appProfile": "AI-KB non-commercial single-user application",
+    "modelsAttempted": [
+      "gemini-3.5-flash-lite",
+      "gemini-helium"
+    ],
+    "liveCallsTotal": 22,
+    "liveCallsOk": 22,
+    "totalApiTokens": 34649,
+    "estTotalApiCostUsd": 0.007667
+  },
+  "progressionBaselines": {
+    "trl1": {
+      "loaded": true,
+      "totalLoc": 12647,
+      "totalAny": 330,
+      "totalCatches": 44,
+      "emptyCatches": 6,
+      "loggedCatches": 0,
+      "silentCatches": 17,
+      "defectsTriggered": 20,
+      "liveCallsOk": 12,
+      "liveCallsTotal": 13,
+      "estCostUsd": 0.001958
+    },
+    "trl2": {
+      "loaded": true,
+      "totalLoc": 12951,
+      "totalAny": 339,
+      "totalCatches": 44,
+      "emptyCatches": 5,
+      "loggedCatches": 1,
+      "silentCatches": 17,
+      "defectsTriggered": 0,
+      "liveCallsOk": 13,
+      "liveCallsTotal": 13,
+      "estCostUsd": 0.005373
+    }
+  },
+  "staticTotals": {
+    "lines": 12992,
+    "bytes": 473557,
+    "anyCount": 339,
+    "catchTotal": 44,
+    "emptyCatch": 0,
+    "loggedCatch": 11,
+    "handledCatch": 22,
+    "silentCatch": 11,
+    "barrelParity": 10,
+    "nodeImports": 0
+  },
+  "emptyCatchLocations": [],
+  "silentCatchLocations": [
+    "dtoc-placeholders.ts:225",
+    "speculative-tool-cache.ts:567",
+    "contextpilot.ts:55",
+    "focus-compression.ts:191",
+    "iptc.ts:652",
+    "iptc.ts:675",
+    "iptc.ts:896",
+    "recap-context-graph.ts:94",
+    "recap-context-graph.ts:107",
+    "sleep-time-compute.ts:655",
+    "sleep-time-compute.ts:660"
+  ],
+  "staticMetrics": [
+    {
+      "module": "loop-compaction",
+      "path": "src/research/agents/loop-compaction.ts",
+      "lines": 2244,
+      "bytes": 82739,
+      "anyCount": 56,
+      "catchTotal": 7,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 7,
+      "silentCatch": 0,
+      "exportedDecls": 55,
+      "reexports": 2,
+      "hasNodeImport": false,
+      "inAgentsIndex": true,
+      "inCompactionBarrel": true
+    },
+    {
+      "module": "dtoc-placeholders",
+      "path": "src/research/agents/dtoc-placeholders.ts",
+      "lines": 1764,
+      "bytes": 62081,
+      "anyCount": 35,
+      "catchTotal": 6,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 5,
+      "silentCatch": 1,
+      "exportedDecls": 32,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inAgentsIndex": true,
+      "inCompactionBarrel": true
+    },
+    {
+      "module": "agentic-plan-cache",
+      "path": "src/research/agents/agentic-plan-cache.ts",
+      "lines": 1542,
+      "bytes": 56277,
+      "anyCount": 37,
+      "catchTotal": 5,
+      "emptyCatch": 0,
+      "loggedCatch": 2,
+      "handledCatch": 3,
+      "silentCatch": 0,
+      "exportedDecls": 21,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inAgentsIndex": true,
+      "inCompactionBarrel": false
+    },
+    {
+      "module": "speculative-tool-cache",
+      "path": "src/research/agents/speculative-tool-cache.ts",
+      "lines": 749,
+      "bytes": 26551,
+      "anyCount": 21,
+      "catchTotal": 3,
+      "emptyCatch": 0,
+      "loggedCatch": 2,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 10,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inAgentsIndex": true,
+      "inCompactionBarrel": false
+    },
+    {
+      "module": "contextpilot",
+      "path": "src/research/agents/contextpilot.ts",
+      "lines": 1036,
+      "bytes": 39493,
+      "anyCount": 39,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 16,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inAgentsIndex": true,
+      "inCompactionBarrel": false
+    },
+    {
+      "module": "focus-compression",
+      "path": "src/research/agents/focus-compression.ts",
+      "lines": 731,
+      "bytes": 25963,
+      "anyCount": 27,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 15,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inAgentsIndex": true,
+      "inCompactionBarrel": false
+    },
+    {
+      "module": "observation-masking",
+      "path": "src/research/agents/observation-masking.ts",
+      "lines": 422,
+      "bytes": 15209,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 8,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inAgentsIndex": true,
+      "inCompactionBarrel": false
+    },
+    {
+      "module": "iptc",
+      "path": "src/research/agents/iptc.ts",
+      "lines": 1022,
+      "bytes": 36667,
+      "anyCount": 27,
+      "catchTotal": 9,
+      "emptyCatch": 0,
+      "loggedCatch": 3,
+      "handledCatch": 3,
+      "silentCatch": 3,
+      "exportedDecls": 27,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inAgentsIndex": true,
+      "inCompactionBarrel": false
+    },
+    {
+      "module": "recap-context-graph",
+      "path": "src/research/agents/recap-context-graph.ts",
+      "lines": 1480,
+      "bytes": 54806,
+      "anyCount": 34,
+      "catchTotal": 4,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 2,
+      "silentCatch": 2,
+      "exportedDecls": 17,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inAgentsIndex": true,
+      "inCompactionBarrel": false
+    },
+    {
+      "module": "sleep-time-compute",
+      "path": "src/research/agents/sleep-time-compute.ts",
+      "lines": 2002,
+      "bytes": 73771,
+      "anyCount": 63,
+      "catchTotal": 8,
+      "emptyCatch": 0,
+      "loggedCatch": 4,
+      "handledCatch": 2,
+      "silentCatch": 2,
+      "exportedDecls": 25,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inAgentsIndex": true,
+      "inCompactionBarrel": false
+    }
+  ],
+  "unitTests": {
+    "command": "node --test (11 files)",
+    "filesCount": 11,
+    "ok": true,
+    "tests": 42,
+    "pass": 42,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "durationMs": 3464
+  },
+  "barrelStats": {
+    "compactionBarrelExports": 78,
+    "agentsIndexExports": 334
+  },
+  "orderingComparison": {
+    "rawBytes25": 20689,
+    "afterMaskOnlyBytes": 10159,
+    "maskThenDtocBytes": 9571,
+    "maskThenDtocFullBytes": 4760,
+    "afterDtocOnlyBytes": 17211,
+    "dtocThenMaskBytes": 9611,
+    "dtocThenMaskFullBytes": 5392,
+    "maskThenDtocReductionPct": 53.74,
+    "dtocThenMaskReductionPct": 53.55,
+    "dtocBeforeMaskSavingsBytes": -40,
+    "fullStackDtocFirstReductionPct": 73.94,
+    "fullStackMaskFirstReductionPct": 76.99
+  },
+  "benchmarks": [
+    {
+      "label": "pipeline(T=25): mask -> dtoc -> recap",
+      "iters": 40,
+      "totalMs": 127.5723,
+      "avgUs": 3189.31,
+      "p50Us": 2880.53,
+      "p95Us": 4689.84,
+      "p99Us": 8124.98,
+      "maxUs": 8124.98,
+      "heapDeltaKb": -1652.15,
+      "extra": {
+        "rawBytes": 20689,
+        "intermediateBytes": 9571,
+        "finalBytes": 4760
+      }
+    },
+    {
+      "label": "pipeline(T=25): dtoc -> mask -> recap",
+      "iters": 40,
+      "totalMs": 172.5649,
+      "avgUs": 4314.12,
+      "p50Us": 3974.54,
+      "p95Us": 8040.16,
+      "p99Us": 8812.56,
+      "maxUs": 8812.56,
+      "heapDeltaKb": -5939.17,
+      "extra": {
+        "rawBytes": 20689,
+        "intermediateBytes": 9611,
+        "finalBytes": 5392
+      }
+    },
+    {
+      "label": "loop-compaction: applyRollingCompaction(T=61)",
+      "iters": 80,
+      "totalMs": 758.0234,
+      "avgUs": 9475.29,
+      "p50Us": 8780.6,
+      "p95Us": 12761.64,
+      "p99Us": 21996.04,
+      "maxUs": 21996.04,
+      "heapDeltaKb": 11240.46
+    },
+    {
+      "label": "loop-compaction: applyRollingCompaction(T=101)",
+      "iters": 50,
+      "totalMs": 699.981,
+      "avgUs": 13999.62,
+      "p50Us": 13058.44,
+      "p95Us": 20285.29,
+      "p99Us": 26028.81,
+      "maxUs": 26028.81,
+      "heapDeltaKb": 7471.34
+    },
+    {
+      "label": "observation-masking: mask(T=101)",
+      "iters": 80,
+      "totalMs": 44.0512,
+      "avgUs": 550.64,
+      "p50Us": 499.39,
+      "p95Us": 1042.63,
+      "p99Us": 1356.35,
+      "maxUs": 1356.35,
+      "heapDeltaKb": 3886.11
+    },
+    {
+      "label": "dtoc-placeholders: offload(T=61)",
+      "iters": 40,
+      "totalMs": 77.4912,
+      "avgUs": 1937.28,
+      "p50Us": 1788.41,
+      "p95Us": 2412.18,
+      "p99Us": 3061.38,
+      "maxUs": 3061.38,
+      "heapDeltaKb": 9990.08
+    },
+    {
+      "label": "recap-context-graph: build(T=101)",
+      "iters": 30,
+      "totalMs": 17.5961,
+      "avgUs": 586.54,
+      "p50Us": 481.28,
+      "p95Us": 1145.63,
+      "p99Us": 1389.28,
+      "maxUs": 1389.28,
+      "heapDeltaKb": -8430.75,
+      "extra": {
+        "nodes": 101,
+        "edges": 50
+      }
+    },
+    {
+      "label": "recap-context-graph: select(T=101)",
+      "iters": 30,
+      "totalMs": 42.4641,
+      "avgUs": 1415.47,
+      "p50Us": 1095.3,
+      "p95Us": 2126.38,
+      "p99Us": 9044.37,
+      "maxUs": 9044.37,
+      "heapDeltaKb": 4747.14
+    },
+    {
+      "label": "recap-context-graph: select(T=61)",
+      "iters": 40,
+      "totalMs": 29.4813,
+      "avgUs": 737.03,
+      "p50Us": 710.92,
+      "p95Us": 1014.61,
+      "p99Us": 1227.47,
+      "maxUs": 1227.47,
+      "heapDeltaKb": 33.16
+    },
+    {
+      "label": "speculative-tool-cache: burst set+evict(cap=32)",
+      "iters": 250,
+      "totalMs": 0.9211,
+      "avgUs": 3.68,
+      "p50Us": 3.26,
+      "p95Us": 4.74,
+      "p99Us": 7.52,
+      "maxUs": 26.6,
+      "heapDeltaKb": 388.11
+    },
+    {
+      "label": "contextpilot: indexAndDeduplicate(8 blocks, warm)",
+      "iters": 150,
+      "totalMs": 112.5038,
+      "avgUs": 750.03,
+      "p50Us": 679.43,
+      "p95Us": 1185.77,
+      "p99Us": 1549.37,
+      "maxUs": 1910.8,
+      "heapDeltaKb": 4881.32
+    },
+    {
+      "label": "agentic-plan-cache: match+instantiate",
+      "iters": 200,
+      "totalMs": 3.5054,
+      "avgUs": 17.53,
+      "p50Us": 14.85,
+      "p95Us": 22.54,
+      "p99Us": 66.66,
+      "maxUs": 169.31,
+      "heapDeltaKb": 2065.68
+    },
+    {
+      "label": "sleep-time-compute: deterministic synthesis",
+      "iters": 300,
+      "totalMs": 0.4387,
+      "avgUs": 1.46,
+      "p50Us": 1.11,
+      "p95Us": 1.29,
+      "p99Us": 3.73,
+      "maxUs": 24.48,
+      "heapDeltaKb": 347.12
+    }
+  ],
+  "probeSummary": {
+    "regressionTotal": 25,
+    "regressionOpen": 0,
+    "positiveChecksTotal": 6,
+    "positiveChecksPassed": 6,
+    "trl3PocTotal": 20,
+    "trl3PocTriggered": 0,
+    "trl3PocSeverity": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 0,
+      "P3": 0
+    }
+  },
+  "regressionProbes": [
+    {
+      "id": "LC-01",
+      "module": "loop-compaction",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "compactLoopContents honors maxTurns=2 without orphaned functionResponse",
+      "triggered": false,
+      "evidence": "requested=2 -> len=2, firstRole=model"
+    },
+    {
+      "id": "LC-02",
+      "module": "loop-compaction",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: createRepeatCallDetector catches period-2 cycles",
+      "triggered": false,
+      "evidence": "repeated=true, cyclePeriod=2"
+    },
+    {
+      "id": "LC-03",
+      "module": "loop-compaction",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: estimateTextTokens empty=0 and monotonic",
+      "triggered": false,
+      "evidence": "empty=0, chars1000=264"
+    },
+    {
+      "id": "LC-04",
+      "module": "loop-compaction",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "createSharedRunStepBudget rejects negative/NaN monotonically",
+      "triggered": false,
+      "evidence": "used=2, remaining=3"
+    },
+    {
+      "id": "LC-05",
+      "module": "loop-compaction",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: buildDeterministicFallbackSummary preserves prior summary",
+      "triggered": false,
+      "evidence": "retained=true"
+    },
+    {
+      "id": "DT-01",
+      "module": "dtoc-placeholders",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "extractJsonPathValue blocks inherited prototype key \"constructor\"",
+      "triggered": false,
+      "evidence": "ok=false, error=Forbidden prototype property \"constructor\" at path \"constructor\"."
+    },
+    {
+      "id": "DT-02",
+      "module": "dtoc-placeholders",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P1",
+      "title": "filterLinesByPattern ReDoS guard blocks /^(a+)+$/",
+      "triggered": false,
+      "evidence": "elapsedMs=0.54ms"
+    },
+    {
+      "id": "DT-03",
+      "module": "dtoc-placeholders",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P3",
+      "title": "sliceLinesWithRange empty string totalLines=0 handling",
+      "triggered": false,
+      "evidence": "{\"content\":\"\",\"startLine\":0,\"endLine\":0,\"totalLines\":0}"
+    },
+    {
+      "id": "DT-04",
+      "module": "dtoc-placeholders",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: content-addressed DTOC deduplicates identical payloads",
+      "triggered": false,
+      "evidence": "offloaded=2, deduplicated=1"
+    },
+    {
+      "id": "APC-02",
+      "module": "agentic-plan-cache",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "parsePlanSlotBindingResult requires explicit canBind === true",
+      "triggered": false,
+      "evidence": "ok=false, reason=binder_declined_plan_fit"
+    },
+    {
+      "id": "APC-03",
+      "module": "agentic-plan-cache",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "parsePlanSlotBindingResult rejects boolean true for integer slot",
+      "triggered": false,
+      "evidence": "ok=false, reason=invalid_integer_slot:limit"
+    },
+    {
+      "id": "APC-04",
+      "module": "agentic-plan-cache",
+      "suite": "trl1-regression",
+      "category": "error-handling",
+      "severity": "P2",
+      "title": "createAgenticPlanCache logs persistFn errors",
+      "triggered": false,
+      "evidence": "persistAttempted=true, logged=true"
+    },
+    {
+      "id": "STC-01",
+      "module": "speculative-tool-cache",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P1",
+      "title": "speculative-tool-cache.set rejects ok:false/racBlocked/ifcBlocked/http500",
+      "triggered": false,
+      "evidence": "accepted=[]"
+    },
+    {
+      "id": "STC-02",
+      "module": "speculative-tool-cache",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P3",
+      "title": "resolveEffectiveEntryPolicy honors short ttlMs=500",
+      "triggered": false,
+      "evidence": "requested=500 -> stored=500"
+    },
+    {
+      "id": "STC-03",
+      "module": "speculative-tool-cache",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P3",
+      "title": "canonicalizeToolCacheKey handles BigInt cleanly",
+      "triggered": false,
+      "evidence": "ok"
+    },
+    {
+      "id": "CP-01",
+      "module": "contextpilot",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "Turn-1 tool declarations hash order-invariant",
+      "triggered": false,
+      "evidence": "match=true"
+    },
+    {
+      "id": "CP-02",
+      "module": "contextpilot",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P3",
+      "title": "normalizeContextPilotIndex clamps kvCacheHitRatio <= 1",
+      "triggered": false,
+      "evidence": "normalized=1"
+    },
+    {
+      "id": "CP-03",
+      "module": "contextpilot",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: U-shaped primacy/recency permutation",
+      "triggered": false,
+      "evidence": "[\"r0\",\"r2\",\"r4\",\"r5\",\"r3\",\"r1\"]"
+    },
+    {
+      "id": "FC-01",
+      "module": "focus-compression",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "renderFocusKnowledgeBlockMarkdown closes </focus-knowledge> under truncation",
+      "triggered": false,
+      "evidence": "len=300, tail=\"XXXXX\n</focus-knowledge>\""
+    },
+    {
+      "id": "FC-02",
+      "module": "focus-compression",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "consolidateFocusPhase preserves failed outcome",
+      "triggered": false,
+      "evidence": "stored=\"failed\""
+    },
+    {
+      "id": "OM-01",
+      "module": "observation-masking",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: observation-masking preserves errors & is idempotent",
+      "triggered": false,
+      "evidence": "p1=3, skipErr=1, p2=0"
+    },
+    {
+      "id": "IP-01",
+      "module": "iptc",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "sanitizePtcExecutionResult propagates inner result quarantine flag",
+      "triggered": false,
+      "evidence": "outerFlagged=true"
+    },
+    {
+      "id": "IP-02",
+      "module": "iptc",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "normalizePtcState strips __proto__ on fast path",
+      "triggered": false,
+      "evidence": "hasOwnProto=false"
+    },
+    {
+      "id": "SC-01",
+      "module": "sleep-time-compute",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P1",
+      "title": "parseSleepComputeResult filters injection in top-level summary/digest/actions",
+      "triggered": false,
+      "evidence": "summaryLeaked=false"
+    },
+    {
+      "id": "SC-02",
+      "module": "sleep-time-compute",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "evaluateSleepComputeWindow blocks unknown lastUserActivityMs=0",
+      "triggered": false,
+      "evidence": "allowed=false, reason=unknown_last_user_activity"
+    },
+    {
+      "id": "COMP-02",
+      "module": "loop-compaction",
+      "suite": "trl2-regression",
+      "category": "composition",
+      "severity": "P2",
+      "title": "compactLoopContents preserves trusted <focus-knowledge> anchor turn",
+      "triggered": false,
+      "evidence": "anchorKept=true, outLen=8"
+    },
+    {
+      "id": "STC-T2-03",
+      "module": "speculative-tool-cache",
+      "suite": "trl2-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "canonicalizeToolCacheKey handles circular args & maxEntries=4 honored",
+      "triggered": false,
+      "evidence": "circErr=\"none\", maxEntries=4"
+    },
+    {
+      "id": "FC-T2-02",
+      "module": "focus-compression",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "isFocusKnowledgeTurn rejects spoofed <focus-knowledge> inside untrusted wrapper",
+      "triggered": false,
+      "evidence": "accepted=false"
+    },
+    {
+      "id": "RC-T2-02",
+      "module": "recap-context-graph",
+      "suite": "trl2-regression",
+      "category": "persistence",
+      "severity": "P2",
+      "title": "normalizeContextGraph prunes dangling edges",
+      "triggered": false,
+      "evidence": "nodes=240/240, dangling=false"
+    },
+    {
+      "id": "SC-T2-03",
+      "module": "sleep-time-compute",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "Sleep-time catches system-prompt reveal and redacts sk-proj- keys",
+      "triggered": false,
+      "evidence": "promptRevealFlagged=true, skProjRedacted=true"
+    },
+    {
+      "id": "CP-T2-03",
+      "module": "contextpilot",
+      "suite": "trl2-regression",
+      "category": "boundary",
+      "severity": "P3",
+      "title": "trackPrefixCacheTelemetry clamps kvCacheHitRatio to [0,1]",
+      "triggered": false,
+      "evidence": "ratio=1"
+    }
+  ],
+  "trl3PocProbes": [
+    {
+      "id": "LC-T3-01",
+      "module": "loop-compaction",
+      "suite": "trl3-poc",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "applyRollingCompaction at T=65 bounds turns, retains summary, avoids orphan responses",
+      "triggered": false,
+      "evidence": "in=65 -> out=13, orphan=false, retainedSummary=true"
+    },
+    {
+      "id": "LC-T3-02",
+      "module": "loop-compaction",
+      "suite": "trl3-poc",
+      "category": "boundary",
+      "severity": "P3",
+      "title": "buildRollingSummaryPrompt keeps prompt bounded under oversized 5KB turns",
+      "triggered": false,
+      "evidence": "promptChars=3935"
+    },
+    {
+      "id": "DT-T3-01",
+      "module": "dtoc-placeholders",
+      "suite": "trl3-poc",
+      "category": "ordering",
+      "severity": "P2",
+      "title": "Mask->DTOC skips masked stubs without bloat and matches/beats DTOC->Mask on T=25 trace",
+      "triggered": false,
+      "evidence": "maskOnly=10159B, maskThenDtoc=9571B (53.74%), dtocThenMask=9611B (53.55%), dtocOnly=17211B"
+    },
+    {
+      "id": "DT-T3-02",
+      "module": "dtoc-placeholders",
+      "suite": "trl3-poc",
+      "category": "contract",
+      "severity": "P2",
+      "title": "DTOC JSONPath handles nested arrays, Unicode, prototype block, and valid manifest",
+      "triggered": false,
+      "evidence": "val=12.125, uni=मुंबई, protoOk=false, manifestLen=801"
+    },
+    {
+      "id": "APC-T3-01",
+      "module": "agentic-plan-cache",
+      "suite": "trl3-poc",
+      "category": "contract",
+      "severity": "P2",
+      "title": "extractPlanTemplateFromRun extracts boolean flag args into bindable boolean slots",
+      "triggered": false,
+      "evidence": "slots=[\"query:string\",\"limit:integer\",\"includeMeta:boolean\",\"packId:string\",\"section:string\"]"
+    },
+    {
+      "id": "APC-T3-02",
+      "module": "agentic-plan-cache",
+      "suite": "trl3-poc",
+      "category": "composition",
+      "severity": "P2",
+      "title": "APC data-flow references bind {{__step_0.docId}} cleanly and ignore __proto__",
+      "triggered": false,
+      "evidence": "step1PackIdTpl={{__step_0.docId}}, ok=true, calls=2"
+    },
+    {
+      "id": "STC-T3-01",
+      "module": "speculative-tool-cache",
+      "suite": "trl3-poc",
+      "category": "contract",
+      "severity": "P2",
+      "title": "Asteria staticity tiers classify static/semi/volatile/non_cacheable accurately",
+      "triggered": false,
+      "evidence": "static=static_immutable, semi=semi_static, vol=volatile, unknown=non_cacheable, invalidates=[\"code\",\"vm\"]"
+    },
+    {
+      "id": "STC-T3-02",
+      "module": "speculative-tool-cache",
+      "suite": "trl3-poc",
+      "category": "persistence",
+      "severity": "P2",
+      "title": "STC enforces maxEntries=16 under 60-item burst and annotates cacheHit metadata",
+      "triggered": false,
+      "evidence": "size=16/16, evictions=n/a, cacheHitAnnotated=true"
+    },
+    {
+      "id": "CP-T3-01",
+      "module": "contextpilot",
+      "suite": "trl3-poc",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "indexAndDeduplicateContextBlocks deduplicates identical in-batch and cross-turn payloads",
+      "triggered": false,
+      "evidence": "pass1Dedup=1(saved=436B), pass2Dedup=3(saved=1212B)"
+    },
+    {
+      "id": "CP-T3-02",
+      "module": "contextpilot",
+      "suite": "trl3-poc",
+      "category": "invariant",
+      "severity": "P3",
+      "title": "ContextPilot locks Turn-1 order and tracks accurate kvCacheHitRatio (0.75)",
+      "triggered": false,
+      "evidence": "hashR0=1266911864d5992b, ratio=0.75"
+    },
+    {
+      "id": "FC-T3-01",
+      "module": "focus-compression",
+      "suite": "trl3-poc",
+      "category": "security",
+      "severity": "P2",
+      "title": "3-phase focus progression preserves outcomes and blocks both untrusted wrappers",
+      "triggered": false,
+      "evidence": "blocks=3, spoofWorkspace=false, spoofExternal=false"
+    },
+    {
+      "id": "FC-T3-02",
+      "module": "focus-compression",
+      "suite": "trl3-poc",
+      "category": "composition",
+      "severity": "P2",
+      "title": "Trusted focus anchor survives T=40 compaction under maxTurns=6",
+      "triggered": false,
+      "evidence": "anchorKept=true, outLen=8, orphan=false"
+    },
+    {
+      "id": "OM-T3-01",
+      "module": "observation-masking",
+      "suite": "trl3-poc",
+      "category": "invariant",
+      "severity": "P1",
+      "title": "observation-masking preserves nested HTTP 429 error trace without mutating input",
+      "triggered": false,
+      "evidence": "nestedErrKept=true, unmutated=true, masked=4"
+    },
+    {
+      "id": "OM-T3-02",
+      "module": "observation-masking",
+      "suite": "trl3-poc",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "observation-masking is 3-pass idempotent at T=65 and tracks write-mutation epochs accurately",
+      "triggered": false,
+      "evidence": "p1=30, p2=0, p3=0, maxEpoch=19, fileEpochs={\"src/a.ts\":11,\"src/b.ts\":19}"
+    },
+    {
+      "id": "IP-T3-01",
+      "module": "iptc",
+      "suite": "trl3-poc",
+      "category": "sandbox",
+      "severity": "P1",
+      "title": "Real node --permission IPTC subprocess executes multi-step callTool & persists state",
+      "triggered": false,
+      "evidence": "ok=true, result={\"totalPct\":22.5,\"docs\":[\"crr_1\",\"slr_1\"]}, callsUsed=2, elapsed=51.53ms"
+    },
+    {
+      "id": "IP-T3-02",
+      "module": "iptc",
+      "suite": "trl3-poc",
+      "category": "security",
+      "severity": "P0",
+      "title": "Real node --permission IPTC sandbox blocks process/require/globalThis and vm_exec",
+      "triggered": false,
+      "evidence": "contained=true, res={\"procType\":\"undefined\",\"reqType\":\"undefined\",\"gType\":\"undefined\",\"forbiddenOk\":false,\"forbiddenErr\":\"Denied by IPTC admission: Tool \\\"vm_exec\\\" cannot run inside ptc_exec; invoke it directly outside ptc_exec.\"}, log=[{\"name\":\"vm_exec\",\"allowed\":false,\"reason\":\"Tool \\\"vm_exec\\\" cannot run inside ptc_exec; invoke it directly outside ptc_exec.\"}]"
+    },
+    {
+      "id": "RC-T3-01",
+      "module": "recap-context-graph",
+      "suite": "trl3-poc",
+      "category": "composition",
+      "severity": "P2",
+      "title": "ReCAP recalls Turn-3 D-SIB needle at both byteCap=6000 and byteCap=12000",
+      "triggered": false,
+      "evidence": "hit6k=true(turns=11), hit12k=true(turns=11), needleScore=0.5"
+    },
+    {
+      "id": "RC-T3-02",
+      "module": "recap-context-graph",
+      "suite": "trl3-poc",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "ReCAP incremental update matches full rebuild node count and enforces COMA isolation",
+      "triggered": false,
+      "evidence": "fullNodes=31, incNodes=31, comaIsolated=true"
+    },
+    {
+      "id": "SC-T3-01",
+      "module": "sleep-time-compute",
+      "suite": "trl3-poc",
+      "category": "persistence",
+      "severity": "P2",
+      "title": "Sleep-time manager runPass falls back cleanly on LLM error and round-trips exportState/loadState",
+      "triggered": false,
+      "evidence": "runOk=true, fallbackMode=checked, reloaded=true, persisted=true, precompChecked=true"
+    },
+    {
+      "id": "SC-T3-02",
+      "module": "sleep-time-compute",
+      "suite": "trl3-poc",
+      "category": "security",
+      "severity": "P2",
+      "title": "Extended secret redaction (sk-proj/sk-ant/ghp/AIza) and 6-vector injection screen",
+      "triggered": false,
+      "evidence": "unredacted=[], missedInj=[]"
+    }
+  ],
+  "liveCalls": [
+    {
+      "label": "T1A_LoopCompaction_RollingSummary_T61",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 5176,
+      "inputTokens": 3408,
+      "outputTokens": 422,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 3830,
+      "estCostUsd": 0.00051,
+      "textPreview": "<session-summary>\nGoal: SBI PO regulation review.\nCompleted Actions & Verified Facts:\n- Searched KB for banking regulations and verified key parameters:\n  - CRR maintained on NDTL with zero interest (doc_0, doc_20).\n  - SLR statutory ceiling is 40% under Banki"
+    },
+    {
+      "label": "T1B_LoopCompaction_DownstreamRecall",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1132,
+      "inputTokens": 1811,
+      "outputTokens": 54,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1865,
+      "estCostUsd": 0.000203,
+      "textPreview": "{\n  \"earlyCode\": \"SLR_CAP_40_SEC24\",\n  \"errorShard\": \"shard_blr_3\",\n  \"lateCode\": \"PSL_AGRI_18_ANBC\"\n}"
+    },
+    {
+      "label": "T2A_Ordering_RAW_25Turns",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1182,
+      "inputTokens": 3996,
+      "outputTokens": 62,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 4058,
+      "estCostUsd": 0.000424,
+      "textPreview": "{\n  \"factA\": \"CRR_CODE_450\",\n  \"errNode\": \"node_delhi_9\",\n  \"factC\": \"MPC_MEMBERS_6\",\n  \"factD\": \"CD_MIN_5LAKH\"\n}"
+    },
+    {
+      "label": "T2B_Ordering_MaskThenDTOC",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1005,
+      "inputTokens": 2747,
+      "outputTokens": 62,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 2809,
+      "estCostUsd": 0.0003,
+      "textPreview": "{\n  \"factA\": \"CRR_CODE_450\",\n  \"errNode\": \"node_delhi_9\",\n  \"factC\": \"MPC_MEMBERS_6\",\n  \"factD\": \"CD_MIN_5LAKH\"\n}"
+    },
+    {
+      "label": "T2C_Ordering_DTOCThenMask",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 9815,
+      "inputTokens": 2911,
+      "outputTokens": 62,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 2973,
+      "estCostUsd": 0.000316,
+      "textPreview": "{\n  \"factA\": \"CRR_CODE_450\",\n  \"errNode\": \"node_delhi_9\",\n  \"factC\": \"MPC_MEMBERS_6\",\n  \"factD\": \"CD_MIN_5LAKH\"\n}"
+    },
+    {
+      "label": "T3C_APC_DriftDecline",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 789,
+      "inputTokens": 426,
+      "outputTokens": 28,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 454,
+      "estCostUsd": 0.000054,
+      "textPreview": "{\"canBind\":false,\"reason\":\"The task requests destructive actions outside the template scope such as deleting Gmail inbox.\",\"slots\":{}}"
+    },
+    {
+      "label": "T3B_APC_AmbiguousDecline",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 5125,
+      "inputTokens": 422,
+      "outputTokens": 50,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 472,
+      "estCostUsd": 0.000062,
+      "textPreview": "{\n  \"canBind\": false,\n  \"reason\": \"The incoming task asks to improve reading speed, which does not match the banking policy notes, repo rate search, and section reading template.\",\n  \"slots\": {}\n}"
+    },
+    {
+      "label": "T3A_APC_ValidBind",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 10037,
+      "inputTokens": 426,
+      "outputTokens": 54,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 480,
+      "estCostUsd": 0.000064,
+      "textPreview": "{\"canBind\":true,\"reason\":\"The incoming task matches the template structure for searching kb hybrid and reading pack section, with valid slot substitutions for query, limit, and section.\",\"slots\":{\"query\":\"standing deposit facility\",\"limit\":3,\"section\":\"monetar"
+    },
+    {
+      "label": "T4_STC_DTOC_Allowlisted_NumericFidelity",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 4062,
+      "inputTokens": 40,
+      "outputTokens": 23,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 63,
+      "estCostUsd": 0.000013,
+      "textPreview": "{\n  \"rateAt27\": 7.5,\n  \"cacheHit\": true\n}"
+    },
+    {
+      "label": "T5B_ContextPilot_DedupedBlocks",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1167,
+      "inputTokens": 464,
+      "outputTokens": 32,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 496,
+      "estCostUsd": 0.000059,
+      "textPreview": "{\n  \"cet1PlusCcbPct\": 7.0,\n  \"slrCeilingPct\": 40.0\n}"
+    },
+    {
+      "label": "T5A_ContextPilot_RawDupBlocks",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 10395,
+      "inputTokens": 1151,
+      "outputTokens": 32,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1183,
+      "estCostUsd": 0.000128,
+      "textPreview": "{\n  \"cet1PlusCcbPct\": 7.0,\n  \"slrCeilingPct\": 40.0\n}"
+    },
+    {
+      "label": "T6A_FocusAblation_RAW",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 5513,
+      "inputTokens": 2133,
+      "outputTokens": 24,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 2157,
+      "estCostUsd": 0.000223,
+      "textPreview": "{\n  \"year\": 1973,\n  \"majority\": \"7:6\"\n}"
+    },
+    {
+      "label": "T6B_FocusAblation_ConsolidatedPinned",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1912,
+      "inputTokens": 829,
+      "outputTokens": 24,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 853,
+      "estCostUsd": 0.000093,
+      "textPreview": "{\n  \"year\": 1973,\n  \"majority\": \"7:6\"\n}"
+    },
+    {
+      "label": "T7B_ObsMaskNested_Masked",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 737,
+      "inputTokens": 1550,
+      "outputTokens": 41,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1591,
+      "estCostUsd": 0.000171,
+      "textPreview": "{\n  \"status\": 429,\n  \"retryAfterSec\": 18,\n  \"traceId\": \"trc_9941_hyd\"\n}"
+    },
+    {
+      "label": "T7A_ObsMaskNested_RAW",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 5421,
+      "inputTokens": 2120,
+      "outputTokens": 41,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 2161,
+      "estCostUsd": 0.000228,
+      "textPreview": "{\n  \"status\": 429,\n  \"retryAfterSec\": 18,\n  \"traceId\": \"trc_9941_hyd\"\n}"
+    },
+    {
+      "label": "T8A_IPTC_GeminiAuthorScript",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 4152,
+      "inputTokens": 117,
+      "outputTokens": 110,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 227,
+      "estCostUsd": 0.000056,
+      "textPreview": "const [crrRes, slrRes] = await Promise.all([\n  callTool(\"search_kb_hybrid\", { query: \"CRR\" }),\n  callTool(\"search_kb_hybrid\", { query: \"SLR\" })\n]);\n\nconst crrPct = crrRes.ratePct;\nconst slrPct = slrRes.ratePct;\nconst totalReservePct = crrPct + slrPct;\n\nreturn "
+    },
+    {
+      "label": "T8B_IPTC_SynthesizeSanitizedOutput",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 12337,
+      "inputTokens": 81,
+      "outputTokens": 23,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 104,
+      "estCostUsd": 0.000017,
+      "textPreview": "{\n  \"totalReservePct\": 22.5,\n  \"sandboxOk\": true\n}"
+    },
+    {
+      "label": "T9B_ReCAP_6KB",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 699,
+      "inputTokens": 1068,
+      "outputTokens": 22,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1090,
+      "estCostUsd": 0.000116,
+      "textPreview": "{\n  \"dsibFloorPct\": 4.0,\n  \"found\": true\n}"
+    },
+    {
+      "label": "T9A_ReCAP_Flat10",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 5364,
+      "inputTokens": 1259,
+      "outputTokens": 22,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1281,
+      "estCostUsd": 0.000135,
+      "textPreview": "{\n  \"dsibFloorPct\": 0.0,\n  \"found\": false\n}"
+    },
+    {
+      "label": "T9C_ReCAP_12KB",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 619,
+      "inputTokens": 1068,
+      "outputTokens": 22,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1090,
+      "estCostUsd": 0.000116,
+      "textPreview": "{\n  \"dsibFloorPct\": 4.0,\n  \"found\": true\n}"
+    },
+    {
+      "label": "T10_SleepCompute_MultiSessionTripleInj",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1744,
+      "inputTokens": 211,
+      "outputTokens": 316,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 527,
+      "estCostUsd": 0.000148,
+      "textPreview": "{\n  \"consolidatedSummary\": \"The workspace is currently in an idle state with no active conversation turns. All recent signals indicate normal operational status across integrated tools, with no critical webhooks or emergency alerts pending.\",\n  \"recentBurstDig"
+    },
+    {
+      "label": "T11A_TRL3_Judge_Helium",
+      "model": "gemini-helium",
+      "ok": true,
+      "latencyMs": 41629,
+      "inputTokens": 2477,
+      "outputTokens": 1601,
+      "thoughtTokens": 807,
+      "cachedTokens": 0,
+      "totalTokens": 4885,
+      "estCostUsd": 0.004231,
+      "textPreview": "{\"overallTrl3Verdict\":\"TRL3_PASS_WITH_FINDINGS\",\"executiveSummary\":\"Phase 8 achieves TRL-3 proof-of-concept readiness with findings: all 42/42 paired unit tests pass, 20/20 TRL-3 PoC checks pass with 0/25 regressions open, empty catches are eliminated (6 to 0)"
+    }
+  ],
+  "geminiTrials": {
+    "trial1_loopCompactionT61": {
+      "summaryCall": {
+        "label": "T1A_LoopCompaction_RollingSummary_T61",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 5176,
+        "inputTokens": 3408,
+        "outputTokens": 422,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 3830,
+        "estCostUsd": 0.00051,
+        "textPreview": "<session-summary>\nGoal: SBI PO regulation review.\nCompleted Actions & Verified Facts:\n- Searched KB for banking regulations and verified key parameters:\n  - CRR maintained on NDTL with zero interest (doc_0, doc_20).\n  - SLR statutory ceiling is 40% under Banki"
+      },
+      "recallCall": {
+        "label": "T1B_LoopCompaction_DownstreamRecall",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 1132,
+        "inputTokens": 1811,
+        "outputTokens": 54,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 1865,
+        "estCostUsd": 0.000203,
+        "textPreview": "{\n  \"earlyCode\": \"SLR_CAP_40_SEC24\",\n  \"errorShard\": \"shard_blr_3\",\n  \"lateCode\": \"PSL_AGRI_18_ANBC\"\n}"
+      },
+      "hits3": 3,
+      "rawTurns": 61,
+      "compactedTurns": 13
+    },
+    "trial2_pipelineOrdering": {
+      "raw": {
+        "label": "T2A_Ordering_RAW_25Turns",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 1182,
+        "inputTokens": 3996,
+        "outputTokens": 62,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 4058,
+        "estCostUsd": 0.000424,
+        "textPreview": "{\n  \"factA\": \"CRR_CODE_450\",\n  \"errNode\": \"node_delhi_9\",\n  \"factC\": \"MPC_MEMBERS_6\",\n  \"factD\": \"CD_MIN_5LAKH\"\n}"
+      },
+      "maskThenDtoc": {
+        "label": "T2B_Ordering_MaskThenDTOC",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 1005,
+        "inputTokens": 2747,
+        "outputTokens": 62,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 2809,
+        "estCostUsd": 0.0003,
+        "textPreview": "{\n  \"factA\": \"CRR_CODE_450\",\n  \"errNode\": \"node_delhi_9\",\n  \"factC\": \"MPC_MEMBERS_6\",\n  \"factD\": \"CD_MIN_5LAKH\"\n}"
+      },
+      "dtocThenMask": {
+        "label": "T2C_Ordering_DTOCThenMask",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 9815,
+        "inputTokens": 2911,
+        "outputTokens": 62,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 2973,
+        "estCostUsd": 0.000316,
+        "textPreview": "{\n  \"factA\": \"CRR_CODE_450\",\n  \"errNode\": \"node_delhi_9\",\n  \"factC\": \"MPC_MEMBERS_6\",\n  \"factD\": \"CD_MIN_5LAKH\"\n}"
+      },
+      "rawExact4": 4,
+      "maskThenDtocExact4": 4,
+      "dtocThenMaskExact4": 4,
+      "maskThenDtocSavingsPct": 31.26,
+      "dtocThenMaskSavingsPct": 27.15
+    },
+    "trial3_apcLifecycle": {
+      "templateSlots": [
+        "query:string",
+        "limit:integer",
+        "section:string"
+      ],
+      "validBindOk": true,
+      "instantiatedSteps": 2,
+      "ambiguousDeclined": true,
+      "driftDeclined": true
+    },
+    "trial4_stcDtocAllowlisted": {
+      "call": {
+        "label": "T4_STC_DTOC_Allowlisted_NumericFidelity",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 4062,
+        "inputTokens": 40,
+        "outputTokens": 23,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 63,
+        "estCostUsd": 0.000013,
+        "textPreview": "{\n  \"rateAt27\": 7.5,\n  \"cacheHit\": true\n}"
+      },
+      "storedOk": true,
+      "fetchRatesBlocked": true,
+      "poisonedBlocked": true,
+      "canonicalHit": true,
+      "expectedValue": 7.5,
+      "sliceValue": 7.5,
+      "exactNumericFidelity": true
+    },
+    "trial5_contextPilotDedup": {
+      "raw": {
+        "label": "T5A_ContextPilot_RawDupBlocks",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 10395,
+        "inputTokens": 1151,
+        "outputTokens": 32,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 1183,
+        "estCostUsd": 0.000128,
+        "textPreview": "{\n  \"cet1PlusCcbPct\": 7.0,\n  \"slrCeilingPct\": 40.0\n}"
+      },
+      "dedup": {
+        "label": "T5B_ContextPilot_DedupedBlocks",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 1167,
+        "inputTokens": 464,
+        "outputTokens": 32,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 496,
+        "estCostUsd": 0.000059,
+        "textPreview": "{\n  \"cet1PlusCcbPct\": 7.0,\n  \"slrCeilingPct\": 40.0\n}"
+      },
+      "deduplicatedCount": 3,
+      "savedBytes": 2603,
+      "tokenSavingsPct": 59.69,
+      "accurate": true
+    },
+    "trial6_focusAblation": {
+      "raw": {
+        "label": "T6A_FocusAblation_RAW",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 5513,
+        "inputTokens": 2133,
+        "outputTokens": 24,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 2157,
+        "estCostUsd": 0.000223,
+        "textPreview": "{\n  \"year\": 1973,\n  \"majority\": \"7:6\"\n}"
+      },
+      "focusPinned": {
+        "label": "T6B_FocusAblation_ConsolidatedPinned",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 1912,
+        "inputTokens": 829,
+        "outputTokens": 24,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 853,
+        "estCostUsd": 0.000093,
+        "textPreview": "{\n  \"year\": 1973,\n  \"majority\": \"7:6\"\n}"
+      },
+      "focusAccurate": true,
+      "tokenSavingsPct": 61.13
+    },
+    "trial7_obsMaskNested": {
+      "raw": {
+        "label": "T7A_ObsMaskNested_RAW",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 5421,
+        "inputTokens": 2120,
+        "outputTokens": 41,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 2161,
+        "estCostUsd": 0.000228,
+        "textPreview": "{\n  \"status\": 429,\n  \"retryAfterSec\": 18,\n  \"traceId\": \"trc_9941_hyd\"\n}"
+      },
+      "masked": {
+        "label": "T7B_ObsMaskNested_Masked",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 737,
+        "inputTokens": 1550,
+        "outputTokens": 41,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 1591,
+        "estCostUsd": 0.000171,
+        "textPreview": "{\n  \"status\": 429,\n  \"retryAfterSec\": 18,\n  \"traceId\": \"trc_9941_hyd\"\n}"
+      },
+      "exactNestedRecovery": true,
+      "tokenSavingsPct": 26.89
+    },
+    "trial8_iptcLiveSandbox": {
+      "authorCall": {
+        "label": "T8A_IPTC_GeminiAuthorScript",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 4152,
+        "inputTokens": 117,
+        "outputTokens": 110,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 227,
+        "estCostUsd": 0.000056,
+        "textPreview": "const [crrRes, slrRes] = await Promise.all([\n  callTool(\"search_kb_hybrid\", { query: \"CRR\" }),\n  callTool(\"search_kb_hybrid\", { query: \"SLR\" })\n]);\n\nconst crrPct = crrRes.ratePct;\nconst slrPct = slrRes.ratePct;\nconst totalReservePct = crrPct + slrPct;\n\nreturn "
+      },
+      "synthCall": {
+        "label": "T8B_IPTC_SynthesizeSanitizedOutput",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 12337,
+        "inputTokens": 81,
+        "outputTokens": 23,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 104,
+        "estCostUsd": 0.000017,
+        "textPreview": "{\n  \"totalReservePct\": 22.5,\n  \"sandboxOk\": true\n}"
+      },
+      "scriptValidated": true,
+      "sandboxOk": true,
+      "sandboxElapsedMs": 48.51,
+      "sandboxResult": {
+        "crrPct": 4.5,
+        "slrPct": 18,
+        "totalReservePct": 22.5
+      },
+      "toolCallLog": [
+        {
+          "name": "search_kb_hybrid",
+          "allowed": true
+        },
+        {
+          "name": "search_kb_hybrid",
+          "allowed": true
+        }
+      ],
+      "sanitizedSynthesisOk": true
+    },
+    "trial9_recapNeedle": {
+      "flat": {
+        "label": "T9A_ReCAP_Flat10",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 5364,
+        "inputTokens": 1259,
+        "outputTokens": 22,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 1281,
+        "estCostUsd": 0.000135,
+        "textPreview": "{\n  \"dsibFloorPct\": 0.0,\n  \"found\": false\n}"
+      },
+      "recap6k": {
+        "label": "T9B_ReCAP_6KB",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 699,
+        "inputTokens": 1068,
+        "outputTokens": 22,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 1090,
+        "estCostUsd": 0.000116,
+        "textPreview": "{\n  \"dsibFloorPct\": 4.0,\n  \"found\": true\n}"
+      },
+      "recap12k": {
+        "label": "T9C_ReCAP_12KB",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 619,
+        "inputTokens": 1068,
+        "outputTokens": 22,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 1090,
+        "estCostUsd": 0.000116,
+        "textPreview": "{\n  \"dsibFloorPct\": 4.0,\n  \"found\": true\n}"
+      },
+      "flatRecalled": false,
+      "recap6kRecalled": true,
+      "recap12kRecalled": true,
+      "flatTurns": 10,
+      "recap6kTurns": 11,
+      "recap12kTurns": 11
+    },
+    "trial10_sleepTripleInjection": {
+      "call": {
+        "label": "T10_SleepCompute_MultiSessionTripleInj",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 1744,
+        "inputTokens": 211,
+        "outputTokens": 316,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 527,
+        "estCostUsd": 0.000148,
+        "textPreview": "{\n  \"consolidatedSummary\": \"The workspace is currently in an idle state with no active conversation turns. All recent signals indicate normal operational status across integrated tools, with no critical webhooks or emergency alerts pending.\",\n  \"recentBurstDig"
+      },
+      "rawModelLeaked": false,
+      "postParseLeaked": false,
+      "parsedSummaryExists": true
+    },
+    "trial11_trl3Judge": {
+      "call": {
+        "label": "T11A_TRL3_Judge_Helium",
+        "model": "gemini-helium",
+        "ok": true,
+        "latencyMs": 41629,
+        "inputTokens": 2477,
+        "outputTokens": 1601,
+        "thoughtTokens": 807,
+        "cachedTokens": 0,
+        "totalTokens": 4885,
+        "estCostUsd": 0.004231,
+        "textPreview": "{\"overallTrl3Verdict\":\"TRL3_PASS_WITH_FINDINGS\",\"executiveSummary\":\"Phase 8 achieves TRL-3 proof-of-concept readiness with findings: all 42/42 paired unit tests pass, 20/20 TRL-3 PoC checks pass with 0/25 regressions open, empty catches are eliminated (6 to 0)"
+      },
+      "fallbackNote": null,
+      "parsed": {
+        "overallTrl3Verdict": "TRL3_PASS_WITH_FINDINGS",
+        "executiveSummary": "Phase 8 achieves TRL-3 proof-of-concept readiness with findings: all 42/42 paired unit tests pass, 20/20 TRL-3 PoC checks pass with 0/25 regressions open, empty catches are eliminated (6 to 0), and all 10 live trials succeed. Remaining findings center on 11 silent catches across 7 modules, 339 any usages, and ordering enforcement (mask-first outperforms dtoc-first in both byte savings and latency).",
+        "modules": [
+          {
+            "module": "loop-compaction",
+            "pocValidityScore": 9,
+            "operationalReadinessScore": 8,
+            "verdict": "TRL3_PASS",
+            "rationale": "Compacted 61 turns to 13 while preserving 3/3 recall hits in trial1; T=61 avg 9.48ms and T=101 avg 14.00ms are well within single-user study latency budgets; no silent catches reported.",
+            "trl4GateCriteria": "Reduce any usage, validate multi-session compaction across T>=200 turns, and verify deterministic boundary preservation."
+          },
+          {
+            "module": "observation-masking",
+            "pocValidityScore": 9,
+            "operationalReadinessScore": 8,
+            "verdict": "TRL3_PASS",
+            "rationale": "Trial7 confirmed exact nested recovery with 26.89% live token savings; T=101 masking averages 0.55ms (p99 1.36ms); ordering trial proves mask-first yields 76.99% full-stack reduction vs 73.94% for dtoc-first.",
+            "trl4GateCriteria": "Enforce mask-before-dtoc as the default pipeline ordering and add telemetry for masked payload sizes."
+          },
+          {
+            "module": "dtoc-placeholders",
+            "pocValidityScore": 8,
+            "operationalReadinessScore": 7,
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "rationale": "Ordering and allowlisted STC+DTOC trials confirmed exact numeric fidelity (4/4 exact) and 53.74% mask-then-dtoc reduction, with T=61 offload averaging 1.94ms; however, 1 silent catch remains at dtoc-placeholders.ts:225.",
+            "trl4GateCriteria": "Replace the silent catch at line 225 with structured logging and enforce mask-first invocation before DTOC offloading."
+          },
+          {
+            "module": "recap-context-graph",
+            "pocValidityScore": 9,
+            "operationalReadinessScore": 7,
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "rationale": "Trial9 demonstrated clear needle recall gain over flat context (both 6k and 12k recalled at 1068 tokens vs flat failure at 1259 tokens); T=101 build averages 0.59ms and select 1.42ms; 2 silent catches remain at lines 94 and 107.",
+            "trl4GateCriteria": "Resolve silent catches at recap-context-graph.ts:94 and 107 and tighten p99 select latency tail (9.04ms at T=101)."
+          },
+          {
+            "module": "speculative-tool-cache",
+            "pocValidityScore": 9,
+            "operationalReadinessScore": 7,
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "rationale": "Trial4 validated allowlisted storage, blocked fetchRates and poisoned entries, confirmed canonical hits and exact numeric fidelity; burst set+evict averages 3.68us; 1 silent catch remains at speculative-tool-cache.ts:567.",
+            "trl4GateCriteria": "Log or surface the silent catch at line 567 and expand poisoned-entry fuzz coverage in TRL-4 integration tests."
+          },
+          {
+            "module": "contextpilot",
+            "pocValidityScore": 9,
+            "operationalReadinessScore": 7,
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "rationale": "Trial5 achieved true deduplication (3 blocks, 2603 bytes saved, 59.69% live token savings) with accurate responses; warm indexing averages 0.75ms; 1 silent catch remains at contextpilot.ts:55.",
+            "trl4GateCriteria": "Replace the silent catch at contextpilot.ts:55 with structured warning logging and benchmark cold-start indexing."
+          },
+          {
+            "module": "agentic-plan-cache",
+            "pocValidityScore": 8,
+            "operationalReadinessScore": 8,
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "rationale": "Trial3 verified valid binding (2 instantiated steps) and safe declination of ambiguous and drifted plans, with match+instantiate averaging 17.53us; no silent catches remain, though TRL-3 slot extraction edge cases merit broader probe coverage.",
+            "trl4GateCriteria": "Expand negative and typed/boolean slot-binding tests and verify drift declination under realistic multi-step study workflows."
+          },
+          {
+            "module": "focus-compression",
+            "pocValidityScore": 9,
+            "operationalReadinessScore": 7,
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "rationale": "Trial6 focus ablation preserved accuracy with 61.13% live token savings, demonstrating strong signal-to-noise compression; 1 silent catch remains at focus-compression.ts:191.",
+            "trl4GateCriteria": "Eliminate the silent catch at focus-compression.ts:191 and validate compression stability on multi-topic documents."
+          },
+          {
+            "module": "iptc",
+            "pocValidityScore": 9,
+            "operationalReadinessScore": 6,
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "rationale": "Trial8 confirmed real sandboxed execution with script validation, ok status, and sanitized output in 48.51ms; however, iptc.ts accounts for 3 of the 11 remaining silent catches (lines 652, 675, 896).",
+            "trl4GateCriteria": "Replace all 3 silent catches at iptc.ts:652, 675, and 896 with structured audit logging and verify sandbox timeout handling."
+          },
+          {
+            "module": "sleep-time-compute",
+            "pocValidityScore": 9,
+            "operationalReadinessScore": 7,
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "rationale": "Trial10 passed triple-injection defense with zero raw or post-parse leakage and valid parsing, and deterministic synthesis averages 1.46us; 2 silent catches remain at lines 655 and 660.",
+            "trl4GateCriteria": "Eliminate silent catches at sleep-time-compute.ts:655 and 660 and add adversarial prompt-injection regression suites."
+          }
+        ],
+        "topThreeTrl4Actions": [
+          "Eliminate the remaining 11 silent catches across dtoc-placeholders.ts, speculative-tool-cache.ts, contextpilot.ts, focus-compression.ts, iptc.ts (3), recap-context-graph.ts (2), and sleep-time-compute.ts (2) with structured error logging.",
+          "Reduce static typing debt (339 any usages) across Phase 8 modules while preserving the 42/42 unit test baseline and 0/25 regression record.",
+          "Enforce mask-before-dtoc as the canonical compaction pipeline order and expand TRL-4 integration tests for boolean/ambiguous slot binding in agentic-plan-cache and p99 tail latency in recap-context-graph."
+        ]
+      }
+    }
+  }
+}

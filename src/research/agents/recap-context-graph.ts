@@ -908,14 +908,18 @@ export function normalizeContextGraph(raw: any = null, runId = ''): RecapContext
         summarySnippet: String(n?.summarySnippet || '').slice(0, 160),
       }))
     : [];
+  const validNodeIndices = new Set<number>(nodes.map((n) => n.turnIdx));
   const edges: RecapGraphEdge[] = Array.isArray(raw.edges)
-    ? raw.edges.slice(-DEFAULT_RECAP_MAX_EDGES).map((e: any) => ({
-        from: Number(e?.from ?? -1),
-        to: Number(e?.to ?? -1),
-        type: String(e?.type || RECAP_EDGE_TYPES.CALL_RESPONSE),
-        weight: Number(e?.weight ?? 1),
-        ...(e?.reason ? { reason: String(e.reason).slice(0, 80) } : {}),
-      }))
+    ? raw.edges
+        .slice(-DEFAULT_RECAP_MAX_EDGES)
+        .map((e: any) => ({
+          from: Number(e?.from ?? -1),
+          to: Number(e?.to ?? -1),
+          type: String(e?.type || RECAP_EDGE_TYPES.CALL_RESPONSE),
+          weight: Number(e?.weight ?? 1),
+          ...(e?.reason ? { reason: String(e.reason).slice(0, 80) } : {}),
+        }))
+        .filter((e: RecapGraphEdge) => e.from >= 0 && e.to >= 0 && validNodeIndices.has(e.from) && validNodeIndices.has(e.to))
     : [];
   const errorChains: RecapErrorChain[] = Array.isArray(raw.errorChains)
     ? raw.errorChains.slice(-64).map((c: any) => ({
@@ -959,12 +963,14 @@ export function extractFailureRecoveryChains(graph: any = null): RecapErrorChain
 
 export function scoreNodeTaskRelevance(node: any = {}, queryTokens: string[] | string = []): number {
   const tokenList = Array.isArray(queryTokens)
-    ? queryTokens
+    ? queryTokens.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean)
     : tokenizeKeywords(String(queryTokens || ''), 24);
   const qSet = new Set(tokenList);
   if (!qSet.size) return 0;
   const nodeTokens = new Set([
-    ...(Array.isArray(node.keywords) ? node.keywords : []),
+    ...(Array.isArray(node.keywords)
+      ? node.keywords.map((k: any) => String(k || '').trim().toLowerCase()).filter(Boolean)
+      : []),
     ...tokenizeKeywords((node.filePaths || []).join(' '), 12),
     ...tokenizeKeywords((node.toolNames || []).join(' '), 8),
   ]);
@@ -1273,9 +1279,9 @@ export function selectContextFromGraph({
     }
   }
 
-  const anchorReserveTokens = 900;
-  const anchorReserveBytes = 3600;
-  const middleCandidates: Array<{ pos: number; priority: number; node: RecapGraphNode }> = [];
+  const anchorReserveTokens = Math.min(900, Math.floor(tokenCap * 0.15));
+  const anchorReserveBytes = Math.min(3600, Math.floor(byteCap * 0.2));
+  const middleCandidates: Array<{ pos: number; priority: number; rel: number; node: RecapGraphNode }> = [];
   for (let p = 1; p < tailStart; p += 1) {
     if (selectedPos.has(p)) continue;
     const n = nodes[p];
@@ -1283,13 +1289,13 @@ export function selectContextFromGraph({
     const rel = scoreNodeTaskRelevance(n, queryTokens);
     const artifactBoost = preserveArtifacts && (n.hasOffload || n.artifactIds.length > 0) ? 0.12 : 0;
     const priority = (n.importanceScore || 0.38) + rel * 0.45 + artifactBoost;
-    middleCandidates.push({ pos: p, priority, node: n });
+    middleCandidates.push({ pos: p, priority, rel, node: n });
   }
   middleCandidates.sort((a, b) => b.priority - a.priority || b.pos - a.pos);
 
   for (const cand of middleCandidates) {
     if (selectedPos.has(cand.pos)) continue;
-    const isHighValue = cand.node.pinned || cand.node.hasError || cand.node.isRepair || cand.priority >= 0.68;
+    const isHighValue = cand.node.pinned || cand.node.hasError || cand.node.isRepair || cand.priority >= 0.68 || cand.rel >= 0.5;
     if (!isHighValue) continue;
     const unit = [cand.pos];
     for (const e of activeGraph.edges || []) {

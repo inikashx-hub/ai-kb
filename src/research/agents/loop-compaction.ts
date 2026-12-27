@@ -1090,20 +1090,58 @@ function compactContentParts(parts: any[] = []) {
   });
 }
 
+function isFocusKnowledgeAnchorTurn(turn: any): boolean {
+  if (!turn || typeof turn !== 'object') return false;
+  const cls = classifyTurnCompressionPartition(turn, -1);
+  if (cls.isUntrustedExternal) return false;
+  const parts = Array.isArray(turn.parts) ? turn.parts : [];
+  let hasFocusTag = false;
+  for (const p of parts) {
+    if (typeof p?.text !== 'string') continue;
+    if (/<\s*\/?\s*(?:untrusted[-_]external|untrusted[-_]workspace[-_]signal)/i.test(p.text)) {
+      return false;
+    }
+    if (p.text.includes('<focus-knowledge>') || p.text === 'Continuing task with consolidated focus memory.') {
+      hasFocusTag = true;
+    }
+  }
+  return hasFocusTag;
+}
+
+function sliceAlignedLoopTurns(turns: any[], maxTurns = 36): any[] {
+  const numericMax = Number(maxTurns);
+  const cap = Number.isFinite(numericMax) && numericMax > 0 ? Math.floor(numericMax) : 36;
+  const rawStart = Math.max(0, turns.length - cap);
+  let start = rawStart;
+  while (start < turns.length) {
+    const turn = turns[start];
+    const role = String(turn?.role || 'user');
+    const parts = Array.isArray(turn?.parts) ? turn.parts : [];
+    const hasFunctionResponse = parts.some((p: any) => Boolean(p?.functionResponse));
+    if (role !== 'user' || hasFunctionResponse) {
+      start += 1;
+      continue;
+    }
+    break;
+  }
+  const effectiveStart = start < turns.length ? start : rawStart;
+  const droppedAnchors =
+    effectiveStart > 0 ? turns.slice(0, effectiveStart).filter(isFocusKnowledgeAnchorTurn).slice(-2) : [];
+  const keptTurns = turns.slice(effectiveStart);
+  return [...droppedAnchors, ...keptTurns].map((c: any) => ({
+    role: String(c?.role || 'user'),
+    parts: compactContentParts(c?.parts || []),
+  }));
+}
+
 export function compactLoopContents(loopContents: any = [], maxTurns = 36): any {
   if (Array.isArray(loopContents)) {
-    return loopContents.slice(-Math.max(4, Number(maxTurns) || 36)).map(c => ({
-      role: String(c?.role || 'user'),
-      parts: compactContentParts(c?.parts || []),
-    }));
+    return sliceAlignedLoopTurns(loopContents, maxTurns);
   }
   if (loopContents && typeof loopContents === 'object' && Array.isArray(loopContents.messages)) {
     return {
       ...loopContents,
-      messages: loopContents.messages.slice(-Math.max(4, Number(maxTurns) || 36)).map((c: any) => ({
-        role: String(c?.role || 'user'),
-        parts: compactContentParts(c?.parts || []),
-      })),
+      messages: sliceAlignedLoopTurns(loopContents.messages, maxTurns),
     };
   }
   return [];
@@ -1376,7 +1414,8 @@ function extractTriageInspection(item: any, idx = 0) {
           if (!firstArgsDigest) firstArgsDigest = argsStr.slice(0, 140);
           fragments.push(argsStr);
         } catch {
-          // ignore
+          if (!firstArgsDigest) firstArgsDigest = '[unserializable-args]';
+          fragments.push('[unserializable-args]');
         }
       }
       if (p.functionResponse) {

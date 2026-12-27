@@ -800,14 +800,18 @@ export function normalizeContextGraph(raw = null, runId = '') {
             summarySnippet: String(n?.summarySnippet || '').slice(0, 160),
         }))
         : [];
+    const validNodeIndices = new Set(nodes.map((n) => n.turnIdx));
     const edges = Array.isArray(raw.edges)
-        ? raw.edges.slice(-DEFAULT_RECAP_MAX_EDGES).map((e) => ({
+        ? raw.edges
+            .slice(-DEFAULT_RECAP_MAX_EDGES)
+            .map((e) => ({
             from: Number(e?.from ?? -1),
             to: Number(e?.to ?? -1),
             type: String(e?.type || RECAP_EDGE_TYPES.CALL_RESPONSE),
             weight: Number(e?.weight ?? 1),
             ...(e?.reason ? { reason: String(e.reason).slice(0, 80) } : {}),
         }))
+            .filter((e) => e.from >= 0 && e.to >= 0 && validNodeIndices.has(e.from) && validNodeIndices.has(e.to))
         : [];
     const errorChains = Array.isArray(raw.errorChains)
         ? raw.errorChains.slice(-64).map((c) => ({
@@ -850,13 +854,15 @@ export function extractFailureRecoveryChains(graph = null) {
 }
 export function scoreNodeTaskRelevance(node = {}, queryTokens = []) {
     const tokenList = Array.isArray(queryTokens)
-        ? queryTokens
+        ? queryTokens.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean)
         : tokenizeKeywords(String(queryTokens || ''), 24);
     const qSet = new Set(tokenList);
     if (!qSet.size)
         return 0;
     const nodeTokens = new Set([
-        ...(Array.isArray(node.keywords) ? node.keywords : []),
+        ...(Array.isArray(node.keywords)
+            ? node.keywords.map((k) => String(k || '').trim().toLowerCase()).filter(Boolean)
+            : []),
         ...tokenizeKeywords((node.filePaths || []).join(' '), 12),
         ...tokenizeKeywords((node.toolNames || []).join(' '), 8),
     ]);

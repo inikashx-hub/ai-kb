@@ -190,6 +190,21 @@ function isPlainObject(val) {
 /**
  * Normalize & size-bound a persistent JSON-serializable I-PTC state map.
  */
+function stripForbiddenPrototypeKeys(value) {
+    if (Array.isArray(value)) {
+        return value.map(stripForbiddenPrototypeKeys);
+    }
+    if (isPlainObject(value)) {
+        const clean = {};
+        for (const [k, v] of Object.entries(value)) {
+            if (!k || k === '__proto__' || k === 'constructor' || k === 'prototype')
+                continue;
+            clean[k] = stripForbiddenPrototypeKeys(v);
+        }
+        return clean;
+    }
+    return value;
+}
 export function normalizePtcState(rawState, { maxBytes = PTC_MAX_STATE_BYTES } = {}) {
     const cap = Math.max(1024, Math.min(256 * 1024, Number(maxBytes) || PTC_MAX_STATE_BYTES));
     if (!isPlainObject(rawState)) {
@@ -203,9 +218,10 @@ export function normalizePtcState(rawState, { maxBytes = PTC_MAX_STATE_BYTES } =
         const candidate = JSON.parse(serialized);
         if (!isPlainObject(candidate))
             return { state: {}, bytes: 2, truncated: false };
-        parsed = candidate;
-        if (serialized.length <= cap) {
-            return { state: parsed, bytes: serialized.length, truncated: false };
+        parsed = stripForbiddenPrototypeKeys(candidate);
+        const cleanSerialized = JSON.stringify(parsed);
+        if (cleanSerialized.length <= cap) {
+            return { state: parsed, bytes: cleanSerialized.length, truncated: false };
         }
     }
     catch {
@@ -783,6 +799,7 @@ export function sanitizePtcExecutionResult({ ok = false, result = null, stdout =
     });
     let safeResult = null;
     let resultTruncated = false;
+    let resultFlagged = false;
     if (result !== undefined && result !== null) {
         let serialized = '';
         try {
@@ -798,6 +815,8 @@ export function sanitizePtcExecutionResult({ ok = false, result = null, stdout =
                 sourceName: 'ptc_exec',
                 maxChars: PTC_MAX_RESULT_CHARS,
             });
+            if (scannedSlice.flagged)
+                resultFlagged = true;
             safeResult = {
                 truncated: true,
                 totalChars: serialized.length,
@@ -811,6 +830,7 @@ export function sanitizePtcExecutionResult({ ok = false, result = null, stdout =
                 maxChars: PTC_MAX_RESULT_CHARS,
             });
             if (scanRes.flagged) {
+                resultFlagged = true;
                 safeResult = { quarantinedText: scanRes.wrappedText, flagged: true, reasons: scanRes.reasons };
             }
             else if (typeof result === 'string') {
@@ -839,7 +859,7 @@ export function sanitizePtcExecutionResult({ ok = false, result = null, stdout =
         normalizedState: normState.state,
         stateBytes: normState.bytes,
         stateTruncated: normState.truncated,
-        flagged: Boolean(cleanStdoutScan.flagged),
+        flagged: Boolean(cleanStdoutScan.flagged || resultFlagged),
         plannerResult: {
             ok: Boolean(ok),
             result: safeResult,

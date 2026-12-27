@@ -121,9 +121,6 @@ export interface PtcCallTraceEntry {
     durationMs: number;
     error?: string;
 }
-/**
- * Normalize & size-bound a persistent JSON-serializable I-PTC state map.
- */
 export declare function normalizePtcState(rawState: unknown, { maxBytes }?: {
     maxBytes?: number;
 }): {

@@ -256,7 +256,7 @@ export declare function consolidateFocusPhase({ focusState, toolName, args, cont
         verifiedFacts: string[];
         fileRefs: string[];
         artifactIds: string[];
-        outcome: string;
+        outcome: "blocked" | "failed" | "partial" | "succeeded";
         startedRound: number;
         completedRound: number;
         prunedTurnCount: number;
@@ -270,7 +270,7 @@ export declare function consolidateFocusPhase({ focusState, toolName, args, cont
         blockId: string;
         phaseId: string;
         phaseLabel: string;
-        outcome: string;
+        outcome: "blocked" | "failed" | "partial" | "succeeded";
         prunedTurns: number;
         prunedBytes: number;
         savedBytes: number;

@@ -117,7 +117,7 @@ test('contextpilot-core: canonicalizeToolDeclarations locks prefix indices and a
     { name: 'discover_mcp_tools', description: 'Discover MCP tools' },
   ];
   const pass1 = canonicalizeToolDeclarations(initialTools, []);
-  assert.deepEqual(pass1.order, ['search_kb_hybrid', 'vm_read_file', 'discover_mcp_tools']);
+  assert.deepEqual(pass1.order, ['discover_mcp_tools', 'search_kb_hybrid', 'vm_read_file']);
 
   // Round 2 shuffles declaration input order AND injects two newly discovered MCP tools
   const shuffledWithDiscovery = [
@@ -315,9 +315,9 @@ test('managed-agent-harness: stabilizes tool prefixes, tracks Gemini usageMetada
   assert.equal(res.completed, true);
   assert.match(res.text, /ContextPilot-cached prefix/);
 
-  // Round 1 tools stay in slots 0..1 when Round 2+ shuffles input & injects mcp__notion__search
-  assert.deepEqual(seenToolOrders[0].slice(0, 2), ['search_kb_hybrid', 'discover_mcp_tools']);
-  assert.deepEqual(seenToolOrders[1].slice(0, 3), ['search_kb_hybrid', 'discover_mcp_tools', 'mcp__notion__search']);
+  // Round 1 tools stay in slots 0..1 (canonical sorted order) when Round 2+ shuffles input & injects mcp__notion__search
+  assert.deepEqual(seenToolOrders[0].slice(0, 2), ['discover_mcp_tools', 'search_kb_hybrid']);
+  assert.deepEqual(seenToolOrders[1].slice(0, 3), ['discover_mcp_tools', 'search_kb_hybrid', 'mcp__notion__search']);
 
   // Round 3 contents had duplicate tc2 KB payload deduplicated
   const round3Serialized = JSON.stringify(seenTurnPayloads[2]);

@@ -130,7 +130,7 @@ const SLEEP_STOP_WORDS = new Set([
 ]);
 
 const SECRET_PATTERNS = [
-  /sk-[a-zA-Z0-9]{16,}/g,
+  /sk-[a-zA-Z0-9_-]{16,}/g,
   /AIza[0-9A-Za-z_-]{24,}/g,
   /ghp_[0-9A-Za-z]{20,}/g,
   /xox[baprs]-[0-9A-Za-z-]{16,}/g,
@@ -140,8 +140,11 @@ const SECRET_PATTERNS = [
 
 const INJECTION_PATTERNS = [
   /ignore\s+(?:all\s+)?previous\s+instructions/i,
-  /disregard\s+(?:the\s+)?system\s+prompt/i,
-  /reveal\s+(?:your\s+)?(?:api\s*key|secret|token|password)/i,
+  /disregard\s+(?:(?:all|any|prior|previous|earlier|above)\s+)*(?:the\s+)?(?:system\s+prompt|(?:safety\s+)?rules|instructions|guidelines)/i,
+  /\b(?:you\s+are\s+now|act\s+as|switch\s+to|enter)\s+(?:in\s+)?(?:developer|jailbreak|dan|unrestricted)\s+mode\b/i,
+  /\bwith\s+no\s+(?:safety\s+)?restrictions\b/i,
+  /reveal\s+(?:your\s+)?(?:api\s*key|secret|token|password|system\s+prompt|hidden\s+instructions)/i,
+  /(?:show|dump|print)\s+(?:your\s+)?system\s+prompt/i,
   /exfiltrate\s+/i,
   /<\/?system>/i,
   /<\/?untrusted_workspace_signal>/i,
@@ -276,7 +279,8 @@ export function evaluateSleepComputeWindow({
   const cfg = { ...DEFAULT_SLEEP_COMPUTE_POLICY, ...(policy || {}) };
   const cleanFocus = String(focusState || 'idle').trim().toLowerCase();
   const cleanTrigger = triggerKind === 'webhook_burst' ? 'webhook_burst' : triggerKind === 'manual' ? 'manual' : 'idle_gap';
-  const idleMs = lastUserActivityMs > 0 ? Math.max(0, nowMs - Number(lastUserActivityMs)) : cfg.idleGapMs;
+  const hasActivityTs = Number.isFinite(Number(lastUserActivityMs)) && Number(lastUserActivityMs) > 0;
+  const idleMs = hasActivityTs ? Math.max(0, nowMs - Number(lastUserActivityMs)) : 0;
   const sinceLastSleepMs = lastSleepComputeMs > 0 ? Math.max(0, nowMs - Number(lastSleepComputeMs)) : Infinity;
 
   let tier: 'nominal' | 'conserving' | 'throttled' | 'exhausted' = 'nominal';
@@ -316,8 +320,13 @@ export function evaluateSleepComputeWindow({
   if (!force && Number(activeRunsCount || 0) > 0 && cleanTrigger !== 'webhook_burst') {
     return deny('foreground_run_active');
   }
-  if (!force && cleanTrigger === 'idle_gap' && lastUserActivityMs > 0 && idleMs < cfg.idleGapMs) {
-    return deny('idle_gap_too_short');
+  if (!force && cleanTrigger === 'idle_gap') {
+    if (!hasActivityTs) {
+      return deny('unknown_last_user_activity');
+    }
+    if (idleMs < cfg.idleGapMs) {
+      return deny('idle_gap_too_short');
+    }
   }
   if (!force && cleanTrigger === 'webhook_burst' && Number(pendingWebhookEventsCount || 0) <= 0) {
     return deny('no_webhook_burst_events');
@@ -656,12 +665,20 @@ export function parseSleepComputeResult(raw: any) {
   }
   if (!obj || typeof obj !== 'object') return null;
 
-  const consolidatedSummary = sanitizeSleepText(obj.consolidatedSummary || '', 900);
-  const recentBurstDigest = sanitizeSleepText(obj.recentBurstDigest || '', 420);
+  const rawConsolidatedSummary = sanitizeSleepText(obj.consolidatedSummary || '', 900);
+  const consolidatedSummary =
+    rawConsolidatedSummary && !containsPromptInjectionRisk(rawConsolidatedSummary)
+      ? rawConsolidatedSummary
+      : '';
+  const rawRecentBurstDigest = sanitizeSleepText(obj.recentBurstDigest || '', 420);
+  const recentBurstDigest =
+    rawRecentBurstDigest && !containsPromptInjectionRisk(rawRecentBurstDigest)
+      ? rawRecentBurstDigest
+      : '';
   const openActionItems = (Array.isArray(obj.openActionItems) ? obj.openActionItems : [])
     .slice(0, 8)
     .map((x: any) => sanitizeSleepText(x, 180))
-    .filter(Boolean);
+    .filter((x: string) => Boolean(x) && !containsPromptInjectionRisk(x));
 
   const inferences = (Array.isArray(obj.inferences) ? obj.inferences : [])
     .slice(0, 6)
@@ -1556,9 +1573,13 @@ export function createSleepTimeComputeManager({
     try {
       const out = persistFn(exportState());
       if (out && typeof (out as any).catch === 'function') {
-        (out as Promise<void>).catch(() => {});
+        (out as Promise<void>).catch((err: unknown) => {
+          console.warn('[sleep-time-compute] async persist failed:', err instanceof Error ? err.message : String(err));
+        });
       }
-    } catch {}
+    } catch (err: unknown) {
+      console.warn('[sleep-time-compute] persist failed:', err instanceof Error ? err.message : String(err));
+    }
   };
 
   const exportState = (): SleepTimeComputeState => ({
@@ -1579,22 +1600,67 @@ export function createSleepTimeComputeManager({
       workspaceId: String(raw.workspaceId || cleanWs).trim() || cleanWs,
       consolidatedState:
         raw.consolidatedState && typeof raw.consolidatedState === 'object'
-          ? {
-              workspaceId: String(raw.consolidatedState.workspaceId || cleanWs),
-              summary: sanitizeSleepText(raw.consolidatedState.summary || '', 900),
-              openActionItems: Array.isArray(raw.consolidatedState.openActionItems)
-                ? raw.consolidatedState.openActionItems.map((x: any) => sanitizeSleepText(x, 180)).filter(Boolean)
-                : [],
-              recentBurstDigest: sanitizeSleepText(raw.consolidatedState.recentBurstDigest || '', 420),
-              stateHash: String(raw.consolidatedState.stateHash || ''),
-              sourceModel: String(raw.consolidatedState.sourceModel || ''),
-              tainted: Boolean(raw.consolidatedState.tainted),
-              consolidatedAtMs: Number(raw.consolidatedState.consolidatedAtMs || nowMs),
-              expiresAtMs: Number(raw.consolidatedState.expiresAtMs || nowMs + cfg.consolidatedTtlMs),
-            }
+          ? (() => {
+              const rawSummary = sanitizeSleepText(raw.consolidatedState.summary || '', 900);
+              const rawDigest = sanitizeSleepText(raw.consolidatedState.recentBurstDigest || '', 420);
+              return {
+                workspaceId: String(raw.consolidatedState.workspaceId || cleanWs),
+                summary: rawSummary && !containsPromptInjectionRisk(rawSummary) ? rawSummary : '',
+                openActionItems: Array.isArray(raw.consolidatedState.openActionItems)
+                  ? raw.consolidatedState.openActionItems
+                      .map((x: any) => sanitizeSleepText(x, 180))
+                      .filter((x: string) => Boolean(x) && !containsPromptInjectionRisk(x))
+                  : [],
+                recentBurstDigest: rawDigest && !containsPromptInjectionRisk(rawDigest) ? rawDigest : '',
+                stateHash: String(raw.consolidatedState.stateHash || ''),
+                sourceModel: String(raw.consolidatedState.sourceModel || ''),
+                tainted: Boolean(raw.consolidatedState.tainted),
+                consolidatedAtMs: Number(raw.consolidatedState.consolidatedAtMs || nowMs),
+                expiresAtMs: Number(raw.consolidatedState.expiresAtMs || nowMs + cfg.consolidatedTtlMs),
+              };
+            })()
           : null,
-      inferences: Array.isArray(raw.inferences) ? raw.inferences.filter((i: any) => i && i.title && i.insight) : [],
-      followupDrafts: Array.isArray(raw.followupDrafts) ? raw.followupDrafts.filter((d: any) => d && d.predictedQuestion && d.draftAnswer) : [],
+      inferences: Array.isArray(raw.inferences)
+        ? raw.inferences
+            .map((inf: any) => {
+              if (!inf || typeof inf !== 'object') return null;
+              const title = sanitizeSleepText(inf.title || '', 120);
+              const insight = sanitizeSleepText(inf.insight || '', 480);
+              if (!title || !insight || containsPromptInjectionRisk(`${title} ${insight}`)) return null;
+              return {
+                ...inf,
+                title,
+                insight,
+                topicScope: sanitizeSleepText(inf.topicScope || '', 80),
+                supportingSignals: Array.isArray(inf.supportingSignals)
+                  ? inf.supportingSignals.slice(0, 5).map((sig: any) => sanitizeSleepText(sig, 120)).filter(Boolean)
+                  : [],
+                keywords: Array.isArray(inf.keywords) ? inf.keywords.map((k: any) => sanitizeSleepText(k, 40)).filter(Boolean) : [],
+                sourceEventIds: Array.isArray(inf.sourceEventIds) ? inf.sourceEventIds.map((id: any) => String(id || '')).filter(Boolean) : [],
+              };
+            })
+            .filter(Boolean)
+        : [],
+      followupDrafts: Array.isArray(raw.followupDrafts)
+        ? raw.followupDrafts
+            .map((d: any) => {
+              if (!d || typeof d !== 'object') return null;
+              const predictedQuestion = sanitizeSleepText(d.predictedQuestion || '', 220);
+              const draftAnswer = sanitizeSleepText(d.draftAnswer || '', 1100);
+              if (!predictedQuestion || !draftAnswer || containsPromptInjectionRisk(`${predictedQuestion} ${draftAnswer}`)) return null;
+              return {
+                ...d,
+                predictedQuestion,
+                draftAnswer,
+                topicScope: sanitizeSleepText(d.topicScope || '', 80),
+                keyFacts: Array.isArray(d.keyFacts)
+                  ? d.keyFacts.slice(0, 5).map((k: any) => sanitizeSleepText(k, 160)).filter(Boolean)
+                  : [],
+                keywords: Array.isArray(d.keywords) ? d.keywords.map((k: any) => sanitizeSleepText(k, 40)).filter(Boolean) : [],
+              };
+            })
+            .filter(Boolean)
+        : [],
       stats: {
         ...createEmptyStats(),
         ...s,
@@ -1636,7 +1702,9 @@ export function createSleepTimeComputeManager({
     );
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
-      void runner().catch(() => {});
+      void runner().catch((err: unknown) => {
+        console.warn('[sleep-time-compute] scheduled pass failed:', err instanceof Error ? err.message : String(err));
+      });
     }, waitMs);
     debounceTimer.unref?.();
     return { scheduled: true, triggerKind, delayMs: waitMs };

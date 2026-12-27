@@ -762,7 +762,7 @@ export function parsePlanSlotBindingResult(rawParsed, template) {
     if (!obj || typeof obj !== 'object') {
         return { ok: false, bindings: {}, reason: 'empty_binding_response' };
     }
-    if (obj.canBind === false) {
+    if (obj.canBind !== true) {
         return { ok: false, bindings: {}, reason: String(obj.reason || 'binder_declined_plan_fit').slice(0, 140) };
     }
     const rawSlots = obj.slots && typeof obj.slots === 'object' && !Array.isArray(obj.slots) ? obj.slots : {};
@@ -780,19 +780,37 @@ export function parsePlanSlotBindingResult(rawParsed, template) {
             continue;
         }
         if (spec.type === 'integer') {
+            if (typeof cleanVal === 'boolean')
+                return { ok: false, bindings: {}, reason: `invalid_integer_slot:${spec.name}` };
             const n = Number(cleanVal);
             if (!Number.isFinite(n))
                 return { ok: false, bindings: {}, reason: `invalid_integer_slot:${spec.name}` };
             validated[spec.name] = Math.round(n);
         }
         else if (spec.type === 'number') {
+            if (typeof cleanVal === 'boolean')
+                return { ok: false, bindings: {}, reason: `invalid_number_slot:${spec.name}` };
             const n = Number(cleanVal);
             if (!Number.isFinite(n))
                 return { ok: false, bindings: {}, reason: `invalid_number_slot:${spec.name}` };
             validated[spec.name] = n;
         }
         else if (spec.type === 'boolean') {
-            validated[spec.name] = Boolean(cleanVal);
+            if (typeof cleanVal === 'boolean') {
+                validated[spec.name] = cleanVal;
+            }
+            else if (typeof cleanVal === 'string') {
+                const low = cleanVal.trim().toLowerCase();
+                if (low === 'true' || low === '1')
+                    validated[spec.name] = true;
+                else if (low === 'false' || low === '0')
+                    validated[spec.name] = false;
+                else
+                    return { ok: false, bindings: {}, reason: `invalid_boolean_slot:${spec.name}` };
+            }
+            else {
+                return { ok: false, bindings: {}, reason: `invalid_boolean_slot:${spec.name}` };
+            }
         }
         else if (spec.type === 'array') {
             validated[spec.name] = Array.isArray(cleanVal) ? cleanVal : [cleanVal];
@@ -1069,7 +1087,9 @@ export function createAgenticPlanCache({ maxTemplates = APC_DEFAULT_MAX_TEMPLATE
             try {
                 persistFn(exportState());
             }
-            catch { }
+            catch (err) {
+                console.warn('[agentic-plan-cache] persistFn failed:', err instanceof Error ? err.message : String(err));
+            }
         }
     };
     const pruneOldestIfNeeded = () => {

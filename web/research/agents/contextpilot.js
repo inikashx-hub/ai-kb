@@ -140,7 +140,10 @@ export function normalizeContextPilotIndex(raw = null) {
             cachedTokensTotal,
             lastCachedTokens: Math.max(0, Math.round(Number(rawStats.lastCachedTokens) || 0)),
             lastPromptTokens: Math.max(0, Math.round(Number(rawStats.lastPromptTokens) || 0)),
-            kvCacheHitRatio: promptTokensTotal > 0 ? Number((cachedTokensTotal / promptTokensTotal).toFixed(4)) : Number(rawStats.kvCacheHitRatio || 0),
+            kvCacheHitRatio: (() => {
+                const rawRatio = promptTokensTotal > 0 ? cachedTokensTotal / promptTokensTotal : Number(rawStats.kvCacheHitRatio);
+                return Number.isFinite(rawRatio) ? Number(Math.max(0, Math.min(1, rawRatio)).toFixed(4)) : 0;
+            })(),
         },
     };
 }
@@ -177,8 +180,7 @@ export function canonicalizeToolDeclarations(declarations = [], priorOrder = [])
             newcomers.push(byName.get(name));
         }
     }
-    const shouldCanonicalSortNew = Array.isArray(priorOrder) && priorOrder.length > 0;
-    if (shouldCanonicalSortNew && newcomers.length > 1) {
+    if (newcomers.length > 1) {
         newcomers.sort((a, b) => {
             const aMcp = String(a?.name || '').startsWith('mcp__') ? 1 : 0;
             const bMcp = String(b?.name || '').startsWith('mcp__') ? 1 : 0;
@@ -915,7 +917,8 @@ export function trackPrefixCacheTelemetry(priorContextIndex = null, { systemPref
         index.stats.promptTokensTotal += promptTokens;
         index.stats.cachedTokensTotal += cachedTokens;
         if (index.stats.promptTokensTotal > 0) {
-            index.stats.kvCacheHitRatio = Number((index.stats.cachedTokensTotal / index.stats.promptTokensTotal).toFixed(4));
+            const rawRatio = index.stats.cachedTokensTotal / index.stats.promptTokensTotal;
+            index.stats.kvCacheHitRatio = Number(Math.min(1, Math.max(0, rawRatio)).toFixed(4));
         }
     }
     return {

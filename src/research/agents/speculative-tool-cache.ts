@@ -131,16 +131,26 @@ export function resolveMutationInvalidationNamespaces(toolName = ''): string[] {
   return [];
 }
 
-function stableNormalize(value: any): any {
+function stableNormalize(value: any, seen = new WeakSet<object>()): any {
   if (value === null || value === undefined) return null;
-  if (Array.isArray(value)) return value.map(stableNormalize);
+  if (typeof value === 'bigint') return `bigint:${value.toString()}`;
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return '[Circular]';
+    seen.add(value);
+    const out = value.map((item) => stableNormalize(item, seen));
+    seen.delete(value);
+    return out;
+  }
   if (typeof value === 'object') {
+    if (seen.has(value)) return '[Circular]';
+    seen.add(value);
     const out: Record<string, any> = {};
     for (const k of Object.keys(value).sort()) {
       const v = value[k];
       if (v === undefined) continue;
-      out[k] = stableNormalize(v);
+      out[k] = stableNormalize(v, seen);
     }
+    seen.delete(value);
     return out;
   }
   return value;
@@ -188,7 +198,7 @@ export function createSpeculativeToolCache({
   maxEntries?: number;
   nowFn?: () => number;
 } = {}) {
-  const limit = Math.max(8, Math.min(2000, Math.round(Number(maxEntries) || 200)));
+  const limit = Math.max(1, Math.min(2000, Math.round(Number(maxEntries) || 200)));
   const store = new Map<string, SpeculativeToolCacheEntry>();
   const inflight = new Map<string, Promise<any>>();
   const sessionEpochs = new Map<string, number>(); // `${workspaceId}::${sessionId}` -> latest monotonic epoch
@@ -249,16 +259,37 @@ export function createSpeculativeToolCache({
     return 0;
   };
 
+  const isBlockedOrErrorPayload = (rec: Record<string, any>): boolean => {
+    if (
+      rec.ok === false ||
+      rec.error ||
+      rec.denied ||
+      rec.blocked ||
+      rec.authExpired ||
+      rec.dlpBlocked ||
+      rec.progentBlocked ||
+      rec.racBlocked ||
+      rec.camelBlocked ||
+      rec.ifcBlocked ||
+      rec.hardBlocked ||
+      rec.policyBlocked ||
+      rec.takeoverRequired
+    ) {
+      return true;
+    }
+    const httpStatus = Number(rec.httpStatus);
+    if (Number.isFinite(httpStatus) && httpStatus >= 400) return true;
+    const status = Number(rec.status);
+    if (Number.isFinite(status) && status >= 400) return true;
+    return false;
+  };
+
   const isValidCacheableValue = (val: any): boolean => {
     if (!val || typeof val !== 'object') return false;
-    if (val.error || val.denied || val.authExpired || val.dlpBlocked || val.progentBlocked || val.takeoverRequired) {
-      return false;
-    }
+    if (isBlockedOrErrorPayload(val)) return false;
     const inner = val.toolResult;
-    if (inner && typeof inner === 'object') {
-      if (inner.error || inner.denied || inner.authExpired || inner.dlpBlocked || inner.progentBlocked || inner.takeoverRequired) {
-        return false;
-      }
+    if (inner && typeof inner === 'object' && isBlockedOrErrorPayload(inner)) {
+      return false;
     }
     return true;
   };
@@ -336,7 +367,7 @@ export function createSpeculativeToolCache({
         basePolicy.ttlMs
     );
     const ttlMs = Number.isFinite(rawTtl) && rawTtl > 0
-      ? Math.max(5_000, Math.min(7 * 86_400_000, Math.round(rawTtl)))
+      ? Math.max(1, Math.min(7 * 86_400_000, Math.round(rawTtl)))
       : basePolicy.ttlMs;
     return { tier, ttlMs };
   };
@@ -422,7 +453,10 @@ export function createSpeculativeToolCache({
         }
         return val;
       })
-      .catch(() => null)
+      .catch((err: unknown) => {
+        console.warn('[speculative-tool-cache] prefetch failed:', err instanceof Error ? err.message : String(err));
+        return null;
+      })
       .finally(() => {
         if (inflight.get(key) === runPromise) {
           inflight.delete(key);
@@ -444,7 +478,10 @@ export function createSpeculativeToolCache({
     const { key } = canonicalizeToolCacheKey(workspaceId, toolName, args, { epoch: trackedEpoch });
     const pending = inflight.get(key);
     if (!pending) return null;
-    await pending.catch(() => null);
+    await pending.catch((err: unknown) => {
+      console.warn('[speculative-tool-cache] awaitOrGet pending error:', err instanceof Error ? err.message : String(err));
+      return null;
+    });
     return get(workspaceId, toolName, args);
   };
 
