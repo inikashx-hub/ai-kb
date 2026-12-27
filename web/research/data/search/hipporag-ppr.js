@@ -1,0 +1,472 @@
+// HippoRAG-inspired bipartite entity-passage graph and Personalized PageRank (PPR) retrieval scorer.
+function normTerm(raw) {
+    return String(raw || '')
+        .trim()
+        .toLowerCase()
+        .replace(/\s+/g, ' ');
+}
+function addEdge(map, from, to) {
+    if (!from || !to)
+        return;
+    const list = map[from] || (map[from] = []);
+    if (!list.includes(to))
+        list.push(to);
+}
+export function extractSeedEntitiesFromInputs(opts) {
+    const weights = new Map();
+    const upsert = (raw, weight, source) => {
+        const term = normTerm(raw);
+        if (!term || term.length < 2)
+            return;
+        const prev = weights.get(term);
+        if (!prev || weight > prev.weight) {
+            weights.set(term, { term, weight, source });
+        }
+        else {
+            prev.weight = Math.min(2.5, prev.weight + weight * 0.15);
+        }
+    };
+    for (const e of opts.seedEntities || []) {
+        if (typeof e === 'string')
+            upsert(e, 1.0, 'seed');
+        else if (e && typeof e === 'object') {
+            const rec = e;
+            upsert(rec.term || rec.name || rec.entity, Number(rec.weight) || 1.0, 'seed');
+        }
+    }
+    for (const e of opts.promptPrfEntities || []) {
+        if (typeof e === 'string')
+            upsert(e, 0.72, 'prf');
+        else if (e && typeof e === 'object') {
+            const rec = e;
+            upsert(rec.term || rec.name || rec.entity, Number(rec.weight) || 0.72, 'prf');
+        }
+    }
+    for (const tok of opts.queryTokens || []) {
+        if (tok && tok.length >= 3)
+            upsert(tok, 0.45, 'token');
+    }
+    if (opts.rawQ && weights.size === 0) {
+        for (const part of String(opts.rawQ).split(/[^A-Za-z0-9-]+/)) {
+            if (part.length >= 3)
+                upsert(part, 0.35, 'raw');
+        }
+    }
+    return Array.from(weights.values()).sort((a, b) => b.weight - a.weight).slice(0, 32);
+}
+export function classifyHippoQueryMode(opts) {
+    const q = `${opts.query || ''} ${opts.rawQ || ''}`.toLowerCase();
+    const multiHopCue = /\b(compare|contrast|difference|between|relationship|impact|cause|effect|how\s+does|why\s+did|affect|connect|link|chain|both|versus|vs\.?)\b/.test(q);
+    const seedCount = Array.isArray(opts.seedEntities) ? opts.seedEntities.length : 0;
+    if (multiHopCue || seedCount >= 4 || /multi[_-]?hop|synthesis|compare/.test(String(opts.intent || ''))) {
+        return 'multi_hop';
+    }
+    return 'exact_lookup';
+}
+export function buildBipartiteEntityPassageGraph(opts) {
+    const entity_to_passages = {};
+    const passage_to_entities = {};
+    const entity_to_entities = {};
+    if (opts.existingGraph) {
+        for (const [e, ps] of Object.entries(opts.existingGraph.entity_to_passages || {})) {
+            const ne = normTerm(e);
+            for (const p of ps || []) {
+                const pid = typeof p === 'string' ? p : String(p?.id || '').trim();
+                if (!pid)
+                    continue;
+                addEdge(entity_to_passages, ne, pid);
+                addEdge(passage_to_entities, pid, ne);
+            }
+        }
+        for (const [p, es] of Object.entries(opts.existingGraph.passage_to_entities || {})) {
+            for (const e of es || []) {
+                const entRaw = typeof e === 'string' ? e : String(e?.entity || e?.id || '').trim();
+                const ne = normTerm(entRaw);
+                if (!ne)
+                    continue;
+                addEdge(passage_to_entities, String(p), ne);
+                addEdge(entity_to_passages, ne, String(p));
+            }
+        }
+        for (const [a, bs] of Object.entries(opts.existingGraph.entity_to_entities || {})) {
+            const na = normTerm(a);
+            for (const b of bs || []) {
+                const bRaw = typeof b === 'string' ? b : String(b?.entity || b?.id || '').trim();
+                const nb = normTerm(bRaw);
+                if (!nb)
+                    continue;
+                addEdge(entity_to_entities, na, nb);
+                addEdge(entity_to_entities, nb, na);
+            }
+        }
+    }
+    if (opts.entityBridge && typeof opts.entityBridge === 'object') {
+        const rawMap = opts.entityBridge.entities ||
+            opts.entityBridge;
+        for (const [rawEnt, rawVal] of Object.entries(rawMap)) {
+            const ne = normTerm(rawEnt);
+            if (!ne || ne === 'version' || ne === 'meta')
+                continue;
+            if (Array.isArray(rawVal)) {
+                for (const p of rawVal) {
+                    const pid = typeof p === 'string' ? p : String(p?.shard || '');
+                    if (!pid)
+                        continue;
+                    addEdge(entity_to_passages, ne, pid);
+                    addEdge(passage_to_entities, pid, ne);
+                }
+            }
+            else if (rawVal && typeof rawVal === 'object') {
+                const shards = rawVal.shards;
+                if (Array.isArray(shards)) {
+                    for (const s of shards) {
+                        const pid = typeof s === 'string' ? s : String(s?.key || '');
+                        if (!pid)
+                            continue;
+                        addEdge(entity_to_passages, ne, pid);
+                        addEdge(passage_to_entities, pid, ne);
+                    }
+                }
+            }
+        }
+    }
+    const indexCatalogItem = (prefix, item) => {
+        if (!item || typeof item !== 'object')
+            return;
+        const rec = item;
+        const rawKey = String(rec.topic_key || rec.shard_id || rec.id || '').trim();
+        if (!rawKey)
+            return;
+        const pid = `${prefix}${rawKey}`;
+        const kws = Array.isArray(rec.keywords) ? rec.keywords : [];
+        const tokens = [];
+        for (const kw of kws.slice(0, 20)) {
+            const ne = normTerm(kw);
+            if (ne.length >= 2) {
+                addEdge(entity_to_passages, ne, pid);
+                addEdge(passage_to_entities, pid, ne);
+                tokens.push(ne);
+            }
+        }
+        const title = normTerm(rec.title || rec.name || '');
+        if (title.length >= 3) {
+            addEdge(entity_to_passages, title, pid);
+            addEdge(passage_to_entities, pid, title);
+        }
+        for (let i = 0; i < Math.min(tokens.length, 6); i++) {
+            for (let j = i + 1; j < Math.min(tokens.length, 6); j++) {
+                addEdge(entity_to_entities, tokens[i], tokens[j]);
+                addEdge(entity_to_entities, tokens[j], tokens[i]);
+            }
+        }
+    };
+    for (const t of opts.allTopics || [])
+        indexCatalogItem('t:', t);
+    for (const g of opts.generalShards || [])
+        indexCatalogItem('g:', g);
+    const extractShardEntities = (item) => {
+        const out = new Set();
+        const addRaw = (raw) => {
+            const s = String(raw || '').trim();
+            if (!s)
+                return;
+            const ne = normTerm(s);
+            if (ne.length >= 2 && ne.length <= 64)
+                out.add(ne);
+        };
+        const pushList = (arr) => {
+            if (!Array.isArray(arr))
+                return;
+            for (const v of arr.slice(0, 24))
+                addRaw(v);
+        };
+        pushList(item.keywords);
+        pushList(item.syllabus_nodes);
+        pushList(item.prompt_prf_entities);
+        pushList(item.entities);
+        if (item.syllabus_meta && typeof item.syllabus_meta === 'object') {
+            const sm = item.syllabus_meta;
+            pushList(sm.entities);
+            pushList(sm.syllabusNodes);
+        }
+        const textBlob = [item.title, item.summary, item.snippet, item.base_topic_key]
+            .filter(Boolean)
+            .join(' ');
+        for (const tok of textBlob.toLowerCase().match(/[a-z][a-z0-9-]{2,24}/g) || []) {
+            if (tok === 'the' ||
+                tok === 'and' ||
+                tok === 'for' ||
+                tok === 'with' ||
+                tok === 'from' ||
+                tok === 'into' ||
+                tok === 'that' ||
+                tok === 'this' ||
+                tok === 'under' ||
+                tok === 'over' ||
+                tok === 'will' ||
+                tok === 'has' ||
+                tok === 'have' ||
+                tok === 'are') {
+                continue;
+            }
+            out.add(tok);
+            if (out.size >= 36)
+                break;
+        }
+        // Bridge known banking/economic synonyms for multi-hop recall
+        const lowBlob = textBlob.toLowerCase();
+        if (/\b(?:credit|lending|eblr|loan|floating)\b/.test(lowBlob)) {
+            out.add('credit');
+            out.add('repo rate');
+            out.add('repo-rate');
+        }
+        if (/\b(?:msme|micro\s+enterprise|priority\s+sector|psl)\b/.test(lowBlob)) {
+            out.add('msme');
+            out.add('psl');
+        }
+        if (/\b(?:rbi|monetary\s+policy|mpc|repo)\b/.test(lowBlob)) {
+            out.add('rbi');
+            out.add('repo-rate');
+        }
+        return Array.from(out);
+    };
+    for (const rawShard of opts.loadedShards || []) {
+        if (!rawShard || typeof rawShard !== 'object')
+            continue;
+        const shardRec = rawShard;
+        const items = Array.isArray(shardRec.items) ? shardRec.items : [];
+        const shardId = String(shardRec.shard_id || '').trim();
+        for (const rawItem of items) {
+            if (!rawItem || typeof rawItem !== 'object')
+                continue;
+            const item = rawItem;
+            if (item.is_current === false)
+                continue;
+            const docKey = String(item.doc_id || item.id || item.url || '').trim();
+            const pid = shardId ? `g:${shardId}` : docKey ? `w:${docKey}` : '';
+            const baseTopic = String(item.base_topic_key || '').trim();
+            const entities = extractShardEntities(item);
+            for (const ne of entities) {
+                if (pid) {
+                    addEdge(entity_to_passages, ne, pid);
+                    addEdge(passage_to_entities, pid, ne);
+                }
+                if (docKey && docKey !== pid) {
+                    addEdge(entity_to_passages, ne, `w:${docKey}`);
+                    addEdge(passage_to_entities, `w:${docKey}`, ne);
+                }
+                if (baseTopic) {
+                    const tPid = baseTopic.startsWith('t:') ? baseTopic : `t:${baseTopic}`;
+                    addEdge(entity_to_passages, ne, tPid);
+                    addEdge(passage_to_entities, tPid, ne);
+                }
+            }
+            for (let i = 0; i < Math.min(entities.length, 8); i++) {
+                for (let j = i + 1; j < Math.min(entities.length, 8); j++) {
+                    addEdge(entity_to_entities, entities[i], entities[j]);
+                    addEdge(entity_to_entities, entities[j], entities[i]);
+                }
+            }
+        }
+    }
+    if (opts.includeDefaultChains) {
+        const chains = [
+            ['repo rate', 'monetary policy', 'inflation', 'cpi', 'msf', 'sdf', 'crr', 'slr'],
+            ['npa', 'provisioning', 'basel', 'crar', 'capital adequacy', 'prompt corrective action'],
+            ['priority sector', 'psl', 'msme', 'agriculture', 'nabard', 'export credit'],
+            ['upi', 'npci', 'neft', 'rtgs', 'imps', 'cbdc'],
+        ];
+        for (const chain of chains) {
+            for (let i = 0; i < chain.length - 1; i++) {
+                addEdge(entity_to_entities, chain[i], chain[i + 1]);
+                addEdge(entity_to_entities, chain[i + 1], chain[i]);
+            }
+        }
+    }
+    return { entity_to_passages, passage_to_entities, entity_to_entities };
+}
+export function runHippoRagPpr(opts) {
+    const mode = opts.mode || 'exact_lookup';
+    const alpha = typeof opts.alpha === 'number' && opts.alpha > 0 && opts.alpha < 1
+        ? opts.alpha
+        : mode === 'multi_hop'
+            ? 0.25
+            : 0.4;
+    const iterations = Math.max(2, Math.min(64, Number(opts.maxIterations) || 20));
+    const chainShare = typeof opts.chainTransitionShare === 'number'
+        ? Math.max(0, Math.min(0.8, opts.chainTransitionShare))
+        : 0.25;
+    const topK = Math.max(1, Number(opts.topK) || 24);
+    const entityKeys = Object.keys(opts.graph.entity_to_passages || {});
+    const passageKeys = Object.keys(opts.graph.passage_to_entities || {});
+    const seedEnts = opts.seedEntities || [];
+    const seedPassages = opts.seedPassages || [];
+    const metaBase = {
+        active: false,
+        mode,
+        alpha,
+        iterations,
+        seedEntityCount: seedEnts.length,
+        seedPassageCount: seedPassages.length,
+        graphEntityCount: entityKeys.length,
+        graphPassageCount: passageKeys.length,
+        topPassages: 0,
+    };
+    if (seedEnts.length === 0 && seedPassages.length === 0) {
+        return { meta: metaBase, entityScores: {}, passageScores: {}, rankedPassages: [] };
+    }
+    const entPersonal = new Map();
+    const pasPersonal = new Map();
+    let totalWeight = 0;
+    for (const se of seedEnts) {
+        const t = normTerm(se.term);
+        if (!t)
+            continue;
+        const w = Math.max(0.05, Number(se.weight) || 1);
+        entPersonal.set(t, (entPersonal.get(t) || 0) + w);
+        totalWeight += w;
+    }
+    for (const sp of seedPassages) {
+        if (!sp)
+            continue;
+        pasPersonal.set(sp, (pasPersonal.get(sp) || 0) + 0.6);
+        totalWeight += 0.6;
+    }
+    if (totalWeight <= 0) {
+        return { meta: metaBase, entityScores: {}, passageScores: {}, rankedPassages: [] };
+    }
+    const entScores = new Map();
+    const pasScores = new Map();
+    for (const [e, w] of entPersonal)
+        entScores.set(e, w / totalWeight);
+    for (const [p, w] of pasPersonal)
+        pasScores.set(p, w / totalWeight);
+    for (let iter = 0; iter < iterations; iter++) {
+        const nextEnt = new Map();
+        const nextPas = new Map();
+        for (const [e, w] of entPersonal)
+            nextEnt.set(e, (alpha * w) / totalWeight);
+        for (const [p, w] of pasPersonal)
+            nextPas.set(p, (alpha * w) / totalWeight);
+        const spreadFactor = 1 - alpha;
+        for (const [e, val] of entScores) {
+            if (val <= 1e-8)
+                continue;
+            const pNbrs = opts.graph.entity_to_passages[e] || [];
+            const eNbrs = opts.graph.entity_to_entities[e] || [];
+            if (pNbrs.length === 0 && eNbrs.length === 0)
+                continue;
+            const eShare = eNbrs.length > 0 ? (pNbrs.length > 0 ? chainShare : 1) : 0;
+            const pShare = 1 - eShare;
+            if (pNbrs.length > 0 && pShare > 0) {
+                const push = (spreadFactor * val * pShare) / pNbrs.length;
+                for (const pn of pNbrs)
+                    nextPas.set(pn, (nextPas.get(pn) || 0) + push);
+            }
+            if (eNbrs.length > 0 && eShare > 0) {
+                const push = (spreadFactor * val * eShare) / eNbrs.length;
+                for (const en of eNbrs)
+                    nextEnt.set(en, (nextEnt.get(en) || 0) + push);
+            }
+        }
+        for (const [p, val] of pasScores) {
+            if (val <= 1e-8)
+                continue;
+            const eNbrs = opts.graph.passage_to_entities[p] || [];
+            if (eNbrs.length === 0)
+                continue;
+            const push = (spreadFactor * val) / eNbrs.length;
+            for (const en of eNbrs)
+                nextEnt.set(en, (nextEnt.get(en) || 0) + push);
+        }
+        entScores.clear();
+        for (const [k, v] of nextEnt)
+            entScores.set(k, v);
+        pasScores.clear();
+        for (const [k, v] of nextPas)
+            pasScores.set(k, v);
+    }
+    const entityScores = {};
+    for (const [k, v] of entScores)
+        entityScores[k] = Number(v.toFixed(6));
+    const passageScores = {};
+    const entries = [];
+    let maxP = 0;
+    for (const [k, v] of pasScores) {
+        const clean = Number(v.toFixed(6));
+        passageScores[k] = clean;
+        if (clean > maxP)
+            maxP = clean;
+        entries.push([k, clean]);
+    }
+    entries.sort((a, b) => b[1] - a[1]);
+    const rankedPassages = entries.slice(0, topK).map(([id, score]) => {
+        const isTopic = id.startsWith('t:');
+        const isGeneral = id.startsWith('g:');
+        const rawId = id.replace(/^[tg]:/, '');
+        const matchedEntities = (opts.graph.passage_to_entities[id] || [])
+            .filter(e => (entityScores[e] || 0) > 0)
+            .slice(0, 6);
+        const seedHit = seedEnts.some(se => matchedEntities.includes(normTerm(se.term)));
+        return {
+            id,
+            rawId,
+            score,
+            pprScore: score,
+            normScore: maxP > 0 ? Number((score / maxP).toFixed(4)) : 0,
+            isTopic,
+            isGeneral,
+            hopDepth: seedHit ? 1 : 2,
+            viaEntities: matchedEntities,
+            matchedEntities,
+        };
+    });
+    const graphEdgeCount = Object.values(opts.graph.entity_to_passages || {}).reduce((acc, a) => acc + a.length, 0);
+    const topEntitiesByTarget = {};
+    for (const hp of rankedPassages.slice(0, 16)) {
+        topEntitiesByTarget[hp.rawId] = hp.viaEntities;
+    }
+    return {
+        meta: {
+            ...metaBase,
+            active: rankedPassages.length > 0 || Object.keys(entityScores).length > 0,
+            converged: true,
+            graphEdgeCount,
+            topEntitiesByTarget,
+            topPassages: rankedPassages.length,
+        },
+        entityScores,
+        passageScores,
+        rankedPassages,
+    };
+}
+export function scoreItemAgainstPprEntities(item, entityScores, maxEntityScore) {
+    if (!item || typeof item !== 'object' || maxEntityScore <= 0) {
+        return { score: 0, matchedEntities: [] };
+    }
+    const rec = item;
+    const hay = [rec.title, rec.subject, rec.topic, rec.text, rec.body, rec.summary, ...(Array.isArray(rec.keywords) ? rec.keywords : [])]
+        .filter(Boolean)
+        .map(String)
+        .join(' ')
+        .toLowerCase();
+    if (!hay)
+        return { score: 0, matchedEntities: [] };
+    let sum = 0;
+    const matchedEntities = [];
+    for (const [ent, val] of Object.entries(entityScores)) {
+        if (val <= 0 || ent.length < 2)
+            continue;
+        if (hay.includes(ent)) {
+            sum += val / maxEntityScore;
+            matchedEntities.push(ent);
+            if (matchedEntities.length >= 6)
+                break;
+        }
+    }
+    return {
+        score: Number(Math.min(1, sum / 2.2).toFixed(4)),
+        matchedEntities,
+    };
+}
+//# sourceMappingURL=hipporag-ppr.js.map

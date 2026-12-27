@@ -1,0 +1,11 @@
+# Collapse generated/compiled build outputs and pipeline snapshots in PR diffs
+# while keeping web/research and web/dist tracked for zero-Node GitHub Pages deploys.
+web/research/** linguist-generated=true
+web/dist/** linguist-generated=true
+dist/** linguist-generated=true
+_ai_bundles/** linguist-generated=true
+tracker/** linguist-generated=true
+index.html linguist-generated=true
+*.tsbuildinfo linguist-generated=true
+*.js.map linguist-generated=true
+*.d.ts.map linguist-generated=true

@@ -1,0 +1,703 @@
+{
+  "generatedAt": "2026-12-23T16:50:23.711Z",
+  "model": "gemini-3.5-flash-lite",
+  "embedModel": "gemini-embedding-2",
+  "corpusStats": {
+    "totalItems": 84,
+    "itemsWithRealVectors": 58,
+    "queriesTested": 12
+  },
+  "apiUsageSummary": {
+    "totalGenerationCalls": 18,
+    "succeededCalls": 18,
+    "failedCalls": 0,
+    "embedBatchedCallOk": true,
+    "embedLatencyMs": 651,
+    "totalInputTokens": 18459,
+    "totalOutputTokens": 1426,
+    "totalThoughtTokens": 0,
+    "totalTokens": 19885,
+    "totalGenerationLatencyMs": 113840,
+    "avgGenerationLatencyMs": 6324
+  },
+  "step1": {
+    "corpusItems": 84,
+    "rawBodyTfEntries": 21645,
+    "totalUniqueBodyTfTerms": 60005,
+    "totalMultiFreqTerms": 23366,
+    "pctMultiFreq": 38.9,
+    "maxObservedTf": 220,
+    "bodyTermsExceedingTitleWeight4_2": 0,
+    "prepTimeMsBase": 143.03,
+    "prepTimeMsNew": 256.65,
+    "prepOverheadPct": 79.4,
+    "avgPrepBytesBasePerItem": 118541,
+    "avgPrepBytesNewPerItem": 212322,
+    "extraBytesPerItem": 93782,
+    "extraBytesTotalKb": 7693,
+    "scoreMsBasePerQuery": 212.46,
+    "scoreMsNewPerQuery": 209.91,
+    "scoreOverheadPct": -1.2,
+    "redundantSubClausePctOfNewScore": 0,
+    "queriesTop1Changed": 0,
+    "avgTop5OverlapWithBase": 4.75,
+    "totalBigramDocHits": 57
+  },
+  "step2": {
+    "hybridVectorsActive": true,
+    "embedModel": "gemini-embedding-2",
+    "embedLatencyMs": 651,
+    "queriesTop1ChangedVsRankRrf": 1,
+    "avgTop5OverlapVsRankRrf": 4.25,
+    "avgTop1Top2MarginRankRrf": 0.1518,
+    "avgTop1Top2MarginDbsf": 0.1665,
+    "marginExpansionRatio": 1.1,
+    "webTieTop6ShareBefore": "3/6",
+    "webTieTop6ShareAfter": "3/6",
+    "fusionLatencyMs": {
+      "N84": {
+        "baseMs": 0.105,
+        "newMs": 0.39,
+        "ratio": 3.72
+      },
+      "N500": {
+        "baseMs": 0.427,
+        "newMs": 1.374,
+        "ratio": 3.22
+      },
+      "N2000": {
+        "baseMs": 2.241,
+        "newMs": 5.739,
+        "ratio": 2.56
+      }
+    },
+    "realFilterIdCollisionsFound": 0,
+    "sampleCollisions": []
+  },
+  "step3": {
+    "dupTrials": 8,
+    "crossDocNearDupsKeptBase": 8,
+    "crossDocNearDupsKeptNew": 6,
+    "dupsEliminated": 2,
+    "avgPairwiseJaccardBase": 0.262,
+    "avgPairwiseJaccardNew": 0.2445,
+    "avgBodyWordsSetSize": 30,
+    "avgTitleSummaryTokenCount": 38,
+    "tokenSetInflationFactor": 0.8,
+    "mmrLatencyMs": {
+      "N30_K5": {
+        "baseMs": 0.14,
+        "newMs": 0.963,
+        "ratio": 6.87
+      },
+      "N84_K6": {
+        "baseMs": 0.326,
+        "newMs": 3.38,
+        "ratio": 10.36
+      },
+      "N200_K10": {
+        "baseMs": 1.744,
+        "newMs": 13.588,
+        "ratio": 7.79
+      },
+      "N500_K15": {
+        "baseMs": 1.378,
+        "newMs": 71.129,
+        "ratio": 51.62
+      }
+    }
+  },
+  "step4": {
+    "queriesTested": 12,
+    "avgFixedK": 5,
+    "avgAdaptiveK": 4.25,
+    "avgKReductionPct": 15,
+    "totalFixedEstTokens": 6347,
+    "totalAdaptiveEstTokens": 5510,
+    "estTokenSavingsPct": 13.2,
+    "cutoffReasons": {
+      "full_pool": 8,
+      "gap_drop": 3,
+      "elbow_knee": 1
+    },
+    "perCallLatencyUs": 1.95,
+    "perQueryBreakdown": [
+      {
+        "id": "q01_numeric_tf",
+        "kind": "exact_numeric",
+        "keptK": 5,
+        "reason": "full_pool",
+        "dropRatio": 0.1911,
+        "elbowDist": 0
+      },
+      {
+        "id": "q02_bigram",
+        "kind": "exact_bigram",
+        "keptK": 5,
+        "reason": "full_pool",
+        "dropRatio": 0.1169,
+        "elbowDist": 0
+      },
+      {
+        "id": "q03_slr_crr",
+        "kind": "exact_numeric",
+        "keptK": 4,
+        "reason": "gap_drop",
+        "dropRatio": 0.3221,
+        "elbowDist": 0
+      },
+      {
+        "id": "q04_scheme",
+        "kind": "hybrid_broad",
+        "keptK": 5,
+        "reason": "full_pool",
+        "dropRatio": 0.1352,
+        "elbowDist": 0
+      },
+      {
+        "id": "q05_budget",
+        "kind": "hybrid_broad",
+        "keptK": 5,
+        "reason": "full_pool",
+        "dropRatio": 0.1366,
+        "elbowDist": 0
+      },
+      {
+        "id": "q06_nbfc",
+        "kind": "exact_bigram",
+        "keptK": 5,
+        "reason": "full_pool",
+        "dropRatio": 0.2083,
+        "elbowDist": 0
+      },
+      {
+        "id": "q07_awards",
+        "kind": "sharp_lookup",
+        "keptK": 5,
+        "reason": "full_pool",
+        "dropRatio": 0.1754,
+        "elbowDist": 0
+      },
+      {
+        "id": "q08_sports",
+        "kind": "sharp_lookup",
+        "keptK": 5,
+        "reason": "full_pool",
+        "dropRatio": 0.2382,
+        "elbowDist": 0
+      },
+      {
+        "id": "q09_intl_org",
+        "kind": "multi_part",
+        "keptK": 5,
+        "reason": "full_pool",
+        "dropRatio": 0.1608,
+        "elbowDist": 0
+      },
+      {
+        "id": "q10_polity",
+        "kind": "multi_part",
+        "keptK": 2,
+        "reason": "gap_drop",
+        "dropRatio": 0.343,
+        "elbowDist": 0
+      },
+      {
+        "id": "q11_sci_def",
+        "kind": "hybrid_broad",
+        "keptK": 3,
+        "reason": "gap_drop",
+        "dropRatio": 0.4352,
+        "elbowDist": 0
+      },
+      {
+        "id": "q12_english_trap",
+        "kind": "sharp_lookup",
+        "keptK": 2,
+        "reason": "elbow_knee",
+        "dropRatio": 0.0686,
+        "elbowDist": 0.2192
+      }
+    ]
+  },
+  "step5": {
+    "multiPartItemsInCorpus": 70,
+    "breadcrumbsBuilt": 84,
+    "breadcrumbUniqueAddedTokens": 148,
+    "liveCorpusNextPartPairsEvaluated": 293,
+    "blindNextPartPulled": 293,
+    "gatedSiblingAllowed": 249,
+    "zeroSignalBlockedLive": 44,
+    "zeroSignalAllowedByCue": 0,
+    "zeroSignalAllowedByHeaderOrQuery": 0,
+    "tokensSavedLiveGating": 2146,
+    "syntheticZeroSignalPairsChecked": 34,
+    "syntheticZeroSignalBlocked": 33,
+    "syntheticZeroSignalBlockPct": 97.1,
+    "syntheticZeroSignalTokensSaved": 3323,
+    "avgCduStitchMs": 0.713
+  },
+  "step6": {
+    "routingOver12Queries": {
+      "skipped": 0,
+      "dualEndSinglePass": 10,
+      "listwiseSinglePass": 0,
+      "dualOrder2Pass": 2
+    },
+    "legacyFilterCalls12Q": 17,
+    "newFilterCalls12Q": 14,
+    "routingCallReductionPct": 17.6,
+    "schemaTypeCaseEmitted": "OBJECT",
+    "liveComparisons": [
+      {
+        "queryId": "q04_scheme",
+        "poolSize": 6,
+        "dualEnd": {
+          "ok": true,
+          "latencyMs": 1037,
+          "inputTokens": 824,
+          "outputTokens": 120,
+          "totalTokens": 944,
+          "bestIds": [
+            "doc_1"
+          ],
+          "worstDropIds": [
+            "doc_2",
+            "doc_3",
+            "doc_4",
+            "doc_5",
+            "doc_6"
+          ]
+        },
+        "dualOrderListwise": {
+          "ok": true,
+          "serialLatencyMs": 9492,
+          "parallelWallMs": 8062,
+          "inputTokens": 1586,
+          "outputTokens": 233,
+          "totalTokens": 1819,
+          "top1": "doc_1",
+          "verifiedIds": [
+            "doc_1",
+            "doc_3",
+            "doc_4",
+            "doc_2"
+          ]
+        },
+        "savings": {
+          "apiCallsSaved": 1,
+          "apiCallReductionPct": 50,
+          "tokenSavingsPct": 48.1,
+          "serialLatencySavingsPct": 89.1,
+          "top1Match": true,
+          "topSetJaccard": 1
+        }
+      },
+      {
+        "queryId": "q09_intl_org",
+        "poolSize": 6,
+        "dualEnd": {
+          "ok": true,
+          "latencyMs": 845,
+          "inputTokens": 921,
+          "outputTokens": 112,
+          "totalTokens": 1033,
+          "bestIds": [
+            "doc_2",
+            "doc_1"
+          ],
+          "worstDropIds": [
+            "doc_6"
+          ]
+        },
+        "dualOrderListwise": {
+          "ok": true,
+          "serialLatencyMs": 12484,
+          "parallelWallMs": 10676,
+          "inputTokens": 1780,
+          "outputTokens": 230,
+          "totalTokens": 2010,
+          "top1": "doc_2",
+          "verifiedIds": [
+            "doc_2",
+            "doc_4",
+            "doc_1",
+            "doc_3",
+            "doc_5",
+            "doc_6"
+          ]
+        },
+        "savings": {
+          "apiCallsSaved": 1,
+          "apiCallReductionPct": 50,
+          "tokenSavingsPct": 48.6,
+          "serialLatencySavingsPct": 93.2,
+          "top1Match": true,
+          "topSetJaccard": 0.333
+        }
+      }
+    ]
+  },
+  "step7": {
+    "reorderLatencyPer100ItemsUs": 2.96,
+    "avgDescendingRecall": 1,
+    "avgUShapedRecall": 1,
+    "contextPilotPrefixPreservedTurn2": 3,
+    "contextPilotLostInMiddleAppliedTurn1": true,
+    "contextPilotLostInMiddleAppliedTurn2": false,
+    "contextPilotSavedBytesTurn2": 2144,
+    "needleTrials": [
+      {
+        "id": "needle_rank4_middle",
+        "poolSize": 9,
+        "needlePosDescending": 4,
+        "needlePosUShaped": 8,
+        "descendingRecall": 1,
+        "uShapedRecall": 1,
+        "descendingAnswer": "Based on the provided excerpts, the exact PSL sub-target percentage and circular code are:\n\n* **Percentage:** 8.35%\n* **",
+        "uShapedAnswer": "8.35%, FIDD-418",
+        "descendingLatencyMs": 3378,
+        "uShapedLatencyMs": 7634,
+        "inputTokens": 896
+      },
+      {
+        "id": "needle_rank2_buried_vs_recency",
+        "poolSize": 9,
+        "needlePosDescending": 2,
+        "needlePosUShaped": 9,
+        "descendingRecall": 1,
+        "uShapedRecall": 1,
+        "descendingAnswer": "₹1,18,500, NPCI/UPI-774B",
+        "uShapedAnswer": "₹1,18,500 under compliance reference NPCI/UPI-774B",
+        "descendingLatencyMs": 1218,
+        "uShapedLatencyMs": 7869,
+        "inputTokens": 924
+      },
+      {
+        "id": "needle_rank5_center_control",
+        "poolSize": 9,
+        "needlePosDescending": 5,
+        "needlePosUShaped": 3,
+        "descendingRecall": 1,
+        "uShapedRecall": 1,
+        "descendingAnswer": "Based on Excerpt 5:\n* **Minimum Net Owned Fund (NOF):** ₹6.75 crore\n* **Annex Code:** Annex DNBR-902",
+        "uShapedAnswer": "According to Excerpt 3:\n* **Crore amount:** ₹6.75 crore\n* **Annex code:** Annex DNBR-902",
+        "descendingLatencyMs": 2866,
+        "uShapedLatencyMs": 1067,
+        "inputTokens": 915
+      }
+    ]
+  },
+  "e2eJudge": {
+    "queriesJudged": 6,
+    "winsEnhanced": 1,
+    "winsBaseline": 0,
+    "ties": 5,
+    "avgBaseRelevance": 1.33,
+    "avgEnhancedRelevance": 1.33,
+    "avgBaseConciseness": 2.67,
+    "avgEnhancedConciseness": 2.67,
+    "totalBaseTokensEst": 2695,
+    "totalEnhancedTokensEst": 2603,
+    "netContextTokenSavingsPct": 3.4,
+    "perQuery": [
+      {
+        "queryId": "q01_numeric_tf",
+        "kind": "exact_numeric",
+        "baseCount": 5,
+        "enhancedCount": 5,
+        "baseTokensEst": 457,
+        "enhancedTokensEst": 456,
+        "tokenDeltaPct": -0.2,
+        "winner": "TIE",
+        "baseRelevance": 1,
+        "enhancedRelevance": 1,
+        "baseConciseness": 1,
+        "enhancedConciseness": 1,
+        "reason": "Both context packs fail to provide relevant passages addressing the specific query about the RBI repo rate, monetary policy committee, and inflation target.",
+        "latencyMs": 1071
+      },
+      {
+        "queryId": "q02_bigram",
+        "kind": "exact_bigram",
+        "baseCount": 5,
+        "enhancedCount": 5,
+        "baseTokensEst": 457,
+        "enhancedTokensEst": 457,
+        "tokenDeltaPct": 0,
+        "winner": "TIE",
+        "baseRelevance": 1,
+        "enhancedRelevance": 1,
+        "baseConciseness": 1,
+        "enhancedConciseness": 1,
+        "reason": "Both context packs are identical and fail to provide any meaningful information regarding priority sector lending for small finance banks.",
+        "latencyMs": 5543
+      },
+      {
+        "queryId": "q03_slr_crr",
+        "kind": "exact_numeric",
+        "baseCount": 5,
+        "enhancedCount": 4,
+        "baseTokensEst": 429,
+        "enhancedTokensEst": 338,
+        "tokenDeltaPct": -21.2,
+        "winner": "TIE",
+        "baseRelevance": 1,
+        "enhancedRelevance": 1,
+        "baseConciseness": 1,
+        "enhancedConciseness": 1,
+        "reason": "Both context packs contain general banking compendium boilerplate snippets that do not actually provide meaningful information about the query terms.",
+        "latencyMs": 4911
+      },
+      {
+        "queryId": "q04_scheme",
+        "kind": "hybrid_broad",
+        "baseCount": 5,
+        "enhancedCount": 5,
+        "baseTokensEst": 455,
+        "enhancedTokensEst": 455,
+        "tokenDeltaPct": 0,
+        "winner": "TIE",
+        "baseRelevance": 1,
+        "enhancedRelevance": 1,
+        "baseConciseness": 5,
+        "enhancedConciseness": 5,
+        "reason": "Both context packs fail to provide relevant passages specifically answering the query about financial inclusion schemes, pensions, and insurance, resulting in a tie.",
+        "latencyMs": 27256
+      },
+      {
+        "queryId": "q07_awards",
+        "kind": "sharp_lookup",
+        "baseCount": 5,
+        "enhancedCount": 5,
+        "baseTokensEst": 449,
+        "enhancedTokensEst": 449,
+        "tokenDeltaPct": 0,
+        "winner": "TIE",
+        "baseRelevance": 2,
+        "enhancedRelevance": 2,
+        "baseConciseness": 5,
+        "enhancedConciseness": 5,
+        "reason": "Both context packs are identical and contain largely irrelevant general awareness compendium snippets that fail to specifically address the query about 2025 Nobel, Booker, and Padm",
+        "latencyMs": 11195
+      },
+      {
+        "queryId": "q09_intl_org",
+        "kind": "multi_part",
+        "baseCount": 5,
+        "enhancedCount": 5,
+        "baseTokensEst": 448,
+        "enhancedTokensEst": 448,
+        "tokenDeltaPct": 0,
+        "winner": "ENHANCED",
+        "baseRelevance": 2,
+        "enhancedRelevance": 2,
+        "baseConciseness": 3,
+        "enhancedConciseness": 3,
+        "reason": "Both context packs are identical except for one document, and neither pack contains direct or useful information regarding IMF and World Bank headquarters or India's rankings.",
+        "latencyMs": 15974
+      }
+    ]
+  },
+  "callLog": [
+    {
+      "label": "step6_dual_end_q04_scheme",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1037,
+      "inputTokens": 824,
+      "outputTokens": 120,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 944
+    },
+    {
+      "label": "step6_listwise_rev_q04_scheme",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1430,
+      "inputTokens": 793,
+      "outputTokens": 115,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 908
+    },
+    {
+      "label": "step6_listwise_fwd_q04_scheme",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 8062,
+      "inputTokens": 793,
+      "outputTokens": 118,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 911
+    },
+    {
+      "label": "step6_dual_end_q09_intl_org",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 845,
+      "inputTokens": 921,
+      "outputTokens": 112,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1033
+    },
+    {
+      "label": "step6_listwise_rev_q09_intl_org",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1808,
+      "inputTokens": 890,
+      "outputTokens": 122,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1012
+    },
+    {
+      "label": "step6_listwise_fwd_q09_intl_org",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 10676,
+      "inputTokens": 890,
+      "outputTokens": 108,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 998
+    },
+    {
+      "label": "step7_desc_needle_rank4_middle",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 3378,
+      "inputTokens": 896,
+      "outputTokens": 41,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 937
+    },
+    {
+      "label": "step7_ushape_needle_rank4_middle",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 7634,
+      "inputTokens": 896,
+      "outputTokens": 11,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 907
+    },
+    {
+      "label": "step7_desc_needle_rank2_buried_vs_recency",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1218,
+      "inputTokens": 924,
+      "outputTokens": 19,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 943
+    },
+    {
+      "label": "step7_ushape_needle_rank2_buried_vs_recency",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 7869,
+      "inputTokens": 924,
+      "outputTokens": 21,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 945
+    },
+    {
+      "label": "step7_ushape_needle_rank5_center_control",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1067,
+      "inputTokens": 915,
+      "outputTokens": 33,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 948
+    },
+    {
+      "label": "step7_desc_needle_rank5_center_control",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 2866,
+      "inputTokens": 915,
+      "outputTokens": 38,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 953
+    },
+    {
+      "label": "e2e_judge_q01_numeric_tf",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1071,
+      "inputTokens": 1313,
+      "outputTokens": 90,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1403
+    },
+    {
+      "label": "e2e_judge_q02_bigram",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 5543,
+      "inputTokens": 1285,
+      "outputTokens": 85,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1370
+    },
+    {
+      "label": "e2e_judge_q03_slr_crr",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 4911,
+      "inputTokens": 1091,
+      "outputTokens": 94,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1185
+    },
+    {
+      "label": "e2e_judge_q04_scheme",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 27256,
+      "inputTokens": 1280,
+      "outputTokens": 99,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1379
+    },
+    {
+      "label": "e2e_judge_q07_awards",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 11195,
+      "inputTokens": 1482,
+      "outputTokens": 107,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1589
+    },
+    {
+      "label": "e2e_judge_q09_intl_org",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 15974,
+      "inputTokens": 1427,
+      "outputTokens": 93,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1520
+    }
+  ],
+  "suiteWallTimeMs": 240446
+}

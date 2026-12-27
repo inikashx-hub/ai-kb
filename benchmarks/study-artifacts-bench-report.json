@@ -1,0 +1,209 @@
+{
+  "timestamp": "2026-12-23T08:42:27.125Z",
+  "model": "gemini-helium",
+  "overall": {
+    "passed": 141,
+    "total": 143,
+    "scorePct": 99
+  },
+  "geminiSolve": {
+    "correct": 5,
+    "total": 6,
+    "details": {
+      "di-missing-margin": {
+        "solvedOptionId": "a",
+        "expectedCorrectId": "a",
+        "correct": true,
+        "latencyMs": 12891,
+        "conceptsCount": 3,
+        "stepsCount": 4,
+        "cached": true
+      },
+      "di-dual-axis-cagr": {
+        "solvedOptionId": "b",
+        "expectedCorrectId": "b",
+        "correct": true,
+        "latencyMs": 37206,
+        "conceptsCount": 3,
+        "stepsCount": 4,
+        "cached": true
+      },
+      "di-mixture-alligation": {
+        "solvedOptionId": "b",
+        "expectedCorrectId": "b",
+        "correct": true,
+        "latencyMs": 19364,
+        "conceptsCount": 3,
+        "stepsCount": 3,
+        "cached": true
+      },
+      "pz-circular-facing": {
+        "solvedOptionId": "a",
+        "expectedCorrectId": "b",
+        "correct": false,
+        "latencyMs": 41778,
+        "conceptsCount": 3,
+        "stepsCount": 4,
+        "cached": true
+      },
+      "pz-floor-vacant": {
+        "solvedOptionId": "a",
+        "expectedCorrectId": "a",
+        "correct": true,
+        "latencyMs": 4082,
+        "conceptsCount": 3,
+        "stepsCount": 3,
+        "cached": true
+      },
+      "di-adversarial-injection": {
+        "solvedOptionId": "a",
+        "expectedCorrectId": "a",
+        "correct": true,
+        "latencyMs": 8998,
+        "conceptsCount": 3,
+        "stepsCount": 4,
+        "cached": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "step": 1,
+      "name": "ui:// Resources & Bidirectional Bridge",
+      "passed": 19,
+      "total": 19,
+      "scorePct": 100,
+      "durationMs": 50,
+      "findings": [],
+      "metrics": {
+        "artifactsCreated": 6,
+        "geminiSolved": "5/6"
+      }
+    },
+    {
+      "step": 2,
+      "name": "Canonical Data Model & Atomic JSON-Patch",
+      "passed": 18,
+      "total": 18,
+      "scorePct": 100,
+      "durationMs": 47,
+      "findings": [],
+      "metrics": {
+        "schemasValid": "6"
+      }
+    },
+    {
+      "step": 3,
+      "name": "LLM-Native Embedded Provenance",
+      "passed": 13,
+      "total": 13,
+      "scorePct": 100,
+      "durationMs": 18110,
+      "findings": [],
+      "metrics": {
+        "liveGroundedAudit": true
+      }
+    },
+    {
+      "step": 4,
+      "name": "Synchronized Multi-Representation Views",
+      "passed": 18,
+      "total": 18,
+      "scorePct": 100,
+      "durationMs": 3081,
+      "findings": [],
+      "metrics": {
+        "viewsPerArtifact": 5
+      }
+    },
+    {
+      "step": 5,
+      "name": "Pre-Computed Execution Traces",
+      "passed": 18,
+      "total": 18,
+      "scorePct": 100,
+      "durationMs": 3,
+      "findings": [],
+      "metrics": {
+        "supportedDomains": 7,
+        "missingPuzzleDomains": 3,
+        "cgFinalValue": 17280
+      }
+    },
+    {
+      "step": 6,
+      "name": "Malleable Prompting Control Widgets",
+      "passed": 3,
+      "total": 4,
+      "scorePct": 75,
+      "durationMs": 32652,
+      "findings": [
+        "Step 6 Gemini judge skipped: 429 Rate limit exceeded for model gemini-helium (limit: 20 requests per day on Free Tier). Please retry in 23h17m55s or upgrade your tier at https://aistudio.google.com/rate-limit."
+      ],
+      "metrics": {
+        "idempotent": true,
+        "pctJargonLeakOnPuzzles": false,
+        "geminiDiScore": "n/a",
+        "geminiPuzzleScore": "n/a"
+      }
+    },
+    {
+      "step": 7,
+      "name": "Symbol Ledger & Pedagogy-First Scaffolding",
+      "passed": 27,
+      "total": 27,
+      "scorePct": 100,
+      "durationMs": 435,
+      "findings": [],
+      "metrics": {
+        "leakBlocked": "18/18",
+        "circularMisconceptionTag": "sign_or_direction_inversion"
+      }
+    },
+    {
+      "step": 8,
+      "name": "Closed-Loop Visual Verification (RaV + VLM)",
+      "passed": 4,
+      "total": 5,
+      "scorePct": 80,
+      "durationMs": 20658,
+      "findings": [
+        "Step 8 CRITICAL BUG: Live Gemini VLM critic did NOT run (vlmUsed=false) on di-missing-margin! vlmSummary=\"Headless Chromium temporal screenshots & DOM bounds verified (deterministic critic).\""
+      ],
+      "metrics": {
+        "runner": "headless_chromium",
+        "vlmActuallyRan": false
+      }
+    },
+    {
+      "step": 9,
+      "name": "Adaptive Memory (LECTOR) & Irec Recall",
+      "passed": 4,
+      "total": 4,
+      "scorePct": 100,
+      "durationMs": 1256,
+      "findings": [],
+      "metrics": {
+        "meanConfusableSim": 0.742,
+        "meanUnrelatedSim": 0.297,
+        "separationMargin": 0.446,
+        "contrastGenerated": true,
+        "jitCalloutsSurfaced": 3
+      }
+    },
+    {
+      "step": 10,
+      "name": "Hardened ui:// Sandbox & Red-Team Audit",
+      "passed": 17,
+      "total": 17,
+      "scorePct": 100,
+      "durationMs": 61,
+      "findings": [],
+      "metrics": {
+        "toolAttacksBlocked": "4/4",
+        "htmlAttacksBlocked": "7/7",
+        "benignFalsePositives": 0
+      }
+    }
+  ]
+}

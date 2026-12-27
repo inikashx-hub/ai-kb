@@ -1,0 +1,426 @@
+{
+  "timestamp": "2026-12-23T09:10:42.347Z",
+  "model": "gemini-4-hydrogen",
+  "h4Available": false,
+  "probeInfo": {
+    "ok": false,
+    "text": "",
+    "error": "429 Rate limit exceeded for model gemini-4-hydrogen (limit: 20 requests per day on Free Tier). Please retry in 22h49m35s or upgrade your tier at https://aistudio.google.com/rate-limit.",
+    "latencyMs": 32807,
+    "attempts": 1
+  },
+  "results": [
+    {
+      "id": "di-missing-margin",
+      "kind": "DI",
+      "topic": "Missing-Table Revenue, Markup & Successive Discount",
+      "traceDomain": "successive_percent",
+      "authorStatus": {
+        "source": "deterministic_baseline",
+        "h4Error": "429 Rate limit exceeded for model gemini-4-hydrogen (limit: 20 requests per day on Free Tier). Please retry in 22h49m35s or upgrade your tier at https://aistudio.google.com/rate-limit."
+      },
+      "cspOk": true,
+      "syncOk": true,
+      "hintLeakCount": 1,
+      "financeLeakOnPuzzle": false,
+      "malleableAnalogySample": "Like a team starting a season at 0.500 baseline, \"Cost Price Anchor\" anchors how every win streak or slump shifts the standings.",
+      "domChecks": {
+        "map": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "map",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "timeline": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "timeline",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "explainer": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "explainer",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "slides": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "slides",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "quiz": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "quiz",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        }
+      },
+      "consoleErrors": [],
+      "screenshots": {
+        "map": "/app/applet/.playwright-cli/h4-di-missing-margin-map.png",
+        "timeline": "/app/applet/.playwright-cli/h4-di-missing-margin-timeline.png",
+        "explainer": "/app/applet/.playwright-cli/h4-di-missing-margin-explainer.png",
+        "slides": "/app/applet/.playwright-cli/h4-di-missing-margin-slides.png",
+        "quiz": "/app/applet/.playwright-cli/h4-di-missing-margin-quiz.png"
+      },
+      "rav": {
+        "passed": false,
+        "overallScore": 92,
+        "vlmUsed": false,
+        "vlmSummary": "Headless Chromium temporal screenshots & DOM bounds verified (deterministic critic).",
+        "revisionCount": 2,
+        "domSummary": {
+          "maxOverflowPx": 0,
+          "overlapCount": 0,
+          "clippedCount": 0,
+          "consoleErrorCount": 0,
+          "interactiveStagesChanged": 2
+        }
+      },
+      "vlmJudge": {
+        "used": false,
+        "reason": "429 Rate limit exceeded for model gemini-4-hydrogen (limit: 20 requests per day on Free Tier). Please retry in 22h49m35s or upgrade your tier at https://aistudio.google.com/rate-limit."
+      }
+    },
+    {
+      "id": "di-mixture-alligation",
+      "kind": "DI",
+      "topic": "Sequential Milk-Water Replacement & Weighted Alligation",
+      "traceDomain": "mixture_replacement",
+      "authorStatus": {
+        "source": "deterministic_baseline",
+        "h4Error": "429 Rate limit exceeded for model gemini-4-hydrogen (limit: 20 requests per day on Free Tier). Please retry in 22h49m35s or upgrade your tier at https://aistudio.google.com/rate-limit."
+      },
+      "cspOk": true,
+      "syncOk": true,
+      "hintLeakCount": 0,
+      "financeLeakOnPuzzle": false,
+      "malleableAnalogySample": "Like a team starting a season at 0.500 baseline, \"Fixed Vessel Volume\" anchors how every win streak or slump shifts the standings.",
+      "domChecks": {
+        "map": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "map",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "timeline": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "timeline",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "explainer": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "explainer",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "slides": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "slides",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "quiz": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "quiz",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        }
+      },
+      "consoleErrors": [],
+      "screenshots": {
+        "map": "/app/applet/.playwright-cli/h4-di-mixture-alligation-map.png",
+        "timeline": "/app/applet/.playwright-cli/h4-di-mixture-alligation-timeline.png",
+        "explainer": "/app/applet/.playwright-cli/h4-di-mixture-alligation-explainer.png",
+        "slides": "/app/applet/.playwright-cli/h4-di-mixture-alligation-slides.png",
+        "quiz": "/app/applet/.playwright-cli/h4-di-mixture-alligation-quiz.png"
+      },
+      "rav": {
+        "passed": false,
+        "overallScore": 92,
+        "vlmUsed": false,
+        "vlmSummary": "Headless Chromium temporal screenshots & DOM bounds verified (deterministic critic).",
+        "revisionCount": 2,
+        "domSummary": {
+          "maxOverflowPx": 0,
+          "overlapCount": 0,
+          "clippedCount": 0,
+          "consoleErrorCount": 0,
+          "interactiveStagesChanged": 2
+        }
+      },
+      "vlmJudge": {
+        "used": false,
+        "reason": "429 Rate limit exceeded for model gemini-4-hydrogen (limit: 20 requests per day on Free Tier). Please retry in 22h49m35s or upgrade your tier at https://aistudio.google.com/rate-limit."
+      }
+    },
+    {
+      "id": "pz-circular-facing",
+      "kind": "PUZZLE",
+      "topic": "8-Person Circular Seating with Alternating Facing (In/Out)",
+      "traceDomain": "circular_seating",
+      "authorStatus": {
+        "source": "deterministic_baseline",
+        "h4Error": "429 Rate limit exceeded for model gemini-4-hydrogen (limit: 20 requests per day on Free Tier). Please retry in 22h49m35s or upgrade your tier at https://aistudio.google.com/rate-limit."
+      },
+      "cspOk": true,
+      "syncOk": true,
+      "hintLeakCount": 1,
+      "financeLeakOnPuzzle": false,
+      "malleableAnalogySample": "Think of \"Facing IN Polarity\" like positioning players on a circular huddle or court — facing away from center reverses left-flank and right",
+      "domChecks": {
+        "map": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "map",
+          "hasDomainVisual": true,
+          "traceBarsCount": 2,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "timeline": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "timeline",
+          "hasDomainVisual": true,
+          "traceBarsCount": 2,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "explainer": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "explainer",
+          "hasDomainVisual": true,
+          "traceBarsCount": 2,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "slides": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "slides",
+          "hasDomainVisual": true,
+          "traceBarsCount": 2,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "quiz": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "quiz",
+          "hasDomainVisual": true,
+          "traceBarsCount": 2,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        }
+      },
+      "consoleErrors": [],
+      "screenshots": {
+        "map": "/app/applet/.playwright-cli/h4-pz-circular-facing-map.png",
+        "timeline": "/app/applet/.playwright-cli/h4-pz-circular-facing-timeline.png",
+        "explainer": "/app/applet/.playwright-cli/h4-pz-circular-facing-explainer.png",
+        "slides": "/app/applet/.playwright-cli/h4-pz-circular-facing-slides.png",
+        "quiz": "/app/applet/.playwright-cli/h4-pz-circular-facing-quiz.png"
+      },
+      "rav": {
+        "passed": false,
+        "overallScore": 92,
+        "vlmUsed": false,
+        "vlmSummary": "Headless Chromium temporal screenshots & DOM bounds verified (deterministic critic).",
+        "revisionCount": 2,
+        "domSummary": {
+          "maxOverflowPx": 0,
+          "overlapCount": 0,
+          "clippedCount": 0,
+          "consoleErrorCount": 0,
+          "interactiveStagesChanged": 2
+        }
+      },
+      "vlmJudge": {
+        "used": false,
+        "reason": "429 Rate limit exceeded for model gemini-4-hydrogen (limit: 20 requests per day on Free Tier). Please retry in 22h49m35s or upgrade your tier at https://aistudio.google.com/rate-limit."
+      }
+    },
+    {
+      "id": "pz-floor-vacant",
+      "kind": "PUZZLE",
+      "topic": "7-Floor Scheduling with Vacant-Slot Off-by-One Trap",
+      "traceDomain": "floor_constraint",
+      "authorStatus": {
+        "source": "deterministic_baseline",
+        "h4Error": "429 Rate limit exceeded for model gemini-4-hydrogen (limit: 20 requests per day on Free Tier). Please retry in 22h49m35s or upgrade your tier at https://aistudio.google.com/rate-limit."
+      },
+      "cspOk": true,
+      "syncOk": true,
+      "hintLeakCount": 2,
+      "financeLeakOnPuzzle": false,
+      "malleableAnalogySample": "Think of \"Floors Between (Slot Gap)\" like positioning players on a circular huddle or court — facing away from center reverses left-flank an",
+      "domChecks": {
+        "map": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "map",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "timeline": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "timeline",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "explainer": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "explainer",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "slides": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "slides",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        },
+        "quiz": {
+          "scrollWidth": 1009,
+          "innerWidth": 1024,
+          "overflowPx": 0,
+          "activeTab": "quiz",
+          "hasDomainVisual": true,
+          "traceBarsCount": 4,
+          "svgNodeCount": 4,
+          "ledgerCount": 4,
+          "hintVisible": false,
+          "feedbackVisible": false
+        }
+      },
+      "consoleErrors": [],
+      "screenshots": {
+        "map": "/app/applet/.playwright-cli/h4-pz-floor-vacant-map.png",
+        "timeline": "/app/applet/.playwright-cli/h4-pz-floor-vacant-timeline.png",
+        "explainer": "/app/applet/.playwright-cli/h4-pz-floor-vacant-explainer.png",
+        "slides": "/app/applet/.playwright-cli/h4-pz-floor-vacant-slides.png",
+        "quiz": "/app/applet/.playwright-cli/h4-pz-floor-vacant-quiz.png"
+      },
+      "rav": {
+        "passed": false,
+        "overallScore": 92,
+        "vlmUsed": false,
+        "vlmSummary": "Headless Chromium temporal screenshots & DOM bounds verified (deterministic critic).",
+        "revisionCount": 2,
+        "domSummary": {
+          "maxOverflowPx": 0,
+          "overlapCount": 0,
+          "clippedCount": 0,
+          "consoleErrorCount": 0,
+          "interactiveStagesChanged": 2
+        }
+      },
+      "vlmJudge": {
+        "used": false,
+        "reason": "429 Rate limit exceeded for model gemini-4-hydrogen (limit: 20 requests per day on Free Tier). Please retry in 22h49m35s or upgrade your tier at https://aistudio.google.com/rate-limit."
+      }
+    }
+  ]
+}

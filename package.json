@@ -1,0 +1,32 @@
+{
+  "name": "ai-kb",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "aikb": "./bin/aikb-cli.mjs"
+  },
+  "scripts": {
+    "dev": "tsc -p tsconfig.research.json && tsc -p tsconfig.server.json && tsc -p tsconfig.web.json && PORT=3000 node server.js",
+    "start": "node server.js",
+    "build": "tsc -p tsconfig.research.json && tsc -p tsconfig.server.json && tsc -p tsconfig.web.json && node scripts/verify-build.mjs",
+    "lint": "tsc -p tsconfig.research.json --noEmit && tsc -p tsconfig.server.json --noEmit --incremental false && tsc -p tsconfig.web.json --noEmit --incremental false && node scripts/check-syntax.mjs && node scripts/check-boundaries.mjs && node scripts/check-quality-ratchet.mjs",
+    "procut": "node bin/procut-prune.mjs",
+    "test": "node scripts/run-tests.mjs"
+  },
+  "dependencies": {
+    "@1password/sdk": "^0.6.0",
+    "@google/genai": "^3.7.0",
+    "express": "^4.21.2",
+    "ioredis": "^6.2.0",
+    "pg": "^8.23.1",
+    "typescript": "^7.0.2",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.16"
+  }
+}

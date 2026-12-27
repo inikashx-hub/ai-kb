@@ -1,0 +1,2682 @@
+import base64
+import hashlib
+import json
+import logging
+import math
+import os
+import re
+import struct
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+from kb_parse import (
+    extract_toc_chapters,
+    load_dual_hypergraph_from_disk,
+    match_known_chapter as _kb_match_known_chapter,
+    strip_md_noise,
+)
+from gemini_keys import (
+    GeminiKeyRing,
+    build_generate_content_urls,
+    is_auth_or_key_error,
+    is_model_overload_error,
+    is_vertex_express_key,
+)
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:
+    ZoneInfo = None
+
+try:
+    import numpy as np
+except ImportError:
+    np = None
+
+try:
+    from scipy import sparse as sp_sparse
+except ImportError:
+    sp_sparse = None
+
+
+import sys as _sys
+_SEMANTIC_ROOT = str(Path(__file__).resolve().parent)
+if _SEMANTIC_ROOT not in _sys.path:
+    _sys.path.insert(0, _SEMANTIC_ROOT)
+
+from kb_semantic.constants import (
+    sanitize_slug,
+    SUBJECT_ALIASES,
+    canonical_subject,
+    REPO,
+    BRANCH,
+    RAW_BASE,
+    DEFAULT_EXAM,
+    EXCLUDED_SUBJECTS,
+    EMBED_MODEL,
+    EMBED_DIMS,
+    MRL_DIM_256,
+    MUVERA_SEED,
+    MUVERA_REPS,
+    MUVERA_KSIM,
+    MUVERA_PROJ,
+    MUVERA_FDE_DIM,
+    EMBED_BATCH_SIZE,
+    EMBED_SLEEP_SEC,
+    EMBED_RPM_LIMIT,
+    EMBED_TPM_LIMIT,
+    MAX_EMBED_BATCHES,
+    MAX_EMBED_TEXT_CHARS,
+    MAX_KB_CHAPTER_VECTORS,
+    MAX_KB_PER_CHAPTER_VECTORS,
+    COMPENDIUM_MIN_CHARS,
+    STRUCTURED_COMPENDIUM_MIN_CHARS,
+    MAX_SYNTHESIS_CHARS,
+    DUPLICATE_THRESHOLD,
+    BM25F_SYNONYMS,
+    STOPWORDS,
+    KNOWN_STUDY_SUBJECTS,
+    SUBJECT_PREFIX_ALIASES,
+    sha1_text,
+    clean_display_title,
+)
+
+CHATS_DIR = Path("chats")
+DISTILLED_DIR = Path("distilled")
+DISTILLED_KB_DIR = DISTILLED_DIR / "kb"
+KB_DIR = Path("kb")
+CORE_DIR = Path("core")
+TRACKER_DIR = Path("tracker")
+
+JOURNAL_SHARDS_DIR = TRACKER_DIR / "journal"
+LEGACY_JOURNAL_PATH = TRACKER_DIR / "journal.json"
+EMBED_SHARDS_DIR = TRACKER_DIR / "embeddings"
+LEGACY_EMBEDDINGS_PATH = TRACKER_DIR / "embeddings.json"
+QUOTA_PATH = TRACKER_DIR / "quota_today.json"
+GRAPH_PATH = TRACKER_DIR / "semantic_graph.json"
+SYNTHESIS_PATH = CORE_DIR / "Semantic Synthesis.md"
+SKIP_CORE_FILES = {"Semantic Synthesis.md", "Daily Practice Brief.md", "Daily Rapid-Fire Deck.json"}
+
+
+FINAL_FILTER_MODEL = (
+    os.environ.get("SEMANTIC_FINAL_FILTER_MODEL", "gemini-3.5-flash-lite").strip()
+    or "gemini-3.5-flash-lite"
+)
+FINAL_FILTER_LEVEL = os.environ.get("SEMANTIC_FINAL_FILTER_LEVEL", "HIGH").strip().upper() or "HIGH"
+GREY_NEIGHBOR_LOW = 0.46
+GREY_NEIGHBOR_HIGH = 0.66
+GREY_DUP_LOW = 0.82
+GREY_DUP_HIGH = 0.92
+MAX_FINAL_FILTER_PAIRS = max(0, int(os.environ.get("MAX_FINAL_FILTER_PAIRS", "24")))
+
+SYNTH_SPECS_DEFAULT = [
+    ("gemini-4-hydrogen", "HIGH"),
+    ("gemini-3.8-flash", "HIGH"),
+    ("gemini-3.6-flash", "HIGH"),
+]
+
+MODEL_ALLOWED_LEVELS = {
+    "gemini-4-hydrogen": {"LOW", "MEDIUM", "HIGH", "XHIGH"},
+    "gemini-3.8-flash": {"LOW", "MEDIUM", "HIGH"},
+    "gemini-3.6-flash": {"MINIMAL", "LOW", "MEDIUM", "HIGH"},
+    "gemini-3.5-flash-lite": {"MINIMAL", "LOW", "MEDIUM", "HIGH"},
+    "gemini-3.1-flash-lite": {"MINIMAL", "LOW", "MEDIUM", "HIGH"},
+}
+
+SYNTH_LEVEL_ORDER = ["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"]
+
+
+def atomic_write_text(p: Path, text: str) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+    try:
+        tmp_path.write_text(text, encoding="utf-8")
+        os.replace(tmp_path, p)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError as exc:
+            logger.debug("semantic:tmp_path cleanup failed for %s: %s", tmp_path, exc)
+        raise
+
+
+def _us_pacific_offset(utc_dt: datetime) -> timezone:
+    """Compute US Pacific UTC offset (PST -8 / PDT -7) without zoneinfo."""
+    year = utc_dt.year
+    # 2nd Sunday in March at 02:00 PST (10:00 UTC)
+    mar1 = datetime(year, 3, 1, tzinfo=timezone.utc)
+    mar_sun1 = 1 + (6 - mar1.weekday()) % 7
+    dst_start_utc = datetime(year, 3, mar_sun1 + 7, 10, 0, tzinfo=timezone.utc)
+    # 1st Sunday in November at 02:00 PDT (09:00 UTC)
+    nov1 = datetime(year, 11, 1, tzinfo=timezone.utc)
+    nov_sun1 = 1 + (6 - nov1.weekday()) % 7
+    dst_end_utc = datetime(year, 11, nov_sun1, 9, 0, tzinfo=timezone.utc)
+    if dst_start_utc <= utc_dt < dst_end_utc:
+        return timezone(timedelta(hours=-7))
+    return timezone(timedelta(hours=-8))
+
+
+def pacific_today_str() -> str:
+    if ZoneInfo is not None:
+        try:
+            return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+        except Exception as exc:
+            logger.debug("semantic:pacific_today_str fallback: %s", exc)
+    now_utc = datetime.now(timezone.utc)
+    return now_utc.astimezone(_us_pacific_offset(now_utc)).date().isoformat()
+
+
+def load_json_safe(p: Path, default):
+    if p.exists():
+        try:
+            return json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+        except Exception as e:
+            print(f"[WARN] Failed to load JSON from {p}: {e}")
+    return default
+
+
+def load_quota_state() -> dict:
+    p_day = pacific_today_str()
+    data = load_json_safe(QUOTA_PATH, {})
+    if isinstance(data, dict) and data.get("pacific_date") == p_day:
+        data.setdefault("counts", {})
+        data.setdefault("exhausted", {})
+        return data
+    return {"pacific_date": p_day, "counts": {}, "exhausted": {}}
+
+
+def save_quota_state(qstate: dict) -> None:
+    qstate["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    atomic_write_text(QUOTA_PATH, json.dumps(qstate, indent=2, ensure_ascii=False))
+
+
+def record_quota_hit(qstate: dict, model: str, exhausted: bool = False, count: int = 1) -> None:
+    counts = qstate.setdefault("counts", {})
+    counts[model] = int(counts.get(model, 0)) + max(0, int(count))
+    if exhausted:
+        qstate.setdefault("exhausted", {})[model] = True
+
+
+def is_daily_quota_error(full_err_txt: str) -> bool:
+    low = full_err_txt.lower()
+    if any(
+        tok in low
+        for tok in (
+            "perday",
+            "per_day",
+            "requestsperday",
+            "generaterequestsperday",
+            "free_tier_requests",
+            "rpd",
+        )
+    ):
+        return True
+    return bool(re.search(r"\bdaily\s+(?:limit|quota|cap)\b", low))
+
+
+def _nearest_allowed_level(lvl: str, allowed: set[str]) -> str:
+    if lvl in allowed:
+        return lvl
+    if lvl not in SYNTH_LEVEL_ORDER:
+        return "HIGH" if "HIGH" in allowed else ("MEDIUM" if "MEDIUM" in allowed else sorted(allowed)[0])
+    target_idx = SYNTH_LEVEL_ORDER.index(lvl)
+    candidates = sorted(
+        allowed,
+        key=lambda a: (abs(SYNTH_LEVEL_ORDER.index(a) - target_idx), SYNTH_LEVEL_ORDER.index(a))
+        if a in SYNTH_LEVEL_ORDER
+        else (99, 0),
+    )
+    return candidates[0] if candidates else lvl
+
+
+def parse_synth_specs() -> list[tuple[str, str]]:
+    raw = os.environ.get("GEMINI_SYNTH_MODELS", "").strip()
+    if not raw:
+        return list(SYNTH_SPECS_DEFAULT)
+    out: list[tuple[str, str]] = []
+    for tok in raw.split(","):
+        tok = tok.strip()
+        if not tok:
+            continue
+        if ":" in tok:
+            m, lvl = tok.split(":", 1)
+            m, lvl = m.strip(), lvl.strip().upper()
+        else:
+            m = tok
+            lvl = dict(SYNTH_SPECS_DEFAULT).get(m, "HIGH")
+        allowed = MODEL_ALLOWED_LEVELS.get(m)
+        if allowed and lvl not in allowed:
+            lvl = _nearest_allowed_level(lvl, allowed)
+        out.append((m, lvl))
+    return out or list(SYNTH_SPECS_DEFAULT)
+
+
+
+def read_text_safe(p: Path) -> str:
+    return p.read_text(encoding="utf-8", errors="ignore")
+
+
+
+def parse_topic_mastery_path(p: Path) -> tuple[str, str, str]:
+    """Parse core/topic-mastery/<exam>/<subj>/<topic>.md (with fallback for 2-part & flat paths)."""
+    rel = p.relative_to(CORE_DIR / "topic-mastery").parts
+    if len(rel) >= 3:
+        return sanitize_slug(rel[0], default=DEFAULT_EXAM), canonical_subject(rel[1]), sanitize_slug(Path(rel[-1]).stem)
+    if len(rel) == 2:
+        cand_subj = canonical_subject(rel[0])
+        topic_slug = sanitize_slug(Path(rel[1]).stem)
+        if cand_subj in KNOWN_STUDY_SUBJECTS:
+            return DEFAULT_EXAM, cand_subj, topic_slug
+        return sanitize_slug(rel[0], default=DEFAULT_EXAM), "core", topic_slug
+    stem = p.stem.lower()
+    for alias, canon in SUBJECT_PREFIX_ALIASES:
+        prefix = f"{alias}-"
+        if stem.startswith(prefix) and canon != "miscellaneous":
+            return DEFAULT_EXAM, canon, sanitize_slug(stem[len(prefix) :])
+    return DEFAULT_EXAM, "core", sanitize_slug(stem)
+
+
+def infer_path_exam_subject(rel: str, root_name: str) -> tuple[str, str]:
+    clean_rel = str(rel or "").lstrip("./")
+    parts = Path(clean_rel).parts
+    if len(parts) >= 4 and parts[0] == root_name and sanitize_slug(parts[1]) == "exams":
+        exam = sanitize_slug(parts[2], default=DEFAULT_EXAM)
+        subj = (
+            canonical_subject(parts[3])
+            if len(parts) >= 5
+            else ("general-awareness" if root_name == "kb" else "miscellaneous")
+        )
+        return exam, subj
+    if len(parts) >= 3 and parts[0] == root_name:
+        return DEFAULT_EXAM, canonical_subject(parts[1])
+    return DEFAULT_EXAM, ("general-awareness" if root_name == "kb" else "miscellaneous")
+
+
+
+from kb_semantic.hierarchy_rae import (
+    encode_f16_b64,
+    decode_f16_b64,
+    decode_f16_b64_np,
+    cosine_dense_py,
+    normalize_comma_nums,
+    tokenize,
+    extract_seg_cognitive_tags,
+    build_muvera_projections_256,
+    slice_mrl256_unit,
+    compute_corpus_mean_mrl256,
+    center_mrl256_unit,
+    infer_unit_hierarchy_level,
+    compute_rae_projection,
+    apply_rae_projection,
+    evaluate_rae_vs_mrl_separation,
+    compute_muvera_fde_256,
+)
+
+from kb_semantic.slicing import (
+    normalize_stem,
+    match_known_chapter,
+    is_non_chat_compendium,
+    _GENERIC_CTX_LABELS,
+    _CTX_META_PREFIX_RE,
+    _is_meaningful_ctx_text,
+    _trim_cols_part,
+    extract_window_context_hint,
+    extract_part1_context_anchor,
+    extract_prev_slice_tail,
+    _strip_slice_prefix_lines,
+    _build_contextual_slice_header,
+    slice_chapter_body,
+    split_kb_chapters,
+    make_embed_payload,
+)
+
+def add_compendium_doc(
+    rel: str,
+    p: Path,
+    exam: str,
+    subj: str,
+    txt: str,
+    docs: list[dict],
+    embed_units: list[dict],
+) -> None:
+    clean_title = clean_display_title(p.stem)
+    slices = split_kb_chapters(txt, clean_title)
+    unit_ids = []
+    seen_uids: set[str] = set()
+    outline_titles = []
+    seen_titles = set()
+    snippet_samples = []
+
+    for ch_num, sub_idx, sub_total, ch_title, ch_text, c_start, c_end in slices:
+        if ch_title not in seen_titles:
+            seen_titles.add(ch_title)
+            outline_titles.append(ch_title)
+
+        uid = f"{rel}#ch{ch_num:02d}" if sub_total == 1 else f"{rel}#ch{ch_num:02d}_s{sub_idx:02d}"
+        if uid in seen_uids:
+            uid = f"{uid}_{len(seen_uids) + 1:02d}"
+        seen_uids.add(uid)
+
+        lbl = ch_title if sub_total == 1 else f"{ch_title} (Part {sub_idx}/{sub_total})"
+        # Avoid duplicating "Chapter: <title> (Part x/y)" inside text when title already includes it
+        body_for_payload = (
+            ch_text.split("\n", 1)[1]
+            if ch_text.startswith("Chapter: ") and "\n" in ch_text
+            else ch_text
+        )
+        prefixed, sha = make_embed_payload(f"{clean_title} - {lbl}", body_for_payload)
+        if sub_idx == 1 and len(snippet_samples) < 12:
+            snippet_samples.append(f"{ch_title}: {_strip_slice_prefix_lines(body_for_payload)[:380]}")
+        unit_ids.append(uid)
+        embed_units.append({
+            "unit_id": uid,
+            "doc_id": rel,
+            "exam": exam,
+            "subject": subj,
+            "topic_slug": sanitize_slug(clean_title)[:40],
+            "facet": "chapter",
+            "seg_idx": ch_num,
+            "sub_idx": sub_idx,
+            "sub_total": sub_total,
+            "turn_range": ch_title,
+            "char_start": c_start,
+            "char_end": c_end,
+            "label": lbl,
+            "date": "",
+            "text": prefixed,
+            "sha1": sha,
+        })
+
+    outline = ", ".join(outline_titles[:10])
+    all_outline = ", ".join(outline_titles)
+    sample_body = "\n".join(snippet_samples) if snippet_samples else txt[:1200]
+    docs.append({
+        "doc_id": rel,
+        "doc_type": "kb",
+        "exam": exam,
+        "subject": subj,
+        "topic_slug": sanitize_slug(clean_title)[:40],
+        "title": clean_title,
+        "date": "",
+        "source_rel": rel,
+        "distilled_rel": "",
+        "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+        "distilled_url": "",
+        "concepts": tokenize(clean_title + " " + all_outline)[:12],
+        "summary": f"Reference chapters: {outline}"[:260],
+        "embed_text": f"Reference Book: {clean_title}\n{all_outline}\n{sample_body}"[:6000],
+        "sha1": sha1_text(txt),
+        "stem_norm": normalize_stem(rel),
+        "unit_ids": unit_ids,
+    })
+
+
+def add_sliced_doc_units(
+    rel: str,
+    doc_title: str,
+    exam: str,
+    subj: str,
+    topic_slug: str,
+    facet: str,
+    seg_idx: int,
+    base_uid: str,
+    base_label: str,
+    raw_body: str,
+    embed_units: list[dict],
+    max_windows: int = 8,
+) -> list[str]:
+    """Chunk longer single-file docs (chats/core/mastery/pattern) while preserving legacy UIDs for 1-slice docs."""
+    body_stripped = raw_body.strip()
+    if len(body_stripped) <= MAX_EMBED_TEXT_CHARS:
+        prefixed, sha = make_embed_payload(doc_title, body_stripped)
+        embed_units.append({
+            "unit_id": base_uid,
+            "doc_id": rel,
+            "exam": exam,
+            "subject": subj,
+            "topic_slug": topic_slug,
+            "facet": facet,
+            "seg_idx": seg_idx,
+            "sub_idx": 1,
+            "sub_total": 1,
+            "turn_range": "Full" if facet == "concept" else "",
+            "char_start": 0,
+            "char_end": len(raw_body),
+            "label": base_label,
+            "date": "",
+            "text": prefixed,
+            "sha1": sha,
+        })
+        return [base_uid]
+
+    doc_ctx = f"{exam.upper()} {subj}".strip()
+    slices = slice_chapter_body(
+        seg_idx,
+        doc_title,
+        raw_body,
+        0,
+        max_windows=max_windows,
+        doc_context_prefix=doc_ctx,
+        include_context_prefix=True,
+    )
+    unit_ids: list[str] = []
+    for _ch, sub_idx, sub_total, _ch_title, ch_text, c_start, c_end in slices:
+        uid = base_uid if sub_total == 1 else f"{base_uid}_s{sub_idx:02d}"
+        lbl = base_label if sub_total == 1 else (
+            f"{base_label} (Part {sub_idx}/{sub_total})" if base_label else f"Part {sub_idx}/{sub_total}"
+        )
+        body_part = ch_text.split("\n", 1)[1] if ch_text.startswith("Chapter: ") and "\n" in ch_text else ch_text
+        title_arg = doc_title if sub_total == 1 else f"{doc_title} (Part {sub_idx}/{sub_total})"
+        prefixed, sha = make_embed_payload(title_arg, body_part)
+        unit_ids.append(uid)
+        embed_units.append({
+            "unit_id": uid,
+            "doc_id": rel,
+            "exam": exam,
+            "subject": subj,
+            "topic_slug": topic_slug,
+            "facet": facet,
+            "seg_idx": seg_idx,
+            "sub_idx": sub_idx,
+            "sub_total": sub_total,
+            "turn_range": f"Part {sub_idx}/{sub_total}" if sub_total > 1 else ("Full" if facet == "concept" else ""),
+            "char_start": c_start,
+            "char_end": c_end,
+            "label": lbl,
+            "date": "",
+            "text": prefixed,
+            "sha1": sha,
+        })
+    return unit_ids
+
+
+def load_all_journal_chats() -> dict[str, dict]:
+    chats: dict[str, dict] = {}
+    if JOURNAL_SHARDS_DIR.exists():
+        for p in sorted(JOURNAL_SHARDS_DIR.glob("*.json")):
+            if p.name == "manifest.json":
+                continue
+            data = load_json_safe(p, {})
+            for rel, rec in (data.get("chats") or {}).items():
+                if isinstance(rec, dict):
+                    chats[rel] = rec
+    if not chats and LEGACY_JOURNAL_PATH.exists():
+        leg = load_json_safe(LEGACY_JOURNAL_PATH, {})
+        for rel, rec in (leg.get("chats") or {}).items():
+            if isinstance(rec, dict):
+                chats[rel] = rec
+    return chats
+
+
+def collect_documents(chats_journal: dict[str, dict]) -> tuple[list[dict], list[dict]]:
+    docs = []
+    embed_units = []
+
+    def add_seg_point_cloud(
+        chat_rel: str,
+        exam: str,
+        subj: str,
+        topic_slug: str,
+        topic_label: str,
+        title: str,
+        date_str: str,
+        seg: dict,
+        is_single: bool,
+        unit_ids: list[str],
+        doc_texts: list[str],
+        seen_base_uids: set[str],
+    ) -> None:
+        s_idx = int(seg.get("idx", 1))
+        t_range = seg.get("turn_range", f"Segment {s_idx}")
+        c_start = int(seg.get("char_start", 0) or 0)
+        c_end = int(seg.get("char_end", 0) or 0)
+        base_uid = chat_rel if is_single else f"{chat_rel}#seg{s_idx:03d}"
+        if base_uid in seen_base_uids:
+            dup_n = 2
+            while f"{base_uid}_d{dup_n}" in seen_base_uids:
+                dup_n += 1
+            base_uid = f"{base_uid}_d{dup_n}"
+        seen_base_uids.add(base_uid)
+
+        s_concepts = [str(c).strip().lower() for c in (seg.get("concepts") or []) if str(c).strip()]
+        s_subtypes = [str(st).strip() for st in (seg.get("solved_subtypes") or []) if str(st).strip()]
+        s_facts = " | ".join(seg.get("key_facts") or [])
+        s_hooks = [str(h).strip() for h in (seg.get("problem_hooks") or []) if str(h).strip()]
+        s_shifts = [
+            f"{ts.get('subtype', '')}: {ts.get('habit', '')} -> {ts.get('trigger', '')}".strip()
+            for ts in (seg.get("thought_shifts") or [])
+            if isinstance(ts, dict) and ts.get("habit") and ts.get("trigger")
+        ]
+        s_mistakes = [
+            f"{m.get('topic', '')} ({m.get('error', '')}): {m.get('action', '')}"
+            for m in (seg.get("mistakes") or [])
+        ]
+        s_recalls = [
+            f"Q: {ar.get('q', '')} | A: {ar.get('a', '')}"
+            for ar in (seg.get("active_recall") or [])
+            if isinstance(ar, dict) and ar.get("q")
+        ]
+
+        cog = extract_seg_cognitive_tags(seg)
+
+        # Facet 1: Concept + Rules + Summary
+        concept_txt = (
+            f"Exam: {exam} | Subject: {subj} | Topic: {topic_label}\n"
+            f"Subtypes: {', '.join(s_subtypes)}\n"
+            f"Concepts: {', '.join(s_concepts)}\n"
+            f"Summary: {seg.get('summary', '')}\n"
+            f"Rules/Shortcuts: {s_facts}"
+        )
+        p_c, sha_c = make_embed_payload(f"{title} ({t_range})", concept_txt)
+        uid_c = f"{base_uid}#c"
+        unit_ids.append(uid_c)
+        doc_texts.append(concept_txt[:450])
+        embed_units.append({
+            "unit_id": uid_c,
+            "doc_id": chat_rel,
+            "exam": exam,
+            "subject": subj,
+            "topic_slug": topic_slug,
+            "facet": "concept",
+            "seg_idx": s_idx,
+            "sub_idx": 1,
+            "sub_total": 1,
+            "turn_range": t_range,
+            "char_start": c_start,
+            "char_end": c_end,
+            "label": t_range if not is_single else "Concepts",
+            "date": date_str,
+            "outcome": cog["outcome_label"],
+            "archetypes": cog["archetypes"],
+            "text": p_c,
+            "sha1": sha_c,
+        })
+
+        # Facet 2: Cognitive Traps + Thought Shifts + Mistakes
+        if s_shifts or s_mistakes or s_recalls:
+            trap_txt = (
+                f"Topic: {topic_label} ({subj}) | Thought-Process Traps & Corrections\n"
+                + ("Shifts: " + " | ".join(s_shifts) + "\n" if s_shifts else "")
+                + ("Mistakes: " + " | ".join(s_mistakes) + "\n" if s_mistakes else "")
+                + ("Trap Checks: " + " | ".join(s_recalls) if s_recalls else "")
+            )
+            p_t, sha_t = make_embed_payload(f"{title} ({t_range} Traps)", trap_txt)
+            uid_t = f"{base_uid}#t"
+            unit_ids.append(uid_t)
+            doc_texts.append(trap_txt[:350])
+            embed_units.append({
+                "unit_id": uid_t,
+                "doc_id": chat_rel,
+                "exam": exam,
+                "subject": subj,
+                "topic_slug": topic_slug,
+                "facet": "trap",
+                "seg_idx": s_idx,
+                "sub_idx": 1,
+                "sub_total": 1,
+                "turn_range": t_range,
+                "char_start": c_start,
+                "char_end": c_end,
+                "label": f"{t_range} · Traps" if not is_single else "Traps & Shifts",
+                "date": date_str,
+                "outcome": cog["outcome_label"] or "BOTTLENECK",
+                "archetypes": cog["archetypes"],
+                "text": p_t,
+                "sha1": sha_t,
+            })
+
+        # Facet 3: Problem-Hook Sub-Groups (1-4 hooks each -> crisp constraint matching without dilution)
+        if s_hooks:
+            for grp_i in range(0, len(s_hooks), 4):
+                sub_hooks = s_hooks[grp_i : grp_i + 4]
+                p_idx = (grp_i // 4) + 1
+                prob_txt = f"Topic: {topic_label} ({subj}) | Solved Problems ({t_range}):\n" + "\n".join(
+                    f"- {h}" for h in sub_hooks
+                )
+                p_p, sha_p = make_embed_payload(f"{title} ({t_range} Problems {p_idx})", prob_txt)
+                uid_p = f"{base_uid}#p{p_idx}"
+                unit_ids.append(uid_p)
+                doc_texts.append(prob_txt[:350])
+                embed_units.append({
+                    "unit_id": uid_p,
+                    "doc_id": chat_rel,
+                    "exam": exam,
+                    "subject": subj,
+                    "topic_slug": topic_slug,
+                    "facet": "problems",
+                    "seg_idx": s_idx,
+                    "sub_idx": p_idx,
+                    "sub_total": (len(s_hooks) + 3) // 4,
+                    "turn_range": t_range,
+                    "char_start": c_start,
+                    "char_end": c_end,
+                    "label": f"{t_range} · Problems" if not is_single else "Problems",
+                    "date": date_str,
+                    "outcome": cog["outcome_label"],
+                    "archetypes": cog["archetypes"],
+                    "text": p_p,
+                    "sha1": sha_p,
+                })
+
+    # 1. Distilled study chats (excluded subjects skipped)
+    seen_chat_sources = set()
+    for chat_rel, rec in sorted(chats_journal.items()):
+        exam = sanitize_slug(rec.get("exam") or DEFAULT_EXAM, default=DEFAULT_EXAM)
+        subj = canonical_subject(rec.get("subject", "miscellaneous"))
+        if subj in EXCLUDED_SUBJECTS:
+            continue
+        dist_rel = rec.get("distilled_path", "")
+        if not dist_rel or not Path(dist_rel).exists():
+            continue
+        seen_chat_sources.add(chat_rel)
+        title = clean_display_title(rec.get("title", Path(chat_rel).stem))
+        topic_slug = sanitize_slug(rec.get("topic_slug") or title)[:40]
+        topic_label = rec.get("topic_label") or title
+        date_str = rec.get("date", "")
+        segs = rec.get("segments") or []
+
+        concepts = {str(c).strip().lower() for c in (rec.get("concepts") or []) if str(c).strip()}
+        for m in (rec.get("mistakes") or []):
+            t_norm = str(m.get("topic", "")).strip().lower()
+            if t_norm and t_norm != "general":
+                concepts.add(t_norm)
+
+        unit_ids: list[str] = []
+        doc_texts: list[str] = []
+        seen_base_uids: set[str] = set()
+        if segs:
+            is_single = len(segs) == 1
+            for s in segs:
+                add_seg_point_cloud(
+                    chat_rel, exam, subj, topic_slug, topic_label, title, date_str,
+                    s, is_single, unit_ids, doc_texts, seen_base_uids,
+                )
+        else:
+            synth_seg = {
+                "idx": 1,
+                "turn_range": "Full",
+                "char_start": 0,
+                "char_end": int(rec.get("clean_chars", 0) or 0),
+                "summary": rec.get("summary", ""),
+                "key_facts": rec.get("key_facts") or [],
+                "concepts": sorted(concepts),
+                "problem_hooks": rec.get("problem_hooks") or [],
+                "solved_subtypes": rec.get("solved_subtypes") or [],
+                "thought_shifts": rec.get("thought_shifts") or [],
+                "mistakes": rec.get("mistakes") or [],
+                "active_recall": rec.get("active_recall") or [],
+            }
+            add_seg_point_cloud(
+                chat_rel, exam, subj, topic_slug, topic_label, title, date_str,
+                synth_seg, True, unit_ids, doc_texts, seen_base_uids,
+            )
+
+        doc_cog = {"clean": 0, "slow": 0, "wrong": 0}
+        doc_archetypes: list[str] = []
+        seen_doc_arch: set[str] = set()
+        doc_hooks: list[str] = []
+        doc_shifts: list[str] = []
+        for seg_item in (segs if segs else [{"solved_subtypes": rec.get("solved_subtypes") or [], "thought_shifts": rec.get("thought_shifts") or [], "mistakes": rec.get("mistakes") or [], "problem_hooks": rec.get("problem_hooks") or []}]):
+            scog = extract_seg_cognitive_tags(seg_item)
+            doc_cog["clean"] += scog["clean"]
+            doc_cog["slow"] += scog["slow"]
+            doc_cog["wrong"] += scog["wrong"]
+            for a in scog["archetypes"]:
+                if a.lower() not in seen_doc_arch:
+                    seen_doc_arch.add(a.lower())
+                    doc_archetypes.append(a)
+            for h in (seg_item.get("problem_hooks") or []):
+                if str(h).strip() and len(doc_hooks) < 12:
+                    doc_hooks.append(str(h).strip())
+            for ts in (seg_item.get("thought_shifts") or []):
+                if isinstance(ts, dict) and ts.get("habit") and ts.get("trigger") and len(doc_shifts) < 10:
+                    doc_shifts.append(f"{ts.get('subtype', '')}: {ts.get('habit', '')} -> {ts.get('trigger', '')}".strip())
+
+        if doc_cog["wrong"] > 0:
+            doc_outcome = "BOTTLENECK"
+        elif doc_cog["slow"] > 0:
+            doc_outcome = "SPEED_DRILL"
+        elif doc_cog["clean"] > 0:
+            doc_outcome = "CRUSHED"
+        else:
+            doc_outcome = ""
+
+        combined_doc_text = "\n".join(doc_texts)[:6000]
+        raw_exists = Path(chat_rel).exists()
+        docs.append({
+            "doc_id": chat_rel,
+            "doc_type": "chat",
+            "exam": exam,
+            "subject": subj,
+            "topic_slug": topic_slug,
+            "title": title,
+            "date": date_str,
+            "source_rel": chat_rel,
+            "distilled_rel": dist_rel,
+            "raw_url": f"{RAW_BASE}/{urllib.parse.quote(chat_rel)}" if raw_exists else "",
+            "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(dist_rel)}",
+            "concepts": sorted(concepts),
+            "archetypes": doc_archetypes[:12],
+            "hooks": doc_hooks,
+            "shifts": doc_shifts,
+            "outcomes": doc_cog,
+            "outcome_label": doc_outcome,
+            "summary": rec.get("summary", ""),
+            "embed_text": combined_doc_text,
+            "sha1": rec.get("sha1") or sha1_text(combined_doc_text),
+            "stem_norm": normalize_stem(chat_rel),
+            "unit_ids": unit_ids,
+        })
+
+    # 2. Un-distilled raw study chats & compendiums inside chats/
+    if CHATS_DIR.exists():
+        for p in sorted(CHATS_DIR.rglob("*")):
+            if (
+                not p.is_file()
+                or p.suffix.lower() not in {".md", ".txt"}
+                or p.name.lower() == "readme.md"
+                or p.name.startswith(".")
+            ):
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            if rel in seen_chat_sources:
+                continue
+            txt = read_text_safe(p).strip()
+            if len(txt) < 40:
+                continue
+
+            exam, subj = infer_path_exam_subject(rel, "chats")
+            # Always embed non-chat reference compendiums even if sitting in chats/ (miscellaneous)
+            if is_non_chat_compendium(txt):
+                comp_subj = "general-awareness" if subj in EXCLUDED_SUBJECTS else subj
+                if comp_subj not in EXCLUDED_SUBJECTS:
+                    add_compendium_doc(rel, p, exam, comp_subj, txt, docs, embed_units)
+                continue
+
+            if subj in EXCLUDED_SUBJECTS:
+                continue
+
+            clean_title = clean_display_title(p.stem)
+            t_slug = sanitize_slug(clean_title)[:40]
+            raw_txt = f"Subject: {subj}\n{txt}"
+            unit_ids = add_sliced_doc_units(
+                rel, clean_title, exam, subj, t_slug, "concept", 1, f"{rel}#c", "", raw_txt, embed_units
+            )
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "chat",
+                "exam": exam,
+                "subject": subj,
+                "topic_slug": t_slug,
+                "title": clean_title,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": "",
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": "",
+                "concepts": tokenize(clean_title)[:6],
+                "summary": txt[:260].replace("\n", " "),
+                "embed_text": raw_txt[:6000],
+                "sha1": sha1_text(txt),
+                "stem_norm": normalize_stem(rel),
+                "unit_ids": unit_ids,
+            })
+
+    # 3. Core study docs + 5-layer topic-mastery L1 profiles
+    if CORE_DIR.exists():
+        for p in sorted(CORE_DIR.rglob("*")):
+            if (
+                not p.is_file()
+                or p.suffix.lower() not in {".md", ".txt"}
+                or p.name.lower() == "readme.md"
+                or p.name.startswith(".")
+            ):
+                continue
+            if p.name in SKIP_CORE_FILES:
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            is_tm = "topic-mastery" in p.parts
+            clean_title = clean_display_title(p.stem)
+            if is_tm:
+                exam, subj, t_slug = parse_topic_mastery_path(p)
+                doc_type = "topic_mastery"
+                facet = "mastery"
+            else:
+                exam, subj, t_slug = DEFAULT_EXAM, "core", sanitize_slug(p.stem)
+                doc_type = "core"
+                facet = "core"
+
+            if subj in EXCLUDED_SUBJECTS:
+                continue
+
+            unit_ids = add_sliced_doc_units(
+                rel, clean_title, exam, subj, t_slug, facet, 0, f"{rel}#{facet}", "", txt, embed_units
+            )
+            docs.append({
+                "doc_id": rel,
+                "doc_type": doc_type,
+                "exam": exam,
+                "subject": subj,
+                "topic_slug": t_slug,
+                "title": clean_title,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": rel,
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "concepts": tokenize(clean_title)[:8],
+                "summary": txt[:260].replace("\n", " "),
+                "embed_text": txt[:6000],
+                "sha1": sha1_text(txt),
+                "stem_norm": normalize_stem(rel),
+                "unit_ids": unit_ids,
+            })
+
+    # 4. Pre-cached KB Examiner Pattern cards (distilled/kb/*-pattern.md)
+    if DISTILLED_KB_DIR.exists():
+        for p in sorted(DISTILLED_KB_DIR.glob("*-pattern.md")):
+            if not p.is_file() or p.name.startswith("."):
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            src_m = re.search(r"<!--\s*source-path:\s*(.+?)(?=\s*(?:\||-->|\n|$))", txt)
+            src_rel = src_m.group(1).strip() if src_m else ""
+            ch_m = re.search(r"\|\s*chapter:\s*(\d+)", txt)
+            ch_num = int(ch_m.group(1)) if ch_m else 0
+            exam, subj = (
+                infer_path_exam_subject(src_rel, "kb" if src_rel.lstrip("./").startswith("kb/") else "chats")
+                if src_rel
+                else (DEFAULT_EXAM, "general-awareness")
+            )
+            if subj in EXCLUDED_SUBJECTS:
+                continue
+            clean_title = clean_display_title(p.stem)
+            unit_ids = add_sliced_doc_units(
+                rel, clean_title, exam, subj, "kb-patterns", "pattern", ch_num,
+                f"{rel}#pattern", "Pattern Analysis", txt, embed_units,
+            )
+            docs.append({
+                "doc_id": rel,
+                "doc_type": "kb_pattern",
+                "exam": exam,
+                "subject": subj,
+                "topic_slug": "kb-patterns",
+                "title": clean_title,
+                "date": "",
+                "source_rel": rel,
+                "distilled_rel": rel,
+                "raw_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "distilled_url": f"{RAW_BASE}/{urllib.parse.quote(rel)}",
+                "concepts": tokenize(clean_title)[:8],
+                "summary": txt[:260].replace("\n", " "),
+                "embed_text": txt[:6000],
+                "sha1": sha1_text(txt),
+                "stem_norm": normalize_stem(rel),
+                "unit_ids": unit_ids,
+            })
+
+    # 5. KB compendiums
+    if KB_DIR.exists():
+        for p in sorted(KB_DIR.rglob("*")):
+            if (
+                not p.is_file()
+                or p.suffix.lower() not in {".md", ".txt"}
+                or p.name.lower() == "readme.md"
+                or p.name.startswith(".")
+            ):
+                continue
+            rel = p.relative_to(Path(".")).as_posix()
+            txt = read_text_safe(p).strip()
+            if not txt:
+                continue
+            exam, subj = infer_path_exam_subject(rel, "kb")
+            if subj in EXCLUDED_SUBJECTS:
+                continue
+            add_compendium_doc(rel, p, exam, subj, txt, docs, embed_units)
+
+    return docs, embed_units
+
+
+def load_sharded_embeddings() -> tuple[dict[str, dict], bool]:
+    """Load vectors from sharded tracker/embeddings/*.json, migrating legacy tracker/embeddings.json cleanly."""
+    items: dict[str, dict] = {}
+    migrated = False
+
+    if LEGACY_EMBEDDINGS_PATH.exists():
+        leg = load_json_safe(LEGACY_EMBEDDINGS_PATH, {})
+        if isinstance(leg, dict) and leg.get("model") == EMBED_MODEL and int(leg.get("dims", 0)) == EMBED_DIMS:
+            for uid, rec in (leg.get("items") or {}).items():
+                if isinstance(rec, dict):
+                    items[uid] = rec
+            migrated = True
+
+    if EMBED_SHARDS_DIR.exists():
+        for p in sorted(EMBED_SHARDS_DIR.glob("*.json")):
+            if p.name == "manifest.json":
+                continue
+            data = load_json_safe(p, {})
+            if isinstance(data, dict) and data.get("model") == EMBED_MODEL and int(data.get("dims", 0)) == EMBED_DIMS:
+                for uid, rec in (data.get("items") or {}).items():
+                    if isinstance(rec, dict):
+                        items[uid] = rec
+
+    return items, migrated
+
+
+def save_sharded_embeddings(
+    items: dict[str, dict],
+    embed_units: list[dict],
+    force_rewrite: bool = False,
+) -> None:
+    EMBED_SHARDS_DIR.mkdir(parents=True, exist_ok=True)
+    unit_by_id = {u["unit_id"]: u for u in embed_units}
+    by_subj: dict[str, dict[str, dict]] = defaultdict(dict)
+    unit_meta_index: dict[str, dict] = {}
+
+    for uid, rec in sorted(items.items()):
+        u = unit_by_id.get(uid)
+        if not u:
+            continue
+        subj = sanitize_slug(u.get("subject", "general"))
+        by_subj[subj][uid] = rec
+        unit_meta_index[uid] = {
+            "doc_id": u["doc_id"],
+            "exam": u["exam"],
+            "subject": subj,
+            "topic_slug": u["topic_slug"],
+            "facet": u["facet"],
+            "seg_idx": u["seg_idx"],
+            "sub_idx": u.get("sub_idx", 1),
+            "sub_total": u.get("sub_total", 1),
+            "turn_range": u["turn_range"],
+            "char_start": u["char_start"],
+            "char_end": u["char_end"],
+            "label": u["label"],
+            "outcome": u.get("outcome", ""),
+            "archetypes": u.get("archetypes", [])[:6],
+        }
+
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    written_files = []
+    shard_summary = {}
+    any_changed = force_rewrite
+
+    for subj, s_items in sorted(by_subj.items()):
+        p = EMBED_SHARDS_DIR / f"{subj}.json"
+        written_files.append(p.name)
+        need_write = force_rewrite or not p.exists()
+        if not need_write:
+            try:
+                prev_shard = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+                if (
+                    prev_shard.get("version") != 5
+                    or prev_shard.get("model") != EMBED_MODEL
+                    or int(prev_shard.get("dims", 0)) != EMBED_DIMS
+                    or prev_shard.get("subject") != subj
+                    or prev_shard.get("items") != s_items
+                ):
+                    need_write = True
+            except Exception:
+                need_write = True
+
+        if need_write:
+            payload = {
+                "version": 5,
+                "model": EMBED_MODEL,
+                "dims": EMBED_DIMS,
+                "subject": subj,
+                "updated_at": now_str,
+                "count": len(s_items),
+                "items": s_items,
+            }
+            atomic_write_text(p, json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+            any_changed = True
+
+        shard_summary[subj] = {
+            "path": p.as_posix(),
+            "count": len(s_items),
+            "size_kb": round(p.stat().st_size / 1024.0, 1),
+        }
+
+    for stale in EMBED_SHARDS_DIR.glob("*.json"):
+        if stale.name != "manifest.json" and stale.name not in written_files:
+            stale.unlink()
+            any_changed = True
+
+    manifest_path = EMBED_SHARDS_DIR / "manifest.json"
+    total_vectors = sum(len(v) for v in by_subj.values())
+    need_manifest = any_changed or not manifest_path.exists()
+    if not need_manifest:
+        try:
+            prev_mf = json.loads(manifest_path.read_text(encoding="utf-8", errors="ignore"))
+            if (
+                prev_mf.get("version") != 5
+                or prev_mf.get("model") != EMBED_MODEL
+                or int(prev_mf.get("dims", 0)) != EMBED_DIMS
+                or prev_mf.get("total_vectors") != total_vectors
+                or prev_mf.get("shards") != shard_summary
+                or prev_mf.get("unit_meta") != unit_meta_index
+            ):
+                need_manifest = True
+        except Exception:
+            need_manifest = True
+
+    if need_manifest:
+        atomic_write_text(
+            manifest_path,
+            json.dumps({
+                "version": 5,
+                "model": EMBED_MODEL,
+                "dims": EMBED_DIMS,
+                "updated_at": now_str,
+                "total_vectors": total_vectors,
+                "shards": shard_summary,
+                "unit_meta": unit_meta_index,
+            }, ensure_ascii=False, separators=(",", ":")),
+        )
+
+    if LEGACY_EMBEDDINGS_PATH.exists():
+        LEGACY_EMBEDDINGS_PATH.unlink()
+
+
+def _batch_embed_mldev(texts: list[str], api_key: str) -> list[list[float]]:
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{EMBED_MODEL}:batchEmbedContents"
+    requests_payload = [
+        {
+            "model": f"models/{EMBED_MODEL}",
+            "content": {"parts": [{"text": t.encode("utf-8", "replace").decode("utf-8")}]},
+            "outputDimensionality": EMBED_DIMS,
+        }
+        for t in texts
+    ]
+    body = json.dumps({"requests": requests_payload}).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+    embs = raw.get("embeddings", [])
+    return [e.get("values", []) for e in embs]
+
+
+def _batch_embed_vertex(texts: list[str], api_key: str) -> list[list[float]]:
+    vertex_url = (
+        f"https://aiplatform.googleapis.com/v1beta1/publishers/google/models/"
+        f"{urllib.parse.quote(EMBED_MODEL)}:embedContent"
+    )
+    out: list[list[float]] = []
+    for t in texts:
+        clean_t = t.encode("utf-8", "replace").decode("utf-8")
+        body = json.dumps({
+            "content": {"role": "user", "parts": [{"text": clean_t}]},
+            "embedContentConfig": {"outputDimensionality": EMBED_DIMS},
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            vertex_url,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        vals = (raw.get("embedding") or {}).get("values", [])
+        out.append(vals)
+    return out
+
+
+def batch_embed_gemini(texts: list[str], api_key: str) -> list[list[float]]:
+    if not texts:
+        return []
+    try:
+        return _batch_embed_mldev(texts, api_key)
+    except urllib.error.HTTPError as e:
+        if is_vertex_express_key(api_key) and e.code in (400, 401, 403, 404):
+            return _batch_embed_vertex(texts, api_key)
+        raise
+
+
+def _parse_retry_delay(err_txt: str, headers=None, default: float = 35.0) -> float:
+    if headers is not None:
+        ra = headers.get("Retry-After")
+        if ra:
+            try:
+                return max(5.0, min(90.0, float(ra)))
+            except ValueError as exc:
+                logger.debug("semantic:invalid Retry-After %r: %s", ra, exc)
+    m = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', err_txt)
+    if m:
+        return max(5.0, min(90.0, float(m.group(1)) + 1.0))
+    return default
+
+
+def refresh_embeddings(
+    embed_units: list[dict],
+    items: dict[str, dict],
+    api_key: str | GeminiKeyRing,
+    quota_state: dict,
+    checkpoint_cb=None,
+) -> tuple[dict, int]:
+    key_ring = GeminiKeyRing.coerce(api_key)
+    active_ids = {u["unit_id"] for u in embed_units}
+    for k in list(items.keys()):
+        if k not in active_ids:
+            del items[k]
+
+    need_api = []
+    for u in embed_units:
+        prev = items.get(u["unit_id"])
+        if not prev or prev.get("sha1") != u["sha1"] or not prev.get("vec_f16"):
+            need_api.append(u)
+
+    # Prioritize Topic Mastery first, then recent chats (concepts/traps before problems), then KB chapters
+    need_api.sort(
+        key=lambda u: (
+            1 if u["facet"] == "mastery" else 0,
+            u["date"],
+            1 if u["facet"] in ("concept", "trap") else 0,
+            u["unit_id"],
+        ),
+        reverse=True,
+    )
+
+    state = {
+        "api_batches": 0,
+        "stop_api": False,
+        "window": [],  # list of (monotonic_ts, item_count, token_count)
+        "last_start": None,
+        "last_cooldown": 0.0,
+    }
+
+    def wait_for_rate_budget(n_items: int, est_tokens: float) -> None:
+        now = time.monotonic()
+        if state["last_start"] is not None:
+            min_gap = max(EMBED_SLEEP_SEC, state["last_cooldown"])
+            elapsed = now - state["last_start"]
+            if elapsed < min_gap:
+                time.sleep(min_gap - elapsed)
+                now = time.monotonic()
+
+        while True:
+            state["window"] = [w for w in state["window"] if now - w[0] < 60.0]
+            if not state["window"]:
+                break
+            cur_items = sum(w[1] for w in state["window"])
+            cur_tokens = sum(w[2] for w in state["window"])
+            if cur_items + n_items <= EMBED_RPM_LIMIT and cur_tokens + est_tokens <= EMBED_TPM_LIMIT:
+                break
+            wait_sec = 60.05 - (now - state["window"][0][0])
+            if wait_sec > 0:
+                time.sleep(wait_sec)
+            now = time.monotonic()
+
+    def process_batch(sub_batch: list[dict]) -> None:
+        if (
+            state["stop_api"]
+            or state["api_batches"] >= MAX_EMBED_BATCHES
+            or not sub_batch
+            or not key_ring.has_usable_keys()
+            or key_ring.is_model_overloaded(EMBED_MODEL)
+        ):
+            return
+        est_tokens = sum(len(b["text"]) for b in sub_batch) / 3.5
+        candidate_indices = key_ring.iter_candidate_indices(EMBED_MODEL)
+        if not candidate_indices:
+            state["stop_api"] = True
+            return
+
+        overload_retried = False
+        for k_pos, key_idx in enumerate(candidate_indices):
+            cur_key = key_ring.key_at(key_idx)
+            for attempt in range(3):
+                if state["stop_api"] or state["api_batches"] >= MAX_EMBED_BATCHES:
+                    return
+                wait_for_rate_budget(len(sub_batch), est_tokens)
+                req_start = time.monotonic()
+                state["last_start"] = req_start
+                state["last_cooldown"] = max(
+                    EMBED_SLEEP_SEC,
+                    (len(sub_batch) * 60.0) / EMBED_RPM_LIMIT,
+                    (est_tokens * 60.0) / EMBED_TPM_LIMIT,
+                )
+                state["window"].append((req_start, len(sub_batch), est_tokens))
+
+                try:
+                    vecs = batch_embed_gemini([b["text"] for b in sub_batch], cur_key)
+                    key_ring.mark_success(key_idx, EMBED_MODEL)
+                    state["api_batches"] += 1
+                    record_quota_hit(quota_state, EMBED_MODEL, exhausted=False, count=len(sub_batch))
+                    if len(vecs) != len(sub_batch):
+                        print(
+                            f"[WARN] Embedding batch length mismatch: expected {len(sub_batch)}, got {len(vecs)}"
+                        )
+                        if len(sub_batch) > 1:
+                            mid = len(sub_batch) // 2
+                            process_batch(sub_batch[:mid])
+                            process_batch(sub_batch[mid:])
+                        return
+
+                    for unit, vec in zip(sub_batch, vecs):
+                        if isinstance(vec, list) and len(vec) == EMBED_DIMS:
+                            items[unit["unit_id"]] = {
+                                "sha1": unit["sha1"],
+                                "vec_f16": encode_f16_b64(vec),
+                            }
+                        else:
+                            got_len = len(vec) if isinstance(vec, list) else type(vec).__name__
+                            print(f"[WARN] Skipping invalid embedding dims for {unit['unit_id']}: {got_len}")
+
+                    if checkpoint_cb is not None and state["api_batches"] % 10 == 0:
+                        checkpoint_cb()
+                    return
+                except urllib.error.HTTPError as e:
+                    full_err = e.read().decode("utf-8", errors="ignore")
+                    print(f"[WARN] Embedding API ({key_ring.label(key_idx)}) HTTP {e.code}: {full_err[:260]}")
+                    if is_auth_or_key_error(e.code, full_err):
+                        key_ring.mark_auth_failed(key_idx)
+                        if key_ring.all_auth_failed():
+                            state["stop_api"] = True
+                            return
+                        break
+                    if e.code == 429:
+                        if is_daily_quota_error(full_err):
+                            all_done = key_ring.mark_model_exhausted(key_idx, EMBED_MODEL)
+                            if all_done:
+                                record_quota_hit(quota_state, EMBED_MODEL, exhausted=True, count=0)
+                                state["stop_api"] = True
+                                return
+                            break
+                        delay = _parse_retry_delay(full_err, e.headers, default=35.0)
+                        if k_pos + 1 < len(candidate_indices):
+                            key_ring.mark_cooldown(key_idx, EMBED_MODEL, delay)
+                            break
+                        if attempt < 2:
+                            time.sleep(delay)
+                            continue
+                        state["stop_api"] = True
+                        return
+                    if e.code == 400:
+                        if len(sub_batch) > 1:
+                            mid = len(sub_batch) // 2
+                            process_batch(sub_batch[:mid])
+                            process_batch(sub_batch[mid:])
+                        else:
+                            print(f"[WARN] Skipping malformed embed unit {sub_batch[0]['unit_id']} (HTTP 400)")
+                        return
+                    if is_model_overload_error(e.code, full_err):
+                        if not overload_retried:
+                            overload_retried = True
+                            time.sleep(4.0)
+                            continue
+                        key_ring.mark_model_overload(EMBED_MODEL, 120.0)
+                        state["stop_api"] = True
+                        return
+                    return
+                except Exception as e:
+                    print(f"[WARN] Embedding API ({key_ring.label(key_idx)}) failed: {e}")
+                    return
+
+    if key_ring.has_usable_keys() and need_api and not quota_state.get("exhausted", {}).get(EMBED_MODEL):
+        for i in range(0, len(need_api), EMBED_BATCH_SIZE):
+            if state["stop_api"] or state["api_batches"] >= MAX_EMBED_BATCHES:
+                break
+            process_batch(need_api[i : i + EMBED_BATCH_SIZE])
+
+    dense_vecs: dict = {}
+    use_np = np is not None
+    for u in embed_units:
+        rec = items.get(u["unit_id"])
+        if rec and rec.get("sha1") == u["sha1"] and rec.get("vec_f16"):
+            try:
+                if use_np:
+                    arr = decode_f16_b64_np(rec["vec_f16"])
+                    if len(arr) == EMBED_DIMS:
+                        dense_vecs[u["unit_id"]] = arr
+                else:
+                    vec = decode_f16_b64(rec["vec_f16"])
+                    if len(vec) == EMBED_DIMS:
+                        dense_vecs[u["unit_id"]] = vec
+            except (KeyError, TypeError, ValueError) as exc:
+                logger.debug("semantic:embedding decode failed for %s: %s", u.get("unit_id"), exc)
+
+    return dense_vecs, state["api_batches"]
+
+
+
+from kb_semantic.similarity import (
+    build_tfidf_dicts,
+    _compute_tfidf_sim_numpy,
+    _compute_tag_sim_numpy,
+    _expand_bm25f_tokens,
+    build_bm25f_dicts,
+    _capped_chamfer_scores_from_sim_matrix_with_risk,
+    _capped_chamfer_scores_from_sim_matrix,
+    extract_lexical_subclauses,
+    compute_similarity_numpy,
+    find_best_matched_unit_numpy,
+    compute_similarity_pure,
+)
+
+def cluster_documents(docs: list[dict], score_mat, mostly_dense: bool) -> list[dict]:
+    type_priority = {
+        "chat": 3,
+        "topic_mastery": 2,
+        "core": 1,
+        "kb_pattern": 1,
+        "kb": 0,
+    }
+    order = sorted(
+        range(len(docs)),
+        key=lambda idx: (
+            type_priority.get(docs[idx]["doc_type"], 0),
+            docs[idx]["date"],
+            docs[idx]["doc_id"],
+        ),
+        reverse=True,
+    )
+    clusters = []
+    max_cluster_size = 12
+    sim_threshold = 0.68 if mostly_dense else 0.24
+
+    for idx in order:
+        best_cl = -1
+        best_sim = 0.0
+        for cl_i, cl in enumerate(clusters):
+            members_idx = cl["members"]
+            if len(members_idx) >= max_cluster_size:
+                continue
+            sim = sum(float(score_mat[idx][m_idx]) for m_idx in members_idx) / len(members_idx)
+            if sim >= sim_threshold and sim > best_sim:
+                best_sim = sim
+                best_cl = cl_i
+
+        if best_cl >= 0:
+            clusters[best_cl]["members"].append(idx)
+        else:
+            clusters.append({"members": [idx]})
+
+    grouped_clusters: list[tuple[list[dict], bool]] = []
+    singletons: list[dict] = []
+    for cl in clusters:
+        if len(cl["members"]) >= 2:
+            grouped_clusters.append(([docs[i] for i in cl["members"]], False))
+        else:
+            singletons.extend([docs[i] for i in cl["members"]])
+
+    if singletons:
+        by_subj = defaultdict(list)
+        for s in singletons:
+            by_subj[s["subject"]].append(s)
+        for subj_key in sorted(by_subj.keys()):
+            members = by_subj[subj_key]
+            for i in range(0, len(members), max_cluster_size):
+                grouped_clusters.append((members[i : i + max_cluster_size], True))
+
+    labeled = []
+    used_slugs = set()
+    for idx, (members, is_fallback) in enumerate(grouped_clusters, 1):
+        concept_counts: Counter = Counter()
+        subjects: Counter = Counter()
+        for m in members:
+            subjects[m["subject"]] += 1
+            for c in m["concepts"]:
+                concept_counts[c] += 1
+
+        top_terms = [w for w, _ in concept_counts.most_common(3)]
+        if not top_terms:
+            title_tokens: Counter = Counter()
+            for m in members:
+                for tok in tokenize(m["title"]):
+                    title_tokens[tok] += 1
+            top_terms = [w for w, _ in title_tokens.most_common(3)] or [members[0]["subject"]]
+
+        if is_fallback:
+            subj_label = members[0]["subject"].replace("-", " ").title()
+            label = f"{subj_label} · Unclustered"
+            base_slug = re.sub(r"[^a-z0-9]+", "-", f"{members[0]['subject']}-unclustered").strip("-")
+        else:
+            label = " / ".join(t.replace("-", " ").title() for t in top_terms)
+            base_slug = re.sub(r"[^a-z0-9]+", "-", "-".join(top_terms).lower()).strip("-") or f"cluster-{idx}"
+
+        slug = base_slug or f"cluster-{idx}"
+        n = 2
+        while slug in used_slugs:
+            slug = f"{base_slug}-{n}"
+            n += 1
+        used_slugs.add(slug)
+
+        labeled.append({
+            "cluster_id": "",
+            "slug": slug,
+            "label": label,
+            "subjects": sorted(subjects.keys()),
+            "concepts": [w for w, _ in concept_counts.most_common(8)],
+            "doc_ids": [m["doc_id"] for m in members],
+            "size": len(members),
+            "is_fallback_bucket": is_fallback,
+        })
+
+    labeled.sort(key=lambda c: (not c["is_fallback_bucket"], c["size"]), reverse=True)
+    for idx, cl in enumerate(labeled, 1):
+        cl["cluster_id"] = f"c{idx:03d}"
+    return labeled
+
+
+def _active_semantic_clusters(clusters: list[dict]) -> list[dict]:
+    return [c for c in clusters if c["size"] >= 2 and not c.get("is_fallback_bucket")][:8]
+
+
+def compute_synthesis_hash(
+    clusters: list[dict], doc_map: dict, chats_journal: dict[str, dict] | None = None
+) -> str:
+    active = _active_semantic_clusters(clusters)
+    payload = []
+    for c in active:
+        doc_entries = []
+        for did in sorted(c["doc_ids"]):
+            if did not in doc_map:
+                continue
+            shift_sig = ""
+            if chats_journal:
+                jrec = chats_journal.get(did, {})
+                shifts = jrec.get("thought_shifts") or []
+                if shifts:
+                    shift_sig = sha1_text(json.dumps(shifts[:4], sort_keys=True))[:12]
+            doc_entries.append((did, doc_map[did]["sha1"], shift_sig))
+        payload.append({"docs": doc_entries})
+    return sha1_text(json.dumps(payload, sort_keys=True))
+
+
+def _existing_synthesis_is_llm() -> bool:
+    if not SYNTHESIS_PATH.exists():
+        return False
+    txt = read_text_safe(SYNTHESIS_PATH)
+    return "| Engine:" in txt and "| Deterministic Semantic Summary |" not in txt
+
+
+def synthesize_clusters(
+    clusters: list[dict],
+    doc_map: dict,
+    chats_journal: dict[str, dict],
+    api_key: str | GeminiKeyRing,
+    prev_graph: dict,
+    quota_state: dict,
+    synth_specs: list[tuple[str, str]],
+) -> tuple[str | None, str, str]:
+    key_ring = GeminiKeyRing.coerce(api_key)
+    enabled = os.environ.get("ENABLE_CLUSTER_SYNTHESIS", "1").strip() == "1"
+    active = _active_semantic_clusters(clusters)
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    synth_hash = compute_synthesis_hash(clusters, doc_map, chats_journal)
+
+    prev_mode = prev_graph.get("synthesis_mode")
+    if prev_mode is None:
+        prev_mode = "llm" if _existing_synthesis_is_llm() else "fallback"
+
+    if (
+        SYNTHESIS_PATH.exists()
+        and prev_graph.get("synthesis_hash") == synth_hash
+        and os.environ.get("FORCE_SYNTHESIS", "0") != "1"
+        and (prev_mode == "llm" or not enabled or not key_ring.has_usable_keys() or not active)
+    ):
+        print("[INFO] Cluster hash unchanged; reusing cached Semantic Synthesis.md (0 RPD spent).")
+        return None, synth_hash, prev_mode
+
+    if not active:
+        return (
+            "# Cross-URL Semantic Synthesis (Study Subjects)\n\n"
+            f"> Updated `{now_str}` — Waiting for 2+ semantically connected study chats (`maths`, `reasoning`, `english`, `GA`, `kb`) to form active clusters.\n",
+            synth_hash,
+            "empty",
+        )
+
+    attempted_llm = False
+    if enabled and key_ring.has_usable_keys():
+        blocks = []
+        for cl in active:
+            member_notes = []
+            for did in cl["doc_ids"][:8]:
+                d = doc_map[did]
+                jrec = chats_journal.get(did, {})
+                shifts = "; ".join(
+                    f"{ts.get('habit', '')} -> {ts.get('trigger', '')}"
+                    for ts in (jrec.get("thought_shifts") or [])[:2]
+                    if isinstance(ts, dict)
+                )
+                shift_str = f" | Shifts: {shifts}" if shifts else ""
+                member_notes.append(f"- [{d['subject']}] {d['title']}: {d['summary'][:200]}{shift_str}")
+            blocks.append(
+                f"CLUSTER: {cl['label']} (slug: {cl['slug']}, subjects: {', '.join(cl['subjects'])})\n"
+                + "\n".join(member_notes)
+            )
+
+        prompt = (
+            "Synthesize cross-chat study & cognitive patterns for an SBI PO / Banking aspirant.\n"
+            "For each cluster below, write concise cross-URL insights: "
+            "(1) common concept thread across subjects/dates, "
+            "(2) shared thought-process bottlenecks or recurring traps, and "
+            "(3) one concrete 5-second mental trigger / drill.\n"
+            "Format cleanly in Markdown with ## headings per cluster (keep total under 2,600 words).\n\n"
+            + "\n\n".join(blocks)
+        )
+
+        for model, thinking_lvl in synth_specs:
+            if quota_state.get("exhausted", {}).get(model) or key_ring.is_model_overloaded(model):
+                continue
+            candidate_indices = key_ring.iter_candidate_indices(model)
+            if not candidate_indices:
+                continue
+            attempted_llm = True
+            model_overloaded = False
+            model_overload_retried = False
+            for k_pos, key_idx in enumerate(candidate_indices):
+                cur_key = key_ring.key_at(key_idx)
+                endpoint_urls = build_generate_content_urls(model, cur_key)
+                endpoint_idx = 0
+                use_thinking = True
+                for attempt in range(4):
+                    url = endpoint_urls[endpoint_idx]
+                    payload: dict = {"contents": [{"role": "user", "parts": [{"text": prompt}]}]}
+                    if use_thinking and thinking_lvl:
+                        payload["generationConfig"] = {"thinkingConfig": {"thinkingLevel": thinking_lvl}}
+                    body = json.dumps(payload).encode("utf-8")
+                    req = urllib.request.Request(
+                        url,
+                        data=body,
+                        headers={
+                            "Content-Type": "application/json",
+                            "x-goog-api-key": cur_key,
+                        },
+                        method="POST",
+                    )
+                    try:
+                        with urllib.request.urlopen(req, timeout=120) as resp:
+                            raw = json.loads(resp.read().decode("utf-8"))
+                        key_ring.mark_success(key_idx, model)
+                        record_quota_hit(quota_state, model, exhausted=False, count=1)
+                        cands = raw.get("candidates") or []
+                        parts = (cands[0].get("content") or {}).get("parts") if cands else []
+                        text_parts = [p["text"].strip() for p in (parts or []) if p.get("text") and not p.get("thought")]
+                        txt = "\n\n".join(tp for tp in text_parts if tp)
+                        if not txt and parts:
+                            txt = "\n\n".join((p.get("text") or "").strip() for p in parts if p.get("text"))
+                        if txt:
+                            engine_lbl = f"{model}:{thinking_lvl.lower()}" if (use_thinking and thinking_lvl) else model
+                            out_md = (
+                                "# Cross-URL Semantic Synthesis (Study Subjects)\n\n"
+                                f"> Updated `{now_str}` | Engine: `{engine_lbl}` | Clusters Synthesized: {len(active)}\n\n"
+                                + txt
+                            )
+                            if len(out_md) > MAX_SYNTHESIS_CHARS:
+                                out_md = out_md[: MAX_SYNTHESIS_CHARS - 20].rstrip() + "\n"
+                            return out_md.rstrip() + "\n", synth_hash, "llm"
+                        break
+                    except urllib.error.HTTPError as e:
+                        err_txt = e.read().decode("utf-8", errors="ignore")
+                        print(f"[WARN] Synthesis model {model} ({thinking_lvl}, {key_ring.label(key_idx)}) HTTP {e.code}: {err_txt[:220]}")
+                        if e.code in (400, 401, 403, 404) and endpoint_idx + 1 < len(endpoint_urls):
+                            endpoint_idx += 1
+                            continue
+                        if is_auth_or_key_error(e.code, err_txt):
+                            key_ring.mark_auth_failed(key_idx)
+                            if key_ring.all_auth_failed():
+                                model_overloaded = True
+                            break
+                        if e.code == 404:
+                            if is_vertex_express_key(cur_key) and any(
+                                not is_vertex_express_key(key_ring.key_at(i))
+                                for i in candidate_indices[k_pos + 1 :]
+                            ):
+                                break
+                            model_overloaded = True
+                            break
+                        if e.code == 400 and use_thinking and "thinking" in err_txt.lower():
+                            use_thinking = False
+                            continue
+                        if e.code == 429:
+                            if is_daily_quota_error(err_txt):
+                                all_done = key_ring.mark_model_exhausted(key_idx, model)
+                                if all_done:
+                                    record_quota_hit(quota_state, model, exhausted=True, count=0)
+                                break
+                            delay = _parse_retry_delay(err_txt, e.headers, default=12.0)
+                            if k_pos + 1 < len(candidate_indices):
+                                key_ring.mark_cooldown(key_idx, model, delay)
+                                break
+                            if attempt == 0:
+                                time.sleep(delay)
+                                continue
+                        if is_model_overload_error(e.code, err_txt):
+                            if model == "gemini-4-hydrogen" and k_pos + 1 < len(candidate_indices):
+                                break
+                            if not model_overload_retried:
+                                model_overload_retried = True
+                                time.sleep(2.0 if model == "gemini-4-hydrogen" else 3.0)
+                                continue
+                            key_ring.mark_model_overload(model, 120.0)
+                            model_overloaded = True
+                            break
+                        break
+                    except Exception as e:
+                        print(f"[WARN] Synthesis model {model} ({key_ring.label(key_idx)}) failed: {e}")
+                        break
+                if model_overloaded:
+                    break
+
+    # Do not overwrite an existing LLM synthesis when transient API errors prevent regeneration
+    if attempted_llm and _existing_synthesis_is_llm():
+        print("[WARN] Keeping existing LLM Semantic Synthesis.md after API failure; will retry next run.")
+        return None, "", "preserved_on_error"
+
+    lines = [
+        "# Cross-URL Semantic Synthesis (Study Subjects)",
+        "",
+        f"> Updated `{now_str}` | Deterministic Semantic Summary | Active Clusters: {len(active)}",
+        "",
+    ]
+    for cl in active:
+        lines.append(f"## {cl['label']}")
+        lines.append(f"- **Cross-Subject Scope:** {', '.join(cl['subjects'])} ({cl['size']} linked docs)")
+        lines.append(f"- **Core Concepts:** {', '.join(cl['concepts'][:6])}")
+        for did in cl["doc_ids"][:5]:
+            d = doc_map[did]
+            lines.append(f"  - `{d['doc_id']}` — {d['summary'][:160]}")
+        lines.append("")
+    out_md = "\n".join(lines)
+    if len(out_md) > MAX_SYNTHESIS_CHARS:
+        out_md = out_md[: MAX_SYNTHESIS_CHARS - 20].rstrip() + "\n"
+
+    # Keep synthesis_hash empty when API key was missing or LLM failed so next run retries LLM
+    out_hash = synth_hash if not enabled else ""
+    out_mode = "deterministic_disabled" if not enabled else "fallback"
+    return out_md, out_hash, out_mode
+
+
+def compute_compendium_chapter_neighbors(
+    docs: list[dict],
+    embed_units: list[dict],
+    dense_vecs: dict,
+    unit_labels: dict[str, str],
+    u_mat,
+    doc_slices: dict[int, tuple[int, int]],
+    valid_unit_ids: list[str],
+) -> dict[str, list[dict]]:
+    """Compute per-chapter cross-doc neighbors for compendiums without collapsing all chapters into 5 links."""
+    chapters: dict[tuple[str, int], list[dict]] = defaultdict(list)
+    for u in embed_units:
+        ch_n = int(u.get("seg_idx", 0) or 0)
+        if u.get("facet") == "chapter" and ch_n > 0:
+            chapters[(u["doc_id"], ch_n)].append(u)
+    if not chapters:
+        return {}
+
+    tfidf_dicts, _ = build_tfidf_dicts(docs)
+    n_docs = len(docs)
+    df_doc: Counter = Counter()
+    for d in docs:
+        for t in set(tokenize(d["embed_text"])):
+            df_doc[t] += 1
+
+    uid_to_mat_idx = {uid: idx for idx, uid in enumerate(valid_unit_ids)}
+    active_docs = sorted(doc_slices.keys())
+    doc_starts = np.array([doc_slices[d_idx][0] for d_idx in active_docs], dtype=np.int64) if (np is not None and active_docs) else None
+
+    out: dict[str, list[dict]] = {}
+    for (doc_id, ch_n), ch_units in sorted(chapters.items()):
+        ch_text = "\n".join(u.get("text", "") for u in ch_units[:8])
+        ch_toks = Counter(tokenize(ch_text))
+        ch_tot = sum(ch_toks.values()) or 1
+        ch_tf: dict[str, float] = {}
+        ch_norm_sq = 0.0
+        for t, cnt in ch_toks.items():
+            if df_doc[t] <= 0:
+                continue
+            idf = math.log((1.0 + n_docs) / (1.0 + df_doc[t])) + 1.0
+            val = (cnt / ch_tot) * idf
+            ch_norm_sq += val * val
+            ch_tf[t] = val
+        ch_norm = math.sqrt(ch_norm_sq) or 1.0
+        ch_tf = {t: v / ch_norm for t, v in ch_tf.items()}
+
+        def sparse_sim(j: int) -> float:
+            b = tfidf_dicts[j]
+            if not ch_tf or not b:
+                return 0.0
+            return sum(v * b.get(k, 0.0) for k, v in ch_tf.items())
+
+        ch_mat_idxs = [uid_to_mat_idx[u["unit_id"]] for u in ch_units if u["unit_id"] in uid_to_mat_idx]
+        scored: list[tuple[float, int, str, bool]] = []
+
+        if np is not None and u_mat is not None and doc_starts is not None and ch_mat_idxs:
+            sub = u_mat[ch_mat_idxs] @ u_mat.T
+            np.clip(sub, 0.0, 1.0, out=sub)
+            block_max = np.maximum.reduceat(sub, doc_starts, axis=1)
+            ch_dir = block_max.mean(axis=0)
+            ch_peak = block_max.max(axis=0)
+            for pos, d_j in enumerate(active_docs):
+                d2 = docs[d_j]
+                if d2["doc_id"] == doc_id:
+                    continue
+                dense_sc = 0.55 * float(ch_peak[pos]) + 0.45 * float(ch_dir[pos])
+                raw_sim = round(min(1.0, 0.85 * dense_sc + 0.15 * sparse_sim(d_j)), 4)
+                if raw_sim < 0.54:
+                    continue
+                s_j, e_j = doc_slices[d_j]
+                best_col = int(np.unravel_index(np.argmax(sub[:, s_j:e_j]), (len(ch_mat_idxs), e_j - s_j))[1])
+                scored.append((raw_sim, d_j, valid_unit_ids[s_j + best_col], True))
+        else:
+            ch_dense = [(u["unit_id"], dense_vecs[u["unit_id"]]) for u in ch_units if u["unit_id"] in dense_vecs]
+            for d_j, d2 in enumerate(docs):
+                if d2["doc_id"] == doc_id:
+                    continue
+                u2_list = [(u, dense_vecs[u]) for u in d2["unit_ids"] if u in dense_vecs]
+                if ch_dense and u2_list:
+                    sims = [[max(0.0, cosine_dense_py(v1, v2)) for _, v2 in u2_list] for _, v1 in ch_dense]
+                    row_max = [max(r) for r in sims]
+                    dense_sc = 0.55 * max(row_max) + 0.45 * (sum(row_max) / len(row_max))
+                    raw_sim = round(min(1.0, 0.85 * dense_sc + 0.15 * sparse_sim(d_j)), 4)
+                    if raw_sim < 0.54:
+                        continue
+                    best_c = max(range(len(u2_list)), key=lambda c: max(sims[r][c] for r in range(len(ch_dense))))
+                    scored.append((raw_sim, d_j, u2_list[best_c][0], True))
+                else:
+                    raw_sim = round(min(1.0, sparse_sim(d_j)), 4)
+                    if raw_sim >= 0.16:
+                        scored.append((raw_sim, d_j, "", False))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        ch_subj = ch_units[0].get("subject", "general-awareness")
+        ch_links: list[dict] = []
+        for raw_sim, d_j, matched_uid, used_dense in scored[:4]:
+            d2 = docs[d_j]
+            matched_lbl = unit_labels.get(matched_uid, "")
+            disp_title = f"{d2['title']} · {matched_lbl}" if matched_lbl else d2["title"]
+            ch_links.append({
+                "doc_id": d2["doc_id"],
+                "doc_type": d2["doc_type"],
+                "exam": d2["exam"],
+                "subject": d2["subject"],
+                "topic_slug": d2["topic_slug"],
+                "title": disp_title,
+                "matched_unit_id": matched_uid,
+                "matched_label": matched_lbl,
+                "score": raw_sim,
+                "shared_concepts": sorted(set(tokenize(ch_units[0].get("turn_range", ""))) & set(d2["concepts"]))[:5],
+                "target_url": d2["distilled_url"] or d2["raw_url"],
+                "raw_url": d2["raw_url"],
+                "mode": "gemini2+chamfer" if used_dense else "tfidf",
+                "chapter_subject": ch_subj,
+            })
+        out[f"{doc_id}#ch{ch_n:02d}"] = ch_links
+    return out
+
+
+def _call_flash_lite_json(
+    prompt: str,
+    response_schema: dict,
+    api_key: str | GeminiKeyRing,
+    quota_state: dict,
+    model: str = FINAL_FILTER_MODEL,
+    thinking_lvl: str = FINAL_FILTER_LEVEL,
+    timeout_sec: int = 45,
+) -> tuple[dict | None, bool]:
+    """Call gemini-3.5-flash-lite @ HIGH with structured JSON output and GeminiKeyRing rotation."""
+    key_ring = GeminiKeyRing.coerce(api_key)
+    if (
+        not key_ring.has_usable_keys()
+        or quota_state.get("exhausted", {}).get(model)
+        or key_ring.is_model_overloaded(model)
+    ):
+        return None, False
+
+    candidate_indices = key_ring.iter_candidate_indices(model)
+    if not candidate_indices:
+        return None, False
+
+    attempted = False
+    for k_pos, key_idx in enumerate(candidate_indices):
+        cur_key = key_ring.key_at(key_idx)
+        endpoint_urls = build_generate_content_urls(model, cur_key)
+        endpoint_idx = 0
+        use_thinking = bool(thinking_lvl)
+        for attempt in range(3):
+            url = endpoint_urls[endpoint_idx]
+            gen_cfg: dict = {
+                "responseMimeType": "application/json",
+                "responseSchema": response_schema,
+            }
+            if use_thinking and thinking_lvl:
+                gen_cfg["thinkingConfig"] = {"thinkingLevel": thinking_lvl}
+            payload = {
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": gen_cfg,
+            }
+            body = json.dumps(payload).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=body,
+                headers={"Content-Type": "application/json", "x-goog-api-key": cur_key},
+                method="POST",
+            )
+            attempted = True
+            try:
+                with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                    raw = json.loads(resp.read().decode("utf-8"))
+                key_ring.mark_success(key_idx, model)
+                record_quota_hit(quota_state, model, exhausted=False, count=1)
+                cands = raw.get("candidates") or []
+                parts = (cands[0].get("content") or {}).get("parts") if cands else []
+                txt = "".join(
+                    (p.get("text") or "") for p in (parts or []) if p.get("text") and not p.get("thought")
+                ).strip()
+                if not txt and parts:
+                    txt = "".join((p.get("text") or "") for p in parts if p.get("text")).strip()
+                if txt:
+                    return json.loads(txt), attempted
+                return None, attempted
+            except urllib.error.HTTPError as e:
+                err_txt = e.read().decode("utf-8", errors="ignore")
+                if e.code in (400, 401, 403, 404) and endpoint_idx + 1 < len(endpoint_urls):
+                    endpoint_idx += 1
+                    continue
+                if is_auth_or_key_error(e.code, err_txt):
+                    key_ring.mark_auth_failed(key_idx)
+                    if key_ring.all_auth_failed():
+                        return None, attempted
+                    break
+                if e.code == 400 and use_thinking and "thinking" in err_txt.lower():
+                    use_thinking = False
+                    continue
+                if e.code == 429:
+                    if is_daily_quota_error(err_txt):
+                        all_done = key_ring.mark_model_exhausted(key_idx, model)
+                        if all_done:
+                            record_quota_hit(quota_state, model, exhausted=True, count=0)
+                        break
+                    delay = _parse_retry_delay(err_txt, e.headers, default=8.0)
+                    if k_pos + 1 < len(candidate_indices):
+                        key_ring.mark_cooldown(key_idx, model, delay)
+                        break
+                    if attempt == 0:
+                        time.sleep(min(delay, 15.0))
+                        continue
+                if is_model_overload_error(e.code, err_txt):
+                    key_ring.mark_model_overload(model, 120.0)
+                    return None, attempted
+                break
+            except Exception as e:
+                print(f"[WARN] Final filter {model} ({key_ring.label(key_idx)}) failed: {e}")
+                break
+    return None, attempted
+
+
+def filter_borderline_pairs_with_gemini(
+    neighbors: dict[str, list[dict]],
+    duplicates: list[dict],
+    doc_map: dict[str, dict],
+    api_key: str | GeminiKeyRing,
+    prev_graph: dict,
+    quota_state: dict,
+) -> tuple[dict[str, list[dict]], list[dict], dict[str, dict], dict]:
+    """
+    Conditionally invoke gemini-3.5-flash-lite @ HIGH ONLY on uncached grey-zone semantic pairs:
+      - Neighbor links with GREY_NEIGHBOR_LOW <= score < GREY_NEIGHBOR_HIGH
+      - Duplicate candidates with GREY_DUP_LOW <= score < GREY_DUP_HIGH
+    Decisive high-confidence links cost 0 API calls; cached verdicts cost 0 API calls.
+    """
+    enabled = os.environ.get("ENABLE_FINAL_FILTER", "1").strip() == "1"
+    key_ring = GeminiKeyRing.coerce(api_key)
+    prev_cache = prev_graph.get("filter_cache") if isinstance(prev_graph, dict) else {}
+    filter_cache: dict[str, dict] = {
+        k: v for k, v in (prev_cache or {}).items() if isinstance(v, dict) and v.get("verdict")
+    }
+
+    def make_pair_hash(kind: str, a_id: str, b_id: str) -> str:
+        c1, c2 = (a_id, b_id) if a_id <= b_id else (b_id, a_id)
+        s1 = (doc_map.get(c1) or {}).get("sha1", "")
+        s2 = (doc_map.get(c2) or {}).get("sha1", "")
+        return sha1_text(f"{kind}|{c1}:{s1}|{c2}:{s2}|{FINAL_FILTER_MODEL}")[:16]
+
+    candidates: list[dict] = []
+    seen_hashes: set[str] = set()
+
+    for doc_id, nb_list in neighbors.items():
+        d1 = doc_map.get(doc_id)
+        if not d1:
+            continue
+        for nb in nb_list:
+            sc = float(nb.get("score", 0.0) or 0.0)
+            target_id = nb.get("doc_id", "")
+            d2 = doc_map.get(target_id)
+            if not d2:
+                continue
+            if GREY_NEIGHBOR_LOW <= sc < GREY_NEIGHBOR_HIGH:
+                ph = make_pair_hash("neighbor", doc_id, target_id)
+                if ph not in seen_hashes:
+                    seen_hashes.add(ph)
+                    candidates.append({
+                        "pair_id": ph,
+                        "kind": "neighbor",
+                        "a": doc_id,
+                        "b": target_id,
+                        "score": sc,
+                        "shared": nb.get("shared_concepts", []),
+                        "dist_mid": abs(sc - 0.56),
+                    })
+
+    for dup in duplicates:
+        sc = float(dup.get("score", 0.0) or 0.0)
+        a_id, b_id = dup.get("a", ""), dup.get("b", "")
+        if a_id in doc_map and b_id in doc_map and (GREY_DUP_LOW <= sc < GREY_DUP_HIGH):
+            ph = make_pair_hash("duplicate", a_id, b_id)
+            if ph not in seen_hashes:
+                seen_hashes.add(ph)
+                candidates.append({
+                    "pair_id": ph,
+                    "kind": "duplicate",
+                    "a": a_id,
+                    "b": b_id,
+                    "score": sc,
+                    "shared": dup.get("shared_concepts", []),
+                    "dist_mid": abs(sc - DUPLICATE_THRESHOLD),
+                })
+
+    candidates.sort(key=lambda c: (c["kind"] == "duplicate", -c["dist_mid"], -c["score"]), reverse=True)
+    capped_candidates = candidates[:MAX_FINAL_FILTER_PAIRS]
+
+    cache_hits = 0
+    uncached: list[dict] = []
+    for c in capped_candidates:
+        if c["pair_id"] in filter_cache:
+            cache_hits += 1
+        else:
+            uncached.append(c)
+
+    api_calls = 0
+    if enabled and uncached and key_ring.has_usable_keys():
+        schema = {
+            "type": "OBJECT",
+            "properties": {
+                "verdicts": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "pair_id": {"type": "STRING"},
+                            "verdict": {"type": "STRING", "enum": ["keep", "bottleneck_link", "drop"]},
+                            "reason": {"type": "STRING"},
+                        },
+                        "required": ["pair_id", "verdict"],
+                    },
+                }
+            },
+            "required": ["verdicts"],
+        }
+        for start in range(0, len(uncached), 12):
+            batch = uncached[start : start + 12]
+            lines = [
+                "You are a precision semantic-graph verifier for an SBI PO study KB.",
+                "For each borderline pair below, decide whether the two docs share a REAL conceptual/methodological or cognitive-bottleneck link (`keep` or `bottleneck_link`) vs accidental keyword overlap (`drop`).",
+                "",
+            ]
+            for item in batch:
+                da = doc_map[item["a"]]
+                db = doc_map[item["b"]]
+                lines.append(
+                    f"- pair_id={item['pair_id']} | kind={item['kind']} | sim={item['score']:.3f} | shared={','.join(item['shared'][:4])}\n"
+                    f"  A: [{da['subject']}] {da['title']} | outcome={da.get('outcome_label') or '-'} | arch={','.join(da.get('archetypes', [])[:3])} | {da.get('summary', '')[:130]}\n"
+                    f"  B: [{db['subject']}] {db['title']} | outcome={db.get('outcome_label') or '-'} | arch={','.join(db.get('archetypes', [])[:3])} | {db.get('summary', '')[:130]}"
+                )
+            parsed, did_call = _call_flash_lite_json(
+                "\n".join(lines), schema, key_ring, quota_state, FINAL_FILTER_MODEL, FINAL_FILTER_LEVEL
+            )
+            if did_call:
+                api_calls += 1
+            if not isinstance(parsed, dict):
+                break
+            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            for v in parsed.get("verdicts") or []:
+                pid = str(v.get("pair_id", "")).strip()
+                verdict = str(v.get("verdict", "")).strip()
+                if pid and verdict in {"keep", "bottleneck_link", "drop"}:
+                    filter_cache[pid] = {
+                        "verdict": verdict,
+                        "reason": str(v.get("reason", ""))[:120],
+                        "model": FINAL_FILTER_MODEL,
+                        "updated_at": now_iso,
+                    }
+
+    kept_cnt = 0
+    btl_cnt = 0
+    dropped_cnt = 0
+
+    filtered_neighbors: dict[str, list[dict]] = {}
+    for doc_id, nb_list in neighbors.items():
+        new_list: list[dict] = []
+        for nb in nb_list:
+            target_id = nb.get("doc_id", "")
+            ph = make_pair_hash("neighbor", doc_id, target_id)
+            rec = filter_cache.get(ph)
+            if rec:
+                v = rec.get("verdict")
+                if v == "drop":
+                    dropped_cnt += 1
+                    continue
+                nb = dict(nb)
+                nb["llm_filtered"] = True
+                nb["filter_verdict"] = v
+                if v == "bottleneck_link":
+                    btl_cnt += 1
+                else:
+                    kept_cnt += 1
+            new_list.append(nb)
+        filtered_neighbors[doc_id] = new_list
+
+    filtered_duplicates: list[dict] = []
+    for dup in duplicates:
+        ph = make_pair_hash("duplicate", dup.get("a", ""), dup.get("b", ""))
+        rec = filter_cache.get(ph)
+        if rec and rec.get("verdict") == "drop":
+            dropped_cnt += 1
+            continue
+        if rec:
+            dup = dict(dup)
+            dup["llm_filtered"] = True
+            dup["filter_verdict"] = rec.get("verdict")
+        filtered_duplicates.append(dup)
+
+    if len(filter_cache) > 2000:
+        trimmed = sorted(
+            filter_cache.items(),
+            key=lambda kv: str(kv[1].get("updated_at", "")),
+            reverse=True,
+        )[:2000]
+        filter_cache = dict(trimmed)
+
+    stats = {
+        "enabled": enabled,
+        "model": FINAL_FILTER_MODEL,
+        "thinking_level": FINAL_FILTER_LEVEL,
+        "borderline_checked": len(capped_candidates),
+        "cache_hits": cache_hits,
+        "api_calls": api_calls,
+        "kept": kept_cnt,
+        "bottleneck_links": btl_cnt,
+        "dropped": dropped_cnt,
+        "bypassed": api_calls == 0,
+    }
+    return filtered_neighbors, filtered_duplicates, filter_cache, stats
+
+
+
+from kb_semantic.postprocess import (
+    _INJECTION_DIRECTIVE_RE,
+    sanitize_ranker_text,
+    compute_deterministic_shuffle_order,
+    build_debiased_filter_prompts,
+    _sanitize_parsed_verdict,
+    fuse_dual_order_filter_verdicts,
+    _CLAIM_FILLER_TOKENS,
+    _CLAIM_SCOPE_PAIRS,
+    _CLAIM_MUTUAL_ENTITY_GROUPS,
+    _SCOPE_VOCAB,
+    _QTY_CLAIM_RE,
+    _get_base_document_key,
+    _get_candidate_chapter_key,
+    stitch_coherent_document_units,
+    extract_quantitative_claims,
+    _has_incompatible_scope_qualifiers,
+    detect_cross_source_contradictions,
+)
+
+def search_units_hybrid(
+    query: str,
+    docs: list[dict],
+    dense_vecs: dict | None = None,
+    query_vecs_256: list[list[float]] | None = None,
+    top_k: int = 8,
+    intent: str = "tutor",
+    api_key: str | GeminiKeyRing | None = None,
+    quota_state: dict | None = None,
+    enable_final_filter: bool = True,
+) -> dict:
+    """
+    Hybrid BM25F + MUVERA FDE + Vector Chamfer MaxSim + Outcome-aware RRF retrieval,
+    with conditional gemini-3.5-flash-lite @ HIGH final filtering when borderline.
+    """
+    q_clean = str(query or "").strip()
+    if not docs:
+        return {
+            "query": q_clean,
+            "results": [],
+            "coherent_units": [],
+            "conflicts": [],
+            "final_filter": {"used": False, "model": FINAL_FILTER_MODEL, "thinking_level": FINAL_FILTER_LEVEL, "reason": "empty_docs"},
+        }
+
+    q_raw_toks = tokenize(q_clean)
+    q_orig_toks, q_syn_toks = _expand_bm25f_tokens(q_raw_toks)
+    q_terms = q_orig_toks + q_syn_toks
+    q_orig_set = set(q_orig_toks)
+    n_docs = max(1, len(docs))
+
+    parsed = []
+    df: Counter = Counter()
+    total_len = 0
+    for d in docs:
+        title_str = f"{d.get('title', '')} {' '.join(d.get('archetypes', []))}"
+        hooks_str = " ".join(d.get("hooks", []))
+        meta_str = f"{' '.join(d.get('concepts', []))} {' '.join(d.get('shifts', []))} {d.get('outcome_label', '')} {d.get('summary', '')}"
+        body_str = d.get("embed_text", "")
+        f_title = Counter(tokenize(title_str))
+        f_hooks = Counter(tokenize(hooks_str))
+        f_meta = Counter(tokenize(meta_str))
+        f_body = Counter(tokenize(body_str))
+        dlen = max(20, sum(f_body.values()) + sum(f_meta.values()))
+        total_len += dlen
+        doc_vocab = set(f_title) | set(f_hooks) | set(f_meta) | set(f_body)
+        for t in doc_vocab:
+            df[t] += 1
+        parsed.append((f_title, f_hooks, f_meta, f_body, dlen))
+    avg_len = max(40.0, total_len / n_docs)
+
+    dense_map = dense_vecs or {}
+    all_raw_256 = [
+        slice_mrl256_unit(list(raw_v))
+        for raw_v in dense_map.values()
+        if raw_v is not None and len(raw_v) >= MRL_DIM_256
+    ]
+    corpus_mean_256 = compute_corpus_mean_mrl256(all_raw_256) if query_vecs_256 else []
+    q_norm_vecs = [center_mrl256_unit(v, corpus_mean_256) for v in (query_vecs_256 or []) if v]
+    proj_tables = build_muvera_projections_256() if q_norm_vecs else None
+    q_fde = compute_muvera_fde_256(q_norm_vecs, proj_tables) if q_norm_vecs else []
+
+    scored: list[dict] = []
+    q_low = normalize_comma_nums(q_clean).lower()
+    lex_subclauses = extract_lexical_subclauses(q_clean)
+    for idx, d in enumerate(docs):
+        f_title, f_hooks, f_meta, f_body, dlen = parsed[idx]
+        len_norm = 0.72 + 0.28 * (dlen / avg_len)
+        bm = 0.0
+        if q_low and len(q_low) >= 4 and q_low in f"{d.get('title', '')} {' '.join(d.get('hooks', []))}".lower():
+            bm += 18.0
+        for t in q_terms:
+            pseudo_tf = (
+                4.2 * f_title.get(t, 0)
+                + 3.8 * f_hooks.get(t, 0)
+                + 2.8 * f_meta.get(t, 0)
+                + 2.0 * f_body.get(t, 0)
+            )
+            if pseudo_tf > 0.0:
+                tf_sat = (pseudo_tf * 2.2) / (pseudo_tf + 1.2 * len_norm)
+                idf = math.log((n_docs + 1.0) / (df[t] + 0.5)) + 0.5
+                mult = 1.0 if t in q_orig_set else 0.45
+                bm += tf_sat * idf * mult
+
+        lex_clause_risk = 0.0
+        if bm > 0.0 and len(lex_subclauses) >= 2:
+            doc_vocab = set(f_title) | set(f_hooks) | set(f_meta) | set(f_body)
+            covs: list[float] = []
+            for sub_orig, sub_syn in lex_subclauses:
+                hits_cnt = float(sum(1 for t in sub_orig if t in doc_vocab))
+                if hits_cnt == 0.0 and sub_syn:
+                    syn_hits = sum(1 for st in sub_syn if st in doc_vocab)
+                    hits_cnt += min(0.45, syn_hits * 0.25)
+                covs.append(min(1.0, hits_cnt / max(1, len(sub_orig))))
+            mean_cov = sum(covs) / len(covs)
+            min_cov = min(covs)
+            lex_clause_risk = math.sqrt(sum(max(0.0, mean_cov - c) ** 2 for c in covs) / len(covs))
+            bm *= max(0.78, min(1.08, 1.0 - 0.18 * lex_clause_risk + 0.08 * min_cov))
+
+        fde_sim = 0.0
+        chamfer = 0.0
+        clause_risk = 0.0
+        min_clause_sim = 0.0
+        spike_flagged = False
+        if q_norm_vecs:
+            doc_vecs_256 = []
+            for uid in d.get("unit_ids", []):
+                raw_v = dense_map.get(uid)
+                if raw_v is not None and len(raw_v) >= MRL_DIM_256:
+                    doc_vecs_256.append(center_mrl256_unit(list(raw_v), corpus_mean_256))
+            if doc_vecs_256:
+                doc_fde = compute_muvera_fde_256(doc_vecs_256, proj_tables)
+                fde_sim = max(0.0, sum(a * b for a, b in zip(q_fde, doc_fde)))
+                sim_mat = [[max(0.0, sum(a * b for a, b in zip(qv, dv))) for dv in doc_vecs_256] for qv in q_norm_vecs]
+                chamfer, _, _, spike_flagged, min_clause_sim, clause_risk = _capped_chamfer_scores_from_sim_matrix_with_risk(sim_mat)
+
+        if not q_terms and not q_norm_vecs:
+            bm = 1.0
+        if bm > 0.0 or chamfer > 0.24:
+            scored.append({
+                "doc_id": d["doc_id"],
+                "title": d.get("title", ""),
+                "subject": d.get("subject", ""),
+                "outcome_label": d.get("outcome_label", ""),
+                "archetypes": d.get("archetypes", []),
+                "bm25f": round(bm, 4),
+                "lex_clause_risk": round(lex_clause_risk, 4),
+                "fde": round(fde_sim, 4),
+                "chamfer": round(chamfer, 4),
+                "min_clause_sim": round(min_clause_sim, 4),
+                "clause_risk": round(clause_risk, 4),
+                "spike_flagged": bool(spike_flagged),
+                "doc": d,
+            })
+
+    if not scored:
+        return {
+            "query": q_clean,
+            "results": [],
+            "coherent_units": [],
+            "conflicts": [],
+            "final_filter": {"used": False, "model": FINAL_FILTER_MODEL, "thinking_level": FINAL_FILTER_LEVEL, "reason": "no_matches"},
+        }
+
+    by_bm = sorted(scored, key=lambda x: x["bm25f"], reverse=True)
+    by_ch = sorted(scored, key=lambda x: x["chamfer"], reverse=True)
+    max_bm = by_bm[0]["bm25f"] or 1.0
+    max_ch = by_ch[0]["chamfer"] or 1.0
+    bm_rank = {x["doc_id"]: i + 1 for i, x in enumerate(by_bm)}
+    ch_rank = {x["doc_id"]: i + 1 for i, x in enumerate(by_ch)}
+    has_lex_pool = any(x["bm25f"] > 0 for x in scored)
+    has_vec_pool = bool(q_norm_vecs) and any(x["chamfer"] >= 0.25 for x in scored)
+
+    for x in scored:
+        c_risk = max(0.0, min(1.0, float(x.get("clause_risk", 0.0))))
+        l_risk = max(0.0, min(1.0, float(x.get("lex_clause_risk", 0.0))))
+        rb = (1.0 / (15.0 + bm_rank[x["doc_id"]]) + 0.004 * (x["bm25f"] / max_bm)) if x["bm25f"] > 0 else 0.0
+        rc = (1.0 / (15.0 + ch_rank[x["doc_id"]]) + 0.004 * (x["chamfer"] / max_ch)) if x["chamfer"] > 0 else 0.0
+        if q_norm_vecs and rc > 0.0 and c_risk > 0.0:
+            rc *= 1.0 - min(0.25, 0.45 * c_risk)
+        rrf = rb + (1.15 * rc if q_norm_vecs else 0.0)
+        single_ch_risk = 0.0
+        if has_lex_pool and has_vec_pool:
+            bm_pos = x["bm25f"] > 0
+            ch_pos = x["chamfer"] >= 0.35
+            if bm_pos and ch_pos:
+                rrf *= 1.04
+            elif (not bm_pos) or x["chamfer"] < 0.20:
+                single_ch_risk = 0.28
+                rrf *= 0.98 if ((not bm_pos) and x["chamfer"] >= 0.72) else 0.94
+        if l_risk > 0.0:
+            rrf *= 1.0 - min(0.18, 0.25 * l_risk)
+        cog_mult = 1.0
+        lbl = x.get("outcome_label", "")
+        if intent in {"tutor", "drill"}:
+            if lbl == "BOTTLENECK":
+                cog_mult = 1.08
+            elif lbl == "SPEED_DRILL":
+                cog_mult = 1.04
+            elif lbl == "CRUSHED":
+                cog_mult = 0.98
+        eff_clause_risk = (0.65 * c_risk + 0.35 * l_risk) if q_norm_vecs else l_risk
+        raw_risk = eff_clause_risk + single_ch_risk + (0.22 if x.get("spike_flagged") else 0.0)
+        x["risk_score"] = round(min(1.0, max(0.0, raw_risk)), 4)
+        x["rrf"] = round(rrf * cog_mult, 6)
+
+    scored.sort(key=lambda x: (x["rrf"], x["bm25f"]), reverse=True)
+
+    # Conditional gemini-3.5-flash-lite @ HIGH Final Filter ("if required")
+    top1 = scored[0]
+    top2 = scored[1] if len(scored) > 1 else None
+    margin = ((top1["rrf"] - top2["rrf"]) / max(top1["rrf"], 1e-6)) if top2 else 1.0
+    top1_high_risk = float(top1.get("risk_score", 0.0)) >= 0.32
+    is_decisive = (not top1_high_risk) and (
+        (top2 is None) or (margin >= 0.25 and top1["bm25f"] > 0 and (not q_norm_vecs or top1["chamfer"] >= 0.62))
+    )
+    filter_meta = {
+        "used": False,
+        "model": FINAL_FILTER_MODEL,
+        "thinking_level": FINAL_FILTER_LEVEL,
+        "reason": (
+            "decisive_top_match"
+            if is_decisive
+            else ("high_subquery_risk_no_keys" if top1_high_risk else "disabled_or_no_keys")
+        ),
+    }
+
+    key_ring = GeminiKeyRing.coerce(api_key) if api_key is not None else GeminiKeyRing([])
+    q_state = quota_state if quota_state is not None else {"date": pacific_today_str(), "exhausted": {}, "models": {}}
+
+    if enable_final_filter and not is_decisive and key_ring.has_usable_keys() and len(scored) >= 2:
+        pool = scored[: min(6, len(scored))]
+        schema = {
+            "type": "OBJECT",
+            "properties": {
+                "keep_ids": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "drop_ids": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "reason": {"type": "STRING"},
+            },
+            "required": ["keep_ids", "drop_ids"],
+        }
+        fwd_prompt, rev_prompt, _, _ = build_debiased_filter_prompts(q_clean, pool, intent=intent)
+        fwd_parsed, did_fwd = _call_flash_lite_json(
+            fwd_prompt, schema, key_ring, q_state, FINAL_FILTER_MODEL, FINAL_FILTER_LEVEL
+        )
+        rev_parsed = None
+        did_rev = False
+        if (
+            key_ring.has_usable_keys()
+            and not q_state.get("exhausted", {}).get(FINAL_FILTER_MODEL)
+            and not key_ring.is_model_overloaded(FINAL_FILTER_MODEL)
+        ):
+            rev_parsed, did_rev = _call_flash_lite_json(
+                rev_prompt, schema, key_ring, q_state, FINAL_FILTER_MODEL, FINAL_FILTER_LEVEL
+            )
+        if (did_fwd and isinstance(fwd_parsed, dict)) or (did_rev and isinstance(rev_parsed, dict)):
+            reranked_pool, consensus_info = fuse_dual_order_filter_verdicts(
+                pool,
+                fwd_parsed if isinstance(fwd_parsed, dict) else None,
+                rev_parsed if isinstance(rev_parsed, dict) else None,
+            )
+            scored = reranked_pool + scored[len(pool):]
+            filter_meta = {
+                "used": True,
+                "model": FINAL_FILTER_MODEL,
+                "thinking_level": FINAL_FILTER_LEVEL,
+                "debiased_consensus": bool(consensus_info.get("debiased_consensus")),
+                "reason": consensus_info.get("reason", "debiased_dual_order_consensus"),
+                "kept": len(reranked_pool),
+                "dropped": int(consensus_info.get("dropped", 0)),
+            }
+
+    top_results = scored[:top_k]
+    coherent_units = stitch_coherent_document_units(
+        top_results,
+        scored,
+        max_units=max(1, top_k),
+        max_group_parts=3,
+    )
+    conflicts = detect_cross_source_contradictions(top_results, q_clean, max_conflicts=4)
+    return {
+        "query": q_clean,
+        "results": top_results,
+        "coherent_units": coherent_units,
+        "conflicts": conflicts,
+        "final_filter": filter_meta,
+    }
+
+
+
+from kb_semantic.hipporag import (
+    DEFAULT_BANKING_ENTITY_CHAINS,
+    _BIPARTITE_STOPWORDS,
+    normalize_entity_node_id,
+    _passage_node_id_for_doc,
+    extract_doc_entities_for_bipartite,
+    build_bipartite_entity_passage_graph,
+    compute_ppr_scores,
+)
+
+def main() -> None:
+    TRACKER_DIR.mkdir(parents=True, exist_ok=True)
+    EMBED_SHARDS_DIR.mkdir(parents=True, exist_ok=True)
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+
+    chats_journal = load_all_journal_chats()
+    prev_graph = load_json_safe(GRAPH_PATH, {})
+    quota_state = load_quota_state()
+    synth_specs = parse_synth_specs()
+
+    docs, embed_units = collect_documents(chats_journal)
+    doc_map = {d["doc_id"]: d for d in docs}
+    unit_labels = {u["unit_id"]: u["label"] for u in embed_units}
+    api_key = GeminiKeyRing.from_env()
+    api_key.sync_quota_state(quota_state)
+    if len(api_key) > 1:
+        print(f"semantic.py: loaded {len(api_key)} Gemini API key(s) for automatic fallback.")
+
+    emb_items, migrated = load_sharded_embeddings()
+    dense_vecs: dict = {}
+    embed_batches = 0
+    try:
+        dense_vecs, embed_batches = refresh_embeddings(
+            embed_units,
+            emb_items,
+            api_key,
+            quota_state,
+            checkpoint_cb=lambda: (
+                save_sharded_embeddings(emb_items, embed_units, force_rewrite=migrated),
+                save_quota_state(quota_state),
+            ),
+        )
+    finally:
+        save_sharded_embeddings(emb_items, embed_units, force_rewrite=migrated)
+        save_quota_state(quota_state)
+
+    if np is not None:
+        neighbor_mat, cluster_mat, has_both, valid_unit_ids, u_mat, doc_slices = compute_similarity_numpy(
+            docs, dense_vecs
+        )
+        pure_uid_map = None
+    else:
+        print("[WARN] numpy not installed; using pure-Python Chamfer fallback.")
+        neighbor_mat, cluster_mat, has_both, pure_uid_map = compute_similarity_pure(docs, dense_vecs)
+        valid_unit_ids, u_mat, doc_slices = [], None, {}
+
+    dense_docs = sum(1 for d in docs if any(u in dense_vecs for u in d["unit_ids"]))
+    mostly_dense = bool(docs) and (dense_docs >= len(docs) * 0.7)
+
+    neighbors = {}
+    duplicates = []
+    seen_dup_pairs = set()
+    n_docs = len(docs)
+    concept_sets = [set(d["concepts"]) for d in docs]
+    use_np_filter = np is not None
+
+    for i in range(n_docs):
+        d1 = docs[i]
+        scored = []
+        c1 = concept_sets[i]
+
+        if use_np_filter:
+            row_n = neighbor_mat[i]
+            row_hb = has_both[i]
+            thresh_vec = np.where(row_hb, GREY_NEIGHBOR_LOW, 0.18)
+            cand_indices = np.flatnonzero(row_n >= thresh_vec)
+        else:
+            cand_indices = range(n_docs)
+
+        for j in cand_indices:
+            j = int(j)
+            if i == j:
+                continue
+            d2 = docs[j]
+            raw_sim = round(float(neighbor_mat[i][j]), 4)
+            pair_dense = bool(has_both[i][j])
+            pair_thresh = GREY_NEIGHBOR_LOW if pair_dense else 0.18
+            if raw_sim < pair_thresh:
+                continue
+
+            shared = sorted(c1 & concept_sets[j])
+            cl_sim = float(cluster_mat[i][j])
+            if (
+                raw_sim >= GREY_DUP_LOW
+                and cl_sim >= 0.80
+                and d1["subject"] != d2["subject"]
+                and d1["doc_type"] == "chat"
+                and d2["doc_type"] == "chat"
+            ):
+                pair_key = tuple(sorted([d1["doc_id"], d2["doc_id"]]))
+                if pair_key not in seen_dup_pairs:
+                    seen_dup_pairs.add(pair_key)
+                    duplicates.append({
+                        "a": d1["doc_id"],
+                        "b": d2["doc_id"],
+                        "score": raw_sim,
+                        "shared_concepts": shared[:5],
+                    })
+
+            if raw_sim < (0.56 if pair_dense else 0.18) and not shared:
+                continue
+
+            cross_bonus = 0.02 if d1["subject"] != d2["subject"] else 0.0
+            scored.append((raw_sim + cross_bonus, raw_sim, j, d2, shared, pair_dense))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        # DiskANN alpha-reachability pruning (RP-Tuning): prune redundant transitive shortcuts
+        # before capping at 5 neighbors so hubs don't crowd out diverse multi-hop bridges.
+        eff_alpha = 1.15
+        kept_scored = []
+        for cand in scored:
+            _sort_sc, raw_sim, j, d2, shared, used_dense = cand
+            if len(kept_scored) < 1:
+                kept_scored.append(cand)
+                continue
+            d_uv = max(1e-6, 1.0 - float(raw_sim))
+            occluded = False
+            for _ks, _kraw, w_idx, w_doc, _ksh, _kud in kept_scored:
+                if w_doc.get("doc_type") == "core" and d2.get("doc_type") != "core":
+                    continue
+                s_wv = float(neighbor_mat[w_idx][j])
+                if s_wv <= 0.0:
+                    continue
+                d_wv = max(1e-6, 1.0 - s_wv)
+                if eff_alpha * d_wv <= d_uv:
+                    occluded = True
+                    break
+            if not occluded:
+                kept_scored.append(cand)
+
+        top_links = []
+        same_stem_kept = 0
+        for _, raw_sim, j, d2, shared, used_dense in kept_scored:
+            is_same_stem = bool(
+                d1["stem_norm"] and d1["stem_norm"] == d2["stem_norm"] and d1["subject"] == d2["subject"]
+            )
+            if is_same_stem:
+                if same_stem_kept >= 1:
+                    continue
+                same_stem_kept += 1
+
+            if pure_uid_map is not None:
+                matched_uid = pure_uid_map.get((i, j), "")
+            else:
+                matched_uid = find_best_matched_unit_numpy(i, j, u_mat, doc_slices, valid_unit_ids)
+            matched_lbl = unit_labels.get(matched_uid, "")
+            disp_title = f"{d2['title']} · {matched_lbl}" if matched_lbl else d2["title"]
+            top_links.append({
+                "doc_id": d2["doc_id"],
+                "doc_type": d2["doc_type"],
+                "exam": d2["exam"],
+                "subject": d2["subject"],
+                "topic_slug": d2["topic_slug"],
+                "title": disp_title,
+                "matched_unit_id": matched_uid,
+                "matched_label": matched_lbl,
+                "score": raw_sim,
+                "shared_concepts": shared[:5],
+                "target_url": d2["distilled_url"] or d2["raw_url"],
+                "raw_url": d2["raw_url"],
+                "mode": "gemini2+chamfer+bm25f" if used_dense else "bm25f+tfidf",
+            })
+            if len(top_links) >= 5:
+                break
+        neighbors[d1["doc_id"]] = top_links
+
+    neighbors, duplicates, filter_cache, filter_stats = filter_borderline_pairs_with_gemini(
+        neighbors, duplicates, doc_map, api_key, prev_graph, quota_state
+    )
+
+    chapter_neighbors = compute_compendium_chapter_neighbors(
+        docs, embed_units, dense_vecs, unit_labels, u_mat, doc_slices, valid_unit_ids
+    )
+    u_mat = None
+    clusters = cluster_documents(docs, cluster_mat, mostly_dense)
+    bipartite_graph = build_bipartite_entity_passage_graph(docs)
+    dual_hypergraph = load_dual_hypergraph_from_disk(graph=prev_graph)
+    dh_stats = (dual_hypergraph or {}).get("stats", {}) if isinstance(dual_hypergraph, dict) else {}
+    synth_md, synth_hash, synth_mode = synthesize_clusters(
+        clusters, doc_map, chats_journal, api_key, prev_graph, quota_state, synth_specs
+    )
+    if synth_md is not None:
+        atomic_write_text(SYNTHESIS_PATH, synth_md)
+
+    graph = {
+        "version": 6,
+        "embed_model": EMBED_MODEL,
+        "embed_dims": EMBED_DIMS,
+        "bm25f_enabled": True,
+        "muvera_fde_dim": MUVERA_FDE_DIM,
+        "final_filter_model": FINAL_FILTER_MODEL,
+        "final_filter_level": FINAL_FILTER_LEVEL,
+        "final_filter": filter_stats,
+        "filter_cache": filter_cache,
+        "numpy_accelerated": np is not None,
+        "excluded_subjects": sorted(EXCLUDED_SUBJECTS),
+        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "synthesis_hash": synth_hash,
+        "synthesis_mode": synth_mode,
+        "doc_count": len(docs),
+        "embed_unit_count": len(embed_units),
+        "gemini_embedded_units": len(dense_vecs),
+        "embed_api_batches": embed_batches,
+        "clusters": clusters,
+        "duplicates": sorted(duplicates, key=lambda x: x["score"], reverse=True)[:30],
+        "neighbors": neighbors,
+        "chapter_neighbors": chapter_neighbors,
+        "bipartite_graph": bipartite_graph,
+        "entity_passage_stats": bipartite_graph.get("stats", {}),
+        **({"dual_hypergraph": dual_hypergraph, "dual_hypergraph_stats": dh_stats} if isinstance(dual_hypergraph, dict) else {}),
+        "docs": {
+            d["doc_id"]: {
+                "doc_type": d["doc_type"],
+                "exam": d["exam"],
+                "subject": d["subject"],
+                "topic_slug": d["topic_slug"],
+                "title": d["title"],
+                "date": d["date"],
+                "distilled_rel": d["distilled_rel"],
+                "raw_url": d["raw_url"],
+                "distilled_url": d["distilled_url"],
+                "concepts": d["concepts"],
+                "archetypes": d.get("archetypes", []),
+                "hooks": d.get("hooks", []),
+                "outcome_label": d.get("outcome_label", ""),
+                "outcomes": d.get("outcomes", {}),
+                "summary": d["summary"][:280],
+                "unit_ids": d["unit_ids"],
+                "unit_labels": {uid: unit_labels.get(uid, "") for uid in d["unit_ids"] if unit_labels.get(uid)},
+            }
+            for d in docs
+        },
+    }
+    atomic_write_text(GRAPH_PATH, json.dumps(graph, ensure_ascii=False, separators=(",", ":")))
+    save_quota_state(quota_state)
+
+    bp_stats = bipartite_graph.get("stats", {})
+    print(
+        f"semantic.py complete ({EMBED_MODEL}, BM25F+Chamfer+MRL768+MUVERA{MUVERA_FDE_DIM}): study_docs={len(docs)}, "
+        f"point_cloud_units={len(embed_units)}, gemini_units={len(dense_vecs)}, embed_batches={embed_batches}, "
+        f"clusters={len(clusters)}, duplicates={len(duplicates)}, "
+        f"bipartite=(e={bp_stats.get('entity_count', 0)},p={bp_stats.get('passage_count', 0)},edges={bp_stats.get('edge_count', 0)},chains={bp_stats.get('chain_edge_count', 0)}), "
+        f"dual_hg=(err={dh_stats.get('error_instance_count', 0)},traps={dh_stats.get('web_trap_count', 0)},concepts={dh_stats.get('concept_hyperedge_count', 0)}), "
+        f"final_filter={filter_stats['model']}@{filter_stats['thinking_level']}(checked={filter_stats['borderline_checked']},calls={filter_stats['api_calls']},drops={filter_stats['dropped']})"
+    )
+
+
+if __name__ == "__main__":
+    main()
+

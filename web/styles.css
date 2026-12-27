@@ -1,0 +1,9 @@
+/* AI KB modular stylesheet manifest (cascade order preserved) */
+@import url("./styles/01-base-and-studio.css");
+@import url("./styles/02-projects-workspace.css");
+@import url("./styles/03-artifacts-and-library.css");
+@import url("./styles/04-tasks-auth-and-connectors.css");
+@import url("./styles/05-security-deploy-and-vault.css");
+@import url("./styles/06-make-studio-and-decks.css");
+@import url("./styles/07-tenancy-and-mcp.css");
+@import url("./styles/08-playground.css");

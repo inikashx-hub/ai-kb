@@ -1,0 +1,40 @@
+app = "ai-kb"
+primary_region = "sin"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "3000"
+  AIKB_DATA_DIR = "/data"
+  AIKB_BROWSER_PROFILES_DIR = "/data/browser-profiles"
+  CHROME_BIN = "/usr/bin/chromium"
+  ENABLE_WORKER_SCHEDULER = "1"
+  AIKB_SCHEDULER_INTERVAL_MS = "20000"
+
+[[mounts]]
+  source = "aikb_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "off"
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 50
+    hard_limit = 100
+
+[[http_service.checks]]
+  interval = "30s"
+  timeout = "5s"
+  grace_period = "15s"
+  method = "GET"
+  path = "/healthz"
+
+[[vm]]
+  memory = "1gb"
+  cpu_kind = "shared"
+  cpus = 1
