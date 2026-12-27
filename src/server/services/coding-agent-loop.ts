@@ -26,7 +26,7 @@ import {
   type CriticReviewResult,
   type ResolveCodingModelTiersOptions,
 } from './coding-model-router.js';
-import type { EscalationTarget } from '../../research/agents/provider-escalation.js';
+import type { EscalationTarget } from '../../research/agents/gemini-usage.js';
 import { createTerminationLagGuard } from '../../research/agents/agent-loop-compaction.js';
 
 export const MIN_CODING_RECOMMENDED_ROUNDS = 60;

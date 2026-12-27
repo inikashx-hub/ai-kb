@@ -346,6 +346,7 @@ export function createSpawnSubagent({
                         contextIndex: null,
                         enableFocusTools: false,
                         taskQuery: taskPrompt,
+                        routingMode: wsPilotRouter || wsCscrRouter ? 'auto' : 'deterministic',
                         banditRouter: wsPilotRouter,
                         cscrRouter: wsCscrRouter,
                         enableStepRoleRouting: false,

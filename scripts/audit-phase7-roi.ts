@@ -12,16 +12,9 @@ import {
   buildTextModelAttemptSequence,
   createCooldownTracker,
   planProactiveModelCascade,
+  selectDeterministicModelCascade,
 } from '../src/research/agents/gemini-cascade';
-import {
-  validateExternalBaseUrl,
-  toAnthropicMessagesPayload,
-  toOpenAiChatPayload,
-  fromOpenAiResponse,
-  accumulateUsageMetadata,
-  createAcRouterFeedbackLog,
-  invokeExternalProvider,
-} from '../src/research/agents/provider-escalation';
+import { accumulateUsageMetadata } from '../src/research/agents/gemini-usage';
 import {
   computeQuotaPressureSnapshot,
   createPilotBanditRouter,
@@ -183,6 +176,7 @@ async function callGemini(opts: {
       textPreview: text.slice(0, 240),
     };
     liveCalls.push(record);
+    console.log(`      [LIVE OK] ${opts.label} (${model}) ${latencyMs}ms | in=${inputTokens} out=${outputTokens} thought=${thoughtTokens} | $${record.estCostUsd}`);
     return { record, text, raw: res };
   } catch (err: any) {
     const latencyMs = Math.round(performance.now() - t0);
@@ -200,6 +194,7 @@ async function callGemini(opts: {
       error: String(err?.message || err).slice(0, 400),
     };
     liveCalls.push(record);
+    console.log(`      [LIVE ERR] ${opts.label} (${model}) ${latencyMs}ms | ${record.error?.slice(0, 140)}`);
     return { record, text: '' };
   }
 }
@@ -237,51 +232,64 @@ const PHASE7_FILES = [
   'src/research/agents/harness-wrappers.ts',
   'src/research/agents/gemini-cascade.ts',
   'src/research/agents/self-healing.ts',
-  'src/research/agents/provider-escalation.ts',
+  'src/research/agents/gemini-usage.ts',
   'src/research/agents/run-state.ts',
   'src/research/agents/agent-loop-compaction.ts',
 ];
 
-function collectStaticMetrics() {
-  return PHASE7_FILES.map(rel => {
-    const src = fs.readFileSync(rel, 'utf8');
-    const linesArr = src.split(/\r?\n/);
-    const lines = linesArr.length;
-    const bytes = Buffer.byteLength(src, 'utf8');
-    const anyCount = (src.match(/(?::\s*any\b|\bas\s+any\b|<any>)/g) || []).length;
-    let catchTotal = 0;
-    let emptyCatch = 0;
-    let loggedCatch = 0;
-    let handledCatch = 0;
-    let silentCatch = 0;
-    for (let i = 0; i < linesArr.length; i += 1) {
-      if (/\bcatch\b/.test(linesArr[i])) {
-        catchTotal += 1;
-        const win = linesArr.slice(i, i + 16).join(' ');
-        const winShort = linesArr.slice(i, i + 3).join(' ');
-        if (/catch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(winShort)) emptyCatch += 1;
-        else if (/logSwallowed|console\.(warn|error)/.test(linesArr.slice(i, i + 6).join(' '))) loggedCatch += 1;
-        else if (/\bthrow\b|lastErr\s*=|response:\s*\{\s*result:\s*\{\s*error:|new URL\(/.test(win) || /return fallback;/.test(winShort)) handledCatch += 1;
-        else silentCatch += 1;
-      }
+const EXTRACTED_HARNESS_HELPERS = [
+  'src/research/agents/harness-helpers.ts',
+  'src/research/agents/harness-plan-cache.ts',
+  'src/research/agents/harness-state-helpers.ts',
+  'src/research/agents/harness-types.ts',
+];
+
+function measureFileMetrics(rel: string) {
+  const src = fs.readFileSync(rel, 'utf8');
+  const linesArr = src.split(/\r?\n/);
+  const lines = linesArr.length;
+  const bytes = Buffer.byteLength(src, 'utf8');
+  const anyCount = (src.match(/(?::\s*any\b|\bas\s+any\b|<any>)/g) || []).length;
+  let catchTotal = 0;
+  let emptyCatch = 0;
+  let loggedCatch = 0;
+  let handledCatch = 0;
+  let silentCatch = 0;
+  for (let i = 0; i < linesArr.length; i += 1) {
+    if (/\bcatch\b/.test(linesArr[i])) {
+      catchTotal += 1;
+      const win = linesArr.slice(i, i + 16).join(' ');
+      const winShort = linesArr.slice(i, i + 3).join(' ');
+      if (/catch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(winShort)) emptyCatch += 1;
+      else if (/logSwallowed|console\.(warn|error)/.test(linesArr.slice(i, i + 6).join(' '))) loggedCatch += 1;
+      else if (/\bthrow\b|lastErr\s*=|response:\s*\{\s*result:\s*\{\s*error:|new URL\(|return String\(/.test(win) || /return fallback;/.test(winShort)) handledCatch += 1;
+      else silentCatch += 1;
     }
-    const exportedDecls = (src.match(/^export\s+(?:async\s+)?(?:function|const|class|interface|type|enum)\s+\w+/gm) || []).length;
-    const reexports = (src.match(/^export\s+(?:\*|\{)/gm) || []).length;
-    return {
-      module: path.basename(rel, '.ts'),
-      path: rel,
-      lines,
-      bytes,
-      anyCount,
-      catchTotal,
-      emptyCatch,
-      loggedCatch,
-      handledCatch,
-      silentCatch,
-      exportedDecls,
-      reexports,
-    };
-  });
+  }
+  const exportedDecls = (src.match(/^export\s+(?:async\s+)?(?:function|const|class|interface|type|enum)\s+\w+/gm) || []).length;
+  const reexports = (src.match(/^export\s+(?:\*|\{)/gm) || []).length;
+  return {
+    module: path.basename(rel, '.ts'),
+    path: rel,
+    lines,
+    bytes,
+    anyCount,
+    catchTotal,
+    emptyCatch,
+    loggedCatch,
+    handledCatch,
+    silentCatch,
+    exportedDecls,
+    reexports,
+  };
+}
+
+function collectStaticMetrics() {
+  return PHASE7_FILES.map(measureFileMetrics);
+}
+
+function collectExtractedHelperMetrics() {
+  return EXTRACTED_HARNESS_HELPERS.map(measureFileMetrics);
 }
 
 // ---------------------------------------------------------------------------
@@ -329,31 +337,24 @@ async function runBenchmarks() {
         round: 1,
       })
     ),
+    benchUs('selectDeterministicModelCascade(3 models)', 5000, () =>
+      selectDeterministicModelCascade({
+        primaryModel: 'gemini-4-hydrogen',
+        fallbackModels: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+        round: 1,
+        hasToolResults: true,
+        stepRole: 'tool_output_parsing',
+      })
+    ),
   ];
 
-  // --- provider-escalation ---
+  // --- gemini-usage ---
   const escBenches = [
-    ...[4, 20, 60].map(pairs => {
-      const contents = makeConversationTurns(pairs, 400);
-      return benchUs(`toAnthropicMessagesPayload(T=${pairs * 2 + 1})`, Math.max(50, Math.floor(1000 / Math.max(1, pairs / 4))), () =>
-        toAnthropicMessagesPayload({ model: 'claude-sonnet-4-5', contents, systemInstruction: 'You are concise.' })
-      );
-    }),
-    ...[4, 20, 60].map(pairs => {
-      const contents = makeConversationTurns(pairs, 400);
-      return benchUs(`toOpenAiChatPayload(T=${pairs * 2 + 1})`, Math.max(50, Math.floor(1000 / Math.max(1, pairs / 4))), () =>
-        toOpenAiChatPayload({ model: 'gpt-4.1', contents, systemInstruction: 'You are concise.' })
-      );
-    }),
-    benchUs('acRouter.rankTargets(20 targets)', 1000, () => {
-      const log = createAcRouterFeedbackLog();
-      for (let i = 0; i < 40; i += 1) {
-        log.record({ provider: i % 2 === 0 ? 'anthropic' : 'openai', model: `m_${i % 20}`, signature: 'coding|ts|t', bucket: 'coding|ts', pass: i % 3 !== 0, totalTokens: 2000 + i * 50 });
+    benchUs('accumulateUsageMetadata(100 calls)', 1000, () => {
+      const acc = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+      for (let i = 0; i < 100; i += 1) {
+        accumulateUsageMetadata(acc, { promptTokenCount: 120, candidatesTokenCount: 80, totalTokenCount: 200 });
       }
-      log.rankTargets(
-        Array.from({ length: 20 }, (_, i) => ({ provider: i % 2 === 0 ? 'anthropic' : 'openai', model: `m_${i}`, tier: 'frontier', priority: i })),
-        'coding|ts'
-      );
     }),
   ];
 
@@ -438,10 +439,27 @@ async function runBenchmarks() {
     }),
   });
   await hwCachedExec({ calls: [{ id: 'c0', name: 'kb_search', args: { q: 'article 14' } }], round: 0 });
+  const hwCacheIters = 500;
+  const hwCacheWarm = 20;
+  for (let i = 0; i < hwCacheWarm; i += 1) {
+    await hwCachedExec({ calls: [{ id: `cw_${i}`, name: 'kb_search', args: { q: 'article 14' } }], round: 1 });
+  }
+  const hwCacheHeapBefore = process.memoryUsage().heapUsed;
+  const hwCacheT0 = performance.now();
+  for (let i = 0; i < hwCacheIters; i += 1) {
+    await hwCachedExec({ calls: [{ id: `ch_${i}`, name: 'kb_search', args: { q: 'article 14' } }], round: 1 });
+  }
+  const hwCacheElapsedMs = performance.now() - hwCacheT0;
+  const hwCacheHeapAfter = process.memoryUsage().heapUsed;
   const hwBenches = [
-    benchUs('wrapSpeculativeCache(cache hit overhead)', 500, () => {
-      void hwCachedExec({ calls: [{ id: 'c1', name: 'kb_search', args: { q: 'article 14' } }], round: 1 });
-    }),
+    {
+      label: 'wrapSpeculativeCache(awaited cache hit overhead)',
+      iters: hwCacheIters,
+      totalMs: round4(hwCacheElapsedMs),
+      avgUs: round2((hwCacheElapsedMs * 1000) / hwCacheIters),
+      avgMs: round4(hwCacheElapsedMs / hwCacheIters),
+      heapDeltaKb: round2((hwCacheHeapAfter - hwCacheHeapBefore) / 1024),
+    },
     ...[4, 20, 60].map(pairs => {
       const contents = makeConversationTurns(pairs, 2000);
       return benchUs(`estimateHarnessPromptChars(T=${pairs * 2 + 1})`, 5000, () =>
@@ -591,183 +609,16 @@ async function runBugProbes() {
     evidence: `keys=${JSON.stringify(Object.keys(rsPlan))}, reason=${rsPlan.reason}`,
   });
 
-  // PE-01: validateExternalBaseUrl allows cleartext http://
-  const httpBase = validateExternalBaseUrl('http://api.anthropic.com', 'https://api.anthropic.com');
-  probes.push({
-    id: 'PE-01',
-    module: 'provider-escalation',
-    severity: 'P1',
-    title: 'validateExternalBaseUrl accepts cleartext http:// URLs, risking unencrypted API key transmission',
-    triggered: httpBase.startsWith('http://'),
-    evidence: `input="http://api.anthropic.com" -> returned="${httpBase}"`,
-  });
-
-  // PE-02: callIdQueue.shift() duplicate tool_use_id
-  const mixedContents = [
-    { role: 'user', parts: [{ text: 'Go' }] },
-    {
-      role: 'model',
-      parts: [
-        { functionCall: { id: 'id1', name: 'tool_a', args: { a: 1 } } },
-        { functionCall: { id: 'id2', name: 'tool_b', args: { b: 2 } } },
-      ],
-    },
-    {
-      role: 'user',
-      parts: [
-        { functionResponse: { id: 'id1', name: 'tool_a', response: { result: 'okA' } } },
-        { functionResponse: { name: 'tool_b', response: { result: 'okB' } } }, // no id!
-      ],
-    },
-  ];
-  const anthPayload = toAnthropicMessagesPayload({ model: 'claude-sonnet-4-5', contents: mixedContents });
-  const toolResultIds = (anthPayload.messages[2]?.content || []).map((b: any) => b.tool_use_id);
-  const oaiPayload = toOpenAiChatPayload({ model: 'gpt-4.1', contents: mixedContents });
-  const oaiCallIds = oaiPayload.messages.filter((m: any) => m.role === 'tool').map((m: any) => m.tool_call_id);
-  probes.push({
-    id: 'PE-02',
-    module: 'provider-escalation',
-    severity: 'P1',
-    title: 'callIdQueue.shift() emits duplicate tool_use_id when responses mix explicit id and missing id',
-    triggered: new Set(toolResultIds).size < toolResultIds.length || new Set(oaiCallIds).size < oaiCallIds.length,
-    evidence: `anthropicIds=${JSON.stringify(toolResultIds)}, openaiIds=${JSON.stringify(oaiCallIds)}`,
-  });
-
-  // PE-03: rankTargets unsmoothed passRate
-  const pe03Log = createAcRouterFeedbackLog();
-  pe03Log.record({ provider: 'anthropic', model: 'one-hit-wonder', signature: 'coding|ts|a', bucket: 'coding|ts', pass: true, totalTokens: 1000 });
-  for (let i = 0; i < 99; i += 1) {
-    pe03Log.record({ provider: 'anthropic', model: 'battle-tested', signature: 'coding|ts|b', bucket: 'coding|ts', pass: true, totalTokens: 1000 });
-  }
-  pe03Log.record({ provider: 'anthropic', model: 'battle-tested', signature: 'coding|ts|b', bucket: 'coding|ts', pass: false, totalTokens: 1000 });
-  pe03Log.record({ provider: 'openai', model: 'unlucky-once', signature: 'coding|ts|c', bucket: 'coding|ts', pass: false, totalTokens: 1000 });
-  const ranked = pe03Log.rankTargets({
-    bucket: 'coding|ts',
-    candidates: [
-      { provider: 'anthropic', model: 'one-hit-wonder', tier: 'frontier', priority: 10, keySource: 'env' },
-      { provider: 'anthropic', model: 'battle-tested', tier: 'frontier', priority: 10, keySource: 'env' },
-      { provider: 'openai', model: 'untested', tier: 'frontier', priority: 10, keySource: 'env' },
-      { provider: 'openai', model: 'unlucky-once', tier: 'frontier', priority: 10, keySource: 'env' },
-    ],
-  });
-  const order = ranked.map((r: { model?: string; passRate?: number }) => `${r.model}(${r.passRate})`);
-  probes.push({
-    id: 'PE-03',
-    module: 'provider-escalation',
-    severity: 'P1',
-    title: 'rankTargets unsmoothed passRate ranks 1/1 (1.0) above 99/100 (0.99) and 0/1 below 0/0',
-    triggered:
-      ranked[0]?.model === 'one-hit-wonder' ||
-      ranked.findIndex((r: { model?: string }) => r.model === 'untested') >
-        ranked.findIndex((r: { model?: string }) => r.model === 'unlucky-once'),
-    evidence: `order=${JSON.stringify(order)}`,
-  });
-
-  // PE-04: negative maxTokens passes straight through
-  const negPayload = toAnthropicMessagesPayload({
-    model: 'claude-sonnet-4-5',
-    contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-    maxTokens: -100,
-  });
-  probes.push({
-    id: 'PE-04',
-    module: 'provider-escalation',
-    severity: 'P2',
-    title: 'toAnthropicMessagesPayload passes negative maxTokens unclamped',
-    triggered: negPayload.max_tokens < 0,
-    evidence: `input maxTokens=-100 -> payload.max_tokens=${negPayload.max_tokens}`,
-  });
-
-  // PE-05: lowercaseSchemaTypes (via toAnthropicMessagesPayload) misses anyOf / oneOf / allOf / $defs / additionalProperties
-  const pe05Payload = toAnthropicMessagesPayload({
-    model: 'claude-sonnet-4-5',
-    contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-    toolDeclarations: [
-      {
-        name: 'lookup_target',
-        description: 'Lookup',
-        parameters: {
-          type: 'OBJECT',
-          anyOf: [{ type: 'STRING' }, { type: 'INTEGER' }],
-          $defs: { Node: { type: 'OBJECT', properties: { id: { type: 'NUMBER' } } } },
-          additionalProperties: { type: 'BOOLEAN' },
-        },
-      },
-    ],
-  });
-  const lowered: any = pe05Payload.tools?.[0]?.input_schema || {};
-  probes.push({
-    id: 'PE-05',
-    module: 'provider-escalation',
-    severity: 'P2',
-    title: 'lowercaseSchemaTypes does not recurse into anyOf/oneOf/allOf/$defs/additionalProperties',
-    triggered:
-      lowered.anyOf?.[0]?.type === 'STRING' ||
-      lowered.$defs?.Node?.type === 'OBJECT' ||
-      lowered.additionalProperties?.type === 'BOOLEAN',
-    evidence: `anyOf[0].type=${lowered.anyOf?.[0]?.type}, $defs.Node.type=${lowered.$defs?.Node?.type}, addlProps.type=${lowered.additionalProperties?.type}`,
-  });
-
-  // PE-06: accumulateUsageMetadata lets totalTokens: 0 overwrite sum
+  // PE-06 (retained in gemini-usage): accumulateUsageMetadata lets totalTokens: 0 overwrite sum
   const usageAcc = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
   accumulateUsageMetadata(usageAcc, { input_tokens: 120, output_tokens: 80, total_tokens: 0 });
   probes.push({
     id: 'PE-06',
-    module: 'provider-escalation',
+    module: 'gemini-usage',
     severity: 'P2',
     title: 'accumulateUsageMetadata lets rawTotal: 0 override non-zero input + output sum',
     triggered: usageAcc.inputTokens === 120 && usageAcc.outputTokens === 80 && usageAcc.totalTokens === 0,
     evidence: `acc=${JSON.stringify(usageAcc)}`,
-  });
-
-  // PE-07: fromOpenAiResponse silently coerces malformed tool-call JSON to {}
-  const origWarn = console.warn;
-  console.warn = () => {};
-  const badOai = fromOpenAiResponse({
-    choices: [
-      {
-        message: {
-          content: '',
-          tool_calls: [{ id: 'tc1', type: 'function', function: { name: 'edit_file', arguments: '{broken json' } }],
-        },
-      },
-    ],
-  });
-  console.warn = origWarn;
-  probes.push({
-    id: 'PE-07',
-    module: 'provider-escalation',
-    severity: 'P2',
-    title: 'fromOpenAiResponse silently coerces malformed tool-call JSON arguments to empty {}',
-    triggered:
-      badOai.functionCalls.length === 1 &&
-      Object.keys(badOai.functionCalls[0].args || {}).length === 0 &&
-      !badOai.functionCalls[0].argsParseError,
-    evidence: `parsedCall=${JSON.stringify(badOai.functionCalls[0])}`,
-  });
-
-  let capturedUrl = '';
-  const mockFetch = (async (url: any) => {
-    capturedUrl = String(url);
-    return new Response(JSON.stringify({ content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 });
-  }) as any;
-  try {
-    await invokeExternalProvider({
-      provider: 'anthropic',
-      model: 'claude-sonnet-4-5',
-      apiKey: 'test-key',
-      baseUrl: 'https://proxy.example.com/v1/messages',
-      contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-      fetchFn: mockFetch,
-    });
-  } catch {}
-  probes.push({
-    id: 'PE-08',
-    module: 'provider-escalation',
-    severity: 'P2',
-    title: 'invokeExternalProvider duplicates /v1/messages when baseUrl already includes endpoint path',
-    triggered: capturedUrl.includes('/v1/messages/v1/messages'),
-    evidence: `resolvedUrl="${capturedUrl}"`,
   });
 
   // GC-01: buildTextModelAttemptSequence drops non-Set/non-Array Iterable
@@ -1191,6 +1042,23 @@ async function runBugProbes() {
     evidence: `harnessWrappersExports=${hwKeys.length}, missingFromAgentsIndex=${JSON.stringify(missingInIndex)}`,
   });
 
+  // GC-03: selectDeterministicModelCascade ignores non-Set/non-Array Iterable<string> skippedModels
+  const detGenSkipped = (function* () { yield 'gemini-4-hydrogen'; })();
+  const detRes = selectDeterministicModelCascade({
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+    skippedModels: detGenSkipped,
+    isFinalSynthesis: true,
+  });
+  probes.push({
+    id: 'GC-03',
+    module: 'gemini-cascade',
+    severity: 'P2',
+    title: 'selectDeterministicModelCascade silently ignores non-Set/non-Array Iterable<string> skippedModels (generators, Map.keys())',
+    triggered: detRes.selectedModel === 'gemini-4-hydrogen',
+    evidence: `selectedModel=${detRes.selectedModel}, ordered=${JSON.stringify(detRes.orderedModels)}`,
+  });
+
   // Quick check: confirm compaction barrel parity
   const compOk = Object.keys(compactionBarrel).length > 0;
   void compOk;
@@ -1202,7 +1070,7 @@ async function runBugProbes() {
 // 4. Live Gemini API Trials
 // ---------------------------------------------------------------------------
 
-async function runLiveGeminiTrials(staticMetrics: any[], benchResults: any, probes: any[]) {
+async function runLiveGeminiTrials(staticMetrics: any[], extractedHelperMetrics: any[], benchResults: any, probes: any[]) {
   // --- Trial A: Live Observation Masking + Compaction A/B ROI ---
   const rawTurns = makeConversationTurns(6, 1600);
   // Insert a unique ground-truth fact in turn 1 and turn 6
@@ -1249,33 +1117,24 @@ async function runLiveGeminiTrials(staticMetrics: any[], benchResults: any, prob
   };
   const hardPrompt =
     'In 3 concise bullet points, explain the exact constitutional tension between Article 368 amending power (Post-24th Amendment) and Judicial Review under the Basic Structure doctrine, citing Kesavananda Bharati (1973), Minerva Mills (1980), and I.R. Coelho (2007).';
-  const [easyLite, easyHelium, hardLite, hardHelium] = await Promise.all([
-    callGemini({ label: 'TrialB_Easy_FlashLite', model: FAST_MODEL, input: easyPrompt, schema: easySchema }),
-    callGemini({ label: 'TrialB_Easy_Helium', model: EVAL_MODEL, input: easyPrompt, schema: easySchema }),
-    callGemini({ label: 'TrialB_Hard_FlashLite', model: FAST_MODEL, input: hardPrompt }),
-    callGemini({ label: 'TrialB_Hard_Helium', model: EVAL_MODEL, input: hardPrompt }),
-  ]);
+  const easyLite = await callGemini({ label: 'TrialB_Easy_FlashLite', model: FAST_MODEL, input: easyPrompt, schema: easySchema });
+  const hardLite = await callGemini({ label: 'TrialB_Hard_FlashLite', model: FAST_MODEL, input: hardPrompt });
+  // Run Helium calls sequentially to avoid concurrent burst/RPM contention on gemini-helium
+  const easyHelium = await callGemini({ label: 'TrialB_Easy_Helium', model: EVAL_MODEL, input: easyPrompt, schema: easySchema });
+  const hardHelium = await callGemini({ label: 'TrialB_Hard_Helium', model: EVAL_MODEL, input: hardPrompt });
   const easySavingsPct = easyHelium.record.estCostUsd > 0
     ? round2(((easyHelium.record.estCostUsd - easyLite.record.estCostUsd) / easyHelium.record.estCostUsd) * 100)
     : 0;
+  const hardSavingsPct = hardHelium.record.estCostUsd > 0
+    ? round2(((hardHelium.record.estCostUsd - hardLite.record.estCostUsd) / hardHelium.record.estCostUsd) * 100)
+    : 0;
 
-  // --- Trial C: Live Schema Compatibility Check (lowercaseSchemaTypes gap on anyOf via toAnthropicMessagesPayload) ---
-  const tCPayload = toAnthropicMessagesPayload({
-    model: 'claude-sonnet-4-5',
-    contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-    toolDeclarations: [
-      {
-        name: 'lookup_target',
-        description: 'Lookup by id or name',
-        parameters: {
-          type: 'OBJECT',
-          properties: { target: { anyOf: [{ type: 'STRING' }, { type: 'INTEGER' }] } },
-          required: ['target'],
-        },
-      },
-    ],
-  });
-  const brokenAnyOfSchema = tCPayload.tools?.[0]?.input_schema || {};
+  // --- Trial C: Live Schema Compatibility Check (uppercase vs lowercase anyOf types) ---
+  const brokenAnyOfSchema = {
+    type: 'object',
+    properties: { target: { anyOf: [{ type: 'STRING' }, { type: 'INTEGER' }] } },
+    required: ['target'],
+  };
   const fixedAnyOfSchema = {
     type: 'object',
     properties: { target: { anyOf: [{ type: 'string' }, { type: 'integer' }] } },
@@ -1300,6 +1159,7 @@ async function runLiveGeminiTrials(staticMetrics: any[], benchResults: any, prob
   const compactContext = {
     appContext: 'AI-KB is a non-commercial single-user personal study & research application.',
     modules: staticMetrics,
+    extractedHarnessHelpers: extractedHelperMetrics,
     keyBenchmarks: {
       runState: benchResults.runStateBenches.map((b: any) => ({ l: b.label, avgUs: b.avgUs })),
       geminiCascade: benchResults.cascadeBenches.map((b: any) => ({ l: b.label, avgUs: b.avgUs })),
@@ -1326,8 +1186,15 @@ async function runLiveGeminiTrials(staticMetrics: any[], benchResults: any, prob
       easySavingsPct,
       easyLiteLatencyMs: easyLite.record.latencyMs,
       easyHeliumLatencyMs: easyHelium.record.latencyMs,
+      easyLiteThoughtTokens: easyLite.record.thoughtTokens,
+      easyHeliumThoughtTokens: easyHelium.record.thoughtTokens,
+      hardLiteCostUsd: hardLite.record.estCostUsd,
+      hardHeliumCostUsd: hardHelium.record.estCostUsd,
+      hardSavingsPct,
       hardLiteTokens: hardLite.record.totalTokens,
       hardHeliumTokens: hardHelium.record.totalTokens,
+      hardLiteLatencyMs: hardLite.record.latencyMs,
+      hardHeliumLatencyMs: hardHelium.record.latencyMs,
     },
     triggeredBugs: probes.filter(p => p.triggered).map(p => ({ id: p.id, module: p.module, severity: p.severity, title: p.title })),
   };
@@ -1360,7 +1227,7 @@ async function runLiveGeminiTrials(staticMetrics: any[], benchResults: any, prob
     model: EVAL_MODEL,
     thinkingLevel: 'low',
     systemInstruction:
-      'You are a strict principal engineer auditing Agent Harness, Loop & Escalation Runtime modules for a NON-COMMERCIAL SINGLE-USER personal study app. Reward real token/cost savings, safe retries, and clean fail-closed approval gates. Penalize multi-provider escalation bloat, LinUCB/CSCR ML routing overhead, dual-write checkpoint expansion, and 2,700-LOC monolithic harnesses when simpler code serves a single user better. Be concise, quantitative, and honest.',
+      'You are a strict principal engineer auditing Agent Harness, Loop & Escalation Runtime modules for a NON-COMMERCIAL SINGLE-USER personal study app. Reward real token/cost savings, deterministic hot-path routing, safe retries, and clean fail-closed approval gates. Account for extracted harness helper LOC (not just the orchestrator file). Penalize multi-provider escalation bloat, LinUCB/CSCR ML routing overhead, oversized monolithic harnesses, and any triggered correctness bugs when simpler code serves a single user better. Be concise, quantitative, and honest.',
     input: `Evaluate all 10 Phase 7 modules from this empirical audit telemetry:\n${JSON.stringify(compactContext)}`,
     schema: evalSchema,
   });
@@ -1391,6 +1258,7 @@ async function runLiveGeminiTrials(staticMetrics: any[], benchResults: any, prob
       easySavingsPct,
       hardLite: hardLite.record,
       hardHelium: hardHelium.record,
+      hardSavingsPct,
     },
     trialC_anyOfSchemaCompat: {
       uppercaseFromLowercaseHelper: { ok: tCBroken.record.ok, error: tCBroken.record.error || null, latencyMs: tCBroken.record.latencyMs },
@@ -1411,8 +1279,9 @@ async function main() {
   const startedAt = new Date().toISOString();
   const t0 = performance.now();
 
-  console.log('[1/4] Collecting static metrics for Phase 7 (10 modules)...');
+  console.log('[1/4] Collecting static metrics for Phase 7 (10 modules + 4 extracted harness helpers)...');
   const staticMetrics = collectStaticMetrics();
+  const extractedHelperMetrics = collectExtractedHelperMetrics();
 
   console.log('[2/4] Running empirical complexity & latency benchmarks...');
   const benchResults = await runBenchmarks();
@@ -1422,8 +1291,13 @@ async function main() {
   const triggeredCount = probes.filter(p => p.triggered).length;
   console.log(`      Probes triggered: ${triggeredCount}/${probes.length}`);
 
-  console.log('[4/4] Running live Gemini API trials (gemini-3.5-flash-lite + gemini-helium)...');
-  const geminiTrials = await runLiveGeminiTrials(staticMetrics, benchResults, probes);
+  let geminiTrials: any = { skipped: true };
+  if (process.env.PHASE7_LOCAL_ONLY !== '1') {
+    console.log('[4/4] Running live Gemini API trials (gemini-3.5-flash-lite + gemini-helium)...');
+    geminiTrials = await runLiveGeminiTrials(staticMetrics, extractedHelperMetrics, benchResults, probes);
+  } else {
+    console.log('[4/4] Skipped live Gemini trials (PHASE7_LOCAL_ONLY=1).');
+  }
 
   const totalRuntimeMs = Math.round(performance.now() - t0);
   const totalApiSpendUsd = round6(liveCalls.reduce((s, c) => s + c.estCostUsd, 0));
@@ -1444,6 +1318,7 @@ async function main() {
       estAuditApiSpendUsd: totalApiSpendUsd,
     },
     staticMetrics,
+    extractedHelperMetrics,
     benchmarks: benchResults,
     probes,
     geminiTrials,

@@ -1,6 +1,8 @@
-import { classifyRoundStepRole, computeQuotaPressureSnapshot, createCscrRouter, } from "./cascade-routers.js";
+import { classifyRoundStepRole, createCscrRouter, } from "./cascade-routers.js";
+import { computeQuotaPressureSnapshot, } from "./quota-pressure.js";
+import { accumulateUsageMetadata, detectProviderForModel, } from "./gemini-usage.js";
 import { logSwallowed } from "../error-log.js";
-export * from "./cascade-routers.js";
+export { computeQuotaPressureSnapshot, accumulateUsageMetadata, detectProviderForModel, };
 export const DEFAULT_PRIMARY_TEXT_MODEL = 'gemini-4-hydrogen';
 export const DEFAULT_FALLBACK_TEXT_MODELS = [
     'gemini-3.8-flash',
@@ -704,11 +706,7 @@ export function createCooldownTracker({ initialState = null, persistFn = null, n
  * - Routes routine intermediate tool-output/JSON parsing rounds to the fast fallback when available.
  */
 export function selectDeterministicModelCascade({ primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS, skippedModels, round = 0, isFinalSynthesis = false, hasToolResults = false, quotaPressure = 0, stepRole = null, hasErrorSignal = false, latencyMode = 'default', }) {
-    const skipped = skippedModels instanceof Set
-        ? skippedModels
-        : Array.isArray(skippedModels)
-            ? new Set(skippedModels.map((m) => String(m)))
-            : new Set();
+    const skipped = new Set(Array.from(toIterableSet(skippedModels)).map((m) => String(m)));
     const allCandidates = Array.from(new Set([primaryModel, ...fallbackModels].filter(Boolean)));
     const available = allCandidates.filter((m) => !skipped.has(m));
     const pool = available.length > 0 ? available : allCandidates;

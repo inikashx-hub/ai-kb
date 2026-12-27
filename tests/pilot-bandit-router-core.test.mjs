@@ -10,7 +10,7 @@ import {
   normalizeModelTierInfo,
   shermanMorrisonRankOneUpdate,
   solveLinearSystem,
-} from '../web/lib/pilot-bandit-router-core.mjs';
+} from '../web/lib/cascade-routers-core.mjs';
 import {
   createCooldownTracker,
   planProactiveModelCascade,

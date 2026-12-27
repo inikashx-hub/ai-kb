@@ -14,7 +14,8 @@ export interface HarnessTransientSeq {
     thaw: () => HarnessTransientSeq;
 }
 import { normalizeDtocState } from './agent-loop.js';
-import { extractRoutingContextVector, planProactiveModelCascade } from './gemini-cascade.js';
+import { planProactiveModelCascade } from './gemini-cascade.js';
+import { extractRoutingContextVector } from './cascade-routers.js';
 import { consolidateFocusPhase } from './focus-compression.js';
 export type HarnessRecord = Record<string, unknown>;
 export interface HarnessToolDecl {

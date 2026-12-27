@@ -2,7 +2,7 @@
  * Batch Execution Wrappers (Self-Healing Micro-Loops + Asteria Speculative Cache)
  * and shared helper utilities for Managed Agent Harness.
  */
-import { RESTORE_TOOL_OUTPUT_DECLARATION, } from "./agent-loop.js";
+import { RESTORE_TOOL_OUTPUT_DECLARATION } from "./agent-loop.js";
 import { CHECKPOINT_FOCUS_DECLARATION, COMPLETE_FOCUS_DECLARATION, START_FOCUS_DECLARATION, } from "./focus-compression.js";
 import { annotateCachedToolResult, classifyToolCachePolicy, planSpeculativePrefetchFollowups, } from "./speculative-tool-cache.js";
 import { SELF_HEALING_VERSION, buildSchemaFirstDiagnosticEnvelope, classifyToolFailureDiagnostic, createSelfHealingController, estimateDiagnosticTokens, isToolFailureResult, repairToolArgumentsFromSchema, } from "./self-healing.js";
@@ -45,30 +45,27 @@ function isCacheableToolResultObject(resultObj) {
     const rec = asUnknownRecord(resultObj);
     if (!rec)
         return false;
-    const resultObjTyped = rec;
-    if (resultObjTyped.ok === false ||
-        resultObjTyped.error ||
-        resultObjTyped.denied ||
-        resultObjTyped.blocked ||
-        resultObjTyped.authExpired ||
-        resultObjTyped.dlpBlocked ||
-        resultObjTyped.progentBlocked ||
-        resultObjTyped.racBlocked ||
-        resultObjTyped.camelBlocked ||
-        resultObjTyped.ifcBlocked ||
-        resultObjTyped.hardBlocked ||
-        resultObjTyped.policyBlocked ||
-        resultObjTyped.takeoverRequired) {
+    if (rec.ok === false ||
+        rec.error ||
+        rec.denied ||
+        rec.blocked ||
+        rec.authExpired ||
+        rec.dlpBlocked ||
+        rec.progentBlocked ||
+        rec.racBlocked ||
+        rec.camelBlocked ||
+        rec.ifcBlocked ||
+        rec.hardBlocked ||
+        rec.policyBlocked ||
+        rec.takeoverRequired) {
         return false;
     }
-    const httpStatus = Number(resultObjTyped.httpStatus);
-    if (Number.isFinite(httpStatus) && httpStatus >= 400) {
+    const httpStatus = Number(rec.httpStatus);
+    if (Number.isFinite(httpStatus) && httpStatus >= 400)
         return false;
-    }
-    const status = Number(resultObjTyped.status);
-    if (Number.isFinite(status) && status >= 400) {
+    const status = Number(rec.status);
+    if (Number.isFinite(status) && status >= 400)
         return false;
-    }
     return true;
 }
 const KNOWN_SAFE_READ_TOOLS = new Set([
@@ -115,9 +112,8 @@ export function inferDefaultToolAccessLevel(toolName = '', toolMeta = null) {
     if (!n)
         return 'write';
     const ann = toolMeta?.annotations;
-    if (ann?.destructiveHint === true || ann?.readOnlyHint === false) {
+    if (ann?.destructiveHint === true || ann?.readOnlyHint === false)
         return 'write';
-    }
     const explicitAccess = String(toolMeta?.accessLevel || '').trim().toLowerCase();
     if (explicitAccess === 'write')
         return 'write';
@@ -157,8 +153,8 @@ function stableJsonEqual(a, b) {
     try {
         return JSON.stringify(a) === JSON.stringify(b);
     }
-    catch (_err) {
-        logSwallowed('harness-wrappers:L91', _err);
+    catch (err) {
+        logSwallowed('harness-wrappers:stableJsonEqual', err);
         return false;
     }
 }
@@ -197,9 +193,8 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                 finish();
                 return;
             }
-            if (abortSignal) {
+            if (abortSignal)
                 abortSignal.addEventListener('abort', finish, { once: true });
-            }
             timer = setTimeout(finish, bounded);
             if (hasCustomIsAborted && !abortSignal) {
                 poll = setInterval(() => {
@@ -214,13 +209,11 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
         if (typeof resolveToolDeclarations === 'function') {
             try {
                 const dyn = await resolveToolDeclarations({ round });
-                if (Array.isArray(dyn) && dyn.length > 0) {
+                if (Array.isArray(dyn) && dyn.length > 0)
                     rawList = dyn;
-                }
             }
-            catch (_err) {
-                // Fall back to static declarations
-                logSwallowed('harness-wrappers:L143', _err);
+            catch (err) {
+                logSwallowed('harness-wrappers:resolveToolDeclarations', err);
             }
         }
         const map = new Map();
@@ -234,9 +227,8 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
     };
     const cloneWithEnvelope = (resultObj, envelope, compactErrOverride = '') => {
         const rec = asUnknownRecord(resultObj);
-        if (!rec) {
+        if (!rec)
             return resultObj;
-        }
         return {
             ...rec,
             ...(compactErrOverride && typeof rec.error === 'string' && rec.error.length > 320
@@ -271,6 +263,74 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
             : 0;
         let declMap = null;
         const extraTraces = [];
+        const emitEvent = async (evt) => {
+            extraTraces.push({ kind: 'self_healing', ...evt });
+            if (typeof onSelfHealingEvent !== 'function')
+                return;
+            try {
+                await onSelfHealingEvent(evt);
+            }
+            catch (err) {
+                logSwallowed('harness-wrappers:onSelfHealingEvent', err);
+            }
+        };
+        const recordExhausted = async (ctx) => {
+            activeController.recordExhausted({
+                toolName: ctx.toolName,
+                callKey: ctx.callKey,
+                connectorId: ctx.connectorId,
+                category: ctx.diagnostic.category,
+                round,
+                reason: ctx.reason,
+            });
+            const env = buildSchemaFirstDiagnosticEnvelope({
+                toolName: ctx.toolName,
+                args: ctx.currentArgs,
+                schema: ctx.activeSchema,
+                diagnostic: ctx.diagnostic,
+                ...(ctx.repairResult !== undefined ? { repairResult: ctx.repairResult } : {}),
+                attempts: ctx.attempts,
+                state: ctx.state,
+                budgetRemainingTokens: ctx.budgetRemainingTokens,
+                connectorId: ctx.connectorId,
+            });
+            responseParts[ctx.partIdx] = replacePartResult(responseParts[ctx.partIdx], cloneWithEnvelope(ctx.resultObj, env, ctx.useCompactErr ? ctx.diagnostic.compactError : ''));
+            await emitEvent({
+                state: ctx.state,
+                toolName: ctx.toolName,
+                connectorId: ctx.connectorId,
+                category: ctx.diagnostic.category,
+                round,
+                callKey: ctx.callKey,
+                ...(ctx.includeAttemptsInEvent ? { attempts: ctx.attempts } : {}),
+                reason: ctx.reason,
+                diagnostic: env,
+            });
+        };
+        const tryModelArgRepair = async (ctx) => {
+            if (typeof repairArgsWithModelFn !== 'function')
+                return null;
+            try {
+                const modRep = await repairArgsWithModelFn({
+                    toolName: ctx.toolName,
+                    args: ctx.currentArgs,
+                    schema: ctx.activeSchema,
+                    diagnostic: ctx.diagnostic,
+                    remainingTokens: ctx.remainingTokens,
+                });
+                if (modRep?.args && typeof modRep.args === 'object' && !stableJsonEqual(modRep.args, ctx.currentArgs)) {
+                    return {
+                        args: modRep.args,
+                        tokensUsed: Math.max(0, Math.round(Number(modRep.tokensUsed) || 0)),
+                        changeTag: ctx.changeTag,
+                    };
+                }
+            }
+            catch (err) {
+                logSwallowed('harness-wrappers:repairArgsWithModelFn', err);
+            }
+            return null;
+        };
         for (let i = 0; i < calls.length; i++) {
             if (checkAborted())
                 break;
@@ -284,9 +344,8 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
             let resultObj = part.functionResponse.response.result;
             if (!isToolFailureResult(resultObj))
                 continue;
-            if (!declMap) {
+            if (!declMap)
                 declMap = await resolveDeclMap(round);
-            }
             const rawEntry = calls[i];
             const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
             const toolName = String(fc?.name || part.functionResponse.name || '').trim();
@@ -319,7 +378,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                 round,
                 compactError: diagnostic.compactError,
             });
-            const detectEvent = {
+            await emitEvent({
                 state: diagnostic.category === 'security_blocked' ? 'blocked' : 'detect',
                 toolName,
                 connectorId,
@@ -327,66 +386,26 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                 round,
                 callKey,
                 compactError: diagnostic.compactError,
-            };
-            extraTraces.push({ kind: 'self_healing', ...detectEvent });
-            try {
-                await onSelfHealingEvent?.(detectEvent);
-            }
-            catch (_err) {
-                logSwallowed('harness-wrappers:L260', _err);
-            }
+            });
             if (diagnostic.category === 'security_blocked' || !diagnostic.healable || accessLevel === 'write') {
-                activeController.recordExhausted({
+                await recordExhausted({
+                    partIdx,
                     toolName,
                     callKey,
                     connectorId,
-                    category: diagnostic.category,
-                    round,
-                    reason: diagnostic.reason,
-                });
-                const terminalState = diagnostic.category === 'security_blocked' ? 'blocked' : 'exhausted';
-                const env = buildSchemaFirstDiagnosticEnvelope({
-                    toolName,
-                    args: currentArgs,
-                    schema: activeSchema,
+                    currentArgs,
+                    activeSchema,
                     diagnostic,
+                    resultObj,
                     attempts: 0,
-                    state: terminalState,
-                    budgetRemainingTokens: activeController.getStats().budgetRemainingTokens,
-                    connectorId,
-                });
-                responseParts[partIdx] = {
-                    ...part,
-                    functionResponse: {
-                        ...part.functionResponse,
-                        response: {
-                            ...part.functionResponse.response,
-                            result: cloneWithEnvelope(resultObj, env),
-                        },
-                    },
-                };
-                const termEvt = {
-                    state: terminalState,
-                    toolName,
-                    connectorId,
-                    category: diagnostic.category,
-                    round,
-                    callKey,
+                    state: diagnostic.category === 'security_blocked' ? 'blocked' : 'exhausted',
                     reason: diagnostic.reason,
-                    diagnostic: env,
-                };
-                extraTraces.push({ kind: 'self_healing', ...termEvt });
-                try {
-                    await onSelfHealingEvent?.(termEvt);
-                }
-                catch (_err) {
-                    logSwallowed('harness-wrappers:L305', _err);
-                }
+                    budgetRemainingTokens: activeController.getStats().budgetRemainingTokens,
+                });
                 continue;
             }
             let attemptsUsed = 0;
             let lastRepairResult = null;
-            let healedSuccessfully = false;
             while (!checkAborted()) {
                 const estToks = estimateDiagnosticTokens({
                     toolName,
@@ -401,44 +420,23 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     estimatedTokens: estToks,
                 });
                 if (!gate.allowed) {
-                    activeController.recordExhausted({
+                    await recordExhausted({
+                        partIdx,
                         toolName,
                         callKey,
                         connectorId,
-                        category: diagnostic.category,
-                        round,
-                        reason: gate.reason,
-                    });
-                    const env = buildSchemaFirstDiagnosticEnvelope({
-                        toolName,
-                        args: currentArgs,
-                        schema: activeSchema,
+                        currentArgs,
+                        activeSchema,
                         diagnostic,
+                        resultObj,
                         repairResult: lastRepairResult,
                         attempts: attemptsUsed,
                         state: gate.state,
-                        budgetRemainingTokens: gate.budgetRemainingTokens,
-                        connectorId,
-                    });
-                    responseParts[partIdx] = replacePartResult(responseParts[partIdx], cloneWithEnvelope(resultObj, env, diagnostic.compactError));
-                    const exhaustEvt = {
-                        state: gate.state,
-                        toolName,
-                        connectorId,
-                        category: diagnostic.category,
-                        round,
-                        callKey,
-                        attempts: attemptsUsed,
                         reason: gate.reason,
-                        diagnostic: env,
-                    };
-                    extraTraces.push({ kind: 'self_healing', ...exhaustEvt });
-                    try {
-                        await onSelfHealingEvent?.(exhaustEvt);
-                    }
-                    catch (_err) {
-                        logSwallowed('harness-wrappers:L371', _err);
-                    }
+                        budgetRemainingTokens: gate.budgetRemainingTokens,
+                        includeAttemptsInEvent: true,
+                        useCompactErr: true,
+                    });
                     break;
                 }
                 let nextArgs = currentArgs && typeof currentArgs === 'object' && !Array.isArray(currentArgs)
@@ -447,35 +445,32 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                 let repairChanges = [];
                 let schemaRefreshed = false;
                 let modelTokensUsed = 0;
-                if (diagnostic.category === 'schema_drift') {
-                    try {
-                        await onSchemaDriftDetected?.({
-                            toolName,
-                            connectorId,
-                            diagnostic,
-                            round,
-                            callKey,
-                        });
-                    }
-                    catch (_err) {
-                        logSwallowed('harness-wrappers:L392', _err);
-                    }
-                    if (typeof refreshDriftedSchemaFn === 'function') {
+                if (diagnostic.category === 'schema_drift' || diagnostic.category === 'malformed_args') {
+                    const isDrift = diagnostic.category === 'schema_drift';
+                    if (isDrift) {
                         try {
-                            const refreshed = await refreshDriftedSchemaFn({
-                                toolName,
-                                connectorId,
-                                diagnostic,
-                                currentSchema: activeSchema,
-                            });
-                            if (refreshed?.schema) {
-                                activeSchema = refreshed.schema;
-                                schemaRefreshed = true;
-                                repairChanges.push('refreshed_connector_schema');
-                            }
+                            await onSchemaDriftDetected?.({ toolName, connectorId, diagnostic, round, callKey });
                         }
-                        catch (_err) {
-                            logSwallowed('harness-wrappers:L407', _err);
+                        catch (err) {
+                            logSwallowed('harness-wrappers:onSchemaDriftDetected', err);
+                        }
+                        if (typeof refreshDriftedSchemaFn === 'function') {
+                            try {
+                                const refreshed = await refreshDriftedSchemaFn({
+                                    toolName,
+                                    connectorId,
+                                    diagnostic,
+                                    currentSchema: activeSchema,
+                                });
+                                if (refreshed?.schema) {
+                                    activeSchema = refreshed.schema;
+                                    schemaRefreshed = true;
+                                    repairChanges.push('refreshed_connector_schema');
+                                }
+                            }
+                            catch (err) {
+                                logSwallowed('harness-wrappers:refreshDriftedSchemaFn', err);
+                            }
                         }
                     }
                     lastRepairResult = repairToolArgumentsFromSchema({
@@ -483,141 +478,44 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                         args: currentArgs,
                         schema: activeSchema,
                         diagnostic,
-                        allowStripUnknown: true,
+                        allowStripUnknown: isDrift || Boolean(activeSchema?.additionalProperties === false),
                     });
                     if (lastRepairResult.argsChanged) {
                         nextArgs = lastRepairResult.args;
                         repairChanges.push(...lastRepairResult.changes);
                     }
-                    else if (typeof repairArgsWithModelFn === 'function') {
-                        try {
-                            const modRep = await repairArgsWithModelFn({
-                                toolName,
-                                args: currentArgs,
-                                schema: activeSchema,
-                                diagnostic,
-                                remainingTokens: Math.max(0, gate.budgetRemainingTokens - estToks),
-                            });
-                            if (modRep?.args && typeof modRep.args === 'object' && !stableJsonEqual(modRep.args, currentArgs)) {
-                                nextArgs = modRep.args;
-                                modelTokensUsed = Math.max(0, Math.round(Number(modRep.tokensUsed) || 0));
-                                repairChanges.push('model_schema_drift_repair');
-                            }
-                        }
-                        catch (_err) {
-                            logSwallowed('harness-wrappers:L434', _err);
+                    else {
+                        const modRep = await tryModelArgRepair({
+                            toolName,
+                            currentArgs,
+                            activeSchema,
+                            diagnostic,
+                            remainingTokens: Math.max(0, gate.budgetRemainingTokens - estToks),
+                            changeTag: isDrift ? 'model_schema_drift_repair' : 'model_arg_repair',
+                        });
+                        if (modRep) {
+                            nextArgs = modRep.args;
+                            modelTokensUsed = modRep.tokensUsed;
+                            repairChanges.push(modRep.changeTag);
                         }
                     }
                     if (!schemaRefreshed && stableJsonEqual(nextArgs, currentArgs)) {
-                        activeController.recordExhausted({
+                        await recordExhausted({
+                            partIdx,
                             toolName,
                             callKey,
                             connectorId,
-                            category: diagnostic.category,
-                            round,
-                            reason: 'no_repairable_drift_changes',
-                        });
-                        const env = buildSchemaFirstDiagnosticEnvelope({
-                            toolName,
-                            args: currentArgs,
-                            schema: activeSchema,
+                            currentArgs,
+                            activeSchema,
                             diagnostic,
+                            resultObj,
                             repairResult: lastRepairResult,
                             attempts: attemptsUsed,
                             state: 'exhausted',
+                            reason: isDrift ? 'no_repairable_drift_changes' : 'unrepairable_missing_or_invalid_args',
                             budgetRemainingTokens: gate.budgetRemainingTokens,
-                            connectorId,
+                            useCompactErr: true,
                         });
-                        responseParts[partIdx] = replacePartResult(responseParts[partIdx], cloneWithEnvelope(resultObj, env, diagnostic.compactError));
-                        const driftExhaustEvt = {
-                            state: 'exhausted',
-                            toolName,
-                            connectorId,
-                            category: diagnostic.category,
-                            round,
-                            callKey,
-                            reason: 'no_repairable_drift_changes',
-                            diagnostic: env,
-                        };
-                        extraTraces.push({ kind: 'self_healing', ...driftExhaustEvt });
-                        try {
-                            await onSelfHealingEvent?.(driftExhaustEvt);
-                        }
-                        catch (_err) {
-                            logSwallowed('harness-wrappers:L480', _err);
-                        }
-                        break;
-                    }
-                }
-                else if (diagnostic.category === 'malformed_args') {
-                    lastRepairResult = repairToolArgumentsFromSchema({
-                        toolName,
-                        args: currentArgs,
-                        schema: activeSchema,
-                        diagnostic,
-                        allowStripUnknown: Boolean(activeSchema?.additionalProperties === false),
-                    });
-                    if (lastRepairResult.argsChanged) {
-                        nextArgs = lastRepairResult.args;
-                        repairChanges.push(...lastRepairResult.changes);
-                    }
-                    else if (typeof repairArgsWithModelFn === 'function') {
-                        try {
-                            const modRep = await repairArgsWithModelFn({
-                                toolName,
-                                args: currentArgs,
-                                schema: activeSchema,
-                                diagnostic,
-                                remainingTokens: Math.max(0, gate.budgetRemainingTokens - estToks),
-                            });
-                            if (modRep?.args && typeof modRep.args === 'object' && !stableJsonEqual(modRep.args, currentArgs)) {
-                                nextArgs = modRep.args;
-                                modelTokensUsed = Math.max(0, Math.round(Number(modRep.tokensUsed) || 0));
-                                repairChanges.push('model_arg_repair');
-                            }
-                        }
-                        catch (_err) {
-                            logSwallowed('harness-wrappers:L508', _err);
-                        }
-                    }
-                    if (stableJsonEqual(nextArgs, currentArgs)) {
-                        activeController.recordExhausted({
-                            toolName,
-                            callKey,
-                            connectorId,
-                            category: diagnostic.category,
-                            round,
-                            reason: 'unrepairable_missing_or_invalid_args',
-                        });
-                        const env = buildSchemaFirstDiagnosticEnvelope({
-                            toolName,
-                            args: currentArgs,
-                            schema: activeSchema,
-                            diagnostic,
-                            repairResult: lastRepairResult,
-                            attempts: attemptsUsed,
-                            state: 'exhausted',
-                            budgetRemainingTokens: gate.budgetRemainingTokens,
-                            connectorId,
-                        });
-                        responseParts[partIdx] = replacePartResult(responseParts[partIdx], cloneWithEnvelope(resultObj, env, diagnostic.compactError));
-                        const unrepEvt = {
-                            state: 'exhausted',
-                            toolName,
-                            connectorId,
-                            category: diagnostic.category,
-                            round,
-                            callKey,
-                            reason: 'unrepairable_missing_or_invalid_args',
-                            diagnostic: env,
-                        };
-                        extraTraces.push({ kind: 'self_healing', ...unrepEvt });
-                        try {
-                            await onSelfHealingEvent?.(unrepEvt);
-                        }
-                        catch (_err) {
-                            logSwallowed('harness-wrappers:L554', _err);
-                        }
                         break;
                     }
                 }
@@ -628,7 +526,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     if (checkAborted())
                         break;
                 }
-                const repairEvt = {
+                await emitEvent({
                     state: 'repair',
                     toolName,
                     connectorId,
@@ -638,14 +536,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     attempt: gate.attemptIndex,
                     repairChanges: repairChanges.slice(0, 6),
                     schemaRefreshed,
-                };
-                extraTraces.push({ kind: 'self_healing', ...repairEvt });
-                try {
-                    await onSelfHealingEvent?.(repairEvt);
-                }
-                catch (_err) {
-                    logSwallowed('harness-wrappers:L578', _err);
-                }
+                });
                 const repairedCall = rawEntry?.fc
                     ? { ...rawEntry, fc: { ...fc, args: nextArgs } }
                     : { ...fc, args: nextArgs };
@@ -660,7 +551,9 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     });
                 }
                 catch (verifyErr) {
-                    const msg = verifyErr instanceof Error ? verifyErr.message : String(verifyErr?.message || 'Retry failed');
+                    const msg = verifyErr instanceof Error
+                        ? verifyErr.message
+                        : String(verifyErr?.message || 'Retry failed');
                     verifyOut = {
                         paused: false,
                         responseParts: [
@@ -692,7 +585,6 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                 const verifyPart = Array.isArray(verifyOut?.responseParts) ? verifyOut.responseParts[0] : null;
                 const verifyResult = verifyPart?.functionResponse?.response?.result;
                 const verifiedOk = Boolean(verifyPart) && !isToolFailureResult(verifyResult);
-                const burnedTokens = estToks + modelTokensUsed;
                 activeController.recordHealAttempt({
                     toolName,
                     callKey,
@@ -700,12 +592,11 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     category: diagnostic.category,
                     round,
                     repairChanges,
-                    tokensUsed: burnedTokens,
+                    tokensUsed: estToks + modelTokensUsed,
                     schemaRefreshed,
                     verifiedOk,
                 });
                 if (verifiedOk) {
-                    healedSuccessfully = true;
                     const healedEnvelope = {
                         version: SELF_HEALING_VERSION,
                         state: 'healed',
@@ -718,7 +609,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                         ? { ...verifyResult, _selfHealing: healedEnvelope }
                         : verifyResult;
                     responseParts[partIdx] = replacePartResult(verifyPart, annotatedVerifyResult);
-                    const healedEvt = {
+                    await emitEvent({
                         state: 'healed',
                         toolName,
                         connectorId,
@@ -728,14 +619,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                         attempts: attemptsUsed,
                         repairChanges: repairChanges.slice(0, 6),
                         replanningAvoided: true,
-                    };
-                    extraTraces.push({ kind: 'self_healing', ...healedEvt });
-                    try {
-                        await onSelfHealingEvent?.(healedEvt);
-                    }
-                    catch (_err) {
-                        logSwallowed('harness-wrappers:L668', _err);
-                    }
+                    });
                     break;
                 }
                 currentArgs = nextArgs;
@@ -749,51 +633,25 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     accessLevel,
                 });
                 if (diagnostic.category === 'security_blocked' || !diagnostic.healable) {
-                    activeController.recordExhausted({
+                    await recordExhausted({
+                        partIdx,
                         toolName,
                         callKey,
                         connectorId,
-                        category: diagnostic.category,
-                        round,
-                        reason: diagnostic.reason,
-                    });
-                    const terminalState = diagnostic.category === 'security_blocked' ? 'blocked' : 'exhausted';
-                    const env = buildSchemaFirstDiagnosticEnvelope({
-                        toolName,
-                        args: currentArgs,
-                        schema: activeSchema,
+                        currentArgs,
+                        activeSchema,
                         diagnostic,
+                        resultObj,
                         repairResult: lastRepairResult,
                         attempts: attemptsUsed,
-                        state: terminalState,
-                        budgetRemainingTokens: activeController.getStats().budgetRemainingTokens,
-                        connectorId,
-                    });
-                    responseParts[partIdx] = replacePartResult(responseParts[partIdx], cloneWithEnvelope(resultObj, env, diagnostic.compactError));
-                    const postTermEvt = {
-                        state: terminalState,
-                        toolName,
-                        connectorId,
-                        category: diagnostic.category,
-                        round,
-                        callKey,
-                        attempts: attemptsUsed,
+                        state: diagnostic.category === 'security_blocked' ? 'blocked' : 'exhausted',
                         reason: diagnostic.reason,
-                        diagnostic: env,
-                    };
-                    extraTraces.push({ kind: 'self_healing', ...postTermEvt });
-                    try {
-                        await onSelfHealingEvent?.(postTermEvt);
-                    }
-                    catch (_err) {
-                        logSwallowed('harness-wrappers:L727', _err);
-                    }
+                        budgetRemainingTokens: activeController.getStats().budgetRemainingTokens,
+                        includeAttemptsInEvent: true,
+                        useCompactErr: true,
+                    });
                     break;
                 }
-            }
-            if (!healedSuccessfully && !checkAborted()) {
-                // Ensure diagnostic state stays consistent
-                void lastRepairResult;
             }
         }
         const baseTraces = Array.isArray(initialRes.traceSteps) ? initialRes.traceSteps : [];
@@ -814,8 +672,7 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
     const schedulePrefetches = (toolName, args, resultObj, round) => {
         if (typeof executePrefetchRead !== 'function' || isAborted())
             return;
-        const argsRec = asUnknownRecord(args) || {};
-        const followups = planSpeculativePrefetchFollowups(toolName, argsRec, resultObj);
+        const followups = planSpeculativePrefetchFollowups(toolName, asUnknownRecord(args) || {}, resultObj);
         if (!followups.length)
             return;
         for (const step of followups) {
@@ -838,11 +695,21 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
                 try {
                     onSpeculativePrefetch?.({ ...step, workspaceId: cleanWs, round, parentToolName: toolName });
                 }
-                catch (_err) {
-                    logSwallowed('harness-wrappers:L792', _err);
+                catch (err) {
+                    logSwallowed('harness-wrappers:onSpeculativePrefetch', err);
                 }
             }
         }
+    };
+    const notifyCacheHit = async (h, round) => {
+        await onSpeculativeCacheHit?.({
+            call: h.fc,
+            round,
+            entry: h.entry,
+            result: h.result,
+            cachedValue: h.entry.value,
+        });
+        schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
     };
     return async function wrappedExecuteCallBatch(batchParams = {}) {
         const calls = Array.isArray(batchParams?.calls) ? batchParams.calls : [];
@@ -862,12 +729,9 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
             const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
             const toolName = String(fc?.name || '').trim();
             const args = asUnknownRecord(fc?.args) || {};
-            if (!toolName)
+            if (!toolName || (isFirstResumed && forceDecision && i === 0))
                 continue;
-            if (isFirstResumed && forceDecision && i === 0)
-                continue;
-            const policy = classifyToolCachePolicy(toolName, args);
-            if (!policy.cacheable || hasCapabilityVarHandleInArgs(args))
+            if (!classifyToolCachePolicy(toolName, args).cacheable || hasCapabilityVarHandleInArgs(args))
                 continue;
             const hit = await speculativeCache.awaitOrGet(cleanWs, toolName, args);
             if (!hit?.hit || !hit.entry?.value)
@@ -881,28 +745,25 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
                     ? nestedResp.result
                     : hit.entry.value;
             const annotatedResult = annotateCachedToolResult(rawResult, hit.entry);
-            const part = {
-                functionResponse: {
-                    ...(fc?.id ? { id: fc.id } : {}),
-                    name: toolName,
-                    response: { result: annotatedResult },
+            hitByIdx.set(i, {
+                part: {
+                    functionResponse: {
+                        ...(fc?.id ? { id: fc.id } : {}),
+                        name: toolName,
+                        response: { result: annotatedResult },
+                    },
                 },
-            };
-            hitByIdx.set(i, { part, entry: hit.entry, result: annotatedResult, fc });
+                entry: hit.entry,
+                result: annotatedResult,
+                fc,
+            });
         }
         if (hitByIdx.size === calls.length) {
             const responseParts = [...initialCompleted];
             for (let i = 0; i < calls.length; i++) {
                 const h = hitByIdx.get(i);
                 responseParts.push(h.part);
-                await onSpeculativeCacheHit?.({
-                    call: h.fc,
-                    round,
-                    entry: h.entry,
-                    result: h.result,
-                    cachedValue: h.entry.value,
-                });
-                schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
+                await notifyCacheHit(h, round);
             }
             const shSnapshot = typeof getSelfHealingSnapshot === 'function' ? getSelfHealingSnapshot() : null;
             return {
@@ -918,24 +779,15 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
         while (leadingIdx < calls.length && hitByIdx.has(leadingIdx)) {
             const h = hitByIdx.get(leadingIdx);
             leadingParts.push(h.part);
-            await onSpeculativeCacheHit?.({
-                call: h.fc,
-                round,
-                entry: h.entry,
-                result: h.result,
-                cachedValue: h.entry.value,
-            });
-            schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
+            await notifyCacheHit(h, round);
             leadingIdx += 1;
         }
         const tailCalls = calls.slice(leadingIdx);
         const tailAllCacheable = tailCalls.every((raw, offset) => {
-            const absIdx = leadingIdx + offset;
-            if (isFirstResumed && forceDecision && absIdx === 0)
+            if (isFirstResumed && forceDecision && leadingIdx + offset === 0)
                 return false;
             const fc = raw?.fc ? raw.fc : raw;
-            const fcArgs = asUnknownRecord(fc?.args) || {};
-            return classifyToolCachePolicy(String(fc?.name || '').trim(), fcArgs).cacheable;
+            return classifyToolCachePolicy(String(fc?.name || '').trim(), asUnknownRecord(fc?.args) || {}).cacheable;
         });
         const missingCalls = [];
         const missingOrigIndices = [];
@@ -993,14 +845,7 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
                 if (hitByIdx.has(absIdx) && !finalTailPartsByIdx.has(absIdx)) {
                     const h = hitByIdx.get(absIdx);
                     finalTailPartsByIdx.set(absIdx, h.part);
-                    await onSpeculativeCacheHit?.({
-                        call: h.fc,
-                        round,
-                        entry: h.entry,
-                        result: h.result,
-                        cachedValue: h.entry.value,
-                    });
-                    schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
+                    await notifyCacheHit(h, round);
                 }
             }
         }
@@ -1053,8 +898,7 @@ export function mergeHarnessToolDeclarations({ decls = [], enableFocusTools = tr
     }
     if (enableDtocTools !== false) {
         const explicitDtocOn = enableDtocTools === true || enableDtocTools === "always";
-        const hasArtifactReader = seen.has("read_run_artifact");
-        if (explicitDtocOn || hasDtocEntries || hasArtifactReader || hasFetchArtifact) {
+        if (explicitDtocOn || hasDtocEntries || seen.has("read_run_artifact") || hasFetchArtifact) {
             if (!seen.has(RESTORE_TOOL_OUTPUT_DECLARATION.name)) {
                 seen.add(RESTORE_TOOL_OUTPUT_DECLARATION.name);
                 additions.push(RESTORE_TOOL_OUTPUT_DECLARATION);

@@ -1,4 +1,4 @@
-import type { ToolDeclarationLike } from '../../research/agents/provider-escalation.js';
+import type { ToolDeclarationLike } from '../../research/agents/gemini-usage.js';
 import { ThinkingLevel, } from '@google/genai';
 import { DEFAULT_PRIMARY_TEXT_MODEL, isKeyAuthOrDisabledError, isVertexExpressKey, resolveThinkingLevelForModel, unwrapGeminiError, } from '../../../server-keys.mjs';
 import { isValidAgentRunId, } from '../../../server-runs.mjs';
@@ -29,11 +29,10 @@ import { PTC_EXEC_DECLARATION, normalizePtcState, } from '../../../web/lib/iptc-
 import { bindPlanTemplateSlotsWithCascade, } from '../../../web/lib/agentic-plan-cache-core.mjs';
 import { applyEvpiChoiceToTurnParams, assessQueryClarificationEvpi, } from '../../../web/lib/proactivity-core.mjs';
 import { THINKING_LEVEL_MAP, iterateStreamWithAbort, raceWithAbort, sleepWithAbort, } from './ai-runtime.js';
-import { getSharedProviderEscalationRuntime, } from './provider-escalation-runtime.js';
 import { extractSubagentJsonSummary, pickSubagentModelForTier, } from './chat-loop-helpers.js';
 import { runCodingAgentLoop, } from './coding-agent-loop.js';
 import { compactGeminiContentsAppendOnly, } from './append-only-compaction.js';
-import { buildCriticPrompt, createCodingTurnRouter, evaluateFinalDiffCriticGate, extractLastRoundToolActivity, parseCriticVerdict, type CodingModelTierConfig, } from './coding-model-router.js';
+import { createCodingTurnRouter, evaluateFinalDiffCriticGate, extractLastRoundToolActivity, type CodingModelTierConfig, } from './coding-model-router.js';
 import { createSpawnSubagent } from './chat-loop-subagent.js';
 import { createExecuteCallBatch } from './chat-loop-execute-batch.js';
 import { createRunLeanCodingLoopAdapter } from './chat-loop-lean-adapter.js';
@@ -1395,14 +1394,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
             observationKeepLastTurns: src.observationKeepLastTurns ?? 3,
             observationMaskMinChars: src.observationMaskMinChars ?? 480,
             currentWorktreeEpoch: Number.isFinite(Number(src.worktreeEpoch)) ? Number(src.worktreeEpoch) : null,
-            escalationAdapter: isCodeDomainPack(activePack)
-                ? getSharedProviderEscalationRuntime().createLoopAdapter({
-                    explorationModel: primaryModel,
-                    minExplorationTurns: Number(src.minExplorationTurns) || 2,
-                    domainPackId: activePack?.id || 'coding',
-                    taskQuery: userIntentText,
-                })
-                : null,
+            escalationAdapter: null,
             codingTurnRouter: isCodeDomainPack(activePack) && src.enableTurnRouting !== false
                 ? (() => {
                     const router = createCodingTurnRouter({
@@ -1621,33 +1613,6 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
             isAborted,
             sleepFn: sleepWithAbort,
             generateRound: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, toolDeclarations: decls }: GenerateRoundArg) => {
-                if (step?.provider === 'anthropic' || step?.provider === 'openai') {
-                    const escRuntime = getSharedProviderEscalationRuntime();
-                    const ctrl = new AbortController();
-                    activeAbortCtrl = ctrl;
-                    registerController(ctrl);
-                    try {
-                        const out = await escRuntime.invokeProvider({
-                            provider: step.provider,
-                            model: step.model || primaryModel,
-                            baseUrl: step.baseUrl,
-                            contents: activeContents,
-                            systemInstruction: sysInst,
-                            toolDeclarations: decls,
-                            signal: ctrl.signal,
-                        });
-                        return {
-                            functionCalls: out.functionCalls || [],
-                            text: out.text || '',
-                            content: out.content,
-                            usageMetadata: out.usageMetadata || null,
-                        };
-                    }
-                    finally {
-                        activeAbortCtrl = null;
-                        registerController(null);
-                    }
-                }
                 return invokeWithClientFallback({
                     step,
                     hasMoreModels,
@@ -1677,31 +1642,6 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                 });
             },
             streamFinalAnswer: async ({ step, hasMoreModels, primaryTimeoutCount, effectiveLevel, contents: activeContents, systemInstruction: sysInst, onChunk }: StreamFinalArg) => {
-                if (step?.provider === 'anthropic' || step?.provider === 'openai') {
-                    const escRuntime = getSharedProviderEscalationRuntime();
-                    const ctrl = new AbortController();
-                    activeAbortCtrl = ctrl;
-                    registerController(ctrl);
-                    try {
-                        const out = await escRuntime.invokeProvider({
-                            provider: step.provider,
-                            model: step.model || primaryModel,
-                            baseUrl: step.baseUrl,
-                            contents: activeContents,
-                            systemInstruction: sysInst,
-                            toolDeclarations: [],
-                            signal: ctrl.signal,
-                        });
-                        const text = String(out?.text || '');
-                        if (text)
-                            onChunk?.(text);
-                        return text;
-                    }
-                    finally {
-                        activeAbortCtrl = null;
-                        registerController(null);
-                    }
-                }
                 return invokeWithClientFallback({
                     step,
                     hasMoreModels,
@@ -2116,62 +2056,15 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                         deletions: Number(finalDiffOut.stats?.deletions || 0),
                         hadFailures: Boolean(stopHookRetries > 0 || escCount > 0),
                     }, toolCtx.codingTurnRouter.config, String((resolvedMeta as LooseRecord | undefined)?.model || primaryModel));
-                    if (gate.shouldRun && gate.criticTarget && (gate.criticTarget.provider === 'anthropic' || gate.criticTarget.provider === 'openai')) {
-                        try {
-                            const criticPrompt = buildCriticPrompt({
-                                taskText: userIntentText,
-                                filesChanged,
-                                patch: String(finalDiffOut.patch || ''),
-                                riskReasons: gate.riskReasons,
-                                hadFailures: Boolean(stopHookRetries > 0 || escCount > 0),
-                            });
-                            const escRuntime = getSharedProviderEscalationRuntime();
-                            const out = await escRuntime.invokeProvider({
-                                provider: gate.criticTarget.provider,
-                                model: gate.criticTarget.model,
-                                baseUrl: gate.criticTarget.baseUrl,
-                                contents: [{ role: 'user', parts: [{ text: criticPrompt }] }],
-                                toolDeclarations: [],
-                            });
-                            const parsed = parseCriticVerdict(out?.text || '');
-                            criticReview = {
-                                ran: true,
-                                provider: gate.criticTarget.provider,
-                                model: gate.criticTarget.model,
-                                verdict: parsed.verdict,
-                                summary: parsed.summary,
-                                findings: parsed.findings,
-                                riskScore: gate.riskScore,
-                                riskReasons: gate.riskReasons,
-                            };
-                            if (parsed.verdict !== 'APPROVE' && parsed.findings.length > 0) {
-                                callbacks.onChunk?.(`\n\n> **Independent diff critic (${gate.criticTarget.provider}:${gate.criticTarget.model} — ${parsed.verdict}):** ${parsed.summary}\n${parsed.findings.map(f => `> - ${f}`).join('\n')}\n`);
-                            }
-                        }
-                        catch (criticErr) {
-                            console.warn('[chat-loop] independent diff critic failed:', criticErr instanceof Error ? criticErr.message : String(criticErr));
-                            criticReview = {
-                                ran: false,
-                                skippedReason: `critic_error:${criticErr instanceof Error ? criticErr.message : String(criticErr)}`,
-                                verdict: 'APPROVE',
-                                summary: 'Independent critic pass unavailable.',
-                                findings: [],
-                                riskScore: gate.riskScore,
-                                riskReasons: gate.riskReasons,
-                            };
-                        }
-                    }
-                    else {
-                        criticReview = {
-                            ran: false,
-                            skippedReason: gate.reason,
-                            verdict: 'APPROVE',
-                            summary: `Critic skipped (${gate.reason}).`,
-                            findings: [],
-                            riskScore: gate.riskScore,
-                            riskReasons: gate.riskReasons,
-                        };
-                    }
+                    criticReview = {
+                        ran: false,
+                        skippedReason: gate.reason,
+                        verdict: 'APPROVE',
+                        summary: `Critic skipped (${gate.reason}).`,
+                        findings: [],
+                        riskScore: gate.riskScore,
+                        riskReasons: gate.riskReasons,
+                    };
                 }
                 const finalizedTraj = legoTrajectory.finalize({
                     completed: Boolean(activeLoopRes.completed),

@@ -2,10 +2,7 @@
  * Batch Execution Wrappers (Self-Healing Micro-Loops + Asteria Speculative Cache)
  * and shared helper utilities for Managed Agent Harness.
  */
-import {
-  DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES,
-  RESTORE_TOOL_OUTPUT_DECLARATION,
-} from "./agent-loop.js";
+import { RESTORE_TOOL_OUTPUT_DECLARATION } from "./agent-loop.js";
 import {
   CHECKPOINT_FOCUS_DECLARATION,
   COMPLETE_FOCUS_DECLARATION,
@@ -15,7 +12,6 @@ import {
   annotateCachedToolResult,
   classifyToolCachePolicy,
   planSpeculativePrefetchFollowups,
-  resolveMutationInvalidationNamespaces,
   type SpeculativeToolCacheEntry,
 } from "./speculative-tool-cache.js";
 import {
@@ -148,32 +144,27 @@ function hasCapabilityVarHandleInArgs(args: unknown): boolean {
 function isCacheableToolResultObject(resultObj: unknown): boolean {
   const rec = asUnknownRecord(resultObj);
   if (!rec) return false;
-  const resultObjTyped = rec;
   if (
-    resultObjTyped.ok === false ||
-    resultObjTyped.error ||
-    resultObjTyped.denied ||
-    resultObjTyped.blocked ||
-    resultObjTyped.authExpired ||
-    resultObjTyped.dlpBlocked ||
-    resultObjTyped.progentBlocked ||
-    resultObjTyped.racBlocked ||
-    resultObjTyped.camelBlocked ||
-    resultObjTyped.ifcBlocked ||
-    resultObjTyped.hardBlocked ||
-    resultObjTyped.policyBlocked ||
-    resultObjTyped.takeoverRequired
+    rec.ok === false ||
+    rec.error ||
+    rec.denied ||
+    rec.blocked ||
+    rec.authExpired ||
+    rec.dlpBlocked ||
+    rec.progentBlocked ||
+    rec.racBlocked ||
+    rec.camelBlocked ||
+    rec.ifcBlocked ||
+    rec.hardBlocked ||
+    rec.policyBlocked ||
+    rec.takeoverRequired
   ) {
     return false;
   }
-  const httpStatus = Number(resultObjTyped.httpStatus);
-  if (Number.isFinite(httpStatus) && httpStatus >= 400) {
-    return false;
-  }
-  const status = Number(resultObjTyped.status);
-  if (Number.isFinite(status) && status >= 400) {
-    return false;
-  }
+  const httpStatus = Number(rec.httpStatus);
+  if (Number.isFinite(httpStatus) && httpStatus >= 400) return false;
+  const status = Number(rec.status);
+  if (Number.isFinite(status) && status >= 400) return false;
   return true;
 }
 
@@ -226,9 +217,7 @@ export function inferDefaultToolAccessLevel(
   const n = String(toolName || '').trim();
   if (!n) return 'write';
   const ann = toolMeta?.annotations;
-  if (ann?.destructiveHint === true || ann?.readOnlyHint === false) {
-    return 'write';
-  }
+  if (ann?.destructiveHint === true || ann?.readOnlyHint === false) return 'write';
   const explicitAccess = String(toolMeta?.accessLevel || '').trim().toLowerCase();
   if (explicitAccess === 'write') return 'write';
   if (explicitAccess === 'read') return 'read';
@@ -265,7 +254,10 @@ function inferConnectorIdFromToolName(toolName = ''): string {
 function stableJsonEqual(a: unknown, b: unknown): boolean {
   try {
     return JSON.stringify(a) === JSON.stringify(b);
-  } catch (_err) { logSwallowed('harness-wrappers:L91', _err); return false; }
+  } catch (err) {
+    logSwallowed('harness-wrappers:stableJsonEqual', err);
+    return false;
+  }
 }
 
 export function wrapExecuteCallBatchWithSelfHealing({
@@ -301,6 +293,7 @@ export function wrapExecuteCallBatchWithSelfHealing({
   const hasCustomIsAborted = typeof isAborted === 'function';
   const checkAborted = () => Boolean(abortSignal?.aborted || (hasCustomIsAborted && isAborted()));
   const activeController = controller || createSelfHealingController();
+
   const waitMs = async (ms: number) => {
     const bounded = Math.max(0, Math.min(2000, Math.round(Number(ms) || 0)));
     if (bounded <= 0 || checkAborted()) return;
@@ -324,9 +317,7 @@ export function wrapExecuteCallBatchWithSelfHealing({
         finish();
         return;
       }
-      if (abortSignal) {
-        abortSignal.addEventListener('abort', finish, { once: true });
-      }
+      if (abortSignal) abortSignal.addEventListener('abort', finish, { once: true });
       timer = setTimeout(finish, bounded);
       if (hasCustomIsAborted && !abortSignal) {
         poll = setInterval(() => {
@@ -341,13 +332,10 @@ export function wrapExecuteCallBatchWithSelfHealing({
     if (typeof resolveToolDeclarations === 'function') {
       try {
         const dyn = await resolveToolDeclarations({ round });
-        if (Array.isArray(dyn) && dyn.length > 0) {
-          rawList = dyn;
-        }
-      } catch (_err) {
-  // Fall back to static declarations
-  logSwallowed('harness-wrappers:L143', _err);
-}
+        if (Array.isArray(dyn) && dyn.length > 0) rawList = dyn;
+      } catch (err) {
+        logSwallowed('harness-wrappers:resolveToolDeclarations', err);
+      }
     }
     const map = new Map<string, ToolDeclarationLike>();
     if (Array.isArray(rawList)) {
@@ -360,9 +348,7 @@ export function wrapExecuteCallBatchWithSelfHealing({
 
   const cloneWithEnvelope = (resultObj: unknown, envelope: unknown, compactErrOverride = '') => {
     const rec = asUnknownRecord(resultObj);
-    if (!rec) {
-      return resultObj;
-    }
+    if (!rec) return resultObj;
     return {
       ...rec,
       ...(compactErrOverride && typeof rec.error === 'string' && rec.error.length > 320
@@ -402,6 +388,99 @@ export function wrapExecuteCallBatchWithSelfHealing({
     let declMap: Map<string, ToolDeclarationLike> | null = null;
     const extraTraces: UnknownRecord[] = [];
 
+    const emitEvent = async (evt: UnknownRecord) => {
+      extraTraces.push({ kind: 'self_healing', ...evt });
+      if (typeof onSelfHealingEvent !== 'function') return;
+      try {
+        await onSelfHealingEvent(evt);
+      } catch (err) {
+        logSwallowed('harness-wrappers:onSelfHealingEvent', err);
+      }
+    };
+
+    const recordExhausted = async (ctx: {
+      partIdx: number;
+      toolName: string;
+      callKey: string;
+      connectorId: string;
+      currentArgs: unknown;
+      activeSchema: JsonSchemaLike | null;
+      diagnostic: ToolFailureDiagnostic;
+      resultObj: unknown;
+      repairResult?: ToolRepairResult | null;
+      attempts: number;
+      state: NonNullable<Parameters<typeof buildSchemaFirstDiagnosticEnvelope>[0]>['state'];
+      reason: string;
+      budgetRemainingTokens: number;
+      includeAttemptsInEvent?: boolean;
+      useCompactErr?: boolean;
+    }) => {
+      activeController.recordExhausted({
+        toolName: ctx.toolName,
+        callKey: ctx.callKey,
+        connectorId: ctx.connectorId,
+        category: ctx.diagnostic.category,
+        round,
+        reason: ctx.reason,
+      });
+      const env = buildSchemaFirstDiagnosticEnvelope({
+        toolName: ctx.toolName,
+        args: ctx.currentArgs,
+        schema: ctx.activeSchema,
+        diagnostic: ctx.diagnostic,
+        ...(ctx.repairResult !== undefined ? { repairResult: ctx.repairResult } : {}),
+        attempts: ctx.attempts,
+        state: ctx.state,
+        budgetRemainingTokens: ctx.budgetRemainingTokens,
+        connectorId: ctx.connectorId,
+      });
+      responseParts[ctx.partIdx] = replacePartResult(
+        responseParts[ctx.partIdx],
+        cloneWithEnvelope(ctx.resultObj, env, ctx.useCompactErr ? ctx.diagnostic.compactError : '')
+      );
+      await emitEvent({
+        state: ctx.state,
+        toolName: ctx.toolName,
+        connectorId: ctx.connectorId,
+        category: ctx.diagnostic.category,
+        round,
+        callKey: ctx.callKey,
+        ...(ctx.includeAttemptsInEvent ? { attempts: ctx.attempts } : {}),
+        reason: ctx.reason,
+        diagnostic: env,
+      });
+    };
+
+    const tryModelArgRepair = async (ctx: {
+      toolName: string;
+      currentArgs: unknown;
+      activeSchema: JsonSchemaLike | null;
+      diagnostic: ToolFailureDiagnostic;
+      remainingTokens: number;
+      changeTag: string;
+    }) => {
+      if (typeof repairArgsWithModelFn !== 'function') return null;
+      try {
+        const modRep = await repairArgsWithModelFn({
+          toolName: ctx.toolName,
+          args: ctx.currentArgs,
+          schema: ctx.activeSchema,
+          diagnostic: ctx.diagnostic,
+          remainingTokens: ctx.remainingTokens,
+        });
+        if (modRep?.args && typeof modRep.args === 'object' && !stableJsonEqual(modRep.args, ctx.currentArgs)) {
+          return {
+            args: modRep.args,
+            tokensUsed: Math.max(0, Math.round(Number(modRep.tokensUsed) || 0)),
+            changeTag: ctx.changeTag,
+          };
+        }
+      } catch (err) {
+        logSwallowed('harness-wrappers:repairArgsWithModelFn', err);
+      }
+      return null;
+    };
+
     for (let i = 0; i < calls.length; i++) {
       if (checkAborted()) break;
       // Never auto-mutate or retry a human-approved/denied single-call resume action
@@ -413,9 +492,7 @@ export function wrapExecuteCallBatchWithSelfHealing({
       let resultObj = part.functionResponse.response.result;
       if (!isToolFailureResult(resultObj)) continue;
 
-      if (!declMap) {
-        declMap = await resolveDeclMap(round);
-      }
+      if (!declMap) declMap = await resolveDeclMap(round);
 
       const rawEntry = calls[i];
       const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
@@ -453,7 +530,7 @@ export function wrapExecuteCallBatchWithSelfHealing({
         compactError: diagnostic.compactError,
       });
 
-      const detectEvent = {
+      await emitEvent({
         state: diagnostic.category === 'security_blocked' ? 'blocked' : 'detect',
         toolName,
         connectorId,
@@ -461,62 +538,28 @@ export function wrapExecuteCallBatchWithSelfHealing({
         round,
         callKey,
         compactError: diagnostic.compactError,
-      };
-      extraTraces.push({ kind: 'self_healing', ...detectEvent });
-      try {
-        await onSelfHealingEvent?.(detectEvent);
-      } catch (_err) { logSwallowed('harness-wrappers:L260', _err); }
+      });
 
       if (diagnostic.category === 'security_blocked' || !diagnostic.healable || accessLevel === 'write') {
-        activeController.recordExhausted({
+        await recordExhausted({
+          partIdx,
           toolName,
           callKey,
           connectorId,
-          category: diagnostic.category,
-          round,
-          reason: diagnostic.reason,
-        });
-        const terminalState = diagnostic.category === 'security_blocked' ? 'blocked' : 'exhausted';
-        const env = buildSchemaFirstDiagnosticEnvelope({
-          toolName,
-          args: currentArgs,
-          schema: activeSchema,
+          currentArgs,
+          activeSchema,
           diagnostic,
+          resultObj,
           attempts: 0,
-          state: terminalState,
-          budgetRemainingTokens: activeController.getStats().budgetRemainingTokens,
-          connectorId,
-        });
-        responseParts[partIdx] = {
-          ...part,
-          functionResponse: {
-            ...part.functionResponse,
-            response: {
-              ...part.functionResponse.response,
-              result: cloneWithEnvelope(resultObj, env),
-            },
-          },
-        };
-        const termEvt = {
-          state: terminalState,
-          toolName,
-          connectorId,
-          category: diagnostic.category,
-          round,
-          callKey,
+          state: diagnostic.category === 'security_blocked' ? 'blocked' : 'exhausted',
           reason: diagnostic.reason,
-          diagnostic: env,
-        };
-        extraTraces.push({ kind: 'self_healing', ...termEvt });
-        try {
-          await onSelfHealingEvent?.(termEvt);
-        } catch (_err) { logSwallowed('harness-wrappers:L305', _err); }
+          budgetRemainingTokens: activeController.getStats().budgetRemainingTokens,
+        });
         continue;
       }
 
       let attemptsUsed = 0;
       let lastRepairResult: ToolRepairResult | null = null;
-      let healedSuccessfully = false;
 
       while (!checkAborted()) {
         const estToks = estimateDiagnosticTokens({
@@ -533,44 +576,23 @@ export function wrapExecuteCallBatchWithSelfHealing({
         });
 
         if (!gate.allowed) {
-          activeController.recordExhausted({
+          await recordExhausted({
+            partIdx,
             toolName,
             callKey,
             connectorId,
-            category: diagnostic.category,
-            round,
-            reason: gate.reason,
-          });
-          const env = buildSchemaFirstDiagnosticEnvelope({
-            toolName,
-            args: currentArgs,
-            schema: activeSchema,
+            currentArgs,
+            activeSchema,
             diagnostic,
+            resultObj,
             repairResult: lastRepairResult,
             attempts: attemptsUsed,
             state: gate.state,
-            budgetRemainingTokens: gate.budgetRemainingTokens,
-            connectorId,
-          });
-          responseParts[partIdx] = replacePartResult(
-            responseParts[partIdx],
-            cloneWithEnvelope(resultObj, env, diagnostic.compactError)
-          );
-          const exhaustEvt = {
-            state: gate.state,
-            toolName,
-            connectorId,
-            category: diagnostic.category,
-            round,
-            callKey,
-            attempts: attemptsUsed,
             reason: gate.reason,
-            diagnostic: env,
-          };
-          extraTraces.push({ kind: 'self_healing', ...exhaustEvt });
-          try {
-            await onSelfHealingEvent?.(exhaustEvt);
-          } catch (_err) { logSwallowed('harness-wrappers:L371', _err); }
+            budgetRemainingTokens: gate.budgetRemainingTokens,
+            includeAttemptsInEvent: true,
+            useCompactErr: true,
+          });
           break;
         }
 
@@ -582,31 +604,31 @@ export function wrapExecuteCallBatchWithSelfHealing({
         let schemaRefreshed = false;
         let modelTokensUsed = 0;
 
-        if (diagnostic.category === 'schema_drift') {
-          try {
-            await onSchemaDriftDetected?.({
-              toolName,
-              connectorId,
-              diagnostic,
-              round,
-              callKey,
-            });
-          } catch (_err) { logSwallowed('harness-wrappers:L392', _err); }
-
-          if (typeof refreshDriftedSchemaFn === 'function') {
+        if (diagnostic.category === 'schema_drift' || diagnostic.category === 'malformed_args') {
+          const isDrift = diagnostic.category === 'schema_drift';
+          if (isDrift) {
             try {
-              const refreshed = await refreshDriftedSchemaFn({
-                toolName,
-                connectorId,
-                diagnostic,
-                currentSchema: activeSchema,
-              });
-              if (refreshed?.schema) {
-                activeSchema = refreshed.schema;
-                schemaRefreshed = true;
-                repairChanges.push('refreshed_connector_schema');
+              await onSchemaDriftDetected?.({ toolName, connectorId, diagnostic, round, callKey });
+            } catch (err) {
+              logSwallowed('harness-wrappers:onSchemaDriftDetected', err);
+            }
+            if (typeof refreshDriftedSchemaFn === 'function') {
+              try {
+                const refreshed = await refreshDriftedSchemaFn({
+                  toolName,
+                  connectorId,
+                  diagnostic,
+                  currentSchema: activeSchema,
+                });
+                if (refreshed?.schema) {
+                  activeSchema = refreshed.schema;
+                  schemaRefreshed = true;
+                  repairChanges.push('refreshed_connector_schema');
+                }
+              } catch (err) {
+                logSwallowed('harness-wrappers:refreshDriftedSchemaFn', err);
               }
-            } catch (_err) { logSwallowed('harness-wrappers:L407', _err); }
+            }
           }
 
           lastRepairResult = repairToolArgumentsFromSchema({
@@ -614,134 +636,44 @@ export function wrapExecuteCallBatchWithSelfHealing({
             args: currentArgs,
             schema: activeSchema,
             diagnostic,
-            allowStripUnknown: true,
+            allowStripUnknown: isDrift || Boolean(activeSchema?.additionalProperties === false),
           });
           if (lastRepairResult.argsChanged) {
             nextArgs = lastRepairResult.args;
             repairChanges.push(...lastRepairResult.changes);
-          } else if (typeof repairArgsWithModelFn === 'function') {
-            try {
-              const modRep = await repairArgsWithModelFn({
-                toolName,
-                args: currentArgs,
-                schema: activeSchema,
-                diagnostic,
-                remainingTokens: Math.max(0, gate.budgetRemainingTokens - estToks),
-              });
-              if (modRep?.args && typeof modRep.args === 'object' && !stableJsonEqual(modRep.args, currentArgs)) {
-                nextArgs = modRep.args;
-                modelTokensUsed = Math.max(0, Math.round(Number(modRep.tokensUsed) || 0));
-                repairChanges.push('model_schema_drift_repair');
-              }
-            } catch (_err) { logSwallowed('harness-wrappers:L434', _err); }
+          } else {
+            const modRep = await tryModelArgRepair({
+              toolName,
+              currentArgs,
+              activeSchema,
+              diagnostic,
+              remainingTokens: Math.max(0, gate.budgetRemainingTokens - estToks),
+              changeTag: isDrift ? 'model_schema_drift_repair' : 'model_arg_repair',
+            });
+            if (modRep) {
+              nextArgs = modRep.args;
+              modelTokensUsed = modRep.tokensUsed;
+              repairChanges.push(modRep.changeTag);
+            }
           }
 
           if (!schemaRefreshed && stableJsonEqual(nextArgs, currentArgs)) {
-            activeController.recordExhausted({
+            await recordExhausted({
+              partIdx,
               toolName,
               callKey,
               connectorId,
-              category: diagnostic.category,
-              round,
-              reason: 'no_repairable_drift_changes',
-            });
-            const env = buildSchemaFirstDiagnosticEnvelope({
-              toolName,
-              args: currentArgs,
-              schema: activeSchema,
+              currentArgs,
+              activeSchema,
               diagnostic,
+              resultObj,
               repairResult: lastRepairResult,
               attempts: attemptsUsed,
               state: 'exhausted',
+              reason: isDrift ? 'no_repairable_drift_changes' : 'unrepairable_missing_or_invalid_args',
               budgetRemainingTokens: gate.budgetRemainingTokens,
-              connectorId,
+              useCompactErr: true,
             });
-            responseParts[partIdx] = replacePartResult(
-              responseParts[partIdx],
-              cloneWithEnvelope(resultObj, env, diagnostic.compactError)
-            );
-            const driftExhaustEvt = {
-              state: 'exhausted',
-              toolName,
-              connectorId,
-              category: diagnostic.category,
-              round,
-              callKey,
-              reason: 'no_repairable_drift_changes',
-              diagnostic: env,
-            };
-            extraTraces.push({ kind: 'self_healing', ...driftExhaustEvt });
-            try {
-              await onSelfHealingEvent?.(driftExhaustEvt);
-            } catch (_err) { logSwallowed('harness-wrappers:L480', _err); }
-            break;
-          }
-        } else if (diagnostic.category === 'malformed_args') {
-          lastRepairResult = repairToolArgumentsFromSchema({
-            toolName,
-            args: currentArgs,
-            schema: activeSchema,
-            diagnostic,
-            allowStripUnknown: Boolean(activeSchema?.additionalProperties === false),
-          });
-          if (lastRepairResult.argsChanged) {
-            nextArgs = lastRepairResult.args;
-            repairChanges.push(...lastRepairResult.changes);
-          } else if (typeof repairArgsWithModelFn === 'function') {
-            try {
-              const modRep = await repairArgsWithModelFn({
-                toolName,
-                args: currentArgs,
-                schema: activeSchema,
-                diagnostic,
-                remainingTokens: Math.max(0, gate.budgetRemainingTokens - estToks),
-              });
-              if (modRep?.args && typeof modRep.args === 'object' && !stableJsonEqual(modRep.args, currentArgs)) {
-                nextArgs = modRep.args;
-                modelTokensUsed = Math.max(0, Math.round(Number(modRep.tokensUsed) || 0));
-                repairChanges.push('model_arg_repair');
-              }
-            } catch (_err) { logSwallowed('harness-wrappers:L508', _err); }
-          }
-
-          if (stableJsonEqual(nextArgs, currentArgs)) {
-            activeController.recordExhausted({
-              toolName,
-              callKey,
-              connectorId,
-              category: diagnostic.category,
-              round,
-              reason: 'unrepairable_missing_or_invalid_args',
-            });
-            const env = buildSchemaFirstDiagnosticEnvelope({
-              toolName,
-              args: currentArgs,
-              schema: activeSchema,
-              diagnostic,
-              repairResult: lastRepairResult,
-              attempts: attemptsUsed,
-              state: 'exhausted',
-              budgetRemainingTokens: gate.budgetRemainingTokens,
-              connectorId,
-            });
-            responseParts[partIdx] = replacePartResult(
-              responseParts[partIdx],
-              cloneWithEnvelope(resultObj, env, diagnostic.compactError)
-            );
-            const unrepEvt = {
-              state: 'exhausted',
-              toolName,
-              connectorId,
-              category: diagnostic.category,
-              round,
-              callKey,
-              reason: 'unrepairable_missing_or_invalid_args',
-              diagnostic: env,
-            };
-            extraTraces.push({ kind: 'self_healing', ...unrepEvt });
-            try {
-              await onSelfHealingEvent?.(unrepEvt);
-            } catch (_err) { logSwallowed('harness-wrappers:L554', _err); }
             break;
           }
         } else {
@@ -751,7 +683,7 @@ export function wrapExecuteCallBatchWithSelfHealing({
           if (checkAborted()) break;
         }
 
-        const repairEvt = {
+        await emitEvent({
           state: 'repair',
           toolName,
           connectorId,
@@ -761,11 +693,7 @@ export function wrapExecuteCallBatchWithSelfHealing({
           attempt: gate.attemptIndex,
           repairChanges: repairChanges.slice(0, 6),
           schemaRefreshed,
-        };
-        extraTraces.push({ kind: 'self_healing', ...repairEvt });
-        try {
-          await onSelfHealingEvent?.(repairEvt);
-        } catch (_err) { logSwallowed('harness-wrappers:L578', _err); }
+        });
 
         const repairedCall = rawEntry?.fc
           ? { ...rawEntry, fc: { ...fc, args: nextArgs } }
@@ -781,7 +709,9 @@ export function wrapExecuteCallBatchWithSelfHealing({
             forceDecision: null,
           });
         } catch (verifyErr: unknown) {
-          const msg = verifyErr instanceof Error ? verifyErr.message : String((verifyErr as { message?: unknown } | null)?.message || 'Retry failed');
+          const msg = verifyErr instanceof Error
+            ? verifyErr.message
+            : String((verifyErr as { message?: unknown } | null)?.message || 'Retry failed');
           verifyOut = {
             paused: false,
             responseParts: [
@@ -815,7 +745,6 @@ export function wrapExecuteCallBatchWithSelfHealing({
         const verifyPart = Array.isArray(verifyOut?.responseParts) ? verifyOut.responseParts[0] : null;
         const verifyResult = verifyPart?.functionResponse?.response?.result;
         const verifiedOk = Boolean(verifyPart) && !isToolFailureResult(verifyResult);
-        const burnedTokens = estToks + modelTokensUsed;
 
         activeController.recordHealAttempt({
           toolName,
@@ -824,13 +753,12 @@ export function wrapExecuteCallBatchWithSelfHealing({
           category: diagnostic.category,
           round,
           repairChanges,
-          tokensUsed: burnedTokens,
+          tokensUsed: estToks + modelTokensUsed,
           schemaRefreshed,
           verifiedOk,
         });
 
         if (verifiedOk) {
-          healedSuccessfully = true;
           const healedEnvelope = {
             version: SELF_HEALING_VERSION,
             state: 'healed' as const,
@@ -844,7 +772,7 @@ export function wrapExecuteCallBatchWithSelfHealing({
               ? { ...verifyResult, _selfHealing: healedEnvelope }
               : verifyResult;
           responseParts[partIdx] = replacePartResult(verifyPart, annotatedVerifyResult);
-          const healedEvt = {
+          await emitEvent({
             state: 'healed',
             toolName,
             connectorId,
@@ -854,11 +782,7 @@ export function wrapExecuteCallBatchWithSelfHealing({
             attempts: attemptsUsed,
             repairChanges: repairChanges.slice(0, 6),
             replanningAvoided: true,
-          };
-          extraTraces.push({ kind: 'self_healing', ...healedEvt });
-          try {
-            await onSelfHealingEvent?.(healedEvt);
-          } catch (_err) { logSwallowed('harness-wrappers:L668', _err); }
+          });
           break;
         }
 
@@ -873,52 +797,25 @@ export function wrapExecuteCallBatchWithSelfHealing({
           accessLevel,
         });
         if (diagnostic.category === 'security_blocked' || !diagnostic.healable) {
-          activeController.recordExhausted({
+          await recordExhausted({
+            partIdx,
             toolName,
             callKey,
             connectorId,
-            category: diagnostic.category,
-            round,
-            reason: diagnostic.reason,
-          });
-          const terminalState = diagnostic.category === 'security_blocked' ? 'blocked' : 'exhausted';
-          const env = buildSchemaFirstDiagnosticEnvelope({
-            toolName,
-            args: currentArgs,
-            schema: activeSchema,
+            currentArgs,
+            activeSchema,
             diagnostic,
+            resultObj,
             repairResult: lastRepairResult,
             attempts: attemptsUsed,
-            state: terminalState,
-            budgetRemainingTokens: activeController.getStats().budgetRemainingTokens,
-            connectorId,
-          });
-          responseParts[partIdx] = replacePartResult(
-            responseParts[partIdx],
-            cloneWithEnvelope(resultObj, env, diagnostic.compactError)
-          );
-          const postTermEvt = {
-            state: terminalState,
-            toolName,
-            connectorId,
-            category: diagnostic.category,
-            round,
-            callKey,
-            attempts: attemptsUsed,
+            state: diagnostic.category === 'security_blocked' ? 'blocked' : 'exhausted',
             reason: diagnostic.reason,
-            diagnostic: env,
-          };
-          extraTraces.push({ kind: 'self_healing', ...postTermEvt });
-          try {
-            await onSelfHealingEvent?.(postTermEvt);
-          } catch (_err) { logSwallowed('harness-wrappers:L727', _err); }
+            budgetRemainingTokens: activeController.getStats().budgetRemainingTokens,
+            includeAttemptsInEvent: true,
+            useCompactErr: true,
+          });
           break;
         }
-      }
-
-      if (!healedSuccessfully && !checkAborted()) {
-        // Ensure diagnostic state stays consistent
-        void lastRepairResult;
       }
     }
 
@@ -959,8 +856,7 @@ export function wrapExecuteCallBatchWithSpeculativeCache({
 
   const schedulePrefetches = (toolName: string, args: unknown, resultObj: unknown, round: number) => {
     if (typeof executePrefetchRead !== 'function' || isAborted()) return;
-    const argsRec = asUnknownRecord(args) || {};
-    const followups = planSpeculativePrefetchFollowups(toolName, argsRec, resultObj);
+    const followups = planSpeculativePrefetchFollowups(toolName, asUnknownRecord(args) || {}, resultObj);
     if (!followups.length) return;
     for (const step of followups) {
       if (isAborted()) break;
@@ -979,9 +875,25 @@ export function wrapExecuteCallBatchWithSpeculativeCache({
       if (p) {
         try {
           onSpeculativePrefetch?.({ ...step, workspaceId: cleanWs, round, parentToolName: toolName });
-        } catch (_err) { logSwallowed('harness-wrappers:L792', _err); }
+        } catch (err) {
+          logSwallowed('harness-wrappers:onSpeculativePrefetch', err);
+        }
       }
     }
+  };
+
+  const notifyCacheHit = async (
+    h: { part: FunctionResponsePart; entry: SpeculativeToolCacheEntry; result: unknown; fc: ToolFunctionCall },
+    round: number
+  ) => {
+    await onSpeculativeCacheHit?.({
+      call: h.fc,
+      round,
+      entry: h.entry,
+      result: h.result,
+      cachedValue: h.entry.value,
+    });
+    schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
   };
 
   return async function wrappedExecuteCallBatch(batchParams: BatchExecutionParams = {}): Promise<BatchExecutionResult> {
@@ -1004,10 +916,8 @@ export function wrapExecuteCallBatchWithSpeculativeCache({
       const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
       const toolName = String(fc?.name || '').trim();
       const args = asUnknownRecord(fc?.args) || {};
-      if (!toolName) continue;
-      if (isFirstResumed && forceDecision && i === 0) continue;
-      const policy = classifyToolCachePolicy(toolName, args);
-      if (!policy.cacheable || hasCapabilityVarHandleInArgs(args)) continue;
+      if (!toolName || (isFirstResumed && forceDecision && i === 0)) continue;
+      if (!classifyToolCachePolicy(toolName, args).cacheable || hasCapabilityVarHandleInArgs(args)) continue;
       const hit = await speculativeCache.awaitOrGet(cleanWs, toolName, args);
       if (!hit?.hit || !hit.entry?.value) continue;
       const cachedVal = asUnknownRecord(hit.entry.value);
@@ -1020,14 +930,18 @@ export function wrapExecuteCallBatchWithSpeculativeCache({
             ? nestedResp.result
             : hit.entry.value;
       const annotatedResult = annotateCachedToolResult(rawResult, hit.entry);
-      const part = {
-        functionResponse: {
-          ...(fc?.id ? { id: fc.id } : {}),
-          name: toolName,
-          response: { result: annotatedResult },
+      hitByIdx.set(i, {
+        part: {
+          functionResponse: {
+            ...(fc?.id ? { id: fc.id } : {}),
+            name: toolName,
+            response: { result: annotatedResult },
+          },
         },
-      };
-      hitByIdx.set(i, { part, entry: hit.entry, result: annotatedResult, fc });
+        entry: hit.entry,
+        result: annotatedResult,
+        fc,
+      });
     }
 
     if (hitByIdx.size === calls.length) {
@@ -1035,14 +949,7 @@ export function wrapExecuteCallBatchWithSpeculativeCache({
       for (let i = 0; i < calls.length; i++) {
         const h = hitByIdx.get(i)!;
         responseParts.push(h.part);
-        await onSpeculativeCacheHit?.({
-          call: h.fc,
-          round,
-          entry: h.entry,
-          result: h.result,
-          cachedValue: h.entry.value,
-        });
-        schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
+        await notifyCacheHit(h, round);
       }
       const shSnapshot = typeof getSelfHealingSnapshot === 'function' ? getSelfHealingSnapshot() : null;
       return {
@@ -1059,24 +966,15 @@ export function wrapExecuteCallBatchWithSpeculativeCache({
     while (leadingIdx < calls.length && hitByIdx.has(leadingIdx)) {
       const h = hitByIdx.get(leadingIdx)!;
       leadingParts.push(h.part);
-      await onSpeculativeCacheHit?.({
-        call: h.fc,
-        round,
-        entry: h.entry,
-        result: h.result,
-        cachedValue: h.entry.value,
-      });
-      schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
+      await notifyCacheHit(h, round);
       leadingIdx += 1;
     }
 
     const tailCalls = calls.slice(leadingIdx);
     const tailAllCacheable = tailCalls.every((raw: ToolCallEntry, offset: number) => {
-      const absIdx = leadingIdx + offset;
-      if (isFirstResumed && forceDecision && absIdx === 0) return false;
+      if (isFirstResumed && forceDecision && leadingIdx + offset === 0) return false;
       const fc = raw?.fc ? raw.fc : raw;
-      const fcArgs = asUnknownRecord(fc?.args) || {};
-      return classifyToolCachePolicy(String(fc?.name || '').trim(), fcArgs).cacheable;
+      return classifyToolCachePolicy(String(fc?.name || '').trim(), asUnknownRecord(fc?.args) || {}).cacheable;
     });
 
     const missingCalls: ToolCallEntry[] = [];
@@ -1140,14 +1038,7 @@ export function wrapExecuteCallBatchWithSpeculativeCache({
         if (hitByIdx.has(absIdx) && !finalTailPartsByIdx.has(absIdx)) {
           const h = hitByIdx.get(absIdx)!;
           finalTailPartsByIdx.set(absIdx, h.part);
-          await onSpeculativeCacheHit?.({
-            call: h.fc,
-            round,
-            entry: h.entry,
-            result: h.result,
-            cachedValue: h.entry.value,
-          });
-          schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
+          await notifyCacheHit(h, round);
         }
       }
     }
@@ -1168,7 +1059,6 @@ export function wrapExecuteCallBatchWithSpeculativeCache({
     };
   };
 }
-
 
 export const FOCUS_TRIGGER_TOOL_RE = /^(?:vm_|code_|wasm_|search_kb|grep_kb|read_pack|read_topic_mastery|get_weak|ws_|mcp__)/i;
 
@@ -1218,8 +1108,7 @@ export function mergeHarnessToolDeclarations({
   }
   if (enableDtocTools !== false) {
     const explicitDtocOn = enableDtocTools === true || enableDtocTools === "always";
-    const hasArtifactReader = seen.has("read_run_artifact");
-    if (explicitDtocOn || hasDtocEntries || hasArtifactReader || hasFetchArtifact) {
+    if (explicitDtocOn || hasDtocEntries || seen.has("read_run_artifact") || hasFetchArtifact) {
       if (!seen.has(RESTORE_TOOL_OUTPUT_DECLARATION.name)) {
         seen.add(RESTORE_TOOL_OUTPUT_DECLARATION.name);
         additions.push(RESTORE_TOOL_OUTPUT_DECLARATION);

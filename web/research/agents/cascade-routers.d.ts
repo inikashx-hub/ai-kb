@@ -1,21 +1,6 @@
 type RouterRecord = Record<string, unknown>;
-interface QuotaSummaryLike {
-    pct5hTotal?: number;
-    pct24hTotal?: number;
-    pct5hAutonomous?: number;
-    pct24hAutonomous?: number;
-    allowAutonomous?: boolean;
-    tier?: string;
-    [key: string]: unknown;
-}
-interface QuotaTodayLike {
-    key_count?: number;
-    keyCount?: number;
-    counts?: Record<string, unknown>;
-    exhausted?: Record<string, unknown>;
-    rpm_429s?: Record<string, unknown>;
-    [key: string]: unknown;
-}
+import { computeQuotaPressureSnapshot, type QuotaPressureSnapshot, type QuotaSummaryLike, type QuotaTodayLike } from "./quota-pressure.js";
+export { computeQuotaPressureSnapshot, type QuotaPressureSnapshot };
 interface QbatFeaturesLike {
     valid?: boolean;
     ambiguityRatio?: number;
@@ -163,27 +148,6 @@ export declare function solveLinearSystem(A: number[], b: number[]): number[];
  */
 export declare function invertSpdMatrix(A: number[], dim: number, regLambda?: number): number[];
 export declare function normalizeModelTierInfo(model: string, catalog?: PilotArmDefinition[]): PilotArmDefinition;
-export interface QuotaPressureSnapshot {
-    pressure: number;
-    rollingPressure: number;
-    autonomousPressure: number;
-    todayPressure: number;
-    isTight: boolean;
-    isCritical: boolean;
-    tier: string;
-    allowAutonomous: boolean;
-    exhaustedModels: string[];
-    rpm429Counts: Record<string, number>;
-}
-/**
- * Combine workspace rolling quotaSummary and tracker/quota_today.json counts
- * into a single normalized [0, 1] quota pressure snapshot.
- */
-export declare function computeQuotaPressureSnapshot({ quotaSummary, quotaToday, policy, }?: {
-    quotaSummary?: QuotaSummaryLike | null;
-    quotaToday?: QuotaTodayLike | null;
-    policy?: Partial<typeof DEFAULT_PILOT_CONFIG>;
-}): QuotaPressureSnapshot;
 /**
  * Lexical/structural fallback hardness estimator when QBAT D_1(q)/sigma(q) features
  * have not been extracted yet.
@@ -642,5 +606,4 @@ export declare function createCscrRouter({ initialState, persistFn, nowFn, confi
     };
     reset: () => void;
 };
-export {};
 //# sourceMappingURL=cascade-routers.d.ts.map

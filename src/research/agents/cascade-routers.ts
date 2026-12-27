@@ -1,26 +1,23 @@
+/**
+ * STATUS: FROZEN / OPT-IN (single-user AI-KB profile).
+ * Default runtime routing uses `selectDeterministicModelCascade` in `gemini-cascade.ts`.
+ * Adaptive LinUCB/CSCR routing here is only enabled when `AIKB_ENABLE_ADAPTIVE_ROUTING=1`
+ * (server) or `ENABLE_ADAPTIVE_ROUTING=1` (worker). Do not add new features unless scaling
+ * beyond single-user workloads; `computeQuotaPressureSnapshot` lives in `quota-pressure.ts`.
+ */
 import { predictQbatBudget } from "../data/qbat.js";
 import { logSwallowed } from "../error-log.js";
 
 type RouterRecord = Record<string, unknown>;
 
-interface QuotaSummaryLike {
-  pct5hTotal?: number;
-  pct24hTotal?: number;
-  pct5hAutonomous?: number;
-  pct24hAutonomous?: number;
-  allowAutonomous?: boolean;
-  tier?: string;
-  [key: string]: unknown;
-}
+import {
+  computeQuotaPressureSnapshot,
+  type QuotaPressureSnapshot,
+  type QuotaSummaryLike,
+  type QuotaTodayLike,
+} from "./quota-pressure.js";
 
-interface QuotaTodayLike {
-  key_count?: number;
-  keyCount?: number;
-  counts?: Record<string, unknown>;
-  exhausted?: Record<string, unknown>;
-  rpm_429s?: Record<string, unknown>;
-  [key: string]: unknown;
-}
+export { computeQuotaPressureSnapshot, type QuotaPressureSnapshot };
 
 interface QbatFeaturesLike {
   valid?: boolean;
@@ -443,113 +440,6 @@ export function normalizeModelTierInfo(
     latencyPriorMs: 6500,
     supportsXHigh: /hydrogen/.test(clean),
     isFallback: false,
-  };
-}
-
-export interface QuotaPressureSnapshot {
-  pressure: number;
-  rollingPressure: number;
-  autonomousPressure: number;
-  todayPressure: number;
-  isTight: boolean;
-  isCritical: boolean;
-  tier: string;
-  allowAutonomous: boolean;
-  exhaustedModels: string[];
-  rpm429Counts: Record<string, number>;
-}
-
-/**
- * Combine workspace rolling quotaSummary and tracker/quota_today.json counts
- * into a single normalized [0, 1] quota pressure snapshot.
- */
-export function computeQuotaPressureSnapshot({
-  quotaSummary = null,
-  quotaToday = null,
-  policy = DEFAULT_PILOT_CONFIG,
-}: {
-  quotaSummary?: QuotaSummaryLike | null;
-  quotaToday?: QuotaTodayLike | null;
-  policy?: Partial<typeof DEFAULT_PILOT_CONFIG>;
-} = {}): QuotaPressureSnapshot {
-  const cfg = { ...DEFAULT_PILOT_CONFIG, ...(policy || {}) };
-  let rollingPressure = 0;
-  let autonomousPressure = 0;
-  let tier = 'nominal';
-  let allowAutonomous = true;
-
-  if (quotaSummary && typeof quotaSummary === 'object') {
-    const p5h = clamp(quotaSummary.pct5hTotal, 0, 1, 0);
-    const p24h = clamp(quotaSummary.pct24hTotal, 0, 1, 0);
-    const p5a = clamp(quotaSummary.pct5hAutonomous, 0, 1, 0);
-    const p24a = clamp(quotaSummary.pct24hAutonomous, 0, 1, 0);
-    rollingPressure = Math.max(p5h, p24h);
-    autonomousPressure = Math.max(p5a, p24a);
-    if (typeof quotaSummary.allowAutonomous === 'boolean') {
-      allowAutonomous = quotaSummary.allowAutonomous;
-    }
-    if (typeof quotaSummary.tier === 'string' && quotaSummary.tier) {
-      tier = quotaSummary.tier;
-    }
-  }
-
-  let todayPressure = 0;
-  const exhaustedModels = new Set<string>();
-  const rpm429Counts: Record<string, number> = {};
-  if (quotaToday && typeof quotaToday === 'object') {
-    const keyCount = Math.max(1, Number(quotaToday.key_count ?? quotaToday.keyCount ?? 1));
-    const counts = quotaToday.counts && typeof quotaToday.counts === 'object' ? quotaToday.counts : {};
-    let frontierCalls = 0;
-    let totalCalls = 0;
-    for (const [m, rawCnt] of Object.entries(counts)) {
-      const cnt = Math.max(0, Number(rawCnt) || 0);
-      totalCalls += cnt;
-      if (/hydrogen|pro|ultra|frontier/i.test(m)) {
-        frontierCalls += cnt;
-      }
-    }
-    const frontierRatio = frontierCalls / Math.max(1, keyCount * cfg.dailyPerKeyFrontierSoftCap);
-    const totalRatio = totalCalls / Math.max(1, keyCount * cfg.dailyPerKeyTotalSoftCap);
-    todayPressure = clamp(Math.max(frontierRatio, totalRatio), 0, 1, 0);
-
-    if (quotaToday.exhausted && typeof quotaToday.exhausted === 'object') {
-      for (const [m, val] of Object.entries(quotaToday.exhausted)) {
-        if (val === true || (typeof val === 'number' && val > 0) || (typeof val === 'string' && val.length > 0)) {
-          exhaustedModels.add(String(m).trim());
-        }
-      }
-    }
-    if (quotaToday.rpm_429s && typeof quotaToday.rpm_429s === 'object') {
-      for (const [m, val] of Object.entries(quotaToday.rpm_429s)) {
-        const c = Math.max(0, Number(val) || 0);
-        if (c > 0) rpm429Counts[String(m).trim()] = c;
-      }
-    }
-    if (exhaustedModels.has('gemini-4-hydrogen')) {
-      todayPressure = Math.max(todayPressure, 0.92);
-    }
-  }
-
-  const peakTotal = Math.max(rollingPressure, todayPressure);
-  const pressure = clamp(Math.max(peakTotal, autonomousPressure * 0.95), 0, 1, 0);
-  const normTier = String(tier || '').trim().toLowerCase();
-  if (!normTier || normTier === 'nominal' || normTier === 'normal' || normTier === 'ok' || normTier === 'healthy') {
-    if (pressure >= cfg.criticalQuotaThreshold || !allowAutonomous) tier = 'exhausted';
-    else if (pressure >= 0.85) tier = 'throttled';
-    else if (pressure >= cfg.proactiveQuotaThreshold) tier = 'conserving';
-  }
-
-  return {
-    pressure: Number(pressure.toFixed(4)),
-    rollingPressure: Number(rollingPressure.toFixed(4)),
-    autonomousPressure: Number(autonomousPressure.toFixed(4)),
-    todayPressure: Number(todayPressure.toFixed(4)),
-    isTight: pressure >= cfg.proactiveQuotaThreshold,
-    isCritical: pressure >= cfg.criticalQuotaThreshold,
-    tier,
-    allowAutonomous,
-    exhaustedModels: Array.from(exhaustedModels),
-    rpm429Counts,
   };
 }
 

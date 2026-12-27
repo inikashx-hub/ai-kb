@@ -208,8 +208,6 @@ import {
   collectGeminiApiKeys,
   computeQuotaPressureSnapshot,
   createCooldownTracker,
-  createCscrRouter,
-  createPilotBanditRouter,
   findNextCascadeIndex,
   formatGeminiError,
   isKeyAuthOrDisabledError,
@@ -219,6 +217,10 @@ import {
   shouldRotateGeminiKey,
   unwrapGeminiError,
 } from "../../web/lib/gemini-cascade-core.mjs";
+import {
+  createCscrRouter,
+  createPilotBanditRouter,
+} from "../../web/lib/cascade-routers-core.mjs";
 import {
   createSpeculativeToolCache,
   runManagedToolLoop,

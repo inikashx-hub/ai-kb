@@ -5,7 +5,7 @@ import { createRepeatCallDetector } from '../../../web/lib/agent-loop-core.mjs';
 import { runCodingAgentLoop } from './coding-agent-loop.js';
 import { compactGeminiContentsAppendOnly, type AppendOnlyCompactionState } from './append-only-compaction.js';
 import type { CodingToolDeclaration } from '../../research/workspace/coding-session.js';
-import type { ToolDeclarationLike } from '../../research/agents/provider-escalation.js';
+import type { ToolDeclarationLike } from '../../research/agents/gemini-usage.js';
 import type { ChatLoopDeps } from './chat-loop-types.js';
 
 interface GeminiPart {

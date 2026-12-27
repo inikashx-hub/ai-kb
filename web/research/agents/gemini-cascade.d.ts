@@ -1,5 +1,7 @@
 import { createCscrRouter } from "./cascade-routers.js";
-export * from "./cascade-routers.js";
+import { computeQuotaPressureSnapshot, type QuotaPressureSnapshot } from "./quota-pressure.js";
+import { accumulateUsageMetadata, detectProviderForModel } from "./gemini-usage.js";
+export { computeQuotaPressureSnapshot, type QuotaPressureSnapshot, accumulateUsageMetadata, detectProviderForModel, };
 export declare const DEFAULT_PRIMARY_TEXT_MODEL = "gemini-4-hydrogen";
 export declare const DEFAULT_FALLBACK_TEXT_MODELS: string[];
 export declare const FREE_TEXT_MODELS: string[];

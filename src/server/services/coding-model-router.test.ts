@@ -21,15 +21,16 @@ test('resolveCodingModelTiers resolves fast, frontier, and independent cross-fam
   assert.notEqual(noExternal.fastModel, noExternal.frontierModel);
   assert.equal(noExternal.criticTarget, null);
 
-  const withAnthropic = resolveCodingModelTiers({
+  const withExternalEnv = resolveCodingModelTiers({
     primaryModel: 'gemini-4-hydrogen',
     env: {
       ANTHROPIC_API_KEY: 'sk-ant-test',
       ANTHROPIC_ESCALATION_MODEL: 'claude-sonnet-4-5',
     },
   });
-  assert.equal(withAnthropic.criticTarget?.provider, 'anthropic');
-  assert.equal(withAnthropic.criticTarget?.model, 'claude-sonnet-4-5');
+  assert.equal(withExternalEnv.criticTarget, null);
+  assert.equal(withExternalEnv.frontierProvider, 'gemini');
+  assert.equal(withExternalEnv.fastProvider, 'gemini');
 
   // Same-family explicit critic must be rejected so independence is guaranteed
   const sameFamilyRejected = resolveCodingModelTiers({
@@ -164,14 +165,14 @@ test('evaluateFinalDiffCriticGate and parseCriticVerdict enforce cost-justified 
   assert.equal(smallGate.shouldRun, false);
   assert.equal(smallGate.reason, 'low_risk_small_diff');
 
-  // High-risk path -> run with independent OpenAI family
+  // High-risk path in Gemini-only mode skips independent cross-family critic cleanly
   const riskGate = evaluateFinalDiffCriticGate(
     { patch: '+allowAll = true;\n', filesChanged: ['src/auth/policy.ts'], additions: 5, deletions: 2 },
     configWithCritic,
     'gemini-4-hydrogen'
   );
-  assert.equal(riskGate.shouldRun, true);
-  assert.equal(riskGate.criticTarget?.provider, 'openai');
+  assert.equal(riskGate.shouldRun, false);
+  assert.equal(riskGate.reason, 'no_independent_model_family_configured');
   assert.ok(riskGate.riskReasons.some(r => r.startsWith('high_risk_paths:')));
 
   // Large diff without external provider -> cleanly skipped
@@ -269,7 +270,7 @@ test('runCodingAgentLoop applies turn-by-turn routing and runs independent criti
   assert.equal(seenTiers[1], 'frontier'); // after failed code_exec
   assert.equal(seenTiers[2], 'fast'); // de-escalated after clean read
   assert.equal(result.routingSummary?.totalTurns, 3);
-  assert.deepEqual(criticCalls, ['anthropic:claude-sonnet-4-5']);
-  assert.equal(result.criticReview?.ran, true);
-  assert.equal(result.criticReview?.verdict, 'APPROVE');
+  assert.deepEqual(criticCalls, []);
+  assert.equal(result.criticReview?.ran, false);
+  assert.equal(result.criticReview?.skippedReason, 'no_independent_model_family_configured');
 });

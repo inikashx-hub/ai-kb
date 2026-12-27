@@ -15,8 +15,10 @@ export {
   findNextCascadeIndex,
   createCooldownTracker,
   planProactiveModelCascade,
-  createPilotBanditRouter,
   computeQuotaPressureSnapshot,
+} from './web/lib/gemini-cascade-core.mjs';
+export {
+  createPilotBanditRouter,
   extractRoutingContextVector,
   STEP_ROLES,
   CSCR_DIM,
@@ -25,11 +27,8 @@ export {
   encodeStepPromptContrastive,
   createCscrRouter,
   inspectLastTurnToolSignals,
-} from './web/lib/gemini-cascade-core.mjs';
+} from './web/lib/cascade-routers-core.mjs';
 export {
   detectProviderForModel,
-  getAvailableEscalationTargets,
-  createAcRouterFeedbackLog,
-  evaluatePartialTrajectoryEscalation,
   accumulateUsageMetadata,
-} from './web/lib/provider-escalation-core.mjs';
+} from './web/lib/gemini-cascade-core.mjs';

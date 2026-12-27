@@ -92,7 +92,7 @@ import {
   maskOldToolResponsesForPrompt,
   recordObservationMaskStats,
 } from './observation-masking.js';
-import { accumulateUsageMetadata } from './provider-escalation.js';
+import { accumulateUsageMetadata } from './gemini-usage.js';
 import { logSwallowed } from '../error-log.js';
 
 export {
@@ -1094,6 +1094,52 @@ export async function runManagedToolLoop({
       overrideTarget,
     });
 
+  const recordRouterOutcome = (ctx: {
+    step: CascadeAttemptStep | null | undefined;
+    ok: boolean;
+    latencyMs: number;
+    round: number;
+    isFinalSynthesis: boolean;
+    stepRole: string;
+    dyn?: HarnessDynamicRouteResult | null;
+    fallbackRoutingCtx?: HarnessDynamicRouteResult['routingCtx'] | null;
+    fallbackCscrDecision?: HarnessDynamicRouteResult['cscrDecision'] | null;
+    err?: unknown;
+    status?: number;
+  }) => {
+    const step = ctx.step;
+    if (!step || String((step as { provider?: string }).provider || 'gemini').toLowerCase() !== 'gemini') {
+      return;
+    }
+    if (hasBanditRouter && banditRouter) {
+      banditRouter.recordOutcome({
+        model: step.model,
+        keyIdx: step.idx,
+        ok: ctx.ok,
+        ...(ctx.err !== undefined ? { err: ctx.err } : {}),
+        ...(ctx.status !== undefined ? { status: ctx.status } : {}),
+        latencyMs: ctx.latencyMs,
+        round: ctx.round,
+        isFinalSynthesis: ctx.isFinalSynthesis,
+        routingContext: ctx.dyn?.routingCtx || ctx.fallbackRoutingCtx || null,
+        qbatFeatures: ctx.dyn?.qbatFeatures ?? qbatFeatures,
+        quotaSummary: ctx.dyn?.quotaSummary ?? quotaSummary,
+        quotaToday: ctx.dyn?.quotaToday ?? quotaToday,
+        ...(ctx.dyn ? { promptChars: ctx.dyn.promptChars || 0 } : {}),
+        taskQuery,
+      });
+    }
+    if (hasCscrRouter && cscrRouter) {
+      cscrRouter.recordContrastiveOutcome({
+        model: step.model,
+        zPrompt: ctx.dyn?.cscrDecision?.zPrompt || ctx.fallbackCscrDecision?.zPrompt || null,
+        stepRole: ctx.stepRole,
+        ok: ctx.ok,
+        latencyMs: ctx.latencyMs,
+      });
+    }
+  };
+
   let pos = 0;
   let apcAttempted = false;
   while (pos >= 0 && pos < attempts.length) {
@@ -1541,33 +1587,17 @@ export async function runManagedToolLoop({
         activeLlmPhase = false;
         accumulateUsageMetadata(escalationState.usage, (gen?.usageMetadata as Record<string, unknown> | null | undefined) ?? null);
         pinnedAttemptPos = -1;
-        const roundElapsedMs = Date.now() - activeCallStartMs;
-        const isGeminiRoundStep = String((effectiveRoundStep as { provider?: string })?.provider || 'gemini').toLowerCase() === 'gemini';
-        if (hasBanditRouter && banditRouter && isGeminiRoundStep) {
-          banditRouter.recordOutcome({
-            model: effectiveRoundStep.model,
-            keyIdx: effectiveRoundStep.idx,
-            ok: true,
-            latencyMs: roundElapsedMs,
-            round: r,
-            isFinalSynthesis: false,
-            routingContext: roundDyn?.routingCtx || lastRoutingCtx,
-            qbatFeatures: roundDyn?.qbatFeatures ?? qbatFeatures,
-            quotaSummary: roundDyn?.quotaSummary ?? quotaSummary,
-            quotaToday: roundDyn?.quotaToday ?? quotaToday,
-            promptChars: roundDyn?.promptChars || 0,
-            taskQuery,
-          });
-        }
-        if (hasCscrRouter && cscrRouter && isGeminiRoundStep) {
-          cscrRouter.recordContrastiveOutcome({
-            model: effectiveRoundStep.model,
-            zPrompt: roundDyn?.cscrDecision?.zPrompt || lastCscrDecision?.zPrompt || null,
-            stepRole: lastEffectiveStepRole,
-            ok: true,
-            latencyMs: roundElapsedMs,
-          });
-        }
+        recordRouterOutcome({
+          step: effectiveRoundStep,
+          ok: true,
+          latencyMs: Date.now() - activeCallStartMs,
+          round: r,
+          isFinalSynthesis: false,
+          stepRole: lastEffectiveStepRole,
+          dyn: roundDyn,
+          fallbackRoutingCtx: lastRoutingCtx,
+          fallbackCscrDecision: lastCscrDecision,
+        });
 
         if (enableContextPilot !== false) {
           const tracked = trackPrefixCacheTelemetry(activeContextIndex, {
@@ -2156,33 +2186,17 @@ export async function runManagedToolLoop({
         })) ?? '');
         activeLlmPhase = false;
         pinnedAttemptPos = -1;
-        const synthElapsedMs = Date.now() - activeCallStartMs;
-        const isGeminiSynthStep = String((effectiveSynthStep as { provider?: string })?.provider || 'gemini').toLowerCase() === 'gemini';
-        if (hasBanditRouter && banditRouter && isGeminiSynthStep) {
-          banditRouter.recordOutcome({
-            model: effectiveSynthStep.model,
-            keyIdx: effectiveSynthStep.idx,
-            ok: true,
-            latencyMs: synthElapsedMs,
-            round: currentRound,
-            isFinalSynthesis: true,
-            routingContext: synthDyn?.routingCtx || lastRoutingCtx,
-            qbatFeatures: synthDyn?.qbatFeatures ?? qbatFeatures,
-            quotaSummary: synthDyn?.quotaSummary ?? quotaSummary,
-            quotaToday: synthDyn?.quotaToday ?? quotaToday,
-            promptChars: synthDyn?.promptChars || 0,
-            taskQuery,
-          });
-        }
-        if (hasCscrRouter && cscrRouter && isGeminiSynthStep) {
-          cscrRouter.recordContrastiveOutcome({
-            model: effectiveSynthStep.model,
-            zPrompt: synthDyn?.cscrDecision?.zPrompt || lastCscrDecision?.zPrompt || null,
-            stepRole: lastEffectiveStepRole,
-            ok: true,
-            latencyMs: synthElapsedMs,
-          });
-        }
+        recordRouterOutcome({
+          step: effectiveSynthStep,
+          ok: true,
+          latencyMs: Date.now() - activeCallStartMs,
+          round: currentRound,
+          isFinalSynthesis: true,
+          stepRole: lastEffectiveStepRole,
+          dyn: synthDyn,
+          fallbackRoutingCtx: lastRoutingCtx,
+          fallbackCscrDecision: lastCscrDecision,
+        });
       }
       if (String((lastEffectiveStep as { provider?: string })?.provider || 'gemini').toLowerCase() === 'gemini') {
         tracker.markSuccess(lastEffectiveStep?.idx ?? activeStep.idx);
@@ -2242,35 +2256,20 @@ export async function runManagedToolLoop({
         });
         continue;
       }
-      const errElapsedMs = Date.now() - activeCallStartMs;
       const attributedStep = lastEffectiveStep || activeStep;
       const isGeminiAttributed = attributedStep && String((attributedStep as { provider?: string })?.provider || 'gemini').toLowerCase() === 'gemini';
-      if (hasBanditRouter && banditRouter && isGeminiAttributed) {
-        banditRouter.recordOutcome({
-          model: attributedStep.model,
-          keyIdx: attributedStep.idx,
-          ok: false,
-          err,
-          status: errObj?.status || errObj?.statusCode,
-          latencyMs: errElapsedMs,
-          round: currentRound,
-          isFinalSynthesis: inFinalSynthesisPhase,
-          routingContext: lastRoutingCtx,
-          qbatFeatures,
-          quotaSummary,
-          quotaToday,
-          taskQuery,
-        });
-      }
-      if (hasCscrRouter && cscrRouter && isGeminiAttributed) {
-        cscrRouter.recordContrastiveOutcome({
-          model: attributedStep.model,
-          zPrompt: lastCscrDecision?.zPrompt || null,
-          stepRole: lastEffectiveStepRole || lastStepRoleInfo?.stepRole || (inFinalSynthesisPhase ? 'aggregation_synthesis' : 'general_reasoning'),
-          ok: false,
-          latencyMs: errElapsedMs,
-        });
-      }
+      recordRouterOutcome({
+        step: attributedStep,
+        ok: false,
+        latencyMs: Date.now() - activeCallStartMs,
+        round: currentRound,
+        isFinalSynthesis: inFinalSynthesisPhase,
+        stepRole: lastEffectiveStepRole || lastStepRoleInfo?.stepRole || (inFinalSynthesisPhase ? 'aggregation_synthesis' : 'general_reasoning'),
+        fallbackRoutingCtx: lastRoutingCtx,
+        fallbackCscrDecision: lastCscrDecision,
+        err,
+        status: errObj?.status || errObj?.statusCode,
+      });
       if (isAborted() || streamedAnswerStarted) break;
 
       const unwrappedErr = unwrapGeminiError(err);

@@ -4,10 +4,9 @@ import {
 } from '../../research/agents/gemini-cascade.js';
 import {
   detectProviderForModel,
-  getAvailableEscalationTargets,
   type EscalationProvider,
   type EscalationTarget,
-} from '../../research/agents/provider-escalation.js';
+} from '../../research/agents/gemini-usage.js';
 
 export type CodingModelTier = 'fast' | 'frontier';
 
@@ -195,24 +194,7 @@ export function resolveCodingModelTiers(opts: ResolveCodingModelTiersOptions = {
   const frontierProvider = detectProviderForModel(frontierModel);
   const fastProvider = detectProviderForModel(fastModel);
 
-  const explicitCriticModel = String(opts.criticModel || '').trim() || getEnvValue(env, 'CODING_CRITIC_MODEL');
-  const availableTargets = getAvailableEscalationTargets(env);
-
-  let criticTarget: EscalationTarget | null = null;
-  if (explicitCriticModel) {
-    const provider = opts.criticProvider || detectProviderForModel(explicitCriticModel);
-    if (provider !== frontierProvider) {
-      const matched = availableTargets.find(t => t.provider === provider);
-      criticTarget = {
-        provider,
-        model: explicitCriticModel,
-        ...(matched?.baseUrl ? { baseUrl: matched.baseUrl } : {}),
-        tier: 'frontier',
-      };
-    }
-  } else {
-    criticTarget = availableTargets.find(t => t.provider !== frontierProvider) || null;
-  }
+  const criticTarget: EscalationTarget | null = null;
 
   return {
     fastModel,

@@ -26,9 +26,11 @@ import {
   resolveDtocRestoration,
 } from './agent-loop.js';
 import {
-  extractRoutingContextVector,
   planProactiveModelCascade,
 } from './gemini-cascade.js';
+import {
+  extractRoutingContextVector,
+} from './cascade-routers.js';
 import {
   consolidateFocusPhase,
   startFocusPhase,

@@ -5,7 +5,8 @@
 import { fromArrayToRope, } from '../data/hashrope.js';
 import { createTransientSequence, } from '../data/transient-seq.js';
 import { normalizeDtocState, resolveDtocRestoration, } from './agent-loop.js';
-import { extractRoutingContextVector, planProactiveModelCascade, } from './gemini-cascade.js';
+import { planProactiveModelCascade, } from './gemini-cascade.js';
+import { extractRoutingContextVector, } from './cascade-routers.js';
 import { consolidateFocusPhase, startFocusPhase, } from './focus-compression.js';
 import { resolveCodeInspectDispatch } from '../workspace/coding-session.js';
 import { logSwallowed } from '../error-log.js';

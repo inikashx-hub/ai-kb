@@ -10,8 +10,8 @@ import {
   classifyRoundStepRole,
   encodeStepPromptContrastive,
   createCscrRouter,
-} from '../web/lib/router-r1-cscr-core.mjs';
-import { createPilotBanditRouter } from '../web/lib/pilot-bandit-router-core.mjs';
+  createPilotBanditRouter,
+} from '../web/lib/cascade-routers-core.mjs';
 import {
   DEFAULT_FALLBACK_TEXT_MODELS,
   DEFAULT_PRIMARY_TEXT_MODEL,

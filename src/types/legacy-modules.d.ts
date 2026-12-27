@@ -695,8 +695,8 @@ declare module '*/server-keys.mjs' {
   export const buildTextModelAttemptSequence: typeof import('../../web/research/agents/gemini-cascade.js').buildTextModelAttemptSequence;
   export const collectGeminiApiKeys: typeof import('../../web/research/agents/gemini-cascade.js').collectGeminiApiKeys;
   export const createCooldownTracker: typeof import('../../web/research/agents/gemini-cascade.js').createCooldownTracker;
-  export const createCscrRouter: typeof import('../../web/research/agents/gemini-cascade.js').createCscrRouter;
-  export const createPilotBanditRouter: typeof import('../../web/research/agents/gemini-cascade.js').createPilotBanditRouter;
+  export const createCscrRouter: typeof import('../../web/research/agents/cascade-routers.js').createCscrRouter;
+  export const createPilotBanditRouter: typeof import('../../web/research/agents/cascade-routers.js').createPilotBanditRouter;
   export const findNextCascadeIndex: typeof import('../../web/research/agents/gemini-cascade.js').findNextCascadeIndex;
   export const formatGeminiError: typeof import('../../web/research/agents/gemini-cascade.js').formatGeminiError;
   export const isKeyAuthOrDisabledError: typeof import('../../web/research/agents/gemini-cascade.js').isKeyAuthOrDisabledError;

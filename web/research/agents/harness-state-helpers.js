@@ -3,7 +3,7 @@
  * to keep the main loop orchestrator concise and single-responsibility.
  */
 import { findNextCascadeIndex, unwrapGeminiError, } from './gemini-cascade.js';
-import { detectProviderForModel } from './provider-escalation.js';
+import { detectProviderForModel } from './gemini-usage.js';
 export function normalizeObservedFileEpochs(fileEpochs) {
     const hasExplicitInput = Boolean(fileEpochs && typeof fileEpochs === 'object' && !Array.isArray(fileEpochs));
     const epochs = {};

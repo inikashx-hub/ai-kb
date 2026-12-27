@@ -1,11 +1,23 @@
 import {
   classifyRoundStepRole,
-  computeQuotaPressureSnapshot,
   createCscrRouter,
 } from "./cascade-routers.js";
+import {
+  computeQuotaPressureSnapshot,
+  type QuotaPressureSnapshot,
+} from "./quota-pressure.js";
+import {
+  accumulateUsageMetadata,
+  detectProviderForModel,
+} from "./gemini-usage.js";
 import { logSwallowed } from "../error-log.js";
 
-export * from "./cascade-routers.js";
+export {
+  computeQuotaPressureSnapshot,
+  type QuotaPressureSnapshot,
+  accumulateUsageMetadata,
+  detectProviderForModel,
+};
 
 
 
@@ -938,11 +950,9 @@ export function selectDeterministicModelCascade({
   hasErrorSignal?: boolean;
   latencyMode?: 'default' | 'interactive';
 }) {
-  const skipped = skippedModels instanceof Set
-    ? skippedModels
-    : Array.isArray(skippedModels)
-      ? new Set(skippedModels.map((m) => String(m)))
-      : new Set<string>();
+  const skipped = new Set<string>(
+    Array.from(toIterableSet(skippedModels as Set<unknown> | Iterable<unknown> | null | undefined)).map((m) => String(m))
+  );
   const allCandidates = Array.from(new Set([primaryModel, ...fallbackModels].filter(Boolean)));
   const available = allCandidates.filter((m) => !skipped.has(m));
   const pool = available.length > 0 ? available : allCandidates;

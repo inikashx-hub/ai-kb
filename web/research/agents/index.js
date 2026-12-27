@@ -6,6 +6,7 @@ export * from './run-state.js';
 export * from './focus-compression.js';
 export * from './contextpilot.js';
 export * from './recap-context-graph.js';
+export * from './quota-pressure.js';
 export * from './gemini-cascade.js';
 export { DEFAULT_PRIMARY_TEXT_MODEL, DEFAULT_FALLBACK_TEXT_MODELS, FREE_TEXT_MODELS, isFreeTierGeminiModel, isVertexExpressKey, resolveThinkingLevelForModel, collectGeminiApiKeys, unwrapGeminiError, formatGeminiError, isModelUnavailableError, isTransientModelError, isModelWideOverloadError, isKeyAuthOrDisabledError, shouldRotateGeminiKey, buildTextModelAttemptSequence, findNextCascadeIndex, createCooldownTracker, planProactiveModelCascade, } from './gemini-cascade.js';
 export * from './proactivity.js';
@@ -20,7 +21,6 @@ export * from './sleep-time-compute.js';
 export * from './agent-loop-compaction.js';
 export * from './self-healing.js';
 export * from './procut-pruning.js';
-export * from './provider-escalation.js';
 export * from './observation-masking.js';
 export { FOCUS_TRIGGER_TOOL_RE, normalizeHarnessInputTurns, mergeHarnessToolDeclarations, estimateHarnessPromptChars, buildManagedLoopStepMeta, inferDefaultToolAccessLevel, } from './harness-wrappers.js';
 //# sourceMappingURL=index.js.map

@@ -14,10 +14,7 @@ import {
   trackPrefixCacheTelemetry,
   buildOrUpdateContextGraph,
   selectContextFromGraph,
-  createPilotBanditRouter,
   computeQuotaPressureSnapshot,
-  createCscrRouter,
-  classifyRoundStepRole,
   collectGeminiApiKeys,
   buildTextModelAttemptSequence,
   findNextCascadeIndex,
@@ -105,8 +102,6 @@ import {
   buildSchemaFirstDiagnosticEnvelope,
   normalizeSelfHealingState,
   createSelfHealingController,
-  PILOT_CONTEXT_DIM,
-  invertSpdMatrix,
   wrapExecuteCallBatchWithSelfHealing,
   PRO_CUT_VERSION,
   decomposeStaticPromptBlocks,
@@ -118,17 +113,8 @@ import {
   verifyProCutManifestIntegrity,
   verifyApprovalStateFreshness,
   resolveMergedWorkspaceTokensCore,
-  validateExternalBaseUrl,
-  collectProviderApiKeys,
-  getAvailableEscalationTargets,
-  createAcRouterFeedbackLog,
-  accumulateUsageMetadata,
   normalizeRunStepRecord,
   wrapExecuteCallBatchWithSpeculativeCache,
-  toAnthropicMessagesPayload,
-  toOpenAiChatPayload,
-  fromOpenAiResponse,
-  invokeExternalProvider,
   planWorkerSliceExecution,
   FOCUS_TRIGGER_TOOL_RE,
   normalizeHarnessInputTurns,
@@ -137,14 +123,21 @@ import {
   buildManagedLoopStepMeta,
   mergeMemoryLines,
   buildWorkerWaitClarification,
-  fromAnthropicResponse,
   inferDefaultToolAccessLevel,
 } from './index.js';
 import { planIdlePrewarmBatch, computeIdlePrewarmBudget } from '../workspace/duet/duet-routines.js';
 import { buildApprovalPushPayload } from '../workspace/duet/duet-push.js';
 import { buildMutatingToolPreviewReceipt, computeArgDigestSha256Async } from '../security/structural-policy.js';
 import { applyKnowledgeTriageToTurns } from './loop-compaction.js';
-import { solveLinearSystem } from './cascade-routers.js';
+import {
+  PILOT_CONTEXT_DIM,
+  classifyRoundStepRole,
+  createCscrRouter,
+  createPilotBanditRouter,
+  invertSpdMatrix,
+  solveLinearSystem,
+} from './cascade-routers.js';
+import { accumulateUsageMetadata } from './gemini-usage.js';
 
 test('run-state transitions, queue admission, and slice planner work deterministically', () => {
   assert.equal(canTransitionRunState('queued', 'running'), true);
@@ -3692,31 +3685,7 @@ test('P2-4: createSelfHealingController preserves backoffMs: 0 and selectRunnabl
   assert.deepEqual(qZero.selected, []);
 });
 
-test('P2-5: provider-escalation blocks IPv4-mapped IPv6, trailing-dot localhost, obfuscated IPv4, and unifies OpenAI base URL', () => {
-  const fb = 'https://api.openai.com/v1';
-  assert.equal(validateExternalBaseUrl('http://[::ffff:127.0.0.1]/v1', fb), fb);
-  assert.equal(validateExternalBaseUrl('http://localhost./v1', fb), fb);
-  assert.equal(validateExternalBaseUrl('http://2130706433/v1', fb), fb);
-  assert.equal(validateExternalBaseUrl('http://0x7f000001/v1', fb), fb);
-  assert.equal(validateExternalBaseUrl('http://0177.0.0.1/v1', fb), fb);
-  assert.equal(validateExternalBaseUrl('http://127.1/v1', fb), fb);
-  assert.equal(validateExternalBaseUrl('https://api.example.com/v1/', fb), 'https://api.example.com/v1');
-
-  const cfg = collectProviderApiKeys({ OPENAI_API_KEY: 'ok-1' });
-  const targets = getAvailableEscalationTargets({ env: { OPENAI_API_KEY: 'ok-1' } });
-  const oaTarget = targets.find(t => t.provider === 'openai');
-  assert.ok(oaTarget);
-  assert.equal(cfg.openaiBaseUrl, 'https://api.openai.com/v1');
-  assert.equal(oaTarget.baseUrl, cfg.openaiBaseUrl);
-});
-
-test('P3: edge bounds for feedback log capping, partial NaN usage, zero queueSeq/timestamps, and finite cooldown hydration', () => {
-  // P3-1: createAcRouterFeedbackLog applies minimum cap (20) before slicing initialEntries
-  const initial50 = Array.from({ length: 50 }, (_, i) => ({ provider: 'openai', model: 'gpt-4.1', pass: i % 2 === 0 }));
-  const cappedZero = createAcRouterFeedbackLog(0, initial50);
-  assert.equal(cappedZero.getEntries().length, 20);
-  const cappedNeg = createAcRouterFeedbackLog(-5, initial50);
-  assert.equal(cappedNeg.getEntries().length, 20);
+test('P3: edge bounds for partial NaN usage, zero queueSeq/timestamps, and finite cooldown hydration', () => {
 
   const acc = accumulateUsageMetadata({ inputTokens: 0, outputTokens: 0, totalTokens: 0 }, {
     inputTokens: 'invalid' as unknown as number,
@@ -3989,64 +3958,7 @@ test('Phase 7 P1: HW-02 speculative cache never caches error/blocked results and
   assert.equal(hits, 1, 'successful write must invalidate cached read');
 });
 
-test('Phase 7 P1: PE-01, PE-02, PE-03, CR-02, and SH-01 regressions', () => {
-  // PE-01: reject cleartext http:// external URLs
-  const fb = 'https://api.anthropic.com';
-  assert.equal(validateExternalBaseUrl('http://api.anthropic.com', fb), fb);
-  assert.equal(validateExternalBaseUrl('https://api.anthropic.com/', fb), fb);
-
-  // PE-02: mixed explicit + missing functionResponse.id never duplicates tool_use_id / tool_call_id
-  const contents = [
-    {
-      role: 'model',
-      parts: [
-        { functionCall: { id: 'id1', name: 'search', args: { q: 'a' } } },
-        { functionCall: { id: 'id2', name: 'fetch', args: { url: 'b' } } },
-      ],
-    },
-    {
-      role: 'user',
-      parts: [
-        { functionResponse: { id: 'id2', name: 'fetch', response: { ok: true } } },
-        { functionResponse: { name: 'search', response: { ok: true } } },
-      ],
-    },
-  ];
-  const anthropicPayload = toAnthropicMessagesPayload({ model: 'claude-sonnet-4-5', contents });
-  const anthropicResultIds = anthropicPayload.messages
-    .flatMap(m => m.content)
-    .filter(b => b.type === 'tool_result')
-    .map(b => String(b.tool_use_id));
-  assert.deepEqual(anthropicResultIds, ['id2', 'id1']);
-
-  const openAiPayload = toOpenAiChatPayload({ model: 'gpt-4.1', contents });
-  const openAiCallIds = openAiPayload.messages
-    .filter(m => m.role === 'tool')
-    .map(m => String(m.tool_call_id));
-  assert.deepEqual(openAiCallIds, ['id2', 'id1']);
-
-  // PE-03: Laplace smoothed ranking puts 99/100 above 1/1 and 0/0 above 0/1
-  const pe03Log = createAcRouterFeedbackLog();
-  pe03Log.record({ provider: 'anthropic', model: 'one-hit-wonder', signature: 'coding|ts|a', bucket: 'coding|ts', pass: true });
-  for (let i = 0; i < 99; i += 1) {
-    pe03Log.record({ provider: 'anthropic', model: 'battle-tested', signature: 'coding|ts|b', bucket: 'coding|ts', pass: true });
-  }
-  pe03Log.record({ provider: 'anthropic', model: 'battle-tested', signature: 'coding|ts|b', bucket: 'coding|ts', pass: false });
-  pe03Log.record({ provider: 'openai', model: 'unlucky-once', signature: 'coding|ts|c', bucket: 'coding|ts', pass: false });
-
-  const ranked = pe03Log.rankTargets({
-    bucket: 'coding|ts',
-    candidates: [
-      { provider: 'anthropic', model: 'one-hit-wonder', tier: 'frontier', priority: 10, keySource: 'env' },
-      { provider: 'anthropic', model: 'battle-tested', tier: 'frontier', priority: 10, keySource: 'env' },
-      { provider: 'openai', model: 'untested', tier: 'frontier', priority: 10, keySource: 'env' },
-      { provider: 'openai', model: 'unlucky-once', tier: 'frontier', priority: 10, keySource: 'env' },
-    ],
-  });
-  assert.deepEqual(
-    ranked.map(r => r.model),
-    ['battle-tested', 'one-hit-wonder', 'untested', 'unlucky-once']
-  );
+test('Phase 7 P1: CR-02 and SH-01 regressions', () => {
 
   // CR-02: router_r1 error escalation promotes frontier candidate instead of pinning flash_lite primaryModel
   const bandit = createPilotBanditRouter();
@@ -4093,84 +4005,10 @@ test('Phase 7 P2/P3 regressions stay fixed across run-state, providers, cascade,
   assert.equal(rsSlice.reason, 'budget_exceeded');
   assert.equal(rsSlice.pauseForSlice, false);
 
-  // PE-04: negative or zero maxTokens clamps to [1, 64000]
-  const anthNeg = toAnthropicMessagesPayload({
-    model: 'claude-sonnet-4-5',
-    contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-    maxTokens: -50,
-  });
-  assert.equal(anthNeg.max_tokens, 1);
-
-  // PE-05: lowercaseSchemaTypes recurses into anyOf/$defs/additionalProperties
-  const anthSchema = toAnthropicMessagesPayload({
-    model: 'claude-sonnet-4-5',
-    contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-    toolDeclarations: [
-      {
-        name: 'lookup_target',
-        description: 'Lookup',
-        parameters: {
-          type: 'OBJECT',
-          anyOf: [{ type: 'STRING' }, { type: 'INTEGER' }],
-          $defs: { Node: { type: 'OBJECT', properties: { id: { type: 'NUMBER' } } } },
-          additionalProperties: { type: 'BOOLEAN' },
-        },
-      },
-    ],
-  });
-  const lowered = anthSchema.tools?.[0]?.input_schema as Record<string, unknown>;
-  assert.equal((lowered.anyOf as Array<Record<string, unknown>>)[0].type, 'string');
-  assert.equal(((lowered.$defs as Record<string, Record<string, unknown>>).Node).type, 'object');
-  assert.equal((lowered.additionalProperties as Record<string, unknown>).type, 'boolean');
-
   // PE-06: accumulateUsageMetadata keeps non-zero in+out sum when total_tokens is 0
   const usageAcc = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
   accumulateUsageMetadata(usageAcc, { input_tokens: 120, output_tokens: 80, total_tokens: 0 });
   assert.equal(usageAcc.totalTokens, 200);
-
-  // PE-07: fromOpenAiResponse marks argsParseError and rawArguments on malformed tool JSON
-  const origWarn = console.warn;
-  console.warn = () => {};
-  let parsedOai: ReturnType<typeof fromOpenAiResponse>;
-  try {
-    parsedOai = fromOpenAiResponse({
-      choices: [
-        {
-          message: {
-            content: '',
-            tool_calls: [{ id: 'tc1', type: 'function', function: { name: 'edit_file', arguments: '{broken json' } }],
-          },
-        },
-      ],
-    });
-  } finally {
-    console.warn = origWarn;
-  }
-  assert.equal(parsedOai.functionCalls[0].argsParseError, true);
-  assert.equal(parsedOai.functionCalls[0].rawArguments, '{broken json');
-
-  // PE-08: invokeExternalProvider strips duplicate endpoint suffix from baseUrl
-  let capturedUrl = '';
-  const origFetch = globalThis.fetch;
-  globalThis.fetch = (async (url: string | URL | Request) => {
-    capturedUrl = String(url);
-    return new Response(
-      JSON.stringify({ content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } }),
-      { status: 200 }
-    );
-  }) as typeof globalThis.fetch;
-  try {
-    await invokeExternalProvider({
-      provider: 'anthropic',
-      model: 'claude-sonnet-4-5',
-      apiKey: 'test-key',
-      baseUrl: 'https://proxy.example.com/v1/messages',
-      contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
-    });
-  } finally {
-    globalThis.fetch = origFetch;
-  }
-  assert.equal(capturedUrl, 'https://proxy.example.com/v1/messages');
 
   // GC-01 & GC-02: iterable skippedModels + cooldown preservation on key reorder
   const genSkip = (function* () {
@@ -4453,6 +4291,34 @@ test('Phase 7 P1 regressions: sticky flash-lite cascade, abort timeouts, primary
   assert.equal(stickyLite.selectedModel, 'gemini-3.1-flash-lite');
   assert.notEqual(stickyLite.routingDecision?.decisionReason, 'deterministic_tool_parse_lite');
 
+  // GC-03: selectDeterministicModelCascade coerces non-Array/non-Set Iterable skippedModels (generators, Map.keys())
+  const detGenRes = selectDeterministicModelCascade({
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+    skippedModels: (function* () { yield 'gemini-4-hydrogen'; })(),
+    isFinalSynthesis: true,
+  });
+  assert.equal(detGenRes.selectedModel, 'gemini-3.8-flash');
+  assert.deepEqual(detGenRes.orderedModels, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+
+  const mapSkipped = new Map<string, boolean>([['gemini-4-hydrogen', true]]);
+  const detMapRes = selectDeterministicModelCascade({
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+    skippedModels: mapSkipped.keys(),
+    isFinalSynthesis: true,
+  });
+  assert.equal(detMapRes.selectedModel, 'gemini-3.8-flash');
+
+  // Strings must NOT be iterated character-by-character as skipped models
+  const detStrRes = selectDeterministicModelCascade({
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: ['gemini-3.8-flash'],
+    skippedModels: 'gemini-4-hydrogen',
+    isFinalSynthesis: true,
+  });
+  assert.equal(detStrRes.selectedModel, 'gemini-4-hydrogen');
+
   // P7-P1-03: AbortError (code 20) counts as overload/timeout, primary 404 enters cooldown, and AbortError triggers fast-skip
   const abortDomErr = Object.assign(new Error('The operation was aborted due to timeout'), {
     name: 'AbortError',
@@ -4498,30 +4364,6 @@ test('Phase 7 P1 regressions: sticky flash-lite cascade, abort timeouts, primary
   assert.ok(genRoundCalls >= 2);
   assert.ok(timeoutModels.includes('gemini-3.8-flash'));
 
-  // P7-P1-04: Anthropic & OpenAI translators strip dangling tool calls, prepend user if leading model, and translate inlineData images
-  const corruptedContents = [
-    { role: 'model', parts: [{ text: 'Leading model statement' }] },
-    { role: 'user', parts: [{ text: 'Inspect this screenshot', inlineData: { mimeType: 'image/png', data: 'AQID' } }] },
-    { role: 'model', parts: [{ functionCall: { id: 'orphan_1', name: 'read_file', args: { path: 'x.ts' } } }] },
-    { role: 'user', parts: [{ text: 'Wait, skip that and call search instead' }] },
-    { role: 'model', parts: [{ functionCall: { id: 'valid_2', name: 'search', args: { q: 'hi' } } }] },
-    { role: 'user', parts: [{ functionResponse: { id: 'valid_2', name: 'search', response: { ok: true } } }] },
-    { role: 'model', parts: [{ functionCall: { id: 'trailing_dangling', name: 'write_file', args: {} } }] },
-  ];
-  const anthSanitized = toAnthropicMessagesPayload({ model: 'claude-sonnet-4-5', contents: corruptedContents });
-  assert.equal(anthSanitized.messages[0].role, 'user');
-  const anthToolUseIds = anthSanitized.messages.flatMap(m => m.content).filter(b => b.type === 'tool_use').map(b => b.id);
-  assert.deepEqual(anthToolUseIds, ['valid_2']);
-  const anthHasImage = anthSanitized.messages.flatMap(m => m.content).some(b => b.type === 'image');
-  assert.equal(anthHasImage, true);
-
-  const oaiSanitized = toOpenAiChatPayload({ model: 'gpt-4.1', contents: corruptedContents });
-  const oaiToolCallIds = oaiSanitized.messages.flatMap(m => (Array.isArray(m.tool_calls) ? m.tool_calls : [])).map((tc: Record<string, unknown>) => tc.id);
-  assert.deepEqual(oaiToolCallIds, ['valid_2']);
-  const oaiHasImageUrl = oaiSanitized.messages.some(m =>
-    Array.isArray(m.content) && m.content.some((p: Record<string, unknown>) => p.type === 'image_url')
-  );
-  assert.equal(oaiHasImageUrl, true);
 
   // P7-P1-05: nested object coercion, empty string preservation, drift dedup, and speculative cache selfHealing snapshot
   const repairedNested = repairToolArgumentsFromSchema({
@@ -4704,17 +4546,6 @@ test('Phase 7 P2 regressions: runtime forks/clarification, cascade/provider edge
   assert.equal(specOut.responseParts?.length, 3);
   assert.equal((specOut.responseParts?.[2]?.functionResponse?.response?.result as { miss?: boolean })?.miss, true);
 
-  // 7. Provider response token parsers guard NaN/negatives and OpenAI zero-total fallback
-  const oaiUsage = fromOpenAiResponse({
-    choices: [{ message: { content: 'ok' } }],
-    usage: { prompt_tokens: 45, completion_tokens: 15, total_tokens: 0 },
-  });
-  assert.deepEqual(oaiUsage.usageMetadata, { promptTokenCount: 45, candidatesTokenCount: 15, totalTokenCount: 60 });
-  const antUsage = fromAnthropicResponse({
-    content: [{ type: 'text', text: 'ok' }],
-    usage: { input_tokens: -5, output_tokens: Number.NaN },
-  });
-  assert.deepEqual(antUsage.usageMetadata, { promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 });
 
   // 8. Cascade router math & EWMA latency resist NaN/Infinity poisoning
   const nanSolved = solveLinearSystem([Number.NaN, 0, 0, 1], [1, 2]);
@@ -4775,25 +4606,6 @@ test('Phase 7 P3 regressions: string message normalization, artifact types, erro
   const qSorted = selectRunnableQueueCandidates(queueRuns, { maxConcurrent: 2 });
   assert.deepEqual(qSorted.selected.map((r: { id: string }) => r.id), ['run_earlier', 'run_later']);
 
-  // 5. toAnthropicMessagesPayload and toOpenAiChatPayload sanitize and trim tool declaration names
-  const dirtyDecls = [
-    { name: '  read_file  ', description: 'Read a file' },
-    { name: '   ', description: 'Empty tool name' },
-    { name: '', description: 'Empty string name' },
-  ];
-  const anthTools = toAnthropicMessagesPayload({
-    model: 'claude-sonnet-4-5',
-    toolDeclarations: dirtyDecls,
-  }).tools;
-  assert.equal(anthTools?.length, 1);
-  assert.equal(anthTools?.[0].name, 'read_file');
-
-  const oaiTools = toOpenAiChatPayload({
-    model: 'gpt-4.1',
-    toolDeclarations: dirtyDecls,
-  }).tools;
-  assert.equal(oaiTools?.length, 1);
-  assert.equal(oaiTools?.[0].function.name, 'read_file');
 
   // 6. buildTextModelAttemptSequence is whitespace-resilient for primaryModel
   const paddedSeq = buildTextModelAttemptSequence({

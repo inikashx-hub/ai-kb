@@ -7,6 +7,7 @@ export * from './run-state.js';
 export * from './focus-compression.js';
 export * from './contextpilot.js';
 export * from './recap-context-graph.js';
+export * from './quota-pressure.js';
 export * from './gemini-cascade.js';
 export {
   DEFAULT_PRIMARY_TEXT_MODEL,
@@ -41,7 +42,6 @@ export * from './sleep-time-compute.js';
 export * from './agent-loop-compaction.js';
 export * from './self-healing.js';
 export * from './procut-pruning.js';
-export * from './provider-escalation.js';
 export * from './observation-masking.js';
 export {
   FOCUS_TRIGGER_TOOL_RE,

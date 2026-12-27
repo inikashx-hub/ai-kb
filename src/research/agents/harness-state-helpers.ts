@@ -13,7 +13,7 @@ import type {
   HarnessEscalationState,
   RunManagedToolLoopOptions,
 } from './harness-types.js';
-import { detectProviderForModel } from './provider-escalation.js';
+import { detectProviderForModel } from './gemini-usage.js';
 
 export function normalizeObservedFileEpochs(
   fileEpochs: Record<string, unknown> | null | undefined
