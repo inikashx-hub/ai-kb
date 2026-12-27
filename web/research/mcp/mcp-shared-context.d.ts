@@ -9,6 +9,28 @@
  *
  * Pure zero-dependency TypeScript (works identically in Node, Workers, and Browsers).
  */
+export interface ScsListItem {
+    uri: string;
+    versionedUri: string;
+    scope: ScsScope;
+    entryKey: string;
+    revision: number;
+    revisionCount: number;
+    sha256: string;
+    bytes: number;
+    status: string;
+    toolName: string;
+    connectorId: string;
+    taskId: string;
+    authorRole: string;
+    quarantined: boolean;
+    varHandle: string;
+    hitCount: number;
+    pollCount: number;
+    unchangedPollCount: number;
+    summary: string;
+    updatedAt: string;
+}
 export declare const SCS_VERSION = 1;
 export declare const SCS_TOOL_NAME = "scs_read";
 export declare const DEFAULT_SCS_MAX_ENTRIES = 128;
@@ -66,7 +88,7 @@ export interface ScsDeltaSummary {
     addedKeys: string[];
     changedKeys: string[];
     removedKeys: string[];
-    changedFieldsPreview: Record<string, any>;
+    changedFieldsPreview: Record<string, unknown>;
     addedLinesCount: number;
     removedLinesCount: number;
     summary: string;
@@ -249,7 +271,7 @@ export declare function createSharedContextStore({ workspaceId, maxEntries, maxR
         returnedChars: number;
         truncated: boolean;
         content: string;
-        value?: any;
+        value?: {} | null | undefined;
         delta?: ScsDeltaSummary | undefined;
     };
     offloadPollUpdate: ({ taskId, connectorId, connectorName, toolName, status, pollNumber, statusMessage, payload, thresholdBytes, }: {
@@ -304,7 +326,7 @@ export declare function createSharedContextStore({ workspaceId, maxEntries, maxR
     list: ({ scope, limit }?: {
         scope?: string;
         limit?: number;
-    }) => any[];
+    }) => ScsListItem[];
     buildManifest: ({ scope, maxItems, maxChars, }?: {
         scope?: string;
         maxItems?: number;

@@ -11,6 +11,30 @@
  */
 
 import { canonicalizeJson, sha256HexSync } from '../security/primitives.js';
+import { logSwallowed } from '../error-log.js';
+
+export interface ScsListItem {
+  uri: string;
+  versionedUri: string;
+  scope: ScsScope;
+  entryKey: string;
+  revision: number;
+  revisionCount: number;
+  sha256: string;
+  bytes: number;
+  status: string;
+  toolName: string;
+  connectorId: string;
+  taskId: string;
+  authorRole: string;
+  quarantined: boolean;
+  varHandle: string;
+  hitCount: number;
+  pollCount: number;
+  unchangedPollCount: number;
+  summary: string;
+  updatedAt: string;
+}
 
 export const SCS_VERSION = 1;
 export const SCS_TOOL_NAME = 'scs_read';
@@ -26,34 +50,34 @@ export const SCS_READ_TOOL_DECLARATION = {
   description:
     'Read or slice a payload stored in the Shared Context Store (`scs://...` pointer) returned from an offloaded MCP tool call, async task poll (`tasks/get`), or multi-agent handoff. Supports selective `jsonPath`, `startLine`..`endLine`, `fromRevision` delta diffs, or char windows without reloading full blobs.',
   parameters: {
-    type: 'OBJECT',
+    type: 'object',
     properties: {
       uri: {
-        type: 'STRING',
+        type: 'string',
         description: 'Canonical `scs://<workspace>/<scope>/<key>` or `@v<rev>` pointer URI.',
       },
       jsonPath: {
-        type: 'STRING',
+        type: 'string',
         description: 'Optional dot/bracket path or array slice (e.g. `result.items[0:5]`, `status`).',
       },
       startLine: {
-        type: 'INTEGER',
+        type: 'integer',
         description: 'Optional 1-based start line for text slicing.',
       },
       endLine: {
-        type: 'INTEGER',
+        type: 'integer',
         description: 'Optional 1-based end line for text slicing.',
       },
       fromRevision: {
-        type: 'INTEGER',
+        type: 'integer',
         description: 'Optional earlier revision number to compute an incremental delta diff against.',
       },
       offsetChars: {
-        type: 'INTEGER',
+        type: 'integer',
         description: 'Optional character offset (default 0).',
       },
       maxChars: {
-        type: 'INTEGER',
+        type: 'integer',
         description: 'Maximum characters to return (default 12000, max 32000).',
       },
     },
@@ -73,7 +97,7 @@ export interface ScsDeltaSummary {
   addedKeys: string[];
   changedKeys: string[];
   removedKeys: string[];
-  changedFieldsPreview: Record<string, any>;
+  changedFieldsPreview: Record<string, unknown>;
   addedLinesCount: number;
   removedLinesCount: number;
   summary: string;
@@ -188,6 +212,12 @@ function normalizeScope(raw: unknown = 'context'): ScsScope {
   return VALID_SCOPES.has(clean) ? clean : 'context';
 }
 
+const UTF8_ENCODER = new TextEncoder();
+
+function utf8ByteLength(text: string): number {
+  return text ? UTF8_ENCODER.encode(text).byteLength : 0;
+}
+
 function estimateTokensFromBytes(bytes: number): number {
   const b = Math.max(0, Number(bytes) || 0);
   return b === 0 ? 0 : Math.max(1, Math.ceil(b / 3.8));
@@ -256,16 +286,102 @@ export function parseScsUri(rawUri = ''): {
   };
 }
 
-function serializePayload(payload: unknown): { serialized: string; parsedJson: any; digestInput: string } {
+function truncateArrayToFit(arr: unknown[], maxChars: number): { items: unknown[]; truncated: boolean } {
+  if (arr.length === 0) return { items: [], truncated: false };
+  let lo = 0;
+  let hi = arr.length;
+  let best = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const candidate = JSON.stringify({ _scsTruncated: true, totalItems: arr.length, retainedItems: mid, items: arr.slice(0, mid) });
+    if (candidate.length <= maxChars) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return { items: arr.slice(0, best), truncated: best < arr.length };
+}
+
+function serializeBoundedJson(value: unknown, maxChars: number): { serialized: string; parsedJson: unknown } {
+  const pretty = JSON.stringify(value, null, 2);
+  if (pretty.length <= maxChars) {
+    return { serialized: pretty, parsedJson: value };
+  }
+  const compact = JSON.stringify(value);
+  if (compact.length <= maxChars) {
+    return { serialized: compact, parsedJson: value };
+  }
+  if (Array.isArray(value)) {
+    const fit = truncateArrayToFit(value, maxChars);
+    const wrapped = {
+      _scsTruncated: true,
+      totalItems: value.length,
+      retainedItems: fit.items.length,
+      items: fit.items,
+    };
+    const serialized = JSON.stringify(wrapped);
+    if (serialized.length <= maxChars) {
+      return { serialized, parsedJson: wrapped };
+    }
+  } else if (value && typeof value === 'object') {
+    const valueObj = value as Record<string, unknown>;
+    const out: Record<string, unknown> = { _scsTruncated: true };
+    const keys = Object.keys(valueObj);
+    const budgetPerKey = Math.max(64, Math.floor((maxChars - 128) / Math.max(1, keys.length)));
+    let omittedKeys = 0;
+    for (const k of keys) {
+      const v = valueObj[k];
+      if (Array.isArray(v)) {
+        const fit = truncateArrayToFit(v, budgetPerKey);
+        out[k] = fit.items;
+        if (fit.truncated) {
+          out[`_${k}TotalItems`] = v.length;
+        }
+      } else if (typeof v === 'string' && v.length > budgetPerKey) {
+        out[k] = `${v.slice(0, Math.max(16, budgetPerKey - 16))}...`;
+      } else {
+        out[k] = v;
+      }
+      if (JSON.stringify(out).length > maxChars - 64) {
+        delete out[k];
+        omittedKeys += 1;
+        out._scsOmittedKeys = omittedKeys;
+      }
+    }
+    const serialized = JSON.stringify(out);
+    if (serialized.length <= maxChars) {
+      return { serialized, parsedJson: out };
+    }
+  }
+  const fallback = {
+    _scsTruncated: true,
+    originalLength: compact.length,
+    preview: compact.slice(0, Math.max(64, maxChars - 160)),
+  };
+  return { serialized: JSON.stringify(fallback), parsedJson: fallback };
+}
+
+function serializePayload(payload: unknown): { serialized: string; parsedJson: unknown; digestInput: string } {
   if (typeof payload === 'string') {
     const trimmed = payload.trim();
-    let parsedJson: any = undefined;
+    let parsedJson: unknown = undefined;
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
       try {
         parsedJson = JSON.parse(trimmed);
-      } catch {
+      } catch (err) {
+        logSwallowed('mcp-shared-context.parse_string_json', err);
         parsedJson = undefined;
       }
+    }
+    if (parsedJson !== undefined && payload.length > DEFAULT_SCS_MAX_PAYLOAD_CHARS) {
+      const bounded = serializeBoundedJson(parsedJson, DEFAULT_SCS_MAX_PAYLOAD_CHARS);
+      return {
+        serialized: bounded.serialized,
+        parsedJson: bounded.parsedJson,
+        digestInput: canonicalizeJson(parsedJson).slice(0, DEFAULT_SCS_MAX_PAYLOAD_CHARS),
+      };
     }
     const clamped = payload.slice(0, DEFAULT_SCS_MAX_PAYLOAD_CHARS);
     return {
@@ -278,30 +394,34 @@ function serializePayload(payload: unknown): { serialized: string; parsedJson: a
     return { serialized: 'null', parsedJson: null, digestInput: 'null' };
   }
   let canonical = '';
-  let pretty = '';
+  let bounded: { serialized: string; parsedJson: unknown };
   try {
     canonical = canonicalizeJson(payload);
-    pretty = JSON.stringify(payload, null, 2);
-  } catch {
+    bounded = serializeBoundedJson(payload, DEFAULT_SCS_MAX_PAYLOAD_CHARS);
+  } catch (err) {
+    logSwallowed('mcp-shared-context.serialize_payload', err);
     canonical = String(payload);
-    pretty = canonical;
+    bounded = {
+      serialized: canonical.slice(0, DEFAULT_SCS_MAX_PAYLOAD_CHARS),
+      parsedJson: undefined,
+    };
   }
-  const clamped = pretty.slice(0, DEFAULT_SCS_MAX_PAYLOAD_CHARS);
   return {
-    serialized: clamped,
-    parsedJson: typeof payload === 'object' ? payload : undefined,
+    serialized: bounded.serialized,
+    parsedJson: typeof payload === 'object' ? bounded.parsedJson : undefined,
     digestInput: canonical.slice(0, DEFAULT_SCS_MAX_PAYLOAD_CHARS),
   };
 }
 
-function buildPayloadSummary(serialized: string, parsedJson: any, status = '', maxLen = 180): string {
+function buildPayloadSummary(serialized: string, parsedJson: unknown, status = '', maxLen = 180): string {
   const prefix = status ? `[${clampStr(status, 32)}] ` : '';
   if (parsedJson && typeof parsedJson === 'object') {
     if (Array.isArray(parsedJson)) {
-      return clampStr(`${prefix}JSON array[${parsedJson.length}] (${serialized.length}B)`, maxLen);
+      return clampStr(`${prefix}JSON array[${parsedJson.length}] (${utf8ByteLength(serialized)}B)`, maxLen);
     }
-    const keys = Object.keys(parsedJson).slice(0, 6);
-    const msg = parsedJson.statusMessage || parsedJson.message || parsedJson.summary || '';
+    const rec = parsedJson as Record<string, unknown>;
+    const keys = Object.keys(rec).slice(0, 6);
+    const msg = rec.statusMessage || rec.message || rec.summary || '';
     const msgTxt = msg ? `: ${clampStr(msg, 90)}` : '';
     return clampStr(`${prefix}keys=[${keys.join(',')}]${msgTxt}`, maxLen);
   }
@@ -330,7 +450,7 @@ export function computeScsPayloadDelta(
       changedFieldsPreview: {},
       addedLinesCount: 0,
       removedLinesCount: 0,
-      summary: `Initial snapshot stored (${nextSerialized.length}B, rev v${currentRevision}).`,
+      summary: `Initial snapshot stored (${utf8ByteLength(nextSerialized)}B, rev v${currentRevision}).`,
     };
   }
 
@@ -348,20 +468,22 @@ export function computeScsPayloadDelta(
       changedFieldsPreview: {},
       addedLinesCount: 0,
       removedLinesCount: 0,
-      summary: `No state change since v${prevRevision} (${nextSerialized.length}B deduplicated).`,
+      summary: `No state change since v${prevRevision} (${utf8ByteLength(nextSerialized)}B deduplicated).`,
     };
   }
 
-  let prevJson: any = null;
-  let nextJson: any = null;
+  let prevJson: Record<string, unknown> | null = null;
+  let nextJson: Record<string, unknown> | null = null;
   try {
-    const p = JSON.parse(prevSerialized);
-    const n = JSON.parse(nextSerialized);
+    const p: unknown = JSON.parse(prevSerialized);
+    const n: unknown = JSON.parse(nextSerialized);
     if (p && n && typeof p === 'object' && typeof n === 'object' && !Array.isArray(p) && !Array.isArray(n)) {
-      prevJson = p;
-      nextJson = n;
+      prevJson = p as Record<string, unknown>;
+      nextJson = n as Record<string, unknown>;
     }
-  } catch {}
+  } catch (err) {
+    logSwallowed('mcp-shared-context.delta_json_parse', err);
+  }
 
   if (prevJson && nextJson) {
     const prevKeys = new Set(Object.keys(prevJson));
@@ -369,7 +491,7 @@ export function computeScsPayloadDelta(
     const addedKeys: string[] = [];
     const changedKeys: string[] = [];
     const removedKeys: string[] = [];
-    const changedFieldsPreview: Record<string, any> = {};
+    const changedFieldsPreview: Record<string, unknown> = {};
 
     for (const k of nextKeys) {
       if (!prevKeys.has(k)) {
@@ -429,7 +551,7 @@ export function computeScsPayloadDelta(
   };
 }
 
-function clampValuePreview(v: unknown): any {
+function clampValuePreview(v: unknown): unknown {
   if (v === null || v === undefined || typeof v === 'number' || typeof v === 'boolean') return v;
   if (typeof v === 'string') return v.length > 140 ? `${v.slice(0, 140)}...` : v;
   if (Array.isArray(v)) return `Array(${v.length})`;
@@ -437,13 +559,14 @@ function clampValuePreview(v: unknown): any {
   return String(v).slice(0, 80);
 }
 
-function extractScsJsonPath(input: string, jsonPath = ''): { ok: boolean; value?: any; error?: string } {
+function extractScsJsonPath(input: string, jsonPath = ''): { ok: boolean; value?: unknown; error?: string } {
   const pathStr = String(jsonPath || '').trim();
   if (!pathStr) return { ok: false, error: 'jsonPath is empty' };
-  let root: any;
+  let root: unknown;
   try {
     root = JSON.parse(input);
-  } catch {
+  } catch (err) {
+    logSwallowed('mcp-shared-context.json_path_parse', err);
     return { ok: false, error: 'SCS entry payload is not valid JSON for jsonPath extraction.' };
   }
   const tokenRe = /([^[.\]]+)|\[([^\]]+)\]/g;
@@ -470,7 +593,7 @@ function extractScsJsonPath(input: string, jsonPath = ''): { ok: boolean; value?
       }
     }
   }
-  let cur: any = root;
+  let cur: unknown = root;
   for (let i = 0; i < segments.length; i += 1) {
     const seg = segments[i];
     if (cur === null || cur === undefined) {
@@ -480,20 +603,26 @@ function extractScsJsonPath(input: string, jsonPath = ''): { ok: boolean; value?
       if (seg.key === '__proto__' || seg.key === 'constructor' || seg.key === 'prototype') {
         return { ok: false, error: `Forbidden prototype key "${seg.key}" in jsonPath "${pathStr}".` };
       }
-      if (typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, seg.key)) {
+      if (typeof cur !== 'object') {
+        return { ok: false, error: `Property "${seg.key}" not found at "${pathStr}".` };
+      }
+      const obj = cur as Record<string, unknown>;
+      if (!Object.prototype.hasOwnProperty.call(obj, seg.key)) {
+        const resField = obj.result;
         if (
           i === 0 &&
-          Object.prototype.hasOwnProperty.call(cur, 'result') &&
-          cur.result &&
-          typeof cur.result === 'object' &&
-          Object.prototype.hasOwnProperty.call(cur.result, seg.key)
+          Object.prototype.hasOwnProperty.call(obj, 'result') &&
+          resField &&
+          typeof resField === 'object' &&
+          !Array.isArray(resField) &&
+          Object.prototype.hasOwnProperty.call(resField, seg.key)
         ) {
-          cur = cur.result[seg.key];
+          cur = (resField as Record<string, unknown>)[seg.key];
           continue;
         }
         return { ok: false, error: `Property "${seg.key}" not found at "${pathStr}".` };
       }
-      cur = cur[seg.key];
+      cur = obj[seg.key];
     } else if (seg.kind === 'index') {
       if (!Array.isArray(cur)) return { ok: false, error: `Index requires array at "${pathStr}".` };
       const idx = seg.index < 0 ? cur.length + seg.index : seg.index;
@@ -538,6 +667,19 @@ export function createSharedContextStore({
   const maxRevCap = Math.max(2, Math.min(24, Number(maxRevisionsPerKey) || DEFAULT_SCS_MAX_REVISIONS_PER_KEY));
 
   const entries = new Map<string, ScsEntryRecord>();
+  const entryCounters = new Map<
+    string,
+    {
+      writesCount: number;
+      dedupHits: number;
+      pollPayloadsOffloaded: number;
+      pollDeltaHits: number;
+      pollUnchangedHits: number;
+      readsCount: number;
+      totalOriginalBytes: number;
+      totalPointerBytes: number;
+    }
+  >();
   const counters = {
     writesCount: 0,
     dedupHits: 0,
@@ -547,6 +689,23 @@ export function createSharedContextStore({
     readsCount: 0,
     totalOriginalBytes: 0,
     totalPointerBytes: 0,
+  };
+  const getOrCreateEntryCounter = (compositeKey: string) => {
+    let ec = entryCounters.get(compositeKey);
+    if (!ec) {
+      ec = {
+        writesCount: 0,
+        dedupHits: 0,
+        pollPayloadsOffloaded: 0,
+        pollDeltaHits: 0,
+        pollUnchangedHits: 0,
+        readsCount: 0,
+        totalOriginalBytes: 0,
+        totalPointerBytes: 0,
+      };
+      entryCounters.set(compositeKey, ec);
+    }
+    return ec;
   };
 
   if (initialSnapshot && typeof initialSnapshot === 'object' && initialSnapshot.entries) {
@@ -615,8 +774,22 @@ export function createSharedContextStore({
     if (typeof onMutate === 'function') {
       try {
         onMutate(exportSnapshot());
-      } catch {}
+      } catch (err) {
+        logSwallowed('mcp-shared-context.on_mutate', err);
+      }
     }
+  };
+
+  const resetCounters = () => {
+    entryCounters.clear();
+    counters.writesCount = 0;
+    counters.dedupHits = 0;
+    counters.pollPayloadsOffloaded = 0;
+    counters.pollDeltaHits = 0;
+    counters.pollUnchangedHits = 0;
+    counters.readsCount = 0;
+    counters.totalOriginalBytes = 0;
+    counters.totalPointerBytes = 0;
   };
 
   const setLruEntry = (compositeKey: string, rec: ScsEntryRecord) => {
@@ -626,6 +799,7 @@ export function createSharedContextStore({
       const oldest = entries.keys().next().value;
       if (oldest === undefined) break;
       entries.delete(oldest);
+      entryCounters.delete(oldest);
     }
   };
 
@@ -665,9 +839,13 @@ export function createSharedContextStore({
 
     const { serialized, parsedJson, digestInput } = serializePayload(payload);
     const sha256 = sha256HexSync(digestInput);
-    const bytes = serialized.length;
+    const bytes = utf8ByteLength(serialized);
     const nowIso = new Date().toISOString();
-    const status = clampStr(meta.status || (parsedJson?.status ?? ''), 48);
+    const parsedObj =
+      parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)
+        ? (parsedJson as Record<string, unknown>)
+        : null;
+    const status = clampStr(meta.status || (parsedObj?.status ?? ''), 48);
     const summary = buildPayloadSummary(serialized, parsedJson, status);
 
     let existing = entries.get(compositeKey) || null;
@@ -814,7 +992,7 @@ export function createSharedContextStore({
       status: pointer.status,
       delta: pointer.delta.summary,
     });
-    pointer.pointerBytes = compactPointerStr.length;
+    pointer.pointerBytes = utf8ByteLength(compactPointerStr);
 
     counters.writesCount += 1;
     if (dedupHit) counters.dedupHits += 1;
@@ -825,6 +1003,17 @@ export function createSharedContextStore({
     }
     counters.totalOriginalBytes += bytes;
     counters.totalPointerBytes += pointer.pointerBytes;
+
+    const ec = getOrCreateEntryCounter(compositeKey);
+    ec.writesCount += 1;
+    if (dedupHit) ec.dedupHits += 1;
+    if (scope === 'task_poll') {
+      ec.pollPayloadsOffloaded += 1;
+      if (unchanged) ec.pollUnchangedHits += 1;
+      else if (currentRevNum > 1) ec.pollDeltaHits += 1;
+    }
+    ec.totalOriginalBytes += bytes;
+    ec.totalPointerBytes += pointer.pointerBytes;
 
     const bytesSaved = Math.max(0, bytes - pointer.pointerBytes);
     emitMutate();
@@ -841,25 +1030,26 @@ export function createSharedContextStore({
     };
   };
 
-  const findEntry = (uriOrKey = ''): { entry: ScsEntryRecord | null; requestedRev: number | null; error?: string } => {
+  const findEntry = (uriOrKey = ''): { key: string; entry: ScsEntryRecord | null; requestedRev: number | null; error?: string } => {
     const clean = String(uriOrKey || '').trim();
-    if (!clean) return { entry: null, requestedRev: null, error: 'Missing scs:// URI or key.' };
+    if (!clean) return { key: '', entry: null, requestedRev: null, error: 'Missing scs:// URI or key.' };
     if (clean.toLowerCase().startsWith('scs://')) {
       const parsed = parseScsUri(clean);
-      if (!parsed.ok) return { entry: null, requestedRev: null, error: parsed.error };
+      if (!parsed.ok) return { key: '', entry: null, requestedRev: null, error: parsed.error };
       const compositeKey = `${parsed.scope}/${parsed.entryKey}`;
       const hit = entries.get(compositeKey) || null;
-      if (!hit) return { entry: null, requestedRev: parsed.revision, error: `SCS entry "${parsed.uri}" not found.` };
-      return { entry: hit, requestedRev: parsed.revision };
+      if (!hit) return { key: '', entry: null, requestedRev: parsed.revision, error: `SCS entry "${parsed.uri}" not found.` };
+      return { key: compositeKey, entry: hit, requestedRev: parsed.revision };
     }
     for (const sc of VALID_SCOPES) {
-      const candidate = entries.get(`${sc}/${sanitizeSegment(clean, clean, 96)}`);
-      if (candidate) return { entry: candidate, requestedRev: null };
+      const compositeKey = `${sc}/${sanitizeSegment(clean, clean, 96)}`;
+      const candidate = entries.get(compositeKey);
+      if (candidate) return { key: compositeKey, entry: candidate, requestedRev: null };
     }
     const direct = entries.get(clean) || null;
     return direct
-      ? { entry: direct, requestedRev: null }
-      : { entry: null, requestedRev: null, error: `SCS key "${clean}" not found.` };
+      ? { key: clean, entry: direct, requestedRev: null }
+      : { key: '', entry: null, requestedRev: null, error: `SCS key "${clean}" not found.` };
   };
 
   const read = (
@@ -897,7 +1087,13 @@ export function createSharedContextStore({
       return { ok: false, error: `Revision v${revNum} not retained in SCS for "${rec.uri}".` };
     }
 
+    // Promote on read so Map iteration order reflects true LRU eviction (SCS-03).
+    if (found.key && entries.has(found.key)) {
+      entries.delete(found.key);
+      entries.set(found.key, rec);
+    }
     counters.readsCount += 1;
+    getOrCreateEntryCounter(found.key || `${rec.scope}/${rec.entryKey}`).readsCount += 1;
     let deltaFromRev: ScsDeltaSummary | null = null;
     if (Number.isInteger(opts.fromRevision) && Number(opts.fromRevision) > 0) {
       const baseRev = rec.revisions.find(r => r.revision === Number(opts.fromRevision));
@@ -915,7 +1111,7 @@ export function createSharedContextStore({
 
     let mode = 'full_window';
     let contentText = revRec.serialized;
-    let parsedValue: any = undefined;
+    let parsedValue: unknown = undefined;
 
     if (opts.jsonPath) {
       const jp = extractScsJsonPath(revRec.serialized, opts.jsonPath);
@@ -1048,7 +1244,7 @@ export function createSharedContextStore({
   const list = ({ scope = '', limit = 50 }: { scope?: string; limit?: number } = {}) => {
     const cleanScope = scope ? normalizeScope(scope) : '';
     const cap = Math.max(1, Math.min(200, Number(limit) || 50));
-    const items: any[] = [];
+    const items: ScsListItem[] = [];
     const order = Array.from(entries.keys());
     for (let i = order.length - 1; i >= 0; i -= 1) {
       const rec = entries.get(order[i]);
@@ -1114,16 +1310,30 @@ export function createSharedContextStore({
       if (!rec || (cleanScope && rec.scope !== cleanScope)) continue;
       entries.delete(k);
       removed += 1;
+      if (cleanScope) {
+        const ec = entryCounters.get(k);
+        if (ec) {
+          counters.writesCount = Math.max(0, counters.writesCount - ec.writesCount);
+          counters.dedupHits = Math.max(0, counters.dedupHits - ec.dedupHits);
+          counters.pollPayloadsOffloaded = Math.max(0, counters.pollPayloadsOffloaded - ec.pollPayloadsOffloaded);
+          counters.pollDeltaHits = Math.max(0, counters.pollDeltaHits - ec.pollDeltaHits);
+          counters.pollUnchangedHits = Math.max(0, counters.pollUnchangedHits - ec.pollUnchangedHits);
+          counters.readsCount = Math.max(0, counters.readsCount - ec.readsCount);
+          counters.totalOriginalBytes = Math.max(0, counters.totalOriginalBytes - ec.totalOriginalBytes);
+          counters.totalPointerBytes = Math.max(0, counters.totalPointerBytes - ec.totalPointerBytes);
+          entryCounters.delete(k);
+        } else {
+          // Fallback for entries restored from a snapshot without per-entry counters (SCS-02).
+          const revBytes = rec.revisions.reduce((sum, r) => sum + (Number(r.bytes) || 0), 0);
+          counters.writesCount = Math.max(0, counters.writesCount - Math.max(0, Number(rec.hitCount) || 0));
+          counters.pollPayloadsOffloaded = Math.max(0, counters.pollPayloadsOffloaded - Math.max(0, Number(rec.pollCount) || 0));
+          counters.pollUnchangedHits = Math.max(0, counters.pollUnchangedHits - Math.max(0, Number(rec.unchangedPollCount) || 0));
+          counters.totalOriginalBytes = Math.max(0, counters.totalOriginalBytes - revBytes);
+        }
+      }
     }
-    if (!cleanScope) {
-      counters.writesCount = 0;
-      counters.dedupHits = 0;
-      counters.pollPayloadsOffloaded = 0;
-      counters.pollDeltaHits = 0;
-      counters.pollUnchangedHits = 0;
-      counters.readsCount = 0;
-      counters.totalOriginalBytes = 0;
-      counters.totalPointerBytes = 0;
+    if (!cleanScope || entries.size === 0) {
+      resetCounters();
     }
     emitMutate();
     return { ok: true, removed };

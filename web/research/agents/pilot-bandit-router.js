@@ -179,6 +179,61 @@ export function solveLinearSystem(A, b) {
     }
     return aug.map(row => row[n]);
 }
+/**
+ * Exact Gauss-Jordan inversion for small d x d (d = 8) SPD matrices.
+ */
+export function invertSpdMatrix(A, dim, regLambda = 1.0) {
+    const n = Math.max(1, Math.trunc(dim));
+    const aug = new Array(n);
+    for (let r = 0; r < n; r++) {
+        const row = new Array(n * 2).fill(0);
+        const off = r * n;
+        for (let c = 0; c < n; c++)
+            row[c] = Number(A[off + c] || 0);
+        row[n + r] = 1;
+        aug[r] = row;
+    }
+    for (let col = 0; col < n; col++) {
+        let pivotRow = col;
+        let pivotAbs = Math.abs(aug[col][col]);
+        for (let r = col + 1; r < n; r++) {
+            const val = Math.abs(aug[r][col]);
+            if (val > pivotAbs) {
+                pivotAbs = val;
+                pivotRow = r;
+            }
+        }
+        if (pivotRow !== col) {
+            const tmp = aug[col];
+            aug[col] = aug[pivotRow];
+            aug[pivotRow] = tmp;
+        }
+        if (Math.abs(aug[col][col]) < 1e-9) {
+            return makeIdentityMatrix(n, 1 / Math.max(1e-4, Number(regLambda) || 1.0));
+        }
+        const diag = aug[col][col];
+        for (let c = 0; c < n * 2; c++)
+            aug[col][c] /= diag;
+        for (let r = 0; r < n; r++) {
+            if (r === col)
+                continue;
+            const factor = aug[r][col];
+            if (factor === 0)
+                continue;
+            for (let c = 0; c < n * 2; c++) {
+                aug[r][c] -= factor * aug[col][c];
+            }
+        }
+    }
+    const out = new Array(n * n);
+    for (let r = 0; r < n; r++) {
+        const off = r * n;
+        for (let c = 0; c < n; c++) {
+            out[off + c] = aug[r][n + c];
+        }
+    }
+    return out;
+}
 export function normalizeModelTierInfo(model, catalog = DEFAULT_PILOT_ARMS) {
     const clean = String(model || '').trim().toLowerCase();
     const list = Array.isArray(catalog) && catalog.length ? catalog : DEFAULT_PILOT_ARMS;
@@ -514,8 +569,9 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
                     continue;
                 if (Array.isArray(savedArm.A) && savedArm.A.length === dim * dim) {
                     target.A = savedArm.A.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0));
+                    target.AInv = invertSpdMatrix(target.A, dim, regLambda);
                 }
-                if (Array.isArray(savedArm.AInv) && savedArm.AInv.length === dim * dim) {
+                else if (Array.isArray(savedArm.AInv) && savedArm.AInv.length === dim * dim) {
                     target.AInv = savedArm.AInv.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0));
                 }
                 if (Array.isArray(savedArm.b) && savedArm.b.length === dim) {
@@ -537,7 +593,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
         loadState(initialState);
     const scoreArm = (arm, ctx, effectiveDual, quotaSnap, now, cscrScoreObj = null, stepRoleInfo = null) => {
         const x = ctx.vector;
-        const theta = solveLinearSystem(arm.A, arm.b);
+        const theta = matVec(arm.AInv, arm.b, dim);
         const linMean = clamp(dot(theta, x), 0, 1.15, arm.ewmaReward);
         const invX = matVec(arm.AInv, x, dim);
         const variance = Math.max(0, dot(x, invX));
@@ -790,7 +846,10 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
             }
             arm.b[r] = gamma * arm.b[r] + reward * x[r];
         }
-        arm.AInv = shermanMorrisonRankOneUpdate(arm.AInv, x, gamma, regLambda);
+        arm.AInv =
+            gamma >= 0.999999
+                ? shermanMorrisonRankOneUpdate(arm.AInv, x, 1.0, regLambda)
+                : invertSpdMatrix(arm.A, dim, regLambda);
         const ewmaAlpha = 1 - Math.min(0.9, gamma * 0.85);
         arm.pulls += 1;
         arm.discountedPulls = gamma * arm.discountedPulls + 1;

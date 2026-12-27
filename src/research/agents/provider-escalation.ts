@@ -85,7 +85,7 @@ export function validateExternalBaseUrl(rawUrl = '', fallbackUrl = ''): string {
   if (!candidate) return fallback;
   try {
     const parsed = new URL(candidate);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return fallback;
+    if (parsed.protocol !== 'https:') return fallback;
     if (parsed.username || parsed.password) return fallback;
     if (isPrivateOrLocalHost(parsed.hostname)) return fallback;
     return parsed.toString().replace(/\/+$/, '');
@@ -197,15 +197,27 @@ function lowercaseSchemaTypes(schema: unknown): unknown {
   const src = schema as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(src)) {
-    if (k === 'type' && typeof v === 'string') {
-      out[k] = v.toLowerCase();
-    } else if (k === 'properties' && v && typeof v === 'object' && !Array.isArray(v)) {
-      const props: Record<string, unknown> = {};
-      for (const [pk, pv] of Object.entries(v as Record<string, unknown>)) {
-        props[pk] = lowercaseSchemaTypes(pv);
+    if (k === 'type') {
+      if (typeof v === 'string') {
+        out[k] = v.toLowerCase();
+      } else if (Array.isArray(v)) {
+        out[k] = v.map(item => (typeof item === 'string' ? item.toLowerCase() : item));
+      } else {
+        out[k] = v;
       }
-      out[k] = props;
-    } else if (k === 'items') {
+    } else if ((k === 'properties' || k === '$defs' || k === 'definitions') && v && typeof v === 'object' && !Array.isArray(v)) {
+      const mapOut: Record<string, unknown> = {};
+      for (const [pk, pv] of Object.entries(v as Record<string, unknown>)) {
+        mapOut[pk] = lowercaseSchemaTypes(pv);
+      }
+      out[k] = mapOut;
+    } else if (k === 'anyOf' || k === 'oneOf' || k === 'allOf' || k === 'prefixItems') {
+      out[k] = Array.isArray(v) ? v.map(lowercaseSchemaTypes) : lowercaseSchemaTypes(v);
+    } else if (
+      (k === 'items' || k === 'additionalProperties' || k === 'not' || k === 'if' || k === 'then' || k === 'else') &&
+      v &&
+      typeof v === 'object'
+    ) {
       out[k] = lowercaseSchemaTypes(v);
     } else {
       out[k] = v;
@@ -223,6 +235,7 @@ export function toAnthropicMessagesPayload(opts: {
 }) {
   const messages: Array<{ role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }> = [];
   const callIdQueue: string[] = [];
+  const usedResponseIds = new Set<string>();
   let seq = 0;
 
   const pushMsg = (role: 'user' | 'assistant', block: Record<string, unknown>) => {
@@ -250,7 +263,24 @@ export function toAnthropicMessagesPayload(opts: {
           input: part.functionCall.args || {},
         });
       } else if (part?.functionResponse?.name) {
-        const id = String(part.functionResponse.id || callIdQueue.shift() || `toolu_resp_${++seq}`);
+        const explicitId = String(part.functionResponse.id || '').trim();
+        let id = explicitId;
+        if (explicitId) {
+          const qIdx = callIdQueue.indexOf(explicitId);
+          if (qIdx !== -1) callIdQueue.splice(qIdx, 1);
+        } else {
+          while (callIdQueue.length > 0) {
+            const candidate = callIdQueue.shift()!;
+            if (!usedResponseIds.has(candidate)) {
+              id = candidate;
+              break;
+            }
+          }
+          while (!id || usedResponseIds.has(id)) {
+            id = `toolu_resp_${++seq}`;
+          }
+        }
+        usedResponseIds.add(id);
         const rawResp = part.functionResponse.response;
         pushMsg('user', {
           type: 'tool_result',
@@ -269,9 +299,15 @@ export function toAnthropicMessagesPayload(opts: {
       input_schema: (lowercaseSchemaTypes(d.parameters || { type: 'object', properties: {} }) as Record<string, unknown>),
     }));
 
+  const rawMaxTok = Number(opts.maxTokens);
+  const clampedMaxTokens =
+    opts.maxTokens !== undefined && opts.maxTokens !== null && Number.isFinite(rawMaxTok)
+      ? Math.max(1, Math.min(64_000, Math.round(rawMaxTok)))
+      : 4096;
+
   return {
     model: opts.model,
-    max_tokens: Number(opts.maxTokens) || 4096,
+    max_tokens: clampedMaxTokens,
     ...(opts.systemInstruction ? { system: opts.systemInstruction } : {}),
     messages,
     ...(tools.length ? { tools } : {}),
@@ -323,6 +359,7 @@ export function toOpenAiChatPayload(opts: {
     messages.push({ role: 'system', content: opts.systemInstruction });
   }
   const callIdQueue: string[] = [];
+  const usedResponseIds = new Set<string>();
   let seq = 0;
 
   for (const turn of Array.isArray(opts.contents) ? opts.contents : []) {
@@ -351,7 +388,24 @@ export function toOpenAiChatPayload(opts: {
           messages.push({ role, content: textBuf.join('\n') });
           textBuf.length = 0;
         }
-        const id = String(part.functionResponse.id || callIdQueue.shift() || `call_resp_${++seq}`);
+        const explicitId = String(part.functionResponse.id || '').trim();
+        let id = explicitId;
+        if (explicitId) {
+          const qIdx = callIdQueue.indexOf(explicitId);
+          if (qIdx !== -1) callIdQueue.splice(qIdx, 1);
+        } else {
+          while (callIdQueue.length > 0) {
+            const candidate = callIdQueue.shift()!;
+            if (!usedResponseIds.has(candidate)) {
+              id = candidate;
+              break;
+            }
+          }
+          while (!id || usedResponseIds.has(id)) {
+            id = `call_resp_${++seq}`;
+          }
+        }
+        usedResponseIds.add(id);
         const rawResp = part.functionResponse.response;
         messages.push({
           role: 'tool',
@@ -395,7 +449,13 @@ export function fromOpenAiResponse(json: Record<string, unknown> = {}) {
   const msg = (first.message && typeof first.message === 'object' ? first.message : {}) as Record<string, unknown>;
   const text = typeof msg.content === 'string' ? msg.content : '';
   const rawCalls = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
-  const functionCalls: Array<{ id: string; name: string; args: Record<string, unknown> }> = [];
+  const functionCalls: Array<{
+    id: string;
+    name: string;
+    args: Record<string, unknown>;
+    argsParseError?: boolean;
+    rawArguments?: string;
+  }> = [];
   const parts: GeminiContentPart[] = [];
 
   if (text) parts.push({ text });
@@ -405,17 +465,29 @@ export function fromOpenAiResponse(json: Record<string, unknown> = {}) {
     const name = String(fn.name || '');
     if (!name) continue;
     let args: Record<string, unknown> = {};
+    let argsParseError = false;
+    let rawArguments: string | undefined;
     if (typeof fn.arguments === 'string' && fn.arguments.trim()) {
       try {
         const parsed = JSON.parse(fn.arguments);
-        if (parsed && typeof parsed === 'object') args = parsed as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          args = parsed as Record<string, unknown>;
+        } else {
+          argsParseError = true;
+          rawArguments = fn.arguments;
+        }
       } catch (err) {
+        argsParseError = true;
+        rawArguments = fn.arguments;
         console.warn(`[provider-escalation] Failed to parse OpenAI tool_call arguments for ${name}:`, String((err as Error)?.message || err));
       }
     }
     const id = String(call.id || `call_${functionCalls.length + 1}`);
-    functionCalls.push({ id, name, args });
-    parts.push({ functionCall: { id, name, args } });
+    const parsedCall = argsParseError
+      ? { id, name, args, argsParseError: true as const, rawArguments }
+      : { id, name, args };
+    functionCalls.push(parsedCall);
+    parts.push({ functionCall: parsedCall });
   }
   const usage = (json.usage && typeof json.usage === 'object' ? json.usage : {}) as Record<string, unknown>;
   const input = Number(usage.prompt_tokens || 0);
@@ -451,9 +523,12 @@ export async function invokeExternalProvider(opts: {
   const defaultBase = opts.provider === 'anthropic' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1';
   const base = validateExternalBaseUrl(opts.baseUrl || '', defaultBase);
   const isAnthropic = opts.provider === 'anthropic';
+  const cleanBase = isAnthropic
+    ? base.replace(/\/v1\/messages\/?$/i, '').replace(/\/v1\/?$/i, '')
+    : base.replace(/\/v1\/chat\/completions\/?$/i, '').replace(/\/v1\/?$/i, '');
   const url = isAnthropic
-    ? `${base.replace(/\/v1$/i, '')}/v1/messages`
-    : `${base.replace(/\/v1$/i, '')}/v1/chat/completions`;
+    ? `${cleanBase}/v1/messages`
+    : `${cleanBase}/v1/chat/completions`;
   const headers: Record<string, string> = isAnthropic
     ? {
         'Content-Type': 'application/json',
@@ -507,8 +582,9 @@ export function accumulateUsageMetadata(
   const input = Number.isFinite(rawInput) && rawInput > 0 ? rawInput : 0;
   const output = Number.isFinite(rawOutput) && rawOutput > 0 ? rawOutput : 0;
   const rawTotal = usage.totalTokenCount ?? usage.totalTokens ?? usage.total_tokens;
-  const parsedTotal = rawTotal !== undefined && rawTotal !== null ? Number(rawTotal) : input + output;
-  const total = Number.isFinite(parsedTotal) && parsedTotal >= 0 ? parsedTotal : input + output;
+  const sum = input + output;
+  const parsedTotal = rawTotal !== undefined && rawTotal !== null ? Number(rawTotal) : sum;
+  const total = Number.isFinite(parsedTotal) && (parsedTotal > 0 || (parsedTotal === 0 && sum === 0)) ? parsedTotal : sum;
   acc.inputTokens += input;
   acc.outputTokens += output;
   acc.totalTokens += total;
@@ -638,7 +714,8 @@ export function createAcRouterFeedbackLog(maxEntries = 400, initialEntries: AcRo
         const pool = scoped.length > 0 ? scoped : keyMatches;
         const attempts = pool.length;
         const wins = pool.filter(e => e.pass).length;
-        const passRate = attempts > 0 ? wins / attempts : 0.5;
+        // Laplace / Beta(1, 1) smoothing: 99/100 beats 1/1 and 0/0 prior (0.5) beats 0/1 (0.333).
+        const passRate = (wins + 1) / (attempts + 2);
         return { cand, attempts, passRate, idx };
       });
       scored.sort((a, b) => {

@@ -43,4 +43,10 @@ export * from './self-healing.js';
 export * from './procut-pruning.js';
 export * from './provider-escalation.js';
 export * from './observation-masking.js';
-
+export {
+  FOCUS_TRIGGER_TOOL_RE,
+  normalizeHarnessInputTurns,
+  mergeHarnessToolDeclarations,
+  estimateHarnessPromptChars,
+  buildManagedLoopStepMeta,
+} from './harness-wrappers.js';

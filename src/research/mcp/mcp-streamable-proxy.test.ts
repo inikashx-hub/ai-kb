@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PROXY_EXECUTION_TIERS,
+  classifyMcpToolAccess,
   createJsonRpcIdMultiplexer,
   formatUnifiedProxyResponse,
   normalizeProxyExecutionTier,
@@ -188,3 +189,63 @@ test('parseUnifiedProxyRequest normalizes JSON-RPC, REST shorthand, and batches 
   assert.equal((resp as any).id, 10);
   assert.equal((resp as any).result._meta.executionTier, 'direct');
 });
+
+test('P1 regression PX-01/PX-02/CC-01: write-before-read classification, deny enforcement, and timeout clamping', async () => {
+  assert.equal(classifyMcpToolAccess({ name: 'get_and_delete' }), 'write');
+  assert.equal(classifyMcpToolAccess({ name: 'read_record_update' }), 'write');
+  assert.equal(classifyMcpToolAccess({ name: 'delete_repo' }), 'write');
+  assert.equal(classifyMcpToolAccess({ name: 'list_notes' }), 'read');
+
+  const blocked = resolveProxyExecutionPlan({
+    connector: { id: 'gh', name: 'GH', writePolicy: 'deny', proxyExecutionTier: 'direct' },
+    method: 'tools/call',
+    rawToolName: 'delete_repo',
+    toolMeta: { name: 'delete_repo' },
+  });
+  assert.equal(blocked.decision, 'block');
+
+  const blockedCompound = resolveProxyExecutionPlan({
+    connector: { id: 'gh', name: 'GH', writePolicy: 'deny', proxyExecutionTier: 'direct' },
+    method: 'tools/call',
+    rawToolName: 'get_and_delete',
+  });
+  assert.equal(blockedCompound.decision, 'block');
+
+  // timeoutMs > 2^31-1 must clamp instead of overflowing Node setTimeout to 1ms
+  const mux = createJsonRpcIdMultiplexer();
+  let timedOutEarly = false;
+  const p = mux.register(1, { method: 'slow_op', timeoutMs: 3_000_000_000 });
+  p.catch(() => {
+    timedOutEarly = true;
+  });
+  await new Promise(resolve => setTimeout(resolve, 35));
+  assert.equal(timedOutEarly, false);
+  assert.equal(mux.size(), 1);
+  mux.rejectAll('cleanup');
+  await assert.rejects(p, /cleanup/);
+});
+
+test('P2 regression PX-03: parseUnifiedProxyRequest rejects batches over 20 items with -32600', () => {
+  const batch20 = Array.from({ length: 20 }, (_, i) => ({
+    jsonrpc: '2.0',
+    id: i + 1,
+    method: 'tools/list',
+    params: {},
+  }));
+  const ok20 = parseUnifiedProxyRequest(batch20);
+  assert.equal(ok20.ok, true);
+  assert.equal(ok20.items.length, 20);
+
+  const batch25 = Array.from({ length: 25 }, (_, i) => ({
+    jsonrpc: '2.0',
+    id: i + 1,
+    method: 'tools/list',
+    params: {},
+  }));
+  const err25 = parseUnifiedProxyRequest(batch25);
+  assert.equal(err25.ok, false);
+  assert.equal(err25.isBatch, true);
+  assert.equal(err25.items.length, 0);
+  assert.equal(err25.error?.code, -32600);
+});
+

@@ -13,6 +13,7 @@ import { buildOrUpdateContextGraph, normalizeContextGraph, selectContextFromGrap
 import { normalizeFocusState } from './focus-compression.js';
 import { computePrefixHash61, deduplicateConversationContextTurns, normalizeContextPilotIndex, } from './contextpilot.js';
 import { normalizeSelfHealingState } from './self-healing.js';
+import { logSwallowed } from '../error-log.js';
 import { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TIMEOUT_MS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DEFAULT_MAX_CONTEXT_INPUT_TOKENS, DEFAULT_OFFLOAD_THRESHOLD_BYTES, DEFAULT_REPEAT_THRESHOLD, DEFAULT_REPEAT_WINDOW_ROUNDS, DEFAULT_WORKER_ALARM_DELAY_MS, DEFAULT_WORKER_SLICE_ROUNDS, DTOC_TOOL_NAME, FREE_COMPACTION_MODELS, KNOWLEDGE_TRIAGE_TIERS, READ_RUN_ARTIFACT_DECLARATION, RESTORE_TOOL_OUTPUT_DECLARATION, applyKnowledgeTriageToTurns, applyRollingCompaction, buildDeterministicFallbackSummary, buildRollingSummaryPrompt, buildToolCallSignature, captureFoldedToolOutputsAsPlaceholders, classifyKnowledgeTriageTier, compactLoopContents, compressToolOutputsToPlaceholders, createDtocPointerForPayload, createRepeatCallDetector, decomposeEvidenceToRecord, estimateLoopContentsBytes, estimateTextTokens, estimateTurnTokens, evaluateRepeatToolCalls, formatStructuredFailureRecord, isDtocTool, normalizeDtocState, normalizeRepeatHistory, offloadLargeToolOutputs, renderDtocCompactionManifest, renderEvidenceRecordsSection, resolveDtocRestoration, shouldCompactLoopHistory, stableJsonArgs, DEFAULT_CYCLE_WINDOW_ROUNDS, DEFAULT_ERROR_STAGNATION_THRESHOLD, DEFAULT_LOW_GAIN_PATIENCE_ROUNDS, buildOutcomeErrorSignature, computeToolOutcomeEvidenceFingerprint, createGroundedProgressTracker, createLowGainStopTracker, createSharedRunStepBudget, createTerminationLagGuard, detectCallCycle, detectVerificationPass, normalizeLoopGuardState, withSynthesisStopNote, unwrapMessagesContainer, wrapMessagesContainer, } from './agent-loop-compaction.js';
 export { COMPACTION_FALLBACK_MODEL, DECLASSIFY_RUN_ARTIFACT_DECLARATION, DEFAULT_COMPACTION_BYTE_THRESHOLD, DEFAULT_COMPACTION_MODEL, DEFAULT_COMPACTION_RECENT_TURNS, DEFAULT_COMPACTION_TIMEOUT_MS, DEFAULT_COMPACTION_TURN_THRESHOLD, DEFAULT_DTOC_COMPACT_THRESHOLD_BYTES, DEFAULT_MAX_CONTEXT_INPUT_TOKENS, DEFAULT_OFFLOAD_THRESHOLD_BYTES, DEFAULT_REPEAT_THRESHOLD, DEFAULT_REPEAT_WINDOW_ROUNDS, DEFAULT_WORKER_ALARM_DELAY_MS, DEFAULT_WORKER_SLICE_ROUNDS, DTOC_TOOL_NAME, FREE_COMPACTION_MODELS, KNOWLEDGE_TRIAGE_TIERS, READ_RUN_ARTIFACT_DECLARATION, RESTORE_TOOL_OUTPUT_DECLARATION, applyKnowledgeTriageToTurns, applyRollingCompaction, buildDeterministicFallbackSummary, buildRollingSummaryPrompt, buildToolCallSignature, captureFoldedToolOutputsAsPlaceholders, classifyKnowledgeTriageTier, compactLoopContents, compressToolOutputsToPlaceholders, createDtocPointerForPayload, createRepeatCallDetector, decomposeEvidenceToRecord, estimateLoopContentsBytes, estimateTextTokens, estimateTurnTokens, evaluateRepeatToolCalls, formatStructuredFailureRecord, isDtocTool, normalizeDtocState, normalizeRepeatHistory, offloadLargeToolOutputs, renderDtocCompactionManifest, renderEvidenceRecordsSection, resolveDtocRestoration, DEFAULT_CYCLE_WINDOW_ROUNDS, DEFAULT_ERROR_STAGNATION_THRESHOLD, DEFAULT_LOW_GAIN_PATIENCE_ROUNDS, buildOutcomeErrorSignature, computeToolOutcomeEvidenceFingerprint, createGroundedProgressTracker, createLowGainStopTracker, createSharedRunStepBudget, createTerminationLagGuard, detectCallCycle, detectVerificationPass, normalizeLoopGuardState, withSynthesisStopNote, shouldCompactLoopHistory, stableJsonArgs, };
 function normalizeRawChatMessage(m = {}, maxPartChars = 24000) {
@@ -253,37 +254,45 @@ export function assembleTokenBudgetedMessages(rawMessages = [], { maxTokens = DE
     runningTokens += summaryTokens;
     // COMA: reserve tokens for middle trusted_policy turns BEFORE allocating tail window
     const midPolicyIndices = comaPartition.trustedPolicyIndices.filter(idx => idx > 0);
+    const midPolicyIndexSet = new Set(midPolicyIndices);
     const midPolicyTokens = midPolicyIndices.reduce((s, idx) => s + (perTurnTokens[idx] || 0), 0);
     runningTokens += midPolicyTokens;
     let startIdx = normalized.length - 1;
-    let tailTokens = perTurnTokens[startIdx];
+    // Trusted policy indices are already reserved in midPolicyTokens; avoid double-counting them in tailTokens
+    let tailTokens = midPolicyIndexSet.has(startIdx) ? 0 : perTurnTokens[startIdx];
     let untrustedTailTokens = comaPartition.classifications[startIdx]?.isUntrustedExternal ? perTurnTokens[startIdx] : 0;
     while (startIdx > 1) {
         const candIdx = startIdx - 1;
-        const nextTokens = perTurnTokens[candIdx];
+        const isCandMidPolicy = midPolicyIndexSet.has(candIdx);
+        const nextTokens = isCandMidPolicy ? 0 : perTurnTokens[candIdx];
         const isCandUntrusted = Boolean(comaPartition.classifications[candIdx]?.isUntrustedExternal);
         if (runningTokens + tailTokens + nextTokens > budgetCap) {
             break;
         }
-        if (isCandUntrusted && untrustedTailTokens + nextTokens > comaBudgets.untrustedMaxTokens) {
+        if (isCandUntrusted && untrustedTailTokens + perTurnTokens[candIdx] > comaBudgets.untrustedMaxTokens) {
             break;
         }
         startIdx = candIdx;
         tailTokens += nextTokens;
         if (isCandUntrusted)
-            untrustedTailTokens += nextTokens;
+            untrustedTailTokens += perTurnTokens[candIdx];
     }
     const isFnRespTurn = (t) => Array.isArray(t?.parts) && t.parts.some((p) => Boolean(p?.functionResponse));
     const isFnCallTurn = (t) => Array.isArray(t?.parts) && t.parts.some((p) => Boolean(p?.functionCall));
     if (startIdx > 1 && isFnRespTurn(normalized[startIdx])) {
+        const prevIdx = startIdx - 1;
+        const prevTokens = midPolicyIndexSet.has(prevIdx) ? 0 : perTurnTokens[prevIdx];
         if (startIdx > 1 &&
-            isFnCallTurn(normalized[startIdx - 1]) &&
-            runningTokens + tailTokens + perTurnTokens[startIdx - 1] <= budgetCap) {
-            startIdx -= 1;
-            tailTokens += perTurnTokens[startIdx];
+            isFnCallTurn(normalized[prevIdx]) &&
+            runningTokens + tailTokens + prevTokens <= budgetCap) {
+            startIdx = prevIdx;
+            tailTokens += prevTokens;
         }
         else {
             while (startIdx < normalized.length - 1 && isFnRespTurn(normalized[startIdx])) {
+                if (!midPolicyIndexSet.has(startIdx)) {
+                    tailTokens = Math.max(0, tailTokens - perTurnTokens[startIdx]);
+                }
                 startIdx += 1;
             }
         }
@@ -395,16 +404,23 @@ export function assembleTokenBudgetedMessages(rawMessages = [], { maxTokens = DE
 }
 async function runBoundedSummarize(fn, timeoutMs) {
     const capMs = Math.max(50, Math.min(DEFAULT_COMPACTION_TIMEOUT_MS, Number(timeoutMs) || 8000));
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
     let timer = null;
     try {
         const timeoutPromise = new Promise((_, reject) => {
             timer = setTimeout(() => {
+                if (controller && !controller.signal.aborted) {
+                    controller.abort();
+                }
                 const err = new Error(`ReCAP bounded compaction timeout after ${capMs}ms`);
                 err.name = 'CompactionTimeoutError';
                 reject(err);
             }, capMs);
         });
-        return await Promise.race([Promise.resolve().then(fn), timeoutPromise]);
+        return await Promise.race([
+            Promise.resolve().then(() => fn(controller?.signal)),
+            timeoutPromise,
+        ]);
     }
     finally {
         if (timer)
@@ -649,7 +665,8 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
                 try {
                     return sum + JSON.stringify(t).length;
                 }
-                catch {
+                catch (err) {
+                    logSwallowed('agent-loop:estimateDroppedTurnBytes', err);
                     return sum + 256;
                 }
             }, 0);
@@ -675,12 +692,13 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
                         creditCost: 1,
                         byteWeight: droppedBytes,
                         quotaSpec: { kind: 'compaction', model: DEFAULT_COMPACTION_MODEL },
-                        computeFn: () => runBoundedSummarize(async () => {
+                        computeFn: () => runBoundedSummarize(async (signal) => {
                             const res = await summarizeFn({
                                 prompt,
                                 models: FREE_COMPACTION_MODELS,
                                 summaryKey: summaryThunkKey,
                                 creditKey: `compaction:${summaryThunkKey}`,
+                                signal,
                             });
                             if (typeof res === 'string') {
                                 const txt = res.trim();
@@ -704,7 +722,8 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
                         compactorModel = 'recap-context-graph';
                     }
                 }
-                catch {
+                catch (err) {
+                    logSwallowed('agent-loop:compactionSummarizeRecap', err);
                     llmFallbackToRecap = true;
                     compactorModel = 'recap-context-graph';
                 }
@@ -745,12 +764,13 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
                         creditCost: 1,
                         byteWeight: check.totalBytes,
                         quotaSpec: { kind: 'compaction', model: DEFAULT_COMPACTION_MODEL },
-                        computeFn: () => runBoundedSummarize(async () => {
+                        computeFn: () => runBoundedSummarize(async (signal) => {
                             const res = await summarizeFn({
                                 prompt,
                                 models: FREE_COMPACTION_MODELS,
                                 summaryKey: summaryThunkKey,
                                 creditKey: `compaction:${summaryThunkKey}`,
+                                signal,
                             });
                             if (typeof res === 'string') {
                                 const txt = res.trim();
@@ -761,7 +781,7 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
                                 return txt ? { text: txt, model: String(res.model || DEFAULT_COMPACTION_MODEL) } : null;
                             }
                             return null;
-                        }, Math.max(compactionTimeoutMs || 0, DEFAULT_COMPACTION_TIMEOUT_MS)),
+                        }, compactionTimeoutMs),
                     });
                     summaryThunkHit = Boolean(sumOut.hit);
                     compactionCreditCharged = Number(sumOut.creditCharged || 0);
@@ -770,7 +790,8 @@ export async function prepareCompactedLoopContext({ contents = [], contentsSeq =
                         compactorModel = String(sumOut.value.model || DEFAULT_COMPACTION_MODEL);
                     }
                 }
-                catch {
+                catch (err) {
+                    logSwallowed('agent-loop:compactionSummarizeFallback', err);
                     llmFallbackToRecap = true;
                 }
             }
@@ -1011,9 +1032,9 @@ export function buildLoopCheckpoint({ jobId = '', runId = '', kind = 'chat', thr
         ...(racState ? { racState: normalizeRacState(racState, { runId, sessionId: threadId, workspaceId, isAutonomous }) } : {}),
         ...(selfHealingState ? { selfHealingState: normalizeSelfHealingState(selfHealingState) } : {}),
         ...(compactionState && typeof compactionState === 'object' ? { compactionState } : {}),
-        toolCalls: Array.isArray(rawToolCalls) ? rawToolCalls.slice(0, 48).map((t) => ({ ...t })) : [],
-        traceSteps: Array.isArray(rawTraceSteps) ? rawTraceSteps.slice(0, 60).map((s) => ({ ...s })) : [],
-        addedSources: Array.isArray(addedSources) ? addedSources.slice(0, 32).map((s) => ({ ...s })) : [],
+        toolCalls: Array.isArray(rawToolCalls) ? rawToolCalls.slice(-48).map((t) => ({ ...t })) : [],
+        traceSteps: Array.isArray(rawTraceSteps) ? rawTraceSteps.slice(-60).map((s) => ({ ...s })) : [],
+        addedSources: Array.isArray(addedSources) ? addedSources.slice(-32).map((s) => ({ ...s })) : [],
         recentCallSignatures: normalizeRepeatHistory(recentCallSignatures),
         ...(normalizedLoopGuard ? { loopGuardState: normalizedLoopGuard } : {}),
         workspaceId: String(workspaceId || 'default'),
@@ -1032,8 +1053,9 @@ export function buildLoopCheckpoint({ jobId = '', runId = '', kind = 'chat', thr
 /**
  * Plan Worker slice execution (defaults to 1-2 rounds per waitUntil slice + 50ms alarm).
  */
-export function planWorkerSliceExecution({ round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, roundsExecutedInSlice = 0, sliceRounds = DEFAULT_WORKER_SLICE_ROUNDS, alarmDelayMs = DEFAULT_WORKER_ALARM_DELAY_MS, nowMs = Date.now(), } = {}) {
-    const clampedSlice = Math.max(1, Math.min(2, clampSliceRounds(sliceRounds, DEFAULT_WORKER_SLICE_ROUNDS)));
+export function planWorkerSliceExecution({ round = 0, maxRounds = DEFAULT_MAX_RUN_STEPS, roundsExecutedInSlice = 0, sliceRounds = DEFAULT_WORKER_SLICE_ROUNDS, maxSliceRounds = DEFAULT_WORKER_SLICE_ROUNDS, alarmDelayMs = DEFAULT_WORKER_ALARM_DELAY_MS, nowMs = Date.now(), } = {}) {
+    const effectiveMaxSlice = clampSliceRounds(maxSliceRounds, DEFAULT_WORKER_SLICE_ROUNDS);
+    const clampedSlice = Math.max(1, Math.min(effectiveMaxSlice, clampSliceRounds(sliceRounds, DEFAULT_WORKER_SLICE_ROUNDS)));
     const plan = planNextRunSlice({
         currentRound: round,
         maxSteps: maxRounds,

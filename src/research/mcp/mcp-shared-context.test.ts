@@ -196,3 +196,73 @@ test('SharedContextStore blocks prototype-chain jsonPath lookups and preserves L
   assert.equal(store.read('doc_2').ok, false);
   assert.equal(store.read('doc_9').ok, true);
 });
+
+test('P1 regression SCS-04: oversized JSON payloads stay valid and queryable via jsonPath', () => {
+  const store = createSharedContextStore({ workspaceId: 'ws_big' });
+  const bigObj = {
+    items: Array.from({ length: 3000 }, (_, i) => ({
+      id: i,
+      text: 'constitutional law study card payload '.repeat(2),
+    })),
+  };
+  const written = store.write('big_json', bigObj);
+  const jp = store.read(written.pointer.uri, { jsonPath: 'items[0].id' });
+  assert.equal(jp.ok, true);
+  assert.equal(jp.value, 0);
+  const full = store.read(written.pointer.uri, { maxChars: 32_000 });
+  assert.equal(full.ok, true);
+  assert.ok(written.bytesOriginal <= 240_000);
+});
+
+test('P2 regression CC-03/SCS-01/SCS-02: lowercase tool schema types, UTF-8 byte counting, and scoped clear counters', () => {
+  // CC-03: lowercase JSON Schema types
+  assert.equal(SCS_READ_TOOL_DECLARATION.parameters.type, 'object');
+  assert.equal(SCS_READ_TOOL_DECLARATION.parameters.properties.uri.type, 'string');
+  assert.equal(SCS_READ_TOOL_DECLARATION.parameters.properties.startLine.type, 'integer');
+
+  // SCS-01: Devanagari/emoji payloads count UTF-8 bytes instead of UTF-16 code units
+  const store = createSharedContextStore({ workspaceId: 'ws_utf8' });
+  const hindiText = 'भारत का संविधान '.repeat(20);
+  const w1 = store.write('hindi_note', { text: hindiText }, { scope: 'mcp_tool' });
+  const expectedUtf8Bytes = new TextEncoder().encode(JSON.stringify({ text: hindiText }, null, 2)).byteLength;
+  assert.equal(w1.bytesOriginal, expectedUtf8Bytes);
+  assert.ok(w1.bytesOriginal > hindiText.length);
+
+  // SCS-02: scoped clear adjusts aggregate counters
+  const w2 = store.write('ctx_note', { msg: 'hello' }, { scope: 'context' });
+  assert.equal(store.getStats().entriesCount, 2);
+  assert.equal(store.getStats().writesCount, 2);
+  store.read(w1.pointer.uri);
+  assert.equal(store.getStats().readsCount, 1);
+
+  store.clear('mcp_tool');
+  const afterPartial = store.getStats();
+  assert.equal(afterPartial.entriesCount, 1);
+  assert.equal(afterPartial.writesCount, 1);
+  assert.equal(afterPartial.readsCount, 0);
+  assert.equal(afterPartial.totalOriginalBytes, w2.bytesOriginal);
+
+  store.clear('context');
+  const afterAll = store.getStats();
+  assert.equal(afterAll.entriesCount, 0);
+  assert.equal(afterAll.writesCount, 0);
+  assert.equal(afterAll.totalOriginalBytes, 0);
+  assert.equal(afterAll.totalPointerBytes, 0);
+});
+
+test('P3 regression SCS-03: read() promotes entry so eviction is true LRU rather than FIFO-by-write', () => {
+  const store = createSharedContextStore({ workspaceId: 'ws_true_lru', maxEntries: 8 });
+  for (let i = 0; i < 8; i += 1) {
+    store.write(`k${i}`, { idx: i }, { scope: 'context' });
+  }
+  // Read k0 twice so it becomes most recently used
+  assert.equal(store.read('k0').ok, true);
+  assert.equal(store.read('k0').ok, true);
+  // Adding k8 must evict k1 (least recently used), retaining k0
+  store.write('k8', { idx: 8 }, { scope: 'context' });
+  assert.equal(store.getStats().entriesCount, 8);
+  assert.equal(store.read('k0').ok, true);
+  assert.equal(store.read('k1').ok, false);
+  assert.equal(store.read('k8').ok, true);
+});
+

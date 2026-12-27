@@ -122,10 +122,21 @@ import {
   createAcRouterFeedbackLog,
   accumulateUsageMetadata,
   normalizeRunStepRecord,
+  wrapExecuteCallBatchWithSpeculativeCache,
+  toAnthropicMessagesPayload,
+  toOpenAiChatPayload,
+  fromOpenAiResponse,
+  invokeExternalProvider,
+  planWorkerSliceExecution,
+  FOCUS_TRIGGER_TOOL_RE,
+  normalizeHarnessInputTurns,
+  mergeHarnessToolDeclarations,
+  estimateHarnessPromptChars,
+  buildManagedLoopStepMeta,
 } from './index.js';
 import { planIdlePrewarmBatch, computeIdlePrewarmBudget } from '../workspace/duet/duet-routines.js';
 import { buildApprovalPushPayload } from '../workspace/duet/duet-push.js';
-import { buildMutatingToolPreviewReceipt } from '../security/structural-policy.js';
+import { buildMutatingToolPreviewReceipt, computeArgDigestSha256Async } from '../security/structural-policy.js';
 
 test('run-state transitions, queue admission, and slice planner work deterministically', () => {
   assert.equal(canTransitionRunState('queued', 'running'), true);
@@ -3750,6 +3761,602 @@ test('P3: edge bounds for feedback log capping, partial NaN usage, zero queueSeq
   assert.ok(Number.isFinite(st.overloadedFallbackModels?.['gemini-3.8-flash']));
   assert.ok((st.overloadedFallbackModels?.['gemini-3.8-flash'] ?? 0) <= nowMs + 120_000);
 });
+
+test('Phase 7 P1: AR-01 approval arg tamper cannot be bypassed with self-computed argDigestSha256 without confirmEditedArgs', async () => {
+  const lockedArgs = { to: 'alice@example.com', amount: 10 };
+  const tamperedArgs = { to: 'attacker@evil.example', amount: 9999 };
+  const forgedDigest = await computeArgDigestSha256Async('ws_mail_send', tamperedArgs);
+
+  const rejected = await validateAndAuthorizeToolApprovalCore({
+    pendingToolName: 'ws_mail_send',
+    pendingArgs: lockedArgs,
+    pendingAction: { requiresPasskey: false },
+    body: {
+      approved: true,
+      args: tamperedArgs,
+      argDigestSha256: forgedDigest,
+    },
+    passkeyCount: 0,
+  });
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.status, 409);
+  assert.equal(rejected.body.code, 'arg_tamper_detected');
+
+  const allowedWithConfirm = await validateAndAuthorizeToolApprovalCore({
+    pendingToolName: 'ws_mail_send',
+    pendingArgs: lockedArgs,
+    pendingAction: { requiresPasskey: false },
+    body: {
+      approved: true,
+      args: tamperedArgs,
+      argDigestSha256: forgedDigest,
+      confirmEditedArgs: true,
+    },
+    passkeyCount: 0,
+  });
+  assert.equal(allowedWithConfirm.ok, true);
+});
+
+test('Phase 7 P1: MH-01 executeCallBatch throw does not trigger LLM cascade retry or blame Gemini routers', async () => {
+  let toolExecCalls = 0;
+  let generateCalls = 0;
+  const recordedBanditFails: string[] = [];
+  const recordedCscrFails: string[] = [];
+
+  const res = await runManagedToolLoop({
+    keys: ['k1', 'k2'],
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: ['gemini-3.8-flash'],
+    banditRouter: {
+      selectModelCascade: ({ primaryModel, fallbackModels }: { primaryModel: string; fallbackModels: string[] }) => ({
+        selectedModel: primaryModel,
+        orderedModels: [primaryModel, ...fallbackModels],
+        switchedFromPrimary: false,
+        decisionReason: 'test',
+      }),
+      recordOutcome: (o: { ok?: boolean; model?: string }) => {
+        if (!o.ok && o.model) recordedBanditFails.push(o.model);
+      },
+    },
+    cscrRouter: {
+      selectAdaptiveCandidates: ({ primaryModel, fallbackModels }: { primaryModel: string; fallbackModels: string[] }) => ({
+        selectedModel: primaryModel,
+        orderedModels: [primaryModel, ...fallbackModels],
+        zPrompt: null,
+      }),
+      recordContrastiveOutcome: (o: { ok?: boolean; model?: string }) => {
+        if (!o.ok && o.model) recordedCscrFails.push(o.model);
+      },
+    },
+    contents: [{ role: 'user', parts: [{ text: 'Write note' }] }],
+    generateRound: async () => {
+      generateCalls += 1;
+      return {
+        text: '',
+        content: { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'side_effect_tool', args: { x: 1 } } }] },
+        functionCalls: [{ id: 'c1', name: 'side_effect_tool', args: { x: 1 } }],
+      };
+    },
+    executeCallBatch: async () => {
+      toolExecCalls += 1;
+      throw new Error('503 Service Unavailable - transient tool throw');
+    },
+    streamFinalAnswer: async () => 'done',
+  });
+
+  assert.equal(res.completed, false);
+  assert.equal(generateCalls, 1);
+  assert.equal(toolExecCalls, 1);
+  assert.deepEqual(recordedBanditFails, []);
+  assert.deepEqual(recordedCscrFails, []);
+});
+
+test('Phase 7 P1: HW-01 fail-closed mutating tool retry classification vs genuine read tools', async () => {
+  const mutatingTools = [
+    { name: 'mcp__gh__deploy_prod', args: { env: 'prod' } },
+    { name: 'mcp__study__log_mock_scorecard', args: { score: 85 } },
+    { name: 'ws_mail_approve', args: { draftId: 'd1' } },
+    { name: 'mcp__cms__publish_post', args: { slug: 'p1' } },
+    { name: 'mcp__custom__frobnicate', args: { x: 1 } },
+  ];
+
+  for (const tc of mutatingTools) {
+    let attempts = 0;
+    const wrapped = wrapExecuteCallBatchWithSelfHealing({
+      controller: createSelfHealingController({ backoffMs: 0 }),
+      toolDeclarations: [{ name: tc.name, parameters: { type: 'object', properties: {} } }],
+      executeCallBatch: async ({ calls }) => {
+        attempts += 1;
+        return {
+          paused: false,
+          responseParts: [
+            {
+              functionResponse: {
+                id: calls[0].id,
+                name: calls[0].name,
+                response: { result: { error: '503 Service Unavailable - transient' } },
+              },
+            },
+          ],
+          traceSteps: [],
+        };
+      },
+    });
+    await wrapped({ calls: [{ id: 'm1', name: tc.name, args: tc.args }], round: 0 });
+    assert.equal(attempts, 1, `${tc.name} must fail closed as write with 0 retries`);
+  }
+
+  let readAttempts = 0;
+  const wrappedRead = wrapExecuteCallBatchWithSelfHealing({
+    controller: createSelfHealingController({ backoffMs: 0 }),
+    toolDeclarations: [{ name: 'read_study_log', parameters: { type: 'object', properties: {} } }],
+    executeCallBatch: async ({ calls }) => {
+      readAttempts += 1;
+      return {
+        paused: false,
+        responseParts: [
+          {
+            functionResponse: {
+              id: calls[0].id,
+              name: calls[0].name,
+              response: { result: readAttempts === 1 ? { error: '503 Service Unavailable - transient' } : { ok: true, items: [] } },
+            },
+          },
+        ],
+        traceSteps: [],
+      };
+    },
+  });
+  await wrappedRead({ calls: [{ id: 'r1', name: 'read_study_log', args: { id: 's1' } }], round: 0 });
+  assert.equal(readAttempts, 2, 'read_study_log should still be classified as read and retried on transient error');
+});
+
+test('Phase 7 P1: HW-02 speculative cache never caches error/blocked results and failed writes do not invalidate cached reads', async () => {
+  const failurePayloads: Array<Record<string, unknown>> = [
+    { ok: false, data: 'transient failure' },
+    { racBlocked: true, data: 'blocked by RAC' },
+    { ifcBlocked: true, data: 'blocked by IFC' },
+    { camelBlocked: true, data: 'blocked by CaMeL' },
+    { hardBlocked: true, data: 'hard blocked' },
+    { httpStatus: 500, body: 'server err' },
+  ];
+
+  for (const payload of failurePayloads) {
+    let execCount = 0;
+    let cacheHits = 0;
+    const cache = createSpeculativeToolCache({ maxEntries: 16 });
+    const wCache = wrapExecuteCallBatchWithSpeculativeCache({
+      speculativeCache: cache,
+      workspaceId: 'ws-hw02',
+      onSpeculativeCacheHit: () => {
+        cacheHits += 1;
+      },
+      executeCallBatch: async ({ calls }) => {
+        execCount += 1;
+        return {
+          paused: false,
+          responseParts: calls.map(c => ({ functionResponse: { id: c.id, name: c.name, response: { result: payload } } })),
+          traceSteps: [],
+        };
+      },
+    });
+    await wCache({ calls: [{ id: 'c1', name: 'ws_calendar_list_events', args: { maxResults: 5 } }], round: 0 });
+    await wCache({ calls: [{ id: 'c2', name: 'ws_calendar_list_events', args: { maxResults: 5 } }], round: 1 });
+    assert.equal(execCount, 2, `failed payload ${JSON.stringify(payload)} must not be cached`);
+    assert.equal(cacheHits, 0);
+  }
+
+  // Verify successful read stays cached when a subsequent write fails, and invalidates when write succeeds
+  let hits = 0;
+  let writeResult: Record<string, unknown> = { ok: false, error: 'conflict' };
+  const sharedCache = createSpeculativeToolCache({ maxEntries: 16 });
+  const wShared = wrapExecuteCallBatchWithSpeculativeCache({
+    speculativeCache: sharedCache,
+    workspaceId: 'ws-hw02-inv',
+    onSpeculativeCacheHit: () => {
+      hits += 1;
+    },
+    executeCallBatch: async ({ calls }) => ({
+      paused: false,
+      responseParts: calls.map(c => ({
+        functionResponse: {
+          id: c.id,
+          name: c.name,
+          response: {
+            result: c.name === 'ws_calendar_list_events' ? { ok: true, events: ['e1'] } : writeResult,
+          },
+        },
+      })),
+      traceSteps: [],
+    }),
+  });
+  await wShared({ calls: [{ id: 'r1', name: 'ws_calendar_list_events', args: { maxResults: 5 } }], round: 0 });
+  await wShared({ calls: [{ id: 'w1', name: 'ws_calendar_create_event', args: { summary: 'Meet' } }], round: 1 });
+  await wShared({ calls: [{ id: 'r2', name: 'ws_calendar_list_events', args: { maxResults: 5 } }], round: 2 });
+  assert.equal(hits, 1, 'failed write must not invalidate cached read');
+
+  writeResult = { ok: true, id: 'evt_1' };
+  await wShared({ calls: [{ id: 'w2', name: 'ws_calendar_create_event', args: { summary: 'Meet' } }], round: 3 });
+  await wShared({ calls: [{ id: 'r3', name: 'ws_calendar_list_events', args: { maxResults: 5 } }], round: 4 });
+  assert.equal(hits, 1, 'successful write must invalidate cached read');
+});
+
+test('Phase 7 P1: PE-01, PE-02, PE-03, CR-02, and SH-01 regressions', () => {
+  // PE-01: reject cleartext http:// external URLs
+  const fb = 'https://api.anthropic.com';
+  assert.equal(validateExternalBaseUrl('http://api.anthropic.com', fb), fb);
+  assert.equal(validateExternalBaseUrl('https://api.anthropic.com/', fb), fb);
+
+  // PE-02: mixed explicit + missing functionResponse.id never duplicates tool_use_id / tool_call_id
+  const contents = [
+    {
+      role: 'model',
+      parts: [
+        { functionCall: { id: 'id1', name: 'search', args: { q: 'a' } } },
+        { functionCall: { id: 'id2', name: 'fetch', args: { url: 'b' } } },
+      ],
+    },
+    {
+      role: 'user',
+      parts: [
+        { functionResponse: { id: 'id2', name: 'fetch', response: { ok: true } } },
+        { functionResponse: { name: 'search', response: { ok: true } } },
+      ],
+    },
+  ];
+  const anthropicPayload = toAnthropicMessagesPayload({ model: 'claude-sonnet-4-5', contents });
+  const anthropicResultIds = anthropicPayload.messages
+    .flatMap(m => m.content)
+    .filter(b => b.type === 'tool_result')
+    .map(b => String(b.tool_use_id));
+  assert.deepEqual(anthropicResultIds, ['id2', 'id1']);
+
+  const openAiPayload = toOpenAiChatPayload({ model: 'gpt-4.1', contents });
+  const openAiCallIds = openAiPayload.messages
+    .filter(m => m.role === 'tool')
+    .map(m => String(m.tool_call_id));
+  assert.deepEqual(openAiCallIds, ['id2', 'id1']);
+
+  // PE-03: Laplace smoothed ranking puts 99/100 above 1/1 and 0/0 above 0/1
+  const pe03Log = createAcRouterFeedbackLog();
+  pe03Log.record({ provider: 'anthropic', model: 'one-hit-wonder', signature: 'coding|ts|a', bucket: 'coding|ts', pass: true });
+  for (let i = 0; i < 99; i += 1) {
+    pe03Log.record({ provider: 'anthropic', model: 'battle-tested', signature: 'coding|ts|b', bucket: 'coding|ts', pass: true });
+  }
+  pe03Log.record({ provider: 'anthropic', model: 'battle-tested', signature: 'coding|ts|b', bucket: 'coding|ts', pass: false });
+  pe03Log.record({ provider: 'openai', model: 'unlucky-once', signature: 'coding|ts|c', bucket: 'coding|ts', pass: false });
+
+  const ranked = pe03Log.rankTargets({
+    bucket: 'coding|ts',
+    candidates: [
+      { provider: 'anthropic', model: 'one-hit-wonder', tier: 'frontier', priority: 10, keySource: 'env' },
+      { provider: 'anthropic', model: 'battle-tested', tier: 'frontier', priority: 10, keySource: 'env' },
+      { provider: 'openai', model: 'untested', tier: 'frontier', priority: 10, keySource: 'env' },
+      { provider: 'openai', model: 'unlucky-once', tier: 'frontier', priority: 10, keySource: 'env' },
+    ],
+  });
+  assert.deepEqual(
+    ranked.map(r => r.model),
+    ['battle-tested', 'one-hit-wonder', 'untested', 'unlucky-once']
+  );
+
+  // CR-02: router_r1 error escalation promotes frontier candidate instead of pinning flash_lite primaryModel
+  const bandit = createPilotBanditRouter();
+  const cr02Decision = bandit.selectModelCascade({
+    primaryModel: 'gemini-3.5-flash-lite',
+    fallbackModels: ['gemini-4-hydrogen', 'gemini-3.8-flash'],
+    stepRoleInfo: {
+      stepRole: 'error_recovery',
+      recommendedTier: 'frontier',
+      forceEscalate: true,
+      allowDowngrade: false,
+    },
+  });
+  assert.equal(cr02Decision.orderedModels[0], 'gemini-4-hydrogen');
+
+  // SH-01: repairToolArgumentsFromSchema never lets case-variant alias overwrite canonical property
+  const schema = {
+    type: 'object',
+    properties: {
+      query: { type: 'string' },
+    },
+    required: ['query'],
+  };
+  const r1 = repairToolArgumentsFromSchema({ args: { QUERY: 'bad', query: 'good' }, schema });
+  assert.equal(r1.args.query, 'good');
+  const r2 = repairToolArgumentsFromSchema({ args: { query: 'good', QUERY: 'bad' }, schema });
+  assert.equal(r2.args.query, 'good');
+});
+
+test('Phase 7 P2/P3 regressions stay fixed across run-state, providers, cascade, routers, self-healing, wrappers, loop, runtime, and barrel', async () => {
+  // RS-01: mixed numeric queueSeq and null maintain strict total order invariant across input permutations
+  const rsItems = [
+    { id: 'A', status: 'queued' as const, queueSeq: 1, createdAt: '2026-01-01T00:00:03.000Z' },
+    { id: 'B', status: 'queued' as const, queueSeq: null, createdAt: '2026-01-01T00:00:02.000Z' },
+    { id: 'C', status: 'queued' as const, queueSeq: 2, createdAt: '2026-01-01T00:00:01.000Z' },
+  ];
+  const rsForward = selectRunnableQueueCandidates(rsItems, { maxConcurrent: 3 }).selected.map(x => x.id);
+  const rsReverse = selectRunnableQueueCandidates([...rsItems].reverse(), { maxConcurrent: 3 }).selected.map(x => x.id);
+  assert.deepEqual(rsForward, ['A', 'C', 'B']);
+  assert.deepEqual(rsReverse, ['A', 'C', 'B']);
+
+  // RS-02: planNextRunSlice sets explicit pauseForSlice: false on budget_exceeded
+  const rsSlice = planNextRunSlice({ currentRound: 10, maxSteps: 10, sliceRounds: 2, roundsExecutedInSlice: 1 });
+  assert.equal(rsSlice.reason, 'budget_exceeded');
+  assert.equal(rsSlice.pauseForSlice, false);
+
+  // PE-04: negative or zero maxTokens clamps to [1, 64000]
+  const anthNeg = toAnthropicMessagesPayload({
+    model: 'claude-sonnet-4-5',
+    contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+    maxTokens: -50,
+  });
+  assert.equal(anthNeg.max_tokens, 1);
+
+  // PE-05: lowercaseSchemaTypes recurses into anyOf/$defs/additionalProperties
+  const anthSchema = toAnthropicMessagesPayload({
+    model: 'claude-sonnet-4-5',
+    contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+    toolDeclarations: [
+      {
+        name: 'lookup_target',
+        description: 'Lookup',
+        parameters: {
+          type: 'OBJECT',
+          anyOf: [{ type: 'STRING' }, { type: 'INTEGER' }],
+          $defs: { Node: { type: 'OBJECT', properties: { id: { type: 'NUMBER' } } } },
+          additionalProperties: { type: 'BOOLEAN' },
+        },
+      },
+    ],
+  });
+  const lowered = anthSchema.tools?.[0]?.input_schema as Record<string, unknown>;
+  assert.equal((lowered.anyOf as Array<Record<string, unknown>>)[0].type, 'string');
+  assert.equal(((lowered.$defs as Record<string, Record<string, unknown>>).Node).type, 'object');
+  assert.equal((lowered.additionalProperties as Record<string, unknown>).type, 'boolean');
+
+  // PE-06: accumulateUsageMetadata keeps non-zero in+out sum when total_tokens is 0
+  const usageAcc = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
+  accumulateUsageMetadata(usageAcc, { input_tokens: 120, output_tokens: 80, total_tokens: 0 });
+  assert.equal(usageAcc.totalTokens, 200);
+
+  // PE-07: fromOpenAiResponse marks argsParseError and rawArguments on malformed tool JSON
+  const origWarn = console.warn;
+  console.warn = () => {};
+  let parsedOai: ReturnType<typeof fromOpenAiResponse>;
+  try {
+    parsedOai = fromOpenAiResponse({
+      choices: [
+        {
+          message: {
+            content: '',
+            tool_calls: [{ id: 'tc1', type: 'function', function: { name: 'edit_file', arguments: '{broken json' } }],
+          },
+        },
+      ],
+    });
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(parsedOai.functionCalls[0].argsParseError, true);
+  assert.equal(parsedOai.functionCalls[0].rawArguments, '{broken json');
+
+  // PE-08: invokeExternalProvider strips duplicate endpoint suffix from baseUrl
+  let capturedUrl = '';
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    capturedUrl = String(url);
+    return new Response(
+      JSON.stringify({ content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } }),
+      { status: 200 }
+    );
+  }) as typeof globalThis.fetch;
+  try {
+    await invokeExternalProvider({
+      provider: 'anthropic',
+      model: 'claude-sonnet-4-5',
+      apiKey: 'test-key',
+      baseUrl: 'https://proxy.example.com/v1/messages',
+      contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+    });
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+  assert.equal(capturedUrl, 'https://proxy.example.com/v1/messages');
+
+  // GC-01 & GC-02: iterable skippedModels + cooldown preservation on key reorder
+  const genSkip = (function* () {
+    yield 'gemini-4-hydrogen';
+  })();
+  const gcSeq = buildTextModelAttemptSequence({
+    keys: ['k1'],
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: ['gemini-3.8-flash'],
+    skippedModels: genSkip,
+  });
+  assert.equal(gcSeq.some(s => s.model === 'gemini-4-hydrogen'), false);
+
+  const tracker = createCooldownTracker();
+  tracker.syncKeys(['keyA', 'keyB']);
+  tracker.recordFailure({ model: 'gemini-4-hydrogen', idx: 0, isFallbackModel: false }, { status: 429, message: 'quota exhausted' }, [], new Set());
+  tracker.syncKeys(['keyB', 'keyA']);
+  assert.equal(tracker.getCooldownPairs().has('gemini-4-hydrogen:1'), true);
+  assert.equal(tracker.getCooldownPairs().has('gemini-4-hydrogen:0'), false);
+
+  // CR-01, CR-03, CR-04, CR-05
+  const crSnap = computeQuotaPressureSnapshot({ quotaSummary: { pct5hTotal: 0.98, tier: 'normal' } });
+  assert.equal(crSnap.tier, 'exhausted');
+
+  const crBandit = createPilotBanditRouter();
+  const crBGen = (function* () {
+    yield 'gemini-4-hydrogen';
+  })();
+  const crCGen = (function* () {
+    yield 'gemini-4-hydrogen';
+  })();
+  const bRes = crBandit.selectModelCascade({ primaryModel: 'gemini-4-hydrogen', fallbackModels: ['gemini-3.8-flash'], skippedModels: crBGen });
+  const cRes = createCscrRouter().routeStep({ primaryModel: 'gemini-4-hydrogen', fallbackModels: ['gemini-3.8-flash'], skippedModels: crCGen });
+  assert.equal(bRes.orderedModels.includes('gemini-4-hydrogen'), false);
+  assert.equal(cRes.orderedModels.includes('gemini-4-hydrogen'), false);
+
+  const dualOut = crBandit.recordOutcome({
+    model: 'gemini-3.5-flash-lite',
+    ok: false,
+    status: 503,
+    err: { status: 503, message: 'Service overloaded' },
+    quotaSummary: { pct5hTotal: 0.8 },
+  });
+  assert.equal(dualOut?.dualLambda, 0);
+
+  const role = classifyRoundStepRole({
+    round: 2,
+    activeContents: [
+      { role: 'user', parts: [{ text: 'run' }] },
+      { role: 'user', parts: [{ functionResponse: { name: 'kb_search', response: { result: { error: 'validation failed: missing query' } } } }] },
+    ],
+    traceSteps: [{ status: 'error' }],
+  });
+  assert.equal(role.stepRole, 'error_recovery');
+  assert.equal(role.recommendedTier, 'frontier');
+
+  // SH-02, SH-03, SH-04
+  const diag = classifyToolFailureDiagnostic({
+    toolName: 'vm_exec',
+    result: { error: 'Unexpected runtime state: expected database migration table to exist' },
+  });
+  assert.equal(diag.category, 'execution_error');
+
+  const ctrl = createSelfHealingController({ connectorDriftCircuitThreshold: 2, maxAttemptsPerRun: 10 });
+  for (let i = 0; i < 4; i += 1) {
+    ctrl.recordHealAttempt({ callKey: `k_${i}`, connectorId: 'mcp:srv', category: 'schema_drift', tokensUsed: 10, verifiedOk: true });
+  }
+  assert.equal(ctrl.canAttemptHeal({ callKey: 'k_5', connectorId: 'mcp:srv', category: 'schema_drift' }).allowed, false);
+
+  const strictCoerce = repairToolArgumentsFromSchema({
+    toolName: 'filter',
+    args: { flag: '1', tags: 'abc' },
+    schema: { type: 'object', properties: { flag: { type: 'boolean' }, tags: { type: 'array', items: { type: 'string' } } } },
+  });
+  assert.equal(strictCoerce.args.flag, '1');
+  assert.equal(strictCoerce.args.tags, 'abc');
+
+  // HW-03 & HW-04
+  let hwCalls = 0;
+  const wrapped = wrapExecuteCallBatchWithSelfHealing({
+    controller: createSelfHealingController({ backoffMs: 0 }),
+    toolDeclarations: [{ name: 'read_item', parameters: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] } }],
+    executeCallBatch: async ({ calls }) => {
+      hwCalls += 1;
+      if (hwCalls === 1) {
+        return {
+          paused: false,
+          responseParts: [
+            { functionResponse: { id: 'c1', name: 'read_item', response: { result: { error: 'Invalid argument: id must be integer' } } } },
+            { functionResponse: { id: 'c2', name: 'read_item', response: { result: { error: 'Invalid argument: id must be integer' } } } },
+          ],
+          traceSteps: [],
+        };
+      }
+      if (hwCalls === 2) {
+        return {
+          paused: false,
+          responseParts: [{ functionResponse: { id: 'c1', name: 'read_item', response: { result: { ok: true, value: 'healed-c1' } } } }],
+          traceSteps: [{ step: 'c1-healed' }],
+        };
+      }
+      return { paused: true, pausedForApproval: true, approval: { toolName: calls[0].name }, responseParts: [], traceSteps: [] };
+    },
+  });
+  const pauseOut = await wrapped({
+    calls: [
+      { id: 'c1', name: 'read_item', args: { id: '1' } },
+      { id: 'c2', name: 'read_item', args: { id: '2' } },
+    ],
+    round: 0,
+  });
+  assert.equal(pauseOut.paused, true);
+  assert.equal(pauseOut.responseParts.length, 1);
+  assert.ok((pauseOut.traceSteps || []).length >= 1);
+
+  const hugeChars = estimateHarnessPromptChars('', [
+    { role: 'user', parts: [{ functionResponse: { name: 'kb_search', response: { result: { text: 'A'.repeat(20_000) } } } }] },
+  ]);
+  assert.ok(hugeChars > 10_000);
+
+  // AL-01 & AL-02
+  const cp = buildLoopCheckpoint({
+    toolCalls: Array.from({ length: 60 }, (_, i) => ({ name: `tc_${i}` })),
+    traceSteps: Array.from({ length: 80 }, (_, i) => ({ step: i })),
+  });
+  assert.equal(cp.toolCalls.length, 48);
+  assert.equal(cp.toolCalls[0].name, 'tc_12');
+  assert.equal(cp.toolCalls[47].name, 'tc_59');
+  assert.equal(cp.traceSteps[59].step, 79);
+
+  assert.equal(planWorkerSliceExecution({ round: 1, maxRounds: 20, roundsExecutedInSlice: 1, sliceRounds: 4 }).sliceRounds, 2);
+  assert.equal(planWorkerSliceExecution({ round: 1, maxRounds: 20, roundsExecutedInSlice: 1, sliceRounds: 6, maxSliceRounds: 8 }).sliceRounds, 6);
+
+  let managedCalls = 0;
+  let slicePausedAtRound = -1;
+  const managedSliceOut = await runManagedToolLoop({
+    keys: ['k1'],
+    primaryModel: 'gemini-4-hydrogen',
+    sliceRounds: 4,
+    maxRounds: 12,
+    onSlicePause: async ({ round }) => {
+      slicePausedAtRound = round;
+      return true;
+    },
+    executeCallBatch: async ({ calls }) => ({
+      paused: false,
+      responseParts: calls.map(c => ({ functionResponse: { id: c.id, name: c.name, response: { ok: true } } })),
+      traceSteps: [],
+    }),
+    generateRound: async () => {
+      managedCalls += 1;
+      return {
+        text: '',
+        functionCalls: [{ id: `fc_${managedCalls}`, name: 'search_kb', args: { q: String(managedCalls) } }],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
+      };
+    },
+  });
+  assert.equal(managedSliceOut.sliced, true);
+  assert.equal(managedSliceOut.round, 4);
+  assert.equal(slicePausedAtRound, 4);
+
+  // AR-02: unknown selectedChoiceId rejects with 400 invalid_choice_selection and never uses body.args
+  const invalidChoice = resolvePreferenceChoiceSelection({
+    body: { selectedChoiceId: 'stale_deleted_opt', args: { custom: 'injected' } },
+    pendingAction: { choiceOptions: [{ id: 'valid_opt', label: 'Valid', argsPatch: { mode: 'safe' } }] },
+    pendingArgs: { mode: 'default' },
+  });
+  assert.equal(invalidChoice.invalidChoice, true);
+  assert.equal((invalidChoice.resolvedArgs as Record<string, unknown>).custom, undefined);
+
+  const rejectedApproval = await validateAndAuthorizeToolApprovalCore({
+    jobId: 'j1',
+    expectedApprovalId: 'a1',
+    pendingToolName: 'send_email',
+    pendingArgs: { mode: 'default' },
+    pendingAction: { choiceOptions: [{ id: 'valid_opt', label: 'Valid', argsPatch: { mode: 'safe' } }] },
+    body: { approvalId: 'a1', approved: true, selectedChoiceId: 'stale_deleted_opt', args: { custom: 'injected' } },
+    requiresPasskey: false,
+  });
+  assert.equal(rejectedApproval.ok, false);
+  if (!rejectedApproval.ok) {
+    assert.equal(rejectedApproval.status, 400);
+    assert.equal(rejectedApproval.body.code, 'invalid_choice_selection');
+  }
+
+  // BR-01: barrel re-exports all harness-wrappers helpers
+  assert.ok(FOCUS_TRIGGER_TOOL_RE instanceof RegExp);
+  assert.equal(typeof normalizeHarnessInputTurns, 'function');
+  assert.equal(typeof mergeHarnessToolDeclarations, 'function');
+  assert.equal(typeof buildManagedLoopStepMeta, 'function');
+});
+
+
 
 
 

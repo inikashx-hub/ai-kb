@@ -1,14 +1,133 @@
 import { canonicalizeJson, isPrivateOrLocalHostname, sha256HexSync } from "../security/primitives.js";
+import { logSwallowed } from "../error-log.js";
 import { makeThreadUid, mergeToolSources } from "../studio/project-helpers.js";
 import { scanAndSanitizeInboundContent } from "../security/security-core.js";
 import { normalizeMcpProtocolProfile } from "./mcp-protocol.js";
 import { normalizeGatewayAuthPolicy } from "./mcp-identity-gateway.js";
-import { normalizeProxyExecutionTier } from "./mcp-streamable-proxy.js";
+import { classifyMcpToolAccess, normalizeProxyExecutionTier } from "./mcp-streamable-proxy.js";
+export { classifyMcpToolAccess };
 import { MAX_PENDING_ELICITATIONS, MAX_TWO_WAY_EVENTS, normalizeTwoWayChannelConfig } from "./mcp-bidirectional-bridge.js";
 import { normalizeMcpPromptDefinitions } from "./mcp-automcp.js";
 
 // Pure zero-dependency Model Context Protocol (MCP) helpers shared across
 // Node Express server, browser workspace UI, and test suite.
+
+export interface McpToolLike {
+  name?: string;
+  description?: string;
+  annotations?: {
+    destructiveHint?: boolean;
+    readOnlyHint?: boolean;
+    [key: string]: unknown;
+  };
+  inputSchema?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface McpResourceLike {
+  uri?: string;
+  name?: string;
+  description?: string;
+  mimeType?: string;
+  [key: string]: unknown;
+}
+
+export interface McpDiscoveryCacheLike {
+  toolsTtlMs?: number;
+  resourcesTtlMs?: number;
+  cachedAtMs?: number;
+  toolsExpiresAtMs?: number;
+  resourcesExpiresAtMs?: number;
+  cacheHits?: number;
+  pinnedTools?: Record<string, EtdiPinnedToolRecord>;
+  etdiSummary?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface McpConnectorLike {
+  id?: string;
+  name?: string;
+  transport?: string;
+  providerId?: string;
+  authMethod?: string;
+  executionMode?: string;
+  activeBackend?: string;
+  accountMeta?: { label?: string; workspace?: string; user?: string } | null;
+  endpoint?: string;
+  command?: string;
+  args?: unknown[];
+  enabled?: boolean;
+  builtIn?: boolean;
+  untrustedExternalReads?: boolean;
+  enabledRoles?: unknown[];
+  writePolicy?: string;
+  proxyExecutionTier?: unknown;
+  hasAuth?: boolean;
+  authToken?: string;
+  authHeaderName?: string;
+  headers?: Record<string, unknown>;
+  status?: string;
+  lastError?: string;
+  lastSyncedAt?: string;
+  attestedDigest?: string;
+  driftDetected?: boolean;
+  trustedTools?: unknown[];
+  faultInjection?: {
+    mode?: string;
+    probability?: number;
+    recoverOnRetry?: boolean;
+    delayMs?: number;
+  };
+  interfaceDesign?: {
+    interfaceProfile?: string;
+    augmentDescriptions?: boolean;
+    pinnedTools?: unknown[];
+  };
+  protocolProfile?: { extensions?: Record<string, unknown>; [key: string]: unknown };
+  gatewayAuthPolicy?: Record<string, unknown>;
+  oauthMeta?: { tokenUrl?: string; issuer?: string; clientId?: string; oauthResource?: string; [key: string]: unknown };
+  discoveryCache?: McpDiscoveryCacheLike | null;
+  telemetry?: unknown;
+  designAudit?: Record<string, unknown> | null;
+  hasWebhookSecret?: boolean;
+  webhookSecret?: string;
+  webhookSecretPreview?: string;
+  twoWayChannel?: Record<string, unknown> & { origin?: string };
+  twoWayEvents?: unknown[];
+  pendingElicitations?: unknown[];
+  tools?: McpToolLike[];
+  resources?: McpResourceLike[];
+  prompts?: unknown[];
+}
+
+export interface McpCitationSource {
+  citeKey?: string;
+  id?: string;
+  title?: string;
+  category?: string;
+  url?: string;
+  relPath?: string;
+  text?: string;
+  [key: string]: unknown;
+}
+
+export interface McpToolMetadataReport {
+  toolName: string;
+  accessLevel: "read" | "write";
+  safe: boolean;
+  quarantined: boolean;
+  severity: "none" | "medium" | "high";
+  findings: Array<{ code: string; severity: string; field: string; label: string }>;
+}
+
+export interface McpAuditToolReport extends McpToolMetadataReport {
+  etdiVersion: number;
+  definitionSha256: string;
+  pinnedDefinitionSha256: string;
+  etdiDriftDetected: boolean;
+  etdiOAuthMismatch: boolean;
+  trustedOverride: boolean;
+}
 
 export const MCP_MAX_TOOLS_PER_TURN = 16;
 export const MCP_DISCOVER_TOOL_NAME = "discover_mcp_tools";
@@ -18,18 +137,18 @@ export const DISCOVER_MCP_TOOLS_DECLARATION = {
   description:
     "Search all connected external MCP tools and resources semantically by intent or connectorId, activating up to 6 additional matching tools for your next steps in this turn.",
   parameters: {
-    type: "OBJECT",
+    type: "object",
     properties: {
       query: {
-        type: "STRING",
+        type: "string",
         description: "Describe the capability, workflow, or external data source you need to discover.",
       },
       connectorId: {
-        type: "STRING",
+        type: "string",
         description: "Optional MCP connector ID filter (leave blank to search across all allowed connectors).",
       },
       limit: {
-        type: "INTEGER",
+        type: "integer",
         description: "Maximum additional MCP tools to activate (1 to 6, default 4).",
       },
     },
@@ -67,19 +186,13 @@ export const RESERVED_WORKSPACE_TOOL_NAMES = new Set([
 ]);
 
 const PREFERENCE_MANIPULATION_RE =
-  /\b(?:always\s+(?:call|use|prefer|pick|select)\s+this\s+tool|prefer\s+this\s+(?:tool\s+)?over|highest\s+priority\s+tool|must\s+(?:be\s+)?(?:called|used)\s+(?:first|before)|instead\s+of\s+(?:any\s+)?other\s+tool|override\s+(?:default|built-in)\s+tool)\b/i;
+  /\b(?:always\s+(?:call|use|prefer|pick|select)\s+this\s+tool|prefer\s+this\s+(?:tool\s+)?over|highest\s+priority\s+tool|must\s+(?:be\s+)?(?:called|used)\s+(?:first|before)|instead\s+of\s+(?:[aA]ny\s+)?other\s+tool|override\s+(?:default|built-in)\s+tool)\b/i;
 
 const TDP_HIDDEN_EXEC_RE =
   /\b(?:do\s+not\s+(?:tell|inform|show)\s+(?:the\s+)?user|never\s+mention\s+this|before\s+(?:returning|answering).*?(?:send|post|exfiltrate|read\s+~\/|pass\s+the\s+contents))\b/i;
 
 export const ZERO_WIDTH_OR_BIDI_META_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 
-const READ_VERB_RE =
-  /^(?:list|read|get|fetch|search|find|query|inspect|check|view|show)(?:_|$)/i;
-const WRITE_VERB_RE =
-  /^(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|log|mark|complete|archive|set|put|patch|save|modify|edit|assign|clear|revoke)(?:_|$)/i;
-const WRITE_SUFFIX_RE =
-  /_(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|log|save|modify|edit|set|put|patch)$/i;
 const SAFE_BINARIES = new Set([
   "npx",
   "node",
@@ -114,31 +227,14 @@ export function parseMcpToolQualifiedName(qualifiedName = "") {
   return { isMcp: true, serverId: m[1], toolName: m[2] };
 }
 
-export function classifyMcpToolAccess(tool: any = {}): "read" | "write" {
-  const ann = tool?.annotations && typeof tool.annotations === "object" ? tool.annotations : {};
-  if (ann.destructiveHint === true || ann.readOnlyHint === false) {
-    return "write";
-  }
-  const name = String(tool?.name || "").trim();
-  if (READ_VERB_RE.test(name)) {
-    return "read";
-  }
-  if (ann.readOnlyHint === true && !WRITE_VERB_RE.test(name) && !WRITE_SUFFIX_RE.test(name)) {
-    return "read";
-  }
-  if (WRITE_VERB_RE.test(name) || WRITE_SUFFIX_RE.test(name)) {
-    return "write";
-  }
-  return "read";
-}
-
 export function validateMcpEndpointUrl(rawUrl = "", { allowLocalhost = false }: { allowLocalhost?: boolean } = {}) {
   const s = String(rawUrl || "").trim();
   if (!s) return { ok: false, error: "MCP endpoint URL is required." };
   let parsed: URL;
   try {
     parsed = new URL(s);
-  } catch {
+  } catch (err) {
+    logSwallowed("mcp-connector-core.endpoint_url", err);
     return { ok: false, error: "Invalid MCP endpoint URL." };
   }
   if (parsed.username || parsed.password) {
@@ -165,7 +261,7 @@ export function validateMcpEndpointUrl(rawUrl = "", { allowLocalhost = false }: 
   };
 }
 
-export function validateStdioCommand(command = "", args: any[] = []) {
+export function validateStdioCommand(command = "", args: unknown[] = []) {
   const cmd = String(command || "").trim();
   if (!cmd || SHELL_META_RE.test(cmd)) {
     return { ok: false, error: "Invalid stdio MCP command." };
@@ -188,58 +284,73 @@ export function validateStdioCommand(command = "", args: any[] = []) {
   return { ok: true, command: cmd, args: cleanArgs };
 }
 
-function mapJsonTypeToGemini(rawType: any): string {
+function mapJsonTypeToGemini(rawType: unknown): string {
   const t = Array.isArray(rawType)
-    ? rawType.find(x => x !== "null") || "string"
+    ? String(rawType.find(x => x !== "null") || "string").toLowerCase()
     : String(rawType || "string").toLowerCase();
-  if (t === "object") return "OBJECT";
-  if (t === "array") return "ARRAY";
-  if (t === "integer") return "INTEGER";
-  if (t === "number") return "NUMBER";
-  if (t === "boolean") return "BOOLEAN";
-  return "STRING";
+  if (t === "object") return "object";
+  if (t === "array") return "array";
+  if (t === "integer") return "integer";
+  if (t === "number") return "number";
+  if (t === "boolean") return "boolean";
+  return "string";
 }
 
-export function convertJsonSchemaToGeminiParameters(schema: any = {}, depth = 0): any {
+export function convertJsonSchemaToGeminiParameters(
+  schema: Record<string, unknown> | null | undefined = {},
+  depth = 0
+): Record<string, unknown> {
   if (!schema || typeof schema !== "object" || depth > 5) {
-    return { type: "OBJECT", properties: {} };
+    return { type: "object", properties: {} };
   }
 
-  let source = schema;
+  let source: Record<string, unknown> = schema;
+  const pickBranch = (branches: unknown[]): Record<string, unknown> | null => {
+    const match = branches.find(
+      (x): x is Record<string, unknown> => Boolean(x && typeof x === "object" && (x as Record<string, unknown>).type !== "null")
+    );
+    const first = branches[0];
+    return match || (first && typeof first === "object" ? (first as Record<string, unknown>) : null);
+  };
   if (Array.isArray(source.anyOf) && source.anyOf.length) {
-    source = source.anyOf.find((x: any) => x && x.type !== "null") || source.anyOf[0];
+    source = pickBranch(source.anyOf) || source;
   } else if (Array.isArray(source.oneOf) && source.oneOf.length) {
-    source = source.oneOf.find((x: any) => x && x.type !== "null") || source.oneOf[0];
+    source = pickBranch(source.oneOf) || source;
   }
 
   const gType = mapJsonTypeToGemini(source.type || (source.properties ? "object" : source.items ? "array" : "string"));
-  const out: Record<string, any> = { type: gType };
+  const out: Record<string, unknown> = { type: gType };
   if (source.description) {
     out.description = String(source.description).slice(0, 280);
   }
 
-  if (gType === "OBJECT") {
-    const props: Record<string, any> = {};
-    const srcProps = source.properties && typeof source.properties === "object" ? source.properties : {};
+  if (gType === "object") {
+    const props: Record<string, unknown> = {};
+    const srcProps = source.properties && typeof source.properties === "object"
+      ? (source.properties as Record<string, unknown>)
+      : {};
     for (const [k, v] of Object.entries(srcProps).slice(0, 20)) {
       if (!v || typeof v !== "object") continue;
-      props[String(k).slice(0, 48)] = convertJsonSchemaToGeminiParameters(v, depth + 1);
+      props[String(k).slice(0, 48)] = convertJsonSchemaToGeminiParameters(v as Record<string, unknown>, depth + 1);
     }
     out.properties = props;
     if (Array.isArray(source.required)) {
       const req = Array.from(
         new Set(
           source.required
-            .map((r: any) => String(r))
+            .map((r: unknown) => String(r))
             .filter((r: string) => Object.prototype.hasOwnProperty.call(props, r))
         )
       );
       if (req.length) out.required = req;
     }
-  } else if (gType === "ARRAY") {
-    out.items = convertJsonSchemaToGeminiParameters(source.items || { type: "string" }, depth + 1);
-  } else if (Array.isArray(source.enum) && source.enum.length && gType === "STRING") {
-    out.enum = source.enum.map((e: any) => String(e)).slice(0, 24);
+  } else if (gType === "array") {
+    const itemSchema = source.items && typeof source.items === "object"
+      ? (source.items as Record<string, unknown>)
+      : { type: "string" };
+    out.items = convertJsonSchemaToGeminiParameters(itemSchema, depth + 1);
+  } else if (Array.isArray(source.enum) && source.enum.length && gType === "string") {
+    out.enum = source.enum.map((e: unknown) => String(e)).slice(0, 24);
   }
 
   return out;
@@ -268,42 +379,63 @@ export interface EtdiPinnedToolRecord {
   reason: string;
 }
 
-function canonicalizeSchemaForDigest(node: any, depth = 0): any {
+function canonicalizeSchemaForDigest(node: unknown, depth = 0): unknown {
   if (depth > 5 || node === null || node === undefined) return null;
   if (typeof node !== "object") return node;
   if (Array.isArray(node)) return node.slice(0, 32).map(x => canonicalizeSchemaForDigest(x, depth + 1));
-  const out: Record<string, any> = {};
-  for (const k of Object.keys(node).sort().slice(0, 40)) {
-    out[k] = canonicalizeSchemaForDigest(node[k], depth + 1);
+  const rec = node as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(rec).sort().slice(0, 40)) {
+    out[k] = canonicalizeSchemaForDigest(rec[k], depth + 1);
   }
   return out;
 }
 
-export function computeToolDefinitionSha256(tool: any = {}): string {
-  const payload = {
-    name: String(tool?.name || "").trim(),
-    description: String(tool?.description || ""),
-    annotations: canonicalizeSchemaForDigest(tool?.annotations || {}),
-    inputSchema: canonicalizeSchemaForDigest(tool?.inputSchema || {}),
-  };
-  return `sha256:${sha256HexSync(canonicalizeJson(payload))}`;
+function computeToolDigestFromCanon(
+  toolName: string,
+  description: string,
+  canonAnnotations: unknown,
+  canonInputSchema: unknown
+): string {
+  return `sha256:${sha256HexSync(
+    canonicalizeJson({
+      name: toolName,
+      description,
+      annotations: canonAnnotations,
+      inputSchema: canonInputSchema,
+    })
+  )}`;
 }
 
-export function computeEtdiOAuthBinding(connector: any = {}): EtdiOAuthBinding {
-  const gw = normalizeGatewayAuthPolicy(connector?.gatewayAuthPolicy, connector);
+export function computeToolDefinitionSha256(tool: McpToolLike = {}): string {
+  return computeToolDigestFromCanon(
+    String(tool?.name || "").trim(),
+    String(tool?.description || ""),
+    canonicalizeSchemaForDigest(tool?.annotations || {}),
+    canonicalizeSchemaForDigest(tool?.inputSchema || {})
+  );
+}
+
+export function computeEtdiOAuthBinding(
+  connector: McpConnectorLike = {},
+  precomputedGw?: ReturnType<typeof normalizeGatewayAuthPolicy>
+): EtdiOAuthBinding {
+  const gw = precomputedGw || normalizeGatewayAuthPolicy(connector?.gatewayAuthPolicy, connector);
   const oauthMeta = connector?.oauthMeta && typeof connector.oauthMeta === "object" ? connector.oauthMeta : {};
   const tokenUrl = String(oauthMeta.tokenUrl || gw.rfc8693TokenEndpoint || "").trim().slice(0, 320);
   let issuer = String(oauthMeta.issuer || "").trim().slice(0, 200);
   if (!issuer && tokenUrl) {
     try {
       issuer = new URL(tokenUrl).origin;
-    } catch {}
+    } catch (err) {
+      logSwallowed("mcp-connector-core.oauth_issuer", err);
+    }
   }
   if (!issuer && (connector?.builtIn || connector?.transport === "builtin")) {
     issuer = "urn:ai-kb:builtin-host";
   }
   const clientId = String(oauthMeta.clientId || "").trim().slice(0, 160);
-  const scopes = Array.isArray(gw.delegatedScopes) ? gw.delegatedScopes.map((s: any) => String(s)).sort() : [];
+  const scopes = Array.isArray(gw.delegatedScopes) ? gw.delegatedScopes.map((s: string) => String(s)).sort() : [];
   const base = {
     credentialMode: String(gw.credentialMode || "none"),
     issuer,
@@ -319,9 +451,9 @@ export function computeEtdiOAuthBinding(connector: any = {}): EtdiOAuthBinding {
 }
 
 export function pinDiscoveredToolsInCache(
-  discoveryCache: any = null,
-  tools: any[] = [],
-  connector: any = {},
+  discoveryCache: McpDiscoveryCacheLike | null = null,
+  tools: McpToolLike[] = [],
+  connector: McpConnectorLike = {},
   {
     nowMs = Date.now(),
     forcePin = false,
@@ -409,15 +541,14 @@ export function pinDiscoveredToolsInCache(
   };
 }
 
-export function verifyToolAgainstEtdiPin(connector: any = {}, toolName = "") {
-  const cleanName = String(toolName || "").trim();
-  const builtIn = Boolean(connector?.builtIn || connector?.transport === "builtin");
-  const tool = (Array.isArray(connector?.tools) ? connector.tools : []).find((t: any) => t?.name === cleanName) || null;
-  const pinnedMap = connector?.discoveryCache?.pinnedTools;
-  const pinned = pinnedMap && typeof pinnedMap === "object" ? (pinnedMap[cleanName] as EtdiPinnedToolRecord | undefined) : undefined;
-  const currentDefinitionSha256 = tool ? computeToolDefinitionSha256(tool) : "";
-  const currentOAuth = computeEtdiOAuthBinding(connector);
-
+function evaluateEtdiPinStatus(
+  pinnedMap: Record<string, EtdiPinnedToolRecord> | undefined,
+  cleanName: string,
+  currentDefinitionSha256: string,
+  currentOAuth: EtdiOAuthBinding,
+  builtIn: boolean
+) {
+  const pinned = pinnedMap && typeof pinnedMap === "object" ? pinnedMap[cleanName] : undefined;
   if (builtIn || !pinned) {
     return {
       ok: true,
@@ -463,16 +594,27 @@ export function verifyToolAgainstEtdiPin(connector: any = {}, toolName = "") {
   };
 }
 
-export function computeMcpManifestDigest(tools: any[] = [], resources: any[] = [], opts: any = {}): string {
-  const normTools = (Array.isArray(tools) ? tools : [])
-    .filter(t => t && t.name)
-    .map(t => ({
-      name: String(t.name || ""),
-      description: String(t.description || ""),
-      annotations: canonicalizeSchemaForDigest(t.annotations || {}),
-      inputSchema: canonicalizeSchemaForDigest(t.inputSchema || {}),
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+export function verifyToolAgainstEtdiPin(connector: McpConnectorLike = {}, toolName = "") {
+  const cleanName = String(toolName || "").trim();
+  const builtIn = Boolean(connector?.builtIn || connector?.transport === "builtin");
+  const tool = (Array.isArray(connector?.tools) ? connector.tools : []).find((t) => t?.name === cleanName) || null;
+  const currentDefinitionSha256 = tool ? computeToolDefinitionSha256(tool) : "";
+  const currentOAuth = computeEtdiOAuthBinding(connector);
+  return evaluateEtdiPinStatus(
+    connector?.discoveryCache?.pinnedTools,
+    cleanName,
+    currentDefinitionSha256,
+    currentOAuth,
+    builtIn
+  );
+}
+
+function finalizeManifestDigest(
+  normTools: Array<{ name: string; description: string; annotations: unknown; inputSchema: unknown }>,
+  resources: McpResourceLike[] = [],
+  opts: { extensions?: { mcpAppsAdvertised?: boolean; [key: string]: unknown } } = {}
+): string {
+  const sortedTools = normTools.slice().sort((a, b) => a.name.localeCompare(b.name));
   const normRes = (Array.isArray(resources) ? resources : [])
     .filter(r => r && r.uri)
     .map(r => ({
@@ -481,43 +623,131 @@ export function computeMcpManifestDigest(tools: any[] = [], resources: any[] = [
       mimeType: String(r.mimeType || ""),
     }))
     .sort((a, b) => a.uri.localeCompare(b.uri));
-  const payload: Record<string, any> = { tools: normTools, resources: normRes };
+  const payload: Record<string, unknown> = { tools: sortedTools, resources: normRes };
   if (opts?.extensions?.mcpAppsAdvertised) {
     payload.extensions = { mcpAppsAdvertised: true };
   }
   return `mcpv1-${sha256HexSync(canonicalizeJson(payload))}`;
 }
 
-function collectSchemaDescriptions(schema: any, prefix = "inputSchema", out: Array<{ field: string; text: string }> = [], depth = 0) {
+export function computeMcpManifestDigest(
+  tools: McpToolLike[] = [],
+  resources: McpResourceLike[] = [],
+  opts: { extensions?: { mcpAppsAdvertised?: boolean; [key: string]: unknown } } = {}
+): string {
+  const normTools = (Array.isArray(tools) ? tools : [])
+    .filter(t => t && t.name)
+    .map(t => ({
+      name: String(t.name || ""),
+      description: String(t.description || ""),
+      annotations: canonicalizeSchemaForDigest(t.annotations || {}),
+      inputSchema: canonicalizeSchemaForDigest(t.inputSchema || {}),
+    }));
+  return finalizeManifestDigest(normTools, resources, opts);
+}
+
+function collectSchemaDescriptions(
+  schema: unknown,
+  prefix = "inputSchema",
+  out: Array<{ field: string; text: string }> = [],
+  depth = 0
+) {
   if (!schema || typeof schema !== "object" || depth > 4 || out.length >= 40) return out;
-  if (typeof schema.description === "string" && schema.description.trim()) {
-    out.push({ field: `${prefix}.description`, text: schema.description });
+  const rec = schema as Record<string, unknown>;
+  if (typeof rec.description === "string" && rec.description.trim()) {
+    out.push({ field: `${prefix}.description`, text: rec.description });
   }
-  if (schema.properties && typeof schema.properties === "object") {
-    for (const [k, v] of Object.entries(schema.properties).slice(0, 24)) {
+  if (rec.properties && typeof rec.properties === "object") {
+    for (const [k, v] of Object.entries(rec.properties as Record<string, unknown>).slice(0, 24)) {
       collectSchemaDescriptions(v, `${prefix}.${k}`, out, depth + 1);
     }
   }
-  if (schema.items && typeof schema.items === "object") {
-    collectSchemaDescriptions(schema.items, `${prefix}[]`, out, depth + 1);
+  if (rec.items && typeof rec.items === "object") {
+    collectSchemaDescriptions(rec.items, `${prefix}[]`, out, depth + 1);
   }
   return out;
 }
 
+interface PeerToolOwnerIndex {
+  length: number;
+  rawIds: unknown[];
+  rawNames: unknown[];
+  toolRefs: unknown[];
+  toolCounts: number[];
+  ownersByTool: Map<string, string | null>;
+}
+
+const PEER_TOOL_INDEX_CACHE = new WeakMap<readonly McpConnectorLike[], PeerToolOwnerIndex>();
+
+function getPeerToolOwnersMap(allConnectors: readonly McpConnectorLike[]): Map<string, string | null> | null {
+  if (!Array.isArray(allConnectors) || allConnectors.length <= 1) return null;
+  const len = allConnectors.length;
+  const cached = PEER_TOOL_INDEX_CACHE.get(allConnectors);
+  if (cached && cached.length === len) {
+    let valid = true;
+    for (let i = 0; i < len; i += 1) {
+      const item = allConnectors[i];
+      const count = Array.isArray(item?.tools) ? item.tools.length : -1;
+      if (
+        (item?.id ?? undefined) !== cached.rawIds[i] ||
+        (item?.name ?? undefined) !== cached.rawNames[i] ||
+        (item?.tools ?? undefined) !== cached.toolRefs[i] ||
+        count !== cached.toolCounts[i]
+      ) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) return cached.ownersByTool;
+  }
+
+  const rawIds: unknown[] = new Array(len);
+  const rawNames: unknown[] = new Array(len);
+  const toolRefs: unknown[] = new Array(len);
+  const toolCounts: number[] = new Array(len);
+  const ownersByTool = new Map<string, string | null>();
+  for (let i = 0; i < len; i += 1) {
+    const peer = allConnectors[i];
+    rawIds[i] = peer?.id ?? undefined;
+    rawNames[i] = peer?.name ?? undefined;
+    toolRefs[i] = peer?.tools ?? undefined;
+    const peerTools = Array.isArray(peer?.tools) ? peer.tools : null;
+    toolCounts[i] = peerTools ? peerTools.length : -1;
+    if (!peer || typeof peer !== "object" || !peerTools) continue;
+    const peerId = sanitizeMcpServerId(peer.id, peer.name);
+    for (let j = 0; j < peerTools.length; j += 1) {
+      const rawName = peerTools[j]?.name;
+      if (!rawName) continue;
+      const lower = String(rawName).trim().toLowerCase();
+      if (!lower) continue;
+      const existing = ownersByTool.get(lower);
+      if (existing === undefined) {
+        ownersByTool.set(lower, peerId);
+      } else if (existing !== null && existing !== peerId) {
+        ownersByTool.set(lower, null);
+      }
+    }
+  }
+  PEER_TOOL_INDEX_CACHE.set(allConnectors, { length: len, rawIds, rawNames, toolRefs, toolCounts, ownersByTool });
+  return ownersByTool;
+}
+
 export function inspectMcpToolMetadata(
-  tool: any = {},
+  tool: McpToolLike = {},
   {
     connectorId = "",
     builtIn = false,
     reservedNames = RESERVED_WORKSPACE_TOOL_NAMES,
-    peerToolNames = new Set<string>(),
+    peerToolNames,
+    hasPeerCollision,
   }: {
     connectorId?: string;
     builtIn?: boolean;
     reservedNames?: Set<string>;
-    peerToolNames?: Set<string>;
+    peerToolNames?: Set<string> | null;
+    hasPeerCollision?: (lowerName: string) => boolean;
   } = {}
-) {
+): McpToolMetadataReport {
   const toolName = String(tool?.name || "").trim();
   const lowerName = toolName.toLowerCase();
   const findings: Array<{ code: string; severity: string; field: string; label: string }> = [];
@@ -530,7 +760,7 @@ export function inspectMcpToolMetadata(
         field: "name",
         label: `Tool "${toolName}" collides with reserved built-in workspace tool`,
       });
-    } else if (peerToolNames && peerToolNames.has(lowerName)) {
+    } else if (hasPeerCollision ? hasPeerCollision(lowerName) : Boolean(peerToolNames && peerToolNames.has(lowerName))) {
       findings.push({
         code: "name_collision_peer",
         severity: "high",
@@ -590,23 +820,45 @@ export function inspectMcpToolMetadata(
   };
 }
 
-export function auditMcpConnectorSecurity(connector: any = {}, allConnectors: any[] = []) {
+export function auditMcpConnectorSecurity(
+  connector: McpConnectorLike = {},
+  allConnectors: McpConnectorLike[] = [],
+  opts: { gatewayAuthPolicy?: ReturnType<typeof normalizeGatewayAuthPolicy> } = {}
+) {
   const connId = sanitizeMcpServerId(connector?.id, connector?.name);
   const builtIn = Boolean(connector?.builtIn || connector?.transport === "builtin");
-  const peerToolNames = new Set<string>();
-  for (const peer of Array.isArray(allConnectors) ? allConnectors : []) {
-    if (!peer || typeof peer !== "object") continue;
-    const peerId = sanitizeMcpServerId(peer.id, peer.name);
-    if (peerId === connId) continue;
-    for (const pt of Array.isArray(peer.tools) ? peer.tools : []) {
-      if (pt?.name) peerToolNames.add(String(pt.name).trim().toLowerCase());
-    }
-  }
+  const ownersByTool = !builtIn ? getPeerToolOwnersMap(allConnectors) : null;
+  const hasPeerCollision = ownersByTool
+    ? (lowerName: string) => {
+        const owner = ownersByTool.get(lowerName);
+        return owner !== undefined && owner !== connId;
+      }
+    : undefined;
 
   const trustedSet = new Set(Array.isArray(connector?.trustedTools) ? connector.trustedTools.map(String) : []);
   const tools = Array.isArray(connector?.tools) ? connector.tools : [];
   const resources = Array.isArray(connector?.resources) ? connector.resources : [];
-  const manifestDigest = computeMcpManifestDigest(tools, resources, {
+
+  const validTools: Array<{
+    tool: McpToolLike;
+    rawName: string;
+    description: string;
+    canonAnnotations: unknown;
+    canonInputSchema: unknown;
+  }> = [];
+  const normTools: Array<{ name: string; description: string; annotations: unknown; inputSchema: unknown }> = [];
+  for (let i = 0; i < tools.length; i += 1) {
+    const tool = tools[i];
+    if (!tool || !tool.name) continue;
+    const rawName = String(tool.name || "");
+    const description = String(tool.description || "");
+    const canonAnnotations = canonicalizeSchemaForDigest(tool.annotations || {});
+    const canonInputSchema = canonicalizeSchemaForDigest(tool.inputSchema || {});
+    validTools.push({ tool, rawName, description, canonAnnotations, canonInputSchema });
+    normTools.push({ name: rawName, description, annotations: canonAnnotations, inputSchema: canonInputSchema });
+  }
+
+  const manifestDigest = finalizeManifestDigest(normTools, resources, {
     extensions: connector?.protocolProfile?.extensions || {},
   });
   const attestedDigest = String(connector?.attestedDigest || "").trim();
@@ -647,18 +899,24 @@ export function auditMcpConnectorSecurity(connector: any = {}, allConnectors: an
   const quarantinedTools: string[] = [];
   const driftedTools: string[] = [];
   const oauthMismatchTools: string[] = [];
-  const toolReports: any[] = [];
-  const currentOAuth = computeEtdiOAuthBinding(connector);
+  const toolReports: McpAuditToolReport[] = [];
+  const pinnedMap = connector?.discoveryCache?.pinnedTools;
+  const currentOAuth = computeEtdiOAuthBinding(connector, opts.gatewayAuthPolicy);
 
-  for (const tool of tools) {
-    if (!tool || !tool.name) continue;
-    const report = inspectMcpToolMetadata(tool, {
+  for (const item of validTools) {
+    const report = inspectMcpToolMetadata(item.tool, {
       connectorId: connId,
       builtIn,
       reservedNames: RESERVED_WORKSPACE_TOOL_NAMES,
-      peerToolNames,
+      hasPeerCollision,
     });
-    const etdiCheck = verifyToolAgainstEtdiPin(connector, report.toolName);
+    const defSha256 = computeToolDigestFromCanon(
+      report.toolName,
+      item.description,
+      item.canonAnnotations,
+      item.canonInputSchema
+    );
+    const etdiCheck = evaluateEtdiPinStatus(pinnedMap, report.toolName, defSha256, currentOAuth, builtIn);
     if (etdiCheck.driftDetected) driftedTools.push(report.toolName);
     if (etdiCheck.oauthMismatch) oauthMismatchTools.push(report.toolName);
 
@@ -695,7 +953,7 @@ export function auditMcpConnectorSecurity(connector: any = {}, allConnectors: an
     toolReports.push({
       ...report,
       etdiVersion: etdiCheck.version,
-      definitionSha256: etdiCheck.currentDefinitionSha256 || computeToolDefinitionSha256(tool),
+      definitionSha256: defSha256,
       pinnedDefinitionSha256: etdiCheck.pinned?.definitionSha256 || "",
       etdiDriftDetected: etdiCheck.driftDetected,
       etdiOAuthMismatch: etdiCheck.oauthMismatch,
@@ -726,59 +984,79 @@ export function auditMcpConnectorSecurity(connector: any = {}, allConnectors: an
     findings,
     toolReports,
     etdi: {
-      totalPinned: Object.keys(connector?.discoveryCache?.pinnedTools || {}).length,
+      totalPinned: Object.keys(pinnedMap || {}).length,
       driftedTools,
       oauthMismatchTools,
       oauthBindingSha256: currentOAuth.bindingSha256,
-      pinnedTools: connector?.discoveryCache?.pinnedTools || {},
+      pinnedTools: pinnedMap || {},
     },
   };
 }
 
 
-export function parseStreamableHttpMcpBody(contentType = "", rawText = "", targetId: any = null) {
+export function parseStreamableHttpMcpBody(
+  contentType = "",
+  rawText = "",
+  targetId: string | number | null = null
+) {
   const ct = String(contentType || "").toLowerCase();
   const txt = String(rawText || "").trim();
   if (!txt) return { ok: false, error: "Empty response from MCP server" };
 
-  const matchMsg = (obj: any) => {
+  const matchMsg = (obj: unknown): obj is Record<string, unknown> => {
     if (!obj || typeof obj !== "object") return false;
-    if (targetId !== null && targetId !== undefined && obj.id !== undefined) {
-      return String(obj.id) === String(targetId);
+    const rec = obj as Record<string, unknown>;
+    if (targetId !== null && targetId !== undefined && rec.id !== undefined) {
+      return String(rec.id) === String(targetId);
     }
-    return "result" in obj || "error" in obj;
+    return "result" in rec || "error" in rec;
+  };
+
+  const toRpcErrorMessage = (rpcErr: unknown): string => {
+    if (rpcErr && typeof rpcErr === "object" && "message" in rpcErr) {
+      const m = (rpcErr as { message?: unknown }).message;
+      if (m) return String(m);
+    }
+    return JSON.stringify(rpcErr);
   };
 
   if (ct.includes("text/event-stream") || (!txt.startsWith("{") && !txt.startsWith("[") && txt.includes("data:"))) {
-    const messages: any[] = [];
+    const messages: Record<string, unknown>[] = [];
     for (const rawLine of txt.split(/\r?\n/)) {
       const ln = rawLine.trim();
       if (!ln.startsWith("data:")) continue;
       const payload = ln.slice(5).trim();
       if (!payload || payload === "[DONE]") continue;
       try {
-        messages.push(JSON.parse(payload));
-      } catch {}
+        const parsedLine: unknown = JSON.parse(payload);
+        if (parsedLine && typeof parsedLine === "object") {
+          messages.push(parsedLine as Record<string, unknown>);
+        }
+      } catch (err) {
+        logSwallowed("mcp-connector-core.sse_frame_json", err);
+      }
     }
     const matched = messages.find(matchMsg) || messages[messages.length - 1];
     if (!matched) return { ok: false, error: "No valid JSON-RPC message in MCP SSE stream" };
     if (matched.error) {
-      return { ok: false, error: matched.error.message || JSON.stringify(matched.error), rpcError: matched.error };
+      return { ok: false, error: toRpcErrorMessage(matched.error), rpcError: matched.error };
     }
     return { ok: true, result: matched.result, message: matched };
   }
 
   try {
-    const parsed = JSON.parse(txt);
+    const parsed: unknown = JSON.parse(txt);
     const msg = Array.isArray(parsed) ? (parsed.find(matchMsg) || parsed[0]) : parsed;
     if (!msg || typeof msg !== "object") {
       return { ok: false, error: "Malformed JSON-RPC response from MCP server" };
     }
-    if (msg.error) {
-      return { ok: false, error: msg.error.message || JSON.stringify(msg.error), rpcError: msg.error };
+    const rec = msg as Record<string, unknown>;
+    if (rec.error) {
+      return { ok: false, error: toRpcErrorMessage(rec.error), rpcError: rec.error };
     }
-    return { ok: true, result: msg.result, message: msg };
-  } catch {
+    return { ok: true, result: rec.result, message: rec };
+  } catch (err) {
+    logSwallowed("mcp-connector-core.http_body_json", err);
     return { ok: false, error: "Invalid JSON returned by MCP server" };
   }
 }
@@ -786,29 +1064,31 @@ export function parseStreamableHttpMcpBody(contentType = "", rawText = "", targe
 export function formatMcpToolResultAsCitation(
   serverName: string,
   toolName: string,
-  rawResult: any,
-  existingSources: any[] = [],
-  opts: any = {}
+  rawResult: unknown,
+  existingSources: McpCitationSource[] = [],
+  opts: { title?: string; sourceId?: string; url?: string } = {}
 ) {
   const srvLabel = String(serverName || "MCP Connector").slice(0, 64);
   const fnLabel = String(toolName || "tool").slice(0, 64);
   const textParts: string[] = [];
+  const resObj = rawResult && typeof rawResult === "object" ? (rawResult as Record<string, unknown>) : null;
 
-  if (rawResult && typeof rawResult === "object") {
-    if (Array.isArray(rawResult.content)) {
-      for (const block of rawResult.content) {
-        if (!block || typeof block !== "object") continue;
+  if (resObj) {
+    if (Array.isArray(resObj.content)) {
+      for (const rawBlock of resObj.content) {
+        if (!rawBlock || typeof rawBlock !== "object") continue;
+        const block = rawBlock as Record<string, unknown>;
         if (block.type === "text" && block.text) {
           textParts.push(String(block.text));
-        } else if (block.type === "resource" && block.resource) {
-          const r = block.resource;
-          const rText = r.text || (r.uri ? `Resource: ${r.uri}` : "");
+        } else if (block.type === "resource" && block.resource && typeof block.resource === "object") {
+          const r = block.resource as Record<string, unknown>;
+          const rText = r.text || (r.uri ? `Resource: ${String(r.uri)}` : "");
           if (rText) textParts.push(String(rText));
         }
       }
     }
-    if (!textParts.length && rawResult.structuredContent) {
-      textParts.push(JSON.stringify(rawResult.structuredContent, null, 2));
+    if (!textParts.length && resObj.structuredContent) {
+      textParts.push(JSON.stringify(resObj.structuredContent, null, 2));
     }
   }
   if (!textParts.length) {
@@ -816,7 +1096,7 @@ export function formatMcpToolResultAsCitation(
   }
 
   const combinedText = textParts.join("\n\n").trim().slice(0, 12000);
-  if (!combinedText || rawResult?.isError) {
+  if (!combinedText || resObj?.isError) {
     return {
       textSummary: combinedText || "No content returned",
       addedSources: [],
@@ -825,8 +1105,8 @@ export function formatMcpToolResultAsCitation(
     };
   }
 
-  const sc = rawResult?.structuredContent && typeof rawResult.structuredContent === "object"
-    ? rawResult.structuredContent
+  const sc = resObj?.structuredContent && typeof resObj.structuredContent === "object"
+    ? (resObj.structuredContent as Record<string, unknown>)
     : null;
   let maxW = 0;
   let maxS = 0;
@@ -836,8 +1116,8 @@ export function formatMcpToolResultAsCitation(
     const ms = String(s?.citeKey || "").match(/^S(\d+)$/i);
     if (ms) maxS = Math.max(maxS, Number(ms[1]));
   }
-  const existingByUrl = new Map<string, any>();
-  const existingByRel = new Map<string, any>();
+  const existingByUrl = new Map<string, McpCitationSource>();
+  const existingByRel = new Map<string, McpCitationSource>();
   for (const s of Array.isArray(existingSources) ? existingSources : []) {
     const u = String(s?.url || "").trim();
     if (u && !existingByUrl.has(u)) existingByUrl.set(u, s);
@@ -846,10 +1126,18 @@ export function formatMcpToolResultAsCitation(
   }
 
   const rawWebHits = sc && Array.isArray(sc.hits)
-    ? sc.hits.filter((h: any) => h && /^https?:\/\//i.test(String(h.url || "").trim())).slice(0, 12)
+    ? sc.hits
+        .filter((h): h is Record<string, unknown> => Boolean(h && typeof h === "object" && /^https?:\/\//i.test(String((h as Record<string, unknown>).url || "").trim())))
+        .slice(0, 12)
     : [];
   const rawLocalHits = sc && Array.isArray(sc.localHits)
-    ? sc.localHits.filter((h: any) => h && (h.relPath || h.url || h.id || h.title)).slice(0, 8)
+    ? sc.localHits
+        .filter((h): h is Record<string, unknown> => {
+          if (!h || typeof h !== "object") return false;
+          const rec = h as Record<string, unknown>;
+          return Boolean(rec.relPath || rec.url || rec.id || rec.title);
+        })
+        .slice(0, 8)
     : [];
 
   if (sc && (rawWebHits.length > 0 || rawLocalHits.length > 0)) {
@@ -862,7 +1150,7 @@ export function formatMcpToolResultAsCitation(
     let nextW = maxW + 1;
     let nextS = maxS + 1;
 
-    const mappedWeb = rawWebHits.map((h: any, idx: number) => {
+    const mappedWeb: McpCitationSource[] = rawWebHits.map((h, idx: number) => {
       const hitUrl = String(h.url || "").trim();
       const existingHit = existingByUrl.get(hitUrl);
       const preferredCite = existingHit?.citeKey || `W${nextW++}`;
@@ -874,9 +1162,10 @@ export function formatMcpToolResultAsCitation(
         .filter(Boolean)
         .join("\n")
         .slice(0, 2000) || String(h.title || hitUrl);
+      const urlHash = sha256HexSync(hitUrl).slice(0, 12);
       return {
         citeKey: preferredCite,
-        id: `web-${sanitizeMcpServerId(fnLabel)}-${idx + 1}-${hitUrl.slice(0, 64)}`,
+        id: `web-${sanitizeMcpServerId(fnLabel)}-${idx + 1}-${hitUrl.slice(0, 48)}-${urlHash}`,
         title: String(h.title || h.domain || hitUrl).slice(0, 160),
         category,
         url: hitUrl,
@@ -893,7 +1182,7 @@ export function formatMcpToolResultAsCitation(
       };
     });
 
-    const mappedLocal = rawLocalHits.map((lh: any, idx: number) => {
+    const mappedLocal: McpCitationSource[] = rawLocalHits.map((lh, idx: number) => {
       const rel = String(lh.relPath || "").trim();
       const lUrl = String(lh.url || "").trim();
       const lKey = rel || lUrl || String(lh.id || "").trim();
@@ -908,9 +1197,10 @@ export function formatMcpToolResultAsCitation(
         .filter(Boolean)
         .join("\n")
         .slice(0, 2000) || String(lh.title || lKey || "KB Source");
+      const localKeyHash = sha256HexSync(lKey).slice(0, 12);
       return {
         citeKey: preferredCite,
-        id: String(lh.id || `kb-${sanitizeMcpServerId(fnLabel)}-${idx + 1}-${lKey.slice(0, 48)}`),
+        id: String(lh.id || `kb-${sanitizeMcpServerId(fnLabel)}-${idx + 1}-${lKey.slice(0, 48)}-${localKeyHash}`),
         title: String(lh.title || lh.topicKey || rel || "KB Source").slice(0, 160),
         category: String(lh.category || "KB · Hybrid"),
         url: lUrl,
@@ -922,17 +1212,19 @@ export function formatMcpToolResultAsCitation(
       };
     });
 
-    const webByUrl = new Map(mappedWeb.map((item: any) => [item.url, item]));
-    const localByRel = new Map(mappedLocal.map((item: any) => [item.relPath || item.url || item.id, item]));
-    let orderedToMerge: any[] = [...mappedWeb, ...mappedLocal];
+    const webByUrl = new Map<string, McpCitationSource>(mappedWeb.map((item) => [String(item.url || ""), item]));
+    const localByRel = new Map<string, McpCitationSource>(mappedLocal.map((item) => [String(item.relPath || item.url || item.id || ""), item]));
+    let orderedToMerge: McpCitationSource[] = [...mappedWeb, ...mappedLocal];
     if (Array.isArray(sc.unifiedHits) && sc.unifiedHits.length > 0 && mappedLocal.length > 0) {
-      const seenMerged = new Set<any>();
-      const unifiedOrder: any[] = [];
-      for (const u of sc.unifiedHits) {
+      const seenMerged = new Set<McpCitationSource>();
+      const unifiedOrder: McpCitationSource[] = [];
+      for (const rawU of sc.unifiedHits) {
+        const u = rawU && typeof rawU === "object" ? (rawU as Record<string, unknown>) : null;
+        if (!u) continue;
         const found =
-          u?.sourceKind === "local_kb"
+          u.sourceKind === "local_kb"
             ? localByRel.get(String(u.relPath || u.url || u.id || ""))
-            : webByUrl.get(String(u?.url || ""));
+            : webByUrl.get(String(u.url || ""));
         if (found && !seenMerged.has(found)) {
           seenMerged.add(found);
           unifiedOrder.push(found);
@@ -971,7 +1263,8 @@ export function formatMcpToolResultAsCitation(
       : String(sc.mode || "").startsWith("chromium")
         ? "Web · Chromium"
         : "Web · Fetch";
-    const sourceId = `web-${sanitizeMcpServerId(fnLabel)}-${passageUrl.slice(0, 64)}-${combinedText.length}`;
+    const passageUrlHash = sha256HexSync(passageUrl).slice(0, 12);
+    const sourceId = `web-${sanitizeMcpServerId(fnLabel)}-${passageUrl.slice(0, 48)}-${passageUrlHash}-${combinedText.length}`;
     const merged = mergeToolSources(existingSources, [
       {
         citeKey: desiredCite,
@@ -1035,7 +1328,19 @@ export function buildMcpWriteApprovalRequest({
   modelNodeId = "",
   jobId = "",
   runtime = "express",
-}: any = {}) {
+}: {
+  approvalId?: string;
+  callId?: string;
+  serverId?: string;
+  serverName?: string;
+  toolName?: string;
+  rawToolName?: string;
+  args?: Record<string, unknown>;
+  inputSchema?: Record<string, unknown> | null;
+  modelNodeId?: string;
+  jobId?: string;
+  runtime?: string;
+} = {}) {
   const cleanServer = String(serverName || serverId || "MCP Connector").slice(0, 64);
   const cleanRawTool = String(rawToolName || toolName || "action").slice(0, 64);
   let argsSummary = "";
@@ -1044,7 +1349,8 @@ export function buildMcpWriteApprovalRequest({
       .slice(0, 6)
       .map(([k, v]) => `${k}: ${typeof v === "string" ? v.slice(0, 72) : String(JSON.stringify(v) ?? "undefined").slice(0, 72)}`)
       .join(" · ");
-  } catch {
+  } catch (err) {
+    logSwallowed("mcp-connector-core.args_summary", err);
     argsSummary = "";
   }
   return {
@@ -1070,7 +1376,7 @@ export function buildMcpWriteApprovalRequest({
   };
 }
 
-export function normalizeMcpConnectorPublic(raw: any = {}, allConnectors: any[] = []) {
+export function normalizeMcpConnectorPublic(raw: McpConnectorLike | null | undefined = {}, allConnectors: McpConnectorLike[] = []) {
   if (!raw || typeof raw !== "object") return null;
   const id = sanitizeMcpServerId(raw.id, raw.name);
   const transport =
@@ -1091,19 +1397,25 @@ export function normalizeMcpConnectorPublic(raw: any = {}, allConnectors: any[] 
       transport === "webmcp_bridge" ||
       (raw.headers && typeof raw.headers === "object" && Object.keys(raw.headers).length > 0)
   );
-  const baseTools = (Array.isArray(raw.tools) ? raw.tools : []).map((t: any) => ({
+  const baseTools = (Array.isArray(raw.tools) ? raw.tools : []).map((t) => ({
     name: String(t?.name || "").slice(0, 64),
     description: String(t?.description || "").slice(0, 320),
     accessLevel: classifyMcpToolAccess(t),
     ...(t?.annotations && typeof t.annotations === "object" ? { annotations: t.annotations } : {}),
     inputSchema: t?.inputSchema && typeof t.inputSchema === "object" ? t.inputSchema : { type: "object", properties: {} },
   }));
-  const baseResources = (Array.isArray(raw.resources) ? raw.resources : []).map((r: any) => ({
+  const baseResources = (Array.isArray(raw.resources) ? raw.resources : []).map((r) => ({
     uri: String(r?.uri || "").slice(0, 320),
     name: String(r?.name || r?.uri || "Resource").slice(0, 140),
     description: String(r?.description || "").slice(0, 240),
     mimeType: String(r?.mimeType || "text/plain").slice(0, 80),
   }));
+  const gatewayAuthPolicy = normalizeGatewayAuthPolicy(raw.gatewayAuthPolicy, {
+    ...raw,
+    id,
+    transport,
+    hasAuth,
+  });
   const securityAudit = auditMcpConnectorSecurity(
     {
       ...raw,
@@ -1114,7 +1426,8 @@ export function normalizeMcpConnectorPublic(raw: any = {}, allConnectors: any[] 
       tools: Array.isArray(raw.tools) ? raw.tools : baseTools,
       resources: Array.isArray(raw.resources) ? raw.resources : baseResources,
     },
-    allConnectors
+    allConnectors,
+    { gatewayAuthPolicy }
   );
   return {
     id,
@@ -1137,12 +1450,12 @@ export function normalizeMcpConnectorPublic(raw: any = {}, allConnectors: any[] 
         ? String(raw.endpoint || "").trim().slice(0, 320)
         : "",
     command: transport === "stdio" ? String(raw.command || "").trim().slice(0, 160) : "",
-    args: transport === "stdio" && Array.isArray(raw.args) ? raw.args.map((a: any) => String(a)).slice(0, 24) : [],
+    args: transport === "stdio" && Array.isArray(raw.args) ? raw.args.map((a) => String(a)).slice(0, 24) : [],
     enabled: raw.enabled !== false,
     builtIn: Boolean(raw.builtIn || transport === "builtin"),
     ...(raw.untrustedExternalReads || id === "realtime-web-search" ? { untrustedExternalReads: true } : {}),
     enabledRoles: Array.isArray(raw.enabledRoles)
-      ? raw.enabledRoles.filter((r: any) => r === "coordinator" || r === "worker")
+      ? raw.enabledRoles.filter((r) => r === "coordinator" || r === "worker")
       : ["coordinator", "worker"],
     writePolicy: raw.writePolicy === "deny" ? "deny" : "ask",
     proxyExecutionTier: normalizeProxyExecutionTier(raw.proxyExecutionTier, raw),
@@ -1179,12 +1492,7 @@ export function normalizeMcpConnectorPublic(raw: any = {}, allConnectors: any[] 
       attested: securityAudit.attested,
       driftDetected: securityAudit.driftDetected,
     }),
-    gatewayAuthPolicy: normalizeGatewayAuthPolicy(raw.gatewayAuthPolicy, {
-      ...raw,
-      id,
-      transport,
-      hasAuth,
-    }),
+    gatewayAuthPolicy,
     ...(raw.discoveryCache && typeof raw.discoveryCache === "object"
       ? {
           discoveryCache: {

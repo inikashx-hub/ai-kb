@@ -139,6 +139,8 @@ export declare function fromOpenAiResponse(json?: Record<string, unknown>): {
         id: string;
         name: string;
         args: Record<string, unknown>;
+        argsParseError?: boolean;
+        rawArguments?: string;
     }[];
     content: {
         role: string;

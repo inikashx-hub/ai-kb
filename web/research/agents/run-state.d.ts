@@ -50,10 +50,10 @@ export declare function selectRunnableQueueCandidates(runs?: any[], { maxConcurr
  */
 export declare function planNextRunSlice({ currentRound, maxSteps, sliceRounds, roundsExecutedInSlice, }?: any): {
     shouldContinue: boolean;
+    pauseForSlice: boolean;
     reason: string;
     nextRound: number;
     maxSteps: number;
-    pauseForSlice?: undefined;
     roundsInNextSlice?: undefined;
 } | {
     shouldContinue: boolean;

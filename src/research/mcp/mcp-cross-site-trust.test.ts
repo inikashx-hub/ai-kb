@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   detectMidSessionToolInjection,
   evaluateCrossSiteTrustBoundary,
+  getHostAttestationKeyStatus,
   issueOriginAttestationEnvelope,
   summarizeCrossSiteTrustPosture,
   verifyOriginAttestationEnvelope,
@@ -326,4 +327,43 @@ test('summarizeCrossSiteTrustPosture aggregates per-origin attestation, MSTI fla
   assert.equal(summary.originLockedCount, 2);
   assert.equal(summary.crossSiteGatesTriggered, 2);
   assert.equal(summary.crossSiteAttestBlocks, 1);
+});
+
+test('P2 regression CT-01/CT-02/CT-03: distinct falsy payload digests, trailing-slash audience normalization, and key status', () => {
+  const dFalse = issueOriginAttestationEnvelope({ connector: siteA, payload: false }).payloadDigest;
+  const dZero = issueOriginAttestationEnvelope({ connector: siteA, payload: 0 }).payloadDigest;
+  const dEmpty = issueOriginAttestationEnvelope({ connector: siteA, payload: '' }).payloadDigest;
+  const dObj = issueOriginAttestationEnvelope({ connector: siteA, payload: {} }).payloadDigest;
+  assert.equal(new Set([dFalse, dZero, dEmpty, dObj]).size, 4);
+
+  const envZero = issueOriginAttestationEnvelope({ connector: siteA, payload: 0 });
+  const verifyZero = verifyOriginAttestationEnvelope(envZero, { connector: siteA, payload: 0 });
+  assert.equal(verifyZero.valid, true);
+
+  // CT-02: trailing slash on same-origin presentedAudience should be accepted
+  const trailingSlashVerdict = evaluateCrossSiteTrustBoundary({
+    sourceConnectors: [],
+    targetConnector: siteB,
+    toolName: 'read_page',
+    toolAccessLevel: 'read',
+    presentedAudience: 'https://notion.example.com/',
+  });
+  assert.equal(trailingSlashVerdict.allowed, true);
+  assert.equal(trailingSlashVerdict.policyCode, 'same_origin_allowed');
+
+  // Cross-origin with trailing slash must remain blocked
+  const crossOriginSlashVerdict = evaluateCrossSiteTrustBoundary({
+    sourceConnectors: [],
+    targetConnector: siteB,
+    toolName: 'read_page',
+    toolAccessLevel: 'read',
+    presentedAudience: 'https://evil.example.com/',
+  });
+  assert.equal(crossOriginSlashVerdict.allowed, false);
+  assert.equal(crossOriginSlashVerdict.policyCode, 'cross_origin_scope_lock');
+
+  // CT-03: key status accurately reports persistence without exposing secret bytes
+  const status = getHostAttestationKeyStatus();
+  assert.ok(['env', 'ephemeral', 'unset'].includes(status.source));
+  assert.equal(status.persistent, status.source === 'env');
 });

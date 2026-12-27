@@ -112,7 +112,12 @@ export function isRunStaleHeartbeat(run = {}, { nowMs = Date.now(), staleAfterMs
  * prioritizing crash-recovered `paused_resumable` runs ahead of fresh `queued` runs.
  */
 export function selectRunnableQueueCandidates(runs = [], { maxConcurrent = DEFAULT_MAX_CONCURRENT_RUNS } = {}) {
-    const cap = Math.max(1, Math.min(32, Math.round(Number(maxConcurrent) || DEFAULT_MAX_CONCURRENT_RUNS)));
+    const parsedMax = typeof maxConcurrent === 'number' || (typeof maxConcurrent === 'string' && maxConcurrent.trim() !== '')
+        ? Number(maxConcurrent)
+        : NaN;
+    const cap = Number.isFinite(parsedMax)
+        ? Math.max(0, Math.min(32, Math.round(parsedMax)))
+        : DEFAULT_MAX_CONCURRENT_RUNS;
     const list = Array.isArray(runs) ? runs : [];
     let activeCount = 0;
     const resumable = [];
@@ -133,14 +138,37 @@ export function selectRunnableQueueCandidates(runs = [], { maxConcurrent = DEFAU
     if (availableSlots <= 0) {
         return { activeCount, availableSlots: 0, selected: [] };
     }
+    const readSeq = (r) => {
+        const raw = r?.queueSeq ?? r?.queue_seq;
+        if (raw === undefined || raw === null || raw === '')
+            return null;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : null;
+    };
+    const readTs = (r) => {
+        const rawNum = r?.updatedAtMs ?? r?.updated_at_ms;
+        if (rawNum !== undefined && rawNum !== null && rawNum !== '') {
+            const n = Number(rawNum);
+            if (Number.isFinite(n))
+                return n;
+        }
+        const createdStr = String(r?.createdAt || r?.created_at || '').trim();
+        if (!createdStr)
+            return 0;
+        const parsed = Date.parse(createdStr);
+        return Number.isFinite(parsed) ? parsed : 0;
+    };
     const byOrderAsc = (a, b) => {
-        const seqA = Number(a?.queueSeq ?? a?.queue_seq ?? 0);
-        const seqB = Number(b?.queueSeq ?? b?.queue_seq ?? 0);
-        if (seqA && seqB && seqA !== seqB)
-            return seqA - seqB;
-        const tsA = Number(a?.updatedAtMs ?? a?.updated_at_ms ?? Date.parse(a?.createdAt || a?.created_at || 0)) || 0;
-        const tsB = Number(b?.updatedAtMs ?? b?.updated_at_ms ?? Date.parse(b?.createdAt || b?.created_at || 0)) || 0;
-        return tsA - tsB;
+        const seqA = readSeq(a);
+        const seqB = readSeq(b);
+        if (seqA !== null && seqB !== null) {
+            if (seqA !== seqB)
+                return seqA - seqB;
+        }
+        else if (seqA !== null || seqB !== null) {
+            return seqA !== null ? -1 : 1;
+        }
+        return readTs(a) - readTs(b);
     };
     resumable.sort(byOrderAsc);
     queued.sort(byOrderAsc);
@@ -160,6 +188,7 @@ export function planNextRunSlice({ currentRound = 0, maxSteps = DEFAULT_MAX_RUN_
     if (nextRound >= clampedMax) {
         return {
             shouldContinue: false,
+            pauseForSlice: false,
             reason: 'budget_exceeded',
             nextRound,
             maxSteps: clampedMax,
@@ -188,15 +217,20 @@ export function planNextRunSlice({ currentRound = 0, maxSteps = DEFAULT_MAX_RUN_
 }
 export function normalizeRunStepRecord(raw = {}, fallbackSeq = 1) {
     const obj = raw && typeof raw === 'object' ? raw : {};
-    const seq = Math.max(1, Math.round(Number(obj.seq || fallbackSeq) || 1));
+    const rawSeq = Number(obj.seq ?? fallbackSeq);
+    const seq = Number.isFinite(rawSeq) ? Math.max(1, Math.round(rawSeq)) : 1;
+    const rawRound = Number(obj.round ?? 0);
+    const round = Number.isFinite(rawRound) ? Math.max(0, Math.round(rawRound)) : 0;
+    const rawDuration = Number(obj.durationMs ?? 0);
+    const durationMs = Number.isFinite(rawDuration) ? Math.max(0, Math.round(rawDuration)) : 0;
     return {
         seq,
         kind: String(obj.kind || 'step').slice(0, 32),
-        round: Math.max(0, Math.round(Number(obj.round || 0) || 0)),
+        round,
         toolName: String(obj.toolName || obj.name || '').slice(0, 80),
         status: String(obj.status || 'done').slice(0, 32),
         summary: String(obj.summary || '').slice(0, 320),
-        durationMs: Math.max(0, Math.round(Number(obj.durationMs || 0) || 0)),
+        durationMs,
         createdAt: String(obj.createdAt || new Date().toISOString()),
     };
 }

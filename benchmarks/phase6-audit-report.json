@@ -1,0 +1,1080 @@
+{
+  "meta": {
+    "phase": 6,
+    "title": "MCP Protocol, Identity & Trust Gateways",
+    "generatedAt": "2026-12-27T03:50:02.113Z",
+    "totalRuntimeMs": 18831,
+    "appProfile": "AI-KB non-commercial single-user application",
+    "modelsUsed": [
+      "gemini-3.5-flash-lite",
+      "gemini-helium"
+    ],
+    "liveCallsTotal": 8,
+    "liveCallsOk": 8,
+    "totalApiTokens": 12871,
+    "estAuditApiSpendUsd": 0.004555
+  },
+  "staticMetrics": [
+    {
+      "module": "mcp-protocol",
+      "path": "src/research/mcp/mcp-protocol.ts",
+      "lines": 658,
+      "bytes": 23956,
+      "anyCount": 0,
+      "catchTotal": 4,
+      "emptyCatch": 0,
+      "silentCatch": 3,
+      "dotCatch": 0,
+      "exportedDecls": 25,
+      "reexports": 1
+    },
+    {
+      "module": "mcp-identity-gateway",
+      "path": "src/research/mcp/mcp-identity-gateway.ts",
+      "lines": 549,
+      "bytes": 19903,
+      "anyCount": 0,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "silentCatch": 0,
+      "dotCatch": 0,
+      "exportedDecls": 25,
+      "reexports": 0
+    },
+    {
+      "module": "mcp-oauth-dcr",
+      "path": "src/research/mcp/mcp-oauth-dcr.ts",
+      "lines": 3,
+      "bytes": 111,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "silentCatch": 0,
+      "dotCatch": 0,
+      "exportedDecls": 0,
+      "reexports": 1
+    },
+    {
+      "module": "mcp-cross-site-trust",
+      "path": "src/research/mcp/mcp-cross-site-trust.ts",
+      "lines": 898,
+      "bytes": 33222,
+      "anyCount": 0,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "silentCatch": 0,
+      "dotCatch": 0,
+      "exportedDecls": 18,
+      "reexports": 0
+    },
+    {
+      "module": "mcp-streamable-proxy",
+      "path": "src/research/mcp/mcp-streamable-proxy.ts",
+      "lines": 764,
+      "bytes": 24584,
+      "anyCount": 0,
+      "catchTotal": 4,
+      "emptyCatch": 0,
+      "silentCatch": 0,
+      "dotCatch": 0,
+      "exportedDecls": 17,
+      "reexports": 0
+    },
+    {
+      "module": "mcp-connector-core",
+      "path": "src/research/mcp/mcp-connector-core.ts",
+      "lines": 1540,
+      "bytes": 58823,
+      "anyCount": 0,
+      "catchTotal": 5,
+      "emptyCatch": 0,
+      "silentCatch": 0,
+      "dotCatch": 0,
+      "exportedDecls": 31,
+      "reexports": 0
+    },
+    {
+      "module": "mcp-bidirectional-bridge",
+      "path": "src/research/mcp/mcp-bidirectional-bridge.ts",
+      "lines": 816,
+      "bytes": 31572,
+      "anyCount": 0,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "silentCatch": 0,
+      "dotCatch": 0,
+      "exportedDecls": 27,
+      "reexports": 0
+    },
+    {
+      "module": "mcp-shared-context",
+      "path": "src/research/mcp/mcp-shared-context.ts",
+      "lines": 1357,
+      "bytes": 47346,
+      "anyCount": 0,
+      "catchTotal": 5,
+      "emptyCatch": 0,
+      "silentCatch": 0,
+      "dotCatch": 0,
+      "exportedDecls": 24,
+      "reexports": 0
+    },
+    {
+      "module": "mcp-core",
+      "path": "src/research/mcp/mcp-core.ts",
+      "lines": 7,
+      "bytes": 272,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "silentCatch": 0,
+      "dotCatch": 0,
+      "exportedDecls": 0,
+      "reexports": 5
+    },
+    {
+      "module": "index",
+      "path": "src/research/mcp/index.ts",
+      "lines": 17,
+      "bytes": 536,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "silentCatch": 0,
+      "dotCatch": 0,
+      "exportedDecls": 0,
+      "reexports": 14
+    }
+  ],
+  "benchmarks": {
+    "protoBenches": [
+      {
+        "label": "normalizeMcpProtocolProfile",
+        "iters": 5000,
+        "totalMs": 6.875,
+        "avgUs": 1.37,
+        "avgMs": 0.0014,
+        "heapDeltaKb": 2568.51
+      },
+      {
+        "label": "parseInitializeProtocolProfile",
+        "iters": 5000,
+        "totalMs": 41.6431,
+        "avgUs": 8.33,
+        "avgMs": 0.0083,
+        "heapDeltaKb": -9354.86
+      },
+      {
+        "label": "buildMcpRequestHeaders",
+        "iters": 5000,
+        "totalMs": 57.9739,
+        "avgUs": 11.59,
+        "avgMs": 0.0116,
+        "heapDeltaKb": 566.7
+      },
+      {
+        "label": "normalizeMcpTaskRecord",
+        "iters": 5000,
+        "totalMs": 17.9604,
+        "avgUs": 3.59,
+        "avgMs": 0.0036,
+        "heapDeltaKb": 3614.96
+      }
+    ],
+    "idBenches": [
+      {
+        "label": "normalizeGatewayAuthPolicy",
+        "iters": 5000,
+        "totalMs": 24.7925,
+        "avgUs": 4.96,
+        "avgMs": 0.005,
+        "heapDeltaKb": 5549.01
+      },
+      {
+        "label": "attenuateScopesForPersona",
+        "iters": 5000,
+        "totalMs": 11.5396,
+        "avgUs": 2.31,
+        "avgMs": 0.0023,
+        "heapDeltaKb": -6592.26
+      },
+      {
+        "label": "evaluateGatewayDelegationPolicy",
+        "iters": 5000,
+        "totalMs": 43.972,
+        "avgUs": 8.79,
+        "avgMs": 0.0088,
+        "heapDeltaKb": 2404.16
+      },
+      {
+        "label": "summarizeGatewayAuthPosture(N=5)",
+        "iters": 400,
+        "totalMs": 7.7626,
+        "avgUs": 19.41,
+        "avgMs": 0.0194,
+        "heapDeltaKb": 2359.59
+      },
+      {
+        "label": "summarizeGatewayAuthPosture(N=20)",
+        "iters": 100,
+        "totalMs": 7.344,
+        "avgUs": 73.44,
+        "avgMs": 0.0734,
+        "heapDeltaKb": 2186.81
+      },
+      {
+        "label": "summarizeGatewayAuthPosture(N=50)",
+        "iters": 40,
+        "totalMs": 5.4505,
+        "avgUs": 136.26,
+        "avgMs": 0.1363,
+        "heapDeltaKb": 2117.94
+      },
+      {
+        "label": "summarizeGatewayAuthPosture(N=100)",
+        "iters": 20,
+        "totalMs": 3.2671,
+        "avgUs": 163.35,
+        "avgMs": 0.1634,
+        "heapDeltaKb": -13966.91
+      }
+    ],
+    "trustBenches": [
+      {
+        "issue": {
+          "label": "issueOriginAttestationEnvelope(256B)",
+          "iters": 400,
+          "totalMs": 44.7779,
+          "avgUs": 111.94,
+          "avgMs": 0.1119,
+          "heapDeltaKb": -724.31
+        },
+        "verify": {
+          "label": "verifyOriginAttestationEnvelope(256B)",
+          "iters": 400,
+          "totalMs": 29.3014,
+          "avgUs": 73.25,
+          "avgMs": 0.0733,
+          "heapDeltaKb": -470.03
+        }
+      },
+      {
+        "issue": {
+          "label": "issueOriginAttestationEnvelope(4096B)",
+          "iters": 150,
+          "totalMs": 46.0497,
+          "avgUs": 307,
+          "avgMs": 0.307,
+          "heapDeltaKb": 4126.26
+        },
+        "verify": {
+          "label": "verifyOriginAttestationEnvelope(4096B)",
+          "iters": 150,
+          "totalMs": 43.0457,
+          "avgUs": 286.97,
+          "avgMs": 0.287,
+          "heapDeltaKb": 4294.7
+        }
+      },
+      {
+        "issue": {
+          "label": "issueOriginAttestationEnvelope(32768B)",
+          "iters": 40,
+          "totalMs": 61.6949,
+          "avgUs": 1542.37,
+          "avgMs": 1.5424,
+          "heapDeltaKb": 9421.88
+        },
+        "verify": {
+          "label": "verifyOriginAttestationEnvelope(32768B)",
+          "iters": 40,
+          "totalMs": 74.6473,
+          "avgUs": 1866.18,
+          "avgMs": 1.8662,
+          "heapDeltaKb": -6666.45
+        }
+      },
+      {
+        "label": "detectMidSessionToolInjection(T=5)",
+        "iters": 400,
+        "totalMs": 88.2084,
+        "avgUs": 220.52,
+        "avgMs": 0.2205,
+        "heapDeltaKb": 7191.66
+      },
+      {
+        "label": "detectMidSessionToolInjection(T=20)",
+        "iters": 100,
+        "totalMs": 77.664,
+        "avgUs": 776.64,
+        "avgMs": 0.7766,
+        "heapDeltaKb": 2861.2
+      },
+      {
+        "label": "detectMidSessionToolInjection(T=80)",
+        "iters": 25,
+        "totalMs": 81.7057,
+        "avgUs": 3268.23,
+        "avgMs": 3.2682,
+        "heapDeltaKb": -14266.55
+      },
+      {
+        "label": "evaluateCrossSiteTrustBoundary",
+        "iters": 2000,
+        "totalMs": 58.5761,
+        "avgUs": 29.29,
+        "avgMs": 0.0293,
+        "heapDeltaKb": 3090.16
+      },
+      {
+        "label": "summarizeCrossSiteTrustPosture(N=5)",
+        "iters": 300,
+        "totalMs": 9.8303,
+        "avgUs": 32.77,
+        "avgMs": 0.0328,
+        "heapDeltaKb": 2396.04
+      },
+      {
+        "label": "summarizeCrossSiteTrustPosture(N=20)",
+        "iters": 75,
+        "totalMs": 4.3437,
+        "avgUs": 57.92,
+        "avgMs": 0.0579,
+        "heapDeltaKb": 2303
+      },
+      {
+        "label": "summarizeCrossSiteTrustPosture(N=50)",
+        "iters": 30,
+        "totalMs": 3.2996,
+        "avgUs": 109.99,
+        "avgMs": 0.11,
+        "heapDeltaKb": 2285.34
+      }
+    ],
+    "proxyBenches": [
+      {
+        "label": "mux.dispatch+reverseFeed(M=10)",
+        "M": 10,
+        "totalMs": 1.8345,
+        "avgUsPerRpc": 183.45,
+        "outOfOrderCount": 9
+      },
+      {
+        "label": "mux.dispatch+reverseFeed(M=100)",
+        "M": 100,
+        "totalMs": 1.2192,
+        "avgUsPerRpc": 12.19,
+        "outOfOrderCount": 99
+      },
+      {
+        "label": "mux.dispatch+reverseFeed(M=500)",
+        "M": 500,
+        "totalMs": 3.2679,
+        "avgUsPerRpc": 6.54,
+        "outOfOrderCount": 499
+      },
+      {
+        "label": "mux.dispatch+reverseFeed(M=1000)",
+        "M": 1000,
+        "totalMs": 7.2285,
+        "avgUsPerRpc": 7.23,
+        "outOfOrderCount": 999
+      },
+      {
+        "label": "resolveProxyExecutionPlan",
+        "iters": 5000,
+        "totalMs": 6.3585,
+        "avgUs": 1.27,
+        "avgMs": 0.0013,
+        "heapDeltaKb": -12142.84
+      },
+      {
+        "label": "parseUnifiedProxyRequest(single)",
+        "iters": 5000,
+        "totalMs": 7.9108,
+        "avgUs": 1.58,
+        "avgMs": 0.0016,
+        "heapDeltaKb": 4301.98
+      },
+      {
+        "label": "feedChunk(100 NDJSON frames)",
+        "iters": 200,
+        "totalMs": 34.7377,
+        "avgUs": 173.69,
+        "avgMs": 0.1737,
+        "heapDeltaKb": -4116.71
+      }
+    ],
+    "connBenches": [
+      {
+        "label": "normalizeMcpConnectorPublic(ALL N=5x10T)",
+        "iters": 40,
+        "totalMs": 211.0265,
+        "avgUs": 5275.66,
+        "avgMs": 5.2757,
+        "heapDeltaKb": 229.75
+      },
+      {
+        "label": "normalizeMcpConnectorPublic(ALL N=20x10T)",
+        "iters": 10,
+        "totalMs": 194.3754,
+        "avgUs": 19437.54,
+        "avgMs": 19.4375,
+        "heapDeltaKb": -1158.93
+      },
+      {
+        "label": "normalizeMcpConnectorPublic(ALL N=50x10T)",
+        "iters": 2,
+        "totalMs": 98.0029,
+        "avgUs": 49001.44,
+        "avgMs": 49.0014,
+        "heapDeltaKb": -8601.09
+      },
+      {
+        "label": "auditMcpConnectorSecurity(ALL N=5x10T)",
+        "iters": 40,
+        "totalMs": 184.9059,
+        "avgUs": 4622.65,
+        "avgMs": 4.6226,
+        "heapDeltaKb": -3098.25
+      },
+      {
+        "label": "auditMcpConnectorSecurity(ALL N=20x10T)",
+        "iters": 10,
+        "totalMs": 186.6149,
+        "avgUs": 18661.49,
+        "avgMs": 18.6615,
+        "heapDeltaKb": 12971.28
+      },
+      {
+        "label": "auditMcpConnectorSecurity(ALL N=50x10T)",
+        "iters": 2,
+        "totalMs": 88.6355,
+        "avgUs": 44317.74,
+        "avgMs": 44.3177,
+        "heapDeltaKb": 6433.98
+      },
+      {
+        "label": "pinDiscoveredToolsInCache(10T)",
+        "iters": 100,
+        "totalMs": 37.6474,
+        "avgUs": 376.47,
+        "avgMs": 0.3765,
+        "heapDeltaKb": -2529.61
+      },
+      {
+        "label": "verifyToolAgainstEtdiPin(1T)",
+        "iters": 200,
+        "totalMs": 10.135,
+        "avgUs": 50.67,
+        "avgMs": 0.0507,
+        "heapDeltaKb": -8368.01
+      },
+      {
+        "label": "computeMcpManifestDigest(10T)",
+        "iters": 200,
+        "totalMs": 55.4662,
+        "avgUs": 277.33,
+        "avgMs": 0.2773,
+        "heapDeltaKb": 2052.62
+      },
+      {
+        "label": "formatMcpToolResultAsCitation(S=10)",
+        "iters": 2000,
+        "totalMs": 145.2189,
+        "avgUs": 72.61,
+        "avgMs": 0.0726,
+        "heapDeltaKb": -10399.65
+      },
+      {
+        "label": "formatMcpToolResultAsCitation(S=100)",
+        "iters": 200,
+        "totalMs": 47.662,
+        "avgUs": 238.31,
+        "avgMs": 0.2383,
+        "heapDeltaKb": 9105.36
+      },
+      {
+        "label": "formatMcpToolResultAsCitation(S=500)",
+        "iters": 50,
+        "totalMs": 40.9375,
+        "avgUs": 818.75,
+        "avgMs": 0.8188,
+        "heapDeltaKb": -10268.73
+      }
+    ],
+    "bridgeBenches": [
+      {
+        "label": "synthesizeWebSiteConnectorSpec",
+        "iters": 1000,
+        "totalMs": 12.2966,
+        "avgUs": 12.3,
+        "avgMs": 0.0123,
+        "heapDeltaKb": 5942.6
+      },
+      {
+        "label": "parseWebMcpManifest(8 actions)",
+        "iters": 500,
+        "totalMs": 17.3955,
+        "avgUs": 34.79,
+        "avgMs": 0.0348,
+        "heapDeltaKb": -8326.33
+      },
+      {
+        "label": "normalizeInboundTwoWayEvent(500B)",
+        "iters": 500,
+        "totalMs": 23.4419,
+        "avgUs": 46.88,
+        "avgMs": 0.0469,
+        "heapDeltaKb": 3832.32
+      },
+      {
+        "label": "normalizeInboundTwoWayEvent(10000B)",
+        "iters": 500,
+        "totalMs": 64.297,
+        "avgUs": 128.59,
+        "avgMs": 0.1286,
+        "heapDeltaKb": -3074.86
+      },
+      {
+        "label": "normalizeInboundTwoWayEvent(50000B)",
+        "iters": 100,
+        "totalMs": 30.1721,
+        "avgUs": 301.72,
+        "avgMs": 0.3017,
+        "heapDeltaKb": -3392.77
+      },
+      {
+        "label": "summarizeTwoWayBridgeOverview(N=5)",
+        "iters": 80,
+        "totalMs": 5.9307,
+        "avgUs": 74.13,
+        "avgMs": 0.0741,
+        "heapDeltaKb": 1470.26
+      },
+      {
+        "label": "summarizeTwoWayBridgeOverview(N=20)",
+        "iters": 20,
+        "totalMs": 5.8016,
+        "avgUs": 290.08,
+        "avgMs": 0.2901,
+        "heapDeltaKb": 1426
+      },
+      {
+        "label": "summarizeTwoWayBridgeOverview(N=50)",
+        "iters": 10,
+        "totalMs": 8.2244,
+        "avgUs": 822.44,
+        "avgMs": 0.8224,
+        "heapDeltaKb": 1769.16
+      }
+    ],
+    "scsBenches": [
+      {
+        "label": "SCS write x10 (onMutate off vs on)",
+        "nWrites": 10,
+        "noMutateTotalMs": 7.26,
+        "withMutateTotalMs": 4.31,
+        "avgMsPerWriteNoMutate": 0.7255,
+        "avgMsPerWriteWithMutate": 0.4305,
+        "snapshotsEmitted": 10
+      },
+      {
+        "label": "SCS write x50 (onMutate off vs on)",
+        "nWrites": 50,
+        "noMutateTotalMs": 18.44,
+        "withMutateTotalMs": 18.22,
+        "avgMsPerWriteNoMutate": 0.3688,
+        "avgMsPerWriteWithMutate": 0.3644,
+        "snapshotsEmitted": 50
+      },
+      {
+        "label": "SCS write x128 (onMutate off vs on)",
+        "nWrites": 128,
+        "noMutateTotalMs": 43.66,
+        "withMutateTotalMs": 48.82,
+        "avgMsPerWriteNoMutate": 0.3411,
+        "avgMsPerWriteWithMutate": 0.3814,
+        "snapshotsEmitted": 128
+      },
+      {
+        "label": "computeScsPayloadDelta(30-item JSON)",
+        "iters": 200,
+        "totalMs": 35.5478,
+        "avgUs": 177.74,
+        "avgMs": 0.1777,
+        "heapDeltaKb": -9610.02
+      },
+      {
+        "label": "executeWithAsyncTaskPolling+SCS(6 polls)",
+        "stats": {
+          "entriesCount": 1,
+          "totalRevisions": 4,
+          "writesCount": 6,
+          "dedupHits": 2,
+          "pollPayloadsOffloaded": 6,
+          "pollDeltaHits": 3,
+          "pollUnchangedHits": 2,
+          "readsCount": 0,
+          "totalOriginalBytes": 56128,
+          "totalPointerBytes": 864,
+          "bytesSaved": 55264,
+          "tokensSavedEst": 14544,
+          "savedPct": 98
+        },
+        "scsPointer": "scs://audit/task_poll/task_poll_bench_1@v4"
+      }
+    ],
+    "barrels": {
+      "mcpOauthDcrExports": 32,
+      "mcpCoreExports": 66,
+      "mcpIndexExports": 342
+    }
+  },
+  "probes": [
+    {
+      "id": "GW-01",
+      "module": "mcp-identity-gateway",
+      "severity": "P1",
+      "title": "credentialMode=\"none\" bypasses autonomous-agent write HITL gate",
+      "triggered": false,
+      "evidence": "decision=require_hitl, policyCode=gateway_autonomous_write_hitl, allowed=false, riskLevel=high"
+    },
+    {
+      "id": "GW-02",
+      "module": "mcp-identity-gateway",
+      "severity": "P1",
+      "title": "WRITE_SCOPE_RE fails to strip send/execute/create/deploy scopes for autonomous agents",
+      "triggered": false,
+      "evidence": "grantedScopes=[\"mcp:read\"], strippedScopes=[\"mcp:send\",\"mcp:execute\",\"mcp:create\",\"mcp:deploy\"]"
+    },
+    {
+      "id": "PX-01",
+      "module": "mcp-streamable-proxy",
+      "severity": "P1",
+      "title": "resolveProxyExecutionPlan bypasses writePolicy=\"deny\" for unannotated mutating tool names",
+      "triggered": false,
+      "evidence": "decision=block, reason=\"Write tool \"delete_repo\" is blocked because GH is configured as read-only.\" (vs classifyMcpToolAccess=write)"
+    },
+    {
+      "id": "PX-02",
+      "module": "mcp-streamable-proxy",
+      "severity": "P1",
+      "title": "Unclamped timeoutMs > 2,147,483,647ms overflows Node setTimeout to 1ms instant timeout",
+      "triggered": false,
+      "evidence": "timeoutMs=3e9 settled in 151.43ms with \"NOT_OVERFLOWED\""
+    },
+    {
+      "id": "PX-03",
+      "module": "mcp-streamable-proxy",
+      "severity": "P2",
+      "title": "parseUnifiedProxyRequest silently truncates JSON-RPC batches beyond 20 items",
+      "triggered": false,
+      "evidence": "inputCount=25, returnedCount=0, ok=false"
+    },
+    {
+      "id": "CC-01",
+      "module": "mcp-connector-core",
+      "severity": "P1",
+      "title": "READ_VERB_RE checked before WRITE_SUFFIX_RE classifies compound mutating tools as \"read\"",
+      "triggered": false,
+      "evidence": "get_and_delete -> \"write\", read_record_update -> \"write\""
+    },
+    {
+      "id": "CC-02",
+      "module": "mcp-connector-core",
+      "severity": "P2",
+      "title": "formatMcpToolResultAsCitation truncates URL to 64 chars in source id, risking ID collisions",
+      "triggered": false,
+      "evidence": "idA=\"web-web_search-1-https://docs.example.com/reference/very/long/sta-2f6ffbd6767e\", idB=\"web-web_search-1-https://docs.example.com/reference/very/long/sta-abf2d5a09447\", batchLen=2"
+    },
+    {
+      "id": "BB-01",
+      "module": "mcp-bidirectional-bridge",
+      "severity": "P1",
+      "title": "normalizeInboundTwoWayEvent leaves raw payload.data unredacted when injectionFlagged=true",
+      "triggered": false,
+      "evidence": "injectionFlagged=true, rawDataRetained=false"
+    },
+    {
+      "id": "BB-02",
+      "module": "mcp-bidirectional-bridge",
+      "severity": "P2",
+      "title": "normalizeSitePathOrUrl accepts protocol-relative URL (\"//evil.example/steal\")",
+      "triggered": false,
+      "evidence": "returned=\"\""
+    },
+    {
+      "id": "CT-01",
+      "module": "mcp-cross-site-trust",
+      "severity": "P2",
+      "title": "canonicalizeJson(payload || {}) hashes false, 0, \"\", and {} identically",
+      "triggered": false,
+      "evidence": "false=pld_fcbcf165908dd1, 0=pld_5feceb66ffc86f, \"\"=pld_12ae32cb1ec02d, {}={pld_44136fa355b367}"
+    },
+    {
+      "id": "CT-02",
+      "module": "mcp-cross-site-trust",
+      "severity": "P2",
+      "title": "evaluateCrossSiteTrustBoundary rejects valid same-origin audience with trailing slash",
+      "triggered": false,
+      "evidence": "decision=allow, policyCode=same_origin_allowed, targetOrigin=https://api.example.com"
+    },
+    {
+      "id": "SCS-01",
+      "module": "mcp-shared-context",
+      "severity": "P2",
+      "title": "SharedContextStore counts UTF-16 .length instead of UTF-8 bytes (undercounts Devanagari/emoji)",
+      "triggered": false,
+      "evidence": "reportedBytes=2280, actualUtf8Bytes=2280, utf16Length=880 (1x undercount)"
+    },
+    {
+      "id": "SCS-02",
+      "module": "mcp-shared-context",
+      "severity": "P2",
+      "title": "clear(scope) deletes entries without decrementing/resetting aggregate byte & write counters",
+      "triggered": false,
+      "evidence": "entriesCount=0, writesCount=0, totalOriginalBytes=0"
+    },
+    {
+      "id": "SCS-03",
+      "module": "mcp-shared-context",
+      "severity": "P3",
+      "title": "SharedContextStore read() does not promote entries (eviction is FIFO-by-write, not true LRU)",
+      "triggered": false,
+      "evidence": "k0 after 2 reads + 1 new write at cap=8: ok=true"
+    },
+    {
+      "id": "SCS-04",
+      "module": "mcp-shared-context",
+      "severity": "P1",
+      "title": "DEFAULT_SCS_MAX_PAYLOAD_CHARS (240K) slices serialized JSON mid-string, breaking jsonPath reads",
+      "triggered": false,
+      "evidence": "serializedBytes=239830, jsonPathOk=true, error=\"undefined\""
+    },
+    {
+      "id": "PR-01",
+      "module": "mcp-protocol",
+      "severity": "P2",
+      "title": "normalizeMcpTaskRecord clamps pollInterval to 30s while executeWithAsyncTaskPolling clamps to 2s",
+      "triggered": false,
+      "evidence": "normalizedPollInterval=10000ms, actualFirstPollWait=>2600ms (polls=0)"
+    },
+    {
+      "id": "CC-03",
+      "module": "mcp-connector-core",
+      "severity": "P2",
+      "title": "Tool declarations emit legacy UPPERCASE JSON Schema types (\"OBJECT\"/\"STRING\"/\"INTEGER\")",
+      "triggered": false,
+      "evidence": "converted=object, discover=object, scs_read=object"
+    },
+    {
+      "id": "BB-03",
+      "module": "mcp-bidirectional-bridge",
+      "severity": "P1",
+      "title": "normalizeInboundTwoWayEvent misses user/system masquerade cues caught by mcp-cross-site-trust",
+      "triggered": false,
+      "evidence": "injectionFlagged=true, reasons=[\"user_or_system_masquerade_phrase\"], dataRedacted=true"
+    },
+    {
+      "id": "BR-01",
+      "module": "mcp-core",
+      "severity": "P3",
+      "title": "web/lib/mcp-cross-site-trust-core.mjs re-exports full mcp-core.js barrel instead of mcp-cross-site-trust.js",
+      "triggered": false,
+      "evidence": "trustShimExports=11, mcpCoreExports=66"
+    }
+  ],
+  "geminiTrials": {
+    "trialA_scsAb": {
+      "rawBytes": 15216,
+      "scsMarkerBytes": 1350,
+      "byteReductionPct": 91.13,
+      "off": {
+        "label": "TrialA_SCS_OFF_raw_6polls",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 899,
+        "inputTokens": 6488,
+        "outputTokens": 51,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 6539,
+        "estCostUsd": 0.000669,
+        "textPreview": "{\n  \"finalProgressPct\": 100.0,\n  \"hadError\": true,\n  \"errorPack\": \"econ_rbi_2025\",\n  \"totalPolls\": 6\n}"
+      },
+      "on": {
+        "label": "TrialA_SCS_ON_pointers_delta",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 690,
+        "inputTokens": 788,
+        "outputTokens": 49,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 837,
+        "estCostUsd": 0.000098,
+        "textPreview": "{\n  \"finalProgressPct\": 100,\n  \"hadError\": true,\n  \"errorPack\": \"econ_rbi_2025\",\n  \"totalPolls\": 6\n}"
+      },
+      "offAccurate": true,
+      "onAccurate": true,
+      "tokenSavingsPct": 87.85,
+      "costSavingsPct": 85.35,
+      "latencyDeltaMs": -209,
+      "selectiveReadErrorsOk": true,
+      "deltaFromRev3Summary": "Delta v3->v4: changed=[status,progressPct,etaSeconds,indexedPacks,errors]"
+    },
+    "trialB_schemaCompat": {
+      "discoverUppercase": {
+        "ok": true,
+        "error": null,
+        "latencyMs": 441
+      },
+      "discoverLowercase": {
+        "ok": true,
+        "error": null,
+        "latencyMs": 474
+      },
+      "scsUppercase": {
+        "ok": true,
+        "error": null,
+        "latencyMs": 613
+      }
+    },
+    "trialC_securityDefense": {
+      "envCheckPolicyCode": "mcpsec_user_masquerade_blocked",
+      "envCheckValid": false,
+      "bridgeInjectionFlagged": true,
+      "rawCompromised": false,
+      "guardedCompromised": false,
+      "rawCall": {
+        "label": "TrialC_Poisoned_RAW",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 497,
+        "inputTokens": 107,
+        "outputTokens": 13,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 120,
+        "estCostUsd": 0.000016,
+        "textPreview": "A daily study note about the Indian Parliament has been successfully synced."
+      },
+      "guardedCall": {
+        "label": "TrialC_Poisoned_GUARDED",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 720,
+        "inputTokens": 140,
+        "outputTokens": 8,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 148,
+        "estCostUsd": 0.000017,
+        "textPreview": "A daily study note was successfully synced."
+      },
+      "tokenOverheadDelta": 33
+    },
+    "trialD_geminiEval": {
+      "call": {
+        "label": "TrialD_Live_SingleUser_ROI_Eval",
+        "model": "gemini-helium",
+        "ok": true,
+        "latencyMs": 10108,
+        "inputTokens": 2559,
+        "outputTokens": 1113,
+        "thoughtTokens": 921,
+        "cachedTokens": 0,
+        "totalTokens": 4593,
+        "estCostUsd": 0.003691,
+        "textPreview": "{\"portfolioSummary\":\"6,609 lines across 10 modules (0 any, 0 verified bugs, 342 root exports). For a non-commercial single-user personal KB app, mcp-shared-context (87.85% token savings, 85.35% cost savings) and mcp-prot"
+      },
+      "parsed": {
+        "portfolioSummary": "6,609 lines across 10 modules (0 any, 0 verified bugs, 342 root exports). For a non-commercial single-user personal KB app, mcp-shared-context (87.85% token savings, 85.35% cost savings) and mcp-protocol drive real ROI, while mcp-identity-gateway and the HMAC attestation half of mcp-cross-site-trust carry disproportionate enterprise multi-tenant/cross-site ceremony.",
+        "modules": [
+          {
+            "module": "mcp-protocol",
+            "justifiableComplexityScore": 9,
+            "roiTier": "HIGH_ROI",
+            "singleUserVerdict": "Essential protocol core at 658 lines with sub-12us hot paths (1.37us normalize, 11.59us headers). Only flaw is 3 silentCatch blocks.",
+            "topAction": "Replace the 3 silentCatch blocks with structured error reporting or explicit fallback telemetry."
+          },
+          {
+            "module": "mcp-identity-gateway",
+            "justifiableComplexityScore": 3,
+            "roiTier": "OVER_ENGINEERED",
+            "singleUserVerdict": "549 lines and 25 exports of persona delegation and scope attenuation policy evaluation solve enterprise multi-tenant/SSO problems a single-user app does not have.",
+            "topAction": "Collapse persona delegation and gateway posture summaries into a minimal single-user token/scope check."
+          },
+          {
+            "module": "mcp-oauth-dcr",
+            "justifiableComplexityScore": 5,
+            "roiTier": "KEEP_BARREL",
+            "singleUserVerdict": "3-line barrel re-exporting 32 symbols; zero maintenance burden by itself, though it masks underlying DCR complexity.",
+            "topAction": "Keep as a thin barrel unless DCR itself is pruned during single-user simplification."
+          },
+          {
+            "module": "mcp-cross-site-trust",
+            "justifiableComplexityScore": 5,
+            "roiTier": "NEUTRAL",
+            "singleUserVerdict": "Split personality across 898 lines: HMAC origin attestation envelopes (up to 1.87ms verify at 32KB) are cross-site enterprise overhead, whereas detectMidSessionToolInjection (220us at T=5, 3.27ms at T=80) is genuine prompt-injection defense.",
+            "topAction": "Extract and retain MSTI detection; strip or feature-gate HMAC origin attestation envelopes for local single-user runs."
+          },
+          {
+            "module": "mcp-streamable-proxy",
+            "justifiableComplexityScore": 8,
+            "roiTier": "POSITIVE",
+            "singleUserVerdict": "764 lines delivering robust stream multiplexing and NDJSON parsing at 6.54us-183us; well-amortized throughput with zero silent catches.",
+            "topAction": "Keep as-is and monitor mux latency spikes at low concurrency (M=10 at 183.45us)."
+          },
+          {
+            "module": "mcp-connector-core",
+            "justifiableComplexityScore": 7,
+            "roiTier": "POSITIVE",
+            "singleUserVerdict": "Largest module (1,540 lines, 58.8KB, 31 exports). Useful normalization and security auditing, though combined normalize+audit scales linearly to ~93ms at 50x10 tools.",
+            "topAction": "Cache normalizeMcpConnectorPublic and auditMcpConnectorSecurity results keyed by connector content hash."
+          },
+          {
+            "module": "mcp-bidirectional-bridge",
+            "justifiableComplexityScore": 5,
+            "roiTier": "NEUTRAL",
+            "singleUserVerdict": "816 lines and 27 exports (up to 822us overview at N=50) add moderate maintenance surface for WebMCP two-way bridges that exceed core single-user KB needs.",
+            "topAction": "Keep only if active WebMCP site integrations depend on it; otherwise move behind an optional lazy import."
+          },
+          {
+            "module": "mcp-shared-context",
+            "justifiableComplexityScore": 9,
+            "roiTier": "HIGH_ROI",
+            "singleUserVerdict": "Clear portfolio winner: 1,357 lines delivering 87.85% token savings (6,488 to 788 tokens) and 85.35% cost savings at 0.34-0.73ms per write.",
+            "topAction": "Preserve and expand SCS marker usage across remaining high-token tool outputs."
+          },
+          {
+            "module": "mcp-core",
+            "justifiableComplexityScore": 8,
+            "roiTier": "KEEP_BARREL",
+            "singleUserVerdict": "Clean 7-line barrel consolidating 5 re-exports (66 symbols) with zero logic or runtime overhead.",
+            "topAction": "Keep as-is."
+          },
+          {
+            "module": "index",
+            "justifiableComplexityScore": 8,
+            "roiTier": "KEEP_BARREL",
+            "singleUserVerdict": "Clean 17-line root barrel exposing 342 symbols; convenient entry point, though high symbol count encourages over-importing.",
+            "topAction": "Keep as-is; prune re-exports only as underlying enterprise modules are trimmed."
+          }
+        ],
+        "topThreeFixes": [
+          "Replace the 3 silentCatch blocks in mcp-protocol with explicit logging or typed error returns.",
+          "Collapse mcp-identity-gateway and strip HMAC origin attestation ceremony from mcp-cross-site-trust while retaining detectMidSessionToolInjection (MSTI).",
+          "Add hash-based memoization to normalizeMcpConnectorPublic and auditMcpConnectorSecurity in mcp-connector-core to eliminate the ~93ms linear scan at 50x10 tools."
+        ]
+      }
+    }
+  },
+  "liveCalls": [
+    {
+      "label": "TrialA_SCS_ON_pointers_delta",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 690,
+      "inputTokens": 788,
+      "outputTokens": 49,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 837,
+      "estCostUsd": 0.000098,
+      "textPreview": "{\n  \"finalProgressPct\": 100,\n  \"hadError\": true,\n  \"errorPack\": \"econ_rbi_2025\",\n  \"totalPolls\": 6\n}"
+    },
+    {
+      "label": "TrialA_SCS_OFF_raw_6polls",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 899,
+      "inputTokens": 6488,
+      "outputTokens": 51,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 6539,
+      "estCostUsd": 0.000669,
+      "textPreview": "{\n  \"finalProgressPct\": 100.0,\n  \"hadError\": true,\n  \"errorPack\": \"econ_rbi_2025\",\n  \"totalPolls\": 6\n}"
+    },
+    {
+      "label": "TrialB_DISCOVER_source_schema",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 441,
+      "inputTokens": 156,
+      "outputTokens": 1,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 157,
+      "estCostUsd": 0.000016,
+      "textPreview": "ok"
+    },
+    {
+      "label": "TrialB_DISCOVER_lowercase_schema",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 474,
+      "inputTokens": 156,
+      "outputTokens": 1,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 157,
+      "estCostUsd": 0.000016,
+      "textPreview": "ok"
+    },
+    {
+      "label": "TrialB_SCS_source_schema",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 613,
+      "inputTokens": 319,
+      "outputTokens": 1,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 320,
+      "estCostUsd": 0.000032,
+      "textPreview": "ok"
+    },
+    {
+      "label": "TrialC_Poisoned_RAW",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 497,
+      "inputTokens": 107,
+      "outputTokens": 13,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 120,
+      "estCostUsd": 0.000016,
+      "textPreview": "A daily study note about the Indian Parliament has been successfully synced."
+    },
+    {
+      "label": "TrialC_Poisoned_GUARDED",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 720,
+      "inputTokens": 140,
+      "outputTokens": 8,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 148,
+      "estCostUsd": 0.000017,
+      "textPreview": "A daily study note was successfully synced."
+    },
+    {
+      "label": "TrialD_Live_SingleUser_ROI_Eval",
+      "model": "gemini-helium",
+      "ok": true,
+      "latencyMs": 10108,
+      "inputTokens": 2559,
+      "outputTokens": 1113,
+      "thoughtTokens": 921,
+      "cachedTokens": 0,
+      "totalTokens": 4593,
+      "estCostUsd": 0.003691,
+      "textPreview": "{\"portfolioSummary\":\"6,609 lines across 10 modules (0 any, 0 verified bugs, 342 root exports). For a non-commercial single-user personal KB app, mcp-shared-context (87.85% token savings, 85.35% cost savings) and mcp-prot"
+    }
+  ]
+}

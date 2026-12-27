@@ -132,7 +132,7 @@ export declare function createSelfHealingController({ maxAttemptsPerCall, maxAtt
         round?: number;
         compactError?: string;
     }): void;
-    recordHealAttempt({ callKey, category, tokensUsed, verifiedOk, }?: {
+    recordHealAttempt({ callKey, connectorId, category, tokensUsed, verifiedOk, }?: {
         toolName?: string;
         callKey?: string;
         connectorId?: string;

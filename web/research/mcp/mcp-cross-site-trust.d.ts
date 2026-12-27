@@ -1,5 +1,6 @@
+import { USER_MASQUERADE_PATTERNS, detectUserMasqueradeSignals } from './mcp-bidirectional-bridge.js';
+export { USER_MASQUERADE_PATTERNS, detectUserMasqueradeSignals };
 export declare const MCPSEC_ENVELOPE_PROTOCOL = "mcpsec/1.0";
-export declare const USER_MASQUERADE_PATTERNS: RegExp[];
 export interface OriginAttestationEnvelope {
     protocol: string;
     messageType: string;
@@ -112,7 +113,13 @@ export interface TrustConnectorLike {
     writePolicy?: string;
     tools?: TrustToolLike[];
     attestedToolsSnapshot?: TrustToolLike[];
-    resources?: unknown[];
+    resources?: Array<{
+        uri?: string;
+        name?: string;
+        description?: string;
+        mimeType?: string;
+        [key: string]: unknown;
+    }>;
     mstiReport?: TrustMstiReportLike;
     twoWayChannel?: {
         origin?: string;
@@ -133,9 +140,9 @@ export interface TrustGoogleIdentityLike {
     email?: string;
 }
 export declare function resolveVerifiedConnectorOrigin(connector?: TrustConnectorLike): string;
-export declare function detectUserMasqueradeSignals(payload: unknown, claimedSenderRole?: string): {
-    masqueradeDetected: boolean;
-    spoofSignals: string[];
+export declare function getHostAttestationKeyStatus(): {
+    source: 'env' | 'ephemeral' | 'unset';
+    persistent: boolean;
 };
 export declare function computeEnvelopeAttestationTag(fields: {
     protocol: string;

@@ -1,10 +1,19 @@
 // Pure zero-dependency MCP 2026-07-28 & 2025-03-26 protocol helpers
 // shared across Express, Cloudflare Workers, browser UI, and tests.
+import { logSwallowed } from "../error-log.js";
 
 export const MCP_PROTOCOL_LATEST = "2026-07-28";
 export const MCP_PROTOCOL_LEGACY = "2025-03-26";
 export const MCP_EXT_ASYNC_TASKS = "io.modelcontextprotocol/tasks";
 export const MCP_EXT_UI_APPS = "io.modelcontextprotocol/ui";
+export const MIN_MCP_POLL_INTERVAL_MS = 25;
+export const MAX_MCP_POLL_INTERVAL_MS = 30_000;
+
+export function clampMcpPollIntervalMs(raw: unknown, fallback = 150): number {
+  const num = Number(raw);
+  const base = Number.isFinite(num) && num > 0 ? num : fallback;
+  return Math.max(MIN_MCP_POLL_INTERVAL_MS, Math.min(MAX_MCP_POLL_INTERVAL_MS, Math.round(base)));
+}
 
 const VALID_TASK_ID_RE = /^[a-zA-Z0-9._:-]{3,96}$/;
 const TERMINAL_TASK_STATUSES = new Set(["completed", "failed", "cancelled"]);
@@ -17,12 +26,90 @@ export function normalizeMcpProtocolVersion(rawVer?: string, fallback = MCP_PROT
   return fallback;
 }
 
+export interface McpProtocolExtensions {
+  asyncTasks?: boolean;
+  mcpAppsAdvertised?: boolean;
+  mcpAppsOptIn?: boolean;
+  [key: string]: unknown;
+}
+
+export interface McpProtocolProfileInput {
+  protocolVersion?: string;
+  stateless?: boolean;
+  handshakeMode?: string;
+  extensions?: McpProtocolExtensions;
+  negotiatedAt?: string;
+  [key: string]: unknown;
+}
+
+export interface McpInitializeResultInput {
+  protocolVersion?: string;
+  capabilities?: {
+    stateless?: boolean;
+    sessions?: boolean;
+    stateful?: boolean;
+    tasks?: unknown;
+    ui?: unknown;
+    extensions?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+export interface McpTaskPayloadInput {
+  taskId?: string;
+  id?: string;
+  connectorId?: string;
+  connectorName?: string;
+  toolName?: string;
+  status?: string;
+  statusMessage?: string;
+  message?: string;
+  pollIntervalMs?: number;
+  pollInterval?: number;
+  requestedSchema?: Record<string, unknown>;
+  requestedFields?: unknown[];
+  elicitation?: { requestedSchema?: Record<string, unknown>; [key: string]: unknown };
+  samplingRequest?: Record<string, unknown>;
+  pollCount?: number;
+  _scs?: Record<string, unknown>;
+  createdAt?: string;
+  updatedAt?: string;
+  result?: unknown;
+  [key: string]: unknown;
+}
+
+export interface McpAsyncInvokeResult {
+  task?: McpTaskPayloadInput;
+  result?: unknown;
+  content?: unknown[];
+  requestedSchema?: Record<string, unknown>;
+  message?: string;
+  [key: string]: unknown;
+}
+
+export interface McpTaskScsOutcome {
+  pointer?: {
+    uri: string;
+    versionedUri: string;
+    revision: number;
+    [key: string]: unknown;
+  };
+  unchanged?: boolean;
+  delta?: { summary?: string; [key: string]: unknown };
+  bytesOriginal?: number;
+  bytesPointer?: number;
+  bytesSaved?: number;
+  compactStatusMessage?: string;
+  [key: string]: unknown;
+}
+
 export function enforceAttestedExtensionPolicy(
-  profile: any = {},
+  profile: McpProtocolProfileInput = {},
   { attested = false, driftDetected = false }: { attested?: boolean; driftDetected?: boolean } = {}
 ) {
-  const base = profile && typeof profile === "object" ? profile : {};
-  const ext = base.extensions && typeof base.extensions === "object" ? base.extensions : {};
+  const base: McpProtocolProfileInput = profile && typeof profile === "object" ? profile : {};
+  const ext: McpProtocolExtensions = base.extensions && typeof base.extensions === "object" ? base.extensions : {};
   const mcpAppsAdvertised = Boolean(ext.mcpAppsAdvertised);
   const canOptIn = Boolean(attested && !driftDetected && mcpAppsAdvertised);
   return {
@@ -36,7 +123,7 @@ export function enforceAttestedExtensionPolicy(
 }
 
 export function normalizeMcpProtocolProfile(
-  raw: any = {},
+  raw: McpProtocolProfileInput = {},
   {
     transport = "streamable_http",
     attested = false,
@@ -46,7 +133,7 @@ export function normalizeMcpProtocolProfile(
 ) {
   const cleanTransport = String(transport || "streamable_http").trim().toLowerCase();
   const isBuiltin = cleanTransport === "builtin";
-  const src = raw && typeof raw === "object" ? raw : {};
+  const src: McpProtocolProfileInput = raw && typeof raw === "object" ? raw : {};
   const rawVer = String(src.protocolVersion || "").trim();
   const protocolVersion = isBuiltin
     ? MCP_PROTOCOL_LATEST
@@ -66,7 +153,7 @@ export function normalizeMcpProtocolProfile(
         ? "stateless_direct"
         : "legacy_session";
 
-  const srcExt = src.extensions && typeof src.extensions === "object" ? src.extensions : {};
+  const srcExt: McpProtocolExtensions = src.extensions && typeof src.extensions === "object" ? src.extensions : {};
   const profile = {
     protocolVersion,
     stateless,
@@ -86,7 +173,7 @@ export function normalizeMcpProtocolProfile(
 }
 
 export function parseInitializeProtocolProfile(
-  initResult: any = {},
+  initResult: McpInitializeResultInput = {},
   {
     transport = "streamable_http",
     requestedVersion = MCP_PROTOCOL_LATEST,
@@ -179,7 +266,7 @@ export function buildMcpRequestHeaders({
 }: {
   protocolVersion?: string;
   sessionId?: string;
-  customHeaders?: Record<string, any>;
+  customHeaders?: Record<string, unknown>;
   authToken?: string;
 } = {}): Headers {
   const headers: Record<string, string> = {
@@ -207,15 +294,21 @@ export function buildMcpRequestHeaders({
   return new Headers(headers);
 }
 
-export function isProtocolVersionMismatchError(errOrMsg: any): boolean {
-  const msg = String(errOrMsg && typeof errOrMsg === "object" ? errOrMsg.message || "" : errOrMsg || "");
+export function isProtocolVersionMismatchError(errOrMsg: unknown): boolean {
+  const msg = String(
+    errOrMsg && typeof errOrMsg === "object" && "message" in errOrMsg
+      ? (errOrMsg as { message?: unknown }).message || ""
+      : errOrMsg || ""
+  );
   if (!msg) return false;
   return /unsupported\s+protocol\s+version|protocol\s*version.*(?:mismatch|unsupported|not\s+supported|invalid)|2026-07-28.*(?:unsupported|not\s+supported|invalid)|(?:unsupported|not\s+supported|invalid).*2026-07-28/i.test(
     msg
   );
 }
 
-export function shouldSkipInitializePerCall(conn: any = {}): boolean {
+export function shouldSkipInitializePerCall(
+  conn: { transport?: string; protocolProfile?: McpProtocolProfileInput | null } = {}
+): boolean {
   const transport = String(conn?.transport || "").trim().toLowerCase();
   if (transport === "builtin") return true;
   const prof = conn?.protocolProfile && typeof conn.protocolProfile === "object" ? conn.protocolProfile : {};
@@ -230,12 +323,12 @@ export function isValidMcpTaskId(taskId = ""): boolean {
   return VALID_TASK_ID_RE.test(String(taskId || "").trim());
 }
 
-export function extractMcpTaskHandle(payload: any = {}) {
-  const t = payload?.task && typeof payload.task === "object" ? payload.task : payload;
+export function extractMcpTaskHandle(payload: McpTaskPayloadInput & { task?: McpTaskPayloadInput } = {}) {
+  const t: McpTaskPayloadInput = payload?.task && typeof payload.task === "object" ? payload.task : payload;
   const taskId = String(t?.taskId || t?.id || "").trim();
   const rawStatus = String(t?.status || "working").trim().toLowerCase();
   const status = VALID_TASK_STATUSES.has(rawStatus) ? rawStatus : "working";
-  const pollIntervalMs = Math.max(25, Math.min(30_000, Number(t?.pollIntervalMs ?? t?.pollInterval) || 150));
+  const pollIntervalMs = clampMcpPollIntervalMs(t?.pollIntervalMs ?? t?.pollInterval, 150);
   return {
     taskId,
     status,
@@ -244,12 +337,12 @@ export function extractMcpTaskHandle(payload: any = {}) {
   };
 }
 
-export function normalizeMcpTaskRecord(raw: any = {}) {
-  const src = raw && typeof raw === "object" ? raw : {};
+export function normalizeMcpTaskRecord(raw: McpTaskPayloadInput = {}) {
+  const src: McpTaskPayloadInput = raw && typeof raw === "object" ? raw : {};
   const taskId = String(src.taskId || src.id || "").trim().slice(0, 96);
   const rawStatus = String(src.status || "working").trim().toLowerCase();
   const status = VALID_TASK_STATUSES.has(rawStatus) ? rawStatus : "working";
-  const pollInterval = Math.max(25, Math.min(30_000, Number(src.pollIntervalMs ?? src.pollInterval) || 150));
+  const pollInterval = clampMcpPollIntervalMs(src.pollIntervalMs ?? src.pollInterval, 150);
   const nowIso = new Date().toISOString();
   const requestedSchema =
     src.requestedSchema && typeof src.requestedSchema === "object" && !Array.isArray(src.requestedSchema)
@@ -308,6 +401,7 @@ export async function executeWithAsyncTaskPolling({
   invokeInitial,
   pollTask,
   cancelTask = null,
+  onError = null,
   sharedContextStore = null,
   scsThresholdBytes = 384,
 }: {
@@ -318,24 +412,39 @@ export async function executeWithAsyncTaskPolling({
   maxPolls?: number;
   maxWallMs?: number;
   defaultIntervalMs?: number;
-  onTaskUpdate?: ((record: any) => void) | null;
-  invokeInitial: () => Promise<any>;
-  pollTask: (taskId: string) => Promise<any>;
-  cancelTask?: ((taskId: string) => Promise<any>) | null;
-  sharedContextStore?: { offloadPollUpdate?: (opts: any) => any } | null;
+  onTaskUpdate?: ((record: ReturnType<typeof normalizeMcpTaskRecord>) => void) | null;
+  invokeInitial: () => Promise<McpAsyncInvokeResult>;
+  pollTask: (taskId: string) => Promise<McpAsyncInvokeResult & McpTaskPayloadInput>;
+  cancelTask?: ((taskId: string) => Promise<unknown>) | null;
+  onError?: ((stage: "offload_poll" | "cancel_task", err: unknown, taskId: string) => void) | null;
+  sharedContextStore?: { offloadPollUpdate?: (opts: Record<string, unknown>) => McpTaskScsOutcome } | null;
   scsThresholdBytes?: number;
 }) {
   if (signal?.aborted) {
     throw new Error("Async MCP task cancelled.");
   }
+  const reportError = (stage: "offload_poll" | "cancel_task", err: unknown, taskId = "") => {
+    logSwallowed(`mcp-protocol.${stage}`, err);
+    if (typeof onError === "function") {
+      try {
+        onError(stage, err, taskId);
+      } catch (cbErr) {
+        logSwallowed("mcp-protocol.on_error", cbErr);
+      }
+    }
+  };
   const initialResult = await invokeInitial();
   const rawTask = initialResult && typeof initialResult === "object" ? initialResult.task : null;
   if (!rawTask || !isValidMcpTaskId(rawTask.taskId || rawTask.id || "")) {
     return { result: initialResult, task: null };
   }
 
-  let lastScsOutcome: any = null;
-  const applyPollScs = (rec: any, payloadObj: any, pollNumber: number) => {
+  const scsState: { last: McpTaskScsOutcome | null } = { last: null };
+  const applyPollScs = (
+    rec: ReturnType<typeof normalizeMcpTaskRecord>,
+    payloadObj: unknown,
+    pollNumber: number
+  ): ReturnType<typeof normalizeMcpTaskRecord> => {
     if (!sharedContextStore || typeof sharedContextStore.offloadPollUpdate !== "function") return rec;
     try {
       const scs = sharedContextStore.offloadPollUpdate({
@@ -349,7 +458,7 @@ export async function executeWithAsyncTaskPolling({
         payload: payloadObj,
         thresholdBytes: scsThresholdBytes,
       });
-      lastScsOutcome = scs;
+      scsState.last = scs;
       return normalizeMcpTaskRecord({
         ...rec,
         pollCount: pollNumber,
@@ -367,7 +476,8 @@ export async function executeWithAsyncTaskPolling({
             }
           : undefined,
       });
-    } catch {
+    } catch (err) {
+      reportError("offload_poll", err, rec.taskId);
       return rec;
     }
   };
@@ -398,20 +508,20 @@ export async function executeWithAsyncTaskPolling({
         task: { ...rawTask, ...record },
         inputRequired: true,
         ...(schema ? { requestedSchema: schema } : {}),
-        ...(lastScsOutcome?.pointer ? { _scs: lastScsOutcome.pointer } : {}),
+        ...(scsState.last?.pointer ? { _scs: scsState.last.pointer } : {}),
         message: msg,
       },
       task: record,
       taskRecord: record,
       inputRequired: true,
-      ...(lastScsOutcome?.pointer ? { scsPointer: lastScsOutcome.pointer } : {}),
+      ...(scsState.last?.pointer ? { scsPointer: scsState.last.pointer } : {}),
     };
   }
   if (record.status === "completed") {
     return {
       result: rawTask.result || initialResult.result || { content: [{ type: "text", text: "Async task completed." }] },
       task: record,
-      ...(lastScsOutcome?.pointer ? { scsPointer: lastScsOutcome.pointer } : {}),
+      ...(scsState.last?.pointer ? { scsPointer: scsState.last.pointer } : {}),
     };
   }
   if (record.status === "failed") {
@@ -425,12 +535,12 @@ export async function executeWithAsyncTaskPolling({
   const wallBudgetMs = Math.max(500, Number(maxWallMs) || 45_000);
 
   for (let poll = 1; poll <= maxAttempts; poll += 1) {
-    const waitMs = Math.max(20, Math.min(2000, Number(record.pollInterval) || defaultIntervalMs));
+    const waitMs = clampMcpPollIntervalMs(record.pollInterval, defaultIntervalMs);
     try {
       await sleepAbortable(waitMs, signal);
     } catch {
       if (typeof cancelTask === "function") {
-        await Promise.resolve(cancelTask(record.taskId)).catch(() => {});
+        await Promise.resolve(cancelTask(record.taskId)).catch(err => reportError("cancel_task", err, record.taskId));
       }
       record = normalizeMcpTaskRecord({
         ...record,
@@ -444,7 +554,7 @@ export async function executeWithAsyncTaskPolling({
 
     if (Date.now() - startedAtMs > wallBudgetMs) {
       if (typeof cancelTask === "function") {
-        await Promise.resolve(cancelTask(record.taskId)).catch(() => {});
+        await Promise.resolve(cancelTask(record.taskId)).catch(err => reportError("cancel_task", err, record.taskId));
       }
       record = normalizeMcpTaskRecord({
         ...record,
@@ -456,13 +566,13 @@ export async function executeWithAsyncTaskPolling({
       throw new Error(`Async MCP task "${record.taskId}" timed out.`);
     }
 
-    let polled: any;
+    let polled: McpAsyncInvokeResult & McpTaskPayloadInput;
     try {
       polled = await pollTask(record.taskId);
     } catch (err) {
       if (signal?.aborted) {
         if (typeof cancelTask === "function") {
-          await Promise.resolve(cancelTask(record.taskId)).catch(() => {});
+          await Promise.resolve(cancelTask(record.taskId)).catch(cancelErr => reportError("cancel_task", cancelErr, record.taskId));
         }
         record = normalizeMcpTaskRecord({
           ...record,
@@ -503,13 +613,13 @@ export async function executeWithAsyncTaskPolling({
           task: { ...nextRaw, ...taskRecord },
           inputRequired: true,
           ...(schema ? { requestedSchema: schema } : {}),
-          ...(lastScsOutcome?.pointer ? { _scs: lastScsOutcome.pointer } : {}),
+          ...(scsState.last?.pointer ? { _scs: scsState.last.pointer } : {}),
           message: msg,
         },
         task: taskRecord,
         taskRecord,
         inputRequired: true,
-        ...(lastScsOutcome?.pointer ? { scsPointer: lastScsOutcome.pointer } : {}),
+        ...(scsState.last?.pointer ? { scsPointer: scsState.last.pointer } : {}),
       };
     }
 
@@ -520,7 +630,7 @@ export async function executeWithAsyncTaskPolling({
           result: nextRaw.result || polled?.result || { content: [{ type: "text", text: "Async task completed." }] },
           task: taskRecord,
           taskRecord,
-          ...(lastScsOutcome?.pointer ? { scsPointer: lastScsOutcome.pointer } : {}),
+          ...(scsState.last?.pointer ? { scsPointer: scsState.last.pointer } : {}),
         };
       }
       if (record.status === "cancelled") {
@@ -531,7 +641,7 @@ export async function executeWithAsyncTaskPolling({
   }
 
   if (typeof cancelTask === "function") {
-    await Promise.resolve(cancelTask(record.taskId)).catch(() => {});
+    await Promise.resolve(cancelTask(record.taskId)).catch(err => reportError("cancel_task", err, record.taskId));
   }
   record = normalizeMcpTaskRecord({
     ...record,

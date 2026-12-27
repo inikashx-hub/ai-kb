@@ -126,7 +126,8 @@ export function unwrapGeminiError(err: unknown): {
           continue;
         }
       }
-    } catch {
+    } catch (parseErr) {
+      logSwallowed('gemini-cascade:unwrapGeminiError', parseErr);
       break;
     }
     break;
@@ -241,6 +242,14 @@ export interface BuildTextModelAttemptSequenceOptions {
   disabledKeys?: Set<number> | Iterable<number>;
 }
 
+function toIterableSet<T>(raw: Set<T> | Iterable<T> | null | undefined): Set<T> {
+  if (raw instanceof Set) return new Set<T>(raw);
+  if (raw != null && typeof raw !== 'string' && typeof (raw as Iterable<T>)[Symbol.iterator] === 'function') {
+    return new Set<T>(Array.from(raw));
+  }
+  return new Set<T>();
+}
+
 export function buildTextModelAttemptSequence({
   keys = [],
   workerOffset = 0,
@@ -256,27 +265,9 @@ export function buildTextModelAttemptSequence({
   const n = list.length;
   if (!n) return [];
 
-  const skipSet = new Set<string>(
-    skippedModels instanceof Set
-      ? Array.from(skippedModels)
-      : Array.isArray(skippedModels)
-        ? skippedModels
-        : []
-  );
-  const cooldownSet = new Set<string>(
-    cooldownPairs instanceof Set
-      ? Array.from(cooldownPairs)
-      : Array.isArray(cooldownPairs)
-        ? cooldownPairs
-        : []
-  );
-  const disabledSet = new Set<number>(
-    disabledKeys instanceof Set
-      ? Array.from(disabledKeys)
-      : Array.isArray(disabledKeys)
-        ? disabledKeys
-        : []
-  );
+  const skipSet = toIterableSet(skippedModels);
+  const cooldownSet = toIterableSet(cooldownPairs);
+  const disabledSet = toIterableSet(disabledKeys);
 
   const stepOffset = Number.isInteger(workerOffset) && workerOffset > 0 ? workerOffset : 0;
   const prefIdx = Number.isInteger(preferredKeyIndex) && preferredKeyIndex >= 0 ? preferredKeyIndex : 0;
@@ -474,6 +465,8 @@ export function createCooldownTracker({
 } = {}) {
   let preferredKeyIndex = 0;
   let poolSignature = '';
+  let sortedPoolSignature = '';
+  let lastOrderedKeys: string[] = [];
   const unavailableModels = new Map<string, number>();
   const overloadedFallbackModels = new Map<string, number>();
   const pairCooldowns = new Map<string, number>();
@@ -526,6 +519,8 @@ export function createCooldownTracker({
     }
     if (typeof s.poolSignature === 'string') {
       poolSignature = s.poolSignature;
+      lastOrderedKeys = poolSignature ? poolSignature.split('\n') : [];
+      sortedPoolSignature = lastOrderedKeys.length ? [...lastOrderedKeys].sort().join('\n') : '';
     }
     const hydrateMap = <K>(target: Map<K, number>, rawObj: unknown, keyNumeric: boolean) => {
       target.clear();
@@ -551,18 +546,61 @@ export function createCooldownTracker({
   if (initialState) loadState(initialState);
 
   const syncKeys = (keys: string[] = []) => {
-    const sig = Array.isArray(keys) ? keys.join('\n') : '';
-    if (sig !== poolSignature) {
-      disabledKeyCooldowns.clear();
-      pairCooldowns.clear();
-      overloadedFallbackModels.clear();
-      unavailableModels.clear();
-      poolSignature = sig;
-      if (Array.isArray(keys) && keys.length > 0 && preferredKeyIndex >= keys.length) {
-        preferredKeyIndex = 0;
+    const cleanList = Array.isArray(keys) ? keys : [];
+    const sig = cleanList.join('\n');
+    if (sig === poolSignature) return;
+
+    const nextSortedSig = [...cleanList].sort().join('\n');
+    if (
+      sortedPoolSignature &&
+      nextSortedSig === sortedPoolSignature &&
+      lastOrderedKeys.length === cleanList.length &&
+      cleanList.length > 0
+    ) {
+      // Same key pool reordered: remap per-key cooldown indices so cooldowns follow each key.
+      const usedOldIndices = new Set<number>();
+      const oldToNewIdx = new Map<number, number>();
+      for (let newIdx = 0; newIdx < cleanList.length; newIdx++) {
+        const oldIdx = lastOrderedKeys.findIndex((k, idx) => !usedOldIndices.has(idx) && k === cleanList[newIdx]);
+        if (oldIdx !== -1) {
+          usedOldIndices.add(oldIdx);
+          oldToNewIdx.set(oldIdx, newIdx);
+        }
       }
+      const remappedDisabled = Array.from(disabledKeyCooldowns.entries());
+      disabledKeyCooldowns.clear();
+      for (const [oldIdx, exp] of remappedDisabled) {
+        const mapped = oldToNewIdx.get(oldIdx);
+        if (mapped !== undefined) disabledKeyCooldowns.set(mapped, exp);
+      }
+      const remappedPairs = Array.from(pairCooldowns.entries());
+      pairCooldowns.clear();
+      for (const [pairKey, exp] of remappedPairs) {
+        const sep = pairKey.lastIndexOf(':');
+        if (sep === -1) continue;
+        const model = pairKey.slice(0, sep);
+        const oldIdx = Number(pairKey.slice(sep + 1));
+        const mapped = oldToNewIdx.get(oldIdx);
+        if (mapped !== undefined) pairCooldowns.set(`${model}:${mapped}`, exp);
+      }
+      preferredKeyIndex = oldToNewIdx.get(preferredKeyIndex) ?? 0;
+      poolSignature = sig;
+      lastOrderedKeys = [...cleanList];
       persist();
+      return;
     }
+
+    disabledKeyCooldowns.clear();
+    pairCooldowns.clear();
+    overloadedFallbackModels.clear();
+    unavailableModels.clear();
+    poolSignature = sig;
+    sortedPoolSignature = nextSortedSig;
+    lastOrderedKeys = [...cleanList];
+    if (cleanList.length > 0 && preferredKeyIndex >= cleanList.length) {
+      preferredKeyIndex = 0;
+    }
+    persist();
   };
 
   const getSkippedModels = (): Set<string> => {

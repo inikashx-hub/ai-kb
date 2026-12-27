@@ -1319,9 +1319,9 @@ export function buildLoopCheckpoint({
     ...(racState ? { racState: normalizeRacState(racState, { runId, sessionId: threadId, workspaceId, isAutonomous }) } : {}),
     ...(selfHealingState ? { selfHealingState: normalizeSelfHealingState(selfHealingState) } : {}),
     ...(compactionState && typeof compactionState === 'object' ? { compactionState } : {}),
-    toolCalls: Array.isArray(rawToolCalls) ? rawToolCalls.slice(0, 48).map((t: any) => ({ ...t })) : [],
-    traceSteps: Array.isArray(rawTraceSteps) ? rawTraceSteps.slice(0, 60).map((s: any) => ({ ...s })) : [],
-    addedSources: Array.isArray(addedSources) ? addedSources.slice(0, 32).map((s: any) => ({ ...s })) : [],
+    toolCalls: Array.isArray(rawToolCalls) ? rawToolCalls.slice(-48).map((t: any) => ({ ...t })) : [],
+    traceSteps: Array.isArray(rawTraceSteps) ? rawTraceSteps.slice(-60).map((s: any) => ({ ...s })) : [],
+    addedSources: Array.isArray(addedSources) ? addedSources.slice(-32).map((s: any) => ({ ...s })) : [],
     recentCallSignatures: normalizeRepeatHistory(recentCallSignatures),
     ...(normalizedLoopGuard ? { loopGuardState: normalizedLoopGuard } : {}),
     workspaceId: String(workspaceId || 'default'),
@@ -1346,10 +1346,12 @@ export function planWorkerSliceExecution({
   maxRounds = DEFAULT_MAX_RUN_STEPS,
   roundsExecutedInSlice = 0,
   sliceRounds = DEFAULT_WORKER_SLICE_ROUNDS,
+  maxSliceRounds = DEFAULT_WORKER_SLICE_ROUNDS,
   alarmDelayMs = DEFAULT_WORKER_ALARM_DELAY_MS,
   nowMs = Date.now(),
 }: any = {}) {
-  const clampedSlice = Math.max(1, Math.min(2, clampSliceRounds(sliceRounds, DEFAULT_WORKER_SLICE_ROUNDS)));
+  const effectiveMaxSlice = clampSliceRounds(maxSliceRounds, DEFAULT_WORKER_SLICE_ROUNDS);
+  const clampedSlice = Math.max(1, Math.min(effectiveMaxSlice, clampSliceRounds(sliceRounds, DEFAULT_WORKER_SLICE_ROUNDS)));
   const plan = planNextRunSlice({
     currentRound: round,
     maxSteps: maxRounds,

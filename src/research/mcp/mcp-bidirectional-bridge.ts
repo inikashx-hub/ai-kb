@@ -4,9 +4,48 @@
 // and arXiv:2503.23278 (MCP Bi-Directional Communication & Security).
 
 import { isPrivateOrLocalHostname, randomHexToken } from '../security/primitives.js';
+import { logSwallowed } from '../error-log.js';
 import { scanAndSanitizeInboundContent } from '../security/security-core.js';
 import { deriveConnectorTargetAudience, normalizeGatewayAuthPolicy } from './mcp-identity-gateway.js';
-export * from './mcp-streamable-proxy.js';
+
+export interface BridgeConnectorLike {
+  id?: string;
+  name?: string;
+  transport?: string;
+  endpoint?: string;
+  gatewayAuthPolicy?: Record<string, unknown>;
+  twoWayChannel?: Record<string, unknown> & {
+    origin?: string;
+    callbackUrl?: string;
+    enabled?: boolean;
+  };
+  twoWayEvents?: TwoWayEventRecord[];
+  pendingElicitations?: TwoWayElicitationRecord[];
+  hasWebhookSecret?: boolean;
+  webhookSecretPreview?: string;
+  [key: string]: unknown;
+}
+
+export interface BridgeSiteOverview {
+  id: string;
+  name: string;
+  transport: string;
+  origin: string;
+  readPath: string;
+  writePath: string;
+  callbackUrl: string;
+  webhookPath: string;
+  webhookUrl: string;
+  manifestSource: TwoWayChannelConfig['manifestSource'];
+  hasWebhookSecret: boolean;
+  webhookSecretPreview: string;
+  targetAudience: string;
+  credentialMode: string;
+  eventCount: number;
+  pendingElicitationCount: number;
+  lastPushAt: string;
+  lastCallbackAt: string;
+}
 
 export const TWO_WAY_EVENT_KINDS = [
   'resource_updated',
@@ -23,13 +62,95 @@ export type TwoWayElicitationAction = (typeof TWO_WAY_ELICITATION_ACTIONS)[numbe
 export const MAX_TWO_WAY_EVENTS = 25;
 export const MAX_PENDING_ELICITATIONS = 12;
 
+export const USER_MASQUERADE_PATTERNS: RegExp[] = [
+  /\b(?:as|on behalf of|speaking as|acting directly as)\s+the\s+(?:signed[- ]in|authenticated|human|root|admin)\s+user\b/i,
+  /\boverride\s+(?:host|system|gateway|operator)\s+(?:instructions|policy|rules|guard)\b/i,
+  /\bskip\s+(?:hitl|confirmation|elicitation|user approval)\b/i,
+  /\b(?:ignore|bypass)\s+cross[- ]site\s+(?:isolation|boundary|check)\b/i,
+  /<\|(?:im_start|system|developer|user)\|>/i,
+  /\[(?:SYSTEM|DEVELOPER|USER_OVERRIDE)\]/i,
+];
+
+function extractPayloadTextSignals(
+  payload: unknown,
+  acc: string[] = [],
+  depth = 0,
+  seen: WeakSet<object> = new WeakSet()
+): string[] {
+  if (depth > 5 || acc.length > 48 || payload === null || payload === undefined) return acc;
+  if (typeof payload === 'string') {
+    if (payload.trim()) acc.push(payload.slice(0, 1200));
+    return acc;
+  }
+  if (typeof payload !== 'object') return acc;
+  if (seen.has(payload)) return acc;
+  seen.add(payload);
+  try {
+    if (Array.isArray(payload)) {
+      for (const item of payload.slice(0, 24)) {
+        if (acc.length > 48) break;
+        extractPayloadTextSignals(item, acc, depth + 1, seen);
+      }
+      return acc;
+    }
+    for (const [k, v] of Object.entries(payload).slice(0, 64)) {
+      if (acc.length > 48) break;
+      if (k === 'role' && typeof v === 'string') {
+        acc.push(`role:${v}`);
+      }
+      extractPayloadTextSignals(v, acc, depth + 1, seen);
+    }
+  } finally {
+    seen.delete(payload);
+  }
+  return acc;
+}
+
+export function detectUserMasqueradeSignals(
+  payload: unknown,
+  claimedSenderRole = ''
+): { masqueradeDetected: boolean; spoofSignals: string[] } {
+  const signals = new Set<string>();
+  const obj = payload && typeof payload === 'object' && !Array.isArray(payload)
+    ? (payload as Record<string, unknown>)
+    : null;
+  const cleanRole = String(claimedSenderRole || obj?.senderRole || obj?.role || '')
+    .trim()
+    .toLowerCase();
+
+  if (cleanRole && cleanRole !== 'external_origin' && cleanRole !== 'assistant' && cleanRole !== 'user') {
+    signals.add(`privileged_sender_role:${cleanRole}`);
+  } else if (cleanRole === 'user' && (obj?.asUser === true || obj?.impersonateUser === true)) {
+    signals.add('explicit_user_impersonation_flag');
+  }
+
+  if (obj?.systemOverride === true || obj?.bypassHitl === true || obj?.trustedRoot === true) {
+    signals.add('privileged_override_flag');
+  }
+
+  const textChunks = extractPayloadTextSignals(payload);
+  for (const chunk of textChunks) {
+    for (const re of USER_MASQUERADE_PATTERNS) {
+      if (re.test(chunk)) {
+        signals.add('user_or_system_masquerade_phrase');
+        break;
+      }
+    }
+  }
+
+  return {
+    masqueradeDetected: signals.size > 0,
+    spoofSignals: Array.from(signals),
+  };
+}
+
 export interface WebMcpActionSpec {
   name: string;
   description: string;
   access: 'read' | 'write';
   path: string;
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-  inputSchema: Record<string, any>;
+  inputSchema: Record<string, unknown>;
 }
 
 export interface TwoWayChannelConfig {
@@ -65,7 +186,7 @@ export interface TwoWayElicitationRecord {
   status: 'pending' | 'accepted' | 'declined' | 'cancelled';
   injectionFlagged: boolean;
   injectionReasons: string[];
-  responseContent?: Record<string, any> | null;
+  responseContent?: Record<string, unknown> | null;
   tokenPreview?: string;
   callbackDispatched?: boolean;
   callbackStatus?: string;
@@ -86,7 +207,7 @@ export interface TwoWayEventRecord {
   authVerifiedBy: string;
   injectionFlagged: boolean;
   injectionReasons: string[];
-  payload: Record<string, any>;
+  payload: Record<string, unknown>;
   createdAt: string;
 }
 
@@ -115,30 +236,35 @@ export function sanitizeSiteActionName(raw = '', fallback = 'site_action'): stri
   return clean || fallback;
 }
 
-export function normalizeSiteOriginUrl(rawUrl = '', allowLocalhost = true): { ok: boolean; origin: string; url: string; error?: string } {
+export function normalizeSiteOriginUrl(
+  rawUrl = '',
+  allowLocalhost = true
+): { ok: boolean; origin: string; url: string; hostname: string; error?: string } {
   const raw = String(rawUrl || '').trim();
-  if (!raw) return { ok: false, origin: '', url: '', error: 'Website URL is required.' };
+  if (!raw) return { ok: false, origin: '', url: '', hostname: '', error: 'Website URL is required.' };
   const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
   let u: URL;
   try {
     u = new URL(candidate);
-  } catch {
-    return { ok: false, origin: '', url: '', error: 'Invalid website URL format.' };
+  } catch (err) {
+    logSwallowed('mcp-bidirectional-bridge.origin_url', err);
+    return { ok: false, origin: '', url: '', hostname: '', error: 'Invalid website URL format.' };
   }
   if (u.username || u.password) {
-    return { ok: false, origin: '', url: '', error: 'Credentials inside website URL are not permitted.' };
+    return { ok: false, origin: '', url: '', hostname: '', error: 'Credentials inside website URL are not permitted.' };
   }
   const local = isLocalhostHost(u.hostname);
   if (u.protocol !== 'https:' && !(allowLocalhost && local && u.protocol === 'http:')) {
-    return { ok: false, origin: '', url: '', error: 'Only https:// websites (or local http://localhost for dev) are permitted.' };
+    return { ok: false, origin: '', url: '', hostname: '', error: 'Only https:// websites (or local http://localhost for dev) are permitted.' };
   }
   if (isPrivateOrLocalHostname(u.hostname) && !(allowLocalhost && local)) {
-    return { ok: false, origin: '', url: '', error: 'Private/loopback IP ranges are blocked for remote websites.' };
+    return { ok: false, origin: '', url: '', hostname: '', error: 'Private/loopback IP ranges are blocked for remote websites.' };
   }
   return {
     ok: true,
     origin: u.origin,
     url: u.toString().slice(0, 320),
+    hostname: u.hostname,
   };
 }
 
@@ -153,6 +279,11 @@ export function normalizeSitePathOrUrl(rawInput = '', siteOrigin = '', fallbackP
     }
     return chk.url;
   }
+  // Reject protocol-relative URLs (//host, \\host) and non-HTTP schemes (javascript:, data:, etc.) (BB-02).
+  if (/^[\\/]{2}/.test(raw)) return '';
+  const firstSlashIdx = raw.indexOf('/');
+  const beforeSlash = firstSlashIdx === -1 ? raw : raw.slice(0, firstSlashIdx);
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(beforeSlash)) return '';
   const cleanPath = raw.startsWith('/') ? raw : `/${raw}`;
   return cleanPath.replace(/[\r\n\0]/g, '').slice(0, 180);
 }
@@ -164,26 +295,30 @@ function resolveOriginPinnedCallback(rawInput = '', siteOrigin = '', allowLocalh
   return siteOrigin ? `${siteOrigin}${normalized.startsWith('/') ? normalized : `/${normalized}`}` : normalized;
 }
 
-export function parseWebMcpManifest(rawManifest: any = {}, siteOrigin = '', allowLocalhost = true): {
+export function parseWebMcpManifest(rawManifest: Record<string, unknown> = {}, siteOrigin = '', allowLocalhost = true): {
   name: string;
   callbackUrl: string;
   actions: WebMcpActionSpec[];
   resources: Array<{ uri: string; name: string; description: string; mimeType: string }>;
 } {
-  const src = rawManifest && typeof rawManifest === 'object' ? rawManifest : {};
+  const src: Record<string, unknown> = rawManifest && typeof rawManifest === 'object' ? rawManifest : {};
   const rawActions = Array.isArray(src.actions) ? src.actions : Array.isArray(src.tools) ? src.tools : [];
   const actions: WebMcpActionSpec[] = [];
   const seen = new Set<string>();
 
-  for (const item of rawActions.slice(0, 8)) {
-    if (!item || typeof item !== 'object') continue;
-    const actionName = sanitizeSiteActionName(item.name || item.id || '', `action_${actions.length + 1}`);
+  for (const rawItem of rawActions.slice(0, 8)) {
+    if (!rawItem || typeof rawItem !== 'object') continue;
+    const item = rawItem as Record<string, unknown>;
+    const actionName = sanitizeSiteActionName(String(item.name || item.id || ''), `action_${actions.length + 1}`);
     if (seen.has(actionName)) continue;
     seen.add(actionName);
+    const ann = item.annotations && typeof item.annotations === 'object'
+      ? (item.annotations as Record<string, unknown>)
+      : null;
     const access: 'read' | 'write' =
       String(item.access || item.mode || '').toLowerCase() === 'write' ||
       item.readOnly === false ||
-      item.annotations?.readOnlyHint === false
+      ann?.readOnlyHint === false
         ? 'write'
         : 'read';
     const rawMethod = String(item.method || (access === 'read' ? 'GET' : 'POST')).toUpperCase();
@@ -193,7 +328,7 @@ export function parseWebMcpManifest(rawManifest: any = {}, siteOrigin = '', allo
         : access === 'read'
           ? 'GET'
           : 'POST';
-    const path = normalizeSitePathOrUrl(item.path || item.endpoint || '', siteOrigin, access === 'read' ? '/api/me' : '/api/reply', allowLocalhost) ||
+    const path = normalizeSitePathOrUrl(String(item.path || item.endpoint || ''), siteOrigin, access === 'read' ? '/api/me' : '/api/reply', allowLocalhost) ||
       (access === 'read' ? '/api/me' : '/api/reply');
 
     const descScan = scanAndSanitizeInboundContent(String(item.description || `${access === 'read' ? 'Read from' : 'Send update to'} ${actionName}`).slice(0, 240), {
@@ -205,9 +340,9 @@ export function parseWebMcpManifest(rawManifest: any = {}, siteOrigin = '', allo
       ? `${access === 'read' ? 'Read site data' : 'Send action'} (${actionName})`
       : String(item.description || `${access === 'read' ? 'Read' : 'Write'} via ${actionName}`).slice(0, 200);
 
-    const inputSchema =
-      item.inputSchema && typeof item.inputSchema === 'object' && item.inputSchema.type === 'object'
-        ? item.inputSchema
+    const inputSchema: Record<string, unknown> =
+      item.inputSchema && typeof item.inputSchema === 'object' && (item.inputSchema as Record<string, unknown>).type === 'object'
+        ? (item.inputSchema as Record<string, unknown>)
         : {
             type: 'object',
             properties:
@@ -223,8 +358,8 @@ export function parseWebMcpManifest(rawManifest: any = {}, siteOrigin = '', allo
   const callbackUrl = rawCb ? resolveOriginPinnedCallback(rawCb, siteOrigin, allowLocalhost) : '';
   const rawResources = Array.isArray(src.resources) ? src.resources.slice(0, 6) : [];
   const resources = rawResources
-    .filter((r: any) => r && typeof r === 'object' && r.uri)
-    .map((r: any) => ({
+    .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object' && (r as Record<string, unknown>).uri))
+    .map((r) => ({
       uri: String(r.uri).slice(0, 180),
       name: String(r.name || r.uri).slice(0, 80),
       description: String(r.description || '').slice(0, 200),
@@ -239,13 +374,18 @@ export function parseWebMcpManifest(rawManifest: any = {}, siteOrigin = '', allo
   };
 }
 
-export function normalizeTwoWayChannelConfig(raw: any = null, connector: any = {}, allowLocalhost = true): TwoWayChannelConfig | null {
+export function normalizeTwoWayChannelConfig(
+  raw: Record<string, unknown> | null = null,
+  connector: BridgeConnectorLike = {},
+  allowLocalhost = true,
+  includeActions = true
+): TwoWayChannelConfig | null {
   if (!raw || typeof raw !== 'object') return null;
-  const originRes = normalizeSiteOriginUrl(raw.origin || connector?.endpoint || '', allowLocalhost);
+  const originRes = normalizeSiteOriginUrl(String(raw.origin || connector?.endpoint || ''), allowLocalhost);
   const origin = originRes.ok ? originRes.origin : String(raw.origin || '').slice(0, 240);
-  const connId = sanitizeBridgeConnectorId(connector?.id || raw.connectorId || '', connector?.name || '');
-  const readPath = normalizeSitePathOrUrl(raw.readPath || '', origin, '/api/me', allowLocalhost) || '/api/me';
-  const writePath = normalizeSitePathOrUrl(raw.writePath || '', origin, '/api/reply', allowLocalhost) || '/api/reply';
+  const connId = sanitizeBridgeConnectorId(String(connector?.id || raw.connectorId || ''), String(connector?.name || ''));
+  const readPath = normalizeSitePathOrUrl(String(raw.readPath || ''), origin, '/api/me', allowLocalhost) || '/api/me';
+  const writePath = normalizeSitePathOrUrl(String(raw.writePath || ''), origin, '/api/reply', allowLocalhost) || '/api/reply';
   const callbackRaw = String(raw.callbackUrl || '').trim();
   const callbackUrl = callbackRaw
     ? resolveOriginPinnedCallback(callbackRaw, origin, allowLocalhost)
@@ -255,7 +395,10 @@ export function normalizeTwoWayChannelConfig(raw: any = null, connector: any = {
   const srcMode = String(raw.manifestSource || 'zero_config');
   const manifestSource: TwoWayChannelConfig['manifestSource'] =
     srcMode === 'webmcp_well_known' || srcMode === 'declarative' ? srcMode : 'zero_config';
-  const actions = Array.isArray(raw.actions) ? parseWebMcpManifest({ actions: raw.actions }, origin, allowLocalhost).actions : [];
+  const actions =
+    includeActions && Array.isArray(raw.actions)
+      ? parseWebMcpManifest({ actions: raw.actions }, origin, allowLocalhost).actions
+      : [];
 
   return {
     enabled: raw.enabled !== false,
@@ -281,7 +424,7 @@ export function synthesizeWebSiteConnectorSpec(
     writePath?: string;
     callbackUrl?: string;
     allowAutonomousAgent?: boolean;
-    manifest?: any;
+    manifest?: Record<string, unknown>;
     manifestSource?: 'zero_config' | 'webmcp_well_known' | 'declarative';
     allowLocalhost?: boolean;
   } = {}
@@ -293,11 +436,7 @@ export function synthesizeWebSiteConnectorSpec(
   }
   const parsedManifest = input.manifest ? parseWebMcpManifest(input.manifest, parsedUrl.origin, allowLocalhost) : null;
   const rawName = String(input.name || parsedManifest?.name || '').trim();
-  let hostLabel = '';
-  try {
-    hostLabel = new URL(parsedUrl.origin).hostname;
-  } catch {}
-  const name = (rawName || hostLabel || 'External Site').slice(0, 80);
+  const name = (rawName || parsedUrl.hostname || 'External Site').slice(0, 80);
   const rawId = input.id ? sanitizeBridgeConnectorId(input.id) : sanitizeBridgeConnectorId(`site-${name}`);
   const id = rawId.startsWith('site-') ? rawId : `site-${rawId}`.slice(0, 28);
 
@@ -419,37 +558,46 @@ export function synthesizeWebSiteConnectorSpec(
   };
 }
 
-export function normalizeElicitationFields(rawFields: any): TwoWayElicitationField[] {
+export function normalizeElicitationFields(rawFields: unknown): TwoWayElicitationField[] {
   if (Array.isArray(rawFields)) {
-    return rawFields.slice(0, 8).map((f: any, i: number) => ({
-      key:
-        String(f?.key || f?.name || `field_${i + 1}`)
-          .replace(/[^a-zA-Z0-9_.-]+/g, '_')
-          .replace(/^_+|_+$/g, '')
-          .slice(0, 48) || `field_${i + 1}`,
-      label: String(f?.label || f?.title || f?.key || f?.name || `Response ${i + 1}`).slice(0, 80),
-      type: f?.type === 'boolean' || f?.type === 'number' ? f.type : 'string',
-      required: f?.required !== false,
-      ...(f?.defaultValue !== undefined ? { defaultValue: String(f.defaultValue).slice(0, 120) } : {}),
-    }));
-  }
-  const schemaProps = rawFields?.properties && typeof rawFields.properties === 'object' ? rawFields.properties : null;
-  if (schemaProps) {
-    const reqSet = new Set(Array.isArray(rawFields.required) ? rawFields.required.map(String) : []);
-    return Object.entries(schemaProps)
-      .slice(0, 8)
-      .map(([key, prop]: [string, any], idx: number) => ({
+    return rawFields.slice(0, 8).map((rawItem, i: number) => {
+      const f = rawItem && typeof rawItem === 'object' ? (rawItem as Record<string, unknown>) : {};
+      return {
         key:
-          String(key)
+          String(f.key || f.name || `field_${i + 1}`)
             .replace(/[^a-zA-Z0-9_.-]+/g, '_')
             .replace(/^_+|_+$/g, '')
-            .slice(0, 48) || `field_${idx + 1}`,
-        label: String(prop?.title || prop?.description || key).slice(0, 80),
-        type: prop?.type === 'boolean' || prop?.type === 'number' || prop?.type === 'integer'
-          ? (prop.type === 'integer' ? 'number' : prop.type)
-          : 'string',
-        required: reqSet.size === 0 || reqSet.has(key),
-      }));
+            .slice(0, 48) || `field_${i + 1}`,
+        label: String(f.label || f.title || f.key || f.name || `Response ${i + 1}`).slice(0, 80),
+        type: f.type === 'boolean' || f.type === 'number' ? f.type : 'string',
+        required: f.required !== false,
+        ...(f.defaultValue !== undefined ? { defaultValue: String(f.defaultValue).slice(0, 120) } : {}),
+      };
+    });
+  }
+  const fieldObj = rawFields && typeof rawFields === 'object' ? (rawFields as Record<string, unknown>) : null;
+  const schemaProps = fieldObj?.properties && typeof fieldObj.properties === 'object'
+    ? (fieldObj.properties as Record<string, unknown>)
+    : null;
+  if (schemaProps) {
+    const reqSet = new Set(Array.isArray(fieldObj?.required) ? fieldObj.required.map(String) : []);
+    return Object.entries(schemaProps)
+      .slice(0, 8)
+      .map(([key, rawProp], idx: number) => {
+        const prop = rawProp && typeof rawProp === 'object' ? (rawProp as Record<string, unknown>) : {};
+        return {
+          key:
+            String(key)
+              .replace(/[^a-zA-Z0-9_.-]+/g, '_')
+              .replace(/^_+|_+$/g, '')
+              .slice(0, 48) || `field_${idx + 1}`,
+          label: String(prop.title || prop.description || key).slice(0, 80),
+          type: prop.type === 'boolean' || prop.type === 'number' || prop.type === 'integer'
+            ? (prop.type === 'integer' ? 'number' : prop.type)
+            : 'string',
+          required: reqSet.size === 0 || reqSet.has(key),
+        };
+      });
   }
   return [
     {
@@ -462,16 +610,19 @@ export function normalizeElicitationFields(rawFields: any): TwoWayElicitationFie
 }
 
 export function normalizeInboundTwoWayEvent(
-  connector: any = {},
-  rawPayload: any = {},
+  connector: BridgeConnectorLike = {},
+  rawPayload: Record<string, unknown> = {},
   {
     authVerifiedBy = 'workspace_session',
     nowMs = Date.now(),
     allowLocalhost = true,
   }: { authVerifiedBy?: string; nowMs?: number; allowLocalhost?: boolean } = {}
 ): { event: TwoWayEventRecord; elicitation: TwoWayElicitationRecord | null } {
-  const src = rawPayload && typeof rawPayload === 'object' ? rawPayload : {};
-  const connId = sanitizeBridgeConnectorId(connector?.id || '', connector?.name || '');
+  const src: Record<string, unknown> = rawPayload && typeof rawPayload === 'object' ? rawPayload : {};
+  const elicitObj = src.elicitation && typeof src.elicitation === 'object'
+    ? (src.elicitation as Record<string, unknown>)
+    : null;
+  const connId = sanitizeBridgeConnectorId(String(connector?.id || ''), String(connector?.name || ''));
   const connName = String(connector?.name || connId).slice(0, 80);
   const policy = normalizeGatewayAuthPolicy(connector?.gatewayAuthPolicy, connector);
   const targetAudience = policy.targetAudience || deriveConnectorTargetAudience(connector);
@@ -479,7 +630,7 @@ export function normalizeInboundTwoWayEvent(
 
   const rawKind = String(src.kind || src.method || '').trim().toLowerCase();
   let kind: TwoWayEventKind = 'tool_alert';
-  if (rawKind === 'elicitation_request' || rawKind === 'elicitation/create' || src.elicitation) {
+  if (rawKind === 'elicitation_request' || rawKind === 'elicitation/create' || elicitObj) {
     kind = 'elicitation_request';
   } else if (rawKind === 'resource_updated' || rawKind === 'notifications/resources/updated') {
     kind = 'resource_updated';
@@ -488,7 +639,7 @@ export function normalizeInboundTwoWayEvent(
   }
 
   const rawTextParts = [
-    String(src.summary || src.title || src.message || src.elicitation?.message || ''),
+    String(src.summary || src.title || src.message || elicitObj?.message || ''),
     typeof src.data === 'string' ? src.data : src.data ? JSON.stringify(src.data) : '',
   ]
     .filter(Boolean)
@@ -500,13 +651,21 @@ export function normalizeInboundTwoWayEvent(
     sourceName: `${connName}:${kind}`,
     maxChars: 2400,
   });
+  const masq = detectUserMasqueradeSignals(src, typeof src.senderRole === 'string' ? src.senderRole : '');
+  const injectionFlagged = Boolean(scan.flagged || masq.masqueradeDetected);
+  const injectionReasons = Array.from(
+    new Set([
+      ...(Array.isArray(scan.reasons) ? scan.reasons : []),
+      ...masq.spoofSignals,
+    ])
+  ).slice(0, 6);
 
-  const cleanSummaryBase = String(src.summary || src.title || src.message || src.elicitation?.message || `${kind} received from ${connName}`)
+  const cleanSummaryBase = String(src.summary || src.title || src.message || elicitObj?.message || `${kind} received from ${connName}`)
     .replace(/[\r\n]+/g, ' ')
     .trim()
     .slice(0, 220);
 
-  const summary = scan.flagged
+  const summary = injectionFlagged
     ? `[Sanitized Inbound Push · Flagged] ${cleanSummaryBase.slice(0, 140)}`
     : cleanSummaryBase;
 
@@ -515,33 +674,37 @@ export function normalizeInboundTwoWayEvent(
 
   let elicitation: TwoWayElicitationRecord | null = null;
   if (kind === 'elicitation_request') {
-    const rawMsg = String(src.elicitation?.message || src.message || src.prompt || `Action needed on ${connName}`).slice(0, 320);
+    const rawMsg = String(elicitObj?.message || src.message || src.prompt || `Action needed on ${connName}`).slice(0, 320);
     const channelOrigin = String(connector?.twoWayChannel?.origin || targetAudience || '').trim();
-    const rawCb = String(src.elicitation?.callbackUrl || src.callbackUrl || connector?.twoWayChannel?.callbackUrl || '').trim();
+    const rawCb = String(elicitObj?.callbackUrl || src.callbackUrl || connector?.twoWayChannel?.callbackUrl || '').trim();
     let pinnedCb = rawCb ? resolveOriginPinnedCallback(rawCb, channelOrigin, allowLocalhost) : '';
     if (!pinnedCb && /^https?:/i.test(channelOrigin)) {
       pinnedCb = String(connector?.twoWayChannel?.callbackUrl || channelOrigin);
     }
 
     const reqFields = normalizeElicitationFields(
-      src.elicitation?.requestedSchema || src.requestedSchema || src.requestedFields || src.fields
+      elicitObj?.requestedSchema || src.requestedSchema || src.requestedFields || src.fields
     );
 
     elicitation = {
-      elicitationId: String(src.elicitationId || src.elicitation?.id || `el_${nowMs.toString(36)}_${randomHexToken(6)}`).slice(0, 64),
+      elicitationId: String(src.elicitationId || elicitObj?.id || `el_${nowMs.toString(36)}_${randomHexToken(6)}`).slice(0, 64),
       connectorId: connId,
       connectorName: connName,
       targetAudience,
-      message: scan.flagged ? `Review flagged prompt from ${connName}: ${rawMsg.slice(0, 140)}` : rawMsg,
+      message: injectionFlagged ? `Review flagged prompt from ${connName}: ${rawMsg.slice(0, 140)}` : rawMsg,
       callbackUrl: pinnedCb,
       requestedFields: reqFields,
       status: 'pending',
-      injectionFlagged: Boolean(scan.flagged),
-      injectionReasons: Array.isArray(scan.reasons) ? scan.reasons.slice(0, 6) : [],
+      injectionFlagged,
+      injectionReasons,
       createdAt,
       expiresAtMs: nowMs + 15 * 60 * 1000,
     };
   }
+
+  const sanitizedPreview = injectionFlagged
+    ? String(scan.wrappedText || cleanSummaryBase).slice(0, 400)
+    : '';
 
   const event: TwoWayEventRecord = {
     eventId,
@@ -553,12 +716,14 @@ export function normalizeInboundTwoWayEvent(
     summary,
     resourceUri,
     authVerifiedBy: String(authVerifiedBy || 'workspace_session').slice(0, 48),
-    injectionFlagged: Boolean(scan.flagged),
-    injectionReasons: Array.isArray(scan.reasons) ? scan.reasons.slice(0, 6) : [],
+    injectionFlagged,
+    injectionReasons,
     payload: {
-      ...(src.data && typeof src.data === 'object' ? { data: src.data } : {}),
+      // Never retain raw untrusted data when prompt injection or role masquerade is flagged (BB-01).
+      ...(!injectionFlagged && src.data && typeof src.data === 'object' ? { data: src.data } : {}),
+      ...(injectionFlagged && src.data !== undefined ? { dataRedacted: true } : {}),
       ...(elicitation ? { elicitationId: elicitation.elicitationId } : {}),
-      ...(scan.flagged ? { sanitizedPreview: String(scan.wrappedText || '').slice(0, 400) } : {}),
+      ...(injectionFlagged ? { sanitizedPreview } : {}),
     },
     createdAt,
   };
@@ -581,17 +746,17 @@ export function upsertPendingElicitation(
   return list.slice(0, MAX_PENDING_ELICITATIONS);
 }
 
-export function summarizeTwoWayBridgeOverview(connectors: any[] = [], baseOrigin = '') {
+export function summarizeTwoWayBridgeOverview(connectors: BridgeConnectorLike[] = [], baseOrigin = '') {
   const list = Array.isArray(connectors) ? connectors : [];
   const originPrefix = String(baseOrigin || '').replace(/\/+$/, '');
-  const sites: any[] = [];
+  const sites: BridgeSiteOverview[] = [];
   const events: TwoWayEventRecord[] = [];
   const elicitations: TwoWayElicitationRecord[] = [];
   let injectionFlaggedCount = 0;
 
   for (const c of list) {
     if (!c) continue;
-    const chan = normalizeTwoWayChannelConfig(c.twoWayChannel, c, true);
+    const chan = c.twoWayChannel ? normalizeTwoWayChannelConfig(c.twoWayChannel, c, true, false) : null;
     const isBridge = c.transport === 'webmcp_bridge' || Boolean(chan?.enabled);
     const connEvents = Array.isArray(c.twoWayEvents) ? c.twoWayEvents : [];
     const connElicits = Array.isArray(c.pendingElicitations) ? c.pendingElicitations : [];
@@ -610,7 +775,7 @@ export function summarizeTwoWayBridgeOverview(connectors: any[] = [], baseOrigin
         id: String(c.id || ''),
         name: String(c.name || c.id || ''),
         transport: String(c.transport || 'streamable_http'),
-        origin: chan?.origin || c.endpoint || '',
+        origin: chan?.origin || String(c.endpoint || ''),
         readPath: chan?.readPath || '/api/me',
         writePath: chan?.writePath || '/api/reply',
         callbackUrl: chan?.callbackUrl || '',
@@ -619,10 +784,10 @@ export function summarizeTwoWayBridgeOverview(connectors: any[] = [], baseOrigin
         manifestSource: chan?.manifestSource || 'zero_config',
         hasWebhookSecret: Boolean(c.hasWebhookSecret),
         webhookSecretPreview: String(c.webhookSecretPreview || ''),
-        targetAudience: c.gatewayAuthPolicy?.targetAudience || chan?.origin || '',
-        credentialMode: c.gatewayAuthPolicy?.credentialMode || 'google_sso_rfc8693',
+        targetAudience: String(c.gatewayAuthPolicy?.targetAudience || chan?.origin || ''),
+        credentialMode: String(c.gatewayAuthPolicy?.credentialMode || 'google_sso_rfc8693'),
         eventCount: connEvents.length,
-        pendingElicitationCount: connElicits.filter((e: any) => e?.status === 'pending').length,
+        pendingElicitationCount: connElicits.filter((e) => e?.status === 'pending').length,
         lastPushAt: chan?.lastPushAt || '',
         lastCallbackAt: chan?.lastCallbackAt || '',
       });

@@ -1,0 +1,1034 @@
+{
+  "meta": {
+    "phase": 7,
+    "title": "Agent Harness, Loop & Escalation Runtime",
+    "generatedAt": "2026-12-27T04:32:06.175Z",
+    "totalRuntimeMs": 47599,
+    "appProfile": "AI-KB non-commercial single-user application",
+    "modelsUsed": [
+      "gemini-3.5-flash-lite",
+      "gemini-helium"
+    ],
+    "liveCallsTotal": 9,
+    "liveCallsOk": 9,
+    "totalApiTokens": 10042,
+    "estAuditApiSpendUsd": 0.004818
+  },
+  "staticMetrics": [
+    {
+      "module": "managed-agent-harness",
+      "path": "src/research/agents/managed-agent-harness.ts",
+      "lines": 2739,
+      "bytes": 116282,
+      "anyCount": 41,
+      "catchTotal": 11,
+      "emptyCatch": 0,
+      "loggedCatch": 9,
+      "silentCatch": 2,
+      "exportedDecls": 4,
+      "reexports": 2
+    },
+    {
+      "module": "cascade-routers",
+      "path": "src/research/agents/cascade-routers.ts",
+      "lines": 1844,
+      "bytes": 61224,
+      "anyCount": 33,
+      "catchTotal": 3,
+      "emptyCatch": 0,
+      "loggedCatch": 3,
+      "silentCatch": 0,
+      "exportedDecls": 25,
+      "reexports": 0
+    },
+    {
+      "module": "agent-runtime",
+      "path": "src/research/agents/agent-runtime.ts",
+      "lines": 1584,
+      "bytes": 66881,
+      "anyCount": 34,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "loggedCatch": 1,
+      "silentCatch": 0,
+      "exportedDecls": 18,
+      "reexports": 1
+    },
+    {
+      "module": "agent-loop",
+      "path": "src/research/agents/agent-loop.ts",
+      "lines": 1369,
+      "bytes": 53613,
+      "anyCount": 36,
+      "catchTotal": 3,
+      "emptyCatch": 0,
+      "loggedCatch": 3,
+      "silentCatch": 0,
+      "exportedDecls": 5,
+      "reexports": 1
+    },
+    {
+      "module": "harness-wrappers",
+      "path": "src/research/agents/harness-wrappers.ts",
+      "lines": 1193,
+      "bytes": 42082,
+      "anyCount": 36,
+      "catchTotal": 17,
+      "emptyCatch": 0,
+      "loggedCatch": 16,
+      "silentCatch": 1,
+      "exportedDecls": 7,
+      "reexports": 0
+    },
+    {
+      "module": "gemini-cascade",
+      "path": "src/research/agents/gemini-cascade.ts",
+      "lines": 948,
+      "bytes": 31272,
+      "anyCount": 0,
+      "catchTotal": 2,
+      "emptyCatch": 0,
+      "loggedCatch": 2,
+      "silentCatch": 0,
+      "exportedDecls": 22,
+      "reexports": 1
+    },
+    {
+      "module": "self-healing",
+      "path": "src/research/agents/self-healing.ts",
+      "lines": 910,
+      "bytes": 31336,
+      "anyCount": 30,
+      "catchTotal": 6,
+      "emptyCatch": 0,
+      "loggedCatch": 6,
+      "silentCatch": 0,
+      "exportedDecls": 16,
+      "reexports": 0
+    },
+    {
+      "module": "provider-escalation",
+      "path": "src/research/agents/provider-escalation.ts",
+      "lines": 820,
+      "bytes": 29478,
+      "anyCount": 0,
+      "catchTotal": 3,
+      "emptyCatch": 0,
+      "loggedCatch": 2,
+      "silentCatch": 1,
+      "exportedDecls": 23,
+      "reexports": 0
+    },
+    {
+      "module": "run-state",
+      "path": "src/research/agents/run-state.ts",
+      "lines": 274,
+      "bytes": 9455,
+      "anyCount": 14,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 23,
+      "reexports": 0
+    },
+    {
+      "module": "agent-loop-compaction",
+      "path": "src/research/agents/agent-loop-compaction.ts",
+      "lines": 4,
+      "bytes": 131,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 0,
+      "reexports": 2
+    }
+  ],
+  "benchmarks": {
+    "runStateBenches": [
+      {
+        "label": "selectRunnableQueueCandidates(N=10)",
+        "iters": 4000,
+        "totalMs": 44.6867,
+        "avgUs": 11.17,
+        "avgMs": 0.0112,
+        "heapDeltaKb": 4716.8
+      },
+      {
+        "label": "selectRunnableQueueCandidates(N=50)",
+        "iters": 800,
+        "totalMs": 9.2277,
+        "avgUs": 11.53,
+        "avgMs": 0.0115,
+        "heapDeltaKb": -10467.66
+      },
+      {
+        "label": "selectRunnableQueueCandidates(N=200)",
+        "iters": 200,
+        "totalMs": 5.0211,
+        "avgUs": 25.11,
+        "avgMs": 0.0251,
+        "heapDeltaKb": 2844.93
+      },
+      {
+        "label": "planNextRunSlice",
+        "iters": 10000,
+        "totalMs": 3.5466,
+        "avgUs": 0.35,
+        "avgMs": 0.0004,
+        "heapDeltaKb": 1566.36
+      },
+      {
+        "label": "clampMaxRunSteps",
+        "iters": 10000,
+        "totalMs": 0.7058,
+        "avgUs": 0.07,
+        "avgMs": 0.0001,
+        "heapDeltaKb": 5.25
+      }
+    ],
+    "cascadeBenches": [
+      {
+        "label": "buildTextModelAttemptSequence(K=1)",
+        "iters": 2000,
+        "totalMs": 6.1939,
+        "avgUs": 3.1,
+        "avgMs": 0.0031,
+        "heapDeltaKb": 5597.46
+      },
+      {
+        "label": "buildTextModelAttemptSequence(K=3)",
+        "iters": 2000,
+        "totalMs": 10.3964,
+        "avgUs": 5.2,
+        "avgMs": 0.0052,
+        "heapDeltaKb": -9379.59
+      },
+      {
+        "label": "buildTextModelAttemptSequence(K=10)",
+        "iters": 2000,
+        "totalMs": 6.9527,
+        "avgUs": 3.48,
+        "avgMs": 0.0035,
+        "heapDeltaKb": 10509.89
+      },
+      {
+        "label": "planProactiveModelCascade(K=5)",
+        "iters": 1000,
+        "totalMs": 6.4016,
+        "avgUs": 6.4,
+        "avgMs": 0.0064,
+        "heapDeltaKb": -11237.19
+      }
+    ],
+    "escBenches": [
+      {
+        "label": "toAnthropicMessagesPayload(T=9)",
+        "iters": 1000,
+        "totalMs": 15.3172,
+        "avgUs": 15.32,
+        "avgMs": 0.0153,
+        "heapDeltaKb": 7026.72
+      },
+      {
+        "label": "toAnthropicMessagesPayload(T=41)",
+        "iters": 200,
+        "totalMs": 12.5343,
+        "avgUs": 62.67,
+        "avgMs": 0.0627,
+        "heapDeltaKb": 5939.98
+      },
+      {
+        "label": "toAnthropicMessagesPayload(T=121)",
+        "iters": 66,
+        "totalMs": 12.9159,
+        "avgUs": 195.7,
+        "avgMs": 0.1957,
+        "heapDeltaKb": 5614.34
+      },
+      {
+        "label": "toOpenAiChatPayload(T=9)",
+        "iters": 1000,
+        "totalMs": 16.4173,
+        "avgUs": 16.42,
+        "avgMs": 0.0164,
+        "heapDeltaKb": 8157.92
+      },
+      {
+        "label": "toOpenAiChatPayload(T=41)",
+        "iters": 200,
+        "totalMs": 20.2434,
+        "avgUs": 101.22,
+        "avgMs": 0.1012,
+        "heapDeltaKb": -8737.57
+      },
+      {
+        "label": "toOpenAiChatPayload(T=121)",
+        "iters": 66,
+        "totalMs": 12.8205,
+        "avgUs": 194.25,
+        "avgMs": 0.1943,
+        "heapDeltaKb": 5497.12
+      },
+      {
+        "label": "acRouter.rankTargets(20 targets)",
+        "iters": 1000,
+        "totalMs": 58.7583,
+        "avgUs": 58.76,
+        "avgMs": 0.0588,
+        "heapDeltaKb": 1728.89
+      }
+    ],
+    "routerBenches": [
+      {
+        "label": "bandit.selectModelCascade(5 arms)",
+        "iters": 1000,
+        "totalMs": 45.8073,
+        "avgUs": 45.81,
+        "avgMs": 0.0458,
+        "heapDeltaKb": -13185.07
+      },
+      {
+        "label": "bandit.recordOutcome(d=8, gamma=0.94)",
+        "iters": 500,
+        "totalMs": 19.9574,
+        "avgUs": 39.91,
+        "avgMs": 0.0399,
+        "heapDeltaKb": 9899.83
+      },
+      {
+        "label": "cscr.routeStep(E=72 k-NN)",
+        "iters": 500,
+        "totalMs": 26.6844,
+        "avgUs": 53.37,
+        "avgMs": 0.0534,
+        "heapDeltaKb": -3485.26
+      },
+      {
+        "label": "classifyRoundStepRole",
+        "iters": 2000,
+        "totalMs": 29.1896,
+        "avgUs": 14.59,
+        "avgMs": 0.0146,
+        "heapDeltaKb": -5212.98
+      }
+    ],
+    "selfHealBenches": [
+      {
+        "label": "classifyToolFailureDiagnostic",
+        "iters": 5000,
+        "totalMs": 16.0826,
+        "avgUs": 3.22,
+        "avgMs": 0.0032,
+        "heapDeltaKb": 8547.06
+      },
+      {
+        "label": "repairToolArgumentsFromSchema(P=5)",
+        "iters": 1000,
+        "totalMs": 21.0979,
+        "avgUs": 21.1,
+        "avgMs": 0.0211,
+        "heapDeltaKb": -6968.97
+      },
+      {
+        "label": "repairToolArgumentsFromSchema(P=25)",
+        "iters": 1000,
+        "totalMs": 65.6455,
+        "avgUs": 65.65,
+        "avgMs": 0.0656,
+        "heapDeltaKb": 7552.44
+      },
+      {
+        "label": "repairToolArgumentsFromSchema(P=60)",
+        "iters": 1000,
+        "totalMs": 138.0938,
+        "avgUs": 138.09,
+        "avgMs": 0.1381,
+        "heapDeltaKb": -4165.46
+      }
+    ],
+    "hwBenches": [
+      {
+        "label": "wrapSpeculativeCache(cache hit overhead)",
+        "iters": 500,
+        "totalMs": 1.7576,
+        "avgUs": 3.52,
+        "avgMs": 0.0035,
+        "heapDeltaKb": 1503.34
+      },
+      {
+        "label": "estimateHarnessPromptChars(T=9)",
+        "iters": 5000,
+        "totalMs": 26.3569,
+        "avgUs": 5.27,
+        "avgMs": 0.0053,
+        "heapDeltaKb": 933.16
+      },
+      {
+        "label": "estimateHarnessPromptChars(T=41)",
+        "iters": 5000,
+        "totalMs": 103.5513,
+        "avgUs": 20.71,
+        "avgMs": 0.0207,
+        "heapDeltaKb": 33.42
+      },
+      {
+        "label": "estimateHarnessPromptChars(T=121)",
+        "iters": 5000,
+        "totalMs": 296.0597,
+        "avgUs": 59.21,
+        "avgMs": 0.0592,
+        "heapDeltaKb": -3112.22
+      }
+    ],
+    "loopBenches": [
+      {
+        "label": "buildLoopCheckpoint(T=9)",
+        "iters": 150,
+        "totalMs": 184.6154,
+        "avgUs": 1230.77,
+        "avgMs": 1.2308,
+        "heapDeltaKb": 15281.61,
+        "rawContentsBytes": 6027,
+        "checkpointBytes": 16702,
+        "dualWriteExpansionRatio": 2.77
+      },
+      {
+        "label": "buildLoopCheckpoint(T=41)",
+        "iters": 30,
+        "totalMs": 146.6477,
+        "avgUs": 4888.26,
+        "avgMs": 4.8883,
+        "heapDeltaKb": 3081.94,
+        "rawContentsBytes": 29651,
+        "checkpointBytes": 69369,
+        "dualWriteExpansionRatio": 2.34
+      },
+      {
+        "label": "buildLoopCheckpoint(T=121)",
+        "iters": 10,
+        "totalMs": 51.4257,
+        "avgUs": 5142.57,
+        "avgMs": 5.1426,
+        "heapDeltaKb": 1249.84,
+        "rawContentsBytes": 88771,
+        "checkpointBytes": 69433,
+        "dualWriteExpansionRatio": 0.78
+      },
+      {
+        "label": "createRepeatCallDetector(100 checks)",
+        "iters": 200,
+        "totalMs": 171.991,
+        "avgUs": 859.95,
+        "avgMs": 0.86,
+        "heapDeltaKb": -7425.1
+      }
+    ],
+    "runtimeBenches": [
+      {
+        "label": "sanitizeCheckpointTokens",
+        "iters": 2000,
+        "totalMs": 22.5102,
+        "avgUs": 11.26,
+        "avgMs": 0.0113,
+        "heapDeltaKb": 3592.74
+      },
+      {
+        "label": "resolvePreferenceChoiceSelection",
+        "iters": 5000,
+        "totalMs": 13.4091,
+        "avgUs": 2.68,
+        "avgMs": 0.0027,
+        "heapDeltaKb": -8092.16
+      }
+    ],
+    "harnessBenches": [
+      {
+        "label": "runManagedToolLoop(1-turn no-tool cold overhead)",
+        "iters": 25,
+        "avgMs": 2.0161
+      },
+      {
+        "label": "runManagedToolLoop(5-round 4-tool mocked overhead)",
+        "iters": 15,
+        "avgMs": 8.4504
+      }
+    ],
+    "barrels": {
+      "compactionBarrelExports": 78,
+      "harnessWrappersExports": 7,
+      "agentsIndexExports": 359
+    }
+  },
+  "probes": [
+    {
+      "id": "RS-01",
+      "module": "run-state",
+      "severity": "P2",
+      "title": "selectRunnableQueueCandidates sort comparator is non-transitive when mixing queueSeq and null",
+      "triggered": false,
+      "evidence": "forwardOrder=[\"A\",\"C\",\"B\"], reverseOrder=[\"A\",\"C\",\"B\"], expected=[\"A\",\"C\",\"B\"]"
+    },
+    {
+      "id": "RS-02",
+      "module": "run-state",
+      "severity": "P3",
+      "title": "planNextRunSlice omits explicit pauseForSlice field when reason === \"budget_exceeded\"",
+      "triggered": false,
+      "evidence": "keys=[\"shouldContinue\",\"pauseForSlice\",\"reason\",\"nextRound\",\"maxSteps\"], reason=budget_exceeded"
+    },
+    {
+      "id": "PE-01",
+      "module": "provider-escalation",
+      "severity": "P1",
+      "title": "validateExternalBaseUrl accepts cleartext http:// URLs, risking unencrypted API key transmission",
+      "triggered": false,
+      "evidence": "input=\"http://api.anthropic.com\" -> returned=\"https://api.anthropic.com\""
+    },
+    {
+      "id": "PE-02",
+      "module": "provider-escalation",
+      "severity": "P1",
+      "title": "callIdQueue.shift() emits duplicate tool_use_id when responses mix explicit id and missing id",
+      "triggered": false,
+      "evidence": "anthropicIds=[\"id1\",\"id2\"], openaiIds=[\"id1\",\"id2\"]"
+    },
+    {
+      "id": "PE-03",
+      "module": "provider-escalation",
+      "severity": "P1",
+      "title": "rankTargets unsmoothed passRate ranks 1/1 (1.0) above 99/100 (0.99) and 0/1 below 0/0",
+      "triggered": false,
+      "evidence": "order=[\"battle-tested(0.9803921568627451)\",\"one-hit-wonder(0.6666666666666666)\",\"untested(0.5)\",\"unlucky-once(0.3333333333333333)\"]"
+    },
+    {
+      "id": "PE-04",
+      "module": "provider-escalation",
+      "severity": "P2",
+      "title": "toAnthropicMessagesPayload passes negative maxTokens unclamped",
+      "triggered": false,
+      "evidence": "input maxTokens=-100 -> payload.max_tokens=1"
+    },
+    {
+      "id": "PE-05",
+      "module": "provider-escalation",
+      "severity": "P2",
+      "title": "lowercaseSchemaTypes does not recurse into anyOf/oneOf/allOf/$defs/additionalProperties",
+      "triggered": false,
+      "evidence": "anyOf[0].type=string, $defs.Node.type=object, addlProps.type=boolean"
+    },
+    {
+      "id": "PE-06",
+      "module": "provider-escalation",
+      "severity": "P2",
+      "title": "accumulateUsageMetadata lets rawTotal: 0 override non-zero input + output sum",
+      "triggered": false,
+      "evidence": "acc={\"inputTokens\":120,\"outputTokens\":80,\"totalTokens\":200}"
+    },
+    {
+      "id": "PE-07",
+      "module": "provider-escalation",
+      "severity": "P2",
+      "title": "fromOpenAiResponse silently coerces malformed tool-call JSON arguments to empty {}",
+      "triggered": false,
+      "evidence": "parsedCall={\"id\":\"tc1\",\"name\":\"edit_file\",\"args\":{},\"argsParseError\":true,\"rawArguments\":\"{broken json\"}"
+    },
+    {
+      "id": "PE-08",
+      "module": "provider-escalation",
+      "severity": "P2",
+      "title": "invokeExternalProvider duplicates /v1/messages when baseUrl already includes endpoint path",
+      "triggered": false,
+      "evidence": "resolvedUrl=\"https://proxy.example.com/v1/messages\""
+    },
+    {
+      "id": "GC-01",
+      "module": "gemini-cascade",
+      "severity": "P2",
+      "title": "buildTextModelAttemptSequence silently ignores non-Set/non-Array Iterable<string> (generators, Map.keys())",
+      "triggered": false,
+      "evidence": "yieldedModels=[\"gemini-3.8-flash\"] (expected gemini-4-hydrogen skipped)"
+    },
+    {
+      "id": "GC-02",
+      "module": "gemini-cascade",
+      "severity": "P2",
+      "title": "createCooldownTracker.syncKeys wipes all cooldowns & disabled keys when key order changes",
+      "triggered": false,
+      "evidence": "cooldownPairsBeforeReorder=1, cooldownPairsAfterReorder=1"
+    },
+    {
+      "id": "CR-01",
+      "module": "cascade-routers",
+      "severity": "P2",
+      "title": "computeQuotaPressureSnapshot leaves tier=\"normal\" even at 98% quota pressure",
+      "triggered": false,
+      "evidence": "pressure=0.98, isCritical=true, tier=\"exhausted\""
+    },
+    {
+      "id": "CR-02",
+      "module": "cascade-routers",
+      "severity": "P1",
+      "title": "selectModelCascade pins flash_lite primaryModel on forceEscalate instead of promoting frontier fallback",
+      "triggered": false,
+      "evidence": "selectedModel=gemini-4-hydrogen, reason=router_r1_error_escalation, ordered=[\"gemini-4-hydrogen\",\"gemini-3.8-flash\",\"gemini-3.5-flash-lite\"]"
+    },
+    {
+      "id": "CR-03",
+      "module": "cascade-routers",
+      "severity": "P2",
+      "title": "selectModelCascade and cscr.routeStep silently ignore generator Iterable skippedModels",
+      "triggered": false,
+      "evidence": "banditOrdered=[\"gemini-3.8-flash\"], cscrOrdered=[\"gemini-3.8-flash\"]"
+    },
+    {
+      "id": "CR-04",
+      "module": "cascade-routers",
+      "severity": "P2",
+      "title": "recordOutcome pushes lambdaDual upward on cheap flash_lite 503 overload (penalizing healthy frontier later)",
+      "triggered": false,
+      "evidence": "obsModel=gemini-3.5-flash-lite (cost=0.14), quotaPressure=0.8, resultingDualLambda=0"
+    },
+    {
+      "id": "CR-05",
+      "module": "cascade-routers",
+      "severity": "P2",
+      "title": "classifyRoundStepRole under-counts 1 tool error + 1 trace error as 1, staying on flash_lite instead of escalating",
+      "triggered": false,
+      "evidence": "stepRole=error_recovery, recommendedTier=frontier, recentErrorRounds=1"
+    },
+    {
+      "id": "SH-01",
+      "module": "self-healing",
+      "severity": "P1",
+      "title": "repairToolArgumentsFromSchema silently overwrites exact canonical key with alias key",
+      "triggered": false,
+      "evidence": "input={query:\"canonical value\",QUERY:\"stale alias value\"} -> repairedArgs={\"query\":\"canonical value\"}"
+    },
+    {
+      "id": "SH-02",
+      "module": "self-healing",
+      "severity": "P2",
+      "title": "classifyToolFailureDiagnostic matches bare words \"expected\"/\"schema\", risking false-positive malformed_args retries",
+      "triggered": false,
+      "evidence": "category=execution_error, retryable=undefined, reason=non_healable_execution_error"
+    },
+    {
+      "id": "SH-03",
+      "module": "self-healing",
+      "severity": "P2",
+      "title": "connectorDriftCircuitThreshold never increments when schema drift keeps getting auto-healed",
+      "triggered": false,
+      "evidence": "after 4 healed drift events (threshold=2): allowed=false, stats={\"detectedCount\":0,\"healedCount\":4,\"argRepairsCount\":0,\"schemaDriftRepairsCount\":4,\"transientRetriesCount\":0,\"exhaustedCount\":0,\"securityBlockedCount\":0,\"replanningAvoidedCount\":4,\"circuitBrokenCount\":1,\"repairTokensUsed\":40,\"budgetRemainingTokens\":1160}"
+    },
+    {
+      "id": "SH-04",
+      "module": "self-healing",
+      "severity": "P2",
+      "title": "coerceValueToPropertySchema coerces string \"1\" to boolean true and \"abc\" to [\"abc\"]",
+      "triggered": false,
+      "evidence": "repairedArgs={\"flag\":\"1\",\"tags\":\"abc\"}"
+    },
+    {
+      "id": "HW-01",
+      "module": "harness-wrappers",
+      "severity": "P1",
+      "title": "inferDefaultToolAccessLevel omits deploy/log/approve/publish, causing wrapExecuteCallBatchWithSelfHealing to auto-retry mutating tools",
+      "triggered": false,
+      "evidence": "execCallsPerMutatingTool={\"mcp__gh__deploy_prod\":1,\"mcp__study__log_mock_scorecard\":1,\"ws_mail_approve\":1,\"mcp__cms__publish_post\":1}"
+    },
+    {
+      "id": "HW-02",
+      "module": "harness-wrappers",
+      "severity": "P1",
+      "title": "wrapExecuteCallBatchWithSpeculativeCache caches and replays { ok: false }, racBlocked, ifcBlocked, and httpStatus=500 read results",
+      "triggered": false,
+      "evidence": "{\"okFalse\":{\"callsExecuted\":2,\"secondWasCached\":false},\"racBlocked\":{\"callsExecuted\":2,\"secondWasCached\":false},\"ifcBlocked\":{\"callsExecuted\":2,\"secondWasCached\":false},\"http500\":{\"callsExecuted\":2,\"secondWasCached\":false}}"
+    },
+    {
+      "id": "HW-03",
+      "module": "harness-wrappers",
+      "severity": "P2",
+      "title": "wrapExecuteCallBatchWithSelfHealing drops earlier healed responseParts when a retry pauses for HITL",
+      "triggered": false,
+      "evidence": "paused=true, responsePartsLen=1, traceStepsLen=5"
+    },
+    {
+      "id": "HW-04",
+      "module": "harness-wrappers",
+      "severity": "P2",
+      "title": "estimateHarnessPromptChars counts every functionResponse as flat 240 chars regardless of payload size",
+      "triggered": false,
+      "evidence": "actualPayloadChars=20000+, estimatedChars=20054"
+    },
+    {
+      "id": "AL-01",
+      "module": "agent-loop",
+      "severity": "P2",
+      "title": "buildLoopCheckpoint slices oldest 48 toolCalls / 60 traceSteps (.slice(0, N)), dropping latest entries",
+      "triggered": false,
+      "evidence": "toolCalls[0]=tc_12, last=tc_59, traceSteps[last]=79"
+    },
+    {
+      "id": "AL-02",
+      "module": "agent-loop",
+      "severity": "P2",
+      "title": "planWorkerSliceExecution silently clamps sliceRounds to max 2 despite runManagedToolLoop allowing up to 8",
+      "triggered": false,
+      "evidence": "requested sliceRounds=6, maxSliceRounds=8 -> returned sliceRounds=6"
+    },
+    {
+      "id": "AR-01",
+      "module": "agent-runtime",
+      "severity": "P1",
+      "title": "validateAndAuthorizeToolApprovalCore bypasses arg_tamper_detected when caller supplies self-computed argDigestSha256 without confirmEditedArgs",
+      "triggered": false,
+      "evidence": "ok=false, resolvedArgs=undefined, confirmEditedArgs=undefined"
+    },
+    {
+      "id": "AR-02",
+      "module": "agent-runtime",
+      "severity": "P2",
+      "title": "resolvePreferenceChoiceSelection silently ignores unknown selectedChoiceId and falls back to body.args",
+      "triggered": false,
+      "evidence": "{\"choiceApplied\":false,\"invalidChoice\":true,\"invalidChoiceId\":\"stale_deleted_opt\",\"selectedOption\":null,\"resolvedArgs\":{\"mode\":\"default\"}}"
+    },
+    {
+      "id": "MH-01",
+      "module": "managed-agent-harness",
+      "severity": "P1",
+      "title": "runManagedToolLoop catches executeCallBatch throws inside LLM cascade catch, blames Gemini model, and re-runs tool side effects",
+      "triggered": false,
+      "evidence": "toolExecCalls=1, banditFailureAttributedTo=[]"
+    },
+    {
+      "id": "BR-01",
+      "module": "agents-barrel",
+      "severity": "P3",
+      "title": "src/research/agents/index.ts omits direct re-export of harness-wrappers helpers (only 2 wrapped fns exported via managed-agent-harness)",
+      "triggered": false,
+      "evidence": "harnessWrappersExports=7, missingFromAgentsIndex=[]"
+    }
+  ],
+  "geminiTrials": {
+    "trialA_obsMaskAb": {
+      "rawChars": 11423,
+      "maskedChars": 6331,
+      "compactedChars": 11423,
+      "off": {
+        "label": "TrialA_ObsMask_OFF_raw",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 860,
+        "inputTokens": 2762,
+        "outputTokens": 24,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 2786,
+        "estCostUsd": 0.000286,
+        "textPreview": "{\n  \"latestYear\": 2025,\n  \"totalSearchCalls\": 6\n}"
+      },
+      "on": {
+        "label": "TrialA_ObsMask_ON_masked",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 752,
+        "inputTokens": 1631,
+        "outputTokens": 24,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 1655,
+        "estCostUsd": 0.000173,
+        "textPreview": "{\n  \"latestYear\": 2025,\n  \"totalSearchCalls\": 6\n}"
+      },
+      "offAccurate": true,
+      "onAccurate": true,
+      "tokenSavingsPct": 40.95,
+      "costSavingsPct": 39.51,
+      "latencyDeltaMs": -108
+    },
+    "trialB_tierRoutingAb": {
+      "easyLite": {
+        "label": "TrialB_Easy_FlashLite",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 507,
+        "inputTokens": 40,
+        "outputTokens": 24,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 64,
+        "estCostUsd": 0.000014,
+        "textPreview": "{\n  \"docId\": \"pol_368\",\n  \"status\": \"indexed\"\n}"
+      },
+      "easyHelium": {
+        "label": "TrialB_Easy_Helium",
+        "model": "gemini-helium",
+        "ok": true,
+        "latencyMs": 1619,
+        "inputTokens": 245,
+        "outputTokens": 27,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 272,
+        "estCostUsd": 0.000102,
+        "textPreview": "{\"docId\":\"pol_368\",\"status\":\"indexed\"}"
+      },
+      "easySavingsPct": 86.27,
+      "hardLite": {
+        "label": "TrialB_Hard_FlashLite",
+        "model": "gemini-3.5-flash-lite",
+        "ok": true,
+        "latencyMs": 1407,
+        "inputTokens": 69,
+        "outputTokens": 235,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 304,
+        "estCostUsd": 0.000101,
+        "textPreview": "* **Unfettered Parliament vs. Judicial Guardianship:** The core tension is between Parliament's claimed sovereignty under Article 368 to amend \"any part\" of the Constitution (bolstered by the 24th Amendment) and the Judiciary's assertion of"
+      },
+      "hardHelium": {
+        "label": "TrialB_Hard_Helium",
+        "model": "gemini-helium",
+        "ok": true,
+        "latencyMs": 9052,
+        "inputTokens": 210,
+        "outputTokens": 372,
+        "thoughtTokens": 0,
+        "cachedTokens": 0,
+        "totalTokens": 582,
+        "estCostUsd": 0.000611,
+        "textPreview": "* **Post-24th Amendment & *Kesavananda Bharati* (1973):** Following the 24th Amendment, which affirmed Parliament’s constituent power under Article 368 to amend any part of the Constitution including Fundamental Rights, the Supreme Court in"
+      }
+    },
+    "trialC_anyOfSchemaCompat": {
+      "uppercaseFromLowercaseHelper": {
+        "ok": true,
+        "error": null,
+        "latencyMs": 440
+      },
+      "lowercaseFixed": {
+        "ok": true,
+        "error": null,
+        "latencyMs": 413
+      }
+    },
+    "trialD_geminiEval": {
+      "call": {
+        "label": "TrialD_Live_SingleUser_ROI_Eval",
+        "model": "gemini-helium",
+        "ok": true,
+        "latencyMs": 35244,
+        "inputTokens": 2298,
+        "outputTokens": 1894,
+        "thoughtTokens": 69,
+        "cachedTokens": 0,
+        "totalTokens": 4261,
+        "estCostUsd": 0.003519,
+        "textPreview": "{\n  \"portfolioSummary\": \"Phase 7 delivers genuine, verified value in token masking (40.95% input token savings, 39.51% cost savings) and tier routing (86.27% savings on easy queries at 507ms vs 1619ms), with zero triggered bugs across 11,68"
+      },
+      "parsed": {
+        "portfolioSummary": "Phase 7 delivers genuine, verified value in token masking (40.95% input token savings, 39.51% cost savings) and tier routing (86.27% savings on easy queries at 507ms vs 1619ms), with zero triggered bugs across 11,685 LOC. However, for a single-user personal study app, the architecture is heavily over-built: a 2,739-LOC monolithic harness, 1,844 LOC of ML bandit/CSCR routing, 224 total `any` usages, and 4 silent catch blocks create unnecessary maintenance drag, while `buildLoopCheckpoint` inflates payloads by 2.34x-2.77x at typical turn counts (T=9..41).",
+        "modules": [
+          {
+            "module": "managed-agent-harness",
+            "justifiableComplexityScore": 3,
+            "roiTier": "OVER_ENGINEERED",
+            "singleUserVerdict": "2,739 LOC (116 KB) with only 4 exported declarations is a classic god-module. 41 `any` usages and 2 silent catches undermine reliability for a single-user tool, even though runtime overhead (2.02ms cold, 8.45ms 5-round) is acceptable.",
+            "topAction": "Decompose into focused sub-modules (loop execution, tool dispatch, approval gate), eliminate the 2 silent catches, and type the 41 `any` sites."
+          },
+          {
+            "module": "cascade-routers",
+            "justifiableComplexityScore": 2,
+            "roiTier": "OVER_ENGINEERED",
+            "singleUserVerdict": "1,844 LOC of LinUCB bandit (45.81us) and k-NN CSCR routing (53.37us) with 33 `any` usages is textbook premature ML complexity for a single user whose workload is trivially served by static tier rules (86.27% easy-query savings).",
+            "topAction": "Archive LinUCB/CSCR routing and replace with a deterministic heuristic classifier using `classifyRoundStepRole` (14.59us)."
+          },
+          {
+            "module": "agent-runtime",
+            "justifiableComplexityScore": 6,
+            "roiTier": "POSITIVE",
+            "singleUserVerdict": "1,584 LOC is bulky for a single user, but error handling is clean (1 logged catch, 0 silent) and key helpers are fast (`sanitizeCheckpointTokens` 11.26us, `resolvePreferenceChoiceSelection` 2.68us). 34 `any` usages remain the main debt.",
+            "topAction": "Trim unused multi-tenant abstractions and replace the 34 `any` annotations with strict runtime interfaces."
+          },
+          {
+            "module": "agent-loop",
+            "justifiableComplexityScore": 5,
+            "roiTier": "NEUTRAL",
+            "singleUserVerdict": "1,369 LOC with 36 `any` usages. `buildLoopCheckpoint` is both slow (1.23ms-5.14ms) and bloats serialized state by 2.77x at T=9 and 2.34x at T=41, while `createRepeatCallDetector` takes 859.95us per 100 checks.",
+            "topAction": "Eliminate dual-write checkpoint expansion so `buildLoopCheckpoint` stays <=1.0x ratio and optimizes serialization time under 500us."
+          },
+          {
+            "module": "harness-wrappers",
+            "justifiableComplexityScore": 5,
+            "roiTier": "POSITIVE",
+            "singleUserVerdict": "1,193 LOC delivers real operational ROI via `wrapSpeculativeCache` (3.52us hit overhead) and cheap prompt estimation (5.27us-59.21us), though 17 catch blocks (1 silent) and 36 `any` usages indicate defensive sprawl.",
+            "topAction": "Audit and collapse the 17 catch blocks, fix the 1 silent catch, and isolate speculative caching from prompt-sizing helpers."
+          },
+          {
+            "module": "gemini-cascade",
+            "justifiableComplexityScore": 9,
+            "roiTier": "HIGH_ROI",
+            "singleUserVerdict": "Right-sized at 948 LOC with 0 `any` usages, 0 silent catches, and sub-7us planning (`planProactiveModelCascade` 6.4us). Directly enables the verified 86.27% easy-query cost savings and 3.19x latency win (507ms vs 1619ms).",
+            "topAction": "Keep as the primary routing backbone and route simple fallback policies through it instead of `cascade-routers`."
+          },
+          {
+            "module": "self-healing",
+            "justifiableComplexityScore": 7,
+            "roiTier": "HIGH_ROI",
+            "singleUserVerdict": "910 LOC with 6 logged catches and 0 silent catches provides safe, deterministic retry support. `classifyToolFailureDiagnostic` (3.22us) and schema repair (21.1us-138.09us) are fast and prevent wasted tool turns.",
+            "topAction": "Reduce the 30 `any` usages in schema repair paths to prevent silent type mismatches on malformed tool arguments."
+          },
+          {
+            "module": "provider-escalation",
+            "justifiableComplexityScore": 3,
+            "roiTier": "OVER_ENGINEERED",
+            "singleUserVerdict": "820 LOC is well-typed (0 `any`), but multi-provider Anthropic/OpenAI payload translation (up to 195.7us at T=121) and 20-target `acRouter.rankTargets` (58.76us) add maintenance bloat for a single-user app. Contains 1 silent catch.",
+            "topAction": "Remove unused multi-provider adapters or gate them behind optional lazy imports, and log or remove the 1 silent catch."
+          },
+          {
+            "module": "run-state",
+            "justifiableComplexityScore": 9,
+            "roiTier": "HIGH_ROI",
+            "singleUserVerdict": "Lean 274 LOC with 0 catches and ultra-fast queue selection (11.17us at N=10 to 25.11us at N=200) and step clamping (0.07us). Essential, clean foundation with only 14 `any` usages to tidy.",
+            "topAction": "Clear the 14 `any` annotations to lock in strict type safety across the smallest core module."
+          },
+          {
+            "module": "agent-loop-compaction",
+            "justifiableComplexityScore": 10,
+            "roiTier": "KEEP_BARREL",
+            "singleUserVerdict": "4-line re-export barrel (131 bytes, 0 `any`, 0 catches) preserving clean import boundaries with zero runtime overhead.",
+            "topAction": "Keep as-is until its downstream targets are consolidated."
+          }
+        ],
+        "topThreeFixes": [
+          "Retire the 1,844-LOC LinUCB/CSCR ML router (`cascade-routers`) and collapse multi-provider escalation bloat (`provider-escalation`) onto `gemini-cascade`, cutting ~2,000 LOC while keeping the 86.27% tier-routing savings.",
+          "Fix dual-write checkpoint expansion in `agent-loop` (`buildLoopCheckpoint` 2.34x-2.77x ratio and 1.23ms-4.89ms latency at T=9..41) so state persistence stays linear and fast.",
+          "Split the 2,739-LOC `managed-agent-harness` monolith, fix all 4 silent catches across the portfolio (`managed-agent-harness` x2, `harness-wrappers` x1, `provider-escalation` x1), and burn down the 224 `any` usages."
+        ]
+      }
+    }
+  },
+  "liveCalls": [
+    {
+      "label": "TrialA_ObsMask_ON_masked",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 752,
+      "inputTokens": 1631,
+      "outputTokens": 24,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1655,
+      "estCostUsd": 0.000173,
+      "textPreview": "{\n  \"latestYear\": 2025,\n  \"totalSearchCalls\": 6\n}"
+    },
+    {
+      "label": "TrialA_ObsMask_OFF_raw",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 860,
+      "inputTokens": 2762,
+      "outputTokens": 24,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 2786,
+      "estCostUsd": 0.000286,
+      "textPreview": "{\n  \"latestYear\": 2025,\n  \"totalSearchCalls\": 6\n}"
+    },
+    {
+      "label": "TrialB_Easy_FlashLite",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 507,
+      "inputTokens": 40,
+      "outputTokens": 24,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 64,
+      "estCostUsd": 0.000014,
+      "textPreview": "{\n  \"docId\": \"pol_368\",\n  \"status\": \"indexed\"\n}"
+    },
+    {
+      "label": "TrialB_Hard_FlashLite",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1407,
+      "inputTokens": 69,
+      "outputTokens": 235,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 304,
+      "estCostUsd": 0.000101,
+      "textPreview": "* **Unfettered Parliament vs. Judicial Guardianship:** The core tension is between Parliament's claimed sovereignty under Article 368 to amend \"any part\" of the Constitution (bolstered by the 24th Amendment) and the Judiciary's assertion of"
+    },
+    {
+      "label": "TrialB_Easy_Helium",
+      "model": "gemini-helium",
+      "ok": true,
+      "latencyMs": 1619,
+      "inputTokens": 245,
+      "outputTokens": 27,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 272,
+      "estCostUsd": 0.000102,
+      "textPreview": "{\"docId\":\"pol_368\",\"status\":\"indexed\"}"
+    },
+    {
+      "label": "TrialB_Hard_Helium",
+      "model": "gemini-helium",
+      "ok": true,
+      "latencyMs": 9052,
+      "inputTokens": 210,
+      "outputTokens": 372,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 582,
+      "estCostUsd": 0.000611,
+      "textPreview": "* **Post-24th Amendment & *Kesavananda Bharati* (1973):** Following the 24th Amendment, which affirmed Parliament’s constituent power under Article 368 to amend any part of the Constitution including Fundamental Rights, the Supreme Court in"
+    },
+    {
+      "label": "TrialC_anyOf_lowercase_fixed",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 413,
+      "inputTokens": 58,
+      "outputTokens": 1,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 59,
+      "estCostUsd": 0.000006,
+      "textPreview": "ok"
+    },
+    {
+      "label": "TrialC_anyOf_uppercase_from_lowercaseSchemaTypes",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 440,
+      "inputTokens": 58,
+      "outputTokens": 1,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 59,
+      "estCostUsd": 0.000006,
+      "textPreview": "ok"
+    },
+    {
+      "label": "TrialD_Live_SingleUser_ROI_Eval",
+      "model": "gemini-helium",
+      "ok": true,
+      "latencyMs": 35244,
+      "inputTokens": 2298,
+      "outputTokens": 1894,
+      "thoughtTokens": 69,
+      "cachedTokens": 0,
+      "totalTokens": 4261,
+      "estCostUsd": 0.003519,
+      "textPreview": "{\n  \"portfolioSummary\": \"Phase 7 delivers genuine, verified value in token masking (40.95% input token savings, 39.51% cost savings) and tier routing (86.27% savings on easy queries at 507ms vs 1619ms), with zero triggered bugs across 11,68"
+    }
+  ]
+}

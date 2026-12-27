@@ -1,8 +1,8 @@
 {
-  "anyCount": 4303,
+  "anyCount": 4174,
   "tsNoCheck": 0,
-  "emptyCatch": 269,
-  "silentReturnCatch": 64,
+  "emptyCatch": 226,
+  "silentReturnCatch": 55,
   "pyExceptPass": 0,
   "pyBareExcept": 0,
   "pySilentExcept": 7,

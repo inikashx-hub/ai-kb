@@ -207,3 +207,43 @@ test('summarizeGatewayAuthPosture flags unauthenticated endpoints across N conne
   assert.equal(summary.googleIdentity.authenticated, true);
   assert.equal(summary.googleIdentity.email, 'user@gmail.com');
 });
+
+test('P1 regression GW-01/GW-02: unauthenticated connectors enforce write gates and expanded mutating scope regex', () => {
+  const unauthConn = {
+    id: 'open-api',
+    name: 'Open API',
+    transport: 'streamable_http',
+    endpoint: 'https://open.example.com',
+  };
+
+  const agentWrite = evaluateGatewayDelegationPolicy({
+    connector: unauthConn,
+    persona: 'autonomous_agent',
+    toolAccessLevel: 'write',
+    strictRequireAuth: false,
+  });
+  assert.equal(agentWrite.decision, 'require_hitl');
+  assert.equal(agentWrite.policyCode, 'gateway_autonomous_write_hitl');
+
+  const denyWrite = evaluateGatewayDelegationPolicy({
+    connector: { ...unauthConn, writePolicy: 'deny' },
+    persona: 'interactive_user',
+    toolAccessLevel: 'write',
+    strictRequireAuth: false,
+  });
+  assert.equal(denyWrite.decision, 'block');
+  assert.equal(denyWrite.policyCode, 'connector_read_only_policy');
+
+  const attenuated = attenuateScopesForPersona(
+    ['mcp:read', 'mcp:send', 'mcp:execute', 'mcp:create', 'mcp:deploy', 'mcp:upload'],
+    [],
+    { persona: 'autonomous_agent' }
+  );
+  assert.deepEqual(attenuated.grantedScopes, ['mcp:read']);
+  assert.ok(attenuated.strippedScopes.includes('mcp:send'));
+  assert.ok(attenuated.strippedScopes.includes('mcp:execute'));
+  assert.ok(attenuated.strippedScopes.includes('mcp:create'));
+  assert.ok(attenuated.strippedScopes.includes('mcp:deploy'));
+  assert.ok(attenuated.strippedScopes.includes('mcp:upload'));
+});
+

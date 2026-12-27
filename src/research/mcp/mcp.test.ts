@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DISCOVER_MCP_TOOLS_DECLARATION,
+  MAX_MCP_POLL_INTERVAL_MS,
   analyzeMcpEcosystem,
   analyzeMcpInterfaceDesign,
   auditMcpConnectorSecurity,
@@ -10,14 +12,18 @@ import {
   buildDynamicClientRegistrationRequest,
   buildMcpGeminiToolDeclarations,
   buildOAuth21AuthorizeUrl,
+  clampMcpPollIntervalMs,
   classifyMcpToolAccess,
   computeMcpManifestDigest,
+  convertJsonSchemaToGeminiParameters,
   evaluateInjectedMcpFault,
   executeWithAsyncTaskPolling,
   filterMcpMarketplace,
+  formatMcpToolResultAsCitation,
   mergeMcpMarketplaceWithRegistry,
   normalizeMcpProtocolProfile,
   normalizeMcpRegistrySearchResponse,
+  normalizeMcpTaskRecord,
   parseMcpRegistryServerEntry,
   retrieveMcpToolsForIntent,
   runMcpConnectorReliabilityBenchmark,
@@ -288,4 +294,74 @@ test('MCP scale: server.json Registry parsing, 1,000-connector hierarchical rout
   });
   assert.equal(prereqPack.routingTrace.selectedTools[0].rawName, 'list_channels');
   assert.ok(prereqPack.routingTrace.selectedTools[0].prereqScore > 0);
+});
+
+test('P2 regression PR-01/PR-02/CC-02/CC-03: shared poll clamps, onError callback, hashed citation IDs, and lowercase schemas', async () => {
+  // PR-01: normalizer and poll helper share MAX_MCP_POLL_INTERVAL_MS
+  assert.equal(MAX_MCP_POLL_INTERVAL_MS, 30_000);
+  const rec = normalizeMcpTaskRecord({ taskId: 'task-p2-1', pollIntervalMs: 10_000 });
+  assert.equal(rec.pollInterval, 10_000);
+  assert.equal(clampMcpPollIntervalMs(10_000), 10_000);
+  assert.equal(clampMcpPollIntervalMs(99_999), MAX_MCP_POLL_INTERVAL_MS);
+
+  // PR-02: offload and cancel errors surface through optional onError callback
+  const reported: Array<{ stage: string; taskId: string }> = [];
+  const ac = new AbortController();
+  await assert.rejects(
+    executeWithAsyncTaskPolling({
+      connectorId: 'docs-srv',
+      toolName: 'search_notes',
+      signal: ac.signal,
+      sharedContextStore: {
+        offloadPollUpdate: () => {
+          throw new Error('scs write failed');
+        },
+      },
+      invokeInitial: async () => {
+        setTimeout(() => ac.abort(), 15);
+        return { task: { taskId: 'task-p2-err', status: 'working', pollInterval: 200 } };
+      },
+      pollTask: async () => ({ task: { taskId: 'task-p2-err', status: 'working' } }),
+      cancelTask: async () => {
+        throw new Error('cancel network error');
+      },
+      onError: (stage, _err, taskId) => {
+        reported.push({ stage, taskId });
+      },
+    }),
+    /cancelled/i
+  );
+  assert.ok(reported.some(r => r.stage === 'offload_poll' && r.taskId === 'task-p2-err'));
+  assert.ok(reported.some(r => r.stage === 'cancel_task' && r.taskId === 'task-p2-err'));
+
+  // CC-02: URLs sharing a 64-char prefix produce distinct citation IDs
+  const sharedPrefix = 'https://docs.example.com/reference/very/long/stable/section/path/alpha/';
+  const cited = formatMcpToolResultAsCitation('Web', 'web_search', {
+    structuredContent: {
+      hits: [
+        { url: `${sharedPrefix}page-one`, title: 'Page One', snippet: 'Snippet 1' },
+        { url: `${sharedPrefix}page-two`, title: 'Page Two', snippet: 'Snippet 2' },
+      ],
+    },
+  });
+  assert.equal(cited.addedSources.length, 2);
+  assert.notEqual(cited.addedSources[0].id, cited.addedSources[1].id);
+
+  // CC-03: lowercase JSON Schema types from DISCOVER_MCP_TOOLS_DECLARATION and converter
+  assert.equal(DISCOVER_MCP_TOOLS_DECLARATION.parameters.type, 'object');
+  assert.equal(DISCOVER_MCP_TOOLS_DECLARATION.parameters.properties.query.type, 'string');
+  assert.equal(DISCOVER_MCP_TOOLS_DECLARATION.parameters.properties.limit.type, 'integer');
+  const converted = convertJsonSchemaToGeminiParameters({
+    type: 'object',
+    properties: {
+      tags: { type: 'array', items: { type: 'string' } },
+      count: { type: 'integer' },
+      flag: { type: 'boolean' },
+    },
+  });
+  assert.equal(converted.type, 'object');
+  assert.equal(converted.properties.tags.type, 'array');
+  assert.equal(converted.properties.tags.items.type, 'string');
+  assert.equal(converted.properties.count.type, 'integer');
+  assert.equal(converted.properties.flag.type, 'boolean');
 });

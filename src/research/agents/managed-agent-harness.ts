@@ -654,6 +654,8 @@ export async function runManagedToolLoop({
   let lastNovelCompactionState: Record<string, unknown> | null = clonePlainState(activeCompactionState);
   let lastNovelFocusState = clonePlainState(activeFocusState);
   let lastNovelRecapGraph = clonePlainState(activeRecapGraph);
+  let lastNovelDtocState = clonePlainState(activeDtocState);
+  let lastNovelContextIndex = clonePlainState(activeContextIndex);
   const pushContentTurn = (turn: unknown) => {
     contentsSeq.push(turn);
     if (useAppendOnlyCompaction) {
@@ -1104,6 +1106,7 @@ export async function runManagedToolLoop({
         maxRounds: clampedMaxRounds,
         roundsExecutedInSlice: 1,
         sliceRounds: effectiveSliceRounds,
+        maxSliceRounds: 8,
         alarmDelayMs,
       });
       if (slicePlan.pauseForSlice && typeof onSlicePause === 'function') {
@@ -1345,6 +1348,7 @@ export async function runManagedToolLoop({
     let lastCscrDecision: any = null;
     let lastEffectiveStep: any = activeStep;
     let lastEffectiveStepRole = '';
+    let activeLlmPhase = false;
     try {
       // Test-Time Agentic Plan Caching (APC, arXiv:2506.14852):
       // Match cached parameterized plan via fast lookup and bind slots with small Flash-Lite model
@@ -1502,6 +1506,7 @@ export async function runManagedToolLoop({
                   }
                 }
               } catch (apcErr: unknown) {
+                logSwallowed('managed-agent-harness:apcExecution', apcErr);
                 apcStepFailedReason = String((apcErr as { message?: unknown })?.message || 'apc_step_threw');
               }
 
@@ -1778,7 +1783,6 @@ export async function runManagedToolLoop({
           }
         }
         // Step 2: SWE-Router (arXiv:2607.00053) partial-trajectory escalation + ACRouter (arXiv:2606.22902)
-        let roundEscalationAttempt: any = null;
         if (escalationAdapter && typeof escalationAdapter.evaluateTurn === 'function') {
           const escEval = escalationAdapter.evaluateTurn({
             round: r,
@@ -1804,7 +1808,6 @@ export async function runManagedToolLoop({
             const fromModel = activeStep.model;
             escalationState.activeTarget = escEval.target;
             escalationState.reasons = Array.isArray(escEval.reasons) ? escEval.reasons : [];
-            roundEscalationAttempt = escEval.target;
             const escStepMeta = {
               ...buildStepMeta(activeStep, roundDyn?.decision, roundDyn?.plan),
               model: escEval.target.model,
@@ -1827,8 +1830,6 @@ export async function runManagedToolLoop({
               taskSignature: escalationState.taskSignature,
               rankedTargets: escEval.rankedTargets,
             });
-          } else if (escalationState.activeTarget) {
-            roundEscalationAttempt = escalationState.activeTarget;
           }
         }
 
@@ -1900,7 +1901,6 @@ export async function runManagedToolLoop({
                 turnRoutingReason: turnRoutedOverride.reason,
               }
             : activeStep;
-        void roundEscalationAttempt;
 
         activeCallStartMs = Date.now();
         const baseRoundContents = roundObsMask ? roundObsMask.contents : activeContentsArr;
@@ -1910,7 +1910,8 @@ export async function runManagedToolLoop({
         pendingTerminationNudge = '';
         lastEffectiveStep = effectiveRoundStep;
         lastEffectiveStepRole = roundDyn?.plan?.stepRole || lastStepRoleInfo?.stepRole || 'general_reasoning';
-        const gen = await generateRound({
+        activeLlmPhase = true;
+        const gen: any = await generateRound({
           step: effectiveRoundStep,
           attemptIdx: pos,
           hasMoreModels,
@@ -1921,6 +1922,7 @@ export async function runManagedToolLoop({
           toolDeclarations: activeToolDecls,
           round: r,
         });
+        activeLlmPhase = false;
         accumulateUsageMetadata(escalationState.usage, gen?.usageMetadata);
         pinnedAttemptPos = -1;
         const roundElapsedMs = Date.now() - activeCallStartMs;
@@ -1980,6 +1982,8 @@ export async function runManagedToolLoop({
                 activeCompactionState = clonePlainState(lastNovelCompactionState);
                 activeFocusState = clonePlainState(lastNovelFocusState);
                 activeRecapGraph = clonePlainState(lastNovelRecapGraph);
+                activeDtocState = normalizeDtocState(clonePlainState(lastNovelDtocState));
+                if (lastNovelContextIndex) activeContextIndex = clonePlainState(lastNovelContextIndex);
                 lastRoundNeedsCompaction = true;
                 lastDedupRopeRoot = '';
                 if (useAppendOnlyCompaction) {
@@ -2299,6 +2303,8 @@ export async function runManagedToolLoop({
             lastNovelCompactionState = clonePlainState(activeCompactionState);
             lastNovelFocusState = clonePlainState(activeFocusState);
             lastNovelRecapGraph = clonePlainState(activeRecapGraph);
+            lastNovelDtocState = clonePlainState(activeDtocState);
+            lastNovelContextIndex = clonePlainState(activeContextIndex);
           }
           if (terminationLagGuard && workerCalls.length > 0) {
             const lagVerdict = terminationLagGuard.recordRound({
@@ -2380,6 +2386,7 @@ export async function runManagedToolLoop({
               maxRounds: clampedMaxRounds,
               roundsExecutedInSlice,
               sliceRounds: effectiveSliceRounds,
+              maxSliceRounds: 8,
               alarmDelayMs,
             });
             if (slicePlan.pauseForSlice && typeof onSlicePause === 'function') {
@@ -2544,6 +2551,7 @@ export async function runManagedToolLoop({
         const synthContents = earlyStopNote ? withSynthesisStopNote(synthBaseContents, earlyStopNote) : synthBaseContents;
         lastEffectiveStep = effectiveSynthStep;
         lastEffectiveStepRole = synthDyn?.plan?.stepRole || lastStepRoleInfo?.stepRole || 'aggregation_synthesis';
+        activeLlmPhase = true;
         streamedText = await streamFinalAnswer({
           step: effectiveSynthStep,
           attemptIdx: pos,
@@ -2555,9 +2563,15 @@ export async function runManagedToolLoop({
           onChunk: (txt: string) => {
             if (!txt) return;
             streamedAnswerStarted = true;
-            onChunk?.(txt);
+            try {
+              onChunk?.(txt);
+            } catch (chunkErr: unknown) {
+              activeLlmPhase = false;
+              throw chunkErr;
+            }
           },
         });
+        activeLlmPhase = false;
         pinnedAttemptPos = -1;
         const synthElapsedMs = Date.now() - activeCallStartMs;
         const isGeminiSynthStep = String((effectiveSynthStep as { provider?: string })?.provider || 'gemini').toLowerCase() === 'gemini';
@@ -2624,6 +2638,9 @@ export async function runManagedToolLoop({
         rawAppendOnlyRollbackLen = null;
       }
       lastErr = err;
+      if (!activeLlmPhase) {
+        break;
+      }
       // If an escalated external provider failed, record feedback and fall back cleanly to the Gemini cascade.
       if (escalationState.activeTarget && !streamedAnswerStarted && !isAborted()) {
         const failedTarget = escalationState.activeTarget;

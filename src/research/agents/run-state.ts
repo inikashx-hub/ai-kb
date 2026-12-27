@@ -178,7 +178,11 @@ export function selectRunnableQueueCandidates(
   const byOrderAsc = (a: any, b: any) => {
     const seqA = readSeq(a);
     const seqB = readSeq(b);
-    if (seqA !== null && seqB !== null && seqA !== seqB) return seqA - seqB;
+    if (seqA !== null && seqB !== null) {
+      if (seqA !== seqB) return seqA - seqB;
+    } else if (seqA !== null || seqB !== null) {
+      return seqA !== null ? -1 : 1;
+    }
     return readTs(a) - readTs(b);
   };
 
@@ -206,6 +210,7 @@ export function planNextRunSlice({
   if (nextRound >= clampedMax) {
     return {
       shouldContinue: false,
+      pauseForSlice: false,
       reason: 'budget_exceeded',
       nextRound,
       maxSteps: clampedMax,

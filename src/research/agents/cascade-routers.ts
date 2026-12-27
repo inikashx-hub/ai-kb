@@ -1,4 +1,13 @@
 import { predictQbatBudget } from "../data/qbat.js";
+import { logSwallowed } from "../error-log.js";
+
+function toStringSet(raw: unknown): Set<string> {
+  if (raw instanceof Set) return new Set<string>(raw);
+  if (raw != null && typeof raw !== 'string' && typeof (raw as Iterable<string>)[Symbol.iterator] === 'function') {
+    return new Set<string>(Array.from(raw as Iterable<string>));
+  }
+  return new Set<string>();
+}
 
 
 // ============================================================================
@@ -387,7 +396,8 @@ export function computeQuotaPressureSnapshot({
 
   const peakTotal = Math.max(rollingPressure, todayPressure);
   const pressure = clamp(Math.max(peakTotal, autonomousPressure * 0.95), 0, 1, 0);
-  if (tier === 'nominal') {
+  const normTier = String(tier || '').trim().toLowerCase();
+  if (!normTier || normTier === 'nominal' || normTier === 'normal' || normTier === 'ok' || normTier === 'healthy') {
     if (pressure >= cfg.criticalQuotaThreshold || !allowAutonomous) tier = 'exhausted';
     else if (pressure >= 0.85) tier = 'throttled';
     else if (pressure >= cfg.proactiveQuotaThreshold) tier = 'conserving';
@@ -791,9 +801,7 @@ export function createPilotBanditRouter({
     cscrDecision = null,
   }: any = {}) => {
     const now = nowFn();
-    const skipSet = skippedModels instanceof Set
-      ? skippedModels
-      : new Set<string>(Array.isArray(skippedModels) ? skippedModels : []);
+    const skipSet = toStringSet(skippedModels);
 
     const ctx =
       routingContext && Array.isArray(routingContext.vector) && routingContext.vector.length === dim
@@ -874,14 +882,49 @@ export function createPilotBanditRouter({
         (stepRoleInfo.recommendedTier === 'flash_lite' || stepRoleInfo.recommendedTier === 'flash')
     );
     const quotaAllowsReserve = !quotaSnap.isCritical && !(exhaustedSet.has(primaryModel));
+    const isModelDegraded = (modelName: string) => {
+      const mArm = arms.get(modelName);
+      return Boolean(
+        mArm &&
+          ((mArm.ewmaErrorRate >= 0.45 && mArm.pulls >= 2) ||
+            (mArm.recent429Score >= 1.2 && now - mArm.last429AtMs < 180_000))
+      );
+    };
+    const isModelHealthy = (modelName: string) =>
+      finalPool.includes(modelName) &&
+      !exhaustedSet.has(modelName) &&
+      !skipSet.has(modelName) &&
+      !isModelDegraded(modelName);
+
+    const needsFrontier = protectForHardness || protectForSynthesis || roleRequiresFrontier;
+    let pinnedFrontierModel = '';
+    if (needsFrontier && (quotaAllowsReserve || roleRequiresFrontier)) {
+      if (primaryInfo.tier === 'frontier' && primaryHealthy && !primaryDegraded && quotaAllowsReserve) {
+        pinnedFrontierModel = primaryModel;
+      } else {
+        const healthyFrontiers = scored
+          .filter(s => normalizeModelTierInfo(s.model, armCatalog).tier === 'frontier' && isModelHealthy(s.model))
+          .sort((a, b) => b.scalarizedScore - a.scalarizedScore);
+        if (healthyFrontiers.length > 0) {
+          pinnedFrontierModel = healthyFrontiers[0].model;
+        } else if (roleRequiresFrontier) {
+          const fallbackFrontiers = scored
+            .filter(s => normalizeModelTierInfo(s.model, armCatalog).tier === 'frontier' && !skipSet.has(s.model))
+            .sort((a, b) => b.scalarizedScore - a.scalarizedScore);
+          if (fallbackFrontiers.length > 0) {
+            pinnedFrontierModel = fallbackFrontiers[0].model;
+          }
+        }
+      }
+    }
 
     let ordered = [...scored].sort((a, b) => b.scalarizedScore - a.scalarizedScore);
     let decisionReason = 'pilot_bandit_knapsack';
 
-    if (primaryHealthy && !primaryDegraded && (protectForHardness || protectForSynthesis || roleRequiresFrontier) && quotaAllowsReserve) {
+    if (pinnedFrontierModel) {
       ordered = [
-        ...scored.filter(s => s.model === primaryModel),
-        ...scored.filter(s => s.model !== primaryModel).sort((a, b) => b.scalarizedScore - a.scalarizedScore),
+        ...scored.filter(s => s.model === pinnedFrontierModel),
+        ...scored.filter(s => s.model !== pinnedFrontierModel).sort((a, b) => b.scalarizedScore - a.scalarizedScore),
       ];
       decisionReason = protectForSynthesis
         ? 'reserve_frontier_final_synthesis'
@@ -915,7 +958,7 @@ export function createPilotBanditRouter({
     const orderedModels: string[] = [];
     for (const item of ordered) orderedModels.push(item.model);
     for (const m of candidateList) {
-      if (!orderedModels.includes(m)) orderedModels.push(m);
+      if (!orderedModels.includes(m) && !skipSet.has(m)) orderedModels.push(m);
     }
 
     const selectedModel = orderedModels[0] || primaryModel;
@@ -1050,7 +1093,7 @@ export function createPilotBanditRouter({
     const targetCostBudget = clamp(1.0 - 0.82 * quotaSnap.pressure, 0.14, 1.0, cfg.targetBurnRate);
     ewmaBurnRatio = clamp((1 - ewmaAlpha) * ewmaBurnRatio + ewmaAlpha * obsCost, 0, 1.5, obsCost);
 
-    const dualGradient = obsCost - targetCostBudget + (is429OrOverload ? 0.25 : 0);
+    const dualGradient = obsCost - targetCostBudget;
     lambdaDual = clamp(lambdaDual * gamma + cfg.dualStepSize * dualGradient, 0, cfg.maxDual, 0);
 
     persist();
@@ -1248,7 +1291,8 @@ export function inspectLastTurnToolSignals(activeContents: any[] = []) {
     let serializedLen = 0;
     try {
       serializedLen = JSON.stringify(resObj).length;
-    } catch {
+    } catch (serErr) {
+      logSwallowed('cascade-routers:inspectLastTurnToolSignals', serErr);
       serializedLen = 200;
     }
     lastToolOutputChars += serializedLen;
@@ -1312,7 +1356,7 @@ export function classifyRoundStepRole({
   const recentTraceErrs = Array.isArray(traceSteps)
     ? traceSteps.slice(-4).filter((t: any) => t?.status === 'error').length
     : 0;
-  const totalRecentErrs = Math.max(diag.recentErrorRounds, recentTraceErrs >= 2 ? 2 : 0);
+  const totalRecentErrs = diag.recentErrorRounds + recentTraceErrs;
 
   if (isFinalSynthesis) {
     return {
@@ -1628,9 +1672,7 @@ export function createCscrRouter({
       diagnostics: roleMeta.diagnostics,
     });
 
-    const skipSet = skippedModels instanceof Set
-      ? skippedModels
-      : new Set<string>(Array.isArray(skippedModels) ? skippedModels : []);
+    const skipSet = toStringSet(skippedModels);
 
     const candidates: string[] = [];
     const seen = new Set<string>();
@@ -1799,8 +1841,3 @@ export function createCscrRouter({
     reset,
   };
 }
-
-/**
- * Pure-ESM Gemini Key Cascade, Error Classifier, Persisted Cooldown Tracker,
- * and PILOT/ParetoBandit Proactive Quota-Paced Cascade Planner.
- */

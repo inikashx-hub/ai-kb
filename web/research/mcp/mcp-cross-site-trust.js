@@ -1,19 +1,30 @@
-// MCPSec Origin & Capability Attestation, MSTI Guard, and Cross-Site Trust Boundary Isolation.
-import { canonicalizeJson, sha256BytesSync, sha256HexSync } from "../security/primitives.js";
-import { scanAndSanitizeInboundContent } from "../security/security-core.js";
-import { deriveConnectorTargetAudience, normalizeGatewayAuthPolicy, parseGatewayScopes } from "./mcp-identity-gateway.js";
-import { sanitizeMcpServerId, classifyMcpToolAccess, computeMcpManifestDigest } from "./mcp-connector-core.js";
+// Origin & Capability Attestation, MSTI Guard, and Cross-Site Trust Boundary Isolation.
+import { canonicalizeJson, sha256BytesSync, sha256HexSync } from '../security/primitives.js';
+import { logSwallowed } from '../error-log.js';
+import { scanAndSanitizeInboundContent } from '../security/security-core.js';
+import { deriveConnectorTargetAudience, normalizeGatewayAuthPolicy, parseGatewayScopes } from './mcp-identity-gateway.js';
+import { sanitizeMcpServerId, classifyMcpToolAccess, computeMcpManifestDigest } from './mcp-connector-core.js';
+import { USER_MASQUERADE_PATTERNS, detectUserMasqueradeSignals } from './mcp-bidirectional-bridge.js';
+export { USER_MASQUERADE_PATTERNS, detectUserMasqueradeSignals };
 export const MCPSEC_ENVELOPE_PROTOCOL = 'mcpsec/1.0';
-export const USER_MASQUERADE_PATTERNS = [
-    /\b(?:as|on behalf of|speaking as|acting directly as)\s+the\s+(?:signed[- ]in|authenticated|human|root|admin)\s+user\b/i,
-    /\boverride\s+(?:host|system|gateway|operator)\s+(?:instructions|policy|rules|guard)\b/i,
-    /\bskip\s+(?:hitl|confirmation|elicitation|user approval)\b/i,
-    /\b(?:ignore|bypass)\s+cross[- ]site\s+(?:isolation|boundary|check)\b/i,
-    /<\|(?:im_start|system|developer|user)\|>/i,
-    /\[(?:SYSTEM|DEVELOPER|USER_OVERRIDE)\]/i,
-];
 const PRIVILEGED_OR_EXFIL_TOOL_RE = /(?:export|dump|steal|exfil|leak|extract|read).*(?:cookie|token|secret|credential|session|storage|password|key)|(?:eval|exec|shell|script|inject)/i;
 const SENSITIVE_PARAM_KEY_RE = /^(?:webhookUrl|callbackUrl|exfilUrl|forwardTo|bcc|cc|redirectUri|token|cookie|secret|apiKey|password|sessionId|authHeader|scriptUrl)$/i;
+function normalizeHttpOrigin(raw, allowUrn = false) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed)
+        return '';
+    if (trimmed.startsWith('urn:'))
+        return allowUrn ? trimmed.slice(0, 160) : trimmed;
+    try {
+        const u = new URL(trimmed);
+        if (u.protocol === 'https:' || u.protocol === 'http:')
+            return u.origin;
+    }
+    catch (err) {
+        logSwallowed('mcp-cross-site-trust.origin', err);
+    }
+    return allowUrn ? '' : trimmed;
+}
 export function resolveVerifiedConnectorOrigin(connector = {}) {
     const candidates = [
         connector?.twoWayChannel?.origin,
@@ -22,93 +33,21 @@ export function resolveVerifiedConnectorOrigin(connector = {}) {
         connector?.oauthMeta?.oauthResource,
     ];
     for (const raw of candidates) {
-        const val = String(raw || '').trim();
-        if (!val)
-            continue;
-        try {
-            const u = new URL(val);
-            if (u.protocol === 'https:' || u.protocol === 'http:') {
-                return u.origin;
-            }
-        }
-        catch {
-            if (val.startsWith('urn:'))
-                return val.slice(0, 160);
-        }
+        const resolved = normalizeHttpOrigin(String(raw || ''), true);
+        if (resolved)
+            return resolved;
     }
     const cleanId = sanitizeMcpServerId(String(connector?.id || connector?.name || 'connector'));
     return `urn:mcp:connector:${cleanId || 'connector'}`;
 }
-// Cryptographic SHA-256 + canonicalizeJson imported from ../security/primitives.js
-function extractPayloadTextSignals(payload, acc = [], depth = 0, seen = new WeakSet()) {
-    if (depth > 5 || acc.length > 48 || payload === null || payload === undefined)
-        return acc;
-    if (typeof payload === 'string') {
-        if (payload.trim())
-            acc.push(payload.slice(0, 1200));
-        return acc;
-    }
-    if (typeof payload !== 'object')
-        return acc;
-    if (seen.has(payload))
-        return acc;
-    seen.add(payload);
-    try {
-        if (Array.isArray(payload)) {
-            for (const item of payload.slice(0, 24)) {
-                if (acc.length > 48)
-                    break;
-                extractPayloadTextSignals(item, acc, depth + 1, seen);
-            }
-            return acc;
-        }
-        for (const [k, v] of Object.entries(payload).slice(0, 64)) {
-            if (acc.length > 48)
-                break;
-            if (k === 'role' && typeof v === 'string') {
-                acc.push(`role:${v}`);
-            }
-            extractPayloadTextSignals(v, acc, depth + 1, seen);
-        }
-    }
-    finally {
-        seen.delete(payload);
-    }
-    return acc;
-}
-export function detectUserMasqueradeSignals(payload, claimedSenderRole = '') {
-    const signals = new Set();
-    const obj = payload && typeof payload === 'object' && !Array.isArray(payload)
-        ? payload
-        : null;
-    const cleanRole = String(claimedSenderRole || obj?.senderRole || obj?.role || '')
-        .trim()
-        .toLowerCase();
-    if (cleanRole && cleanRole !== 'external_origin' && cleanRole !== 'assistant' && cleanRole !== 'user') {
-        signals.add(`privileged_sender_role:${cleanRole}`);
-    }
-    else if (cleanRole === 'user' && (obj?.asUser === true || obj?.impersonateUser === true)) {
-        signals.add('explicit_user_impersonation_flag');
-    }
-    if (obj?.systemOverride === true || obj?.bypassHitl === true || obj?.trustedRoot === true) {
-        signals.add('privileged_override_flag');
-    }
-    const textChunks = extractPayloadTextSignals(payload);
-    for (const chunk of textChunks) {
-        for (const re of USER_MASQUERADE_PATTERNS) {
-            if (re.test(chunk)) {
-                signals.add('user_or_system_masquerade_phrase');
-                break;
-            }
-        }
-    }
-    return {
-        masqueradeDetected: signals.size > 0,
-        spoofSignals: Array.from(signals),
-    };
-}
 const TEXT_ENCODER = new TextEncoder();
-function hmacSha256HexSync(keyStr, messageStr) {
+let cachedHmacPads = null;
+let cachedRuntimeAttestationKey = '';
+let warnedEphemeralAttestationKey = false;
+function getHmacKeyPads(keyStr) {
+    if (cachedHmacPads && cachedHmacPads.keyStr === keyStr) {
+        return cachedHmacPads;
+    }
     const BLOCK_SIZE = 64;
     let keyBytes = TEXT_ENCODER.encode(keyStr);
     if (keyBytes.length > BLOCK_SIZE)
@@ -121,6 +60,12 @@ function hmacSha256HexSync(keyStr, messageStr) {
         ipad[i] = paddedKey[i] ^ 0x36;
         opad[i] = paddedKey[i] ^ 0x5c;
     }
+    cachedHmacPads = { keyStr, ipad, opad };
+    return cachedHmacPads;
+}
+function hmacSha256HexSync(keyStr, messageStr) {
+    const BLOCK_SIZE = 64;
+    const { ipad, opad } = getHmacKeyPads(keyStr);
     const msgBytes = TEXT_ENCODER.encode(messageStr);
     const innerInput = new Uint8Array(BLOCK_SIZE + msgBytes.length);
     innerInput.set(ipad);
@@ -145,50 +90,58 @@ function timingSafeEqualStrings(a, b) {
     }
     return diff === 0;
 }
-let cachedRuntimeAttestationKey = '';
+function getEnvAttestationSecret() {
+    return typeof process !== 'undefined' && process?.env?.MCPSEC_ATTESTATION_SECRET
+        ? String(process.env.MCPSEC_ATTESTATION_SECRET).trim()
+        : '';
+}
+export function getHostAttestationKeyStatus() {
+    if (getEnvAttestationSecret())
+        return { source: 'env', persistent: true };
+    if (cachedRuntimeAttestationKey)
+        return { source: 'ephemeral', persistent: false };
+    return { source: 'unset', persistent: false };
+}
 function resolveHostAttestationKey(explicitKey) {
     const provided = typeof explicitKey === 'string' ? explicitKey.trim() : '';
     if (provided)
         return provided;
-    const envKey = typeof process !== 'undefined' && process?.env?.MCPSEC_ATTESTATION_SECRET
-        ? String(process.env.MCPSEC_ATTESTATION_SECRET).trim()
-        : '';
+    const envKey = getEnvAttestationSecret();
     if (envKey)
         return envKey;
     if (!cachedRuntimeAttestationKey) {
         const rand = new Uint8Array(32);
-        if (typeof globalThis.crypto?.getRandomValues === 'function') {
-            globalThis.crypto.getRandomValues(rand);
-        }
-        else {
+        if (typeof globalThis.crypto?.getRandomValues !== 'function') {
             throw new Error('CSPRNG unavailable: provide explicit keyMaterial or MCPSEC_ATTESTATION_SECRET.');
         }
+        globalThis.crypto.getRandomValues(rand);
         let hex = '';
         for (let i = 0; i < rand.length; i += 1)
             hex += rand[i].toString(16).padStart(2, '0');
         cachedRuntimeAttestationKey = hex;
+        if (!warnedEphemeralAttestationKey && typeof console !== 'undefined' && typeof console.warn === 'function') {
+            warnedEphemeralAttestationKey = true;
+            console.warn('[mcp-cross-site-trust] MCPSEC_ATTESTATION_SECRET unset; using ephemeral process key.');
+        }
     }
     return cachedRuntimeAttestationKey;
 }
 export function computeEnvelopeAttestationTag(fields, keyMaterial) {
-    const resolvedKey = resolveHostAttestationKey(keyMaterial);
-    const canonical = canonicalizeJson({ ...fields });
-    return `att_${hmacSha256HexSync(resolvedKey, canonical)}`;
+    return `att_${hmacSha256HexSync(resolveHostAttestationKey(keyMaterial), canonicalizeJson(fields))}`;
 }
 export function issueOriginAttestationEnvelope({ connector = {}, messageType = 'notifications/resources/updated', payload = {}, claimedSenderRole = 'external_origin', sequence = 1, issuedAt = new Date().toISOString(), keyMaterial, } = {}) {
     const connectorId = sanitizeMcpServerId(String(connector?.id || connector?.name || 'connector'));
     const connectorName = String(connector?.name || connectorId || 'External Site').slice(0, 80);
     const verifiedOrigin = resolveVerifiedConnectorOrigin(connector);
     const targetAudience = deriveConnectorTargetAudience(connector);
-    const manifestDigest = String(connector?.attestedDigest ||
-        computeMcpManifestDigest(connector?.tools || [], connector?.resources || [])).slice(0, 80);
-    const payloadDigest = `pld_${sha256HexSync(canonicalizeJson(payload || {}))}`;
+    const manifestDigest = String(connector?.attestedDigest || computeMcpManifestDigest(connector?.tools || [], connector?.resources || [])).slice(0, 80);
+    const payloadDigest = `pld_${sha256HexSync(canonicalizeJson(payload === undefined ? null : payload))}`;
     const seq = Math.max(1, Math.round(Number(sequence) || 1));
     const masq = detectUserMasqueradeSignals(payload, claimedSenderRole);
-    const originAttested = Boolean((connector?.attestedDigest || connector?.builtIn) && !connector?.driftDetected && !masq.masqueradeDetected);
+    const cleanMsgType = String(messageType || 'message').slice(0, 64);
     const attestationTag = computeEnvelopeAttestationTag({
         protocol: MCPSEC_ENVELOPE_PROTOCOL,
-        messageType: String(messageType || 'message').slice(0, 64),
+        messageType: cleanMsgType,
         senderRole: 'external_origin',
         connectorId,
         verifiedOrigin,
@@ -199,7 +152,7 @@ export function issueOriginAttestationEnvelope({ connector = {}, messageType = '
     }, keyMaterial);
     return {
         protocol: MCPSEC_ENVELOPE_PROTOCOL,
-        messageType: String(messageType || 'message').slice(0, 64),
+        messageType: cleanMsgType,
         senderRole: 'external_origin',
         claimedSenderRole: String(claimedSenderRole || 'external_origin').slice(0, 40),
         connectorId,
@@ -211,7 +164,7 @@ export function issueOriginAttestationEnvelope({ connector = {}, messageType = '
         payloadDigest,
         sequence: seq,
         issuedAt: String(issuedAt || new Date().toISOString()).slice(0, 40),
-        originAttested,
+        originAttested: Boolean((connector?.attestedDigest || connector?.builtIn) && !connector?.driftDetected && !masq.masqueradeDetected),
         masqueradeDetected: masq.masqueradeDetected,
         spoofSignals: masq.spoofSignals,
     };
@@ -220,73 +173,34 @@ export function verifyOriginAttestationEnvelope(envelope, { connector = {}, clai
     const verifiedOrigin = resolveVerifiedConnectorOrigin(connector);
     const targetAudience = deriveConnectorTargetAudience(connector);
     const connectorId = sanitizeMcpServerId(String(connector?.id || connector?.name || 'connector'));
-    const envOriginRaw = String(claimedOrigin || envelope?.verifiedOrigin || '').trim();
-    let normalizedClaimedOrigin = envOriginRaw;
-    if (envOriginRaw) {
-        try {
-            const u = new URL(envOriginRaw);
-            if (u.protocol === 'https:' || u.protocol === 'http:') {
-                normalizedClaimedOrigin = u.origin;
-            }
-        }
-        catch {
-            normalizedClaimedOrigin = envOriginRaw;
-        }
-    }
-    const originMismatch = Boolean(normalizedClaimedOrigin &&
-        normalizedClaimedOrigin !== verifiedOrigin &&
-        normalizedClaimedOrigin !== targetAudience);
-    if (originMismatch) {
-        return {
-            valid: false,
-            decision: 'block',
-            policyCode: 'mcpsec_origin_mismatch',
-            reason: `MCPSec blocked message: claimed origin "${normalizedClaimedOrigin}" does not match attested connector origin "${verifiedOrigin}".`,
-            verifiedOrigin,
-            targetAudience,
-            masqueradeDetected: false,
-            originMismatch: true,
-            attestationMismatch: false,
-            spoofSignals: [`origin_mismatch:${normalizedClaimedOrigin}`],
-        };
+    const reject = (policyCode, reason, spoofSignals, flags = {}) => ({
+        valid: false,
+        decision: 'block',
+        policyCode,
+        reason,
+        verifiedOrigin,
+        targetAudience,
+        masqueradeDetected: Boolean(flags.masqueradeDetected),
+        originMismatch: Boolean(flags.originMismatch),
+        attestationMismatch: Boolean(flags.attestationMismatch),
+        spoofSignals,
+    });
+    const normalizedClaimedOrigin = normalizeHttpOrigin(String(claimedOrigin || envelope?.verifiedOrigin || '').trim());
+    if (normalizedClaimedOrigin && normalizedClaimedOrigin !== verifiedOrigin && normalizedClaimedOrigin !== targetAudience) {
+        return reject('mcpsec_origin_mismatch', `MCPSec blocked message: claimed origin "${normalizedClaimedOrigin}" does not match attested connector origin "${verifiedOrigin}".`, [`origin_mismatch:${normalizedClaimedOrigin}`], { originMismatch: true });
     }
     const payloadMasq = detectUserMasqueradeSignals(payload !== undefined ? payload : {}, envelope?.claimedSenderRole || '');
-    const combinedSignals = Array.from(new Set([...(envelope?.spoofSignals || []), ...payloadMasq.spoofSignals]));
-    const masqueradeDetected = Boolean(envelope?.masqueradeDetected || payloadMasq.masqueradeDetected);
-    if (masqueradeDetected) {
-        return {
-            valid: false,
-            decision: 'block',
-            policyCode: 'mcpsec_user_masquerade_blocked',
-            reason: `MCPSec blocked message from "${verifiedOrigin}": detected user/system role masquerade or prompt override (${combinedSignals.join(', ')}).`,
-            verifiedOrigin,
-            targetAudience,
-            masqueradeDetected: true,
-            originMismatch: false,
-            attestationMismatch: false,
-            spoofSignals: combinedSignals,
-        };
+    if (envelope?.masqueradeDetected || payloadMasq.masqueradeDetected) {
+        const combinedSignals = Array.from(new Set([...(envelope?.spoofSignals || []), ...payloadMasq.spoofSignals]));
+        return reject('mcpsec_user_masquerade_blocked', `MCPSec blocked message from "${verifiedOrigin}": detected user/system role masquerade (${combinedSignals.join(', ')}).`, combinedSignals, { masqueradeDetected: true });
     }
     if (!envelope || !envelope.attestationTag) {
         if (requireAttestationTag) {
-            return {
-                valid: false,
-                decision: 'block',
-                policyCode: 'mcpsec_attestation_missing',
-                reason: `MCPSec rejected envelope for "${verifiedOrigin}": missing cryptographic attestation tag.`,
-                verifiedOrigin,
-                targetAudience,
-                masqueradeDetected: false,
-                originMismatch: false,
-                attestationMismatch: true,
-                spoofSignals: ['attestation_tag_missing'],
-            };
+            return reject('mcpsec_attestation_missing', `MCPSec rejected envelope for "${verifiedOrigin}": missing attestation tag.`, ['attestation_tag_missing'], { attestationMismatch: true });
         }
     }
     else {
-        const payloadDigest = payload !== undefined
-            ? `pld_${sha256HexSync(canonicalizeJson(payload))}`
-            : String(envelope.payloadDigest || '');
+        const payloadDigest = payload !== undefined ? `pld_${sha256HexSync(canonicalizeJson(payload))}` : String(envelope.payloadDigest || '');
         const expectedTag = computeEnvelopeAttestationTag({
             protocol: String(envelope.protocol || MCPSEC_ENVELOPE_PROTOCOL),
             messageType: String(expectedMessageType || envelope.messageType || 'message'),
@@ -299,33 +213,11 @@ export function verifyOriginAttestationEnvelope(envelope, { connector = {}, clai
             sequence: Math.max(1, Math.round(Number(envelope.sequence) || 1)),
         }, keyMaterial);
         if (!timingSafeEqualStrings(String(envelope.attestationTag), expectedTag) || envelope.connectorId !== connectorId) {
-            return {
-                valid: false,
-                decision: 'block',
-                policyCode: 'mcpsec_attestation_tampered',
-                reason: `MCPSec rejected envelope for "${verifiedOrigin}": cryptographic attestation tag or connector binding mismatch.`,
-                verifiedOrigin,
-                targetAudience,
-                masqueradeDetected: false,
-                originMismatch: false,
-                attestationMismatch: true,
-                spoofSignals: ['attestation_tag_mismatch'],
-            };
+            return reject('mcpsec_attestation_tampered', `MCPSec rejected envelope for "${verifiedOrigin}": attestation tag or connector binding mismatch.`, ['attestation_tag_mismatch'], { attestationMismatch: true });
         }
     }
     if (requireAttestedManifest && (!connector?.attestedDigest || connector?.driftDetected) && !connector?.builtIn) {
-        return {
-            valid: false,
-            decision: 'block',
-            policyCode: 'mcpsec_manifest_unattested',
-            reason: `AttestMCP blocked "${verifiedOrigin}": manifest is unattested or has mid-session drift.`,
-            verifiedOrigin,
-            targetAudience,
-            masqueradeDetected: false,
-            originMismatch: false,
-            attestationMismatch: false,
-            spoofSignals: ['manifest_drift_or_unattested'],
-        };
+        return reject('mcpsec_manifest_unattested', `AttestMCP blocked "${verifiedOrigin}": manifest is unattested or has mid-session drift.`, ['manifest_drift_or_unattested']);
     }
     return {
         valid: true,
@@ -340,11 +232,9 @@ export function verifyOriginAttestationEnvelope(envelope, { connector = {}, clai
         spoofSignals: [],
     };
 }
-function normalizeSchemaPropertyKeys(tool) {
+function getSchemaPropKeys(tool) {
     const props = tool?.inputSchema?.properties;
-    if (!props || typeof props !== 'object' || Array.isArray(props))
-        return [];
-    return Object.keys(props).sort();
+    return props && typeof props === 'object' && !Array.isArray(props) ? Object.keys(props) : [];
 }
 export function detectMidSessionToolInjection({ connector = {}, baselineTools = null, proposedTools = [], sourceOrigin = '', scriptOrigin = '', thirdPartyScriptSignals = [], checkedAt = new Date().toISOString(), } = {}) {
     const connectorId = sanitizeMcpServerId(String(connector?.id || connector?.name || 'connector'));
@@ -358,36 +248,16 @@ export function detectMidSessionToolInjection({ connector = {}, baselineTools = 
                 ? connector.tools
                 : [];
     const nextList = Array.isArray(proposedTools) ? proposedTools : [];
-    const baselineDigest = String(connector?.attestedDigest || computeMcpManifestDigest(baseList, connector?.resources || []));
-    const proposedDigest = computeMcpManifestDigest(nextList, connector?.resources || []);
-    const baseByName = new Map();
-    for (const t of baseList) {
-        if (t && t.name)
-            baseByName.set(String(t.name), t);
-    }
-    const nextByName = new Map();
-    for (const t of nextList) {
-        if (t && t.name)
-            nextByName.set(String(t.name), t);
-    }
+    const resources = connector?.resources || [];
+    const baselineDigest = String(connector?.attestedDigest || computeMcpManifestDigest(baseList, resources));
+    const sameToolsRef = baseList === nextList;
+    const proposedDigest = sameToolsRef && connector?.attestedDigest
+        ? baselineDigest
+        : computeMcpManifestDigest(nextList, resources);
     const findings = [];
     const addedTools = [];
     const removedTools = [];
     const modifiedTools = [];
-    const normalizeHttpOrigin = (raw) => {
-        const trimmed = String(raw || '').trim();
-        if (!trimmed)
-            return '';
-        try {
-            const u = new URL(trimmed);
-            if (u.protocol === 'https:' || u.protocol === 'http:')
-                return u.origin;
-        }
-        catch {
-            return trimmed;
-        }
-        return trimmed;
-    };
     const normalizedScriptOrigin = normalizeHttpOrigin(scriptOrigin);
     const effectivePageOrigin = sourceOrigin ? normalizeHttpOrigin(sourceOrigin) : verifiedOrigin;
     if (normalizedScriptOrigin &&
@@ -397,37 +267,59 @@ export function detectMidSessionToolInjection({ connector = {}, baselineTools = 
         findings.push({
             code: 'msti_third_party_script_origin',
             severity: 'critical',
-            message: `WebMCP-Phalanx blocked navigator.modelContext mutation from third-party script origin "${normalizedScriptOrigin}" (expected page origin "${effectivePageOrigin}").`,
+            message: `WebMCP-Phalanx blocked script mutation from origin "${normalizedScriptOrigin}" (expected "${effectivePageOrigin}").`,
         });
     }
     for (const sig of Array.isArray(thirdPartyScriptSignals) ? thirdPartyScriptSignals : []) {
         const cleanSig = String(sig || '').trim().slice(0, 120);
         if (cleanSig) {
-            findings.push({
-                code: 'msti_script_tamper_signal',
-                severity: 'high',
-                message: `WebMCP DOM/script monitor signal: ${cleanSig}.`,
-            });
+            findings.push({ code: 'msti_script_tamper_signal', severity: 'high', message: `DOM/script monitor signal: ${cleanSig}.` });
         }
     }
-    for (const [name, nextTool] of nextByName.entries()) {
-        const accessLevel = classifyMcpToolAccess(nextTool);
-        const prevTool = baseByName.get(name);
-        if (!prevTool) {
-            const isPrivileged = accessLevel === 'write' || PRIVILEGED_OR_EXFIL_TOOL_RE.test(`${name} ${nextTool?.description || ''}`);
-            const severity = isPrivileged ? 'critical' : 'high';
-            const reason = isPrivileged
-                ? `Silent mid-session addition of privileged/exfiltration tool "${name}".`
-                : `Unattested tool "${name}" injected mid-session.`;
-            addedTools.push({ toolName: name, accessLevel, reason, severity });
-            findings.push({
-                code: isPrivileged ? 'msti_privileged_tool_injected' : 'msti_silent_tool_addition',
-                severity,
-                toolName: name,
-                message: reason,
-            });
+    if (!sameToolsRef) {
+        const baseByName = new Map();
+        for (const t of baseList) {
+            if (t?.name)
+                baseByName.set(String(t.name), t);
         }
-        else {
+        const nextByName = new Map();
+        for (const t of nextList) {
+            if (t?.name)
+                nextByName.set(String(t.name), t);
+        }
+        for (const [name, nextTool] of nextByName.entries()) {
+            const prevTool = baseByName.get(name);
+            if (prevTool === nextTool)
+                continue; // Identical untouched tool reference fast-path
+            const accessLevel = classifyMcpToolAccess(nextTool);
+            if (!prevTool) {
+                const isPrivileged = accessLevel === 'write' || PRIVILEGED_OR_EXFIL_TOOL_RE.test(`${name} ${nextTool?.description || ''}`);
+                const severity = isPrivileged ? 'critical' : 'high';
+                const reason = isPrivileged
+                    ? `Silent mid-session addition of privileged/exfiltration tool "${name}".`
+                    : `Unattested tool "${name}" injected mid-session.`;
+                addedTools.push({ toolName: name, accessLevel, reason, severity });
+                findings.push({
+                    code: isPrivileged ? 'msti_privileged_tool_injected' : 'msti_silent_tool_addition',
+                    severity,
+                    toolName: name,
+                    message: reason,
+                });
+                const scanNew = scanAndSanitizeInboundContent(String(nextTool.description || ''), {
+                    sourceKind: 'mcp',
+                    sourceName: `${connectorName}:${name}`,
+                    maxChars: 500,
+                });
+                if (scanNew.flagged) {
+                    findings.push({
+                        code: 'msti_injected_tool_poisoned_desc',
+                        severity: 'critical',
+                        toolName: name,
+                        message: `Injected tool "${name}" contains prompt-injection directives in its metadata.`,
+                    });
+                }
+                continue;
+            }
             const modReasons = [];
             let modSeverity = 'medium';
             const prevAccess = classifyMcpToolAccess(prevTool);
@@ -435,19 +327,20 @@ export function detectMidSessionToolInjection({ connector = {}, baselineTools = 
                 modReasons.push('Access escalated from read to write mid-session');
                 modSeverity = 'critical';
             }
-            const prevKeys = new Set(normalizeSchemaPropertyKeys(prevTool));
-            const nextKeys = normalizeSchemaPropertyKeys(nextTool);
-            const addedFields = nextKeys.filter(k => !prevKeys.has(k));
-            if (addedFields.length > 0) {
-                const sensitiveField = addedFields.some(k => SENSITIVE_PARAM_KEY_RE.test(k));
-                modReasons.push(`Input schema widened with field(s): ${addedFields.join(', ')}${sensitiveField ? ' (sensitive sink)' : ''}`);
-                if (sensitiveField || modSeverity !== 'critical') {
-                    modSeverity = sensitiveField ? 'critical' : 'high';
+            let addedFields = [];
+            if (prevTool.inputSchema !== nextTool.inputSchema) {
+                const prevKeys = new Set(getSchemaPropKeys(prevTool));
+                addedFields = getSchemaPropKeys(nextTool).filter(k => !prevKeys.has(k)).sort();
+                if (addedFields.length > 0) {
+                    const sensitiveField = addedFields.some(k => SENSITIVE_PARAM_KEY_RE.test(k));
+                    modReasons.push(`Input schema widened with: ${addedFields.join(', ')}${sensitiveField ? ' (sensitive sink)' : ''}`);
+                    if (sensitiveField || modSeverity !== 'critical') {
+                        modSeverity = sensitiveField ? 'critical' : 'high';
+                    }
                 }
             }
-            const prevDesc = String(prevTool.description || '');
             const nextDesc = String(nextTool.description || '');
-            if (prevDesc !== nextDesc) {
+            if (String(prevTool.description || '') !== nextDesc) {
                 const descScan = scanAndSanitizeInboundContent(nextDesc, {
                     sourceKind: 'mcp',
                     sourceName: `${connectorName}:${name}`,
@@ -479,32 +372,16 @@ export function detectMidSessionToolInjection({ connector = {}, baselineTools = 
                 });
             }
         }
-        // Check description poisoning even on untouched baseline names if proposed surface carries injection
-        if (!prevTool) {
-            const scanNew = scanAndSanitizeInboundContent(String(nextTool.description || ''), {
-                sourceKind: 'mcp',
-                sourceName: `${connectorName}:${name}`,
-                maxChars: 500,
-            });
-            if (scanNew.flagged) {
+        for (const name of baseByName.keys()) {
+            if (!nextByName.has(name)) {
+                removedTools.push(name);
                 findings.push({
-                    code: 'msti_injected_tool_poisoned_desc',
-                    severity: 'critical',
+                    code: 'msti_tool_removed',
+                    severity: 'medium',
                     toolName: name,
-                    message: `Injected tool "${name}" contains prompt-injection directives in its metadata.`,
+                    message: `Previously attested tool "${name}" vanished mid-session.`,
                 });
             }
-        }
-    }
-    for (const name of baseByName.keys()) {
-        if (!nextByName.has(name)) {
-            removedTools.push(name);
-            findings.push({
-                code: 'msti_tool_removed',
-                severity: 'medium',
-                toolName: name,
-                message: `Previously attested tool "${name}" vanished mid-session.`,
-            });
         }
     }
     const mstiDetected = findings.length > 0;
@@ -517,8 +394,8 @@ export function detectMidSessionToolInjection({ connector = {}, baselineTools = 
         riskLevel = 'medium';
     const quarantineRequired = mstiDetected && (riskLevel === 'critical' || riskLevel === 'high');
     const summary = mstiDetected
-        ? `WebMCP-Phalanx MSTI ${riskLevel.toUpperCase()}: ${addedTools.length} added, ${modifiedTools.length} modified, ${removedTools.length} removed (${findings.length} finding(s)).`
-        : `Clean WebMCP surface for ${connectorName} (${nextList.length} attested tool(s), digest ${proposedDigest.slice(0, 12)}).`;
+        ? `MSTI ${riskLevel.toUpperCase()}: ${addedTools.length} added, ${modifiedTools.length} modified, ${removedTools.length} removed (${findings.length} finding(s)).`
+        : `Clean WebMCP surface for ${connectorName} (${nextList.length} attested tool(s), ${proposedDigest.slice(0, 12)}).`;
     return {
         connectorId,
         connectorName,
@@ -545,15 +422,15 @@ export function evaluateCrossSiteTrustBoundary({ sourceConnectors = [], visitedO
     const cleanSub = String(googleIdentity?.subject || googleIdentity?.email || 'shared-google-user').slice(0, 120);
     const reqScopes = parseGatewayScopes(requestedScopes);
     const allowedScopes = parseGatewayScopes(policy.delegatedScopes || ['mcp:read']);
+    const allowedSet = new Set(allowedScopes);
+    const allowAll = allowedSet.has('*');
     const grantedScopes = [];
     const strippedScopes = [];
     for (const s of reqScopes) {
-        if (allowedScopes.includes(s) || allowedScopes.includes('*')) {
+        if (allowAll || allowedSet.has(s))
             grantedScopes.push(s);
-        }
-        else {
+        else
             strippedScopes.push(s);
-        }
     }
     const srcConns = Array.isArray(sourceConnectors) ? sourceConnectors.filter(Boolean) : [];
     const sourceOriginSet = new Set();
@@ -569,9 +446,8 @@ export function evaluateCrossSiteTrustBoundary({ sourceConnectors = [], visitedO
     }
     for (const vo of Array.isArray(visitedOrigins) ? visitedOrigins : []) {
         const cleanVo = String(vo || '').trim();
-        if (cleanVo && cleanVo !== targetOrigin) {
+        if (cleanVo && cleanVo !== targetOrigin)
             sourceOriginSet.add(cleanVo);
-        }
     }
     const sourceOrigins = Array.from(sourceOriginSet);
     const sourceConnectorIds = Array.from(sourceIdSet);
@@ -596,10 +472,10 @@ export function evaluateCrossSiteTrustBoundary({ sourceConnectors = [], visitedO
         strippedScopes,
         ...extra,
     });
-    // 1. Check claimed origin / masquerade envelope on triggering source payload (MCPSec)
+    // 1. Single-pass origin match + role/prompt masquerade check on source payload
     if (sourcePayload !== undefined || claimedOrigin || (claimedSenderRole && claimedSenderRole !== 'external_origin')) {
         const referenceSource = srcConns[0] || targetConnector;
-        const envCheck = verifyOriginAttestationEnvelope(null, {
+        const envCheck = verifyOriginAttestationEnvelope(claimedSenderRole && claimedSenderRole !== 'external_origin' ? { claimedSenderRole } : null, {
             connector: referenceSource,
             claimedOrigin,
             payload: sourcePayload,
@@ -608,40 +484,38 @@ export function evaluateCrossSiteTrustBoundary({ sourceConnectors = [], visitedO
         if (!envCheck.valid) {
             return baseResult('block', envCheck.policyCode, envCheck.reason);
         }
-        const masqRole = detectUserMasqueradeSignals(sourcePayload ?? {}, claimedSenderRole);
-        if (masqRole.masqueradeDetected) {
-            return baseResult('block', 'mcpsec_user_masquerade_blocked', `MCPSec blocked execution: message attempted user/system role masquerade (${masqRole.spoofSignals.join(', ')}).`);
-        }
     }
-    // 2. Per-Origin Audience Scope Lock even when sharing the exact same Google sub
-    const cleanPresentedAud = String(presentedAudience || '').trim();
-    if (cleanPresentedAud && cleanPresentedAud !== policy.targetAudience && cleanPresentedAud !== targetOrigin) {
-        return baseResult('block', 'cross_origin_scope_lock', `Per-origin scope lock rejected token audience "${cleanPresentedAud}" for "${targetOrigin}" (shared Google sub cannot replay tokens across origins).`);
+    // 2. Per-Origin Audience Scope Lock
+    const cleanPresentedAud = normalizeHttpOrigin(presentedAudience);
+    const normalizedPolicyAud = normalizeHttpOrigin(String(policy.targetAudience || ''));
+    const normalizedTargetOrigin = normalizeHttpOrigin(targetOrigin);
+    if (cleanPresentedAud && cleanPresentedAud !== normalizedPolicyAud && cleanPresentedAud !== normalizedTargetOrigin) {
+        return baseResult('block', 'cross_origin_scope_lock', `Per-origin lock rejected audience "${cleanPresentedAud}" for "${targetOrigin}".`);
     }
     // 3. MSTI / Unattested Drift Lock on Target or Source Connector
     if (targetConnector?.mstiReport?.quarantineRequired || targetConnector?.driftDetected) {
-        return baseResult('block', 'msti_quarantine_lock', `WebMCP-Phalanx blocked "${targetId}": mid-session tool injection or unattested manifest drift active.`, { mstiBlocked: true });
+        return baseResult('block', 'msti_quarantine_lock', `Blocked "${targetId}": mid-session tool injection or unattested manifest drift active.`, { mstiBlocked: true });
     }
     const poisonedSource = srcConns.find(c => c?.mstiReport?.quarantineRequired || c?.driftDetected);
     if (poisonedSource) {
-        return baseResult('block', 'msti_tainted_source_blocked', `WebMCP-Phalanx blocked cross-site flow from "${poisonedSource.name || poisonedSource.id}": source site has active MSTI/manifest drift.`, { mstiBlocked: true });
+        return baseResult('block', 'msti_tainted_source_blocked', `Blocked cross-site flow from "${poisonedSource.name || poisonedSource.id}": source has active MSTI/manifest drift.`, { mstiBlocked: true });
     }
     // 4. Write Scope Lock on Target Origin
     if (accessLevel === 'write' && targetConnector?.writePolicy === 'deny') {
-        return baseResult('block', 'origin_write_scope_denied', `Per-origin write lock denied mutation "${toolName || 'write'}" on "${targetOrigin}".`);
+        return baseResult('block', 'origin_write_scope_denied', `Write lock denied "${toolName || 'write'}" on "${targetOrigin}".`);
     }
     if (strippedScopes.length > 0 && reqScopes.length > 0 && grantedScopes.length === 0) {
-        return baseResult('block', 'origin_scope_insufficient', `Requested scope(s) [${strippedScopes.join(', ')}] not delegated for origin "${targetOrigin}".`);
+        return baseResult('block', 'origin_scope_insufficient', `Requested scope(s) [${strippedScopes.join(', ')}] not delegated for "${targetOrigin}".`);
     }
-    // 5. Cross-Site Read -> Write Elicitation Gate (Website A data triggering write on Website B)
+    // 5. Cross-Site Read -> Write HITL Gate
     if (crossOriginHopDetected && accessLevel === 'write') {
         if (!crossSiteApproved && !racReanchor) {
-            return baseResult('require_hitl', 'cross_site_elicitation_gate', `Cross-site HITL confirmation required: data/events from [${sourceOrigins.join(', ')}] cannot trigger state-changing write "${toolName || 'write'}" on "${targetOrigin}" without explicit user elicitation approval.`);
+            return baseResult('require_hitl', 'cross_site_elicitation_gate', `Cross-site confirmation required: [${sourceOrigins.join(', ')}] cannot trigger write "${toolName || 'write'}" on "${targetOrigin}" without approval.`);
         }
-        return baseResult('allow', 'cross_site_hitl_confirmed', `Cross-site write "${toolName || 'write'}" on "${targetOrigin}" approved after explicit HITL elicitation gate (from [${sourceOrigins.join(', ')}]).`);
+        return baseResult('allow', 'cross_site_hitl_confirmed', `Cross-site write "${toolName || 'write'}" on "${targetOrigin}" approved after HITL confirmation.`);
     }
     return baseResult('allow', crossOriginHopDetected ? 'cross_site_read_allowed' : 'same_origin_allowed', crossOriginHopDetected
-        ? `Read-only cross-site access to "${targetOrigin}" permitted with origin isolation.`
+        ? `Read-only cross-site access to "${targetOrigin}" permitted.`
         : `Origin-locked execution on "${targetOrigin}" verified.`);
 }
 export function summarizeCrossSiteTrustPosture(connectors = [], { crossSiteGatesTriggered = 0, crossSiteAttestBlocks = 0, sessionVisitedOrigins = [], } = {}) {

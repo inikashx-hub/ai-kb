@@ -8,6 +8,7 @@ import { annotateCachedToolResult, classifyToolCachePolicy, planSpeculativePrefe
 import { SELF_HEALING_VERSION, buildSchemaFirstDiagnosticEnvelope, classifyToolFailureDiagnostic, createSelfHealingController, estimateDiagnosticTokens, isToolFailureResult, repairToolArgumentsFromSchema, } from "./self-healing.js";
 import { isPersistentSequence, isTransientSequence } from "../data/transient-seq.js";
 import { resolveThinkingLevelForModel } from "./gemini-cascade.js";
+import { classifyMcpToolAccess } from "../mcp/mcp-streamable-proxy.js";
 import { logSwallowed } from '../error-log.js';
 function hasCapabilityVarHandleInArgs(args) {
     if (!args || typeof args !== 'object')
@@ -15,42 +16,106 @@ function hasCapabilityVarHandleInArgs(args) {
     try {
         return JSON.stringify(args).includes('$cap_var_');
     }
-    catch {
+    catch (err) {
+        logSwallowed('harness-wrappers:hasCapabilityVarHandleInArgs', err);
         return true;
     }
 }
 function isCacheableToolResultObject(resultObj) {
     if (!resultObj || typeof resultObj !== 'object')
         return false;
-    if (resultObj.error ||
+    if (resultObj.ok === false ||
+        resultObj.error ||
         resultObj.denied ||
+        resultObj.blocked ||
         resultObj.authExpired ||
         resultObj.dlpBlocked ||
         resultObj.progentBlocked ||
+        resultObj.racBlocked ||
+        resultObj.camelBlocked ||
+        resultObj.ifcBlocked ||
+        resultObj.hardBlocked ||
+        resultObj.policyBlocked ||
         resultObj.takeoverRequired) {
+        return false;
+    }
+    const httpStatus = Number(resultObj.httpStatus);
+    if (Number.isFinite(httpStatus) && httpStatus >= 400) {
+        return false;
+    }
+    const status = Number(resultObj.status);
+    if (Number.isFinite(status) && status >= 400) {
         return false;
     }
     return true;
 }
-function inferDefaultToolAccessLevel(toolName = '') {
+const KNOWN_SAFE_READ_TOOLS = new Set([
+    'web_browse_extract',
+    'web_search_realtime',
+    'web_read_passage',
+    'web_verify_claims',
+    'web_watch_delta',
+    'query_episodic_timeline',
+    'start_focus',
+    'checkpoint_focus',
+    'complete_focus',
+    'restore_tool_output',
+    'vm_list_files',
+    'vm_read_file',
+    'code_list_files',
+    'code_read_file',
+    'grep_kb',
+    'grep_kb_corpus',
+    'search_kb',
+    'search_kb_hybrid',
+    'read_pack',
+    'read_pack_section',
+    'get_source',
+    'read_run_artifact',
+    'get_project_memory',
+    'get_tracker_summary',
+]);
+const KNOWN_WRITE_BUILTIN_TOOLS = new Set([
+    'vm_write_file',
+    'vm_edit_file',
+    'vm_exec',
+    'web_interactive_step',
+    'code_exec',
+    'code_session_start',
+    'code_apply_patch',
+    'code_rollback',
+    'code_git_pr',
+    'declassify_run_artifact',
+]);
+const READ_PREFIX_RE = /^(?:list|read|get|fetch|search|find|query|inspect|check|view|show)(?:_|$)/i;
+function inferDefaultToolAccessLevel(toolName = '', toolMeta = null) {
     const n = String(toolName || '').trim();
     if (!n)
-        return 'read';
-    if (n === 'vm_write_file' ||
-        n === 'vm_edit_file' ||
-        n === 'vm_exec' ||
-        n === 'web_interactive_step' ||
-        n === 'code_exec' ||
-        n === 'code_session_start' ||
-        n === 'code_apply_patch' ||
-        n === 'code_rollback' ||
-        n === 'code_git_pr' ||
-        /^ws_.*_(?:create|send|write|upsert|save|delete|update|remove|sync|append|insert|post|schedule|modify|edit|assign|clear|revoke)(?:_|$)/i.test(n) ||
-        /^mcp__.*__(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|save|modify|edit|assign|clear|revoke)/i.test(n) ||
-        /_(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|save|modify|edit)(?:_|$)/i.test(n)) {
+        return 'write';
+    const ann = toolMeta?.annotations;
+    if (ann?.destructiveHint === true || ann?.readOnlyHint === false) {
         return 'write';
     }
-    return 'read';
+    const explicitAccess = String(toolMeta?.accessLevel || '').trim().toLowerCase();
+    if (explicitAccess === 'write')
+        return 'write';
+    if (explicitAccess === 'read')
+        return 'read';
+    if (KNOWN_WRITE_BUILTIN_TOOLS.has(n))
+        return 'write';
+    if (KNOWN_SAFE_READ_TOOLS.has(n))
+        return 'read';
+    const bareName = n
+        .replace(/^mcp__[a-z0-9_-]+__/i, '')
+        .replace(/^(?:ws_[a-z0-9]+_|vm_|code_|browser_)/i, '');
+    if (classifyMcpToolAccess({ name: bareName, annotations: ann }) === 'write' ||
+        classifyMcpToolAccess({ name: n, annotations: ann }) === 'write') {
+        return 'write';
+    }
+    if (ann?.readOnlyHint === true || READ_PREFIX_RE.test(bareName) || READ_PREFIX_RE.test(n)) {
+        return 'read';
+    }
+    return 'write';
 }
 function inferConnectorIdFromToolName(toolName = '') {
     const n = String(toolName || '').trim();
@@ -138,7 +203,8 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                 selfHealingState: activeController.exportState(),
             };
         }
-        const round = Number(batchParams?.round || 0);
+        const rawRound = Number(batchParams?.round ?? 0);
+        const round = Number.isFinite(rawRound) ? Math.max(0, Math.round(rawRound)) : 0;
         const isFirstResumed = Boolean(batchParams?.isFirstResumed);
         const forceDecision = batchParams?.forceDecision || null;
         const initialCompleted = Array.isArray(batchParams?.completedResponseParts)
@@ -175,10 +241,11 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                 : fc?.args !== undefined
                     ? fc.args
                     : {};
-            let activeSchema = declMap.get(toolName)?.parameters || declMap.get(toolName) || null;
+            const toolDecl = declMap.get(toolName) || null;
+            let activeSchema = toolDecl?.parameters || toolDecl || null;
             const accessLevel = typeof resolveToolAccessLevel === 'function'
                 ? (resolveToolAccessLevel(toolName, fc, rawEntry) === 'write' ? 'write' : 'read')
-                : inferDefaultToolAccessLevel(toolName);
+                : inferDefaultToolAccessLevel(toolName, toolDecl);
             const connectorId = inferConnectorIdFromToolName(toolName);
             const callKey = String(fc?.id || `${round}:${i}:${toolName}`);
             let diagnostic = classifyToolFailureDiagnostic({
@@ -212,7 +279,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
             catch (_err) {
                 logSwallowed('harness-wrappers:L260', _err);
             }
-            if (diagnostic.category === 'security_blocked' || !diagnostic.healable) {
+            if (diagnostic.category === 'security_blocked' || !diagnostic.healable || accessLevel === 'write') {
                 activeController.recordExhausted({
                     toolName,
                     callKey,
@@ -578,7 +645,18 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     };
                 }
                 if (verifyOut?.paused) {
-                    return verifyOut;
+                    const preservedParts = responseParts.slice(0, partIdx);
+                    const verifyParts = Array.isArray(verifyOut.responseParts) ? verifyOut.responseParts : [];
+                    const combinedParts = [...preservedParts, ...verifyParts];
+                    const initTraces = Array.isArray(initialRes.traceSteps) ? initialRes.traceSteps : [];
+                    const verifyTraces = Array.isArray(verifyOut.traceSteps) ? verifyOut.traceSteps : [];
+                    return {
+                        ...verifyOut,
+                        ...(combinedParts.length > 0 ? { responseParts: combinedParts } : {}),
+                        traceSteps: [...initTraces, ...extraTraces, ...verifyTraces],
+                        selfHealingStats: activeController.getStats(),
+                        selfHealingState: activeController.exportState(),
+                    };
                 }
                 attemptsUsed += 1;
                 const verifyPart = Array.isArray(verifyOut?.responseParts) ? verifyOut.responseParts[0] : null;
@@ -755,7 +833,8 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
     };
     return async function wrappedExecuteCallBatch(batchParams = {}) {
         const calls = Array.isArray(batchParams?.calls) ? batchParams.calls : [];
-        const round = Number(batchParams?.round || 0);
+        const rawRound = Number(batchParams?.round ?? 0);
+        const round = Number.isFinite(rawRound) ? Math.max(0, Math.round(rawRound)) : 0;
         const isFirstResumed = Boolean(batchParams?.isFirstResumed);
         const forceDecision = batchParams?.forceDecision || null;
         const initialCompleted = Array.isArray(batchParams?.completedResponseParts)
@@ -877,12 +956,7 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
                     schedulePrefetches(toolName, args, resultObj, round);
                 }
             }
-            else if (resultObj &&
-                !resultObj.error &&
-                !resultObj.denied &&
-                !resultObj.authExpired &&
-                !resultObj.dlpBlocked &&
-                !resultObj.progentBlocked) {
+            else if (isCacheableToolResultObject(resultObj)) {
                 speculativeCache.invalidateWorkspaceNamespace(cleanWs, toolName);
             }
         }
@@ -962,6 +1036,32 @@ export function mergeHarnessToolDeclarations({ decls = [], enableFocusTools = tr
     }
     return additions.length ? [...base, ...additions] : base;
 }
+function estimateBoundedJsonChars(value, maxChars = 65_536, depth = 0) {
+    if (value === null || value === undefined)
+        return 4;
+    if (typeof value === 'string')
+        return Math.min(maxChars, value.length + 2);
+    if (typeof value === 'number' || typeof value === 'boolean')
+        return String(value).length;
+    if (depth >= 8)
+        return 64;
+    let total = 2;
+    if (Array.isArray(value)) {
+        for (let i = 0; i < value.length && total < maxChars; i++) {
+            total += estimateBoundedJsonChars(value[i], maxChars - total, depth + 1) + (i > 0 ? 1 : 0);
+        }
+        return Math.min(maxChars, total);
+    }
+    if (typeof value === 'object') {
+        const entries = Object.entries(value);
+        for (let i = 0; i < entries.length && total < maxChars; i++) {
+            const [k, v] = entries[i];
+            total += k.length + 3 + estimateBoundedJsonChars(v, maxChars - total, depth + 1) + (i > 0 ? 1 : 0);
+        }
+        return Math.min(maxChars, total);
+    }
+    return 16;
+}
 export function estimateHarnessPromptChars(systemInstruction = "", arr = []) {
     let total = String(systemInstruction || "").length;
     if (Array.isArray(arr)) {
@@ -971,7 +1071,7 @@ export function estimateHarnessPromptChars(systemInstruction = "", arr = []) {
                 if (typeof p?.text === "string")
                     total += p.text.length;
                 else if (p?.functionResponse)
-                    total += 240;
+                    total += Math.max(40, estimateBoundedJsonChars(p.functionResponse, 128_000));
             }
         }
     }

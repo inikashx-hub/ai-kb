@@ -1087,11 +1087,16 @@ export function resolvePreferenceChoiceSelection({
     ? { ...body.args }
     : null;
 
+  const hasExplicitChoiceIdx = body?.choiceIndex !== undefined && body?.choiceIndex !== null && body?.choiceIndex !== '';
+  const requestedChoice = Boolean(selectedId || hasExplicitChoiceIdx);
+
   if (!selectedOption) {
     return {
       choiceApplied: false,
+      invalidChoice: requestedChoice,
+      ...(requestedChoice ? { invalidChoiceId: selectedId || String(body?.choiceIndex) } : {}),
       selectedOption: null,
-      resolvedArgs: bodyArgs || baseArgs,
+      resolvedArgs: requestedChoice ? baseArgs : (bodyArgs || baseArgs),
     };
   }
 
@@ -1239,6 +1244,16 @@ export async function validateAndAuthorizeToolApprovalCore({
     pendingAction: pendingAction || {},
     pendingArgs,
   });
+  if (body?.approved && (choiceRes as { invalidChoice?: boolean }).invalidChoice) {
+    return {
+      ok: false,
+      status: 400,
+      body: {
+        error: `Unknown or stale preference choice "${(choiceRes as { invalidChoiceId?: string }).invalidChoiceId || 'unknown'}".`,
+        code: 'invalid_choice_selection',
+      },
+    };
+  }
 
   let submittedArgDigestSha256 = '';
   let resolvedEditedArgs = choiceRes.resolvedArgs;
@@ -1266,7 +1281,6 @@ export async function validateAndAuthorizeToolApprovalCore({
       if (
         lockedDigest &&
         submittedArgDigestSha256 !== lockedDigest &&
-        !claimedDigest &&
         body?.confirmEditedArgs !== true &&
         !choiceRes.choiceApplied
       ) {

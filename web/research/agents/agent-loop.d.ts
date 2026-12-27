@@ -705,12 +705,12 @@ export declare function buildLoopCheckpoint({ jobId, runId, kind, threadId, targ
 /**
  * Plan Worker slice execution (defaults to 1-2 rounds per waitUntil slice + 50ms alarm).
  */
-export declare function planWorkerSliceExecution({ round, maxRounds, roundsExecutedInSlice, sliceRounds, alarmDelayMs, nowMs, }?: any): {
+export declare function planWorkerSliceExecution({ round, maxRounds, roundsExecutedInSlice, sliceRounds, maxSliceRounds, alarmDelayMs, nowMs, }?: any): {
     shouldContinue: boolean;
+    pauseForSlice: boolean;
     reason: string;
     nextRound: number;
     maxSteps: number;
-    pauseForSlice?: undefined;
     roundsInNextSlice?: undefined;
     sliceRounds: number;
     alarmDelayMs: number;

@@ -17,6 +17,7 @@ import { SELF_HEALING_VERSION, buildSchemaFirstDiagnosticEnvelope, classifyToolF
 import { DEFAULT_OBSERVATION_KEEP_LAST_TURNS, DEFAULT_OBSERVATION_MASK_MIN_CHARS, createObservationMaskAccumulator, maskOldToolResponsesForPrompt, recordObservationMaskStats, } from './observation-masking.js';
 import { accumulateUsageMetadata, detectProviderForModel, } from './provider-escalation.js';
 import { resolveCodeInspectDispatch } from '../workspace/coding-session.js';
+import { logSwallowed } from '../error-log.js';
 export { annotateCachedToolResult, classifyToolCachePolicy, createSpeculativeToolCache, planSpeculativePrefetchFollowups, resolveMutationInvalidationNamespaces, createAgenticPlanCache, SELF_HEALING_VERSION, createSelfHealingController, classifyToolFailureDiagnostic, repairToolArgumentsFromSchema, buildSchemaFirstDiagnosticEnvelope, };
 import { buildManagedLoopStepMeta, estimateHarnessPromptChars, mergeHarnessToolDeclarations, normalizeHarnessInputTurns as normalizeInputTurns, wrapExecuteCallBatchWithSelfHealing, wrapExecuteCallBatchWithSpeculativeCache, } from "./harness-wrappers.js";
 export { wrapExecuteCallBatchWithSelfHealing, wrapExecuteCallBatchWithSpeculativeCache, };
@@ -275,7 +276,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
         try {
             return (await resolveWorkspaceStateEpoch({ workspaceId, refresh })) || null;
         }
-        catch {
+        catch (err) {
+            logSwallowed('managed-agent-harness:readWorkspaceEpochSnapshot', err);
             return null;
         }
     };
@@ -307,10 +309,14 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 elisionTracker.recordOverlappedSyncCompleted(taskRes.durationMs, { waitedMs: taskRes.waitedMs });
             }
         })
-            .catch(() => { });
+            .catch((err) => {
+            logSwallowed('managed-agent-harness:onWorkspaceDeltaSync', err);
+        });
     };
     const finalizeCheckpointElision = async () => {
-        await activeSyncScheduler.flush().catch(() => { });
+        await activeSyncScheduler.flush().catch((err) => {
+            logSwallowed('managed-agent-harness:syncFlush', err);
+        });
         if (!elisionTracker)
             return null;
         return {
@@ -345,7 +351,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
         try {
             return JSON.parse(JSON.stringify(val));
         }
-        catch {
+        catch (err) {
+            logSwallowed('managed-agent-harness:clonePlainState', err);
             return val;
         }
     };
@@ -356,6 +363,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
     let lastNovelCompactionState = clonePlainState(activeCompactionState);
     let lastNovelFocusState = clonePlainState(activeFocusState);
     let lastNovelRecapGraph = clonePlainState(activeRecapGraph);
+    let lastNovelDtocState = clonePlainState(activeDtocState);
+    let lastNovelContextIndex = clonePlainState(activeContextIndex);
     const pushContentTurn = (turn) => {
         contentsSeq.push(turn);
         if (useAppendOnlyCompaction) {
@@ -405,7 +414,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
             }
             return rec;
         }
-        catch {
+        catch (err) {
+            logSwallowed('managed-agent-harness:extractAndRecordPlanTemplate', err);
             return null;
         }
     };
@@ -453,7 +463,9 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         dtocState: activeDtocState,
                     });
                 }
-                catch { }
+                catch (err) {
+                    logSwallowed('managed-agent-harness:onDtocRestored', err);
+                }
             }
             dtocResponseParts.set(fc, {
                 functionResponse: {
@@ -593,7 +605,15 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                     };
                 }
             }
-            catch { }
+            catch (err) {
+                logSwallowed('managed-agent-harness:beforeCompact', err);
+                return {
+                    compacted: false,
+                    offloadedCount: 0,
+                    blockedByHook: true,
+                    reason: 'Blocked by PreCompact hook error (fail-closed).',
+                };
+            }
         }
         const frozenBefore = contentsSeq.snapshot();
         const res = await prepareCompactedLoopContext({
@@ -790,6 +810,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 maxRounds: clampedMaxRounds,
                 roundsExecutedInSlice: 1,
                 sliceRounds: effectiveSliceRounds,
+                maxSliceRounds: 8,
                 alarmDelayMs,
             });
             if (slicePlan.pauseForSlice && typeof onSlicePause === 'function') {
@@ -853,7 +874,9 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                     quotaToday,
                 });
             }
-            catch { }
+            catch (err) {
+                logSwallowed('managed-agent-harness:resolveRoutingContext', err);
+            }
         }
         const effQbat = dynExtra?.qbatFeatures !== undefined ? dynExtra.qbatFeatures : qbatFeatures;
         const effQuotaSummary = dynExtra?.quotaSummary !== undefined ? dynExtra.quotaSummary : quotaSummary;
@@ -1005,6 +1028,9 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
         let lastRoutingCtx = null;
         let lastStepRoleInfo = null;
         let lastCscrDecision = null;
+        let lastEffectiveStep = activeStep;
+        let lastEffectiveStepRole = '';
+        let activeLlmPhase = false;
         try {
             // Test-Time Agentic Plan Caching (APC, arXiv:2506.14852):
             // Match cached parameterized plan via fast lookup and bind slots with small Flash-Lite model
@@ -1162,6 +1188,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                                 }
                             }
                             catch (apcErr) {
+                                logSwallowed('managed-agent-harness:apcExecution', apcErr);
                                 apcStepFailedReason = String(apcErr?.message || 'apc_step_threw');
                             }
                             if (apcPausedRes?.paused) {
@@ -1428,7 +1455,6 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                     }
                 }
                 // Step 2: SWE-Router (arXiv:2607.00053) partial-trajectory escalation + ACRouter (arXiv:2606.22902)
-                let roundEscalationAttempt = null;
                 if (escalationAdapter && typeof escalationAdapter.evaluateTurn === 'function') {
                     const escEval = escalationAdapter.evaluateTurn({
                         round: r,
@@ -1457,7 +1483,6 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         const fromModel = activeStep.model;
                         escalationState.activeTarget = escEval.target;
                         escalationState.reasons = Array.isArray(escEval.reasons) ? escEval.reasons : [];
-                        roundEscalationAttempt = escEval.target;
                         const escStepMeta = {
                             ...buildStepMeta(activeStep, roundDyn?.decision, roundDyn?.plan),
                             model: escEval.target.model,
@@ -1480,9 +1505,6 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                             taskSignature: escalationState.taskSignature,
                             rankedTargets: escEval.rankedTargets,
                         });
-                    }
-                    else if (escalationState.activeTarget) {
-                        roundEscalationAttempt = escalationState.activeTarget;
                     }
                 }
                 // P3(1): Deterministic turn-by-turn coding model router (fast <-> frontier)
@@ -1542,13 +1564,15 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                             turnRoutingReason: turnRoutedOverride.reason,
                         }
                         : activeStep;
-                void roundEscalationAttempt;
                 activeCallStartMs = Date.now();
                 const baseRoundContents = roundObsMask ? roundObsMask.contents : activeContentsArr;
                 const roundContents = pendingTerminationNudge
                     ? withSynthesisStopNote(baseRoundContents, pendingTerminationNudge)
                     : baseRoundContents;
                 pendingTerminationNudge = '';
+                lastEffectiveStep = effectiveRoundStep;
+                lastEffectiveStepRole = roundDyn?.plan?.stepRole || lastStepRoleInfo?.stepRole || 'general_reasoning';
+                activeLlmPhase = true;
                 const gen = await generateRound({
                     step: effectiveRoundStep,
                     attemptIdx: pos,
@@ -1560,13 +1584,15 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                     toolDeclarations: activeToolDecls,
                     round: r,
                 });
+                activeLlmPhase = false;
                 accumulateUsageMetadata(escalationState.usage, gen?.usageMetadata);
                 pinnedAttemptPos = -1;
                 const roundElapsedMs = Date.now() - activeCallStartMs;
-                if (hasBanditRouter) {
+                const isGeminiRoundStep = String(effectiveRoundStep?.provider || 'gemini').toLowerCase() === 'gemini';
+                if (hasBanditRouter && isGeminiRoundStep) {
                     banditRouter.recordOutcome({
-                        model: activeStep.model,
-                        keyIdx: activeStep.idx,
+                        model: effectiveRoundStep.model,
+                        keyIdx: effectiveRoundStep.idx,
                         ok: true,
                         latencyMs: roundElapsedMs,
                         round: r,
@@ -1579,11 +1605,11 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         taskQuery,
                     });
                 }
-                if (hasCscrRouter) {
+                if (hasCscrRouter && isGeminiRoundStep) {
                     cscrRouter.recordContrastiveOutcome({
-                        model: activeStep.model,
+                        model: effectiveRoundStep.model,
                         zPrompt: roundDyn?.cscrDecision?.zPrompt || lastCscrDecision?.zPrompt || null,
-                        stepRole: roundDyn?.plan?.stepRole || lastStepRoleInfo?.stepRole || 'general_reasoning',
+                        stepRole: lastEffectiveStepRole,
                         ok: true,
                         latencyMs: roundElapsedMs,
                     });
@@ -1615,6 +1641,9 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                                 activeCompactionState = clonePlainState(lastNovelCompactionState);
                                 activeFocusState = clonePlainState(lastNovelFocusState);
                                 activeRecapGraph = clonePlainState(lastNovelRecapGraph);
+                                activeDtocState = normalizeDtocState(clonePlainState(lastNovelDtocState));
+                                if (lastNovelContextIndex)
+                                    activeContextIndex = clonePlainState(lastNovelContextIndex);
                                 lastRoundNeedsCompaction = true;
                                 lastDedupRopeRoot = '';
                                 if (useAppendOnlyCompaction) {
@@ -1649,7 +1678,9 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         else {
                             onChunk?.(loopMsg);
                         }
-                        tracker.markSuccess(activeStep.idx);
+                        if (String(lastEffectiveStep?.provider || 'gemini').toLowerCase() === 'gemini') {
+                            tracker.markSuccess(lastEffectiveStep?.idx ?? activeStep.idx);
+                        }
                         const checkpointElisionStats = await finalizeCheckpointElision();
                         const finalSnap = contentsSeq.freeze();
                         return buildExitPayload({
@@ -1931,6 +1962,8 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         lastNovelCompactionState = clonePlainState(activeCompactionState);
                         lastNovelFocusState = clonePlainState(activeFocusState);
                         lastNovelRecapGraph = clonePlainState(activeRecapGraph);
+                        lastNovelDtocState = clonePlainState(activeDtocState);
+                        lastNovelContextIndex = clonePlainState(activeContextIndex);
                     }
                     if (terminationLagGuard && workerCalls.length > 0) {
                         const lagVerdict = terminationLagGuard.recordRound({
@@ -2009,6 +2042,7 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                             maxRounds: clampedMaxRounds,
                             roundsExecutedInSlice,
                             sliceRounds: effectiveSliceRounds,
+                            maxSliceRounds: 8,
                             alarmDelayMs,
                         });
                         if (slicePlan.pauseForSlice && typeof onSlicePause === 'function') {
@@ -2056,7 +2090,9 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                     continue;
                 }
                 if (answerText) {
-                    tracker.markSuccess(activeStep.idx);
+                    if (String(lastEffectiveStep?.provider || 'gemini').toLowerCase() === 'gemini') {
+                        tracker.markSuccess(lastEffectiveStep?.idx ?? activeStep.idx);
+                    }
                     recordEscalationFeedbackOnce(true, r + 1);
                     streamedAnswerStarted = true;
                     onChunk?.(answerText);
@@ -2169,6 +2205,9 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 activeCallStartMs = Date.now();
                 const synthBaseContents = synthObsMask ? synthObsMask.contents : streamArr;
                 const synthContents = earlyStopNote ? withSynthesisStopNote(synthBaseContents, earlyStopNote) : synthBaseContents;
+                lastEffectiveStep = effectiveSynthStep;
+                lastEffectiveStepRole = synthDyn?.plan?.stepRole || lastStepRoleInfo?.stepRole || 'aggregation_synthesis';
+                activeLlmPhase = true;
                 streamedText = await streamFinalAnswer({
                     step: effectiveSynthStep,
                     attemptIdx: pos,
@@ -2181,15 +2220,23 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         if (!txt)
                             return;
                         streamedAnswerStarted = true;
-                        onChunk?.(txt);
+                        try {
+                            onChunk?.(txt);
+                        }
+                        catch (chunkErr) {
+                            activeLlmPhase = false;
+                            throw chunkErr;
+                        }
                     },
                 });
+                activeLlmPhase = false;
                 pinnedAttemptPos = -1;
                 const synthElapsedMs = Date.now() - activeCallStartMs;
-                if (hasBanditRouter) {
+                const isGeminiSynthStep = String(effectiveSynthStep?.provider || 'gemini').toLowerCase() === 'gemini';
+                if (hasBanditRouter && isGeminiSynthStep) {
                     banditRouter.recordOutcome({
-                        model: activeStep.model,
-                        keyIdx: activeStep.idx,
+                        model: effectiveSynthStep.model,
+                        keyIdx: effectiveSynthStep.idx,
                         ok: true,
                         latencyMs: synthElapsedMs,
                         round: currentRound,
@@ -2202,17 +2249,19 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                         taskQuery,
                     });
                 }
-                if (hasCscrRouter) {
+                if (hasCscrRouter && isGeminiSynthStep) {
                     cscrRouter.recordContrastiveOutcome({
-                        model: activeStep.model,
+                        model: effectiveSynthStep.model,
                         zPrompt: synthDyn?.cscrDecision?.zPrompt || lastCscrDecision?.zPrompt || null,
-                        stepRole: synthDyn?.plan?.stepRole || lastStepRoleInfo?.stepRole || 'aggregation_synthesis',
+                        stepRole: lastEffectiveStepRole,
                         ok: true,
                         latencyMs: synthElapsedMs,
                     });
                 }
             }
-            tracker.markSuccess(activeStep.idx);
+            if (String(lastEffectiveStep?.provider || 'gemini').toLowerCase() === 'gemini') {
+                tracker.markSuccess(lastEffectiveStep?.idx ?? activeStep.idx);
+            }
             recordEscalationFeedbackOnce(true, currentRound);
             refreshRecapGraph();
             const extractedApc = await extractAndRecordPlanTemplate({ modelUsed: stepMeta.model, finalSuccess: true });
@@ -2248,6 +2297,9 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 rawAppendOnlyRollbackLen = null;
             }
             lastErr = err;
+            if (!activeLlmPhase) {
+                break;
+            }
             // If an escalated external provider failed, record feedback and fall back cleanly to the Gemini cascade.
             if (escalationState.activeTarget && !streamedAnswerStarted && !isAborted()) {
                 const failedTarget = escalationState.activeTarget;
@@ -2265,10 +2317,12 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                 continue;
             }
             const errElapsedMs = Date.now() - activeCallStartMs;
-            if (hasBanditRouter && activeStep) {
+            const attributedStep = lastEffectiveStep || activeStep;
+            const isGeminiAttributed = attributedStep && String(attributedStep?.provider || 'gemini').toLowerCase() === 'gemini';
+            if (hasBanditRouter && isGeminiAttributed) {
                 banditRouter.recordOutcome({
-                    model: activeStep.model,
-                    keyIdx: activeStep.idx,
+                    model: attributedStep.model,
+                    keyIdx: attributedStep.idx,
                     ok: false,
                     err,
                     status: errObj?.status || errObj?.statusCode,
@@ -2282,21 +2336,26 @@ export async function runManagedToolLoop({ keys = [], primaryModel = DEFAULT_PRI
                     taskQuery,
                 });
             }
-            if (hasCscrRouter && activeStep) {
+            if (hasCscrRouter && isGeminiAttributed) {
                 cscrRouter.recordContrastiveOutcome({
-                    model: activeStep.model,
+                    model: attributedStep.model,
                     zPrompt: lastCscrDecision?.zPrompt || null,
-                    stepRole: lastStepRoleInfo?.stepRole || (inFinalSynthesisPhase ? 'aggregation_synthesis' : 'general_reasoning'),
+                    stepRole: lastEffectiveStepRole || lastStepRoleInfo?.stepRole || (inFinalSynthesisPhase ? 'aggregation_synthesis' : 'general_reasoning'),
                     ok: false,
                     latencyMs: errElapsedMs,
                 });
             }
             if (isAborted() || streamedAnswerStarted)
                 break;
-            if (!activeStep.isFallbackModel && (errObj?.name === 'TimeoutError' || Number(errObj?.status) === 504)) {
+            if (attributedStep && !attributedStep.isFallbackModel && (errObj?.name === 'TimeoutError' || Number(errObj?.status) === 504)) {
                 primaryTimeoutCount += 1;
             }
-            tracker.recordFailure(activeStep, err, attempts.slice(pos + 1), requestDisabledKeys);
+            if (isGeminiAttributed) {
+                tracker.recordFailure(attributedStep, err, attempts.slice(pos + 1), requestDisabledKeys);
+            }
+            else {
+                tracker.recordFailure(activeStep, err, attempts.slice(pos + 1), requestDisabledKeys);
+            }
             let nextPos = -1;
             if (!activeStep.isFallbackModel && (errObj?.name === 'TimeoutError' || Number(errObj?.status) === 504) && primaryTimeoutCount >= 2 && hasMoreModels) {
                 nextPos = attempts.findIndex((a, idx) => idx > pos && a.model !== activeStep.model && !requestDisabledKeys.has(a.idx));

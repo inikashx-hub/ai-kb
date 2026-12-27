@@ -95,22 +95,24 @@ import {
 } from "./web/lib/mcp-identity-gateway-core.mjs";
 import {
   appendBoundedTwoWayEvent,
-  createJsonRpcIdMultiplexer,
-  formatUnifiedProxyResponse,
   MAX_PENDING_ELICITATIONS,
   MAX_TWO_WAY_EVENTS,
   normalizeInboundTwoWayEvent,
-  normalizeProxyExecutionTier,
   normalizeSiteOriginUrl,
   normalizeTwoWayChannelConfig,
-  parseUnifiedProxyRequest,
   parseWebMcpManifest,
-  resolveProxyExecutionPlan,
   summarizeTwoWayBridgeOverview,
   synthesizeWebSiteConnectorSpec,
   TWO_WAY_ELICITATION_ACTIONS,
   upsertPendingElicitation,
 } from "./web/lib/mcp-bidirectional-bridge-core.mjs";
+import {
+  createJsonRpcIdMultiplexer,
+  formatUnifiedProxyResponse,
+  normalizeProxyExecutionTier,
+  parseUnifiedProxyRequest,
+  resolveProxyExecutionPlan,
+} from "./web/lib/mcp-streamable-proxy-core.mjs";
 import {
   buildOriginIsolatedSamplingPrompt,
   buildSamplingResultPayload,

@@ -1,3 +1,21 @@
+export interface GatewayConnectorLike {
+    id?: string;
+    name?: string;
+    transport?: string;
+    endpoint?: string;
+    builtIn?: boolean;
+    authMethod?: string;
+    hasAuth?: boolean;
+    authToken?: string;
+    headers?: Record<string, unknown>;
+    writePolicy?: string;
+    oauthMeta?: {
+        tokenUrl?: string;
+        oauthResource?: string;
+        [key: string]: unknown;
+    };
+    gatewayAuthPolicy?: Partial<Record<keyof GatewayAuthPolicy, unknown>>;
+}
 export declare const GATEWAY_PERSONAS: readonly ['interactive_user', 'autonomous_agent'];
 export type GatewayPersona = (typeof GATEWAY_PERSONAS)[number];
 export declare const GATEWAY_CREDENTIAL_MODES: readonly ['google_sso_rfc8693', 'oauth21_pkce', 'byot', 'gyot', 'service_account', 'none'];
@@ -42,12 +60,12 @@ export interface GatewayDelegationEvaluation {
     unauthenticatedRisk: boolean;
     policy: GatewayAuthPolicy;
 }
-export declare function normalizeGatewayPersona(raw: any): GatewayPersona;
-export declare function normalizeGatewayCredentialMode(raw: any, connector?: any): GatewayCredentialMode;
-export declare function deriveConnectorTargetAudience(connector?: any, override?: string): string;
-export declare function parseGatewayScopes(raw: any): string[];
+export declare function normalizeGatewayPersona(raw: unknown): GatewayPersona;
+export declare function normalizeGatewayCredentialMode(raw: unknown, connector?: GatewayConnectorLike): GatewayCredentialMode;
+export declare function deriveConnectorTargetAudience(connector?: GatewayConnectorLike, override?: string): string;
+export declare function parseGatewayScopes(raw: unknown): string[];
 export declare function validateRfc8693EndpointUrl(rawUrl: string, allowLocalhost?: boolean): string;
-export declare function normalizeGatewayAuthPolicy(rawPolicy?: any, connector?: any): GatewayAuthPolicy;
+export declare function normalizeGatewayAuthPolicy(rawPolicy?: Partial<Record<keyof GatewayAuthPolicy, unknown>> | null | undefined, connector?: GatewayConnectorLike): GatewayAuthPolicy;
 export declare function buildRfc8693TokenExchangeParams({ subjectToken, subjectTokenType, audience, resource, scope, actorToken, actorTokenType, requestedTokenType, }?: {
     subjectToken?: string;
     subjectTokenType?: string;
@@ -93,7 +111,7 @@ export declare function buildGatewayAssertionClaims({ subject, email, issuer, au
     jti: string;
 };
 export declare function evaluateGatewayDelegationPolicy({ connector, googleIdentity, persona: rawPersona, requestedScopes, targetAudienceOverride, toolAccessLevel, strictRequireAuth, }?: {
-    connector?: any;
+    connector?: GatewayConnectorLike;
     googleIdentity?: GoogleGatewayIdentity | null;
     persona?: GatewayPersona | string;
     requestedScopes?: string[] | string;
@@ -101,7 +119,7 @@ export declare function evaluateGatewayDelegationPolicy({ connector, googleIdent
     toolAccessLevel?: string;
     strictRequireAuth?: boolean;
 }): GatewayDelegationEvaluation;
-export declare function summarizeGatewayAuthPosture(connectors?: any[], googleIdentity?: GoogleGatewayIdentity | null): {
+export declare function summarizeGatewayAuthPosture(connectors?: GatewayConnectorLike[], googleIdentity?: GoogleGatewayIdentity | null): {
     totalConnectors: number;
     googleSsoCount: number;
     oauth21Count: number;

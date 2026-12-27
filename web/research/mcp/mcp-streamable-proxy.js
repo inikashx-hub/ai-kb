@@ -2,6 +2,7 @@
 // Inspired by arXiv:2504.08999 (MCP Bridge: A Lightweight, LLM-Agnostic RESTful Proxy for MCP Servers).
 // Collapses stdio stdout readers, Streamable HTTP, WebMCP webhooks, and reverse-RPC envelopes behind
 // one canonical JSON-RPC `id` multiplexer paired with a 3-tier execution policy (`direct` | `confirm` | `sandbox`).
+import { logSwallowed } from '../error-log.js';
 export const PROXY_EXECUTION_TIERS = ['direct', 'confirm', 'sandbox'];
 export function normalizeProxyExecutionTier(raw, connectorOrFallback) {
     const clean = String(raw || '').trim().toLowerCase();
@@ -31,6 +32,24 @@ const NON_MUTATING_RPC_METHODS = new Set([
     'prompts/get',
     'notifications/initialized',
 ]);
+const READ_VERB_RE = /^(?:list|read|get|fetch|search|find|query|inspect|check|view|show)(?:_|$)/i;
+const WRITE_VERB_RE = /^(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|log|mark|complete|archive|set|put|patch|save|modify|edit|assign|clear|revoke|exec|execute|eval|deploy|publish|upload|transfer|approve)(?:_|$)/i;
+const WRITE_SUFFIX_RE = /_(?:create|append|update|upsert|write|add|insert|delete|remove|schedule|post|send|sync|save|modify|edit|set|put|patch|exec|execute|eval|deploy|publish|upload|transfer|approve)$/i;
+export function classifyMcpToolAccess(tool = {}) {
+    const ann = tool?.annotations && typeof tool.annotations === 'object' ? tool.annotations : {};
+    if (ann.destructiveHint === true || ann.readOnlyHint === false) {
+        return 'write';
+    }
+    const name = String(tool?.name || '').trim();
+    // Check mutating verbs/suffixes before read verbs so compound names (e.g. get_and_delete) classify as write.
+    if (WRITE_VERB_RE.test(name) || WRITE_SUFFIX_RE.test(name)) {
+        return 'write';
+    }
+    if (ann.readOnlyHint === true || READ_VERB_RE.test(name)) {
+        return 'read';
+    }
+    return 'read';
+}
 export function resolveProxyExecutionPlan(input = {}) {
     const conn = input.connector && typeof input.connector === 'object' ? input.connector : {};
     const method = String(input.method || 'tools/call').trim() || 'tools/call';
@@ -44,10 +63,12 @@ export function resolveProxyExecutionPlan(input = {}) {
         ? 'write'
         : input.accessLevel === 'read'
             ? 'read'
-            : input.toolMeta?.annotations?.readOnlyHint === false ||
-                String(input.toolMeta?.accessLevel || '').toLowerCase() === 'write'
+            : String(input.toolMeta?.accessLevel || '').toLowerCase() === 'write'
                 ? 'write'
-                : 'read';
+                : classifyMcpToolAccess({
+                    ...(input.toolMeta && typeof input.toolMeta === 'object' ? input.toolMeta : {}),
+                    name: rawToolName,
+                });
     const confirmed = Boolean(input.confirmed);
     const serverId = String(conn.id || 'unknown');
     const serverName = String(conn.name || conn.id || 'MCP Server');
@@ -113,8 +134,15 @@ export function resolveProxyExecutionPlan(input = {}) {
         confirmChallenge: null,
     };
 }
+const MAX_RPC_TIMEOUT_MS = 2_147_483_647;
+function clampRpcTimeoutMs(raw, fallback) {
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num <= 0)
+        return fallback;
+    return Math.max(10, Math.min(MAX_RPC_TIMEOUT_MS, Math.round(num)));
+}
 export function createJsonRpcIdMultiplexer(options = {}) {
-    const defaultTimeoutMs = Math.max(100, Number(options.defaultTimeoutMs) || 12_000);
+    const defaultTimeoutMs = clampRpcTimeoutMs(options.defaultTimeoutMs, 12_000);
     const maxLineBufferBytes = Math.max(1024, Math.min(16 * 1024 * 1024, Number(options.maxLineBufferBytes) || 1_048_576));
     const pendingMap = new Map();
     let nextSeq = 1;
@@ -137,7 +165,9 @@ export function createJsonRpcIdMultiplexer(options = {}) {
         try {
             rec.abortCleanup?.();
         }
-        catch { }
+        catch (err) {
+            logSwallowed('mcp-streamable-proxy.abort_cleanup', err);
+        }
         pendingMap.delete(idKey);
         stats.activeCount = pendingMap.size;
         return rec;
@@ -151,7 +181,7 @@ export function createJsonRpcIdMultiplexer(options = {}) {
     const register = (rpcId, opts = {}) => {
         const idKey = String(rpcId);
         const method = String(opts.method || 'rpc');
-        const timeoutMs = Math.max(10, Number(opts.timeoutMs) || defaultTimeoutMs);
+        const timeoutMs = clampRpcTimeoutMs(opts.timeoutMs, defaultTimeoutMs);
         const signal = opts.signal || null;
         if (pendingMap.has(idKey)) {
             return Promise.reject(new Error(`Duplicate JSON-RPC id in flight: ${idKey}`));
@@ -220,10 +250,11 @@ export function createJsonRpcIdMultiplexer(options = {}) {
     const feedMessage = (msg) => {
         if (!msg || typeof msg !== 'object')
             return false;
-        const hasId = msg.id !== undefined && msg.id !== null;
-        const hasResultOrError = Object.prototype.hasOwnProperty.call(msg, 'result') || Object.prototype.hasOwnProperty.call(msg, 'error');
+        const msgRec = msg;
+        const hasId = msgRec.id !== undefined && msgRec.id !== null;
+        const hasResultOrError = Object.prototype.hasOwnProperty.call(msgRec, 'result') || Object.prototype.hasOwnProperty.call(msgRec, 'error');
         if (hasId && hasResultOrError) {
-            const idKey = String(msg.id);
+            const idKey = String(msgRec.id);
             const firstKey = pendingMap.keys().next().value;
             const rec = cleanupEntry(idKey);
             if (rec) {
@@ -231,16 +262,18 @@ export function createJsonRpcIdMultiplexer(options = {}) {
                     stats.outOfOrderCount += 1;
                 }
                 stats.resolvedCount += 1;
-                rec.resolve(msg);
+                rec.resolve(msgRec);
                 return true;
             }
         }
         // Unmatched message or server-initiated notification / request (e.g. notifications/*, elicitation/create, sampling/createMessage)
         stats.serverMessagesCount += 1;
         try {
-            options.onServerMessage?.(msg);
+            options.onServerMessage?.(msgRec);
         }
-        catch { }
+        catch (err) {
+            logSwallowed('mcp-streamable-proxy.server_message_cb', err);
+        }
         return false;
     };
     const feedLine = (line) => {
@@ -337,10 +370,23 @@ export function parseUnifiedProxyRequest(rawBody, context = {}) {
             error: { code: -32600, message: 'Empty JSON-RPC batch request.', id: null },
         };
     }
-    const rawItems = isBatch ? rawBody.slice(0, 20) : [rawBody];
+    const MAX_PROXY_BATCH_SIZE = 20;
+    if (isBatch && rawBody.length > MAX_PROXY_BATCH_SIZE) {
+        return {
+            ok: false,
+            isBatch: true,
+            items: [],
+            error: {
+                code: -32600,
+                message: `JSON-RPC batch size ${rawBody.length} exceeds maximum allowed (${MAX_PROXY_BATCH_SIZE}).`,
+                id: null,
+            },
+        };
+    }
+    const rawItems = isBatch ? rawBody : [rawBody];
     const items = [];
-    for (const entry of rawItems) {
-        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    for (const rawEntry of rawItems) {
+        if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
             return {
                 ok: false,
                 isBatch,
@@ -348,8 +394,13 @@ export function parseUnifiedProxyRequest(rawBody, context = {}) {
                 error: { code: -32600, message: 'Malformed entry in Streamable Proxy request.', id: null },
             };
         }
-        const rawParams = entry.params && typeof entry.params === 'object' && !Array.isArray(entry.params) ? { ...entry.params } : {};
-        const meta = rawParams._meta && typeof rawParams._meta === 'object' ? rawParams._meta : {};
+        const entry = rawEntry;
+        const rawParams = entry.params && typeof entry.params === 'object' && !Array.isArray(entry.params)
+            ? { ...entry.params }
+            : {};
+        const meta = rawParams._meta && typeof rawParams._meta === 'object'
+            ? rawParams._meta
+            : {};
         const entryServerId = String(entry.serverId || entry.connectorId || rawParams.serverId || rawParams.connectorId || meta.serverId || defaultServerId || '').trim();
         const tierRaw = String(entry.executionTier || entry.executionMode || meta.executionTier || meta.executionMode || headerTier || '')
             .trim()
@@ -471,11 +522,16 @@ export function formatUnifiedProxyResponse({ id = null, isRestMode = false, resu
         };
         return isRestMode ? { ok: false, ...rpcErr } : rpcErr;
     }
-    const enrichedResult = result && typeof result === 'object' && !Array.isArray(result) && executionMeta
+    const resultRec = result && typeof result === 'object' && !Array.isArray(result)
+        ? result
+        : null;
+    const enrichedResult = resultRec && executionMeta
         ? {
-            ...result,
+            ...resultRec,
             _meta: {
-                ...(result._meta && typeof result._meta === 'object' ? result._meta : {}),
+                ...(resultRec._meta && typeof resultRec._meta === 'object'
+                    ? resultRec._meta
+                    : {}),
                 ...executionMeta,
             },
         }

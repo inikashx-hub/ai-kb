@@ -113,6 +113,8 @@ export declare function resolvePreferenceChoiceSelection({ body, pendingAction, 
     pendingArgs?: any;
 }): {
     choiceApplied: boolean;
+    invalidChoice: boolean;
+    invalidChoiceId?: string | undefined;
     selectedOption: null;
     resolvedArgs: any;
 } | {
@@ -255,6 +257,43 @@ export declare function validateAndAuthorizeToolApprovalCore({ jobId, runId, exp
         pendingExternalStateEpoch?: undefined;
         currentExternalStateEpoch?: undefined;
         code?: undefined;
+        receiptId?: undefined;
+    };
+    approvalId?: undefined;
+    approved?: undefined;
+    verifiedByPushToken?: undefined;
+    submittedArgDigestSha256?: undefined;
+    resolvedArgs?: undefined;
+    selectedChoice?: undefined;
+    choiceApplied?: undefined;
+    isReverseCheckpoint?: undefined;
+    formAction?: undefined;
+    formContent?: undefined;
+    committedPreviewReceipt?: undefined;
+    committedDigestSha256?: undefined;
+    requiresEndorsement?: undefined;
+    requiresDeclassification?: undefined;
+} | {
+    ok: boolean;
+    status: number;
+    body: {
+        reason?: undefined;
+        errors?: undefined;
+        blockedByDlp?: undefined;
+        dlpTier?: undefined;
+        error: string;
+        code: string;
+        expectedArgDigestSha256?: undefined;
+        lockedArgDigestSha256?: undefined;
+        submittedArgDigestSha256?: undefined;
+        enrollmentRequired?: undefined;
+        requiresPasskey?: undefined;
+        passkeyRequired?: undefined;
+        requiresEndorsement?: undefined;
+        requiresDeclassification?: undefined;
+        argDigestSha256?: undefined;
+        pendingExternalStateEpoch?: undefined;
+        currentExternalStateEpoch?: undefined;
         receiptId?: undefined;
     };
     approvalId?: undefined;

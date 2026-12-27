@@ -6,11 +6,11 @@ export declare function normalizeProxyExecutionTier(raw: unknown, connectorOrFal
     transport?: unknown;
 } | ProxyExecutionTier | null): ProxyExecutionTier;
 export interface ProxyExecutionPlanInput {
-    connector?: Record<string, any> | null;
+    connector?: Record<string, unknown> | null;
     method?: string;
-    toolMeta?: Record<string, any> | null;
+    toolMeta?: Record<string, unknown> | null;
     rawToolName?: string;
-    args?: Record<string, any>;
+    args?: Record<string, unknown>;
     requestedTier?: unknown;
     confirmed?: boolean;
     accessLevel?: 'read' | 'write';
@@ -28,12 +28,22 @@ export interface ProxyExecutionPlan {
         method: string;
         toolName: string;
         accessLevel: 'read' | 'write';
-        args: Record<string, any>;
+        args: Record<string, unknown>;
         message: string;
     } | null;
 }
+export interface McpToolAccessLike {
+    name?: string;
+    annotations?: {
+        destructiveHint?: boolean;
+        readOnlyHint?: boolean;
+        [key: string]: unknown;
+    };
+    [key: string]: unknown;
+}
+export declare function classifyMcpToolAccess(tool?: McpToolAccessLike): 'read' | 'write';
 export declare function resolveProxyExecutionPlan(input?: ProxyExecutionPlanInput): ProxyExecutionPlan;
-export interface JsonRpcPendingEntry<T = any> {
+export interface JsonRpcPendingEntry<T = unknown> {
     idKey: string;
     rpcId: string | number;
     method: string;
@@ -46,7 +56,7 @@ export interface JsonRpcPendingEntry<T = any> {
 export interface JsonRpcMultiplexerOptions {
     defaultTimeoutMs?: number;
     maxLineBufferBytes?: number;
-    onServerMessage?: (msg: Record<string, any>) => void;
+    onServerMessage?: (msg: Record<string, unknown>) => void;
     onMalformedLine?: (line: string, err: unknown) => void;
 }
 export interface JsonRpcMultiplexerStats {
@@ -61,20 +71,20 @@ export interface JsonRpcMultiplexerStats {
 export interface JsonRpcMultiplexer {
     readonly pendingMap: Map<string, JsonRpcPendingEntry>;
     allocateId: () => number;
-    register: <T = any>(rpcId: string | number, opts?: {
+    register: <T = unknown>(rpcId: string | number, opts?: {
         method?: string;
         timeoutMs?: number;
         signal?: AbortSignal | null;
     }) => Promise<T>;
-    dispatch: <T = any>(writeFn: (wireJson: string, id: string | number) => void, req: {
+    dispatch: <T = unknown>(writeFn: (wireJson: string, id: string | number) => void, req: {
         id?: string | number;
         method: string;
-        params?: Record<string, any>;
+        params?: Record<string, unknown>;
         timeoutMs?: number;
         isNotification?: boolean;
         signal?: AbortSignal | null;
     }) => Promise<T | null>;
-    feedMessage: (msg: any) => boolean;
+    feedMessage: (msg: unknown) => boolean;
     feedLine: (line: string) => boolean;
     feedChunk: (chunk: string | {
         toString: (enc: string) => string;
@@ -90,7 +100,7 @@ export interface NormalizedUnifiedProxyRequestItem {
     isRestMode: boolean;
     serverId: string;
     method: string;
-    params: Record<string, any>;
+    params: Record<string, unknown>;
     executionTier: ProxyExecutionTier | '';
     confirmed: boolean;
     sessionId: string;
@@ -105,7 +115,7 @@ export interface ParsedUnifiedProxyPayload {
         id: string | number | null;
     };
 }
-export declare function parseUnifiedProxyRequest(rawBody: any, context?: {
+export declare function parseUnifiedProxyRequest(rawBody: unknown, context?: {
     routeServerId?: string;
     queryServerId?: string;
     headerServerId?: string;
@@ -116,41 +126,41 @@ export declare function parseUnifiedProxyRequest(rawBody: any, context?: {
 export declare function formatUnifiedProxyResponse({ id, isRestMode, result, error, executionMeta, }: {
     id?: string | number | null;
     isRestMode?: boolean;
-    result?: any;
+    result?: unknown;
     error?: {
         code: number;
         message: string;
-        data?: any;
+        data?: unknown;
     } | null;
-    executionMeta?: Record<string, any> | null;
+    executionMeta?: Record<string, unknown> | null;
 }): {
     jsonrpc: string;
     id: string | number | null;
     error: {
         code: number;
         message: string;
-        data?: any;
+        data?: unknown;
     };
-    _meta?: Record<string, any> | undefined;
+    _meta?: Record<string, unknown> | undefined;
 } | {
     jsonrpc: string;
     id: string | number | null;
     error: {
         code: number;
         message: string;
-        data?: any;
+        data?: unknown;
     };
-    _meta?: Record<string, any> | undefined;
+    _meta?: Record<string, unknown> | undefined;
     ok: boolean;
 } | {
     jsonrpc: string;
     id: string | number | null;
-    result: any;
+    result: unknown;
 } | {
     jsonrpc: string;
     id: string | number | null;
-    result: any;
+    result: unknown;
     ok: boolean;
-    _meta?: Record<string, any> | undefined;
+    _meta?: Record<string, unknown> | undefined;
 };
 //# sourceMappingURL=mcp-streamable-proxy.d.ts.map

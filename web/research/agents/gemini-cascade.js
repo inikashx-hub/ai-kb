@@ -1,4 +1,5 @@
 import { classifyRoundStepRole, computeQuotaPressureSnapshot, createCscrRouter, } from "./cascade-routers.js";
+import { logSwallowed } from "../error-log.js";
 export * from "./cascade-routers.js";
 export const DEFAULT_PRIMARY_TEXT_MODEL = 'gemini-4-hydrogen';
 export const DEFAULT_FALLBACK_TEXT_MODELS = [
@@ -94,7 +95,8 @@ export function unwrapGeminiError(err) {
                 }
             }
         }
-        catch {
+        catch (parseErr) {
+            logSwallowed('gemini-cascade:unwrapGeminiError', parseErr);
             break;
         }
         break;
@@ -174,26 +176,22 @@ export function shouldRotateGeminiKey(err) {
     }
     return /(resource_exhausted|quota|rate limit|429|503|unavailable|high demand|overloaded|permission_denied|unauthenticated|api key not valid|api_key_invalid|expired)/.test(combined);
 }
+function toIterableSet(raw) {
+    if (raw instanceof Set)
+        return new Set(raw);
+    if (raw != null && typeof raw !== 'string' && typeof raw[Symbol.iterator] === 'function') {
+        return new Set(Array.from(raw));
+    }
+    return new Set();
+}
 export function buildTextModelAttemptSequence({ keys = [], workerOffset = 0, preferredKeyIndex = 0, primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels, fallbackModel, skippedModels, cooldownPairs, disabledKeys, } = {}) {
     const list = Array.isArray(keys) ? keys.filter(Boolean) : [];
     const n = list.length;
     if (!n)
         return [];
-    const skipSet = new Set(skippedModels instanceof Set
-        ? Array.from(skippedModels)
-        : Array.isArray(skippedModels)
-            ? skippedModels
-            : []);
-    const cooldownSet = new Set(cooldownPairs instanceof Set
-        ? Array.from(cooldownPairs)
-        : Array.isArray(cooldownPairs)
-            ? cooldownPairs
-            : []);
-    const disabledSet = new Set(disabledKeys instanceof Set
-        ? Array.from(disabledKeys)
-        : Array.isArray(disabledKeys)
-            ? disabledKeys
-            : []);
+    const skipSet = toIterableSet(skippedModels);
+    const cooldownSet = toIterableSet(cooldownPairs);
+    const disabledSet = toIterableSet(disabledKeys);
     const stepOffset = Number.isInteger(workerOffset) && workerOffset > 0 ? workerOffset : 0;
     const prefIdx = Number.isInteger(preferredKeyIndex) && preferredKeyIndex >= 0 ? preferredKeyIndex : 0;
     const start = (((prefIdx + stepOffset) % n) + n) % n;
@@ -224,8 +222,9 @@ export function buildTextModelAttemptSequence({ keys = [], workerOffset = 0, pre
     };
     const attempts = [];
     const primaryOrdered = orderKeysForModel(ordered, primaryModel);
+    const primaryAttempts = [];
     for (let i = 0; i < primaryOrdered.length; i++) {
-        attempts.push({
+        primaryAttempts.push({
             model: primaryModel,
             isFallbackModel: false,
             isFallback: false,
@@ -235,7 +234,7 @@ export function buildTextModelAttemptSequence({ keys = [], workerOffset = 0, pre
         });
     }
     if (n === 1) {
-        attempts.push({
+        primaryAttempts.push({
             model: primaryModel,
             isFallbackModel: false,
             isFallback: false,
@@ -254,6 +253,7 @@ export function buildTextModelAttemptSequence({ keys = [], workerOffset = 0, pre
     else {
         resolvedFallbacks = DEFAULT_FALLBACK_TEXT_MODELS;
     }
+    const fallbackAttempts = [];
     const seenModels = new Set([primaryModel]);
     for (const rawModel of resolvedFallbacks) {
         const model = String(rawModel || '').trim();
@@ -262,7 +262,7 @@ export function buildTextModelAttemptSequence({ keys = [], workerOffset = 0, pre
         seenModels.add(model);
         const modelKeys = orderKeysForModel(ordered, model);
         for (let i = 0; i < modelKeys.length; i++) {
-            attempts.push({
+            fallbackAttempts.push({
                 model,
                 isFallbackModel: true,
                 isFallback: true,
@@ -272,6 +272,11 @@ export function buildTextModelAttemptSequence({ keys = [], workerOffset = 0, pre
             });
         }
     }
+    const shouldSkipPrimary = skipSet.has(primaryModel) && fallbackAttempts.length > 0;
+    if (!shouldSkipPrimary) {
+        attempts.push(...primaryAttempts);
+    }
+    attempts.push(...fallbackAttempts);
     return attempts;
 }
 export function findNextCascadeIndex(attempts, currentPos, err, failedKeyIndices = null) {
@@ -306,7 +311,10 @@ export function findNextCascadeIndex(attempts, currentPos, err, failedKeyIndices
     }
     if (overload) {
         if (!step.isFallbackModel) {
-            const sameModelNextKey = attempts.findIndex((a, idx) => idx > currentPos && a.model === step.model && isKeyAllowed(a));
+            const sameModelNextKey = attempts.findIndex((a, idx) => idx > currentPos &&
+                a.model === step.model &&
+                (a.idx !== step.idx || a.apiKey !== step.apiKey) &&
+                isKeyAllowed(a));
             if (sameModelNextKey !== -1)
                 return sameModelNextKey;
         }
@@ -320,9 +328,11 @@ export function findNextCascadeIndex(attempts, currentPos, err, failedKeyIndices
     }
     return attempts.findIndex((a, idx) => idx > currentPos && isKeyAllowed(a));
 }
-export function createCooldownTracker({ initialState = null, persistFn = null, nowFn = () => Date.now(), unavailableModelTtlMs = 10 * 60 * 1000, overloadCooldownTtlMs = 90 * 1000, keyQuotaCooldownTtlMs = 2 * 60 * 1000, disabledKeyCooldownTtlMs = 60 * 60 * 1000, } = {}) {
+export function createCooldownTracker({ initialState = null, persistFn = null, nowFn = () => Date.now(), unavailableModelTtlMs = 10 * 60 * 1000, overloadCooldownTtlMs = 90 * 1000, primaryOverloadCooldownTtlMs = Math.min(overloadCooldownTtlMs, 45 * 1000), keyQuotaCooldownTtlMs = 2 * 60 * 1000, disabledKeyCooldownTtlMs = 60 * 60 * 1000, } = {}) {
     let preferredKeyIndex = 0;
     let poolSignature = '';
+    let sortedPoolSignature = '';
+    let lastOrderedKeys = [];
     const unavailableModels = new Map();
     const overloadedFallbackModels = new Map();
     const pairCooldowns = new Map();
@@ -358,7 +368,9 @@ export function createCooldownTracker({ initialState = null, persistFn = null, n
             try {
                 persistFn(serialize());
             }
-            catch { }
+            catch (err) {
+                logSwallowed('gemini-cascade:persist', err);
+            }
         }
     };
     const loadState = (state) => {
@@ -371,6 +383,8 @@ export function createCooldownTracker({ initialState = null, persistFn = null, n
         }
         if (typeof s.poolSignature === 'string') {
             poolSignature = s.poolSignature;
+            lastOrderedKeys = poolSignature ? poolSignature.split('\n') : [];
+            sortedPoolSignature = lastOrderedKeys.length ? [...lastOrderedKeys].sort().join('\n') : '';
         }
         const hydrateMap = (target, rawObj, keyNumeric) => {
             target.clear();
@@ -378,8 +392,16 @@ export function createCooldownTracker({ initialState = null, persistFn = null, n
                 return;
             for (const [k, v] of Object.entries(rawObj)) {
                 const exp = Number(v || 0);
-                if (exp > now) {
-                    target.set((keyNumeric ? Number(k) : k), exp);
+                if (!Number.isFinite(exp) || exp <= now)
+                    continue;
+                if (keyNumeric) {
+                    const numKey = Number(k);
+                    if (!Number.isInteger(numKey) || numKey < 0)
+                        continue;
+                    target.set(numKey, exp);
+                }
+                else {
+                    target.set(k, exp);
                 }
             }
         };
@@ -391,18 +413,61 @@ export function createCooldownTracker({ initialState = null, persistFn = null, n
     if (initialState)
         loadState(initialState);
     const syncKeys = (keys = []) => {
-        const sig = Array.isArray(keys) ? keys.join('\n') : '';
-        if (sig !== poolSignature) {
-            disabledKeyCooldowns.clear();
-            pairCooldowns.clear();
-            overloadedFallbackModels.clear();
-            unavailableModels.clear();
-            poolSignature = sig;
-            if (Array.isArray(keys) && keys.length > 0 && preferredKeyIndex >= keys.length) {
-                preferredKeyIndex = 0;
+        const cleanList = Array.isArray(keys) ? keys : [];
+        const sig = cleanList.join('\n');
+        if (sig === poolSignature)
+            return;
+        const nextSortedSig = [...cleanList].sort().join('\n');
+        if (sortedPoolSignature &&
+            nextSortedSig === sortedPoolSignature &&
+            lastOrderedKeys.length === cleanList.length &&
+            cleanList.length > 0) {
+            // Same key pool reordered: remap per-key cooldown indices so cooldowns follow each key.
+            const usedOldIndices = new Set();
+            const oldToNewIdx = new Map();
+            for (let newIdx = 0; newIdx < cleanList.length; newIdx++) {
+                const oldIdx = lastOrderedKeys.findIndex((k, idx) => !usedOldIndices.has(idx) && k === cleanList[newIdx]);
+                if (oldIdx !== -1) {
+                    usedOldIndices.add(oldIdx);
+                    oldToNewIdx.set(oldIdx, newIdx);
+                }
             }
+            const remappedDisabled = Array.from(disabledKeyCooldowns.entries());
+            disabledKeyCooldowns.clear();
+            for (const [oldIdx, exp] of remappedDisabled) {
+                const mapped = oldToNewIdx.get(oldIdx);
+                if (mapped !== undefined)
+                    disabledKeyCooldowns.set(mapped, exp);
+            }
+            const remappedPairs = Array.from(pairCooldowns.entries());
+            pairCooldowns.clear();
+            for (const [pairKey, exp] of remappedPairs) {
+                const sep = pairKey.lastIndexOf(':');
+                if (sep === -1)
+                    continue;
+                const model = pairKey.slice(0, sep);
+                const oldIdx = Number(pairKey.slice(sep + 1));
+                const mapped = oldToNewIdx.get(oldIdx);
+                if (mapped !== undefined)
+                    pairCooldowns.set(`${model}:${mapped}`, exp);
+            }
+            preferredKeyIndex = oldToNewIdx.get(preferredKeyIndex) ?? 0;
+            poolSignature = sig;
+            lastOrderedKeys = [...cleanList];
             persist();
+            return;
         }
+        disabledKeyCooldowns.clear();
+        pairCooldowns.clear();
+        overloadedFallbackModels.clear();
+        unavailableModels.clear();
+        poolSignature = sig;
+        sortedPoolSignature = nextSortedSig;
+        lastOrderedKeys = [...cleanList];
+        if (cleanList.length > 0 && preferredKeyIndex >= cleanList.length) {
+            preferredKeyIndex = 0;
+        }
+        persist();
     };
     const getSkippedModels = () => {
         const now = nowFn();
@@ -458,10 +523,14 @@ export function createCooldownTracker({ initialState = null, persistFn = null, n
         unavailableModels.set(model, nowFn() + unavailableModelTtlMs);
         persist();
     };
-    const markFallbackOverloaded = (model) => {
-        if (!model || model === DEFAULT_PRIMARY_TEXT_MODEL || model === 'gemini-3.1-flash-lite')
+    const markFallbackOverloaded = (model, ttlMs = overloadCooldownTtlMs) => {
+        if (!model || model === 'gemini-3.1-flash-lite')
             return;
-        overloadedFallbackModels.set(model, nowFn() + overloadCooldownTtlMs);
+        const rawTtl = Number(ttlMs);
+        const boundedTtl = Number.isFinite(rawTtl) && rawTtl > 0
+            ? Math.max(1000, Math.min(24 * 60 * 60 * 1000, Math.round(rawTtl)))
+            : overloadCooldownTtlMs;
+        overloadedFallbackModels.set(model, nowFn() + boundedTtl);
         persist();
     };
     const markSuccess = (idx) => {
@@ -501,10 +570,22 @@ export function createCooldownTracker({ initialState = null, persistFn = null, n
             if (requestDisabledKeys)
                 requestDisabledKeys.add(step.idx);
         }
-        else if (step.isFallbackModel && isModelWideOverloadError(err)) {
-            markFallbackOverloaded(step.model);
+        else if (isModelWideOverloadError(err)) {
+            if (step.isFallbackModel) {
+                markFallbackOverloaded(step.model, overloadCooldownTtlMs);
+            }
+            else {
+                const hasAlternateKeyForPrimary = remainingAttempts.some(a => a.model === step.model &&
+                    (a.idx !== step.idx || a.apiKey !== step.apiKey) &&
+                    !(requestDisabledKeys && requestDisabledKeys.has(a.idx)));
+                const hasFallbackModel = remainingAttempts.some(a => a.model !== step.model &&
+                    !(requestDisabledKeys && requestDisabledKeys.has(a.idx)));
+                if (!hasAlternateKeyForPrimary && hasFallbackModel) {
+                    markFallbackOverloaded(step.model, primaryOverloadCooldownTtlMs);
+                }
+            }
         }
-        else if (!isModelWideOverloadError(err) && shouldRotateGeminiKey(err)) {
+        else if (shouldRotateGeminiKey(err)) {
             markPairCooldown(step.model, step.idx);
         }
     };

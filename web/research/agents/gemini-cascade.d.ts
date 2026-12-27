@@ -55,12 +55,13 @@ export interface CooldownTrackerState {
     disabledKeyCooldowns?: Record<string, number>;
     updatedAtMs?: number;
 }
-export declare function createCooldownTracker({ initialState, persistFn, nowFn, unavailableModelTtlMs, overloadCooldownTtlMs, keyQuotaCooldownTtlMs, disabledKeyCooldownTtlMs, }?: {
+export declare function createCooldownTracker({ initialState, persistFn, nowFn, unavailableModelTtlMs, overloadCooldownTtlMs, primaryOverloadCooldownTtlMs, keyQuotaCooldownTtlMs, disabledKeyCooldownTtlMs, }?: {
     initialState?: CooldownTrackerState | null;
     persistFn?: ((state: CooldownTrackerState) => void) | null;
     nowFn?: () => number;
     unavailableModelTtlMs?: number;
     overloadCooldownTtlMs?: number;
+    primaryOverloadCooldownTtlMs?: number;
     keyQuotaCooldownTtlMs?: number;
     disabledKeyCooldownTtlMs?: number;
 }): {
@@ -92,7 +93,7 @@ export declare function createCooldownTracker({ initialState, persistFn, nowFn, 
     clearKeyDisabled: (idx: number) => void;
     markPairCooldown: (model: string, idx: number) => void;
     markModelUnavailable: (model: string) => void;
-    markFallbackOverloaded: (model: string) => void;
+    markFallbackOverloaded: (model: string, ttlMs?: number) => void;
     markSuccess: (idx: number) => void;
     recordFailure: (step: CascadeAttemptStep, err: unknown, remainingAttempts?: CascadeAttemptStep[], requestDisabledKeys?: Set<number> | null) => void;
 };

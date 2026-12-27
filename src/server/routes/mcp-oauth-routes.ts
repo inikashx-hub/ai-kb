@@ -26,7 +26,7 @@ import {
   parseMcpRegistryServerEntry,
   validateRemoteOAuthUrl,
 } from '../../../web/lib/mcp-oauth-dcr-core.mjs';
-import { normalizeProxyExecutionTier } from '../../../web/lib/mcp-bidirectional-bridge-core.mjs';
+import { normalizeProxyExecutionTier } from '../../../web/lib/mcp-streamable-proxy-core.mjs';
 import type { ServerRuntimeContext } from '../types.js';
 import {
   asRecord,

@@ -1,4 +1,13 @@
 import { predictQbatBudget } from "../data/qbat.js";
+import { logSwallowed } from "../error-log.js";
+function toStringSet(raw) {
+    if (raw instanceof Set)
+        return new Set(raw);
+    if (raw != null && typeof raw !== 'string' && typeof raw[Symbol.iterator] === 'function') {
+        return new Set(Array.from(raw));
+    }
+    return new Set();
+}
 // ============================================================================
 // Consolidated from src/research/agents/pilot-bandit-router.ts
 // ============================================================================
@@ -182,6 +191,61 @@ export function solveLinearSystem(A, b) {
     }
     return aug.map(row => row[n]);
 }
+/**
+ * Exact Gauss-Jordan inversion for small d x d (d = 8) SPD matrices.
+ */
+export function invertSpdMatrix(A, dim, regLambda = 1.0) {
+    const n = Math.max(1, Math.trunc(dim));
+    const aug = new Array(n);
+    for (let r = 0; r < n; r++) {
+        const row = new Array(n * 2).fill(0);
+        const off = r * n;
+        for (let c = 0; c < n; c++)
+            row[c] = Number(A[off + c] || 0);
+        row[n + r] = 1;
+        aug[r] = row;
+    }
+    for (let col = 0; col < n; col++) {
+        let pivotRow = col;
+        let pivotAbs = Math.abs(aug[col][col]);
+        for (let r = col + 1; r < n; r++) {
+            const val = Math.abs(aug[r][col]);
+            if (val > pivotAbs) {
+                pivotAbs = val;
+                pivotRow = r;
+            }
+        }
+        if (pivotRow !== col) {
+            const tmp = aug[col];
+            aug[col] = aug[pivotRow];
+            aug[pivotRow] = tmp;
+        }
+        if (Math.abs(aug[col][col]) < 1e-9) {
+            return makeIdentityMatrix(n, 1 / Math.max(1e-4, Number(regLambda) || 1.0));
+        }
+        const diag = aug[col][col];
+        for (let c = 0; c < n * 2; c++)
+            aug[col][c] /= diag;
+        for (let r = 0; r < n; r++) {
+            if (r === col)
+                continue;
+            const factor = aug[r][col];
+            if (factor === 0)
+                continue;
+            for (let c = 0; c < n * 2; c++) {
+                aug[r][c] -= factor * aug[col][c];
+            }
+        }
+    }
+    const out = new Array(n * n);
+    for (let r = 0; r < n; r++) {
+        const off = r * n;
+        for (let c = 0; c < n; c++) {
+            out[off + c] = aug[r][n + c];
+        }
+    }
+    return out;
+}
 export function normalizeModelTierInfo(model, catalog = DEFAULT_PILOT_ARMS) {
     const clean = String(model || '').trim().toLowerCase();
     const list = Array.isArray(catalog) && catalog.length ? catalog : DEFAULT_PILOT_ARMS;
@@ -282,7 +346,8 @@ export function computeQuotaPressureSnapshot({ quotaSummary = null, quotaToday =
     }
     const peakTotal = Math.max(rollingPressure, todayPressure);
     const pressure = clamp(Math.max(peakTotal, autonomousPressure * 0.95), 0, 1, 0);
-    if (tier === 'nominal') {
+    const normTier = String(tier || '').trim().toLowerCase();
+    if (!normTier || normTier === 'nominal' || normTier === 'normal' || normTier === 'ok' || normTier === 'healthy') {
         if (pressure >= cfg.criticalQuotaThreshold || !allowAutonomous)
             tier = 'exhausted';
         else if (pressure >= 0.85)
@@ -519,8 +584,9 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
                     continue;
                 if (Array.isArray(savedArm.A) && savedArm.A.length === dim * dim) {
                     target.A = savedArm.A.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0));
+                    target.AInv = invertSpdMatrix(target.A, dim, regLambda);
                 }
-                if (Array.isArray(savedArm.AInv) && savedArm.AInv.length === dim * dim) {
+                else if (Array.isArray(savedArm.AInv) && savedArm.AInv.length === dim * dim) {
                     target.AInv = savedArm.AInv.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0));
                 }
                 if (Array.isArray(savedArm.b) && savedArm.b.length === dim) {
@@ -542,7 +608,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
         loadState(initialState);
     const scoreArm = (arm, ctx, effectiveDual, quotaSnap, now, cscrScoreObj = null, stepRoleInfo = null) => {
         const x = ctx.vector;
-        const theta = solveLinearSystem(arm.A, arm.b);
+        const theta = matVec(arm.AInv, arm.b, dim);
         const linMean = clamp(dot(theta, x), 0, 1.15, arm.ewmaReward);
         const invX = matVec(arm.AInv, x, dim);
         const variance = Math.max(0, dot(x, invX));
@@ -599,9 +665,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
      */
     const selectModelCascade = ({ primaryModel = 'gemini-4-hydrogen', fallbackModels = [], skippedModels = null, routingContext = null, qbatFeatures = null, taskQuery = '', round = 0, isFinalSynthesis = false, hasToolResults = false, promptChars = 0, toolCount = 0, threadRole = 'worker', quotaSummary = null, quotaToday = null, stepRoleInfo = null, cscrDecision = null, } = {}) => {
         const now = nowFn();
-        const skipSet = skippedModels instanceof Set
-            ? skippedModels
-            : new Set(Array.isArray(skippedModels) ? skippedModels : []);
+        const skipSet = toStringSet(skippedModels);
         const ctx = routingContext && Array.isArray(routingContext.vector) && routingContext.vector.length === dim
             ? routingContext
             : extractRoutingContextVector({
@@ -666,12 +730,45 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
         const roleProactiveSubtaskDelegation = Boolean(stepRoleInfo?.allowDowngrade &&
             (stepRoleInfo.recommendedTier === 'flash_lite' || stepRoleInfo.recommendedTier === 'flash'));
         const quotaAllowsReserve = !quotaSnap.isCritical && !(exhaustedSet.has(primaryModel));
+        const isModelDegraded = (modelName) => {
+            const mArm = arms.get(modelName);
+            return Boolean(mArm &&
+                ((mArm.ewmaErrorRate >= 0.45 && mArm.pulls >= 2) ||
+                    (mArm.recent429Score >= 1.2 && now - mArm.last429AtMs < 180_000)));
+        };
+        const isModelHealthy = (modelName) => finalPool.includes(modelName) &&
+            !exhaustedSet.has(modelName) &&
+            !skipSet.has(modelName) &&
+            !isModelDegraded(modelName);
+        const needsFrontier = protectForHardness || protectForSynthesis || roleRequiresFrontier;
+        let pinnedFrontierModel = '';
+        if (needsFrontier && (quotaAllowsReserve || roleRequiresFrontier)) {
+            if (primaryInfo.tier === 'frontier' && primaryHealthy && !primaryDegraded && quotaAllowsReserve) {
+                pinnedFrontierModel = primaryModel;
+            }
+            else {
+                const healthyFrontiers = scored
+                    .filter(s => normalizeModelTierInfo(s.model, armCatalog).tier === 'frontier' && isModelHealthy(s.model))
+                    .sort((a, b) => b.scalarizedScore - a.scalarizedScore);
+                if (healthyFrontiers.length > 0) {
+                    pinnedFrontierModel = healthyFrontiers[0].model;
+                }
+                else if (roleRequiresFrontier) {
+                    const fallbackFrontiers = scored
+                        .filter(s => normalizeModelTierInfo(s.model, armCatalog).tier === 'frontier' && !skipSet.has(s.model))
+                        .sort((a, b) => b.scalarizedScore - a.scalarizedScore);
+                    if (fallbackFrontiers.length > 0) {
+                        pinnedFrontierModel = fallbackFrontiers[0].model;
+                    }
+                }
+            }
+        }
         let ordered = [...scored].sort((a, b) => b.scalarizedScore - a.scalarizedScore);
         let decisionReason = 'pilot_bandit_knapsack';
-        if (primaryHealthy && !primaryDegraded && (protectForHardness || protectForSynthesis || roleRequiresFrontier) && quotaAllowsReserve) {
+        if (pinnedFrontierModel) {
             ordered = [
-                ...scored.filter(s => s.model === primaryModel),
-                ...scored.filter(s => s.model !== primaryModel).sort((a, b) => b.scalarizedScore - a.scalarizedScore),
+                ...scored.filter(s => s.model === pinnedFrontierModel),
+                ...scored.filter(s => s.model !== pinnedFrontierModel).sort((a, b) => b.scalarizedScore - a.scalarizedScore),
             ];
             decisionReason = protectForSynthesis
                 ? 'reserve_frontier_final_synthesis'
@@ -709,7 +806,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
         for (const item of ordered)
             orderedModels.push(item.model);
         for (const m of candidateList) {
-            if (!orderedModels.includes(m))
+            if (!orderedModels.includes(m) && !skipSet.has(m))
                 orderedModels.push(m);
         }
         const selectedModel = orderedModels[0] || primaryModel;
@@ -795,7 +892,10 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
             }
             arm.b[r] = gamma * arm.b[r] + reward * x[r];
         }
-        arm.AInv = shermanMorrisonRankOneUpdate(arm.AInv, x, gamma, regLambda);
+        arm.AInv =
+            gamma >= 0.999999
+                ? shermanMorrisonRankOneUpdate(arm.AInv, x, 1.0, regLambda)
+                : invertSpdMatrix(arm.A, dim, regLambda);
         const ewmaAlpha = 1 - Math.min(0.9, gamma * 0.85);
         arm.pulls += 1;
         arm.discountedPulls = gamma * arm.discountedPulls + 1;
@@ -816,7 +916,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
         const quotaSnap = ctx.quotaSnapshot || computeQuotaPressureSnapshot({ quotaSummary, quotaToday });
         const targetCostBudget = clamp(1.0 - 0.82 * quotaSnap.pressure, 0.14, 1.0, cfg.targetBurnRate);
         ewmaBurnRatio = clamp((1 - ewmaAlpha) * ewmaBurnRatio + ewmaAlpha * obsCost, 0, 1.5, obsCost);
-        const dualGradient = obsCost - targetCostBudget + (is429OrOverload ? 0.25 : 0);
+        const dualGradient = obsCost - targetCostBudget;
         lambdaDual = clamp(lambdaDual * gamma + cfg.dualStepSize * dualGradient, 0, cfg.maxDual, 0);
         persist();
         return {
@@ -997,7 +1097,8 @@ export function inspectLastTurnToolSignals(activeContents = []) {
         try {
             serializedLen = JSON.stringify(resObj).length;
         }
-        catch {
+        catch (serErr) {
+            logSwallowed('cascade-routers:inspectLastTurnToolSignals', serErr);
             serializedLen = 200;
         }
         lastToolOutputChars += serializedLen;
@@ -1042,7 +1143,7 @@ export function classifyRoundStepRole({ round = 0, activeContents = [], traceSte
     const recentTraceErrs = Array.isArray(traceSteps)
         ? traceSteps.slice(-4).filter((t) => t?.status === 'error').length
         : 0;
-    const totalRecentErrs = Math.max(diag.recentErrorRounds, recentTraceErrs >= 2 ? 2 : 0);
+    const totalRecentErrs = diag.recentErrorRounds + recentTraceErrs;
     if (isFinalSynthesis) {
         return {
             stepRole: STEP_ROLES.AGGREGATION_SYNTHESIS,
@@ -1278,9 +1379,7 @@ export function createCscrRouter({ initialState = null, persistFn = null, nowFn 
             quotaPressure,
             diagnostics: roleMeta.diagnostics,
         });
-        const skipSet = skippedModels instanceof Set
-            ? skippedModels
-            : new Set(Array.isArray(skippedModels) ? skippedModels : []);
+        const skipSet = toStringSet(skippedModels);
         const candidates = [];
         const seen = new Set();
         for (const raw of [primaryModel, ...(Array.isArray(fallbackModels) ? fallbackModels : [])]) {
@@ -1427,8 +1526,4 @@ export function createCscrRouter({ initialState = null, persistFn = null, nowFn 
         reset,
     };
 }
-/**
- * Pure-ESM Gemini Key Cascade, Error Classifier, Persisted Cooldown Tracker,
- * and PILOT/ParetoBandit Proactive Quota-Paced Cascade Planner.
- */
 //# sourceMappingURL=cascade-routers.js.map

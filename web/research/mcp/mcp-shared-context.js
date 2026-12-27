@@ -10,6 +10,7 @@
  * Pure zero-dependency TypeScript (works identically in Node, Workers, and Browsers).
  */
 import { canonicalizeJson, sha256HexSync } from '../security/primitives.js';
+import { logSwallowed } from '../error-log.js';
 export const SCS_VERSION = 1;
 export const SCS_TOOL_NAME = 'scs_read';
 export const DEFAULT_SCS_MAX_ENTRIES = 128;
@@ -22,34 +23,34 @@ export const SCS_READ_TOOL_DECLARATION = {
     name: SCS_TOOL_NAME,
     description: 'Read or slice a payload stored in the Shared Context Store (`scs://...` pointer) returned from an offloaded MCP tool call, async task poll (`tasks/get`), or multi-agent handoff. Supports selective `jsonPath`, `startLine`..`endLine`, `fromRevision` delta diffs, or char windows without reloading full blobs.',
     parameters: {
-        type: 'OBJECT',
+        type: 'object',
         properties: {
             uri: {
-                type: 'STRING',
+                type: 'string',
                 description: 'Canonical `scs://<workspace>/<scope>/<key>` or `@v<rev>` pointer URI.',
             },
             jsonPath: {
-                type: 'STRING',
+                type: 'string',
                 description: 'Optional dot/bracket path or array slice (e.g. `result.items[0:5]`, `status`).',
             },
             startLine: {
-                type: 'INTEGER',
+                type: 'integer',
                 description: 'Optional 1-based start line for text slicing.',
             },
             endLine: {
-                type: 'INTEGER',
+                type: 'integer',
                 description: 'Optional 1-based end line for text slicing.',
             },
             fromRevision: {
-                type: 'INTEGER',
+                type: 'integer',
                 description: 'Optional earlier revision number to compute an incremental delta diff against.',
             },
             offsetChars: {
-                type: 'INTEGER',
+                type: 'integer',
                 description: 'Optional character offset (default 0).',
             },
             maxChars: {
-                type: 'INTEGER',
+                type: 'integer',
                 description: 'Maximum characters to return (default 12000, max 32000).',
             },
         },
@@ -75,6 +76,10 @@ function sanitizeSegment(raw = '', fallback = 'default', maxLen = 64) {
 function normalizeScope(raw = 'context') {
     const clean = String(raw || 'context').trim().toLowerCase();
     return VALID_SCOPES.has(clean) ? clean : 'context';
+}
+const UTF8_ENCODER = new TextEncoder();
+function utf8ByteLength(text) {
+    return text ? UTF8_ENCODER.encode(text).byteLength : 0;
 }
 function estimateTokensFromBytes(bytes) {
     const b = Math.max(0, Number(bytes) || 0);
@@ -121,6 +126,86 @@ export function parseScsUri(rawUri = '') {
         revision,
     };
 }
+function truncateArrayToFit(arr, maxChars) {
+    if (arr.length === 0)
+        return { items: [], truncated: false };
+    let lo = 0;
+    let hi = arr.length;
+    let best = 0;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const candidate = JSON.stringify({ _scsTruncated: true, totalItems: arr.length, retainedItems: mid, items: arr.slice(0, mid) });
+        if (candidate.length <= maxChars) {
+            best = mid;
+            lo = mid + 1;
+        }
+        else {
+            hi = mid - 1;
+        }
+    }
+    return { items: arr.slice(0, best), truncated: best < arr.length };
+}
+function serializeBoundedJson(value, maxChars) {
+    const pretty = JSON.stringify(value, null, 2);
+    if (pretty.length <= maxChars) {
+        return { serialized: pretty, parsedJson: value };
+    }
+    const compact = JSON.stringify(value);
+    if (compact.length <= maxChars) {
+        return { serialized: compact, parsedJson: value };
+    }
+    if (Array.isArray(value)) {
+        const fit = truncateArrayToFit(value, maxChars);
+        const wrapped = {
+            _scsTruncated: true,
+            totalItems: value.length,
+            retainedItems: fit.items.length,
+            items: fit.items,
+        };
+        const serialized = JSON.stringify(wrapped);
+        if (serialized.length <= maxChars) {
+            return { serialized, parsedJson: wrapped };
+        }
+    }
+    else if (value && typeof value === 'object') {
+        const valueObj = value;
+        const out = { _scsTruncated: true };
+        const keys = Object.keys(valueObj);
+        const budgetPerKey = Math.max(64, Math.floor((maxChars - 128) / Math.max(1, keys.length)));
+        let omittedKeys = 0;
+        for (const k of keys) {
+            const v = valueObj[k];
+            if (Array.isArray(v)) {
+                const fit = truncateArrayToFit(v, budgetPerKey);
+                out[k] = fit.items;
+                if (fit.truncated) {
+                    out[`_${k}TotalItems`] = v.length;
+                }
+            }
+            else if (typeof v === 'string' && v.length > budgetPerKey) {
+                out[k] = `${v.slice(0, Math.max(16, budgetPerKey - 16))}...`;
+            }
+            else {
+                out[k] = v;
+            }
+            if (JSON.stringify(out).length > maxChars - 64) {
+                delete out[k];
+                omittedKeys += 1;
+                out._scsOmittedKeys = omittedKeys;
+            }
+        }
+        const serialized = JSON.stringify(out);
+        if (serialized.length <= maxChars) {
+            return { serialized, parsedJson: out };
+        }
+    }
+    const fallback = {
+        _scsTruncated: true,
+        originalLength: compact.length,
+        preview: compact.slice(0, Math.max(64, maxChars - 160)),
+    };
+    return { serialized: JSON.stringify(fallback), parsedJson: fallback };
+}
 function serializePayload(payload) {
     if (typeof payload === 'string') {
         const trimmed = payload.trim();
@@ -129,9 +214,18 @@ function serializePayload(payload) {
             try {
                 parsedJson = JSON.parse(trimmed);
             }
-            catch {
+            catch (err) {
+                logSwallowed('mcp-shared-context.parse_string_json', err);
                 parsedJson = undefined;
             }
+        }
+        if (parsedJson !== undefined && payload.length > DEFAULT_SCS_MAX_PAYLOAD_CHARS) {
+            const bounded = serializeBoundedJson(parsedJson, DEFAULT_SCS_MAX_PAYLOAD_CHARS);
+            return {
+                serialized: bounded.serialized,
+                parsedJson: bounded.parsedJson,
+                digestInput: canonicalizeJson(parsedJson).slice(0, DEFAULT_SCS_MAX_PAYLOAD_CHARS),
+            };
         }
         const clamped = payload.slice(0, DEFAULT_SCS_MAX_PAYLOAD_CHARS);
         return {
@@ -144,19 +238,22 @@ function serializePayload(payload) {
         return { serialized: 'null', parsedJson: null, digestInput: 'null' };
     }
     let canonical = '';
-    let pretty = '';
+    let bounded;
     try {
         canonical = canonicalizeJson(payload);
-        pretty = JSON.stringify(payload, null, 2);
+        bounded = serializeBoundedJson(payload, DEFAULT_SCS_MAX_PAYLOAD_CHARS);
     }
-    catch {
+    catch (err) {
+        logSwallowed('mcp-shared-context.serialize_payload', err);
         canonical = String(payload);
-        pretty = canonical;
+        bounded = {
+            serialized: canonical.slice(0, DEFAULT_SCS_MAX_PAYLOAD_CHARS),
+            parsedJson: undefined,
+        };
     }
-    const clamped = pretty.slice(0, DEFAULT_SCS_MAX_PAYLOAD_CHARS);
     return {
-        serialized: clamped,
-        parsedJson: typeof payload === 'object' ? payload : undefined,
+        serialized: bounded.serialized,
+        parsedJson: typeof payload === 'object' ? bounded.parsedJson : undefined,
         digestInput: canonical.slice(0, DEFAULT_SCS_MAX_PAYLOAD_CHARS),
     };
 }
@@ -164,10 +261,11 @@ function buildPayloadSummary(serialized, parsedJson, status = '', maxLen = 180) 
     const prefix = status ? `[${clampStr(status, 32)}] ` : '';
     if (parsedJson && typeof parsedJson === 'object') {
         if (Array.isArray(parsedJson)) {
-            return clampStr(`${prefix}JSON array[${parsedJson.length}] (${serialized.length}B)`, maxLen);
+            return clampStr(`${prefix}JSON array[${parsedJson.length}] (${utf8ByteLength(serialized)}B)`, maxLen);
         }
-        const keys = Object.keys(parsedJson).slice(0, 6);
-        const msg = parsedJson.statusMessage || parsedJson.message || parsedJson.summary || '';
+        const rec = parsedJson;
+        const keys = Object.keys(rec).slice(0, 6);
+        const msg = rec.statusMessage || rec.message || rec.summary || '';
         const msgTxt = msg ? `: ${clampStr(msg, 90)}` : '';
         return clampStr(`${prefix}keys=[${keys.join(',')}]${msgTxt}`, maxLen);
     }
@@ -188,7 +286,7 @@ export function computeScsPayloadDelta(prevSerialized, nextSerialized, prevSha25
             changedFieldsPreview: {},
             addedLinesCount: 0,
             removedLinesCount: 0,
-            summary: `Initial snapshot stored (${nextSerialized.length}B, rev v${currentRevision}).`,
+            summary: `Initial snapshot stored (${utf8ByteLength(nextSerialized)}B, rev v${currentRevision}).`,
         };
     }
     if (prevSha256 === nextSha256) {
@@ -205,7 +303,7 @@ export function computeScsPayloadDelta(prevSerialized, nextSerialized, prevSha25
             changedFieldsPreview: {},
             addedLinesCount: 0,
             removedLinesCount: 0,
-            summary: `No state change since v${prevRevision} (${nextSerialized.length}B deduplicated).`,
+            summary: `No state change since v${prevRevision} (${utf8ByteLength(nextSerialized)}B deduplicated).`,
         };
     }
     let prevJson = null;
@@ -218,7 +316,9 @@ export function computeScsPayloadDelta(prevSerialized, nextSerialized, prevSha25
             nextJson = n;
         }
     }
-    catch { }
+    catch (err) {
+        logSwallowed('mcp-shared-context.delta_json_parse', err);
+    }
     if (prevJson && nextJson) {
         const prevKeys = new Set(Object.keys(prevJson));
         const nextKeys = new Set(Object.keys(nextJson));
@@ -305,7 +405,8 @@ function extractScsJsonPath(input, jsonPath = '') {
     try {
         root = JSON.parse(input);
     }
-    catch {
+    catch (err) {
+        logSwallowed('mcp-shared-context.json_path_parse', err);
         return { ok: false, error: 'SCS entry payload is not valid JSON for jsonPath extraction.' };
     }
     const tokenRe = /([^[.\]]+)|\[([^\]]+)\]/g;
@@ -346,18 +447,24 @@ function extractScsJsonPath(input, jsonPath = '') {
             if (seg.key === '__proto__' || seg.key === 'constructor' || seg.key === 'prototype') {
                 return { ok: false, error: `Forbidden prototype key "${seg.key}" in jsonPath "${pathStr}".` };
             }
-            if (typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, seg.key)) {
+            if (typeof cur !== 'object') {
+                return { ok: false, error: `Property "${seg.key}" not found at "${pathStr}".` };
+            }
+            const obj = cur;
+            if (!Object.prototype.hasOwnProperty.call(obj, seg.key)) {
+                const resField = obj.result;
                 if (i === 0 &&
-                    Object.prototype.hasOwnProperty.call(cur, 'result') &&
-                    cur.result &&
-                    typeof cur.result === 'object' &&
-                    Object.prototype.hasOwnProperty.call(cur.result, seg.key)) {
-                    cur = cur.result[seg.key];
+                    Object.prototype.hasOwnProperty.call(obj, 'result') &&
+                    resField &&
+                    typeof resField === 'object' &&
+                    !Array.isArray(resField) &&
+                    Object.prototype.hasOwnProperty.call(resField, seg.key)) {
+                    cur = resField[seg.key];
                     continue;
                 }
                 return { ok: false, error: `Property "${seg.key}" not found at "${pathStr}".` };
             }
-            cur = cur[seg.key];
+            cur = obj[seg.key];
         }
         else if (seg.kind === 'index') {
             if (!Array.isArray(cur))
@@ -392,6 +499,7 @@ export function createSharedContextStore({ workspaceId = 'default', maxEntries =
     const maxCap = Math.max(8, Math.min(512, Number(maxEntries) || DEFAULT_SCS_MAX_ENTRIES));
     const maxRevCap = Math.max(2, Math.min(24, Number(maxRevisionsPerKey) || DEFAULT_SCS_MAX_REVISIONS_PER_KEY));
     const entries = new Map();
+    const entryCounters = new Map();
     const counters = {
         writesCount: 0,
         dedupHits: 0,
@@ -401,6 +509,23 @@ export function createSharedContextStore({ workspaceId = 'default', maxEntries =
         readsCount: 0,
         totalOriginalBytes: 0,
         totalPointerBytes: 0,
+    };
+    const getOrCreateEntryCounter = (compositeKey) => {
+        let ec = entryCounters.get(compositeKey);
+        if (!ec) {
+            ec = {
+                writesCount: 0,
+                dedupHits: 0,
+                pollPayloadsOffloaded: 0,
+                pollDeltaHits: 0,
+                pollUnchangedHits: 0,
+                readsCount: 0,
+                totalOriginalBytes: 0,
+                totalPointerBytes: 0,
+            };
+            entryCounters.set(compositeKey, ec);
+        }
+        return ec;
     };
     if (initialSnapshot && typeof initialSnapshot === 'object' && initialSnapshot.entries) {
         const rawOrder = Array.isArray(initialSnapshot.order) ? initialSnapshot.order : Object.keys(initialSnapshot.entries);
@@ -468,8 +593,21 @@ export function createSharedContextStore({ workspaceId = 'default', maxEntries =
             try {
                 onMutate(exportSnapshot());
             }
-            catch { }
+            catch (err) {
+                logSwallowed('mcp-shared-context.on_mutate', err);
+            }
         }
+    };
+    const resetCounters = () => {
+        entryCounters.clear();
+        counters.writesCount = 0;
+        counters.dedupHits = 0;
+        counters.pollPayloadsOffloaded = 0;
+        counters.pollDeltaHits = 0;
+        counters.pollUnchangedHits = 0;
+        counters.readsCount = 0;
+        counters.totalOriginalBytes = 0;
+        counters.totalPointerBytes = 0;
     };
     const setLruEntry = (compositeKey, rec) => {
         entries.delete(compositeKey);
@@ -479,6 +617,7 @@ export function createSharedContextStore({ workspaceId = 'default', maxEntries =
             if (oldest === undefined)
                 break;
             entries.delete(oldest);
+            entryCounters.delete(oldest);
         }
     };
     const write = (rawKey, payload, meta = {}) => {
@@ -488,9 +627,12 @@ export function createSharedContextStore({ workspaceId = 'default', maxEntries =
         const baseUri = buildScsUri({ workspaceId: cleanWs, scope, entryKey });
         const { serialized, parsedJson, digestInput } = serializePayload(payload);
         const sha256 = sha256HexSync(digestInput);
-        const bytes = serialized.length;
+        const bytes = utf8ByteLength(serialized);
         const nowIso = new Date().toISOString();
-        const status = clampStr(meta.status || (parsedJson?.status ?? ''), 48);
+        const parsedObj = parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)
+            ? parsedJson
+            : null;
+        const status = clampStr(meta.status || (parsedObj?.status ?? ''), 48);
         const summary = buildPayloadSummary(serialized, parsedJson, status);
         let existing = entries.get(compositeKey) || null;
         const prevRev = existing?.revisions[existing.revisions.length - 1] || null;
@@ -624,7 +766,7 @@ export function createSharedContextStore({ workspaceId = 'default', maxEntries =
             status: pointer.status,
             delta: pointer.delta.summary,
         });
-        pointer.pointerBytes = compactPointerStr.length;
+        pointer.pointerBytes = utf8ByteLength(compactPointerStr);
         counters.writesCount += 1;
         if (dedupHit)
             counters.dedupHits += 1;
@@ -637,6 +779,19 @@ export function createSharedContextStore({ workspaceId = 'default', maxEntries =
         }
         counters.totalOriginalBytes += bytes;
         counters.totalPointerBytes += pointer.pointerBytes;
+        const ec = getOrCreateEntryCounter(compositeKey);
+        ec.writesCount += 1;
+        if (dedupHit)
+            ec.dedupHits += 1;
+        if (scope === 'task_poll') {
+            ec.pollPayloadsOffloaded += 1;
+            if (unchanged)
+                ec.pollUnchangedHits += 1;
+            else if (currentRevNum > 1)
+                ec.pollDeltaHits += 1;
+        }
+        ec.totalOriginalBytes += bytes;
+        ec.totalPointerBytes += pointer.pointerBytes;
         const bytesSaved = Math.max(0, bytes - pointer.pointerBytes);
         emitMutate();
         return {
@@ -654,26 +809,27 @@ export function createSharedContextStore({ workspaceId = 'default', maxEntries =
     const findEntry = (uriOrKey = '') => {
         const clean = String(uriOrKey || '').trim();
         if (!clean)
-            return { entry: null, requestedRev: null, error: 'Missing scs:// URI or key.' };
+            return { key: '', entry: null, requestedRev: null, error: 'Missing scs:// URI or key.' };
         if (clean.toLowerCase().startsWith('scs://')) {
             const parsed = parseScsUri(clean);
             if (!parsed.ok)
-                return { entry: null, requestedRev: null, error: parsed.error };
+                return { key: '', entry: null, requestedRev: null, error: parsed.error };
             const compositeKey = `${parsed.scope}/${parsed.entryKey}`;
             const hit = entries.get(compositeKey) || null;
             if (!hit)
-                return { entry: null, requestedRev: parsed.revision, error: `SCS entry "${parsed.uri}" not found.` };
-            return { entry: hit, requestedRev: parsed.revision };
+                return { key: '', entry: null, requestedRev: parsed.revision, error: `SCS entry "${parsed.uri}" not found.` };
+            return { key: compositeKey, entry: hit, requestedRev: parsed.revision };
         }
         for (const sc of VALID_SCOPES) {
-            const candidate = entries.get(`${sc}/${sanitizeSegment(clean, clean, 96)}`);
+            const compositeKey = `${sc}/${sanitizeSegment(clean, clean, 96)}`;
+            const candidate = entries.get(compositeKey);
             if (candidate)
-                return { entry: candidate, requestedRev: null };
+                return { key: compositeKey, entry: candidate, requestedRev: null };
         }
         const direct = entries.get(clean) || null;
         return direct
-            ? { entry: direct, requestedRev: null }
-            : { entry: null, requestedRev: null, error: `SCS key "${clean}" not found.` };
+            ? { key: clean, entry: direct, requestedRev: null }
+            : { key: '', entry: null, requestedRev: null, error: `SCS key "${clean}" not found.` };
     };
     const read = (uriOrKey, opts = {}) => {
         const found = findEntry(uriOrKey);
@@ -696,7 +852,13 @@ export function createSharedContextStore({ workspaceId = 'default', maxEntries =
         if (!revRec) {
             return { ok: false, error: `Revision v${revNum} not retained in SCS for "${rec.uri}".` };
         }
+        // Promote on read so Map iteration order reflects true LRU eviction (SCS-03).
+        if (found.key && entries.has(found.key)) {
+            entries.delete(found.key);
+            entries.set(found.key, rec);
+        }
         counters.readsCount += 1;
+        getOrCreateEntryCounter(found.key || `${rec.scope}/${rec.entryKey}`).readsCount += 1;
         let deltaFromRev = null;
         if (Number.isInteger(opts.fromRevision) && Number(opts.fromRevision) > 0) {
             const baseRev = rec.revisions.find(r => r.revision === Number(opts.fromRevision));
@@ -853,16 +1015,31 @@ export function createSharedContextStore({ workspaceId = 'default', maxEntries =
                 continue;
             entries.delete(k);
             removed += 1;
+            if (cleanScope) {
+                const ec = entryCounters.get(k);
+                if (ec) {
+                    counters.writesCount = Math.max(0, counters.writesCount - ec.writesCount);
+                    counters.dedupHits = Math.max(0, counters.dedupHits - ec.dedupHits);
+                    counters.pollPayloadsOffloaded = Math.max(0, counters.pollPayloadsOffloaded - ec.pollPayloadsOffloaded);
+                    counters.pollDeltaHits = Math.max(0, counters.pollDeltaHits - ec.pollDeltaHits);
+                    counters.pollUnchangedHits = Math.max(0, counters.pollUnchangedHits - ec.pollUnchangedHits);
+                    counters.readsCount = Math.max(0, counters.readsCount - ec.readsCount);
+                    counters.totalOriginalBytes = Math.max(0, counters.totalOriginalBytes - ec.totalOriginalBytes);
+                    counters.totalPointerBytes = Math.max(0, counters.totalPointerBytes - ec.totalPointerBytes);
+                    entryCounters.delete(k);
+                }
+                else {
+                    // Fallback for entries restored from a snapshot without per-entry counters (SCS-02).
+                    const revBytes = rec.revisions.reduce((sum, r) => sum + (Number(r.bytes) || 0), 0);
+                    counters.writesCount = Math.max(0, counters.writesCount - Math.max(0, Number(rec.hitCount) || 0));
+                    counters.pollPayloadsOffloaded = Math.max(0, counters.pollPayloadsOffloaded - Math.max(0, Number(rec.pollCount) || 0));
+                    counters.pollUnchangedHits = Math.max(0, counters.pollUnchangedHits - Math.max(0, Number(rec.unchangedPollCount) || 0));
+                    counters.totalOriginalBytes = Math.max(0, counters.totalOriginalBytes - revBytes);
+                }
+            }
         }
-        if (!cleanScope) {
-            counters.writesCount = 0;
-            counters.dedupHits = 0;
-            counters.pollPayloadsOffloaded = 0;
-            counters.pollDeltaHits = 0;
-            counters.pollUnchangedHits = 0;
-            counters.readsCount = 0;
-            counters.totalOriginalBytes = 0;
-            counters.totalPointerBytes = 0;
+        if (!cleanScope || entries.size === 0) {
+            resetCounters();
         }
         emitMutate();
         return { ok: true, removed };

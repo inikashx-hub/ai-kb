@@ -37,6 +37,10 @@ export declare function shermanMorrisonRankOneUpdate(invMatrix: number[], vec: n
  * Exact Gauss-Jordan linear solve for small d x d (d = 8) SPD matrices.
  */
 export declare function solveLinearSystem(A: number[], b: number[]): number[];
+/**
+ * Exact Gauss-Jordan inversion for small d x d (d = 8) SPD matrices.
+ */
+export declare function invertSpdMatrix(A: number[], dim: number, regLambda?: number): number[];
 export declare function normalizeModelTierInfo(model: string, catalog?: PilotArmDefinition[]): PilotArmDefinition;
 export interface QuotaPressureSnapshot {
     pressure: number;

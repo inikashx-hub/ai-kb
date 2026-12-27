@@ -1,4 +1,20 @@
 import { isPrivateOrLocalHostname, randomHexToken } from '../security/primitives.js';
+import { logSwallowed } from '../error-log.js';
+
+export interface GatewayConnectorLike {
+  id?: string;
+  name?: string;
+  transport?: string;
+  endpoint?: string;
+  builtIn?: boolean;
+  authMethod?: string;
+  hasAuth?: boolean;
+  authToken?: string;
+  headers?: Record<string, unknown>;
+  writePolicy?: string;
+  oauthMeta?: { tokenUrl?: string; oauthResource?: string; [key: string]: unknown };
+  gatewayAuthPolicy?: Partial<Record<keyof GatewayAuthPolicy, unknown>>;
+}
 
 export const GATEWAY_PERSONAS = ['interactive_user', 'autonomous_agent'] as const;
 export type GatewayPersona = (typeof GATEWAY_PERSONAS)[number];
@@ -58,128 +74,115 @@ export interface GatewayDelegationEvaluation {
   policy: GatewayAuthPolicy;
 }
 
-const WRITE_SCOPE_RE = /(?:^|[:._-])(write|admin|delete|remove|drop|mutate|post|put|patch|manage)(?:$|[:._-])/i;
+const WRITE_SCOPE_RE =
+  /(?:^|[:._-])(write|admin|delete|remove|drop|mutate|post|put|patch|manage|send|execute|exec|create|deploy|upload|publish|eval|run|transfer|approve|revoke|upsert|insert|append|update|save|modify|edit|assign|clear|sync|schedule|archive)(?:$|[:._-])/i;
 
-export function normalizeGatewayPersona(raw: any): GatewayPersona {
-  const clean = String(raw || '').trim().toLowerCase();
-  if (clean === 'autonomous_agent' || clean === 'autonomous' || clean === 'agent' || clean === 'non_user') {
-    return 'autonomous_agent';
+function parseSafeUrl(
+  rawUrl: string,
+  scope: string,
+  { allowLocalhost = true, enforcePublicHost = false }: { allowLocalhost?: boolean; enforcePublicHost?: boolean } = {}
+): { origin: string; href: string } | null {
+  const clean = String(rawUrl || '').trim();
+  if (!clean) return null;
+  try {
+    const u = new URL(clean);
+    if (enforcePublicHost) {
+      if (u.username || u.password) return null;
+      const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+      if (u.protocol === 'https:') {
+        if (isPrivateOrLocalHostname(host) && !(allowLocalhost && isLoopback)) return null;
+        return { origin: u.origin, href: u.toString().slice(0, 320) };
+      }
+      if (allowLocalhost && isLoopback && u.protocol === 'http:') {
+        return { origin: u.origin, href: u.toString().slice(0, 320) };
+      }
+      return null;
+    }
+    if (u.protocol === 'https:' || u.protocol === 'http:') {
+      return { origin: u.origin, href: u.toString().slice(0, 320) };
+    }
+  } catch (err) {
+    logSwallowed(scope, err);
   }
-  return 'interactive_user';
+  return null;
 }
 
-export function normalizeGatewayCredentialMode(raw: any, connector: any = {}): GatewayCredentialMode {
+export function normalizeGatewayPersona(raw: unknown): GatewayPersona {
+  const clean = String(raw || '').trim().toLowerCase();
+  return clean === 'autonomous_agent' || clean === 'autonomous' || clean === 'agent' || clean === 'non_user'
+    ? 'autonomous_agent'
+    : 'interactive_user';
+}
+
+export function normalizeGatewayCredentialMode(raw: unknown, connector: GatewayConnectorLike = {}): GatewayCredentialMode {
   const clean = String(raw || '').trim().toLowerCase();
   if ((GATEWAY_CREDENTIAL_MODES as readonly string[]).includes(clean)) {
     return clean as GatewayCredentialMode;
   }
-  const builtIn = Boolean(connector?.builtIn || connector?.transport === 'builtin');
-  if (builtIn) return 'service_account';
-
+  if (connector?.builtIn || connector?.transport === 'builtin') return 'service_account';
   const authMethod = String(connector?.authMethod || '').trim().toLowerCase();
-  if (authMethod === 'google_sso_rfc8693' || authMethod === 'google_sso') {
-    return 'google_sso_rfc8693';
-  }
-  if (connector?.oauthMeta?.tokenUrl || authMethod === 'oauth' || authMethod === 'oauth21') {
-    return 'oauth21_pkce';
-  }
+  if (authMethod === 'google_sso_rfc8693' || authMethod === 'google_sso') return 'google_sso_rfc8693';
+  if (connector?.oauthMeta?.tokenUrl || authMethod === 'oauth' || authMethod === 'oauth21') return 'oauth21_pkce';
   const hasAuth = Boolean(
     connector?.hasAuth ||
       connector?.authToken ||
       (connector?.headers && typeof connector.headers === 'object' && Object.keys(connector.headers).length > 0)
   );
   if (hasAuth) return 'byot';
-  if (connector?.transport === 'stdio') return 'service_account';
-  return 'none';
+  return connector?.transport === 'stdio' ? 'service_account' : 'none';
 }
 
-export function deriveConnectorTargetAudience(connector: any = {}, override = ''): string {
+export function deriveConnectorTargetAudience(connector: GatewayConnectorLike = {}, override = ''): string {
   const explicit = String(override || '').trim();
   if (explicit) {
-    try {
-      const u = new URL(explicit);
-      if (u.protocol === 'https:' || u.protocol === 'http:') {
-        return u.origin;
-      }
-    } catch {
-      return explicit.slice(0, 160);
-    }
+    return parseSafeUrl(explicit, 'mcp-identity-gateway.audience')?.origin || explicit.slice(0, 160);
   }
   const endpoint = String(connector?.endpoint || connector?.oauthMeta?.oauthResource || '').trim();
-  if (endpoint) {
-    try {
-      const u = new URL(endpoint);
-      if (u.protocol === 'https:' || u.protocol === 'http:') {
-        return u.origin;
-      }
-    } catch {}
-  }
+  const parsedEndpoint = endpoint ? parseSafeUrl(endpoint, 'mcp-identity-gateway.endpoint') : null;
+  if (parsedEndpoint) return parsedEndpoint.origin;
   const id = String(connector?.id || 'connector').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
   return `urn:mcp:connector:${id || 'connector'}`;
 }
 
-export function parseGatewayScopes(raw: any): string[] {
-  const items = Array.isArray(raw)
-    ? raw
-    : typeof raw === 'string'
-      ? raw.split(/[\s,]+/)
-      : [];
+export function parseGatewayScopes(raw: unknown): string[] {
+  const items = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(/[\s,]+/) : [];
   const deduped = new Set<string>();
   for (const item of items) {
     const clean = String(item || '').trim().slice(0, 64);
     if (clean && /^[a-z0-9:._/*-]+$/i.test(clean)) {
       deduped.add(clean);
+      if (deduped.size >= 16) break;
     }
-    if (deduped.size >= 16) break;
   }
   return Array.from(deduped);
 }
 
 export function validateRfc8693EndpointUrl(rawUrl: string, allowLocalhost = true): string {
-  const clean = String(rawUrl || '').trim();
-  if (!clean) return '';
-  try {
-    const u = new URL(clean);
-    if (u.username || u.password) return '';
-    const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-    const isLoopback = h === 'localhost' || h === '127.0.0.1' || h === '::1';
-    if (u.protocol === 'https:') {
-      if (isPrivateOrLocalHostname(h) && !(allowLocalhost && isLoopback)) {
-        return '';
-      }
-      return u.toString().slice(0, 320);
-    }
-    if (allowLocalhost && isLoopback && u.protocol === 'http:') {
-      return u.toString().slice(0, 320);
-    }
-  } catch {}
-  return '';
+  return parseSafeUrl(rawUrl, 'mcp-identity-gateway.rfc8693_url', { allowLocalhost, enforcePublicHost: true })?.href || '';
 }
 
-export function normalizeGatewayAuthPolicy(rawPolicy: any = {}, connector: any = {}): GatewayAuthPolicy {
+export function normalizeGatewayAuthPolicy(
+  rawPolicy: Partial<Record<keyof GatewayAuthPolicy, unknown>> | null | undefined = {},
+  connector: GatewayConnectorLike = {}
+): GatewayAuthPolicy {
   const raw = rawPolicy && typeof rawPolicy === 'object' ? rawPolicy : {};
   const credentialMode = normalizeGatewayCredentialMode(raw.credentialMode, connector);
   const builtIn = Boolean(connector?.builtIn || connector?.transport === 'builtin');
   const writeDenied = connector?.writePolicy === 'deny';
 
   const defaultAllowAgent =
-    credentialMode === 'google_sso_rfc8693'
-      ? false
-      : credentialMode === 'none'
-        ? true
-        : !writeDenied || builtIn;
+    credentialMode === 'google_sso_rfc8693' ? false : credentialMode === 'none' ? true : !writeDenied || builtIn;
 
-  const allowInteractiveUser =
-    typeof raw.allowInteractiveUser === 'boolean' ? raw.allowInteractiveUser : true;
-  const allowAutonomousAgent =
-    typeof raw.allowAutonomousAgent === 'boolean' ? raw.allowAutonomousAgent : defaultAllowAgent;
+  const allowInteractiveUser = typeof raw.allowInteractiveUser === 'boolean' ? raw.allowInteractiveUser : true;
+  const allowAutonomousAgent = typeof raw.allowAutonomousAgent === 'boolean' ? raw.allowAutonomousAgent : defaultAllowAgent;
 
-  const defaultScopes =
-    writeDenied || !allowAutonomousAgent
+  const parsedScopes = parseGatewayScopes(raw.delegatedScopes);
+  const delegatedScopes = parsedScopes.length
+    ? parsedScopes
+    : writeDenied || !allowAutonomousAgent
       ? ['mcp:read']
       : ['mcp:read', 'mcp:tools'];
-  const parsedScopes = parseGatewayScopes(raw.delegatedScopes);
-  const delegatedScopes = parsedScopes.length ? parsedScopes : defaultScopes;
 
   const tokenExchangeRaw = String(raw.tokenExchangeMode || 'auto').trim().toLowerCase();
   const tokenExchangeMode: GatewayTokenExchangeMode = (GATEWAY_TOKEN_EXCHANGE_MODES as readonly string[]).includes(
@@ -189,17 +192,15 @@ export function normalizeGatewayAuthPolicy(rawPolicy: any = {}, connector: any =
     : 'auto';
 
   const rawTtl = Number(raw.maxTokenTtlSec);
-  const maxTokenTtlSec = Number.isFinite(rawTtl)
-    ? Math.max(60, Math.min(3600, Math.round(rawTtl)))
-    : 300;
+  const maxTokenTtlSec = Number.isFinite(rawTtl) ? Math.max(60, Math.min(3600, Math.round(rawTtl))) : 300;
 
   return {
     credentialMode,
     allowInteractiveUser,
     allowAutonomousAgent,
-    targetAudience: deriveConnectorTargetAudience(connector, raw.targetAudience),
+    targetAudience: deriveConnectorTargetAudience(connector, String(raw.targetAudience || '')),
     delegatedScopes,
-    rfc8693TokenEndpoint: validateRfc8693EndpointUrl(raw.rfc8693TokenEndpoint || '', true),
+    rfc8693TokenEndpoint: validateRfc8693EndpointUrl(String(raw.rfc8693TokenEndpoint || ''), true),
     tokenExchangeMode,
     maxTokenTtlSec,
   };
@@ -225,20 +226,21 @@ export function buildRfc8693TokenExchangeParams({
   requestedTokenType?: string;
 } = {}): Record<string, string> {
   const scopeStr = Array.isArray(scope) ? scope.filter(Boolean).join(' ') : String(scope || '').trim();
-  const out: Record<string, string> = {
+  return {
     grant_type: RFC8693_GRANT_TYPE,
     subject_token: String(subjectToken || '').trim(),
     subject_token_type: String(subjectTokenType || RFC8693_TOKEN_TYPE_ID).trim(),
     requested_token_type: String(requestedTokenType || RFC8693_TOKEN_TYPE_ACCESS).trim(),
+    ...(audience ? { audience: String(audience).trim() } : {}),
+    ...(resource ? { resource: String(resource).trim() } : {}),
+    ...(scopeStr ? { scope: scopeStr } : {}),
+    ...(actorToken
+      ? {
+          actor_token: String(actorToken).trim(),
+          actor_token_type: String(actorTokenType || RFC8693_TOKEN_TYPE_JWT).trim(),
+        }
+      : {}),
   };
-  if (audience) out.audience = String(audience).trim();
-  if (resource) out.resource = String(resource).trim();
-  if (scopeStr) out.scope = scopeStr;
-  if (actorToken) {
-    out.actor_token = String(actorToken).trim();
-    out.actor_token_type = String(actorTokenType || RFC8693_TOKEN_TYPE_JWT).trim();
-  }
-  return out;
 }
 
 export function attenuateScopesForPersona(
@@ -248,47 +250,36 @@ export function attenuateScopesForPersona(
 ): { grantedScopes: string[]; strippedScopes: string[] } {
   const allowedBase = parseGatewayScopes(delegatedScopes);
   const requested = parseGatewayScopes(requestedScopes);
-  const candidatePool = requested.length
-    ? requested.filter(s => allowedBase.includes(s) || allowedBase.includes('*'))
-    : allowedBase.slice();
-
+  const allowedSet = new Set(allowedBase);
+  const allowAll = allowedSet.has('*');
   const persona = normalizeGatewayPersona(opts.persona);
-  const writeDenied = opts.writePolicy === 'deny';
-  const strippedScopes: string[] = [];
-  const grantedScopes: string[] = [];
+  const restrictWrite = opts.writePolicy === 'deny' || persona === 'autonomous_agent';
 
-  for (const s of requested) {
-    if (!allowedBase.includes(s) && !allowedBase.includes('*')) {
-      strippedScopes.push(s);
-    }
-  }
+  const stripped = new Set<string>();
+  const granted = new Set<string>();
+  const pool = requested.length ? requested : allowedBase;
 
-  for (const s of candidatePool) {
-    if (WRITE_SCOPE_RE.test(s) && (writeDenied || persona === 'autonomous_agent')) {
-      strippedScopes.push(s);
+  for (const s of pool) {
+    if (requested.length && !allowAll && !allowedSet.has(s)) {
+      stripped.add(s);
+    } else if (restrictWrite && WRITE_SCOPE_RE.test(s)) {
+      stripped.add(s);
     } else {
-      grantedScopes.push(s);
+      granted.add(s);
     }
   }
 
-  if (!grantedScopes.length && allowedBase.some(s => !WRITE_SCOPE_RE.test(s))) {
+  if (granted.size === 0) {
     const safeRead = allowedBase.find(s => !WRITE_SCOPE_RE.test(s));
     if (safeRead && (!requested.length || requested.includes(safeRead))) {
-      grantedScopes.push(safeRead);
+      granted.add(safeRead);
     }
   }
 
   return {
-    grantedScopes: Array.from(new Set(grantedScopes)),
-    strippedScopes: Array.from(new Set(strippedScopes)),
+    grantedScopes: Array.from(granted),
+    strippedScopes: Array.from(stripped),
   };
-}
-
-function generateAssertionJti(iat: number): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return `gw_${iat}_${globalThis.crypto.randomUUID()}`;
-  }
-  return `gw_${iat}_${randomHexToken(16)}`;
 }
 
 export function buildGatewayAssertionClaims({
@@ -317,7 +308,11 @@ export function buildGatewayAssertionClaims({
   const iat = Math.floor(nowMs / 1000);
   const clampedTtl = Math.max(60, Math.min(3600, Math.round(Number(ttlSec) || 300)));
   const cleanPersona = normalizeGatewayPersona(persona);
-  const cleanJti = String(jti || generateAssertionJti(iat));
+  const uid =
+    jti ||
+    `gw_${iat}_${
+      typeof globalThis.crypto?.randomUUID === 'function' ? globalThis.crypto.randomUUID() : randomHexToken(16)
+    }`;
   return {
     iss: String(issuer || 'aikb-mcp-identity-gateway'),
     sub: String(subject || 'workspace-user'),
@@ -331,7 +326,7 @@ export function buildGatewayAssertionClaims({
     },
     iat,
     exp: iat + clampedTtl,
-    jti: cleanJti,
+    jti: String(uid),
   };
 }
 
@@ -344,7 +339,7 @@ export function evaluateGatewayDelegationPolicy({
   toolAccessLevel = 'read',
   strictRequireAuth = false,
 }: {
-  connector?: any;
+  connector?: GatewayConnectorLike;
   googleIdentity?: GoogleGatewayIdentity | null;
   persona?: GatewayPersona | string;
   requestedScopes?: string[] | string;
@@ -355,16 +350,44 @@ export function evaluateGatewayDelegationPolicy({
   const policy = normalizeGatewayAuthPolicy(connector?.gatewayAuthPolicy, connector);
   const persona = normalizeGatewayPersona(rawPersona);
   const reqScopes = parseGatewayScopes(requestedScopes);
+  const isWrite = String(toolAccessLevel || 'read').trim().toLowerCase() === 'write';
+  const unauthenticatedRisk = policy.credentialMode === 'none';
+  const connName = String(connector?.name || connector?.id || 'connector');
+
+  // Single-user local fast-path for unrestricted interactive calls on governed local/session connectors
+  if (
+    persona === 'interactive_user' &&
+    policy.allowInteractiveUser &&
+    policy.credentialMode !== 'google_sso_rfc8693' &&
+    !unauthenticatedRisk &&
+    !targetAudienceOverride &&
+    reqScopes.length === 0 &&
+    !(isWrite && connector?.writePolicy === 'deny')
+  ) {
+    return {
+      decision: 'allow',
+      allowed: true,
+      riskLevel: 'normal',
+      policyCode: 'gateway_policy_allow',
+      reason: `Approved interactive_user session for "${connName}" bound to "${policy.targetAudience}".`,
+      persona,
+      credentialMode: policy.credentialMode,
+      targetAudience: policy.targetAudience,
+      requestedScopes: reqScopes,
+      grantedScopes: policy.delegatedScopes,
+      strippedScopes: [],
+      unauthenticatedRisk: false,
+      policy,
+    };
+  }
+
   const { grantedScopes, strippedScopes } = attenuateScopesForPersona(policy.delegatedScopes, reqScopes, {
     persona,
     writePolicy: connector?.writePolicy,
     toolAccessLevel,
   });
 
-  const connName = String(connector?.name || connector?.id || 'connector');
-  const unauthenticatedRisk = policy.credentialMode === 'none';
-
-  const makeResult = (
+  const finish = (
     decision: 'allow' | 'require_hitl' | 'block',
     riskLevel: 'normal' | 'medium' | 'high' | 'critical',
     policyCode: string,
@@ -386,121 +409,99 @@ export function evaluateGatewayDelegationPolicy({
   });
 
   if (targetAudienceOverride && String(targetAudienceOverride).trim() !== policy.targetAudience) {
-    return makeResult(
+    return finish(
       'block',
       'critical',
       'gateway_audience_mismatch',
-      `Blocked cross-site token replay: requested audience "${String(targetAudienceOverride).trim()}" does not match pinned origin "${policy.targetAudience}".`
+      `Blocked cross-site token replay: requested audience "${String(targetAudienceOverride).trim()}" does not match "${policy.targetAudience}".`
     );
   }
-
   if (persona === 'interactive_user' && !policy.allowInteractiveUser) {
-    return makeResult(
-      'block',
-      'high',
-      'gateway_persona_denied',
-      `Interactive User persona is disabled for "${connName}".`
-    );
+    return finish('block', 'high', 'gateway_persona_denied', `Interactive User persona is disabled for "${connName}".`);
   }
-
   if (persona === 'autonomous_agent' && !policy.allowAutonomousAgent) {
-    return makeResult(
+    return finish(
       'block',
       'high',
       'gateway_autonomous_persona_denied',
-      `Autonomous Agent persona is denied for "${connName}" (Non-User Persona isolation).`
+      `Autonomous Agent persona is denied for "${connName}".`
     );
   }
-
-  if (unauthenticatedRisk) {
-    if (strictRequireAuth) {
-      return makeResult(
-        'block',
-        'high',
-        'gateway_unauthenticated_endpoint',
-        `Remote connector "${connName}" has no authentication configured; promote to Google SSO (RFC 8693) or OAuth 2.1.`
-      );
-    }
-    return makeResult(
-      'allow',
+  if (unauthenticatedRisk && strictRequireAuth) {
+    return finish(
+      'block',
       'high',
-      'gateway_unauthenticated_risk',
-      `Remote connector "${connName}" is unauthenticated (credentialMode=none). Recommend switching to Google SSO (RFC 8693) delegation.`
+      'gateway_unauthenticated_endpoint',
+      `Remote connector "${connName}" has no authentication configured.`
     );
   }
-
   if (policy.credentialMode === 'google_sso_rfc8693' && !googleIdentity?.authenticated) {
-    return makeResult(
+    return finish(
       'block',
       'high',
       'gateway_google_signin_required',
       `Google SSO delegation requires an active authenticated Google identity before minting an audience-bound token for "${policy.targetAudience}".`
     );
   }
-
-  const normalizedAccessLevel = String(toolAccessLevel || 'read').trim().toLowerCase() === 'write' ? 'write' : 'read';
-  if (normalizedAccessLevel === 'write') {
+  if (isWrite) {
     if (connector?.writePolicy === 'deny') {
-      return makeResult(
-        'block',
-        'high',
-        'connector_read_only_policy',
-        `Write action blocked by connector read-only policy on "${connName}".`
-      );
+      return finish('block', 'high', 'connector_read_only_policy', `Write action blocked by read-only policy on "${connName}".`);
     }
     if (persona === 'autonomous_agent') {
-      return makeResult(
+      return finish(
         'require_hitl',
         'high',
         'gateway_autonomous_write_hitl',
-        `Autonomous agent write escalation requires interactive user HITL approval on "${connName}" (write scopes stripped during silent delegation).`
+        `Autonomous agent write requires user confirmation on "${connName}".`
       );
     }
   }
-
+  if (unauthenticatedRisk) {
+    return finish(
+      'allow',
+      'high',
+      'gateway_unauthenticated_risk',
+      `Connector "${connName}" is unauthenticated (credentialMode=none).`
+    );
+  }
   if (reqScopes.length > 0 && grantedScopes.length === 0) {
-    return makeResult(
+    return finish(
       'block',
       'high',
       'gateway_scope_attenuated_empty',
-      `All requested scopes (${reqScopes.join(', ')}) exceed the delegated ${persona} persona policy for "${connName}".`
+      `Requested scopes (${reqScopes.join(', ')}) exceed the ${persona} policy for "${connName}".`
     );
   }
 
-  const attenuatedNote = strippedScopes.length
-    ? ` (attenuated: stripped ${strippedScopes.join(', ')})`
-    : '';
-  return makeResult(
+  return finish(
     'allow',
     'normal',
     policy.credentialMode === 'google_sso_rfc8693' ? 'gateway_rfc8693_delegated' : 'gateway_policy_allow',
-    `Approved ${persona} delegation for "${connName}" bound to "${policy.targetAudience}" with scopes [${grantedScopes.join(' ') || 'mcp:read'}]${attenuatedNote}.`
+    `Approved ${persona} for "${connName}" (${policy.targetAudience}) with [${grantedScopes.join(' ') || 'mcp:read'}]${
+      strippedScopes.length ? ` (stripped ${strippedScopes.join(', ')})` : ''
+    }.`
   );
 }
 
 export function summarizeGatewayAuthPosture(
-  connectors: any[] = [],
+  connectors: GatewayConnectorLike[] = [],
   googleIdentity: GoogleGatewayIdentity | null = null
 ) {
   const list = Array.isArray(connectors) ? connectors : [];
-  let googleSsoCount = 0;
-  let oauth21Count = 0;
-  let byotCount = 0;
-  let gyotCount = 0;
-  let serviceAccountCount = 0;
-  let unauthenticatedCount = 0;
+  const counts = {
+    google_sso_rfc8693: 0,
+    oauth21_pkce: 0,
+    byot: 0,
+    gyot: 0,
+    service_account: 0,
+    none: 0,
+  };
   let interactiveReadyCount = 0;
   let autonomousReadyCount = 0;
 
-  const perConnector = list.map((c: any) => {
+  const perConnector = list.map((c: GatewayConnectorLike) => {
     const policy = normalizeGatewayAuthPolicy(c?.gatewayAuthPolicy, c);
-    if (policy.credentialMode === 'google_sso_rfc8693') googleSsoCount += 1;
-    else if (policy.credentialMode === 'oauth21_pkce') oauth21Count += 1;
-    else if (policy.credentialMode === 'byot') byotCount += 1;
-    else if (policy.credentialMode === 'gyot') gyotCount += 1;
-    else if (policy.credentialMode === 'service_account') serviceAccountCount += 1;
-    else unauthenticatedCount += 1;
-
+    counts[policy.credentialMode] += 1;
     if (policy.allowInteractiveUser && policy.credentialMode !== 'none') interactiveReadyCount += 1;
     if (policy.allowAutonomousAgent && policy.credentialMode !== 'none') autonomousReadyCount += 1;
 
@@ -520,16 +521,16 @@ export function summarizeGatewayAuthPosture(
   });
 
   const totalConnectors = list.length;
-  const governedCount = totalConnectors - unauthenticatedCount;
-  const governedPct = totalConnectors > 0 ? Math.round((governedCount / totalConnectors) * 100) : 100;
+  const unauthenticatedCount = counts.none;
+  const governedPct = totalConnectors > 0 ? Math.round(((totalConnectors - unauthenticatedCount) / totalConnectors) * 100) : 100;
 
   return {
     totalConnectors,
-    googleSsoCount,
-    oauth21Count,
-    byotCount,
-    gyotCount,
-    serviceAccountCount,
+    googleSsoCount: counts.google_sso_rfc8693,
+    oauth21Count: counts.oauth21_pkce,
+    byotCount: counts.byot,
+    gyotCount: counts.gyot,
+    serviceAccountCount: counts.service_account,
     unauthenticatedCount,
     interactiveReadyCount,
     autonomousReadyCount,

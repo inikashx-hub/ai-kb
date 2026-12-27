@@ -271,8 +271,11 @@ declare module '*/managed-agent-harness.mjs' {
 }
 
 declare module '*/mcp-bidirectional-bridge-core.mjs' {
-  export const normalizeProxyExecutionTier: typeof import('../../web/research/mcp/mcp-bidirectional-bridge.js').normalizeProxyExecutionTier;
   export const summarizeTwoWayBridgeOverview: typeof import('../../web/research/mcp/mcp-bidirectional-bridge.js').summarizeTwoWayBridgeOverview;
+}
+
+declare module '*/mcp-streamable-proxy-core.mjs' {
+  export const normalizeProxyExecutionTier: typeof import('../../web/research/mcp/mcp-streamable-proxy.js').normalizeProxyExecutionTier;
 }
 
 declare module '*/mcp-core.mjs' {
@@ -292,7 +295,7 @@ declare module '*/mcp-core.mjs' {
 }
 
 declare module '*/mcp-cross-site-trust-core.mjs' {
-  export const summarizeCrossSiteTrustPosture: typeof import('../../web/research/mcp/mcp-core.js').summarizeCrossSiteTrustPosture;
+  export const summarizeCrossSiteTrustPosture: typeof import('../../web/research/mcp/mcp-cross-site-trust.js').summarizeCrossSiteTrustPosture;
 }
 
 declare module '*/mcp-design-core.mjs' {

@@ -1,26 +1,22 @@
+import { isPrivateOrLocalHostname } from '../security/primitives.js';
+import { logSwallowed } from '../error-log.js';
 export const DEFAULT_EXPLORATION_MODEL = 'gemini-4-hydrogen';
 function isPrivateOrLocalHost(hostname) {
-    const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-    if (!h || h === 'localhost' || h === '::1' || h === '0.0.0.0' || h.endsWith('.local') || h.endsWith('.internal')) {
+    const h = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    if (isPrivateOrLocalHostname(h))
+        return true;
+    // Block single-integer, hex, octal, or shorthand IPv4 literals (e.g. 2130706433, 0x7f000001, 0177.0.0.1, 127.1)
+    if (/^(?:\d+|0x[0-9a-f]+)$/i.test(h))
+        return true;
+    if (/^\d+(?:\.\d+){1,3}$/.test(h)) {
+        const parts = h.split('.');
+        if (parts.length !== 4 || parts.some(p => p.length > 1 && p.startsWith('0'))) {
+            return true;
+        }
+    }
+    if (/^(?:0x[0-9a-f]+|0[0-7]+)(?:\.(?:0x[0-9a-f]+|0[0-7]+|\d+)){1,3}$/i.test(h)) {
         return true;
     }
-    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-    if (m) {
-        const a = Number(m[1]);
-        const b = Number(m[2]);
-        if (a === 127 || a === 10 || a === 0)
-            return true;
-        if (a === 169 && b === 254)
-            return true;
-        if (a === 192 && b === 168)
-            return true;
-        if (a === 172 && b >= 16 && b <= 31)
-            return true;
-        if (a === 100 && b >= 64 && b <= 127)
-            return true;
-    }
-    if (h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80:'))
-        return true;
     return false;
 }
 export function validateExternalBaseUrl(rawUrl = '', fallbackUrl = '') {
@@ -30,7 +26,7 @@ export function validateExternalBaseUrl(rawUrl = '', fallbackUrl = '') {
         return fallback;
     try {
         const parsed = new URL(candidate);
-        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')
+        if (parsed.protocol !== 'https:')
             return fallback;
         if (parsed.username || parsed.password)
             return fallback;
@@ -101,7 +97,7 @@ export function getAvailableEscalationTargets(envOrOpts = {}) {
         targets.push({
             provider: 'openai',
             model: cfg.openaiModel,
-            baseUrl: validateExternalBaseUrl(String(env.OPENAI_BASE_URL || ''), 'https://api.openai.com'),
+            baseUrl: cfg.openaiBaseUrl,
             tier: 'frontier',
             priority: 2,
         });
@@ -124,17 +120,30 @@ function lowercaseSchemaTypes(schema) {
     const src = schema;
     const out = {};
     for (const [k, v] of Object.entries(src)) {
-        if (k === 'type' && typeof v === 'string') {
-            out[k] = v.toLowerCase();
-        }
-        else if (k === 'properties' && v && typeof v === 'object' && !Array.isArray(v)) {
-            const props = {};
-            for (const [pk, pv] of Object.entries(v)) {
-                props[pk] = lowercaseSchemaTypes(pv);
+        if (k === 'type') {
+            if (typeof v === 'string') {
+                out[k] = v.toLowerCase();
             }
-            out[k] = props;
+            else if (Array.isArray(v)) {
+                out[k] = v.map(item => (typeof item === 'string' ? item.toLowerCase() : item));
+            }
+            else {
+                out[k] = v;
+            }
         }
-        else if (k === 'items') {
+        else if ((k === 'properties' || k === '$defs' || k === 'definitions') && v && typeof v === 'object' && !Array.isArray(v)) {
+            const mapOut = {};
+            for (const [pk, pv] of Object.entries(v)) {
+                mapOut[pk] = lowercaseSchemaTypes(pv);
+            }
+            out[k] = mapOut;
+        }
+        else if (k === 'anyOf' || k === 'oneOf' || k === 'allOf' || k === 'prefixItems') {
+            out[k] = Array.isArray(v) ? v.map(lowercaseSchemaTypes) : lowercaseSchemaTypes(v);
+        }
+        else if ((k === 'items' || k === 'additionalProperties' || k === 'not' || k === 'if' || k === 'then' || k === 'else') &&
+            v &&
+            typeof v === 'object') {
             out[k] = lowercaseSchemaTypes(v);
         }
         else {
@@ -146,6 +155,7 @@ function lowercaseSchemaTypes(schema) {
 export function toAnthropicMessagesPayload(opts) {
     const messages = [];
     const callIdQueue = [];
+    const usedResponseIds = new Set();
     let seq = 0;
     const pushMsg = (role, block) => {
         const last = messages[messages.length - 1];
@@ -174,7 +184,26 @@ export function toAnthropicMessagesPayload(opts) {
                 });
             }
             else if (part?.functionResponse?.name) {
-                const id = String(part.functionResponse.id || callIdQueue.shift() || `toolu_resp_${++seq}`);
+                const explicitId = String(part.functionResponse.id || '').trim();
+                let id = explicitId;
+                if (explicitId) {
+                    const qIdx = callIdQueue.indexOf(explicitId);
+                    if (qIdx !== -1)
+                        callIdQueue.splice(qIdx, 1);
+                }
+                else {
+                    while (callIdQueue.length > 0) {
+                        const candidate = callIdQueue.shift();
+                        if (!usedResponseIds.has(candidate)) {
+                            id = candidate;
+                            break;
+                        }
+                    }
+                    while (!id || usedResponseIds.has(id)) {
+                        id = `toolu_resp_${++seq}`;
+                    }
+                }
+                usedResponseIds.add(id);
                 const rawResp = part.functionResponse.response;
                 pushMsg('user', {
                     type: 'tool_result',
@@ -191,9 +220,13 @@ export function toAnthropicMessagesPayload(opts) {
         description: String(d.description || ''),
         input_schema: lowercaseSchemaTypes(d.parameters || { type: 'object', properties: {} }),
     }));
+    const rawMaxTok = Number(opts.maxTokens);
+    const clampedMaxTokens = opts.maxTokens !== undefined && opts.maxTokens !== null && Number.isFinite(rawMaxTok)
+        ? Math.max(1, Math.min(64_000, Math.round(rawMaxTok)))
+        : 4096;
     return {
         model: opts.model,
-        max_tokens: Number(opts.maxTokens) || 4096,
+        max_tokens: clampedMaxTokens,
         ...(opts.systemInstruction ? { system: opts.systemInstruction } : {}),
         messages,
         ...(tools.length ? { tools } : {}),
@@ -238,6 +271,7 @@ export function toOpenAiChatPayload(opts) {
         messages.push({ role: 'system', content: opts.systemInstruction });
     }
     const callIdQueue = [];
+    const usedResponseIds = new Set();
     let seq = 0;
     for (const turn of Array.isArray(opts.contents) ? opts.contents : []) {
         const parts = Array.isArray(turn?.parts) ? turn.parts : [];
@@ -266,7 +300,26 @@ export function toOpenAiChatPayload(opts) {
                     messages.push({ role, content: textBuf.join('\n') });
                     textBuf.length = 0;
                 }
-                const id = String(part.functionResponse.id || callIdQueue.shift() || `call_resp_${++seq}`);
+                const explicitId = String(part.functionResponse.id || '').trim();
+                let id = explicitId;
+                if (explicitId) {
+                    const qIdx = callIdQueue.indexOf(explicitId);
+                    if (qIdx !== -1)
+                        callIdQueue.splice(qIdx, 1);
+                }
+                else {
+                    while (callIdQueue.length > 0) {
+                        const candidate = callIdQueue.shift();
+                        if (!usedResponseIds.has(candidate)) {
+                            id = candidate;
+                            break;
+                        }
+                    }
+                    while (!id || usedResponseIds.has(id)) {
+                        id = `call_resp_${++seq}`;
+                    }
+                }
+                usedResponseIds.add(id);
                 const rawResp = part.functionResponse.response;
                 messages.push({
                     role: 'tool',
@@ -319,19 +372,31 @@ export function fromOpenAiResponse(json = {}) {
         if (!name)
             continue;
         let args = {};
+        let argsParseError = false;
+        let rawArguments;
         if (typeof fn.arguments === 'string' && fn.arguments.trim()) {
             try {
                 const parsed = JSON.parse(fn.arguments);
-                if (parsed && typeof parsed === 'object')
+                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
                     args = parsed;
+                }
+                else {
+                    argsParseError = true;
+                    rawArguments = fn.arguments;
+                }
             }
             catch (err) {
+                argsParseError = true;
+                rawArguments = fn.arguments;
                 console.warn(`[provider-escalation] Failed to parse OpenAI tool_call arguments for ${name}:`, String(err?.message || err));
             }
         }
         const id = String(call.id || `call_${functionCalls.length + 1}`);
-        functionCalls.push({ id, name, args });
-        parts.push({ functionCall: { id, name, args } });
+        const parsedCall = argsParseError
+            ? { id, name, args, argsParseError: true, rawArguments }
+            : { id, name, args };
+        functionCalls.push(parsedCall);
+        parts.push({ functionCall: parsedCall });
     }
     const usage = (json.usage && typeof json.usage === 'object' ? json.usage : {});
     const input = Number(usage.prompt_tokens || 0);
@@ -353,12 +418,15 @@ export async function invokeExternalProvider(opts) {
     if (!opts.apiKey) {
         throw new Error(`${opts.provider} API key is not configured for escalation.`);
     }
-    const defaultBase = opts.provider === 'anthropic' ? 'https://api.anthropic.com' : 'https://api.openai.com';
+    const defaultBase = opts.provider === 'anthropic' ? 'https://api.anthropic.com' : 'https://api.openai.com/v1';
     const base = validateExternalBaseUrl(opts.baseUrl || '', defaultBase);
     const isAnthropic = opts.provider === 'anthropic';
+    const cleanBase = isAnthropic
+        ? base.replace(/\/v1\/messages\/?$/i, '').replace(/\/v1\/?$/i, '')
+        : base.replace(/\/v1\/chat\/completions\/?$/i, '').replace(/\/v1\/?$/i, '');
     const url = isAnthropic
-        ? `${base.replace(/\/v1$/i, '')}/v1/messages`
-        : `${base.replace(/\/v1$/i, '')}/v1/chat/completions`;
+        ? `${cleanBase}/v1/messages`
+        : `${cleanBase}/v1/chat/completions`;
     const headers = isAnthropic
         ? {
             'Content-Type': 'application/json',
@@ -389,7 +457,10 @@ export async function invokeExternalProvider(opts) {
         signal: opts.signal,
     });
     if (!resp.ok) {
-        const errText = await resp.text().catch(() => '');
+        const errText = await resp.text().catch((err) => {
+            logSwallowed('provider-escalation:readErrorBody', err);
+            return '';
+        });
         const err = new Error(`${opts.provider} escalation failed (${resp.status})${errText ? `: ${errText.slice(0, 200)}` : ''}`);
         err.status = resp.status;
         throw err;
@@ -400,12 +471,17 @@ export async function invokeExternalProvider(opts) {
 export function accumulateUsageMetadata(acc, usage = null) {
     if (!acc || !usage || typeof usage !== 'object')
         return acc;
-    const input = Number(usage.promptTokenCount ?? usage.inputTokens ?? usage.input_tokens ?? 0);
-    const output = Number(usage.candidatesTokenCount ?? usage.outputTokens ?? usage.output_tokens ?? 0);
-    const total = Number(usage.totalTokenCount ?? usage.totalTokens ?? usage.total_tokens ?? (input + output));
-    acc.inputTokens += Number.isFinite(input) ? input : 0;
-    acc.outputTokens += Number.isFinite(output) ? output : 0;
-    acc.totalTokens += Number.isFinite(total) ? total : 0;
+    const rawInput = Number(usage.promptTokenCount ?? usage.inputTokens ?? usage.input_tokens ?? 0);
+    const rawOutput = Number(usage.candidatesTokenCount ?? usage.outputTokens ?? usage.output_tokens ?? 0);
+    const input = Number.isFinite(rawInput) && rawInput > 0 ? rawInput : 0;
+    const output = Number.isFinite(rawOutput) && rawOutput > 0 ? rawOutput : 0;
+    const rawTotal = usage.totalTokenCount ?? usage.totalTokens ?? usage.total_tokens;
+    const sum = input + output;
+    const parsedTotal = rawTotal !== undefined && rawTotal !== null ? Number(rawTotal) : sum;
+    const total = Number.isFinite(parsedTotal) && (parsedTotal > 0 || (parsedTotal === 0 && sum === 0)) ? parsedTotal : sum;
+    acc.inputTokens += input;
+    acc.outputTokens += output;
+    acc.totalTokens += total;
     return acc;
 }
 export function buildTaskSignature(input = {}) {
@@ -486,11 +562,17 @@ export function extractPartialTrajectorySignals(input = {}) {
     };
 }
 export function createAcRouterFeedbackLog(maxEntries = 400, initialEntries = []) {
-    const entries = Array.isArray(initialEntries) ? initialEntries.slice(-maxEntries) : [];
-    const cap = Math.max(20, Number(maxEntries) || 400);
+    const rawCap = Number(maxEntries);
+    const cap = Number.isFinite(rawCap) ? Math.max(20, Math.round(rawCap)) : 400;
+    const entries = Array.isArray(initialEntries) ? initialEntries.slice(-cap) : [];
     return {
         record(entry) {
-            const totalTokens = Number(entry?.totalTokens ?? ((Number(entry?.inputTokens) || 0) + (Number(entry?.outputTokens) || 0)));
+            const inTok = Number(entry?.inputTokens);
+            const outTok = Number(entry?.outputTokens);
+            const safeIn = Number.isFinite(inTok) && inTok > 0 ? inTok : 0;
+            const safeOut = Number.isFinite(outTok) && outTok > 0 ? outTok : 0;
+            const rawTotal = entry?.totalTokens !== undefined && entry?.totalTokens !== null ? Number(entry.totalTokens) : safeIn + safeOut;
+            const totalTokens = Number.isFinite(rawTotal) && rawTotal >= 0 ? rawTotal : safeIn + safeOut;
             const rec = {
                 ...entry,
                 totalTokens,
@@ -517,7 +599,8 @@ export function createAcRouterFeedbackLog(maxEntries = 400, initialEntries = [])
                 const pool = scoped.length > 0 ? scoped : keyMatches;
                 const attempts = pool.length;
                 const wins = pool.filter(e => e.pass).length;
-                const passRate = attempts > 0 ? wins / attempts : 0.5;
+                // Laplace / Beta(1, 1) smoothing: 99/100 beats 1/1 and 0/0 prior (0.5) beats 0/1 (0.333).
+                const passRate = (wins + 1) / (attempts + 2);
                 return { cand, attempts, passRate, idx };
             });
             scored.sort((a, b) => {

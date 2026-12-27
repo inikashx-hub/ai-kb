@@ -25,8 +25,8 @@ test("server-mcp: built-in study-actions discovers tools/resources, writes safel
   const builtin = initial.find(c => c.id === "study-actions");
   assert.ok(builtin);
   assert.equal(builtin.builtIn, true);
-  assert.equal(builtin.tools.length, 7);
-  assert.equal(builtin.resources.length, 2);
+  assert.equal(builtin.tools.length, 20);
+  assert.equal(builtin.resources.length, 3);
 
   let hookedReminder = null;
   let hookedRoutine = null;
@@ -503,8 +503,8 @@ test("server-mcp Division 3: persists interfaceDesign policy, reports designAudi
   const reg1 = createMcpRegistry({ rootDir: tmpDir, persistRelPath: ".data/mcp.json" });
   const initConn = reg1.listPublic().find(c => c.id === "study-actions");
   assert.equal(initConn.interfaceDesign.interfaceProfile, "full");
-  assert.equal(initConn.designAudit.granularity.toolCount, 7);
-  assert.equal(initConn.designAudit.granularity.activeToolCount, 7);
+  assert.equal(initConn.designAudit.granularity.toolCount, 20);
+  assert.equal(initConn.designAudit.granularity.activeToolCount, 20);
 
   const updated = reg1.setInterfaceDesign("study-actions", {
     interfaceProfile: "compact_4tool",
@@ -526,7 +526,7 @@ test("server-mcp Division 3: persists interfaceDesign policy, reports designAudi
 
   const report = reg2.getDesignReport("study-actions");
   assert.equal(report.serverId, "study-actions");
-  assert.equal(report.toolDesigns.length, 7);
+  assert.equal(report.toolDesigns.length, 20);
 });
 
 test("server-mcp Division 4: persists routingConfig, computes ecosystem report, and simulates RAG-MCP intent routing", async (t) => {
@@ -561,7 +561,7 @@ test("server-mcp Division 4: persists routingConfig, computes ecosystem report, 
 
   const eco = reg2.getEcosystemReport({ query: "Schedule daily study routine", role: "coordinator" });
   assert.equal(eco.topology.totalConnectors, 2);
-  assert.equal(eco.topology.totalTools, 11);
+  assert.equal(eco.topology.totalTools, 24);
   assert.equal(eco.routingPreview.selectedTools.length, 3);
 });
 
@@ -1666,7 +1666,7 @@ test("server-mcp Step-1: Unified Streamable HTTP/REST Proxy (/api/mcp/proxy) mul
   });
   assert.equal(initResp.status, 200);
   const proxySessionId = initResp.headers.get("mcp-session-id") || "";
-  assert.ok(proxySessionId.startsWith("proxy_"));
+  assert.ok(proxySessionId.startsWith("mcp-sess-"));
   const initJson = await initResp.json();
   assert.deepEqual(initJson.result.capabilities.proxy.executionTiers, ["direct", "confirm", "sandbox"]);
 

@@ -83,8 +83,8 @@ test("convertJsonSchemaToGeminiParameters & buildMcpGeminiToolDeclarations respe
     },
     required: ["title", "title", "score", "missingProp", "toString", "constructor"],
   });
-  assert.equal(params.type, "OBJECT");
-  assert.equal(params.properties.score.type, "NUMBER");
+  assert.equal(params.type, "object");
+  assert.equal(params.properties.score.type, "number");
   assert.deepEqual(params.required, ["title", "score"]);
   assert.deepEqual(params.properties.level.enum, ["Prelims", "Mains"]);
 

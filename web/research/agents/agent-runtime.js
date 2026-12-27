@@ -15,6 +15,7 @@ import { extractTransientWorkspaceTokens, mergeWorkspaceTokenMaps } from '../wor
 import { canonicalizeSystemPromptSections } from './contextpilot.js';
 import { resolveServerInitiatedCheckpointSubmission } from '../mcp/mcp-reverse-primitives.js';
 import { isStudyArtifactWidgetToolName } from '../mcp/mcp-study-ui-bridge.js';
+import { logSwallowed } from '../error-log.js';
 export { extractTrackTags };
 export function parseMemoryNotes(rawText) {
     return parseMemoryNotesFromResponse(rawText);
@@ -88,7 +89,9 @@ export async function resolveMergedWorkspaceTokensCore({ request = null, activeP
                 slotDefs: pack?.workspaceSlots,
             });
         }
-        catch { }
+        catch (err) {
+            logSwallowed('agent-runtime:resolveMergedWorkspaceTokensCore', err);
+        }
     }
     return preferTransient
         ? mergeWorkspaceTokenMaps(transient, vaulted, pack?.workspaceSlots)
@@ -319,13 +322,24 @@ export function computeExternalStateEpoch({ wsRevision = '', kgSnapshotSeq = 0, 
 export function verifyApprovalStateFreshness({ pendingEpoch = '', currentEpoch = '', isReadOnly = false, confirmStaleState = false, } = {}) {
     const cleanPending = String(pendingEpoch || '').trim();
     const cleanCurrent = String(currentEpoch || '').trim();
-    if (isReadOnly || !cleanPending || !cleanCurrent || confirmStaleState) {
+    if (isReadOnly || !cleanPending || confirmStaleState) {
         return {
             fresh: true,
             stale: false,
             status: 200,
             code: '',
             reason: '',
+            pendingEpoch: cleanPending,
+            currentEpoch: cleanCurrent,
+        };
+    }
+    if (!cleanCurrent) {
+        return {
+            fresh: false,
+            stale: true,
+            status: 409,
+            code: 'external_state_epoch_unavailable',
+            reason: 'Current external workspace state epoch could not be verified since this action paused for approval. Review state and confirm or re-run.',
             pendingEpoch: cleanPending,
             currentEpoch: cleanCurrent,
         };
@@ -885,11 +899,15 @@ export function resolvePreferenceChoiceSelection({ body = {}, pendingAction = {}
     const bodyArgs = body?.args && typeof body.args === 'object' && !Array.isArray(body.args)
         ? { ...body.args }
         : null;
+    const hasExplicitChoiceIdx = body?.choiceIndex !== undefined && body?.choiceIndex !== null && body?.choiceIndex !== '';
+    const requestedChoice = Boolean(selectedId || hasExplicitChoiceIdx);
     if (!selectedOption) {
         return {
             choiceApplied: false,
+            invalidChoice: requestedChoice,
+            ...(requestedChoice ? { invalidChoiceId: selectedId || String(body?.choiceIndex) } : {}),
             selectedOption: null,
-            resolvedArgs: bodyArgs || baseArgs,
+            resolvedArgs: requestedChoice ? baseArgs : (bodyArgs || baseArgs),
         };
     }
     const allowEditedBase = Boolean(body?.confirmEditedArgs === true && bodyArgs);
@@ -1005,6 +1023,16 @@ export async function validateAndAuthorizeToolApprovalCore({ jobId = '', runId =
         pendingAction: pendingAction || {},
         pendingArgs,
     });
+    if (body?.approved && choiceRes.invalidChoice) {
+        return {
+            ok: false,
+            status: 400,
+            body: {
+                error: `Unknown or stale preference choice "${choiceRes.invalidChoiceId || 'unknown'}".`,
+                code: 'invalid_choice_selection',
+            },
+        };
+    }
     let submittedArgDigestSha256 = '';
     let resolvedEditedArgs = choiceRes.resolvedArgs;
     if (body?.approved) {
@@ -1027,7 +1055,6 @@ export async function validateAndAuthorizeToolApprovalCore({ jobId = '', runId =
             }
             if (lockedDigest &&
                 submittedArgDigestSha256 !== lockedDigest &&
-                !claimedDigest &&
                 body?.confirmEditedArgs !== true &&
                 !choiceRes.choiceApplied) {
                 return {

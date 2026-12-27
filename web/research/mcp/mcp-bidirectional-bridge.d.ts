@@ -1,17 +1,58 @@
-export * from './mcp-streamable-proxy.js';
+export interface BridgeConnectorLike {
+    id?: string;
+    name?: string;
+    transport?: string;
+    endpoint?: string;
+    gatewayAuthPolicy?: Record<string, unknown>;
+    twoWayChannel?: Record<string, unknown> & {
+        origin?: string;
+        callbackUrl?: string;
+        enabled?: boolean;
+    };
+    twoWayEvents?: TwoWayEventRecord[];
+    pendingElicitations?: TwoWayElicitationRecord[];
+    hasWebhookSecret?: boolean;
+    webhookSecretPreview?: string;
+    [key: string]: unknown;
+}
+export interface BridgeSiteOverview {
+    id: string;
+    name: string;
+    transport: string;
+    origin: string;
+    readPath: string;
+    writePath: string;
+    callbackUrl: string;
+    webhookPath: string;
+    webhookUrl: string;
+    manifestSource: TwoWayChannelConfig['manifestSource'];
+    hasWebhookSecret: boolean;
+    webhookSecretPreview: string;
+    targetAudience: string;
+    credentialMode: string;
+    eventCount: number;
+    pendingElicitationCount: number;
+    lastPushAt: string;
+    lastCallbackAt: string;
+}
 export declare const TWO_WAY_EVENT_KINDS: readonly ['resource_updated', 'tool_alert', 'elicitation_request', 'task_completed', 'outbound_callback'];
 export type TwoWayEventKind = (typeof TWO_WAY_EVENT_KINDS)[number];
 export declare const TWO_WAY_ELICITATION_ACTIONS: readonly ['accept', 'decline', 'cancel'];
 export type TwoWayElicitationAction = (typeof TWO_WAY_ELICITATION_ACTIONS)[number];
 export declare const MAX_TWO_WAY_EVENTS = 25;
 export declare const MAX_PENDING_ELICITATIONS = 12;
+export declare const USER_MASQUERADE_PATTERNS: RegExp[];
+export declare function detectUserMasqueradeSignals(payload: unknown, claimedSenderRole?: string): {
+    masqueradeDetected: boolean;
+    spoofSignals: string[];
+};
 export interface WebMcpActionSpec {
     name: string;
     description: string;
     access: 'read' | 'write';
     path: string;
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-    inputSchema: Record<string, any>;
+    inputSchema: Record<string, unknown>;
 }
 export interface TwoWayChannelConfig {
     enabled: boolean;
@@ -44,7 +85,7 @@ export interface TwoWayElicitationRecord {
     status: 'pending' | 'accepted' | 'declined' | 'cancelled';
     injectionFlagged: boolean;
     injectionReasons: string[];
-    responseContent?: Record<string, any> | null;
+    responseContent?: Record<string, unknown> | null;
     tokenPreview?: string;
     callbackDispatched?: boolean;
     callbackStatus?: string;
@@ -64,7 +105,7 @@ export interface TwoWayEventRecord {
     authVerifiedBy: string;
     injectionFlagged: boolean;
     injectionReasons: string[];
-    payload: Record<string, any>;
+    payload: Record<string, unknown>;
     createdAt: string;
 }
 export declare function sanitizeBridgeConnectorId(rawId?: string, fallbackName?: string): string;
@@ -73,10 +114,11 @@ export declare function normalizeSiteOriginUrl(rawUrl?: string, allowLocalhost?:
     ok: boolean;
     origin: string;
     url: string;
+    hostname: string;
     error?: string;
 };
 export declare function normalizeSitePathOrUrl(rawInput?: string, siteOrigin?: string, fallbackPath?: string, allowLocalhost?: boolean): string;
-export declare function parseWebMcpManifest(rawManifest?: any, siteOrigin?: string, allowLocalhost?: boolean): {
+export declare function parseWebMcpManifest(rawManifest?: Record<string, unknown>, siteOrigin?: string, allowLocalhost?: boolean): {
     name: string;
     callbackUrl: string;
     actions: WebMcpActionSpec[];
@@ -87,7 +129,7 @@ export declare function parseWebMcpManifest(rawManifest?: any, siteOrigin?: stri
         mimeType: string;
     }>;
 };
-export declare function normalizeTwoWayChannelConfig(raw?: any, connector?: any, allowLocalhost?: boolean): TwoWayChannelConfig | null;
+export declare function normalizeTwoWayChannelConfig(raw?: Record<string, unknown> | null, connector?: BridgeConnectorLike, allowLocalhost?: boolean, includeActions?: boolean): TwoWayChannelConfig | null;
 export declare function synthesizeWebSiteConnectorSpec(input?: {
     id?: string;
     name?: string;
@@ -96,7 +138,7 @@ export declare function synthesizeWebSiteConnectorSpec(input?: {
     writePath?: string;
     callbackUrl?: string;
     allowAutonomousAgent?: boolean;
-    manifest?: any;
+    manifest?: Record<string, unknown>;
     manifestSource?: 'zero_config' | 'webmcp_well_known' | 'declarative';
     allowLocalhost?: boolean;
 }): {
@@ -118,7 +160,7 @@ export declare function synthesizeWebSiteConnectorSpec(input?: {
             readOnlyHint: boolean;
             destructiveHint: boolean;
         };
-        inputSchema: Record<string, any>;
+        inputSchema: Record<string, unknown>;
     }[];
     resources: {
         uri: string;
@@ -127,8 +169,8 @@ export declare function synthesizeWebSiteConnectorSpec(input?: {
         mimeType: string;
     }[];
 };
-export declare function normalizeElicitationFields(rawFields: any): TwoWayElicitationField[];
-export declare function normalizeInboundTwoWayEvent(connector?: any, rawPayload?: any, { authVerifiedBy, nowMs, allowLocalhost, }?: {
+export declare function normalizeElicitationFields(rawFields: unknown): TwoWayElicitationField[];
+export declare function normalizeInboundTwoWayEvent(connector?: BridgeConnectorLike, rawPayload?: Record<string, unknown>, { authVerifiedBy, nowMs, allowLocalhost, }?: {
     authVerifiedBy?: string;
     nowMs?: number;
     allowLocalhost?: boolean;
@@ -138,13 +180,13 @@ export declare function normalizeInboundTwoWayEvent(connector?: any, rawPayload?
 };
 export declare function appendBoundedTwoWayEvent(events: TwoWayEventRecord[] | undefined, nextEvent: TwoWayEventRecord): TwoWayEventRecord[];
 export declare function upsertPendingElicitation(elicitations: TwoWayElicitationRecord[] | undefined, nextItem: TwoWayElicitationRecord): TwoWayElicitationRecord[];
-export declare function summarizeTwoWayBridgeOverview(connectors?: any[], baseOrigin?: string): {
+export declare function summarizeTwoWayBridgeOverview(connectors?: BridgeConnectorLike[], baseOrigin?: string): {
     twoWaySiteCount: number;
     totalConnectorCount: number;
     totalEventsCount: number;
     pendingElicitationCount: number;
     injectionFlaggedCount: number;
-    sites: any[];
+    sites: BridgeSiteOverview[];
     events: TwoWayEventRecord[];
     elicitations: TwoWayElicitationRecord[];
 };

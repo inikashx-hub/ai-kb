@@ -29,7 +29,7 @@ import {
   scanAndSanitizeInboundContent,
 } from '../../../web/lib/security-core.mjs';
 import { validateEditedToolArgs } from '../../../web/lib/duet-core.mjs';
-import { normalizeProxyExecutionTier } from '../../../web/lib/mcp-bidirectional-bridge-core.mjs';
+import { normalizeProxyExecutionTier } from '../../../web/lib/mcp-streamable-proxy-core.mjs';
 import type { ServerRuntimeContext } from '../types.js';
 import {
   type ExpressRequestWithRawBody,
@@ -534,7 +534,7 @@ export function registerMcpRuntimeRoutes(
       serverName: 'AI-KB Express AutoMCP',
       tools: derived.tools,
       source: 'automcp_express',
-    }) as unknown as DerivedPromptItem[];
+    });
     return {
       routes,
       ...derived,
@@ -860,6 +860,7 @@ export function registerMcpRuntimeRoutes(
       const resolved = resolveMcpPromptGet({
         name: String(params.name || '').trim(),
         arguments: asRecord(params.arguments),
+        prompts: catalog.prompts,
         serverName: 'AI-KB Express AutoMCP',
       });
       if (!resolved.ok) {

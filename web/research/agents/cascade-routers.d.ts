@@ -37,6 +37,10 @@ export declare function shermanMorrisonRankOneUpdate(invMatrix: number[], vec: n
  * Exact Gauss-Jordan linear solve for small d x d (d = 8) SPD matrices.
  */
 export declare function solveLinearSystem(A: number[], b: number[]): number[];
+/**
+ * Exact Gauss-Jordan inversion for small d x d (d = 8) SPD matrices.
+ */
+export declare function invertSpdMatrix(A: number[], dim: number, regLambda?: number): number[];
 export declare function normalizeModelTierInfo(model: string, catalog?: PilotArmDefinition[]): PilotArmDefinition;
 export interface QuotaPressureSnapshot {
     pressure: number;
@@ -422,8 +426,4 @@ export declare function createCscrRouter({ initialState, persistFn, nowFn, confi
     reset: () => void;
 };
 export {};
-/**
- * Pure-ESM Gemini Key Cascade, Error Classifier, Persisted Cooldown Tracker,
- * and PILOT/ParetoBandit Proactive Quota-Paced Cascade Planner.
- */
 //# sourceMappingURL=cascade-routers.d.ts.map
