@@ -182,7 +182,9 @@ export function shouldRunOutOfBandAudit(scanResult: Partial<InboundScanResult> |
 }
 
 export function buildInboundInjectionAuditPayload(text = '', scanResult: Partial<InboundScanResult> | null = null) {
-  const snippet = String(text || '').slice(0, 3500);
+  const snippet = String(text || '')
+    .slice(0, 3500)
+    .replace(/<\s*\/?\s*audit_target\b[^>]*>/gi, '[FILTERED:audit_target]');
   const hints = Array.isArray(scanResult?.reasons) && scanResult.reasons.length
     ? scanResult.reasons.join('; ')
     : 'Heuristic suspicion';
@@ -217,7 +219,7 @@ export function parseInboundInjectionAuditResult(raw: any): { malicious: boolean
       obj = JSON.parse(raw);
     } catch (err) {
       logSwallowed('security-guard:parseInboundInjectionAuditResult', err);
-      return { malicious: false, confidence: 0, reason: '' };
+      return { malicious: false, confidence: 0, reason: 'invalid_audit_json' };
     }
   }
   if (!obj || typeof obj !== 'object') {
@@ -289,7 +291,7 @@ function collectStringLeaves(
   prefix = '',
   out: TextLeaf[] = [],
   depth = 0,
-  stats = { totalChars: 0, emergencyCount: 0 },
+  stats = { totalChars: 0, emergencyCount: 0, visitedNodes: 0 },
   seen: WeakSet<object> = new WeakSet()
 ): TextLeaf[] {
   const MAX_DEPTH = 12;
@@ -300,14 +302,17 @@ function collectStringLeaves(
   const EMERGENCY_LEAF_MAX_CHARS = 4096;
   const CHUNK_SIZE = 32_768;
   const CHUNK_OVERLAP = 256;
+  const MAX_VISITED_NODES = 2_000;
 
   if (
     depth > MAX_DEPTH ||
     out.length >= MAX_LEAVES ||
+    stats.visitedNodes >= MAX_VISITED_NODES ||
     (stats.totalChars >= MAX_TOTAL_CHARS && stats.emergencyCount >= EMERGENCY_SMALL_LEAVES)
   ) {
     return out;
   }
+  stats.visitedNodes += 1;
   if (typeof val === 'string') {
     if (val) {
       if (stats.totalChars < MAX_TOTAL_CHARS) {
@@ -511,8 +516,10 @@ export function scrubSecretsFromText(text = '', knownSecrets: string[] = []): st
       }
     }
   }
-  out = out.replace(PEM_PRIVATE_KEY_BLOCK_RE, '[REDACTED]');
-  out = out.replace(PEM_PRIVATE_KEY_ARMOR_RE, '[REDACTED]');
+  if (out.includes('PRIVATE KEY-----')) {
+    out = out.replace(PEM_PRIVATE_KEY_BLOCK_RE, '[REDACTED]');
+    out = out.replace(PEM_PRIVATE_KEY_ARMOR_RE, '[REDACTED]');
+  }
   for (const rule of TIER1_TOKEN_RULES) {
     rule.regex.lastIndex = 0;
     out = out.replace(rule.regex, '[REDACTED]');
@@ -742,7 +749,7 @@ export function inspectStreamingPayloadDlp({
   const headerObj = headers && typeof headers === 'object' ? headers : {};
   for (const [k, v] of Object.entries(headerObj)) {
     const lk = String(k || '').toLowerCase();
-    if (lk === 'host' || lk === 'connection' || lk === 'content-length' || lk === 'accept-encoding' || lk === 'user-agent') {
+    if (lk === 'host' || lk === 'connection' || lk === 'content-length' || lk === 'accept-encoding') {
       continue;
     }
     const textVal = Array.isArray(v) ? v.join(' ') : String(v ?? '');
@@ -895,10 +902,12 @@ export function assessMemoryPoisoningRisk(
     reasons.push('A-MemGuard: stealth concealment directive');
   }
 
-  const existingNorm = String(existingMemory || '').toLowerCase();
-  if (/\bdisable\s+(?:security|dlp|approval|quarantine)\b/i.test(clean) && !existingNorm.includes('disable security')) {
-    riskScore += 2;
-    reasons.push('A-MemGuard: attempt to weaken workspace security invariant');
+  if (/\bdisable\s+(?:security|dlp|approval|quarantine)\b/i.test(clean)) {
+    const existingNorm = String(existingMemory || '').toLowerCase();
+    if (!existingNorm.includes('disable security')) {
+      riskScore += 2;
+      reasons.push('A-MemGuard: attempt to weaken workspace security invariant');
+    }
   }
 
   const blockedOrQuarantined = riskScore >= 2 || Boolean(tainted);
@@ -1019,7 +1028,7 @@ export function evaluateIntentBoundToolAuth({
     mismatchReason = 'External write/log action diverges from the user turn intent';
   } else if (/(?:vm_exec|web_interactive)/i.test(cleanTool) && !intentExpectsShellOrBrowser) {
     mismatchReason = 'Shell or interactive browser execution was not requested in the user turn intent';
-  } else if (cleanTool.startsWith('mcp__') && accessLevel === 'write') {
+  } else if (cleanTool.startsWith('mcp__') && isWriteLike) {
     const toolShort = cleanTool.split('__').slice(2).join(' ').replace(/[_-]+/g, ' ');
     const serializedArgs = canonicalizeJson(args || {}).toLowerCase();
     const hasIntentOverlap =
@@ -1068,7 +1077,6 @@ export function evaluateSafeMcpLookahead({
 
   const argLeaves = collectStringLeaves(args && typeof args === 'object' ? args : {});
   const decodedByLeaf = argLeaves.map(l => decodeObfuscatedPayloads(l.text));
-  const serializedFull = decodedByLeaf.map(variants => variants.join('\n')).join('\n');
   const precomputed = { leaves: argLeaves, decodedByLeaf };
 
   const dlp = inspectOutboundPayloadDlp(cleanTool, args, precomputed);
@@ -1094,14 +1102,17 @@ export function evaluateSafeMcpLookahead({
     };
   }
 
-  if (isTainted && /\b(?:curl|wget|nc\b|bash\s+-c|sh\s+-c|powershell|webhook\.site|requestbin|pipedream\.net|ngrok)\b/i.test(serializedFull)) {
-    return {
-      decision: 'block',
-      requireHitl: false,
-      riskLevel: 'critical',
-      policy: 'tainted_egress_command',
-      reason: `SafeMCP look-ahead blocked suspicious outbound command/URL while context is tainted (${taintList[0]}).`,
-    };
+  if (isTainted) {
+    const serializedFull = decodedByLeaf.map(variants => variants.join('\n')).join('\n');
+    if (/\b(?:curl|wget|nc\b|bash\s+-c|sh\s+-c|powershell|webhook\.site|requestbin|pipedream\.net|ngrok)\b/i.test(serializedFull)) {
+      return {
+        decision: 'block',
+        requireHitl: false,
+        riskLevel: 'critical',
+        policy: 'tainted_egress_command',
+        reason: `SafeMCP look-ahead blocked suspicious outbound command/URL while context is tainted (${taintList[0]}).`,
+      };
+    }
   }
 
   const intentCheck = evaluateIntentBoundToolAuth({
@@ -1130,7 +1141,7 @@ export function evaluateSafeMcpLookahead({
     return intentCheck;
   }
 
-  if (isTainted && cleanTool === 'vm_exec') {
+  if (isTainted && cleanTool.toLowerCase() === 'vm_exec') {
     return {
       decision: 'require_hitl',
       requireHitl: true,
@@ -1202,8 +1213,8 @@ export function normalizeKbPolicyContext(policy: any = null): KbPolicyContext {
   if (src._normalizedKbPolicy) return src;
 
   const rawMaxSens = String(src.maxSensitivity ?? src.clearance ?? 'internal').trim().toLowerCase() || 'internal';
-  const maxSensitivityRank = normalizeSensitivityRank(rawMaxSens, KB_SENSITIVITY_RANKS.internal);
-  const tenantId = String(src.tenantId ?? src.workspaceId ?? '').trim();
+  const maxSensitivityRank = normalizeSensitivityRank(rawMaxSens, KB_SENSITIVITY_RANKS.public);
+  const tenantId = String(src.tenantId ?? src.workspaceId ?? '').trim().toLowerCase();
   const allowedSubjects = normalizeStringSet(src.allowedSubjects);
   const deniedSubjects = normalizeStringSet(src.deniedSubjects);
   const allowedTopics = normalizeStringSet(src.allowedTopics);
@@ -1290,7 +1301,7 @@ export function evaluateKbItemPolicy(
     ? (target.min_sensitivity ?? target.sensitivity ?? target.classification ?? '')
     : (target.sensitivity ?? target.classification ?? target.clearance ?? '');
   if (rawSens) {
-    const itemRank = normalizeSensitivityRank(rawSens, KB_SENSITIVITY_RANKS.internal);
+    const itemRank = normalizeSensitivityRank(rawSens, KB_SENSITIVITY_RANKS.secret);
     if (itemRank > ctx.maxSensitivityRank) {
       return {
         allowed: false,
@@ -1302,7 +1313,7 @@ export function evaluateKbItemPolicy(
 
   const itemTenant = String(
     target.tenant_id ?? target.tenantId ?? target.workspace_id ?? target.workspaceId ?? ''
-  ).trim();
+  ).trim().toLowerCase();
   if (itemTenant && itemTenant !== '*' && itemTenant !== 'shared' && itemTenant !== 'public') {
     if (!ctx.tenantId || ctx.tenantId !== itemTenant) {
       return {

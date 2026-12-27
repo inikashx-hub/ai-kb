@@ -11,9 +11,11 @@ import {
 } from './threads-synthesis.js';
 import { normalizeRoleRouting } from './routing-tools.js';
 import {
+  EDGE_RELAY_BAD_CHARS_RE,
   ensureCoordinatorThread,
   ensureThreadSchema,
   normalizeEdgeRelayUrl,
+  VALID_WORKERS_DEV_HOST_RE,
 } from './threads-synthesis.js';
 
 export const WORKSPACE_BACKUP_SCHEMA = 'ai-kb-project-backup-v1';
@@ -71,10 +73,147 @@ export function normalizeCustomLibraryNote(rawNote: any, fallbackIso = '') {
   };
 }
 
+const BACKUP_BLOCKED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const COMPANION_URL_KEY_RE = /(?:url|endpoint|origin|href|uri)$/i;
+
+interface MemoryTombstone {
+  id: string;
+  text: string;
+  discardedAt: string;
+}
+
+function normalizeMemoryTombstoneText(raw: unknown): string {
+  return String(raw || '').replace(/^[-*•]\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 320);
+}
+
+function collectMemoryTombstones(
+  rawTombstones: unknown,
+  rawDiscardedIds: unknown,
+  rawEntries?: unknown
+): { memoryTombstones: MemoryTombstone[]; discardedMemoryIds: string[] } {
+  const byKey = new Map<string, MemoryTombstone>();
+  const add = (idRaw: unknown, textRaw: unknown, discardedAtRaw: unknown) => {
+    const id = String(idRaw || '').trim().slice(0, 64);
+    const text = normalizeMemoryTombstoneText(textRaw);
+    if (!id && !text) return;
+    const key = id ? `id:${id}` : `txt:${text.toLowerCase()}`;
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        id,
+        text,
+        discardedAt: String(discardedAtRaw || '').slice(0, 48),
+      });
+    }
+  };
+  for (const t of Array.isArray(rawTombstones) ? rawTombstones : []) {
+    if (t && typeof t === 'object') {
+      const rec = t as Record<string, unknown>;
+      add(rec.id, rec.text, rec.discardedAt);
+    }
+  }
+  for (const id of Array.isArray(rawDiscardedIds) ? rawDiscardedIds : []) {
+    add(id, '', '');
+  }
+  for (const entry of Array.isArray(rawEntries) ? rawEntries : []) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const st = String(rec.status || '').trim().toLowerCase();
+    if (st === 'discarded' || st === 'deleted' || st === 'rejected') {
+      add(rec.id, rec.text, rec.discardedAt || rec.updatedAt || '');
+    }
+  }
+  const memoryTombstones = Array.from(byKey.values()).slice(-120);
+  const discardedMemoryIds = Array.from(new Set(memoryTombstones.map(t => t.id).filter(Boolean))).slice(-120);
+  return { memoryTombstones, discardedMemoryIds };
+}
+
+function sanitizeJsonValueForBackup(value: unknown, depth = 0, seen = new WeakSet<object>()): unknown {
+  if (value === null || value === undefined) return value;
+  const t = typeof value;
+  if (t === 'boolean') return value;
+  if (t === 'number') return Number.isFinite(value) ? value : 0;
+  if (t === 'string') return String(value).slice(0, 4000);
+  if (t !== 'object') return undefined;
+  const obj = value as object;
+  if (seen.has(obj) || depth >= 6) return undefined;
+  seen.add(obj);
+  if (Array.isArray(obj)) {
+    const out: unknown[] = [];
+    for (const item of obj.slice(0, 40)) {
+      const cleaned = sanitizeJsonValueForBackup(item, depth + 1, seen);
+      if (cleaned !== undefined) out.push(cleaned);
+    }
+    return out;
+  }
+  const out: Record<string, unknown> = {};
+  let count = 0;
+  for (const key of Object.keys(obj)) {
+    if (count >= 40) break;
+    if (BACKUP_BLOCKED_KEYS.has(key)) continue;
+    const safeKey = key.slice(0, 80);
+    if (!safeKey || BACKUP_BLOCKED_KEYS.has(safeKey)) continue;
+    const cleaned = sanitizeJsonValueForBackup((obj as Record<string, unknown>)[key], depth + 1, seen);
+    if (cleaned !== undefined) {
+      out[safeKey] = cleaned;
+      count += 1;
+    }
+  }
+  return out;
+}
+
+function sanitizeArtifactStates(rawStates: unknown): Record<string, unknown> | undefined {
+  if (!rawStates || typeof rawStates !== 'object' || Array.isArray(rawStates)) return undefined;
+  const cleaned = sanitizeJsonValueForBackup(rawStates, 0, new WeakSet<object>());
+  if (!cleaned || typeof cleaned !== 'object' || Array.isArray(cleaned)) return undefined;
+  const record = cleaned as Record<string, unknown>;
+  try {
+    if (JSON.stringify(record).length > 64_000) {
+      return undefined;
+    }
+  } catch (err) {
+    console.warn('[library-edge] artifactStates serialization failed:', err);
+    return undefined;
+  }
+  return Object.keys(record).length > 0 ? record : undefined;
+}
+
+function isSafeHttpEndpointUrl(raw: unknown): boolean {
+  const s = String(raw || '').trim();
+  if (!s) return true;
+  if (!/^https?:\/\/[^\s/]+/i.test(s)) return false;
+  if (typeof URL.canParse === 'function') {
+    return URL.canParse(s);
+  }
+  return /^https?:\/\/[a-z0-9.-]+(?::\d{1,5})?(?:[/?#].*)?$/i.test(s);
+}
+
+function sanitizeCompanionNode(rawNode: unknown): Record<string, unknown> | null {
+  if (!rawNode || typeof rawNode !== 'object' || Array.isArray(rawNode)) return null;
+  const cleaned = sanitizeJsonValueForBackup(rawNode, 0, new WeakSet<object>());
+  if (!cleaned || typeof cleaned !== 'object' || Array.isArray(cleaned)) return null;
+  const out = cleaned as Record<string, unknown>;
+  for (const key of Object.keys(out)) {
+    if (COMPANION_URL_KEY_RE.test(key) && typeof out[key] === 'string' && !isSafeHttpEndpointUrl(out[key])) {
+      out[key] = '';
+    }
+  }
+  return out;
+}
+
+function shortStableHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
 export function buildWorkspaceBackupSnapshot({
   threads = [],
   activeThreadId = '',
   instructions = '',
+  instructionsUpdatedAt = '',
   projectMemory = '',
   pinnedIds = [],
   customArtifacts = [],
@@ -84,6 +223,8 @@ export function buildWorkspaceBackupSnapshot({
   edgeRelayUrl = '',
   customLibraryNotes = [],
   memoryEntries = [],
+  memoryTombstones = [],
+  discardedMemoryIds = [],
   outboxItems = [],
   followups = [],
   companionNode = null,
@@ -91,11 +232,8 @@ export function buildWorkspaceBackupSnapshot({
 }: any = {}) {
   const safeThreads = ensureCoordinatorThread(threads, '', { normalizeInterrupted: true }).slice(0, 24);
   const validActive = safeThreads.some(t => t.id === activeThreadId) ? activeThreadId : safeThreads[0]?.id || 'thread-coordinator';
-
-  const cleanArtStates =
-    artifactStates && typeof artifactStates === 'object' && !Array.isArray(artifactStates)
-      ? Object.fromEntries(Object.entries(artifactStates).slice(0, 40).map(([k, v]) => [String(k).slice(0, 80), v]))
-      : undefined;
+  const cleanArtStates = sanitizeArtifactStates(artifactStates);
+  const tombInfo = collectMemoryTombstones(memoryTombstones, discardedMemoryIds, memoryEntries);
 
   return {
     schema: WORKSPACE_BACKUP_SCHEMA,
@@ -105,8 +243,11 @@ export function buildWorkspaceBackupSnapshot({
     roleRouting: normalizeRoleRouting(roleRouting),
     edgeRelayUrl: normalizeEdgeRelayUrl(edgeRelayUrl),
     instructions: String(instructions || '').slice(0, 8000),
+    ...(instructionsUpdatedAt ? { instructionsUpdatedAt: String(instructionsUpdatedAt).slice(0, 48) } : {}),
     projectMemory: String(projectMemory || '').slice(0, 6000),
     memoryEntries: normalizeMemoryEntries(memoryEntries, 80),
+    ...(tombInfo.memoryTombstones.length ? { memoryTombstones: tombInfo.memoryTombstones } : {}),
+    ...(tombInfo.discardedMemoryIds.length ? { discardedMemoryIds: tombInfo.discardedMemoryIds } : {}),
     pinnedIds: Array.from(new Set((Array.isArray(pinnedIds) ? pinnedIds : []).map((x: any) => String(x || '').trim()).filter(Boolean))),
     activeThreadId: validActive,
     threads: safeThreads,
@@ -130,7 +271,7 @@ export function buildWorkspaceBackupSnapshot({
       .slice(0, 40),
     outboxItems: (Array.isArray(outboxItems) ? outboxItems : []).slice(0, 50),
     followups: (Array.isArray(followups) ? followups : []).slice(0, 50),
-    companionNode: companionNode && typeof companionNode === 'object' ? companionNode : null,
+    companionNode: sanitizeCompanionNode(companionNode),
   };
 }
 
@@ -145,6 +286,9 @@ export function parseWorkspaceBackupSnapshot(rawInput: any) {
   }
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
     return { ok: false, error: 'Backup payload must be a JSON object.' };
+  }
+  if (obj.schema !== undefined && obj.schema !== null && String(obj.schema).trim() !== '' && obj.schema !== WORKSPACE_BACKUP_SCHEMA) {
+    return { ok: false, error: `Unsupported backup schema "${String(obj.schema).slice(0, 64)}". Expected "${WORKSPACE_BACKUP_SCHEMA}".` };
   }
   const hasWorkspaceFields =
     obj.schema === WORKSPACE_BACKUP_SCHEMA ||
@@ -180,8 +324,8 @@ export function parseWorkspaceBackupSnapshot(rawInput: any) {
     ? Array.from(new Set(obj.pinnedIds.map((x: any) => String(x || '').trim()).filter(Boolean)))
     : null;
 
-  const artifactStates =
-    obj.artifactStates && typeof obj.artifactStates === 'object' && !Array.isArray(obj.artifactStates) ? obj.artifactStates : null;
+  const artifactStates = sanitizeArtifactStates(obj.artifactStates) || null;
+  const tombInfo = collectMemoryTombstones(obj.memoryTombstones, obj.discardedMemoryIds, obj.memoryEntries);
 
   return {
     ok: true,
@@ -193,11 +337,16 @@ export function parseWorkspaceBackupSnapshot(rawInput: any) {
       roleRouting: obj.roleRouting && typeof obj.roleRouting === 'object' ? normalizeRoleRouting(obj.roleRouting) : null,
       edgeRelayUrl: normalizeEdgeRelayUrl(obj.edgeRelayUrl || ''),
       instructions: typeof obj.instructions === 'string' ? obj.instructions.slice(0, 8000) : '',
+      ...(typeof obj.instructionsUpdatedAt === 'string' && obj.instructionsUpdatedAt
+        ? { instructionsUpdatedAt: obj.instructionsUpdatedAt.slice(0, 48) }
+        : {}),
       projectMemory: typeof obj.projectMemory === 'string' ? obj.projectMemory.slice(0, 6000) : '',
       memoryEntries: normalizeMemoryEntries(obj.memoryEntries, 80),
+      ...(tombInfo.memoryTombstones.length ? { memoryTombstones: tombInfo.memoryTombstones } : {}),
+      ...(tombInfo.discardedMemoryIds.length ? { discardedMemoryIds: tombInfo.discardedMemoryIds } : {}),
       outboxItems: Array.isArray(obj.outboxItems) ? obj.outboxItems.slice(0, 50) : [],
       followups: Array.isArray(obj.followups) ? obj.followups.slice(0, 50) : [],
-      companionNode: obj.companionNode && typeof obj.companionNode === 'object' ? obj.companionNode : null,
+      companionNode: sanitizeCompanionNode(obj.companionNode),
       pinnedIds,
       activeThreadId,
       threads,
@@ -343,7 +492,7 @@ export function buildUnifiedLibraryCatalog({
     if (!res || (!res.uri && !res.id)) continue;
     const serverId = String(res.serverId || 'mcp').slice(0, 48);
     const uri = String(res.uri || res.id || '').trim();
-    const id = `lib-mcp-${serverId}-${normalizeArtifactKey(uri, res.name || 'res')}`;
+    const id = `lib-mcp-${serverId}-${normalizeArtifactKey(uri, res.name || 'res')}-${shortStableHash(uri)}`;
     pushItem({
       id,
       title: String(res.name || res.title || uri || 'MCP Resource').slice(0, 140),
@@ -411,7 +560,9 @@ export function buildUnifiedLibraryCatalog({
     });
   }
 
+  let packIdx = 0;
   for (const p of Array.isArray(packs) ? packs : []) {
+    const curPackIdx = packIdx++;
     if (!p) continue;
     const primaryUrl = (Array.isArray(p.urls) && p.urls[0]) || p.index_url || p.url || '';
     const b2Url =
@@ -432,8 +583,9 @@ export function buildUnifiedLibraryCatalog({
         ? p.file_titles.slice(0, 3).join(', ') + (p.file_titles.length > 3 ? ` (+${p.file_titles.length - 3} more)` : '')
         : `${(p.urls || []).length} URL(s) · ${(p.files || []).length} file(s)`;
     const relMatch = String(primaryUrl || '').match(/\/(_ai_bundles\/.+)$/);
+    const packId = p.id ? String(p.id) : `${String(p.title || 'pack').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 48) || 'pack'}-${curPackIdx}`;
     pushItem({
-      id: `lib-pack-${p.id || p.title || items.length}`,
+      id: `lib-pack-${packId}`,
       title: p.title || 'Study Pack',
       filterGroup: isB2 ? 'b2' : 'mastery',
       kindLabel,
@@ -700,6 +852,12 @@ export function mergeCloudAndLocalWorkspaceState(localState: any = {}, cloudStat
   for (const th of cloudThreads) {
     mergedById.set(th.id, th);
   }
+  const parseTsMs = (raw: any): number => {
+    const s = String(raw || '').trim();
+    if (!s) return NaN;
+    const ms = Date.parse(s);
+    return Number.isFinite(ms) ? ms : NaN;
+  };
   for (const lth of localThreads) {
     const cth = mergedById.get(lth.id);
     if (!cth) {
@@ -710,14 +868,33 @@ export function mergeCloudAndLocalWorkspaceState(localState: any = {}, cloudStat
     const cNodes = Array.isArray(cth.nodes) ? cth.nodes.length : 0;
     const lUpdated = String(lth.updatedAt || '');
     const cUpdated = String(cth.updatedAt || '');
-    if (lUpdated > cUpdated || (lUpdated === cUpdated && lNodes > cNodes)) {
+    const lMs = parseTsMs(lUpdated);
+    const cMs = parseTsMs(cUpdated);
+    const hasBothMs = Number.isFinite(lMs) && Number.isFinite(cMs);
+    const localNewer = hasBothMs ? lMs > cMs : lUpdated > cUpdated;
+    const sameInstant = hasBothMs ? lMs === cMs : lUpdated === cUpdated;
+    if (localNewer || (sameInstant && lNodes > cNodes)) {
       mergedById.set(lth.id, lth);
-    } else if (lNodes === cNodes && lUpdated === cUpdated) {
+    } else if (lNodes === cNodes && sameInstant) {
       mergedById.set(lth.id, { ...cth, pinned: Boolean(cth.pinned || lth.pinned), org: cth.org || lth.org });
     }
   }
 
-  const threads = ensureCoordinatorThread(Array.from(mergedById.values())).slice(0, 24);
+  const allMergedThreads = ensureCoordinatorThread(Array.from(mergedById.values()));
+  const threads =
+    allMergedThreads.length <= 24
+      ? allMergedThreads
+      : (() => {
+          const keepIds = new Set<string>();
+          for (const t of allMergedThreads) {
+            if (t.role === 'coordinator' || t.pinned) keepIds.add(t.id);
+          }
+          for (const t of allMergedThreads) {
+            if (keepIds.size >= 24) break;
+            keepIds.add(t.id);
+          }
+          return allMergedThreads.filter(t => keepIds.has(t.id));
+        })();
   const activeCandidate = String(local.activeThreadId || cloud.activeThreadId || '');
   const activeThreadId = threads.some(t => t.id === activeCandidate) ? activeCandidate : threads[0]?.id || 'thread-coordinator';
 
@@ -732,32 +909,141 @@ export function mergeCloudAndLocalWorkspaceState(localState: any = {}, cloudStat
   const cloudNotes = Array.isArray(cloud.customNotes) ? cloud.customNotes : [];
   const localNotes = Array.isArray(local.customNotes) ? local.customNotes : [];
   const noteMap = new Map<string, any>();
-  for (const raw of [...cloudNotes, ...localNotes]) {
+  for (const raw of cloudNotes) {
     const clean = normalizeCustomLibraryNote(raw);
     if (clean && !noteMap.has(clean.id)) {
       noteMap.set(clean.id, clean);
     }
   }
+  for (const raw of localNotes) {
+    const clean = normalizeCustomLibraryNote(raw);
+    if (!clean) continue;
+    const existing = noteMap.get(clean.id);
+    if (!existing) {
+      noteMap.set(clean.id, clean);
+      continue;
+    }
+    const lMs = parseTsMs(clean.updatedAt || clean.createdAt);
+    const cMs = parseTsMs(existing.updatedAt || existing.createdAt);
+    if (Number.isFinite(lMs) && Number.isFinite(cMs)) {
+      if (lMs > cMs) noteMap.set(clean.id, clean);
+    } else if (String(clean.updatedAt || clean.createdAt) > String(existing.updatedAt || existing.createdAt)) {
+      noteMap.set(clean.id, clean);
+    }
+  }
   const customNotes = Array.from(noteMap.values()).slice(0, 40);
+
+  const mergedTombInfo = collectMemoryTombstones(
+    [
+      ...(Array.isArray(local.memoryTombstones) ? local.memoryTombstones : []),
+      ...(Array.isArray(cloud.memoryTombstones) ? cloud.memoryTombstones : []),
+    ],
+    [
+      ...(Array.isArray(local.discardedMemoryIds) ? local.discardedMemoryIds : []),
+      ...(Array.isArray(cloud.discardedMemoryIds) ? cloud.discardedMemoryIds : []),
+    ],
+    [
+      ...(Array.isArray(local.memoryEntries) ? local.memoryEntries : []),
+      ...(Array.isArray(cloud.memoryEntries) ? cloud.memoryEntries : []),
+    ]
+  );
+  const tombstonedIds = new Set(mergedTombInfo.discardedMemoryIds);
+  const tombstonedTexts = new Set(
+    mergedTombInfo.memoryTombstones.map(t => t.text.toLowerCase()).filter(Boolean)
+  );
+  const isTombstonedLine = (line: string) => tombstonedTexts.has(normalizeMemoryTombstoneText(line).toLowerCase());
 
   const localMemLines = String(local.projectMemory || '')
     .split('\n')
     .map(s => s.trim())
-    .filter(Boolean);
-  const cloudMem = String(cloud.projectMemory || '').trim();
-  const projectMemory = cloudMem ? mergeProjectMemory(cloudMem, localMemLines) : String(local.projectMemory || '').trim();
+    .filter(s => s && !isTombstonedLine(s));
+  const cloudMemLines = String(cloud.projectMemory || '')
+    .split('\n')
+    .map(s => s.trim())
+    .filter(s => s && !isTombstonedLine(s));
+  const cloudMem = cloudMemLines.join('\n').trim();
+  const projectMemory = cloudMem ? mergeProjectMemory(cloudMem, localMemLines) : localMemLines.join('\n').trim();
 
-  const instructions = String(cloud.instructions || '').trim() || String(local.instructions || '').trim();
-  const roleRouting =
+  const localInstr = String(local.instructions || '').trim();
+  const cloudInstr = String(cloud.instructions || '').trim();
+  const localInstrMs = parseTsMs(local.instructionsUpdatedAt);
+  const cloudInstrMs = parseTsMs(cloud.instructionsUpdatedAt);
+  let instructions = localInstr || cloudInstr;
+  let instructionsUpdatedAt = String(local.instructionsUpdatedAt || cloud.instructionsUpdatedAt || '').slice(0, 48);
+  if (localInstr && cloudInstr) {
+    if (Number.isFinite(localInstrMs) && Number.isFinite(cloudInstrMs)) {
+      if (cloudInstrMs > localInstrMs) {
+        instructions = cloudInstr;
+        instructionsUpdatedAt = String(cloud.instructionsUpdatedAt || '').slice(0, 48);
+      } else {
+        instructions = localInstr;
+        instructionsUpdatedAt = String(local.instructionsUpdatedAt || '').slice(0, 48);
+      }
+    } else if (Number.isFinite(cloudInstrMs) && !Number.isFinite(localInstrMs)) {
+      instructions = cloudInstr;
+      instructionsUpdatedAt = String(cloud.instructionsUpdatedAt || '').slice(0, 48);
+    } else {
+      instructions = localInstr;
+      instructionsUpdatedAt = String(local.instructionsUpdatedAt || '').slice(0, 48);
+    }
+  }
+
+  const localRoute =
+    local.roleRouting && typeof local.roleRouting === 'object'
+      ? normalizeRoleRouting(local.roleRouting)
+      : null;
+  const cloudRoute =
     cloud.roleRouting && typeof cloud.roleRouting === 'object'
       ? normalizeRoleRouting(cloud.roleRouting)
-      : local.roleRouting && typeof local.roleRouting === 'object'
-        ? normalizeRoleRouting(local.roleRouting)
-        : null;
-  const memoryEntries = normalizeMemoryEntries(
-    [...(Array.isArray(cloud.memoryEntries) ? cloud.memoryEntries : []), ...(Array.isArray(local.memoryEntries) ? local.memoryEntries : [])],
-    80
-  );
+      : null;
+  let roleRouting = localRoute || cloudRoute;
+  if (localRoute && cloudRoute) {
+    const localRouteMs = parseTsMs(local.roleRoutingUpdatedAt);
+    const cloudRouteMs = parseTsMs(cloud.roleRoutingUpdatedAt);
+    if (Number.isFinite(localRouteMs) && Number.isFinite(cloudRouteMs)) {
+      roleRouting = cloudRouteMs > localRouteMs ? cloudRoute : localRoute;
+    } else if (Number.isFinite(cloudRouteMs) && !Number.isFinite(localRouteMs)) {
+      roleRouting = cloudRoute;
+    } else {
+      roleRouting = localRoute;
+    }
+  }
+
+  const keepNonTombstoned = (e: any): boolean => {
+    if (!e || typeof e !== 'object') return false;
+    const id = String(e.id || '').trim();
+    const normTxt = normalizeMemoryTombstoneText(e.text).toLowerCase();
+    if (id && tombstonedIds.has(id)) return false;
+    if (normTxt && tombstonedTexts.has(normTxt)) return false;
+    return true;
+  };
+  const entryMap = new Map<string, any>();
+  const entryKeyOf = (e: any): string =>
+    String(e.id || '').trim() || `txt:${normalizeMemoryTombstoneText(e.text).toLowerCase()}`;
+  for (const e of (Array.isArray(cloud.memoryEntries) ? cloud.memoryEntries : []).filter(keepNonTombstoned)) {
+    const key = entryKeyOf(e);
+    if (!key) continue;
+    entryMap.set(key, e);
+  }
+  for (const e of (Array.isArray(local.memoryEntries) ? local.memoryEntries : []).filter(keepNonTombstoned)) {
+    const key = entryKeyOf(e);
+    if (!key) continue;
+    const existing = entryMap.get(key);
+    if (!existing) {
+      entryMap.set(key, e);
+      continue;
+    }
+    const lMs = parseTsMs(e.updatedAt || e.createdAt);
+    const cMs = parseTsMs(existing.updatedAt || existing.createdAt);
+    if (Number.isFinite(lMs) && Number.isFinite(cMs)) {
+      if (lMs >= cMs) entryMap.set(key, e);
+    } else if (Number.isFinite(cMs) && !Number.isFinite(lMs)) {
+      // keep timestamped cloud entry
+    } else {
+      entryMap.set(key, e);
+    }
+  }
+  const memoryEntries = normalizeMemoryEntries(Array.from(entryMap.values()), 80);
 
   const outboxMap = new Map<string, any>();
   for (const raw of [...(Array.isArray(cloud.outboxItems) ? cloud.outboxItems : []), ...(Array.isArray(local.outboxItems) ? local.outboxItems : [])]) {
@@ -775,16 +1061,26 @@ export function mergeCloudAndLocalWorkspaceState(localState: any = {}, cloudStat
       followupMap.set(raw.id, raw);
     }
   }
+  const parseDueMs = (val: any): number => {
+    if (val === null || val === undefined || val === '') return Number.POSITIVE_INFINITY;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : Number.POSITIVE_INFINITY;
+  };
   const followups = Array.from(followupMap.values())
-    .sort((a, b) => Number(a.dueAtMs || 0) - Number(b.dueAtMs || 0))
+    .sort((a, b) => {
+      const am = parseDueMs(a?.dueAtMs);
+      const bm = parseDueMs(b?.dueAtMs);
+      if (am === bm) return 0;
+      return am - bm;
+    })
     .slice(0, 50);
 
   const companionNode =
     cloud.companionNode && typeof cloud.companionNode === 'object' && cloud.companionNode.status === 'active'
-      ? cloud.companionNode
+      ? sanitizeCompanionNode(cloud.companionNode)
       : local.companionNode && typeof local.companionNode === 'object'
-        ? local.companionNode
-        : cloud.companionNode || null;
+        ? sanitizeCompanionNode(local.companionNode)
+        : sanitizeCompanionNode(cloud.companionNode);
 
   return {
     threads,
@@ -793,10 +1089,13 @@ export function mergeCloudAndLocalWorkspaceState(localState: any = {}, cloudStat
     customNotes,
     projectMemory,
     memoryEntries,
+    ...(mergedTombInfo.memoryTombstones.length ? { memoryTombstones: mergedTombInfo.memoryTombstones } : {}),
+    ...(mergedTombInfo.discardedMemoryIds.length ? { discardedMemoryIds: mergedTombInfo.discardedMemoryIds } : {}),
     outboxItems,
     followups,
     companionNode,
     instructions,
+    ...(instructionsUpdatedAt ? { instructionsUpdatedAt } : {}),
     roleRouting,
     btwEphemeral: typeof cloud.btwEphemeral === 'boolean' ? cloud.btwEphemeral : Boolean(local.btwEphemeral),
   };
@@ -826,13 +1125,15 @@ export function parseReminderPresetMs(presetKey = '15m', nowMs = Date.now()) {
     const fireAtMs = d.getTime();
     return { delayMs: Math.max(60_000, fireAtMs - now), fireAtMs, label: 'Next 7:00 AM' };
   }
-  const mins = Number.parseInt(key, 10);
-  if (Number.isFinite(mins) && mins >= 1 && mins <= 10_080) {
-    const delayMs = mins * 60_000;
-    return { delayMs, fireAtMs: now + delayMs, label: `In ${mins} min` };
+  const minsMatch = key.match(/^(\d+)m?$/);
+  if (minsMatch) {
+    const mins = Number(minsMatch[1]);
+    if (Number.isFinite(mins) && mins >= 1 && mins <= 10_080) {
+      const delayMs = mins * 60_000;
+      return { delayMs, fireAtMs: now + delayMs, label: `In ${mins} min` };
+    }
   }
-  const fallback = 15 * 60_000;
-  return { delayMs: fallback, fireAtMs: now + fallback, label: 'In 15 min' };
+  return { delayMs: 0, fireAtMs: now, label: 'Invalid preset', valid: false };
 }
 
 export function sortNotificationsNewestFirst(list: any[] = []) {
@@ -849,15 +1150,21 @@ export function sortNotificationsNewestFirst(list: any[] = []) {
 export function formatNotificationTimeLabel(isoStr = '', nowMs = Date.now()): string {
   const ts = Date.parse(String(isoStr || ''));
   if (!Number.isFinite(ts)) return '';
-  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
-  if (diffSec < 45) return 'Just now';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-  if (diffSec < 86_400) return `${Math.floor(diffSec / 3600)}h ago`;
+  const now = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
+  const deltaSec = Math.floor((now - ts) / 1000);
+  if (deltaSec < 0) {
+    const futureSec = Math.ceil((ts - now) / 1000);
+    if (futureSec < 60) return 'In <1m';
+    if (futureSec < 3600) return `In ${Math.floor(futureSec / 60)}m`;
+    if (futureSec < 86_400) return `In ${Math.floor(futureSec / 3600)}h`;
+    return String(isoStr).slice(0, 10);
+  }
+  if (deltaSec < 45) return 'Just now';
+  if (deltaSec < 3600) return `${Math.floor(deltaSec / 60)}m ago`;
+  if (deltaSec < 86_400) return `${Math.floor(deltaSec / 3600)}h ago`;
   return String(isoStr).slice(0, 10);
 }
 
-const VALID_WORKERS_DEV_HOST_RE =
-  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.workers\.dev$/i;
 const VALID_EDGE_RELAY_PATH_RE =
   /^\/api\/(?:edge\/|project\/jobs(?:\/[a-zA-Z0-9_-]{4,64}(?:\/(?:cancel|resolve-tool))?)?$|project\/health$)/;
 
@@ -867,7 +1174,7 @@ export function validateEdgeRelayTargetUrl(
 ) {
   const s = String(rawUrl || '').trim();
   if (!s) return { ok: false, error: 'Target URL is required.' };
-  if (/[\0\r\n\\]/.test(s) || /%(?:2e|2f|5c|00)/i.test(s)) {
+  if (EDGE_RELAY_BAD_CHARS_RE.test(s)) {
     return { ok: false, error: 'Encoded path traversal or invalid characters are not allowed.' };
   }
   let parsed: URL;

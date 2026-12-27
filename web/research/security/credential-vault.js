@@ -53,7 +53,7 @@ export function isOriginAllowedForCredential(targetUrl = '', allowedOrigins = []
     if (!targetOrigin)
         return false;
     const list = Array.isArray(allowedOrigins) ? allowedOrigins : normalizeAllowedOrigins(allowedOrigins);
-    return list.some(o => String(o || '').toLowerCase() === targetOrigin);
+    return list.some(o => extractOriginSafe(String(o || '')) === targetOrigin || String(o || '').toLowerCase() === targetOrigin);
 }
 export function maskUsernameHint(rawUsername = '') {
     const clean = String(rawUsername || '').replace(/[\r\n\x00-\x1f]/g, '').trim();
@@ -63,10 +63,10 @@ export function maskUsernameHint(rawUsername = '') {
     if (atIdx > 0 && atIdx < clean.length - 1) {
         const local = clean.slice(0, atIdx);
         const domain = clean.slice(atIdx + 1);
-        const prefix = local.slice(0, Math.min(2, local.length));
-        return `${prefix}***@${domain}`.slice(0, 120);
+        const prefix = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+        return `${local.length <= 1 ? '*' : `${prefix}***`}@${domain}`.slice(0, 120);
     }
-    const prefix = clean.slice(0, Math.min(2, clean.length));
+    const prefix = clean.length <= 1 ? '' : clean.slice(0, Math.min(2, clean.length - 1));
     return `${prefix}***`.slice(0, 120);
 }
 export function decodeBase32Secret(rawSeed = '') {
@@ -227,10 +227,10 @@ export function normalizeCredentialEntryInput(input = {}, { existing = null, now
     let totpSecret = clearTotp ? '' : String(existing?.totpSecret || '');
     if (hasIncomingTotp) {
         const cleanSeed = String(input.totpSecret).toUpperCase().replace(/[\s\-_]+/g, '').replace(/=+$/g, '');
-        if (!isValidBase32TotpSeed(cleanSeed)) {
-            return { ok: false, error: 'Optional TOTP seed must be valid Base32 (A-Z, 2-7).' };
+        if (cleanSeed.length > 160 || !isValidBase32TotpSeed(cleanSeed)) {
+            return { ok: false, error: 'Optional TOTP seed must be valid Base32 (A-Z, 2-7) up to 160 chars.' };
         }
-        totpSecret = cleanSeed.slice(0, 160);
+        totpSecret = cleanSeed;
     }
     const explicitHint = String(input.usernameHint || '').replace(/[\r\n\x00-\x1f]/g, '').trim().slice(0, 120);
     const usernameHint = explicitHint || maskUsernameHint(username) || String(existing?.usernameHint || '');
@@ -295,7 +295,10 @@ export function redactCredentialEntryForClient(entry = null) {
 }
 export function listRedactedCredentialEntries(rawVault = null, { targetUrl = '' } = {}) {
     const vault = normalizeCredentialVaultStore(rawVault);
-    const filterOrigin = targetUrl ? extractOriginSafe(targetUrl) : '';
+    const rawTarget = String(targetUrl || '').trim();
+    const filterOrigin = rawTarget ? extractOriginSafe(rawTarget) : '';
+    if (rawTarget && !filterOrigin)
+        return [];
     return vault.entries
         .filter(e => !filterOrigin || isOriginAllowedForCredential(filterOrigin, e.allowedOrigins))
         .map(redactCredentialEntryForClient)
@@ -303,7 +306,10 @@ export function listRedactedCredentialEntries(rawVault = null, { targetUrl = '' 
 }
 export function upsertCredentialEntryInVault(rawVault = null, input = {}, { nowMs = Date.now() } = {}) {
     const vault = normalizeCredentialVaultStore(rawVault, { nowMs });
-    const targetId = String(input?.id || '').trim();
+    const targetId = String(input?.id || '')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 64);
     const existingIdx = targetId ? vault.entries.findIndex(e => e.id === targetId) : -1;
     const existing = existingIdx >= 0 ? vault.entries[existingIdx] : null;
     const res = normalizeCredentialEntryInput(input, { existing, nowMs });
@@ -315,6 +321,9 @@ export function upsertCredentialEntryInVault(rawVault = null, input = {}, { nowM
     }
     else {
         vault.entries.unshift(res.entry);
+        if (vault.entries.length > 200) {
+            vault.entries.length = 200;
+        }
     }
     vault.updatedAt = safeIsoString(nowMs);
     return {
@@ -388,12 +397,28 @@ async function connectApiFetchJson(host, token, apiPath, { fetchImpl = fetch, ti
     if (!host || !token) {
         throw new Error('1Password Connect server (OP_CONNECT_HOST / OP_CONNECT_TOKEN) is not configured.');
     }
+    let safeOrigin = '';
+    try {
+        const parsedHost = new URL(host);
+        const isLocal = parsedHost.hostname === 'localhost' || parsedHost.hostname === '127.0.0.1';
+        if (parsedHost.protocol === 'https:' || (parsedHost.protocol === 'http:' && isLocal)) {
+            if (!parsedHost.username && !parsedHost.password)
+                safeOrigin = parsedHost.origin;
+        }
+    }
+    catch (err) {
+        logSwallowed('credential-vault:connectApiFetchJson:host', err);
+    }
+    if (!safeOrigin) {
+        throw new Error('1Password Connect host must be a valid https:// URL (or http://localhost).');
+    }
     const rawTimeout = Number(timeoutMs);
     const safeTimeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0
         ? Math.max(100, Math.min(60_000, Math.trunc(rawTimeout)))
         : 10_000;
-    const resp = await fetchImpl(`${host}${apiPath}`, {
+    const resp = await fetchImpl(`${safeOrigin}${apiPath}`, {
         method: 'GET',
+        redirect: 'error',
         headers: {
             Authorization: `Bearer ${token}`,
             Accept: 'application/json',
@@ -469,30 +494,31 @@ export function extractCredentialsFromConnectItem(item = {}) {
         const val = String(f?.value || '');
         if (!val && !f?.totp)
             continue;
-        if (!username && (purpose === 'USERNAME' || /^(?:username|user|email|login)$/.test(label))) {
+        const isOtp = type === 'OTP' || purpose === 'OTP' || /otp|totp|one-?time/.test(label);
+        if (!username && (purpose === 'USERNAME' || (!isOtp && /^(?:username|user|email|login)$/.test(label)))) {
             username = val;
         }
-        else if (!password && (purpose === 'PASSWORD' || type === 'CONCEALED' || /password|passphrase/.test(label))) {
-            password = val;
-        }
-        else if (type === 'OTP' || purpose === 'OTP' || /otp|totp|one-?time/.test(label)) {
-            if (typeof f?.totp === 'string' && /^\d{6,8}$/.test(f.totp.trim())) {
+        else if (isOtp) {
+            if (!totpCode && typeof f?.totp === 'string' && /^\d{6,8}$/.test(f.totp.trim())) {
                 totpCode = f.totp.trim();
             }
-            else if (/^otpauth:/i.test(val)) {
+            else if (!totpSecret && /^otpauth:/i.test(val)) {
                 try {
                     const parsed = new URL(val);
                     const s = parsed.searchParams.get('secret') || '';
-                    if (s)
+                    if (s && isValidBase32TotpSeed(s))
                         totpSecret = s;
                 }
                 catch (err) {
                     logSwallowed('credential-vault:extractCredentialsFromConnectItem:otpauth', err);
                 }
             }
-            else if (isValidBase32TotpSeed(val)) {
+            else if (!totpSecret && isValidBase32TotpSeed(val)) {
                 totpSecret = val;
             }
+        }
+        else if (!password && (purpose === 'PASSWORD' || type === 'CONCEALED' || /password|passphrase/.test(label))) {
+            password = val;
         }
     }
     return { username, password, totpSecret, totpCode };
@@ -514,6 +540,9 @@ export async function resolveConnectItemCredentials({ host = '', token = '', vau
         if (!matchedItem)
             throw new Error(`1Password item "${parsedRef.item}" not found in vault.`);
         targetItem = matchedItem.id;
+    }
+    if (!targetVault || !targetItem || targetVault === '.' || targetVault === '..' || targetItem === '.' || targetItem === '..' || /[\\/]/.test(targetVault) || /[\\/]/.test(targetItem)) {
+        throw new Error('Invalid 1Password vault or item identifier.');
     }
     const item = await connectApiFetchJson(host, token, `/v1/vaults/${encodeURIComponent(targetVault)}/items/${encodeURIComponent(targetItem)}`, { fetchImpl });
     const creds = extractCredentialsFromConnectItem(item);

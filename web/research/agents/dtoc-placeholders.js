@@ -491,6 +491,11 @@ export function compressToolOutputsToPlaceholdersSync(loopContents = [], { thres
                 }
                 if (serialized.includes('[[OFFLOAD:') || serialized.includes('[[DTOC:'))
                     return part;
+                if (resp &&
+                    typeof resp === 'object' &&
+                    (resp._masked === true || (resp.result && typeof resp.result === 'object' && resp.result.masked === true))) {
+                    return part;
+                }
                 if (serialized.length <= capBytes)
                     return part;
                 const toolName = String(part.functionResponse.name || 'tool');
@@ -519,8 +524,10 @@ export function compressToolOutputsToPlaceholdersSync(loopContents = [], { thres
                         round: Math.max(Number(round) || 0, callInfo.round),
                         turnIdx,
                     });
-                const head = serialized.slice(0, 800);
-                const tail = serialized.slice(-400);
+                const maxHead = serialized.length < 2800 ? Math.max(40, Math.floor(serialized.length * 0.14)) : 800;
+                const maxTail = serialized.length < 2800 ? Math.max(24, Math.floor(serialized.length * 0.08)) : 400;
+                const head = serialized.slice(0, Math.min(800, maxHead));
+                const tail = serialized.slice(-Math.min(400, maxTail));
                 const marker = formatDtocPlaceholderMarker({
                     placeholderId,
                     artifactId,
@@ -539,6 +546,24 @@ export function compressToolOutputsToPlaceholdersSync(loopContents = [], { thres
                         if (existingResult[k] !== undefined)
                             compactMeta[k] = existingResult[k];
                     }
+                }
+                const replacementResponse = {
+                    result: {
+                        ...compactMeta,
+                        offloaded: true,
+                        reversiblePlaceholder: true,
+                        placeholderId,
+                        artifactId,
+                        contentHash,
+                        bytes: serialized.length,
+                        lineCount: structure.lineCount,
+                        shapeSummary: structure.shapeSummary,
+                        preview,
+                    },
+                };
+                const replacementLen = JSON.stringify(replacementResponse).length;
+                if (replacementLen >= serialized.length) {
+                    return part;
                 }
                 const ifcLbl = classifySourceIfcLabel(toolName);
                 if (knownArtifactIds.has(artifactId)) {
@@ -592,26 +617,13 @@ export function compressToolOutputsToPlaceholdersSync(loopContents = [], { thres
                 activeDtoc = upsertDtocRecord(activeDtoc, rec);
                 placeholderIds.push(placeholderId);
                 offloadedCount += 1;
-                savedBytes += Math.max(0, serialized.length - preview.length);
+                savedBytes += Math.max(0, serialized.length - replacementLen);
                 turnMutated = true;
                 return {
                     ...part,
                     functionResponse: {
                         ...part.functionResponse,
-                        response: {
-                            result: {
-                                ...compactMeta,
-                                offloaded: true,
-                                reversiblePlaceholder: true,
-                                placeholderId,
-                                artifactId,
-                                contentHash,
-                                bytes: serialized.length,
-                                lineCount: structure.lineCount,
-                                shapeSummary: structure.shapeSummary,
-                                preview,
-                            },
-                        },
+                        response: replacementResponse,
                     },
                 };
             }

@@ -341,11 +341,16 @@ export function normalizeArtifactQuizData(rawInput, fallbackTitle = 'Study Drill
         const options = optionEntries.map((e) => e.text);
         if (!prompt || options.length < 2)
             continue;
-        let rawCorrectIndex = Number.isInteger(Number(q.correctIndex))
-            ? Number(q.correctIndex)
-            : Number.isInteger(Number(q.answerIndex))
-                ? Number(q.answerIndex)
-                : -1;
+        const parseExplicitIdx = (val) => {
+            if (typeof val === 'number')
+                return Number.isInteger(val) ? val : -1;
+            if (typeof val === 'string' && /^\d+$/.test(val.trim()))
+                return Number(val.trim());
+            return -1;
+        };
+        const rawCorrectIndex = parseExplicitIdx(q.correctIndex) >= 0
+            ? parseExplicitIdx(q.correctIndex)
+            : parseExplicitIdx(q.answerIndex);
         let correctIndex = -1;
         if (rawCorrectIndex >= 0) {
             correctIndex = optionEntries.findIndex((e) => e.origIdx === rawCorrectIndex);
@@ -363,7 +368,7 @@ export function normalizeArtifactQuizData(rawInput, fallbackTitle = 'Study Drill
             }
         }
         if (correctIndex < 0 || correctIndex >= options.length)
-            correctIndex = 0;
+            continue;
         let distractorBugs = [];
         const rawBugs = q.distractorBugs || q.distractor_bugs || q.optionBugs;
         if (Array.isArray(rawBugs)) {
@@ -408,7 +413,11 @@ export function normalizeArtifactQuizData(rawInput, fallbackTitle = 'Study Drill
     }
     const rawMarks = Number(obj.marksPerQuestion);
     const marksPerQuestion = Number.isFinite(rawMarks) && rawMarks > 0 && rawMarks <= 10 ? rawMarks : 1;
-    const rawNeg = Number(obj.negativeMark);
+    const hasExplicitNeg = obj.negativeMark !== null &&
+        obj.negativeMark !== undefined &&
+        String(obj.negativeMark).trim() !== '' &&
+        typeof obj.negativeMark !== 'boolean';
+    const rawNeg = hasExplicitNeg ? Number(obj.negativeMark) : Number.NaN;
     const negativeMark = Number.isFinite(rawNeg) && rawNeg >= 0 && rawNeg <= 5 ? rawNeg : 0.25;
     const rawLimit = Number(obj.timeLimitSec || obj.durationSec);
     const timeLimitSec = Number.isFinite(rawLimit) && rawLimit >= 30 && rawLimit <= 7200
@@ -478,7 +487,12 @@ export function evaluateArtifactQuiz(quiz, answersMap = {}, timingsMap = {}, con
         };
     }
     const marksPerQ = Number(quiz.marksPerQuestion) > 0 ? Number(quiz.marksPerQuestion) : 1;
-    const negMark = Number(quiz.negativeMark) >= 0 ? Number(quiz.negativeMark) : 0.25;
+    const hasExplicitNeg = quiz.negativeMark !== null &&
+        quiz.negativeMark !== undefined &&
+        String(quiz.negativeMark).trim() !== '' &&
+        typeof quiz.negativeMark !== 'boolean';
+    const rawNeg = hasExplicitNeg ? Number(quiz.negativeMark) : Number.NaN;
+    const negMark = Number.isFinite(rawNeg) && rawNeg >= 0 ? rawNeg : 0.25;
     let correct = 0;
     let wrong = 0;
     let unanswered = 0;
@@ -489,8 +503,13 @@ export function evaluateArtifactQuiz(quiz, answersMap = {}, timingsMap = {}, con
     const seenTracks = new Set();
     for (const q of quiz.questions) {
         const rawAns = answersMap[q.id];
-        const hasAns = rawAns !== undefined && rawAns !== null && rawAns !== '' && Number.isInteger(Number(rawAns));
-        const selectedIndex = hasAns ? Number(rawAns) : -1;
+        const numericAns = typeof rawAns === 'number'
+            ? rawAns
+            : typeof rawAns === 'string' && /^-?\d+$/.test(rawAns.trim())
+                ? Number(rawAns.trim())
+                : NaN;
+        const hasAns = Number.isInteger(numericAns) && numericAns >= 0 && numericAns < q.options.length;
+        const selectedIndex = hasAns ? numericAns : -1;
         const isCorrect = hasAns && selectedIndex === q.correctIndex;
         const elapsedSec = Math.max(0, Math.round(Number(timingsMap[q.id] || 0)));
         totalSec += elapsedSec;
@@ -597,20 +616,58 @@ export function parseArtifactsFromResponse(rawMarkdown, idPrefix = 'art') {
             version,
             ...(quizData ? { quizData } : {}),
         });
-        return `\n\n[[ARTIFACT:${id}|${title}|${type}]]\n\n`;
+        const markerTitle = title.replace(/[|\[\]\r\n]+/g, ' ').replace(/\s+/g, ' ').trim() || `Study Artifact ${seq}`;
+        return `\n\n[[ARTIFACT:${id}|${markerTitle}|${type}]]\n\n`;
     };
     const closedRe = /<(kb-artifact|artifact)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
     let cleanText = raw.replace(closedRe, (_full, _tag, attrStr, body) => {
         return pushCapturedArtifact(parseTagAttrs(attrStr), body);
     });
-    const fencedRe = /```artifact(?:\s+([^\n]*))?\n([\s\S]*?)```/gi;
-    cleanText = cleanText.replace(fencedRe, (_full, header, body) => {
-        const attrs = parseTagAttrs(header || '');
+    // Parse fenced ```artifact blocks while honoring nested triple-backtick fences (AM-07)
+    const fencedLines = cleanText.split('\n');
+    const rebuiltLines = [];
+    let idx = 0;
+    while (idx < fencedLines.length) {
+        const startMatch = fencedLines[idx].match(/^```artifact(?:\s+([^\n]*))?\s*$/i);
+        if (!startMatch) {
+            rebuiltLines.push(fencedLines[idx]);
+            idx += 1;
+            continue;
+        }
+        const header = startMatch[1] || '';
+        let nestDepth = 0;
+        let endIdx = -1;
+        for (let j = idx + 1; j < fencedLines.length; j += 1) {
+            const ln = fencedLines[j];
+            const fenceLine = ln.match(/^```([^\s`]*)?\s*$/);
+            if (fenceLine) {
+                const lang = (fenceLine[1] || '').trim();
+                if (lang) {
+                    nestDepth += 1;
+                }
+                else if (nestDepth > 0) {
+                    nestDepth -= 1;
+                }
+                else {
+                    endIdx = j;
+                    break;
+                }
+            }
+        }
+        if (endIdx === -1) {
+            rebuiltLines.push(fencedLines[idx]);
+            idx += 1;
+            continue;
+        }
+        const body = fencedLines.slice(idx + 1, endIdx).join('\n');
+        const attrs = parseTagAttrs(header);
         if (!attrs.title && header && !header.includes('=')) {
             attrs.title = header.trim();
         }
-        return pushCapturedArtifact(attrs, body);
-    });
+        rebuiltLines.push(pushCapturedArtifact(attrs, body));
+        idx = endIdx + 1;
+    }
+    cleanText = rebuiltLines.join('\n');
     let pendingArtifact = null;
     const openMatch = cleanText.match(/<(kb-artifact|artifact)\b([^>]*)>([\s\S]*)$/i);
     if (openMatch) {
@@ -626,6 +683,7 @@ export function parseArtifactsFromResponse(rawMarkdown, idPrefix = 'art') {
     return { cleanText, artifacts, pendingArtifact };
 }
 export function mergeProjectMemory(existingMemory, newNotes, maxChars = 6000) {
+    const safeMaxChars = Number.isFinite(maxChars) && maxChars > 0 ? Math.floor(maxChars) : 6000;
     const baseLines = String(existingMemory || '')
         .replace(/\r\n/g, '\n')
         .split('\n')
@@ -644,11 +702,11 @@ export function mergeProjectMemory(existingMemory, newNotes, maxChars = 6000) {
         baseLines.push(`- ${clean}`);
     }
     let joined = baseLines.join('\n');
-    while (joined.length > maxChars && baseLines.length > 1) {
+    while (joined.length > safeMaxChars && baseLines.length > 1) {
         baseLines.shift();
         joined = baseLines.join('\n');
     }
-    return joined.slice(0, maxChars);
+    return joined.slice(0, safeMaxChars);
 }
 export function recordMemoryNotesWithProvenance({ existingMemory = '', existingEntries = [], notes = [], sourceThreadId = '', sourceTitle = '', sourceRole = 'worker', tainted = false, taintedReason = '', runId = '', stepSeq = 0, round = 0, claimedTrustRole = '', parentEvidenceHash = LIBOS_GENESIS_EVIDENCE_HASH, stepEvidenceHash = '', endorsedBy = '', bypassPredictCalibrate = false, minNoveltyThreshold = 0.24, nowIso = new Date().toISOString(), } = {}) {
     const entries = normalizeMemoryEntries(existingEntries, 80);
@@ -802,14 +860,28 @@ export function recordMemoryNotesWithProvenance({ existingMemory = '', existingE
         skippedRedundantCount,
     };
 }
-export function resolveQuarantinedMemoryEntry({ existingMemory = '', existingEntries = [], entryId = '', action = 'approve', endorsedBy = 'user_hitl', endorsementId = '', nowIso = new Date().toISOString(), } = {}) {
+export function resolveQuarantinedMemoryEntry({ existingMemory = '', existingEntries = [], existingDiscardedIds = [], existingMemoryTombstones = [], entryId = '', action = 'approve', endorsedBy = 'user_hitl', endorsementId = '', nowIso = new Date().toISOString(), } = {}) {
     const entries = normalizeMemoryEntries(existingEntries, 80);
+    const tombstones = (Array.isArray(existingMemoryTombstones) ? existingMemoryTombstones : [])
+        .filter(t => t && (t.id || t.text))
+        .map(t => ({
+        id: String(t.id || '').slice(0, 64),
+        text: String(t.text || '').replace(/^[-*•]\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 320),
+        discardedAt: String(t.discardedAt || '').slice(0, 48),
+    }))
+        .slice(0, 120);
+    const discardedIds = Array.from(new Set([
+        ...(Array.isArray(existingDiscardedIds) ? existingDiscardedIds : []).map(x => String(x || '').trim()).filter(Boolean),
+        ...tombstones.map(t => t.id).filter(Boolean),
+    ])).slice(0, 120);
     const idx = entries.findIndex(e => e.id === String(entryId || ''));
     if (idx === -1) {
         return {
             ok: false,
             projectMemory: String(existingMemory || ''),
             memoryEntries: entries,
+            discardedMemoryIds: discardedIds,
+            memoryTombstones: tombstones,
             resolvedEntry: null,
         };
     }
@@ -817,6 +889,8 @@ export function resolveQuarantinedMemoryEntry({ existingMemory = '', existingEnt
     let nextMemory = String(existingMemory || '');
     let nextEntries;
     let resolvedEntry;
+    let nextDiscardedIds = discardedIds;
+    let nextTombstones = tombstones;
     if (action === 'approve') {
         let endorsedFields = {};
         if (target.provenanceHash) {
@@ -885,14 +959,38 @@ export function resolveQuarantinedMemoryEntry({ existingMemory = '', existingEnt
         resolvedEntry = { ...target, status: 'approved', ...endorsedFields };
         nextEntries = entries.map((e, i) => (i === idx ? resolvedEntry : e));
     }
-    else {
+    else if (action === 'discard') {
         resolvedEntry = { ...target, status: 'discarded' };
         nextEntries = entries.filter((_, i) => i !== idx);
+        const tid = String(target.id || '').trim().slice(0, 64);
+        const ttext = String(target.text || '').replace(/^[-*•]\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 320);
+        if (tid && !nextDiscardedIds.includes(tid)) {
+            nextDiscardedIds = [...nextDiscardedIds, tid].slice(-120);
+        }
+        if (!nextTombstones.some(t => (tid && t.id === tid) || (ttext && t.text.toLowerCase() === ttext.toLowerCase()))) {
+            nextTombstones = [
+                ...nextTombstones,
+                { id: tid, text: ttext, discardedAt: String(nowIso || new Date().toISOString()).slice(0, 48) },
+            ].slice(-120);
+        }
+    }
+    else {
+        return {
+            ok: false,
+            error: `Unsupported quarantine resolution action: "${String(action || '')}". Expected "approve" or "discard".`,
+            projectMemory: String(existingMemory || ''),
+            memoryEntries: entries,
+            discardedMemoryIds: discardedIds,
+            memoryTombstones: tombstones,
+            resolvedEntry: null,
+        };
     }
     return {
         ok: true,
         projectMemory: nextMemory,
         memoryEntries: nextEntries,
+        discardedMemoryIds: nextDiscardedIds,
+        memoryTombstones: nextTombstones,
         resolvedEntry,
     };
 }
@@ -911,7 +1009,7 @@ export function parseTrackTagFields(tag) {
             const lv = v.toLowerCase();
             fields.conf = lv.startsWith('hi') ? 'High' : lv.startsWith('med') || lv.startsWith('mid') ? 'Med' : lv.startsWith('lo') ? 'Low' : v;
         }
-        else if (k in fields) {
+        else if (Object.prototype.hasOwnProperty.call(fields, k)) {
             fields[k] = v;
         }
     }
@@ -920,6 +1018,10 @@ export function parseTrackTagFields(tag) {
 function renderInlineWithExtras(rawLine, citeMap, artifactMap) {
     const markerSlots = [];
     let line = String(rawLine || '');
+    let slotPrefix = '\u0001SLOT';
+    while (line.includes(slotPrefix)) {
+        slotPrefix += '_';
+    }
     line = line.replace(/\[\[ARTIFACT:([^|\]]+)\|([^|\]]+)\|([^\]]+)\]\]/g, (_m, id, title, type) => {
         const idx = markerSlots.length;
         const safeId = escapeHtml(id);
@@ -930,7 +1032,7 @@ function renderInlineWithExtras(rawLine, citeMap, artifactMap) {
             `<span class="artifact-inline-title">${safeTitle}</span>` +
             `<span class="artifact-inline-cta">Open in Workspace →</span>` +
             `</button>`);
-        return `\u0001SLOT${idx}\u0001`;
+        return `${slotPrefix}${idx}\u0001`;
     });
     line = line.replace(/\[([SWM]\d+(?:\s*,\s*[SWM]\d+)*)\]/g, (_m, group) => {
         const keys = group.split(/\s*,\s*/);
@@ -941,11 +1043,12 @@ function renderInlineWithExtras(rawLine, citeMap, artifactMap) {
         });
         const idx = markerSlots.length;
         markerSlots.push(chips.join(' '));
-        return `\u0001SLOT${idx}\u0001`;
+        return `${slotPrefix}${idx}\u0001`;
     });
     void artifactMap;
     let html = formatStudyRichText(line);
-    html = html.replace(/\u0001SLOT(\d+)\u0001/g, (_m, i) => markerSlots[Number(i)] || '');
+    const slotRe = new RegExp(`${slotPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\d+)\u0001`, 'g');
+    html = html.replace(slotRe, (_m, i) => markerSlots[Number(i)] || '');
     return html;
 }
 function isTableSeparatorLine(line) {
@@ -1144,6 +1247,7 @@ export function buildGroundedPromptExport({ instructions, sources, question, pro
     }
     return lines.join('\n');
 }
+export const ARTIFACT_SANDBOX_CSP = "default-src 'none'; base-uri 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
 export function getArtifactDownloadInfo(artifact) {
     const safeSlug = String(artifact?.title || 'study-artifact')
         .toLowerCase()
@@ -1184,12 +1288,12 @@ export function getArtifactDownloadInfo(artifact) {
                         : 'text/markdown;charset=utf-8';
     let content = String(artifact?.content || '');
     if (isHtml && !/<html/i.test(content)) {
-        content = `<!DOCTYPE html>\n<html lang="en">\n<head><meta charset="utf-8"><title>${escapeHtml(artifact?.title || 'Artifact')}</title></head>\n<body>\n${content}\n</body>\n</html>`;
+        content = `<!DOCTYPE html>\n<html lang="en">\n<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${ARTIFACT_SANDBOX_CSP}"><title>${escapeHtml(artifact?.title || 'Artifact')}</title></head>\n<body>\n${content}\n</body>\n</html>`;
     }
     return { filename: `${safeSlug}.${ext}`, mime, content };
 }
-export const ARTIFACT_SANDBOX_CSP = "default-src 'none'; base-uri 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
-export function mergeVersionedArtifacts(existingList = [], incomingList = [], { sourceLabel = '', createdAt = '' } = {}) {
+export function mergeVersionedArtifacts(existingList = [], incomingList = [], { sourceLabel = '', createdAt = '', maxArtifacts = 120, } = {}) {
+    const cap = Math.max(1, Math.min(500, Math.round(Number(maxArtifacts) || 120)));
     const next = Array.isArray(existingList) ? existingList.map(a => ({ ...a })) : [];
     for (const raw of Array.isArray(incomingList) ? incomingList : []) {
         if (!raw || !raw.id || !raw.content)
@@ -1219,7 +1323,33 @@ export function mergeVersionedArtifacts(existingList = [], incomingList = [], { 
         }
         next.unshift(entry);
     }
-    return next.slice(0, 36);
+    if (next.length <= cap)
+        return next;
+    // Evict superseded older versions of duplicated keys before dropping oldest unique entries.
+    const latestIdxByKey = new Map();
+    for (let i = 0; i < next.length; i++) {
+        const k = next[i]?.artifactKey ? String(next[i].artifactKey) : '';
+        if (!k)
+            continue;
+        const prevIdx = latestIdxByKey.get(k);
+        if (prevIdx === undefined || Number(next[i].version || 1) > Number(next[prevIdx].version || 1)) {
+            latestIdxByKey.set(k, i);
+        }
+    }
+    const latestSet = new Set(latestIdxByKey.values());
+    const dropIndices = new Set();
+    for (let i = next.length - 1; i >= 0 && next.length - dropIndices.size > cap; i--) {
+        const k = next[i]?.artifactKey ? String(next[i].artifactKey) : '';
+        if (k && !latestSet.has(i)) {
+            dropIndices.add(i);
+        }
+    }
+    for (let i = next.length - 1; i >= 0 && next.length - dropIndices.size > cap; i--) {
+        if (!dropIndices.has(i)) {
+            dropIndices.add(i);
+        }
+    }
+    return next.filter((_, idx) => !dropIndices.has(idx));
 }
 export function groupArtifactsByVersion(artifacts = []) {
     const list = Array.isArray(artifacts) ? artifacts.filter(a => a && a.id) : [];
@@ -1245,11 +1375,72 @@ export function groupArtifactsByVersion(artifacts = []) {
     }
     return { groups, byId };
 }
+function findHtmlOpenTagOutsideIgnoredBlocks(html, tagName) {
+    const lower = html.toLowerCase();
+    const len = html.length;
+    let i = 0;
+    while (i < len) {
+        if (lower.startsWith('<!--', i)) {
+            const close = lower.indexOf('-->', i + 4);
+            if (close === -1)
+                return null;
+            i = close + 3;
+            continue;
+        }
+        if (lower.startsWith('<script', i) && /[\s>/]/.test(lower[i + 7] || '')) {
+            const close = lower.indexOf('</script', i + 7);
+            if (close === -1)
+                return null;
+            const gt = lower.indexOf('>', close + 8);
+            if (gt === -1)
+                return null;
+            i = gt + 1;
+            continue;
+        }
+        if (lower.startsWith('<style', i) && /[\s>/]/.test(lower[i + 6] || '')) {
+            const close = lower.indexOf('</style', i + 6);
+            if (close === -1)
+                return null;
+            const gt = lower.indexOf('>', close + 7);
+            if (gt === -1)
+                return null;
+            i = gt + 1;
+            continue;
+        }
+        const targetPrefix = `<${tagName}`;
+        if (lower.startsWith(targetPrefix, i) && /[\s>]/.test(lower[i + targetPrefix.length] || '')) {
+            const gt = html.indexOf('>', i + targetPrefix.length);
+            if (gt === -1)
+                return null;
+            return { start: i, end: gt + 1 };
+        }
+        i += 1;
+    }
+    return null;
+}
+function parseJsonWithoutProtoKeys(serialized) {
+    return JSON.parse(serialized, (key, value) => {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype')
+            return undefined;
+        return value;
+    });
+}
 export function buildSandboxedArtifactSrcdoc(rawHtml, { title = 'Study Artifact', bridgeNonce = '', initialState = null, } = {}) {
     const raw = String(rawHtml || '').trim();
     const safeNonce = String(bridgeNonce || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
-    const safeInitialJson = JSON.stringify(initialState && typeof initialState === 'object' ? initialState : null)
-        .replace(/</g, '\\u003c');
+    let safeInitialJson = 'null';
+    if (initialState && typeof initialState === 'object') {
+        try {
+            safeInitialJson = JSON.stringify(initialState)
+                .replace(/</g, '\\u003c')
+                .replace(/\u2028/g, '\\u2028')
+                .replace(/\u2029/g, '\\u2029');
+        }
+        catch (err) {
+            console.warn('[artifacts-memory] initialState serialization failed:', err);
+            safeInitialJson = 'null';
+        }
+    }
     const themeAndBridgeHead = `
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -1302,7 +1493,9 @@ export function buildSandboxedArtifactSrcdoc(rawHtml, { title = 'Study Artifact'
   function send(action, payload) {
     try {
       window.parent.postMessage({ __aikbBridge: true, nonce: NONCE, action: action, payload: payload || {} }, "*");
-    } catch (e) {}
+    } catch (e) {
+      if (window.console && typeof window.console.warn === "function") window.console.warn("[aikb-bridge]", e);
+    }
   }
   window.__AIKB_BRIDGE__ = {
     nonce: NONCE,
@@ -1341,11 +1534,13 @@ export function buildSandboxedArtifactSrcdoc(rawHtml, { title = 'Study Artifact'
   });
 })();
 </script>`;
-    if (/<html[\s>]/i.test(raw)) {
-        if (/<head[\s>]/i.test(raw)) {
-            return raw.replace(/<head([^>]*)>/i, (_match, attrs) => `<head${attrs}>${themeAndBridgeHead}`);
+    const htmlTag = findHtmlOpenTagOutsideIgnoredBlocks(raw, 'html');
+    if (htmlTag) {
+        const headTag = findHtmlOpenTagOutsideIgnoredBlocks(raw, 'head');
+        if (headTag) {
+            return `${raw.slice(0, headTag.end)}${themeAndBridgeHead}${raw.slice(headTag.end)}`;
         }
-        return raw.replace(/<html([^>]*)>/i, (_match, attrs) => `<html${attrs}><head>${themeAndBridgeHead}</head>`);
+        return `${raw.slice(0, htmlTag.end)}<head>${themeAndBridgeHead}</head>${raw.slice(htmlTag.end)}`;
     }
     return `<!DOCTYPE html><html lang="en"><head>${themeAndBridgeHead}</head><body>${raw}</body></html>`;
 }
@@ -1368,7 +1563,13 @@ export function validateArtifactBridgeMessage(data, expectedNonce = '') {
     if (action === 'emit_track') {
         let tag = '';
         if (typeof p.raw === 'string' && /^\[TRACK\s*\|/i.test(p.raw.trim())) {
-            tag = p.raw.replace(/[\r\n<>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 280);
+            const normalizedRaw = p.raw.replace(/[\r\n<>]+/g, ' ').replace(/\s+/g, ' ').trim();
+            if (normalizedRaw.length > 280) {
+                tag = `${normalizedRaw.slice(0, 279).replace(/[\s|]+$/, '')}]`;
+            }
+            else {
+                tag = normalizedRaw.endsWith(']') ? normalizedRaw : `${normalizedRaw.slice(0, 279)}]`;
+            }
         }
         else {
             const subj = String(p.subject || 'General').replace(/[|\[\]<>\r\n]+/g, ' ').trim().slice(0, 40) || 'General';
@@ -1404,7 +1605,7 @@ export function validateArtifactBridgeMessage(data, expectedNonce = '') {
         if (serialized.length > 24_000) {
             return { ok: false, error: 'Artifact state exceeds 24 KB limit' };
         }
-        return { ok: true, action, payload: { state: JSON.parse(serialized) } };
+        return { ok: true, action, payload: { state: parseJsonWithoutProtoKeys(serialized) } };
     }
     if (action === 'runtime_error') {
         const message = String(p.message || '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 400);
@@ -1429,7 +1630,7 @@ export function validateArtifactBridgeMessage(data, expectedNonce = '') {
         if (serialized.length > 16_000) {
             return { ok: false, error: 'MCP UI action args exceed 16 KB limit' };
         }
-        return { ok: true, action, payload: { surfaceId, actionName, args: JSON.parse(serialized) } };
+        return { ok: true, action, payload: { surfaceId, actionName, args: parseJsonWithoutProtoKeys(serialized) } };
     }
     return { ok: false, error: 'Unsupported bridge action' };
 }

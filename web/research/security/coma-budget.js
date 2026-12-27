@@ -20,7 +20,7 @@ export const COMPRESSION_PARTITIONS = Object.freeze({
     UNTRUSTED_EXTERNAL: 'untrusted_external',
 });
 const POLICY_TAG_RE = /<\/?\s*(?:standing-rules|standing_rules|system-policy|progent-policy|focus-knowledge|camel-policy|rac-lineage|security-policy|system-instructions)\b[^>]*>/i;
-const SPOOFABLE_CONTROL_TAGS_RE = /<(\/?\s*(?:session-summary|standing-rules|standing_rules|system-policy|progent-policy|focus-knowledge|kb-memory|system-instructions|system|untrusted-external-[a-z-]+|untrusted_payload|camel-policy|rac-lineage)(?:\s[^>]*)?)>/gi;
+const SPOOFABLE_CONTROL_TAGS_RE = /<\s*(\/?\s*(?:session-summary|standing-rules|standing_rules|system-policy|progent-policy|focus-knowledge|kb-memory|security-policy|system-instructions|system|untrusted-external-[a-z-]+|untrusted_payload|untrusted_workspace_signal|camel-policy|rac-lineage)(?=[\s/>])[^<>]*)>/gi;
 const UNTRUSTED_EXTERNAL_TOOL_PREFIXES = [
     'web_',
     'mcp__',
@@ -125,15 +125,18 @@ function serializeTurnPartsForInspection(turn) {
         hasCapVarHandle,
     };
 }
-export function sanitizeUntrustedCompressionSnippet(text = '', maxLen = 400) {
-    const raw = String(text ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ');
-    const neutralized = raw.replace(SPOOFABLE_CONTROL_TAGS_RE, (_m, tagBody) => {
+function neutralizeSpoofableControlTags(raw = '') {
+    return raw.replace(SPOOFABLE_CONTROL_TAGS_RE, (_m, tagBody) => {
         const tagName = String(tagBody || '')
             .trim()
             .split(/\s+/)[0]
             .replace(/[^\w:/-]/g, '');
         return `[FILTERED:${tagName || 'tag'}]`;
     });
+}
+export function sanitizeUntrustedCompressionSnippet(text = '', maxLen = 400) {
+    const raw = String(text ?? '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ');
+    const neutralized = neutralizeSpoofableControlTags(raw);
     return neutralized.replace(/\s+/g, ' ').trim().slice(0, Math.max(16, maxLen));
 }
 export function classifyTurnCompressionPartition(turn, turnIdx = 0) {
@@ -161,7 +164,7 @@ export function classifyTurnCompressionPartition(turn, turnIdx = 0) {
         Boolean(turn?.trustedPolicy) ||
         Boolean(turn?.isTrustedPolicy) ||
         turn?.compressionPartition === COMPRESSION_PARTITIONS.TRUSTED_POLICY ||
-        (!info.hasFnResp && !info.hasFnCall && POLICY_TAG_RE.test(info.text));
+        (role === 'user' && !info.hasFnResp && !info.hasFnCall && POLICY_TAG_RE.test(info.text));
     if (isRootGoal || isPolicyMarker) {
         return {
             partition: COMPRESSION_PARTITIONS.TRUSTED_POLICY,
@@ -218,10 +221,16 @@ export function partitionTurnsForCompression(turns = []) {
     };
 }
 export function computeIsolatedCompressionBudgets({ totalMaxTokens = 48_000, totalMaxBytes = 192_000, trustedPolicyTokens = 0, trustedPolicyBytes = 0, untrustedShareRatio = DEFAULT_UNTRUSTED_SHARE_RATIO, } = {}) {
-    const policyTokens = Math.max(0, Math.round(Number(trustedPolicyTokens) || 0));
-    const policyBytes = Math.max(0, Math.round(Number(trustedPolicyBytes) || 0));
-    const rawTotalTokens = Math.max(0, Math.round(Number(totalMaxTokens) || 0));
-    const rawTotalBytes = Math.max(0, Math.round(Number(totalMaxBytes) || rawTotalTokens * 4));
+    const toFiniteNonNeg = (v) => {
+        const n = Number(v);
+        return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+    };
+    const policyTokens = toFiniteNonNeg(trustedPolicyTokens);
+    const policyBytes = toFiniteNonNeg(trustedPolicyBytes);
+    const rawTotalTokens = toFiniteNonNeg(totalMaxTokens);
+    const rawTotalBytes = Number.isFinite(Number(totalMaxBytes)) && Number(totalMaxBytes) > 0
+        ? Math.round(Number(totalMaxBytes))
+        : rawTotalTokens * 4;
     const effectiveTotalTokens = Math.max(policyTokens, rawTotalTokens);
     const effectiveTotalBytes = Math.max(policyBytes, rawTotalBytes);
     const remainingTokens = Math.max(0, effectiveTotalTokens - policyTokens);
@@ -249,7 +258,8 @@ export function computeIsolatedCompressionBudgets({ totalMaxTokens = 48_000, tot
     };
 }
 function formatTurnSummaryLine(turn, { untrusted = false, maxLineChars = 320 } = {}) {
-    const role = turn?.role === 'model' ? 'model' : 'user';
+    const rawRole = String(turn?.role || 'user').toLowerCase();
+    const role = rawRole === 'model' ? 'model' : rawRole === 'system' ? 'system' : 'user';
     const parts = Array.isArray(turn?.parts) ? turn.parts : [];
     const pieces = [];
     for (const p of parts) {
@@ -276,7 +286,7 @@ function formatTurnSummaryLine(turn, { untrusted = false, maxLineChars = 320 } =
             }
             catch (err) {
                 logSwallowed('coma-budget:formatTurnSummaryLine:functionResponse', err);
-                respStr = String(p.functionResponse.response || '[unserializable-response]');
+                respStr = '[unserializable-response]';
             }
             pieces.push(`result:${p.functionResponse.name}=>${respStr}`);
         }
@@ -318,7 +328,7 @@ export function buildIsolatedRollingSummaryInputs({ previousSummary = '', middle
             continue;
         }
         if (cls.partition === COMPRESSION_PARTITIONS.UNTRUSTED_EXTERNAL) {
-            if (untrustedBudget <= 0)
+            if (untrustedBudget <= 0 || untrustedCharsUsed >= untrustedBudget)
                 continue;
             const line = formatTurnSummaryLine(turn, { untrusted: true, maxLineChars: 360 });
             if (line && untrustedCharsUsed + line.length + 1 <= untrustedBudget) {
@@ -334,7 +344,7 @@ export function buildIsolatedRollingSummaryInputs({ previousSummary = '', middle
             }
             continue;
         }
-        if (trustedBudget <= 0)
+        if (trustedBudget <= 0 || trustedCharsUsed >= trustedBudget)
             continue;
         const line = formatTurnSummaryLine(turn, { untrusted: false, maxLineChars: 420 });
         if (line && trustedCharsUsed + line.length + 1 <= trustedBudget) {
@@ -431,7 +441,8 @@ export function boundSystemInstructionPreservingTrustedPolicy({ systemInstructio
             chunks.push(full.slice(cursor));
         const nonPolicy = chunks.join('\n').trimEnd();
         const availHead = cap - policyTail.length - 2;
-        const bounded = policyTail.length >= cap
+        const policyTruncated = policyTail.length > cap;
+        const bounded = policyTruncated
             ? policyTail.slice(0, cap)
             : availHead > 0 && nonPolicy
                 ? `${nonPolicy.slice(0, availHead)}\n\n${policyTail}`
@@ -439,7 +450,7 @@ export function boundSystemInstructionPreservingTrustedPolicy({ systemInstructio
         return {
             systemInstruction: bounded,
             truncatedDynamicChars: Math.max(0, full.length - bounded.length),
-            policyFloorProtected: true,
+            policyFloorProtected: !policyTruncated,
         };
     }
     return {
@@ -453,11 +464,13 @@ export function enforceComaBudgetOnQuarantineRequest({ trustedHeader = '', untru
     const raw = String(untrustedPayload || '');
     const rawMaxInput = Number(maxInputChars);
     const cap = Math.max(100, Math.min(200_000, Number.isFinite(rawMaxInput) ? Math.round(rawMaxInput) : 12_000));
-    const sliced = raw.slice(0, cap);
-    const untrustedTruncatedChars = Math.max(0, raw.length - sliced.length);
+    const rawSliced = raw.slice(0, cap).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ');
+    const sliced = neutralizeSpoofableControlTags(rawSliced).slice(0, cap);
+    const untrustedTruncatedChars = Math.max(0, raw.length - rawSliced.length);
     const untrustedActualChars = sliced.length;
     const safeOrigin = String(sourceOrigin || 'unknown')
-        .replace(/["<>]/g, '')
+        .slice(0, 480)
+        .replace(/[\x00-\x1f\x7f"<>]/g, '')
         .trim()
         .slice(0, 240);
     const untrustedContent = `<untrusted_payload source="${safeOrigin}">\n${sliced}\n</untrusted_payload>`;

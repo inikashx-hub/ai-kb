@@ -15,17 +15,26 @@ const ROLE_WEIGHT = {
     owner: 4,
 };
 export function hasMinimumRole(role = '', minRole = 'viewer') {
-    const actual = ROLE_WEIGHT[String(role || '').trim().toLowerCase()] || 0;
-    const required = ROLE_WEIGHT[String(minRole || 'viewer').trim().toLowerCase()] || 1;
-    return actual >= required;
+    const actualKey = String(role || '').trim().toLowerCase();
+    const requiredKey = String(minRole || 'viewer').trim().toLowerCase();
+    if (!Object.prototype.hasOwnProperty.call(ROLE_WEIGHT, requiredKey))
+        return false;
+    if (!Object.prototype.hasOwnProperty.call(ROLE_WEIGHT, actualKey))
+        return false;
+    return ROLE_WEIGHT[actualKey] >= ROLE_WEIGHT[requiredKey];
 }
 function normalizeTenantSegment(raw) {
-    return String(raw ?? '')
+    const collapsed = String(raw ?? '')
         .trim()
         .toLowerCase()
-        .replace(/[^a-z0-9_-]+/g, '_')
-        .replace(/^_+|_+$/g, '')
-        .slice(0, 48);
+        .replace(/[^a-z0-9_-]+/g, '_');
+    let start = 0;
+    let end = collapsed.length;
+    while (start < end && collapsed.charCodeAt(start) === 95)
+        start += 1;
+    while (end > start && collapsed.charCodeAt(end - 1) === 95)
+        end -= 1;
+    return collapsed.slice(start, end).slice(0, 48);
 }
 export function sanitizeTenantId(raw = '', fallback = DEFAULT_PERSONAL_WORKSPACE_ID) {
     const cleaned = normalizeTenantSegment(raw);
@@ -37,14 +46,14 @@ export function sanitizeTenantId(raw = '', fallback = DEFAULT_PERSONAL_WORKSPACE
 export function evaluateTenantQuota({ usageSummary = null, quotaPolicy = {}, hasByok = false, activeRunsCount = 0, } = {}) {
     const summary = usageSummary && typeof usageSummary === 'object' ? usageSummary : {};
     const policy = quotaPolicy && typeof quotaPolicy === 'object' ? quotaPolicy : {};
-    const rawMaxConcurrent = policy.maxConcurrentRuns === undefined ? DEFAULT_MAX_CONCURRENT_RUNS : Number(policy.maxConcurrentRuns);
+    const rawMaxConcurrent = policy.maxConcurrentRuns == null ? DEFAULT_MAX_CONCURRENT_RUNS : Number(policy.maxConcurrentRuns);
     const maxConcurrentRuns = Number.isFinite(rawMaxConcurrent)
         ? Math.max(0, Math.trunc(rawMaxConcurrent))
         : DEFAULT_MAX_CONCURRENT_RUNS;
     const rawActiveRuns = Number(activeRunsCount);
     const activeRuns = Number.isFinite(rawActiveRuns) ? Math.max(0, Math.trunc(rawActiveRuns)) : 0;
     if (hasByok) {
-        const rawByokCap = policy.maxByokConcurrentRuns === undefined
+        const rawByokCap = policy.maxByokConcurrentRuns == null
             ? Math.max(maxConcurrentRuns, DEFAULT_BYOK_MAX_CONCURRENT_RUNS)
             : Number(policy.maxByokConcurrentRuns);
         const byokCap = Number.isFinite(rawByokCap)
@@ -91,7 +100,10 @@ export function evaluateTenantQuota({ usageSummary = null, quotaPolicy = {}, has
     return { allowed: true, reason: 'within_quota', message: '' };
 }
 export function deriveWorkspaceSealKeyHex(masterSecret = '', workspaceId = DEFAULT_PERSONAL_WORKSPACE_ID) {
-    const secret = String(masterSecret || '');
+    const secret = String(masterSecret ?? '');
+    if (!secret.trim()) {
+        throw new Error('Workspace seal masterSecret is required.');
+    }
     const ws = sanitizeTenantId(workspaceId, DEFAULT_PERSONAL_WORKSPACE_ID);
     // Two-step domain-separated SHA-256 with unambiguous length prefixing prevents
     // boundary collisions between workspaceId and masterSecret (replaces FNV-1a).
@@ -107,10 +119,23 @@ export function resolveCloudflareWorkspaceId(req = null) {
             rawHdr = String(req.headers.get('x-workspace-id') || '').trim();
         }
         else if (req.headers && typeof req.headers === 'object') {
-            for (const [k, v] of Object.entries(req.headers)) {
-                if (k.toLowerCase() === 'x-workspace-id' && typeof v === 'string' && v.trim()) {
-                    rawHdr = v;
+            const hdrs = req.headers;
+            for (const k in hdrs) {
+                if (!Object.prototype.hasOwnProperty.call(hdrs, k))
+                    continue;
+                if (k.toLowerCase() !== 'x-workspace-id')
+                    continue;
+                const v = hdrs[k];
+                if (typeof v === 'string' && v.trim()) {
+                    rawHdr = v.trim();
                     break;
+                }
+                if (Array.isArray(v)) {
+                    const first = v.find((item) => typeof item === 'string' && item.trim());
+                    if (typeof first === 'string') {
+                        rawHdr = first.trim();
+                        break;
+                    }
                 }
             }
         }

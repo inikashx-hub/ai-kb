@@ -5,6 +5,8 @@ export declare const THREAD_STATUS_META: Record<string, {
     tagClass: string;
 }>;
 export declare function isValidJobId(rawId: any): boolean;
+export declare const VALID_WORKERS_DEV_HOST_RE: RegExp;
+export declare const EDGE_RELAY_BAD_CHARS_RE: RegExp;
 export declare function normalizeEdgeRelayUrl(rawUrl: any): string;
 export declare function ensureThreadSchema(rawThread: any, opts?: any): any;
 export declare function ensureCoordinatorThread(rawThreads: any[], todayStr?: string, opts?: any): any[];

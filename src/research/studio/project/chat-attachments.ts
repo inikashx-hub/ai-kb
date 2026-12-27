@@ -49,6 +49,30 @@ export function formatAttachmentSize(bytes = 0): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const SECRET_ATTACHMENT_NAME_RE =
+  /(?:^\.env(?:\.|$)|\.env$|^\.(?:npmrc|netrc|pypirc|git-credentials|htpasswd)$|^id_(?:rsa|dsa|ecdsa|ed25519)$|\.(?:pem|key|p12|pfx|jks|keystore)(?:\.|$)|^(?:credentials?|secrets?|tokens?)\.txt$|(?:^|[_.-])(?:aws|gcp|azure)?[_-]?credentials?(?:[_.-][a-z0-9-]+)*(?:\.(?:txt|bak|old|log|csv))?$|(?:^|[_.-])(?:oauth|access|auth|refresh|bearer|session|api|csrf)[_-]tokens?(?:[_.-][a-z0-9-]+)*(?:\.[a-z0-9]+)?$|(?:^|[_.-])(?:my[_-])?secrets?[_-](?:backup|dump|export|prod|staging|dev|local|keys?|env|file|store|values?)(?:[_.-][a-z0-9-]+)*(?:\.[a-z0-9]+)?$|(?:^|[_.-])api[_-]?keys?(?:[_.-][a-z0-9-]+)*(?:\.(?:txt|bak|old|log|csv))?$|(?:^|[_.-])(?:service[_-]?account|adminsdk|client[_-]?secret|google-services|credentials?|secrets?|tokens?|api[_-]?keys?)(?:[_.-][a-z0-9-]+)*\.(?:json|ya?ml|toml|ini|env|conf|cfg)$)/i;
+
+function stripControlChars(raw: string): string {
+  return String(raw || '').replace(/[\u0000-\u001f\u007f]+/g, '');
+}
+
+function estimatePayloadBytes(att: StagedChatAttachment): number {
+  const declaredBytes = Math.max(0, Math.round(Number(att.sizeBytes) || 0));
+  let actualBytes = 0;
+  if (typeof att.textContent === 'string' && att.textContent.length > 0) {
+    actualBytes +=
+      typeof TextEncoder === 'function'
+        ? new TextEncoder().encode(att.textContent).length
+        : att.textContent.length;
+  }
+  if (typeof att.base64Data === 'string' && att.base64Data.length > 0) {
+    const cleanB64 = att.base64Data.replace(/\s+/g, '');
+    const padding = cleanB64.endsWith('==') ? 2 : cleanB64.endsWith('=') ? 1 : 0;
+    actualBytes += Math.max(0, Math.ceil((cleanB64.length * 3) / 4) - padding);
+  }
+  return Math.max(declaredBytes, actualBytes);
+}
+
 function getFileExtension(name = ''): string {
   const clean = String(name || '').trim().toLowerCase();
   const idx = clean.lastIndexOf('.');
@@ -68,13 +92,7 @@ export function classifyChatAttachmentFile({
   | { ok: false; error: string } {
   const cleanName = String(name || 'file').trim() || 'file';
   const baseName = cleanName.split(/[/\\]/).pop()?.toLowerCase() || '';
-  if (
-    baseName === '.env' ||
-    baseName.startsWith('.env.') ||
-    baseName.endsWith('.env') ||
-    baseName === 'credentials.json' ||
-    /\.(?:pem|key|p12|pfx)$/i.test(baseName)
-  ) {
+  if (SECRET_ATTACHMENT_NAME_RE.test(baseName)) {
     return {
       ok: false,
       error: `"${cleanName}" looks like a secrets or key file and cannot be attached to chat prompts.`,
@@ -180,15 +198,15 @@ export function normalizeThreadAttachmentsList(raw: any): ChatAttachmentMeta[] {
   const out: ChatAttachmentMeta[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
-    const name = String(item.name || '').trim().slice(0, 140);
+    const name = stripControlChars(String(item.name || '')).trim().slice(0, 140);
     if (!name) continue;
     const rawKind = String(item.kind || '').trim().toLowerCase();
     const kind: ChatAttachmentKind =
       rawKind === 'image' || rawKind === 'pdf' || rawKind === 'audio' ? rawKind : 'text';
     out.push({
-      id: String(item.id || `att_${out.length + 1}`).slice(0, 64),
+      id: stripControlChars(String(item.id || `att_${out.length + 1}`)).trim().slice(0, 64) || `att_${out.length + 1}`,
       name,
-      mimeType: String(item.mimeType || 'application/octet-stream').slice(0, 96),
+      mimeType: stripControlChars(String(item.mimeType || 'application/octet-stream')).trim().slice(0, 96) || 'application/octet-stream',
       sizeBytes: Math.max(0, Math.round(Number(item.sizeBytes) || 0)),
       kind,
     });
@@ -220,11 +238,21 @@ export function buildChatTurnAttachmentEnvelope({
     };
   }
 
-  const attachmentMeta: ChatAttachmentMeta[] = list.map((att, idx) => ({
-    id: String(att.id || `att_${idx + 1}`).slice(0, 64),
-    name: String(att.name || `file_${idx + 1}`).slice(0, 140),
-    mimeType: String(att.mimeType || 'application/octet-stream').slice(0, 96),
-    sizeBytes: Math.max(0, Math.round(Number(att.sizeBytes) || 0)),
+  const acceptedList: Array<{ att: StagedChatAttachment; bytes: number }> = [];
+  let runningBytes = 0;
+  for (const att of list) {
+    if (!att || typeof att !== 'object') continue;
+    const itemBytes = estimatePayloadBytes(att);
+    if (runningBytes + itemBytes > MAX_TOTAL_ATTACHMENTS_BYTES) continue;
+    runningBytes += itemBytes;
+    acceptedList.push({ att, bytes: itemBytes });
+  }
+
+  const attachmentMeta: ChatAttachmentMeta[] = acceptedList.map(({ att, bytes }, idx) => ({
+    id: stripControlChars(String(att.id || `att_${idx + 1}`)).trim().slice(0, 64) || `att_${idx + 1}`,
+    name: stripControlChars(String(att.name || `file_${idx + 1}`)).trim().slice(0, 140) || `file_${idx + 1}`,
+    mimeType: stripControlChars(String(att.mimeType || 'application/octet-stream')).trim().slice(0, 96) || 'application/octet-stream',
+    sizeBytes: bytes,
     kind: att.kind,
   }));
 
@@ -232,7 +260,7 @@ export function buildChatTurnAttachmentEnvelope({
   const inlineParts: Array<{ inlineData: { mimeType: string; data: string } }> = [];
   const nonTextNames: string[] = [];
 
-  for (const att of list) {
+  for (const { att } of acceptedList) {
     if (att.kind === 'text') {
       const rawTxt = String(att.textContent || '');
       const clipped =
@@ -246,19 +274,26 @@ export function buildChatTurnAttachmentEnvelope({
         `<attached_file name="${safeName}" mime="${safeMime}" size="${formatAttachmentSize(att.sizeBytes)}">\n${safeClipped}\n</attached_file>`
       );
     } else if (att.base64Data) {
+      const rawMime = String(att.mimeType || '').split(';')[0].trim().toLowerCase();
+      const allowedBinaryMime =
+        (att.kind === 'image' && BINARY_IMAGE_MIMES.includes(rawMime)) ||
+        (att.kind === 'pdf' && rawMime === 'application/pdf') ||
+        (att.kind === 'audio' && /^audio\/[a-z0-9.+-]+$/i.test(rawMime));
+      if (!allowedBinaryMime) continue;
+      const normalizedMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
       inlineParts.push({
         inlineData: {
-          mimeType: att.mimeType,
+          mimeType: normalizedMime,
           data: att.base64Data,
         },
       });
-      nonTextNames.push(`${att.name} (${att.mimeType})`);
+      nonTextNames.push(`${att.name} (${normalizedMime})`);
     }
   }
 
   const promptBase =
     cleanPrompt ||
-    `Please analyze ${list.length === 1 ? `the attached file (${list[0].name})` : `the ${list.length} attached files`}.`;
+    `Please analyze ${attachmentMeta.length === 1 ? `the attached file (${attachmentMeta[0].name})` : `the ${attachmentMeta.length} attached files`}.`;
   const partsOut: string[] = [promptBase];
   if (nonTextNames.length) {
     partsOut.push(`Attached binary files: ${nonTextNames.join(', ')}`);
@@ -269,7 +304,7 @@ export function buildChatTurnAttachmentEnvelope({
 
   return {
     effectiveText: partsOut.join('\n\n'),
-    displayText: cleanPrompt || `Attached ${list.map(a => a.name).join(', ')}`,
+    displayText: cleanPrompt || `Attached ${attachmentMeta.map(a => a.name).join(', ')}`,
     attachmentMeta,
     inlineParts,
   };

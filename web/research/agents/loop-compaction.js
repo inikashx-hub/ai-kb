@@ -1175,7 +1175,9 @@ function extractTriageInspection(item, idx = 0) {
                     fragments.push(argsStr);
                 }
                 catch {
-                    // ignore
+                    if (!firstArgsDigest)
+                        firstArgsDigest = '[unserializable-args]';
+                    fragments.push('[unserializable-args]');
                 }
             }
             if (p.functionResponse) {

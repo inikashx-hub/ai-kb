@@ -35,6 +35,9 @@ export interface IfcFlowTargetInput {
     varIds?: string[];
     varDigests?: string[];
     hasExplicitConfidentialArg?: boolean;
+    runId?: string;
+    jobId?: string;
+    requireBrokerSignature?: boolean;
 }
 export interface IfcResolvedVarTag {
     varId?: string;

@@ -131,6 +131,9 @@ export interface IfcFlowTargetInput {
   varIds?: string[];
   varDigests?: string[];
   hasExplicitConfidentialArg?: boolean;
+  runId?: string;
+  jobId?: string;
+  requireBrokerSignature?: boolean;
 }
 
 export interface IfcResolvedVarTag {
@@ -448,12 +451,14 @@ export function normalizeIfcEndorsementRecord(raw: unknown = null) {
   const rec = raw as Record<string, unknown>;
   const now = Date.now();
   const hasExpMs = rec.expiresAtMs !== undefined && rec.expiresAtMs !== null && rec.expiresAtMs !== '';
+  const hasExpIso = rec.expiresAt !== undefined && rec.expiresAt !== null && String(rec.expiresAt).trim() !== '';
   const rawExpMs = hasExpMs
     ? Number(rec.expiresAtMs)
-    : rec.expiresAt
+    : hasExpIso
       ? Date.parse(String(rec.expiresAt))
       : now + 15 * 60 * 1000;
-  const expiresAtMs = Number.isFinite(rawExpMs) ? rawExpMs : now + 15 * 60 * 1000;
+  // Fail closed (expired) when an explicit expiry value is malformed or non-finite.
+  const expiresAtMs = Number.isFinite(rawExpMs) ? rawExpMs : 0;
   return {
     kind: 'endorsement' as const,
     endorsementId: String(rec.endorsementId || `end_${randomHexToken(4)}`).slice(0, 80),
@@ -481,12 +486,14 @@ export function normalizeIfcDeclassificationRecord(raw: unknown = null) {
   const rec = raw as Record<string, unknown>;
   const now = Date.now();
   const hasExpMs = rec.expiresAtMs !== undefined && rec.expiresAtMs !== null && rec.expiresAtMs !== '';
+  const hasExpIso = rec.expiresAt !== undefined && rec.expiresAt !== null && String(rec.expiresAt).trim() !== '';
   const rawExpMs = hasExpMs
     ? Number(rec.expiresAtMs)
-    : rec.expiresAt
+    : hasExpIso
       ? Date.parse(String(rec.expiresAt))
       : now + 15 * 60 * 1000;
-  const expiresAtMs = Number.isFinite(rawExpMs) ? rawExpMs : now + 15 * 60 * 1000;
+  // Fail closed (expired) when an explicit expiry value is malformed or non-finite.
+  const expiresAtMs = Number.isFinite(rawExpMs) ? rawExpMs : 0;
   return {
     kind: 'declassification' as const,
     declassificationId: String(rec.declassificationId || `dec_${randomHexToken(4)}`).slice(0, 80),
@@ -573,6 +580,9 @@ export function doesEndorsementMatchFlow(endorsement: unknown, target: IfcFlowTa
       ? Number(target.nowMs)
       : Date.now();
   if (rec.expiresAtMs <= nowMs) return false;
+  if (target.requireBrokerSignature && !rec.brokerSignature) return false;
+  if (rec.runId && target.runId !== undefined && String(target.runId || '').trim() !== rec.runId) return false;
+  if (rec.jobId && target.jobId !== undefined && String(target.jobId || '').trim() !== rec.jobId) return false;
   const reqInteg = normalizeIntegrity(target.requiredIntegrity || 'trusted_internal', 'trusted_internal');
   if (!integrityGeq(rec.toIntegrity, reqInteg)) return false;
 
@@ -595,6 +605,9 @@ export function doesDeclassificationMatchFlow(declassification: unknown, target:
       ? Number(target.nowMs)
       : Date.now();
   if (rec.expiresAtMs <= nowMs) return false;
+  if (target.requireBrokerSignature && !rec.brokerSignature) return false;
+  if (rec.runId && target.runId !== undefined && String(target.runId || '').trim() !== rec.runId) return false;
+  if (rec.jobId && target.jobId !== undefined && String(target.jobId || '').trim() !== rec.jobId) return false;
   const maxConf = normalizeConfidentiality(target.maxConfidentiality || 'external_connector', 'external_connector');
   if (!confidentialityLeq(rec.toConfidentiality, maxConf)) return false;
 
@@ -837,7 +850,10 @@ export function evaluateIfcToolFlow({
     const ambientIntegrity: IfcIntegrityLevel =
       amb.integrity === 'quarantined_structured' &&
       !isTainted &&
+      !sinkPolicy.enforcesIntegrity &&
       !sinkPolicy.isProcessExec &&
+      !sinkPolicy.isExternalMutation &&
+      !sinkPolicy.isNetEgress &&
       !effectClasses.includes('credential_use') &&
       !effectClasses.includes('financial') &&
       !effectClasses.includes('destructive')
@@ -878,7 +894,7 @@ export function evaluateIfcToolFlow({
       : []),
   ];
 
-  const flowTarget = {
+  const flowTarget: IfcFlowTargetInput = {
     toolName: cleanTool,
     approvalId: String(meta?.approvalId || ''),
     argDigestSha256: String(meta?.argDigestSha256 || ''),
@@ -888,6 +904,9 @@ export function evaluateIfcToolFlow({
     requiredIntegrity: sinkPolicy.requiredIntegrity,
     maxConfidentiality: sinkPolicy.maxConfidentiality,
     hasExplicitConfidentialArg,
+    ...(typeof meta?.runId === 'string' && meta.runId.trim() ? { runId: meta.runId.trim() } : {}),
+    ...(typeof meta?.jobId === 'string' && meta.jobId.trim() ? { jobId: meta.jobId.trim() } : {}),
+    ...(meta?.requireBrokerSignature ? { requireBrokerSignature: true } : {}),
     ...(typeof meta?.nowMs === 'number' && Number.isFinite(meta.nowMs) ? { nowMs: meta.nowMs } : {}),
   };
 

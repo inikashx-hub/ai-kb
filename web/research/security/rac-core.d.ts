@@ -135,6 +135,8 @@ export interface RacLineageState {
     visitedConnectors: string[];
     lastNodeId: string;
     lastDigestSha256: string;
+    evictedAnchorNodeId?: string;
+    evictedAnchorDigestSha256?: string;
     lineageDigestSha256: string;
     nodes: RacLineageNode[];
     violations: RacViolationRecord[];
@@ -256,11 +258,12 @@ export declare function normalizeRacState(raw?: unknown, fallbackOpts?: {
     isAutonomous?: boolean;
     policy?: Partial<RacPolicyConfig>;
 }): RacLineageState;
-export declare function verifyRacStateIntegrity(rawState: unknown, { sessionId, runId, workspaceId, parentNodeId, }?: {
+export declare function verifyRacStateIntegrity(rawState: unknown, { sessionId, runId, workspaceId, parentNodeId, strictDigestVerification, }?: {
     sessionId?: string;
     runId?: string;
     workspaceId?: string;
     parentNodeId?: string;
+    strictDigestVerification?: boolean;
 }): {
     ok: boolean;
     state: RacLineageState;

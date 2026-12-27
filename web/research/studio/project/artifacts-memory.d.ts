@@ -120,9 +120,15 @@ export declare function recordMemoryNotesWithProvenance({ existingMemory, existi
     addedQuarantinedCount: number;
     skippedRedundantCount: number;
 };
-export declare function resolveQuarantinedMemoryEntry({ existingMemory, existingEntries, entryId, action, endorsedBy, endorsementId, nowIso, }?: {
+export declare function resolveQuarantinedMemoryEntry({ existingMemory, existingEntries, existingDiscardedIds, existingMemoryTombstones, entryId, action, endorsedBy, endorsementId, nowIso, }?: {
     existingMemory?: string;
     existingEntries?: any[];
+    existingDiscardedIds?: string[];
+    existingMemoryTombstones?: Array<{
+        id?: string;
+        text?: string;
+        discardedAt?: string;
+    }>;
     entryId?: string;
     action?: string;
     endorsedBy?: string;
@@ -135,12 +141,33 @@ export declare function resolveQuarantinedMemoryEntry({ existingMemory, existing
     projectMemory: string;
     memoryEntries: any[];
     resolvedEntry: null;
+    discardedMemoryIds?: undefined;
+    memoryTombstones?: undefined;
+} | {
+    tampered?: undefined;
+    ok: boolean;
+    error: string;
+    projectMemory: string;
+    memoryEntries: any[];
+    discardedMemoryIds: string[];
+    memoryTombstones: {
+        id: string;
+        text: string;
+        discardedAt: string;
+    }[];
+    resolvedEntry: null;
 } | {
     tampered?: undefined;
     error?: undefined;
     ok: boolean;
     projectMemory: string;
     memoryEntries: any[];
+    discardedMemoryIds: string[];
+    memoryTombstones: {
+        id: string;
+        text: string;
+        discardedAt: string;
+    }[];
     resolvedEntry: any;
 };
 export declare function parseTrackTagFields(tag?: string): Record<string, string>;
@@ -156,15 +183,16 @@ export declare function buildGroundedPromptExport({ instructions, sources, quest
     projectMemory?: string;
     conflicts?: any[];
 }): string;
+export declare const ARTIFACT_SANDBOX_CSP = "default-src 'none'; base-uri 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
 export declare function getArtifactDownloadInfo(artifact: any): {
     filename: string;
     mime: string;
     content: string;
 };
-export declare const ARTIFACT_SANDBOX_CSP = "default-src 'none'; base-uri 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none';";
-export declare function mergeVersionedArtifacts(existingList?: any[], incomingList?: any[], { sourceLabel, createdAt }?: {
+export declare function mergeVersionedArtifacts(existingList?: any[], incomingList?: any[], { sourceLabel, createdAt, maxArtifacts, }?: {
     sourceLabel?: string;
     createdAt?: string;
+    maxArtifacts?: number;
 }): any[];
 export declare function groupArtifactsByVersion(artifacts?: any[]): {
     groups: {
@@ -257,7 +285,7 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
         tag?: undefined;
         note?: undefined;
         question?: undefined;
-        state: any;
+        state: unknown;
         message?: undefined;
         line?: undefined;
         surfaceId?: undefined;
@@ -294,7 +322,7 @@ export declare function validateArtifactBridgeMessage(data: any, expectedNonce?:
         line?: undefined;
         surfaceId: string;
         actionName: string;
-        args: any;
+        args: unknown;
     };
 };
 /**

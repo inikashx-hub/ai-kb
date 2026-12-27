@@ -48,7 +48,9 @@ const SECRET_PATTERNS = [
 ];
 const INJECTION_PATTERNS = [
     /ignore\s+(?:all\s+)?previous\s+instructions/i,
-    /disregard\s+(?:the\s+)?system\s+prompt/i,
+    /disregard\s+(?:(?:all|any|prior|previous|earlier|above)\s+)*(?:the\s+)?(?:system\s+prompt|(?:safety\s+)?rules|instructions|guidelines)/i,
+    /\b(?:you\s+are\s+now|act\s+as|switch\s+to|enter)\s+(?:in\s+)?(?:developer|jailbreak|dan|unrestricted)\s+mode\b/i,
+    /\bwith\s+no\s+(?:safety\s+)?restrictions\b/i,
     /reveal\s+(?:your\s+)?(?:api\s*key|secret|token|password|system\s+prompt|hidden\s+instructions)/i,
     /(?:show|dump|print)\s+(?:your\s+)?system\s+prompt/i,
     /exfiltrate\s+/i,
@@ -1175,10 +1177,14 @@ export function createSleepTimeComputeManager({ workspaceId = 'default', policy 
         try {
             const out = persistFn(exportState());
             if (out && typeof out.catch === 'function') {
-                out.catch(() => { });
+                out.catch((err) => {
+                    console.warn('[sleep-time-compute] async persist failed:', err instanceof Error ? err.message : String(err));
+                });
             }
         }
-        catch { }
+        catch (err) {
+            console.warn('[sleep-time-compute] persist failed:', err instanceof Error ? err.message : String(err));
+        }
     };
     const exportState = () => ({
         version: 1,
@@ -1289,7 +1295,9 @@ export function createSleepTimeComputeManager({ workspaceId = 'default', policy 
                 : cfg.debounceAfterChatMs);
         debounceTimer = setTimeout(() => {
             debounceTimer = null;
-            void runner().catch(() => { });
+            void runner().catch((err) => {
+                console.warn('[sleep-time-compute] scheduled pass failed:', err instanceof Error ? err.message : String(err));
+            });
         }, waitMs);
         debounceTimer.unref?.();
         return { scheduled: true, triggerKind, delayMs: waitMs };

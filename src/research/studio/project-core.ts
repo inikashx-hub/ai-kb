@@ -7,6 +7,7 @@ export {
   mergeToolSources,
   normalizeMemoryEntries,
   parseMemoryNotesFromResponse,
+  parseTagAttrs,
   parseWaitRequestFromResponse,
 } from './project-helpers.js';
 
@@ -21,6 +22,7 @@ export {
   evaluateArtifactQuiz,
   getArtifactDownloadInfo,
   groupArtifactsByVersion,
+  mergeExternalAndSliceConflicts,
   mergeProjectMemory,
   mergeVersionedArtifacts,
   normalizeArtifactKey,
@@ -28,6 +30,7 @@ export {
   normalizeArtifactType,
   parseArtifactsFromResponse,
   parseTrackTagFields,
+  pickPreservedSourceSignals,
   recordMemoryNotesWithProvenance,
   renderMarkdownSafe,
   resolveArtifactQuizSources,
@@ -62,8 +65,10 @@ export {
 } from './project/routing-tools.js';
 
 export {
+  EDGE_RELAY_BAD_CHARS_RE,
   THREAD_STATUS_META,
   THREAD_STATUS_ORDER,
+  VALID_WORKERS_DEV_HOST_RE,
   appendTurnPairToThread,
   applyBackgroundJobToThread,
   branchFromUserNode,

@@ -347,12 +347,14 @@ export function normalizeIfcEndorsementRecord(raw = null) {
     const rec = raw;
     const now = Date.now();
     const hasExpMs = rec.expiresAtMs !== undefined && rec.expiresAtMs !== null && rec.expiresAtMs !== '';
+    const hasExpIso = rec.expiresAt !== undefined && rec.expiresAt !== null && String(rec.expiresAt).trim() !== '';
     const rawExpMs = hasExpMs
         ? Number(rec.expiresAtMs)
-        : rec.expiresAt
+        : hasExpIso
             ? Date.parse(String(rec.expiresAt))
             : now + 15 * 60 * 1000;
-    const expiresAtMs = Number.isFinite(rawExpMs) ? rawExpMs : now + 15 * 60 * 1000;
+    // Fail closed (expired) when an explicit expiry value is malformed or non-finite.
+    const expiresAtMs = Number.isFinite(rawExpMs) ? rawExpMs : 0;
     return {
         kind: 'endorsement',
         endorsementId: String(rec.endorsementId || `end_${randomHexToken(4)}`).slice(0, 80),
@@ -380,12 +382,14 @@ export function normalizeIfcDeclassificationRecord(raw = null) {
     const rec = raw;
     const now = Date.now();
     const hasExpMs = rec.expiresAtMs !== undefined && rec.expiresAtMs !== null && rec.expiresAtMs !== '';
+    const hasExpIso = rec.expiresAt !== undefined && rec.expiresAt !== null && String(rec.expiresAt).trim() !== '';
     const rawExpMs = hasExpMs
         ? Number(rec.expiresAtMs)
-        : rec.expiresAt
+        : hasExpIso
             ? Date.parse(String(rec.expiresAt))
             : now + 15 * 60 * 1000;
-    const expiresAtMs = Number.isFinite(rawExpMs) ? rawExpMs : now + 15 * 60 * 1000;
+    // Fail closed (expired) when an explicit expiry value is malformed or non-finite.
+    const expiresAtMs = Number.isFinite(rawExpMs) ? rawExpMs : 0;
     return {
         kind: 'declassification',
         declassificationId: String(rec.declassificationId || `dec_${randomHexToken(4)}`).slice(0, 80),
@@ -464,6 +468,12 @@ export function doesEndorsementMatchFlow(endorsement, target = {}) {
         : Date.now();
     if (rec.expiresAtMs <= nowMs)
         return false;
+    if (target.requireBrokerSignature && !rec.brokerSignature)
+        return false;
+    if (rec.runId && target.runId !== undefined && String(target.runId || '').trim() !== rec.runId)
+        return false;
+    if (rec.jobId && target.jobId !== undefined && String(target.jobId || '').trim() !== rec.jobId)
+        return false;
     const reqInteg = normalizeIntegrity(target.requiredIntegrity || 'trusted_internal', 'trusted_internal');
     if (!integrityGeq(rec.toIntegrity, reqInteg))
         return false;
@@ -491,6 +501,12 @@ export function doesDeclassificationMatchFlow(declassification, target = {}) {
         ? Number(target.nowMs)
         : Date.now();
     if (rec.expiresAtMs <= nowMs)
+        return false;
+    if (target.requireBrokerSignature && !rec.brokerSignature)
+        return false;
+    if (rec.runId && target.runId !== undefined && String(target.runId || '').trim() !== rec.runId)
+        return false;
+    if (rec.jobId && target.jobId !== undefined && String(target.jobId || '').trim() !== rec.jobId)
         return false;
     const maxConf = normalizeConfidentiality(target.maxConfidentiality || 'external_connector', 'external_connector');
     if (!confidentialityLeq(rec.toConfidentiality, maxConf))
@@ -709,7 +725,10 @@ export function evaluateIfcToolFlow({ toolName = '', args = {}, effectClasses = 
         const amb = normalizeIfcLabel(state.ambientLabel);
         const ambientIntegrity = amb.integrity === 'quarantined_structured' &&
             !isTainted &&
+            !sinkPolicy.enforcesIntegrity &&
             !sinkPolicy.isProcessExec &&
+            !sinkPolicy.isExternalMutation &&
+            !sinkPolicy.isNetEgress &&
             !effectClasses.includes('credential_use') &&
             !effectClasses.includes('financial') &&
             !effectClasses.includes('destructive')
@@ -752,6 +771,9 @@ export function evaluateIfcToolFlow({ toolName = '', args = {}, effectClasses = 
         requiredIntegrity: sinkPolicy.requiredIntegrity,
         maxConfidentiality: sinkPolicy.maxConfidentiality,
         hasExplicitConfidentialArg,
+        ...(typeof meta?.runId === 'string' && meta.runId.trim() ? { runId: meta.runId.trim() } : {}),
+        ...(typeof meta?.jobId === 'string' && meta.jobId.trim() ? { jobId: meta.jobId.trim() } : {}),
+        ...(meta?.requireBrokerSignature ? { requireBrokerSignature: true } : {}),
         ...(typeof meta?.nowMs === 'number' && Number.isFinite(meta.nowMs) ? { nowMs: meta.nowMs } : {}),
     };
     let matchedEndorsement = null;

@@ -16,59 +16,59 @@ export function getKbToolDeclarations() {
             name: 'search_kb_hybrid',
             description: 'Search the 5-layer study knowledge base using Hybrid BM25F + MUVERA FDE + MRL-256 Vector Chamfer + Outcome RRF. Returns matching study packs, L1 mastery rollups, L2 digests, examiner pattern sheets, matched questions, and pack URLs.',
             parameters: {
-                type: 'OBJECT',
+                type: 'object',
                 properties: {
                     query: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Concise search query covering the concept, trap, formula, grammar rule, or GA topic.',
                     },
                     topicKey: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional topic_key (e.g. sbi-po/english/adjectives) to restrict retrieval to a single topic shard.',
                     },
                     subject: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional subject filter (single or comma-separated): all-study, quant, reasoning, english, general-awareness.',
                     },
                     intent: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional retrieval profile: tutor, drill, studio_remediate, studio_problems, studio_verify_ga, or synth_verify.',
                     },
                     outcomeFilter: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional outcome filter: BOTTLENECK, SPEED_DRILL, CRUSHED, or WEAK (matches BOTTLENECK + SPEED_DRILL).',
                     },
                     dateFrom: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional inclusive start date (YYYY-MM-DD) for temporal predicate pushdown.',
                     },
                     dateTo: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional inclusive end date (YYYY-MM-DD) for temporal predicate pushdown.',
                     },
                     recencyDays: {
-                        type: 'INTEGER',
+                        type: 'integer',
                         description: 'Optional rolling lookback window in days (e.g. 7, 30, 90) to restrict results to recent items.',
                     },
                     recencyBoost: {
-                        type: 'NUMBER',
+                        type: 'number',
                         description: 'Optional soft recency decay boost weight (0 to 0.8) favoring newer study dates during ranking.',
                     },
                     exam: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional exam gate (e.g. sbi-po, ibps-po) applied before Stage-1 FDE routing.',
                     },
                     stage: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional exam stage gate (prelims, mains, descriptive, or interview) to prevent curriculum leakage.',
                     },
                     syllabusNodes: {
-                        type: 'ARRAY',
-                        items: { type: 'STRING' },
+                        type: 'array',
+                        items: { type: 'string' },
                         description: 'Optional canonical syllabus node IDs (e.g. ga-monetary-policy, quant-di-mains) for pre-retrieval bitmask filtering.',
                     },
                     topK: {
-                        type: 'INTEGER',
+                        type: 'integer',
                         description: 'Number of top ranked results to return (1 to 8, default 5).',
                     },
                 },
@@ -79,47 +79,47 @@ export function getKbToolDeclarations() {
             name: 'grep_kb_corpus',
             description: 'Direct symbolic/exact corpus grep across shard metadata and markdown packs for exact numbers (Rs.20000, 6.15%, 75%), RBI Sections/Circular years, formulas, question numbers (Q#181), or guarded /regex/ patterns. Enforces SeQureDB policy filtering and registers top matching pack snippets as citable [S#] sources.',
             parameters: {
-                type: 'OBJECT',
+                type: 'object',
                 properties: {
                     pattern: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Exact literal, numeric figure, formula, Section/Circular reference, question anchor (e.g. Q#181), or guarded /regex/ to probe directly.',
                     },
                     mode: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Match mode: auto (default symbolic + numeric normalization), literal, or regex.',
                     },
                     topicKey: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional topic_key to confine direct grep probing.',
                     },
                     subject: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional subject scope: all-study, quant, reasoning, english, general-awareness.',
                     },
                     outcomeFilter: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional outcome filter: BOTTLENECK, SPEED_DRILL, CRUSHED, or WEAK.',
                     },
                     exam: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional exam gate (e.g. sbi-po, ibps-po) applied during shard/item filtering.',
                     },
                     stage: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional exam stage gate: prelims, mains, descriptive, or interview.',
                     },
                     syllabusNodes: {
-                        type: 'ARRAY',
-                        items: { type: 'STRING' },
+                        type: 'array',
+                        items: { type: 'string' },
                         description: 'Optional canonical syllabus node IDs for bitmask filtering.',
                     },
                     maxPacks: {
-                        type: 'INTEGER',
+                        type: 'integer',
                         description: 'Maximum markdown packs to scan after zero-network shard probing (1 to 16, default 10).',
                     },
                     maxMatches: {
-                        type: 'INTEGER',
+                        type: 'integer',
                         description: 'Maximum ranked hits to return (1 to 25, default 12).',
                     },
                 },
@@ -130,14 +130,14 @@ export function getKbToolDeclarations() {
             name: 'read_topic_mastery',
             description: 'Load the L1 Topic Mastery rollup markdown for a topicKey (or omit topicKey to list available topics in the KB). Optionally pass query to isolate the highest-signal anchor/sentence sections first. Automatically registers the loaded mastery sheet as a citable [S#] source.',
             parameters: {
-                type: 'OBJECT',
+                type: 'object',
                 properties: {
                     topicKey: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Topic key such as sbi-po/english/adjectives. Leave empty to list available topics.',
                     },
                     query: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional concept or rule query to extract the highest-signal section when L1 Mastery is large.',
                     },
                 },
@@ -147,18 +147,18 @@ export function getKbToolDeclarations() {
             name: 'read_pack_section',
             description: 'Fetch a full study pack, distilled card, or semantic cluster markdown file across GitHub Pages / Cloudflare / Backblaze B2 using its url or docId, slice the most relevant Q&A anchor blocks around query, and register it as a citable [S#] source.',
             parameters: {
-                type: 'OBJECT',
+                type: 'object',
                 properties: {
                     urlOrDocId: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Pack URL, doc_id, or relative path (e.g. _ai_bundles/hot-core.md or full URL returned by search_kb_hybrid).',
                     },
                     query: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional subtopic, question number, or concept to focus the extracted anchor block around.',
                     },
                     maxChars: {
-                        type: 'INTEGER',
+                        type: 'integer',
                         description: 'Maximum characters to extract from the pack (default 4800, max 9000).',
                     },
                 },
@@ -169,10 +169,10 @@ export function getKbToolDeclarations() {
             name: 'get_weak_radar_and_clusters',
             description: "Read the student's Weak Areas & Mistake Radar (recurring weak topics, recent [TRACK] logs, error breakdown) plus Semantic Clusters across subjects, and register a citable [S#] summary.",
             parameters: {
-                type: 'OBJECT',
+                type: 'object',
                 properties: {
                     subject: {
-                        type: 'STRING',
+                        type: 'string',
                         description: 'Optional subject filter such as quant, reasoning, english, or general-awareness.',
                     },
                 },
@@ -189,10 +189,35 @@ export function normalizeToolCallRecord(rawTc, normalizeInterrupted = false) {
         : ['running', 'done', 'error'].includes(rawStatus)
             ? rawStatus
             : 'done';
+    const sanitizeToolArgValue = (val, depth = 0) => {
+        if (val === null || val === undefined)
+            return val;
+        if (typeof val === 'string')
+            return val.slice(0, 240);
+        if (typeof val === 'number')
+            return Number.isFinite(val) ? val : null;
+        if (typeof val === 'boolean')
+            return val;
+        if (typeof val === 'bigint')
+            return val.toString().slice(0, 64);
+        if (depth >= 4)
+            return '[truncated]';
+        if (Array.isArray(val)) {
+            return val.slice(0, 12).map(item => sanitizeToolArgValue(item, depth + 1));
+        }
+        if (typeof val === 'object') {
+            const clean = {};
+            for (const [k, v] of Object.entries(val).slice(0, 8)) {
+                if (k === '__proto__' || k === 'constructor' || k === 'prototype')
+                    continue;
+                clean[String(k).slice(0, 40)] = sanitizeToolArgValue(v, depth + 1);
+            }
+            return clean;
+        }
+        return String(val).slice(0, 240);
+    };
     const args = rawTc.args && typeof rawTc.args === 'object' && !Array.isArray(rawTc.args)
-        ? Object.fromEntries(Object.entries(rawTc.args)
-            .slice(0, 8)
-            .map(([k, v]) => [String(k).slice(0, 40), typeof v === 'string' ? v.slice(0, 240) : v]))
+        ? sanitizeToolArgValue(rawTc.args, 0)
         : {};
     return {
         id: String(rawTc.id || makeThreadUid('tc')).slice(0, 64),
@@ -236,7 +261,21 @@ export function formatToolArgsPreview(args) {
     for (const [k, v] of Object.entries(args)) {
         if (v === undefined || v === null || v === '')
             continue;
-        const str = typeof v === 'string' ? v : JSON.stringify(v);
+        let str = '';
+        if (typeof v === 'string') {
+            str = v;
+        }
+        else if (typeof v === 'bigint') {
+            str = v.toString();
+        }
+        else {
+            try {
+                str = JSON.stringify(v, (_key, val) => (typeof val === 'bigint' ? val.toString() : val)) ?? '';
+            }
+            catch {
+                str = String(v);
+            }
+        }
         parts.push(`${k}: ${str.length > 48 ? `${str.slice(0, 45)}...` : str}`);
         if (parts.length >= 3)
             break;
@@ -314,7 +353,7 @@ const FREE_CASCADE_POOL = [
     'gemini-3.5-flash-lite',
     'gemini-3.1-flash-lite',
 ];
-const DISALLOWED_PAID_OR_EXTERNAL_MODEL_RE = /(gemini-1\.5|gemini-2\.0|gemini-pro$|gemini-4-neon|gemini-4-carbon|gemini-4-argon|claude|opus|sonnet|haiku|paid)/i;
+const DISALLOWED_PAID_OR_EXTERNAL_MODEL_RE = /(gemini-1\.0|gemini-1\.5|gemini-2\.0|gemini-(?:\d+(?:\.\d+)?-)?pro(?:-|_|\.|$)|gemini-4-(?:neon|carbon|argon)|nano-banana|banana|imagen|veo|lyria|omni|-image(?:-|$)|-video(?:-|$)|-audio(?:-|$)|-tts(?:-|$)|-speech(?:-|$)|-live(?:-|$)|-embed(?:ding)?(?:-|$)|-vision(?:-|$)|claude|opus|sonnet|haiku|paid)/i;
 const VALID_THINKING_LEVELS = ['LOW', 'MEDIUM', 'HIGH', 'XHIGH'];
 export const DEFAULT_ROLE_ROUTING = {
     coordinator: { model: 'gemini-4-hydrogen', thinkingLevel: 'HIGH' },

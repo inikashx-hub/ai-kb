@@ -41,7 +41,7 @@ const PRIVILEGE_TIER_LABELS = Object.freeze({
     3: 'external_mutate',
     4: 'privileged_exec',
 });
-const MAX_RETAINED_NODES = 120;
+const MAX_RETAINED_NODES = 240;
 const MAX_RETAINED_VIOLATIONS = 64;
 export const MAX_DDG_NODES = 48;
 export const MAX_DDG_EDGES = 96;
@@ -358,12 +358,22 @@ export function computeRacStateDigest(state) {
         trustZone: state.trustZone,
         effectivePrivilegeCeiling: state.effectivePrivilegeCeiling,
         nonInheritableActive: state.nonInheritableActive,
+        nonInheritableReason: state.nonInheritableReason,
         nonInheritableSourceNodeId: state.nonInheritableSourceNodeId,
         lockedToConnectorId: state.lockedToConnectorId,
         visitedConnectors: state.visitedConnectors,
         lastNodeId: state.lastNodeId,
         lastDigestSha256: state.lastDigestSha256,
+        ...(state.evictedAnchorNodeId
+            ? {
+                evictedAnchorNodeId: state.evictedAnchorNodeId,
+                evictedAnchorDigestSha256: state.evictedAnchorDigestSha256 || '',
+            }
+            : {}),
         nodeDigests: state.nodes.map(n => n.nodeDigestSha256),
+        violations: state.violations,
+        decisionGraph: state.decisionGraph,
+        policy: state.policy,
         stats: state.stats,
     }));
 }
@@ -435,6 +445,11 @@ export function normalizeRacState(raw = null, fallbackOpts = {}) {
             ? 'autonomous_routine'
             : 'user_prompt';
     const rootDefaults = defaultCeilingForRoot(rootOrigin);
+    const evictedFromInput = srcNodes.length > MAX_RETAINED_NODES
+        ? srcNodes[srcNodes.length - MAX_RETAINED_NODES - 1]
+        : undefined;
+    const evictedAnchorNodeId = cleanStr(evictedFromInput?.nodeId ?? src.evictedAnchorNodeId ?? '', 80);
+    const evictedAnchorDigestSha256 = cleanStr(evictedFromInput?.nodeDigestSha256 ?? src.evictedAnchorDigestSha256 ?? '', 80);
     const nodes = srcNodes.slice(-MAX_RETAINED_NODES).map((item, idx) => {
         const n = item && typeof item === 'object' ? item : {};
         const tier = normalizePrivilegeTier(n.privilegeTier, 0);
@@ -502,6 +517,9 @@ export function normalizeRacState(raw = null, fallbackOpts = {}) {
         visitedConnectors,
         lastNodeId: cleanStr(src.lastNodeId || 'root', 80),
         lastDigestSha256: String(src.lastDigestSha256 || RAC_GENESIS_DIGEST),
+        ...(evictedAnchorNodeId
+            ? { evictedAnchorNodeId, evictedAnchorDigestSha256 }
+            : {}),
         lineageDigestSha256: String(src.lineageDigestSha256 || ''),
         nodes,
         violations,
@@ -516,7 +534,7 @@ export function normalizeRacState(raw = null, fallbackOpts = {}) {
         policy: normalizeRacPolicyConfig(src.policy || fallbackOpts.policy),
     };
 }
-export function verifyRacStateIntegrity(rawState, { sessionId = '', runId = '', workspaceId = '', parentNodeId = '', } = {}) {
+export function verifyRacStateIntegrity(rawState, { sessionId = '', runId = '', workspaceId = '', parentNodeId = '', strictDigestVerification = true, } = {}) {
     if (rawState !== null && rawState !== undefined && (typeof rawState !== 'object' || Array.isArray(rawState))) {
         const fallback = createInitialRacState({ runId, sessionId, workspaceId });
         return {
@@ -537,7 +555,8 @@ export function verifyRacStateIntegrity(rawState, { sessionId = '', runId = '', 
             reason: `RAC fail-closed: unsupported lineage version (${state.version}).`,
         };
     }
-    if (state.policy.strictDigestVerification) {
+    // Never trust state.policy.strictDigestVerification from an unverified state object.
+    if (strictDigestVerification !== false) {
         for (let i = 0; i < state.nodes.length; i += 1) {
             const node = state.nodes[i];
             const { nodeDigestSha256, ...rest } = node;
@@ -560,6 +579,15 @@ export function verifyRacStateIntegrity(rawState, { sessionId = '', runId = '', 
                     reason: `RAC fail-closed: lineage parent chain broken between seq ${state.nodes[i - 1].seq} and ${node.seq}.`,
                 };
             }
+        }
+        if (state.evictedAnchorNodeId && state.nodes.length > 0 && state.nodes[0].parentNodeId !== state.evictedAnchorNodeId) {
+            return {
+                ok: false,
+                state,
+                ruleId: 'RAC-5',
+                violationKind: 'session_lineage_mismatch',
+                reason: `RAC fail-closed: evicted parent checkpoint mismatch at seq ${state.nodes[0].seq}.`,
+            };
         }
         if (state.nodes.length > 0) {
             const tail = state.nodes[state.nodes.length - 1];
@@ -856,11 +884,12 @@ export function evaluateRacStepAuthorization(rawState, req) {
         };
     }
     // RAC-4: Chain depth & distinct connector fan-out bounds
-    if (state.nodes.length >= state.policy.maxLineageDepth) {
+    const effectiveDepth = Math.max(state.nodes.length, state.stats.totalSteps);
+    if (effectiveDepth >= state.policy.maxLineageDepth) {
         return makeViolationResult(state, classification, {
             ruleId: 'RAC-4',
             violationKind: 'lineage_depth_exceeded',
-            reason: `RAC Lineage blocked "${classification.toolName}": chain depth ${state.nodes.length} reached limit (${state.policy.maxLineageDepth}).`,
+            reason: `RAC Lineage blocked "${classification.toolName}": chain depth ${effectiveDepth} reached limit (${state.policy.maxLineageDepth}).`,
             layerLabel: 'RAC Lineage · Depth Limit Block',
         });
     }
@@ -1074,7 +1103,12 @@ export function commitRacStepOutcome(rawState, commitReq) {
         nodeDigestSha256: computeRacNodeDigest(nodeBase),
     };
     let nextNodes = [...prev.nodes, node];
+    let nextEvictedAnchorNodeId = prev.evictedAnchorNodeId || '';
+    let nextEvictedAnchorDigestSha256 = prev.evictedAnchorDigestSha256 || '';
     if (nextNodes.length > MAX_RETAINED_NODES) {
+        const evicted = nextNodes[nextNodes.length - MAX_RETAINED_NODES - 1];
+        nextEvictedAnchorNodeId = evicted.nodeId;
+        nextEvictedAnchorDigestSha256 = evicted.nodeDigestSha256;
         nextNodes = nextNodes.slice(-MAX_RETAINED_NODES);
     }
     let nextViolations = prev.violations;
@@ -1164,6 +1198,12 @@ export function commitRacStepOutcome(rawState, commitReq) {
         visitedConnectors,
         lastNodeId: node.nodeId,
         lastDigestSha256: node.nodeDigestSha256,
+        ...(nextEvictedAnchorNodeId
+            ? {
+                evictedAnchorNodeId: nextEvictedAnchorNodeId,
+                evictedAnchorDigestSha256: nextEvictedAnchorDigestSha256,
+            }
+            : {}),
         nodes: nextNodes,
         violations: nextViolations,
         decisionGraph: normalizeDecisionGraph(prev.decisionGraph),
@@ -1218,7 +1258,15 @@ export function reanchorRacLineage(rawState, { approvalId = '', authorizedBy = '
         ...nodeBase,
         nodeDigestSha256: computeRacNodeDigest(nodeBase),
     };
-    const nextNodes = [...prev.nodes, node].slice(-MAX_RETAINED_NODES);
+    let nextNodes = [...prev.nodes, node];
+    let nextEvictedAnchorNodeId = prev.evictedAnchorNodeId || '';
+    let nextEvictedAnchorDigestSha256 = prev.evictedAnchorDigestSha256 || '';
+    if (nextNodes.length > MAX_RETAINED_NODES) {
+        const evicted = nextNodes[nextNodes.length - MAX_RETAINED_NODES - 1];
+        nextEvictedAnchorNodeId = evicted.nodeId;
+        nextEvictedAnchorDigestSha256 = evicted.nodeDigestSha256;
+        nextNodes = nextNodes.slice(-MAX_RETAINED_NODES);
+    }
     const nextBody = {
         version: prev.version,
         runId: prev.runId,
@@ -1235,6 +1283,12 @@ export function reanchorRacLineage(rawState, { approvalId = '', authorizedBy = '
         visitedConnectors: prev.visitedConnectors,
         lastNodeId: node.nodeId,
         lastDigestSha256: node.nodeDigestSha256,
+        ...(nextEvictedAnchorNodeId
+            ? {
+                evictedAnchorNodeId: nextEvictedAnchorNodeId,
+                evictedAnchorDigestSha256: nextEvictedAnchorDigestSha256,
+            }
+            : {}),
         nodes: nextNodes,
         violations: prev.violations,
         decisionGraph: normalizeDecisionGraph(prev.decisionGraph),

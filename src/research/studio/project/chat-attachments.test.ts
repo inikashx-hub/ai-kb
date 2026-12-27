@@ -6,6 +6,7 @@ import {
   deleteChatThreadFromList,
   filterPersistableThreads,
   formatAttachmentSize,
+  normalizeThreadAttachmentsList,
 } from './chat-attachments.js';
 import { assembleTokenBudgetedMessages } from '../../agents/agent-loop.js';
 import { appendTurnPairToThread, ensureThreadSchema } from './thread-dag.js';
@@ -113,3 +114,77 @@ test('ensureThreadSchema preserves temporary flag and appendTurnPairToThread pre
   assert.equal(appended.userNode.attachments?.[0]?.name, 'doc.pdf');
   assert.equal(formatAttachmentSize(1536), '1.5 KB');
 });
+
+test('Phase 9 P1 regression: CH-01 secrets filter blocks credential and double-extension key files', () => {
+  for (const blocked of [
+    'secrets.json',
+    'token.json',
+    'service-account.json',
+    'service-account-prod.json',
+    'firebase-adminsdk.json',
+    'firebase-adminsdk-abc123.json',
+    'private.pem.txt',
+    'server.key.bak',
+    'client_secret_123.json',
+    '.env.local',
+    '.npmrc',
+    'id_ed25519',
+    'credentials.json',
+  ]) {
+    const res = classifyChatAttachmentFile({ name: blocked, mimeType: 'application/json', sizeBytes: 128 });
+    assert.equal(res.ok, false, `Expected blocked: ${blocked}`);
+  }
+  for (const allowed of ['secret_agent_story.txt', 'tokenizer_guide.md', 'public-key-crypto-notes.md', 'id_ed25519.pub', 'report.pdf']) {
+    const mime = allowed.endsWith('.pdf') ? 'application/pdf' : 'text/plain';
+    const res = classifyChatAttachmentFile({ name: allowed, mimeType: mime, sizeBytes: 512 });
+    assert.equal(res.ok, true, `Expected allowed: ${allowed}`);
+  }
+});
+
+test('Phase 9 P2 regression: CH-02 envelope enforces 20MB aggregate cap and binary MIME allowlist', () => {
+  const env = buildChatTurnAttachmentEnvelope({
+    userText: 'check',
+    attachments: [
+      { id: '1', name: 'a.pdf', mimeType: 'application/pdf', sizeBytes: 7 * 1024 * 1024, kind: 'pdf', base64Data: 'AA==' },
+      { id: '2', name: 'b.pdf', mimeType: 'application/pdf', sizeBytes: 7 * 1024 * 1024, kind: 'pdf', base64Data: 'AA==' },
+      { id: '3', name: 'c.pdf', mimeType: 'application/pdf', sizeBytes: 7 * 1024 * 1024, kind: 'pdf', base64Data: 'AA==' },
+      { id: '4', name: 'spoof.html', mimeType: 'text/html', sizeBytes: 128, kind: 'image', base64Data: 'AA==' },
+    ],
+  });
+  const totalBytes = env.attachmentMeta.reduce((acc, m) => acc + m.sizeBytes, 0);
+  assert.ok(totalBytes <= 20 * 1024 * 1024);
+  assert.equal(env.inlineParts.length, 2);
+  assert.equal(env.inlineParts.some(p => p.inlineData.mimeType === 'text/html'), false);
+});
+
+test('Phase 9 TRL-2 regressions: CH-T2-01 real payload bytes, CH-T2-02 secret variants, CH-T2-03 control chars', () => {
+  // CH-T2-01: spoofed tiny sizeBytes cannot bypass 20MB aggregate cap when actual payload is large
+  const hugeB64 = 'A'.repeat(28 * 1024 * 1024);
+  const env = buildChatTurnAttachmentEnvelope({
+    userText: 'check',
+    attachments: [
+      { id: 's1', name: 'big.pdf', mimeType: 'application/pdf', sizeBytes: 2, kind: 'pdf', base64Data: hugeB64 },
+    ],
+  });
+  assert.equal(env.inlineParts.length, 0);
+  assert.equal(env.attachmentMeta.length, 0);
+
+  // CH-T2-02: additional secret filename variants are blocked
+  for (const blocked of ['aws_credentials', 'my-secret-backup.txt', 'credentials_prod.txt', 'oauth_token.txt']) {
+    const res = classifyChatAttachmentFile({ name: blocked, mimeType: 'text/plain', sizeBytes: 64 });
+    assert.equal(res.ok, false, `Expected blocked: ${blocked}`);
+  }
+
+  // CH-T2-03: ASCII control chars are stripped from normalized metadata
+  const norm = normalizeThreadAttachmentsList([
+    { id: 'a\u00001', name: 'bad\u0007name\n.txt', mimeType: 'text/plain\u001f', sizeBytes: -5, kind: 'bogus' },
+  ]);
+  assert.equal(norm.length, 1);
+  assert.equal(/[\u0000-\u001f\u007f]/.test(norm[0].name), false);
+  assert.equal(/[\u0000-\u001f\u007f]/.test(norm[0].id), false);
+  assert.equal(norm[0].sizeBytes, 0);
+  assert.equal(norm[0].kind, 'text');
+});
+
+
+

@@ -1,4 +1,4 @@
-import { LIBOS_GENESIS_EVIDENCE_HASH, normalizeTrustRole, } from '../security/security-core.js';
+import { LIBOS_GENESIS_EVIDENCE_HASH, compareTrustRoles, normalizeTrustRole, } from '../security/security-core.js';
 import { getStudyRuntimeFeatureDefaults, isCodeDomainPack } from './domain-packs.js';
 let localUidSeq = 0;
 export function makeThreadUid(prefix = 'id') {
@@ -9,22 +9,33 @@ export function normalizeMemoryEntries(entries = [], maxEntries = 80) {
     const arr = Array.isArray(entries) ? entries : [];
     const out = [];
     const seenIdx = new Map();
+    const seenIds = new Set();
     for (const raw of arr) {
         if (!raw || typeof raw !== 'object')
             continue;
         const text = String(raw.text || '').replace(/^[-*•]\s*/, '').replace(/\s+/g, ' ').trim().slice(0, 320);
         if (text.length < 4)
             continue;
-        const status = ['approved', 'quarantined'].includes(String(raw.status || ''))
-            ? String(raw.status)
-            : 'approved';
+        const rawStatus = String(raw.status || '').trim().toLowerCase();
+        if (rawStatus === 'discarded' || rawStatus === 'deleted' || rawStatus === 'rejected')
+            continue;
         const key = text.toLowerCase();
-        const id = String(raw.id || makeThreadUid('mem')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || makeThreadUid('mem');
+        let id = String(raw.id || makeThreadUid('mem')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || makeThreadUid('mem');
+        if (seenIds.has(id) && !seenIdx.has(key)) {
+            id = makeThreadUid('mem');
+        }
         const authorRole = normalizeTrustRole(raw.authorRole || raw.sourceRole || 'worker', 'worker');
         const selfAuthored = raw.selfAuthored !== false;
         const endorsed = Boolean(raw.endorsed || raw.endorsedBy);
+        const isTaintedUnendorsed = Boolean(raw.taintedByExternalTool && !endorsed);
+        const status = isTaintedUnendorsed || rawStatus === 'quarantined'
+            ? 'quarantined'
+            : rawStatus === 'approved' || !rawStatus
+                ? 'approved'
+                : 'quarantined';
         const maxTrustRole = normalizeTrustRole(raw.maxTrustRole || (raw.taintedByExternalTool || authorRole === 'external_untrusted' ? (endorsed ? 'user_endorsed' : 'external_untrusted') : (endorsed ? 'user_endorsed' : 'self_authored')), 'self_authored');
-        const trustRole = normalizeTrustRole(raw.trustRole || maxTrustRole, maxTrustRole);
+        const candidateTrustRole = normalizeTrustRole(raw.trustRole || maxTrustRole, maxTrustRole);
+        const trustRole = compareTrustRoles(candidateTrustRole, maxTrustRole) > 0 ? maxTrustRole : candidateTrustRole;
         const nextEntry = {
             id,
             text,
@@ -65,6 +76,7 @@ export function normalizeMemoryEntries(entries = [], maxEntries = 80) {
         if (out.length >= maxEntries)
             continue;
         seenIdx.set(key, out.length);
+        seenIds.add(id);
         out.push(nextEntry);
     }
     return out;
@@ -86,7 +98,7 @@ function getSourceIdentityKey(src) {
 }
 export function mergeToolSources(existingSources = [], newSources = []) {
     const base = [];
-    const seenKeys = new Set();
+    const seenKeys = new Map();
     const seenCiteKeys = new Set();
     let maxNum = 0;
     for (const s of Array.isArray(existingSources) ? existingSources : []) {
@@ -99,10 +111,10 @@ export function mergeToolSources(existingSources = [], newSources = []) {
         const numMatch = citeKey.match(/^S(\d+)$/i);
         if (numMatch)
             maxNum = Math.max(maxNum, Number(numMatch[1]));
-        seenCiteKeys.add(citeKey);
+        seenCiteKeys.add(String(citeKey).toLowerCase());
         const ident = getSourceIdentityKey(s);
-        if (ident)
-            seenKeys.add(ident);
+        if (ident && !seenKeys.has(ident))
+            seenKeys.set(ident, base.length);
         base.push({
             ...s,
             citeKey,
@@ -119,12 +131,26 @@ export function mergeToolSources(existingSources = [], newSources = []) {
         if (!raw || typeof raw !== 'object' || !String(raw.text || '').trim())
             continue;
         const ident = getSourceIdentityKey(raw);
-        if (ident && seenKeys.has(ident))
+        const existingIdx = ident ? seenKeys.get(ident) : undefined;
+        if (existingIdx !== undefined) {
+            if (!String(base[existingIdx]?.text || '').trim()) {
+                const replaced = {
+                    ...base[existingIdx],
+                    title: String(raw.title || base[existingIdx].title || 'Tool-Retrieved Study Source').slice(0, 160),
+                    category: String(raw.category || base[existingIdx].category || 'KB Tool').slice(0, 60),
+                    url: String(raw.url || base[existingIdx].url || ''),
+                    relPath: String(raw.relPath || base[existingIdx].relPath || ''),
+                    text: String(raw.text || '').slice(0, 12000),
+                };
+                base[existingIdx] = replaced;
+                addedSources.push(replaced);
+            }
             continue;
+        }
         if (ident)
-            seenKeys.add(ident);
+            seenKeys.set(ident, base.length);
         let citeKey = String(raw.citeKey || '').trim();
-        if (!citeKey || seenCiteKeys.has(citeKey)) {
+        if (!citeKey || seenCiteKeys.has(citeKey.toLowerCase())) {
             maxNum += 1;
             citeKey = `S${maxNum}`;
         }
@@ -133,7 +159,7 @@ export function mergeToolSources(existingSources = [], newSources = []) {
             if (m)
                 maxNum = Math.max(maxNum, Number(m[1]));
         }
-        seenCiteKeys.add(citeKey);
+        seenCiteKeys.add(citeKey.toLowerCase());
         const entry = {
             citeKey,
             id: String(raw.id || ident || citeKey),
@@ -216,17 +242,18 @@ export function formatProjectSourceSignalTags(src = {}) {
     return tags;
 }
 export function formatProjectSourcePromptHeader(src = {}, opts = {}) {
-    const key = String(src.citeKey || 'S?').slice(0, 12);
-    const title = String(src.title || 'Source').trim();
+    const cleanLine = (val) => String(val || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const key = cleanLine(src.citeKey || 'S?').slice(0, 12);
+    const title = cleanLine(src.title || 'Source') || 'Source';
     const parenthetical = opts.includeCategory && src.category
-        ? ` (${String(src.category).trim()})`
+        ? ` (${cleanLine(src.category)})`
         : opts.includeUrl && src.url
-            ? ` (${String(src.url).trim()})`
+            ? ` (${cleanLine(src.url)})`
             : '';
     const tags = formatProjectSourceSignalTags(src);
     const tagSuffix = tags.length ? ` [${tags.join(' | ')}]` : '';
     const matchedQs = Array.isArray(src.matchedQuestions)
-        ? src.matchedQuestions.map((q) => String(q || '').trim()).filter(Boolean).slice(0, 2)
+        ? src.matchedQuestions.map((q) => cleanLine(q)).filter(Boolean).slice(0, 2)
         : [];
     const qLine = opts.includeMatchedQuestions !== false && matchedQs.length
         ? `\nMatched Q: ${matchedQs.join(' | ')}`
@@ -238,7 +265,10 @@ export function parseTagAttrs(attrStr) {
     const re = /([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
     let m;
     while ((m = re.exec(String(attrStr || ''))) !== null) {
-        attrs[m[1].toLowerCase()] = (m[2] ?? m[3] ?? '').trim();
+        const key = m[1].toLowerCase();
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype')
+            continue;
+        attrs[key] = (m[2] ?? m[3] ?? '').trim();
     }
     return attrs;
 }
@@ -254,7 +284,7 @@ export function parseMemoryNotesFromResponse(rawMarkdown) {
         notes.push(...lines);
         return '';
     });
-    cleanText = cleanText.replace(/<kb-memory\b[^>]*>[\s\S]*$/i, '').replace(/\n{3,}/g, '\n\n').trim();
+    cleanText = cleanText.replace(/<kb-memory\b[^>]*>/gi, '').replace(/\n{3,}/g, '\n\n').trim();
     return { cleanText, notes };
 }
 export function parseWaitRequestFromResponse(rawMarkdown) {
@@ -269,14 +299,21 @@ export function parseWaitRequestFromResponse(rawMarkdown) {
         if (attrs.options) {
             const rawOpts = attrs.options.trim();
             if (rawOpts.startsWith('[')) {
+                let jsonParseFailed = false;
                 try {
                     const parsedArr = JSON.parse(rawOpts);
                     if (Array.isArray(parsedArr))
                         options = parsedArr.map(x => String(x || '').trim()).filter(Boolean);
                 }
-                catch { }
+                catch {
+                    jsonParseFailed = true;
+                    options = [];
+                }
+                if (jsonParseFailed) {
+                    options = [];
+                }
             }
-            if (!options.length) {
+            else {
                 options = rawOpts.split(/\s*[|;]\s*/).map(x => x.trim()).filter(Boolean);
             }
         }

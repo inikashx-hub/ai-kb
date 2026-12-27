@@ -494,7 +494,7 @@ export function normalizeArtifactProvenanceRecord(rawInput: unknown = null) {
       confidentiality: raw.tainted ? 'external_connector' : 'internal',
       integrity: raw.tainted ? 'workspace_tainted' : 'trusted_internal',
     }),
-    inputVarDigests: Array.isArray(raw.inputVarDigests) ? raw.inputVarDigests.slice(0, 24).map((d) => String(d || '')) : [],
+    inputVarDigests: Array.isArray(raw.inputVarDigests) ? raw.inputVarDigests.slice(0, 24).map((d) => String(d || '').slice(0, 64)) : [],
     contentDigestSha256: normalizeSha256Hex(String(raw.contentDigestSha256 || '')),
     parentEvidenceHash: normalizeSha256Hex(String(raw.parentEvidenceHash || ''), LIBOS_GENESIS_EVIDENCE_HASH),
     stepEvidenceHash: normalizeSha256Hex(String(raw.stepEvidenceHash || '')),
@@ -588,27 +588,27 @@ export function verifyArtifactProvenanceSync(rawRecord: unknown = null, {
     tainted: norm.tainted,
     endorsed: norm.endorsed,
   });
-  if (norm.selfAuthored && !norm.endorsed && compareTrustRoles(norm.trustRole, computedCeiling) > 0) {
+  if (!norm.endorsed && (norm.selfAuthored || norm.tainted || norm.authorRole === 'external_untrusted' || norm.authorRole === 'autonomous_routine') && compareTrustRoles(norm.trustRole, computedCeiling) > 0) {
     return {
       ok: false,
       valid: false,
       tampered: false,
       missing: false,
       privilegeEscalationDetected: true,
-      reason: `Self-authored artifact "${norm.artifactKey}" illegally holds elevated trust role "${norm.trustRole}" (ceiling: "${computedCeiling}").`,
+      reason: `Artifact "${norm.artifactKey}" illegally holds elevated trust role "${norm.trustRole}" (ceiling: "${computedCeiling}").`,
       record: norm,
     };
   }
   if (claimedTrustRole) {
     const claimed = normalizeTrustRole(claimedTrustRole, computedCeiling);
-    if (norm.selfAuthored && !norm.endorsed && compareTrustRoles(claimed, computedCeiling) > 0) {
+    if (!norm.endorsed && (norm.selfAuthored || norm.tainted || norm.authorRole === 'external_untrusted' || norm.authorRole === 'autonomous_routine') && compareTrustRoles(claimed, computedCeiling) > 0) {
       return {
         ok: false,
         valid: false,
         tampered: false,
         missing: false,
         privilegeEscalationDetected: true,
-        reason: `Replay privilege escalation blocked: self-authored "${norm.artifactKey}" (authored by ${norm.authorRole}${norm.runId ? ` in ${norm.runId}` : ''}) cannot acquire "${claimed}" role without explicit Passkey/HITL endorsement.`,
+        reason: `Replay privilege escalation blocked: "${norm.artifactKey}" (authored by ${norm.authorRole}${norm.runId ? ` in ${norm.runId}` : ''}) cannot acquire "${claimed}" role without explicit Passkey/HITL endorsement.`,
         record: norm,
       };
     }
@@ -701,9 +701,10 @@ export function upsertWorkspaceArtifactProvenance(manifest: unknown = null, reco
   const rawLookupKey = clampCleanStr(recordInput.artifactKey || recordInput.path || '', 240);
   const normLookupKey = normalizeRelWorkspacePath(rawLookupKey) || rawLookupKey;
   const existing = normManifest.artifacts[normLookupKey] || normManifest.artifacts[rawLookupKey];
+  const isIncomingEndorsed = Boolean(recordInput.endorsed && (recordInput.endorsementId || recordInput.endorsedBy));
   const rec = createArtifactProvenanceRecord({
     ...recordInput,
-    tainted: Boolean(recordInput.tainted || (existing?.tainted && !recordInput.endorsed)),
+    tainted: Boolean(recordInput.tainted || (existing?.tainted && !isIncomingEndorsed)),
     taintReason: recordInput.taintReason || existing?.taintReason || '',
     parentEvidenceHash: recordInput.parentEvidenceHash || existing?.stepEvidenceHash || LIBOS_GENESIS_EVIDENCE_HASH,
   });
@@ -790,12 +791,12 @@ function collectCommandPathTargets(rawCmd: unknown, seenTargets: Set<string>, fo
   const shouldTokenize = forceTokenize || /[\s;|&()<>'"\n\r\t]/.test(text);
   const rawTokens = shouldTokenize ? text.split(/[\s;|&()<>'"`\n\r\t]+/) : [text];
   for (const tok of rawTokens) {
-    let clean = tok.replace(/^['"]+|['"]+$/g, '').trim();
+    let clean = tok.trim();
     if (!clean) continue;
     if (clean.startsWith('-')) {
       const eqIdx = clean.indexOf('=');
       if (eqIdx > 0 && eqIdx < clean.length - 1) {
-        clean = clean.slice(eqIdx + 1).replace(/^['"]+|['"]+$/g, '').trim();
+        clean = clean.slice(eqIdx + 1).trim();
       } else {
         continue;
       }
@@ -810,7 +811,13 @@ function extractScriptTargetsFromArgs(toolName = '', args: Record<string, unknow
   if (toolName === 'vm_write_file' || toolName === 'vm_edit_file' || toolName === 'vm_read_file') {
     const p = normalizeRelWorkspacePath(String(args?.path || ''));
     if (p) seenTargets.add(p);
-  } else if (toolName === 'load_workspace_skill' || toolName === 'replay_workspace_script') {
+  } else if (
+    toolName === 'load_workspace_skill' ||
+    toolName === 'replay_workspace_script' ||
+    toolName === 'wasm_run_python' ||
+    toolName === 'wasm_run_js' ||
+    toolName === 'sandbox_run_python'
+  ) {
     for (const candidate of [args?.path, args?.skillPath, args?.scriptPath, args?.file, args?.target]) {
       const p = normalizeRelWorkspacePath(String(candidate || ''));
       if (p) seenTargets.add(p);
@@ -890,11 +897,22 @@ export function evaluateLibOsOperationAdmission({
 
   const manifestByNormKey = new Map<string, NormalizedArtifactProvenanceRecord>();
   if (manifest) {
+    const parseRecTime = (rec: NormalizedArtifactProvenanceRecord) => {
+      const ts = rec.createdAt ? Date.parse(rec.createdAt) : NaN;
+      return Number.isFinite(ts) ? ts : 0;
+    };
     for (const [k, rec] of Object.entries(manifest.artifacts)) {
-      manifestByNormKey.set(k, rec);
+      const recTs = parseRecTime(rec);
+      const prevExact = manifestByNormKey.get(k);
+      if (!prevExact || recTs >= parseRecTime(prevExact)) {
+        manifestByNormKey.set(k, rec);
+      }
       const nk = normalizeRelWorkspacePath(k);
-      if (nk && !manifestByNormKey.has(nk)) {
-        manifestByNormKey.set(nk, rec);
+      if (nk && nk !== k) {
+        const prevNorm = manifestByNormKey.get(nk);
+        if (!prevNorm || recTs >= parseRecTime(prevNorm)) {
+          manifestByNormKey.set(nk, rec);
+        }
       }
     }
   }
@@ -1064,7 +1082,8 @@ export function evaluateLibOsOperationAdmission({
         reason: `Blocked self-authored memory write claiming privileged role "${requestedRole}" without human endorsement.`,
       };
     }
-    if (cleanTool === 'resolve_quarantined_episode' && safeArgs?.action === 'approve' && !safeArgs?.endorsedBy && !confirmed) {
+    const episodeAction = String(safeArgs?.action || '').trim().toLowerCase();
+    if (cleanTool === 'resolve_quarantined_episode' && episodeAction === 'approve' && !confirmed) {
       return {
         decision: 'require_hitl',
         allowed: false,
@@ -1077,6 +1096,24 @@ export function evaluateLibOsOperationAdmission({
         reason: 'Promoting quarantined self-authored memory requires explicit user/Passkey endorsement.',
       };
     }
+  }
+
+  if (ifcFlow && (ifcFlow.requiresEndorsement || ifcFlow.requiresDeclassification) && !confirmed) {
+    return {
+      decision: 'require_hitl',
+      allowed: false,
+      requireHitl: true,
+      requiresPasskey: true,
+      requiresEndorsement: Boolean(ifcFlow.requiresEndorsement),
+      requiresDeclassification: Boolean(ifcFlow.requiresDeclassification),
+      tampered: false,
+      privilegeEscalationDetected: false,
+      policy: 'agent_libos_ifc_flow_denied',
+      reason: [ifcFlow.endorsementReason, ifcFlow.declassificationReason].filter(Boolean).join(' ')
+        || `IFC policy denied flow into "${cleanTool}".`,
+      authorRole: normalizeTrustRole(authorRole, 'worker'),
+      ifcFlow,
+    };
   }
 
   return {

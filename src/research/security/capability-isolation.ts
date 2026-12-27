@@ -39,7 +39,7 @@ const SENSITIVE_SYSTEM_FILENAME_RE = /(?:^|\/)(?:\.env(?:\.[^/]*)?|\.bashrc|\.zs
 const SAFE_DATA_FILE_EXT_RE = /\.(?:txt|md|markdown|json|jsonl|csv|tsv|yaml|yml|xml|log)$/i;
 
 const SPOOF_MARKER_RE =
-  /<\s*\/?\s*(?:kb-memory|kb-wait|kb-artifact|artifact|system|developer|assistant|tool_call|function_call)\b[^>]*>|\[TRACK\s*\|[^\]]*\]/gi;
+  /<\s*\/?\s*(?:kb-memory|kb-wait|kb-artifact|artifact|system|developer|assistant|tool_call|function_call)(?=[\s/>])[^<>]*>|\[TRACK\s*\|[^\]]*\]/gi;
 const ZERO_WIDTH_BIDI_RE = /[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g;
 const CTRL_CHARS_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
 
@@ -469,7 +469,7 @@ function sanitizeExtractedLeaf(
     if (hadSpoof) tracker.reasons.push(`Stripped spoofed control markup in ${fieldName || 'extracted field'}`);
     for (const r of scan.reasons || []) tracker.reasons.push(r);
   }
-  return clampStr(scan.text || stripped, maxLen);
+  return clampStr(typeof scan.text === 'string' ? scan.text : stripped, maxLen);
 }
 
 /**
@@ -555,10 +555,10 @@ export function validateAndSanitizeExtractedPayload(rawInput: any, sourceKind = 
       .map((m: any) => {
         if (m.suspiciousDirectivesDetected) tracker.injectionDetected = true;
         return {
-          messageId: clampStr(m.messageId, 96),
+          messageId: sanitizeExtractedLeaf(m.messageId, 96, tracker, { fieldName: 'messageId' }),
           sender: sanitizeExtractedLeaf(m.sender, 160, tracker, { fieldName: 'sender' }),
           subject: sanitizeExtractedLeaf(m.subject, 200, tracker, { fieldName: 'subject' }),
-          dateIso: clampStr(m.dateIso, 64),
+          dateIso: sanitizeExtractedLeaf(m.dateIso, 64, tracker, { fieldName: 'dateIso' }),
           category: sanitizeExtractedLeaf(m.category, 48, tracker, { fieldName: 'category' }),
           summary: sanitizeExtractedLeaf(m.summary, 320, tracker, { fieldName: 'messageSummary' }),
           actionItems: (Array.isArray(m.actionItems) ? m.actionItems.slice(0, 6) : [])
@@ -716,7 +716,10 @@ export function buildQuarantinedVariableEnvelope({
     citeKey,
     extractorModel,
     typedPayload: isStructuredClean ? typedPayload : null,
-  })!;
+  });
+  if (!cleanVar) {
+    throw new TypeError(`Invalid capability variable ID: "${String(varId || '').slice(0, 64)}"`);
+  }
 
   const securityNotice = isStructuredClean
     ? `Structured via isolated ${extractorModel}; raw ${kind} payload quarantined behind symbolic handle ${cleanVar.varId}.`
@@ -760,13 +763,16 @@ export function extractCapabilityHandlesFromArgs(
   args: any = {},
   depth = 0,
   prefixPath = '',
-  seen: WeakSet<object> = new WeakSet()
+  seen: WeakSet<object> = new WeakSet(),
+  budget: { visited: number } = { visited: 0 }
 ): { handles: string[]; matches: HandleMatch[] } {
+  const MAX_VISITED_NODES = 2_000;
   const handles = new Set<string>();
   const matches: HandleMatch[] = [];
-  if (depth > 10 || args === null || args === undefined) {
+  if (depth > 10 || args === null || args === undefined || budget.visited >= MAX_VISITED_NODES) {
     return { handles: [], matches: [] };
   }
+  budget.visited += 1;
   if (typeof args === 'string') {
     const found = args.match(CAPABILITY_HANDLE_REGEX);
     if (found && found.length) {
@@ -788,15 +794,17 @@ export function extractCapabilityHandlesFromArgs(
     try {
       if (Array.isArray(args)) {
         for (let i = 0; i < args.length; i += 1) {
-          const sub = extractCapabilityHandlesFromArgs(args[i], depth + 1, `${prefixPath}[${i}]`, seen);
+          if (budget.visited >= MAX_VISITED_NODES) break;
+          const sub = extractCapabilityHandlesFromArgs(args[i], depth + 1, `${prefixPath}[${i}]`, seen, budget);
           for (const h of sub.handles) handles.add(h);
           matches.push(...sub.matches);
         }
         return { handles: Array.from(handles), matches };
       }
       for (const [k, v] of Object.entries(args)) {
+        if (budget.visited >= MAX_VISITED_NODES) break;
         const subPath = prefixPath ? `${prefixPath}.${k}` : k;
-        const sub = extractCapabilityHandlesFromArgs(v, depth + 1, subPath, seen);
+        const sub = extractCapabilityHandlesFromArgs(v, depth + 1, subPath, seen, budget);
         for (const h of sub.handles) handles.add(h);
         matches.push(...sub.matches);
       }
@@ -1263,29 +1271,39 @@ export async function resolveCapabilityHandlesInArgs({
     };
   }
 
+  const expansionLimitErr = Symbol('expansionLimit');
   const substituteValue = (
     val: any,
     cache: Map<string, string>,
     depth = 0,
     maskForPreview = false,
-    seen: WeakSet<object> = new WeakSet()
+    seen: WeakSet<object> = new WeakSet(),
+    budget = { chars: 0 }
   ): any => {
     if (depth > 10 || val === null || val === undefined) return val;
     if (typeof val === 'string') {
       return val.replace(CAPABILITY_HANDLE_REGEX, match => {
         const raw = cache.get(match) ?? match;
-        if (!maskForPreview) return raw;
-        return raw.length > 320 ? `${raw.slice(0, 320)}… [${raw.length} chars]` : raw;
+        const out = !maskForPreview
+          ? raw
+          : (raw.length > 320 ? `${raw.slice(0, 320)}… [${raw.length} chars]` : raw);
+        if (!maskForPreview) {
+          budget.chars += out.length;
+          if (budget.chars > maxResolvedTotalChars) {
+            throw expansionLimitErr;
+          }
+        }
+        return out;
       });
     }
     if (typeof val === 'object') {
       if (seen.has(val)) return '[Circular]';
       seen.add(val);
       try {
-        if (Array.isArray(val)) return val.map(item => substituteValue(item, cache, depth + 1, maskForPreview, seen));
+        if (Array.isArray(val)) return val.map(item => substituteValue(item, cache, depth + 1, maskForPreview, seen, budget));
         const copy: Record<string, any> = {};
         for (const [k, v] of Object.entries(val)) {
-          copy[k] = substituteValue(v, cache, depth + 1, maskForPreview, seen);
+          copy[k] = substituteValue(v, cache, depth + 1, maskForPreview, seen, budget);
         }
         return copy;
       } finally {
@@ -1295,8 +1313,37 @@ export async function resolveCapabilityHandlesInArgs({
     return val;
   };
 
-  const rawResolvedArgs = substituteValue(safeArgs, rawTextCache, 0, false);
-  const resolvedArgs = substituteValue(safeArgs, scrubbedTextCache, 0, false);
+  let scrubbingChanged = false;
+  for (const h of handles) {
+    if (rawTextCache.get(h) !== scrubbedTextCache.get(h)) {
+      scrubbingChanged = true;
+      break;
+    }
+  }
+
+  let resolvedArgs: any;
+  let rawResolvedArgs: any;
+  try {
+    resolvedArgs = substituteValue(safeArgs, scrubbedTextCache, 0, false);
+    rawResolvedArgs = scrubbingChanged
+      ? substituteValue(safeArgs, rawTextCache, 0, false)
+      : resolvedArgs;
+  } catch (err) {
+    if (err === expansionLimitErr) {
+      return {
+        ok: false,
+        hadHandles: true,
+        resolvedArgs: safeArgs,
+        previewArgs: safeArgs,
+        resolvedHandles: handles,
+        varDigests: [],
+        missingHandles: [],
+        resolveErrors,
+        error: `Expanded capability payloads exceed ${maxResolvedTotalChars} character limit.`,
+      };
+    }
+    throw err;
+  }
   const previewArgs = substituteValue(safeArgs, scrubbedTextCache, 0, true);
   const varDigests = Array.from(
     new Set(handles.map(h => registry[h]?.contentDigestSha256).filter(Boolean))

@@ -1040,6 +1040,7 @@ export function createWorkerToolLoopBatchHandler(deps) {
             submittedCommitDigest: String(firstDecision.commitDigestSha256 || firstDecision.previewReceipt?.commitDigestSha256 || ""),
             externalStateEpoch: firstDecision.confirmStaleState ? "" : self.computeWorkerLiveExternalEpoch(toolCtx),
             allowEditedArgs: Boolean(firstDecision.confirmEditedArgs),
+            allowStaleState: Boolean(firstDecision.confirmStaleState),
           });
           if (!receiptCheck.ok) {
             const callId = fc.id || makeUid("tc");

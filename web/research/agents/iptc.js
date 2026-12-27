@@ -224,7 +224,8 @@ export function normalizePtcState(rawState, { maxBytes = PTC_MAX_STATE_BYTES } =
             return { state: parsed, bytes: cleanSerialized.length, truncated: false };
         }
     }
-    catch {
+    catch (err) {
+        console.warn('[iptc] normalizePtcState reset invalid state:', err instanceof Error ? err.message : String(err));
         return { state: {}, bytes: 2, truncated: true };
     }
     // Fit as many top-level keys (newest/last keys prioritized after oldest keys fit) as possible within byte budget
@@ -242,7 +243,8 @@ export function normalizePtcState(rawState, { maxBytes = PTC_MAX_STATE_BYTES } =
                 out[k] = v;
             }
         }
-        catch {
+        catch (err) {
+            console.warn('[iptc] skipped unserializable state key during truncation:', k, err instanceof Error ? err.message : String(err));
             truncated = true;
         }
     }
@@ -840,7 +842,8 @@ export function sanitizePtcExecutionResult({ ok = false, result = null, stdout =
                 try {
                     safeResult = JSON.parse(serialized);
                 }
-                catch {
+                catch (err) {
+                    console.warn('[iptc] sanitizePtcExecutionResult JSON parse fallback:', err instanceof Error ? err.message : String(err));
                     safeResult = scanRes.text;
                 }
             }

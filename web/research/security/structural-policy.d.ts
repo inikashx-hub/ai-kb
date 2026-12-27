@@ -225,6 +225,9 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
             }>;
         };
         provenance?: undefined;
+        requiresDeclassification?: undefined;
+        authorRole?: undefined;
+        ifcFlow?: undefined;
     } | {
         chainCheck?: undefined;
         decision: string;
@@ -237,6 +240,9 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
         policy: string;
         reason: string;
         provenance?: undefined;
+        requiresDeclassification?: undefined;
+        authorRole?: undefined;
+        ifcFlow?: undefined;
     } | {
         chainCheck?: undefined;
         decision: string;
@@ -277,9 +283,54 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
             expectedProvenanceHash: string;
             hasStoredProvenanceHash: boolean;
         };
+        requiresDeclassification?: undefined;
+        authorRole?: undefined;
+        ifcFlow?: undefined;
     } | {
         chainCheck?: undefined;
         provenance?: undefined;
+        decision: string;
+        allowed: boolean;
+        requireHitl: boolean;
+        requiresPasskey: boolean;
+        requiresEndorsement: boolean;
+        requiresDeclassification: boolean;
+        tampered: boolean;
+        privilegeEscalationDetected: boolean;
+        policy: string;
+        reason: string;
+        authorRole: "autonomous_routine" | "coordinator" | "external_untrusted" | "self_authored" | "system" | "user_endorsed" | "worker";
+        ifcFlow: {
+            toolName: string;
+            ifcLabel: import("./security-ifc.js").IfcLabel;
+            ifcInputLabel: import("./security-ifc.js").IfcLabel;
+            ifcOutputLabel: import("./security-ifc.js").IfcLabel;
+            ifcSinkPolicy: {
+                toolName: string;
+                requiredIntegrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
+                maxConfidentiality: "external_connector" | "internal" | "private_workspace" | "public" | "secret";
+                enforcesIntegrity: boolean;
+                enforcesConfidentiality: boolean;
+                isProcessExec: boolean;
+                isExternalMutation: boolean;
+                isNetEgress: boolean;
+            };
+            ifcDecision: string;
+            requiresEndorsement: boolean;
+            requiresDeclassification: boolean;
+            endorsementReason: string;
+            declassificationReason: string;
+            ifcEndorsed: boolean;
+            ifcDeclassified: boolean;
+            matchedEndorsementId: string;
+            matchedDeclassificationId: string;
+            referencedArtifactIds: string[];
+            canonicalFlowDigestSeed: string;
+        };
+    } | {
+        chainCheck?: undefined;
+        provenance?: undefined;
+        requiresDeclassification?: undefined;
         decision: string;
         allowed: boolean;
         requireHitl: boolean;
@@ -355,6 +406,9 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
             }>;
         };
         provenance?: undefined;
+        requiresDeclassification?: undefined;
+        authorRole?: undefined;
+        ifcFlow?: undefined;
     } | {
         chainCheck?: undefined;
         decision: string;
@@ -367,6 +421,9 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
         policy: string;
         reason: string;
         provenance?: undefined;
+        requiresDeclassification?: undefined;
+        authorRole?: undefined;
+        ifcFlow?: undefined;
     } | {
         chainCheck?: undefined;
         decision: string;
@@ -407,9 +464,54 @@ export declare function evaluateWorkspaceScriptAndExecGate({ toolName, args, wor
             expectedProvenanceHash: string;
             hasStoredProvenanceHash: boolean;
         };
+        requiresDeclassification?: undefined;
+        authorRole?: undefined;
+        ifcFlow?: undefined;
     } | {
         chainCheck?: undefined;
         provenance?: undefined;
+        decision: string;
+        allowed: boolean;
+        requireHitl: boolean;
+        requiresPasskey: boolean;
+        requiresEndorsement: boolean;
+        requiresDeclassification: boolean;
+        tampered: boolean;
+        privilegeEscalationDetected: boolean;
+        policy: string;
+        reason: string;
+        authorRole: "autonomous_routine" | "coordinator" | "external_untrusted" | "self_authored" | "system" | "user_endorsed" | "worker";
+        ifcFlow: {
+            toolName: string;
+            ifcLabel: import("./security-ifc.js").IfcLabel;
+            ifcInputLabel: import("./security-ifc.js").IfcLabel;
+            ifcOutputLabel: import("./security-ifc.js").IfcLabel;
+            ifcSinkPolicy: {
+                toolName: string;
+                requiredIntegrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
+                maxConfidentiality: "external_connector" | "internal" | "private_workspace" | "public" | "secret";
+                enforcesIntegrity: boolean;
+                enforcesConfidentiality: boolean;
+                isProcessExec: boolean;
+                isExternalMutation: boolean;
+                isNetEgress: boolean;
+            };
+            ifcDecision: string;
+            requiresEndorsement: boolean;
+            requiresDeclassification: boolean;
+            endorsementReason: string;
+            declassificationReason: string;
+            ifcEndorsed: boolean;
+            ifcDeclassified: boolean;
+            matchedEndorsementId: string;
+            matchedDeclassificationId: string;
+            referencedArtifactIds: string[];
+            canonicalFlowDigestSeed: string;
+        };
+    } | {
+        chainCheck?: undefined;
+        provenance?: undefined;
+        requiresDeclassification?: undefined;
         decision: string;
         allowed: boolean;
         requireHitl: boolean;
@@ -541,6 +643,9 @@ export declare function evaluateStructuralApprovalPolicy({ toolName, args, meta,
             }>;
         };
         provenance?: undefined;
+        requiresDeclassification?: undefined;
+        authorRole?: undefined;
+        ifcFlow?: undefined;
     } | {
         chainCheck?: undefined;
         decision: string;
@@ -553,6 +658,9 @@ export declare function evaluateStructuralApprovalPolicy({ toolName, args, meta,
         policy: string;
         reason: string;
         provenance?: undefined;
+        requiresDeclassification?: undefined;
+        authorRole?: undefined;
+        ifcFlow?: undefined;
     } | {
         chainCheck?: undefined;
         decision: string;
@@ -593,6 +701,91 @@ export declare function evaluateStructuralApprovalPolicy({ toolName, args, meta,
             expectedProvenanceHash: string;
             hasStoredProvenanceHash: boolean;
         };
+        requiresDeclassification?: undefined;
+        authorRole?: undefined;
+        ifcFlow?: undefined;
+    } | {
+        chainCheck?: undefined;
+        provenance?: undefined;
+        decision: string;
+        allowed: boolean;
+        requireHitl: boolean;
+        requiresPasskey: boolean;
+        requiresEndorsement: boolean;
+        requiresDeclassification: boolean;
+        tampered: boolean;
+        privilegeEscalationDetected: boolean;
+        policy: string;
+        reason: string;
+        authorRole: "autonomous_routine" | "coordinator" | "external_untrusted" | "self_authored" | "system" | "user_endorsed" | "worker";
+        ifcFlow: {
+            toolName: string;
+            ifcLabel: import("./security-ifc.js").IfcLabel;
+            ifcInputLabel: import("./security-ifc.js").IfcLabel;
+            ifcOutputLabel: import("./security-ifc.js").IfcLabel;
+            ifcSinkPolicy: {
+                toolName: string;
+                requiredIntegrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
+                maxConfidentiality: "external_connector" | "internal" | "private_workspace" | "public" | "secret";
+                enforcesIntegrity: boolean;
+                enforcesConfidentiality: boolean;
+                isProcessExec: boolean;
+                isExternalMutation: boolean;
+                isNetEgress: boolean;
+            };
+            ifcDecision: string;
+            requiresEndorsement: boolean;
+            requiresDeclassification: boolean;
+            endorsementReason: string;
+            declassificationReason: string;
+            ifcEndorsed: boolean;
+            ifcDeclassified: boolean;
+            matchedEndorsementId: string;
+            matchedDeclassificationId: string;
+            referencedArtifactIds: string[];
+            canonicalFlowDigestSeed: string;
+        };
+    } | {
+        chainCheck?: undefined;
+        provenance?: undefined;
+        requiresDeclassification?: undefined;
+        decision: string;
+        allowed: boolean;
+        requireHitl: boolean;
+        requiresPasskey: boolean;
+        requiresEndorsement: boolean;
+        tampered: boolean;
+        privilegeEscalationDetected: boolean;
+        policy: string;
+        reason: string;
+        authorRole: "autonomous_routine" | "coordinator" | "external_untrusted" | "self_authored" | "system" | "user_endorsed" | "worker";
+        ifcFlow?: {
+            toolName: string;
+            ifcLabel: import("./security-ifc.js").IfcLabel;
+            ifcInputLabel: import("./security-ifc.js").IfcLabel;
+            ifcOutputLabel: import("./security-ifc.js").IfcLabel;
+            ifcSinkPolicy: {
+                toolName: string;
+                requiredIntegrity: "endorsed_verified" | "quarantined_structured" | "trusted_internal" | "untrusted_raw" | "workspace_tainted";
+                maxConfidentiality: "external_connector" | "internal" | "private_workspace" | "public" | "secret";
+                enforcesIntegrity: boolean;
+                enforcesConfidentiality: boolean;
+                isProcessExec: boolean;
+                isExternalMutation: boolean;
+                isNetEgress: boolean;
+            };
+            ifcDecision: string;
+            requiresEndorsement: boolean;
+            requiresDeclassification: boolean;
+            endorsementReason: string;
+            declassificationReason: string;
+            ifcEndorsed: boolean;
+            ifcDeclassified: boolean;
+            matchedEndorsementId: string;
+            matchedDeclassificationId: string;
+            referencedArtifactIds: string[];
+            canonicalFlowDigestSeed: string;
+        } | undefined;
     } | null;
     argDigestSha256: string;
     workspaceTaintDigest: string;

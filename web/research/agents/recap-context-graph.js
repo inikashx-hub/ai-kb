@@ -1128,8 +1128,8 @@ export function selectContextFromGraph({ graph = null, contents = [], maxTokens 
             }
         }
     }
-    const anchorReserveTokens = 900;
-    const anchorReserveBytes = 3600;
+    const anchorReserveTokens = Math.min(900, Math.floor(tokenCap * 0.15));
+    const anchorReserveBytes = Math.min(3600, Math.floor(byteCap * 0.2));
     const middleCandidates = [];
     for (let p = 1; p < tailStart; p += 1) {
         if (selectedPos.has(p))
@@ -1140,13 +1140,13 @@ export function selectContextFromGraph({ graph = null, contents = [], maxTokens 
         const rel = scoreNodeTaskRelevance(n, queryTokens);
         const artifactBoost = preserveArtifacts && (n.hasOffload || n.artifactIds.length > 0) ? 0.12 : 0;
         const priority = (n.importanceScore || 0.38) + rel * 0.45 + artifactBoost;
-        middleCandidates.push({ pos: p, priority, node: n });
+        middleCandidates.push({ pos: p, priority, rel, node: n });
     }
     middleCandidates.sort((a, b) => b.priority - a.priority || b.pos - a.pos);
     for (const cand of middleCandidates) {
         if (selectedPos.has(cand.pos))
             continue;
-        const isHighValue = cand.node.pinned || cand.node.hasError || cand.node.isRepair || cand.priority >= 0.68;
+        const isHighValue = cand.node.pinned || cand.node.hasError || cand.node.isRepair || cand.priority >= 0.68 || cand.rel >= 0.5;
         if (!isHighValue)
             continue;
         const unit = [cand.pos];

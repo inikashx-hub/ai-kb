@@ -247,7 +247,9 @@ export function createDynamicRetrievalController({ runRetrieve, onUpdate, onPhas
             try {
                 activeAbort.abort();
             }
-            catch { }
+            catch (err) {
+                console.warn('[retrieval-grounding] abort failed:', err);
+            }
             activeAbort = null;
         }
     };
@@ -402,12 +404,9 @@ export function createDynamicRetrievalController({ runRetrieve, onUpdate, onPhas
             return runRes.result;
         if (settledSnapshot && settledKey === targetKey)
             return settledSnapshot;
-        return runRetrieve(effectiveQuery, topicScope, {
-            mode,
-            seq: mySeq,
-            ...(cleanIntent ? { intent: cleanIntent } : {}),
-            ...(cleanOutcome ? { outcomeFilter: cleanOutcome } : {}),
-        });
+        if (runRes?.error)
+            throw runRes.error;
+        return null;
     };
     const invalidate = () => {
         settledKey = '';
@@ -445,7 +444,7 @@ export function normalizeSearchBridgeQuery(raw = '', maxWords = 8) {
     const tokens = String(raw || '')
         .replace(/\[[^\]]*\]/g, ' ')
         .replace(/https?:\/\/\S+/g, ' ')
-        .replace(/[^a-zA-Z0-9.%/-]+/g, ' ')
+        .replace(/[^\p{L}\p{N}\p{M}.%/-]+/gu, ' ')
         .trim()
         .split(/\s+/)
         .filter(Boolean);
@@ -601,11 +600,20 @@ export function resolveLibraryPinTargetForKbResult(result = {}, catalogItems = [
         return { id: matched.id, item: matched, isCatalogMatch: true };
     }
     const rawSlugKey = Array.from(pathKeys)[0] || String(r.doc_id || topicKey || r.title || 'study-unit');
-    const slug = rawSlugKey
+    const fullSlug = rawSlugKey
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 72) || 'study-unit';
+        .replace(/^-+|-+$/g, '') || 'study-unit';
+    let slug = fullSlug;
+    if (fullSlug.length > 72) {
+        let h = 0x811c9dc5;
+        for (let i = 0; i < rawSlugKey.length; i += 1) {
+            h ^= rawSlugKey.charCodeAt(i);
+            h = Math.imul(h, 0x01000193);
+        }
+        const hash8 = (h >>> 0).toString(16).padStart(8, '0');
+        slug = `${fullSlug.slice(0, 63).replace(/-+$/g, '')}-${hash8}`;
+    }
     const id = `lib-kb-${slug}`;
     const cleanSummary = stripHtmlComments(String(r.summary || '')).replace(/\s+/g, ' ').trim().slice(0, 200);
     const relPath = rawRel || Array.from(pathKeys).find(k => k.startsWith('_ai_bundles/')) || '';
@@ -726,6 +734,13 @@ export function enrichWorkerTasksWithCoordinatorGrounding(tasks = [], groundingD
     const cdus = Array.isArray(groundingData?.coherentUnits) ? groundingData.coherentUnits : [];
     const topics = Array.isArray(availableTopics) ? availableTopics : [];
     const validKeys = new Set(topics.map(t => String(t?.topic_key || t?.topicKey || '').trim()).filter(Boolean));
+    const hasWordBoundary = (haystack, token) => {
+        const clean = String(token || '').trim().toLowerCase();
+        if (!clean)
+            return false;
+        const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i').test(haystack);
+    };
     return taskList.map(rawTask => {
         const t = rawTask && typeof rawTask === 'object' ? { ...rawTask } : { title: 'Worker', prompt: '' };
         const hay = `${t.title || ''} ${t.prompt || ''}`.toLowerCase();
@@ -742,7 +757,7 @@ export function enrichWorkerTasksWithCoordinatorGrounding(tasks = [], groundingD
                     continue;
                 const rHay = `${r?.title || ''} ${r?.subject || ''} ${rk}`.toLowerCase();
                 const words = rHay.split(/[^a-z0-9]+/).filter(w => w.length >= 4);
-                const overlap = words.reduce((acc, w) => (hay.includes(w) ? acc + 1 : acc), 0);
+                const overlap = words.reduce((acc, w) => (hasWordBoundary(hay, w) ? acc + 1 : acc), 0);
                 if (overlap > bestScore) {
                     bestScore = overlap;
                     bestKey = rk;
@@ -754,12 +769,12 @@ export function enrichWorkerTasksWithCoordinatorGrounding(tasks = [], groundingD
                     if (!tk)
                         continue;
                     const titleLow = String(tp?.title || '').toLowerCase();
-                    if (titleLow && titleLow.length >= 4 && hay.includes(titleLow)) {
+                    if (titleLow && titleLow.length >= 4 && hasWordBoundary(hay, titleLow)) {
                         bestKey = tk;
                         break;
                     }
                     const slugPart = tk.split('/').pop() || '';
-                    if (slugPart.length >= 4 && hay.includes(slugPart.toLowerCase())) {
+                    if (slugPart.length >= 4 && hasWordBoundary(hay, slugPart)) {
                         bestKey = tk;
                         break;
                     }
@@ -773,13 +788,13 @@ export function enrichWorkerTasksWithCoordinatorGrounding(tasks = [], groundingD
             if (topicScope && String(u?.topicKey || u?.topic_key || '') === topicScope)
                 return true;
             const uTitle = String(u?.title || '').toLowerCase();
-            return uTitle && uTitle.split(/\s+/).some((w) => w.length >= 5 && hay.includes(w));
+            return uTitle && uTitle.split(/\s+/).some((w) => w.length >= 5 && hasWordBoundary(hay, w));
         })
             .slice(0, 2)
             .map((u) => `${u.title || 'CDU'} p${u.partRange?.[0] || '?'}-${u.partRange?.[1] || '?'}`);
         const matchingHits = results
             .filter((r) => (topicScope && String(r?.topicKey || r?.topic_key || '') === topicScope) ||
-            String(r?.title || '').toLowerCase().split(/\s+/).some((w) => w.length >= 5 && hay.includes(w)))
+            String(r?.title || '').toLowerCase().split(/\s+/).some((w) => w.length >= 5 && hasWordBoundary(hay, w)))
             .slice(0, 2)
             .map((r) => String(r?.title || '').trim())
             .filter(Boolean);

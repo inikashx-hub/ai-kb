@@ -111,20 +111,39 @@ function sortPlainValue(
     seen.add(val);
     try {
       if (Array.isArray(val)) {
-        const arrOut: unknown[] = new Array(val.length);
-        for (let i = 0; i < val.length; i += 1) {
+        const remaining = MAX_CANONICAL_STEPS - budget.steps;
+        if (remaining <= 0) return '[Truncated]';
+        const truncated = val.length > remaining;
+        const limit = truncated ? remaining : val.length;
+        const arrOut: unknown[] = new Array(truncated ? limit + 1 : limit);
+        let filled = 0;
+        for (let i = 0; i < limit; i += 1) {
+          if (budget.steps >= MAX_CANONICAL_STEPS) {
+            arrOut[i] = '[Truncated]';
+            filled = i + 1;
+            return (arrOut.length = filled, arrOut);
+          }
           arrOut[i] = sortPlainValue(val[i], depth + 1, seen, budget);
+          filled = i + 1;
         }
+        if (truncated) {
+          arrOut[filled] = '[Truncated]';
+          filled += 1;
+        }
+        arrOut.length = filled;
         return arrOut;
       }
-      const out: Record<string, unknown> = {};
+      if (budget.steps >= MAX_CANONICAL_STEPS) return '[Truncated]';
+      const out: Record<string, unknown> = Object.create(null);
       const record = val as Record<string, unknown>;
       const keys = Object.keys(record).sort();
       for (const k of keys) {
-        if (record[k] === undefined || typeof record[k] === 'function' || typeof record[k] === 'symbol') {
+        if (budget.steps >= MAX_CANONICAL_STEPS) break;
+        const propVal = record[k];
+        if (propVal === undefined || typeof propVal === 'function' || typeof propVal === 'symbol') {
           continue;
         }
-        out[k] = sortPlainValue(record[k], depth + 1, seen, budget);
+        out[k] = sortPlainValue(propVal, depth + 1, seen, budget);
       }
       return out;
     } finally {

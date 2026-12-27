@@ -377,7 +377,10 @@ export function createSpeculativeToolCache({ maxEntries = 200, nowFn = () => Dat
             }
             return val;
         })
-            .catch(() => null)
+            .catch((err) => {
+            console.warn('[speculative-tool-cache] prefetch failed:', err instanceof Error ? err.message : String(err));
+            return null;
+        })
             .finally(() => {
             if (inflight.get(key) === runPromise) {
                 inflight.delete(key);
@@ -399,7 +402,10 @@ export function createSpeculativeToolCache({ maxEntries = 200, nowFn = () => Dat
         const pending = inflight.get(key);
         if (!pending)
             return null;
-        await pending.catch(() => null);
+        await pending.catch((err) => {
+            console.warn('[speculative-tool-cache] awaitOrGet pending error:', err instanceof Error ? err.message : String(err));
+            return null;
+        });
         return get(workspaceId, toolName, args);
     };
     const invalidateWorkspaceNamespace = (workspaceId = 'default', toolNameOrNamespaces) => {
