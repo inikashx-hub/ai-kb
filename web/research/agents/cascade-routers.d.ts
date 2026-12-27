@@ -1,3 +1,124 @@
+type RouterRecord = Record<string, unknown>;
+interface QuotaSummaryLike {
+    pct5hTotal?: number;
+    pct24hTotal?: number;
+    pct5hAutonomous?: number;
+    pct24hAutonomous?: number;
+    allowAutonomous?: boolean;
+    tier?: string;
+    [key: string]: unknown;
+}
+interface QuotaTodayLike {
+    key_count?: number;
+    keyCount?: number;
+    counts?: Record<string, unknown>;
+    exhausted?: Record<string, unknown>;
+    rpm_429s?: Record<string, unknown>;
+    [key: string]: unknown;
+}
+interface QbatFeaturesLike {
+    valid?: boolean;
+    ambiguityRatio?: number;
+    hasFilter?: boolean;
+    filterSelectivity?: number;
+    sigmaNearZero?: boolean;
+    [key: string]: unknown;
+}
+interface RoutingContextVectorResult {
+    vector: number[];
+    rawFeatures?: number[];
+    hardnessScore: number;
+    ambiguityRatio?: number;
+    selectivityPressure?: number;
+    quotaPressure?: number;
+    quotaSnapshot?: QuotaPressureSnapshot;
+    isFinalSynthesis?: boolean;
+    isMidLoopToolRound?: boolean;
+    round?: number;
+    source?: string;
+}
+interface ToolResponsePartLike {
+    functionResponse?: {
+        name?: string;
+        response?: {
+            result?: RouterRecord;
+            [key: string]: unknown;
+        } | RouterRecord;
+        [key: string]: unknown;
+    };
+    functionCall?: unknown;
+    [key: string]: unknown;
+}
+interface RoutingTurnLike {
+    parts?: ToolResponsePartLike[];
+    [key: string]: unknown;
+}
+interface StepRoleDiagnostics {
+    hasLastToolResponses: boolean;
+    lastToolCount: number;
+    lastToolNames: string[];
+    lastToolOutputChars: number;
+    lastTurnHadError: boolean;
+    hasSchemaOrValidationErr: boolean;
+    hasDeepLogicOrSecurityErr: boolean;
+    hasCodeExecOrPatch: boolean;
+    recentErrorRounds: number;
+    totalToolCalls: number;
+}
+interface StepRoleInfoLike {
+    stepRole?: string;
+    recommendedTier?: string;
+    allowDowngrade?: boolean;
+    forceEscalate?: boolean;
+    confidence?: number;
+    reason?: string;
+    diagnostics?: StepRoleDiagnostics;
+}
+interface CscrScoreLike {
+    model?: string;
+    cscrScore?: number;
+    [key: string]: unknown;
+}
+interface CscrDecisionLike {
+    selectedModel?: string;
+    modelScores?: CscrScoreLike[];
+    [key: string]: unknown;
+}
+interface PersistedArmLike {
+    A?: unknown[];
+    AInv?: unknown[];
+    b?: unknown[];
+    pulls?: number;
+    discountedPulls?: number;
+    successes?: number;
+    ewmaReward?: number;
+    ewmaErrorRate?: number;
+    ewmaLatencyMs?: number;
+    recent429Score?: number;
+    last429AtMs?: number;
+    lastUsedAtMs?: number;
+}
+interface PersistedPilotStateLike {
+    lambdaDual?: number;
+    ewmaBurnRatio?: number;
+    totalDecisions?: number;
+    proactiveDowngrades?: number;
+    lastDecision?: RouterRecord | null;
+    arms?: Record<string, PersistedArmLike>;
+}
+interface PersistedCscrStateLike {
+    totalRoutes?: number;
+    roleDistribution?: Record<string, unknown>;
+    prototypes?: Record<string, unknown>;
+    experiences?: Array<{
+        model?: string;
+        stepRole?: string;
+        z?: number[];
+        reward?: number;
+        ok?: boolean;
+        atMs?: number;
+    }>;
+}
 /**
  * Pure-ESM PILOT + ParetoBandit Quota-Paced Contextual Bandit Model Router.
  */
@@ -59,8 +180,8 @@ export interface QuotaPressureSnapshot {
  * into a single normalized [0, 1] quota pressure snapshot.
  */
 export declare function computeQuotaPressureSnapshot({ quotaSummary, quotaToday, policy, }?: {
-    quotaSummary?: any;
-    quotaToday?: any;
+    quotaSummary?: QuotaSummaryLike | null;
+    quotaToday?: QuotaTodayLike | null;
     policy?: Partial<typeof DEFAULT_PILOT_CONFIG>;
 }): QuotaPressureSnapshot;
 /**
@@ -78,14 +199,26 @@ export declare function estimateLexicalQueryHardness(taskQuery?: string, { promp
 /**
  * Build the normalized d=8 contextual feature vector x in R^8 for LinUCB & ParetoBandit.
  */
-export declare function extractRoutingContextVector({ qbatFeatures, taskQuery, round, isFinalSynthesis, hasToolResults, promptChars, toolCount, threadRole, quotaSummary, quotaToday, quotaPressureSnapshot, }?: any): {
+export declare function extractRoutingContextVector({ qbatFeatures, taskQuery, round, isFinalSynthesis, hasToolResults, promptChars, toolCount, threadRole, quotaSummary, quotaToday, quotaPressureSnapshot, }?: {
+    qbatFeatures?: QbatFeaturesLike | null;
+    taskQuery?: string;
+    round?: number;
+    isFinalSynthesis?: boolean;
+    hasToolResults?: boolean;
+    promptChars?: number;
+    toolCount?: number;
+    threadRole?: string;
+    quotaSummary?: QuotaSummaryLike | null;
+    quotaToday?: QuotaTodayLike | null;
+    quotaPressureSnapshot?: QuotaPressureSnapshot | null;
+}): {
     vector: number[];
-    rawFeatures: any[];
+    rawFeatures: number[];
     hardnessScore: number;
     ambiguityRatio: number;
     selectivityPressure: number;
-    quotaPressure: any;
-    quotaSnapshot: any;
+    quotaPressure: number;
+    quotaSnapshot: QuotaPressureSnapshot;
     isFinalSynthesis: boolean;
     isMidLoopToolRound: boolean;
     round: number;
@@ -95,14 +228,31 @@ export declare function extractRoutingContextVector({ qbatFeatures, taskQuery, r
  * Create a persistent PILOT + ParetoBandit contextual bandit model router.
  */
 export declare function createPilotBanditRouter({ initialState, persistFn, nowFn, config, armCatalog, }?: {
-    initialState?: any;
-    persistFn?: ((state: any) => void) | null;
+    initialState?: PersistedPilotStateLike | null;
+    persistFn?: ((state: RouterRecord) => void) | null;
     nowFn?: () => number;
     config?: Partial<typeof DEFAULT_PILOT_CONFIG>;
     armCatalog?: PilotArmDefinition[];
 }): {
-    selectModelCascade: ({ primaryModel, fallbackModels, skippedModels, routingContext, qbatFeatures, taskQuery, round, isFinalSynthesis, hasToolResults, promptChars, toolCount, threadRole, quotaSummary, quotaToday, stepRoleInfo, cscrDecision, }?: any) => {
-        selectedModel: any;
+    selectModelCascade: ({ primaryModel, fallbackModels, skippedModels, routingContext, qbatFeatures, taskQuery, round, isFinalSynthesis, hasToolResults, promptChars, toolCount, threadRole, quotaSummary, quotaToday, stepRoleInfo, cscrDecision, }?: {
+        primaryModel?: string;
+        fallbackModels?: string[];
+        skippedModels?: Iterable<string> | null;
+        routingContext?: RoutingContextVectorResult | null;
+        qbatFeatures?: QbatFeaturesLike | null;
+        taskQuery?: string;
+        round?: number;
+        isFinalSynthesis?: boolean;
+        hasToolResults?: boolean;
+        promptChars?: number;
+        toolCount?: number;
+        threadRole?: string;
+        quotaSummary?: QuotaSummaryLike | null;
+        quotaToday?: QuotaTodayLike | null;
+        stepRoleInfo?: StepRoleInfoLike | null;
+        cscrDecision?: CscrDecisionLike | null;
+    }) => {
+        selectedModel: string;
         orderedModels: string[];
         switchedFromPrimary: boolean;
         decisionReason: string;
@@ -111,9 +261,9 @@ export declare function createPilotBanditRouter({ initialState, persistFn, nowFn
         knapsackBudget: number;
         quotaPressure: number;
         quotaTier: string;
-        hardnessScore: any;
-        isFinalSynthesis: any;
-        vector: any;
+        hardnessScore: number;
+        isFinalSynthesis: boolean | undefined;
+        vector: number[];
         armScores: {
             model: string;
             tier: string;
@@ -130,7 +280,29 @@ export declare function createPilotBanditRouter({ initialState, persistFn, nowFn
             pulls: number;
         }[];
     };
-    recordOutcome: ({ model, ok, status, err, latencyMs, round, isFinalSynthesis, hasToolResults, promptChars, taskQuery, qbatFeatures, routingContext, contextVector, quotaSummary, quotaToday, unitCost, qualityScore, }?: any) => {
+    recordOutcome: ({ model, ok, status, err, latencyMs, round, isFinalSynthesis, hasToolResults, promptChars, taskQuery, qbatFeatures, routingContext, contextVector, quotaSummary, quotaToday, unitCost, qualityScore, }: {
+        model: string;
+        ok?: boolean;
+        status?: number;
+        err?: {
+            status?: number;
+            statusCode?: number;
+            message?: string;
+        } | Error | null;
+        latencyMs?: number;
+        round?: number;
+        isFinalSynthesis?: boolean;
+        hasToolResults?: boolean;
+        promptChars?: number;
+        taskQuery?: string;
+        qbatFeatures?: QbatFeaturesLike | null;
+        routingContext?: RoutingContextVectorResult | null;
+        contextVector?: number[] | null;
+        quotaSummary?: QuotaSummaryLike | null;
+        quotaToday?: QuotaTodayLike | null;
+        unitCost?: number | null;
+        qualityScore?: number | null;
+    }) => {
         model: string;
         reward: number;
         dualLambda: number;
@@ -145,8 +317,8 @@ export declare function createPilotBanditRouter({ initialState, persistFn, nowFn
         ewmaBurnRatio: number;
         totalDecisions: number;
         proactiveDowngrades: number;
-        lastDecision: any;
-        arms: Record<string, any>;
+        lastDecision: RouterRecord | null;
+        arms: RouterRecord;
         config: {
             alpha: number;
             gamma: number;
@@ -155,7 +327,7 @@ export declare function createPilotBanditRouter({ initialState, persistFn, nowFn
             hardQueryThreshold: number;
         };
     };
-    loadState: (raw: any) => void;
+    loadState: (raw: PersistedPilotStateLike | null | undefined) => void;
     toJSON: () => {
         version: number;
         dim: number;
@@ -163,8 +335,8 @@ export declare function createPilotBanditRouter({ initialState, persistFn, nowFn
         ewmaBurnRatio: number;
         totalDecisions: number;
         proactiveDowngrades: number;
-        lastDecision: any;
-        arms: Record<string, any>;
+        lastDecision: RouterRecord | null;
+        arms: RouterRecord;
         updatedAtMs: number;
     };
     reset: () => void;
@@ -197,7 +369,7 @@ export declare function cosineSimilarity(a: number[], b: number[]): number;
 /**
  * Extract recent tool response diagnostics from conversation turns.
  */
-export declare function inspectLastTurnToolSignals(activeContents?: any[]): {
+export declare function inspectLastTurnToolSignals(activeContents?: RoutingTurnLike[]): {
     hasLastToolResponses: boolean;
     lastToolCount: number;
     lastToolNames: string[];
@@ -212,7 +384,20 @@ export declare function inspectLastTurnToolSignals(activeContents?: any[]): {
 /**
  * Router-R1 Step-Role Classifier.
  */
-export declare function classifyRoundStepRole({ round, activeContents, traceSteps, taskQuery, qbatFeatures, isFinalSynthesis, toolDeclarations, threadRole, }?: any): {
+export declare function classifyRoundStepRole({ round, activeContents, traceSteps, taskQuery, qbatFeatures, isFinalSynthesis, toolDeclarations, threadRole, }?: {
+    round?: number;
+    activeContents?: RoutingTurnLike[];
+    traceSteps?: Array<{
+        status?: string;
+        round?: number;
+        [key: string]: unknown;
+    }>;
+    taskQuery?: string;
+    qbatFeatures?: QbatFeaturesLike | null;
+    isFinalSynthesis?: boolean;
+    toolDeclarations?: unknown[];
+    threadRole?: string;
+}): {
     stepRole: "aggregation_synthesis";
     recommendedTier: string;
     allowDowngrade: boolean;
@@ -350,7 +535,17 @@ export declare function classifyRoundStepRole({ round, activeContents, traceStep
  * CSCR Prompt Contrastive Encoder:
  * Encodes the current round step into the shared R^12 L2-normalized embedding space.
  */
-export declare function encodeStepPromptContrastive({ stepRole, round, taskQuery, qbatFeatures, isFinalSynthesis, promptChars, toolCount, quotaPressure, diagnostics, }?: any): number[];
+export declare function encodeStepPromptContrastive({ stepRole, round, taskQuery, qbatFeatures, isFinalSynthesis, promptChars, toolCount, quotaPressure, diagnostics, }?: {
+    stepRole?: string;
+    round?: number;
+    taskQuery?: string;
+    qbatFeatures?: QbatFeaturesLike | null;
+    isFinalSynthesis?: boolean;
+    promptChars?: number;
+    toolCount?: number;
+    quotaPressure?: number;
+    diagnostics?: StepRoleDiagnostics | null;
+}): number[];
 interface CscrExperience {
     model: string;
     stepRole: string;
@@ -363,19 +558,34 @@ interface CscrExperience {
  * Create a persistent CSCR Cost-Aware Contrastive Router.
  */
 export declare function createCscrRouter({ initialState, persistFn, nowFn, config, armCatalog, }?: {
-    initialState?: any;
-    persistFn?: ((state: any) => void) | null;
+    initialState?: PersistedCscrStateLike | null;
+    persistFn?: ((state: RouterRecord) => void) | null;
     nowFn?: () => number;
     config?: Partial<typeof DEFAULT_CSCR_CONFIG>;
     armCatalog?: PilotArmDefinition[];
 }): {
-    routeStep: ({ primaryModel, fallbackModels, skippedModels, stepRoleInfo, round, activeContents, taskQuery, qbatFeatures, isFinalSynthesis, promptChars, toolCount, quotaPressure, threadRole, toolDeclarations, }?: any) => {
-        selectedModel: any;
+    routeStep: ({ primaryModel, fallbackModels, skippedModels, stepRoleInfo, round, activeContents, taskQuery, qbatFeatures, isFinalSynthesis, promptChars, toolCount, quotaPressure, threadRole, toolDeclarations, }?: {
+        primaryModel?: string;
+        fallbackModels?: string[];
+        skippedModels?: Iterable<string> | null;
+        stepRoleInfo?: StepRoleInfoLike | null;
+        round?: number;
+        activeContents?: RoutingTurnLike[];
+        taskQuery?: string;
+        qbatFeatures?: QbatFeaturesLike | null;
+        isFinalSynthesis?: boolean;
+        promptChars?: number;
+        toolCount?: number;
+        quotaPressure?: number;
+        threadRole?: string;
+        toolDeclarations?: unknown[];
+    }) => {
+        selectedModel: string;
         orderedModels: string[];
         switchedFromPrimary: boolean;
-        stepRole: any;
-        recommendedTier: any;
-        reason: any;
+        stepRole: string | undefined;
+        recommendedTier: string | undefined;
+        reason: string | undefined;
         zPrompt: number[];
         margin: number;
         neighborCount: number;
@@ -391,9 +601,16 @@ export declare function createCscrRouter({ initialState, persistFn, nowFn, confi
         }[];
         routingElapsedMs: number;
     };
-    recordContrastiveOutcome: ({ model, zPrompt, stepRole, ok, latencyMs, qualityScore, }?: any) => {
+    recordContrastiveOutcome: ({ model, zPrompt, stepRole, ok, latencyMs, qualityScore, }: {
         model: string;
-        stepRole: any;
+        zPrompt?: number[] | null;
+        stepRole?: string;
+        ok?: boolean;
+        latencyMs?: number;
+        qualityScore?: number | null;
+    }) => {
+        model: string;
+        stepRole: string;
         reward: number;
         experienceCount: number;
     } | null;
@@ -409,7 +626,7 @@ export declare function createCscrRouter({ initialState, persistFn, nowFn, confi
             [k: string]: number[];
         };
     };
-    loadState: (raw: any) => void;
+    loadState: (raw: PersistedCscrStateLike | null | undefined) => void;
     toJSON: () => {
         version: number;
         dim: number;

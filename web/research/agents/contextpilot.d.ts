@@ -101,7 +101,22 @@ export declare function canonicalizeSystemPromptSections({ trustedPolicyParts, s
     deltaText: string;
     staticPrefixHash: string;
     fullSystemHash: string;
-    sourceOrder: any[];
+    deduplicatedSourceCount: number;
+    prefixBytes: number;
+    deltaBytes: number;
+    comaPartition: {
+        isolated: boolean;
+        policyFloorProtected: boolean;
+        truncatedDynamicChars: number;
+        budgets: unknown;
+    };
+    sourceOrder: string[];
+} | {
+    systemInstruction: string;
+    prefixText: string;
+    deltaText: string;
+    staticPrefixHash: string;
+    fullSystemHash: string;
     deduplicatedSourceCount: number;
     prefixBytes: number;
     deltaBytes: number;
@@ -118,6 +133,7 @@ export declare function canonicalizeSystemPromptSections({ trustedPolicyParts, s
             untrustedDynamicMaxChars: number;
         };
     };
+    sourceOrder: any[];
 };
 /**
  * Index and canonically order candidate retrieval/grounding blocks.

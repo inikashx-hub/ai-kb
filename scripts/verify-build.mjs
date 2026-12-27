@@ -163,6 +163,79 @@ if (orphans.length > 0) {
   process.exit(1);
 }
 
+export function findStaleCompiledFiles(pairs = COMPILED_DIR_PAIRS) {
+  const stale = [];
+  for (const [srcDir, outDir] of pairs) {
+    if (!fs.existsSync(srcDir)) continue;
+    for (const srcFile of walkDirFiles(srcDir)) {
+      if (!srcFile.endsWith('.ts') || srcFile.endsWith('.test.ts') || srcFile.endsWith('.d.ts')) continue;
+      const rel = path.posix.relative(srcDir, srcFile).replace(/\.ts$/, '.js');
+      const outFile = path.posix.join(outDir, rel);
+      if (!fs.existsSync(outFile)) {
+        stale.push({ srcFile, outFile, reason: 'missing' });
+        continue;
+      }
+      const srcMtime = fs.statSync(srcFile).mtimeMs;
+      const outMtime = fs.statSync(outFile).mtimeMs;
+      if (outMtime < srcMtime) {
+        stale.push({ srcFile, outFile, reason: 'older-than-source' });
+      }
+    }
+  }
+  return stale;
+}
+
+export function findResearchParityMismatches(distDir = 'dist/research', webDir = 'web/research') {
+  const mismatches = [];
+  if (!fs.existsSync(distDir)) return mismatches;
+  for (const distFile of walkDirFiles(distDir)) {
+    if (!distFile.endsWith('.js')) continue;
+    const rel = path.posix.relative(distDir, distFile);
+    const webFile = path.posix.join(webDir, rel);
+    if (!fs.existsSync(webFile)) {
+      mismatches.push({ rel, reason: 'missing-in-web', distFile, webFile });
+      continue;
+    }
+    const distCode = fs.readFileSync(distFile, 'utf8').replace(/\r\n/g, '\n');
+    const webCode = fs.readFileSync(webFile, 'utf8').replace(/\r\n/g, '\n');
+    if (distCode !== webCode) {
+      mismatches.push({
+        rel,
+        reason: 'content-mismatch',
+        distFile,
+        webFile,
+        distBytes: distCode.length,
+        webBytes: webCode.length,
+      });
+    }
+  }
+  return mismatches;
+}
+
+const staleOutputs = findStaleCompiledFiles();
+if (staleOutputs.length > 0) {
+  console.error(`Found ${staleOutputs.length} missing or stale compiled file(s) (remove stale *.tsbuildinfo and rebuild):`);
+  for (const item of staleOutputs) {
+    console.error(`  - ${item.outFile} (${item.reason} vs ${item.srcFile})`);
+  }
+  process.exit(1);
+}
+
+const parityMismatches = findResearchParityMismatches();
+if (parityMismatches.length > 0) {
+  console.error(`Found ${parityMismatches.length} dist/research vs web/research mismatch(es) (run: rm -f tsconfig.research.tsbuildinfo && npm run build):`);
+  for (const item of parityMismatches) {
+    const detail = item.reason === 'content-mismatch' ? `dist=${item.distBytes}B vs web=${item.webBytes}B` : item.reason;
+    console.error(`  - ${item.rel} (${detail})`);
+  }
+  process.exit(1);
+}
+
+// Intentional emission boundary: tsconfig.research.json emits all src/research/**/*.ts into
+// web/research/, while tsconfig.server.json emits only the subset transitively imported by
+// src/server/ into dist/research/. Parity is enforced above for every shared .js output.
+const checkedResearchJs = walkDirFiles('dist/research').filter((f) => f.endsWith('.js')).length;
+const totalWebResearchJs = walkDirFiles('web/research').filter((f) => f.endsWith('.js')).length;
 console.log(
-  `Build verified (${requiredFiles.length} artifacts, 0 orphaned outputs, ${definedVars.size} CSS tokens, ${kbTemplatePath}: ${kbCssCheck.definedVars.size} tokens / ${kbScriptCount} inline scripts).`
+  `Build verified (${requiredFiles.length} artifacts, 0 orphaned outputs, ${checkedResearchJs}/${totalWebResearchJs} research parity checks, ${definedVars.size} CSS tokens, ${kbTemplatePath}: ${kbCssCheck.definedVars.size} tokens / ${kbScriptCount} inline scripts).`
 );

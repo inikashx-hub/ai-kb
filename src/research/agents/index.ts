@@ -49,4 +49,5 @@ export {
   mergeHarnessToolDeclarations,
   estimateHarnessPromptChars,
   buildManagedLoopStepMeta,
+  inferDefaultToolAccessLevel,
 } from './harness-wrappers.js';

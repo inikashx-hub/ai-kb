@@ -255,8 +255,12 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
         const wsCtx = (await localEdge?.getWorkspaceContextAsync?.(wsId)) || localEdge?.getWorkspaceContext?.(wsId) || null;
         const wsMcpRegistry = await deps.getMcpRegistryForWorkspaceAsync(wsId);
         const wsCooldownTracker = deps.getCooldownTrackerForWorkspace(wsId);
-        const wsPilotRouter = deps.getPilotRouterForWorkspace(wsId);
-        const wsCscrRouter = deps.getCscrRouterForWorkspace(wsId);
+        const useAdaptiveBanditRouting = Boolean(
+            src.enableAdaptiveRouting === true || process.env.AIKB_ENABLE_ADAPTIVE_ROUTING === '1'
+        );
+        const defaultRoutingMode: 'auto' | 'deterministic' = useAdaptiveBanditRouting ? 'auto' : 'deterministic';
+        const wsPilotRouter = useAdaptiveBanditRouting ? deps.getPilotRouterForWorkspace(wsId) : null;
+        const wsCscrRouter = useAdaptiveBanditRouting ? deps.getCscrRouterForWorkspace(wsId) : null;
         const wsThunkPool = deps.getThunkPoolForWorkspace(wsId);
         const wsPlanCache = deps.getPlanCacheForWorkspace?.(wsId) || null;
         const chargeCompactionQuotaOnce = ({ creditKey, model }: { creditKey: string; model?: string }) => {
@@ -448,7 +452,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
             racState: hydratedRacState,
             ephemeralArtifacts: new Map<string, string>(),
             speculativeCache: src.enableSpeculativeCache === true
-                ? deps.getSpeculativeCacheForWorkspace?.(wsId) || createSpeculativeToolCache({ maxEntries: 160 })
+                ? (deps.getSpeculativeCacheForWorkspace?.(wsId) as ReturnType<typeof createSpeculativeToolCache> | null | undefined) || createSpeculativeToolCache({ maxEntries: 160 })
                 : null,
             geminiKeys: keys,
             currentRound: startRound,
@@ -776,6 +780,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                     contextIndex: null,
                     enableFocusTools: false,
                     taskQuery: taskPrompt,
+                    routingMode: defaultRoutingMode,
                     banditRouter: wsPilotRouter,
                     cscrRouter: wsCscrRouter,
                     enableStepRoleRouting: false,
@@ -1183,9 +1188,10 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
                 contextIndex: latestContextIndex,
                 enableFocusTools: false,
                 taskQuery: userIntentText,
+                routingMode: defaultRoutingMode,
                 banditRouter: wsPilotRouter,
                 cscrRouter: wsCscrRouter,
-                enableStepRoleRouting: true,
+                enableStepRoleRouting: useAdaptiveBanditRouting,
                 threadRole,
                 quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
                 quotaToday: deps.readQuotaTodaySnapshot(),
@@ -1339,9 +1345,10 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
             dtocState: latestDtocState,
             contextIndex: latestContextIndex,
             taskQuery: userIntentText,
+            routingMode: defaultRoutingMode,
             banditRouter: wsPilotRouter,
             cscrRouter: wsCscrRouter,
-            enableStepRoleRouting: true,
+            enableStepRoleRouting: useAdaptiveBanditRouting,
             threadRole,
             quotaSummary: wsCtx?.getQuotaSummary?.() || localEdge?.getQuotaSummary?.() || null,
             quotaToday: deps.readQuotaTodaySnapshot(),
@@ -1369,7 +1376,7 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
             enableFocusTools: src.enableFocusTools ?? getStudyRuntimeFeatureDefaults(activePack).enableFocusTools,
             enableSpeculativeCache: src.enableSpeculativeCache ?? getStudyRuntimeFeatureDefaults(activePack).enableSpeculativeToolCache,
             speculativeCache: (src.enableSpeculativeCache ?? getStudyRuntimeFeatureDefaults(activePack).enableSpeculativeToolCache)
-                ? toolCtx.speculativeCache
+                ? (toolCtx.speculativeCache as ReturnType<typeof createSpeculativeToolCache> | null)
                 : null,
             manageSpeculativeCacheInBatch: false,
             planCache: (src.enablePlanCache ?? getStudyRuntimeFeatureDefaults(activePack).enablePlanCache)

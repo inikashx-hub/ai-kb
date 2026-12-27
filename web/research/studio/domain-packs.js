@@ -1414,7 +1414,7 @@ export function parseDomainPackImport(rawText = '') {
     return parseDomainPackFromMarkdown(clean);
 }
 // ============================================================================
-// Consolidated from src/research/workspace/code-pack-connectors.ts
+// Code-pack connector helpers (consolidated in domain-packs.ts)
 // ============================================================================
 export const CODE_PACK_SLOT_IDS = Object.freeze([
     'architecture',

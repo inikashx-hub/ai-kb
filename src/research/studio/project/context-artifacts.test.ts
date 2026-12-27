@@ -13,7 +13,7 @@ import {
   validateArtifactBridgeMessage,
   buildSandboxedArtifactSrcdoc,
   ARTIFACT_SANDBOX_CSP,
-} from './context-artifacts.js';
+} from './artifacts-memory.js';
 
 test('cleanMentorProfileInstructions strips comments and falls back when empty', () => {
   assert.equal(cleanMentorProfileInstructions('   <!-- hidden -->  '), DEFAULT_MENTOR_FALLBACK);

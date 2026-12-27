@@ -30,7 +30,7 @@ import {
 } from "../project-helpers.js";
 
 // ============================================================================
-// Consolidated from src/research/studio/project/context-artifacts.ts
+// Context artifacts & memory helpers (consolidated in artifacts-memory.ts)
 // ============================================================================
 
 /**

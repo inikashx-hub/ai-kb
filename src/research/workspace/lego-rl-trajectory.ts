@@ -5,7 +5,7 @@
  * Records structured per-step & per-run entries containing:
  *   (promptHash, compactionEvents, toolCall, toolResultHash, classifierVerdict, testOutcome, finalDiff)
  * so harness revisions can be compared cleanly and routing weights in
- * `pilot-bandit-router.ts` & `router-r1-cscr.ts` can be tuned from empirical outcomes.
+ * `cascade-routers.ts` (PILOT bandit & CSCR routers) can be tuned from empirical outcomes.
  */
 
 import { canonicalizeJson, sha256HexSync } from '../security/primitives.js';
@@ -730,7 +730,7 @@ export function parseLegoRlTrajectoryJsonl(jsonlText: string): LegoRlTrajectoryE
 
 /**
  * Analyze LEGO-RL trajectories to derive empirical tuning parameters for
- * `pilot-bandit-router.ts` and `router-r1-cscr.ts`.
+ * `cascade-routers.ts` (PILOT bandit & CSCR routers).
  */
 export function analyzeTrajectoryForRoutingTuning(
   trajectories: readonly LegoRlRunTrajectory[]
@@ -950,7 +950,7 @@ export function analyzeTrajectoryForRoutingTuning(
 }
 
 /**
- * Replay LEGO-RL trajectories directly into live `pilot-bandit-router` and `router-r1-cscr`
+ * Replay LEGO-RL trajectories directly into live PILOT bandit and CSCR router
  * instances so empirical outcomes update LinUCB matrices & contrastive prototypes immediately.
  */
 export function replayTrajectoryIntoRouters(opts: {

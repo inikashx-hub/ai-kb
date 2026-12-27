@@ -35,9 +35,15 @@ export interface PartialTrajectorySignals {
     growingStackTrace: boolean;
     filesTouchedCount: number;
     filesTouched: string[];
+    filesReadCount?: number;
+    filesRead?: string[];
 }
 export interface GeminiContentPart {
     text?: string;
+    inlineData?: {
+        mimeType?: string;
+        data?: string;
+    };
     functionCall?: {
         id?: string;
         name?: string;

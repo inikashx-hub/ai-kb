@@ -9,7 +9,7 @@ function toStringSet(raw) {
     return new Set();
 }
 // ============================================================================
-// Consolidated from src/research/agents/pilot-bandit-router.ts
+// PILOT + ParetoBandit quota-paced contextual bandit router (consolidated in cascade-routers.ts)
 // ============================================================================
 /**
  * Pure-ESM PILOT + ParetoBandit Quota-Paced Contextual Bandit Model Router.
@@ -22,7 +22,7 @@ export const DEFAULT_PILOT_ARMS = [
         tier: 'frontier',
         unitCost: 1.0,
         priorQuality: 0.94,
-        latencyPriorMs: 6500,
+        latencyPriorMs: 25000,
         supportsXHigh: true,
         isFallback: false,
     },
@@ -31,7 +31,7 @@ export const DEFAULT_PILOT_ARMS = [
         tier: 'flash',
         unitCost: 0.38,
         priorQuality: 0.81,
-        latencyPriorMs: 2800,
+        latencyPriorMs: 12000,
         supportsXHigh: false,
         isFallback: true,
     },
@@ -40,7 +40,7 @@ export const DEFAULT_PILOT_ARMS = [
         tier: 'flash',
         unitCost: 0.28,
         priorQuality: 0.76,
-        latencyPriorMs: 2300,
+        latencyPriorMs: 10000,
         supportsXHigh: false,
         isFallback: true,
     },
@@ -49,7 +49,7 @@ export const DEFAULT_PILOT_ARMS = [
         tier: 'flash_lite',
         unitCost: 0.14,
         priorQuality: 0.64,
-        latencyPriorMs: 1300,
+        latencyPriorMs: 1800,
         supportsXHigh: false,
         isFallback: true,
     },
@@ -175,7 +175,8 @@ export function solveLinearSystem(A, b) {
             aug[col] = aug[pivotRow];
             aug[pivotRow] = tmp;
         }
-        const diag = Math.abs(aug[col][col]) < 1e-9 ? (aug[col][col] >= 0 ? 1e-9 : -1e-9) : aug[col][col];
+        const rawDiag = aug[col][col];
+        const diag = !Number.isFinite(rawDiag) || Math.abs(rawDiag) < 1e-9 ? (rawDiag < 0 ? -1e-9 : 1e-9) : rawDiag;
         for (let c = col; c <= n; c++)
             aug[col][c] /= diag;
         for (let r = 0; r < n; r++) {
@@ -220,7 +221,7 @@ export function invertSpdMatrix(A, dim, regLambda = 1.0) {
             aug[col] = aug[pivotRow];
             aug[pivotRow] = tmp;
         }
-        if (Math.abs(aug[col][col]) < 1e-9) {
+        if (!Number.isFinite(aug[col][col]) || Math.abs(aug[col][col]) < 1e-9) {
             return makeIdentityMatrix(n, 1 / Math.max(1e-4, Number(regLambda) || 1.0));
         }
         const diag = aug[col][col];
@@ -775,7 +776,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
                 : stepRoleInfo?.forceEscalate
                     ? 'router_r1_error_escalation'
                     : roleRequiresFrontier
-                        ? `router_r1_${stepRoleInfo.stepRole}`
+                        ? `router_r1_${stepRoleInfo?.stepRole || 'general_reasoning'}`
                         : 'reserve_frontier_high_hardness';
         }
         else if (roleProactiveSubtaskDelegation && cscrDecision?.selectedModel && !primaryDegraded) {
@@ -787,7 +788,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
                     ...scored.filter(s => s.model !== cscrTop).sort((a, b) => b.scalarizedScore - a.scalarizedScore),
                 ];
             }
-            decisionReason = `router_r1_cscr_${stepRoleInfo.stepRole}`;
+            decisionReason = `router_r1_cscr_${stepRoleInfo?.stepRole || 'general_reasoning'}`;
         }
         else if (primaryHealthy && !primaryDegraded && !quotaSnap.isTight && qP < 0.35 && effectiveDual < 0.35) {
             ordered = [
@@ -847,7 +848,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
      * Record execution outcome for an arm and update LinUCB, EWMA estimators,
      * and the online primal-dual budget multiplier.
      */
-    const recordOutcome = ({ model, ok = true, status = 200, err = null, latencyMs = 0, round = 0, isFinalSynthesis = false, hasToolResults = false, promptChars = 0, taskQuery = '', qbatFeatures = null, routingContext = null, contextVector = null, quotaSummary = null, quotaToday = null, unitCost = null, qualityScore = null, } = {}) => {
+    const recordOutcome = ({ model, ok = true, status = 200, err = null, latencyMs = 0, round = 0, isFinalSynthesis = false, hasToolResults = false, promptChars = 0, taskQuery = '', qbatFeatures = null, routingContext = null, contextVector = null, quotaSummary = null, quotaToday = null, unitCost = null, qualityScore = null, }) => {
         const arm = getOrCreateArm(model);
         if (!arm)
             return null;
@@ -871,9 +872,13 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
                     quotaToday,
                 });
         const x = ctx.vector;
-        const statusCode = Number(status || err?.status || err?.statusCode || (ok ? 200 : 500));
+        const errRec = err && typeof err === 'object' ? err : null;
+        const statusCode = Number(status || errRec?.status || errRec?.statusCode || (ok ? 200 : 500));
         const is429OrOverload = !ok && (statusCode === 429 || statusCode === 503 || statusCode === 504 || /429|resource_exhausted|quota|overload|timeout/i.test(String(err?.message || '')));
-        const latMs = Math.max(50, Number(latencyMs) || arm.ewmaLatencyMs || arm.latencyPriorMs);
+        const rawLat = Number(latencyMs);
+        const latMs = Number.isFinite(rawLat) && rawLat > 0
+            ? clamp(rawLat, 50, 3_600_000, arm.ewmaLatencyMs)
+            : clamp(arm.ewmaLatencyMs || arm.latencyPriorMs, 50, 3_600_000, 2500);
         const latTerm = clamp(1 - latMs / Math.max(1000, cfg.latencyScaleMs), 0.1, 1.0, 0.7);
         let reward;
         if (typeof qualityScore === 'number' && Number.isFinite(qualityScore)) {
@@ -903,7 +908,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
             arm.successes += 1;
         arm.ewmaReward = clamp((1 - ewmaAlpha) * arm.ewmaReward + ewmaAlpha * reward, 0, 1, arm.ewmaReward);
         arm.ewmaErrorRate = clamp((1 - ewmaAlpha) * arm.ewmaErrorRate + ewmaAlpha * (ok ? 0 : 1), 0, 1, 0);
-        arm.ewmaLatencyMs = Math.max(100, (1 - ewmaAlpha) * arm.ewmaLatencyMs + ewmaAlpha * latMs);
+        arm.ewmaLatencyMs = clamp((1 - ewmaAlpha) * arm.ewmaLatencyMs + ewmaAlpha * latMs, 100, 3_600_000, latMs);
         arm.lastUsedAtMs = now;
         if (is429OrOverload) {
             arm.recent429Score = clamp(arm.recent429Score * 0.7 + 1.0, 0, 5, 1.0);
@@ -982,7 +987,7 @@ export function createPilotBanditRouter({ initialState = null, persistFn = null,
     };
 }
 // ============================================================================
-// Consolidated from src/research/agents/router-r1-cscr.ts
+// Router-R1 & CSCR cost-aware contrastive router (consolidated in cascade-routers.ts)
 // ============================================================================
 /**
  * Pure-ESM Router-R1 (arXiv:2506.09033) & CSCR Cost-Aware Contrastive Routing (arXiv:2508.12491).
@@ -1070,7 +1075,8 @@ export function inspectLastTurnToolSignals(activeContents = []) {
                 lastToolResponses = fnResps;
             }
             const hadError = fnResps.some((p) => {
-                const resObj = p?.functionResponse?.response?.result ?? p?.functionResponse?.response;
+                const resp = p?.functionResponse?.response;
+                const resObj = (resp && 'result' in resp ? resp.result : resp);
                 return Boolean(resObj &&
                     (resObj.error ||
                         resObj.ok === false ||
@@ -1092,7 +1098,7 @@ export function inspectLastTurnToolSignals(activeContents = []) {
         const toolName = String(fr.name || '').trim();
         if (toolName)
             lastToolNames.push(toolName);
-        const resObj = fr.response?.result ?? fr.response ?? {};
+        const resObj = (fr.response?.result ?? fr.response ?? {});
         let serializedLen = 0;
         try {
             serializedLen = JSON.stringify(resObj).length;
@@ -1141,7 +1147,16 @@ export function classifyRoundStepRole({ round = 0, activeContents = [], traceSte
     const qLower = String(taskQuery || '').toLowerCase();
     const diag = inspectLastTurnToolSignals(activeContents);
     const recentTraceErrs = Array.isArray(traceSteps)
-        ? traceSteps.slice(-4).filter((t) => t?.status === 'error').length
+        ? traceSteps
+            .slice(-4)
+            .filter((t) => {
+            if (t?.status !== 'error')
+                return false;
+            if (diag.lastTurnHadError && Number.isFinite(Number(t?.round)) && Number(t.round) === cleanRound - 1) {
+                return false;
+            }
+            return true;
+        }).length
         : 0;
     const totalRecentErrs = diag.recentErrorRounds + recentTraceErrs;
     if (isFinalSynthesis) {
@@ -1391,7 +1406,8 @@ export function createCscrRouter({ initialState = null, persistFn = null, nowFn 
         }
         if (!candidates.length && primaryModel)
             candidates.push(primaryModel);
-        const k = Math.max(1, Math.min(16, cfg.kNeighbors));
+        const rawK = Number(cfg.kNeighbors);
+        const k = Number.isFinite(rawK) ? Math.max(1, Math.min(16, Math.round(rawK))) : 5;
         const neighborList = experiences
             .map(ex => ({
             ...ex,
@@ -1443,7 +1459,8 @@ export function createCscrRouter({ initialState = null, persistFn = null, nowFn 
         const selectedModel = orderedModels[0] || primaryModel;
         const margin = scored.length >= 2 ? Number((scored[0].cscrScore - scored[1].cscrScore).toFixed(4)) : 1.0;
         totalRoutes += 1;
-        roleDistribution[roleMeta.stepRole] = (roleDistribution[roleMeta.stepRole] || 0) + 1;
+        const roleKey = String(roleMeta.stepRole || STEP_ROLES.GENERAL_REASONING);
+        roleDistribution[roleKey] = (roleDistribution[roleKey] || 0) + 1;
         return {
             selectedModel,
             orderedModels,
@@ -1461,7 +1478,7 @@ export function createCscrRouter({ initialState = null, persistFn = null, nowFn 
     /**
      * Contrastive InfoNCE-inspired prototype update + bounded k-NN memory insertion.
      */
-    const recordContrastiveOutcome = ({ model, zPrompt = null, stepRole = STEP_ROLES.GENERAL_REASONING, ok = true, latencyMs = 0, qualityScore = null, } = {}) => {
+    const recordContrastiveOutcome = ({ model, zPrompt = null, stepRole = STEP_ROLES.GENERAL_REASONING, ok = true, latencyMs = 0, qualityScore = null, }) => {
         const cleanModel = String(model || '').trim();
         if (!cleanModel)
             return null;

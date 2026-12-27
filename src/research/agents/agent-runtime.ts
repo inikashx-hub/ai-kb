@@ -31,11 +31,94 @@ import { logSwallowed } from '../error-log.js';
 
 export { extractTrackTags };
 
+type UnknownRecord = Record<string, unknown>;
+
+interface McpConnectorLike {
+  id?: string;
+  name?: string;
+  enabled?: boolean;
+  transport?: string;
+  tools?: Array<{ name?: string; [key: string]: unknown }>;
+  [key: string]: unknown;
+}
+
+interface PromptSourceLike {
+  citeKey?: string;
+  title?: string;
+  relPath?: string;
+  text?: string;
+  [key: string]: unknown;
+}
+
+interface ChoiceOptionInput {
+  id?: string;
+  label?: string;
+  title?: string;
+  value?: unknown;
+  description?: string;
+  detail?: string;
+  argsPatch?: UnknownRecord;
+  isDefault?: boolean;
+}
+
+interface PendingActionLike {
+  kind?: string;
+  category?: string;
+  checkpointKind?: string;
+  checkpointEnvelope?: unknown;
+  requestedSchema?: unknown;
+  requestedFields?: unknown;
+  question?: string;
+  choiceQuestion?: string;
+  choiceOptions?: PreferenceChoiceOption[];
+  detail?: string;
+  summary?: string;
+  rawToolName?: string;
+  toolName?: string;
+  serverName?: string;
+  approvalId?: string;
+  runId?: string;
+  externalStateEpoch?: string;
+  progentReauth?: boolean;
+  previewReceipt?: {
+    receiptId?: string;
+    runId?: string;
+    argDigestSha256?: string;
+    approvalBindingDigestSha256?: string;
+    effectClasses?: string[];
+    primaryRisk?: string;
+    requiresPasskey?: boolean;
+    hardBlocked?: boolean;
+    externalStateEpoch?: string;
+    commitDigestSha256?: string;
+    diffSummary?: string;
+    verdicts?: {
+      camel?: { tainted?: boolean; hasHandles?: boolean; handles?: string[] };
+      fides?: { decision?: string; requiresEndorsement?: boolean; requiresDeclassification?: boolean };
+      progent?: { violationKind?: string; policyDigest?: string; [key: string]: unknown };
+      dlp?: unknown;
+      financial?: { decision?: string; amountCents?: number; currency?: string; merchantOrigin?: string };
+      libos?: unknown;
+      standing?: { eligible?: boolean };
+    };
+    [key: string]: unknown;
+  } | null;
+  [key: string]: unknown;
+}
+
+function asRuntimeRecord(value: unknown): UnknownRecord | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as UnknownRecord)
+    : null;
+}
+
 export function parseMemoryNotes(rawText: string) {
   return parseMemoryNotesFromResponse(rawText);
 }
 
 export function mergeMemoryLines(existing: string, additions: string[], maxChars = 6000): string {
+  const cap = Number.isFinite(Number(maxChars)) ? Math.max(0, Math.trunc(Number(maxChars))) : 6000;
+  if (cap === 0) return '';
   const lines = String(existing || '')
     .replace(/\r\n/g, '\n')
     .split('\n')
@@ -50,10 +133,13 @@ export function mergeMemoryLines(existing: string, additions: string[], maxChars
     seen.add(norm);
     lines.push(`- ${clean}`);
   }
-  while (lines.join('\n').length > maxChars && lines.length > 1) {
-    lines.shift();
+  let totalLen = lines.reduce((sum, l, idx) => sum + l.length + (idx > 0 ? 1 : 0), 0);
+  let startIdx = 0;
+  while (totalLen > cap && startIdx < lines.length - 1) {
+    totalLen -= lines[startIdx].length + 1;
+    startIdx += 1;
   }
-  return lines.join('\n').slice(0, maxChars);
+  return lines.slice(startIdx).join('\n').slice(0, cap);
 }
 
 export function parseWaitTag(rawText: string) {
@@ -87,10 +173,11 @@ export function parseArtifacts(
     if (!content) return '';
     seq += 1;
     const id = `${idPrefix}-${seq}`;
-    const type = ['html', 'svg', 'quiz', 'table', 'markdown'].includes((attrs.type || '').toLowerCase())
-      ? attrs.type.toLowerCase()
+    const rawType = (attrs.type || '').trim().toLowerCase();
+    const type = ['html', 'svg', 'quiz', 'table', 'markdown', 'json', 'code', 'mermaid', 'diff', 'text'].includes(rawType)
+      ? rawType
       : (/^(?:<!doctype html|<html|<svg)/i.test(content) ? 'html' : 'markdown');
-    const title = attrs.title || `${labelStem} ${seq}`;
+    const title = (attrs.title || '').trim() || `${labelStem} ${seq}`;
     artifacts.push({ id, title, type, content });
     return `\n\n[[ARTIFACT:${id}|${title}|${type}]]\n\n`;
   });
@@ -108,7 +195,14 @@ export async function resolveMergedWorkspaceTokensCore({
   resolveVaultedTokensAsync = null,
   allowVault = true,
   preferTransient = true,
-}: any = {}) {
+}: {
+  request?: unknown;
+  activePack?: { id?: string; workspaceSlots?: unknown; [key: string]: unknown } | null;
+  seedTokens?: Record<string, string> | null;
+  resolveVaultedTokensAsync?: ((ctx: { packId?: string; slotDefs?: unknown }) => Promise<Record<string, string>>) | null;
+  allowVault?: boolean;
+  preferTransient?: boolean;
+} = {}) {
   const pack = activePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
   const transient = {
     ...(seedTokens && typeof seedTokens === 'object' ? seedTokens : {}),
@@ -159,7 +253,33 @@ export function buildTutorSystemPromptLayoutCore({
   socraticFrictionContext = '',
   maxTotalChars = 60_000,
   untrustedDynamicMaxChars = 12_000,
-}: any = {}) {
+}: {
+  instructions?: string;
+  sources?: PromptSourceLike[];
+  conflicts?: Array<{ recencyNote?: string; [key: string]: unknown }>;
+  preferArtifact?: boolean;
+  visualArtifacts?: boolean;
+  projectMemory?: string;
+  knowledgeGraphContext?: string;
+  threadRole?: string;
+  toolsEnabled?: boolean;
+  mcpConnectors?: McpConnectorLike[];
+  activePack?: { id?: string; name?: string; persona?: Record<string, string | undefined>; [key: string]: unknown } | null;
+  maxSources?: number;
+  maxSourceChars?: number;
+  readDiskSource?: ((relPath: string) => string) | null;
+  priorSourceOrder?: string[];
+  standingRulesPrompt?: string;
+  securityPolicyParts?: string[];
+  trustedPolicyParts?: string[];
+  untrustedDynamicSections?: Array<{ heading: string; body: string }>;
+  codingSessionContext?: string;
+  repoRulesContext?: string;
+  planMode?: boolean;
+  socraticFrictionContext?: string;
+  maxTotalChars?: number;
+  untrustedDynamicMaxChars?: number;
+} = {}) {
   const pack = activePack || getBuiltInDomainPack(DEFAULT_DOMAIN_PACK_ID);
   const isCodePack = isCodeDomainPack(pack);
   const packName = String(pack?.name || 'Workspace').trim() || 'Workspace';
@@ -199,14 +319,14 @@ export function buildTutorSystemPromptLayoutCore({
   if (toolsEnabled && threadRole !== 'side') {
     staticParts.push('', buildToolInstructionsSection(threadRole, { activePack: pack }));
     const activeMcp = (Array.isArray(mcpConnectors) ? mcpConnectors : [])
-      .filter((c: any) => c && c.enabled !== false && Array.isArray(c.tools) && c.tools.length > 0)
+      .filter((c: McpConnectorLike) => c && c.enabled !== false && Array.isArray(c.tools) && c.tools.length > 0)
       .slice()
-      .sort((a: any, b: any) => String(a.id || a.name || '').localeCompare(String(b.id || b.name || '')));
+      .sort((a: McpConnectorLike, b: McpConnectorLike) => String(a.id || a.name || '').localeCompare(String(b.id || b.name || '')));
     if (activeMcp.length) {
       const mcpLines = activeMcp
-        .map((c: any) => {
+        .map((c: McpConnectorLike) => {
           const visibleTools = (c.tools || [])
-            .map((t: any) => String(t?.name || '').trim())
+            .map((t: { name?: string }) => String(t?.name || '').trim())
             .filter((name: string) => Boolean(name) && (Boolean(visualArtifacts) || !isStudyArtifactWidgetToolName(name, { connector: c, tool: { name } })));
           return visibleTools.length
             ? `- ${c.name} (${c.transport}): ${visibleTools.slice(0, 8).join(', ')}`
@@ -311,7 +431,7 @@ export function buildTutorSystemPromptLayoutCore({
     dynamicSections.push({
       heading: 'Evidence Divergence Advisory',
       body: [
-        ...conflicts.map((c: any) => `- ${c.recencyNote}`),
+        ...conflicts.map((c: { recencyNote?: string }) => `- ${c.recencyNote}`),
         'Reconcile differing figures by date, institution, or scope and cite both [Sx].',
       ].join('\n'),
     });
@@ -349,7 +469,7 @@ export function buildTutorSystemPromptLayoutCore({
     untrustedDynamicSections,
     maxTotalChars,
     untrustedDynamicMaxChars,
-    formatSourceBlock: (s: any) => {
+    formatSourceBlock: (s: PromptSourceLike) => {
       const key = String(s.citeKey || 'S?').slice(0, 8);
       const title = String(s.title || 'Source').slice(0, 140);
       const diskText = typeof readDiskSource === 'function' && s.relPath ? readDiskSource(s.relPath) : '';
@@ -361,7 +481,7 @@ export function buildTutorSystemPromptLayoutCore({
   });
 }
 
-export function buildTutorSystemPromptCore(opts: any = {}): string {
+export function buildTutorSystemPromptCore(opts: Parameters<typeof buildTutorSystemPromptLayoutCore>[0] = {}): string {
   return buildTutorSystemPromptLayoutCore(opts).systemInstruction;
 }
 
@@ -371,17 +491,17 @@ const SENSITIVE_FIELD_NAME_RE = /^(?:access_?token|refresh_?token|auth_?token|ap
  * Strip raw tokens, API keys, and headers from checkpoint / serialized toolCtx objects,
  * replacing them with opaque enclave handle markers when present.
  */
-export function sanitizeCheckpointTokens(value: any, depth = 0): any {
+export function sanitizeCheckpointTokens(value: unknown, depth = 0): unknown {
   if (depth > 8 || value === null || value === undefined) return value;
   if (typeof value !== 'object') return value;
   if (Array.isArray(value)) {
     return value.map(v => sanitizeCheckpointTokens(v, depth + 1));
   }
-  const out: Record<string, any> = {};
-  for (const [k, v] of Object.entries(value)) {
+  const out: UnknownRecord = {};
+  for (const [k, v] of Object.entries(value as UnknownRecord)) {
     if (SENSITIVE_FIELD_NAME_RE.test(k)) {
       if (v && typeof v === 'object' && !Array.isArray(v)) {
-        const redacted: Record<string, any> = {};
+        const redacted: UnknownRecord = {};
         for (const [slotKey, slotVal] of Object.entries(v)) {
           if (typeof slotVal === 'string' && slotVal.startsWith('cap_')) {
             redacted[slotKey] = slotVal;
@@ -503,11 +623,11 @@ export interface PreferenceChoiceOption {
   id: string;
   label: string;
   description: string;
-  argsPatch: Record<string, any>;
+  argsPatch: UnknownRecord;
   isDefault?: boolean;
 }
 
-function humanizeChoiceValue(val: any): string {
+function humanizeChoiceValue(val: unknown): string {
   const s = String(val || '').trim();
   if (!s) return 'Option';
   return s
@@ -522,8 +642,8 @@ export function detectPreferenceAmbiguityFork({
   meta = {},
 }: {
   toolName?: string;
-  args?: any;
-  meta?: any;
+  args?: unknown;
+  meta?: unknown;
 } = {}): {
   ambiguous: boolean;
   kind: string;
@@ -531,28 +651,33 @@ export function detectPreferenceAmbiguityFork({
   detail: string;
   options: PreferenceChoiceOption[];
 } {
-  const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
-  if (safeArgs.preferenceResolved === true || safeArgs.selectedChoiceId || meta?.preferenceResolved === true) {
+  const safeArgs = asRuntimeRecord(args) || {};
+  const metaRec = asRuntimeRecord(meta) || {};
+  if (safeArgs.preferenceResolved === true || safeArgs.selectedChoiceId || metaRec.preferenceResolved === true) {
     return { ambiguous: false, kind: '', question: '', detail: '', options: [] };
   }
 
   const cleanTool = String(toolName || '').trim();
-  const rawTool = String(meta?.rawToolName || cleanTool).trim();
-  const domainPackId = String(meta?.domainPackId || '').trim().toLowerCase();
+  const metaInputSchema = asRuntimeRecord(metaRec.inputSchema);
+  const metaProps = asRuntimeRecord(metaInputSchema?.properties);
+  const rawTool = String(metaRec.rawToolName || cleanTool).trim();
+  const domainPackId = String(metaRec.domainPackId || '').trim().toLowerCase();
 
   // 1. Explicit agent-provided choiceOptions / preferenceOptions / candidateChoices
-  const explicitRaw = safeArgs.choiceOptions || safeArgs.preferenceOptions || safeArgs.candidateChoices || meta?.choiceOptions;
+  const explicitRaw = safeArgs.choiceOptions || safeArgs.preferenceOptions || safeArgs.candidateChoices || metaRec.choiceOptions;
   if (Array.isArray(explicitRaw) && explicitRaw.length >= 2) {
-    const options: PreferenceChoiceOption[] = explicitRaw.slice(0, 4).map((opt: any, idx: number) => {
-      if (typeof opt === 'string') {
+    const options: PreferenceChoiceOption[] = explicitRaw.slice(0, 4).map((rawOpt: unknown, idx: number) => {
+      if (typeof rawOpt === 'string') {
+        const trimmed = rawOpt.trim();
         return {
           id: `choice_${idx + 1}`,
-          label: opt.trim().slice(0, 48),
+          label: trimmed.slice(0, 48),
           description: '',
-          argsPatch: { selectedChoice: opt.trim(), preferenceResolved: true },
+          argsPatch: { selectedChoice: trimmed, preferenceResolved: true },
           ...(idx === 0 ? { isDefault: true } : {}),
         };
       }
+      const opt = rawOpt as ChoiceOptionInput;
       const id = String(opt?.id || `choice_${idx + 1}`).trim().slice(0, 48);
       const label = String(opt?.label || opt?.title || opt?.value || id).trim().slice(0, 48);
       const description = String(opt?.description || opt?.detail || '').trim().slice(0, 140);
@@ -565,7 +690,7 @@ export function detectPreferenceAmbiguityFork({
       return {
         ambiguous: true,
         kind: String(safeArgs.preferenceKind || 'explicit_choice'),
-        question: String(safeArgs.choiceQuestion || meta?.choiceQuestion || `Choose preferred option for "${cleanTool}":`).slice(0, 180),
+        question: String(safeArgs.choiceQuestion || metaRec.choiceQuestion || `Choose preferred option for "${cleanTool}":`).slice(0, 180),
         detail: String(safeArgs.choiceDetail || 'Multiple valid options exist—pick one to continue.').slice(0, 260),
         options,
       };
@@ -575,7 +700,8 @@ export function detectPreferenceAmbiguityFork({
   // 2. Plausible recipient fork (e.g., two contacts matched "Alex")
   const candidateRecipients = safeArgs.candidateRecipients || safeArgs.ambiguousRecipients;
   if (Array.isArray(candidateRecipients) && candidateRecipients.length >= 2) {
-    const options: PreferenceChoiceOption[] = candidateRecipients.slice(0, 4).map((rec: any, idx: number) => {
+    const options: PreferenceChoiceOption[] = candidateRecipients.slice(0, 4).map((rawRec: unknown, idx: number) => {
+      const rec = typeof rawRec === 'string' ? rawRec : asRuntimeRecord(rawRec);
       const email = typeof rec === 'string' ? rec.trim() : String(rec?.email || rec?.address || '').trim();
       const name = typeof rec === 'string' ? email : String(rec?.name || rec?.label || email).trim();
       return {
@@ -605,7 +731,8 @@ export function detectPreferenceAmbiguityFork({
   // 3. Conflicting calendar slot choices
   const candidateSlots = safeArgs.candidateSlots || safeArgs.conflictingSlots;
   if (Array.isArray(candidateSlots) && candidateSlots.length >= 2) {
-    const options: PreferenceChoiceOption[] = candidateSlots.slice(0, 4).map((slot: any, idx: number) => {
+    const options: PreferenceChoiceOption[] = candidateSlots.slice(0, 4).map((rawSlot: unknown, idx: number) => {
+      const slot = asRuntimeRecord(rawSlot);
       const start = String(slot?.start || slot?.startTime || '').trim();
       const end = String(slot?.end || slot?.endTime || '').trim();
       const label = String(slot?.label || (start ? `${start}${end ? ` - ${end}` : ''}` : `Slot ${idx + 1}`)).trim().slice(0, 48);
@@ -636,7 +763,8 @@ export function detectPreferenceAmbiguityFork({
   const styleChoices = safeArgs.toneOptions || safeArgs.formatOptions;
   const isFormat = Array.isArray(safeArgs.formatOptions);
   if (Array.isArray(styleChoices) && styleChoices.length >= 2) {
-    const options: PreferenceChoiceOption[] = styleChoices.slice(0, 4).map((val: any, idx: number) => {
+    const options: PreferenceChoiceOption[] = styleChoices.slice(0, 4).map((rawVal: unknown, idx: number) => {
+      const val = typeof rawVal === 'string' ? rawVal : asRuntimeRecord(rawVal);
       const text = typeof val === 'string' ? val.trim() : String(val?.label || val?.value || `Option ${idx + 1}`).trim();
       return {
         id: `${isFormat ? 'fmt' : 'tone'}_${idx + 1}`,
@@ -664,6 +792,9 @@ export function detectPreferenceAmbiguityFork({
   const unwrappedInspect = cleanTool === 'code_inspect' ? resolveCodeInspectDispatch(safeArgs) : null;
   const effCodeTool = unwrappedInspect && unwrappedInspect.ok ? unwrappedInspect.targetToolName : cleanTool;
   const effCodeArgs = unwrappedInspect && unwrappedInspect.ok ? unwrappedInspect.targetArgs : safeArgs;
+  if (effCodeArgs.preferenceResolved === true) {
+    return { ambiguous: false, kind: '', question: '', detail: '', options: [] };
+  }
   const wrapArgsPatch = (patch: Record<string, unknown>): Record<string, unknown> => {
     if (cleanTool !== 'code_inspect') return patch;
     const prevParams =
@@ -732,8 +863,8 @@ export function detectPreferenceAmbiguityFork({
     };
   }
 
-  if (cleanTool === 'code_apply_patch') {
-    const patchText = String(safeArgs.patch || '');
+  if (effCodeTool === 'code_apply_patch') {
+    const patchText = String(effCodeArgs.patch || '');
     const deleteCount = (patchText.match(/^\*\*\*\s+Delete File:|^\s*deleted file mode/gm) || []).length;
     const touchedCount = (patchText.match(/^\*\*\*\s+(?:Update|Add|Delete) File:|^diff --git\s+/gm) || []).length;
     if (deleteCount > 0 || touchedCount >= 3) {
@@ -743,20 +874,20 @@ export function detectPreferenceAmbiguityFork({
               id: 'patch_skip_deletes',
               label: 'Apply Edits (Keep Deleted Files)',
               description: `Apply modifications across ${Math.max(1, touchedCount)} file(s) while skipping ${deleteCount} deletion(s).`,
-              argsPatch: { skipDeletes: true, dryRun: false, preferenceResolved: true },
+              argsPatch: wrapArgsPatch({ skipDeletes: true, dryRun: false, preferenceResolved: true }),
               isDefault: true,
             },
             {
               id: 'patch_apply_all',
               label: 'Apply Full Patch',
               description: `Apply all edits and ${deleteCount} file deletion(s) (snapshotted for rollback).`,
-              argsPatch: { skipDeletes: false, dryRun: false, preferenceResolved: true },
+              argsPatch: wrapArgsPatch({ skipDeletes: false, dryRun: false, preferenceResolved: true }),
             },
             {
               id: 'patch_dry_run',
               label: 'Dry-Run Validate First',
               description: 'Verify every hunk cleanly applies without writing changes to disk yet.',
-              argsPatch: { dryRun: true, preferenceResolved: true },
+              argsPatch: wrapArgsPatch({ dryRun: true, preferenceResolved: true }),
             },
           ]
         : [
@@ -764,14 +895,14 @@ export function detectPreferenceAmbiguityFork({
               id: 'patch_dry_run',
               label: 'Dry-Run Check First',
               description: `Validate hunks across all ${touchedCount} files before modifying the worktree.`,
-              argsPatch: { dryRun: true, preferenceResolved: true },
+              argsPatch: wrapArgsPatch({ dryRun: true, preferenceResolved: true }),
               isDefault: true,
             },
             {
               id: 'patch_apply_all',
               label: `Apply All (${touchedCount} Files)`,
               description: 'Atomically write all patch hunks across the worktree (snapshotted).',
-              argsPatch: { skipDeletes: false, dryRun: false, preferenceResolved: true },
+              argsPatch: wrapArgsPatch({ skipDeletes: false, dryRun: false, preferenceResolved: true }),
             },
           ];
       return {
@@ -786,9 +917,9 @@ export function detectPreferenceAmbiguityFork({
     }
   }
 
-  if (cleanTool === 'code_exec') {
-    const cmd = String(safeArgs.command || '').trim().toLowerCase();
-    const cmdArgs = Array.isArray(safeArgs.args) ? safeArgs.args.map((a: any) => String(a || '')).join(' ') : '';
+  if (effCodeTool === 'code_exec' || effCodeTool === 'code_exec_bg') {
+    const cmd = String(effCodeArgs.command || '').trim().toLowerCase();
+    const cmdArgs = Array.isArray(effCodeArgs.args) ? effCodeArgs.args.map((a: unknown) => String(a || '')).join(' ') : '';
     const isDestructive =
       cmd === 'rm' ||
       cmd === 'rmdir' ||
@@ -804,14 +935,14 @@ export function detectPreferenceAmbiguityFork({
             id: 'exec_dry_status',
             label: 'Inspect Status Safely',
             description: 'Check modified and untracked files without executing the destructive command.',
-            argsPatch: { dryRunStatus: true, preferenceResolved: true },
+            argsPatch: wrapArgsPatch({ dryRunStatus: true, preferenceResolved: true }),
             isDefault: true,
           },
           {
             id: 'exec_confirm',
             label: 'Run Command Now',
             description: `Execute "${cmd} ${cmdArgs.slice(0, 40)}" inside the isolated worktree.`,
-            argsPatch: { dryRunStatus: false, preferenceResolved: true },
+            argsPatch: wrapArgsPatch({ dryRunStatus: false, preferenceResolved: true }),
           },
         ],
       };
@@ -973,11 +1104,8 @@ export function detectPreferenceAmbiguityFork({
   }
 
   // 7. Schema-driven External MCP Write Decision Forks (draft / dryRun / visibility / mode / format / priority enums)
-  const props =
-    meta?.inputSchema && typeof meta.inputSchema === 'object' && meta.inputSchema.properties && typeof meta.inputSchema.properties === 'object'
-      ? meta.inputSchema.properties
-      : null;
-  if (props && meta?.accessLevel === 'write') {
+  const props = metaProps as Record<string, Record<string, unknown>> | null;
+  if (props && metaRec.accessLevel === 'write') {
     if (props.draft && String(props.draft?.type || '').toLowerCase() === 'boolean') {
       return {
         ambiguous: true,
@@ -1031,7 +1159,7 @@ export function detectPreferenceAmbiguityFork({
     for (const k of enumPriorityKeys) {
       const spec = props[k];
       const vals = Array.isArray(spec?.enum)
-        ? Array.from(new Set(spec.enum.map((v: any) => String(v ?? '').trim()).filter(Boolean)))
+        ? Array.from(new Set(spec.enum.map((v: unknown) => String(v ?? '').trim()).filter(Boolean)))
         : [];
       if (vals.length >= 2 && vals.length <= 4) {
         const curVal = safeArgs[k] !== undefined && safeArgs[k] !== null ? String(safeArgs[k]).trim() : '';
@@ -1061,9 +1189,9 @@ export function resolvePreferenceChoiceSelection({
   pendingAction = {},
   pendingArgs = {},
 }: {
-  body?: any;
-  pendingAction?: any;
-  pendingArgs?: any;
+  body?: UnknownRecord;
+  pendingAction?: PendingActionLike;
+  pendingArgs?: UnknownRecord;
 } = {}) {
   const options: PreferenceChoiceOption[] = Array.isArray(pendingAction?.choiceOptions)
     ? pendingAction.choiceOptions
@@ -1101,7 +1229,7 @@ export function resolvePreferenceChoiceSelection({
   }
 
   const allowEditedBase = Boolean(body?.confirmEditedArgs === true && bodyArgs);
-  const merged: Record<string, any> = {
+  const merged: UnknownRecord = {
     ...(allowEditedBase ? bodyArgs : baseArgs),
     ...(selectedOption.argsPatch || {}),
     selectedChoiceId: selectedOption.id,
@@ -1144,7 +1272,88 @@ export async function validateAndAuthorizeToolApprovalCore({
   verifyAndConsumePushActionToken = null,
   verifySameOrigin = null,
   hasOriginOrReferer = false,
-}: any = {}) {
+  reevaluatePolicy = null,
+  requirePolicyReevaluation = false,
+}: {
+  jobId?: string;
+  runId?: string;
+  expectedApprovalId?: string;
+  body?: UnknownRecord;
+  pendingAction?: PendingActionLike | null;
+  pendingArgs?: UnknownRecord;
+  pendingToolName?: string;
+  pendingArgDigestSha256?: string;
+  pendingPreviewReceipt?: PendingActionLike['previewReceipt'];
+  pendingExternalStateEpoch?: string;
+  currentExternalStateEpoch?: string;
+  isReadOnlyAction?: boolean;
+  requiresPasskey?: boolean;
+  requiresEndorsement?: boolean;
+  requiresDeclassification?: boolean;
+  passkeyCount?: number;
+  verifyPasskey?: ((assertion: unknown, ctx: UnknownRecord) => Promise<{ ok?: boolean; status?: number; error?: string; code?: string } | null>) | null;
+  pushToken?: string;
+  pushAuthMode?: string;
+  verifyAndConsumePushActionToken?: ((token: string, ctx: UnknownRecord) => Promise<{ ok?: boolean; reason?: string } | null>) | null;
+  verifySameOrigin?: (() => { ok?: boolean } | null) | null;
+  hasOriginOrReferer?: boolean;
+  reevaluatePolicy?: ((ctx: {
+    toolName: string;
+    args: unknown;
+    originalArgs: unknown;
+    choiceApplied: boolean;
+    confirmEditedArgs: boolean;
+  }) => Promise<{
+    hardBlocked?: boolean;
+    blocked?: boolean;
+    denied?: boolean;
+    reason?: string;
+    requiresPasskey?: boolean;
+    requiresEndorsement?: boolean;
+    requiresDeclassification?: boolean;
+    policy?: UnknownRecord;
+    capabilityFlow?: UnknownRecord | null;
+    dlp?: UnknownRecord | null;
+    finGuard?: UnknownRecord | null;
+    libosAdmission?: UnknownRecord | null;
+    standingEligible?: boolean;
+  } | null> | {
+    hardBlocked?: boolean;
+    blocked?: boolean;
+    denied?: boolean;
+    reason?: string;
+    requiresPasskey?: boolean;
+    requiresEndorsement?: boolean;
+    requiresDeclassification?: boolean;
+    policy?: UnknownRecord;
+    capabilityFlow?: UnknownRecord | null;
+    dlp?: UnknownRecord | null;
+    finGuard?: UnknownRecord | null;
+    libosAdmission?: UnknownRecord | null;
+    standingEligible?: boolean;
+  } | null) | null;
+  requirePolicyReevaluation?: boolean;
+} = {}): Promise<
+  | { ok: false; status: number; body: UnknownRecord }
+  | {
+      ok: true;
+      approvalId: string;
+      approved: boolean;
+      verifiedByPushToken: boolean;
+      submittedArgDigestSha256: string;
+      resolvedArgs: unknown;
+      selectedChoice: PreferenceChoiceOption | null;
+      choiceApplied: boolean;
+      isReverseCheckpoint: boolean;
+      formAction: string;
+      formContent: UnknownRecord | null;
+      committedPreviewReceipt: unknown;
+      committedDigestSha256: string;
+      requiresEndorsement: boolean;
+      requiresDeclassification: boolean;
+      policyReevaluated?: boolean;
+    }
+> {
   const effectiveRequiresPasskey = Boolean(requiresPasskey || requiresEndorsement || requiresDeclassification);
   const incomingApprovalId = String(body?.approvalId || '').trim();
   const cleanExpectedId = String(expectedApprovalId || '').trim();
@@ -1201,7 +1410,7 @@ export async function validateAndAuthorizeToolApprovalCore({
       pendingAction?.checkpointEnvelope
   );
   const rawFormAction = String(body?.formAction || (body?.approved ? 'accept' : 'decline')).trim().toLowerCase();
-  let validatedFormContent: Record<string, any> | null = null;
+  let validatedFormContent: UnknownRecord | null = null;
   let validatedFormAction: 'accept' | 'decline' | 'cancel' =
     rawFormAction === 'cancel' ? 'cancel' : rawFormAction === 'decline' || !body?.approved ? 'decline' : 'accept';
 
@@ -1374,8 +1583,125 @@ export async function validateAndAuthorizeToolApprovalCore({
 
     // SecureClaw unified PREVIEW -> COMMIT receipt check when a preview receipt is attached
     const effectiveReceipt = pendingPreviewReceipt || pendingAction?.previewReceipt || null;
-    let committedPreviewReceipt: any = effectiveReceipt;
+    const argsWereModified = Boolean(
+      choiceRes.choiceApplied ||
+        (body?.confirmEditedArgs === true &&
+          submittedArgDigestSha256 &&
+          (effectiveReceipt
+            ? submittedArgDigestSha256 !== effectiveReceipt.argDigestSha256
+            : pendingArgDigestSha256
+              ? submittedArgDigestSha256 !== pendingArgDigestSha256
+              : true))
+    );
+    let policyReevaluated = false;
+    let freshPolicyEval: Awaited<ReturnType<NonNullable<typeof reevaluatePolicy>>> = null;
+    let finalRequiresEndorsement = Boolean(requiresEndorsement);
+    let finalRequiresDeclassification = Boolean(requiresDeclassification);
+
+    if (argsWereModified && !isReadOnlyAction && !isReverseCheckpoint) {
+      if (typeof reevaluatePolicy === 'function') {
+        freshPolicyEval = await reevaluatePolicy({
+          toolName: pendingToolName,
+          args: editedArgs,
+          originalArgs: pendingArgs,
+          choiceApplied: choiceRes.choiceApplied,
+          confirmEditedArgs: body?.confirmEditedArgs === true,
+        });
+        policyReevaluated = true;
+        if (freshPolicyEval?.hardBlocked || freshPolicyEval?.blocked || freshPolicyEval?.denied) {
+          return {
+            ok: false,
+            status: 403,
+            body: {
+              error: freshPolicyEval.reason || 'Modified tool arguments were blocked by policy re-evaluation.',
+              code: 'edited_args_policy_blocked',
+            },
+          };
+        }
+        const escalatedPasskey = Boolean(
+          freshPolicyEval?.requiresPasskey ||
+            freshPolicyEval?.requiresEndorsement ||
+            freshPolicyEval?.requiresDeclassification
+        );
+        if (freshPolicyEval?.requiresEndorsement) finalRequiresEndorsement = true;
+        if (freshPolicyEval?.requiresDeclassification) finalRequiresDeclassification = true;
+        if (escalatedPasskey && !effectiveRequiresPasskey) {
+          if (Number(passkeyCount || 0) <= 0) {
+            return {
+              ok: false,
+              status: 428,
+              body: {
+                error: 'Passkey enrollment required after argument modification escalated risk.',
+                requiresPasskey: true,
+                passkeyRequired: true,
+                requiresEndorsement: finalRequiresEndorsement,
+                requiresDeclassification: finalRequiresDeclassification,
+                enrollmentRequired: true,
+                code: 'edited_args_passkey_required',
+                argDigestSha256: submittedArgDigestSha256,
+              },
+            };
+          }
+          if (typeof verifyPasskey !== 'function') {
+            return {
+              ok: false,
+              status: 401,
+              body: {
+                error: 'Passkey verification required after argument modification escalated risk.',
+                requiresPasskey: true,
+                passkeyRequired: true,
+                requiresEndorsement: finalRequiresEndorsement,
+                requiresDeclassification: finalRequiresDeclassification,
+                code: 'edited_args_passkey_required',
+              },
+            };
+          }
+          const pkEscalated = await verifyPasskey(body?.passkeyAssertion, {
+            expectedJobId: jobId,
+            expectedApprovalId: cleanExpectedId || incomingApprovalId,
+            expectedArgDigestSha256: submittedArgDigestSha256,
+          });
+          if (!pkEscalated?.ok) {
+            return {
+              ok: false,
+              status: pkEscalated?.status || 401,
+              body: {
+                error: pkEscalated?.error || 'Valid Passkey biometric signature bound to modified arguments is required.',
+                requiresPasskey: true,
+                passkeyRequired: true,
+                requiresEndorsement: finalRequiresEndorsement,
+                requiresDeclassification: finalRequiresDeclassification,
+                code: pkEscalated?.code || 'edited_args_passkey_required',
+                argDigestSha256: submittedArgDigestSha256,
+              },
+            };
+          }
+        }
+      } else if (requirePolicyReevaluation) {
+        return {
+          ok: false,
+          status: 409,
+          body: {
+            error: 'Modified tool arguments require policy re-evaluation before execution.',
+            code: 'policy_reevaluation_required',
+          },
+        };
+      }
+    }
+
+    let committedPreviewReceipt: PendingActionLike['previewReceipt'] | Awaited<ReturnType<typeof buildMutatingToolPreviewReceipt>> = effectiveReceipt;
     if (effectiveReceipt) {
+      if (effectiveReceipt.hardBlocked) {
+        return {
+          ok: false,
+          status: 403,
+          body: {
+            error: 'Hard-blocked preview receipt cannot be committed.',
+            code: 'receipt_hard_blocked',
+            receiptId: effectiveReceipt.receiptId || '',
+          },
+        };
+      }
       const rcptCheck = await verifyMutatingToolCommitReceipt({
         receipt: effectiveReceipt,
         jobId,
@@ -1383,7 +1709,9 @@ export async function validateAndAuthorizeToolApprovalCore({
         approvalId: cleanExpectedId || incomingApprovalId,
         toolName: pendingToolName,
         args: choiceRes.choiceApplied ? pendingArgs : editedArgs,
-        submittedArgDigestSha256: choiceRes.choiceApplied ? '' : submittedArgDigestSha256,
+        submittedArgDigestSha256: choiceRes.choiceApplied
+          ? String(effectiveReceipt.argDigestSha256 || '')
+          : submittedArgDigestSha256,
         submittedCommitDigest: String(body?.commitDigestSha256 || ''),
         externalStateEpoch: Boolean(body?.confirmStaleState) ? '' : String(currentExternalStateEpoch || ''),
         allowEditedArgs: Boolean(body?.confirmEditedArgs === true),
@@ -1399,12 +1727,8 @@ export async function validateAndAuthorizeToolApprovalCore({
           },
         };
       }
-      if (
-        choiceRes.choiceApplied ||
-        (body?.confirmEditedArgs === true &&
-          submittedArgDigestSha256 &&
-          submittedArgDigestSha256 !== effectiveReceipt.argDigestSha256)
-      ) {
+      if (argsWereModified) {
+        const freshPol = freshPolicyEval?.policy || null;
         committedPreviewReceipt = await buildMutatingToolPreviewReceipt({
           receiptId: effectiveReceipt.receiptId ? `${effectiveReceipt.receiptId}_resolved` : '',
           jobId,
@@ -1414,41 +1738,55 @@ export async function validateAndAuthorizeToolApprovalCore({
           rawToolName: pendingAction?.rawToolName || pendingToolName,
           args: editedArgs,
           policy: {
+            ...(freshPol || {}),
             argDigestSha256: submittedArgDigestSha256,
-            approvalBindingDigestSha256: effectiveReceipt.approvalBindingDigestSha256 || '',
-            effectClasses: effectiveReceipt.effectClasses || ['external_mutation'],
-            primaryRisk: effectiveReceipt.primaryRisk || 'medium',
-            requiresPasskey: effectiveRequiresPasskey || Boolean(effectiveReceipt.requiresPasskey),
-            hardBlocked: Boolean(effectiveReceipt.hardBlocked),
-            tainted: Boolean(effectiveReceipt.verdicts?.camel?.tainted),
-            ifcDecision: effectiveReceipt.verdicts?.fides?.decision || 'allow',
-            requiresEndorsement: Boolean(effectiveReceipt.verdicts?.fides?.requiresEndorsement),
-            requiresDeclassification: Boolean(effectiveReceipt.verdicts?.fides?.requiresDeclassification),
-            progentVerdict: effectiveReceipt.verdicts?.progent,
-            progentReauth: Boolean(pendingAction?.progentReauth),
-            progentViolation: effectiveReceipt.verdicts?.progent?.violationKind || '',
-            progentPolicyDigest: effectiveReceipt.verdicts?.progent?.policyDigest || '',
+            approvalBindingDigestSha256:
+              String(freshPol?.approvalBindingDigestSha256 || effectiveReceipt.approvalBindingDigestSha256 || ''),
+            effectClasses: (freshPol?.effectClasses as string[] | undefined) || effectiveReceipt.effectClasses || ['external_mutation'],
+            primaryRisk: String(freshPol?.primaryRisk || effectiveReceipt.primaryRisk || 'medium'),
+            requiresPasskey: Boolean(freshPol?.requiresPasskey) || effectiveRequiresPasskey || Boolean(effectiveReceipt.requiresPasskey),
+            hardBlocked: Boolean(freshPol?.hardBlocked ?? effectiveReceipt.hardBlocked),
+            tainted: Boolean(freshPol?.tainted ?? effectiveReceipt.verdicts?.camel?.tainted),
+            ifcDecision: String(freshPol?.ifcDecision || effectiveReceipt.verdicts?.fides?.decision || 'allow'),
+            requiresEndorsement: finalRequiresEndorsement || Boolean(effectiveReceipt.verdicts?.fides?.requiresEndorsement),
+            requiresDeclassification: finalRequiresDeclassification || Boolean(effectiveReceipt.verdicts?.fides?.requiresDeclassification),
+            progentVerdict: freshPol?.progentVerdict ?? effectiveReceipt.verdicts?.progent,
+            progentReauth: Boolean(freshPol?.progentReauth ?? pendingAction?.progentReauth),
+            progentViolation: String(freshPol?.progentViolation ?? effectiveReceipt.verdicts?.progent?.violationKind ?? ''),
+            progentPolicyDigest: String(freshPol?.progentPolicyDigest ?? effectiveReceipt.verdicts?.progent?.policyDigest ?? ''),
           },
-          capabilityFlow: effectiveReceipt.verdicts?.camel
-            ? {
-                hasCapabilityVars: Boolean(effectiveReceipt.verdicts.camel.hasHandles),
-                tainted: Boolean(effectiveReceipt.verdicts.camel.tainted),
-                handles: effectiveReceipt.verdicts.camel.handles || [],
-              }
-            : null,
-          dlp: effectiveReceipt.verdicts?.dlp || null,
-          finGuard: effectiveReceipt.verdicts?.financial
-            ? {
-                decision: effectiveReceipt.verdicts.financial.decision,
-                paymentIntent: {
-                  amountCents: effectiveReceipt.verdicts.financial.amountCents,
-                  currency: effectiveReceipt.verdicts.financial.currency,
-                  merchantOrigin: effectiveReceipt.verdicts.financial.merchantOrigin,
-                },
-              }
-            : null,
-          libosAdmission: effectiveReceipt.verdicts?.libos || null,
-          standingEligible: Boolean(effectiveReceipt.verdicts?.standing?.eligible),
+          capabilityFlow:
+            freshPolicyEval?.capabilityFlow !== undefined
+              ? freshPolicyEval.capabilityFlow
+              : effectiveReceipt.verdicts?.camel
+                ? {
+                    hasCapabilityVars: Boolean(effectiveReceipt.verdicts.camel.hasHandles),
+                    tainted: Boolean(effectiveReceipt.verdicts.camel.tainted),
+                    handles: effectiveReceipt.verdicts.camel.handles || [],
+                  }
+                : null,
+          dlp: freshPolicyEval?.dlp !== undefined ? freshPolicyEval.dlp : (effectiveReceipt.verdicts?.dlp || null),
+          finGuard:
+            freshPolicyEval?.finGuard !== undefined
+              ? freshPolicyEval.finGuard
+              : effectiveReceipt.verdicts?.financial
+                ? {
+                    decision: effectiveReceipt.verdicts.financial.decision,
+                    paymentIntent: {
+                      amountCents: effectiveReceipt.verdicts.financial.amountCents,
+                      currency: effectiveReceipt.verdicts.financial.currency,
+                      merchantOrigin: effectiveReceipt.verdicts.financial.merchantOrigin,
+                    },
+                  }
+                : null,
+          libosAdmission:
+            freshPolicyEval?.libosAdmission !== undefined
+              ? freshPolicyEval.libosAdmission
+              : (effectiveReceipt.verdicts?.libos || null),
+          standingEligible:
+            freshPolicyEval?.standingEligible !== undefined
+              ? Boolean(freshPolicyEval.standingEligible)
+              : Boolean(effectiveReceipt.verdicts?.standing?.eligible),
           externalStateEpoch: String(currentExternalStateEpoch || effectiveReceipt.externalStateEpoch || ''),
         });
       }
@@ -1477,8 +1815,9 @@ export async function validateAndAuthorizeToolApprovalCore({
       formContent: validatedFormContent,
       committedPreviewReceipt: committedPreviewReceipt || null,
       committedDigestSha256: String(committedPreviewReceipt?.commitDigestSha256 || body?.commitDigestSha256 || ''),
-      requiresEndorsement: Boolean(requiresEndorsement),
-      requiresDeclassification: Boolean(requiresDeclassification),
+      requiresEndorsement: finalRequiresEndorsement,
+      requiresDeclassification: finalRequiresDeclassification,
+      policyReevaluated,
     };
   }
 
@@ -1507,7 +1846,13 @@ export function buildApprovalResolvedEvent({
   threadId = '',
   approved = false,
   status = 'running',
-}: any = {}) {
+}: {
+  jobId?: string;
+  approvalId?: string;
+  threadId?: string;
+  approved?: boolean;
+  status?: string;
+} = {}) {
   return {
     type: 'approval_resolved',
     jobId: String(jobId || ''),
@@ -1518,7 +1863,7 @@ export function buildApprovalResolvedEvent({
   };
 }
 
-export function buildWorkerWaitClarification({ pendingAction = {}, targetNodeId = '' }: any = {}) {
+export function buildWorkerWaitClarification({ pendingAction = {}, targetNodeId = '' }: { pendingAction?: PendingActionLike; targetNodeId?: string } = {}) {
   const isReverseCp = pendingAction?.kind === 'mcp_reverse_checkpoint' || Boolean(pendingAction?.checkpointEnvelope);
   const choiceOptions: PreferenceChoiceOption[] = Array.isArray(pendingAction?.choiceOptions)
     ? pendingAction.choiceOptions
@@ -1529,6 +1874,8 @@ export function buildWorkerWaitClarification({ pendingAction = {}, targetNodeId 
     : isPreference
       ? [...choiceOptions.map(o => o.label), 'Deny']
       : ['Approve & Run', 'Deny'];
+  const toolLabel = String(pendingAction?.rawToolName || pendingAction?.toolName || 'tool').trim() || 'tool';
+  const serverLabel = pendingAction?.serverName ? ` on ${pendingAction.serverName}` : '';
   return {
     kind: isReverseCp ? 'mcp_reverse_checkpoint' : isPreference ? 'preference_choice' : 'mcp_write_approval',
     ...(isReverseCp && pendingAction?.checkpointKind ? { checkpointKind: pendingAction.checkpointKind } : {}),
@@ -1537,7 +1884,7 @@ export function buildWorkerWaitClarification({ pendingAction = {}, targetNodeId 
       ? String(pendingAction.question)
       : isPreference && (pendingAction?.choiceQuestion || pendingAction?.question)
         ? String(pendingAction.choiceQuestion || pendingAction.question)
-        : `Approve external write action "${pendingAction.rawToolName}" on ${pendingAction.serverName}?`,
+        : `Approve external write action "${toolLabel}"${serverLabel}?`,
     detail: pendingAction.detail || pendingAction.summary || 'Review arguments before running this external write tool.',
     options,
     ...(choiceOptions.length > 0 ? { choiceOptions } : {}),
@@ -1554,7 +1901,14 @@ export function buildApprovalNotificationPayload({
   pendingAction = {},
   approval = null,
   resolveUrl = '',
-}: any = {}) {
+}: {
+  threadId?: string;
+  jobId?: string;
+  runId?: string;
+  pendingAction?: PendingActionLike;
+  approval?: { question?: string; [key: string]: unknown } | null;
+  resolveUrl?: string;
+} = {}) {
   const toolLabel = pendingAction.rawToolName || pendingAction.toolName || '';
   const isReverseCp = pendingAction?.kind === 'mcp_reverse_checkpoint' || Boolean(pendingAction?.checkpointEnvelope);
   const choiceOptions = Array.isArray(pendingAction?.choiceOptions) ? pendingAction.choiceOptions : [];

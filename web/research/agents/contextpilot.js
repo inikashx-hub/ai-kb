@@ -281,6 +281,8 @@ export function canonicalizeProjectSources(sources = [], priorSourceOrder = []) 
         deduplicatedCount,
     };
 }
+const SYSTEM_PROMPT_CACHE_MAX = 32;
+const systemPromptLayoutCache = new Map();
 /**
  * Two-Zone ContextPilot System Prompt Layout hardened with COMA structural partitioning.
  */
@@ -331,10 +333,19 @@ export function canonicalizeSystemPromptSections({ trustedPolicyParts = [], stat
     for (const sec of Array.isArray(untrustedDynamicSections) ? untrustedDynamicSections : []) {
         pushSection(sec, true);
     }
+    const trustedWorkspaceText = trustedTailParts.join('\n');
+    const untrustedDynamicText = untrustedTailParts.join('\n');
+    const cacheKey = `${maxTotalChars}|${untrustedDynamicMaxChars}|${computePrefixHash61(rawPrefixText)}|${computePrefixHash61(trustedWorkspaceText)}|${computePrefixHash61(untrustedDynamicText)}|${srcLayout.sourceOrder.join(',')}|${srcLayout.deduplicatedCount}|${rawPrefixText.length}:${trustedWorkspaceText.length}:${untrustedDynamicText.length}`;
+    const cached = systemPromptLayoutCache.get(cacheKey);
+    if (cached) {
+        systemPromptLayoutCache.delete(cacheKey);
+        systemPromptLayoutCache.set(cacheKey, cached);
+        return { ...cached, sourceOrder: [...cached.sourceOrder] };
+    }
     const budgeted = partitionSystemPromptBudgets({
         trustedPolicyText: rawPrefixText,
-        trustedWorkspaceText: trustedTailParts.join('\n'),
-        untrustedDynamicText: untrustedTailParts.join('\n'),
+        trustedWorkspaceText,
+        untrustedDynamicText,
         maxTotalChars,
         untrustedDynamicMaxChars,
     });
@@ -348,7 +359,7 @@ export function canonicalizeSystemPromptSections({ trustedPolicyParts = [], stat
         maxChars: maxTotalChars,
     });
     const systemInstruction = bounded.systemInstruction;
-    return {
+    const result = {
         systemInstruction,
         prefixText,
         deltaText,
@@ -365,6 +376,13 @@ export function canonicalizeSystemPromptSections({ trustedPolicyParts = [], stat
             budgets: budgeted.budgets,
         },
     };
+    systemPromptLayoutCache.set(cacheKey, result);
+    if (systemPromptLayoutCache.size > SYSTEM_PROMPT_CACHE_MAX) {
+        const oldestKey = systemPromptLayoutCache.keys().next().value;
+        if (oldestKey !== undefined)
+            systemPromptLayoutCache.delete(oldestKey);
+    }
+    return { ...result, sourceOrder: [...result.sourceOrder] };
 }
 /**
  * Index and canonically order candidate retrieval/grounding blocks.

@@ -256,39 +256,34 @@ export function buildOutcomeErrorSignature(toolName = '', result: unknown = null
  * consecutively across the sliding window of the last `windowRounds` rounds,
  * or formed a period-2 / period-3 call-sequence cycle (arXiv:2511.10650).
  */
-export function evaluateRepeatToolCalls({
-  history = [],
-  calls = [],
-  windowRounds = DEFAULT_REPEAT_WINDOW_ROUNDS,
-  threshold = DEFAULT_REPEAT_THRESHOLD,
+function evaluateRepeatToolCallsCore({
+  prevHistory,
+  prevCycleHistory,
+  currentSigs,
+  toolNameBySig,
+  win,
+  reqCount,
   enableCycleDetection = true,
 }: {
-  history?: any[];
-  calls?: any[];
-  windowRounds?: number;
-  threshold?: number;
+  prevHistory: string[][];
+  prevCycleHistory: string[][];
+  currentSigs: string[];
+  toolNameBySig: Map<string, string>;
+  win: number;
+  reqCount: number;
   enableCycleDetection?: boolean;
-} = {}) {
-  const win = Math.max(2, Math.min(8, Number(windowRounds) || DEFAULT_REPEAT_WINDOW_ROUNDS));
-  const reqCount = Math.max(2, Math.min(win, Number(threshold) || DEFAULT_REPEAT_THRESHOLD));
-  const prevHistory = normalizeRepeatHistory(history, win);
-  const prevCycleHistory = normalizeRepeatHistory(history, Math.max(win, DEFAULT_CYCLE_WINDOW_ROUNDS));
-
-  const currentSigs: string[] = [];
-  const toolNameBySig = new Map<string, string>();
-  for (const fc of Array.isArray(calls) ? calls : []) {
-    const toolName = String(fc?.name || fc?.toolName || '').trim();
-    if (!toolName) continue;
-    const sig = buildToolCallSignature(toolName, fc?.args || {});
-    currentSigs.push(sig);
-    toolNameBySig.set(sig, toolName);
-  }
-
-  const nextHistory = [...prevHistory, Array.from(new Set(currentSigs))].slice(-win);
+}) {
+  const uniqueCurSigs = currentSigs.length > 1 ? Array.from(new Set(currentSigs)) : currentSigs;
+  const nextHistory = [...prevHistory, uniqueCurSigs].slice(-win);
   const counts = new Map<string, number>();
   for (const roundSet of nextHistory) {
-    for (const sig of new Set(roundSet)) {
+    if (roundSet.length === 1) {
+      const sig = roundSet[0];
       counts.set(sig, (counts.get(sig) || 0) + 1);
+    } else {
+      for (const sig of new Set(roundSet)) {
+        counts.set(sig, (counts.get(sig) || 0) + 1);
+      }
     }
   }
 
@@ -340,6 +335,43 @@ export function evaluateRepeatToolCalls({
     nextHistory,
     promptMessage: '',
   };
+}
+
+export function evaluateRepeatToolCalls({
+  history = [],
+  calls = [],
+  windowRounds = DEFAULT_REPEAT_WINDOW_ROUNDS,
+  threshold = DEFAULT_REPEAT_THRESHOLD,
+  enableCycleDetection = true,
+}: {
+  history?: unknown[];
+  calls?: Array<{ name?: unknown; toolName?: unknown; args?: unknown } | null | undefined>;
+  windowRounds?: number;
+  threshold?: number;
+  enableCycleDetection?: boolean;
+} = {}) {
+  const win = Math.max(2, Math.min(8, Number(windowRounds) || DEFAULT_REPEAT_WINDOW_ROUNDS));
+  const reqCount = Math.max(2, Math.min(win, Number(threshold) || DEFAULT_REPEAT_THRESHOLD));
+  const prevHistory = normalizeRepeatHistory(history, win);
+  const prevCycleHistory = normalizeRepeatHistory(history, Math.max(win, DEFAULT_CYCLE_WINDOW_ROUNDS));
+  const currentSigs: string[] = [];
+  const toolNameBySig = new Map<string, string>();
+  for (const fc of Array.isArray(calls) ? calls : []) {
+    const toolName = String(fc?.name || fc?.toolName || '').trim();
+    if (!toolName) continue;
+    const sig = buildToolCallSignature(toolName, fc?.args || {});
+    currentSigs.push(sig);
+    toolNameBySig.set(sig, toolName);
+  }
+  return evaluateRepeatToolCallsCore({
+    prevHistory,
+    prevCycleHistory,
+    currentSigs,
+    toolNameBySig,
+    win,
+    reqCount,
+    enableCycleDetection,
+  });
 }
 
 export interface RepeatDetectorState {
@@ -457,29 +489,39 @@ export function createRepeatCallDetector({
     stagnationCap
   );
 
+  const win = Math.max(2, Math.min(8, Number(windowRounds) || DEFAULT_REPEAT_WINDOW_ROUNDS));
+  const reqCount = Math.max(2, Math.min(win, Number(threshold) || DEFAULT_REPEAT_THRESHOLD));
+  const historyCap = Math.max(1, Math.min(10, Number(windowRounds) || DEFAULT_REPEAT_WINDOW_ROUNDS));
   return {
-    checkAndRecord(calls: any[] = []) {
-      const verdict = evaluateRepeatToolCalls({
-        history: cycleHistory,
-        calls,
-        windowRounds,
-        threshold,
+    checkAndRecord(calls: Array<{ name?: unknown; toolName?: unknown; args?: unknown } | null | undefined> = []) {
+      const currentSigs: string[] = [];
+      const toolNameBySig = new Map<string, string>();
+      const callList = Array.isArray(calls) ? calls : [];
+      for (let i = 0; i < callList.length; i++) {
+        const fc = callList[i];
+        const toolName = String(fc?.name || fc?.toolName || '').trim();
+        if (!toolName) continue;
+        const sig = buildToolCallSignature(toolName, fc?.args || {});
+        currentSigs.push(sig);
+        toolNameBySig.set(sig, toolName);
+      }
+      const verdict = evaluateRepeatToolCallsCore({
+        prevHistory: history,
+        prevCycleHistory: cycleHistory,
+        currentSigs,
+        toolNameBySig,
+        win,
+        reqCount,
         enableCycleDetection,
       });
-      const curSigs = Array.from(
-        new Set(
-          (Array.isArray(calls) ? calls : [])
-            .map(fc => {
-              const name = String(fc?.name || fc?.toolName || '').trim();
-              return name ? buildToolCallSignature(name, fc?.args || {}) : '';
-            })
-            .filter(Boolean)
-        )
-      );
-      history = [...history, curSigs].slice(-Math.max(1, Math.min(10, Number(windowRounds) || DEFAULT_REPEAT_WINDOW_ROUNDS)));
-      cycleHistory = [...cycleHistory, curSigs].slice(-cycleCap);
+      const curSigs = currentSigs.length > 1 ? Array.from(new Set(currentSigs)) : currentSigs;
+      history.push(curSigs);
+      if (history.length > historyCap) history = history.slice(-historyCap);
+      cycleHistory.push(curSigs);
+      if (cycleHistory.length > cycleCap) cycleHistory = cycleHistory.slice(-cycleCap);
+      const nextHistory = history.map(r => r.slice());
       if (verdict.repeated) {
-        return { ...verdict, nextHistory: history.map(r => [...r]) };
+        return { ...verdict, nextHistory };
       }
 
       if (enableErrorStagnation !== false && outcomeErrorHistory.length >= stagnationCap) {
@@ -487,7 +529,7 @@ export function createRepeatCallDetector({
         const targetSig = recentErrors[0].errorSig;
         const targetTool = recentErrors[0].toolName;
         const allSameError = targetSig !== '' && recentErrors.every(e => e.errorSig === targetSig && e.toolName === targetTool);
-        const callsSameTool = (Array.isArray(calls) ? calls : []).some(
+        const callsSameTool = callList.some(
           fc => String(fc?.name || fc?.toolName || '').trim().toLowerCase() === targetTool
         );
         if (allSameError && callsSameTool) {
@@ -498,13 +540,13 @@ export function createRepeatCallDetector({
             toolName: targetTool,
             signature: targetSig,
             count: stagnationCap,
-            nextHistory: history.map(r => [...r]),
+            nextHistory,
             promptMessage: `Stopped stagnant loop: "${targetTool}" failed with the same error across ${stagnationCap} consecutive rounds despite changing arguments. Review the last error or try a different tool/approach.`,
           };
         }
       }
 
-      return { ...verdict, nextHistory: history.map(r => [...r]) };
+      return { ...verdict, nextHistory };
     },
     recordOutcome(calls: any[] = [], responseParts: any[] = []) {
       const entries: Array<{ toolName: string; errorSig: string }> = [];
@@ -1397,6 +1439,8 @@ function extractTriageInspection(item: any, idx = 0) {
   };
 }
 
+type TriageInspection = ReturnType<typeof extractTriageInspection>;
+
 /**
  * Classify a context item or conversation turn into a Knowledge Triage tier:
  *  - INVARIANT: repo rules, user constraints, active edit plan, system/policy anchors (pinned verbatim)
@@ -1405,7 +1449,8 @@ function extractTriageInspection(item: any, idx = 0) {
  */
 export function classifyKnowledgeTriageTier(
   item: any,
-  idx = 0
+  idx = 0,
+  precomputedInspection: TriageInspection | null = null
 ): {
   tier: KnowledgeTriageTier;
   reason: string;
@@ -1413,7 +1458,7 @@ export function classifyKnowledgeTriageTier(
   toolName: string;
   isPinnedPolicy: boolean;
 } {
-  const info = extractTriageInspection(item, idx);
+  const info = precomputedInspection || extractTriageInspection(item, idx);
 
   // Untrusted external payloads can NEVER elevate to INVARIANT even via spoofed tags/rules text.
   if (info.isUntrusted) {
@@ -1574,9 +1619,13 @@ export function formatStructuredFailureRecord(
  */
 export function decomposeEvidenceToRecord(
   item: any,
-  { maxChars = 600, toolNameHint = '' }: { maxChars?: number; toolNameHint?: string } = {}
+  {
+    maxChars = 600,
+    toolNameHint = '',
+    inspection = null,
+  }: { maxChars?: number; toolNameHint?: string; inspection?: TriageInspection | null } = {}
 ): StructuredFailureRecord {
-  const info = extractTriageInspection(item, 0);
+  const info = inspection || extractTriageInspection(item, 0);
   const rawText = String(info.text || '');
   const toolName = info.primaryTool || String(toolNameHint || '').trim() || 'workspace';
   const lowerTool = toolName.toLowerCase();
@@ -1773,11 +1822,11 @@ export function applyKnowledgeTriageToTurns(
   } = {}
 ) {
   const list = Array.isArray(turns) ? turns : [];
+  const inspections = list.map((t, i) => extractTriageInspection(t, i + turnOffset));
   const classifications = list.map((t, i) => ({
-    ...classifyKnowledgeTriageTier(t, i + turnOffset),
+    ...classifyKnowledgeTriageTier(t, i + turnOffset, inspections[i]),
     idx: i,
   }));
-  const inspections = list.map((t, i) => extractTriageInspection(t, i + turnOffset));
 
   // Unify call <-> response pairs for INVARIANT (e.g. model calls code_plan -> user receives code_plan response)
   for (let i = 0; i < list.length; i++) {
@@ -1827,6 +1876,7 @@ export function applyKnowledgeTriageToTurns(
         decomposeEvidenceToRecord(list[i], {
           maxChars: maxEvidenceChars,
           toolNameHint: cls.toolName,
+          inspection: inspections[i],
         })
       );
     } else {

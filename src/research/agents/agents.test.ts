@@ -22,7 +22,9 @@ import {
   buildTextModelAttemptSequence,
   findNextCascadeIndex,
   createCooldownTracker,
+  isModelWideOverloadError,
   planProactiveModelCascade,
+  selectDeterministicModelCascade,
   evaluateProactiveIntervention,
   evaluateProspectiveIntentions,
   recordInterventionFeedback,
@@ -133,10 +135,16 @@ import {
   mergeHarnessToolDeclarations,
   estimateHarnessPromptChars,
   buildManagedLoopStepMeta,
+  mergeMemoryLines,
+  buildWorkerWaitClarification,
+  fromAnthropicResponse,
+  inferDefaultToolAccessLevel,
 } from './index.js';
 import { planIdlePrewarmBatch, computeIdlePrewarmBudget } from '../workspace/duet/duet-routines.js';
 import { buildApprovalPushPayload } from '../workspace/duet/duet-push.js';
 import { buildMutatingToolPreviewReceipt, computeArgDigestSha256Async } from '../security/structural-policy.js';
+import { applyKnowledgeTriageToTurns } from './loop-compaction.js';
+import { solveLinearSystem } from './cascade-routers.js';
 
 test('run-state transitions, queue admission, and slice planner work deterministically', () => {
   assert.equal(canTransitionRunState('queued', 'running'), true);
@@ -4355,6 +4363,461 @@ test('Phase 7 P2/P3 regressions stay fixed across run-state, providers, cascade,
   assert.equal(typeof mergeHarnessToolDeclarations, 'function');
   assert.equal(typeof buildManagedLoopStepMeta, 'function');
 });
+
+test('selectDeterministicModelCascade & routingMode deterministic bypass adaptive routers cleanly', async () => {
+  const detParse = selectDeterministicModelCascade({
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'],
+    round: 1,
+    hasToolResults: true,
+    isFinalSynthesis: false,
+    quotaPressure: 0.2,
+  });
+  assert.equal(detParse.selectedModel, 'gemini-3.5-flash-lite');
+  assert.equal(detParse.switchedFromPrimary, true);
+  assert.equal(detParse.decisionReason, 'deterministic_tool_parse_lite');
+
+  const detSynth = selectDeterministicModelCascade({
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: ['gemini-3.5-flash-lite'],
+    round: 2,
+    hasToolResults: true,
+    isFinalSynthesis: true,
+    quotaPressure: 0.2,
+  });
+  assert.equal(detSynth.selectedModel, 'gemini-4-hydrogen');
+  assert.equal(detSynth.switchedFromPrimary, false);
+  assert.equal(detSynth.decisionReason, 'deterministic_aggregation_synthesis');
+
+  const detTight = selectDeterministicModelCascade({
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: ['gemini-3.5-flash-lite'],
+    round: 2,
+    isFinalSynthesis: true,
+    quotaPressure: 0.9,
+  });
+  assert.equal(detTight.selectedModel, 'gemini-3.5-flash-lite');
+  assert.equal(detTight.decisionReason, 'deterministic_quota_conserve');
+
+  const cascade = planProactiveModelCascade({
+    keys: ['k1'],
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: ['gemini-3.5-flash-lite'],
+    routingMode: 'deterministic',
+    round: 1,
+    hasToolResults: true,
+    isFinalSynthesis: false,
+  });
+  assert.equal(cascade.selectedModel, 'gemini-3.5-flash-lite');
+  assert.equal(cascade.routingDecision?.decisionReason, 'deterministic_tool_parse_lite');
+
+  const seenModels: string[] = [];
+  let roundSeen = 0;
+  const loopOut = await runManagedToolLoop({
+    keys: ['k1'],
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: ['gemini-3.5-flash-lite'],
+    routingMode: 'deterministic',
+    contents: [{ role: 'user', parts: [{ text: 'Check note' }] }],
+    toolDeclarations: [{ name: 'read_note', parameters: { type: 'object', properties: { q: { type: 'string' } } } }],
+    generateRound: async ({ step }) => {
+      seenModels.push(step.model);
+      if (roundSeen++ === 0) {
+        return { functionCalls: [{ id: 'c1', name: 'read_note', args: { q: 'a' } }] };
+      }
+      return { text: '', functionCalls: [] };
+    },
+    executeCallBatch: async ({ calls }) => ({
+      paused: false,
+      responseParts: calls.map(c => ({ functionResponse: { id: c.id, name: c.name, response: { ok: true, rows: [1, 2] } } })),
+      traceSteps: [],
+    }),
+    streamFinalAnswer: async ({ step }) => {
+      seenModels.push(`synth:${step.model}`);
+      return 'final ok';
+    },
+  });
+  assert.equal(loopOut.text, 'final ok');
+  assert.deepEqual(seenModels, ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'synth:gemini-4-hydrogen']);
+});
+
+test('Phase 7 P1 regressions: sticky flash-lite cascade, abort timeouts, primary cooldown, payload translators, self-healing, triage & compaction', async () => {
+  // P7-P1-02: deterministic cascade keeps flash-lite primary sticky instead of hopping to another lite model
+  const stickyLite = selectDeterministicModelCascade({
+    primaryModel: 'gemini-3.1-flash-lite',
+    fallbackModels: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+    round: 1,
+    hasToolResults: true,
+    isFinalSynthesis: false,
+  });
+  assert.equal(stickyLite.selectedModel, 'gemini-3.1-flash-lite');
+  assert.notEqual(stickyLite.routingDecision?.decisionReason, 'deterministic_tool_parse_lite');
+
+  // P7-P1-03: AbortError (code 20) counts as overload/timeout, primary 404 enters cooldown, and AbortError triggers fast-skip
+  const abortDomErr = Object.assign(new Error('The operation was aborted due to timeout'), {
+    name: 'AbortError',
+    code: 20,
+  });
+  assert.equal(isModelWideOverloadError(abortDomErr), true);
+
+  const primaryCdTracker = createCooldownTracker();
+  primaryCdTracker.syncKeys(['k1']);
+  primaryCdTracker.recordFailure(
+    { model: 'gemini-3.1-flash-lite', idx: 0, isFallbackModel: false },
+    { status: 404, message: 'models/gemini-3.1-flash-lite is not found' },
+    [{ model: 'gemini-4-hydrogen', isFallbackModel: true, isFallback: true, idx: 0, apiKey: 'k1', delayMs: 0 }],
+    new Set()
+  );
+  assert.equal(primaryCdTracker.getSkippedModels().has('gemini-3.1-flash-lite'), true);
+  const postCdSeq = buildTextModelAttemptSequence({
+    keys: ['k1'],
+    primaryModel: 'gemini-3.1-flash-lite',
+    fallbackModels: ['gemini-4-hydrogen'],
+    skippedModels: primaryCdTracker.getSkippedModels(),
+  });
+  assert.equal(postCdSeq[0]?.model, 'gemini-4-hydrogen');
+
+  const timeoutModels: string[] = [];
+  let genRoundCalls = 0;
+  const abortCascadeOut = await runManagedToolLoop({
+    keys: ['k1'],
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: ['gemini-3.8-flash'],
+    contents: [{ role: 'user', parts: [{ text: 'Fast skip on AbortError' }] }],
+    generateRound: async ({ step }) => {
+      genRoundCalls += 1;
+      timeoutModels.push(step.model);
+      if (step.model === 'gemini-4-hydrogen') {
+        throw abortDomErr;
+      }
+      return { text: 'Recovered via fallback', functionCalls: [] };
+    },
+    streamFinalAnswer: async () => 'Recovered via fallback',
+  });
+  assert.equal(abortCascadeOut.text, 'Recovered via fallback');
+  assert.ok(genRoundCalls >= 2);
+  assert.ok(timeoutModels.includes('gemini-3.8-flash'));
+
+  // P7-P1-04: Anthropic & OpenAI translators strip dangling tool calls, prepend user if leading model, and translate inlineData images
+  const corruptedContents = [
+    { role: 'model', parts: [{ text: 'Leading model statement' }] },
+    { role: 'user', parts: [{ text: 'Inspect this screenshot', inlineData: { mimeType: 'image/png', data: 'AQID' } }] },
+    { role: 'model', parts: [{ functionCall: { id: 'orphan_1', name: 'read_file', args: { path: 'x.ts' } } }] },
+    { role: 'user', parts: [{ text: 'Wait, skip that and call search instead' }] },
+    { role: 'model', parts: [{ functionCall: { id: 'valid_2', name: 'search', args: { q: 'hi' } } }] },
+    { role: 'user', parts: [{ functionResponse: { id: 'valid_2', name: 'search', response: { ok: true } } }] },
+    { role: 'model', parts: [{ functionCall: { id: 'trailing_dangling', name: 'write_file', args: {} } }] },
+  ];
+  const anthSanitized = toAnthropicMessagesPayload({ model: 'claude-sonnet-4-5', contents: corruptedContents });
+  assert.equal(anthSanitized.messages[0].role, 'user');
+  const anthToolUseIds = anthSanitized.messages.flatMap(m => m.content).filter(b => b.type === 'tool_use').map(b => b.id);
+  assert.deepEqual(anthToolUseIds, ['valid_2']);
+  const anthHasImage = anthSanitized.messages.flatMap(m => m.content).some(b => b.type === 'image');
+  assert.equal(anthHasImage, true);
+
+  const oaiSanitized = toOpenAiChatPayload({ model: 'gpt-4.1', contents: corruptedContents });
+  const oaiToolCallIds = oaiSanitized.messages.flatMap(m => (Array.isArray(m.tool_calls) ? m.tool_calls : [])).map((tc: Record<string, unknown>) => tc.id);
+  assert.deepEqual(oaiToolCallIds, ['valid_2']);
+  const oaiHasImageUrl = oaiSanitized.messages.some(m =>
+    Array.isArray(m.content) && m.content.some((p: Record<string, unknown>) => p.type === 'image_url')
+  );
+  assert.equal(oaiHasImageUrl, true);
+
+  // P7-P1-05: nested object coercion, empty string preservation, drift dedup, and speculative cache selfHealing snapshot
+  const repairedNested = repairToolArgumentsFromSchema({
+    toolName: 'update_cfg',
+    args: {
+      filter: '{"limit":"15","enabled":"true"}',
+      emptyAllowed: '',
+      nonEmptyReq: '',
+    },
+    schema: {
+      type: 'object',
+      properties: {
+        filter: { type: 'object', properties: { limit: { type: 'integer' }, enabled: { type: 'boolean' } } },
+        emptyAllowed: { type: 'string', default: 'fallback' },
+        nonEmptyReq: { type: 'string', minLength: 1 },
+      },
+      required: ['emptyAllowed', 'nonEmptyReq'],
+    },
+  });
+  assert.deepEqual(repairedNested.args.filter, { limit: 15, enabled: true });
+  assert.equal(repairedNested.args.emptyAllowed, '');
+  assert.deepEqual(repairedNested.missingRequired, ['nonEmptyReq']);
+
+  const dedupCtrl = createSelfHealingController({ connectorDriftCircuitThreshold: 2, maxAttemptsPerRun: 10 });
+  dedupCtrl.recordHealAttempt({ callKey: 'c_dup', connectorId: 'mcp:gh', category: 'schema_drift', verifiedOk: false });
+  dedupCtrl.recordExhausted({ callKey: 'c_dup', connectorId: 'mcp:gh', category: 'schema_drift', reason: 'failed' });
+  assert.equal(dedupCtrl.exportState().driftCountsByConnector['mcp:gh'], 1);
+
+  const specCache = createSpeculativeToolCache();
+  specCache.set('ws-sh', 'vm_read_file', { path: 'a.ts' }, { toolResult: { ok: true, content: 'a' } });
+  const shCtrl = createSelfHealingController();
+  const cacheWithSnapshot = wrapExecuteCallBatchWithSpeculativeCache({
+    executeCallBatch: async () => ({ paused: false, responseParts: [], traceSteps: [] }),
+    speculativeCache: specCache,
+    workspaceId: 'ws-sh',
+    getSelfHealingSnapshot: () => ({
+      selfHealingStats: shCtrl.getStats(),
+      selfHealingState: shCtrl.exportState(),
+    }),
+  });
+  const fullHitOut = await cacheWithSnapshot({
+    round: 1,
+    calls: [{ id: 'c_hit', name: 'vm_read_file', args: { path: 'a.ts' } }],
+  });
+  assert.ok(fullHitOut.selfHealingStats);
+  assert.ok(fullHitOut.selfHealingState);
+
+  // P7-P1-06: single-pass triage & clean model-leading tail assembly without synthetic bridge injection
+  const triageRes = applyKnowledgeTriageToTurns([
+    { role: 'user', parts: [{ text: '<policy>Always run tests</policy>' }] },
+    { role: 'user', parts: [{ functionResponse: { name: 'code_run_command', response: { exitCode: 1, error: 'AssertionError: fail at foo.ts:12' } } }] },
+    { role: 'user', parts: [{ functionResponse: { name: 'code_glob', response: { files: 'a.ts\n'.repeat(80) } } }] },
+  ], { ephemeralOffloadMinBytes: 120 });
+  assert.equal(triageRes.stats.invariantCount, 1);
+  assert.equal(triageRes.stats.evidenceCount, 1);
+  assert.equal(triageRes.stats.offloadedEphemeralCount, 1);
+  assert.equal(triageRes.evidenceRecords[0]?.exitCode, 1);
+
+  const cleanTailBudget = assembleTokenBudgetedMessages(
+    [
+      { role: 'user', parts: [{ text: 'First prompt' }] },
+      { role: 'model', parts: [{ text: 'Model thought' }] },
+      { role: 'user', parts: [{ text: 'Latest user message' }] },
+    ],
+    { maxTokens: 32000, keepRecentTurns: 2 }
+  );
+  assert.equal(
+    cleanTailBudget.contents.some((t: { parts?: Array<{ text?: string }> }) =>
+      t.parts?.some(p => String(p?.text || '').includes('Continuing conversation'))
+    ),
+    false
+  );
+  assert.equal(cleanTailBudget.contents.length, 3);
+});
+
+test('Phase 7 P2 regressions: runtime forks/clarification, cascade/provider edge cases, abort wakeups, and speculative cache offsets', async () => {
+  // 1. mergeMemoryLines O(M) trimming and zero/non-finite cap safety
+  assert.equal(mergeMemoryLines('- Keep A', ['Add B'], 0), '');
+  const trimmedMem = mergeMemoryLines('- Older line one\n- Keep recent line', ['Latest fact added'], 42);
+  assert.ok(trimmedMem.length <= 42);
+  assert.ok(trimmedMem.includes('Latest fact added'));
+  assert.equal(trimmedMem.includes('Older line one'), false);
+
+  // 2. detectPreferenceAmbiguityFork unwraps code_inspect for git_pr / rollback / exec_bg & honors nested params.preferenceResolved
+  const wrappedExecBgFork = detectPreferenceAmbiguityFork({
+    toolName: 'code_inspect',
+    args: { action: 'exec_bg', params: { command: 'rm', args: ['-rf', 'tmp'] } },
+  });
+  assert.equal(wrappedExecBgFork.ambiguous, true);
+  assert.equal(wrappedExecBgFork.kind, 'coding_exec_fork');
+  assert.equal((wrappedExecBgFork.options[0].argsPatch.params as Record<string, unknown>)?.dryRunStatus, true);
+
+  assert.equal(
+    detectPreferenceAmbiguityFork({
+      toolName: 'code_inspect',
+      args: { action: 'git_pr', params: { title: 'Fix', preferenceResolved: true } },
+    }).ambiguous,
+    false
+  );
+
+  // 3. buildWorkerWaitClarification omits undefined placeholders
+  const clarifNoServer = buildWorkerWaitClarification({
+    pendingAction: { toolName: 'code_git_pr' },
+  });
+  assert.equal(clarifNoServer.question, 'Approve external write action "code_git_pr"?');
+  assert.equal(clarifNoServer.question.includes('undefined'), false);
+
+  // 4. Non-Gemini provider errors do NOT poison Gemini key cooldowns, and fallback attempt stays pinned
+  const tracker = createCooldownTracker();
+  let callsSeen = 0;
+  const nonGeminiErrRes = await runManagedToolLoop({
+    keys: ['gemini-k1'],
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: [],
+    cooldownTracker: tracker,
+    codingTurnRouter: {
+      routeTurn: () => ({
+        model: 'gpt-5.4',
+        provider: 'openai',
+        tier: 'frontier',
+        reason: 'test_external',
+      }),
+    },
+    generateRound: async ({ step }) => {
+      callsSeen += 1;
+      if (callsSeen === 1) {
+        assert.equal(step.provider, 'openai');
+        const e = new Error('OpenAI 429 rate limit exceeded') as Error & { status?: number };
+        e.status = 429;
+        throw e;
+      }
+      assert.equal(step.model, 'gemini-4-hydrogen');
+      return { functionCalls: [], text: 'Recovered on Gemini' };
+    },
+  });
+  assert.equal(nonGeminiErrRes.completed, true);
+  assert.equal(nonGeminiErrRes.text, 'Recovered on Gemini');
+  assert.equal(tracker.getCooldownPairs().size, 0);
+
+  // 5. Mid-delay abort wakes up retry sleep quickly without waiting full backoff
+  let abortFlag = false;
+  setTimeout(() => {
+    abortFlag = true;
+  }, 20);
+  const tAbortStart = Date.now();
+  await runManagedToolLoop({
+    keys: ['k-single'],
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModels: [],
+    isAborted: () => abortFlag,
+    generateRound: async () => {
+      const e = new Error('503 temporary') as Error & { status?: number };
+      e.status = 503;
+      throw e;
+    },
+  });
+  assert.ok(Date.now() - tAbortStart < 250);
+
+  // 6. Speculative cache handles inner executors that omit completedResponseParts
+  const sc = createSpeculativeToolCache();
+  sc.set('ws-p2', 'vm_read_file', { path: 'hit.ts' }, { toolResult: { ok: true, hit: 1 } });
+  const wrappedSpec = wrapExecuteCallBatchWithSpeculativeCache({
+    speculativeCache: sc,
+    workspaceId: 'ws-p2',
+    executeCallBatch: async ({ calls }) => ({
+      paused: false,
+      responseParts: calls.map((c) => ({
+        functionResponse: { id: c.id, name: c.name, response: { result: { ok: true, miss: true } } },
+      })),
+    }),
+  });
+  const specOut = await wrappedSpec({
+    round: 1,
+    completedResponseParts: [{ functionResponse: { id: 'prev', name: 'vm_read_file', response: { result: { ok: true } } } }],
+    calls: [
+      { id: 'c1', name: 'vm_read_file', args: { path: 'hit.ts' } },
+      { id: 'c2', name: 'vm_read_file', args: { path: 'miss.ts' } },
+    ],
+  });
+  assert.equal(specOut.responseParts?.length, 3);
+  assert.equal((specOut.responseParts?.[2]?.functionResponse?.response?.result as { miss?: boolean })?.miss, true);
+
+  // 7. Provider response token parsers guard NaN/negatives and OpenAI zero-total fallback
+  const oaiUsage = fromOpenAiResponse({
+    choices: [{ message: { content: 'ok' } }],
+    usage: { prompt_tokens: 45, completion_tokens: 15, total_tokens: 0 },
+  });
+  assert.deepEqual(oaiUsage.usageMetadata, { promptTokenCount: 45, candidatesTokenCount: 15, totalTokenCount: 60 });
+  const antUsage = fromAnthropicResponse({
+    content: [{ type: 'text', text: 'ok' }],
+    usage: { input_tokens: -5, output_tokens: Number.NaN },
+  });
+  assert.deepEqual(antUsage.usageMetadata, { promptTokenCount: 0, candidatesTokenCount: 0, totalTokenCount: 0 });
+
+  // 8. Cascade router math & EWMA latency resist NaN/Infinity poisoning
+  const nanSolved = solveLinearSystem([Number.NaN, 0, 0, 1], [1, 2]);
+  assert.ok(nanSolved.every((v) => Number.isFinite(v)));
+  const nanInv = invertSpdMatrix([Number.NaN, 0, 0, 1], 2, 1.0);
+  assert.ok(nanInv.every((v) => Number.isFinite(v)));
+  const bandit = createPilotBanditRouter();
+  const infRec = bandit.recordOutcome({ model: 'gemini-4-hydrogen', ok: true, latencyMs: Number.POSITIVE_INFINITY });
+  assert.ok(infRec && Number.isFinite(infRec.ewmaLatencyMs));
+  const cscr = createCscrRouter({ config: { kNeighbors: Number.NaN } });
+  const cscrRoute = cscr.routeStep({ primaryModel: 'gemini-4-hydrogen', fallbackModels: ['gemini-3.5-flash-lite'], taskQuery: 'test' });
+  assert.ok(cscrRoute.selectedModel);
+});
+
+test('Phase 7 P3 regressions: string message normalization, artifact types, error JSON stringification, queue timestamp sorting, and tool name hygiene', () => {
+  // 1. assembleTokenBudgetedMessages handles plain string input messages directly
+  const strBudget = assembleTokenBudgetedMessages(
+    ['Raw user query message', { role: 'model', parts: [{ text: 'Model response' }] }, 'Followup question'],
+    { maxTokens: 16000 }
+  );
+  assert.equal(strBudget.contents.length, 3);
+  assert.equal(strBudget.contents[0].role, 'user');
+  assert.equal(strBudget.contents[0].parts[0]?.text, 'Raw user query message');
+  assert.equal(strBudget.contents[2].role, 'user');
+  assert.equal(strBudget.contents[2].parts[0]?.text, 'Followup question');
+
+  // 2. parseArtifacts expands recognized types to json, mermaid, diff, code, and trims titles
+  const parsedArt = parseArtifacts(
+    'Check <artifact type="json" title=" Config Data ">{"a":1}</artifact> and <kb-artifact type="mermaid" title="Flow">graph TD; A-->B</kb-artifact>'
+  );
+  assert.equal(parsedArt.artifacts.length, 2);
+  assert.equal(parsedArt.artifacts[0].type, 'json');
+  assert.equal(parsedArt.artifacts[0].title, 'Config Data');
+  assert.equal(parsedArt.artifacts[1].type, 'mermaid');
+  assert.equal(parsedArt.artifacts[1].title, 'Flow');
+
+  // 3. classifyToolFailureDiagnostic JSON-stringifies structured error objects and checks stderr
+  const diagObj = classifyToolFailureDiagnostic({
+    toolName: 'api_fetch',
+    result: { error: { code: 'E_RESOURCE', message: 'Quota exhausted' } },
+  });
+  assert.equal(diagObj.category, 'rate_limit');
+  assert.ok(diagObj.compactError.includes('"Quota exhausted"'));
+
+  const diagStderr = classifyToolFailureDiagnostic({
+    toolName: 'code_exec',
+    result: { ok: false, stderr: 'fatal: connection timed out 504' },
+  });
+  assert.equal(diagStderr.category, 'transient_timeout');
+  assert.ok(diagStderr.compactError.includes('timed out'));
+
+  // 4. selectRunnableQueueCandidates sorts numeric createdAt timestamps correctly
+  const now = Date.now();
+  const queueRuns = [
+    { id: 'run_later', status: 'queued', createdAt: now + 5000 },
+    { id: 'run_earlier', status: 'queued', createdAt: now },
+  ];
+  const qSorted = selectRunnableQueueCandidates(queueRuns, { maxConcurrent: 2 });
+  assert.deepEqual(qSorted.selected.map((r: { id: string }) => r.id), ['run_earlier', 'run_later']);
+
+  // 5. toAnthropicMessagesPayload and toOpenAiChatPayload sanitize and trim tool declaration names
+  const dirtyDecls = [
+    { name: '  read_file  ', description: 'Read a file' },
+    { name: '   ', description: 'Empty tool name' },
+    { name: '', description: 'Empty string name' },
+  ];
+  const anthTools = toAnthropicMessagesPayload({
+    model: 'claude-sonnet-4-5',
+    toolDeclarations: dirtyDecls,
+  }).tools;
+  assert.equal(anthTools?.length, 1);
+  assert.equal(anthTools?.[0].name, 'read_file');
+
+  const oaiTools = toOpenAiChatPayload({
+    model: 'gpt-4.1',
+    toolDeclarations: dirtyDecls,
+  }).tools;
+  assert.equal(oaiTools?.length, 1);
+  assert.equal(oaiTools?.[0].function.name, 'read_file');
+
+  // 6. buildTextModelAttemptSequence is whitespace-resilient for primaryModel
+  const paddedSeq = buildTextModelAttemptSequence({
+    keys: ['key-1'],
+    primaryModel: '  gemini-4-hydrogen  ',
+  });
+  assert.equal(paddedSeq[0].model, 'gemini-4-hydrogen');
+
+  // 7. inferDefaultToolAccessLevel is case-insensitive
+  assert.equal(inferDefaultToolAccessLevel('VM_EXEC'), 'write');
+  assert.equal(inferDefaultToolAccessLevel('CODE_APPLY_PATCH'), 'write');
+  assert.equal(inferDefaultToolAccessLevel('GET_PROJECT_MEMORY'), 'read');
+  assert.equal(inferDefaultToolAccessLevel('web_search'), 'read');
+
+  // 8. mergeHarnessToolDeclarations deduplicates trimmed tool names
+  const mergedDecls = mergeHarnessToolDeclarations({
+    decls: [{ name: '  read_run_artifact  ' }],
+    enableDtocTools: 'always',
+  });
+  const restoreCount = mergedDecls.filter((d: { name?: string }) => d.name === 'restore_tool_output').length;
+  assert.equal(restoreCount, 1);
+});
+
+
 
 
 

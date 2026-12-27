@@ -521,7 +521,7 @@ export function computeRopeStats(store, rootHash = '', { parentRootHash = '', pa
     };
 }
 // ============================================================================
-// Consolidated from src/research/data/feavl.ts
+// FEAVL document revision store (consolidated in hashrope.ts)
 // ============================================================================
 /**
  * FeAVL (Versioned Content-Addressed Document Revision Store) backed by HashRope.

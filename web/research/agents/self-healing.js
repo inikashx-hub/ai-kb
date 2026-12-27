@@ -13,6 +13,9 @@ export const DEFAULT_MAX_HEAL_ATTEMPTS_PER_CALL = 2;
 export const DEFAULT_MAX_HEAL_ATTEMPTS_PER_RUN = 6;
 export const DEFAULT_MAX_REPAIR_TOKEN_BUDGET = 1200;
 export const DEFAULT_REPAIR_BACKOFF_MS = 200;
+function asRecord(val) {
+    return val && typeof val === 'object' && !Array.isArray(val) ? val : null;
+}
 function clampStr(val = '', maxLen = 280) {
     return String(val ?? '')
         .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ')
@@ -25,22 +28,34 @@ function extractErrorText(resultObj) {
         return '';
     if (typeof resultObj === 'string')
         return resultObj;
-    if (typeof resultObj === 'object') {
-        const parts = [
-            resultObj.error,
-            resultObj.message,
-            resultObj.reason,
-            resultObj.code,
-            resultObj.details,
-        ]
-            .filter((v) => v !== undefined && v !== null && String(v).trim() !== '')
-            .map((v) => String(v));
+    const rec = asRecord(resultObj);
+    if (rec) {
+        const stringifyValue = (v) => {
+            if (typeof v === 'string')
+                return v.trim();
+            if (typeof v === 'number' || typeof v === 'boolean')
+                return String(v);
+            if (typeof v === 'object' && v !== null) {
+                try {
+                    return JSON.stringify(v);
+                }
+                catch {
+                    return String(v);
+                }
+            }
+            return String(v || '');
+        };
+        const parts = [rec.error, rec.message, rec.reason, rec.code, rec.details, rec.stderr]
+            .filter((v) => v !== undefined && v !== null && stringifyValue(v) !== '')
+            .map(stringifyValue);
         return parts.join(' | ');
     }
     return String(resultObj);
 }
 function extractHttpStatus(resultObj, errText = '') {
-    const direct = Number(resultObj?.httpStatus ?? resultObj?.status ?? resultObj?.statusCode ?? 0);
+    const rec = asRecord(resultObj);
+    const errRec = asRecord(rec?.error);
+    const direct = Number(rec?.httpStatus ?? rec?.status ?? rec?.statusCode ?? errRec?.status ?? errRec?.statusCode ?? errRec?.code ?? 0);
     if (Number.isFinite(direct) && direct >= 100 && direct <= 599)
         return Math.round(direct);
     const m = String(errText || '').match(/\b(400|401|403|404|408|409|422|429|500|502|503|504)\b/);
@@ -52,22 +67,23 @@ export function isToolFailureResult(resultObj) {
     if (typeof resultObj === 'string') {
         return /^(?:error|failed|denied|blocked)[:\s]/i.test(resultObj.trim());
     }
-    if (typeof resultObj !== 'object')
+    const rec = asRecord(resultObj);
+    if (!rec)
         return false;
-    if (resultObj.error ||
-        resultObj.ok === false ||
-        resultObj.denied ||
-        resultObj.progentBlocked ||
-        resultObj.racBlocked ||
-        resultObj.dlpBlocked ||
-        resultObj.camelBlocked ||
-        resultObj.ifcBlocked ||
-        resultObj.takeoverRequired ||
-        resultObj.authExpired ||
-        resultObj.hardBlocked) {
+    if (rec.error ||
+        rec.ok === false ||
+        rec.denied ||
+        rec.progentBlocked ||
+        rec.racBlocked ||
+        rec.dlpBlocked ||
+        rec.camelBlocked ||
+        rec.ifcBlocked ||
+        rec.takeoverRequired ||
+        rec.authExpired ||
+        rec.hardBlocked) {
         return true;
     }
-    const status = Number(resultObj.httpStatus ?? resultObj.status ?? resultObj.statusCode ?? 0);
+    const status = Number(rec.httpStatus ?? rec.status ?? rec.statusCode ?? 0);
     return Number.isFinite(status) && status >= 400;
 }
 function toCamelCaseKey(key) {
@@ -91,20 +107,21 @@ function normalizeSchemaObject(schema) {
     const additionalProperties = root.additionalProperties !== false;
     return { properties, required, additionalProperties };
 }
-export function classifyToolFailureDiagnostic({ toolName = '', args = {}, result = {}, schema = null, accessLevel = 'read', } = {}) {
+export function classifyToolFailureDiagnostic({ toolName = '', args = {}, result = {}, schema: _schema = null, accessLevel = 'read', } = {}) {
     const errStr = extractErrorText(result);
     const httpStatus = extractHttpStatus(result, errStr);
+    const resultRec = asRecord(result);
     const level = accessLevel === 'write' ? 'write' : 'read';
     const compactError = clampStr(errStr || `Tool ${toolName || 'unknown'} failed`, 280);
     // 1. Security/Policy blocks are strictly terminal & never healable
-    const isSecurityBlock = Boolean(result?.progentBlocked ||
-        result?.racBlocked ||
-        result?.dlpBlocked ||
-        result?.camelBlocked ||
-        result?.ifcBlocked ||
-        result?.denied ||
-        result?.takeoverRequired ||
-        result?.hardBlocked ||
+    const isSecurityBlock = Boolean(resultRec?.progentBlocked ||
+        resultRec?.racBlocked ||
+        resultRec?.dlpBlocked ||
+        resultRec?.camelBlocked ||
+        resultRec?.ifcBlocked ||
+        resultRec?.denied ||
+        resultRec?.takeoverRequired ||
+        resultRec?.hardBlocked ||
         /\b(?:progent|rac lineage|dlp|camel|hard[-_\s]?blocked|security[-_\s]?block|policy[-_\s]?block)\b/i.test(errStr));
     if (isSecurityBlock) {
         return {
@@ -118,7 +135,7 @@ export function classifyToolFailureDiagnostic({ toolName = '', args = {}, result
         };
     }
     // 2. Auth errors (401/403) are never auto-retried
-    const isAuthError = Boolean(result?.authExpired ||
+    const isAuthError = Boolean(resultRec?.authExpired ||
         httpStatus === 401 ||
         httpStatus === 403 ||
         /\b(?:401|403|unauthorized|forbidden|token expired|invalid[_\s]?token|re-?authenticate)\b/i.test(errStr));
@@ -134,14 +151,14 @@ export function classifyToolFailureDiagnostic({ toolName = '', args = {}, result
         };
     }
     // 3. Schema drift detection
-    const isSchemaDrift = Boolean(result?.schemaDrift ||
+    const isSchemaDrift = Boolean(resultRec?.schemaDrift ||
         /schema[_\s-]?drift|unknown field|additional properties|unexpected property|unrecognized key|deprecated field|unknown parameter|no longer supported/i.test(errStr));
     if (isSchemaDrift) {
         const canRetry = level === 'read';
         return {
             category: 'schema_drift',
             healable: canRetry,
-            terminalState: (canRetry ? 'repair' : 'exhausted'),
+            terminalState: canRetry ? 'repair' : 'exhausted',
             reason: canRetry ? 'connector_schema_drift' : 'write_tool_no_auto_retry',
             compactError,
             httpStatus,
@@ -149,13 +166,13 @@ export function classifyToolFailureDiagnostic({ toolName = '', args = {}, result
         };
     }
     // 4. Rate limit & transient timeouts (healable ONLY on read tools, NEVER auto-retried on write tools)
-    const isRateLimit = httpStatus === 429 || /429|rate[_\s-]?limit|too many requests|quota exceeded/i.test(errStr);
+    const isRateLimit = httpStatus === 429 || /429|rate[_\s-]?limit|too many requests|quota[_\s-]?(?:exceeded|exhausted)/i.test(errStr);
     if (isRateLimit) {
         const canRetry = level === 'read';
         return {
             category: 'rate_limit',
             healable: canRetry,
-            terminalState: (canRetry ? 'repair' : 'exhausted'),
+            terminalState: canRetry ? 'repair' : 'exhausted',
             reason: canRetry ? 'read_rate_limit_backoff' : 'write_tool_no_auto_retry',
             compactError,
             httpStatus,
@@ -172,7 +189,7 @@ export function classifyToolFailureDiagnostic({ toolName = '', args = {}, result
         return {
             category: 'transient_timeout',
             healable: canRetry,
-            terminalState: (canRetry ? 'repair' : 'exhausted'),
+            terminalState: canRetry ? 'repair' : 'exhausted',
             reason: canRetry ? 'read_transient_timeout_backoff' : 'write_tool_no_auto_retry',
             compactError,
             httpStatus,
@@ -189,7 +206,7 @@ export function classifyToolFailureDiagnostic({ toolName = '', args = {}, result
         return {
             category: 'malformed_args',
             healable: canRetry,
-            terminalState: (canRetry ? 'repair' : 'exhausted'),
+            terminalState: canRetry ? 'repair' : 'exhausted',
             reason: canRetry ? 'schema_arg_validation_failed' : 'write_tool_no_auto_retry',
             compactError,
             httpStatus,
@@ -273,6 +290,28 @@ function coerceValueToPropertySchema(val, propSchema, key, changes) {
                 }
             }
         }
+        if (nextVal &&
+            typeof nextVal === 'object' &&
+            !Array.isArray(nextVal) &&
+            propSchema.properties &&
+            typeof propSchema.properties === 'object') {
+            const nestedRec = {};
+            for (const [subKey, subVal] of Object.entries(nextVal)) {
+                if (subKey === '__proto__' || subKey === 'constructor' || subKey === 'prototype') {
+                    changes.push(`stripped_unsafe_key:${key}.${subKey}`);
+                    continue;
+                }
+                nestedRec[subKey] = subVal;
+            }
+            for (const [subKey, subSchema] of Object.entries(propSchema.properties)) {
+                if (subKey === '__proto__' || subKey === 'constructor' || subKey === 'prototype')
+                    continue;
+                if (Object.prototype.hasOwnProperty.call(nestedRec, subKey) && subSchema) {
+                    nestedRec[subKey] = coerceValueToPropertySchema(nestedRec[subKey], subSchema, `${key}.${subKey}`, changes);
+                }
+            }
+            nextVal = nestedRec;
+        }
     }
     else if (rawType === 'string') {
         if (nextVal !== null && nextVal !== undefined && typeof nextVal !== 'string' && typeof nextVal !== 'object') {
@@ -280,21 +319,35 @@ function coerceValueToPropertySchema(val, propSchema, key, changes) {
             changes.push(`coerced_string:${key}`);
         }
     }
-    // Canonicalize enum case
+    // Canonicalize enum case (and untyped stringified number/boolean enum literals)
     if (Array.isArray(propSchema.enum) && propSchema.enum.length > 0 && typeof nextVal === 'string') {
         if (!propSchema.enum.includes(nextVal)) {
-            const low = nextVal.trim().toLowerCase();
-            const match = propSchema.enum.find((e) => String(e).trim().toLowerCase() === low);
-            if (match !== undefined) {
-                nextVal = match;
+            const trimmed = nextVal.trim();
+            const low = trimmed.toLowerCase();
+            const strMatch = propSchema.enum.find((e) => typeof e === 'string' && e.trim().toLowerCase() === low);
+            if (strMatch !== undefined) {
+                nextVal = strMatch;
                 changes.push(`canonicalized_enum:${key}`);
+            }
+            else if (!rawType) {
+                if ((low === 'true' || low === 'false') && propSchema.enum.includes(low === 'true')) {
+                    nextVal = low === 'true';
+                    changes.push(`canonicalized_enum:${key}`);
+                }
+                else if (trimmed !== '') {
+                    const parsed = Number(trimmed);
+                    if (Number.isFinite(parsed) && propSchema.enum.includes(parsed)) {
+                        nextVal = parsed;
+                        changes.push(`canonicalized_enum:${key}`);
+                    }
+                }
             }
         }
     }
     return nextVal;
 }
-function matchesSchemaType(val, propSchema) {
-    if (!propSchema || typeof propSchema !== 'object')
+function matchesSchemaType(val, propSchema, depth = 0) {
+    if (!propSchema || typeof propSchema !== 'object' || depth > 8)
         return true;
     const rawType = String(propSchema.type || '').trim().toLowerCase();
     if (rawType === 'string' && typeof val !== 'string')
@@ -305,38 +358,87 @@ function matchesSchemaType(val, propSchema) {
         return false;
     if (rawType === 'boolean' && typeof val !== 'boolean')
         return false;
-    if (rawType === 'array' && !Array.isArray(val))
-        return false;
-    if (rawType === 'object' && (!val || typeof val !== 'object' || Array.isArray(val)))
-        return false;
+    if (rawType === 'array') {
+        if (!Array.isArray(val))
+            return false;
+        if (propSchema.items && typeof propSchema.items === 'object') {
+            for (const item of val) {
+                if (!matchesSchemaType(item, propSchema.items, depth + 1))
+                    return false;
+            }
+        }
+    }
+    if (rawType === 'object') {
+        if (!val || typeof val !== 'object' || Array.isArray(val))
+            return false;
+        const rec = val;
+        if (Array.isArray(propSchema.required)) {
+            for (const rk of propSchema.required) {
+                if (rec[rk] === undefined || rec[rk] === null)
+                    return false;
+            }
+        }
+        if (propSchema.properties && typeof propSchema.properties === 'object') {
+            for (const [pk, ps] of Object.entries(propSchema.properties)) {
+                if (Object.prototype.hasOwnProperty.call(rec, pk) && ps) {
+                    if (!matchesSchemaType(rec[pk], ps, depth + 1))
+                        return false;
+                }
+            }
+        }
+    }
     if (Array.isArray(propSchema.enum) && propSchema.enum.length > 0 && !propSchema.enum.includes(val)) {
         return false;
     }
     return true;
 }
+function cloneDefaultValue(val) {
+    if (val === null || typeof val !== 'object')
+        return val;
+    if (Array.isArray(val))
+        return val.map(cloneDefaultValue);
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype')
+            continue;
+        out[k] = cloneDefaultValue(v);
+    }
+    return out;
+}
 export function repairToolArgumentsFromSchema({ toolName: _toolName = '', args = {}, schema = null, diagnostic: _diagnostic = null, allowStripUnknown = true, } = {}) {
     const changes = [];
     let workingArgs = {};
     let parsedFromString = false;
+    let stringParseFailed = false;
     if (typeof args === 'string') {
         const trimmed = args.trim();
         if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
             try {
                 const parsed = JSON.parse(trimmed);
-                if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                    workingArgs = { ...parsed };
+                const parsedRec = asRecord(parsed);
+                if (parsedRec) {
+                    workingArgs = { ...parsedRec };
                     parsedFromString = true;
                     changes.push('parsed_stringified_json_args');
+                }
+                else {
+                    stringParseFailed = true;
                 }
             }
             catch (err) {
                 logSwallowed('self-healing:parseArgsJson', err);
                 workingArgs = {};
+                stringParseFailed = true;
             }
         }
+        else if (trimmed !== '') {
+            stringParseFailed = true;
+        }
     }
-    else if (args && typeof args === 'object' && !Array.isArray(args)) {
-        workingArgs = { ...args };
+    else {
+        const argsRec = asRecord(args);
+        if (argsRec)
+            workingArgs = { ...argsRec };
     }
     const { properties, required, additionalProperties } = normalizeSchemaObject(schema);
     const propKeys = Object.keys(properties);
@@ -351,6 +453,10 @@ export function repairToolArgumentsFromSchema({ toolName: _toolName = '', args =
     const nextArgs = {};
     const stripUnknown = allowStripUnknown || additionalProperties === false;
     for (const [rawKey, rawVal] of Object.entries(workingArgs)) {
+        if (rawKey === '__proto__' || rawKey === 'constructor' || rawKey === 'prototype') {
+            changes.push(`stripped_unsafe_key:${rawKey}`);
+            continue;
+        }
         let targetKey = rawKey;
         if (propKeys.length > 0 && !Object.prototype.hasOwnProperty.call(properties, rawKey)) {
             const matched = propMapLower.get(rawKey.toLowerCase()) ||
@@ -371,24 +477,34 @@ export function repairToolArgumentsFromSchema({ toolName: _toolName = '', args =
                 continue;
             }
         }
+        if (targetKey === '__proto__' || targetKey === 'constructor' || targetKey === 'prototype') {
+            changes.push(`stripped_unsafe_key:${targetKey}`);
+            continue;
+        }
         const propSchema = properties[targetKey];
         const coerced = propSchema ? coerceValueToPropertySchema(rawVal, propSchema, targetKey, changes) : rawVal;
         nextArgs[targetKey] = coerced;
     }
+    const requiresNonEmptyString = (ps) => !ps ||
+        String(ps.type || '').trim().toLowerCase() !== 'string' ||
+        Number(ps.minLength || 0) > 0 ||
+        (Array.isArray(ps.enum) && ps.enum.length > 0);
     // Backfill default values from schema
     for (const pk of propKeys) {
         const propSchema = properties[pk];
         if (propSchema &&
             propSchema.default !== undefined &&
-            (nextArgs[pk] === undefined || nextArgs[pk] === null || nextArgs[pk] === '')) {
-            nextArgs[pk] = propSchema.default;
+            (nextArgs[pk] === undefined ||
+                nextArgs[pk] === null ||
+                (nextArgs[pk] === '' && requiresNonEmptyString(propSchema)))) {
+            nextArgs[pk] = cloneDefaultValue(propSchema.default);
             changes.push(`backfilled_default:${pk}`);
         }
     }
     const missingRequired = [];
     for (const reqKey of required) {
         const v = nextArgs[reqKey];
-        if (v === undefined || v === null || v === '') {
+        if (v === undefined || v === null || (v === '' && requiresNonEmptyString(properties[reqKey]))) {
             missingRequired.push(reqKey);
         }
     }
@@ -409,7 +525,10 @@ export function repairToolArgumentsFromSchema({ toolName: _toolName = '', args =
             argsChanged = true;
         }
     }
-    const valid = missingRequired.length === 0 && invalidFields.length === 0;
+    if (stringParseFailed) {
+        invalidFields.push('$root');
+    }
+    const valid = !stringParseFailed && missingRequired.length === 0 && invalidFields.length === 0;
     const repaired = valid && argsChanged;
     return {
         valid,
@@ -444,18 +563,35 @@ export function estimateDiagnosticTokens({ toolName = '', args = {}, err = '', s
 export function buildSchemaFirstDiagnosticEnvelope({ toolName = '', args = {}, schema = null, diagnostic = null, repairResult = null, attempts = 0, state = 'exhausted', budgetRemainingTokens = 0, connectorId = '', } = {}) {
     const { properties, required } = normalizeSchemaObject(schema);
     const reqSet = new Set(required);
-    const expectedProperties = Object.entries(properties)
+    const argsRec = asRecord(args);
+    const allPropEntries = Object.entries(properties);
+    const truncatedPropertyCount = Math.max(0, allPropEntries.length - 16);
+    const expectedProperties = allPropEntries
         .slice(0, 16)
         .map(([name, prop]) => ({
         name,
         type: String(prop?.type || 'any').toLowerCase(),
         required: reqSet.has(name),
-        ...(Array.isArray(prop?.enum) ? { enum: prop.enum.slice(0, 8) } : {}),
+        ...(Array.isArray(prop?.enum)
+            ? {
+                enum: prop.enum.slice(0, 8),
+                ...(prop.enum.length > 8 ? { truncatedEnumCount: prop.enum.length - 8 } : {}),
+            }
+            : {}),
         ...(prop?.description ? { description: clampStr(prop.description, 100) } : {}),
     }));
+    const requiresNonEmptyString = (ps) => !ps ||
+        String(ps.type || '').trim().toLowerCase() !== 'string' ||
+        Number(ps.minLength || 0) > 0 ||
+        (Array.isArray(ps.enum) && ps.enum.length > 0);
     const missingRequired = Array.isArray(repairResult?.missingRequired)
         ? repairResult.missingRequired
-        : required.filter((r) => !args || typeof args !== 'object' || args[r] === undefined || args[r] === null);
+        : required.filter((r) => {
+            if (!argsRec)
+                return true;
+            const v = argsRec[r];
+            return v === undefined || v === null || (v === '' && requiresNonEmptyString(properties[r]));
+        });
     const category = String(diagnostic?.category || 'execution_error');
     let nextActionHint = '';
     if (state === 'blocked' || category === 'security_blocked') {
@@ -488,23 +624,26 @@ export function buildSchemaFirstDiagnosticEnvelope({ toolName = '', args = {}, s
         budgetRemainingTokens: Math.max(0, Math.round(Number(budgetRemainingTokens) || 0)),
         missingRequired,
         expectedProperties,
+        truncatedPropertyCount,
         nextActionHint: clampStr(nextActionHint, 240),
     };
 }
 export function normalizeSelfHealingState(raw = null) {
-    const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-    const rawStats = src.stats && typeof src.stats === 'object' ? src.stats : {};
+    const src = asRecord(raw) ?? {};
+    const rawStats = asRecord(src.stats) ?? {};
     const attemptsByCall = {};
-    if (src.attemptsByCall && typeof src.attemptsByCall === 'object') {
-        for (const [k, v] of Object.entries(src.attemptsByCall).slice(-64)) {
+    const rawAttempts = asRecord(src.attemptsByCall);
+    if (rawAttempts) {
+        for (const [k, v] of Object.entries(rawAttempts).slice(-64)) {
             const cleanKey = clampStr(k, 80);
             if (cleanKey)
                 attemptsByCall[cleanKey] = Math.max(0, Math.round(Number(v) || 0));
         }
     }
     const driftCountsByConnector = {};
-    if (src.driftCountsByConnector && typeof src.driftCountsByConnector === 'object') {
-        for (const [k, v] of Object.entries(src.driftCountsByConnector).slice(-32)) {
+    const rawDrifts = asRecord(src.driftCountsByConnector);
+    if (rawDrifts) {
+        for (const [k, v] of Object.entries(rawDrifts).slice(-32)) {
             const cleanKey = clampStr(k, 64);
             if (cleanKey)
                 driftCountsByConnector[cleanKey] = Math.max(0, Math.round(Number(v) || 0));
@@ -618,7 +757,7 @@ export function createSelfHealingController({ maxAttemptsPerCall = DEFAULT_MAX_H
                     budgetRemainingTokens,
                 };
             }
-            if (state.repairTokensUsed + est > tokenBudget) {
+            if (budgetRemainingTokens <= 0 || state.repairTokensUsed + est > tokenBudget) {
                 return {
                     allowed: false,
                     state: 'exhausted',
@@ -670,15 +809,17 @@ export function createSelfHealingController({ maxAttemptsPerCall = DEFAULT_MAX_H
             }
             syncRemaining();
         },
-        recordExhausted({ connectorId = '', category = 'execution_error', } = {}) {
+        recordExhausted({ callKey = '', connectorId = '', category = 'execution_error', } = {}) {
             if (category === 'security_blocked') {
                 state.stats.securityBlockedCount += 1;
             }
             else {
                 state.stats.exhaustedCount += 1;
             }
+            const key = String(callKey || '').trim();
+            const alreadyCountedDrift = Boolean(key && (state.attemptsByCall[key] || 0) > 0);
             const conn = String(connectorId || '').trim();
-            if (category === 'schema_drift' && conn) {
+            if (category === 'schema_drift' && conn && !alreadyCountedDrift) {
                 state.driftCountsByConnector[conn] = (state.driftCountsByConnector[conn] || 0) + 1;
                 if (state.driftCountsByConnector[conn] >= driftThreshold &&
                     !state.circuitBrokenConnectors.includes(conn)) {

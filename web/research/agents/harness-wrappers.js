@@ -10,6 +10,26 @@ import { isPersistentSequence, isTransientSequence } from "../data/transient-seq
 import { resolveThinkingLevelForModel } from "./gemini-cascade.js";
 import { classifyMcpToolAccess } from "../mcp/mcp-streamable-proxy.js";
 import { logSwallowed } from '../error-log.js';
+function asUnknownRecord(value) {
+    return value && typeof value === 'object' && !Array.isArray(value)
+        ? value
+        : null;
+}
+function replacePartResult(part, result) {
+    const base = part || {};
+    const fr = base.functionResponse || {};
+    const resp = fr.response || {};
+    return {
+        ...base,
+        functionResponse: {
+            ...fr,
+            response: {
+                ...resp,
+                result,
+            },
+        },
+    };
+}
 function hasCapabilityVarHandleInArgs(args) {
     if (!args || typeof args !== 'object')
         return false;
@@ -22,28 +42,30 @@ function hasCapabilityVarHandleInArgs(args) {
     }
 }
 function isCacheableToolResultObject(resultObj) {
-    if (!resultObj || typeof resultObj !== 'object')
+    const rec = asUnknownRecord(resultObj);
+    if (!rec)
         return false;
-    if (resultObj.ok === false ||
-        resultObj.error ||
-        resultObj.denied ||
-        resultObj.blocked ||
-        resultObj.authExpired ||
-        resultObj.dlpBlocked ||
-        resultObj.progentBlocked ||
-        resultObj.racBlocked ||
-        resultObj.camelBlocked ||
-        resultObj.ifcBlocked ||
-        resultObj.hardBlocked ||
-        resultObj.policyBlocked ||
-        resultObj.takeoverRequired) {
+    const resultObjTyped = rec;
+    if (resultObjTyped.ok === false ||
+        resultObjTyped.error ||
+        resultObjTyped.denied ||
+        resultObjTyped.blocked ||
+        resultObjTyped.authExpired ||
+        resultObjTyped.dlpBlocked ||
+        resultObjTyped.progentBlocked ||
+        resultObjTyped.racBlocked ||
+        resultObjTyped.camelBlocked ||
+        resultObjTyped.ifcBlocked ||
+        resultObjTyped.hardBlocked ||
+        resultObjTyped.policyBlocked ||
+        resultObjTyped.takeoverRequired) {
         return false;
     }
-    const httpStatus = Number(resultObj.httpStatus);
+    const httpStatus = Number(resultObjTyped.httpStatus);
     if (Number.isFinite(httpStatus) && httpStatus >= 400) {
         return false;
     }
-    const status = Number(resultObj.status);
+    const status = Number(resultObjTyped.status);
     if (Number.isFinite(status) && status >= 400) {
         return false;
     }
@@ -88,7 +110,7 @@ const KNOWN_WRITE_BUILTIN_TOOLS = new Set([
     'declassify_run_artifact',
 ]);
 const READ_PREFIX_RE = /^(?:list|read|get|fetch|search|find|query|inspect|check|view|show)(?:_|$)/i;
-function inferDefaultToolAccessLevel(toolName = '', toolMeta = null) {
+export function inferDefaultToolAccessLevel(toolName = '', toolMeta = null) {
     const n = String(toolName || '').trim();
     if (!n)
         return 'write';
@@ -101,13 +123,14 @@ function inferDefaultToolAccessLevel(toolName = '', toolMeta = null) {
         return 'write';
     if (explicitAccess === 'read')
         return 'read';
-    if (KNOWN_WRITE_BUILTIN_TOOLS.has(n))
+    const lowerN = n.toLowerCase();
+    if (KNOWN_WRITE_BUILTIN_TOOLS.has(lowerN))
         return 'write';
-    if (KNOWN_SAFE_READ_TOOLS.has(n))
+    if (KNOWN_SAFE_READ_TOOLS.has(lowerN))
         return 'read';
-    const bareName = n
+    const bareName = lowerN
         .replace(/^mcp__[a-z0-9_-]+__/i, '')
-        .replace(/^(?:ws_[a-z0-9]+_|vm_|code_|browser_)/i, '');
+        .replace(/^(?:ws_[a-z0-9]+_|vm_|code_|browser_|web_)/i, '');
     if (classifyMcpToolAccess({ name: bareName, annotations: ann }) === 'write' ||
         classifyMcpToolAccess({ name: n, annotations: ann }) === 'write') {
         return 'write';
@@ -139,20 +162,52 @@ function stableJsonEqual(a, b) {
         return false;
     }
 }
-export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controller = null, toolDeclarations = [], resolveToolDeclarations = null, resolveToolAccessLevel = null, refreshDriftedSchemaFn = null, repairArgsWithModelFn = null, isAborted = () => false, sleepFn = null, onSelfHealingEvent = null, onSchemaDriftDetected = null, }) {
+export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controller = null, toolDeclarations = [], resolveToolDeclarations = null, resolveToolAccessLevel = null, refreshDriftedSchemaFn = null, repairArgsWithModelFn = null, isAborted = undefined, abortSignal = null, sleepFn = null, onSelfHealingEvent = null, onSchemaDriftDetected = null, }) {
     if (typeof executeCallBatch !== 'function') {
         return executeCallBatch;
     }
+    const hasCustomIsAborted = typeof isAborted === 'function';
+    const checkAborted = () => Boolean(abortSignal?.aborted || (hasCustomIsAborted && isAborted()));
     const activeController = controller || createSelfHealingController();
     const waitMs = async (ms) => {
         const bounded = Math.max(0, Math.min(2000, Math.round(Number(ms) || 0)));
-        if (bounded <= 0 || isAborted())
+        if (bounded <= 0 || checkAborted())
             return;
         if (typeof sleepFn === 'function') {
             await sleepFn(bounded);
             return;
         }
-        await new Promise((resolve) => setTimeout(resolve, bounded));
+        await new Promise((resolve) => {
+            let settled = false;
+            let timer = null;
+            let poll = null;
+            const finish = () => {
+                if (settled)
+                    return;
+                settled = true;
+                if (timer)
+                    clearTimeout(timer);
+                if (poll)
+                    clearInterval(poll);
+                if (abortSignal)
+                    abortSignal.removeEventListener('abort', finish);
+                resolve();
+            };
+            if (checkAborted()) {
+                finish();
+                return;
+            }
+            if (abortSignal) {
+                abortSignal.addEventListener('abort', finish, { once: true });
+            }
+            timer = setTimeout(finish, bounded);
+            if (hasCustomIsAborted && !abortSignal) {
+                poll = setInterval(() => {
+                    if (checkAborted())
+                        finish();
+                }, 25);
+            }
+        });
     };
     const resolveDeclMap = async (round = 0) => {
         let rawList = toolDeclarations;
@@ -178,12 +233,13 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
         return map;
     };
     const cloneWithEnvelope = (resultObj, envelope, compactErrOverride = '') => {
-        if (!resultObj || typeof resultObj !== 'object' || Array.isArray(resultObj)) {
+        const rec = asUnknownRecord(resultObj);
+        if (!rec) {
             return resultObj;
         }
         return {
-            ...resultObj,
-            ...(compactErrOverride && typeof resultObj.error === 'string' && resultObj.error.length > 320
+            ...rec,
+            ...(compactErrOverride && typeof rec.error === 'string' && rec.error.length > 320
                 ? { error: compactErrOverride }
                 : {}),
             _selfHealing: envelope,
@@ -216,7 +272,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
         let declMap = null;
         const extraTraces = [];
         for (let i = 0; i < calls.length; i++) {
-            if (isAborted())
+            if (checkAborted())
                 break;
             // Never auto-mutate or retry a human-approved/denied single-call resume action
             if (isFirstResumed && forceDecision && i === 0)
@@ -331,7 +387,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
             let attemptsUsed = 0;
             let lastRepairResult = null;
             let healedSuccessfully = false;
-            while (!isAborted()) {
+            while (!checkAborted()) {
                 const estToks = estimateDiagnosticTokens({
                     toolName,
                     args: currentArgs,
@@ -364,16 +420,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                         budgetRemainingTokens: gate.budgetRemainingTokens,
                         connectorId,
                     });
-                    responseParts[partIdx] = {
-                        ...responseParts[partIdx],
-                        functionResponse: {
-                            ...responseParts[partIdx].functionResponse,
-                            response: {
-                                ...responseParts[partIdx].functionResponse.response,
-                                result: cloneWithEnvelope(resultObj, env, diagnostic.compactError),
-                            },
-                        },
-                    };
+                    responseParts[partIdx] = replacePartResult(responseParts[partIdx], cloneWithEnvelope(resultObj, env, diagnostic.compactError));
                     const exhaustEvt = {
                         state: gate.state,
                         toolName,
@@ -481,16 +528,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                             budgetRemainingTokens: gate.budgetRemainingTokens,
                             connectorId,
                         });
-                        responseParts[partIdx] = {
-                            ...responseParts[partIdx],
-                            functionResponse: {
-                                ...responseParts[partIdx].functionResponse,
-                                response: {
-                                    ...responseParts[partIdx].functionResponse.response,
-                                    result: cloneWithEnvelope(resultObj, env, diagnostic.compactError),
-                                },
-                            },
-                        };
+                        responseParts[partIdx] = replacePartResult(responseParts[partIdx], cloneWithEnvelope(resultObj, env, diagnostic.compactError));
                         const driftExhaustEvt = {
                             state: 'exhausted',
                             toolName,
@@ -562,16 +600,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                             budgetRemainingTokens: gate.budgetRemainingTokens,
                             connectorId,
                         });
-                        responseParts[partIdx] = {
-                            ...responseParts[partIdx],
-                            functionResponse: {
-                                ...responseParts[partIdx].functionResponse,
-                                response: {
-                                    ...responseParts[partIdx].functionResponse.response,
-                                    result: cloneWithEnvelope(resultObj, env, diagnostic.compactError),
-                                },
-                            },
-                        };
+                        responseParts[partIdx] = replacePartResult(responseParts[partIdx], cloneWithEnvelope(resultObj, env, diagnostic.compactError));
                         const unrepEvt = {
                             state: 'exhausted',
                             toolName,
@@ -596,7 +625,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     // transient_timeout or rate_limit (already guarded for read-only)
                     repairChanges.push(`bounded_backoff_retry:${gate.delayMs}ms`);
                     await waitMs(gate.delayMs);
-                    if (isAborted())
+                    if (checkAborted())
                         break;
                 }
                 const repairEvt = {
@@ -631,6 +660,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     });
                 }
                 catch (verifyErr) {
+                    const msg = verifyErr instanceof Error ? verifyErr.message : String(verifyErr?.message || 'Retry failed');
                     verifyOut = {
                         paused: false,
                         responseParts: [
@@ -638,7 +668,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                                 functionResponse: {
                                     ...(fc?.id ? { id: fc.id } : {}),
                                     name: toolName,
-                                    response: { result: { error: String(verifyErr?.message || 'Retry failed') } },
+                                    response: { result: { error: msg } },
                                 },
                             },
                         ],
@@ -687,16 +717,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     const annotatedVerifyResult = verifyResult && typeof verifyResult === 'object' && !Array.isArray(verifyResult)
                         ? { ...verifyResult, _selfHealing: healedEnvelope }
                         : verifyResult;
-                    responseParts[partIdx] = {
-                        ...verifyPart,
-                        functionResponse: {
-                            ...verifyPart.functionResponse,
-                            response: {
-                                ...verifyPart.functionResponse.response,
-                                result: annotatedVerifyResult,
-                            },
-                        },
-                    };
+                    responseParts[partIdx] = replacePartResult(verifyPart, annotatedVerifyResult);
                     const healedEvt = {
                         state: 'healed',
                         toolName,
@@ -748,16 +769,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                         budgetRemainingTokens: activeController.getStats().budgetRemainingTokens,
                         connectorId,
                     });
-                    responseParts[partIdx] = {
-                        ...responseParts[partIdx],
-                        functionResponse: {
-                            ...responseParts[partIdx].functionResponse,
-                            response: {
-                                ...responseParts[partIdx].functionResponse.response,
-                                result: cloneWithEnvelope(resultObj, env, diagnostic.compactError),
-                            },
-                        },
-                    };
+                    responseParts[partIdx] = replacePartResult(responseParts[partIdx], cloneWithEnvelope(resultObj, env, diagnostic.compactError));
                     const postTermEvt = {
                         state: terminalState,
                         toolName,
@@ -779,7 +791,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
                     break;
                 }
             }
-            if (!healedSuccessfully && !isAborted()) {
+            if (!healedSuccessfully && !checkAborted()) {
                 // Ensure diagnostic state stays consistent
                 void lastRepairResult;
             }
@@ -794,7 +806,7 @@ export function wrapExecuteCallBatchWithSelfHealing({ executeCallBatch, controll
         };
     };
 }
-export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, speculativeCache = null, workspaceId = 'default', executePrefetchRead = null, isAborted = () => false, onSpeculativeCacheHit = null, onSpeculativePrefetch = null, }) {
+export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, speculativeCache = null, workspaceId = 'default', executePrefetchRead = null, isAborted = () => false, onSpeculativeCacheHit = null, onSpeculativePrefetch = null, getSelfHealingSnapshot = null, }) {
     if (typeof executeCallBatch !== 'function' || !speculativeCache) {
         return executeCallBatch;
     }
@@ -802,7 +814,8 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
     const schedulePrefetches = (toolName, args, resultObj, round) => {
         if (typeof executePrefetchRead !== 'function' || isAborted())
             return;
-        const followups = planSpeculativePrefetchFollowups(toolName, args || {}, resultObj);
+        const argsRec = asUnknownRecord(args) || {};
+        const followups = planSpeculativePrefetchFollowups(toolName, argsRec, resultObj);
         if (!followups.length)
             return;
         for (const step of followups) {
@@ -848,7 +861,7 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
             const rawEntry = calls[i];
             const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
             const toolName = String(fc?.name || '').trim();
-            const args = fc?.args && typeof fc.args === 'object' ? fc.args : {};
+            const args = asUnknownRecord(fc?.args) || {};
             if (!toolName)
                 continue;
             if (isFirstResumed && forceDecision && i === 0)
@@ -859,12 +872,14 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
             const hit = await speculativeCache.awaitOrGet(cleanWs, toolName, args);
             if (!hit?.hit || !hit.entry?.value)
                 continue;
-            const cachedVal = hit.entry.value;
+            const cachedVal = asUnknownRecord(hit.entry.value);
+            const nestedFr = asUnknownRecord(cachedVal?.functionResponse);
+            const nestedResp = asUnknownRecord(nestedFr?.response);
             const rawResult = cachedVal?.toolResult !== undefined
                 ? cachedVal.toolResult
-                : cachedVal?.functionResponse?.response?.result !== undefined
-                    ? cachedVal.functionResponse.response.result
-                    : cachedVal;
+                : nestedResp?.result !== undefined
+                    ? nestedResp.result
+                    : hit.entry.value;
             const annotatedResult = annotateCachedToolResult(rawResult, hit.entry);
             const part = {
                 functionResponse: {
@@ -889,7 +904,14 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
                 });
                 schedulePrefetches(String(h.fc?.name || ''), h.fc?.args || {}, h.result, round);
             }
-            return { paused: false, responseParts, traceSteps: [] };
+            const shSnapshot = typeof getSelfHealingSnapshot === 'function' ? getSelfHealingSnapshot() : null;
+            return {
+                paused: false,
+                responseParts,
+                traceSteps: [],
+                ...(shSnapshot?.selfHealingStats !== undefined ? { selfHealingStats: shSnapshot.selfHealingStats } : {}),
+                ...(shSnapshot?.selfHealingState !== undefined ? { selfHealingState: shSnapshot.selfHealingState } : {}),
+            };
         }
         let leadingIdx = 0;
         const leadingParts = [];
@@ -912,7 +934,7 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
             if (isFirstResumed && forceDecision && absIdx === 0)
                 return false;
             const fc = raw?.fc ? raw.fc : raw;
-            const fcArgs = fc?.args && typeof fc.args === 'object' ? fc.args : {};
+            const fcArgs = asUnknownRecord(fc?.args) || {};
             return classifyToolCachePolicy(String(fc?.name || '').trim(), fcArgs).cacheable;
         });
         const missingCalls = [];
@@ -937,7 +959,12 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
         }
         const innerParts = Array.isArray(innerRes?.responseParts) ? innerRes.responseParts : [];
         const prefixLen = initialCompleted.length + leadingParts.length;
-        const executedTailParts = innerParts.slice(prefixLen);
+        const tailOffset = innerParts.length >= prefixLen + missingCalls.length
+            ? prefixLen
+            : innerParts.length === missingCalls.length
+                ? 0
+                : prefixLen;
+        const executedTailParts = innerParts.slice(tailOffset);
         const finalTailPartsByIdx = new Map();
         for (let m = 0; m < missingCalls.length; m++) {
             const absIdx = missingOrigIndices[m];
@@ -947,7 +974,7 @@ export function wrapExecuteCallBatchWithSpeculativeCache({ executeCallBatch, spe
             const rawEntry = missingCalls[m];
             const fc = rawEntry?.fc ? rawEntry.fc : rawEntry;
             const toolName = String(fc?.name || '').trim();
-            const args = fc?.args && typeof fc.args === 'object' ? fc.args : {};
+            const args = asUnknownRecord(fc?.args) || {};
             const resultObj = part?.functionResponse?.response?.result;
             const policy = classifyToolCachePolicy(toolName, args);
             if (policy.cacheable) {
@@ -1010,7 +1037,7 @@ export function normalizeHarnessInputTurns(contents = []) {
 }
 export function mergeHarnessToolDeclarations({ decls = [], enableFocusTools = true, enableDtocTools = true, hasFocusState = false, hasDtocEntries = false, hasFetchArtifact = false, }) {
     const base = Array.isArray(decls) ? decls : [];
-    const seen = new Set(base.map(d => d?.name).filter(Boolean));
+    const seen = new Set(base.map(d => (typeof d?.name === 'string' ? d.name.trim() : '')).filter(Boolean));
     const additions = [];
     if (enableFocusTools !== false && (base.length > 0 || enableFocusTools === "always")) {
         const explicitFocusOn = enableFocusTools === true || enableFocusTools === "always";

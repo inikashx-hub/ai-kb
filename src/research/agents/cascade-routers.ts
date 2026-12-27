@@ -1,6 +1,141 @@
 import { predictQbatBudget } from "../data/qbat.js";
 import { logSwallowed } from "../error-log.js";
 
+type RouterRecord = Record<string, unknown>;
+
+interface QuotaSummaryLike {
+  pct5hTotal?: number;
+  pct24hTotal?: number;
+  pct5hAutonomous?: number;
+  pct24hAutonomous?: number;
+  allowAutonomous?: boolean;
+  tier?: string;
+  [key: string]: unknown;
+}
+
+interface QuotaTodayLike {
+  key_count?: number;
+  keyCount?: number;
+  counts?: Record<string, unknown>;
+  exhausted?: Record<string, unknown>;
+  rpm_429s?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+interface QbatFeaturesLike {
+  valid?: boolean;
+  ambiguityRatio?: number;
+  hasFilter?: boolean;
+  filterSelectivity?: number;
+  sigmaNearZero?: boolean;
+  [key: string]: unknown;
+}
+
+interface RoutingContextVectorResult {
+  vector: number[];
+  rawFeatures?: number[];
+  hardnessScore: number;
+  ambiguityRatio?: number;
+  selectivityPressure?: number;
+  quotaPressure?: number;
+  quotaSnapshot?: QuotaPressureSnapshot;
+  isFinalSynthesis?: boolean;
+  isMidLoopToolRound?: boolean;
+  round?: number;
+  source?: string;
+}
+
+interface ToolResponsePartLike {
+  functionResponse?: {
+    name?: string;
+    response?: {
+      result?: RouterRecord;
+      [key: string]: unknown;
+    } | RouterRecord;
+    [key: string]: unknown;
+  };
+  functionCall?: unknown;
+  [key: string]: unknown;
+}
+
+interface RoutingTurnLike {
+  parts?: ToolResponsePartLike[];
+  [key: string]: unknown;
+}
+
+interface StepRoleDiagnostics {
+  hasLastToolResponses: boolean;
+  lastToolCount: number;
+  lastToolNames: string[];
+  lastToolOutputChars: number;
+  lastTurnHadError: boolean;
+  hasSchemaOrValidationErr: boolean;
+  hasDeepLogicOrSecurityErr: boolean;
+  hasCodeExecOrPatch: boolean;
+  recentErrorRounds: number;
+  totalToolCalls: number;
+}
+
+interface StepRoleInfoLike {
+  stepRole?: string;
+  recommendedTier?: string;
+  allowDowngrade?: boolean;
+  forceEscalate?: boolean;
+  confidence?: number;
+  reason?: string;
+  diagnostics?: StepRoleDiagnostics;
+}
+
+interface CscrScoreLike {
+  model?: string;
+  cscrScore?: number;
+  [key: string]: unknown;
+}
+
+interface CscrDecisionLike {
+  selectedModel?: string;
+  modelScores?: CscrScoreLike[];
+  [key: string]: unknown;
+}
+
+interface PersistedArmLike {
+  A?: unknown[];
+  AInv?: unknown[];
+  b?: unknown[];
+  pulls?: number;
+  discountedPulls?: number;
+  successes?: number;
+  ewmaReward?: number;
+  ewmaErrorRate?: number;
+  ewmaLatencyMs?: number;
+  recent429Score?: number;
+  last429AtMs?: number;
+  lastUsedAtMs?: number;
+}
+
+interface PersistedPilotStateLike {
+  lambdaDual?: number;
+  ewmaBurnRatio?: number;
+  totalDecisions?: number;
+  proactiveDowngrades?: number;
+  lastDecision?: RouterRecord | null;
+  arms?: Record<string, PersistedArmLike>;
+}
+
+interface PersistedCscrStateLike {
+  totalRoutes?: number;
+  roleDistribution?: Record<string, unknown>;
+  prototypes?: Record<string, unknown>;
+  experiences?: Array<{
+    model?: string;
+    stepRole?: string;
+    z?: number[];
+    reward?: number;
+    ok?: boolean;
+    atMs?: number;
+  }>;
+}
+
 function toStringSet(raw: unknown): Set<string> {
   if (raw instanceof Set) return new Set<string>(raw);
   if (raw != null && typeof raw !== 'string' && typeof (raw as Iterable<string>)[Symbol.iterator] === 'function') {
@@ -11,7 +146,7 @@ function toStringSet(raw: unknown): Set<string> {
 
 
 // ============================================================================
-// Consolidated from src/research/agents/pilot-bandit-router.ts
+// PILOT + ParetoBandit quota-paced contextual bandit router (consolidated in cascade-routers.ts)
 // ============================================================================
 
 /**
@@ -38,7 +173,7 @@ export const DEFAULT_PILOT_ARMS: PilotArmDefinition[] = [
     tier: 'frontier',
     unitCost: 1.0,
     priorQuality: 0.94,
-    latencyPriorMs: 6500,
+    latencyPriorMs: 25000,
     supportsXHigh: true,
     isFallback: false,
   },
@@ -47,7 +182,7 @@ export const DEFAULT_PILOT_ARMS: PilotArmDefinition[] = [
     tier: 'flash',
     unitCost: 0.38,
     priorQuality: 0.81,
-    latencyPriorMs: 2800,
+    latencyPriorMs: 12000,
     supportsXHigh: false,
     isFallback: true,
   },
@@ -56,7 +191,7 @@ export const DEFAULT_PILOT_ARMS: PilotArmDefinition[] = [
     tier: 'flash',
     unitCost: 0.28,
     priorQuality: 0.76,
-    latencyPriorMs: 2300,
+    latencyPriorMs: 10000,
     supportsXHigh: false,
     isFallback: true,
   },
@@ -65,7 +200,7 @@ export const DEFAULT_PILOT_ARMS: PilotArmDefinition[] = [
     tier: 'flash_lite',
     unitCost: 0.14,
     priorQuality: 0.64,
-    latencyPriorMs: 1300,
+    latencyPriorMs: 1800,
     supportsXHigh: false,
     isFallback: true,
   },
@@ -97,7 +232,7 @@ export const DEFAULT_PILOT_CONFIG = {
   dailyPerKeyTotalSoftCap: 45,
 };
 
-function clamp(v: any, min: number, max: number, fallback = min): number {
+function clamp(v: unknown, min: number, max: number, fallback = min): number {
   const n = Number(v);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, n));
@@ -200,7 +335,8 @@ export function solveLinearSystem(A: number[], b: number[]): number[] {
       aug[col] = aug[pivotRow];
       aug[pivotRow] = tmp;
     }
-    const diag = Math.abs(aug[col][col]) < 1e-9 ? (aug[col][col] >= 0 ? 1e-9 : -1e-9) : aug[col][col];
+    const rawDiag = aug[col][col];
+    const diag = !Number.isFinite(rawDiag) || Math.abs(rawDiag) < 1e-9 ? (rawDiag < 0 ? -1e-9 : 1e-9) : rawDiag;
     for (let c = col; c <= n; c++) aug[col][c] /= diag;
     for (let r = 0; r < n; r++) {
       if (r === col) continue;
@@ -243,7 +379,7 @@ export function invertSpdMatrix(A: number[], dim: number, regLambda = 1.0): numb
       aug[col] = aug[pivotRow];
       aug[pivotRow] = tmp;
     }
-    if (Math.abs(aug[col][col]) < 1e-9) {
+    if (!Number.isFinite(aug[col][col]) || Math.abs(aug[col][col]) < 1e-9) {
       return makeIdentityMatrix(n, 1 / Math.max(1e-4, Number(regLambda) || 1.0));
     }
     const diag = aug[col][col];
@@ -332,8 +468,8 @@ export function computeQuotaPressureSnapshot({
   quotaToday = null,
   policy = DEFAULT_PILOT_CONFIG,
 }: {
-  quotaSummary?: any;
-  quotaToday?: any;
+  quotaSummary?: QuotaSummaryLike | null;
+  quotaToday?: QuotaTodayLike | null;
   policy?: Partial<typeof DEFAULT_PILOT_CONFIG>;
 } = {}): QuotaPressureSnapshot {
   const cfg = { ...DEFAULT_PILOT_CONFIG, ...(policy || {}) };
@@ -472,7 +608,19 @@ export function extractRoutingContextVector({
   quotaSummary = null,
   quotaToday = null,
   quotaPressureSnapshot = null,
-}: any = {}) {
+}: {
+  qbatFeatures?: QbatFeaturesLike | null;
+  taskQuery?: string;
+  round?: number;
+  isFinalSynthesis?: boolean;
+  hasToolResults?: boolean;
+  promptChars?: number;
+  toolCount?: number;
+  threadRole?: string;
+  quotaSummary?: QuotaSummaryLike | null;
+  quotaToday?: QuotaTodayLike | null;
+  quotaPressureSnapshot?: QuotaPressureSnapshot | null;
+} = {}) {
   const quotaSnap =
     quotaPressureSnapshot && typeof quotaPressureSnapshot.pressure === 'number'
       ? quotaPressureSnapshot
@@ -564,8 +712,8 @@ export function createPilotBanditRouter({
   config = {},
   armCatalog = DEFAULT_PILOT_ARMS,
 }: {
-  initialState?: any;
-  persistFn?: ((state: any) => void) | null;
+  initialState?: PersistedPilotStateLike | null;
+  persistFn?: ((state: RouterRecord) => void) | null;
   nowFn?: () => number;
   config?: Partial<typeof DEFAULT_PILOT_CONFIG>;
   armCatalog?: PilotArmDefinition[];
@@ -579,7 +727,7 @@ export function createPilotBanditRouter({
   let ewmaBurnRatio = 0.5;
   let totalDecisions = 0;
   let proactiveDowngrades = 0;
-  let lastDecision: any = null;
+  let lastDecision: RouterRecord | null = null;
 
   const arms = new Map<string, ArmState>();
 
@@ -620,7 +768,7 @@ export function createPilotBanditRouter({
   };
 
   const serialize = () => {
-    const serializedArms: Record<string, any> = {};
+    const serializedArms: RouterRecord = {};
     for (const [m, st] of arms.entries()) {
       serializedArms[m] = {
         model: st.model,
@@ -664,7 +812,7 @@ export function createPilotBanditRouter({
     }
   };
 
-  const loadState = (raw: any) => {
+  const loadState = (raw: PersistedPilotStateLike | null | undefined) => {
     if (!raw || typeof raw !== 'object') return;
     if (Number.isFinite(Number(raw.lambdaDual))) {
       lambdaDual = clamp(raw.lambdaDual, 0, cfg.maxDual, 0);
@@ -682,18 +830,18 @@ export function createPilotBanditRouter({
       lastDecision = { ...raw.lastDecision };
     }
     if (raw.arms && typeof raw.arms === 'object') {
-      for (const [m, savedArm] of Object.entries(raw.arms as Record<string, any>)) {
+      for (const [m, savedArm] of Object.entries(raw.arms)) {
         if (!savedArm || typeof savedArm !== 'object') continue;
         const target = getOrCreateArm(m);
         if (!target) continue;
         if (Array.isArray(savedArm.A) && savedArm.A.length === dim * dim) {
-          target.A = savedArm.A.map((v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0));
+          target.A = savedArm.A.map((v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0));
           target.AInv = invertSpdMatrix(target.A, dim, regLambda);
         } else if (Array.isArray(savedArm.AInv) && savedArm.AInv.length === dim * dim) {
-          target.AInv = savedArm.AInv.map((v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0));
+          target.AInv = savedArm.AInv.map((v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0));
         }
         if (Array.isArray(savedArm.b) && savedArm.b.length === dim) {
-          target.b = savedArm.b.map((v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0));
+          target.b = savedArm.b.map((v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0));
         }
         target.pulls = Math.max(0, Math.trunc(Number(savedArm.pulls || 0)));
         target.discountedPulls = Math.max(0, Number(savedArm.discountedPulls || 0));
@@ -712,12 +860,12 @@ export function createPilotBanditRouter({
 
   const scoreArm = (
     arm: ArmState,
-    ctx: any,
+    ctx: RoutingContextVectorResult,
     effectiveDual: number,
     quotaSnap: QuotaPressureSnapshot,
     now: number,
-    cscrScoreObj: any = null,
-    stepRoleInfo: any = null
+    cscrScoreObj: CscrScoreLike | null = null,
+    stepRoleInfo: StepRoleInfoLike | null = null
   ) => {
     const x: number[] = ctx.vector;
     const theta = matVec(arm.AInv, arm.b, dim);
@@ -799,7 +947,24 @@ export function createPilotBanditRouter({
     quotaToday = null,
     stepRoleInfo = null,
     cscrDecision = null,
-  }: any = {}) => {
+  }: {
+    primaryModel?: string;
+    fallbackModels?: string[];
+    skippedModels?: Iterable<string> | null;
+    routingContext?: RoutingContextVectorResult | null;
+    qbatFeatures?: QbatFeaturesLike | null;
+    taskQuery?: string;
+    round?: number;
+    isFinalSynthesis?: boolean;
+    hasToolResults?: boolean;
+    promptChars?: number;
+    toolCount?: number;
+    threadRole?: string;
+    quotaSummary?: QuotaSummaryLike | null;
+    quotaToday?: QuotaTodayLike | null;
+    stepRoleInfo?: StepRoleInfoLike | null;
+    cscrDecision?: CscrDecisionLike | null;
+  } = {}) => {
     const now = nowFn();
     const skipSet = toStringSet(skippedModels);
 
@@ -847,7 +1012,7 @@ export function createPilotBanditRouter({
     const effectiveDual = clamp(Math.max(lambdaDual, instantaneousDual), 0, cfg.maxDual, 0);
     const knapsackBudget = Number(clamp(1.0 - 0.85 * qP, 0.14, 1.0, 1.0).toFixed(3));
 
-    const cscrMap = new Map<string, any>();
+    const cscrMap = new Map<string, CscrScoreLike>();
     if (Array.isArray(cscrDecision?.modelScores)) {
       for (const item of cscrDecision.modelScores) {
         if (item?.model) cscrMap.set(item.model, item);
@@ -931,7 +1096,7 @@ export function createPilotBanditRouter({
         : stepRoleInfo?.forceEscalate
           ? 'router_r1_error_escalation'
           : roleRequiresFrontier
-            ? `router_r1_${stepRoleInfo.stepRole}`
+            ? `router_r1_${stepRoleInfo?.stepRole || 'general_reasoning'}`
             : 'reserve_frontier_high_hardness';
     } else if (roleProactiveSubtaskDelegation && cscrDecision?.selectedModel && !primaryDegraded) {
       const cscrTop = cscrDecision.selectedModel;
@@ -942,7 +1107,7 @@ export function createPilotBanditRouter({
           ...scored.filter(s => s.model !== cscrTop).sort((a, b) => b.scalarizedScore - a.scalarizedScore),
         ];
       }
-      decisionReason = `router_r1_cscr_${stepRoleInfo.stepRole}`;
+      decisionReason = `router_r1_cscr_${stepRoleInfo?.stepRole || 'general_reasoning'}`;
     } else if (primaryHealthy && !primaryDegraded && !quotaSnap.isTight && qP < 0.35 && effectiveDual < 0.35) {
       ordered = [
         ...scored.filter(s => s.model === primaryModel),
@@ -1020,7 +1185,25 @@ export function createPilotBanditRouter({
     quotaToday = null,
     unitCost = null,
     qualityScore = null,
-  }: any = {}) => {
+  }: {
+    model: string;
+    ok?: boolean;
+    status?: number;
+    err?: { status?: number; statusCode?: number; message?: string } | Error | null;
+    latencyMs?: number;
+    round?: number;
+    isFinalSynthesis?: boolean;
+    hasToolResults?: boolean;
+    promptChars?: number;
+    taskQuery?: string;
+    qbatFeatures?: QbatFeaturesLike | null;
+    routingContext?: RoutingContextVectorResult | null;
+    contextVector?: number[] | null;
+    quotaSummary?: QuotaSummaryLike | null;
+    quotaToday?: QuotaTodayLike | null;
+    unitCost?: number | null;
+    qualityScore?: number | null;
+  }) => {
     const arm = getOrCreateArm(model);
     if (!arm) return null;
 
@@ -1046,10 +1229,14 @@ export function createPilotBanditRouter({
             });
 
     const x: number[] = ctx.vector;
-    const statusCode = Number(status || err?.status || err?.statusCode || (ok ? 200 : 500));
+    const errRec = err && typeof err === 'object' ? (err as { status?: number; statusCode?: number; message?: string }) : null;
+    const statusCode = Number(status || errRec?.status || errRec?.statusCode || (ok ? 200 : 500));
     const is429OrOverload = !ok && (statusCode === 429 || statusCode === 503 || statusCode === 504 || /429|resource_exhausted|quota|overload|timeout/i.test(String(err?.message || '')));
 
-    const latMs = Math.max(50, Number(latencyMs) || arm.ewmaLatencyMs || arm.latencyPriorMs);
+    const rawLat = Number(latencyMs);
+    const latMs = Number.isFinite(rawLat) && rawLat > 0
+      ? clamp(rawLat, 50, 3_600_000, arm.ewmaLatencyMs)
+      : clamp(arm.ewmaLatencyMs || arm.latencyPriorMs, 50, 3_600_000, 2500);
     const latTerm = clamp(1 - latMs / Math.max(1000, cfg.latencyScaleMs), 0.1, 1.0, 0.7);
     let reward: number;
     if (typeof qualityScore === 'number' && Number.isFinite(qualityScore)) {
@@ -1078,7 +1265,7 @@ export function createPilotBanditRouter({
     if (ok) arm.successes += 1;
     arm.ewmaReward = clamp((1 - ewmaAlpha) * arm.ewmaReward + ewmaAlpha * reward, 0, 1, arm.ewmaReward);
     arm.ewmaErrorRate = clamp((1 - ewmaAlpha) * arm.ewmaErrorRate + ewmaAlpha * (ok ? 0 : 1), 0, 1, 0);
-    arm.ewmaLatencyMs = Math.max(100, (1 - ewmaAlpha) * arm.ewmaLatencyMs + ewmaAlpha * latMs);
+    arm.ewmaLatencyMs = clamp((1 - ewmaAlpha) * arm.ewmaLatencyMs + ewmaAlpha * latMs, 100, 3_600_000, latMs);
     arm.lastUsedAtMs = now;
 
     if (is429OrOverload) {
@@ -1110,7 +1297,7 @@ export function createPilotBanditRouter({
   };
 
   const getTelemetry = () => {
-    const armSummary: Record<string, any> = {};
+    const armSummary: RouterRecord = {};
     for (const [m, st] of arms.entries()) {
       armSummary[m] = {
         tier: st.tier,
@@ -1166,7 +1353,7 @@ export function createPilotBanditRouter({
 
 
 // ============================================================================
-// Consolidated from src/research/agents/router-r1-cscr.ts
+// Router-R1 & CSCR cost-aware contrastive router (consolidated in cascade-routers.ts)
 // ============================================================================
 
 /**
@@ -1214,7 +1401,7 @@ export const DEFAULT_CSCR_CONFIG = {
   protoLearningRate: 0.14,
 };
 
-function clampCscr(v: any, min: number, max: number, fallback = min): number {
+function clampCscr(v: unknown, min: number, max: number, fallback = min): number {
   const n = Number(v);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, n));
@@ -1245,24 +1432,25 @@ export function cosineSimilarity(a: number[], b: number[]): number {
 /**
  * Extract recent tool response diagnostics from conversation turns.
  */
-export function inspectLastTurnToolSignals(activeContents: any[] = []) {
+export function inspectLastTurnToolSignals(activeContents: RoutingTurnLike[] = []) {
   const turns = Array.isArray(activeContents) ? activeContents : [];
-  let lastToolResponses: any[] = [];
+  let lastToolResponses: ToolResponsePartLike[] = [];
   let recentErrorRounds = 0;
   let totalToolCalls = 0;
 
   for (let idx = turns.length - 1; idx >= 0; idx--) {
     const turn = turns[idx];
     const parts = Array.isArray(turn?.parts) ? turn.parts : [];
-    const fnResps = parts.filter((p: any) => Boolean(p?.functionResponse));
-    const fnCalls = parts.filter((p: any) => Boolean(p?.functionCall));
+    const fnResps = parts.filter((p: ToolResponsePartLike) => Boolean(p?.functionResponse));
+    const fnCalls = parts.filter((p: ToolResponsePartLike) => Boolean(p?.functionCall));
     totalToolCalls += fnCalls.length;
     if (fnResps.length > 0) {
       if (idx === turns.length - 1) {
         lastToolResponses = fnResps;
       }
-      const hadError = fnResps.some((p: any) => {
-        const resObj = p?.functionResponse?.response?.result ?? p?.functionResponse?.response;
+      const hadError = fnResps.some((p: ToolResponsePartLike) => {
+        const resp = p?.functionResponse?.response;
+        const resObj = (resp && 'result' in resp ? resp.result : resp) as RouterRecord | undefined;
         return Boolean(
           resObj &&
           (resObj.error ||
@@ -1287,7 +1475,7 @@ export function inspectLastTurnToolSignals(activeContents: any[] = []) {
     const fr = part?.functionResponse || {};
     const toolName = String(fr.name || '').trim();
     if (toolName) lastToolNames.push(toolName);
-    const resObj = fr.response?.result ?? fr.response ?? {};
+    const resObj = (fr.response?.result ?? fr.response ?? {}) as RouterRecord;
     let serializedLen = 0;
     try {
       serializedLen = JSON.stringify(resObj).length;
@@ -1347,14 +1535,31 @@ export function classifyRoundStepRole({
   isFinalSynthesis = false,
   toolDeclarations = [],
   threadRole = 'worker',
-}: any = {}) {
+}: {
+  round?: number;
+  activeContents?: RoutingTurnLike[];
+  traceSteps?: Array<{ status?: string; round?: number; [key: string]: unknown }>;
+  taskQuery?: string;
+  qbatFeatures?: QbatFeaturesLike | null;
+  isFinalSynthesis?: boolean;
+  toolDeclarations?: unknown[];
+  threadRole?: string;
+} = {}) {
   const cleanRound = Math.max(0, Math.round(Number(round || 0)));
   const cleanRole = String(threadRole || 'worker').toLowerCase();
   const qLower = String(taskQuery || '').toLowerCase();
   const diag = inspectLastTurnToolSignals(activeContents);
 
   const recentTraceErrs = Array.isArray(traceSteps)
-    ? traceSteps.slice(-4).filter((t: any) => t?.status === 'error').length
+    ? traceSteps
+        .slice(-4)
+        .filter((t: { status?: string; round?: number }) => {
+          if (t?.status !== 'error') return false;
+          if (diag.lastTurnHadError && Number.isFinite(Number(t?.round)) && Number(t.round) === cleanRound - 1) {
+            return false;
+          }
+          return true;
+        }).length
     : 0;
   const totalRecentErrs = diag.recentErrorRounds + recentTraceErrs;
 
@@ -1471,7 +1676,17 @@ export function encodeStepPromptContrastive({
   toolCount = 0,
   quotaPressure = 0,
   diagnostics = null,
-}: any = {}): number[] {
+}: {
+  stepRole?: string;
+  round?: number;
+  taskQuery?: string;
+  qbatFeatures?: QbatFeaturesLike | null;
+  isFinalSynthesis?: boolean;
+  promptChars?: number;
+  toolCount?: number;
+  quotaPressure?: number;
+  diagnostics?: StepRoleDiagnostics | null;
+} = {}): number[] {
   const qLower = String(taskQuery || '').toLowerCase();
   const vec = new Array<number>(CSCR_DIM).fill(0);
 
@@ -1530,8 +1745,8 @@ export function createCscrRouter({
   config = {},
   armCatalog = DEFAULT_PILOT_ARMS,
 }: {
-  initialState?: any;
-  persistFn?: ((state: any) => void) | null;
+  initialState?: PersistedCscrStateLike | null;
+  persistFn?: ((state: RouterRecord) => void) | null;
   nowFn?: () => number;
   config?: Partial<typeof DEFAULT_CSCR_CONFIG>;
   armCatalog?: PilotArmDefinition[];
@@ -1577,7 +1792,7 @@ export function createCscrRouter({
     }
   };
 
-  const loadState = (raw: any) => {
+  const loadState = (raw: PersistedCscrStateLike | null | undefined) => {
     if (!raw || typeof raw !== 'object') return;
     if (Number.isFinite(Number(raw.totalRoutes))) {
       totalRoutes = Math.max(0, Math.trunc(Number(raw.totalRoutes)));
@@ -1646,7 +1861,22 @@ export function createCscrRouter({
     quotaPressure = 0,
     threadRole = 'worker',
     toolDeclarations = [],
-  }: any = {}) => {
+  }: {
+    primaryModel?: string;
+    fallbackModels?: string[];
+    skippedModels?: Iterable<string> | null;
+    stepRoleInfo?: StepRoleInfoLike | null;
+    round?: number;
+    activeContents?: RoutingTurnLike[];
+    taskQuery?: string;
+    qbatFeatures?: QbatFeaturesLike | null;
+    isFinalSynthesis?: boolean;
+    promptChars?: number;
+    toolCount?: number;
+    quotaPressure?: number;
+    threadRole?: string;
+    toolDeclarations?: unknown[];
+  } = {}) => {
     const t0 = nowFn();
     const roleMeta =
       stepRoleInfo ||
@@ -1684,7 +1914,8 @@ export function createCscrRouter({
     }
     if (!candidates.length && primaryModel) candidates.push(primaryModel);
 
-    const k = Math.max(1, Math.min(16, cfg.kNeighbors));
+    const rawK = Number(cfg.kNeighbors);
+    const k = Number.isFinite(rawK) ? Math.max(1, Math.min(16, Math.round(rawK))) : 5;
     const neighborList = experiences
       .map(ex => ({
         ...ex,
@@ -1743,7 +1974,8 @@ export function createCscrRouter({
       scored.length >= 2 ? Number((scored[0].cscrScore - scored[1].cscrScore).toFixed(4)) : 1.0;
 
     totalRoutes += 1;
-    roleDistribution[roleMeta.stepRole] = (roleDistribution[roleMeta.stepRole] || 0) + 1;
+    const roleKey = String(roleMeta.stepRole || STEP_ROLES.GENERAL_REASONING);
+    roleDistribution[roleKey] = (roleDistribution[roleKey] || 0) + 1;
 
     return {
       selectedModel,
@@ -1770,7 +2002,14 @@ export function createCscrRouter({
     ok = true,
     latencyMs = 0,
     qualityScore = null,
-  }: any = {}) => {
+  }: {
+    model: string;
+    zPrompt?: number[] | null;
+    stepRole?: string;
+    ok?: boolean;
+    latencyMs?: number;
+    qualityScore?: number | null;
+  }) => {
     const cleanModel = String(model || '').trim();
     if (!cleanModel) return null;
     const proto = getOrInitPrototype(cleanModel);

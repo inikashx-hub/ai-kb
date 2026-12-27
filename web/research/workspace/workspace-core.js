@@ -2,7 +2,7 @@ import { DEFAULT_SBI_PO_SLOTS, MAX_PACK_SLOTS, normalizePackSlot } from "../stud
 import { bytesToBase64Url, utf8ToBytes } from "./duet-core.js";
 import { mergeToolSources } from "../studio/project-helpers.js";
 // ============================================================================
-// Consolidated from src/research/workspace/workspace-token-helpers.ts
+// Workspace token helpers (consolidated in workspace-core.ts)
 // ============================================================================
 export const WORKSPACE_SLOTS = DEFAULT_SBI_PO_SLOTS;
 export function sanitizeAccessToken(rawToken = '') {

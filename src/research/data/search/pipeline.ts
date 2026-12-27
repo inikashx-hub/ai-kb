@@ -79,7 +79,7 @@ import {
 
 
 // ============================================================================
-// Consolidated from src/research/data/search/fde-stage1.ts
+// FDE stage-1 retrieval helpers (consolidated in pipeline.ts)
 // ============================================================================
 
 // Stage-1 shard router: Multi-facet MUVERA FDE, O(1) Entity Bridge, k-truss 1-hop graph expansion, and QBAT budget sizing.

@@ -3,9 +3,37 @@ export * from "./cascade-routers.js";
 export declare const DEFAULT_PRIMARY_TEXT_MODEL = "gemini-4-hydrogen";
 export declare const DEFAULT_FALLBACK_TEXT_MODELS: string[];
 export declare const FREE_TEXT_MODELS: string[];
+export declare const INTERACTIVE_FAST_TEXT_MODELS: string[];
+export declare const DEFAULT_INTERACTIVE_ATTEMPT_TIMEOUT_MS = 12000;
+export declare const DEFAULT_FRONTIER_ATTEMPT_TIMEOUT_MS = 35000;
+export declare const MIN_THINKING_OUTPUT_TOKENS = 256;
+export declare function getInteractiveFastPathModels(skippedModels?: Set<string> | Iterable<string>): string[];
 export declare function isFreeTierGeminiModel(model: string): boolean;
 export declare function isVertexExpressKey(apiKey: string): boolean;
 export declare function resolveThinkingLevelForModel(requestedLevel: string, model: string): string;
+export declare function resolveThinkingPolicyForModel(requestedLevel: string, model: string): {
+    requestedLevel: string;
+    effectiveLevel: string;
+    adjusted: boolean;
+    reason: string;
+};
+/**
+ * Guard against thinking-token starvation on short outputs (e.g., maxOutputTokens: 16 returning text: "").
+ * For short MINIMAL/LOW classifier or probe calls on Flash/Flash-Lite, disables thinking budget (0).
+ * Otherwise enforces a minimum output token floor so visible answer tokens are not starved.
+ */
+export declare function resolveThinkingConfigForModel({ requestedLevel, model, maxOutputTokens, shortTask, }?: {
+    requestedLevel?: string;
+    model?: string;
+    maxOutputTokens?: number;
+    shortTask?: boolean;
+}): {
+    thinkingLevel: string;
+    thinkingBudget?: number;
+    maxOutputTokens?: number;
+    adjusted: boolean;
+    reason: string;
+};
 export declare function collectGeminiApiKeys(env?: Record<string, unknown>): string[];
 export declare function unwrapGeminiError(err: unknown): {
     code: number;
@@ -28,6 +56,7 @@ export interface CascadeAttemptStep {
     delayMs: number;
     proactiveRouted?: boolean;
     requestedPrimaryModel?: string;
+    [key: string]: unknown;
 }
 export interface BuildTextModelAttemptSequenceOptions {
     keys?: string[];
@@ -39,8 +68,9 @@ export interface BuildTextModelAttemptSequenceOptions {
     skippedModels?: Set<string> | Iterable<string>;
     cooldownPairs?: Set<string> | Iterable<string>;
     disabledKeys?: Set<number> | Iterable<number>;
+    retrySingleKeyPrimary?: boolean;
 }
-export declare function buildTextModelAttemptSequence({ keys, workerOffset, preferredKeyIndex, primaryModel, fallbackModels, fallbackModel, skippedModels, cooldownPairs, disabledKeys, }?: BuildTextModelAttemptSequenceOptions): CascadeAttemptStep[];
+export declare function buildTextModelAttemptSequence({ keys, workerOffset, preferredKeyIndex, primaryModel, fallbackModels, fallbackModel, skippedModels, cooldownPairs, disabledKeys, retrySingleKeyPrimary, }?: BuildTextModelAttemptSequenceOptions): CascadeAttemptStep[];
 export declare function findNextCascadeIndex(attempts: CascadeAttemptStep[], currentPos: number, err: unknown, failedKeyIndices?: Set<number> | number[] | null): number;
 /**
  * Stateful cooldown tracker designed to persist via SQLite `runtime_kv_state`
@@ -98,6 +128,8 @@ export declare function createCooldownTracker({ initialState, persistFn, nowFn, 
     recordFailure: (step: CascadeAttemptStep, err: unknown, remainingAttempts?: CascadeAttemptStep[], requestDisabledKeys?: Set<number> | null) => void;
 };
 export interface PlanProactiveCascadeOptions extends BuildTextModelAttemptSequenceOptions {
+    routingMode?: 'auto' | 'deterministic' | 'adaptive';
+    latencyMode?: 'default' | 'interactive';
     banditRouter?: ReturnType<typeof import('./cascade-routers.js').createPilotBanditRouter> | null;
     cscrRouter?: ReturnType<typeof createCscrRouter> | null;
     enableStepRoleRouting?: boolean;
@@ -129,9 +161,33 @@ interface CascadeRoutingDecisionShape {
     [key: string]: unknown;
 }
 /**
- * Proactive PILOT + ParetoBandit Cascade Planner.
+ * Lean single-user deterministic cascade policy (replaces online LinUCB/CSCR math on hot path).
+ * - Preserves frontier/primary for final synthesis, planning, code tasks, or error recovery (unless quota is nearly exhausted).
+ * - Routes routine intermediate tool-output/JSON parsing rounds to the fast fallback when available.
  */
-export declare function planProactiveModelCascade({ keys, workerOffset, preferredKeyIndex, primaryModel, fallbackModels, fallbackModel, skippedModels, cooldownPairs, disabledKeys, banditRouter, cscrRouter, enableStepRoleRouting, routingContext, qbatFeatures, taskQuery, round, isFinalSynthesis, hasToolResults, promptChars, toolCount, threadRole, quotaSummary, quotaToday, activeContents, traceSteps, toolDeclarations, }?: PlanProactiveCascadeOptions): {
+export declare function selectDeterministicModelCascade({ primaryModel, fallbackModels, skippedModels, round, isFinalSynthesis, hasToolResults, quotaPressure, stepRole, hasErrorSignal, latencyMode, }: {
+    primaryModel?: string;
+    fallbackModels?: string[];
+    skippedModels?: unknown;
+    round?: number;
+    isFinalSynthesis?: boolean;
+    hasToolResults?: boolean;
+    quotaPressure?: number;
+    stepRole?: string | null;
+    hasErrorSignal?: boolean;
+    latencyMode?: 'default' | 'interactive';
+}): {
+    selectedModel: string;
+    orderedModels: string[];
+    switchedFromPrimary: boolean;
+    decisionReason: string;
+    stepRole: string;
+    quotaPressure: number;
+};
+/**
+ * Proactive Cascade Planner (supports deterministic single-user policy or optional bandit/CSCR routers).
+ */
+export declare function planProactiveModelCascade({ keys, workerOffset, preferredKeyIndex, primaryModel, fallbackModels, fallbackModel, skippedModels, cooldownPairs, disabledKeys, routingMode, latencyMode, banditRouter, cscrRouter, enableStepRoleRouting, routingContext, qbatFeatures, taskQuery, round, isFinalSynthesis, hasToolResults, promptChars, toolCount, threadRole, quotaSummary, quotaToday, activeContents, traceSteps, toolDeclarations, }?: PlanProactiveCascadeOptions): {
     selectedModel: string;
     requestedPrimaryModel: string;
     orderedModels: string[];
@@ -273,12 +329,12 @@ export declare function planProactiveModelCascade({ keys, workerOffset, preferre
         };
     } | null;
     cscrDecision: {
-        selectedModel: any;
+        selectedModel: string;
         orderedModels: string[];
         switchedFromPrimary: boolean;
-        stepRole: any;
-        recommendedTier: any;
-        reason: any;
+        stepRole: string | undefined;
+        recommendedTier: string | undefined;
+        reason: string | undefined;
         zPrompt: number[];
         margin: number;
         neighborCount: number;

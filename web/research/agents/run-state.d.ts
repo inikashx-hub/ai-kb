@@ -29,26 +29,72 @@ export declare function normalizeRunState(raw?: string): string;
 export declare function isTerminalRunState(state?: string): boolean;
 export declare function isPausedRunState(state?: string): boolean;
 export declare function canTransitionRunState(fromState?: string, toState?: string): boolean;
-export declare function clampMaxRunSteps(raw: any, fallback?: number): number;
-export declare function clampSliceRounds(raw: any, fallback?: number): number;
+export interface RunHeartbeatTarget {
+    status?: string;
+    heartbeatMs?: number | string;
+    heartbeat_ms?: number | string;
+    updatedAtMs?: number | string;
+    updated_at_ms?: number | string;
+}
+export interface RunHeartbeatOptions {
+    nowMs?: number;
+    staleAfterMs?: number | string | null;
+    hasActiveController?: boolean;
+    hasScheduledSlice?: boolean;
+}
+export interface RunQueueCandidate {
+    status?: string;
+    queueSeq?: number | string | null;
+    queue_seq?: number | string | null;
+    updatedAtMs?: number | string | null;
+    updated_at_ms?: number | string | null;
+    createdAt?: string | number | null;
+    created_at?: string | number | null;
+    [key: string]: unknown;
+}
+export interface RunSlicePlanInput {
+    currentRound?: number | string;
+    maxSteps?: number | string;
+    sliceRounds?: number | string;
+    roundsExecutedInSlice?: number;
+}
+export interface RunStepRecordInput {
+    seq?: number | string;
+    kind?: string;
+    round?: number | string;
+    toolName?: string;
+    name?: string;
+    status?: string;
+    summary?: string;
+    durationMs?: number | string;
+    createdAt?: string;
+}
+export declare function clampMaxRunSteps(raw: unknown, fallback?: number): number;
+export declare function clampSliceRounds(raw: unknown, fallback?: number): number;
 /**
  * Determine whether a run marked `running` should be considered orphaned
  * after an isolate eviction, crash, or stale heartbeat.
+ *
+ * Passing a finite numeric `staleAfterMs <= 0` intentionally acts as a
+ * force-stale override (used by Worker DO `onBoot` orphan reaping) when
+ * no active controller or scheduled slice is attached.
  */
-export declare function isRunStaleHeartbeat(run?: any, { nowMs, staleAfterMs, hasActiveController, hasScheduledSlice, }?: any): boolean;
+export declare function isRunStaleHeartbeat(run?: RunHeartbeatTarget | null | undefined, { nowMs, staleAfterMs, hasActiveController, hasScheduledSlice, }?: RunHeartbeatOptions): boolean;
 /**
  * Select waiting runs to admit into active execution slots in FIFO order,
  * prioritizing crash-recovered `paused_resumable` runs ahead of fresh `queued` runs.
  */
-export declare function selectRunnableQueueCandidates(runs?: any[], { maxConcurrent }?: any): {
+export declare function selectRunnableQueueCandidates<T extends RunQueueCandidate = RunQueueCandidate>(runs?: T[], { maxConcurrent }?: {
+    maxConcurrent?: number | string | null;
+}): {
     activeCount: number;
     availableSlots: number;
-    selected: any[];
+    selected: T[];
 };
 /**
  * Determine whether another execution slice should be scheduled or budget is exhausted.
  */
-export declare function planNextRunSlice({ currentRound, maxSteps, sliceRounds, roundsExecutedInSlice, }?: any): {
+export declare function planNextRunSlice({ currentRound, maxSteps, sliceRounds, roundsExecutedInSlice, }?: RunSlicePlanInput): {
     shouldContinue: boolean;
     pauseForSlice: boolean;
     reason: string;
@@ -63,7 +109,7 @@ export declare function planNextRunSlice({ currentRound, maxSteps, sliceRounds, 
     maxSteps: number;
     roundsInNextSlice: number;
 };
-export declare function normalizeRunStepRecord(raw?: any, fallbackSeq?: number): {
+export declare function normalizeRunStepRecord(raw?: RunStepRecordInput | null | undefined, fallbackSeq?: number): {
     seq: number;
     kind: string;
     round: number;

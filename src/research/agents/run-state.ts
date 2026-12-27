@@ -86,13 +86,58 @@ export function canTransitionRunState(fromState = 'queued', toState = 'running')
   return Boolean(allowed && allowed.has(to));
 }
 
-export function clampMaxRunSteps(raw: any, fallback = DEFAULT_MAX_RUN_STEPS): number {
+export interface RunHeartbeatTarget {
+  status?: string;
+  heartbeatMs?: number | string;
+  heartbeat_ms?: number | string;
+  updatedAtMs?: number | string;
+  updated_at_ms?: number | string;
+}
+
+export interface RunHeartbeatOptions {
+  nowMs?: number;
+  staleAfterMs?: number | string | null;
+  hasActiveController?: boolean;
+  hasScheduledSlice?: boolean;
+}
+
+export interface RunQueueCandidate {
+  status?: string;
+  queueSeq?: number | string | null;
+  queue_seq?: number | string | null;
+  updatedAtMs?: number | string | null;
+  updated_at_ms?: number | string | null;
+  createdAt?: string | number | null;
+  created_at?: string | number | null;
+  [key: string]: unknown;
+}
+
+export interface RunSlicePlanInput {
+  currentRound?: number | string;
+  maxSteps?: number | string;
+  sliceRounds?: number | string;
+  roundsExecutedInSlice?: number;
+}
+
+export interface RunStepRecordInput {
+  seq?: number | string;
+  kind?: string;
+  round?: number | string;
+  toolName?: string;
+  name?: string;
+  status?: string;
+  summary?: string;
+  durationMs?: number | string;
+  createdAt?: string;
+}
+
+export function clampMaxRunSteps(raw: unknown, fallback = DEFAULT_MAX_RUN_STEPS): number {
   const num = Number(raw);
   if (!Number.isFinite(num)) return fallback;
   return Math.max(4, Math.min(MAX_ALLOWED_RUN_STEPS, Math.round(num)));
 }
 
-export function clampSliceRounds(raw: any, fallback = DEFAULT_RUN_SLICE_ROUNDS): number {
+export function clampSliceRounds(raw: unknown, fallback = DEFAULT_RUN_SLICE_ROUNDS): number {
   const num = Number(raw);
   if (!Number.isFinite(num)) return fallback;
   return Math.max(1, Math.min(8, Math.round(num)));
@@ -101,23 +146,43 @@ export function clampSliceRounds(raw: any, fallback = DEFAULT_RUN_SLICE_ROUNDS):
 /**
  * Determine whether a run marked `running` should be considered orphaned
  * after an isolate eviction, crash, or stale heartbeat.
+ *
+ * Passing a finite numeric `staleAfterMs <= 0` intentionally acts as a
+ * force-stale override (used by Worker DO `onBoot` orphan reaping) when
+ * no active controller or scheduled slice is attached.
  */
 export function isRunStaleHeartbeat(
-  run: any = {},
+  run: RunHeartbeatTarget | null | undefined = {},
   {
     nowMs = Date.now(),
     staleAfterMs = DEFAULT_STALE_HEARTBEAT_MS,
     hasActiveController = false,
     hasScheduledSlice = false,
-  }: any = {}
+  }: RunHeartbeatOptions = {}
 ): boolean {
   if (normalizeRunState(run?.status) !== 'running') return false;
   if (hasActiveController) return false;
   if (hasScheduledSlice) return false;
-  if (staleAfterMs !== undefined && staleAfterMs !== null && Number(staleAfterMs) <= 0) {
-    return true;
+  const hasExplicitStaleMs =
+    staleAfterMs !== undefined &&
+    staleAfterMs !== null &&
+    (typeof staleAfterMs !== 'string' || staleAfterMs.trim() !== '');
+  if (hasExplicitStaleMs) {
+    const parsedStaleMs = Number(staleAfterMs);
+    if (Number.isFinite(parsedStaleMs) && parsedStaleMs <= 0) {
+      return true;
+    }
   }
-  const lastBeat = Number(run?.heartbeatMs || run?.heartbeat_ms || run?.updatedAtMs || run?.updated_at_ms || 0);
+  const beatCandidates = [run?.heartbeatMs, run?.heartbeat_ms, run?.updatedAtMs, run?.updated_at_ms];
+  let lastBeat = 0;
+  for (const rawBeat of beatCandidates) {
+    if (rawBeat === undefined || rawBeat === null || rawBeat === '') continue;
+    const n = Number(rawBeat);
+    if (Number.isFinite(n) && n > 0) {
+      lastBeat = n;
+      break;
+    }
+  }
   if (!lastBeat) return true;
   return nowMs - lastBeat >= Math.max(1000, Number(staleAfterMs) || DEFAULT_STALE_HEARTBEAT_MS);
 }
@@ -126,9 +191,9 @@ export function isRunStaleHeartbeat(
  * Select waiting runs to admit into active execution slots in FIFO order,
  * prioritizing crash-recovered `paused_resumable` runs ahead of fresh `queued` runs.
  */
-export function selectRunnableQueueCandidates(
-  runs: any[] = [],
-  { maxConcurrent = DEFAULT_MAX_CONCURRENT_RUNS }: any = {}
+export function selectRunnableQueueCandidates<T extends RunQueueCandidate = RunQueueCandidate>(
+  runs: T[] = [],
+  { maxConcurrent = DEFAULT_MAX_CONCURRENT_RUNS }: { maxConcurrent?: number | string | null } = {}
 ) {
   const parsedMax =
     typeof maxConcurrent === 'number' || (typeof maxConcurrent === 'string' && maxConcurrent.trim() !== '')
@@ -139,8 +204,8 @@ export function selectRunnableQueueCandidates(
     : DEFAULT_MAX_CONCURRENT_RUNS;
   const list = Array.isArray(runs) ? runs : [];
   let activeCount = 0;
-  const resumable: any[] = [];
-  const queued: any[] = [];
+  const resumable: T[] = [];
+  const queued: T[] = [];
 
   for (const r of list) {
     const st = normalizeRunState(r?.status);
@@ -155,27 +220,35 @@ export function selectRunnableQueueCandidates(
 
   const availableSlots = Math.max(0, cap - activeCount);
   if (availableSlots <= 0) {
-    return { activeCount, availableSlots: 0, selected: [] };
+    return { activeCount, availableSlots: 0, selected: [] as T[] };
   }
 
-  const readSeq = (r: any): number | null => {
+  const readSeq = (r: T): number | null => {
     const raw = r?.queueSeq ?? r?.queue_seq;
     if (raw === undefined || raw === null || raw === '') return null;
     const n = Number(raw);
     return Number.isFinite(n) ? n : null;
   };
-  const readTs = (r: any): number => {
+  const readTs = (r: T): number => {
     const rawNum = r?.updatedAtMs ?? r?.updated_at_ms;
     if (rawNum !== undefined && rawNum !== null && rawNum !== '') {
       const n = Number(rawNum);
       if (Number.isFinite(n)) return n;
     }
-    const createdStr = String(r?.createdAt || r?.created_at || '').trim();
+    const rawCreated = r?.createdAt ?? r?.created_at;
+    if (typeof rawCreated === 'number' && Number.isFinite(rawCreated)) {
+      return rawCreated;
+    }
+    const createdStr = String(rawCreated || '').trim();
     if (!createdStr) return 0;
+    const directNum = Number(createdStr);
+    if (Number.isFinite(directNum) && /^\d{10,16}$/.test(createdStr)) {
+      return directNum;
+    }
     const parsed = Date.parse(createdStr);
     return Number.isFinite(parsed) ? parsed : 0;
   };
-  const byOrderAsc = (a: any, b: any) => {
+  const byOrderAsc = (a: T, b: T) => {
     const seqA = readSeq(a);
     const seqB = readSeq(b);
     if (seqA !== null && seqB !== null) {
@@ -204,9 +277,14 @@ export function planNextRunSlice({
   maxSteps = DEFAULT_MAX_RUN_STEPS,
   sliceRounds = DEFAULT_RUN_SLICE_ROUNDS,
   roundsExecutedInSlice = 0,
-}: any = {}) {
+}: RunSlicePlanInput = {}) {
   const clampedMax = clampMaxRunSteps(maxSteps);
-  const nextRound = Math.max(0, Number(currentRound) || 0);
+  const parsedRound = Number(currentRound);
+  const nextRound = parsedRound === Infinity
+    ? clampedMax
+    : Number.isFinite(parsedRound)
+      ? Math.max(0, Math.round(parsedRound))
+      : 0;
   if (nextRound >= clampedMax) {
     return {
       shouldContinue: false,
@@ -238,7 +316,7 @@ export function planNextRunSlice({
   };
 }
 
-export function normalizeRunStepRecord(raw: any = {}, fallbackSeq = 1) {
+export function normalizeRunStepRecord(raw: RunStepRecordInput | null | undefined = {}, fallbackSeq = 1) {
   const obj = raw && typeof raw === 'object' ? raw : {};
   const rawSeq = Number(obj.seq ?? fallbackSeq);
   const seq = Number.isFinite(rawSeq) ? Math.max(1, Math.round(rawSeq)) : 1;

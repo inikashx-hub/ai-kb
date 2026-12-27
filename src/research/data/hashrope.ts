@@ -531,7 +531,7 @@ export function computeRopeStats(
 
 
 // ============================================================================
-// Consolidated from src/research/data/feavl.ts
+// FEAVL document revision store (consolidated in hashrope.ts)
 // ============================================================================
 
 /**

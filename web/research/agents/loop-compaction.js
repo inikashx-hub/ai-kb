@@ -187,26 +187,19 @@ export function buildOutcomeErrorSignature(toolName = '', result = null) {
  * consecutively across the sliding window of the last `windowRounds` rounds,
  * or formed a period-2 / period-3 call-sequence cycle (arXiv:2511.10650).
  */
-export function evaluateRepeatToolCalls({ history = [], calls = [], windowRounds = DEFAULT_REPEAT_WINDOW_ROUNDS, threshold = DEFAULT_REPEAT_THRESHOLD, enableCycleDetection = true, } = {}) {
-    const win = Math.max(2, Math.min(8, Number(windowRounds) || DEFAULT_REPEAT_WINDOW_ROUNDS));
-    const reqCount = Math.max(2, Math.min(win, Number(threshold) || DEFAULT_REPEAT_THRESHOLD));
-    const prevHistory = normalizeRepeatHistory(history, win);
-    const prevCycleHistory = normalizeRepeatHistory(history, Math.max(win, DEFAULT_CYCLE_WINDOW_ROUNDS));
-    const currentSigs = [];
-    const toolNameBySig = new Map();
-    for (const fc of Array.isArray(calls) ? calls : []) {
-        const toolName = String(fc?.name || fc?.toolName || '').trim();
-        if (!toolName)
-            continue;
-        const sig = buildToolCallSignature(toolName, fc?.args || {});
-        currentSigs.push(sig);
-        toolNameBySig.set(sig, toolName);
-    }
-    const nextHistory = [...prevHistory, Array.from(new Set(currentSigs))].slice(-win);
+function evaluateRepeatToolCallsCore({ prevHistory, prevCycleHistory, currentSigs, toolNameBySig, win, reqCount, enableCycleDetection = true, }) {
+    const uniqueCurSigs = currentSigs.length > 1 ? Array.from(new Set(currentSigs)) : currentSigs;
+    const nextHistory = [...prevHistory, uniqueCurSigs].slice(-win);
     const counts = new Map();
     for (const roundSet of nextHistory) {
-        for (const sig of new Set(roundSet)) {
+        if (roundSet.length === 1) {
+            const sig = roundSet[0];
             counts.set(sig, (counts.get(sig) || 0) + 1);
+        }
+        else {
+            for (const sig of new Set(roundSet)) {
+                counts.set(sig, (counts.get(sig) || 0) + 1);
+            }
         }
     }
     let matchedSig = '';
@@ -254,6 +247,31 @@ export function evaluateRepeatToolCalls({ history = [], calls = [], windowRounds
         nextHistory,
         promptMessage: '',
     };
+}
+export function evaluateRepeatToolCalls({ history = [], calls = [], windowRounds = DEFAULT_REPEAT_WINDOW_ROUNDS, threshold = DEFAULT_REPEAT_THRESHOLD, enableCycleDetection = true, } = {}) {
+    const win = Math.max(2, Math.min(8, Number(windowRounds) || DEFAULT_REPEAT_WINDOW_ROUNDS));
+    const reqCount = Math.max(2, Math.min(win, Number(threshold) || DEFAULT_REPEAT_THRESHOLD));
+    const prevHistory = normalizeRepeatHistory(history, win);
+    const prevCycleHistory = normalizeRepeatHistory(history, Math.max(win, DEFAULT_CYCLE_WINDOW_ROUNDS));
+    const currentSigs = [];
+    const toolNameBySig = new Map();
+    for (const fc of Array.isArray(calls) ? calls : []) {
+        const toolName = String(fc?.name || fc?.toolName || '').trim();
+        if (!toolName)
+            continue;
+        const sig = buildToolCallSignature(toolName, fc?.args || {});
+        currentSigs.push(sig);
+        toolNameBySig.set(sig, toolName);
+    }
+    return evaluateRepeatToolCallsCore({
+        prevHistory,
+        prevCycleHistory,
+        currentSigs,
+        toolNameBySig,
+        win,
+        reqCount,
+        enableCycleDetection,
+    });
 }
 function normalizeOutcomeErrorHistory(rawErrors, stagnationCap = DEFAULT_ERROR_STAGNATION_THRESHOLD) {
     const cap = Math.max(2, Math.min(8, Number(stagnationCap) || DEFAULT_ERROR_STAGNATION_THRESHOLD));
@@ -313,32 +331,49 @@ export function createRepeatCallDetector({ windowRounds = DEFAULT_REPEAT_WINDOW_
     let history = normalizeRepeatHistory(seedHistory, windowRounds);
     let cycleHistory = normalizeRepeatHistory(seedCycle, cycleCap);
     let outcomeErrorHistory = normalizeOutcomeErrorHistory(initialState?.outcomeErrorHistory, stagnationCap);
+    const win = Math.max(2, Math.min(8, Number(windowRounds) || DEFAULT_REPEAT_WINDOW_ROUNDS));
+    const reqCount = Math.max(2, Math.min(win, Number(threshold) || DEFAULT_REPEAT_THRESHOLD));
+    const historyCap = Math.max(1, Math.min(10, Number(windowRounds) || DEFAULT_REPEAT_WINDOW_ROUNDS));
     return {
         checkAndRecord(calls = []) {
-            const verdict = evaluateRepeatToolCalls({
-                history: cycleHistory,
-                calls,
-                windowRounds,
-                threshold,
+            const currentSigs = [];
+            const toolNameBySig = new Map();
+            const callList = Array.isArray(calls) ? calls : [];
+            for (let i = 0; i < callList.length; i++) {
+                const fc = callList[i];
+                const toolName = String(fc?.name || fc?.toolName || '').trim();
+                if (!toolName)
+                    continue;
+                const sig = buildToolCallSignature(toolName, fc?.args || {});
+                currentSigs.push(sig);
+                toolNameBySig.set(sig, toolName);
+            }
+            const verdict = evaluateRepeatToolCallsCore({
+                prevHistory: history,
+                prevCycleHistory: cycleHistory,
+                currentSigs,
+                toolNameBySig,
+                win,
+                reqCount,
                 enableCycleDetection,
             });
-            const curSigs = Array.from(new Set((Array.isArray(calls) ? calls : [])
-                .map(fc => {
-                const name = String(fc?.name || fc?.toolName || '').trim();
-                return name ? buildToolCallSignature(name, fc?.args || {}) : '';
-            })
-                .filter(Boolean)));
-            history = [...history, curSigs].slice(-Math.max(1, Math.min(10, Number(windowRounds) || DEFAULT_REPEAT_WINDOW_ROUNDS)));
-            cycleHistory = [...cycleHistory, curSigs].slice(-cycleCap);
+            const curSigs = currentSigs.length > 1 ? Array.from(new Set(currentSigs)) : currentSigs;
+            history.push(curSigs);
+            if (history.length > historyCap)
+                history = history.slice(-historyCap);
+            cycleHistory.push(curSigs);
+            if (cycleHistory.length > cycleCap)
+                cycleHistory = cycleHistory.slice(-cycleCap);
+            const nextHistory = history.map(r => r.slice());
             if (verdict.repeated) {
-                return { ...verdict, nextHistory: history.map(r => [...r]) };
+                return { ...verdict, nextHistory };
             }
             if (enableErrorStagnation !== false && outcomeErrorHistory.length >= stagnationCap) {
                 const recentErrors = outcomeErrorHistory.slice(-stagnationCap);
                 const targetSig = recentErrors[0].errorSig;
                 const targetTool = recentErrors[0].toolName;
                 const allSameError = targetSig !== '' && recentErrors.every(e => e.errorSig === targetSig && e.toolName === targetTool);
-                const callsSameTool = (Array.isArray(calls) ? calls : []).some(fc => String(fc?.name || fc?.toolName || '').trim().toLowerCase() === targetTool);
+                const callsSameTool = callList.some(fc => String(fc?.name || fc?.toolName || '').trim().toLowerCase() === targetTool);
                 if (allSameError && callsSameTool) {
                     return {
                         repeated: true,
@@ -347,12 +382,12 @@ export function createRepeatCallDetector({ windowRounds = DEFAULT_REPEAT_WINDOW_
                         toolName: targetTool,
                         signature: targetSig,
                         count: stagnationCap,
-                        nextHistory: history.map(r => [...r]),
+                        nextHistory,
                         promptMessage: `Stopped stagnant loop: "${targetTool}" failed with the same error across ${stagnationCap} consecutive rounds despite changing arguments. Review the last error or try a different tool/approach.`,
                     };
                 }
             }
-            return { ...verdict, nextHistory: history.map(r => [...r]) };
+            return { ...verdict, nextHistory };
         },
         recordOutcome(calls = [], responseParts = []) {
             const entries = [];
@@ -1173,8 +1208,8 @@ function extractTriageInspection(item, idx = 0) {
  *  - EVIDENCE: failing test stack traces, compiler/LSP diagnostics, diffs (decomposed to structured records)
  *  - EPHEMERAL: raw glob/grep/read dumps, routine listings & chatter (offloaded to DTOC pointers)
  */
-export function classifyKnowledgeTriageTier(item, idx = 0) {
-    const info = extractTriageInspection(item, idx);
+export function classifyKnowledgeTriageTier(item, idx = 0, precomputedInspection = null) {
+    const info = precomputedInspection || extractTriageInspection(item, idx);
     // Untrusted external payloads can NEVER elevate to INVARIANT even via spoofed tags/rules text.
     if (info.isUntrusted) {
         if (item?.tier === 'EVIDENCE' || info.failedResponse || TRIAGE_EVIDENCE_TEXT_RE.test(info.text)) {
@@ -1316,8 +1351,8 @@ export function formatStructuredFailureRecord(record, maxChars = 600) {
  * Deterministically decompose a noisy EVIDENCE payload (test failure stack trace,
  * TypeScript/LSP diagnostic, diff, or failed command output) into a compact StructuredFailureRecord.
  */
-export function decomposeEvidenceToRecord(item, { maxChars = 600, toolNameHint = '' } = {}) {
-    const info = extractTriageInspection(item, 0);
+export function decomposeEvidenceToRecord(item, { maxChars = 600, toolNameHint = '', inspection = null, } = {}) {
+    const info = inspection || extractTriageInspection(item, 0);
     const rawText = String(info.text || '');
     const toolName = info.primaryTool || String(toolNameHint || '').trim() || 'workspace';
     const lowerTool = toolName.toLowerCase();
@@ -1497,11 +1532,11 @@ function itemTextHasNonCallText(item) {
  */
 export function applyKnowledgeTriageToTurns(turns = [], { dtocState = null, workspaceId = 'default', runId = '', round = 0, turnOffset = 0, ephemeralOffloadMinBytes = 256, maxEvidenceChars = 600, nextIdFn = null, offloadEphemeral = true, } = {}) {
     const list = Array.isArray(turns) ? turns : [];
+    const inspections = list.map((t, i) => extractTriageInspection(t, i + turnOffset));
     const classifications = list.map((t, i) => ({
-        ...classifyKnowledgeTriageTier(t, i + turnOffset),
+        ...classifyKnowledgeTriageTier(t, i + turnOffset, inspections[i]),
         idx: i,
     }));
-    const inspections = list.map((t, i) => extractTriageInspection(t, i + turnOffset));
     // Unify call <-> response pairs for INVARIANT (e.g. model calls code_plan -> user receives code_plan response)
     for (let i = 0; i < list.length; i++) {
         if (classifications[i].tier !== KNOWLEDGE_TRIAGE_TIERS.INVARIANT || classifications[i].isUntrusted) {
@@ -1548,6 +1583,7 @@ export function applyKnowledgeTriageToTurns(turns = [], { dtocState = null, work
             evidenceRecords.push(decomposeEvidenceToRecord(list[i], {
                 maxChars: maxEvidenceChars,
                 toolNameHint: cls.toolName,
+                inspection: inspections[i],
             }));
         }
         else {

@@ -5,7 +5,7 @@ import { assessMemoryPoisoningRisk, } from "../../security/security-core.js";
 import { LIBOS_GENESIS_EVIDENCE_HASH, bindMemoryProvenanceSync, endorseLibOsArtifact, isPrivilegedTrustRole, verifyArtifactProvenanceSync, } from "../../security/security-core.js";
 import { formatProjectSourcePromptHeader, makeThreadUid, normalizeMemoryEntries, parseTagAttrs, } from "../project-helpers.js";
 // ============================================================================
-// Consolidated from src/research/studio/project/context-artifacts.ts
+// Context artifacts & memory helpers (consolidated in artifacts-memory.ts)
 // ============================================================================
 /**
  * Project context assembly, artifact parsing, sandbox srcdoc/bridge validation,

@@ -1018,7 +1018,7 @@ export function evaluateProgentToolCall(
 
 
 // ============================================================================
-// Consolidated from src/research/security/financial-policy.ts
+// Financial guardrail policy (consolidated in progent-policy.ts)
 // ============================================================================
 
 /**

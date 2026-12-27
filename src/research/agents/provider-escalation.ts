@@ -43,10 +43,13 @@ export interface PartialTrajectorySignals {
   growingStackTrace: boolean;
   filesTouchedCount: number;
   filesTouched: string[];
+  filesReadCount?: number;
+  filesRead?: string[];
 }
 
 export interface GeminiContentPart {
   text?: string;
+  inlineData?: { mimeType?: string; data?: string };
   functionCall?: { id?: string; name?: string; args?: Record<string, unknown> };
   functionResponse?: { id?: string; name?: string; response?: Record<string, unknown> };
 }
@@ -226,6 +229,91 @@ function lowercaseSchemaTypes(schema: unknown): unknown {
   return out;
 }
 
+function sanitizeAnthropicMessages(
+  rawMessages: Array<{ role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }>
+): Array<{ role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }> {
+  const mergeAdjacent = (
+    msgs: Array<{ role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }>
+  ) => {
+    const out: Array<{ role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }> = [];
+    for (const msg of msgs) {
+      const blocks = Array.isArray(msg.content) ? msg.content.filter(Boolean) : [];
+      if (!blocks.length) continue;
+      const last = out[out.length - 1];
+      if (last && last.role === msg.role) {
+        last.content.push(...blocks);
+      } else {
+        out.push({ role: msg.role, content: [...blocks] });
+      }
+    }
+    return out;
+  };
+
+  let current = mergeAdjacent(rawMessages);
+  for (let pass = 0; pass < 3; pass += 1) {
+    let changed = false;
+    const nextList: Array<{ role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }> = [];
+    for (let i = 0; i < current.length; i += 1) {
+      const msg = current[i];
+      if (msg.role === 'assistant') {
+        const nextMsg = current[i + 1];
+        const nextResultIds = new Set(
+          nextMsg?.role === 'user'
+            ? nextMsg.content
+                .filter(b => b.type === 'tool_result' && b.tool_use_id)
+                .map(b => String(b.tool_use_id))
+            : []
+        );
+        const filtered = msg.content.filter(b => {
+          if (b.type === 'tool_use') {
+            const keep = nextResultIds.has(String(b.id || ''));
+            if (!keep) changed = true;
+            return keep;
+          }
+          return true;
+        });
+        if (filtered.length > 0) {
+          nextList.push({ role: 'assistant', content: filtered });
+        } else {
+          changed = true;
+        }
+      } else {
+        const prevMsg = current[i - 1];
+        const prevToolUseIds = new Set(
+          prevMsg?.role === 'assistant'
+            ? prevMsg.content
+                .filter(b => b.type === 'tool_use' && b.id)
+                .map(b => String(b.id))
+            : []
+        );
+        const seenToolResultIds = new Set<string>();
+        const transformed = msg.content.map(b => {
+          if (b.type === 'tool_result') {
+            const tid = String(b.tool_use_id || '');
+            if (!tid || !prevToolUseIds.has(tid) || seenToolResultIds.has(tid)) {
+              changed = true;
+              const rawText = typeof b.content === 'string' ? b.content : JSON.stringify(b.content ?? {});
+              return { type: 'text', text: rawText || `[tool_result:${tid}]` };
+            }
+            seenToolResultIds.add(tid);
+          }
+          return b;
+        });
+        if (transformed.length > 0) {
+          nextList.push({ role: 'user', content: transformed });
+        }
+      }
+    }
+    current = mergeAdjacent(nextList);
+    if (!changed) break;
+  }
+
+  if (current.length > 0 && current[0].role !== 'user') {
+    current.unshift({ role: 'user', content: [{ type: 'text', text: 'Continue task.' }] });
+  }
+  return current;
+}
+
 export function toAnthropicMessagesPayload(opts: {
   model: string;
   contents?: GeminiTurn[];
@@ -233,17 +321,17 @@ export function toAnthropicMessagesPayload(opts: {
   toolDeclarations?: ToolDeclarationLike[];
   maxTokens?: number;
 }) {
-  const messages: Array<{ role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }> = [];
+  const rawMessages: Array<{ role: 'user' | 'assistant'; content: Array<Record<string, unknown>> }> = [];
   const callIdQueue: string[] = [];
   const usedResponseIds = new Set<string>();
   let seq = 0;
 
   const pushMsg = (role: 'user' | 'assistant', block: Record<string, unknown>) => {
-    const last = messages[messages.length - 1];
+    const last = rawMessages[rawMessages.length - 1];
     if (last && last.role === role) {
       last.content.push(block);
     } else {
-      messages.push({ role, content: [block] });
+      rawMessages.push({ role, content: [block] });
     }
   };
 
@@ -252,6 +340,25 @@ export function toAnthropicMessagesPayload(opts: {
     for (const part of Array.isArray(turn?.parts) ? turn.parts : []) {
       if (typeof part?.text === 'string' && part.text.length > 0) {
         pushMsg(role, { type: 'text', text: part.text });
+      }
+      if (part?.inlineData && typeof part.inlineData === 'object') {
+        const inline = part.inlineData as Record<string, unknown>;
+        const data = typeof inline.data === 'string' ? inline.data : '';
+        const mimeType = typeof inline.mimeType === 'string' && inline.mimeType ? inline.mimeType : 'image/png';
+        if (data) {
+          if (role === 'user' && mimeType.startsWith('image/')) {
+            pushMsg('user', {
+              type: 'image',
+              source: {
+                type: 'base64',
+                media_type: mimeType,
+                data,
+              },
+            });
+          } else {
+            pushMsg(role, { type: 'text', text: `[inline media: ${mimeType}]` });
+          }
+        }
       } else if (part?.functionCall?.name) {
         seq += 1;
         const id = String(part.functionCall.id || `toolu_${seq}`);
@@ -291,10 +398,12 @@ export function toAnthropicMessagesPayload(opts: {
     }
   }
 
+  const messages = sanitizeAnthropicMessages(rawMessages);
+
   const tools = (Array.isArray(opts.toolDeclarations) ? opts.toolDeclarations : [])
-    .filter(d => d && d.name)
+    .filter(d => Boolean(d && typeof d.name === 'string' && d.name.trim()))
     .map(d => ({
-      name: String(d.name),
+      name: String(d.name).trim(),
       description: String(d.description || ''),
       input_schema: (lowercaseSchemaTypes(d.parameters || { type: 'object', properties: {} }) as Record<string, unknown>),
     }));
@@ -327,14 +436,16 @@ export function fromAnthropicResponse(json: Record<string, unknown> = {}) {
       parts.push({ text: b.text });
     } else if (b?.type === 'tool_use' && typeof b.name === 'string') {
       const id = String(b.id || `tu_${functionCalls.length + 1}`);
-      const args = (b.input && typeof b.input === 'object' ? b.input : {}) as Record<string, unknown>;
+      const args = (b.input && typeof b.input === 'object' && !Array.isArray(b.input) ? b.input : {}) as Record<string, unknown>;
       functionCalls.push({ id, name: b.name, args });
       parts.push({ functionCall: { id, name: b.name, args } });
     }
   }
   const usage = (json.usage && typeof json.usage === 'object' ? json.usage : {}) as Record<string, unknown>;
-  const input = Number(usage.input_tokens || 0);
-  const output = Number(usage.output_tokens || 0);
+  const rawIn = Number(usage.input_tokens ?? 0);
+  const rawOut = Number(usage.output_tokens ?? 0);
+  const input = Number.isFinite(rawIn) && rawIn > 0 ? Math.round(rawIn) : 0;
+  const output = Number.isFinite(rawOut) && rawOut > 0 ? Math.round(rawOut) : 0;
   const text = texts.join('');
   return {
     text,
@@ -354,23 +465,54 @@ export function toOpenAiChatPayload(opts: {
   systemInstruction?: string;
   toolDeclarations?: ToolDeclarationLike[];
 }) {
-  const messages: Array<Record<string, unknown>> = [];
+  const rawMessages: Array<Record<string, unknown>> = [];
   if (opts.systemInstruction) {
-    messages.push({ role: 'system', content: opts.systemInstruction });
+    rawMessages.push({ role: 'system', content: opts.systemInstruction });
   }
   const callIdQueue: string[] = [];
   const usedResponseIds = new Set<string>();
   let seq = 0;
 
+  const buildContentValue = (
+    textBuf: string[],
+    imageBlocks: Array<Record<string, unknown>>
+  ): string | Array<Record<string, unknown>> => {
+    if (!imageBlocks.length) {
+      return textBuf.join('\n');
+    }
+    const contentArr: Array<Record<string, unknown>> = [];
+    if (textBuf.length) {
+      contentArr.push({ type: 'text', text: textBuf.join('\n') });
+    }
+    contentArr.push(...imageBlocks);
+    return contentArr;
+  };
+
   for (const turn of Array.isArray(opts.contents) ? opts.contents : []) {
     const parts = Array.isArray(turn?.parts) ? turn.parts : [];
     const role = turn?.role === 'model' ? 'assistant' : 'user';
     const textBuf: string[] = [];
+    const imageBlocks: Array<Record<string, unknown>> = [];
     const toolCalls: Array<Record<string, unknown>> = [];
 
     for (const part of parts) {
       if (typeof part?.text === 'string' && part.text.length > 0) {
         textBuf.push(part.text);
+      }
+      if (part?.inlineData && typeof part.inlineData === 'object') {
+        const inline = part.inlineData as Record<string, unknown>;
+        const data = typeof inline.data === 'string' ? inline.data : '';
+        const mimeType = typeof inline.mimeType === 'string' && inline.mimeType ? inline.mimeType : 'image/png';
+        if (data) {
+          if (role === 'user' && mimeType.startsWith('image/')) {
+            imageBlocks.push({
+              type: 'image_url',
+              image_url: { url: `data:${mimeType};base64,${data}` },
+            });
+          } else {
+            textBuf.push(`[inline media: ${mimeType}]`);
+          }
+        }
       } else if (part?.functionCall?.name) {
         seq += 1;
         const id = String(part.functionCall.id || `call_${seq}`);
@@ -384,9 +526,10 @@ export function toOpenAiChatPayload(opts: {
           },
         });
       } else if (part?.functionResponse?.name) {
-        if (textBuf.length) {
-          messages.push({ role, content: textBuf.join('\n') });
+        if (textBuf.length || imageBlocks.length) {
+          rawMessages.push({ role, content: buildContentValue(textBuf, imageBlocks) });
           textBuf.length = 0;
+          imageBlocks.length = 0;
         }
         const explicitId = String(part.functionResponse.id || '').trim();
         let id = explicitId;
@@ -407,7 +550,7 @@ export function toOpenAiChatPayload(opts: {
         }
         usedResponseIds.add(id);
         const rawResp = part.functionResponse.response;
-        messages.push({
+        rawMessages.push({
           role: 'tool',
           tool_call_id: id,
           content: typeof rawResp === 'string' ? rawResp : JSON.stringify(rawResp ?? {}),
@@ -415,22 +558,55 @@ export function toOpenAiChatPayload(opts: {
       }
     }
     if (toolCalls.length > 0) {
-      messages.push({
+      rawMessages.push({
         role: 'assistant',
         ...(textBuf.length ? { content: textBuf.join('\n') } : { content: null }),
         tool_calls: toolCalls,
       });
-    } else if (textBuf.length > 0) {
-      messages.push({ role, content: textBuf.join('\n') });
+    } else if (textBuf.length > 0 || imageBlocks.length > 0) {
+      rawMessages.push({ role, content: buildContentValue(textBuf, imageBlocks) });
+    }
+  }
+
+  // Strip dangling assistant tool_calls lacking contiguous following role:'tool' responses
+  const messages: Array<Record<string, unknown>> = [];
+  const validToolCallIds = new Set<string>();
+  for (let i = 0; i < rawMessages.length; i += 1) {
+    const msg = rawMessages[i];
+    if (msg.role === 'assistant' && Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) {
+      const respondedIds = new Set<string>();
+      for (let j = i + 1; j < rawMessages.length && rawMessages[j]?.role === 'tool'; j += 1) {
+        const tid = String(rawMessages[j].tool_call_id || '');
+        if (tid) respondedIds.add(tid);
+      }
+      const matchedCalls = (msg.tool_calls as Array<Record<string, unknown>>).filter(tc =>
+        respondedIds.has(String(tc.id || ''))
+      );
+      if (matchedCalls.length > 0) {
+        for (const tc of matchedCalls) validToolCallIds.add(String(tc.id || ''));
+        messages.push({ ...msg, tool_calls: matchedCalls });
+      } else if (typeof msg.content === 'string' && msg.content.length > 0) {
+        messages.push({ role: 'assistant', content: msg.content });
+      }
+    } else if (msg.role === 'tool') {
+      const tid = String(msg.tool_call_id || '');
+      if (tid && validToolCallIds.has(tid)) {
+        validToolCallIds.delete(tid);
+        messages.push(msg);
+      } else {
+        messages.push({ role: 'user', content: String(msg.content || '') });
+      }
+    } else {
+      messages.push(msg);
     }
   }
 
   const tools = (Array.isArray(opts.toolDeclarations) ? opts.toolDeclarations : [])
-    .filter(d => d && d.name)
+    .filter(d => Boolean(d && typeof d.name === 'string' && d.name.trim()))
     .map(d => ({
       type: 'function',
       function: {
-        name: String(d.name),
+        name: String(d.name).trim(),
         description: String(d.description || ''),
         parameters: (lowercaseSchemaTypes(d.parameters || { type: 'object', properties: {} }) as Record<string, unknown>),
       },
@@ -490,9 +666,13 @@ export function fromOpenAiResponse(json: Record<string, unknown> = {}) {
     parts.push({ functionCall: parsedCall });
   }
   const usage = (json.usage && typeof json.usage === 'object' ? json.usage : {}) as Record<string, unknown>;
-  const input = Number(usage.prompt_tokens || 0);
-  const output = Number(usage.completion_tokens || 0);
-  const total = Number(usage.total_tokens || input + output);
+  const rawIn = Number(usage.prompt_tokens ?? 0);
+  const rawOut = Number(usage.completion_tokens ?? 0);
+  const input = Number.isFinite(rawIn) && rawIn > 0 ? Math.round(rawIn) : 0;
+  const output = Number.isFinite(rawOut) && rawOut > 0 ? Math.round(rawOut) : 0;
+  const sum = input + output;
+  const parsedTotal = usage.total_tokens !== undefined && usage.total_tokens !== null ? Number(usage.total_tokens) : sum;
+  const total = Number.isFinite(parsedTotal) && (parsedTotal > 0 || (parsedTotal === 0 && sum === 0)) ? Math.round(parsedTotal) : sum;
   return {
     text,
     functionCalls,
@@ -623,6 +803,10 @@ export function extractPartialTrajectorySignals(input: {
   let failingTests = false;
   const stackSizes: number[] = [];
   const touched = new Set<string>();
+  const readSet = new Set<string>();
+  const isMutatingFileTool = (name: string): boolean =>
+    /^(?:code_edit_file|code_write_file|code_apply_patch|code_delete_file|code_rename_file|vm_write_file|ws_drive_update_file|ws_drive_create_file)$/i.test(name) ||
+    /(?:_edit_|_write_|_patch_|_delete_|_rename_)/i.test(name);
 
   for (const turn of contents) {
     for (const part of Array.isArray(turn?.parts) ? turn.parts : []) {
@@ -630,7 +814,12 @@ export function extractPartialTrajectorySignals(input: {
       if (fc?.name) {
         const args = (fc.args && typeof fc.args === 'object' ? fc.args : {}) as Record<string, unknown>;
         if (typeof args.path === 'string' && args.path.trim()) {
-          touched.add(args.path.trim());
+          const p = args.path.trim();
+          if (isMutatingFileTool(fc.name)) {
+            touched.add(p);
+          } else {
+            readSet.add(p);
+          }
         }
         if (fc.name === 'code_apply_patch' && typeof args.patch === 'string') {
           for (const m of args.patch.matchAll(/\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+([^\r\n]+)/g)) {
@@ -664,6 +853,7 @@ export function extractPartialTrajectorySignals(input: {
   }
 
   const filesTouched = Array.from(touched);
+  const filesRead = Array.from(readSet);
   return {
     round,
     recentErrors,
@@ -673,6 +863,8 @@ export function extractPartialTrajectorySignals(input: {
     growingStackTrace,
     filesTouchedCount: filesTouched.length,
     filesTouched,
+    filesReadCount: filesRead.length,
+    filesRead,
   };
 }
 

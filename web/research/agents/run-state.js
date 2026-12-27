@@ -91,6 +91,10 @@ export function clampSliceRounds(raw, fallback = DEFAULT_RUN_SLICE_ROUNDS) {
 /**
  * Determine whether a run marked `running` should be considered orphaned
  * after an isolate eviction, crash, or stale heartbeat.
+ *
+ * Passing a finite numeric `staleAfterMs <= 0` intentionally acts as a
+ * force-stale override (used by Worker DO `onBoot` orphan reaping) when
+ * no active controller or scheduled slice is attached.
  */
 export function isRunStaleHeartbeat(run = {}, { nowMs = Date.now(), staleAfterMs = DEFAULT_STALE_HEARTBEAT_MS, hasActiveController = false, hasScheduledSlice = false, } = {}) {
     if (normalizeRunState(run?.status) !== 'running')
@@ -99,10 +103,26 @@ export function isRunStaleHeartbeat(run = {}, { nowMs = Date.now(), staleAfterMs
         return false;
     if (hasScheduledSlice)
         return false;
-    if (staleAfterMs !== undefined && staleAfterMs !== null && Number(staleAfterMs) <= 0) {
-        return true;
+    const hasExplicitStaleMs = staleAfterMs !== undefined &&
+        staleAfterMs !== null &&
+        (typeof staleAfterMs !== 'string' || staleAfterMs.trim() !== '');
+    if (hasExplicitStaleMs) {
+        const parsedStaleMs = Number(staleAfterMs);
+        if (Number.isFinite(parsedStaleMs) && parsedStaleMs <= 0) {
+            return true;
+        }
     }
-    const lastBeat = Number(run?.heartbeatMs || run?.heartbeat_ms || run?.updatedAtMs || run?.updated_at_ms || 0);
+    const beatCandidates = [run?.heartbeatMs, run?.heartbeat_ms, run?.updatedAtMs, run?.updated_at_ms];
+    let lastBeat = 0;
+    for (const rawBeat of beatCandidates) {
+        if (rawBeat === undefined || rawBeat === null || rawBeat === '')
+            continue;
+        const n = Number(rawBeat);
+        if (Number.isFinite(n) && n > 0) {
+            lastBeat = n;
+            break;
+        }
+    }
     if (!lastBeat)
         return true;
     return nowMs - lastBeat >= Math.max(1000, Number(staleAfterMs) || DEFAULT_STALE_HEARTBEAT_MS);
@@ -152,9 +172,17 @@ export function selectRunnableQueueCandidates(runs = [], { maxConcurrent = DEFAU
             if (Number.isFinite(n))
                 return n;
         }
-        const createdStr = String(r?.createdAt || r?.created_at || '').trim();
+        const rawCreated = r?.createdAt ?? r?.created_at;
+        if (typeof rawCreated === 'number' && Number.isFinite(rawCreated)) {
+            return rawCreated;
+        }
+        const createdStr = String(rawCreated || '').trim();
         if (!createdStr)
             return 0;
+        const directNum = Number(createdStr);
+        if (Number.isFinite(directNum) && /^\d{10,16}$/.test(createdStr)) {
+            return directNum;
+        }
         const parsed = Date.parse(createdStr);
         return Number.isFinite(parsed) ? parsed : 0;
     };
@@ -184,7 +212,12 @@ export function selectRunnableQueueCandidates(runs = [], { maxConcurrent = DEFAU
  */
 export function planNextRunSlice({ currentRound = 0, maxSteps = DEFAULT_MAX_RUN_STEPS, sliceRounds = DEFAULT_RUN_SLICE_ROUNDS, roundsExecutedInSlice = 0, } = {}) {
     const clampedMax = clampMaxRunSteps(maxSteps);
-    const nextRound = Math.max(0, Number(currentRound) || 0);
+    const parsedRound = Number(currentRound);
+    const nextRound = parsedRound === Infinity
+        ? clampedMax
+        : Number.isFinite(parsedRound)
+            ? Math.max(0, Math.round(parsedRound))
+            : 0;
     if (nextRound >= clampedMax) {
         return {
             shouldContinue: false,

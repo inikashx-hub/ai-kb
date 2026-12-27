@@ -35,49 +35,65 @@ export interface SelfHealingPersistedState {
         budgetRemainingTokens: number;
     };
 }
-export declare function isToolFailureResult(resultObj: any): boolean;
-export declare function classifyToolFailureDiagnostic({ toolName, args, result, schema, accessLevel, }?: {
-    toolName?: string;
-    args?: any;
-    result?: any;
-    schema?: any;
-    accessLevel?: 'read' | 'write' | string;
-}): {
+export interface JsonSchemaProperty {
+    type?: string;
+    items?: JsonSchemaProperty;
+    enum?: unknown[];
+    default?: unknown;
+    description?: string;
+    properties?: Record<string, JsonSchemaProperty>;
+    required?: string[];
+    additionalProperties?: boolean;
+    [key: string]: unknown;
+}
+export interface JsonSchemaLike extends JsonSchemaProperty {
+    parameters?: JsonSchemaProperty;
+}
+export interface ToolFailureDiagnostic {
     category: SelfHealingCategory;
     healable: boolean;
     terminalState: SelfHealingTerminalState;
     reason: string;
     compactError: string;
     httpStatus: number;
-    accessLevel: "read" | "write";
-};
-export declare function repairToolArgumentsFromSchema({ toolName: _toolName, args, schema, diagnostic: _diagnostic, allowStripUnknown, }?: {
-    toolName?: string;
-    args?: any;
-    schema?: any;
-    diagnostic?: any;
-    allowStripUnknown?: boolean;
-}): {
+    accessLevel: 'read' | 'write';
+}
+export interface ToolRepairResult {
     valid: boolean;
     repaired: boolean;
     argsChanged: boolean;
-    args: Record<string, any>;
+    args: Record<string, unknown>;
     changes: string[];
     missingRequired: string[];
     invalidFields: string[];
-};
+}
+export declare function isToolFailureResult(resultObj: unknown): boolean;
+export declare function classifyToolFailureDiagnostic({ toolName, args, result, schema: _schema, accessLevel, }?: {
+    toolName?: string;
+    args?: unknown;
+    result?: unknown;
+    schema?: JsonSchemaLike | null;
+    accessLevel?: 'read' | 'write' | string;
+}): ToolFailureDiagnostic;
+export declare function repairToolArgumentsFromSchema({ toolName: _toolName, args, schema, diagnostic: _diagnostic, allowStripUnknown, }?: {
+    toolName?: string;
+    args?: unknown;
+    schema?: JsonSchemaLike | null;
+    diagnostic?: Partial<ToolFailureDiagnostic> | null;
+    allowStripUnknown?: boolean;
+}): ToolRepairResult;
 export declare function estimateDiagnosticTokens({ toolName, args, err, schema, }?: {
     toolName?: string;
-    args?: any;
+    args?: unknown;
     err?: string;
-    schema?: any;
+    schema?: JsonSchemaLike | null;
 }): number;
 export declare function buildSchemaFirstDiagnosticEnvelope({ toolName, args, schema, diagnostic, repairResult, attempts, state, budgetRemainingTokens, connectorId, }?: {
     toolName?: string;
-    args?: any;
-    schema?: any;
-    diagnostic?: any;
-    repairResult?: any;
+    args?: unknown;
+    schema?: JsonSchemaLike | null;
+    diagnostic?: Partial<ToolFailureDiagnostic> | null;
+    repairResult?: Partial<ToolRepairResult> | null;
     attempts?: number;
     state?: SelfHealingTerminalState | string;
     budgetRemainingTokens?: number;
@@ -97,19 +113,21 @@ export declare function buildSchemaFirstDiagnosticEnvelope({ toolName, args, sch
         name: string;
         type: string;
         required: boolean;
-        enum?: any;
+        enum?: unknown[] | undefined;
+        truncatedEnumCount?: number | undefined;
         description?: string | undefined;
     }[];
+    truncatedPropertyCount: number;
     nextActionHint: string;
 };
-export declare function normalizeSelfHealingState(raw?: any): SelfHealingPersistedState;
+export declare function normalizeSelfHealingState(raw?: unknown): SelfHealingPersistedState;
 export declare function createSelfHealingController({ maxAttemptsPerCall, maxAttemptsPerRun, maxRepairTokenBudget, backoffMs, connectorDriftCircuitThreshold, initialState, }?: {
     maxAttemptsPerCall?: number;
     maxAttemptsPerRun?: number;
     maxRepairTokenBudget?: number;
     backoffMs?: number;
     connectorDriftCircuitThreshold?: number;
-    initialState?: any;
+    initialState?: Partial<SelfHealingPersistedState> | Record<string, unknown> | null;
 }): {
     canAttemptHeal({ callKey, connectorId, category, estimatedTokens, }?: {
         callKey?: string;
@@ -143,7 +161,7 @@ export declare function createSelfHealingController({ maxAttemptsPerCall, maxAtt
         schemaRefreshed?: boolean;
         verifiedOk?: boolean;
     }): void;
-    recordExhausted({ connectorId, category, }?: {
+    recordExhausted({ callKey, connectorId, category, }?: {
         toolName?: string;
         callKey?: string;
         connectorId?: string;

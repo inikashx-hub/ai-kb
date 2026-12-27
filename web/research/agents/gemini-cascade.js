@@ -12,7 +12,22 @@ export const FREE_TEXT_MODELS = [
     DEFAULT_PRIMARY_TEXT_MODEL,
     ...DEFAULT_FALLBACK_TEXT_MODELS,
 ];
-const XHIGH_CAPABLE_MODELS = new Set(['gemini-4-hydrogen']);
+export const INTERACTIVE_FAST_TEXT_MODELS = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-3.6-flash',
+    DEFAULT_PRIMARY_TEXT_MODEL,
+];
+export const DEFAULT_INTERACTIVE_ATTEMPT_TIMEOUT_MS = 12_000;
+export const DEFAULT_FRONTIER_ATTEMPT_TIMEOUT_MS = 35_000;
+export const MIN_THINKING_OUTPUT_TOKENS = 256;
+export function getInteractiveFastPathModels(skippedModels) {
+    const skip = toIterableSet(skippedModels);
+    const healthy = INTERACTIVE_FAST_TEXT_MODELS.filter(m => !skip.has(m));
+    return healthy.length > 0 ? healthy : [...INTERACTIVE_FAST_TEXT_MODELS];
+}
+const XHIGH_CAPABLE_MODELS = Object.freeze(['gemini-4-hydrogen']);
 export function isFreeTierGeminiModel(model) {
     const clean = String(model || '').trim().toLowerCase();
     return FREE_TEXT_MODELS.includes(clean);
@@ -27,18 +42,72 @@ export function isVertexExpressKey(apiKey) {
     return String(apiKey || '').trim().startsWith('AQ.');
 }
 export function resolveThinkingLevelForModel(requestedLevel, model) {
+    return resolveThinkingPolicyForModel(requestedLevel, model).effectiveLevel;
+}
+export function resolveThinkingPolicyForModel(requestedLevel, model) {
     const upper = String(requestedLevel || 'HIGH').trim().toUpperCase();
     const normalized = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'].includes(upper)
         ? upper
         : 'HIGH';
     const targetModel = String(model || '').trim();
-    if (normalized === 'XHIGH' && !XHIGH_CAPABLE_MODELS.has(targetModel)) {
-        return 'HIGH';
+    if (normalized === 'XHIGH' && !XHIGH_CAPABLE_MODELS.includes(targetModel)) {
+        return {
+            requestedLevel: normalized,
+            effectiveLevel: 'HIGH',
+            adjusted: true,
+            reason: 'xhigh_clamped_to_high',
+        };
     }
-    if (normalized === 'MINIMAL' && XHIGH_CAPABLE_MODELS.has(targetModel)) {
-        return 'LOW';
+    if (normalized === 'MINIMAL' && XHIGH_CAPABLE_MODELS.includes(targetModel)) {
+        return {
+            requestedLevel: normalized,
+            effectiveLevel: 'LOW',
+            adjusted: true,
+            reason: 'minimal_upgraded_to_low_for_frontier_model',
+        };
     }
-    return normalized;
+    return {
+        requestedLevel: normalized,
+        effectiveLevel: normalized,
+        adjusted: false,
+        reason: 'exact',
+    };
+}
+/**
+ * Guard against thinking-token starvation on short outputs (e.g., maxOutputTokens: 16 returning text: "").
+ * For short MINIMAL/LOW classifier or probe calls on Flash/Flash-Lite, disables thinking budget (0).
+ * Otherwise enforces a minimum output token floor so visible answer tokens are not starved.
+ */
+export function resolveThinkingConfigForModel({ requestedLevel = 'HIGH', model = DEFAULT_PRIMARY_TEXT_MODEL, maxOutputTokens, shortTask = false, } = {}) {
+    const policy = resolveThinkingPolicyForModel(requestedLevel, model);
+    const cleanModel = String(model || '').trim().toLowerCase();
+    const isFlashFamily = /flash/.test(cleanModel);
+    const rawMax = maxOutputTokens !== undefined && maxOutputTokens !== null ? Number(maxOutputTokens) : NaN;
+    const hasExplicitMax = Number.isFinite(rawMax) && rawMax > 0;
+    const isShortCall = shortTask || (hasExplicitMax && rawMax <= 64);
+    if (isShortCall && isFlashFamily && (policy.effectiveLevel === 'MINIMAL' || policy.effectiveLevel === 'LOW')) {
+        return {
+            thinkingLevel: policy.effectiveLevel,
+            thinkingBudget: 0,
+            ...(hasExplicitMax ? { maxOutputTokens: Math.round(rawMax) } : {}),
+            adjusted: true,
+            reason: 'thinking_disabled_for_short_flash_call',
+        };
+    }
+    if (hasExplicitMax && rawMax < MIN_THINKING_OUTPUT_TOKENS && policy.effectiveLevel !== 'MINIMAL') {
+        return {
+            thinkingLevel: policy.effectiveLevel,
+            maxOutputTokens: MIN_THINKING_OUTPUT_TOKENS,
+            adjusted: true,
+            reason: 'max_output_tokens_floored_for_thinking',
+        };
+    }
+    return {
+        thinkingLevel: policy.effectiveLevel,
+        ...(hasExplicitMax ? { maxOutputTokens: Math.round(rawMax) } : {}),
+        adjusted: policy.adjusted,
+        reason: policy.reason,
+    };
 }
 export function collectGeminiApiKeys(env = {}) {
     const src = env || {};
@@ -144,11 +213,11 @@ export function isModelWideOverloadError(err) {
     if (!err)
         return false;
     const { code, statusText, message, errName } = unwrapGeminiError(err);
-    if (code === 503 || code === 504 || errName === 'TimeoutError' || errName === 'AbortError') {
+    if (code === 503 || code === 504 || code === 20 || errName === 'TimeoutError' || errName === 'AbortError') {
         return true;
     }
     const combined = `${errName} ${statusText} ${message}`.toLowerCase();
-    return /(unavailable|high demand|spikes in demand|overloaded|timed out|timeout|service unavailable|deadline exceeded)/.test(combined);
+    return /(unavailable|high demand|spikes in demand|overloaded|timed out|timeout|aborted|service unavailable|deadline exceeded)/.test(combined);
 }
 export function isKeyAuthOrDisabledError(err) {
     if (!err)
@@ -184,7 +253,7 @@ function toIterableSet(raw) {
     }
     return new Set();
 }
-export function buildTextModelAttemptSequence({ keys = [], workerOffset = 0, preferredKeyIndex = 0, primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels, fallbackModel, skippedModels, cooldownPairs, disabledKeys, } = {}) {
+export function buildTextModelAttemptSequence({ keys = [], workerOffset = 0, preferredKeyIndex = 0, primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels, fallbackModel, skippedModels, cooldownPairs, disabledKeys, retrySingleKeyPrimary = true, } = {}) {
     const list = Array.isArray(keys) ? keys.filter(Boolean) : [];
     const n = list.length;
     if (!n)
@@ -220,27 +289,18 @@ export function buildTextModelAttemptSequence({ keys = [], workerOffset = 0, pre
         const active = healthy.concat(cooling);
         return active.length > 0 ? active : disabled;
     };
+    const cleanPrimaryModel = String(primaryModel || DEFAULT_PRIMARY_TEXT_MODEL).trim() || DEFAULT_PRIMARY_TEXT_MODEL;
     const attempts = [];
-    const primaryOrdered = orderKeysForModel(ordered, primaryModel);
+    const primaryOrdered = orderKeysForModel(ordered, cleanPrimaryModel);
     const primaryAttempts = [];
     for (let i = 0; i < primaryOrdered.length; i++) {
         primaryAttempts.push({
-            model: primaryModel,
+            model: cleanPrimaryModel,
             isFallbackModel: false,
             isFallback: false,
             idx: primaryOrdered[i].idx,
             apiKey: primaryOrdered[i].apiKey,
             delayMs: i === 0 ? 0 : 40,
-        });
-    }
-    if (n === 1) {
-        primaryAttempts.push({
-            model: primaryModel,
-            isFallbackModel: false,
-            isFallback: false,
-            idx: primaryOrdered[0].idx,
-            apiKey: primaryOrdered[0].apiKey,
-            delayMs: 350,
         });
     }
     let resolvedFallbacks;
@@ -254,7 +314,7 @@ export function buildTextModelAttemptSequence({ keys = [], workerOffset = 0, pre
         resolvedFallbacks = DEFAULT_FALLBACK_TEXT_MODELS;
     }
     const fallbackAttempts = [];
-    const seenModels = new Set([primaryModel]);
+    const seenModels = new Set([cleanPrimaryModel]);
     for (const rawModel of resolvedFallbacks) {
         const model = String(rawModel || '').trim();
         if (!model || seenModels.has(model) || skipSet.has(model))
@@ -272,7 +332,17 @@ export function buildTextModelAttemptSequence({ keys = [], workerOffset = 0, pre
             });
         }
     }
-    const shouldSkipPrimary = skipSet.has(primaryModel) && fallbackAttempts.length > 0;
+    if (n === 1 && (retrySingleKeyPrimary || fallbackAttempts.length === 0)) {
+        primaryAttempts.push({
+            model: cleanPrimaryModel,
+            isFallbackModel: false,
+            isFallback: false,
+            idx: primaryOrdered[0].idx,
+            apiKey: primaryOrdered[0].apiKey,
+            delayMs: 350,
+        });
+    }
+    const shouldSkipPrimary = skipSet.has(cleanPrimaryModel) && fallbackAttempts.length > 0;
     if (!shouldSkipPrimary) {
         attempts.push(...primaryAttempts);
     }
@@ -325,6 +395,13 @@ export function findNextCascadeIndex(attempts, currentPos, err, failedKeyIndices
     }
     if (!transient) {
         return attempts.findIndex((a, idx) => idx > currentPos && a.model === step.model && isKeyAllowed(a));
+    }
+    // On single-key transient 429/500/502/503/504, skip duplicate same-key/same-model retry when a fallback model exists.
+    const distinctCandidate = attempts.findIndex((a, idx) => idx > currentPos &&
+        isKeyAllowed(a) &&
+        (a.model !== step.model || a.idx !== step.idx || a.apiKey !== step.apiKey));
+    if (distinctCandidate !== -1) {
+        return distinctCandidate;
     }
     return attempts.findIndex((a, idx) => idx > currentPos && isKeyAllowed(a));
 }
@@ -418,55 +495,66 @@ export function createCooldownTracker({ initialState = null, persistFn = null, n
         if (sig === poolSignature)
             return;
         const nextSortedSig = [...cleanList].sort().join('\n');
-        if (sortedPoolSignature &&
+        const oldIndexByKey = new Map();
+        for (let oldIdx = 0; oldIdx < lastOrderedKeys.length; oldIdx++) {
+            const key = lastOrderedKeys[oldIdx];
+            let bucket = oldIndexByKey.get(key);
+            if (!bucket) {
+                bucket = [];
+                oldIndexByKey.set(key, bucket);
+            }
+            bucket.push(oldIdx);
+        }
+        const cursorByKey = new Map();
+        const oldToNewIdx = new Map();
+        for (let newIdx = 0; newIdx < cleanList.length; newIdx++) {
+            const key = cleanList[newIdx];
+            const bucket = oldIndexByKey.get(key);
+            if (!bucket)
+                continue;
+            const cursor = cursorByKey.get(key) || 0;
+            if (cursor < bucket.length) {
+                oldToNewIdx.set(bucket[cursor], newIdx);
+                cursorByKey.set(key, cursor + 1);
+            }
+        }
+        const remappedDisabled = Array.from(disabledKeyCooldowns.entries());
+        disabledKeyCooldowns.clear();
+        for (const [oldIdx, exp] of remappedDisabled) {
+            const mapped = oldToNewIdx.get(oldIdx);
+            if (mapped !== undefined)
+                disabledKeyCooldowns.set(mapped, exp);
+        }
+        const remappedPairs = Array.from(pairCooldowns.entries());
+        pairCooldowns.clear();
+        for (const [pairKey, exp] of remappedPairs) {
+            const sep = pairKey.lastIndexOf(':');
+            if (sep === -1)
+                continue;
+            const model = pairKey.slice(0, sep);
+            const oldIdx = Number(pairKey.slice(sep + 1));
+            const mapped = oldToNewIdx.get(oldIdx);
+            if (mapped !== undefined)
+                pairCooldowns.set(`${model}:${mapped}`, exp);
+        }
+        const isSamePoolReorder = sortedPoolSignature &&
             nextSortedSig === sortedPoolSignature &&
             lastOrderedKeys.length === cleanList.length &&
-            cleanList.length > 0) {
-            // Same key pool reordered: remap per-key cooldown indices so cooldowns follow each key.
-            const usedOldIndices = new Set();
-            const oldToNewIdx = new Map();
-            for (let newIdx = 0; newIdx < cleanList.length; newIdx++) {
-                const oldIdx = lastOrderedKeys.findIndex((k, idx) => !usedOldIndices.has(idx) && k === cleanList[newIdx]);
-                if (oldIdx !== -1) {
-                    usedOldIndices.add(oldIdx);
-                    oldToNewIdx.set(oldIdx, newIdx);
-                }
-            }
-            const remappedDisabled = Array.from(disabledKeyCooldowns.entries());
-            disabledKeyCooldowns.clear();
-            for (const [oldIdx, exp] of remappedDisabled) {
-                const mapped = oldToNewIdx.get(oldIdx);
-                if (mapped !== undefined)
-                    disabledKeyCooldowns.set(mapped, exp);
-            }
-            const remappedPairs = Array.from(pairCooldowns.entries());
-            pairCooldowns.clear();
-            for (const [pairKey, exp] of remappedPairs) {
-                const sep = pairKey.lastIndexOf(':');
-                if (sep === -1)
-                    continue;
-                const model = pairKey.slice(0, sep);
-                const oldIdx = Number(pairKey.slice(sep + 1));
-                const mapped = oldToNewIdx.get(oldIdx);
-                if (mapped !== undefined)
-                    pairCooldowns.set(`${model}:${mapped}`, exp);
-            }
+            cleanList.length > 0;
+        if (isSamePoolReorder) {
             preferredKeyIndex = oldToNewIdx.get(preferredKeyIndex) ?? 0;
-            poolSignature = sig;
-            lastOrderedKeys = [...cleanList];
-            persist();
-            return;
         }
-        disabledKeyCooldowns.clear();
-        pairCooldowns.clear();
-        overloadedFallbackModels.clear();
-        unavailableModels.clear();
+        else {
+            preferredKeyIndex = oldToNewIdx.get(preferredKeyIndex) ?? 0;
+            if (cleanList.length > 0 && preferredKeyIndex >= cleanList.length) {
+                preferredKeyIndex = 0;
+            }
+            sortedPoolSignature = nextSortedSig;
+        }
+        // Always preserve model-wide cooldowns (unavailableModels / overloadedFallbackModels)
+        // across key-list updates so newly added keys do not immediately re-probe known-dead models.
         poolSignature = sig;
-        sortedPoolSignature = nextSortedSig;
         lastOrderedKeys = [...cleanList];
-        if (cleanList.length > 0 && preferredKeyIndex >= cleanList.length) {
-            preferredKeyIndex = 0;
-        }
         persist();
     };
     const getSkippedModels = () => {
@@ -512,25 +600,28 @@ export function createCooldownTracker({ initialState = null, persistFn = null, n
         }
     };
     const markPairCooldown = (model, idx) => {
-        if (!model || !Number.isInteger(idx) || idx < 0)
+        const cleanModel = String(model || '').trim();
+        if (!cleanModel || !Number.isInteger(idx) || idx < 0)
             return;
-        pairCooldowns.set(`${model}:${idx}`, nowFn() + keyQuotaCooldownTtlMs);
+        pairCooldowns.set(`${cleanModel}:${idx}`, nowFn() + keyQuotaCooldownTtlMs);
         persist();
     };
     const markModelUnavailable = (model) => {
-        if (!model || model === DEFAULT_PRIMARY_TEXT_MODEL || model === 'gemini-3.1-flash-lite')
+        const cleanModel = String(model || '').trim();
+        if (!cleanModel)
             return;
-        unavailableModels.set(model, nowFn() + unavailableModelTtlMs);
+        unavailableModels.set(cleanModel, nowFn() + unavailableModelTtlMs);
         persist();
     };
     const markFallbackOverloaded = (model, ttlMs = overloadCooldownTtlMs) => {
-        if (!model || model === 'gemini-3.1-flash-lite')
+        const cleanModel = String(model || '').trim();
+        if (!cleanModel)
             return;
         const rawTtl = Number(ttlMs);
         const boundedTtl = Number.isFinite(rawTtl) && rawTtl > 0
             ? Math.max(1000, Math.min(24 * 60 * 60 * 1000, Math.round(rawTtl)))
             : overloadCooldownTtlMs;
-        overloadedFallbackModels.set(model, nowFn() + boundedTtl);
+        overloadedFallbackModels.set(cleanModel, nowFn() + boundedTtl);
         persist();
     };
     const markSuccess = (idx) => {
@@ -608,9 +699,59 @@ export function createCooldownTracker({ initialState = null, persistFn = null, n
     };
 }
 /**
- * Proactive PILOT + ParetoBandit Cascade Planner.
+ * Lean single-user deterministic cascade policy (replaces online LinUCB/CSCR math on hot path).
+ * - Preserves frontier/primary for final synthesis, planning, code tasks, or error recovery (unless quota is nearly exhausted).
+ * - Routes routine intermediate tool-output/JSON parsing rounds to the fast fallback when available.
  */
-export function planProactiveModelCascade({ keys = [], workerOffset = 0, preferredKeyIndex = 0, primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels, fallbackModel, skippedModels, cooldownPairs, disabledKeys, banditRouter = null, cscrRouter = null, enableStepRoleRouting = false, routingContext = null, qbatFeatures = null, taskQuery = '', round = 0, isFinalSynthesis = false, hasToolResults = false, promptChars = 0, toolCount = 0, threadRole = 'worker', quotaSummary = null, quotaToday = null, activeContents = [], traceSteps = [], toolDeclarations = [], } = {}) {
+export function selectDeterministicModelCascade({ primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels = DEFAULT_FALLBACK_TEXT_MODELS, skippedModels, round = 0, isFinalSynthesis = false, hasToolResults = false, quotaPressure = 0, stepRole = null, hasErrorSignal = false, latencyMode = 'default', }) {
+    const skipped = skippedModels instanceof Set
+        ? skippedModels
+        : Array.isArray(skippedModels)
+            ? new Set(skippedModels.map((m) => String(m)))
+            : new Set();
+    const allCandidates = Array.from(new Set([primaryModel, ...fallbackModels].filter(Boolean)));
+    const available = allCandidates.filter((m) => !skipped.has(m));
+    const pool = available.length > 0 ? available : allCandidates;
+    const liteCandidate = pool.find((m) => m !== primaryModel && /flash-lite/i.test(m)) ||
+        pool.find((m) => m !== primaryModel) ||
+        primaryModel;
+    const normalizedRole = stepRole ||
+        (isFinalSynthesis
+            ? 'aggregation_synthesis'
+            : hasErrorSignal
+                ? 'error_recovery'
+                : hasToolResults && round > 0
+                    ? 'tool_output_parsing'
+                    : 'planning');
+    const highQuotaPressure = quotaPressure >= 0.85;
+    const primaryIsAlreadyLite = /flash-lite/i.test(primaryModel);
+    const interactiveFastFirst = latencyMode === 'interactive' && !isFinalSynthesis && !hasErrorSignal;
+    const preferLite = !primaryIsAlreadyLite &&
+        liteCandidate !== primaryModel &&
+        !hasErrorSignal &&
+        (highQuotaPressure || interactiveFastFirst || (!isFinalSynthesis && normalizedRole === 'tool_output_parsing'));
+    const selectedModel = preferLite ? liteCandidate : (pool.includes(primaryModel) ? primaryModel : pool[0]);
+    const orderedModels = [selectedModel, ...pool.filter((m) => m !== selectedModel)];
+    const decisionReason = preferLite
+        ? (highQuotaPressure
+            ? 'deterministic_quota_conserve'
+            : interactiveFastFirst
+                ? 'deterministic_interactive_fast_first'
+                : 'deterministic_tool_parse_lite')
+        : `deterministic_${normalizedRole}`;
+    return {
+        selectedModel,
+        orderedModels,
+        switchedFromPrimary: selectedModel !== primaryModel,
+        decisionReason,
+        stepRole: normalizedRole,
+        quotaPressure,
+    };
+}
+/**
+ * Proactive Cascade Planner (supports deterministic single-user policy or optional bandit/CSCR routers).
+ */
+export function planProactiveModelCascade({ keys = [], workerOffset = 0, preferredKeyIndex = 0, primaryModel = DEFAULT_PRIMARY_TEXT_MODEL, fallbackModels, fallbackModel, skippedModels, cooldownPairs, disabledKeys, routingMode, latencyMode = 'default', banditRouter = null, cscrRouter = null, enableStepRoleRouting = false, routingContext = null, qbatFeatures = null, taskQuery = '', round = 0, isFinalSynthesis = false, hasToolResults = false, promptChars = 0, toolCount = 0, threadRole = 'worker', quotaSummary = null, quotaToday = null, activeContents = [], traceSteps = [], toolDeclarations = [], } = {}) {
     let resolvedFallbacks;
     if (Array.isArray(fallbackModels)) {
         resolvedFallbacks = fallbackModels;
@@ -626,90 +767,122 @@ export function planProactiveModelCascade({ keys = [], workerOffset = 0, preferr
     let routingDecision = null;
     let stepRoleInfo = null;
     let cscrDecision = null;
-    const useStepRole = Boolean(enableStepRoleRouting ||
-        (cscrRouter && typeof cscrRouter.routeStep === 'function'));
-    if (useStepRole) {
-        stepRoleInfo = classifyRoundStepRole({
-            round,
-            activeContents,
-            traceSteps,
-            taskQuery,
-            qbatFeatures,
-            isFinalSynthesis,
-            toolDeclarations,
-            threadRole,
-        });
+    const effectiveRoutingMode = routingMode ??
+        (banditRouter || cscrRouter || enableStepRoleRouting ? 'auto' : 'deterministic');
+    if (effectiveRoutingMode === 'deterministic' || (effectiveRoutingMode === 'auto' && latencyMode === 'interactive' && !banditRouter && !cscrRouter && !enableStepRoleRouting)) {
         const quotaSnap = routingContext?.quotaSnapshot ||
             computeQuotaPressureSnapshot({ quotaSummary, quotaToday });
-        const cscrInst = cscrRouter && typeof cscrRouter.routeStep === 'function'
-            ? cscrRouter
-            : createCscrRouter();
-        cscrDecision = cscrInst.routeStep({
+        const det = selectDeterministicModelCascade({
             primaryModel,
             fallbackModels: resolvedFallbacks,
             skippedModels,
-            stepRoleInfo,
-            round,
-            activeContents,
-            taskQuery,
-            qbatFeatures,
-            isFinalSynthesis,
-            promptChars,
-            toolCount: toolCount || (Array.isArray(toolDeclarations) ? toolDeclarations.length : 0),
-            quotaPressure: quotaSnap.pressure,
-            threadRole,
-            toolDeclarations,
-        });
-    }
-    if (banditRouter && typeof banditRouter.selectModelCascade === 'function') {
-        routingDecision = banditRouter.selectModelCascade({
-            primaryModel,
-            fallbackModels: resolvedFallbacks,
-            skippedModels,
-            routingContext,
-            qbatFeatures,
-            taskQuery,
             round,
             isFinalSynthesis,
             hasToolResults,
-            promptChars,
-            toolCount,
-            threadRole,
-            quotaSummary,
-            quotaToday,
-            stepRoleInfo,
-            cscrDecision,
+            quotaPressure: quotaSnap.pressure,
+            latencyMode,
         });
-        if (Array.isArray(routingDecision?.orderedModels) && routingDecision.orderedModels.length > 0) {
-            selectedPrimary = routingDecision.orderedModels[0];
-            orderedFallbacks = routingDecision.orderedModels.slice(1);
-        }
-    }
-    else if (cscrDecision && Array.isArray(cscrDecision.orderedModels) && cscrDecision.orderedModels.length > 0) {
-        const preferFrontier = Boolean(stepRoleInfo?.forceEscalate || stepRoleInfo?.recommendedTier === 'frontier');
-        if (preferFrontier && cscrDecision.orderedModels.includes(primaryModel)) {
-            selectedPrimary = primaryModel;
-            orderedFallbacks = cscrDecision.orderedModels.filter((m) => m !== primaryModel);
-        }
-        else if (stepRoleInfo?.allowDowngrade) {
-            selectedPrimary = cscrDecision.orderedModels[0];
-            orderedFallbacks = cscrDecision.orderedModels.slice(1);
-        }
-        const orderedModels = [selectedPrimary, ...orderedFallbacks];
-        const switchedFromPrimary = selectedPrimary !== primaryModel;
+        selectedPrimary = det.selectedModel;
+        orderedFallbacks = det.orderedModels.slice(1);
         routingDecision = {
             selectedModel: selectedPrimary,
-            orderedModels,
-            switchedFromPrimary,
-            decisionReason: preferFrontier
-                ? (stepRoleInfo?.forceEscalate ? 'router_r1_error_escalation' : `router_r1_${stepRoleInfo?.stepRole || 'frontier'}`)
-                : `router_r1_cscr_${stepRoleInfo?.stepRole || 'adaptive'}`,
-            hardnessScore: routingContext?.hardnessScore ?? 0.4,
-            quotaPressure: routingContext?.quotaPressure ?? 0,
+            orderedModels: det.orderedModels,
+            switchedFromPrimary: det.switchedFromPrimary,
+            decisionReason: det.decisionReason,
+            hardnessScore: isFinalSynthesis ? 0.8 : 0.35,
+            quotaPressure: quotaSnap.pressure,
             effectiveDual: 0,
-            stepRole: stepRoleInfo?.stepRole || null,
-            cscrMargin: cscrDecision.margin,
+            stepRole: det.stepRole,
         };
+    }
+    else {
+        const useStepRole = Boolean(enableStepRoleRouting ||
+            (cscrRouter && typeof cscrRouter.routeStep === 'function'));
+        if (useStepRole) {
+            const typedContents = activeContents;
+            const typedTraceSteps = traceSteps;
+            stepRoleInfo = classifyRoundStepRole({
+                round,
+                activeContents: typedContents,
+                traceSteps: typedTraceSteps,
+                taskQuery,
+                qbatFeatures,
+                isFinalSynthesis,
+                toolDeclarations,
+                threadRole,
+            });
+            const quotaSnap = routingContext?.quotaSnapshot ||
+                computeQuotaPressureSnapshot({ quotaSummary, quotaToday });
+            const cscrInst = cscrRouter && typeof cscrRouter.routeStep === 'function'
+                ? cscrRouter
+                : createCscrRouter();
+            cscrDecision = cscrInst.routeStep({
+                primaryModel,
+                fallbackModels: resolvedFallbacks,
+                skippedModels,
+                stepRoleInfo,
+                round,
+                activeContents: typedContents,
+                taskQuery,
+                qbatFeatures,
+                isFinalSynthesis,
+                promptChars,
+                toolCount: toolCount || (Array.isArray(toolDeclarations) ? toolDeclarations.length : 0),
+                quotaPressure: quotaSnap.pressure,
+                threadRole,
+                toolDeclarations,
+            });
+        }
+        if (banditRouter && typeof banditRouter.selectModelCascade === 'function') {
+            routingDecision = banditRouter.selectModelCascade({
+                primaryModel,
+                fallbackModels: resolvedFallbacks,
+                skippedModels,
+                routingContext,
+                qbatFeatures,
+                taskQuery,
+                round,
+                isFinalSynthesis,
+                hasToolResults,
+                promptChars,
+                toolCount,
+                threadRole,
+                quotaSummary,
+                quotaToday,
+                stepRoleInfo,
+                cscrDecision,
+            });
+            if (Array.isArray(routingDecision?.orderedModels) && routingDecision.orderedModels.length > 0) {
+                selectedPrimary = routingDecision.orderedModels[0];
+                orderedFallbacks = routingDecision.orderedModels.slice(1);
+            }
+        }
+        else if (cscrDecision && Array.isArray(cscrDecision.orderedModels) && cscrDecision.orderedModels.length > 0) {
+            const preferFrontier = Boolean(stepRoleInfo?.forceEscalate || stepRoleInfo?.recommendedTier === 'frontier');
+            if (preferFrontier && cscrDecision.orderedModels.includes(primaryModel)) {
+                selectedPrimary = primaryModel;
+                orderedFallbacks = cscrDecision.orderedModels.filter((m) => m !== primaryModel);
+            }
+            else if (stepRoleInfo?.allowDowngrade) {
+                selectedPrimary = cscrDecision.orderedModels[0];
+                orderedFallbacks = cscrDecision.orderedModels.slice(1);
+            }
+            const orderedModels = [selectedPrimary, ...orderedFallbacks];
+            const switchedFromPrimary = selectedPrimary !== primaryModel;
+            routingDecision = {
+                selectedModel: selectedPrimary,
+                orderedModels,
+                switchedFromPrimary,
+                decisionReason: preferFrontier
+                    ? (stepRoleInfo?.forceEscalate ? 'router_r1_error_escalation' : `router_r1_${stepRoleInfo?.stepRole || 'frontier'}`)
+                    : `router_r1_cscr_${stepRoleInfo?.stepRole || 'adaptive'}`,
+                hardnessScore: routingContext?.hardnessScore ?? 0.4,
+                quotaPressure: routingContext?.quotaPressure ?? 0,
+                effectiveDual: 0,
+                stepRole: stepRoleInfo?.stepRole || null,
+                cscrMargin: cscrDecision.margin,
+            };
+        }
     }
     const attempts = buildTextModelAttemptSequence({
         keys,
@@ -720,6 +893,7 @@ export function planProactiveModelCascade({ keys = [], workerOffset = 0, preferr
         skippedModels,
         cooldownPairs,
         disabledKeys,
+        retrySingleKeyPrimary: latencyMode !== 'interactive',
     });
     if ((routingDecision?.switchedFromPrimary || selectedPrimary !== primaryModel) && attempts.length > 0) {
         for (const a of attempts) {

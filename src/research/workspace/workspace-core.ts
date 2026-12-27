@@ -5,7 +5,7 @@ import { mergeToolSources } from "../studio/project-helpers.js";
 
 
 // ============================================================================
-// Consolidated from src/research/workspace/workspace-token-helpers.ts
+// Workspace token helpers (consolidated in workspace-core.ts)
 // ============================================================================
 
 export const WORKSPACE_SLOTS: WorkspaceSlotDef[] = DEFAULT_SBI_PO_SLOTS;

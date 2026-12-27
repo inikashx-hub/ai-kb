@@ -303,6 +303,25 @@ export function canonicalizeProjectSources(sources: any[] = [], priorSourceOrder
   };
 }
 
+const SYSTEM_PROMPT_CACHE_MAX = 32;
+const systemPromptLayoutCache = new Map<string, {
+  systemInstruction: string;
+  prefixText: string;
+  deltaText: string;
+  staticPrefixHash: string;
+  fullSystemHash: string;
+  sourceOrder: string[];
+  deduplicatedSourceCount: number;
+  prefixBytes: number;
+  deltaBytes: number;
+  comaPartition: {
+    isolated: boolean;
+    policyFloorProtected: boolean;
+    truncatedDynamicChars: number;
+    budgets: unknown;
+  };
+}>();
+
 /**
  * Two-Zone ContextPilot System Prompt Layout hardened with COMA structural partitioning.
  */
@@ -365,10 +384,20 @@ export function canonicalizeSystemPromptSections({
     pushSection(sec, true);
   }
 
+  const trustedWorkspaceText = trustedTailParts.join('\n');
+  const untrustedDynamicText = untrustedTailParts.join('\n');
+  const cacheKey = `${maxTotalChars}|${untrustedDynamicMaxChars}|${computePrefixHash61(rawPrefixText)}|${computePrefixHash61(trustedWorkspaceText)}|${computePrefixHash61(untrustedDynamicText)}|${srcLayout.sourceOrder.join(',')}|${srcLayout.deduplicatedCount}|${rawPrefixText.length}:${trustedWorkspaceText.length}:${untrustedDynamicText.length}`;
+  const cached = systemPromptLayoutCache.get(cacheKey);
+  if (cached) {
+    systemPromptLayoutCache.delete(cacheKey);
+    systemPromptLayoutCache.set(cacheKey, cached);
+    return { ...cached, sourceOrder: [...cached.sourceOrder] };
+  }
+
   const budgeted = partitionSystemPromptBudgets({
     trustedPolicyText: rawPrefixText,
-    trustedWorkspaceText: trustedTailParts.join('\n'),
-    untrustedDynamicText: untrustedTailParts.join('\n'),
+    trustedWorkspaceText,
+    untrustedDynamicText,
     maxTotalChars,
     untrustedDynamicMaxChars,
   });
@@ -384,7 +413,7 @@ export function canonicalizeSystemPromptSections({
   });
   const systemInstruction = bounded.systemInstruction;
 
-  return {
+  const result = {
     systemInstruction,
     prefixText,
     deltaText,
@@ -401,6 +430,12 @@ export function canonicalizeSystemPromptSections({
       budgets: budgeted.budgets,
     },
   };
+  systemPromptLayoutCache.set(cacheKey, result);
+  if (systemPromptLayoutCache.size > SYSTEM_PROMPT_CACHE_MAX) {
+    const oldestKey = systemPromptLayoutCache.keys().next().value;
+    if (oldestKey !== undefined) systemPromptLayoutCache.delete(oldestKey);
+  }
+  return { ...result, sourceOrder: [...result.sourceOrder] };
 }
 
 /**

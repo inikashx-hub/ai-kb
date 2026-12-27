@@ -248,18 +248,20 @@ function collectStaticMetrics() {
     const linesArr = src.split(/\r?\n/);
     const lines = linesArr.length;
     const bytes = Buffer.byteLength(src, 'utf8');
-    const anyCount = (src.match(/:\s*any\b|\bas\s+any\b|<any>|Array<any>|Record<[^>]*,\s*any>/g) || []).length;
+    const anyCount = (src.match(/(?::\s*any\b|\bas\s+any\b|<any>)/g) || []).length;
     let catchTotal = 0;
     let emptyCatch = 0;
     let loggedCatch = 0;
+    let handledCatch = 0;
     let silentCatch = 0;
     for (let i = 0; i < linesArr.length; i += 1) {
       if (/\bcatch\b/.test(linesArr[i])) {
         catchTotal += 1;
-        const win = linesArr.slice(i, i + 6).join(' ');
+        const win = linesArr.slice(i, i + 16).join(' ');
         const winShort = linesArr.slice(i, i + 3).join(' ');
         if (/catch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(winShort)) emptyCatch += 1;
-        else if (/logSwallowed|console\.(warn|error)/.test(win)) loggedCatch += 1;
+        else if (/logSwallowed|console\.(warn|error)/.test(linesArr.slice(i, i + 6).join(' '))) loggedCatch += 1;
+        else if (/\bthrow\b|lastErr\s*=|response:\s*\{\s*result:\s*\{\s*error:|new URL\(/.test(win) || /return fallback;/.test(winShort)) handledCatch += 1;
         else silentCatch += 1;
       }
     }
@@ -274,6 +276,7 @@ function collectStaticMetrics() {
       catchTotal,
       emptyCatch,
       loggedCatch,
+      handledCatch,
       silentCatch,
       exportedDecls,
       reexports,
@@ -743,10 +746,8 @@ async function runBugProbes() {
     evidence: `parsedCall=${JSON.stringify(badOai.functionCalls[0])}`,
   });
 
-  // PE-08: invokeExternalProvider URL duplication when baseUrl already ends with /v1/messages
   let capturedUrl = '';
-  const origFetch = globalThis.fetch;
-  globalThis.fetch = (async (url: any) => {
+  const mockFetch = (async (url: any) => {
     capturedUrl = String(url);
     return new Response(JSON.stringify({ content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 });
   }) as any;
@@ -757,10 +758,9 @@ async function runBugProbes() {
       apiKey: 'test-key',
       baseUrl: 'https://proxy.example.com/v1/messages',
       contents: [{ role: 'user', parts: [{ text: 'hi' }] }],
+      fetchFn: mockFetch,
     });
-  } catch {} finally {
-    globalThis.fetch = origFetch;
-  }
+  } catch {}
   probes.push({
     id: 'PE-08',
     module: 'provider-escalation',

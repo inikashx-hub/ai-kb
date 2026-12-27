@@ -1570,7 +1570,7 @@ export function parseDomainPackImport(rawText = '') {
 
 
 // ============================================================================
-// Consolidated from src/research/workspace/code-pack-connectors.ts
+// Code-pack connector helpers (consolidated in domain-packs.ts)
 // ============================================================================
 
 export const CODE_PACK_SLOT_IDS: readonly string[] = Object.freeze([

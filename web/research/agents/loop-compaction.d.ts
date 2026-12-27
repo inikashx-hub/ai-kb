@@ -118,14 +118,13 @@ export declare function detectCallCycle(cycleHistory?: string[][], currentSigs?:
  * so semantically identical repeated failures collapse to the same signature.
  */
 export declare function buildOutcomeErrorSignature(toolName?: string, result?: unknown): string;
-/**
- * Inspect whether any `(toolName, stableJsonArgs)` in `calls` has repeated
- * consecutively across the sliding window of the last `windowRounds` rounds,
- * or formed a period-2 / period-3 call-sequence cycle (arXiv:2511.10650).
- */
 export declare function evaluateRepeatToolCalls({ history, calls, windowRounds, threshold, enableCycleDetection, }?: {
-    history?: any[];
-    calls?: any[];
+    history?: unknown[];
+    calls?: Array<{
+        name?: unknown;
+        toolName?: unknown;
+        args?: unknown;
+    } | null | undefined>;
     windowRounds?: number;
     threshold?: number;
     enableCycleDetection?: boolean;
@@ -190,7 +189,11 @@ export declare function createRepeatCallDetector({ windowRounds, threshold, erro
     initialHistory?: any[];
     initialState?: RepeatDetectorState | null;
 }): {
-    checkAndRecord(calls?: any[]): {
+    checkAndRecord(calls?: Array<{
+        name?: unknown;
+        toolName?: unknown;
+        args?: unknown;
+    } | null | undefined>): {
         repeated: boolean;
         reason: 'exact_repeat';
         cyclePeriod: number;
@@ -397,13 +400,50 @@ export declare function shouldCompactLoopHistory(loopContents?: any, { turnThres
     totalBytes: number;
     reason: string;
 };
+declare function extractTriageInspection(item: any, idx?: number): {
+    role: string;
+    text: string;
+    toolNames: string[];
+    primaryTool: string;
+    callIds: string[];
+    hasFnCall: boolean;
+    hasFnResp: boolean;
+    failedResponse: boolean;
+    parsedExitCode: number | null;
+    firstResponseObj: any;
+    firstArgsDigest: string;
+    comaCls: {
+        partition: "untrusted_external";
+        isTrustedPolicy: boolean;
+        isUntrustedExternal: boolean;
+        nonCompressible: boolean;
+        spoofAttemptDetected: boolean;
+        reason: string;
+    } | {
+        partition: "trusted_policy";
+        isTrustedPolicy: boolean;
+        isUntrustedExternal: boolean;
+        nonCompressible: boolean;
+        spoofAttemptDetected: boolean;
+        reason: string;
+    } | {
+        partition: "trusted_workspace";
+        isTrustedPolicy: boolean;
+        isUntrustedExternal: boolean;
+        nonCompressible: boolean;
+        spoofAttemptDetected: boolean;
+        reason: string;
+    };
+    isUntrusted: boolean;
+};
+type TriageInspection = ReturnType<typeof extractTriageInspection>;
 /**
  * Classify a context item or conversation turn into a Knowledge Triage tier:
  *  - INVARIANT: repo rules, user constraints, active edit plan, system/policy anchors (pinned verbatim)
  *  - EVIDENCE: failing test stack traces, compiler/LSP diagnostics, diffs (decomposed to structured records)
  *  - EPHEMERAL: raw glob/grep/read dumps, routine listings & chatter (offloaded to DTOC pointers)
  */
-export declare function classifyKnowledgeTriageTier(item: any, idx?: number): {
+export declare function classifyKnowledgeTriageTier(item: any, idx?: number, precomputedInspection?: TriageInspection | null): {
     tier: KnowledgeTriageTier;
     reason: string;
     isUntrusted: boolean;
@@ -418,9 +458,10 @@ export declare function formatStructuredFailureRecord(record: StructuredFailureR
  * Deterministically decompose a noisy EVIDENCE payload (test failure stack trace,
  * TypeScript/LSP diagnostic, diff, or failed command output) into a compact StructuredFailureRecord.
  */
-export declare function decomposeEvidenceToRecord(item: any, { maxChars, toolNameHint }?: {
+export declare function decomposeEvidenceToRecord(item: any, { maxChars, toolNameHint, inspection, }?: {
     maxChars?: number;
     toolNameHint?: string;
+    inspection?: TriageInspection | null;
 }): StructuredFailureRecord;
 export declare function renderEvidenceRecordsSection(records?: StructuredFailureRecord[], maxChars?: number): string;
 /**

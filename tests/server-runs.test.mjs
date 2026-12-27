@@ -46,6 +46,7 @@ test('run-state-core: validates state transitions, step clamping, and slice plan
   const sliceDone = planNextRunSlice({ currentRound: 10, maxSteps: 10, sliceRounds: 3, roundsExecutedInSlice: 1 });
   assert.deepEqual(sliceDone, {
     shouldContinue: false,
+    pauseForSlice: false,
     reason: 'budget_exceeded',
     nextRound: 10,
     maxSteps: 10,

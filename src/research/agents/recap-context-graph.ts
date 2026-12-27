@@ -297,11 +297,14 @@ export interface RecapContextGraph {
  * Inspect a single conversation turn and extract structured signals for the
  * ReCAP persistent context graph.
  */
-export function extractTurnSignals(
-  turn: any = {},
-  turnIdx = 0,
-  { stepMatch = null }: { stepMatch?: any } = {}
-): RecapGraphNode {
+function extractTurnSignalsBase(turn: any = {}): Omit<RecapGraphNode, 'nodeId' | 'turnIdx' | 'stepSeq' | 'round' | 'evidenceHash' | 'isRepair' | 'importanceScore'> & { kind: string; rawJson: string } {
+  let rawJson = '';
+  try {
+    rawJson = JSON.stringify(turn ?? {});
+  } catch {
+    rawJson = '';
+  }
+
   const role = turn?.role === 'model' ? 'model' : 'user';
   const parts = Array.isArray(turn?.parts) ? turn.parts : [];
   const toolNames: string[] = [];
@@ -367,19 +370,10 @@ export function extractTurnSignals(
     }
   }
 
-  if (!hasCall && stepMatch && (stepMatch.status === 'error' || stepMatch.status === 'failed')) {
-    hasError = true;
-    if (!errorSignature && stepMatch.summary) {
-      errorSignature = clampStr(stepMatch.summary, 120);
-    }
-  }
-
   const isAnchor = isSummaryAnchorTurn(turn);
   let kind: string = RECAP_NODE_KINDS.REASONING;
   if (isAnchor) {
     kind = RECAP_NODE_KINDS.SUMMARY_ANCHOR;
-  } else if (turnIdx === 0 && role === 'user') {
-    kind = RECAP_NODE_KINDS.GOAL;
   } else if (hasCall) {
     kind = RECAP_NODE_KINDS.TOOL_CALL;
   } else if (hasResponse) {
@@ -400,11 +394,11 @@ export function extractTurnSignals(
   const uniqCalls = Array.from(new Set(callIds));
   const uniqArtifacts = Array.from(artifactIds);
   const uniqPaths = Array.from(filePaths);
-  const byteLength = estimateTurnByteLength(turn);
-  const tokenEst = estimateTurnTokenCount(turn);
+  const byteLength = rawJson ? rawJson.length : 256;
+  const tokenEst = Math.max(8, Math.ceil(byteLength / 3.8));
 
   let summarySnippet = '';
-  if (kind === RECAP_NODE_KINDS.GOAL || kind === RECAP_NODE_KINDS.USER_FOLLOWUP) {
+  if (kind === RECAP_NODE_KINDS.USER_FOLLOWUP) {
     summarySnippet = clampStr(textFragments[0] || '', 160);
   } else if (hasCall) {
     summarySnippet = clampStr(`call ${uniqTools.join(', ')}${uniqPaths.length ? ` (${uniqPaths[0]})` : ''}`, 160);
@@ -417,21 +411,18 @@ export function extractTurnSignals(
     summarySnippet = clampStr(combinedText, 160);
   }
 
-  const comaCls = classifyTurnCompressionPartition(turn, turnIdx);
+  const comaCls = classifyTurnCompressionPartition(turn, 1);
   const isFocusKnowledge = !comaCls.isUntrustedExternal && isFocusKnowledgeAnchorTurn(turn);
   const isTrustedPolicy = comaCls.isTrustedPolicy || isFocusKnowledge;
+  const turnHash = computeTurnDigest61(turn);
 
   return {
-    nodeId: `n${turnIdx}_${computeTurnDigest61(turn).slice(0, 10)}`,
-    turnIdx,
-    turnHash: computeTurnDigest61(turn),
+    rawJson,
+    turnHash,
     role,
     kind,
     byteLength,
     tokenEst,
-    stepSeq: Number(stepMatch?.seq || 0),
-    round: Number(stepMatch?.round ?? Math.floor(turnIdx / 2)),
-    evidenceHash: String(stepMatch?.evidenceHash || ''),
     toolNames: uniqTools,
     callIds: uniqCalls,
     artifactIds: uniqArtifacts,
@@ -439,7 +430,6 @@ export function extractTurnSignals(
     hasCall,
     hasResponse,
     hasError,
-    isRepair: false,
     errorSignature,
     hasOffload,
     isFocusKnowledge,
@@ -452,11 +442,95 @@ export function extractTurnSignals(
     isUntrustedExternal: comaCls.isUntrustedExternal,
     pinned:
       !comaCls.isUntrustedExternal &&
-      (kind === RECAP_NODE_KINDS.GOAL ||
-        kind === RECAP_NODE_KINDS.USER_FOLLOWUP ||
+      (kind === RECAP_NODE_KINDS.USER_FOLLOWUP ||
         isFocusKnowledge ||
         comaCls.isTrustedPolicy),
     keywords,
+    summarySnippet,
+  };
+}
+
+const TURN_SIGNAL_BASE_CACHE = new WeakMap<object, ReturnType<typeof extractTurnSignalsBase>>();
+
+export function extractTurnSignals(
+  turn: any = {},
+  turnIdx = 0,
+  { stepMatch = null }: { stepMatch?: any } = {}
+): RecapGraphNode {
+  let base: ReturnType<typeof extractTurnSignalsBase>;
+  if (turn && typeof turn === 'object') {
+    const cached = TURN_SIGNAL_BASE_CACHE.get(turn);
+    if (cached) {
+      let curJson = '';
+      try {
+        curJson = JSON.stringify(turn);
+      } catch {
+        curJson = '';
+      }
+      if (curJson && curJson === cached.rawJson) {
+        base = cached;
+      } else {
+        base = extractTurnSignalsBase(turn);
+        if (base.rawJson) TURN_SIGNAL_BASE_CACHE.set(turn, base);
+      }
+    } else {
+      base = extractTurnSignalsBase(turn);
+      if (base.rawJson) TURN_SIGNAL_BASE_CACHE.set(turn, base);
+    }
+  } else {
+    base = extractTurnSignalsBase(turn);
+  }
+
+  let hasError = base.hasError;
+  let errorSignature = base.errorSignature;
+  if (!base.hasCall && stepMatch && (stepMatch.status === 'error' || stepMatch.status === 'failed')) {
+    hasError = true;
+    if (!errorSignature && stepMatch.summary) {
+      errorSignature = clampStr(stepMatch.summary, 120);
+    }
+  }
+
+  const kind =
+    turnIdx === 0 && base.role === 'user' && base.kind === RECAP_NODE_KINDS.USER_FOLLOWUP
+      ? RECAP_NODE_KINDS.GOAL
+      : base.kind;
+  const isGoal = kind === RECAP_NODE_KINDS.GOAL;
+  const pinned = !base.isUntrustedExternal && (isGoal || base.pinned);
+  const summarySnippet =
+    hasError && errorSignature && errorSignature !== base.errorSignature && base.hasResponse
+      ? clampStr(
+          `ERR ${base.toolNames.join(', ')}: ${errorSignature}${base.artifactIds.length ? ` [${base.artifactIds[0]}]` : ''}`,
+          160
+        )
+      : base.summarySnippet;
+
+  return {
+    nodeId: `n${turnIdx}_${base.turnHash.slice(0, 10)}`,
+    turnIdx,
+    turnHash: base.turnHash,
+    role: base.role,
+    kind,
+    byteLength: base.byteLength,
+    tokenEst: base.tokenEst,
+    stepSeq: Number(stepMatch?.seq || 0),
+    round: Number(stepMatch?.round ?? Math.floor(turnIdx / 2)),
+    evidenceHash: String(stepMatch?.evidenceHash || ''),
+    toolNames: base.toolNames.slice(),
+    callIds: base.callIds.slice(),
+    artifactIds: base.artifactIds.slice(),
+    filePaths: base.filePaths.slice(),
+    hasCall: base.hasCall,
+    hasResponse: base.hasResponse,
+    hasError,
+    isRepair: false,
+    errorSignature,
+    hasOffload: base.hasOffload,
+    isFocusKnowledge: base.isFocusKnowledge,
+    compressionPartition: base.compressionPartition,
+    isTrustedPolicy: base.isTrustedPolicy,
+    isUntrustedExternal: base.isUntrustedExternal,
+    pinned,
+    keywords: base.keywords.slice(),
     summarySnippet,
   };
 }

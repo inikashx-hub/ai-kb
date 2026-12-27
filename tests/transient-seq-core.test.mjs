@@ -151,6 +151,12 @@ test('managed-agent-harness & agent-loop-core: transient-freeze slice checkpoint
     toolDeclarations: [{ name: 'search_kb_hybrid', parameters: { type: 'OBJECT', properties: {} } }],
     sliceRounds: 2,
     generateRound: async ({ round }) => {
+      if (round === 1 && forceRound2FailureOnce) {
+        forceRound2FailureOnce = false;
+        const err = new Error('Transient LLM glitch');
+        err.status = 503;
+        throw err;
+      }
       if (round < 2) {
         return {
           functionCalls: [{ name: 'search_kb_hybrid', args: { query: `step-${round}` } }],
@@ -161,12 +167,6 @@ test('managed-agent-harness & agent-loop-core: transient-freeze slice checkpoint
       return { functionCalls: [], text: 'Final verified answer.' };
     },
     executeCallBatch: async ({ calls, round }) => {
-      if (round === 1 && forceRound2FailureOnce) {
-        forceRound2FailureOnce = false;
-        const err = new Error('Transient tool glitch');
-        err.status = 503;
-        throw err;
-      }
       return {
         paused: false,
         responseParts: calls.map(c => ({ functionResponse: { name: c.name, response: { result: `ok-${round}` } } })),

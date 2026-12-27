@@ -94,10 +94,6 @@ export interface RecapContextGraph {
         totalBytes: number;
     };
 }
-/**
- * Inspect a single conversation turn and extract structured signals for the
- * ReCAP persistent context graph.
- */
 export declare function extractTurnSignals(turn?: any, turnIdx?: number, { stepMatch }?: {
     stepMatch?: any;
 }): RecapGraphNode;
