@@ -134,7 +134,10 @@ export function createKgStoreInfra(sql: KgSqlAdapter) {
 
   const rowToTigerNode = (r: KgSqlRow) => {
     let entityKeys: string[] = [];
-    try { entityKeys = JSON.parse(String(r.entity_keys_json || '[]')); } catch (_err) { logSwallowed('kg-store-schema:L123', _err); }
+    try {
+      const parsedKeys = JSON.parse(String(r.entity_keys_json || '[]'));
+      entityKeys = Array.isArray(parsedKeys) ? parsedKeys.map(String) : [];
+    } catch (_err) { logSwallowed('kg-store-schema:L123', _err); }
     const occurredAtMs = Math.max(0, Number(r.occurred_at_ms) || 0);
     const ver = verifyKgEpisodeRowProvenance(r);
     const effectiveTaint = (!ver.ok || r.taint_status === 'quarantined') ? 'quarantined' : 'approved';

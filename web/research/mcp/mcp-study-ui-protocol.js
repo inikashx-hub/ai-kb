@@ -465,13 +465,15 @@ export function buildStudyArtifactUri(id) {
     return `${MCP_STUDY_UI_URI_PREFIX}${clean}`;
 }
 export function isStudyArtifactUri(uri) {
-    return /^ui:\/\/study\/[a-z0-9][a-z0-9._-]{0,63}$/i.test(String(uri ?? '').trim());
+    return /^ui:\/\/study\/[a-z0-9][a-z0-9_-]{0,63}$/i.test(String(uri ?? '').trim());
 }
 export function extractStudyArtifactIdFromUri(uriOrId) {
     const raw = String(uriOrId ?? '').trim();
     if (!raw)
         return '';
-    if (/^ui:\/\/study\//i.test(raw)) {
+    if (raw.includes('://') || /^[a-z][a-z0-9+.-]*:/i.test(raw)) {
+        if (!isStudyArtifactUri(raw))
+            return '';
         return sanitizeStudyArtifactId(raw.slice(MCP_STUDY_UI_URI_PREFIX.length));
     }
     return sanitizeStudyArtifactId(raw);

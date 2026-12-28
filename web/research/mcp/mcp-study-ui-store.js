@@ -1,11 +1,11 @@
-import { STUDY_VIEW_IDS, applyStudyArtifactJsonPatch, cloneProvenance, cloneStudyArtifactSpec, formatProvenanceMcpContext, hydrateStudyArtifactProvenance, resolveStudyElementProvenance, resolveSynchronizedSelection, sanitizeStudyProvenance, } from './mcp-study-schema.js';
+import { STUDY_VIEW_IDS, applyStudyArtifactJsonPatch, cloneProvenance, cloneStudyArtifactSpec, formatProvenanceMcpContext, hydrateStudyArtifactProvenance, resolveStudyElementProvenance, resolveSynchronizedSelection, sanitizeStudyProvenance, validateStudyArtifactSpec, } from './mcp-study-schema.js';
 import { STUDY_TRACE_DOMAINS, buildTraceForArtifactSpec, cloneStudyExecutionTrace, computeStepTrace as computeStepTracePure, } from './mcp-study-trace.js';
 import { DEFAULT_STUDY_MALLEABLE_CONTROLS, buildMalleablePatchOps, cloneMalleableControls, diffMalleableControls, formatMalleableSummary, sanitizeMalleableControls, validateMalleableControls, } from './mcp-study-malleable.js';
 import { STUDY_SCAFFOLDING_STAGE_LABELS, buildPedagogyPlan, buildScaffoldingPromptForStage, buildSymbolLedgerForTopic, checkSymbolLedgerConsistency, escalateCognitiveScaffolding, hintTierToStage, sanitizeSymbolLedgerEntry, validateSymbolLedger, } from './mcp-study-pedagogy.js';
 import { DEFAULT_STUDY_RAV_VISUAL_OVERRIDES, STUDY_RAV_MAX_REVISIONS, STUDY_RAV_PHASES, detectDomBoundingBoxOverlaps, evaluateStudyRavChecklist, planStudyRavRevisionPatch, sanitizeStudyRavVisualOverrides, } from './mcp-study-rav.js';
 import { STUDY_MEMORY_MAX_EVENTS, buildAdaptiveMemorySnapshot, buildContrastArtifactId, buildContrastSpec, buildJitRecallCallouts, normalizeMemoryEvent, selectConfusableSibling, } from './mcp-study-memory.js';
 import { evaluateStudyArtifactSecurity, sanitizeUntrustedSourceText, } from './mcp-study-security.js';
-import { MCP_APP_HTML_MIME, STUDY_UI_ARTIFACT_TOOLS, cleanText, sanitizeStudyArtifactId, extractStudyArtifactIdFromUri, } from './mcp-study-ui-protocol.js';
+import { MCP_APP_HTML_MIME, STUDY_UI_ARTIFACT_TOOLS, cleanText, buildStudyArtifactUri, sanitizeStudyArtifactId, extractStudyArtifactIdFromUri, } from './mcp-study-ui-protocol.js';
 import { buildSeedArtifacts, buildDefaultArtifactFromInput, cloneArtifact, } from './mcp-study-ui-seeds.js';
 import { renderStudyArtifactHtml } from './mcp-study-ui-render.js';
 export function createStudyArtifactStore(options = {}) {
@@ -50,14 +50,22 @@ export function createStudyArtifactStore(options = {}) {
         })),
         updatedAt: new Date().toISOString(),
     });
+    const reportPersistenceError = (stage, err) => {
+        if (typeof options.persistence?.onPersistenceError === 'function') {
+            options.persistence.onPersistenceError(err);
+        }
+        else {
+            console.warn(`[study-artifact-store] persistence ${stage} failed:`, err instanceof Error ? err.message : String(err));
+        }
+    };
     const persistState = () => {
         if (hydrating || typeof options.persistence?.saveState !== 'function')
             return;
         try {
             options.persistence.saveState(exportPersistedState());
         }
-        catch {
-            // Non-fatal persistence safeguard
+        catch (err) {
+            reportPersistenceError('saveState', err);
         }
     };
     const recordEvent = (entry) => {
@@ -488,8 +496,21 @@ export function createStudyArtifactStore(options = {}) {
                 changedKeys.push('activeProvenance');
             }
         }
+        let eventTypeChanged = false;
         if (typeof patch.lastEventType === 'string' && patch.lastEventType.trim()) {
-            target.state.lastEventType = cleanText(patch.lastEventType, 48);
+            const nextEvt = cleanText(patch.lastEventType, 48);
+            if (nextEvt !== prev.lastEventType) {
+                target.state.lastEventType = nextEvt;
+                eventTypeChanged = true;
+            }
+        }
+        if (changedKeys.length === 0 && !eventTypeChanged) {
+            return {
+                ok: true,
+                artifact: cloneArtifact(artifacts.get(target.id)),
+                resourceUri: target.uri,
+                changedKeys,
+            };
         }
         target.version += 1;
         target.state.updatedAt = new Date().toISOString();
@@ -1827,11 +1848,12 @@ export function createStudyArtifactStore(options = {}) {
         }
         const maxRevs = Math.max(0, Math.min(STUDY_RAV_MAX_REVISIONS, Number(options.maxRevisions ?? STUDY_RAV_MAX_REVISIONS)));
         const simDefect = options.simulateDefect || null;
-        if (simDefect === 'ledger_drift' && maxRevs > 0 && Array.isArray(initialTarget.concepts) && initialTarget.concepts[0]) {
-            initialTarget.concepts[0] = { ...initialTarget.concepts[0], colorHex: '#000000', symbol: 'DRIFT?' };
+        const workingCopy = simDefect ? cloneArtifact(initialTarget) : initialTarget;
+        if (simDefect === 'ledger_drift' && maxRevs > 0 && Array.isArray(workingCopy.concepts) && workingCopy.concepts[0]) {
+            workingCopy.concepts[0] = { ...workingCopy.concepts[0], colorHex: '#000000', symbol: 'DRIFT?' };
         }
         else if (simDefect === 'svg_crowding' && maxRevs > 0) {
-            initialTarget.visualOverrides = sanitizeStudyRavVisualOverrides({
+            workingCopy.visualOverrides = sanitizeStudyRavVisualOverrides({
                 ...DEFAULT_STUDY_RAV_VISUAL_OVERRIDES,
                 svgHeight: 118,
                 nodeGapScale: 1,
@@ -1839,7 +1861,7 @@ export function createStudyArtifactStore(options = {}) {
             });
         }
         else if (simDefect === 'overflow' && maxRevs > 0) {
-            initialTarget.visualOverrides = sanitizeStudyRavVisualOverrides({
+            workingCopy.visualOverrides = sanitizeStudyRavVisualOverrides({
                 ...DEFAULT_STUDY_RAV_VISUAL_OVERRIDES,
                 wrapTextCss: false,
                 compactLabels: false,
@@ -1849,22 +1871,22 @@ export function createStudyArtifactStore(options = {}) {
         const revisions = [];
         let latestCaptures = [];
         let latestCritic = evaluateStudyRavChecklist({
-            artifactTitle: initialTarget.title,
-            conceptCount: initialTarget.concepts.length,
-            hasTrace: Boolean(initialTarget.trace?.snapshots?.length),
-            hasQuestion: Boolean(initialTarget.questions?.length),
-            hasPedagogyPlan: Boolean(initialTarget.pedagogyPlan && initialTarget.symbolLedger?.length),
-            visualOverrides: initialTarget.visualOverrides,
+            artifactTitle: workingCopy.title,
+            conceptCount: workingCopy.concepts.length,
+            hasTrace: Boolean(workingCopy.trace?.snapshots?.length),
+            hasQuestion: Boolean(workingCopy.questions?.length),
+            hasPedagogyPlan: Boolean(workingCopy.pedagogyPlan && workingCopy.symbolLedger?.length),
+            visualOverrides: workingCopy.visualOverrides,
             symbolConsistency: checkSymbolLedgerConsistency({
-                symbolLedger: initialTarget.symbolLedger,
-                concepts: initialTarget.concepts,
-                steps: initialTarget.steps,
-                chartSeries: initialTarget.chartSeries,
+                symbolLedger: workingCopy.symbolLedger,
+                concepts: workingCopy.concepts,
+                steps: workingCopy.steps,
+                chartSeries: workingCopy.chartSeries,
             }),
             captures: [],
         });
         for (let attempt = 0; attempt <= maxRevs; attempt += 1) {
-            const current = getArtifact(initialTarget.id);
+            const current = simDefect ? workingCopy : getArtifact(initialTarget.id);
             const overrides = sanitizeStudyRavVisualOverrides(current.visualOverrides, DEFAULT_STUDY_RAV_VISUAL_OVERRIDES);
             const count = current.concepts.length;
             const gap = Math.round(22 * overrides.nodeGapScale);
@@ -1972,23 +1994,49 @@ export function createStudyArtifactStore(options = {}) {
             if (!plan.shouldRevise) {
                 break;
             }
-            const revised = applyRavRevision(current.id, {
-                visualOverrides: plan.nextOverrides,
-                repairLedger: plan.repairLedger,
-                rationale: plan.rationale,
-                attempt: attempt + 1,
-            });
-            revisions.push({
-                attempt: attempt + 1,
-                patchId: `rav-patch-${attempt + 1}`,
-                rationale: plan.rationale,
-                targetDefects: [...plan.targetDefects],
-                appliedOverrides: { ...plan.appliedDelta },
-                repairedLedgerCount: Number(revised.repairedLedgerCount || 0),
-                ts: new Date().toISOString(),
-            });
+            if (simDefect) {
+                workingCopy.visualOverrides = sanitizeStudyRavVisualOverrides({ ...overrides, ...plan.nextOverrides }, DEFAULT_STUDY_RAV_VISUAL_OVERRIDES);
+                let repairedCount = 0;
+                if (plan.repairLedger) {
+                    const hydrated = hydrateStudyArtifactProvenance(workingCopy);
+                    if (hydrated.concepts[0] && workingCopy.symbolLedger?.[0]) {
+                        workingCopy.concepts[0] = {
+                            ...workingCopy.concepts[0],
+                            symbol: workingCopy.symbolLedger[0].symbol,
+                            colorHex: workingCopy.symbolLedger[0].colorHex,
+                        };
+                        repairedCount = 1;
+                    }
+                }
+                revisions.push({
+                    attempt: attempt + 1,
+                    patchId: `rav-patch-${attempt + 1}`,
+                    rationale: plan.rationale,
+                    targetDefects: [...plan.targetDefects],
+                    appliedOverrides: { ...plan.appliedDelta },
+                    repairedLedgerCount: repairedCount,
+                    ts: new Date().toISOString(),
+                });
+            }
+            else {
+                const revised = applyRavRevision(current.id, {
+                    visualOverrides: plan.nextOverrides,
+                    repairLedger: plan.repairLedger,
+                    rationale: plan.rationale,
+                    attempt: attempt + 1,
+                });
+                revisions.push({
+                    attempt: attempt + 1,
+                    patchId: `rav-patch-${attempt + 1}`,
+                    rationale: plan.rationale,
+                    targetDefects: [...plan.targetDefects],
+                    appliedOverrides: { ...plan.appliedDelta },
+                    repairedLedgerCount: Number(revised.repairedLedgerCount || 0),
+                    ts: new Date().toISOString(),
+                });
+            }
         }
-        const finalArtifact = getArtifact(initialTarget.id);
+        const finalArtifact = simDefect ? workingCopy : getArtifact(initialTarget.id);
         const verifiedAt = new Date().toISOString();
         const firstDiag = latestCaptures[0]?.domDiagnostics;
         const summary = {
@@ -2011,8 +2059,15 @@ export function createStudyArtifactStore(options = {}) {
             revisions,
             verifiedAt,
         };
-        recordRavResult(finalArtifact.id, summary);
-        const updatedFinal = getArtifact(finalArtifact.id);
+        let updatedFinal;
+        if (simDefect) {
+            workingCopy.ravSummary = summary;
+            updatedFinal = cloneArtifact(workingCopy);
+        }
+        else {
+            recordRavResult(finalArtifact.id, summary);
+            updatedFinal = getArtifact(finalArtifact.id);
+        }
         return {
             ok: true,
             artifactId: updatedFinal.id,
@@ -2038,8 +2093,24 @@ export function createStudyArtifactStore(options = {}) {
             }
             if (Array.isArray(saved.artifacts)) {
                 for (const item of saved.artifacts) {
-                    if (item && typeof item === 'object' && typeof item.id === 'string' && item.id.trim()) {
-                        artifacts.set(item.id, hydrateStudyArtifactProvenance(cloneArtifact(item)));
+                    if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.trim())
+                        continue;
+                    const cleanId = sanitizeStudyArtifactId(item.id);
+                    if (!cleanId)
+                        continue;
+                    const candidate = {
+                        ...item,
+                        id: cleanId,
+                        uri: buildStudyArtifactUri(cleanId),
+                    };
+                    const validation = validateStudyArtifactSpec(candidate);
+                    if (!validation.ok)
+                        continue;
+                    try {
+                        artifacts.set(cleanId, hydrateStudyArtifactProvenance(cloneArtifact(candidate)));
+                    }
+                    catch (err) {
+                        reportPersistenceError(`hydratePersistedState(${cleanId})`, err);
                     }
                 }
             }
@@ -2079,8 +2150,8 @@ export function createStudyArtifactStore(options = {}) {
             if (initialLoaded)
                 hydratePersistedState(initialLoaded);
         }
-        catch {
-            // Ignore corrupt persisted snapshot cleanly
+        catch (err) {
+            reportPersistenceError('loadState', err);
         }
     }
     return {

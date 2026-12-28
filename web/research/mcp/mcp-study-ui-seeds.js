@@ -1,4 +1,6 @@
 import { buildDefaultChartSeries, cloneStudyArtifactSpec, hydrateStudyArtifactProvenance, } from './mcp-study-schema.js';
+import { validateStudyExecutionTrace } from './mcp-study-trace.js';
+import { validateSymbolLedger } from './mcp-study-pedagogy.js';
 import { MCP_APP_HTML_MIME, STUDY_BRIDGE_EVENT_TYPES, ALLOWED_STUDY_BRIDGE_METHODS, cleanText, sanitizeStudyArtifactId, buildStudyArtifactUri, extractStudyArtifactIdFromUri, } from './mcp-study-ui-protocol.js';
 export function buildSeedArtifacts() {
     const nowIso = '2026-01-15T09:00:00.000Z';
@@ -230,15 +232,22 @@ export function buildDefaultArtifactFromInput(rawInput, id) {
                 summary: 'Link the visual shift directly to the formative question below without guessing.',
             },
         ];
+    const parseFiniteOpt = (v) => {
+        if (v === null || v === undefined || (typeof v === 'string' && v.trim() === ''))
+            return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+    };
     const rawParams = Array.isArray(rawInput.parameters) ? rawInput.parameters : [];
     const parameters = rawParams.length >= 1
         ? rawParams.slice(0, 4).map((p, idx) => {
             const obj = p && typeof p === 'object' ? p : {};
-            const min = Number.isFinite(Number(obj.min)) ? Number(obj.min) : 0;
-            const maxRaw = Number.isFinite(Number(obj.max)) ? Number(obj.max) : 100;
+            const min = parseFiniteOpt(obj.min) ?? 0;
+            const maxRaw = parseFiniteOpt(obj.max) ?? 100;
             const max = maxRaw > min ? maxRaw : min + 100;
-            const stepRaw = Number.isFinite(Number(obj.step)) && Number(obj.step) > 0 ? Number(obj.step) : 1;
-            const valueRaw = Number.isFinite(Number(obj.value)) ? Number(obj.value) : Math.round((min + max) / 2);
+            const stepParsed = parseFiniteOpt(obj.step);
+            const stepRaw = stepParsed !== null && stepParsed > 0 ? stepParsed : 1;
+            const valueRaw = parseFiniteOpt(obj.value) ?? Math.round((min + max) / 2);
             return {
                 key: String(obj.key || `param${idx + 1}`).replace(/[^a-zA-Z0-9_]/g, '').slice(0, 32) || `param${idx + 1}`,
                 label: cleanText(obj.label || `Parameter ${idx + 1}`, 40),
@@ -261,11 +270,20 @@ export function buildDefaultArtifactFromInput(rawInput, id) {
         : firstQ && Array.isArray(firstQ.options)
             ? firstQ.options
             : [];
+    const usedOptionIds = new Set();
     const options = rawOptions.length >= 2
         ? rawOptions.slice(0, 6).map((opt, idx) => {
             const obj = opt && typeof opt === 'object' ? opt : {};
+            const baseId = sanitizeStudyArtifactId(obj.id || String.fromCharCode(97 + idx)) || String.fromCharCode(97 + idx);
+            let id = baseId;
+            let suffix = 2;
+            while (usedOptionIds.has(id)) {
+                id = `${baseId}-${suffix}`;
+                suffix += 1;
+            }
+            usedOptionIds.add(id);
             return {
-                id: sanitizeStudyArtifactId(obj.id || String.fromCharCode(97 + idx)) || String.fromCharCode(97 + idx),
+                id,
                 label: cleanText(obj.label || `Option ${idx + 1}`, 120),
             };
         })
@@ -406,8 +424,10 @@ export function buildDefaultArtifactFromInput(rawInput, id) {
         questions: [primaryQuestion],
         question: { ...primaryQuestion, options: primaryQuestion.options.map(o => ({ ...o })), hints: [...primaryQuestion.hints] },
         parameters,
-        ...(rawInput.trace && typeof rawInput.trace === 'object' ? { trace: rawInput.trace } : {}),
-        ...(Array.isArray(rawInput.symbolLedger) && rawInput.symbolLedger.length > 0
+        ...(rawInput.trace && typeof rawInput.trace === 'object' && validateStudyExecutionTrace(rawInput.trace).ok
+            ? { trace: rawInput.trace }
+            : {}),
+        ...(Array.isArray(rawInput.symbolLedger) && rawInput.symbolLedger.length > 0 && validateSymbolLedger(rawInput.symbolLedger).ok
             ? { symbolLedger: rawInput.symbolLedger }
             : {}),
         chartSeries: buildDefaultChartSeries({
@@ -500,15 +520,22 @@ export function validateStudyBridgeJsonRpcMessage(data, expectedNonce = '') {
     const meta = rawParams._meta && typeof rawParams._meta === 'object' && !Array.isArray(rawParams._meta)
         ? rawParams._meta
         : {};
-    const msgNonce = String(meta.bridgeNonce ?? msg.nonce ?? '');
-    if (!expectedNonce || msgNonce !== String(expectedNonce)) {
+    const rawMetaNonce = Object.prototype.hasOwnProperty.call(meta, 'bridgeNonce') ? meta.bridgeNonce : undefined;
+    const msgNonce = typeof rawMetaNonce === 'string' ? rawMetaNonce : '';
+    if (!expectedNonce || !msgNonce || msgNonce !== String(expectedNonce)) {
         return { ok: false, error: 'Invalid sandbox bridge nonce.' };
     }
     const id = typeof msg.id === 'string' || typeof msg.id === 'number' || msg.id === null
         ? msg.id
         : null;
     if (method === 'ui/resize') {
-        const height = Math.max(220, Math.min(1400, Math.round(Number(rawParams.height) || 460)));
+        const rawHeight = rawParams.height;
+        const parsedHeight = rawHeight === null || rawHeight === undefined || (typeof rawHeight === 'string' && rawHeight.trim() === '')
+            ? 460
+            : Number.isFinite(Number(rawHeight))
+                ? Number(rawHeight)
+                : 460;
+        const height = Math.max(220, Math.min(1400, Math.round(parsedHeight)));
         return { ok: true, id, method, height, params: { height } };
     }
     const rawVis = Array.isArray(meta.visibility)
@@ -557,8 +584,8 @@ export function validateStudyBridgeJsonRpcMessage(data, expectedNonce = '') {
     }
     if (method === 'resources/read') {
         const uri = String(rawParams.uri || '').trim();
-        if (!uri || uri.length > 240 || /[\u0000-\u001f\s]/.test(uri)) {
-            return { ok: false, error: 'resources/read requires a valid resource URI.' };
+        if (!/^(?:ui:\/\/|study:\/\/)[a-zA-Z0-9._:/-]{1,220}$/.test(uri) || uri.includes('..')) {
+            return { ok: false, error: 'resources/read requires a valid ui:// or study:// resource URI.' };
         }
         return {
             ok: true,

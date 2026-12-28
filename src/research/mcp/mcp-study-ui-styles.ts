@@ -664,7 +664,7 @@ export const STUDY_ARTIFACT_STATIC_CSS = `:root {
     border: 1px solid rgba(245, 158, 11, 0.42);
     background: rgba(245, 158, 11, 0.08);
   }
-  .jit-callout-bar.hidden { display: none !important; }
+  .jit-callout-bar.hidden { display: none; }
   .jit-callout-item {
     display: flex;
     flex-direction: column;
@@ -689,7 +689,7 @@ export const STUDY_ARTIFACT_STATIC_CSS = `:root {
     border: 1px solid rgba(59, 130, 246, 0.48);
     background: rgba(30, 41, 59, 0.55);
   }
-  .contrast-panel.hidden { display: none !important; }
+  .contrast-panel.hidden { display: none; }
   .contrast-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   @media (max-width: 640px) { .contrast-cols { grid-template-columns: 1fr; } }
   .contrast-col {
@@ -720,4 +720,4 @@ export const STUDY_ARTIFACT_STATIC_CSS = `:root {
     border-radius: 6px;
     padding: 6px 9px;
   }
-  .view-pane.hidden { display: none !important; }`;
+  .view-pane.hidden { display: none; }`;

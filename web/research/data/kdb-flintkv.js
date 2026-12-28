@@ -33,6 +33,7 @@ export function executeSqlBatchTx(sql, fn) {
         }
     }
     activeTxDepth.set(sql, depth + 1);
+    let rolledBack = false;
     try {
         const result = fn();
         if (began) {
@@ -40,6 +41,7 @@ export function executeSqlBatchTx(sql, fn) {
                 sql.exec('COMMIT');
             }
             catch (commitErr) {
+                rolledBack = true;
                 try {
                     sql.exec('ROLLBACK');
                 }
@@ -52,7 +54,7 @@ export function executeSqlBatchTx(sql, fn) {
         return result;
     }
     catch (err) {
-        if (began) {
+        if (began && !rolledBack) {
             try {
                 sql.exec('ROLLBACK');
             }
@@ -90,21 +92,36 @@ export function executeSqlReadSnapshot(sql, fn) {
         began = false;
     }
     activeTxDepth.set(sql, depth + 1);
+    let failed = false;
     try {
         return fn();
     }
+    catch (err) {
+        failed = true;
+        throw err;
+    }
     finally {
         if (began) {
-            try {
-                sql.exec('COMMIT');
-            }
-            catch (commitErr) {
-                logSwallowed('kdb-flintkv:read-commit', commitErr);
+            if (failed) {
                 try {
                     sql.exec('ROLLBACK');
                 }
                 catch (rollbackErr) {
                     logSwallowed('kdb-flintkv:read-rollback', rollbackErr);
+                }
+            }
+            else {
+                try {
+                    sql.exec('COMMIT');
+                }
+                catch (commitErr) {
+                    logSwallowed('kdb-flintkv:read-commit', commitErr);
+                    try {
+                        sql.exec('ROLLBACK');
+                    }
+                    catch (rollbackErr) {
+                        logSwallowed('kdb-flintkv:read-rollback', rollbackErr);
+                    }
                 }
             }
         }

@@ -267,6 +267,10 @@ test('StudyArtifactStore.verifyArtifactStatic self-corrects svg_crowding, overfl
       subject: 'Quant',
       topic: 'Self Correction',
     });
+    const before = store.getArtifact(created.resourceUri)!;
+    const beforeSvgH = before.visualOverrides?.svgHeight;
+    const beforeWrap = before.visualOverrides?.wrapTextCss;
+    const beforeVersion = before.version;
     const report = store.verifyArtifactStatic(created.resourceUri, {
       simulateDefect: defect,
     });
@@ -277,6 +281,10 @@ test('StudyArtifactStore.verifyArtifactStatic self-corrects svg_crowding, overfl
     assert.equal(report.domSummary.maxOverflowPx, 0);
     assert.equal(report.domSummary.overlapCount, 0);
     assert.ok(report.artifact?.ravSummary?.verified);
+    const after = store.getArtifact(created.resourceUri)!;
+    assert.equal(after.version, beforeVersion, `simulateDefect="${defect}" must not bump live store version`);
+    assert.equal(after.visualOverrides?.svgHeight, beforeSvgH, `simulateDefect="${defect}" must not leak svgHeight`);
+    assert.equal(after.visualOverrides?.wrapTextCss, beforeWrap, `simulateDefect="${defect}" must not leak wrapTextCss`);
     const compact = summarizeStudyRavReport(report);
     assert.equal(compact.revisionCount, report.revisionCount);
   }

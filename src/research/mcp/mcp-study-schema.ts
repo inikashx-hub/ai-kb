@@ -597,7 +597,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
 }
 
 function sanitizeJsonValue(val: unknown, depth = 0): unknown {
-  if (depth > 6) return null;
+  if (depth > 6) return '[truncated:max-depth]';
   if (val === null || val === undefined) return val;
   if (typeof val === 'string') return cleanStr(val, 400);
   if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
@@ -742,9 +742,12 @@ export function validateStudyArtifactSpec(spec: unknown): StudySpecValidationRes
     return { ok: false, errors: ['Artifact spec must be an object.'] };
   }
   const s = spec as Record<string, unknown>;
-  if (!cleanStr(s.title, 120)) errors.push('title must be a non-empty string.');
-  if (!cleanStr(s.subject, 60)) errors.push('subject must be a non-empty string.');
-  if (!cleanStr(s.topic, 100)) errors.push('topic must be a non-empty string.');
+  if (typeof s.title !== 'string' || !cleanStr(s.title, 120)) errors.push('title must be a non-empty string.');
+  if (typeof s.subject !== 'string' || !cleanStr(s.subject, 60)) errors.push('subject must be a non-empty string.');
+  if (typeof s.topic !== 'string' || !cleanStr(s.topic, 100)) errors.push('topic must be a non-empty string.');
+  if (s.description !== undefined && typeof s.description !== 'string') {
+    errors.push('description must be a string.');
+  }
   if (!Number.isInteger(s.version) || Number(s.version) < 1) {
     errors.push('version must be a positive integer.');
   }
@@ -764,8 +767,8 @@ export function validateStudyArtifactSpec(spec: unknown): StudySpecValidationRes
     if (!id) errors.push(`concepts[${idx}].id is required.`);
     else if (conceptIds.has(id)) errors.push(`Duplicate concept id "${id}".`);
     else conceptIds.add(id);
-    if (!cleanStr(c.label, 64)) errors.push(`concepts[${idx}].label is required.`);
-    if (!cleanStr(c.summary, 320)) errors.push(`concepts[${idx}].summary is required.`);
+    if (typeof c.label !== 'string' || !cleanStr(c.label, 64)) errors.push(`concepts[${idx}].label is required.`);
+    if (typeof c.summary !== 'string' || !cleanStr(c.summary, 320)) errors.push(`concepts[${idx}].summary is required.`);
   });
 
   const edges = Array.isArray(s.edges) ? s.edges : [];
@@ -780,7 +783,7 @@ export function validateStudyArtifactSpec(spec: unknown): StudySpecValidationRes
     const tgt = sanitizeKey(e.targetId);
     if (!src || !conceptIds.has(src)) errors.push(`edges[${idx}].sourceId "${src}" does not match a concept.`);
     if (!tgt || !conceptIds.has(tgt)) errors.push(`edges[${idx}].targetId "${tgt}" does not match a concept.`);
-    if (!cleanStr(e.label, 48)) errors.push(`edges[${idx}].label is required.`);
+    if (typeof e.label !== 'string' || !cleanStr(e.label, 48)) errors.push(`edges[${idx}].label is required.`);
   });
 
   const steps = Array.isArray(s.steps) ? s.steps : [];
@@ -793,8 +796,8 @@ export function validateStudyArtifactSpec(spec: unknown): StudySpecValidationRes
       errors.push(`steps[${idx}] must be an object.`);
       return;
     }
-    if (!cleanStr(st.title, 80)) errors.push(`steps[${idx}].title is required.`);
-    if (!cleanStr(st.detail, 320)) errors.push(`steps[${idx}].detail is required.`);
+    if (typeof st.title !== 'string' || !cleanStr(st.title, 80)) errors.push(`steps[${idx}].title is required.`);
+    if (typeof st.detail !== 'string' || !cleanStr(st.detail, 320)) errors.push(`steps[${idx}].detail is required.`);
     if (st.conceptId && !conceptIds.has(sanitizeKey(st.conceptId))) {
       errors.push(`steps[${idx}].conceptId "${String(st.conceptId)}" does not match a concept.`);
     }
@@ -840,7 +843,10 @@ export function validateStudyArtifactSpec(spec: unknown): StudySpecValidationRes
       errors.push(`questions[${idx}] must be an object.`);
       return;
     }
-    if (!cleanStr(q.prompt, 320)) errors.push(`questions[${idx}].prompt is required.`);
+    if (typeof q.prompt !== 'string' || !cleanStr(q.prompt, 320)) errors.push(`questions[${idx}].prompt is required.`);
+    if (q.explanation !== undefined && typeof q.explanation !== 'string') {
+      errors.push(`questions[${idx}].explanation must be a string.`);
+    }
     const opts = Array.isArray(q.options) ? q.options : [];
     if (opts.length < 2 || opts.length > 6) {
       errors.push(`questions[${idx}].options must contain between 2 and 6 items.`);
@@ -852,7 +858,7 @@ export function validateStudyArtifactSpec(spec: unknown): StudySpecValidationRes
       const oid = o ? sanitizeKey(o.id) : '';
       if (!oid) errors.push(`questions[${idx}].options[${oIdx}].id is required.`);
       else optIds.add(oid);
-      if (!o || !cleanStr(o.label, 160)) errors.push(`questions[${idx}].options[${oIdx}].label is required.`);
+      if (!o || typeof o.label !== 'string' || !cleanStr(o.label, 160)) errors.push(`questions[${idx}].options[${oIdx}].label is required.`);
     });
     const correctId = sanitizeKey(q.correctOptionId);
     if (!correctId || !optIds.has(correctId)) {
@@ -868,8 +874,8 @@ export function validateStudyArtifactSpec(spec: unknown): StudySpecValidationRes
       errors.push(`sourceRefs[${idx}] must be an object.`);
       return;
     }
-    if (!cleanStr(r.title, 120)) errors.push(`sourceRefs[${idx}].title is required.`);
-    if (!cleanStr(r.excerpt, 360)) errors.push(`sourceRefs[${idx}].excerpt is required.`);
+    if (typeof r.title !== 'string' || !cleanStr(r.title, 120)) errors.push(`sourceRefs[${idx}].title is required.`);
+    if (typeof r.excerpt !== 'string' || !cleanStr(r.excerpt, 360)) errors.push(`sourceRefs[${idx}].excerpt is required.`);
   });
 
   const checkProv = (rawProv: unknown, pathLabel: string) => {
@@ -889,8 +895,17 @@ export function validateStudyArtifactSpec(spec: unknown): StudySpecValidationRes
   concepts.forEach((raw, idx) => {
     if (raw && typeof raw === 'object') checkProv((raw as Record<string, unknown>).provenance, `concepts[${idx}]`);
   });
+  const stepIds = new Set<string>();
   steps.forEach((raw, idx) => {
-    if (raw && typeof raw === 'object') checkProv((raw as Record<string, unknown>).provenance, `steps[${idx}]`);
+    if (raw && typeof raw === 'object') {
+      const st = raw as Record<string, unknown>;
+      const sid = sanitizeKey(st.id);
+      if (sid) {
+        if (stepIds.has(sid)) errors.push(`Duplicate step id "${sid}".`);
+        else stepIds.add(sid);
+      }
+      checkProv(st.provenance, `steps[${idx}]`);
+    }
   });
   questions.forEach((raw, idx) => {
     if (raw && typeof raw === 'object') checkProv((raw as Record<string, unknown>).provenance, `questions[${idx}]`);
@@ -980,6 +995,22 @@ export function validateStudyArtifactSpec(spec: unknown): StudySpecValidationRes
     if (!s.visualOverrides || typeof s.visualOverrides !== 'object' || Array.isArray(s.visualOverrides)) {
       errors.push('visualOverrides must be an object.');
     } else {
+      const vo = s.visualOverrides as Record<string, unknown>;
+      const numericKeys = ['svgHeight', 'chartHeight', 'nodeGapScale', 'paddingScale'];
+      const booleanKeys = ['compactLabels', 'wrapTextCss', 'enforceLedgerSync'];
+      const allowedKeys = new Set([...numericKeys, ...booleanKeys]);
+      for (const key of Object.keys(vo)) {
+        if (!allowedKeys.has(key)) {
+          errors.push(`visualOverrides.${key} is not a supported field.`);
+        } else if (numericKeys.includes(key)) {
+          const v = vo[key];
+          if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) {
+            errors.push(`visualOverrides.${key} must be a positive finite number.`);
+          }
+        } else if (booleanKeys.includes(key) && typeof vo[key] !== 'boolean') {
+          errors.push(`visualOverrides.${key} must be a boolean.`);
+        }
+      }
       sanitizeStudyRavVisualOverrides(s.visualOverrides);
     }
   }
@@ -1021,15 +1052,23 @@ export function computeLiveDataSlice(
   values: { base: number; intermediate: number; final: number; delta: number };
   slice: Record<string, unknown>;
 } {
+  const finiteNum = (v: unknown, fallback: number, min = -1e6, max = 1e6): number => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+  };
+  const safeRound = (n: number, digits: number): number => {
+    if (!Number.isFinite(n)) return 0;
+    return Number(Math.max(-1e9, Math.min(1e9, n)).toFixed(digits));
+  };
   const p = parameters && typeof parameters === 'object' ? parameters : {};
   if (typeof p.markupPct === 'number' || typeof p.discountPct === 'number') {
-    const r = Number(p.markupPct || 0);
-    const d = Number(p.discountPct || 0);
+    const r = finiteNum(p.markupPct, 0, -99, 1000);
+    const d = finiteNum(p.discountPct, 0, -100, 99.9);
     const base = 100;
-    const afterRise = Number((base * (1 + r / 100)).toFixed(2));
-    const finalVal = Number((afterRise * (1 - d / 100)).toFixed(2));
-    const netPct = Number((finalVal - base).toFixed(2));
-    const crossTerm = Number(((-r * d) / 100).toFixed(2));
+    const afterRise = safeRound(base * (1 + r / 100), 2);
+    const finalVal = safeRound(afterRise * (1 - d / 100), 2);
+    const netPct = safeRound(finalVal - base, 2);
+    const crossTerm = safeRound((-r * d) / 100, 2);
     const slice: Record<string, unknown> = {
       B_0: base,
       markupPct: r,
@@ -1049,13 +1088,13 @@ export function computeLiveDataSlice(
     };
   }
   if (typeof p.principal === 'number' || typeof p.ratePct === 'number' || typeof p.periods === 'number') {
-    const principal = Math.max(1, Number(p.principal ?? 1000));
-    const ratePct = Number(p.ratePct ?? 10);
-    const periods = Math.max(1, Math.min(20, Math.round(Number(p.periods ?? 5))));
-    const growthFactor = Number(((1 + ratePct / 100) ** periods).toFixed(4));
-    const afterOne = Number((principal * (1 + ratePct / 100)).toFixed(2));
-    const finalVal = Number((principal * growthFactor).toFixed(2));
-    const totalInterest = Number((finalVal - principal).toFixed(2));
+    const principal = Math.max(1, finiteNum(p.principal, 1000, 1, 1e9));
+    const ratePct = finiteNum(p.ratePct, 10, -99, 1000);
+    const periods = Math.max(1, Math.min(20, Math.round(finiteNum(p.periods, 5, 1, 20))));
+    const growthFactor = safeRound((1 + ratePct / 100) ** periods, 4);
+    const afterOne = safeRound(principal * (1 + ratePct / 100), 2);
+    const finalVal = safeRound(principal * growthFactor, 2);
+    const totalInterest = safeRound(finalVal - principal, 2);
     const slice: Record<string, unknown> = {
       principal,
       ratePct,
@@ -1075,19 +1114,24 @@ export function computeLiveDataSlice(
     };
   }
   if (typeof p.lr === 'number' || typeof p.x0 === 'number') {
-    const x0 = Number(p.x0 ?? 8);
-    const target = Number(p.target ?? 2);
-    const lr = Number(p.lr ?? 0.25);
-    const iterations = Math.max(1, Math.min(20, Math.round(Number(p.iterations ?? 6))));
-    const initialLoss = Number(((x0 - target) ** 2).toFixed(4));
-    const x1 = Number((x0 - lr * 2 * (x0 - target)).toFixed(4));
+    const x0 = finiteNum(p.x0, 8, -1e4, 1e4);
+    const target = finiteNum(p.target, 2, -1e4, 1e4);
+    const lr = finiteNum(p.lr, 0.25, 0, 10);
+    const iterations = Math.max(1, Math.min(20, Math.round(finiteNum(p.iterations, 6, 1, 20))));
+    const initialLoss = safeRound((x0 - target) ** 2, 4);
+    const x1 = safeRound(x0 - lr * 2 * (x0 - target), 4);
     let xFinal = x0;
     for (let i = 0; i < iterations; i += 1) {
       xFinal = xFinal - lr * 2 * (xFinal - target);
+      if (!Number.isFinite(xFinal) || Math.abs(xFinal) > 1e6) {
+        xFinal = Math.sign(xFinal || 1) * 1e6;
+        break;
+      }
     }
-    xFinal = Number(xFinal.toFixed(4));
-    const finalLoss = Number(((xFinal - target) ** 2).toFixed(4));
-    const lossDelta = Number((finalLoss - initialLoss).toFixed(4));
+    xFinal = safeRound(xFinal, 4);
+    const finalLoss = safeRound((xFinal - target) ** 2, 4);
+    const lossDelta = safeRound(finalLoss - initialLoss, 4);
+    const x1Loss = safeRound((x1 - target) ** 2, 4);
     const slice: Record<string, unknown> = {
       x0,
       target,
@@ -1100,17 +1144,17 @@ export function computeLiveDataSlice(
       lossDelta,
     };
     if (seriesId === 'series-base') slice.focusedValue = initialLoss;
-    else if (seriesId === 'series-rise') slice.focusedValue = Number(((x1 - target) ** 2).toFixed(4));
+    else if (seriesId === 'series-rise') slice.focusedValue = x1Loss;
     else if (seriesId === 'series-drop') slice.focusedValue = finalLoss;
     return {
       mode: 'gradient_descent',
-      values: { base: initialLoss, intermediate: Number(((x1 - target) ** 2).toFixed(4)), final: finalLoss, delta: lossDelta },
+      values: { base: initialLoss, intermediate: x1Loss, final: finalLoss, delta: lossDelta },
       slice,
     };
   }
   if (typeof p.target === 'number' && typeof p.length === 'number') {
-    const length = Math.max(1, Math.round(Number(p.length)));
-    const target = Number(p.target);
+    const length = Math.max(1, Math.round(finiteNum(p.length, 16, 1, 1e9)));
+    const target = finiteNum(p.target, 0, -1e9, 1e9);
     const maxProbes = Math.max(1, Math.ceil(Math.log2(length + 1)));
     const halfWindow = Math.max(1, Math.floor(length / 2));
     const slice: Record<string, unknown> = {
@@ -1124,18 +1168,18 @@ export function computeLiveDataSlice(
     else if (seriesId === 'series-drop') slice.focusedValue = maxProbes;
     return {
       mode: 'binary_search',
-      values: { base: length, intermediate: halfWindow, final: maxProbes, delta: Number((maxProbes - length).toFixed(2)) },
+      values: { base: length, intermediate: halfWindow, final: maxProbes, delta: safeRound(maxProbes - length, 2) },
       slice,
     };
   }
   const keys = Object.keys(p);
   const kKey = keys[0] || 'scale';
   const bKey = keys[1] || 'offset';
-  const k = keys.length ? Number(p[kKey] ?? 1) : 1;
-  const b = keys.length > 1 ? Number(p[bKey] ?? 0) : 0;
+  const k = keys.length ? finiteNum(p[kKey], 1) : 1;
+  const b = keys.length > 1 ? finiteNum(p[bKey], 0) : 0;
   const base = 10;
-  const scaled = Number((base * k).toFixed(2));
-  const finalVal = Number((scaled + b).toFixed(2));
+  const scaled = safeRound(base * k, 2);
+  const finalVal = safeRound(scaled + b, 2);
   const slice: Record<string, unknown> = {
     x: base,
     [kKey]: k,
@@ -1148,7 +1192,7 @@ export function computeLiveDataSlice(
   else if (seriesId === 'series-drop') slice.focusedValue = finalVal;
   return {
     mode: 'linear_scale',
-    values: { base, intermediate: scaled, final: finalVal, delta: Number((finalVal - base).toFixed(2)) },
+    values: { base, intermediate: scaled, final: finalVal, delta: safeRound(finalVal - base, 2) },
     slice,
   };
 }
@@ -2242,8 +2286,14 @@ export function applyStudyArtifactJsonPatch(
     return { ok: false, error: `Patch payload exceeds ${MAX_PATCH_BYTES} byte limit.` };
   }
 
-  if (opts.baseVersion !== undefined && Number.isFinite(Number(opts.baseVersion))) {
-    if (Number(opts.baseVersion) !== spec.version) {
+  if (opts.baseVersion !== undefined) {
+    if (opts.baseVersion === null || typeof opts.baseVersion !== 'number' || !Number.isFinite(opts.baseVersion)) {
+      return {
+        ok: false,
+        error: `Invalid baseVersion "${String(opts.baseVersion)}": expected a finite number.`,
+      };
+    }
+    if (opts.baseVersion !== spec.version) {
       return {
         ok: false,
         error: `Version conflict: expected v${opts.baseVersion}, current spec is v${spec.version}. Reload before patching.`,

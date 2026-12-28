@@ -16,6 +16,7 @@ export function renderStudyArtifactHtml(artifact, { bridgeNonce = '', allowlistS
     const consistency = checkSymbolLedgerConsistency({
         symbolLedger: plannedArtifact.symbolLedger,
         concepts: plannedArtifact.concepts,
+        steps: plannedArtifact.steps,
         chartSeries: plannedArtifact.chartSeries,
     });
     const dynamicCsp = buildDynamicArtifactCsp({
@@ -23,7 +24,10 @@ export function renderStudyArtifactHtml(artifact, { bridgeNonce = '', allowlistS
         allowlistConnectOrigins,
     });
     const safeNonce = String(bridgeNonce || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
-    const safeArtifactJson = JSON.stringify(plannedArtifact).replace(/</g, '\\u003c');
+    const safeArtifactJson = JSON.stringify(plannedArtifact)
+        .replace(/</g, '\\u003c')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
     const title = escapeHtmlSafe(plannedArtifact.title);
     const cardPadPx = Math.round(12 * visualOverrides.paddingScale);
     const staticCss = cachedMinifiedStudyCss || (cachedMinifiedStudyCss = minifyStudyInlineCss(STUDY_ARTIFACT_STATIC_CSS));
@@ -273,7 +277,8 @@ export function renderStudyArtifactHtml(artifact, { bridgeNonce = '', allowlistS
     </div>
   </section>
 </div>`.replace(/^\s+/gm, '');
+    const safeHtmlShell = htmlShell.replace(/\u2028/g, '&#8232;').replace(/\u2029/g, '&#8233;');
     const staticRuntimeJs = cachedMinifiedStudyRuntimeJs || (cachedMinifiedStudyRuntimeJs = minifyStudyInlineJs(STUDY_ARTIFACT_RUNTIME_JS));
-    return `${htmlShell}\n<script>(function(){var NONCE=${JSON.stringify(safeNonce)};var ARTIFACT=${safeArtifactJson};\n${staticRuntimeJs}\n</script>\n</body>\n</html>`;
+    return `${safeHtmlShell}\n<script>(function(){var NONCE=${JSON.stringify(safeNonce)};var ARTIFACT=${safeArtifactJson};\n${staticRuntimeJs}\n</script>\n</body>\n</html>`;
 }
 //# sourceMappingURL=mcp-study-ui-render.js.map

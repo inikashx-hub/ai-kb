@@ -88,7 +88,7 @@ export function evaluateAdaptiveCutoffEfficiency(runs = []) {
 export function scoreGroundedAnswerCoverage({ answerText = '', sourceSnippets = [], minOverlapRatio = 0.25, } = {}) {
     const words = (s) => new Set(String(s || '')
         .toLowerCase()
-        .split(/[^a-z0-9]+/)
+        .split(/[^\p{L}\p{M}\p{N}]+/u)
         .filter(w => w.length >= 4));
     const ansWords = words(answerText);
     if (!ansWords.size) {
@@ -509,7 +509,10 @@ export function evaluateTableCellExactMatch(hits, expectedCells = [], k = 5) {
  * near-miss distractors (e.g. Reverse Repo vs SDF, stale Repo Rate, SEO coaching blogs).
  */
 export function evaluatePrismRagDistractorResilience(hits, spec, k = 5) {
-    const top = (Array.isArray(hits) ? hits : []).slice(0, Math.max(1, Number(k) || 5));
+    const topK = normalizeTopK(k, 5);
+    if (topK === 0)
+        return { distractorResilience: 0, distractorHitIds: [] };
+    const top = (Array.isArray(hits) ? hits : []).slice(0, topK);
     if (!top.length)
         return { distractorResilience: 0, distractorHitIds: [] };
     const expectedSet = new Set((spec.expectedIds || []).map(String).filter(Boolean));
@@ -548,7 +551,10 @@ export function evaluatePrismRagDistractorResilience(hits, spec, k = 5) {
  * paired with retention of key expected factual terms.
  */
 export function evaluateExitProvenceCompression(hits, expectedTerms = [], k = 5) {
-    const top = (Array.isArray(hits) ? hits : []).slice(0, Math.max(1, Number(k) || 5));
+    const topK = normalizeTopK(k, 5);
+    if (topK === 0)
+        return { compressionPct: 0, termRetentionScore: 0 };
+    const top = (Array.isArray(hits) ? hits : []).slice(0, topK);
     if (!top.length)
         return { compressionPct: 0, termRetentionScore: 0 };
     let rawSum = 0;
@@ -558,9 +564,10 @@ export function evaluateExitProvenceCompression(hits, expectedTerms = [], k = 5)
         const span = String(h.quoteSpan || h.snippet || h.text || '').trim();
         if (span)
             spanTexts.push(span);
-        const r = Number(h.rawChars || 0);
-        const p = Number(h.prunedChars || 0);
-        if (r > 0 && p > 0) {
+        const hasExplicitPruned = h.prunedChars !== undefined && h.prunedChars !== null && String(h.prunedChars) !== '';
+        const r = Number(h.rawChars ?? 0);
+        const p = Number(h.prunedChars ?? 0);
+        if (Number.isFinite(r) && r > 0 && hasExplicitPruned && Number.isFinite(p) && p >= 0) {
             rawSum += r;
             prunedSum += p;
         }
@@ -1890,7 +1897,7 @@ export async function evaluateConsolidationRegressionGateAsync({ slabItems = [],
  * chunks and short distilled notes (arXiv:2407.03618 validation check).
  */
 export function evaluateBm25PlusLongVsShortRecall(cases = [], k = 5) {
-    const safeK = Math.max(1, Math.floor(Number(k) || 5));
+    const safeK = normalizeTopK(k, 5);
     const summarize = (subset) => {
         const count = subset.length;
         if (!count)
@@ -1925,7 +1932,7 @@ export function evaluateBm25PlusLongVsShortRecall(cases = [], k = 5) {
  * individual query regressions via MRR@k rather than mean score alone.
  */
 export function evaluateFusionTaxWinLoss(cases = [], k = 5) {
-    const safeK = Math.max(1, Math.floor(Number(k) || 5));
+    const safeK = normalizeTopK(k, 5);
     const valid = Array.isArray(cases) ? cases : [];
     if (!valid.length) {
         return {

@@ -97,7 +97,8 @@ export function createKgStoreInfra(sql) {
     const rowToTigerNode = (r) => {
         let entityKeys = [];
         try {
-            entityKeys = JSON.parse(String(r.entity_keys_json || '[]'));
+            const parsedKeys = JSON.parse(String(r.entity_keys_json || '[]'));
+            entityKeys = Array.isArray(parsedKeys) ? parsedKeys.map(String) : [];
         }
         catch (_err) {
             logSwallowed('kg-store-schema:L123', _err);

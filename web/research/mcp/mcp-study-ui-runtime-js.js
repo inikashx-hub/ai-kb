@@ -10,7 +10,11 @@ export const STUDY_ARTIFACT_RUNTIME_JS = `
     var envelope = { jsonrpc: "2.0", id: reqId, method: method, params: p };
     try {
       window.parent.postMessage(envelope, "*");
-    } catch (e) {}
+    } catch (e) {
+      if (typeof console !== "undefined" && console && typeof console.warn === "function") {
+        console.warn("[study-ui] postMessage failed:", e && e.message ? e.message : String(e));
+      }
+    }
     return reqId;
   }
 
@@ -2222,11 +2226,12 @@ export const STUDY_ARTIFACT_RUNTIME_JS = `
   });
 
   window.addEventListener("message", function(ev) {
-    var msg = ev && ev.data;
+    if (!ev || ev.source !== window.parent) return;
+    var msg = ev.data;
     if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
     if (msg.method === "ui/spec_patched" && msg.params && msg.params.artifact) {
       var patchMeta = msg.params._meta || {};
-      if (NONCE && patchMeta.bridgeNonce && patchMeta.bridgeNonce !== NONCE) return;
+      if (NONCE && patchMeta.bridgeNonce !== NONCE) return;
       pendingMalleableById = {};
       lastPendingMalleableId = "";
       ARTIFACT = msg.params.artifact;
@@ -2244,7 +2249,13 @@ export const STUDY_ARTIFACT_RUNTIME_JS = `
       return;
     }
     if (msg.error && typeof msg.error === "object") {
-      var errReqId = msg.id && pendingMalleableById[msg.id] ? msg.id : lastPendingMalleableId;
+      var errMeta = (msg.params && typeof msg.params === "object" && msg.params._meta) || msg._meta || msg.error._meta || {};
+      var errNonce = errMeta && typeof errMeta.bridgeNonce === "string" ? errMeta.bridgeNonce : "";
+      var hasMatchedPendingId = Boolean(msg.id && pendingMalleableById[msg.id]);
+      if (NONCE) {
+        if (errNonce ? errNonce !== NONCE : !hasMatchedPendingId) return;
+      }
+      var errReqId = hasMatchedPendingId ? msg.id : (errNonce === NONCE && !msg.id ? lastPendingMalleableId : "");
       var pendingMal = errReqId ? pendingMalleableById[errReqId] : null;
       if (pendingMal) {
         delete pendingMalleableById[errReqId];

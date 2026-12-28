@@ -1,5 +1,3 @@
-let cachedMinifiedStudyCss = '';
-let cachedMinifiedStudyRuntimeJs = '';
 export function minifyStudyInlineCss(rawCss) {
     const src = String(rawCss || '');
     const chunks = [];
@@ -7,6 +5,9 @@ export function minifyStudyInlineCss(rawCss) {
     let quote = '';
     let inComment = false;
     let pendingSpace = false;
+    let parenDepth = 0;
+    let curRuleHeader = '';
+    const blockStack = [];
     const push = (s) => {
         if (!s)
             return;
@@ -51,15 +52,64 @@ export function minifyStudyInlineCss(rawCss) {
             pendingSpace = true;
             continue;
         }
-        if (ch === '{' || ch === '}' || ch === ';' || ch === ',' || ch === '>' || ch === ':') {
+        if (ch === '(') {
+            if (pendingSpace && lastCh && !/[{}:;,>(]/.test(lastCh))
+                push(' ');
+            pendingSpace = false;
+            parenDepth += 1;
+            curRuleHeader += ch;
+            push(ch);
+            continue;
+        }
+        if (ch === ')') {
+            parenDepth = Math.max(0, parenDepth - 1);
+            pendingSpace = false;
+            curRuleHeader += ch;
+            push(ch);
+            continue;
+        }
+        if (ch === '{') {
+            const hdr = curRuleHeader.trim().toLowerCase();
+            const isAtGroup = /^@(?:media|supports|container|layer|document|scope|starting-style|-webkit-keyframes|-moz-keyframes|keyframes)\b/.test(hdr);
+            blockStack.push(isAtGroup ? 'at_group' : 'decl');
+            curRuleHeader = '';
+            pendingSpace = false;
+            push(ch);
+            continue;
+        }
+        if (ch === '}') {
+            blockStack.pop();
+            curRuleHeader = '';
+            pendingSpace = false;
+            push(ch);
+            continue;
+        }
+        if (ch === ':') {
+            const currentBlock = blockStack[blockStack.length - 1];
+            const inSelectorCtx = parenDepth === 0 && currentBlock !== 'decl';
+            if (inSelectorCtx && pendingSpace && lastCh && !/[{}:;,>~\s+]/.test(lastCh)) {
+                push(' ');
+            }
+            pendingSpace = false;
+            curRuleHeader += ch;
+            push(ch);
+            continue;
+        }
+        if (ch === ';' || ch === ',' || ch === '>') {
+            if (ch === ';')
+                curRuleHeader = '';
+            else
+                curRuleHeader += ch;
             pendingSpace = false;
             push(ch);
             continue;
         }
         if (pendingSpace && lastCh && !/[{}:;,>]/.test(lastCh)) {
             push(' ');
+            curRuleHeader += ' ';
         }
         pendingSpace = false;
+        curRuleHeader += ch;
         push(ch);
     }
     return chunks.join('').replace(/;}/g, '}').trim();
@@ -93,7 +143,10 @@ export function minifyStudyInlineJs(rawJs) {
     };
     const regexPrevTokens = new Set(['', '=', '(', '[', ',', ';', ':', '!', '&', '|', '?', '{', '}', '~', '^', '+', '-', '*', '%', '<', '>']);
     const regexPrevWords = new Set(['return', 'typeof', 'case', 'in', 'of', 'throw', 'else', 'do', 'void', 'delete']);
+    const parenRegexWords = new Set(['if', 'while', 'for', 'with']);
     const noSpaceAround = new Set(['{', '}', ')', '[', ']', ';', ':', '?', '&', '|', '<', '>', '!', '*', '%']);
+    const parenStack = [];
+    let lastCloseParenOpensRegex = false;
     while (i < n) {
         const ch = src[i];
         const next = src[i + 1] || '';
@@ -112,6 +165,44 @@ export function minifyStudyInlineJs(rawJs) {
             i += 2;
             curWord = '';
             pendingSpace = true;
+            continue;
+        }
+        if (ch === '`') {
+            if (pendingNewline && lastCh && lastCh !== '\n')
+                emit('\n');
+            else if (pendingSpace && lastCh && !noSpaceAround.has(lastCh) && lastCh !== '\n')
+                emit(' ');
+            pendingSpace = false;
+            pendingNewline = false;
+            const start = i;
+            i += 1;
+            let exprDepth = 0;
+            while (i < n) {
+                const tc = src[i];
+                const tn = src[i + 1] || '';
+                i += 1;
+                if (tc === '\\' && i < n) {
+                    i += 1;
+                }
+                else if (exprDepth === 0 && tc === '$' && tn === '{') {
+                    exprDepth = 1;
+                    i += 1;
+                }
+                else if (exprDepth > 0) {
+                    if (tc === '{')
+                        exprDepth += 1;
+                    else if (tc === '}')
+                        exprDepth -= 1;
+                }
+                else if (tc === '`') {
+                    break;
+                }
+            }
+            emit(src.slice(start, i));
+            lastNonWs = '`';
+            lastWord = '';
+            curWord = '';
+            lastCloseParenOpensRegex = false;
             continue;
         }
         if (ch === '"' || ch === "'") {
@@ -138,9 +229,10 @@ export function minifyStudyInlineJs(rawJs) {
             lastNonWs = q;
             lastWord = '';
             curWord = '';
+            lastCloseParenOpensRegex = false;
             continue;
         }
-        if (ch === '/' && (regexPrevTokens.has(lastNonWs) || regexPrevWords.has(lastWord))) {
+        if (ch === '/' && (regexPrevTokens.has(lastNonWs) || regexPrevWords.has(lastWord) || (lastNonWs === ')' && lastCloseParenOpensRegex))) {
             if (pendingNewline && lastCh && lastCh !== '\n')
                 emit('\n');
             else if (pendingSpace && lastCh && !noSpaceAround.has(lastCh) && lastCh !== '\n')
@@ -206,6 +298,13 @@ export function minifyStudyInlineJs(rawJs) {
             pendingSpace = false;
             pendingNewline = false;
             emit(ch);
+            if (ch === ')') {
+                const openerWord = parenStack.pop() || '';
+                lastCloseParenOpensRegex = parenRegexWords.has(openerWord);
+            }
+            else {
+                lastCloseParenOpensRegex = false;
+            }
             if (curWord) {
                 lastWord = curWord;
                 curWord = '';
@@ -236,6 +335,10 @@ export function minifyStudyInlineJs(rawJs) {
         }
         pendingSpace = false;
         pendingNewline = false;
+        if (ch === '(') {
+            parenStack.push(curWord || lastWord);
+        }
+        lastCloseParenOpensRegex = false;
         emit(ch);
         if (isIdentChar(ch)) {
             curWord += ch;

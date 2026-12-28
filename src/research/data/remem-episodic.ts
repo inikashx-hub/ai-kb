@@ -90,6 +90,7 @@ export const REMEM_TIMELINE_TOOL_DECLARATION = {
 
 function clampClean(raw: any = '', maxLen = 280): string {
   return String(raw ?? '')
+    .replace(/\p{Cf}/gu, '')
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f<>]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -179,9 +180,14 @@ export function extractOutcomeAndMetric(text = '', rawMeta: Record<string, any> 
   let metricValue: number | null = null;
   let metricUnit = '';
   const explicitMetric = Number(meta.metricValue ?? meta.accuracyPct ?? meta.accuracy ?? meta.scorePct);
-  if (Number.isFinite(explicitMetric) && explicitMetric >= 0) {
+  const explicitUnit = String(meta.metricUnit || '%');
+  if (
+    Number.isFinite(explicitMetric) &&
+    explicitMetric >= 0 &&
+    (explicitUnit !== '%' || explicitMetric <= 100)
+  ) {
     metricValue = Number(explicitMetric.toFixed(1));
-    metricUnit = String(meta.metricUnit || '%');
+    metricUnit = explicitUnit;
   } else {
     const pctMatch =
       s.match(/\b(?:accuracy|score|scored|pct|accuracyPct)\s*[:=]?\s*(\d{1,3}(?:\.\d+)?)\s*%/i) ||

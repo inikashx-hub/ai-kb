@@ -20,3 +20,12 @@ test('STUDY_ARTIFACT_RUNTIME_JS exposes MCP UI bridge hooks and avoids dynamic c
   assert.doesNotMatch(STUDY_ARTIFACT_RUNTIME_JS, /\beval\s*\(/);
   assert.doesNotMatch(STUDY_ARTIFACT_RUNTIME_JS, /\bnew\s+Function\s*\(/);
 });
+
+test('Phase 14 TRL-2 P2: STUDY_ARTIFACT_RUNTIME_JS msg.error branch enforces bridgeNonce verification', () => {
+  const errIdx = STUDY_ARTIFACT_RUNTIME_JS.indexOf('if (msg.error && typeof msg.error');
+  assert.ok(errIdx > -1);
+  const errSlice = STUDY_ARTIFACT_RUNTIME_JS.slice(errIdx, errIdx + 600);
+  assert.match(errSlice, /bridgeNonce/);
+  assert.match(errSlice, /pendingMalleableById/);
+});
+

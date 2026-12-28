@@ -102,18 +102,15 @@ function resolveVersionIndex(versions, ref) {
         return Math.max(0, versions.length - 2);
     if (/^v?\d+$/.test(s)) {
         const num = Number.parseInt(s.replace(/^v/, ''), 10);
-        const byVer = versions.findIndex(v => Number(v.version) === num);
-        if (byVer >= 0)
-            return byVer;
-        if (num >= 0 && num < versions.length)
-            return num;
+        return versions.findIndex(v => Number(v.version) === num);
     }
     return versions.findIndex(v => v.rootId === ref || v.hash61 === ref);
 }
 const textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 const utf8ByteLength = (text) => (textEncoder ? textEncoder.encode(String(text ?? '')).byteLength : String(text ?? '').length);
 export function createFeavlDocHistoryStore({ maxVersionsPerDoc = 40 } = {}) {
-    const maxKeep = Math.max(2, Math.min(200, Number(maxVersionsPerDoc) || 40));
+    const parsedMax = Number(maxVersionsPerDoc);
+    const maxKeep = Math.max(2, Math.min(200, Number.isFinite(parsedMax) ? Math.floor(parsedMax) : 40));
     const ropeStore = createRopeStore();
     const docs = new Map();
     const hasDoc = (keyPath) => {

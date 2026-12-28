@@ -192,6 +192,7 @@ export interface StudyArtifactStoreOptions {
     persistence?: {
         loadState?: () => StudyArtifactPersistedState | null | undefined;
         saveState?: (state: StudyArtifactPersistedState) => void;
+        onPersistenceError?: (err: unknown) => void;
     };
 }
 export declare function createStudyArtifactStore(options?: StudyArtifactStoreOptions): StudyArtifactStore;

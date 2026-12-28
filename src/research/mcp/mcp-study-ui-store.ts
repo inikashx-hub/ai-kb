@@ -16,6 +16,7 @@ import {
   resolveStudyElementProvenance,
   resolveSynchronizedSelection,
   sanitizeStudyProvenance,
+  validateStudyArtifactSpec,
 } from './mcp-study-schema.js';
 import {
   type ComputeStepTraceInput,
@@ -95,6 +96,7 @@ import {
   type StudyGradeResult,
   STUDY_UI_ARTIFACT_TOOLS,
   cleanText,
+  buildStudyArtifactUri,
   sanitizeStudyArtifactId,
   extractStudyArtifactIdFromUri,
 } from './mcp-study-ui-protocol.js';
@@ -285,6 +287,7 @@ export interface StudyArtifactStoreOptions {
   persistence?: {
     loadState?: () => StudyArtifactPersistedState | null | undefined;
     saveState?: (state: StudyArtifactPersistedState) => void;
+    onPersistenceError?: (err: unknown) => void;
   };
 }
 
@@ -332,12 +335,23 @@ export function createStudyArtifactStore(options: StudyArtifactStoreOptions = {}
     updatedAt: new Date().toISOString(),
   });
 
+  const reportPersistenceError = (stage: string, err: unknown): void => {
+    if (typeof options.persistence?.onPersistenceError === 'function') {
+      options.persistence.onPersistenceError(err);
+    } else {
+      console.warn(
+        `[study-artifact-store] persistence ${stage} failed:`,
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  };
+
   const persistState = (): void => {
     if (hydrating || typeof options.persistence?.saveState !== 'function') return;
     try {
       options.persistence.saveState(exportPersistedState());
-    } catch {
-      // Non-fatal persistence safeguard
+    } catch (err: unknown) {
+      reportPersistenceError('saveState', err);
     }
   };
 
@@ -809,8 +823,22 @@ export function createStudyArtifactStore(options: StudyArtifactStoreOptions = {}
       }
     }
 
+    let eventTypeChanged = false;
     if (typeof patch.lastEventType === 'string' && patch.lastEventType.trim()) {
-      target.state.lastEventType = cleanText(patch.lastEventType, 48);
+      const nextEvt = cleanText(patch.lastEventType, 48);
+      if (nextEvt !== prev.lastEventType) {
+        target.state.lastEventType = nextEvt;
+        eventTypeChanged = true;
+      }
+    }
+
+    if (changedKeys.length === 0 && !eventTypeChanged) {
+      return {
+        ok: true,
+        artifact: cloneArtifact(artifacts.get(target.id)!),
+        resourceUri: target.uri,
+        changedKeys,
+      };
     }
 
     target.version += 1;
@@ -2280,17 +2308,18 @@ export function createStudyArtifactStore(options: StudyArtifactStoreOptions = {}
 
     const maxRevs = Math.max(0, Math.min(STUDY_RAV_MAX_REVISIONS, Number(options.maxRevisions ?? STUDY_RAV_MAX_REVISIONS)));
     const simDefect = options.simulateDefect || null;
-    if (simDefect === 'ledger_drift' && maxRevs > 0 && Array.isArray(initialTarget.concepts) && initialTarget.concepts[0]) {
-      initialTarget.concepts[0] = { ...initialTarget.concepts[0], colorHex: '#000000', symbol: 'DRIFT?' };
+    const workingCopy = simDefect ? cloneArtifact(initialTarget) : initialTarget;
+    if (simDefect === 'ledger_drift' && maxRevs > 0 && Array.isArray(workingCopy.concepts) && workingCopy.concepts[0]) {
+      workingCopy.concepts[0] = { ...workingCopy.concepts[0], colorHex: '#000000', symbol: 'DRIFT?' };
     } else if (simDefect === 'svg_crowding' && maxRevs > 0) {
-      initialTarget.visualOverrides = sanitizeStudyRavVisualOverrides({
+      workingCopy.visualOverrides = sanitizeStudyRavVisualOverrides({
         ...DEFAULT_STUDY_RAV_VISUAL_OVERRIDES,
         svgHeight: 118,
         nodeGapScale: 1,
         compactLabels: false,
       });
     } else if (simDefect === 'overflow' && maxRevs > 0) {
-      initialTarget.visualOverrides = sanitizeStudyRavVisualOverrides({
+      workingCopy.visualOverrides = sanitizeStudyRavVisualOverrides({
         ...DEFAULT_STUDY_RAV_VISUAL_OVERRIDES,
         wrapTextCss: false,
         compactLabels: false,
@@ -2301,23 +2330,23 @@ export function createStudyArtifactStore(options: StudyArtifactStoreOptions = {}
     const revisions: StudyRavRevisionRecord[] = [];
     let latestCaptures: StudyRavStageCapture[] = [];
     let latestCritic = evaluateStudyRavChecklist({
-      artifactTitle: initialTarget.title,
-      conceptCount: initialTarget.concepts.length,
-      hasTrace: Boolean(initialTarget.trace?.snapshots?.length),
-      hasQuestion: Boolean(initialTarget.questions?.length),
-      hasPedagogyPlan: Boolean(initialTarget.pedagogyPlan && initialTarget.symbolLedger?.length),
-      visualOverrides: initialTarget.visualOverrides,
+      artifactTitle: workingCopy.title,
+      conceptCount: workingCopy.concepts.length,
+      hasTrace: Boolean(workingCopy.trace?.snapshots?.length),
+      hasQuestion: Boolean(workingCopy.questions?.length),
+      hasPedagogyPlan: Boolean(workingCopy.pedagogyPlan && workingCopy.symbolLedger?.length),
+      visualOverrides: workingCopy.visualOverrides,
       symbolConsistency: checkSymbolLedgerConsistency({
-        symbolLedger: initialTarget.symbolLedger,
-        concepts: initialTarget.concepts,
-        steps: initialTarget.steps,
-        chartSeries: initialTarget.chartSeries,
+        symbolLedger: workingCopy.symbolLedger,
+        concepts: workingCopy.concepts,
+        steps: workingCopy.steps,
+        chartSeries: workingCopy.chartSeries,
       }),
       captures: [],
     });
 
     for (let attempt = 0; attempt <= maxRevs; attempt += 1) {
-      const current = getArtifact(initialTarget.id)!;
+      const current = simDefect ? workingCopy : getArtifact(initialTarget.id)!;
       const overrides = sanitizeStudyRavVisualOverrides(
         current.visualOverrides,
         DEFAULT_STUDY_RAV_VISUAL_OVERRIDES
@@ -2431,24 +2460,52 @@ export function createStudyArtifactStore(options: StudyArtifactStoreOptions = {}
       if (!plan.shouldRevise) {
         break;
       }
-      const revised = applyRavRevision(current.id, {
-        visualOverrides: plan.nextOverrides,
-        repairLedger: plan.repairLedger,
-        rationale: plan.rationale,
-        attempt: attempt + 1,
-      });
-      revisions.push({
-        attempt: attempt + 1,
-        patchId: `rav-patch-${attempt + 1}`,
-        rationale: plan.rationale,
-        targetDefects: [...plan.targetDefects],
-        appliedOverrides: { ...plan.appliedDelta },
-        repairedLedgerCount: Number(revised.repairedLedgerCount || 0),
-        ts: new Date().toISOString(),
-      });
+      if (simDefect) {
+        workingCopy.visualOverrides = sanitizeStudyRavVisualOverrides(
+          { ...overrides, ...plan.nextOverrides },
+          DEFAULT_STUDY_RAV_VISUAL_OVERRIDES
+        );
+        let repairedCount = 0;
+        if (plan.repairLedger) {
+          const hydrated = hydrateStudyArtifactProvenance(workingCopy);
+          if (hydrated.concepts[0] && workingCopy.symbolLedger?.[0]) {
+            workingCopy.concepts[0] = {
+              ...workingCopy.concepts[0],
+              symbol: workingCopy.symbolLedger[0].symbol,
+              colorHex: workingCopy.symbolLedger[0].colorHex,
+            };
+            repairedCount = 1;
+          }
+        }
+        revisions.push({
+          attempt: attempt + 1,
+          patchId: `rav-patch-${attempt + 1}`,
+          rationale: plan.rationale,
+          targetDefects: [...plan.targetDefects],
+          appliedOverrides: { ...plan.appliedDelta },
+          repairedLedgerCount: repairedCount,
+          ts: new Date().toISOString(),
+        });
+      } else {
+        const revised = applyRavRevision(current.id, {
+          visualOverrides: plan.nextOverrides,
+          repairLedger: plan.repairLedger,
+          rationale: plan.rationale,
+          attempt: attempt + 1,
+        });
+        revisions.push({
+          attempt: attempt + 1,
+          patchId: `rav-patch-${attempt + 1}`,
+          rationale: plan.rationale,
+          targetDefects: [...plan.targetDefects],
+          appliedOverrides: { ...plan.appliedDelta },
+          repairedLedgerCount: Number(revised.repairedLedgerCount || 0),
+          ts: new Date().toISOString(),
+        });
+      }
     }
 
-    const finalArtifact = getArtifact(initialTarget.id)!;
+    const finalArtifact = simDefect ? workingCopy : getArtifact(initialTarget.id)!;
     const verifiedAt = new Date().toISOString();
     const firstDiag = latestCaptures[0]?.domDiagnostics;
     const summary: StudyRavSummary = {
@@ -2471,8 +2528,14 @@ export function createStudyArtifactStore(options: StudyArtifactStoreOptions = {}
       revisions,
       verifiedAt,
     };
-    recordRavResult(finalArtifact.id, summary);
-    const updatedFinal = getArtifact(finalArtifact.id)!;
+    let updatedFinal: StudyArtifactSpec;
+    if (simDefect) {
+      workingCopy.ravSummary = summary;
+      updatedFinal = cloneArtifact(workingCopy);
+    } else {
+      recordRavResult(finalArtifact.id, summary);
+      updatedFinal = getArtifact(finalArtifact.id)!;
+    }
     return {
       ok: true,
       artifactId: updatedFinal.id,
@@ -2498,8 +2561,20 @@ export function createStudyArtifactStore(options: StudyArtifactStoreOptions = {}
       }
       if (Array.isArray(saved.artifacts)) {
         for (const item of saved.artifacts) {
-          if (item && typeof item === 'object' && typeof item.id === 'string' && item.id.trim()) {
-            artifacts.set(item.id, hydrateStudyArtifactProvenance(cloneArtifact(item)));
+          if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.trim()) continue;
+          const cleanId = sanitizeStudyArtifactId(item.id);
+          if (!cleanId) continue;
+          const candidate: StudyArtifactSpec = {
+            ...item,
+            id: cleanId,
+            uri: buildStudyArtifactUri(cleanId),
+          };
+          const validation = validateStudyArtifactSpec(candidate);
+          if (!validation.ok) continue;
+          try {
+            artifacts.set(cleanId, hydrateStudyArtifactProvenance(cloneArtifact(candidate)));
+          } catch (err: unknown) {
+            reportPersistenceError(`hydratePersistedState(${cleanId})`, err);
           }
         }
       }
@@ -2537,8 +2612,8 @@ export function createStudyArtifactStore(options: StudyArtifactStoreOptions = {}
     try {
       const initialLoaded = options.persistence.loadState();
       if (initialLoaded) hydratePersistedState(initialLoaded);
-    } catch {
-      // Ignore corrupt persisted snapshot cleanly
+    } catch (err: unknown) {
+      reportPersistenceError('loadState', err);
     }
   }
 

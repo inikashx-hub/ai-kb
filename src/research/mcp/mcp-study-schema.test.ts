@@ -271,3 +271,15 @@ test('applyStudyArtifactJsonPatch preserves pedagogy, RaV, memory, contrast, not
   assert.equal(malleablePatch.artifact?.contrastSpec?.id, 'contrast-base-net');
   assert.equal(malleablePatch.artifact?.jitCallouts?.length, 1);
 });
+
+test('Phase 14 TRL-2 P2: applyStudyArtifactJsonPatch rejects non-string __proto__ object on string fields instead of coercing to [object Object]', () => {
+  const { seed } = getSeedSpec();
+  const protoTitle = applyStudyArtifactJsonPatch(
+    seed,
+    [{ op: 'replace', path: '/title', value: JSON.parse('{"__proto__":{"polluted":true}}') }],
+    { baseVersion: seed.version }
+  );
+  assert.equal(protoTitle.ok, false);
+  assert.match(String(protoTitle.error || ''), /title must be a non-empty string/i);
+});
+

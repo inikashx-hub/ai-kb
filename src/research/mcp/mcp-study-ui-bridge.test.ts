@@ -5,6 +5,7 @@ import {
   MCP_STUDY_APPS_META_CSP,
   MCP_STUDY_TOOL_NAMES,
   STUDY_UI_ARTIFACT_TOOLS,
+  buildDefaultArtifactFromInput,
   buildStudyBridgeJsonRpcRequest,
   createStudyArtifactStore,
   extractStudyArtifactIdFromUri,
@@ -15,6 +16,7 @@ import {
   minifyStudyInlineCss,
   minifyStudyInlineJs,
   renderStudyArtifactHtml,
+  validateStudyArtifactSpec,
   validateStudyBridgeJsonRpcMessage,
 } from './mcp-study-ui-bridge.js';
 
@@ -179,6 +181,16 @@ test('validateStudyBridgeJsonRpcMessage enforces JSON-RPC 2.0, nonce, method all
     ).ok,
     false
   );
+  for (const badUri of ['javascript:alert(1)', 'https://evil.example/x', 'ui://study/a..b']) {
+    assert.equal(
+      validateStudyBridgeJsonRpcMessage(
+        buildStudyBridgeJsonRpcRequest({ method: 'resources/read', nonce: 'nonce-xyz', params: { uri: badUri } }),
+        'nonce-xyz'
+      ).ok,
+      false,
+      `Expected resources/read to reject ${badUri}`
+    );
+  }
 });
 
 test('renderStudyArtifactHtml enforces strict CSP and escapes script injection', () => {
@@ -297,4 +309,48 @@ test('extractStudyArtifactMetaFromToolResult extracts ui://study/ URI, id, and t
   assert.deepEqual(extractStudyArtifactMetaFromToolResult({ resourceUri: 'ui://other/not-study' }), {});
   assert.deepEqual(extractStudyArtifactMetaFromToolResult(null), {});
 });
+
+test('Phase 14 TRL-2 P2/P3: protocol URI extraction, U+2028 render escaping, @media CSS minify spacing, seed validation, and store persistence errors', () => {
+  assert.equal(isStudyArtifactUri('ui://study/a..b'), false);
+  assert.equal(extractStudyArtifactIdFromUri('ui://study/a..b'), '');
+  assert.equal(extractStudyArtifactIdFromUri('javascript:alert(1)'), '');
+  assert.equal(extractStudyArtifactIdFromUri('seed-di-ratios'), 'seed-di-ratios');
+
+  const storeErrors: unknown[] = [];
+  const storeWithBrokenPersistence = createStudyArtifactStore({
+    persistence: {
+      loadState: () => {
+        throw new Error('corrupt persisted snapshot');
+      },
+      onPersistenceError: (err) => {
+        storeErrors.push(err);
+      },
+    },
+  });
+  assert.equal(storeErrors.length, 1);
+
+  const validSeed = storeWithBrokenPersistence.listArtifacts()[0];
+  const lineSepHtml = renderStudyArtifactHtml(
+    { ...validSeed, title: 'Line\u2028Sep\u2029Check' },
+    { bridgeNonce: 'nonce-linesep' }
+  );
+  assert.equal(lineSepHtml.includes('\u2028'), false);
+  assert.equal(lineSepHtml.includes('\u2029'), false);
+
+  const minMedia = minifyStudyInlineCss('@media (min-width: 600px) { div :hover { color: red; } }');
+  assert.equal(minMedia, '@media (min-width:600px){div :hover{color:red}}');
+
+  const builtWithBogusTrace = buildDefaultArtifactFromInput(
+    {
+      title: 'Structural Seed Guard',
+      subject: 'Math',
+      topic: 'Ratios',
+      trace: { bogus: true } as unknown as Record<string, unknown>,
+      symbolLedger: [{ bad: true }] as unknown as Array<Record<string, unknown>>,
+    },
+    'structural-seed-guard'
+  );
+  assert.equal(validateStudyArtifactSpec(builtWithBogusTrace).ok, true);
+});
+
 

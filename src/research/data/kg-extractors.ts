@@ -125,14 +125,22 @@ export function normalizeUnit256(vec: ArrayLike<number> | null | undefined): Flo
   if (!vec || !vec.length) return null;
   const out = new Float32Array(KG_EPISODE_VEC_DIM);
   const copyLen = Math.min(KG_EPISODE_VEC_DIM, vec.length);
-  let nSq = 0;
+  let maxAbs = 0;
   for (let i = 0; i < copyLen; i += 1) {
     const val = Number(vec[i]);
     const clean = Number.isFinite(val) ? val : 0;
+    const abs = Math.abs(clean);
+    if (abs > maxAbs) maxAbs = abs;
+  }
+  if (maxAbs <= 1e-12) return null;
+  let nSq = 0;
+  for (let i = 0; i < copyLen; i += 1) {
+    const val = Number(vec[i]);
+    const clean = Number.isFinite(val) ? val / maxAbs : 0;
     out[i] = clean;
     nSq += clean * clean;
   }
-  if (nSq <= 1e-12) return null;
+  if (!Number.isFinite(nSq) || nSq <= 1e-12) return null;
   const invNrm = 1 / Math.sqrt(nSq);
   for (let i = 0; i < KG_EPISODE_VEC_DIM; i += 1) {
     out[i] *= invNrm;

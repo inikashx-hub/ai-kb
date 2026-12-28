@@ -117,7 +117,7 @@ export function scoreGroundedAnswerCoverage({
     new Set(
       String(s || '')
         .toLowerCase()
-        .split(/[^a-z0-9]+/)
+        .split(/[^\p{L}\p{M}\p{N}]+/u)
         .filter(w => w.length >= 4)
     );
   const ansWords = words(answerText);
@@ -862,7 +862,9 @@ export function evaluatePrismRagDistractorResilience(
   },
   k = 5
 ): { distractorResilience: number; distractorHitIds: string[] } {
-  const top = (Array.isArray(hits) ? hits : []).slice(0, Math.max(1, Number(k) || 5));
+  const topK = normalizeTopK(k, 5);
+  if (topK === 0) return { distractorResilience: 0, distractorHitIds: [] };
+  const top = (Array.isArray(hits) ? hits : []).slice(0, topK);
   if (!top.length) return { distractorResilience: 0, distractorHitIds: [] };
 
   const expectedSet = new Set((spec.expectedIds || []).map(String).filter(Boolean));
@@ -908,7 +910,9 @@ export function evaluateExitProvenceCompression(
   expectedTerms: string[] = [],
   k = 5
 ): { compressionPct: number; termRetentionScore: number } {
-  const top = (Array.isArray(hits) ? hits : []).slice(0, Math.max(1, Number(k) || 5));
+  const topK = normalizeTopK(k, 5);
+  if (topK === 0) return { compressionPct: 0, termRetentionScore: 0 };
+  const top = (Array.isArray(hits) ? hits : []).slice(0, topK);
   if (!top.length) return { compressionPct: 0, termRetentionScore: 0 };
 
   let rawSum = 0;
@@ -917,9 +921,10 @@ export function evaluateExitProvenceCompression(
   for (const h of top) {
     const span = String(h.quoteSpan || h.snippet || h.text || '').trim();
     if (span) spanTexts.push(span);
-    const r = Number(h.rawChars || 0);
-    const p = Number(h.prunedChars || 0);
-    if (r > 0 && p > 0) {
+    const hasExplicitPruned = h.prunedChars !== undefined && h.prunedChars !== null && String(h.prunedChars) !== '';
+    const r = Number(h.rawChars ?? 0);
+    const p = Number(h.prunedChars ?? 0);
+    if (Number.isFinite(r) && r > 0 && hasExplicitPruned && Number.isFinite(p) && p >= 0) {
       rawSum += r;
       prunedSum += p;
     } else if (span) {
@@ -2387,7 +2392,7 @@ export function evaluateBm25PlusLongVsShortRecall(
   cases: Bm25LengthRecallCase[] = [],
   k = 5
 ): Bm25LengthRecallReport {
-  const safeK = Math.max(1, Math.floor(Number(k) || 5));
+  const safeK = normalizeTopK(k, 5);
   const summarize = (subset: Bm25LengthRecallCase[]) => {
     const count = subset.length;
     if (!count) return { count: 0, legacyHitRate: 0, bm25PlusHitRate: 0, delta: 0 };
@@ -2444,7 +2449,7 @@ export function evaluateFusionTaxWinLoss(
   cases: FusionTaxComparisonCase[] = [],
   k = 5
 ): FusionTaxWinLossReport {
-  const safeK = Math.max(1, Math.floor(Number(k) || 5));
+  const safeK = normalizeTopK(k, 5);
   const valid = Array.isArray(cases) ? cases : [];
   if (!valid.length) {
     return {

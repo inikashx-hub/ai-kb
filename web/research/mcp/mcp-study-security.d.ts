@@ -64,6 +64,7 @@ export declare const STUDY_SECURITY_READ_ONLY_EVENTS: readonly string[];
 export declare const STUDY_SECURITY_MUTATING_EVENTS: readonly string[];
 export declare const STUDY_SECURITY_ALLOWED_METHODS: readonly string[];
 export declare const STUDY_SECURITY_DEFAULT_SCRIPT_ALLOWLIST: readonly string[];
+export declare const STUDY_SECURITY_READ_ONLY_TOOLS: readonly string[];
 export declare function buildDynamicArtifactCsp(options?: {
     allowlistScriptOrigins?: ReadonlyArray<string>;
     allowlistConnectOrigins?: ReadonlyArray<string>;

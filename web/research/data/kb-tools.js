@@ -25,22 +25,46 @@ function resolveToolQbatInfo(args = {}, ctx = {}, adapters = {}) {
     return candidate.contextBudget ? candidate : null;
 }
 export function extractRelPathFromUrl(rawUrl = '', b2BaseUrl = '') {
-    const s = String(rawUrl || '').trim();
+    const s = String(rawUrl || '')
+        .replace(/[\x00-\x1f\x7f]/g, '')
+        .replace(/\p{Cf}/gu, '')
+        .trim();
     if (!s)
         return '';
     if (s.startsWith('//'))
         return '';
+    const hasTraversal = (p) => {
+        const check = (candidate) => candidate.replace(/\\/g, '/').split('/').some((seg) => seg === '..');
+        if (check(p))
+            return true;
+        try {
+            const decoded = decodeURIComponent(p);
+            if (check(decoded))
+                return true;
+        }
+        catch {
+            return true;
+        }
+        return false;
+    };
     if (!/^https?:\/\//i.test(s)) {
         if (/^[a-z][a-z0-9+.-]*:/i.test(s))
             return '';
-        return s.replace(/^\/+/, '');
+        const rel = s.replace(/^\/+/, '');
+        if (hasTraversal(rel))
+            return '';
+        return rel;
     }
     const bundleIdx = s.indexOf('/_ai_bundles/');
-    if (bundleIdx !== -1)
-        return s.slice(bundleIdx + 1);
+    if (bundleIdx !== -1) {
+        const rel = s.slice(bundleIdx + 1);
+        return hasTraversal(rel) ? '' : rel;
+    }
     const b2 = String(b2BaseUrl || '').trim().replace(/\/+$/, '');
-    if (b2 && s.startsWith(`${b2}/`))
-        return s.slice(b2.length + 1);
+    if (b2 && s.startsWith(`${b2}/`)) {
+        const rel = s.slice(b2.length + 1);
+        return hasTraversal(rel) ? '' : rel;
+    }
     return '';
 }
 function resolveToolPolicyContext(args = {}, ctx = {}, adapters = {}) {
@@ -63,6 +87,19 @@ function resolveToolPolicyContext(args = {}, ctx = {}, adapters = {}) {
     return normalizeKbPolicyContext(merged);
 }
 const REGEX_REDOS_HAZARD_RE = /\((?:[^()\\]|\\.)*(?:[+*?{]|\|)[^()]*\)\s*[+*?{]|\\[1-9]|\(\?[<=!]/;
+const REGEX_LARGE_QUANTIFIER_RE = /\{(\d+)(?:,(\d*))?\}/g;
+function hasLargeRegexQuantifier(src, maxBound = 100) {
+    REGEX_LARGE_QUANTIFIER_RE.lastIndex = 0;
+    let m;
+    while ((m = REGEX_LARGE_QUANTIFIER_RE.exec(src)) !== null) {
+        const low = Number(m[1]);
+        const high = m[2] === undefined ? low : (m[2] === '' ? Infinity : Number(m[2]));
+        if (low > maxBound || (Number.isFinite(high) && high > maxBound)) {
+            return true;
+        }
+    }
+    return false;
+}
 function escapeRegExpLiteral(str = '') {
     return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -120,8 +157,8 @@ export function buildSymbolicProbeMatcher(rawPattern = '', { mode = 'auto', case
             regexFallbackReason = 'Pattern exceeded 160-char regex limit; fell back to literal match';
             effectiveMode = 'literal';
         }
-        else if (REGEX_REDOS_HAZARD_RE.test(regexSrc)) {
-            regexFallbackReason = 'Rejected nested-quantifier/lookaround regex for ReDoS safety; fell back to literal match';
+        else if (REGEX_REDOS_HAZARD_RE.test(regexSrc) || hasLargeRegexQuantifier(regexSrc)) {
+            regexFallbackReason = 'Rejected nested-quantifier/lookaround/large-quantifier regex for ReDoS safety; fell back to literal match';
             effectiveMode = 'literal';
         }
         else {
