@@ -7,17 +7,12 @@ import {
   inspectMcpToolMetadata,
 } from '../../../web/lib/mcp-core.mjs';
 import {
-  MCP_APP_HTML_MIME,
   MCP_APP_JSON_MIME,
-  MCP_STUDY_APPS_CSP,
-  buildDoubleIsolatedIframeSrcdoc,
-  buildDynamicArtifactCsp,
   canRenderMcpAppsUi,
   isMcpAppsUiContent,
   isMcpUiResourceUri,
   isStudyArtifactUri,
   renderMcpUiResourceToSrcdoc,
-  renderStudyArtifactHtml,
 } from '../../../web/lib/mcp-protocol-core.mjs';
 import { BUILTIN_WEB_SEARCH_CONNECTOR_ID } from '../../../web/lib/web-search-mcp-core.mjs';
 import {
@@ -33,6 +28,7 @@ import {
   type McpConnectorLike,
   type McpSurfaceRegistry,
   asRecord,
+  buildHardenedStudyRender,
   resolveWorkspaceGoogleIdentityAsync,
   toErrorMessage,
 } from './mcp-route-helpers.js';
@@ -479,36 +475,14 @@ export function registerMcpGovernanceRoutes(
         if (isStudyArtifactUri(cleanUri) && typeof studyReg.getStudyArtifact === 'function') {
           const studyArt = studyReg.getStudyArtifact(cleanUri);
           if (studyArt) {
-            const innerSrcdoc = renderStudyArtifactHtml(studyArt as unknown as Parameters<typeof renderStudyArtifactHtml>[0], { bridgeNonce });
-            const securityReport = typeof studyReg.inspectStudyArtifactSecurity === 'function'
-              ? studyReg.inspectStudyArtifactSecurity({ artifactId: studyArt.id, probeHtml: innerSrcdoc })
-              : null;
-            if (securityReport && securityReport.blocked) {
+            const hardened = buildHardenedStudyRender(studyReg, studyArt, { bridgeNonce });
+            if (!hardened.ok) {
               return res.status(403).json({
                 error: 'Study artifact blocked by static sandbox security inspection.',
-                securityReport,
+                securityReport: hardened.securityReport,
               });
             }
-            const dynamicCsp = buildDynamicArtifactCsp();
-            const srcdoc = buildDoubleIsolatedIframeSrcdoc(innerSrcdoc, {
-              bridgeNonce,
-              title: studyArt.title,
-            });
-            rendered = {
-              uri: studyArt.uri,
-              artifactId: studyArt.id,
-              title: studyArt.title,
-              kind: 'study_artifact',
-              mimeType: MCP_APP_HTML_MIME,
-              csp: dynamicCsp.httpHeaderCsp || MCP_STUDY_APPS_CSP,
-              isolationMode: 'double_sandbox_srcdoc',
-              srcdoc,
-              bridgeNonce,
-              state: studyArt.state,
-              ...(securityReport ? { securityReport } : {}),
-              artifact: studyArt,
-              _meta: studyArt._meta,
-            };
+            rendered = hardened.rendered;
           }
         }
         if (!rendered) {

@@ -25,7 +25,7 @@ export const ALLOWED_PATCH_OPS = [
     'remove',
     'test',
 ];
-export const ALLOWED_PATCH_ROOTS = [
+const ALLOWED_PATCH_ROOTS = [
     'title',
     'subject',
     'topic',
@@ -826,6 +826,7 @@ export function computeLiveDataSlice(parameters, seriesId = '') {
         const afterOne = safeRound(principal * (1 + ratePct / 100), 2);
         const finalVal = safeRound(principal * growthFactor, 2);
         const totalInterest = safeRound(finalVal - principal, 2);
+        const ignoredKeys = Object.keys(p).filter((k) => k !== 'principal' && k !== 'ratePct' && k !== 'periods');
         const slice = {
             principal,
             ratePct,
@@ -834,6 +835,7 @@ export function computeLiveDataSlice(parameters, seriesId = '') {
             finalBalance: finalVal,
             totalInterest,
             growthFactor,
+            ...(ignoredKeys.length > 0 ? { unrecognizedParameters: ignoredKeys } : {}),
         };
         if (seriesId === 'series-base')
             slice.focusedValue = principal;

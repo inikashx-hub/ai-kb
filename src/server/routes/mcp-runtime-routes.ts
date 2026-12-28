@@ -14,7 +14,6 @@ import {
   MCP_PROTOCOL_LATEST,
   isStudyArtifactUri,
   normalizeMcpProtocolVersion,
-  renderStudyArtifactHtml,
 } from '../../../web/lib/mcp-protocol-core.mjs';
 import {
   BUILTIN_WEB_SEARCH_CONNECTOR_ID,
@@ -38,6 +37,7 @@ import {
   type McpDeclarativeSurface,
   type McpSurfaceRegistry,
   type McpTenantAuthLike,
+  buildHardenedStudyRender,
   asRecord,
   createSamplingHostFn,
   extractBaseOrigin,
@@ -788,17 +788,15 @@ export function registerMcpRuntimeRoutes(
         };
         const studyArt = typeof studyReg.getStudyArtifact === 'function' ? studyReg.getStudyArtifact(uri) : null;
         if (studyArt) {
-          const html = renderStudyArtifactHtml(studyArt as unknown as Parameters<typeof renderStudyArtifactHtml>[0]);
-          const securityReport = typeof studyReg.inspectStudyArtifactSecurity === 'function'
-            ? studyReg.inspectStudyArtifactSecurity({ artifactId: studyArt.id, probeHtml: html })
-            : null;
-          if (securityReport && securityReport.blocked) {
+          const bridgeNonce = crypto.randomBytes(12).toString('hex');
+          const hardened = buildHardenedStudyRender(studyReg, studyArt, { bridgeNonce });
+          if (!hardened.ok) {
             return res.status(403).json({
               jsonrpc: '2.0',
               id: rpcId,
               error: {
                 code: -32003,
-                message: `Study artifact "${studyArt.uri}" blocked by static sandbox security inspection (${Number(securityReport.blockingCount || 0)} finding(s)).`,
+                message: `Study artifact "${studyArt.uri}" blocked by static sandbox security inspection (${Number(hardened.securityReport.blockingCount || 0)} finding(s)).`,
               },
             });
           }
@@ -811,8 +809,12 @@ export function registerMcpRuntimeRoutes(
                   uri: studyArt.uri,
                   name: studyArt.title,
                   mimeType: MCP_APP_HTML_MIME,
-                  text: html,
-                  _meta: studyArt._meta,
+                  text: String(hardened.rendered.srcdoc || ''),
+                  _meta: {
+                    ...(studyArt._meta || {}),
+                    isolationMode: 'double_sandbox_srcdoc',
+                    bridgeNonce,
+                  },
                 },
               ],
             },

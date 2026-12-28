@@ -75,7 +75,7 @@ export interface StudySecurityReport {
   inspectedAt: string;
 }
 
-export const STUDY_SECURITY_READ_ONLY_EVENTS: readonly string[] = [
+const STUDY_SECURITY_READ_ONLY_EVENTS: readonly string[] = [
   'node_clicked',
   'step_clicked',
   'series_clicked',
@@ -87,7 +87,7 @@ export const STUDY_SECURITY_READ_ONLY_EVENTS: readonly string[] = [
   'request_hint',
 ];
 
-export const STUDY_SECURITY_MUTATING_EVENTS: readonly string[] = [
+const STUDY_SECURITY_MUTATING_EVENTS: readonly string[] = [
   'answer_submitted',
   'parameter_changed',
   'malleable_controls_changed',
@@ -100,8 +100,6 @@ export const STUDY_SECURITY_ALLOWED_METHODS: readonly string[] = [
   'tools/call',
   'resources/read',
 ];
-
-export const STUDY_SECURITY_DEFAULT_SCRIPT_ALLOWLIST: readonly string[] = [];
 
 export const STUDY_SECURITY_READ_ONLY_TOOLS: readonly string[] = [
   'get_memory_state',

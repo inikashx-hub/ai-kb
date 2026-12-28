@@ -2087,32 +2087,53 @@ export function createStudyArtifactStore(options = {}) {
             return;
         hydrating = true;
         try {
-            artifacts.clear();
-            for (const seed of buildSeedArtifacts()) {
-                artifacts.set(seed.id, seed);
-            }
-            if (Array.isArray(saved.artifacts)) {
-                for (const item of saved.artifacts) {
-                    if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.trim())
+            const incomingArtifacts = Array.isArray(saved.artifacts) ? saved.artifacts : null;
+            const stagedArtifacts = new Map();
+            let rejectedCount = 0;
+            if (incomingArtifacts) {
+                for (const item of incomingArtifacts) {
+                    if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id.trim()) {
+                        rejectedCount += 1;
                         continue;
+                    }
                     const cleanId = sanitizeStudyArtifactId(item.id);
-                    if (!cleanId)
+                    if (!cleanId) {
+                        rejectedCount += 1;
                         continue;
+                    }
                     const candidate = {
                         ...item,
                         id: cleanId,
                         uri: buildStudyArtifactUri(cleanId),
                     };
                     const validation = validateStudyArtifactSpec(candidate);
-                    if (!validation.ok)
+                    if (!validation.ok) {
+                        rejectedCount += 1;
                         continue;
+                    }
                     try {
-                        artifacts.set(cleanId, hydrateStudyArtifactProvenance(cloneArtifact(candidate)));
+                        stagedArtifacts.set(cleanId, hydrateStudyArtifactProvenance(cloneArtifact(candidate)));
                     }
                     catch (err) {
+                        rejectedCount += 1;
                         reportPersistenceError(`hydratePersistedState(${cleanId})`, err);
                     }
                 }
+                // Fail safe against corrupt/partial backup files wiping live in-memory study data.
+                if (incomingArtifacts.length > 0 && stagedArtifacts.size === 0) {
+                    reportPersistenceError('hydratePersistedState', new Error(`Rejected all ${incomingArtifacts.length} persisted artifact(s); preserving live state.`));
+                    return;
+                }
+            }
+            if (rejectedCount > 0) {
+                reportPersistenceError('hydratePersistedState', new Error(`Skipped ${rejectedCount} invalid persisted artifact(s) during hydration.`));
+            }
+            artifacts.clear();
+            for (const seed of buildSeedArtifacts()) {
+                artifacts.set(seed.id, seed);
+            }
+            for (const [cleanId, hydrated] of stagedArtifacts.entries()) {
+                artifacts.set(cleanId, hydrated);
             }
             memoryEvents.length = 0;
             if (Array.isArray(saved.memoryEvents)) {

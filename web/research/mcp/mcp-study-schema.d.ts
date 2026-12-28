@@ -242,7 +242,6 @@ export interface StudyPatchApplyResult {
     historyEntry?: StudyPatchHistoryEntry;
 }
 export declare const ALLOWED_PATCH_OPS: readonly StudyJsonPatchOpKind[];
-export declare const ALLOWED_PATCH_ROOTS: readonly string[];
 export declare function cloneProvenance(prov?: StudyArtifactProvenance | null): StudyArtifactProvenance | undefined;
 export declare function sanitizeStudyProvenance(raw: unknown, fallback?: Partial<StudyArtifactProvenance>): StudyArtifactProvenance | undefined;
 export declare function cloneStudyArtifactSpec(spec: StudyArtifactSpec): StudyArtifactSpec;
@@ -254,7 +253,21 @@ export declare function parseJsonPointer(pointer: string): {
     error: string;
 };
 export declare function validateStudyArtifactSpec(spec: unknown): StudySpecValidationResult;
-export declare function computeLiveDataSlice(parameters: Record<string, number>, seriesId?: string): {
+/** Canonical parameter keys for `computeLiveDataSlice` modes. */
+export interface LiveDataSliceParameters {
+    markupPct?: number;
+    discountPct?: number;
+    principal?: number;
+    ratePct?: number;
+    periods?: number;
+    lr?: number;
+    x0?: number;
+    target?: number;
+    iterations?: number;
+    length?: number;
+    [key: string]: number | undefined;
+}
+export declare function computeLiveDataSlice(parameters: LiveDataSliceParameters, seriesId?: string): {
     mode: 'successive_pct' | 'compound_growth' | 'binary_search' | 'gradient_descent' | 'linear_scale';
     values: {
         base: number;

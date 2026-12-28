@@ -313,7 +313,7 @@ export const ALLOWED_PATCH_OPS: readonly StudyJsonPatchOpKind[] = [
   'test',
 ];
 
-export const ALLOWED_PATCH_ROOTS: readonly string[] = [
+const ALLOWED_PATCH_ROOTS: readonly string[] = [
   'title',
   'subject',
   'topic',
@@ -1044,8 +1044,23 @@ export function validateStudyArtifactSpec(spec: unknown): StudySpecValidationRes
   return { ok: errors.length === 0, errors };
 }
 
+/** Canonical parameter keys for `computeLiveDataSlice` modes. */
+export interface LiveDataSliceParameters {
+  markupPct?: number;
+  discountPct?: number;
+  principal?: number;
+  ratePct?: number;
+  periods?: number;
+  lr?: number;
+  x0?: number;
+  target?: number;
+  iterations?: number;
+  length?: number;
+  [key: string]: number | undefined;
+}
+
 export function computeLiveDataSlice(
-  parameters: Record<string, number>,
+  parameters: LiveDataSliceParameters,
   seriesId = ''
 ): {
   mode: 'successive_pct' | 'compound_growth' | 'binary_search' | 'gradient_descent' | 'linear_scale';
@@ -1095,6 +1110,7 @@ export function computeLiveDataSlice(
     const afterOne = safeRound(principal * (1 + ratePct / 100), 2);
     const finalVal = safeRound(principal * growthFactor, 2);
     const totalInterest = safeRound(finalVal - principal, 2);
+    const ignoredKeys = Object.keys(p).filter((k) => k !== 'principal' && k !== 'ratePct' && k !== 'periods');
     const slice: Record<string, unknown> = {
       principal,
       ratePct,
@@ -1103,6 +1119,7 @@ export function computeLiveDataSlice(
       finalBalance: finalVal,
       totalInterest,
       growthFactor,
+      ...(ignoredKeys.length > 0 ? { unrecognizedParameters: ignoredKeys } : {}),
     };
     if (seriesId === 'series-base') slice.focusedValue = principal;
     else if (seriesId === 'series-rise') slice.focusedValue = afterOne;

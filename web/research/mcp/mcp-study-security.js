@@ -12,7 +12,7 @@
  *      and deceptive UI overlays
  *   5. Double-isolated sandboxed srcdoc iframe wrapper
  */
-export const STUDY_SECURITY_READ_ONLY_EVENTS = [
+const STUDY_SECURITY_READ_ONLY_EVENTS = [
     'node_clicked',
     'step_clicked',
     'series_clicked',
@@ -23,7 +23,7 @@ export const STUDY_SECURITY_READ_ONLY_EVENTS = [
     'symbol_selected',
     'request_hint',
 ];
-export const STUDY_SECURITY_MUTATING_EVENTS = [
+const STUDY_SECURITY_MUTATING_EVENTS = [
     'answer_submitted',
     'parameter_changed',
     'malleable_controls_changed',
@@ -35,7 +35,6 @@ export const STUDY_SECURITY_ALLOWED_METHODS = [
     'tools/call',
     'resources/read',
 ];
-export const STUDY_SECURITY_DEFAULT_SCRIPT_ALLOWLIST = [];
 export const STUDY_SECURITY_READ_ONLY_TOOLS = [
     'get_memory_state',
     'inspect_artifact_security',

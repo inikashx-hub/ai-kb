@@ -347,6 +347,7 @@ declare module '*/mcp-protocol-core.mjs' {
   export const checkSymbolLedgerConsistency: typeof import('../../web/research/mcp/mcp-protocol.js').checkSymbolLedgerConsistency;
   export const classifyBridgeActionTier: typeof import('../../web/research/mcp/mcp-protocol.js').classifyBridgeActionTier;
   export const compileMcpWebSurfaceTools: typeof import('../../web/research/mcp/mcp-protocol.js').compileMcpWebSurfaceTools;
+  export const evaluateStudyArtifactSecurity: typeof import('../../web/research/mcp/mcp-protocol.js').evaluateStudyArtifactSecurity;
   export const extractStudyArtifactMetaFromToolResult: typeof import('../../web/research/mcp/mcp-protocol.js').extractStudyArtifactMetaFromToolResult;
   export const filterStudyArtifactToolsFromBundle: typeof import('../../web/research/mcp/mcp-protocol.js').filterStudyArtifactToolsFromBundle;
   export const formatProvenanceMcpContext: typeof import('../../web/research/mcp/mcp-protocol.js').formatProvenanceMcpContext;

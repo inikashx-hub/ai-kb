@@ -2,8 +2,14 @@ import type { Request, Response } from 'express';
 import { getGoogleWorkspaceOAuthStatus } from '../../../server-oauth-mcp.mjs';
 import {
   DEFAULT_MCP_WEB_SURFACES,
+  MCP_APP_HTML_MIME,
+  MCP_STUDY_APPS_CSP,
+  buildDoubleIsolatedIframeSrcdoc,
+  buildDynamicArtifactCsp,
   canRenderMcpAppsUi,
+  evaluateStudyArtifactSecurity,
   isMcpUiResourceUri,
+  renderStudyArtifactHtml,
 } from '../../../web/lib/mcp-protocol-core.mjs';
 import type { ServerRuntimeContext, TenantAuthResult } from '../types.js';
 
@@ -241,5 +247,85 @@ export function createMcpSurfaceRegistry(): McpSurfaceRegistry {
     getWorkspaceSurfacesWithState,
     resolveDeclarativeSurface,
     buildConnectorMcpAppsList,
+  };
+}
+
+export interface StudySecurityInspectorLike {
+  inspectStudyArtifactSecurity?: (input?: JsonRecord) => JsonRecord & { ok?: boolean; blocked?: boolean; blockingCount?: number };
+}
+
+export function buildHardenedStudyRender(
+  studyReg: StudySecurityInspectorLike | null | undefined,
+  artifact: JsonRecord & { id: string; uri: string; title: string; mimeType?: string; state?: JsonRecord; _meta?: JsonRecord },
+  options: {
+    bridgeNonce: string;
+    allowlistScriptOrigins?: string[];
+    allowlistConnectOrigins?: string[];
+    reason?: string;
+    ravReport?: JsonRecord | null;
+    provenance?: JsonRecord | null;
+    mcpContext?: JsonRecord | null;
+  }
+): { ok: true; securityReport: JsonRecord; rendered: JsonRecord; innerSrcdoc: string } | { ok: false; securityReport: JsonRecord } {
+  const allowlistScriptOrigins = Array.isArray(options.allowlistScriptOrigins) ? options.allowlistScriptOrigins : [];
+  const allowlistConnectOrigins = Array.isArray(options.allowlistConnectOrigins) ? options.allowlistConnectOrigins : [];
+  const innerSrcdoc = renderStudyArtifactHtml(artifact as unknown as Parameters<typeof renderStudyArtifactHtml>[0], {
+    bridgeNonce: options.bridgeNonce,
+    allowlistScriptOrigins,
+    allowlistConnectOrigins,
+  });
+  // Fail-closed: always inspect via registry hook or direct canonical evaluator.
+  const securityReport = (
+    studyReg && typeof studyReg.inspectStudyArtifactSecurity === 'function'
+      ? studyReg.inspectStudyArtifactSecurity({
+          artifactId: artifact.id,
+          probeHtml: innerSrcdoc,
+          allowlistScriptOrigins,
+          allowlistConnectOrigins,
+        })
+      : (evaluateStudyArtifactSecurity({
+          html: innerSrcdoc,
+          allowlistScriptOrigins,
+          allowlistConnectOrigins,
+        }) as unknown as JsonRecord)
+  ) as JsonRecord & { blocked?: boolean; blockingCount?: number };
+  if (!securityReport || securityReport.blocked) {
+    return { ok: false, securityReport: securityReport || { blocked: true, blockingCount: 1 } };
+  }
+  const dynamicCsp = buildDynamicArtifactCsp({ allowlistScriptOrigins, allowlistConnectOrigins });
+  const srcdoc = buildDoubleIsolatedIframeSrcdoc(innerSrcdoc, {
+    bridgeNonce: options.bridgeNonce,
+    title: artifact.title,
+    allowlistScriptOrigins,
+    allowlistConnectOrigins,
+  });
+  return {
+    ok: true,
+    securityReport,
+    innerSrcdoc,
+    rendered: {
+      uri: artifact.uri,
+      artifactId: artifact.id,
+      title: artifact.title,
+      kind: 'study_artifact',
+      mimeType: MCP_APP_HTML_MIME,
+      csp: dynamicCsp.httpHeaderCsp || MCP_STUDY_APPS_CSP,
+      isolationMode: 'double_sandbox_srcdoc',
+      srcdoc,
+      bridgeNonce: options.bridgeNonce,
+      state: artifact.state,
+      ...(options.ravReport ? { ravReport: options.ravReport } : {}),
+      securityReport,
+      ...(options.provenance !== undefined ? { provenance: options.provenance } : {}),
+      ...(options.mcpContext !== undefined ? { mcpContext: options.mcpContext } : {}),
+      artifact,
+      _meta: artifact._meta,
+      mcpApp: {
+        isUiResource: true,
+        allowed: true,
+        code: 'LOCAL_STUDY_UI',
+        reason: options.reason || 'Study artifact verified inside double-isolated sandbox with strict CSP.',
+      },
+    },
   };
 }

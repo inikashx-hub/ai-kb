@@ -295,10 +295,8 @@ const VLM_FALLBACK_ORDER: ReadonlyArray<{
   thinkingLevel: 'minimal' | 'low';
   timeoutMs: number;
 }> = [
-  { model: 'gemini-helium', thinkingLevel: 'minimal', timeoutMs: 15000 },
-  { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 12000 },
-  { model: 'gemini-3.8-flash', thinkingLevel: 'low', timeoutMs: 12000 },
-  { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 12000 },
+  { model: 'gemini-helium', thinkingLevel: 'minimal', timeoutMs: 10000 },
+  { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 8000 },
 ];
 
 const vlmCircuitState: {
@@ -314,7 +312,7 @@ function resolveVlmChain(preferredModel?: string) {
   }
   const thinkingLevel: 'minimal' | 'low' =
     pref.includes('helium') || pref.includes('lite') ? 'minimal' : 'low';
-  return [{ model: pref, thinkingLevel, timeoutMs: 15000 }, ...VLM_FALLBACK_ORDER];
+  return [{ model: pref, thinkingLevel, timeoutMs: 10000 }, ...VLM_FALLBACK_ORDER].slice(0, 2);
 }
 
 function recordModelOutcome(model: string, ok: boolean, transient: boolean): void {
@@ -347,11 +345,19 @@ async function runGeminiVlmCritic(opts: {
   artifact: StudyArtifactSpec;
   captures: StudyRavStageCapture[];
   vlmModel?: string;
-}): Promise<StudyRavVlmReview | null> {
+}): Promise<{ review: StudyRavVlmReview | null; error?: string }> {
   const keys = opts.getGeminiApiKeys ? opts.getGeminiApiKeys() : [];
-  if (!keys.length || !opts.getServerAiClient) return null;
-  const client = await opts.getServerAiClient().catch(() => null);
-  if (!client) return null;
+  if (!keys.length || !opts.getServerAiClient) {
+    return { review: null, error: 'Gemini API client or key unavailable.' };
+  }
+  const client = await opts.getServerAiClient().catch((err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[study-rav] getServerAiClient failed: ${msg.slice(0, 160)}`);
+    return null;
+  });
+  if (!client) {
+    return { review: null, error: 'Failed to initialize Gemini API client.' };
+  }
 
   const promptText = buildRavVlmCriticPrompt(
     {
@@ -408,50 +414,65 @@ async function runGeminiVlmCritic(opts: {
     required: ['verdict', 'visualScore', 'summary', 'findings'],
   };
 
+  const errors: string[] = [];
   for (const tier of resolveVlmChain(opts.vlmModel)) {
-    if (isCircuitOpen(tier.model)) continue;
+    if (isCircuitOpen(tier.model)) {
+      errors.push(`${tier.model}: circuit open`);
+      continue;
+    }
+    const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | null = null;
     try {
-      const timeoutPromise = new Promise<null>(resolve => {
-        timer = setTimeout(() => resolve(null), tier.timeoutMs);
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error(`Timeout after ${tier.timeoutMs}ms`));
+        }, tier.timeoutMs);
       });
-      const apiPromise = client.interactions.create({
-        model: tier.model,
-        store: false,
-        input: inputBlocks,
-        generation_config: { thinking_level: tier.thinkingLevel },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema,
+      const apiPromise = client.interactions.create(
+        {
+          model: tier.model,
+          store: false,
+          input: inputBlocks,
+          generation_config: { thinking_level: tier.thinkingLevel },
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema,
+          },
         },
-      });
+        { signal: controller.signal } as unknown as Parameters<typeof client.interactions.create>[1]
+      );
       const interaction = await Promise.race([apiPromise, timeoutPromise]);
-      if (timer) clearTimeout(timer);
-      if (!interaction) {
-        recordModelOutcome(tier.model, false, true);
-        console.warn(`[study-rav] VLM critic (${tier.model}) timed out at ${tier.timeoutMs}ms; falling back.`);
-        continue;
-      }
       const outputText =
         typeof interaction.output_text === 'string' && interaction.output_text.trim()
           ? interaction.output_text
           : '';
       if (!outputText) {
         recordModelOutcome(tier.model, false, true);
+        errors.push(`${tier.model}: empty response`);
+        continue;
+      }
+      // Parse JSON strictly BEFORE recording circuit-breaker success.
+      const parsedReview = parseRavVlmCriticResponse(outputText, tier.model);
+      if (!parsedReview) {
+        recordModelOutcome(tier.model, false, true);
+        errors.push(`${tier.model}: invalid JSON critic payload`);
         continue;
       }
       recordModelOutcome(tier.model, true, false);
-      return parseRavVlmCriticResponse(outputText, tier.model);
+      return { review: parsedReview };
     } catch (err: unknown) {
-      if (timer) clearTimeout(timer);
       const msg = err instanceof Error ? err.message : String(err);
-      const isTransient = /\b(429|500|502|503|504)\b|service_unavailable|high demand|rate limit/i.test(msg);
+      const isTransient = /\b(429|500|502|503|504)\b|timeout|abort|service_unavailable|high demand|rate limit/i.test(msg);
       recordModelOutcome(tier.model, false, isTransient);
+      errors.push(`${tier.model}: ${msg.slice(0, 120)}`);
       console.warn(`[study-rav] VLM critic (${tier.model}) failed; falling back: ${msg.slice(0, 160)}`);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
-  return null;
+  return { review: null, error: errors.join(' | ') || 'All VLM critic attempts failed.' };
 }
 
 export async function runClosedLoopStudyRavVerification(opts: {
@@ -545,6 +566,7 @@ export async function runClosedLoopStudyRavVerification(opts: {
     captures: [],
   });
   let vlmReview: StudyRavVlmReview | null = null;
+  let vlmError: string | undefined;
   let workingArtifact: StudyArtifactSpec = initialArtifact;
 
   try {
@@ -667,13 +689,15 @@ export async function runClosedLoopStudyRavVerification(opts: {
 
       // Run optional Gemini multimodal VLM critic on the latest pass or first defect pass
       if (useVlm && (attempt === 0 || attempt === maxRevs)) {
-        vlmReview = await runGeminiVlmCritic({
+        const vlmResult = await runGeminiVlmCritic({
           getServerAiClient: opts.getServerAiClient,
           getGeminiApiKeys: opts.getGeminiApiKeys,
           artifact: workingArtifact,
           captures: latestCaptures,
           vlmModel: opts.vlmModel,
         });
+        vlmReview = vlmResult.review;
+        vlmError = vlmResult.error;
       }
 
       const consistency = checkSymbolLedgerConsistency({
@@ -761,7 +785,7 @@ export async function runClosedLoopStudyRavVerification(opts: {
 
   opts.registryBridge.recordStudyRavResult?.(finalArtifact.id, summary);
   const updatedArtifact = opts.registryBridge.getStudyArtifact?.(finalArtifact.id) || finalArtifact;
-  const finalReport: StudyRavReport & { artifact?: StudyArtifactSpec } = {
+  const finalReport: StudyRavReport & { artifact?: StudyArtifactSpec; vlmError?: string } = {
     ok: true,
     artifactId: updatedArtifact.id,
     resourceUri: updatedArtifact.uri,
@@ -771,7 +795,10 @@ export async function runClosedLoopStudyRavVerification(opts: {
       vlmReview?.summary ||
       (vlmReview?.used
         ? 'Multimodal VLM visual critic evaluated temporal captures.'
-        : 'Headless Chromium temporal screenshots & DOM bounds verified (deterministic critic).'),
+        : vlmError
+          ? `Deterministic check used (VLM error: ${vlmError})`
+          : 'Headless Chromium temporal screenshots & DOM bounds verified (deterministic critic).'),
+    ...(vlmError ? { vlmError } : {}),
     captures: latestCaptures,
     critic: latestCritic,
     durationMs: Math.max(1, Date.now() - startedMs),
