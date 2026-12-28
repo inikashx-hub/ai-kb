@@ -114,7 +114,7 @@ export declare function serializeDomainPackToJson(pack: any): string;
 export declare function parseDomainPackFromJson(jsonText?: string): {
     ok: boolean;
     format: string;
-    errors: string[] | never[];
+    errors: string[];
     pack: null;
 } | {
     ok: boolean;
@@ -137,7 +137,7 @@ export declare function parseDomainPackFromMarkdown(mdText?: string): {
 export declare function parseDomainPackImport(rawText?: string): {
     ok: boolean;
     format: string;
-    errors: string[] | never[];
+    errors: string[];
     pack: null;
 } | {
     ok: boolean;

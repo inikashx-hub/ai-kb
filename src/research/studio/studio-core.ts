@@ -1,6 +1,8 @@
 // Pure study studio, markdown brief/mastery parsers, SM-2 spaced repetition, and quiz evaluation.
 // Designed for zero-dependency usage in both browser ES modules and Node.js unit tests.
 
+import { logSwallowed } from '../error-log.js';
+
 export function escapeHtml(str: any): string {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -37,11 +39,13 @@ function replaceLatexTokens(expr: string): string {
 
 export function formatStudyRichText(raw: any): string {
   const escaped = escapeHtml(raw);
+  let sentinel = '__AICODE_SLOT_';
+  while (escaped.includes(sentinel)) sentinel += 'X';
   const codeSlots: string[] = [];
   let text = escaped.replace(/`([^`]+)`/g, (_m, inner) => {
     const idx = codeSlots.length;
     codeSlots.push(`<code class="inline-code">${inner}</code>`);
-    return `\u0000CODE${idx}\u0000`;
+    return `${sentinel}${idx}__`;
   });
 
   text = text.replace(/\$([^$\n]{1,120})\$/g, (_m, inner) => {
@@ -52,7 +56,8 @@ export function formatStudyRichText(raw: any): string {
   text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   text = text.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');
 
-  text = text.replace(/\u0000CODE(\d+)\u0000/g, (_m, i) => codeSlots[Number(i)] || '');
+  const slotRe = new RegExp(`${sentinel}(\\d+)__`, 'g');
+  text = text.replace(slotRe, (_m, i) => codeSlots[Number(i)] || '');
   return text;
 }
 
@@ -62,6 +67,9 @@ export function stripHtmlComments(text?: string): string {
 
 export function inferSubjectFromText(text?: string): string {
   const low = String(text || '').toLowerCase();
+  if (/(rbi|crar|capital adequacy|slr|crr|repo rate|monetary policy|inflation|gdp|fiscal|sebi|nabard|basel|banking|current affairs|ministry|budget|scheme)/.test(low)) {
+    return 'general-awareness';
+  }
   if (/(quant|profit|loss|ratio|weighted|alligation|percentage|data sufficiency|compound|time and work|speed)/.test(low)) {
     return 'maths';
   }
@@ -238,9 +246,9 @@ export function parseDailyBriefMarkdown(mdText?: string): { date: string; items:
     item.headingAnswer = cleanHeader || (bodyAnsM ? `(${bodyAnsM[1].toUpperCase()})` : '');
 
     const overrideM =
-      solBody.match(/\*\*Correct (?:Answer|Verdict):\*\*\s*\*{0,2}\(([A-E])\)/i) ||
-      solBody.match(/Option\s*\*{0,2}\(([A-E])\)\*{0,2}[^.\n]*|(?:\*{0,2}\(([A-E])\)\*{0,2}\s+is the true answer)/i);
-    const overrideKey = overrideM ? (overrideM[1] || overrideM[2] || '').toUpperCase() : '';
+      solBody.match(/(?:^|\n)\s*(?:[-*]\s*)?\*{0,2}Correct\s+(?:Answer|Verdict):\*{0,2}\s*\*{0,2}\(([A-E])\)/i) ||
+      solBody.match(/(?:^|\n)\s*(?:[-*]\s*)?(?:Option\s+)?\*{0,2}\(([A-E])\)\*{0,2}\s+is the (?:true|correct) answer\b/i);
+    const overrideKey = overrideM ? (overrideM[1] || '').toUpperCase() : '';
     item.correctKey = overrideKey || headingKey;
 
     const trigM = solBody.match(
@@ -330,7 +338,9 @@ export function extractMasteryCardsFromMarkdown(mdText?: string, meta: any = {})
   if (metaCommentM) {
     try {
       parsedMeta = JSON.parse(metaCommentM[1]);
-    } catch {}
+    } catch (err: unknown) {
+      logSwallowed('studio-core:mastery-meta', err);
+    }
   }
 
   const subject = meta.subject || parsedMeta.subject || 'general';
@@ -347,9 +357,11 @@ export function extractMasteryCardsFromMarkdown(mdText?: string, meta: any = {})
   if (sec2M) {
     const lines = sec2M[1].split('\n');
     let idx = 0;
-    for (const ln of lines) {
-      const t = ln.trim();
+    for (let li = 0; li < lines.length; li++) {
+      const t = lines[li].trim();
       if (!t.startsWith('|') || !t.endsWith('|')) continue;
+      const nextTrimmed = li + 1 < lines.length ? lines[li + 1].trim() : '';
+      if (/^\|(?:\s*:?-{2,}:?\s*\|)+\s*$/.test(nextTrimmed)) continue;
       const cells = t
         .slice(1, -1)
         .split('|')
@@ -497,9 +509,37 @@ export function buildFlashcardDeck({ journalRecords = [], masteryDocs = [] }: { 
   return cards;
 }
 
+const MAX_SM2_INTERVAL_DAYS = 36500;
+
+function parseIsoCalendarDate(dateStr?: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return dt;
+}
+
 export function addDaysIso(dateStr?: string, days = 0): string {
-  const base = /^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || '')) ? new Date(`${dateStr}T00:00:00Z`) : new Date();
-  const next = new Date(base.getTime() + Number(days || 0) * 86_400_000);
+  const parsed = parseIsoCalendarDate(dateStr);
+  const now = new Date();
+  const base = parsed || new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const rawDays = Number(days);
+  const clampedDays = Number.isFinite(rawDays)
+    ? Math.min(MAX_SM2_INTERVAL_DAYS, Math.max(-MAX_SM2_INTERVAL_DAYS, Math.trunc(rawDays)))
+    : 0;
+  const next = new Date(base.getTime() + clampedDays * 86_400_000);
+  if (!Number.isFinite(next.getTime())) {
+    return base.toISOString().slice(0, 10);
+  }
   return next.toISOString().slice(0, 10);
 }
 
@@ -517,12 +557,17 @@ export interface Sm2State {
 }
 
 export function scheduleCardSM2(prevState: Partial<Sm2State> | null | undefined, rating: Sm2Rating | string, todayStr?: string): Sm2State {
-  const today = todayStr || new Date().toISOString().slice(0, 10);
+  const parsedToday = parseIsoCalendarDate(todayStr);
+  const today = parsedToday ? parsedToday.toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+  const rawReps = Number(prevState?.reps);
+  const rawInterval = Number(prevState?.intervalDays);
+  const rawEase = Number(prevState?.easeFactor);
+  const rawLapses = Number(prevState?.lapses);
   const prev: Sm2State = {
-    reps: Number(prevState?.reps || 0),
-    intervalDays: Number(prevState?.intervalDays || 0),
-    easeFactor: Number(prevState?.easeFactor || 2.5),
-    lapses: Number(prevState?.lapses || 0),
+    reps: Number.isFinite(rawReps) ? Math.max(0, Math.floor(rawReps)) : 0,
+    intervalDays: Number.isFinite(rawInterval) ? Math.min(MAX_SM2_INTERVAL_DAYS, Math.max(0, rawInterval)) : 0,
+    easeFactor: Number.isFinite(rawEase) ? Math.min(3.0, Math.max(1.3, rawEase)) : 2.5,
+    lapses: Number.isFinite(rawLapses) ? Math.max(0, Math.floor(rawLapses)) : 0,
     dueDate: prevState?.dueDate || today,
     lastReviewed: prevState?.lastReviewed || '',
     lastRating: prevState?.lastRating || '',
@@ -558,7 +603,13 @@ export function scheduleCardSM2(prevState: Partial<Sm2State> | null | undefined,
     else if (prev.reps === 1) intervalDays = 10;
     else intervalDays = Math.max(4, Math.round(prev.intervalDays * prev.easeFactor * 1.3));
     easeFactor = Math.min(3.0, prev.easeFactor + 0.15);
+  } else {
+    return { ...prev };
   }
+
+  intervalDays = Number.isFinite(intervalDays)
+    ? Math.min(MAX_SM2_INTERVAL_DAYS, Math.max(1, intervalDays))
+    : MAX_SM2_INTERVAL_DAYS;
 
   return {
     reps: prev.reps + 1,
@@ -567,7 +618,7 @@ export function scheduleCardSM2(prevState: Partial<Sm2State> | null | undefined,
     lapses: prev.lapses,
     dueDate: addDaysIso(today, intervalDays),
     lastReviewed: today,
-    lastRating: String(rating),
+    lastRating: rating,
     requeue: false,
   };
 }
@@ -740,7 +791,8 @@ export function evaluateQuizAttempt(
 
   for (const item of items) {
     const picked = answersMap[item.id] || '';
-    const elapsedSec = Number(timingsMap[item.id] || 0);
+    const rawSec = Number(timingsMap[item.id]);
+    const elapsedSec = Number.isFinite(rawSec) ? Math.max(0, rawSec) : 0;
     if (picked) {
       attempted++;
       totalSec += elapsedSec;
@@ -1410,6 +1462,8 @@ export function verifyTwinDrillAnswer({
   }
   const claimedStr = String(claimedAnswer ?? '')
     .trim()
+    .replace(/[−–]/g, '-')
+    .replace(/([+-]?)\s*[₹€£$]\s*/g, '$1')
     .replace(/,/g, '')
     .replace(/%$/, '')
     .trim();

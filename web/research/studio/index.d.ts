@@ -3,6 +3,7 @@ export * from './browser-keys.js';
 export * from './calc-core.js';
 export * from './domain-packs.js';
 export * from './make-studio.js';
+export * from './packs-core.js';
 export * from './playground-core.js';
 export * from './playground-dimsteer.js';
 export * from './playground-drive-bridge.js';

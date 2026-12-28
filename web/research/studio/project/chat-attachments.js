@@ -30,7 +30,26 @@ export function formatAttachmentSize(bytes = 0) {
         return `${(n / 1024).toFixed(1)} KB`;
     return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
-const SECRET_ATTACHMENT_NAME_RE = /(?:^\.env(?:\.|$)|\.env$|^\.(?:npmrc|netrc|pypirc|git-credentials|htpasswd)$|^id_(?:rsa|dsa|ecdsa|ed25519)$|\.(?:pem|key|p12|pfx|jks|keystore)(?:\.|$)|^(?:credentials?|secrets?|tokens?)\.txt$|(?:^|[_.-])(?:service[_-]?account|adminsdk|client[_-]?secret|google-services|credentials?|secrets?|tokens?|api[_-]?keys?)(?:[_.-][a-z0-9-]+)*\.(?:json|ya?ml|toml|ini|env|conf|cfg)$)/i;
+const SECRET_ATTACHMENT_NAME_RE = /(?:^\.env(?:\.|$)|\.env$|^\.(?:npmrc|netrc|pypirc|git-credentials|htpasswd)$|^id_(?:rsa|dsa|ecdsa|ed25519)$|\.(?:pem|key|p12|pfx|jks|keystore)(?:\.|$)|^(?:credentials?|secrets?|tokens?)\.txt$|(?:^|[_.-])(?:aws|gcp|azure)?[_-]?credentials?(?:[_.-][a-z0-9-]+)*(?:\.(?:txt|bak|old|log|csv))?$|(?:^|[_.-])(?:oauth|access|auth|refresh|bearer|session|api|csrf)[_-]tokens?(?:[_.-][a-z0-9-]+)*(?:\.[a-z0-9]+)?$|(?:^|[_.-])(?:my[_-])?secrets?[_-](?:backup|dump|export|prod|staging|dev|local|keys?|env|file|store|values?)(?:[_.-][a-z0-9-]+)*(?:\.[a-z0-9]+)?$|(?:^|[_.-])api[_-]?keys?(?:[_.-][a-z0-9-]+)*(?:\.(?:txt|bak|old|log|csv))?$|(?:^|[_.-])(?:service[_-]?account|adminsdk|client[_-]?secret|google-services|credentials?|secrets?|tokens?|api[_-]?keys?)(?:[_.-][a-z0-9-]+)*\.(?:json|ya?ml|toml|ini|env|conf|cfg)$)/i;
+function stripControlChars(raw) {
+    return String(raw || '').replace(/[\u0000-\u001f\u007f]+/g, '');
+}
+function estimatePayloadBytes(att) {
+    const declaredBytes = Math.max(0, Math.round(Number(att.sizeBytes) || 0));
+    let actualBytes = 0;
+    if (typeof att.textContent === 'string' && att.textContent.length > 0) {
+        actualBytes +=
+            typeof TextEncoder === 'function'
+                ? new TextEncoder().encode(att.textContent).length
+                : att.textContent.length;
+    }
+    if (typeof att.base64Data === 'string' && att.base64Data.length > 0) {
+        const cleanB64 = att.base64Data.replace(/\s+/g, '');
+        const padding = cleanB64.endsWith('==') ? 2 : cleanB64.endsWith('=') ? 1 : 0;
+        actualBytes += Math.max(0, Math.ceil((cleanB64.length * 3) / 4) - padding);
+    }
+    return Math.max(declaredBytes, actualBytes);
+}
 function getFileExtension(name = '') {
     const clean = String(name || '').trim().toLowerCase();
     const idx = clean.lastIndexOf('.');
@@ -137,15 +156,15 @@ export function normalizeThreadAttachmentsList(raw) {
     for (const item of raw) {
         if (!item || typeof item !== 'object')
             continue;
-        const name = String(item.name || '').trim().slice(0, 140);
+        const name = stripControlChars(String(item.name || '')).trim().slice(0, 140);
         if (!name)
             continue;
         const rawKind = String(item.kind || '').trim().toLowerCase();
         const kind = rawKind === 'image' || rawKind === 'pdf' || rawKind === 'audio' ? rawKind : 'text';
         out.push({
-            id: String(item.id || `att_${out.length + 1}`).slice(0, 64),
+            id: stripControlChars(String(item.id || `att_${out.length + 1}`)).trim().slice(0, 64) || `att_${out.length + 1}`,
             name,
-            mimeType: String(item.mimeType || 'application/octet-stream').slice(0, 96),
+            mimeType: stripControlChars(String(item.mimeType || 'application/octet-stream')).trim().slice(0, 96) || 'application/octet-stream',
             sizeBytes: Math.max(0, Math.round(Number(item.sizeBytes) || 0)),
             kind,
         });
@@ -170,23 +189,23 @@ export function buildChatTurnAttachmentEnvelope({ userText = '', attachments = [
     for (const att of list) {
         if (!att || typeof att !== 'object')
             continue;
-        const itemBytes = Math.max(0, Math.round(Number(att.sizeBytes) || 0));
+        const itemBytes = estimatePayloadBytes(att);
         if (runningBytes + itemBytes > MAX_TOTAL_ATTACHMENTS_BYTES)
             continue;
         runningBytes += itemBytes;
-        acceptedList.push(att);
+        acceptedList.push({ att, bytes: itemBytes });
     }
-    const attachmentMeta = acceptedList.map((att, idx) => ({
-        id: String(att.id || `att_${idx + 1}`).slice(0, 64),
-        name: String(att.name || `file_${idx + 1}`).slice(0, 140),
-        mimeType: String(att.mimeType || 'application/octet-stream').slice(0, 96),
-        sizeBytes: Math.max(0, Math.round(Number(att.sizeBytes) || 0)),
+    const attachmentMeta = acceptedList.map(({ att, bytes }, idx) => ({
+        id: stripControlChars(String(att.id || `att_${idx + 1}`)).trim().slice(0, 64) || `att_${idx + 1}`,
+        name: stripControlChars(String(att.name || `file_${idx + 1}`)).trim().slice(0, 140) || `file_${idx + 1}`,
+        mimeType: stripControlChars(String(att.mimeType || 'application/octet-stream')).trim().slice(0, 96) || 'application/octet-stream',
+        sizeBytes: bytes,
         kind: att.kind,
     }));
     const textBlocks = [];
     const inlineParts = [];
     const nonTextNames = [];
-    for (const att of acceptedList) {
+    for (const { att } of acceptedList) {
         if (att.kind === 'text') {
             const rawTxt = String(att.textContent || '');
             const clipped = rawTxt.length > MAX_TEXT_ATTACHMENT_CHARS
@@ -215,7 +234,7 @@ export function buildChatTurnAttachmentEnvelope({ userText = '', attachments = [
         }
     }
     const promptBase = cleanPrompt ||
-        `Please analyze ${acceptedList.length === 1 ? `the attached file (${acceptedList[0].name})` : `the ${acceptedList.length} attached files`}.`;
+        `Please analyze ${attachmentMeta.length === 1 ? `the attached file (${attachmentMeta[0].name})` : `the ${attachmentMeta.length} attached files`}.`;
     const partsOut = [promptBase];
     if (nonTextNames.length) {
         partsOut.push(`Attached binary files: ${nonTextNames.join(', ')}`);
@@ -225,7 +244,7 @@ export function buildChatTurnAttachmentEnvelope({ userText = '', attachments = [
     }
     return {
         effectiveText: partsOut.join('\n\n'),
-        displayText: cleanPrompt || `Attached ${acceptedList.map(a => a.name).join(', ')}`,
+        displayText: cleanPrompt || `Attached ${attachmentMeta.map(a => a.name).join(', ')}`,
         attachmentMeta,
         inlineParts,
     };

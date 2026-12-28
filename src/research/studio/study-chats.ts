@@ -112,8 +112,9 @@ export function normalizeChatTags(rawTags: any): string[] {
       .trim()
       .replace(/^#+/, '')
       .toLowerCase()
-      .replace(/[^a-z0-9_.\-\s]+/g, '')
+      .replace(/[^\p{L}\p{M}\p{N}_.\-\s]+/gu, '')
       .replace(/\s+/g, '-')
+      .replace(/^-+|-+$/g, '')
       .slice(0, 32);
     if (!clean || seen.has(clean)) continue;
     seen.add(clean);
@@ -123,18 +124,20 @@ export function normalizeChatTags(rawTags: any): string[] {
   return out;
 }
 
+const BLOCKED_TRACK_FIELD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function extractInlineTrackMetadata(text = ''): Array<Record<string, string>> {
   const tracks: Array<Record<string, string>> = [];
   const rx = /\[TRACK\s*\|([^\]]+)\]/gi;
   let m: RegExpExecArray | null;
   while ((m = rx.exec(String(text || ''))) !== null) {
-    const fields: Record<string, string> = {};
+    const fields: Record<string, string> = Object.create(null);
     for (const seg of m[1].split('|')) {
       const idx = seg.indexOf(':');
       if (idx === -1) continue;
       const k = seg.slice(0, idx).trim().toLowerCase();
       const v = seg.slice(idx + 1).trim();
-      if (k && v) fields[k] = v;
+      if (k && v && !BLOCKED_TRACK_FIELD_KEYS.has(k)) fields[k] = v;
     }
     if (Object.keys(fields).length) tracks.push(fields);
   }
@@ -164,14 +167,14 @@ export function inferStudyChatOrganization(thread: any = {}) {
 
   const hay = `${title} ${topicScope}`.toLowerCase();
   if (!inferredSubject) {
-    if (/\b(quant|math|ratio|percent|profit|loss|interest|mixture|alligation|tsd|time|work|di|data interpretation|mensuration|algebra|probability)\b/.test(hay)) {
+    if (/\b(ga|general awareness|banking|rbi|mpc|repo|crr|slr|sdf|msf|psl|nbfc|budget|economic|current affairs|basel|crar|sebi|nabard|fema|monetary)\b/.test(hay)) {
+      inferredSubject = 'GA';
+    } else if (/\b(quant|math|ratio|percent|profit|loss|interest|mixture|alligation|tsd|time|work|di|data interpretation|mensuration|algebra|probability)\b/.test(hay)) {
       inferredSubject = 'Quant';
     } else if (/\b(reason|puzzle|seating|syllogism|inequality|blood relation|coding|direction|input output|critical)\b/.test(hay)) {
       inferredSubject = 'Reasoning';
     } else if (/\b(english|grammar|rc|reading comprehension|cloze|parajumble|vocab|editorial|essay|letter)\b/.test(hay)) {
       inferredSubject = 'English';
-    } else if (/\b(ga|general awareness|banking|rbi|mpc|repo|crr|slr|sdf|msf|psl|nbfc|budget|economic|current affairs)\b/.test(hay)) {
-      inferredSubject = 'GA';
     } else if (/\b(interview|ge|gd|group exercise|hr|bio)\b/.test(hay)) {
       inferredSubject = 'Interview';
     } else if (th.role === 'coordinator') {
@@ -374,8 +377,17 @@ export function chunkStudyThreadForSearch(thread: any = {}, opts: any = {}): any
       const combined = [pair.userText ? `User: ${pair.userText}` : '', pair.modelText ? `Assistant: ${pair.modelText}` : '']
         .filter(Boolean)
         .join('\n\n');
-      for (let off = 0; off < combined.length; off += maxChars) {
-        const slice = combined.slice(off, off + maxChars);
+      let off = 0;
+      while (off < combined.length) {
+        let end = Math.min(combined.length, off + maxChars);
+        if (end < combined.length && end > off) {
+          const prevCode = combined.charCodeAt(end - 1);
+          const nextCode = combined.charCodeAt(end);
+          if (prevCode >= 0xd800 && prevCode <= 0xdbff && nextCode >= 0xdc00 && nextCode <= 0xdfff) {
+            end = end - 1 > off ? end - 1 : Math.min(combined.length, end + 1);
+          }
+        }
+        const slice = combined.slice(off, end);
         rawGroups.push([
           {
             userText: off === 0 ? pair.userText : '',
@@ -383,6 +395,7 @@ export function chunkStudyThreadForSearch(thread: any = {}, opts: any = {}): any
             _rawSlice: slice,
           },
         ]);
+        off = end;
       }
       continue;
     }
@@ -451,23 +464,48 @@ export function chunkStudyThreadForSearch(thread: any = {}, opts: any = {}): any
 
 export function buildFts5MatchQuery(rawQuery = ''): string {
   const qTokObj = tokenizeQuery(rawQuery);
-  const safeTok = (t: string) => String(t || '').toLowerCase().replace(/[^a-z0-9_]/g, '');
-  const orig = qTokObj.origTokens.map(safeTok).filter(t => t.length >= 2 || /\d/.test(t));
-  const syns = qTokObj.synTokens.map(safeTok).filter(t => t.length >= 2 || /\d/.test(t));
+  const safeTok = (t: string) => String(t || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}_]/gu, '');
+  let orig = qTokObj.origTokens.map(safeTok).filter(t => t.length >= 2 || /\p{N}/u.test(t));
+  if (!orig.length) {
+    orig = String(rawQuery || '')
+      .toLowerCase()
+      .split(/[^\p{L}\p{M}\p{N}_]+/u)
+      .filter(t => t.length >= 2 || /\p{N}/u.test(t));
+  }
+  const syns = qTokObj.synTokens.map(safeTok).filter(t => t.length >= 2 || /\p{N}/u.test(t));
   const combined = Array.from(new Set([...orig, ...syns])).slice(0, 14);
   if (!combined.length) return '';
   return combined.map(t => `"${t}"*`).join(' OR ');
 }
 
+const MAX_FLOAT32_FINITE = 3.4028234663852886e38;
+
+function toFiniteFloat32Array(vec: ArrayLike<unknown>): Float32Array {
+  const out = new Float32Array(vec.length);
+  for (let i = 0; i < vec.length; i++) {
+    const n = Number(vec[i]);
+    if (!Number.isFinite(n)) {
+      out[i] = 0;
+    } else if (n > MAX_FLOAT32_FINITE) {
+      out[i] = MAX_FLOAT32_FINITE;
+    } else if (n < -MAX_FLOAT32_FINITE) {
+      out[i] = -MAX_FLOAT32_FINITE;
+    } else {
+      out[i] = n;
+    }
+  }
+  return out;
+}
+
 export function encodeFloat32VecBlob(vec: any): Uint8Array | null {
   if (!vec || typeof vec.length !== 'number' || vec.length === 0) return null;
-  const f32 = vec instanceof Float32Array ? vec : Float32Array.from(vec, (x: any) => Number(x) || 0);
+  const f32 = toFiniteFloat32Array(vec);
   return new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength).slice();
 }
 
 export function decodeFloat32VecBlob(blob: any): Float32Array | null {
   if (!blob) return null;
-  if (blob instanceof Float32Array) return blob;
+  if (blob instanceof Float32Array) return toFiniteFloat32Array(blob);
   let bytes: Uint8Array | null = null;
   if (blob instanceof Uint8Array) {
     bytes = blob;
@@ -476,12 +514,12 @@ export function decodeFloat32VecBlob(blob: any): Float32Array | null {
   } else if (ArrayBuffer.isView(blob)) {
     bytes = new Uint8Array(blob.buffer, blob.byteOffset, blob.byteLength);
   } else if (Array.isArray(blob)) {
-    return Float32Array.from(blob, x => Number(x) || 0);
+    return toFiniteFloat32Array(blob);
   }
   if (!bytes || bytes.byteLength < 4 || bytes.byteLength % 4 !== 0) return null;
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  return new Float32Array(copy.buffer);
+  return toFiniteFloat32Array(new Float32Array(copy.buffer));
 }
 
 export function computeStudyChatBinarySign(vec256: any, fdeTables: any = null): string {
@@ -525,6 +563,30 @@ export async function searchStudyChatsHybrid({
   signal = null,
 }: any = {}) {
   const cleanQuery = String(query || '').trim();
+  const rawTopK = topK === undefined || topK === null ? 16 : Number(topK);
+  const effectiveTopK = Number.isFinite(rawTopK) ? Math.max(0, Math.floor(rawTopK)) : 0;
+  if (signal?.aborted) {
+    return {
+      query: cleanQuery,
+      totalScanned: 0,
+      hasVecs: false,
+      retrievalLabel: 'FTS5 + BM25F',
+      filterInfo: { used: false, reason: 'aborted', kept: 0, dropped: 0 },
+      hits: [],
+      chunkHits: [],
+    };
+  }
+  if (effectiveTopK <= 0) {
+    return {
+      query: cleanQuery,
+      totalScanned: 0,
+      hasVecs: false,
+      retrievalLabel: 'FTS5 + BM25F',
+      filterInfo: { used: false, reason: 'empty_top_k', kept: 0, dropped: 0 },
+      hits: [],
+      chunkHits: [],
+    };
+  }
   const subjNeedle = String(subject || '').trim().toLowerCase();
   const folderNeedle = String(folder || '').trim().toLowerCase();
   const archMode = ['active', 'archived', 'all'].includes(String(archivedFilter || '').toLowerCase())
@@ -589,9 +651,13 @@ export async function searchStudyChatsHybrid({
         byThread.get(ch.threadId).chunkCount += 1;
       }
     }
+    const toEpoch = (v: unknown): number => {
+      const t = Date.parse(String(v || ''));
+      return Number.isFinite(t) ? t : 0;
+    };
     const sorted = Array.from(byThread.values())
-      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || String(b.updatedAt).localeCompare(String(a.updatedAt)))
-      .slice(0, Math.max(1, Number(topK) || 16));
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || toEpoch(b.updatedAt) - toEpoch(a.updatedAt))
+      .slice(0, effectiveTopK);
     return {
       query: '',
       totalScanned: scoped.length,
@@ -742,7 +808,7 @@ export async function searchStudyChatsHybrid({
       ? 'FTS5 + BM25F + Flash-Lite'
       : 'FTS5 + BM25F + RRF';
 
-  const chunkHits = candidates.slice(0, Math.max(12, Number(topK) * 2)).map(c => ({
+  const chunkHits = candidates.slice(0, Math.max(12, effectiveTopK * 2)).map(c => ({
     chunkId: c.it.chunkId,
     threadId: c.it.threadId,
     title: c.it.title,
@@ -806,7 +872,7 @@ export async function searchStudyChatsHybrid({
 
   const hits = Array.from(byThread.values())
     .sort((a, b) => b.score - a.score || Number(b.pinned) - Number(a.pinned))
-    .slice(0, Math.max(1, Number(topK) || 16));
+    .slice(0, effectiveTopK);
 
   return {
     query: cleanQuery,
@@ -907,8 +973,9 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
       if (ftsAvailable) {
         try {
           sql.exec(STUDY_CHAT_FTS5_SCHEMA);
-        } catch {
+        } catch (err) {
           ftsAvailable = false;
+          logSwallowed('study-chats:init-fts5-schema', err);
         }
       }
       schemaEnsured = true;
@@ -1085,7 +1152,7 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
       const hasExplicitOrg = Boolean(
         incomingOrg.subject ||
           incomingOrg.folder ||
-          (Array.isArray(incomingOrg.tags) && incomingOrg.tags.length) ||
+          Array.isArray(incomingOrg.tags) ||
           typeof incomingOrg.archived === 'boolean' ||
           incomingOrg.notes
       );
@@ -1189,11 +1256,11 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
     let threadObj: any = {};
     try {
       threadObj = JSON.parse(row.data_json);
-    } catch (_err) { logSwallowed('study-chats:L1191', _err); }
+    } catch (_err) { logSwallowed('study-chats:organize-parse-thread', _err); }
     let curTags: string[] = [];
     try {
       curTags = JSON.parse(row.tags_json || '[]');
-    } catch (_err) { logSwallowed('study-chats:L1195', _err); }
+    } catch (_err) { logSwallowed('study-chats:organize-parse-tags', _err); }
 
     const nextOrg = normalizeChatOrganization(
       {
@@ -1245,7 +1312,7 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
       if (activeRow) {
         sql.run('UPDATE threads SET pinned = ?, updated_at = ?, data_json = ? WHERE id = ?', nextOrg.pinned ? 1 : 0, nowIso, serialized, id);
       }
-    } catch (_err) { logSwallowed('study-chats:L1247', _err); }
+    } catch (_err) { logSwallowed('study-chats:organize-sync-threads', _err); }
 
     writeChunksAndFts(updatedThread, nextOrg, nowIso);
     return {
@@ -1289,7 +1356,7 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
       let tags: string[] = [];
       try {
         tags = JSON.parse(r.tags_json || '[]');
-      } catch (_err) { logSwallowed('study-chats:L1291', _err); }
+      } catch (_err) { logSwallowed('study-chats:list-parse-tags', _err); }
       const isArchived = Boolean(r.archived);
       const isPinned = Boolean(r.pinned);
       if (isArchived) counts.archived += 1;
@@ -1347,10 +1414,10 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
     let tags: string[] = [];
     try {
       thread = JSON.parse(row.data_json);
-    } catch (_err) { logSwallowed('study-chats:L1349', _err); }
+    } catch (_err) { logSwallowed('study-chats:get-parse-thread', _err); }
     try {
       tags = JSON.parse(row.tags_json || '[]');
-    } catch (_err) { logSwallowed('study-chats:L1352', _err); }
+    } catch (_err) { logSwallowed('study-chats:get-parse-tags', _err); }
     return {
       threadId: row.thread_id,
       title: row.title,
@@ -1380,7 +1447,7 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
     if (ftsAvailable) {
       try {
         sql.run('DELETE FROM study_chat_fts WHERE thread_id = ?', id);
-      } catch (_err) { logSwallowed('study-chats:L1382', _err); }
+      } catch (_err) { logSwallowed('study-chats:delete-fts', _err); }
     }
     if (oldRows.length) {
       const muts = oldRows.map((r: any) => ({ op: 'delete', key: makeArtChunkKey(id, r.chunk_id) }));
@@ -1411,10 +1478,16 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
         (snapshotVersion !== null && snapshotVersion !== undefined && Number.isFinite(Number(snapshotVersion)))
     );
     if (useSnapshotView) {
+      const desiredLimit = Math.max(200, Math.min(20_000, (Number(ftsLimit) || 120) + (Number(fallbackLimit) || 120)));
+      const hasMetadataFilter =
+        archivedFilter !== 'all' ||
+        pinnedOnly ||
+        Boolean(subject && subject !== 'all') ||
+        Boolean(folder && folder !== 'all');
       const scanned = mvccArt.rangeScan({
         snapshot: snapshot && 'root' in snapshot ? snapshot : null,
         version: snapshotVersion !== null && snapshotVersion !== undefined ? Number(snapshotVersion) : null,
-        limit: Math.max(200, Math.min(20_000, (Number(ftsLimit) || 120) + (Number(fallbackLimit) || 120))),
+        limit: hasMetadataFilter ? 50_000 : desiredLimit,
       });
       const chunks: any[] = [];
       const chunkVecsMap = new Map<string, any>();
@@ -1429,6 +1502,7 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
         if (folder && folder !== 'all' && String(chunk.folder || '').toLowerCase() !== String(folder).toLowerCase()) continue;
         chunks.push(chunk);
         if (vec) chunkVecsMap.set(chunk.chunkId, vec);
+        if (chunks.length >= desiredLimit) break;
       }
       return {
         chunks,
@@ -1473,13 +1547,46 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
           Math.max(20, Math.min(300, Number(ftsLimit) || 120))
         );
         addRows(ftsRows);
-      } catch (_err) { logSwallowed('study-chats:L1475', _err); }
+      } catch (_err) { logSwallowed('study-chats:fts-query', _err); }
     }
 
+    const whereClauses: string[] = [];
+    const whereParams: any[] = [];
+    if (subject && subject !== 'all') {
+      whereClauses.push('LOWER(subject) = ?');
+      whereParams.push(String(subject).toLowerCase());
+    }
+    if (folder && folder !== 'all') {
+      whereClauses.push('LOWER(folder) = ?');
+      whereParams.push(String(folder).toLowerCase());
+    }
+    if (archivedFilter === 'active' || archivedFilter === 'archived' || pinnedOnly) {
+      const allowedThreadIds = metaRows
+        .filter((m: any) => {
+          if (archivedFilter === 'active' && m?.archived) return false;
+          if (archivedFilter === 'archived' && !m?.archived) return false;
+          if (pinnedOnly && !m?.pinned) return false;
+          return true;
+        })
+        .map((m: any) => m.thread_id);
+      if (allowedThreadIds.length === 0) {
+        return {
+          chunks: [],
+          chunkVecsMap,
+          ftsAvailable,
+          mvccEpoch: mvccArt.epoch,
+        };
+      }
+      whereClauses.push(`thread_id IN (${allowedThreadIds.map(() => '?').join(', ')})`);
+      whereParams.push(...allowedThreadIds);
+    }
+    const whereSql = whereClauses.length ? `WHERE ${whereClauses.join(' AND ')}` : '';
     const recentRows = sql.all(
       `SELECT * FROM study_chat_chunks
+       ${whereSql}
        ORDER BY (CASE WHEN vec_f32 IS NOT NULL THEN 0 ELSE 1 END), updated_at DESC
        LIMIT ?`,
+      ...whereParams,
       Math.max(20, Math.min(300, Number(fallbackLimit) || 120))
     );
     addRows(recentRows);
@@ -1569,7 +1676,7 @@ export function createStudyChatSqlStore({ sql, supportsFts5 = true }: { sql?: an
          WHERE seq NOT IN (SELECT seq FROM study_chat_delta_log ORDER BY seq DESC LIMIT ?)`,
         keepN
       );
-    } catch (_err) { logSwallowed('study-chats:L1571', _err); }
+    } catch (_err) { logSwallowed('study-chats:consolidate-prune-deltas', _err); }
     const logRow = sql.get('SELECT COUNT(*) AS n FROM study_chat_delta_log');
     return {
       ...treeRes,

@@ -62,7 +62,7 @@ export function normalizeCommaNumsJs(str) {
     return String(str || "").replace(/\b\d{1,3}(?:,\d{2})*,\d{3}\b/g, m => m.replace(/,/g, ""));
 }
 export function splitLexWords(str) {
-    const rawParts = normalizeCommaNumsJs(str).toLowerCase().split(/[^a-z0-9_.\-%]+/).filter(Boolean);
+    const rawParts = normalizeCommaNumsJs(str).toLowerCase().split(/[^\p{L}\p{M}\p{N}_.\-%]+/u).filter(Boolean);
     const out = [];
     for (const tok of rawParts) {
         out.push(tok);

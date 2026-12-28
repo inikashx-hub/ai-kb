@@ -156,6 +156,12 @@ function pickOne<T>(rng: () => number, arr: T[]): T {
   return arr[Math.floor(rng() * arr.length)];
 }
 
+function finiteNumOr(v: unknown, fallback: number): number {
+  if (v === null || v === undefined || v === '') return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 export function clampCalcSettings(raw: Partial<CalcSettings> | any = {}): Required<CalcSettings> {
   const base = { ...DEFAULT_CALC_SETTINGS, ...(raw && typeof raw === 'object' ? raw : {}) };
   const ops: CalcOp[] = Array.isArray(base.operations)
@@ -168,17 +174,17 @@ export function clampCalcSettings(raw: Partial<CalcSettings> | any = {}): Requir
     presetId: presetKnown ? String(base.presetId) : 'custom',
     mode: base.mode === 'chain' ? 'chain' : 'flash',
     operations: ops,
-    numbersPerQuestion: Math.min(24, Math.max(2, Math.round(Number(base.numbersPerQuestion) || 12))),
-    digitsPerNumber: Math.min(4, Math.max(1, Math.round(Number(base.digitsPerNumber) || 2))),
-    maxMultiplier: Math.min(30, Math.max(2, Math.round(Number(base.maxMultiplier) || 12))),
+    numbersPerQuestion: Math.min(24, Math.max(2, Math.round(finiteNumOr(base.numbersPerQuestion, 12)))),
+    digitsPerNumber: Math.min(4, Math.max(1, Math.round(finiteNumOr(base.digitsPerNumber, 2)))),
+    maxMultiplier: Math.min(30, Math.max(2, Math.round(finiteNumOr(base.maxMultiplier, 12)))),
     allowNegative: Boolean(base.allowNegative),
-    flashSpeedMs: Math.min(3000, Math.max(250, Math.round((Number(base.flashSpeedMs) || 1000) / 50) * 50)),
-    questionsPerSession: Math.min(50, Math.max(1, Math.round(Number(base.questionsPerSession) || 15))),
-    timeLimitSec: Math.min(120, Math.max(0, Math.round(Number(base.timeLimitSec) || 0))),
+    flashSpeedMs: Math.min(3000, Math.max(250, Math.round(finiteNumOr(base.flashSpeedMs, 1000) / 50) * 50)),
+    questionsPerSession: Math.min(50, Math.max(1, Math.round(finiteNumOr(base.questionsPerSession, 15)))),
+    timeLimitSec: Math.min(120, Math.max(0, Math.round(finiteNumOr(base.timeLimitSec, 0)))),
     theme: ['slate', 'oled', 'paper'].includes(base.theme) ? base.theme : 'slate',
     accent: ['blue', 'emerald', 'amber', 'violet'].includes(base.accent) ? base.accent : 'blue',
     numberFont: base.numberFont === 'sans' ? 'sans' : 'mono',
-    numberSize: Math.min(8, Math.max(1, Math.round(Number(base.numberSize) || 5))),
+    numberSize: Math.min(8, Math.max(1, Math.round(finiteNumOr(base.numberSize, 5)))),
     soundEffects: Boolean(base.soundEffects),
     onScreenKeypad: Boolean(base.onScreenKeypad),
   };
@@ -223,7 +229,20 @@ function findCleanDivisors(value: number, maxDiv: number): number[] {
 export function generateChainQuestion(rawSettings: Partial<CalcSettings> | any = {}, rng: () => number = Math.random) {
   const cfg = clampCalcSettings(rawSettings);
   const { min, max } = digitBounds(cfg.digitsPerNumber);
-  const start = randInt(rng, min, max);
+  const divOnly = cfg.operations.length === 1 && cfg.operations[0] === '/';
+  let start = randInt(rng, min, max);
+  const prebuiltDivs: number[] = [];
+  if (divOnly) {
+    const maxDivStart = Math.floor(Number.MAX_SAFE_INTEGER / 10);
+    let product = randInt(rng, 2, Math.min(9, Math.max(2, cfg.maxMultiplier)));
+    for (let k = 1; k < cfg.numbersPerQuestion; k++) {
+      const d = randInt(rng, 2, Math.min(5, Math.max(2, cfg.maxMultiplier)));
+      if (product * d > maxDivStart) break;
+      product *= d;
+      prebuiltDivs.push(d);
+    }
+    start = product;
+  }
   let acc = start;
 
   const steps: any[] = [
@@ -251,6 +270,13 @@ export function generateChainQuestion(rawSettings: Partial<CalcSettings> | any =
     if (acc === 0 && candidates.includes('*') && candidates.length > 1) {
       candidates = candidates.filter(op => op !== '*');
     }
+    if (candidates.includes('*') && Math.abs(acc) > Math.floor(Number.MAX_SAFE_INTEGER / 2)) {
+      if (candidates.length > 1) {
+        candidates = candidates.filter(op => op !== '*');
+      } else {
+        break;
+      }
+    }
 
     const op = pickOne(rng, candidates);
     let operand = 1;
@@ -258,6 +284,7 @@ export function generateChainQuestion(rawSettings: Partial<CalcSettings> | any =
 
     if (op === '+') {
       operand = randInt(rng, min, max);
+      if (!Number.isSafeInteger(acc + operand)) break;
       nextAcc = acc + operand;
     } else if (op === '-') {
       if (cfg.allowNegative) {
@@ -269,13 +296,29 @@ export function generateChainQuestion(rawSettings: Partial<CalcSettings> | any =
       } else {
         operand = 0;
       }
+      if (!Number.isSafeInteger(acc - operand)) break;
       nextAcc = acc - operand;
     } else if (op === '*') {
-      operand = randInt(rng, 2, cfg.maxMultiplier);
+      const safeMaxMult =
+        acc === 0
+          ? cfg.maxMultiplier
+          : Math.min(cfg.maxMultiplier, Math.floor(Number.MAX_SAFE_INTEGER / Math.abs(acc)));
+      if (safeMaxMult < 2) {
+        break;
+      }
+      operand = randInt(rng, 2, safeMaxMult);
       nextAcc = acc * operand;
+      if (!Number.isSafeInteger(nextAcc)) break;
     } else if (op === '/') {
+      const planned = prebuiltDivs.shift();
       const validDivs = findCleanDivisors(acc, cfg.maxMultiplier);
-      operand = validDivs.length ? pickOne(rng, validDivs) : 1;
+      if (planned && planned >= 2 && acc % planned === 0) {
+        operand = planned;
+      } else if (validDivs.length) {
+        operand = pickOne(rng, validDivs);
+      } else {
+        break;
+      }
       nextAcc = Math.trunc(acc / operand);
     }
 
@@ -482,11 +525,16 @@ export function generateCalcQuestion(rawSettings: Partial<CalcSettings> | any = 
 }
 
 export function evaluateCalcAnswer(rawInput: any, expectedAnswer: number) {
-  const trimmed = String(rawInput ?? '').trim();
-  if (!trimmed || !/^-?\d+$/.test(trimmed)) {
+  const trimmed = String(rawInput ?? '').trim().replace(/[−–]/g, '-');
+  const validIntPattern = /^(?:[+-]?\d+|[+-]?\d{1,3}(?:,\d{3})+|[+-]?\d{1,2}(?:,\d{2})*,\d{3})(?:\.0+)?$/;
+  if (!trimmed || !validIntPattern.test(trimmed)) {
     return { isValid: false, parsed: null as number | null, isCorrect: false };
   }
-  const parsed = Number.parseInt(trimmed, 10);
+  const intPart = trimmed.replace(/\.0+$/, '').replace(/,/g, '');
+  const parsed = Number.parseInt(intPart, 10);
+  if (!Number.isSafeInteger(parsed)) {
+    return { isValid: false, parsed: null as number | null, isCorrect: false };
+  }
   return {
     isValid: true,
     parsed,
@@ -495,15 +543,18 @@ export function evaluateCalcAnswer(rawInput: any, expectedAnswer: number) {
 }
 
 export function summarizeCalcSession(results: any[] = [], meta: any = {}) {
-  const list = Array.isArray(results) ? results : [];
+  const validResults = (Array.isArray(results) ? results : []).filter(
+    (r): r is Record<string, any> => Boolean(r && typeof r === 'object')
+  );
   let correct = 0;
   let totalSec = 0;
   let currentStreak = 0;
   let bestStreak = 0;
   const opStats: Record<string, { op: string; attempts: number; correct: number; pct?: number }> = {};
 
-  for (const r of list) {
-    const sec = Math.max(0, Number(r.elapsedSec || 0));
+  for (const r of validResults) {
+    const rawSec = Number(r.elapsedSec);
+    const sec = Number.isFinite(rawSec) ? Math.max(0, rawSec) : 0;
     totalSec += sec;
     if (r.isCorrect) {
       correct++;
@@ -520,7 +571,7 @@ export function summarizeCalcSession(results: any[] = [], meta: any = {}) {
     }
   }
 
-  const total = list.length;
+  const total = validResults.length;
   const accuracyPct = total > 0 ? Math.round((correct / total) * 100) : 0;
   const avgSec = total > 0 ? Number((totalSec / total).toFixed(1)) : 0;
 
@@ -548,7 +599,7 @@ export function summarizeCalcSession(results: any[] = [], meta: any = {}) {
     avgSec,
     opStats,
     weakestOp: weakestOp ? weakestOp.op : null,
-    results: list,
+    results: validResults,
   };
 }
 
@@ -557,9 +608,9 @@ export function normalizeCalcStore(raw: any) {
   return {
     settings: clampCalcSettings(base.settings || DEFAULT_CALC_SETTINGS),
     stats: {
-      sessions: Math.max(0, Number(base.stats?.sessions || 0)),
-      bestStreak: Math.max(0, Number(base.stats?.bestStreak || 0)),
-      bestAccuracy: Math.min(100, Math.max(0, Number(base.stats?.bestAccuracy || 0))),
+      sessions: Math.max(0, Math.round(finiteNumOr(base.stats?.sessions, 0))),
+      bestStreak: Math.max(0, Math.round(finiteNumOr(base.stats?.bestStreak, 0))),
+      bestAccuracy: Math.min(100, Math.max(0, finiteNumOr(base.stats?.bestAccuracy, 0))),
     },
     recentSessions: Array.isArray(base.recentSessions) ? base.recentSessions.slice(0, 15) : [],
   };
@@ -567,7 +618,13 @@ export function normalizeCalcStore(raw: any) {
 
 export function updateCalcStoreAfterSession(prevStore: any, sessionSummary: any) {
   const store = normalizeCalcStore(prevStore);
-  if (!sessionSummary || sessionSummary.total <= 0) return store;
+  const safeTotal = Math.round(finiteNumOr(sessionSummary?.total, 0));
+  if (!sessionSummary || safeTotal <= 0) return store;
+
+  const safeCorrect = Math.min(safeTotal, Math.max(0, Math.round(finiteNumOr(sessionSummary.correct, 0))));
+  const safeBestStreak = Math.max(0, Math.round(finiteNumOr(sessionSummary.bestStreak, 0)));
+  const safeAccuracyPct = Math.min(100, Math.max(0, Math.round(finiteNumOr(sessionSummary.accuracyPct, 0))));
+  const safeAvgSec = Math.max(0, Number(finiteNumOr(sessionSummary.avgSec, 0).toFixed(1)));
 
   const compactEntry = {
     id: sessionSummary.id,
@@ -575,11 +632,11 @@ export function updateCalcStoreAfterSession(prevStore: any, sessionSummary: any)
     presetId: sessionSummary.presetId,
     presetLabel: sessionSummary.presetLabel,
     mode: sessionSummary.mode,
-    correct: sessionSummary.correct,
-    total: sessionSummary.total,
-    accuracyPct: sessionSummary.accuracyPct,
-    bestStreak: sessionSummary.bestStreak,
-    avgSec: sessionSummary.avgSec,
+    correct: safeCorrect,
+    total: safeTotal,
+    accuracyPct: safeAccuracyPct,
+    bestStreak: safeBestStreak,
+    avgSec: safeAvgSec,
     weakestOp: sessionSummary.weakestOp || null,
   };
 
@@ -587,15 +644,15 @@ export function updateCalcStoreAfterSession(prevStore: any, sessionSummary: any)
     settings: store.settings,
     stats: {
       sessions: store.stats.sessions + 1,
-      bestStreak: Math.max(store.stats.bestStreak, sessionSummary.bestStreak || 0),
-      bestAccuracy: Math.max(store.stats.bestAccuracy, sessionSummary.accuracyPct || 0),
+      bestStreak: Math.max(store.stats.bestStreak, safeBestStreak),
+      bestAccuracy: Math.max(store.stats.bestAccuracy, safeAccuracyPct),
     },
     recentSessions: [compactEntry, ...store.recentSessions].slice(0, 15),
   };
 }
 
 export function formatCalcTrackLog(summary: any): string {
-  const clean = (v: any, fb: string) => String(v || fb).replace(/[|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const clean = (v: any, fb: string) => String(v || fb).replace(/[\[\]|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
   const s = summary || {};
   const missedCount = Math.max(0, Number(s.total || 0) - Number(s.correct || 0));
   const weakGlyph = s.weakestOp ? OP_GLYPHS[s.weakestOp as CalcOp] || s.weakestOp : 'Speed';

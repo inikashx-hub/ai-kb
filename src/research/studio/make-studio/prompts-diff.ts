@@ -485,7 +485,10 @@ export function splitMarkdownTableRow(line = ''): string[] | null {
 }
 
 export function csvEscapeCell(val: any = ''): string {
-  const str = String(val ?? '');
+  const raw = String(val ?? '');
+  const isSafeNegativeNumber =
+    (typeof val === 'number' && Number.isFinite(val)) || /^-\d+(?:\.\d+)?$/.test(raw);
+  const str = !isSafeNegativeNumber && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

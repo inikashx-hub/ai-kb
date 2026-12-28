@@ -609,3 +609,30 @@ test("Step 8: Twin Drill subject guard, safe zero-eval math verifier, prompt bui
   assert.equal(s3.entry.clearedAt, undefined);
 });
 
+test("Phase 10 TRL-3 P2: verifyTwinDrillAnswer handles Unicode minus/currency and extractMasteryCardsFromMarkdown skips table headers cleanly", () => {
+  const unicodeMinus = verifyTwinDrillAnswer({ expression: "10 - 52", claimedAnswer: "−42" });
+  assert.equal(unicodeMinus.verified, true);
+  assert.equal(unicodeMinus.computed, -42);
+
+  const rupeeClaim = verifyTwinDrillAnswer({ expression: "150 * 4", claimedAnswer: "₹600" });
+  assert.equal(rupeeClaim.verified, true);
+  assert.equal(rupeeClaim.computed, 600);
+
+  const md = [
+    "<!-- mastery-meta: {broken json -->",
+    "## 2. Habit Triggers",
+    "| Wrong Instinct | Trigger |",
+    "| --- | --- |",
+    "| Guess early | Check ratio base first |",
+    "## 3. Drill Core",
+    "Notes.",
+    "## 4. Active Trap Ledger",
+    "1. **Sign flip**: Distribute negative [S1]",
+  ].join("\n");
+  const cards = extractMasteryCardsFromMarkdown(md, { subject: "maths", topic_label: "Algebra" });
+  assert.equal(cards.length, 2);
+  assert.equal(cards[0].front, "Slow Habit: Guess early");
+  assert.equal(cards[1].front, "Trap Alert: Sign flip");
+});
+
+

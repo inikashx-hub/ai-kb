@@ -23,7 +23,11 @@ import {
   serializeDomainPackToMarkdown,
   parseDomainPackFromMarkdown,
   parseDomainPackImport,
+  validateApiBaseUrl,
+  validateRepoConnectorInput,
+  buildCodePackBriefSummary,
 } from "../web/lib/domain-packs-core.mjs";
+import { resolvePackManifestById } from "../web/lib/packs-core.mjs";
 
 import {
   resolveWorkspaceSlots,
@@ -435,4 +439,51 @@ test("autonomous coding tool allowlist includes code_spawn_subagent and code_tas
   assert.ok(swe.autonomousProfile.defaultToolAllowlist.includes("code_spawn_subagent"));
   assert.ok(swe.autonomousProfile.defaultToolAllowlist.includes("code_task_board"));
 });
+
+test("validateApiBaseUrl blocks RFC 8215 local NAT64, Teredo, discard, documentation, and IPv4-translated IPv6", () => {
+  const blocked = [
+    "https://[64:ff9b:1::127.0.0.1]/api",
+    "https://[2001:0000:4136:e378:8000:63bf:3fff:fdd2]/api",
+    "https://[100::1]/api",
+    "https://[2001:db8::1]/api",
+    "https://[::ffff:0:127.0.0.1]/api",
+  ];
+  for (const url of blocked) {
+    assert.equal(validateApiBaseUrl(url).ok, false, `Expected blocked SSRF URL: ${url}`);
+  }
+  assert.equal(validateApiBaseUrl("https://[2001:4860:4860::8888]/api").ok, true);
+  assert.equal(validateApiBaseUrl("https://api.github.com").ok, true);
+});
+
+test("Phase 10 TRL-3 P2: validates overlong branch refs before truncation, sanitizes brief counters, and routes non-code pack hints to study", () => {
+  const longLockBranch = `feature/${"a".repeat(95)}.lock`;
+  assert.ok(longLockBranch.length > 100);
+  const branchCheck = validateRepoConnectorInput("code", {
+    provider: "github",
+    repoSlug: "owner/repo",
+    targetBranch: longLockBranch,
+  });
+  assert.equal(branchCheck.ok, false);
+  assert.ok(branchCheck.errors.some(e => /100 characters|\.lock|invalid git ref/i.test(e)));
+
+  const brief = buildCodePackBriefSummary({
+    sessions: [
+      { modifiedCount: -5, errorCount: Number.NaN, warningCount: Number.POSITIVE_INFINITY, branch: "main" },
+      { modifiedCount: 3.9, errorCount: 2, warningCount: 1, branch: "main" },
+    ],
+    openPrCount: -3,
+  });
+  assert.equal(brief.modifiedFilesCount, 3);
+  assert.equal(brief.errorCount, 2);
+  assert.equal(brief.warningCount, 1);
+  assert.equal(brief.openPrCount, 0);
+
+  for (const id of ["coding-pack-history", "software-engineering-upsc", "code-pack-reading"]) {
+    const manifest = resolvePackManifestById(id);
+    assert.equal(manifest.profile, "study", `Expected study profile for ${id}`);
+  }
+  assert.equal(resolvePackManifestById("software-engineering").profile, "code");
+});
+
+
 

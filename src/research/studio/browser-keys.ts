@@ -34,13 +34,22 @@ export {
   findNextCascadeIndex,
 };
 
+const INVALID_KEY_PLACEHOLDER_RE =
+  /^(?:todo|tbd|placeholder|changeme|your[_-]?.*(?:api[_-]?)?key.*|insert[_-]?(?:api[_-]?)?key(?:[_-]?here)?|replace[_-]?(?:with[_-]?)?(?:api[_-]?)?key|replace[_-]?me|api[_-]?key[_-]?here|dummy[_-]?(?:api[_-]?)?key|sample[_-]?(?:api[_-]?)?key|undefined|null|none|nan|demo|example|test|xxx+)$/i;
+
 export function parseBrowserApiKeys(rawText?: string): string[] {
   const parts = String(rawText || '')
     .split(/[\r\n,;]+/)
     .map(part => {
       const cleaned = part.trim();
       if (!cleaned || cleaned.startsWith('#')) return '';
-      return cleaned.replace(/^['"]+|['"]+$/g, '').trim();
+      const unquoted = cleaned.replace(/^['"]+|['"]+$/g, '').trim();
+      if (!unquoted || unquoted.length < 12) return '';
+      if (/\s/.test(unquoted)) return '';
+      if (INVALID_KEY_PLACEHOLDER_RE.test(unquoted)) return '';
+      if (/^(.)\1+$/.test(unquoted)) return '';
+      if (/^sk-/i.test(unquoted)) return '';
+      return unquoted;
     })
     .filter(Boolean);
 
@@ -58,7 +67,9 @@ export function parseBrowserApiKeys(rawText?: string): string[] {
 export function maskApiKey(key?: string): string {
   const s = String(key || '').trim();
   if (!s) return '';
-  if (s.length <= 10) return `${s.slice(0, 3)}…${s.slice(-2)}`;
+  if (s.length <= 6) return '••••';
+  if (s.length <= 10) return `${s.slice(0, 2)}…${s.slice(-2)}`;
+  if (s.length <= 14) return `${s.slice(0, 3)}…${s.slice(-3)}`;
   return `${s.slice(0, 6)}…${s.slice(-4)}`;
 }
 
@@ -100,9 +111,21 @@ export function buildBrowserGeminiUrl(
   apiKey: string,
   { useVertex = false }: { useVertex?: boolean } = {}
 ): string {
-  const cleanModel = encodeURIComponent(String(model || DEFAULT_PRIMARY_TEXT_MODEL).trim());
-  const cleanKey = encodeURIComponent(String(apiKey || '').trim());
-  const suffix = method === 'streamGenerateContent' ? 'streamGenerateContent?alt=sse&key=' : `${method}?key=`;
+  const cleanKeyRaw = String(apiKey || '').trim();
+  if (!cleanKeyRaw) {
+    throw new Error('Gemini API key is required.');
+  }
+  const cleanMethodRaw = String(method || '').trim();
+  if (!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(cleanMethodRaw)) {
+    throw new Error(`Invalid Gemini API method: ${cleanMethodRaw}`);
+  }
+  const cleanModelRaw = String(model || '').trim() || DEFAULT_PRIMARY_TEXT_MODEL;
+  if (!/^[a-zA-Z0-9._-]{1,128}$/.test(cleanModelRaw)) {
+    throw new Error(`Invalid Gemini model name: ${cleanModelRaw}`);
+  }
+  const cleanModel = encodeURIComponent(cleanModelRaw);
+  const cleanKey = encodeURIComponent(cleanKeyRaw);
+  const suffix = cleanMethodRaw === 'streamGenerateContent' ? 'streamGenerateContent?alt=sse&key=' : `${cleanMethodRaw}?key=`;
   if (useVertex) {
     return `https://aiplatform.googleapis.com/v1/publishers/google/models/${cleanModel}:${suffix}${cleanKey}`;
   }
@@ -110,6 +133,10 @@ export function buildBrowserGeminiUrl(
 }
 
 export function buildBrowserLiveWsUrl(apiKey: string): string {
-  const cleanKey = encodeURIComponent(String(apiKey || '').trim());
+  const cleanKeyRaw = String(apiKey || '').trim();
+  if (!cleanKeyRaw) {
+    throw new Error('Gemini API key is required.');
+  }
+  const cleanKey = encodeURIComponent(cleanKeyRaw);
   return `wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${cleanKey}`;
 }

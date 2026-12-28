@@ -76,3 +76,17 @@ test('extractNonThoughtText and URL builders produce valid endpoints', () => {
     'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=abc'
   );
 });
+
+test('Phase 10 TRL-3 P2: trims/validates model IDs in URL builder, drops placeholder/repeated keys, and masks short keys safely', () => {
+  const defaultUrl = buildBrowserGeminiUrl('   ', 'generateContent', 'validKey123456');
+  assert.doesNotMatch(defaultUrl, /\/models\/:generateContent/);
+  assert.match(defaultUrl, /\/models\/gemini-[a-z0-9.-]+:generateContent/i);
+  assert.throws(() => buildBrowserGeminiUrl('bad/model?x=1', 'generateContent', 'validKey123456'));
+
+  const parsed = parseBrowserApiKeys('YOUR_KEY_HERE, REPLACE_WITH_KEY, 000000000000, AIzaRealKey12345');
+  assert.deepEqual(parsed, ['AIzaRealKey12345']);
+
+  assert.equal(maskApiKey('12345678901'), '123…901');
+  assert.equal(maskApiKey('AIzaKeyOne123456'), 'AIzaKe…3456');
+});
+

@@ -1,3 +1,10 @@
+const CODE_PACK_IDS = [
+    'software-engineering',
+    'coding',
+    'code',
+    'engineering',
+    'swe',
+];
 const CODE_MANIFEST = {
     id: 'software-engineering',
     profile: 'code',
@@ -7,8 +14,8 @@ const CODE_MANIFEST = {
         showAudioCoach: false,
         showCodingTools: true,
         codingMode: true,
-        navPacksLabel: 'Repos',
-        navJourneyLabel: 'History',
+        navPacksLabel: 'Docs',
+        navJourneyLabel: 'Risk Log',
         moreMenuAriaLabel: 'More coding tools',
     },
     slashCommands: ['/plan', '/localize', '/ship', '/security', '/rewind', '/lsp', '/tasks'],
@@ -28,18 +35,24 @@ const STUDY_MANIFEST = {
     },
     slashCommands: ['/study', '/quiz', '/review', '/tasks'],
 };
+function cloneManifest(base, id, namespace) {
+    return {
+        id,
+        profile: base.profile,
+        memory: { namespace },
+        capabilities: { ...base.capabilities },
+        slashCommands: [...base.slashCommands],
+    };
+}
+const CODE_PACK_ID_PATTERN_RE = /^(?:software-eng(?:ineering)?|coding-pack|code-pack)(?:[-_][a-z0-9]+)*$/i;
+const NON_CODE_PACK_HINT_RE = /(?:^|[-_])(?:notes|study|bio|med|medical|exam|history|upsc|reading|essay|vocab|english|quant|maths|reasoning|banking|ssc|prelims|mains|interview|polity|economy|geography|literature|philosophy|sociology|law|ga|gk|rbi|sbi|ibps|nabard|sebi)(?:$|[-_])/i;
 export function resolvePackManifestById(packId = '') {
     const clean = String(packId || '').trim().toLowerCase();
     if (!clean)
-        return STUDY_MANIFEST;
-    if (clean === 'software-engineering' ||
-        clean === 'coding' ||
-        clean === 'code' ||
-        clean === 'engineering' ||
-        clean.includes('software') ||
-        clean.includes('coding')) {
-        return { ...CODE_MANIFEST, id: clean };
+        return cloneManifest(STUDY_MANIFEST, STUDY_MANIFEST.id, STUDY_MANIFEST.memory.namespace);
+    if (CODE_PACK_IDS.includes(clean) || (CODE_PACK_ID_PATTERN_RE.test(clean) && !NON_CODE_PACK_HINT_RE.test(clean))) {
+        return cloneManifest(CODE_MANIFEST, clean, CODE_MANIFEST.memory.namespace);
     }
-    return { ...STUDY_MANIFEST, id: clean, memory: { namespace: clean } };
+    return cloneManifest(STUDY_MANIFEST, clean, clean);
 }
 //# sourceMappingURL=packs-core.js.map

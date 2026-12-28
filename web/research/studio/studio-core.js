@@ -1,5 +1,6 @@
 // Pure study studio, markdown brief/mastery parsers, SM-2 spaced repetition, and quiz evaluation.
 // Designed for zero-dependency usage in both browser ES modules and Node.js unit tests.
+import { logSwallowed } from '../error-log.js';
 export function escapeHtml(str) {
     return String(str ?? '')
         .replace(/&/g, '&amp;')
@@ -34,11 +35,14 @@ function replaceLatexTokens(expr) {
 }
 export function formatStudyRichText(raw) {
     const escaped = escapeHtml(raw);
+    let sentinel = '__AICODE_SLOT_';
+    while (escaped.includes(sentinel))
+        sentinel += 'X';
     const codeSlots = [];
     let text = escaped.replace(/`([^`]+)`/g, (_m, inner) => {
         const idx = codeSlots.length;
         codeSlots.push(`<code class="inline-code">${inner}</code>`);
-        return `\u0000CODE${idx}\u0000`;
+        return `${sentinel}${idx}__`;
     });
     text = text.replace(/\$([^$\n]{1,120})\$/g, (_m, inner) => {
         const cleanMath = replaceLatexTokens(inner).trim();
@@ -46,7 +50,8 @@ export function formatStudyRichText(raw) {
     });
     text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
     text = text.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,;:!?]|$)/g, '$1<em>$2</em>');
-    text = text.replace(/\u0000CODE(\d+)\u0000/g, (_m, i) => codeSlots[Number(i)] || '');
+    const slotRe = new RegExp(`${sentinel}(\\d+)__`, 'g');
+    text = text.replace(slotRe, (_m, i) => codeSlots[Number(i)] || '');
     return text;
 }
 export function stripHtmlComments(text) {
@@ -54,6 +59,9 @@ export function stripHtmlComments(text) {
 }
 export function inferSubjectFromText(text) {
     const low = String(text || '').toLowerCase();
+    if (/(rbi|crar|capital adequacy|slr|crr|repo rate|monetary policy|inflation|gdp|fiscal|sebi|nabard|basel|banking|current affairs|ministry|budget|scheme)/.test(low)) {
+        return 'general-awareness';
+    }
     if (/(quant|profit|loss|ratio|weighted|alligation|percentage|data sufficiency|compound|time and work|speed)/.test(low)) {
         return 'maths';
     }
@@ -201,9 +209,9 @@ export function parseDailyBriefMarkdown(mdText) {
         const bodyAnsM = solBody.match(/(?:^|\n)\s*[-*]\s*\*\*Answer:(?:\*\*)?\s*\*{0,2}\(([A-E])\)/i);
         const headingKey = (hdrKeyM ? hdrKeyM[1] : bodyAnsM ? bodyAnsM[1] : '').toUpperCase();
         item.headingAnswer = cleanHeader || (bodyAnsM ? `(${bodyAnsM[1].toUpperCase()})` : '');
-        const overrideM = solBody.match(/\*\*Correct (?:Answer|Verdict):\*\*\s*\*{0,2}\(([A-E])\)/i) ||
-            solBody.match(/Option\s*\*{0,2}\(([A-E])\)\*{0,2}[^.\n]*|(?:\*{0,2}\(([A-E])\)\*{0,2}\s+is the true answer)/i);
-        const overrideKey = overrideM ? (overrideM[1] || overrideM[2] || '').toUpperCase() : '';
+        const overrideM = solBody.match(/(?:^|\n)\s*(?:[-*]\s*)?\*{0,2}Correct\s+(?:Answer|Verdict):\*{0,2}\s*\*{0,2}\(([A-E])\)/i) ||
+            solBody.match(/(?:^|\n)\s*(?:[-*]\s*)?(?:Option\s+)?\*{0,2}\(([A-E])\)\*{0,2}\s+is the (?:true|correct) answer\b/i);
+        const overrideKey = overrideM ? (overrideM[1] || '').toUpperCase() : '';
         item.correctKey = overrideKey || headingKey;
         const trigM = solBody.match(/(?:^|\n)\s*(?:[-*]|>)\s+\*{1,2}(?:(?:5-Second\s+)?Trigger|Fact Check):\*{1,2}\s*([\s\S]*?)(?=\n(?:\s*(?:[-*]|>)\s+\*{1,2}|####|###|---)|\s*$)/i);
         if (trigM) {
@@ -283,7 +291,9 @@ export function extractMasteryCardsFromMarkdown(mdText, meta = {}) {
         try {
             parsedMeta = JSON.parse(metaCommentM[1]);
         }
-        catch { }
+        catch (err) {
+            logSwallowed('studio-core:mastery-meta', err);
+        }
     }
     const subject = meta.subject || parsedMeta.subject || 'general';
     const topic = meta.topic_label || parsedMeta.topic_label || 'Topic Mastery';
@@ -296,9 +306,12 @@ export function extractMasteryCardsFromMarkdown(mdText, meta = {}) {
     if (sec2M) {
         const lines = sec2M[1].split('\n');
         let idx = 0;
-        for (const ln of lines) {
-            const t = ln.trim();
+        for (let li = 0; li < lines.length; li++) {
+            const t = lines[li].trim();
             if (!t.startsWith('|') || !t.endsWith('|'))
+                continue;
+            const nextTrimmed = li + 1 < lines.length ? lines[li + 1].trim() : '';
+            if (/^\|(?:\s*:?-{2,}:?\s*\|)+\s*$/.test(nextTrimmed))
                 continue;
             const cells = t
                 .slice(1, -1)
@@ -444,18 +457,48 @@ export function buildFlashcardDeck({ journalRecords = [], masteryDocs = [] } = {
     }
     return cards;
 }
+const MAX_SM2_INTERVAL_DAYS = 36500;
+function parseIsoCalendarDate(dateStr) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr || '').trim());
+    if (!m)
+        return null;
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    const day = Number(m[3]);
+    const dt = new Date(Date.UTC(year, month - 1, day));
+    if (dt.getUTCFullYear() !== year ||
+        dt.getUTCMonth() !== month - 1 ||
+        dt.getUTCDate() !== day) {
+        return null;
+    }
+    return dt;
+}
 export function addDaysIso(dateStr, days = 0) {
-    const base = /^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || '')) ? new Date(`${dateStr}T00:00:00Z`) : new Date();
-    const next = new Date(base.getTime() + Number(days || 0) * 86_400_000);
+    const parsed = parseIsoCalendarDate(dateStr);
+    const now = new Date();
+    const base = parsed || new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const rawDays = Number(days);
+    const clampedDays = Number.isFinite(rawDays)
+        ? Math.min(MAX_SM2_INTERVAL_DAYS, Math.max(-MAX_SM2_INTERVAL_DAYS, Math.trunc(rawDays)))
+        : 0;
+    const next = new Date(base.getTime() + clampedDays * 86_400_000);
+    if (!Number.isFinite(next.getTime())) {
+        return base.toISOString().slice(0, 10);
+    }
     return next.toISOString().slice(0, 10);
 }
 export function scheduleCardSM2(prevState, rating, todayStr) {
-    const today = todayStr || new Date().toISOString().slice(0, 10);
+    const parsedToday = parseIsoCalendarDate(todayStr);
+    const today = parsedToday ? parsedToday.toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+    const rawReps = Number(prevState?.reps);
+    const rawInterval = Number(prevState?.intervalDays);
+    const rawEase = Number(prevState?.easeFactor);
+    const rawLapses = Number(prevState?.lapses);
     const prev = {
-        reps: Number(prevState?.reps || 0),
-        intervalDays: Number(prevState?.intervalDays || 0),
-        easeFactor: Number(prevState?.easeFactor || 2.5),
-        lapses: Number(prevState?.lapses || 0),
+        reps: Number.isFinite(rawReps) ? Math.max(0, Math.floor(rawReps)) : 0,
+        intervalDays: Number.isFinite(rawInterval) ? Math.min(MAX_SM2_INTERVAL_DAYS, Math.max(0, rawInterval)) : 0,
+        easeFactor: Number.isFinite(rawEase) ? Math.min(3.0, Math.max(1.3, rawEase)) : 2.5,
+        lapses: Number.isFinite(rawLapses) ? Math.max(0, Math.floor(rawLapses)) : 0,
         dueDate: prevState?.dueDate || today,
         lastReviewed: prevState?.lastReviewed || '',
         lastRating: prevState?.lastRating || '',
@@ -501,6 +544,12 @@ export function scheduleCardSM2(prevState, rating, todayStr) {
             intervalDays = Math.max(4, Math.round(prev.intervalDays * prev.easeFactor * 1.3));
         easeFactor = Math.min(3.0, prev.easeFactor + 0.15);
     }
+    else {
+        return { ...prev };
+    }
+    intervalDays = Number.isFinite(intervalDays)
+        ? Math.min(MAX_SM2_INTERVAL_DAYS, Math.max(1, intervalDays))
+        : MAX_SM2_INTERVAL_DAYS;
     return {
         reps: prev.reps + 1,
         intervalDays,
@@ -508,7 +557,7 @@ export function scheduleCardSM2(prevState, rating, todayStr) {
         lapses: prev.lapses,
         dueDate: addDaysIso(today, intervalDays),
         lastReviewed: today,
-        lastRating: String(rating),
+        lastRating: rating,
         requeue: false,
     };
 }
@@ -656,7 +705,8 @@ export function evaluateQuizAttempt(items, answersMap = {}, timingsMap = {}, slo
     const trackLogs = [];
     for (const item of items) {
         const picked = answersMap[item.id] || '';
-        const elapsedSec = Number(timingsMap[item.id] || 0);
+        const rawSec = Number(timingsMap[item.id]);
+        const elapsedSec = Number.isFinite(rawSec) ? Math.max(0, rawSec) : 0;
         if (picked) {
             attempted++;
             totalSec += elapsedSec;
@@ -1277,6 +1327,8 @@ export function verifyTwinDrillAnswer({ expression, claimedAnswer, tolerance = 1
     }
     const claimedStr = String(claimedAnswer ?? '')
         .trim()
+        .replace(/[−–]/g, '-')
+        .replace(/([+-]?)\s*[₹€£$]\s*/g, '$1')
         .replace(/,/g, '')
         .replace(/%$/, '')
         .trim();

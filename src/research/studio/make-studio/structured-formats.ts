@@ -21,10 +21,20 @@ function extractJsonObjectOrArray(rawText = ''): any {
     return JSON.parse(candidate);
   } catch {}
   const firstBrace = candidate.indexOf('{');
-  const lastBrace = candidate.lastIndexOf('}');
-  if (firstBrace >= 0 && lastBrace > firstBrace) {
+  const firstBracket = candidate.indexOf('[');
+  const spans: Array<[number, number]> = [];
+  if (firstBracket >= 0) {
+    const lastBracket = candidate.lastIndexOf(']');
+    if (lastBracket > firstBracket) spans.push([firstBracket, lastBracket]);
+  }
+  if (firstBrace >= 0) {
+    const lastBrace = candidate.lastIndexOf('}');
+    if (lastBrace > firstBrace) spans.push([firstBrace, lastBrace]);
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  for (const [start, end] of spans) {
     try {
-      return JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+      return JSON.parse(candidate.slice(start, end + 1));
     } catch {}
   }
   return null;
@@ -34,7 +44,9 @@ export function parseSlideDeck(rawContent = '', fallbackTitle = 'Presentation De
   const title = String(fallbackTitle || 'Presentation Deck').trim() || 'Presentation Deck';
   const parsed = extractJsonObjectOrArray(rawContent);
   if (parsed && typeof parsed === 'object') {
-    const rawSlides = Array.isArray(parsed) ? parsed : Array.isArray(parsed.slides) ? parsed.slides : [];
+    const rawSlides = (Array.isArray(parsed) ? parsed : Array.isArray(parsed.slides) ? parsed.slides : []).filter(
+      (s: any) => Boolean(s && typeof s === 'object' && !Array.isArray(s))
+    );
     if (rawSlides.length) {
       return {
         title: String(parsed.title || title).trim() || title,
@@ -49,6 +61,12 @@ export function parseSlideDeck(rawContent = '', fallbackTitle = 'Presentation De
           callout: String(s?.callout || '').trim(),
           speakerNotes: String(s?.speakerNotes || s?.notes || '').trim(),
         })),
+      };
+    }
+    if (Array.isArray(parsed)) {
+      return {
+        title,
+        slides: [{ title, subtitle: 'Overview', bullets: ['Add slide takeaways here.'], callout: '', speakerNotes: '' }],
       };
     }
   }
@@ -195,7 +213,7 @@ export function parseSheetData(rawContent = '', fallbackTitle = 'Spreadsheet') {
   }
 
   const csvLines = raw.split('\n').map(l => l.trim()).filter(Boolean);
-  if (csvLines.length >= 1 && csvLines[0].includes(',')) {
+  if (csvLines.length >= 2 && csvLines[0].includes(',') && csvLines.slice(1).some(l => l.includes(','))) {
     const parsedCsv = csvLines.map(parseCsvLineSimple);
     const colCount = Math.max(...parsedCsv.map(r => r.length), 1);
     const columns = Array.from({ length: colCount }, (_, i) => parsedCsv[0][i] || `Col ${columnIndexToLetters(i)}`);
@@ -205,12 +223,8 @@ export function parseSheetData(rawContent = '', fallbackTitle = 'Spreadsheet') {
 
   return {
     title,
-    columns: ['Item', 'Q1', 'Q2', 'Total'],
-    rows: [
-      ['Metric A', 100, 125, '=SUM(B2:C2)'],
-      ['Metric B', 80, 95, '=SUM(B3:C3)'],
-      ['Portfolio Avg', '=AVG(B2:B3)', '=AVG(C2:C3)', '=SUM(D2:D3)'],
-    ],
+    columns: [],
+    rows: [],
   };
 }
 
@@ -310,6 +324,24 @@ function evalSafeArithmetic(expr = ''): number {
   return result;
 }
 
+function tryParseMetricNumber(val: unknown): number | null {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  let raw = String(val ?? '').trim();
+  if (!raw) return null;
+  let isNegative = false;
+  const parenM = raw.match(/^([+\-−–]?)\s*\(([^()]+)\)$/);
+  if (parenM) {
+    isNegative = parenM[1] !== '+';
+    raw = parenM[2].trim();
+  }
+  raw = raw.replace(/(\d)\s*(?:bps|pts|pp|x|%)$/i, '$1').trim();
+  const cleaned = raw.replace(/[₹€£$%,\s]/g, '').replace(/[−–]/g, '-').trim();
+  if (!cleaned) return null;
+  const n = Number(cleaned);
+  if (!Number.isFinite(n)) return null;
+  return isNegative ? -Math.abs(n) : n;
+}
+
 export function evaluateSheetFormulas(sheetInput: any = {}) {
   const sheet =
     Array.isArray(sheetInput?.columns) && Array.isArray(sheetInput?.rows)
@@ -319,13 +351,10 @@ export function evaluateSheetFormulas(sheetInput: any = {}) {
   const rawRows: any[][] = sheet.rows || [];
   const memo = new Map<string, any>();
 
-  const toNumberOrZero = (val: any): number => {
-    if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
-    const cleaned = String(val ?? '').replace(/[$,%\s,]/g, '').trim();
-    if (!cleaned) return 0;
-    const n = Number(cleaned);
-    return Number.isFinite(n) ? n : 0;
-  };
+  const isSheetError = (val: unknown): val is string =>
+    typeof val === 'string' && /^#[A-Z0-9/_-]+!$/i.test(val.trim());
+
+  const toNumberOrZero = (val: any): number => tryParseMetricNumber(val) ?? 0;
 
   const readCellRaw = (colIdx: number, sheetRowOneBased: number) => {
     if (colIdx < 0 || colIdx >= cols.length || sheetRowOneBased < 1) return '';
@@ -341,7 +370,7 @@ export function evaluateSheetFormulas(sheetInput: any = {}) {
     if (stack.has(key)) return '#CYCLE!';
     const raw = readCellRaw(colIdx, sheetRowOneBased);
     const str = String(raw ?? '');
-    if (!str.startsWith('=')) {
+    if (sheetRowOneBased === 1 || !str.startsWith('=')) {
       memo.set(key, raw);
       return raw;
     }
@@ -356,15 +385,21 @@ export function evaluateSheetFormulas(sheetInput: any = {}) {
       const r1 = Number.parseInt(m1[2], 10);
       const c2 = columnLettersToIndex(m2[1]);
       const r2 = Number.parseInt(m2[2], 10);
+      const minR = Math.min(r1, r2);
+      const maxR = Math.max(r1, r2);
+      const minC = Math.min(c1, c2);
+      const maxC = Math.max(c1, c2);
+      const MAX_RANGE_CELLS = 10_000;
+      const cellCount = (maxR - minR + 1) * (maxC - minC + 1);
+      if (cellCount > MAX_RANGE_CELLS) throw new Error('#LIMIT!');
       const vals: number[] = [];
-      for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++) {
-        for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++) {
+      for (let r = minR; r <= maxR; r++) {
+        for (let c = minC; c <= maxC; c++) {
           const v = evalCell(c, r, nextStack);
-          if (
-            typeof v === 'number' ||
-            (typeof v === 'string' && v.trim() !== '' && !Number.isNaN(Number(String(v).replace(/[$,%]/g, ''))))
-          ) {
-            vals.push(toNumberOrZero(v));
+          if (isSheetError(v)) throw new Error(v);
+          const parsed = tryParseMetricNumber(v);
+          if (parsed !== null) {
+            vals.push(parsed);
           }
         }
       }
@@ -381,7 +416,9 @@ export function evaluateSheetFormulas(sheetInput: any = {}) {
         }
         const cellM = part.match(/^([A-Z]+)(\d+)$/i);
         if (cellM) {
-          nums.push(toNumberOrZero(evalCell(columnLettersToIndex(cellM[1]), Number.parseInt(cellM[2], 10), nextStack)));
+          const v = evalCell(columnLettersToIndex(cellM[1]), Number.parseInt(cellM[2], 10), nextStack);
+          if (isSheetError(v)) throw new Error(v);
+          nums.push(toNumberOrZero(v));
           continue;
         }
         const n = Number(part);
@@ -401,10 +438,13 @@ export function evaluateSheetFormulas(sheetInput: any = {}) {
             const parts = args.split(',').map((p: string) => p.trim());
             const vExpr = parts[0] || '0';
             const dec = Math.max(0, Math.min(8, Number.parseInt(parts[1] || '2', 10) || 0));
-            const valResolved = vExpr.replace(/\b([A-Z]+)(\d+)\b/gi, (_cm: string, cl: string, rw: string) =>
-              String(toNumberOrZero(evalCell(columnLettersToIndex(cl), Number.parseInt(rw, 10), nextStack)))
-            );
+            const valResolved = vExpr.replace(/\b([A-Z]+)(\d+)\b/gi, (_cm: string, cl: string, rw: string) => {
+              const v = evalCell(columnLettersToIndex(cl), Number.parseInt(rw, 10), nextStack);
+              if (isSheetError(v)) throw new Error(v);
+              return String(toNumberOrZero(v));
+            });
             const num = evalSafeArithmetic(valResolved);
+            if (!Number.isFinite(num)) throw new Error('#DIV/0!');
             return String(Number(num.toFixed(dec)));
           }
           const vals = expandArgs(args);
@@ -418,11 +458,14 @@ export function evaluateSheetFormulas(sheetInput: any = {}) {
         if (!replaced) break;
       }
 
-      expr = expr.replace(/\b([A-Z]+)(\d+)\b/gi, (_cm, cl, rw) =>
-        String(toNumberOrZero(evalCell(columnLettersToIndex(cl), Number.parseInt(rw, 10), nextStack)))
-      );
+      expr = expr.replace(/\b([A-Z]+)(\d+)\b/gi, (_cm, cl, rw) => {
+        const v = evalCell(columnLettersToIndex(cl), Number.parseInt(rw, 10), nextStack);
+        if (isSheetError(v)) throw new Error(v);
+        return String(toNumberOrZero(v));
+      });
       const val = evalSafeArithmetic(expr);
-      const rounded = Number.isFinite(val) ? Math.round(val * 10000) / 10000 : 0;
+      if (!Number.isFinite(val)) throw new Error('#DIV/0!');
+      const rounded = Math.round(val * 10000) / 10000;
       memo.set(key, rounded);
       return rounded;
     } catch (err: any) {
@@ -448,6 +491,10 @@ export function sheetToCsv(sheetInput: any = {}): string {
   return allRows.map(row => row.map(csvEscapeCell).join(',')).join('\n');
 }
 
+function parseMetricNumber(val: unknown): number {
+  return tryParseMetricNumber(val) ?? 0;
+}
+
 export function parseDashboardData(rawContent = '', fallbackTitle = 'Data Dashboard') {
   const title = String(fallbackTitle || 'Data Dashboard').trim() || 'Data Dashboard';
   const parsed = extractJsonObjectOrArray(rawContent);
@@ -466,7 +513,7 @@ export function parseDashboardData(rawContent = '', fallbackTitle = 'Data Dashbo
         type: String(c?.type || 'bar').toLowerCase() === 'line' ? 'line' : 'bar',
         unit: String(c?.unit || '').trim(),
         labels: Array.isArray(c?.labels) ? c.labels.map((l: any) => String(l ?? '')) : [],
-        values: Array.isArray(c?.values) ? c.values.map((v: any) => Number(v) || 0) : [],
+        values: Array.isArray(c?.values) ? c.values.map(parseMetricNumber) : [],
       })),
       insights: (Array.isArray(parsed.insights) ? parsed.insights : Array.isArray(parsed.notes) ? parsed.notes : [])
         .map((n: any) => String(n ?? '').trim())
@@ -478,7 +525,8 @@ export function parseDashboardData(rawContent = '', fallbackTitle = 'Data Dashbo
   const kpis: any[] = [];
   const charts: any[] = [];
   if (csv) {
-    const sheet = parseSheetData(csv, title);
+    const mdSheet = parseSheetData(rawContent, title);
+    const sheet = mdSheet.columns.length >= 2 ? mdSheet : parseSheetData(csv, title);
     const ev = evaluateSheetFormulas(sheet);
     if (sheet.columns.length >= 2 && ev.evaluatedRows.length) {
       charts.push({
@@ -486,7 +534,7 @@ export function parseDashboardData(rawContent = '', fallbackTitle = 'Data Dashbo
         type: 'bar',
         unit: '',
         labels: ev.evaluatedRows.map((r: any[]) => String(r[0] ?? '')),
-        values: ev.evaluatedRows.map((r: any[]) => Number(r[1]) || 0),
+        values: ev.evaluatedRows.map((r: any[]) => parseMetricNumber(r[1])),
       });
       kpis.push(
         { label: 'Rows Analyzed', value: String(ev.evaluatedRows.length), delta: '', tone: 'ok' },
@@ -578,12 +626,20 @@ export function normalizeDeliverableComments(raw: any[] = []): DeliverableCommen
   const arr = Array.isArray(raw) ? raw : [];
   const out: DeliverableComment[] = [];
   const seen = new Set<string>();
+  let autoSeq = 1;
   for (const item of arr) {
     if (!item || typeof item !== 'object') continue;
     const text = String(item.text || '').trim().slice(0, 600);
     if (!text) continue;
-    const id = String(item.id || `cmt_${out.length + 1}`).trim().slice(0, 64);
-    if (seen.has(id)) continue;
+    const explicitId = String(item.id || '').trim().slice(0, 64);
+    let id = explicitId;
+    if (!id) {
+      while (seen.has(`cmt_${autoSeq}`)) autoSeq += 1;
+      id = `cmt_${autoSeq}`;
+      autoSeq += 1;
+    } else if (seen.has(id)) {
+      continue;
+    }
     seen.add(id);
     out.push({
       id,
@@ -598,6 +654,8 @@ export function normalizeDeliverableComments(raw: any[] = []): DeliverableCommen
   return out;
 }
 
+let commentIdSeq = 0;
+
 export function addDeliverableComment(
   list: any[] = [],
   { anchorId = 'full', anchorLabel = 'General', text = '', author = 'You', nowIso = '' }: { anchorId?: string; anchorLabel?: string; text?: string; author?: string; nowIso?: string } = {}
@@ -605,8 +663,14 @@ export function addDeliverableComment(
   const cleanText = String(text || '').trim().slice(0, 600);
   if (!cleanText) return { ok: false, error: 'Comment text cannot be empty.', comments: normalizeDeliverableComments(list) };
   const cur = normalizeDeliverableComments(list);
+  const existingIds = new Set(cur.map(c => c.id));
+  let id = '';
+  do {
+    commentIdSeq = (commentIdSeq + 1) % 1_000_000;
+    id = `cmt_${Date.now().toString(36)}_${commentIdSeq.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  } while (existingIds.has(id));
   const entry: DeliverableComment = {
-    id: `cmt_${Date.now().toString(36)}_${cur.length + 1}`,
+    id,
     anchorId: String(anchorId || 'full').trim().slice(0, 64),
     anchorLabel: String(anchorLabel || 'General').trim().slice(0, 120),
     text: cleanText,

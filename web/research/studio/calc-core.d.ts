@@ -114,7 +114,7 @@ export declare function summarizeCalcSession(results?: any[], meta?: any): {
         pct?: number;
     }>;
     weakestOp: string | null;
-    results: any[];
+    results: Record<string, any>[];
 };
 export declare function normalizeCalcStore(raw: any): {
     settings: Required<CalcSettings>;

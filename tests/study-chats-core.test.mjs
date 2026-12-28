@@ -407,3 +407,75 @@ test("study-chats-core: PermART MVCC provides linearizable search snapshots, del
   db.close();
 });
 
+test("study-chats-core: MVCC snapshot search filters metadata before applying result cap", () => {
+  const db = new DatabaseSync(":memory:");
+  const store = createStudyChatSqlStore({ sql: makeNodeSqliteAdapter(db), supportsFts5: false });
+  store.upsertThreads([
+    {
+      id: "mvcc-old-quant",
+      title: "Old Quant Thread",
+      org: { subject: "Quant", folder: "Arithmetic", tags: ["alligation"] },
+      nodes: [{ id: "oq", role: "user", text: "Alligation weighted mean" }],
+    },
+    ...Array.from({ length: 245 }, (_, i) => ({
+      id: `a-noise-${String(i).padStart(3, "0")}`,
+      title: `GA Noise ${i}`,
+      org: { subject: "GA", folder: "Banking", tags: [] },
+      nodes: [{ id: `n-${i}`, role: "user", text: `RBI news ${i}` }],
+    })),
+  ]);
+  const snap = store.beginSearchSnapshot();
+  const res = store.getCandidateChunksForSearch({
+    query: "Alligation",
+    subject: "Quant",
+    ftsLimit: 100,
+    fallbackLimit: 100,
+    snapshot: snap,
+  });
+  snap.release();
+  assert.equal(res.chunks.length, 1);
+  assert.equal(res.chunks[0].threadId, "mvcc-old-quant");
+  db.close();
+});
+
+test("Phase 10 TRL-3 P2/P3: preserves Unicode tags, avoids lone UTF-16 surrogates when chunking, and guards [TRACK] metadata against prototype pollution", () => {
+  assert.deepEqual(normalizeChatTags(["ब्याज", "मौद्रिक नीति", "RBI"]), [
+    "ब्याज",
+    "मौद्रिक-नीति",
+    "rbi",
+  ]);
+
+  const emoji = "😀";
+  const prefix = "User: ";
+  const body = `${"a".repeat(400 - prefix.length - 1)}${emoji} tail text`;
+  const chunks = chunkStudyThreadForSearch(
+    {
+      id: "w_emoji",
+      title: "Surrogate Split Check",
+      nodes: [{ id: "n1", role: "user", text: body }],
+    },
+    { maxChunkChars: 400, overlapChars: 0 }
+  );
+  assert.ok(chunks.length >= 2);
+  for (const ch of chunks) {
+    assert.equal(ch.bodyText, ch.bodyText.toWellFormed());
+  }
+
+  const org = inferStudyChatOrganization({
+    title: "Prototype Guard Check",
+    nodes: [
+      {
+        id: "m1",
+        role: "model",
+        text: "[TRACK | constructor: polluted | __proto__: bad | subject: Quant | topic: Ratios | error: base-shift]",
+      },
+    ],
+  });
+  assert.equal(org.subject, "Quant");
+  assert.equal(org.folder, "Ratios");
+  assert.deepEqual(org.tags, ["base-shift"]);
+  assert.equal(({}).polluted, undefined);
+});
+
+
+

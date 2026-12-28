@@ -855,6 +855,10 @@ const BUILTIN_PACK_RAW: any[] = [
   },
 ];
 
+function isReservedPackId(id: string): boolean {
+  return id === '__proto__' || id === 'constructor' || id === 'prototype';
+}
+
 function sanitizeSlug(raw: any, fallback = 'pack'): string {
   const cleaned = String(raw || '')
     .trim()
@@ -862,7 +866,8 @@ function sanitizeSlug(raw: any, fallback = 'pack'): string {
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48);
-  return cleaned || fallback;
+  if (!cleaned || isReservedPackId(cleaned)) return fallback;
+  return cleaned;
 }
 
 function sanitizeHexColor(raw: any, fallback = '#3b82f6'): string {
@@ -1217,15 +1222,26 @@ export function validateDomainPackCandidate(raw: any = {}, { requireUniqueId = f
       if (!m || (!m.label && !m.targetDateIso)) return;
       if (!String(m.label || '').trim()) errors.push(`Milestone #${idx + 1} requires a label.`);
       const dStr = String(m.targetDateIso || m.date || '').trim();
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr) || !Number.isFinite(Date.parse(dStr))) {
-        errors.push(`Milestone #${idx + 1} date must be YYYY-MM-DD.`);
+      const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dStr);
+      let validCalendarDate = false;
+      if (dm) {
+        const y = Number(dm[1]);
+        const mo = Number(dm[2]);
+        const d = Number(dm[3]);
+        const check = new Date(Date.UTC(y, mo - 1, d));
+        validCalendarDate =
+          check.getUTCFullYear() === y && check.getUTCMonth() === mo - 1 && check.getUTCDate() === d;
+      }
+      if (!validCalendarDate) {
+        errors.push(`Milestone #${idx + 1} date must be a valid calendar YYYY-MM-DD.`);
       }
     });
   }
 
-  const candidateId = sanitizeSlug(src.id || name, '');
+  const rawId = String(src.id || '').trim().toLowerCase();
+  const candidateId = isReservedPackId(rawId) ? '' : sanitizeSlug(src.id || name, '');
   if (!candidateId) {
-    errors.push('Pack ID cannot be empty.');
+    errors.push(isReservedPackId(rawId) ? `Pack ID "${rawId}" is reserved.` : 'Pack ID cannot be empty.');
   } else if (requireUniqueId && Array.isArray(existingPacks) && existingPacks.some((p: any) => p.id === candidateId)) {
     errors.push(`A Domain Pack with ID "${candidateId}" already exists.`);
   }
@@ -1242,20 +1258,23 @@ export function validateDomainPackCandidate(raw: any = {}, { requireUniqueId = f
 
 export function mergeDomainPacksRegistry(customOrOverridePacks: any[] = [], activePackId = DEFAULT_DOMAIN_PACK_ID) {
   const overrideMap = new Map<string, DomainPack>();
-  const customOnly: DomainPack[] = [];
+  const customMap = new Map<string, DomainPack>();
 
   for (const raw of Array.isArray(customOrOverridePacks) ? customOrOverridePacks : []) {
     if (!raw || typeof raw !== 'object') continue;
+    const rawId = String(raw.id || '').trim().toLowerCase();
+    if (rawId && isReservedPackId(rawId)) continue;
     const norm = normalizeDomainPack(raw, { preserveBuiltInFlag: BUILTIN_MAP.has(sanitizeSlug(raw.id, '')) });
+    if (isReservedPackId(norm.id)) continue;
     if (BUILTIN_MAP.has(norm.id)) {
       if (raw.hasOverride === false) continue;
       overrideMap.set(norm.id, { ...norm, isBuiltIn: true, hasOverride: true });
     } else {
-      customOnly.push({ ...norm, isBuiltIn: false, hasOverride: false });
+      customMap.set(norm.id, { ...norm, isBuiltIn: false, hasOverride: false });
     }
   }
 
-  const packs = BUILTIN_DOMAIN_PACKS.map(bp => overrideMap.get(bp.id) || bp).concat(customOnly);
+  const packs = BUILTIN_DOMAIN_PACKS.map(bp => overrideMap.get(bp.id) || bp).concat(Array.from(customMap.values()));
   const reqId = sanitizeSlug(activePackId, DEFAULT_DOMAIN_PACK_ID);
   const activePack = packs.find(p => p.id === reqId) || packs.find(p => p.id === DEFAULT_DOMAIN_PACK_ID) || packs[0];
 
@@ -1310,6 +1329,20 @@ export function serializeDomainPackToJson(pack: any): string {
 export function parseDomainPackFromJson(jsonText = '') {
   try {
     const parsed = JSON.parse(String(jsonText || '').trim());
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      parsed.schema !== undefined &&
+      parsed.schema !== 'aikb-domain-pack/v1'
+    ) {
+      return {
+        ok: false,
+        format: 'json',
+        errors: [`Unsupported Domain Pack schema: ${String(parsed.schema)}`],
+        pack: null,
+      };
+    }
     const checked = validateDomainPackCandidate(parsed);
     if (!checked.ok) {
       return { ok: false, format: 'json', errors: checked.errors, pack: null };
@@ -1381,7 +1414,8 @@ export function serializeDomainPackToMarkdown(pack: any): string {
   if (norm.persona.starterPrompts.length) {
     lines.push('## Starter Prompts', '');
     for (const sp of norm.persona.starterPrompts) {
-      lines.push(`- [${sp.kind}] ${sp.label} => ${sp.value}`);
+      const escapedLabel = String(sp.label || '').replace(/=>/g, '\\=>');
+      lines.push(`- [${sp.kind}] ${escapedLabel} => ${sp.value}`);
     }
     lines.push('');
   }
@@ -1397,7 +1431,7 @@ export function serializeDomainPackToMarkdown(pack: any): string {
   return lines.join('\n');
 }
 
-function unquoteYamlVal(raw = ''): any {
+function unquoteYamlVal(raw = '', parseErrors?: string[], fieldLabel = ''): any {
   const s = String(raw || '').trim();
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
     try {
@@ -1409,10 +1443,20 @@ function unquoteYamlVal(raw = ''): any {
   }
   if (s === 'true') return true;
   if (s === 'false') return false;
-  if (s.startsWith('[') && s.endsWith(']')) {
+  if (s.startsWith('[')) {
     try {
-      return JSON.parse(s);
-    } catch {}
+      const parsed = JSON.parse(s);
+      if (!Array.isArray(parsed)) {
+        if (parseErrors) parseErrors.push(`Expected JSON array for ${fieldLabel || 'frontmatter field'}.`);
+        return [];
+      }
+      return parsed;
+    } catch (err: any) {
+      if (parseErrors) {
+        parseErrors.push(`Invalid JSON array for ${fieldLabel || 'frontmatter field'}: ${err?.message || 'parse error'}`);
+      }
+      return [];
+    }
   }
   return s;
 }
@@ -1431,6 +1475,7 @@ export function parseDomainPackFromMarkdown(mdText = '') {
 
   const fmLines = fmMatch[1].split('\n');
   const body = fmMatch[2] || '';
+  const parseErrors: string[] = [];
   const meta: Record<string, any> = {
     workspaceSlots: [],
     milestones: [],
@@ -1452,7 +1497,7 @@ export function parseDomainPackFromMarkdown(mdText = '') {
 
     if (activeListKey && /^\s*-\s+([a-zA-Z0-9_]+):\s*(.*)$/.test(line)) {
       const m = line.match(/^\s*-\s+([a-zA-Z0-9_]+):\s*(.*)$/)!;
-      currentItem = { [m[1]]: unquoteYamlVal(m[2]) };
+      currentItem = { [m[1]]: unquoteYamlVal(m[2], parseErrors, `${activeListKey}.${m[1]}`) };
       if (activeListKey === 'slots') meta.workspaceSlots.push(currentItem);
       else if (activeListKey === 'milestones') meta.milestones.push(currentItem);
       continue;
@@ -1460,7 +1505,7 @@ export function parseDomainPackFromMarkdown(mdText = '') {
 
     if (activeListKey && currentItem && /^\s{2,}([a-zA-Z0-9_]+):\s*(.*)$/.test(line)) {
       const m = line.match(/^\s{2,}([a-zA-Z0-9_]+):\s*(.*)$/)!;
-      currentItem[m[1]] = unquoteYamlVal(m[2]);
+      currentItem[m[1]] = unquoteYamlVal(m[2], parseErrors, `${activeListKey}.${m[1]}`);
       continue;
     }
 
@@ -1468,12 +1513,12 @@ export function parseDomainPackFromMarkdown(mdText = '') {
     if (kv) {
       activeListKey = '';
       currentItem = null;
-      meta[kv[1]] = unquoteYamlVal(kv[2]);
+      meta[kv[1]] = unquoteYamlVal(kv[2], parseErrors, kv[1]);
     }
   }
 
   const extractSection = (heading: string) => {
-    const re = new RegExp(`^##\\s+${heading}\\s*\\n([\\s\\S]*?)(?=\\n##\\s+|$)`, 'im');
+    const re = new RegExp(`(?:^|\\n)##\\s+${heading}\\s*\\n([\\s\\S]*?)(?=\\n##\\s+|$)`, 'i');
     const m = body.match(re);
     return m ? m[1].trim() : '';
   };
@@ -1490,9 +1535,13 @@ export function parseDomainPackFromMarkdown(mdText = '') {
   const starterPrompts: any[] = [];
   if (startersRaw) {
     for (const line of startersRaw.split('\n')) {
-      const m = line.match(/^\s*[-*]\s+\[(batch|prompt)\]\s+(.+?)\s*=>\s*(.+)$/i);
+      const m = line.match(/^\s*[-*]\s+\[(batch|prompt)\]\s+((?:\\=>|(?!=>).)+?)\s*=>\s*(.+)$/i);
       if (m) {
-        starterPrompts.push({ kind: m[1].toLowerCase(), label: m[2].trim(), value: m[3].trim() });
+        starterPrompts.push({
+          kind: m[1].toLowerCase(),
+          label: m[2].replace(/\\=>/g, '=>').trim(),
+          value: m[3].trim(),
+        });
       }
     }
   }
@@ -1500,27 +1549,38 @@ export function parseDomainPackFromMarkdown(mdText = '') {
   let routineTemplates: any[] = [];
   const routinesSec = extractSection('Routine Templates \\(JSON\\)');
   if (routinesSec) {
-    const jsonMatch = routinesSec.match(/```json\s*([\s\S]*?)```/i);
+    const jsonMatch = routinesSec.match(/```(?:json)?\s*([\s\S]*?)```/i);
     if (jsonMatch) {
       try {
         const parsedRtn = JSON.parse(jsonMatch[1]);
         if (Array.isArray(parsedRtn)) routineTemplates = parsedRtn;
-      } catch {}
+        else parseErrors.push('Routine Templates (JSON) must be a JSON array.');
+      } catch (err: any) {
+        parseErrors.push(`Invalid Routine Templates (JSON): ${err?.message || 'parse error'}`);
+      }
     }
   }
 
   let autonomousProfile: AutonomousCodingProfile | undefined;
   const autoSec = extractSection('Autonomous Profile \\(JSON\\)');
   if (autoSec) {
-    const jsonMatch = autoSec.match(/```json\s*([\s\S]*?)```/i);
+    const jsonMatch = autoSec.match(/```(?:json)?\s*([\s\S]*?)```/i);
     if (jsonMatch) {
       try {
         const parsedAuto = JSON.parse(jsonMatch[1]);
         if (parsedAuto && typeof parsedAuto === 'object' && !Array.isArray(parsedAuto)) {
           autonomousProfile = normalizeAutonomousCodingProfile(parsedAuto);
+        } else {
+          parseErrors.push('Autonomous Profile (JSON) must be a JSON object.');
         }
-      } catch {}
+      } catch (err: any) {
+        parseErrors.push(`Invalid Autonomous Profile (JSON): ${err?.message || 'parse error'}`);
+      }
     }
+  }
+
+  if (parseErrors.length) {
+    return { ok: false, format: 'markdown', errors: parseErrors, pack: null };
   }
 
   const candidate = {
@@ -1587,11 +1647,17 @@ const CODE_PACK_IDS = new Set([
   'swe',
 ]);
 
+const CODE_PACK_ID_PATTERN_RE = /^(?:software-eng(?:ineering)?|coding-pack|code-pack)(?:[-_][a-z0-9]+)*$/i;
+
+function isCodePackIdPattern(id: string): boolean {
+  return CODE_PACK_IDS.has(id) || (CODE_PACK_ID_PATTERN_RE.test(id) && !/(?:notes|study|bio|med|medical|exam)/i.test(id));
+}
+
 export function isCodeDomainPack(packOrId: any): boolean {
   if (!packOrId) return false;
   if (typeof packOrId === 'string') {
     const clean = packOrId.trim().toLowerCase();
-    return CODE_PACK_IDS.has(clean) || clean.includes('software') || clean.includes('coding');
+    return isCodePackIdPattern(clean);
   }
   const id = String(packOrId.id || packOrId.packId || '').trim().toLowerCase();
   const profile = String(packOrId.profile || packOrId.category || packOrId.kind || '').trim().toLowerCase();
@@ -1602,7 +1668,7 @@ export function isCodeDomainPack(packOrId: any): boolean {
     const slotIds = new Set(packOrId.workspaceSlots.map((s: any) => String(s?.id || s || '').trim().toLowerCase()));
     if (slotIds.has('architecture') && slotIds.has('code') && slotIds.has('ops')) return true;
   }
-  return id.includes('software-eng') || id.includes('coding-pack');
+  return isCodePackIdPattern(id);
 }
 
 const VALID_SLOT_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -1666,19 +1732,124 @@ export function maskConnectorSecret(raw: unknown): string {
   return `${s.slice(0, 4)}••••${s.slice(-4)}`;
 }
 
+function isBlockedIpv4(ip: string): boolean {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!m) return false;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function extractMappedIpv4FromIpv6(host: string): string | null {
+  const mappedPrefix = '(?:::(?:0{1,4}:){0,4}|(?:0{1,4}:){1,4}:|(?:0{1,4}:){5})ffff:';
+  const dottedM = new RegExp(`^${mappedPrefix}(\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3})$`, 'i').exec(host);
+  if (dottedM) return dottedM[1];
+  const hexM = new RegExp(`^${mappedPrefix}([0-9a-f]{1,4}):([0-9a-f]{1,4})$`, 'i').exec(host);
+  if (hexM) {
+    const hi = Number.parseInt(hexM[1], 16);
+    const lo = Number.parseInt(hexM[2], 16);
+    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  }
+  const compatDottedM = /^::(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/i.exec(host);
+  if (compatDottedM) return compatDottedM[1];
+  return null;
+}
+
+function parseIpv6Hextets(host: string): number[] | null {
+  if (!host.includes(':')) return null;
+  let working = host;
+  const ipv4Tail = /^(.+:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(working);
+  if (ipv4Tail) {
+    const o = [ipv4Tail[2], ipv4Tail[3], ipv4Tail[4], ipv4Tail[5]].map(Number);
+    if (o.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const hi = ((o[0] << 8) | o[1]).toString(16);
+    const lo = ((o[2] << 8) | o[3]).toString(16);
+    working = `${ipv4Tail[1]}${hi}:${lo}`;
+  }
+  const halves = working.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const fillCount = halves.length === 2 ? 8 - (left.length + right.length) : 0;
+  if (halves.length === 1 && left.length !== 8) return null;
+  if (halves.length === 2 && fillCount < 0) return null;
+  const parts = [...left, ...Array<string>(fillCount).fill('0'), ...right];
+  if (parts.length !== 8) return null;
+  const out: number[] = [];
+  for (const p of parts) {
+    if (!/^[0-9a-f]{1,4}$/i.test(p)) return null;
+    out.push(Number.parseInt(p, 16));
+  }
+  return out;
+}
+
+function isBlockedIpv6Hextets(h: number[]): boolean {
+  const isZeroPrefix = (count: number) => h.slice(0, count).every(v => v === 0);
+  // ::/128 unspecified, ::1/128 loopback
+  if (isZeroPrefix(7) && (h[7] === 0 || h[7] === 1)) return true;
+  // ::ffff:0:0/96 IPv4-mapped & ::ffff:0:0:0/96 IPv4-translated (RFC 2765)
+  if (isZeroPrefix(5) && h[5] === 0xffff) return true;
+  if (isZeroPrefix(4) && h[4] === 0xffff && h[5] === 0) return true;
+  // ::/96 IPv4-compatible (deprecated)
+  if (isZeroPrefix(6) && (h[6] !== 0 || h[7] > 1)) return true;
+  // 64:ff9b::/96 (RFC 6052 well-known NAT64) & 64:ff9b:1::/48 (RFC 8215 local-use NAT64)
+  if (h[0] === 0x0064 && h[1] === 0xff9b && ((isZeroPrefix(0) && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) || h[2] === 0x0001)) {
+    return true;
+  }
+  // 100::/64 discard-only (RFC 6666)
+  if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true;
+  // 2001:0000::/32 Teredo (RFC 4380) & 2001:db8::/32 documentation (RFC 3849)
+  if (h[0] === 0x2001 && (h[1] === 0x0000 || h[1] === 0x0db8)) return true;
+  // 2002::/16 6to4 (RFC 3056)
+  if (h[0] === 0x2002) return true;
+  // fc00::/7 ULA, fe80::/10 link-local, ff00::/8 multicast
+  if ((h[0] & 0xfe00) === 0xfc00) return true;
+  if ((h[0] & 0xffc0) === 0xfe80) return true;
+  if ((h[0] & 0xff00) === 0xff00) return true;
+  return false;
+}
+
 function isBlockedInternalHostname(hostnameRaw: string): boolean {
-  const host = String(hostnameRaw || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  const host = String(hostnameRaw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
   if (!host) return true;
-  if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1') return true;
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '0.0.0.0' ||
+    host === '::1' ||
+    host === '::' ||
+    host === '0:0:0:0:0:0:0:1' ||
+    host === '0:0:0:0:0:0:0:0'
+  ) {
+    return true;
+  }
   if (host === '169.254.169.254' || host === 'metadata.google.internal') return true;
   if (host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.localhost')) return true;
-  if (/^127\.\d+\.\d+\.\d+$/.test(host)) return true;
-  if (/^10\.\d+\.\d+\.\d+$/.test(host)) return true;
-  if (/^169\.254\.\d+\.\d+$/.test(host)) return true;
-  if (/^192\.168\.\d+\.\d+$/.test(host)) return true;
-  const m172 = /^172\.(\d+)\.\d+\.\d+$/.exec(host);
-  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) return true;
-  if (/^(?:fc|fd)[0-9a-f]{2}:/i.test(host) || /^fe80:/i.test(host)) return true;
+  if (isBlockedIpv4(host)) return true;
+  const mappedV4 = extractMappedIpv4FromIpv6(host);
+  if (mappedV4 && isBlockedIpv4(mappedV4)) return true;
+  const h = parseIpv6Hextets(host);
+  if (h && isBlockedIpv6Hextets(h)) return true;
+  if (
+    /^(?:fc|fd)[0-9a-f]{2}:/i.test(host) ||
+    /^fe[89ab][0-9a-f]:/i.test(host) ||
+    /^ff[0-9a-f]{2}:/i.test(host) ||
+    /^64:ff9b::/i.test(host) ||
+    /^2002:/i.test(host)
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -1695,6 +1866,9 @@ export function validateApiBaseUrl(rawUrl: unknown, provider = 'custom'): { ok: 
   }
   if (parsed.protocol !== 'https:') {
     return { ok: false, url: '', error: 'apiBaseUrl must use HTTPS.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, url: '', error: 'apiBaseUrl must not contain embedded credentials.' };
   }
   if (isBlockedInternalHostname(parsed.hostname)) {
     return { ok: false, url: '', error: 'apiBaseUrl cannot target loopback, private, or metadata addresses.' };
@@ -1714,14 +1888,44 @@ export function validateRepoConnectorInput(slotIdRaw: unknown, inputRaw: any = {
   const label = String(input.label || DEFAULT_CODE_SLOT_BINDINGS[slotId]?.label || slotId).trim().slice(0, 80);
 
   const repoSlug = String(input.repoSlug || '').trim().slice(0, 160);
-  if (repoSlug && (!VALID_REPO_SLUG_RE.test(repoSlug) || repoSlug.includes('..'))) {
-    errors.push('repoSlug must be in "owner/repo" format.');
+  if (repoSlug) {
+    const slugParts = repoSlug.split('/');
+    const hasInvalidSlugPart =
+      slugParts.length !== 2 ||
+      slugParts.some(
+        seg =>
+          !seg ||
+          seg.startsWith('-') ||
+          seg.startsWith('.') ||
+          seg.endsWith('.') ||
+          seg.toLowerCase().endsWith('.lock') ||
+          seg.includes('..')
+      );
+    if (!VALID_REPO_SLUG_RE.test(repoSlug) || hasInvalidSlugPart) {
+      errors.push('repoSlug must be in "owner/repo" format.');
+    }
   }
 
-  const targetBranch = String(input.targetBranch || 'main').trim().slice(0, 100);
-  if (targetBranch && (!VALID_BRANCH_RE.test(targetBranch) || targetBranch.includes('..') || targetBranch.startsWith('-'))) {
+  const rawBranch = String(input.targetBranch || 'main').trim();
+  if (rawBranch.length > 100) {
+    errors.push('targetBranch must be 100 characters or fewer.');
+  }
+  if (
+    rawBranch &&
+    (!VALID_BRANCH_RE.test(rawBranch) ||
+      rawBranch.includes('..') ||
+      rawBranch.includes('//') ||
+      rawBranch.includes('@{') ||
+      rawBranch.startsWith('-') ||
+      rawBranch.startsWith('.') ||
+      rawBranch.startsWith('/') ||
+      rawBranch.endsWith('.') ||
+      rawBranch.endsWith('/') ||
+      rawBranch.toLowerCase().endsWith('.lock'))
+  ) {
     errors.push('targetBranch contains invalid git ref characters.');
   }
+  const targetBranch = rawBranch.slice(0, 100);
 
   const apiCheck = validateApiBaseUrl(input.apiBaseUrl, provider);
   if (!apiCheck.ok) {
@@ -1796,12 +2000,16 @@ export function buildCodePackBriefSummary(input: {
 } = {}) {
   const sessions = Array.isArray(input.sessions) ? input.sessions : [];
   const connectors = Array.isArray(input.connectors) ? input.connectors : [];
-  const totalModifiedFiles = sessions.reduce((acc, s) => acc + Number(s?.modifiedCount || 0), 0);
-  const totalErrors = sessions.reduce((acc, s) => acc + Number(s?.errorCount || 0), 0);
-  const totalWarnings = sessions.reduce((acc, s) => acc + Number(s?.warningCount || 0), 0);
+  const toNonNegInt = (v: unknown): number => {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+  };
+  const totalModifiedFiles = sessions.reduce((acc, s) => acc + toNonNegInt(s?.modifiedCount), 0);
+  const totalErrors = sessions.reduce((acc, s) => acc + toNonNegInt(s?.errorCount), 0);
+  const totalWarnings = sessions.reduce((acc, s) => acc + toNonNegInt(s?.warningCount), 0);
   const connectedCount = connectors.filter(c => c?.connected).length;
   const totalSlots = connectors.length || CODE_PACK_SLOT_IDS.length;
-  const openPrCount = Number(input.openPrCount || 0);
+  const openPrCount = toNonNegInt(input.openPrCount);
   const activeBranch = String(input.activeBranch || sessions[0]?.branch || 'main');
 
   const rows: Array<{ tag: string; title: string; detail: string }> = [];

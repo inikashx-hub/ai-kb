@@ -493,5 +493,44 @@ test('make-studio-core: builds valid OOXML ZIP headers and XML payloads for .doc
   assert.ok(decoder.decode(pptx).includes('Slide One'));
 });
 
+test('make-studio-core: evaluateSheetFormulas parses currency, commas, and accounting parens consistently', () => {
+  const ev = evaluateSheetFormulas({
+    title: 'Formatted',
+    columns: ['Item', 'Amount'],
+    rows: [
+      ['Q1', '$1,250'],
+      ['Q2', '₹5,000'],
+      ['Adj', '(250)'],
+      ['Total', '=SUM(B2:B4)'],
+      ['Direct', '=B2+B3+B4'],
+      ['Avg', '=AVG(B2:B4)'],
+    ],
+  });
+  assert.equal(ev.evaluatedRows[3][1], 6000);
+  assert.equal(ev.evaluatedRows[4][1], 6000);
+  assert.equal(ev.evaluatedRows[5][1], 2000);
+});
+
+test('Phase 10 TRL-3 P2: enforces #LIMIT! on oversized ranges, filters non-object JSON slides, and parses negated parens & metric units', () => {
+  const hugeRange = evaluateSheetFormulas({
+    title: 'Big Range',
+    columns: ['Label', 'Formula'],
+    rows: [['Sum', '=SUM(A3:Z5000)']],
+  });
+  assert.equal(hugeRange.evaluatedRows[0][1], '#LIMIT!');
+
+  const badSlides = parseSlideDeck('[null, 123, "raw"]', 'Fallback Slide');
+  assert.equal(badSlides.slides.length, 1);
+  assert.equal(badSlides.slides[0].title, 'Fallback Slide');
+
+  const dash = parseDashboardData(
+    '| Metric | Value |\n|---|---|\n| Drawdown | -(1,250) |\n| Spread | 12.5 bps |\n| Multiple | 3.2x |',
+    'Metrics'
+  );
+  assert.deepEqual(dash.charts[0].values, [-1250, 12.5, 3.2]);
+});
+
+
+
 
 

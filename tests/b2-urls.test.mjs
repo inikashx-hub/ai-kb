@@ -88,3 +88,25 @@ test("resolveAudioTrackUrl handles legacy repo tracks cleanly", () => {
     "https://ai-kb.inikashx.workers.dev/_ai_bundles/audio/daily-briefing-2026-12-09.mp3"
   );
 });
+
+test("b2-urls blocks deep percent-encoded traversal, null bytes, control-char schemes, and embedded creds", () => {
+  assert.equal(
+    resolveAudioTrackUrl(
+      { storage: "b2", rel_path: "%25252525252e%25252525252e/secret.mp3" },
+      { b2BaseUrl: "https://b2.example.com" }
+    ),
+    ""
+  );
+  assert.equal(
+    resolveAudioTrackUrl(
+      { storage: "b2", rel_path: "audio/clip.mp3%00.txt" },
+      { b2BaseUrl: "https://b2.example.com" }
+    ),
+    ""
+  );
+  assert.deepEqual(buildPackFetchUrls("javascript\t:alert(1)"), []);
+  assert.deepEqual(buildPackFetchUrls("data\n:text/html,<script>alert(1)</script>"), []);
+  assert.equal(isOffloadedBundleUrl("https://user:pass@foo.workers.dev/x.md"), false);
+  assert.deepEqual(buildPackFetchUrls("https://user:pass@cdn.example.com/_ai_bundles/cold/x.md"), []);
+});
+

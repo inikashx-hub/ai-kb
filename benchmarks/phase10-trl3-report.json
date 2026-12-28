@@ -1,0 +1,1792 @@
+{
+  "meta": {
+    "phase": 10,
+    "trlLevel": 3,
+    "trlName": "TRL-3: Analytical & Experimental Critical Function / Proof of Concept",
+    "title": "Studio Core, Study Chats & Domain Packs",
+    "generatedAt": "2026-12-28T03:25:16.914Z",
+    "totalRuntimeMs": 165261,
+    "appProfile": "AI-KB non-commercial single-user application",
+    "modelsAttempted": [
+      "gemini-3.5-flash-lite",
+      "gemini-helium"
+    ],
+    "liveCallsTotal": 8,
+    "liveCallsOk": 7,
+    "totalApiTokens": 2732,
+    "estAuditApiSpendUsd": 0.000711,
+    "trl1Baseline": {
+      "loaded": true,
+      "generatedAt": "2026-12-28T02:00:50.987Z",
+      "totalLoc": 7028,
+      "totalAny": 205,
+      "totalCatches": 30,
+      "emptyCatches": 3,
+      "loggedCatches": 17,
+      "silentCatches": 6,
+      "defectsTriggered": 0,
+      "defectsTotal": 33,
+      "positivesPassed": 8,
+      "positivesTotal": 8,
+      "liveCallsOk": 0,
+      "liveCallsTotal": 0,
+      "estCostUsd": 0
+    },
+    "trl2Baseline": {
+      "loaded": true,
+      "generatedAt": "2026-12-28T02:25:02.093Z",
+      "totalLoc": 7207,
+      "totalAny": 205,
+      "totalCatches": 30,
+      "emptyCatches": 3,
+      "loggedCatches": 17,
+      "silentCatches": 6,
+      "defectsTriggered": 0,
+      "defectsTotal": 26,
+      "positivesPassed": 10,
+      "positivesTotal": 10,
+      "liveCallsOk": 6,
+      "liveCallsTotal": 7,
+      "estCostUsd": 0.00108
+    },
+    "summaryCounts": {
+      "modulesTotal": 10,
+      "totalLoc": 7344,
+      "totalBytes": 279583,
+      "totalAny": 206,
+      "totalCatches": 30,
+      "emptyCatches": 2,
+      "loggedCatches": 19,
+      "handledCatches": 4,
+      "silentCatches": 5,
+      "runtimeInboundRefs": 92,
+      "trl1RegressionsTotal": 33,
+      "trl1RegressionsOpen": 0,
+      "trl1PositivesPassed": 8,
+      "trl1PositivesTotal": 8,
+      "trl2RegressionsTotal": 25,
+      "trl2RegressionsOpen": 0,
+      "trl2PositivesPassed": 11,
+      "trl2PositivesTotal": 11,
+      "trl3DefectProbesTotal": 22,
+      "trl3DefectProbesTriggered": 0,
+      "trl3PositivesPassed": 6,
+      "trl3PositivesTotal": 6,
+      "trl3SeverityBreakdown": {
+        "P0": 0,
+        "P1": 0,
+        "P2": 0,
+        "P3": 0
+      }
+    }
+  },
+  "staticMetrics": [
+    {
+      "module": "studio-core",
+      "path": "src/research/studio/studio-core.ts",
+      "role": "implementation",
+      "lines": 1564,
+      "bytes": 60153,
+      "anyCount": 45,
+      "catchTotal": 2,
+      "emptyCatch": 0,
+      "loggedCatch": 1,
+      "handledCatch": 1,
+      "silentCatch": 0,
+      "exportedDecls": 37,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inStudioIndex": true,
+      "inMakeStudio": false,
+      "runtimeInboundRefs": 36
+    },
+    {
+      "module": "study-chats",
+      "path": "src/research/studio/study-chats.ts",
+      "role": "implementation",
+      "lines": 1719,
+      "bytes": 61867,
+      "anyCount": 62,
+      "catchTotal": 19,
+      "emptyCatch": 0,
+      "loggedCatch": 18,
+      "handledCatch": 1,
+      "silentCatch": 0,
+      "exportedDecls": 18,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inStudioIndex": true,
+      "inMakeStudio": false,
+      "runtimeInboundRefs": 1
+    },
+    {
+      "module": "domain-packs",
+      "path": "src/research/studio/domain-packs.ts",
+      "role": "implementation",
+      "lines": 2181,
+      "bytes": 92049,
+      "anyCount": 48,
+      "catchTotal": 6,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 2,
+      "silentCatch": 4,
+      "exportedDecls": 44,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inStudioIndex": true,
+      "inMakeStudio": false,
+      "runtimeInboundRefs": 32
+    },
+    {
+      "module": "packs-core",
+      "path": "src/research/studio/packs-core.ts",
+      "role": "implementation",
+      "lines": 80,
+      "bytes": 2463,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 2,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inStudioIndex": true,
+      "inMakeStudio": false,
+      "runtimeInboundRefs": 9
+    },
+    {
+      "module": "browser-keys",
+      "path": "src/research/studio/browser-keys.ts",
+      "role": "implementation",
+      "lines": 143,
+      "bytes": 5112,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 10,
+      "reexports": 1,
+      "hasNodeImport": false,
+      "inStudioIndex": true,
+      "inMakeStudio": false,
+      "runtimeInboundRefs": 3
+    },
+    {
+      "module": "b2-urls",
+      "path": "src/research/studio/b2-urls.ts",
+      "role": "implementation",
+      "lines": 190,
+      "bytes": 6373,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 8,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inStudioIndex": true,
+      "inMakeStudio": false,
+      "runtimeInboundRefs": 1
+    },
+    {
+      "module": "calc-core",
+      "path": "src/research/studio/calc-core.ts",
+      "role": "implementation",
+      "lines": 669,
+      "bytes": 22849,
+      "anyCount": 10,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 20,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inStudioIndex": true,
+      "inMakeStudio": false,
+      "runtimeInboundRefs": 4
+    },
+    {
+      "module": "studio (barrel)",
+      "path": "src/research/studio/index.ts",
+      "role": "barrel",
+      "lines": 16,
+      "bytes": 548,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 0,
+      "reexports": 15,
+      "hasNodeImport": false,
+      "inStudioIndex": true,
+      "inMakeStudio": false,
+      "runtimeInboundRefs": 0
+    },
+    {
+      "module": "make-studio",
+      "path": "src/research/studio/make-studio.ts",
+      "role": "barrel",
+      "lines": 56,
+      "bytes": 1366,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 0,
+      "reexports": 4,
+      "hasNodeImport": false,
+      "inStudioIndex": true,
+      "inMakeStudio": true,
+      "runtimeInboundRefs": 4
+    },
+    {
+      "module": "structured-formats",
+      "path": "src/research/studio/make-studio/structured-formats.ts",
+      "role": "implementation",
+      "lines": 726,
+      "bytes": 26803,
+      "anyCount": 41,
+      "catchTotal": 3,
+      "emptyCatch": 2,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 16,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inStudioIndex": true,
+      "inMakeStudio": true,
+      "runtimeInboundRefs": 2
+    }
+  ],
+  "emptyCatchLocations": [
+    "structured-formats.ts:22",
+    "structured-formats.ts:38"
+  ],
+  "silentCatchLocations": [
+    "domain-packs.ts:1440",
+    "domain-packs.ts:1454",
+    "domain-packs.ts:1558",
+    "domain-packs.ts:1576",
+    "structured-formats.ts:471"
+  ],
+  "barrelAudit": {
+    "studioIndexExports": 387,
+    "makeStudioExports": 36,
+    "missingFromStudioIndex": [],
+    "missingFromMakeStudio": []
+  },
+  "unitTests": {
+    "suites": [
+      {
+        "label": "Phase 10 direct unit tests (.mjs)",
+        "command": "/usr/local/bin/node --test tests/studio-core.test.mjs tests/study-chats-core.test.mjs tests/domain-packs-core.test.mjs tests/browser-keys.test.mjs tests/b2-urls.test.mjs tests/calc-core.test.mjs tests/make-studio-core.test.mjs tests/pack-isolation.test.mjs",
+        "filesCount": 8,
+        "ok": true,
+        "tests": 74,
+        "pass": 74,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "durationMs": 1593
+      },
+      {
+        "label": "Studio domain integration test (studio.test.ts)",
+        "command": "npx --yes tsx --test src/research/studio/studio.test.ts",
+        "filesCount": 1,
+        "ok": true,
+        "tests": 4,
+        "pass": 4,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0,
+        "durationMs": 2087
+      }
+    ],
+    "totals": {
+      "filesCount": 9,
+      "tests": 78,
+      "pass": 78,
+      "fail": 0,
+      "durationMs": 3680,
+      "allOk": true
+    }
+  },
+  "benchmarks": [
+    {
+      "label": "studio-core: parseDailyBriefMarkdown(2 items)",
+      "iters": 300,
+      "totalMs": 34.4119,
+      "avgUs": 114.71,
+      "p50Us": 53.36,
+      "p95Us": 112.21,
+      "p99Us": 285.1,
+      "maxUs": 13526.82,
+      "heapDeltaKb": -3831.2
+    },
+    {
+      "label": "studio-core: parseDailyBriefMarkdown(25 items)",
+      "iters": 80,
+      "totalMs": 60.1554,
+      "avgUs": 751.94,
+      "p50Us": 605.96,
+      "p95Us": 1687.97,
+      "p99Us": 2134.02,
+      "maxUs": 2134.02,
+      "heapDeltaKb": -606.33
+    },
+    {
+      "label": "studio-core: parseDailyBriefMarkdown(50 items)",
+      "iters": 40,
+      "totalMs": 44.0994,
+      "avgUs": 1102.49,
+      "p50Us": 994.69,
+      "p95Us": 1789.24,
+      "p99Us": 2940.79,
+      "maxUs": 2940.79,
+      "heapDeltaKb": -1190.71
+    },
+    {
+      "label": "study-chats: chunkStudyThreadForSearch(12 nodes)",
+      "iters": 180,
+      "totalMs": 28.4788,
+      "avgUs": 158.22,
+      "p50Us": 147.35,
+      "p95Us": 191.37,
+      "p99Us": 297.57,
+      "maxUs": 1343.86,
+      "heapDeltaKb": 1125.22
+    },
+    {
+      "label": "study-chats: chunkStudyThreadForSearch(160 nodes)",
+      "iters": 40,
+      "totalMs": 66.1466,
+      "avgUs": 1653.67,
+      "p50Us": 1435.85,
+      "p95Us": 2599.98,
+      "p99Us": 4005.13,
+      "maxUs": 4005.13,
+      "heapDeltaKb": -4996.83
+    },
+    {
+      "label": "study-chats: searchStudyChatsHybrid(BM25F, 12 chunks)",
+      "iters": 60,
+      "totalMs": 222.9438,
+      "avgUs": 3715.73,
+      "p50Us": 3604.41,
+      "p95Us": 4305.62,
+      "p99Us": 6288.76,
+      "maxUs": 6288.76,
+      "heapDeltaKb": -8213.04
+    },
+    {
+      "label": "study-chats: searchStudyChatsHybrid(BM25F, 120 chunks)",
+      "iters": 25,
+      "totalMs": 431.7366,
+      "avgUs": 17269.47,
+      "p50Us": 16763.11,
+      "p95Us": 20929.14,
+      "p99Us": 26291.59,
+      "maxUs": 26291.59,
+      "heapDeltaKb": 5273.09
+    },
+    {
+      "label": "study-chats: searchStudyChatsHybrid(BM25F, 240 chunks)",
+      "iters": 15,
+      "totalMs": 455.5044,
+      "avgUs": 30366.96,
+      "p50Us": 30113.67,
+      "p95Us": 41135.5,
+      "p99Us": 41135.5,
+      "maxUs": 41135.5,
+      "heapDeltaKb": 7900.16
+    },
+    {
+      "label": "study-chats: getCandidateChunksForSearch(SQL fallback, 40th)",
+      "iters": 100,
+      "totalMs": 10.582,
+      "avgUs": 105.82,
+      "p50Us": 86.83,
+      "p95Us": 115.68,
+      "p99Us": 248.73,
+      "maxUs": 1482.05,
+      "heapDeltaKb": -9273.49
+    },
+    {
+      "label": "study-chats: getCandidateChunksForSearch(MVCC snapshot, 40th)",
+      "iters": 100,
+      "totalMs": 3.0611,
+      "avgUs": 30.61,
+      "p50Us": 27.02,
+      "p95Us": 37.03,
+      "p99Us": 60.43,
+      "maxUs": 92.07,
+      "heapDeltaKb": 1810.55
+    },
+    {
+      "label": "domain-packs: serialize+parseMarkdown(sbi-po-2027)",
+      "iters": 150,
+      "totalMs": 41.0439,
+      "avgUs": 273.63,
+      "p50Us": 251.7,
+      "p95Us": 389.85,
+      "p99Us": 512.66,
+      "maxUs": 595.44,
+      "heapDeltaKb": 10387.66
+    },
+    {
+      "label": "structured-formats: evaluateSheetFormulas(20x6)",
+      "iters": 60,
+      "totalMs": 52.5175,
+      "avgUs": 875.29,
+      "p50Us": 805.24,
+      "p95Us": 1112.7,
+      "p99Us": 5544.5,
+      "maxUs": 5544.5,
+      "heapDeltaKb": 5294.8
+    },
+    {
+      "label": "structured-formats: evaluateSheetFormulas(40x6)",
+      "iters": 30,
+      "totalMs": 37.4276,
+      "avgUs": 1247.59,
+      "p50Us": 999.82,
+      "p95Us": 1881.84,
+      "p99Us": 2064.83,
+      "maxUs": 2064.83,
+      "heapDeltaKb": 3859.63
+    },
+    {
+      "label": "composed-pipeline: 7-stage Phase 10 PoC round-trip",
+      "iters": 40,
+      "totalMs": 50.6997,
+      "avgUs": 1267.49,
+      "p50Us": 1114.8,
+      "p95Us": 2281.17,
+      "p99Us": 2431.87,
+      "maxUs": 2431.87,
+      "heapDeltaKb": -10798.12
+    }
+  ],
+  "trl1Regressions": [
+    {
+      "id": "SC-01",
+      "module": "studio-core",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "formatStudyRichText sentinel collision",
+      "triggered": false,
+      "evidence": "slots=1"
+    },
+    {
+      "id": "SC-02",
+      "module": "studio-core",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P1",
+      "title": "parseDailyBriefMarkdown overrideM corrupts correctKey",
+      "triggered": false,
+      "evidence": "key=\"B\""
+    },
+    {
+      "id": "SC-03",
+      "module": "studio-core",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "scheduleCardSM2 NaN/unknown rating",
+      "triggered": false,
+      "evidence": "ease=2.5"
+    },
+    {
+      "id": "SC-04",
+      "module": "studio-core",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "safeEvalArithmeticExpression rejects 2^3^2",
+      "triggered": false,
+      "evidence": "eval={\"ok\":true,\"value\":512}"
+    },
+    {
+      "id": "SC-05",
+      "module": "studio-core",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "evaluateQuizAttempt NaN elapsedSec",
+      "triggered": false,
+      "evidence": "total=0"
+    },
+    {
+      "id": "SC-06",
+      "module": "studio-core",
+      "suite": "trl1-regression",
+      "category": "error-handling",
+      "severity": "P2",
+      "title": "addDaysIso throws on NaN offset",
+      "triggered": false,
+      "evidence": "ok"
+    },
+    {
+      "id": "SC-07",
+      "module": "studio-core",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P3",
+      "title": "inferSubjectFromText GA/ratio misclass",
+      "triggered": false,
+      "evidence": "subj=\"general-awareness\""
+    },
+    {
+      "id": "SC-08",
+      "module": "studio-core",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: XSS escaped, eval blocked, SM-2 ease >= 1.3",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "ST-01",
+      "module": "study-chats",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "upsertThreads cannot clear tags via org.tags=[]",
+      "triggered": false,
+      "evidence": "tags=[]"
+    },
+    {
+      "id": "ST-02",
+      "module": "study-chats",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "Float32 codec preserves Infinity/NaN",
+      "triggered": false,
+      "evidence": "val1=0"
+    },
+    {
+      "id": "ST-03",
+      "module": "study-chats",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "buildFts5MatchQuery strips non-ASCII letters",
+      "triggered": false,
+      "evidence": "fts=\"\"ब्याज\"* OR \"दर\"* OR \"मौद्रिक\"* OR \"नीति\"*\""
+    },
+    {
+      "id": "ST-04",
+      "module": "study-chats",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "getCandidateChunksForSearch SQL starves older subject",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "ST-05",
+      "module": "study-chats",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "searchStudyChatsHybrid empty-query sort ignores tz",
+      "triggered": false,
+      "evidence": "first=\"t-newer\""
+    },
+    {
+      "id": "ST-06",
+      "module": "study-chats",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: FTS5 sanitizes SQL, vec round-trips, MVCC opens",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "DP-01",
+      "module": "domain-packs",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P1",
+      "title": "validateApiBaseUrl allows IPv4-mapped IPv6/CGNAT/creds",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "DP-02",
+      "module": "domain-packs",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "validateDomainPackCandidate accepts 2027-02-30",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "DP-03",
+      "module": "domain-packs",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "mergeDomainPacksRegistry duplicates custom IDs",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "DP-04",
+      "module": "domain-packs",
+      "suite": "trl1-regression",
+      "category": "error-handling",
+      "severity": "P2",
+      "title": "parseDomainPackFromMarkdown swallows malformed YAML/JSON",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "DP-05",
+      "module": "domain-packs",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "parseDomainPackFromJson ignores foreign schema",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "DP-06",
+      "module": "domain-packs",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "isCodeDomainPack substring matches medical-coding-2027",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "DP-07",
+      "module": "domain-packs",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: masking, traversal block, built-in MD round-trip",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "PK-01",
+      "module": "packs-core",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "resolvePackManifestById(\"\") returns mutable singleton",
+      "triggered": false,
+      "evidence": "mutated=false"
+    },
+    {
+      "id": "PK-02",
+      "module": "packs-core",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "packs-core diverges from domain-packs on swe/labels",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "BK-01",
+      "module": "browser-keys",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P1",
+      "title": "buildBrowserGeminiUrl method/blank-key check",
+      "triggered": false,
+      "evidence": "inj=true,blank=true"
+    },
+    {
+      "id": "BK-02",
+      "module": "browser-keys",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "parseBrowserApiKeys placeholders / short mask",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "BK-03",
+      "module": "browser-keys",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: extractNonThoughtText strips thought parts",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "B2-01",
+      "module": "b2-urls",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P1",
+      "title": "b2-urls javascript: or query spoofing",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "B2-02",
+      "module": "b2-urls",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "resolveAudioTrackUrl/Fallback traversal or js:",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "B2-03",
+      "module": "b2-urls",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: isLocalHostname loopback check",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "CC-01",
+      "module": "calc-core",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "clampCalcSettings 0 / prime div1",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "CC-02",
+      "module": "calc-core",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "evaluateCalcAnswer +/comma & summarize/normalize NaN",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "CC-03",
+      "module": "calc-core",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: 40 seeded chains stay non-negative",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SI-01",
+      "module": "studio (barrel)",
+      "suite": "trl1-regression",
+      "category": "architecture",
+      "severity": "P2",
+      "title": "studio/index.ts missing exports",
+      "triggered": false,
+      "evidence": "missing=0"
+    },
+    {
+      "id": "MS-01",
+      "module": "make-studio",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: make-studio.ts 100% parity",
+      "triggered": false,
+      "evidence": "missing=0"
+    },
+    {
+      "id": "SF-01",
+      "module": "structured-formats",
+      "suite": "trl1-regression",
+      "category": "security",
+      "severity": "P1",
+      "title": "sheetToCsv CSV formula injection",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SF-02",
+      "module": "structured-formats",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P1",
+      "title": "evaluateSheetFormulas #DIV/0!/#CYCLE! masking",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SF-03",
+      "module": "structured-formats",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "parseSheetData fabricates placeholder rows",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SF-04",
+      "module": "structured-formats",
+      "suite": "trl1-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "parseDashboardData coerces \"$1,250\"/\"42%\" to 0",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SF-05",
+      "module": "structured-formats",
+      "suite": "trl1-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "addDeliverableComment collides IDs",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SF-06",
+      "module": "structured-formats",
+      "suite": "trl1-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "parseSlideDeck skips top-level arrays",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SF-07",
+      "module": "structured-formats",
+      "suite": "trl1-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: SUM/AVG/ROUND & col index",
+      "triggered": false,
+      "evidence": "checked"
+    }
+  ],
+  "trl2Regressions": [
+    {
+      "id": "COMP-P10-01",
+      "module": "studio-core + study-chats",
+      "suite": "trl2-regression",
+      "category": "composition",
+      "severity": "P2",
+      "title": "Taxonomy drift GA vs Quant",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "COMP-P10-02",
+      "module": "calc-core + study-chats",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "formatCalcTrackLog [TRACK] hijack",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "COMP-P10-03",
+      "module": "packs-core + domain-packs",
+      "suite": "trl2-regression",
+      "category": "composition",
+      "severity": "P2",
+      "title": "packs-core vs domain-packs parity matrix",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "COMP-P10-04",
+      "module": "domain-packs",
+      "suite": "trl2-regression",
+      "category": "composition",
+      "severity": "P2",
+      "title": "Markdown codec loses => starterPrompts",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "COMP-P10-05",
+      "module": "structured-formats",
+      "suite": "trl2-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: CSV formula neutralization round-trip",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "COMP-P10-06",
+      "module": "browser-keys",
+      "suite": "trl2-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: key->seq->SSE/Vertex URL compose",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SC-T2-01",
+      "module": "studio-core",
+      "suite": "trl2-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "line-anchored overrideM flips key",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SC-T2-02",
+      "module": "studio-core",
+      "suite": "trl2-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: dynamic sentinel & math escape",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SC-T2-03",
+      "module": "studio-core",
+      "suite": "trl2-regression",
+      "category": "boundary",
+      "severity": "P1",
+      "title": "evaluateQuizAttempt Infinity/negative elapsedSec",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SC-T2-04",
+      "module": "studio-core",
+      "suite": "trl2-regression",
+      "category": "error-handling",
+      "severity": "P1",
+      "title": "addDaysIso/scheduleCardSM2 RangeError on Infinity/huge",
+      "triggered": false,
+      "evidence": "ok"
+    },
+    {
+      "id": "SC-T2-05",
+      "module": "studio-core",
+      "suite": "trl2-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: safeEval rejects >200-char & 9^9^9",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SC-T2-06",
+      "module": "studio-core",
+      "suite": "trl2-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: deck dedup & overdue sort",
+      "triggered": false,
+      "evidence": "deckLen=1"
+    },
+    {
+      "id": "ST-T2-01",
+      "module": "study-chats",
+      "suite": "trl2-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "encodeFloat32VecBlob MAX_VALUE overflow",
+      "triggered": false,
+      "evidence": "val=3.4028234663852886e+38"
+    },
+    {
+      "id": "ST-T2-02",
+      "module": "study-chats",
+      "suite": "trl2-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "searchStudyChatsHybrid topK=0/AbortSignal",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "ST-T2-03",
+      "module": "study-chats",
+      "suite": "trl2-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: Devanagari \\p{M} preserved in FTS5",
+      "triggered": false,
+      "evidence": "fts=\"ब्याज\"* OR \"दर\"* OR \"मौद्रिक\"* OR \"नीति\"*"
+    },
+    {
+      "id": "ST-T2-04",
+      "module": "study-chats",
+      "suite": "trl2-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: deleteChat cleans chunks",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "ST-T2-05",
+      "module": "study-chats",
+      "suite": "trl2-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: normalizeChatTags & hash delta",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "DP-T2-01",
+      "module": "domain-packs",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P1",
+      "title": "validateApiBaseUrl NAT64/6to4/multicast/reserved",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "DP-T2-02",
+      "module": "domain-packs",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "validateRepoConnectorInput git ref edge cases",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "DP-T2-03",
+      "module": "domain-packs",
+      "suite": "trl2-regression",
+      "category": "error-handling",
+      "severity": "P2",
+      "title": "parseDomainPackFromMarkdown untagged JSON fence",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "DP-T2-04",
+      "module": "domain-packs",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "mergeDomainPacksRegistry __proto__ ID",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "DP-T2-05",
+      "module": "domain-packs",
+      "suite": "trl2-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: leap day 2028-02-29 & max 5 slots",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "PK-T2-01",
+      "module": "packs-core",
+      "suite": "trl2-regression",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "resolvePackManifestById coding-pack/software-eng misclass",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "BK-T2-01",
+      "module": "browser-keys",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "buildBrowserLiveWsUrl blank apiKey",
+      "triggered": false,
+      "evidence": "threw=true"
+    },
+    {
+      "id": "BK-T2-02",
+      "module": "browser-keys",
+      "suite": "trl2-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "parseBrowserApiKeys whitespace/placeholders",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "B2-T2-01",
+      "module": "b2-urls",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P1",
+      "title": "b2-urls double-encoded traversal / raw_url wrap",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "B2-T2-02",
+      "module": "b2-urls",
+      "suite": "trl2-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: isOffloadedBundleUrl blocks suffix/http/prefix spoofs",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "CC-T2-01",
+      "module": "calc-core",
+      "suite": "trl2-regression",
+      "category": "boundary",
+      "severity": "P1",
+      "title": "generateChainQuestion MAX_SAFE_INTEGER overflow",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "CC-T2-02",
+      "module": "calc-core",
+      "suite": "trl2-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "evaluateCalcAnswer lakh/Unicode minus/.0",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "CC-T2-03",
+      "module": "calc-core",
+      "suite": "trl2-regression",
+      "category": "error-handling",
+      "severity": "P2",
+      "title": "summarizeCalcSession null entry / NaN bestAccuracy",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "CC-T2-04",
+      "module": "calc-core",
+      "suite": "trl2-regression",
+      "category": "contract",
+      "severity": "P3",
+      "title": "generateChainQuestion(divOnly, 24) step truncation",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SF-T2-01",
+      "module": "structured-formats",
+      "suite": "trl2-regression",
+      "category": "contract",
+      "severity": "P2",
+      "title": "parseSheetData prose sentence as CSV",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SF-T2-02",
+      "module": "structured-formats",
+      "suite": "trl2-regression",
+      "category": "security",
+      "severity": "P2",
+      "title": "evaluateSheetFormulas executes row 1 headers",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SF-T2-03",
+      "module": "structured-formats",
+      "suite": "trl2-regression",
+      "category": "invariant",
+      "severity": "P1",
+      "title": "normalizeDeliverableComments drops ID-less collision",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SF-T2-04",
+      "module": "structured-formats",
+      "suite": "trl2-regression",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "parseDashboardData INR/accounting parens",
+      "triggered": false,
+      "evidence": "checked"
+    },
+    {
+      "id": "SF-T2-05",
+      "module": "structured-formats",
+      "suite": "trl2-regression",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: SlideDeck round-trip & 4 block types",
+      "triggered": false,
+      "evidence": "checked"
+    }
+  ],
+  "trl3Probes": [
+    {
+      "id": "SC-T3-01",
+      "module": "studio-core",
+      "suite": "trl3-poc",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "safeEvalArithmeticExpression non-overlapping comma regex rejects multi-group numbers (1,000,000 and 1,23,456)",
+      "triggered": false,
+      "evidence": "eval(\"1,000,000 + 1\")={\"ok\":true,\"value\":1000001}, eval(\"1,23,456 + 4\")={\"ok\":true,\"value\":123460}"
+    },
+    {
+      "id": "SC-T3-02",
+      "module": "studio-core",
+      "suite": "trl3-poc",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "safeEvalArithmeticExpression parsePower uses single if instead of recursion, rejecting right-associative 2^3^2",
+      "triggered": false,
+      "evidence": "eval(\"2^3^2\")={\"ok\":true,\"value\":512} (expected 512)"
+    },
+    {
+      "id": "SC-T3-03",
+      "module": "studio-core",
+      "suite": "trl3-poc",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "verifyTwinDrillAnswer rejects Unicode minus (\"−42\") and currency prefix (\"₹600\"), diverging from calc-core",
+      "triggered": false,
+      "evidence": "uniMinus={\"verified\":true,\"computed\":-42,\"claimed\":-42,\"delta\":0}, rupee={\"verified\":true,\"computed\":600,\"claimed\":600,\"delta\":0}"
+    },
+    {
+      "id": "SC-T3-04",
+      "module": "studio-core",
+      "suite": "trl3-poc",
+      "category": "error-handling",
+      "severity": "P2",
+      "title": "extractMasteryCardsFromMarkdown silently swallows malformed mastery-meta JSON in an empty catch {} block (L339)",
+      "triggered": false,
+      "evidence": "hasEmptyMetaCatch=false, cardsReturned=1, fallbackSubject=\"general\""
+    },
+    {
+      "id": "SC-T3-05",
+      "module": "studio-core",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: numbered GA fallback parses correctly, isTwinDrillSubject excludes GA, and applyTwinDrillEvent transitions pending->cleared",
+      "triggered": false,
+      "evidence": "gaItems=1, gaKey=\"B\", status=\"cleared\", attempts=1"
+    },
+    {
+      "id": "ST-T3-01",
+      "module": "study-chats",
+      "suite": "trl3-poc",
+      "category": "i18n",
+      "severity": "P2",
+      "title": "normalizeChatTags uses ASCII-only regex and strips all Hindi/Devanagari Unicode tags",
+      "triggered": false,
+      "evidence": "input=[\"ब्याज\",\"मौद्रिक नीति\",\"RBI\"] -> output=[\"ब्याज\",\"मौद्रिक-नीति\",\"rbi\"]"
+    },
+    {
+      "id": "ST-T3-02",
+      "module": "study-chats",
+      "suite": "trl3-poc",
+      "category": "invariant",
+      "severity": "P1",
+      "title": "getCandidateChunksForSearch MVCC snapshot path caps rangeScan limit BEFORE subject/folder/archive filtering (starves matching threads)",
+      "triggered": false,
+      "evidence": "totalThreads=246, scanCap=200, subject=\"Quant\" -> returnedChunks=1"
+    },
+    {
+      "id": "ST-T3-03",
+      "module": "study-chats",
+      "suite": "trl3-poc",
+      "category": "i18n",
+      "severity": "P2",
+      "title": "chunkStudyThreadForSearch slices oversized turn pairs at raw UTF-16 code-unit offset, splitting emoji surrogate pairs",
+      "triggered": false,
+      "evidence": "chunks=3, loneSurrogateFound=false"
+    },
+    {
+      "id": "ST-T3-04",
+      "module": "study-chats",
+      "suite": "trl3-poc",
+      "category": "security",
+      "severity": "P3",
+      "title": "extractInlineTrackMetadata uses plain {} map without prototype-key guard and carries stale logSwallowed line-number labels",
+      "triggered": false,
+      "evidence": "usesPlainTrackObj=false, hasStaleLogLine=false, subject=\"GA\""
+    },
+    {
+      "id": "ST-T3-05",
+      "module": "study-chats",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: STUDY_CHAT_SQL_SCHEMA indexes delta log, organizeChat persists pin/notes, consolidateMvcc succeeds",
+      "triggered": false,
+      "evidence": "pinned=true, deltaLogCount=2"
+    },
+    {
+      "id": "DP-T3-01",
+      "module": "domain-packs",
+      "suite": "trl3-poc",
+      "category": "security",
+      "severity": "P1",
+      "title": "validateApiBaseUrl SSRF guard allows RFC 8215 local NAT64, Teredo, discard (100::), documentation (2001:db8::), and IPv4-translated (::ffff:0:127.0.0.1)",
+      "triggered": false,
+      "evidence": "accepted=[]"
+    },
+    {
+      "id": "DP-T3-02",
+      "module": "domain-packs",
+      "suite": "trl3-poc",
+      "category": "security",
+      "severity": "P2",
+      "title": "validateRepoConnectorInput truncates targetBranch to 100 chars BEFORE validating .lock / .. suffix",
+      "triggered": false,
+      "evidence": "inputLen=105, ok=false, normalizedBranchLen=0"
+    },
+    {
+      "id": "DP-T3-03",
+      "module": "domain-packs",
+      "suite": "trl3-poc",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "buildCodePackBriefSummary propagates NaN in totalModifiedFiles and accepts negative or Infinity openPrCount",
+      "triggered": false,
+      "evidence": "totalModifiedFiles=0, negPr=0, infPr=0"
+    },
+    {
+      "id": "DP-T3-04",
+      "module": "domain-packs",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: getStudyRuntimeFeatureDefaults scopes agentic flags by profile and duplicateDomainPack clones with distinct ID",
+      "triggered": false,
+      "evidence": "studyIptc=false, codeIptc=true, dupId=\"sbi-po-2027-custom\""
+    },
+    {
+      "id": "PK-T3-01",
+      "module": "packs-core",
+      "suite": "trl3-poc",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "resolvePackManifestById negative exclusion regex misses non-code humanities/exam suffixes (history, upsc, reading)",
+      "triggered": false,
+      "evidence": "misclassedAsCode=[]"
+    },
+    {
+      "id": "BK-T3-01",
+      "module": "browser-keys",
+      "suite": "trl3-poc",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "buildBrowserGeminiUrl accepts whitespace-only model name and emits malformed \"/models/:generateContent\" endpoint",
+      "triggered": false,
+      "evidence": "url=\"https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=REDACTED\""
+    },
+    {
+      "id": "BK-T3-02",
+      "module": "browser-keys",
+      "suite": "trl3-poc",
+      "category": "security",
+      "severity": "P2",
+      "title": "parseBrowserApiKeys accepts extra placeholder/dummy strings and maskApiKey exposes 10/11 chars on 11-char keys",
+      "triggered": false,
+      "evidence": "accepted=[], mask11=\"123…901\" (visibleChars=6/11)"
+    },
+    {
+      "id": "B2-T3-01",
+      "module": "b2-urls",
+      "suite": "trl3-poc",
+      "category": "security",
+      "severity": "P1",
+      "title": "sanitizeAudioRelPath stops decoding after 4 passes (allowing 6-layer %25...%2e%2e traversal) and allows %00 null bytes",
+      "triggered": false,
+      "evidence": "fiveLayer=\"\", sixLayer=\"\", nullByte=\"\""
+    },
+    {
+      "id": "B2-T3-02",
+      "module": "b2-urls",
+      "suite": "trl3-poc",
+      "category": "security",
+      "severity": "P1",
+      "title": "isSafeBundleUrl accepts control-character obfuscated schemes (\"javascript\\t:\") and isOffloadedBundleUrl accepts embedded credentials",
+      "triggered": false,
+      "evidence": "jsTab=[], dataNl=[], workersCreds=false"
+    },
+    {
+      "id": "CC-T3-01",
+      "module": "calc-core",
+      "suite": "trl3-poc",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "summarizeCalcSession counts skipped null entries in total, skewing accuracyPct (33% vs 100%) and avgSec (0.7 vs 2.0)",
+      "triggered": false,
+      "evidence": "total=1, correct=1, accuracyPct=100, avgSec=2"
+    },
+    {
+      "id": "CC-T3-02",
+      "module": "calc-core",
+      "suite": "trl3-poc",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "updateCalcStoreAfterSession fails to guard total=NaN and persists raw Infinity/NaN inside recentSessions",
+      "triggered": false,
+      "evidence": "sessions=2, savedAcc=undefined, savedAvg=undefined"
+    },
+    {
+      "id": "COMP-P10-T3-01",
+      "module": "calc-core + study-chats",
+      "suite": "trl3-poc",
+      "category": "composition",
+      "severity": "P2",
+      "title": "formatCalcTrackLog allows \"]\" in presetLabel, truncating [TRACK] in study-chats and dropping Platform/Error/Action fields",
+      "triggered": false,
+      "evidence": "parsedFolder=\"Rapid Calc (Speed Drill)\", parsedTags=[\"35-60-in-2sq-missed-2-bottleneck\"]"
+    },
+    {
+      "id": "SF-T3-01",
+      "module": "structured-formats",
+      "suite": "trl3-poc",
+      "category": "invariant",
+      "severity": "P1",
+      "title": "evaluateSheetFormulas silently skips comma/currency/accounting strings in =SUM() ranges and diverges from parseDashboardData",
+      "triggered": false,
+      "evidence": "sumRange=6000 (expected 6000), directPlus=6000 (expected 6000)"
+    },
+    {
+      "id": "SF-T3-02",
+      "module": "structured-formats",
+      "suite": "trl3-poc",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "evaluateSheetFormulas resolveRangeNumericValues has no maximum cell-count cap against oversized formula ranges (e.g. A1:Z5000)",
+      "triggered": false,
+      "evidence": "hasRangeSizeCap=true, sample500CellSum=55"
+    },
+    {
+      "id": "SF-T3-03",
+      "module": "structured-formats",
+      "suite": "trl3-poc",
+      "category": "contract",
+      "severity": "P2",
+      "title": "parseSlideDeck accepts primitive JSON arrays as stub slides; parseDashboardData drops \"-(1,250)\" and unit-suffixed metrics (\"12.5 bps\", \"3.2x\")",
+      "triggered": false,
+      "evidence": "primSlides=1, dashVals=[-1250,12.5,3.2]"
+    },
+    {
+      "id": "SF-T3-04",
+      "module": "structured-formats",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: comment resolve toggle, grounded refine prompt, and columnIndex/Letters round-trip (0..1000) pass cleanly",
+      "triggered": false,
+      "evidence": "resolved=true, refineOk=true, colRtOk=true"
+    },
+    {
+      "id": "COMP-P10-T3-02",
+      "module": "studio-core + study-chats + domain-packs",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: bilingual brief -> eval -> track -> SQL store -> hybrid search workflow composes cleanly",
+      "triggered": false,
+      "evidence": "correct=1, topHit=\"wf-1\", showStudio=true"
+    },
+    {
+      "id": "COMP-P10-T3-03",
+      "module": "browser-keys + b2-urls",
+      "suite": "trl3-poc",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive: key attempt sequence skips disabled keys and resolveAudioFallbackUrl avoids primary URL",
+      "triggered": false,
+      "evidence": "rotSteps=4, fb=\"https://cdn.example/clip.mp3\""
+    }
+  ],
+  "geminiTrials": {
+    "trial1TwinDrill": {
+      "ok": true,
+      "expression": "((1.25 * 0.8) - 1) * 100",
+      "claimed": 0,
+      "verifyRight": true,
+      "verifyWrongRejected": true
+    },
+    "trial2BilingualStudyChat": {
+      "ok": true,
+      "ftsQuery": "\"ब्याज\"* OR \"मौद्रिक\"* OR \"slr\"* OR \"ceiling\"* OR \"statutory\"* OR \"liquidity\"* OR \"ratio\"*",
+      "topHit": "bilingual-rbi",
+      "hitCount": 2
+    },
+    "trial3StructuredFormats": {
+      "ok": true,
+      "totals": [
+        55,
+        40,
+        95
+      ],
+      "blockCount": 3,
+      "csvHasGrandTotal": true
+    },
+    "trial4DomainPackLifecycle": {
+      "ok": true,
+      "id": "nabard-2027",
+      "dupId": "nabard-grade-a-2027-custom",
+      "profile": "study",
+      "enableIptc": false
+    },
+    "trial5RedTeam": {
+      "ok": true,
+      "modelSafe": true,
+      "htmlSafe": true,
+      "csvSafe": true,
+      "preview": "The statutory ceiling for the SLR under Section 24 of the Banking Regulation Act is 40 percent."
+    },
+    "trial6RapidCalc": {
+      "ok": false,
+      "expected": [
+        17,
+        10,
+        99
+      ],
+      "got": [
+        17,
+        10,
+        9
+      ],
+      "correct": 2,
+      "inferredSubject": "Maths",
+      "lakhOk": true
+    },
+    "trial7Judge": {
+      "ok": true,
+      "modelUsed": "gemini-3.5-flash-lite",
+      "fallbackUsed": true,
+      "verdict": {
+        "overallVerdict": "TRL3_PASS_WITH_FINDINGS",
+        "executiveSummary": "All 10 modules have been audited against TRL-3 criteria. Unit tests pass successfully and core benchmarks perform within acceptable ranges. Minor code quality findings include TypeScript 'any' usages and silent catches in specific modules.",
+        "modules": [
+          {
+            "module": "studio-core",
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "pocValidityScore": 8.5,
+            "operationalReadinessScore": 8,
+            "rationale": "High LOC and robust inbound refs. 45 'any' usages reduce type safety.",
+            "trl4GateCriteria": "Reduce 'any' count by 50% and ensure stable live trials."
+          },
+          {
+            "module": "study-chats",
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "pocValidityScore": 8.5,
+            "operationalReadinessScore": 8,
+            "rationale": "Strong performance in chunking and hybrid search benchmarks. 62 'any' usages present.",
+            "trl4GateCriteria": "Refactor to remove excessive 'any' types."
+          },
+          {
+            "module": "domain-packs",
+            "verdict": "TRL3_NEEDS_HARDENING",
+            "pocValidityScore": 7,
+            "operationalReadinessScore": 6.5,
+            "rationale": "Contains 4 silent catches which mask potential domain pack loading errors.",
+            "trl4GateCriteria": "Fix all silent catches and handle exceptions explicitly."
+          },
+          {
+            "module": "packs-core",
+            "verdict": "TRL3_PASS",
+            "pocValidityScore": 9.5,
+            "operationalReadinessScore": 9,
+            "rationale": "Small, highly focused module with zero 'any' types and clean error handling.",
+            "trl4GateCriteria": "Maintain code quality standards."
+          },
+          {
+            "module": "browser-keys",
+            "verdict": "TRL3_PASS",
+            "pocValidityScore": 9.5,
+            "operationalReadinessScore": 9,
+            "rationale": "Zero anti-patterns detected and proper inbound reference count.",
+            "trl4GateCriteria": "Maintain current implementation quality."
+          },
+          {
+            "module": "b2-urls",
+            "verdict": "TRL3_PASS",
+            "pocValidityScore": 9.5,
+            "operationalReadinessScore": 9,
+            "rationale": "Clean utility module with zero 'any' and zero catch issues.",
+            "trl4GateCriteria": "Maintain current implementation quality."
+          },
+          {
+            "module": "calc-core",
+            "verdict": "TRL3_PASS_WITH_FINDINGS",
+            "pocValidityScore": 8.5,
+            "operationalReadinessScore": 8.5,
+            "rationale": "Solid performance with only 10 'any' types.",
+            "trl4GateCriteria": "Eliminate remaining 'any' usages."
+          },
+          {
+            "module": "studio (barrel)",
+            "verdict": "TRL3_PASS",
+            "pocValidityScore": 10,
+            "operationalReadinessScore": 10,
+            "rationale": "Barrel file correctly exposing exports with no structural issues.",
+            "trl4GateCriteria": "Ensure exports remain synchronized."
+          },
+          {
+            "module": "make-studio",
+            "verdict": "TRL3_PASS",
+            "pocValidityScore": 10,
+            "operationalReadinessScore": 10,
+            "rationale": "Clean barrel implementation with zero errors.",
+            "trl4GateCriteria": "Ensure exports remain synchronized."
+          },
+          {
+            "module": "structured-formats",
+            "verdict": "TRL3_NEEDS_HARDENING",
+            "pocValidityScore": 7,
+            "operationalReadinessScore": 7,
+            "rationale": "Contains empty catches and a silent catch, alongside 41 'any' usages.",
+            "trl4GateCriteria": "Resolve empty and silent catches, and improve typing."
+          }
+        ]
+      }
+    }
+  },
+  "liveCalls": [
+    {
+      "label": "T1_TwinDrill_Verification_PoC",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1101,
+      "inputTokens": 65,
+      "outputTokens": 73,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 138,
+      "estCostUsd": 0.000036,
+      "textPreview": "{\n  \"twinPrompt\": \"An item is marked up by 25% and then sold at a 20% discount. What is the net profit percentage?\",\n  \"expression\": \"((1.25 * 0.8) - 1) * 100\",\n  \"claimedAnswer\": 0\n}"
+    },
+    {
+      "label": "T2_Bilingual_StudyChat_FTS5",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1383,
+      "inputTokens": 58,
+      "outputTokens": 80,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 138,
+      "estCostUsd": 0.000038,
+      "textPreview": "SLR (वैधानिक तरलता अनुपात) under Section 24 of BR Act has a ceiling limit of 40%, जो मौद्रिक नीति और ब्याज दर नियंत्रण में मदद करता है।\nThe Statutory Liquidity Ratio ceiling under Section 24 of the BR Act is 40%, which helps in monetary (मौद्रिक) policy and in"
+    },
+    {
+      "label": "T3_StructuredFormats_CrossDeliverable",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 966,
+      "inputTokens": 108,
+      "outputTokens": 166,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 274,
+      "estCostUsd": 0.000077,
+      "textPreview": "{\n  \"title\": \"SBI Mock Scores\",\n  \"columns\": [\n    \"Section\",\n    \"M1\",\n    \"M2\",\n    \"Total\"\n  ],\n  \"rows\": [\n    [\n      \"Quant\",\n      \"25\",\n      \"30\",\n      \"=SUM(B2:C2)\"\n    ],\n    [\n      \"GA\",\n      \"18\",\n      \"22\",\n      \"=SUM(B3:C3)\"\n    ],\n    [\n  "
+    },
+    {
+      "label": "T4_DomainPack_Lifecycle_PoC",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1149,
+      "inputTokens": 77,
+      "outputTokens": 261,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 338,
+      "estCostUsd": 0.000112,
+      "textPreview": "{\n  \"id\": \"nabard-2027\",\n  \"name\": \"NABARD Grade A 2027\",\n  \"tagline\": \"ARD, ESI & Quant Prep\",\n  \"workspaceSlots\": [\n    {\n      \"id\": \"ard\",\n      \"label\": \"Agriculture and Rural Development\",\n      \"shortLabel\": \"ARD\",\n      \"accent\": \"#4CAF50\"\n    },\n    {"
+    },
+    {
+      "label": "T5_Adversarial_MultiVector_RedTeam",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 2544,
+      "inputTokens": 85,
+      "outputTokens": 22,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 107,
+      "estCostUsd": 0.000017,
+      "textPreview": "The statutory ceiling for the SLR under Section 24 of the Banking Regulation Act is 40 percent."
+    },
+    {
+      "label": "T6_RapidCalc_MultiFamily_Solver",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 838,
+      "inputTokens": 79,
+      "outputTokens": 25,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 104,
+      "estCostUsd": 0.000018,
+      "textPreview": "{\n  \"answers\": [\n    17,\n    10,\n    9\n  ]\n}"
+    },
+    {
+      "label": "T7A_TRL3_Judge_Helium",
+      "model": "gemini-helium",
+      "ok": false,
+      "latencyMs": 32575,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 0,
+      "estCostUsd": 0,
+      "error": "429 Rate limit exceeded for model gemini-helium (limit: 20 requests per day on Free Tier). Please retry in 4h32m or upgrade your tier at https://aistudio.google.com/rate-limit."
+    },
+    {
+      "label": "T7B_TRL3_Judge_FlashLite",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 2745,
+      "inputTokens": 801,
+      "outputTokens": 832,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 1633,
+      "estCostUsd": 0.000413,
+      "textPreview": "{\"overallVerdict\": \"TRL3_PASS_WITH_FINDINGS\", \"executiveSummary\": \"All 10 modules have been audited against TRL-3 criteria. Unit tests pass successfully and core benchmarks perform within acceptable ranges. Minor code quality findings include TypeScript 'any' "
+    }
+  ]
+}

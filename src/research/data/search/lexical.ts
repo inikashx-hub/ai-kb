@@ -114,7 +114,7 @@ export function normalizeCommaNumsJs(str: unknown): string {
 }
 
 export function splitLexWords(str: unknown): string[] {
-  const rawParts = normalizeCommaNumsJs(str).toLowerCase().split(/[^a-z0-9_.\-%]+/).filter(Boolean);
+  const rawParts = normalizeCommaNumsJs(str).toLowerCase().split(/[^\p{L}\p{M}\p{N}_.\-%]+/u).filter(Boolean);
   const out: string[] = [];
   for (const tok of rawParts) {
     out.push(tok);

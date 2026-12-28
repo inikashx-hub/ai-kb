@@ -25,7 +25,12 @@ export declare function normalizeCustomLibraryNote(rawNote: any, fallbackIso?: s
     createdAt: string;
     updatedAt: string;
 } | null;
-export declare function buildWorkspaceBackupSnapshot({ threads, activeThreadId, instructions, projectMemory, pinnedIds, customArtifacts, artifactStates, btwEphemeral, roleRouting, edgeRelayUrl, customLibraryNotes, memoryEntries, outboxItems, followups, companionNode, exportedAt, }?: any): {
+interface MemoryTombstone {
+    id: string;
+    text: string;
+    discardedAt: string;
+}
+export declare function buildWorkspaceBackupSnapshot({ threads, activeThreadId, instructions, instructionsUpdatedAt, projectMemory, pinnedIds, customArtifacts, artifactStates, btwEphemeral, roleRouting, edgeRelayUrl, customLibraryNotes, memoryEntries, memoryTombstones, discardedMemoryIds, outboxItems, followups, companionNode, exportedAt, }?: any): {
     schema: string;
     version: number;
     exportedAt: string;
@@ -33,8 +38,11 @@ export declare function buildWorkspaceBackupSnapshot({ threads, activeThreadId, 
     roleRouting: Record<string, any>;
     edgeRelayUrl: string;
     instructions: string;
+    instructionsUpdatedAt?: string | undefined;
     projectMemory: string;
     memoryEntries: any[];
+    memoryTombstones?: MemoryTombstone[] | undefined;
+    discardedMemoryIds?: string[] | undefined;
     pinnedIds: string[];
     activeThreadId: any;
     threads: any[];
@@ -48,9 +56,7 @@ export declare function buildWorkspaceBackupSnapshot({ threads, activeThreadId, 
         createdAt: string;
         content: string;
     }[];
-    artifactStates?: {
-        [k: string]: unknown;
-    } | undefined;
+    artifactStates?: Record<string, unknown> | undefined;
     customLibraryNotes: ({
         id: string;
         title: string;
@@ -61,7 +67,7 @@ export declare function buildWorkspaceBackupSnapshot({ threads, activeThreadId, 
     } | null)[];
     outboxItems: any[];
     followups: any[];
-    companionNode: any;
+    companionNode: Record<string, unknown> | null;
 };
 export declare function parseWorkspaceBackupSnapshot(rawInput: any): {
     ok: boolean;
@@ -78,16 +84,19 @@ export declare function parseWorkspaceBackupSnapshot(rawInput: any): {
         roleRouting: Record<string, any> | null;
         edgeRelayUrl: string;
         instructions: any;
+        instructionsUpdatedAt?: any;
         projectMemory: any;
         memoryEntries: any[];
+        memoryTombstones?: MemoryTombstone[] | undefined;
+        discardedMemoryIds?: string[] | undefined;
         outboxItems: any;
         followups: any;
-        companionNode: any;
+        companionNode: Record<string, unknown> | null;
         pinnedIds: unknown[] | null;
         activeThreadId: any;
         threads: any[];
         customArtifacts: any;
-        artifactStates?: any;
+        artifactStates?: Record<string, unknown> | undefined;
         customLibraryNotes: any;
     };
 };
@@ -181,10 +190,13 @@ export declare function mergeCloudAndLocalWorkspaceState(localState?: any, cloud
     customNotes: any[];
     projectMemory: string;
     memoryEntries: any[];
+    memoryTombstones?: MemoryTombstone[] | undefined;
+    discardedMemoryIds?: string[] | undefined;
     outboxItems: any[];
     followups: any[];
-    companionNode: any;
+    companionNode: Record<string, unknown> | null;
     instructions: string;
+    instructionsUpdatedAt?: string | undefined;
     roleRouting: Record<string, any> | null;
     btwEphemeral: any;
 };
@@ -192,6 +204,12 @@ export declare function parseReminderPresetMs(presetKey?: string, nowMs?: number
     delayMs: number;
     fireAtMs: number;
     label: string;
+    valid?: undefined;
+} | {
+    delayMs: number;
+    fireAtMs: number;
+    label: string;
+    valid: boolean;
 };
 export declare function sortNotificationsNewestFirst(list?: any[]): any[];
 export declare function formatNotificationTimeLabel(isoStr?: string, nowMs?: number): string;
@@ -210,4 +228,5 @@ export declare function validateEdgeRelayTargetUrl(rawUrl?: string, opts?: {
     origin: string;
     pathname: string;
 };
+export {};
 //# sourceMappingURL=library-edge.d.ts.map

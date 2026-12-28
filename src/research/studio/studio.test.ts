@@ -173,7 +173,7 @@ test('Studio domain: Project context packing, artifacts, sandbox CSP/bridge, and
   const resolved = resolveQuarantinedMemoryEntry({
     existingEntries: poisonedOut.memoryEntries,
     entryId: qEntry.id,
-    action: 'dismiss',
+    action: 'discard',
   });
   assert.equal(resolved.ok, true);
   assert.equal(resolved.resolvedEntry.status, 'discarded');

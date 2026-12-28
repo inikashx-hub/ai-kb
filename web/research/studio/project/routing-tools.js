@@ -346,6 +346,10 @@ export const ROUTABLE_TEXT_MODELS = [
     { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', shortLabel: '3.1-Lite', tier: 'Free · Ultra-Fast', paid: false, supportsXHigh: false },
 ];
 const ROUTABLE_MODEL_MAP = new Map(ROUTABLE_TEXT_MODELS.map(m => [m.id, m]));
+const ROUTABLE_MODEL_ALLOWLIST = new Set([
+    ...ROUTABLE_TEXT_MODELS.map(m => m.id),
+    'gemini-helium',
+]);
 const FREE_CASCADE_POOL = [
     'gemini-4-hydrogen',
     'gemini-3.8-flash',
@@ -402,9 +406,7 @@ export function normalizeRoutableModelId(rawModel, fallbackModel = 'gemini-4-hyd
     const s = String(rawModel || '').trim();
     if (allowOff && s.toLowerCase() === 'off')
         return 'off';
-    if (ROUTABLE_MODEL_MAP.has(s))
-        return s;
-    if (/^gemini-[a-z0-9._-]{2,48}$/i.test(s) && !DISALLOWED_PAID_OR_EXTERNAL_MODEL_RE.test(s)) {
+    if (ROUTABLE_MODEL_ALLOWLIST.has(s) && !DISALLOWED_PAID_OR_EXTERNAL_MODEL_RE.test(s)) {
         return s;
     }
     return fallbackModel;
@@ -427,7 +429,7 @@ export function normalizeRoleRouting(raw) {
         const r = src[roleKey] && typeof src[roleKey] === 'object' ? src[roleKey] : {};
         const model = normalizeRoutableModelId(r.model, def.model, false);
         const meta = ROUTABLE_MODEL_MAP.get(model);
-        const allowXHigh = meta ? meta.supportsXHigh : /^gemini-4-/i.test(model);
+        const allowXHigh = meta ? meta.supportsXHigh : model === 'gemini-helium' || /^gemini-4-/i.test(model);
         const thinkingLevel = normalizeRoleThinkingLevel(r.thinkingLevel, def.thinkingLevel, allowXHigh);
         return { model, thinkingLevel };
     };
@@ -451,6 +453,22 @@ export function normalizeRoleRouting(raw) {
         if (src[specKey] && typeof src[specKey] === 'object') {
             result[specKey] = normalizeStandardRole(specKey, DEFAULT_SPECIALIST_ROLE_ROUTING[specKey] || DEFAULT_ROLE_ROUTING.worker);
         }
+    }
+    const builtInRoles = new Set([...ROLE_ROUTING_ROLES, ...SPECIALIST_ROLE_KEYS]);
+    let customCount = 0;
+    for (const rawKey of Object.keys(src)) {
+        if (customCount >= 16)
+            break;
+        if (rawKey === '__proto__' || rawKey === 'constructor' || rawKey === 'prototype')
+            continue;
+        if (builtInRoles.has(rawKey))
+            continue;
+        if (!/^[a-z][a-z0-9_-]{1,31}$/i.test(rawKey))
+            continue;
+        if (!src[rawKey] || typeof src[rawKey] !== 'object' || Array.isArray(src[rawKey]))
+            continue;
+        result[rawKey] = normalizeStandardRole(rawKey, DEFAULT_ROLE_ROUTING.worker);
+        customCount += 1;
     }
     return result;
 }

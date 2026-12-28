@@ -163,3 +163,34 @@ test("clampCalcSettings enforces safe bounds", () => {
   assert.equal(c.numberSize, 8);
   assert.equal(c.flashSpeedMs, 250);
 });
+
+test("Phase 10 TRL-3 P2: summarizes sparse results, ignores NaN store totals, and strips brackets from [TRACK] logs", () => {
+  const sparse = summarizeCalcSession([
+    null,
+    undefined,
+    { prompt: "10 + 5", expected: 15, userAnswer: 15, isCorrect: true, elapsedSec: 2, opsUsed: ["+"] },
+  ]);
+  assert.equal(sparse.total, 1);
+  assert.equal(sparse.accuracyPct, 100);
+  assert.equal(sparse.avgSec, 2);
+  assert.equal(sparse.results.length, 1);
+
+  const s0 = normalizeCalcStore(null);
+  const afterNan = updateCalcStoreAfterSession(s0, { total: Number.NaN, correct: 1, accuracyPct: 100, bestStreak: 1, avgSec: 1 });
+  assert.equal(afterNan.stats.sessions, 0);
+  assert.equal(afterNan.recentSessions.length, 0);
+
+  const track = formatCalcTrackLog({
+    presetLabel: "Speed] [Drill",
+    total: 5,
+    correct: 4,
+    accuracyPct: 80,
+    avgSec: 2.5,
+    bestStreak: 3,
+    weakestOp: "*",
+  });
+  assert.match(track, /^\[TRACK \|.*\]$/);
+  assert.equal(track.slice(1, -1).includes("]"), false);
+  assert.equal(track.slice(1, -1).includes("["), false);
+});
+
