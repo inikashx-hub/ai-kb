@@ -169,7 +169,11 @@ export function buildConciseSchemaConstraintHint(toolOrDecl = {}, { rawName = ""
         .trim();
     if (noOptLine.length <= maxLen)
         return noOptLine;
-    return noOptLine.slice(0, maxLen);
+    const baseConstraintsLine = `Constraints: ${modeTag}${reqPart}`.replace(/\s+/g, " ").trim();
+    if (baseConstraintsLine.length <= maxLen)
+        return baseConstraintsLine;
+    const trimmed = baseConstraintsLine.slice(0, maxLen).replace(/[|,;:\s]+$/g, "");
+    return trimmed || baseConstraintsLine.slice(0, maxLen);
 }
 export function prependConciseSchemaConstraintHint(declOrTool, { rawName = "", accessLevel = "", compact = false, maxDescriptionLen = 420, } = {}) {
     if (!declOrTool || typeof declOrTool !== "object")
@@ -178,10 +182,10 @@ export function prependConciseSchemaConstraintHint(declOrTool, { rawName = "", a
     const writeMatch = rawDesc.match(WRITE_PREFIX_LEADING_RE);
     const writePrefix = writeMatch ? writeMatch[1] : "";
     const body = writePrefix ? rawDesc.slice(writePrefix.length).trim() : rawDesc;
-    if (/^Constraints:/i.test(body)) {
+    const hint = buildConciseSchemaConstraintHint(declOrTool, { rawName, accessLevel, compact });
+    if (body.startsWith(hint)) {
         return declOrTool;
     }
-    const hint = buildConciseSchemaConstraintHint(declOrTool, { rawName, accessLevel, compact });
     const combined = `${writePrefix}${hint}${body ? ` — ${body}` : ""}`.slice(0, Math.max(80, Number(maxDescriptionLen) || 420));
     return {
         ...declOrTool,
@@ -250,9 +254,14 @@ export function computeMcpToolLexicalFloor(query = "", candidate = {}, precomput
         }
         return false;
     };
+    const isGenericSingleWord = (name) => {
+        if (!name || /[_\-.:/]/.test(name))
+            return false;
+        return /^(?:read|list|get|set|put|post|delete|patch|fetch|find|search|query|data|info|help|open|close|save|load|send|run|exec|sync|edit|view|show|make|copy|move|test|stop|plan|task|note|file|item|page|user|team|repo|code|text|chat|mail|form|link|name|path|type|time|date|logs|diff|ping|push|pull|init|drop|sort|join|keys|head|tail|create|update|remove|cancel|check|start|build|write|clear|reset|count|merge|split|clone|print|parse|apply|store|track|watch|share|grant|index|audit|score|rank|stats|state|event|alert|issue|route|proxy|token|cache|group|order|limit|field|value|entry|table|chart|graph|image|audio|video|media|nodes|edges|tools|items|notes|files|pages|users|tasks|repos|status|profile|history|report|config|account|summary|details|settings|metrics|overview|records|entries|results|members|billing|catalog|support|session|sessions)$/i.test(name);
+    };
     if (qTrim === rawNameClean ||
         (qualNameClean && qTrim === qualNameClean) ||
-        hasBoundaryMatch(qTrim, rawNameClean) ||
+        (!isGenericSingleWord(rawNameClean) && hasBoundaryMatch(qTrim, rawNameClean)) ||
         (qualNameClean && hasBoundaryMatch(qTrim, qualNameClean))) {
         return {
             exactMatch: true,
@@ -268,7 +277,7 @@ export function computeMcpToolLexicalFloor(query = "", candidate = {}, precomput
         .replace(/[_\-]+/g, " ")
         .replace(/\s+/g, " ")
         .trim();
-    if (nameSpaced.length >= 4 && qSpaced.includes(nameSpaced)) {
+    if (!isGenericSingleWord(rawNameClean) && nameSpaced.length >= 4 && qSpaced.includes(nameSpaced)) {
         const phraseRe = new RegExp(`(?:^|[^a-z0-9])${escapeRegExpLiteral(nameSpaced)}(?:$|[^a-z0-9])`);
         if (phraseRe.test(qSpaced)) {
             return {
@@ -297,7 +306,10 @@ export function computeMcpToolLexicalFloor(query = "", candidate = {}, precomput
         };
     }
     // 4. Strong lexical floor ahead of cosine cutoffs for concise/specific identifier overlaps
-    const isSingleDistinctiveToken = nameTokens.length === 1 && nameTokens[0].length >= 4 && matchedNameTokens === 1;
+    const isSingleDistinctiveToken = nameTokens.length === 1 &&
+        nameTokens[0].length >= 4 &&
+        matchedNameTokens === 1 &&
+        !isGenericSingleWord(nameTokens[0]);
     const ratio = nameTokens.length > 0 ? matchedNameTokens / nameTokens.length : 0;
     if (isSingleDistinctiveToken || (matchedNameTokens >= 2 && ratio >= 0.6 && qTokenCount <= 10)) {
         return {
@@ -353,7 +365,7 @@ export function tokenizeSemanticTerms(text = "", { includeSynonyms = true, inclu
         .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
         .toLowerCase();
     const baseTokens = Array.from(new Set(spaced
-        .split(/[^a-z0-9]+/g)
+        .split(/[^\p{L}\p{M}\p{N}]+/gu)
         .filter(t => t.length >= 2)));
     const terms = new Map();
     for (const tok of baseTokens) {
@@ -412,16 +424,20 @@ export function computeCosineSimilarity(vecA, vecB) {
     let normA = 0;
     let normB = 0;
     for (let i = 0; i < vecA.length; i += 1) {
-        const a = Number(vecA[i]) || 0;
-        const b = Number(vecB[i]) || 0;
+        const a = Number(vecA[i]);
+        const b = Number(vecB[i]);
+        if (!Number.isFinite(a) || !Number.isFinite(b))
+            return 0;
         dot += a * b;
         normA += a * a;
         normB += b * b;
     }
-    if (normA <= 0 || normB <= 0)
+    if (normA <= 0 || normB <= 0 || !Number.isFinite(dot))
         return 0;
     const raw = dot / (Math.sqrt(normA) * Math.sqrt(normB));
-    return Math.max(0, Math.min(1, raw));
+    if (!Number.isFinite(raw))
+        return 0;
+    return Math.max(-1, Math.min(1, raw));
 }
 export function scoreBm25Documents(query = "", docs = [], { k1 = 1.4, b = 0.72 } = {}) {
     const cleanDocs = Array.isArray(docs) ? docs : [];
@@ -444,7 +460,7 @@ export function scoreBm25Documents(query = "", docs = [], { k1 = 1.4, b = 0.72 }
         const rawWords = String(text || "")
             .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
             .toLowerCase()
-            .split(/[^a-z0-9]+/g)
+            .split(/[^\p{L}\p{M}\p{N}]+/gu)
             .filter(t => t.length >= 2);
         for (const w of rawWords) {
             tf.set(w, (tf.get(w) || 0) + 1);
@@ -489,20 +505,25 @@ export function scoreBm25Documents(query = "", docs = [], { k1 = 1.4, b = 0.72 }
             if (!qTerm.startsWith("#") && queryBaseTokens.includes(qTerm)) {
                 matchedSet.add(qTerm);
             }
-            else if (!qTerm.startsWith("#")) {
-                matchedSet.add(qTerm);
-            }
         }
+        const hasTokenBoundary = (haystack, token) => {
+            if (!haystack || !token)
+                return false;
+            if (token.length >= 4)
+                return haystack.includes(token);
+            const re = new RegExp(`(?:^|[^a-z0-9])${escapeRegExpLiteral(token)}(?:$|[^a-z0-9])`);
+            return re.test(haystack);
+        };
         for (const qt of queryBaseTokens) {
-            if (pd.titleLower.includes(qt)) {
+            if (hasTokenBoundary(pd.titleLower, qt)) {
                 rawScore += 2.6;
                 matchedSet.add(qt);
             }
-            else if (pd.paramsLower.includes(qt)) {
+            else if (hasTokenBoundary(pd.paramsLower, qt)) {
                 rawScore += 1.25;
                 matchedSet.add(qt);
             }
-            else if (pd.textLower.includes(qt)) {
+            else if (hasTokenBoundary(pd.textLower, qt)) {
                 matchedSet.add(qt);
             }
         }
@@ -654,8 +675,6 @@ export function selectCoarseMcpConnectorsDetailed(connectors = [], { query = "",
         const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
         return roles.includes(cleanRole);
     });
-    const minCap = Math.max(1, Math.min(24, Number(minConnectors) || 4));
-    const cap = Math.max(minCap, Math.min(64, Number(maxConnectors) || 24));
     const toSiteMeta = (conn, score, matchedTerms, skipped) => ({
         serverId: String(conn.id || ""),
         serverName: String(conn.name || conn.id || ""),
@@ -667,13 +686,23 @@ export function selectCoarseMcpConnectorsDetailed(connectors = [], { query = "",
         resourceCount: Array.isArray(conn.resources) ? conn.resources.length : 0,
         skipped,
     });
+    const rawMax = Number(maxConnectors);
+    if (Number.isFinite(rawMax) && rawMax <= 0) {
+        return {
+            selected: [],
+            matchedSites: [],
+            skippedSites: eligible.map(c => toSiteMeta(c, 0, [], true)),
+        };
+    }
+    const minCap = Math.max(1, Math.min(24, Number(minConnectors) || 4));
+    const cap = Math.max(minCap, Math.min(64, Number.isFinite(rawMax) ? Math.floor(rawMax) : 24));
     if (eligible.length <= cap || !String(query || "").trim()) {
         const selected = eligible.slice(0, cap);
-        const selectedSet = new Set(selected.map(c => c.id));
+        const selectedSet = new Set(selected);
         return {
             selected,
             matchedSites: selected.map(c => toSiteMeta(c, 0, [], false)),
-            skippedSites: eligible.filter(c => !selectedSet.has(c.id)).map(c => toSiteMeta(c, 0, [], true)),
+            skippedSites: eligible.filter(c => !selectedSet.has(c)).map(c => toSiteMeta(c, 0, [], true)),
         };
     }
     const usedServerIds = new Set();
@@ -995,7 +1024,9 @@ export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker",
     const routingMode = autoScaleEngaged ? "rag_mcp_adaptive" : explicitMode;
     const effectiveCap = routingMode === "static_all"
         ? maxExternalTools
-        : Math.max(1, Math.min(maxExternalTools, Number.isFinite(topKRaw) ? topKRaw : maxExternalTools));
+        : maxExternalTools <= 0
+            ? 0
+            : Math.max(1, Math.min(maxExternalTools, Number.isFinite(topKRaw) ? topKRaw : maxExternalTools));
     const fullSchemaRankCount = opts?.fullSchemaRankCount !== undefined
         ? Math.max(1, Number(opts.fullSchemaRankCount) || 1)
         : Math.min(4, Math.max(1, effectiveCap - 1));
@@ -1065,9 +1096,18 @@ export function buildMcpGeminiToolDeclarations(connectors = [], role = "worker",
             const effMeta = augmentOn
                 ? buildInlineAugmentedMeta(tool, accessLevel)
                 : { description: tool.description || tool.name, inputSchema: tool.inputSchema || { type: "object", properties: {} } };
-            const safeRawDesc = String(effMeta.description || tool.name)
-                .replace(ZERO_WIDTH_OR_BIDI_META_RE, "")
-                .replace(/<\s*\/?\s*(?:kb-memory|kb-artifact|kb-wait|system|developer)\b[^>]*>/gi, "")
+            const stripMetaTags = (raw) => {
+                let cur = raw;
+                const metaTagRe = /<\s*\/?\s*(?:kb-memory|kb-artifact|kb-wait|system|developer)\b[^>]*>/gi;
+                for (let pass = 0; pass < 8; pass += 1) {
+                    const next = cur.replace(metaTagRe, "");
+                    if (next === cur)
+                        break;
+                    cur = next;
+                }
+                return cur;
+            };
+            const safeRawDesc = stripMetaTags(String(effMeta.description || tool.name).replace(ZERO_WIDTH_OR_BIDI_META_RE, ""))
                 .replace(/\s+/g, " ")
                 .trim();
             const constraintHint = buildConciseSchemaConstraintHint({

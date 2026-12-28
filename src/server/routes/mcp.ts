@@ -1359,9 +1359,12 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
           ...(body.stateOverride && typeof body.stateOverride === 'object' ? (body.stateOverride as JsonRecord) : {}),
         };
         const gate = canRenderMcpAppsUi(null, matchedSurface.uiUri);
+        const reqOrigin = String(req.headers.origin || '').trim()
+          || `${String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim()}://${String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim()}`;
         const rendered = renderMcpUiResourceToSrcdoc(matchedSurface, {
           bridgeNonce,
           initialState: liveState,
+          parentOrigin: reqOrigin,
         });
         return res.json({
           ok: true,
@@ -1432,9 +1435,12 @@ export function registerMcpRoutes(app: Express, ctx: ServerRuntimeContext): void
     }
     wsMap.set(surface.surfaceId, (outcome.state || {}) as JsonRecord);
     const bridgeNonce = String(body.bridgeNonce || crypto.randomBytes(12).toString('hex')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const reqOrigin = String(req.headers.origin || '').trim()
+      || `${String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim()}://${String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim()}`;
     const rendered = renderMcpUiResourceToSrcdoc(surface, {
       bridgeNonce,
       initialState: outcome.state,
+      parentOrigin: reqOrigin,
     });
     return res.json({
       ok: true,

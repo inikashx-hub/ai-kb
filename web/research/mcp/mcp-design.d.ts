@@ -26,7 +26,7 @@ export declare function auditMcpToolDesignSmells(tool?: any, allTools?: any[]): 
     descriptionScorePct: number;
 };
 export declare function augmentMcpToolDefinition(tool?: any, _opts?: any): any;
-export declare function analyzeMcpInterfaceDesign(conn?: any, _allConnectors?: any[]): {
+export declare function analyzeMcpInterfaceDesign(conn?: any, allConnectors?: any[]): {
     serverId: string;
     serverName: string;
     interfaceDesign: {
@@ -53,6 +53,12 @@ export declare function analyzeMcpInterfaceDesign(conn?: any, _allConnectors?: a
     postSchemaRichnessPct: number;
     totalSmells: number;
     effectiveSmells: number;
+    overlapPairs: {
+        toolName: string;
+        otherConnectorId: string;
+        otherConnectorName: string;
+        otherToolName: string;
+    }[];
     protocolCapabilities: {
         protocolVersion: string;
         stateless: boolean;

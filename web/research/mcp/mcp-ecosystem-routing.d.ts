@@ -107,6 +107,7 @@ export declare function normalizeEcosystemRoutingConfig(cfg?: EcosystemRoutingCo
     coarseSiteLimit: number;
     autoSyncOnConnect: boolean;
     lazySchemas: boolean;
+    configWarnings?: string[] | undefined;
 };
 export declare function retrieveMcpToolsForIntent({ connectors, query, role, routingConfig, queryVector, toolVectors, transitionEdges, usedTools, excludeTools, missingParams, includeDiscoveryMetaTool, lazySchemas, }?: {
     connectors?: EcosystemConnectorLike[];
@@ -154,6 +155,7 @@ export declare function retrieveMcpToolsForIntent({ connectors, query, role, rou
         coarseSiteLimit: number;
         autoSyncOnConnect: boolean;
         lazySchemas: boolean;
+        configWarnings?: string[] | undefined;
     };
     selectedTools: {
         qualifiedName: string;
@@ -307,6 +309,7 @@ export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, 
             coarseSiteLimit: number;
             autoSyncOnConnect: boolean;
             lazySchemas: boolean;
+            configWarnings?: string[] | undefined;
         };
         selectedTools: {
             qualifiedName: string;

@@ -13,6 +13,7 @@ export interface ReverseResourceSubscription {
     targetConnectorName: string;
     targetAction: 'elicitation_confirm' | 'read_sync' | 'sampling_transform_confirm';
     transformPrompt: string;
+    transformPromptFlagged?: boolean;
     enabled: boolean;
     hitCount: number;
     lastTriggeredAt: string;

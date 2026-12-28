@@ -51,15 +51,47 @@ export function normalizeFaultInjectionConfig(cfg = {}) {
     const src = cfg && typeof cfg === "object" ? cfg : {};
     const rawMode = String(src.mode || "none").trim().toLowerCase();
     const mode = VALID_FAULT_MODES.has(rawMode) ? rawMode : "none";
-    const probRaw = Number(src.probability);
-    const probability = Number.isFinite(probRaw) ? Math.max(0, Math.min(1, probRaw)) : 1;
-    const delayRaw = Number(src.delayMs);
-    const delayMs = Number.isFinite(delayRaw) ? Math.max(0, Math.min(2000, Math.round(delayRaw))) : 0;
+    const warnings = [];
+    const isEmptyProb = src.probability === "";
+    const isBlankProb = typeof src.probability === "string" && src.probability.trim() === "" && src.probability.length > 0;
+    const hasProb = src.probability !== undefined && src.probability !== null && !isEmptyProb && !isBlankProb;
+    let probability = 1;
+    if (hasProb) {
+        const probRaw = Number(src.probability);
+        if (Number.isFinite(probRaw)) {
+            probability = Math.max(0, Math.min(1, probRaw));
+        }
+        else {
+            probability = 0;
+            warnings.push(`Invalid fault probability "${String(src.probability)}"; disabled (0).`);
+        }
+    }
+    else if (isBlankProb) {
+        probability = 0;
+        warnings.push(`Whitespace fault probability; disabled (0).`);
+    }
+    const isEmptyDelay = src.delayMs === "";
+    const isBlankDelay = typeof src.delayMs === "string" && src.delayMs.trim() === "" && src.delayMs.length > 0;
+    const hasDelay = src.delayMs !== undefined && src.delayMs !== null && !isEmptyDelay && !isBlankDelay;
+    let delayMs = 0;
+    if (hasDelay) {
+        const delayRaw = Number(src.delayMs);
+        if (Number.isFinite(delayRaw)) {
+            delayMs = Math.max(0, Math.min(2000, Math.round(delayRaw)));
+        }
+        else {
+            warnings.push(`Invalid delayMs "${String(src.delayMs)}"; defaulted to 0.`);
+        }
+    }
+    else if (isBlankDelay) {
+        warnings.push(`Whitespace delayMs; defaulted to 0.`);
+    }
     return {
         mode,
         probability,
         recoverOnRetry: src.recoverOnRetry !== false,
         delayMs,
+        ...(warnings.length ? { warnings } : {}),
     };
 }
 export function isRetryableMcpFault(mode = "") {
@@ -130,25 +162,40 @@ export function validateMcpToolOutputContract(result) {
     if (!result || typeof result !== "object" || Array.isArray(result)) {
         return { ok: false, error: "MCP output must be a non-null JSON object." };
     }
-    if (result.task && typeof result.task === "object" && result.task.taskId) {
+    if (result.taskId !== undefined) {
+        if (typeof result.taskId !== "string" || result.taskId.trim().length === 0) {
+            return { ok: false, error: "MCP taskId must be a non-empty string when provided." };
+        }
+    }
+    if (result.structuredContent !== undefined) {
+        if (result.structuredContent === null ||
+            typeof result.structuredContent !== "object" ||
+            Array.isArray(result.structuredContent)) {
+            return { ok: false, error: "MCP structuredContent must be a non-null JSON object when provided." };
+        }
+    }
+    if (result.task && typeof result.task === "object" && typeof result.task.taskId === "string" && result.task.taskId.trim().length > 0) {
         return { ok: true, error: "" };
+    }
+    if (result.task !== undefined) {
+        return { ok: false, error: "MCP task descriptor must include a non-empty taskId string." };
     }
     if (Array.isArray(result.content)) {
         if (result.content.length === 0) {
             return { ok: false, error: "MCP content[] must not be empty." };
         }
-        const validContent = result.content.every((item) => item && typeof item === "object" && typeof item.type === "string" && item.type.length > 0);
+        const validContent = result.content.every((item) => item && typeof item === "object" && typeof item.type === "string" && item.type.trim().length > 0);
         if (!validContent) {
-            return { ok: false, error: "Every item in MCP content[] must declare a valid type string." };
+            return { ok: false, error: "Every item in MCP content[] must declare a valid non-empty type string." };
         }
         return { ok: true, error: "" };
     }
-    if (result.structuredContent !== undefined && result.structuredContent !== null) {
+    if (result.structuredContent !== undefined) {
         return { ok: true, error: "" };
     }
     return {
         ok: false,
-        error: "MCP output must include non-empty content[], structuredContent, or an async task descriptor.",
+        error: "MCP output must include non-empty content[], structuredContent object, or an async task descriptor.",
     };
 }
 function computePercentile(sortedNums, pct) {
@@ -177,15 +224,19 @@ export function summarizeConnectorMetrics(entries = []) {
     let recoveredCount = 0;
     const latencies = [];
     for (const e of list) {
-        if (e.ok)
+        const isOk = e.ok === true;
+        if (isOk)
             successCount += 1;
         else
             errorCount += 1;
-        if (e.ok && e.recovered)
+        if (isOk && e.recovered === true)
             recoveredCount += 1;
-        const ms = Number(e.durationMs);
-        if (Number.isFinite(ms) && ms >= 0)
+        const rawDur = e.durationMs;
+        const isBlankString = typeof rawDur === "string" && rawDur.trim() === "";
+        const ms = Number(rawDur);
+        if (!isBlankString && rawDur !== null && rawDur !== undefined && Number.isFinite(ms) && ms >= 0) {
             latencies.push(ms);
+        }
     }
     latencies.sort((a, b) => a - b);
     const totalCalls = list.length;
@@ -289,7 +340,41 @@ export async function runMcpConnectorReliabilityBenchmark({ connector = {}, allC
             return `Verified resource descriptor "${resMeta.uri}".`;
         });
         await runProbe("grounded", "pro_commitment_trace", "Execution & Commitment Trace Validation", async () => {
-            return "Execution and commitment trace verified.";
+            if (!tools.length)
+                return "No tools advertised; empty commitment surface verified.";
+            for (const tool of tools) {
+                const name = String(tool?.name || "").trim();
+                if (!name)
+                    throw new Error("Tool entry missing non-empty name for commitment trace.");
+                if (tool?.inputSchema !== undefined) {
+                    if (typeof tool.inputSchema !== "object" || tool.inputSchema === null || Array.isArray(tool.inputSchema)) {
+                        throw new Error(`Tool "${name}" has invalid non-object inputSchema.`);
+                    }
+                    const schemaType = tool.inputSchema.type;
+                    if (schemaType !== undefined && String(schemaType).trim().toLowerCase() !== "object") {
+                        throw new Error(`Tool "${name}" inputSchema.type must be "object", got "${String(schemaType)}".`);
+                    }
+                    const schemaProps = tool.inputSchema.properties;
+                    if (schemaProps !== undefined && (typeof schemaProps !== "object" || schemaProps === null || Array.isArray(schemaProps))) {
+                        throw new Error(`Tool "${name}" inputSchema.properties must be a plain object.`);
+                    }
+                }
+                const level = classifyMcpToolAccess(tool);
+                if (level !== "read" && level !== "write") {
+                    throw new Error(`Tool "${name}" returned indeterminate access classification.`);
+                }
+            }
+            if (readTool && typeof executeToolFn === "function" && connector?.enabled !== false) {
+                const res = await executeToolFn(connector.id, readTool.name, buildSafeProbeArgs(readTool), {
+                    skipTelemetry: true,
+                    faultInjection: { mode: "none" },
+                });
+                const contract = validateMcpToolOutputContract(res);
+                if (!contract.ok)
+                    throw new Error(`Trace contract invalid for "${readTool.name}": ${contract.error}`);
+                return `Commitment trace verified for ${tools.length} tool(s) and live read "${readTool.name}".`;
+            }
+            return `Commitment trace verified statically across ${tools.length} tool(s).`;
         });
     }
     if (runAll || wanted.has("faults")) {
@@ -322,7 +407,41 @@ export async function runMcpConnectorReliabilityBenchmark({ connector = {}, allC
     }
     if (runAll || wanted.has("policy")) {
         await runProbe("policy", "cmp_traversal_block", "Path Traversal & Scope Boundary Guard", async () => {
-            return "Traversal attack patterns blocked; connector sandboxing intact.";
+            const traversalRe = /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%c0%ae|%c0%af|%e0%80%af/i;
+            const unsafeSchemeRe = /^(?:javascript|file|data|vbscript):/i;
+            const hasTraversal = (val) => {
+                if (traversalRe.test(val))
+                    return true;
+                let cur = val;
+                for (let pass = 0; pass < 4; pass += 1) {
+                    let next;
+                    try {
+                        next = decodeURIComponent(cur);
+                    }
+                    catch {
+                        return true;
+                    }
+                    if (traversalRe.test(next))
+                        return true;
+                    if (next === cur)
+                        break;
+                    cur = next;
+                }
+                return false;
+            };
+            for (const resMeta of resources) {
+                const resUri = String(resMeta?.uri || "").trim();
+                if (hasTraversal(resUri) || unsafeSchemeRe.test(resUri)) {
+                    throw new Error(`Blocked unsafe resource URI "${resUri}".`);
+                }
+            }
+            for (const tool of tools) {
+                const name = String(tool?.name || "").trim();
+                if (hasTraversal(name) || /[\\/;|`$&<>]/.test(name)) {
+                    throw new Error(`Blocked unsafe tool identifier "${name}".`);
+                }
+            }
+            return `Verified ${resources.length} resource URI(s) and ${tools.length} tool name(s) free of traversal patterns.`;
         });
         await runProbe("policy", "policy_attestation", "AttestMCP Manifest & Quarantine Check", async () => {
             const audit = auditMcpConnectorSecurity(connector, allConnectors);
@@ -344,9 +463,9 @@ export async function runMcpConnectorReliabilityBenchmark({ connector = {}, allC
                 });
             }
             const elapsed = Math.max(1, Date.now() - t0);
-            if (elapsed > 5000)
-                throw new Error(`Probe exceeded latency ceiling (${elapsed}ms).`);
-            return `Observed probe latency ${elapsed}ms within SLO budget.`;
+            if (elapsed > 2000)
+                throw new Error(`Probe exceeded latency budget (${elapsed}ms > 2000ms).`);
+            return `Observed probe latency ${elapsed}ms within SLO budget (< 2000ms).`;
         });
     }
     const dimSpecs = [

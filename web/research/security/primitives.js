@@ -194,6 +194,10 @@ function isPrivateIpv4Octets(a, b, c, d) {
         return true;
     if (a === 192 && b === 168)
         return true;
+    if (a === 198 && (b === 18 || b === 19))
+        return true;
+    if (a >= 224)
+        return true; // Multicast (224/4), reserved (240/4), broadcast (255.255.255.255)
     return false;
 }
 function parseIpv6Hextets(raw) {
@@ -286,6 +290,15 @@ export function isPrivateOrLocalHostname(rawHost = '') {
             return true;
         // Link-local (fe80::/10)
         if ((h[0] & 0xffc0) === 0xfe80)
+            return true;
+        // NAT64 well-known prefix (64:ff9b::/96)
+        if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0)
+            return true;
+        // 6to4 (2002::/16)
+        if (h[0] === 0x2002)
+            return true;
+        // Multicast (ff00::/8)
+        if ((h[0] & 0xff00) === 0xff00)
             return true;
     }
     return false;

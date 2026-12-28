@@ -518,10 +518,13 @@ export function registerMcpGovernanceRoutes(
                 ...(getWorkspaceSurfaceStateMap(tenant.workspaceId).get(matchedSurface.surfaceId) || {}),
               }
             : null;
+          const reqOrigin = String(req.headers.origin || '').trim()
+            || `${String(req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim()}://${String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim()}`;
           const out = renderMcpUiResourceToSrcdoc(matchedSurface || data, {
             uri: cleanUri,
             bridgeNonce,
             initialState: liveState,
+            parentOrigin: reqOrigin,
           });
           rendered = { ...(out as JsonRecord), bridgeNonce };
         }

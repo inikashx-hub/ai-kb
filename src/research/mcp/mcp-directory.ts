@@ -433,7 +433,9 @@ const CURATED_BY_PROVIDER = new Map(CURATED_MCP_DIRECTORY.map(item => [item.prov
 const CURATED_BY_CONNECTOR_ID = new Map(CURATED_MCP_DIRECTORY.map(item => [item.connectorId, item]));
 
 export function listCuratedDirectorySpecs() {
-  return CURATED_MCP_DIRECTORY.map(spec => ({ ...spec }));
+  return CURATED_MCP_DIRECTORY.map(spec =>
+    typeof structuredClone === 'function' ? structuredClone(spec) : JSON.parse(JSON.stringify(spec))
+  );
 }
 
 export function getCuratedDirectorySpec(providerOrConnectorId = '') {
@@ -487,6 +489,26 @@ export function getCuratedProviderEnvStatus(providerId = '', env: Record<string,
   };
 }
 
+function validateOAuthRedirectUri(rawRedirectUri = ''): { ok: boolean; url?: string; error?: string } {
+  const trimmed = String(rawRedirectUri || '').trim();
+  if (!trimmed) return { ok: false, error: 'redirectUri is required.' };
+  let u: URL;
+  try {
+    u = new URL(trimmed);
+  } catch {
+    return { ok: false, error: 'redirectUri must be a valid URL.' };
+  }
+  if (u.username || u.password) {
+    return { ok: false, error: 'redirectUri must not contain credentials.' };
+  }
+  const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const isLoopback = h === 'localhost' || h === '127.0.0.1' || h === '::1';
+  if (u.protocol === 'https:' || (u.protocol === 'http:' && isLoopback)) {
+    return { ok: true, url: u.toString() };
+  }
+  return { ok: false, error: 'redirectUri must use https:// (or http://localhost for local development).' };
+}
+
 export function buildProviderAuthorizeUrl(
   spec: any,
   { clientId = '', redirectUri = '', state = '' }: { clientId?: string; redirectUri?: string; state?: string } = {}
@@ -496,23 +518,41 @@ export function buildProviderAuthorizeUrl(
   if (!redirectUri) throw new Error('redirectUri is required.');
   if (!state) throw new Error('state is required.');
 
-  const params = new URLSearchParams({
-    client_id: String(clientId),
-    redirect_uri: String(redirectUri),
-    response_type: 'code',
-    state: String(state),
-  });
+  const authCheck = validateRemoteOAuthUrl(String(spec.authorizeUrl), { allowLocalhost: false });
+  if (!authCheck.ok || !authCheck.url) {
+    throw new Error(`Invalid provider authorizeUrl: ${authCheck.error || 'disallowed URL'}`);
+  }
+  const redirectCheck = validateOAuthRedirectUri(String(redirectUri));
+  if (!redirectCheck.ok || !redirectCheck.url) {
+    throw new Error(redirectCheck.error || 'Invalid redirectUri.');
+  }
+
+  const baseUrl = new URL(authCheck.url);
+  baseUrl.searchParams.set('client_id', String(clientId));
+  baseUrl.searchParams.set('redirect_uri', redirectCheck.url);
+  baseUrl.searchParams.set('response_type', 'code');
+  baseUrl.searchParams.set('state', String(state));
   if (Array.isArray(spec.scopes) && spec.scopes.length > 0) {
-    params.set('scope', spec.scopes.join(spec.scopeSeparator || ' '));
+    baseUrl.searchParams.set('scope', spec.scopes.join(spec.scopeSeparator || ' '));
   }
   if (spec.extraAuthorizeParams && typeof spec.extraAuthorizeParams === 'object') {
+    const reserved = new Set([
+      'client_id',
+      'redirect_uri',
+      'response_type',
+      'state',
+      'code_challenge',
+      'code_challenge_method',
+      'scope',
+    ]);
     for (const [k, v] of Object.entries(spec.extraAuthorizeParams)) {
+      if (reserved.has(String(k).trim().toLowerCase())) continue;
       if (v !== undefined && v !== null && String(v) !== '') {
-        params.set(k, String(v));
+        baseUrl.searchParams.set(k, String(v));
       }
     }
   }
-  return `${spec.authorizeUrl}?${params.toString()}`;
+  return baseUrl.toString();
 }
 
 export function normalizeCuratedTokenInput(providerId = '', body: any = {}) {
@@ -529,16 +569,13 @@ export function normalizeCuratedTokenInput(providerId = '', body: any = {}) {
     return { ok: false, error: 'Token cannot contain line breaks.' };
   }
   const executionMode = normalizeCuratedExecutionMode(raw.executionMode, spec.providerId);
-  const customEndpoint = String(raw.customEndpoint || '').trim();
+  let customEndpoint = String(raw.customEndpoint || '').trim();
   if (customEndpoint) {
-    try {
-      const parsed = new URL(customEndpoint);
-      if (parsed.protocol !== 'https:') {
-        return { ok: false, error: 'Custom remote MCP URL must use https://.' };
-      }
-    } catch {
-      return { ok: false, error: 'Custom remote MCP URL is invalid.' };
+    const endpointCheck = validateRemoteOAuthUrl(customEndpoint, { allowLocalhost: false });
+    if (!endpointCheck.ok || !endpointCheck.url) {
+      return { ok: false, error: endpointCheck.error || 'Custom remote MCP URL is invalid.' };
     }
+    customEndpoint = endpointCheck.url;
   }
   const writePolicy = raw.writePolicy === 'deny' ? 'deny' : 'ask';
   const enabledRoles = Array.isArray(raw.enabledRoles)
@@ -993,8 +1030,9 @@ export function parseMcpRegistryServerEntry(rawEntry: any = {}, { allowLocalhost
       if (!p || typeof p !== 'object') continue;
       const regType = String(p.registryType || p.registry_name || '').toLowerCase();
       const ident = String(p.identifier || p.name || '').trim();
-      if (!ident || /[;&|`$><\r\n]/.test(ident)) continue;
+      if (!ident || ident.startsWith('-') || /[;&|`$><\r\n\s]/.test(ident)) continue;
       if (regType === 'npm') {
+        if (!/^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*(?:@[a-z0-9._+-]+)?$/i.test(ident)) continue;
         command = 'npx';
         args = ['-y', ident];
         transport = 'stdio';
@@ -1002,6 +1040,7 @@ export function parseMcpRegistryServerEntry(rawEntry: any = {}, { allowLocalhost
         break;
       }
       if (regType === 'pypi' || regType === 'uv') {
+        if (!/^[a-z0-9][a-z0-9._-]*(?:==[a-z0-9._+-]+)?$/i.test(ident)) continue;
         command = 'uvx';
         args = [ident];
         transport = 'stdio';
@@ -1041,7 +1080,12 @@ export function parseMcpRegistryServerEntry(rawEntry: any = {}, { allowLocalhost
     oauthMode,
     oauth21Ready: oauthMode === 'oauth21_dcr',
     supportsDcr: oauthMode === 'oauth21_dcr',
-    websiteUrl: String(server.websiteUrl || server.repository?.url || '').trim(),
+    websiteUrl: (() => {
+      const candidate = String(server.websiteUrl || server.repository?.url || '').trim();
+      if (!candidate) return '';
+      const check = validateRemoteOAuthUrl(candidate, { allowLocalhost });
+      return check.ok && check.url ? check.url : '';
+    })(),
   };
 }
 
@@ -1166,11 +1210,11 @@ export function parseWwwAuthenticateResourceMetadata(headerValue = '') {
   const schemeMatch = raw.match(/^([A-Za-z0-9_-]+)\s+/);
   const scheme = schemeMatch ? schemeMatch[1] : '';
   const extractParam = (name: string) => {
-    const re = new RegExp(`${name}\\s*=\\s*"([^"]*)"`, 'i');
-    const m = raw.match(re);
+    const quotedRe = new RegExp(`(?:^|[\\s,])${name}\\s*=\\s*"([^"]*)"`, 'i');
+    const m = raw.match(quotedRe);
     if (m) return m[1];
-    const re2 = new RegExp(`${name}\\s*=\\s*([^,\\s]+)`, 'i');
-    const m2 = raw.match(re2);
+    const unquotedRe = new RegExp(`(?:^|[\\s,])${name}\\s*=\\s*([^,\\s]+)`, 'i');
+    const m2 = raw.match(unquotedRe);
     return m2 ? m2[1] : '';
   };
   return {
@@ -1182,7 +1226,15 @@ export function parseWwwAuthenticateResourceMetadata(headerValue = '') {
 }
 
 export function buildProtectedResourceWellKnownUrls(resourceUrl = ''): string[] {
-  const u = new URL(String(resourceUrl || ''));
+  const check = validateRemoteOAuthUrl(String(resourceUrl || ''), { allowLocalhost: true });
+  if (!check.ok || !check.url) return [];
+  let u: URL | null = null;
+  try {
+    u = new URL(check.url);
+  } catch {
+    u = null;
+  }
+  if (!u || (u.protocol !== 'https:' && u.protocol !== 'http:')) return [];
   const cleanPath = u.pathname && u.pathname !== '/' ? u.pathname.replace(/\/+$/, '') : '';
   const urls: string[] = [];
   if (cleanPath) {
@@ -1192,16 +1244,27 @@ export function buildProtectedResourceWellKnownUrls(resourceUrl = ''): string[] 
   return Array.from(new Set(urls));
 }
 
-export function normalizeProtectedResourceMetadata(raw: any = {}, fallbackResourceUrl = '') {
+export function normalizeProtectedResourceMetadata(
+  raw: any = {},
+  fallbackResourceUrl = '',
+  { allowLocalhost = false }: { allowLocalhost?: boolean } = {}
+) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const validateOpt = (val: unknown): string => {
+    const s = String(val || '').trim();
+    if (!s) return '';
+    const check = validateRemoteOAuthUrl(s, { allowLocalhost });
+    return check.ok && check.url ? check.url : '';
+  };
   const authServers = Array.isArray(src.authorization_servers)
-    ? src.authorization_servers.map((s: any) => String(s || '').trim()).filter(Boolean)
+    ? src.authorization_servers.map((s: any) => validateOpt(s)).filter(Boolean)
     : [];
   const scopesSupported = Array.isArray(src.scopes_supported)
     ? src.scopes_supported.map((s: any) => String(s || '').trim()).filter(Boolean)
     : [];
+  const resource = validateOpt(src.resource) || validateOpt(fallbackResourceUrl);
   return {
-    resource: String(src.resource || fallbackResourceUrl || '').trim(),
+    resource,
     resourceName: String(src.resource_name || src.name || '').trim(),
     authorizationServers: authServers,
     scopesSupported,
@@ -1210,7 +1273,15 @@ export function normalizeProtectedResourceMetadata(raw: any = {}, fallbackResour
 }
 
 export function buildAuthServerWellKnownUrls(issuerUrl = ''): string[] {
-  const u = new URL(String(issuerUrl || ''));
+  const check = validateRemoteOAuthUrl(String(issuerUrl || ''), { allowLocalhost: true });
+  if (!check.ok || !check.url) return [];
+  let u: URL | null = null;
+  try {
+    u = new URL(check.url);
+  } catch {
+    u = null;
+  }
+  if (!u || (u.protocol !== 'https:' && u.protocol !== 'http:')) return [];
   const cleanPath = u.pathname && u.pathname !== '/' ? u.pathname.replace(/\/+$/, '') : '';
   const urls: string[] = [];
   if (cleanPath) {
@@ -1224,8 +1295,29 @@ export function buildAuthServerWellKnownUrls(issuerUrl = ''): string[] {
   return Array.from(new Set(urls));
 }
 
-export function normalizeAuthorizationServerMetadata(raw: any = {}, issuerFallback = '') {
+export function normalizeAuthorizationServerMetadata(
+  raw: any = {},
+  issuerFallback = '',
+  { allowLocalhost = false }: { allowLocalhost?: boolean } = {}
+) {
   const src = raw && typeof raw === 'object' ? raw : {};
+  const validateOpt = (val: unknown, stripBareOriginSlash = false): string => {
+    const s = String(val || '').trim();
+    if (!s) return '';
+    const check = validateRemoteOAuthUrl(s, { allowLocalhost });
+    if (!check.ok || !check.url) return '';
+    if (stripBareOriginSlash && !s.endsWith('/')) {
+      try {
+        const parsed = new URL(check.url);
+        if (parsed.pathname === '/' && !parsed.search && !parsed.hash) {
+          return parsed.origin;
+        }
+      } catch {
+        return check.url;
+      }
+    }
+    return check.url;
+  };
   const codeChallengeMethodsSupported = Array.isArray(src.code_challenge_methods_supported)
     ? src.code_challenge_methods_supported.map(String)
     : ['S256'];
@@ -1233,10 +1325,10 @@ export function normalizeAuthorizationServerMetadata(raw: any = {}, issuerFallba
     ? src.token_endpoint_auth_methods_supported.map(String)
     : ['none'];
   return {
-    issuer: String(src.issuer || issuerFallback || '').trim(),
-    authorizationEndpoint: String(src.authorization_endpoint || '').trim(),
-    tokenEndpoint: String(src.token_endpoint || '').trim(),
-    registrationEndpoint: String(src.registration_endpoint || '').trim(),
+    issuer: validateOpt(src.issuer, true) || validateOpt(issuerFallback, true),
+    authorizationEndpoint: validateOpt(src.authorization_endpoint),
+    tokenEndpoint: validateOpt(src.token_endpoint),
+    registrationEndpoint: validateOpt(src.registration_endpoint),
     scopesSupported: Array.isArray(src.scopes_supported) ? src.scopes_supported.map(String) : [],
     tokenEndpointAuthMethodsSupported,
     codeChallengeMethodsSupported,
@@ -1258,15 +1350,29 @@ export function buildDynamicClientRegistrationRequest({
   scopes?: string[] | string;
   tokenEndpointAuthMethod?: string;
 } = {}) {
+  const cleanRedirectUri = String(redirectUri || '').trim();
+  if (cleanRedirectUri) {
+    const rCheck = validateRemoteOAuthUrl(cleanRedirectUri, { allowLocalhost: true });
+    if (!rCheck.ok) {
+      throw new Error(`Invalid redirectUri: ${rCheck.error || 'unsafe URL'}`);
+    }
+  }
+  const cleanClientUri = String(clientUri || '').trim();
+  if (cleanClientUri) {
+    const cCheck = validateRemoteOAuthUrl(cleanClientUri, { allowLocalhost: false });
+    if (!cCheck.ok) {
+      throw new Error(`Invalid clientUri: ${cCheck.error || 'unsafe URL'}`);
+    }
+  }
   const scopeStr = Array.isArray(scopes) ? scopes.filter(Boolean).join(' ') : String(scopes || '').trim();
   const payload: Record<string, any> = {
     client_name: String(clientName || 'AI Workspace MCP Client').slice(0, 120),
-    redirect_uris: redirectUri ? [String(redirectUri)] : [],
+    redirect_uris: cleanRedirectUri ? [cleanRedirectUri] : [],
     grant_types: ['authorization_code', 'refresh_token'],
     response_types: ['code'],
     token_endpoint_auth_method: String(tokenEndpointAuthMethod || 'none'),
   };
-  if (clientUri) payload.client_uri = String(clientUri);
+  if (cleanClientUri) payload.client_uri = cleanClientUri;
   if (scopeStr) payload.scope = scopeStr;
   return payload;
 }
@@ -1277,12 +1383,20 @@ export function validateDynamicClientRegistrationResponse(json: any = {}) {
   if (!clientId) {
     return { ok: false, error: 'Dynamic Client Registration response missing client_id.' };
   }
+  let clientSecretExpiresAt = 0;
+  if (src.client_secret_expires_at !== undefined && src.client_secret_expires_at !== null && src.client_secret_expires_at !== '') {
+    const exp = Number(src.client_secret_expires_at);
+    if (!Number.isFinite(exp) || exp < 0) {
+      return { ok: false, error: 'Dynamic Client Registration response has invalid client_secret_expires_at.' };
+    }
+    clientSecretExpiresAt = Math.floor(exp);
+  }
   return {
     ok: true,
     clientId,
     clientSecret: String(src.client_secret || '').trim(),
     tokenEndpointAuthMethod: String(src.token_endpoint_auth_method || (src.client_secret ? 'client_secret_post' : 'none')).trim(),
-    clientSecretExpiresAt: Number(src.client_secret_expires_at || 0) || 0,
+    clientSecretExpiresAt,
   };
 }
 
@@ -1305,16 +1419,40 @@ export function buildOAuth21AuthorizeUrl({
   resource?: string;
   scopes?: string[] | string;
 } = {}): string {
-  const url = new URL(String(authorizationEndpoint));
+  const cleanClientId = String(clientId || '').trim();
+  if (!cleanClientId) {
+    throw new Error('clientId is required.');
+  }
+  const authCheck = validateRemoteOAuthUrl(String(authorizationEndpoint), { allowLocalhost: false });
+  if (!authCheck.ok || !authCheck.url) {
+    throw new Error(`Invalid authorizationEndpoint: ${authCheck.error || 'disallowed URL'}`);
+  }
+  const url = new URL(authCheck.url);
   url.searchParams.set('response_type', 'code');
-  url.searchParams.set('client_id', String(clientId));
-  if (redirectUri) url.searchParams.set('redirect_uri', String(redirectUri));
+  url.searchParams.set('client_id', cleanClientId);
+  if (redirectUri) {
+    const redirectCheck = validateOAuthRedirectUri(String(redirectUri));
+    if (!redirectCheck.ok || !redirectCheck.url) {
+      throw new Error(redirectCheck.error || 'Invalid redirectUri.');
+    }
+    url.searchParams.set('redirect_uri', redirectCheck.url);
+  }
   if (state) url.searchParams.set('state', String(state));
   if (codeChallenge) {
+    const method = String(codeChallengeMethod || 'S256').trim();
+    if (method !== 'S256') {
+      throw new Error(`Unsupported code_challenge_method "${method}". OAuth 2.1 requires S256.`);
+    }
     url.searchParams.set('code_challenge', String(codeChallenge));
-    url.searchParams.set('code_challenge_method', String(codeChallengeMethod || 'S256'));
+    url.searchParams.set('code_challenge_method', 'S256');
   }
-  if (resource) url.searchParams.set('resource', String(resource));
+  if (resource) {
+    const resourceCheck = validateRemoteOAuthUrl(String(resource), { allowLocalhost: false });
+    if (!resourceCheck.ok || !resourceCheck.url) {
+      throw new Error(`Invalid OAuth resource URI: ${resourceCheck.error || 'disallowed URL'}`);
+    }
+    url.searchParams.set('resource', resourceCheck.url);
+  }
   const scopeStr = Array.isArray(scopes) ? scopes.filter(Boolean).join(' ') : String(scopes || '').trim();
   if (scopeStr) url.searchParams.set('scope', scopeStr);
   return url.toString();

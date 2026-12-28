@@ -13,6 +13,7 @@ export declare function normalizeFaultInjectionConfig(cfg?: any): {
     probability: number;
     recoverOnRetry: boolean;
     delayMs: number;
+    warnings?: string[] | undefined;
 };
 export declare function isRetryableMcpFault(mode?: string): boolean;
 export declare function evaluateInjectedMcpFault(faultCfg?: any, attempt?: number): {

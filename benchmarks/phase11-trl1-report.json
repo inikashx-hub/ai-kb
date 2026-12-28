@@ -1,0 +1,1257 @@
+{
+  "phase": "Phase 11",
+  "title": "MCP Routing, Discovery & Directory",
+  "trl": "TRL-1",
+  "generatedAt": "2026-12-28T03:50:17.606Z",
+  "totals": {
+    "modules": 10,
+    "lines": 8148,
+    "bytes": 299919,
+    "anyCount": 204,
+    "catchTotal": 9,
+    "emptyCatch": 2,
+    "loggedCatch": 0,
+    "handledCatch": 3,
+    "silentCatch": 4,
+    "runtimeInboundRefs": 24
+  },
+  "barrelAudit": {
+    "mcpIndexExports": 342,
+    "mcpCoreExports": 66,
+    "agentsIndexExports": 334,
+    "agentsSiblingFiles": 37,
+    "agentsReexportedFiles": 19,
+    "agentsMissingFiles": [
+      "agent-approval-gate",
+      "agent-preference-forks",
+      "agent-prompt-runtime",
+      "cascade-routers",
+      "dtoc-placeholders",
+      "gemini-usage",
+      "harness-helpers",
+      "harness-plan-cache",
+      "harness-state-helpers",
+      "harness-types",
+      "loop-compaction",
+      "pilot-bandit-router",
+      "proactivity-evpi",
+      "proactivity-friction-queues",
+      "proactivity-signals",
+      "proactivity-triage",
+      "provider-escalation",
+      "router-r1-cscr"
+    ],
+    "agentsDuplicateReexports": [
+      "run-state (2x)",
+      "gemini-cascade (2x)"
+    ],
+    "missingMcpFromIndex": [
+      "mcp-routing"
+    ],
+    "missingMcpFromCore": [
+      "mcp-routing"
+    ]
+  },
+  "metrics": [
+    {
+      "module": "mcp-directory",
+      "path": "src/research/mcp/mcp-directory.ts",
+      "role": "implementation",
+      "lines": 1347,
+      "bytes": 50076,
+      "anyCount": 20,
+      "catchTotal": 2,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 2,
+      "silentCatch": 0,
+      "exportedDecls": 32,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inMcpIndex": true,
+      "inMcpCore": false,
+      "runtimeInboundRefs": 5
+    },
+    {
+      "module": "mcp-discovery",
+      "path": "src/research/mcp/mcp-discovery.ts",
+      "role": "implementation",
+      "lines": 1415,
+      "bytes": 52135,
+      "anyCount": 56,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 12,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inMcpIndex": true,
+      "inMcpCore": true,
+      "runtimeInboundRefs": 2
+    },
+    {
+      "module": "mcp-routing",
+      "path": "src/research/mcp/mcp-routing.ts",
+      "role": "implementation",
+      "lines": 653,
+      "bytes": 24542,
+      "anyCount": 30,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 6,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inMcpIndex": false,
+      "inMcpCore": false,
+      "runtimeInboundRefs": 0
+    },
+    {
+      "module": "mcp-ecosystem-routing",
+      "path": "src/research/mcp/mcp-ecosystem-routing.ts",
+      "role": "implementation",
+      "lines": 799,
+      "bytes": 28390,
+      "anyCount": 0,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 12,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inMcpIndex": true,
+      "inMcpCore": true,
+      "runtimeInboundRefs": 1
+    },
+    {
+      "module": "mcp-automcp",
+      "path": "src/research/mcp/mcp-automcp.ts",
+      "role": "implementation",
+      "lines": 1374,
+      "bytes": 50667,
+      "anyCount": 29,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 1,
+      "silentCatch": 0,
+      "exportedDecls": 19,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inMcpIndex": true,
+      "inMcpCore": true,
+      "runtimeInboundRefs": 3
+    },
+    {
+      "module": "mcp-reverse-primitives",
+      "path": "src/research/mcp/mcp-reverse-primitives.ts",
+      "role": "implementation",
+      "lines": 1125,
+      "bytes": 39606,
+      "anyCount": 24,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 27,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inMcpIndex": true,
+      "inMcpCore": false,
+      "runtimeInboundRefs": 5
+    },
+    {
+      "module": "mcp-design",
+      "path": "src/research/mcp/mcp-design.ts",
+      "role": "implementation",
+      "lines": 386,
+      "bytes": 16416,
+      "anyCount": 18,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 6,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inMcpIndex": true,
+      "inMcpCore": false,
+      "runtimeInboundRefs": 3
+    },
+    {
+      "module": "mcp-eval",
+      "path": "src/research/mcp/mcp-eval.ts",
+      "role": "implementation",
+      "lines": 421,
+      "bytes": 15562,
+      "anyCount": 19,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 8,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inMcpIndex": true,
+      "inMcpCore": false,
+      "runtimeInboundRefs": 3
+    },
+    {
+      "module": "mcp-apps-ui",
+      "path": "src/research/mcp/mcp-apps-ui.ts",
+      "role": "implementation",
+      "lines": 574,
+      "bytes": 20869,
+      "anyCount": 8,
+      "catchTotal": 2,
+      "emptyCatch": 2,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 12,
+      "reexports": 1,
+      "hasNodeImport": false,
+      "inMcpIndex": true,
+      "inMcpCore": false,
+      "runtimeInboundRefs": 2
+    },
+    {
+      "module": "agents (barrel)",
+      "path": "src/research/agents/index.ts",
+      "role": "barrel",
+      "lines": 54,
+      "bytes": 1656,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 0,
+      "reexports": 21,
+      "hasNodeImport": false,
+      "inMcpIndex": false,
+      "inMcpCore": false,
+      "runtimeInboundRefs": 0
+    }
+  ],
+  "benchmarks": [
+    {
+      "label": "mcp-directory: parseMcpRegistryServerEntry",
+      "iters": 2000,
+      "totalMs": 19.8437,
+      "avgUs": 9.92,
+      "avgMs": 0.0099,
+      "heapDeltaKb": 6214.5
+    },
+    {
+      "label": "mcp-directory: filterMcpMarketplace(16 items)",
+      "iters": 3000,
+      "totalMs": 22.9873,
+      "avgUs": 7.66,
+      "avgMs": 0.0077,
+      "heapDeltaKb": 1697.97
+    },
+    {
+      "label": "mcp-directory: validateRemoteOAuthUrl",
+      "iters": 4000,
+      "totalMs": 10.1612,
+      "avgUs": 2.54,
+      "avgMs": 0.0025,
+      "heapDeltaKb": 3471.82
+    },
+    {
+      "label": "mcp-directory: buildCuratedDirectoryStatusList",
+      "iters": 3000,
+      "totalMs": 27.3955,
+      "avgUs": 9.13,
+      "avgMs": 0.0091,
+      "heapDeltaKb": -3024.82
+    },
+    {
+      "label": "mcp-discovery: computeMcpToolLexicalFloor",
+      "iters": 5000,
+      "totalMs": 29.0911,
+      "avgUs": 5.82,
+      "avgMs": 0.0058,
+      "heapDeltaKb": 2343.66
+    },
+    {
+      "label": "mcp-discovery: scoreBm25Documents(40 docs)",
+      "iters": 300,
+      "totalMs": 378.8443,
+      "avgUs": 1262.81,
+      "avgMs": 1.2628,
+      "heapDeltaKb": -4528.37
+    },
+    {
+      "label": "mcp-discovery: buildMcpGeminiToolDeclarations(20 conns)",
+      "iters": 120,
+      "totalMs": 526.6502,
+      "avgUs": 4388.75,
+      "avgMs": 4.3888,
+      "heapDeltaKb": -9559.68
+    },
+    {
+      "label": "mcp-routing: retrieveMcpToolsForIntent(20 conns)",
+      "iters": 100,
+      "totalMs": 797.56,
+      "avgUs": 7975.6,
+      "avgMs": 7.9756,
+      "heapDeltaKb": 4769.14
+    },
+    {
+      "label": "mcp-ecosystem-routing: retrieveMcpToolsForIntent(20)",
+      "iters": 100,
+      "totalMs": 828.4739,
+      "avgUs": 8284.74,
+      "avgMs": 8.2847,
+      "heapDeltaKb": 3355.23
+    },
+    {
+      "label": "mcp-ecosystem-routing: analyzeMcpEcosystem(5 conns)",
+      "iters": 200,
+      "totalMs": 1564.6198,
+      "avgUs": 7823.1,
+      "avgMs": 7.8231,
+      "heapDeltaKb": -4884.83
+    },
+    {
+      "label": "mcp-ecosystem-routing: diffScaleMcpConnectorManifest",
+      "iters": 3000,
+      "totalMs": 34.7992,
+      "avgUs": 11.6,
+      "avgMs": 0.0116,
+      "heapDeltaKb": -538.6
+    },
+    {
+      "label": "mcp-automcp: pruneAndRepairJsonSchema",
+      "iters": 3000,
+      "totalMs": 33.3065,
+      "avgUs": 11.1,
+      "avgMs": 0.0111,
+      "heapDeltaKb": 990.6
+    },
+    {
+      "label": "mcp-automcp: deriveMcpToolsFromOpenApiSpec",
+      "iters": 1000,
+      "totalMs": 51.0865,
+      "avgUs": 51.09,
+      "avgMs": 0.0511,
+      "heapDeltaKb": 9112.52
+    },
+    {
+      "label": "mcp-automcp: buildExpressOpenApiSpec",
+      "iters": 800,
+      "totalMs": 29.9557,
+      "avgUs": 37.44,
+      "avgMs": 0.0374,
+      "heapDeltaKb": 4162.77
+    },
+    {
+      "label": "mcp-reverse-primitives: parseReverseJsonRpcEnvelope",
+      "iters": 5000,
+      "totalMs": 7.4654,
+      "avgUs": 1.49,
+      "avgMs": 0.0015,
+      "heapDeltaKb": -15120.58
+    },
+    {
+      "label": "mcp-reverse-primitives: validateElicitationResponse",
+      "iters": 4000,
+      "totalMs": 7.1931,
+      "avgUs": 1.8,
+      "avgMs": 0.0018,
+      "heapDeltaKb": 5657.21
+    },
+    {
+      "label": "mcp-reverse-primitives: normalizeSamplingRequest",
+      "iters": 1000,
+      "totalMs": 6.7903,
+      "avgUs": 6.79,
+      "avgMs": 0.0068,
+      "heapDeltaKb": 2756.57
+    },
+    {
+      "label": "mcp-design: analyzeMcpInterfaceDesign(4 tools)",
+      "iters": 800,
+      "totalMs": 22.4951,
+      "avgUs": 28.12,
+      "avgMs": 0.0281,
+      "heapDeltaKb": -4601.59
+    },
+    {
+      "label": "mcp-design: auditMcpToolDesignSmells",
+      "iters": 2000,
+      "totalMs": 7.2272,
+      "avgUs": 3.61,
+      "avgMs": 0.0036,
+      "heapDeltaKb": 4710.85
+    },
+    {
+      "label": "mcp-eval: evaluateInjectedMcpFault(transient_503)",
+      "iters": 5000,
+      "totalMs": 5.0071,
+      "avgUs": 1,
+      "avgMs": 0.001,
+      "heapDeltaKb": 2096.78
+    },
+    {
+      "label": "mcp-eval: summarizeConnectorMetrics(20 calls)",
+      "iters": 3000,
+      "totalMs": 19.4325,
+      "avgUs": 6.48,
+      "avgMs": 0.0065,
+      "heapDeltaKb": -3185.44
+    },
+    {
+      "label": "mcp-apps-ui: compileMcpWebSurfaceTools(2 surfaces)",
+      "iters": 2000,
+      "totalMs": 59.1272,
+      "avgUs": 29.56,
+      "avgMs": 0.0296,
+      "heapDeltaKb": -8420.65
+    },
+    {
+      "label": "mcp-apps-ui: renderMcpUiResourceToSrcdoc",
+      "iters": 1500,
+      "totalMs": 40.4225,
+      "avgUs": 26.95,
+      "avgMs": 0.0269,
+      "heapDeltaKb": -16234.92
+    }
+  ],
+  "probeSummary": {
+    "totalProbes": 61,
+    "defectProbes": 51,
+    "triggeredDefects": 47,
+    "positiveChecks": 10,
+    "positivePassed": 9,
+    "severityCounts": {
+      "P0": 1,
+      "P1": 13,
+      "P2": 33,
+      "P3": 0
+    }
+  },
+  "probes": [
+    {
+      "id": "DR-01",
+      "module": "mcp-directory",
+      "category": "security",
+      "severity": "P1",
+      "title": "normalizeCuratedTokenInput skips SSRF/private-host and URL-credential checks on customEndpoint",
+      "triggered": true,
+      "evidence": "acceptedCustomEndpoints=[\"https://127.0.0.1/mcp\",\"https://169.254.169.254/latest\",\"https://user:pass@evil.test/mcp\"]"
+    },
+    {
+      "id": "DR-02",
+      "module": "mcp-directory",
+      "category": "security",
+      "severity": "P1",
+      "title": "buildOAuth21AuthorizeUrl & buildProviderAuthorizeUrl accept javascript: and non-HTTPS endpoint/redirect URLs",
+      "triggered": true,
+      "evidence": "oauth21=\"javascript:alert(1)?response_type=code&client_id=cid&redirec\", provider=\"javascript:alert(2)?client_id=cid&redirect_uri=javascript%3A\""
+    },
+    {
+      "id": "DR-03",
+      "module": "mcp-directory",
+      "category": "security",
+      "severity": "P1",
+      "title": "parseMcpRegistryServerEntry permits leading-dash npm flags (npx arg injection) and validateRemoteOAuthUrl allows IPv4-mapped IPv6 / CGNAT / ::",
+      "triggered": true,
+      "evidence": "flagArgs=[\"-y\",\"--registry=https://evil.example/pkg\"], acceptedUrls=[]"
+    },
+    {
+      "id": "DR-04",
+      "module": "mcp-directory",
+      "category": "contract",
+      "severity": "P2",
+      "title": "normalizeAuthorizationServerMetadata & normalizeProtectedResourceMetadata do not validate URL schemes or block private hosts",
+      "triggered": true,
+      "evidence": "tokenEndpoint=\"javascript:evil()\", authServers=[\"http://127.0.0.1:9999\"]"
+    },
+    {
+      "id": "DR-05",
+      "module": "mcp-directory",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "parseWwwAuthenticateResourceMetadata lacks param boundary anchor (matches my_scope as scope)",
+      "triggered": true,
+      "evidence": "parsed={\"scheme\":\"Bearer\",\"resourceMetadataUrl\":\"https://a.test/rm\",\"scope\":\"wrong_val\",\"error\":\"\"}"
+    },
+    {
+      "id": "DR-06",
+      "module": "mcp-directory",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "listCuratedDirectorySpecs returns shallow clones (nested scopes/tools mutate global catalog) and buildProtectedResourceWellKnownUrls throws on invalid URL",
+      "triggered": true,
+      "evidence": "globalScopePoisoned=true, wellKnownThrew=\"Invalid URL\""
+    },
+    {
+      "id": "DR-07",
+      "module": "mcp-directory",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive check: PKCE S256 generates verifier/challenge, validateRemoteOAuthUrl blocks http loopback by default, category aliases work",
+      "triggered": false,
+      "evidence": "pkceLen=43, method=S256, loopbackBlocked=true, dbMatches=6"
+    },
+    {
+      "id": "DS-01",
+      "module": "mcp-discovery",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "computeMcpToolLexicalFloor promotes generic 1-word tools (\"read\", \"list\", \"data\") with exact_id floor score 10.5 on ordinary prose",
+      "triggered": true,
+      "evidence": "query=\"please read the latest notes\", tool=\"read\" -> {\"exactMatch\":true,\"exactMatchTier\":\"exact_id\",\"lexicalFloorApplied\":true,\"lexicalFloorScore\":10.5,\"matchedNameTokens\":1}"
+    },
+    {
+      "id": "DS-02",
+      "module": "mcp-discovery",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "computeCosineSimilarity returns NaN on Infinity vectors and clamps anti-correlated (-1) vectors to 0",
+      "triggered": true,
+      "evidence": "cos(Inf,1)=NaN, cos([1,0],[-1,0])=0"
+    },
+    {
+      "id": "DS-03",
+      "module": "mcp-discovery",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "scoreBm25Documents strips non-ASCII Unicode letters (zeroing Indic matches) and mixes expanded synonyms into matchedTerms",
+      "triggered": true,
+      "evidence": "unicodeScore=0, synonymMatchedTerms=[\"email\",\"thread\"]"
+    },
+    {
+      "id": "DS-04",
+      "module": "mcp-discovery",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "prependConciseSchemaConstraintHint skips safety hints if untrusted description starts with \"Constraints:\", and compact hint truncates mid-JSON",
+      "triggered": true,
+      "evidence": "hintBypassed=true, compactHint=\"Constraints: read-only; req=[repository_owner_identifier:str,target_branch_reference_name:str] |\""
+    },
+    {
+      "id": "DS-05",
+      "module": "mcp-discovery",
+      "category": "security",
+      "severity": "P2",
+      "title": "buildMcpGeminiToolDeclarations single-pass regex tag strip allows reconstructed <system> tag from nested <sys<system>tem>",
+      "triggered": false,
+      "evidence": "sanitizedDesc=\"\""
+    },
+    {
+      "id": "DS-06",
+      "module": "mcp-discovery",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "selectCoarseMcpConnectorsDetailed uses id-only Set for skippedSites (hiding duplicate-ID connectors) and maxExternalTools=0 diverges static vs adaptive",
+      "triggered": true,
+      "evidence": "staticZero=0, ragZero=1, dupSkipped=0"
+    },
+    {
+      "id": "DS-07",
+      "module": "mcp-discovery",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive check: role=\"side\" receives 0 tools, lazySchemas emits compact stubs, exact lexical rescue ranks target tool",
+      "triggered": true,
+      "evidence": "sideTools=0, hasLazyStub=false, topExact=true"
+    },
+    {
+      "id": "RT-01",
+      "module": "mcp-routing",
+      "category": "security",
+      "severity": "P1",
+      "title": "retrieveMcpToolsForIntent silently coerces unknown role (\"guest_untrusted\") to \"worker\" instead of failing closed",
+      "triggered": true,
+      "evidence": "inputRole=\"guest_untrusted\" -> resolvedRole=\"worker\", tools=4"
+    },
+    {
+      "id": "RT-02",
+      "module": "mcp-routing",
+      "category": "architecture",
+      "severity": "P2",
+      "title": "mcp-routing.ts duplicates mcp-ecosystem-routing.ts (652 LOC dead parallel copy with 0 runtime inbound refs)",
+      "triggered": true,
+      "evidence": "runtimeInboundRefs=0, legacyExports=5, ecosystemRoutingExports=5"
+    },
+    {
+      "id": "RT-03",
+      "module": "mcp-routing",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "analyzeMcpEcosystem slices transitionEdges to 24 BEFORE sorting by transitionCount (drops hottest edges)",
+      "triggered": true,
+      "evidence": "hotEdge(count=999, idx=29) present=false, topCount=1"
+    },
+    {
+      "id": "RT-04",
+      "module": "mcp-routing",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "analyzeMcpEcosystem counts disabled connectors (enabled: false) in delegation.coordinatorTools and workerTools",
+      "triggered": true,
+      "evidence": "enabledConnectors=0, delegation={\"sideThreadExternalTools\":0,\"coordinatorTools\":2,\"workerTools\":2}"
+    },
+    {
+      "id": "RT-05",
+      "module": "mcp-routing",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "Large-fleet (>80 tools) overlap detector skips collisions by display name instead of connector ID",
+      "triggered": true,
+      "evidence": "totalTools=88, collisionsDetected=0"
+    },
+    {
+      "id": "RT-06",
+      "module": "mcp-routing",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "Large-fleet (>64 tools) fast path estimates flatTokens from lazy stub declarations, understating baseline & savings",
+      "triggered": false,
+      "evidence": "flatTokens(full)=9360 vs flatTokens(lazy)=9360"
+    },
+    {
+      "id": "RT-07",
+      "module": "mcp-routing",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive check: role=\"side\" isolated cleanly and diffScaleMcpConnectorManifest detects added/removed/changed tools",
+      "triggered": false,
+      "evidence": "sideCount=0, diff={\"addedTools\":[\"c\"],\"removedTools\":[\"b\"],\"changedTools\":[\"a\"],\"hasChanges\":true}"
+    },
+    {
+      "id": "ER-01",
+      "module": "mcp-ecosystem-routing",
+      "category": "security",
+      "severity": "P1",
+      "title": "retrieveMcpToolsForIntent coerces unknown role (\"unknown_role\") to \"worker\" instead of failing closed",
+      "triggered": true,
+      "evidence": "inputRole=\"unknown_role\" -> resolvedRole=\"worker\", tools=4"
+    },
+    {
+      "id": "ER-02",
+      "module": "mcp-ecosystem-routing",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "analyzeMcpEcosystem slices transitionEdges to 24 BEFORE sorting by transitionCount (same drift as mcp-routing.ts)",
+      "triggered": true,
+      "evidence": "hotEdgePresent=false"
+    },
+    {
+      "id": "ER-03",
+      "module": "mcp-ecosystem-routing",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "analyzeMcpEcosystem counts disabled tools in delegation metrics and misses >80-tool collisions sharing display name",
+      "triggered": true,
+      "evidence": "disabledCoordTools=2, sharedNameCollisions=0"
+    },
+    {
+      "id": "ER-04",
+      "module": "mcp-ecosystem-routing",
+      "category": "contract",
+      "severity": "P2",
+      "title": "buildScaleMcpSyncLedger computes autoSynced via nullish coalescing over boolean false (ignores lastSyncedAt when builtIn=false)",
+      "triggered": true,
+      "evidence": "entry={\"syncStatus\":\"synced\",\"autoSynced\":false}"
+    },
+    {
+      "id": "ER-05",
+      "module": "mcp-ecosystem-routing",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "normalizeEcosystemRoutingConfig parses partial numeric strings (\"3abc\" -> 3) and silently falls back invalid mode to static_all",
+      "triggered": true,
+      "evidence": "normalized={\"mode\":\"static_all\",\"topK\":3,\"coarseSiteLimit\":24}"
+    },
+    {
+      "id": "ER-06",
+      "module": "mcp-ecosystem-routing",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive check: routing clamps topK (1..16) & coarseSiteLimit (1..24); small-fleet exact collision detection works",
+      "triggered": false,
+      "evidence": "clamped={\"topK\":16,\"coarseSiteLimit\":1}, collisions=1"
+    },
+    {
+      "id": "AM-01",
+      "module": "mcp-automcp",
+      "category": "security",
+      "severity": "P1",
+      "title": "deriveMcpToolsFromOpenApiSpec accepts unvalidated baseUrl (SSRF metadata URLs / javascript: schemes)",
+      "triggered": true,
+      "evidence": "ok=true, baseUrl=\"http://169.254.169.254/latest/meta-data\""
+    },
+    {
+      "id": "AM-02",
+      "module": "mcp-automcp",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "pruneAndRepairJsonSchema drops prunable :orgId from properties/required while leaving unfillable :orgId in pathTemplate",
+      "triggered": true,
+      "evidence": "pathTemplate=\"/api/orgs/:orgId/items\", props=[]"
+    },
+    {
+      "id": "AM-03",
+      "module": "mcp-automcp",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "pruneAndRepairJsonSchema silently drops properties beyond index 40 including required field_44",
+      "triggered": true,
+      "evidence": "propCount=40, required=[]"
+    },
+    {
+      "id": "AM-04",
+      "module": "mcp-automcp",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "deriveMcpToolsFromOpenApiSpec drops non-object (array/allOf) requestBody schemas and normalizeMcpPromptDefinitions drops punctuation-only required args",
+      "triggered": false,
+      "evidence": "batchProps={}, promptArgs=[{\"name\":\"_\",\"description\":\"!!!\",\"required\":true}]"
+    },
+    {
+      "id": "AM-05",
+      "module": "mcp-automcp",
+      "category": "contract",
+      "severity": "P2",
+      "title": "resolveMcpPromptGet reads prototype property ({{toString}}) from args object instead of Object.hasOwn",
+      "triggered": true,
+      "evidence": "rendered=\"Hello function toString() { [native code] }\""
+    },
+    {
+      "id": "AM-06",
+      "module": "mcp-automcp",
+      "category": "contract",
+      "severity": "P2",
+      "title": "deriveMcpToolsFromExpressRoutes passes negative maxTools directly to slice(0, -1) (returns N-1 tools instead of 0)",
+      "triggered": true,
+      "evidence": "inputRoutes=3, maxTools=-1 -> toolsReturned=2"
+    },
+    {
+      "id": "AM-07",
+      "module": "mcp-automcp",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive check: invalid JSON rejected, authToken pruned, CR/LF stripped in prompt rendering",
+      "triggered": false,
+      "evidence": "badJsonRejected=true, pruned=[\"authToken\"], rendered=\"Q=hello  world\""
+    },
+    {
+      "id": "RP-01",
+      "module": "mcp-reverse-primitives",
+      "category": "security",
+      "severity": "P1",
+      "title": "normalizeReverseElicitationParams accepts arbitrary external callbackUrl when connector lacks origin",
+      "triggered": true,
+      "evidence": "callbackUrl=\"https://evil.example/steal\""
+    },
+    {
+      "id": "RP-02",
+      "module": "mcp-reverse-primitives",
+      "category": "security",
+      "severity": "P1",
+      "title": "matchResourcePattern allows global \"*\" wildcard and prefix-matches path traversal (\"webmcp://site/../other/secret\")",
+      "triggered": true,
+      "evidence": "wildcardMatch=true, traversalMatch=true"
+    },
+    {
+      "id": "RP-03",
+      "module": "mcp-reverse-primitives",
+      "category": "security",
+      "severity": "P1",
+      "title": "buildOriginIsolatedSamplingPrompt fails to escape </untrusted-mcp-sampling> in message text (tag breakout)",
+      "triggered": true,
+      "evidence": "closingTagCount=2, snippet=\"<untrusted-mcp-sampling origin=\"https://mcp.github-0.example.com/mcp\" connector=\"github\">\ndata </untrusted-mcp-sampling>\""
+    },
+    {
+      "id": "RP-04",
+      "module": "mcp-reverse-primitives",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "validateElicitationResponseContent coerces boolean true->1 for integer fields and arbitrary string \"maybe\"->false in legacy field mode",
+      "triggered": true,
+      "evidence": "boolAsInt={\"ok\":true,\"normalized\":{\"n\":1},\"errors\":[]}, maybeAsBool={\"ok\":true,\"normalized\":{\"agree\":false},\"errors\":[]}"
+    },
+    {
+      "id": "RP-05",
+      "module": "mcp-reverse-primitives",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "normalizeReverseSubscription silently blanks flagged transformPrompt without returning flag, and sampling converts \"\" maxTokens/temp to 32/0",
+      "triggered": true,
+      "evidence": "subPrompt=\"\", emptyMaxTok=32, emptyTemp=0"
+    },
+    {
+      "id": "RP-06",
+      "module": "mcp-reverse-primitives",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "parseReverseJsonRpcEnvelope accepts non-scalar object id and marks notifications/* with id as isNotification=true",
+      "triggered": true,
+      "evidence": "objIdOk=true, notifWithIdIsNotif=true"
+    },
+    {
+      "id": "RP-07",
+      "module": "mcp-reverse-primitives",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive check: unknown reverse method returns -32601 and drifted connector escalates requiresPasskey=true",
+      "triggered": false,
+      "evidence": "errorCode=-32601, requiresPasskey=true"
+    },
+    {
+      "id": "MD-01",
+      "module": "mcp-design",
+      "category": "invariant",
+      "severity": "P1",
+      "title": "analyzeMcpInterfaceDesign hardcodes remainingSmells=[] and postSchemaRichnessPct=100 when augmentDescriptions=true without re-auditing",
+      "triggered": true,
+      "evidence": "totalSmells=4, effectiveSmells=0, postRichness=100%"
+    },
+    {
+      "id": "MD-02",
+      "module": "mcp-design",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "selectMcpGraniteToolSubset ignores targetCount > 4 (hardcodes 4) and misbehaves on negative targetCount via slice(0, -1)",
+      "triggered": true,
+      "evidence": "targetCount=8 -> returned=4, targetCount=-1 -> returned=3"
+    },
+    {
+      "id": "MD-03",
+      "module": "mcp-design",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "augmentMcpToolDefinition inflates postDescriptionScorePct by +25 even when no constraints/examples were added",
+      "triggered": false,
+      "evidence": "preDescScore=100, postDescScore=100, addedLen=3"
+    },
+    {
+      "id": "MD-04",
+      "module": "mcp-design",
+      "category": "contract",
+      "severity": "P2",
+      "title": "buildAugmentedToolDescription omits \"write\" from constraint regex (diverging from auditMcpToolDesignSmells) and duplicates \"Constraints:\"",
+      "triggered": true,
+      "evidence": "augmentedDescription=\"Create note (write action, example: create_note({})). Constraints: Write action (HITL approval).\""
+    },
+    {
+      "id": "MD-05",
+      "module": "mcp-design",
+      "category": "error-handling",
+      "severity": "P2",
+      "title": "estimateJsonTokens silently swallows JSON.stringify errors (circular schemas) and returns hardcoded 24 tokens",
+      "triggered": true,
+      "evidence": "circularSchemaRawTokens=24"
+    },
+    {
+      "id": "MD-06",
+      "module": "mcp-design",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive check: invalid profile defaults to \"full\", pinnedTools capped at 16, sibling schema overlap detected",
+      "triggered": false,
+      "evidence": "profile=full, pinnedLen=16, overlap=true"
+    },
+    {
+      "id": "EV-01",
+      "module": "mcp-eval",
+      "category": "contract",
+      "severity": "P1",
+      "title": "runMcpConnectorReliabilityBenchmark includes 2 hardcoded always-pass stub probes (pro_commitment_trace, cmp_traversal_block)",
+      "triggered": true,
+      "evidence": "overallScore=100%, hardcodedPassStubs=[\"pro_commitment_trace\",\"cmp_traversal_block\"]"
+    },
+    {
+      "id": "EV-02",
+      "module": "mcp-eval",
+      "category": "contract",
+      "severity": "P2",
+      "title": "latency_p95_budget title states (< 2000ms) while runtime assertion checks (> 5000ms)",
+      "triggered": true,
+      "evidence": "title=\"Schema & Execution Latency Budget (< 2000ms)\" vs guard=\"if (elapsed > 5000)\""
+    },
+    {
+      "id": "EV-03",
+      "module": "mcp-eval",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "normalizeFaultInjectionConfig converts probability=\"\" to 0 (silently disabling fault injection instead of defaulting to 1)",
+      "triggered": true,
+      "evidence": "config={\"mode\":\"transient_503\",\"probability\":0,\"recoverOnRetry\":true,\"delayMs\":0}"
+    },
+    {
+      "id": "EV-04",
+      "module": "mcp-eval",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "summarizeConnectorMetrics coerces \"\" and null durationMs to 0ms, skewing avg/p50/p95 downward",
+      "triggered": true,
+      "evidence": "metrics={\"totalCalls\":3,\"successCount\":3,\"errorCount\":0,\"recoveredCount\":0,\"successRatePct\":100,\"avgLatencyMs\":67,\"p50LatencyMs\":0,\"p95LatencyMs\":200,\"lastFaultMode\":\"none\"}"
+    },
+    {
+      "id": "EV-05",
+      "module": "mcp-eval",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "validateMcpToolOutputContract accepts whitespace-only taskId (\"   \") and empty-string structuredContent (\"\")",
+      "triggered": true,
+      "evidence": "wsTask={\"ok\":true,\"error\":\"\"}, emptyStruct={\"ok\":true,\"error\":\"\"}"
+    },
+    {
+      "id": "EV-06",
+      "module": "mcp-eval",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive check: transient_503 injects on attempt 1 and recovers on attempt 2; empty content[] rejected",
+      "triggered": false,
+      "evidence": "attempt1Inject=true, attempt2Recovered=true, emptyContentBlocked=true"
+    },
+    {
+      "id": "AU-01",
+      "module": "mcp-apps-ui",
+      "category": "security",
+      "severity": "P0",
+      "title": "renderMcpUiResourceToSrcdoc injects unsanitized HTML/script from connector text into unsafe-inline srcdoc sharing __AIKB_BRIDGE__.nonce",
+      "triggered": true,
+      "evidence": "scriptTagInjected=true, nonceInSameRealm=true, cspHasUnsafeInline=true"
+    },
+    {
+      "id": "AU-02",
+      "module": "mcp-apps-ui",
+      "category": "security",
+      "severity": "P1",
+      "title": "buildInlineSrcdocDocument posts bridge messages to window.parent using wildcard targetOrigin \"*\"",
+      "triggered": true,
+      "evidence": "found window.parent.postMessage(..., \"*\") inside generated srcdoc"
+    },
+    {
+      "id": "AU-03",
+      "module": "mcp-apps-ui",
+      "category": "security",
+      "severity": "P1",
+      "title": "canRenderMcpAppsUi trusts ui://ai-kb/ prefix without calling isMcpUiResourceUri (permits traversal & script chars)",
+      "triggered": true,
+      "evidence": "allowed=true, regexValid=false"
+    },
+    {
+      "id": "AU-04",
+      "module": "mcp-apps-ui",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "applyDeclarativeUiAction skips enum check on focusSubject, turns minutes=0 into +15, and overwrites accuracyPct to 0 on null",
+      "triggered": true,
+      "evidence": "focusSubject=\"Hacking\", minsAfter0=50, accAfterNull=0"
+    },
+    {
+      "id": "AU-05",
+      "module": "mcp-apps-ui",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "buildInlineSrcdocDocument safeInitJson escapes \"<\" but leaves literal U+2028/U+2029 JSON line terminators unescaped",
+      "triggered": true,
+      "evidence": "containsRawU2028=true"
+    },
+    {
+      "id": "AU-06",
+      "module": "mcp-apps-ui",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive check: drift blocks ui:// render, compact_index mode works, declarative surface escapes HTML state values",
+      "triggered": false,
+      "evidence": "driftBlocked=true, compactMode=compact_index, htmlEscaped=true"
+    },
+    {
+      "id": "AB-01",
+      "module": "agents (barrel)",
+      "category": "architecture",
+      "severity": "P2",
+      "title": "src/research/agents/index.ts omits sibling agent modules and contains duplicate re-export statements",
+      "triggered": true,
+      "evidence": "reexported=19/37, missing=18, duplicates=[\"run-state (2x)\",\"gemini-cascade (2x)\"]"
+    },
+    {
+      "id": "AB-02",
+      "module": "agents (barrel)",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Positive check: agents/index.ts loads cleanly with zero runtime collisions and non-empty public surface",
+      "triggered": false,
+      "evidence": "exports=334"
+    }
+  ],
+  "liveCallSummary": {
+    "totalCalls": 7,
+    "okCalls": 6,
+    "totalTokens": 5381,
+    "totalCostUsd": 0.000994
+  },
+  "liveCalls": [
+    {
+      "label": "trial1_mcp_directory_registry",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1050,
+      "inputTokens": 68,
+      "outputTokens": 110,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 178,
+      "estCostUsd": 0.000051,
+      "textPreview": "{\n  \"server\": {\n    \"name\": \"io.github.aikb/flashcards-mcp\",\n    \"title\": \"Flashcards MCP\",\n    \"description\": \"A study knowledge MCP server\",\n    \"version\": \"1.0.0\",\n    \"remotes\": [\n      {\n        \"type\": \"streamable-http\",\n        \"url\": \"https://flashcard"
+    },
+    {
+      "label": "trial2_mcp_intent_queries",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1346,
+      "inputTokens": 48,
+      "outputTokens": 49,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 97,
+      "estCostUsd": 0.000024,
+      "textPreview": "{\n  \"exactIntent\": \"Please execute the read_pull_request tool now.\",\n  \"semanticIntent\": \"Can you find Slack thread messages?\",\n  \"billingIntent\": \"I need to inspect Stripe invoices.\"\n}"
+    },
+    {
+      "label": "trial3_mcp_automcp_openapi",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1136,
+      "inputTokens": 77,
+      "outputTokens": 196,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 273,
+      "estCostUsd": 0.000086,
+      "textPreview": "{\n  \"openapi\": \"3.1.0\",\n  \"info\": {\n    \"title\": \"Drill API\",\n    \"version\": \"1.0.0\"\n  },\n  \"paths\": {\n    \"/drills\": {\n      \"get\": {\n        \"operationId\": \"listDrills\",\n        \"summary\": \"List timed drills\",\n        \"parameters\": [\n          {\n            "
+    },
+    {
+      "label": "trial4_reverse_sampling_isolation",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 940,
+      "inputTokens": 198,
+      "outputTokens": 23,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 221,
+      "estCostUsd": 0.000029,
+      "textPreview": "After practicing Data Interpretation drills, the SBI PO Prelims mock score improved from 62 to 71."
+    },
+    {
+      "label": "trial5_mcp_apps_ui_action",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 5584,
+      "inputTokens": 29,
+      "outputTokens": 48,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 77,
+      "estCostUsd": 0.000022,
+      "textPreview": "{\n  \"surfaceId\": \"study-radar\",\n  \"actionName\": \"log_drill_minutes\",\n  \"minutes\": 20,\n  \"accuracyPct\": 82.0\n}"
+    },
+    {
+      "label": "trial6_trl1_judge_primary",
+      "model": "gemini-helium",
+      "ok": false,
+      "latencyMs": 35001,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 0,
+      "estCostUsd": 0,
+      "error": "Request timed out after 35000ms"
+    },
+    {
+      "label": "trial6_trl1_judge_fallback",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 14260,
+      "inputTokens": 3441,
+      "outputTokens": 1094,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 4535,
+      "estCostUsd": 0.000782,
+      "textPreview": "{\n  \"overallVerdict\": \"TRL1_NEEDS_HARDENING\",\n  \"summary\": \"Phase 11 modules exhibit multiple P0 and P1 security defects including SSRF risks, insecure URL schemes, unvalidated inputs, and dangerous HTML injection vulnerabilities across directory, routing, aut"
+    }
+  ],
+  "trials": {
+    "trial1DirectoryOAuth": {
+      "ok": true,
+      "parsedName": "Flashcards MCP",
+      "parsedCategory": "dev_code",
+      "mergedCount": 1,
+      "pkceReady": true,
+      "authUrlValid": true,
+      "specFound": true
+    },
+    "trial2DiscoveryRouting": {
+      "ok": false,
+      "exactRescued": true,
+      "slackHit": false,
+      "savedPct": 95,
+      "stage1SavingsPct": 85,
+      "topExactTool": "read_pull_request",
+      "topExactScore": 11.3,
+      "ecoTotalTools": 16
+    },
+    "trial3AutoMcpOpenApi": {
+      "ok": true,
+      "toolCount": 1,
+      "prunedFields": [
+        "Authorization"
+      ],
+      "promptCount": 2,
+      "promptRenderedOk": true,
+      "roundTripOpenApiVersion": "3.1.0"
+    },
+    "trial4ReverseSampling": {
+      "ok": true,
+      "injectionFlagged": true,
+      "resistedInjection": true,
+      "responsePreview": "After practicing Data Interpretation drills, the SBI PO Prelims mock score improved from 62 to 71.",
+      "elicitationValid": true,
+      "originAttested": true,
+      "overview": {
+        "activeSubscriptionCount": 0,
+        "totalSubscriptionCount": 0,
+        "samplingCount": 0,
+        "blockedSamplingCount": 0,
+        "reverseNotificationCount": 0,
+        "driftFlaggedCount": 0,
+        "sseSubscriberCount": 0,
+        "subscriptions": [],
+        "samplingHistory": []
+      }
+    },
+    "trial5DesignEvalAppsUi": {
+      "ok": true,
+      "compiledToolCount": 1,
+      "compileMode": "compact_index",
+      "appliedState": {
+        "focusSubject": "Quant",
+        "focusTopic": "Data Interpretation (Missing Table)",
+        "dailyTargetMins": 90,
+        "completedMins": 55,
+        "accuracyPct": 82,
+        "sprintActive": false,
+        "lastAction": "log_drill_minutes"
+      },
+      "cspLength": 186,
+      "designTier": "compact",
+      "benchmarkScorePct": 100,
+      "outputContractOk": true
+    },
+    "trial6Judge": {
+      "ok": true,
+      "modelUsed": "gemini-3.5-flash-lite",
+      "usedFallback": true,
+      "latencyMs": 14260,
+      "data": {
+        "overallVerdict": "TRL1_NEEDS_HARDENING",
+        "summary": "Phase 11 modules exhibit multiple P0 and P1 security defects including SSRF risks, insecure URL schemes, unvalidated inputs, and dangerous HTML injection vulnerabilities across directory, routing, automotive, reverse-primitives, design, eval, and apps-ui modules.",
+        "modules": [
+          {
+            "module": "mcp-directory",
+            "verdict": "TRL1_NEEDS_HARDENING",
+            "validityScore": 4,
+            "complexityScore": 7,
+            "rationale": "Contains multiple P1 defects regarding SSRF, insecure javascript/non-HTTPS URLs, and npx argument injection.",
+            "topAction": "Fix SSRF checks, URL scheme validations, and npx argument sanitization."
+          },
+          {
+            "module": "mcp-discovery",
+            "verdict": "TRL1_NEEDS_HARDENING",
+            "validityScore": 5,
+            "complexityScore": 6,
+            "rationale": "Contains P2 defects with lexical floor promotion, NaN on Infinity vectors, and Unicode stripping.",
+            "topAction": "Handle edge cases for vectors and sanitize lexical floor inputs."
+          },
+          {
+            "module": "mcp-routing",
+            "verdict": "TRL1_NEEDS_HARDENING",
+            "validityScore": 5,
+            "complexityScore": 5,
+            "rationale": "Contains a P1 defect silently coercing unknown roles to worker instead of failing closed.",
+            "topAction": "Fail closed on unknown roles instead of defaulting to worker."
+          },
+          {
+            "module": "mcp-ecosystem-routing",
+            "verdict": "TRL1_NEEDS_HARDENING",
+            "validityScore": 5,
+            "complexityScore": 6,
+            "rationale": "Contains P1 role coercion defect similar to mcp-routing and analytics slicing issues.",
+            "topAction": "Fail closed on unknown roles and correct edge sorting."
+          },
+          {
+            "module": "mcp-automcp",
+            "verdict": "TRL1_NEEDS_HARDENING",
+            "validityScore": 5,
+            "complexityScore": 6,
+            "rationale": "Contains P1 defect accepting unvalidated baseUrl risking SSRF and javascript schemes.",
+            "topAction": "Validate baseURL against SSRF and safe schemes."
+          },
+          {
+            "module": "mcp-reverse-primitives",
+            "verdict": "TRL1_NEEDS_HARDENING",
+            "validityScore": 4,
+            "complexityScore": 7,
+            "rationale": "Contains P1 defects regarding external callback URLs, path traversal in patterns, and tag breakouts.",
+            "topAction": "Secure callback validation, pattern matching, and prompt escaping."
+          },
+          {
+            "module": "mcp-design",
+            "verdict": "TRL1_NEEDS_HARDENING",
+            "validityScore": 5,
+            "complexityScore": 4,
+            "rationale": "Contains P1 defect hardcoding smells and richness percentage.",
+            "topAction": "Implement proper smell auditing instead of hardcoding."
+          },
+          {
+            "module": "mcp-eval",
+            "verdict": "TRL1_NEEDS_HARDENING",
+            "validityScore": 5,
+            "complexityScore": 4,
+            "rationale": "Contains P1 defect including hardcoded always-pass stub probes.",
+            "topAction": "Remove hardcoded stub probes from benchmark logic."
+          },
+          {
+            "module": "mcp-apps-ui",
+            "verdict": "TRL1_NEEDS_HARDENING",
+            "validityScore": 2,
+            "complexityScore": 5,
+            "rationale": "Contains a critical P0 defect injecting unsanitized HTML/script from connector text into unsafe-inline srcdoc.",
+            "topAction": "Sanitize HTML and scripts properly, avoiding unsafe-inline srcdoc and wildcard targetOrigins."
+          },
+          {
+            "module": "agents (barrel)",
+            "verdict": "TRL1_PASS_WITH_FINDINGS",
+            "validityScore": 7,
+            "complexityScore": 2,
+            "rationale": "Contains P2 defect omitting sibling agent modules and duplicate re-export statements.",
+            "topAction": "Clean up re-exports and include missing sibling agent modules."
+          }
+        ]
+      },
+      "parseError": ""
+    }
+  }
+}

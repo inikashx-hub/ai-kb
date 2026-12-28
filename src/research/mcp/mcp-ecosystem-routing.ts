@@ -179,19 +179,39 @@ export function normalizeEcosystemRoutingConfig(cfg: EcosystemRoutingConfigInput
   const src = cfg && typeof cfg === "object" ? cfg : {};
   const rawMode = String(src.mode || "static_all").trim().toLowerCase();
   const rawSemantic = String(src.semanticMode || "hybrid").trim().toLowerCase();
-  const topKNum = Number.parseInt(String(src.topK ?? 6), 10);
-  const coarseLimitRaw = Number.parseInt(String(src.coarseSiteLimit ?? 2), 10);
+  const parseStrictInt = (val: unknown, fallback: number): number => {
+    if (typeof val === "number") {
+      return Number.isFinite(val) && Number.isInteger(val) ? val : fallback;
+    }
+    const s = String(val ?? "").trim();
+    if (!/^-?\d+$/.test(s)) return fallback;
+    const n = Number(s);
+    return Number.isSafeInteger(n) ? n : fallback;
+  };
+  const topKNum = parseStrictInt(src.topK ?? 6, 6);
+  const coarseLimitRaw = parseStrictInt(src.coarseSiteLimit ?? 2, 2);
+  const configWarnings: string[] = [];
+  if (src.mode !== undefined && !VALID_MODES.has(rawMode)) {
+    configWarnings.push(`Unknown routing mode "${rawMode}"; defaulted to "static_all".`);
+  }
+  if (src.semanticMode !== undefined && !VALID_SEMANTIC_MODES.has(rawSemantic)) {
+    configWarnings.push(`Unknown semanticMode "${rawSemantic}"; defaulted to "hybrid".`);
+  }
+  if (typeof src.topK === "number" && !Number.isInteger(src.topK)) {
+    configWarnings.push(`Non-integer topK "${src.topK}"; defaulted to 6.`);
+  }
   return {
     mode: VALID_MODES.has(rawMode) ? rawMode : "static_all",
-    topK: Number.isFinite(topKNum) ? Math.max(1, Math.min(16, topKNum)) : 6,
+    topK: Math.max(1, Math.min(16, topKNum)),
     crossServerDedupe: Boolean(src.crossServerDedupe),
     semanticMode: VALID_SEMANTIC_MODES.has(rawSemantic) ? rawSemantic : "hybrid",
     useTransitionPriors: src.useTransitionPriors !== false,
     discoverMetaTool: src.discoverMetaTool !== false,
     coarseToFineSites: Boolean(src.coarseToFineSites),
-    coarseSiteLimit: Number.isFinite(coarseLimitRaw) ? Math.max(1, Math.min(24, coarseLimitRaw)) : 2,
+    coarseSiteLimit: Math.max(1, Math.min(24, coarseLimitRaw)),
     autoSyncOnConnect: src.autoSyncOnConnect !== false,
     lazySchemas: Boolean(src.lazySchemas),
+    ...(configWarnings.length ? { configWarnings } : {}),
   };
 }
 
@@ -231,8 +251,31 @@ export function retrieveMcpToolsForIntent({
   lazySchemas?: boolean;
 } = {}) {
   const normCfg = normalizeEcosystemRoutingConfig(routingConfig);
-  const cleanRole = role === "side" ? "side" : role === "coordinator" ? "coordinator" : "worker";
+  const isKnownRole = role === "side" || role === "coordinator" || role === "worker";
   const list = Array.isArray(connectors) ? connectors : [];
+
+  if (!isKnownRole) {
+    return {
+      mode: "isolated_unknown_role",
+      role: String(role || ""),
+      scoringBackend: "isolated_unknown_role",
+      discoveryMetaToolActive: false,
+      transitionPriorsApplied: false,
+      hierarchicalStage1Used: false,
+      eligibleConnectorCount: 0,
+      scannedConnectorCount: 0,
+      stage1MatchedSites: [],
+      stage1SkippedSites: [],
+      stage1SavingsPct: 0,
+      routingConfig: normCfg,
+      selectedTools: [],
+      prunedTools: [],
+      matchedResources: [],
+      tokenBudget: { flatTokens: 0, routedTokens: 0, savedTokens: 0, savedPct: 0 },
+    };
+  }
+
+  const cleanRole = role;
 
   if (cleanRole === "side") {
     return {
@@ -316,12 +359,36 @@ export function retrieveMcpToolsForIntent({
     }
   } else {
     // Large-fleet fast path: avoid converting 1,000+ connector schemas just to estimate flat baseline.
+    // Exclude lazy schema stubs from the average so flatTokens isn't understated when lazySchemas=true.
+    const lazyStubNames = new Set(
+      (routedBundle.routingTrace.selectedTools || [])
+        .filter((st: RoutedSelectedToolTrace) => Boolean(st?.lazySchemaStub))
+        .map((st: RoutedSelectedToolTrace) => st.qualifiedName)
+    );
     let avgTok = 0;
     let avgCount = 0;
     for (const decl of routedBundle.declarations) {
-      if (decl?.name === "discover_mcp_tools") continue;
+      if (decl?.name === "discover_mcp_tools" || lazyStubNames.has(decl?.name)) continue;
       avgTok += declTokensByName.get(decl.name) || 44;
       avgCount += 1;
+    }
+    if (avgCount === 0) {
+      for (const conn of list) {
+        if (!conn || conn.enabled === false) continue;
+        const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
+        if (!roles.includes(cleanRole)) continue;
+        for (const tool of Array.isArray(conn.tools) ? conn.tools : []) {
+          if (!tool?.name) continue;
+          avgTok += estimateDeclarationTokens({
+            name: buildMcpToolQualifiedName(String(conn.id || ""), String(tool.name)),
+            description: String(tool.description || ""),
+            parameters: tool.inputSchema || {},
+          });
+          avgCount += 1;
+          if (avgCount >= 16) break;
+        }
+        if (avgCount >= 16) break;
+      }
     }
     const perToolEst = avgCount > 0 ? Math.max(36, Math.round(avgTok / avgCount)) : 44;
     flatTokens = totalRoleTools * perToolEst;
@@ -425,7 +492,7 @@ export function retrieveMcpToolsForIntent({
 
   const resourceItems: EcosystemResourceItem[] = [];
   for (const conn of list) {
-    if (!conn || conn.enabled === false) continue;
+    if (!conn || conn.enabled === false || conn.driftDetected === true) continue;
     const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
     if (!roles.includes(cleanRole)) continue;
     for (const res of Array.isArray(conn.resources) ? conn.resources : []) {
@@ -578,7 +645,10 @@ export function buildScaleMcpSyncLedger({
       resourceCount: Array.isArray(conn.resources) ? conn.resources.length : 0,
       manifestDigest: String(conn.attestedDigest || "").slice(0, 18),
       lastSyncedAt: String(conn.lastSyncedAt || ""),
-      autoSynced: Boolean(conn.scaleMcpAutoSynced ?? conn.builtIn ?? conn.lastSyncedAt),
+      autoSynced:
+        conn.scaleMcpAutoSynced !== undefined
+          ? Boolean(conn.scaleMcpAutoSynced)
+          : Boolean(conn.builtIn || conn.lastSyncedAt),
     };
   });
 
@@ -699,15 +769,17 @@ export function analyzeMcpEcosystem({
     }
   } else {
     // O(T) bucketed overlap detection for large 1,000+ connector fleets
-    const byExactName = new Map<string, Array<{ serverLabel: string; toolName: string }>>();
-    for (const conn of list) {
+    const byExactName = new Map<string, Array<{ serverId: string; serverLabel: string; toolName: string }>>();
+    for (let cIdx = 0; cIdx < list.length; cIdx += 1) {
+      const conn = list[cIdx];
+      const serverId = String(conn.id || `idx_${cIdx}`);
       const serverLabel = String(conn.name || conn.id || "");
       for (const t of Array.isArray(conn.tools) ? conn.tools : []) {
         const key = String(t?.name || "").trim().toLowerCase();
         if (!key) continue;
         const arr = byExactName.get(key) || [];
         if (arr.length < 6) {
-          arr.push({ serverLabel, toolName: String(t.name) });
+          arr.push({ serverId, serverLabel, toolName: String(t.name) });
           byExactName.set(key, arr);
         }
       }
@@ -716,7 +788,7 @@ export function analyzeMcpEcosystem({
       if (entries.length < 2) continue;
       for (let i = 0; i < entries.length && crossServerOverlaps.length < 40; i += 1) {
         for (let j = i + 1; j < entries.length && crossServerOverlaps.length < 40; j += 1) {
-          if (entries[i].serverLabel === entries[j].serverLabel) continue;
+          if (entries[i].serverId === entries[j].serverId) continue;
           crossServerOverlaps.push({
             left: `${entries[i].serverLabel}:${entries[i].toolName}`,
             right: `${entries[j].serverLabel}:${entries[j].toolName}`,
@@ -733,26 +805,24 @@ export function analyzeMcpEcosystem({
 
   const crossServerCollisionCount = crossServerOverlaps.filter(o => o.exactCollision).length;
   const normEdges = (Array.isArray(transitionEdges) ? transitionEdges : [])
-    .slice(0, 24)
-    .map(e => ({
-      role: String(e.role || "worker"),
-      prevTool: String(e.prevTool || e.prev_tool || ""),
-      nextTool: String(e.nextTool || e.next_tool || ""),
-      transitionCount: Number(e.transitionCount ?? e.transition_count ?? e.count ?? 0),
-      successCount: Number(e.successCount ?? e.success_count ?? 0),
-      successRate:
-        Number(e.transitionCount ?? e.transition_count ?? e.count ?? 0) > 0
-          ? Number(
-              (
-                Number(e.successCount ?? e.success_count ?? 0) /
-                Math.max(1, Number(e.transitionCount ?? e.transition_count ?? e.count ?? 1))
-              ).toFixed(2)
-            )
-          : 0,
-      lastUsedAtMs: Number(e.lastUsedAtMs ?? e.last_used_at_ms ?? 0),
-    }))
+    .map(e => {
+      const count = Number(e.transitionCount ?? e.transition_count ?? e.count ?? 0);
+      const safeCount = Number.isFinite(count) ? Math.max(0, count) : 0;
+      const succRaw = Number(e.successCount ?? e.success_count ?? 0);
+      const safeSucc = Number.isFinite(succRaw) ? Math.max(0, succRaw) : 0;
+      return {
+        role: String(e.role || "worker"),
+        prevTool: String(e.prevTool || e.prev_tool || ""),
+        nextTool: String(e.nextTool || e.next_tool || ""),
+        transitionCount: safeCount,
+        successCount: safeSucc,
+        successRate: safeCount > 0 ? Number((safeSucc / safeCount).toFixed(2)) : 0,
+        lastUsedAtMs: Number(e.lastUsedAtMs ?? e.last_used_at_ms ?? 0),
+      };
+    })
     .filter(e => e.prevTool && e.nextTool)
-    .sort((a, b) => b.transitionCount - a.transitionCount || b.successRate - a.successRate);
+    .sort((a, b) => b.transitionCount - a.transitionCount || b.successRate - a.successRate)
+    .slice(0, 24);
 
   const routingPreview = retrieveMcpToolsForIntent({
     connectors: list,
@@ -780,11 +850,13 @@ export function analyzeMcpEcosystem({
     delegation: {
       sideThreadExternalTools: 0,
       coordinatorTools: list.reduce(
-        (acc, c) => acc + ((c.enabledRoles || ["coordinator"]).includes("coordinator") ? (c.tools || []).length : 0),
+        (acc, c) =>
+          acc + (c.enabled !== false && (c.enabledRoles || ["coordinator"]).includes("coordinator") ? (c.tools || []).length : 0),
         0
       ),
       workerTools: list.reduce(
-        (acc, c) => acc + ((c.enabledRoles || ["worker"]).includes("worker") ? (c.tools || []).length : 0),
+        (acc, c) =>
+          acc + (c.enabled !== false && (c.enabledRoles || ["worker"]).includes("worker") ? (c.tools || []).length : 0),
         0
       ),
     },

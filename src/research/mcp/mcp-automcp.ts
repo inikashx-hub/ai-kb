@@ -3,6 +3,8 @@
 // Derives pruned/repaired MCP tools, REST dispatch bindings, OpenAPI 3.1 JSON specs,
 // and standard MCP `prompts/list` / `prompts/get` templates directly from existing REST routes or OpenAPI 3.x docs.
 
+import { validateRemoteOAuthUrl } from "./mcp-directory.js";
+
 export interface AutoMcpPromptArgument {
   name: string;
   description: string;
@@ -399,25 +401,47 @@ export function pruneAndRepairJsonSchema(
     return outProp;
   };
 
-  for (const [rawKey, val] of Object.entries(rawProps).slice(0, 40)) {
+  const pathParamSet = new Set(pathParams.map(p => String(p || "").trim()).filter(Boolean));
+  const rawReqSet = new Set(
+    (Array.isArray(src.required) ? src.required : []).map((r: any) => String(r || "").trim()).filter(Boolean)
+  );
+  const prioritizedEntries = Object.entries(rawProps).sort(([aKey], [bKey]) => {
+    const aRank = pathParamSet.has(aKey) ? 0 : rawReqSet.has(aKey) ? 1 : 2;
+    const bRank = pathParamSet.has(bKey) ? 0 : rawReqSet.has(bKey) ? 1 : 2;
+    return aRank - bRank;
+  });
+
+  for (const [rawKey, val] of prioritizedEntries.slice(0, 40)) {
     const key = String(rawKey || "").trim();
     if (!key) continue;
-    if (pruneInternalFields && isInternalPrunableField(key)) {
+    if (pruneInternalFields && isInternalPrunableField(key) && !pathParamSet.has(key)) {
       prunedFields.push(key);
       continue;
     }
     properties[key] = repairPropNode(key, val, depth);
   }
+  if (prioritizedEntries.length > 40) {
+    for (const [rawKey] of prioritizedEntries.slice(40)) {
+      const key = String(rawKey || "").trim();
+      if (key) prunedFields.push(`${key}:truncated_limit_40`);
+    }
+    repairedFields.push(`properties:truncated_${prioritizedEntries.length - 40}_above_40`);
+  }
 
   for (const pName of pathParams) {
-    if (!pName || (pruneInternalFields && isInternalPrunableField(pName))) continue;
+    if (!pName) continue;
     if (!properties[pName]) {
-      properties[pName] = {
-        type: "string",
-        description: `URL path parameter ${pName}`,
-      };
-      repairedCount += 1;
-      repairedFields.push(`${pName}:inferred_path_param`);
+      const existingRaw = Object.prototype.hasOwnProperty.call(rawProps, pName) ? rawProps[pName] : null;
+      properties[pName] = existingRaw
+        ? repairPropNode(pName, existingRaw, depth)
+        : {
+            type: "string",
+            description: `URL path parameter ${pName}`,
+          };
+      if (!existingRaw) {
+        repairedCount += 1;
+        repairedFields.push(`${pName}:inferred_path_param`);
+      }
     }
   }
 
@@ -426,7 +450,7 @@ export function pruneAndRepairJsonSchema(
   for (const r of rawReq) {
     const rk = String(r || "").trim();
     if (!rk) continue;
-    if (pruneInternalFields && isInternalPrunableField(rk)) {
+    if (pruneInternalFields && isInternalPrunableField(rk) && !pathParamSet.has(rk)) {
       if (!prunedFields.includes(rk)) prunedFields.push(rk);
       continue;
     }
@@ -640,7 +664,8 @@ export function deriveMcpToolsFromExpressRoutes(
   let readToolCount = 0;
   let writeToolCount = 0;
 
-  for (const r of (Array.isArray(routes) ? routes : []).slice(0, maxTools)) {
+  const safeMaxTools = Number.isFinite(Number(maxTools)) ? Math.max(0, Math.floor(Number(maxTools))) : 48;
+  for (const r of (Array.isArray(routes) ? routes : []).slice(0, safeMaxTools)) {
     const method = String(r.method || "GET").toUpperCase() as ExpressAutoMcpRouteDescriptor["method"];
     const pathTemplate = normalizeExpressRoutePath(r.path);
     const baseName = sanitizeAutoMcpToolName(method, pathTemplate, r.toolName || "");
@@ -722,7 +747,14 @@ function resolveOpenApiRef(rootDoc: any, node: any, depth = 0, seenRefs = new Se
     const parts = ref.slice(2).split("/").map((p: string) => p.replace(/~1/g, "/").replace(/~0/g, "~"));
     let cur: any = rootDoc;
     for (const part of parts) {
-      if (!cur || typeof cur !== "object") {
+      if (
+        !cur ||
+        typeof cur !== "object" ||
+        part === "__proto__" ||
+        part === "constructor" ||
+        part === "prototype" ||
+        !Object.prototype.hasOwnProperty.call(cur, part)
+      ) {
         cur = null;
         break;
       }
@@ -798,6 +830,24 @@ export function deriveMcpToolsFromOpenApiSpec(
       stats: { operationCount: 0, toolCount: 0, prunedFieldCount: 0, repairedSchemaCount: 0, promptCount: 0 },
     };
   }
+  const rawBaseUrl = String(doc.servers?.[0]?.url || "").trim().slice(0, 320);
+  if (rawBaseUrl && !/^\/(?!\/)/.test(rawBaseUrl)) {
+    const baseCheck = validateRemoteOAuthUrl(rawBaseUrl, { allowLocalhost: false });
+    if (!baseCheck.ok) {
+      return {
+        ok: false,
+        error: `Invalid OpenAPI server baseUrl: ${baseCheck.error || "disallowed URL"}`,
+        title: String(doc.info?.title || ""),
+        version: String(doc.info?.version || "1.0.0"),
+        description: String(doc.info?.description || ""),
+        baseUrl: "",
+        tools: [],
+        routeBindings: [],
+        prompts: [],
+        stats: { operationCount: 0, toolCount: 0, prunedFieldCount: 0, repairedSchemaCount: 0, promptCount: 0 },
+      };
+    }
+  }
   const pathsObj = doc.paths && typeof doc.paths === "object" ? doc.paths : null;
   if (!pathsObj || Object.keys(pathsObj).length === 0) {
     return {
@@ -806,7 +856,7 @@ export function deriveMcpToolsFromOpenApiSpec(
       title: String(doc.info?.title || ""),
       version: String(doc.info?.version || "1.0.0"),
       description: String(doc.info?.description || ""),
-      baseUrl: String(doc.servers?.[0]?.url || ""),
+      baseUrl: rawBaseUrl,
       tools: [],
       routeBindings: [],
       prompts: [],
@@ -817,7 +867,7 @@ export function deriveMcpToolsFromOpenApiSpec(
   const title = String(doc.info?.title || "OpenAPI Service").trim().slice(0, 80);
   const version = String(doc.info?.version || "1.0.0").trim().slice(0, 32);
   const description = String(doc.info?.description || "").trim().slice(0, 320);
-  const baseUrl = String(doc.servers?.[0]?.url || "").trim().slice(0, 320);
+  const baseUrl = rawBaseUrl;
 
   const usedNames = new Set<string>();
   const tools: any[] = [];
@@ -892,6 +942,10 @@ export function deriveMcpToolsFromOpenApiSpec(
           if (Array.isArray(resolvedBody.required)) {
             for (const rk of resolvedBody.required) rawRequired.push(String(rk));
           }
+        } else if (resolvedBody && typeof resolvedBody === "object" && !rawProps.body) {
+          rawProps.body = resolvedBody;
+          bodyParams.push("body");
+          if (resolvedOp.requestBody?.required === true) rawRequired.push("body");
         }
       }
 
@@ -1212,7 +1266,7 @@ export function resolveMcpPromptGet({
   const args = rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs) ? rawArgs : {};
   const missingReq: string[] = [];
   for (const arg of Array.isArray(prompt.arguments) ? prompt.arguments : []) {
-    const val = args[arg.name];
+    const val = Object.prototype.hasOwnProperty.call(args, arg.name) ? args[arg.name] : undefined;
     if (arg.required && (val === undefined || val === null || String(val).trim() === "")) {
       missingReq.push(arg.name);
     }
@@ -1229,19 +1283,22 @@ export function resolveMcpPromptGet({
     String(prompt.template || "").trim() ||
     `Run workflow "${prompt.name}" on {{serverName}}: ${prompt.description}`;
 
+  const escapePromptXml = (val: string): string =>
+    val.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
   const rendered = baseTpl.replace(/\{\{([a-zA-Z0-9_-]+)\}\}/g, (_m, key) => {
-    if (key === "serverName") return String(serverName || "MCP Server").slice(0, 100);
-    const val = args[key];
+    if (key === "serverName") return escapePromptXml(String(serverName || "MCP Server").slice(0, 100));
+    const val = Object.prototype.hasOwnProperty.call(args, key) ? args[key] : undefined;
     if (val === undefined || val === null || String(val).trim() === "") {
       return "(not specified)";
     }
-    return String(val).replace(/[\r\n\0]/g, " ").trim().slice(0, 400);
+    return escapePromptXml(String(val).replace(/[\r\n\0]/g, " ").trim().slice(0, 400));
   });
 
   const extraPairs = Object.entries(args)
     .filter(([k, v]) => v !== undefined && v !== null && String(v).trim() !== "" && !baseTpl.includes(`{{${k}}}`))
     .slice(0, 8)
-    .map(([k, v]) => `${k}=${String(v).replace(/[\r\n\0]/g, " ").trim().slice(0, 200)}`);
+    .map(([k, v]) => `${escapePromptXml(k)}=${escapePromptXml(String(v).replace(/[\r\n\0]/g, " ").trim().slice(0, 200))}`);
 
   const text = extraPairs.length > 0 ? `${rendered}\n\nParameters: ${extraPairs.join(" | ")}` : rendered;
 
@@ -1281,6 +1338,13 @@ export function buildExpressOpenApiSpec(
     description?: string;
   } = {}
 ): Record<string, any> {
+  const cleanServerUrl = String(serverUrl || "").trim();
+  if (cleanServerUrl && !/^\/(?!\/)/.test(cleanServerUrl)) {
+    const serverCheck = validateRemoteOAuthUrl(cleanServerUrl, { allowLocalhost: true });
+    if (!serverCheck.ok) {
+      throw new Error(`Invalid OpenAPI serverUrl: ${serverCheck.error || "disallowed URL"}`);
+    }
+  }
   const paths: Record<string, Record<string, any>> = {};
 
   for (const tool of Array.isArray(derivedTools) ? derivedTools : []) {
@@ -1295,17 +1359,22 @@ export function buildExpressOpenApiSpec(
 
     const parameters: any[] = [];
     for (const pName of meta.pathParams || []) {
+      const pSpec = props[pName] && typeof props[pName] === "object" ? props[pName] : {};
+      const paramSchema: Record<string, any> = { type: pSpec.type || "string" };
+      for (const constraintKey of ["enum", "pattern", "format", "minLength", "maxLength", "minimum", "maximum"]) {
+        if (pSpec[constraintKey] !== undefined) paramSchema[constraintKey] = pSpec[constraintKey];
+      }
       parameters.push({
         name: pName,
         in: "path",
         required: true,
-        schema: { type: props[pName]?.type || "string" },
-        description: props[pName]?.description || `Path parameter ${pName}`,
+        schema: paramSchema,
+        description: pSpec.description || `Path parameter ${pName}`,
       });
     }
 
     const methodLower = meta.method.toLowerCase();
-    const isQueryOnly = meta.method === "GET" || meta.method === "DELETE";
+    const isQueryOnly = meta.method === "GET";
     const bodyProps: Record<string, any> = {};
     const bodyReq: string[] = [];
 

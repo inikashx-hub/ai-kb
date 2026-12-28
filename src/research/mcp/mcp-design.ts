@@ -34,33 +34,50 @@ export function normalizeInterfaceDesignConfig(cfg: any = {}) {
 }
 
 function estimateJsonTokens(obj: any): number {
+  const seen = new WeakSet<object>();
+  let serialized: string | undefined;
   try {
-    return Math.max(12, Math.ceil(JSON.stringify(obj).length / 4));
+    serialized = JSON.stringify(obj, (_key, value) => {
+      if (value && typeof value === "object") {
+        if (seen.has(value)) return "[Circular]";
+        seen.add(value);
+      }
+      return value;
+    });
   } catch {
-    return 24;
+    serialized = String(obj ?? "");
   }
+  if (typeof serialized !== "string") return 24;
+  return Math.max(12, Math.ceil(serialized.length / 4));
 }
 
-function selectCompactSubsetNames(tools: any[] = [], pinnedTools: any[] = []): Set<string> {
+function selectCompactSubsetNames(
+  tools: any[] = [],
+  pinnedTools: any[] = [],
+  targetCount = 4
+): Set<string> {
+  const safeTarget = Number.isFinite(Number(targetCount)) ? Math.max(0, Math.floor(Number(targetCount))) : 4;
+  if (safeTarget === 0) return new Set();
   const clean = (Array.isArray(tools) ? tools : []).filter(t => t && t.name);
-  if (clean.length <= 4) return new Set(clean.map(t => t.name));
+  if (clean.length <= safeTarget) return new Set(clean.map(t => t.name));
   const pinnedSet = new Set(Array.isArray(pinnedTools) ? pinnedTools.map(String) : []);
   const picked = clean.filter(t => pinnedSet.has(t.name));
-  if (picked.length >= 4) return new Set(picked.slice(0, 4).map(t => t.name));
+  if (picked.length >= safeTarget) return new Set(picked.slice(0, safeTarget).map(t => t.name));
   const remaining = clean.filter(t => !picked.some(p => p.name === t.name));
   const reads = remaining.filter(t => classifyMcpToolAccess(t) === "read");
   const writes = remaining.filter(t => classifyMcpToolAccess(t) === "write");
   const out = [...picked];
+  const readCap = writes.length && safeTarget > 1 ? safeTarget - 1 : safeTarget;
   for (const r of reads) {
-    if (out.length >= (writes.length ? 3 : 4)) break;
+    if (out.length >= readCap) break;
     out.push(r);
   }
   for (const w of writes) {
-    if (out.length >= 4) break;
+    if (out.length >= safeTarget) break;
     out.push(w);
   }
   for (const t of remaining) {
-    if (out.length >= 4) break;
+    if (out.length >= safeTarget) break;
     if (!out.some(p => p.name === t.name)) out.push(t);
   }
   return new Set(out.map(t => t.name));
@@ -70,10 +87,12 @@ export function selectMcpGraniteToolSubset(
   tools: any[] = [],
   { targetCount = 4, pinnedTools = [] }: { targetCount?: number; pinnedTools?: any[] } = {}
 ): string[] {
+  const safeTarget = Number.isFinite(Number(targetCount)) ? Math.max(0, Math.floor(Number(targetCount))) : 4;
+  if (safeTarget === 0) return [];
   const clean = (Array.isArray(tools) ? tools : []).filter(t => t && t.name);
-  if (clean.length <= targetCount) return clean.map(t => t.name);
-  const set = selectCompactSubsetNames(clean, pinnedTools);
-  return Array.from(set).slice(0, targetCount);
+  if (clean.length <= safeTarget) return clean.map(t => t.name);
+  const set = selectCompactSubsetNames(clean, pinnedTools, safeTarget);
+  return Array.from(set).slice(0, safeTarget);
 }
 
 export function auditMcpToolDesignSmells(tool: any = {}, allTools: any[] = []) {
@@ -151,23 +170,7 @@ export function augmentMcpToolDefinition(tool: any = {}, _opts: any = {}) {
   const accessLevel = classifyMcpToolAccess(tool);
   const schema = tool?.inputSchema && typeof tool.inputSchema === "object" ? tool.inputSchema : { type: "object", properties: {} };
   const props = schema.properties && typeof schema.properties === "object" ? schema.properties : {};
-  const required = Array.isArray(schema.required) ? schema.required : [];
-  const baseDesc = String(tool?.description || tool?.name || "").trim();
-
-  const extraParts: string[] = [];
-  if (!/\b(?:constraint|read-only|required|optional|default|hitl)\b/i.test(baseDesc)) {
-    extraParts.push(
-      accessLevel === "write"
-        ? `Constraints: Write action (HITL approval)${required.length ? `; required: ${required.join(", ")}` : ""}.`
-        : `Constraints: Read-only query${Object.keys(props).length ? `; optional: ${Object.keys(props).join(", ")}` : ""}.`
-    );
-  }
-  if (!/\b(?:e\.g\.|example|sample)\b/i.test(baseDesc) && Object.keys(props).length) {
-    const sampleKey = required[0] || Object.keys(props)[0];
-    extraParts.push(`Example: ${tool.name}({"${sampleKey}":"sample"}).`);
-  }
-
-  const augmentedDescription = `${baseDesc}${baseDesc && !/[.!?]$/.test(baseDesc) ? "." : ""} ${extraParts.join(" ")}`.trim();
+  const augmentedDescription = buildAugmentedToolDescription(tool, accessLevel);
 
   const enrichedProps: Record<string, any> = {};
   for (const [k, v] of Object.entries(props)) {
@@ -205,7 +208,11 @@ function buildAugmentedToolDescription(tool: any, accessLevel: string): string {
   const required = Array.isArray(schema.required) ? schema.required : [];
   const baseDesc = String(tool?.description || tool?.name || "").trim();
   const extraParts: string[] = [];
-  if (!/\b(?:constraint|read-only|required|optional|default|hitl)\b/i.test(baseDesc)) {
+  const hasConstraint =
+    accessLevel === "write"
+      ? /\b(?:constraints?:|hitl|required|default|write\s+action)\b/i.test(baseDesc)
+      : /\b(?:constraints?:|read-only|required|optional|default)\b/i.test(baseDesc);
+  if (!hasConstraint) {
     extraParts.push(
       accessLevel === "write"
         ? `Constraints: Write action (HITL approval)${required.length ? `; required: ${required.join(", ")}` : ""}.`
@@ -219,7 +226,7 @@ function buildAugmentedToolDescription(tool: any, accessLevel: string): string {
   return `${baseDesc}${baseDesc && !/[.!?]$/.test(baseDesc) ? "." : ""} ${extraParts.join(" ")}`.trim();
 }
 
-export function analyzeMcpInterfaceDesign(conn: any = {}, _allConnectors: any[] = []) {
+export function analyzeMcpInterfaceDesign(conn: any = {}, allConnectors: any[] = []) {
   const tools = Array.isArray(conn?.tools) ? conn.tools.filter((t: any) => t && t.name) : [];
   const resources = Array.isArray(conn?.resources) ? conn.resources : [];
   const design = normalizeInterfaceDesignConfig(conn?.interfaceDesign);
@@ -259,41 +266,50 @@ export function analyzeMcpInterfaceDesign(conn: any = {}, _allConnectors: any[] 
     const documentedParamCount = paramEntries.filter(([, spec]) => Boolean(spec && typeof spec === "object" && (spec as any).description)).length;
 
     const descStr = String(tool.description || "").trim();
-    const smells: Array<{ code: string; message: string }> = [];
-    if (descStr.length < 24) {
-      smells.push({ code: "terse_description", message: "Tool description is under 24 chars." });
-    }
-    if (!/\b(?:constraint|read-only|required|optional|default|hitl|write)\b/i.test(descStr)) {
-      smells.push({ code: "missing_constraints", message: "Description lacks explicit safety/usage constraints." });
-    }
-    if (paramCount > 0 && documentedParamCount < paramCount) {
-      smells.push({ code: "undocumented_params", message: `${paramCount - documentedParamCount} parameter(s) lack descriptions.` });
-    }
-    if (paramCount > 0 && !/\b(?:e\.g\.|example|sample)\b/i.test(descStr)) {
-      smells.push({ code: "missing_example", message: "No usage example in tool description." });
-    }
+    const preAudit = auditMcpToolDesignSmells(tool, tools);
+    const smells = (preAudit.smells || []).map((s: any) => ({ code: String(s.code || ""), message: String(s.message || "") }));
 
-    const augmentedDescription = buildAugmentedToolDescription(tool, accessLevel);
-    const remainingSmells = design.augmentDescriptions ? [] : smells;
+    const isCompactProfile = design.interfaceProfile === "compact_4tool";
+    const augmentedDescription = isCompactProfile
+      ? `${descStr}${descStr && !/[.!?]$/.test(descStr) ? "." : ""} ${
+          accessLevel === "write" ? "Constraints: write(HITL)." : "Constraints: read-only."
+        }`.trim()
+      : buildAugmentedToolDescription(tool, accessLevel);
+    const enrichedProps: Record<string, any> = {};
+    for (const [k, v] of paramEntries) {
+      const spec: Record<string, any> = v && typeof v === "object" ? { ...(v as Record<string, any>) } : { type: "string" };
+      if (!spec.description && !isCompactProfile) {
+        spec.description = `${k} parameter (${String(spec.type || "string")})`;
+      }
+      enrichedProps[k] = spec;
+    }
+    const postAudit = design.augmentDescriptions
+      ? auditMcpToolDesignSmells(
+          {
+            ...tool,
+            description: augmentedDescription,
+            inputSchema: { ...schema, properties: enrichedProps },
+          },
+          tools
+        )
+      : null;
+    const remainingSmells = postAudit
+      ? (postAudit.smells || []).map((s: any) => ({ code: String(s.code || ""), message: String(s.message || "") }))
+      : smells;
 
-    const schemaRichnessPct =
-      paramCount === 0
-        ? descStr.length >= 24
-          ? 100
-          : 70
-        : Math.round(((documentedParamCount / paramCount) * 0.7 + (descStr.length >= 24 ? 0.3 : 0.1)) * 100);
-    const postSchemaRichnessPct = design.augmentDescriptions ? 100 : schemaRichnessPct;
+    const schemaRichnessPct = preAudit.schemaRichnessPct;
+    const postSchemaRichnessPct = postAudit ? postAudit.schemaRichnessPct : schemaRichnessPct;
 
     const rawTokensEstimate = estimateJsonTokens({ name: tool.name, description: descStr, inputSchema: schema });
     const augmentedTokensEstimate = estimateJsonTokens({
       name: tool.name,
       description: augmentedDescription,
-      inputSchema: schema,
+      inputSchema: { ...schema, properties: enrichedProps },
     });
 
     rawTokens += rawTokensEstimate;
     totalSmells += smells.length;
-    rawRichnessSum += design.augmentDescriptions ? postSchemaRichnessPct : schemaRichnessPct;
+    rawRichnessSum += schemaRichnessPct;
     postRichnessSum += postSchemaRichnessPct;
 
     if (activeInProfile) {
@@ -345,8 +361,46 @@ export function analyzeMcpInterfaceDesign(conn: any = {}, _allConnectors: any[] 
   const proto = conn?.protocolProfile && typeof conn.protocolProfile === "object" ? conn.protocolProfile : {};
   const stateless = Boolean(proto.stateless || conn?.transport === "builtin");
 
+  const selfId = String(conn?.id || "");
+  const overlapPairs: Array<{
+    toolName: string;
+    otherConnectorId: string;
+    otherConnectorName: string;
+    otherToolName: string;
+  }> = [];
+  if (Array.isArray(allConnectors) && tools.length > 0) {
+    const myToolNames = new Map<string, string>();
+    for (const t of tools) {
+      const n = String(t?.name || "").trim();
+      if (n) myToolNames.set(n.toLowerCase(), n);
+    }
+    const seenPairs = new Set<string>();
+    for (const other of allConnectors) {
+      if (!other || typeof other !== "object") continue;
+      const otherId = String(other.id || "");
+      if (selfId && otherId === selfId) continue;
+      if (!selfId && other === conn) continue;
+      const otherTools = Array.isArray(other.tools) ? other.tools : [];
+      for (const ot of otherTools) {
+        const otName = String(ot?.name || "").trim();
+        if (!otName) continue;
+        const myOrigName = myToolNames.get(otName.toLowerCase());
+        if (!myOrigName) continue;
+        const dedupeKey = `${otherId}::${myOrigName.toLowerCase()}`;
+        if (seenPairs.has(dedupeKey)) continue;
+        seenPairs.add(dedupeKey);
+        overlapPairs.push({
+          toolName: myOrigName,
+          otherConnectorId: otherId,
+          otherConnectorName: String(other.name || otherId),
+          otherToolName: otName,
+        });
+      }
+    }
+  }
+
   return {
-    serverId: String(conn?.id || ""),
+    serverId: selfId,
     serverName: String(conn?.name || conn?.id || ""),
     interfaceDesign: design,
     granularity: {
@@ -368,6 +422,7 @@ export function analyzeMcpInterfaceDesign(conn: any = {}, _allConnectors: any[] 
     postSchemaRichnessPct,
     totalSmells,
     effectiveSmells,
+    overlapPairs,
     protocolCapabilities: {
       protocolVersion: String(proto.protocolVersion || "2026-07-28"),
       stateless,
