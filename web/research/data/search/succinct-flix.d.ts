@@ -44,6 +44,11 @@ export declare function encodeSuccinctSparseFde(fdeVec: ArrayLike<number>, topK?
 export declare function hydrateFdeRouterBinarySlab(fdeRouter: any, slabRawBytes: any): {
     vectorsLoaded: number;
     entriesHydrated: number;
+    error: string;
+} | {
+    error?: undefined;
+    vectorsLoaded: number;
+    entriesHydrated: number;
 };
 export declare class QuadRankBitVec {
     numBits: number;
@@ -109,6 +114,7 @@ declare class FlixRuntimeIndex {
     bm25pScale: number;
     bm25pWeights: Map<string, number[]>;
     predMasks: Map<string, QuadRankBitVec>;
+    corruptPredKeys: Set<string>;
     vbin: Uint8Array;
     numTerms: number;
     bucketSize: number;

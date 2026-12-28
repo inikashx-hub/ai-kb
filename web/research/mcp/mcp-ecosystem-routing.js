@@ -175,40 +175,29 @@ export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = 
     }
     else {
         // Large-fleet fast path: avoid converting 1,000+ connector schemas just to estimate flat baseline.
-        // Exclude lazy schema stubs from the average so flatTokens isn't understated when lazySchemas=true.
-        const lazyStubNames = new Set((routedBundle.routingTrace.selectedTools || [])
-            .filter((st) => Boolean(st?.lazySchemaStub))
-            .map((st) => st.qualifiedName));
+        // Always sample directly from full un-lazy connector tool definitions so flatTokens is invariant to lazySchemas.
         let avgTok = 0;
         let avgCount = 0;
-        for (const decl of routedBundle.declarations) {
-            if (decl?.name === "discover_mcp_tools" || lazyStubNames.has(decl?.name))
+        for (const conn of list) {
+            if (!conn || conn.enabled === false)
                 continue;
-            avgTok += declTokensByName.get(decl.name) || 44;
-            avgCount += 1;
-        }
-        if (avgCount === 0) {
-            for (const conn of list) {
-                if (!conn || conn.enabled === false)
+            const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
+            if (!roles.includes(cleanRole))
+                continue;
+            for (const tool of Array.isArray(conn.tools) ? conn.tools : []) {
+                if (!tool?.name)
                     continue;
-                const roles = Array.isArray(conn.enabledRoles) ? conn.enabledRoles : ["coordinator", "worker"];
-                if (!roles.includes(cleanRole))
-                    continue;
-                for (const tool of Array.isArray(conn.tools) ? conn.tools : []) {
-                    if (!tool?.name)
-                        continue;
-                    avgTok += estimateDeclarationTokens({
-                        name: buildMcpToolQualifiedName(String(conn.id || ""), String(tool.name)),
-                        description: String(tool.description || ""),
-                        parameters: tool.inputSchema || {},
-                    });
-                    avgCount += 1;
-                    if (avgCount >= 16)
-                        break;
-                }
+                avgTok += estimateDeclarationTokens({
+                    name: buildMcpToolQualifiedName(String(conn.id || ""), String(tool.name)),
+                    description: String(tool.description || ""),
+                    parameters: tool.inputSchema || {},
+                });
+                avgCount += 1;
                 if (avgCount >= 16)
                     break;
             }
+            if (avgCount >= 16)
+                break;
         }
         const perToolEst = avgCount > 0 ? Math.max(36, Math.round(avgTok / avgCount)) : 44;
         flatTokens = totalRoleTools * perToolEst;
@@ -390,18 +379,44 @@ export function retrieveMcpToolsForIntent({ connectors = [], query = "", role = 
         },
     };
 }
+function stableSerializeForDiff(value, ancestors = new WeakSet()) {
+    if (value === null || value === undefined)
+        return "null";
+    const t = typeof value;
+    if (t === "number")
+        return Number.isFinite(value) ? JSON.stringify(value) : JSON.stringify(String(value));
+    if (t === "string" || t === "boolean")
+        return JSON.stringify(value);
+    if (t !== "object")
+        return JSON.stringify(String(value));
+    const obj = value;
+    if (ancestors.has(obj))
+        return '"[Circular]"';
+    ancestors.add(obj);
+    try {
+        if (Array.isArray(obj)) {
+            return `[${obj.map(item => stableSerializeForDiff(item, ancestors)).join(",")}]`;
+        }
+        const keys = Object.keys(obj).sort();
+        const parts = keys.map(k => `${JSON.stringify(k)}:${stableSerializeForDiff(obj[k], ancestors)}`);
+        return `{${parts.join(",")}}`;
+    }
+    finally {
+        ancestors.delete(obj);
+    }
+}
 export function diffScaleMcpConnectorManifest(previousTools = [], nextTools = []) {
     const prevMap = new Map();
     for (const t of Array.isArray(previousTools) ? previousTools : []) {
         if (!t?.name)
             continue;
-        prevMap.set(String(t.name), JSON.stringify({ desc: String(t.description || ""), schema: t.inputSchema || {} }));
+        prevMap.set(String(t.name), stableSerializeForDiff({ desc: String(t.description || ""), schema: t.inputSchema || {} }));
     }
     const nextMap = new Map();
     for (const t of Array.isArray(nextTools) ? nextTools : []) {
         if (!t?.name)
             continue;
-        nextMap.set(String(t.name), JSON.stringify({ desc: String(t.description || ""), schema: t.inputSchema || {} }));
+        nextMap.set(String(t.name), stableSerializeForDiff({ desc: String(t.description || ""), schema: t.inputSchema || {} }));
     }
     const addedTools = [];
     const removedTools = [];
@@ -425,7 +440,7 @@ export function diffScaleMcpConnectorManifest(previousTools = [], nextTools = []
 }
 export function buildScaleMcpSyncLedger({ connectors = [], syncMeta = {}, } = {}) {
     const list = Array.isArray(connectors) ? connectors.filter(Boolean) : [];
-    const entries = list.map(conn => {
+    const rawEntries = list.map(conn => {
         const manifestSource = String(conn.twoWayChannel?.manifestSource || "");
         const syncSource = conn.builtIn
             ? "builtin"
@@ -441,6 +456,7 @@ export function buildScaleMcpSyncLedger({ connectors = [], syncMeta = {}, } = {}
                 : conn.lastSyncedAt || conn.builtIn
                     ? "synced"
                     : "stale";
+        const fullDigest = String(conn.attestedDigest || "");
         return {
             serverId: String(conn.id || ""),
             serverName: String(conn.name || conn.id || ""),
@@ -450,13 +466,35 @@ export function buildScaleMcpSyncLedger({ connectors = [], syncMeta = {}, } = {}
             syncStatus,
             toolCount: Array.isArray(conn.tools) ? conn.tools.length : 0,
             resourceCount: Array.isArray(conn.resources) ? conn.resources.length : 0,
-            manifestDigest: String(conn.attestedDigest || "").slice(0, 18),
+            manifestDigest: fullDigest,
+            manifestDigestFull: fullDigest,
             lastSyncedAt: String(conn.lastSyncedAt || ""),
             autoSynced: conn.scaleMcpAutoSynced !== undefined
                 ? Boolean(conn.scaleMcpAutoSynced)
                 : Boolean(conn.builtIn || conn.lastSyncedAt),
         };
     });
+    // Deduplicate repeated serverId rows, keeping the latest/most recently synced entry.
+    const entries = [];
+    const byServerId = new Map();
+    for (const entry of rawEntries) {
+        if (!entry.serverId) {
+            entries.push(entry);
+            continue;
+        }
+        const existingIdx = byServerId.get(entry.serverId);
+        if (existingIdx === undefined) {
+            byServerId.set(entry.serverId, entries.length);
+            entries.push(entry);
+            continue;
+        }
+        const prev = entries[existingIdx];
+        const shouldReplace = (entry.lastSyncedAt && (!prev.lastSyncedAt || entry.lastSyncedAt >= prev.lastSyncedAt)) ||
+            (!prev.lastSyncedAt && !entry.lastSyncedAt);
+        if (shouldReplace) {
+            entries[existingIdx] = entry;
+        }
+    }
     const syncedCount = entries.filter(e => e.syncStatus === "synced").length;
     const driftCount = entries.filter(e => e.syncStatus === "drift_flagged").length;
     const staleCount = entries.filter(e => e.syncStatus === "stale").length;
@@ -550,8 +588,10 @@ export function analyzeMcpEcosystem({ connectors = [], routingConfig = {}, query
         }
     }
     else {
-        // O(T) bucketed overlap detection for large 1,000+ connector fleets
+        // O(T) bucketed overlap detection for large 1,000+ connector fleets (exact-name + bounded lexical token buckets)
         const byExactName = new Map();
+        const byToken = new Map();
+        const toolEntries = [];
         for (let cIdx = 0; cIdx < list.length; cIdx += 1) {
             const conn = list[cIdx];
             const serverId = String(conn.id || `idx_${cIdx}`);
@@ -565,8 +605,25 @@ export function analyzeMcpEcosystem({ connectors = [], routingConfig = {}, query
                     arr.push({ serverId, serverLabel, toolName: String(t.name) });
                     byExactName.set(key, arr);
                 }
+                if (toolEntries.length < 1500) {
+                    const toks = new Set(tokenizeSemanticTerms(`${t?.name || ""} ${t?.description || ""}`, { includeNgrams: false }).baseTokens);
+                    if (toks.size > 0) {
+                        const idx = toolEntries.length;
+                        toolEntries.push({ serverId, serverLabel, toolName: String(t.name), nameKey: key, tokens: toks });
+                        for (const tok of toks) {
+                            if (tok.length < 3)
+                                continue;
+                            const bucket = byToken.get(tok) || [];
+                            if (bucket.length < 12) {
+                                bucket.push(idx);
+                                byToken.set(tok, bucket);
+                            }
+                        }
+                    }
+                }
             }
         }
+        const seenPairs = new Set();
         for (const entries of byExactName.values()) {
             if (entries.length < 2)
                 continue;
@@ -574,6 +631,11 @@ export function analyzeMcpEcosystem({ connectors = [], routingConfig = {}, query
                 for (let j = i + 1; j < entries.length && crossServerOverlaps.length < 40; j += 1) {
                     if (entries[i].serverId === entries[j].serverId)
                         continue;
+                    const pairKey = [
+                        `${entries[i].serverId}:${entries[i].toolName.toLowerCase()}`,
+                        `${entries[j].serverId}:${entries[j].toolName.toLowerCase()}`,
+                    ].sort().join("||");
+                    seenPairs.add(pairKey);
                     crossServerOverlaps.push({
                         left: `${entries[i].serverLabel}:${entries[i].toolName}`,
                         right: `${entries[j].serverLabel}:${entries[j].toolName}`,
@@ -586,6 +648,41 @@ export function analyzeMcpEcosystem({ connectors = [], routingConfig = {}, query
             }
             if (crossServerOverlaps.length >= 40)
                 break;
+        }
+        if (crossServerOverlaps.length < 40) {
+            for (const bucket of byToken.values()) {
+                if (bucket.length < 2 || crossServerOverlaps.length >= 40)
+                    continue;
+                for (let bi = 0; bi < bucket.length && crossServerOverlaps.length < 40; bi += 1) {
+                    const a = toolEntries[bucket[bi]];
+                    for (let bj = bi + 1; bj < bucket.length && crossServerOverlaps.length < 40; bj += 1) {
+                        const b = toolEntries[bucket[bj]];
+                        if (a.serverId === b.serverId || a.nameKey === b.nameKey)
+                            continue;
+                        const pairKey = [`${a.serverId}:${a.nameKey}`, `${b.serverId}:${b.nameKey}`].sort().join("||");
+                        if (seenPairs.has(pairKey))
+                            continue;
+                        seenPairs.add(pairKey);
+                        let inter = 0;
+                        for (const tok of b.tokens) {
+                            if (a.tokens.has(tok))
+                                inter += 1;
+                        }
+                        const union = a.tokens.size + b.tokens.size - inter;
+                        const simPct = union > 0 ? Math.round((inter / union) * 100) : 0;
+                        if (simPct >= 55) {
+                            crossServerOverlaps.push({
+                                left: `${a.serverLabel}:${a.toolName}`,
+                                right: `${b.serverLabel}:${b.toolName}`,
+                                exactCollision: false,
+                                similarityPct: simPct,
+                                crossServer: true,
+                                basis: "lexical_synonym",
+                            });
+                        }
+                    }
+                }
+            }
         }
     }
     const crossServerCollisionCount = crossServerOverlaps.filter(o => o.exactCollision).length;
@@ -619,6 +716,8 @@ export function analyzeMcpEcosystem({ connectors = [], routingConfig = {}, query
         usedTools,
         includeDiscoveryMetaTool: routingConfig?.discoverMetaTool !== false,
     });
+    const transitionGraph = normEdges.slice(0, 12);
+    const overlapDetectionMode = totalTools <= 80 ? "full" : "exact_bucketed";
     return {
         topology: {
             totalConnectors: list.length,
@@ -626,9 +725,11 @@ export function analyzeMcpEcosystem({ connectors = [], routingConfig = {}, query
             totalTools,
             totalResources,
             overlapPairsCount: crossServerOverlaps.length,
+            overlapDetectionMode,
             crossServerCollisionCount,
             indexedVectorCount: toolVectors instanceof Map ? toolVectors.size : Object.keys(toolVectors || {}).length,
-            transitionEdgeCount: normEdges.length,
+            transitionEdgeCount: transitionGraph.length,
+            totalTransitionEdgeCount: normEdges.length,
         },
         delegation: {
             sideThreadExternalTools: 0,
@@ -636,7 +737,7 @@ export function analyzeMcpEcosystem({ connectors = [], routingConfig = {}, query
             workerTools: list.reduce((acc, c) => acc + (c.enabled !== false && (c.enabledRoles || ["worker"]).includes("worker") ? (c.tools || []).length : 0), 0),
         },
         crossServerOverlaps,
-        transitionGraph: normEdges.slice(0, 12),
+        transitionGraph,
         scaleMcpSync: scaleMcpSync || buildScaleMcpSyncLedger({ connectors: list }),
         ...(poolStatus ? { poolStatus } : {}),
         routingPreview,

@@ -102,14 +102,17 @@ function resolveVersionIndex(versions: any[], ref: any): number {
   if (!s || s === 'latest' || s === 'head') return versions.length - 1;
   if (s === 'base' || s === 'first' || s === 'root') return 0;
   if (s === 'prev' || s === 'previous') return Math.max(0, versions.length - 2);
-  const num = Number.parseInt(s.replace(/^v/, ''), 10);
-  if (Number.isFinite(num)) {
+  if (/^v?\d+$/.test(s)) {
+    const num = Number.parseInt(s.replace(/^v/, ''), 10);
     const byVer = versions.findIndex(v => Number(v.version) === num);
     if (byVer >= 0) return byVer;
     if (num >= 0 && num < versions.length) return num;
   }
   return versions.findIndex(v => v.rootId === ref || v.hash61 === ref);
 }
+
+const textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+const utf8ByteLength = (text: string) => (textEncoder ? textEncoder.encode(String(text ?? '')).byteLength : String(text ?? '').length);
 
 export function createFeavlDocHistoryStore({ maxVersionsPerDoc = 40 }: { maxVersionsPerDoc?: number } = {}) {
   const maxKeep = Math.max(2, Math.min(200, Number(maxVersionsPerDoc) || 40));
@@ -161,13 +164,15 @@ export function createFeavlDocHistoryStore({ maxVersionsPerDoc = 40 }: { maxVers
 
     const version = doc.nextVer;
     doc.nextVer += 1;
+    const contentBytes = utf8ByteLength(text);
     const entry = {
       version,
       rootId,
       hash61,
       content: text,
       lineCount: lines.length,
-      byteLength: text.length,
+      byteLength: contentBytes,
+      contentBytes,
       source: String(source || 'write').slice(0, 64),
       reason: String(reason || '').slice(0, 200),
       updatedAt: String(updatedAt || new Date().toISOString()),
@@ -184,6 +189,7 @@ export function createFeavlDocHistoryStore({ maxVersionsPerDoc = 40 }: { maxVers
       version: entry.version,
       rootId: entry.rootId,
       hash61: entry.hash61,
+      contentBytes: entry.contentBytes,
       deduplicated: false,
       updatedAt: entry.updatedAt,
     };
@@ -198,6 +204,7 @@ export function createFeavlDocHistoryStore({ maxVersionsPerDoc = 40 }: { maxVers
       hash61: v.hash61,
       lineCount: v.lineCount,
       byteLength: v.byteLength,
+      contentBytes: v.contentBytes,
       source: v.source,
       reason: v.reason,
       updatedAt: v.updatedAt,
@@ -270,9 +277,6 @@ export function createFeavlDocHistoryStore({ maxVersionsPerDoc = 40 }: { maxVers
     getRopeArray: (rootId: string) => ropeToArray(ropeStore, rootId),
   };
 }
-
-const textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
-const utf8ByteLength = (text: string) => (textEncoder ? textEncoder.encode(String(text ?? '')).byteLength : String(text ?? '').length);
 
 function parseGrammarPayload(raw: any): Record<string, any> {
   if (!raw || typeof raw !== 'string') return {};
@@ -364,7 +368,9 @@ export function createSqlFeavlDocRevisionStore({ sql, maxVersionsPerDoc = 40 }: 
             text,
             String(updatedAt)
           );
-        } catch {}
+        } catch (err) {
+          console.warn('[feavl] workspace_docs mirror sync failed:', err instanceof Error ? err.message : String(err));
+        }
       }
       return {
         ok: true,
@@ -373,6 +379,7 @@ export function createSqlFeavlDocRevisionStore({ sql, maxVersionsPerDoc = 40 }: 
         version: Number(latest.version),
         rootId: String(latest.root_id || hash61),
         hash61: String(latest.hash61),
+        contentBytes,
         deduplicated: true,
         updatedAt: String(latest.updated_at || updatedAt),
       };
@@ -416,7 +423,9 @@ export function createSqlFeavlDocRevisionStore({ sql, maxVersionsPerDoc = 40 }: 
           text,
           nowIso
         );
-      } catch {}
+      } catch (err) {
+        console.warn('[feavl] workspace_docs mirror sync failed:', err instanceof Error ? err.message : String(err));
+      }
     }
 
     return {
@@ -426,6 +435,7 @@ export function createSqlFeavlDocRevisionStore({ sql, maxVersionsPerDoc = 40 }: 
       version: nextVer,
       rootId: hash61,
       hash61,
+      contentBytes,
       deduplicated: false,
       updatedAt: nowIso,
     };
@@ -450,6 +460,7 @@ export function createSqlFeavlDocRevisionStore({ sql, maxVersionsPerDoc = 40 }: 
           reason: String(r.reason || ''),
           lineCount: Number(g.lineCount || 0),
           byteLength: Number(r.content_bytes || 0),
+          contentBytes: Number(r.content_bytes || 0),
           updatedAt: String(r.updated_at || ''),
         };
       });

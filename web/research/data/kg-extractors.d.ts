@@ -143,6 +143,7 @@ export declare function normalizeKgEpisode(raw?: Record<string, unknown>, nowMs?
     vecScale: number;
     vecKind: string;
     vecDim: number;
+    vecFallbackReason?: string | undefined;
 } | null;
 export type NormalizedKgEntity = ReturnType<typeof normalizeKgEntity>;
 export type NormalizedKgEdge = NonNullable<ReturnType<typeof normalizeKgEdge>>;
@@ -290,6 +291,7 @@ export declare function extractGraphUpdatesFromChatTurn({ thread, userText, assi
         vecScale: number;
         vecKind: string;
         vecDim: number;
+        vecFallbackReason?: string | undefined;
     }[];
 };
 export declare function extractGraphUpdatesFromWorkspaceDoc({ keyPath, content, digest, nowMs, }?: {
@@ -414,6 +416,7 @@ export declare function extractGraphUpdatesFromWorkspaceDoc({ keyPath, content, 
         vecScale: number;
         vecKind: string;
         vecDim: number;
+        vecFallbackReason?: string | undefined;
     }[];
 };
 export declare function extractGraphUpdatesFromIngestedEvent({ event, tier1Entities, tainted, taintedReason, runId, stepSeq, authorRole, claimedTrustRole, stepEvidenceHash, selfAuthored, nowMs, }?: {
@@ -549,6 +552,7 @@ export declare function extractGraphUpdatesFromIngestedEvent({ event, tier1Entit
         vecScale: number;
         vecKind: string;
         vecDim: number;
+        vecFallbackReason?: string | undefined;
     }[];
 };
 export declare function extractGraphUpdatesFromBrowserSession({ session, nowMs }?: {
@@ -671,6 +675,7 @@ export declare function extractGraphUpdatesFromBrowserSession({ session, nowMs }
         vecScale: number;
         vecKind: string;
         vecDim: number;
+        vecFallbackReason?: string | undefined;
     }[];
 };
 export declare function extractGraphUpdatesFromTrackerState({ mistakes, mocks, topTopics, nowMs, }?: {
@@ -795,6 +800,7 @@ export declare function extractGraphUpdatesFromTrackerState({ mistakes, mocks, t
         vecScale: number;
         vecKind: string;
         vecDim: number;
+        vecFallbackReason?: string | undefined;
     }[];
 };
 //# sourceMappingURL=kg-extractors.d.ts.map

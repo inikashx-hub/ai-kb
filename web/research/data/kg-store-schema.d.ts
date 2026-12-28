@@ -21,6 +21,13 @@ interface KgEdgeRef {
 }
 export declare function createKgStoreInfra(sql: KgSqlAdapter): {
     tigerIndex: TigerTemporalGraphIndex;
+    isSchemaReady: () => boolean;
+    getSchemaHealth: () => {
+        schemaReady: boolean;
+        migrationSucceeded: boolean;
+        lastMigrationError: string | null;
+        lastSnapshotSeqError: string | null;
+    };
     isTigerReady: () => boolean;
     resetTigerIndex: () => void;
     verifyKgEpisodeRowProvenance: (row?: KgSqlRow) => {

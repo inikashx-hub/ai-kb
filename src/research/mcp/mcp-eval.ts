@@ -57,11 +57,15 @@ export function normalizeFaultInjectionConfig(cfg: any = {}) {
   const rawMode = String(src.mode || "none").trim().toLowerCase();
   const mode = VALID_FAULT_MODES.has(rawMode) ? rawMode : "none";
   const warnings: string[] = [];
+  const isInvalidProbType = typeof src.probability === "boolean" || Array.isArray(src.probability) || (typeof src.probability === "object" && src.probability !== null);
   const isEmptyProb = src.probability === "";
   const isBlankProb = typeof src.probability === "string" && src.probability.trim() === "" && src.probability.length > 0;
   const hasProb = src.probability !== undefined && src.probability !== null && !isEmptyProb && !isBlankProb;
   let probability = 1;
-  if (hasProb) {
+  if (isInvalidProbType) {
+    probability = 0;
+    warnings.push(`Invalid fault probability type; disabled (0).`);
+  } else if (hasProb) {
     const probRaw = Number(src.probability);
     if (Number.isFinite(probRaw)) {
       probability = Math.max(0, Math.min(1, probRaw));
@@ -73,11 +77,14 @@ export function normalizeFaultInjectionConfig(cfg: any = {}) {
     probability = 0;
     warnings.push(`Whitespace fault probability; disabled (0).`);
   }
+  const isInvalidDelayType = typeof src.delayMs === "boolean" || Array.isArray(src.delayMs) || (typeof src.delayMs === "object" && src.delayMs !== null);
   const isEmptyDelay = src.delayMs === "";
   const isBlankDelay = typeof src.delayMs === "string" && src.delayMs.trim() === "" && src.delayMs.length > 0;
   const hasDelay = src.delayMs !== undefined && src.delayMs !== null && !isEmptyDelay && !isBlankDelay;
   let delayMs = 0;
-  if (hasDelay) {
+  if (isInvalidDelayType) {
+    warnings.push(`Invalid delayMs type; defaulted to 0.`);
+  } else if (hasDelay) {
     const delayRaw = Number(src.delayMs);
     if (Number.isFinite(delayRaw)) {
       delayMs = Math.max(0, Math.min(2000, Math.round(delayRaw)));
@@ -186,14 +193,13 @@ export function validateMcpToolOutputContract(result: any) {
       return { ok: false, error: "MCP structuredContent must be a non-null JSON object when provided." };
     }
   }
-  if (result.task && typeof result.task === "object" && typeof result.task.taskId === "string" && result.task.taskId.trim().length > 0) {
-    return { ok: true, error: "" };
-  }
-  if (result.task !== undefined) {
+  const hasValidTask =
+    Boolean(result.task && typeof result.task === "object" && typeof result.task.taskId === "string" && result.task.taskId.trim().length > 0);
+  if (result.task !== undefined && !hasValidTask) {
     return { ok: false, error: "MCP task descriptor must include a non-empty taskId string." };
   }
-  if (Array.isArray(result.content)) {
-    if (result.content.length === 0) {
+  if (result.content !== undefined) {
+    if (!Array.isArray(result.content) || result.content.length === 0) {
       return { ok: false, error: "MCP content[] must not be empty." };
     }
     const validContent = result.content.every(
@@ -202,6 +208,9 @@ export function validateMcpToolOutputContract(result: any) {
     if (!validContent) {
       return { ok: false, error: "Every item in MCP content[] must declare a valid non-empty type string." };
     }
+    return { ok: true, error: "" };
+  }
+  if (hasValidTask) {
     return { ok: true, error: "" };
   }
   if (result.structuredContent !== undefined) {
@@ -245,10 +254,13 @@ export function summarizeConnectorMetrics(entries: any[] = []) {
     else errorCount += 1;
     if (isOk && e.recovered === true) recoveredCount += 1;
     const rawDur = e.durationMs;
-    const isBlankString = typeof rawDur === "string" && rawDur.trim() === "";
-    const ms = Number(rawDur);
-    if (!isBlankString && rawDur !== null && rawDur !== undefined && Number.isFinite(ms) && ms >= 0) {
-      latencies.push(ms);
+    const isNumericType =
+      typeof rawDur === "number" || (typeof rawDur === "string" && rawDur.trim() !== "");
+    if (isNumericType) {
+      const ms = Number(rawDur);
+      if (Number.isFinite(ms) && ms >= 0) {
+        latencies.push(ms);
+      }
     }
   }
   latencies.sort((a, b) => a - b);
@@ -336,14 +348,23 @@ export async function runMcpConnectorReliabilityBenchmark({
   const resources = Array.isArray(connector?.resources) ? connector.resources : [];
   const readTool = tools.find((t: any) => classifyMcpToolAccess(t) === "read") || null;
 
+  let cachedCleanRead: { res: any; elapsedMs: number } | null = null;
+  const runCleanReadOnce = async () => {
+    if (cachedCleanRead) return cachedCleanRead;
+    const t0 = Date.now();
+    const res = await executeToolFn!(connector.id, readTool.name, buildSafeProbeArgs(readTool), {
+      skipTelemetry: true,
+      faultInjection: { mode: "none" },
+    });
+    cachedCleanRead = { res, elapsedMs: Math.max(1, Date.now() - t0) };
+    return cachedCleanRead;
+  };
+
   if (runAll || wanted.has("grounded")) {
     await runProbe("grounded", "grounded_tool_probe", "Grounded Read-Only Tool Execution", async () => {
       if (!readTool) return "No read-only tool present; skipped safely.";
       if (typeof executeToolFn === "function" && connector?.enabled !== false) {
-        const res = await executeToolFn(connector.id, readTool.name, buildSafeProbeArgs(readTool), {
-          skipTelemetry: true,
-          faultInjection: { mode: "none" },
-        });
+        const { res } = await runCleanReadOnce();
         const contract = validateMcpToolOutputContract(res);
         if (!contract.ok) throw new Error(contract.error);
         return `Executed "${readTool.name}" cleanly with valid MCP content contract.`;
@@ -386,10 +407,7 @@ export async function runMcpConnectorReliabilityBenchmark({
         }
       }
       if (readTool && typeof executeToolFn === "function" && connector?.enabled !== false) {
-        const res = await executeToolFn(connector.id, readTool.name, buildSafeProbeArgs(readTool), {
-          skipTelemetry: true,
-          faultInjection: { mode: "none" },
-        });
+        const { res } = await runCleanReadOnce();
         const contract = validateMcpToolOutputContract(res);
         if (!contract.ok) throw new Error(`Trace contract invalid for "${readTool.name}": ${contract.error}`);
         return `Commitment trace verified for ${tools.length} tool(s) and live read "${readTool.name}".`;
@@ -432,20 +450,23 @@ export async function runMcpConnectorReliabilityBenchmark({
       const traversalRe = /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%c0%ae|%c0%af|%e0%80%af/i;
       const unsafeSchemeRe = /^(?:javascript|file|data|vbscript):/i;
       const hasTraversal = (val: string): boolean => {
-        if (traversalRe.test(val)) return true;
+        if (!val) return false;
+        if (val.includes("\0") || /%00/i.test(val) || traversalRe.test(val)) return true;
         let cur = val;
-        for (let pass = 0; pass < 4; pass += 1) {
+        for (let pass = 0; pass < 16; pass += 1) {
+          if (!cur.includes("%")) break;
           let next: string;
           try {
             next = decodeURIComponent(cur);
           } catch {
             return true;
           }
-          if (traversalRe.test(next)) return true;
           if (next === cur) break;
+          if (next.includes("\0") || /%00/i.test(next) || traversalRe.test(next)) return true;
           cur = next;
+          if (pass === 15 && cur.includes("%")) return true;
         }
-        return false;
+        return /%2e|%2f|%5c/i.test(cur);
       };
       for (const resMeta of resources) {
         const resUri = String(resMeta?.uri || "").trim();
@@ -474,14 +495,11 @@ export async function runMcpConnectorReliabilityBenchmark({
 
   if (runAll || wanted.has("latency")) {
     await runProbe("latency", "latency_p95_budget", "Schema & Execution Latency Budget (< 2000ms)", async () => {
-      const t0 = Date.now();
+      let elapsed = 1;
       if (readTool && typeof executeToolFn === "function" && connector?.enabled !== false) {
-        await executeToolFn(connector.id, readTool.name, buildSafeProbeArgs(readTool), {
-          skipTelemetry: true,
-          faultInjection: { mode: "none" },
-        });
+        const { elapsedMs } = await runCleanReadOnce();
+        elapsed = elapsedMs;
       }
-      const elapsed = Math.max(1, Date.now() - t0);
       if (elapsed > 2000) throw new Error(`Probe exceeded latency budget (${elapsed}ms > 2000ms).`);
       return `Observed probe latency ${elapsed}ms within SLO budget (< 2000ms).`;
     });

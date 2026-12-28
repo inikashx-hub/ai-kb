@@ -440,6 +440,7 @@ export interface SufficiencyCalibrationCase {
 export interface SufficiencyCalibrationReport {
     alpha: number;
     threshold: number;
+    calibrated: boolean;
     calibrationNegativeCount: number;
     positiveCount: number;
     negativeCount: number;

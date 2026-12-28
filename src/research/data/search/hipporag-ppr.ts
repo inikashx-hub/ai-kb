@@ -334,8 +334,9 @@ export function buildBipartiteEntityPassageGraph(opts: {
 
   if (opts.includeDefaultChains) {
     const chains: ReadonlyArray<ReadonlyArray<string>> = [
-      ['repo rate', 'monetary policy', 'inflation', 'cpi', 'msf', 'sdf', 'crr', 'slr'],
-      ['npa', 'provisioning', 'basel', 'crar', 'capital adequacy', 'prompt corrective action'],
+      ['repo-rate', 'repo rate', 'monetary policy', 'inflation', 'cpi', 'msf', 'sdf', 'crr', 'slr'],
+      ['monetary policy', 'basel', 'basel-iii', 'crar', 'capital adequacy', 'prompt corrective action'],
+      ['npa', 'provisioning', 'basel', 'basel-iii', 'crar', 'psl'],
       ['priority sector', 'psl', 'msme', 'agriculture', 'nabard', 'export credit'],
       ['upi', 'npci', 'neft', 'rtgs', 'imps', 'cbdc'],
     ];
@@ -399,7 +400,16 @@ export function runHippoRagPpr(opts: {
   const pasPersonal = new Map<string, number>();
   let totalWeight = 0;
 
-  for (const se of seedEnts) {
+  const activeSeedEnts = seedEnts.filter(se => {
+    const t = normTerm(se.term);
+    if (!t) return false;
+    const hasPassages = (opts.graph.entity_to_passages[t]?.length || 0) > 0;
+    const hasNeighbors = (opts.graph.entity_to_entities[t]?.length || 0) > 0;
+    return hasPassages || hasNeighbors;
+  });
+  const chosenSeedEnts = activeSeedEnts.length > 0 ? activeSeedEnts : seedEnts;
+
+  for (const se of chosenSeedEnts) {
     const t = normTerm(se.term);
     if (!t) continue;
     const w = Math.max(0.05, Number(se.weight) || 1);

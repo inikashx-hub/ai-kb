@@ -269,8 +269,14 @@ test("AI Studio 2-branch export, router URL extractor, and Step-1 Flash-Lite sch
     ["https://raw.githubusercontent.com/u/r/main/u1.md", "https://raw.githubusercontent.com/u/r/main/u2.md"]
   );
   assert.deepEqual(parsedUrls, [
-    "https://raw.githubusercontent.com/u/r/main/a.md",
     "https://raw.githubusercontent.com/u/r/main/u2.md",
+  ]);
+  const directUrls = extractUrlsFromRouterOutput(
+    "```text\nhttps://raw.githubusercontent.com/u/r/main/a.md)\n```",
+    []
+  );
+  assert.deepEqual(directUrls, [
+    "https://raw.githubusercontent.com/u/r/main/a.md",
   ]);
 
   const step1 = buildStep1AiStudioRouterPrompt({

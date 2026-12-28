@@ -512,13 +512,29 @@ export function computeCosineSimilarity(vecA: any, vecB: any): number {
   if (!Array.isArray(vecA) || !Array.isArray(vecB) || !vecA.length || vecA.length !== vecB.length) {
     return 0;
   }
-  let dot = 0;
-  let normA = 0;
-  let normB = 0;
-  for (let i = 0; i < vecA.length; i += 1) {
+  const len = vecA.length;
+  const numsA = new Array<number>(len);
+  const numsB = new Array<number>(len);
+  let maxA = 0;
+  let maxB = 0;
+  for (let i = 0; i < len; i += 1) {
     const a = Number(vecA[i]);
     const b = Number(vecB[i]);
     if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+    numsA[i] = a;
+    numsB[i] = b;
+    const absA = Math.abs(a);
+    const absB = Math.abs(b);
+    if (absA > maxA) maxA = absA;
+    if (absB > maxB) maxB = absB;
+  }
+  if (maxA === 0 || maxB === 0) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < len; i += 1) {
+    const a = numsA[i] / maxA;
+    const b = numsB[i] / maxB;
     dot += a * b;
     normA += a * a;
     normB += b * b;
@@ -1214,12 +1230,16 @@ export function buildMcpGeminiToolDeclarations(
     String(opts?.userIntentText || "").trim().length > 0 &&
     (roleEligible.length > 16 || totalRoleToolCount > 32);
   const routingMode = autoScaleEngaged ? "rag_mcp_adaptive" : explicitMode;
+  const safeMaxExternalTools =
+    typeof maxExternalTools === "number" && Number.isFinite(maxExternalTools)
+      ? Math.max(0, Math.floor(maxExternalTools))
+      : 0;
   const effectiveCap =
     routingMode === "static_all"
-      ? maxExternalTools
-      : maxExternalTools <= 0
+      ? safeMaxExternalTools
+      : safeMaxExternalTools <= 0
         ? 0
-        : Math.max(1, Math.min(maxExternalTools, Number.isFinite(topKRaw) ? topKRaw : maxExternalTools));
+        : Math.max(1, Math.min(safeMaxExternalTools, Number.isFinite(topKRaw) ? topKRaw : safeMaxExternalTools));
   const fullSchemaRankCount =
     opts?.fullSchemaRankCount !== undefined
       ? Math.max(1, Number(opts.fullSchemaRankCount) || 1)

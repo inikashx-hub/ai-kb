@@ -191,10 +191,10 @@ test('rerank-cdu: diversity selection, CDU stitching, contradiction detection, a
   const excerpts = extractPackExcerpts(longMd, ['compound', '21%'], 2);
   assert.ok(excerpts.length >= 1);
 
-  // Characterizes current behavior: extracts valid http/https URLs without filtering against knownUrls
+  // Hardened CG-01 behavior: filters extracted URLs against knownUrls when an allowlist is provided
   const urls = extractUrlsFromRouterOutput(
     'Check https://kb/a.md, and (https://kb/b.md). Also https://other.example/x.',
     ['https://kb/a.md', 'https://kb/b.md']
   );
-  assert.deepEqual(urls, ['https://kb/a.md', 'https://kb/b.md', 'https://other.example/x']);
+  assert.deepEqual(urls, ['https://kb/a.md', 'https://kb/b.md']);
 });

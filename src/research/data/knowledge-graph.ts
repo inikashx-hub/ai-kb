@@ -60,6 +60,7 @@ import {
   normalizeUnit256,
 } from "./kg-extractors.js";
 import { type KgSqlAdapter, type KgSqlRow, createKgStoreInfra } from "./kg-store-schema.js";
+import { logSwallowed } from "../error-log.js";
 
 export type KgTemporalSpec = ReturnType<typeof resolveTemporalQuerySpec>;
 
@@ -272,7 +273,7 @@ export function createKnowledgeGraphStore({
     const changedFields: string[] = [];
     if (changed) {
       let prevState: Record<string, unknown> = {};
-      try { prevState = prev?.state_json ? (JSON.parse(String(prev.state_json)) as Record<string, unknown>) : {}; } catch {}
+      try { prevState = prev?.state_json ? (JSON.parse(String(prev.state_json)) as Record<string, unknown>) : {}; } catch (_err) { logSwallowed('knowledge-graph:prevState', _err); }
       if (stateObj && typeof stateObj === 'object' && !Array.isArray(stateObj)) {
         const allKeys = new Set([...Object.keys(prevState || {}), ...Object.keys(stateObj)]);
         for (const k of allKeys) {
@@ -357,7 +358,7 @@ export function createKnowledgeGraphStore({
         const nextSummary = ent.summary || String(existing?.summary || '');
         const nextMetaJson = JSON.stringify(
           existing && (!ent.meta || Object.keys(ent.meta).length === 0)
-            ? (() => { try { return JSON.parse(String(existing.meta_json || '{}')); } catch { return {}; } })()
+            ? (() => { try { return JSON.parse(String(existing.meta_json || '{}')); } catch (_err) { logSwallowed('knowledge-graph:metaJson', _err); return {}; } })()
             : (ent.meta || {})
         );
         const headValidFrom = existing && Number(existing.valid_from_ms) > 0
@@ -816,7 +817,8 @@ export function createKnowledgeGraphStore({
   const retireGraphFact = ({ entityKey = '', edgeId = '', validToMs = Date.now() }: { entityKey?: string; edgeId?: string; validToMs?: number } = {}) => {
     ensureSchema();
     return runKgMutationTx(() => {
-      const vt = Math.max(0, Number(validToMs) || Date.now());
+      const parsedVt = Number(validToMs);
+      const vt = Number.isFinite(parsedVt) ? Math.max(0, parsedVt) : Date.now();
       let retiredEntities = 0;
       let retiredEdges = 0;
 
@@ -1182,7 +1184,7 @@ export function createKnowledgeGraphStore({
             const provCheck = verifyKgEpisodeRowProvenance(r);
             if (!provCheck.ok && !includeQuarantined) return null;
             let entityKeys: string[] = [];
-            try { entityKeys = JSON.parse(String(r.entity_keys_json || '[]')); } catch {}
+            try { entityKeys = JSON.parse(String(r.entity_keys_json || '[]')); } catch (_err) { logSwallowed('knowledge-graph:queryEntityKeys', _err); }
             const hay = `${r.title} ${r.summary} ${entityKeys.join(' ')}`.toLowerCase();
             const hits = tokens.reduce((acc, tok) => acc + (hay.includes(tok) ? 1 : 0), 0);
 
@@ -1388,10 +1390,13 @@ export function createKnowledgeGraphStore({
         }
       }
       const epWhere = epClauses.length ? `WHERE ${epClauses.join(' AND ')}` : '';
-      const rawEpRows = sql.all(
-        `SELECT * FROM kg_episodes ${epWhere} ORDER BY occurred_at_ms DESC LIMIT 500`,
+      const epCap = 500;
+      const rawEpRowsAll = sql.all(
+        `SELECT * FROM kg_episodes ${epWhere} ORDER BY occurred_at_ms DESC LIMIT ${epCap + 1}`,
         ...epParams
       );
+      const episodesTruncated = rawEpRowsAll.length > epCap;
+      const rawEpRows = episodesTruncated ? rawEpRowsAll.slice(0, epCap) : rawEpRowsAll;
 
       const denseQVec = (queryVec && queryVec.length >= 16) ? normalizeUnit256(queryVec) : null;
       const localQVec = query ? computeLocalEpisodeEmbedding256(`${query} ${topicScope}`) : null;
@@ -1399,7 +1404,7 @@ export function createKnowledgeGraphStore({
       const episodes = rawEpRows.map(r => {
         const provCheck = verifyKgEpisodeRowProvenance(r);
         let entityKeys: string[] = [];
-        try { entityKeys = JSON.parse(String(r.entity_keys_json || '[]')); } catch {}
+        try { entityKeys = JSON.parse(String(r.entity_keys_json || '[]')); } catch (_err) { logSwallowed('knowledge-graph:rememEntityKeys', _err); }
         let vecScore = 0;
         const rowKind = r.vec_kind === 'dense' ? 'dense' : 'local';
         const activeQVec = rowKind === 'dense' ? denseQVec : localQVec;
@@ -1427,7 +1432,10 @@ export function createKnowledgeGraphStore({
         };
       });
 
-      const entities = sql.all('SELECT entity_key, entity_type, label, summary, salience FROM kg_entities ORDER BY salience DESC LIMIT 250').map(e => ({
+      const entCap = 250;
+      const rawEntityRows = sql.all(`SELECT entity_key, entity_type, label, summary, salience FROM kg_entities ORDER BY salience DESC LIMIT ${entCap + 1}`);
+      const entitiesTruncated = rawEntityRows.length > entCap;
+      const entities = (entitiesTruncated ? rawEntityRows.slice(0, entCap) : rawEntityRows).map(e => ({
         key: String(e.entity_key || ''),
         type: String(e.entity_type || ''),
         label: String(e.label || ''),
@@ -1435,11 +1443,14 @@ export function createKnowledgeGraphStore({
         salience: Number(e.salience || 0.65),
       }));
 
-      const factRows = sql.all(
+      const factCap = 1200;
+      const factRowsAll = sql.all(
         includeQuarantined
-          ? 'SELECT * FROM kg_facts ORDER BY occurred_at_ms ASC LIMIT 1200'
-          : "SELECT * FROM kg_facts WHERE taint_status = 'approved' ORDER BY occurred_at_ms ASC LIMIT 1200"
+          ? `SELECT * FROM kg_facts ORDER BY occurred_at_ms ASC LIMIT ${factCap + 1}`
+          : `SELECT * FROM kg_facts WHERE taint_status = 'approved' ORDER BY occurred_at_ms ASC LIMIT ${factCap + 1}`
       );
+      const factsTruncated = factRowsAll.length > factCap;
+      const factRows = factsTruncated ? factRowsAll.slice(0, factCap) : factRowsAll;
       const facts = factRows.map(f => ({
         id: String(f.fact_id || ''),
         episodeId: String(f.episode_id || ''),
@@ -1457,10 +1468,13 @@ export function createKnowledgeGraphStore({
         taintStatus: String(f.taint_status || 'approved'),
       }));
 
-      const linkRows = sql.all('SELECT * FROM kg_causal_links ORDER BY delta_ms ASC LIMIT 1600');
+      const linkCap = 1600;
+      const linkRowsAll = sql.all(`SELECT * FROM kg_causal_links ORDER BY delta_ms ASC LIMIT ${linkCap + 1}`);
+      const causalLinksTruncated = linkRowsAll.length > linkCap;
+      const linkRows = causalLinksTruncated ? linkRowsAll.slice(0, linkCap) : linkRowsAll;
       const causalLinks = linkRows.map(l => {
         let sharedEntities: string[] = [];
-        try { sharedEntities = JSON.parse(String(l.shared_entities_json || '[]')); } catch {}
+        try { sharedEntities = JSON.parse(String(l.shared_entities_json || '[]')); } catch (_err) { logSwallowed('knowledge-graph:rememSharedEntities', _err); }
         return {
           linkId: String(l.link_id || ''),
           fromEpisodeId: String(l.from_episode_id || ''),
@@ -1477,6 +1491,13 @@ export function createKnowledgeGraphStore({
       return {
         snapshotSeq,
         temporalSpec,
+        truncated: {
+          episodes: episodesTruncated,
+          entities: entitiesTruncated,
+          facts: factsTruncated,
+          causalLinks: causalLinksTruncated,
+          any: episodesTruncated || entitiesTruncated || factsTruncated || causalLinksTruncated,
+        },
         retrievalOpts: {
           query,
           topicScope,
@@ -1660,7 +1681,7 @@ export function createKnowledgeGraphStore({
 
         for (const ep of allWindowEps) {
           let eKeys: string[] = [];
-          try { eKeys = JSON.parse(String(ep.entity_keys_json || '[]')); } catch {}
+          try { eKeys = JSON.parse(String(ep.entity_keys_json || '[]')); } catch (_err) { logSwallowed('knowledge-graph:windowEntityKeys', _err); }
           for (const k of eKeys) {
             let rec = map.get(k);
             if (!rec) {
@@ -1779,35 +1800,85 @@ export function createKnowledgeGraphStore({
       const snapshotSeq = getSnapshotSeq();
       const temporalSpec = resolveTemporalQuerySpec(opts, nowMs);
       const q = cleanText(query, 80).toLowerCase();
+      const filterText = (str = '') => !q || String(str).toLowerCase().includes(q);
+      const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&');
+      const likePat = q ? `%${escapeLike(q)}%` : '';
+      const entCap = 200;
+      const edgeCap = 200;
+      const epCap = 250;
 
-      const allEntities: KgVersionedEntity[] = temporalSpec.hasFilter
-        ? selectVersionedEntitiesForWindow(temporalSpec).sort((a, b) => b.salience - a.salience || b.lastSeenMs - a.lastSeenMs).slice(0, 200)
-        : sql.all('SELECT * FROM kg_entities ORDER BY salience DESC, last_seen_ms DESC LIMIT 200').map(e => ({
-            key: String(e.entity_key || ''),
-            type: String(e.entity_type || ''),
-            label: String(e.label || ''),
-            summary: String(e.summary || ''),
-            sourceKind: String(e.source_kind || ''),
-            salience: Number(e.salience),
-            mentionCount: Number(e.mention_count),
-            lastSeenMs: Number(e.last_seen_ms),
-            validFromMs: Number(e.valid_from_ms || e.last_seen_ms || 0),
-            validToMs: e.valid_to_ms === null || e.valid_to_ms === undefined ? null : Number(e.valid_to_ms),
-          }));
+      let allEntities: KgVersionedEntity[];
+      let entitiesTruncated = false;
+      if (temporalSpec.hasFilter) {
+        const filteredEnts = selectVersionedEntitiesForWindow(temporalSpec)
+          .filter(e => (sourceKind === 'all' || e.sourceKind === sourceKind) && filterText(`${e.label} ${e.summary} ${e.type}`))
+          .sort((a, b) => b.salience - a.salience || b.lastSeenMs - a.lastSeenMs);
+        entitiesTruncated = filteredEnts.length > entCap;
+        allEntities = filteredEnts.slice(0, entCap);
+      } else {
+        const entClauses: string[] = [];
+        const entParams: unknown[] = [];
+        if (sourceKind !== 'all') {
+          entClauses.push('source_kind = ?');
+          entParams.push(sourceKind);
+        }
+        if (q) {
+          entClauses.push("(LOWER(label) LIKE ? ESCAPE '\\' OR LOWER(summary) LIKE ? ESCAPE '\\' OR LOWER(entity_type) LIKE ? ESCAPE '\\')");
+          entParams.push(likePat, likePat, likePat);
+        }
+        const entWhere = entClauses.length ? `WHERE ${entClauses.join(' AND ')}` : '';
+        const entRows = sql.all(
+          `SELECT * FROM kg_entities ${entWhere} ORDER BY salience DESC, last_seen_ms DESC LIMIT ${entCap + 1}`,
+          ...entParams
+        );
+        entitiesTruncated = entRows.length > entCap;
+        allEntities = (entitiesTruncated ? entRows.slice(0, entCap) : entRows).map(e => ({
+          key: String(e.entity_key || ''),
+          type: String(e.entity_type || ''),
+          label: String(e.label || ''),
+          summary: String(e.summary || ''),
+          sourceKind: String(e.source_kind || ''),
+          salience: Number(e.salience),
+          mentionCount: Number(e.mention_count),
+          lastSeenMs: Number(e.last_seen_ms),
+          validFromMs: Number(e.valid_from_ms || e.last_seen_ms || 0),
+          validToMs: e.valid_to_ms === null || e.valid_to_ms === undefined ? null : Number(e.valid_to_ms),
+        }));
+      }
 
-      const allEdges: KgVersionedEdge[] = temporalSpec.hasFilter
-        ? selectVersionedEdgesForWindow(temporalSpec).sort((a, b) => b.weight - a.weight || b.lastSeenMs - a.lastSeenMs).slice(0, 200)
-        : sql.all('SELECT * FROM kg_edges ORDER BY weight DESC, last_seen_ms DESC LIMIT 200').map(ed => ({
-            id: String(ed.edge_id || ''),
-            fromKey: String(ed.from_key || ''),
-            toKey: String(ed.to_key || ''),
-            relation: String(ed.relation || ''),
-            weight: Number(ed.weight),
-            sourceKind: String(ed.source_kind || ''),
-            lastSeenMs: Number(ed.last_seen_ms),
-            validFromMs: Number(ed.valid_from_ms || ed.last_seen_ms || 0),
-            validToMs: ed.valid_to_ms === null || ed.valid_to_ms === undefined ? null : Number(ed.valid_to_ms),
-          }));
+      let allEdges: KgVersionedEdge[];
+      let edgesTruncated = false;
+      if (temporalSpec.hasFilter) {
+        const filteredEdges = selectVersionedEdgesForWindow(temporalSpec)
+          .filter(ed => sourceKind === 'all' || ed.sourceKind === sourceKind)
+          .sort((a, b) => b.weight - a.weight || b.lastSeenMs - a.lastSeenMs);
+        edgesTruncated = filteredEdges.length > edgeCap;
+        allEdges = filteredEdges.slice(0, edgeCap);
+      } else {
+        const edgeClauses: string[] = [];
+        const edgeParams: unknown[] = [];
+        if (sourceKind !== 'all') {
+          edgeClauses.push('source_kind = ?');
+          edgeParams.push(sourceKind);
+        }
+        const edgeWhere = edgeClauses.length ? `WHERE ${edgeClauses.join(' AND ')}` : '';
+        const edgeRows = sql.all(
+          `SELECT * FROM kg_edges ${edgeWhere} ORDER BY weight DESC, last_seen_ms DESC LIMIT ${edgeCap + 1}`,
+          ...edgeParams
+        );
+        edgesTruncated = edgeRows.length > edgeCap;
+        allEdges = (edgesTruncated ? edgeRows.slice(0, edgeCap) : edgeRows).map(ed => ({
+          id: String(ed.edge_id || ''),
+          fromKey: String(ed.from_key || ''),
+          toKey: String(ed.to_key || ''),
+          relation: String(ed.relation || ''),
+          weight: Number(ed.weight),
+          sourceKind: String(ed.source_kind || ''),
+          lastSeenMs: Number(ed.last_seen_ms),
+          validFromMs: Number(ed.valid_from_ms || ed.last_seen_ms || 0),
+          validToMs: ed.valid_to_ms === null || ed.valid_to_ms === undefined ? null : Number(ed.valid_to_ms),
+        }));
+      }
 
       const epClauses: string[] = [];
       const epParams: unknown[] = [];
@@ -1821,8 +1892,22 @@ export function createKnowledgeGraphStore({
           epParams.push(temporalSpec.endMs);
         }
       }
+      if (sourceKind !== 'all') {
+        epClauses.push('source_kind = ?');
+        epParams.push(sourceKind);
+      }
+      if (taintStatus !== 'all') {
+        epClauses.push('taint_status = ?');
+        epParams.push(taintStatus);
+      }
+      if (q) {
+        epClauses.push("(LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(summary) LIKE ? ESCAPE '\\' OR LOWER(source_ref) LIKE ? ESCAPE '\\')");
+        epParams.push(likePat, likePat, likePat);
+      }
       const epWhere = epClauses.length ? `WHERE ${epClauses.join(' AND ')}` : '';
-      const allEpisodes = sql.all(`SELECT * FROM kg_episodes ${epWhere} ORDER BY occurred_at_ms DESC LIMIT 250`, ...epParams);
+      const epRowsAll = sql.all(`SELECT * FROM kg_episodes ${epWhere} ORDER BY occurred_at_ms DESC LIMIT ${epCap + 1}`, ...epParams);
+      const episodesTruncated = epRowsAll.length > epCap;
+      const allEpisodes = episodesTruncated ? epRowsAll.slice(0, epCap) : epRowsAll;
 
       const bySource: Record<string, number> = {};
       let quarantinedCount = 0;
@@ -1834,7 +1919,6 @@ export function createKnowledgeGraphStore({
         if (ep.vec_b1 && ep.vec_i8) vectorizedCount += 1;
       }
 
-      const filterText = (str = '') => !q || String(str).toLowerCase().includes(q);
       const entities = allEntities
         .filter(e => (sourceKind === 'all' || e.sourceKind === sourceKind) && filterText(`${e.label} ${e.summary} ${e.type}`))
         .slice(0, limit);
@@ -1848,7 +1932,7 @@ export function createKnowledgeGraphStore({
         .slice(0, limit)
         .map(ep => {
           let entityKeys: string[] = [];
-          try { entityKeys = JSON.parse(String(ep.entity_keys_json || '[]')); } catch {}
+          try { entityKeys = JSON.parse(String(ep.entity_keys_json || '[]')); } catch (_err) { logSwallowed('knowledge-graph:snapshotEntityKeys', _err); }
           const provCheck = verifyKgEpisodeRowProvenance(ep);
           return {
             id: String(ep.episode_id || ''),
@@ -1887,6 +1971,12 @@ export function createKnowledgeGraphStore({
       const tigerEdgeCount = Number(sql.get('SELECT COUNT(*) AS c FROM kg_tiger_edges')?.c || 0);
       const factCount = Number(sql.get('SELECT COUNT(*) AS c FROM kg_facts')?.c || 0);
       const causalLinkCount = Number(sql.get('SELECT COUNT(*) AS c FROM kg_causal_links')?.c || 0);
+      const truncated = {
+        entities: entitiesTruncated,
+        edges: edgesTruncated,
+        episodes: episodesTruncated,
+        any: entitiesTruncated || edgesTruncated || episodesTruncated,
+      };
 
       return {
         snapshotSeq,
@@ -1894,6 +1984,7 @@ export function createKnowledgeGraphStore({
         edges,
         episodes,
         temporalSpec,
+        truncated,
         stats: {
           entityCount: allEntities.length,
           edgeCount: allEdges.length,
@@ -1906,6 +1997,7 @@ export function createKnowledgeGraphStore({
           factCount,
           causalLinkCount,
           bySource,
+          truncated: truncated.any,
         },
       };
     });
@@ -1995,7 +2087,8 @@ export function createKnowledgeGraphStore({
         baseRecord = existing.provenance_json && existing.provenance_json !== '{}'
           ? normalizeArtifactProvenanceRecord(JSON.parse(String(existing.provenance_json)))
           : null;
-      } catch {
+      } catch (_err) {
+        logSwallowed('knowledge-graph:endorseProvenanceJson', _err);
         baseRecord = null;
       }
       if (!baseRecord) {

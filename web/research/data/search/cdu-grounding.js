@@ -426,7 +426,7 @@ export function extractQuantitativeClaims(textOrLines, meta = {}) {
     }
     const claims = [];
     const seenSig = new Set();
-    const qtyRe = /(?:(?:₹|rs\.?|inr)\s*(\d+(?:,\d+)*(?:\.\d+)?)\s*(crore|cr|lakh|lakhs|million|billion|thousand|k)?\b|(\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s+(months?|years?|yrs?|days?)\b)/gi;
+    const qtyRe = /(?:(?:₹|rs\.?|inr)\s*(\d+(?:,\d+)*(?:\.\d+)?)\s*(crores?|cr|lakh|lakhs|million|billion|thousand|k)?\b|(-?\d+(?:\.\d+)?)\s*%|(\d+(?:\.\d+)?)\s+(months?|years?|yrs?|days?)\b)/gi;
     for (const line of lines.slice(0, 80)) {
         const cleanLine = normalizeCommaNumsJs(line).replace(/^\s*(?:[-*+]|\d+[.)]|Q\d+[.):]?)\s*/i, "").trim();
         if (cleanLine.length < 12)
@@ -450,7 +450,7 @@ export function extractQuantitativeClaims(textOrLines, meta = {}) {
             if (m[1]) {
                 const base = Number(String(m[1]).replace(/,/g, ""));
                 const scaleWord = String(m[2] || "").toLowerCase();
-                const mult = scaleWord === "crore" || scaleWord === "cr" ? 1e7 :
+                const mult = scaleWord === "crore" || scaleWord === "crores" || scaleWord === "cr" ? 1e7 :
                     scaleWord === "lakh" || scaleWord === "lakhs" ? 1e5 :
                         scaleWord === "billion" ? 1e9 :
                             scaleWord === "million" ? 1e6 :
@@ -478,7 +478,7 @@ export function extractQuantitativeClaims(textOrLines, meta = {}) {
                     unit = "days";
                 }
             }
-            if (!Number.isFinite(normVal) || normVal <= 0 || !unit)
+            if (!Number.isFinite(normVal) || !unit || (unit !== "%" && normVal <= 0))
                 continue;
             const sig = `${sourceKey}::${unit}::${normVal}::${entityTokens.slice(0, 4).join(",")}`;
             if (seenSig.has(sig))
@@ -566,7 +566,8 @@ export function detectCrossSourceContradictions(sources = [], query = "", opts =
             const minVal = Math.min(Math.abs(a.normVal), Math.abs(b.normVal));
             const maxVal = Math.max(Math.abs(a.normVal), Math.abs(b.normVal));
             const denom = Math.max(maxVal, 1e-6);
-            if (Math.abs(a.normVal - b.normVal) / denom <= 0.02)
+            const absDiff = Math.abs(a.normVal - b.normVal);
+            if (a.unit === "%" ? absDiff < 0.05 : absDiff / denom <= 0.02)
                 continue;
             if ((a.unit === "inr" || a.unit === "months" || a.unit === "days") && minVal > 0 && maxVal / minVal > 25) {
                 continue;
@@ -791,7 +792,10 @@ export function extractPackExcerpts(mdText, queryOrTokens = "", maxExcerpts = 5)
         return [];
     const { origTokens, synTokens } = tokenizeQuery(q);
     const qRawLow = q.trim().toLowerCase();
-    return ranked.slice(0, maxExcerpts).map(r => r.blk.length > 520 && origTokens.length
+    const cap = Number.isFinite(Number(maxExcerpts)) ? Math.max(0, Math.floor(Number(maxExcerpts))) : 5;
+    if (cap <= 0)
+        return [];
+    return ranked.slice(0, cap).map(r => r.blk.length > 520 && origTokens.length
         ? isolateSentencesInBlock(r.blk, origTokens, synTokens, qRawLow, 520)
         : r.blk.slice(0, 700).trim());
 }
@@ -805,33 +809,47 @@ export const AI_STUDIO_SIDX_PROMPT = "Read ONLY the Mini Search Catalog URL abov
     AI_STUDIO_DRILL_PROMPT +
     "\nQuestion: ";
 export function buildAiStudioPromptExport({ urls = [], mode = "smart_bundle", question = "", topicTitle = "", outcomesSummary = "", } = {}) {
-    const cleanUrls = Array.from(new Set((urls || []).map((u) => String(u || "").trim()).filter(Boolean)));
-    const q = String(question || "").trim();
+    const cleanUrls = Array.from(new Set((urls || [])
+        .map((u) => String(u || "").trim())
+        .filter((u) => /^https?:\/\//i.test(u))));
+    const q = sanitizeRankerText(String(question || "").trim(), 1000);
+    const safeTitle = sanitizeRankerText(String(topicTitle || "").trim(), 200);
+    const safeOutcomes = sanitizeRankerText(String(outcomesSummary || "").trim(), 200);
     if (mode === "sidx") {
         return cleanUrls.join("\n") + "\n\n" + AI_STUDIO_SIDX_PROMPT + (q || "");
     }
-    const cogLine = outcomesSummary ? `[COGNITIVE SIGNALS: ${outcomesSummary}]` : "";
+    const cogLine = safeOutcomes ? `[COGNITIVE SIGNALS: ${safeOutcomes}]` : "";
     const directive = mode === "resume"
         ? "Read every URL above via URL context. They contain my Mentor Profile, cognitive Topic Mastery state (L1), and solved turns from prior sessions. Skip CRUSHED basics, drill BOTTLENECK/SPEED_DRILL traps, and get ready for my next question + thought process."
         : mode === "ref_bundle"
             ? "Read every URL above via URL context (Examiner Pattern Analysis + Top Matching Compendium / Study Parts). Answer precisely with exact FILE & Q# citations."
-            : `Read every URL above via URL context (${topicTitle ? `${topicTitle}: ` : ""}L1 Topic Mastery + L2 Session Digests + Top L3 Exact Raw Parts). Skip basics already CRUSHED, target BOTTLENECK/SPEED_DRILL traps & thought-process shifts, and cite exact FILE & Q# markers.`;
+            : `Read every URL above via URL context (${safeTitle ? `${safeTitle}: ` : ""}L1 Topic Mastery + L2 Session Digests + Top L3 Exact Raw Parts). Skip basics already CRUSHED, target BOTTLENECK/SPEED_DRILL traps & thought-process shifts, and cite exact FILE & Q# markers.`;
     const parts = [cleanUrls.join("\n"), "", directive];
     if (cogLine)
         parts.push(cogLine);
     if (q)
         parts.push(`Question: ${q}`);
-    else if (topicTitle && mode !== "resume")
-        parts.push(`Analyze key traps & high-yield shifts in ${topicTitle}.`);
+    else if (safeTitle && mode !== "resume")
+        parts.push(`Analyze key traps & high-yield shifts in ${safeTitle}.`);
     return parts.filter((x, i) => !(x === "" && parts[i - 1] === "")).join("\n");
 }
 export function extractUrlsFromRouterOutput(rawText = "", knownUrls = [], maxUrls = 14) {
+    const cap = Number.isFinite(Number(maxUrls)) ? Math.max(0, Math.floor(Number(maxUrls))) : 14;
+    if (cap <= 0)
+        return [];
     const txt = String(rawText || "");
     const out = [];
     const seen = new Set();
+    const cleanUrl = (u) => String(u || "").replace(/[),.;>`"'\]]+$/g, "").trim();
+    const hasAllowlist = Array.isArray(knownUrls) && knownUrls.length > 0;
+    const allowSet = hasAllowlist
+        ? new Set(knownUrls.map(cleanUrl).filter(u => /^https?:\/\//i.test(u)))
+        : null;
     const push = (u) => {
-        const clean = String(u || "").replace(/[),.;>`"'\]]+$/g, "").trim();
+        const clean = cleanUrl(u);
         if (!clean || !/^https?:\/\//i.test(clean) || seen.has(clean))
+            return;
+        if (allowSet && !allowSet.has(clean))
             return;
         seen.add(clean);
         out.push(clean);
@@ -840,7 +858,7 @@ export function extractUrlsFromRouterOutput(rawText = "", knownUrls = [], maxUrl
     const urlMatches = txt.match(/https?:\/\/[^\s"'<>\]`)]+/g) || [];
     for (const m of urlMatches) {
         push(m);
-        if (out.length >= maxUrls)
+        if (out.length >= cap)
             return out;
     }
     // Optional fallback: resolve U<n> references against knownUrls array ([URL_TABLE] order 1-based)
@@ -850,7 +868,7 @@ export function extractUrlsFromRouterOutput(rawText = "", knownUrls = [], maxUrl
             const idx = Number(r.slice(1)) - 1;
             if (idx >= 0 && idx < knownUrls.length) {
                 push(knownUrls[idx]);
-                if (out.length >= maxUrls)
+                if (out.length >= cap)
                     break;
             }
         }
@@ -858,11 +876,16 @@ export function extractUrlsFromRouterOutput(rawText = "", knownUrls = [], maxUrl
     return out;
 }
 export function buildStep1AiStudioRouterPrompt({ question = "", rootCatalogText = "", shardTexts = [], candidateFallback = [], maxUrls = 12, } = {}) {
+    const sanitizeBlock = (raw, maxChars) => String(raw || "")
+        .slice(0, maxChars)
+        .split(/\r?\n/)
+        .map(ln => sanitizeRankerText(ln, 600).replace(/\b(?:USER\s+QUESTION|RULES)\s*:|---\s*(?:MINI\s+SEARCH\s+CATALOG|MATCHING\s+SUB-CATALOG|TOP\s+HYBRID\s+CANDIDATE)|###\s*SHARD\s*:/gi, "[filtered-marker]"))
+        .join("\n");
     const q = sanitizeRankerText(String(question || "").trim(), 480);
     const shardsBlock = (shardTexts || [])
         .filter((s) => s && s.text)
         .slice(0, 2)
-        .map((s) => `### SHARD: ${sanitizeRankerText(s.label || s.url, 160)}\n${String(s.text).slice(0, 7500)}`)
+        .map((s) => `### SHARD: ${sanitizeRankerText(s.label || s.url, 160)}\n${sanitizeBlock(s.text, 7500)}`)
         .join("\n\n");
     const candLines = (candidateFallback || []).slice(0, 12).map((c, idx) => {
         const it = c.it || c;
@@ -870,7 +893,7 @@ export function buildStep1AiStudioRouterPrompt({ question = "", rootCatalogText 
         const arch = Array.isArray(it.archetypes) && it.archetypes.length
             ? ` Arch:${it.archetypes.slice(0, 2).map((a) => sanitizeRankerText(a, 48)).join("/")}`
             : "";
-        return `${idx + 1}. ${it.url} | [${sanitizeRankerText(it.subject || "", 40)}] ${sanitizeRankerText(it.title || "", 120)} (${sanitizeRankerText(it.kind || "", 32)}${out}${arch})`;
+        return `${idx + 1}. ${sanitizeRankerText(it.url || "", 300)} | [${sanitizeRankerText(it.subject || "", 40)}] ${sanitizeRankerText(it.title || "", 120)} (${sanitizeRankerText(it.kind || "", 32)}${out}${arch})`;
     });
     const promptLines = [
         "You are a precision Step-1 Google AI Studio Knowledge Base URL Router.",
@@ -884,7 +907,7 @@ export function buildStep1AiStudioRouterPrompt({ question = "", rootCatalogText 
         `USER QUESTION: ${q}`,
         "",
         "--- MINI SEARCH CATALOG (sidx/root.md) ---",
-        String(rootCatalogText || "").slice(0, 14000),
+        sanitizeBlock(rootCatalogText, 14000),
     ];
     if (shardsBlock) {
         promptLines.push("", "--- MATCHING SUB-CATALOG SHARDS ---", shardsBlock);

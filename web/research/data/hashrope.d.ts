@@ -91,6 +91,17 @@ export declare function createFeavlDocHistoryStore({ maxVersionsPerDoc }?: {
         hash61: any;
         deduplicated: boolean;
         updatedAt: any;
+        contentBytes?: undefined;
+    } | {
+        ok: boolean;
+        docKey: string;
+        keyPath: string;
+        version: number;
+        rootId: string;
+        hash61: string;
+        contentBytes: number;
+        deduplicated: boolean;
+        updatedAt: string;
     };
     listVersions: (keyPath?: string) => {
         version: any;
@@ -98,6 +109,7 @@ export declare function createFeavlDocHistoryStore({ maxVersionsPerDoc }?: {
         hash61: any;
         lineCount: any;
         byteLength: any;
+        contentBytes: any;
         source: any;
         reason: any;
         updatedAt: any;
@@ -154,6 +166,7 @@ export declare function createSqlFeavlDocRevisionStore({ sql, maxVersionsPerDoc 
         rootId: string;
         hash61: string;
         deduplicated: boolean;
+        contentBytes: number;
         updatedAt: string;
     };
     listVersions: (keyPath?: string) => any;

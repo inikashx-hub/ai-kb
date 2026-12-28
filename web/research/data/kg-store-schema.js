@@ -8,6 +8,9 @@ import { KG_EPISODE_VEC_DIM, computeLocalEpisodeEmbedding256, createKgHash, quan
 import { logSwallowed } from '../error-log.js';
 export function createKgStoreInfra(sql) {
     let schemaReady = false;
+    let migrationSucceeded = false;
+    let lastMigrationError = null;
+    let lastSnapshotSeqError = null;
     let tigerReady = false;
     const tigerIndex = new TigerTemporalGraphIndex();
     const verifyKgEpisodeRowProvenance = (row = {}) => {
@@ -17,6 +20,16 @@ export function createKgStoreInfra(sql) {
         const endorsed = Boolean(row?.endorsed_by);
         const trustRole = normalizeTrustRole(String(row?.trust_role || 'self_authored'), 'self_authored');
         if (!rawHash && (!rawJson || rawJson === '{}')) {
+            const authorRole = String(row?.author_role || '').trim().toLowerCase();
+            if (authorRole === 'external_untrusted' && !endorsed) {
+                return {
+                    ok: false,
+                    tampered: false,
+                    privilegeEscalationDetected: false,
+                    legacy: true,
+                    reason: `Legacy external_untrusted episode "${row.episode_id}" requires explicit endorsement before trust.`,
+                };
+            }
             if (selfAuthored && !endorsed && isPrivilegedTrustRole(trustRole)) {
                 return {
                     ok: false,
@@ -144,9 +157,12 @@ export function createKgStoreInfra(sql) {
     };
     const getSnapshotSeq = () => {
         try {
-            return Number(sql.get('SELECT commit_seq FROM kg_tx_meta WHERE id = 1')?.commit_seq || 0);
+            const seq = Number(sql.get('SELECT commit_seq FROM kg_tx_meta WHERE id = 1')?.commit_seq || 0);
+            lastSnapshotSeqError = null;
+            return seq;
         }
         catch (_err) {
+            lastSnapshotSeqError = _err instanceof Error ? _err.message : String(_err);
             logSwallowed('kg-store-schema:L189', _err);
             return 0;
         }
@@ -155,9 +171,12 @@ export function createKgStoreInfra(sql) {
         try {
             sql.run('INSERT OR IGNORE INTO kg_tx_meta (id, commit_seq, updated_at_ms) VALUES (1, 0, ?)', Number(tsMs) || Date.now());
             sql.run('UPDATE kg_tx_meta SET commit_seq = commit_seq + 1, updated_at_ms = ? WHERE id = 1', Number(tsMs) || Date.now());
-            return Number(sql.get('SELECT commit_seq FROM kg_tx_meta WHERE id = 1')?.commit_seq || 0);
+            const seq = Number(sql.get('SELECT commit_seq FROM kg_tx_meta WHERE id = 1')?.commit_seq || 0);
+            lastSnapshotSeqError = null;
+            return seq;
         }
         catch (_err) {
+            lastSnapshotSeqError = _err instanceof Error ? _err.message : String(_err);
             logSwallowed('kg-store-schema:L199', _err);
             return 0;
         }
@@ -373,6 +392,7 @@ export function createKgStoreInfra(sql) {
             ['valid_from_ms', 'ALTER TABLE kg_edges ADD COLUMN valid_from_ms INTEGER NOT NULL DEFAULT 0'],
             ['valid_to_ms', 'ALTER TABLE kg_edges ADD COLUMN valid_to_ms INTEGER DEFAULT NULL'],
         ]);
+        let txSucceeded = false;
         try {
             executeSqlBatchTx(sql, () => {
                 sql.run('UPDATE kg_entities SET valid_from_ms = last_seen_ms WHERE valid_from_ms = 0 AND last_seen_ms > 0');
@@ -426,11 +446,15 @@ export function createKgStoreInfra(sql) {
                     syncRememIndexingForStoreTx({ maxEpisodes: 250 });
                 }
             });
+            txSucceeded = true;
+            lastMigrationError = null;
         }
         catch (_err) {
+            lastMigrationError = _err instanceof Error ? _err.message : String(_err);
             logSwallowed('kg-store-schema:L507', _err);
         }
-        schemaReady = true;
+        migrationSucceeded = txSucceeded;
+        schemaReady = txSucceeded;
     };
     function syncEpisodeRememArtifactsTx(row, { entityMap = null, edges = [] } = {}) {
         if (!row || !row.episode_id)
@@ -529,13 +553,42 @@ export function createKgStoreInfra(sql) {
                 summary: String(e.summary || ''),
             },
         ]));
-        const edgeRows = sql.all('SELECT from_key, to_key, relation FROM kg_edges LIMIT 400');
-        const edges = edgeRows.map(ed => ({
-            fromKey: String(ed.from_key || ''),
-            toKey: String(ed.to_key || ''),
-            relation: String(ed.relation || ''),
-        }));
         const epRows = sql.all('SELECT * FROM kg_episodes ORDER BY occurred_at_ms DESC LIMIT ?', maxEpisodes);
+        const touchedEntityKeySet = new Set();
+        for (const r of epRows) {
+            try {
+                const parsed = JSON.parse(String(r.entity_keys_json || '[]'));
+                if (Array.isArray(parsed)) {
+                    for (const k of parsed) {
+                        const clean = String(k || '').trim();
+                        if (clean)
+                            touchedEntityKeySet.add(clean);
+                    }
+                }
+            }
+            catch (_err) {
+                logSwallowed('kg-store-schema:syncRememEntityKeys', _err);
+            }
+        }
+        const touchedEntityKeys = Array.from(touchedEntityKeySet);
+        const edges = [];
+        const seenEdgePairs = new Set();
+        const EDGE_CHUNK = 200;
+        for (let i = 0; i < touchedEntityKeys.length; i += EDGE_CHUNK) {
+            const chunk = touchedEntityKeys.slice(i, i + EDGE_CHUNK);
+            const placeholders = chunk.map(() => '?').join(', ');
+            const edgeRows = sql.all(`SELECT from_key, to_key, relation FROM kg_edges WHERE from_key IN (${placeholders}) OR to_key IN (${placeholders})`, ...chunk, ...chunk);
+            for (const ed of edgeRows) {
+                const fromKey = String(ed.from_key || '');
+                const toKey = String(ed.to_key || '');
+                const relation = String(ed.relation || '');
+                const sig = `${fromKey}|${relation}|${toKey}`;
+                if (seenEdgePairs.has(sig))
+                    continue;
+                seenEdgePairs.add(sig);
+                edges.push({ fromKey, toKey, relation });
+            }
+        }
         let factsIndexed = 0;
         for (const r of epRows) {
             factsIndexed += syncEpisodeRememArtifactsTx(r, { entityMap, edges });
@@ -590,6 +643,13 @@ export function createKgStoreInfra(sql) {
     };
     return {
         tigerIndex,
+        isSchemaReady: () => schemaReady,
+        getSchemaHealth: () => ({
+            schemaReady,
+            migrationSucceeded,
+            lastMigrationError,
+            lastSnapshotSeqError,
+        }),
         isTigerReady: () => tigerReady,
         resetTigerIndex: () => {
             tigerReady = false;

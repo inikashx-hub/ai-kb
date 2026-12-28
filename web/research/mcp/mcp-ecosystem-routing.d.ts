@@ -233,6 +233,7 @@ export declare function buildScaleMcpSyncLedger({ connectors, syncMeta, }?: {
         toolCount: number;
         resourceCount: number;
         manifestDigest: string;
+        manifestDigestFull: string;
         lastSyncedAt: string;
         autoSynced: boolean;
     }[];
@@ -255,9 +256,11 @@ export declare function analyzeMcpEcosystem({ connectors, routingConfig, query, 
         totalTools: number;
         totalResources: number;
         overlapPairsCount: number;
+        overlapDetectionMode: "exact_bucketed" | "full";
         crossServerCollisionCount: number;
         indexedVectorCount: number;
         transitionEdgeCount: number;
+        totalTransitionEdgeCount: number;
     };
     delegation: {
         sideThreadExternalTools: number;

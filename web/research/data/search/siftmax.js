@@ -207,13 +207,16 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
         const isNeg = negMask[qi] === 1;
         let m1 = 0;
         let m2 = 0;
-        let bestDi = 0;
+        let bestDi = -1;
         let validSimCnt = 0;
         for (let di = 0; di < nDoc; di++) {
             const vec = docFloats[di];
             if (!vec)
                 continue;
-            const rawSim = Math.max(0, dotFloat(qv, vec));
+            const dVal = dotFloat(qv, vec);
+            if (!Number.isFinite(dVal))
+                continue;
+            const rawSim = Math.max(0, dVal);
             const hPen = docHubPens[di];
             // Do not soften negation penalties on hub vectors matching excluded concepts.
             const sim = !isNeg && hPen > 0 ? Math.max(0, rawSim - hPen) : rawSim;
@@ -250,7 +253,8 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
         rowTop1[qi] = m1;
         rowTop2Mean[qi] = nDoc >= 2 ? 0.5 * (m1 + m2) : m1;
         if (!isNeg) {
-            unconstrainedWins[bestDi] += 1;
+            if (bestDi >= 0)
+                unconstrainedWins[bestDi] += 1;
             if (m1 > peakSim)
                 peakSim = m1;
         }
@@ -463,7 +467,8 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
             }
         }
     }
-    const alpha = opts.cardinalityAlpha ?? 0.035;
+    const rawAlpha = Number(opts.cardinalityAlpha ?? 0.035);
+    const alpha = Number.isFinite(rawAlpha) && rawAlpha >= 0 ? rawAlpha : 0;
     const riskLambda = opts.riskLambda ?? 0.25;
     const cardinalityScale = opts.cardinalityNorm === false || nDoc <= 8
         ? 1.0
@@ -494,7 +499,7 @@ export function scoreChamferMultiVec(queryVecs, docVecs, opts = {}) {
     };
 }
 export function siftMaxEstimateBinary({ queryVecs, qSignWords, queryPairCos = null, docVecs, dim = 256, boundMargin = 0.24, conformalCurve = null, docVecIndices = null, clauseActiveMasks = null, pcaPrunedFloor = 0, b1Rot = RABITQ_ROT_METHOD, b1RotSeed = RABITQ_ROT_SEED, clauseSigns = null, signedMaxSim = true, }) {
-    if (!queryVecs?.length || !docVecs?.length) {
+    if (!queryVecs?.length || !docVecs?.length || !Number.isFinite(Number(dim)) || Number(dim) <= 0) {
         return { binEst: 0, binUpper: 0, clauseUppers: [] };
     }
     const nQ = queryVecs.length;
@@ -529,9 +534,23 @@ export function siftMaxEstimateBinary({ queryVecs, qSignWords, queryPairCos = nu
                 bSim = Math.max(0, Math.cos((Math.PI * hamming) / dim));
             }
             else {
+                if (Array.isArray(dv) || ArrayBuffer.isView(dv)) {
+                    const arr = dv;
+                    let badFloat = false;
+                    for (let k = 0; k < arr.length; k++) {
+                        if (!Number.isFinite(Number(arr[k]))) {
+                            badFloat = true;
+                            break;
+                        }
+                    }
+                    if (badFloat)
+                        continue;
+                }
                 const b1 = dv.b1;
                 bSim = b1 ? binarySignCosEstimate(qs, b1, dim) : 0;
             }
+            if (!Number.isFinite(bSim))
+                bSim = 0;
             if (bSim > maxB)
                 maxB = bSim;
             const errMargin = calibratedBinaryErrorMargin(bSim, dim, boundMargin, conformalCurve, "upper");
@@ -663,8 +682,10 @@ export function computePpsInclusionProbs(weights = [], budget = 1) {
     for (let iter = 0; iter < m; iter++) {
         let wSum = 0;
         for (let i = 0; i < m; i++) {
-            if (active[i])
-                wSum += Math.max(1e-12, Number(weights[i]) || 0);
+            if (active[i]) {
+                const rawW = Number(weights[i]);
+                wSum += Math.max(1e-12, Number.isFinite(rawW) && rawW > 0 ? rawW : 0);
+            }
         }
         if (wSum <= 0 || remK <= 0)
             break;
@@ -672,7 +693,8 @@ export function computePpsInclusionProbs(weights = [], budget = 1) {
         for (let i = 0; i < m; i++) {
             if (!active[i])
                 continue;
-            const w = Math.max(1e-12, Number(weights[i]) || 0);
+            const rawW = Number(weights[i]);
+            const w = Math.max(1e-12, Number.isFinite(rawW) && rawW > 0 ? rawW : 0);
             const p = (remK * w) / wSum;
             if (p >= 1.0 - 1e-12) {
                 pi[i] = 1.0;
@@ -684,7 +706,8 @@ export function computePpsInclusionProbs(weights = [], budget = 1) {
         if (!cappedAny) {
             for (let i = 0; i < m; i++) {
                 if (active[i]) {
-                    const w = Math.max(1e-12, Number(weights[i]) || 0);
+                    const rawW = Number(weights[i]);
+                    const w = Math.max(1e-12, Number.isFinite(rawW) && rawW > 0 ? rawW : 0);
                     pi[i] = Math.min(1.0, (remK * w) / wSum);
                 }
             }
@@ -704,17 +727,35 @@ export function sampleTailHorvitzThompson(tailPool = [], sampleK = 0, { tailTemp
         const piByIdx = new Float64Array(m).fill(1.0);
         return { sampledIndices, piByIdx };
     }
-    let maxBinEst = -Infinity;
+    let maxFiniteBinEst = -Infinity;
+    let hasFinite = false;
+    let hasPosInf = false;
     for (let i = 0; i < m; i++) {
-        const be = Number(tailPool[i]?.binEst || 0);
-        if (be > maxBinEst)
-            maxBinEst = be;
+        const be = Number(tailPool[i]?.binEst ?? 0);
+        if (Number.isFinite(be)) {
+            hasFinite = true;
+            if (be > maxFiniteBinEst)
+                maxFiniteBinEst = be;
+        }
+        else if (be === Infinity) {
+            hasPosInf = true;
+        }
     }
-    const beta = Math.max(0, Number(tailTemp) || 0);
+    const baseMax = hasFinite ? maxFiniteBinEst : 0;
+    const maxBinEst = hasPosInf ? baseMax + 20 : baseMax;
+    const beta = Math.max(0, Number.isFinite(Number(tailTemp)) ? Number(tailTemp) : 0);
     const weights = new Float64Array(m);
     for (let i = 0; i < m; i++) {
-        const be = Number(tailPool[i]?.binEst || 0);
-        weights[i] = Math.exp(Math.max(-20, Math.min(20, beta * (be - maxBinEst))));
+        const rawBe = Number(tailPool[i]?.binEst ?? 0);
+        if (rawBe === Infinity) {
+            weights[i] = Math.exp(20);
+        }
+        else if (!Number.isFinite(rawBe)) {
+            weights[i] = 1e-12;
+        }
+        else {
+            weights[i] = Math.exp(Math.max(-20, Math.min(20, beta * (rawBe - maxBinEst))));
+        }
     }
     const piByIdx = computePpsInclusionProbs(weights, k);
     const perm = Array.from({ length: m }, (_, i) => i);
@@ -1187,9 +1228,9 @@ export class TopKScoreTracker {
         this.top1Score = 0;
     }
     push(val) {
-        const v = Number(val) || 0;
+        const v = Number.isFinite(Number(val)) ? Number(val) : 0;
         this.count++;
-        if (v > this.top1Score)
+        if (this.count === 1 || v > this.top1Score)
             this.top1Score = v;
         const k = this.k;
         if (k <= 0 || !this.heap)

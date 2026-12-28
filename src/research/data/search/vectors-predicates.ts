@@ -20,6 +20,7 @@ export function normalizeFdeFacetGroup(facet = ""): string {
 }
 
 export function dotFloat(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  if (!a || !b || a.length !== b.length) return 0;
   let s = 0;
   for (let i = 0; i < a.length; i++) s += a[i] * b[i];
   return s;
@@ -419,7 +420,10 @@ export function mergeSalienceWeightedVectors(
     facetWeights = DEFAULT_FACET_SALIENCE_WEIGHTS,
     preserveOutliers = true,
   } = (typeof opts === "object" && opts !== null ? opts : {});
-  const effCap = Math.max(1, Number(opts?.cap || opts?.maxVecs || maxVecs || 16));
+  const rawCapVal = opts?.cap !== undefined ? opts.cap : (opts?.maxVecs !== undefined ? opts.maxVecs : maxVecs);
+  const parsedCap = Number(rawCapVal);
+  if (Number.isFinite(parsedCap) && parsedCap <= 0) return [];
+  const effCap = Math.max(1, Number.isFinite(parsedCap) ? Math.floor(parsedCap) : 16);
 
   const inputIsTuple = Boolean(
     vecs?.length > 0 &&
@@ -631,8 +635,25 @@ export function mergeSalienceWeightedVectors(
 
 export const INT8_SLAB_FORMAT = "f32_i8_v1";
 
+function decodeBase64Binary(b64: unknown): string | null {
+  if (typeof b64 !== "string") return null;
+  const clean = b64.replace(/[\r\n\t\f ]+/g, "");
+  if (!clean) return "";
+  const rem = clean.length % 4;
+  if (rem === 1) return null;
+  const padded = rem === 2 ? `${clean}==` : rem === 3 ? `${clean}=` : clean;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(padded)) return null;
+  return atob(padded);
+}
+
 export function decodeInt8B64(b64: string, scale: number): Float32Array {
-  const bin = atob(b64);
+  if (!b64 || typeof b64 !== "string" || !Number.isFinite(scale)) {
+    return new Float32Array(0);
+  }
+  const bin = decodeBase64Binary(b64);
+  if (!bin) {
+    return new Float32Array(0);
+  }
   const out = new Float32Array(bin.length);
   for (let i = 0; i < bin.length; i++) {
     let v = bin.charCodeAt(i);
@@ -664,6 +685,7 @@ export function decodeInt8SlabRecord(bytes: any, byteOffset = 0, dim = 256): Flo
   if (off < 0 || off + recSize > ab.byteLength) return null;
   const view = new DataView(ab, off, recSize);
   const scale = view.getFloat32(0, true);
+  if (!Number.isFinite(scale)) return null;
   const i8 = new Int8Array(ab, off + 4, d);
   const out = new Float32Array(d);
   for (let i = 0; i < d; i++) {
@@ -922,8 +944,9 @@ function decodeBinarySignWordsInto(
   dst: Uint32Array | null,
   dstOffset: number,
   expectedWords: number
-): Uint32Array {
-  const bin = atob(b1B64);
+): Uint32Array | null {
+  const bin = decodeBase64Binary(b1B64);
+  if (bin === null) return null;
   const nWords = Math.ceil(bin.length / 4);
   if (nWords !== expectedWords || !dst) {
     const words = new Uint32Array(nWords);
@@ -949,7 +972,7 @@ function decodeBinarySignWordsInto(
 }
 
 export function decodeBinarySignWords(b1B64: string): Uint32Array | null {
-  if (!b1B64) return null;
+  if (!b1B64 || typeof b1B64 !== "string") return null;
   return decodeBinarySignWordsInto(b1B64, null, 0, -1);
 }
 
@@ -986,7 +1009,8 @@ export function prepareShardDocVecs(vecData: any): any[] | null {
   if (!vecData.dim && rawVecs.length) {
     for (let i = 0; i < rawVecs.length; i++) {
       if (rawVecs[i]?.b1) {
-        const probeLen = Math.ceil(atob(rawVecs[i].b1).length / 4);
+        const probeBin = decodeBase64Binary(rawVecs[i].b1);
+        const probeLen = probeBin ? Math.ceil(probeBin.length / 4) : 0;
         if (probeLen > 0) nWords = probeLen;
         break;
       }
@@ -1010,7 +1034,7 @@ export function prepareShardDocVecs(vecData: any): any[] | null {
     let effectiveOffset = b1Offset;
     if (v.b1) {
       b1Words = decodeBinarySignWordsInto(v.b1, b1Slab, b1Offset, nWords);
-      if (b1Words.buffer === b1Slab.buffer && b1Words.byteOffset === b1Offset * 4) {
+      if (b1Words && b1Words.buffer === b1Slab.buffer && b1Words.byteOffset === b1Offset * 4) {
         b1Ready[idx] = 1;
       } else {
         effectiveOffset = -1;
@@ -1214,12 +1238,17 @@ export function parseIsoDateMs(dateVal: unknown): number {
     const mo = Number(mFull[2]);
     const d = Number(mFull[3]);
     if (y >= 1970 && y <= 2100 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      const check = new Date(Date.UTC(y, mo - 1, d, 0, 0, 0, 0));
+      if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) {
+        return 0;
+      }
       if (s.length > 10 && /[T\s]/.test(s)) {
         const parsed = Date.parse(s);
         if (Number.isFinite(parsed) && parsed > 0) return parsed;
       }
-      return Date.UTC(y, mo - 1, d, 0, 0, 0, 0);
+      return check.getTime();
     }
+    return 0;
   }
   const mMonth = s.match(/^(\d{4})[-/](\d{1,2})$/);
   if (mMonth) {
@@ -1271,10 +1300,14 @@ export function normalizeOutcomeFilter(outcomeFilter: unknown = ""): string[] | 
     : String(outcomeFilter)
         .split(/[\s,|/]+/)
         .filter(Boolean);
+  const cleaned = rawList
+    .map(r => String(r || "").trim().toUpperCase())
+    .filter(Boolean);
+  if (!cleaned.length) return null;
+  if (cleaned.length === 1 && (cleaned[0] === "ALL" || cleaned[0] === "ANY")) return null;
   const out = new Set<string>();
-  for (const raw of rawList) {
-    const up = String(raw || "").trim().toUpperCase();
-    if (!up || up === "ALL" || up === "ANY") return null;
+  for (const up of cleaned) {
+    if (up === "ALL" || up === "ANY") continue;
     if (up === "WEAK" || up === "NON_CRUSHED") {
       out.add("BOTTLENECK");
       out.add("SPEED_DRILL");
@@ -1584,7 +1617,9 @@ export function matchesSearchPredicates(target: any, predicates: any, opts: { is
   }
   if (isShardMeta && Array.isArray(target.subjects) && target.subjects.length > 0) {
     if (predicates.subjectSpec?.mode === "exact" && predicates.subjectSpec.subjects?.size) {
-      const hit = target.subjects.some((s: any) => predicates.subjectSpec.subjects.has(String(s || "").trim().toLowerCase()));
+      const hit = target.subjects.some((s: any) =>
+        canonicalizeSubjectTokens(s).some(v => predicates.subjectSpec.subjects.has(v))
+      );
       if (!hit) return false;
     }
   } else if (isShardMeta && !target.subject && !target.source_subject && !Array.isArray(target.subjects)) {

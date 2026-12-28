@@ -64,7 +64,10 @@ import {
   selectMcpGraniteToolSubset,
   summarizeConnectorMetrics,
   tokenizeSemanticTerms,
+  buildClientMetadataDocument,
   buildExpressOpenApiSpec,
+  compileMcpWebSurfaceTools,
+  diffScaleMcpConnectorManifest,
   validateDynamicClientRegistrationResponse,
   validateElicitationResponseContent,
   validateMcpToolOutputContract,
@@ -1367,6 +1370,158 @@ test('TRL-2 P3 fixes: MD2-06 cross-connector overlapPairs and EV2-05 fault confi
   const emptyProb = normalizeFaultInjectionConfig({ mode: 'transient_503', probability: '' });
   assert.equal(emptyProb.probability, 1);
   assert.equal(emptyProb.warnings, undefined);
+});
+
+test('TRL-3 fixes: DR3-01/02, DS3-01/02, ER2-02/ER3-01..03, AM3-04, RP2-02/RP3-01..04, MD3-01, EV3-01..04, AU3-01..04', async () => {
+  // DR3-01: buildClientMetadataDocument rejects unsafe http:// appUrl and javascript: redirectUri
+  assert.throws(() =>
+    buildClientMetadataDocument({
+      appUrl: 'http://evil.test',
+      redirectUri: 'javascript:alert(1)',
+      clientName: 'Probe',
+      scopes: ['read'],
+    }),
+  );
+
+  // DR3-02: validateDynamicClientRegistrationResponse rejects boolean/float client_secret_expires_at
+  assert.equal(validateDynamicClientRegistrationResponse({ client_id: 'cid', client_secret_expires_at: true }).ok, false);
+  assert.equal(validateDynamicClientRegistrationResponse({ client_id: 'cid', client_secret_expires_at: 123.9 }).ok, false);
+
+  // DS3-01: buildMcpGeminiToolDeclarations fails closed on NaN maxExternalTools
+  const ds301 = buildMcpGeminiToolDeclarations([SAMPLE_CONNECTOR], 'worker', Number.NaN);
+  assert.equal(ds301.declarations.length, 0);
+
+  // DS3-02: computeCosineSimilarity rescales subnormal vectors
+  assert.ok(Math.abs(computeCosineSimilarity([1e-200, 1e-200], [1e-200, 1e-200]) - 1) < 1e-9);
+
+  // ER2-02: large-fleet flatTokens is invariant to lazySchemas
+  const fleet = Array.from({ length: 20 }, (_, i) => ({
+    id: `srv_${i}`,
+    name: `Srv ${i}`,
+    transport: 'streamable_http',
+    enabled: true,
+    tools: [
+      { name: `search_${i}`, description: `Search records in ${i}`, inputSchema: { type: 'object', properties: { q: { type: 'string' }, limit: { type: 'number' } } } },
+      { name: `read_${i}`, description: `Read record in ${i}`, inputSchema: { type: 'object', properties: { id: { type: 'string' } } } },
+    ],
+  }));
+  const rLazy = retrieveMcpToolsForIntent({ connectors: fleet, query: 'search records', routingConfig: { lazySchemas: true, topK: 4 } });
+  const rFull = retrieveMcpToolsForIntent({ connectors: fleet, query: 'search records', routingConfig: { lazySchemas: false, topK: 4 } });
+  assert.equal(rLazy.tokenBudget.flatTokens, rFull.tokenBudget.flatTokens);
+
+  // ER3-01: diffScaleMcpConnectorManifest handles circular schemas and key reordering
+  const circ: Record<string, unknown> = { type: 'object', properties: {} };
+  circ.self = circ;
+  assert.doesNotThrow(() =>
+    diffScaleMcpConnectorManifest(
+      [{ name: 'c', description: 'd', inputSchema: circ }],
+      [{ name: 'c', description: 'd', inputSchema: circ }],
+    ),
+  );
+  const reordered = diffScaleMcpConnectorManifest(
+    [{ name: 'k', description: 'd', inputSchema: { type: 'object', properties: { a: { type: 'string' }, b: { type: 'number' } } } }],
+    [{ name: 'k', description: 'd', inputSchema: { properties: { b: { type: 'number' }, a: { type: 'string' } }, type: 'object' } }],
+  );
+  assert.equal(reordered.hasChanges, false);
+
+  // ER3-02: analyzeMcpEcosystem detects lexical overlap >80 tools and aligns transitionEdgeCount with transitionGraph
+  const bigFleet = Array.from({ length: 41 }, (_, i) => ({
+    id: `bf_${i}`,
+    name: `BF ${i}`,
+    tools: [
+      { name: i === 0 ? 'fetch_invoice_records' : `tool_a_${i}`, description: i === 0 ? 'Fetch overdue billing invoices' : `Alpha op ${i}` },
+      { name: i === 1 ? 'get_invoice_records' : `tool_b_${i}`, description: i === 1 ? 'Fetch overdue billing invoices' : `Beta op ${i}` },
+    ],
+  }));
+  const edges = Array.from({ length: 18 }, (_, i) => ({ prevTool: `t${i}`, nextTool: `t${i + 1}`, transitionCount: 18 - i, successCount: 1 }));
+  const eco = analyzeMcpEcosystem({ connectors: bigFleet, transitionEdges: edges });
+  assert.equal(eco.topology.overlapDetectionMode, 'exact_bucketed');
+  assert.ok(eco.crossServerOverlaps.some(o => o.basis === 'lexical_synonym'));
+  assert.equal(eco.topology.transitionEdgeCount, eco.transitionGraph.length);
+  assert.equal(eco.topology.totalTransitionEdgeCount, 18);
+
+  // ER3-03: buildScaleMcpSyncLedger deduplicates serverId and preserves full digest
+  const digest = 'sha256:' + 'a'.repeat(64);
+  const ledger = buildScaleMcpSyncLedger({
+    connectors: [
+      { id: 'dup', name: 'Old', attestedDigest: 'sha256:old', lastSyncedAt: '2026-01-01T00:00:00Z' },
+      { id: 'dup', name: 'New', attestedDigest: digest, lastSyncedAt: '2026-02-01T00:00:00Z' },
+    ],
+  });
+  assert.equal(ledger.entries.length, 1);
+  assert.equal(ledger.entries[0].manifestDigest, digest);
+
+  // AM3-04: resolveMcpPromptGet retains extra parameters beyond 8
+  const args: Record<string, string> = {};
+  for (let i = 1; i <= 12; i += 1) args[`k${i}`] = `v${i}`;
+  const rendered = resolveMcpPromptGet({
+    name: 'p',
+    arguments: args,
+    prompts: [{ name: 'p', description: 'desc', arguments: [], template: 'Hello {{serverName}}' }],
+    serverName: 'Srv',
+  });
+  assert.equal(rendered.ok, true);
+  assert.ok(rendered.result!.messages[0].content.text.includes('k10=v10'));
+
+  // RP3-01 / AU3-01 / EV3-01: 6-layer percent-encoded traversal blocked across all 3 gates
+  const sixLayer = 'webmcp://site/%25252525252e%25252525252e/secret';
+  assert.equal(matchResourcePattern('webmcp://site/*', sixLayer), false);
+  assert.throws(() => normalizeReverseSubscription({ sourceConnectorId: 's1', resourceUriPattern: sixLayer }));
+  assert.equal(canRenderMcpAppsUi({ id: 'x', builtIn: true }, 'ui://site/%25252525252e%25252525252e/secret').allowed, false);
+  const evalTrav = await runMcpConnectorReliabilityBenchmark({
+    connector: { id: 'ev', name: 'EV', tools: [], resources: [{ uri: 'mcp://site/%25252525252e%25252525252e/secret', name: 's' }] },
+    suites: ['policy'],
+  });
+  const travCase = evalTrav.cases.find((c: any) => c.id === 'cmp_traversal_block');
+  assert.equal(travCase?.passed, false);
+
+  // RP2-02 / RP3-02: reject boolean, array, and object coercion in elicitation validation
+  assert.equal(validateElicitationResponseContent({ type: 'object', properties: { count: { type: 'integer' } }, required: ['count'] }, { count: true }).ok, false);
+  assert.equal(validateElicitationResponseContent({ type: 'object', properties: { n: { type: 'integer' }, label: { type: 'string' } }, required: ['n', 'label'] }, { n: [], label: { evil: 1 } }).ok, false);
+
+  // RP3-04: matchResourcePattern enforces segment boundary after wildcard
+  assert.equal(matchResourcePattern('webmcp://site*', 'webmcp://site.evil.com/x'), false);
+  assert.equal(matchResourcePattern('webmcp://site/*', 'webmcp://site/docs/1'), true);
+
+  // AU3-02: renderMcpUiResourceToSrcdoc rejects javascript: URI
+  assert.throws(() => renderMcpUiResourceToSrcdoc({ text: '<p>hi</p>', mimeType: 'text/html;profile=mcp-app' }, { uri: 'javascript:alert(1)' }));
+
+  // AU3-04: compileMcpWebSurfaceTools deduplicates colliding surface names & rejects boolean minutes
+  const compiled = compileMcpWebSurfaceTools([
+    { id: 'study-radar', title: 'A', summary: 'A', actions: [{ name: 'open', description: 'Open', inputSchema: { type: 'object', properties: {} } }] } as any,
+    { id: 'study_radar', title: 'B', summary: 'B', actions: [{ name: 'open', description: 'Open', inputSchema: { type: 'object', properties: {} } }] } as any,
+  ]);
+  const names = compiled.tools.map((t: any) => t.name);
+  assert.equal(new Set(names).size, names.length);
+  const badLog = applyDeclarativeUiAction(DEFAULT_MCP_WEB_SURFACES[0], 'log_drill_minutes', { minutes: true }, { completedMinutes: 0 });
+  assert.equal(badLog.ok, false);
+
+  // MD3-01: compact_4tool + augmentDescriptions never inflates effectiveTokens > rawTokens on 1-tool connector
+  const smallConn = {
+    id: 'one',
+    name: 'One',
+    interfaceDesign: { interfaceProfile: 'compact_4tool', augmentDescriptions: true, pinnedTools: [] },
+    tools: [{ name: 'ping', description: 'Ping', inputSchema: { type: 'object', properties: {} } }],
+  };
+  const mdSmall = analyzeMcpInterfaceDesign(smallConn, [smallConn]);
+  assert.ok(mdSmall.tokenBudget.effectiveTokens <= mdSmall.tokenBudget.rawTokens);
+
+  // EV3-02 / EV3-03 / EV3-04
+  assert.equal(validateMcpToolOutputContract({ task: { taskId: 'task_1' }, content: [] }).ok, false);
+  const evFault = normalizeFaultInjectionConfig({ mode: 'transient_503', probability: true, delayMs: true });
+  assert.equal(evFault.probability, 0);
+  assert.equal(evFault.delayMs, 0);
+  const evMetrics = summarizeConnectorMetrics([{ durationMs: true }, { durationMs: false }]);
+  assert.equal(evMetrics.avgLatencyMs, 0);
+  let calls = 0;
+  await runMcpConnectorReliabilityBenchmark({
+    connector: SAMPLE_CONNECTOR,
+    executeToolFn: async () => {
+      calls += 1;
+      return { content: [{ type: 'text', text: 'ok' }] };
+    },
+  });
+  assert.ok(calls <= 2, `expected <= 2 executeToolFn calls, got ${calls}`);
 });
 
 

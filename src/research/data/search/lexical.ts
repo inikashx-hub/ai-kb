@@ -152,7 +152,7 @@ export function tokenizeQuery(q: unknown): QueryTokenization {
     SYNONYMS["p&l"].forEach(s => { if (!origSet.has(s)) synSet.add(s); });
   }
   orig.forEach(t => {
-    if (SYNONYMS[t]) {
+    if (Object.hasOwn(SYNONYMS, t)) {
       SYNONYMS[t].forEach(s => { if (!origSet.has(s)) synSet.add(s); });
     }
   });
@@ -193,6 +193,9 @@ export function scoreItemQuestions(
   const phraseTokens = origTokens.filter(t => !t.includes("_"));
   const cleanPhrase = (phraseTokens.length ? phraseTokens : origTokens).join(" ");
   const out: QuestionMatch[] = [];
+  const rawSafe = String(rawQ ?? "");
+  const rawLow = normalizeCommaNumsJs(rawSafe).toLowerCase().trim();
+  const rawClean = rawLow.replace(/_+/g, " ").replace(/\s+/g, " ").trim();
   for (let idx = 0; idx < qs.length; idx++) {
     const qText = qs[idx];
     const qLow = normalizeCommaNumsJs(qText).toLowerCase();
@@ -200,12 +203,11 @@ export function scoreItemQuestions(
     const qWordSet = new Set(qWords);
     let sc = 0;
     let matched = 0;
-    const rawClean = String(rawQ || "").replace(/_+/g, " ").replace(/\s+/g, " ").trim();
-    if ((rawQ.length >= 4 && qLow.includes(rawQ)) || (rawClean.length >= 4 && qLow.includes(rawClean))) sc += 25;
+    if ((rawLow.length >= 4 && qLow.includes(rawLow)) || (rawClean.length >= 4 && qLow.includes(rawClean))) sc += 25;
     else if (origTokens.length >= 2 && cleanPhrase.length >= 4 && qLow.includes(cleanPhrase)) sc += 18;
 
     for (const t of origTokens) {
-      const idf = idfMap[t] || 1.2;
+      const idf = idfMap && Object.hasOwn(idfMap, t) ? Number(idfMap[t]) || 1.2 : 1.2;
       const tRoot = simpleStem(t);
       if (qWordSet.has(t)) {
         sc += 4.2 * idf;
@@ -229,7 +231,7 @@ export function scoreItemQuestions(
       }
     }
     for (const t of synTokens) {
-      if (qWordSet.has(t)) sc += 1.1 * (idfMap[t] || 1.1);
+      if (qWordSet.has(t)) sc += 1.1 * (idfMap && Object.hasOwn(idfMap, t) ? Number(idfMap[t]) || 1.1 : 1.1);
     }
     if (sc > 0 && matched > 0) {
       if (origTokens.length > 1) sc *= 0.55 + matched / origTokens.length;
@@ -243,6 +245,24 @@ export function scoreItemQuestions(
 export function sortedHasPrefixMatch(sortedWords: string[], t: string, tRoot = ""): boolean {
   const n = sortedWords?.length || 0;
   if (!n || !t || t.length < 4) return false;
+  let isSorted = true;
+  for (let i = 1; i < n; i++) {
+    if (sortedWords[i] < sortedWords[i - 1]) {
+      isSorted = false;
+      break;
+    }
+  }
+  const isFour = t.length === 4;
+  if (!isSorted) {
+    for (let i = 0; i < n; i++) {
+      const w = sortedWords[i];
+      if (!w) continue;
+      if (w.startsWith(t) && (!isFour || w.length <= 8)) return true;
+      if (!isFour && tRoot && tRoot.length >= 4 && tRoot !== t && w.startsWith(tRoot)) return true;
+      if (t.length >= 6 && w.includes(t)) return true;
+    }
+    return false;
+  }
   const lowerBound = (prefix: string) => {
     let lo = 0;
     let hi = n;
@@ -253,7 +273,6 @@ export function sortedHasPrefixMatch(sortedWords: string[], t: string, tRoot = "
     }
     return lo;
   };
-  const isFour = t.length === 4;
   let pos = lowerBound(t);
   while (pos < n) {
     const w = sortedWords[pos];
@@ -321,11 +340,11 @@ export function parseBodyTf(rawBodyTf: unknown): { plainText: string; tfMap: Map
 
     const normTerm = normalizeCommaNumsJs(rawTerm).toLowerCase().trim();
     if (!normTerm) continue;
-    const primaryParts = normTerm.split(/[^a-z0-9_.\-%]+/).filter(Boolean);
+    const primaryParts = normTerm.split(/[^\p{L}\p{N}_.\-%]+/u).filter(Boolean);
     for (const tok of primaryParts) {
       plainTokens.push(tok);
       tfMap.set(tok, (tfMap.get(tok) || 0) + count);
-      if (tok.includes("_") || /[a-z]-[a-z]/.test(tok)) {
+      if (tok.includes("_") || /\p{L}-\p{L}/u.test(tok)) {
         const subParts = tok.split(/[_\-]+/).filter(Boolean);
         if (subParts.length > 1) {
           for (const sub of subParts) {
@@ -371,10 +390,11 @@ export function buildDocumentBreadcrumb(it: unknown): string {
 }
 
 export function prepItemBm25(it: any): Bm25ItemPrep {
-  if (it._bm) return it._bm;
+  const qList = Array.isArray(it.questions) ? it.questions : [];
+  const sig = `${it.title || ""}\x01${it.summary || ""}\x01${it.body_tf || ""}\x01${it.body_vocab || ""}\x01${qList.length}`;
+  if (it._bm && it._bmSig === sig) return it._bm;
   const breadcrumb = buildDocumentBreadcrumb(it);
   const titleStr = normalizeCommaNumsJs(`${it.title || ""} ${(it.subtypes || []).join(" ")} ${(it.archetypes || []).join(" ")} ${(it.hooks || []).join(" ")}`).toLowerCase();
-  const qList = Array.isArray(it.questions) ? it.questions : [];
   const qStr = normalizeCommaNumsJs(qList.join(" | ")).toLowerCase();
   const metaStr = normalizeCommaNumsJs(`${(it.shifts || []).join(" ")} ${(it.concepts || []).join(" ")} ${(it.keywords || []).join(" ")} ${(it.sections || []).join(" ")} ${it.outcome || ""}`).toLowerCase();
   const parsedBodyTf = parseBodyTf(it.body_tf);
@@ -395,6 +415,7 @@ export function prepItemBm25(it: any): Bm25ItemPrep {
   const allWordArr = Array.from(new Set([...titleWords, ...qWords, ...metaWords, ...bodyWords])).filter(w => w.length >= 3).sort();
   const docLen = Math.max(20, bodyWords.size + metaWords.size);
 
+  it._bmSig = sig;
   it._bm = {
     breadcrumb,
     titleStr,
@@ -459,13 +480,14 @@ export function bm25fScore(
   }
   const bm = prepItemBm25(item);
   const lenNorm = 0.72 + 0.28 * (bm.docLen / Math.max(40, avgDocLen));
-  const matchedQs = scoreItemQuestions(item, qTokObj, rawQ, idfMap);
+  const rawQLow = normalizeCommaNumsJs(String(rawQ ?? "")).toLowerCase().trim();
+  const matchedQs = scoreItemQuestions(item, qTokObj, rawQLow, idfMap);
   let sc = 0;
   let origMatched = 0;
   const hits: string[] = [];
 
-  const titlePhraseMatched = rawQ.length >= 4 && bm.titleStr.includes(rawQ);
-  const qPhraseMatched = rawQ.length >= 4 && bm.qStr.includes(rawQ);
+  const titlePhraseMatched = rawQLow.length >= 4 && bm.titleStr.includes(rawQLow);
+  const qPhraseMatched = rawQLow.length >= 4 && bm.qStr.includes(rawQLow);
   if (titlePhraseMatched) { sc += 24; hits.push("Title/Hook Phrase"); }
   if (qPhraseMatched) { sc += 18; hits.push("Exact Question Phrase"); }
   if (matchedQs.length) {
@@ -474,7 +496,7 @@ export function bm25fScore(
   }
 
   // Adjacent-bigram proximity bonus when full exact phrase didn't already match
-  const rawBigramSeq = rawQ ? extractBigramSeq(rawQ) : [];
+  const rawBigramSeq = rawQLow ? extractBigramSeq(rawQLow) : [];
   const queryBigramSeq = rawBigramSeq.length >= 2 ? rawBigramSeq : origTokens;
   if (queryBigramSeq.length >= 2 && (!titlePhraseMatched || !qPhraseMatched)) {
     let titleBigramHits = 0;
@@ -503,7 +525,7 @@ export function bm25fScore(
 
   const scoreGroup = (toks: string[], mult: number, isOrig: boolean) => {
     toks.forEach(t => {
-      const idf = idfMap[t] || 1.2;
+      const idf = idfMap && Object.hasOwn(idfMap, t) ? Number(idfMap[t]) || 1.2 : 1.2;
       const tRoot = simpleStem(t);
       let maxW = 0;
       let fieldCount = 0;
@@ -697,7 +719,20 @@ export function decomposeQueryClausesDetailed(qText: unknown, { maxClauses = 6 }
     .filter(s => s.length >= 4 && /[a-z0-9]/i.test(s));
 
   const isLongNarrative = rawWords.length >= 16 || rawSentences.length >= 2;
-  const effMax = Math.max(1, Math.min(8, Number(maxClauses) || (isLongNarrative ? 6 : 5)));
+  const rawMaxClauses = Number(maxClauses);
+  if (maxClauses !== undefined && maxClauses !== null && Number.isFinite(rawMaxClauses) && rawMaxClauses <= 0) {
+    return {
+      clauses: [],
+      weights: [],
+      signs: [],
+      hasNegation: false,
+      isLongNarrative,
+      rawClauseCount: 0,
+      droppedPreamble,
+      hasTrapSignal: false,
+    };
+  }
+  const effMax = Math.max(1, Math.min(8, Number.isFinite(rawMaxClauses) && rawMaxClauses > 0 ? Math.floor(rawMaxClauses) : (isLongNarrative ? 6 : 5)));
 
   const subParts: string[] = [];
   for (const sent of rawSentences.length ? rawSentences : [cleaned]) {

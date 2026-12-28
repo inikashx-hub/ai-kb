@@ -152,11 +152,13 @@ export function normalizeReverseSubscription(raw = {}, { sourceConnector = null,
 function hasEncodedOrRawTraversal(val) {
     if (!val)
         return false;
+    if (val.includes('\0') || /%00/i.test(val))
+        return true;
     const rawTraversalRe = /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%c0%ae|%c0%af|%e0%80%af/i;
     if (rawTraversalRe.test(val))
         return true;
     let cur = val;
-    for (let pass = 0; pass < 4; pass += 1) {
+    for (let pass = 0; pass < 16; pass += 1) {
         if (!cur.includes('%'))
             break;
         let decoded = cur;
@@ -168,10 +170,14 @@ function hasEncodedOrRawTraversal(val) {
         }
         if (decoded === cur)
             break;
-        if (rawTraversalRe.test(decoded))
+        if (decoded.includes('\0') || /%00/i.test(decoded) || rawTraversalRe.test(decoded))
             return true;
         cur = decoded;
+        if (pass === 15 && cur.includes('%'))
+            return true;
     }
+    if (/%2e|%2f|%5c/i.test(cur))
+        return true;
     return false;
 }
 export function matchResourcePattern(pattern = '', uri = '') {
@@ -189,7 +195,12 @@ export function matchResourcePattern(pattern = '', uri = '') {
         const prefix = p.slice(0, -1);
         if (!prefix || prefix.includes('*'))
             return false;
-        return u.startsWith(prefix);
+        if (!u.startsWith(prefix))
+            return false;
+        if (/[/:]$/.test(prefix))
+            return true;
+        const rest = u.slice(prefix.length);
+        return rest === '' || /^[/?#]/.test(rest);
     }
     return false;
 }
@@ -275,7 +286,8 @@ export function validateElicitationResponseContent(requestedSchemaOrFields, cont
                     errors.push(`Field "${spec.title || key}" must be a boolean.`);
             }
             else if (typ === 'number' || typ === 'integer') {
-                const num = Number(val);
+                const validPrimitive = typeof val === 'number' || (typeof val === 'string' && val.trim() !== '');
+                const num = validPrimitive ? Number(val) : Number.NaN;
                 if (!Number.isFinite(num)) {
                     errors.push(`Field "${spec.title || key}" must be a valid number.`);
                 }
@@ -293,7 +305,11 @@ export function validateElicitationResponseContent(requestedSchemaOrFields, cont
                 }
             }
             else {
-                const strVal = String(val).trim();
+                if (typeof val !== 'string') {
+                    errors.push(`Field "${spec.title || key}" must be a string.`);
+                    continue;
+                }
+                const strVal = val.trim();
                 if (typeof spec.minLength === 'number' && strVal.length < spec.minLength) {
                     errors.push(`Field "${spec.title || key}" must be at least ${spec.minLength} characters.`);
                 }
@@ -328,14 +344,19 @@ export function validateElicitationResponseContent(requestedSchemaOrFields, cont
                 errors.push(`Field "${f.label || f.key}" must be a boolean.`);
         }
         else if (f.type === 'number') {
-            const num = Number(val);
+            const validPrimitive = typeof val === 'number' || (typeof val === 'string' && val.trim() !== '');
+            const num = validPrimitive ? Number(val) : Number.NaN;
             if (!Number.isFinite(num))
                 errors.push(`Field "${f.label || f.key}" must be a valid number.`);
             else
                 normalized[f.key] = num;
         }
         else {
-            normalized[f.key] = String(val).trim();
+            if (typeof val !== 'string') {
+                errors.push(`Field "${f.label || f.key}" must be a string.`);
+                continue;
+            }
+            normalized[f.key] = val.trim();
         }
     }
     return { ok: errors.length === 0, normalized, errors };

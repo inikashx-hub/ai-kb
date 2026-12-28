@@ -50,7 +50,11 @@ function resolveToolQbatInfo(args: Record<string, any> = {}, ctx: Record<string,
 export function extractRelPathFromUrl(rawUrl = '', b2BaseUrl = ''): string {
   const s = String(rawUrl || '').trim();
   if (!s) return '';
-  if (!/^https?:\/\//i.test(s)) return s.replace(/^\/+/, '');
+  if (s.startsWith('//')) return '';
+  if (!/^https?:\/\//i.test(s)) {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return '';
+    return s.replace(/^\/+/, '');
+  }
   const bundleIdx = s.indexOf('/_ai_bundles/');
   if (bundleIdx !== -1) return s.slice(bundleIdx + 1);
   const b2 = String(b2BaseUrl || '').trim().replace(/\/+$/, '');
@@ -77,7 +81,7 @@ function resolveToolPolicyContext(args: Record<string, any> = {}, ctx: Record<st
   return normalizeKbPolicyContext(merged);
 }
 
-const REGEX_REDOS_HAZARD_RE = /\((?:[^()\\]|\\.)*[+*?{][^()]*\)\s*[+*?{]|\\[1-9]|\(\?[<=!]/;
+const REGEX_REDOS_HAZARD_RE = /\((?:[^()\\]|\\.)*(?:[+*?{]|\|)[^()]*\)\s*[+*?{]|\\[1-9]|\(\?[<=!]/;
 
 function escapeRegExpLiteral(str = ''): string {
   return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -155,8 +159,9 @@ export function buildSymbolicProbeMatcher(
           regexFallbackReason: '',
           tokens: [] as string[],
           scoreText: (txt = '') => {
-            const s = String(txt || '');
-            if (!s) return { matched: false, exactPhrase: false, score: 0, matchedTokens: 0, preview: '' };
+            const raw = String(txt || '');
+            if (!raw) return { matched: false, exactPhrase: false, score: 0, matchedTokens: 0, preview: '' };
+            const s = raw.length > 20_000 ? raw.slice(0, 20_000) : raw;
             compiled.lastIndex = 0;
             const m = compiled.exec(s);
             if (!m) return { matched: false, exactPhrase: false, score: 0, matchedTokens: 0, preview: '' };
@@ -563,6 +568,18 @@ export async function executeKbToolCore(
     const intent = String(args?.intent || ctx?.defaultIntent || 'tutor').trim() || 'tutor';
     const subject = String(args?.subject || 'all-study').trim() || 'all-study';
     const subjectFilter = args?.subjectFilter ?? (args?.subject ? args.subject : null);
+    const rawSubjectInput = Array.isArray(subjectFilter)
+      ? subjectFilter
+      : typeof subjectFilter === 'string'
+        ? subjectFilter.split(/[|,;]+/)
+        : [];
+    const canonicalSubjects = Array.from(
+      new Set(
+        rawSubjectInput
+          .map((s) => String(s || '').trim().toLowerCase())
+          .filter((s) => s && s !== 'all' && s !== 'all-study')
+      )
+    );
     const outcomeFilter = String(args?.outcomeFilter || '').trim();
     const dateFrom = String(args?.dateFrom || args?.afterDate || '').trim();
     const dateTo = String(args?.dateTo || args?.beforeDate || '').trim();
@@ -792,7 +809,20 @@ export async function executeKbToolCore(
         dateTo,
         recencyDays,
         policyStats: out.policyStats || null,
-        predicatePushdown: out.predicatePushdown || null,
+        predicatePushdown: out.predicatePushdown
+          ? {
+              ...out.predicatePushdown,
+              ...(out.predicatePushdown.subjectMode === 'exact' && canonicalSubjects.length > 0
+                ? {
+                    subjects: canonicalSubjects,
+                    ...(Array.isArray(out.predicatePushdown.subjects) &&
+                    out.predicatePushdown.subjects.length > canonicalSubjects.length
+                      ? { expandedSubjects: out.predicatePushdown.subjects }
+                      : {}),
+                  }
+                : {}),
+            }
+          : null,
         hierarchyPrior: out.hierarchyPrior || null,
         diversityStats: out.diversityStats || null,
         effectiveTopK,
@@ -848,8 +878,10 @@ export async function executeKbToolCore(
     const subjectFilter = args?.subjectFilter ?? (args?.subject ? args.subject : null);
     const outcomeFilter = String(args?.outcomeFilter || '').trim();
     const scanPacks = args?.scanPacks !== false;
-    const maxPacks = Math.max(1, Math.min(16, Number(args?.maxPacks) || 10));
-    const maxMatches = Math.max(1, Math.min(25, Number(args?.maxMatches) || 12));
+    const rawMaxPacks = args?.maxPacks === undefined || args?.maxPacks === null || args?.maxPacks === '' ? 10 : Number(args.maxPacks);
+    const maxPacks = Number.isFinite(rawMaxPacks) ? Math.max(0, Math.min(16, Math.floor(rawMaxPacks))) : 10;
+    const rawMaxMatches = args?.maxMatches === undefined || args?.maxMatches === null || args?.maxMatches === '' ? 12 : Number(args.maxMatches);
+    const maxMatches = Number.isFinite(rawMaxMatches) ? Math.max(0, Math.min(25, Math.floor(rawMaxMatches))) : 12;
     const policy = resolveToolPolicyContext(args, ctx, adapters);
 
     if (!pattern) {
@@ -1434,14 +1466,23 @@ export async function executeKbToolCore(
     let partRange: [number, number] | null = null;
     let partCount = 1;
     let cduId = '';
+    let siblingFetchErrors = 0;
 
     if (siblingCandidates.length > 1) {
       const loadedParts = await Promise.all(
         siblingCandidates.map(async (part) => {
-          const text =
-            part === matchedItem
-              ? primaryMd
-              : await adapters.loadPackText(part.url, { signal }).catch(() => '');
+          let text = '';
+          if (part === matchedItem) {
+            text = primaryMd;
+          } else {
+            try {
+              text = (await adapters.loadPackText(part.url, { signal })) || '';
+            } catch (err: any) {
+              if (err?.name === 'AbortError' || signal?.aborted) throw err;
+              siblingFetchErrors += 1;
+              text = '';
+            }
+          }
           if (!text) return null;
           return {
             partIdx: Number(part.part_idx || 1),
@@ -1543,6 +1584,7 @@ export async function executeKbToolCore(
         isCoherentUnit,
         partRange,
         partCount,
+        ...(siblingFetchErrors > 0 ? { siblingFetchErrors } : {}),
         cduId,
         chars: excerpt.length,
         maxCharsBudget: maxChars,

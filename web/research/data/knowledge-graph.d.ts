@@ -326,6 +326,12 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
             label: string;
             nowMs: number;
         };
+        truncated: {
+            entities: boolean;
+            edges: boolean;
+            episodes: boolean;
+            any: boolean;
+        };
         stats: {
             entityCount: number;
             edgeCount: number;
@@ -338,6 +344,7 @@ export declare function createKnowledgeGraphStore({ sql, makeUid, getExistingMem
             factCount: number;
             causalLinkCount: number;
             bySource: Record<string, number>;
+            truncated: boolean;
         };
     };
     iterateGraphSnapshot: (opts?: Record<string, unknown>) => {

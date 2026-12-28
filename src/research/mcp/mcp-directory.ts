@@ -1385,11 +1385,14 @@ export function validateDynamicClientRegistrationResponse(json: any = {}) {
   }
   let clientSecretExpiresAt = 0;
   if (src.client_secret_expires_at !== undefined && src.client_secret_expires_at !== null && src.client_secret_expires_at !== '') {
-    const exp = Number(src.client_secret_expires_at);
-    if (!Number.isFinite(exp) || exp < 0) {
+    if (typeof src.client_secret_expires_at === 'boolean' || (typeof src.client_secret_expires_at === 'string' && src.client_secret_expires_at.trim() === '')) {
       return { ok: false, error: 'Dynamic Client Registration response has invalid client_secret_expires_at.' };
     }
-    clientSecretExpiresAt = Math.floor(exp);
+    const exp = Number(src.client_secret_expires_at);
+    if (!Number.isFinite(exp) || !Number.isInteger(exp) || exp < 0) {
+      return { ok: false, error: 'Dynamic Client Registration response has invalid client_secret_expires_at.' };
+    }
+    clientSecretExpiresAt = exp;
   }
   return {
     ok: true,
@@ -1469,13 +1472,30 @@ export function buildClientMetadataDocument({
   clientName?: string;
   scopes?: string[] | string;
 } = {}) {
-  const cleanAppUrl = String(appUrl || '').replace(/\/+$/, '');
+  const rawAppUrl = String(appUrl || '').trim().replace(/\/+$/, '');
+  let cleanAppUrl = '';
+  if (rawAppUrl) {
+    const appCheck = validateRemoteOAuthUrl(rawAppUrl, { allowLocalhost: true });
+    if (!appCheck.ok || !appCheck.url) {
+      throw new Error(`Invalid appUrl: ${appCheck.error || 'unsafe URL'}`);
+    }
+    cleanAppUrl = appCheck.url.replace(/\/+$/, '');
+  }
+  const rawRedirectUri = String(redirectUri || '').trim();
+  let cleanRedirectUri = '';
+  if (rawRedirectUri) {
+    const rCheck = validateOAuthRedirectUri(rawRedirectUri);
+    if (!rCheck.ok || !rCheck.url) {
+      throw new Error(`Invalid redirectUri: ${rCheck.error || 'unsafe URL'}`);
+    }
+    cleanRedirectUri = rCheck.url;
+  }
   const clientId = cleanAppUrl ? `${cleanAppUrl}/.well-known/oauth-client.json` : 'https://localhost/.well-known/oauth-client.json';
   return {
     client_id: clientId,
     client_name: String(clientName || 'AI Workspace MCP Client'),
     client_uri: cleanAppUrl || undefined,
-    redirect_uris: redirectUri ? [redirectUri] : [],
+    redirect_uris: cleanRedirectUri ? [cleanRedirectUri] : [],
     grant_types: ['authorization_code', 'refresh_token'],
     response_types: ['code'],
     token_endpoint_auth_method: 'none',

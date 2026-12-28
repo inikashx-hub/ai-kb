@@ -3,12 +3,16 @@
  * Handles nested calls safely and gracefully falls back when driver doesn't support explicit transactions.
  */
 
+import { logSwallowed } from '../error-log.js';
+
 export { createSnapshotIterator } from './transient-seq.js';
 
 const activeTxDepth = new WeakMap<object, number>();
 
 export function executeSqlBatchTx<R = any>(sql: any, fn: () => R): R {
-  if (typeof fn !== 'function') return undefined as any;
+  if (typeof fn !== 'function') {
+    throw new TypeError('executeSqlBatchTx requires fn to be a function');
+  }
   if (!sql || typeof sql.exec !== 'function') {
     return fn();
   }
@@ -20,11 +24,13 @@ export function executeSqlBatchTx<R = any>(sql: any, fn: () => R): R {
   try {
     sql.exec('BEGIN IMMEDIATE');
     began = true;
-  } catch {
+  } catch (beginImmErr) {
+    logSwallowed('kdb-flintkv:begin-immediate', beginImmErr);
     try {
       sql.exec('BEGIN');
       began = true;
-    } catch {
+    } catch (beginErr) {
+      logSwallowed('kdb-flintkv:begin-fallback', beginErr);
       began = false;
     }
   }
@@ -32,12 +38,21 @@ export function executeSqlBatchTx<R = any>(sql: any, fn: () => R): R {
   try {
     const result = fn();
     if (began) {
-      try { sql.exec('COMMIT'); } catch {}
+      try {
+        sql.exec('COMMIT');
+      } catch (commitErr) {
+        try {
+          sql.exec('ROLLBACK');
+        } catch (rollbackErr) {
+          logSwallowed('kdb-flintkv:commit-rollback', rollbackErr);
+        }
+        throw commitErr;
+      }
     }
     return result;
   } catch (err) {
     if (began) {
-      try { sql.exec('ROLLBACK'); } catch {}
+      try { sql.exec('ROLLBACK'); } catch (rollbackErr) { logSwallowed('kdb-flintkv:rollback', rollbackErr); }
     }
     throw err;
   } finally {
@@ -47,7 +62,9 @@ export function executeSqlBatchTx<R = any>(sql: any, fn: () => R): R {
 }
 
 export function executeSqlReadSnapshot<R = any>(sql: any, fn: () => R): R {
-  if (typeof fn !== 'function') return undefined as any;
+  if (typeof fn !== 'function') {
+    throw new TypeError('executeSqlReadSnapshot requires fn to be a function');
+  }
   if (!sql || typeof sql.exec !== 'function') {
     return fn();
   }
@@ -59,7 +76,8 @@ export function executeSqlReadSnapshot<R = any>(sql: any, fn: () => R): R {
   try {
     sql.exec('BEGIN');
     began = true;
-  } catch {
+  } catch (beginErr) {
+    logSwallowed('kdb-flintkv:read-begin', beginErr);
     began = false;
   }
   activeTxDepth.set(sql, depth + 1);
@@ -67,8 +85,15 @@ export function executeSqlReadSnapshot<R = any>(sql: any, fn: () => R): R {
     return fn();
   } finally {
     if (began) {
-      try { sql.exec('COMMIT'); } catch {
-        try { sql.exec('ROLLBACK'); } catch {}
+      try {
+        sql.exec('COMMIT');
+      } catch (commitErr) {
+        logSwallowed('kdb-flintkv:read-commit', commitErr);
+        try {
+          sql.exec('ROLLBACK');
+        } catch (rollbackErr) {
+          logSwallowed('kdb-flintkv:read-rollback', rollbackErr);
+        }
       }
     }
     if (depth === 0) activeTxDepth.delete(sql);

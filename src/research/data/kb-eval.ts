@@ -10,20 +10,32 @@ import {
   selectAdaptiveCutoff,
 } from './search/rerank-filter.js';
 
+function normalizeTopK(k: unknown, fallback = 5): number {
+  if (k === undefined || k === null || k === '') return Math.max(0, Math.floor(fallback));
+  const n = Number(k);
+  return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : Math.max(0, Math.floor(fallback));
+}
+
 export function evaluateRetrievalHitRate(expectedIds: any[] = [], retrievedIds: any[] = [], k = 5) {
   const expected = new Set((Array.isArray(expectedIds) ? expectedIds : []).map(String).filter(Boolean));
   if (!expected.size) {
     return { recallAtK: 1, mrr: 1, matchedCount: 0, expectedCount: 0 };
   }
-  const top = (Array.isArray(retrievedIds) ? retrievedIds : []).slice(0, Math.max(1, Number(k) || 5)).map(String);
-  let matchedCount = 0;
+  const topK = normalizeTopK(k, 5);
+  if (topK === 0) {
+    return { recallAtK: 0, mrr: 0, matchedCount: 0, expectedCount: expected.size };
+  }
+  const top = (Array.isArray(retrievedIds) ? retrievedIds : []).slice(0, topK).map(String);
+  const matched = new Set<string>();
   let firstRank = 0;
   for (let i = 0; i < top.length; i += 1) {
-    if (expected.has(top[i])) {
-      matchedCount += 1;
+    const id = top[i];
+    if (expected.has(id)) {
+      matched.add(id);
       if (!firstRank) firstRank = i + 1;
     }
   }
+  const matchedCount = matched.size;
   return {
     recallAtK: Number((matchedCount / expected.size).toFixed(4)),
     mrr: firstRank ? Number((1 / firstRank).toFixed(4)) : 0,
@@ -121,8 +133,10 @@ export function scoreGroundedAnswerCoverage({
     if (srcWords.has(w)) matchedTerms += 1;
   }
   const overlapRatio = Number((matchedTerms / ansWords.size).toFixed(4));
+  const rawThreshold = Number(minOverlapRatio);
+  const effectiveThreshold = Number.isFinite(rawThreshold) ? Math.max(0, rawThreshold) : 0.25;
   return {
-    grounded: overlapRatio >= Number(minOverlapRatio || 0.25),
+    grounded: overlapRatio >= effectiveThreshold,
     overlapRatio,
     matchedTerms,
   };
@@ -205,7 +219,8 @@ export function evaluateSourceAuthorityRubric(
   hits: SearchRubricHitInput[] = [],
   k = 5
 ): { authorityScore: number; lowTrustTopKCount: number } {
-  const top = (Array.isArray(hits) ? hits : []).slice(0, Math.max(1, Number(k) || 5));
+  const topK = normalizeTopK(k, 5);
+  const top = (Array.isArray(hits) ? hits : []).slice(0, topK);
   if (!top.length) {
     return { authorityScore: 0, lowTrustTopKCount: 0 };
   }
@@ -275,6 +290,8 @@ export function evaluateSpanTokenEfficiencyRubric({
   const pruned = Number(prunedChars) || 0;
   if (raw > 0 && pruned > 0 && raw > pruned) {
     compressionScore = clampUnit(1 - pruned / raw);
+  } else if (raw > 0 && pruned >= raw) {
+    compressionScore = 0;
   } else {
     const cap = Math.max(120, Number(maxCharsPerSpan) || 320);
     compressionScore = avgSpanChars <= cap
@@ -669,7 +686,8 @@ export function evaluateCurriculumLeakage(
   },
   k = 5
 ): { curriculumLeakageRate: number; leakedHitIds: string[] } {
-  const top = (Array.isArray(hits) ? hits : []).slice(0, Math.max(1, Number(k) || 5));
+  const topK = normalizeTopK(k, 5);
+  const top = (Array.isArray(hits) ? hits : []).slice(0, topK);
   if (!top.length) return { curriculumLeakageRate: 0, leakedHitIds: [] };
 
   const targetExam = normalizeEvalStr(spec.targetExam || 'sbi-po');
@@ -710,7 +728,8 @@ export function evaluateStaleFactErrorRate(
   },
   k = 5
 ): { staleFactErrorRate: number; staleHitIds: string[] } {
-  const top = (Array.isArray(hits) ? hits : []).slice(0, Math.max(1, Number(k) || 5));
+  const topK = normalizeTopK(k, 5);
+  const top = (Array.isArray(hits) ? hits : []).slice(0, topK);
   if (!top.length) return { staleFactErrorRate: 0, staleHitIds: [] };
 
   const stalePat = spec.staleFactPattern || '';
@@ -757,9 +776,9 @@ function parseMarkdownTableCells(text: string): Array<{ row: string; col: string
     }
     const cols = line
       .replace(/^\|/, '')
-      .replace(/\|$/, '')
-      .split('|')
-      .map(c => c.trim());
+      .replace(/(?<!\\)\|$/, '')
+      .split(/(?<!\\)\|/)
+      .map(c => c.replace(/\\\|/g, '|').trim());
     if (cols.every(c => /^:?-{2,}:?$/.test(c))) continue;
     if (headers.length === 0) {
       headers = cols;
@@ -2222,6 +2241,15 @@ function collectDirectSlabDefects(
     if (rawSaysCurrent && rawSaysSuperseded) {
       directDefects.push(`bitemporal_state_conflict:${h.id}`);
     }
+    // 5. Flag active un-superseded stale repo rate variants (e.g., 6.5% / 6.50%) when not paired with 6.00%
+    if (
+      h.isCurrent !== false &&
+      h.isSuperseded !== true &&
+      /\brepo\s+rate\b[^.\n]{0,60}\b6\.50?\s*%/i.test(hTxt) &&
+      !/\b6\.00?\s*%/.test(hTxt)
+    ) {
+      directDefects.push(`stale_repo_rate_in_slab:${h.id}`);
+    }
   }
   return directDefects;
 }
@@ -2482,6 +2510,7 @@ export interface SufficiencyCalibrationCase {
 export interface SufficiencyCalibrationReport {
   alpha: number;
   threshold: number;
+  calibrated: boolean;
   calibrationNegativeCount: number;
   positiveCount: number;
   negativeCount: number;
@@ -2510,10 +2539,10 @@ export function calibrateSufficiencyGateFromCases(
   };
   const negatives = valid.filter(c => !c.hasSufficientEvidence);
   const positives = valid.filter(c => c.hasSufficientEvidence);
-  const threshold = calibrateSufficiencyThreshold(
-    negatives.map(extractScore),
-    alpha
-  );
+  const calibrated = negatives.length > 0;
+  const threshold = calibrated
+    ? calibrateSufficiencyThreshold(negatives.map(extractScore), alpha)
+    : 0;
 
   let falseSufficientCount = 0;
   let webEscalationCount = 0;
@@ -2530,6 +2559,7 @@ export function calibrateSufficiencyGateFromCases(
   return {
     alpha,
     threshold,
+    calibrated,
     calibrationNegativeCount: negatives.length,
     positiveCount: positives.length,
     negativeCount: negatives.length,

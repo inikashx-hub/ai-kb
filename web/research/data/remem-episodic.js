@@ -8,6 +8,7 @@
  *     duration, and causality across study/mistake timelines.
  */
 import { SEARCH_STOPWORDS, dotFloat, splitLexWords, } from './search/index.js';
+import { logSwallowed } from '../error-log.js';
 export const REMEM_VERSION = 1;
 export const REMEM_TOOL_NAME = 'query_episodic_timeline';
 export const REMEM_CAUSAL_RELATIONS = Object.freeze({
@@ -1101,10 +1102,13 @@ function finalizeRememResult(state, stopReason) {
                 .map((e) => `${e.fromEpisodeId} -[${e.relation}]-> ${e.toEpisodeId}${e.rationale ? ` (${e.rationale})` : ''}`)
                 .join(' | '));
     }
+    const agenticErrors = Array.isArray(state.agenticErrors) ? state.agenticErrors : [];
     return {
         queryProfile,
         stopReason,
         hopsExecuted: reasoningTrace.length,
+        agenticErrorCount: agenticErrors.length,
+        lastAgenticError: agenticErrors.length ? agenticErrors[agenticErrors.length - 1].message : null,
         timeline,
         causalChains: discoveredEdges,
         facts: supportingFacts.slice(0, 40),
@@ -1145,6 +1149,8 @@ export async function runRememAgenticRetriever(opts = {}) {
     const state = initRememRetrievalState(opts);
     if (state.emptyResult)
         return state.emptyResult;
+    const agenticErrors = [];
+    state.agenticErrors = agenticErrors;
     let stopReason = 'max_hops_reached';
     for (let hop = 2; hop <= state.hopCap && state.visited.size < state.epLimit; hop += 1) {
         let rankedFrontier = collectFrontierForHop(state);
@@ -1194,7 +1200,17 @@ export async function runRememAgenticRetriever(opts = {}) {
                 agenticRationale = clampClean(decision.rationale, 180);
             }
         }
-        catch { }
+        catch (err) {
+            const msg = clampClean(err instanceof Error ? err.message : String(err || 'agenticStepFn failed'), 180);
+            agenticErrors.push({ hop, message: msg });
+            state.reasoningTrace.push({
+                hop,
+                action: 'agentic_error_fallback',
+                discoveredEpisodeIds: [],
+                rationale: `agenticStepFn failed (${msg}); falling back to deterministic frontier ranking.`,
+            });
+            logSwallowed('remem-episodic:agenticStepFn', err);
+        }
         if (!commitFrontierHop(state, hop, rankedFrontier, agenticRationale)) {
             stopReason = 'frontier_exhausted';
             break;
@@ -1323,7 +1339,9 @@ export function evaluateNemoriPredictionError({ candidateEpisode = null, candida
                 try {
                     ents = JSON.parse(prev.entity_keys_json);
                 }
-                catch { }
+                catch (err) {
+                    logSwallowed('remem-episodic:predictability-entity-keys', err);
+                }
             }
             for (const e of Array.isArray(ents) ? ents : []) {
                 if (e)
@@ -1378,7 +1396,9 @@ export function consolidateLightMemSleepCycle({ episodes = [], existingMemory = 
                 if (Array.isArray(parsed))
                     entityKeys = parsed.map(String);
             }
-            catch { }
+            catch (err) {
+                logSwallowed('remem-episodic:sleep-entity-keys', err);
+            }
         }
         approved.push({
             id: String(raw.episodeId || raw.episode_id || raw.id || ''),
@@ -1394,18 +1414,22 @@ export function consolidateLightMemSleepCycle({ episodes = [], existingMemory = 
             entityKeys: entityKeys.map((k) => k.trim()).filter(Boolean),
         });
     }
+    const recentCap = Number.isFinite(Number(maxRecentEvents)) ? Math.max(0, Math.floor(Number(maxRecentEvents))) : 8;
+    const charCap = Number.isFinite(Number(maxChars)) ? Math.max(0, Math.floor(Number(maxChars))) : 6000;
     const byNewest = [...approved].sort((a, b) => b.occurredAtMs - a.occurredAtMs || b.salience - a.salience);
     const recentEvents = [];
     const seenRecent = new Set();
-    for (const ep of byNewest) {
-        const txt = `[${ep.eventDateIso} · ${ep.sourceKind}] ${ep.summary || ep.gistText}`.trim();
-        const norm = txt.toLowerCase();
-        if (!ep.summary || seenRecent.has(norm))
-            continue;
-        seenRecent.add(norm);
-        recentEvents.push(txt);
-        if (recentEvents.length >= maxRecentEvents)
-            break;
+    if (recentCap > 0) {
+        for (const ep of byNewest) {
+            const txt = `[${ep.eventDateIso} · ${ep.sourceKind}] ${ep.summary || ep.gistText}`.trim();
+            const norm = txt.toLowerCase();
+            if (!ep.summary || seenRecent.has(norm))
+                continue;
+            seenRecent.add(norm);
+            recentEvents.push(txt);
+            if (recentEvents.length >= recentCap)
+                break;
+        }
     }
     // Group by entity key to derive temporal trajectory & behavioral regularity
     const byEntity = new Map();
@@ -1476,7 +1500,7 @@ export function consolidateLightMemSleepCycle({ episodes = [], existingMemory = 
         }
     }
     const combined = [manualPrefix, sections.join('\n\n')].filter(Boolean).join('\n\n').trim();
-    const summaryText = combined.slice(0, Math.max(200, maxChars));
+    const summaryText = combined.slice(0, charCap);
     return {
         summaryText,
         recentEvents: filteredRecentEvents,
@@ -1498,10 +1522,14 @@ const SIGNIFICANT_OUTCOME_TAGS = new Set([
     'speed_drill',
 ]);
 export function planProactMemForgetting({ episodes = [], nowMs = Date.now(), maxActiveEpisodes = 400, minUtility = 0.22, halfLifeDays = 21, gracePeriodDays = 7, } = {}) {
-    const halfLife = Math.max(1, Number(halfLifeDays) || 21);
-    const cap = Math.max(1, Math.round(Number(maxActiveEpisodes) || 400));
-    const utilThreshold = Math.max(0.05, Math.min(0.95, Number(minUtility) || 0.22));
-    const graceMs = Math.max(0, Number(gracePeriodDays) || 7) * 86_400_000;
+    const rawHalfLife = Number(halfLifeDays);
+    const halfLife = Number.isFinite(rawHalfLife) ? Math.max(0, rawHalfLife) : 21;
+    const rawCap = Number(maxActiveEpisodes);
+    const cap = Number.isFinite(rawCap) ? Math.max(0, Math.round(rawCap)) : 400;
+    const rawMinUtil = Number(minUtility);
+    const utilThreshold = Number.isFinite(rawMinUtil) ? Math.max(0, Math.min(0.95, rawMinUtil)) : 0.22;
+    const rawGrace = Number(gracePeriodDays);
+    const graceMs = (Number.isFinite(rawGrace) ? Math.max(0, rawGrace) : 7) * 86_400_000;
     // Compute entity reinforcement frequencies
     const entFreq = new Map();
     const normalized = [];
@@ -1520,7 +1548,9 @@ export function planProactMemForgetting({ episodes = [], nowMs = Date.now(), max
                 if (Array.isArray(parsed))
                     entityKeys = parsed.map(String);
             }
-            catch { }
+            catch (err) {
+                logSwallowed('remem-episodic:forgetting-entity-keys', err);
+            }
         }
         for (const k of entityKeys) {
             const clean = k.trim().toLowerCase();
@@ -1541,7 +1571,7 @@ export function planProactMemForgetting({ episodes = [], nowMs = Date.now(), max
     const scored = normalized.map((ep) => {
         const ageMs = Math.max(0, nowMs - ep.occurredAtMs);
         const ageDays = Number((ageMs / 86_400_000).toFixed(2));
-        const recency = Math.exp(-ageDays / halfLife);
+        const recency = halfLife === 0 ? (ageDays > 0 ? 0 : 1) : Math.exp(-ageDays / halfLife);
         const maxEntFreq = ep.entityKeys.reduce((best, k) => Math.max(best, entFreq.get(String(k).toLowerCase()) || 1), 1);
         const regularityBoost = Math.min(0.2, Math.max(0, maxEntFreq - 1) * 0.05);
         const outcomeBoost = SIGNIFICANT_OUTCOME_TAGS.has(ep.outcomeTag) || (ep.metricValue !== null && ep.metricValue !== '')
@@ -1660,10 +1690,12 @@ export function filterMemoryEntriesWithNemori({ existingEntries = [], minNovelty
             _rawEntry: entry,
         };
     });
+    const safeMaxActive = Number.isFinite(Number(maxActiveEntries)) ? Math.max(0, Math.floor(Number(maxActiveEntries))) : 80;
+    const approvedSlots = Math.max(0, safeMaxActive - quarantinedEntries.length);
     const forgetPlan = planProactMemForgetting({
         episodes: proactCandidates,
         nowMs,
-        maxActiveEpisodes: Math.max(1, maxActiveEntries - quarantinedEntries.length),
+        maxActiveEpisodes: approvedSlots,
         minUtility,
         halfLifeDays,
         gracePeriodDays,
@@ -1672,9 +1704,10 @@ export function filterMemoryEntriesWithNemori({ existingEntries = [], minNovelty
     const keptApproved = proactCandidates
         .filter((c) => keepSet.has(c.episodeId))
         .map((c) => c._rawEntry);
+    const keptEntries = [...keptApproved, ...quarantinedEntries].slice(0, safeMaxActive);
     const forgottenEntriesCount = proactCandidates.length - keptApproved.length;
     return {
-        keptEntries: [...keptApproved, ...quarantinedEntries],
+        keptEntries,
         prunedEntriesCount: nemoriSkippedCount + forgottenEntriesCount,
         nemoriSkippedCount,
         forgottenEntriesCount,

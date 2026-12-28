@@ -167,11 +167,15 @@ export function isMcpAppsUiContent(rawRes) {
             (typeof b.text === 'string' && b.text.includes('"uiUri"') && b.text.includes('"actions"'))));
 }
 function hasUnsafeUiUriTraversal(uri) {
+    if (!uri)
+        return false;
+    if (uri.includes('\0') || /%00/i.test(uri))
+        return true;
     const rawTraversalRe = /(?:^|[\\/])\.\.(?:[\\/]|$)|%2e%2e|%c0%ae|%c0%af|%e0%80%af/i;
     if (rawTraversalRe.test(uri))
         return true;
     let cur = uri;
-    for (let pass = 0; pass < 4; pass += 1) {
+    for (let pass = 0; pass < 16; pass += 1) {
         if (!cur.includes('%'))
             break;
         let decoded = cur;
@@ -183,10 +187,14 @@ function hasUnsafeUiUriTraversal(uri) {
         }
         if (decoded === cur)
             break;
-        if (rawTraversalRe.test(decoded))
+        if (decoded.includes('\0') || /%00/i.test(decoded) || rawTraversalRe.test(decoded))
             return true;
         cur = decoded;
+        if (pass === 15 && cur.includes('%'))
+            return true;
     }
+    if (/%2e|%2f|%5c/i.test(cur))
+        return true;
     return false;
 }
 export function canRenderMcpAppsUi(conn = null, uri = '') {
@@ -263,6 +271,19 @@ export function compileMcpWebSurfaceTools(surfaces = DEFAULT_MCP_WEB_SURFACES, {
     const list = Array.isArray(surfaces) ? surfaces : [];
     const fullTools = [];
     const surfaceIndex = [];
+    const usedToolNames = new Set();
+    const allocUniqueToolName = (base) => {
+        if (!usedToolNames.has(base)) {
+            usedToolNames.add(base);
+            return base;
+        }
+        let idx = 2;
+        while (usedToolNames.has(`${base}_${idx}`))
+            idx += 1;
+        const unique = `${base}_${idx}`;
+        usedToolNames.add(unique);
+        return unique;
+    };
     for (const surf of list) {
         if (!surf?.surfaceId)
             continue;
@@ -276,8 +297,9 @@ export function compileMcpWebSurfaceTools(surfaces = DEFAULT_MCP_WEB_SURFACES, {
             stateKeys,
             actions: actions.map(a => ({ name: a.name, required: a.argsSchema?.required || [] })),
         });
+        const safeSurfPrefix = surf.surfaceId.replace(/[^a-z0-9_]/gi, '_');
         fullTools.push({
-            name: `mcp_ui__${surf.surfaceId.replace(/[^a-z0-9_]/gi, '_')}__get_state`,
+            name: allocUniqueToolName(`mcp_ui__${safeSurfPrefix}__get_state`),
             description: `Read current declarative state for "${surf.title}" (${surf.uiUri}).`,
             inputSchema: {
                 type: 'object',
@@ -296,8 +318,9 @@ export function compileMcpWebSurfaceTools(surfaces = DEFAULT_MCP_WEB_SURFACES, {
             const schema = act.argsSchema && typeof act.argsSchema === 'object'
                 ? act.argsSchema
                 : { type: 'object', properties: {} };
+            const safeActName = act.name.replace(/[^a-z0-9_]/gi, '_');
             fullTools.push({
-                name: `mcp_ui__${surf.surfaceId.replace(/[^a-z0-9_]/gi, '_')}__${act.name.replace(/[^a-z0-9_]/gi, '_')}`,
+                name: allocUniqueToolName(`mcp_ui__${safeSurfPrefix}__${safeActName}`),
                 description: `${surf.title}: ${act.description || act.title}`,
                 inputSchema: schema,
                 _mcpWeb: {
@@ -383,10 +406,19 @@ export function applyDeclarativeUiAction(surface, actionName = '', args = {}, cu
             cleanArgs.minutes !== null &&
             !(typeof cleanArgs.minutes === 'string' && cleanArgs.minutes.trim() === '');
         const rawMins = hasMins ? Number(cleanArgs.minutes) : Math.max(minBound, 15);
-        if (!Number.isFinite(rawMins) || rawMins < minBound || rawMins > maxBound) {
+        if ((hasMins && typeof cleanArgs.minutes === 'boolean') ||
+            !Number.isFinite(rawMins) ||
+            rawMins < minBound ||
+            rawMins > maxBound) {
             return {
                 ok: false,
                 error: `minutes must be between ${minBound} and ${maxBound}.`,
+            };
+        }
+        if (String(minSpec?.type || '').toLowerCase() === 'integer' && !Number.isInteger(rawMins)) {
+            return {
+                ok: false,
+                error: `minutes must be an integer.`,
             };
         }
         const addMins = Math.round(rawMins);
@@ -736,7 +768,10 @@ export function renderMcpUiResourceToSrcdoc(surfaceOrResource, { uri = '', bridg
     }
     const contents = Array.isArray(src.contents) ? src.contents : [];
     const first = contents[0] || src;
-    const resolvedUri = String(uri || first?.uri || 'ui://connector/view');
+    const resolvedUri = String(uri || first?.uri || 'ui://connector/view').trim();
+    if (!isMcpUiResourceUri(resolvedUri) || hasUnsafeUiUriTraversal(resolvedUri)) {
+        throw new Error(`Invalid or unsafe MCP Apps uiUri "${resolvedUri.slice(0, 80)}".`);
+    }
     const rawText = typeof first?.text === 'string' ? first.text : JSON.stringify(first || src, null, 2);
     const declaredMime = String(first?.mimeType || '').trim();
     const isExplicitHtml = /^text\/html(?:\s*;|$)/i.test(declaredMime);

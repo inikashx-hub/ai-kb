@@ -153,7 +153,7 @@ export function decodeSuccinctSortedArray(bytes, count, lowBits, offset = 0, max
     const lowByteLen = (k * lb + 7) >>> 3;
     const lowStart = offset;
     const upperStart = offset + lowByteLen;
-    const byteEnd = maxByteEnd > 0 ? Math.min(bytes.length, maxByteEnd) : bytes.length;
+    const byteEnd = maxByteEnd >= 0 ? Math.min(bytes.length, maxByteEnd) : bytes.length;
     const lowMask = (1 << lb) - 1;
     let bitBuf = 0;
     let bitCount = 0;
@@ -362,6 +362,8 @@ export function packSparseFdeBinary(input, topK = MUVERA_SPARSE_K) {
         scale = sel.scale;
         dim = sel.dim;
     }
+    if (!Number.isFinite(scale) || !Number.isFinite(dim) || dim <= 0 || dim > 0xffff)
+        return null;
     const k = pickedIdx.length;
     const ef = encodeSuccinctSortedArray(pickedIdx, dim);
     const out = new Uint8Array(9 + k + ef.bytes.length);
@@ -393,6 +395,8 @@ export function unpackSparseFdeBinary(rawBytes, offset = 0, byteLength = -1) {
     const k = view.getUint16(1, true);
     const dim = Math.max(1, view.getUint16(3, true));
     const scale = view.getFloat32(5, true);
+    if (!Number.isFinite(scale))
+        return null;
     if (offset + 9 + k > end)
         return null;
     const vals = new Int8Array(k);
@@ -416,30 +420,30 @@ export function encodeSuccinctSparseFde(fdeVec, topK = MUVERA_SPARSE_K) {
 }
 export function hydrateFdeRouterBinarySlab(fdeRouter, slabRawBytes) {
     if (!fdeRouter || !slabRawBytes)
-        return { vectorsLoaded: 0, entriesHydrated: 0 };
+        return { vectorsLoaded: 0, entriesHydrated: 0, error: "missing_input" };
     const bytes = slabRawBytes instanceof Uint8Array
         ? slabRawBytes
         : slabRawBytes?.bytes instanceof Uint8Array
             ? slabRawBytes.bytes
             : new Uint8Array(slabRawBytes);
     if (bytes.byteLength < 16)
-        return { vectorsLoaded: 0, entriesHydrated: 0 };
+        return { vectorsLoaded: 0, entriesHydrated: 0, error: "truncated_header" };
     for (let i = 0; i < FDE_ROUTER_MAGIC.length; i++) {
         if (bytes[i] !== FDE_ROUTER_MAGIC[i])
-            return { vectorsLoaded: 0, entriesHydrated: 0 };
+            return { vectorsLoaded: 0, entriesHydrated: 0, error: "invalid_magic" };
     }
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const vecCount = view.getUint32(8, true);
     const dirBytes = 16 + (vecCount + 1) * 4;
     if (vecCount === 0 || bytes.byteLength < dirBytes) {
         fdeRouter._slabVectors = [];
-        return { vectorsLoaded: 0, entriesHydrated: 0 };
+        return { vectorsLoaded: 0, entriesHydrated: 0, error: vecCount === 0 ? "empty_slab" : "truncated_directory" };
     }
     const vectors = new Array(vecCount);
     for (let i = 0; i < vecCount; i++) {
         const start = view.getUint32(16 + i * 4, true);
         const end = view.getUint32(16 + (i + 1) * 4, true);
-        vectors[i] = end > start && end <= bytes.byteLength
+        vectors[i] = start >= dirBytes && end > start && end <= bytes.byteLength
             ? unpackSparseFdeBinary(bytes, start, end - start)
             : null;
     }
@@ -891,7 +895,9 @@ export function decodeRRRStreamToWords(numBits, bytes, byteStart = 0, byteEnd = 
     const words = new Uint32Array(nw);
     if (n === 0)
         return words;
-    const end = byteEnd > 0 ? Math.min(bytes.length, byteEnd) : bytes.length;
+    const end = byteEnd >= 0 ? Math.min(bytes.length, byteEnd) : bytes.length;
+    if (end <= byteStart)
+        return words;
     const slice = byteStart === 0 && end === bytes.length ? bytes : bytes.subarray(byteStart, end);
     const numBlocks = Math.ceil(n / RRR_BLOCK_SIZE);
     let bitPos = 0;
@@ -1191,6 +1197,7 @@ class FlixRuntimeIndex {
     bm25pScale;
     bm25pWeights;
     predMasks;
+    corruptPredKeys;
     vbin;
     numTerms;
     bucketSize;
@@ -1218,13 +1225,17 @@ class FlixRuntimeIndex {
             }
         }
         this.predMasks = new Map();
+        this.corruptPredKeys = new Set();
         const rawPred = flixObj?.pred || {};
         for (const [key, b64] of Object.entries(rawPred)) {
             if (typeof b64 === "string" && b64) {
                 try {
                     this.predMasks.set(key, RRRBitVec.decodeB64(b64).toQuadRankBitVec());
                 }
-                catch { }
+                catch {
+                    // Track corrupt predicate masks so queryFlixShard fails closed to item-level filtering.
+                    this.corruptPredKeys.add(key);
+                }
             }
         }
         this.vbin = flixObj?.vbin ? base64ToBytes(flixObj.vbin) : new Uint8Array(0);
@@ -1570,7 +1581,7 @@ export function getFlixRuntime(shardData) {
 }
 export function queryFlixShard(shardData, { qTokObj = { origTokens: [], synTokens: [], allTokens: [] }, rawQ = "", predicates = null, subjectSpec = null, includeMisc = undefined, extraTokens = [], } = {}) {
     const rt = getFlixRuntime(shardData);
-    if (!rt)
+    if (!rt || rt.corruptPredKeys.size > 0)
         return null;
     const n = rt.numDocs;
     const nw = (n + 31) >>> 5;
@@ -1868,6 +1879,9 @@ export function dotSparseQueryAndDoc(fqSparse, docEntry, slabVectors = null) {
     return acc * fqSparse.scale * dp.scale;
 }
 export function buildQueryMuveraFDE(queryVecs256, mt, weights = null) {
+    if (!mt || !Number.isFinite(Number(mt.fdeDim)) || Number(mt.fdeDim) <= 0 || !Array.isArray(queryVecs256)) {
+        return new Float32Array(0);
+    }
     const fde = new Float32Array(mt.fdeDim);
     const useWeights = Array.isArray(weights) && weights.length === queryVecs256.length;
     for (let r = 0; r < mt.reps; r++) {
@@ -1877,6 +1891,17 @@ export function buildQueryMuveraFDE(queryVecs256, mt, weights = null) {
         const base = r * mt.nBuckets * mt.proj;
         for (let qi = 0; qi < queryVecs256.length; qi++) {
             const q = queryVecs256[qi];
+            if (!q || q.length !== mt.dim)
+                continue;
+            let validQ = true;
+            for (let j = 0; j < mt.dim; j++) {
+                if (!Number.isFinite(Number(q[j]))) {
+                    validQ = false;
+                    break;
+                }
+            }
+            if (!validQ)
+                continue;
             const qw = useWeights && Number.isFinite(Number(weights[qi])) && Number(weights[qi]) > 0
                 ? Number(weights[qi])
                 : 1.0;

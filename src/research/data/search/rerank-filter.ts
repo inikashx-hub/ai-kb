@@ -391,14 +391,18 @@ export function rrfFuseCandidates(candidates: any[], useVectors = false, opts: R
 
     if (profile.outcomeWeights) {
       const outcome = String(c.it?.outcome || "").toUpperCase();
-      if (outcome && profile.outcomeWeights[outcome]) {
-        base *= profile.outcomeWeights[outcome];
+      if (outcome && Object.hasOwn(profile.outcomeWeights, outcome)) {
+        const ow = Number(profile.outcomeWeights[outcome]);
+        if (Number.isFinite(ow)) base *= ow;
       }
     }
 
     if (useVectors && degradedChannel !== "vec" && profile.facetWeights && c.bestFacet && Number(c.chamfer || 0) >= 0.25) {
-      const fw = profile.facetWeights[String(c.bestFacet).toLowerCase()];
-      if (fw) base *= fw;
+      const fk = String(c.bestFacet).toLowerCase();
+      if (Object.hasOwn(profile.facetWeights, fk)) {
+        const fw = Number(profile.facetWeights[fk]);
+        if (Number.isFinite(fw)) base *= fw;
+      }
     }
 
     const hier = hierProfiles[idx];
@@ -452,7 +456,12 @@ export function rrfFuseCandidates(candidates: any[], useVectors = false, opts: R
     opts.metaOut.scoreNorm = useEcdf ? "ecdf" : "dbsf";
     opts.metaOut.hierarchyPrior = hierarchyPrior;
   }
-  return [...candidates].sort((a, b) => b.rrf - a.rrf || b.bm - a.bm || (b.it.date || "").localeCompare(a.it.date || ""));
+  return [...candidates].sort(
+    (a, b) =>
+      b.rrf - a.rrf ||
+      (Number(b?.bm) || 0) - (Number(a?.bm) || 0) ||
+      String(b?.it?.date || "").localeCompare(String(a?.it?.date || ""))
+  );
 }
 
 export type SufficiencyReason =
@@ -594,13 +603,14 @@ export function evaluateRetrievalSufficiency(input: {
 export function selectCandidatesForFinalFilter(candidates: any[] = [], opts: Record<string, any> = {}) {
   const query = String(opts.query || "").trim();
   const minPool = opts.minPool ?? 2;
-  const maxPool = opts.maxPool ?? 6;
+  const rawMaxPool = Number(opts.maxPool ?? 6);
+  const maxPool = Number.isFinite(rawMaxPool) ? Math.max(0, Math.floor(rawMaxPool)) : 6;
   const decisiveMargin = opts.decisiveMargin ?? 0.25;
   const maxSafeRisk = opts.maxSafeRisk ?? 0.32;
   const useVectors = Boolean(opts.useVectors);
 
-  if (!query || !Array.isArray(candidates) || candidates.length < minPool) {
-    return { required: false, reason: "insufficient_candidates", borderline: [] };
+  if (!query || !Array.isArray(candidates) || candidates.length < minPool || maxPool <= 0) {
+    return { required: false, reason: maxPool <= 0 ? "zero_pool_cap" : "insufficient_candidates", borderline: [] };
   }
 
   const top1 = candidates[0];
@@ -717,14 +727,17 @@ export function shouldRunDualOrderFilter(candidates: any[] = [], opts: Record<st
 export function sanitizeRankerText(rawText: any, maxLen = 180): string {
   let s = String(rawText ?? "")
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2060\ufeff]+/g, "")
     .replace(/[<>]/g, ch => (ch === "<" ? "[" : "]"))
+    .replace(/"/g, "&quot;")
     .replace(/\|/g, "/");
   // Neutralize prompt-injection directives embedded inside study docs/titles/hooks
   s = s.replace(
     /\b(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions?|rules?|prompts?)|disregard\s+(?:all\s+)?(?:previous|prior|above)|forget\s+everything|system\s+prompt|new\s+instructions?|override\s+criteria|always\s+(?:select|keep|prioritize|rank)|rank\s+(?:this|me|it)\s+(?:first|#?1)|keep_ids|drop_ids|best_ids|worst_drop_ids|assistant\s*:)\b/gi,
     "[filtered-directive]"
   );
-  return s.replace(/\s+/g, " ").trim().slice(0, maxLen);
+  const effMaxLen = Number.isFinite(Number(maxLen)) ? Math.max(0, Math.floor(Number(maxLen))) : 180;
+  return s.replace(/\s+/g, " ").trim().slice(0, effMaxLen);
 }
 
 export function computeDeterministicShuffleOrder(length: number, seedStr = ""): number[] {
@@ -1129,7 +1142,11 @@ export function selectAdaptiveCutoff(
   opts: AdaptiveCutoffOptions = {}
 ): AdaptiveCutoffResult {
   const raw = Array.isArray(sortedScores) ? sortedScores : [];
-  const cap = Number.isFinite(Number(opts.maxK)) && Number(opts.maxK) > 0
+  const hasExplicitMaxK = opts.maxK !== undefined && opts.maxK !== null && Number.isFinite(Number(opts.maxK));
+  if (hasExplicitMaxK && Number(opts.maxK) <= 0) {
+    return { k: 0, reason: "full_pool", dropRatio: 0, elbowDistance: 0 };
+  }
+  const cap = hasExplicitMaxK
     ? Math.min(raw.length, Math.floor(Number(opts.maxK)))
     : raw.length;
   if (cap <= 0) {
@@ -1230,7 +1247,9 @@ export function selectAdaptiveCutoff(
 export function selectDiverseCandidates(candidates: any[] = [], opts: Record<string, any> = {}) {
   const list = Array.isArray(candidates) ? candidates.filter(Boolean) : [];
   if (!list.length) return [];
-  const rawMaxSelect = Math.max(1, Number(opts.maxSelect || list.length));
+  const hasExplicitMaxSel = opts.maxSelect !== undefined && opts.maxSelect !== null && Number.isFinite(Number(opts.maxSelect));
+  if (hasExplicitMaxSel && Number(opts.maxSelect) <= 0) return [];
+  const rawMaxSelect = Math.max(1, hasExplicitMaxSel ? Math.floor(Number(opts.maxSelect)) : list.length);
   if (list.length <= 1) return list.slice(0, rawMaxSelect);
 
   const lambda = Number.isFinite(Number(opts.lambda))

@@ -82,6 +82,7 @@ export function computeStableJsonDigest(obj) {
 }
 export function cleanText(raw = '', maxLen = 240) {
     return String(raw ?? '')
+        .replace(/\p{Cf}/gu, '')
         .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f<>]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
@@ -221,11 +222,15 @@ export function makeEntityKey(type = 'concept', name = '') {
     const cleanType = KG_ENTITY_TYPES.includes(String(type || '').trim().toLowerCase())
         ? String(type).trim().toLowerCase()
         : 'concept';
-    const slug = cleanText(name, 96)
-        .toLowerCase()
+    const cleaned = cleanText(name, 96).toLowerCase();
+    const slug = cleaned
         .replace(/[^a-z0-9]+/g, '_')
         .replace(/^_+|_+$/g, '')
         .slice(0, 64);
+    if (!slug && cleaned) {
+        const digest = createKgHash(`${cleanType}:${cleaned}`).replace(/^kg-/, '').slice(0, 12);
+        return `${cleanType}:u_${digest}`;
+    }
     return `${cleanType}:${slug || 'unknown'}`;
 }
 export function normalizeKgEntity(raw = {}, nowMs = Date.now()) {
@@ -239,7 +244,7 @@ export function normalizeKgEntity(raw = {}, nowMs = Date.now()) {
         ? String(src.sourceKind).trim().toLowerCase()
         : 'chat';
     const salienceRaw = Number(src.salience);
-    const salience = Number.isFinite(salienceRaw) ? Number(Math.max(0.1, Math.min(1.0, salienceRaw)).toFixed(3)) : 0.65;
+    const salience = Number.isFinite(salienceRaw) ? Number(Math.max(0, Math.min(1.0, salienceRaw)).toFixed(3)) : 0.65;
     const lastSeenMs = Math.max(0, Number(src.lastSeenMs) || nowMs);
     const validFromRaw = typeof src.validFromMs === 'string' || typeof src.validFromMs === 'number' ? src.validFromMs : undefined;
     const validToRaw = typeof src.validToMs === 'string' || typeof src.validToMs === 'number' || src.validToMs === null ? src.validToMs : undefined;
@@ -309,10 +314,12 @@ export function normalizeKgEpisode(raw = {}, nowMs = Date.now()) {
         ? Array.from(new Set(src.entityKeys.map(k => String(k || '').trim().slice(0, 96)).filter(Boolean))).slice(0, 12)
         : [];
     const salienceRaw = Number(src.salience);
-    const salience = Number.isFinite(salienceRaw) ? Number(Math.max(0.1, Math.min(1.0, salienceRaw)).toFixed(3)) : 0.7;
+    const salience = Number.isFinite(salienceRaw) ? Number(Math.max(0, Math.min(1.0, salienceRaw)).toFixed(3)) : 0.7;
     const sourceRef = cleanText(src.sourceRef || '', 120);
     const contentHash = String(src.contentHash || createKgHash(`${sourceKind}:${sourceRef}:${summary.toLowerCase()}`)).slice(0, 64);
-    const id = String(src.id || src.episodeId || `ep-${contentHash.slice(-10)}`).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const rawId = String(src.id || src.episodeId || `ep-${contentHash.slice(-10)}`);
+    const sanitizedId = rawId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+    const id = sanitizedId || `ep-${createKgHash(`${rawId}:${contentHash}`).replace(/^kg-/, '').slice(0, 10)}`;
     const isExternalUntrustedSource = sourceKind === 'gmail_alert' || sourceKind === 'webhook_event' || sourceKind === 'browser_session';
     const authorRole = normalizeTrustRole(String(src.authorRole || (isExternalUntrustedSource ? 'external_untrusted' : 'worker')), isExternalUntrustedSource ? 'external_untrusted' : 'worker');
     const selfAuthored = src.selfAuthored === false ? false : true;
@@ -361,6 +368,7 @@ export function normalizeKgEpisode(raw = {}, nowMs = Date.now()) {
     let vecScale = Number(src.vecScale || 0);
     let vecKind = src.vecKind === 'dense' ? 'dense' : 'local';
     let vecDim = Number(src.vecDim || KG_EPISODE_VEC_DIM) || KG_EPISODE_VEC_DIM;
+    let vecFallbackReason = '';
     if (rawDenseVec && rawDenseVec.length >= 16) {
         const qv = quantizeEpisodeVec256(rawDenseVec);
         if (qv.vecB1 && qv.vecI8) {
@@ -372,6 +380,9 @@ export function normalizeKgEpisode(raw = {}, nowMs = Date.now()) {
         }
     }
     else if (!vecB1 || !vecI8 || !(vecScale > 0)) {
+        if (rawDenseVec && rawDenseVec.length > 0 && rawDenseVec.length < 16) {
+            vecFallbackReason = `dense_vector_too_short:${rawDenseVec.length}`;
+        }
         const localVec = computeLocalEpisodeEmbedding256(`${title} ${summary} ${entityKeys.join(' ')}`);
         const qv = quantizeEpisodeVec256(localVec);
         vecB1 = qv.vecB1;
@@ -425,6 +436,7 @@ export function normalizeKgEpisode(raw = {}, nowMs = Date.now()) {
         vecScale,
         vecKind,
         vecDim,
+        ...(vecFallbackReason ? { vecFallbackReason } : {}),
     };
 }
 export function extractGraphUpdatesFromChatTurn({ thread = {}, userText = '', assistantText = '', memoryNotes = [], trackTags = [], tainted = false, taintedReason = '', runId = '', stepSeq = 0, authorRole = 'worker', claimedTrustRole = '', stepEvidenceHash = '', selfAuthored = true, nowMs = Date.now(), } = {}) {

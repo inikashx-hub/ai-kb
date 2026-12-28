@@ -18,17 +18,23 @@ export function mulMod61(a: bigint | number, b: bigint | number): bigint {
   return res >= MOD61 ? res - MOD61 : res;
 }
 
+function mod61(v: bigint): bigint {
+  let x = v % MOD61;
+  if (x < 0n) x += MOD61;
+  return x;
+}
+
 const powCache = new Map<number, bigint>([[0, 1n], [1, BASE61]]);
 export function powBase61(exp = 0): bigint {
   const n = Math.max(0, Math.floor(Number(exp) || 0));
   if (powCache.has(n)) return powCache.get(n)!;
   let result = 1n;
   let base = BASE61;
-  let e = n;
-  while (e > 0) {
-    if (e & 1) result = mulMod61(result, base);
-    e >>= 1;
-    if (e > 0) base = mulMod61(base, base);
+  let e = BigInt(n);
+  while (e > 0n) {
+    if ((e & 1n) === 1n) result = mulMod61(result, base);
+    e >>= 1n;
+    if (e > 0n) base = mulMod61(base, base);
   }
   if (powCache.size < 2048) powCache.set(n, result);
   return result;
@@ -52,7 +58,7 @@ export function formatHash61Hex(h: bigint | number | string): string {
       bi = BigInt(s);
     }
   }
-  return (bi & MOD61).toString(16).padStart(16, '0');
+  return mod61(bi).toString(16).padStart(16, '0');
 }
 
 export function canonicalStringify(value: any): string {
@@ -115,12 +121,27 @@ export interface RopeStore {
   values(): IterableIterator<HashRopeNode>;
 }
 
+function parseSafeHashBig(rawHash: unknown, rawHashBig?: unknown): bigint | null {
+  if (rawHashBig !== undefined && rawHashBig !== null && rawHashBig !== '') {
+    try {
+      return typeof rawHashBig === 'bigint' ? rawHashBig : BigInt(String(rawHashBig));
+    } catch {
+      return null;
+    }
+  }
+  const s = String(rawHash ?? '').trim().replace(/^0x/i, '');
+  if (!s || !/^[0-9a-f]+$/i.test(s)) return null;
+  return BigInt(`0x${s}`);
+}
+
 export function createRopeStore(initialNodes: any = null): RopeStore {
   const nodes = new Map<string, HashRopeNode>();
   const normalizeNode = (n: any): HashRopeNode | null => {
     if (!n || typeof n !== 'object') return null;
     if (n.hashBig === undefined && n.hash) {
-      return { ...n, hashBig: BigInt('0x' + String(n.hash)) };
+      const parsed = parseSafeHashBig(n.hash);
+      if (parsed === null) return null;
+      return { ...n, hashBig: parsed };
     }
     return n;
   };
@@ -338,13 +359,22 @@ export function splitRope(store: RopeStore, rootHash = '', index = 0): SplitPair
   return makeSplitPair(concatRopes(store, left.hash, rl), rr);
 }
 
-export function sliceRope(store: RopeStore, rootHash = '', start = 0, end = Infinity): string {
+export function sliceRope(store: RopeStore, rootHash = '', start = 0, end?: number): string {
   if (!rootHash) return '';
   const root = store.get(rootHash);
   if (!root) return '';
   const len = root.leafCount;
-  const s = Math.max(0, start < 0 ? len + start : Math.floor(Number(start) || 0));
-  const e = end === Infinity ? len : Math.min(len, end < 0 ? len + end : Math.floor(Number(end) || len));
+  const startNum = Number(start);
+  const rawStart = Number.isFinite(startNum) ? Math.trunc(startNum) : 0;
+  const s = Math.max(0, rawStart < 0 ? len + rawStart : rawStart);
+  let e: number;
+  if (end === undefined || end === null || end === Infinity) {
+    e = len;
+  } else {
+    const endNum = Number(end);
+    const rawEnd = Number.isFinite(endNum) ? Math.trunc(endNum) : len;
+    e = Math.max(0, Math.min(len, rawEnd < 0 ? len + rawEnd : rawEnd));
+  }
   if (s >= e) return '';
   if (s === 0 && e >= len) return root.hash;
   const [, right] = splitRope(store, root.hash, s);
@@ -433,11 +463,17 @@ export function hydrateRopeFromSnapshot(arg1: any = {}, arg2: any = null): any {
     : rawNodes && typeof rawNodes === 'object'
       ? Object.values(rawNodes)
       : [];
+  let invalidNodeCount = 0;
   for (const raw of nodesList as any[]) {
     if (!raw || !raw.hash) continue;
+    const hashBig = parseSafeHashBig(raw.hash, raw.hashBig);
+    if (hashBig === null) {
+      invalidNodeCount += 1;
+      continue;
+    }
     targetStore.set(raw.hash, {
       ...raw,
-      hashBig: raw.hashBig !== undefined ? BigInt(raw.hashBig) : BigInt('0x' + String(raw.hash)),
+      hashBig,
     });
   }
 
@@ -459,6 +495,7 @@ export function hydrateRopeFromSnapshot(arg1: any = {}, arg2: any = null): any {
     rootHash: effectiveRoot,
     store: targetStore,
     source,
+    ...(invalidNodeCount > 0 ? { invalidNodeCount } : {}),
     stats: computeRopeStats(targetStore, effectiveRoot, { mode: 'dual_write' }),
   };
 }
@@ -633,14 +670,17 @@ function resolveVersionIndex(versions: any[], ref: any): number {
   if (!s || s === 'latest' || s === 'head') return versions.length - 1;
   if (s === 'base' || s === 'first' || s === 'root') return 0;
   if (s === 'prev' || s === 'previous') return Math.max(0, versions.length - 2);
-  const num = Number.parseInt(s.replace(/^v/, ''), 10);
-  if (Number.isFinite(num)) {
+  if (/^v?\d+$/.test(s)) {
+    const num = Number.parseInt(s.replace(/^v/, ''), 10);
     const byVer = versions.findIndex(v => Number(v.version) === num);
     if (byVer >= 0) return byVer;
     if (num >= 0 && num < versions.length) return num;
   }
   return versions.findIndex(v => v.rootId === ref || v.hash61 === ref);
 }
+
+const textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+const utf8ByteLength = (text: string) => (textEncoder ? textEncoder.encode(String(text ?? '')).byteLength : String(text ?? '').length);
 
 export function createFeavlDocHistoryStore({ maxVersionsPerDoc = 40 }: { maxVersionsPerDoc?: number } = {}) {
   const maxKeep = Math.max(2, Math.min(200, Number(maxVersionsPerDoc) || 40));
@@ -692,13 +732,15 @@ export function createFeavlDocHistoryStore({ maxVersionsPerDoc = 40 }: { maxVers
 
     const version = doc.nextVer;
     doc.nextVer += 1;
+    const contentBytes = utf8ByteLength(text);
     const entry = {
       version,
       rootId,
       hash61,
       content: text,
       lineCount: lines.length,
-      byteLength: text.length,
+      byteLength: contentBytes,
+      contentBytes,
       source: String(source || 'write').slice(0, 64),
       reason: String(reason || '').slice(0, 200),
       updatedAt: String(updatedAt || new Date().toISOString()),
@@ -715,6 +757,7 @@ export function createFeavlDocHistoryStore({ maxVersionsPerDoc = 40 }: { maxVers
       version: entry.version,
       rootId: entry.rootId,
       hash61: entry.hash61,
+      contentBytes: entry.contentBytes,
       deduplicated: false,
       updatedAt: entry.updatedAt,
     };
@@ -729,6 +772,7 @@ export function createFeavlDocHistoryStore({ maxVersionsPerDoc = 40 }: { maxVers
       hash61: v.hash61,
       lineCount: v.lineCount,
       byteLength: v.byteLength,
+      contentBytes: v.contentBytes,
       source: v.source,
       reason: v.reason,
       updatedAt: v.updatedAt,
@@ -801,9 +845,6 @@ export function createFeavlDocHistoryStore({ maxVersionsPerDoc = 40 }: { maxVers
     getRopeArray: (rootId: string) => ropeToArray(ropeStore, rootId),
   };
 }
-
-const textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
-const utf8ByteLength = (text: string) => (textEncoder ? textEncoder.encode(String(text ?? '')).byteLength : String(text ?? '').length);
 
 function parseGrammarPayload(raw: any): Record<string, any> {
   if (!raw || typeof raw !== 'string') return {};
@@ -907,6 +948,7 @@ export function createSqlFeavlDocRevisionStore({ sql, maxVersionsPerDoc = 40 }: 
         rootId: String(latest.root_id || hash61),
         hash61: String(latest.hash61),
         deduplicated: true,
+        contentBytes,
         updatedAt: String(latest.updated_at || updatedAt),
       };
     }
@@ -961,6 +1003,7 @@ export function createSqlFeavlDocRevisionStore({ sql, maxVersionsPerDoc = 40 }: 
       version: nextVer,
       rootId: hash61,
       hash61,
+      contentBytes,
       deduplicated: false,
       updatedAt: nowIso,
     };
@@ -985,6 +1028,7 @@ export function createSqlFeavlDocRevisionStore({ sql, maxVersionsPerDoc = 40 }: 
           reason: String(r.reason || ''),
           lineCount: Number(g.lineCount || 0),
           byteLength: Number(r.content_bytes || 0),
+          contentBytes: Number(r.content_bytes || 0),
           updatedAt: String(r.updated_at || ''),
         };
       });

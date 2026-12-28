@@ -1295,10 +1295,15 @@ export function resolveMcpPromptGet({
     return escapePromptXml(String(val).replace(/[\r\n\0]/g, " ").trim().slice(0, 400));
   });
 
-  const extraPairs = Object.entries(args)
-    .filter(([k, v]) => v !== undefined && v !== null && String(v).trim() !== "" && !baseTpl.includes(`{{${k}}}`))
-    .slice(0, 8)
+  const allExtraEntries = Object.entries(args)
+    .filter(([k, v]) => v !== undefined && v !== null && String(v).trim() !== "" && !baseTpl.includes(`{{${k}}}`));
+  const MAX_EXTRA_PROMPT_PARAMS = 32;
+  const extraPairs = allExtraEntries
+    .slice(0, MAX_EXTRA_PROMPT_PARAMS)
     .map(([k, v]) => `${escapePromptXml(k)}=${escapePromptXml(String(v).replace(/[\r\n\0]/g, " ").trim().slice(0, 200))}`);
+  if (allExtraEntries.length > MAX_EXTRA_PROMPT_PARAMS) {
+    extraPairs.push(`(+${allExtraEntries.length - MAX_EXTRA_PROMPT_PARAMS} more omitted)`);
+  }
 
   const text = extraPairs.length > 0 ? `${rendered}\n\nParameters: ${extraPairs.join(" | ")}` : rendered;
 

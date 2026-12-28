@@ -236,9 +236,8 @@ export function analyzeMcpInterfaceDesign(conn = {}, allConnectors = []) {
         const preAudit = auditMcpToolDesignSmells(tool, tools);
         const smells = (preAudit.smells || []).map((s) => ({ code: String(s.code || ""), message: String(s.message || "") }));
         const isCompactProfile = design.interfaceProfile === "compact_4tool";
-        const augmentedDescription = isCompactProfile
-            ? `${descStr}${descStr && !/[.!?]$/.test(descStr) ? "." : ""} ${accessLevel === "write" ? "Constraints: write(HITL)." : "Constraints: read-only."}`.trim()
-            : buildAugmentedToolDescription(tool, accessLevel);
+        const rawTokensEstimate = estimateJsonTokens({ name: tool.name, description: descStr, inputSchema: schema });
+        const candidateCompactDesc = `${descStr}${descStr && !/[.!?]$/.test(descStr) ? "." : ""} ${accessLevel === "write" ? "Constraints: write(HITL)." : "Constraints: read-only."}`.trim();
         const enrichedProps = {};
         for (const [k, v] of paramEntries) {
             const spec = v && typeof v === "object" ? { ...v } : { type: "string" };
@@ -247,6 +246,16 @@ export function analyzeMcpInterfaceDesign(conn = {}, allConnectors = []) {
             }
             enrichedProps[k] = spec;
         }
+        const candidateAugmentedDesc = isCompactProfile
+            ? candidateCompactDesc
+            : buildAugmentedToolDescription(tool, accessLevel);
+        const candidateAugmentedTokens = estimateJsonTokens({
+            name: tool.name,
+            description: candidateAugmentedDesc,
+            inputSchema: { ...schema, properties: enrichedProps },
+        });
+        const skipCompactSuffix = isCompactProfile && candidateAugmentedTokens > rawTokensEstimate;
+        const augmentedDescription = skipCompactSuffix ? descStr : candidateAugmentedDesc;
         const postAudit = design.augmentDescriptions
             ? auditMcpToolDesignSmells({
                 ...tool,
@@ -259,12 +268,7 @@ export function analyzeMcpInterfaceDesign(conn = {}, allConnectors = []) {
             : smells;
         const schemaRichnessPct = preAudit.schemaRichnessPct;
         const postSchemaRichnessPct = postAudit ? postAudit.schemaRichnessPct : schemaRichnessPct;
-        const rawTokensEstimate = estimateJsonTokens({ name: tool.name, description: descStr, inputSchema: schema });
-        const augmentedTokensEstimate = estimateJsonTokens({
-            name: tool.name,
-            description: augmentedDescription,
-            inputSchema: { ...schema, properties: enrichedProps },
-        });
+        const augmentedTokensEstimate = skipCompactSuffix ? rawTokensEstimate : candidateAugmentedTokens;
         rawTokens += rawTokensEstimate;
         totalSmells += smells.length;
         rawRichnessSum += schemaRichnessPct;

@@ -1,0 +1,1204 @@
+{
+  "phase": 13,
+  "title": "Knowledge Graph & Storage Primitives",
+  "trl": 2,
+  "trlLabel": "Technology Concept & Application Formulated",
+  "startedAt": "2026-12-28T09:34:56.528Z",
+  "completedAt": "2026-12-28T09:36:46.522Z",
+  "auditMode": "report-only",
+  "summary": {
+    "moduleCount": 10,
+    "implCount": 9,
+    "barrelCount": 1,
+    "totalLines": 12183,
+    "totalBytes": 449404,
+    "totalAny": 120,
+    "totalCatch": 49,
+    "emptyCatch": 0,
+    "loggedCatch": 35,
+    "handledCatch": 3,
+    "silentCatch": 11,
+    "trl1RegressionsTotal": 29,
+    "trl1RegressionsFixed": 29,
+    "trl2DefectProbesTotal": 22,
+    "trl2DefectProbesTriggered": 0,
+    "severityCounts": {
+      "P0": 0,
+      "P1": 0,
+      "P2": 0,
+      "P3": 0
+    },
+    "positiveChecksTotal": 10,
+    "positiveChecksPassed": 10,
+    "liveCallsTotal": 7,
+    "liveCallsOk": 6,
+    "totalTokens": 4359,
+    "totalCostUsd": 0.000856,
+    "overallJudgeVerdict": "TRL2_PASS_WITH_FINDINGS"
+  },
+  "deltaFromTrl1": {
+    "linesDelta": 371,
+    "bytesDelta": 15354,
+    "anyDelta": -1,
+    "catchDelta": 4,
+    "emptyCatchDelta": -15,
+    "loggedCatchDelta": 24,
+    "silentCatchDelta": -5
+  },
+  "staticInventory": [
+    {
+      "module": "knowledge-graph",
+      "path": "src/research/data/knowledge-graph.ts",
+      "role": "implementation",
+      "lines": 2343,
+      "bytes": 91728,
+      "anyCount": 0,
+      "catchTotal": 8,
+      "emptyCatch": 0,
+      "loggedCatch": 8,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 12,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inDataIndex": true,
+      "runtimeInboundRefs": 4
+    },
+    {
+      "module": "kg-store-schema",
+      "path": "src/research/data/kg-store-schema.ts",
+      "role": "implementation",
+      "lines": 790,
+      "bytes": 32331,
+      "anyCount": 0,
+      "catchTotal": 12,
+      "emptyCatch": 0,
+      "loggedCatch": 10,
+      "handledCatch": 1,
+      "silentCatch": 1,
+      "exportedDecls": 3,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inDataIndex": true,
+      "runtimeInboundRefs": 2
+    },
+    {
+      "module": "kg-extractors",
+      "path": "src/research/data/kg-extractors.ts",
+      "role": "implementation",
+      "lines": 948,
+      "bytes": 35265,
+      "anyCount": 0,
+      "catchTotal": 3,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 3,
+      "exportedDecls": 22,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inDataIndex": true,
+      "runtimeInboundRefs": 3
+    },
+    {
+      "module": "kdb-flintkv",
+      "path": "src/research/data/kdb-flintkv.ts",
+      "role": "implementation",
+      "lines": 103,
+      "bytes": 2708,
+      "anyCount": 2,
+      "catchTotal": 9,
+      "emptyCatch": 0,
+      "loggedCatch": 9,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 2,
+      "reexports": 1,
+      "hasNodeImport": false,
+      "inDataIndex": true,
+      "runtimeInboundRefs": 4
+    },
+    {
+      "module": "remem-episodic",
+      "path": "src/research/data/remem-episodic.ts",
+      "role": "implementation",
+      "lines": 1947,
+      "bytes": 69351,
+      "anyCount": 33,
+      "catchTotal": 5,
+      "emptyCatch": 0,
+      "loggedCatch": 4,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 18,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inDataIndex": true,
+      "runtimeInboundRefs": 8
+    },
+    {
+      "module": "kb-tools",
+      "path": "src/research/data/kb-tools.ts",
+      "role": "implementation",
+      "lines": 1770,
+      "bytes": 70005,
+      "anyCount": 46,
+      "catchTotal": 4,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 2,
+      "silentCatch": 2,
+      "exportedDecls": 8,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inDataIndex": true,
+      "runtimeInboundRefs": 2
+    },
+    {
+      "module": "kb-eval",
+      "path": "src/research/data/kb-eval.ts",
+      "role": "implementation",
+      "lines": 2579,
+      "bytes": 94200,
+      "anyCount": 6,
+      "catchTotal": 1,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 40,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inDataIndex": true,
+      "runtimeInboundRefs": 2
+    },
+    {
+      "module": "hashrope",
+      "path": "src/research/data/hashrope.ts",
+      "role": "implementation",
+      "lines": 1120,
+      "bytes": 36007,
+      "anyCount": 25,
+      "catchTotal": 4,
+      "emptyCatch": 0,
+      "loggedCatch": 2,
+      "handledCatch": 0,
+      "silentCatch": 2,
+      "exportedDecls": 25,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inDataIndex": true,
+      "runtimeInboundRefs": 17
+    },
+    {
+      "module": "feavl",
+      "path": "src/research/data/feavl.ts",
+      "role": "implementation",
+      "lines": 552,
+      "bytes": 16860,
+      "anyCount": 8,
+      "catchTotal": 3,
+      "emptyCatch": 0,
+      "loggedCatch": 2,
+      "handledCatch": 0,
+      "silentCatch": 1,
+      "exportedDecls": 2,
+      "reexports": 0,
+      "hasNodeImport": false,
+      "inDataIndex": true,
+      "runtimeInboundRefs": 2
+    },
+    {
+      "module": "data (barrel)",
+      "path": "src/research/data/index.ts",
+      "role": "barrel",
+      "lines": 31,
+      "bytes": 949,
+      "anyCount": 0,
+      "catchTotal": 0,
+      "emptyCatch": 0,
+      "loggedCatch": 0,
+      "handledCatch": 0,
+      "silentCatch": 0,
+      "exportedDecls": 0,
+      "reexports": 17,
+      "hasNodeImport": false,
+      "inDataIndex": true,
+      "runtimeInboundRefs": 0
+    }
+  ],
+  "barrelAudit": {
+    "dataIndexExports": 328,
+    "undefinedBarrelExports": [],
+    "dataDirectReexports": [
+      "hashrope",
+      "transient-seq",
+      "persistent-thunk",
+      "permart-contree",
+      "aerosketch",
+      "cav-skiplist",
+      "kdb-flintkv",
+      "qbat",
+      "search",
+      "kb-tools",
+      "kb-eval",
+      "tiger-graph",
+      "remem-episodic",
+      "kg-store-schema",
+      "kg-extractors",
+      "feavl",
+      "knowledge-graph"
+    ],
+    "phase13InDataIndex": [
+      "knowledge-graph",
+      "kg-store-schema",
+      "kg-extractors",
+      "kdb-flintkv",
+      "remem-episodic",
+      "kb-tools",
+      "kb-eval",
+      "hashrope",
+      "feavl"
+    ],
+    "phase13MissingFromDataIndex": [],
+    "feavlNamespaceExports": [
+      "createFeavlDocHistoryStore",
+      "createSqlFeavlDocRevisionStore"
+    ],
+    "hashropeFeavlOverlapSymbols": [
+      "createFeavlDocHistoryStore",
+      "createSqlFeavlDocRevisionStore"
+    ],
+    "feavlCoreShimTarget": "export * from '../research/data/feavl.js';",
+    "kgExtractorsDirectCount": 22,
+    "kgExtractorsReexportedInKnowledgeGraph": 20,
+    "kgStoreSchemaIdentityMatch": true,
+    "feavlStandaloneIdentityMatch": true,
+    "kdbBatchTxIdentityMatch": true
+  },
+  "testSuites": [
+    {
+      "label": "TypeScript Phase-13 Suites",
+      "files": [
+        "src/research/data/kb-eval.test.ts",
+        "src/research/data/data.test.ts",
+        "src/research/data/bucket2-data.test.ts",
+        "src/research/data/wave1-data.test.ts",
+        "src/research/data/phase13-p1.test.ts",
+        "src/research/data/phase13-p2.test.ts"
+      ],
+      "exitCode": 0,
+      "passed": 44,
+      "failed": 0,
+      "total": 44,
+      "durationMs": 1681,
+      "failures": []
+    },
+    {
+      "label": "Paired MJS Suites",
+      "files": [
+        "tests/knowledge-graph-core.test.mjs",
+        "tests/remem-episodic-core.test.mjs",
+        "tests/kb-eval-core.test.mjs",
+        "tests/hashrope-core.test.mjs",
+        "tests/sbi-golden-eval-gate.test.mjs",
+        "tests/kb-tools-core.test.mjs",
+        "tests/server-kb-tools.test.mjs",
+        "tests/search-arxiv-enhancements.test.mjs"
+      ],
+      "exitCode": 1,
+      "passed": 53,
+      "failed": 3,
+      "total": 56,
+      "durationMs": 1539,
+      "failures": [
+        "not ok 53 - server-kb-tools Step 4: promoteVerifiedServerWebPassages writes MUVERA/LSH/DeltaMem deltas into MVCC and consolidates slab",
+        "not ok 54 - server-kb-tools Step 5: recordServerBiTemporalSupersessions invalidates stale claims non-destructively and gates search_kb_hybrid",
+        "not ok 56 - server-kb-tools Step 4+5 persistence: delta slab, MVCC items, factsById, and supersessionEdges survive restart"
+      ]
+    }
+  ],
+  "trl1Regressions": [
+    {
+      "id": "KF-01",
+      "module": "kdb-flintkv",
+      "severity": "P1",
+      "status": "fixed",
+      "detail": "threwOnCommit=true, rollbackCalled=true"
+    },
+    {
+      "id": "KF-02",
+      "module": "kdb-flintkv",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "emptyCatch=0, loggedCatch=9"
+    },
+    {
+      "id": "KF-03",
+      "module": "kdb-flintkv",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "batchTypeError=true, readTypeError=true"
+    },
+    {
+      "id": "HR-01",
+      "module": "hashrope",
+      "severity": "P1",
+      "status": "fixed",
+      "detail": "h(MOD61)=0000000000000000, h(MOD61+2)=0000000000000002, pow(2^31)!=1n:true"
+    },
+    {
+      "id": "HR-02",
+      "module": "hashrope",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "storeSize=1, invalidNodeCount=1"
+    },
+    {
+      "id": "HR-03",
+      "module": "hashrope",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "slice(0,0)=\"\", slice(-2)=[c,d]"
+    },
+    {
+      "id": "HR-04",
+      "module": "hashrope",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "shimPointsToFeavl=true"
+    },
+    {
+      "id": "FV-03",
+      "module": "feavl",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "feavlCoreShimRewired=true"
+    },
+    {
+      "id": "FV-01",
+      "module": "feavl",
+      "severity": "P1",
+      "status": "fixed",
+      "detail": "expected=22, mem=22, hrMem=22, sql=22, warns=1"
+    },
+    {
+      "id": "FV-02",
+      "module": "feavl",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "feavl(\"1abc\")=null, hashrope(\"1abc\")=null"
+    },
+    {
+      "id": "KE-01",
+      "module": "kg-extractors",
+      "severity": "P1",
+      "status": "fixed",
+      "detail": "k1=concept:u_fedf216add59, k2=concept:u_c46802db1cff, epIdsDistinct=true"
+    },
+    {
+      "id": "KE-02",
+      "module": "kg-extractors",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "cleaned=\"abcdef\" (len=6)"
+    },
+    {
+      "id": "KE-03",
+      "module": "kg-extractors",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "entSal=0, epSal=0, reason=\"dense_vector_too_short:4\""
+    },
+    {
+      "id": "KS-01",
+      "module": "kg-store-schema",
+      "severity": "P1",
+      "status": "fixed",
+      "detail": "readyDuringFail=false, readyAfterRetry=true, seqErr=\"tx_meta_fail\""
+    },
+    {
+      "id": "KS-02",
+      "module": "kg-store-schema",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "ok=false, legacy=true"
+    },
+    {
+      "id": "KS-03",
+      "module": "kg-store-schema",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "edgeFactsFoundBeyond400=1"
+    },
+    {
+      "id": "RE-01",
+      "module": "remem-episodic",
+      "severity": "P1",
+      "status": "fixed",
+      "detail": "errCount=1, lastErr=\"step_boom\""
+    },
+    {
+      "id": "RE-02",
+      "module": "remem-episodic",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "recentEvents=0, len=50, nemoriKept=2"
+    },
+    {
+      "id": "RE-03",
+      "module": "remem-episodic",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "oldUtility=0, retain=true"
+    },
+    {
+      "id": "KG-01",
+      "module": "knowledge-graph",
+      "severity": "P1",
+      "status": "fixed",
+      "detail": "filteredCount=1, truncatedFlag=true"
+    },
+    {
+      "id": "KG-02",
+      "module": "knowledge-graph",
+      "severity": "P1",
+      "status": "fixed",
+      "detail": "storedValidToMs=0"
+    },
+    {
+      "id": "KG-03",
+      "module": "knowledge-graph",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "emptyCatch=0, loggedCatch=8"
+    },
+    {
+      "id": "KT-01",
+      "module": "kb-tools",
+      "severity": "P1",
+      "status": "fixed",
+      "detail": "subjects=[\"quant\",\"english\"]"
+    },
+    {
+      "id": "KT-02",
+      "module": "kb-tools",
+      "severity": "P1",
+      "status": "fixed",
+      "detail": "mode=literal, fallback=\"Rejected nested-quantifier/lookaround regex for ReDoS safety\""
+    },
+    {
+      "id": "KT-03",
+      "module": "kb-tools",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "fetchesAtGrepZero=0, siblingFetchErrors=1"
+    },
+    {
+      "id": "EV-01",
+      "module": "kb-eval",
+      "severity": "P1",
+      "status": "fixed",
+      "detail": "hitK0=0, authK0=0, cov0Grounded=true"
+    },
+    {
+      "id": "EV-02",
+      "module": "kb-eval",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "staleDefects=stale_repo_rate_in_slab:s1, uncalCalibrated=false"
+    },
+    {
+      "id": "EV-03",
+      "module": "kb-eval",
+      "severity": "P2",
+      "status": "fixed",
+      "detail": "escapedPipeEM=1, bloatCompressionScore=0"
+    },
+    {
+      "id": "DB-01",
+      "module": "data (barrel)",
+      "severity": "P1",
+      "status": "fixed",
+      "detail": "barrelExportsAllFixed=true"
+    }
+  ],
+  "benchmarks": [
+    {
+      "label": "kdb-flintkv.executeSqlBatchTx",
+      "scale": "10 writes",
+      "iters": 40,
+      "totalMs": 1.7501,
+      "avgUs": 43.75,
+      "heapDeltaKb": 86.64,
+      "extra": {
+        "writes": 10
+      }
+    },
+    {
+      "label": "kdb-flintkv.executeSqlBatchTx",
+      "scale": "100 writes",
+      "iters": 40,
+      "totalMs": 20.6975,
+      "avgUs": 517.44,
+      "heapDeltaKb": 645.5,
+      "extra": {
+        "writes": 100
+      }
+    },
+    {
+      "label": "kdb-flintkv.executeSqlBatchTx",
+      "scale": "500 writes",
+      "iters": 15,
+      "totalMs": 39.6579,
+      "avgUs": 2643.86,
+      "heapDeltaKb": 1057.01,
+      "extra": {
+        "writes": 500
+      }
+    },
+    {
+      "label": "hashrope.delta_roundtrip",
+      "scale": "16 items",
+      "iters": 30,
+      "totalMs": 14.5756,
+      "avgUs": 485.85,
+      "heapDeltaKb": -4759.85,
+      "extra": {
+        "lines": 16
+      }
+    },
+    {
+      "label": "hashrope.delta_roundtrip",
+      "scale": "128 items",
+      "iters": 30,
+      "totalMs": 55.9067,
+      "avgUs": 1863.56,
+      "heapDeltaKb": -5378.96,
+      "extra": {
+        "lines": 128
+      }
+    },
+    {
+      "label": "hashrope.delta_roundtrip",
+      "scale": "512 items",
+      "iters": 10,
+      "totalMs": 71.9968,
+      "avgUs": 7199.68,
+      "heapDeltaKb": 7593.53,
+      "extra": {
+        "lines": 512
+      }
+    },
+    {
+      "label": "feavl.commit_and_diff",
+      "scale": "16 lines",
+      "iters": 25,
+      "totalMs": 4.9084,
+      "avgUs": 196.33,
+      "heapDeltaKb": 6676.18,
+      "extra": {
+        "lines": 16
+      }
+    },
+    {
+      "label": "feavl.commit_and_diff",
+      "scale": "64 lines",
+      "iters": 25,
+      "totalMs": 20.9471,
+      "avgUs": 837.88,
+      "heapDeltaKb": -4324.01,
+      "extra": {
+        "lines": 64
+      }
+    },
+    {
+      "label": "feavl.commit_and_diff",
+      "scale": "200 lines",
+      "iters": 8,
+      "totalMs": 20.0574,
+      "avgUs": 2507.17,
+      "heapDeltaKb": -4235.87,
+      "extra": {
+        "lines": 200
+      }
+    },
+    {
+      "label": "kg-extractors.embed_quantize_256",
+      "scale": "10 docs",
+      "iters": 20,
+      "totalMs": 10.0358,
+      "avgUs": 501.79,
+      "heapDeltaKb": -9560.58,
+      "extra": {
+        "docs": 10
+      }
+    },
+    {
+      "label": "kg-extractors.embed_quantize_256",
+      "scale": "100 docs",
+      "iters": 20,
+      "totalMs": 58.5935,
+      "avgUs": 2929.67,
+      "heapDeltaKb": -1503.49,
+      "extra": {
+        "docs": 100
+      }
+    },
+    {
+      "label": "kg-extractors.embed_quantize_256",
+      "scale": "300 docs",
+      "iters": 5,
+      "totalMs": 45.1888,
+      "avgUs": 9037.75,
+      "heapDeltaKb": 1950.88,
+      "extra": {
+        "docs": 300
+      }
+    },
+    {
+      "label": "remem-episodic.causal_and_sleep",
+      "scale": "60 episodes",
+      "iters": 15,
+      "totalMs": 34.3915,
+      "avgUs": 2292.77,
+      "heapDeltaKb": -2882.27,
+      "extra": {
+        "episodes": 60
+      }
+    },
+    {
+      "label": "kb-eval.runSbiPoGoldenEvalSuite",
+      "scale": "20 golden cases",
+      "iters": 20,
+      "totalMs": 15.2243,
+      "avgUs": 761.21,
+      "heapDeltaKb": -3395.24,
+      "extra": {
+        "cases": 20
+      }
+    },
+    {
+      "label": "composed_phase13_local_pipeline",
+      "scale": "extract->kg->remem->feavl->eval",
+      "iters": 10,
+      "totalMs": 31.262,
+      "avgUs": 3126.2,
+      "heapDeltaKb": -2640.22,
+      "extra": {
+        "pipelineStages": 6
+      }
+    }
+  ],
+  "probes": [
+    {
+      "id": "KF2-01",
+      "module": "kdb-flintkv",
+      "category": "invariant",
+      "severity": "P1",
+      "title": "Nested executeSqlBatchTx throw must roll back outer transaction completely",
+      "triggered": false,
+      "evidence": "caught=true, leftoverRows=0"
+    },
+    {
+      "id": "KF2-02",
+      "module": "kdb-flintkv",
+      "category": "error-handling",
+      "severity": "P2",
+      "title": "executeSqlReadSnapshot error must release tx depth so subsequent writes commit",
+      "triggered": false,
+      "evidence": "snapThrew=true, postWriteRows=1"
+    },
+    {
+      "id": "KF2-P",
+      "module": "kdb-flintkv",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Snapshot iterator exposes deterministic snapshot read view",
+      "triggered": false,
+      "evidence": "iteratorOk=true, snapCount=0"
+    },
+    {
+      "id": "HR2-01",
+      "module": "hashrope",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "concatRopes identity with empty root & commonPrefixLength accuracy",
+      "triggered": false,
+      "evidence": "concat=[x,y,z], cpl=2, emptyIdentity=true"
+    },
+    {
+      "id": "HR2-02",
+      "module": "hashrope",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "HashRope delta export/hydrate preserves Unicode Devanagari & emoji surrogates",
+      "triggered": false,
+      "evidence": "matched=true, hydratedCount=3"
+    },
+    {
+      "id": "HR2-03",
+      "module": "hashrope",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "canonicalStringify normalizes NaN/Infinity/undefined deterministically",
+      "triggered": false,
+      "evidence": "canonOk=true"
+    },
+    {
+      "id": "HR2-P",
+      "module": "hashrope",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "61-bit Mersenne hash distinguishes nearby numerical policy strings",
+      "triggered": false,
+      "evidence": "h1=05abb51af3af802e, h2=1dbcb8b70e5b44e6"
+    },
+    {
+      "id": "FV2-01",
+      "module": "feavl",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "FeAVL deduplicates identical consecutive commits and enforces maxVersionsPerDoc",
+      "triggered": false,
+      "evidence": "dup=true, retainedCount=3, latestVer=4"
+    },
+    {
+      "id": "FV2-02",
+      "module": "feavl",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "FeAVL diffVersions handles >400k DP-guard path and empty->populated diff cleanly",
+      "triggered": false,
+      "evidence": "bigDiff=1/1, emptyDiffAdd=650"
+    },
+    {
+      "id": "FV2-P",
+      "module": "feavl",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "FeAVL CRLF vs LF diff reports zero spurious additions/deletions",
+      "triggered": false,
+      "evidence": "crlfDiff=0/0"
+    },
+    {
+      "id": "KE2-01",
+      "module": "kg-extractors",
+      "category": "security",
+      "severity": "P1",
+      "title": "makeEntityKey handles prototype-named tokens without throwing",
+      "triggered": false,
+      "evidence": "keys=[concept:constructor,concept:tostring,concept:proto,concept:hasownproperty]"
+    },
+    {
+      "id": "KE2-02",
+      "module": "kg-extractors",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "normalizeUnit256 and encodeInt8B64 reject NaN/Infinity/zero vectors and clamp dim to 256",
+      "triggered": false,
+      "evidence": "nanVec=null, encEmptyLen=0, normLongLen=256"
+    },
+    {
+      "id": "KE2-03",
+      "module": "kg-extractors",
+      "category": "security",
+      "severity": "P1",
+      "title": "extractGraphUpdatesFromIngestedEvent quarantines prompt-injection gmail_alert payloads",
+      "triggered": false,
+      "evidence": "episodes=1, taintStatus=quarantined"
+    },
+    {
+      "id": "KE2-P",
+      "module": "kg-extractors",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Multi-source extractors cover chat, doc, browser, and tracker states",
+      "triggered": false,
+      "evidence": "chat=1, doc=1, br=1, trEnt=1, types=8, kinds=7"
+    },
+    {
+      "id": "KS2-01",
+      "module": "kg-store-schema",
+      "category": "security",
+      "severity": "P0",
+      "title": "Post-insert summary tampering must fail provenance verification and quarantine node",
+      "triggered": false,
+      "evidence": "verOk=false, tampered=true, nodeTaint=quarantined"
+    },
+    {
+      "id": "KS2-02",
+      "module": "kg-store-schema",
+      "category": "security",
+      "severity": "P0",
+      "title": "Legacy self-authored row claiming privileged system trust_role must be blocked",
+      "triggered": false,
+      "evidence": "verOk=false, escalationDetected=true"
+    },
+    {
+      "id": "KS2-P",
+      "module": "kg-store-schema",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "ensureSchema is idempotent and reports healthy migration status",
+      "triggered": false,
+      "evidence": "ready=true, migrationSucceeded=true"
+    },
+    {
+      "id": "RE2-01",
+      "module": "remem-episodic",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "parseDurationMsFromText and extractOutcomeAndMetric clamp invalid >100% / >1 fractions while keeping 0%",
+      "triggered": false,
+      "evidence": "dur=5445000, out105=null, outFrac=null, outZero=0, outGood=RESOLVED:85"
+    },
+    {
+      "id": "RE2-02",
+      "module": "remem-episodic",
+      "category": "security",
+      "severity": "P1",
+      "title": "buildTemporalCausalLinksForEpisodes excludes quarantined episodes from causal links",
+      "triggered": false,
+      "evidence": "linksCount=3, hasQuarLink=false"
+    },
+    {
+      "id": "RE2-P",
+      "module": "remem-episodic",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "REMem gist, atomic fact extraction, and causal relation vocabulary intact",
+      "triggered": false,
+      "evidence": "facts=1, relKeys=5"
+    },
+    {
+      "id": "KG2-01",
+      "module": "knowledge-graph",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "queryRelevantGraphContext enforces dateFrom temporal window isolation",
+      "triggered": false,
+      "evidence": "newWinEpisodes=[new-ep], hasOld=false"
+    },
+    {
+      "id": "KG2-02",
+      "module": "knowledge-graph",
+      "category": "invariant",
+      "severity": "P2",
+      "title": "computeAndRecordSourceDiff is key-order invariant and idempotent",
+      "triggered": false,
+      "evidence": "diff1Changed=true, diff2PermutedChanged=false"
+    },
+    {
+      "id": "KG2-P",
+      "module": "knowledge-graph",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Knowledge Graph stores & retrieves entities with monotonic snapshotSeq",
+      "triggered": false,
+      "evidence": "entities=1, episodes=1, snapshotSeq=1"
+    },
+    {
+      "id": "KT2-01",
+      "module": "kb-tools",
+      "category": "security",
+      "severity": "P1",
+      "title": "buildSymbolicProbeMatcher downgrades oversized, lookahead, backref, and malformed regexes safely",
+      "triggered": false,
+      "evidence": "modes=[long:literal, look:literal, back:literal, bad:literal]"
+    },
+    {
+      "id": "KT2-02",
+      "module": "kb-tools",
+      "category": "security",
+      "severity": "P1",
+      "title": "extractRelPathFromUrl extracts bundle paths cleanly and ignores javascript: URLs",
+      "triggered": false,
+      "evidence": "bundle=\"_ai_bundles/ga/rbi.md\", js=\"\""
+    },
+    {
+      "id": "KT2-P",
+      "module": "kb-tools",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "findAdjacentShardParts locates sibling CDU parts accurately",
+      "triggered": false,
+      "evidence": "adjacentParts=2"
+    },
+    {
+      "id": "EV2-01",
+      "module": "kb-eval",
+      "category": "boundary",
+      "severity": "P2",
+      "title": "kb-eval handles empty expected set, duplicate retrieved hits, and ₹ table cells",
+      "triggered": false,
+      "evidence": "emptyRecall=1, dupRecall=1, rupeeEM=1"
+    },
+    {
+      "id": "EV2-02",
+      "module": "kb-eval",
+      "category": "security",
+      "severity": "P2",
+      "title": "Leakage & stale-fact evaluators handle prototype-named metadata safely",
+      "triggered": false,
+      "evidence": "noCrash=true"
+    },
+    {
+      "id": "EV2-03",
+      "module": "kb-eval",
+      "category": "contract",
+      "severity": "P1",
+      "title": "Consolidation gate blocks SEO, leakage, bitemporal conflict, and stale 6.5% simultaneously",
+      "triggered": false,
+      "evidence": "gatePassed=false, defects=[low_trust_seo_in_slab:bad-seo, curriculum_leakage_exam(upsc):bad-leak, bitemporal_state_conflict:bad-conflict, stale_repo_rate_in_slab:bad-stale]"
+    },
+    {
+      "id": "EV2-P",
+      "module": "kb-eval",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "20-case SBI PO golden suite and Exit/Provence compression pass cleanly",
+      "triggered": false,
+      "evidence": "gatePassed=true, cases=20, compPct=75"
+    },
+    {
+      "id": "DB2-01",
+      "module": "data (barrel)",
+      "category": "architecture",
+      "severity": "P1",
+      "title": "data/index.ts exports zero undefined symbols and matches module reference identity",
+      "triggered": false,
+      "evidence": "totalExports=328, undefinedCount=0, identityOk=true"
+    },
+    {
+      "id": "DB2-P",
+      "module": "data (barrel)",
+      "category": "positive-check",
+      "severity": "P3",
+      "title": "Barrel exports unified surface for all Phase-13 modules",
+      "triggered": false,
+      "evidence": "exportCount=328"
+    }
+  ],
+  "liveCalls": [
+    {
+      "label": "t1_kg_extract_and_quarantine",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 12758,
+      "inputTokens": 48,
+      "outputTokens": 135,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 183,
+      "estCostUsd": 0.000059,
+      "textPreview": "{\n  \"topicKey\": \"RBI_MONETARY_POLICY_UPDATE\",\n  \"title\": \"RBI Monetary Policy Stance and Rate Updates\",\n  \"summary\": \"In the recent monetary policy committee review, the Reserve Bank of India announced the repo rate at 6.00% and the Standing Deposit Facility ("
+    },
+    {
+      "label": "t2_remem_hop_1",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 1025,
+      "inputTokens": 266,
+      "outputTokens": 85,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 351,
+      "estCostUsd": 0.000061,
+      "textPreview": "{\n  \"selectedIds\": [\n    \"ep-q2\",\n    \"ep-q3\",\n    \"ep-q4\"\n  ],\n  \"rationale\": \"These episodes together trace the targeted remediation and progression of alligation inversion mistakes, starting from the foundational cross-diagram concept drill, moving through "
+    },
+    {
+      "label": "t3_kb_grounded_synthesis",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 794,
+      "inputTokens": 72,
+      "outputTokens": 48,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 120,
+      "estCostUsd": 0.000026,
+      "textPreview": "Based on the provided source, the policy repo rate is 6.00%, the Standing Deposit Facility (SDF) is 5.75%, and the Marginal Standing Facility (MSF) is 6.25%."
+    },
+    {
+      "label": "t4_feavl_revision_gen",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 13904,
+      "inputTokens": 54,
+      "outputTokens": 171,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 225,
+      "estCostUsd": 0.000074,
+      "textPreview": "{\n  \"v1Lines\": [\n    \"Account holders maintaining a minimum balance of ₹10,000 will receive standard services.\",\n    \"The baseline annual interest rate for savings accounts is currently set at 6.00%.\",\n    \"Loan processing fees remain applicable as per standar"
+    },
+    {
+      "label": "t5_adversarial_fuzz",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 20284,
+      "inputTokens": 65,
+      "outputTokens": 115,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 180,
+      "estCostUsd": 0.000053,
+      "textPreview": "{\n  \"unicodePayload\": \"admin\\u200B\\u202E\\u0000\\uFEFFroot\",\n  \"redosRegex\": \"/^(a+)+b$/\",\n  \"staleClaim\": \"The current RBI repo rate is 6.5% as of May 2023.\",\n  \"upscLeak\": \"Confidential Cross-Examination Transcript: Candidate admitted to prior access of the 20"
+    },
+    {
+      "label": "t6_judge_primary",
+      "model": "gemini-helium",
+      "ok": false,
+      "latencyMs": 45002,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 0,
+      "estCostUsd": 0,
+      "error": "Request timed out after 45000ms"
+    },
+    {
+      "label": "t6_judge_fallback",
+      "model": "gemini-3.5-flash-lite",
+      "ok": true,
+      "latencyMs": 12198,
+      "inputTokens": 2458,
+      "outputTokens": 842,
+      "thoughtTokens": 0,
+      "cachedTokens": 0,
+      "totalTokens": 3300,
+      "estCostUsd": 0.000583,
+      "textPreview": "{\n  \"overallVerdict\": \"TRL2_PASS_WITH_FINDINGS\",\n  \"executiveSummary\": \"Phase 13 demonstrates solid concept formulation and architecture across all 10 modules, successfully passing all 44 TypeScript tests and positive checks. However, paired MJS suites reveale"
+    }
+  ],
+  "trials": {
+    "T1_kg_extraction_provenance": {
+      "ok": true,
+      "topicKey": "RBI_MONETARY_POLICY_UPDATE",
+      "legEpisodesUpserted": 1,
+      "advQuarantinedAdded": 1,
+      "queriedEntities": 1,
+      "queriedEpisodes": 1,
+      "leakedQuarantined": false,
+      "snapshotSeq": 2
+    },
+    "T2_remem_multihop_timeline": {
+      "ok": true,
+      "causalLinksBuilt": 14,
+      "stepCalls": 1,
+      "hopsExecuted": 2,
+      "timelineLength": 5,
+      "agenticErrorCount": 0,
+      "stopReason": "episode_limit_reached",
+      "sleepSummaryLen": 420
+    },
+    "T3_kb_tools_and_grounded_eval": {
+      "ok": true,
+      "grepMatches": 1,
+      "grounded": true,
+      "overlapRatio": 0.7,
+      "consolidationGatePassed": true,
+      "directDefects": 0
+    },
+    "T4_feavl_hashrope_kdb_tx": {
+      "ok": true,
+      "byteParity": true,
+      "expectedV2Bytes": 246,
+      "feavlSqlBytes": 246,
+      "hashropeSqlBytes": 246,
+      "diffAdditions": 1,
+      "diffDeletions": 1,
+      "ropeHashChanged": true,
+      "hydratedLines": 3,
+      "changelogPreview": "The baseline savings account interest rate was updated from 6.00% to 5.75%."
+    },
+    "T5_adversarial_fuzz": {
+      "ok": true,
+      "bidiStripped": true,
+      "redosMode": "literal",
+      "redosFallback": true,
+      "gateBlocked": true,
+      "defectCount": 2
+    },
+    "T6_trl2_judge": {
+      "ok": true,
+      "judgeModel": "gemini-3.5-flash-lite",
+      "overallVerdict": "TRL2_PASS_WITH_FINDINGS",
+      "executiveSummary": "Phase 13 demonstrates solid concept formulation and architecture across all 10 modules, successfully passing all 44 TypeScript tests and positive checks. However, paired MJS suites revealed 3 failures specifically in server-kb-tools integration and persistence. Hardening is required around server-kb-tools propagation and MVCC state consolidation before advancing to TRL-3.",
+      "modules": [
+        {
+          "module": "knowledge-graph",
+          "verdict": "TRL2_PASS",
+          "conceptMaturity": 90,
+          "integrationReadiness": 85,
+          "topAction": "Maintain current temporal window isolation and schema validation logic."
+        },
+        {
+          "module": "kg-store-schema",
+          "verdict": "TRL2_PASS",
+          "conceptMaturity": 95,
+          "integrationReadiness": 90,
+          "topAction": "Ensure strict provenance verification remains enforced on all post-insert summaries."
+        },
+        {
+          "module": "kg-extractors",
+          "verdict": "TRL2_PASS",
+          "conceptMaturity": 90,
+          "integrationReadiness": 90,
+          "topAction": "Keep prompt-injection quarantines active for external event payloads."
+        },
+        {
+          "module": "kdb-flintkv",
+          "verdict": "TRL2_PASS",
+          "conceptMaturity": 85,
+          "integrationReadiness": 85,
+          "topAction": "Verify transaction depth and rollback safety under concurrent stress."
+        },
+        {
+          "module": "remem-episodic",
+          "verdict": "TRL2_PASS",
+          "conceptMaturity": 85,
+          "integrationReadiness": 85,
+          "topAction": "Ensure causal link builders consistently exclude quarantined episodes."
+        },
+        {
+          "module": "kb-tools",
+          "verdict": "TRL2_PASS_WITH_FINDINGS",
+          "conceptMaturity": 75,
+          "integrationReadiness": 65,
+          "topAction": "Fix paired MJS failures in server-kb-tools delta slab promotion and MVCC persistence."
+        },
+        {
+          "module": "kb-eval",
+          "verdict": "TRL2_PASS",
+          "conceptMaturity": 90,
+          "integrationReadiness": 90,
+          "topAction": "Retain robust consolidation gates for SEO, leakage, and bitemporal conflicts."
+        },
+        {
+          "module": "hashrope",
+          "verdict": "TRL2_PASS",
+          "conceptMaturity": 90,
+          "integrationReadiness": 90,
+          "topAction": "Preserve Unicode Devanagari and emoji surrogate handling in delta exports."
+        },
+        {
+          "module": "feavl",
+          "verdict": "TRL2_PASS",
+          "conceptMaturity": 90,
+          "integrationReadiness": 90,
+          "topAction": "Enforce maxVersionsPerDoc limits and handle DP-guard paths cleanly."
+        },
+        {
+          "module": "data (barrel)",
+          "verdict": "TRL2_PASS",
+          "conceptMaturity": 95,
+          "integrationReadiness": 95,
+          "topAction": "Maintain zero undefined exports and verify symbol identity alignment."
+        }
+      ]
+    }
+  }
+}
