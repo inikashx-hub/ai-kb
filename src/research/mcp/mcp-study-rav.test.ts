@@ -305,7 +305,10 @@ test('Built-in MCP tool verify_study_artifact returns valid _meta, ravReport, an
     const resBlock = Array.isArray(result.content)
       ? result.content.find((c: { type?: string }) => c.type === 'resource')
       : null;
-    assert.ok(resBlock?.resource?.text?.includes('data-rav-wrap="1"'));
+    const html = String(resBlock?.resource?.text || '');
+    assert.ok(html.includes('id="innerSandboxFrame"'));
+    assert.ok(html.includes('sandbox="allow-scripts"'));
+    assert.ok(html.includes('data-rav-wrap=&quot;1&quot;'));
   } finally {
     reg.close();
   }
@@ -368,7 +371,9 @@ test('Step 8 catches steps symbol ledger drift, repairs via RaV, and tracks spec
 
     const readRes = await reg.readResource('study-actions', contrastRes.resourceUri);
     const html = readRes?.contents?.[0]?.text || '';
-    assert.ok(html.includes('id="contrastPanel"'));
+    assert.ok(html.includes('id="innerSandboxFrame"'));
+    assert.ok(html.includes('sandbox="allow-scripts"'));
+    assert.ok(html.includes('id=&quot;contrastPanel&quot;'));
   } finally {
     reg.close();
   }

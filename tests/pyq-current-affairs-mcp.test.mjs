@@ -42,7 +42,7 @@ test("PYQ compendium chapters reference real distilled/kb pattern files and buil
   assert.ok(broadPlan.trapChecklist.length >= 1);
 
   const section = formatPyqCurrentAffairsSection(broadPlan);
-  assert.match(section, /PYQ Compendium Current Affairs Blueprint:/);
+  assert.match(section, /PYQ Exam-Priority Study Digest:/);
   assert.match(section, /Examiner Traps to Verify:/);
 
   // Annotation detects archetypes and rewards official authority domains
@@ -131,7 +131,7 @@ test("createRealtimeWebSearchExecutor executes PYQ-aligned daily current affairs
   assert.ok(sc.pyqCurrentAffairs?.matchedChapters?.some(c => c.id === "ch04"));
   assert.ok(sc.localHits?.some(h => String(h.url || "").includes("distilled/kb/document-bf3fcd-")));
   assert.ok(sc.hits?.some(h => h.pyqArchetypes?.includes("Numerical Threshold")));
-  assert.match(res.content[0].text, /PYQ Compendium Current Affairs Blueprint:/);
+  assert.match(res.content[0].text, /PYQ Exam-Priority Study Digest:/);
 });
 
 test("PYQ daily CA filters noise, fixes ch16 false positives, formats target dates, and diversifies 20 hits", async () => {
@@ -898,7 +898,8 @@ test("AffairsCloud 25 Dec 2026 benchmark: classifies wrappers vs primary stories
   assert.match(formatted, /Structured Exam Digest \(by PYQ Section\):/);
   assert.match(formatted, /### Banking & Finance/);
   assert.match(formatted, /### Economy & Budget/);
-  assert.match(formatted, /Source Quality: 100% atomic/);
+  assert.match(formatted, /- Focus Areas:/);
+  assert.doesNotMatch(formatted, /Sub-weights:|Weighted Index:/);
 
   // 4. Regression guards from live 25 Dec 2026 run
   const noFalseFacts = extractPyqExamFacts(
@@ -1009,9 +1010,10 @@ test("weighted search index prioritizes Banking/RBI/Schemes, demotes obituaries,
   assert.equal(coverage.weightedIndex.tierCounts.tier4_low, 0);
 
   const md = formatPyqCurrentAffairsSection(plan, annotated, coverage);
-  assert.match(md, /Weighted Index: avg /);
-  assert.match(md, /\[T1 w=/);
-  assert.match(md, /Sub-weights:/);
+  assert.match(md, /PYQ Exam-Priority Study Digest:/);
+  assert.match(md, /\[T1\] /);
+  assert.match(md, /https:\/\//);
+  assert.doesNotMatch(md, /Weighted Index:|Sub-weights:/);
 
   // 5. Fact sub-weights: regulatory/monetary/statutory > routine bulletin > obituary
   const { computePyqFactSubWeight, isPyqDailyCaNoisyHit } = await import("../web/lib/web-search-mcp-core.mjs");

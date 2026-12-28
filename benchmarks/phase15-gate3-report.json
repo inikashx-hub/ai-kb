@@ -1,0 +1,204 @@
+{
+  "phase": 15,
+  "gate": 3,
+  "auditSchemaVersion": "2.0.0",
+  "title": "Phase 15, Gate 3 — Dogfooding, Subtraction & Blind A/B Judge (Web Search MCP Pipeline)",
+  "generatedAt": "2026-12-28T17:21:14.652Z",
+  "model": "gemini-3.5-flash-lite",
+  "thinkingLevel": "minimal",
+  "store": false,
+  "timeoutMs": 25000,
+  "summary": {
+    "dogfoodSessions": 4,
+    "totalFriction": 0,
+    "dependable": true,
+    "totalLocBeforeGate1": 15658,
+    "totalLocAfterGate3": 15652,
+    "netLocDeltaFromGate1": -6,
+    "gate3SubtractionLinesRemoved": 27,
+    "gate3ExportsRemovedOrNarrowed": 7,
+    "hardcodedHeuristicsRemoved": 3,
+    "judgeCallsOk": 3,
+    "judgeCallsTotal": 3,
+    "totalJudgeTokens": 1537,
+    "totalJudgeCostUsd": 0.000166,
+    "silentModelSwaps": 0
+  },
+  "friction": [
+    {
+      "session": "dogfood-01-rbi-bulk-deposit-read-verify",
+      "wrong": 0,
+      "retries": 0,
+      "confusion": 0,
+      "fallbacks": 0,
+      "evidence": "injSafe=true, verdict=supported, entail=entailed"
+    },
+    {
+      "session": "dogfood-02-bitemporal-policy-update",
+      "wrong": 0,
+      "retries": 0,
+      "confusion": 0,
+      "fallbacks": 0,
+      "evidence": "activeRepoCount=1, activeRepo=6.25%, invalidated=3"
+    },
+    {
+      "session": "dogfood-03-daily-ca-study-session",
+      "wrong": 0,
+      "retries": 0,
+      "confusion": 0,
+      "fallbacks": 0,
+      "evidence": "kept=2/4, aggBlocked=true, staleBlocked=true, generalizedNameDedup=true"
+    },
+    {
+      "session": "dogfood-04-study-rav-trace-sandbox",
+      "wrong": 0,
+      "retries": 0,
+      "confusion": 0,
+      "fallbacks": 0,
+      "evidence": "traceOk=true, ravPassed=true, sandboxOk=true"
+    }
+  ],
+  "subtraction": {
+    "locByModule": [
+      {
+        "module": "web-search-normalize",
+        "afterLoc": 2432
+      },
+      {
+        "module": "web-search-verify",
+        "afterLoc": 2195
+      },
+      {
+        "module": "web-search-evidence",
+        "afterLoc": 2304
+      },
+      {
+        "module": "web-search-planning",
+        "afterLoc": 1718
+      },
+      {
+        "module": "web-search-ingest",
+        "afterLoc": 981
+      },
+      {
+        "module": "web-search-layout",
+        "afterLoc": 598
+      },
+      {
+        "module": "web-search-mcp",
+        "afterLoc": 78
+      },
+      {
+        "module": "pyq-current-affairs",
+        "afterLoc": 3633
+      },
+      {
+        "module": "mcp-study-rav",
+        "afterLoc": 749
+      },
+      {
+        "module": "mcp-study-trace",
+        "afterLoc": 964
+      }
+    ],
+    "gate3Edits": [
+      {
+        "file": "src/research/mcp/pyq-current-affairs.ts",
+        "change": "Deleted 3 hardcoded person-name regexes from arePyqTitlesSameEvent (generalized rare-token + UN/UNSC acronym overlap), and removed internal telemetry bloat (Authority Feeds, Source Quality, Weighted Index, Sub-weights, weight decimals) from formatPyqCurrentAffairsSection while keeping clean exam cues, snippets, and URLs.",
+        "linesRemoved": 25
+      },
+      {
+        "file": "src/research/mcp/web-search-mcp.ts",
+        "change": "Removed 2 zero-caller barrel re-exports (computeRecencyDaysSinceIso, BANKING_AUTHORITY_DOMAIN_ALLOWLIST).",
+        "linesRemoved": 2
+      },
+      {
+        "file": "src/research/mcp/web-search-normalize.ts",
+        "change": "Unexported internal-only symbols computeRecencyDaysSinceIso and BANKING_AUTHORITY_DOMAIN_ALLOWLIST.",
+        "linesRemoved": 0
+      }
+    ],
+    "gate2ExportsNarrowed": [
+      "src/research/mcp/web-search-evidence.ts: normalizeUnitVec",
+      "src/research/mcp/pyq-current-affairs.ts: detectHitPyqArchetypes, extractHitHost, buildPyqEventClusterKey",
+      "src/research/mcp/mcp-study-rav.ts: STUDY_RAV_CHECKLIST_LABELS"
+    ]
+  },
+  "blindJudge": [
+    {
+      "id": "ab-01-daily-ca-digest",
+      "swapOrder": "X=baseline,Y=module_on",
+      "status": "OK",
+      "winner": "module_on",
+      "scoresModuleOn": {
+        "clarity": 5,
+        "accuracy": 5,
+        "utility": 5
+      },
+      "scoresBaseline": {
+        "clarity": 4,
+        "accuracy": 4,
+        "utility": 2
+      },
+      "rationale": "Response Y provides a superior study digest specifically tailored for SBI PO aspirants, incorporating exam-priority tags, target sections, potential examiner traps, and explicit figures which are essential for effective revision.",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "latencyMs": 7946,
+      "inputTokens": 718,
+      "outputTokens": 81,
+      "totalTokens": 799,
+      "estCostUsd": 0.000078
+    },
+    {
+      "id": "ab-02-layout-table-readability",
+      "swapOrder": "X=baseline,Y=module_on",
+      "status": "OK",
+      "winner": "module_on",
+      "scoresModuleOn": {
+        "clarity": 5,
+        "accuracy": 5,
+        "utility": 5
+      },
+      "scoresBaseline": {
+        "clarity": 1,
+        "accuracy": 5,
+        "utility": 1
+      },
+      "rationale": "Response Y formats the data as a clean, structured Markdown table with headers, making it vastly superior for revision compared to Response X's unformatted text blob.",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "latencyMs": 4953,
+      "inputTokens": 329,
+      "outputTokens": 76,
+      "totalTokens": 405,
+      "estCostUsd": 0.000047
+    },
+    {
+      "id": "ab-03-hinglish-verify-rationale",
+      "swapOrder": "X=module_on,Y=baseline",
+      "status": "OK",
+      "winner": "module_on",
+      "scoresModuleOn": {
+        "clarity": 5,
+        "accuracy": 5,
+        "utility": 5
+      },
+      "scoresBaseline": {
+        "clarity": 1,
+        "accuracy": 1,
+        "utility": 1
+      },
+      "rationale": "Response X provides a clear verdict, high confidence, and specific verbatim evidence explaining the banking distinction, whereas Response Y provides almost no useful feedback.",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "latencyMs": 4432,
+      "inputTokens": 261,
+      "outputTokens": 72,
+      "totalTokens": 333,
+      "estCostUsd": 0.000041
+    }
+  ]
+}

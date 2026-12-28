@@ -316,6 +316,20 @@ export function buildBiTemporalSupersessionPlan(input: {
           sourceUrl,
           recordedAt: nowIso,
         };
+        if (prev && prevId && prevId !== factId && validFrom >= prevDate) {
+          const rolledRec: Record<string, unknown> = {
+            ...prev,
+            factId: prevId,
+            factKey,
+            is_current: false,
+            valid_to: validFrom,
+            superseded_by_id: factId,
+            updated_at: nowIso,
+          };
+          nextFactsById[prevId] = rolledRec;
+          invalidatedFacts.push(rolledRec);
+          invalidatedFactKeys.add(factKey);
+        }
         nextFactsById[factId] = storedRec;
         if (!prev || validFrom >= prevDate) {
           activeByKey.set(factKey, storedRec);

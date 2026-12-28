@@ -97,6 +97,19 @@ export function planParallelWebSearchQueries({
       candidates.push(cleanClause);
       if (candidates.length >= maxClauses) break;
     }
+    if (candidates.length === 1 && isComparativeOrMulti) {
+      const splitParts = cleanQuery
+        .split(/\b(?:vs\.?|versus|and\s+compare|compare)\b/i)
+        .map(p => p.replace(/\s+/g, " ").trim())
+        .filter(p => p.length >= 6);
+      for (const part of splitParts) {
+        const low = part.toLowerCase();
+        if (seenSig.has(low)) continue;
+        seenSig.add(low);
+        candidates.push(part);
+        if (candidates.length >= maxClauses) break;
+      }
+    }
   }
 
   return {
@@ -1243,10 +1256,16 @@ export function fuseLocalAndWebHitsRrf({
   webHits: SearchHit[];
   localHits: LocalKbSearchHit[];
 } {
-  const cleanWeb = assignWebCiteKeys(Array.isArray(webHits) ? webHits : []);
-  const webByUrl = new Map((Array.isArray(webHits) ? webHits : []).map(w => [w.url, w]));
+  const rawWebList = Array.isArray(webHits) ? webHits : [];
+  const cleanWeb = assignWebCiteKeys(rawWebList);
+  const webByUrl = new Map<string, SearchHit>();
+  for (const w of rawWebList) {
+    const canon = canonicalizeWebSearchUrl(String(w?.canonicalUrl || w?.url || "")) || String(w?.url || "");
+    if (canon && !webByUrl.has(canon)) webByUrl.set(canon, w);
+    if (w?.url && !webByUrl.has(w.url)) webByUrl.set(w.url, w);
+  }
   for (const w of cleanWeb) {
-    const orig = webByUrl.get(w.url);
+    const orig = webByUrl.get(w.canonicalUrl || "") || webByUrl.get(w.url);
     if (orig) {
       if (orig.quoteSpan) w.quoteSpan = orig.quoteSpan;
       if (Number.isFinite(Number(orig.quoteOffset)) && Number(orig.quoteOffset) >= 0) w.quoteOffset = Math.round(Number(orig.quoteOffset));

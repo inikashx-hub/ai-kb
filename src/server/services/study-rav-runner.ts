@@ -455,7 +455,7 @@ async function runGeminiVlmCritic(opts: {
       }
       // Parse JSON strictly BEFORE recording circuit-breaker success.
       const parsedReview = parseRavVlmCriticResponse(outputText, tier.model);
-      if (!parsedReview) {
+      if (!parsedReview || !parsedReview.used) {
         recordModelOutcome(tier.model, false, true);
         errors.push(`${tier.model}: invalid JSON critic payload`);
         continue;

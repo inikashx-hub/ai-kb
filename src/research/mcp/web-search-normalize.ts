@@ -799,7 +799,7 @@ export function normalizeVerifyArgs(
   };
 }
 
-export function computeRecencyDaysSinceIso(sinceIso = "", nowMs = Date.now()): number {
+function computeRecencyDaysSinceIso(sinceIso = "", nowMs = Date.now()): number {
   const clean = String(sinceIso || "").trim();
   if (!clean) return 7;
   const ts = Date.parse(clean);
@@ -1032,7 +1032,7 @@ export const BANKING_AUTHORITY_FEEDS = Object.freeze({
   budget_releases: "https://www.indiabudget.gov.in/",
 });
 
-export const BANKING_AUTHORITY_DOMAIN_ALLOWLIST = [
+const BANKING_AUTHORITY_DOMAIN_ALLOWLIST = [
   "rbi.org.in",
   "sbi.co.in",
   "ibps.in",
@@ -1847,9 +1847,10 @@ export function sanitizeWebEvidenceField(
     reasons.push("Redacted untrusted instruction directive line");
   }
 
-  const flagged = Boolean(scan.flagged || redactedLines > 0);
+  const hasHiddenDirective = htmlStripped > 0 && (WEB_DIRECTIVE_LINE_RE.test(input) || /<script\b/i.test(input));
+  const flagged = Boolean(scan.flagged || htmlStripped > 0 || redactedLines > 0);
   const risk: "none" | "medium" | "high" =
-    scan.risk === "high" || redactedLines >= 2
+    scan.risk === "high" || redactedLines >= 2 || hasHiddenDirective
       ? "high"
       : flagged
         ? "medium"
@@ -1927,11 +1928,12 @@ export function assignWebCiteKeys(rawHits: Array<Partial<SearchHit>> = []): Sear
   const out: SearchHit[] = [];
   for (const item of Array.isArray(rawHits) ? rawHits : []) {
     const url = String(item?.url || "").trim();
-    if (!url || seenUrls.has(url)) continue;
-    seenUrls.add(url);
+    if (!url) continue;
+    const canonicalUrl = canonicalizeWebSearchUrl(String(item?.canonicalUrl || url)) || url;
+    if (seenUrls.has(canonicalUrl)) continue;
+    seenUrls.add(canonicalUrl);
     const index = out.length + 1;
     const pubDate = String(item?.publishedDate || item?.publishedAt || "").trim();
-    const canonicalUrl = canonicalizeWebSearchUrl(String(item?.canonicalUrl || url)) || url;
     const quoteSpan = item?.quoteSpan
       ? sanitizeWebEvidenceField(item.quoteSpan, { maxChars: 360, fieldName: "quote_span" }).cleanText
       : "";

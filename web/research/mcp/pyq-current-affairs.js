@@ -544,7 +544,7 @@ export function buildPyqCurrentAffairsPlan(query = '', opts = {}) {
                 : 'general_query',
     };
 }
-export function detectHitPyqArchetypes(text = '') {
+function detectHitPyqArchetypes(text = '') {
     const s = String(text || '');
     const out = [];
     if (/(?:\d+(?:\.\d+)?\s*(?:%|bps|crore|lakh|billion|million|trillion|cr\b|₹|\$)|threshold|limit|cap|slab|tenure|ceiling)/i.test(s)) {
@@ -1957,8 +1957,8 @@ export function getPyqChapterSectionLabel(chapterId = '') {
 const PYQ_OFFICIAL_HOST_RE = /(?:^|\.)(?:gov\.in|nic\.in|org\.in|rbi\.org\.in|sebi\.gov\.in|pib\.gov\.in|isro\.gov\.in|drdo\.gov\.in|nabfid\.org|nabard\.org|sidbi\.in|sbi\.co\.in|irdai\.gov\.in|pfrda\.org\.in|npci\.org\.in|un\.org|who\.int|imf\.org|worldbank\.org|adb\.org|wto\.org|unesco\.org|bis\.org|oecd\.org|olympics\.com|nobelprize\.org)$/i;
 const PYQ_REPUTED_PRESS_HOST_RE = /(?:^|\.)(?:thehindu\.com|economictimes\.indiatimes\.com|timesofindia\.indiatimes\.com|indianexpress\.com|business-standard\.com|livemint\.com|moneycontrol\.com|ndtv\.com|indiatoday\.in|reuters\.com|bloomberg\.com|cnbctv18\.com|financialexpress\.com|hindustantimes\.com|deccanherald\.com|uniindia\.com|ptinews\.com|theprint\.in|businesstoday\.in|fortuneindia\.com|downtoearth\.org\.in|thehindubusinessline\.com|newindianexpress\.com|tribuneindia\.com|scroll\.in|barandbench\.com|livelaw\.in|iccbiznews\.com)$/i;
 const PYQ_WRAPPER_HOST_RE = /(?:^|\.)(?:jkadworld\.com|virulworld\.com|farziupsc\.com|questionpaper4exam\.com|caalley\.com|gsmitra\.in|currentaffairspulse\.com|pw\.live)$/i;
-const PYQ_WRAPPER_URL_RE = /\/(?:daily-current-affairs|current-affairs-\d|current-affairs-and-gk|master-upsc-current-affairs|news-in-short|daily-newsletter|monthly-current-affairs|weekly-current-affairs|gk-updates|next-exam|exams\/[a-z]+\/compilation|newsletter-archives)(?:[-_/]|$)/i;
-const PYQ_WRAPPER_TITLE_RE = /\b(?:daily\s+current\s+affairs|current\s+affairs\s+and\s+gk|news\s+in\s+short|daily\s+newsletter|monthly\s+current\s+affairs\s+compilation|gk\s+updates\s*\(|top\s+news\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|upsc,\s*ssc\s*&\s*banking\s+notes|upsc\s+current\s+affairs\s+20\d{2}|daily,\s*weekly\s+and\s+monthly\s+current\s+affairs|school\s+assembly\s+news\s+headlines)\b/i;
+const PYQ_WRAPPER_URL_RE = /\/(?:daily-current-affairs|current-affairs[-\/]\d|current-affairs-and-gk|master-upsc-current-affairs|news-in-short|daily-newsletter|monthly-current-affairs|weekly-current-affairs|gk-updates|next-exam|exams\/[a-z]+\/compilation|newsletter-archives)(?:[-_/]|$)/i;
+const PYQ_WRAPPER_TITLE_RE = /\b(?:daily\s+current\s+affairs|weekly\s+current\s+affairs|mega\s+compilation|daily\s+news\s+wrap|one[- ]liner\s+quiz|mcq\s+pdf|capsule\s+pdf|current\s+affairs\s+and\s+gk|news\s+in\s+short|daily\s+newsletter|monthly\s+current\s+affairs\s+compilation|gk\s+updates\s*\(|top\s+news\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|upsc,\s*ssc\s*&\s*banking\s+notes|upsc\s+current\s+affairs\s+20\d{2}|daily,\s*weekly\s+and\s+monthly\s+current\s+affairs|school\s+assembly\s+news\s+headlines)\b/i;
 export function classifyPyqDailyCaSourceKind(hit) {
     const host = extractHitHost(hit);
     const url = String(hit?.url || '').toLowerCase();
@@ -2230,7 +2230,7 @@ export function isHitRelevantToPyqQuery(hit, query = '') {
         return true;
     return qToks.some(t => hay.includes(t));
 }
-export function extractHitHost(hit) {
+function extractHitHost(hit) {
     const explicitDom = String(hit?.domain || '').toLowerCase().trim().replace(/^www\./, '');
     if (explicitDom)
         return explicitDom;
@@ -2380,6 +2380,20 @@ export function isPyqDailyCaNoisyHit(hit, opts = {}) {
                     }
                 }
             }
+            const pubMs = parsePublishedTimestampMs(String(hit.publishedAt || hit.publishedDate || ''));
+            if (pubMs !== null) {
+                const tgtMs = Date.parse(`${targetIso}T00:00:00Z`);
+                if (Number.isFinite(tgtMs)) {
+                    const ageDays = (tgtMs - pubMs) / 86_400_000;
+                    if (ageDays > 30 || ageDays < -7) {
+                        return true;
+                    }
+                }
+            }
+        }
+        if (!isOfficial &&
+            /\b(?:horoscope|zodiac|astrology|bollywood|box\s+office|movie\s+release|ipl\s+\d{4}\s+(?:cricket|auction)|cricket\s+jersey)\b/i.test(`${hit.title || ''} ${hit.snippet || ''}`)) {
+            return true;
         }
     }
     if (!isOfficial &&
@@ -2395,6 +2409,8 @@ function extractPyqRareTitleTokens(title = '') {
         .replace(/['’]s\b/g, '')
         .replace(/\breserve\s+bank\s+of\s+india\b/g, ' rbi ')
         .replace(/\bsecurities\s+and\s+exchange\s+board\s+of\s+india\b/g, ' sebi ')
+        .replace(/\b(?:un\s+security\s+council|security\s+council|unsc)\b/g, ' unsc ')
+        .replace(/\bunited\s+nations\b|\bun\b/g, ' unitednations ')
         .replace(/\bg[- ]?secs?\b/g, ' gsec ')
         .replace(/\bshort[- ]?(?:sell|selling|sales?)\b/g, ' shortsell ')
         .replace(/\bnon[- ]?banks?\b/g, ' nonbank ')
@@ -2408,17 +2424,6 @@ function extractPyqRareTitleTokens(title = '') {
     return Array.from(new Set(toks));
 }
 export function arePyqTitlesSameEvent(titleA = '', titleB = '') {
-    const rawA = String(titleA || '').toLowerCase();
-    const rawB = String(titleB || '').toLowerCase();
-    const namePairs = [
-        /\bcatherine\s+pollard\b/,
-        /\btarun\s+chhabra\b/,
-        /\bjagannath\s+nayak\b/,
-    ];
-    for (const np of namePairs) {
-        if (np.test(rawA) && np.test(rawB))
-            return true;
-    }
     const a = extractPyqRareTitleTokens(titleA);
     const b = extractPyqRareTitleTokens(titleB);
     if (a.length === 0 || b.length === 0)
@@ -2434,7 +2439,7 @@ export function arePyqTitlesSameEvent(titleA = '', titleB = '') {
     const minLen = Math.min(a.length, b.length);
     return minLen >= 2 && shared >= 2 && shared / minLen >= 0.5;
 }
-export function buildPyqEventClusterKey(hit) {
+function buildPyqEventClusterKey(hit) {
     const hay = `${hit?.title || ''} ${String(hit?.snippet || '').slice(0, 140)}`.toLowerCase();
     if (/\b(?:mpc|monetary\s+policy\s+committee|repo\s+rate)\b/.test(hay) && /\b(?:rbi|reserve\s+bank|repo)\b/.test(hay)) {
         const rateMatch = hay.match(/\b(\d+(?:\.\d+)?)\s*%/);
@@ -2525,9 +2530,9 @@ export function filterAndDiversifyPyqDailyCaHits(hits = [], plan, opts = {}) {
     const targetHuman = plan?.targetDateHuman || '';
     const cleanHits = input.filter(h => !isPyqDailyCaNoisyHit(h, { domains: opts.domains, targetIsoDate: targetIso, isDailyCurrentAffairs: true }));
     const nonNoisePool = cleanHits.length > 0 ? cleanHits : input;
-    // Prefer atomic single-story primary & press sources; drop SEO digest wrappers whenever at least min(maxHits, 10) atomic stories exist
+    // Prefer atomic single-story primary & press sources; drop SEO digest wrappers whenever at least 1 atomic story exists
     const atomicPool = nonNoisePool.filter(h => classifyPyqDailyCaSourceKind(h) !== 'aggregator_wrapper');
-    const pool = atomicPool.length >= Math.min(maxHits, 10) ? atomicPool : nonNoisePool;
+    const pool = atomicPool.length > 0 ? atomicPool : nonNoisePool;
     const maxPerCluster = Math.max(1, Number(opts.maxPerEventCluster) || 1);
     const maxPerDomain = Math.max(1, Number(opts.maxPerDomain) || 3);
     const tgtMs = /^\d{4}-\d{2}-\d{2}$/.test(String(targetIso || '').slice(0, 10))
@@ -2649,31 +2654,18 @@ export function formatPyqCurrentAffairsSection(plan, annotatedHits = [], coverag
         return '';
     const lines = [
         plan.isDailyCurrentAffairs
-            ? 'PYQ Compendium Current Affairs Blueprint:'
-            : 'PYQ Compendium Alignment:',
+            ? 'PYQ Exam-Priority Study Digest:'
+            : 'PYQ Exam-Priority Alignment:',
     ];
     const chList = plan.matchedChapters
-        .map(m => `${m.chapter.id.toUpperCase()} ${m.chapter.title} (${m.chapter.questionCount} Qs)`)
+        .map(m => `${m.chapter.id.toUpperCase()} ${m.chapter.title}`)
         .join(' | ');
-    lines.push(`- Chapters: ${chList}`);
+    lines.push(`- Focus Areas: ${chList}`);
     if (plan.targetDateHuman) {
-        lines.push(`- Target Date: ${plan.targetDateHuman} (${plan.targetDateIso || ''})`);
+        lines.push(`- Target Date: ${plan.targetDateHuman}${plan.targetDateIso ? ` (${plan.targetDateIso})` : ''}`);
     }
-    if (plan.recommendedRecencyDays > 0) {
-        lines.push(`- Freshness Window: last ${plan.recommendedRecencyDays} day(s) | Scope: ${plan.recommendedScope}`);
-    }
-    if (plan.recommendedFeeds.length > 0) {
-        lines.push(`- Authority Feeds: ${plan.recommendedFeeds.join(', ')}`);
-    }
-    if (coverage && coverage.totalHits > 0) {
-        lines.push(`- Source Quality: ${coverage.atomicStoryPct}% atomic (${coverage.sourceMix.official_primary} official, ${coverage.sourceMix.reputed_press} press, ${coverage.sourceMix.atomic_secondary} secondary, ${coverage.sourceMix.aggregator_wrapper} wrappers) | Numbers: ${coverage.withNumbersPct}% | Static Anchors: ${coverage.withStaticAnchorsPct}%`);
-        if (coverage.weightedIndex) {
-            const tc = coverage.weightedIndex.tierCounts;
-            lines.push(`- Weighted Index: avg ${coverage.weightedIndex.avgWeight} (total ${coverage.weightedIndex.totalWeightScore}) | Tiers: T1=${tc.tier1_core}, T2=${tc.tier2_high}, T3=${tc.tier3_medium}, T4=${tc.tier4_low}`);
-        }
-        if (coverage.missingHighYieldChapterIds.length > 0) {
-            lines.push(`- Uncovered High-Yield Chapters: ${coverage.missingHighYieldChapterIds.join(', ')}`);
-        }
+    if (coverage && coverage.totalHits > 0 && coverage.missingHighYieldChapterIds.length > 0) {
+        lines.push(`- Coverage Gaps: ${coverage.missingHighYieldChapterIds.join(', ')}`);
     }
     if (plan.trapChecklist.length > 0) {
         lines.push(`- Examiner Traps to Verify: ${plan.trapChecklist.slice(0, 3).join(' | ')}`);
@@ -2691,9 +2683,7 @@ export function formatPyqCurrentAffairsSection(plan, annotatedHits = [], coverag
             lines.push(`\n### ${sec}`);
             for (const h of items) {
                 const cite = h?.citeKey ? `[${h.citeKey}] ` : '';
-                const tierBadge = h?.pyqWeightTier && Number.isFinite(Number(h?.pyqWeight))
-                    ? `[${formatPyqTierTag(h.pyqWeightTier)} w=${Number(h.pyqEffectiveWeight ?? h.pyqWeight).toFixed(2)}${Number.isFinite(Number(h?.pyqFactSubWeight)) && h.pyqFactSubWeight !== 1 ? ` (×${Number(h.pyqFactSubWeight).toFixed(2)})` : ''}] `
-                    : '';
+                const tierBadge = h?.pyqWeightTier ? `[${formatPyqTierTag(h.pyqWeightTier)}] ` : '';
                 const facts = h?.pyqExamFacts || {};
                 const factBits = [];
                 if (facts.numbers?.length)
@@ -2713,10 +2703,15 @@ export function formatPyqCurrentAffairsSection(plan, annotatedHits = [], coverag
                 }
                 if (facts.entities?.length)
                     factBits.push(`Entities: ${facts.entities.slice(0, 4).join(', ')}`);
-                if (Array.isArray(h?.pyqFactSignals) && h.pyqFactSignals.length > 0) {
-                    factBits.push(`Sub-weights: ${h.pyqFactSignals.slice(0, 4).join(', ')}`);
+                const pub = h?.publishedAt ? ` (${String(h.publishedAt).slice(0, 10)})` : '';
+                const urlSuffix = h?.url ? ` — ${h.url}` : '';
+                lines.push(`- ${cite}${tierBadge}${h?.title || h?.url}${pub}${urlSuffix}`);
+                const cleanSnippet = h?.snippet
+                    ? String(h.snippet).replace(/\s+/g, ' ').trim().slice(0, 180)
+                    : '';
+                if (cleanSnippet) {
+                    lines.push(`  ${cleanSnippet}`);
                 }
-                lines.push(`- ${cite}${tierBadge}${h?.title || h?.url}${h?.publishedAt ? ` (${String(h.publishedAt).slice(0, 10)})` : ''}`);
                 if (factBits.length) {
                     lines.push(`  ${factBits.join(' | ')}`);
                 }

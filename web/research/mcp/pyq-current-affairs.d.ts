@@ -58,7 +58,6 @@ export declare function buildPyqCurrentAffairsPlan(query?: string, opts?: {
     domains?: string[];
     nowIsoDate?: string;
 }): PyqCurrentAffairsPlan;
-export declare function detectHitPyqArchetypes(text?: string): string[];
 export type PyqDailyCaSourceKind = 'official_primary' | 'reputed_press' | 'atomic_secondary' | 'aggregator_wrapper';
 export interface PyqAcronymCollisionWarning {
     acronym: string;
@@ -156,14 +155,12 @@ export declare function annotateHitsWithPyqBlueprint<T extends Record<string, an
     pyqTrapCues?: string[];
 }>;
 export declare function isHitRelevantToPyqQuery(hit: Record<string, any>, query?: string): boolean;
-export declare function extractHitHost(hit: Record<string, any>): string;
 export declare function isPyqDailyCaNoisyHit(hit: Record<string, any>, opts?: {
     domains?: string[];
     targetIsoDate?: string;
     isDailyCurrentAffairs?: boolean;
 }): boolean;
 export declare function arePyqTitlesSameEvent(titleA?: string, titleB?: string): boolean;
-export declare function buildPyqEventClusterKey(hit: Record<string, any>): string;
 export declare function scorePyqTargetDateFreshness(hit: Record<string, any>, targetIsoDate?: string, targetHumanDate?: string): number;
 export declare function filterAndDiversifyPyqDailyCaHits<T extends Record<string, any>>(hits: T[] | undefined, plan: PyqCurrentAffairsPlan, opts?: {
     domains?: string[];

@@ -28,7 +28,7 @@ export type StudyRavChecklistId =
   | 'pedagogical_flow'
   | 'zero_console_errors';
 
-export const STUDY_RAV_CHECKLIST_LABELS: Record<StudyRavChecklistId, string> = {
+const STUDY_RAV_CHECKLIST_LABELS: Record<StudyRavChecklistId, string> = {
   layout_clarity: 'Layout Clarity (Zero Overflow, Clipping, or Overlaps)',
   symbol_ledger_match: 'Symbol Ledger Match (Colors, Units & Graph Parity)',
   interactive_state_changed: 'Interactive State Changed Across Temporal Captures',
@@ -450,7 +450,7 @@ export function evaluateStudyRavChecklist(input: EvaluateStudyRavInput): StudyRa
     {
       id: 'layout_clarity',
       label: STUDY_RAV_CHECKLIST_LABELS.layout_clarity,
-      passed: layoutScore >= 80 && maxOverflowPx <= 2 && overlapCount === 0,
+      passed: layoutScore >= 80 && maxOverflowPx <= 2 && overlapCount === 0 && clippedCount === 0,
       score: layoutScore,
       details: `overflow=${maxOverflowPx}px · overlaps=${overlapCount} · clipped=${clippedCount}`,
     },

@@ -446,6 +446,7 @@ export function buildWebClaimVerificationPrompt({
     "- partially_supported (Partially Supported): Core subject matches, but a scope, qualifier, or minor detail is missing or qualified.",
     "- contradicted (Unsupported): An evidence excerpt directly contradicts a number, date, or assertion in the claim.",
     "- unverified (Uncertain): Insufficient evidence in the excerpts to confirm or refute the claim (use empty sourceIndices: []).",
+    "Handle cross-lingual Hindi/Hinglish claims semantically (e.g. 'nahi hai' = is not, 'sirf X' = only X); mark supported when the English excerpt matches the exact entity and negated/exclusive number.",
     'Return ONLY valid JSON: {"verdicts":[{"claim":"...","verdict":"supported|partially_supported|contradicted|unverified","confidence":0.0,"rationale":"...","evidenceQuote":"exact short verbatim phrase","sourceIndices":[1]}]}',
     sourcesText ? `\nEvidence Excerpts:\n${sourcesText}` : "\n(No evidence excerpts available.)",
     `\nClaims:\n${claims.map((c, i) => `${i + 1}. ${sanitizeRankerText(c, 420)}`).join("\n")}`,
@@ -523,7 +524,10 @@ export function evaluateSpanEntailment({
 } {
   const cleanClaim = String(claim || "").trim();
   const cleanSpan = String(quoteSpan || "").trim();
-  const claimToks = tokenizeQuery(cleanClaim).origTokens;
+  const HINGLISH_FILLER_RE = /^(?:ke|ka|ki|ko|me|mein|se|par|pe|hai|hain|tha|the|thi|ho|aur|ya|sirf|nahi|nahin|liye|wala|wale|kitna|kya|batao)$/;
+  const rawClaimToks = tokenizeQuery(cleanClaim).origTokens;
+  const nonFillerToks = rawClaimToks.filter(t => !HINGLISH_FILLER_RE.test(t));
+  const claimToks = nonFillerToks.length > 0 ? nonFillerToks : rawClaimToks;
   if (!cleanSpan || !claimToks.length) {
     return {
       status: "unverified_span",
@@ -558,7 +562,18 @@ export function evaluateSpanEntailment({
 
   const claimScalars = extractClaimScalarTokens(cleanClaim);
   const spanScalars = extractClaimScalarTokens(cleanSpan);
-  const claimQuantMetrics = claimScalars.filter(n => !/^20\d{2}$/.test(n));
+  const allClaimQuantMetrics = claimScalars.filter(n => !/^20\d{2}$/.test(n));
+  // Ignore explicitly negated numbers (e.g. "₹3 Cr nahi hai, sirf ₹1 Cr hai" / "not ₹3 Cr") when positive metrics exist
+  const positiveQuantMetrics = allClaimQuantMetrics.filter(n => {
+    const m = n.match(/^([^\d]*)(\d+(?:\.\d+)?)(.*)$/);
+    const corePattern = m
+      ? `${m[1] ? `(?:${m[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})?\\s*` : "\\b"}${m[2].replace(/\./g, "\\.")}${m[3] ? `\\s*${m[3].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b` : "\\b"}`
+      : n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const negAfter = new RegExp(`${corePattern}[^.,;]{0,20}\\b(?:nahi|nahin|not|never)\\b`, "i");
+    const negBefore = new RegExp(`\\b(?:not|no|never|instead\\s+of)\\b[^.,;]{0,14}${corePattern}`, "i");
+    return !negAfter.test(cleanClaim) && !negBefore.test(cleanClaim);
+  });
+  const claimQuantMetrics = positiveQuantMetrics.length > 0 ? positiveQuantMetrics : allClaimQuantMetrics;
   const spanQuantMetrics = spanScalars.filter(n => !/^20\d{2}$/.test(n));
   const quantMatched = claimQuantMetrics.filter(n => spanQuantMetrics.includes(n)).length;
   const allScalarMatched = claimScalars.filter(n => spanScalars.includes(n)).length;
@@ -598,10 +613,11 @@ export function evaluateSpanEntailment({
 
   const requiredScalarsMet =
     scalarCount === 0 || scalarMatchedCount >= Math.max(1, Math.ceil(scalarCount * 0.6));
+  const allScalarsExact = scalarCount > 0 && scalarMatchedCount === scalarCount;
   const entailedThresholdMet =
     requiredScalarsMet &&
-    (spanCoverage >= 0.56 || (scalarCount > 0 && scalarMatchedCount === scalarCount && spanCoverage >= 0.48)) &&
-    (predicateToks.length === 0 || predicateCoverage >= 0.48);
+    (spanCoverage >= 0.56 || (allScalarsExact && spanCoverage >= 0.48)) &&
+    (predicateToks.length === 0 || predicateCoverage >= (allScalarsExact && spanCoverage >= 0.56 ? 0.38 : 0.48));
 
   if (entailedThresholdMet) {
     return {

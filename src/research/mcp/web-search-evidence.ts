@@ -70,7 +70,7 @@ export interface EvidencePruningStats {
   prefixCacheOrder?: boolean;
 }
 
-export function normalizeUnitVec(vec: unknown): number[] {
+function normalizeUnitVec(vec: unknown): number[] {
   if (!vec || typeof (vec as any).length !== "number") return [];
   const arr = vec as ArrayLike<number>;
   const n = arr.length;

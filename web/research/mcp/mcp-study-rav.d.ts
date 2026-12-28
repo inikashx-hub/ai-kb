@@ -13,7 +13,6 @@ export declare const STUDY_RAV_MAX_REVISIONS = 2;
 export type StudyRavPhase = 'writer' | 'renderer' | 'reviewer' | 'reviser';
 export declare const STUDY_RAV_PHASES: readonly StudyRavPhase[];
 export type StudyRavChecklistId = 'layout_clarity' | 'symbol_ledger_match' | 'interactive_state_changed' | 'pedagogical_flow' | 'zero_console_errors';
-export declare const STUDY_RAV_CHECKLIST_LABELS: Record<StudyRavChecklistId, string>;
 export type StudyRavStageName = 'initial' | 'during' | 'after';
 export interface StudyRavRectDiagnostic {
     id: string;

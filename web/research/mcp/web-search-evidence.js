@@ -8,7 +8,7 @@ import { evaluateEarlyProbingTermination } from "../data/qbat.js";
 import { evaluateQueryKnowledgeTracing, scoreHitKnowledgeTracingBoost, } from "../data/search/knowledge-tracing.js";
 import { WEB_BOILERPLATE_HEADING_RE, WEB_MD_LINK_ONLY_LINE_RE, WEB_NAV_BOILERPLATE_LINE_RE, assignWebCiteKeys, buildWebIdfMap, canonicalizeWebSearchUrl, computeContentFingerprint, extractBankingSyllabusMetadata, extractDomainFromUrl, inferTemporalWebSearchPolicy, locateVerbatimQuoteSpan, sanitizeWebEvidenceField, } from "./web-search-normalize.js";
 import { analyzeRound1QueryCoverage } from "./web-search-planning.js";
-export function normalizeUnitVec(vec) {
+function normalizeUnitVec(vec) {
     if (!vec || typeof vec.length !== "number")
         return [];
     const arr = vec;

@@ -589,7 +589,6 @@ export declare function normalizeVerifyArgs(rawArgs?: any, { allowLoopbackForTes
         }[];
     };
 };
-export declare function computeRecencyDaysSinceIso(sinceIso?: string, nowMs?: number): number;
 export declare function normalizeWatchDeltaArgs(rawArgs?: any, { allowLoopbackForTest, nowMs }?: {
     allowLoopbackForTest?: boolean;
     nowMs?: number;
@@ -630,7 +629,6 @@ export declare const BANKING_AUTHORITY_FEEDS: Readonly<{
     ibps_notices: "https://www.ibps.in/";
     budget_releases: "https://www.indiabudget.gov.in/";
 }>;
-export declare const BANKING_AUTHORITY_DOMAIN_ALLOWLIST: string[];
 export declare function isBankingStudyQuery(query?: string, domains?: string[]): boolean;
 /**
  * FinSage (arXiv:2504.14493) + CHSR-RRF (arXiv:2609.02913) structured SBI PO syllabus & regulatory metadata extractor.

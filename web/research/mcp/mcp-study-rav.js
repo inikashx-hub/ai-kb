@@ -16,7 +16,7 @@ export const STUDY_RAV_PHASES = [
     'reviewer',
     'reviser',
 ];
-export const STUDY_RAV_CHECKLIST_LABELS = {
+const STUDY_RAV_CHECKLIST_LABELS = {
     layout_clarity: 'Layout Clarity (Zero Overflow, Clipping, or Overlaps)',
     symbol_ledger_match: 'Symbol Ledger Match (Colors, Units & Graph Parity)',
     interactive_state_changed: 'Interactive State Changed Across Temporal Captures',
@@ -236,7 +236,7 @@ export function evaluateStudyRavChecklist(input) {
         {
             id: 'layout_clarity',
             label: STUDY_RAV_CHECKLIST_LABELS.layout_clarity,
-            passed: layoutScore >= 80 && maxOverflowPx <= 2 && overlapCount === 0,
+            passed: layoutScore >= 80 && maxOverflowPx <= 2 && overlapCount === 0 && clippedCount === 0,
             score: layoutScore,
             details: `overflow=${maxOverflowPx}px · overlaps=${overlapCount} · clipped=${clippedCount}`,
         },

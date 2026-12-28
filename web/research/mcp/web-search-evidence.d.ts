@@ -27,7 +27,6 @@ export interface EvidencePruningStats {
     dedupedSpans?: number;
     prefixCacheOrder?: boolean;
 }
-export declare function normalizeUnitVec(vec: unknown): number[];
 export declare function isBoilerplateWebBlock(blockText?: string): boolean;
 export declare function chunkWebMarkdownBlocks(mdText?: string, { title, url, maxBlocks, targetChunkChars, }?: {
     title?: string;
