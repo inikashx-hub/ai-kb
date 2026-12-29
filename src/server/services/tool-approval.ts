@@ -308,7 +308,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
         if (!ai) continue;
 
         const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(new Error('CaMeL extractor timeout')), 5000);
+        const timer = setTimeout(() => ctrl.abort(new Error('CaMeL extractor timeout')), 12000);
         const onParent = () => ctrl.abort(signal?.reason || new Error('Aborted'));
         if (signal) {
           if (signal.aborted) onParent();
@@ -460,7 +460,7 @@ export function createToolApprovalService(deps: ToolApprovalServiceDeps) {
   const attachDlpConsentToApproval = (approval: any, dlp: any) => {
     if (!approval || !dlp?.requiresConsent) return approval;
     const pa = approval.pendingToolAction || {};
-    const msg = String(dlp.consentReason || 'Sensitive data pattern detected in tool arguments.').slice(0, 180);
+    const msg = String(dlp.warningSummary || dlp.consentReason || 'Sensitive data pattern detected in tool arguments.').slice(0, 180);
     const detail = `[DLP Warning: ${msg}] · ${approval.detail || ''}`.slice(0, 360);
     return {
       ...approval,

@@ -1,22 +1,9 @@
 // Curriculum taxonomy normalization, bitmask indexing, syllabus node inference, and predicate matching.
 // Mirrors build-kb.py EXAM_BIT_BY_NAME_PY / STAGE_BIT_BY_NAME_PY / SYLLABUS_BIT_BY_ID_PY for FliX parity.
-export const STAGE_BIT_BY_NAME = {
-    prelims: 1 << 0,
-    mains: 1 << 1,
-    descriptive: 1 << 2,
-    interview: 1 << 3,
-};
+export const STAGE_BIT_BY_NAME = { prelims: 1 << 0, mains: 1 << 1, descriptive: 1 << 2, interview: 1 << 3 };
 export const EXAM_BIT_BY_NAME = {
-    'sbi-po': 1 << 0,
-    'sbi-clerk': 1 << 1,
-    'ibps-po': 1 << 2,
-    'ibps-clerk': 1 << 3,
-    'rbi-grade-b': 1 << 4,
-    'rbi-assistant': 1 << 5,
-    upsc: 1 << 6,
-    ssc: 1 << 7,
-    regulatory: 1 << 8,
-    general: 1 << 9,
+    'sbi-po': 1 << 0, 'sbi-clerk': 1 << 1, 'ibps-po': 1 << 2, 'ibps-clerk': 1 << 3, 'rbi-grade-b': 1 << 4,
+    'rbi-assistant': 1 << 5, upsc: 1 << 6, ssc: 1 << 7, regulatory: 1 << 8, general: 1 << 9,
 };
 export const SYLLABUS_BIT_BY_ID = {
     'quant-speed-math': 1 << 0,
@@ -404,6 +391,19 @@ export function resolveItemCurriculumProfile(item) {
         syllabusMask: sylMask,
     };
 }
+function matchesDimension(reqMask, itemMask, reqList, itemList, strict, isShardMeta) {
+    if (reqMask && reqMask > 0) {
+        if (itemMask > 0)
+            return (itemMask & reqMask) !== 0;
+        return !(strict && !isShardMeta);
+    }
+    if (reqList && reqList.length > 0) {
+        if (itemList.length > 0)
+            return itemList.some(v => reqList.includes(v));
+        return !(strict && !isShardMeta);
+    }
+    return true;
+}
 export function matchesCurriculumPredicates(target, predicates, opts = {}) {
     if (!predicates || !predicates.hasCurriculumPredicates)
         return true;
@@ -412,51 +412,8 @@ export function matchesCurriculumPredicates(target, predicates, opts = {}) {
     const profile = resolveItemCurriculumProfile(target);
     const strict = Boolean(predicates.curriculumStrict);
     const isShardMeta = Boolean(opts.isShardMeta);
-    if (predicates.examMask && predicates.examMask > 0) {
-        if (profile.examMask > 0) {
-            if ((profile.examMask & predicates.examMask) === 0)
-                return false;
-        }
-        else if (strict && !isShardMeta) {
-            return false;
-        }
-    }
-    else if (predicates.examTargets && predicates.examTargets.length > 0) {
-        if (profile.exams.length > 0) {
-            if (!profile.exams.some(e => predicates.examTargets.includes(e)))
-                return false;
-        }
-        else if (strict && !isShardMeta) {
-            return false;
-        }
-    }
-    if (predicates.stageMask && predicates.stageMask > 0) {
-        if (profile.stageMask > 0) {
-            if ((profile.stageMask & predicates.stageMask) === 0)
-                return false;
-        }
-        else if (strict && !isShardMeta) {
-            return false;
-        }
-    }
-    if (predicates.syllabusMask && predicates.syllabusMask > 0) {
-        if (profile.syllabusMask > 0) {
-            if ((profile.syllabusMask & predicates.syllabusMask) === 0)
-                return false;
-        }
-        else if (strict && !isShardMeta) {
-            return false;
-        }
-    }
-    else if (predicates.syllabusNodes && predicates.syllabusNodes.length > 0) {
-        if (profile.syllabusNodes.length > 0) {
-            if (!profile.syllabusNodes.some(n => predicates.syllabusNodes.includes(n)))
-                return false;
-        }
-        else if (strict && !isShardMeta) {
-            return false;
-        }
-    }
-    return true;
+    return (matchesDimension(predicates.examMask, profile.examMask, predicates.examTargets, profile.exams, strict, isShardMeta) &&
+        matchesDimension(predicates.stageMask, profile.stageMask, undefined, profile.stages, strict, isShardMeta) &&
+        matchesDimension(predicates.syllabusMask, profile.syllabusMask, predicates.syllabusNodes, profile.syllabusNodes, strict, isShardMeta));
 }
 //# sourceMappingURL=curriculum.js.map

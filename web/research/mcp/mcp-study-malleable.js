@@ -11,58 +11,20 @@
  * Produces idempotent, provenance-preserving in-place spec updates so users
  * adjust study artifacts without re-prompting or regenerating HTML.
  */
-export const STUDY_DEPTH_LEVELS = [
-    'intuition',
-    'balanced',
-    'rigorous',
-];
-export const STUDY_ABSTRACTION_LEVELS = [
-    'analogy',
-    'balanced',
-    'formal',
-];
-export const STUDY_SCAFFOLD_LEVELS = [
-    'worked_example',
-    'hint_only',
-    'cold_recall',
-];
-export const STUDY_ANALOGY_DOMAINS = [
-    'everyday',
-    'finance',
-    'cooking',
-    'sports',
-    'music',
-    'software',
-];
+export const STUDY_DEPTH_LEVELS = ['intuition', 'balanced', 'rigorous'];
+export const STUDY_ABSTRACTION_LEVELS = ['analogy', 'balanced', 'formal'];
+export const STUDY_SCAFFOLD_LEVELS = ['worked_example', 'hint_only', 'cold_recall'];
+export const STUDY_ANALOGY_DOMAINS = ['everyday', 'finance', 'cooking', 'sports', 'music', 'software'];
 export const DEFAULT_STUDY_MALLEABLE_CONTROLS = {
     depth: 'balanced',
     abstraction: 'analogy',
     scaffoldLevel: 'hint_only',
     analogyDomain: 'everyday',
 };
-const STUDY_DEPTH_LABELS = {
-    intuition: 'Intuition',
-    balanced: 'Balanced',
-    rigorous: 'Rigorous',
-};
-const STUDY_ABSTRACTION_LABELS = {
-    analogy: 'Analogy',
-    balanced: 'Balanced',
-    formal: 'Formal',
-};
-const STUDY_SCAFFOLD_LABELS = {
-    worked_example: 'Worked Example',
-    hint_only: 'Hint-Only',
-    cold_recall: 'Cold Recall',
-};
-const STUDY_ANALOGY_DOMAIN_LABELS = {
-    everyday: 'Everyday',
-    finance: 'Finance',
-    cooking: 'Cooking',
-    sports: 'Sports',
-    music: 'Music',
-    software: 'Software',
-};
+const STUDY_DEPTH_LABELS = { intuition: 'Intuition', balanced: 'Balanced', rigorous: 'Rigorous' };
+const STUDY_ABSTRACTION_LABELS = { analogy: 'Analogy', balanced: 'Balanced', formal: 'Formal' };
+const STUDY_SCAFFOLD_LABELS = { worked_example: 'Worked Example', hint_only: 'Hint-Only', cold_recall: 'Cold Recall' };
+const STUDY_ANALOGY_DOMAIN_LABELS = { everyday: 'Everyday', finance: 'Finance', cooking: 'Cooking', sports: 'Sports', music: 'Music', software: 'Software' };
 function cleanText(val, maxLen) {
     return String(val ?? '')
         .replace(/[\u0000-\u001f]+/g, ' ')
@@ -73,42 +35,26 @@ function cleanText(val, maxLen) {
 export function cloneMalleableControls(controls) {
     return sanitizeMalleableControls(controls, DEFAULT_STUDY_MALLEABLE_CONTROLS);
 }
+const normOpt = (raw, allowed, fb, underscores = false) => {
+    const s = String(raw ?? '').trim().toLowerCase();
+    const norm = (underscores ? s.replace(/[\s-]+/g, '_') : s);
+    return allowed.includes(norm) ? norm : fb;
+};
 export function sanitizeMalleableControls(raw, fallback = DEFAULT_STUDY_MALLEABLE_CONTROLS) {
-    const baseDepth = fallback.depth && STUDY_DEPTH_LEVELS.includes(fallback.depth)
-        ? fallback.depth
-        : DEFAULT_STUDY_MALLEABLE_CONTROLS.depth;
-    const baseAbs = fallback.abstraction && STUDY_ABSTRACTION_LEVELS.includes(fallback.abstraction)
-        ? fallback.abstraction
-        : DEFAULT_STUDY_MALLEABLE_CONTROLS.abstraction;
-    const baseScaffold = fallback.scaffoldLevel && STUDY_SCAFFOLD_LEVELS.includes(fallback.scaffoldLevel)
-        ? fallback.scaffoldLevel
-        : DEFAULT_STUDY_MALLEABLE_CONTROLS.scaffoldLevel;
-    const baseDomain = fallback.analogyDomain && STUDY_ANALOGY_DOMAINS.includes(fallback.analogyDomain)
-        ? fallback.analogyDomain
-        : DEFAULT_STUDY_MALLEABLE_CONTROLS.analogyDomain;
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-        return {
-            depth: baseDepth,
-            abstraction: baseAbs,
-            scaffoldLevel: baseScaffold,
-            analogyDomain: baseDomain,
-        };
-    }
+    const base = {
+        depth: normOpt(fallback.depth, STUDY_DEPTH_LEVELS, DEFAULT_STUDY_MALLEABLE_CONTROLS.depth),
+        abstraction: normOpt(fallback.abstraction, STUDY_ABSTRACTION_LEVELS, DEFAULT_STUDY_MALLEABLE_CONTROLS.abstraction),
+        scaffoldLevel: normOpt(fallback.scaffoldLevel, STUDY_SCAFFOLD_LEVELS, DEFAULT_STUDY_MALLEABLE_CONTROLS.scaffoldLevel, true),
+        analogyDomain: normOpt(fallback.analogyDomain, STUDY_ANALOGY_DOMAINS, DEFAULT_STUDY_MALLEABLE_CONTROLS.analogyDomain),
+    };
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return base;
     const rec = raw;
-    const rawDepth = String(rec.depth ?? '').trim().toLowerCase();
-    const rawAbs = String(rec.abstraction ?? '').trim().toLowerCase();
-    const rawScaffold = String(rec.scaffoldLevel ?? rec.scaffold ?? '')
-        .trim()
-        .toLowerCase()
-        .replace(/[\s-]+/g, '_');
-    const rawDomain = String(rec.analogyDomain ?? rec.domain ?? '')
-        .trim()
-        .toLowerCase();
     return {
-        depth: STUDY_DEPTH_LEVELS.includes(rawDepth) ? rawDepth : baseDepth,
-        abstraction: STUDY_ABSTRACTION_LEVELS.includes(rawAbs) ? rawAbs : baseAbs,
-        scaffoldLevel: STUDY_SCAFFOLD_LEVELS.includes(rawScaffold) ? rawScaffold : baseScaffold,
-        analogyDomain: STUDY_ANALOGY_DOMAINS.includes(rawDomain) ? rawDomain : baseDomain,
+        depth: normOpt(rec.depth, STUDY_DEPTH_LEVELS, base.depth),
+        abstraction: normOpt(rec.abstraction, STUDY_ABSTRACTION_LEVELS, base.abstraction),
+        scaffoldLevel: normOpt(rec.scaffoldLevel ?? rec.scaffold, STUDY_SCAFFOLD_LEVELS, base.scaffoldLevel, true),
+        analogyDomain: normOpt(rec.analogyDomain ?? rec.domain, STUDY_ANALOGY_DOMAINS, base.analogyDomain),
     };
 }
 export function validateMalleableControls(raw) {
@@ -117,32 +63,19 @@ export function validateMalleableControls(raw) {
     }
     const rec = raw;
     const errors = [];
-    if (rec.depth !== undefined) {
-        const normDepth = String(rec.depth).trim().toLowerCase();
-        if (!STUDY_DEPTH_LEVELS.includes(normDepth)) {
-            errors.push(`malleableControls.depth "${String(rec.depth)}" is invalid. Allowed: ${STUDY_DEPTH_LEVELS.join(', ')}.`);
+    const check = (label, val, allowed, underscores = false) => {
+        if (val === undefined)
+            return;
+        const s = String(val).trim().toLowerCase();
+        const norm = underscores ? s.replace(/[\s-]+/g, '_') : s;
+        if (!allowed.includes(norm)) {
+            errors.push(`malleableControls.${label} "${String(val)}" is invalid. Allowed: ${allowed.join(', ')}.`);
         }
-    }
-    if (rec.abstraction !== undefined) {
-        const normAbs = String(rec.abstraction).trim().toLowerCase();
-        if (!STUDY_ABSTRACTION_LEVELS.includes(normAbs)) {
-            errors.push(`malleableControls.abstraction "${String(rec.abstraction)}" is invalid. Allowed: ${STUDY_ABSTRACTION_LEVELS.join(', ')}.`);
-        }
-    }
-    const rawScaffoldField = rec.scaffoldLevel !== undefined ? rec.scaffoldLevel : rec.scaffold;
-    if (rawScaffoldField !== undefined) {
-        const normScaffold = String(rawScaffoldField).trim().toLowerCase().replace(/[\s-]+/g, '_');
-        if (!STUDY_SCAFFOLD_LEVELS.includes(normScaffold)) {
-            errors.push(`malleableControls.scaffoldLevel "${String(rawScaffoldField)}" is invalid. Allowed: ${STUDY_SCAFFOLD_LEVELS.join(', ')}.`);
-        }
-    }
-    const rawDomainField = rec.analogyDomain !== undefined ? rec.analogyDomain : rec.domain;
-    if (rawDomainField !== undefined) {
-        const normDomain = String(rawDomainField).trim().toLowerCase();
-        if (!STUDY_ANALOGY_DOMAINS.includes(normDomain)) {
-            errors.push(`malleableControls.analogyDomain "${String(rawDomainField)}" is invalid. Allowed: ${STUDY_ANALOGY_DOMAINS.join(', ')}.`);
-        }
-    }
+    };
+    check('depth', rec.depth, STUDY_DEPTH_LEVELS);
+    check('abstraction', rec.abstraction, STUDY_ABSTRACTION_LEVELS);
+    check('scaffoldLevel', rec.scaffoldLevel !== undefined ? rec.scaffoldLevel : rec.scaffold, STUDY_SCAFFOLD_LEVELS, true);
+    check('analogyDomain', rec.analogyDomain !== undefined ? rec.analogyDomain : rec.domain, STUDY_ANALOGY_DOMAINS);
     return { ok: errors.length === 0, errors };
 }
 export function diffMalleableControls(prev, next) {

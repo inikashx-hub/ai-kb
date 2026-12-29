@@ -13,8 +13,6 @@ export declare const QUARANTINED_EXTRACTOR_MODEL = "gemini-3.5-flash-lite";
 export declare const PRIVILEGED_PLANNER_MODEL = "gemini-4-hydrogen";
 export declare const CAPABILITY_VAR_PREFIX = "$cap_var_";
 export declare const CAPABILITY_ARTIFACT_PREFIX = "capart_";
-export declare const CAPABILITY_HANDLE_REGEX: RegExp;
-export declare const CAPABILITY_SOURCE_KINDS: readonly string[];
 export declare const CAPABILITY_INTEGRITY_LEVELS: Readonly<{
     STRUCTURED: "quarantined_structured";
     UNTRUSTED_RAW: "untrusted_raw";
@@ -61,11 +59,9 @@ export interface CapabilityVarRecord {
     typedPayload: any;
     createdAt: string;
 }
-export declare function normalizeCapabilityVarRecord(rec?: any): CapabilityVarRecord | null;
 export declare function normalizeCapabilityVarMap(raw?: any): Record<string, CapabilityVarRecord>;
 export declare function findCachedCapabilityVarByDigest(registry?: any, sourceTool?: string, contentDigestSha256?: string): CapabilityVarRecord | null;
 export declare function registerCapabilityVar(registry?: any, record?: any): Record<string, CapabilityVarRecord>;
-export declare function summarizeCapabilityVarsForCheckpoint(registry?: any): Record<string, CapabilityVarRecord>;
 /**
  * Build isolated single-turn extraction prompt & strict JSON schema for tool-less Flash-Lite.
  */

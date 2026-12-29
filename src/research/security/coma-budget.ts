@@ -14,7 +14,7 @@
 import { logSwallowed } from '../error-log.js';
 
 export const COMA_VERSION = 1;
-export const DEFAULT_UNTRUSTED_SHARE_RATIO = 0.25;
+const DEFAULT_UNTRUSTED_SHARE_RATIO = 0.25;
 export const DEFAULT_UNTRUSTED_DYNAMIC_MAX_CHARS = 4000;
 
 export const COMPRESSION_PARTITIONS = Object.freeze({
@@ -73,6 +73,15 @@ function isUntrustedExternalToolName(toolName = ''): boolean {
   return UNTRUSTED_EXTERNAL_TOOL_PREFIXES.some((p) => clean.startsWith(p));
 }
 
+function safeStringifyPart(val: unknown, tag: string, fallback: string): string {
+  try {
+    return JSON.stringify(val ?? {});
+  } catch (err) {
+    logSwallowed(tag, err);
+    return fallback;
+  }
+}
+
 function serializeTurnPartsForInspection(turn: any): {
   text: string;
   hasFnCall: boolean;
@@ -102,12 +111,7 @@ function serializeTurnPartsForInspection(turn: any): {
       hasFnCall = true;
       const fnName = String(p.functionCall.name || '').trim();
       if (fnName) toolNames.push(fnName);
-      try {
-        fragments.push(JSON.stringify(p.functionCall.args ?? {}));
-      } catch (err) {
-        logSwallowed('coma-budget:serializeTurnParts:functionCallArgs', err);
-        fragments.push('[unserializable-args]');
-      }
+      fragments.push(safeStringifyPart(p.functionCall.args, 'coma-budget:serializeTurnParts:functionCallArgs', '[unserializable-args]'));
     }
     if (p.functionResponse) {
       hasFnResp = true;
@@ -118,15 +122,10 @@ function serializeTurnPartsForInspection(turn: any): {
           hasUntrustedToolResp = true;
         }
       }
-      try {
-        const respStr = JSON.stringify(p.functionResponse.response ?? {});
-        fragments.push(respStr);
-        if (respStr.includes('$cap_var_') || respStr.includes('varHandle')) {
-          hasCapVarHandle = true;
-        }
-      } catch (err) {
-        logSwallowed('coma-budget:serializeTurnParts:functionResponse', err);
-        fragments.push('[unserializable-response]');
+      const respStr = safeStringifyPart(p.functionResponse.response, 'coma-budget:serializeTurnParts:functionResponse', '[unserializable-response]');
+      fragments.push(respStr);
+      if (respStr.includes('$cap_var_') || respStr.includes('varHandle')) {
+        hasCapVarHandle = true;
       }
     }
   }
@@ -318,22 +317,10 @@ function formatTurnSummaryLine(turn: any, { untrusted = false, maxLineChars = 32
     if (typeof p.text === 'string' && p.text.trim()) {
       pieces.push(p.text.trim());
     } else if (p.functionCall?.name) {
-      let argsStr = '';
-      try {
-        argsStr = JSON.stringify(p.functionCall.args ?? {});
-      } catch (err) {
-        logSwallowed('coma-budget:formatTurnSummaryLine:functionCallArgs', err);
-        argsStr = '[unserializable-args]';
-      }
+      const argsStr = safeStringifyPart(p.functionCall.args, 'coma-budget:formatTurnSummaryLine:functionCallArgs', '[unserializable-args]');
       pieces.push(`call:${p.functionCall.name}(${argsStr.slice(0, 140)})`);
     } else if (p.functionResponse?.name) {
-      let respStr = '';
-      try {
-        respStr = JSON.stringify(p.functionResponse.response ?? {});
-      } catch (err) {
-        logSwallowed('coma-budget:formatTurnSummaryLine:functionResponse', err);
-        respStr = '[unserializable-response]';
-      }
+      const respStr = safeStringifyPart(p.functionResponse.response, 'coma-budget:formatTurnSummaryLine:functionResponse', '[unserializable-response]');
       pieces.push(`result:${p.functionResponse.name}=>${respStr}`);
     }
   }
@@ -521,13 +508,27 @@ export function boundSystemInstructionPreservingTrustedPolicy({
     };
   }
 
-  // Preserve standing rules / policy blocks whenever they straddle or sit beyond `cap`
+  // Preserve standing rules / policy blocks whenever they straddle or sit beyond `cap`,
+  // excluding any tags nested inside untrusted external wrappers (P1-CB-01).
+  const untrustedWrapperRe =
+    /<untrusted_payload\b[^>]*>[\s\S]*?<\/untrusted_payload>|<untrusted-external-observations\b[^>]*>[\s\S]*?<\/untrusted-external-observations>|<<<UNTRUSTED_EXTERNAL_DATA\b[\s\S]*?<<<END_UNTRUSTED_EXTERNAL_DATA>>>/gi;
+  const untrustedRanges: Array<{ start: number; end: number }> = [];
+  let um: RegExpExecArray | null;
+  while ((um = untrustedWrapperRe.exec(full)) !== null) {
+    untrustedRanges.push({ start: um.index, end: um.index + um[0].length });
+  }
+  const isInsideUntrusted = (pos: number, end: number) =>
+    untrustedRanges.some((r) => pos >= r.start && end <= r.end);
+
   const policyBlockRe =
     /<(standing-rules|standing_rules|system-policy|progent-policy|focus-knowledge|camel-policy|rac-lineage|security-policy|system-instructions)\b[^>]*>[\s\S]*?<\/\1>/gi;
   const blocks: Array<{ start: number; end: number; text: string }> = [];
   let pm: RegExpExecArray | null;
   while ((pm = policyBlockRe.exec(full)) !== null) {
-    blocks.push({ start: pm.index, end: pm.index + pm[0].length, text: pm[0] });
+    const start = pm.index;
+    const end = pm.index + pm[0].length;
+    if (isInsideUntrusted(start, end)) continue;
+    blocks.push({ start, end, text: pm[0] });
   }
   const trailingOrStraddling = blocks.filter((b) => b.end > cap);
   if (trailingOrStraddling.length > 0) {

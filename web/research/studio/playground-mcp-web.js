@@ -1,31 +1,7 @@
-/**
- * Formats recent direct UI edits and DuetUI steering focus into a bounded,
- * cache-safe volatile suffix block injected on the next Gemini API turn.
- */
-/**
- * MCP-Web Single-Tool Bridge (arXiv:2612.19621 — Lekschas & Reif, Dec 2026)
- * + DuetUI Bidirectional Context Loop (arXiv:2509.13444 — Xu et al., Sep 2025).
- *
- * Exposes the Playground's reactive state, RFC 6902 patch actions, Drive append
- * queue, and RETIRE stream controls through ONE unified MCP tool schema
- * (`playground_mcp_web`) so human GUI edits and external MCP clients share the
- * exact same state. Every manual edit feeds back as implicit DuetUI context
- * that synthesizes task-oriented micro-module proposals.
- *
- * Pure zero-dependency module: browser- and server-safe.
- */
 import { ALLOWED_PATCH_PATHS, applyJsonPatchWithLog, cloneSnapshot, sanitizeJsonPatchOps } from './playground-patch.js';
 export const MCP_WEB_SINGLE_TOOL_NAME = 'playground_mcp_web';
 const MCP_WEB_PROTOCOL_VERSION = '2025-11-25';
-const MCP_WEB_ACTIONS = [
-    'read_state',
-    'patch_state',
-    'queue_for_aikb',
-    'toggle_split',
-    'stop_stream',
-    'set_tab',
-    'emit_duet_module',
-];
+const MCP_WEB_ACTIONS = ['read_state', 'patch_state', 'queue_for_aikb', 'toggle_split', 'stop_stream', 'set_tab', 'emit_duet_module'];
 const MAX_DUET_SIGNALS = 24;
 const MAX_CUSTOM_MODULES = 6;
 const ALLOWED_TABS = ['peem', 'state', 'sted', 'cache', 'export', 'drive', 'papers'];
@@ -433,34 +409,33 @@ export function handleMcpWebJsonRpc(payload, context) {
     };
 }
 export function createDuetContextLoop() {
+    return { signals: [], dismissedModuleIds: [], acceptedCount: 0, customModules: [] };
+}
+function normalizeDuetSignalEntry(raw, fallbackId) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return null;
+    const sig = raw;
+    const kind = String(sig.kind || '').trim();
+    if (!VALID_SIGNAL_KINDS.includes(kind))
+        return null;
     return {
-        signals: [],
-        dismissedModuleIds: [],
-        acceptedCount: 0,
-        customModules: [],
+        id: String(sig.id || fallbackId || 'duet_0').slice(0, 64),
+        kind: kind,
+        actor: sig.actor === 'agent' ? 'agent' : 'human',
+        detail: String(sig.detail || kind).trim().slice(0, 110),
+        timestamp: typeof sig.timestamp === 'string' ? sig.timestamp.slice(0, 40) : new Date().toISOString(),
     };
 }
 export function sanitizeDuetContextLoop(raw) {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
         return createDuetContextLoop();
-    }
     const obj = raw;
     const signals = [];
     if (Array.isArray(obj.signals)) {
         for (const item of obj.signals.slice(0, MAX_DUET_SIGNALS)) {
-            if (!item || typeof item !== 'object' || Array.isArray(item))
-                continue;
-            const sig = item;
-            const kind = String(sig.kind || '').trim();
-            if (!VALID_SIGNAL_KINDS.includes(kind))
-                continue;
-            signals.push({
-                id: String(sig.id || `duet_${signals.length}`).slice(0, 64),
-                kind: kind,
-                actor: sig.actor === 'agent' ? 'agent' : 'human',
-                detail: String(sig.detail || kind).trim().slice(0, 110),
-                timestamp: typeof sig.timestamp === 'string' ? sig.timestamp.slice(0, 40) : new Date().toISOString(),
-            });
+            const norm = normalizeDuetSignalEntry(item, `duet_${signals.length}`);
+            if (norm)
+                signals.push(norm);
         }
     }
     const dismissedModuleIds = Array.isArray(obj.dismissedModuleIds)
@@ -721,18 +696,8 @@ export function sanitizeKnowledgePacks(raw) {
     return out;
 }
 const VALID_SIGNAL_KINDS = [
-    'prompt_edit',
-    'prefix_edit',
-    'model_switch',
-    'thinking_change',
-    'recall_tune',
-    'schema_toggle',
-    'branch_run',
-    'stream_revoke',
-    'drive_queue',
-    'patch_undo',
-    'agent_accept',
-    'agent_dismiss',
+    'prompt_edit', 'prefix_edit', 'model_switch', 'thinking_change', 'recall_tune', 'schema_toggle',
+    'branch_run', 'stream_revoke', 'drive_queue', 'patch_undo', 'agent_accept', 'agent_dismiss',
 ];
 export function sanitizeBidirectionalContext(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw))
@@ -744,9 +709,7 @@ export function sanitizeBidirectionalContext(raw) {
     if (obj.steering && typeof obj.steering === 'object' && !Array.isArray(obj.steering)) {
         const s = obj.steering;
         const rawFocus = String(s.dominantFocus || 'prompt_craft');
-        const dominantFocus = (['grounding', 'cost_latency', 'structure', 'export_aikb', 'prompt_craft'].includes(rawFocus)
-            ? rawFocus
-            : 'prompt_craft');
+        const dominantFocus = (['grounding', 'cost_latency', 'structure', 'export_aikb', 'prompt_craft'].includes(rawFocus) ? rawFocus : 'prompt_craft');
         steering = {
             humanSignals: Math.max(0, Math.trunc(Number(s.humanSignals || 0))),
             agentSignals: Math.max(0, Math.trunc(Number(s.agentSignals || 0))),
@@ -765,31 +728,24 @@ export function sanitizeBidirectionalContext(raw) {
             const summary = String(e.summary || '').trim().slice(0, 140);
             if (!summary)
                 continue;
-            const rev = Number.isInteger(Number(e.revision)) ? Math.max(0, Math.trunc(Number(e.revision))) : 0;
-            const actor = String(e.actor || 'user').trim().slice(0, 16);
-            const paths = Array.isArray(e.paths)
-                ? e.paths.map((p) => String(p).trim().slice(0, 64)).filter(Boolean).slice(0, 6)
-                : undefined;
-            recentEdits.push({ revision: rev, actor, summary, paths });
+            recentEdits.push({
+                revision: Number.isInteger(Number(e.revision)) ? Math.max(0, Math.trunc(Number(e.revision))) : 0,
+                actor: String(e.actor || 'user').trim().slice(0, 16),
+                summary,
+                paths: Array.isArray(e.paths) ? e.paths.map((p) => String(p).trim().slice(0, 64)).filter(Boolean).slice(0, 6) : undefined,
+            });
         }
     }
     const recentSignals = [];
     if (Array.isArray(obj.recentSignals)) {
         for (const item of obj.recentSignals.slice(0, 6)) {
-            if (!item || typeof item !== 'object' || Array.isArray(item))
-                continue;
-            const sig = item;
-            const kindRaw = String(sig.kind || '').trim();
-            if (!VALID_SIGNAL_KINDS.includes(kindRaw))
-                continue;
-            const actor = sig.actor === 'agent' ? 'agent' : 'human';
-            const detail = String(sig.detail || kindRaw).trim().slice(0, 110);
-            recentSignals.push({ kind: kindRaw, actor, detail });
+            const norm = normalizeDuetSignalEntry(item);
+            if (norm)
+                recentSignals.push({ kind: norm.kind, actor: norm.actor, detail: norm.detail });
         }
     }
-    if (!steering && recentEdits.length === 0 && recentSignals.length === 0 && revision === undefined) {
+    if (!steering && recentEdits.length === 0 && recentSignals.length === 0 && revision === undefined)
         return null;
-    }
     return {
         revision,
         steering,

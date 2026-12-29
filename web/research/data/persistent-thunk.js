@@ -23,9 +23,18 @@ export function computeContentAddressedArtifactId({ workspaceId = 'default', too
     const key = computeContentHashKey(toolName, `${workspaceId}\n${payloadText}`);
     return `art_${key.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 56)}`;
 }
+function canonicalJson(val) {
+    if (val === null || typeof val !== 'object')
+        return JSON.stringify(val);
+    if (Array.isArray(val))
+        return `[${val.map(canonicalJson).join(',')}]`;
+    const rec = val;
+    const keys = Object.keys(rec).sort();
+    return `{${keys.map(k => `${JSON.stringify(k)}:${canonicalJson(rec[k])}`).join(',')}}`;
+}
 export function computeSummaryThunkKey({ previousSummary = '', middleTurns = [], model = '', compactorModel = '', } = {}) {
     const activeModel = compactorModel || model || '';
-    const body = JSON.stringify({
+    const body = canonicalJson({
         previousSummary: String(previousSummary || ''),
         middleTurns: Array.isArray(middleTurns) ? middleTurns : [],
         model: String(activeModel),
@@ -35,6 +44,8 @@ export function computeSummaryThunkKey({ previousSummary = '', middleTurns = [],
 export function createPersistentThunkPool({ onQuotaCharge = null, maxEntries = 256, } = {}) {
     const offloadCache = new Map();
     const summaryCache = new Map();
+    const inflightOffload = new Map();
+    const inflightSummary = new Map();
     const cap = Math.max(16, Math.min(2000, Number(maxEntries) || 256));
     let offloadHits = 0;
     let offloadMisses = 0;
@@ -58,22 +69,37 @@ export function createPersistentThunkPool({ onQuotaCharge = null, maxEntries = 2
                 bytesSaved += Math.max(0, Number(byteWeight) || 0);
                 return { hit: true, value: offloadCache.get(key) };
             }
-            offloadMisses += 1;
-            const val = typeof saveFn === 'function' ? await saveFn() : { ok: true, contentKey: key };
-            if (key) {
-                offloadCache.set(key, val);
-                evictOldest(offloadCache);
+            if (key && inflightOffload.has(key)) {
+                const val = await inflightOffload.get(key);
+                offloadHits += 1;
+                bytesSaved += Math.max(0, Number(byteWeight) || 0);
+                return { hit: true, value: val };
             }
-            if (Number(creditCost) > 0) {
-                creditsCharged += Number(creditCost);
-                if (typeof onQuotaCharge === 'function') {
-                    try {
+            offloadMisses += 1;
+            const runPromise = (async () => {
+                const val = typeof saveFn === 'function' ? await saveFn() : { ok: true, contentKey: key };
+                if (Number(creditCost) > 0) {
+                    if (typeof onQuotaCharge === 'function') {
                         await onQuotaCharge({ kind: 'offload', contentKey: key, creditCost: Number(creditCost), byteWeight });
                     }
-                    catch { }
+                    creditsCharged += Number(creditCost);
                 }
+                if (key) {
+                    offloadCache.set(key, val);
+                    evictOldest(offloadCache);
+                }
+                return val;
+            })();
+            if (key)
+                inflightOffload.set(key, runPromise);
+            try {
+                const val = await runPromise;
+                return { hit: false, value: val };
             }
-            return { hit: false, value: val };
+            finally {
+                if (key)
+                    inflightOffload.delete(key);
+            }
         },
         async resolveSummary({ summaryKey = '', creditCost = 1, byteWeight = 0, quotaSpec = null, computeFn = null, } = {}) {
             const key = String(summaryKey || '').trim();
@@ -86,27 +112,46 @@ export function createPersistentThunkPool({ onQuotaCharge = null, maxEntries = 2
                     value: summaryCache.get(key),
                 };
             }
-            summaryMisses += 1;
-            const val = typeof computeFn === 'function' ? await computeFn() : null;
-            if (key && val !== undefined && val !== null) {
-                summaryCache.set(key, val);
-                evictOldest(summaryCache);
+            if (key && inflightSummary.has(key)) {
+                const val = await inflightSummary.get(key);
+                summaryHits += 1;
+                bytesSaved += Math.max(0, Number(byteWeight) || 0);
+                return {
+                    hit: true,
+                    creditCharged: 0,
+                    value: val,
+                };
             }
+            summaryMisses += 1;
             const charge = Number(creditCost) || 0;
-            if (charge > 0) {
-                creditsCharged += charge;
-                if (typeof onQuotaCharge === 'function') {
-                    try {
+            const runPromise = (async () => {
+                const val = typeof computeFn === 'function' ? await computeFn() : null;
+                if (charge > 0) {
+                    if (typeof onQuotaCharge === 'function') {
                         await onQuotaCharge({ kind: 'compaction_summary', summaryKey: key, creditCost: charge, byteWeight, quotaSpec });
                     }
-                    catch { }
+                    creditsCharged += charge;
                 }
+                if (key && val !== undefined && val !== null) {
+                    summaryCache.set(key, val);
+                    evictOldest(summaryCache);
+                }
+                return val;
+            })();
+            if (key)
+                inflightSummary.set(key, runPromise);
+            try {
+                const val = await runPromise;
+                return {
+                    hit: false,
+                    creditCharged: charge,
+                    value: val,
+                };
             }
-            return {
-                hit: false,
-                creditCharged: charge,
-                value: val,
-            };
+            finally {
+                if (key)
+                    inflightSummary.delete(key);
+            }
         },
         getStats() {
             return {

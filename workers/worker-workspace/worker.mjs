@@ -2444,7 +2444,7 @@ export class WorkspaceDO {
 
     if (keys.length > 0) {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(new Error("CaMeL extractor timeout")), 5000);
+      const timer = setTimeout(() => ctrl.abort(new Error("CaMeL extractor timeout")), 12000);
       const onParent = () => ctrl.abort(signal?.reason || new Error("Aborted"));
       if (signal) {
         if (signal.aborted) onParent();

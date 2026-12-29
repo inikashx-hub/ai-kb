@@ -1,21 +1,3 @@
-/**
- * Deterministic axis measurement from text (no model activations required).
- */
-/**
- * Computes compact token-level LCS diff between two texts, coalescing adjacent same/del/add spans.
- */
-/**
- * Deterministically compiles the active prompt + DimSteer slider targets + PEEM 9-axis rubric
- * into an updated structured prompt in one click, along with a word-level prompt diff.
- */
-/**
- * DimSteer UX Adaptation — Diff-Backed Authoring Axis Sliders & PEEM Prompt Compiler.
- * Combines continuous authoring sliders (Conciseness, Citation Strictness, Trap Depth, Formality),
- * deterministic lexical Branch A vs. B diffing + per-axis output calibration, and one-click
- * PEEM-backed prompt compilation without needing open-weight activations.
- *
- * Pure zero-dependency module: zero node:* imports, browser- and server-safe.
- */
 import { auditCiteGuardSentences, estimateTokens, evaluatePeemHeuristic } from './playground-core.js';
 export const DEFAULT_DIMSTEER_AXES = {
     conciseness: 50,
@@ -57,72 +39,9 @@ export const DIMSTEER_AXIS_SPECS = [
         description: 'Shifts register from approachable tutor voice to crisp, academic examination prose.',
     },
 ];
-const TRAP_LEXICON = [
-    'trap',
-    'edge',
-    'exception',
-    'warning',
-    'caveat',
-    'mistake',
-    'distractor',
-    'pitfall',
-    'insufficient',
-    'contrast',
-    'versus',
-    'unlike',
-    'rather',
-    'never',
-    'always',
-    'unless',
-    'boundary',
-    'constraint',
-    'zero',
-    'negative',
-];
-const INFORMAL_CUES = [
-    "don't",
-    "can't",
-    "won't",
-    "isn't",
-    "aren't",
-    "it's",
-    "that's",
-    "you'll",
-    "we'll",
-    'lets',
-    "let's",
-    'kinda',
-    'pretty',
-    'basically',
-    'just',
-    'hey',
-    'okay',
-    'cool',
-    'quick',
-    'stuff',
-];
-const FORMAL_CUES = [
-    'therefore',
-    'consequently',
-    'moreover',
-    'furthermore',
-    'nevertheless',
-    'specifically',
-    'complement',
-    'comparative',
-    'expression',
-    'criterion',
-    'criteria',
-    'rigorous',
-    'sufficient',
-    'insufficient',
-    'conclude',
-    'distinguish',
-    'explicitly',
-    'omitted',
-    'whereas',
-    'respectively',
-];
+const TRAP_LEXICON = ['trap', 'edge', 'exception', 'warning', 'caveat', 'mistake', 'distractor', 'pitfall', 'insufficient', 'contrast', 'versus', 'unlike', 'rather', 'never', 'always', 'unless', 'boundary', 'constraint', 'zero', 'negative'];
+const INFORMAL_CUES = ["don't", "can't", "won't", "isn't", "aren't", "it's", "that's", "you'll", "we'll", 'lets', "let's", 'kinda', 'pretty', 'basically', 'just', 'hey', 'okay', 'cool', 'quick', 'stuff'];
+const FORMAL_CUES = ['therefore', 'consequently', 'moreover', 'furthermore', 'nevertheless', 'specifically', 'complement', 'comparative', 'expression', 'criterion', 'criteria', 'rigorous', 'sufficient', 'insufficient', 'conclude', 'distinguish', 'explicitly', 'omitted', 'whereas', 'respectively'];
 const COMPACT_BLOCK_START = '[DimSteer Calibration]';
 const COMPACT_BLOCK_END = '[/DimSteer Calibration]';
 let cachedLexiconSets = null;

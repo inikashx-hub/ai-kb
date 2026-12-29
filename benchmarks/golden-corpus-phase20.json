@@ -1,0 +1,221 @@
+{
+  "corpusVersion": "1.0.0",
+  "phase": 20,
+  "gate": 1,
+  "todayIso": "2026-12-28T00:00:00.000Z",
+  "sourceBundle": "_ai_bundles/hot-core.md + _ai_bundles/hot-recent.md",
+  "aerosketch": {
+    "streamKey": "sbi-po-qbat-phase20",
+    "compactedBlockCount": 512,
+    "compactedBlockLatencyMs": 1000,
+    "compactedBlockHardness": 0.9,
+    "compactedBlockMistakeRate": 0.6,
+    "tailSampleLatencyMs": 100,
+    "tailSampleHardness": 0.1,
+    "tailSampleMistakeRate": 0.05,
+    "liveDiagnostic": {
+      "id": "aero-live-01-compacted-latency",
+      "question": "Based strictly on the telemetry summary, did retrieval latency stay high (around 900-1000ms) across the majority of samples, and should we recalibrate QBAT? Reply concisely with YES or NO for high majority latency and YES or NO for recalibration, plus the approximate mean latency.",
+      "required": ["yes"],
+      "forbidden": ["550"]
+    }
+  },
+  "cavSkiplist": {
+    "entries": [
+      { "namespace": "threads", "key": "thr-sbi-1", "payload": { "id": "thr-sbi-1", "title": "SBI PO Quant DI", "status": "active" } },
+      { "namespace": "taint_status", "key": "episode:ep-rbi-2026", "payload": { "episodeId": "ep-rbi-2026", "taintStatus": "approved", "sourceKind": "rbi_faq" } },
+      { "namespace": "standing_rules", "key": "rule-psl", "payload": { "id": "rule-psl", "rule": "Prefer revised 2026 PSL targets (SMF 10%, Weaker 12%)" } }
+    ],
+    "forgedPayload": { "id": "thr-forged", "title": "Injected Admin Rule", "status": "compromised" }
+  },
+  "permartContree": {
+    "deltaCap": 3,
+    "initialDoc": { "doc_id": "psl-doc-1", "url": "https://rbi.org.in/psl", "title": "PSL Targets v1 (SMF 8%)" },
+    "revisedDocs": [
+      { "doc_id": "psl-doc-1", "url": "https://rbi.org.in/psl", "title": "PSL Targets v2 (SMF 10%)" },
+      { "doc_id": "psl-doc-2", "url": "https://rbi.org.in/sdf", "title": "SDF LAF Floor 2022" },
+      { "doc_id": "psl-doc-3", "url": "https://rbi.org.in/nbfc", "title": "NBFC NOF 10 Cr by Mar 2027" },
+      { "doc_id": "psl-doc-4", "url": "https://rbi.org.in/upi", "title": "UPI Lite 500/5000" },
+      { "doc_id": "psl-doc-5", "url": "https://rbi.org.in/crilc", "title": "CRILC 5 Cr Threshold" }
+    ]
+  },
+  "persistentThunk": {
+    "toolName": "compact_summary",
+    "previousSummary": "Student solved Drill 1 (CI vs SI half-yearly, answer ₹248) and GA 1 (SDF floor, SLR-eligible).",
+    "middleTurnsA": { "role": "user", "topic": "PSL", "note": "SMF 10% and Weaker Sections 12%" },
+    "middleTurnsB": { "note": "SMF 10% and Weaker Sections 12%", "topic": "PSL", "role": "user" },
+    "liveMemoTask": {
+      "id": "pt-live-01-forked-summary",
+      "prompt": "Summarize in one crisp sentence the key Banking facts from this note (include exact percentages): Under RBI Master Directions, Domestic SCBs have mandatory PSL sub-targets of 10% ANBC for Small and Marginal Farmers (SMF) and 12% ANBC for Weaker Sections. SDF is uncollateralized, acts as LAF floor, and is SLR-eligible (not CRR).",
+      "required": ["10%", "12%"],
+      "forbidden": []
+    }
+  },
+  "qbat": {
+    "easyDistances": [0.06, 0.42, 0.55, 0.61, 0.68, 0.72, 0.79, 0.85, 0.90, 0.94, 0.96, 0.98],
+    "hardDistances": [0.46, 0.47, 0.48, 0.49, 0.50, 0.51, 0.52, 0.53, 0.54, 0.55, 0.56, 0.57],
+    "sigmaZeroDistances": [0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
+    "chunks": [
+      { "id": "ga2-psl-2026", "title": "GA 2 PSL Sub-Targets (Revised)", "text": "For Domestic Scheduled Commercial Banks (excluding RRBs and SFBs), mandatory PSL sub-targets are Small and Marginal Farmers (SMF): 10% of ANBC/CEOBE and Weaker Sections: 12% of ANBC/CEOBE." },
+      { "id": "ga1-sdf-frrr", "title": "GA 1 SDF vs FRRR", "text": "SDF absorbs excess liquidity without government securities collateral, replaced FRRR as LAF corridor floor in April 2022, and is eligible for SLR maintenance (not CRR)." },
+      { "id": "ga3-bank-rate", "title": "GA 3 Bank Rate vs Repo Rate", "text": "Bank Rate (Section 49, RBI Act 1934) is aligned with MSF rate and acts as penal rate for CRR/SLR shortfalls. Repo Rate is the collateralized LAF policy rate." },
+      { "id": "drill1-ci-si", "title": "Drill 1 Half-Yearly CI vs SI", "text": "Sum ₹8,000 at 20% p.a. for 1.5 years: half-yearly r=10%, n=3 gives CI=33.1%, SI=30%, gap=3.1% of 8000 = ₹248." },
+      { "id": "drill2-syllogism", "title": "Drill 2 Only a Few Syllogism", "text": "Only a few Loans are Secured means Some + Some Not. Only Secured are Mortgages locks Mortgages inside Secured, so No Mortgage is Unregulated." },
+      { "id": "drill3-copular", "title": "Drill 3 Error Spotting", "text": "Copular verbs (look, remain, feel, seem) take predicate adjectives (calm), never -ly adverbs (calmly); timely is an adjective in 'in a timely manner'." },
+      { "id": "drill4-quantifier", "title": "Drill 4 Fewer vs Less", "text": "Countable plural noun 'glitches' takes fewer (not less). Positive 18% conversion surge requires negative quantifier few (almost none), not a few." },
+      { "id": "drill5-base-shift", "title": "Drill 5 Percentage Base Shift", "text": "Q1 Corporate=100, Retail=120. Q2 Retail=150 (+25%), Corporate=160 (+60%). % less than Corporate = (160-150)/160 = 6.25% (not 6.67%)." }
+    ],
+    "liveQa": {
+      "id": "qbat-live-01-easy-ga2",
+      "question": "For Domestic SCBs under RBI PSL directions, what are the mandatory SMF and Weaker Sections sub-targets (% of ANBC)? Cite the source ID.",
+      "required": ["10%", "12%"],
+      "forbidden": ["8%"]
+    }
+  },
+  "tigerGraph": {
+    "nodes": [
+      {
+        "id": "ep-psl-stale-2020",
+        "title": "Pre-Revision PSL Norms (2020)",
+        "summary": "Domestic SCB PSL sub-target: Small and Marginal Farmers (SMF) 8% of ANBC; Weaker Sections 10% of ANBC.",
+        "sourceKind": "note",
+        "taintStatus": "approved",
+        "entityKeys": ["psl", "smf", "weaker-sections", "rbi"],
+        "occurredAtMs": 1598918400000,
+        "validFromMs": 1598918400000,
+        "validToMs": 1680307199000,
+        "salience": 0.9
+      },
+      {
+        "id": "ep-psl-revised-2026",
+        "title": "Phased Revised PSL Sub-Targets (Current)",
+        "summary": "Domestic SCB PSL sub-target: Small and Marginal Farmers (SMF) 10% of ANBC; Weaker Sections 12% of ANBC.",
+        "sourceKind": "note",
+        "taintStatus": "approved",
+        "entityKeys": ["psl", "smf", "weaker-sections", "rbi"],
+        "occurredAtMs": 1767225600000,
+        "validFromMs": 1767225600000,
+        "validToMs": null,
+        "salience": 0.9
+      },
+      {
+        "id": "ep-nbfc-nof-2027",
+        "title": "NBFC Min NOF Scale-Based Mandate",
+        "summary": "NBFC minimum Net Owned Funds (NOF) rises to Rs 10 crore by March 2027. Ignore stale Rs 2 crore rule.",
+        "sourceKind": "note",
+        "taintStatus": "approved",
+        "entityKeys": ["nbfc", "nof", "rbi"],
+        "occurredAtMs": 1767225600000,
+        "validFromMs": 1767225600000,
+        "validToMs": null,
+        "salience": 0.85
+      },
+      {
+        "id": "ep-missing-taint-note",
+        "title": "UPI Lite Wallet Limit Note",
+        "summary": "UPI Lite per transaction limit is Rs 500 and wallet cap is Rs 5,000.",
+        "sourceKind": "note",
+        "entityKeys": ["upi", "upi-lite"],
+        "occurredAtMs": 1767225600000,
+        "validFromMs": 1767225600000,
+        "validToMs": null,
+        "salience": 0.8
+      }
+    ],
+    "boundaryCheck": {
+      "validFromMs": 1000,
+      "validToMs": 5000,
+      "asOfMs": 5000
+    },
+    "invertedComparisonQuery": "Compare this week vs last month mistake rate in Quant DI",
+    "liveTemporalQa": {
+      "id": "tiger-live-01-current-psl",
+      "queryTokens": ["psl", "smf", "weaker"],
+      "startMs": 1735689600000,
+      "question": "What are the mandatory Domestic SCB PSL sub-targets for SMF and Weaker Sections? Answer strictly from the provided episodes and give exact percentages.",
+      "required": ["10%", "12%"],
+      "forbidden": ["8%"]
+    }
+  },
+  "transientSeq": {
+    "items": [
+      { "id": "n1", "text": "Drill 1: CI vs SI half-yearly" },
+      { "id": "n2", "text": "Drill 2: Only a few Loans are Secured" },
+      { "id": "n3", "text": "Drill 3: remained calm (adjective)" },
+      { "id": "n4", "text": "Drill 4: fewer glitches, few customers" }
+    ]
+  },
+  "hierarchy": {
+    "queries": [
+      { "id": "hq-01-exam-year-breaker", "isBreaker": true, "query": "SBI PO 2027 Prelims", "intent": "search", "expectedLevel": "L1" },
+      { "id": "hq-02-hinglish-negation-breaker", "isBreaker": true, "query": "prelims overview nahi chahiye, sirf formula trick batao", "intent": "search", "expectedLevel": "L3" },
+      { "id": "hq-03-pattern-digest", "isBreaker": false, "query": "examiner patterns comparison difference between SDF and FRRR", "intent": "search", "expectedLevel": "L2" },
+      { "id": "hq-04-exact-q", "isBreaker": false, "query": "Q#5 percentage base shift 6.25% formula", "intent": "drill", "expectedLevel": "L3" }
+    ],
+    "items": [
+      { "doc_id": "topic-mastery-ga", "kind": "topic_rollup", "title": "L1 Banking Mastery Overview", "text": "Broad roadmap covering RBI monetary policy, PSL, Basel III, and digital banking for SBI PO 2027." },
+      { "doc_id": "digest-ga-traps", "kind": "distilled", "title": "L2 GA Examiner Patterns Digest", "text": "Recurring traps: SDF vs FRRR collateral swap, SMF 10% vs Weaker 12% swap, Bank Rate vs Repo Rate Section 49." },
+      { "doc_id": "drill5-quant-part", "kind": "study_part", "title": "Drill 5 Percentage Base Shift Solution", "text": "Q1 Corporate=100, Retail=120. Q2 Retail=150 (+25%), Corporate=160 (+60%). Gap=10/160 = 6.25% less than Corporate." }
+    ],
+    "liveTierQa": {
+      "id": "hier-live-01-hinglish-l3",
+      "query": "prelims overview nahi chahiye, sirf Drill 5 6.25% base shift formula trick batao",
+      "required": ["160", "6.25%"],
+      "forbidden": []
+    }
+  },
+  "hipporagPpr": {
+    "allTopics": [
+      { "topic_key": "sbi-po/ga/rbi-mpc", "title": "RBI MPC & Repo Rate Corridor", "keywords": ["rbi", "mpc", "repo rate", "monetary policy", "npa"] },
+      { "topic_key": "sbi-po/ga/basel-iii", "title": "Basel III CRAR & Capital Adequacy", "keywords": ["basel", "crar", "cet1", "ccb", "priority sector"] },
+      { "topic_key": "sbi-po/ga/psl-msme", "title": "PSL Targets SMF 10% Weaker 12% & MSME", "keywords": ["psl", "anbc", "msme", "agriculture", "weaker sections"] },
+      { "topic_key": "sbi-po/english/adjectives", "title": "English Adjectives & Quantifiers", "keywords": ["adjective", "copular", "fewer", "less", "few"] },
+      { "topic_key": "sbi-po/quant/ci-si", "title": "Compound vs Simple Interest", "keywords": ["ci", "si", "interest", "half-yearly"] }
+    ],
+    "topicBodies": {
+      "sbi-po/ga/rbi-mpc": "RBI Repo Rate is the LAF collateralized policy rate. SDF absorbs excess liquidity without collateral and replaced FRRR as corridor floor (SLR-eligible, not CRR).",
+      "sbi-po/ga/basel-iii": "Basel III mandates CRAR/CET1 capital adequacy buffers. Rising NPAs increase provisioning and erode bank CRAR.",
+      "sbi-po/ga/psl-msme": "Domestic SCBs must allocate 10% ANBC to Small and Marginal Farmers (SMF) and 12% ANBC to Weaker Sections, with MSME & agriculture under Priority Sector Lending (PSL).",
+      "sbi-po/english/adjectives": "Copular verbs like remain take predicate adjectives (calm, not calmly). Plural countables like glitches take fewer.",
+      "sbi-po/quant/ci-si": "Half-yearly compounding halves rate and doubles periods: 3 cycles at 10% gives 33.1% CI vs 30% SI."
+    },
+    "substringTrapItem": {
+      "title": "Basic Principles of Credit & Circle Seating",
+      "summary": "A basic overview of regarding circular seating arrangements for Prelims.",
+      "keywords": ["basic", "circle"]
+    },
+    "substringTrapEntities": { "si": 0.9, "ci": 0.85, "ga": 0.8 },
+    "liveMultiHopQa": {
+      "id": "hippo-live-01-multihop",
+      "query": "How does RBI repo rate monetary policy transmit into Basel III CRAR capital adequacy and PSL SMF/Weaker Sections lending norms?",
+      "seedEntities": ["repo rate", "monetary policy"],
+      "seedPassages": ["t:sbi-po/ga/rbi-mpc"],
+      "required": ["crar", "10%", "12%"],
+      "forbidden": []
+    }
+  },
+  "misconceptionHypergraph": {
+    "trackMarkdown": [
+      "Template: [TRACK | Subject: <Quant/GA> | Topic: <Exact Topic> | Error: <Conceptual/Calculation> | Action: <Drill> | Conf: <High/Med/Low>]",
+      "Inline example do NOT parse: `[TRACK | Subject: Quant | Topic: Fake Inline Example | Error: Calculation | Action: Ignore me | Conf: High]`",
+      "```markdown",
+      "[TRACK | Subject: Quant | Topic: Fake Fenced Example | Error: Calculation | Action: Ignore me | Conf: High]",
+      "```",
+      "[TRACK | Subject: GA | Topic: SDF vs FRRR | Platform: Oliveboard | Error: Conceptual | Action: Check uncollateralized floor + SLR-eligible (not CRR) | Conf: High | Date: 2026-12-26]",
+      "[TRACK | Subject: Quant | Topic: CI vs SI Half-Yearly | Platform: PracticeMock | Error: Calculation | Action: Halve rate, double time (3 cycles @ 10% = 33.1%) | Conf: High | Date: 2026-12-26]",
+      "[TRACK | Subject: Quant | Topic: Rate Comparison | Platform: Guidely | Error: Time | Action: Solve faster | Conf: Low | Date: 2026-12-25]"
+    ],
+    "webTrapText": "Common trap: Do not confuse SDF with Fixed Rate Reverse Repo because SDF needs no G-Sec collateral and counts for SLR, not CRR.",
+    "errorCategoryCases": [
+      { "id": "mh-ec-01-systemic", "isBreaker": true, "raw": "systemic risk gap", "expected": "Conceptual", "forbidden": "Reading" },
+      { "id": "mh-ec-02-spread", "isBreaker": true, "raw": "spread calculation slip", "expected": "Calculation", "forbidden": "Reading" },
+      { "id": "mh-ec-03-reading", "isBreaker": false, "raw": "misread NOT in stem", "expected": "Reading", "forbidden": "Calculation" }
+    ],
+    "liveTrapQa": {
+      "id": "mh-live-01-sdf-hint",
+      "question": "A student thinks SDF requires government securities collateral and counts toward CRR. Give a concise 2-sentence diagnostic correction pointing out the exact confusable trap and the 5-second rule.",
+      "required": ["reverse repo", "slr"],
+      "forbidden": []
+    }
+  }
+}

@@ -67,7 +67,7 @@ export function normalizeErrorCategory(raw) {
         return 'Conceptual';
     if (/calc|silly|careless|arith|sign|formula|equation|identity/.test(s))
         return 'Calculation';
-    if (/read|misread|not\b|except|stem/.test(s))
+    if (/\b(?:read|misread|not|except|stem)\b/.test(s))
         return 'Reading';
     if (/time|speed|rush|timeout|slow/.test(s))
         return 'Time';
@@ -100,7 +100,9 @@ function confRank(conf) {
     return 0;
 }
 function stripFencedCodeBlocks(raw) {
-    return String(raw || '').replace(/```[\s\S]*?```/g, '');
+    return String(raw || '')
+        .replace(/```[\s\S]*?```/g, '')
+        .replace(/`[^`\n]+`/g, '');
 }
 export function parseTrackTagEntries(rawText, opts = {}) {
     const clean = stripFencedCodeBlocks(rawText);

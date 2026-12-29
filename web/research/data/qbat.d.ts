@@ -4,8 +4,6 @@
  * Algorithm 1 DP & consistency threshold solvers, sample curve fitting, early probing
  * termination, and drift/AeroSketch correlation diagnostics.
  */
-export declare const QBAT_MODES: readonly ['auto', 'performance', 'consistency'];
-export declare const QBAT_DEFAULT_TARGET_RECALL = 0.95;
 import type { KtQueryProfile } from './search/knowledge-tracing.js';
 export interface QbatResidualSearchBudget {
     forceRound2: boolean;

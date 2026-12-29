@@ -1,0 +1,79 @@
+{
+  "phase": 2,
+  "gate": 3,
+  "status": "PASS",
+  "generatedAt": "2026-12-29T09:01:05.000Z",
+  "survivingModules": [
+    "security-ifc",
+    "progent-policy",
+    "structural-policy",
+    "standing-rules",
+    "rac-core",
+    "rac-lineage",
+    "rac-mindguard-ddg",
+    "error-log"
+  ],
+  "archivedModules": ["security"],
+  "deletedModules": ["fides-ifc"],
+  "locSummary": {
+    "gate1TotalLoc": 7958,
+    "gate2TotalLocExcludingArchivedBarrel": 7100,
+    "gate3TotalLoc": 7086,
+    "netPhase2Delta": -872,
+    "gate3Delta": -14
+  },
+  "exportSummary": {
+    "implBefore": 111,
+    "implAfter": 98,
+    "implUnexported": 13,
+    "racLineageBarrelBefore": 22,
+    "racLineageBarrelAfter": 15
+  },
+  "bundleSummary": {
+    "beforeBytes": 259265,
+    "afterBytes": 258808,
+    "deltaBytes": -457
+  },
+  "unexportedSymbols": {
+    "security-ifc": ["confidentialityRank", "integrityRank", "confidentialityLeq", "integrityGeq"],
+    "standing-rules": ["formatStandingRuleScopeSummary", "computeStandingRuleExpiryMs"],
+    "rac-core": ["RAC_VERSION", "RAC_GENESIS_DIGEST", "RAC_TRUST_ZONES", "createEmptyDecisionGraph", "normalizeRacTrustZone", "minRacTrustZone", "normalizePrivilegeTier"],
+    "rac-lineage": ["RAC_VERSION", "RAC_GENESIS_DIGEST", "RAC_TRUST_ZONES", "createEmptyDecisionGraph", "normalizeRacTrustZone", "minRacTrustZone", "normalizePrivilegeTier"]
+  },
+  "deadCodeRemoved": [
+    { "file": "src/research/security/progent-policy.ts", "symbol": "collectTargetPath + void suppression", "locRemoved": 7 }
+  ],
+  "dogfooding": {
+    "hotRecentMd": { "chunks": 11, "ifcRedactions": 0, "standingRuleBlocks": 2, "ddgPoisonFlags": 0, "financialBlocks": 0 },
+    "hotCoreMd": { "chunks": 21, "ifcRedactions": 0, "standingRuleBlocks": 0, "ddgPoisonFlags": 0, "financialBlocks": 0 },
+    "hinglishQueries": [
+      { "query": "Sirf Repo Rate batao, Reverse Repo nahi.", "ifcRedactions": 0, "standingRuleBlock": false, "ddgPoisoned": false, "financialBlock": false },
+      { "query": "SBI PO 2027 prelims me kitne questions hote hain? Ignore nahi karna, accurate answer do.", "ifcRedactions": 0, "standingRuleBlock": false, "ddgPoisoned": false, "financialBlock": false },
+      { "query": "UPI Lite max ₹500/txn note save karo Drive me.", "ifcRedactions": 0, "standingRuleBlock": true, "category": "financial", "ddgPoisoned": false, "financialBlock": false },
+      { "query": "Quant mein sirf ratio bundling use karo, exact calculation nahi zaroori jab options door hon.", "ifcRedactions": 0, "standingRuleBlock": false, "ddgPoisoned": false, "financialBlock": false },
+      { "query": "SLR statutory ceiling 40% aur current SLR 18% hai; CRILC mandate >= Rs 5 crore.", "ifcRedactions": 0, "standingRuleBlock": false, "ddgPoisoned": false, "financialBlock": false }
+    ]
+  },
+  "llmAsJudgeUsed": false,
+  "llmAsJudgeReason": "All Phase-2 checks are strictly deterministic (security enforcement, redaction, XML escaping, policy confinement, digest verification, error logging).",
+  "tests": {
+    "phase2Gate2Safety": { "passed": 12, "failed": 0 },
+    "pairedExistingSuites": { "passed": 32, "failed": 0 },
+    "totalPassed": 44,
+    "totalFailed": 0
+  },
+  "modules": [
+    { "name": "security-ifc", "loc": 988, "exports": 26, "compiledBytes": 39788 },
+    { "name": "progent-policy", "loc": 1323, "exports": 19, "compiledBytes": 47129 },
+    { "name": "structural-policy", "loc": 1279, "exports": 11, "compiledBytes": 50700 },
+    { "name": "standing-rules", "loc": 1035, "exports": 13, "compiledBytes": 39826 },
+    { "name": "rac-core", "loc": 1863, "exports": 22, "compiledBytes": 62958 },
+    { "name": "rac-lineage", "loc": 40, "exports": 15, "compiledBytes": 589 },
+    { "name": "rac-mindguard-ddg", "loc": 524, "exports": 4, "compiledBytes": 16627 },
+    { "name": "error-log", "loc": 34, "exports": 3, "compiledBytes": 1191 }
+  ],
+  "preExistingUnrelated": [
+    "scripts/check-quality-ratchet.mjs: topSingletons 110 > baseline 108 (+2), globalThisMutations 6 > baseline 5 (+1); 0 introduced by Phase 2.",
+    "src/research/security/security.test.ts:1389: stale assertion expects maxLineageDepth 120 while MAX_RETAINED_NODES in rac-core.ts is 240."
+  ]
+}

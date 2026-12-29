@@ -351,6 +351,8 @@ export function runHippoRagPpr(opts) {
         entScores.set(e, w / totalWeight);
     for (const [p, w] of pasPersonal)
         pasScores.set(p, w / totalWeight);
+    let l1Delta = Infinity;
+    let iterationsRun = 0;
     for (let iter = 0; iter < iterations; iter++) {
         const nextEnt = new Map();
         const nextPas = new Map();
@@ -389,12 +391,25 @@ export function runHippoRagPpr(opts) {
             for (const en of eNbrs)
                 nextEnt.set(en, (nextEnt.get(en) || 0) + push);
         }
+        let delta = 0;
+        const allEntKeys = new Set([...entScores.keys(), ...nextEnt.keys()]);
+        for (const k of allEntKeys) {
+            delta += Math.abs((nextEnt.get(k) || 0) - (entScores.get(k) || 0));
+        }
+        const allPasKeys = new Set([...pasScores.keys(), ...nextPas.keys()]);
+        for (const k of allPasKeys) {
+            delta += Math.abs((nextPas.get(k) || 0) - (pasScores.get(k) || 0));
+        }
+        l1Delta = delta;
+        iterationsRun = iter + 1;
         entScores.clear();
         for (const [k, v] of nextEnt)
             entScores.set(k, v);
         pasScores.clear();
         for (const [k, v] of nextPas)
             pasScores.set(k, v);
+        if (l1Delta < 1e-6)
+            break;
     }
     const entityScores = {};
     for (const [k, v] of entScores)
@@ -440,7 +455,9 @@ export function runHippoRagPpr(opts) {
         meta: {
             ...metaBase,
             active: rankedPassages.length > 0 || Object.keys(entityScores).length > 0,
-            converged: true,
+            converged: Number.isFinite(l1Delta) && l1Delta < 1e-4,
+            l1Delta: Number.isFinite(l1Delta) ? Number(l1Delta.toFixed(8)) : undefined,
+            iterationsRun,
             graphEdgeCount,
             topEntitiesByTarget,
             topPassages: rankedPassages.length,
@@ -467,7 +484,9 @@ export function scoreItemAgainstPprEntities(item, entityScores, maxEntityScore) 
     for (const [ent, val] of Object.entries(entityScores)) {
         if (val <= 0 || ent.length < 2)
             continue;
-        if (hay.includes(ent)) {
+        const esc = ent.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`(?:^|[^a-z0-9])${esc}(?:$|[^a-z0-9])`);
+        if (re.test(hay)) {
             sum += val / maxEntityScore;
             matchedEntities.push(ent);
             if (matchedEntities.length >= 6)

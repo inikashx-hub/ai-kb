@@ -1,47 +1,12 @@
 // Retrieval intent profiles and L1/L2/L3 hierarchy classification.
 export const RETRIEVAL_INTENT_PROFILES = {
-    search: {
-        id: "search",
-        chamferWeight: 1.15,
-        outcomeWeights: null,
-        facetWeights: null,
-    },
-    tutor: {
-        id: "tutor",
-        chamferWeight: 1.15,
-        outcomeWeights: { BOTTLENECK: 1.08, SPEED_DRILL: 1.04, CRUSHED: 0.98 },
-        facetWeights: { trap: 1.05, mastery: 1.04, pattern: 1.04 },
-    },
-    drill: {
-        id: "drill",
-        chamferWeight: 1.15,
-        outcomeWeights: { BOTTLENECK: 1.08, SPEED_DRILL: 1.04, CRUSHED: 0.98 },
-        facetWeights: { trap: 1.08, problems: 1.06, pattern: 1.04 },
-    },
-    studio_remediate: {
-        id: "studio_remediate",
-        chamferWeight: 1.15,
-        outcomeWeights: { BOTTLENECK: 1.12, SPEED_DRILL: 1.06, CRUSHED: 0.96 },
-        facetWeights: { trap: 1.10, pattern: 1.08, mastery: 1.05 },
-    },
-    studio_problems: {
-        id: "studio_problems",
-        chamferWeight: 1.15,
-        outcomeWeights: { BOTTLENECK: 1.06, SPEED_DRILL: 1.08, CRUSHED: 0.98 },
-        facetWeights: { problems: 1.12, trap: 1.05, pattern: 1.04 },
-    },
-    studio_verify_ga: {
-        id: "studio_verify_ga",
-        chamferWeight: 1.10,
-        outcomeWeights: null,
-        facetWeights: { chapter: 1.08, concept: 1.05 },
-    },
-    synth_verify: {
-        id: "synth_verify",
-        chamferWeight: 1.12,
-        outcomeWeights: null,
-        facetWeights: { mastery: 1.06, concept: 1.05, pattern: 1.04 },
-    },
+    search: { id: "search", chamferWeight: 1.15, outcomeWeights: null, facetWeights: null },
+    tutor: { id: "tutor", chamferWeight: 1.15, outcomeWeights: { BOTTLENECK: 1.08, SPEED_DRILL: 1.04, CRUSHED: 0.98 }, facetWeights: { trap: 1.05, mastery: 1.04, pattern: 1.04 } },
+    drill: { id: "drill", chamferWeight: 1.15, outcomeWeights: { BOTTLENECK: 1.08, SPEED_DRILL: 1.04, CRUSHED: 0.98 }, facetWeights: { trap: 1.08, problems: 1.06, pattern: 1.04 } },
+    studio_remediate: { id: "studio_remediate", chamferWeight: 1.15, outcomeWeights: { BOTTLENECK: 1.12, SPEED_DRILL: 1.06, CRUSHED: 0.96 }, facetWeights: { trap: 1.10, pattern: 1.08, mastery: 1.05 } },
+    studio_problems: { id: "studio_problems", chamferWeight: 1.15, outcomeWeights: { BOTTLENECK: 1.06, SPEED_DRILL: 1.08, CRUSHED: 0.98 }, facetWeights: { problems: 1.12, trap: 1.05, pattern: 1.04 } },
+    studio_verify_ga: { id: "studio_verify_ga", chamferWeight: 1.10, outcomeWeights: null, facetWeights: { chapter: 1.08, concept: 1.05 } },
+    synth_verify: { id: "synth_verify", chamferWeight: 1.12, outcomeWeights: null, facetWeights: { mastery: 1.06, concept: 1.05, pattern: 1.04 } },
 };
 export function resolveRetrievalIntentProfile(intent = "search") {
     const key = String(intent || "search").trim().toLowerCase();
@@ -125,9 +90,17 @@ export function classifyQueryGranularityIntent(query = "", intent = "search") {
     let l1Score = 0;
     let l2Score = 0;
     let l3Score = 0;
-    if (/\b(?:overview|summary|roadmap|basics?|fundamentals?|concepts?|mastery|strategy|approach|guide|syllabus|revision|weak\s+areas?|framework|principles?)\b/i.test(qLow)) {
+    const l1CueWords = "(?:overview|summary|roadmap|basics?|fundamentals?|concepts?|mastery|strategy|approach|guide|syllabus|revision|weak\\s+areas?|framework|principles?)";
+    const qForL1 = qLow
+        .replace(new RegExp(`\\b(?:no|not|without|skip|bina)\\s+${l1CueWords}\\b`, "gi"), " ")
+        .replace(new RegExp(`\\b${l1CueWords}\\s+(?:nahi|nhi|na|mat)\\b(?:\\s+(?:chahiye|chahie|do|batao|karna))?`, "gi"), " ");
+    if (new RegExp(`\\b${l1CueWords}\\b`, "i").test(qForL1)) {
         l1Score += 2.0;
         reasons.push("broad_concept_cue");
+    }
+    else if (/\b(?:prelims?|mains|sbi\s+po|ibps\s+po|exam\s+pattern)\b/i.test(qForL1)) {
+        l1Score += 1.0;
+        reasons.push("broad_exam_tier_cue");
     }
     if (normIntent === "synth_verify") {
         l1Score += 1.2;
@@ -145,7 +118,8 @@ export function classifyQueryGranularityIntent(query = "", intent = "search") {
         l3Score += 2.5;
         reasons.push("exact_question_ref");
     }
-    if (/\d+(?:\.\d+)?%|\d+\s*:\s*\d+|\d+\/\d+|[=^]|\b\d{2,4}\b/.test(qLow)) {
+    const qForNums = qLow.replace(/\b(?:19|20)\d{2}\b/g, " ");
+    if (/\d+(?:\.\d+)?%|\d+\s*:\s*\d+|\d+\/\d+|[=^]|\b\d{2,4}\b/.test(qForNums)) {
         l3Score += 1.5;
         reasons.push("numeric_or_year_token");
     }

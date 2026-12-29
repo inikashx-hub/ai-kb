@@ -1,7 +1,7 @@
 // Cross-runtime Agent libOS (arXiv:2606.03895) three-plane runtime substrate.
 import { canonicalizeJson, sha256HexSync } from "./primitives.js";
 import { evaluateIfcToolFlow, normalizeIfcLabel } from "./security-ifc.js";
-export const LIBOS_SUBSTRATE_VERSION = 1;
+const LIBOS_SUBSTRATE_VERSION = 1;
 export const LIBOS_GENESIS_EVIDENCE_HASH = '0'.repeat(64);
 export const LIBOS_TRUST_ROLES = Object.freeze([
     'external_untrusted',
@@ -13,7 +13,7 @@ export const LIBOS_TRUST_ROLES = Object.freeze([
     'system',
 ]);
 const TRUST_ROLE_RANK = Object.freeze(Object.fromEntries(LIBOS_TRUST_ROLES.map((r, i) => [r, i])));
-export const LIBOS_PRIVILEGED_REPLAY_ROLES = new Set([
+const LIBOS_PRIVILEGED_REPLAY_ROLES = new Set([
     'user_endorsed',
     'coordinator',
     'system',
@@ -27,15 +27,12 @@ export function normalizeTrustRole(role = '', fallback = 'self_authored') {
     }
     return Object.prototype.hasOwnProperty.call(TRUST_ROLE_RANK, fallback) ? fallback : 'self_authored';
 }
-export function trustRoleRank(role = '') {
+function trustRoleRank(role = '') {
     const norm = normalizeTrustRole(role, 'self_authored');
     return TRUST_ROLE_RANK[norm];
 }
 export function compareTrustRoles(a = '', b = '') {
     return trustRoleRank(a) - trustRoleRank(b);
-}
-export function minTrustRole(a = '', b = '') {
-    return compareTrustRoles(a, b) <= 0 ? normalizeTrustRole(a) : normalizeTrustRole(b);
 }
 export function isPrivilegedTrustRole(role = '') {
     return LIBOS_PRIVILEGED_REPLAY_ROLES.has(normalizeTrustRole(role, 'self_authored'));
@@ -67,10 +64,6 @@ export function classifyWorkspaceArtifactKind(relPath = '') {
         return 'workspace_script';
     return 'workspace_file';
 }
-export function isSelfAuthoredExecutionTarget(relPath = '') {
-    const kind = classifyWorkspaceArtifactKind(relPath);
-    return kind === 'workspace_skill' || kind === 'workspace_script';
-}
 function clampCleanStr(val, maxLen = 240) {
     return String(val ?? '')
         .replace(/[\x00-\x1f<>]/g, ' ')
@@ -84,7 +77,7 @@ function normalizeSha256Hex(val = '', fallback = '') {
         return s;
     return fallback;
 }
-export function computeEvidenceHashSync(entryPayload = {}) {
+function computeEvidenceHashSync(entryPayload = {}) {
     return sha256HexSync(canonicalizeJson(entryPayload));
 }
 export function normalizeEvidenceEntry(raw = {}, prevEvidenceHashFallback = LIBOS_GENESIS_EVIDENCE_HASH) {

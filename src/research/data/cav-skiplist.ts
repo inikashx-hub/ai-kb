@@ -217,15 +217,22 @@ export function verifyCavMembershipProof(proof: CavMerkleProof = {}, expectedRoo
       ? sha256HexSync(`cav-node:${sib.hash}:${cur}`)
       : sha256HexSync(`cav-node:${cur}:${sib.hash}`);
   }
+  const targetRoot = expectedRootHash || proof.rootHash || '';
+  const hasNsRoots = Boolean(proof.namespaceRoots && typeof proof.namespaceRoots === 'object');
+  if (!proof.namespaceRoot && !hasNsRoots) {
+    return { valid: false, reason: 'missing_namespace_roots' };
+  }
   if (proof.namespaceRoot && cur !== proof.namespaceRoot) {
     return { valid: false, reason: 'namespace_root_mismatch', computedNamespaceRoot: cur };
   }
-  if (proof.namespaceRoots && typeof proof.namespaceRoots === 'object') {
+  if (targetRoot && !hasNsRoots) {
+    return { valid: false, reason: 'missing_namespace_roots' };
+  }
+  if (hasNsRoots) {
     const recomputedGlobal = computeGlobalRootFromNamespaces({
       ...proof.namespaceRoots,
       [proof.namespace]: cur,
     });
-    const targetRoot = expectedRootHash || proof.rootHash || '';
     if (targetRoot && recomputedGlobal !== targetRoot) {
       return { valid: false, reason: 'global_root_mismatch', computedGlobal: recomputedGlobal };
     }
@@ -337,7 +344,12 @@ export function createSqlCavSkipListStore({ sql }: { sql: CavSqlAdapter }) {
         let payload: unknown = null;
         try {
           payload = JSON.parse(String(r.payload_json || 'null'));
-        } catch {}
+        } catch (err) {
+          console.warn(
+            `[cav-skiplist] Corrupt payload_json for ${String(r.namespace)}:${String(r.entry_key)}:`,
+            err instanceof Error ? err.message : String(err)
+          );
+        }
         return {
           namespace: String(r.namespace),
           key: String(r.entry_key),
@@ -567,11 +579,18 @@ export function createSqlCavSkipListStore({ sql }: { sql: CavSqlAdapter }) {
         rejected.push({ key: e?.key || '', reason: 'invalid_entry' });
         continue;
       }
-      if (verifyProofs && e.proof && !e.deleted) {
-        const ver = verifyCavMembershipProof(e.proof, expectedRemoteRoot || e.proof.rootHash || '');
-        if (!ver.valid) {
-          rejected.push({ namespace: e.namespace, key: e.key, reason: ver.reason || 'proof_failed' });
-          continue;
+      if (verifyProofs) {
+        if (!e.proof) {
+          if (!e.deleted || expectedRemoteRoot) {
+            rejected.push({ namespace: e.namespace, key: e.key, reason: 'missing_proof' });
+            continue;
+          }
+        } else {
+          const ver = verifyCavMembershipProof(e.proof, expectedRemoteRoot || e.proof.rootHash || '');
+          if (!ver.valid) {
+            rejected.push({ namespace: e.namespace, key: e.key, reason: ver.reason || 'proof_failed' });
+            continue;
+          }
         }
       }
       if (e.deleted) removeEntry(e.namespace, e.key);

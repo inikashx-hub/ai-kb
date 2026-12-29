@@ -35,6 +35,14 @@ export function computeContentAddressedArtifactId({
   return `art_${key.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 56)}`;
 }
 
+function canonicalJson(val: unknown): string {
+  if (val === null || typeof val !== 'object') return JSON.stringify(val);
+  if (Array.isArray(val)) return `[${val.map(canonicalJson).join(',')}]`;
+  const rec = val as Record<string, unknown>;
+  const keys = Object.keys(rec).sort();
+  return `{${keys.map(k => `${JSON.stringify(k)}:${canonicalJson(rec[k])}`).join(',')}}`;
+}
+
 export function computeSummaryThunkKey({
   previousSummary = '',
   middleTurns = [],
@@ -47,7 +55,7 @@ export function computeSummaryThunkKey({
   compactorModel?: string;
 } = {}): string {
   const activeModel = compactorModel || model || '';
-  const body = JSON.stringify({
+  const body = canonicalJson({
     previousSummary: String(previousSummary || ''),
     middleTurns: Array.isArray(middleTurns) ? middleTurns : [],
     model: String(activeModel),
@@ -64,6 +72,8 @@ export function createPersistentThunkPool({
 } = {}) {
   const offloadCache = new Map<string, any>();
   const summaryCache = new Map<string, any>();
+  const inflightOffload = new Map<string, Promise<any>>();
+  const inflightSummary = new Map<string, Promise<any>>();
   const cap = Math.max(16, Math.min(2000, Number(maxEntries) || 256));
 
   let offloadHits = 0;
@@ -99,21 +109,34 @@ export function createPersistentThunkPool({
         bytesSaved += Math.max(0, Number(byteWeight) || 0);
         return { hit: true, value: offloadCache.get(key) };
       }
+      if (key && inflightOffload.has(key)) {
+        const val = await inflightOffload.get(key);
+        offloadHits += 1;
+        bytesSaved += Math.max(0, Number(byteWeight) || 0);
+        return { hit: true, value: val };
+      }
       offloadMisses += 1;
-      const val = typeof saveFn === 'function' ? await saveFn() : { ok: true, contentKey: key };
-      if (key) {
-        offloadCache.set(key, val);
-        evictOldest(offloadCache);
-      }
-      if (Number(creditCost) > 0) {
-        creditsCharged += Number(creditCost);
-        if (typeof onQuotaCharge === 'function') {
-          try {
+      const runPromise = (async () => {
+        const val = typeof saveFn === 'function' ? await saveFn() : { ok: true, contentKey: key };
+        if (Number(creditCost) > 0) {
+          if (typeof onQuotaCharge === 'function') {
             await onQuotaCharge({ kind: 'offload', contentKey: key, creditCost: Number(creditCost), byteWeight });
-          } catch {}
+          }
+          creditsCharged += Number(creditCost);
         }
+        if (key) {
+          offloadCache.set(key, val);
+          evictOldest(offloadCache);
+        }
+        return val;
+      })();
+      if (key) inflightOffload.set(key, runPromise);
+      try {
+        const val = await runPromise;
+        return { hit: false, value: val };
+      } finally {
+        if (key) inflightOffload.delete(key);
       }
-      return { hit: false, value: val };
     },
 
     async resolveSummary({
@@ -139,26 +162,43 @@ export function createPersistentThunkPool({
           value: summaryCache.get(key),
         };
       }
+      if (key && inflightSummary.has(key)) {
+        const val = await inflightSummary.get(key);
+        summaryHits += 1;
+        bytesSaved += Math.max(0, Number(byteWeight) || 0);
+        return {
+          hit: true,
+          creditCharged: 0,
+          value: val,
+        };
+      }
       summaryMisses += 1;
-      const val = typeof computeFn === 'function' ? await computeFn() : null;
-      if (key && val !== undefined && val !== null) {
-        summaryCache.set(key, val);
-        evictOldest(summaryCache);
-      }
       const charge = Number(creditCost) || 0;
-      if (charge > 0) {
-        creditsCharged += charge;
-        if (typeof onQuotaCharge === 'function') {
-          try {
+      const runPromise = (async () => {
+        const val = typeof computeFn === 'function' ? await computeFn() : null;
+        if (charge > 0) {
+          if (typeof onQuotaCharge === 'function') {
             await onQuotaCharge({ kind: 'compaction_summary', summaryKey: key, creditCost: charge, byteWeight, quotaSpec });
-          } catch {}
+          }
+          creditsCharged += charge;
         }
+        if (key && val !== undefined && val !== null) {
+          summaryCache.set(key, val);
+          evictOldest(summaryCache);
+        }
+        return val;
+      })();
+      if (key) inflightSummary.set(key, runPromise);
+      try {
+        const val = await runPromise;
+        return {
+          hit: false,
+          creditCharged: charge,
+          value: val,
+        };
+      } finally {
+        if (key) inflightSummary.delete(key);
       }
-      return {
-        hit: false,
-        creditCharged: charge,
-        value: val,
-      };
     },
 
     getStats() {

@@ -11,7 +11,6 @@
  * the policy floor before sizing untrusted & workspace compression pools.
  */
 export declare const COMA_VERSION = 1;
-export declare const DEFAULT_UNTRUSTED_SHARE_RATIO = 0.25;
 export declare const DEFAULT_UNTRUSTED_DYNAMIC_MAX_CHARS = 4000;
 export declare const COMPRESSION_PARTITIONS: Readonly<{
     readonly TRUSTED_POLICY: 'trusted_policy';

@@ -1,5 +1,5 @@
 // Dynamic Information-Flow Control (IFC) implementing the Fides model (arXiv:2505.23643).
-import { canonicalizeJson, randomHexToken, sha256HexAsync } from "./primitives.js";
+import { canonicalizeJson, randomHexToken } from "./primitives.js";
 import { inspectOutboundPayloadDlp, scrubSecretsFromText } from "./security-guard.js";
 const TEXT_ENCODER = new TextEncoder();
 /**
@@ -90,10 +90,10 @@ export function normalizeIntegrity(raw, fallback = 'trusted_internal') {
     const fb = String(fallback || 'trusted_internal').trim().toLowerCase();
     return INTEGRITY_ALIASES[fb] || (fb in INTEGRITY_RANK ? fb : 'trusted_internal');
 }
-export function confidentialityRank(level) {
+function confidentialityRank(level) {
     return CONFIDENTIALITY_RANK[normalizeConfidentiality(level)] ?? 1;
 }
-export function integrityRank(level) {
+function integrityRank(level) {
     return INTEGRITY_RANK[normalizeIntegrity(level)] ?? 3;
 }
 export function normalizeIfcLabel(raw = null, fallback = { confidentiality: 'internal', integrity: 'trusted_internal' }) {
@@ -134,10 +134,10 @@ export function joinIfcLabels(labels = [], fallback = { confidentiality: 'intern
     }
     return { confidentiality: conf, integrity: integ };
 }
-export function confidentialityLeq(sourceConf, maxConf) {
+function confidentialityLeq(sourceConf, maxConf) {
     return confidentialityRank(sourceConf) <= confidentialityRank(maxConf);
 }
-export function integrityGeq(sourceInt, requiredInt) {
+function integrityGeq(sourceInt, requiredInt) {
     return integrityRank(sourceInt) >= integrityRank(requiredInt);
 }
 export function flowsTo(sourceLabel = {}, sinkPolicy = {}) {
@@ -843,8 +843,5 @@ export function evaluateIfcToolFlow({ toolName = '', args = {}, effectClasses = 
             ifcDecision,
         }),
     };
-}
-export async function computeIfcLabelDigestSha256Async(label = {}) {
-    return sha256HexAsync(canonicalizeJson(normalizeIfcLabel(label)));
 }
 //# sourceMappingURL=security-ifc.js.map

@@ -1,15 +1,6 @@
 // Dual-hypergraph misconception index linking concept hyperedges to recurring error patterns and web traps.
 
-export type ErrorCategory =
-  | 'Conceptual'
-  | 'Calculation'
-  | 'Reading'
-  | 'Formula'
-  | 'Time'
-  | 'Trap'
-  | 'Unknown'
-  | string;
-
+export type ErrorCategory = 'Conceptual' | 'Calculation' | 'Reading' | 'Formula' | 'Time' | 'Trap' | 'Unknown' | string;
 export type ConfidenceLevel = 'High' | 'Med' | 'Low' | 'Guess' | 'Unknown' | string;
 
 export interface ConceptHyperedge {
@@ -190,7 +181,7 @@ export function normalizeErrorCategory(raw: unknown): ErrorCategory {
   if (!s) return 'Unknown';
   if (/concept|gap|forgot|theory|logic|confus/.test(s)) return 'Conceptual';
   if (/calc|silly|careless|arith|sign|formula|equation|identity/.test(s)) return 'Calculation';
-  if (/read|misread|not\b|except|stem/.test(s)) return 'Reading';
+  if (/\b(?:read|misread|not|except|stem)\b/.test(s)) return 'Reading';
   if (/time|speed|rush|timeout|slow/.test(s)) return 'Time';
   if (/trap|distractor|close/.test(s)) return 'Trap';
   return String(raw).trim();
@@ -215,7 +206,9 @@ function confRank(conf: unknown): number {
 }
 
 function stripFencedCodeBlocks(raw: string): string {
-  return String(raw || '').replace(/```[\s\S]*?```/g, '');
+  return String(raw || '')
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/`[^`\n]+`/g, '');
 }
 
 export function parseTrackTagEntries(

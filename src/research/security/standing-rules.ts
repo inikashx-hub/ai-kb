@@ -41,16 +41,6 @@ export const HARD_BLOCK_CATEGORIES: HardBlockCategoryInfo[] = [
   },
 ];
 
-const HARD_BLOCK_CATEGORY_MAP = new Map<string, HardBlockCategoryInfo>(
-  HARD_BLOCK_CATEGORIES.map(c => [c.id, c])
-);
-
-export const STANDING_RULE_TTL_OPTIONS = [
-  { id: 'permanent', label: 'Permanent (until revoked)', ms: 0 },
-  { id: '24h', label: '24-hour lease', ms: 24 * 60 * 60 * 1000 },
-  { id: '7d', label: '7-day lease', ms: 7 * 24 * 60 * 60 * 1000 },
-];
-
 export const STANDING_RULE_PRESETS = [
   {
     id: 'preset-drive-notes',
@@ -108,7 +98,7 @@ const CREDENTIAL_SELECTOR_RE = /(?:passw(?:or)?d|passwd|pwd|cvv|cvc|otp|2fa|mfa|
 const CREDENTIAL_ARG_KEY_RE = /^(?:password|passwd|pwd|secret|api_?key|access_?token|refresh_?token|private_?key|otp|cvv|cvc|pin)$/i;
 
 const EXTERNAL_SEND_TOOL_RE = /(?:^|[_.:-])(send|email|mail|post|publish|reply|forward|broadcast|webhook|tweet|dm|notify_external|send_sms|send_message|post_message)(?:$|[_.:-])/i;
-const EXTERNAL_SEND_EXCLUDE_RE = /(?:create_draft|draft|list|search|read|get|fetch|extract)/i;
+const EXTERNAL_SEND_EXCLUDE_RE = /(?:^|[_.:-])(?:create_draft|draft|list|search|read|get|fetch|extract)(?:$|[_.:-])/i;
 
 function makeRuleId(prefix = 'sr') {
   return `${prefix}_${Date.now().toString(36)}_${randomHexToken(4)}`;
@@ -137,10 +127,6 @@ function collectArgEntries(val: any, prefix = '', out: ArgEntry[] = [], depth = 
     }
   }
   return out;
-}
-
-export function getHardBlockCategoryInfo(categoryId = '') {
-  return HARD_BLOCK_CATEGORY_MAP.get(String(categoryId || '').trim()) || null;
 }
 
 export interface HardBlockClassification {
@@ -397,7 +383,7 @@ export function normalizeStandingPredicates(raw: any = {}): StandingPredicates {
   return out;
 }
 
-export function formatStandingRuleScopeSummary(rule: any = {}) {
+function formatStandingRuleScopeSummary(rule: any = {}) {
   const parts: string[] = [];
   if (rule.connectorId) parts.push(`connector:${rule.connectorId}`);
   if (rule.workspaceSlot) parts.push(`slot:${rule.workspaceSlot}`);
@@ -417,7 +403,7 @@ export function formatStandingRuleScopeSummary(rule: any = {}) {
   return parts.join(' · ') || 'exact tool scope';
 }
 
-export function computeStandingRuleExpiryMs(ttlMode = 'permanent', nowMs = Date.now()) {
+function computeStandingRuleExpiryMs(ttlMode = 'permanent', nowMs = Date.now()) {
   const mode = String(ttlMode || 'permanent').trim().toLowerCase();
   if (mode === '24h') return nowMs + 24 * 60 * 60 * 1000;
   if (mode === '7d') return nowMs + 7 * 24 * 60 * 60 * 1000;
@@ -458,20 +444,38 @@ export function normalizeStandingRule(input: any = {}, nowMs = Date.now()): Stan
   const connectorId = String(raw.connectorId || raw.serverId || '').trim().slice(0, 64);
   const workspaceSlot = String(raw.workspaceSlot || raw.slot || '').trim().toLowerCase().slice(0, 32);
   const predicates = normalizeStandingPredicates(raw.predicates || {});
-  const ttlMode = ['permanent', '24h', '7d'].includes(String(raw.ttlMode || '').toLowerCase())
-    ? String(raw.ttlMode).toLowerCase()
-    : Number(raw.expiresAtMs || 0) > 0
-      ? '24h'
-      : 'permanent';
-  const expiresAtMs = raw.expiresAtMs !== undefined
-    ? (Number(raw.expiresAtMs) > 0 ? Math.trunc(Number(raw.expiresAtMs)) : 0)
-    : computeStandingRuleExpiryMs(ttlMode, nowMs);
+  const hasExplicitTtlMode = ['permanent', '24h', '7d'].includes(String(raw.ttlMode || '').toLowerCase());
+  const rawExpProvided = raw.expiresAtMs !== undefined && raw.expiresAtMs !== null && raw.expiresAtMs !== '';
+  let expiresAtMs: number;
+  let malformedExpiry = false;
+  if (rawExpProvided) {
+    const parsedExp = Number(raw.expiresAtMs);
+    if (Number.isFinite(parsedExp) && parsedExp > 0) {
+      expiresAtMs = Math.trunc(parsedExp);
+    } else if (parsedExp === 0 && (typeof raw.expiresAtMs === 'number' || String(raw.expiresAtMs).trim() === '0')) {
+      expiresAtMs = 0;
+    } else {
+      // Fail-closed: malformed, NaN, Infinity, or negative lease becomes immediately expired (never permanent).
+      expiresAtMs = Math.max(1, nowMs - 1);
+      malformedExpiry = true;
+    }
+  } else {
+    const defaultMode = hasExplicitTtlMode ? String(raw.ttlMode).toLowerCase() : 'permanent';
+    expiresAtMs = computeStandingRuleExpiryMs(defaultMode, nowMs);
+  }
+  const ttlMode = malformedExpiry
+    ? (hasExplicitTtlMode && String(raw.ttlMode).toLowerCase() !== 'permanent' ? String(raw.ttlMode).toLowerCase() : '24h')
+    : hasExplicitTtlMode
+      ? String(raw.ttlMode).toLowerCase()
+      : expiresAtMs > 0
+        ? '24h'
+        : 'permanent';
   const nowIso = new Date(nowMs).toISOString();
 
   const normalized: StandingRule = {
     id: String(raw.id || makeRuleId('sr')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48) || makeRuleId('sr'),
     label: String(raw.label || '').trim().slice(0, 140),
-    enabled: raw.enabled !== false && raw.enabled !== 0,
+    enabled: raw.enabled !== false && raw.enabled !== 0 && !malformedExpiry,
     source: ['promoted_from_hitl', 'rules_panel', 'preset'].includes(String(raw.source || ''))
       ? String(raw.source)
       : 'rules_panel',

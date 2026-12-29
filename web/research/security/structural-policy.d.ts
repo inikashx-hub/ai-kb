@@ -9,7 +9,6 @@
  */
 import { canonicalizeJson, sha256HexAsync } from './primitives.js';
 export { canonicalizeJson, sha256HexAsync };
-export declare const EFFECT_CLASSES: readonly string[];
 /**
  * Canonical SHA-256 digest of a tool invocation's normalized name and arguments.
  */

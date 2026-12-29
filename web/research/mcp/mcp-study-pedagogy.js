@@ -115,296 +115,106 @@ export function sanitizeSymbolLedgerEntry(raw, idx = 0) {
         ...(seriesId ? { seriesId } : {}),
     };
 }
+const LEDGER_DOMAIN_SPECS = [
+    {
+        match: params => params.some(p => p.key === 'markupPct' || p.key === 'discountPct'),
+        slots: [
+            ['sym-b0', 'B₀', 'slate', 'units', 'baseline', 0, false, 'series-base', () => 'Initial reference quantity before sequential percentage shifts'],
+            ['sym-r', 'r', 'blue', '%', 'rate', 1, true, undefined, () => 'First percentage markup (+r%) applied to B₀'],
+            ['sym-b1', 'B₁', 'teal', 'units', 'intermediate', 1, false, 'series-rise', () => 'Enlarged intermediate base B₀ × (1 + r/100)'],
+            ['sym-d', 'd', 'amber', '%', 'rate', 2, false, undefined, () => 'Second percentage reduction (−d%) acting on B₁'],
+            ['sym-b2', 'B₂', 'green', 'units', 'output', 3, false, 'series-drop', () => 'Final value B₁ × (1 − d/100) compared against B₀'],
+            ['sym-cross', '−r·d/100', 'rose', '% pts', 'cross_term', 3, true, undefined, () => 'Second-order cross-term causing net loss when r = d'],
+        ],
+    },
+    {
+        match: params => params.some(p => p.key === 'principal' || p.key === 'ratePct' || p.key === 'periods'),
+        slots: [
+            ['sym-p0', 'P₀', 'slate', '$', 'baseline', 0, false, 'series-base', c => (c ? `${c.label}: initial compounding principal` : 'Initial principal')],
+            ['sym-rate', 'r%', 'blue', '%', 'rate', 1, true, undefined, () => 'Periodic interest / growth rate applied to current balance'],
+            ['sym-p1', 'P₁', 'teal', '$', 'intermediate', 1, false, 'series-rise', c => (c ? `${c.label}: balance after 1 compounding step P₀·(1+r)` : 'First-period balance')],
+            ['sym-periods', 't', 'amber', 'yr', 'parameter', 2, false, undefined, c => (c ? `${c.label}: compounding exponent` : 'Number of compounding periods')],
+            ['sym-pt', 'Pₜ', 'green', '$', 'output', 3, false, 'series-drop', c => (c ? `${c.label}: terminal compounded balance P₀·(1+r)^t` : 'Terminal balance')],
+        ],
+    },
+    {
+        match: params => params.some(p => p.key === 'lr' || p.key === 'x0'),
+        slots: [
+            ['sym-x0', 'x₀', 'slate', 'units', 'baseline', 0, false, 'series-base', c => (c ? `${c.label}: initial iterate before gradient steps` : 'Initial iterate')],
+            ['sym-grad', '∇L', 'blue', 'slope', 'rate', 1, true, undefined, () => 'Local derivative / slope guiding descent direction'],
+            ['sym-x1', 'x₁', 'teal', 'units', 'intermediate', 1, false, 'series-rise', c => (c ? `${c.label}: updated iterate x₀ − η·∇L(x₀)` : 'Next iterate')],
+            ['sym-lr', 'η', 'amber', 'step', 'parameter', 2, false, undefined, c => (c ? `${c.label}: learning rate step size` : 'Learning rate')],
+            ['sym-loss', 'L(x)', 'green', 'loss', 'output', 3, false, 'series-drop', c => (c ? `${c.label}: converged objective loss` : 'Final loss')],
+        ],
+    },
+    {
+        match: params => params.some(p => p.key === 'length') && params.some(p => p.key === 'target'),
+        slots: [
+            ['sym-n', 'n', 'slate', 'items', 'baseline', 0, false, 'series-base', c => (c ? `${c.label}: sorted search span [lo, hi]` : 'Sorted array length')],
+            ['sym-mid', 'mid', 'teal', 'idx', 'intermediate', 1, false, 'series-rise', c => (c ? `${c.label}: midpoint probe bisecting candidate interval` : 'Midpoint index')],
+            ['sym-tgt', 'tgt', 'amber', 'val', 'parameter', 2, false, undefined, c => (c ? `${c.label}: searched target key` : 'Target key')],
+            ['sym-probes', '⌈log₂n⌉', 'green', 'probes', 'output', 3, false, 'series-drop', c => (c ? `${c.label}: worst-case probe count` : 'Max probes')],
+        ],
+    },
+];
+function buildEntryFromOverrides(id, symbol, meaning, colorToken, colorHex, units, role, conceptId, seriesId) {
+    return {
+        id,
+        symbol,
+        meaning,
+        colorToken,
+        colorHex,
+        units,
+        role,
+        ...(conceptId ? { conceptId } : {}),
+        ...(seriesId ? { seriesId } : {}),
+    };
+}
 export function buildSymbolLedgerForTopic(input) {
     const params = Array.isArray(input.parameters) ? input.parameters : [];
     const concepts = Array.isArray(input.concepts) ? input.concepts : [];
-    const isSuccessivePct = params.some(p => p.key === 'markupPct' || p.key === 'discountPct');
-    const isCompoundGrowth = params.some(p => p.key === 'principal' || p.key === 'ratePct' || p.key === 'periods');
-    const isGradientDescent = params.some(p => p.key === 'lr' || p.key === 'x0');
-    const isBinarySearch = params.some(p => p.key === 'length') && params.some(p => p.key === 'target');
-    const resolveConceptOverride = (c, fallbackSymbol, fallbackToken, fallbackUnits) => {
-        const token = c?.colorToken && STUDY_COLOR_TOKENS.includes(c.colorToken) ? c.colorToken : fallbackToken;
-        const resolved = resolveColorHex(token);
+    const chain = [concepts[0]];
+    for (let i = 1; i < 4; i += 1)
+        chain.push(concepts[i] || chain[i - 1]);
+    const resolveOverride = (c, fbSym, fbTok, fbUnits) => {
+        const resolved = resolveColorHex(c?.colorToken && STUDY_COLOR_TOKENS.includes(c.colorToken) ? c.colorToken : fbTok);
         return {
-            symbol: cleanPedStr(c?.symbol || fallbackSymbol, 24) || fallbackSymbol,
+            symbol: cleanPedStr(c?.symbol || fbSym, 24) || fbSym,
             colorToken: resolved.colorToken,
             colorHex: resolved.colorHex,
-            units: cleanPedStr(c?.units || fallbackUnits, 32) || fallbackUnits,
+            units: cleanPedStr(c?.units || fbUnits, 32) || fbUnits,
         };
     };
-    if (isSuccessivePct) {
-        const c0 = concepts[0];
-        const c1 = concepts[1] || c0;
-        const c2 = concepts[2] || c1;
-        const c3 = concepts[3] || c2;
-        const o0 = resolveConceptOverride(c0, 'B₀', 'slate', 'units');
-        const o1 = resolveConceptOverride(c1, 'B₁', 'teal', 'units');
-        const o2 = resolveConceptOverride(c2, 'd', 'amber', '%');
-        const o3 = resolveConceptOverride(c3, 'B₂', 'green', 'units');
-        return [
-            {
-                id: 'sym-b0',
-                symbol: o0.symbol,
-                meaning: 'Initial reference quantity before sequential percentage shifts',
-                colorToken: o0.colorToken,
-                colorHex: o0.colorHex,
-                units: o0.units,
-                role: 'baseline',
-                conceptId: c0?.id || 'base',
-                seriesId: 'series-base',
-            },
-            {
-                id: 'sym-r',
-                symbol: 'r',
-                meaning: 'First percentage markup (+r%) applied to B₀',
-                colorToken: 'blue',
-                colorHex: SYMBOL_COLOR_PALETTE.blue.hex,
-                units: '%',
-                role: 'rate',
-                conceptId: c1?.id || c0?.id || 'base',
-            },
-            {
-                id: 'sym-b1',
-                symbol: o1.symbol === o0.symbol ? 'B₁' : o1.symbol,
-                meaning: 'Enlarged intermediate base B₀ × (1 + r/100)',
-                colorToken: o1.colorToken,
-                colorHex: o1.colorHex,
-                units: o1.units,
-                role: 'intermediate',
-                conceptId: c1?.id || c0?.id || 'base',
-                seriesId: 'series-rise',
-            },
-            {
-                id: 'sym-d',
-                symbol: o2.symbol === o1.symbol ? 'd' : o2.symbol,
-                meaning: 'Second percentage reduction (−d%) acting on B₁',
-                colorToken: o2.colorToken,
-                colorHex: o2.colorHex,
-                units: o2.units,
-                role: 'rate',
-                conceptId: c2?.id || c1?.id || 'base',
-            },
-            {
-                id: 'sym-b2',
-                symbol: o3.symbol === o2.symbol ? 'B₂' : o3.symbol,
-                meaning: 'Final value B₁ × (1 − d/100) compared against B₀',
-                colorToken: o3.colorToken,
-                colorHex: o3.colorHex,
-                units: o3.units,
-                role: 'output',
-                conceptId: c3?.id || c2?.id || 'base',
-                seriesId: 'series-drop',
-            },
-            {
-                id: 'sym-cross',
-                symbol: '−r·d/100',
-                meaning: 'Second-order cross-term causing net loss when r = d',
-                colorToken: 'rose',
-                colorHex: SYMBOL_COLOR_PALETTE.rose.hex,
-                units: '% pts',
-                role: 'cross_term',
-                conceptId: c3?.id || c2?.id || 'base',
-            },
-        ];
-    }
-    const c0 = concepts[0];
-    const c1 = concepts[1] || c0;
-    const c2 = concepts[2] || c1;
-    const c3 = concepts[3] || c2;
-    if (isCompoundGrowth) {
-        const o0 = resolveConceptOverride(c0, 'P₀', 'slate', '$');
-        const o1 = resolveConceptOverride(c1, 'P₁', 'teal', '$');
-        const o2 = resolveConceptOverride(c2, 't', 'amber', 'yr');
-        const o3 = resolveConceptOverride(c3, 'Pₜ', 'green', '$');
-        return [
-            {
-                id: 'sym-p0',
-                symbol: o0.symbol,
-                meaning: c0 ? `${c0.label}: initial compounding principal` : 'Initial principal',
-                colorToken: o0.colorToken,
-                colorHex: o0.colorHex,
-                units: o0.units,
-                role: 'baseline',
-                conceptId: c0?.id,
-                seriesId: 'series-base',
-            },
-            {
-                id: 'sym-rate',
-                symbol: 'r%',
-                meaning: 'Periodic interest / growth rate applied to current balance',
-                colorToken: 'blue',
-                colorHex: SYMBOL_COLOR_PALETTE.blue.hex,
-                units: '%',
-                role: 'rate',
-                conceptId: c1?.id,
-            },
-            {
-                id: 'sym-p1',
-                symbol: o1.symbol === o0.symbol ? 'P₁' : o1.symbol,
-                meaning: c1 ? `${c1.label}: balance after 1 compounding step P₀·(1+r)` : 'First-period balance',
-                colorToken: o1.colorToken,
-                colorHex: o1.colorHex,
-                units: o1.units,
-                role: 'intermediate',
-                conceptId: c1?.id,
-                seriesId: 'series-rise',
-            },
-            {
-                id: 'sym-periods',
-                symbol: o2.symbol === o1.symbol ? 't' : o2.symbol,
-                meaning: c2 ? `${c2.label}: compounding exponent` : 'Number of compounding periods',
-                colorToken: o2.colorToken,
-                colorHex: o2.colorHex,
-                units: o2.units,
-                role: 'parameter',
-                conceptId: c2?.id,
-            },
-            {
-                id: 'sym-pt',
-                symbol: o3.symbol === o2.symbol ? 'Pₜ' : o3.symbol,
-                meaning: c3 ? `${c3.label}: terminal compounded balance P₀·(1+r)^t` : 'Terminal balance',
-                colorToken: o3.colorToken,
-                colorHex: o3.colorHex,
-                units: o3.units,
-                role: 'output',
-                conceptId: c3?.id,
-                seriesId: 'series-drop',
-            },
-        ];
-    }
-    if (isGradientDescent) {
-        const o0 = resolveConceptOverride(c0, 'x₀', 'slate', 'units');
-        const o1 = resolveConceptOverride(c1, 'x₁', 'teal', 'units');
-        const o2 = resolveConceptOverride(c2, 'η', 'amber', 'step');
-        const o3 = resolveConceptOverride(c3, 'L(x)', 'green', 'loss');
-        return [
-            {
-                id: 'sym-x0',
-                symbol: o0.symbol,
-                meaning: c0 ? `${c0.label}: initial iterate before gradient steps` : 'Initial iterate',
-                colorToken: o0.colorToken,
-                colorHex: o0.colorHex,
-                units: o0.units,
-                role: 'baseline',
-                conceptId: c0?.id,
-                seriesId: 'series-base',
-            },
-            {
-                id: 'sym-grad',
-                symbol: '∇L',
-                meaning: 'Local derivative / slope guiding descent direction',
-                colorToken: 'blue',
-                colorHex: SYMBOL_COLOR_PALETTE.blue.hex,
-                units: 'slope',
-                role: 'rate',
-                conceptId: c1?.id,
-            },
-            {
-                id: 'sym-x1',
-                symbol: o1.symbol === o0.symbol ? 'x₁' : o1.symbol,
-                meaning: c1 ? `${c1.label}: updated iterate x₀ − η·∇L(x₀)` : 'Next iterate',
-                colorToken: o1.colorToken,
-                colorHex: o1.colorHex,
-                units: o1.units,
-                role: 'intermediate',
-                conceptId: c1?.id,
-                seriesId: 'series-rise',
-            },
-            {
-                id: 'sym-lr',
-                symbol: o2.symbol === o1.symbol ? 'η' : o2.symbol,
-                meaning: c2 ? `${c2.label}: learning rate step size` : 'Learning rate',
-                colorToken: o2.colorToken,
-                colorHex: o2.colorHex,
-                units: o2.units,
-                role: 'parameter',
-                conceptId: c2?.id,
-            },
-            {
-                id: 'sym-loss',
-                symbol: o3.symbol === o2.symbol ? 'L(x)' : o3.symbol,
-                meaning: c3 ? `${c3.label}: converged objective loss` : 'Final loss',
-                colorToken: o3.colorToken,
-                colorHex: o3.colorHex,
-                units: o3.units,
-                role: 'output',
-                conceptId: c3?.id,
-                seriesId: 'series-drop',
-            },
-        ];
-    }
-    if (isBinarySearch) {
-        const o0 = resolveConceptOverride(c0, 'n', 'slate', 'items');
-        const o1 = resolveConceptOverride(c1, 'mid', 'teal', 'idx');
-        const o2 = resolveConceptOverride(c2, 'tgt', 'amber', 'val');
-        const o3 = resolveConceptOverride(c3, '⌈log₂n⌉', 'green', 'probes');
-        return [
-            {
-                id: 'sym-n',
-                symbol: o0.symbol,
-                meaning: c0 ? `${c0.label}: sorted search span [lo, hi]` : 'Sorted array length',
-                colorToken: o0.colorToken,
-                colorHex: o0.colorHex,
-                units: o0.units,
-                role: 'baseline',
-                conceptId: c0?.id,
-                seriesId: 'series-base',
-            },
-            {
-                id: 'sym-mid',
-                symbol: o1.symbol === o0.symbol ? 'mid' : o1.symbol,
-                meaning: c1 ? `${c1.label}: midpoint probe bisecting candidate interval` : 'Midpoint index',
-                colorToken: o1.colorToken,
-                colorHex: o1.colorHex,
-                units: o1.units,
-                role: 'intermediate',
-                conceptId: c1?.id,
-                seriesId: 'series-rise',
-            },
-            {
-                id: 'sym-tgt',
-                symbol: o2.symbol === o1.symbol ? 'tgt' : o2.symbol,
-                meaning: c2 ? `${c2.label}: searched target key` : 'Target key',
-                colorToken: o2.colorToken,
-                colorHex: o2.colorHex,
-                units: o2.units,
-                role: 'parameter',
-                conceptId: c2?.id,
-            },
-            {
-                id: 'sym-probes',
-                symbol: o3.symbol === o2.symbol ? '⌈log₂n⌉' : o3.symbol,
-                meaning: c3 ? `${c3.label}: worst-case probe count` : 'Max probes',
-                colorToken: o3.colorToken,
-                colorHex: o3.colorHex,
-                units: o3.units,
-                role: 'output',
-                conceptId: c3?.id,
-                seriesId: 'series-drop',
-            },
-        ];
+    const domainSpec = LEDGER_DOMAIN_SPECS.find(s => s.match(params));
+    if (domainSpec) {
+        const out = [];
+        const seenSyms = [];
+        for (const [id, fbSym, fbTok, fbUnits, role, cIdx, fixed, seriesId, describe] of domainSpec.slots) {
+            const c = chain[cIdx];
+            const ov = fixed
+                ? { symbol: fbSym, ...resolveColorHex(fbTok), units: fbUnits }
+                : resolveOverride(c, fbSym, fbTok, fbUnits);
+            const prev = seenSyms[seenSyms.length - 1];
+            const symbol = !fixed && prev && ov.symbol === prev ? fbSym : ov.symbol;
+            seenSyms.push(symbol);
+            const fallbackCid = domainSpec === LEDGER_DOMAIN_SPECS[0] ? (c?.id || 'base') : c?.id;
+            out.push(buildEntryFromOverrides(id, symbol, describe(c, seenSyms), ov.colorToken, ov.colorHex, ov.units, role, fallbackCid, seriesId));
+        }
+        return out;
     }
     const p0 = params[0];
     const p1 = params[1];
     const kSymbol = p0 ? cleanPedStr(p0.key.slice(0, 8), 16) : 'k';
     const bSymbol = p1 ? cleanPedStr(p1.key.slice(0, 8), 16) : 'b';
-    const g0 = resolveConceptOverride(c0, 'x₀', 'slate', 'units');
-    const g1 = resolveConceptOverride(c1, 'y₁', 'teal', 'units');
-    const g2 = resolveConceptOverride(c2, bSymbol === g1.symbol ? 'b' : bSymbol, 'amber', p1?.unit || 'units');
-    const g3 = resolveConceptOverride(c3, 'y', 'green', 'units');
+    const g0 = resolveOverride(chain[0], 'x₀', 'slate', 'units');
+    const g1 = resolveOverride(chain[1], 'y₁', 'teal', 'units');
+    const g2 = resolveOverride(chain[2], bSymbol === g1.symbol ? 'b' : bSymbol, 'amber', p1?.unit || 'units');
+    const g3 = resolveOverride(chain[3], 'y', 'green', 'units');
     const used = new Set([g0.symbol.toLowerCase()]);
     const uniq = (cand, fallback) => {
-        const k = cand.toLowerCase();
-        if (!used.has(k)) {
-            used.add(k);
-            return cand;
-        }
-        let out = fallback;
-        let suffix = 2;
-        while (used.has(out.toLowerCase())) {
+        let out = used.has(cand.toLowerCase()) ? fallback : cand;
+        for (let suffix = 2; used.has(out.toLowerCase()); suffix += 1)
             out = `${fallback}${suffix}`;
-            suffix += 1;
-        }
         used.add(out.toLowerCase());
         return out;
     };
@@ -413,73 +223,23 @@ export function buildSymbolLedgerForTopic(input) {
     const symB = uniq(g2.symbol, 'b');
     const symY = uniq(g3.symbol, 'y');
     return [
-        {
-            id: 'sym-x',
-            symbol: g0.symbol,
-            meaning: c0 ? `${c0.label}: fixed baseline probe input` : 'Baseline input anchor',
-            colorToken: g0.colorToken,
-            colorHex: g0.colorHex,
-            units: g0.units,
-            role: 'baseline',
-            conceptId: c0?.id,
-            seriesId: 'series-base',
-        },
-        {
-            id: 'sym-k',
-            symbol: symK,
-            meaning: p0 ? `${p0.label} scaling parameter` : 'Primary scaling factor',
-            colorToken: 'blue',
-            colorHex: SYMBOL_COLOR_PALETTE.blue.hex,
-            units: cleanPedStr(p0?.unit || 'multiplier', 24) || 'multiplier',
-            role: 'parameter',
-            conceptId: c1?.id,
-        },
-        {
-            id: 'sym-y1',
-            symbol: symY1,
-            meaning: c1 ? `${c1.label}: scaled intermediate state (${symK}·${g0.symbol})` : 'Scaled intermediate output',
-            colorToken: g1.colorToken,
-            colorHex: g1.colorHex,
-            units: g1.units,
-            role: 'intermediate',
-            conceptId: c1?.id,
-            seriesId: 'series-rise',
-        },
-        {
-            id: 'sym-b',
-            symbol: symB,
-            meaning: p1 ? `${p1.label} additive boundary offset` : 'Additive boundary term',
-            colorToken: g2.colorToken,
-            colorHex: g2.colorHex,
-            units: g2.units,
-            role: 'parameter',
-            conceptId: c2?.id,
-        },
-        {
-            id: 'sym-y',
-            symbol: symY,
-            meaning: c3 ? `${c3.label}: final transformed output` : 'Final model output',
-            colorToken: g3.colorToken,
-            colorHex: g3.colorHex,
-            units: g3.units,
-            role: 'output',
-            conceptId: c3?.id,
-            seriesId: 'series-drop',
-        },
+        buildEntryFromOverrides('sym-x', g0.symbol, chain[0] ? `${chain[0].label}: fixed baseline probe input` : 'Baseline input anchor', g0.colorToken, g0.colorHex, g0.units, 'baseline', chain[0]?.id, 'series-base'),
+        buildEntryFromOverrides('sym-k', symK, p0 ? `${p0.label} scaling parameter` : 'Primary scaling factor', 'blue', SYMBOL_COLOR_PALETTE.blue.hex, cleanPedStr(p0?.unit || 'multiplier', 24) || 'multiplier', 'parameter', chain[1]?.id),
+        buildEntryFromOverrides('sym-y1', symY1, chain[1] ? `${chain[1].label}: scaled intermediate state (${symK}·${g0.symbol})` : 'Scaled intermediate output', g1.colorToken, g1.colorHex, g1.units, 'intermediate', chain[1]?.id, 'series-rise'),
+        buildEntryFromOverrides('sym-b', symB, p1 ? `${p1.label} additive boundary offset` : 'Additive boundary term', g2.colorToken, g2.colorHex, g2.units, 'parameter', chain[2]?.id),
+        buildEntryFromOverrides('sym-y', symY, chain[3] ? `${chain[3].label}: final transformed output` : 'Final model output', g3.colorToken, g3.colorHex, g3.units, 'output', chain[3]?.id, 'series-drop'),
     ];
 }
 export function buildPedagogyPlan(input) {
     const concepts = Array.isArray(input.concepts) ? input.concepts : [];
-    const prereqOrder = concepts.map(c => c.id);
     const symbolPreview = input.symbolLedger
         .slice(0, 4)
         .map(e => `${e.symbol} (${SYMBOL_COLOR_PALETTE[e.colorToken].label}/${e.units})`)
         .join(', ');
     return {
         plannedBeforeRender: true,
-        learningObjective: cleanPedStr(input.learningObjective ||
-            `Build notation-consistent intuition for ${input.topic} before formal answer verification.`, 220) || `Master ${input.topic} using locked symbol notation.`,
-        prereqOrder,
+        learningObjective: cleanPedStr(input.learningObjective || `Build notation-consistent intuition for ${input.topic} before formal answer verification.`, 220) || `Master ${input.topic} using locked symbol notation.`,
+        prereqOrder: concepts.map(c => c.id),
         antiAnswerLeakGuard: true,
         ledgerVersion: Math.max(1, Math.trunc(Number(input.ledgerVersion || 1))),
         notationRule: symbolPreview
@@ -510,9 +270,8 @@ export function validateSymbolLedger(rawLedger) {
             errors.push(`symbolLedger[${idx}].symbol is required.`);
         else {
             const symKey = symbol.toLowerCase();
-            if (seenSymbols.has(symKey)) {
+            if (seenSymbols.has(symKey))
                 errors.push(`symbolLedger[${idx}].symbol "${symbol}" duplicates an existing ledger symbol.`);
-            }
             seenSymbols.add(symKey);
         }
         if (!meaning)
@@ -530,139 +289,73 @@ export function validateSymbolLedger(rawLedger) {
 }
 export function checkSymbolLedgerConsistency(input) {
     const ledger = Array.isArray(input.symbolLedger) ? input.symbolLedger : [];
-    const issues = [];
     if (!ledger.length) {
         return {
             ok: false,
             coveragePct: 0,
             repairedCount: 0,
-            issues: [
-                {
-                    code: 'empty_ledger',
-                    severity: 'error',
-                    entityRef: 'symbolLedger',
-                    message: 'Symbol Ledger has not been generated yet before rendering.',
-                },
-            ],
+            issues: [{ code: 'empty_ledger', severity: 'error', entityRef: 'symbolLedger', message: 'Symbol Ledger has not been generated yet before rendering.' }],
         };
     }
+    const issues = [];
     const seen = new Set();
     const byConcept = new Map();
     const bySeries = new Map();
+    const pushIssue = (code, severity, entityRef, message) => {
+        issues.push({ code, severity, entityRef, message });
+    };
     for (const entry of ledger) {
         const key = entry.symbol.toLowerCase();
-        if (seen.has(key)) {
-            issues.push({
-                code: 'duplicate_symbol',
-                severity: 'error',
-                entityRef: entry.id,
-                message: `Duplicate ledger symbol "${entry.symbol}" causes ambiguous notation.`,
-            });
-        }
+        if (seen.has(key))
+            pushIssue('duplicate_symbol', 'error', entry.id, `Duplicate ledger symbol "${entry.symbol}" causes ambiguous notation.`);
         seen.add(key);
         if (!STUDY_COLOR_TOKENS.includes(entry.colorToken)) {
-            issues.push({
-                code: 'invalid_color_token',
-                severity: 'error',
-                entityRef: entry.id,
-                message: `Symbol "${entry.symbol}" has invalid colorToken "${entry.colorToken}".`,
-            });
+            pushIssue('invalid_color_token', 'error', entry.id, `Symbol "${entry.symbol}" has invalid colorToken "${entry.colorToken}".`);
         }
         else if (entry.colorHex.toLowerCase() !== SYMBOL_COLOR_PALETTE[entry.colorToken].hex.toLowerCase()) {
-            issues.push({
-                code: 'color_hex_mismatch',
-                severity: 'warning',
-                entityRef: entry.id,
-                message: `Symbol "${entry.symbol}" hex ${entry.colorHex} differs from canonical ${entry.colorToken}.`,
-            });
+            pushIssue('color_hex_mismatch', 'warning', entry.id, `Symbol "${entry.symbol}" hex ${entry.colorHex} differs from canonical ${entry.colorToken}.`);
         }
-        if (!cleanPedStr(entry.units, 32)) {
-            issues.push({
-                code: 'missing_units',
-                severity: 'warning',
-                entityRef: entry.id,
-                message: `Symbol "${entry.symbol}" is missing explicit units.`,
-            });
-        }
-        if (entry.conceptId && !byConcept.has(entry.conceptId)) {
+        if (!cleanPedStr(entry.units, 32))
+            pushIssue('missing_units', 'warning', entry.id, `Symbol "${entry.symbol}" is missing explicit units.`);
+        if (entry.conceptId && !byConcept.has(entry.conceptId))
             byConcept.set(entry.conceptId, entry);
-        }
-        if (entry.seriesId && !bySeries.has(entry.seriesId)) {
+        if (entry.seriesId && !bySeries.has(entry.seriesId))
             bySeries.set(entry.seriesId, entry);
-        }
     }
-    const concepts = Array.isArray(input.concepts) ? input.concepts : [];
     let matchedCount = 0;
     let totalChecks = 0;
-    for (const c of concepts) {
+    const checkBoundEntity = (kind, entityRef, displayName, matched, colorHex) => {
         totalChecks += 1;
-        const matched = byConcept.get(c.id) ||
-            (c.symbol ? ledger.find(l => l.symbol.toLowerCase() === c.symbol?.toLowerCase()) : undefined);
-        if (matched) {
-            matchedCount += 1;
-            if (c.colorHex && c.colorHex.toLowerCase() !== matched.colorHex.toLowerCase()) {
-                issues.push({
-                    code: 'color_hex_mismatch',
-                    severity: 'warning',
-                    entityRef: `concept:${c.id}`,
-                    message: `Concept "${c.label}" color ${c.colorHex} drifted from ledger symbol "${matched.symbol}" (${matched.colorHex}).`,
-                });
-            }
+        if (!matched) {
+            pushIssue('unregistered_concept_symbol', 'warning', entityRef, `${kind} "${displayName}" is not bound to a registered Symbol Ledger token.`);
+            return;
         }
-        else {
-            issues.push({
-                code: 'unregistered_concept_symbol',
-                severity: 'warning',
-                entityRef: `concept:${c.id}`,
-                message: `Concept "${c.label}" is not bound to a registered Symbol Ledger token.`,
-            });
+        matchedCount += 1;
+        if (colorHex && colorHex.toLowerCase() !== matched.colorHex.toLowerCase()) {
+            pushIssue('color_hex_mismatch', 'warning', entityRef, `${kind} "${displayName}" color ${colorHex} drifted from ledger symbol "${matched.symbol}" (${matched.colorHex}).`);
         }
+    };
+    for (const c of Array.isArray(input.concepts) ? input.concepts : []) {
+        const matched = byConcept.get(c.id) || (c.symbol ? ledger.find(l => l.symbol.toLowerCase() === c.symbol?.toLowerCase()) : undefined);
+        checkBoundEntity('Concept', `concept:${c.id}`, c.label, matched, c.colorHex);
     }
-    const series = Array.isArray(input.chartSeries) ? input.chartSeries : [];
-    for (const s of series) {
+    for (const s of Array.isArray(input.chartSeries) ? input.chartSeries : []) {
         totalChecks += 1;
         const matched = bySeries.get(s.id);
         if (matched) {
             matchedCount += 1;
             if (s.color && s.color.toLowerCase() !== matched.colorHex.toLowerCase()) {
-                issues.push({
-                    code: 'series_color_drift',
-                    severity: 'warning',
-                    entityRef: `series:${s.id}`,
-                    message: `Chart series "${s.label}" color ${s.color} differs from ledger token ${matched.colorHex}.`,
-                });
+                pushIssue('series_color_drift', 'warning', `series:${s.id}`, `Chart series "${s.label}" color ${s.color} differs from ledger token ${matched.colorHex}.`);
             }
         }
     }
-    const steps = Array.isArray(input.steps) ? input.steps : [];
-    for (const st of steps) {
-        totalChecks += 1;
-        const matched = (st.conceptId ? byConcept.get(st.conceptId) : undefined) ||
-            (st.symbol ? ledger.find(l => l.symbol.toLowerCase() === st.symbol?.toLowerCase()) : undefined);
-        if (matched) {
-            matchedCount += 1;
-            if (st.colorHex && st.colorHex.toLowerCase() !== matched.colorHex.toLowerCase()) {
-                issues.push({
-                    code: 'color_hex_mismatch',
-                    severity: 'warning',
-                    entityRef: `step:${st.id}`,
-                    message: `Step "${st.title || st.id}" color ${st.colorHex} drifted from ledger symbol "${matched.symbol}" (${matched.colorHex}).`,
-                });
-            }
-        }
-        else {
-            issues.push({
-                code: 'unregistered_concept_symbol',
-                severity: 'warning',
-                entityRef: `step:${st.id}`,
-                message: `Step "${st.title || st.id}" is not bound to a registered Symbol Ledger token.`,
-            });
-        }
+    for (const st of Array.isArray(input.steps) ? input.steps : []) {
+        const matched = (st.conceptId ? byConcept.get(st.conceptId) : undefined) || (st.symbol ? ledger.find(l => l.symbol.toLowerCase() === st.symbol?.toLowerCase()) : undefined);
+        checkBoundEntity('Step', `step:${st.id}`, st.title || st.id, matched, st.colorHex);
     }
     const coveragePct = totalChecks > 0 ? Math.round((matchedCount / totalChecks) * 100) : 100;
-    const hasErrors = issues.some(i => i.severity === 'error');
     return {
-        ok: !hasErrors && issues.length === 0,
+        ok: !issues.some(i => i.severity === 'error') && issues.length === 0,
         coveragePct,
         repairedCount: 0,
         issues,

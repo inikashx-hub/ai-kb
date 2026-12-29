@@ -412,6 +412,9 @@ export function createSyncAndChatRouteHandler({
         }, 409);
       }
       const entries = Array.isArray(body?.entries) ? body.entries : [];
+      if (entries.length > 2000) {
+        return jsonRes({ ok: false, error: "entries batch exceeds maximum limit of 2000" }, 400);
+      }
       const out = this.cavIndex.applyRemoteDelta(entries, {
         verifyProofs: body?.verifyProofs !== false,
         expectedRemoteRoot: String(body?.expectedRemoteRoot || ""),
@@ -428,8 +431,11 @@ export function createSyncAndChatRouteHandler({
       const key = String(url.searchParams.get("key") || "").trim();
       if (!key) return jsonRes({ error: "key query parameter is required" }, 400);
       const proof = this.cavIndex.getProof(namespace, key);
+      if (!proof?.ok) {
+        return jsonRes({ ok: false, error: "proof_not_found", proof }, 404);
+      }
       const verification = verifyCavMembershipProof(proof, proof.rootHash);
-      return jsonRes({ ok: true, proof, verification });
+      return jsonRes({ ok: Boolean(verification?.valid), proof, verification });
     }
 
     if (pathname === "/api/edge/sync/verify" && request.method === "POST") {

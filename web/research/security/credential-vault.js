@@ -6,8 +6,7 @@
 import { logSwallowed } from '../error-log.js';
 import { randomHexToken } from './primitives.js';
 export const CREDENTIAL_VAULT_META_KEY = 'credentialVaultEnc';
-export const CREDENTIAL_PROVIDERS = new Set(['builtin', 'onepassword']);
-export const CREDENTIAL_FIELD_TYPES = new Set(['username', 'password', 'totp']);
+const CREDENTIAL_FIELD_TYPES = new Set(['username', 'password', 'totp']);
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 export function extractOriginSafe(rawUrl = '') {
     const s = String(rawUrl || '').trim();
@@ -69,7 +68,7 @@ export function maskUsernameHint(rawUsername = '') {
     const prefix = clean.length <= 1 ? '' : clean.slice(0, Math.min(2, clean.length - 1));
     return `${prefix}***`.slice(0, 120);
 }
-export function decodeBase32Secret(rawSeed = '') {
+function decodeBase32Secret(rawSeed = '') {
     const clean = String(rawSeed || '')
         .toUpperCase()
         .replace(/[\s\-_]+/g, '')
@@ -162,7 +161,7 @@ export function createEmptyCredentialVault(nowMs = Date.now()) {
         entries: [],
     };
 }
-export function normalizeCredentialEntryInput(input = {}, { existing = null, nowMs = Date.now() } = {}) {
+function normalizeCredentialEntryInput(input = {}, { existing = null, nowMs = Date.now() } = {}) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
         return { ok: false, error: 'Credential entry object is required.' };
     }
@@ -369,23 +368,26 @@ export function buildCredentialFillToolResult({ ok = false, entry = null, origin
         totpGenerated: Boolean(totpGenerated),
     };
 }
+function sanitizeConnectOrigin(rawUrl, tag) {
+    if (!rawUrl)
+        return '';
+    try {
+        const u = new URL(rawUrl);
+        const isLocal = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+        if ((u.protocol === 'https:' || (u.protocol === 'http:' && isLocal)) && !u.username && !u.password) {
+            return u.origin;
+        }
+    }
+    catch (err) {
+        logSwallowed(tag, err);
+    }
+    return '';
+}
 export function parseOnePasswordConnectConfig(env = {}) {
     const rawHost = String(env?.OP_CONNECT_HOST || '').trim().replace(/\/+$/, '');
     const token = String(env?.OP_CONNECT_TOKEN || '').trim();
     const saToken = String(env?.OP_SERVICE_ACCOUNT_TOKEN || '').trim();
-    let validHost = '';
-    if (rawHost) {
-        try {
-            const u = new URL(rawHost);
-            const isLocal = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
-            if (u.protocol === 'https:' || (u.protocol === 'http:' && isLocal)) {
-                validHost = u.origin;
-            }
-        }
-        catch (err) {
-            logSwallowed('credential-vault:parseOnePasswordConnectConfig', err);
-        }
-    }
+    const validHost = sanitizeConnectOrigin(rawHost, 'credential-vault:parseOnePasswordConnectConfig');
     return {
         serviceAccountConfigured: Boolean(saToken),
         connectConfigured: Boolean(validHost && token),
@@ -397,18 +399,7 @@ async function connectApiFetchJson(host, token, apiPath, { fetchImpl = fetch, ti
     if (!host || !token) {
         throw new Error('1Password Connect server (OP_CONNECT_HOST / OP_CONNECT_TOKEN) is not configured.');
     }
-    let safeOrigin = '';
-    try {
-        const parsedHost = new URL(host);
-        const isLocal = parsedHost.hostname === 'localhost' || parsedHost.hostname === '127.0.0.1';
-        if (parsedHost.protocol === 'https:' || (parsedHost.protocol === 'http:' && isLocal)) {
-            if (!parsedHost.username && !parsedHost.password)
-                safeOrigin = parsedHost.origin;
-        }
-    }
-    catch (err) {
-        logSwallowed('credential-vault:connectApiFetchJson:host', err);
-    }
+    const safeOrigin = sanitizeConnectOrigin(host, 'credential-vault:connectApiFetchJson:host');
     if (!safeOrigin) {
         throw new Error('1Password Connect host must be a valid https:// URL (or http://localhost).');
     }
@@ -443,7 +434,7 @@ async function connectApiFetchJson(host, token, apiPath, { fetchImpl = fetch, ti
     }
     return data;
 }
-export async function listConnectVaults({ host = '', token = '', fetchImpl = fetch, } = {}) {
+async function listConnectVaults({ host = '', token = '', fetchImpl = fetch, } = {}) {
     const rows = await connectApiFetchJson(host, token, '/v1/vaults', { fetchImpl });
     return (Array.isArray(rows) ? rows : []).map((v) => ({
         id: String(v?.id || ''),
@@ -481,7 +472,7 @@ export async function listConnectItems({ host = '', token = '', vaultId = '', ma
     }
     return itemsOut;
 }
-export function extractCredentialsFromConnectItem(item = {}) {
+function extractCredentialsFromConnectItem(item = {}) {
     const fields = Array.isArray(item?.fields) ? item.fields : [];
     let username = '';
     let password = '';

@@ -8,8 +8,7 @@ import { logSwallowed } from '../error-log.js';
 import { randomHexToken } from './primitives.js';
 
 export const CREDENTIAL_VAULT_META_KEY = 'credentialVaultEnc';
-export const CREDENTIAL_PROVIDERS = new Set(['builtin', 'onepassword']);
-export const CREDENTIAL_FIELD_TYPES = new Set(['username', 'password', 'totp']);
+const CREDENTIAL_FIELD_TYPES = new Set(['username', 'password', 'totp']);
 
 export interface CredentialEntry {
   id: string;
@@ -121,7 +120,7 @@ export function maskUsernameHint(rawUsername = ''): string {
   return `${prefix}***`.slice(0, 120);
 }
 
-export function decodeBase32Secret(rawSeed = ''): Uint8Array | null {
+function decodeBase32Secret(rawSeed = ''): Uint8Array | null {
   const clean = String(rawSeed || '')
     .toUpperCase()
     .replace(/[\s\-_]+/g, '')
@@ -230,7 +229,7 @@ export function createEmptyCredentialVault(nowMs = Date.now()): CredentialVaultS
   };
 }
 
-export function normalizeCredentialEntryInput(
+function normalizeCredentialEntryInput(
   input: Record<string, any> = {},
   { existing = null, nowMs = Date.now() }: { existing?: Partial<CredentialEntry> | null; nowMs?: number } = {}
 ): { ok: boolean; error?: string; entry?: CredentialEntry } {
@@ -481,22 +480,25 @@ export function buildCredentialFillToolResult({
   };
 }
 
+function sanitizeConnectOrigin(rawUrl: string, tag: string): string {
+  if (!rawUrl) return '';
+  try {
+    const u = new URL(rawUrl);
+    const isLocal = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+    if ((u.protocol === 'https:' || (u.protocol === 'http:' && isLocal)) && !u.username && !u.password) {
+      return u.origin;
+    }
+  } catch (err) {
+    logSwallowed(tag, err);
+  }
+  return '';
+}
+
 export function parseOnePasswordConnectConfig(env: Record<string, any> = {}) {
   const rawHost = String(env?.OP_CONNECT_HOST || '').trim().replace(/\/+$/, '');
   const token = String(env?.OP_CONNECT_TOKEN || '').trim();
   const saToken = String(env?.OP_SERVICE_ACCOUNT_TOKEN || '').trim();
-  let validHost = '';
-  if (rawHost) {
-    try {
-      const u = new URL(rawHost);
-      const isLocal = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
-      if (u.protocol === 'https:' || (u.protocol === 'http:' && isLocal)) {
-        validHost = u.origin;
-      }
-    } catch (err) {
-      logSwallowed('credential-vault:parseOnePasswordConnectConfig', err);
-    }
-  }
+  const validHost = sanitizeConnectOrigin(rawHost, 'credential-vault:parseOnePasswordConnectConfig');
   return {
     serviceAccountConfigured: Boolean(saToken),
     connectConfigured: Boolean(validHost && token),
@@ -514,16 +516,7 @@ async function connectApiFetchJson(
   if (!host || !token) {
     throw new Error('1Password Connect server (OP_CONNECT_HOST / OP_CONNECT_TOKEN) is not configured.');
   }
-  let safeOrigin = '';
-  try {
-    const parsedHost = new URL(host);
-    const isLocal = parsedHost.hostname === 'localhost' || parsedHost.hostname === '127.0.0.1';
-    if (parsedHost.protocol === 'https:' || (parsedHost.protocol === 'http:' && isLocal)) {
-      if (!parsedHost.username && !parsedHost.password) safeOrigin = parsedHost.origin;
-    }
-  } catch (err) {
-    logSwallowed('credential-vault:connectApiFetchJson:host', err);
-  }
+  const safeOrigin = sanitizeConnectOrigin(host, 'credential-vault:connectApiFetchJson:host');
   if (!safeOrigin) {
     throw new Error('1Password Connect host must be a valid https:// URL (or http://localhost).');
   }
@@ -559,7 +552,7 @@ async function connectApiFetchJson(
   return data;
 }
 
-export async function listConnectVaults({
+async function listConnectVaults({
   host = '',
   token = '',
   fetchImpl = fetch,
@@ -613,7 +606,7 @@ export async function listConnectItems({
   return itemsOut;
 }
 
-export function extractCredentialsFromConnectItem(item: Record<string, any> = {}) {
+function extractCredentialsFromConnectItem(item: Record<string, any> = {}) {
   const fields = Array.isArray(item?.fields) ? item.fields : [];
   let username = '';
   let password = '';

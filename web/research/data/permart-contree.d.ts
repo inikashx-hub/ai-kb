@@ -72,6 +72,7 @@ export declare class PermArtTree<T = unknown> {
     maxHistoryEpochs: number;
     epoch: number;
     baseMap: Map<string, T>;
+    baseEpoch: number;
     epochs: PermArtEpoch<T>[];
     activeReaders: Map<number, number>;
     constructor({ deltaCap, maxHistoryEpochs }?: {

@@ -28,6 +28,7 @@ export interface HippoPprMeta {
     iterations: number;
     converged?: boolean;
     l1Delta?: number;
+    iterationsRun?: number;
     seedEntities?: string[];
     seedPassages?: string[];
     multiHopCount?: number;

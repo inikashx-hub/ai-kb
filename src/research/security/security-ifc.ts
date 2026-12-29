@@ -107,11 +107,11 @@ export function normalizeIntegrity(raw: unknown, fallback: IfcIntegrityLevel = '
   return INTEGRITY_ALIASES[fb] || (fb in INTEGRITY_RANK ? (fb as IfcIntegrityLevel) : 'trusted_internal');
 }
 
-export function confidentialityRank(level: unknown): number {
+function confidentialityRank(level: unknown): number {
   return CONFIDENTIALITY_RANK[normalizeConfidentiality(level)] ?? 1;
 }
 
-export function integrityRank(level: unknown): number {
+function integrityRank(level: unknown): number {
   return INTEGRITY_RANK[normalizeIntegrity(level)] ?? 3;
 }
 
@@ -219,11 +219,11 @@ export function joinIfcLabels(
   return { confidentiality: conf, integrity: integ };
 }
 
-export function confidentialityLeq(sourceConf: unknown, maxConf: unknown): boolean {
+function confidentialityLeq(sourceConf: unknown, maxConf: unknown): boolean {
   return confidentialityRank(sourceConf) <= confidentialityRank(maxConf);
 }
 
-export function integrityGeq(sourceInt: unknown, requiredInt: unknown): boolean {
+function integrityGeq(sourceInt: unknown, requiredInt: unknown): boolean {
   return integrityRank(sourceInt) >= integrityRank(requiredInt);
 }
 
@@ -985,8 +985,4 @@ export function evaluateIfcToolFlow({
       ifcDecision,
     }),
   };
-}
-
-export async function computeIfcLabelDigestSha256Async(label: unknown = {}): Promise<string> {
-  return sha256HexAsync(canonicalizeJson(normalizeIfcLabel(label)));
 }

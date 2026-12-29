@@ -1,0 +1,86 @@
+{
+  "phase": 20,
+  "gate": 2,
+  "status": "PASS",
+  "generatedAt": "2026-12-28T23:16:00-08:00",
+  "modules": [
+    "aerosketch",
+    "cav-skiplist",
+    "permart-contree",
+    "persistent-thunk",
+    "qbat",
+    "tiger-graph",
+    "transient-seq",
+    "hierarchy",
+    "hipporag-ppr",
+    "misconception-hypergraph"
+  ],
+  "wiredCallersHardened": [
+    "lib/edge-analytics-routes.mjs",
+    "workers/worker-workspace/lib/http-router-sync-and-chats.mjs",
+    "server-kb-tools.mjs"
+  ],
+  "gate1BugsClosed": {
+    "total": 17,
+    "p0": 1,
+    "p1": 8,
+    "p2": 8,
+    "remainingOpen": 0
+  },
+  "gate2FindingsClosed": [
+    {
+      "id": "G2-P0-1",
+      "severity": "P0",
+      "location": "src/research/data/cav-skiplist.ts:345-352",
+      "issue": "Empty catch {} silently swallowed corrupt payload_json rows and substituted null payloads during Merkle/integrity reads.",
+      "fix": "Replaced empty catch with explicit console.warn including namespace, entry key, and parse error message."
+    },
+    {
+      "id": "G2-P1-1",
+      "severity": "P1",
+      "location": "server-kb-tools.mjs:1578-1595",
+      "issue": "Uncaught PermArtTree evicted-epoch error crashed executeServerKbTool when callers passed a stale snapshotVersion.",
+      "fix": "Caught evicted-epoch errors and returned structured { toolResult: { ok: false, error: 'snapshot_epoch_evicted', message }, sources: [] }."
+    },
+    {
+      "id": "G2-P2-1",
+      "severity": "P2",
+      "location": "lib/edge-analytics-routes.mjs:285-291 & workers/worker-workspace/lib/http-router-sync-and-chats.mjs:415-417",
+      "issue": "Unbounded POST /sync/delta entries array allowed oversized batch payloads.",
+      "fix": "Rejected batches > 2000 entries with HTTP 400 matching GET /sync/delta limit cap."
+    },
+    {
+      "id": "G2-P2-2",
+      "severity": "P2",
+      "location": "lib/edge-analytics-routes.mjs:300-305 & workers/worker-workspace/lib/http-router-sync-and-chats.mjs:430-435",
+      "issue": "GET /sync/proof returned HTTP 200 with ok: true even when proof was missing or invalid.",
+      "fix": "Returned HTTP 404 with ok: false on missing proofs and ok: Boolean(verification?.valid) otherwise."
+    },
+    {
+      "id": "G2-P2-3",
+      "severity": "P2",
+      "location": "src/research/data/aerosketch.ts:378-382",
+      "issue": "In-memory AeroSketch stream cache had no upper bound on distinct streamKey entries.",
+      "fix": "Bounded in-memory cache to 128 entries (FIFO eviction); evicted streams remain durably readable from SQLite."
+    }
+  ],
+  "simplifyCleanup": {
+    "narrowedExports": [
+      "src/research/data/qbat.ts: QBAT_MODES (17 -> 16)",
+      "src/research/data/qbat.ts: QBAT_DEFAULT_TARGET_RECALL (16 -> 15)"
+    ],
+    "preservedTestUsedExports": [
+      "qbat.ts: resolveQbatPolicyForRole, solvePerformanceDpBudgets, solveConsistencyMinBudgets, fitQbatHeuristicFromSamples, runQbatCalibration, buildCalibrationSampleWorkload, evaluateQbatDrift",
+      "hierarchy.ts: RETRIEVAL_INTENT_PROFILES"
+    ]
+  },
+  "verification": {
+    "phase20Gate2Suite": "13/13 passed (scripts/audit-phase20-gate2.test.ts)",
+    "phase20DirectAndDataSuites": "52/52 passed (bucket2-data, data, hipporag-ppr, misconception-hypergraph, persistent-thunk-core, qbat-core, transient-seq-core, audit-phase20-gate1)",
+    "searchCoreSuite": "47/47 passed (tests/search-core.test.mjs)",
+    "workerWorkspaceSuite": "29/31 passed (all CAV/AeroSketch/Sync checks pass; 2 unrelated pre-existing failures: job cancel abortSeen and remote browser approval status)",
+    "smokePreflight": "passed (10/10 modules)",
+    "build": "passed (220 artifacts, 0 orphaned outputs, 52/207 research parity checks)",
+    "preExistingLintDrift": "silentReturnCatch: 56 > baseline 55 (+1); topSingletons: 116 > baseline 108 (+8)"
+  }
+}

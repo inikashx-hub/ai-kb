@@ -19,6 +19,7 @@ export class PermArtTree {
     maxHistoryEpochs;
     epoch;
     baseMap;
+    baseEpoch;
     epochs;
     activeReaders;
     constructor({ deltaCap = 8, maxHistoryEpochs = 64 } = {}) {
@@ -26,6 +27,7 @@ export class PermArtTree {
         this.maxHistoryEpochs = Math.max(4, Math.min(512, Number(maxHistoryEpochs) || 64));
         this.epoch = 0;
         this.baseMap = new Map();
+        this.baseEpoch = 0;
         this.epochs = [];
         this.activeReaders = new Map();
     }
@@ -64,6 +66,9 @@ export class PermArtTree {
         const snapEpoch = requestedEpoch !== null && requestedEpoch !== undefined && Number.isFinite(Number(requestedEpoch))
             ? Math.max(0, Math.min(this.epoch, Math.floor(Number(requestedEpoch))))
             : this.epoch;
+        if (snapEpoch < this.baseEpoch) {
+            throw new Error(`PermArtTree snapshot epoch ${snapEpoch} was evicted (min available epoch: ${this.baseEpoch})`);
+        }
         this.activeReaders.set(snapEpoch, (this.activeReaders.get(snapEpoch) || 0) + 1);
         const materialized = this._materializeMapAtEpoch(snapEpoch);
         let released = false;
@@ -125,6 +130,7 @@ export class PermArtTree {
         for (const ep of this.epochs) {
             if (pruneOldEpochs && (ep.epoch <= minPinnedEpoch || this.epochs.length - consolidated > this.maxHistoryEpochs)) {
                 applyOpsToMap(this.baseMap, ep.ops);
+                this.baseEpoch = Math.max(this.baseEpoch, ep.epoch);
                 consolidated += 1;
             }
             else {

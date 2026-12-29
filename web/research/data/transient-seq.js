@@ -73,14 +73,26 @@ export function snapshotThreadNodes(threadOrNodes = {}) {
         sideSeq: createPersistentSequence(rawSide.map((s) => (s && typeof s === 'object' ? { ...s } : s))),
     };
 }
+function cloneSnapshotItem(item) {
+    if (item === null || typeof item !== 'object')
+        return item;
+    if (Array.isArray(item))
+        return item.slice();
+    const proto = Object.getPrototypeOf(item);
+    if (proto === Object.prototype || proto === null) {
+        return { ...item };
+    }
+    return item;
+}
 export function createPersistentSequence(initialItems = []) {
-    const base = isPersistentSequence(initialItems)
+    const rawBase = isPersistentSequence(initialItems)
         ? initialItems.toArray()
         : isTransientSequence(initialItems)
             ? initialItems.toArray()
             : Array.isArray(initialItems)
                 ? initialItems.slice()
                 : Array.from(initialItems || []);
+    const base = rawBase.map(cloneSnapshotItem);
     const frozen = Object.freeze(base);
     const seq = {
         [PERSISTENT_TAG]: true,
@@ -217,6 +229,9 @@ export function createTransientSequence(initialItems = []) {
         },
         splice(start, deleteCount, ...items) {
             mutationsCount += 1;
+            if (arguments.length < 2 || (deleteCount === undefined && items.length === 0)) {
+                return buf.splice(start);
+            }
             return buf.splice(start, deleteCount, ...items);
         },
         slice(start, end) {

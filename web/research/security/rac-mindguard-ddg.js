@@ -1,6 +1,6 @@
 // MindGuard Decision Dependence Graph (DDG) metadata & output poisoning guard layered over RAC lineage.
 import { canonicalizeJson, sha256HexSync } from "./primitives.js";
-import { DDG_EXPLICIT_TOOL_REF_RE, DDG_POISON_PATTERNS, RAC_PRIVILEGE_TIERS, classifyRacToolNode, cleanStr, collectSchemaStringsForDdg, computeRacStateDigest, normalizeDecisionGraph, normalizeRacState, nowUs, recomputeDdgStats, } from "./rac-core.js";
+import { DDG_EXPLICIT_TOOL_REF_RE, DDG_POISON_PATTERNS, RAC_PRIVILEGE_TIERS, classifyRacToolNode, cleanStr, collectSchemaStringsForDdg, computeRacStateDigest, normalizeDecisionGraph, nowUs, recomputeDdgStats, verifyRacStateIntegrity, } from "./rac-core.js";
 export function analyzeMetadataForDdgPoisoning({ toolName = '', connectorId = '', description = '', inputSchema = null, definitionSha256 = '', etdiDriftDetected = false, etdiOAuthMismatch = false, extraSignals = [], } = {}) {
     const chunks = [
         String(description || '').slice(0, 3000),
@@ -70,7 +70,11 @@ export function analyzeTextForDdgPoisoning(text = '', extraSignals = []) {
 }
 export function recordDdgObservation(rawState, { kind = 'tool_output', toolName = '', connectorId = '', text = '', description = '', inputSchema = null, definitionSha256 = '', etdiDriftDetected = false, etdiOAuthMismatch = false, poisoned: explicitPoisoned, taintSignals = [], round = 0, timestampMs = Date.now(), } = {}) {
     const tStart = nowUs();
-    const state = normalizeRacState(rawState);
+    const integrity = verifyRacStateIntegrity(rawState ?? null);
+    if (rawState !== null && rawState !== undefined && !integrity.ok) {
+        throw new Error(integrity.reason || 'RAC fail-closed: cannot record DDG observation onto tampered or invalid lineage state.');
+    }
+    const state = integrity.state;
     const graph = normalizeDecisionGraph(state.decisionGraph);
     const seq = (graph.nodes[graph.nodes.length - 1]?.seq || 0) + 1;
     let digestSha256 = '';
@@ -135,7 +139,11 @@ export function recordDdgObservation(rawState, { kind = 'tool_output', toolName 
 }
 export function evaluateAndRecordDdgInvocation(rawState, { toolName = '', rawToolName = '', connectorId = '', accessLevel = 'read', args = {}, description = '', inputSchema = null, definitionSha256 = '', etdiDriftDetected = false, etdiOAuthMismatch = false, trustedOverride = false, singleCallApproved = false, racReanchor = false, round = 0, timestampMs = Date.now(), } = {}) {
     const tStart = nowUs();
-    const baseState = normalizeRacState(rawState);
+    const integrity = verifyRacStateIntegrity(rawState ?? null);
+    if (rawState !== null && rawState !== undefined && !integrity.ok) {
+        throw new Error(integrity.reason || 'RAC fail-closed: cannot evaluate DDG invocation onto tampered or invalid lineage state.');
+    }
+    const baseState = integrity.state;
     let graph = normalizeDecisionGraph(baseState.decisionGraph);
     const ts = Number(timestampMs || Date.now());
     const cleanTool = cleanStr(toolName || rawToolName || 'tool', 160);

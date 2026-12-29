@@ -14,17 +14,6 @@ import { evaluateIfcToolFlow } from './security-core.js';
 import { evaluateProgentToolCall, normalizeProgentPolicy } from './progent-policy.js';
 import { evaluateLibOsOperationAdmission } from './security-core.js';
 export { canonicalizeJson, sha256HexAsync };
-export const EFFECT_CLASSES = Object.freeze([
-    'read_only',
-    'workspace_write',
-    'file_write',
-    'process_exec',
-    'net_egress',
-    'credential_use',
-    'external_mutation',
-    'financial',
-    'destructive',
-]);
 /**
  * Canonical SHA-256 digest of a tool invocation's normalized name and arguments.
  */

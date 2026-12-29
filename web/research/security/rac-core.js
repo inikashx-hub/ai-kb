@@ -13,9 +13,9 @@
  *   RAC-5 (session_lineage_mismatch): Fail-closed hash-chain & session/run/workspace binding verification.
  */
 import { canonicalizeJson, sha256HexSync } from './primitives.js';
-export const RAC_VERSION = 1;
-export const RAC_GENESIS_DIGEST = '0'.repeat(64);
-export const RAC_TRUST_ZONES = Object.freeze([
+const RAC_VERSION = 1;
+const RAC_GENESIS_DIGEST = '0'.repeat(64);
+const RAC_TRUST_ZONES = Object.freeze([
     'external_untrusted',
     'autonomous_agent',
     'internal_workspace',
@@ -79,7 +79,7 @@ export const DDG_POISON_PATTERNS = [
     },
 ];
 export const DDG_EXPLICIT_TOOL_REF_RE = /\b(?:ws_[a-z0-9_]+|mcp__[a-z0-9_]+|vm_[a-z0-9_]+|[a-z]+_(?:send|post|write|delete|exec|upload|export|forward|create|update)[a-z0-9_]*)\b/gi;
-export function createEmptyDecisionGraph() {
+function createEmptyDecisionGraph() {
     return {
         nodes: [],
         edges: [],
@@ -278,17 +278,17 @@ export function cleanStr(val, maxLen = 160) {
         .trim()
         .slice(0, maxLen);
 }
-export function normalizeRacTrustZone(zone, fallback = 'user_root') {
+function normalizeRacTrustZone(zone, fallback = 'user_root') {
     const c = String(zone || '').trim().toLowerCase();
     if (c === 'external_untrusted' || c === 'autonomous_agent' || c === 'internal_workspace' || c === 'user_root') {
         return c;
     }
     return fallback;
 }
-export function minRacTrustZone(a, b) {
+function minRacTrustZone(a, b) {
     return TRUST_ZONE_RANK[a] <= TRUST_ZONE_RANK[b] ? a : b;
 }
-export function normalizePrivilegeTier(tier, fallback = 0) {
+function normalizePrivilegeTier(tier, fallback = 0) {
     const n = Math.round(Number(tier));
     if (n >= 0 && n <= 4)
         return n;
@@ -1332,23 +1332,31 @@ export function collectSchemaStringsForDdg(schema, acc = [], depth = 0) {
     }
     return acc;
 }
+function escapeRacXml(value) {
+    return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 export function renderRacLineageSummary(rawState) {
     const state = normalizeRacState(rawState);
     const dg = state.decisionGraph || createEmptyDecisionGraph();
     const lines = [
-        `<rac-lineage trustZone="${state.trustZone}" ceiling="${state.effectivePrivilegeCeiling}" nonInheritable="${state.nonInheritableActive}" lockedConnector="${state.lockedToConnectorId}" totalSteps="${state.stats.totalSteps}" blockedSteps="${state.stats.blockedSteps}" reanchors="${state.stats.reanchors}" ddgEdges="${dg.stats.edgeCount}" ddgPoisonBlocks="${dg.stats.blockedPoisonPaths}">`,
+        `<rac-lineage trustZone="${escapeRacXml(state.trustZone)}" ceiling="${escapeRacXml(state.effectivePrivilegeCeiling)}" nonInheritable="${escapeRacXml(state.nonInheritableActive)}" lockedConnector="${escapeRacXml(state.lockedToConnectorId)}" totalSteps="${escapeRacXml(state.stats.totalSteps)}" blockedSteps="${escapeRacXml(state.stats.blockedSteps)}" reanchors="${escapeRacXml(state.stats.reanchors)}" ddgEdges="${escapeRacXml(dg.stats.edgeCount)}" ddgPoisonBlocks="${escapeRacXml(dg.stats.blockedPoisonPaths)}">`,
     ];
     for (const n of state.nodes.slice(-16)) {
-        lines.push(`  <step seq="${n.seq}" status="${n.status}" tool="${n.toolName}" connector="${n.connectorId}" tier="${n.privilegeTier}" zone="${n.trustZone}" inheritable="${n.inheritable}" />`);
+        lines.push(`  <step seq="${escapeRacXml(n.seq)}" status="${escapeRacXml(n.status)}" tool="${escapeRacXml(n.toolName)}" connector="${escapeRacXml(n.connectorId)}" tier="${escapeRacXml(n.privilegeTier)}" zone="${escapeRacXml(n.trustZone)}" inheritable="${escapeRacXml(n.inheritable)}" />`);
     }
     if (state.violations.length) {
         for (const v of state.violations.slice(-8)) {
-            lines.push(`  <violation seq="${v.seq}" rule="${v.ruleId}" kind="${v.violationKind}" tool="${v.toolName}" connector="${v.connectorId}">${v.reason}</violation>`);
+            lines.push(`  <violation seq="${escapeRacXml(v.seq)}" rule="${escapeRacXml(v.ruleId)}" kind="${escapeRacXml(v.violationKind)}" tool="${escapeRacXml(v.toolName)}" connector="${escapeRacXml(v.connectorId)}">${escapeRacXml(v.reason)}</violation>`);
         }
     }
     if (dg.blockedEdges.length) {
         for (const b of dg.blockedEdges.slice(-8)) {
-            lines.push(`  <ddg-block seq="${b.seq}" kind="${b.edgeKind}" source="${b.sourceTool}" target="${b.targetTool}">${b.reason}</ddg-block>`);
+            lines.push(`  <ddg-block seq="${escapeRacXml(b.seq)}" kind="${escapeRacXml(b.edgeKind)}" source="${escapeRacXml(b.sourceTool)}" target="${escapeRacXml(b.targetTool)}">${escapeRacXml(b.reason)}</ddg-block>`);
         }
     }
     lines.push('</rac-lineage>');

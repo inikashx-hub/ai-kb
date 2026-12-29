@@ -18,8 +18,6 @@ export interface IfcLabel {
 }
 export declare function normalizeConfidentiality(raw: unknown, fallback?: IfcConfidentialityLevel): IfcConfidentialityLevel;
 export declare function normalizeIntegrity(raw: unknown, fallback?: IfcIntegrityLevel): IfcIntegrityLevel;
-export declare function confidentialityRank(level: unknown): number;
-export declare function integrityRank(level: unknown): number;
 export interface IfcSinkPolicyInput {
     maxConfidentiality?: unknown;
     requiredIntegrity?: unknown;
@@ -82,8 +80,6 @@ export declare function joinIfcLabels(labels?: Array<Partial<IfcLabel> | null | 
     confidentiality?: string;
     integrity?: string;
 }): IfcLabel;
-export declare function confidentialityLeq(sourceConf: unknown, maxConf: unknown): boolean;
-export declare function integrityGeq(sourceInt: unknown, requiredInt: unknown): boolean;
 export declare function flowsTo(sourceLabel?: unknown, sinkPolicy?: IfcSinkPolicyInput): {
     ok: boolean;
     confidentialityOk: boolean;
@@ -493,5 +489,4 @@ export declare function evaluateIfcToolFlow({ toolName, args, effectClasses, met
     referencedArtifactIds: string[];
     canonicalFlowDigestSeed: string;
 };
-export declare function computeIfcLabelDigestSha256Async(label?: unknown): Promise<string>;
 //# sourceMappingURL=security-ifc.d.ts.map

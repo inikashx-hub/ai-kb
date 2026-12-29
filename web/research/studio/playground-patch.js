@@ -1,43 +1,5 @@
-/**
- * Checks whether proposed ops touch paths already modified after `baseRevision`.
- */
-/**
- * Atomically validates and applies an RFC 6902 patch batch with optional
- * optimistic-concurrency baseRevision conflict detection and inverse-op capture.
- */
-/**
- * Generates minimal RFC 6902 diff operations between two snapshots so UI
- * edits and model tool-call edits share one identical edit language.
- */
-/**
- * Replays a sequence of patch entries from a baseline snapshot up to `targetRevision`.
- * Clones `baseline` once and mutates the working copy in place with atomic LIFO
- * rollback on mid-entry failure, avoiding O(H · snapshotSize) full re-cloning.
- */
-/**
- * Applies the inverse operations of a patch entry to perform exact Undo.
- */
-/**
- * Declares the two-way MCP/Interactions API function-calling tools that let
- * Gemini read STATE_SNAPSHOT and emit validated RFC 6902 STATE_DELTA patches.
- */
-/**
- * Unified Two-Way State & RFC 6902 JSON Patch engine for the AI Studio Playground.
- * Combines shared program state (Nightjar, arXiv:2512.14805), Shared Context Store
- * (CA-MCP, arXiv:2601.11595), a shared edit language for UI + NL edits
- * (arXiv:2608.26359), and AG-UI STATE_SNAPSHOT / STATE_DELTA patch streams.
- *
- * Pure zero-dependency module: zero node:* imports, browser- and server-safe.
- */
-import { DEFAULT_DIMSTEER_AXES, normalizeDimSteerAxes, } from './playground-dimsteer.js';
-const VALID_MODELS = [
-    'gemini-helium',
-    'gemini-3.5-flash-lite',
-    'gemini-4-hydrogen',
-    'gemini-4-neon',
-    'gemini-4-carbon',
-    'gemini-4-argon',
-];
+import { DEFAULT_DIMSTEER_AXES, normalizeDimSteerAxes } from './playground-dimsteer.js';
+const VALID_MODELS = ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-argon'];
 const THINKING_BY_MODEL = {
     'gemini-helium': ['minimal', 'low', 'medium', 'high', 'xhigh'],
     'gemini-3.5-flash-lite': ['minimal', 'low', 'medium', 'high'],
@@ -59,29 +21,10 @@ const MAX_BATCH_OPS = 24;
 const MAX_STRING_LEN = 16000;
 const MAX_ARRAY_LEN = 24;
 export const ALLOWED_PATCH_PATHS = [
-    '/systemInstruction',
-    '/prompt',
-    '/structuredOutput',
-    '/jsonSchemaText',
-    '/targetRecall',
-    '/useCacheWeaver',
-    '/seedText',
-    '/splitEnabled',
-    '/evidenceIds',
-    '/evidenceIds/-',
-    '/rubricFocus',
-    '/rubricFocus/-',
-    '/dimSteerAxes',
-    '/dimSteerAxes/conciseness',
-    '/dimSteerAxes/citationStrictness',
-    '/dimSteerAxes/trapDepth',
-    '/dimSteerAxes/formality',
-    '/branchA/model',
-    '/branchA/thinkingLevel',
-    '/branchA/outputText',
-    '/branchB/model',
-    '/branchB/thinkingLevel',
-    '/branchB/outputText',
+    '/systemInstruction', '/prompt', '/structuredOutput', '/jsonSchemaText', '/targetRecall', '/useCacheWeaver', '/seedText', '/splitEnabled',
+    '/evidenceIds', '/evidenceIds/-', '/rubricFocus', '/rubricFocus/-',
+    '/dimSteerAxes', '/dimSteerAxes/conciseness', '/dimSteerAxes/citationStrictness', '/dimSteerAxes/trapDepth', '/dimSteerAxes/formality',
+    '/branchA/model', '/branchA/thinkingLevel', '/branchA/outputText', '/branchB/model', '/branchB/thinkingLevel', '/branchB/outputText',
 ];
 export function cloneSnapshot(snapshot) {
     const modelA = isValidModel(snapshot.branchA?.model) ? snapshot.branchA.model : 'gemini-helium';
@@ -399,23 +342,12 @@ function validateAndCoerceFieldValue(snapshot, path, value) {
             }
             return { ok: true, value };
         }
-        case '/branchA/thinkingLevel': {
-            const allowed = THINKING_BY_MODEL[snapshot.branchA.model];
-            if (typeof value !== 'string' || !allowed.includes(value)) {
-                return {
-                    ok: false,
-                    error: `/branchA/thinkingLevel "${String(value)}" is unsupported for ${snapshot.branchA.model} (allowed: ${allowed.join(', ')}).`,
-                };
-            }
-            return { ok: true, value };
-        }
+        case '/branchA/thinkingLevel':
         case '/branchB/thinkingLevel': {
-            const allowed = THINKING_BY_MODEL[snapshot.branchB.model];
+            const branch = path.startsWith('/branchA') ? snapshot.branchA : snapshot.branchB;
+            const allowed = THINKING_BY_MODEL[branch.model];
             if (typeof value !== 'string' || !allowed.includes(value)) {
-                return {
-                    ok: false,
-                    error: `/branchB/thinkingLevel "${String(value)}" is unsupported for ${snapshot.branchB.model} (allowed: ${allowed.join(', ')}).`,
-                };
+                return { ok: false, error: `${path} "${String(value)}" is unsupported for ${branch.model} (allowed: ${allowed.join(', ')}).` };
             }
             return { ok: true, value };
         }
@@ -430,77 +362,46 @@ function validateAndCoerceFieldValue(snapshot, path, value) {
         }
     }
 }
+function writeArrayFieldOp(arr, fieldPath, op, coercedValue) {
+    const idx = op.path === `${fieldPath}/-` ? -1 : isIndexPath(op.path, `${fieldPath}/`);
+    if (op.op === 'remove') {
+        if (idx === null || idx < 0 || idx >= arr.length) {
+            return { ok: false, error: idx === null ? `Path "${op.path}" is not removable.` : `Index ${idx} out of bounds for ${fieldPath}.` };
+        }
+        const prev = arr[idx];
+        arr.splice(idx, 1);
+        return { ok: true, reverseOp: { op: 'add', path: op.path, value: prev } };
+    }
+    if (idx === -1) {
+        if (arr.length >= MAX_ARRAY_LEN)
+            return { ok: false, error: `${fieldPath} is full (max ${MAX_ARRAY_LEN}).` };
+        const pushedIdx = arr.length;
+        arr.push(coercedValue);
+        return { ok: true, reverseOp: { op: 'remove', path: `${fieldPath}/${pushedIdx}` } };
+    }
+    if (idx === null)
+        return { ok: false, error: `Unsupported path "${op.path}".` };
+    if (op.op === 'add') {
+        if (idx > arr.length || arr.length >= MAX_ARRAY_LEN) {
+            return { ok: false, error: `Invalid add index ${idx} for ${fieldPath}.` };
+        }
+        arr.splice(idx, 0, coercedValue);
+        return { ok: true, reverseOp: { op: 'remove', path: op.path } };
+    }
+    if (idx >= arr.length)
+        return { ok: false, error: `Index ${idx} out of bounds for ${fieldPath}.` };
+    const prev = arr[idx];
+    arr[idx] = coercedValue;
+    return { ok: true, reverseOp: { op: 'replace', path: op.path, value: prev } };
+}
 function writeValueAtPath(target, op, coercedValue) {
     const { path } = op;
-    if (op.op === 'remove') {
-        const evIdx = isIndexPath(path, '/evidenceIds/');
-        if (evIdx !== null) {
-            if (evIdx >= target.evidenceIds.length) {
-                return { ok: false, error: `Index ${evIdx} out of bounds for /evidenceIds.` };
-            }
-            const prev = target.evidenceIds[evIdx];
-            target.evidenceIds.splice(evIdx, 1);
-            return { ok: true, reverseOp: { op: 'add', path, value: prev } };
-        }
-        const rbIdx = isIndexPath(path, '/rubricFocus/');
-        if (rbIdx !== null) {
-            if (rbIdx >= target.rubricFocus.length) {
-                return { ok: false, error: `Index ${rbIdx} out of bounds for /rubricFocus.` };
-            }
-            const prev = target.rubricFocus[rbIdx];
-            target.rubricFocus.splice(rbIdx, 1);
-            return { ok: true, reverseOp: { op: 'add', path, value: prev } };
-        }
+    if (path.startsWith('/evidenceIds/'))
+        return writeArrayFieldOp(target.evidenceIds, '/evidenceIds', op, coercedValue);
+    if (path.startsWith('/rubricFocus/'))
+        return writeArrayFieldOp(target.rubricFocus, '/rubricFocus', op, coercedValue);
+    if (op.op === 'remove')
         return { ok: false, error: `Path "${path}" is not removable.` };
-    }
-    if (path === '/evidenceIds/-') {
-        if (target.evidenceIds.length >= MAX_ARRAY_LEN) {
-            return { ok: false, error: `/evidenceIds is full (max ${MAX_ARRAY_LEN}).` };
-        }
-        const idx = target.evidenceIds.length;
-        target.evidenceIds.push(coercedValue);
-        return { ok: true, reverseOp: { op: 'remove', path: `/evidenceIds/${idx}` } };
-    }
-    if (path === '/rubricFocus/-') {
-        if (target.rubricFocus.length >= MAX_ARRAY_LEN) {
-            return { ok: false, error: `/rubricFocus is full (max ${MAX_ARRAY_LEN}).` };
-        }
-        const idx = target.rubricFocus.length;
-        target.rubricFocus.push(coercedValue);
-        return { ok: true, reverseOp: { op: 'remove', path: `/rubricFocus/${idx}` } };
-    }
-    const evIdx = isIndexPath(path, '/evidenceIds/');
-    if (evIdx !== null) {
-        if (op.op === 'add') {
-            if (evIdx > target.evidenceIds.length || target.evidenceIds.length >= MAX_ARRAY_LEN) {
-                return { ok: false, error: `Invalid add index ${evIdx} for /evidenceIds.` };
-            }
-            target.evidenceIds.splice(evIdx, 0, coercedValue);
-            return { ok: true, reverseOp: { op: 'remove', path } };
-        }
-        if (evIdx >= target.evidenceIds.length) {
-            return { ok: false, error: `Index ${evIdx} out of bounds for /evidenceIds.` };
-        }
-        const prev = target.evidenceIds[evIdx];
-        target.evidenceIds[evIdx] = coercedValue;
-        return { ok: true, reverseOp: { op: 'replace', path, value: prev } };
-    }
-    const rbIdx = isIndexPath(path, '/rubricFocus/');
-    if (rbIdx !== null) {
-        if (op.op === 'add') {
-            if (rbIdx > target.rubricFocus.length || target.rubricFocus.length >= MAX_ARRAY_LEN) {
-                return { ok: false, error: `Invalid add index ${rbIdx} for /rubricFocus.` };
-            }
-            target.rubricFocus.splice(rbIdx, 0, coercedValue);
-            return { ok: true, reverseOp: { op: 'remove', path } };
-        }
-        if (rbIdx >= target.rubricFocus.length) {
-            return { ok: false, error: `Index ${rbIdx} out of bounds for /rubricFocus.` };
-        }
-        const prev = target.rubricFocus[rbIdx];
-        target.rubricFocus[rbIdx] = coercedValue;
-        return { ok: true, reverseOp: { op: 'replace', path, value: prev } };
-    }
     const prevRead = readValueAtPath(target, path);
     switch (path) {
         case '/systemInstruction':

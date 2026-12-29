@@ -34,7 +34,7 @@ export function intervalOverlapsWindow(validFromMs, validToMs, startMs = 0, endM
     if (vf === vt) {
         return qe !== null ? vf >= qs && vf <= qe : vf >= qs;
     }
-    return vt > qs;
+    return qe !== null && qs === qe ? vt >= qs : vt > qs;
 }
 export function resolveTemporalQuerySpec(opts = {}, nowMs = Date.now()) {
     const src = opts && typeof opts === 'object' ? opts : {};
@@ -166,10 +166,12 @@ export function detectTemporalComparisonCue(query = '', nowMs = Date.now()) {
         const leftWin = resolveNamedTimePhrase(splitMatch[1], nowMs);
         const rightWin = resolveNamedTimePhrase(splitMatch[2], nowMs);
         if (leftWin && rightWin) {
+            const leftIsLater = leftWin.startMs > rightWin.startMs ||
+                (leftWin.startMs === rightWin.startMs && leftWin.endMs > rightWin.endMs);
             return {
                 isComparison: true,
-                baselineWindow: leftWin,
-                targetWindow: rightWin,
+                baselineWindow: leftIsLater ? rightWin : leftWin,
+                targetWindow: leftIsLater ? leftWin : rightWin,
             };
         }
     }

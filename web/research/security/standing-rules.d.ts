@@ -13,11 +13,6 @@ export interface HardBlockCategoryInfo {
     description: string;
 }
 export declare const HARD_BLOCK_CATEGORIES: HardBlockCategoryInfo[];
-export declare const STANDING_RULE_TTL_OPTIONS: {
-    id: string;
-    label: string;
-    ms: number;
-}[];
 export declare const STANDING_RULE_PRESETS: ({
     id: string;
     label: string;
@@ -59,7 +54,6 @@ export declare const STANDING_RULE_PRESETS: ({
     };
 })[];
 export declare function getPackStandingRulePresets(pack?: any): any[];
-export declare function getHardBlockCategoryInfo(categoryId?: string): HardBlockCategoryInfo | null;
 export interface HardBlockClassification {
     hardBlocked: boolean;
     category: HardBlockCategoryId | '';
@@ -83,8 +77,6 @@ export interface StandingPredicates {
     maxTimeoutMs?: number;
 }
 export declare function normalizeStandingPredicates(raw?: any): StandingPredicates;
-export declare function formatStandingRuleScopeSummary(rule?: any): string;
-export declare function computeStandingRuleExpiryMs(ttlMode?: string, nowMs?: number): number;
 export interface StandingRule {
     id: string;
     label: string;

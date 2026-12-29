@@ -25,9 +25,9 @@ export const QUARANTINED_EXTRACTOR_MODEL = 'gemini-3.5-flash-lite';
 export const PRIVILEGED_PLANNER_MODEL = 'gemini-4-hydrogen';
 export const CAPABILITY_VAR_PREFIX = '$cap_var_';
 export const CAPABILITY_ARTIFACT_PREFIX = 'capart_';
-export const CAPABILITY_HANDLE_REGEX = /\$cap_var_[a-zA-Z0-9_]{3,64}/g;
+const CAPABILITY_HANDLE_REGEX = /\$cap_var_[a-zA-Z0-9_]{3,64}/g;
 
-export const CAPABILITY_SOURCE_KINDS = Object.freeze(['web', 'gmail', 'drive', 'mcp']);
+const CAPABILITY_SOURCE_KINDS = Object.freeze(['web', 'gmail', 'drive', 'mcp']);
 export const CAPABILITY_INTEGRITY_LEVELS = Object.freeze({
   STRUCTURED: 'quarantined_structured',
   UNTRUSTED_RAW: 'untrusted_raw',
@@ -39,7 +39,7 @@ const SENSITIVE_SYSTEM_FILENAME_RE = /(?:^|\/)(?:\.env(?:\.[^/]*)?|\.bashrc|\.zs
 const SAFE_DATA_FILE_EXT_RE = /\.(?:txt|md|markdown|json|jsonl|csv|tsv|yaml|yml|xml|log)$/i;
 
 const SPOOF_MARKER_RE =
-  /<\s*\/?\s*(?:kb-memory|kb-wait|kb-artifact|artifact|system|developer|assistant|tool_call|function_call)(?=[\s/>])[^<>]*>|\[TRACK\s*\|[^\]]*\]/gi;
+  /<\s*\/?\s*(?:kb-memory|kb-wait|kb-artifact|artifact|standing-rules|standing_rules|system-policy|progent-policy|focus-knowledge|camel-policy|rac-lineage|security-policy|system-instructions|untrusted_payload|system|developer|assistant|tool_call|function_call)(?=[\s/>])[^<>]*>|\[TRACK\s*\|[^\]]*\]/gi;
 const ZERO_WIDTH_BIDI_RE = /[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g;
 const CTRL_CHARS_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
 
@@ -189,7 +189,7 @@ export interface CapabilityVarRecord {
   createdAt: string;
 }
 
-export function normalizeCapabilityVarRecord(rec: any = null): CapabilityVarRecord | null {
+function normalizeCapabilityVarRecord(rec: any = null): CapabilityVarRecord | null {
   if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return null;
   const varId = String(rec.varId || '').trim();
   if (!varId.startsWith(CAPABILITY_VAR_PREFIX) || !/^\$cap_var_[a-zA-Z0-9_]{3,64}$/.test(varId)) {
@@ -277,10 +277,6 @@ export function registerCapabilityVar(registry: any = null, record: any = null) 
     }
   }
   return base;
-}
-
-export function summarizeCapabilityVarsForCheckpoint(registry: any = null) {
-  return normalizeCapabilityVarMap(registry);
 }
 
 /**
@@ -453,18 +449,23 @@ function sanitizeExtractedLeaf(
   tracker: { injectionDetected: boolean; reasons: string[] },
   { fieldName = '' }: { fieldName?: string } = {}
 ) {
+  const cap = Number.isFinite(Number(maxLen)) ? Math.max(0, Math.trunc(Number(maxLen))) : 400;
+  const rawBounded = String(rawVal ?? '').replace(CTRL_CHARS_RE, '').slice(0, cap * 2);
+  const rawHiddenMatches = rawBounded.match(ZERO_WIDTH_BIDI_RE);
+  const rawHiddenCount = rawHiddenMatches ? rawHiddenMatches.length : 0;
   const initial = clampStr(rawVal, maxLen);
-  if (!initial) return '';
+  if (!initial && rawHiddenCount === 0) return '';
   SPOOF_MARKER_RE.lastIndex = 0;
   const hadSpoof = SPOOF_MARKER_RE.test(initial);
   SPOOF_MARKER_RE.lastIndex = 0;
   const stripped = initial.replace(SPOOF_MARKER_RE, '[FILTERED_TAG]').trim();
-  const scan = scanAndSanitizeInboundContent(stripped, {
+  const scanInput = rawHiddenCount >= 4 ? rawBounded.replace(SPOOF_MARKER_RE, '[FILTERED_TAG]') : stripped;
+  const scan = scanAndSanitizeInboundContent(scanInput, {
     sourceKind: `extracted_${fieldName || 'field'}`,
     sourceName: fieldName || 'json_leaf',
     maxChars: maxLen,
   });
-  if (hadSpoof || scan.flagged) {
+  if (hadSpoof || scan.flagged || rawHiddenCount >= 4) {
     tracker.injectionDetected = true;
     if (hadSpoof) tracker.reasons.push(`Stripped spoofed control markup in ${fieldName || 'extracted field'}`);
     for (const r of scan.reasons || []) tracker.reasons.push(r);

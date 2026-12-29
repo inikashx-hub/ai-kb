@@ -17,9 +17,9 @@ import {
   collectSchemaStringsForDdg,
   computeRacStateDigest,
   normalizeDecisionGraph,
-  normalizeRacState,
   nowUs,
   recomputeDdgStats,
+  verifyRacStateIntegrity,
 } from "./rac-core.js";
 export function analyzeMetadataForDdgPoisoning({
   toolName = '',
@@ -152,7 +152,11 @@ export function recordDdgObservation(
   } = {}
 ): { state: RacLineageState; node: DdgNode } {
   const tStart = nowUs();
-  const state = normalizeRacState(rawState);
+  const integrity = verifyRacStateIntegrity(rawState ?? null);
+  if (rawState !== null && rawState !== undefined && !integrity.ok) {
+    throw new Error(integrity.reason || 'RAC fail-closed: cannot record DDG observation onto tampered or invalid lineage state.');
+  }
+  const state = integrity.state;
   const graph = normalizeDecisionGraph(state.decisionGraph);
   const seq = (graph.nodes[graph.nodes.length - 1]?.seq || 0) + 1;
 
@@ -269,7 +273,11 @@ export function evaluateAndRecordDdgInvocation(
   state: RacLineageState;
 } {
   const tStart = nowUs();
-  const baseState = normalizeRacState(rawState);
+  const integrity = verifyRacStateIntegrity(rawState ?? null);
+  if (rawState !== null && rawState !== undefined && !integrity.ok) {
+    throw new Error(integrity.reason || 'RAC fail-closed: cannot evaluate DDG invocation onto tampered or invalid lineage state.');
+  }
+  const baseState = integrity.state;
   let graph = normalizeDecisionGraph(baseState.decisionGraph);
   const ts = Number(timestampMs || Date.now());
   const cleanTool = cleanStr(toolName || rawToolName || 'tool', 160);

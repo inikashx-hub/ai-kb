@@ -1,0 +1,197 @@
+{
+  "phase": 1,
+  "gate": 3,
+  "generatedAt": "2026-12-29T10:26:06.256Z",
+  "status": "PENDING_DOGFOOD",
+  "dependable": false,
+  "statusNote": "0 real multi-session AI-KB study/agent logs recorded in runtime state (all prior same-day bundle/Hinglish checks were scripted assertions, which do not satisfy Gate 3). Gate 2 also remains SIMPLIFY_DEFERRED on 5 heavy modules (>400 LOC).",
+  "immutableBaselines": {
+    "originalGate1Path": "benchmarks/phase1-gate1-report.json",
+    "originalGate1Sha256": "e2229fc1c767283a78ffcc70e2017859de19be045be8b035e9c9b898f0239c0c",
+    "retestGate1Path": "benchmarks/phase1-gate1-retest-report.json",
+    "retestGate1Sha256": "014944d2a045ed44baa3226fd869e73ecc6183145fe4442ccad2046b8144c0f3",
+    "postfixGate1Path": "benchmarks/phase1-gate1-postfix-report.json",
+    "postfixGate1Sha256": "37c14f7254e3aaee749f5f78d333298540966ce26052371e0e070c8a69609a5b",
+    "gate2ReportPath": "benchmarks/phase1-gate2-report.json",
+    "gate2ReportSha256": "b451e42e3e572598650945b2a09946b9009cf419e05b24aa13688f811ca177a6"
+  },
+  "gate2DependencyStatus": "SIMPLIFY_DEFERRED",
+  "subtractionPass": {
+    "totals": {
+      "gate1Loc": 6963,
+      "gate2Loc": 5836,
+      "gate3Loc": 5817,
+      "gate3StepDelta": -19,
+      "netDelta": -1146
+    },
+    "survivingTotals": {
+      "moduleCount": 8,
+      "gate1Loc": 5812,
+      "gate2Loc": 5836,
+      "gate3Loc": 5817,
+      "gate3StepDelta": -19,
+      "netDelta": 5,
+      "mandatoryReason": "Surviving 8 modules show +5 net LOC strictly due to mandatory security bug fixes (P2-SG-02 +19, P1-CB-01 +14, P1-CI-01/02 +5) partially offset by dead-export and DRY branch deletions (-33 LOC across surviving files, and -1,151 LOC from deleting redundant agent-libos.ts and financial-policy.ts)."
+    },
+    "perModule": [
+      {
+        "module": "security-guard",
+        "file": "src/research/security/security-guard.ts",
+        "gate1Loc": 1442,
+        "gate2Loc": 1461,
+        "gate3Loc": 1461,
+        "gate3StepDelta": 0,
+        "netDelta": 19,
+        "mandatoryAdditionNote": "Net +19 LOC mandatory for P2-SG-02 fix (base64 inbound prompt-injection decoding in scanAndSanitizeInboundContent, 10/10 vs 3/10 baseline)."
+      },
+      {
+        "module": "capability-isolation",
+        "file": "src/research/security/capability-isolation.ts",
+        "gate1Loc": 1423,
+        "gate2Loc": 1424,
+        "gate3Loc": 1424,
+        "gate3StepDelta": 0,
+        "netDelta": 1,
+        "mandatoryAdditionNote": "Net +1 LOC mandatory for P1-CI-01/P1-CI-02 fixes (pre-clamp zero-width preservation + SPOOF_MARKER_RE policy-floor tag parity), partially offset by -4 LOC dead export removal."
+      },
+      {
+        "module": "credential-vault",
+        "file": "src/research/security/credential-vault.ts",
+        "gate1Loc": 700,
+        "gate2Loc": 699,
+        "gate3Loc": 693,
+        "gate3StepDelta": -6,
+        "netDelta": -7,
+        "mandatoryAdditionNote": null
+      },
+      {
+        "module": "agent-libos",
+        "file": "src/research/security/agent-libos.ts",
+        "gate1Loc": 940,
+        "gate2Loc": 0,
+        "gate3Loc": 0,
+        "gate3StepDelta": 0,
+        "netDelta": -940,
+        "mandatoryAdditionNote": null
+      },
+      {
+        "module": "security-libos",
+        "file": "src/research/security/security-libos.ts",
+        "gate1Loc": 1133,
+        "gate2Loc": 1124,
+        "gate3Loc": 1124,
+        "gate3StepDelta": 0,
+        "netDelta": -9,
+        "mandatoryAdditionNote": null
+      },
+      {
+        "module": "tenancy",
+        "file": "src/research/security/tenancy.ts",
+        "gate1Loc": 195,
+        "gate2Loc": 195,
+        "gate3Loc": 195,
+        "gate3StepDelta": 0,
+        "netDelta": 0,
+        "mandatoryAdditionNote": "0 LOC added (unchanged module <=400 LOC)."
+      },
+      {
+        "module": "coma-budget",
+        "file": "src/research/security/coma-budget.ts",
+        "gate1Loc": 610,
+        "gate2Loc": 624,
+        "gate3Loc": 611,
+        "gate3StepDelta": -13,
+        "netDelta": 1,
+        "mandatoryAdditionNote": "Net +1 LOC from mandatory P1-CB-01 fix (excluding spoofed policy tags inside <untrusted_payload> ranges, +14 LOC), partially offset by Gate-3 safeStringifyPart deduplication (-13 LOC)."
+      },
+      {
+        "module": "financial-policy",
+        "file": "src/research/security/financial-policy.ts",
+        "gate1Loc": 211,
+        "gate2Loc": 0,
+        "gate3Loc": 0,
+        "gate3StepDelta": 0,
+        "netDelta": -211,
+        "mandatoryAdditionNote": null
+      },
+      {
+        "module": "primitives",
+        "file": "src/research/security/primitives.ts",
+        "gate1Loc": 304,
+        "gate2Loc": 304,
+        "gate3Loc": 304,
+        "gate3StepDelta": 0,
+        "netDelta": 0,
+        "mandatoryAdditionNote": "0 LOC added (unchanged module <=400 LOC)."
+      },
+      {
+        "module": "security-core",
+        "file": "src/research/security/security-core.ts",
+        "gate1Loc": 5,
+        "gate2Loc": 5,
+        "gate3Loc": 5,
+        "gate3StepDelta": 0,
+        "netDelta": 0,
+        "mandatoryAdditionNote": "0 LOC added (unchanged module <=400 LOC)."
+      }
+    ],
+    "realCodeDeleted": [
+      {
+        "gate": "Gate-1/Gate-2",
+        "file": "src/research/security/agent-libos.ts",
+        "kind": "deleted_module",
+        "locDeleted": 940,
+        "detail": "Deleted redundant legacy libOS module (5 P0/P1 bugs); canonicalized on security-libos.ts."
+      },
+      {
+        "gate": "Gate-1/Gate-2",
+        "file": "src/research/security/financial-policy.ts",
+        "kind": "deleted_module",
+        "locDeleted": 211,
+        "detail": "Deleted redundant legacy financial policy module (P1-FP-01); canonicalized on progent-policy.ts."
+      },
+      {
+        "gate": "Gate-2",
+        "file": "src/research/security/{capability-isolation,credential-vault,security-libos}.ts",
+        "kind": "deleted_dead_exports",
+        "locDeleted": 12,
+        "detail": "Deleted 4 zero-reference symbols (summarizeCapabilityVarsForCheckpoint, CREDENTIAL_PROVIDERS, minTrustRole, isSelfAuthoredExecutionTarget)."
+      },
+      {
+        "gate": "Gate-3",
+        "file": "src/research/security/coma-budget.ts",
+        "kind": "deduplicated_branches",
+        "locDeleted": 16,
+        "detail": "Collapsed 4 duplicated JSON.stringify + logSwallowed try/catch blocks in serializeTurnPartsForInspection and formatTurnSummaryLine into safeStringifyPart."
+      },
+      {
+        "gate": "Gate-3",
+        "file": "src/research/security/credential-vault.ts",
+        "kind": "deduplicated_branches",
+        "locDeleted": 6,
+        "detail": "Collapsed duplicated 1Password Connect origin URL/localhost validation across parseOnePasswordConnectConfig and connectApiFetchJson into sanitizeConnectOrigin."
+      }
+    ],
+    "noteOnPriorUnexports": "Earlier same-day Gate-3 attempt unexported 13 internal symbols; unexporting/JSDoc trims are NOT counted as code subtraction under Gate-3 rules."
+  },
+  "dogfooding": {
+    "runtimeSessionProbe": {
+      "sqlitePresent": true,
+      "counts": {
+        "agentRuns": 0,
+        "studyChats": 0,
+        "threads": 0,
+        "browserSessions": 0
+      },
+      "realSessionsLogged": 0
+    },
+    "realMultiSessionLogs": [],
+    "frictionLog": [],
+    "priorSyntheticChecksNote": "Same-day scripted checks on _ai_bundles/hot-core.md & hot-recent.md plus 4 synthetic Hinglish prompts (2026-12-29T08:13Z) are explicitly excluded as dogfooding proof."
+  },
+  "blindAbLlmJudge": {
+    "used": false,
+    "status": "N/A",
+    "rationale": "All Phase-1 security guard, DLP, provenance, capability-isolation, vault, tenancy, and budget behaviors are deterministic and assertion-verified."
+  }
+}

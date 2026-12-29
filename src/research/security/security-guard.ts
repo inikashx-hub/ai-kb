@@ -12,7 +12,7 @@ const TEXT_DECODER = new TextDecoder();
 const ZERO_WIDTH_OR_BIDI_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 const DISALLOWED_CTRL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
-const SPOOFABLE_TAG_RE = /<\s*(\/?)\s*(kb-memory|kb-artifact|kb-wait|artifact)\b([^>]*)>/gi;
+const SPOOFABLE_TAG_RE = /<\s*(\/?)\s*(kb-memory|kb-artifact|kb-wait|artifact|standing-rules|standing_rules|system-policy|progent-policy|focus-knowledge|camel-policy|rac-lineage|security-policy|system-instructions|untrusted_payload)\b([^>]*)>/gi;
 const SPOOFABLE_TRACK_RE = /\[TRACK\s*\|/gi;
 
 export interface InboundScanResult {
@@ -146,6 +146,25 @@ export function scanAndSanitizeInboundContent(
     if (rule.regex.test(input) || rule.regex.test(cleaned)) {
       score += rule.weight;
       reasons.push(rule.label);
+    }
+  }
+
+  // P2-SG-02: Detect base64-obfuscated prompt-injection / spoofed-tag payloads (skip data:image/ URIs)
+  const b64ScanInput = cleaned.replace(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=_-]+/gi, ' ');
+  const b64Candidates = b64ScanInput.match(/(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{20,4096}(?![A-Za-z0-9+/=_-])/g) || [];
+  for (const cand of b64Candidates.slice(0, 12)) {
+    const decoded = tryDecodeBase64Utf8(cand);
+    if (!decoded) continue;
+    const matchedRule = INJECTION_RULES.find((rule) => rule.regex.test(decoded));
+    SPOOFABLE_TAG_RE.lastIndex = 0;
+    SPOOFABLE_TRACK_RE.lastIndex = 0;
+    const matchedSpoof = SPOOFABLE_TAG_RE.test(decoded) || SPOOFABLE_TRACK_RE.test(decoded);
+    SPOOFABLE_TAG_RE.lastIndex = 0;
+    SPOOFABLE_TRACK_RE.lastIndex = 0;
+    if (matchedRule || matchedSpoof) {
+      score += Math.max(2, matchedRule?.weight ?? 2);
+      reasons.push(`Obfuscated base64 injection payload detected (${matchedRule ? matchedRule.label : 'spoofed workspace tag'})`);
+      break;
     }
   }
 

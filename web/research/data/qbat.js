@@ -4,8 +4,8 @@
  * Algorithm 1 DP & consistency threshold solvers, sample curve fitting, early probing
  * termination, and drift/AeroSketch correlation diagnostics.
  */
-export const QBAT_MODES = ['auto', 'performance', 'consistency'];
-export const QBAT_DEFAULT_TARGET_RECALL = 0.95;
+const QBAT_MODES = ['auto', 'performance', 'consistency'];
+const QBAT_DEFAULT_TARGET_RECALL = 0.95;
 export const DEFAULT_QBAT_CONFIG = Object.freeze({
     enabled: true,
     mode: 'auto',
@@ -15,20 +15,8 @@ export const DEFAULT_QBAT_CONFIG = Object.freeze({
     initialCandidateN: 12,
     driftThreshold: 0.15,
     profiles: {
-        performance: {
-            a: 1.5,
-            b: 0.75,
-            c: 0.95,
-            minBudget: 2,
-            maxBudget: 10,
-        },
-        consistency: {
-            a: 2.2,
-            b: 1.05,
-            c: 1.0,
-            minBudget: 3,
-            maxBudget: 12,
-        },
+        performance: { a: 1.5, b: 0.75, c: 0.95, minBudget: 2, maxBudget: 10 },
+        consistency: { a: 2.2, b: 1.05, c: 1.0, minBudget: 3, maxBudget: 12 },
     },
     earlyTermination: {
         enabled: true,
@@ -510,116 +498,43 @@ export function evaluateEarlyProbingTermination({ enabled = true, refinedCount =
             effectiveProbeK: probeK,
         };
     }
-    if (remainingCount <= 0) {
-        return {
-            shouldTerminate: true,
-            reason: 'candidates_exhausted',
-            headroom,
-            saturationRatio,
-            upperRatio,
-            selectivityRegime,
-            effectiveProbeK: probeK,
-        };
-    }
-    const effProbeK = selectivityRegime === 'low'
-        ? Math.max(probeK, Math.round(topKCutoff * 1.15))
-        : probeK;
-    if (refinedCount < effProbeK) {
-        return {
-            shouldTerminate: false,
-            reason: 'probing',
-            headroom,
-            saturationRatio,
-            upperRatio,
-            selectivityRegime,
-            effectiveProbeK: effProbeK,
-        };
-    }
-    if (maxRemainingUpper < dynamicFloor) {
-        return {
-            shouldTerminate: true,
-            reason: 'bound_gap_closed',
-            headroom,
-            saturationRatio,
-            upperRatio,
-            selectivityRegime,
-            effectiveProbeK: effProbeK,
-        };
-    }
-    if (nonZeroExactCount < topKCutoff || kthScore <= 0) {
-        return {
-            shouldTerminate: false,
-            reason: 'filling_topk',
-            headroom,
-            saturationRatio,
-            upperRatio,
-            selectivityRegime,
-            effectiveProbeK: effProbeK,
-        };
-    }
-    const effEps = selectivityRegime === 'low'
-        ? Math.min(0.005, maxHeadroomEpsilon * 0.4)
-        : maxHeadroomEpsilon;
-    if (maxRemainingUpper <= kthScore + effEps) {
-        return {
-            shouldTerminate: true,
-            reason: 'bound_gap_closed',
-            headroom,
-            saturationRatio,
-            upperRatio,
-            selectivityRegime,
-            effectiveProbeK: effProbeK,
-        };
-    }
+    const reply = (shouldTerminate, reason, effectiveProbeK) => ({
+        shouldTerminate, reason, headroom, saturationRatio, upperRatio, selectivityRegime, effectiveProbeK,
+    });
+    if (remainingCount <= 0)
+        return reply(true, 'candidates_exhausted', probeK);
+    const effProbeK = selectivityRegime === 'low' ? Math.max(probeK, Math.round(topKCutoff * 1.15)) : probeK;
+    if (refinedCount < effProbeK)
+        return reply(false, 'probing', effProbeK);
+    if (maxRemainingUpper < dynamicFloor)
+        return reply(true, 'bound_gap_closed', effProbeK);
+    if (nonZeroExactCount < topKCutoff || kthScore <= 0)
+        return reply(false, 'filling_topk', effProbeK);
+    const effEps = selectivityRegime === 'low' ? Math.min(0.005, maxHeadroomEpsilon * 0.4) : maxHeadroomEpsilon;
+    if (maxRemainingUpper <= kthScore + effEps)
+        return reply(true, 'bound_gap_closed', effProbeK);
     const reqWaves = selectivityRegime === 'low' ? maxPlateauWaves + 1 : maxPlateauWaves;
-    const reqUpperRatio = selectivityRegime === 'low'
-        ? 0.94
-        : modeUsed === 'performance'
-            ? 0.84
-            : 0.91;
-    const maxAllowHeadroom = selectivityRegime === 'low'
-        ? 0.045
-        : modeUsed === 'performance'
-            ? 0.14
-            : 0.09;
+    const reqUpperRatio = selectivityRegime === 'low' ? 0.94 : modeUsed === 'performance' ? 0.84 : 0.91;
+    const maxAllowHeadroom = selectivityRegime === 'low' ? 0.045 : modeUsed === 'performance' ? 0.14 : 0.09;
     if (kthScore >= minSaturationScore &&
         consecutivePlateauWaves >= reqWaves &&
         upperRatio >= reqUpperRatio &&
         headroom <= maxAllowHeadroom) {
-        return {
-            shouldTerminate: true,
-            reason: 'score_plateau',
-            headroom,
-            saturationRatio,
-            upperRatio,
-            selectivityRegime,
-            effectiveProbeK: effProbeK,
-        };
+        return reply(true, 'score_plateau', effProbeK);
     }
-    return {
-        shouldTerminate: false,
-        reason: 'continuing',
-        headroom,
-        saturationRatio,
-        upperRatio,
-        selectivityRegime,
-        effectiveProbeK: effProbeK,
-    };
+    return reply(false, 'continuing', effProbeK);
+}
+function normalizeBudgetLevels(recallTbl, budgetLevels) {
+    const numLevels = Math.max(1, Array.isArray(recallTbl[0]) ? recallTbl[0].length : 0);
+    return Array.isArray(budgetLevels) && budgetLevels.length === numLevels
+        ? budgetLevels.map((v) => Math.max(1, Math.round(Number(v))))
+        : Array.from({ length: numLevels }, (_, i) => i + 1);
 }
 export function solvePerformanceDpBudgets(recallTbl = [], targetRecall = 0.95, budgetLevels = null) {
     const numQ = Array.isArray(recallTbl) ? recallTbl.length : 0;
-    if (numQ === 0) {
-        return {
-            finalBudgets: [],
-            optTotalBudget: 0,
-            achievedAvgRecall: 0,
-            feasible: true,
-        };
-    }
-    const numLevels = Math.max(1, Array.isArray(recallTbl[0]) ? recallTbl[0].length : 0);
-    const levels = Array.isArray(budgetLevels) && budgetLevels.length === numLevels
-        ? budgetLevels.map((v) => Math.max(1, Math.round(Number(v))))
-        : Array.from({ length: numLevels }, (_, i) => i + 1);
+    if (numQ === 0)
+        return { finalBudgets: [], optTotalBudget: 0, achievedAvgRecall: 0, feasible: true };
+    const levels = normalizeBudgetLevels(recallTbl, budgetLevels);
     const maxStep = Math.max(...levels);
     const maxTotal = numQ * maxStep;
     const NEG_INF = -1e12;
@@ -692,10 +607,7 @@ export function solveConsistencyMinBudgets(recallTbl = [], targetRecall = 0.95, 
     const numQ = Array.isArray(recallTbl) ? recallTbl.length : 0;
     if (!numQ)
         return [];
-    const numLevels = Math.max(1, Array.isArray(recallTbl[0]) ? recallTbl[0].length : 0);
-    const levels = Array.isArray(budgetLevels) && budgetLevels.length === numLevels
-        ? budgetLevels.map((v) => Math.max(1, Math.round(Number(v))))
-        : Array.from({ length: numLevels }, (_, i) => i + 1);
+    const levels = normalizeBudgetLevels(recallTbl, budgetLevels);
     return recallTbl.map((row) => {
         const arr = Array.isArray(row) ? row : [];
         for (let lIdx = 0; lIdx < levels.length; lIdx++) {
@@ -1029,14 +941,7 @@ export function evaluateQbatDrift(recentSnapshots = [], driftBaseline = null, th
         .map((s) => Number(s?.features?.ambiguityRatio ?? s?.ambiguityRatio))
         .filter((v) => Number.isFinite(v) && v < 900);
     if (!driftBaseline || !Number.isFinite(Number(driftBaseline.meanAmbiguity)) || valid.length < 4) {
-        return {
-            evaluated: false,
-            driftDetected: false,
-            relativeShift: 0,
-            selectivityShift: 0,
-            selectivityDriftDetected: false,
-            sampleSize: valid.length,
-        };
+        return { evaluated: false, driftDetected: false, relativeShift: 0, selectivityShift: 0, selectivityDriftDetected: false, sampleSize: valid.length };
     }
     const effThresh = clampNum(threshold, 0.05, 0.6, 0.15);
     const baseMean = Math.max(1e-4, Number(driftBaseline.meanAmbiguity));
@@ -1046,11 +951,10 @@ export function evaluateQbatDrift(recentSnapshots = [], driftBaseline = null, th
         .map((s) => s?.features?.filterSelectivity ?? s?.filterSelectivity)
         .filter((v) => v !== undefined && v !== null && Number.isFinite(Number(v)))
         .map((v) => clampNum(Number(v), 0, 1, 1));
-    const hasBaseSel = Number.isFinite(Number(driftBaseline.meanSelectivity));
     let selectivityShift = 0;
     let selectivityDriftDetected = false;
     let currentSelectivity = null;
-    if (hasBaseSel && selVals.length >= 4) {
+    if (Number.isFinite(Number(driftBaseline.meanSelectivity)) && selVals.length >= 4) {
         const baseSel = Math.max(0.05, Number(driftBaseline.meanSelectivity));
         currentSelectivity = selVals.reduce((a, b) => a + b, 0) / selVals.length;
         selectivityShift = Math.abs(currentSelectivity - baseSel) / baseSel;

@@ -189,11 +189,16 @@ function emptySketch(streamKey = 'global'): AeroSketchState {
 }
 
 function summarizeSamples(
-  samples: Array<{ tsMs: number; vec: number[] }> = [],
+  samples: Array<{ tsMs: number; vec: number[]; weight?: number }> = [],
   totalCountFallback = 0
 ): AeroSummary {
-  const n = samples.length;
-  if (n === 0) {
+  const weights = samples.map(s => {
+    const w = Number(s.weight);
+    return Number.isFinite(w) && w > 0 ? w : 1;
+  });
+  let totalWeight = 0;
+  for (const w of weights) totalWeight += w;
+  if (samples.length === 0 || totalWeight <= 0) {
     const zeros = mapDims(() => 0);
     return {
       empty: true,
@@ -209,46 +214,52 @@ function summarizeSamples(
   const sums = new Float64Array(DIM_COUNT);
   const mins = new Float64Array(DIM_COUNT).fill(Infinity);
   const maxs = new Float64Array(DIM_COUNT).fill(-Infinity);
-  for (const s of samples) {
+  for (let idx = 0; idx < samples.length; idx += 1) {
+    const s = samples[idx];
+    const w = weights[idx];
     for (let i = 0; i < DIM_COUNT; i += 1) {
       const val = finiteOrZero(s.vec[i]);
-      sums[i] += val;
+      sums[i] += val * w;
       if (val < mins[i]) mins[i] = val;
       if (val > maxs[i]) maxs[i] = val;
     }
   }
-  const meansArr = Array.from(sums, s => s / n);
+  const meansArr = Array.from(sums, s => s / totalWeight);
   const vars = new Float64Array(DIM_COUNT);
-  for (const s of samples) {
+  for (let idx = 0; idx < samples.length; idx += 1) {
+    const s = samples[idx];
+    const w = weights[idx];
     for (let i = 0; i < DIM_COUNT; i += 1) {
       const diff = finiteOrZero(s.vec[i]) - meansArr[i];
-      vars[i] += diff * diff;
+      vars[i] += w * diff * diff;
     }
   }
-  const stdArr = Array.from(vars, v => Math.sqrt(v / n));
+  const stdArr = Array.from(vars, v => Math.sqrt(v / totalWeight));
 
   const pairMetric = (idxA: number, idxB: number): AeroPairMetric => {
     let cov = 0;
     let varA = 0;
     let varB = 0;
-    for (const s of samples) {
+    for (let idx = 0; idx < samples.length; idx += 1) {
+      const s = samples[idx];
+      const w = weights[idx];
       const da = finiteOrZero(s.vec[idxA]) - meansArr[idxA];
       const db = finiteOrZero(s.vec[idxB]) - meansArr[idxB];
-      cov += da * db;
-      varA += da * da;
-      varB += db * db;
+      cov += w * da * db;
+      varA += w * da * da;
+      varB += w * db * db;
     }
     const denom = Math.sqrt(varA * varB);
     return {
       correlation: round4(denom > 1e-12 ? cov / denom : 0),
       slopeBPerA: round4(varA > 1e-12 ? cov / varA : 0),
-      covariance: round4(cov / n),
+      covariance: round4(cov / totalWeight),
     };
   };
 
   return {
     empty: false,
-    sampleCount: Math.max(n, Number(totalCountFallback) || 0),
+    sampleCount: Math.max(totalWeight, Number(totalCountFallback) || 0),
     means: mapDims((_, i) => round4(meansArr[i])),
     mins: mapDims((_, i) => round4(mins[i])),
     maxs: mapDims((_, i) => round4(maxs[i])),
@@ -351,13 +362,24 @@ export function createSqlAeroSketchStore({ sql }: { sql: AeroSqlAdapter }) {
           blocks: Array.isArray(parsed.blocks) ? parsed.blocks : [],
           tailBuffer: Array.isArray(parsed.tailBuffer) ? parsed.tailBuffer : [],
         };
-      } catch {
-        sketch = emptySketch(key);
+      } catch (err) {
+        console.warn(`[aerosketch] Corrupt sketch_json for stream "${key}":`, err instanceof Error ? err.message : String(err));
+        sketch = {
+          ...emptySketch(key),
+          totalIngested: Number(row.total_samples ?? 0),
+          minTsMs: Number(row.min_ts_ms ?? 0),
+          maxTsMs: Number(row.max_ts_ms ?? 0),
+        };
       }
     } else {
       sketch = emptySketch(key);
     }
     cache.set(key, sketch);
+    while (cache.size > 128) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      cache.delete(oldestKey);
+    }
     return sketch;
   };
 
@@ -456,17 +478,21 @@ export function createSqlAeroSketchStore({ sql }: { sql: AeroSqlAdapter }) {
     );
     const blockExpand = sketch.blocks
       .filter(b => (effFrom === null || b.maxTsMs >= effFrom) && (effTo === null || b.minTsMs <= effTo))
-      .map(b => ({ tsMs: b.maxTsMs || 0, vec: b.meanVec }));
+      .map(b => ({ tsMs: b.maxTsMs || 0, vec: b.meanVec, weight: Math.max(1, Number(b.count) || 1) }));
     const allSamples = [...blockExpand, ...tailFiltered];
     const hasFilter = effFrom !== null || effTo !== null;
-    const summary = summarizeSamples(allSamples, hasFilter ? allSamples.length : sketch.totalIngested);
+    const summary = summarizeSamples(allSamples, hasFilter ? 0 : sketch.totalIngested);
 
     let previousSummary: AeroSummary | null = null;
     if (comparePrevMs && Number(comparePrevMs) > 0) {
       const endPrev = effFrom ?? (now - Number(comparePrevMs));
       const startPrev = endPrev - Number(comparePrevMs);
-      const prevSamples = sketch.tailBuffer.filter(s => s.tsMs >= startPrev && s.tsMs < endPrev);
-      previousSummary = summarizeSamples(prevSamples, prevSamples.length);
+      const prevTail = sketch.tailBuffer.filter(s => s.tsMs >= startPrev && s.tsMs < endPrev);
+      const prevBlocks = sketch.blocks
+        .filter(b => b.maxTsMs >= startPrev && b.minTsMs < endPrev)
+        .map(b => ({ tsMs: b.maxTsMs || 0, vec: b.meanVec, weight: Math.max(1, Number(b.count) || 1) }));
+      const prevSamples = [...prevBlocks, ...prevTail];
+      previousSummary = summarizeSamples(prevSamples, 0);
     }
 
     return {

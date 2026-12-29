@@ -12,9 +12,7 @@
  *   RAC-4 (lineage_depth_exceeded / connector_hop_limit): Bounds chain depth & distinct connector fan-out.
  *   RAC-5 (session_lineage_mismatch): Fail-closed hash-chain & session/run/workspace binding verification.
  */
-export declare const RAC_VERSION = 1;
-export declare const RAC_GENESIS_DIGEST: string;
-export declare const RAC_TRUST_ZONES: readonly ["external_untrusted", "autonomous_agent", "internal_workspace", "user_root"];
+declare const RAC_TRUST_ZONES: readonly ["external_untrusted", "autonomous_agent", "internal_workspace", "user_root"];
 export type RacTrustZone = (typeof RAC_TRUST_ZONES)[number];
 export declare const RAC_PRIVILEGE_TIERS: Readonly<{
     readonly READ_INTROSPECTION: 0;
@@ -233,13 +231,9 @@ export declare const DDG_POISON_PATTERNS: Array<{
     label: string;
 }>;
 export declare const DDG_EXPLICIT_TOOL_REF_RE: RegExp;
-export declare function createEmptyDecisionGraph(): DecisionDependenceGraph;
 export declare function recomputeDdgStats(graph: DecisionDependenceGraph, latencyUs?: number): DecisionDependenceGraph;
 export declare function normalizeDecisionGraph(raw: unknown): DecisionDependenceGraph;
 export declare function cleanStr(val: unknown, maxLen?: number): string;
-export declare function normalizeRacTrustZone(zone: unknown, fallback?: RacTrustZone): RacTrustZone;
-export declare function minRacTrustZone(a: RacTrustZone, b: RacTrustZone): RacTrustZone;
-export declare function normalizePrivilegeTier(tier: unknown, fallback?: RacPrivilegeTier): RacPrivilegeTier;
 export declare function normalizeRacPolicyConfig(raw?: unknown): RacPolicyConfig;
 export declare function computeRacStateDigest(state: Omit<RacLineageState, 'lineageDigestSha256'>): string;
 export declare function createInitialRacState({ runId, sessionId, workspaceId, rootOrigin, isAutonomous, policy, }?: {
@@ -320,4 +314,5 @@ export declare function buildRacInspectionReport(rawState: RacLineageState | nul
     decisionGraph: DecisionDependenceGraph;
     summaryXml: string;
 };
+export {};
 //# sourceMappingURL=rac-core.d.ts.map

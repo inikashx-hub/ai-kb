@@ -1,7 +1,7 @@
 // Cross-runtime Agent libOS (arXiv:2606.03895) three-plane runtime substrate.
 import { canonicalizeJson, sha256HexSync } from "./primitives.js";
 import { type IfcLabel, evaluateIfcToolFlow, normalizeIfcLabel } from "./security-ifc.js";
-export const LIBOS_SUBSTRATE_VERSION = 1;
+const LIBOS_SUBSTRATE_VERSION = 1;
 export const LIBOS_GENESIS_EVIDENCE_HASH = '0'.repeat(64);
 
 export const LIBOS_TRUST_ROLES = Object.freeze([
@@ -20,7 +20,7 @@ const TRUST_ROLE_RANK: Record<LibOsTrustRole, number> = Object.freeze(
   Object.fromEntries(LIBOS_TRUST_ROLES.map((r, i) => [r, i])) as Record<LibOsTrustRole, number>
 );
 
-export const LIBOS_PRIVILEGED_REPLAY_ROLES = new Set<string>([
+const LIBOS_PRIVILEGED_REPLAY_ROLES = new Set<string>([
   'user_endorsed',
   'coordinator',
   'system',
@@ -38,17 +38,13 @@ export function normalizeTrustRole(role = '', fallback: LibOsTrustRole = 'self_a
   return Object.prototype.hasOwnProperty.call(TRUST_ROLE_RANK, fallback) ? fallback : 'self_authored';
 }
 
-export function trustRoleRank(role = ''): number {
+function trustRoleRank(role = ''): number {
   const norm = normalizeTrustRole(role, 'self_authored');
   return TRUST_ROLE_RANK[norm];
 }
 
 export function compareTrustRoles(a = '', b = ''): number {
   return trustRoleRank(a) - trustRoleRank(b);
-}
-
-export function minTrustRole(a = '', b = ''): LibOsTrustRole {
-  return compareTrustRoles(a, b) <= 0 ? normalizeTrustRole(a) : normalizeTrustRole(b);
 }
 
 export function isPrivilegedTrustRole(role = ''): boolean {
@@ -78,11 +74,6 @@ export function classifyWorkspaceArtifactKind(relPath = ''): 'workspace_file' | 
   return 'workspace_file';
 }
 
-export function isSelfAuthoredExecutionTarget(relPath = ''): boolean {
-  const kind = classifyWorkspaceArtifactKind(relPath);
-  return kind === 'workspace_skill' || kind === 'workspace_script';
-}
-
 function clampCleanStr(val: unknown, maxLen = 240): string {
   return String(val ?? '')
     .replace(/[\x00-\x1f<>]/g, ' ')
@@ -97,7 +88,7 @@ function normalizeSha256Hex(val = '', fallback = ''): string {
   return fallback;
 }
 
-export function computeEvidenceHashSync(entryPayload: Record<string, unknown> = {}): string {
+function computeEvidenceHashSync(entryPayload: Record<string, unknown> = {}): string {
   return sha256HexSync(canonicalizeJson(entryPayload));
 }
 

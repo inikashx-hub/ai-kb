@@ -200,7 +200,8 @@ function parseReplayComment(text) {
             ? parsed
             : null;
     }
-    catch {
+    catch (err) {
+        console.warn('[playground-drive-bridge] Malformed replay footer JSON:', err instanceof Error ? err.message : String(err));
         return null;
     }
 }

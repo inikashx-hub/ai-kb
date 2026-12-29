@@ -81,8 +81,18 @@ export function snapshotThreadNodes(threadOrNodes: any = {}) {
   };
 }
 
+function cloneSnapshotItem<T>(item: T): T {
+  if (item === null || typeof item !== 'object') return item;
+  if (Array.isArray(item)) return item.slice() as unknown as T;
+  const proto = Object.getPrototypeOf(item);
+  if (proto === Object.prototype || proto === null) {
+    return { ...(item as Record<string, unknown>) } as T;
+  }
+  return item;
+}
+
 export function createPersistentSequence<T = any>(initialItems: any = []): any {
-  const base: T[] = isPersistentSequence(initialItems)
+  const rawBase: T[] = isPersistentSequence(initialItems)
     ? initialItems.toArray()
     : isTransientSequence(initialItems)
       ? initialItems.toArray()
@@ -90,6 +100,7 @@ export function createPersistentSequence<T = any>(initialItems: any = []): any {
         ? initialItems.slice()
         : Array.from(initialItems || []);
 
+  const base: T[] = rawBase.map(cloneSnapshotItem);
   const frozen = Object.freeze(base);
   const seq: any = {
     [PERSISTENT_TAG]: true,
@@ -230,6 +241,9 @@ export function createTransientSequence<T = any>(initialItems: any = []): any {
     },
     splice(start: number, deleteCount?: number, ...items: T[]) {
       mutationsCount += 1;
+      if (arguments.length < 2 || (deleteCount === undefined && items.length === 0)) {
+        return buf.splice(start);
+      }
       return buf.splice(start, deleteCount as number, ...items);
     },
     slice(start?: number, end?: number) {

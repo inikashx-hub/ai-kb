@@ -1,8 +1,5 @@
 // Barrel module preserving full Workflow-Lineage Authorization Consistency (RAC) + MindGuard DDG API.
 export {
-  RAC_VERSION,
-  RAC_GENESIS_DIGEST,
-  RAC_TRUST_ZONES,
   type RacTrustZone,
   RAC_PRIVILEGE_TIERS,
   type RacPrivilegeTier,
@@ -24,10 +21,6 @@ export {
   type RacEvalRequest,
   type RacEvalResult,
   type RacCommitRequest,
-  createEmptyDecisionGraph,
-  normalizeRacTrustZone,
-  minRacTrustZone,
-  normalizePrivilegeTier,
   normalizeRacPolicyConfig,
   createInitialRacState,
   normalizeRacState,

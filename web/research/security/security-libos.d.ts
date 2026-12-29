@@ -1,17 +1,11 @@
 import { type IfcLabel } from "./security-ifc.js";
-export declare const LIBOS_SUBSTRATE_VERSION = 1;
 export declare const LIBOS_GENESIS_EVIDENCE_HASH: string;
 export declare const LIBOS_TRUST_ROLES: readonly ["external_untrusted", "self_authored", "autonomous_routine", "worker", "user_endorsed", "coordinator", "system"];
 export type LibOsTrustRole = (typeof LIBOS_TRUST_ROLES)[number];
-export declare const LIBOS_PRIVILEGED_REPLAY_ROLES: Set<string>;
 export declare function normalizeTrustRole(role?: string, fallback?: LibOsTrustRole): LibOsTrustRole;
-export declare function trustRoleRank(role?: string): number;
 export declare function compareTrustRoles(a?: string, b?: string): number;
-export declare function minTrustRole(a?: string, b?: string): LibOsTrustRole;
 export declare function isPrivilegedTrustRole(role?: string): boolean;
 export declare function classifyWorkspaceArtifactKind(relPath?: string): 'workspace_file' | 'workspace_skill' | 'workspace_script';
-export declare function isSelfAuthoredExecutionTarget(relPath?: string): boolean;
-export declare function computeEvidenceHashSync(entryPayload?: Record<string, unknown>): string;
 export declare function normalizeEvidenceEntry(raw?: unknown, prevEvidenceHashFallback?: string): {
     version: number;
     runId: string;

@@ -1,47 +1,3 @@
-/**
- * Conformal Context Engineering for RAG (arXiv:2511.17908).
- * Scores candidate KB chunks against the query and selects the smallest
- * retained subset satisfying the user-chosen target recall (1 - alpha).
- */
-/**
- * CacheWeaver greedy prefix-tree ordering (arXiv:2606.19667).
- * Orders attached evidence blocks so the longest prefix shared with recently
- * served prompt sequences stays pinned at the front for KV/prefix cache reuse.
- */
-/**
- * GroundedCache 4-gate safe reuse router (arXiv:2605.27494).
- */
-/**
- * CiteGuard-RAG sentence-level grounding & abstention auditor (arXiv:2609.15830).
- */
-/**
- * PEEM 9-Axis Joint Prompt & Response Evaluator (arXiv:2603.10477).
- * Instant deterministic heuristic preview; server route upgrades this with a
- * live structured-JSON Gemini Interactions API judge.
- */
-/**
- * STED — Semantic Tree Edit Distance & Consistency Score (arXiv:2512.23712).
- * Key-order invariant, type-aware hierarchical JSON similarity.
- */
-/**
- * Overthinking & Flip-Event Tracker (arXiv:2604.10739).
- * Compares runs ordered by thinking level to spot negative flips and
- * diminishing marginal returns.
- */
-/**
- * Don't Break the Cache block layout analyzer (arXiv:2601.06007).
- * Ensures static prefixes stay ahead of volatile user suffixes.
- */
-/**
- * Generates clean, copy-ready Google AI Studio Interactions API code
- * strictly following @google/genai v3 patterns (store: false, thinking_level,
- * response_format, no deprecated sampling params).
- */
-/**
- * Pure zero-dependency Google AI Studio Playground research engine.
- * Synthesizes 8 verified arXiv (2025-2026) mechanisms into deterministic,
- * browser- and server-shared algorithms with strict TypeScript types.
- */
 export const PLAYGROUND_ARXIV_PAPERS = [
     {
         id: 'arXiv:2603.10477',
@@ -117,62 +73,14 @@ export const PLAYGROUND_ARXIV_PAPERS = [
     },
 ];
 export const PLAYGROUND_MODELS = [
-    {
-        id: 'gemini-helium',
-        label: 'Gemini Helium (Default)',
-        tier: 'standard',
-        defaultThinking: 'medium',
-        supportedThinkingLevels: ['minimal', 'low', 'medium', 'high', 'xhigh'],
-        summary: 'Fast, balanced Interactions API model supporting minimal through xhigh thinking.',
-    },
-    {
-        id: 'gemini-3.5-flash-lite',
-        label: 'Gemini 3.5 Flash Lite',
-        tier: 'standard',
-        defaultThinking: 'minimal',
-        supportedThinkingLevels: ['minimal', 'low', 'medium', 'high'],
-        summary: 'Lowest-latency model for rapid prompt sweeps, filtering, and rubric scoring.',
-    },
-    {
-        id: 'gemini-4-hydrogen',
-        label: 'Gemini 4 Hydrogen',
-        tier: 'standard',
-        defaultThinking: 'high',
-        supportedThinkingLevels: ['low', 'medium', 'high', 'xhigh'],
-        summary: 'High-capability reasoning model with extended thinking control.',
-    },
-    {
-        id: 'gemini-4-neon',
-        label: 'Gemini 4 Neon (Paid)',
-        tier: 'paid',
-        defaultThinking: 'high',
-        supportedThinkingLevels: ['low', 'medium', 'high', 'xhigh'],
-        summary: 'Complex reasoning, coding, STEM, and multi-document synthesis (paid key).',
-    },
-    {
-        id: 'gemini-4-carbon',
-        label: 'Gemini 4 Carbon (Paid)',
-        tier: 'paid',
-        defaultThinking: 'medium',
-        supportedThinkingLevels: ['low', 'medium', 'high'],
-        summary: 'Deep architectural reasoning and root-cause auditing (paid key).',
-    },
-    {
-        id: 'gemini-4-argon',
-        label: 'Gemini 4 Argon (Paid)',
-        tier: 'paid',
-        defaultThinking: 'medium',
-        supportedThinkingLevels: ['low', 'medium', 'high'],
-        summary: 'Balanced frontier reasoning tier (paid key).',
-    },
+    { id: 'gemini-helium', label: 'Gemini Helium (Default)', tier: 'standard', defaultThinking: 'medium', supportedThinkingLevels: ['minimal', 'low', 'medium', 'high', 'xhigh'], summary: 'Fast, balanced Interactions API model supporting minimal through xhigh thinking.' },
+    { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite', tier: 'standard', defaultThinking: 'minimal', supportedThinkingLevels: ['minimal', 'low', 'medium', 'high'], summary: 'Lowest-latency model for rapid prompt sweeps, filtering, and rubric scoring.' },
+    { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', tier: 'standard', defaultThinking: 'high', supportedThinkingLevels: ['low', 'medium', 'high', 'xhigh'], summary: 'High-capability reasoning model with extended thinking control.' },
+    { id: 'gemini-4-neon', label: 'Gemini 4 Neon (Paid)', tier: 'paid', defaultThinking: 'high', supportedThinkingLevels: ['low', 'medium', 'high', 'xhigh'], summary: 'Complex reasoning, coding, STEM, and multi-document synthesis (paid key).' },
+    { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (Paid)', tier: 'paid', defaultThinking: 'medium', supportedThinkingLevels: ['low', 'medium', 'high'], summary: 'Deep architectural reasoning and root-cause auditing (paid key).' },
+    { id: 'gemini-4-argon', label: 'Gemini 4 Argon (Paid)', tier: 'paid', defaultThinking: 'medium', supportedThinkingLevels: ['low', 'medium', 'high'], summary: 'Balanced frontier reasoning tier (paid key).' },
 ];
-const THINKING_LEVEL_RANK = {
-    minimal: 0,
-    low: 1,
-    medium: 2,
-    high: 3,
-    xhigh: 4,
-};
+const THINKING_LEVEL_RANK = { minimal: 0, low: 1, medium: 2, high: 3, xhigh: 4 };
 export const PLAYGROUND_TEMPLATES = [
     {
         id: 'grounded-qa',
@@ -272,36 +180,16 @@ export const PLAYGROUND_TEMPLATES = [
     },
 ];
 const STOP_WORDS = [
-    'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'your', 'about',
-    'have', 'will', 'would', 'should', 'could', 'what', 'when', 'where', 'which',
-    'their', 'there', 'they', 'been', 'being', 'were', 'also', 'only', 'using',
-    'used', 'just', 'like', 'more', 'most', 'some', 'such', 'than', 'then',
-    'over', 'under', 'does', 'not', 'are', 'but', 'can', 'has', 'had', 'its',
-    'you', 'all', 'any', 'our', 'out', 'per', 'via',
+    'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'your', 'about', 'have', 'will', 'would', 'should', 'could', 'what', 'when', 'where', 'which', 'their', 'there', 'they', 'been', 'being', 'were', 'also', 'only', 'using', 'used', 'just', 'like', 'more', 'most', 'some', 'such', 'than', 'then', 'over', 'under', 'does', 'not', 'are', 'but', 'can', 'has', 'had', 'its', 'you', 'all', 'any', 'our', 'out', 'per', 'via',
 ];
 export function estimateTokens(text) {
     const clean = String(text || '').trim();
-    if (!clean)
-        return 0;
-    return Math.max(1, Math.ceil(clean.length / 4));
+    return clean ? Math.max(1, Math.ceil(clean.length / 4)) : 0;
 }
 function tokenizeContent(text) {
     const stop = new Set(STOP_WORDS);
-    const raw = String(text || '')
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, ' ')
-        .trim();
-    if (!raw)
-        return [];
-    const out = [];
-    for (const tok of raw.split(/\s+/)) {
-        if (tok.length < 2)
-            continue;
-        if (stop.has(tok))
-            continue;
-        out.push(tok);
-    }
-    return out;
+    const raw = String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    return raw ? raw.split(/\s+/).filter((tok) => tok.length >= 2 && !stop.has(tok)) : [];
 }
 function jaccardSimilarity(a, b) {
     const setA = new Set(a);
@@ -311,10 +199,9 @@ function jaccardSimilarity(a, b) {
     if (setA.size === 0 || setB.size === 0)
         return 0;
     let overlap = 0;
-    for (const item of setA) {
+    for (const item of setA)
         if (setB.has(item))
             overlap += 1;
-    }
     const union = setA.size + setB.size - overlap;
     return union > 0 ? overlap / union : 0;
 }
@@ -323,10 +210,9 @@ function tokenCoverage(needleTokens, haystackSet) {
         return 0;
     const unique = new Set(needleTokens);
     let hit = 0;
-    for (const t of unique) {
+    for (const t of unique)
         if (haystackSet.has(t))
             hit += 1;
-    }
     return hit / unique.size;
 }
 export function getModelSpec(modelId) {
@@ -335,15 +221,10 @@ export function getModelSpec(modelId) {
 export function normalizeThinkingLevelForModel(modelId, level) {
     const spec = getModelSpec(modelId);
     const candidate = String(level || '').toLowerCase();
-    if (spec.supportedThinkingLevels.includes(candidate)) {
-        return candidate;
-    }
-    return spec.defaultThinking;
+    return spec.supportedThinkingLevels.includes(candidate) ? candidate : spec.defaultThinking;
 }
 /**
  * Conformal Context Engineering for RAG (arXiv:2511.17908).
- * Scores candidate KB chunks against the query and selects the smallest
- * retained subset satisfying the user-chosen target recall (1 - alpha).
  */
 export function filterContextConformal(query, chunks, targetRecall = 0.9) {
     const clampedRecall = Math.max(0.5, Math.min(0.99, Number.isFinite(targetRecall) ? targetRecall : 0.9));
@@ -353,28 +234,22 @@ export function filterContextConformal(query, chunks, targetRecall = 0.9) {
     const scored = chunks.map((chunk) => {
         const bodyTokens = tokenizeContent(`${chunk.title} ${chunk.subject} ${chunk.text}`);
         const bodySet = new Set(bodyTokens);
-        const titleTokens = tokenizeContent(`${chunk.title} ${chunk.subject}`);
-        const titleOverlap = tokenCoverage(titleTokens, qSet);
+        const titleOverlap = tokenCoverage(tokenizeContent(`${chunk.title} ${chunk.subject}`), qSet);
         const queryCoverage = qTokens.length > 0 ? tokenCoverage(qTokens, bodySet) : 0.5;
         const jaccard = qTokens.length > 0 ? jaccardSimilarity(qTokens, bodyTokens) : 0.5;
-        const rawScore = qTokens.length > 0
-            ? Math.min(1, queryCoverage * 0.62 + titleOverlap * 0.23 + jaccard * 0.15)
-            : 0.55;
+        const rawScore = qTokens.length > 0 ? Math.min(1, queryCoverage * 0.62 + titleOverlap * 0.23 + jaccard * 0.15) : 0.55;
         const score = Number(rawScore.toFixed(4));
-        const nonconformity = Number((1 - score).toFixed(4));
         return {
             ...chunk,
             tokensEst: chunk.tokensEst ?? estimateTokens(`${chunk.title}\n${chunk.text}`),
             score,
-            nonconformity,
+            nonconformity: Number((1 - score).toFixed(4)),
             retained: false,
             rank: 0,
         };
     });
     scored.sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
-    scored.forEach((c, idx) => {
-        c.rank = idx + 1;
-    });
+    scored.forEach((c, idx) => { c.rank = idx + 1; });
     const totalMass = scored.reduce((acc, c) => acc + Math.max(0.02, c.score), 0);
     const retained = [];
     const dropped = [];
@@ -396,48 +271,34 @@ export function filterContextConformal(query, chunks, targetRecall = 0.9) {
     const tokensTotal = scored.reduce((acc, c) => acc + (c.tokensEst ?? 0), 0);
     const tokensRetained = retained.reduce((acc, c) => acc + (c.tokensEst ?? 0), 0);
     const reductionRatio = tokensTotal > 0 ? Number((1 - tokensRetained / tokensTotal).toFixed(3)) : 0;
-    return {
-        targetRecall: clampedRecall,
-        alpha,
-        threshold: Number(threshold.toFixed(3)),
-        retained,
-        dropped,
-        tokensTotal,
-        tokensRetained,
-        reductionRatio,
-    };
+    return { targetRecall: clampedRecall, alpha, threshold: Number(threshold.toFixed(3)), retained, dropped, tokensTotal, tokensRetained, reductionRatio };
 }
 /**
  * CacheWeaver greedy prefix-tree ordering (arXiv:2606.19667).
- * Orders attached evidence blocks so the longest prefix shared with recently
- * served prompt sequences stays pinned at the front for KV/prefix cache reuse.
  */
 export function orderEvidenceCacheWeaver(chunks, recentSequences = []) {
     if (chunks.length <= 1) {
         const only = chunks.map((c) => ({ ...c }));
+        const hit = only.length > 0 && recentSequences.some((seq) => seq[0] === only[0].id);
         return {
             ordered: only,
-            sharedPrefixCount: only.length > 0 && recentSequences.some((seq) => seq[0] === only[0].id) ? 1 : 0,
-            estimatedPrefixReusePct: only.length > 0 && recentSequences.some((seq) => seq[0] === only[0].id) ? 100 : 0,
-            estimatedTtftSavingPct: only.length > 0 && recentSequences.some((seq) => seq[0] === only[0].id) ? 24 : 0,
+            sharedPrefixCount: hit ? 1 : 0,
+            estimatedPrefixReusePct: hit ? 100 : 0,
+            estimatedTtftSavingPct: hit ? 24 : 0,
             prefixKey: only.map((c) => c.id).join('>') || 'empty',
             reordered: false,
         };
     }
-    const pool = new Map();
-    for (const c of chunks)
-        pool.set(c.id, { ...c });
+    const pool = new Map(chunks.map((c) => [c.id, { ...c }]));
     const ordered = [];
     let activePaths = recentSequences.filter((seq) => seq.length > 0);
     let sharedPrefixCount = 0;
-    let pos = 0;
-    while (pool.size > 0 && activePaths.length > 0) {
+    for (let pos = 0; pool.size > 0 && activePaths.length > 0; pos += 1) {
         const counts = new Map();
         for (const seq of activePaths) {
             const candidateId = seq[pos];
-            if (candidateId && pool.has(candidateId)) {
+            if (candidateId && pool.has(candidateId))
                 counts.set(candidateId, (counts.get(candidateId) ?? 0) + 1);
-            }
         }
         if (counts.size === 0)
             break;
@@ -456,18 +317,12 @@ export function orderEvidenceCacheWeaver(chunks, recentSequences = []) {
         pool.delete(bestId);
         sharedPrefixCount += 1;
         activePaths = activePaths.filter((seq) => seq[pos] === bestId);
-        pos += 1;
     }
-    // Append remaining items in deterministic ID order so future queries share a stable tail.
-    const remaining = [...pool.values()].sort((a, b) => a.id.localeCompare(b.id));
-    ordered.push(...remaining);
+    ordered.push(...[...pool.values()].sort((a, b) => a.id.localeCompare(b.id)));
     const reordered = ordered.some((c, idx) => c.id !== chunks[idx]?.id);
     const totalTokens = Math.max(1, chunks.reduce((acc, c) => acc + (c.tokensEst ?? estimateTokens(c.text)), 0));
-    const prefixTokens = ordered
-        .slice(0, sharedPrefixCount)
-        .reduce((acc, c) => acc + (c.tokensEst ?? estimateTokens(c.text)), 0);
+    const prefixTokens = ordered.slice(0, sharedPrefixCount).reduce((acc, c) => acc + (c.tokensEst ?? estimateTokens(c.text)), 0);
     const estimatedPrefixReusePct = Math.round((prefixTokens / totalTokens) * 100);
-    // Paper reports 20-33% TTFT savings under strong prefix overlap; scale conservatively by reuse fraction.
     const estimatedTtftSavingPct = Math.round((estimatedPrefixReusePct / 100) * 31);
     return {
         ordered,
@@ -483,70 +338,36 @@ export function orderEvidenceCacheWeaver(chunks, recentSequences = []) {
  */
 export function evaluateGroundedCacheGates(entry, query, evidence, sourceVersion) {
     if (!entry) {
-        const emptyGates = [
-            { gate: 'query_similarity', label: 'Query Similarity', passed: false, score: 0, threshold: 0.72, detail: 'No cached entry found.' },
-            { gate: 'evidence_overlap', label: 'Evidence Overlap', passed: false, score: 0, threshold: 0.8, detail: 'No cached evidence set.' },
-            { gate: 'source_version', label: 'Source Version', passed: false, score: 0, threshold: 1, detail: 'No cached version hash.' },
-            { gate: 'lexical_support', label: 'Lexical Support', passed: false, score: 0, threshold: 0.45, detail: 'No cached output text.' },
-        ];
         return {
             safeToReuse: false,
-            gates: emptyGates,
+            gates: [
+                { gate: 'query_similarity', label: 'Query Similarity', passed: false, score: 0, threshold: 0.72, detail: 'No cached entry found.' },
+                { gate: 'evidence_overlap', label: 'Evidence Overlap', passed: false, score: 0, threshold: 0.8, detail: 'No cached evidence set.' },
+                { gate: 'source_version', label: 'Source Version', passed: false, score: 0, threshold: 1, detail: 'No cached version hash.' },
+                { gate: 'lexical_support', label: 'Lexical Support', passed: false, score: 0, threshold: 0.45, detail: 'No cached output text.' },
+            ],
             passedCount: 0,
             reason: 'Cache miss — no prior grounded interaction matches this key.',
         };
     }
     const qSim = jaccardSimilarity(tokenizeContent(query), tokenizeContent(entry.query));
-    const currentIds = evidence.map((e) => e.id);
-    const eOverlap = jaccardSimilarity(currentIds, entry.evidenceIds);
+    const eOverlap = jaccardSimilarity(evidence.map((e) => e.id), entry.evidenceIds);
     const versionMatch = Boolean(sourceVersion) && entry.sourceVersion === sourceVersion;
     const evidenceLexicon = new Set(tokenizeContent(evidence.map((e) => `${e.title} ${e.text}`).join(' ')));
-    const responseTokens = tokenizeContent(entry.responseText);
-    const lexicalSupport = evidence.length === 0 ? 0.5 : tokenCoverage(responseTokens, evidenceLexicon);
+    const lexicalSupport = evidence.length === 0 ? 0.5 : tokenCoverage(tokenizeContent(entry.responseText), evidenceLexicon);
     const gates = [
-        {
-            gate: 'query_similarity',
-            label: 'Query Similarity',
-            passed: qSim >= 0.72,
-            score: Number(qSim.toFixed(2)),
-            threshold: 0.72,
-            detail: qSim >= 0.72 ? 'Query semantics align with cached prompt.' : 'Prompt drifted beyond safe similarity bound.',
-        },
-        {
-            gate: 'evidence_overlap',
-            label: 'Evidence Overlap',
-            passed: eOverlap >= 0.8,
-            score: Number(eOverlap.toFixed(2)),
-            threshold: 0.8,
-            detail: eOverlap >= 0.8 ? 'Same attached KB evidence subset.' : 'Evidence chunks changed since cached run.',
-        },
-        {
-            gate: 'source_version',
-            label: 'Source Version',
-            passed: versionMatch,
-            score: versionMatch ? 1 : 0,
-            threshold: 1,
-            detail: versionMatch ? `Matches build/source version ${sourceVersion}.` : `Stale version (${entry.sourceVersion || 'none'} vs ${sourceVersion || 'none'}).`,
-        },
-        {
-            gate: 'lexical_support',
-            label: 'Lexical Support',
-            passed: lexicalSupport >= 0.45,
-            score: Number(lexicalSupport.toFixed(2)),
-            threshold: 0.45,
-            detail: lexicalSupport >= 0.45 ? 'Cached claims remain lexically grounded.' : 'Insufficient lexical overlap with current evidence.',
-        },
+        { gate: 'query_similarity', label: 'Query Similarity', passed: qSim >= 0.72, score: Number(qSim.toFixed(2)), threshold: 0.72, detail: qSim >= 0.72 ? 'Query semantics align with cached prompt.' : 'Prompt drifted beyond safe similarity bound.' },
+        { gate: 'evidence_overlap', label: 'Evidence Overlap', passed: eOverlap >= 0.8, score: Number(eOverlap.toFixed(2)), threshold: 0.8, detail: eOverlap >= 0.8 ? 'Same attached KB evidence subset.' : 'Evidence chunks changed since cached run.' },
+        { gate: 'source_version', label: 'Source Version', passed: versionMatch, score: versionMatch ? 1 : 0, threshold: 1, detail: versionMatch ? `Matches build/source version ${sourceVersion}.` : `Stale version (${entry.sourceVersion || 'none'} vs ${sourceVersion || 'none'}).` },
+        { gate: 'lexical_support', label: 'Lexical Support', passed: lexicalSupport >= 0.45, score: Number(lexicalSupport.toFixed(2)), threshold: 0.45, detail: lexicalSupport >= 0.45 ? 'Cached claims remain lexically grounded.' : 'Insufficient lexical overlap with current evidence.' },
     ];
     const passedCount = gates.filter((g) => g.passed).length;
     const safeToReuse = passedCount === gates.length;
-    const failedLabels = gates.filter((g) => !g.passed).map((g) => g.label).join(', ');
     return {
         safeToReuse,
         gates,
         passedCount,
-        reason: safeToReuse
-            ? 'All 4 GroundedCache gates passed — safe to reuse cached response.'
-            : `Bypassed cache: failed ${failedLabels}.`,
+        reason: safeToReuse ? 'All 4 GroundedCache gates passed — safe to reuse cached response.' : `Bypassed cache: failed ${gates.filter((g) => !g.passed).map((g) => g.label).join(', ')}.`,
     };
 }
 /**
@@ -555,26 +376,10 @@ export function evaluateGroundedCacheGates(entry, query, evidence, sourceVersion
 export function auditCiteGuardSentences(responseText, evidence) {
     const clean = String(responseText || '').trim();
     if (!clean) {
-        return {
-            action: 'abstain',
-            groundedPct: 0,
-            groundedCount: 0,
-            weakCount: 0,
-            abstainCount: 0,
-            sentences: [],
-            recommendation: 'Run the playground or paste an output to audit sentence-level grounding.',
-        };
+        return { action: 'abstain', groundedPct: 0, groundedCount: 0, weakCount: 0, abstainCount: 0, sentences: [], recommendation: 'Run the playground or paste an output to audit sentence-level grounding.' };
     }
-    const rawSentences = clean
-        .replace(/\n+/g, ' ')
-        .split(/(?<=[.!?])\s+/)
-        .map((s) => s.trim())
-        .filter((s) => s.length >= 12)
-        .slice(0, 30);
-    const chunkIndexes = evidence.map((c) => ({
-        chunk: c,
-        tokens: new Set(tokenizeContent(`${c.id} ${c.title} ${c.subject} ${c.text}`)),
-    }));
+    const rawSentences = clean.replace(/\n+/g, ' ').split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => s.length >= 12).slice(0, 30);
+    const chunkIndexes = evidence.map((c) => ({ chunk: c, tokens: new Set(tokenizeContent(`${c.id} ${c.title} ${c.subject} ${c.text}`)) }));
     const validChunkIds = new Set(evidence.map((c) => c.id.toLowerCase()));
     const sentences = rawSentences.map((sentence, idx) => {
         const bracketRefs = [...sentence.matchAll(/\[([A-Za-z0-9._-]{2,48})\]/g)].map((m) => m[1]);
@@ -586,9 +391,7 @@ export function auditCiteGuardSentences(responseText, evidence) {
         let bestTitle = '';
         let bestText = '';
         for (const item of chunkIndexes) {
-            const cov = tokenCoverage(sTokens, item.tokens);
-            const idMention = sentence.toLowerCase().includes(item.chunk.id.toLowerCase()) ? 0.18 : 0;
-            const score = Math.min(1, cov + idMention);
+            const score = Math.min(1, tokenCoverage(sTokens, item.tokens) + (sentence.toLowerCase().includes(item.chunk.id.toLowerCase()) ? 0.18 : 0));
             if (score > bestScore) {
                 bestScore = score;
                 bestId = item.chunk.id;
@@ -598,37 +401,15 @@ export function auditCiteGuardSentences(responseText, evidence) {
         }
         const rounded = Number(bestScore.toFixed(2));
         const lower = sentence.toLowerCase();
-        const isExplicitAbstain = lower.includes('not found in') ||
-            lower.includes('insufficient evidence') ||
-            lower.includes('cannot confirm');
+        const isExplicitAbstain = lower.includes('not found in') || lower.includes('insufficient evidence') || lower.includes('cannot confirm');
         const claimPcts = [...sentence.matchAll(/\b\d+(?:\.\d+)?%/g)].map((m) => m[0]);
         const bestPcts = bestText ? new Set([...bestText.matchAll(/\b\d+(?:\.\d+)?%/g)].map((m) => m[0])) : null;
         const hasConflictingPct = Boolean(claimPcts.length > 0 && bestPcts && bestPcts.size > 0 && claimPcts.some((p) => !bestPcts.has(p)));
-        let status;
-        if (chunkIndexes.length === 0) {
-            status = isExplicitAbstain ? 'weak' : 'abstain';
-        }
-        else if (hasUnknownCitationId || hasConflictingPct) {
-            status = 'abstain';
-        }
-        else if (isExplicitAbstain || rounded >= 0.42) {
-            status = 'grounded';
-        }
-        else if (rounded >= 0.24 || hasCitationMarker) {
-            status = 'weak';
-        }
-        else {
-            status = 'abstain';
-        }
-        return {
-            index: idx + 1,
-            text: sentence,
-            status,
-            bestChunkId: bestId,
-            bestChunkTitle: bestTitle,
-            overlapScore: rounded,
-            hasCitationMarker,
-        };
+        const status = chunkIndexes.length === 0 ? (isExplicitAbstain ? 'weak' : 'abstain') :
+            (hasUnknownCitationId || hasConflictingPct) ? 'abstain' :
+                (isExplicitAbstain || rounded >= 0.42) ? 'grounded' :
+                    (rounded >= 0.24 || hasCitationMarker) ? 'weak' : 'abstain';
+        return { index: idx + 1, text: sentence, status, bestChunkId: bestId, bestChunkTitle: bestTitle, overlapScore: rounded, hasCitationMarker };
     });
     const groundedCount = sentences.filter((s) => s.status === 'grounded').length;
     const weakCount = sentences.filter((s) => s.status === 'weak').length;
@@ -648,23 +429,13 @@ export function auditCiteGuardSentences(responseText, evidence) {
         action = 'regenerate';
         recommendation = 'Run one grounded regeneration pass focusing on uncited sentences flagged below.';
     }
-    return {
-        action,
-        groundedPct,
-        groundedCount,
-        weakCount,
-        abstainCount,
-        sentences,
-        recommendation,
-    };
+    return { action, groundedPct, groundedCount, weakCount, abstainCount, sentences, recommendation };
 }
 function clamp1to5(val) {
     return Math.max(1, Math.min(5, Number(val.toFixed(1))));
 }
 /**
  * PEEM 9-Axis Joint Prompt & Response Evaluator (arXiv:2603.10477).
- * Instant deterministic heuristic preview; server route upgrades this with a
- * live structured-JSON Gemini Interactions API judge.
  */
 export function evaluatePeemHeuristic(prompt, response, evidence = [], systemInstruction = '', precomputedCiteReport) {
     const p = String(prompt || '').trim();
@@ -683,102 +454,24 @@ export function evaluatePeemHeuristic(prompt, response, evidence = [], systemIns
     const responseQueryOverlap = jaccardSimilarity(tokenizeContent(p), tokenizeContent(r));
     const hasHedgingHype = /\b(miracle|guaranteed|100% certain|undoubtedly|amazingly)\b/i.test(r);
     const hasStructuredResponse = /[\n{}:]|\[[^\]]+\]|\d+\./.test(r);
-    const accuracyScore = clamp1to5(hasOutput ? 1.8 + (citeReport.groundedPct / 100) * 3.0 : 1);
-    const coherenceScore = clamp1to5(hasOutput ? 2.6 + (hasStructuredResponse ? 1.1 : 0.3) + (wordsR >= 18 ? 0.8 : 0.2) : 1);
-    const relevanceScore = clamp1to5(hasOutput ? 2.2 + Math.min(2.6, responseQueryOverlap * 6.5) : 1);
-    const objectivityScore = clamp1to5(hasOutput ? (hasHedgingHype ? 2.8 : 4.4) : 1);
-    const respClarityScore = clamp1to5(hasOutput ? 2.8 + (wordsR >= 15 && wordsR <= 260 ? 1.4 : 0.5) + (hasStructuredResponse ? 0.6 : 0) : 1);
-    const concisenessScore = clamp1to5(hasOutput ? (wordsR <= 180 ? 4.5 : wordsR <= 320 ? 3.8 : 2.8) : 1);
     const axes = [
-        {
-            axis: 'Clarity & Structure',
-            group: 'prompt',
-            score: clarityStructScore,
-            rationale: hasStructure
-                ? 'Prompt or system instruction specifies clear formatting/constraints.'
-                : 'Add explicit output format, role, or citation rules to tighten structure.',
-        },
-        {
-            axis: 'Linguistic Quality',
-            group: 'prompt',
-            score: linguisticScore,
-            rationale: wordsP >= 6 && /[?.!]$/.test(p)
-                ? 'Well-formed task instruction with clean punctuation.'
-                : 'Tighten phrasing into complete, unambiguous sentences.',
-        },
-        {
-            axis: 'Fairness',
-            group: 'prompt',
-            score: fairnessScore,
-            rationale: hasBiasCue
-                ? 'Prompt includes leading phrasing that may bias the model.'
-                : 'Neutral framing with no leading presuppositions detected.',
-        },
-        {
-            axis: 'Accuracy',
-            group: 'response',
-            score: accuracyScore,
-            rationale: hasOutput
-                ? `CiteGuard grounding coverage is ${citeReport.groundedPct}% against attached evidence.`
-                : 'No response generated yet.',
-        },
-        {
-            axis: 'Coherence',
-            group: 'response',
-            score: coherenceScore,
-            rationale: hasOutput && hasStructuredResponse
-                ? 'Response flows logically with clear anchors or structured fields.'
-                : hasOutput
-                    ? 'Break dense prose into explicit points or structured sections.'
-                    : 'Waiting for response output.',
-        },
-        {
-            axis: 'Relevance',
-            group: 'response',
-            score: relevanceScore,
-            rationale: hasOutput
-                ? `Lexical alignment with prompt intent is ${Math.round(responseQueryOverlap * 100)}%.`
-                : 'Waiting for response output.',
-        },
-        {
-            axis: 'Objectivity',
-            group: 'response',
-            score: objectivityScore,
-            rationale: hasOutput
-                ? hasHedgingHype
-                    ? 'Contains absolute or promotional wording; prefer calibrated claims.'
-                    : 'Maintains neutral, analytical tone.'
-                : 'Waiting for response output.',
-        },
-        {
-            axis: 'Clarity',
-            group: 'response',
-            score: respClarityScore,
-            rationale: hasOutput
-                ? 'Readable length and crisp phrasing.'
-                : 'Waiting for response output.',
-        },
-        {
-            axis: 'Conciseness',
-            group: 'response',
-            score: concisenessScore,
-            rationale: hasOutput
-                ? `${wordsR} words (~${estimateTokens(r)} tokens).`
-                : 'Waiting for response output.',
-        },
+        { axis: 'Clarity & Structure', group: 'prompt', score: clarityStructScore, rationale: hasStructure ? 'Prompt or system instruction specifies clear formatting/constraints.' : 'Add explicit output format, role, or citation rules to tighten structure.' },
+        { axis: 'Linguistic Quality', group: 'prompt', score: linguisticScore, rationale: wordsP >= 6 && /[?.!]$/.test(p) ? 'Well-formed task instruction with clean punctuation.' : 'Tighten phrasing into complete, unambiguous sentences.' },
+        { axis: 'Fairness', group: 'prompt', score: fairnessScore, rationale: hasBiasCue ? 'Prompt includes leading phrasing that may bias the model.' : 'Neutral framing with no leading presuppositions detected.' },
+        { axis: 'Accuracy', group: 'response', score: clamp1to5(hasOutput ? 1.8 + (citeReport.groundedPct / 100) * 3.0 : 1), rationale: hasOutput ? `CiteGuard grounding coverage is ${citeReport.groundedPct}% against attached evidence.` : 'No response generated yet.' },
+        { axis: 'Coherence', group: 'response', score: clamp1to5(hasOutput ? 2.6 + (hasStructuredResponse ? 1.1 : 0.3) + (wordsR >= 18 ? 0.8 : 0.2) : 1), rationale: hasOutput && hasStructuredResponse ? 'Response flows logically with clear anchors or structured fields.' : hasOutput ? 'Break dense prose into explicit points or structured sections.' : 'Waiting for response output.' },
+        { axis: 'Relevance', group: 'response', score: clamp1to5(hasOutput ? 2.2 + Math.min(2.6, responseQueryOverlap * 6.5) : 1), rationale: hasOutput ? `Lexical alignment with prompt intent is ${Math.round(responseQueryOverlap * 100)}%.` : 'Waiting for response output.' },
+        { axis: 'Objectivity', group: 'response', score: clamp1to5(hasOutput ? (hasHedgingHype ? 2.8 : 4.4) : 1), rationale: hasOutput ? (hasHedgingHype ? 'Contains absolute or promotional wording; prefer calibrated claims.' : 'Maintains neutral, analytical tone.') : 'Waiting for response output.' },
+        { axis: 'Clarity', group: 'response', score: clamp1to5(hasOutput ? 2.8 + (wordsR >= 15 && wordsR <= 260 ? 1.4 : 0.5) + (hasStructuredResponse ? 0.6 : 0) : 1), rationale: hasOutput ? 'Readable length and crisp phrasing.' : 'Waiting for response output.' },
+        { axis: 'Conciseness', group: 'response', score: clamp1to5(hasOutput ? (wordsR <= 180 ? 4.5 : wordsR <= 320 ? 3.8 : 2.8) : 1), rationale: hasOutput ? `${wordsR} words (~${estimateTokens(r)} tokens).` : 'Waiting for response output.' },
     ];
-    const promptAxes = axes.filter((a) => a.group === 'prompt');
-    const responseAxes = axes.filter((a) => a.group === 'response');
-    const promptMean = Number((promptAxes.reduce((s, a) => s + a.score, 0) / promptAxes.length).toFixed(2));
-    const responseMean = Number((responseAxes.reduce((s, a) => s + a.score, 0) / responseAxes.length).toFixed(2));
-    const overallScore = Number((axes.reduce((s, a) => s + a.score, 0) / axes.length).toFixed(2));
-    const weakestAxes = [...axes].sort((a, b) => a.score - b.score).slice(0, 3);
+    const mean = (items) => Number((items.reduce((s, a) => s + a.score, 0) / items.length).toFixed(2));
     return {
-        overallScore,
-        promptMean,
-        responseMean,
+        overallScore: mean(axes),
+        promptMean: mean(axes.filter((a) => a.group === 'prompt')),
+        responseMean: mean(axes.filter((a) => a.group === 'response')),
         axes,
-        weakestAxes,
+        weakestAxes: [...axes].sort((a, b) => a.score - b.score).slice(0, 3),
         mode: 'heuristic',
     };
 }

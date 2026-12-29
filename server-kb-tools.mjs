@@ -1575,7 +1575,23 @@ export async function executeServerKbTool(name, args = {}, ctx = {}) {
   const kbData = loadEmbeddedKbData(state);
   const b2BaseUrl = String(kbData.b2_base_url || '');
   const abortSignal = ctx?.abortSignal || null;
-  const mvccSnap = state.mvccRegistry.beginSnapshot(ctx?.snapshotVersion ?? args?.snapshotVersion ?? null);
+  let mvccSnap;
+  try {
+    mvccSnap = state.mvccRegistry.beginSnapshot(ctx?.snapshotVersion ?? args?.snapshotVersion ?? null);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/evicted/i.test(msg)) {
+      return {
+        toolResult: {
+          ok: false,
+          error: 'snapshot_epoch_evicted',
+          message: msg,
+        },
+        sources: [],
+      };
+    }
+    throw err;
+  }
 
   const temporalIntent =
     name === 'search_kb_hybrid'

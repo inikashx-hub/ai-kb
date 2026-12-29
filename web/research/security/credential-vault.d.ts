@@ -4,8 +4,6 @@
  * Express (Node.js), and Cloudflare Worker.
  */
 export declare const CREDENTIAL_VAULT_META_KEY = "credentialVaultEnc";
-export declare const CREDENTIAL_PROVIDERS: Set<string>;
-export declare const CREDENTIAL_FIELD_TYPES: Set<string>;
 export interface CredentialEntry {
     id: string;
     label: string;
@@ -57,7 +55,6 @@ export declare function extractOriginSafe(rawUrl?: string): string;
 export declare function normalizeAllowedOrigins(input?: string | string[]): string[];
 export declare function isOriginAllowedForCredential(targetUrl?: string, allowedOrigins?: string | string[]): boolean;
 export declare function maskUsernameHint(rawUsername?: string): string;
-export declare function decodeBase32Secret(rawSeed?: string): Uint8Array | null;
 export declare function isValidBase32TotpSeed(rawSeed?: string): boolean;
 export declare function generateTotpCode(base32Secret?: string, { nowMs, periodSec, digits }?: {
     nowMs?: number;
@@ -66,14 +63,6 @@ export declare function generateTotpCode(base32Secret?: string, { nowMs, periodS
 }): Promise<TotpCodeResult>;
 export declare function parseOpReference(raw?: string): ParsedOpReference;
 export declare function createEmptyCredentialVault(nowMs?: number): CredentialVaultStore;
-export declare function normalizeCredentialEntryInput(input?: Record<string, any>, { existing, nowMs }?: {
-    existing?: Partial<CredentialEntry> | null;
-    nowMs?: number;
-}): {
-    ok: boolean;
-    error?: string;
-    entry?: CredentialEntry;
-};
 export declare function normalizeCredentialVaultStore(rawVault?: any, { nowMs }?: {
     nowMs?: number;
 }): CredentialVaultStore;
@@ -141,14 +130,6 @@ export declare function parseOnePasswordConnectConfig(env?: Record<string, any>)
     connectHost: string;
     connectToken: string;
 };
-export declare function listConnectVaults({ host, token, fetchImpl, }?: {
-    host?: string;
-    token?: string;
-    fetchImpl?: typeof fetch;
-}): Promise<{
-    id: string;
-    name: string;
-}[]>;
 export declare function listConnectItems({ host, token, vaultId, maxItems, fetchImpl, }?: {
     host?: string;
     token?: string;
@@ -163,12 +144,6 @@ export declare function listConnectItems({ host, token, vaultId, maxItems, fetch
     vaultName: string;
     allowedOrigins: string[];
 }[]>;
-export declare function extractCredentialsFromConnectItem(item?: Record<string, any>): {
-    username: string;
-    password: string;
-    totpSecret: string;
-    totpCode: string;
-};
 export declare function resolveConnectItemCredentials({ host, token, vaultId, itemId, reference, fetchImpl, }?: {
     host?: string;
     token?: string;

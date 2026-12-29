@@ -682,7 +682,9 @@ export function narrowProgentPolicy(
 
 function collectToolUrls(args: Record<string, any> = {}, meta: Record<string, any> = {}): string[] {
   const out: string[] = [];
-  if (typeof args.url === 'string' && args.url.trim()) out.push(args.url.trim());
+  for (const key of ['url', 'targetUrl', 'href', 'endpoint', 'uri']) {
+    if (typeof args[key] === 'string' && args[key].trim()) out.push(args[key].trim());
+  }
   if (Array.isArray(args.urls)) {
     for (const u of args.urls) {
       if (typeof u === 'string' && u.trim()) out.push(u.trim());
@@ -692,10 +694,6 @@ function collectToolUrls(args: Record<string, any> = {}, meta: Record<string, an
     out.push(meta.connectorUrl.trim());
   }
   return out;
-}
-
-function collectTargetPath(args: Record<string, any> = {}): string {
-  return String(args.path || args.filePath || args.targetPath || args.cwd || '').trim();
 }
 
 export function widenProgentPolicyWithAuthorization(
@@ -957,6 +955,22 @@ export function evaluateProgentToolCall(
         `Write path "${String(rawPath).trim() || '(empty)'}" is outside Progent allowedWritePathPrefixes.`
       );
     }
+    const isMoveOrCopy = cleanTool === 'vm_move_file' || cleanTool === 'vm_copy_file';
+    for (const destKey of ['dest', 'destination', 'to', 'destPath']) {
+      if (safeArgs[destKey] !== undefined && safeArgs[destKey] !== null) {
+        const rawDest = safeArgs[destKey];
+        const destCanon = canonicalizeRelativePath(rawDest);
+        if (destCanon.invalid || !destCanon.path || !isPathPrefixSubsumed(destCanon.path, policy.allowedWritePathPrefixes)) {
+          return fail(
+            'write_path_outside_scope',
+            `Destination path "${String(rawDest).trim() || '(empty)'}" is outside Progent allowedWritePathPrefixes.`
+          );
+        }
+      }
+    }
+    if (isMoveOrCopy && !safeArgs.dest && !safeArgs.destination && !safeArgs.to && !safeArgs.destPath) {
+      return fail('write_path_outside_scope', `Destination path "(empty)" is required for "${cleanTool}" under Progent policy.`);
+    }
   }
 
   if (READ_PATH_TOOLS.includes(cleanTool) && Array.isArray(policy.allowedReadPathPrefixes)) {
@@ -1002,9 +1016,6 @@ export function evaluateProgentToolCall(
       return fail('timeout_exceeded', `Requested timeout ${t}ms exceeds Progent maxTimeoutMs (${policy.maxTimeoutMs}ms).`);
     }
   }
-
-  // Ensure unused path helper is exercised without lint noise
-  void collectTargetPath;
 
   return {
     allowed: true,
