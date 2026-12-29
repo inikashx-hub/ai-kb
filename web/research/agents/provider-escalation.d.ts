@@ -1,5 +1,6 @@
 export type EscalationProvider = 'gemini' | 'anthropic' | 'openai';
 export declare const DEFAULT_EXPLORATION_MODEL = "gemini-4-hydrogen";
+export declare const DEFAULT_ESCALATION_TIMEOUT_MS = 60000;
 export interface EscalationTarget {
     provider: EscalationProvider;
     model: string;
@@ -159,6 +160,7 @@ export declare function invokeExternalProvider(opts: {
     systemInstruction?: string;
     toolDeclarations?: ToolDeclarationLike[];
     signal?: AbortSignal;
+    timeoutMs?: number;
     fetchFn?: typeof fetch;
 }): Promise<{
     text: string;

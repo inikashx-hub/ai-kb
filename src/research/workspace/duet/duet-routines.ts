@@ -351,8 +351,11 @@ export function parseNaturalLanguageSchedule(inputText = '') {
   }
   const intervalDayMatch = low.match(/\bevery\s+(\d{1,2})\s*(?:days?|d)\b/);
   if (intervalDayMatch) {
-    const rawDays = Math.max(1, Number.parseInt(intervalDayMatch[1], 10) || 1);
-    const mins = Math.max(5, Math.min(MAX_ROUTINE_INTERVAL_MINUTES, rawDays * 1440));
+    const parsedDays = Number.parseInt(intervalDayMatch[1], 10);
+    if (!Number.isFinite(parsedDays) || parsedDays < 1) {
+      return { ok: false, error: 'Interval days must be at least 1.' };
+    }
+    const mins = Math.max(5, Math.min(MAX_ROUTINE_INTERVAL_MINUTES, parsedDays * 1440));
     const cappedDays = Math.round(mins / 1440);
     return {
       ok: true,
@@ -363,17 +366,25 @@ export function parseNaturalLanguageSchedule(inputText = '') {
   }
   const intervalHourMatch = low.match(/\bevery\s+(\d{1,3})\s*(?:hours?|hrs?|h)\b/) || (/\bhourly\b/.test(low) ? ['', '1'] : null);
   if (intervalHourMatch) {
-    const mins = Math.max(5, Math.min(MAX_ROUTINE_INTERVAL_MINUTES, Number.parseInt(intervalHourMatch[1], 10) * 60));
+    const parsedHours = Number.parseInt(intervalHourMatch[1], 10);
+    if (!Number.isFinite(parsedHours) || parsedHours < 1) {
+      return { ok: false, error: 'Interval hours must be at least 1.' };
+    }
+    const mins = Math.max(5, Math.min(MAX_ROUTINE_INTERVAL_MINUTES, parsedHours * 60));
     return {
       ok: true,
       scheduleKind: 'interval',
       scheduleValue: String(mins),
-      summary: `Every ${intervalHourMatch[1]} hour(s) (${mins} min)`,
+      summary: `Every ${parsedHours} hour(s) (${mins} min)`,
     };
   }
   const intervalMinMatch = low.match(/\bevery\s+(\d{1,5})\s*(?:minutes?|mins?|m)\b/);
   if (intervalMinMatch) {
-    const mins = Math.max(5, Math.min(MAX_ROUTINE_INTERVAL_MINUTES, Number.parseInt(intervalMinMatch[1], 10)));
+    const parsedMins = Number.parseInt(intervalMinMatch[1], 10);
+    if (!Number.isFinite(parsedMins) || parsedMins < 1) {
+      return { ok: false, error: 'Interval minutes must be at least 1.' };
+    }
+    const mins = Math.max(5, Math.min(MAX_ROUTINE_INTERVAL_MINUTES, parsedMins));
     return {
       ok: true,
       scheduleKind: 'interval',
@@ -930,6 +941,8 @@ export function validateEditedToolArgs(
         out[key] = t === 'integer' ? Math.trunc(num) : num;
       } else if (typeof val !== 'number' || !Number.isFinite(val)) {
         return { ok: false, error: `Field "${key}" must be a ${t}.` };
+      } else if (t === 'integer' && !Number.isInteger(val)) {
+        return { ok: false, error: `Field "${key}" must be an integer.` };
       }
     } else if (t === 'boolean') {
       if (typeof val === 'string') {
@@ -1083,7 +1096,7 @@ export function isToolAllowedByConnectors(
     return scopeSet.has('sandbox') || scopeSet.has('wasm') || scopeSet.has('vm') || scopeSet.has('sandbox:*');
   }
   if (cleanName.startsWith('code_')) {
-    return scopeSet.has('coding') || scopeSet.has('code') || scopeSet.has('sandbox') || scopeSet.has('coding:*');
+    return scopeSet.has('coding') || scopeSet.has('code') || scopeSet.has('coding:*');
   }
   if (cleanName === 'discover_mcp_tools') {
     if (scopeSet.has('mcp') || scopeSet.has('mcp:*')) return true;
@@ -2613,16 +2626,18 @@ export function buildCodeRoutineWorktreePrompt(
   ].filter(Boolean);
 
   if (event && typeof event === 'object') {
+    const safeAttr = (val: unknown, maxLen: number) =>
+      stripUnsafeControlChars(val, maxLen).replace(/[<>"'=]/g, ' ').replace(/\s+/g, ' ').trim();
     const safeMeta = [
-      event.provider ? `provider=${stripUnsafeControlChars(event.provider, 24)}` : '',
-      event.eventType ? `eventType=${stripUnsafeControlChars(event.eventType, 40)}` : '',
-      event.action ? `action=${stripUnsafeControlChars(event.action, 32)}` : '',
-      event.conclusion ? `conclusion=${stripUnsafeControlChars(event.conclusion, 32)}` : '',
+      event.provider ? `provider=${safeAttr(event.provider, 24)}` : '',
+      event.eventType ? `eventType=${safeAttr(event.eventType, 40)}` : '',
+      event.action ? `action=${safeAttr(event.action, 32)}` : '',
+      event.conclusion ? `conclusion=${safeAttr(event.conclusion, 32)}` : '',
       event.repo ? `repo=${sanitizeRepoSlug(event.repo)}` : '',
       event.branch ? `branch=${sanitizeGitRef(event.branch, '')}` : '',
       event.commitSha ? `commitSha=${sanitizeCommitSha(event.commitSha)}` : '',
       event.prNumber ? `prNumber=${Number(event.prNumber)}` : '',
-      event.workflowName ? `workflow=${stripUnsafeControlChars(event.workflowName, 80)}` : '',
+      event.workflowName ? `workflow=${safeAttr(event.workflowName, 80)}` : '',
       event.errorSignature ? `signature=${sanitizeErrorSignature(event.errorSignature)}` : '',
       event.recurrenceCount ? `recurrenceCount=${Number(event.recurrenceCount)}` : '',
     ].filter(Boolean).join(' ');

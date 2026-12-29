@@ -140,8 +140,8 @@ export declare function buildApprovalPushPayload({ title, body, jobId, approvalI
     runId: string;
     toolName: string;
     requiresInput: boolean;
-    url: any;
-    resolveUrl: any;
+    url: string;
+    resolveUrl: string;
     choiceOptions?: any;
     previewDiffSummary?: string | undefined;
     argDigestSha256?: string | undefined;

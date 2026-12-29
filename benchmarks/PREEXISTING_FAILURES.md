@@ -8,6 +8,9 @@ Tracks pre-existing failing tests and quality-ratchet drift outside the active p
 |---|---|---|---|
 | `tests/structural-safety-enclave.test.mjs:317` (`442:37`) | `GET /api/edge/workspace/taint?workspaceId=default` returns HTML instead of JSON | `SyntaxError: Unexpected token '<', "<!DOCTYPE "... is not valid JSON` | Edge server / static SPA fallback routing (9/10 tests pass in file) |
 | `src/research/security/security.test.ts:1389` | `normalizeRacPolicyConfig({ maxLineageDepth: 240 }).maxLineageDepth` | `AssertionError: Expected values to be strictly equal: 240 !== 120` | Phase 2 (`src/research/security/rac-core.ts`, 16/17 tests pass in file) |
+| `tests/server-edge.test.mjs` | 10/13 subtests fail (`404 !== 201` / HTML SPA fallback `SyntaxError`) | Route/fallback mismatch in Express edge router (not modified in Phase 4) | Edge server routing |
+| `tests/server-mcp.test.mjs` (tests 33–34) | 2/35 subtests fail (`400 !== 200` on `notifications/resources/updated` at line 1794; `400 !== 201` on OpenAPI connector import at line 2077) | Pre-existing validation rejections observed before Phase 6 edits | `server-mcp.mjs` / AutoMCP routes |
+| `tests/agent-loop-core.test.mjs` (tests 2, 5) | Test 2 (line 62) expects unaligned `compactLoopContents(manyTurns, 12)` length `12` starting on `model` turn-33 instead of aligned `user` turn-34 (`11`); Test 5 (line 218) expects `clarification.sessionId === 'bsess-42'` (`'' !== 'bsess-42'`) | `AssertionError` (`11 !== 12`, `'' !== 'bsess-42'`) pre-existing in `loop-compaction` user-turn alignment & `project-core` (`applyBackgroundJobToThread`) | `agent-loop-core` / `project-core` (7/9 pass; unrelated 33/33 Phase-8 MJS tests pass) |
 | `npm test` (`scripts/run-tests.mjs`) | Full unfiltered suite runtime | Exceeds 360s execution deadline when run unfiltered in a single shell call | Repo-wide test runner scheduling |
 
 ## 2. Pre-Existing Quality Ratchet Drift (`scripts/check-quality-ratchet.mjs`)

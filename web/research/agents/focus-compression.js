@@ -277,6 +277,10 @@ export function normalizeFocusState(raw = null) {
     };
 }
 export function renderFocusKnowledgeBlockMarkdown(knowledgeBlocks = [], activePhase = null, { maxChars = DEFAULT_FOCUS_MAX_KNOWLEDGE_CHARS } = {}) {
+    const rawMax = Number(maxChars);
+    const effectiveMaxChars = Number.isFinite(rawMax)
+        ? Math.max(0, Math.floor(rawMax))
+        : DEFAULT_FOCUS_MAX_KNOWLEDGE_CHARS;
     const blocks = Array.isArray(knowledgeBlocks) ? knowledgeBlocks : [];
     if (!blocks.length && !activePhase)
         return '';
@@ -303,7 +307,7 @@ export function renderFocusKnowledgeBlockMarkdown(knowledgeBlocks = [], activePh
     }
     lines.push('</focus-knowledge>');
     let text = lines.join('\n');
-    if (text.length > maxChars && blocks.length > 2) {
+    if (text.length > effectiveMaxChars && blocks.length > 2) {
         const trimmed = [...blocks];
         while (trimmed.length > 1) {
             trimmed.shift();
@@ -322,19 +326,20 @@ export function renderFocusKnowledgeBlockMarkdown(knowledgeBlocks = [], activePh
                 '</focus-knowledge>',
             ].filter(Boolean).join('\n');
             text = body;
-            if (text.length <= maxChars)
+            if (text.length <= effectiveMaxChars)
                 break;
         }
     }
+    const openTag = '<focus-knowledge>';
     const closeTag = '</focus-knowledge>';
-    if (text.length <= maxChars)
+    if (text.length <= effectiveMaxChars)
         return text;
-    if (maxChars <= closeTag.length)
-        return closeTag.slice(0, Math.max(0, maxChars));
+    if (effectiveMaxChars <= closeTag.length)
+        return closeTag.slice(0, effectiveMaxChars);
     const suffix = `\n${closeTag}`;
-    if (maxChars <= suffix.length)
+    if (effectiveMaxChars <= openTag.length + suffix.length)
         return closeTag;
-    const bodyBudget = maxChars - suffix.length;
+    const bodyBudget = effectiveMaxChars - suffix.length;
     return `${text.slice(0, bodyBudget).replace(/\s+$/, '')}${suffix}`;
 }
 /**

@@ -1500,11 +1500,17 @@ export function filterLinesByPattern(
     matcher = (line: string) => line.toLowerCase().includes(low);
   }
 
+  const rawMax = Number(maxMatches);
+  const limit = Number.isFinite(rawMax) ? Math.max(0, Math.floor(rawMax)) : 40;
+  if (limit === 0) {
+    return { content: '', matchCount: 0, totalLines };
+  }
+
   const matchedLineNums: number[] = [];
   for (let i = 0; i < lines.length; i += 1) {
     if (matcher(lines[i])) {
       matchedLineNums.push(i);
-      if (matchedLineNums.length >= maxMatches) break;
+      if (matchedLineNums.length >= limit) break;
     }
   }
 
@@ -1513,7 +1519,8 @@ export function filterLinesByPattern(
   }
 
   const keep = new Set<number>();
-  const ctx = Math.max(0, Math.min(4, contextLines));
+  const rawCtx = Number(contextLines);
+  const ctx = Number.isFinite(rawCtx) ? Math.max(0, Math.min(4, Math.floor(rawCtx))) : 2;
   for (const idx of matchedLineNums) {
     for (let k = Math.max(0, idx - ctx); k <= Math.min(lines.length - 1, idx + ctx); k += 1) {
       keep.add(k);

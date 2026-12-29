@@ -353,7 +353,9 @@ async function verifyWebAuthnClientDataAndRp({
   if (clientData.type !== expectedType) {
     return { ok: false, error: `Unexpected WebAuthn type: ${clientData.type}` };
   }
-  if (!constantTimeEqual(String(clientData.challenge || ''), String(expectedChallenge || ''))) {
+  const actualChallenge = String(clientData.challenge || '').trim();
+  const expChallenge = String(expectedChallenge || '').trim();
+  if (!actualChallenge || !expChallenge || !constantTimeEqual(actualChallenge, expChallenge)) {
     return { ok: false, error: 'WebAuthn challenge mismatch.' };
   }
   const origin = String(clientData.origin || '').toLowerCase();
@@ -450,23 +452,27 @@ export async function verifyPasskeyRegistrationResponse({
   } catch (err: any) {
     return { ok: false, error: String(err?.message || 'Invalid COSE public key.') };
   }
-  const spkiBytes = base64ToBytes(spkiBase64);
-  if (kty === 2) {
-    await globalThis.crypto.subtle.importKey(
-      'spki',
-      spkiBytes as BufferSource,
-      { name: 'ECDSA', namedCurve: 'P-256' },
-      false,
-      ['verify']
-    );
-  } else {
-    await globalThis.crypto.subtle.importKey(
-      'spki',
-      spkiBytes as BufferSource,
-      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-      false,
-      ['verify']
-    );
+  try {
+    const spkiBytes = base64ToBytes(spkiBase64);
+    if (kty === 2) {
+      await globalThis.crypto.subtle.importKey(
+        'spki',
+        spkiBytes as BufferSource,
+        { name: 'ECDSA', namedCurve: 'P-256' },
+        false,
+        ['verify']
+      );
+    } else {
+      await globalThis.crypto.subtle.importKey(
+        'spki',
+        spkiBytes as BufferSource,
+        { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+        false,
+        ['verify']
+      );
+    }
+  } catch (err: any) {
+    return { ok: false, error: String(err?.message || 'Invalid passkey public key.') };
   }
 
   return {
@@ -535,47 +541,52 @@ export async function verifyPasskeyAssertionResponse({
 
   const clientDataHash = await sha256Bytes(check.clientDataBytes);
   const signedBytes = concatBytes(authDataBytes, clientDataHash);
-  const rawSig = base64UrlToBytes(signatureB64U);
-  const spkiBytes = base64ToBytes(publicKeySpki);
+  let rawSig: Uint8Array;
+  let spkiBytes: Uint8Array;
+  try {
+    rawSig = base64UrlToBytes(signatureB64U);
+    spkiBytes = base64ToBytes(publicKeySpki);
+  } catch (err: any) {
+    return { ok: false, error: String(err?.message || 'Malformed passkey signature or public key encoding.') };
+  }
 
   let verified = false;
   const alg = Number(algorithm);
-  if (alg === -257) {
-    const key = await globalThis.crypto.subtle.importKey(
-      'spki',
-      spkiBytes as BufferSource,
-      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-      false,
-      ['verify']
-    );
-    verified = await globalThis.crypto.subtle.verify(
-      { name: 'RSASSA-PKCS1-v1_5' },
-      key,
-      rawSig as BufferSource,
-      signedBytes as BufferSource
-    );
-  } else if (alg === -7) {
-    let p1363Sig: Uint8Array;
-    try {
-      p1363Sig = derEcdsaToP1363(rawSig, 32);
-    } catch (err: any) {
-      return { ok: false, error: String(err?.message || 'Malformed ECDSA signature.') };
+  try {
+    if (alg === -257) {
+      const key = await globalThis.crypto.subtle.importKey(
+        'spki',
+        spkiBytes as BufferSource,
+        { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+        false,
+        ['verify']
+      );
+      verified = await globalThis.crypto.subtle.verify(
+        { name: 'RSASSA-PKCS1-v1_5' },
+        key,
+        rawSig as BufferSource,
+        signedBytes as BufferSource
+      );
+    } else if (alg === -7) {
+      const p1363Sig = derEcdsaToP1363(rawSig, 32);
+      const key = await globalThis.crypto.subtle.importKey(
+        'spki',
+        spkiBytes as BufferSource,
+        { name: 'ECDSA', namedCurve: 'P-256' },
+        false,
+        ['verify']
+      );
+      verified = await globalThis.crypto.subtle.verify(
+        { name: 'ECDSA', hash: 'SHA-256' },
+        key,
+        p1363Sig as BufferSource,
+        signedBytes as BufferSource
+      );
+    } else {
+      return { ok: false, error: `Unsupported passkey algorithm: ${algorithm}` };
     }
-    const key = await globalThis.crypto.subtle.importKey(
-      'spki',
-      spkiBytes as BufferSource,
-      { name: 'ECDSA', namedCurve: 'P-256' },
-      false,
-      ['verify']
-    );
-    verified = await globalThis.crypto.subtle.verify(
-      { name: 'ECDSA', hash: 'SHA-256' },
-      key,
-      p1363Sig as BufferSource,
-      signedBytes as BufferSource
-    );
-  } else {
-    return { ok: false, error: `Unsupported passkey algorithm: ${algorithm}` };
+  } catch (err: any) {
+    return { ok: false, error: String(err?.message || 'Malformed passkey public key or signature.') };
   }
 
   if (!verified) {

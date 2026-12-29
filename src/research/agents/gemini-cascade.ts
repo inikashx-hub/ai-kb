@@ -53,7 +53,11 @@ export function getInteractiveFastPathModels(skippedModels?: Set<string> | Itera
   return healthy.length > 0 ? healthy : [...INTERACTIVE_FAST_TEXT_MODELS];
 }
 
-const XHIGH_CAPABLE_MODELS: readonly string[] = Object.freeze(['gemini-4-hydrogen']);
+const XHIGH_CAPABLE_MODELS: readonly string[] = Object.freeze([
+  'gemini-4-hydrogen',
+  'gemini-4-neon',
+  'gemini-helium',
+]);
 
 export function isFreeTierGeminiModel(model: string): boolean {
   const clean = String(model || '').trim().toLowerCase();
@@ -85,7 +89,7 @@ export function resolveThinkingPolicyForModel(requestedLevel: string, model: str
   const normalized = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'].includes(upper)
     ? upper
     : 'HIGH';
-  const targetModel = String(model || '').trim();
+  const targetModel = String(model || '').trim().toLowerCase();
   if (normalized === 'XHIGH' && !XHIGH_CAPABLE_MODELS.includes(targetModel)) {
     return {
       requestedLevel: normalized,
@@ -94,7 +98,7 @@ export function resolveThinkingPolicyForModel(requestedLevel: string, model: str
       reason: 'xhigh_clamped_to_high',
     };
   }
-  if (normalized === 'MINIMAL' && XHIGH_CAPABLE_MODELS.includes(targetModel)) {
+  if (normalized === 'MINIMAL' && /^gemini-4-/.test(targetModel)) {
     return {
       requestedLevel: normalized,
       effectiveLevel: 'LOW',

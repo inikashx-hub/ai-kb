@@ -1,0 +1,201 @@
+{
+  "phase": 3,
+  "gate": 3,
+  "generatedAt": "2026-12-29T11:34:58.601Z",
+  "status": "PENDING_DOGFOOD",
+  "dependable": false,
+  "statusNote": "0 real multi-session AI-KB study/agent/passkey/routine logs recorded in runtime SQLite state (.data/workspace-local.sqlite: agent_runs=0, study_chats=0, threads=0, browser_sessions=0, passkeys=0, routines=0, routine_runs=0, push_subscriptions=0, outbox_items=0, followups=0). Gate 2 also remains SIMPLIFY_DEFERRED on 6 heavy modules (>400 LOC).",
+  "immutableBaselines": {
+    "originalGate1Path": "benchmarks/phase3-gate1-report.json",
+    "originalGate1Sha256": "42fd71c427271e11da509e5cf8b3e031354ebe3a4af82e01c20b98ad1047e043",
+    "retestGate1Path": "benchmarks/phase3-gate1-retest-report.json",
+    "retestGate1Sha256": "7046a9baa4b976f2afa0c2cdf4a3402db4fdb11e2e48046233c2a181218fa85c",
+    "gate2ReportPath": "benchmarks/phase3-gate2-report.json",
+    "gate2ReportSha256": "09d3d24fbe0caf87078932586930d5769046d4abf717d782169fedc1f28ecac5"
+  },
+  "gate2DependencyStatus": "SIMPLIFY_DEFERRED",
+  "subtractionPass": {
+    "totals": {
+      "gate1Loc": 7006,
+      "gate2Loc": 7002,
+      "gate3Loc": 7002,
+      "gate3StepDelta": 0,
+      "netDelta": -4
+    },
+    "survivingTotals": {
+      "moduleCount": 9,
+      "gate1Loc": 6914,
+      "gate2Loc": 7002,
+      "gate3Loc": 7002,
+      "gate3StepDelta": 0,
+      "netDelta": 88,
+      "mandatoryReason": "Surviving 9 modules show +88 net LOC strictly due to mandatory P0/P1/P2 security bug fixes (WebAuthn empty-challenge fail-closed, CBOR/WebCrypto error containment, VAPID HTTPS check, push URL sanitization, local command allowlist tightening, egress private-range blocking, NaN token eviction, XML attribute breakout stripping), partially offset by -92 LOC from physically deleting dead duplicate workspace-token-helpers.ts."
+    },
+    "perModule": [
+      {
+        "module": "firebase-workspace-auth",
+        "file": "src/research/workspace/firebase-workspace-auth.ts",
+        "gate1Loc": 629,
+        "gate2Loc": 631,
+        "gate3Loc": 631,
+        "gate3StepDelta": 0,
+        "netDelta": 2,
+        "runtimeInboundCallers": 5,
+        "pctUnusedRuntimeExports": 70.6,
+        "mandatoryAdditionNote": "Mandatory P0/P1/P2 security & contract bug hardening (+2 LOC)."
+      },
+      {
+        "module": "execution-security",
+        "file": "src/research/workspace/execution-security.ts",
+        "gate1Loc": 1326,
+        "gate2Loc": 1345,
+        "gate3Loc": 1345,
+        "gate3StepDelta": 0,
+        "netDelta": 19,
+        "runtimeInboundCallers": 1,
+        "pctUnusedRuntimeExports": 27.3,
+        "mandatoryAdditionNote": "Mandatory P0/P1/P2 security & contract bug hardening (+19 LOC)."
+      },
+      {
+        "module": "crypto-utils",
+        "file": "src/research/workspace/crypto-utils.ts",
+        "gate1Loc": 25,
+        "gate2Loc": 25,
+        "gate3Loc": 25,
+        "gate3StepDelta": 0,
+        "netDelta": 0,
+        "runtimeInboundCallers": 1,
+        "pctUnusedRuntimeExports": 0,
+        "mandatoryAdditionNote": "0 LOC added."
+      },
+      {
+        "module": "workspace-vault",
+        "file": "src/research/workspace/workspace-vault.ts",
+        "gate1Loc": 657,
+        "gate2Loc": 658,
+        "gate3Loc": 658,
+        "gate3StepDelta": 0,
+        "netDelta": 1,
+        "runtimeInboundCallers": 7,
+        "pctUnusedRuntimeExports": 45.8,
+        "mandatoryAdditionNote": "Mandatory P0/P1/P2 security & contract bug hardening (+1 LOC)."
+      },
+      {
+        "module": "workspace-token-helpers",
+        "file": "src/research/workspace/workspace-token-helpers.ts",
+        "gate1Loc": 92,
+        "gate2Loc": 0,
+        "gate3Loc": 0,
+        "gate3StepDelta": 0,
+        "netDelta": -92,
+        "runtimeInboundCallers": 0,
+        "pctUnusedRuntimeExports": 100,
+        "mandatoryAdditionNote": null
+      },
+      {
+        "module": "duet-crypto",
+        "file": "src/research/workspace/duet/duet-crypto.ts",
+        "gate1Loc": 372,
+        "gate2Loc": 376,
+        "gate3Loc": 376,
+        "gate3StepDelta": 0,
+        "netDelta": 4,
+        "runtimeInboundCallers": 13,
+        "pctUnusedRuntimeExports": 40.9,
+        "mandatoryAdditionNote": "Mandatory P0/P1/P2 security & contract bug hardening (+4 LOC)."
+      },
+      {
+        "module": "duet-passkeys",
+        "file": "src/research/workspace/duet/duet-passkeys.ts",
+        "gate1Loc": 592,
+        "gate2Loc": 603,
+        "gate3Loc": 603,
+        "gate3StepDelta": 0,
+        "netDelta": 11,
+        "runtimeInboundCallers": 4,
+        "pctUnusedRuntimeExports": 66.7,
+        "mandatoryAdditionNote": "Mandatory P0/P1/P2 security & contract bug hardening (+11 LOC)."
+      },
+      {
+        "module": "duet-push",
+        "file": "src/research/workspace/duet/duet-push.ts",
+        "gate1Loc": 661,
+        "gate2Loc": 697,
+        "gate3Loc": 697,
+        "gate3StepDelta": 0,
+        "netDelta": 36,
+        "runtimeInboundCallers": 8,
+        "pctUnusedRuntimeExports": 13,
+        "mandatoryAdditionNote": "Mandatory P0/P1/P2 security & contract bug hardening (+36 LOC)."
+      },
+      {
+        "module": "duet-routines",
+        "file": "src/research/workspace/duet/duet-routines.ts",
+        "gate1Loc": 2647,
+        "gate2Loc": 2662,
+        "gate3Loc": 2662,
+        "gate3StepDelta": 0,
+        "netDelta": 15,
+        "runtimeInboundCallers": 23,
+        "pctUnusedRuntimeExports": 29.5,
+        "mandatoryAdditionNote": "Mandatory P0/P1/P2 security & contract bug hardening (+15 LOC)."
+      },
+      {
+        "module": "duet-core",
+        "file": "src/research/workspace/duet-core.ts",
+        "gate1Loc": 5,
+        "gate2Loc": 5,
+        "gate3Loc": 5,
+        "gate3StepDelta": 0,
+        "netDelta": 0,
+        "runtimeInboundCallers": 33,
+        "pctUnusedRuntimeExports": 30.5,
+        "mandatoryAdditionNote": "0 LOC added."
+      }
+    ],
+    "realCodeDeleted": [
+      {
+        "gate": "Gate-1/Gate-2",
+        "file": "src/research/workspace/workspace-token-helpers.ts",
+        "kind": "deleted_module",
+        "locDeleted": 92,
+        "detail": "Deleted dead verbatim duplicate of workspace-core.ts:11-90 (0 callers, empty catch block at line 70) plus 4 stale compiled artifacts in web/research/workspace/."
+      },
+      {
+        "gate": "Gate-2",
+        "file": "src/research/workspace/duet/duet-push.ts",
+        "kind": "simplified_branch",
+        "locDeleted": 3,
+        "detail": "Replaced try/catch silent fallback in sanitizePushUrl with scheme regex + URL.canParse."
+      }
+    ]
+  },
+  "dogfooding": {
+    "runtimeSessionProbe": {
+      "sqlitePath": ".data/workspace-local.sqlite",
+      "sqlitePresent": true,
+      "counts": {
+        "agent_runs": 0,
+        "study_chats": 0,
+        "threads": 0,
+        "browser_sessions": 0,
+        "passkeys": 0,
+        "sessions": 0,
+        "routines": 0,
+        "routine_runs": 0,
+        "push_subscriptions": 0,
+        "outbox_items": 0,
+        "followups": 0
+      },
+      "realSessionsLogged": 0
+    },
+    "realMultiSessionLogs": [],
+    "frictionLog": [],
+    "priorSyntheticChecksNote": "Same-day Gate-1/retest corpus runs and 63 deterministic unit tests are explicitly excluded as multi-session dogfooding proof."
+  },
+  "blindAbLlmJudge": {
+    "used": false,
+    "status": "N/A",
+    "rationale": "Phase 3 behaviors are deterministic (auth, crypto, vault, WebAuthn, push, schedule/args/connector policy) or deterministically graded for prompt-injection containment (duet-routines live A/B: 3/3 vs 2/3, +33.3 pp, 1,490 vs 372 tokens)."
+  }
+}

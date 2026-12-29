@@ -435,10 +435,14 @@ export function repairToolArgumentsFromSchema({ toolName: _toolName = '', args =
             stringParseFailed = true;
         }
     }
-    else {
+    else if (args !== null && args !== undefined) {
         const argsRec = asRecord(args);
-        if (argsRec)
+        if (argsRec) {
             workingArgs = { ...argsRec };
+        }
+        else {
+            stringParseFailed = true;
+        }
     }
     const { properties, required, additionalProperties } = normalizeSchemaObject(schema);
     const propKeys = Object.keys(properties);

@@ -286,7 +286,7 @@ export function exportActiveTokensForSync({ packId = '', slotDefs = null, pack =
   for (const def of ctx.slots) {
     const rec = activeTokens.get(tokenMapKey(ctx.packId, def.id));
     if (!rec?.accessToken) continue;
-    if (rec.expiresAt <= nowMs + TOKEN_REFRESH_SKEW_MS) continue;
+    if (!Number.isFinite(rec.expiresAt) || rec.expiresAt <= nowMs + TOKEN_REFRESH_SKEW_MS) continue;
     entries.push({
       packId: ctx.packId,
       slot: def.id,
@@ -344,7 +344,9 @@ export function setInMemorySlotToken(
   const token = String(accessToken || '').trim();
   if (!token) throw new Error('Access token cannot be empty.');
   const now = Date.now();
-  const expiresAt = now + Math.max(120_000, Number(expiresInSec || 3500) * 1000);
+  const rawTtlSec = Number(expiresInSec);
+  const validTtlSec = Number.isFinite(rawTtlSec) && rawTtlSec > 0 ? rawTtlSec : 3500;
+  const expiresAt = now + Math.max(120_000, validTtlSec * 1000);
 
   activeTokens.set(tokenMapKey(ctx.packId, slot), {
     accessToken: token,
@@ -467,7 +469,7 @@ export function getActiveWorkspaceTokens(nowMsOrOpts: number | any = Date.now(),
     const key = tokenMapKey(ctx.packId, def.id);
     const rec = activeTokens.get(key);
     if (!rec?.accessToken) continue;
-    if (rec.expiresAt <= nowMs + TOKEN_REFRESH_SKEW_MS) {
+    if (!Number.isFinite(rec.expiresAt) || rec.expiresAt <= nowMs + TOKEN_REFRESH_SKEW_MS) {
       activeTokens.delete(key);
       continue;
     }

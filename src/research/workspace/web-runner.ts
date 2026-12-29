@@ -338,7 +338,7 @@ function extractHtmlInteractiveControls(
   maxElements = 48
 ): ReadableHtmlInteractiveElement[] {
   const cleanHtml = String(rawHtml || '').replace(
-    /<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|<!--[\s\S]*?-->/gi,
+    /<script\b[^>]*>[\s\S]*?<\/script>|<style\b[^>]*>[\s\S]*?<\/style>|<noscript\b[^>]*>[\s\S]*?<\/noscript>|<template\b[^>]*>[\s\S]*?<\/template>|<!--[\s\S]*?-->/gi,
     ' '
   );
 
@@ -400,7 +400,11 @@ function extractHtmlInteractiveControls(
 }
 
 export function extractReadableHtmlDocument(rawHtml = '', baseUrl = '', maxChars = 12000) {
-  const layout = extractLayoutAwareHtmlDocument(rawHtml, baseUrl, maxChars);
+  const sanitizedHtml = String(rawHtml || '').replace(
+    /<noscript\b[^>]*>[\s\S]*?<\/noscript>|<template\b[^>]*>[\s\S]*?<\/template>/gi,
+    ' '
+  );
+  const layout = extractLayoutAwareHtmlDocument(sanitizedHtml, baseUrl, maxChars);
   const links: ReadableHtmlLink[] = (Array.isArray(layout.links) ? layout.links : [])
     .map(l => {
       const href = String(l?.href || '').trim();
@@ -607,14 +611,14 @@ export function detectLoginOr2faWall({
     return isInputLike && /password/i.test(String(el?.label || el?.selector || ''));
   });
   const urlLooksAuth = /\/(?:login|signin|sign-in|auth|oauth|sso|verify|otp|2fa|challenge)\b|accounts\.google\.com/i.test(urlStr);
-  const textLooks2fa = /(?:two-factor|2fa|verification code|enter otp|one-time password|authenticator app|confirm your identity|security check|captcha)/i.test(
+  const textLooks2fa = /(?:enter (?:the |your )?(?:6-digit |one-time )?(?:verification code|otp|2fa code)|enter otp|open your authenticator app|confirm your identity|security check required|complete the captcha)/i.test(
     `${titleStr}\n${bodyStr}`
   );
   const textLooksSignIn = /(?:sign in to continue|log in to continue|enter your password|session expired.*sign in)/i.test(
     `${titleStr}\n${bodyStr}`
   );
 
-  if (textLooks2fa) {
+  if (textLooks2fa && (hasPasswordField || urlLooksAuth || els.length > 0)) {
     return { detected: true, reason: '2fa_or_verification_prompt' };
   }
   if (hasPasswordField && (urlLooksAuth || textLooksSignIn)) {
@@ -748,7 +752,7 @@ export function buildWebInteractiveApprovalRequest({
   runtime?: string;
   previewImage?: string;
 } = {}) {
-  const url = String(args?.url || '').slice(0, 300);
+  const url = resolveLinkUrl(String(args?.url || '').slice(0, 300), '', false);
   const action = String(args?.action || 'click');
   const selector = String(args?.selector || '').slice(0, 140);
   const somId = parseStrictInt(args?.somId);
@@ -989,5 +993,8 @@ export function appendTraceStep(existingList: any[] = [], nextRaw: Record<string
   } else {
     list.push(next);
   }
-  return list.slice(-Math.max(5, Number(maxEntries) || 40));
+  const safeMaxEntries = Number.isFinite(Number(maxEntries)) && Number(maxEntries) > 0
+    ? Math.max(5, Math.floor(Number(maxEntries)))
+    : 40;
+  return list.slice(-safeMaxEntries);
 }

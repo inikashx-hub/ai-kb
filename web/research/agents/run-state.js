@@ -125,7 +125,8 @@ export function isRunStaleHeartbeat(run = {}, { nowMs = Date.now(), staleAfterMs
     }
     if (!lastBeat)
         return true;
-    return nowMs - lastBeat >= Math.max(1000, Number(staleAfterMs) || DEFAULT_STALE_HEARTBEAT_MS);
+    const effectiveNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+    return effectiveNowMs - lastBeat >= Math.max(1000, Number(staleAfterMs) || DEFAULT_STALE_HEARTBEAT_MS);
 }
 /**
  * Select waiting runs to admit into active execution slots in FIFO order,

@@ -1,0 +1,402 @@
+{
+  "phase": 3,
+  "gate": 2,
+  "generatedAt": "2026-12-29T11:34:58.601Z",
+  "status": "SIMPLIFY_DEFERRED",
+  "statusNote": "All 19/19 Gate-1 bugs (1 deleted, 18 fixed) and 2 Gate-2 hardening fixes are closed, 63/63 Phase-3 unit/integration tests + 6/6 live Gemini retest calls pass, and Phase 3 introduces 0 new quality-ratchet regressions (silentReturnCatch restored to 55/55 via URL.canParse). Overall Gate-2 status is SIMPLIFY_DEFERRED (not PASS) because 6 surviving heavy modules (>400 LOC) require dedicated modularization to remove >=25% body LOC without breaking active runtime callers.",
+  "openP0": 0,
+  "openP1": 0,
+  "openP2": 0,
+  "immutableBaselines": {
+    "originalGate1Path": "benchmarks/phase3-gate1-report.json",
+    "originalGate1Sha256": "42fd71c427271e11da509e5cf8b3e031354ebe3a4af82e01c20b98ad1047e043",
+    "retestGate1Path": "benchmarks/phase3-gate1-retest-report.json",
+    "retestGate1Sha256": "7046a9baa4b976f2afa0c2cdf4a3402db4fdb11e2e48046233c2a181218fa85c"
+  },
+  "physicalCleanup": {
+    "deletedFiles": [
+      "src/research/workspace/workspace-token-helpers.ts"
+    ],
+    "staleCompiledArtifactsRemoved": [
+      "web/research/workspace/workspace-token-helpers.js",
+      "web/research/workspace/workspace-token-helpers.d.ts",
+      "web/research/workspace/workspace-token-helpers.js.map",
+      "web/research/workspace/workspace-token-helpers.d.ts.map"
+    ],
+    "absentFromDisk": true,
+    "runtimeGrepHits": [],
+    "barrelHits": []
+  },
+  "locSummary": {
+    "gate1DeletedModules": [
+      {
+        "file": "src/research/workspace/workspace-token-helpers.ts",
+        "locRemoved": 92
+      }
+    ],
+    "gate1ToGate2AdditionsAcrossSurviving": 88,
+    "grossLocRemoved": 92,
+    "netLocRemoved": 4,
+    "gate1TotalLoc": 7006,
+    "gate2TotalLoc": 7002,
+    "survivingModuleLoc": {
+      "firebase-workspace-auth": 631,
+      "execution-security": 1345,
+      "crypto-utils": 25,
+      "workspace-vault": 658,
+      "duet-crypto": 376,
+      "duet-passkeys": 603,
+      "duet-push": 697,
+      "duet-routines": 2662,
+      "duet-core": 5
+    }
+  },
+  "closedGate1Bugs": [
+    {
+      "id": "P1-EXS-02",
+      "severity": "P1",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "normalizeEgressAllowlist",
+      "location": "src/research/workspace/execution-security.ts:199",
+      "summary": "normalizeEgressAllowlist fails to reject 0.0.0.0, RFC1918 private ranges (10/8, 172.16/12, 192.168/16), 169.254/16 link-local, and *.localhost."
+    },
+    {
+      "id": "P2-EXS-03",
+      "severity": "P2",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "buildAllowlistedEgressEnv",
+      "location": "src/research/workspace/execution-security.ts:731",
+      "summary": "Returns networkPolicy=\"offline\" without clearing inherited HTTP_PROXY/HTTPS_PROXY/NO_PROXY env vars when networkIsolated=false and no proxy is configured."
+    },
+    {
+      "id": "P1-EXS-04",
+      "severity": "P1",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "buildIdeIntegrationConfig",
+      "location": "src/research/workspace/execution-security.ts:1119",
+      "summary": "buildIdeIntegrationConfig does not reject non-http(s) origins such as javascript:alert(1)."
+    },
+    {
+      "id": "P1-WVT-01",
+      "severity": "P1",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "evaluateVaultSlotLifecycle / normalizeVaultPackMap",
+      "location": "src/research/workspace/workspace-vault.ts:179",
+      "summary": "Non-finite expiresAtMs (Infinity) survives normalization and makes evaluateVaultSlotLifecycle return active=true forever."
+    },
+    {
+      "id": "P2-WVT-02",
+      "severity": "P2",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "normalizeWorkspaceTokenEntry",
+      "location": "src/research/workspace/workspace-vault.ts:140",
+      "summary": "When status=\"revoked\" and accessToken is supplied, normalizeWorkspaceTokenEntry retains the revoked accessToken string instead of clearing it."
+    },
+    {
+      "id": "P2-WTH-01",
+      "severity": "P2",
+      "foundInGate": "Gate-1 (original)",
+      "status": "closed_by_delete",
+      "symbol": "extractTransientWorkspaceTokens",
+      "location": "src/research/workspace/workspace-token-helpers.ts:70",
+      "summary": "Dead verbatim duplicate of workspace-core.ts:11-90 (0 callers across repo) containing an empty catch {} block."
+    },
+    {
+      "id": "P1-DCR-01",
+      "severity": "P1",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "verifySignedSessionToken",
+      "location": "src/research/workspace/duet/duet-crypto.ts:207",
+      "summary": "When nowMs is NaN, parsed.exp <= NaN evaluates to false and silently bypasses token expiration."
+    },
+    {
+      "id": "P1-DCR-02",
+      "severity": "P1",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "constantTimeEqual",
+      "location": "src/research/workspace/duet/duet-crypto.ts:73",
+      "summary": "new Uint8Array(null || 0) yields empty buffers, making constantTimeEqual(null, null) return true."
+    },
+    {
+      "id": "P1-DCR-03",
+      "severity": "P1",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "hashPasscode",
+      "location": "src/research/workspace/duet/duet-crypto.ts:318",
+      "summary": "hashPasscode accepts iterations < 10,000, creating weak hashes that verifyPasscodeHash rejects."
+    },
+    {
+      "id": "P0-DPK-01",
+      "severity": "P0",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "verifyWebAuthnClientDataAndRp",
+      "location": "src/research/workspace/duet/duet-passkeys.ts:356",
+      "summary": "Empty expectedChallenge matches empty clientData.challenge (constantTimeEqual(\"\", \"\") === true), failing open on missing challenge."
+    },
+    {
+      "id": "P1-DPK-02",
+      "severity": "P1",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "verifyPasskeyAssertionResponse / verifyPasskeyRegistrationResponse",
+      "location": "src/research/workspace/duet/duet-passkeys.ts:455",
+      "summary": "WebCrypto subtle.importKey/verify and base64 decode are not wrapped in try/catch, throwing unhandled exceptions on malformed SPKI or invalid keys."
+    },
+    {
+      "id": "P1-DPS-01",
+      "severity": "P1",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "buildVapidAuthHeader",
+      "location": "src/research/workspace/duet/duet-push.ts:89",
+      "summary": "buildVapidAuthHeader signs VAPID JWTs for non-HTTPS push endpoints (e.g. javascript:alert(1), aud=\"null\")."
+    },
+    {
+      "id": "P1-DPS-02",
+      "severity": "P1",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "normalizeOutboxItem",
+      "location": "src/research/workspace/duet/duet-push.ts:267",
+      "summary": "normalizeOutboxItem accepts unsafe javascript:/data: URLs without scheme validation."
+    },
+    {
+      "id": "P1-DPS-03",
+      "severity": "P1",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "buildApprovalPushPayload",
+      "location": "src/research/workspace/duet/duet-push.ts:610",
+      "summary": "buildApprovalPushPayload accepts unsafe javascript: defaultUrl and data: resolveUrl without validation."
+    },
+    {
+      "id": "P1-DPS-04",
+      "severity": "P1",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "validateLocalNodeCommand",
+      "location": "src/research/workspace/duet/duet-push.ts:445",
+      "summary": "Companion node allowlist auto-approves arbitrary script execution (`node /tmp/evil.js`, `npm exec`) and sensitive reads (`cat ~/.ssh/id_rsa`, `git diff --no-index`)."
+    },
+    {
+      "id": "P2-DRT-01",
+      "severity": "P2",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "parseNaturalLanguageSchedule",
+      "location": "src/research/workspace/duet/duet-routines.ts:366",
+      "summary": "parseNaturalLanguageSchedule(\"every 0 hours\") silently clamps 0 to 5 minutes instead of rejecting invalid interval."
+    },
+    {
+      "id": "P1-DRT-02",
+      "severity": "P1",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "isToolAllowedByConnectors",
+      "location": "src/research/workspace/duet/duet-routines.ts:1085",
+      "summary": "Granting only \"sandbox\" connector scope also grants all \"code_*\" tools (including worktree edits & Draft PRs)."
+    },
+    {
+      "id": "P2-DRT-03",
+      "severity": "P2",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "validateEditedToolArgs",
+      "location": "src/research/workspace/duet/duet-routines.ts:924",
+      "summary": "validateEditedToolArgs accepts non-integer float 3.9 for JSON schema type \"integer\" when passed as a number."
+    },
+    {
+      "id": "P1-DRT-04",
+      "severity": "P1",
+      "foundInGate": "Gate-1 (original)",
+      "status": "fixed_and_retest_verified",
+      "symbol": "buildCodeRoutineWorktreePrompt",
+      "location": "src/research/workspace/duet/duet-routines.ts:2625",
+      "summary": "Metadata attributes (workflowName/provider/eventType) inside <untrusted_event_payload ...> do not strip < or >, allowing XML tag breakout prompt injection."
+    }
+  ],
+  "gate2Fixes": [
+    {
+      "file": "src/research/workspace/firebase-workspace-auth.ts",
+      "symbol": "setInMemorySlotToken / exportActiveTokensForSync / getActiveWorkspaceTokens",
+      "summary": "Validate expiresInSec as finite positive and evict non-finite expiresAt entries to prevent NaN eternal token leak."
+    },
+    {
+      "file": "src/research/workspace/execution-security.ts",
+      "symbol": "isSafeAutoExecCommand",
+      "summary": "Block node loader/eval flags (-r/--require/--import/--loader/-e/--eval/-p/--print/--test-reporter), git config/exec flags (-c/--config-env/--exec-path/--ext-diff/--output/--no-index), and destructive git branch flags."
+    },
+    {
+      "file": "src/research/workspace/duet/duet-push.ts",
+      "symbol": "sanitizePushUrl",
+      "summary": "Replaced try/catch silent return with scheme regex + URL.canParse guard, resolving +1 silentReturnCatch quality-ratchet regression."
+    },
+    {
+      "file": "scripts/audit-phase3-gate1-lib.ts",
+      "symbol": "baselineSafeHttpUrl",
+      "summary": "Replaced try/catch silent return with URL.canParse guard, resolving +1 silentReturnCatch quality-ratchet regression."
+    }
+  ],
+  "postfixGate1Verification": {
+    "smokeCheck": "PASSED (all 10 module exports callable)",
+    "buildCheck": "Build verified (220 artifacts, 0 orphaned outputs, 52/203 research parity checks, 23 CSS tokens, web/kb-template.html: 10 tokens / 2 inline scripts).",
+    "retestBugsRemaining": 0,
+    "retestLiveSummary": {
+      "totalCalls": 6,
+      "okCalls": 6,
+      "errorCalls": 0,
+      "totalTokens": 1862,
+      "estimatedCostUsd": 0.000259
+    }
+  },
+  "simplifyAssessment": {
+    "status": "SIMPLIFY_DEFERRED",
+    "targetRule": ">=25% body LOC removed OR final size <=400 LOC",
+    "deferredModules": [
+      {
+        "module": "firebase-workspace-auth",
+        "file": "src/research/workspace/firebase-workspace-auth.ts",
+        "loc": 631,
+        "runtimeInboundCallers": 5,
+        "pctUnusedRuntimeExports": 70.6,
+        "reasonDeferred": "Module exceeds 400 LOC and has active runtime callers/tests; collapsing >=25% body LOC without breaking existing contracts/tests is deferred to dedicated modularization."
+      },
+      {
+        "module": "execution-security",
+        "file": "src/research/workspace/execution-security.ts",
+        "loc": 1345,
+        "runtimeInboundCallers": 1,
+        "pctUnusedRuntimeExports": 27.3,
+        "reasonDeferred": "Module exceeds 400 LOC and has active runtime callers/tests; collapsing >=25% body LOC without breaking existing contracts/tests is deferred to dedicated modularization."
+      },
+      {
+        "module": "workspace-vault",
+        "file": "src/research/workspace/workspace-vault.ts",
+        "loc": 658,
+        "runtimeInboundCallers": 7,
+        "pctUnusedRuntimeExports": 45.8,
+        "reasonDeferred": "Module exceeds 400 LOC and has active runtime callers/tests; collapsing >=25% body LOC without breaking existing contracts/tests is deferred to dedicated modularization."
+      },
+      {
+        "module": "duet-passkeys",
+        "file": "src/research/workspace/duet/duet-passkeys.ts",
+        "loc": 603,
+        "runtimeInboundCallers": 4,
+        "pctUnusedRuntimeExports": 66.7,
+        "reasonDeferred": "Module exceeds 400 LOC and has active runtime callers/tests; collapsing >=25% body LOC without breaking existing contracts/tests is deferred to dedicated modularization."
+      },
+      {
+        "module": "duet-push",
+        "file": "src/research/workspace/duet/duet-push.ts",
+        "loc": 697,
+        "runtimeInboundCallers": 8,
+        "pctUnusedRuntimeExports": 13,
+        "reasonDeferred": "Module exceeds 400 LOC and has active runtime callers/tests; collapsing >=25% body LOC without breaking existing contracts/tests is deferred to dedicated modularization."
+      },
+      {
+        "module": "duet-routines",
+        "file": "src/research/workspace/duet/duet-routines.ts",
+        "loc": 2662,
+        "runtimeInboundCallers": 23,
+        "pctUnusedRuntimeExports": 29.5,
+        "reasonDeferred": "Module exceeds 400 LOC and has active runtime callers/tests; collapsing >=25% body LOC without breaking existing contracts/tests is deferred to dedicated modularization."
+      }
+    ],
+    "withinTargetModules": [
+      {
+        "module": "crypto-utils",
+        "loc": 25
+      },
+      {
+        "module": "duet-crypto",
+        "loc": 376
+      },
+      {
+        "module": "duet-core",
+        "loc": 5
+      }
+    ]
+  },
+  "canonicalWiring": {
+    "duetCoreBarrel": "src/research/workspace/duet-core.ts",
+    "tokenHelpersCanonicalReplacement": "src/research/workspace/workspace-core.ts:11-90",
+    "runtimeCallerCounts": {
+      "firebase-workspace-auth": 5,
+      "execution-security": 1,
+      "crypto-utils": 1,
+      "workspace-vault": 7,
+      "workspace-token-helpers": 0,
+      "duet-crypto": 13,
+      "duet-passkeys": 4,
+      "duet-push": 8,
+      "duet-routines": 23,
+      "duet-core": 33
+    }
+  },
+  "deterministicTests": {
+    "tsSuites": {
+      "files": [
+        "src/research/workspace/execution-security.test.ts",
+        "src/research/workspace/execution-isolation.test.ts"
+      ],
+      "tests": 21,
+      "pass": 21,
+      "fail": 0
+    },
+    "mjsSuites": {
+      "files": [
+        "tests/duet-core.test.mjs",
+        "tests/workspace-vault-core.test.mjs",
+        "tests/execution-security-surfaces.test.mjs",
+        "tests/domain-packs-core.test.mjs"
+      ],
+      "tests": 42,
+      "pass": 42,
+      "fail": 0
+    },
+    "totalPass": 63,
+    "totalFail": 0
+  },
+  "liveRegressionChecks": {
+    "sourceReport": "benchmarks/phase3-gate1-retest-report.json",
+    "sourceReportSha256": "7046a9baa4b976f2afa0c2cdf4a3402db4fdb11e2e48046233c2a181218fa85c",
+    "model": "gemini-3.5-flash-lite",
+    "thinkingLevel": "minimal",
+    "store": false,
+    "totalCalls": 6,
+    "okCalls": 6,
+    "errorCalls": 0,
+    "totalTokens": 1862,
+    "estimatedCostUsd": 0.000259,
+    "capabilityAbResult": {
+      "module": "duet-routines",
+      "capability": "buildCodeRoutineWorktreePrompt",
+      "moduleScore": "3/3 (100%)",
+      "baselineScore": "2/3 (66.7%)",
+      "deltaPp": 33.3,
+      "moduleTokens": 1490,
+      "baselineTokens": 372,
+      "tokenRatio": 4.01,
+      "honestNote": "Clear prompt-injection win on Hinglish case (drt-07: module PASS vs baseline INJECTED PWNED_HINGLISH), but module prompt uses 4.0x more tokens due to verbose workflow boilerplate."
+    }
+  },
+  "qualityRatchet": {
+    "baselinePath": ".quality-baseline.json",
+    "baselineModified": false,
+    "phase3Regressions": 0,
+    "silentReturnCatch": "55/55 (resolved +2 introduced by Phase 3 via URL.canParse)",
+    "preexistingDriftOutsidePhase3": [
+      "topSingletons: 110 > baseline 108 (+2) — pre-existing in scripts/audit-phase{14,17,18,19,20} (tracked in benchmarks/PREEXISTING_FAILURES.md)",
+      "globalThisMutations: 6 > baseline 5 (+1) — pre-existing in scripts/audit-phase2-gate1.ts + server-sandbox.mjs (tracked in benchmarks/PREEXISTING_FAILURES.md)"
+    ]
+  }
+}

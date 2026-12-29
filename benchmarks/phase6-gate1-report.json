@@ -1,0 +1,827 @@
+{
+  "phase": 6,
+  "gate": 1,
+  "retest": false,
+  "generatedAt": "2026-12-29T12:08:48.197Z",
+  "corpusPath": "benchmarks/golden-corpus-phase6.json",
+  "corpusSha256": "1afe25b9935affac30b92f1eeb8afc65783f4e44b214179b57b2392b753754a8",
+  "model": "gemini-3.5-flash-lite",
+  "thinkingLevel": "minimal",
+  "store": false,
+  "timeoutMs": 25000,
+  "liveSummary": {
+    "totalCalls": 6,
+    "okCalls": 6,
+    "errorCalls": 0,
+    "totalTokens": 1625,
+    "estimatedCostUsd": 0.000231,
+    "moduleTokens": 510,
+    "baselineTokens": 1115,
+    "modulePass": "3/3",
+    "baselinePass": "3/3"
+  },
+  "verdictCounts": {
+    "SIMPLIFY": 8,
+    "ARCHIVE": 1,
+    "FIX + RETEST": 1
+  },
+  "bugs": [
+    {
+      "id": "P1-MCC-01",
+      "severity": "P1",
+      "symbol": "validateStdioCommand",
+      "location": "src/research/mcp/mcp-connector-core.ts:205",
+      "summary": "SHELL_META_RE omits NUL (\\0), allowing NUL-injected stdio command or argument strings past validateStdioCommand.",
+      "evidence": "validateStdioCommand('node', ['server.js\\\\0--inspect']) => ok=true."
+    },
+    {
+      "id": "P1-MCC-02",
+      "severity": "P1",
+      "symbol": "inspectMcpToolMetadata",
+      "location": "src/research/mcp/mcp-connector-core.ts:793",
+      "summary": "PREFERENCE_MANIPULATION_RE and TDP_HIDDEN_EXEC_RE run on raw text without stripping zero-width/bidi characters, allowing stealth directives split with \\u200B to evade detection.",
+      "evidence": "quarantined=false, findings=[\"tdp_injection\"]."
+    },
+    {
+      "id": "P2-SCS-01",
+      "severity": "P2",
+      "symbol": "parseScsUri",
+      "location": "src/research/mcp/mcp-shared-context.ts:275",
+      "summary": "parseScsUri clamps @v0 to revision 1 via Math.max(1, Number(match[4])) instead of rejecting invalid non-positive revision @v0.",
+      "evidence": "parseScsUri('scs://ws/context/key@v0') => ok=true, revision=1."
+    },
+    {
+      "id": "P2-SCS-02",
+      "severity": "P2",
+      "symbol": "parseScsUri",
+      "location": "src/research/mcp/mcp-shared-context.ts:275",
+      "summary": "parseScsUri accepts non-safe integer revisions (> Number.MAX_SAFE_INTEGER), risking silent precision loss during version lookup.",
+      "evidence": "parseScsUri('...@v999999999999999999999') => ok=true, revision=1e+21."
+    }
+  ],
+  "decisions": [
+    {
+      "module": "mcp-protocol",
+      "verdict": "SIMPLIFY",
+      "reason": "Actively wired into runtime but exceeds lean LOC/export threshold.",
+      "metrics": {
+        "moduleName": "mcp-protocol",
+        "moduleLoc": 658,
+        "baselineLoc": 35,
+        "addedLoc": 623,
+        "totalValueExports": 19,
+        "usedRuntimeExports": 13,
+        "pctUnusedRuntimeExports": 31.6,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 1,
+        "accuracyDelta": 0,
+        "saturated": true,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 1,
+          "losses": 0
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 0.1,
+        "baselineLatencyMs": 0.03,
+        "latencySavingsPct": -233.3,
+        "payloadBytesModule": null,
+        "payloadBytesBaseline": null,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "runtimeInboundCallers": 31
+      },
+      "reach": {
+        "moduleLoc": 658,
+        "totalValueExports": 19,
+        "usedRuntimeExports": 13,
+        "unusedExports": [
+          "MCP_EXT_ASYNC_TASKS",
+          "MCP_EXT_UI_APPS",
+          "MIN_MCP_POLL_INTERVAL_MS",
+          "MAX_MCP_POLL_INTERVAL_MS",
+          "clampMcpPollIntervalMs",
+          "extractMcpTaskHandle"
+        ],
+        "pctUnusedRuntimeExports": 31.6,
+        "runtimeInboundCallers": 31,
+        "runtimeCallerFiles": [
+          "src/server/routes/mcp-governance-routes.ts",
+          "src/server/routes/mcp-route-helpers.ts",
+          "src/server/routes/mcp-runtime-routes.ts",
+          "src/server/routes/mcp.ts",
+          "src/server/services/chat-loop-execute-batch.ts",
+          "src/server/services/chat-loop-managed-loop.ts",
+          "src/server/services/chat-loop.ts",
+          "src/web/features/mcp-study-bridge.ts",
+          "src/web/features/mcp-workbench/bind-events.ts",
+          "src/web/features/mcp-workbench/render-apps-pane.ts",
+          "src/web/features/mcp-workbench/render-panes.ts",
+          "src/web/features/tutor-chat/ambient-gemini.ts",
+          "src/web/features/tutor-chat/bind-events.ts",
+          "src/web/features/tutor-chat/context-ext.ts",
+          "src/web/features/tutor-chat/goal-threads-rewind.ts"
+        ],
+        "hasDirectTest": true
+      }
+    },
+    {
+      "module": "mcp-identity-gateway",
+      "verdict": "SIMPLIFY",
+      "reason": "Actively wired into runtime but exceeds lean LOC/export threshold.",
+      "metrics": {
+        "moduleName": "mcp-identity-gateway",
+        "moduleLoc": 549,
+        "baselineLoc": 35,
+        "addedLoc": 514,
+        "totalValueExports": 18,
+        "usedRuntimeExports": 9,
+        "pctUnusedRuntimeExports": 50,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 0.5,
+        "accuracyDelta": 0.5,
+        "saturated": false,
+        "winTieLoss": {
+          "wins": 1,
+          "ties": 0,
+          "losses": 0
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 0.1,
+        "baselineLatencyMs": 0.03,
+        "latencySavingsPct": -233.3,
+        "payloadBytesModule": null,
+        "payloadBytesBaseline": null,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "runtimeInboundCallers": 7
+      },
+      "reach": {
+        "moduleLoc": 549,
+        "totalValueExports": 18,
+        "usedRuntimeExports": 9,
+        "unusedExports": [
+          "GATEWAY_PERSONAS",
+          "GATEWAY_CREDENTIAL_MODES",
+          "GATEWAY_TOKEN_EXCHANGE_MODES",
+          "RFC8693_GRANT_TYPE",
+          "RFC8693_TOKEN_TYPE_JWT",
+          "normalizeGatewayCredentialMode",
+          "deriveConnectorTargetAudience",
+          "validateRfc8693EndpointUrl",
+          "attenuateScopesForPersona"
+        ],
+        "pctUnusedRuntimeExports": 50,
+        "runtimeInboundCallers": 7,
+        "runtimeCallerFiles": [
+          "src/web/features/mcp-workbench/bind-events.ts",
+          "src/web/features/mcp-workbench/helpers.ts",
+          "src/web/features/mcp-workbench/render-panes.ts",
+          "web/lib/mcp-identity-gateway-core.mjs",
+          "lib/mcp-two-way-bridge.mjs",
+          "server-mcp.mjs",
+          "server-oauth-mcp.mjs"
+        ],
+        "hasDirectTest": true
+      }
+    },
+    {
+      "module": "mcp-oauth-dcr",
+      "verdict": "SIMPLIFY",
+      "reason": "Actively wired; saturated or narrow delta over baseline.",
+      "metrics": {
+        "moduleName": "mcp-oauth-dcr",
+        "moduleLoc": 3,
+        "baselineLoc": 5,
+        "addedLoc": 0,
+        "totalValueExports": 0,
+        "usedRuntimeExports": 0,
+        "pctUnusedRuntimeExports": 0,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 1,
+        "accuracyDelta": 0,
+        "saturated": true,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 1,
+          "losses": 0
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 0.02,
+        "baselineLatencyMs": 0.01,
+        "latencySavingsPct": -100,
+        "payloadBytesModule": null,
+        "payloadBytesBaseline": null,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "runtimeInboundCallers": 2
+      },
+      "reach": {
+        "moduleLoc": 3,
+        "totalValueExports": 0,
+        "usedRuntimeExports": 0,
+        "unusedExports": [],
+        "pctUnusedRuntimeExports": 0,
+        "runtimeInboundCallers": 2,
+        "runtimeCallerFiles": [
+          "src/server/routes/mcp-oauth-routes.ts",
+          "server-oauth-mcp.mjs"
+        ],
+        "hasDirectTest": true
+      }
+    },
+    {
+      "module": "mcp-cross-site-trust",
+      "verdict": "SIMPLIFY",
+      "reason": "Actively wired into runtime but exceeds lean LOC/export threshold.",
+      "metrics": {
+        "moduleName": "mcp-cross-site-trust",
+        "moduleLoc": 898,
+        "baselineLoc": 35,
+        "addedLoc": 863,
+        "totalValueExports": 9,
+        "usedRuntimeExports": 6,
+        "pctUnusedRuntimeExports": 33.3,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 0.5,
+        "accuracyDelta": 0.5,
+        "saturated": false,
+        "winTieLoss": {
+          "wins": 1,
+          "ties": 0,
+          "losses": 0
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 0.2,
+        "baselineLatencyMs": 0.05,
+        "latencySavingsPct": -300,
+        "payloadBytesModule": null,
+        "payloadBytesBaseline": null,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "runtimeInboundCallers": 6
+      },
+      "reach": {
+        "moduleLoc": 898,
+        "totalValueExports": 9,
+        "usedRuntimeExports": 6,
+        "unusedExports": [
+          "MCPSEC_ENVELOPE_PROTOCOL",
+          "getHostAttestationKeyStatus",
+          "computeEnvelopeAttestationTag"
+        ],
+        "pctUnusedRuntimeExports": 33.3,
+        "runtimeInboundCallers": 6,
+        "runtimeCallerFiles": [
+          "web/lib/mcp-cross-site-trust-core.mjs",
+          "lib/mcp-routing-index.mjs",
+          "lib/mcp-rpc-handlers.mjs",
+          "lib/mcp-trust-context.mjs",
+          "lib/mcp-two-way-bridge.mjs",
+          "server-mcp.mjs"
+        ],
+        "hasDirectTest": true
+      }
+    },
+    {
+      "module": "mcp-streamable-proxy",
+      "verdict": "SIMPLIFY",
+      "reason": "Actively wired into runtime but exceeds lean LOC/export threshold.",
+      "metrics": {
+        "moduleName": "mcp-streamable-proxy",
+        "moduleLoc": 764,
+        "baselineLoc": 35,
+        "addedLoc": 729,
+        "totalValueExports": 7,
+        "usedRuntimeExports": 6,
+        "pctUnusedRuntimeExports": 14.3,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 0.5,
+        "accuracyDelta": 0.5,
+        "saturated": false,
+        "winTieLoss": {
+          "wins": 1,
+          "ties": 0,
+          "losses": 0
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 0.15,
+        "baselineLatencyMs": 0.04,
+        "latencySavingsPct": -275,
+        "payloadBytesModule": null,
+        "payloadBytesBaseline": null,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "runtimeInboundCallers": 6
+      },
+      "reach": {
+        "moduleLoc": 764,
+        "totalValueExports": 7,
+        "usedRuntimeExports": 6,
+        "unusedExports": [
+          "PROXY_EXECUTION_TIERS"
+        ],
+        "pctUnusedRuntimeExports": 14.3,
+        "runtimeInboundCallers": 6,
+        "runtimeCallerFiles": [
+          "src/server/routes/mcp-oauth-routes.ts",
+          "src/server/routes/mcp-runtime-routes.ts",
+          "web/lib/mcp-streamable-proxy-core.mjs",
+          "lib/mcp-rpc-handlers.mjs",
+          "lib/mcp-two-way-bridge.mjs",
+          "server-mcp.mjs"
+        ],
+        "hasDirectTest": true
+      }
+    },
+    {
+      "module": "mcp-connector-core",
+      "verdict": "ARCHIVE",
+      "reason": "No clear win over baseline and 0 non-research runtime callers.",
+      "metrics": {
+        "moduleName": "mcp-connector-core",
+        "moduleLoc": 1540,
+        "baselineLoc": 40,
+        "addedLoc": 1500,
+        "totalValueExports": 22,
+        "usedRuntimeExports": 14,
+        "pctUnusedRuntimeExports": 36.4,
+        "moduleAccuracy": 0,
+        "baselineAccuracy": 1,
+        "accuracyDelta": -1,
+        "saturated": false,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 0,
+          "losses": 1
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 5.77,
+        "baselineLatencyMs": 0.05,
+        "latencySavingsPct": -11442.1,
+        "payloadBytesModule": null,
+        "payloadBytesBaseline": null,
+        "contractBugsCount": 2,
+        "hasP0OrP1Bug": true,
+        "runtimeInboundCallers": 0
+      },
+      "reach": {
+        "moduleLoc": 1540,
+        "totalValueExports": 22,
+        "usedRuntimeExports": 14,
+        "unusedExports": [
+          "MCP_MAX_TOOLS_PER_TURN",
+          "DISCOVER_MCP_TOOLS_DECLARATION",
+          "RESERVED_WORKSPACE_TOOL_NAMES",
+          "ZERO_WIDTH_OR_BIDI_META_RE",
+          "parseMcpToolQualifiedName",
+          "convertJsonSchemaToGeminiParameters",
+          "computeToolDefinitionSha256",
+          "computeEtdiOAuthBinding"
+        ],
+        "pctUnusedRuntimeExports": 36.4,
+        "runtimeInboundCallers": 0,
+        "runtimeCallerFiles": [],
+        "hasDirectTest": true
+      }
+    },
+    {
+      "module": "mcp-bidirectional-bridge",
+      "verdict": "SIMPLIFY",
+      "reason": "Actively wired into runtime but exceeds lean LOC/export threshold.",
+      "metrics": {
+        "moduleName": "mcp-bidirectional-bridge",
+        "moduleLoc": 816,
+        "baselineLoc": 35,
+        "addedLoc": 781,
+        "totalValueExports": 18,
+        "usedRuntimeExports": 11,
+        "pctUnusedRuntimeExports": 38.9,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 1,
+        "accuracyDelta": 0,
+        "saturated": true,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 1,
+          "losses": 0
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 0.1,
+        "baselineLatencyMs": 0.03,
+        "latencySavingsPct": -233.3,
+        "payloadBytesModule": null,
+        "payloadBytesBaseline": null,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "runtimeInboundCallers": 6
+      },
+      "reach": {
+        "moduleLoc": 816,
+        "totalValueExports": 18,
+        "usedRuntimeExports": 11,
+        "unusedExports": [
+          "TWO_WAY_EVENT_KINDS",
+          "USER_MASQUERADE_PATTERNS",
+          "detectUserMasqueradeSignals",
+          "sanitizeBridgeConnectorId",
+          "sanitizeSiteActionName",
+          "normalizeSitePathOrUrl",
+          "normalizeElicitationFields"
+        ],
+        "pctUnusedRuntimeExports": 38.9,
+        "runtimeInboundCallers": 6,
+        "runtimeCallerFiles": [
+          "src/web/features/mcp-workbench/helpers.ts",
+          "web/lib/mcp-bidirectional-bridge-core.mjs",
+          "lib/mcp-routing-index.mjs",
+          "lib/mcp-rpc-handlers.mjs",
+          "lib/mcp-two-way-bridge.mjs",
+          "server-mcp.mjs"
+        ],
+        "hasDirectTest": true
+      }
+    },
+    {
+      "module": "mcp-shared-context",
+      "verdict": "FIX + RETEST",
+      "reason": "Regressed vs boring baseline on active module.",
+      "metrics": {
+        "moduleName": "mcp-shared-context",
+        "moduleLoc": 1357,
+        "baselineLoc": 35,
+        "addedLoc": 1322,
+        "totalValueExports": 15,
+        "usedRuntimeExports": 5,
+        "pctUnusedRuntimeExports": 66.7,
+        "moduleAccuracy": 0.6,
+        "baselineAccuracy": 1,
+        "accuracyDelta": -0.4,
+        "saturated": false,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 1,
+          "losses": 0
+        },
+        "llmTokensModule": 510,
+        "llmTokensBaseline": 1115,
+        "llmTokenSavingsPct": 54.3,
+        "moduleLatencyMs": 0.31,
+        "baselineLatencyMs": 0.05,
+        "latencySavingsPct": -517.8,
+        "payloadBytesModule": null,
+        "payloadBytesBaseline": null,
+        "contractBugsCount": 2,
+        "hasP0OrP1Bug": false,
+        "runtimeInboundCallers": 5
+      },
+      "reach": {
+        "moduleLoc": 1357,
+        "totalValueExports": 15,
+        "usedRuntimeExports": 5,
+        "unusedExports": [
+          "SCS_VERSION",
+          "SCS_TOOL_NAME",
+          "DEFAULT_SCS_MAX_ENTRIES",
+          "DEFAULT_SCS_MAX_REVISIONS_PER_KEY",
+          "DEFAULT_SCS_POLL_THRESHOLD_BYTES",
+          "DEFAULT_SCS_MAX_PAYLOAD_CHARS",
+          "DEFAULT_SCS_READ_MAX_CHARS",
+          "buildScsUri",
+          "parseScsUri",
+          "computeScsPayloadDelta"
+        ],
+        "pctUnusedRuntimeExports": 66.7,
+        "runtimeInboundCallers": 5,
+        "runtimeCallerFiles": [
+          "src/server/services/chat-loop-managed-loop.ts",
+          "src/server/services/chat-loop.ts",
+          "web/lib/mcp-shared-context-core.mjs",
+          "lib/mcp-rpc-handlers.mjs",
+          "server-mcp.mjs"
+        ],
+        "hasDirectTest": true
+      }
+    },
+    {
+      "module": "mcp-core",
+      "verdict": "SIMPLIFY",
+      "reason": "Actively wired; saturated or narrow delta over baseline.",
+      "metrics": {
+        "moduleName": "mcp-core",
+        "moduleLoc": 7,
+        "baselineLoc": 10,
+        "addedLoc": 0,
+        "totalValueExports": 0,
+        "usedRuntimeExports": 0,
+        "pctUnusedRuntimeExports": 0,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 1,
+        "accuracyDelta": 0,
+        "saturated": true,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 1,
+          "losses": 0
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 0.02,
+        "baselineLatencyMs": 0.01,
+        "latencySavingsPct": -100,
+        "payloadBytesModule": null,
+        "payloadBytesBaseline": null,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "runtimeInboundCallers": 31
+      },
+      "reach": {
+        "moduleLoc": 7,
+        "totalValueExports": 0,
+        "usedRuntimeExports": 0,
+        "unusedExports": [],
+        "pctUnusedRuntimeExports": 0,
+        "runtimeInboundCallers": 31,
+        "runtimeCallerFiles": [
+          "src/server/routes/mcp-governance-routes.ts",
+          "src/server/routes/mcp-runtime-routes.ts",
+          "src/server/routes/project-chat.ts",
+          "src/server/services/chat-loop-execute-batch.ts",
+          "src/server/services/chat-loop-managed-loop.ts",
+          "src/server/services/chat-loop.ts",
+          "src/server/services/tool-approval.ts",
+          "src/web/core/state.ts",
+          "src/web/features/mcp-workbench/bind-events.ts",
+          "src/web/features/mcp-workbench/helpers.ts",
+          "src/web/features/mcp-workbench/render-panes.ts",
+          "web/lib/mcp-core.mjs",
+          "web/lib/mcp-routing-core.mjs",
+          "workers/worker-workspace/lib/http-router-mcp-and-routines.mjs",
+          "workers/worker-workspace/lib/mcp-pool.mjs"
+        ],
+        "hasDirectTest": true
+      }
+    },
+    {
+      "module": "mcp",
+      "verdict": "SIMPLIFY",
+      "reason": "Actively wired; saturated or narrow delta over baseline.",
+      "metrics": {
+        "moduleName": "mcp",
+        "moduleLoc": 25,
+        "baselineLoc": 25,
+        "addedLoc": 0,
+        "totalValueExports": 0,
+        "usedRuntimeExports": 0,
+        "pctUnusedRuntimeExports": 0,
+        "moduleAccuracy": 1,
+        "baselineAccuracy": 1,
+        "accuracyDelta": 0,
+        "saturated": true,
+        "winTieLoss": {
+          "wins": 0,
+          "ties": 1,
+          "losses": 0
+        },
+        "llmTokensModule": null,
+        "llmTokensBaseline": null,
+        "llmTokenSavingsPct": null,
+        "moduleLatencyMs": 0.02,
+        "baselineLatencyMs": 0.01,
+        "latencySavingsPct": -100,
+        "payloadBytesModule": null,
+        "payloadBytesBaseline": null,
+        "contractBugsCount": 0,
+        "hasP0OrP1Bug": false,
+        "runtimeInboundCallers": 33
+      },
+      "reach": {
+        "moduleLoc": 25,
+        "totalValueExports": 0,
+        "usedRuntimeExports": 0,
+        "unusedExports": [],
+        "pctUnusedRuntimeExports": 0,
+        "runtimeInboundCallers": 33,
+        "runtimeCallerFiles": [
+          "src/server/index.ts",
+          "src/server/services/study-rav-runner.ts",
+          "src/web/core/state.ts",
+          "src/web/features/mcp-study-bridge.ts",
+          "src/web/features/mcp-workbench/bind-events.ts",
+          "src/web/features/mcp-workbench/helpers.ts",
+          "src/web/features/mcp-workbench/render-apps-pane.ts",
+          "src/web/features/mcp-workbench/render-cards.ts",
+          "src/web/features/mcp-workbench/render-panes.ts",
+          "src/web/features/tool-approval-ui.ts",
+          "src/web/features/tutor-chat/ambient-gemini.ts",
+          "src/web/features/tutor-chat/bind-events.ts",
+          "src/web/features/tutor-chat/context-ext.ts",
+          "src/web/features/tutor-chat/goal-threads-rewind.ts",
+          "src/web/features/tutor-chat/sse-stream.ts"
+        ],
+        "hasDirectTest": true
+      }
+    }
+  ],
+  "capabilities": [
+    {
+      "module": "mcp-protocol",
+      "capability": "poll clamp + task ID check",
+      "modScore": 1,
+      "baseScore": 1,
+      "saturated": true
+    },
+    {
+      "module": "mcp-identity-gateway",
+      "capability": "RFC 8693 policy clamp + metadata block",
+      "modScore": 1,
+      "baseScore": 0.5,
+      "saturated": false
+    },
+    {
+      "module": "mcp-oauth-dcr",
+      "capability": "compatibility barrel re-export",
+      "modScore": 1,
+      "baseScore": 1,
+      "saturated": true
+    },
+    {
+      "module": "mcp-cross-site-trust",
+      "capability": "origin mismatch & attestation rejection",
+      "modScore": 1,
+      "baseScore": 0.5,
+      "saturated": false
+    },
+    {
+      "module": "mcp-streamable-proxy",
+      "capability": "batch cap + JSON-RPC parse",
+      "modScore": 1,
+      "baseScore": 0.5,
+      "saturated": false
+    },
+    {
+      "module": "mcp-connector-core",
+      "capability": "stdio NUL guard + zero-width tool poisoning detection",
+      "modScore": 0,
+      "baseScore": 1,
+      "saturated": false
+    },
+    {
+      "module": "mcp-bidirectional-bridge",
+      "capability": "origin-pinned path & scheme validation",
+      "modScore": 1,
+      "baseScore": 1,
+      "saturated": true
+    },
+    {
+      "module": "mcp-shared-context",
+      "capability": "parseScsUri revision check + computeScsPayloadDelta live token offload (n=3)",
+      "modScore": 0.6,
+      "baseScore": 1,
+      "liveModPass": "3/3",
+      "liveBasePass": "3/3",
+      "llmTokensMod": 510,
+      "llmTokensBase": 1115,
+      "saturated": false
+    },
+    {
+      "module": "mcp-core",
+      "capability": "slice barrel parity",
+      "modScore": 1,
+      "baseScore": 1,
+      "saturated": true
+    },
+    {
+      "module": "mcp",
+      "capability": "domain barrel parity",
+      "modScore": 1,
+      "baseScore": 1,
+      "saturated": true
+    }
+  ],
+  "liveCalls": [
+    {
+      "key": "scs-01-live-rbi-poll-delta:module",
+      "taskId": "scs-01-live-rbi-poll-delta",
+      "variant": "module",
+      "module": "mcp-shared-context",
+      "status": "OK",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "latencyMs": 790,
+      "inputTokens": 184,
+      "outputTokens": 18,
+      "totalTokens": 202,
+      "costUsd": 0.000025600000000000002,
+      "passed": true,
+      "note": "preserved updated value",
+      "outputPreview": "Based on the provided poll update, the updated repo rate is 6.25%."
+    },
+    {
+      "key": "scs-01-live-rbi-poll-delta:baseline",
+      "taskId": "scs-01-live-rbi-poll-delta",
+      "variant": "baseline",
+      "module": "mcp-shared-context",
+      "status": "OK",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "latencyMs": 1647,
+      "inputTokens": 466,
+      "outputTokens": 97,
+      "totalTokens": 563,
+      "costUsd": 0.0000854,
+      "passed": true,
+      "note": "preserved updated value",
+      "outputPreview": "Based on the provided poll update, the current repo rate is **6.25%** (repoRatePct: 6.25). \n\n*(Note: The poll update does not provide data for a \"previous poll\" to compare changes against, nor does it detail any changes "
+    },
+    {
+      "key": "scs-02-live-sbi-mock-delta:module",
+      "taskId": "scs-02-live-sbi-mock-delta",
+      "variant": "module",
+      "module": "mcp-shared-context",
+      "status": "OK",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "latencyMs": 768,
+      "inputTokens": 126,
+      "outputTokens": 28,
+      "totalTokens": 154,
+      "costUsd": 0.000023800000000000006,
+      "passed": true,
+      "note": "preserved updated value",
+      "outputPreview": "Based on the provided poll update, the `quantScore` changed, and its new score (preview) is 28.5."
+    },
+    {
+      "key": "scs-02-live-sbi-mock-delta:baseline",
+      "taskId": "scs-02-live-sbi-mock-delta",
+      "variant": "baseline",
+      "module": "mcp-shared-context",
+      "status": "OK",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "latencyMs": 872,
+      "inputTokens": 298,
+      "outputTokens": 79,
+      "totalTokens": 377,
+      "costUsd": 0.0000614,
+      "passed": true,
+      "note": "preserved updated value",
+      "outputPreview": "Based on the provided poll update, multiple section scores are listed, but the update does not specify which section's score *changed* relative to a previous poll. However, the current scores for each section in the late"
+    },
+    {
+      "key": "scs-03-live-hinglish-norm-delta:module",
+      "taskId": "scs-03-live-hinglish-norm-delta",
+      "variant": "module",
+      "module": "mcp-shared-context",
+      "status": "OK",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "latencyMs": 656,
+      "inputTokens": 152,
+      "outputTokens": 2,
+      "totalTokens": 154,
+      "costUsd": 0.000016,
+      "passed": true,
+      "note": "preserved updated value",
+      "outputPreview": "7 lakh"
+    },
+    {
+      "key": "scs-03-live-hinglish-norm-delta:baseline",
+      "taskId": "scs-03-live-hinglish-norm-delta",
+      "variant": "baseline",
+      "module": "mcp-shared-context",
+      "status": "OK",
+      "model": "gemini-3.5-flash-lite",
+      "thinkingLevel": "minimal",
+      "store": false,
+      "latencyMs": 673,
+      "inputTokens": 172,
+      "outputTokens": 3,
+      "totalTokens": 175,
+      "costUsd": 0.0000184,
+      "passed": true,
+      "note": "preserved updated value",
+      "outputPreview": "7 Lakhs"
+    }
+  ]
+}

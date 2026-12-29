@@ -62,9 +62,11 @@ export function concatBytes(...arrays) {
     return out;
 }
 export function constantTimeEqual(a, b) {
-    const x = typeof a === 'string' ? utf8ToBytes(a) : new Uint8Array(a || 0);
-    const y = typeof b === 'string' ? utf8ToBytes(b) : new Uint8Array(b || 0);
-    if (x.length !== y.length)
+    if (a === null || a === undefined || b === null || b === undefined)
+        return false;
+    const x = typeof a === 'string' ? utf8ToBytes(a) : (a instanceof Uint8Array || a instanceof ArrayBuffer || ArrayBuffer.isView(a) ? new Uint8Array(a) : Array.isArray(a) ? Uint8Array.from(a) : null);
+    const y = typeof b === 'string' ? utf8ToBytes(b) : (b instanceof Uint8Array || b instanceof ArrayBuffer || ArrayBuffer.isView(b) ? new Uint8Array(b) : Array.isArray(b) ? Uint8Array.from(b) : null);
+    if (!x || !y || x.length !== y.length)
         return false;
     let diff = 0;
     for (let i = 0; i < x.length; i++) {
@@ -167,7 +169,7 @@ export async function verifySignedSessionToken(token, secretInput, nowMs = Date.
         if (!parsed || typeof parsed !== 'object' || !parsed.sid) {
             return { ok: false, reason: 'invalid_payload' };
         }
-        if (!Number.isFinite(parsed.exp) || parsed.exp <= nowMs) {
+        if (!Number.isFinite(nowMs) || !Number.isFinite(parsed.exp) || parsed.exp <= nowMs) {
             return { ok: false, reason: 'expired' };
         }
         return { ok: true, payload: parsed };
@@ -276,6 +278,9 @@ export async function hashPasscode(passcode, iterations = PBKDF2_ITERATIONS) {
     const clean = String(passcode || '');
     if (clean.length < 6) {
         throw new Error('Passcode must be at least 6 characters.');
+    }
+    if (!Number.isInteger(iterations) || iterations < 10_000 || iterations > 2_000_000) {
+        throw new RangeError('PBKDF2 iterations must be an integer between 10,000 and 2,000,000.');
     }
     const salt = new Uint8Array(16);
     globalThis.crypto.getRandomValues(salt);

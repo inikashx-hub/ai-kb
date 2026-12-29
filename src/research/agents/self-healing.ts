@@ -554,9 +554,13 @@ export function repairToolArgumentsFromSchema({
     } else if (trimmed !== '') {
       stringParseFailed = true;
     }
-  } else {
+  } else if (args !== null && args !== undefined) {
     const argsRec = asRecord(args);
-    if (argsRec) workingArgs = { ...argsRec };
+    if (argsRec) {
+      workingArgs = { ...argsRec };
+    } else {
+      stringParseFailed = true;
+    }
   }
 
   const { properties, required, additionalProperties } = normalizeSchemaObject(schema);

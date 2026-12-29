@@ -1,6 +1,9 @@
+import { isPrivateOrLocalHostname } from '../security/primitives.js';
+
 export type EscalationProvider = 'gemini' | 'anthropic' | 'openai';
 
 export const DEFAULT_EXPLORATION_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_ESCALATION_TIMEOUT_MS = 60_000;
 
 export interface EscalationTarget {
   provider: EscalationProvider;
@@ -59,25 +62,6 @@ export interface ToolDeclarationLike {
   parameters?: Record<string, unknown>;
 }
 
-function isPrivateOrLocalHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (!h || h === 'localhost' || h === '::1' || h === '0.0.0.0' || h.endsWith('.local') || h.endsWith('.internal')) {
-    return true;
-  }
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
-  if (m) {
-    const a = Number(m[1]);
-    const b = Number(m[2]);
-    if (a === 127 || a === 10 || a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-  }
-  if (h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80:')) return true;
-  return false;
-}
-
 export function validateExternalBaseUrl(rawUrl = '', fallbackUrl = ''): string {
   const fallback = String(fallbackUrl || '').replace(/\/+$/, '');
   const candidate = String(rawUrl || '').trim();
@@ -86,7 +70,7 @@ export function validateExternalBaseUrl(rawUrl = '', fallbackUrl = ''): string {
     const parsed = new URL(candidate);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return fallback;
     if (parsed.username || parsed.password) return fallback;
-    if (isPrivateOrLocalHost(parsed.hostname)) return fallback;
+    if (isPrivateOrLocalHostname(parsed.hostname)) return fallback;
     return parsed.toString().replace(/\/+$/, '');
   } catch {
     return fallback;
@@ -441,6 +425,7 @@ export async function invokeExternalProvider(opts: {
   systemInstruction?: string;
   toolDeclarations?: ToolDeclarationLike[];
   signal?: AbortSignal;
+  timeoutMs?: number;
   fetchFn?: typeof fetch;
 }) {
   const fetcher = opts.fetchFn || globalThis.fetch;
@@ -477,20 +462,29 @@ export async function invokeExternalProvider(opts: {
         toolDeclarations: opts.toolDeclarations,
       });
 
-  const resp = await fetcher(url, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-    signal: opts.signal,
-  });
-  if (!resp.ok) {
-    const errText = await resp.text().catch(() => '');
-    const err = new Error(`${opts.provider} escalation failed (${resp.status})${errText ? `: ${errText.slice(0, 200)}` : ''}`) as Error & { status?: number };
-    err.status = resp.status;
-    throw err;
+  const timeoutMs = Number.isFinite(Number(opts.timeoutMs)) && Number(opts.timeoutMs) > 0
+    ? Number(opts.timeoutMs)
+    : DEFAULT_ESCALATION_TIMEOUT_MS;
+  const fallbackController = opts.signal ? null : new AbortController();
+  const fallbackTimer = fallbackController ? setTimeout(() => fallbackController.abort(), timeoutMs) : null;
+  try {
+    const resp = await fetcher(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: opts.signal ?? fallbackController?.signal,
+    });
+    if (!resp.ok) {
+      const errText = await resp.text().catch(() => '');
+      const err = new Error(`${opts.provider} escalation failed (${resp.status})${errText ? `: ${errText.slice(0, 200)}` : ''}`) as Error & { status?: number };
+      err.status = resp.status;
+      throw err;
+    }
+    const json = (await resp.json()) as Record<string, unknown>;
+    return isAnthropic ? fromAnthropicResponse(json) : fromOpenAiResponse(json);
+  } finally {
+    if (fallbackTimer) clearTimeout(fallbackTimer);
   }
-  const json = (await resp.json()) as Record<string, unknown>;
-  return isAnthropic ? fromAnthropicResponse(json) : fromOpenAiResponse(json);
 }
 
 export function accumulateUsageMetadata(

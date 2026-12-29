@@ -893,24 +893,34 @@ function isFocusKnowledgeAnchorTurn(turn) {
     return hasFocusTag;
 }
 function sliceAlignedLoopTurns(turns, maxTurns = 36) {
+    if (!Array.isArray(turns) || turns.length === 0)
+        return [];
     const numericMax = Number(maxTurns);
-    const cap = Number.isFinite(numericMax) && numericMax > 0 ? Math.floor(numericMax) : 36;
+    if (Number.isFinite(numericMax) && numericMax <= 0)
+        return [];
+    const cap = Number.isFinite(numericMax) ? Math.floor(numericMax) : 36;
     const rawStart = Math.max(0, turns.length - cap);
-    let start = rawStart;
-    while (start < turns.length) {
-        const turn = turns[start];
+    const isValidSliceStart = (turn) => {
         const role = String(turn?.role || 'user');
         const parts = Array.isArray(turn?.parts) ? turn.parts : [];
         const hasFunctionResponse = parts.some((p) => Boolean(p?.functionResponse));
-        if (role !== 'user' || hasFunctionResponse) {
-            start += 1;
-            continue;
-        }
-        break;
+        return role === 'user' && !hasFunctionResponse;
+    };
+    let start = rawStart;
+    while (start < turns.length && !isValidSliceStart(turns[start])) {
+        start += 1;
     }
-    const effectiveStart = start < turns.length ? start : rawStart;
-    const droppedAnchors = effectiveStart > 0 ? turns.slice(0, effectiveStart).filter(isFocusKnowledgeAnchorTurn).slice(-2) : [];
-    const keptTurns = turns.slice(effectiveStart);
+    if (start >= turns.length) {
+        let back = rawStart - 1;
+        while (back >= 0 && !isValidSliceStart(turns[back])) {
+            back -= 1;
+        }
+        if (back < 0)
+            return [];
+        start = back;
+    }
+    const droppedAnchors = start > 0 ? turns.slice(0, start).filter(isFocusKnowledgeAnchorTurn).slice(-2) : [];
+    const keptTurns = turns.slice(start);
     return [...droppedAnchors, ...keptTurns].map((c) => ({
         role: String(c?.role || 'user'),
         parts: compactContentParts(c?.parts || []),

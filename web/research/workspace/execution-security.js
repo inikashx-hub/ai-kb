@@ -127,7 +127,15 @@ function isSafeAutoExecCommand(commandLine) {
     const cmd = String(commandLine ?? '').trim();
     if (!cmd || hasShellControlOperators(cmd))
         return false;
-    return SAFE_AUTO_EXEC_RE.test(cmd);
+    if (!SAFE_AUTO_EXEC_RE.test(cmd))
+        return false;
+    if (/^node\b/i.test(cmd) && /\s(?:-r|--require|--import|--loader|-e|--eval|-p|--print|--test-reporter)(?:=|\s|$)/i.test(cmd))
+        return false;
+    if (/^git\b/i.test(cmd) && /\s(?:-c|--config-env|--exec-path|--ext-diff|--output|--no-index)(?:=|\s|$)/i.test(cmd))
+        return false;
+    if (/^git\s+branch\b/i.test(cmd) && /\s(?:-d|-D|-m|-M|-f|--delete|--move|--force|--copy|-c|-C)(?:\s|$)/.test(cmd))
+        return false;
+    return true;
 }
 export function normalizePermissionMode(raw) {
     const s = String(raw ?? '').trim();
@@ -179,7 +187,14 @@ export function normalizeEgressAllowlist(raw) {
             continue;
         if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(host))
             continue;
-        if (host === 'localhost' || host === '127.0.0.1' || host === '169.254.169.254' || host.endsWith('.internal'))
+        if (host === 'localhost' ||
+            host.endsWith('.localhost') ||
+            host === '0.0.0.0' ||
+            host === '127.0.0.1' ||
+            host === '169.254.169.254' ||
+            /^(?:127\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host) ||
+            host.endsWith('.internal') ||
+            host.endsWith('.local'))
             continue;
         out.add(host);
         if (out.size >= 40)
@@ -665,6 +680,12 @@ export function buildAllowlistedEgressEnv(opts = {}) {
         proxyActive: false,
         env: {
             AIKB_NETWORK_POLICY: 'offline',
+            HTTP_PROXY: '',
+            HTTPS_PROXY: '',
+            http_proxy: '',
+            https_proxy: '',
+            NO_PROXY: '',
+            no_proxy: '',
         },
     };
 }
@@ -953,7 +974,7 @@ export function validateTeleportSessionBundle(raw, opts = {}) {
 }
 export function buildIdeIntegrationConfig(ide = 'vscode', origin = 'http://localhost:3000') {
     const cleanIde = String(ide || 'vscode').toLowerCase() === 'jetbrains' ? 'jetbrains' : 'vscode';
-    const cleanOrigin = String(origin || 'http://localhost:3000').replace(/\/+$/, '');
+    const cleanOrigin = (normalizeSafeOrigin(origin) || 'http://localhost:3000').replace(/\/+$/, '');
     if (cleanIde === 'jetbrains') {
         return {
             ide: 'jetbrains',

@@ -294,8 +294,9 @@ export function validatePtcExecArgs(rawArgs = {}) {
             const varsJson = JSON.stringify(rawArgs.initialVars);
             if (varsJson && varsJson.length <= PTC_MAX_VAR_VALUE_CHARS) {
                 const parsed = JSON.parse(varsJson);
-                if (isPlainObject(parsed))
-                    initialVars = parsed;
+                if (isPlainObject(parsed)) {
+                    initialVars = stripForbiddenPrototypeKeys(parsed);
+                }
             }
             else {
                 return {

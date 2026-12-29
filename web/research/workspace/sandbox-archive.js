@@ -41,7 +41,7 @@ export function normalizeArchiveEntryPath(rawPath = '') {
     const raw = String(rawPath ?? '').replace(/\\/g, '/').trim();
     if (!raw || utf8ByteLength(raw) > 240 || /[\x00-\x1f\x7f]/.test(raw))
         return '';
-    if (raw.startsWith('/'))
+    if (raw.startsWith('/') || /^[a-zA-Z]:/.test(raw))
         return '';
     const cleaned = raw.replace(/^\.\//, '').replace(/\/+$/, '');
     if (!cleaned)
@@ -96,6 +96,13 @@ function splitTarPath(relPath) {
     throw new Error(`Archive path too long for ustar header: ${relPath}`);
 }
 export function buildUstarTar(entries = [], { maxFiles = MAX_TAR_ARCHIVE_FILES, maxSingleFileBytes = MAX_TAR_SINGLE_FILE_BYTES, maxTotalBytes = MAX_TAR_TOTAL_UNCOMPRESSED_BYTES, onSkip, } = {}) {
+    const safeMaxFiles = Number.isFinite(Number(maxFiles)) ? Math.max(0, Math.floor(Number(maxFiles))) : 0;
+    const safeMaxSingle = Number.isFinite(Number(maxSingleFileBytes)) && Number(maxSingleFileBytes) > 0
+        ? Math.floor(Number(maxSingleFileBytes))
+        : MAX_TAR_SINGLE_FILE_BYTES;
+    const safeMaxTotal = Number.isFinite(Number(maxTotalBytes)) && Number(maxTotalBytes) >= 0
+        ? Math.floor(Number(maxTotalBytes))
+        : MAX_TAR_TOTAL_UNCOMPRESSED_BYTES;
     const deduped = new Map();
     let totalBytes = 0;
     for (const entry of Array.isArray(entries) ? entries : []) {
@@ -106,7 +113,7 @@ export function buildUstarTar(entries = [], { maxFiles = MAX_TAR_ARCHIVE_FILES, 
             continue;
         }
         const isUpdate = deduped.has(relPath);
-        if (!isUpdate && deduped.size >= maxFiles) {
+        if (!isUpdate && deduped.size >= safeMaxFiles) {
             onSkip?.({ path: relPath, reason: 'max_files' });
             break;
         }
@@ -121,13 +128,13 @@ export function buildUstarTar(entries = [], { maxFiles = MAX_TAR_ARCHIVE_FILES, 
             onSkip?.({ path: relPath, reason: 'invalid_data' });
             continue;
         }
-        if (bytes.byteLength > maxSingleFileBytes) {
+        if (bytes.byteLength > safeMaxSingle) {
             onSkip?.({ path: relPath, reason: 'max_single_file_bytes' });
             continue;
         }
         const prevBytes = isUpdate ? deduped.get(relPath).bytes.byteLength : 0;
         const nextTotal = totalBytes - prevBytes + bytes.byteLength;
-        if (nextTotal > maxTotalBytes) {
+        if (nextTotal > safeMaxTotal) {
             onSkip?.({ path: relPath, reason: 'max_total_bytes' });
             break;
         }
@@ -291,6 +298,10 @@ export function parseUstarTar(tarBytes, { maxFiles = MAX_TAR_ARCHIVE_FILES, maxS
             });
         }
         else if (typeChar === '5') {
+            const dirRelPath = normalizeArchiveEntryPath(rawPath);
+            if (!dirRelPath) {
+                throw new Error(`Unsafe tar directory path rejected: "${rawPath}"`);
+            }
             dirCount += 1;
             if (dirCount > maxDirectoryEntries) {
                 throw new Error(`Archive exceeds maximum directory count (${maxDirectoryEntries}).`);

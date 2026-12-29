@@ -1,0 +1,167 @@
+{
+  "phase": 6,
+  "gate": 2,
+  "status": "SIMPLIFY_DEFERRED",
+  "generatedAt": "2026-12-29T12:10:10.937Z",
+  "corpusPath": "benchmarks/golden-corpus-phase6.json",
+  "corpusSha256": "1afe25b9935affac30b92f1eeb8afc65783f4e44b214179b57b2392b753754a8",
+  "originalGate1ReportPath": "benchmarks/phase6-gate1-report.json",
+  "originalGate1Sha256": "a23613bcc73e4f461e1cbc3930ddcfcc15666cc5f97c60a4268925159001da3e",
+  "retestReportPath": "benchmarks/phase6-gate1-retest-report.json",
+  "retestReportSha256": "ffb0b36e67915d2fcb13844bd7f38fe575c7c56698262606fb7ebccdf44d16f1",
+  "physicalCleanup": {
+    "deletedModules": [],
+    "archivedModules": [],
+    "archiveGrepHits": 0,
+    "note": "All 10 Phase 6 modules (including mcp-connector-core via mcp-core barrel) are actively wired into non-research runtime callers (2 to 33 callers each). Zero ARCHIVE or DELETE actions triggered."
+  },
+  "simplifyDeferredReason": "Seven active implementation modules (mcp-protocol, mcp-identity-gateway, mcp-cross-site-trust, mcp-streamable-proxy, mcp-connector-core, mcp-bidirectional-bridge, mcp-shared-context) remain >400 LOC and serve live runtime callers. Per Global Integrity Rules, Gate 2 is marked SIMPLIFY_DEFERRED rather than falsely claiming PASS.",
+  "closedGate1Bugs": [
+    "P1-MCC-01",
+    "P1-MCC-02",
+    "P2-SCS-01",
+    "P2-SCS-02"
+  ],
+  "openP0": 0,
+  "openP1": 0,
+  "openP2": 0,
+  "safetyChecks": {
+    "stdioNulByteBlock": "PASS (SHELL_META_RE now rejects \\0)",
+    "zeroWidthPoisoningGuard": "PASS (ZERO_WIDTH_OR_BIDI_META_RE stripped before PREFERENCE_MANIPULATION_RE and TDP_HIDDEN_EXEC_RE)",
+    "scsUriRevisionValidation": "PASS (parseScsUri rejects @v0 and unsafe integers > Number.MAX_SAFE_INTEGER)",
+    "originAttestationMismatch": "PASS (verifyOriginAttestationEnvelope blocks claimed origin mismatch and bad tags)",
+    "liveScsDeltaOffload": "PASS (3/3 vs baseline 3/3, 510 vs 1123 tokens, -54.6% real LLM tokens)"
+  },
+  "qualityRatchet": {
+    "newPhase6Drift": false,
+    "silentReturnCatch": "55/55 (clean)",
+    "preExistingDrift": [
+      "topSingletons: 110 > 108 (+2)",
+      "globalThisMutations: 6 > 5 (+1)"
+    ]
+  },
+  "tests": {
+    "phase6FastMjsSuites": "19/19 pass",
+    "phase6TsSuites": "47/47 pass",
+    "totalFastPhase6Tests": "66/66 pass",
+    "preExistingServerMcpFailures": "2/35 in tests/server-mcp.test.mjs logged in benchmarks/PREEXISTING_FAILURES.md (observed prior to edits)",
+    "buildStatus": "PASS (220 artifacts, 0 orphaned outputs)"
+  },
+  "locSummary": {
+    "gate1TotalLoc": 6617,
+    "gate2TotalLoc": 6634,
+    "netDelta": 17,
+    "modules": [
+      {
+        "module": "mcp-protocol",
+        "file": "src/research/mcp/mcp-protocol.ts",
+        "gate1Loc": 658,
+        "gate2Loc": 658,
+        "gate3Loc": 658,
+        "netDelta": 0,
+        "gate1Verdict": "SIMPLIFY",
+        "retestVerdict": "SIMPLIFY",
+        "runtimeInboundCallers": 31
+      },
+      {
+        "module": "mcp-identity-gateway",
+        "file": "src/research/mcp/mcp-identity-gateway.ts",
+        "gate1Loc": 549,
+        "gate2Loc": 549,
+        "gate3Loc": 549,
+        "netDelta": 0,
+        "gate1Verdict": "SIMPLIFY",
+        "retestVerdict": "SIMPLIFY",
+        "runtimeInboundCallers": 7
+      },
+      {
+        "module": "mcp-oauth-dcr",
+        "file": "src/research/mcp/mcp-oauth-dcr.ts",
+        "gate1Loc": 3,
+        "gate2Loc": 3,
+        "gate3Loc": 3,
+        "netDelta": 0,
+        "gate1Verdict": "SIMPLIFY",
+        "retestVerdict": "SIMPLIFY",
+        "runtimeInboundCallers": 2
+      },
+      {
+        "module": "mcp-cross-site-trust",
+        "file": "src/research/mcp/mcp-cross-site-trust.ts",
+        "gate1Loc": 898,
+        "gate2Loc": 898,
+        "gate3Loc": 898,
+        "netDelta": 0,
+        "gate1Verdict": "SIMPLIFY",
+        "retestVerdict": "SIMPLIFY",
+        "runtimeInboundCallers": 6
+      },
+      {
+        "module": "mcp-streamable-proxy",
+        "file": "src/research/mcp/mcp-streamable-proxy.ts",
+        "gate1Loc": 764,
+        "gate2Loc": 764,
+        "gate3Loc": 764,
+        "netDelta": 0,
+        "gate1Verdict": "SIMPLIFY",
+        "retestVerdict": "SIMPLIFY",
+        "runtimeInboundCallers": 6
+      },
+      {
+        "module": "mcp-connector-core",
+        "file": "src/research/mcp/mcp-connector-core.ts",
+        "gate1Loc": 1540,
+        "gate2Loc": 1541,
+        "gate3Loc": 1541,
+        "netDelta": 1,
+        "gate1Verdict": "ARCHIVE",
+        "retestVerdict": "SIMPLIFY",
+        "runtimeInboundCallers": 31
+      },
+      {
+        "module": "mcp-bidirectional-bridge",
+        "file": "src/research/mcp/mcp-bidirectional-bridge.ts",
+        "gate1Loc": 816,
+        "gate2Loc": 816,
+        "gate3Loc": 816,
+        "netDelta": 0,
+        "gate1Verdict": "SIMPLIFY",
+        "retestVerdict": "SIMPLIFY",
+        "runtimeInboundCallers": 6
+      },
+      {
+        "module": "mcp-shared-context",
+        "file": "src/research/mcp/mcp-shared-context.ts",
+        "gate1Loc": 1357,
+        "gate2Loc": 1373,
+        "gate3Loc": 1373,
+        "netDelta": 16,
+        "gate1Verdict": "FIX + RETEST",
+        "retestVerdict": "SIMPLIFY",
+        "runtimeInboundCallers": 5
+      },
+      {
+        "module": "mcp-core",
+        "file": "src/research/mcp/mcp-core.ts",
+        "gate1Loc": 7,
+        "gate2Loc": 7,
+        "gate3Loc": 7,
+        "netDelta": 0,
+        "gate1Verdict": "SIMPLIFY",
+        "retestVerdict": "SIMPLIFY",
+        "runtimeInboundCallers": 31
+      },
+      {
+        "module": "mcp",
+        "file": "src/research/mcp/index.ts",
+        "gate1Loc": 25,
+        "gate2Loc": 25,
+        "gate3Loc": 25,
+        "netDelta": 0,
+        "gate1Verdict": "SIMPLIFY",
+        "retestVerdict": "SIMPLIFY",
+        "runtimeInboundCallers": 33
+      }
+    ]
+  }
+}

@@ -70,9 +70,10 @@ export function concatBytes(...arrays: Uint8Array[]): Uint8Array {
 }
 
 export function constantTimeEqual(a: string | Uint8Array | ArrayLike<number> | ArrayBuffer, b: string | Uint8Array | ArrayLike<number> | ArrayBuffer): boolean {
-  const x = typeof a === 'string' ? utf8ToBytes(a) : new Uint8Array((a as any) || 0);
-  const y = typeof b === 'string' ? utf8ToBytes(b) : new Uint8Array((b as any) || 0);
-  if (x.length !== y.length) return false;
+  if (a === null || a === undefined || b === null || b === undefined) return false;
+  const x = typeof a === 'string' ? utf8ToBytes(a) : (a instanceof Uint8Array || a instanceof ArrayBuffer || ArrayBuffer.isView(a) ? new Uint8Array(a as ArrayBuffer) : Array.isArray(a) ? Uint8Array.from(a) : null);
+  const y = typeof b === 'string' ? utf8ToBytes(b) : (b instanceof Uint8Array || b instanceof ArrayBuffer || ArrayBuffer.isView(b) ? new Uint8Array(b as ArrayBuffer) : Array.isArray(b) ? Uint8Array.from(b) : null);
+  if (!x || !y || x.length !== y.length) return false;
   let diff = 0;
   for (let i = 0; i < x.length; i++) {
     diff |= x[i] ^ y[i];
@@ -204,7 +205,7 @@ export async function verifySignedSessionToken(
     if (!parsed || typeof parsed !== 'object' || !parsed.sid) {
       return { ok: false, reason: 'invalid_payload' };
     }
-    if (!Number.isFinite(parsed.exp) || parsed.exp <= nowMs) {
+    if (!Number.isFinite(nowMs) || !Number.isFinite(parsed.exp) || parsed.exp <= nowMs) {
       return { ok: false, reason: 'expired' };
     }
     return { ok: true, payload: parsed };
@@ -319,6 +320,9 @@ export async function hashPasscode(passcode: string, iterations = PBKDF2_ITERATI
   const clean = String(passcode || '');
   if (clean.length < 6) {
     throw new Error('Passcode must be at least 6 characters.');
+  }
+  if (!Number.isInteger(iterations) || iterations < 10_000 || iterations > 2_000_000) {
+    throw new RangeError('PBKDF2 iterations must be an integer between 10,000 and 2,000,000.');
   }
   const salt = new Uint8Array(16);
   globalThis.crypto.getRandomValues(salt);

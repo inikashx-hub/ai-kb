@@ -64,6 +64,8 @@ export const DEV_EXEC_BLOCKED_PATTERNS: RegExp[] = [
   /core\.fsmonitor/i,
   /upload-pack/i,
   /receive-pack/i,
+  /(?:^|\s)git\s+(?:-c\b|--config-env\b|--exec-path\b|--ext-diff\b|--no-index\b|--output\b)/i,
+  /--(?:exec-path|ext-diff|no-index|config-env)(?:=|\s|$)/i,
 ];
 export const SANDBOX_LANGUAGES: Set<string> = new Set(['python', 'javascript']);
 export const SANDBOX_CACHE_NAME = 'aikb-wasm-runtime-v1';
@@ -633,6 +635,12 @@ export function validateVmToolArgs(toolName = '', rawArgs: Record<string, any> =
       if (s === '..' || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(s) || s.startsWith('/')) {
         return { ok: false, error: 'Path argument outside workspace is not allowed.' };
       }
+      if (command === 'find' && /^-(?:exec|execdir|ok|okdir|delete|fls|fprintf|fprint0|fprint)$/i.test(s)) {
+        return { ok: false, error: `Disallowed find flag "${s}" in vm_exec.` };
+      }
+      if (command === 'node' && /^(?:-r|--require|--import|--loader|--experimental-loader|--test-reporter)(?:=|$)/i.test(s)) {
+        return { ok: false, error: `Disallowed node loader flag "${s}" in vm_exec.` };
+      }
       cleanArgs.push(s);
     }
     const cwd = normalizeWorkspaceRelPath(args.cwd || '', { allowEmpty: true });
@@ -748,9 +756,9 @@ export function sanitizeSvgMarkup(rawSvg = ''): string {
     }
   );
 
-  // Strip dangerous style expressions / external url() references
-  cleaned = cleaned.replace(/style\s*=\s*(?:"([^"]*)"|'([^']*)')/gi, (full, dq, sq) => {
-    const val = decodeSvgAttrEntities(dq ?? sq ?? '');
+  // Strip dangerous style expressions / external url() references (quoted or unquoted)
+  cleaned = cleaned.replace(/style\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi, (full, dq, sq, uq) => {
+    const val = decodeSvgAttrEntities(dq ?? sq ?? uq ?? '');
     if (/expression\s*\(|javascript:|vbscript:|behavior\s*:|@import|url\s*\(\s*['"]?\s*(?!#)/i.test(val)) {
       return '';
     }

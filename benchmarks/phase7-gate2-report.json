@@ -1,0 +1,157 @@
+{
+  "phase": 7,
+  "gate": 2,
+  "status": "SIMPLIFY_DEFERRED",
+  "generatedAt": "2026-12-29T12:17:02.403Z",
+  "originalGate1Sha256": "1d489b11a3a6e55a1a97ffcbe84a1940daae42224ecdce6b461b7db827ff277e",
+  "retestReportSha256": "336a524dfb0c8211c933b328a97406a84c6348c40f5199f6f72fa9a4a7fd5577",
+  "corpusSha256": "2244d309cc90653698497e1c17431adc6bd8c5723da784758d4e02a131017538",
+  "closedGate1BugIds": [
+    "P2-RS-01",
+    "P1-GC-01",
+    "P1-PE-01",
+    "P2-PE-02",
+    "P2-CR-01",
+    "P2-SH-01"
+  ],
+  "openFindings": {
+    "openP0": 0,
+    "openP1": 0,
+    "openP2": 0
+  },
+  "archivedModules": [],
+  "deletedModules": [],
+  "testsAndBuild": {
+    "agentsTsTests": "71/71 pass",
+    "gate2SafetyTests": "6/6 pass",
+    "mjsEscalationAndCscrTests": "13/13 pass",
+    "totalPass": "90/90 pass",
+    "build": "npm run build passed (220 artifacts, 0 orphaned outputs)",
+    "boundaries": "0 TS/MJS cycles; 103 runtime modules; 0 node:* violations"
+  },
+  "qualityRatchet": {
+    "newPhase7Drift": 0,
+    "preexistingDriftUnchanged": {
+      "topSingletons": "110/108",
+      "globalThisMutations": "6/5"
+    }
+  },
+  "liveSummary": {
+    "totalCalls": 6,
+    "okCalls": 6,
+    "errorCalls": 0,
+    "totalTokens": 3187,
+    "estimatedCostUsd": 0.000484,
+    "moduleTokens": 1017,
+    "baselineTokens": 2170,
+    "modulePass": "3/3",
+    "baselinePass": "3/3"
+  },
+  "locTotals": {
+    "gate1Loc": 10540,
+    "gate2Loc": 10554,
+    "netDelta": 14
+  },
+  "modules": [
+    {
+      "module": "managed-agent-harness",
+      "gate1Verdict": "SIMPLIFY",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 8,
+      "gate1Loc": 2328,
+      "gate2Loc": 2328,
+      "gate3Loc": 2328,
+      "delta": 0
+    },
+    {
+      "module": "agent-loop",
+      "gate1Verdict": "SIMPLIFY",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 15,
+      "gate1Loc": 1636,
+      "gate2Loc": 1636,
+      "gate3Loc": 1636,
+      "delta": 0
+    },
+    {
+      "module": "agent-runtime",
+      "gate1Verdict": "SIMPLIFY",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 17,
+      "gate1Loc": 15,
+      "gate2Loc": 15,
+      "gate3Loc": 15,
+      "delta": 0
+    },
+    {
+      "module": "harness-wrappers",
+      "gate1Verdict": "SIMPLIFY",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 8,
+      "gate1Loc": 1205,
+      "gate2Loc": 1205,
+      "gate3Loc": 1205,
+      "delta": 0
+    },
+    {
+      "module": "run-state",
+      "gate1Verdict": "FIX + RETEST",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 13,
+      "gate1Loc": 352,
+      "gate2Loc": 353,
+      "gate3Loc": 353,
+      "delta": 1
+    },
+    {
+      "module": "gemini-cascade",
+      "gate1Verdict": "FIX + RETEST",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 16,
+      "gate1Loc": 1205,
+      "gate2Loc": 1209,
+      "gate3Loc": 1209,
+      "delta": 4
+    },
+    {
+      "module": "provider-escalation",
+      "gate1Verdict": "FIX + RETEST",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 2,
+      "gate1Loc": 729,
+      "gate2Loc": 723,
+      "gate3Loc": 723,
+      "delta": -6
+    },
+    {
+      "module": "cascade-routers",
+      "gate1Verdict": "FIX + RETEST",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 3,
+      "gate1Loc": 1973,
+      "gate2Loc": 1984,
+      "gate3Loc": 1984,
+      "delta": 11
+    },
+    {
+      "module": "self-healing",
+      "gate1Verdict": "FIX + RETEST",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 4,
+      "gate1Loc": 1092,
+      "gate2Loc": 1096,
+      "gate3Loc": 1096,
+      "delta": 4
+    },
+    {
+      "module": "agent-loop-compaction",
+      "gate1Verdict": "SIMPLIFY",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 2,
+      "gate1Loc": 5,
+      "gate2Loc": 5,
+      "gate3Loc": 5,
+      "delta": 0
+    }
+  ]
+}

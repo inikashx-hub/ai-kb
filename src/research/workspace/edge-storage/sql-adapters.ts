@@ -292,6 +292,11 @@ function finiteOr(value: unknown, fallback: number): number {
   return Number.isFinite(num) ? num : fallback;
 }
 
+function finitePositiveOr(value: unknown, fallback: number): number {
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0 ? num : fallback;
+}
+
 export function planSchedulerTick({
   nowMs = Date.now(),
   lastDueCheckMs = 0,
@@ -316,23 +321,23 @@ export function planSchedulerTick({
   const safeLastPrewarm = finiteOr(lastPrewarmMs, 0);
   const safeLastActivity = finiteOr(lastUserActivityMs, 0);
   const safeActiveRuns = finiteOr(activeRunsCount, 0);
-  const safeDueInterval = Math.max(5_000, Number(dueCheckIntervalMs) || 15_000);
-  const safeIngestInterval = Math.max(30_000, Number(ingestIntervalMs) || 120_000);
+  const safeDueInterval = Math.max(5_000, finitePositiveOr(dueCheckIntervalMs, 15_000));
+  const safeIngestInterval = Math.max(30_000, finitePositiveOr(ingestIntervalMs, 120_000));
 
   const runDueTimers = safeNow - safeLastDue >= safeDueInterval;
   const runEventIngestion = safeNow - safeLastIngest >= safeIngestInterval;
   const sinceConsolidate = safeLastConsolidate > 0
     ? safeNow - safeLastConsolidate
     : (safeFirstTick > 0 ? safeNow - safeFirstTick : safeNow);
-  const consolidateDue = sinceConsolidate >= Math.max(60_000, Number(consolidateIntervalMs) || 300_000);
+  const consolidateDue = sinceConsolidate >= Math.max(60_000, finitePositiveOr(consolidateIntervalMs, 300_000));
   const isOffPeakIdle =
     safeActiveRuns === 0 &&
-    (safeLastActivity <= 0 || safeNow - safeLastActivity >= Math.max(15_000, Number(consolidateIdleGapMs) || 120_000));
+    (safeLastActivity <= 0 || safeNow - safeLastActivity >= Math.max(15_000, finitePositiveOr(consolidateIdleGapMs, 120_000)));
   const consolidateForceOverdue =
     (safeLastConsolidate > 0 || safeFirstTick > 0) &&
-    sinceConsolidate >= Math.max(300_000, Number(consolidateMaxDelayMs) || 1_800_000);
+    sinceConsolidate >= Math.max(300_000, finitePositiveOr(consolidateMaxDelayMs, 1_800_000));
   const runKgConsolidation = consolidateDue && (isOffPeakIdle || consolidateForceOverdue);
-  const runIdlePrewarm = safeNow - safeLastPrewarm >= Math.max(30_000, Number(prewarmIntervalMs) || 180_000);
+  const runIdlePrewarm = safeNow - safeLastPrewarm >= Math.max(30_000, finitePositiveOr(prewarmIntervalMs, 180_000));
   return {
     runDueTimers,
     runEventIngestion,
@@ -358,10 +363,10 @@ export function computeNextWorkflowDeadlineMs({
   const safeNow = finiteOr(nowMs, Date.now());
   const safeLastIngest = finiteOr(lastIngestMs, 0);
   const safeLastConsolidate = finiteOr(lastConsolidateMs, 0);
-  const safeMaxSleep = Math.max(1000, Number(maxSleepMs) || 60_000);
+  const safeMaxSleep = Math.max(1000, finitePositiveOr(maxSleepMs, 60_000));
   const safeMinSleep = Math.max(0, finiteOr(minSleepMs, 50));
-  const ingestStep = Math.max(30_000, Number(ingestIntervalMs) || 120_000);
-  const consolidateStep = Math.max(60_000, Number(consolidateIntervalMs) || 300_000);
+  const ingestStep = Math.max(30_000, finitePositiveOr(ingestIntervalMs, 120_000));
+  const consolidateStep = Math.max(60_000, finitePositiveOr(consolidateIntervalMs, 300_000));
 
   let earliestReason = '';
   let earliestAtMs = Number.POSITIVE_INFINITY;

@@ -184,7 +184,8 @@ export function isRunStaleHeartbeat(
     }
   }
   if (!lastBeat) return true;
-  return nowMs - lastBeat >= Math.max(1000, Number(staleAfterMs) || DEFAULT_STALE_HEARTBEAT_MS);
+  const effectiveNowMs = Number.isFinite(nowMs) ? nowMs : Date.now();
+  return effectiveNowMs - lastBeat >= Math.max(1000, Number(staleAfterMs) || DEFAULT_STALE_HEARTBEAT_MS);
 }
 
 /**

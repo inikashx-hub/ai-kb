@@ -84,7 +84,7 @@ export function normalizeWorkspaceTokenEntry(input = {}, { packId = '', slotDefs
     return {
         packId: cleanPackId,
         slot,
-        accessToken: isMarkedExpired && !token ? '' : token,
+        accessToken: statusHint === 'revoked' || (isMarkedExpired && !token) ? '' : token,
         refreshToken,
         authMode,
         expiresAtMs: token ? Math.trunc(expiresAtMs) : 0,
@@ -125,7 +125,7 @@ function normalizeVaultPackMap(cleanPackId, slotMap) {
             accessToken: token,
             refreshToken,
             authMode,
-            expiresAtMs: Number(rawRec.expiresAtMs || 0) || 0,
+            expiresAtMs: (() => { const n = Number(rawRec.expiresAtMs || 0); return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0; })(),
             lastRefreshedAtMs: Number(rawRec.lastRefreshedAtMs || 0) || 0,
             refreshError: String(rawRec.refreshError || '').slice(0, 200),
             email,
@@ -402,7 +402,8 @@ export function evaluateVaultSlotLifecycle(rec = null, { nowMs = Date.now(), ske
     }
     const hasToken = Boolean(sanitizeAccessToken(rec.accessToken || ''));
     const hasRefresh = Boolean(sanitizeRefreshToken(rec.refreshToken || ''));
-    const expiresAtMs = Number(rec.expiresAtMs || 0);
+    const rawExp = Number(rec.expiresAtMs || 0);
+    const expiresAtMs = Number.isFinite(rawExp) && rawExp > 0 ? rawExp : 0;
     const ttlRemainingMs = expiresAtMs > 0 ? Math.max(0, expiresAtMs - nowMs) : 0;
     const active = Boolean(hasToken && expiresAtMs > nowMs + skewMs && rec.status !== 'expired' && rec.status !== 'revoked');
     const canAutoRefresh = Boolean(hasRefresh && rec.status !== 'revoked');

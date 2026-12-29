@@ -96,7 +96,7 @@ export function isSensitiveBrowserField(meta: Record<string, any> = {}): boolean
   if (auto && /(current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp)/i.test(auto)) {
     return true;
   }
-  if (/\b(password|passcode|pin|otp|2fa|cvv|cvc|security code|verification code)\b/i.test(label)) {
+  if (/(?:^|[^a-z0-9])(password|passcode|pin|otp|2fa|cvv|cvc|security[ _-]*code|verification[ _-]*code)(?:$|[^a-z0-9])/i.test(label)) {
     return true;
   }
   return false;

@@ -230,8 +230,18 @@ export function maskOldToolResponsesForPrompt(
     return { contents: arr, stats };
   }
 
-  const keepLast = Math.max(0, Number(opts.keepLastTurns ?? DEFAULT_OBSERVATION_KEEP_LAST_TURNS));
-  const minChars = Math.max(120, Number(opts.minChars ?? DEFAULT_OBSERVATION_MASK_MIN_CHARS));
+  const rawKeepLast = opts.keepLastTurns === undefined || opts.keepLastTurns === null
+    ? DEFAULT_OBSERVATION_KEEP_LAST_TURNS
+    : Number(opts.keepLastTurns);
+  const keepLast = Number.isFinite(rawKeepLast)
+    ? Math.max(0, Math.floor(rawKeepLast))
+    : DEFAULT_OBSERVATION_KEEP_LAST_TURNS;
+  const rawMinChars = opts.minChars === undefined || opts.minChars === null
+    ? DEFAULT_OBSERVATION_MASK_MIN_CHARS
+    : Number(opts.minChars);
+  const minChars = Number.isFinite(rawMinChars)
+    ? Math.max(120, Math.floor(rawMinChars))
+    : DEFAULT_OBSERVATION_MASK_MIN_CHARS;
   const maskStaleEpoch = opts.maskStaleEpoch !== false;
   const maskSupersededPaths = opts.maskSupersededPaths !== false;
 

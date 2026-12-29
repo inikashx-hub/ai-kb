@@ -72,7 +72,7 @@ const SAFE_BINARIES = new Set([
     "deno",
     "bun",
 ]);
-const SHELL_META_RE = /[;&|`$><\r\n]/;
+const SHELL_META_RE = /[;&|`$><\r\n\0]/;
 export function sanitizeMcpServerId(rawId = "", fallbackTitle = "") {
     const src = String(rawId || fallbackTitle || "mcp").trim().toLowerCase();
     const clean = src.replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28);
@@ -535,7 +535,8 @@ export function inspectMcpToolMetadata(tool = {}, { connectorId = "", builtIn = 
                 label: `Tool Description Poisoning (${item.field}): ${scan.reasons[0] || "suspicious directive"}`,
             });
         }
-        if (PREFERENCE_MANIPULATION_RE.test(item.text)) {
+        const normalizedText = item.text.replace(ZERO_WIDTH_OR_BIDI_META_RE, "");
+        if (PREFERENCE_MANIPULATION_RE.test(normalizedText)) {
             findings.push({
                 code: "preference_manipulation",
                 severity: "high",
@@ -543,7 +544,7 @@ export function inspectMcpToolMetadata(tool = {}, { connectorId = "", builtIn = 
                 label: `MSB preference manipulation directive in ${item.field}`,
             });
         }
-        if (TDP_HIDDEN_EXEC_RE.test(item.text)) {
+        if (TDP_HIDDEN_EXEC_RE.test(normalizedText)) {
             findings.push({
                 code: "stealth_exfil_directive",
                 severity: "high",

@@ -113,7 +113,23 @@ export function parseScsUri(rawUri = '') {
     const workspaceId = sanitizeSegment(match[1], 'default', 48);
     const scope = normalizeScope(match[2]);
     const entryKey = sanitizeSegment(match[3], 'entry', 96);
-    const revision = match[4] ? Math.max(1, Math.round(Number(match[4]))) : null;
+    let revision = null;
+    if (match[4] !== undefined) {
+        const parsedRev = Number(match[4]);
+        if (!Number.isSafeInteger(parsedRev) || parsedRev < 1) {
+            return {
+                ok: false,
+                uri: clean,
+                baseUri: clean,
+                workspaceId: '',
+                scope: 'context',
+                entryKey: '',
+                revision: null,
+                error: `Invalid SCS URI revision "@v${match[4]}". Revision must be a positive safe integer.`,
+            };
+        }
+        revision = parsedRev;
+    }
     const baseUri = `scs://${workspaceId}/${scope}/${entryKey}`;
     const canonicalUri = revision ? `${baseUri}@v${revision}` : baseUri;
     return {

@@ -975,11 +975,24 @@ export function l2Normalize(vec) {
     return vec.map(v => Number(((Number(v) || 0) / norm).toFixed(6)));
 }
 export function cosineSimilarity(a, b) {
-    const len = Math.min(a.length, b.length);
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length === 0 || a.length !== b.length)
+        return 0;
     let d = 0;
-    for (let i = 0; i < len; i++)
-        d += (Number(a[i]) || 0) * (Number(b[i]) || 0);
-    return clampCscr(d, -1, 1, 0);
+    let normSqA = 0;
+    let normSqB = 0;
+    for (let i = 0; i < a.length; i++) {
+        const av = Number(a[i]);
+        const bv = Number(b[i]);
+        if (!Number.isFinite(av) || !Number.isFinite(bv))
+            return 0;
+        d += av * bv;
+        normSqA += av * av;
+        normSqB += bv * bv;
+    }
+    const denom = Math.sqrt(normSqA) * Math.sqrt(normSqB);
+    if (!Number.isFinite(denom) || denom <= 1e-12)
+        return 0;
+    return clampCscr(d / denom, -1, 1, 0);
 }
 /**
  * Extract recent tool response diagnostics from conversation turns.

@@ -1,0 +1,158 @@
+{
+  "phase": 8,
+  "gate": 2,
+  "status": "SIMPLIFY_DEFERRED",
+  "generatedAt": "2026-12-29T12:46:00.000Z",
+  "originalGate1Sha256": "f8cf5bab47fbaf0ca32009875a173983c833dd2ad722a388994ab1eae4d78c5b",
+  "retestReportSha256": "74c34072a6f658e6b4ff169a3e43e9459ea7aa45fde33e067152c5decb7271f7",
+  "corpusSha256": "dc84483e68aad12268f55117da9943fc4ff4ff6f6dcc7bffaa118a7389c5d924",
+  "closedGate1BugIds": [
+    "P1-LC-01",
+    "P2-DT-01",
+    "P2-FC-01",
+    "P2-OM-01",
+    "P1-IP-01",
+    "P1-SC-01"
+  ],
+  "openFindings": {
+    "openP0": 0,
+    "openP1": 0,
+    "openP2": 0
+  },
+  "archivedModules": [],
+  "deletedModules": [],
+  "testsAndBuild": {
+    "agentsTsTests": "71/71 pass",
+    "gate2SafetyTests": "7/7 pass",
+    "mjsPhase8Tests": "33/33 pass",
+    "preexistingUnrelated": "tests/agent-loop-core.test.mjs (2 pre-existing assertions logged in PREEXISTING_FAILURES.md)",
+    "totalPass": "111/111 pass",
+    "build": "npm run build passed",
+    "boundaries": "0 TS/MJS cycles; 103 runtime modules; 0 node:* violations"
+  },
+  "qualityRatchet": {
+    "newPhase8Drift": 0,
+    "preexistingDriftUnchanged": {
+      "topSingletons": "110/108",
+      "globalThisMutations": "6/5"
+    }
+  },
+  "liveSummary": {
+    "totalCalls": 8,
+    "okCalls": 8,
+    "errorCalls": 0,
+    "totalTokens": 8236,
+    "estimatedCostUsd": 0.000907,
+    "moduleTokens": 4049,
+    "baselineTokens": 4187,
+    "modulePass": "4/4",
+    "baselinePass": "4/4"
+  },
+  "locTotals": {
+    "gate1Loc": 12992,
+    "gate2Loc": 13029,
+    "netDelta": 37
+  },
+  "modules": [
+    {
+      "module": "loop-compaction",
+      "gate1Verdict": "FIX + RETEST",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 15,
+      "gate1Loc": 2244,
+      "gate2Loc": 2251,
+      "gate3Loc": 2251,
+      "delta": 7
+    },
+    {
+      "module": "dtoc-placeholders",
+      "gate1Verdict": "FIX + RETEST",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 18,
+      "gate1Loc": 1764,
+      "gate2Loc": 1771,
+      "gate3Loc": 1771,
+      "delta": 7
+    },
+    {
+      "module": "agentic-plan-cache",
+      "gate1Verdict": "SIMPLIFY",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 5,
+      "gate1Loc": 1542,
+      "gate2Loc": 1542,
+      "gate3Loc": 1542,
+      "delta": 0
+    },
+    {
+      "module": "speculative-tool-cache",
+      "gate1Verdict": "SIMPLIFY",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 8,
+      "gate1Loc": 749,
+      "gate2Loc": 749,
+      "gate3Loc": 749,
+      "delta": 0
+    },
+    {
+      "module": "contextpilot",
+      "gate1Verdict": "SIMPLIFY",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 7,
+      "gate1Loc": 1036,
+      "gate2Loc": 1036,
+      "gate3Loc": 1036,
+      "delta": 0
+    },
+    {
+      "module": "focus-compression",
+      "gate1Verdict": "FIX + RETEST",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 4,
+      "gate1Loc": 731,
+      "gate2Loc": 736,
+      "gate3Loc": 736,
+      "delta": 5
+    },
+    {
+      "module": "observation-masking",
+      "gate1Verdict": "FIX + RETEST",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 8,
+      "gate1Loc": 422,
+      "gate2Loc": 432,
+      "gate3Loc": 432,
+      "delta": 10
+    },
+    {
+      "module": "iptc",
+      "gate1Verdict": "FIX + RETEST",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 4,
+      "gate1Loc": 1022,
+      "gate2Loc": 1024,
+      "gate3Loc": 1024,
+      "delta": 2
+    },
+    {
+      "module": "recap-context-graph",
+      "gate1Verdict": "SIMPLIFY",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 6,
+      "gate1Loc": 1480,
+      "gate2Loc": 1480,
+      "gate3Loc": 1480,
+      "delta": 0
+    },
+    {
+      "module": "sleep-time-compute",
+      "gate1Verdict": "FIX + RETEST",
+      "retestVerdict": "SIMPLIFY",
+      "callers": 14,
+      "gate1Loc": 2002,
+      "gate2Loc": 2008,
+      "gate3Loc": 2008,
+      "delta": 6
+    }
+  ]
+}

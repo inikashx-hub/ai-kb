@@ -252,27 +252,41 @@ export function getHooksForEvent(config: any = {}, event = 'PreToolUse', toolNam
 export function runBuiltinPreToolHook(builtinId = 'block-secrets', { toolName = '', args = {} } = {}) {
   if (builtinId === 'block-traversal') {
     const argObj = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
-    const pathKeys = ['path', 'cwd', 'filePath', 'targetPath', 'dirPath', 'source', 'dest', 'destination'];
-    for (const key of pathKeys) {
-      const rawVal = argObj[key];
-      if (typeof rawVal !== 'string') continue;
+    const pathKeys = [
+      'path', 'paths', 'file', 'files', 'cwd', 'filePath', 'targetPath', 'target',
+      'dirPath', 'source', 'dest', 'destination', 'outputPath', 'oldPath', 'newPath',
+      'from', 'to',
+    ];
+    const isUnsafeCandidate = (rawVal: string): boolean => {
       const candidate = rawVal.trim();
-      const isBlocked =
+      return (
         Boolean(candidate) &&
         (candidate.includes('\0') ||
           candidate.startsWith('/') ||
+          candidate.startsWith('\\') ||
           /^~(?:[\\/]|$)/.test(candidate) ||
-          /^[A-Za-z]:[\\/]/.test(candidate) ||
+          /^[A-Za-z]:/.test(candidate) ||
           /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(candidate) ||
           HOOK_CREDENTIAL_DIR_RE.test(candidate) ||
-          HOOK_CREDENTIAL_FILE_RE.test(candidate));
-      if (isBlocked) {
-        return {
-          ok: false,
-          blocked: true,
-          hookId: 'builtin:block-traversal',
-          summary: `Blocked disallowed path traversal or credential argument "${candidate.replace(/\0/g, '\\0')}" (${key}) in ${toolName || 'tool'}.`,
-        };
+          HOOK_CREDENTIAL_FILE_RE.test(candidate))
+      );
+    };
+    for (const key of pathKeys) {
+      const rawVal = argObj[key];
+      const candidates = typeof rawVal === 'string'
+        ? [rawVal]
+        : Array.isArray(rawVal)
+          ? rawVal.filter((v): v is string => typeof v === 'string')
+          : [];
+      for (const item of candidates) {
+        if (isUnsafeCandidate(item)) {
+          return {
+            ok: false,
+            blocked: true,
+            hookId: 'builtin:block-traversal',
+            summary: `Blocked disallowed path traversal or credential argument "${item.trim().replace(/\0/g, '\\0')}" (${key}) in ${toolName || 'tool'}.`,
+          };
+        }
       }
     }
     return {

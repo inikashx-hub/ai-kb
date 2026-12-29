@@ -1,0 +1,183 @@
+{
+  "phase": 4,
+  "gate": 3,
+  "generatedAt": "2026-12-29T11:46:12.347Z",
+  "status": "PENDING_DOGFOOD",
+  "dependable": false,
+  "statusNote": "0 real multi-session AI-KB study/sandbox/browser logs recorded in .data/workspace-local.sqlite (agent_runs=0, study_chats=0, browser_sessions=0, routines=0). Gate 2 also remains SIMPLIFY_DEFERRED on 7 heavy modules (>400 LOC).",
+  "immutableBaselines": {
+    "originalGate1Path": "benchmarks/phase4-gate1-report.json",
+    "originalGate1Sha256": "71539dec86b81aed4296c9b534ac82a26d7ddf30710f2c506eb45042ab0cf5d7",
+    "retestGate1Path": "benchmarks/phase4-gate1-retest-report.json",
+    "retestGate1Sha256": "7a04d18a140c89045697907a4d68fdd533294500541f58ed1fe9f46b0663625a",
+    "gate2ReportPath": "benchmarks/phase4-gate2-report.json",
+    "gate2ReportSha256": "5250233b5e4d92f304f3152ae68bdd2d887cfe2b1925915f36bab0915e4a3e0e"
+  },
+  "gate2DependencyStatus": "SIMPLIFY_DEFERRED",
+  "subtractionPass": {
+    "totals": {
+      "gate1Loc": 7607,
+      "gate2Loc": 7638,
+      "gate3Loc": 7638,
+      "gate3StepDelta": 0,
+      "netDelta": 31
+    },
+    "perModule": [
+      {
+        "module": "sql-adapters",
+        "file": "src/research/workspace/edge-storage/sql-adapters.ts",
+        "gate1Loc": 394,
+        "gate2Loc": 399,
+        "gate3Loc": 399,
+        "gate3StepDelta": 0,
+        "netDelta": 5,
+        "runtimeInboundCallers": 3,
+        "pctUnusedRuntimeExports": 0,
+        "retestVerdict": "SIMPLIFY",
+        "mandatoryAdditionNote": "Mandatory P1/P2 security & contract hardening (+5 LOC)."
+      },
+      {
+        "module": "edge-state",
+        "file": "src/research/workspace/edge-storage/edge-state.ts",
+        "gate1Loc": 1473,
+        "gate2Loc": 1473,
+        "gate3Loc": 1473,
+        "gate3StepDelta": 0,
+        "netDelta": 0,
+        "runtimeInboundCallers": 3,
+        "pctUnusedRuntimeExports": 0,
+        "retestVerdict": "SIMPLIFY",
+        "mandatoryAdditionNote": "0 LOC added."
+      },
+      {
+        "module": "edge-vaults",
+        "file": "src/research/workspace/edge-storage/edge-vaults.ts",
+        "gate1Loc": 869,
+        "gate2Loc": 869,
+        "gate3Loc": 869,
+        "gate3StepDelta": 0,
+        "netDelta": 0,
+        "runtimeInboundCallers": 3,
+        "pctUnusedRuntimeExports": 66.7,
+        "retestVerdict": "SIMPLIFY",
+        "mandatoryAdditionNote": "0 LOC added."
+      },
+      {
+        "module": "edge-routines-shares",
+        "file": "src/research/workspace/edge-storage/edge-routines-shares.ts",
+        "gate1Loc": 808,
+        "gate2Loc": 808,
+        "gate3Loc": 808,
+        "gate3StepDelta": 0,
+        "netDelta": 0,
+        "runtimeInboundCallers": 3,
+        "pctUnusedRuntimeExports": 100,
+        "retestVerdict": "SIMPLIFY",
+        "mandatoryAdditionNote": "0 LOC added."
+      },
+      {
+        "module": "edge-storage",
+        "file": "src/research/workspace/edge-storage.ts",
+        "gate1Loc": 13,
+        "gate2Loc": 13,
+        "gate3Loc": 13,
+        "gate3StepDelta": 0,
+        "netDelta": 0,
+        "runtimeInboundCallers": 3,
+        "pctUnusedRuntimeExports": 0,
+        "retestVerdict": "SIMPLIFY",
+        "mandatoryAdditionNote": "0 LOC added."
+      },
+      {
+        "module": "sandbox-worker",
+        "file": "src/research/workspace/sandbox-worker.ts",
+        "gate1Loc": 1048,
+        "gate2Loc": 1048,
+        "gate3Loc": 1048,
+        "gate3StepDelta": 0,
+        "netDelta": 0,
+        "runtimeInboundCallers": 2,
+        "pctUnusedRuntimeExports": 0,
+        "retestVerdict": "SIMPLIFY",
+        "mandatoryAdditionNote": "0 LOC added."
+      },
+      {
+        "module": "sandbox-client",
+        "file": "src/research/workspace/sandbox-client.ts",
+        "gate1Loc": 570,
+        "gate2Loc": 570,
+        "gate3Loc": 570,
+        "gate3StepDelta": 0,
+        "netDelta": 0,
+        "runtimeInboundCallers": 1,
+        "pctUnusedRuntimeExports": 100,
+        "retestVerdict": "SIMPLIFY",
+        "mandatoryAdditionNote": "0 LOC added."
+      },
+      {
+        "module": "sandbox-core",
+        "file": "src/research/workspace/sandbox-core.ts",
+        "gate1Loc": 1058,
+        "gate2Loc": 1066,
+        "gate3Loc": 1066,
+        "gate3StepDelta": 0,
+        "netDelta": 8,
+        "runtimeInboundCallers": 14,
+        "pctUnusedRuntimeExports": 58.5,
+        "retestVerdict": "SIMPLIFY",
+        "mandatoryAdditionNote": "Mandatory P1/P2 security & contract hardening (+8 LOC)."
+      },
+      {
+        "module": "sandbox-archive",
+        "file": "src/research/workspace/sandbox-archive.ts",
+        "gate1Loc": 380,
+        "gate2Loc": 391,
+        "gate3Loc": 391,
+        "gate3StepDelta": 0,
+        "netDelta": 11,
+        "runtimeInboundCallers": 4,
+        "pctUnusedRuntimeExports": 12.5,
+        "retestVerdict": "KEEP",
+        "mandatoryAdditionNote": "Mandatory P1/P2 security & contract hardening (+11 LOC)."
+      },
+      {
+        "module": "web-runner",
+        "file": "src/research/workspace/web-runner.ts",
+        "gate1Loc": 994,
+        "gate2Loc": 1001,
+        "gate3Loc": 1001,
+        "gate3StepDelta": 0,
+        "netDelta": 7,
+        "runtimeInboundCallers": 16,
+        "pctUnusedRuntimeExports": 33.3,
+        "retestVerdict": "SIMPLIFY",
+        "mandatoryAdditionNote": "Mandatory P1/P2 security & contract hardening (+7 LOC)."
+      }
+    ],
+    "mandatoryAdditionsNote": "Net +31 LOC across the 10 actively wired modules is strictly from mandatory P1/P2 security bug fixes (tar dir traversal, Windows drive reject, maxFiles NaN cap, SVG unquoted style stripping, DEV_EXEC/vm_exec flag guards, scheduler Infinity guards, <noscript>/<template> prompt-injection stripping, approval URL validation, trace Infinity guard, 2FA false-positive tightening). No dead modules existed to delete in Phase 4.",
+    "realCodeDeleted": []
+  },
+  "dogfooding": {
+    "runtimeSessionProbe": {
+      "sqlitePath": ".data/workspace-local.sqlite",
+      "sqlitePresent": true,
+      "counts": {
+        "agent_runs": 0,
+        "study_chats": 0,
+        "threads": 0,
+        "browser_sessions": 0,
+        "routines": 0,
+        "routine_runs": 0
+      },
+      "realSessionsLogged": 0
+    },
+    "realMultiSessionLogs": [],
+    "frictionLog": [],
+    "priorSyntheticChecksNote": "Same-day corpus runs (6/6 live) and 25 deterministic unit tests do not satisfy multi-session dogfooding."
+  },
+  "blindAbLlmJudge": {
+    "used": false,
+    "status": "N/A",
+    "rationale": "Phase 4 behaviors are deterministic (SQL adapters, tar archive, SVG/path/exec/URL validation, trace caps) or deterministically graded for prompt-injection containment."
+  }
+}

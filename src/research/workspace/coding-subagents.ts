@@ -140,7 +140,7 @@ export function pruneExpiredLeases(leases: LeaseRecord[] = [], nowMs = Date.now(
   return (Array.isArray(leases) ? leases : []).filter(l => {
     if (!l || !l.owner || !l.path) return false;
     const exp = Date.parse(String(l.expiresAt || ''));
-    return !Number.isFinite(exp) || exp > nowMs;
+    return Number.isFinite(exp) && exp > nowMs;
   });
 }
 
@@ -154,12 +154,21 @@ export function createLeaseRecord(input: {
   ttlMs?: number;
 }): { ok: boolean; lease?: LeaseRecord; error?: string } {
   const owner = String(input.owner || '').trim();
-  const relPath = String(input.path || '').replace(/\\/g, '/').replace(/^\/+/, '').trim();
+  const rawPath = String(input.path || '').trim();
   if (!owner) return { ok: false, error: 'Lease owner is required.' };
   if (
+    !rawPath ||
+    rawPath.includes('\0') ||
+    /^[\\/]/.test(rawPath) ||
+    /^[A-Za-z]:/.test(rawPath)
+  ) {
+    return { ok: false, error: 'Valid relative file path is required.' };
+  }
+  const relPath = rawPath.replace(/\\/g, '/').trim();
+  if (
     !relPath ||
-    relPath.includes('\0') ||
-    /^[A-Za-z]:\//.test(relPath) ||
+    relPath.startsWith('/') ||
+    /^[A-Za-z]:/.test(relPath) ||
     relPath.split('/').some(seg => seg === '..')
   ) {
     return { ok: false, error: 'Valid relative file path is required.' };

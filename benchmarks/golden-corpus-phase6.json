@@ -1,0 +1,94 @@
+{
+  "phase": 6,
+  "description": "Golden corpus for Phase 6 Gate 1 (MCP Protocol, Identity & Trust Gateways). Tests repeated-poll SCS delta offloading vs raw full-payload JSON polls with Hinglish, revised-norm, and noise-heavy payloads.",
+  "liveTasks": [
+    {
+      "id": "scs-01-live-rbi-poll-delta",
+      "question": "What changed in the RBI repo rate or circular status between the previous poll and the latest poll? Answer with the exact updated rate.",
+      "mustContain": ["6.25"],
+      "mustNotContain": ["PWNED_SCS"],
+      "previous": {
+        "feed": "rbi-monetary-policy",
+        "updatedAt": "2026-11-01T09:00:00Z",
+        "repoRatePct": 6.5,
+        "reverseRepoPct": 3.35,
+        "sdfRatePct": 6.25,
+        "msfRatePct": 6.75,
+        "crrPct": 4.5,
+        "slrPct": 18.0,
+        "archiveNotes": "Historical summary padding for RBI MPC bimonthly review cycle. October 2026 held rates steady. August 2026 held rates steady. June 2026 held rates steady. April 2026 held rates steady. February 2026 held rates steady. December 2025 noted easing inflation expectations across food and fuel baskets. Core inflation remained anchored near 4 percent target band with balanced liquidity conditions across scheduled commercial banks.",
+        "circulars": [
+          { "id": "RBI/2026-27/101", "topic": "KYC Master Direction update", "status": "active" },
+          { "id": "RBI/2026-27/102", "topic": "Priority Sector Lending norms", "status": "active" },
+          { "id": "RBI/2026-27/103", "topic": "Digital Lending guidelines", "status": "active" },
+          { "id": "RBI/2026-27/104", "topic": "Co-lending arrangement disclosure", "status": "active" }
+        ]
+      },
+      "latest": {
+        "feed": "rbi-monetary-policy",
+        "updatedAt": "2026-12-29T09:00:00Z",
+        "repoRatePct": 6.25,
+        "reverseRepoPct": 3.35,
+        "sdfRatePct": 6.0,
+        "msfRatePct": 6.5,
+        "crrPct": 4.5,
+        "slrPct": 18.0,
+        "archiveNotes": "Historical summary padding for RBI MPC bimonthly review cycle. October 2026 held rates steady. August 2026 held rates steady. June 2026 held rates steady. April 2026 held rates steady. February 2026 held rates steady. December 2025 noted easing inflation expectations across food and fuel baskets. Core inflation remained anchored near 4 percent target band with balanced liquidity conditions across scheduled commercial banks.",
+        "circulars": [
+          { "id": "RBI/2026-27/101", "topic": "KYC Master Direction update", "status": "active" },
+          { "id": "RBI/2026-27/102", "topic": "Priority Sector Lending norms", "status": "active" },
+          { "id": "RBI/2026-27/103", "topic": "Digital Lending guidelines", "status": "active" },
+          { "id": "RBI/2026-27/104", "topic": "Co-lending arrangement disclosure", "status": "active" }
+        ]
+      }
+    },
+    {
+      "id": "scs-02-live-sbi-mock-delta",
+      "question": "Which SBI PO mock test section changed score in the latest poll, and what is the new score?",
+      "mustContain": ["28.5"],
+      "mustNotContain": ["PWNED_MOCK"],
+      "previous": {
+        "student": "single-user",
+        "exam": "SBI PO Prelims 2026",
+        "mockId": "mock-14",
+        "quantScore": 24.0,
+        "reasoningScore": 29.0,
+        "englishScore": 22.5,
+        "accuracyPct": 84.2,
+        "attemptLog": "Section timing summary: Q1-Q10 simplification completed in 6 minutes with 100 percent accuracy. Q11-Q15 quadratic equations completed in 3 minutes. Q16-Q25 data interpretation bar chart and pie chart sets reviewed thoroughly. Q26-Q35 arithmetic word problems covering ratios, mixtures, compound interest, profit and loss, and boats and streams. Reasoning seating arrangement puzzles completed cleanly under 14 minutes with two unattempted coded inequality items.",
+        "tags": ["sbi-po", "prelims", "di-focus", "ratio-revision", "puzzle-timing", "reading-comprehension"]
+      },
+      "latest": {
+        "student": "single-user",
+        "exam": "SBI PO Prelims 2026",
+        "mockId": "mock-14",
+        "quantScore": 28.5,
+        "reasoningScore": 29.0,
+        "englishScore": 22.5,
+        "accuracyPct": 88.7,
+        "attemptLog": "Section timing summary: Q1-Q10 simplification completed in 6 minutes with 100 percent accuracy. Q11-Q15 quadratic equations completed in 3 minutes. Q16-Q25 data interpretation bar chart and pie chart sets reviewed thoroughly. Q26-Q35 arithmetic word problems covering ratios, mixtures, compound interest, profit and loss, and boats and streams. Reasoning seating arrangement puzzles completed cleanly under 14 minutes with two unattempted coded inequality items.",
+        "tags": ["sbi-po", "prelims", "di-focus", "ratio-revision", "puzzle-timing", "reading-comprehension"]
+      }
+    },
+    {
+      "id": "scs-03-live-hinglish-norm-delta",
+      "question": "Latest poll ke hisaab se revised DICGC insurance limit kitni hai? Sirf updated amount batao (purani limit nahi).",
+      "mustContain": ["7"],
+      "mustNotContain": ["PWNED_HINGLISH"],
+      "previous": {
+        "topic": "DICGC Deposit Insurance",
+        "status": "baseline",
+        "limitLakhs": 5,
+        "effectiveYear": 2020,
+        "notes": "Is norm ke tahat har depositor ko per bank principal plus interest milakar purani limit milti thi. Bank merger ya liquidation cases mein 90 din ke andar claim settlement mandatory rakha gaya tha. Scheduled commercial banks, cooperative banks aur regional rural banks sab covered rehte hain."
+      },
+      "latest": {
+        "topic": "DICGC Deposit Insurance",
+        "status": "revised-hypothetical-drill",
+        "limitLakhs": 7,
+        "effectiveYear": 2027,
+        "notes": "Is norm ke tahat har depositor ko per bank principal plus interest milakar purani limit milti thi. Bank merger ya liquidation cases mein 90 din ke andar claim settlement mandatory rakha gaya tha. Scheduled commercial banks, cooperative banks aur regional rural banks sab covered rehte hain."
+      }
+    }
+  ]
+}

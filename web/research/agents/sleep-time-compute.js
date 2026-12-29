@@ -163,9 +163,12 @@ export function evaluateSleepComputeWindow({ lastUserActivityMs = 0, lastSleepCo
     const cfg = { ...DEFAULT_SLEEP_COMPUTE_POLICY, ...(policy || {}) };
     const cleanFocus = String(focusState || 'idle').trim().toLowerCase();
     const cleanTrigger = triggerKind === 'webhook_burst' ? 'webhook_burst' : triggerKind === 'manual' ? 'manual' : 'idle_gap';
+    const hasValidNow = Number.isFinite(Number(nowMs)) && Number(nowMs) > 0;
+    const safeNowMs = hasValidNow ? Number(nowMs) : Date.now();
     const hasActivityTs = Number.isFinite(Number(lastUserActivityMs)) && Number(lastUserActivityMs) > 0;
-    const idleMs = hasActivityTs ? Math.max(0, nowMs - Number(lastUserActivityMs)) : 0;
-    const sinceLastSleepMs = lastSleepComputeMs > 0 ? Math.max(0, nowMs - Number(lastSleepComputeMs)) : Infinity;
+    const hasSleepTs = Number.isFinite(Number(lastSleepComputeMs)) && Number(lastSleepComputeMs) > 0;
+    const idleMs = hasValidNow && hasActivityTs ? Math.max(0, safeNowMs - Number(lastUserActivityMs)) : 0;
+    const sinceLastSleepMs = hasValidNow && hasSleepTs ? Math.max(0, safeNowMs - Number(lastSleepComputeMs)) : hasSleepTs ? 0 : Infinity;
     let tier = 'nominal';
     const rawTier = String(quotaSummary?.tier || quotaSummary?.status || 'nominal').toLowerCase();
     if (rawTier === 'exhausted' || rawTier === 'throttled' || rawTier === 'conserving') {
@@ -191,6 +194,9 @@ export function evaluateSleepComputeWindow({ lastUserActivityMs = 0, lastSleepCo
         allowLlm: false,
         thinkingLevel: SLEEP_COMPUTE_THINKING_LEVEL,
     });
+    if (!force && !hasValidNow) {
+        return deny('invalid_clock_timestamp');
+    }
     if (!force && ['dnd', 'active_voice', 'active_quiz'].includes(cleanFocus)) {
         return deny(`blocked_focus:${cleanFocus}`);
     }

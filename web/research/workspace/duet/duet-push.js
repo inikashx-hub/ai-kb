@@ -44,6 +44,9 @@ export async function importVapidPrivateKey(privateKeyB64U, publicKeyB64U) {
 }
 export async function buildVapidAuthHeader({ endpoint, subject = 'mailto:study@localhost', publicKey, privateKey, ttlSec = 12 * 60 * 60, nowSec = Math.floor(Date.now() / 1000), }) {
     const parsed = new URL(endpoint);
+    if (parsed.protocol !== 'https:') {
+        throw new Error('VAPID push endpoint must use https:.');
+    }
     const headerB64 = bytesToBase64Url(utf8ToBytes(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
     const claimsB64 = bytesToBase64Url(utf8ToBytes(JSON.stringify({
         aud: parsed.origin,
@@ -118,6 +121,19 @@ export async function encryptWebPushPayload(subscription, payloadInput) {
     return concatBytes(header, ...recordChunks);
 }
 export const DEFAULT_OUTBOX_LIMIT = 50;
+function sanitizePushUrl(raw) {
+    const s = String(raw || '').trim();
+    if (!s)
+        return '';
+    if (s.startsWith('/') && !s.startsWith('//'))
+        return s;
+    if (!/^https?:\/\//i.test(s))
+        return '';
+    if (typeof URL.canParse === 'function' && !URL.canParse(s))
+        return '';
+    const parsed = new URL(s);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? s : '';
+}
 export function normalizeOutboxItem(raw = {}, nowIso = new Date().toISOString()) {
     const cleanId = String(raw?.id || '').trim() ||
         `ob_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -160,7 +176,7 @@ export function normalizeOutboxItem(raw = {}, nowIso = new Date().toISOString())
         routineId: String(raw?.routineId || '').slice(0, 48),
         sessionId: String(raw?.sessionId || rawArtifacts[0]?.sessionId || '').slice(0, 80),
         runId: String(raw?.runId || rawArtifacts[0]?.runId || '').slice(0, 80),
-        url: String(raw?.url || rawArtifacts[0]?.url || '').slice(0, 320),
+        url: sanitizePushUrl(raw?.url || rawArtifacts[0]?.url || '').slice(0, 320),
         contentPreview: String(raw?.contentPreview || raw?.text || '').slice(0, 2400),
         artifacts,
         status,
@@ -320,22 +336,45 @@ export function validateLocalNodeCommand(commandInput = '', _opts = {}) {
         };
     }
     const args = parts.slice(1);
-    if (binary === 'node' && args.some(arg => /^(?:-e|--eval|-p|--print|-r|--require|--import|--loader)(?:=|$)/.test(arg))) {
+    if (binary === 'node') {
+        const safeNodeCall = args.length > 0 &&
+            (args[0] === '-v' || args[0] === '--version' || args[0] === '--check' || args[0] === '--test') &&
+            !args.some(arg => /^(?:-e|--eval|-p|--print|-r|--require|--import|--loader|--test-reporter)(?:=|$)/.test(arg));
+        if (!safeNodeCall) {
+            return {
+                safe: false,
+                allowed: false,
+                binary,
+                requiresApproval: true,
+                reason: 'Arbitrary Node.js script execution or loader flags require human confirmation.',
+            };
+        }
+    }
+    if (binary === 'npm' && /^(?:exec|x|publish|install|i|un|uninstall)$/i.test(args[0] || '')) {
         return {
             safe: false,
             allowed: false,
             binary,
             requiresApproval: true,
-            reason: 'Inline Node.js evaluation or loader flags require human confirmation.',
+            reason: `npm ${args[0]} requires human confirmation.`,
         };
     }
-    if (binary === 'git' && args.some(arg => /^(?:-c|--config-env|--exec-path|--upload-pack|--receive-pack)(?:=|$)/.test(arg))) {
+    if (binary === 'git' && args.some(arg => /^(?:-c|--config-env|--exec-path|--upload-pack|--receive-pack|--ext-diff|--no-index|--output)(?:=|$)/.test(arg))) {
         return {
             safe: false,
             allowed: false,
             binary,
             requiresApproval: true,
             reason: 'Git config or command override flags require human confirmation.',
+        };
+    }
+    if (/(?:^|[\s/\\])(?:\.ssh|\.aws|\.gnupg|\.kube|\.env(?:\.(?!example$|sample$|template$)[a-z0-9._-]+)?|\.netrc|\.npmrc|\.pypirc|\.git-credentials|id_rsa|id_ed25519|\/etc\/shadow|\/etc\/passwd)(?:$|[\s/\\])/i.test(cmd)) {
+        return {
+            safe: false,
+            allowed: false,
+            binary,
+            requiresApproval: true,
+            reason: 'Accessing sensitive credential files requires human confirmation.',
         };
     }
     return {
@@ -441,10 +480,10 @@ export function buildApprovalPushPayload({ title = 'Approval Needed', body = 'Re
     const cleanToolName = String(toolName || act.rawToolName || act.toolName || '').trim().slice(0, 120);
     const requiresInput = doesApprovalRequireInput(act, approval);
     const focusKey = cleanApprovalId || cleanJobId;
-    const fallbackUrl = defaultUrl ||
-        (focusKey
-            ? `/?mode=home&focusApproval=${encodeURIComponent(focusKey)}${cleanThreadId ? `&thread=${encodeURIComponent(cleanThreadId)}` : ''}`
-            : '/?mode=home');
+    const generatedUrl = focusKey
+        ? `/?mode=home&focusApproval=${encodeURIComponent(focusKey)}${cleanThreadId ? `&thread=${encodeURIComponent(cleanThreadId)}` : ''}`
+        : '/?mode=home';
+    const fallbackUrl = sanitizePushUrl(defaultUrl) || generatedUrl;
     const choiceOptions = Array.isArray(act?.choiceOptions)
         ? act.choiceOptions
         : Array.isArray(approval?.choiceOptions)
@@ -479,7 +518,7 @@ export function buildApprovalPushPayload({ title = 'Approval Needed', body = 'Re
         toolName: cleanToolName,
         requiresInput,
         url: fallbackUrl,
-        resolveUrl: resolveUrl || (cleanJobId ? `/api/project/jobs/${encodeURIComponent(cleanJobId)}/resolve-tool` : ''),
+        resolveUrl: sanitizePushUrl(resolveUrl) || (cleanJobId ? `/api/project/jobs/${encodeURIComponent(cleanJobId)}/resolve-tool` : ''),
         ...(choiceOptions.length > 0 ? { choiceOptions } : {}),
         ...(previewDiffSummary ? { previewDiffSummary } : {}),
         ...(argDigestSha256 ? { argDigestSha256 } : {}),
