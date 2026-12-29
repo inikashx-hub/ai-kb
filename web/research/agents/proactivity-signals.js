@@ -64,6 +64,7 @@ const VALID_TRIGGERS = new Set([
     'gmail_alert',
     'calendar_change',
     'webhook_event',
+    'proactive',
 ]);
 const TRIGGER_ALIASES = {
     mock_score_drop: 'mock_dip',
@@ -140,7 +141,7 @@ export function normalizeProspectiveIntention(raw = {}, opts = {}) {
 export function normalizeAuditDecisionEntry(raw = {}) {
     const src = raw && typeof raw === 'object' ? raw : {};
     const rawDec = String(src.decision || 'ABSTAIN').trim().toUpperCase();
-    const decision = ['INTERVENE_NOW', 'QUEUE_OUTBOX_SILENT', 'ABSTAIN'].includes(rawDec) ? rawDec : 'ABSTAIN';
+    const decision = ['INTERVENE_NOW', 'QUEUE_OUTBOX_SILENT', 'DEFER_WAIT', 'ABSTAIN'].includes(rawDec) ? rawDec : 'ABSTAIN';
     const createdAtMs = Number(src.createdAtMs) || Date.parse(src.createdAt || '') || Date.now();
     const triageTier = String(src.triageTier || '').trim().slice(0, 24);
     const triageModel = String(src.triageModel || '').trim().slice(0, 64);
@@ -223,10 +224,11 @@ export function evaluateProactiveIntervention({ candidate = {}, focusState = 'id
     const recentPracticedTopics = historySignals?.recentPracticedTopics || {};
     const lastPracticedMs = Number(recentPracticedTopics[topicKey] || 0);
     if (lastPracticedMs > 0 && (nowMs - lastPracticedMs) < 6 * 3_600_000) {
+        const practicedUtil = Number(cand.expectedUtility);
         return {
             decision: 'ABSTAIN',
             netValue: Number((-0.1).toFixed(3)),
-            expectedUtility: Number((cand.expectedUtility ?? 0.72).toFixed(3)),
+            expectedUtility: Number((Number.isFinite(practicedUtil) ? practicedUtil : 0.72).toFixed(3)),
             interruptionCost: 0.18,
             optionValueOfWaiting: 0.05,
             staleReason: 'already_practiced',
@@ -589,5 +591,4 @@ export function mergeServerStudyState({ telemetry = {}, trackerRadar = {}, sched
         mergedAtMs: nowMs,
     };
 }
-export const mergeServerDomainState = mergeServerStudyState;
 //# sourceMappingURL=proactivity-signals.js.map

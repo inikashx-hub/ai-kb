@@ -35,8 +35,6 @@ export * from './proactivity-evpi.js';
 export * from './proactivity-friction-queues.js';
 export * from './proactivity-signals.js';
 export * from './proactivity-triage.js';
-export * from './router-r1-cscr.js';
-export { PILOT_ROUTER_VERSION, PILOT_CONTEXT_DIM, DEFAULT_PILOT_ARMS, DEFAULT_PILOT_CONFIG, shermanMorrisonRankOneUpdate, solveLinearSystem, normalizeModelTierInfo, estimateLexicalQueryHardness, extractRoutingContextVector, createPilotBanditRouter, } from './pilot-bandit-router.js';
+export { CSCR_ROUTER_VERSION, CSCR_DIM, STEP_ROLES, DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES, DEFAULT_CSCR_CONFIG, l2Normalize, cosineSimilarity, inspectLastTurnToolSignals, classifyRoundStepRole, encodeStepPromptContrastive, createCscrRouter, PILOT_ROUTER_VERSION, PILOT_CONTEXT_DIM, DEFAULT_PILOT_ARMS, DEFAULT_PILOT_CONFIG, shermanMorrisonRankOneUpdate, solveLinearSystem, invertSpdMatrix, normalizeModelTierInfo, estimateLexicalQueryHardness, extractRoutingContextVector, createPilotBanditRouter, } from './cascade-routers.js';
 export { validateExternalBaseUrl, collectProviderApiKeys, getAvailableEscalationTargets, toAnthropicMessagesPayload, fromAnthropicResponse, toOpenAiChatPayload, fromOpenAiResponse, invokeExternalProvider, buildTaskSignature, extractPartialTrajectorySignals, createAcRouterFeedbackLog, evaluatePartialTrajectoryEscalation, } from './provider-escalation.js';
-export { invertSpdMatrix } from './cascade-routers.js';
 //# sourceMappingURL=index.js.map

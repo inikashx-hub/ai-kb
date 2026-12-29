@@ -199,9 +199,13 @@ export function measureOutputAxes(outputText, chunks, precomputedCiteReport) {
     const conciseness = clampAxisValue(lengthScore - sentencePenalty);
     // 2. Citation Strictness: blends CiteGuard grounded percentage and explicit [source_id] marker density.
     const citeReport = precomputedCiteReport ?? auditCiteGuardSentences(text, chunks);
-    const explicitCitations = (text.match(/\[[A-Za-z0-9._-]{2,64}\]/g) || []).length;
+    const validChunkIds = new Set(chunks.map((c) => c.id.toLowerCase()));
+    const rawRefs = [...text.matchAll(/\[([A-Za-z0-9._-]{2,64})\]/g)].map((m) => m[1]);
+    const explicitCitations = validChunkIds.size > 0
+        ? rawRefs.filter((id) => validChunkIds.has(id.toLowerCase())).length
+        : 0;
     const citeDensity = Math.min(100, (explicitCitations / Math.max(1, sentences.length)) * 85);
-    const hasAbstainClause = /\b(?:not found|omitted|unsupported|unverified|no evidence)\b/i.test(text) ? 10 : 0;
+    const hasAbstainClause = /\b(?:not found in|insufficient evidence|cannot confirm|no evidence)\b/i.test(text) ? 10 : 0;
     const citationStrictness = clampAxisValue(citeReport.groundedPct * 0.55 + citeDensity * 0.38 + hasAbstainClause);
     // 3. Trap Depth & 4. Formality: single pass with O(1) Set lookups.
     const { trap, formal, informal } = getLexiconSets();
@@ -348,12 +352,12 @@ export function stripDimSteerBlock(prompt) {
         return src.trim();
     const endIdx = src.indexOf(COMPACT_BLOCK_END, startIdx);
     if (endIdx === -1)
-        return src.slice(0, startIdx).trim();
+        return src.trim();
     const before = src.slice(0, startIdx).trim();
     const after = src.slice(endIdx + COMPACT_BLOCK_END.length).trim();
     return [before, after].filter(Boolean).join('\n\n').trim();
 }
-export function buildDimSteerDirectives(axes, report) {
+function buildDimSteerDirectives(axes, report) {
     const norm = normalizeDimSteerAxes(axes);
     const directives = [];
     if (norm.conciseness >= 65) {

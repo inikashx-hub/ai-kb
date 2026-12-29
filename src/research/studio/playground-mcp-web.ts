@@ -163,36 +163,11 @@ export interface McpWebToolSchema {
         additionalProperties: boolean;
     };
 }
-/**
- * Formats recent direct UI edits and DuetUI steering focus into a bounded,
- * cache-safe volatile suffix block injected on the next Gemini API turn.
- */
-
-/**
- * MCP-Web Single-Tool Bridge (arXiv:2612.19621 — Lekschas & Reif, Dec 2026)
- * + DuetUI Bidirectional Context Loop (arXiv:2509.13444 — Xu et al., Sep 2025).
- *
- * Exposes the Playground's reactive state, RFC 6902 patch actions, Drive append
- * queue, and RETIRE stream controls through ONE unified MCP tool schema
- * (`playground_mcp_web`) so human GUI edits and external MCP clients share the
- * exact same state. Every manual edit feeds back as implicit DuetUI context
- * that synthesizes task-oriented micro-module proposals.
- *
- * Pure zero-dependency module: browser- and server-safe.
- */
 import { ALLOWED_PATCH_PATHS, applyJsonPatchWithLog, cloneSnapshot, sanitizeJsonPatchOps } from './playground-patch.js';
 import type { JsonPatchOpKind, PatchConflict, PatchLogEntry, PlaygroundSharedSnapshot } from './playground-patch.js';
 export const MCP_WEB_SINGLE_TOOL_NAME = 'playground_mcp_web';
-export const MCP_WEB_PROTOCOL_VERSION = '2025-11-25';
-export const MCP_WEB_ACTIONS = [
-    'read_state',
-    'patch_state',
-    'queue_for_aikb',
-    'toggle_split',
-    'stop_stream',
-    'set_tab',
-    'emit_duet_module',
-] as const;
+const MCP_WEB_PROTOCOL_VERSION = '2025-11-25';
+const MCP_WEB_ACTIONS = ['read_state', 'patch_state', 'queue_for_aikb', 'toggle_split', 'stop_stream', 'set_tab', 'emit_duet_module'] as const;
 const MAX_DUET_SIGNALS = 24;
 const MAX_CUSTOM_MODULES = 6;
 const ALLOWED_TABS = ['peem', 'state', 'sted', 'cache', 'export', 'drive', 'papers'];
@@ -313,10 +288,16 @@ export function validateMcpWebRequest(raw: unknown): { ok: true; request: McpWeb
         req.ops = cleanOps;
     }
     if (typedAction === 'stop_stream' || typedAction === 'queue_for_aikb') {
-        req.branchId = obj.branchId === 'B' ? 'B' : 'A';
+        if (obj.branchId !== 'A' && obj.branchId !== 'B') {
+            return { ok: false, error: `${typedAction} requires branchId "A" or "B".` };
+        }
+        req.branchId = obj.branchId;
     }
     if (typedAction === 'toggle_split') {
-        req.enabled = Boolean(obj.enabled);
+        if (typeof obj.enabled !== 'boolean') {
+            return { ok: false, error: 'toggle_split requires a boolean enabled field.' };
+        }
+        req.enabled = obj.enabled;
     }
     if (typedAction === 'set_tab') {
         const tab = String(obj.tab || '').trim().toLowerCase();
@@ -424,10 +405,17 @@ export function executeMcpWebToolCall(args: unknown, context: McpWebExecutionCon
     if (req.action === 'patch_state') {
         const baseRev = typeof req.baseRevision === 'number' ? req.baseRevision : context.revision;
         const history = context.history ?? [];
-        const hasExactHistoryRange = baseRev === context.revision ||
-            (baseRev >= 0 &&
-                baseRev < context.revision &&
-                history.some((entry) => !entry.undone && entry.revision > baseRev && entry.revision <= context.revision));
+        const activeRevs = new Set(history.filter((entry) => !entry.undone).map((entry) => entry.revision));
+        let hasExactHistoryRange = baseRev === context.revision;
+        if (!hasExactHistoryRange && baseRev >= 0 && baseRev < context.revision) {
+            hasExactHistoryRange = true;
+            for (let rev = baseRev + 1; rev <= context.revision; rev += 1) {
+                if (!activeRevs.has(rev)) {
+                    hasExactHistoryRange = false;
+                    break;
+                }
+            }
+        }
         if (baseRev !== context.revision && !hasExactHistoryRange) {
             const staleConflict = {
                 path: '/',
@@ -587,34 +575,29 @@ export function handleMcpWebJsonRpc(payload: McpWebJsonRpcRequest | null | undef
     };
 }
 export function createDuetContextLoop(): DuetContextLoopState {
+    return { signals: [], dismissedModuleIds: [], acceptedCount: 0, customModules: [] };
+}
+function normalizeDuetSignalEntry(raw: unknown, fallbackId?: string): DuetContextSignal | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const sig = raw as Record<string, unknown>;
+    const kind = String(sig.kind || '').trim();
+    if (!(VALID_SIGNAL_KINDS as readonly string[]).includes(kind)) return null;
     return {
-        signals: [],
-        dismissedModuleIds: [],
-        acceptedCount: 0,
-        customModules: [],
+        id: String(sig.id || fallbackId || 'duet_0').slice(0, 64),
+        kind: kind as DuetSignalKind,
+        actor: sig.actor === 'agent' ? 'agent' : 'human',
+        detail: String(sig.detail || kind).trim().slice(0, 110),
+        timestamp: typeof sig.timestamp === 'string' ? sig.timestamp.slice(0, 40) : new Date().toISOString(),
     };
 }
 export function sanitizeDuetContextLoop(raw: unknown): DuetContextLoopState {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-        return createDuetContextLoop();
-    }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return createDuetContextLoop();
     const obj = raw as Record<string, unknown>;
     const signals: DuetContextSignal[] = [];
     if (Array.isArray(obj.signals)) {
         for (const item of obj.signals.slice(0, MAX_DUET_SIGNALS)) {
-            if (!item || typeof item !== 'object' || Array.isArray(item))
-                continue;
-            const sig = item as Record<string, unknown>;
-            const kind = String(sig.kind || '').trim();
-            if (!(VALID_SIGNAL_KINDS as readonly string[]).includes(kind))
-                continue;
-            signals.push({
-                id: String(sig.id || `duet_${signals.length}`).slice(0, 64),
-                kind: kind as DuetSignalKind,
-                actor: sig.actor === 'agent' ? 'agent' : 'human',
-                detail: String(sig.detail || kind).trim().slice(0, 110),
-                timestamp: typeof sig.timestamp === 'string' ? sig.timestamp.slice(0, 40) : new Date().toISOString(),
-            });
+            const norm = normalizeDuetSignalEntry(item, `duet_${signals.length}`);
+            if (norm) signals.push(norm);
         }
     }
     const dismissedModuleIds = Array.isArray(obj.dismissedModuleIds)
@@ -875,22 +858,11 @@ export function sanitizeKnowledgePacks(raw: unknown): McpWebKnowledgePackItem[] 
     return out;
 }
 const VALID_SIGNAL_KINDS: readonly DuetSignalKind[] = [
-    'prompt_edit',
-    'prefix_edit',
-    'model_switch',
-    'thinking_change',
-    'recall_tune',
-    'schema_toggle',
-    'branch_run',
-    'stream_revoke',
-    'drive_queue',
-    'patch_undo',
-    'agent_accept',
-    'agent_dismiss',
+    'prompt_edit', 'prefix_edit', 'model_switch', 'thinking_change', 'recall_tune', 'schema_toggle',
+    'branch_run', 'stream_revoke', 'drive_queue', 'patch_undo', 'agent_accept', 'agent_dismiss',
 ];
 export function sanitizeBidirectionalContext(raw: unknown): BidirectionalEditContext | null {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-        return null;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const obj = raw as Record<string, unknown>;
     const revisionRaw = Number(obj.revision);
     const revision = Number.isInteger(revisionRaw) && revisionRaw >= 0 ? revisionRaw : undefined;
@@ -898,9 +870,7 @@ export function sanitizeBidirectionalContext(raw: unknown): BidirectionalEditCon
     if (obj.steering && typeof obj.steering === 'object' && !Array.isArray(obj.steering)) {
         const s = obj.steering as Record<string, unknown>;
         const rawFocus = String(s.dominantFocus || 'prompt_craft');
-        const dominantFocus = (['grounding', 'cost_latency', 'structure', 'export_aikb', 'prompt_craft'].includes(rawFocus)
-            ? rawFocus
-            : 'prompt_craft') as DuetFocusArea;
+        const dominantFocus = (['grounding', 'cost_latency', 'structure', 'export_aikb', 'prompt_craft'].includes(rawFocus) ? rawFocus : 'prompt_craft') as DuetFocusArea;
         steering = {
             humanSignals: Math.max(0, Math.trunc(Number(s.humanSignals || 0))),
             agentSignals: Math.max(0, Math.trunc(Number(s.agentSignals || 0))),
@@ -913,37 +883,26 @@ export function sanitizeBidirectionalContext(raw: unknown): BidirectionalEditCon
     const recentEdits: BidirectionalRecentEdit[] = [];
     if (Array.isArray(obj.recentEdits)) {
         for (const item of obj.recentEdits.slice(0, 6)) {
-            if (!item || typeof item !== 'object' || Array.isArray(item))
-                continue;
+            if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
             const e = item as Record<string, unknown>;
             const summary = String(e.summary || '').trim().slice(0, 140);
-            if (!summary)
-                continue;
-            const rev = Number.isInteger(Number(e.revision)) ? Math.max(0, Math.trunc(Number(e.revision))) : 0;
-            const actor = String(e.actor || 'user').trim().slice(0, 16);
-            const paths = Array.isArray(e.paths)
-                ? e.paths.map((p) => String(p).trim().slice(0, 64)).filter(Boolean).slice(0, 6)
-                : undefined;
-            recentEdits.push({ revision: rev, actor, summary, paths });
+            if (!summary) continue;
+            recentEdits.push({
+                revision: Number.isInteger(Number(e.revision)) ? Math.max(0, Math.trunc(Number(e.revision))) : 0,
+                actor: String(e.actor || 'user').trim().slice(0, 16),
+                summary,
+                paths: Array.isArray(e.paths) ? e.paths.map((p) => String(p).trim().slice(0, 64)).filter(Boolean).slice(0, 6) : undefined,
+            });
         }
     }
     const recentSignals: Array<{ kind: DuetSignalKind; actor: 'human' | 'agent'; detail: string }> = [];
     if (Array.isArray(obj.recentSignals)) {
         for (const item of obj.recentSignals.slice(0, 6)) {
-            if (!item || typeof item !== 'object' || Array.isArray(item))
-                continue;
-            const sig = item as Record<string, unknown>;
-            const kindRaw = String(sig.kind || '').trim();
-            if (!(VALID_SIGNAL_KINDS as readonly string[]).includes(kindRaw))
-                continue;
-            const actor = sig.actor === 'agent' ? 'agent' : 'human';
-            const detail = String(sig.detail || kindRaw).trim().slice(0, 110);
-            recentSignals.push({ kind: kindRaw as DuetSignalKind, actor, detail });
+            const norm = normalizeDuetSignalEntry(item);
+            if (norm) recentSignals.push({ kind: norm.kind, actor: norm.actor, detail: norm.detail });
         }
     }
-    if (!steering && recentEdits.length === 0 && recentSignals.length === 0 && revision === undefined) {
-        return null;
-    }
+    if (!steering && recentEdits.length === 0 && recentSignals.length === 0 && revision === undefined) return null;
     return {
         revision,
         steering,
@@ -965,29 +924,32 @@ export function buildBidirectionalContextBlock(ctx: BidirectionalEditContext | n
     if (edits.length === 0 && humanSignals.length === 0 && !hasSteeringSignals) {
         return '';
     }
+    const escapeBidiTag = (raw: string) => String(raw || '').replace(/\[\/?Bidirectional Context Loop[^\]]*\]/gi, '[escaped-context-tag]');
     const lines = ['[Bidirectional Context Loop — Latest Direct User Edits]'];
     const headerParts: string[] = [];
     if (typeof ctx.revision === 'number')
         headerParts.push(`Active Revision: Rev ${ctx.revision}`);
     if (ctx.steering?.focusLabel)
-        headerParts.push(`Dominant Steering Focus: ${ctx.steering.focusLabel}`);
+        headerParts.push(`Dominant Steering Focus: ${escapeBidiTag(ctx.steering.focusLabel)}`);
     if (headerParts.length > 0)
         lines.push(headerParts.join(' | '));
     if (edits.length > 0) {
         lines.push('Recent Direct Edits:');
         for (const edit of edits.slice(0, 5)) {
-            const pathTag = edit.paths && edit.paths.length > 0 ? ` [${edit.paths.join(', ')}]` : '';
-            lines.push(`- Rev ${edit.revision} (${edit.actor}): ${edit.summary}${pathTag}`);
+            const pathTag = edit.paths && edit.paths.length > 0 ? ` [${edit.paths.map((p) => escapeBidiTag(p)).join(', ')}]` : '';
+            lines.push(`- Rev ${edit.revision} (${edit.actor}): ${escapeBidiTag(edit.summary)}${pathTag}`);
         }
     }
     if (humanSignals.length > 0) {
         lines.push('Recent Direct UI Signals:');
         for (const sig of humanSignals.slice(0, 4)) {
-            lines.push(`- [${sig.actor}] ${sig.kind}: ${sig.detail}`);
+            lines.push(`- [${sig.actor}] ${sig.kind}: ${escapeBidiTag(sig.detail)}`);
         }
     }
-    lines.push('[/Bidirectional Context Loop]');
-    return lines.join('\n').slice(0, 1200);
+    const body = lines.slice(0, 1).concat(lines.slice(1)).join('\n');
+    const footer = '[/Bidirectional Context Loop]';
+    const maxBodyLen = Math.max(0, 1200 - footer.length - 1);
+    return `${body.slice(0, maxBodyLen)}\n${footer}`;
 }
 export function mapDimSteerAxisToDuetKind(axisId: string): DuetSignalKind {
     return axisId === 'citationStrictness' ? 'recall_tune' : 'prompt_edit';

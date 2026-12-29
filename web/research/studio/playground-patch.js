@@ -254,7 +254,7 @@ function readValueAtPath(snapshot, path) {
         }
     }
 }
-export function validateJsonPatchOp(raw) {
+function validateJsonPatchOp(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
         return { ok: false, error: 'Patch operation must be a JSON object.' };
     }
@@ -607,14 +607,28 @@ export function detectPatchConflicts(ops, baseRevision, currentRevision, history
             },
         ];
     }
+    const coveredRevs = new Set();
     const touchedSince = new Set();
     for (const entry of history) {
         if (entry.undone)
             continue;
         if (entry.revision > baseRevision && entry.revision <= currentRevision) {
+            coveredRevs.add(entry.revision);
             for (const hOp of entry.ops) {
                 touchedSince.add(normalizeConflictRoot(hOp.path));
             }
+        }
+    }
+    for (let rev = baseRevision + 1; rev <= currentRevision; rev += 1) {
+        if (!coveredRevs.has(rev)) {
+            return [
+                {
+                    path: '/',
+                    reason: `Missing revision history between rev ${baseRevision} and rev ${currentRevision} (missing rev ${rev}).`,
+                    expectedBaseRevision: baseRevision,
+                    actualRevision: currentRevision,
+                },
+            ];
         }
     }
     const conflicts = [];
@@ -819,6 +833,8 @@ export function replayPatchLog(baseline, entries, targetRevision) {
     const sorted = [];
     for (let i = 0; i < entries.length; i += 1) {
         const entry = entries[i];
+        if (!entry || typeof entry !== 'object' || !Array.isArray(entry.ops))
+            continue;
         if (!entry.undone && entry.revision <= maxRev) {
             sorted.push(entry);
         }

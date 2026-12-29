@@ -127,7 +127,7 @@ export function buildMakeCreationPrompt({
   }
   if (resolvedFormat !== 'auto') {
     const typeAttr = resolvedFormat;
-    const titleAttr = cleanTitle || 'Deliverable';
+    const titleAttr = escapeHtmlBasic(cleanTitle || 'Deliverable');
     lines.push(
       `Return the primary output wrapped inside <kb-artifact title="${titleAttr}" type="${typeAttr}">...</kb-artifact> so it opens immediately in the live preview canvas.`
     );
@@ -281,7 +281,7 @@ export function buildMakeRefinementPrompt({
     isFormatConversion
       ? `Transform the existing deliverable "${baseTitle}" (currently ${baseType}) into a new standalone ${resolvedFormat} deliverable titled "${nextTitle}".`
       : `Refine the existing deliverable "${baseTitle}" (${baseType}, currently v${deliverable.version || 1}) to produce v${nextVersion}.`,
-    `Return the updated primary deliverable wrapped inside <kb-artifact title="${nextTitle}" type="${resolvedFormat}"${keyAttr}${verAttr}>...</kb-artifact> so it updates the Live Deliverable Canvas cleanly.`,
+    `Return the updated primary deliverable wrapped inside <kb-artifact title="${escapeHtmlBasic(nextTitle)}" type="${resolvedFormat}"${keyAttr}${verAttr}>...</kb-artifact> so it updates the Live Deliverable Canvas cleanly.`,
   ];
   if (resolvedFormat === 'quiz') {
     lines.push('Ensure valid JSON with title, timeLimitSec, marksPerQuestion, negativeMark, and questions array inside the quiz artifact. Anchor each question on the correct solution first, then derive every wrong option from one realistic student mistake (sign flip, wrong % base, reading "at least" as "exact", skipping 100%) and REQUIRE a "distractorBugs" array aligned 1-to-1 to options ("" at correctIndex, one concise named misconception per wrong option) kept hidden until grading.');
@@ -517,7 +517,8 @@ export function extractMarkdownTableToCsv(markdown = ''): string {
       const rowCells = splitMarkdownTableRow(rowLine);
       if (!rowCells) break;
       const normalized: string[] = [];
-      for (let c = 0; c < colCount; c++) {
+      const rowLen = Math.max(colCount, rowCells.length);
+      for (let c = 0; c < rowLen; c++) {
         normalized.push(rowCells[c] !== undefined ? rowCells[c] : '');
       }
       rows.push(normalized);
@@ -545,12 +546,17 @@ export function buildPrintableDeliverableHtml(deliverable: any = {}, renderedHtm
 
   const rawBody = renderedHtml
     ? String(renderedHtml)
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+        .replace(/<(?:iframe|object|embed)\b[^>]*>[\s\S]*?<\/(?:iframe|object|embed)>/gi, '')
+        .replace(/<(?:iframe|object|embed)\b[^>]*\/?>/gi, '')
+        .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     : `<pre>${escapeHtmlBasic(deliverable?.content || '')}</pre>`;
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: https: blob:; font-src data: https:;" />
 <title>${title}</title>
 <style>
   @page { margin: 16mm; }

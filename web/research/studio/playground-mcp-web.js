@@ -16,8 +16,8 @@
  */
 import { ALLOWED_PATCH_PATHS, applyJsonPatchWithLog, cloneSnapshot, sanitizeJsonPatchOps } from './playground-patch.js';
 export const MCP_WEB_SINGLE_TOOL_NAME = 'playground_mcp_web';
-export const MCP_WEB_PROTOCOL_VERSION = '2025-11-25';
-export const MCP_WEB_ACTIONS = [
+const MCP_WEB_PROTOCOL_VERSION = '2025-11-25';
+const MCP_WEB_ACTIONS = [
     'read_state',
     'patch_state',
     'queue_for_aikb',
@@ -146,10 +146,16 @@ export function validateMcpWebRequest(raw) {
         req.ops = cleanOps;
     }
     if (typedAction === 'stop_stream' || typedAction === 'queue_for_aikb') {
-        req.branchId = obj.branchId === 'B' ? 'B' : 'A';
+        if (obj.branchId !== 'A' && obj.branchId !== 'B') {
+            return { ok: false, error: `${typedAction} requires branchId "A" or "B".` };
+        }
+        req.branchId = obj.branchId;
     }
     if (typedAction === 'toggle_split') {
-        req.enabled = Boolean(obj.enabled);
+        if (typeof obj.enabled !== 'boolean') {
+            return { ok: false, error: 'toggle_split requires a boolean enabled field.' };
+        }
+        req.enabled = obj.enabled;
     }
     if (typedAction === 'set_tab') {
         const tab = String(obj.tab || '').trim().toLowerCase();
@@ -257,10 +263,17 @@ export function executeMcpWebToolCall(args, context) {
     if (req.action === 'patch_state') {
         const baseRev = typeof req.baseRevision === 'number' ? req.baseRevision : context.revision;
         const history = context.history ?? [];
-        const hasExactHistoryRange = baseRev === context.revision ||
-            (baseRev >= 0 &&
-                baseRev < context.revision &&
-                history.some((entry) => !entry.undone && entry.revision > baseRev && entry.revision <= context.revision));
+        const activeRevs = new Set(history.filter((entry) => !entry.undone).map((entry) => entry.revision));
+        let hasExactHistoryRange = baseRev === context.revision;
+        if (!hasExactHistoryRange && baseRev >= 0 && baseRev < context.revision) {
+            hasExactHistoryRange = true;
+            for (let rev = baseRev + 1; rev <= context.revision; rev += 1) {
+                if (!activeRevs.has(rev)) {
+                    hasExactHistoryRange = false;
+                    break;
+                }
+            }
+        }
         if (baseRev !== context.revision && !hasExactHistoryRange) {
             const staleConflict = {
                 path: '/',
@@ -798,29 +811,32 @@ export function buildBidirectionalContextBlock(ctx) {
     if (edits.length === 0 && humanSignals.length === 0 && !hasSteeringSignals) {
         return '';
     }
+    const escapeBidiTag = (raw) => String(raw || '').replace(/\[\/?Bidirectional Context Loop[^\]]*\]/gi, '[escaped-context-tag]');
     const lines = ['[Bidirectional Context Loop — Latest Direct User Edits]'];
     const headerParts = [];
     if (typeof ctx.revision === 'number')
         headerParts.push(`Active Revision: Rev ${ctx.revision}`);
     if (ctx.steering?.focusLabel)
-        headerParts.push(`Dominant Steering Focus: ${ctx.steering.focusLabel}`);
+        headerParts.push(`Dominant Steering Focus: ${escapeBidiTag(ctx.steering.focusLabel)}`);
     if (headerParts.length > 0)
         lines.push(headerParts.join(' | '));
     if (edits.length > 0) {
         lines.push('Recent Direct Edits:');
         for (const edit of edits.slice(0, 5)) {
-            const pathTag = edit.paths && edit.paths.length > 0 ? ` [${edit.paths.join(', ')}]` : '';
-            lines.push(`- Rev ${edit.revision} (${edit.actor}): ${edit.summary}${pathTag}`);
+            const pathTag = edit.paths && edit.paths.length > 0 ? ` [${edit.paths.map((p) => escapeBidiTag(p)).join(', ')}]` : '';
+            lines.push(`- Rev ${edit.revision} (${edit.actor}): ${escapeBidiTag(edit.summary)}${pathTag}`);
         }
     }
     if (humanSignals.length > 0) {
         lines.push('Recent Direct UI Signals:');
         for (const sig of humanSignals.slice(0, 4)) {
-            lines.push(`- [${sig.actor}] ${sig.kind}: ${sig.detail}`);
+            lines.push(`- [${sig.actor}] ${sig.kind}: ${escapeBidiTag(sig.detail)}`);
         }
     }
-    lines.push('[/Bidirectional Context Loop]');
-    return lines.join('\n').slice(0, 1200);
+    const body = lines.slice(0, 1).concat(lines.slice(1)).join('\n');
+    const footer = '[/Bidirectional Context Loop]';
+    const maxBodyLen = Math.max(0, 1200 - footer.length - 1);
+    return `${body.slice(0, maxBodyLen)}\n${footer}`;
 }
 export function mapDimSteerAxisToDuetKind(axisId) {
     return axisId === 'citationStrictness' ? 'recall_tune' : 'prompt_edit';

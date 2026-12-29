@@ -1,5 +1,21 @@
 import { buildTopicRegex, createDecisionHash, evaluateCueMatch, getPackProspectiveIntentions, normalizeProactivityCalibration, normalizeProspectiveIntention, } from "./proactivity-signals.js";
 const SOCRATIC_DIRECT_ANSWER_BYPASS_RE = /\b(?:just\s+(?:give|show|tell|fix|write)|skip\s+(?:the\s+)?(?:question|hint|check|friction)|direct\s+answer|no\s+(?:hints?|questions?)|full\s+(?:solution|code|steps?)\s+now|answer\s+directly)\b/i;
+const SOCRATIC_NEG_BEFORE_RE = /(?:do\s+not|don['’]?t|never|without|not\s+to|no)\s+(?:\w+\s+){0,3}$/i;
+const SOCRATIC_HINGLISH_NEG_AFTER_RE = /^\s*(?:mat|nahi|nahin|na)\b/i;
+function isDirectAnswerBypassRequested(query = '') {
+    const s = String(query || '');
+    const re = new RegExp(SOCRATIC_DIRECT_ANSWER_BYPASS_RE.source, 'gi');
+    let m;
+    while ((m = re.exec(s)) !== null) {
+        const before = s.slice(Math.max(0, m.index - 28), m.index);
+        const after = s.slice(m.index + m[0].length, m.index + m[0].length + 18);
+        if (SOCRATIC_NEG_BEFORE_RE.test(before) || SOCRATIC_HINGLISH_NEG_AFTER_RE.test(after)) {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
 const SOCRATIC_ALREADY_ASKED_RE = /\b(?:before\s+(?:the\s+full\s+steps|jumping\s+to\s+the\s+patch|walking\s+through|writing\s+code)|which\s+(?:constraint|assumption|invariant|step)\s+tripped|what\s+(?:invariant|constraint|edge\s+case)\s+do\s+you\s+suspect|quick\s+hypothesis\s+check)\b/i;
 const SOCRATIC_CODING_QUERY_RE = /\b(?:fix|debug|fail(?:ing|ed|ure)?|error|bug|test|tests|tsc|typescript|lint|build|patch|compile|crash|exception|regression|stack|diagnos\w*|syntax)\b/i;
 const SOCRATIC_STOPWORDS = new Set([
@@ -292,7 +308,7 @@ export function evaluateSocraticProductiveFriction({ queryText = '', topicScope 
         return abstain('empty_query');
     if (/^\/(?:btw|diff|dispatch|synthesize)\b/i.test(cleanQuery))
         return abstain('explicit_slash_command');
-    if (SOCRATIC_DIRECT_ANSWER_BYPASS_RE.test(cleanQuery))
+    if (isDirectAnswerBypassRequested(cleanQuery))
         return abstain('user_requested_direct_answer');
     const cleanLastAssistant = String(lastAssistantText || '').trim();
     if (cleanLastAssistant && SOCRATIC_ALREADY_ASKED_RE.test(cleanLastAssistant)) {
@@ -612,7 +628,7 @@ function evaluateSingleQueueItemStaleness(item, { practicedMap, resolvedMap, cur
         const isFlashcardDueItem = item?.intention?.triggerType === 'due_flashcards' ||
             item?.intention?.id === 'int-due-flashcards' ||
             item?.candidate?.id === 'int-due-flashcards' ||
-            /\b(?:sm-?2\s+flashcard|due\s+flashcards?|spaced-repetition\s+cards?)\b/i.test(combinedText);
+            /\b(?:sm-?2\s+flashcards?|due\s+flashcards?|spaced-repetition\s+cards?)\b/i.test(combinedText);
         if (isFlashcardDueItem) {
             return {
                 isStale: true,

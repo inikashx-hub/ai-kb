@@ -84,7 +84,6 @@ export declare function diffPlaygroundBranches(params: {
     axes?: Partial<DimSteerAxisValues>;
 }): BranchDiffSummary;
 export declare function stripDimSteerBlock(prompt: string): string;
-export declare function buildDimSteerDirectives(axes: Partial<DimSteerAxisValues> | undefined, report?: PeemReport): string[];
 export declare function buildDimSteerRewriteGuidance(axes: Partial<DimSteerAxisValues> | undefined): string;
 /**
  * Deterministically compiles the active prompt + DimSteer slider targets + PEEM 9-axis rubric

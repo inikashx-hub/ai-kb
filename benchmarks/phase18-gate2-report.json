@@ -1,0 +1,95 @@
+{
+  "phase": 18,
+  "gate": 2,
+  "generatedAt": "2026-12-28T21:06:50Z",
+  "status": "PASS",
+  "openP0": 0,
+  "openP1": 0,
+  "openP2": 0,
+  "scope": {
+    "deletedModules": [
+      "src/research/agents/pilot-bandit-router.ts",
+      "src/research/agents/router-r1-cscr.ts"
+    ],
+    "deletedLoc": 1733,
+    "activeModules": [
+      "src/research/agents/proactivity.ts",
+      "src/research/agents/proactivity-triage.ts",
+      "src/research/agents/proactivity-signals.ts",
+      "src/research/agents/proactivity-friction-queues.ts",
+      "src/research/agents/proactivity-evpi.ts",
+      "src/research/agents/procut-pruning.ts",
+      "src/research/studio/make-studio/prompts-diff.ts",
+      "src/research/mcp/mcp-study-memory.ts"
+    ],
+    "canonicalRuntimePathsPatched": [
+      "src/research/agents/index.ts",
+      "src/research/agents/cascade-routers.ts",
+      "src/research/agents/quota-pressure.ts"
+    ]
+  },
+  "gate1BugsClosed": [
+    "PBR-BUG-01",
+    "R1-BUG-01",
+    "R1-BUG-02",
+    "PT-BUG-02",
+    "PT-BUG-03",
+    "PS-BUG-01",
+    "PS-BUG-02",
+    "PS-BUG-03",
+    "PFQ-BUG-01",
+    "PFQ-BUG-02",
+    "PFQ-BUG-03",
+    "PEVPI-BUG-01",
+    "PRO-BUG-01",
+    "PRO-BUG-02",
+    "PD-BUG-01",
+    "PD-BUG-02"
+  ],
+  "gate2FixesClosed": [
+    {
+      "id": "G2-P0-1",
+      "severity": "P0",
+      "location": "src/research/studio/make-studio/prompts-diff.ts",
+      "symbol": "buildPrintableDeliverableHtml",
+      "summary": "Stripped active <script>, <iframe>, <object>, <embed>, and inline on*= handlers from renderedHtml and added strict Content-Security-Policy meta tag."
+    },
+    {
+      "id": "G2-P1-1",
+      "severity": "P1",
+      "location": "src/research/agents/proactivity-triage.ts",
+      "symbol": "encodeEventSignalAtom",
+      "summary": "Stripped HTML comments before verb/urgency checks and added Hinglish exam-update negation guard so negated promo newsletters stay isNoiseLike=true and never wake the LLM even with an active KG context anchor."
+    },
+    {
+      "id": "G2-P2-1",
+      "severity": "P2",
+      "location": "src/research/agents/proactivity-triage.ts",
+      "symbol": "runTier1TriageWithCascade",
+      "summary": "Added bounded timeoutMs (default 25000ms) and caller AbortSignal wiring with AbortController cleanup so stalled/aborted Tier-1 requests settle explicitly instead of hanging."
+    }
+  ],
+  "simplifyExportsNarrowed": {
+    "count": 8,
+    "items": [
+      "src/research/agents/proactivity-triage.ts: TIER1_TRIAGE_FALLBACK_MODELS",
+      "src/research/mcp/mcp-study-memory.ts: STUDY_MEMORY_EMBEDDING_DIMS",
+      "src/research/mcp/mcp-study-memory.ts: STUDY_MEMORY_INTERFERENCE_THRESHOLD",
+      "src/research/mcp/mcp-study-memory.ts: DEFAULT_STUDY_MEMORY_POLICY",
+      "src/research/mcp/mcp-study-memory.ts: sanitizeMemorySlug",
+      "src/research/mcp/mcp-study-memory.ts: conceptToEmbeddingText",
+      "src/research/mcp/mcp-study-memory.ts: findSharedConceptTokens",
+      "src/research/mcp/mcp-study-memory.ts: canonicalPairKey"
+    ]
+  },
+  "verification": {
+    "testFile": "scripts/audit-phase18-gate2.test.ts",
+    "phase18Gate2AndMemoryTests": "9/9 passed (5 Gate-2 + 4 mcp-study-memory)",
+    "mjsSuites": "25/25 passed (proactivity-core, procut-pruning, pilot-bandit-router-core, router-r1-cscr-core)",
+    "staleTestFixed": "src/research/mcp/mcp-study-memory.test.ts:333 (updated to id=&quot;contrastPanel&quot; matching Phase 14 srcdoc sandbox)"
+  },
+  "preExistingOutOfScopeNotes": [
+    "quality-ratchet reports topSingletons: 113 > baseline 108 (+5) from pre-existing audit scripts (not Phase-18 production edits).",
+    "tests/make-studio-core.test.mjs test 1 expects 'routine' instead of 'docs' (catalog.ts, Phase 10)."
+  ]
+}

@@ -330,7 +330,7 @@ test('Step 9 bridge captures responseTimeMs/confusedWith, decays settled direct 
 
       const contrastRead = await reg2.readResource('study-actions', contrastUri);
       const contrastHtml = contrastRead?.contents?.[0]?.text || '';
-      assert.ok(contrastHtml.includes('id="contrastPanel"'));
+      assert.ok(contrastHtml.includes('id=&quot;contrastPanel&quot;'));
     } finally {
       reg2.close();
     }

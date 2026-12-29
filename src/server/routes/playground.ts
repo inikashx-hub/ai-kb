@@ -188,7 +188,107 @@ function extractThoughtSummary(steps: unknown): string {
 function resolveRequestedModel(rawModel: unknown): PlaygroundModelId {
     return getModelSpec(String(rawModel || 'gemini-helium')).id;
 }
+const DEFAULT_PLAYGROUND_REQUEST_TIMEOUT_MS = 25_000;
+const MAX_STREAM_TRACKED_BRANCHES = 256;
+
+interface StreamVersionTrackerEntry {
+    inFlight: Set<number>;
+    maxVersion: number;
+}
+
+class PlaygroundTimeoutError extends Error {
+    code = 504;
+    status = 504;
+    constructor(timeoutMs: number) {
+        super(`Playground Gemini request timed out after ${timeoutMs}ms.`);
+        this.name = 'PlaygroundTimeoutError';
+    }
+}
+
+class PlaygroundAbortedError extends Error {
+    code = 499;
+    status = 499;
+    constructor() {
+        super('Playground request aborted by client.');
+        this.name = 'PlaygroundAbortedError';
+    }
+}
+
+function callWithTimeoutAndAbort<T>(fn: () => Promise<T>, timeoutMs: number, abortSignal?: AbortSignal): Promise<T> {
+    if (abortSignal?.aborted) {
+        return Promise.reject(new PlaygroundAbortedError());
+    }
+    return new Promise<T>((resolve, reject) => {
+        let settled = false;
+        const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new PlaygroundAbortedError());
+        };
+        const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(new PlaygroundTimeoutError(timeoutMs));
+        }, timeoutMs);
+        const cleanup = () => {
+            clearTimeout(timer);
+            if (abortSignal) abortSignal.removeEventListener('abort', onAbort);
+        };
+        if (abortSignal) {
+            abortSignal.addEventListener('abort', onAbort, { once: true });
+        }
+        Promise.resolve()
+            .then(fn)
+            .then(
+                (val) => {
+                    if (settled) return;
+                    settled = true;
+                    cleanup();
+                    resolve(val);
+                },
+                (err) => {
+                    if (settled) return;
+                    settled = true;
+                    cleanup();
+                    reject(err);
+                }
+            );
+    });
+}
+
+function sanitizeSyncSteering(raw: unknown): DuetSteeringSummary | undefined {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const s = raw as Record<string, unknown>;
+    const validFocus = ['grounding', 'cost_latency', 'structure', 'export_aikb', 'prompt_craft'];
+    const rawFocus = String(s.dominantFocus || 'prompt_craft');
+    const dominantFocus = (validFocus.includes(rawFocus) ? rawFocus : 'prompt_craft') as DuetSteeringSummary['dominantFocus'];
+    return {
+        humanSignals: Math.max(0, Math.trunc(Number(s.humanSignals || 0)) || 0),
+        agentSignals: Math.max(0, Math.trunc(Number(s.agentSignals || 0)) || 0),
+        acceptedCount: Math.max(0, Math.trunc(Number(s.acceptedCount || 0)) || 0),
+        dominantFocus,
+        focusLabel: String(s.focusLabel || dominantFocus).trim().slice(0, 64),
+        lastSignalDetail: String(s.lastSignalDetail || '').trim().slice(0, 140),
+    };
+}
+
+function sanitizeSyncHistory(raw: unknown): PatchLogEntry[] {
+    if (!Array.isArray(raw)) return [];
+    const out: PatchLogEntry[] = [];
+    for (const item of raw.slice(-30)) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+        const rec = item as Record<string, unknown>;
+        if (!Number.isInteger(Number(rec.revision)) || !Array.isArray(rec.ops)) continue;
+        out.push(item as PatchLogEntry);
+    }
+    return out;
+}
+
 function errorStatusCode(err: unknown): number {
+    if (err instanceof PlaygroundTimeoutError) return 504;
+    if (err instanceof PlaygroundAbortedError) return 499;
     const info = unwrapGeminiError(err);
     const code = Number(info?.code || 0);
     if (code >= 400 && code < 600)
@@ -196,6 +296,8 @@ function errorStatusCode(err: unknown): number {
     return 502;
 }
 function formatPlaygroundUpstreamError(err: unknown, model: string): string {
+    if (err instanceof PlaygroundTimeoutError) return err.message;
+    if (err instanceof PlaygroundAbortedError) return err.message;
     const info = unwrapGeminiError(err);
     const code = Number(info?.code || 0);
     if (code === 400 || code === 403) {
@@ -206,10 +308,43 @@ function formatPlaygroundUpstreamError(err: unknown, model: string): string {
     }
     return formatGeminiError(err) || (err instanceof Error ? err.message : `Upstream error calling ${model}`);
 }
-export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext): void {
+export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext, opts: { requestTimeoutMs?: number } = {}): void {
+    const requestTimeoutMs = typeof opts.requestTimeoutMs === 'number' && Number.isFinite(opts.requestTimeoutMs) && opts.requestTimeoutMs > 0
+        ? Math.trunc(opts.requestTimeoutMs)
+        : DEFAULT_PLAYGROUND_REQUEST_TIMEOUT_MS;
     const mcpWebRelays = new Map<string, PlaygroundMcpWebRelayState>();
-    const activeStreamVersions = new Map<string, number>();
+    const streamVersionTrackers = new Map<string, StreamVersionTrackerEntry>();
     const streamVersionKey = (workspaceId: string, branchId: string) => `${workspaceId}:${branchId}`;
+    const enterStreamVersion = (vKey: string, versionId: number): { ok: true } | { ok: false; activeVersionId: number } => {
+        let entry = streamVersionTrackers.get(vKey);
+        if (entry && entry.maxVersion > versionId) {
+            return { ok: false, activeVersionId: entry.maxVersion };
+        }
+        if (!entry) {
+            if (streamVersionTrackers.size >= MAX_STREAM_TRACKED_BRANCHES) {
+                const oldestKey = streamVersionTrackers.keys().next().value;
+                if (oldestKey) streamVersionTrackers.delete(oldestKey);
+            }
+            entry = { inFlight: new Set<number>(), maxVersion: versionId };
+            streamVersionTrackers.set(vKey, entry);
+        }
+        entry.inFlight.add(versionId);
+        entry.maxVersion = Math.max(entry.maxVersion, versionId);
+        return { ok: true };
+    };
+    const isStreamSuperseded = (vKey: string, versionId: number): boolean => {
+        const entry = streamVersionTrackers.get(vKey);
+        return Boolean(entry && entry.maxVersion > versionId);
+    };
+    const getActiveMaxVersion = (vKey: string): number | undefined => streamVersionTrackers.get(vKey)?.maxVersion;
+    const leaveStreamVersion = (vKey: string, versionId: number): void => {
+        const entry = streamVersionTrackers.get(vKey);
+        if (!entry) return;
+        entry.inFlight.delete(versionId);
+        if (entry.inFlight.size === 0) {
+            streamVersionTrackers.delete(vKey);
+        }
+    };
     function getOrCreateRelay(workspaceId: string): PlaygroundMcpWebRelayState {
         const existing = mcpWebRelays.get(workspaceId);
         if (existing)
@@ -291,32 +426,41 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
         const hasVersionId = typeof body.versionId === 'number' && Number.isInteger(body.versionId) && body.versionId >= 1;
         const versionId = hasVersionId ? Math.trunc(Number(body.versionId)) : undefined;
         const vKey = streamVersionKey(tenant.workspaceId, branchId);
+        let registeredVersion = false;
         if (versionId !== undefined) {
-            const existingVer = activeStreamVersions.get(vKey) ?? 0;
-            if (versionId < existingVer) {
+            const entered = enterStreamVersion(vKey, versionId);
+            if (!entered.ok) {
                 return res.status(409).json({
                     ok: false,
                     revoked: true,
                     branchId,
                     versionId,
-                    activeVersionId: existingVer,
-                    error: `RETIRE version v${versionId} superseded on server by v${existingVer}.`,
+                    activeVersionId: entered.activeVersionId,
+                    error: `RETIRE version v${versionId} superseded on server by v${entered.activeVersionId}.`,
                 });
             }
-            activeStreamVersions.set(vKey, versionId);
+            registeredVersion = true;
         }
+        const abortCtrl = new AbortController();
+        const onAbort = () => abortCtrl.abort();
+        req.on('close', onAbort);
+        res.on('close', onAbort);
         const tracker = ctx.getCooldownTrackerForWorkspace(tenant.workspaceId);
         const orderedKeys = ctx.getOrderedKeyEntries(keys, 0, tracker);
-        let lastErr = null;
+        let lastErr: unknown = null;
         try {
             for (const entry of orderedKeys) {
-                if (versionId !== undefined && (activeStreamVersions.get(vKey) ?? 0) > versionId) {
+                if (abortCtrl.signal.aborted) {
+                    lastErr = new PlaygroundAbortedError();
+                    break;
+                }
+                if (versionId !== undefined && isStreamSuperseded(vKey, versionId)) {
                     return res.status(409).json({
                         ok: false,
                         revoked: true,
                         branchId,
                         versionId,
-                        activeVersionId: activeStreamVersions.get(vKey),
+                        activeVersionId: getActiveMaxVersion(vKey),
                         error: `RETIRE version v${versionId} superseded on server.`,
                     });
                 }
@@ -344,14 +488,18 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
                 }
                 const startedAt = Date.now();
                 try {
-                    const interaction = (await client.interactions.create(payload)) as InteractionResponse;
-                    if (versionId !== undefined && (activeStreamVersions.get(vKey) ?? 0) > versionId) {
+                    const interaction = (await callWithTimeoutAndAbort(
+                        () => client.interactions!.create!(payload) as Promise<InteractionResponse>,
+                        requestTimeoutMs,
+                        abortCtrl.signal
+                    ));
+                    if (versionId !== undefined && isStreamSuperseded(vKey, versionId)) {
                         return res.status(409).json({
                             ok: false,
                             revoked: true,
                             branchId,
                             versionId,
-                            activeVersionId: activeStreamVersions.get(vKey),
+                            activeVersionId: getActiveMaxVersion(vKey),
                             error: `RETIRE version v${versionId} revoked before response commit.`,
                         });
                     }
@@ -379,11 +527,17 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
                 }
                 catch (err) {
                     lastErr = err;
+                    if (err instanceof PlaygroundTimeoutError || err instanceof PlaygroundAbortedError) {
+                        break;
+                    }
                     const info = unwrapGeminiError(err);
                     if (info?.code === 400 || info?.code === 403 || info?.code === 404) {
                         break;
                     }
                 }
+            }
+            if (abortCtrl.signal.aborted && !res.headersSent) {
+                return res.status(499).end();
             }
             return res.status(errorStatusCode(lastErr)).json({
                 error: formatPlaygroundUpstreamError(lastErr, model),
@@ -392,8 +546,10 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
             });
         }
         finally {
-            if (versionId !== undefined && activeStreamVersions.get(vKey) === versionId) {
-                activeStreamVersions.delete(vKey);
+            req.off('close', onAbort);
+            res.off('close', onAbort);
+            if (registeredVersion && versionId !== undefined) {
+                leaveStreamVersion(vKey, versionId);
             }
         }
     });
@@ -436,51 +592,91 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
         ]
             .filter(Boolean)
             .join('\n\n');
-        let lastErr = null;
-        for (const entry of orderedKeys) {
-            const client = (await ctx.getServerAiClient({
-                slotIndex: entry.idx,
-                apiKey: entry.apiKey,
-            })) as InteractionsClientLike;
-            if (!client?.interactions?.create)
-                continue;
-            try {
-                const interaction = (await client.interactions.create({
-                    model,
-                    input: judgeInput,
-                    generation_config: { thinking_level: 'low' },
-                    response_format: {
-                        type: 'text',
-                        mime_type: 'application/json',
-                        schema: buildPeemJudgeSchema(),
-                    },
-                    store: false,
-                })) as InteractionResponse;
-                const raw = String(interaction?.output_text ?? '').trim();
-                const parsed = JSON.parse(raw) as Record<string, unknown>;
-                const axes = Array.isArray(parsed.axes) ? (parsed.axes as Array<Record<string, unknown>>) : [];
-                const weakestAxes = [...axes].sort((a, b) => Number(a.score) - Number(b.score)).slice(0, 3);
-                const report = {
-                    overallScore: Number(parsed.overall_score || 0),
-                    promptMean: Number(parsed.prompt_mean || 0),
-                    responseMean: Number(parsed.response_mean || 0),
-                    axes,
-                    weakestAxes,
-                    mode: 'gemini_judge',
-                };
-                tracker.markSuccess(entry.idx);
-                return res.json({ ok: true, model, report });
-            }
-            catch (err) {
-                lastErr = err;
-                const info = unwrapGeminiError(err);
-                if (info?.code === 400 || info?.code === 403 || info?.code === 404)
+        const abortCtrl = new AbortController();
+        const onAbort = () => abortCtrl.abort();
+        req.on('close', onAbort);
+        res.on('close', onAbort);
+        let lastErr: unknown = null;
+        try {
+            for (const entry of orderedKeys) {
+                if (abortCtrl.signal.aborted) {
+                    lastErr = new PlaygroundAbortedError();
                     break;
+                }
+                const client = (await ctx.getServerAiClient({
+                    slotIndex: entry.idx,
+                    apiKey: entry.apiKey,
+                })) as InteractionsClientLike;
+                if (!client?.interactions?.create)
+                    continue;
+                try {
+                    const interaction = (await callWithTimeoutAndAbort(
+                        () => client.interactions!.create!({
+                            model,
+                            input: judgeInput,
+                            generation_config: { thinking_level: normalizeThinkingLevelForModel(model, 'low') },
+                            response_format: {
+                                type: 'text',
+                                mime_type: 'application/json',
+                                schema: buildPeemJudgeSchema(),
+                            },
+                            store: false,
+                        }) as Promise<InteractionResponse>,
+                        requestTimeoutMs,
+                        abortCtrl.signal
+                    ));
+                    const raw = String(interaction?.output_text ?? '').trim();
+                    let parsedUnknown: unknown;
+                    try {
+                        parsedUnknown = JSON.parse(raw);
+                    }
+                    catch {
+                        return res.status(502).json({
+                            error: 'Gemini evaluator returned malformed JSON report.',
+                            model,
+                        });
+                    }
+                    if (!parsedUnknown || typeof parsedUnknown !== 'object' || Array.isArray(parsedUnknown) || !Array.isArray((parsedUnknown as Record<string, unknown>).axes)) {
+                        return res.status(502).json({
+                            error: 'Gemini evaluator returned invalid PEEM report structure.',
+                            model,
+                        });
+                    }
+                    const parsed = parsedUnknown as Record<string, unknown>;
+                    const axes = parsed.axes as Array<Record<string, unknown>>;
+                    const weakestAxes = [...axes].sort((a, b) => Number(a.score) - Number(b.score)).slice(0, 3);
+                    const report = {
+                        overallScore: Number(parsed.overall_score || 0),
+                        promptMean: Number(parsed.prompt_mean || 0),
+                        responseMean: Number(parsed.response_mean || 0),
+                        axes,
+                        weakestAxes,
+                        mode: 'gemini_judge',
+                    };
+                    tracker.markSuccess(entry.idx);
+                    return res.json({ ok: true, model, report });
+                }
+                catch (err) {
+                    lastErr = err;
+                    if (err instanceof PlaygroundTimeoutError || err instanceof PlaygroundAbortedError) {
+                        break;
+                    }
+                    const info = unwrapGeminiError(err);
+                    if (info?.code === 400 || info?.code === 403 || info?.code === 404)
+                        break;
+                }
             }
+            if (abortCtrl.signal.aborted && !res.headersSent) {
+                return res.status(499).end();
+            }
+            return res.status(errorStatusCode(lastErr)).json({
+                error: formatPlaygroundUpstreamError(lastErr, model),
+            });
         }
-        return res.status(errorStatusCode(lastErr)).json({
-            error: formatPlaygroundUpstreamError(lastErr, model),
-        });
+        finally {
+            req.off('close', onAbort);
+            res.off('close', onAbort);
+        }
     });
     app.post('/api/playground/rewrite', async (req, res) => {
         const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
@@ -517,42 +713,66 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
         const tracker = ctx.getCooldownTrackerForWorkspace(tenant.workspaceId);
         const orderedKeys = ctx.getOrderedKeyEntries(keys, 0, tracker);
         const model = 'gemini-helium';
-        let lastErr = null;
-        for (const entry of orderedKeys) {
-            const client = (await ctx.getServerAiClient({
-                slotIndex: entry.idx,
-                apiKey: entry.apiKey,
-            })) as InteractionsClientLike;
-            if (!client?.interactions?.create)
-                continue;
-            try {
-                const interaction = (await client.interactions.create({
-                    model,
-                    system_instruction: rewriteSystem,
-                    input: biTurn.block ? `Original prompt:\n${prompt}\n\n${biTurn.block}` : `Original prompt:\n${prompt}`,
-                    generation_config: { thinking_level: 'low' },
-                    store: false,
-                })) as InteractionResponse;
-                const rewrittenPrompt = String(interaction?.output_text ?? '').trim();
-                tracker.markSuccess(entry.idx);
-                return res.json({
-                    ok: true,
-                    model,
-                    rewrittenPrompt,
-                    targetedAxes: report.weakestAxes.map((a) => a.axis),
-                    axisTargets: axisTargets || undefined,
-                });
-            }
-            catch (err) {
-                lastErr = err;
-                const info = unwrapGeminiError(err);
-                if (info?.code === 400 || info?.code === 403 || info?.code === 404)
+        const abortCtrl = new AbortController();
+        const onAbort = () => abortCtrl.abort();
+        req.on('close', onAbort);
+        res.on('close', onAbort);
+        let lastErr: unknown = null;
+        try {
+            for (const entry of orderedKeys) {
+                if (abortCtrl.signal.aborted) {
+                    lastErr = new PlaygroundAbortedError();
                     break;
+                }
+                const client = (await ctx.getServerAiClient({
+                    slotIndex: entry.idx,
+                    apiKey: entry.apiKey,
+                })) as InteractionsClientLike;
+                if (!client?.interactions?.create)
+                    continue;
+                try {
+                    const interaction = (await callWithTimeoutAndAbort(
+                        () => client.interactions!.create!({
+                            model,
+                            system_instruction: rewriteSystem,
+                            input: biTurn.block ? `Original prompt:\n${prompt}\n\n${biTurn.block}` : `Original prompt:\n${prompt}`,
+                            generation_config: { thinking_level: normalizeThinkingLevelForModel(model, 'low') },
+                            store: false,
+                        }) as Promise<InteractionResponse>,
+                        requestTimeoutMs,
+                        abortCtrl.signal
+                    ));
+                    const rewrittenPrompt = String(interaction?.output_text ?? '').trim();
+                    tracker.markSuccess(entry.idx);
+                    return res.json({
+                        ok: true,
+                        model,
+                        rewrittenPrompt,
+                        targetedAxes: report.weakestAxes.map((a) => a.axis),
+                        axisTargets: axisTargets || undefined,
+                    });
+                }
+                catch (err) {
+                    lastErr = err;
+                    if (err instanceof PlaygroundTimeoutError || err instanceof PlaygroundAbortedError) {
+                        break;
+                    }
+                    const info = unwrapGeminiError(err);
+                    if (info?.code === 400 || info?.code === 403 || info?.code === 404)
+                        break;
+                }
             }
+            if (abortCtrl.signal.aborted && !res.headersSent) {
+                return res.status(499).end();
+            }
+            return res.status(errorStatusCode(lastErr)).json({
+                error: formatPlaygroundUpstreamError(lastErr, model),
+            });
         }
-        return res.status(errorStatusCode(lastErr)).json({
-            error: formatPlaygroundUpstreamError(lastErr, model),
-        });
+        finally {
+            req.off('close', onAbort);
+            res.off('close', onAbort);
+        }
     });
     app.post('/api/playground/agent-patch', async (req, res) => {
         const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
@@ -611,8 +831,17 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
         const biTurn = resolveTurnBidirectionalContext(body, getOrCreateRelay(tenant.workspaceId));
         const tracker = ctx.getCooldownTrackerForWorkspace(tenant.workspaceId);
         const orderedKeys = ctx.getOrderedKeyEntries(keys, 0, tracker);
-        let lastErr = null;
+        const abortCtrl = new AbortController();
+        const onAbort = () => abortCtrl.abort();
+        req.on('close', onAbort);
+        res.on('close', onAbort);
+        let lastErr: unknown = null;
+        try {
         for (const entry of orderedKeys) {
+            if (abortCtrl.signal.aborted) {
+                lastErr = new PlaygroundAbortedError();
+                break;
+            }
             const client = (await ctx.getServerAiClient({
                 slotIndex: entry.idx,
                 apiKey: entry.apiKey,
@@ -648,14 +877,18 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
             try {
                 let finalText = '';
                 for (let turn = 0; turn < 3; turn += 1) {
-                    const interaction = (await client.interactions.create({
-                        model,
-                        system_instruction: systemInstruction,
-                        input: turn === 0 ? (transcript[0].content?.[0]?.text ?? '') : transcript,
-                        tools,
-                        generation_config: { thinking_level: 'low' },
-                        store: false,
-                    })) as InteractionResponse;
+                    const interaction = (await callWithTimeoutAndAbort(
+                        () => client.interactions!.create!({
+                            model,
+                            system_instruction: systemInstruction,
+                            input: turn === 0 ? (transcript[0].content?.[0]?.text ?? '') : transcript,
+                            tools,
+                            generation_config: { thinking_level: normalizeThinkingLevelForModel(model, 'low') },
+                            store: false,
+                        }) as Promise<InteractionResponse>,
+                        requestTimeoutMs,
+                        abortCtrl.signal
+                    ));
                     const steps = Array.isArray(interaction?.steps) ? interaction.steps : [];
                     for (const st of steps) {
                         transcript.push(st);
@@ -780,15 +1013,26 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
             }
             catch (err) {
                 lastErr = err;
+                if (err instanceof PlaygroundTimeoutError || err instanceof PlaygroundAbortedError) {
+                    break;
+                }
                 const info = unwrapGeminiError(err);
                 if (info?.code === 400 || info?.code === 403 || info?.code === 404)
                     break;
             }
         }
+        if (abortCtrl.signal.aborted && !res.headersSent) {
+            return res.status(499).end();
+        }
         return res.status(errorStatusCode(lastErr)).json({
             error: formatPlaygroundUpstreamError(lastErr, model),
             model,
         });
+        }
+        finally {
+            req.off('close', onAbort);
+            res.off('close', onAbort);
+        }
     });
     app.post('/api/playground/run-stream', async (req, res) => {
         const tenant = await ctx.resolveExpressTenantAuth(req, { minRole: 'member' });
@@ -838,10 +1082,13 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
             return;
         }
         const prefixKey = computeCachePrefixKey({
+            model,
             systemInstruction,
             structuredOutput,
             jsonSchemaText,
             evidenceIds: evidence.map((e) => e.id),
+            evidenceVersions: evidence.map((e) => e.sourceVersion || ''),
+            evidenceContents: evidence.map((e) => e.text),
         });
         res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
         res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -849,9 +1096,11 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
         res.setHeader('X-Accel-Buffering', 'no');
         if (typeof res.flushHeaders === 'function')
             res.flushHeaders();
+        const abortCtrl = new AbortController();
         let clientClosed = false;
         const onClose = () => {
             clientClosed = true;
+            abortCtrl.abort();
         };
         req.on('close', onClose);
         res.on('close', onClose);
@@ -861,13 +1110,13 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
             res.write(`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`);
         };
         const vKey = streamVersionKey(tenant.workspaceId, branchId);
-        const priorServerVersion = activeStreamVersions.get(vKey) ?? 0;
-        if (versionId < priorServerVersion) {
+        const entered = enterStreamVersion(vKey, versionId);
+        if (!entered.ok) {
             writeEvent('revoked', {
                 versionId,
                 branchId,
                 reason: 'superseded_on_server',
-                activeVersionId: priorServerVersion,
+                activeVersionId: entered.activeVersionId,
             });
             req.off('close', onClose);
             res.off('close', onClose);
@@ -875,11 +1124,7 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
                 res.end();
             return;
         }
-        activeStreamVersions.set(vKey, versionId);
-        const isSupersededOnServer = () => {
-            const latest = activeStreamVersions.get(vKey);
-            return latest !== undefined && latest > versionId;
-        };
+        const isSupersededOnServer = () => isStreamSuperseded(vKey, versionId);
         try {
             writeEvent('version', { versionId, branchId, prefixKey, model, thinkingLevel });
             const evidenceBlock = buildEvidenceContextBlock(evidence);
@@ -899,7 +1144,7 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
             });
             const tracker = ctx.getCooldownTrackerForWorkspace(tenant.workspaceId);
             const orderedKeys = ctx.getOrderedKeyEntries(keys, 0, tracker);
-            let lastErr = null;
+            let lastErr: unknown = null;
             for (const entry of orderedKeys) {
                 if (clientClosed)
                     break;
@@ -908,7 +1153,7 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
                         versionId,
                         branchId,
                         reason: 'superseded_on_server',
-                        activeVersionId: activeStreamVersions.get(vKey),
+                        activeVersionId: getActiveMaxVersion(vKey),
                     });
                     if (!res.writableEnded)
                         res.end();
@@ -943,13 +1188,25 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
                 let fullText = '';
                 let thoughtText = '';
                 try {
-                    const streamUnknown = await client.interactions.create(payload);
+                    const streamUnknown = await callWithTimeoutAndAbort(
+                        () => client.interactions!.create!(payload),
+                        requestTimeoutMs,
+                        abortCtrl.signal
+                    );
                     const streamIterable = streamUnknown as AsyncIterable<InteractionStreamEvent>;
                     if (!streamIterable || typeof streamIterable[Symbol.asyncIterator] !== 'function') {
                         throw new Error('Upstream Interactions API did not return an async stream.');
                     }
                     let revokedOnServer = false;
-                    for await (const event of streamIterable) {
+                    const iter = streamIterable[Symbol.asyncIterator]();
+                    while (true) {
+                        const nextStep = await callWithTimeoutAndAbort(
+                            () => iter.next(),
+                            requestTimeoutMs,
+                            abortCtrl.signal
+                        );
+                        if (nextStep.done) break;
+                        const event = nextStep.value;
                         if (clientClosed) {
                             writeEvent('revoked', { versionId, branchId, reason: 'client_aborted' });
                             break;
@@ -960,7 +1217,7 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
                                 versionId,
                                 branchId,
                                 reason: 'superseded_on_server',
-                                activeVersionId: activeStreamVersions.get(vKey),
+                                activeVersionId: getActiveMaxVersion(vKey),
                             });
                             break;
                         }
@@ -1022,6 +1279,9 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
                         return;
                     }
                     lastErr = err;
+                    if (err instanceof PlaygroundTimeoutError || err instanceof PlaygroundAbortedError) {
+                        break;
+                    }
                     const info = unwrapGeminiError(err);
                     if (info?.code === 400 || info?.code === 403 || info?.code === 404)
                         break;
@@ -1041,9 +1301,7 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
         finally {
             req.off('close', onClose);
             res.off('close', onClose);
-            if (activeStreamVersions.get(vKey) === versionId) {
-                activeStreamVersions.delete(vKey);
-            }
+            leaveStreamVersion(vKey, versionId);
         }
     });
     app.get('/api/playground/mcp-web', async (req, res) => {
@@ -1090,7 +1348,7 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
                 relay.snapshot = cloneSnapshot(body.snapshot);
             }
             if (Array.isArray(body.patchHistory)) {
-                relay.history = body.patchHistory.slice(-30);
+                relay.history = sanitizeSyncHistory(body.patchHistory);
             }
         }
         if (Array.isArray(body.knowledgePacks)) {
@@ -1106,7 +1364,7 @@ export function registerPlaygroundRoutes(app: Express, ctx: ServerRuntimeContext
             relay.pendingDriveQueue = Math.max(0, Math.floor(body.pendingDriveQueue));
         }
         if (body.steering && typeof body.steering === 'object' && !Array.isArray(body.steering)) {
-            relay.steering = body.steering;
+            relay.steering = sanitizeSyncSteering(body.steering);
         }
         relay.lastSyncedAt = new Date().toISOString();
         const drained = relay.pendingCommands.splice(0, relay.pendingCommands.length);

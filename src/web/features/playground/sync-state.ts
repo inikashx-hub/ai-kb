@@ -378,6 +378,10 @@ export function applyDuetTaskModule(mod: PlaygroundDuetModule): void {
         return;
     }
     if (mod.actionType === "set_tab" && mod.targetTab) {
+        const validTabs = ["peem", "state", "sted", "cache", "export", "drive", "papers"] as const;
+        if (!(validTabs as readonly string[]).includes(mod.targetTab)) {
+            return;
+        }
         state.activeInspectorTab = mod.targetTab;
         recordDuetEvent("agent_accept", "agent", `Opened ${mod.targetTab} tab`);
         pgBridge.renderDynamicPanels();
@@ -426,6 +430,11 @@ export function applyMcpWebSingleToolRequest(req: PlaygroundMcpWebRequest, sourc
         return { ok: true, detail: `toggle_split (${state.splitEnabled})` };
     }
     if (req.action === "set_tab" && req.tab) {
+        const validTabs = ["peem", "state", "sted", "cache", "export", "drive", "papers"] as const;
+        if (!(validTabs as readonly string[]).includes(req.tab)) {
+            state.mcpWebLastResult = JSON.stringify({ ok: false, error: `Unsupported tab "${req.tab}".` });
+            return { ok: false, detail: `set_tab rejected: unsupported tab "${req.tab}"` };
+        }
         state.activeInspectorTab = req.tab;
         state.mcpWebLastResult = JSON.stringify({ ok: true, tab: req.tab });
         return { ok: true, detail: `set_tab (${req.tab})` };

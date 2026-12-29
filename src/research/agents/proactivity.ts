@@ -13,7 +13,6 @@ export {
   normalizeStudyTelemetrySnapshot,
   normalizeDomainTelemetrySnapshot,
   mergeServerStudyState,
-  mergeServerDomainState,
 } from "./proactivity-signals.js";
 export * from "./proactivity-triage.js";
 export * from "./proactivity-evpi.js";

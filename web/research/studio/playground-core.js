@@ -166,7 +166,7 @@ export const PLAYGROUND_MODELS = [
         summary: 'Balanced frontier reasoning tier (paid key).',
     },
 ];
-export const THINKING_LEVEL_RANK = {
+const THINKING_LEVEL_RANK = {
     minimal: 0,
     low: 1,
     medium: 2,
@@ -285,7 +285,7 @@ export function estimateTokens(text) {
         return 0;
     return Math.max(1, Math.ceil(clean.length / 4));
 }
-export function tokenizeContent(text) {
+function tokenizeContent(text) {
     const stop = new Set(STOP_WORDS);
     const raw = String(text || '')
         .toLowerCase()
@@ -303,7 +303,7 @@ export function tokenizeContent(text) {
     }
     return out;
 }
-export function jaccardSimilarity(a, b) {
+function jaccardSimilarity(a, b) {
     const setA = new Set(a);
     const setB = new Set(b);
     if (setA.size === 0 && setB.size === 0)
@@ -575,12 +575,16 @@ export function auditCiteGuardSentences(responseText, evidence) {
         chunk: c,
         tokens: new Set(tokenizeContent(`${c.id} ${c.title} ${c.subject} ${c.text}`)),
     }));
+    const validChunkIds = new Set(evidence.map((c) => c.id.toLowerCase()));
     const sentences = rawSentences.map((sentence, idx) => {
-        const hasCitationMarker = /\[[^\]]{2,48}\]/.test(sentence);
+        const bracketRefs = [...sentence.matchAll(/\[([A-Za-z0-9._-]{2,48})\]/g)].map((m) => m[1]);
+        const hasCitationMarker = bracketRefs.length > 0;
+        const hasUnknownCitationId = hasCitationMarker && bracketRefs.some((ref) => !validChunkIds.has(ref.toLowerCase()));
         const sTokens = tokenizeContent(sentence);
         let bestScore = 0;
         let bestId = '';
         let bestTitle = '';
+        let bestText = '';
         for (const item of chunkIndexes) {
             const cov = tokenCoverage(sTokens, item.tokens);
             const idMention = sentence.toLowerCase().includes(item.chunk.id.toLowerCase()) ? 0.18 : 0;
@@ -589,16 +593,25 @@ export function auditCiteGuardSentences(responseText, evidence) {
                 bestScore = score;
                 bestId = item.chunk.id;
                 bestTitle = item.chunk.title;
+                bestText = item.chunk.text;
             }
         }
         const rounded = Number(bestScore.toFixed(2));
         const lower = sentence.toLowerCase();
         const isExplicitAbstain = lower.includes('not found in') ||
             lower.includes('insufficient evidence') ||
-            lower.includes('cannot confirm') ||
-            lower.includes('omitted');
+            lower.includes('cannot confirm');
+        const claimPcts = [...sentence.matchAll(/\b\d+(?:\.\d+)?%/g)].map((m) => m[0]);
+        const bestPcts = bestText ? new Set([...bestText.matchAll(/\b\d+(?:\.\d+)?%/g)].map((m) => m[0])) : null;
+        const hasConflictingPct = Boolean(claimPcts.length > 0 && bestPcts && bestPcts.size > 0 && claimPcts.some((p) => !bestPcts.has(p)));
         let status;
-        if (isExplicitAbstain || (chunkIndexes.length > 0 && rounded >= 0.42)) {
+        if (chunkIndexes.length === 0) {
+            status = isExplicitAbstain ? 'weak' : 'abstain';
+        }
+        else if (hasUnknownCitationId || hasConflictingPct) {
+            status = 'abstain';
+        }
+        else if (isExplicitAbstain || rounded >= 0.42) {
             status = 'grounded';
         }
         else if (rounded >= 0.24 || hasCitationMarker) {
@@ -1037,9 +1050,9 @@ export function validateJsonAgainstSimpleSchema(rawJson, schemaRaw) {
     if (!schema.ok || schema.value === null || typeof schema.value !== 'object' || Array.isArray(schema.value)) {
         return {
             validJson: true,
-            schemaValid: true,
+            schemaValid: false,
             parsedOk: true,
-            issues: [],
+            issues: [{ path: '$schema', message: 'Schema is not a valid JSON object.' }],
         };
     }
     validateSchemaNode('$', data.value, schema.value, issues);

@@ -257,11 +257,8 @@ export interface PlaygroundTemplate {
  */
 export declare const PLAYGROUND_ARXIV_PAPERS: ArxivPaperRef[];
 export declare const PLAYGROUND_MODELS: PlaygroundModelSpec[];
-export declare const THINKING_LEVEL_RANK: Record<PlaygroundThinkingLevel, number>;
 export declare const PLAYGROUND_TEMPLATES: PlaygroundTemplate[];
 export declare function estimateTokens(text: string): number;
-export declare function tokenizeContent(text: string): string[];
-export declare function jaccardSimilarity(a: readonly string[], b: readonly string[]): number;
 export declare function getModelSpec(modelId: string): PlaygroundModelSpec;
 export declare function normalizeThinkingLevelForModel(modelId: string, level: string | undefined): PlaygroundThinkingLevel;
 /**

@@ -88,13 +88,6 @@ export interface PlaygroundSnapshotInput {
 }
 export declare function cloneSnapshot(snapshot: PlaygroundSnapshotInput): PlaygroundSharedSnapshot;
 export declare function isAllowedPatchPath(path: unknown): path is string;
-export declare function validateJsonPatchOp(raw: unknown): {
-    ok: true;
-    op: JsonPatchOp;
-} | {
-    ok: false;
-    error: string;
-};
 export declare function sanitizeJsonPatchOps(rawOps: unknown): {
     ok: true;
     ops: JsonPatchOp[];

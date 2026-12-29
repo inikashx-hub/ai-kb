@@ -71,8 +71,11 @@ export function computeQuotaPressureSnapshot({ quotaSummary = null, quotaToday =
                     rpm429Counts[String(m).trim()] = c;
             }
         }
-        if (exhaustedModels.has('gemini-4-hydrogen')) {
-            todayPressure = Math.max(todayPressure, 0.92);
+        for (const m of exhaustedModels) {
+            if (/hydrogen|neon|pro|ultra|frontier/i.test(m)) {
+                todayPressure = Math.max(todayPressure, 0.92);
+                break;
+            }
         }
     }
     const peakTotal = Math.max(rollingPressure, todayPressure);

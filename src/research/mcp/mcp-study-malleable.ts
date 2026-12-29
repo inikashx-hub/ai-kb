@@ -23,32 +23,10 @@ export type StudyAnalogyDomain =
   | 'music'
   | 'software';
 
-export const STUDY_DEPTH_LEVELS: readonly StudyDepthLevel[] = [
-  'intuition',
-  'balanced',
-  'rigorous',
-];
-
-export const STUDY_ABSTRACTION_LEVELS: readonly StudyAbstractionLevel[] = [
-  'analogy',
-  'balanced',
-  'formal',
-];
-
-export const STUDY_SCAFFOLD_LEVELS: readonly StudyScaffoldLevel[] = [
-  'worked_example',
-  'hint_only',
-  'cold_recall',
-];
-
-export const STUDY_ANALOGY_DOMAINS: readonly StudyAnalogyDomain[] = [
-  'everyday',
-  'finance',
-  'cooking',
-  'sports',
-  'music',
-  'software',
-];
+export const STUDY_DEPTH_LEVELS: readonly StudyDepthLevel[] = ['intuition', 'balanced', 'rigorous'];
+export const STUDY_ABSTRACTION_LEVELS: readonly StudyAbstractionLevel[] = ['analogy', 'balanced', 'formal'];
+export const STUDY_SCAFFOLD_LEVELS: readonly StudyScaffoldLevel[] = ['worked_example', 'hint_only', 'cold_recall'];
+export const STUDY_ANALOGY_DOMAINS: readonly StudyAnalogyDomain[] = ['everyday', 'finance', 'cooking', 'sports', 'music', 'software'];
 
 export interface StudyMalleableControls {
   depth: StudyDepthLevel;
@@ -64,32 +42,10 @@ export const DEFAULT_STUDY_MALLEABLE_CONTROLS: StudyMalleableControls = {
   analogyDomain: 'everyday',
 };
 
-export const STUDY_DEPTH_LABELS: Record<StudyDepthLevel, string> = {
-  intuition: 'Intuition',
-  balanced: 'Balanced',
-  rigorous: 'Rigorous',
-};
-
-export const STUDY_ABSTRACTION_LABELS: Record<StudyAbstractionLevel, string> = {
-  analogy: 'Analogy',
-  balanced: 'Balanced',
-  formal: 'Formal',
-};
-
-export const STUDY_SCAFFOLD_LABELS: Record<StudyScaffoldLevel, string> = {
-  worked_example: 'Worked Example',
-  hint_only: 'Hint-Only',
-  cold_recall: 'Cold Recall',
-};
-
-export const STUDY_ANALOGY_DOMAIN_LABELS: Record<StudyAnalogyDomain, string> = {
-  everyday: 'Everyday',
-  finance: 'Finance',
-  cooking: 'Cooking',
-  sports: 'Sports',
-  music: 'Music',
-  software: 'Software',
-};
+const STUDY_DEPTH_LABELS: Record<StudyDepthLevel, string> = { intuition: 'Intuition', balanced: 'Balanced', rigorous: 'Rigorous' };
+const STUDY_ABSTRACTION_LABELS: Record<StudyAbstractionLevel, string> = { analogy: 'Analogy', balanced: 'Balanced', formal: 'Formal' };
+const STUDY_SCAFFOLD_LABELS: Record<StudyScaffoldLevel, string> = { worked_example: 'Worked Example', hint_only: 'Hint-Only', cold_recall: 'Cold Recall' };
+const STUDY_ANALOGY_DOMAIN_LABELS: Record<StudyAnalogyDomain, string> = { everyday: 'Everyday', finance: 'Finance', cooking: 'Cooking', sports: 'Sports', music: 'Music', software: 'Software' };
 
 export interface StudyMalleableDiffEntry {
   key: keyof StudyMalleableControls;
@@ -156,107 +112,51 @@ export function cloneMalleableControls(
   return sanitizeMalleableControls(controls, DEFAULT_STUDY_MALLEABLE_CONTROLS);
 }
 
+const normOpt = <T extends string>(raw: unknown, allowed: readonly T[], fb: T, underscores = false): T => {
+  const s = String(raw ?? '').trim().toLowerCase();
+  const norm = (underscores ? s.replace(/[\s-]+/g, '_') : s) as T;
+  return allowed.includes(norm) ? norm : fb;
+};
+
 export function sanitizeMalleableControls(
   raw: unknown,
   fallback: Partial<StudyMalleableControls> = DEFAULT_STUDY_MALLEABLE_CONTROLS
 ): StudyMalleableControls {
-  const baseDepth =
-    fallback.depth && STUDY_DEPTH_LEVELS.includes(fallback.depth)
-      ? fallback.depth
-      : DEFAULT_STUDY_MALLEABLE_CONTROLS.depth;
-  const baseAbs =
-    fallback.abstraction && STUDY_ABSTRACTION_LEVELS.includes(fallback.abstraction)
-      ? fallback.abstraction
-      : DEFAULT_STUDY_MALLEABLE_CONTROLS.abstraction;
-  const baseScaffold =
-    fallback.scaffoldLevel && STUDY_SCAFFOLD_LEVELS.includes(fallback.scaffoldLevel)
-      ? fallback.scaffoldLevel
-      : DEFAULT_STUDY_MALLEABLE_CONTROLS.scaffoldLevel;
-  const baseDomain =
-    fallback.analogyDomain && STUDY_ANALOGY_DOMAINS.includes(fallback.analogyDomain)
-      ? fallback.analogyDomain
-      : DEFAULT_STUDY_MALLEABLE_CONTROLS.analogyDomain;
-
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    return {
-      depth: baseDepth,
-      abstraction: baseAbs,
-      scaffoldLevel: baseScaffold,
-      analogyDomain: baseDomain,
-    };
-  }
-
+  const base: StudyMalleableControls = {
+    depth: normOpt(fallback.depth, STUDY_DEPTH_LEVELS, DEFAULT_STUDY_MALLEABLE_CONTROLS.depth),
+    abstraction: normOpt(fallback.abstraction, STUDY_ABSTRACTION_LEVELS, DEFAULT_STUDY_MALLEABLE_CONTROLS.abstraction),
+    scaffoldLevel: normOpt(fallback.scaffoldLevel, STUDY_SCAFFOLD_LEVELS, DEFAULT_STUDY_MALLEABLE_CONTROLS.scaffoldLevel, true),
+    analogyDomain: normOpt(fallback.analogyDomain, STUDY_ANALOGY_DOMAINS, DEFAULT_STUDY_MALLEABLE_CONTROLS.analogyDomain),
+  };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
   const rec = raw as Record<string, unknown>;
-  const rawDepth = String(rec.depth ?? '').trim().toLowerCase() as StudyDepthLevel;
-  const rawAbs = String(rec.abstraction ?? '').trim().toLowerCase() as StudyAbstractionLevel;
-  const rawScaffold = String(rec.scaffoldLevel ?? rec.scaffold ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/[\s-]+/g, '_') as StudyScaffoldLevel;
-  const rawDomain = String(rec.analogyDomain ?? rec.domain ?? '')
-    .trim()
-    .toLowerCase() as StudyAnalogyDomain;
-
   return {
-    depth: STUDY_DEPTH_LEVELS.includes(rawDepth) ? rawDepth : baseDepth,
-    abstraction: STUDY_ABSTRACTION_LEVELS.includes(rawAbs) ? rawAbs : baseAbs,
-    scaffoldLevel: STUDY_SCAFFOLD_LEVELS.includes(rawScaffold) ? rawScaffold : baseScaffold,
-    analogyDomain: STUDY_ANALOGY_DOMAINS.includes(rawDomain) ? rawDomain : baseDomain,
+    depth: normOpt(rec.depth, STUDY_DEPTH_LEVELS, base.depth),
+    abstraction: normOpt(rec.abstraction, STUDY_ABSTRACTION_LEVELS, base.abstraction),
+    scaffoldLevel: normOpt(rec.scaffoldLevel ?? rec.scaffold, STUDY_SCAFFOLD_LEVELS, base.scaffoldLevel, true),
+    analogyDomain: normOpt(rec.analogyDomain ?? rec.domain, STUDY_ANALOGY_DOMAINS, base.analogyDomain),
   };
 }
 
-export function validateMalleableControls(
-  raw: unknown
-): { ok: boolean; errors: string[] } {
+export function validateMalleableControls(raw: unknown): { ok: boolean; errors: string[] } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, errors: ['malleableControls must be an object.'] };
   }
   const rec = raw as Record<string, unknown>;
   const errors: string[] = [];
-
-  if (rec.depth !== undefined && !STUDY_DEPTH_LEVELS.includes(String(rec.depth) as StudyDepthLevel)) {
-    errors.push(
-      `malleableControls.depth "${String(rec.depth)}" is invalid. Allowed: ${STUDY_DEPTH_LEVELS.join(', ')}.`
-    );
-  }
-  if (
-    rec.abstraction !== undefined &&
-    !STUDY_ABSTRACTION_LEVELS.includes(String(rec.abstraction) as StudyAbstractionLevel)
-  ) {
-    errors.push(
-      `malleableControls.abstraction "${String(rec.abstraction)}" is invalid. Allowed: ${STUDY_ABSTRACTION_LEVELS.join(', ')}.`
-    );
-  }
-  if (
-    rec.scaffoldLevel !== undefined &&
-    !STUDY_SCAFFOLD_LEVELS.includes(String(rec.scaffoldLevel) as StudyScaffoldLevel)
-  ) {
-    errors.push(
-      `malleableControls.scaffoldLevel "${String(rec.scaffoldLevel)}" is invalid. Allowed: ${STUDY_SCAFFOLD_LEVELS.join(', ')}.`
-    );
-  }
-  if (
-    rec.analogyDomain !== undefined &&
-    !STUDY_ANALOGY_DOMAINS.includes(String(rec.analogyDomain) as StudyAnalogyDomain)
-  ) {
-    errors.push(
-      `malleableControls.analogyDomain "${String(rec.analogyDomain)}" is invalid. Allowed: ${STUDY_ANALOGY_DOMAINS.join(', ')}.`
-    );
-  }
-
+  const check = (label: string, val: unknown, allowed: readonly string[], underscores = false) => {
+    if (val === undefined) return;
+    const s = String(val).trim().toLowerCase();
+    const norm = underscores ? s.replace(/[\s-]+/g, '_') : s;
+    if (!allowed.includes(norm)) {
+      errors.push(`malleableControls.${label} "${String(val)}" is invalid. Allowed: ${allowed.join(', ')}.`);
+    }
+  };
+  check('depth', rec.depth, STUDY_DEPTH_LEVELS);
+  check('abstraction', rec.abstraction, STUDY_ABSTRACTION_LEVELS);
+  check('scaffoldLevel', rec.scaffoldLevel !== undefined ? rec.scaffoldLevel : rec.scaffold, STUDY_SCAFFOLD_LEVELS, true);
+  check('analogyDomain', rec.analogyDomain !== undefined ? rec.analogyDomain : rec.domain, STUDY_ANALOGY_DOMAINS);
   return { ok: errors.length === 0, errors };
-}
-
-export function isMalleableControlsEqual(
-  a: StudyMalleableControls,
-  b: StudyMalleableControls
-): boolean {
-  return (
-    a.depth === b.depth &&
-    a.abstraction === b.abstraction &&
-    a.scaffoldLevel === b.scaffoldLevel &&
-    a.analogyDomain === b.analogyDomain
-  );
 }
 
 export function diffMalleableControls(
@@ -367,9 +267,12 @@ const SPATIAL_LOGIC_ANALOGY_TEMPLATES: Record<StudyAnalogyDomain, string[]> = {
 
 function isSpatialOrLogicPuzzleTopic(topic: string, conceptLabel: string): boolean {
   const combined = `${topic} ${conceptLabel}`.toLowerCase();
+  if (/\b(?:seating|circular\s+table|floor\s+puzzle|vacant\s+floor|linear\s+arrangement|puzzle|box\s+stack|scheduling\s+puzzle|blood\s+relation|syllogism|arrangement)\b/.test(combined)) {
+    return true;
+  }
   const isPctOrRate = /percent|%|discount|markup|compound|interest|margin|cagr|ratio|mixture|alligation|revenue|profit|loss|npa/.test(combined);
   if (isPctOrRate) return false;
-  return /seat|circular|floor|vacant|schedul|puzzle|facing|clockwise|linear|box|stack|grid|blood\s+relation|syllogism|ranking|order|arrangement|calendar/.test(combined);
+  return /seat|circular|floor|vacant|schedul|facing|clockwise|linear|box|stack|grid|ranking|order|calendar/.test(combined);
 }
 
 export function buildMalleableAnalogy(
@@ -388,11 +291,12 @@ export function buildMalleableAnalogy(
 }
 
 const FRAMING_MARKER = ' || ';
+const FRAMING_SUFFIX_RE = / \|\| (?:Intuition view:|Intuition \+ Formal notation|Formal derivation|Rigorous focus|Quick intuition:|Formal notation|Worked example|Cold recall check:|Hint-only \(rigorous\):|Formal step invariant:|Formal cue:|(?:Everyday|Finance|Cooking|Sports|Music|Software) cue:|Rigorous cue:|Pause and recall |Walk through one concrete )/i;
 
 function stripFramingSuffix(text: string): string {
-  const idx = text.indexOf(FRAMING_MARKER);
-  if (idx >= 0) {
-    return text.slice(0, idx).trim();
+  const m = FRAMING_SUFFIX_RE.exec(text);
+  if (m && m.index >= 0) {
+    return text.slice(0, m.index).trim();
   }
   return text.trim();
 }
@@ -506,7 +410,7 @@ export function adaptStepDetail(
   return cleanText(core, 320);
 }
 
-export function adaptSlideNarration(
+function adaptSlideNarration(
   rawNarration: string,
   controls: StudyMalleableControls,
   conceptLabel: string

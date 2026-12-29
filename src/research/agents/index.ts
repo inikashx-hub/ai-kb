@@ -43,8 +43,18 @@ export * from './proactivity-evpi.js';
 export * from './proactivity-friction-queues.js';
 export * from './proactivity-signals.js';
 export * from './proactivity-triage.js';
-export * from './router-r1-cscr.js';
 export {
+  CSCR_ROUTER_VERSION,
+  CSCR_DIM,
+  STEP_ROLES,
+  DEFAULT_MODEL_CONTRASTIVE_PROTOTYPES,
+  DEFAULT_CSCR_CONFIG,
+  l2Normalize,
+  cosineSimilarity,
+  inspectLastTurnToolSignals,
+  classifyRoundStepRole,
+  encodeStepPromptContrastive,
+  createCscrRouter,
   PILOT_ROUTER_VERSION,
   PILOT_CONTEXT_DIM,
   type PilotArmDefinition,
@@ -52,11 +62,12 @@ export {
   DEFAULT_PILOT_CONFIG,
   shermanMorrisonRankOneUpdate,
   solveLinearSystem,
+  invertSpdMatrix,
   normalizeModelTierInfo,
   estimateLexicalQueryHardness,
   extractRoutingContextVector,
   createPilotBanditRouter,
-} from './pilot-bandit-router.js';
+} from './cascade-routers.js';
 export {
   type AcRouterFeedbackEntry,
   type PartialTrajectorySignals,
@@ -75,5 +86,4 @@ export {
   createAcRouterFeedbackLog,
   evaluatePartialTrajectoryEscalation,
 } from './provider-escalation.js';
-export { invertSpdMatrix } from './cascade-routers.js';
 

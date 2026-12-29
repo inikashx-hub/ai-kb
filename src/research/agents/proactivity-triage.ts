@@ -21,7 +21,7 @@ import {
 
 export const TIER1_TRIAGE_MODEL = 'gemini-3.5-flash-lite';
 export const TIER1_TRIAGE_THINKING_LEVEL = 'LOW';
-export const TIER1_TRIAGE_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash'];
+const TIER1_TRIAGE_FALLBACK_MODELS = ['gemini-3.8-flash', 'gemini-3.6-flash'];
 export const ZERO_LLM_WAKE_GATE_TIER = 'zero_llm_wake_gate';
 
 export function buildTier1EventTriagePayload(event: any = {}, intentions: any[] = [], _opts: any = {}) {
@@ -60,22 +60,22 @@ export function buildTier1EventTriagePayload(event: any = {}, intentions: any[] 
     .join('\n');
 
   const responseSchema = {
-    type: 'OBJECT',
+    type: 'object',
     properties: {
-      verdict: { type: 'STRING' },
-      urgency: { type: 'STRING' },
-      suggestedRole: { type: 'STRING' },
-      expectedUtility: { type: 'NUMBER' },
-      confidence: { type: 'NUMBER' },
-      reason: { type: 'STRING' },
+      verdict: { type: 'string' },
+      urgency: { type: 'string' },
+      suggestedRole: { type: 'string' },
+      expectedUtility: { type: 'number' },
+      confidence: { type: 'number' },
+      reason: { type: 'string' },
       entities: {
-        type: 'ARRAY',
+        type: 'array',
         items: {
-          type: 'OBJECT',
+          type: 'object',
           properties: {
-            kind: { type: 'STRING' },
-            name: { type: 'STRING' },
-            relation: { type: 'STRING' },
+            kind: { type: 'string' },
+            name: { type: 'string' },
+            relation: { type: 'string' },
           },
           required: ['kind', 'name'],
         },
@@ -141,7 +141,10 @@ export function parseTier1EventTriageResult(raw: any = null) {
   };
 }
 
-function buildHeuristicFallbackTriage(event: any = {}) {
+function buildHeuristicFallbackTriage(
+  event: any = {},
+  meta: { triageError?: string; failedAttempts?: number; fallbackReason?: string } = {}
+) {
   const ev = event && typeof event === 'object' ? event : {};
   const urg = String(ev.urgency || 'normal').toLowerCase();
   const baseUtil = Number(ev.expectedUtility);
@@ -159,16 +162,25 @@ function buildHeuristicFallbackTriage(event: any = {}) {
         : ev.sourceKind === 'gmail_alert' || ev.sourceKind === 'calendar_change'
           ? 'synthesizer'
           : 'coordinator';
+  const triageError = String(meta.triageError || '').trim();
+  const failedAttempts = Math.max(0, Number(meta.failedAttempts) || 0);
+  const fallbackReason = String(meta.fallbackReason || (triageError ? 'cascade_error' : 'no_keys')).trim();
   return {
     verdict: escalate ? 'ESCALATE' : 'LOG_ONLY',
     urgency: urg,
     suggestedRole,
     expectedUtility,
     confidence: 0.72,
-    reason: 'Deterministic fallback triage (no live Tier-1 model response).',
+    reason: triageError
+      ? `Deterministic fallback triage after Tier-1 error: ${triageError.slice(0, 140)}`
+      : 'Deterministic fallback triage (no live Tier-1 model response).',
     entities: [] as any[],
     triageTier: 'heuristic_fallback',
     triageModel: '',
+    fallbackUsed: true,
+    fallbackReason,
+    failedAttempts,
+    ...(triageError ? { triageError } : {}),
   };
 }
 
@@ -179,6 +191,8 @@ export async function runTier1TriageWithCascade({
   cooldownTracker = null,
   callGeminiFn = null,
   fetchImpl = (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init),
+  timeoutMs = 25_000,
+  signal = null,
   nowMs = Date.now(),
 }: any = {}) {
   const keyList = Array.isArray(keys) ? keys.filter(Boolean) : [];
@@ -199,12 +213,13 @@ export async function runTier1TriageWithCascade({
   });
 
   if (!attempts.length) {
-    return buildHeuristicFallbackTriage(event);
+    return buildHeuristicFallbackTriage(event, { fallbackReason: 'no_available_attempts' });
   }
 
   const payload = buildTier1EventTriagePayload(event, intentions);
   const failedKeyIndices = new Set<number>();
-  const defaultCallGemini = async ({ model, apiKey, prompt, responseSchema, thinkingLevel, isVertexExpress }: any) => {
+  const boundedTimeoutMs = Math.max(1, Number.isFinite(Number(timeoutMs)) ? Math.trunc(Number(timeoutMs)) : 25_000);
+  const defaultCallGemini = async ({ model, apiKey, prompt, responseSchema, thinkingLevel, isVertexExpress, callSignal }: any) => {
     const endpoint = isVertexExpress
       ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`
       : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -222,6 +237,7 @@ export async function runTier1TriageWithCascade({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      ...(callSignal ? { signal: callSignal } : {}),
     });
     const data: any = await resp.json().catch(() => ({}));
     if (!resp.ok) {
@@ -236,17 +252,45 @@ export async function runTier1TriageWithCascade({
 
   const caller = typeof callGeminiFn === 'function' ? callGeminiFn : defaultCallGemini;
   let pos = 0;
+  let failedAttempts = 0;
+  let lastErrorMsg = '';
   while (pos >= 0 && pos < attempts.length) {
+    if (signal?.aborted) {
+      failedAttempts += 1;
+      lastErrorMsg = 'Tier-1 triage aborted by caller';
+      break;
+    }
     const step = attempts[pos];
+    const ac = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onCallerAbort = () => ac.abort();
+    if (signal && typeof signal.addEventListener === 'function') {
+      signal.addEventListener('abort', onCallerAbort, { once: true });
+    }
     try {
-      const res = await caller({
-        model: step.model,
-        apiKey: step.apiKey,
-        prompt: payload.prompt,
-        responseSchema: payload.responseSchema,
-        thinkingLevel: step.model === TIER1_TRIAGE_MODEL ? TIER1_TRIAGE_THINKING_LEVEL : 'LOW',
-        isVertexExpress: isVertexExpressKey(step.apiKey),
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          ac.abort();
+          const err: any = new Error(`Tier-1 triage timed out after ${boundedTimeoutMs}ms`);
+          err.name = 'TimeoutError';
+          reject(err);
+        }, boundedTimeoutMs);
       });
+      const res = await Promise.race([
+        Promise.resolve().then(() =>
+          caller({
+            model: step.model,
+            apiKey: step.apiKey,
+            prompt: payload.prompt,
+            responseSchema: payload.responseSchema,
+            thinkingLevel: step.model === TIER1_TRIAGE_MODEL ? TIER1_TRIAGE_THINKING_LEVEL : 'LOW',
+            isVertexExpress: isVertexExpressKey(step.apiKey),
+            signal: ac.signal,
+            callSignal: ac.signal,
+          })
+        ),
+        timeoutPromise,
+      ]);
       const parsed = parseTier1EventTriageResult(res?.text ?? res);
       if (parsed) {
         if (typeof tracker.markSuccess === 'function') tracker.markSuccess(step.idx);
@@ -259,16 +303,28 @@ export async function runTier1TriageWithCascade({
       }
       throw new Error('Malformed Tier-1 triage JSON response');
     } catch (err) {
+      failedAttempts += 1;
+      const errStatus = (err as any)?.status ? `HTTP ${(err as any).status}: ` : '';
+      lastErrorMsg = `${errStatus}${err instanceof Error ? err.message : String(err)}`.slice(0, 220);
       if (typeof tracker.recordFailure === 'function') {
         tracker.recordFailure(step, err, attempts.slice(pos + 1), failedKeyIndices);
       }
       const nextPos = findNextCascadeIndex(attempts, pos, err, failedKeyIndices);
       if (nextPos <= pos) break;
       pos = nextPos;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signal && typeof signal.removeEventListener === 'function') {
+        signal.removeEventListener('abort', onCallerAbort);
+      }
     }
   }
 
-  return buildHeuristicFallbackTriage(event);
+  return buildHeuristicFallbackTriage(event, {
+    triageError: lastErrorMsg || 'All Tier-1 triage attempts failed',
+    failedAttempts,
+    fallbackReason: 'cascade_error',
+  });
 }
 
 const WAKE_GATE_STOPWORDS = new Set([
@@ -309,17 +365,20 @@ export function encodeEventSignalAtom(event: any = {}, { nowMs = Date.now() }: a
   const sourceKind = String(ev.sourceKind || 'webhook_event').trim().toLowerCase() || 'webhook_event';
   const actor = cleanGateActor(meta.from || ev.from || ev.actor || '', ev.sourceId || ev.slotId || sourceKind);
 
-  const rawTitle = String(ev.title || 'Workspace Event').trim();
-  const rawSummary = String(ev.summary || '').trim();
+  const rawTitle = String(ev.title || 'Workspace Event').replace(/<!--[\s\S]*?-->/g, ' ').trim();
+  const rawSummary = String(ev.summary || '').replace(/<!--[\s\S]*?-->/g, ' ').trim();
   const fullText = `${ev.subject || ''} ${rawTitle} ${rawSummary} ${(Array.isArray(ev.topicTags) ? ev.topicTags.join(' ') : '')}`.trim();
   const status = String(meta.status || '').trim().toLowerCase();
+
+  const isNegatedExamNotice =
+    /\b(?:exam\s+(?:date|update|schedule)\s+(?:nahi|nahin|not|unchanged|same)|koi\s+(?:official\s+)?exam\s+update\s+nahi)\b/i.test(fullText);
 
   let verb = 'observed';
   if (status === 'cancelled' || /\b(cancell?ed|canceled|removed|deleted|revoked)\b/i.test(fullText)) {
     verb = 'cancelled';
   } else if (/\b(reschedul\w*|postpon\w*|shifted|delayed)\b/i.test(fullText)) {
     verb = 'rescheduled';
-  } else if (ev.urgency === 'urgent' || /\b(admit\s+card|exam\s+date|cutoff|result|scorecard|interview|deadline|urgent|warning)\b/i.test(fullText)) {
+  } else if (ev.urgency === 'urgent' || (!isNegatedExamNotice && /\b(admit\s+card|exam\s+date|cutoff|result|scorecard|interview|deadline|urgent|warning)\b/i.test(fullText))) {
     verb = 'alerted';
   } else if (/\b(drop(?:ped)?|dip(?:ped)?|declin\w*|fail(?:ed)?|error|regression|missed|expir\w*)\b/i.test(fullText)) {
     verb = 'dropped';
@@ -341,7 +400,8 @@ export function encodeEventSignalAtom(event: any = {}, { nowMs = Date.now() }: a
   const timestamp = Math.trunc(Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : nowMs);
 
   const tokens = extractGateTokens(`${ev.subject || ''} ${object} ${rawSummary} ${(Array.isArray(ev.topicTags) ? ev.topicTags.join(' ') : '')}`);
-  const isNoiseLike = NOISE_SIGNAL_RE.test(`${actor} ${fullText}`) && !EXAM_OR_CRITICAL_SIGNAL_RE.test(fullText) && ev.urgency !== 'urgent';
+  const isCriticalSignal = !isNegatedExamNotice && EXAM_OR_CRITICAL_SIGNAL_RE.test(fullText);
+  const isNoiseLike = NOISE_SIGNAL_RE.test(`${actor} ${fullText}`) && !isCriticalSignal && ev.urgency !== 'urgent';
 
   return {
     actor,

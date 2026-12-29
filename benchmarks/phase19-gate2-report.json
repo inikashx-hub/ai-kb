@@ -1,0 +1,125 @@
+{
+  "phase": 19,
+  "gate": 2,
+  "generatedAt": "2026-12-28T22:14:20Z",
+  "status": "PASS",
+  "openP0": 0,
+  "openP1": 0,
+  "openP2": 0,
+  "scope": {
+    "deletedModules": [],
+    "deletedLoc": 0,
+    "activeModules": [
+      "src/research/studio/playground-core.ts",
+      "src/research/studio/playground-mcp-web.ts",
+      "src/research/studio/playground-patch.ts",
+      "src/research/studio/playground-dimsteer.ts",
+      "src/research/studio/playground-drive-bridge.ts",
+      "src/research/studio/playground-retire.ts",
+      "src/research/mcp/mcp-study-pedagogy.ts",
+      "src/research/mcp/mcp-study-malleable.ts",
+      "src/research/data/search/curriculum.ts",
+      "src/research/data/search/knowledge-tracing.ts"
+    ],
+    "canonicalRuntimePathsPatched": [
+      "src/server/routes/playground.ts",
+      "src/web/features/playground/drive-bridge.ts",
+      "src/web/features/playground/render-panels.ts",
+      "src/web/features/playground/runners-and-events.ts",
+      "src/web/features/playground/state.ts",
+      "src/web/features/playground/sync-state.ts"
+    ],
+    "moduleMetricsAfterGate2": {
+      "playground-core": { "loc": 1519, "valueExports": 19 },
+      "playground-mcp-web": { "loc": 1021, "valueExports": 17 },
+      "playground-patch": { "loc": 1086, "valueExports": 11 },
+      "playground-dimsteer": { "loc": 521, "valueExports": 11 },
+      "playground-drive-bridge": { "loc": 786, "valueExports": 28 },
+      "playground-retire": { "loc": 301, "valueExports": 9 },
+      "mcp-study-pedagogy": { "loc": 1191, "valueExports": 17 },
+      "mcp-study-malleable": { "loc": 590, "valueExports": 14 },
+      "curriculum": { "loc": 499, "valueExports": 13 },
+      "knowledge-tracing": { "loc": 1858, "valueExports": 6 }
+    }
+  },
+  "gate1BugsClosed": [],
+  "gate2FixesClosed": [
+    {
+      "id": "G2-P0-1",
+      "severity": "P0",
+      "location": "src/research/studio/playground-drive-bridge.ts",
+      "symbol": "detectDriveConflict / sanitizeBridgeFilename / serializePlaygroundRunToMarkdown",
+      "summary": "Reconciled the canonical Drive bridge with the live Playground UI contract and removed phantom imports from src/web/features/playground/*.ts (0/3 phantom imports remaining). Closed stale-overwrite bypass where detectDriveConflict ignored the UI { linkedDoc, remoteHeadRevisionId, remoteContentHash } object overload, stripped path traversal (../, \\, null bytes) in filenames, and stripped CR/LF control characters from YAML frontmatter scalars."
+    },
+    {
+      "id": "G2-P0-2",
+      "severity": "P0",
+      "location": "src/server/routes/playground.ts & src/web/features/playground/sync-state.ts",
+      "symbol": "sanitizeSyncSteering / sanitizeSyncHistory / applyDuetTaskModule / applyMcpWebSingleToolRequest",
+      "summary": "Validated inspector tab IDs against an explicit allowlist before mutating state.activeInspectorTab, and sanitized untrusted steering/patchHistory payloads on POST /api/playground/mcp-web/sync."
+    },
+    {
+      "id": "G2-P1-1",
+      "severity": "P1",
+      "location": "src/research/studio/playground-drive-bridge.ts",
+      "symbol": "checkDuplicateDraft / mergeDriveMarkdownThreeWay / classifyDriveItem / parseReplayComment",
+      "summary": "Eliminated runtime TypeErrors when the UI called checkDuplicateDraft(opts), mergeDriveMarkdownThreeWay({ base, local, remote }), classifyDriveItem(item, config, folder), and queue helpers with queueId/targetFileName/DiffLine.type. Handled malformed <!-- ai-kb-replay:... --> JSON with an explicit warning and null fallback instead of throwing."
+    },
+    {
+      "id": "G2-P1-2",
+      "severity": "P1",
+      "location": "src/research/studio/playground-patch.ts",
+      "symbol": "replayPatchLog",
+      "summary": "Guarded replayPatchLog against null or corrupted persisted entries missing an ops array so corrupt local storage entries skip cleanly instead of crashing Playground hydration."
+    },
+    {
+      "id": "G2-P1-3",
+      "severity": "P1",
+      "location": "src/server/routes/playground.ts",
+      "symbol": "/api/playground/evaluate / enterStreamVersion / leaveStreamVersion / isStreamSuperseded",
+      "summary": "Fixed /api/playground/evaluate so malformed JSON or missing axes returns HTTP 502 immediately without falling through to secondary keys. Fixed RETIRE concurrency/ordering race using per-branch inFlight Sets + maxVersion trackers so a slow v1 remains rejected (409 or SSE revoked) even if fast v2 completes first. Normalized thinking_level across /agent-patch, /evaluate, and /rewrite."
+    },
+    {
+      "id": "G2-P1-4",
+      "severity": "P1",
+      "location": "src/server/routes/playground.ts & src/web/features/playground/{render-panels,runners-and-events,drive-bridge}.ts",
+      "symbol": "computeCachePrefixKey callers",
+      "summary": "Passed model, evidenceVersions, and evidenceContents into computeCachePrefixKey across /api/playground/run-stream and UI prefix callers so model switches and revised evidence chunks invalidate stale prefix keys deterministically."
+    },
+    {
+      "id": "G2-P2-1",
+      "severity": "P2",
+      "location": "src/server/routes/playground.ts",
+      "symbol": "callWithTimeoutAndAbort / streamVersionTrackers",
+      "summary": "Added bounded request timeouts (default 25000ms, configurable via registerPlaygroundRoutes options) and AbortController req/res close wiring across /run, /run-stream (including each SSE next() step), /evaluate, /rewrite, and /agent-patch, plus bounded streamVersionTrackers eviction (MAX_STREAM_TRACKED_BRANCHES = 256)."
+    }
+  ],
+  "simplifyExportsNarrowed": {
+    "count": 10,
+    "items": [
+      "src/research/studio/playground-core.ts: THINKING_LEVEL_RANK",
+      "src/research/studio/playground-core.ts: tokenizeContent",
+      "src/research/studio/playground-core.ts: jaccardSimilarity",
+      "src/research/studio/playground-mcp-web.ts: MCP_WEB_PROTOCOL_VERSION",
+      "src/research/studio/playground-mcp-web.ts: MCP_WEB_ACTIONS",
+      "src/research/studio/playground-patch.ts: validateJsonPatchOp",
+      "src/research/studio/playground-dimsteer.ts: buildDimSteerDirectives",
+      "src/research/mcp/mcp-study-pedagogy.ts: STUDY_SYMBOL_ROLES",
+      "src/research/mcp/mcp-study-pedagogy.ts: stageToHintTier",
+      "src/research/data/search/knowledge-tracing.ts: DEFAULT_SBI_PREREQUISITE_EDGES"
+    ],
+    "note": "Count corrected to 10 individual symbols unexported across 6 modules."
+  },
+  "verification": {
+    "testFile": "scripts/audit-phase19-gate2.test.ts",
+    "phase19Gate2Tests": "3/3 passed",
+    "phase19DirectAndGate1Tests": "69/69 passed (66 across 10 direct unit suites + 3 Gate-1 lib tests)",
+    "searchCoreTests": "47/47 passed (tests/search-core.test.mjs)",
+    "totalTestsPassed": 119,
+    "build": "npm run build succeeded",
+    "tscAndBoundaries": "tsconfig.research.json, tsconfig.server.json, tsconfig.web.json, check-syntax.mjs, check-boundaries.mjs all passed (0/3 legacy phantom imports in src/web)"
+  },
+  "preExistingOutOfScopeNotes": [
+    "quality-ratchet reports silentReturnCatch: 56 > baseline 55 (+1) and topSingletons: 115 > baseline 108 (+7) from pre-existing files/audit scripts (0 silentReturnCatch or topSingletons regressions in any Phase-19 module or wired Playground file)."
+  ]
+}

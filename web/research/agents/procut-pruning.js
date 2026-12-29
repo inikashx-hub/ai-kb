@@ -7,10 +7,11 @@
  * CaMeL `$cap_var_*`, Fides IFC `declassify_run_artifact`, HITL notes, and
  * tool schema enums/required fields).
  */
+import { sha256HexSync } from '../security/primitives.js';
 export const PRO_CUT_VERSION = 1;
 const SAFETY_INVARIANT_RE = /<\/?\s*(?:standing-rules|standing_rules|progent-policy|camel-policy|rac-lineage|security-policy)\b|never auto-send|without explicit user approval|hitl-gated|requires user approval|security\s*&\s*data boundaries|camel external data isolation|\$cap_var_|typedpayload|fides information-flow control|declassify_run_artifact|net_egress|progent|rac lineage|dlp/i;
 const FILLER_PHRASE_RE = /\b(?:friendly|polite|welcoming|encouraging|supportive|housekeeping tips|study habits|in order to provide|most helpful comprehensive|double check all formatting|stylistic nuances|stay organized|easy to skim|general productivity advice|feel free to remind|optional additional)\b/i;
-export function estimatePromptTokens(text = '') {
+function estimatePromptTokens(text = '') {
     const clean = String(text || '');
     if (!clean)
         return 0;
@@ -46,26 +47,9 @@ function createMulberry32(seed = 1337) {
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
 }
-function fnv1a64Hex(str, seedOffset = 0) {
-    let h1 = (0x811c9dc5 + seedOffset) >>> 0;
-    let h2 = (0x9e3779b9 ^ seedOffset) >>> 0;
-    for (let i = 0; i < str.length; i += 1) {
-        const c = str.charCodeAt(i);
-        h1 ^= c;
-        h1 = Math.imul(h1, 0x01000193) >>> 0;
-        h2 ^= c + (i & 0xff);
-        h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
-    }
-    return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
-}
 function computeManifestDigest64(payload) {
     const raw = JSON.stringify(payload ?? {});
-    return [
-        fnv1a64Hex(raw, 0x11),
-        fnv1a64Hex(raw, 0x29),
-        fnv1a64Hex(raw, 0x47),
-        fnv1a64Hex(raw, 0x73),
-    ].join('');
+    return sha256HexSync(raw);
 }
 export function decomposeStaticPromptBlocks(promptText = '', { targetId = 'static' } = {}) {
     const raw = String(promptText || '').trim();
@@ -320,7 +304,8 @@ export function pruneStaticSystemPrompt({ promptText = '', targetId = 'static', 
         monteCarloSamples,
         seed,
     });
-    const targetRatio = Math.max(0, Math.min(0.9, Number(targetReductionRatio) || 0.6));
+    const rawTargetRatio = Number(targetReductionRatio);
+    const targetRatio = Math.max(0, Math.min(0.9, Number.isFinite(rawTargetRatio) ? rawTargetRatio : 0.6));
     const removable = blocks
         .filter((b) => !b.hardProtected)
         .sort((a, b) => {
@@ -337,6 +322,8 @@ export function pruneStaticSystemPrompt({ promptText = '', targetId = 'static', 
     const prunedIds = new Set();
     let removedTokens = 0;
     for (const blk of removable) {
+        if (targetRatio <= 0)
+            break;
         const attr = attrMap.get(blk.id);
         const util = attr?.marginalUtility ?? 0;
         const ratioSoFar = originalTokens > 0 ? removedTokens / originalTokens : 0;

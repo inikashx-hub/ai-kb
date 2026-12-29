@@ -46,47 +46,15 @@ export interface RetireTelemetrySummary {
     inheritedPrefixHits: number;
     medianTtftMs: number;
 }
-/**
- * Deterministic 32-bit FNV-1a hex fingerprint of the static CacheWeaver prefix
- * (system instruction, structured JSON flag/schema, and ordered evidence IDs).
- * Volatile prompt suffix edits intentionally do NOT alter this key.
- */
-/**
- * Issues a new monotonic execution version on `branchId`.
- * Any still-streaming prior version on that branch is immediately revoked.
- * If the static prefix matches the branch's last valid prefix, `prefixWarm` is true.
- */
-/**
- * Checks whether an incoming stream chunk holds valid write authority.
- * Stale/revoked chunks are rejected and counted in `staleDrops`.
- */
-/**
- * Revokes write authority for the active streaming version on `branchId`.
- * When `invalidatePrefix` is true (e.g., static prefix/evidence changed), the
- * cached prefix key for that branch is cleared so the next run marks cold.
- */
-/**
- * Revokes all in-flight streams across Branch A and B when shared prompt or
- * static prefix inputs change mid-generation.
- */
-
-/**
- * RETIRE Versioned Execution & Write-Authority state machine for interruptible
- * Playground streaming (arXiv:2610.01160 — "Serving a Revisable World").
- *
- * Separates resource ownership from write authority: every stream run holds a
- * monotonic `versionId`. When a user edits instructions or starts a new run
- * mid-stream, obsolete versions immediately lose write authority while the
- * static CacheWeaver prefix key stays eligible for successor inheritance.
- *
- * Pure zero-dependency module: browser- and server-safe.
- */
 const MAX_HISTORY = 24;
 export interface ComputeCachePrefixParams {
+    model?: string;
     systemInstruction?: string;
     structuredOutput?: boolean;
     jsonSchemaText?: string;
     evidenceIds: string[];
+    evidenceVersions?: string[];
+    evidenceContents?: string[];
 }
 export function createRetireState(): RetireState {
     return {
@@ -101,15 +69,19 @@ export function createRetireState(): RetireState {
 }
 /**
  * Deterministic 32-bit FNV-1a hex fingerprint of the static CacheWeaver prefix
- * (system instruction, structured JSON flag/schema, and ordered evidence IDs).
+ * (model, system instruction, structured JSON flag/schema, evidence IDs, and
+ * optional evidence versions/contents).
  * Volatile prompt suffix edits intentionally do NOT alter this key.
  */
 export function computeCachePrefixKey(params: ComputeCachePrefixParams): string {
     const canonical = JSON.stringify({
+        mdl: String(params.model || '').trim(),
         sys: String(params.systemInstruction || '').trim(),
         so: Boolean(params.structuredOutput),
         sc: params.structuredOutput ? String(params.jsonSchemaText || '').trim() : '',
         ev: params.evidenceIds.map((id) => String(id).trim()),
+        evv: Array.isArray(params.evidenceVersions) ? params.evidenceVersions.map((v) => String(v || '').trim()) : [],
+        evc: Array.isArray(params.evidenceContents) ? params.evidenceContents.map((c) => String(c || '').trim()) : [],
     });
     let hash = 0x811c9dc5;
     for (let i = 0; i < canonical.length; i += 1) {

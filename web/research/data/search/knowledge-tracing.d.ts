@@ -162,32 +162,6 @@ export interface BuildKnowledgeTracingInput {
     includeDefaultPrereqs?: boolean;
     nowMs?: number;
 }
-/**
- * Parse `core/Weak Areas & Mistake Radar.md` (distill.py format) plus optional
- * `mentor-profile.md` `[TRACK | ...]` tags into normalized KT topic records.
- */
-/**
- * Compute CPF (arXiv:2404.12127) + KARL (arXiv:2402.12291) personalized forgetting
- * and prerequisite propagation across the topic graph.
- */
-/**
- * Evaluate how strongly a search query touches weak, decaying, high-confidence-error,
- * or prerequisite-penalized topics in the learner's Knowledge Tracing graph.
- */
-/**
- * Compute bounded per-hit reranking boost factor for `rerankAndPruneWebHits`.
- * Untrusted SEO or injection-flagged hits are NEVER boosted.
- */
-/**
- * Rank topics for proactive `web_watch_delta` refreshes using KARL retention decay,
- * `Conf: High` hypercorrection urgency, and CPF downstream prerequisite blast radius.
- */
-export declare const DEFAULT_SBI_PREREQUISITE_EDGES: {
-    from: string;
-    to: string;
-    weight: number;
-    reason: string;
-}[];
 export declare function canonicalizeKtTopicKey(subject: string, topic: string): string;
 /**
  * Parse `core/Weak Areas & Mistake Radar.md` (distill.py format) plus optional

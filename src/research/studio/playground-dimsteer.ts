@@ -62,25 +62,6 @@ export interface CompiledDimSteerPromptResult {
     activeDirectives: string[];
     promptDiff: WordDiffSegment[];
 }
-/**
- * Deterministic axis measurement from text (no model activations required).
- */
-/**
- * Computes compact token-level LCS diff between two texts, coalescing adjacent same/del/add spans.
- */
-/**
- * Deterministically compiles the active prompt + DimSteer slider targets + PEEM 9-axis rubric
- * into an updated structured prompt in one click, along with a word-level prompt diff.
- */
-
-/**
- * DimSteer UX Adaptation — Diff-Backed Authoring Axis Sliders & PEEM Prompt Compiler.
- * Combines continuous authoring sliders (Conciseness, Citation Strictness, Trap Depth, Formality),
- * deterministic lexical Branch A vs. B diffing + per-axis output calibration, and one-click
- * PEEM-backed prompt compilation without needing open-weight activations.
- *
- * Pure zero-dependency module: zero node:* imports, browser- and server-safe.
- */
 import { auditCiteGuardSentences, estimateTokens, evaluatePeemHeuristic } from './playground-core.js';
 import type { CiteGuardReport, EvidenceChunk, PeemReport } from './playground-core.js';
 export const DEFAULT_DIMSTEER_AXES: DimSteerAxisValues = {
@@ -123,72 +104,9 @@ export const DIMSTEER_AXIS_SPECS: DimSteerAxisSpec[] = [
         description: 'Shifts register from approachable tutor voice to crisp, academic examination prose.',
     },
 ];
-const TRAP_LEXICON = [
-    'trap',
-    'edge',
-    'exception',
-    'warning',
-    'caveat',
-    'mistake',
-    'distractor',
-    'pitfall',
-    'insufficient',
-    'contrast',
-    'versus',
-    'unlike',
-    'rather',
-    'never',
-    'always',
-    'unless',
-    'boundary',
-    'constraint',
-    'zero',
-    'negative',
-];
-const INFORMAL_CUES = [
-    "don't",
-    "can't",
-    "won't",
-    "isn't",
-    "aren't",
-    "it's",
-    "that's",
-    "you'll",
-    "we'll",
-    'lets',
-    "let's",
-    'kinda',
-    'pretty',
-    'basically',
-    'just',
-    'hey',
-    'okay',
-    'cool',
-    'quick',
-    'stuff',
-];
-const FORMAL_CUES = [
-    'therefore',
-    'consequently',
-    'moreover',
-    'furthermore',
-    'nevertheless',
-    'specifically',
-    'complement',
-    'comparative',
-    'expression',
-    'criterion',
-    'criteria',
-    'rigorous',
-    'sufficient',
-    'insufficient',
-    'conclude',
-    'distinguish',
-    'explicitly',
-    'omitted',
-    'whereas',
-    'respectively',
-];
+const TRAP_LEXICON = ['trap', 'edge', 'exception', 'warning', 'caveat', 'mistake', 'distractor', 'pitfall', 'insufficient', 'contrast', 'versus', 'unlike', 'rather', 'never', 'always', 'unless', 'boundary', 'constraint', 'zero', 'negative'];
+const INFORMAL_CUES = ["don't", "can't", "won't", "isn't", "aren't", "it's", "that's", "you'll", "we'll", 'lets', "let's", 'kinda', 'pretty', 'basically', 'just', 'hey', 'okay', 'cool', 'quick', 'stuff'];
+const FORMAL_CUES = ['therefore', 'consequently', 'moreover', 'furthermore', 'nevertheless', 'specifically', 'complement', 'comparative', 'expression', 'criterion', 'criteria', 'rigorous', 'sufficient', 'insufficient', 'conclude', 'distinguish', 'explicitly', 'omitted', 'whereas', 'respectively'];
 const COMPACT_BLOCK_START = '[DimSteer Calibration]';
 const COMPACT_BLOCK_END = '[/DimSteer Calibration]';
 let cachedLexiconSets: { trap: Set<string>; informal: Set<string>; formal: Set<string> } | null = null;
@@ -265,9 +183,13 @@ export function measureOutputAxes(outputText: string, chunks: EvidenceChunk[], p
     const conciseness = clampAxisValue(lengthScore - sentencePenalty);
     // 2. Citation Strictness: blends CiteGuard grounded percentage and explicit [source_id] marker density.
     const citeReport = precomputedCiteReport ?? auditCiteGuardSentences(text, chunks);
-    const explicitCitations = (text.match(/\[[A-Za-z0-9._-]{2,64}\]/g) || []).length;
+    const validChunkIds = new Set(chunks.map((c) => c.id.toLowerCase()));
+    const rawRefs = [...text.matchAll(/\[([A-Za-z0-9._-]{2,64})\]/g)].map((m) => m[1]);
+    const explicitCitations = validChunkIds.size > 0
+        ? rawRefs.filter((id) => validChunkIds.has(id.toLowerCase())).length
+        : 0;
     const citeDensity = Math.min(100, (explicitCitations / Math.max(1, sentences.length)) * 85);
-    const hasAbstainClause = /\b(?:not found|omitted|unsupported|unverified|no evidence)\b/i.test(text) ? 10 : 0;
+    const hasAbstainClause = /\b(?:not found in|insufficient evidence|cannot confirm|no evidence)\b/i.test(text) ? 10 : 0;
     const citationStrictness = clampAxisValue(citeReport.groundedPct * 0.55 + citeDensity * 0.38 + hasAbstainClause);
     // 3. Trap Depth & 4. Formality: single pass with O(1) Set lookups.
     const { trap, formal, informal } = getLexiconSets();
@@ -421,12 +343,12 @@ export function stripDimSteerBlock(prompt: string): string {
         return src.trim();
     const endIdx = src.indexOf(COMPACT_BLOCK_END, startIdx);
     if (endIdx === -1)
-        return src.slice(0, startIdx).trim();
+        return src.trim();
     const before = src.slice(0, startIdx).trim();
     const after = src.slice(endIdx + COMPACT_BLOCK_END.length).trim();
     return [before, after].filter(Boolean).join('\n\n').trim();
 }
-export function buildDimSteerDirectives(axes: Partial<DimSteerAxisValues> | undefined, report?: PeemReport): string[] {
+function buildDimSteerDirectives(axes: Partial<DimSteerAxisValues> | undefined, report?: PeemReport): string[] {
     const norm = normalizeDimSteerAxes(axes);
     const directives: string[] = [];
     if (norm.conciseness >= 65) {

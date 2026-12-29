@@ -1,7 +1,7 @@
 import { PLAYGROUND_ARXIV_PAPERS, PLAYGROUND_MODELS, PLAYGROUND_TEMPLATES, analyzeThinkingTrajectory, auditCiteGuardSentences, buildCacheSafeBlockLayout, computeStedSimilarity, estimateTokens, evaluateGroundedCacheGates, evaluatePeemHeuristic, exportInteractionsSdkCode, filterContextConformal, getModelSpec, normalizeThinkingLevelForModel, orderEvidenceCacheWeaver, validateJsonAgainstSimpleSchema, type PlaygroundModelId } from "../../../research/studio/playground-core.js";
 import { applyJsonPatchWithLog, cloneSnapshot, createSnapshotDiffOps, replayPatchLog, revertPatchEntry, summarizePatchOps, type JsonPatchOpKind } from "../../../research/studio/playground-patch.js";
 import { authorizeChunkWrite, completeExecutionVersion, computeCachePrefixKey, createRetireState, failExecutionVersion, issueExecutionVersion, revokeBranchVersion, revokeStreamsOnRevision, summarizeRetireTelemetry, } from "../../../research/studio/playground-retire.js";
-import { DEFAULT_DRIVE_BRIDGE_CONFIG, buildBridgeFilename, buildDriveBridgeSnapshotOps, checkDuplicateDraft, classifyDriveItem, computeNormalizedContentHash, detectDriveConflict, diffMarkdownLines, enqueueDraftEntry, mergeDriveMarkdownThreeWay, normalizeDriveBridgeConfig, parseDriveMarkdownToPlayground, removeQueueEntry, serializePlaygroundRunToMarkdown, updateQueueEntry, } from "../../../lib/playground-drive-bridge.mjs";
+import { DEFAULT_PLAYGROUND_DRIVE_CONFIG, normalizeDriveBridgeConfig, } from "../../../research/studio/playground-drive-bridge.js";
 import { buildWorkspaceTokenHeader, connectWorkspaceSlot, getWorkspaceSlotStatuses, markLocalSlotExpired, subscribeWorkspaceAuthChanges, } from "../../../research/workspace/firebase-workspace-auth.js";
 import { MCP_WEB_SINGLE_TOOL_NAME, buildBidirectionalContextBlock, buildMcpWebBridgeSnippet, computeDuetSteeringSummary, createDuetContextLoop, dismissDuetModule, executeMcpWebToolCall, mapDimSteerAxisToDuetKind, recordDuetSignal, registerMcpDuetModule, sanitizeDuetContextLoop, synthesizeDuetModules, type DuetContextLoopState, type DuetSignalKind } from "../../../research/studio/playground-mcp-web.js";
 import { DEFAULT_DIMSTEER_AXES, DIMSTEER_AXIS_SPECS, compileDimSteerPeemPrompt, countActiveAxisSteers, describeAxisState, diffPlaygroundBranches, normalizeDimSteerAxes, } from "../../../research/studio/playground-dimsteer.js";
@@ -241,7 +241,7 @@ export interface PlaygroundDriveLinkedDoc {
 }
 
 export interface PlaygroundDriveDiffLine {
-    kind: "same" | "add" | "del";
+    type: "same" | "add" | "del";
     line: string;
 }
 
@@ -470,7 +470,7 @@ export const state: PlaygroundState = {
         { op: "replace", path: "/branchB/thinkingLevel", value: "low" },
     ], null, 2),
     rawPatchBaseRev: "",
-    driveConfig: normalizeDriveBridgeConfig(DEFAULT_DRIVE_BRIDGE_CONFIG) as PlaygroundDriveConfig,
+    driveConfig: normalizeDriveBridgeConfig(DEFAULT_PLAYGROUND_DRIVE_CONFIG) as PlaygroundDriveConfig,
     driveItems: [],
     driveFolders: [],
     driveQueue: [],

@@ -22,7 +22,6 @@ export declare const SYMBOL_COLOR_PALETTE: Record<StudyColorToken, {
     label: string;
 }>;
 export type StudySymbolRole = 'baseline' | 'rate' | 'intermediate' | 'output' | 'cross_term' | 'parameter' | 'variable';
-export declare const STUDY_SYMBOL_ROLES: readonly StudySymbolRole[];
 export interface StudySymbolLedgerEntry {
     id: string;
     symbol: string;
@@ -149,7 +148,6 @@ export declare function detectMisconceptionTag(input: {
     hintTier?: number;
 }): StudyMisconceptionTag;
 export declare function hintTierToStage(hintTier: number): StudyScaffoldingStage;
-export declare function stageToHintTier(stage: StudyScaffoldingStage): number;
 export declare function scrubAnswerLeak(text: string, question?: StudyPedagogyQuestionContext): string;
 export declare function buildScaffoldingPromptForStage(input: {
     stage: StudyScaffoldingStage;

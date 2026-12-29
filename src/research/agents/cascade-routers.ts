@@ -1385,7 +1385,7 @@ export function inspectLastTurnToolSignals(activeContents: RoutingTurnLike[] = [
 
     if (
       isErr &&
-      /(schema|invalid argument|invalid args|required parameter|missing field|json|parse error|syntaxerror|typeerror|unexpected token|must be|validation|unknown field|progent|invalid path)/i.test(
+      /(schema|invalid argument|invalid args|required parameter|missing field|json|parse error|syntaxerror|typeerror|unexpected token|must be|validation|unknown field|invalid path)/i.test(
         errText
       )
     ) {
@@ -1491,7 +1491,7 @@ export function classifyRoundStepRole({
 
   const isCodingIntent =
     diag.hasCodeExecOrPatch ||
-    /\b(implement|refactor|write code|patch|debug|fix bug|function|typescript|python|sql|endpoint|compile|unit test)\b/i.test(
+    /\b(implement|refactor|write code|patch|debug|fix bug|(?:write|define|js|ts|python|helper|callback|async)\s+function|typescript|python|sql|endpoint|compile|unit test)\b/i.test(
       qLower
     );
   if (isCodingIntent && (cleanRound === 0 || diag.hasCodeExecOrPatch)) {

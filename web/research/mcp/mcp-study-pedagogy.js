@@ -31,7 +31,7 @@ export const SYMBOL_COLOR_PALETTE = {
     teal: { hex: '#14b8a6', label: 'Teal' },
     rose: { hex: '#f43f5e', label: 'Rose' },
 };
-export const STUDY_SYMBOL_ROLES = [
+const STUDY_SYMBOL_ROLES = [
     'baseline',
     'rate',
     'intermediate',
@@ -677,10 +677,10 @@ export function detectMisconceptionTag(input) {
     const chosenOpt = (input.options || []).find(o => sanitizeSymId(o.id) === chosenId);
     const label = cleanPedStr(chosenOpt?.label || '', 200).toLowerCase();
     const prompt = cleanPedStr(input.prompt || '', 260).toLowerCase();
-    if (/no net change|cancel|returns? to 100|exact same value|unchanged|0%/.test(label)) {
+    if (/no net change|cancel|returns? to 100|exact same value|unchanged|(?<!\d)0%/.test(label)) {
         return 'additive_cancellation_fallacy';
     }
-    if (/original base|initial base|same base|ignores? intermediate/.test(label) || /discount|markup/.test(prompt)) {
+    if (/original base|initial base|same base|ignores? intermediate/.test(label) || (/discount|markup/.test(prompt) && /\b(?:net|effective|overall|final)\b/.test(prompt))) {
         if (/double|twice|larger|gain/.test(label)) {
             return 'sign_or_direction_inversion';
         }
@@ -713,7 +713,7 @@ export function hintTierToStage(hintTier) {
         return 'faded_worked_example';
     return 'full_reveal';
 }
-export function stageToHintTier(stage) {
+function stageToHintTier(stage) {
     switch (stage) {
         case 'socratic_question':
             return 1;
@@ -740,7 +740,7 @@ export function scrubAnswerLeak(text, question) {
     if (question?.correctOptionId) {
         const escapedId = escapeRegExp(question.correctOptionId.trim());
         if (escapedId) {
-            const reOpt = new RegExp(`\\boption\\s+["']?${escapedId}["']?(?!['’]s)\\b`, 'gi');
+            const reOpt = new RegExp(`\\boption\\s+["']?${escapedId}["']?(?!['’]s)\\b|\\(${escapedId}\\)`, 'gi');
             out = out.replace(reOpt, 'the target option');
             const reChoice = new RegExp(`\\b(?:choice|correct\\s+(?:answer|choice)|answer(?:\\s+is|\\s*:)|pick(?:ing)?)\\s+["']?${escapedId}["']?(?!['’]s)\\b`, 'gi');
             out = out.replace(reChoice, 'the target choice');
@@ -748,21 +748,22 @@ export function scrubAnswerLeak(text, question) {
         const correctOpt = question.options.find(o => o.id.toLowerCase() === question.correctOptionId.toLowerCase());
         if (correctOpt) {
             const normLabel = normalizeMinus(correctOpt.label.trim());
-            if (normLabel.length >= 4) {
+            if (normLabel.length >= 2) {
                 out = out.replace(new RegExp(escapeRegExp(normLabel), 'gi'), '[target expression]');
             }
-            // Also scrub specific distinctive answer tokens (decimals, % values, comma-formatted ints, multi-word slot tags)
+            // Also scrub specific distinctive answer tokens (including 2-digit rupee/option answers like ₹80 or 80)
             const tokenMatches = normLabel.match(/-?\d{1,3}(?:,\d{3})*(?:\.\d+)?(?:\s*(?:%|pp|L))?|-?\d+(?:\.\d+)?(?:\s*(?:%|pp|L))?|\b(?:seat|floor|vacant)\s*:?\s*\d+\b/gi) || [];
             for (const rawTok of tokenMatches) {
                 const tok = rawTok.trim();
-                // Skip tiny plain integers like "1", "2", "10" unless they carry a unit or decimal or decimal-comma
-                const isGenericSmallInt = /^\d{1,2}$/.test(tok);
-                if (isGenericSmallInt || tok.length < 2)
+                // Skip only single-digit plain integers ("1", "2") when label is not purely that number/currency
+                const isPureAnswerInt = /^(?:₹|rs\.?\s*|\$)?\s*-?\d+(?:\.\d+)?\s*(?:%|pp|l)?$/i.test(normLabel);
+                const isGenericTinyInt = !isPureAnswerInt && /^\d{1,2}$/.test(tok);
+                if (isGenericTinyInt || (tok.length < 2 && !isPureAnswerInt))
                     continue;
                 // Also strip comma-less variant (e.g. 4,320 -> 4320)
                 const variants = new Set([tok, tok.replace(/,/g, '')]);
                 for (const v of variants) {
-                    if (v.length >= 2) {
+                    if (v.length >= 2 || isPureAnswerInt) {
                         out = out.replace(new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(v)}(?![A-Za-z0-9])`, 'gi'), '[ ? ]');
                     }
                 }

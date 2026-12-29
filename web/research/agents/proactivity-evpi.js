@@ -36,7 +36,7 @@ export function assessQueryClarificationEvpi({ queryText = '', topicScope = '', 
     // Explicit constraint / specificity signals (when present, the user already told us how to run)
     const hasFileOrUrl = /(?:[a-z0-9_-]+\.[a-z]{1,6}\b|https?:\/\/|src\/|web\/|server\/|["'`][^"'`]{3,}["'`])/i.test(bodyQuery);
     const hasNumericScope = /\b\d+\s*(?:questions?|mcqs?|drills?|examples?|steps?|days?|hours?|items?|minutes?|sets?|%)\b/i.test(bodyQuery);
-    const hasExplicitModeOrFormat = /\b(?:prelims|mains|step-by-step|step by step|table|matrix|json|markdown|cheat\s*sheet|flashcards?|formula\s*sheet|diagnos(?:e|is)|audit|hotfix|root\s*cause|unit\s*test|only|vs\.?|versus)\b/i.test(bodyQuery);
+    const hasExplicitModeOrFormat = /\b(?:prelims|mains|step-by-step|step by step|table|matrix|json|markdown|cheat\s*sheet|flashcards?|formula\s*sheet|diagnos(?:e|is)|audit|hotfix|root\s*cause|unit\s*test|only\s+(?:mcqs?|hints?|formulas?|table|matrix|json|code|brief|summary|steps?)|vs\.?|versus)\b/i.test(bodyQuery);
     const hasSpecificActionTarget = /\b(?:explain|solve|calculate|compute|prove|derive|translate|convert|list)\s+(?:the|how|why|what)\b/i.test(bodyQuery) &&
         wordCount >= 7;
     let specificityReduction = 0;

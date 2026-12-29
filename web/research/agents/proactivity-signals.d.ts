@@ -135,5 +135,4 @@ export declare function mergeServerStudyState({ telemetry, trackerRadar, schedul
     scheduleDigestEvents: any;
     mergedAtMs: any;
 };
-export declare const mergeServerDomainState: typeof mergeServerStudyState;
 //# sourceMappingURL=proactivity-signals.d.ts.map

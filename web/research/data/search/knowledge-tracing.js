@@ -25,7 +25,7 @@
 // escalation (mode: "deep" + round-2 residual search), rerankAndPruneWebHits
 // priority multipliers, and proactive web_watch_delta refresh scheduling.
 // Runtime-agnostic pure TypeScript (zero node:* imports, zero DOM APIs, zero `any`).
-export const DEFAULT_SBI_PREREQUISITE_EDGES = [
+const DEFAULT_SBI_PREREQUISITE_EDGES = [
     // Quant chains
     {
         from: "quant::percent-change-base",
@@ -602,17 +602,24 @@ function matchCompiledPattern(hayNorm, pat) {
         return false;
     if (!hayNorm.includes(pat.pNorm))
         return false;
-    if (pat.isMultiWord || pat.hasPercent)
-        return true;
-    return pat.regex ? pat.regex.test(hayNorm) : false;
+    if (pat.regex)
+        return pat.regex.test(hayNorm);
+    const esc = pat.pNorm.replace(ESCAPE_REGEX_RE, "\\$&");
+    const lead = /^[a-z0-9]/.test(pat.pNorm) ? "\\b" : "(?<![a-z0-9])";
+    const trail = /[a-z0-9]$/.test(pat.pNorm) ? "\\b" : "(?![a-z0-9])";
+    return new RegExp(`${lead}${esc}${trail}`).test(hayNorm);
 }
 function hasNormalizedPhrase(hayNorm, pNorm) {
     if (!pNorm || hayNorm.length < pNorm.length)
         return false;
     if (!hayNorm.includes(pNorm))
         return false;
-    if (pNorm.includes(" ") || pNorm.includes("%"))
-        return true;
+    if (pNorm.includes(" ") || pNorm.includes("%")) {
+        const esc = pNorm.replace(ESCAPE_REGEX_RE, "\\$&");
+        const lead = /^[a-z0-9]/.test(pNorm) ? "\\b" : "(?<![a-z0-9])";
+        const trail = /[a-z0-9]$/.test(pNorm) ? "\\b" : "(?![a-z0-9])";
+        return new RegExp(`${lead}${esc}${trail}`).test(hayNorm);
+    }
     return getCachedPhraseRegex(pNorm).test(hayNorm);
 }
 function inferVolatility(subject, topic, preNormSubject) {
@@ -1207,7 +1214,7 @@ export function buildKnowledgeTracingState(input = {}) {
         const outEdges = outgoing.get(key) || [];
         const affected = outEdges
             .map(e => e.to)
-            .filter(toKey => nodesByKey.has(toKey) || outEdges.length > 0);
+            .filter(toKey => nodesByKey.has(toKey));
         node.dependentTopicsAffected = Array.from(new Set(affected));
         // CaRe-KT continuity: high when a node bridges active weak prerequisites & successors
         const inCount = node.triggeredByPrereqs.length;
@@ -1502,15 +1509,22 @@ export function scoreHitKnowledgeTracingBoost(hitText, ktStateOrProfile, options
     if (isProfile && !ktStateOrProfile.matched)
         return neutral;
     const candidateTopics = isProfile
-        ? ktStateOrProfile.matchedTopics.map(t => ({
-            topicKey: t.topicKey,
-            topic: t.topic,
-            aliases: [normText(t.topic).replace(/[-/]+/g, " ").trim(), ...tokenizeSignificant(t.topic)],
-            confusablePair: t.confusablePair,
-            effectiveUrgency: t.effectiveUrgency,
-            highConfCount: t.highConfCount,
-            prerequisitePenalty: t.prerequisitePenalty,
-        }))
+        ? ktStateOrProfile.matchedTopics.map(t => {
+            const canonDef = CANONICAL_ALIAS_BY_KEY.get(t.topicKey);
+            const topicPhrase = normText(t.topic).replace(/[-/]+/g, " ").trim();
+            const aliases = canonDef
+                ? Array.from(new Set([topicPhrase, ...canonDef.normalizedAliases].filter(Boolean)))
+                : (topicPhrase ? [topicPhrase] : []);
+            return {
+                topicKey: t.topicKey,
+                topic: t.topic,
+                aliases,
+                confusablePair: t.confusablePair,
+                effectiveUrgency: t.effectiveUrgency,
+                highConfCount: t.highConfCount,
+                prerequisitePenalty: t.prerequisitePenalty,
+            };
+        })
         : ktStateOrProfile.topics.map(t => ({
             topicKey: t.topicKey,
             topic: t.topic,

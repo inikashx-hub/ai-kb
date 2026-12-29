@@ -26,10 +26,6 @@ export interface StudyMalleableControls {
     analogyDomain: StudyAnalogyDomain;
 }
 export declare const DEFAULT_STUDY_MALLEABLE_CONTROLS: StudyMalleableControls;
-export declare const STUDY_DEPTH_LABELS: Record<StudyDepthLevel, string>;
-export declare const STUDY_ABSTRACTION_LABELS: Record<StudyAbstractionLevel, string>;
-export declare const STUDY_SCAFFOLD_LABELS: Record<StudyScaffoldLevel, string>;
-export declare const STUDY_ANALOGY_DOMAIN_LABELS: Record<StudyAnalogyDomain, string>;
 export interface StudyMalleableDiffEntry {
     key: keyof StudyMalleableControls;
     before: string;
@@ -84,13 +80,11 @@ export declare function validateMalleableControls(raw: unknown): {
     ok: boolean;
     errors: string[];
 };
-export declare function isMalleableControlsEqual(a: StudyMalleableControls, b: StudyMalleableControls): boolean;
 export declare function diffMalleableControls(prev: StudyMalleableControls, next: StudyMalleableControls): StudyMalleableDiffEntry[];
 export declare function formatMalleableSummary(controls: StudyMalleableControls): string;
 export declare function buildMalleableAnalogy(domain: StudyAnalogyDomain, topic: string, conceptLabel: string, index: number): string;
 export declare function adaptExplainerBody(rawBody: string, controls: StudyMalleableControls, formula?: string): string;
 export declare function adaptStepDetail(rawDetail: string, controls: StudyMalleableControls, formula?: string): string;
-export declare function adaptSlideNarration(rawNarration: string, controls: StudyMalleableControls, conceptLabel: string): string;
 export declare function buildMalleablePatchOps(input: {
     topic: string;
     concepts: StudyMalleableConceptLike[];

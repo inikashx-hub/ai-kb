@@ -1040,7 +1040,7 @@ export function inspectLastTurnToolSignals(activeContents = []) {
         if (isErr)
             lastTurnHadError = true;
         if (isErr &&
-            /(schema|invalid argument|invalid args|required parameter|missing field|json|parse error|syntaxerror|typeerror|unexpected token|must be|validation|unknown field|progent|invalid path)/i.test(errText)) {
+            /(schema|invalid argument|invalid args|required parameter|missing field|json|parse error|syntaxerror|typeerror|unexpected token|must be|validation|unknown field|invalid path)/i.test(errText)) {
             hasSchemaOrValidationErr = true;
         }
         else if (isErr) {
@@ -1118,7 +1118,7 @@ export function classifyRoundStepRole({ round = 0, activeContents = [], traceSte
         };
     }
     const isCodingIntent = diag.hasCodeExecOrPatch ||
-        /\b(implement|refactor|write code|patch|debug|fix bug|function|typescript|python|sql|endpoint|compile|unit test)\b/i.test(qLower);
+        /\b(implement|refactor|write code|patch|debug|fix bug|(?:write|define|js|ts|python|helper|callback|async)\s+function|typescript|python|sql|endpoint|compile|unit test)\b/i.test(qLower);
     if (isCodingIntent && (cleanRound === 0 || diag.hasCodeExecOrPatch)) {
         return {
             stepRole: STEP_ROLES.CODE_SYNTHESIS,

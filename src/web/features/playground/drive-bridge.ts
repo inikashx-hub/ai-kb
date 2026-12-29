@@ -1,7 +1,7 @@
 import { PLAYGROUND_ARXIV_PAPERS, PLAYGROUND_MODELS, PLAYGROUND_TEMPLATES, analyzeThinkingTrajectory, auditCiteGuardSentences, buildCacheSafeBlockLayout, computeStedSimilarity, estimateTokens, evaluateGroundedCacheGates, evaluatePeemHeuristic, exportInteractionsSdkCode, filterContextConformal, getModelSpec, normalizeThinkingLevelForModel, orderEvidenceCacheWeaver, validateJsonAgainstSimpleSchema, } from "../../../research/studio/playground-core.js";
 import { applyJsonPatchWithLog, cloneSnapshot, createSnapshotDiffOps, replayPatchLog, revertPatchEntry, summarizePatchOps, } from "../../../research/studio/playground-patch.js";
 import { authorizeChunkWrite, completeExecutionVersion, computeCachePrefixKey, createRetireState, failExecutionVersion, issueExecutionVersion, revokeBranchVersion, revokeStreamsOnRevision, summarizeRetireTelemetry, } from "../../../research/studio/playground-retire.js";
-import { DEFAULT_DRIVE_BRIDGE_CONFIG, buildBridgeFilename, buildDriveBridgeSnapshotOps, checkDuplicateDraft, classifyDriveItem, computeNormalizedContentHash, detectDriveConflict, diffMarkdownLines, enqueueDraftEntry, mergeDriveMarkdownThreeWay, normalizeDriveBridgeConfig, parseDriveMarkdownToPlayground, removeQueueEntry, serializePlaygroundRunToMarkdown, updateQueueEntry, } from "../../../lib/playground-drive-bridge.mjs";
+import { buildBridgeFilename, buildDriveBridgeSnapshotOps, checkDuplicateDraft, classifyDriveItem, computeNormalizedContentHash, detectDriveConflict, diffMarkdownLines, enqueueDraftEntry, mergeDriveMarkdownThreeWay, normalizeDriveBridgeConfig, parseDriveMarkdownToPlayground, removeQueueEntry, serializePlaygroundRunToMarkdown, updateQueueEntry, } from "../../../research/studio/playground-drive-bridge.js";
 import { buildWorkspaceTokenHeader, connectWorkspaceSlot, getWorkspaceSlotStatuses, markLocalSlotExpired, subscribeWorkspaceAuthChanges, } from "../../../research/workspace/firebase-workspace-auth.js";
 import { MCP_WEB_SINGLE_TOOL_NAME, buildBidirectionalContextBlock, buildMcpWebBridgeSnippet, computeDuetSteeringSummary, createDuetContextLoop, dismissDuetModule, executeMcpWebToolCall, mapDimSteerAxisToDuetKind, recordDuetSignal, registerMcpDuetModule, sanitizeDuetContextLoop, synthesizeDuetModules, } from "../../../research/studio/playground-mcp-web.js";
 import { DEFAULT_DIMSTEER_AXES, DIMSTEER_AXIS_SPECS, compileDimSteerPeemPrompt, countActiveAxisSteers, describeAxisState, diffPlaygroundBranches, normalizeDimSteerAxes, } from "../../../research/studio/playground-dimsteer.js";
@@ -194,7 +194,7 @@ export async function connectDriveAccount() {
         if (connected?.slot) {
             state.driveConfig = normalizeDriveBridgeConfig({
                 ...state.driveConfig,
-                workspaceSlot: connected.slot,
+                workspaceSlot: String(connected.slot),
             });
             persistDriveConfig();
         }
@@ -611,10 +611,13 @@ export function queueBranchForAiKb(branchId: PlaygroundBranchId): void {
     const title = titleSeed.slice(0, 72);
     const createdAt = new Date().toISOString();
     const prefixKey = computeCachePrefixKey({
+        model: branch.model,
         systemInstruction: state.systemInstruction,
         structuredOutput: state.structuredOutput,
         jsonSchemaText: state.jsonSchemaText,
         evidenceIds: activeChunks.map((c) => c.id),
+        evidenceVersions: activeChunks.map((c) => c.sourceVersion || ""),
+        evidenceContents: activeChunks.map((c) => c.text),
     });
     const activeVer = retireState.activeByBranch[branchId];
     const markdownBody = serializePlaygroundRunToMarkdown({
@@ -1148,13 +1151,13 @@ export function renderInspectorDrive(container: HTMLElement): void {
                         secHead.appendChild(makeEl("span", `pg-drive-badge ${statusCls}`, statusText));
                         secBox.appendChild(secHead);
                         const diffLinesBox = makeEl("div", "pg-drive-diff-box");
-                        const visibleLines = sec.diffLines.filter((d) => d.kind !== "same").slice(0, 14);
+                        const visibleLines = sec.diffLines.filter((d) => d.type !== "same").slice(0, 14);
                         const linesToRender = visibleLines.length > 0 ? visibleLines : sec.diffLines.slice(0, 8);
                         for (const op of linesToRender) {
-                            const prefix = op.kind === "add" ? "+ " : op.kind === "del" ? "- " : "  ";
-                            diffLinesBox.appendChild(makeEl("div", `pg-drive-diff-line is-${op.kind}`, `${prefix}${op.line || "(blank)"}`));
+                            const prefix = op.type === "add" ? "+ " : op.type === "del" ? "- " : "  ";
+                            diffLinesBox.appendChild(makeEl("div", `pg-drive-diff-line is-${op.type}`, `${prefix}${op.line || "(blank)"}`));
                         }
-                        if (sec.diffLines.filter((d) => d.kind !== "same").length > 14) {
+                        if (sec.diffLines.filter((d) => d.type !== "same").length > 14) {
                             diffLinesBox.appendChild(makeEl("div", "pg-drive-diff-line is-same", "... more lines changed"));
                         }
                         secBox.appendChild(diffLinesBox);

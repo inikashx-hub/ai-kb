@@ -164,8 +164,7 @@ export interface McpWebToolSchema {
 }
 import type { PatchConflict, PatchLogEntry, PlaygroundSharedSnapshot } from './playground-patch.js';
 export declare const MCP_WEB_SINGLE_TOOL_NAME = "playground_mcp_web";
-export declare const MCP_WEB_PROTOCOL_VERSION = "2025-11-25";
-export declare const MCP_WEB_ACTIONS: readonly ['read_state', 'patch_state', 'queue_for_aikb', 'toggle_split', 'stop_stream', 'set_tab', 'emit_duet_module'];
+declare const MCP_WEB_ACTIONS: readonly ['read_state', 'patch_state', 'queue_for_aikb', 'toggle_split', 'stop_stream', 'set_tab', 'emit_duet_module'];
 export declare function buildMcpWebSingleToolSchema(): McpWebToolSchema;
 export declare function validateMcpWebRequest(raw: unknown): {
     ok: true;
@@ -200,4 +199,5 @@ export declare function sanitizeBidirectionalContext(raw: unknown): Bidirectiona
 export declare function buildBidirectionalContextBlock(ctx: BidirectionalEditContext | null | undefined): string;
 export declare function mapDimSteerAxisToDuetKind(axisId: string): DuetSignalKind;
 export declare function buildMcpWebBridgeSnippet(endpointUrl: string): string;
+export {};
 //# sourceMappingURL=playground-mcp-web.d.ts.map

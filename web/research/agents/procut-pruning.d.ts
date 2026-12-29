@@ -23,7 +23,6 @@ export interface ProCutAttribution {
     redundancyScore: number;
     shapleyValue: number;
 }
-export declare function estimatePromptTokens(text?: string): number;
 export declare function decomposeStaticPromptBlocks(promptText?: string, { targetId }?: {
     targetId?: string;
 }): ProCutBlock[];

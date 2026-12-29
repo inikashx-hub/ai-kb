@@ -46,15 +46,19 @@ export interface RetireTelemetrySummary {
     medianTtftMs: number;
 }
 export interface ComputeCachePrefixParams {
+    model?: string;
     systemInstruction?: string;
     structuredOutput?: boolean;
     jsonSchemaText?: string;
     evidenceIds: string[];
+    evidenceVersions?: string[];
+    evidenceContents?: string[];
 }
 export declare function createRetireState(): RetireState;
 /**
  * Deterministic 32-bit FNV-1a hex fingerprint of the static CacheWeaver prefix
- * (system instruction, structured JSON flag/schema, and ordered evidence IDs).
+ * (model, system instruction, structured JSON flag/schema, evidence IDs, and
+ * optional evidence versions/contents).
  * Volatile prompt suffix edits intentionally do NOT alter this key.
  */
 export declare function computeCachePrefixKey(params: ComputeCachePrefixParams): string;

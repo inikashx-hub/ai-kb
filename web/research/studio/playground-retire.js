@@ -46,15 +46,19 @@ export function createRetireState() {
 }
 /**
  * Deterministic 32-bit FNV-1a hex fingerprint of the static CacheWeaver prefix
- * (system instruction, structured JSON flag/schema, and ordered evidence IDs).
+ * (model, system instruction, structured JSON flag/schema, evidence IDs, and
+ * optional evidence versions/contents).
  * Volatile prompt suffix edits intentionally do NOT alter this key.
  */
 export function computeCachePrefixKey(params) {
     const canonical = JSON.stringify({
+        mdl: String(params.model || '').trim(),
         sys: String(params.systemInstruction || '').trim(),
         so: Boolean(params.structuredOutput),
         sc: params.structuredOutput ? String(params.jsonSchemaText || '').trim() : '',
         ev: params.evidenceIds.map((id) => String(id).trim()),
+        evv: Array.isArray(params.evidenceVersions) ? params.evidenceVersions.map((v) => String(v || '').trim()) : [],
+        evc: Array.isArray(params.evidenceContents) ? params.evidenceContents.map((c) => String(c || '').trim()) : [],
     });
     let hash = 0x811c9dc5;
     for (let i = 0; i < canonical.length; i += 1) {

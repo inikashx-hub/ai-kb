@@ -1,6 +1,5 @@
 export declare const TIER1_TRIAGE_MODEL = "gemini-3.5-flash-lite";
 export declare const TIER1_TRIAGE_THINKING_LEVEL = "LOW";
-export declare const TIER1_TRIAGE_FALLBACK_MODELS: string[];
 export declare const ZERO_LLM_WAKE_GATE_TIER = "zero_llm_wake_gate";
 export declare function buildTier1EventTriagePayload(event?: any, intentions?: any[], _opts?: any): {
     prompt: string;
@@ -58,7 +57,7 @@ export declare function parseTier1EventTriageResult(raw?: any): {
     reason: string;
     entities: any;
 } | null;
-export declare function runTier1TriageWithCascade({ event, intentions, keys, cooldownTracker, callGeminiFn, fetchImpl, nowMs, }?: any): Promise<{
+export declare function runTier1TriageWithCascade({ event, intentions, keys, cooldownTracker, callGeminiFn, fetchImpl, timeoutMs, signal, nowMs, }?: any): Promise<{
     verdict: string;
     urgency: string;
     suggestedRole: string;
@@ -68,6 +67,10 @@ export declare function runTier1TriageWithCascade({ event, intentions, keys, coo
     entities: any[];
     triageTier: string;
     triageModel: string;
+    fallbackUsed: boolean;
+    fallbackReason: string;
+    failedAttempts: number;
+    triageError?: string | undefined;
 } | {
     verdict: string;
     urgency: string;

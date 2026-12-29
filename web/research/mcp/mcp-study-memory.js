@@ -14,10 +14,10 @@
  *
  * Pure zero-dependency TypeScript (browser & server safe, DAG leaf module).
  */
-export const STUDY_MEMORY_EMBEDDING_DIMS = 64;
+const STUDY_MEMORY_EMBEDDING_DIMS = 64;
 export const STUDY_MEMORY_MAX_EVENTS = 240;
-export const STUDY_MEMORY_INTERFERENCE_THRESHOLD = 0.28;
-export const DEFAULT_STUDY_MEMORY_POLICY = {
+const STUDY_MEMORY_INTERFERENCE_THRESHOLD = 0.28;
+const DEFAULT_STUDY_MEMORY_POLICY = {
     semanticWeight: 0.55,
     coMistakeWeight: 0.45,
     explicitConfusionBoost: 0.22,
@@ -43,7 +43,7 @@ function cleanMemStr(val, maxLen) {
         .trim()
         .slice(0, maxLen);
 }
-export function sanitizeMemorySlug(raw, maxLen = 48) {
+function sanitizeMemorySlug(raw, maxLen = 48) {
     return String(raw ?? '')
         .trim()
         .toLowerCase()
@@ -148,10 +148,10 @@ export function cosineSimilarityVectors(a, b) {
     // Clamp raw signed hash cosine to [0, 1] similarity range
     return clamp01((dot / denom + 0.08) / 1.08);
 }
-export function conceptToEmbeddingText(c) {
+function conceptToEmbeddingText(c) {
     return [c.label, c.summary, c.formula, c.role, c.topic].filter(Boolean).join(' ');
 }
-export function findSharedConceptTokens(a, b) {
+function findSharedConceptTokens(a, b) {
     const tokA = tokenizeConceptText(conceptToEmbeddingText(a));
     const tokB = new Set(tokenizeConceptText(conceptToEmbeddingText(b)));
     return tokA.filter(t => tokB.has(t)).slice(0, 6);
@@ -183,7 +183,7 @@ export function computeConceptSemanticSimilarity(a, b) {
         sharedTokens: shared,
     };
 }
-export function canonicalPairKey(idA, idB) {
+function canonicalPairKey(idA, idB) {
     const a = sanitizeMemorySlug(idA) || 'a';
     const b = sanitizeMemorySlug(idB) || 'b';
     return a <= b ? `${a}::${b}` : `${b}::${a}`;

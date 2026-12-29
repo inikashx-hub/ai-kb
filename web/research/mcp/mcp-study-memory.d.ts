@@ -14,9 +14,7 @@
  *
  * Pure zero-dependency TypeScript (browser & server safe, DAG leaf module).
  */
-export declare const STUDY_MEMORY_EMBEDDING_DIMS = 64;
 export declare const STUDY_MEMORY_MAX_EVENTS = 240;
-export declare const STUDY_MEMORY_INTERFERENCE_THRESHOLD = 0.28;
 export interface StudyMemoryEvent {
     id: string;
     artifactId: string;
@@ -178,32 +176,12 @@ export interface StudyMemoryPolicy {
     minIntervalDays: number;
     interferenceThreshold: number;
 }
-export declare const DEFAULT_STUDY_MEMORY_POLICY: StudyMemoryPolicy;
-export declare function sanitizeMemorySlug(raw: unknown, maxLen?: number): string;
 /**
  * Compute a deterministic fixed-dimension normalized lexical + char-trigram
  * embedding vector for a concept (zero external model or network needed).
  */
 export declare function computeConceptEmbedding(text: string, dims?: number): number[];
 export declare function cosineSimilarityVectors(a: readonly number[], b: readonly number[]): number;
-export declare function conceptToEmbeddingText(c: {
-    label?: string;
-    summary?: string;
-    formula?: string;
-    role?: string;
-    topic?: string;
-}): string;
-export declare function findSharedConceptTokens(a: {
-    label?: string;
-    summary?: string;
-    formula?: string;
-    topic?: string;
-}, b: {
-    label?: string;
-    summary?: string;
-    formula?: string;
-    topic?: string;
-}): string[];
 export declare function computeConceptSemanticSimilarity(a: {
     id?: string;
     label?: string;
@@ -222,7 +200,6 @@ export declare function computeConceptSemanticSimilarity(a: {
     similarity: number;
     sharedTokens: string[];
 };
-export declare function canonicalPairKey(idA: string, idB: string): string;
 export declare function buildContrastArtifactId(conceptAId: string, conceptBId: string): string;
 export declare function normalizeMemoryEvent(input: StudyMemoryEventInput): StudyMemoryEvent;
 /**

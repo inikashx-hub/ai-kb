@@ -40,22 +40,22 @@ export const DEFAULT_STUDY_MALLEABLE_CONTROLS = {
     scaffoldLevel: 'hint_only',
     analogyDomain: 'everyday',
 };
-export const STUDY_DEPTH_LABELS = {
+const STUDY_DEPTH_LABELS = {
     intuition: 'Intuition',
     balanced: 'Balanced',
     rigorous: 'Rigorous',
 };
-export const STUDY_ABSTRACTION_LABELS = {
+const STUDY_ABSTRACTION_LABELS = {
     analogy: 'Analogy',
     balanced: 'Balanced',
     formal: 'Formal',
 };
-export const STUDY_SCAFFOLD_LABELS = {
+const STUDY_SCAFFOLD_LABELS = {
     worked_example: 'Worked Example',
     hint_only: 'Hint-Only',
     cold_recall: 'Cold Recall',
 };
-export const STUDY_ANALOGY_DOMAIN_LABELS = {
+const STUDY_ANALOGY_DOMAIN_LABELS = {
     everyday: 'Everyday',
     finance: 'Finance',
     cooking: 'Cooking',
@@ -117,28 +117,33 @@ export function validateMalleableControls(raw) {
     }
     const rec = raw;
     const errors = [];
-    if (rec.depth !== undefined && !STUDY_DEPTH_LEVELS.includes(String(rec.depth))) {
-        errors.push(`malleableControls.depth "${String(rec.depth)}" is invalid. Allowed: ${STUDY_DEPTH_LEVELS.join(', ')}.`);
+    if (rec.depth !== undefined) {
+        const normDepth = String(rec.depth).trim().toLowerCase();
+        if (!STUDY_DEPTH_LEVELS.includes(normDepth)) {
+            errors.push(`malleableControls.depth "${String(rec.depth)}" is invalid. Allowed: ${STUDY_DEPTH_LEVELS.join(', ')}.`);
+        }
     }
-    if (rec.abstraction !== undefined &&
-        !STUDY_ABSTRACTION_LEVELS.includes(String(rec.abstraction))) {
-        errors.push(`malleableControls.abstraction "${String(rec.abstraction)}" is invalid. Allowed: ${STUDY_ABSTRACTION_LEVELS.join(', ')}.`);
+    if (rec.abstraction !== undefined) {
+        const normAbs = String(rec.abstraction).trim().toLowerCase();
+        if (!STUDY_ABSTRACTION_LEVELS.includes(normAbs)) {
+            errors.push(`malleableControls.abstraction "${String(rec.abstraction)}" is invalid. Allowed: ${STUDY_ABSTRACTION_LEVELS.join(', ')}.`);
+        }
     }
-    if (rec.scaffoldLevel !== undefined &&
-        !STUDY_SCAFFOLD_LEVELS.includes(String(rec.scaffoldLevel))) {
-        errors.push(`malleableControls.scaffoldLevel "${String(rec.scaffoldLevel)}" is invalid. Allowed: ${STUDY_SCAFFOLD_LEVELS.join(', ')}.`);
+    const rawScaffoldField = rec.scaffoldLevel !== undefined ? rec.scaffoldLevel : rec.scaffold;
+    if (rawScaffoldField !== undefined) {
+        const normScaffold = String(rawScaffoldField).trim().toLowerCase().replace(/[\s-]+/g, '_');
+        if (!STUDY_SCAFFOLD_LEVELS.includes(normScaffold)) {
+            errors.push(`malleableControls.scaffoldLevel "${String(rawScaffoldField)}" is invalid. Allowed: ${STUDY_SCAFFOLD_LEVELS.join(', ')}.`);
+        }
     }
-    if (rec.analogyDomain !== undefined &&
-        !STUDY_ANALOGY_DOMAINS.includes(String(rec.analogyDomain))) {
-        errors.push(`malleableControls.analogyDomain "${String(rec.analogyDomain)}" is invalid. Allowed: ${STUDY_ANALOGY_DOMAINS.join(', ')}.`);
+    const rawDomainField = rec.analogyDomain !== undefined ? rec.analogyDomain : rec.domain;
+    if (rawDomainField !== undefined) {
+        const normDomain = String(rawDomainField).trim().toLowerCase();
+        if (!STUDY_ANALOGY_DOMAINS.includes(normDomain)) {
+            errors.push(`malleableControls.analogyDomain "${String(rawDomainField)}" is invalid. Allowed: ${STUDY_ANALOGY_DOMAINS.join(', ')}.`);
+        }
     }
     return { ok: errors.length === 0, errors };
-}
-export function isMalleableControlsEqual(a, b) {
-    return (a.depth === b.depth &&
-        a.abstraction === b.abstraction &&
-        a.scaffoldLevel === b.scaffoldLevel &&
-        a.analogyDomain === b.analogyDomain);
 }
 export function diffMalleableControls(prev, next) {
     const diffs = [];
@@ -241,10 +246,13 @@ const SPATIAL_LOGIC_ANALOGY_TEMPLATES = {
 };
 function isSpatialOrLogicPuzzleTopic(topic, conceptLabel) {
     const combined = `${topic} ${conceptLabel}`.toLowerCase();
+    if (/\b(?:seating|circular\s+table|floor\s+puzzle|vacant\s+floor|linear\s+arrangement|puzzle|box\s+stack|scheduling\s+puzzle|blood\s+relation|syllogism|arrangement)\b/.test(combined)) {
+        return true;
+    }
     const isPctOrRate = /percent|%|discount|markup|compound|interest|margin|cagr|ratio|mixture|alligation|revenue|profit|loss|npa/.test(combined);
     if (isPctOrRate)
         return false;
-    return /seat|circular|floor|vacant|schedul|puzzle|facing|clockwise|linear|box|stack|grid|blood\s+relation|syllogism|ranking|order|arrangement|calendar/.test(combined);
+    return /seat|circular|floor|vacant|schedul|facing|clockwise|linear|box|stack|grid|ranking|order|calendar/.test(combined);
 }
 export function buildMalleableAnalogy(domain, topic, conceptLabel, index) {
     const safeDomain = STUDY_ANALOGY_DOMAINS.includes(domain) ? domain : 'everyday';
@@ -256,10 +264,11 @@ export function buildMalleableAnalogy(domain, topic, conceptLabel, index) {
     return tpl.replace(/\{label\}/g, cleanLabel);
 }
 const FRAMING_MARKER = ' || ';
+const FRAMING_SUFFIX_RE = / \|\| (?:Intuition view:|Intuition \+ Formal notation|Formal derivation|Rigorous focus|Quick intuition:|Formal notation|Worked example|Cold recall check:|Hint-only \(rigorous\):|Formal step invariant:|Formal cue:|(?:Everyday|Finance|Cooking|Sports|Music|Software) cue:|Rigorous cue:|Pause and recall |Walk through one concrete )/i;
 function stripFramingSuffix(text) {
-    const idx = text.indexOf(FRAMING_MARKER);
-    if (idx >= 0) {
-        return text.slice(0, idx).trim();
+    const m = FRAMING_SUFFIX_RE.exec(text);
+    if (m && m.index >= 0) {
+        return text.slice(0, m.index).trim();
     }
     return text.trim();
 }
@@ -321,7 +330,7 @@ export function adaptStepDetail(rawDetail, controls, formula) {
     }
     return cleanText(core, 320);
 }
-export function adaptSlideNarration(rawNarration, controls, conceptLabel) {
+function adaptSlideNarration(rawNarration, controls, conceptLabel) {
     const core = stripFramingSuffix(rawNarration);
     const domainLabel = STUDY_ANALOGY_DOMAIN_LABELS[controls.analogyDomain];
     const cues = [];

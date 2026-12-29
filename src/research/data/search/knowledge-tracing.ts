@@ -163,466 +163,81 @@ export interface BuildKnowledgeTracingInput {
     includeDefaultPrereqs?: boolean;
     nowMs?: number;
 }
-/**
- * Parse `core/Weak Areas & Mistake Radar.md` (distill.py format) plus optional
- * `mentor-profile.md` `[TRACK | ...]` tags into normalized KT topic records.
- */
-/**
- * Compute CPF (arXiv:2404.12127) + KARL (arXiv:2402.12291) personalized forgetting
- * and prerequisite propagation across the topic graph.
- */
-/**
- * Evaluate how strongly a search query touches weak, decaying, high-confidence-error,
- * or prerequisite-penalized topics in the learner's Knowledge Tracing graph.
- */
-/**
- * Compute bounded per-hit reranking boost factor for `rerankAndPruneWebHits`.
- * Untrusted SEO or injection-flagged hits are NEVER boosted.
- */
-/**
- * Rank topics for proactive `web_watch_delta` refreshes using KARL retention decay,
- * `Conf: High` hypercorrection urgency, and CPF downstream prerequisite blast radius.
- */
-
 // CaRe-KT (arXiv:2611.03744) + TutorLLM (arXiv:2502.15709) + CPF (arXiv:2404.12127)
 // + KARL (arXiv:2402.12291): Knowledge-Tracing & Personalized Forgetting Engine.
-// Parses Weak Areas & Mistake Radar.md / [TRACK | ...] tags, computes per-topic
-// mastery decay + precursor-successor prerequisite penalties, drives QBAT budget
-// escalation (mode: "deep" + round-2 residual search), rerankAndPruneWebHits
-// priority multipliers, and proactive web_watch_delta refresh scheduling.
 // Runtime-agnostic pure TypeScript (zero node:* imports, zero DOM APIs, zero `any`).
-export const DEFAULT_SBI_PREREQUISITE_EDGES = [
-    // Quant chains
-    {
-        from: "quant::percent-change-base",
-        to: "quant::data-interpretation",
-        weight: 0.78,
-        reason: "DI growth/share questions rely directly on choosing the right percentage change base",
-    },
-    {
-        from: "quant::percent-change-base",
-        to: "quant::compound-interest",
-        weight: 0.72,
-        reason: "CI compounding is successive percentage change over a moving principal base",
-    },
-    {
-        from: "quant::percent-change-base",
-        to: "quant::profit-loss-discount",
-        weight: 0.65,
-        reason: "Markup, discount, and effective profit require switching between CP, MP, and SP bases",
-    },
-    {
-        from: "quant::percent-change-base",
-        to: "quant::successive-percent",
-        weight: 0.80,
-        reason: "Successive percentage rules generalize single-step percentage base change",
-    },
-    {
-        from: "quant::ratio-proportion",
-        to: "quant::data-interpretation",
-        weight: 0.66,
-        reason: "Pie/bar/caselet DI conversions depend on rapid ratio-to-share scaling",
-    },
-    {
-        from: "quant::ratio-proportion",
-        to: "quant::mixture-alligation",
-        weight: 0.74,
-        reason: "Alligation cross-differences yield inverse component ratios",
-    },
-    {
-        from: "quant::ratio-proportion",
-        to: "quant::time-work",
-        weight: 0.56,
-        reason: "Work-rate bundling uses efficiency ratios inversely proportional to time",
-    },
-    {
-        from: "quant::simple-interest",
-        to: "quant::compound-interest",
-        weight: 0.62,
-        reason: "2yr/3yr SI-CI difference identities anchor on baseline simple interest",
-    },
-    {
-        from: "quant::average",
-        to: "quant::mixture-alligation",
-        weight: 0.58,
-        reason: "Weighted average underpins alligation mean and replacement problems",
-    },
-    {
-        from: "quant::time-work",
-        to: "quant::pipes-cisterns",
-        weight: 0.76,
-        reason: "Pipes & cisterns extends time & work with signed negative outlet rates",
-    },
-    {
-        from: "quant::relative-speed",
-        to: "quant::boats-streams",
-        weight: 0.72,
-        reason: "Upstream/downstream speed is relative speed along a moving frame",
-    },
-    {
-        from: "quant::relative-speed",
-        to: "quant::trains",
-        weight: 0.68,
-        reason: "Train crossing uses relative speed over combined object lengths",
-    },
-    // Reasoning chains
-    {
-        from: "reasoning::syllogism",
-        to: "reasoning::reverse-syllogism",
-        weight: 0.74,
-        reason: "Reverse syllogism tests elimination over 'only a few' and possibility rules",
-    },
-    {
-        from: "reasoning::inequality",
-        to: "reasoning::coded-inequality",
-        weight: 0.70,
-        reason: "Coded inequalities require error-free symbol decoding and unknown-sign case splits",
-    },
-    {
-        from: "reasoning::seating-arrangement",
-        to: "reasoning::uncertain-seating-floor",
-        weight: 0.68,
-        reason: "Uncertain-slot Mains puzzles compound base fixed-slot ordering constraints",
-    },
-    // English chains
-    {
-        from: "english::subject-verb-agreement",
-        to: "english::error-spotting",
-        weight: 0.64,
-        reason: "Core agreement errors recur frequently in SBI PO error spotting items",
-    },
-    {
-        from: "english::tenses-conditionals",
-        to: "english::inversion",
-        weight: 0.62,
-        reason: "Conditional and negative-adverb inversion relies on auxiliary tense structure",
-    },
-    {
-        from: "english::quantifiers",
-        to: "english::error-spotting",
-        weight: 0.54,
-        reason: "Countable vs. uncountable quantifier traps appear in phrase replacement",
-    },
-    // GA / Banking chains
-    {
-        from: "general-awareness::policy-rates",
-        to: "general-awareness::laf-corridor-sdf",
-        weight: 0.80,
-        reason: "SDF and MSF floor/ceiling spreads are anchored to the policy Repo Rate",
-    },
-    {
-        from: "general-awareness::policy-rates",
-        to: "general-awareness::monetary-policy-inflation",
-        weight: 0.70,
-        reason: "MPC inflation targeting operates through policy rate transmission",
-    },
-    {
-        from: "general-awareness::ndtl",
-        to: "general-awareness::crr-slr",
-        weight: 0.76,
-        reason: "CRR and SLR reserve percentages are computed against NDTL",
-    },
-    {
-        from: "general-awareness::ndtl",
-        to: "general-awareness::basel-iii-crar",
-        weight: 0.52,
-        reason: "Bank balance-sheet liability and asset bases connect NDTL with capital adequacy",
-    },
-    {
-        from: "general-awareness::psl-anbc-targets",
-        to: "general-awareness::financial-inclusion-credit",
-        weight: 0.68,
-        reason: "Rural and weaker-section credit schemes map onto PSL sub-target mandates",
-    },
-    {
-        from: "general-awareness::basel-iii-crar",
-        to: "general-awareness::npa-provisioning-pca",
-        weight: 0.68,
-        reason: "CRAR erosion and CET1 thresholds trigger RBI Prompt Corrective Action",
-    },
-    {
-        from: "general-awareness::gdp-cpi-fiscal",
-        to: "general-awareness::union-budget-survey",
-        weight: 0.64,
-        reason: "Budget targets compare capex, borrowing, and deficit ratios against nominal GDP",
-    },
+const DEFAULT_SBI_PREREQUISITE_EDGES: KtPrerequisiteEdge[] = [
+    { from: "quant::percent-change-base", to: "quant::data-interpretation", weight: 0.78, reason: "DI growth/share questions rely directly on choosing the right percentage change base" },
+    { from: "quant::percent-change-base", to: "quant::compound-interest", weight: 0.72, reason: "CI compounding is successive percentage change over a moving principal base" },
+    { from: "quant::percent-change-base", to: "quant::profit-loss-discount", weight: 0.65, reason: "Markup, discount, and effective profit require switching between CP, MP, and SP bases" },
+    { from: "quant::percent-change-base", to: "quant::successive-percent", weight: 0.80, reason: "Successive percentage rules generalize single-step percentage base change" },
+    { from: "quant::ratio-proportion", to: "quant::data-interpretation", weight: 0.66, reason: "Pie/bar/caselet DI conversions depend on rapid ratio-to-share scaling" },
+    { from: "quant::ratio-proportion", to: "quant::mixture-alligation", weight: 0.74, reason: "Alligation cross-differences yield inverse component ratios" },
+    { from: "quant::ratio-proportion", to: "quant::time-work", weight: 0.56, reason: "Work-rate bundling uses efficiency ratios inversely proportional to time" },
+    { from: "quant::simple-interest", to: "quant::compound-interest", weight: 0.62, reason: "2yr/3yr SI-CI difference identities anchor on baseline simple interest" },
+    { from: "quant::average", to: "quant::mixture-alligation", weight: 0.58, reason: "Weighted average underpins alligation mean and replacement problems" },
+    { from: "quant::time-work", to: "quant::pipes-cisterns", weight: 0.76, reason: "Pipes & cisterns extends time & work with signed negative outlet rates" },
+    { from: "quant::relative-speed", to: "quant::boats-streams", weight: 0.72, reason: "Upstream/downstream speed is relative speed along a moving frame" },
+    { from: "quant::relative-speed", to: "quant::trains", weight: 0.68, reason: "Train crossing uses relative speed over combined object lengths" },
+    { from: "reasoning::syllogism", to: "reasoning::reverse-syllogism", weight: 0.74, reason: "Reverse syllogism tests elimination over 'only a few' and possibility rules" },
+    { from: "reasoning::inequality", to: "reasoning::coded-inequality", weight: 0.70, reason: "Coded inequalities require error-free symbol decoding and unknown-sign case splits" },
+    { from: "reasoning::seating-arrangement", to: "reasoning::uncertain-seating-floor", weight: 0.68, reason: "Uncertain-slot Mains puzzles compound base fixed-slot ordering constraints" },
+    { from: "english::subject-verb-agreement", to: "english::error-spotting", weight: 0.64, reason: "Core agreement errors recur frequently in SBI PO error spotting items" },
+    { from: "english::tenses-conditionals", to: "english::inversion", weight: 0.62, reason: "Conditional and negative-adverb inversion relies on auxiliary tense structure" },
+    { from: "english::quantifiers", to: "english::error-spotting", weight: 0.54, reason: "Countable vs. uncountable quantifier traps appear in phrase replacement" },
+    { from: "general-awareness::policy-rates", to: "general-awareness::laf-corridor-sdf", weight: 0.80, reason: "SDF and MSF floor/ceiling spreads are anchored to the policy Repo Rate" },
+    { from: "general-awareness::policy-rates", to: "general-awareness::monetary-policy-inflation", weight: 0.70, reason: "MPC inflation targeting operates through policy rate transmission" },
+    { from: "general-awareness::ndtl", to: "general-awareness::crr-slr", weight: 0.76, reason: "CRR and SLR reserve percentages are computed against NDTL" },
+    { from: "general-awareness::ndtl", to: "general-awareness::basel-iii-crar", weight: 0.52, reason: "Bank balance-sheet liability and asset bases connect NDTL with capital adequacy" },
+    { from: "general-awareness::psl-anbc-targets", to: "general-awareness::financial-inclusion-credit", weight: 0.68, reason: "Rural and weaker-section credit schemes map onto PSL sub-target mandates" },
+    { from: "general-awareness::basel-iii-crar", to: "general-awareness::npa-provisioning-pca", weight: 0.68, reason: "CRAR erosion and CET1 thresholds trigger RBI Prompt Corrective Action" },
+    { from: "general-awareness::gdp-cpi-fiscal", to: "general-awareness::union-budget-survey", weight: 0.64, reason: "Budget targets compare capex, borrowing, and deficit ratios against nominal GDP" },
 ];
-const CANONICAL_TOPIC_ALIASES = [
-    {
-        canonicalKey: "quant::percent-change-base",
-        subject: "quant",
-        label: "% Change Base",
-        patterns: [
-            "% change base",
-            "percent change base",
-            "percentage change base",
-            "percentage base",
-            "percent base",
-            "base change",
-            "percentage change",
-            "wrong base",
-            "denominator base",
-        ],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "quant::successive-percent",
-        subject: "quant",
-        label: "Successive %",
-        patterns: ["successive %", "successive percent", "successive percentage"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "quant::data-interpretation",
-        subject: "quant",
-        label: "Data Interpretation",
-        patterns: ["data interpretation", "di set", "di ratio", "pie chart", "bar graph", "caselet", "di"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "quant::compound-interest",
-        subject: "quant",
-        label: "Compound Interest",
-        patterns: ["compound interest", "si ci diff", "ci diff", "2yr diff", "3yr diff", "ci"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "quant::simple-interest",
-        subject: "quant",
-        label: "Simple Interest",
-        patterns: ["simple interest", "si"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "quant::profit-loss-discount",
-        subject: "quant",
-        label: "Profit & Loss / Discount",
-        patterns: ["profit loss", "profit and loss", "markup", "discount", "marked price", "effective profit"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "quant::ratio-proportion",
-        subject: "quant",
-        label: "Ratio & Proportion",
-        patterns: ["ratio proportion", "ratio and proportion", "ratio bundling", "ratio"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "quant::mixture-alligation",
-        subject: "quant",
-        label: "Mixture & Alligation",
-        patterns: ["mixture alligation", "mixture and alligation", "alligation", "mixture", "replacement"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "quant::average",
-        subject: "quant",
-        label: "Average",
-        patterns: ["average", "weighted average"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "quant::time-work",
-        subject: "quant",
-        label: "Time & Work",
-        patterns: ["time and work", "time work", "work efficiency"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "quant::pipes-cisterns",
-        subject: "quant",
-        label: "Pipes & Cisterns",
-        patterns: ["pipes and cisterns", "pipes cisterns", "cistern", "inlet outlet"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "quant::relative-speed",
-        subject: "quant",
-        label: "Relative Speed",
-        patterns: ["relative speed", "time speed distance", "tsd", "average speed"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "quant::boats-streams",
-        subject: "quant",
-        label: "Boats & Streams",
-        patterns: ["boats and streams", "boat stream", "upstream", "downstream"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "quant::trains",
-        subject: "quant",
-        label: "Trains",
-        patterns: ["trains", "train crossing", "platform length"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "reasoning::syllogism",
-        subject: "reasoning",
-        label: "Syllogism",
-        patterns: ["syllogism", "only a few", "some not", "possibility conclusion"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "reasoning::reverse-syllogism",
-        subject: "reasoning",
-        label: "Reverse Syllogism",
-        patterns: ["reverse syllogism", "coded syllogism"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "reasoning::inequality",
-        subject: "reasoning",
-        label: "Inequality",
-        patterns: ["inequality", "unknown sign", "either or"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "reasoning::coded-inequality",
-        subject: "reasoning",
-        label: "Coded Inequality",
-        patterns: ["coded inequality", "symbolic inequality"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "reasoning::seating-arrangement",
-        subject: "reasoning",
-        label: "Seating Arrangement",
-        patterns: ["seating arrangement", "fixed slot seating", "circular seating", "linear seating"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "reasoning::uncertain-seating-floor",
-        subject: "reasoning",
-        label: "Uncertain Seating / Floor",
-        patterns: ["uncertain seating", "floor puzzle", "box puzzle", "uncertain floor", "variable puzzle"],
-        volatility: "procedural",
-    },
-    {
-        canonicalKey: "english::subject-verb-agreement",
-        subject: "english",
-        label: "Subject-Verb Agreement",
-        patterns: ["subject verb agreement", "sva", "verb agreement"],
-        volatility: "conceptual",
-    },
-    {
-        canonicalKey: "english::tenses-conditionals",
-        subject: "english",
-        label: "Tenses & Conditionals",
-        patterns: ["tenses", "conditionals", "conditional clause", "past perfect"],
-        volatility: "conceptual",
-    },
-    {
-        canonicalKey: "english::inversion",
-        subject: "english",
-        label: "Inversion",
-        patterns: ["inversion", "negative adverb inversion", "hardly had", "scarcely had", "rarely"],
-        volatility: "conceptual",
-    },
-    {
-        canonicalKey: "english::quantifiers",
-        subject: "english",
-        label: "Quantifiers",
-        patterns: ["quantifier", "quantifiers", "few little", "fewer less"],
-        volatility: "conceptual",
-    },
-    {
-        canonicalKey: "english::error-spotting",
-        subject: "english",
-        label: "Error Spotting",
-        patterns: ["error spotting", "phrase replacement", "sentence correction"],
-        volatility: "conceptual",
-    },
-    {
-        canonicalKey: "general-awareness::policy-rates",
-        subject: "general-awareness",
-        label: "RBI Policy Rates (Repo / MSF / Bank Rate)",
-        patterns: ["repo rate", "policy rate", "policy rates", "msf", "marginal standing facility", "bank rate", "mpc"],
-        volatility: "volatile",
-    },
-    {
-        canonicalKey: "general-awareness::laf-corridor-sdf",
-        subject: "general-awareness",
-        label: "LAF Corridor: SDF vs Reverse Repo",
-        patterns: ["sdf", "standing deposit facility", "reverse repo", "laf corridor", "sdf vs reverse repo"],
-        volatility: "volatile",
-    },
-    {
-        canonicalKey: "general-awareness::monetary-policy-inflation",
-        subject: "general-awareness",
-        label: "Monetary Policy & Inflation",
-        patterns: ["monetary policy", "inflation target", "cpi inflation", "bi-monthly mpc", "monetary transmission"],
-        volatility: "volatile",
-    },
-    {
-        canonicalKey: "general-awareness::ndtl",
-        subject: "general-awareness",
-        label: "NDTL",
-        patterns: ["ndtl", "net demand and time liabilities"],
-        volatility: "conceptual",
-    },
-    {
-        canonicalKey: "general-awareness::crr-slr",
-        subject: "general-awareness",
-        label: "CRR & SLR",
-        patterns: ["crr", "slr", "cash reserve ratio", "statutory liquidity ratio", "reserve ratio"],
-        volatility: "volatile",
-    },
-    {
-        canonicalKey: "general-awareness::psl-anbc-targets",
-        subject: "general-awareness",
-        label: "PSL & ANBC Targets",
-        patterns: ["psl", "priority sector lending", "anbc", "weaker sections", "smf", "psl caps"],
-        volatility: "volatile",
-    },
-    {
-        canonicalKey: "general-awareness::financial-inclusion-credit",
-        subject: "general-awareness",
-        label: "Financial Inclusion & Rural Credit",
-        patterns: ["financial inclusion", "rural credit", "pmjdy", "mudra", "pmmy", "nabard", "kcc"],
-        volatility: "volatile",
-    },
-    {
-        canonicalKey: "general-awareness::basel-iii-crar",
-        subject: "general-awareness",
-        label: "Basel III & CRAR",
-        patterns: ["basel", "basel iii", "crar", "cet1", "ccb", "tier 1 capital", "rwa"],
-        volatility: "volatile",
-    },
-    {
-        canonicalKey: "general-awareness::npa-provisioning-pca",
-        subject: "general-awareness",
-        label: "NPA, Provisioning & PCA",
-        patterns: ["npa", "provisioning", "prompt corrective action", "pca", "gnpa", "nnpa", "slippage"],
-        volatility: "volatile",
-    },
-    {
-        canonicalKey: "general-awareness::gdp-cpi-fiscal",
-        subject: "general-awareness",
-        label: "GDP, CPI & Fiscal Deficit",
-        patterns: ["gdp forecast", "gdp", "cpi", "wpi", "fiscal deficit", "revenue deficit"],
-        volatility: "volatile",
-    },
-    {
-        canonicalKey: "general-awareness::union-budget-survey",
-        subject: "general-awareness",
-        label: "Union Budget & Economic Survey",
-        patterns: ["union budget", "economic survey", "budget fy26", "budget fy27", "capex target"],
-        volatility: "volatile",
-    },
+const CANONICAL_TOPIC_ALIAS_ROWS: Array<readonly [string, string, string, KtContentVolatility, readonly string[]]> = [
+    ["quant::percent-change-base", "quant", "% Change Base", "procedural", ["% change base", "percent change base", "percentage change base", "percentage base", "percent base", "base change", "percentage change", "wrong base", "denominator base"]],
+    ["quant::successive-percent", "quant", "Successive %", "procedural", ["successive %", "successive percent", "successive percentage"]],
+    ["quant::data-interpretation", "quant", "Data Interpretation", "procedural", ["data interpretation", "di set", "di ratio", "pie chart", "bar graph", "caselet", "di"]],
+    ["quant::compound-interest", "quant", "Compound Interest", "procedural", ["compound interest", "si ci diff", "ci diff", "2yr diff", "3yr diff", "ci"]],
+    ["quant::simple-interest", "quant", "Simple Interest", "procedural", ["simple interest", "si"]],
+    ["quant::profit-loss-discount", "quant", "Profit & Loss / Discount", "procedural", ["profit loss", "profit and loss", "markup", "discount", "marked price", "effective profit"]],
+    ["quant::ratio-proportion", "quant", "Ratio & Proportion", "procedural", ["ratio proportion", "ratio and proportion", "ratio bundling", "ratio"]],
+    ["quant::mixture-alligation", "quant", "Mixture & Alligation", "procedural", ["mixture alligation", "mixture and alligation", "alligation", "mixture", "replacement"]],
+    ["quant::average", "quant", "Average", "procedural", ["average", "weighted average"]],
+    ["quant::time-work", "quant", "Time & Work", "procedural", ["time and work", "time work", "work efficiency"]],
+    ["quant::pipes-cisterns", "quant", "Pipes & Cisterns", "procedural", ["pipes and cisterns", "pipes cisterns", "cistern", "inlet outlet"]],
+    ["quant::relative-speed", "quant", "Relative Speed", "procedural", ["relative speed", "time speed distance", "tsd", "average speed"]],
+    ["quant::boats-streams", "quant", "Boats & Streams", "procedural", ["boats and streams", "boat stream", "upstream", "downstream"]],
+    ["quant::trains", "quant", "Trains", "procedural", ["trains", "train crossing", "platform length"]],
+    ["reasoning::syllogism", "reasoning", "Syllogism", "procedural", ["syllogism", "only a few", "some not", "possibility conclusion"]],
+    ["reasoning::reverse-syllogism", "reasoning", "Reverse Syllogism", "procedural", ["reverse syllogism", "coded syllogism"]],
+    ["reasoning::inequality", "reasoning", "Inequality", "procedural", ["inequality", "unknown sign", "either or"]],
+    ["reasoning::coded-inequality", "reasoning", "Coded Inequality", "procedural", ["coded inequality", "symbolic inequality"]],
+    ["reasoning::seating-arrangement", "reasoning", "Seating Arrangement", "procedural", ["seating arrangement", "fixed slot seating", "circular seating", "linear seating"]],
+    ["reasoning::uncertain-seating-floor", "reasoning", "Uncertain Seating / Floor", "procedural", ["uncertain seating", "floor puzzle", "box puzzle", "uncertain floor", "variable puzzle"]],
+    ["english::subject-verb-agreement", "english", "Subject-Verb Agreement", "conceptual", ["subject verb agreement", "sva", "verb agreement"]],
+    ["english::tenses-conditionals", "english", "Tenses & Conditionals", "conceptual", ["tenses", "conditionals", "conditional clause", "past perfect"]],
+    ["english::inversion", "english", "Inversion", "conceptual", ["inversion", "negative adverb inversion", "hardly had", "scarcely had", "rarely"]],
+    ["english::quantifiers", "english", "Quantifiers", "conceptual", ["quantifier", "quantifiers", "few little", "fewer less"]],
+    ["english::error-spotting", "english", "Error Spotting", "conceptual", ["error spotting", "phrase replacement", "sentence correction"]],
+    ["general-awareness::policy-rates", "general-awareness", "RBI Policy Rates (Repo / MSF / Bank Rate)", "volatile", ["repo rate", "policy rate", "policy rates", "msf", "marginal standing facility", "bank rate", "mpc"]],
+    ["general-awareness::laf-corridor-sdf", "general-awareness", "LAF Corridor: SDF vs Reverse Repo", "volatile", ["sdf", "standing deposit facility", "reverse repo", "laf corridor", "sdf vs reverse repo"]],
+    ["general-awareness::monetary-policy-inflation", "general-awareness", "Monetary Policy & Inflation", "volatile", ["monetary policy", "inflation target", "cpi inflation", "bi-monthly mpc", "monetary transmission"]],
+    ["general-awareness::ndtl", "general-awareness", "NDTL", "conceptual", ["ndtl", "net demand and time liabilities"]],
+    ["general-awareness::crr-slr", "general-awareness", "CRR & SLR", "volatile", ["crr", "slr", "cash reserve ratio", "statutory liquidity ratio", "reserve ratio"]],
+    ["general-awareness::psl-anbc-targets", "general-awareness", "PSL & ANBC Targets", "volatile", ["psl", "priority sector lending", "anbc", "weaker sections", "smf", "psl caps"]],
+    ["general-awareness::financial-inclusion-credit", "general-awareness", "Financial Inclusion & Rural Credit", "volatile", ["financial inclusion", "rural credit", "pmjdy", "mudra", "pmmy", "nabard", "kcc"]],
+    ["general-awareness::basel-iii-crar", "general-awareness", "Basel III & CRAR", "volatile", ["basel", "basel iii", "crar", "cet1", "ccb", "tier 1 capital", "rwa"]],
+    ["general-awareness::npa-provisioning-pca", "general-awareness", "NPA, Provisioning & PCA", "volatile", ["npa", "provisioning", "prompt corrective action", "pca", "gnpa", "nnpa", "slippage"]],
+    ["general-awareness::gdp-cpi-fiscal", "general-awareness", "GDP, CPI & Fiscal Deficit", "volatile", ["gdp forecast", "gdp", "cpi", "wpi", "fiscal deficit", "revenue deficit"]],
+    ["general-awareness::union-budget-survey", "general-awareness", "Union Budget & Economic Survey", "volatile", ["union budget", "economic survey", "budget fy26", "budget fy27", "capex target"]],
 ];
-const KT_STOP_WORDS = [
-    "the", "and", "for", "with", "from", "into", "that", "this", "when", "then",
-    "than", "also", "very", "only", "over", "under", "about", "after", "before",
-    "between", "against", "during", "within", "without", "your", "their", "have",
-    "has", "had", "was", "were", "are", "not", "but", "can", "will", "would",
-    "should", "could", "must", "may", "might", "each", "both", "such", "more",
-    "most", "some", "any", "all", "one", "two", "sbi", "po", "exam", "prelims",
-    "mains", "question", "questions", "what", "how", "why", "latest", "current",
-    "explain", "compare", "check", "verify", "update", "updates", "drill", "trap",
-];
-const KT_STOP_WORD_SET = (() => new Set(KT_STOP_WORDS))();
-const KT_SHORT_ALLOW_SET = (() => new Set(["si", "ci", "di", "lr", "ga", "cp", "sp", "mp", "rbi"]))();
+const KT_STOP_WORD_SET: ReadonlySet<string> = new Set([
+    "the", "and", "for", "with", "from", "into", "that", "this", "when", "then", "than", "also", "very", "only", "over", "under", "about", "after", "before",
+    "between", "against", "during", "within", "without", "your", "their", "have", "has", "had", "was", "were", "are", "not", "but", "can", "will", "would",
+    "should", "could", "must", "may", "might", "each", "both", "such", "more", "most", "some", "any", "all", "one", "two", "sbi", "po", "exam", "prelims",
+    "mains", "question", "questions", "what", "how", "why", "latest", "current", "explain", "compare", "check", "verify", "update", "updates", "drill", "trap",
+]);
+const KT_SHORT_ALLOW_SET: ReadonlySet<string> = new Set(["si", "ci", "di", "lr", "ga", "cp", "sp", "mp", "rbi"]);
 const VOLATILITY_CUE_RE = /\b(repo|sdf|reverse repo|crr|slr|msf|mpc|psl|anbc|basel|crar|cet1|gdp|cpi|wpi|budget|survey|npa|pca|rbi|sebi|circular|rate|cap|limit|forecast)\b/;
 const ESCAPE_REGEX_RE = /[.*+?^${}()|[\]\\]/g;
 const CONFUSABLE_SPLIT_RE = /\bvs\.?\b|\||\//i;
@@ -631,22 +246,8 @@ const DATE_PREFIX_RE = /^(\d{4})-(\d{2})-(\d{2})/;
 const PHRASE_CACHE_LIMIT = 512;
 const ALIAS_CACHE_LIMIT = 1024;
 const NORM_FAST_SKIP_RE = /^[a-z0-9%+.]+(?: [a-z0-9%+.]+)*$/;
-interface CompiledAliasPattern {
-    raw: string;
-    pNorm: string;
-    isMultiWord: boolean;
-    hasPercent: boolean;
-    regex: RegExp | null;
-}
-interface CompiledCanonicalAlias {
-    canonicalKey: string;
-    subject: string;
-    label: string;
-    labelNorm: string;
-    patterns: CompiledAliasPattern[];
-    normalizedAliases: string[];
-    volatility: KtContentVolatility;
-}
+interface CompiledAliasPattern { raw: string; pNorm: string; isMultiWord: boolean; hasPercent: boolean; regex: RegExp | null; }
+interface CompiledCanonicalAlias { canonicalKey: string; subject: string; label: string; labelNorm: string; patterns: CompiledAliasPattern[]; normalizedAliases: string[]; volatility: KtContentVolatility; }
 const phraseRegexCache = new Map<string, RegExp>();
 const canonicalAliasCache = new Map<string, CompiledCanonicalAlias | null>();
 const nodeTokensCache = new WeakMap<KtNodePriority, string[]>();
@@ -702,81 +303,46 @@ function clampNum(val: number, min: number, max: number): number {
     return Math.max(min, Math.min(max, val));
 }
 function normText(raw: unknown): string {
-    return String(raw || "")
-        .toLowerCase()
-        .replace(/[^a-z0-9%+/.\s-]+/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
+    return String(raw || "").toLowerCase().replace(/[^a-z0-9%+/.\s-]+/g, " ").replace(/\s+/g, " ").trim();
 }
 function slugify(raw: unknown): string {
-    return String(raw || "")
-        .toLowerCase()
-        .replace(/%/g, "percent")
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "");
+    return String(raw || "").toLowerCase().replace(/%/g, "percent").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 }
 function normalizeSubject(raw: unknown): string {
     const clean = normText(raw).replace(/-/g, " ");
     if (!clean)
         return "general-awareness";
-    if (clean.includes("quant") ||
-        clean.includes("math") ||
-        clean === "di" ||
-        clean.includes("data interpretation") ||
-        clean.includes("arithmetic")) {
+    if (clean.includes("quant") || clean.includes("math") || clean === "di" || clean.includes("data interpretation") || clean.includes("arithmetic"))
         return "quant";
-    }
-    if (clean.includes("reason") || clean === "lr" || clean.includes("puzzle") || clean.includes("syllogism")) {
+    if (clean.includes("reason") || clean === "lr" || clean.includes("puzzle") || clean.includes("syllogism"))
         return "reasoning";
-    }
-    if (clean.includes("eng") || clean.includes("grammar") || clean.includes("vocab") || clean.includes("reading")) {
+    if (clean.includes("eng") || clean.includes("grammar") || clean.includes("vocab") || clean.includes("reading"))
         return "english";
-    }
-    if (clean === "ga" ||
-        clean.includes("general awareness") ||
-        clean.includes("banking") ||
-        clean.includes("financial") ||
-        clean.includes("monetary") ||
-        clean.includes("rbi") ||
-        clean.includes("economy") ||
-        clean.includes("descriptive")) {
+    if (clean === "ga" || clean.includes("general awareness") || clean.includes("banking") || clean.includes("financial") || clean.includes("monetary") || clean.includes("rbi") || clean.includes("economy") || clean.includes("descriptive"))
         return "general-awareness";
-    }
     return slugify(clean) || "general-awareness";
 }
 function normalizePhrase(raw: unknown): string {
     const s = String(raw || "");
     if (!s)
         return "";
-    if (NORM_FAST_SKIP_RE.test(s))
-        return s;
-    return normText(s).replace(/[-/]+/g, " ").replace(/\s+/g, " ").trim();
+    return NORM_FAST_SKIP_RE.test(s) ? s : normText(s).replace(/[-/]+/g, " ").replace(/\s+/g, " ").trim();
 }
-const COMPILED_CANONICAL_ALIASES: CompiledCanonicalAlias[] = CANONICAL_TOPIC_ALIASES.map(def => {
-    const patterns = def.patterns.map(raw => {
+const COMPILED_CANONICAL_ALIASES: CompiledCanonicalAlias[] = CANONICAL_TOPIC_ALIAS_ROWS.map(([canonicalKey, subject, label, volatility, rawPatterns]) => {
+    const patterns = rawPatterns.map(raw => {
         const pNorm = normalizePhrase(raw);
         const isMultiWord = pNorm.includes(" ");
         const hasPercent = pNorm.includes("%");
-        const regex = pNorm && !isMultiWord && !hasPercent
-            ? new RegExp(`\\b${pNorm.replace(ESCAPE_REGEX_RE, "\\$&")}\\b`)
-            : null;
+        const regex = pNorm && !isMultiWord && !hasPercent ? new RegExp(`\\b${pNorm.replace(ESCAPE_REGEX_RE, "\\$&")}\\b`) : null;
         return { raw, pNorm, isMultiWord, hasPercent, regex };
     });
     const aliasSet = new Set<string>();
-    for (const p of def.patterns) {
+    for (const p of rawPatterns) {
         const norm = normText(p).replace(/[-/]+/g, " ").trim();
         if (norm)
             aliasSet.add(norm);
     }
-    return {
-        canonicalKey: def.canonicalKey,
-        subject: def.subject,
-        label: def.label,
-        labelNorm: normText(def.label),
-        patterns,
-        normalizedAliases: Array.from(aliasSet),
-        volatility: def.volatility as KtContentVolatility,
-    };
+    return { canonicalKey, subject, label, labelNorm: normText(label), patterns, normalizedAliases: Array.from(aliasSet), volatility };
 });
 const CANONICAL_ALIAS_BY_KEY = new Map<string, CompiledCanonicalAlias>(COMPILED_CANONICAL_ALIASES.map(def => [def.canonicalKey, def]));
 function matchCompiledPattern(hayNorm: string, pat: CompiledAliasPattern): boolean {
@@ -784,17 +350,24 @@ function matchCompiledPattern(hayNorm: string, pat: CompiledAliasPattern): boole
         return false;
     if (!hayNorm.includes(pat.pNorm))
         return false;
-    if (pat.isMultiWord || pat.hasPercent)
-        return true;
-    return pat.regex ? pat.regex.test(hayNorm) : false;
+    if (pat.regex)
+        return pat.regex.test(hayNorm);
+    const esc = pat.pNorm.replace(ESCAPE_REGEX_RE, "\\$&");
+    const lead = /^[a-z0-9]/.test(pat.pNorm) ? "\\b" : "(?<![a-z0-9])";
+    const trail = /[a-z0-9]$/.test(pat.pNorm) ? "\\b" : "(?![a-z0-9])";
+    return new RegExp(`${lead}${esc}${trail}`).test(hayNorm);
 }
 function hasNormalizedPhrase(hayNorm: string, pNorm: string): boolean {
     if (!pNorm || hayNorm.length < pNorm.length)
         return false;
     if (!hayNorm.includes(pNorm))
         return false;
-    if (pNorm.includes(" ") || pNorm.includes("%"))
-        return true;
+    if (pNorm.includes(" ") || pNorm.includes("%")) {
+        const esc = pNorm.replace(ESCAPE_REGEX_RE, "\\$&");
+        const lead = /^[a-z0-9]/.test(pNorm) ? "\\b" : "(?<![a-z0-9])";
+        const trail = /[a-z0-9]$/.test(pNorm) ? "\\b" : "(?![a-z0-9])";
+        return new RegExp(`${lead}${esc}${trail}`).test(hayNorm);
+    }
     return getCachedPhraseRegex(pNorm).test(hayNorm);
 }
 function inferVolatility(subject: string, topic: string, preNormSubject?: string): KtContentVolatility {
@@ -947,9 +520,6 @@ function mergeKtRecord(map: Map<string, KtTopicRecord>, incoming: KtTopicRecord)
         prev.errorCount = prev.errorCount + (incoming.source === "track_tag" && prev.source === "track_tag" ? 1 : 0);
     }
     prev.highConfCount = Math.max(prev.highConfCount, incoming.highConfCount);
-    if (incoming.source === "track_tag" && prev.source === "track_tag") {
-        prev.highConfCount = Math.max(prev.highConfCount, incoming.highConfCount);
-    }
     prev.dueForRevision = prev.dueForRevision || incoming.dueForRevision;
     if (incoming.rawPriority > prev.rawPriority)
         prev.rawPriority = incoming.rawPriority;
@@ -1398,7 +968,7 @@ export function buildKnowledgeTracingState(input: BuildKnowledgeTracingInput = {
         const outEdges = outgoing.get(key) || [];
         const affected = outEdges
             .map(e => e.to)
-            .filter(toKey => nodesByKey.has(toKey) || outEdges.length > 0);
+            .filter(toKey => nodesByKey.has(toKey));
         node.dependentTopicsAffected = Array.from(new Set(affected));
         // CaRe-KT continuity: high when a node bridges active weak prerequisites & successors
         const inCount = node.triggeredByPrereqs.length;
@@ -1696,25 +1266,16 @@ export function scoreHitKnowledgeTracingBoost(
     const isProfile = "matchedTopics" in ktStateOrProfile;
     if (isProfile && !ktStateOrProfile.matched)
         return neutral;
-    const candidateTopics = isProfile
-        ? ktStateOrProfile.matchedTopics.map(t => ({
-            topicKey: t.topicKey,
-            topic: t.topic,
-            aliases: [normText(t.topic).replace(/[-/]+/g, " ").trim(), ...tokenizeSignificant(t.topic)],
-            confusablePair: t.confusablePair,
-            effectiveUrgency: t.effectiveUrgency,
-            highConfCount: t.highConfCount,
-            prerequisitePenalty: t.prerequisitePenalty,
-        }))
-        : ktStateOrProfile.topics.map(t => ({
-            topicKey: t.topicKey,
-            topic: t.topic,
-            aliases: t.aliases,
-            confusablePair: t.confusablePair,
-            effectiveUrgency: t.effectiveUrgency,
-            highConfCount: t.highConfCount,
-            prerequisitePenalty: t.prerequisitePenalty,
-        }));
+    const candidateTopics = (isProfile ? ktStateOrProfile.matchedTopics : ktStateOrProfile.topics).map(t => {
+        const canonDef = isProfile ? CANONICAL_ALIAS_BY_KEY.get(t.topicKey) : undefined;
+        const topicPhrase = isProfile ? normText(t.topic).replace(/[-/]+/g, " ").trim() : "";
+        const aliases = "aliases" in t
+            ? t.aliases
+            : canonDef
+                ? Array.from(new Set([topicPhrase, ...canonDef.normalizedAliases].filter(Boolean)))
+                : (topicPhrase ? [topicPhrase] : []);
+        return { topicKey: t.topicKey, topic: t.topic, aliases, confusablePair: t.confusablePair, effectiveUrgency: t.effectiveUrgency, highConfCount: t.highConfCount, prerequisitePenalty: t.prerequisitePenalty };
+    });
     let bestBoost = 1.0;
     let bestTopicKey = "";
     let bestTopic = "";

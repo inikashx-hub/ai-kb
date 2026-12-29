@@ -1,0 +1,38 @@
+# Phase 19, Gate 2 Audit — Fix, Shrink, Real Wiring & Single-User Safety
+
+- **Scope:** 10 Phase-19 modules (`playground-core`, `playground-mcp-web`, `playground-patch`, `playground-dimsteer`, `playground-drive-bridge`, `playground-retire`, `mcp-study-pedagogy`, `mcp-study-malleable`, `curriculum`, `knowledge-tracing`) + wired canonical callers (`src/server/routes/playground.ts`, `src/web/features/playground/{drive-bridge,render-panels,runners-and-events,state,sync-state}.ts`)
+- **Status:** **PASS** — **0 P0 / 0 P1 / 0 P2 open**
+- **Verification:** **119/119 tests passed** (`3/3` Gate-2 server/HTTP/SSE/safety tests in `scripts/audit-phase19-gate2.test.ts` · `66/66` across all 10 Phase-19 direct `.test.ts` suites · `3/3` `audit-phase19-gate1.test.ts` · `47/47` `tests/search-core.test.mjs`) · Clean `npm run build` · All 3 `tsc --noEmit` configs, `check-syntax.mjs`, and `check-boundaries.mjs` (`0/3` phantom imports in `src/web`) passed.
+- **Structured Artifact:** `benchmarks/phase19-gate2-report.json`
+
+## 1. Canonical Wiring & Hidden Contract Bugs Closed
+
+| ID | Severity | Location | Root Cause | Fix & Verification |
+|---|:---:|---|---|---|
+| `G2-P0-1` | P0 | `src/research/studio/playground-drive-bridge.ts` & `src/web/features/playground/*.ts` | Playground UI imported `../../../lib/playground-drive-bridge.mjs` via an outdated ambient `.d.ts` shim while the canonical runtime re-exported the research module with incompatible signatures (`detectDriveConflict` ignored `{ linkedDoc, remoteHeadRevisionId, remoteContentHash }`, silently bypassing overwrite protection; raw filenames and YAML frontmatter scalars lacked traversal/newline sanitization). | Reconciled dual overloads in `playground-drive-bridge.ts`, rewired UI imports directly to canonical `../../../research/studio/playground-drive-bridge.js` (`0/3` phantom imports), stripped `../`/`\`/control chars from filenames and CR/LF from frontmatter scalars, and verified UI + legacy contracts in `audit-phase19-gate2.test.ts`. |
+| `G2-P0-2` | P0 | `src/server/routes/playground.ts` & `src/web/features/playground/sync-state.ts` | `/api/playground/mcp-web/sync` accepted unvalidated `steering` and `patchHistory` objects, and Duet/MCP-Web tab switching assigned `state.activeInspectorTab` without an allowlist check. | Added `sanitizeSyncSteering` and `sanitizeSyncHistory` on the server sync route and explicit inspector tab allowlist checks before mutating `state.activeInspectorTab`. Verified via HTTP in `audit-phase19-gate2.test.ts`. |
+| `G2-P1-1` | P1 | `src/research/studio/playground-drive-bridge.ts` | UI calls to `checkDuplicateDraft(opts)`, `mergeDriveMarkdownThreeWay({ base, local, remote })`, `classifyDriveItem(item, cfg, folder)`, `enqueueDraftEntry`/`updateQueueEntry` (`queueId`/`targetFileName`), `PlaygroundDriveDiffLine.type`, and malformed `<!-- ai-kb-replay:... -->` JSON would throw `TypeError` or `SyntaxError` against the un-reconciled module. | Added backwards-compatible overloads preserving legacy research return shapes while supporting full UI contracts and warning cleanly with `replayMeta: null` on malformed replay comments. Verified in `playground-drive-bridge.test.ts` and `audit-phase19-gate2.test.ts`. |
+| `G2-P1-2` | P1 | `src/research/studio/playground-patch.ts` (`replayPatchLog`) | Corrupted or null persisted patch log entries without an `ops` array could crash replay on state load. | Guarded `replayPatchLog` against null/malformed entries without `Array.isArray(entry.ops)`. Verified corrupt log recovery in `audit-phase19-gate2.test.ts`. |
+| `G2-P1-3` | P1 | `src/server/routes/playground.ts` | `/api/playground/evaluate` fell through to secondary keys on malformed JSON; RETIRE tracking only stored one scalar `activeStreamVersions` number and deleted it when fast `v2` finished, allowing slow `v1` to commit stale output; `thinking_level` was not normalized in `/evaluate`, `/rewrite`, and `/agent-patch`. | Returned HTTP `502` immediately on malformed JSON/invalid schema in `/evaluate`; replaced scalar version tracking with per-branch `{ inFlight: Set<number>, maxVersion: number }`; applied `normalizeThinkingLevelForModel`. Verified via concurrent HTTP + SSE `/run` & `/run-stream` race tests. |
+| `G2-P1-4` | P1 | `src/server/routes/playground.ts` & `src/web/features/playground/{render-panels,runners-and-events,drive-bridge}.ts` | `computeCachePrefixKey` omitted `model`, `evidenceVersions`, and `evidenceContents` in UI callers and `/api/playground/run-stream`. | Passed `model`, `evidenceVersions`, and `evidenceContents` through `/run-stream` and UI prefix callers so model switches and revised evidence invalidate stale keys. Verified across SSE `version` events. |
+| `G2-P2-1` | P2 | `src/server/routes/playground.ts` | Live Interactions API calls and SSE `iter.next()` lacked bounded timeouts and request/response close-signal abortion; `streamVersionTrackers` lacked an upper entry bound. | Added `callWithTimeoutAndAbort` (default `25,000ms`), wired `AbortController` to `req`/`res` `close` listeners across all 5 Gemini endpoints, and capped tracker entries at `256`. Verified timeout `504` and mid-stream client abort in `<350ms`. |
+
+## 2. `SIMPLIFY` Surface Cleanup (10 Unused Exports Narrowed)
+
+Removed `export` from 10 zero-external-caller constants/helpers across 6 modules while keeping all tested/runtime exports intact:
+- `src/research/studio/playground-core.ts`: `THINKING_LEVEL_RANK`, `tokenizeContent`, `jaccardSimilarity` (exports: `22 → 19`)
+- `src/research/studio/playground-mcp-web.ts`: `MCP_WEB_PROTOCOL_VERSION`, `MCP_WEB_ACTIONS` (exports: `19 → 17`)
+- `src/research/studio/playground-patch.ts`: `validateJsonPatchOp` (exports: `12 → 11`)
+- `src/research/studio/playground-dimsteer.ts`: `buildDimSteerDirectives` (exports: `12 → 11`)
+- `src/research/mcp/mcp-study-pedagogy.ts`: `STUDY_SYMBOL_ROLES`, `stageToHintTier` (exports: `19 → 17`)
+- `src/research/data/search/knowledge-tracing.ts`: `DEFAULT_SBI_PREREQUISITE_EDGES` (exports: `7 → 6`)
+
+## 3. Single-User Safety Test Coverage (`scripts/audit-phase19-gate2.test.ts`)
+
+- **P0 (Data loss / local compromise):** Auth rejection (`401`); stale Drive overwrite detection (`remote_revision_changed`); Drive filename traversal & YAML frontmatter CR/LF stripping; RFC 6902 `/__proto__/polluted` blocked across `applyJsonPatchWithLog` and `/api/playground/agent-patch` tool calls; atomic batch rollback; `/mcp-web/sync` `steering` & `patchHistory` sanitization.
+- **P1 (Silent wrong answer / broken core flow):** Missing API key `503` (`MISSING_GEMINI_API_KEY`); upstream `429` propagation; `/evaluate` malformed JSON `502` without key-retry waste; concurrent `/run` (`409`) and SSE `/run-stream` (`event: revoked`) blocking slow `v1` after fast `v2` settles; model & `sourceVersion` invalidation of `prefixKey`; `replayPatchLog` corrupt entry recovery; all 10 Gate-1 baseline-breaker module contracts (`CiteGuard`, `STED`, `MCP-Web` gap/escape, `DimSteer`, `Pedagogy` scrub/misconception, `Malleable`, `Curriculum`, `Knowledge Tracing`).
+- **P2 (Quota / latency blowups):** Bounded request timeout returning `504` on `/run` and `error` event (`status: 504`) on `/run-stream`; mid-stream client `AbortController` teardown; `thinking_level` normalization on `gemini-4-hydrogen`.
+
+## 4. Pre-Existing Out-of-Scope Notes
+
+- `npm run lint` passes all 3 `tsc --noEmit` configs, `check-syntax.mjs`, and `check-boundaries.mjs`; it flags pre-existing `.quality-baseline.json` drift (`silentReturnCatch: 56 > baseline 55 (+1)`, `topSingletons: 115 > baseline 108 (+7)`), with **0** regressions in any Phase-19 module or wired Playground file.

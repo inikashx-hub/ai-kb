@@ -1,7 +1,7 @@
 import { PLAYGROUND_ARXIV_PAPERS, PLAYGROUND_MODELS, PLAYGROUND_TEMPLATES, analyzeThinkingTrajectory, auditCiteGuardSentences, buildCacheSafeBlockLayout, computeStedSimilarity, estimateTokens, evaluateGroundedCacheGates, evaluatePeemHeuristic, exportInteractionsSdkCode, filterContextConformal, getModelSpec, normalizeThinkingLevelForModel, orderEvidenceCacheWeaver, validateJsonAgainstSimpleSchema, } from "../../../research/studio/playground-core.js";
 import { applyJsonPatchWithLog, cloneSnapshot, createSnapshotDiffOps, replayPatchLog, revertPatchEntry, summarizePatchOps, } from "../../../research/studio/playground-patch.js";
 import { authorizeChunkWrite, completeExecutionVersion, computeCachePrefixKey, createRetireState, failExecutionVersion, issueExecutionVersion, revokeBranchVersion, revokeStreamsOnRevision, summarizeRetireTelemetry, } from "../../../research/studio/playground-retire.js";
-import { DEFAULT_DRIVE_BRIDGE_CONFIG, buildBridgeFilename, buildDriveBridgeSnapshotOps, checkDuplicateDraft, classifyDriveItem, computeNormalizedContentHash, detectDriveConflict, diffMarkdownLines, enqueueDraftEntry, mergeDriveMarkdownThreeWay, normalizeDriveBridgeConfig, parseDriveMarkdownToPlayground, removeQueueEntry, serializePlaygroundRunToMarkdown, updateQueueEntry, } from "../../../lib/playground-drive-bridge.mjs";
+import { DEFAULT_PLAYGROUND_DRIVE_CONFIG, normalizeDriveBridgeConfig, } from "../../../research/studio/playground-drive-bridge.js";
 import { buildWorkspaceTokenHeader, connectWorkspaceSlot, getWorkspaceSlotStatuses, markLocalSlotExpired, subscribeWorkspaceAuthChanges, } from "../../../research/workspace/firebase-workspace-auth.js";
 import { MCP_WEB_SINGLE_TOOL_NAME, buildBidirectionalContextBlock, buildMcpWebBridgeSnippet, computeDuetSteeringSummary, createDuetContextLoop, dismissDuetModule, executeMcpWebToolCall, mapDimSteerAxisToDuetKind, recordDuetSignal, registerMcpDuetModule, sanitizeDuetContextLoop, synthesizeDuetModules, } from "../../../research/studio/playground-mcp-web.js";
 import { DEFAULT_DIMSTEER_AXES, DIMSTEER_AXIS_SPECS, compileDimSteerPeemPrompt, countActiveAxisSteers, describeAxisState, diffPlaygroundBranches, normalizeDimSteerAxes, } from "../../../research/studio/playground-dimsteer.js";
@@ -243,7 +243,7 @@ export async function runBranch(label: PlaygroundBranchId): Promise<void> {
         prevCtrl.abort();
     }
     const { activeChunks } = getProcessedEvidence();
-    const prefixKey = getCurrentPrefixKey(activeChunks);
+    const prefixKey = getCurrentPrefixKey(activeChunks, branch.model);
     const issued = issueExecutionVersion(retireState, label, prefixKey);
     const versionId = issued.version.versionId;
     const controller = new AbortController();
@@ -771,7 +771,10 @@ export function initPlayground() {
         ["distilled-all", "interview-drill-2026-12-20"],
     ]);
     state.lastCacheEntry = loadStoredJson<PlaygroundCacheEntry | null>(PLAYGROUND_CACHE_KEY, null);
-    state.driveConfig = normalizeDriveBridgeConfig(loadStoredJson<Record<string, unknown>>(PLAYGROUND_DRIVE_CFG_KEY, DEFAULT_DRIVE_BRIDGE_CONFIG)) as PlaygroundDriveConfig;
+    state.driveConfig = normalizeDriveBridgeConfig({
+        ...DEFAULT_PLAYGROUND_DRIVE_CONFIG,
+        ...loadStoredJson<Record<string, unknown>>(PLAYGROUND_DRIVE_CFG_KEY, DEFAULT_PLAYGROUND_DRIVE_CONFIG),
+    }) as PlaygroundDriveConfig;
     state.driveQueue = loadStoredJson<PlaygroundDriveQueueEntry[]>(PLAYGROUND_DRIVE_QUEUE_KEY, []);
     state.driveLinkedDoc = loadStoredJson<PlaygroundDriveLinkedDoc | null>(PLAYGROUND_DRIVE_LINKED_KEY, null);
     state.dimSteerAxes = normalizeDimSteerAxes(loadStoredJson<Partial<PlaygroundDimSteerAxes>>(PLAYGROUND_DIMSTEER_KEY, DEFAULT_DIMSTEER_AXES)) as PlaygroundDimSteerAxes;

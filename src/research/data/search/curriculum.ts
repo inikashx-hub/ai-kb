@@ -37,24 +37,10 @@ export interface ItemCurriculumProfile {
   syllabusMask: number;
 }
 
-export const STAGE_BIT_BY_NAME: Record<CurriculumStage, number> = {
-  prelims: 1 << 0,
-  mains: 1 << 1,
-  descriptive: 1 << 2,
-  interview: 1 << 3,
-};
-
+export const STAGE_BIT_BY_NAME: Record<CurriculumStage, number> = { prelims: 1 << 0, mains: 1 << 1, descriptive: 1 << 2, interview: 1 << 3 };
 export const EXAM_BIT_BY_NAME: Record<string, number> = {
-  'sbi-po': 1 << 0,
-  'sbi-clerk': 1 << 1,
-  'ibps-po': 1 << 2,
-  'ibps-clerk': 1 << 3,
-  'rbi-grade-b': 1 << 4,
-  'rbi-assistant': 1 << 5,
-  upsc: 1 << 6,
-  ssc: 1 << 7,
-  regulatory: 1 << 8,
-  general: 1 << 9,
+  'sbi-po': 1 << 0, 'sbi-clerk': 1 << 1, 'ibps-po': 1 << 2, 'ibps-clerk': 1 << 3, 'rbi-grade-b': 1 << 4,
+  'rbi-assistant': 1 << 5, upsc: 1 << 6, ssc: 1 << 7, regulatory: 1 << 8, general: 1 << 9,
 };
 
 export const SYLLABUS_BIT_BY_ID: Record<string, number> = {
@@ -144,8 +130,8 @@ const NODE_TEXT_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b(?:percentage|ratio\s+(?:and|&)?\s*proportion|profit\s+(?:and|&)?\s*loss|simple\s+interest|compound\s+interest|si[/-]?ci|time\s+(?:and|&)\s*work|pipes?\s+(?:and|&)\s*cisterns?|time\s+speed\s+distance|boats?\s+(?:and|&)\s*streams?|mixtures?\s+(?:and|&)?\s*alligations?|partnership|ages)\b/i, 'quant-arithmetic'],
   [/\b(?:variable[- ]based\s+di|fill[- ]in[- ]the[- ]blank\s+di|data\s+sufficiency|quantity\s+(?:1|i)\s*(?:vs|and|&)\s*quantity\s*(?:2|ii)|q1\s*[/-]?\s*q2|mains\s+di|arithmetic\s+di|radar\s+di|funnel\s+di|candle[- ]?stick\s+di)\b/i, 'quant-di-mains'],
   [/\b(?:data\s+interpretation|bar\s+graph|line\s+graph|pie\s+chart|tabular\s+di|caselet)\b/i, 'quant-di-prelims'],
-  [/\b(?:syllogism|coded\s+inequality|inequalities|alphanumeric\s+series|order\s+(?:and|&)\s*ranking|direction\s+sense|blood\s+relation)\b/i, 'reasoning-prelims'],
-  [/\b(?:machine\s+input|input[- ]output|floor\s+(?:and|&)\s*flat|scheduling\s+puzzle|multi[- ]variable\s+puzzle|mains\s+puzzle|coded\s+blood\s+relation|coded\s+direction)\b/i, 'reasoning-mains-puzzles'],
+  [/\b(?:(?<!coded\s)syllogism|(?<!reverse\s)syllogism|coded\s+inequality|inequalities|alphanumeric\s+series|order\s+(?:and|&)\s*ranking|(?<!coded\s)direction\s+sense|(?<!coded\s)blood\s+relation)\b/i, 'reasoning-prelims'],
+  [/\b(?:machine\s+input|input[- ]output|floor\s+(?:and|&)\s*flat|scheduling\s+puzzle|multi[- ]variable\s+puzzle|mains\s+puzzle|coded\s+blood\s+relation|coded\s+direction|reverse\s+syllogism)\b/i, 'reasoning-mains-puzzles'],
   [/\b(?:critical\s+reasoning|course\s+of\s+action|statement\s+(?:and|&)\s*assumption|statement\s+(?:and|&)\s*argument|cause\s+(?:and|&)\s*effect|strong\s+and\s+weak\s+arguments)\b/i, 'reasoning-critical'],
   [/\b(?:descriptive|essay\s+writing|letter\s+writing|formal\s+letter|precis\s+writing)\b/i, 'descriptive-essay-letter'],
   [/\b(?:reading\s+comprehension|editorial\s+rc|tone\s+of\s+passage|inference\s+question)\b/i, 'english-rc-inference'],
@@ -181,10 +167,10 @@ export function normalizeCurriculumStage(raw: unknown): CurriculumStage | '' {
     .replace(/[_\s]+/g, '-');
   if (!clean || clean === 'all' || clean === 'any' || clean === '*') return '';
   if (STAGE_ALIASES[clean]) return STAGE_ALIASES[clean];
-  if (clean.includes('prelim')) return 'prelims';
-  if (clean.includes('descript') || clean.includes('essay')) return 'descriptive';
-  if (clean.includes('interview') || clean.includes('psychometric')) return 'interview';
-  if (clean.includes('main')) return 'mains';
+  if (/\bprelim(?:s|inary)?\b/.test(clean)) return 'prelims';
+  if (/\bdescript(?:ive)?\b|\bessay\b/.test(clean)) return 'descriptive';
+  if (/\binterview\b|\bpsychometric\b/.test(clean)) return 'interview';
+  if (/\bmains?\b/.test(clean)) return 'mains';
   return '';
 }
 
@@ -344,12 +330,17 @@ export function resolveItemCurriculumProfile(item: unknown): ItemCurriculumProfi
         .filter(Boolean)
         .map(String)
         .join(' ');
-      const mEx = hintEx.match(NON_TARGET_EXAM_RE);
-      if (mEx) {
+      const globalRe = new RegExp(NON_TARGET_EXAM_RE.source, 'gi');
+      let mEx: RegExpExecArray | null;
+      while ((mEx = globalRe.exec(hintEx)) !== null) {
         const ne = normalizeCurriculumExam(mEx[1]);
         if (ne) exams.add(ne);
-      } else if (/\bsbi\s*po\b/i.test(hintEx)) {
+      }
+      if (/\bsbi[\s-]*po\b/i.test(hintEx)) {
         exams.add('sbi-po');
+      }
+      if (/\bibps[\s-]*po\b/i.test(hintEx)) {
+        exams.add('ibps-po');
       }
     }
   }
@@ -443,6 +434,25 @@ export function resolveItemCurriculumProfile(item: unknown): ItemCurriculumProfi
   };
 }
 
+function matchesDimension(
+  reqMask: number | undefined,
+  itemMask: number,
+  reqList: ReadonlyArray<string> | undefined,
+  itemList: ReadonlyArray<string>,
+  strict: boolean,
+  isShardMeta: boolean
+): boolean {
+  if (reqMask && reqMask > 0) {
+    if (itemMask > 0) return (itemMask & reqMask) !== 0;
+    return !(strict && !isShardMeta);
+  }
+  if (reqList && reqList.length > 0) {
+    if (itemList.length > 0) return itemList.some(v => reqList.includes(v));
+    return !(strict && !isShardMeta);
+  }
+  return true;
+}
+
 export function matchesCurriculumPredicates(
   target: unknown,
   predicates: Partial<CurriculumPredicates> | null | undefined,
@@ -453,42 +463,9 @@ export function matchesCurriculumPredicates(
   const profile = resolveItemCurriculumProfile(target);
   const strict = Boolean(predicates.curriculumStrict);
   const isShardMeta = Boolean(opts.isShardMeta);
-
-  if (predicates.examMask && predicates.examMask > 0) {
-    if (profile.examMask > 0) {
-      if ((profile.examMask & predicates.examMask) === 0) return false;
-    } else if (strict && !isShardMeta) {
-      return false;
-    }
-  } else if (predicates.examTargets && predicates.examTargets.length > 0) {
-    if (profile.exams.length > 0) {
-      if (!profile.exams.some(e => predicates.examTargets!.includes(e))) return false;
-    } else if (strict && !isShardMeta) {
-      return false;
-    }
-  }
-
-  if (predicates.stageMask && predicates.stageMask > 0) {
-    if (profile.stageMask > 0) {
-      if ((profile.stageMask & predicates.stageMask) === 0) return false;
-    } else if (strict && !isShardMeta) {
-      return false;
-    }
-  }
-
-  if (predicates.syllabusMask && predicates.syllabusMask > 0) {
-    if (profile.syllabusMask > 0) {
-      if ((profile.syllabusMask & predicates.syllabusMask) === 0) return false;
-    } else if (strict && !isShardMeta) {
-      return false;
-    }
-  } else if (predicates.syllabusNodes && predicates.syllabusNodes.length > 0) {
-    if (profile.syllabusNodes.length > 0) {
-      if (!profile.syllabusNodes.some(n => predicates.syllabusNodes!.includes(n))) return false;
-    } else if (strict && !isShardMeta) {
-      return false;
-    }
-  }
-
-  return true;
+  return (
+    matchesDimension(predicates.examMask, profile.examMask, predicates.examTargets, profile.exams, strict, isShardMeta) &&
+    matchesDimension(predicates.stageMask, profile.stageMask, undefined, profile.stages, strict, isShardMeta) &&
+    matchesDimension(predicates.syllabusMask, profile.syllabusMask, predicates.syllabusNodes, profile.syllabusNodes, strict, isShardMeta)
+  );
 }

@@ -216,13 +216,16 @@ export function syncBranchControls(label: PlaygroundBranchId, branch: Playground
         thoughtsEl.textContent = branch.thoughts ? `Thought summary: ${branch.thoughts}` : "";
     }
 }
-export function getCurrentPrefixKey(chunks?: PlaygroundEvidenceItem[]): string {
+export function getCurrentPrefixKey(chunks?: PlaygroundEvidenceItem[], model?: string): string {
     const activeChunks = chunks ?? getProcessedEvidence().activeChunks;
     return computeCachePrefixKey({
+        ...(model ? { model } : {}),
         systemInstruction: state.systemInstruction,
         structuredOutput: state.structuredOutput,
         jsonSchemaText: state.jsonSchemaText,
         evidenceIds: activeChunks.map((c) => c.id),
+        evidenceVersions: activeChunks.map((c) => c.sourceVersion || ""),
+        evidenceContents: activeChunks.map((c) => c.text),
     });
 }
 export function stopBranchStream(label: PlaygroundBranchId, reason: string, invalidatePrefix = false): void {

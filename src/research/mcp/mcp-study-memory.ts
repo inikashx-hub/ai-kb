@@ -15,9 +15,9 @@
  * Pure zero-dependency TypeScript (browser & server safe, DAG leaf module).
  */
 
-export const STUDY_MEMORY_EMBEDDING_DIMS = 64;
+const STUDY_MEMORY_EMBEDDING_DIMS = 64;
 export const STUDY_MEMORY_MAX_EVENTS = 240;
-export const STUDY_MEMORY_INTERFERENCE_THRESHOLD = 0.28;
+const STUDY_MEMORY_INTERFERENCE_THRESHOLD = 0.28;
 
 export interface StudyMemoryEvent {
   id: string;
@@ -192,7 +192,7 @@ export interface StudyMemoryPolicy {
   interferenceThreshold: number;
 }
 
-export const DEFAULT_STUDY_MEMORY_POLICY: StudyMemoryPolicy = {
+const DEFAULT_STUDY_MEMORY_POLICY: StudyMemoryPolicy = {
   semanticWeight: 0.55,
   coMistakeWeight: 0.45,
   explicitConfusionBoost: 0.22,
@@ -220,7 +220,7 @@ function cleanMemStr(val: unknown, maxLen: number): string {
     .slice(0, maxLen);
 }
 
-export function sanitizeMemorySlug(raw: unknown, maxLen = 48): string {
+function sanitizeMemorySlug(raw: unknown, maxLen = 48): string {
   return String(raw ?? '')
     .trim()
     .toLowerCase()
@@ -330,7 +330,7 @@ export function cosineSimilarityVectors(a: readonly number[], b: readonly number
   return clamp01((dot / denom + 0.08) / 1.08);
 }
 
-export function conceptToEmbeddingText(c: {
+function conceptToEmbeddingText(c: {
   label?: string;
   summary?: string;
   formula?: string;
@@ -340,7 +340,7 @@ export function conceptToEmbeddingText(c: {
   return [c.label, c.summary, c.formula, c.role, c.topic].filter(Boolean).join(' ');
 }
 
-export function findSharedConceptTokens(
+function findSharedConceptTokens(
   a: { label?: string; summary?: string; formula?: string; topic?: string },
   b: { label?: string; summary?: string; formula?: string; topic?: string }
 ): string[] {
@@ -381,7 +381,7 @@ export function computeConceptSemanticSimilarity(
   };
 }
 
-export function canonicalPairKey(idA: string, idB: string): string {
+function canonicalPairKey(idA: string, idB: string): string {
   const a = sanitizeMemorySlug(idA) || 'a';
   const b = sanitizeMemorySlug(idB) || 'b';
   return a <= b ? `${a}::${b}` : `${b}::${a}`;
