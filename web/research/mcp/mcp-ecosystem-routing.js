@@ -691,14 +691,14 @@ export function analyzeMcpEcosystem({ connectors = [], routingConfig = {}, query
         const count = Number(e.transitionCount ?? e.transition_count ?? e.count ?? 0);
         const safeCount = Number.isFinite(count) ? Math.max(0, count) : 0;
         const succRaw = Number(e.successCount ?? e.success_count ?? 0);
-        const safeSucc = Number.isFinite(succRaw) ? Math.max(0, succRaw) : 0;
+        const safeSucc = Number.isFinite(succRaw) ? Math.max(0, Math.min(safeCount, succRaw)) : 0;
         return {
             role: String(e.role || "worker"),
             prevTool: String(e.prevTool || e.prev_tool || ""),
             nextTool: String(e.nextTool || e.next_tool || ""),
             transitionCount: safeCount,
             successCount: safeSucc,
-            successRate: safeCount > 0 ? Number((safeSucc / safeCount).toFixed(2)) : 0,
+            successRate: safeCount > 0 ? Number(Math.min(1, safeSucc / safeCount).toFixed(2)) : 0,
             lastUsedAtMs: Number(e.lastUsedAtMs ?? e.last_used_at_ms ?? 0),
         };
     })
@@ -733,8 +733,8 @@ export function analyzeMcpEcosystem({ connectors = [], routingConfig = {}, query
         },
         delegation: {
             sideThreadExternalTools: 0,
-            coordinatorTools: list.reduce((acc, c) => acc + (c.enabled !== false && (c.enabledRoles || ["coordinator"]).includes("coordinator") ? (c.tools || []).length : 0), 0),
-            workerTools: list.reduce((acc, c) => acc + (c.enabled !== false && (c.enabledRoles || ["worker"]).includes("worker") ? (c.tools || []).length : 0), 0),
+            coordinatorTools: list.reduce((acc, c) => acc + (c.enabled !== false && (Array.isArray(c.enabledRoles) ? c.enabledRoles : ["coordinator", "worker"]).includes("coordinator") ? (Array.isArray(c.tools) ? c.tools.length : 0) : 0), 0),
+            workerTools: list.reduce((acc, c) => acc + (c.enabled !== false && (Array.isArray(c.enabledRoles) ? c.enabledRoles : ["coordinator", "worker"]).includes("worker") ? (Array.isArray(c.tools) ? c.tools.length : 0) : 0), 0),
         },
         crossServerOverlaps,
         transitionGraph,

@@ -666,6 +666,8 @@ function resolveOpenApiRef(rootDoc, node, depth = 0, seenRefs = new Set()) {
     }
     const out = {};
     for (const [k, v] of Object.entries(node).slice(0, 40)) {
+        if (k === "__proto__" || k === "constructor" || k === "prototype")
+            continue;
         out[k] = resolveOpenApiRef(rootDoc, v, depth + 1, seenRefs);
     }
     return out;

@@ -498,7 +498,7 @@ function writeVarUint(outArr, val) {
 function readVarUint(bytes, state) {
     let val = 0;
     let shift = 0;
-    while (state.pos < bytes.length) {
+    while (state.pos < bytes.length && shift <= 28) {
         const b = bytes[state.pos++];
         val |= (b & 0x7f) << shift;
         if ((b & 0x80) === 0)
@@ -761,9 +761,19 @@ export class QuadRankBitVec {
         return bytesToBase64(packed);
     }
     static decodeB64(b64) {
-        const raw = base64ToBytes(b64);
+        let raw;
+        try {
+            raw = base64ToBytes(b64);
+        }
+        catch {
+            return new QuadRankBitVec(0);
+        }
+        if (!raw.length)
+            return new QuadRankBitVec(0);
         const st = { pos: 0 };
-        const n = readVarUint(raw, st);
+        const decodedBits = readVarUint(raw, st);
+        const maxPossibleBits = Math.max(0, (raw.length - st.pos) * 8);
+        const n = Math.min(decodedBits, maxPossibleBits);
         const nw = (n + 31) >>> 5;
         const words = new Uint32Array(nw);
         const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
@@ -1238,7 +1248,16 @@ class FlixRuntimeIndex {
                 }
             }
         }
-        this.vbin = flixObj?.vbin ? base64ToBytes(flixObj.vbin) : new Uint8Array(0);
+        let vbinBytes = new Uint8Array(0);
+        if (typeof flixObj?.vbin === "string" && flixObj.vbin) {
+            try {
+                vbinBytes = base64ToBytes(flixObj.vbin);
+            }
+            catch {
+                vbinBytes = new Uint8Array(0);
+            }
+        }
+        this.vbin = vbinBytes;
         this.numTerms = 0;
         this.bucketSize = FLIX_BUCKET_SIZE;
         this.numBuckets = 0;
@@ -1780,10 +1799,15 @@ function getParsedSparseEntry(entry, slabVectors = null) {
         return entry._sparseParsed;
     }
     if (entry.sf) {
-        const parsedSf = unpackSparseFdeBinary(base64ToBytes(entry.sf));
-        if (parsedSf) {
-            entry._sparseParsed = parsedSf;
-            return parsedSf;
+        try {
+            const parsedSf = unpackSparseFdeBinary(base64ToBytes(entry.sf));
+            if (parsedSf) {
+                entry._sparseParsed = parsedSf;
+                return parsedSf;
+            }
+        }
+        catch {
+            return null;
         }
     }
     const siStr = entry.si || entry.sp_i;
@@ -1791,8 +1815,15 @@ function getParsedSparseEntry(entry, slabVectors = null) {
     if (!siStr || !svStr)
         return null;
     const s = Number(entry.s ?? entry.sp_s ?? 0);
-    const iBytes = base64ToBytes(siStr);
-    const vBytes = base64ToBytes(svStr);
+    let iBytes;
+    let vBytes;
+    try {
+        iBytes = base64ToBytes(siStr);
+        vBytes = base64ToBytes(svStr);
+    }
+    catch {
+        return null;
+    }
     const count = Math.min(Math.floor(iBytes.length / 2), vBytes.length);
     const view = new DataView(iBytes.buffer, iBytes.byteOffset, count * 2);
     const idx = new Uint16Array(count);

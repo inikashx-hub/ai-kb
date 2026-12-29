@@ -10,7 +10,6 @@ import {
   buildCoordinatorRetrievalGroundingWithIndex,
   buildDocxBytes,
   buildMakeDeliverablesCatalog,
-  buildPackFetchUrls,
   buildPptxBytes,
   buildSandboxedArtifactSrcdoc,
   buildSynthesisContext,
@@ -47,6 +46,7 @@ import {
   switchNodeBranch,
   validateArtifactBridgeMessage,
 } from './index.js';
+import { buildPackFetchUrls } from '../../web/core/helpers.js';
 
 test('Studio domain: SM-2 scheduling, daily brief parsing, calc, domain packs, b2, and keys', () => {
   const sm2 = scheduleCardSM2(null, 'good', '2027-01-01');

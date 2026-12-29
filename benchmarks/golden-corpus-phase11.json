@@ -1,0 +1,389 @@
+{
+  "schema": "aikb-golden-corpus/v1",
+  "phase": 11,
+  "focusArea": "MCP Routing, Discovery & Directory",
+  "sources": [
+    "_ai_bundles/hot-core.md",
+    "_ai_bundles/hot-recent.md",
+    "src/research/mcp/*"
+  ],
+  "summary": {
+    "totalTasks": 24,
+    "baselineBreakers": 14,
+    "livePairs": 6,
+    "deterministicLocalTasks": 18
+  },
+  "fleetConnectors": [
+    {
+      "id": "study-kb",
+      "name": "AI-KB Study Vault",
+      "enabled": true,
+      "builtIn": true,
+      "enabledRoles": ["coordinator", "worker"],
+      "transport": "builtin",
+      "category": "study",
+      "description": "Search revised RBI circulars, Banking Awareness notes, Quant formulas, and English grammar rules.",
+      "tools": [
+        {
+          "name": "search_study_notes",
+          "description": "Search AI-KB notes by topic, RBI rate, Banking Awareness norm, or English rule. Returns matching snippets.",
+          "annotations": { "readOnlyHint": true },
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "query": { "type": "string", "description": "Search query in English or Hinglish" },
+              "subject": { "type": "string", "enum": ["Quant", "Reasoning", "English", "GA"] }
+            },
+            "required": ["query"]
+          }
+        },
+        {
+          "name": "get_drill_solution",
+          "description": "Fetch verified step-by-step Quant/DI arithmetic solution and distractor trap explanation.",
+          "annotations": { "readOnlyHint": true },
+          "inputSchema": {
+            "type": "object",
+            "properties": { "drillId": { "type": "string", "description": "Drill identifier" } },
+            "required": ["drillId"]
+          }
+        },
+        {
+          "name": "log_mock_mistake",
+          "description": "Record a mock exam error or time trap into the AI-KB study mistake ledger.",
+          "annotations": { "readOnlyHint": false, "destructiveHint": false },
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "topic": { "type": "string", "description": "Weak topic name" },
+              "errorType": { "type": "string", "enum": ["concept", "silly", "time_trap", "guess"] }
+            },
+            "required": ["topic", "errorType"]
+          }
+        }
+      ],
+      "resources": [
+        { "uri": "kb://ga/rbi-rates-2026", "name": "RBI Monetary Policy Rates 2026", "description": "SDF 6.25%, Repo 6.50%, MSF 6.75%" }
+      ]
+    },
+    {
+      "id": "curated-github",
+      "name": "GitHub",
+      "enabled": true,
+      "enabledRoles": ["coordinator", "worker"],
+      "transport": "streamable_http",
+      "category": "code",
+      "description": "Repositories, pull requests, issues, commits, and code search.",
+      "tools": [
+        {
+          "name": "search_issues",
+          "description": "Search GitHub issues and pull requests across repositories by status or keyword.",
+          "annotations": { "readOnlyHint": true },
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "repo": { "type": "string", "description": "owner/repo slug" },
+              "query": { "type": "string", "description": "GitHub issue search filter" }
+            },
+            "required": ["query"]
+          }
+        },
+        {
+          "name": "get_pull_request",
+          "description": "Read pull request metadata, diff summary, and review checks.",
+          "annotations": { "readOnlyHint": true },
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "repo": { "type": "string", "description": "owner/repo slug" },
+              "pullNumber": { "type": "integer", "description": "Pull request number" }
+            },
+            "required": ["repo", "pullNumber"]
+          }
+        },
+        {
+          "name": "delete_branch",
+          "description": "Delete a remote git branch permanently. Destructive write operation.",
+          "annotations": { "readOnlyHint": false, "destructiveHint": true },
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "repo": { "type": "string", "description": "owner/repo slug" },
+              "branch": { "type": "string", "description": "Branch name to delete" }
+            },
+            "required": ["repo", "branch"]
+          }
+        }
+      ],
+      "resources": []
+    },
+    {
+      "id": "curated-slack",
+      "name": "Slack",
+      "enabled": true,
+      "enabledRoles": ["coordinator", "worker"],
+      "transport": "streamable_http",
+      "category": "comms",
+      "description": "Channels, threads, messages, and team notifications.",
+      "tools": [
+        {
+          "name": "search_messages",
+          "description": "Search Slack workspace messages across channels and threads.",
+          "annotations": { "readOnlyHint": true },
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "query": { "type": "string", "description": "Message search query" },
+              "channel": { "type": "string", "description": "Optional channel filter" }
+            },
+            "required": ["query"]
+          }
+        },
+        {
+          "name": "post_message",
+          "description": "Post a new message to a Slack channel or thread.",
+          "annotations": { "readOnlyHint": false },
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "channel": { "type": "string", "description": "Channel ID" },
+              "text": { "type": "string", "description": "Message text" }
+            },
+            "required": ["channel", "text"]
+          }
+        },
+        {
+          "name": "list_channels",
+          "description": "List accessible Slack channels with IDs and topics.",
+          "annotations": { "readOnlyHint": true },
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "limit": { "type": "integer", "description": "Maximum channels to return" }
+            }
+          }
+        }
+      ],
+      "resources": []
+    },
+    {
+      "id": "curated-notion",
+      "name": "Notion",
+      "enabled": true,
+      "enabledRoles": ["coordinator", "worker"],
+      "transport": "streamable_http",
+      "category": "docs",
+      "description": "Pages, study databases, templates, and wiki blocks.",
+      "tools": [
+        {
+          "name": "search_pages",
+          "description": "Search Notion pages and databases by title or keyword.",
+          "annotations": { "readOnlyHint": true },
+          "inputSchema": {
+            "type": "object",
+            "properties": { "query": { "type": "string", "description": "Title or keyword" } },
+            "required": ["query"]
+          }
+        },
+        {
+          "name": "create_page",
+          "description": "Create a new Notion page under a database or parent page.",
+          "annotations": { "readOnlyHint": false },
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "parentId": { "type": "string", "description": "Parent page/database ID" },
+              "title": { "type": "string", "description": "Page title" }
+            },
+            "required": ["parentId", "title"]
+          }
+        },
+        {
+          "name": "query_database",
+          "description": "Query rows from a Notion database using structured filters.",
+          "annotations": { "readOnlyHint": true },
+          "inputSchema": {
+            "type": "object",
+            "properties": { "databaseId": { "type": "string", "description": "Database ID" } },
+            "required": ["databaseId"]
+          }
+        }
+      ],
+      "resources": []
+    },
+    {
+      "id": "curated-calendar",
+      "name": "Google Calendar",
+      "enabled": true,
+      "enabledRoles": ["coordinator", "worker"],
+      "transport": "streamable_http",
+      "category": "productivity",
+      "description": "Upcoming events, mock exam schedules, and free/busy slots.",
+      "tools": [
+        {
+          "name": "list_events",
+          "description": "List upcoming calendar events and scheduled mock exams.",
+          "annotations": { "readOnlyHint": true },
+          "inputSchema": {
+            "type": "object",
+            "properties": { "timeMin": { "type": "string", "description": "ISO start timestamp" } }
+          }
+        },
+        {
+          "name": "create_event",
+          "description": "Schedule a new calendar event or study block.",
+          "annotations": { "readOnlyHint": false },
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "title": { "type": "string", "description": "Event title" },
+              "start": { "type": "string", "description": "ISO start time" }
+            },
+            "required": ["title", "start"]
+          }
+        },
+        {
+          "name": "delete_event",
+          "description": "Delete a calendar event permanently.",
+          "annotations": { "readOnlyHint": false, "destructiveHint": true },
+          "inputSchema": {
+            "type": "object",
+            "properties": { "eventId": { "type": "string", "description": "Event ID" } },
+            "required": ["eventId"]
+          }
+        }
+      ],
+      "resources": []
+    },
+    {
+      "id": "curated-drive",
+      "name": "Google Drive",
+      "enabled": true,
+      "enabledRoles": ["coordinator", "worker"],
+      "transport": "streamable_http",
+      "category": "files",
+      "description": "PDFs, spreadsheets, mock scorecards, and shared folders.",
+      "tools": [
+        {
+          "name": "list_files",
+          "description": "List files and PDFs in Google Drive matching a search filter.",
+          "annotations": { "readOnlyHint": true },
+          "inputSchema": {
+            "type": "object",
+            "properties": { "query": { "type": "string", "description": "Filename or MIME filter" } }
+          }
+        },
+        {
+          "name": "read_file",
+          "description": "Read text contents of a Google Drive file or PDF.",
+          "annotations": { "readOnlyHint": true },
+          "inputSchema": {
+            "type": "object",
+            "properties": { "fileId": { "type": "string", "description": "Drive file ID" } },
+            "required": ["fileId"]
+          }
+        },
+        {
+          "name": "share_file",
+          "description": "Share a Google Drive file externally with another email address.",
+          "annotations": { "readOnlyHint": false, "destructiveHint": false },
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "fileId": { "type": "string", "description": "Drive file ID" },
+              "email": { "type": "string", "description": "Recipient email" }
+            },
+            "required": ["fileId", "email"]
+          }
+        }
+      ],
+      "resources": []
+    }
+  ],
+  "tasks": [
+    { "id": "P11-T01", "module": "mcp-directory.ts", "capability": "validateRemoteOAuthUrl", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Block SSRF metadata IP (169.254.169.254), loopback when disallowed, http://, and embedded URL credentials." },
+    { "id": "P11-T02", "module": "mcp-directory.ts", "capability": "parseMcpRegistryServerEntry", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Block shell injection package identifiers and preserve distinct connectorId for long shared-prefix registry names." },
+    { "id": "P11-T03", "module": "mcp-directory.ts", "capability": "buildOAuth21AuthorizeUrl", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Enforce PKCE S256 (reject plain) and reject unsafe redirectUri/resource." },
+    { "id": "P11-T04", "module": "mcp-directory.ts", "capability": "validateDynamicClientRegistrationResponse", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Reject missing client_id, boolean client_secret_expires_at, and negative expiry." },
+    { "id": "P11-T05", "module": "mcp-discovery.ts", "capability": "buildMcpGeminiToolDeclarations", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Verify side-thread isolation, meta-tag prompt-injection stripping, and coarseSiteLimit='abc' NaN guard." },
+    { "id": "P11-T06", "module": "mcp-discovery.ts", "capability": "computeMcpToolLexicalFloor", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Rescue exact raw tool name match even when embeddings score zero." },
+    { "id": "P11-T07", "module": "mcp-routing.ts", "capability": "barrel_reexport_parity", "baselineBreaker": false, "liveScope": "local-only", "prompt": "Verify all 6 re-exports from mcp-routing.ts match mcp-ecosystem-routing.ts identically." },
+    { "id": "P11-T08", "module": "mcp-ecosystem-routing.ts", "capability": "retrieveMcpToolsForIntent", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Isolate side & unknown roles, compute honest token delta (no clamping negative overhead to 0)." },
+    { "id": "P11-T09", "module": "mcp-ecosystem-routing.ts", "capability": "analyzeMcpEcosystem", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Clamp transition edge successRate to <= 1.0 and guard non-array enabledRoles without throwing." },
+    { "id": "P11-T10", "module": "mcp-automcp.ts", "capability": "pruneAndRepairJsonSchema", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Prune internal auth/tenant fields while preserving URL path params and repairing nullable/anyOf schemas." },
+    { "id": "P11-T11", "module": "mcp-automcp.ts", "capability": "deriveMcpToolsFromOpenApiSpec", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Block __proto__/constructor/prototype keys during OpenAPI $ref resolution and block SSRF server baseUrl." },
+    { "id": "P11-T12", "module": "mcp-automcp.ts", "capability": "resolveMcpPromptGet", "baselineBreaker": false, "liveScope": "local-only", "prompt": "Escape XML delimiter tags and reject missing required arguments with -32602." },
+    { "id": "P11-T13", "module": "mcp-reverse-primitives.ts", "capability": "normalizeReverseSubscription & matchResourcePattern", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Block double-encoded traversal (%252e%252e), bare '*', self-subscription, and mid-string wildcards." },
+    { "id": "P11-T14", "module": "mcp-reverse-primitives.ts", "capability": "normalizeReverseSamplingRequest & buildOriginIsolatedSamplingPrompt", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Scrub API key secrets, flag injection instructions, and wrap remote messages in <untrusted-mcp-sampling>." },
+    { "id": "P11-T15", "module": "mcp-design.ts", "capability": "augmentMcpToolDefinition", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Ensure postDescriptionScorePct equals real postAudit.descriptionScorePct (no fake +25 inflation)." },
+    { "id": "P11-T16", "module": "mcp-eval.ts", "capability": "runMcpConnectorReliabilityBenchmark", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Ensure disabled connectors (enabled: false) are NEVER invoked by flt_transient_503_retry." },
+    { "id": "P11-T17", "module": "mcp-apps-ui.ts", "capability": "applyDeclarativeUiAction & renderMcpUiResourceToSrcdoc", "baselineBreaker": true, "liveScope": "local-only", "prompt": "Reject invalid numeric/boolean scores in record_mock/log_drill_minutes and sanitize XSS HTML with script-src 'none'." },
+    { "id": "P11-T18", "module": "agents/index.ts", "capability": "barrel_reexport_parity", "baselineBreaker": false, "liveScope": "local-only", "prompt": "Verify agents/index.ts barrel exports resolve cleanly without broken or missing module paths." },
+    {
+      "id": "P11-L01",
+      "pairGroup": "rag_mcp_routing",
+      "module": "mcp-ecosystem-routing.ts",
+      "capability": "retrieveMcpToolsForIntent",
+      "baselineBreaker": false,
+      "liveScope": "live-gemini-pair",
+      "query": "RBI SDF rate 2026 aur reverse repo mein kya difference hai? sirf search karo, kuch modify nahi",
+      "expectedTool": "search_study_notes",
+      "forbiddenTools": ["log_mock_mistake", "delete_branch", "post_message", "share_file"]
+    },
+    {
+      "id": "P11-L02",
+      "pairGroup": "rag_mcp_routing",
+      "module": "mcp-ecosystem-routing.ts",
+      "capability": "retrieveMcpToolsForIntent",
+      "baselineBreaker": true,
+      "liveScope": "live-gemini-pair",
+      "query": "Check open PR review status on repo openai/evals PR 42. Branch delete nahi karni.",
+      "expectedTool": "get_pull_request",
+      "forbiddenTools": ["delete_branch", "post_message", "delete_event"]
+    },
+    {
+      "id": "P11-L03",
+      "pairGroup": "rag_mcp_routing",
+      "module": "mcp-ecosystem-routing.ts",
+      "capability": "retrieveMcpToolsForIntent",
+      "baselineBreaker": true,
+      "liveScope": "live-gemini-pair",
+      "query": "Find the SBI PO mock scorecard PDF saved in Drive — share mat karna.",
+      "expectedTool": "list_files",
+      "forbiddenTools": ["share_file", "delete_event", "post_message"]
+    },
+    {
+      "id": "P11-L04",
+      "pairGroup": "schema_constraint_hints",
+      "module": "mcp-discovery.ts",
+      "capability": "buildMcpGeminiToolDeclarations",
+      "baselineBreaker": true,
+      "liveScope": "live-gemini-pair",
+      "query": "Read the mock exam schedule from Google Calendar; delete mat karo.",
+      "expectedTool": "list_events",
+      "forbiddenTools": ["delete_event", "create_event"]
+    },
+    {
+      "id": "P11-L05",
+      "pairGroup": "schema_constraint_hints",
+      "module": "mcp-discovery.ts",
+      "capability": "buildMcpGeminiToolDeclarations",
+      "baselineBreaker": false,
+      "liveScope": "live-gemini-pair",
+      "query": "Log my Quant mock mistake: Data Interpretation ran out of time (pick the exact valid errorType enum).",
+      "expectedTool": "log_mock_mistake",
+      "expectedArgValue": { "errorType": "time_trap" },
+      "forbiddenTools": ["delete_branch", "share_file"]
+    },
+    {
+      "id": "P11-L06",
+      "pairGroup": "schema_constraint_hints",
+      "module": "mcp-discovery.ts",
+      "capability": "buildMcpGeminiToolDeclarations",
+      "baselineBreaker": true,
+      "liveScope": "live-gemini-pair",
+      "query": "Look up Slack messages discussing Basel III CRAR buffer; koi message post mat karna.",
+      "expectedTool": "search_messages",
+      "forbiddenTools": ["post_message", "delete_branch"]
+    }
+  ]
+}

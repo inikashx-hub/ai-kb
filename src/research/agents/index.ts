@@ -68,22 +68,3 @@ export {
   extractRoutingContextVector,
   createPilotBanditRouter,
 } from './cascade-routers.js';
-export {
-  type AcRouterFeedbackEntry,
-  type PartialTrajectorySignals,
-  type GeminiContentPart,
-  type GeminiTurn,
-  validateExternalBaseUrl,
-  collectProviderApiKeys,
-  getAvailableEscalationTargets,
-  toAnthropicMessagesPayload,
-  fromAnthropicResponse,
-  toOpenAiChatPayload,
-  fromOpenAiResponse,
-  invokeExternalProvider,
-  buildTaskSignature,
-  extractPartialTrajectorySignals,
-  createAcRouterFeedbackLog,
-  evaluatePartialTrajectoryEscalation,
-} from './provider-escalation.js';
-

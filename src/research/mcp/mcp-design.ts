@@ -198,7 +198,7 @@ export function augmentMcpToolDefinition(tool: any = {}, _opts: any = {}) {
     augmentedInputSchema,
     remainingSmellCount: postAudit.smellCount,
     postSchemaRichnessPct: postAudit.schemaRichnessPct,
-    postDescriptionScorePct: Math.min(100, Math.max(postAudit.descriptionScorePct, preAudit.descriptionScorePct + 25)),
+    postDescriptionScorePct: postAudit.descriptionScorePct,
   };
 }
 

@@ -206,15 +206,20 @@ async function _runHybridSearchPipelineInner(
     else stage2PolicyBlocked++;
     policyBlockedByCode[verdict.code] = (policyBlockedByCode[verdict.code] || 0) + 1;
   };
-  const minTopics = Math.max(1, Number(params.minTopics ?? 5));
-  const maxTopics = Math.max(minTopics, Number(params.maxTopics ?? 12));
-  const maxHopTopics = Math.max(0, Number(params.maxHopTopics ?? 3));
-  const maxHopGeneral = Math.max(0, Number(params.maxHopGeneral ?? 2));
-  const maxBridgeTopics = Math.max(0, Number(params.maxBridgeTopics ?? 3));
-  const maxBridgeGeneral = Math.max(0, Number(params.maxBridgeGeneral ?? 2));
-  const topKCutoff = Math.max(8, Number(params.topKCutoff ?? 24));
-  const maxRefinements = Math.max(40, Number(params.maxRefinements ?? 240));
-  const maxFilterPool = Math.max(2, Number(params.maxFilterPool ?? 6));
+  const finiteBound = (val: unknown, fallback: number, min: number) => {
+    if (val === undefined || val === null || val === "" || typeof val === "boolean") return Math.max(min, fallback);
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.max(min, n) : Math.max(min, fallback);
+  };
+  const minTopics = finiteBound(params.minTopics, 5, 1);
+  const maxTopics = finiteBound(params.maxTopics, 12, minTopics);
+  const maxHopTopics = finiteBound(params.maxHopTopics, 3, 0);
+  const maxHopGeneral = finiteBound(params.maxHopGeneral, 2, 0);
+  const maxBridgeTopics = finiteBound(params.maxBridgeTopics, 3, 0);
+  const maxBridgeGeneral = finiteBound(params.maxBridgeGeneral, 2, 0);
+  const topKCutoff = finiteBound(params.topKCutoff, 24, 8);
+  const maxRefinements = finiteBound(params.maxRefinements, 240, 40);
+  const maxFilterPool = finiteBound(params.maxFilterPool, 6, 2);
   const applyEmptyQueryItemCap = Boolean(params.applyEmptyQueryItemCap);
   const keepEmptyTokenCandidates = params.keepEmptyTokenCandidates !== undefined
     ? Boolean(params.keepEmptyTokenCandidates)
@@ -222,10 +227,10 @@ async function _runHybridSearchPipelineInner(
   const minChamfer = Number.isFinite(Number(params.minChamfer)) ? Number(params.minChamfer) : 0.36;
   const computeCdus = params.computeCdus !== false;
   const computeConflicts = params.computeConflicts !== false;
-  const cduTopN = Math.max(1, Number(params.cduTopN ?? 12));
-  const maxCdus = Math.max(1, Number(params.maxCdus ?? 10));
-  const maxGroupParts = Math.max(1, Number(params.maxGroupParts ?? 3));
-  const maxConflicts = Math.max(1, Number(params.maxConflicts ?? 4));
+  const cduTopN = finiteBound(params.cduTopN, 12, 1);
+  const maxCdus = finiteBound(params.maxCdus, 10, 1);
+  const maxGroupParts = finiteBound(params.maxGroupParts, 3, 1);
+  const maxConflicts = finiteBound(params.maxConflicts, 4, 1);
   const filterEnabled = params.filterEnabled !== false;
 
   const boot = (await adapters.loadBootstrap?.()) || {};

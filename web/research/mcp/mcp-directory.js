@@ -1023,6 +1023,19 @@ export function parseMcpRegistryServerEntry(rawEntry = {}, { allowLocalhost = fa
     if (!transport)
         return null;
     const slug = sanitizeSlug(registryName || displayName, 36) || 'mcp-server';
+    const rawConnectorId = `reg-${slug}`;
+    const connectorId = (() => {
+        if (rawConnectorId.length <= 28)
+            return rawConnectorId;
+        const key = `${registryName || displayName}|${chosenEndpoint || command}`;
+        let h = 0x811c9dc5;
+        for (let i = 0; i < key.length; i += 1) {
+            h ^= key.charCodeAt(i);
+            h = Math.imul(h, 0x01000193) >>> 0;
+        }
+        const suffix = h.toString(16).padStart(8, '0').slice(0, 6);
+        return `${rawConnectorId.slice(0, 21).replace(/-+$/, '')}-${suffix}`;
+    })();
     const category = inferMcpacificCategory(`${registryName} ${displayName} ${description}`);
     const isOfficial = Boolean(meta?.['io.modelcontextprotocol.registry/official']?.status === 'active' ||
         server.repository?.url ||
@@ -1030,7 +1043,7 @@ export function parseMcpRegistryServerEntry(rawEntry = {}, { allowLocalhost = fa
         packages.length);
     return {
         providerId: slug,
-        connectorId: `reg-${slug}`.slice(0, 28),
+        connectorId,
         registryName,
         name: displayName,
         tagline: description || `${transport === 'streamable_http' ? 'Remote MCP' : 'Local package MCP'} (${registryName})`,

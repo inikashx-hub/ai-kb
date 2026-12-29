@@ -528,8 +528,33 @@ export function mergeSalienceWeightedVectors(
   }
 
   const dim = valid[0].unit.length;
+  const alignedValid = valid.filter(v => v.unit.length === dim);
+  if (alignedValid.length <= 1) {
+    return alignedValid.map((v, rIdx) => {
+      if (inputIsTuple) {
+        const umOut = {
+          ...v.meta,
+          facet: v.rawFacet,
+          salience: Number(v.baseSalience.toFixed(4)),
+          weight: Number(v.baseSalience.toFixed(4)),
+          mergedCount: 1,
+        };
+        const uid = v.meta._uid || `m_${rIdx}`;
+        delete umOut._uid;
+        return [uid, umOut, Array.from(v.unit)];
+      }
+      return {
+        ...v.meta,
+        d: v.unit,
+        f: v.rawFacet,
+        salience: Number(v.baseSalience.toFixed(4)),
+        weight: Number(v.baseSalience.toFixed(4)),
+        mergedCount: 1,
+      };
+    });
+  }
   const cen = new Float32Array(dim);
-  for (const v of valid) {
+  for (const v of alignedValid) {
     for (let i = 0; i < dim; i++) cen[i] += v.unit[i];
   }
   let cenNrmSq = 0;
@@ -537,14 +562,14 @@ export function mergeSalienceWeightedVectors(
   const cenNrm = Math.sqrt(cenNrmSq) || 1.0;
   for (let i = 0; i < dim; i++) cen[i] /= cenNrm;
 
-  for (const v of valid) {
+  for (const v of alignedValid) {
     const cosCen = Math.max(0, dotFloat(v.unit, cen));
     v.salience = v.baseSalience * (0.78 + 0.22 * cosCen);
   }
-  valid.sort((a, b) => b.salience - a.salience || a.idx - b.idx);
+  alignedValid.sort((a, b) => b.salience - a.salience || a.idx - b.idx);
 
   const clusters: any[] = [];
-  for (const item of valid) {
+  for (const item of alignedValid) {
     let bestCl: any = null;
     let bestCos = mergeCosThresh;
     for (const cl of clusters) {
@@ -669,20 +694,26 @@ export function decodeInt8B64(b64: string, scale: number): Float32Array {
  */
 export function decodeInt8SlabRecord(bytes: any, byteOffset = 0, dim = 256): Float32Array | null {
   if (!bytes) return null;
-  const d = Math.max(1, Number(dim) || 256);
+  const rawDim = Number(dim);
+  const d = Number.isFinite(rawDim) && rawDim >= 1 ? Math.floor(rawDim) : 256;
   const recSize = 4 + d;
   let ab: ArrayBufferLike;
   let baseOffset = 0;
+  let viewEnd = 0;
   if (bytes instanceof ArrayBuffer) {
     ab = bytes;
+    viewEnd = bytes.byteLength;
   } else if (ArrayBuffer.isView(bytes)) {
     ab = bytes.buffer;
     baseOffset = bytes.byteOffset;
+    viewEnd = baseOffset + bytes.byteLength;
   } else {
     return null;
   }
-  const off = baseOffset + Math.floor(Number(byteOffset) || 0);
-  if (off < 0 || off + recSize > ab.byteLength) return null;
+  const relOff = Math.floor(Number(byteOffset) || 0);
+  if (!Number.isFinite(relOff) || relOff < 0) return null;
+  const off = baseOffset + relOff;
+  if (off < baseOffset || off + recSize > viewEnd) return null;
   const view = new DataView(ab, off, recSize);
   const scale = view.getFloat32(0, true);
   if (!Number.isFinite(scale)) return null;

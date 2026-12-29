@@ -424,7 +424,7 @@ export async function runMcpConnectorReliabilityBenchmark({
       if (!first.inject || !first.retryable || second.inject || !second.recovered) {
         throw new Error("Retry recovery invariant failed on transient_503.");
       }
-      if (typeof executeToolFn === "function" && readTool) {
+      if (typeof executeToolFn === "function" && readTool && connector?.enabled !== false) {
         const res = await executeToolFn(connector.id, readTool.name, buildSafeProbeArgs(readTool), {
           skipTelemetry: true,
           faultInjection: cfg,

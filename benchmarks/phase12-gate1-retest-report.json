@@ -1,0 +1,358 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 12,
+  "gate": "1-retest",
+  "timestamp": "2026-12-29T14:59:28.464Z",
+  "model": "gemini-3.5-flash-lite",
+  "thinking_level": "minimal",
+  "store": false,
+  "hardTimeoutMs": 25000,
+  "smokeExportsOk": 40,
+  "baselineReportSha256": "9a66bcf359a52d738a5bb2e1fe57b076d675cd43b4b950ef83b706ef3b2b93ca",
+  "deterministic": {
+    "total": 16,
+    "passed": 16,
+    "failed": 0,
+    "results": [
+      {
+        "id": "P12-T01",
+        "module": "cdu-grounding.ts",
+        "capability": "buildAiStudioPromptExport",
+        "passed": true,
+        "detail": "{\"exportedSnippet\":\"https://kb.local/clean.md\\n\\nRead every URL above via URL context (L1 Topic Mastery + L2 Session Digests + Top L3 Exact Raw Parts). Skip basics already CRUSHED, target BOTTLENECK/SPEED_DRILL traps & thought-process shifts,\"}",
+        "payloadBytes": 244
+      },
+      {
+        "id": "P12-T02",
+        "module": "cdu-grounding.ts",
+        "capability": "extractQuantitativeClaims & detectCrossSourceContradictions",
+        "passed": true,
+        "detail": "{\"hiddenClaimVals\":[6.5],\"fakeConflicts\":0}",
+        "payloadBytes": 43
+      },
+      {
+        "id": "P12-T03",
+        "module": "vectors-predicates.ts",
+        "capability": "decodeInt8SlabRecord",
+        "passed": true,
+        "detail": "{\"slabThrew\":false,\"truncatedResult\":null,\"fullDecoded0\":1}",
+        "payloadBytes": 59
+      },
+      {
+        "id": "P12-T04",
+        "module": "vectors-predicates.ts",
+        "capability": "mergeSalienceWeightedVectors",
+        "passed": true,
+        "detail": "{\"count\":1,\"saliences\":[1]}",
+        "payloadBytes": 27
+      },
+      {
+        "id": "P12-T05",
+        "module": "siftmax.ts",
+        "capability": "computeSiftMaxStageA",
+        "passed": true,
+        "detail": "{\"stageAThrew\":false,\"detail\":{\"len\":1}}",
+        "payloadBytes": 40
+      },
+      {
+        "id": "P12-T06",
+        "module": "succinct-flix.ts",
+        "capability": "QuadRankBitVec & FlixRuntimeIndex & decodeSparseFde",
+        "passed": true,
+        "detail": "{\"flixThrew\":false,\"sparseThrew\":false,\"sparseDecNull\":true,\"qrvThrewOrHung\":false,\"qrvBits\":16}",
+        "payloadBytes": 96
+      },
+      {
+        "id": "P12-T07",
+        "module": "rerank-filter.ts & cdu-grounding.ts & pipeline.ts",
+        "capability": "NaN option bounds (maxPool, maxUnits, maxConflicts, minTopics)",
+        "passed": true,
+        "detail": "{\"nanDualLen\":1,\"nanDualVerified\":true,\"nanCduLen\":2,\"nanConflictsLen\":1}",
+        "payloadBytes": 73
+      },
+      {
+        "id": "P12-T08",
+        "module": "lexical.ts",
+        "capability": "bm25fScore & tokenizeQuery",
+        "passed": true,
+        "detail": "{\"score\":52.547297297297305,\"hits\":[\"Title Bigram\"]}",
+        "payloadBytes": 52
+      },
+      {
+        "id": "P12-T09",
+        "module": "lexical.ts & siftmax.ts",
+        "capability": "Signed MaxSim & clause polarity decomposition",
+        "passed": true,
+        "detail": "{\"hasNegation\":true,\"cleanChamfer\":0.9206907749176025,\"trapChamfer\":0.632690784573555,\"negPenalty\":0.288}",
+        "payloadBytes": 105
+      },
+      {
+        "id": "P12-T10",
+        "module": "cdu-grounding.ts",
+        "capability": "sliceAnchorBlock & extractPackExcerpts vs boilerplate/comments",
+        "passed": true,
+        "detail": "{\"slicedLen\":856,\"hasTarget\":true,\"droppedUrlBoilerplate\":true}",
+        "payloadBytes": 63
+      },
+      {
+        "id": "P12-T11",
+        "module": "cdu-grounding.ts",
+        "capability": "stitchCoherentDocumentUnits & mergeCoherentUnitTexts",
+        "passed": true,
+        "detail": "{\"partCount\":2,\"isCoherentUnit\":true,\"mergedHas90Days\":true}",
+        "payloadBytes": 60
+      },
+      {
+        "id": "P12-T12",
+        "module": "rerank-filter.ts",
+        "capability": "normalizeDbsf & evaluateRetrievalSufficiency",
+        "passed": true,
+        "detail": "{\"normTop\":0.7789546318303187,\"suffAction\":\"escalate_web_or_abstain\",\"suffLow\":false}",
+        "payloadBytes": 85
+      },
+      {
+        "id": "P12-T13",
+        "module": "fde-stage1.ts",
+        "capability": "selectStage1Shards & expandStage1GraphHops",
+        "passed": true,
+        "detail": "{\"top1\":\"rbi-policy\",\"expandedKeys\":[\"rbi-policy\",\"banking-laf\"]}",
+        "payloadBytes": 65
+      },
+      {
+        "id": "P12-T14",
+        "module": "pipeline.ts",
+        "capability": "runHybridSearchPipeline end-to-end with policy",
+        "passed": true,
+        "detail": "{\"docIds\":[\"allow-1\"],\"policyBlocked\":1,\"retrievalLabel\":\"BM25F + Outcome RRF\"}",
+        "payloadBytes": 79
+      },
+      {
+        "id": "P12-T15",
+        "module": "rerank-cdu.ts & index.ts",
+        "capability": "barrel_reexport_parity",
+        "passed": true,
+        "detail": "{\"cduBarrelOk\":true,\"indexBarrelOk\":true,\"searchExportCount\":186}",
+        "payloadBytes": 65
+      },
+      {
+        "id": "P12-T16",
+        "module": "succinct-flix.ts",
+        "capability": "buildFlixShardIndex & queryFlixShard",
+        "passed": true,
+        "detail": "{\"stats\":{\"flixUsed\":true,\"vocabTerms\":15,\"vbinBytes\":165,\"predMatched\":1,\"lexMatched\":1},\"m0\":true,\"m1\":false}",
+        "payloadBytes": 111
+      }
+    ]
+  },
+  "bugs": [],
+  "live": {
+    "model": "gemini-3.5-flash-lite",
+    "thinking_level": "minimal",
+    "store": false,
+    "hardTimeoutMs": 25000,
+    "apiCallsTotal": 12,
+    "apiCallsOk": 12,
+    "totalTokens": 6028,
+    "totalCostUsd": 0.000823,
+    "pairs": [
+      {
+        "id": "P12-L01",
+        "pairGroup": "borderline_filter_grounding",
+        "baselineBreaker": true,
+        "query": "RBI Monetary Policy repo rate SDF corridor transmission",
+        "outcome": "TIE",
+        "module": {
+          "ok": true,
+          "passed": true,
+          "outputDetail": "rbi-mpc-2025#1",
+          "parseError": null,
+          "totalTokens": 569,
+          "inputTokens": 490,
+          "outputTokens": 79,
+          "latencyMs": 3214,
+          "costUsd": 0.000081,
+          "status": 200,
+          "error": null
+        },
+        "baseline": {
+          "ok": true,
+          "passed": true,
+          "outputDetail": "rbi-mpc-2025#1",
+          "parseError": null,
+          "totalTokens": 849,
+          "inputTokens": 720,
+          "outputTokens": 129,
+          "latencyMs": 14067,
+          "costUsd": 0.000124,
+          "status": 200,
+          "error": null
+        }
+      },
+      {
+        "id": "P12-L02",
+        "pairGroup": "borderline_filter_grounding",
+        "baselineBreaker": true,
+        "query": "Small Finance Bank priority sector lending target excluding RRBs",
+        "outcome": "TIE",
+        "module": {
+          "ok": true,
+          "passed": true,
+          "outputDetail": "rbi-sfb-psl#1",
+          "parseError": null,
+          "totalTokens": 572,
+          "inputTokens": 493,
+          "outputTokens": 79,
+          "latencyMs": 4300,
+          "costUsd": 0.000081,
+          "status": 200,
+          "error": null
+        },
+        "baseline": {
+          "ok": true,
+          "passed": true,
+          "outputDetail": "rbi-sfb-psl#1",
+          "parseError": null,
+          "totalTokens": 808,
+          "inputTokens": 684,
+          "outputTokens": 124,
+          "latencyMs": 2738,
+          "costUsd": 0.000118,
+          "status": 200,
+          "error": null
+        }
+      },
+      {
+        "id": "P12-L03",
+        "pairGroup": "borderline_filter_grounding",
+        "baselineBreaker": false,
+        "query": "Alligation weighted average successive replacement mixture trap",
+        "outcome": "TIE",
+        "module": {
+          "ok": true,
+          "passed": true,
+          "outputDetail": "quant-mix-repl#1",
+          "parseError": null,
+          "totalTokens": 489,
+          "inputTokens": 421,
+          "outputTokens": 68,
+          "latencyMs": 957,
+          "costUsd": 0.000069,
+          "status": 200,
+          "error": null
+        },
+        "baseline": {
+          "ok": true,
+          "passed": true,
+          "outputDetail": "quant-mix-repl#1",
+          "parseError": null,
+          "totalTokens": 669,
+          "inputTokens": 545,
+          "outputTokens": 124,
+          "latencyMs": 1144,
+          "costUsd": 0.000104,
+          "status": 200,
+          "error": null
+        }
+      },
+      {
+        "id": "P12-L04",
+        "pairGroup": "cdu_anchor_context_packing",
+        "baselineBreaker": true,
+        "query": "Revised 2025 RBI LCR run-off factor for retail digital internet banking deposits",
+        "outcome": "WIN",
+        "module": {
+          "ok": true,
+          "passed": true,
+          "outputDetail": "additional 2.5% run-off factor",
+          "parseError": null,
+          "totalTokens": 314,
+          "inputTokens": 294,
+          "outputTokens": 20,
+          "latencyMs": 994,
+          "costUsd": 0.000037,
+          "status": 200,
+          "error": null
+        },
+        "baseline": {
+          "ok": true,
+          "passed": false,
+          "outputDetail": "NOT_IN_CONTEXT",
+          "parseError": null,
+          "totalTokens": 385,
+          "inputTokens": 370,
+          "outputTokens": 15,
+          "latencyMs": 828,
+          "costUsd": 0.000043,
+          "status": 200,
+          "error": null
+        }
+      },
+      {
+        "id": "P12-L05",
+        "pairGroup": "cdu_anchor_context_packing",
+        "baselineBreaker": true,
+        "query": "DICGC insurance claim payout timeline limit when bank enters moratorium",
+        "outcome": "WIN",
+        "module": {
+          "ok": true,
+          "passed": true,
+          "outputDetail": "90 days (first 45 days for the bank to furnish depositor lists, next 45 days for DICGC verification and payout)",
+          "parseError": null,
+          "totalTokens": 312,
+          "inputTokens": 266,
+          "outputTokens": 46,
+          "latencyMs": 1424,
+          "costUsd": 0.000045,
+          "status": 200,
+          "error": null
+        },
+        "baseline": {
+          "ok": true,
+          "passed": false,
+          "outputDetail": "NOT_IN_CONTEXT",
+          "parseError": null,
+          "totalTokens": 266,
+          "inputTokens": 251,
+          "outputTokens": 15,
+          "latencyMs": 14134,
+          "costUsd": 0.000031,
+          "status": 200,
+          "error": null
+        }
+      },
+      {
+        "id": "P12-L06",
+        "pairGroup": "cdu_anchor_context_packing",
+        "baselineBreaker": false,
+        "query": "Successive discount vs cashback voucher effective percentage trap x=100",
+        "outcome": "WIN",
+        "module": {
+          "ok": true,
+          "passed": true,
+          "outputDetail": "44%",
+          "parseError": null,
+          "totalTokens": 384,
+          "inputTokens": 365,
+          "outputTokens": 19,
+          "latencyMs": 4021,
+          "costUsd": 0.000044,
+          "status": 200,
+          "error": null
+        },
+        "baseline": {
+          "ok": true,
+          "passed": false,
+          "outputDetail": "NOT_IN_CONTEXT",
+          "parseError": null,
+          "totalTokens": 411,
+          "inputTokens": 396,
+          "outputTokens": 15,
+          "latencyMs": 5220,
+          "costUsd": 0.000046,
+          "status": 200,
+          "error": null
+        }
+      }
+    ]
+  }
+}

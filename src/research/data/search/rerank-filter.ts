@@ -961,7 +961,11 @@ export function fuseDualOrderFilterVerdicts(
   opts: Record<string, any> = {}
 ) {
   if (!Array.isArray(candidates) || !candidates.length) return candidates;
-  const maxPool = opts.maxPool ?? 6;
+  const rawMaxPool = opts.maxPool;
+  const maxPool =
+    rawMaxPool !== undefined && rawMaxPool !== null && rawMaxPool !== "" && typeof rawMaxPool !== "boolean" && Number.isFinite(Number(rawMaxPool))
+      ? Math.max(0, Math.floor(Number(rawMaxPool)))
+      : 6;
   const poolSize = Math.min(candidates.length, maxPool);
   const head = candidates.slice(0, poolSize);
   const tail = candidates.slice(poolSize);

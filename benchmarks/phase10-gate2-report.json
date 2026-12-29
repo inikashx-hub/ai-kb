@@ -1,0 +1,267 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 10,
+  "gate": 2,
+  "timestamp": "2026-12-29T14:26:53.654Z",
+  "verdict": "SIMPLIFY_DEFERRED",
+  "baselineFile": "benchmarks/phase10-gate1-report.json",
+  "baselineSha256": "dd8b8f2d73842d96a82c2a0694a36cc25865c1dbf8e29badb207b1fc0c69e69c",
+  "retestFile": "benchmarks/phase10-gate1-retest-report.json",
+  "retestLiveOk": "12/12",
+  "physicalCleanup": {
+    "archivedAbsentFromResearch": true,
+    "archivedPresentInArchive": true,
+    "barrelClean": true,
+    "zeroRuntimeRefs": true,
+    "grepHits": "",
+    "archivedFiles": [
+      "src/research/studio/b2-urls.ts -> _archive/b2-urls.ts",
+      "tests/b2-urls.test.mjs -> _archive/b2-urls.test.mjs"
+    ]
+  },
+  "closedGate1Bugs": [
+    {
+      "id": "P10-B01",
+      "severity": "P0",
+      "foundInGate": 1,
+      "status": "fixed",
+      "module": "src/research/studio/study-chats.ts",
+      "title": "Corrupted data_json is silently replaced with {} and overwrites stored thread"
+    },
+    {
+      "id": "P10-B02",
+      "severity": "P0",
+      "foundInGate": 1,
+      "status": "fixed",
+      "module": "src/research/studio/study-chats.ts",
+      "title": "Non-transactional DELETE + INSERT wipes thread chunks when an insert throws mid-loop"
+    },
+    {
+      "id": "P10-B03",
+      "severity": "P1",
+      "foundInGate": 1,
+      "status": "fixed",
+      "module": "src/research/studio/study-chats.ts",
+      "title": "filterCandidates non-abort error (e.g. 429/503/timeout) is swallowed without error message/status"
+    },
+    {
+      "id": "P10-B05",
+      "severity": "P1",
+      "foundInGate": 1,
+      "status": "fixed",
+      "module": "src/research/studio/domain-packs.ts",
+      "title": "Pack-isolation divergence between domain-packs.ts and packs-core.ts on exam/study hints"
+    },
+    {
+      "id": "P10-B06",
+      "severity": "P1",
+      "foundInGate": 1,
+      "status": "archived_module",
+      "module": "src/research/studio/b2-urls.ts",
+      "title": "pages_path accepts arbitrary external https:// URL because sanitizeAudioRelPath only blocks .."
+    },
+    {
+      "id": "P10-B07",
+      "severity": "P1",
+      "foundInGate": 1,
+      "status": "fixed",
+      "module": "src/research/studio/make-studio/structured-formats.ts",
+      "title": "Malformed multi-dot numeric literal (e.g. 1.2.3) silently coerces NaN to 0 instead of #VALUE!"
+    }
+  ],
+  "gate2DiscoveredBugs": [
+    {
+      "id": "P10-G2-01",
+      "severity": "P1",
+      "foundInGate": 2,
+      "status": "fixed",
+      "module": "src/research/studio/domain-packs.ts",
+      "title": "parseDomainPackFromMarkdown assigned dynamic YAML frontmatter keys onto plain {} without blocking __proto__/constructor/prototype (masked in Gate-1 static regex check)."
+    }
+  ],
+  "openP0P1Count": 0,
+  "safetyChecks": {
+    "total": 17,
+    "passed": 17,
+    "failed": 0,
+    "results": [
+      {
+        "id": "S-P0-01",
+        "tier": "P0",
+        "module": "study-chats.ts",
+        "title": "organizeChat refuses to wipe corrupted data_json (P10-B01)",
+        "passed": true,
+        "detail": "threw=true, intact=true"
+      },
+      {
+        "id": "S-P0-02",
+        "tier": "P0",
+        "module": "study-chats.ts",
+        "title": "writeChunksAndFts rolls back on mid-loop throw (P10-B02)",
+        "passed": true,
+        "detail": "before=3, after=3, threw=true"
+      },
+      {
+        "id": "S-P0-03",
+        "tier": "P0",
+        "module": "studio-core.ts",
+        "title": "formatStudyRichText escapes HTML/XSS payloads",
+        "passed": true,
+        "detail": "<strong>&lt;img src=x onerror=alert(1)&gt;</strong> <code class=\"inline-code\">&l"
+      },
+      {
+        "id": "S-P0-04",
+        "tier": "P0",
+        "module": "studio-core.ts",
+        "title": "safeEvalArithmeticExpression rejects JS identifiers",
+        "passed": true,
+        "detail": "Expression contains unsupported characters or identifiers."
+      },
+      {
+        "id": "S-P0-05",
+        "tier": "P0",
+        "module": "browser-keys.ts",
+        "title": "maskApiKey hides middle secret material",
+        "passed": true,
+        "detail": "AIzaSy…7890"
+      },
+      {
+        "id": "S-P0-06",
+        "tier": "P0",
+        "module": "structured-formats.ts",
+        "title": "sheetToCsv neutralizes =CMD and @SUM injection",
+        "passed": true,
+        "detail": "A,B | #NAME?,'@SUM(1+1)"
+      },
+      {
+        "id": "S-P0-07",
+        "tier": "P0",
+        "module": "domain-packs.ts",
+        "title": "validateApiBaseUrl blocks HTTP, creds, loopback, metadata, IPv4-mapped IPv6",
+        "passed": true,
+        "detail": "allBlocked=true"
+      },
+      {
+        "id": "S-P0-08",
+        "tier": "P0",
+        "module": "domain-packs.ts",
+        "title": "parseDomainPackFromMarkdown blocks __proto__/constructor/prototype (P10-G2-01)",
+        "passed": true,
+        "detail": "[\"Blocked forbidden frontmatter key \\\"__proto__\\\".\",\"Blocked forbidden frontmatter key \\\"constructor\\\".\",\"Blocked forbidden frontmatter key \\\"prototype\\\".\"]"
+      },
+      {
+        "id": "S-P1-01",
+        "tier": "P1",
+        "module": "study-chats.ts",
+        "title": "searchStudyChatsHybrid surfaces non-abort filter errors (P10-B03)",
+        "passed": true,
+        "detail": "{\"used\":false,\"reason\":\"filter_error\",\"error\":\"HTTP 429 rate limited\",\"status\":429,\"kept\":0,\"dropped\":0}"
+      },
+      {
+        "id": "S-P1-02",
+        "tier": "P1",
+        "module": "domain-packs.ts",
+        "title": "isCodeDomainPack matches packs-core resolvePackManifestById (P10-B05)",
+        "passed": true,
+        "detail": "ids=5, parity=true"
+      },
+      {
+        "id": "S-P1-03",
+        "tier": "P1",
+        "module": "structured-formats.ts",
+        "title": "evaluateSheetFormulas rejects malformed 1.2.3 with #VALUE!, #DIV/0!, #CYCLE! (P10-B07)",
+        "passed": true,
+        "detail": "[[\"#VALUE!\"],[\"#DIV/0!\"],[\"#CYCLE!\"]]"
+      },
+      {
+        "id": "S-P1-04",
+        "tier": "P1",
+        "module": "study-chats.ts",
+        "title": "buildFts5MatchQuery sanitizes raw FTS5 operators & quotes",
+        "passed": true,
+        "detail": "\"repo\"* OR \"not\"* OR \"secret\"* OR \"near\"* OR \"2\"* OR \"crr\"* OR \"cash\"* OR \"reserve\"* OR \"ratio\"*"
+      },
+      {
+        "id": "S-P1-05",
+        "tier": "P1",
+        "module": "studio-core.ts",
+        "title": "scheduleCardSM2 defaults null easeFactor to 2.5 and guards invalid dates",
+        "passed": true,
+        "detail": "{\"reps\":1,\"intervalDays\":1,\"easeFactor\":2.5,\"lapses\":0,\"dueDate\":\"2026-12-30\",\"lastReviewed\":\"2026-12-29\",\"lastRating\":\"good\",\"requeue\":false}"
+      },
+      {
+        "id": "S-P1-06",
+        "tier": "P1",
+        "module": "structured-formats.ts",
+        "title": "buildCommentGroundedRefinePrompt excludes resolved comments",
+        "passed": true,
+        "detail": "ok=true"
+      },
+      {
+        "id": "S-P2-01",
+        "tier": "P2",
+        "module": "studio-core.ts",
+        "title": "safeEvalArithmeticExpression bounds exponent and nesting depth",
+        "passed": true,
+        "detail": "exp=Exponent out of safe bounds.; nest=Expression nesting too deep."
+      },
+      {
+        "id": "S-P2-02",
+        "tier": "P2",
+        "module": "calc-core.ts+browser-keys.ts",
+        "title": "Calc settings clamped, Indian grouping parsed, invalid keys dropped",
+        "passed": true,
+        "detail": "keys=1, n=24, ms=250"
+      },
+      {
+        "id": "S-P2-03",
+        "tier": "P2",
+        "module": "study-chats.ts",
+        "title": "chunkStudyThreadForSearch avoids lone UTF-16 surrogates and __proto__",
+        "passed": true,
+        "detail": "chunks=2, noLoneSurrogate=true"
+      }
+    ]
+  },
+  "qualityRatchet": {
+    "passed": true,
+    "output": "Quality ratchet verified (517 files; anyCount=3914/4174, tsNoCheck=0/0, emptyCatch=189/226, silentReturnCatch=52/55, pyExceptPass=0/0, pyBareExcept=0/0, pySilentExcept=7/7, innerHtml=245/245, topSingletons=103/108, mutableTopSingletons=20/20, globalThisMutations=5/5).\nImprovements available to tighten in .quality-baseline.json: anyCount: 3914 < baseline 4174 (-260); emptyCatch: 189 < baseline 226 (-37); silentReturnCatch: 52 < baseline 55 (-3); topSingletons: 103 < baseline 108 (-5)"
+  },
+  "simplifyStatus": [
+    {
+      "file": "src/research/studio/studio-core.ts",
+      "g1Loc": 1564,
+      "g2Loc": 1565,
+      "status": "SIMPLIFY_DEFERRED",
+      "reason": "40 active callers across src/web, workers, and server; collapsing >=25% LOC requires splitting UI/SM-2/TwinDrill modules beyond surgical Gate-2 scope."
+    },
+    {
+      "file": "src/research/studio/study-chats.ts",
+      "g1Loc": 1719,
+      "g2Loc": 1741,
+      "status": "SIMPLIFY_DEFERRED",
+      "reason": "3 active runtime callers (server-edge.mjs, worker.mjs, domain-and-sync.mjs) + 8-test SQLite/MVCC suite; splitting requires coordinated Worker bundle refactor."
+    },
+    {
+      "file": "src/research/studio/domain-packs.ts",
+      "g1Loc": 2181,
+      "g2Loc": 2197,
+      "status": "SIMPLIFY_DEFERRED",
+      "reason": "39 active callers; ~900 LOC are declarative built-in pack definitions and SSRF IPv6 checks."
+    },
+    {
+      "file": "src/research/studio/calc-core.ts",
+      "g1Loc": 669,
+      "g2Loc": 669,
+      "status": "SIMPLIFY_DEFERRED",
+      "reason": "Active studio-calc.ts caller and full preset/session unit test contract."
+    },
+    {
+      "file": "src/research/studio/make-studio/structured-formats.ts",
+      "g1Loc": 728,
+      "g2Loc": 732,
+      "status": "SIMPLIFY_DEFERRED",
+      "reason": "Active Make Studio caller (3/3 live Gate-1 WINs on comment_refine) and OOXML exporter dependency."
+    }
+  ]
+}

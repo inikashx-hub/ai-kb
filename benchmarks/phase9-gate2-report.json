@@ -1,0 +1,154 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 9,
+  "gate": 2,
+  "generatedAt": "2026-12-29T13:58:12.807Z",
+  "gate1ReportSha256": "3a3556066f2f836589b640ab60a06a75d18e04d4542480ddbdd1f8df515f6361",
+  "closedGate1BugIds": [
+    "P9-B01",
+    "P9-B02",
+    "P9-B03",
+    "P9-B04",
+    "P9-B05"
+  ],
+  "openGate1BugIds": [],
+  "staleContextArtifactsRemoved": true,
+  "barrelReferenceGrepOutput": "(0 matches)",
+  "qualityRatchet": {
+    "passed": true,
+    "output": "Quality ratchet verified (515 files; anyCount=3813/4174, tsNoCheck=0/0, emptyCatch=189/226, silentReturnCatch=52/55, pyExceptPass=0/0, pyBareExcept=0/0, pySilentExcept=7/7, innerHtml=245/245, topSingletons=103/108, mutableTopSingletons=20/20, globalThisMutations=5/5).\nImprovements available to tighten in .quality-baseline.json: anyCount: 3813 < baseline 4174 (-361); emptyCatch: 189 < baseline 226 (-37); silentReturnCatch: 52 < baseline 55 (-3); topSingletons: 103 < baseline 108 (-5)"
+  },
+  "simplifyStatus": {
+    "artifacts-memory.ts": {
+      "status": "SIMPLIFY_DEFERRED",
+      "loc": 1817,
+      "reason": "Retained sections covered by active runtime callers + tests/project-core.test.mjs & tests/agent-libos-core.test.mjs."
+    },
+    "library-edge.ts": {
+      "status": "SIMPLIFY_DEFERRED",
+      "loc": 1211,
+      "reason": "10/17 non-runtime exports actively tested by tests/project-core.test.mjs (backup snapshot, origin stats, reminders)."
+    },
+    "retrieval-grounding.ts": {
+      "status": "SIMPLIFY_DEFERRED",
+      "loc": 966,
+      "reason": "13/14 non-runtime exports actively tested by tests/project-core.test.mjs, tests/qbat-core.test.mjs, tests/contextpilot-core.test.mjs."
+    },
+    "thread-dag.ts": {
+      "status": "SIMPLIFY_DEFERRED",
+      "loc": 1980,
+      "reason": "Retained DAG/branch/synthesis/background-job sections actively tested by tests/project-core.test.mjs, tests/hashrope-core.test.mjs, tests/agent-loop-core.test.mjs."
+    }
+  },
+  "gate2Verdict": "SIMPLIFY_DEFERRED",
+  "safetyChecksTotal": 15,
+  "safetyChecksPassed": 15,
+  "safetyChecksFailed": 0,
+  "safetyChecks": [
+    {
+      "id": "S-P0-01",
+      "tier": "P0",
+      "name": "Sandbox srcdoc injects CSP, escapes title, sanitizes nonce",
+      "passed": true,
+      "detail": "CSP + title escape + nonce sanitization verified"
+    },
+    {
+      "id": "S-P0-02",
+      "tier": "P0",
+      "name": "Bridge validator rejects spoofed nonce and strips prototype keys",
+      "passed": true,
+      "detail": "wrong nonce blocked + proto stripped"
+    },
+    {
+      "id": "S-P0-03",
+      "tier": "P0",
+      "name": "Edge relay SSRF/traversal/credential/port blocking",
+      "passed": true,
+      "detail": "6/6 malicious URLs blocked, valid workers.dev allowed"
+    },
+    {
+      "id": "S-P0-04",
+      "tier": "P0",
+      "name": "Secret attachment filenames blocked (including P9-B03 fix)",
+      "passed": true,
+      "detail": "8/8 secret filenames blocked, normal .md allowed"
+    },
+    {
+      "id": "S-P0-05",
+      "tier": "P0",
+      "name": "Attachment envelope escapes </attached_file> prompt-injection breakout",
+      "passed": true,
+      "detail": "inner closing tag neutralized"
+    },
+    {
+      "id": "S-P0-06",
+      "tier": "P0",
+      "name": "Tainted external memory notes quarantined via options-object API",
+      "passed": true,
+      "detail": "1 tainted note quarantined; projectMemory untouched"
+    },
+    {
+      "id": "S-P1-01",
+      "tier": "P1",
+      "name": "P9-B01: normalizeRoleThinkingLevel preserves MINIMAL",
+      "passed": true,
+      "detail": "MINIMAL preserved; XHIGH gated when allowXHigh=false"
+    },
+    {
+      "id": "S-P1-02",
+      "tier": "P1",
+      "name": "P9-B02: resolveRoleExecutionRoute aligns gemini-helium XHIGH",
+      "passed": true,
+      "detail": "gemini-helium XHIGH allowed consistently"
+    },
+    {
+      "id": "S-P1-03",
+      "tier": "P1",
+      "name": "P9-B04: buildChatTurnAttachmentEnvelope reports droppedAttachments",
+      "passed": true,
+      "detail": "both oversize and disallowed MIME surfaced in droppedAttachments"
+    },
+    {
+      "id": "S-P1-04",
+      "tier": "P1",
+      "name": "Duplicate source URL hydrates empty text and keeps sequential citeKeys",
+      "passed": true,
+      "detail": "S1 hydrated, S2 assigned"
+    },
+    {
+      "id": "S-P1-05",
+      "tier": "P1",
+      "name": "Quarantine precedence wins over duplicate unendorsed approved entry",
+      "passed": true,
+      "detail": "quarantined status preserved"
+    },
+    {
+      "id": "S-P1-06",
+      "tier": "P1",
+      "name": "Malformed JSON options in <kb-wait> fail safely without throwing",
+      "passed": true,
+      "detail": "malformed options cleanly yield []"
+    },
+    {
+      "id": "S-P2-01",
+      "tier": "P2",
+      "name": "Bridge save_state (>24KB) and mcp_ui_action (>16KB) caps enforced",
+      "passed": true,
+      "detail": "24KB and 16KB caps enforced"
+    },
+    {
+      "id": "S-P2-02",
+      "tier": "P2",
+      "name": "P9-B05: Stale compiled context-artifacts.* files removed from disk",
+      "passed": true,
+      "detail": "0 stale context-artifacts files remain"
+    },
+    {
+      "id": "S-P2-03",
+      "tier": "P2",
+      "name": "Paid/deprecated models blocked from role routing",
+      "passed": true,
+      "detail": "4/4 disallowed models downgraded safely"
+    }
+  ]
+}

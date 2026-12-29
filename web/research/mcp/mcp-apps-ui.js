@@ -427,8 +427,12 @@ export function applyDeclarativeUiAction(surface, actionName = '', args = {}, cu
         const hasAcc = cleanArgs.accuracyPct !== undefined &&
             cleanArgs.accuracyPct !== null &&
             !(typeof cleanArgs.accuracyPct === 'string' && cleanArgs.accuracyPct.trim() === '');
-        if (hasAcc && Number.isFinite(Number(cleanArgs.accuracyPct))) {
-            nextState.accuracyPct = Math.max(0, Math.min(100, Number(cleanArgs.accuracyPct)));
+        if (hasAcc) {
+            const accNum = typeof cleanArgs.accuracyPct === 'boolean' ? Number.NaN : Number(cleanArgs.accuracyPct);
+            if (!Number.isFinite(accNum) || accNum < 0 || accNum > 100) {
+                return { ok: false, error: 'accuracyPct must be a number between 0 and 100.' };
+            }
+            nextState.accuracyPct = accNum;
         }
     }
     else if (cleanAction === 'toggle_sprint') {
@@ -441,14 +445,21 @@ export function applyDeclarativeUiAction(surface, actionName = '', args = {}, cu
         const hasMax = cleanArgs.maxScore !== undefined &&
             cleanArgs.maxScore !== null &&
             !(typeof cleanArgs.maxScore === 'string' && cleanArgs.maxScore.trim() === '');
-        if (hasMax && Number.isFinite(Number(cleanArgs.maxScore))) {
-            nextState.maxScore = Math.max(1, Number(cleanArgs.maxScore));
+        if (hasMax) {
+            const maxNum = typeof cleanArgs.maxScore === 'boolean' ? Number.NaN : Number(cleanArgs.maxScore);
+            if (!Number.isFinite(maxNum) || maxNum < 1) {
+                return { ok: false, error: 'maxScore must be a finite number >= 1.' };
+            }
+            nextState.maxScore = maxNum;
         }
         const hasScore = cleanArgs.score !== undefined &&
             cleanArgs.score !== null &&
             !(typeof cleanArgs.score === 'string' && cleanArgs.score.trim() === '');
-        if (hasScore && Number.isFinite(Number(cleanArgs.score))) {
-            const sVal = Number(cleanArgs.score);
+        if (hasScore) {
+            const sVal = typeof cleanArgs.score === 'boolean' ? Number.NaN : Number(cleanArgs.score);
+            if (!Number.isFinite(sVal)) {
+                return { ok: false, error: 'score must be a finite number.' };
+            }
             const effectiveMax = Number(nextState.maxScore);
             if (sVal < 0 || (Number.isFinite(effectiveMax) && effectiveMax > 0 && sVal > effectiveMax)) {
                 return {

@@ -1,0 +1,32 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 11,
+  "gate": 3,
+  "status": "PENDING_DOGFOOD",
+  "dependable": false,
+  "reason": "Anti-theater rule: scripted checks and same-day audits do not count as multi-session dogfooding. Real AI-KB MCP routing/discovery/directory study session logs required.",
+  "blindAbJudge": {
+    "status": "NOT_RUN"
+  },
+  "subtractionPass": {
+    "totals": {
+      "gate1Loc": 8595,
+      "gate2Loc": 8622,
+      "gate3Loc": 8622,
+      "netDelta": 27
+    },
+    "modules": [
+      { "module": "src/research/mcp/mcp-directory.ts", "gate1Loc": 1505, "gate2Loc": 1517, "gate3Loc": 1517, "netDelta": 12, "note": "P11-B08 collision-free FNV-1a connectorId suffix" },
+      { "module": "src/research/mcp/mcp-discovery.ts", "gate1Loc": 1473, "gate2Loc": 1476, "gate3Loc": 1476, "netDelta": 3, "note": "P11-B03 Number.isFinite guard on coarseSiteLimit/coarseConnectorLimit" },
+      { "module": "src/research/mcp/mcp-routing.ts", "gate1Loc": 10, "gate2Loc": 10, "gate3Loc": 10, "netDelta": 0, "note": "Barrel re-export (6/6 parity)" },
+      { "module": "src/research/mcp/mcp-ecosystem-routing.ts", "gate1Loc": 966, "gate2Loc": 966, "gate3Loc": 966, "netDelta": 0, "note": "P11-B05 successRate clamp & Array.isArray(enabledRoles) guard" },
+      { "module": "src/research/mcp/mcp-automcp.ts", "gate1Loc": 1448, "gate2Loc": 1449, "gate3Loc": 1449, "netDelta": 1, "note": "P11-B07 prototype key filter in resolveOpenApiRef" },
+      { "module": "src/research/mcp/mcp-reverse-primitives.ts", "gate1Loc": 1245, "gate2Loc": 1245, "gate3Loc": 1245, "netDelta": 0, "note": "SIMPLIFY_DEFERRED (0 Gate-1 bugs)" },
+      { "module": "src/research/mcp/mcp-design.ts", "gate1Loc": 445, "gate2Loc": 445, "gate3Loc": 445, "netDelta": 0, "note": "P11-B01 removed fake +25 postDescriptionScorePct boost" },
+      { "module": "src/research/mcp/mcp-eval.ts", "gate1Loc": 550, "gate2Loc": 550, "gate3Loc": 550, "netDelta": 0, "note": "P11-B02 disabled connector guard in flt_transient_503_retry" },
+      { "module": "src/research/mcp/mcp-apps-ui.ts", "gate1Loc": 892, "gate2Loc": 903, "gate3Loc": 903, "netDelta": 11, "note": "P11-B04 strict numeric/boolean rejection in applyDeclarativeUiAction" },
+      { "module": "src/research/agents/index.ts", "gate1Loc": 71, "gate2Loc": 71, "gate3Loc": 71, "netDelta": 0, "note": "Barrel re-export (32 export *)" }
+    ],
+    "netDeltaJustification": "All 10 modules have active direct/transitive runtime callers (0 archived/deleted). The +27 net LOC consists strictly of the 7 Gate-1 bug fixes (P11-B01..B05, B07, B08); dedicated refactoring of the 6 SIMPLIFY_DEFERRED modules remains open pending real dogfood logs."
+  }
+}

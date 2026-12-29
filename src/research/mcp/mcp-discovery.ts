@@ -1246,9 +1246,12 @@ export function buildMcpGeminiToolDeclarations(
       : Math.min(4, Math.max(1, effectiveCap - 1));
 
   const coarseToFineSites = Boolean(rawRouting.coarseToFineSites);
-  const defaultCoarseCap = coarseToFineSites ? Number(rawRouting.coarseSiteLimit ?? 2) : 24;
+  const rawCoarseDefault = coarseToFineSites ? Number(rawRouting.coarseSiteLimit ?? 2) : 24;
+  const defaultCoarseCap = Number.isFinite(rawCoarseDefault) && rawCoarseDefault > 0 ? Math.floor(rawCoarseDefault) : coarseToFineSites ? 2 : 24;
   const minCoarseCap = coarseToFineSites || opts?.coarseConnectorLimit !== undefined ? 1 : 4;
-  const coarseCap = Math.max(minCoarseCap, Math.min(64, Number(opts?.coarseConnectorLimit ?? defaultCoarseCap) || defaultCoarseCap));
+  const rawCoarseOpt = opts?.coarseConnectorLimit !== undefined ? Number(opts.coarseConnectorLimit) : defaultCoarseCap;
+  const resolvedCoarseOpt = Number.isFinite(rawCoarseOpt) && rawCoarseOpt > 0 ? Math.floor(rawCoarseOpt) : defaultCoarseCap;
+  const coarseCap = Math.max(minCoarseCap, Math.min(64, resolvedCoarseOpt));
   const hierarchicalStage1Used =
     routingMode !== "static_all" && !connectorFilter && roleEligible.length > coarseCap;
   const stage1Detail = hierarchicalStage1Used

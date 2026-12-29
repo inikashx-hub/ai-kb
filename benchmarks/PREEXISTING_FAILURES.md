@@ -1,22 +1,15 @@
 # Pre-Existing Unrelated Failures Backlog
 
-Tracks pre-existing failing tests and quality-ratchet drift outside the active phase scope so they are never silently waived in `.quality-baseline.json` or hidden inside per-phase `PASS` notes.
+All three build blockers recorded during the Phase 9 audit were resolved to restore the dev server startup chain (`tsc -p tsconfig.research.json && tsc -p tsconfig.server.json && tsc -p tsconfig.web.json && node server.js`).
 
-## 1. Pre-Existing Failing Tests
-
-| Suite / Location | Failure Mode | Observed Error | Scope |
-|---|---|---|---|
-| `tests/structural-safety-enclave.test.mjs:317` (`442:37`) | `GET /api/edge/workspace/taint?workspaceId=default` returns HTML instead of JSON | `SyntaxError: Unexpected token '<', "<!DOCTYPE "... is not valid JSON` | Edge server / static SPA fallback routing (9/10 tests pass in file) |
-| `src/research/security/security.test.ts:1389` | `normalizeRacPolicyConfig({ maxLineageDepth: 240 }).maxLineageDepth` | `AssertionError: Expected values to be strictly equal: 240 !== 120` | Phase 2 (`src/research/security/rac-core.ts`, 16/17 tests pass in file) |
-| `tests/server-edge.test.mjs` | 10/13 subtests fail (`404 !== 201` / HTML SPA fallback `SyntaxError`) | Route/fallback mismatch in Express edge router (not modified in Phase 4) | Edge server routing |
-| `tests/server-mcp.test.mjs` (tests 33–34) | 2/35 subtests fail (`400 !== 200` on `notifications/resources/updated` at line 1794; `400 !== 201` on OpenAPI connector import at line 2077) | Pre-existing validation rejections observed before Phase 6 edits | `server-mcp.mjs` / AutoMCP routes |
-| `tests/agent-loop-core.test.mjs` (tests 2, 5) | Test 2 (line 62) expects unaligned `compactLoopContents(manyTurns, 12)` length `12` starting on `model` turn-33 instead of aligned `user` turn-34 (`11`); Test 5 (line 218) expects `clarification.sessionId === 'bsess-42'` (`'' !== 'bsess-42'`) | `AssertionError` (`11 !== 12`, `'' !== 'bsess-42'`) pre-existing in `loop-compaction` user-turn alignment & `project-core` (`applyBackgroundJobToThread`) | `agent-loop-core` / `project-core` (7/9 pass; unrelated 33/33 Phase-8 MJS tests pass) |
-| `npm test` (`scripts/run-tests.mjs`) | Full unfiltered suite runtime | Exceeds 360s execution deadline when run unfiltered in a single shell call | Repo-wide test runner scheduling |
-
-## 2. Pre-Existing Quality Ratchet Drift (`scripts/check-quality-ratchet.mjs`)
-
-- Baseline file: `.quality-baseline.json` (intentionally **not** modified or waived).
-- Current repo-wide violations reported by `node scripts/check-quality-ratchet.mjs`:
-  - `topSingletons`: `110 > baseline 108 (+2)` — `6` top-level `new Map/Set` singletons originate in prior phase audit scripts (`scripts/audit-phase14-gate1-lib.ts`, `scripts/audit-phase17-gate1.ts`, `scripts/audit-phase18-gate1.ts`, `scripts/audit-phase19-gate1-lib.ts`, `scripts/audit-phase19-gate1.ts`, `scripts/audit-phase20-gate1.ts`).
-  - `globalThisMutations`: `6 > baseline 5 (+1)` — `1` originates in `scripts/audit-phase2-gate1.ts` (plus `5` in `server-sandbox.mjs`).
-- Phase-1 surviving modules (`src/research/security/{security-guard,capability-isolation,credential-vault,security-libos,tenancy,coma-budget,primitives,security-core}.ts`) and Phase-1 audit scripts (`scripts/audit-phase1-gate*.ts`) introduce **0** `globalThisMutations` and **0** new `topSingletons`.
+| ID | Phase / Area | Resolution | Status |
+| --- | --- | --- | --- |
+| `PRE-01` | Phase 7 (`agents`) | Removed dead `provider-escalation.js` re-export block from `src/research/agents/index.ts` (replaced by `gemini-usage.ts`, 0 callers). | Resolved |
+| `PRE-02` | Phase 13 (`data`) | Repointed `src/research/data/index.ts` and `web/lib/feavl-core.mjs` to `./hashrope.js` (`createFeavlDocHistoryStore` and `createSqlFeavlDocRevisionStore`). | Resolved |
+| `PRE-03` | Phase 12 (`search`) | Restored `src/research/data/search/fde-stage1.ts` from the existing compiled output and declaration file with strict TypeScript types. | Resolved |
+| `PRE-04` | Phase 17 (`workspace`) | Removed 4 orphaned compiled `web/research/workspace/code-pack-connectors.*` files flagged by `verify-build.mjs`. | Resolved |
+| `PRE-05` | Phase 17 (`make-studio/catalog.ts`) | `tests/make-studio-core.test.mjs:34:1` fails: `classifyDeliverableCategory({ origin: 'outbox', type: 'markdown' })` returns `'docs'` instead of `'routine'`. Outside Phase 10 scope; deferred to Phase 17. | Open (Deferred) |
+| `PRE-06` | Phase 11 (`tests/server-mcp.test.mjs:1794`) | Test sends `id: "rev-1"` with JSON-RPC notification `notifications/resources/updated`, which `parseReverseJsonRpcEnvelope` rightly rejects with HTTP 400 per JSON-RPC 2.0 spec. | Open (Test Stale) |
+| `PRE-07` | Phase 11 (`tests/server-mcp.test.mjs:2077`) | Test sends `servers: [{ url: rootOrigin }]` (`http://127.0.0.1:...`) to `/api/mcp/auto/import-openapi`, which `deriveMcpToolsFromOpenApiSpec` rightly rejects with HTTP 400 (`allowLocalhost: false` SSRF guard). | Open (Test Stale) |
+| `PRE-08` | Phase 12 (`src/research/data/search/rm3-expansion.test.ts:101`) | Orphaned test suite (`TypeError: Cannot read properties of undefined (reading 'active')`): `./rm3-expansion.js` was never created on disk and `pipeline.ts` does not define `rm3Expansion`. | Open (Orphaned Test / Unimplemented) |
+| `PRE-09` | Phase 12 (`src/research/data/search/granularity-entropy.test.ts:1`) | Orphaned test suite (`SyntaxError: The requested module './hierarchy' does not provide an export named 'computeEntropyGatedGranularityPrior'`): missing from Phase 20 `hierarchy.ts` and `rerank-filter.ts`/`pipeline.ts`. | Open (Orphaned Test / Unimplemented) |

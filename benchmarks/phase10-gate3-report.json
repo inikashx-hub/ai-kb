@@ -1,0 +1,32 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 10,
+  "gate": 3,
+  "timestamp": "2026-12-29T06:27:00-08:00",
+  "status": "PENDING_DOGFOOD",
+  "dependable": false,
+  "reason": "Real multi-session AI-KB study/research logs have not yet been collected. Same-hour scripted checks do not qualify as dogfooding.",
+  "subtractionPass": {
+    "modules": [
+      { "file": "src/research/studio/studio-core.ts", "gate1Loc": 1564, "gate2Loc": 1565, "gate3Loc": 1565, "netDelta": 1, "note": "+1 LOC: null/undefined/empty guard in scheduleCardSM2." },
+      { "file": "src/research/studio/study-chats.ts", "gate1Loc": 1719, "gate2Loc": 1741, "gate3Loc": 1741, "netDelta": 22, "note": "+22 LOC: P10-B01 corrupted payload guard, P10-B02 transaction/rollback, P10-B03 error surfacing." },
+      { "file": "src/research/studio/domain-packs.ts", "gate1Loc": 2181, "gate2Loc": 2197, "gate3Loc": 2197, "netDelta": 16, "note": "+16 LOC: P10-G2-01 YAML prototype key guard & P10-B05 non-code pack regex parity." },
+      { "file": "src/research/studio/packs-core.ts", "gate1Loc": 80, "gate2Loc": 80, "gate3Loc": 80, "netDelta": 0, "note": "Unchanged (lean KEEP)." },
+      { "file": "src/research/studio/browser-keys.ts", "gate1Loc": 143, "gate2Loc": 143, "gate3Loc": 143, "netDelta": 0, "note": "Unchanged (lean KEEP)." },
+      { "file": "src/research/studio/b2-urls.ts", "gate1Loc": 190, "gate2Loc": 0, "gate3Loc": 0, "netDelta": -190, "note": "Physically moved out of src/research/studio/ to _archive/b2-urls.ts (0 runtime callers)." },
+      { "file": "src/research/studio/calc-core.ts", "gate1Loc": 669, "gate2Loc": 669, "gate3Loc": 669, "netDelta": 0, "note": "Unchanged (SIMPLIFY_DEFERRED)." },
+      { "file": "src/research/studio/index.ts", "gate1Loc": 16, "gate2Loc": 15, "gate3Loc": 15, "netDelta": -1, "note": "-1 LOC: removed archived b2-urls.js barrel export." },
+      { "file": "src/research/studio/make-studio.ts", "gate1Loc": 56, "gate2Loc": 56, "gate3Loc": 56, "netDelta": 0, "note": "Unchanged barrel." },
+      { "file": "src/research/studio/make-studio/structured-formats.ts", "gate1Loc": 728, "gate2Loc": 732, "gate3Loc": 732, "netDelta": 4, "note": "+4 LOC: P10-B07 multi-dot/non-finite literal rejection (#VALUE!)." }
+    ],
+    "totalGate1Loc": 7346,
+    "totalGate2Loc": 7198,
+    "totalGate3Loc": 7198,
+    "netDelta": -148
+  },
+  "dogfoodSessions": [],
+  "blindAbJudge": {
+    "status": "NOT_RUN",
+    "reason": "No subjective-quality blind A/B judge run scheduled until real study sessions are logged."
+  }
+}

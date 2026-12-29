@@ -48,6 +48,11 @@ export declare function buildChatTurnAttachmentEnvelope({ userText, attachments,
             data: string;
         };
     }>;
+    droppedAttachments: Array<{
+        name: string;
+        reason: string;
+        sizeBytes: number;
+    }>;
 };
 export declare function filterPersistableThreads<T extends {
     temporary?: boolean;

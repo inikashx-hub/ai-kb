@@ -251,12 +251,16 @@ function tokenizeArithmeticExpr(expr = '') {
     }
     if (/[0-9.]/.test(ch)) {
       let numStr = '';
+      let dots = 0;
       while (i < expr.length && /[0-9.]/.test(expr[i])) {
+        if (expr[i] === '.') dots += 1;
         numStr += expr[i];
         i += 1;
       }
+      if (dots > 1 || numStr === '.') throw new Error('#VALUE!');
       const n = Number(numStr);
-      tokens.push({ type: 'num', value: Number.isFinite(n) ? n : 0 });
+      if (!Number.isFinite(n)) throw new Error('#VALUE!');
+      tokens.push({ type: 'num', value: n });
       continue;
     }
     throw new Error('#NAME?');

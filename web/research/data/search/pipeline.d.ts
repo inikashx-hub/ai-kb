@@ -50,24 +50,7 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
         recencyBoost: number;
         recencyHalfLifeDays: number;
         filterSelectivity: number;
-        stage1: {
-            topicsBefore: number;
-            topicsAfter: any;
-            generalBefore: number;
-            generalAfter: any;
-            prunedTopics: number;
-            prunedGeneral: number;
-            prunedShards: number;
-            policyPrunedShards: number;
-            curriculumPrunedTopics: number;
-            curriculumPrunedGeneral: number;
-            curriculumPrunedShards: number;
-            policyBlockedByCode: Record<string, number>;
-            fdeEntriesSkipped: number;
-            filterSelectivity: number;
-            hasFilter: boolean;
-            activeFilters: any;
-        };
+        stage1: any;
         stage2PrunedByOutcome: number;
         stage2PrunedBySubject: number;
         stage2PrunedByTemporal: number;
@@ -83,8 +66,8 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
     };
     hasVecs: boolean;
     allTopics: any;
-    targetTopics: any[];
-    targetGeneral: any[];
+    targetTopics: any;
+    targetGeneral: any;
     graphTopicSet: Set<string>;
     graphGenSet: Set<string>;
     graphEdgeReasons: Record<string, string>;
@@ -94,9 +77,9 @@ export declare function runHybridSearchPipeline(params?: Record<string, any>, ad
     bridgeGenSet: Set<string>;
     bridgeReasons: Record<string, string>;
     matchedBridgeKeys: string[];
-    bestFacetByTopic: Record<string, string>;
-    facetProbeOrder: string[];
-    stage1FacetWeights: Record<string, number>;
+    bestFacetByTopic: any;
+    facetProbeOrder: any;
+    stage1FacetWeights: any;
     totalScanned: number;
     flixStats: {
         flixUsed: boolean;

@@ -427,7 +427,8 @@ export function bm25fScore(item, qTokObj, rawQ, idfMap, avgDocLen = 280, precomp
         };
     }
     const bm = prepItemBm25(item);
-    const lenNorm = 0.72 + 0.28 * (bm.docLen / Math.max(40, avgDocLen));
+    const effAvgDocLen = Number.isFinite(Number(avgDocLen)) ? Math.max(40, Number(avgDocLen)) : 280;
+    const lenNorm = 0.72 + 0.28 * (bm.docLen / effAvgDocLen);
     const rawQLow = normalizeCommaNumsJs(String(rawQ ?? "")).toLowerCase().trim();
     const matchedQs = scoreItemQuestions(item, qTokObj, rawQLow, idfMap);
     let sc = 0;

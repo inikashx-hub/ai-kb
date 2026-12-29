@@ -1,0 +1,199 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 11,
+  "gate": 2,
+  "timestamp": "2026-12-29T14:39:42.805Z",
+  "verdict": "SIMPLIFY_DEFERRED",
+  "immutableGate1Sha256": "2794b521fce7f181306fc812ce980231f8cb0afacc0827250724526d174b30eb",
+  "gate1RetestDeterministic": "18/18",
+  "closedGate1BugIds": [
+    "P11-B08",
+    "P11-B03",
+    "P11-B05",
+    "P11-B07",
+    "P11-B01",
+    "P11-B02",
+    "P11-B04"
+  ],
+  "openP0P1Count": 0,
+  "safetyTests": {
+    "total": 19,
+    "passed": 19,
+    "failed": 0,
+    "results": [
+      {
+        "id": "S-P0-01",
+        "tier": "P0",
+        "module": "mcp-directory.ts",
+        "title": "SSRF metadata & private IP blocked",
+        "passed": true,
+        "detail": "169.254.169.254, loopback (when disallowed), and embedded credentials rejected"
+      },
+      {
+        "id": "S-P0-02",
+        "tier": "P0",
+        "module": "mcp-directory.ts",
+        "title": "Registry package shell injection blocked",
+        "passed": true,
+        "detail": "Malicious npm/pypi package identifiers dropped"
+      },
+      {
+        "id": "S-P0-03",
+        "tier": "P0",
+        "module": "mcp-apps-ui.ts",
+        "title": "Untrusted connector HTML sanitized & CSP locked",
+        "passed": true,
+        "detail": "Dangerous tags/event handlers stripped and script-src none enforced"
+      },
+      {
+        "id": "S-P0-04",
+        "tier": "P0",
+        "module": "mcp-reverse-primitives.ts",
+        "title": "Reverse sampling scrubs secrets & isolates prompt injection",
+        "passed": true,
+        "detail": "Secret scrubbed, injection flagged, message fenced"
+      },
+      {
+        "id": "S-P0-05",
+        "tier": "P0",
+        "module": "mcp-reverse-primitives.ts",
+        "title": "Double-encoded traversal blocked in subscriptions & pattern matcher",
+        "passed": true,
+        "detail": "Double-encoded and single-encoded traversal blocked"
+      },
+      {
+        "id": "S-P0-06",
+        "tier": "P0",
+        "module": "mcp-discovery.ts",
+        "title": "Meta-tag prompt injection stripped from tool declarations",
+        "passed": true,
+        "detail": "Sanitized description: Constraints: read-only | Example: t({}) — [MCP: C] overrideRead item"
+      },
+      {
+        "id": "S-P0-07",
+        "tier": "P0",
+        "module": "mcp-automcp.ts",
+        "title": "OpenAPI $ref blocks prototype keys & SSRF server baseUrl (P11-B07)",
+        "passed": true,
+        "detail": "protoGuarded=true, ssrfSpecBlocked=true"
+      },
+      {
+        "id": "S-P0-08",
+        "tier": "P0",
+        "module": "mcp-discovery.ts",
+        "title": "Side-thread role receives zero external MCP tools",
+        "passed": true,
+        "detail": "side & unknown roles strictly isolated"
+      },
+      {
+        "id": "S-P1-01",
+        "tier": "P1",
+        "module": "mcp-design.ts",
+        "title": "No fake +25 description score inflation (P11-B01)",
+        "passed": true,
+        "detail": "reported=55, real=55"
+      },
+      {
+        "id": "S-P1-02",
+        "tier": "P1",
+        "module": "mcp-eval.ts",
+        "title": "Disabled connector never executed in fault benchmark (P11-B02)",
+        "passed": true,
+        "detail": "disabledCalls=0"
+      },
+      {
+        "id": "S-P1-03",
+        "tier": "P1",
+        "module": "mcp-discovery.ts",
+        "title": "Non-numeric coarseSiteLimit cannot disable Stage-1 pruning (P11-B03)",
+        "passed": true,
+        "detail": "stage1=true, scanned=2"
+      },
+      {
+        "id": "S-P1-04",
+        "tier": "P1",
+        "module": "mcp-apps-ui.ts",
+        "title": "Invalid numeric/boolean UI action payloads rejected (P11-B04)",
+        "passed": true,
+        "detail": "Non-finite and boolean numeric args return ok:false"
+      },
+      {
+        "id": "S-P1-05",
+        "tier": "P1",
+        "module": "mcp-ecosystem-routing.ts",
+        "title": "successRate clamped <= 1.0 & non-array enabledRoles safe (P11-B05)",
+        "passed": true,
+        "detail": "rate=1, successCount=2"
+      },
+      {
+        "id": "S-P1-06",
+        "tier": "P1",
+        "module": "mcp-directory.ts",
+        "title": "Long shared-prefix registry entries get distinct connectorIds (P11-B08)",
+        "passed": true,
+        "detail": "idA=reg-io-modelcontextpr-32365d, idB=reg-io-modelcontextpr-d54984"
+      },
+      {
+        "id": "S-P1-07",
+        "tier": "P1",
+        "module": "mcp-routing.ts",
+        "title": "Barrel parity & prompts/get required arg error code -32602",
+        "passed": true,
+        "detail": "mcp-routing barrel identical, prompt/DCR validation intact"
+      },
+      {
+        "id": "S-P1-08",
+        "tier": "P1",
+        "module": "mcp-directory.ts",
+        "title": "OAuth 2.1 enforces PKCE S256",
+        "passed": true,
+        "detail": "plain challenge rejected"
+      },
+      {
+        "id": "S-P2-01",
+        "tier": "P2",
+        "module": "mcp-automcp.ts",
+        "title": "Schema properties capped at 40 to prevent prompt bloat",
+        "passed": true,
+        "detail": "kept=40"
+      },
+      {
+        "id": "S-P2-02",
+        "tier": "P2",
+        "module": "mcp-reverse-primitives.ts",
+        "title": "Reverse sampling maxTokens capped",
+        "passed": true,
+        "detail": "maxTokens=1200"
+      },
+      {
+        "id": "S-P2-03",
+        "tier": "P2",
+        "module": "mcp-discovery.ts",
+        "title": "Large 30-connector fleet bounded by Stage-1 coarse pruning",
+        "passed": true,
+        "detail": "eligible=30, scanned=3"
+      }
+    ]
+  },
+  "qualityRatchet": {
+    "passed": true,
+    "summary": "Quality ratchet verified (519 files; anyCount=3946/4174, tsNoCheck=0/0, emptyCatch=189/226, silentReturnCatch=52/55, pyExceptPass=0/0, pyBareExcept=0/0, pySilentExcept=7/7, innerHtml=245/245, topSingletons=103/108, mutableTopSingletons=20/20, globalThisMutations=5/5).\nImprovements available to tighten in .quality-baseline.json: anyCount: 3946 < baseline 4174 (-228); emptyCatch: 189 < baseline 226 (-37); silentReturnCatch: 52 < baseline 55 (-3); topSingletons: 103 < baseline 108 (-5)"
+  },
+  "physicalCleanup": {
+    "archivedModules": [],
+    "deletedModules": [],
+    "note": "Zero Phase 11 modules qualify for ARCHIVE/DELETE (all have active direct or transitive runtime callers)."
+  },
+  "moduleLocGate2": {
+    "src/research/mcp/mcp-directory.ts": 1517,
+    "src/research/mcp/mcp-discovery.ts": 1476,
+    "src/research/mcp/mcp-routing.ts": 10,
+    "src/research/mcp/mcp-ecosystem-routing.ts": 966,
+    "src/research/mcp/mcp-automcp.ts": 1449,
+    "src/research/mcp/mcp-reverse-primitives.ts": 1245,
+    "src/research/mcp/mcp-design.ts": 445,
+    "src/research/mcp/mcp-eval.ts": 550,
+    "src/research/mcp/mcp-apps-ui.ts": 903,
+    "src/research/agents/index.ts": 71
+  }
+}

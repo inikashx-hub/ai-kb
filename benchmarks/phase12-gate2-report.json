@@ -1,0 +1,176 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 12,
+  "gate": 2,
+  "timestamp": "2026-12-29T15:00:58.767Z",
+  "verdict": "SIMPLIFY_DEFERRED",
+  "immutableGate1Sha256": "9a66bcf359a52d738a5bb2e1fe57b076d675cd43b4b950ef83b706ef3b2b93ca",
+  "gate1RetestDeterministic": "16/16",
+  "closedGate1BugIds": [
+    "P12-B01",
+    "P12-B02",
+    "P12-B03",
+    "P12-B04",
+    "P12-B05",
+    "P12-B06",
+    "P12-B07",
+    "P12-B08"
+  ],
+  "openP0P1Count": 0,
+  "safetyTests": {
+    "total": 16,
+    "passed": 16,
+    "failed": 0,
+    "results": [
+      {
+        "id": "S-P0-01",
+        "tier": "P0",
+        "module": "cdu-grounding.ts",
+        "title": "URL newline/control-char prompt injection blocked (P12-B01)",
+        "passed": true,
+        "detail": "Rejected URLs containing whitespace/CR/LF control characters"
+      },
+      {
+        "id": "S-P0-02",
+        "tier": "P0",
+        "module": "rerank-filter.ts",
+        "title": "Metadata breakout & directive injection neutralized in filter payload",
+        "passed": true,
+        "detail": "Angle brackets, quotes, pipes, and instruction override directives neutralized inside untrusted data fence"
+      },
+      {
+        "id": "S-P0-03",
+        "tier": "P0",
+        "module": "cdu-grounding.ts",
+        "title": "Router output URL extraction enforces knownUrls allowlist",
+        "passed": true,
+        "detail": "allowed=https://kb.local/l1.md,https://kb.local/l2.md"
+      },
+      {
+        "id": "S-P0-04",
+        "tier": "P0",
+        "module": "pipeline.ts",
+        "title": "Sensitivity & tenant policy blocks unauthorized items across Stage 1/2",
+        "passed": true,
+        "detail": "blocked=2, kept=ok-1"
+      },
+      {
+        "id": "S-P0-05",
+        "tier": "P0",
+        "module": "vectors-predicates.ts",
+        "title": "decodeInt8SlabRecord enforces ArrayBufferView slice bounds (P12-B03)",
+        "passed": true,
+        "detail": "Truncated view and negative offset both return null cleanly"
+      },
+      {
+        "id": "S-P1-01",
+        "tier": "P1",
+        "module": "cdu-grounding.ts",
+        "title": "HTML comments stripped before quantitative claim extraction (P12-B02)",
+        "passed": true,
+        "detail": "claims=[6.5]"
+      },
+      {
+        "id": "S-P1-02",
+        "tier": "P1",
+        "module": "vectors-predicates.ts",
+        "title": "Mismatched vector dimensions do not produce NaN salience (P12-B04)",
+        "passed": true,
+        "detail": "len=1, salience=1"
+      },
+      {
+        "id": "S-P1-03",
+        "tier": "P1",
+        "module": "siftmax.ts",
+        "title": "computeSiftMaxStageA handles null queryVecs safely (P12-B05)",
+        "passed": true,
+        "detail": "stageA=1"
+      },
+      {
+        "id": "S-P1-04",
+        "tier": "P1",
+        "module": "succinct-flix.ts",
+        "title": "Corrupt base64 & huge varint bit lengths fail closed safely (P12-B06)",
+        "passed": true,
+        "detail": "qrvBits=16, sparseNull=true"
+      },
+      {
+        "id": "S-P1-05",
+        "tier": "P1",
+        "module": "rerank-filter.ts & cdu-grounding.ts & pipeline.ts",
+        "title": "Non-numeric option strings do not propagate NaN bounds (P12-B07)",
+        "passed": true,
+        "detail": "poolVerified=true, cdu=2, conflicts=1"
+      },
+      {
+        "id": "S-P1-06",
+        "tier": "P1",
+        "module": "lexical.ts",
+        "title": "bm25fScore guards NaN avgDocLen (P12-B08)",
+        "passed": true,
+        "detail": "score=68.78918918918917"
+      },
+      {
+        "id": "S-P1-07",
+        "tier": "P1",
+        "module": "rerank-cdu.ts & index.ts",
+        "title": "Barrel re-export parity 100%",
+        "passed": true,
+        "detail": "cduBarrel=true, indexOk=true"
+      },
+      {
+        "id": "S-P1-08",
+        "tier": "P1",
+        "module": "pipeline.ts",
+        "title": "AbortSignal cancels cleanly & filterCandidates 503 error is recorded without crashing",
+        "passed": true,
+        "detail": "aborted=true, filterReason=filter_error"
+      },
+      {
+        "id": "S-P2-01",
+        "tier": "P2",
+        "module": "cdu-grounding.ts",
+        "title": "sliceAnchorBlock & extractPackExcerpts respect character & count caps",
+        "passed": true,
+        "detail": "blockLen=614/650, excerpts=2/2"
+      },
+      {
+        "id": "S-P2-02",
+        "tier": "P2",
+        "module": "cdu-grounding.ts",
+        "title": "Step-1 AI Studio router prompt clamps catalog & shard sizes",
+        "passed": true,
+        "detail": "promptLen=2096"
+      },
+      {
+        "id": "S-P2-03",
+        "tier": "P2",
+        "module": "succinct-flix.ts",
+        "title": "Corrupt multi-continuation varint terminates cleanly in <= 5 bytes",
+        "passed": true,
+        "detail": "safeQrvBits=0"
+      }
+    ]
+  },
+  "qualityRatchet": {
+    "passed": true,
+    "summary": "Quality ratchet verified (521 files; anyCount=4002/4174, tsNoCheck=0/0, emptyCatch=189/226, silentReturnCatch=54/55, pyExceptPass=0/0, pyBareExcept=0/0, pySilentExcept=7/7, innerHtml=245/245, topSingletons=103/108, mutableTopSingletons=20/20, globalThisMutations=5/5).\nImprovements available to tighten in .quality-baseline.json: anyCount: 4002 < baseline 4174 (-172); emptyCatch: 189 < baseline 226 (-37); silentReturnCatch: 54 < baseline 55 (-1); topSingletons: 103 < baseline 108 (-5)"
+  },
+  "physicalCleanup": {
+    "archivedModules": [],
+    "deletedModules": [],
+    "note": "Zero Phase 12 modules qualify for ARCHIVE/DELETE (all have active direct or transitive runtime callers)."
+  },
+  "moduleLocGate2": {
+    "src/research/data/search/pipeline.ts": 2026,
+    "src/research/data/search/vectors-predicates.ts": 2007,
+    "src/research/data/search/siftmax.ts": 2234,
+    "src/research/data/search/succinct-flix.ts": 1953,
+    "src/research/data/search/rerank-filter.ts": 1598,
+    "src/research/data/search/rerank-cdu.ts": 4,
+    "src/research/data/search/fde-stage1.ts": 1223,
+    "src/research/data/search/lexical.ts": 840,
+    "src/research/data/search/cdu-grounding.ts": 1018,
+    "src/research/data/search/index.ts": 13
+  }
+}

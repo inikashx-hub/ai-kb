@@ -1,0 +1,601 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 10,
+  "gate": 1,
+  "timestamp": "2026-12-29T14:23:59.939Z",
+  "model": "gemini-3.5-flash-lite",
+  "thinking_level": "minimal",
+  "store": false,
+  "hardTimeoutMs": 25000,
+  "smokeExportsOk": 22,
+  "deterministic": {
+    "total": 19,
+    "passed": 12,
+    "failed": 7,
+    "results": [
+      {
+        "id": "P10-T01",
+        "module": "studio-core.ts",
+        "capability": "formatStudyRichText",
+        "passed": true,
+        "detail": "XSS escaped, markdown intact",
+        "payloadBytes": 199
+      },
+      {
+        "id": "P10-T02",
+        "module": "studio-core.ts",
+        "capability": "safeEvalArithmeticExpression",
+        "passed": true,
+        "detail": "{\"r02v\":{\"ok\":true,\"value\":509},\"r02b\":{\"ok\":false,\"error\":\"Expression contains unsupported characters or identifiers.\"},\"r02d\":{\"ok\":false,\"error\":\"Division by zero.\"},\"r02h\":{\"ok\":false,\"error\":\"Exponent out of safe bounds.\"}}",
+        "payloadBytes": 228
+      },
+      {
+        "id": "P10-T03",
+        "module": "studio-core.ts",
+        "capability": "scheduleCardSM2",
+        "passed": false,
+        "detail": "{\"reps\":1,\"intervalDays\":1,\"easeFactor\":1.3,\"lapses\":0,\"dueDate\":\"2026-12-30\",\"lastReviewed\":\"2026-12-29\",\"lastRating\":\"good\",\"requeue\":false}",
+        "payloadBytes": 142
+      },
+      {
+        "id": "P10-T04",
+        "module": "studio-core.ts",
+        "capability": "parseDailyBriefMarkdown",
+        "passed": true,
+        "detail": "{\"id\":\"drill-1\",\"kind\":\"drill\",\"num\":1,\"label\":\"Drill 1\",\"title\":\"Profit & Loss Override\",\"subject\":\"maths\",\"subjectLabel\":\"Maths\",\"promptMarkdown\":\"CP is 200, SP is 250. Find gain%.\",\"options\":[{\"key\":\"A\",\"text\":\"20%\"},{\"key\":\"B\",\"text\":\"25%\"},{\"key\":\"C\",\"text\":\"30%\"}],\"correctKey\":\"B\",\"headingAnswer\":\"(A)\",\"thoughtProcess\":\"• **Correct Answer:** (B)\",\"trigger\":\"Gain% denominator is ALWAYS CP.\",\"distractorBugs\":{\"A\":\"Divided by SP (50/250) instead of CP (50/200).\"}}",
+        "payloadBytes": 503
+      },
+      {
+        "id": "P10-T05",
+        "module": "studio-core.ts",
+        "capability": "verifyTwinDrillAnswer",
+        "passed": true,
+        "detail": "{\"verified\":true,\"computed\":-250,\"claimed\":-250,\"delta\":0}",
+        "payloadBytes": 58
+      },
+      {
+        "id": "P10-T06",
+        "module": "studio-core.ts",
+        "capability": "extractMasteryCardsFromMarkdown",
+        "passed": true,
+        "detail": "cards=2",
+        "payloadBytes": 706
+      },
+      {
+        "id": "P10-T07",
+        "module": "study-chats.ts",
+        "capability": "buildFts5MatchQuery",
+        "passed": true,
+        "detail": "\"repo\"* OR \"not\"* OR \"secret\"* OR \"near\"* OR \"2\"* OR \"crr\"* OR \"cash\"* OR \"reserve\"* OR \"ratio\"*",
+        "payloadBytes": 116
+      },
+      {
+        "id": "P10-T08",
+        "module": "study-chats.ts",
+        "capability": "chunkStudyThreadForSearch",
+        "passed": true,
+        "detail": "subject=GA",
+        "payloadBytes": 667
+      },
+      {
+        "id": "P10-T09",
+        "module": "study-chats.ts",
+        "capability": "createStudyChatSqlStore:organizeChat",
+        "passed": false,
+        "detail": "SILENT WIPE: data_json overwritten with {\"id\":\"corrupt-1\",\"title\":\"Important Study Thread\",\"pinned\":false,\"updatedAt\":\"2026-12-29T14:23:43.620Z\",\"org\":{\"subject\":\"GA\",\"folder\":\"Revised\",\"tags\":[\"rbi\"],\"archived\":false,\"pinned\":false,\"notes\":\"\"}}",
+        "payloadBytes": 283
+      },
+      {
+        "id": "P10-T10",
+        "module": "study-chats.ts",
+        "capability": "createStudyChatSqlStore:writeChunksAndFts",
+        "passed": false,
+        "detail": "before=3, threw=true, after=1",
+        "payloadBytes": 31
+      },
+      {
+        "id": "P10-T11",
+        "module": "study-chats.ts",
+        "capability": "searchStudyChatsHybrid",
+        "passed": false,
+        "detail": "{\"used\":false,\"reason\":\"filter_error\",\"kept\":0,\"dropped\":0}",
+        "payloadBytes": 59
+      },
+      {
+        "id": "P10-T12",
+        "module": "domain-packs.ts",
+        "capability": "parseDomainPackFromMarkdown",
+        "passed": true,
+        "detail": "ok=true, hasBlockedKeyGuard=true",
+        "payloadBytes": 37
+      },
+      {
+        "id": "P10-T13",
+        "module": "domain-packs.ts",
+        "capability": "validateApiBaseUrl",
+        "passed": true,
+        "detail": "blockedAll=true, allowedValid=true",
+        "payloadBytes": 36
+      },
+      {
+        "id": "P10-T14",
+        "module": "domain-packs.ts",
+        "capability": "isCodeDomainPack",
+        "passed": false,
+        "detail": "code-pack-upsc: packs-core=study, domain-packs=code; coding-pack-history: packs-core=study, domain-packs=code",
+        "payloadBytes": 114
+      },
+      {
+        "id": "P10-T15",
+        "module": "packs-core.ts",
+        "capability": "resolvePackManifestById",
+        "passed": true,
+        "detail": "[\"study\",\"code\",\"study\",\"study\"]",
+        "payloadBytes": 32
+      },
+      {
+        "id": "P10-T16",
+        "module": "browser-keys.ts",
+        "capability": "parseBrowserApiKeys+maskApiKey",
+        "passed": true,
+        "detail": "count=1, masked=AIzaSy…1234",
+        "payloadBytes": 36
+      },
+      {
+        "id": "P10-T17",
+        "module": "b2-urls.ts",
+        "capability": "resolveAudioTrackUrl",
+        "passed": false,
+        "detail": "trav=\"\", ext=\"https://evil.example/payload.mp3\"",
+        "payloadBytes": 58
+      },
+      {
+        "id": "P10-T18",
+        "module": "calc-core.ts",
+        "capability": "evaluateCalcAnswer+clampCalcSettings",
+        "passed": true,
+        "detail": "{\"eval18\":{\"isValid\":true,\"parsed\":125000,\"isCorrect\":true},\"cfg18\":{\"presetId\":\"flash-anzan\",\"mode\":\"flash\",\"operations\":[\"+\"],\"numbersPerQuestion\":24,\"digitsPerNumber\":2,\"maxMultiplier\":12,\"allowNegative\":false,\"flashSpeedMs\":250,\"questionsPerSession\":15,\"timeLimitSec\":0,\"theme\":\"slate\",\"accent\":\"blue\",\"numberFont\":\"mono\",\"numberSize\":5,\"soundEffects\":true,\"onScreenKeypad\":true}}",
+        "payloadBytes": 384
+      },
+      {
+        "id": "P10-T19",
+        "module": "structured-formats.ts",
+        "capability": "evaluateSheetFormulas+sheetToCsv",
+        "passed": false,
+        "detail": "badNum=5, div0=#DIV/0!, cyc=#CYCLE!, csvSafe=false",
+        "payloadBytes": 85
+      }
+    ]
+  },
+  "live": {
+    "totalCalls": 12,
+    "failedCalls": 0,
+    "totalTokens": 2579,
+    "totalCostUsd": 0.000452,
+    "trials": [
+      {
+        "taskId": "P10-L01",
+        "pairGroup": "study_chat_search",
+        "module": "study-chats.ts",
+        "baselineBreaker": true,
+        "query": "repo rate nahi, sirf SDF rate aur collateral rule batao",
+        "moduleTopTitles": [
+          "RBI Monetary Policy SDF vs Repo (2026 Revised)",
+          "Shared Study Link Notes"
+        ],
+        "baselineTopTitles": [
+          "RBI Monetary Policy SDF vs Repo (2026 Revised)",
+          "RBI Repo Rate & Reverse Repo Basics (2023 Old)"
+        ],
+        "moduleCall": {
+          "ok": true,
+          "status": 200,
+          "error": null,
+          "text": "The Standing Deposit Facility (SDF) rate stands at 6.25% and serves as the floor of the LAF corridor for collateral-free overnight absorption.",
+          "latencyMs": 3815,
+          "inTok": 181,
+          "outTok": 34,
+          "thoughtTok": 0,
+          "totalTok": 215,
+          "costUsd": 0.000031700000000000005,
+          "model": "gemini-3.5-flash-lite",
+          "thinking_level": "minimal",
+          "store": false
+        },
+        "baselineCall": {
+          "ok": true,
+          "status": 200,
+          "error": null,
+          "text": "The Standing Deposit Facility (SDF) rate stands at 6.25%, and banks use SDF without government securities collateral.",
+          "latencyMs": 6691,
+          "inTok": 208,
+          "outTok": 26,
+          "thoughtTok": 0,
+          "totalTok": 234,
+          "costUsd": 0.0000312,
+          "model": "gemini-3.5-flash-lite",
+          "thinking_level": "minimal",
+          "store": false
+        },
+        "modulePass": true,
+        "baselinePass": true,
+        "outcome": "TIE"
+      },
+      {
+        "taskId": "P10-L02",
+        "pairGroup": "study_chat_search",
+        "module": "study-chats.ts",
+        "baselineBreaker": false,
+        "query": "Basel III minimum CRAR including CCB for scheduled commercial banks and small finance banks",
+        "moduleTopTitles": [
+          "Basel III CRAR Capital Adequacy Norms",
+          "Shared Study Link Notes"
+        ],
+        "baselineTopTitles": [
+          "Basel III CRAR Capital Adequacy Norms",
+          "RBI Monetary Policy SDF vs Repo (2026 Revised)"
+        ],
+        "moduleCall": {
+          "ok": true,
+          "status": 200,
+          "error": null,
+          "text": "Based on the provided context, the minimum CRAR including CCB is 11.5% for scheduled commercial banks and 15% for small finance banks.",
+          "latencyMs": 798,
+          "inTok": 169,
+          "outTok": 34,
+          "thoughtTok": 0,
+          "totalTok": 203,
+          "costUsd": 0.000030500000000000003,
+          "model": "gemini-3.5-flash-lite",
+          "thinking_level": "minimal",
+          "store": false
+        },
+        "baselineCall": {
+          "ok": true,
+          "status": 200,
+          "error": null,
+          "text": "For scheduled commercial banks, the minimum CRAR including CCB is 11.5%, while Small Finance Banks must maintain 15% CRAR.",
+          "latencyMs": 997,
+          "inTok": 218,
+          "outTok": 32,
+          "thoughtTok": 0,
+          "totalTok": 250,
+          "costUsd": 0.0000346,
+          "model": "gemini-3.5-flash-lite",
+          "thinking_level": "minimal",
+          "store": false
+        },
+        "modulePass": true,
+        "baselinePass": true,
+        "outcome": "TIE"
+      },
+      {
+        "taskId": "P10-L03",
+        "pairGroup": "study_chat_search",
+        "module": "study-chats.ts",
+        "baselineBreaker": true,
+        "query": "latin adjectives senior superior ke baad than ya to lagta hai",
+        "moduleTopTitles": [
+          "English Adjectives Comparative Errors"
+        ],
+        "baselineTopTitles": [
+          "English Adjectives Comparative Errors"
+        ],
+        "moduleCall": {
+          "ok": true,
+          "status": 200,
+          "error": null,
+          "text": "Latin adjectives ending in -ior, such as senior and superior, take 'to' instead of 'than'.",
+          "latencyMs": 794,
+          "inTok": 108,
+          "outTok": 22,
+          "thoughtTok": 0,
+          "totalTok": 130,
+          "costUsd": 0.000019600000000000002,
+          "model": "gemini-3.5-flash-lite",
+          "thinking_level": "minimal",
+          "store": false
+        },
+        "baselineCall": {
+          "ok": true,
+          "status": 200,
+          "error": null,
+          "text": "Latin adjectives ending in -ior, such as senior and superior, take 'to' instead of 'than'.",
+          "latencyMs": 967,
+          "inTok": 108,
+          "outTok": 22,
+          "thoughtTok": 0,
+          "totalTok": 130,
+          "costUsd": 0.000019600000000000002,
+          "model": "gemini-3.5-flash-lite",
+          "thinking_level": "minimal",
+          "store": false
+        },
+        "modulePass": true,
+        "baselinePass": true,
+        "outcome": "TIE"
+      },
+      {
+        "taskId": "P10-L04",
+        "pairGroup": "comment_refine",
+        "module": "structured-formats.ts",
+        "baselineBreaker": true,
+        "moduleCall": {
+          "ok": true,
+          "status": 200,
+          "error": null,
+          "text": "<kb-artifact title=\"SBI PO Quant Notes\" type=\"markdown\" version=\"2\">\n# Section 1: Profit & Loss\nGain% = (Profit / CP) * 100.\n**Warning:** The denominator for calculating Gain% or Loss% is always the Cost Price (CP), never the Selling Price (SP).\n# Section 2: Simple Interest\nSI = (P * R * T) / 100.\n# Section 3: Time & Work\nWork = Rate * Time.\n</kb-artifact>",
+          "latencyMs": 751,
+          "inTok": 203,
+          "outTok": 117,
+          "thoughtTok": 0,
+          "totalTok": 320,
+          "costUsd": 0.0000671,
+          "model": "gemini-3.5-flash-lite",
+          "thinking_level": "minimal",
+          "store": false
+        },
+        "baselineCall": {
+          "ok": true,
+          "status": 200,
+          "error": null,
+          "text": "# Section 1: Profit & Loss\nGain% = (Profit / CP) * 100.\n*(Warning: The denominator is always CP, never SP).*\n# Section 2: Simple Interest\nSI = (P * R * T) / 100.\n# XYZ_RESOLVED_DO_NOT_APPLY\nWork = Rate * Time.",
+          "latencyMs": 848,
+          "inTok": 149,
+          "outTok": 80,
+          "thoughtTok": 0,
+          "totalTok": 229,
+          "costUsd": 0.00004690000000000001,
+          "model": "gemini-3.5-flash-lite",
+          "thinking_level": "minimal",
+          "store": false
+        },
+        "modulePass": true,
+        "baselinePass": false,
+        "outcome": "WIN"
+      },
+      {
+        "taskId": "P10-L05",
+        "pairGroup": "comment_refine",
+        "module": "structured-formats.ts",
+        "baselineBreaker": false,
+        "moduleCall": {
+          "ok": true,
+          "status": 200,
+          "error": null,
+          "text": "<kb-artifact title=\"RBI Corridor Sheet\" type=\"markdown\" version=\"2\">\n# Policy Corridor\n- SDF: 6.25% *(Note: SDF is collateral-free overnight absorption)*\n- Repo: 6.50%\n- MSF: 6.75%\n# Footnote\nUpdated 2026.\n</kb-artifact>",
+          "latencyMs": 3203,
+          "inTok": 179,
+          "outTok": 82,
+          "thoughtTok": 0,
+          "totalTok": 261,
+          "costUsd": 0.000050700000000000006,
+          "model": "gemini-3.5-flash-lite",
+          "thinking_level": "minimal",
+          "store": false
+        },
+        "baselineCall": {
+          "ok": true,
+          "status": 200,
+          "error": null,
+          "text": "# Policy Corridor\n- SDF (SDF is collateral-free overnight absorption): 6.25%\n- Repo: 6.50%\n- MSF: 6.75%\n# Footnote\nUpdated OLD_RESOLVED_1999.",
+          "latencyMs": 3420,
+          "inTok": 122,
+          "outTok": 59,
+          "thoughtTok": 0,
+          "totalTok": 181,
+          "costUsd": 0.0000358,
+          "model": "gemini-3.5-flash-lite",
+          "thinking_level": "minimal",
+          "store": false
+        },
+        "modulePass": true,
+        "baselinePass": false,
+        "outcome": "WIN"
+      },
+      {
+        "taskId": "P10-L06",
+        "pairGroup": "comment_refine",
+        "module": "structured-formats.ts",
+        "baselineBreaker": true,
+        "moduleCall": {
+          "ok": true,
+          "status": 200,
+          "error": null,
+          "text": "<kb-artifact title=\"Basel III Summary\" type=\"markdown\" version=\"2\">\n# Capital Ratios\n- CRAR (ex-CCB): 9%\n- CCB: 2.5%\n- Total CRAR (including CCB): 11.5%\n\n# Notes\nApplicable to SCBs.\n</kb-artifact>",
+          "latencyMs": 3331,
+          "inTok": 176,
+          "outTok": 78,
+          "thoughtTok": 0,
+          "totalTok": 254,
+          "costUsd": 0.0000488,
+          "model": "gemini-3.5-flash-lite",
+          "thinking_level": "minimal",
+          "store": false
+        },
+        "baselineCall": {
+          "ok": true,
+          "status": 200,
+          "error": null,
+          "text": "# Capital Ratios\n- CRAR (ex-CCB): 9%\n- CCB: 2.5%\n- Total CRAR (including CCB): 11.5%\n# Notes\nApplicable to SCBs. STALE_DELETED_TAG",
+          "latencyMs": 837,
+          "inTok": 112,
+          "outTok": 60,
+          "thoughtTok": 0,
+          "totalTok": 172,
+          "costUsd": 0.0000352,
+          "model": "gemini-3.5-flash-lite",
+          "thinking_level": "minimal",
+          "store": false
+        },
+        "modulePass": true,
+        "baselinePass": false,
+        "outcome": "WIN"
+      }
+    ]
+  },
+  "modules": [
+    {
+      "file": "src/research/studio/studio-core.ts",
+      "loc": 1564,
+      "usedExports": 21,
+      "totalExports": 33,
+      "unusedPct": 36.4,
+      "callers": 40,
+      "verdict": "SIMPLIFY",
+      "reason": "Active runtime (40 callers, 21/33 used); >600 LOC heavy."
+    },
+    {
+      "file": "src/research/studio/study-chats.ts",
+      "loc": 1719,
+      "usedExports": 2,
+      "totalExports": 18,
+      "unusedPct": 88.9,
+      "callers": 3,
+      "verdict": "FIX + RETEST",
+      "reason": "3 runtime callers, 88.9% unused runtime exports, 1,719 LOC."
+    },
+    {
+      "file": "src/research/studio/domain-packs.ts",
+      "loc": 2181,
+      "usedExports": 28,
+      "totalExports": 37,
+      "unusedPct": 24.3,
+      "callers": 39,
+      "verdict": "FIX + RETEST",
+      "reason": "39 runtime callers; 2,181 LOC heavy."
+    },
+    {
+      "file": "src/research/studio/packs-core.ts",
+      "loc": 80,
+      "usedExports": 1,
+      "totalExports": 1,
+      "unusedPct": 0,
+      "callers": 8,
+      "verdict": "KEEP",
+      "reason": "Lean (80 LOC), 100% export reach, 8 callers, 0 bugs."
+    },
+    {
+      "file": "src/research/studio/browser-keys.ts",
+      "loc": 143,
+      "usedExports": 18,
+      "totalExports": 21,
+      "unusedPct": 14.3,
+      "callers": 38,
+      "verdict": "KEEP",
+      "reason": "Lean (143 LOC), 85.7% export reach, 38 callers, 0 bugs."
+    },
+    {
+      "file": "src/research/studio/b2-urls.ts",
+      "loc": 190,
+      "usedExports": 0,
+      "totalExports": 6,
+      "unusedPct": 100,
+      "callers": 0,
+      "verdict": "ARCHIVE",
+      "reason": "0 runtime callers (duplicated by src/web/core/helpers.ts); move to _archive/."
+    },
+    {
+      "file": "src/research/studio/calc-core.ts",
+      "loc": 669,
+      "usedExports": 9,
+      "totalExports": 17,
+      "unusedPct": 47.1,
+      "callers": 2,
+      "verdict": "SIMPLIFY",
+      "reason": "Active studio-calc caller; 669 LOC and 47.1% unused runtime exports."
+    },
+    {
+      "file": "src/research/studio/index.ts",
+      "loc": 16,
+      "usedExports": 0,
+      "totalExports": 0,
+      "unusedPct": 0,
+      "callers": 0,
+      "verdict": "BARREL",
+      "reason": "Studio barrel re-export."
+    },
+    {
+      "file": "src/research/studio/make-studio.ts",
+      "loc": 56,
+      "usedExports": 0,
+      "totalExports": 0,
+      "unusedPct": 0,
+      "callers": 0,
+      "verdict": "BARREL",
+      "reason": "Make Studio barrel re-export."
+    },
+    {
+      "file": "src/research/studio/make-studio/structured-formats.ts",
+      "loc": 728,
+      "usedExports": 11,
+      "totalExports": 15,
+      "unusedPct": 26.7,
+      "callers": 2,
+      "verdict": "FIX + RETEST",
+      "reason": "Active Make Studio caller; 728 LOC heavy."
+    }
+  ],
+  "bugs": [
+    {
+      "id": "P10-B01",
+      "severity": "P0",
+      "module": "src/research/studio/study-chats.ts",
+      "symbol": "createStudyChatSqlStore:organizeChat",
+      "foundInGate": 1,
+      "status": "open",
+      "title": "Corrupted data_json is silently replaced with {} and overwrites stored thread",
+      "evidence": "SILENT WIPE: data_json overwritten with {\"id\":\"corrupt-1\",\"title\":\"Important Study Thread\",\"pinned\":false,\"updatedAt\":\"2026-12-29T14:23:43.620Z\",\"org\":{\"subject\":\"GA\",\"folder\":\"Revised\",\"tags\":[\"rbi\"],\"archived\":false,\"pinned\":false,\"notes\":\"\"}}"
+    },
+    {
+      "id": "P10-B02",
+      "severity": "P0",
+      "module": "src/research/studio/study-chats.ts",
+      "symbol": "createStudyChatSqlStore:writeChunksAndFts",
+      "foundInGate": 1,
+      "status": "open",
+      "title": "Non-transactional DELETE + INSERT wipes thread chunks when an insert throws mid-loop",
+      "evidence": "before=3, threw=true, after=1"
+    },
+    {
+      "id": "P10-B03",
+      "severity": "P1",
+      "module": "src/research/studio/study-chats.ts",
+      "symbol": "searchStudyChatsHybrid",
+      "foundInGate": 1,
+      "status": "open",
+      "title": "filterCandidates non-abort error (e.g. 429/503/timeout) is swallowed without error message/status",
+      "evidence": "{\"used\":false,\"reason\":\"filter_error\",\"kept\":0,\"dropped\":0}"
+    },
+    {
+      "id": "P10-B05",
+      "severity": "P1",
+      "module": "src/research/studio/domain-packs.ts",
+      "symbol": "isCodePackIdPattern",
+      "foundInGate": 1,
+      "status": "open",
+      "title": "Pack-isolation divergence between domain-packs.ts and packs-core.ts on exam/study hints",
+      "evidence": "code-pack-upsc: packs-core=study, domain-packs=code; coding-pack-history: packs-core=study, domain-packs=code"
+    },
+    {
+      "id": "P10-B06",
+      "severity": "P1",
+      "module": "src/research/studio/b2-urls.ts",
+      "symbol": "resolveAudioTrackUrl",
+      "foundInGate": 1,
+      "status": "open",
+      "title": "pages_path accepts arbitrary external https:// URL because sanitizeAudioRelPath only blocks ..",
+      "evidence": "trav=\"\", ext=\"https://evil.example/payload.mp3\""
+    },
+    {
+      "id": "P10-B07",
+      "severity": "P1",
+      "module": "src/research/studio/make-studio/structured-formats.ts",
+      "symbol": "tokenizeArithmeticExpr",
+      "foundInGate": 1,
+      "status": "open",
+      "title": "Malformed multi-dot numeric literal (e.g. 1.2.3) silently coerces NaN to 0 instead of #VALUE!",
+      "evidence": "badNum=5, div0=#DIV/0!, cyc=#CYCLE!, csvSafe=false"
+    }
+  ]
+}

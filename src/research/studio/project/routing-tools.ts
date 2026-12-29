@@ -378,7 +378,7 @@ const FREE_CASCADE_POOL = [
 ];
 const DISALLOWED_PAID_OR_EXTERNAL_MODEL_RE =
   /(gemini-1\.0|gemini-1\.5|gemini-2\.0|gemini-(?:\d+(?:\.\d+)?-)?pro(?:-|_|\.|$)|gemini-4-(?:neon|carbon|argon)|nano-banana|banana|imagen|veo|lyria|omni|-image(?:-|$)|-video(?:-|$)|-audio(?:-|$)|-tts(?:-|$)|-speech(?:-|$)|-live(?:-|$)|-embed(?:ding)?(?:-|$)|-vision(?:-|$)|claude|opus|sonnet|haiku|paid)/i;
-const VALID_THINKING_LEVELS = ['LOW', 'MEDIUM', 'HIGH', 'XHIGH'];
+const VALID_THINKING_LEVELS = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'];
 
 export const DEFAULT_ROLE_ROUTING = {
   coordinator: { model: 'gemini-4-hydrogen', thinkingLevel: 'HIGH' },
@@ -532,7 +532,12 @@ export function resolveRoleExecutionRoute(roleRouting: any, role = 'worker', ove
   const ov = overrides && typeof overrides === 'object' ? overrides : {};
   const primaryModel = ov.model ? normalizeRoutableModelId(ov.model, cfg.model, false) : cfg.model;
   const meta = ROUTABLE_MODEL_MAP.get(primaryModel);
-  const allowXHigh = cleanRole === 'filter' ? false : meta ? meta.supportsXHigh : /^gemini-4-/i.test(primaryModel);
+  const allowXHigh =
+    cleanRole === 'filter'
+      ? false
+      : meta
+        ? meta.supportsXHigh
+        : primaryModel === 'gemini-helium' || /^gemini-4-/i.test(primaryModel);
   const thinkingLevel = ov.thinkingLevel
     ? normalizeRoleThinkingLevel(ov.thinkingLevel, cfg.thinkingLevel, allowXHigh)
     : cfg.thinkingLevel;

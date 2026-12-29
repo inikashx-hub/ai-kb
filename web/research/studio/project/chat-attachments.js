@@ -30,7 +30,7 @@ export function formatAttachmentSize(bytes = 0) {
         return `${(n / 1024).toFixed(1)} KB`;
     return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
-const SECRET_ATTACHMENT_NAME_RE = /(?:^\.env(?:\.|$)|\.env$|^\.(?:npmrc|netrc|pypirc|git-credentials|htpasswd)$|^id_(?:rsa|dsa|ecdsa|ed25519)$|\.(?:pem|key|p12|pfx|jks|keystore)(?:\.|$)|^(?:credentials?|secrets?|tokens?)\.txt$|(?:^|[_.-])(?:aws|gcp|azure)?[_-]?credentials?(?:[_.-][a-z0-9-]+)*(?:\.(?:txt|bak|old|log|csv))?$|(?:^|[_.-])(?:oauth|access|auth|refresh|bearer|session|api|csrf)[_-]tokens?(?:[_.-][a-z0-9-]+)*(?:\.[a-z0-9]+)?$|(?:^|[_.-])(?:my[_-])?secrets?[_-](?:backup|dump|export|prod|staging|dev|local|keys?|env|file|store|values?)(?:[_.-][a-z0-9-]+)*(?:\.[a-z0-9]+)?$|(?:^|[_.-])api[_-]?keys?(?:[_.-][a-z0-9-]+)*(?:\.(?:txt|bak|old|log|csv))?$|(?:^|[_.-])(?:service[_-]?account|adminsdk|client[_-]?secret|google-services|credentials?|secrets?|tokens?|api[_-]?keys?)(?:[_.-][a-z0-9-]+)*\.(?:json|ya?ml|toml|ini|env|conf|cfg)$)/i;
+const SECRET_ATTACHMENT_NAME_RE = /(?:^\.env(?:\.|$)|\.env$|^\.(?:npmrc|netrc|pypirc|git-credentials|htpasswd)$|^id_(?:rsa|dsa|ecdsa|ed25519)$|\.(?:pem|key|p12|pfx|jks|keystore)(?:\.|$)|^(?:credentials?|secrets?|tokens?)\.txt$|(?:^|[_.-])(?:aws|gcp|azure)?[_-]?credentials?(?:[_.-][a-z0-9-]+)*(?:\.(?:txt|bak|old|log|csv))?$|(?:^|[_.-])(?:secret[_-]?access[_-]?key|secret[_-]?key|access[_-]?key|private[_-]?key)(?:[_.-][a-z0-9-]+)*(?:\.[a-z0-9]+)?$|(?:^|[_.-])(?:oauth|access|auth|refresh|bearer|session|api|csrf)[_-]tokens?(?:[_.-][a-z0-9-]+)*(?:\.[a-z0-9]+)?$|(?:^|[_.-])(?:my[_-])?secrets?[_-](?:backup|dump|export|prod|staging|dev|local|keys?|env|file|store|values?)(?:[_.-][a-z0-9-]+)*(?:\.[a-z0-9]+)?$|(?:^|[_.-])api[_-]?keys?(?:[_.-][a-z0-9-]+)*(?:\.(?:txt|bak|old|log|csv))?$|(?:^|[_.-])(?:service[_-]?account|adminsdk|client[_-]?secret|google-services|credentials?|secrets?|tokens?|api[_-]?keys?)(?:[_.-][a-z0-9-]+)*\.(?:json|ya?ml|toml|ini|env|conf|cfg)$)/i;
 function stripControlChars(raw) {
     return String(raw || '').replace(/[\u0000-\u001f\u007f]+/g, '');
 }
@@ -182,16 +182,24 @@ export function buildChatTurnAttachmentEnvelope({ userText = '', attachments = [
             displayText: cleanPrompt,
             attachmentMeta: [],
             inlineParts: [],
+            droppedAttachments: [],
         };
     }
     const acceptedList = [];
+    const droppedAttachments = [];
     let runningBytes = 0;
     for (const att of list) {
         if (!att || typeof att !== 'object')
             continue;
         const itemBytes = estimatePayloadBytes(att);
-        if (runningBytes + itemBytes > MAX_TOTAL_ATTACHMENTS_BYTES)
+        if (runningBytes + itemBytes > MAX_TOTAL_ATTACHMENTS_BYTES) {
+            droppedAttachments.push({
+                name: stripControlChars(String(att.name || 'file')).trim().slice(0, 140) || 'file',
+                reason: 'total_size_limit_exceeded',
+                sizeBytes: itemBytes,
+            });
             continue;
+        }
         runningBytes += itemBytes;
         acceptedList.push({ att, bytes: itemBytes });
     }
@@ -205,7 +213,7 @@ export function buildChatTurnAttachmentEnvelope({ userText = '', attachments = [
     const textBlocks = [];
     const inlineParts = [];
     const nonTextNames = [];
-    for (const { att } of acceptedList) {
+    for (const { att, bytes } of acceptedList) {
         if (att.kind === 'text') {
             const rawTxt = String(att.textContent || '');
             const clipped = rawTxt.length > MAX_TEXT_ATTACHMENT_CHARS
@@ -221,8 +229,14 @@ export function buildChatTurnAttachmentEnvelope({ userText = '', attachments = [
             const allowedBinaryMime = (att.kind === 'image' && BINARY_IMAGE_MIMES.includes(rawMime)) ||
                 (att.kind === 'pdf' && rawMime === 'application/pdf') ||
                 (att.kind === 'audio' && /^audio\/[a-z0-9.+-]+$/i.test(rawMime));
-            if (!allowedBinaryMime)
+            if (!allowedBinaryMime) {
+                droppedAttachments.push({
+                    name: stripControlChars(String(att.name || 'file')).trim().slice(0, 140) || 'file',
+                    reason: 'disallowed_binary_mime',
+                    sizeBytes: bytes,
+                });
                 continue;
+            }
             const normalizedMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
             inlineParts.push({
                 inlineData: {
@@ -247,6 +261,7 @@ export function buildChatTurnAttachmentEnvelope({ userText = '', attachments = [
         displayText: cleanPrompt || `Attached ${attachmentMeta.map(a => a.name).join(', ')}`,
         attachmentMeta,
         inlineParts,
+        droppedAttachments,
     };
 }
 export function filterPersistableThreads(threads = []) {

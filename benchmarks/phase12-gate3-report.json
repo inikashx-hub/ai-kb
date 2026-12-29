@@ -1,0 +1,32 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 12,
+  "gate": 3,
+  "status": "PENDING_DOGFOOD",
+  "dependable": false,
+  "reason": "Anti-theater rule: scripted checks and same-day audits do not count as multi-session dogfooding. Real AI-KB hybrid search, CDU grounding, and borderline filter study session logs required.",
+  "blindAbJudge": {
+    "status": "NOT_RUN"
+  },
+  "subtractionPass": {
+    "totals": {
+      "gate1Loc": 12832,
+      "gate2Loc": 12916,
+      "gate3Loc": 12916,
+      "netDelta": 84
+    },
+    "modules": [
+      { "module": "src/research/data/search/pipeline.ts", "gate1Loc": 2021, "gate2Loc": 2026, "gate3Loc": 2026, "netDelta": 5, "note": "P12-B07 finite numeric option guards in runHybridSearchPipeline" },
+      { "module": "src/research/data/search/vectors-predicates.ts", "gate1Loc": 1976, "gate2Loc": 2007, "gate3Loc": 2007, "netDelta": 31, "note": "P12-B03 ArrayBufferView slice bounds & P12-B04 dimension/NaN guards" },
+      { "module": "src/research/data/search/siftmax.ts", "gate1Loc": 2230, "gate2Loc": 2234, "gate3Loc": 2234, "netDelta": 4, "note": "P12-B05 null queryVecs guard in computeSiftMaxStageA" },
+      { "module": "src/research/data/search/succinct-flix.ts", "gate1Loc": 1927, "gate2Loc": 1953, "gate3Loc": 1953, "netDelta": 26, "note": "P12-B06 safe base64/varint bounds & finite bit-length allocation caps" },
+      { "module": "src/research/data/search/rerank-filter.ts", "gate1Loc": 1594, "gate2Loc": 1598, "gate3Loc": 1598, "netDelta": 4, "note": "P12-B07 finite maxPool/option guards in fuseDualOrderFilterVerdicts" },
+      { "module": "src/research/data/search/rerank-cdu.ts", "gate1Loc": 4, "gate2Loc": 4, "gate3Loc": 4, "netDelta": 0, "note": "Barrel re-export (rerank-filter + cdu-grounding parity)" },
+      { "module": "src/research/data/search/fde-stage1.ts", "gate1Loc": 1223, "gate2Loc": 1223, "gate3Loc": 1223, "netDelta": 0, "note": "SIMPLIFY_DEFERRED (0 Gate-1 bugs, 4/4 runtime exports called)" },
+      { "module": "src/research/data/search/lexical.ts", "gate1Loc": 839, "gate2Loc": 840, "gate3Loc": 840, "netDelta": 1, "note": "P12-B08 non-finite avgDocLen guard in bm25fScore" },
+      { "module": "src/research/data/search/cdu-grounding.ts", "gate1Loc": 1005, "gate2Loc": 1018, "gate3Loc": 1018, "netDelta": 13, "note": "P12-B01 URL control-char rejection, P12-B02 HTML comment strip, P12-B07 bounds" },
+      { "module": "src/research/data/search/index.ts", "gate1Loc": 13, "gate2Loc": 13, "gate3Loc": 13, "netDelta": 0, "note": "Canonical search barrel (12 export *)" }
+    ],
+    "netDeltaJustification": "All 10 modules have active direct/transitive runtime callers (0 archived/deleted). The +84 net LOC consists strictly of the 8 Gate-1 security and correctness fixes (P12-B01..P12-B08); dedicated refactoring of the 8 SIMPLIFY_DEFERRED modules remains open pending real dogfood study logs."
+  }
+}

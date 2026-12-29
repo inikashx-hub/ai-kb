@@ -195,8 +195,14 @@ export function stitchCoherentDocumentUnits(
   const selected = Array.isArray(selectedCandidates) ? selectedCandidates.filter(Boolean) : [];
   if (!selected.length) return [];
 
-  const maxUnits = Math.max(1, Number(opts.maxUnits || 5));
-  const maxGroupParts = Math.max(1, Number(opts.maxGroupParts || 3));
+  const rawMaxUnits = opts.maxUnits;
+  const maxUnits = rawMaxUnits !== undefined && rawMaxUnits !== null && rawMaxUnits !== "" && typeof rawMaxUnits !== "boolean" && Number.isFinite(Number(rawMaxUnits)) && Number(rawMaxUnits) > 0
+    ? Math.max(1, Math.floor(Number(rawMaxUnits)))
+    : 5;
+  const rawMaxParts = opts.maxGroupParts;
+  const maxGroupParts = rawMaxParts !== undefined && rawMaxParts !== null && rawMaxParts !== "" && typeof rawMaxParts !== "boolean" && Number.isFinite(Number(rawMaxParts)) && Number(rawMaxParts) > 0
+    ? Math.max(1, Math.floor(Number(rawMaxParts)))
+    : 3;
   const expandSiblings = opts.expandSiblings !== false;
   const diverse = opts.diverse !== false;
   const pool = Array.isArray(poolCandidates) && poolCandidates.length ? poolCandidates : selected;
@@ -451,13 +457,17 @@ export function extractQuantitativeClaims(textOrLines: any, meta: Record<string,
   const defaultYearMatch = String(meta.date || title || "").match(/\b(201[5-9]|202\d)\b/);
   const defaultYear = defaultYearMatch ? Number(defaultYearMatch[1]) : 0;
 
+  const stripComments = (s: string) => s.replace(/<!--[\s\S]*?-->/g, " ");
   const lines: string[] = [];
   if (Array.isArray(meta.questions)) {
     for (const q of meta.questions) {
-      if (q) lines.push(String(q));
+      if (q) {
+        const cleanedQ = stripComments(String(q)).trim();
+        if (cleanedQ) lines.push(cleanedQ);
+      }
     }
   }
-  const raw = Array.isArray(textOrLines) ? textOrLines.join("\n") : String(textOrLines || "");
+  const raw = stripComments(Array.isArray(textOrLines) ? textOrLines.join("\n") : String(textOrLines || ""));
   if (raw) {
     for (const ln of raw.slice(0, 3200).split(/\r?\n/)) {
       const tr = ln.trim();
@@ -575,7 +585,10 @@ function hasIncompatibleScopeQualifiers(sa: Set<string>, sb: Set<string>): boole
 export function detectCrossSourceContradictions(sources: any[] = [], query = "", opts: Record<string, any> = {}) {
   const list = Array.isArray(sources) ? sources.filter(Boolean) : [];
   if (list.length < 2) return [];
-  const maxConflicts = Math.max(1, Number(opts.maxConflicts || 5));
+  const rawMaxConflicts = opts.maxConflicts;
+  const maxConflicts = rawMaxConflicts !== undefined && rawMaxConflicts !== null && rawMaxConflicts !== "" && typeof rawMaxConflicts !== "boolean" && Number.isFinite(Number(rawMaxConflicts)) && Number(rawMaxConflicts) > 0
+    ? Math.max(1, Math.floor(Number(rawMaxConflicts)))
+    : 5;
   const { origTokens: qOrigTokens } = tokenizeQuery(String(query || ""));
   const qTokSet = new Set(qOrigTokens);
 
@@ -871,7 +884,7 @@ export function buildAiStudioPromptExport({
     new Set(
       (urls || [])
         .map((u: any) => String(u || "").trim())
-        .filter((u: string) => /^https?:\/\//i.test(u))
+        .filter((u: string) => /^https?:\/\//i.test(u) && !/[\s\u0000-\u001f\u007f]/.test(u))
     )
   );
   const q = sanitizeRankerText(String(question || "").trim(), 1000);

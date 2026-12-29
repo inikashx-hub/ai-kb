@@ -1476,10 +1476,10 @@ export function parseDomainPackFromMarkdown(mdText = '') {
   const fmLines = fmMatch[1].split('\n');
   const body = fmMatch[2] || '';
   const parseErrors: string[] = [];
-  const meta: Record<string, any> = {
-    workspaceSlots: [],
-    milestones: [],
-  };
+  const isBlockedFmKey = (k: string) => k === '__proto__' || k === 'constructor' || k === 'prototype';
+  const meta: Record<string, any> = Object.create(null);
+  meta.workspaceSlots = [];
+  meta.milestones = [];
 
   let activeListKey = '';
   let currentItem: any = null;
@@ -1497,7 +1497,12 @@ export function parseDomainPackFromMarkdown(mdText = '') {
 
     if (activeListKey && /^\s*-\s+([a-zA-Z0-9_]+):\s*(.*)$/.test(line)) {
       const m = line.match(/^\s*-\s+([a-zA-Z0-9_]+):\s*(.*)$/)!;
-      currentItem = { [m[1]]: unquoteYamlVal(m[2], parseErrors, `${activeListKey}.${m[1]}`) };
+      currentItem = Object.create(null);
+      if (!isBlockedFmKey(m[1])) {
+        currentItem[m[1]] = unquoteYamlVal(m[2], parseErrors, `${activeListKey}.${m[1]}`);
+      } else {
+        parseErrors.push(`Blocked forbidden frontmatter key "${m[1]}".`);
+      }
       if (activeListKey === 'slots') meta.workspaceSlots.push(currentItem);
       else if (activeListKey === 'milestones') meta.milestones.push(currentItem);
       continue;
@@ -1505,7 +1510,11 @@ export function parseDomainPackFromMarkdown(mdText = '') {
 
     if (activeListKey && currentItem && /^\s{2,}([a-zA-Z0-9_]+):\s*(.*)$/.test(line)) {
       const m = line.match(/^\s{2,}([a-zA-Z0-9_]+):\s*(.*)$/)!;
-      currentItem[m[1]] = unquoteYamlVal(m[2], parseErrors, `${activeListKey}.${m[1]}`);
+      if (!isBlockedFmKey(m[1])) {
+        currentItem[m[1]] = unquoteYamlVal(m[2], parseErrors, `${activeListKey}.${m[1]}`);
+      } else {
+        parseErrors.push(`Blocked forbidden frontmatter key "${m[1]}".`);
+      }
       continue;
     }
 
@@ -1513,7 +1522,11 @@ export function parseDomainPackFromMarkdown(mdText = '') {
     if (kv) {
       activeListKey = '';
       currentItem = null;
-      meta[kv[1]] = unquoteYamlVal(kv[2], parseErrors, kv[1]);
+      if (!isBlockedFmKey(kv[1])) {
+        meta[kv[1]] = unquoteYamlVal(kv[2], parseErrors, kv[1]);
+      } else {
+        parseErrors.push(`Blocked forbidden frontmatter key "${kv[1]}".`);
+      }
     }
   }
 
@@ -1649,8 +1662,11 @@ const CODE_PACK_IDS = new Set([
 
 const CODE_PACK_ID_PATTERN_RE = /^(?:software-eng(?:ineering)?|coding-pack|code-pack)(?:[-_][a-z0-9]+)*$/i;
 
+const NON_CODE_PACK_HINT_RE =
+  /(?:^|[-_])(?:notes|study|bio|med|medical|exam|history|upsc|reading|essay|vocab|english|quant|maths|reasoning|banking|ssc|prelims|mains|interview|polity|economy|geography|literature|philosophy|sociology|law|ga|gk|rbi|sbi|ibps|nabard|sebi)(?:$|[-_])/i;
+
 function isCodePackIdPattern(id: string): boolean {
-  return CODE_PACK_IDS.has(id) || (CODE_PACK_ID_PATTERN_RE.test(id) && !/(?:notes|study|bio|med|medical|exam)/i.test(id));
+  return CODE_PACK_IDS.has(id) || (CODE_PACK_ID_PATTERN_RE.test(id) && !NON_CODE_PACK_HINT_RE.test(id));
 }
 
 export function isCodeDomainPack(packOrId: any): boolean {

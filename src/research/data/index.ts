@@ -26,5 +26,5 @@ export {
 export {
   createFeavlDocHistoryStore as createStandaloneFeavlDocHistoryStore,
   createSqlFeavlDocRevisionStore as createStandaloneSqlFeavlDocRevisionStore,
-} from "./feavl.js";
+} from "./hashrope.js";
 export * from "./knowledge-graph.js";

@@ -835,7 +835,9 @@ function quickSelectTopK(arr, k, cmp) {
     }
 }
 export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWords = null, dim = 256, boundMargin = 0.24, conformalCurve = null, basePruneFloor = 0.24, topKCutoff = 20, maxRefinements = 220, tailReserveRatio = 0.12, usePcaTree = true, pcaThreshold = undefined, predicates = null, policy = undefined, outcomeFilter = "", subjectFilter = null, activeSearchSubj = "all", includeMisc = true, dateFrom = "", dateTo = "", recencyDays = 0, referenceDate = null, exam = "", examFilter = null, activeExam = "", stage = "", stages = null, stageFilter = null, stageMask = 0, syllabusNode = "", syllabusNodes = null, syllabusMask = 0, curriculumStrict = false, getDocVecs = (e) => e.docVecs, isForceExact = (e) => Boolean(e.forceExact || e.bm > 0), chamferOpts = null, clauseSigns = null, signedMaxSim = undefined, } = {}) {
-    const nQ = queryVecs.length;
+    const safeEntries = Array.isArray(entries) ? entries : [];
+    const safeQueryVecs = Array.isArray(queryVecs) ? queryVecs : [];
+    const nQ = safeQueryVecs.length;
     const effSignedMaxSim = signedMaxSim !== false && chamferOpts?.signedMaxSim !== false;
     const effClauseSigns = effSignedMaxSim
         ? (Array.isArray(clauseSigns) && clauseSigns.length === nQ
@@ -889,13 +891,13 @@ export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWord
                 curriculumStrict,
             })
             : null;
-    const entryPredPass = new Uint8Array(entries.length);
+    const entryPredPass = new Uint8Array(safeEntries.length);
     const predicateVecMaskByShard = new Map();
     let predicatePrunedCount = 0;
     let policyPrunedCount = 0;
     if (effPredicates?.hasHardPredicates || effPredicates?.policy?.enforced) {
-        for (let i = 0; i < entries.length; i++) {
-            const e = entries[i];
+        for (let i = 0; i < safeEntries.length; i++) {
+            const e = safeEntries[i];
             const target = e?.it || e;
             if (effPredicates.policy?.enforced) {
                 const polVerdict = evaluateKbItemPolicy(target, effPredicates.policy);
@@ -932,7 +934,7 @@ export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWord
     }
     const defaultRotSeed = Number(conformalCurve?.rot_seed) || RABITQ_ROT_SEED;
     const defaultShouldRotate = conformalCurve?.rotation !== "none";
-    const qSignsDefault = qSignWords || queryVecs.map((v) => packBinarySignWords(v, { rotate: defaultShouldRotate, seed: defaultRotSeed }));
+    const qSignsDefault = qSignWords || safeQueryVecs.map((v) => packBinarySignWords(v, { rotate: defaultShouldRotate, seed: defaultRotSeed }));
     const qSignsByRotCache = new Map();
     const resolveQSignsForEntry = (entry) => {
         const vd = entry?.vecData;
@@ -946,12 +948,12 @@ export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWord
         }
         const key = wantRotate ? `rot:${wantSeed}` : "raw";
         if (!qSignsByRotCache.has(key)) {
-            qSignsByRotCache.set(key, queryVecs.map((v) => packBinarySignWords(v, { rotate: wantRotate, seed: wantSeed })));
+            qSignsByRotCache.set(key, safeQueryVecs.map((v) => packBinarySignWords(v, { rotate: wantRotate, seed: wantSeed })));
         }
         return qSignsByRotCache.get(key);
     };
     const queryPairCos = nQ >= 2
-        ? queryVecs.map((a) => queryVecs.map((b) => dotFloat(a, b)))
+        ? safeQueryVecs.map((a) => safeQueryVecs.map((b) => dotFloat(a, b)))
         : null;
     const effPcaThreshold = Number.isFinite(pcaThreshold) ? pcaThreshold : basePruneFloor;
     const pcaShardCache = new Map();
@@ -966,10 +968,12 @@ export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWord
         if (pcaShardCache.has(vecData))
             return pcaShardCache.get(vecData);
         const vecActiveMask = predicateVecMaskByShard.get(vecData) || null;
-        const res = queryPcaShardTree(vecData, queryVecs, effPcaThreshold, {
-            vecActiveMask,
-            predicates: effPredicates,
-        });
+        const res = nQ > 0
+            ? queryPcaShardTree(vecData, safeQueryVecs, effPcaThreshold, {
+                vecActiveMask,
+                predicates: effPredicates,
+            })
+            : null;
         pcaShardCache.set(vecData, res);
         if (res?.used) {
             pcaVecsPruned += res.prunedVecs || 0;
@@ -981,7 +985,7 @@ export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWord
         return res;
     };
     let pcaPrunedCount = 0;
-    const stageA = entries.map((entry, idx) => {
+    const stageA = safeEntries.map((entry, idx) => {
         const docVecs = getDocVecs(entry) || [];
         if (!entryPredPass[idx]) {
             return {
@@ -996,7 +1000,7 @@ export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWord
             };
         }
         const force = Boolean(isForceExact(entry));
-        if (!docVecs.length) {
+        if (!docVecs.length || !nQ) {
             return { idx, entry, docVecs, force, binEst: 0, binUpper: 0, pcaPruned: false, predicatePruned: false };
         }
         const vIndices = Array.isArray(entry.vecIndices) ? entry.vecIndices : null;
@@ -1032,7 +1036,7 @@ export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWord
             }
             clauseActiveMasks = pcaRes.clauseActiveMasks;
             const est = siftMaxEstimateBinary({
-                queryVecs,
+                queryVecs: safeQueryVecs,
                 qSignWords: entryQSigns,
                 queryPairCos,
                 docVecs,
@@ -1053,7 +1057,7 @@ export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWord
             return { idx, entry, docVecs, force, binEst: est.binEst, binUpper: tightUpper, pcaPruned: false, predicatePruned: false };
         }
         const est = siftMaxEstimateBinary({
-            queryVecs,
+            queryVecs: safeQueryVecs,
             qSignWords: entryQSigns,
             queryPairCos,
             docVecs,
@@ -1126,8 +1130,8 @@ export function computeSiftMaxStageA(entries = [], { queryVecs = null, qSignWord
         refineOrder[ro++] = floorPruned[i];
     for (let i = 0; i < inactiveTail.length; i++)
         refineOrder[ro++] = inactiveTail[i];
-    const filterSelectivity = entries.length > 0
-        ? Number(((entries.length - predicatePrunedCount) / entries.length).toFixed(4))
+    const filterSelectivity = safeEntries.length > 0
+        ? Number(((safeEntries.length - predicatePrunedCount) / safeEntries.length).toFixed(4))
         : 1;
     const hasFilter = Boolean(effPredicates?.hasHardPredicates || policyPrunedCount > 0);
     return {

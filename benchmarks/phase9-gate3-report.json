@@ -1,0 +1,27 @@
+{
+  "schema": "aikb-3gate-audit-v1",
+  "phase": 9,
+  "gate": 3,
+  "generatedAt": "2026-12-29T13:59:00Z",
+  "status": "PENDING_DOGFOOD",
+  "dependable": false,
+  "reason": "No multi-session real AI-KB study/research dogfood logs exist yet; same-hour synthetic scripts do not qualify as Gate-3 dogfooding.",
+  "subtractionPass": [
+    { "module": "project-core.ts", "gate1Loc": 156, "gate2Loc": 156, "gate3Loc": 156, "netDelta": 0 },
+    { "module": "project-helpers.ts", "gate1Loc": 445, "gate2Loc": 445, "gate3Loc": 445, "netDelta": 0 },
+    { "module": "artifacts-memory.ts", "gate1Loc": 1817, "gate2Loc": 1817, "gate3Loc": 1817, "netDelta": 0 },
+    { "module": "library-edge.ts", "gate1Loc": 1211, "gate2Loc": 1211, "gate3Loc": 1211, "netDelta": 0 },
+    { "module": "retrieval-grounding.ts", "gate1Loc": 966, "gate2Loc": 966, "gate3Loc": 966, "netDelta": 0 },
+    { "module": "routing-tools.ts", "gate1Loc": 568, "gate2Loc": 573, "gate3Loc": 573, "netDelta": 5 },
+    { "module": "thread-dag.ts", "gate1Loc": 1980, "gate2Loc": 1980, "gate3Loc": 1980, "netDelta": 0 },
+    { "module": "threads-synthesis.ts", "gate1Loc": 4, "gate2Loc": 4, "gate3Loc": 4, "netDelta": 0 },
+    { "module": "chat-attachments.ts", "gate1Loc": 361, "gate2Loc": 379, "gate3Loc": 379, "netDelta": 18 }
+  ],
+  "totalGate1Loc": 7508,
+  "totalGate2Loc": 7531,
+  "totalGate3Loc": 7531,
+  "netDeltaLoc": 23,
+  "netDeltaJustification": "+5 LOC in routing-tools.ts fixed P9-B02 (gemini-helium XHIGH alignment); +18 LOC in chat-attachments.ts fixed P9-B04 (droppedAttachments observability instead of silent drops). 4 stale compiled context-artifacts.* files (~deleted from web/research/studio/project/) were also removed. Full SIMPLIFY subtraction pass remains deferred pending test-suite decoupling.",
+  "blindAbJudge": { "status": "NOT_RUN", "reason": "No subjective quality judge required for deterministic Phase 9 core contracts." },
+  "dogfoodSessions": []
+}
