@@ -36,6 +36,7 @@ function encodeUtf8(str = ''): Uint8Array {
 
 function escapeXml(str = ''): string {
   return String(str ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -213,8 +214,10 @@ export function buildXlsxBytes(deliverable: any = {}): Uint8Array {
         const raw = row[cIdx] ?? '';
         const evalVal = evaluated.evaluatedRows[rIdx]?.[cIdx] ?? raw;
         if (typeof raw === 'string' && raw.startsWith('=')) {
-          const numVal = typeof evalVal === 'number' && Number.isFinite(evalVal) ? evalVal : 0;
-          return `<c r="${ref}"><f>${escapeXml(raw.slice(1))}</f><v>${numVal}</v></c>`;
+          if (typeof evalVal === 'number' && Number.isFinite(evalVal)) {
+            return `<c r="${ref}"><f>${escapeXml(raw.slice(1))}</f><v>${evalVal}</v></c>`;
+          }
+          return `<c r="${ref}" t="str"><f>${escapeXml(raw.slice(1))}</f><v>${escapeXml(String(evalVal ?? ''))}</v></c>`;
         }
         if (typeof raw === 'number' && Number.isFinite(raw)) {
           return `<c r="${ref}"><v>${raw}</v></c>`;
@@ -316,13 +319,41 @@ export function buildPptxBytes(deliverable: any = {}): Uint8Array {
   </p:cSld>
 </p:sld>`;
 
+    const speakerNotesText = String(sl.speakerNotes || sl.notes || '').trim();
+    const notesRel = speakerNotesText
+      ? `\n  <Relationship Id="rIdNotes" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide${num}.xml"/>`
+      : '';
     const slideRel = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>${notesRel}
 </Relationships>`;
 
     entries.push({ name: `ppt/slides/slide${num}.xml`, data: slideXml });
     entries.push({ name: `ppt/slides/_rels/slide${num}.xml.rels`, data: slideRel });
+
+    if (speakerNotesText) {
+      contentTypeOverrides.push(`<Override PartName="/ppt/notesSlides/notesSlide${num}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>`);
+      const notesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld>
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr/>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+        <p:spPr/>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/><a:t>${escapeXml(speakerNotesText)}</a:t></a:r></a:p></p:txBody>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+</p:notes>`;
+      const notesSlideRel = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/slide${num}.xml"/>
+</Relationships>`;
+      entries.push({ name: `ppt/notesSlides/notesSlide${num}.xml`, data: notesXml });
+      entries.push({ name: `ppt/notesSlides/_rels/notesSlide${num}.xml.rels`, data: notesSlideRel });
+    }
   });
 
   const presentationXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

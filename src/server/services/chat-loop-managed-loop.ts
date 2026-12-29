@@ -176,7 +176,7 @@ interface ManagedLoopCallbacks {
 interface ManagedLoopFactoryParams {
     deps: ChatLoopDeps;
     parseChatRequestParams: AsyncLooseFn;
-    summarizeExpressLoopHistory: (params?: { prompt?: string; models?: string[]; keys?: string[]; isAborted?: () => boolean }) => Promise<unknown>;
+    summarizeExpressLoopHistory: (params?: { prompt?: string; models?: string[]; keys?: string[]; isAborted?: () => boolean; onError?: (err: unknown, ctx: { model: string; slotIndex: number }) => void }) => Promise<unknown>;
     executeCacheableReadForPrefetch: (toolName: string, args: unknown, prefetchCtx: unknown, wsId: string, mcpLookup?: Map<string, unknown> | null) => Promise<unknown>;
     runExpressSingleToolCall(params: {
         fc: { id?: string; name: string; args?: LooseRecord };
@@ -689,7 +689,17 @@ export function createRunExpressManagedLoop({ deps, parseChatRequestParams: _par
             toolCtx.runBlindVerifier = async ({ prompt }: { prompt?: string } = {}) => {
                 if (!prompt)
                     return '';
-                const out = (await summarizeExpressLoopHistory({ prompt, keys, isAborted })) as string | { text?: unknown; summary?: unknown } | null;
+                let lastErr: unknown = null;
+                const out = (await summarizeExpressLoopHistory({
+                    prompt,
+                    keys,
+                    isAborted,
+                    onError: (err) => { lastErr = err; },
+                })) as string | { text?: unknown; summary?: unknown } | null;
+                if (!out) {
+                    const detail = lastErr instanceof Error ? lastErr.message : lastErr ? String(lastErr) : 'no response from verifier model';
+                    throw new Error(`Blind verifier model failed: ${detail}`);
+                }
                 return typeof out === 'string' ? out : String(out?.text || out?.summary || '');
             };
             toolCtx.runUltracodeJudge = async ({ prompt }: { prompt?: string } = {}) => {

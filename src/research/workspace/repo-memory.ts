@@ -463,12 +463,12 @@ export function evaluateRepoPolicies(
 
   const passedSet = new Set((Array.isArray(checksPassed) ? checksPassed : []).map(c => String(c || '').toLowerCase()));
   for (const reqCheck of Array.isArray(policies?.requiredChecks) ? policies.requiredChecks : []) {
-    if (passedSet.size > 0 && !passedSet.has(reqCheck.toLowerCase())) {
+    if (!passedSet.has(reqCheck.toLowerCase())) {
       warnings.push(`Required check not recorded as passing: "${reqCheck}".`);
     }
   }
   if (testRun && testRun.ok === false) {
-    warnings.push(`Test run exited with failure for "${commitMessage || prTitle || 'session'}".`);
+    recordCheck(false, 'test_run', `Test run exited with failure for "${commitMessage || prTitle || 'session'}".`);
   }
 
   const passed = failedCount === 0;

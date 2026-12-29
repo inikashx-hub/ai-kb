@@ -12,7 +12,7 @@
  *
  * Zero Node.js or DOM dependencies — safe in browser, worker, and Node.
  */
-export const DEFAULT_EDGE_WEIGHTS = {
+const DEFAULT_EDGE_WEIGHTS = {
     calls: 1.0,
     extends: 0.95,
     implements: 0.85,
@@ -21,15 +21,6 @@ export const DEFAULT_EDGE_WEIGHTS = {
     co_change: 0.5,
     contains: 0.35,
 };
-export const ALL_REPO_EDGE_KINDS = [
-    'import',
-    'contains',
-    'calls',
-    'extends',
-    'implements',
-    'references',
-    'co_change',
-];
 const STOP_TOKENS = [
     'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'when',
     'then', 'else', 'true', 'false', 'null', 'undefined', 'const', 'let',
@@ -168,11 +159,17 @@ export function computeBm25Scores(nodes, queryTokens, opts = {}) {
     const qTerms = uniqueTokens(queryTokens);
     if (!nodes.length || !qTerms.length)
         return scores;
-    const k1 = Math.max(0.2, Math.min(3, Number(opts.k1) || 1.5));
-    const b = Math.max(0, Math.min(1, Number(opts.b) || 0.75));
-    const pathBoost = Number(opts.pathBoost) || 3.2;
-    const symbolBoost = Number(opts.symbolBoost) || 2.8;
-    const bodyBoost = Number(opts.bodyBoost) || 1.0;
+    const optFinite = (raw, fallback) => {
+        if (raw === undefined || raw === null || raw === '')
+            return fallback;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : fallback;
+    };
+    const k1 = Math.max(0.2, Math.min(3, optFinite(opts.k1, 1.5)));
+    const b = Math.max(0, Math.min(1, optFinite(opts.b, 0.75)));
+    const pathBoost = Math.max(0, optFinite(opts.pathBoost, 3.2));
+    const symbolBoost = Math.max(0, optFinite(opts.symbolBoost, 2.8));
+    const bodyBoost = Math.max(0, optFinite(opts.bodyBoost, 1.0));
     const filesMap = !opts.files
         ? null
         : opts.files instanceof Map

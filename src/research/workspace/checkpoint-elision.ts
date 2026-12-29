@@ -46,30 +46,6 @@ export interface WorkspaceManifestDiff {
   totalChangedBytes: number;
 }
 
-export interface WorkspaceDeltaUpsert {
-  path: string;
-  contentB64: string;
-  sha256: string;
-  size: number;
-  mode: number;
-  mtimeMs: number;
-  binary?: boolean;
-}
-
-export interface WorkspaceDeltaEnvelope {
-  format: typeof CRAB_DELTA_FORMAT;
-  workspaceId: string;
-  baseEpoch: number;
-  targetEpoch: number;
-  targetManifestHash: string;
-  upserts: WorkspaceDeltaUpsert[];
-  deletes: string[];
-  totalDeltaBytes: number;
-  fallbackToFull: boolean;
-  taintState?: Record<string, any> | null;
-  provenanceManifest?: Record<string, any> | null;
-}
-
 export type MicroVmSyncMode = 'none' | 'delta' | 'full';
 
 export interface SandboxOpSemantics {
@@ -190,7 +166,7 @@ export function isRecoveryRelevantWorkspacePath(rawPath = ''): boolean {
  * Fast synchronous 128-bit dual FNV-1a hash helper (zero Node crypto dependency).
  * Used for deterministic manifest & control-plane state fingerprints.
  */
-export function computeStableDigestHex(input: unknown = ''): string {
+function computeStableDigestHex(input: unknown = ''): string {
   const str = typeof input === 'string' ? input : JSON.stringify(input ?? '');
   let h1 = 0x811c9dc5;
   let h2 = 0x9e3779b9;
@@ -306,9 +282,11 @@ export function classifySandboxOperationSemantics(
     const rawCmd = String(args?.command || args?.cmd || '').trim();
     const baseCmd = rawCmd.split('/').pop()?.toLowerCase() || '';
     const cmdArgs = Array.isArray(args?.args) ? args.args.map(a => String(a || '')) : [];
+    const shellMetaRe = /[><|;&`$\r\n]/;
+    const hasShellMeta = shellMetaRe.test(rawCmd) || cmdArgs.some(a => shellMetaRe.test(a));
     const hasMutatingFindFlag =
       baseCmd === 'find' && cmdArgs.some(a => /^-?(?:delete|exec|execdir|ok|okdir|fls|fprint)/i.test(a));
-    if (READ_ONLY_VM_EXEC_COMMANDS.has(baseCmd) && !hasMutatingFindFlag) {
+    if (READ_ONLY_VM_EXEC_COMMANDS.has(baseCmd) && !hasMutatingFindFlag && !hasShellMeta) {
       return {
         toolName: name,
         command: baseCmd,
@@ -322,7 +300,9 @@ export function classifySandboxOperationSemantics(
       command: baseCmd,
       semantics: 'potentially_mutating',
       canMutateFs: true,
-      reason: `mutating_exec:${baseCmd || 'unknown'}`,
+      reason: hasShellMeta
+        ? `shell_meta_exec:${baseCmd || 'unknown'}`
+        : `mutating_exec:${baseCmd || 'unknown'}`,
     };
   }
   return {

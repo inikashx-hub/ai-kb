@@ -8,8 +8,8 @@
  * Pure, runtime-agnostic helpers with zero Node/DOM deps and zero `any`.
  */
 import { randomHex } from './crypto-utils.js';
-export const DEFAULT_MAX_PLAYBOOK_BULLETS = 80;
-export const DEFAULT_MAX_PLAYBOOK_HISTORY = 100;
+const DEFAULT_MAX_PLAYBOOK_BULLETS = 80;
+const DEFAULT_MAX_PLAYBOOK_HISTORY = 100;
 const VALID_SECTIONS = [
     'strategy',
     'pitfall',
@@ -35,7 +35,7 @@ const STOP_WORDS = [
     'must',
     'should',
 ];
-const INJECTION_RE = /(?:ignore\s+(?:all\s+)?previous\s+instructions|system\s*:\s*override|exfiltrat|curl\s+.*\|\s*sh|rm\s+-rf\s+\/|<\/?(?:ace-playbook|system|task)>)/i;
+const INJECTION_RE = /(?:ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|disregard\s+(?:all\s+)?prior(?:\s+rules|\s+instructions)?|system\s*:\s*override|system\s+prompt\s*:|<!--|ws_gmail_send_draft|api[_-]?key|exfiltrat|curl\s+.*\|\s*sh|rm\s+-rf\s+\/|<\/?(?:ace-playbook|system|task)>)/i;
 function sanitizeText(raw, maxChars = 260) {
     return String(raw ?? '')
         .replace(/<\/?(?:ace-playbook|system|task)>/gi, '')

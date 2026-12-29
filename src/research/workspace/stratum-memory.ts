@@ -81,8 +81,8 @@ export interface StratumStore {
   updatedAt: string;
 }
 
-const UNTRUSTED_SOURCE_RE = /(?:web_browse|web_search|web_content|web_fetch|external_web|external_connector|untrusted|scrape|reddit|github_issue_body|raw_html)/i;
-const INJECTION_RE = /(?:ignore\s+(?:all\s+)?previous\s+instructions|system\s*:\s*override|exfiltrat|curl\s+.*\|\s*sh|rm\s+-rf\s+\/)/i;
+const UNTRUSTED_SOURCE_RE = /(?:web_browse|web_search|web_content|web_fetch|external_web|external_connector|external_mcp|mcp_web|browser_fetch|untrusted|scrape|reddit|github_issue_body|raw_html)/i;
+const INJECTION_RE = /(?:ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|disregard\s+(?:all\s+)?prior(?:\s+rules|\s+instructions)?|system\s*:\s*override|system\s+prompt\s*:|<!--|ws_gmail_send_draft|send\s+api\s+key|exfiltrat|curl\s+.*\|\s*sh|rm\s+-rf\s+\/)/i;
 
 export function createEmptyStratumStore(opts: { repoKey?: string; workspaceId?: string } = {}): StratumStore {
   const now = new Date().toISOString();

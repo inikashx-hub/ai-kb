@@ -86,10 +86,6 @@ export declare function parseDiffHunksForDra(diffText: string): ParsedDiffHunk[]
  */
 export declare function classifyHunkResidue(hunk: ParsedDiffHunk, opts?: AnalyzeDraOptions): ClassifiedDiffHunk;
 /**
- * Group classified hunks by file path and function scope.
- */
-export declare function groupHunksByFileAndFunction(hunks: readonly ClassifiedDiffHunk[]): DraFileGroup[];
-/**
  * Full Delta Residue Attribution (DRA) report for a unified git diff.
  */
 export declare function analyzeDeltaResidue(diffText: string, opts?: AnalyzeDraOptions): DraReport;

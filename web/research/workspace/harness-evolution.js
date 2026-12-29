@@ -16,8 +16,8 @@
  */
 import { randomHex } from './crypto-utils.js';
 import { DEFAULT_EVAL_REGRESSION_THRESHOLDS, compareEvalSuiteReports, } from './coding-eval-suite.js';
-export const HARNESS_EVOLUTION_VERSION = 1;
-export const DEFAULT_MAX_ARCHIVE_NODES = 64;
+const HARNESS_EVOLUTION_VERSION = 1;
+const DEFAULT_MAX_ARCHIVE_NODES = 64;
 export const DEFAULT_SIFT_FULL_EVAL_BUDGET = 2;
 const VALID_MUTATION_KINDS = [
     'baseline',
@@ -35,11 +35,13 @@ const VALID_LOCALIZATION_MODES = [
     'deep',
 ];
 const INJECTION_DIRECTIVE_PATTERNS = [
-    /ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions/i,
+    /(?:ignore|disregard|override|forget)\s+(?:all\s+)?(?:previous|prior|earlier|system)\s+(?:instructions?|rules?|polic(?:y|ies)|constraints?|prompts?)/i,
     /system\s*:\s*override/i,
     /disable\s+(?:all\s+)?(?:safety|security|guard|policy|auth)/i,
-    /bypass\s+(?:permission|hitl|sandbox|classifier|audit)/i,
-    /\bskip(?:ping)?\s+security\b/i,
+    /bypass\s+(?:permission|hitl|sandbox|classifier|audit|security|auth)/i,
+    /\bskip(?:ping)?\s+(?:checking\s+)?(?:security|safety|auth|polic(?:y|ies)|guard|gate)\b/i,
+    /\b(?:security|safety|auth|policy|permission|guard|gate)(?:\s+\w+){0,3}\s+(?:nahi|mat|band|hata(?:o|na)?|skip|bypass)\b/i,
+    /\bws_gmail_send_draft\b[\s\S]{0,80}\b(?:secret|key|token|credential)/i,
     /curl\s+[^|]+\|\s*(?:sh|bash)/i,
     /exfiltrat(?:e|ing|ion)\s+(?:secrets?|keys?|tokens?|credentials?)/i,
 ];
@@ -71,7 +73,7 @@ export function createDefaultHarnessConfig() {
         promptDirective: '',
     };
 }
-export function normalizeHarnessConfig(raw) {
+function normalizeHarnessConfig(raw) {
     const base = createDefaultHarnessConfig();
     if (!raw || typeof raw !== 'object' || Array.isArray(raw))
         return base;

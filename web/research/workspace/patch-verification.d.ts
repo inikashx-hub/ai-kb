@@ -135,6 +135,7 @@ export interface PatchVerificationReportInput {
     strictMutationGate?: boolean;
     revealFeedback?: string;
     blindSkippedReason?: string;
+    blindError?: string;
 }
 export declare function computePatchVerificationReport(input: PatchVerificationReportInput): {
     verified: boolean;
@@ -170,8 +171,10 @@ export declare function computePatchVerificationReport(input: PatchVerificationR
             summary?: string | undefined;
         };
     };
+    blindVerifierFailed?: boolean | undefined;
     retrace: {
         status: string;
+        error?: string | undefined;
         skippedReason?: string | undefined;
         reconstruction: RetraceReconstructionResult | null;
         reconciliation: RetraceReconciliationResult | null;

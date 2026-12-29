@@ -93,6 +93,9 @@ export function parseSlideDeck(rawContent = '', fallbackTitle = 'Presentation De
                 else
                     callout = callout ? `${callout} ${cleanQ}` : cleanQ;
             }
+            else if (/^(?:note|notes|speaker\s+notes?|speaker)\s*:/i.test(ln)) {
+                notesLines.push(ln.replace(/^(?:note|notes|speaker\s+notes?|speaker)\s*:\s*/i, '').trim());
+            }
             else {
                 bullets.push(ln.replace(/^(?:[-*•]|\d+[.)])\s*/, '').trim());
             }

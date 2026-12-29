@@ -9,10 +9,10 @@
  *   5. SWE-Replay (arXiv:2601.22129) intermediate DeltaBox checkpoint selection & branching.
  *   6. ELITE (arXiv:2611.21056) Explore-then-Integrate compatible patch-hunk merging.
  */
-export const DEFAULT_ULTRACODE_K = 3;
-export const MIN_ULTRACODE_K = 2;
-export const MAX_ULTRACODE_K = 5;
-export const ULTRACODE_STRATEGY_PROFILES = [
+const DEFAULT_ULTRACODE_K = 3;
+const MIN_ULTRACODE_K = 2;
+const MAX_ULTRACODE_K = 5;
+const ULTRACODE_STRATEGY_PROFILES = [
     {
         id: 'minimal_root_cause',
         label: 'Minimal Root-Cause',
@@ -230,7 +230,7 @@ export function compressCandidateTrajectory(input) {
 /**
  * Deterministic pairwise winner comparator used as tie-breaker and offline RTV judge fallback.
  */
-export function selectDeterministicPairWinner(a, b) {
+function selectDeterministicPairWinner(a, b) {
     const rank = (c) => [
         c.deterministicPassed ? 1 : 0,
         c.testsPassed ? 1 : 0,
@@ -483,7 +483,7 @@ export function buildPdrRefinementPrompt(input) {
 // ============================================================================
 // SWE-Replay (arXiv:2601.22129): Intermediate DeltaBox Checkpoint Branching
 // ============================================================================
-export function isReplayTreeOid(rawOid) {
+function isReplayTreeOid(rawOid) {
     return /^[a-f0-9]{7,40}$/i.test(String(rawOid || '').trim());
 }
 /**
@@ -869,10 +869,12 @@ export function applyDisjointHunksToBaseText(baseText, hunks) {
             error: '',
         };
     }
-    const hadTrailingNewline = original.endsWith('\n');
-    const working = original === ''
+    const lineEnding = original.includes('\r\n') ? '\r\n' : '\n';
+    const normalizedOriginal = original.replace(/\r\n/g, '\n');
+    const hadTrailingNewline = normalizedOriginal.endsWith('\n');
+    const working = normalizedOriginal === ''
         ? []
-        : (hadTrailingNewline ? original.slice(0, -1).split('\n') : original.split('\n'));
+        : (hadTrailingNewline ? normalizedOriginal.slice(0, -1).split('\n') : normalizedOriginal.split('\n'));
     // Apply from bottom of file to top so earlier line numbers never shift
     const sortedDesc = hunks.slice().sort((a, b) => b.oldStart - a.oldStart);
     let appliedCount = 0;
@@ -880,15 +882,16 @@ export function applyDisjointHunksToBaseText(baseText, hunks) {
         const expectedOld = [];
         const replacementNew = [];
         for (const line of hunk.lines) {
+            const text = line.slice(1).replace(/\r$/, '');
             if (line.startsWith(' ')) {
-                expectedOld.push(line.slice(1));
-                replacementNew.push(line.slice(1));
+                expectedOld.push(text);
+                replacementNew.push(text);
             }
             else if (line.startsWith('-')) {
-                expectedOld.push(line.slice(1));
+                expectedOld.push(text);
             }
             else if (line.startsWith('+')) {
-                replacementNew.push(line.slice(1));
+                replacementNew.push(text);
             }
         }
         if (hunk.oldLines === 0) {
@@ -919,9 +922,9 @@ export function applyDisjointHunksToBaseText(baseText, hunks) {
         working.splice(startIdx, expectedOld.length, ...replacementNew);
         appliedCount += 1;
     }
-    const joined = working.join('\n');
+    const joined = working.join(lineEnding);
     const content = working.length > 0 && (hadTrailingNewline || original === '')
-        ? `${joined}\n`
+        ? `${joined}${lineEnding}`
         : joined;
     return { ok: true, content, appliedCount, error: '' };
 }

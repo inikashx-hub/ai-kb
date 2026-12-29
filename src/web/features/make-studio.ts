@@ -775,14 +775,12 @@ export function initAndRenderMake(): void {
     domEl("makeViewerPptxBtn")?.addEventListener("click", () => {
       const item = getSelectedDeliverable(getAllDeliverablesCatalog());
       if (!item) return;
-      const deck = parseSlideDeck(item.content || "", item.title);
-      downloadBinaryFile(`${item.title || "deck"}.pptx`, buildPptxBytes(deck), "application/vnd.openxmlformats-officedocument.presentationml.presentation");
+      downloadBinaryFile(`${item.title || "deck"}.pptx`, buildPptxBytes(item), "application/vnd.openxmlformats-officedocument.presentationml.presentation");
     });
     domEl("makeViewerXlsxBtn")?.addEventListener("click", () => {
       const item = getSelectedDeliverable(getAllDeliverablesCatalog());
       if (!item) return;
-      const sheet = evaluateSheetFormulas(parseSheetData(item.content || "", item.title));
-      downloadBinaryFile(`${item.title || "sheet"}.xlsx`, buildXlsxBytes(sheet), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      downloadBinaryFile(`${item.title || "sheet"}.xlsx`, buildXlsxBytes(item), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     });
     domEl("makeViewerCsvBtn")?.addEventListener("click", () => {
       const item = getSelectedDeliverable(getAllDeliverablesCatalog());

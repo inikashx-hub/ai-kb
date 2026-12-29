@@ -42,28 +42,6 @@ export interface WorkspaceManifestDiff {
     unchangedCount: number;
     totalChangedBytes: number;
 }
-export interface WorkspaceDeltaUpsert {
-    path: string;
-    contentB64: string;
-    sha256: string;
-    size: number;
-    mode: number;
-    mtimeMs: number;
-    binary?: boolean;
-}
-export interface WorkspaceDeltaEnvelope {
-    format: typeof CRAB_DELTA_FORMAT;
-    workspaceId: string;
-    baseEpoch: number;
-    targetEpoch: number;
-    targetManifestHash: string;
-    upserts: WorkspaceDeltaUpsert[];
-    deletes: string[];
-    totalDeltaBytes: number;
-    fallbackToFull: boolean;
-    taintState?: Record<string, any> | null;
-    provenanceManifest?: Record<string, any> | null;
-}
 export type MicroVmSyncMode = 'none' | 'delta' | 'full';
 export interface SandboxOpSemantics {
     toolName: string;
@@ -83,11 +61,6 @@ export declare function normalizeManifestPath(rawPath?: string): string;
  */
 export declare function isEphemeralWorkspacePath(rawPath?: string): boolean;
 export declare function isRecoveryRelevantWorkspacePath(rawPath?: string): boolean;
-/**
- * Fast synchronous 128-bit dual FNV-1a hash helper (zero Node crypto dependency).
- * Used for deterministic manifest & control-plane state fingerprints.
- */
-export declare function computeStableDigestHex(input?: unknown): string;
 /**
  * Compute deterministic fingerprint over recovery-relevant workspace files.
  * Excludes volatile mtimeMs so identical-content rewrites preserve the same hash.

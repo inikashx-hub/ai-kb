@@ -9,15 +9,11 @@
  *   5. SWE-Replay (arXiv:2601.22129) intermediate DeltaBox checkpoint selection & branching.
  *   6. ELITE (arXiv:2611.21056) Explore-then-Integrate compatible patch-hunk merging.
  */
-export declare const DEFAULT_ULTRACODE_K = 3;
-export declare const MIN_ULTRACODE_K = 2;
-export declare const MAX_ULTRACODE_K = 5;
 export interface UltracodeStrategyProfile {
     id: string;
     label: string;
     approachHint: string;
 }
-export declare const ULTRACODE_STRATEGY_PROFILES: readonly UltracodeStrategyProfile[];
 export interface ReplayCheckpointSeed {
     checkpointId: string;
     treeOid: string;
@@ -187,14 +183,6 @@ export declare function compressCandidateTrajectory(input: {
     checkpointId?: string;
     treeOid?: string;
 }): CompressedCandidateTrajectory;
-/**
- * Deterministic pairwise winner comparator used as tie-breaker and offline RTV judge fallback.
- */
-export declare function selectDeterministicPairWinner(a: CompressedCandidateTrajectory, b: CompressedCandidateTrajectory): {
-    winner: CompressedCandidateTrajectory;
-    rationale: string;
-    keyDifference: string;
-};
 export declare function buildRtvPairPrompt(input: {
     task: string;
     candidateA: CompressedCandidateTrajectory;
@@ -235,7 +223,6 @@ export declare function buildPdrRefinementPrompt(input: {
     winningStrategy?: string;
     round: number;
 }): string;
-export declare function isReplayTreeOid(rawOid: unknown): boolean;
 /**
  * Select the strongest intermediate candidate DeltaBox checkpoints to seed Round 2+ branching.
  * Prefers candidates with non-empty edits, valid git tree OIDs, fewer diagnostics/security blockers,

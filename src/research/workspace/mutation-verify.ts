@@ -99,7 +99,7 @@ export const DEFAULT_MAX_MUTANTS = 6;
 export const DEFAULT_MIN_MUTATION_KILL_SCORE = 0.7;
 
 const MUTABLE_CODE_EXT_RE = /\.(?:[cm]?ts|tsx|[cm]?js|jsx|py|go|rs|java)$/i;
-const TEST_FILE_RE = /(?:^|\/)(?:__tests__|tests?\/spec|spec)\/|(?:\.|_)(?:test|spec)\.[^./]+$/i;
+const TEST_FILE_RE = /(?:^|\/)(?:__tests__|tests?|spec)\/|(?:\.|_)(?:test|spec)\.[^./]+$/i;
 const NON_MUTABLE_LINE_RE = /^\s*(?:$|\/\/|\/\*|\*|\*\/|#|import\b|export\s+(?:type|interface|\*|\{)|from\s+['"]|package\s+|using\s+|console\.)/;
 
 function isTestOrNonCodePath(relPath: string): boolean {
@@ -272,34 +272,20 @@ function proposeMutationsForLine(line: string): SingleLineCandidate[] {
   }
 
   // 4. Boundary shift on integer comparisons or return constants
-  const cmpNumMatch = masked.match(/(?:>=|<=|>|<|===|!==)\s*(\d+)(?![.\d])/);
-  if (cmpNumMatch && cmpNumMatch.index !== undefined) {
-    const numStr = cmpNumMatch[1];
-    const numVal = Number(numStr);
-    const numIdx = cmpNumMatch.index + cmpNumMatch[0].lastIndexOf(numStr);
-    if (Number.isFinite(numVal) && numVal >= 0 && numVal <= 10000) {
+  const boundaryRules: ReadonlyArray<[RegExp, boolean, string]> = [
+    [/(?:>=|<=|>|<|===|!==)\s*(\d+)(?![.\d])/, false, 'boundary'],
+    [/\breturn\s+(-?\d+)(?![.\d])/, true, 'return literal'],
+  ];
+  for (const [re, allowNeg, label] of boundaryRules) {
+    const m = masked.match(re);
+    if (!m || m.index === undefined) continue;
+    const numVal = Number(m[1]);
+    if (Number.isFinite(numVal) && (allowNeg ? Math.abs(numVal) : numVal) <= 10000 && (allowNeg || numVal >= 0)) {
       const shifted = String(numVal + 1);
-      candidates.push({
-        operator: 'boundary_shift',
-        mutatedLine: replaceAt(line, numIdx, numStr.length, shifted),
-        description: `shift boundary ${numVal} -> ${shifted}`,
-      });
+      const numIdx = m.index + m[0].lastIndexOf(m[1]);
+      candidates.push({ operator: 'boundary_shift', mutatedLine: replaceAt(line, numIdx, m[1].length, shifted), description: `shift ${label} ${numVal} -> ${shifted}` });
     }
-  } else {
-    const retNumMatch = masked.match(/\breturn\s+(-?\d+)(?![.\d])/);
-    if (retNumMatch && retNumMatch.index !== undefined) {
-      const numStr = retNumMatch[1];
-      const numVal = Number(numStr);
-      const numIdx = retNumMatch.index + retNumMatch[0].lastIndexOf(numStr);
-      if (Number.isFinite(numVal) && Math.abs(numVal) <= 10000) {
-        const shifted = String(numVal + 1);
-        candidates.push({
-          operator: 'boundary_shift',
-          mutatedLine: replaceAt(line, numIdx, numStr.length, shifted),
-          description: `shift return literal ${numVal} -> ${shifted}`,
-        });
-      }
-    }
+    break;
   }
 
   // 5. Boolean literal flip in return / assignment / comparison contexts

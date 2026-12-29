@@ -93,8 +93,6 @@ export interface EdgeWeightMap {
     references: number;
     co_change: number;
 }
-export declare const DEFAULT_EDGE_WEIGHTS: Readonly<EdgeWeightMap>;
-export declare const ALL_REPO_EDGE_KINDS: readonly RepoEdgeKind[];
 /**
  * Splits text and code identifiers into normalized lexical tokens.
  * Handles camelCase, PascalCase, snake_case, kebab-case, dot.paths, and slashes.

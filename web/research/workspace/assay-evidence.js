@@ -11,7 +11,7 @@
  * Pure, runtime-agnostic helpers with zero Node/DOM dependencies and zero `any`.
  */
 import { randomHex } from './crypto-utils.js';
-export const DEFAULT_MAX_ASSAY_RECORDS = 32;
+const DEFAULT_MAX_ASSAY_RECORDS = 32;
 const VALID_CHECK_KINDS = [
     'diagnostics',
     'tests',
@@ -284,7 +284,7 @@ export function getAssayVerificationStatus(ledger, requiredKinds = []) {
             needsRerunKinds.push(k);
     }
     const allRequiredFreshPassed = required.length > 0
-        ? required.every(k => freshPassedKinds.includes(k))
+        ? required.every(k => freshPassedKinds.includes(k) && !failedKinds.includes(k) && !decayedKinds.includes(k))
         : decayedKinds.length === 0 && failedKinds.length === 0 && freshPassedKinds.length > 0;
     const freshCount = cur.records.filter(r => r.decayState === 'fresh').length;
     const decayedCount = cur.records.filter(r => r.decayState === 'decayed').length;

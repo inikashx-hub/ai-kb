@@ -185,9 +185,6 @@ export declare function hashPromptForLegoRl(promptText?: string): string;
 export declare function hashToolArgsForLegoRl(args?: unknown): string;
 export declare function hashToolResultForLegoRl(result: unknown): string;
 export declare function hashDiffForLegoRl(patchText?: string): string;
-export declare function normalizeLegoRlCompactionEvent(raw?: any): LegoRlCompactionEvent;
-export declare function normalizeLegoRlClassifierVerdict(raw?: any): LegoRlClassifierVerdict;
-export declare function normalizeLegoRlTestOutcome(raw?: any): LegoRlTestOutcome;
 export declare function normalizeLegoRlFinalDiff(raw?: any): LegoRlFinalDiffSummary;
 /**
  * Deterministic scalar reward in [0, 1] for RL / bandit replay:

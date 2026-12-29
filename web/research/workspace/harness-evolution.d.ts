@@ -15,8 +15,6 @@
  * Pure, runtime-agnostic module with zero Node/DOM dependencies and zero `any`.
  */
 import { type AutomatedEvalSuiteReport, type EvalRegressionThresholds, type EvalSuiteComparison } from './coding-eval-suite.js';
-export declare const HARNESS_EVOLUTION_VERSION = 1;
-export declare const DEFAULT_MAX_ARCHIVE_NODES = 64;
 export declare const DEFAULT_SIFT_FULL_EVAL_BUDGET = 2;
 export type HarnessMutationKind = 'baseline' | 'prompt_tactic' | 'localization' | 'verification' | 'context_masking' | 'ultracode' | 'routing' | 'composite';
 export interface HarnessConfigKnobs {
@@ -108,7 +106,6 @@ export interface SiftEvolutionSummary {
     topRankedIds: string[];
 }
 export declare function createDefaultHarnessConfig(): HarnessConfigKnobs;
-export declare function normalizeHarnessConfig(raw: unknown): HarnessConfigKnobs;
 export declare function validateHarnessVariantSpec(spec: HarnessVariantSpec): {
     ok: boolean;
     reasons: string[];

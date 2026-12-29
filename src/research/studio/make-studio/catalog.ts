@@ -154,7 +154,7 @@ export function normalizeDeliverableType(rawType = ''): string {
 }
 
 export function classifyDeliverableCategory(item: any = {}): string {
-  if (item.origin === 'outbox' && !item.typeOverride) {
+  if (item.origin === 'outbox' && item.isRoutineOutput && !item.typeOverride) {
     return 'routine';
   }
   const type = normalizeDeliverableType(item.type || item.format || '');
@@ -204,7 +204,7 @@ export function normalizeDeliverableItem(
     createdAt,
     origin,
     isCustom: Boolean(isCustom),
-    isRoutineOutput: Boolean(isRoutineOutput || origin === 'outbox' || raw.routineId || raw.kind === 'routine'),
+    isRoutineOutput: Boolean(isRoutineOutput || raw.routineId || raw.kind === 'routine'),
     status: String(raw.status || '').trim(),
     category: 'docs',
   };
@@ -267,7 +267,7 @@ export function buildMakeDeliverablesCatalog({
           {
             origin: 'outbox',
             isCustom: false,
-            isRoutineOutput: true,
+            isRoutineOutput: isRoutine,
           }
         )
       );
@@ -292,7 +292,7 @@ export function buildMakeDeliverablesCatalog({
           {
             origin: 'outbox',
             isCustom: false,
-            isRoutineOutput: isRoutine || true,
+            isRoutineOutput: isRoutine,
           }
         )
       );
@@ -382,7 +382,7 @@ export function summarizeMakeDeliverableCounts(groupsOrItems: any[] = []) {
     else if (cat === 'quiz') counts.quiz += 1;
     else if (cat === 'code') counts.code += 1;
     else if (cat === 'docs') counts.docs += 1;
-    if (cat === 'routine' || item.isRoutineOutput || item.origin === 'outbox') {
+    if (cat === 'routine' || item.isRoutineOutput) {
       counts.routine += 1;
     }
   }
@@ -402,7 +402,7 @@ export function filterMakeDeliverables(
     if (cat && cat !== 'all') {
       const itemCat = item.category || classifyDeliverableCategory(item);
       if (cat === 'routine') {
-        if (itemCat !== 'routine' && !item.isRoutineOutput && item.origin !== 'outbox') {
+        if (itemCat !== 'routine' && !item.isRoutineOutput) {
           return false;
         }
       } else if (itemCat !== cat) {
@@ -415,7 +415,7 @@ export function filterMakeDeliverables(
         item.type,
         item.sourceLabel,
         item.summary,
-        item.content ? String(item.content).slice(0, 600) : '',
+        item.content ? String(item.content) : '',
       ]
         .join('\n')
         .toLowerCase();

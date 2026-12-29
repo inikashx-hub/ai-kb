@@ -197,7 +197,7 @@ export interface LegoRlHarnessComparison {
   improvements: string[];
 }
 
-const SECRET_EXCERPT_RE = /(?:sk-[a-zA-Z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{16,}|Bearer\s+[A-Za-z0-9._-]{16,})/g;
+const SECRET_EXCERPT_RE = /(?:-----BEGIN\s+[A-Z0-9 ]*PRIVATE KEY-----(?:[\s\S]*?-----END\s+[A-Z0-9 ]*PRIVATE KEY-----|[^\r\n]*)|sk-[a-zA-Z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{16,}|Bearer\s+[A-Za-z0-9._-]{16,})/g;
 
 function clamp(val: number, min: number, max: number): number {
   if (!Number.isFinite(val)) return min;
@@ -230,7 +230,7 @@ export function hashDiffForLegoRl(patchText = ''): string {
   return sha256HexSync(`diff:${clean}`);
 }
 
-export function normalizeLegoRlCompactionEvent(raw: any = {}): LegoRlCompactionEvent {
+function normalizeLegoRlCompactionEvent(raw: any = {}): LegoRlCompactionEvent {
   const triage = raw?.triageCounts && typeof raw.triageCounts === 'object'
     ? {
         invariant: Math.max(0, Math.floor(Number(raw.triageCounts.invariant || 0))),
@@ -251,7 +251,7 @@ export function normalizeLegoRlCompactionEvent(raw: any = {}): LegoRlCompactionE
   };
 }
 
-export function normalizeLegoRlClassifierVerdict(raw: any = null): LegoRlClassifierVerdict {
+function normalizeLegoRlClassifierVerdict(raw: any = null): LegoRlClassifierVerdict {
   if (!raw || typeof raw !== 'object') {
     return {
       decision: 'none',
@@ -282,7 +282,7 @@ export function normalizeLegoRlClassifierVerdict(raw: any = null): LegoRlClassif
   };
 }
 
-export function normalizeLegoRlTestOutcome(raw: any = null): LegoRlTestOutcome {
+function normalizeLegoRlTestOutcome(raw: any = null): LegoRlTestOutcome {
   if (!raw || typeof raw !== 'object') {
     return {
       status: 'unknown',
@@ -1081,6 +1081,16 @@ export function compareLegoRlTrajectories(
 
   if (deltas.meanDraChurnRatio > 0.05) regressions.push(`DRA churn increased by ${roundNum(deltas.meanDraChurnRatio * 100, 1)}%`);
   else if (deltas.meanDraChurnRatio < -0.05) improvements.push(`DRA churn reduced by ${roundNum(-deltas.meanDraChurnRatio * 100, 1)}%`);
+
+  if (b.meanCostUsd > 0 && deltas.meanCostUsd > 0) {
+    const costRatio = deltas.meanCostUsd / b.meanCostUsd;
+    if (costRatio > 0.25) regressions.push(`meanCostUsd increased by ${roundNum(costRatio * 100, 1)}%`);
+  } else if (b.meanCostUsd === 0 && deltas.meanCostUsd > 0.01) {
+    regressions.push(`meanCostUsd increased from $0 to $${roundNum(c.meanCostUsd, 4)}`);
+  } else if (b.meanCostUsd > 0 && deltas.meanCostUsd < 0) {
+    const costRatio = -deltas.meanCostUsd / b.meanCostUsd;
+    if (costRatio > 0.25) improvements.push(`meanCostUsd decreased by ${roundNum(costRatio * 100, 1)}%`);
+  }
 
   const verdict: LegoRlHarnessComparison['verdict'] =
     regressions.length > 0 ? 'regressed' : improvements.length > 0 ? 'improved' : 'unchanged';

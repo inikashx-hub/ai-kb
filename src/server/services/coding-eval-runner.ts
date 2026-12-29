@@ -1217,12 +1217,14 @@ export async function runSiftDgmEvolutionLoop(opts: {
     ? normalizeHarnessArchive(opts.archive)
     : createEmptyHarnessArchive();
   if (!opts.archive && opts.persistPath && fs.existsSync(opts.persistPath)) {
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(fs.readFileSync(opts.persistPath, 'utf8'));
-      archive = normalizeHarnessArchive(parsed);
+      parsed = JSON.parse(fs.readFileSync(opts.persistPath, 'utf8'));
     } catch (err) {
-      console.warn(`[coding-eval-runner] Failed to load harness archive from ${opts.persistPath}:`, err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`Failed to parse harness archive at ${opts.persistPath}; refusing to overwrite: ${msg}`);
     }
+    archive = normalizeHarnessArchive(parsed);
   }
 
   const evaluatedIds: string[] = [];

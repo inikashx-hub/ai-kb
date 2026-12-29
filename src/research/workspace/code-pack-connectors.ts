@@ -121,6 +121,9 @@ export function validateApiBaseUrl(rawUrl: unknown, provider = 'custom'): { ok: 
   if (parsed.protocol !== 'https:') {
     return { ok: false, url: '', error: 'apiBaseUrl must use HTTPS.' };
   }
+  if (parsed.username || parsed.password) {
+    return { ok: false, url: '', error: 'apiBaseUrl must not contain embedded credentials.' };
+  }
   if (isBlockedInternalHostname(parsed.hostname)) {
     return { ok: false, url: '', error: 'apiBaseUrl cannot target loopback, private, or metadata addresses.' };
   }

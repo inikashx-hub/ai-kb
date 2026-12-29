@@ -70,33 +70,57 @@ export function parseEvolveHarnessArgs(argv = []) {
 export function createGeminiPairwiseJudge({
   apiKey = process.env.GEMINI_API_KEY || '',
   model = 'gemini-2.5-flash',
+  timeoutMs = 25_000,
   callModelFn = null,
 } = {}) {
   const cleanKey = String(apiKey || '').trim();
   const cleanModel = String(model || 'gemini-2.5-flash').trim();
+  const clampedTimeoutMs = Math.max(100, Math.min(120_000, Number(timeoutMs) || 25_000));
+
+  const withTimeout = (promise, ms) => {
+    let timer = null;
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Pairwise judge timed out after ${ms}ms`)), ms);
+    });
+    return Promise.race([promise, timeoutPromise]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  };
 
   return async (nodeA, nodeB) => {
     const prompt = buildSiftPairwiseJudgePrompt(nodeA, nodeB);
     try {
       let rawResponse = null;
       if (typeof callModelFn === 'function') {
-        rawResponse = await callModelFn({ prompt, model: cleanModel, nodeA, nodeB });
+        rawResponse = await withTimeout(
+          Promise.resolve().then(() => callModelFn({ prompt, model: cleanModel, nodeA, nodeB })),
+          clampedTimeoutMs
+        );
       } else if (cleanKey) {
         const ai = new GoogleGenAI({ apiKey: cleanKey });
-        const resp = await ai.models.generateContent({
-          model: cleanModel,
-          contents: prompt,
-        });
+        const resp = await withTimeout(
+          ai.models.generateContent({
+            model: cleanModel,
+            contents: prompt,
+          }),
+          clampedTimeoutMs
+        );
         rawResponse = resp?.text || resp?.candidates?.[0]?.content?.parts?.map(p => p?.text || '').join('') || '';
       } else {
-        return heuristicPairwiseJudge(nodeA, nodeB);
+        const fallback = heuristicPairwiseJudge(nodeA, nodeB);
+        return { ...fallback, fallbackUsed: true, fallbackError: 'GEMINI_API_KEY not configured' };
       }
-      return parseSiftPairwiseJudgeResponse(rawResponse, nodeA.spec.id, nodeB.spec.id);
+      const parsed = parseSiftPairwiseJudgeResponse(rawResponse, nodeA.spec.id, nodeB.spec.id);
+      return { ...parsed, fallbackUsed: false, fallbackError: '' };
     } catch (err) {
+      const msg = String(err?.message || err).slice(0, 160);
+      console.warn(`[evolve-harness] LLM pairwise judge failed; falling back to heuristic: ${msg}`);
       const fallback = heuristicPairwiseJudge(nodeA, nodeB);
       return {
         ...fallback,
-        rationale: `${fallback.rationale} (LLM judge fallback: ${String(err?.message || err).slice(0, 80)})`,
+        fallbackUsed: true,
+        fallbackError: msg,
+        rationale: `${fallback.rationale} (LLM judge fallback: ${msg.slice(0, 80)})`,
       };
     }
   };

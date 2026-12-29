@@ -499,11 +499,13 @@ export function createChatLoopService(deps: ChatLoopDeps) {
     models = FREE_COMPACTION_MODELS,
     keys = [] as string[],
     isAborted = () => false,
+    onError,
   }: {
     prompt?: string;
     models?: string[];
     keys?: string[];
     isAborted?: () => boolean;
+    onError?: (err: unknown, ctx: { model: string; slotIndex: number }) => void;
   } = {}) {
     const ordered = deps.getOrderedKeyEntries(keys);
     if (!ordered.length || !prompt) return null;
@@ -530,8 +532,11 @@ export function createChatLoopService(deps: ChatLoopDeps) {
           clearTimeout(t);
           const txt = String(resp?.text || '').trim();
           if (txt) return { summary: txt, model: modelName };
-        } catch {
+        } catch (err) {
           clearTimeout(t);
+          if (typeof onError === 'function') {
+            onError(err, { model: modelName, slotIndex: idx });
+          }
         }
       }
     }

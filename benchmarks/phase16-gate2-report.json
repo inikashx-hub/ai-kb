@@ -1,0 +1,97 @@
+{
+  "phase": 16,
+  "gate": 2,
+  "status": "PASS",
+  "openP0": 0,
+  "openP1": 0,
+  "openP2": 0,
+  "scope": [
+    "repo-memory",
+    "episodic-commit-memory",
+    "stratum-memory",
+    "ace-playbook",
+    "delta-residue",
+    "deltabox-checkpoints",
+    "checkpoint-elision",
+    "patch-verification",
+    "mutation-verify",
+    "assay-evidence"
+  ],
+  "wiredCallers": [
+    "lib/coding-verify.mjs",
+    "lib/coding-mutation-runner.mjs",
+    "lib/coding-stratum-memory.mjs",
+    "lib/coding-telemetry-assay.mjs",
+    "lib/coding-ship-review.mjs",
+    "lib/coding-history-checkpoints.mjs",
+    "lib/coding-ultracode.mjs",
+    "server-coding.mjs",
+    "server-sandbox.mjs",
+    "server-microvm-worker.mjs",
+    "src/server/services/chat-loop.ts",
+    "src/server/services/chat-loop-managed-loop.ts"
+  ],
+  "gate1BugsVerifiedClosed": [
+    "RM-BUG-01",
+    "RM-BUG-02",
+    "EP-BUG-01",
+    "EP-BUG-02",
+    "STR-BUG-prov-05-mcp-web-source",
+    "ACE-BUG-01",
+    "DRA-BUG-01",
+    "EL-BUG-el-04-echo-redirect-breaker",
+    "EL-BUG-el-05-ls-semicolon-breaker",
+    "MUT-BUG-01",
+    "ASY-BUG-01",
+    "ASY-BUG-02"
+  ],
+  "gate2FixesClosed": [
+    {
+      "id": "G2-P1-1",
+      "severity": "P1",
+      "file": "lib/coding-mutation-runner.mjs",
+      "symbol": "TEST_FILE_RE",
+      "summary": "Fixed duplicate tests?\\/spec typo to tests? so overlayTestFiles copies tests/ helper modules during Red->Green base reproduction."
+    },
+    {
+      "id": "G2-P1-2",
+      "severity": "P1",
+      "file": "src/research/workspace/delta-residue.ts",
+      "symbol": "classifyHunkResidue",
+      "summary": "Excluded generic directory tokens (src, lib, app, pkg, web, server, dist, internal, index, main) from out-of-scope keyword overlap so dra-05-out-of-scope-file is properly flagged."
+    },
+    {
+      "id": "G2-P1-3",
+      "severity": "P1",
+      "file": "lib/coding-verify.mjs & src/research/workspace/patch-verification.ts",
+      "symbol": "verifyPatch / computePatchVerificationReport",
+      "summary": "Surfaced blindVerifierFn runtime exceptions (429/503/timeout/crash) as retrace.status='error' with blindVerifierFailed=true and retrace.error instead of disguising them as blindSkippedReason."
+    },
+    {
+      "id": "G2-P1-4",
+      "severity": "P1",
+      "file": "src/server/services/chat-loop.ts & src/server/services/chat-loop-managed-loop.ts",
+      "symbol": "summarizeExpressLoopHistory / runBlindVerifier",
+      "summary": "Added optional onError callback to summarizeExpressLoopHistory and threw an explicit error from runBlindVerifier on failure instead of returning an empty string."
+    }
+  ],
+  "simplifyCleanup": {
+    "deadFunctionsDeleted": 0,
+    "exportsNarrowed": [
+      { "file": "src/research/workspace/ace-playbook.ts", "symbols": ["DEFAULT_MAX_PLAYBOOK_BULLETS", "DEFAULT_MAX_PLAYBOOK_HISTORY"] },
+      { "file": "src/research/workspace/assay-evidence.ts", "symbols": ["DEFAULT_MAX_ASSAY_RECORDS"] },
+      { "file": "src/research/workspace/checkpoint-elision.ts", "symbols": ["computeStableDigestHex"] },
+      { "file": "src/research/workspace/delta-residue.ts", "symbols": ["groupHunksByFileAndFunction"] }
+    ]
+  },
+  "verification": {
+    "unitAndHarnessTestsPassed": 53,
+    "gate2SafetyTestsPassed": 5,
+    "totalTestsPassed": 58,
+    "totalTestsFailed": 0,
+    "smokeChecksPassed": 47,
+    "smokeChecksTotal": 47,
+    "buildVerified": true,
+    "lintPreExistingRatchetNote": "topSingletons: 111 > baseline 108 (+3), untouched by Phase-16 Gate-2 edits"
+  }
+}

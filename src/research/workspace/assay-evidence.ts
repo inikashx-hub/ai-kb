@@ -13,7 +13,7 @@
 
 import { randomHex } from './crypto-utils.js';
 
-export const DEFAULT_MAX_ASSAY_RECORDS = 32;
+const DEFAULT_MAX_ASSAY_RECORDS = 32;
 
 export type AssayCheckKind =
   | 'diagnostics'
@@ -373,7 +373,7 @@ export function getAssayVerificationStatus(
   }
 
   const allRequiredFreshPassed = required.length > 0
-    ? required.every(k => freshPassedKinds.includes(k))
+    ? required.every(k => freshPassedKinds.includes(k) && !failedKinds.includes(k) && !decayedKinds.includes(k))
     : decayedKinds.length === 0 && failedKinds.length === 0 && freshPassedKinds.length > 0;
 
   const freshCount = cur.records.filter(r => r.decayState === 'fresh').length;

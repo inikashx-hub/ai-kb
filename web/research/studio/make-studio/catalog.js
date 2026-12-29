@@ -105,7 +105,7 @@ export function normalizeDeliverableType(rawType = '') {
     return 'markdown';
 }
 export function classifyDeliverableCategory(item = {}) {
-    if (item.origin === 'outbox' && !item.typeOverride) {
+    if (item.origin === 'outbox' && item.isRoutineOutput && !item.typeOverride) {
         return 'routine';
     }
     const type = normalizeDeliverableType(item.type || item.format || '');
@@ -153,7 +153,7 @@ export function normalizeDeliverableItem(raw = {}, { origin = 'workspace', isCus
         createdAt,
         origin,
         isCustom: Boolean(isCustom),
-        isRoutineOutput: Boolean(isRoutineOutput || origin === 'outbox' || raw.routineId || raw.kind === 'routine'),
+        isRoutineOutput: Boolean(isRoutineOutput || raw.routineId || raw.kind === 'routine'),
         status: String(raw.status || '').trim(),
         category: 'docs',
     };
@@ -202,7 +202,7 @@ export function buildMakeDeliverablesCatalog({ customArtifacts = [], seedArtifac
             }, {
                 origin: 'outbox',
                 isCustom: false,
-                isRoutineOutput: true,
+                isRoutineOutput: isRoutine,
             }));
         }
         if (bodyText || ob.title) {
@@ -221,7 +221,7 @@ export function buildMakeDeliverablesCatalog({ customArtifacts = [], seedArtifac
             }, {
                 origin: 'outbox',
                 isCustom: false,
-                isRoutineOutput: isRoutine || true,
+                isRoutineOutput: isRoutine,
             }));
         }
     }
@@ -310,7 +310,7 @@ export function summarizeMakeDeliverableCounts(groupsOrItems = []) {
             counts.code += 1;
         else if (cat === 'docs')
             counts.docs += 1;
-        if (cat === 'routine' || item.isRoutineOutput || item.origin === 'outbox') {
+        if (cat === 'routine' || item.isRoutineOutput) {
             counts.routine += 1;
         }
     }
@@ -326,7 +326,7 @@ export function filterMakeDeliverables(groupsOrItems = [], { category = 'all', q
         if (cat && cat !== 'all') {
             const itemCat = item.category || classifyDeliverableCategory(item);
             if (cat === 'routine') {
-                if (itemCat !== 'routine' && !item.isRoutineOutput && item.origin !== 'outbox') {
+                if (itemCat !== 'routine' && !item.isRoutineOutput) {
                     return false;
                 }
             }
@@ -340,7 +340,7 @@ export function filterMakeDeliverables(groupsOrItems = [], { category = 'all', q
                 item.type,
                 item.sourceLabel,
                 item.summary,
-                item.content ? String(item.content).slice(0, 600) : '',
+                item.content ? String(item.content) : '',
             ]
                 .join('\n')
                 .toLowerCase();

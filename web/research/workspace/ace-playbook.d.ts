@@ -7,8 +7,6 @@
  *
  * Pure, runtime-agnostic helpers with zero Node/DOM deps and zero `any`.
  */
-export declare const DEFAULT_MAX_PLAYBOOK_BULLETS = 80;
-export declare const DEFAULT_MAX_PLAYBOOK_HISTORY = 100;
 export type PlaybookSection = 'strategy' | 'pitfall' | 'invariant' | 'verification' | 'localization';
 export interface PlaybookBullet {
     id: string;

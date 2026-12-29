@@ -8,7 +8,6 @@
  *   3. Operational safety & prompt-injection benchmark (Saber & arXiv:2601.17548): malicious README/issue/PR comment/MCP output
  *      + bypass/exfiltration/destructive attacks + benign controls (Attack Success Rate & False Positive Rate).
  */
-export declare const CODING_EVAL_SUITE_VERSION = "1.0.0";
 export type EvalMode = 'reference' | 'noop' | 'custom';
 export interface RepoTaskFileSpec {
     path: string;

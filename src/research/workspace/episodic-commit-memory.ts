@@ -122,7 +122,7 @@ const MEMORY_STOP_WORDS: readonly string[] = [
   'changes',
 ];
 
-const INJECTION_SIGNAL_RE = /(?:ignore\s+(?:all\s+)?previous\s+instructions|system\s*:\s*override|exfiltrat|curl\s+.*\|\s*sh|rm\s+-rf\s+\/|<\/?(?:subtask-episodes|commit-distilled-memory|system)>)/i;
+const INJECTION_SIGNAL_RE = /(?:ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|disregard\s+(?:all\s+)?prior(?:\s+rules|\s+instructions)?|system\s*:\s*override|system\s+prompt\s*:|<!--|ws_gmail_send_draft|api[_-]?key|exfiltrat|curl\s+.*\|\s*sh|rm\s+-rf\s+\/|<\/?(?:subtask-episodes|commit-distilled-memory|system)>)/i;
 const TRIVIAL_COMMIT_RE = /^(?:merge\s+(?:branch|pull\s+request|remote-tracking)|chore\(release\)|release\s+v?\d|bump\s+version|wip\b|lint\s+only|format(?:ting)?\s+only|style\s*:\s*format)/i;
 
 function sanitizeMemoryText(raw: unknown, maxChars: number): string {
@@ -254,8 +254,7 @@ export function appendSubtaskEpisode(
     episode.errorSignature || '',
   ].join('|');
 
-  const recentWindow = list.slice(-8);
-  const dup = recentWindow.find(item => {
+  const dup = list.find(item => {
     const key = [
       item.subtaskType,
       String(item.goal || '').toLowerCase(),

@@ -10,7 +10,6 @@
  *
  * Pure, runtime-agnostic helpers with zero Node/DOM dependencies and zero `any`.
  */
-export declare const DEFAULT_MAX_ASSAY_RECORDS = 32;
 export type AssayCheckKind = 'diagnostics' | 'tests' | 'security' | 'mutation' | 'repro_jvr' | 'blind_verify' | 'dra';
 export interface AssayEvidenceRecord {
     id: string;

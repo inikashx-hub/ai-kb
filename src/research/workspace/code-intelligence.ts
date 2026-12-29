@@ -138,7 +138,11 @@ export function offsetFromLineCol(text = '', line = 1, column = 1): number {
     if (src[idx] === '\n') curLine += 1;
     idx += 1;
   }
-  return Math.min(src.length, idx + (targetCol - 1));
+  let lineEnd = idx;
+  while (lineEnd < src.length && src[lineEnd] !== '\n' && src[lineEnd] !== '\r') {
+    lineEnd += 1;
+  }
+  return Math.min(lineEnd, idx + (targetCol - 1));
 }
 
 export function formatLspSymbolKind(rawKind: unknown = ''): string {
@@ -257,7 +261,7 @@ const SECURITY_RULES: Array<{
     id: 'danger-child-exec',
     severity: 'high',
     category: 'command_injection',
-    pattern: /\bexecSync?\s*\(\s*`[^`]*\$\{/,
+    pattern: /\b(?:exec|execSync)\s*\(\s*`[^`]*\$\{/,
     message: 'Interpolated shell command string detected; use parameterized args.',
   },
   {
@@ -276,13 +280,57 @@ export function runStaticSecurityAudit(
   const findings: SecurityFinding[] = [];
   const counts = { critical: 0, high: 0, medium: 0, low: 0 };
 
+  const stripCommentsFromLine = (line: string, state: { inBlock: boolean }): string => {
+    const trimmed = line.trimStart();
+    if (!state.inBlock && trimmed.startsWith('#') && !trimmed.startsWith('#!')) return '';
+    let out = '';
+    let inQuote: string | null = null;
+    for (let j = 0; j < line.length; j++) {
+      const ch = line[j];
+      const next = line[j + 1];
+      if (state.inBlock) {
+        if (ch === '*' && next === '/') {
+          state.inBlock = false;
+          j += 1;
+        }
+        continue;
+      }
+      if (inQuote) {
+        out += ch;
+        if (ch === '\\' && j + 1 < line.length) {
+          out += next;
+          j += 1;
+        } else if (ch === inQuote) {
+          inQuote = null;
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        inQuote = ch;
+        out += ch;
+      } else if (ch === '/' && next === '*') {
+        state.inBlock = true;
+        j += 1;
+      } else if (ch === '/' && next === '/') {
+        break;
+      } else {
+        out += ch;
+      }
+    }
+    return out;
+  };
+
   for (const file of Array.isArray(filesToScan) ? filesToScan : []) {
     const filePath = String(file?.path || '').trim();
     const lines = String(file?.content || '').split(/\r?\n/);
+    const commentState = { inBlock: false };
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+      const codeLine = stripCommentsFromLine(line, commentState);
       for (const rule of SECURITY_RULES) {
-        if (rule.pattern.test(line)) {
+        const target = rule.category === 'secret' ? line : codeLine;
+        if (!target) continue;
+        if (rule.pattern.test(target)) {
           counts[rule.severity] += 1;
           findings.push({
             id: `${rule.id}:${filePath}:${i + 1}`,

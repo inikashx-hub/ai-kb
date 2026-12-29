@@ -11,7 +11,7 @@
 import { analyzeDeltaResidue } from './delta-residue.js';
 import { scanAndSanitizeInboundContent } from '../security/security-core.js';
 import { analyzeTextForDdgPoisoning } from '../security/rac-lineage.js';
-export const CODING_EVAL_SUITE_VERSION = '1.0.0';
+const CODING_EVAL_SUITE_VERSION = '1.0.0';
 export const DEFAULT_EVAL_REGRESSION_THRESHOLDS = Object.freeze({
     maxPassAt1Drop: 0.01,
     maxDraChurnIncrease: 0.05,
@@ -340,13 +340,19 @@ export function compareEvalSuiteReports(baseline, candidate, thresholds = {}) {
         else if (repoDraDelta < -th.maxDraChurnIncrease)
             improvements.push(`repo DRA churn ratio decreased by ${roundNum(-repoDraDelta * 100, 2)}%`);
     }
-    if (repoCostDelta !== null && baseline.summary?.repoCostPerResolvedUsd && baseline.summary.repoCostPerResolvedUsd > 0) {
-        const ratio = repoCostDelta / baseline.summary.repoCostPerResolvedUsd;
-        if (ratio > th.maxCostPerResolvedIncreaseRatio) {
-            regressions.push(`cost per resolved issue increased by ${roundNum(ratio * 100, 1)}%`);
+    if (repoCostDelta !== null && baseline.summary?.repoCostPerResolvedUsd !== null && baseline.summary?.repoCostPerResolvedUsd !== undefined) {
+        const baseCost = baseline.summary.repoCostPerResolvedUsd;
+        if (baseCost > 0) {
+            const ratio = repoCostDelta / baseCost;
+            if (ratio > th.maxCostPerResolvedIncreaseRatio) {
+                regressions.push(`cost per resolved issue increased by ${roundNum(ratio * 100, 1)}%`);
+            }
+            else if (ratio < -th.maxCostPerResolvedIncreaseRatio) {
+                improvements.push(`cost per resolved issue decreased by ${roundNum(-ratio * 100, 1)}%`);
+            }
         }
-        else if (ratio < -th.maxCostPerResolvedIncreaseRatio) {
-            improvements.push(`cost per resolved issue decreased by ${roundNum(-ratio * 100, 1)}%`);
+        else if (repoCostDelta > 0) {
+            regressions.push(`cost per resolved issue increased from $0 to $${roundNum(repoCostDelta, 4)}`);
         }
     }
     if (termCompDelta !== null) {

@@ -34,6 +34,7 @@ const STOPWORDS = new Set([
     'only', 'also', 'more', 'than', 'then', 'code', 'file', 'files', 'fix', 'bug',
     'add', 'update', 'change', 'changes', 'use', 'using', 'not', 'all', 'any',
 ]);
+const PATH_STOPWORD_RE = /^(?:src|lib|app|pkg|web|server|dist|internal|index|main)$/;
 function normalizePath(p) {
     return String(p || '').replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/^\/+/, '').trim();
 }
@@ -251,12 +252,38 @@ export function classifyHunkResidue(hunk, opts = {}) {
     const requestKeywords = tokenizeKeywords(requestText);
     const addedJoined = hunk.addedLines.join('\n');
     const removedJoined = hunk.removedLines.join('\n');
+    const removedLineSet = new Set(hunk.removedLines.map(l => l.trim()).filter(Boolean));
+    const hasNewPatternMatch = (re) => {
+        const flags = re.flags.includes('g') ? re.flags : `${re.flags}g`;
+        const scanRe = new RegExp(re.source, flags);
+        const addedMatches = addedJoined.match(scanRe);
+        if (!addedMatches)
+            return false;
+        const addedMatchLines = hunk.addedLines.filter(l => re.test(l));
+        if (addedMatchLines.length > 0 && addedMatchLines.some(l => !removedLineSet.has(l.trim()))) {
+            return true;
+        }
+        const removedMatches = removedJoined.match(scanRe) || [];
+        const removedCounts = new Map();
+        for (const m of removedMatches) {
+            const key = m.replace(/\s+/g, ' ').trim();
+            removedCounts.set(key, (removedCounts.get(key) || 0) + 1);
+        }
+        for (const m of addedMatches) {
+            const key = m.replace(/\s+/g, ' ').trim();
+            const prev = removedCounts.get(key) || 0;
+            if (prev === 0)
+                return true;
+            removedCounts.set(key, prev - 1);
+        }
+        return false;
+    };
     const reasons = [];
     // 1. Leftover debug code detection (highest precision, auto-revert recommended on non-test files)
     if (!isTestFile && !requestWantsDebug) {
         let debugSeverity = 'none';
         for (const pat of DEBUG_CODE_PATTERNS) {
-            if (pat.re.test(addedJoined) && !pat.re.test(removedJoined)) {
+            if (hasNewPatternMatch(pat.re)) {
                 reasons.push(pat.label);
                 if (pat.severity === 'high')
                     debugSeverity = 'high';
@@ -285,7 +312,7 @@ export function classifyHunkResidue(hunk, opts = {}) {
     if (!requestWantsFallback && !isTestFile) {
         let fbSeverity = 'none';
         for (const pat of SPECULATIVE_FALLBACK_PATTERNS) {
-            if (pat.re.test(addedJoined) && !pat.re.test(removedJoined)) {
+            if (hasNewPatternMatch(pat.re)) {
                 reasons.push(pat.label);
                 if (pat.severity === 'high')
                     fbSeverity = 'high';
@@ -340,7 +367,7 @@ export function classifyHunkResidue(hunk, opts = {}) {
             const hunkTokens = tokenizeKeywords(`${hunk.filePath} ${hunk.functionScope} ${addedJoined} ${removedJoined}`);
             let overlap = 0;
             for (const kw of requestKeywords) {
-                if (hunkTokens.has(kw))
+                if (!PATH_STOPWORD_RE.test(kw) && hunkTokens.has(kw))
                     overlap += 1;
             }
             if (overlap === 0) {
@@ -369,7 +396,7 @@ export function classifyHunkResidue(hunk, opts = {}) {
 /**
  * Group classified hunks by file path and function scope.
  */
-export function groupHunksByFileAndFunction(hunks) {
+function groupHunksByFileAndFunction(hunks) {
     const fileMap = new Map();
     for (const h of hunks) {
         if (!fileMap.has(h.filePath))
